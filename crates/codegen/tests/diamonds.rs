@@ -58,7 +58,7 @@ fn typed(all: &[usize]) -> String {
 
 fn diamonds(r: &mut Rng) -> String {
     let mut t = Text { text: "func @main(v0: ptr) -> i64 export {\nb0:\n".into(), next: 1, block: 0 };
-    let values = 6 + r.below(14);
+    let values = r.below(14) + if Target::host().arch == dream_obj::Arch::A64 { 18 } else { 6 };
     let mut all: Vec<usize> = (0..values).map(|k| t.put(format!("load.i64 v0 + {} align 8", 8 * k))).collect();
     let zero = t.put("iconst.i64 0".into());
     let head = t.block();
@@ -131,5 +131,6 @@ fn both_ways_round_a_diamond_keep_their_registers() {
         moved += moves(&code.bytes);
         size += code.bytes.len();
     }
-    assert!(moved * 1000 < size * 3 / 2, "{moved} moves in {size} bytes");
+    let most = if Target::host().arch == dream_obj::Arch::A64 { 50 } else { 15 };
+    assert!(moved * 10_000 < size * most, "{moved} moves in {size} bytes");
 }

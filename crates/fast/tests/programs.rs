@@ -1944,6 +1944,27 @@ fn functions_beyond_the_reach_of_short_branches() {
 }
 
 #[test]
+fn a_truth_spread_over_a_number_ends_where_the_number_ends() {
+    let truths = [
+        "  v5 = iconst.b1 1\n",
+        "  v5 = iconst.b1 0\n",
+        "  v5 = trunc.b1 v1\n",
+        "  v4 = trunc.i32 v1\n  v5 = trunc.b1 v4\n",
+        "  v3 = iconst.i64 45\n  v4 = lshr v1, v3\n  v5 = trunc.b1 v4\n",
+        "  v3 = iconst.i64 9\n  v4 = lshr v1, v3\n  v5 = trunc.b1 v4\n",
+        "  v3 = iconst.i64 35184372088832\n  v4 = and v1, v3\n  v6 = iconst.i64 0\n  v5 = cmp.ne v4, v6\n",
+        "  v3 = iconst.i64 0\n  v5 = cmp.slt v1, v3\n",
+        "  v3 = iconst.i64 512\n  v5 = cmp.ult v1, v3\n",
+    ];
+    for truth in truths {
+        for ty in ["i8", "i16", "i32", "i64"] {
+            let wide = if ty == "i64" { "add v7, v7" } else { "zext.i64 v7" };
+            agrees(&format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.i64 v0 + 0 align 8\n{truth}  v7 = sext.{ty} v5\n  v8 = {wide}\n  v9 = xor v8, v1\n  ret v9\n}}\n"));
+        }
+    }
+}
+
+#[test]
 fn a_comparison_repeated_within_a_chain() {
     agrees(
         "func @main(v0: ptr) -> i64 export {

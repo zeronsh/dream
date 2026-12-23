@@ -24,6 +24,7 @@ mod spill;
 mod timing;
 mod turns;
 mod walks;
+mod ways;
 mod words;
 mod x64;
 
@@ -84,7 +85,9 @@ pub fn expand(f: &Function, cx: &Ctx) -> Option<Function> {
 }
 fn expand_with<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
     let in_words = f.attrs.scalar.then(|| plain::in_words(f)).flatten();
-    M::expand(in_words.as_ref().unwrap_or(f), cpu, wide).or(in_words)
+    let f = in_words.as_ref().unwrap_or(f);
+    let compared = ways::of_comparing(f);
+    M::expand(compared.as_ref().unwrap_or(f), cpu, wide).or(compared).or(in_words)
 }
 
 pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {

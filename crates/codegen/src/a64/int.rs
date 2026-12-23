@@ -257,6 +257,7 @@ impl Isel<'_, A64> {
                 Inst::Ck(o, ..) => o != CkOp::SMul,
                 Inst::Bin(..) | Inst::Load(..) | Inst::Select(..) | Inst::Iconst(..) | Inst::Un(..) | Inst::Extract(..) => true,
                 Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::FpToSi | CastOp::FpToUi, ..) => true,
+                Inst::Cast(CastOp::Trunc, _, x) => self.ty(x) == Type::I64 && self.possible_bits(x) >> 32 == 0,
                 _ => false,
             };
         }
@@ -348,8 +349,8 @@ impl Isel<'_, A64> {
                 let d = self.reg(r);
                 let size = alu_size(to);
                 if from == Type::B1 {
-                    let x = self.reg(a);
-                    return self.put(Kind::SignExtend, word(|e| e.field(SBFM, width_of(size), O, O, 0, 1)), d, &[x]);
+                    let c = if !self.needed(a) && self.single(a) { self.cond(a) } else { Cnd::Bit { reg: self.reg(a), bit: 0, set: true } };
+                    return self.spread_from(c, width_of(size), d);
                 }
                 self.sext_to(a, size, d);
             }
@@ -1016,6 +1017,7 @@ impl Isel<'_, A64> {
         match self.def(v) {
             Some(Inst::Iconst(_, c)) => c as u64 & all,
             Some(Inst::Cast(CastOp::Zext, _, x)) => self.possible_bits(x),
+            Some(Inst::Un(UnOp::Ctz | UnOp::Clz | UnOp::Popcnt, _)) => low_mask(ty.scalar_bits().ilog2() + 1),
             Some(Inst::Load(..)) => all,
             Some(Inst::Bin(BinOp::And, x, m)) => match self.iconst(m) {
                 Some(m) => m as u64 & self.shallow_bits(x) & all,
@@ -1033,6 +1035,7 @@ impl Isel<'_, A64> {
         match self.def(v) {
             Some(Inst::Cast(CastOp::Zext, _, x)) => low_mask(self.ty(x).scalar_bits()),
             Some(Inst::Bin(BinOp::And, _, m)) => self.iconst(m).map_or(all, |m| m as u64 & all),
+            Some(Inst::Un(UnOp::Ctz | UnOp::Clz | UnOp::Popcnt, _)) => low_mask(self.ty(v).scalar_bits().ilog2() + 1),
             Some(Inst::Iconst(_, c)) => c as u64 & all,
             _ => all,
         }

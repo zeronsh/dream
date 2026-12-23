@@ -40,6 +40,31 @@ pub const SELDOM: f32 = 0.25;
 const WORTH_IT: f32 = 1.05;
 
 impl Plan {
+    fn let_go_early<M: Machine>(&mut self, f: &MFunc<M>) {
+        let mut wanted: Vec<u32> = self.frags.iter().map(|x| x.start).collect();
+        self.exit.iter().flatten().for_each(|e| wanted[e.1 as usize] = u32::MAX);
+        for &(v, at) in &self.stores {
+            if let StoreAt::BlockStart(b) = at
+                && let Some(e) = self.entry[b.0 as usize].iter().find(|e| e.0 == v)
+            {
+                let end = &mut wanted[e.1 as usize];
+                *end = end.saturating_add(1);
+            }
+        }
+        for (i, ins) in f.insts.iter().enumerate() {
+            for (k, j) in ins.range().enumerate().filter(|(_, j)| self.op_frag[*j] != MEM) {
+                let end = &mut wanted[self.op_frag[j] as usize];
+                *end = (*end).max(2 * i as u32 + if k < ins.ndefs as usize || f.ops[j].has(Opnd::LATE) { 2 } else { 1 });
+            }
+        }
+        for (x, end) in self.frags.iter_mut().zip(wanted) {
+            x.end = x.end.min(end);
+        }
+        for entry in &mut self.entry {
+            entry.retain(|e| self.frags[e.1 as usize].start < self.frags[e.1 as usize].end);
+        }
+    }
+
     pub fn worth_more_registers<M: Machine>(&self, f: &MFunc<M>, left: usize) -> bool {
         let held = |v: VReg| f.class(v) == Class::Gpr && !f.vregs[v].is_remat();
         let reloads: f32 = self.reloads.iter().map(|r| &self.frags[*r as usize]).filter(|r| held(r.v)).map(|r| f.blocks[r.block].freq).sum();
@@ -293,6 +318,7 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         s.block(MBlock(i), &loop_max)?;
     }
     s.place_stores();
+    s.plan.let_go_early(f);
     Some(s.plan)
 }
 

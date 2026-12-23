@@ -120,6 +120,20 @@ impl Isel<'_, A64> {
         }
     }
 
+    pub fn spread_from(&mut self, c: Cnd, w: Width, d: VReg) {
+        match c {
+            Cnd::Known(b) => {
+                let k = self.int(if w == Width::X { -(b as i64) } else { b as i64 * 0xffff_ffff });
+                self.copy(d, k);
+            }
+            Cnd::Bit { reg, bit, set: true } if w == Width::X || bit < 32 => self.put(Kind::SignExtend, word(|e| e.field(SBFM, w, O, O, bit as u32, 1)), d, &[reg]),
+            c => {
+                let Cnd::Is(c) = self.in_flags(c) else { unreachable!() };
+                self.push(MInst { flags: TESTS, ..plain(Kind::Setcc, word(|e| e.sel(CSINV, w, O, R::ZR, R::ZR, c.negate()))) }, &[Opnd::reg(d)], &[]);
+            }
+        }
+    }
+
     fn compares(&self, v: Value) -> bool {
         matches!(self.def(v), Some(Inst::Cmp(_, a, _) | Inst::Fcmp(_, a, _)) if !self.ty(a).is_vector())
     }
@@ -450,7 +464,7 @@ impl Isel<'_, A64> {
     }
     fn prepare(&mut self, s: &Choice) {
         for v in [s.t, s.e] {
-            if self.stepped(v).is_none() {
+            if self.stepped(v).is_none() && self.from_nothing(v).is_none() {
                 self.reg(v);
             }
         }
@@ -498,6 +512,12 @@ impl Isel<'_, A64> {
             _ => None,
         }
     }
+    fn from_nothing(&self, v: Value) -> Option<Sel> {
+        let ty = self.ty(v);
+        let k = self.constant_of(v).filter(|_| ty.is_gpr() && ty != Type::B1)?;
+        let all = masked(-1, alu_size(ty));
+        [(1, CSINC), (all, CSINV)].into_iter().find(|x| x.0 == masked(k, alu_size(ty))).map(|x| x.1)
+    }
     pub fn select_by(&mut self, c: Cnd, s: Choice) {
         let Choice { ty, d, t, e } = s;
         let w = width(ty);
@@ -525,6 +545,12 @@ impl Isel<'_, A64> {
             if let Some((o, x)) = self.stepped(v) {
                 let (x, y) = (self.reg(other), self.reg(x));
                 return self.put_if(Kind::Cmov, word(|m| m.sel(o, w, O, O, O, c)), d, &[x, y]);
+            }
+        }
+        for (v, other, c) in [(e, t, c), (t, e, c.negate())] {
+            if let Some(o) = self.from_nothing(v).filter(|_| self.constant_of(other) != Some(0)) {
+                let x = self.reg(other);
+                return self.push(MInst { flags: TESTS, ..plain(Kind::Cmov, word(|m| m.sel(o, w, O, O, R::ZR, c))) }, &[Opnd::reg(d)], &[Opnd::reg(x)]);
             }
         }
         let (x, y) = (self.reg(t), self.reg(e));
