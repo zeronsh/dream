@@ -154,9 +154,30 @@ fn filled() -> usize
     n
 }
 
-fn e0502_nursery_task_reads_the_loop_variable() {
+fn e0502_nursery_task_reads_the_loop_variable()
+    needs Alloc
+{
+    nursery(|mut n| {
+        for i in 0..3u32 {
+            let name: String = "{i}"
+            n.start(|| { let y = name.len })
+        }
+    })
+}
+
+fn nursery_task_keeps_a_copy_of_the_loop_variable() {
     nursery(|mut n| {
         for i in 0..3u32 { n.start(|| { let y = i }) }
+    })
+}
+
+fn e0502_nursery_task_reads_a_number_that_changes() {
+    nursery(|mut n| {
+        for i in 0..3u32 {
+            var k = i
+            n.start(|| { let y = k })
+            k += 1
+        }
     })
 }
 

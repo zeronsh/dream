@@ -1,0 +1,108 @@
+const HALF: u64 = 1 << 32
+
+pub ghost fn power(n: usize) -> u64
+    ensures result >= 1
+{ if n == 0 { 1 } else { HALF * HALF * power(n - 1) } }
+
+pub ghost fn value(a: [u64]) -> u64
+    ensures result >= 0
+{ if a.len == 0 { 0 } else { value(a[..a.len - 1]) + a[a.len - 1] * power(a.len - 1) } }
+
+ghost fn next(i: usize)
+    requires i < 9223372036854775807
+    ensures power(i + 1) == HALF * HALF * power(i)
+{}
+
+ghost fn longer(a: [u64], i: usize)
+    requires i < a.len
+    ensures value(a[..i + 1]) == value(a[..i]) + a[i] * power(i)
+{}
+
+ghost fn unfolded(a: [u64], n: usize)
+    requires a.len == n + 1
+    ensures value(a) == value(a[..n]) + a[n] * power(n)
+{}
+
+ghost fn scaled(x: u64, y: u64, p: u64)
+    requires x == y
+    ensures x * p == y * p
+{}
+
+ghost fn at_most(x: u64, n: usize)
+    ensures x * power(n) <= (HALF * HALF - 1) * power(n)
+{}
+
+ghost fn sum_scaled(a: [u64], b: [u64], x: u64, k: usize, i: usize)
+    requires value(a) == value(b) + x * power(k)
+    ensures value(a) * power(i) == value(b) * power(i) + x * power(k) * power(i)
+{}
+
+ghost fn changed(r: [u64], s: [u64], i: usize)
+    requires r.len == s.len && i < r.len && r[..i] == s[..i] && r[i + 1..] == s[i + 1..]
+    ensures value(s) + r[i] * power(i) == value(r) + s[i] * power(i)
+{
+    let n = r.len - 1
+    assert value(r) == value(r[..n]) + r[n] * power(n) by unfolded(r, n)
+    assert value(s) == value(s[..n]) + s[n] * power(n) by unfolded(s, n)
+    if i < n {
+        assert r[n] == s[n]
+        assert r[..n][..i] == s[..n][..i]
+        assert r[..n][i + 1..] == s[..n][i + 1..]
+        assert value(s[..n]) + r[i] * power(i) == value(r[..n]) + s[i] * power(i) by changed(r[..n], s[..n], i)
+        assert value(s) == value(s[..n]) + r[n] * power(n)
+        assert value(s) + r[i] * power(i) == value(r) + s[i] * power(i)
+    } else {
+        assert r[..n] == s[..n]
+        assert value(r[..n]) == value(s[..n])
+        assert value(s) + r[n] * power(n) == value(r) + s[n] * power(n)
+        assert value(s) + r[i] * power(i) == value(r) + s[i] * power(i)
+    }
+}
+
+ghost fn powers(i: usize, k: usize)
+    requires i + k <= 9223372036854775807
+    ensures power(i + k) == power(i) * power(k)
+{
+    if k > 0 {
+        assert power(i + (k - 1)) == power(i) * power(k - 1) by powers(i, k - 1)
+        assert power(i + (k - 1) + 1) == HALF * HALF * power(i + (k - 1)) by next(i + (k - 1))
+        assert power(k) == HALF * HALF * power(k - 1) by next(k - 1)
+        assert power(k) * power(i) == HALF * HALF * power(k - 1) * power(i) by scaled(power(k), HALF * HALF * power(k - 1), power(i))
+    }
+}
+
+ghost fn joined(a: [u64], i: usize)
+    requires i <= a.len
+    ensures value(a) == value(a[..i]) + value(a[i..]) * power(i)
+{
+    if i < a.len {
+        let n = a.len - 1
+        assert value(a) == value(a[..n]) + a[n] * power(n) by unfolded(a, n)
+        assert value(a[i..]) == value(a[i..][..n - i]) + a[i..][n - i] * power(n - i) by unfolded(a[i..], n - i)
+        assert a[i..][..n - i] == a[..n][i..]
+        assert a[i..][n - i] == a[n]
+        assert a[..n][..i] == a[..i]
+        assert value(a[..n]) == value(a[..n][..i]) + value(a[..n][i..]) * power(i) by joined(a[..n], i)
+        assert power(i + (n - i)) == power(i) * power(n - i) by powers(i, n - i)
+        assert a[n] * power(n) == a[n] * power(i) * power(n - i) by scaled(power(n), power(i) * power(n - i), a[n])
+        assert value(a[i..]) == value(a[..n][i..]) + a[n] * power(n - i) by scaled(a[i..][n - i], a[n], power(n - i))
+        assert value(a[i..]) * power(i) == value(a[..n][i..]) * power(i) + a[n] * power(n - i) * power(i) by sum_scaled(a[i..], a[..n][i..], a[n], n - i, i)
+    } else {
+        assert a[..i] == a
+        assert a[i..].len == 0
+        assert value(a[i..]) == 0
+        assert value(a[i..]) * power(i) == 0 by scaled(value(a[i..]), 0, power(i))
+    }
+}
+
+ghost fn bounded(a: [u64])
+    ensures value(a) + 1 <= power(a.len)
+{
+    if a.len > 0 {
+        let n = a.len - 1
+        assert value(a) == value(a[..n]) + a[n] * power(n) by unfolded(a, n)
+        assert value(a[..n]) + 1 <= power(n) by bounded(a[..n])
+        assert a[n] * power(n) <= (HALF * HALF - 1) * power(n) by at_most(a[n], n)
+        assert power(n + 1) == HALF * HALF * power(n) by next(n)
+    }
+}

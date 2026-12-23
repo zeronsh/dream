@@ -373,14 +373,19 @@ impl Builder<'_> {
     pub fn lends_views(&mut self, service: Ty) -> bool {
         let TyKind::Service(d, args) = service.kind() else { return true };
         let Some(sv) = self.p.services.get(&d) else { return true };
-        self.p.lang.items.get(&sym::ALLOC) != Some(&d)
-            && sv.methods.iter().any(|(_, m)| {
-                self.p.fns.get(m).is_none_or(|sig| {
-                    let kept = if self.needs_alloc(sig) { props::V0 | props::V1 } else { props::SLOTS };
-                    let mut lent = |t: Ty| self.props.of(self.p, t.subst(args)) & kept != 0;
-                    lent(sig.ret) || sig.fails.iter().any(|t| lent(*t))
-                })
-            })
+        self.p.lang.items.get(&sym::ALLOC) != Some(&d) && sv.methods.iter().any(|(_, m)| self.p.fns.get(m).is_none_or(|sig| self.method_lends(sig, args)))
+    }
+    pub fn method_lends(&mut self, sig: &FnSig, args: Tys) -> bool {
+        let kept = if self.needs_alloc(sig) { props::V0 | props::V1 } else { props::SLOTS };
+        let mut lent = |t: Ty| self.props.of(self.p, t) & kept != 0;
+        let shown = sig.params.iter().skip(sig.has_self as usize).filter_map(|q| callback_type(q.ty, &sig.generics)).any(|ft| ft.params.iter().any(|q| lent(q.1.subst(args))));
+        let mut known = args.to_vec();
+        for (i, q) in sig.generics.params.iter().enumerate().skip(args.len()) {
+            let t = Ty::param(i as u32, q.name);
+            let only_from_caller = !shown && matches!(q.kind, GenericKind::Type | GenericKind::Errors) && !sig.generics.bounds.iter().any(|b| b.ty == t);
+            known.push(if only_from_caller { Ty::UNIT } else { t });
+        }
+        lent(sig.ret.subst(&known)) || sig.fails.iter().any(|t| lent(t.subst(&known)))
     }
     pub fn lends_owners(&mut self, service: Ty) -> bool {
         let TyKind::Service(d, args) = service.kind() else { return true };

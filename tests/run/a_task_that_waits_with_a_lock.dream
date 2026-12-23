@@ -1,0 +1,10 @@
+use std.lock.Lock
+use std.task.Io
+use std.time.millis
+
+fn main()
+    needs Alloc, Io
+{
+    let a = Lock.new(1)
+    a.change(|mut x| { Io.sleep(millis(1)) else {}; x += 1 })
+}

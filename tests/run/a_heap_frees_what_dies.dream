@@ -1,0 +1,179 @@
+use std.collections.Deque
+
+struct Rec {
+    name: String
+    tags: Vec<String>
+}
+
+enum Shape {
+    Dot
+    Named(String)
+    Many(Vec<Shape>)
+}
+
+enum Odd {
+    Number(usize)
+}
+
+@noinline
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a text with the number {n} in it"
+}
+
+@noinline
+fn rec(n: usize) -> Rec
+    needs Alloc
+{
+    Rec { name: text(n), tags: [text(n + 1), text(n + 2)] }
+}
+
+@noinline
+fn shape(n: usize) -> Shape
+    needs Alloc
+{
+    if n == 0 { return Named(text(n)) }
+    Many([shape(n - 1), Dot, Named(text(n))])
+}
+
+@noinline
+fn show(s: Shape) -> usize {
+    match s {
+        Dot => 1
+        Named(t) => t.len
+        Many(xs) => {
+            var k = 0usize
+            for x in xs { k += show(x) }
+            k
+        }
+    }
+}
+
+@noinline
+fn moved_on_one_way(n: usize, mut kept: Vec<String>) -> usize
+    needs Alloc
+{
+    let t = text(n)
+    let u = text(n + 100)
+    if n % 2 == 0 { kept.push(move t) }
+    u.len
+}
+
+@noinline
+fn moved_or_failed(n: usize, mut kept: Vec<String>) -> usize
+    needs Alloc
+    fails Odd
+{
+    let r = rec(n)
+    if n % 3 == 1 { fail Number(n) }
+    let Rec { name: move t, tags } = move r
+    if n % 3 == 2 { fail Number(n + 1000) }
+    kept.push(move t)
+    kept.len + tags.len
+}
+
+@noinline
+fn given_back(n: usize) -> Rec
+    needs Alloc
+{
+    var r = rec(n)
+    let other = rec(n + 10)
+    r.name = other.name.clone()
+    r.tags[0] = text(n + 20)
+    r
+}
+
+@noinline
+fn in_a_closure(n: usize) -> usize
+    needs Alloc
+{
+    let words: Vec<String> = [text(n), text(n + 1)]
+    let back = if n % 2 == 0 { apart(|| move words) } else { [text(n + 3), text(n)] }
+    let more = [text(n + 2)]
+    back[1].len + more[0].len + back.len
+}
+
+@noinline
+fn apart<R>(f: once fn() -> R) -> R { f() }
+
+@noinline
+fn given_back_at_the_end(n: usize, mut kept: Vec<String>) -> usize
+    needs Alloc
+{
+    var bytes: Vec<u8> = []
+    defer bytes.free()
+    let t = text(n)
+    defer kept.push(move t)
+    var words: Vec<String> = [text(n + 1)]
+    defer words = [text(n + 2), text(n + 3)]
+    for i in 0..n { bytes.push(i as u8) }
+    if n % 2 == 0 { return bytes.len }
+    bytes.len + t.len + words.len
+}
+
+fn main()
+    needs Alloc, Out
+{
+    provide Alloc = Heap {}
+    var kept: Vec<String> = []
+    var sum = 0usize
+    for n in 0..6 { sum += moved_on_one_way(n, mut kept) }
+    Out.println("{sum} {kept:?}")
+
+    for n in 0..6 {
+        let got = moved_or_failed(n, mut kept) catch { Number(k) => k }
+        Out.println("{n}: {got} {kept.len}")
+    }
+    Out.println("{kept:?}")
+
+    var r = given_back(1)
+    Out.println("{r.name} {r.tags:?}")
+    r = given_back(2)
+    Out.println("{r.name} {r.tags:?}")
+    r = Rec { name: r.tags[1].clone(), tags: [r.name.clone()] }
+    Out.println("{r.name} {r.tags:?}")
+
+    var s = shape(4)
+    Out.println("{show(s)}")
+    s = match move s {
+        Many(move xs) => Many([Many(move xs), Dot])
+        move other => other
+    }
+    let again = [text(1), text(2), text(3)]
+    Out.println("{show(s)} {again[2]}")
+
+    var m: Map<String, Vec<String>> = Map.new()
+    for i in 0..40 { m.insert(text(i % 7), [text(i), text(i + 1)]) }
+    let old = m.remove(text(3))
+    m.retain(|k, v| v[0].len > 0 && k.ends_with("in it"))
+    let fill = [text(70), text(71), text(72)]
+    match old {
+        Some(v) => Out.println("{v:?} {m.len} {fill[0]}")
+        None => Out.println("nothing")
+    }
+    for w in [text(5), text(6)] { m.insert(w.clone(), []) }
+    m.clear()
+    Out.println("{m.len} {in_a_closure(8)}")
+
+    var q: Deque<String> = Deque.new()
+    for i in 0..9 {
+        q.push_back(text(i))
+        if i % 2 == 1 {
+            let first = q.pop_front()
+            let noise = text(i + 500)
+            Out.println("{first:?} {noise.len}")
+        }
+    }
+    kept.truncate(2)
+    kept.retain(|t| t.ends_with("in it"))
+    let last = kept.pop()
+    let noise = [text(900), text(901)]
+    Out.println("{last:?} {kept:?} {noise.len} {q.len}")
+    for n in 3..6 {
+        let got = given_back_at_the_end(n, mut kept)
+        let noise = [text(n + 7), text(n + 8)]
+        let short: Vec<u8> = [1, 2, 3]
+        Out.println("{got} {kept:?} {noise.len} {short:?}")
+    }
+}

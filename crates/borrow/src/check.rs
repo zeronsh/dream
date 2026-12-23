@@ -182,6 +182,7 @@ pub struct Checker<'a> {
     pub when: Leaving,
     pub fails: bool,
     pub outlived: Option<u32>,
+    pub homes: Option<crate::regions::Homes>,
 }
 
 pub const NOT_A_PARAM: u8 = u8::MAX;
@@ -269,6 +270,7 @@ impl<'a> Checker<'a> {
             when: Leaving::Anyhow,
             fails: false,
             outlived: None,
+            homes: None,
         }
     }
 
@@ -504,6 +506,11 @@ impl<'a> Checker<'a> {
         }
     }
 
+    pub fn is_home(&mut self, home: Set) -> bool {
+        let here = self.alloc_region();
+        self.union(home, here) == here
+    }
+
     pub fn kill(&mut self, root: u32, path: Path, death: Death, span: Span) {
         if !self.reach || root == self.region.0 && self.when == Leaving::ByFailing && !self.fails {
             return;
@@ -598,6 +605,11 @@ impl<'a> Checker<'a> {
         }
         self.take(&mut c, pl.path, span, false);
         self.s.state.set(i, c);
+        if let Some(homes) = self.homes.as_mut()
+            && !std::mem::take(&mut homes.moving)
+        {
+            homes.lasting.insert(i);
+        }
         val
     }
     pub fn stays_in_place(&mut self, v: &Val, moved: &Place, span: Span) {

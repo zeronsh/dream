@@ -1,0 +1,14 @@
+#!/bin/bash
+# tune NAME "values" KERNEL "sizes": kbench ratio for each value of a const in std/limbs.dream
+rm -rf /tmp/tune; mkdir -p /tmp/tune
+for v in $2; do cp -r ~/dream/std /tmp/tune/std.$v; sed -i "s/^const $1: usize = .*/const $1: usize = $v/" /tmp/tune/std.$v/limbs.dream; STDDIR=/tmp/tune/std.$v WHICH=kbench ~/work/kb; cp ~/work/kbench /tmp/tune/k.$v; done
+for r in ${R:-1 2}; do for v in $2; do /tmp/tune/k.$v ",$3," $4 | awk -v v=$v '{print $1,$2,v,$3,$NF}'; done; done > /tmp/tune/out
+python3 -I - "$2" <<'P'
+import sys
+d={}
+for l in open('/tmp/tune/out'):
+    k,n,v,c,r=l.split(); d.setdefault(int(n),{}).setdefault(v,[]).append((float(c),float(r)))
+vs=sys.argv[1].split()
+print('size',*('%12s'%v for v in vs))
+for n in sorted(d): print('%5d'%n,*('%7.2f %4.2f'%(min(x[0] for x in d[n][v]),min(x[1] for x in d[n][v])) for v in vs))
+P

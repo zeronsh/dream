@@ -1,0 +1,59 @@
+error[E0504]: the closure's result would keep a view of `w`, which only lives during this call of the closure
+ --> tests/fail/locks_and_threads.dream:6:31
+  |
+6 |     let word = words.read(|w| w.as_str())
+  |                               ^^^^^^^^^^
+  = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores memory of this `provide` block in `words`, which the caller keeps
+  --> tests/fail/locks_and_threads.dream:13:5
+   |
+11 |     provide Alloc = Arena.new(100)
+   |                     -------------- freed when this block ends
+12 |     let word = "inner".to_string()
+13 |     words.change(|mut w| { w = [move word] })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `words` outside the `provide` block, or build a local value and copy the result
+
+error[E0518]: `line` cannot be shared by several threads
+  --> tests/fail/locks_and_threads.dream:17:21
+   |
+17 |     threads(|mut t| t.start(|| { line.read(|c| c.len()) }))
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `Lock<Channel<u8>>` may hold something that only its own thread can use, like a `Channel` or an owned callback
+
+error[E0502]: `t` points into memory that no longer exists
+  --> tests/fail/locks_and_threads.dream:23:21
+   |
+23 |     threads(|mut t| {
+   |                     ^
+24 |         let words = "a".to_string()
+25 |         t.start(|| { words.len })
+   |         -------------------------
+   |         |       |
+   |         |       `t` points into `words` since here
+   |         `words` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0514]: `Alloc` cannot be used here: this closure runs on several threads at once
+  --> tests/fail/locks_and_threads.dream:31:34
+   |
+31 |     threads(|mut t| t.start(|| { "a".to_string().len }))
+   |                                  ^^^^^^^^^^^^^^^
+   = give each run its own memory with `provide Alloc = Arena.new(4096)` inside the closure, or write `provide Alloc = SharedArena.new()` before the parallel part when the results need memory
+
+error[E0240]: `str` does not implement `Owned`
+  --> tests/fail/locks_and_threads.dream:37:15
+   |
+37 |     let kept: Lock<str> = Lock.new(word)
+   |               ^^^^^^^^^
+   = `str` is a view; `String` owns its text
+
+error[E0240]: `str` does not implement `Owned`
+  --> tests/fail/locks_and_threads.dream:37:32
+   |
+37 |     let kept: Lock<str> = Lock.new(word)
+   |                                ^^^
+   = `str` is a view; `String` owns its text
+
+7 errors; `dream explain E0504` tells more

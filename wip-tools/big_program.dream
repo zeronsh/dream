@@ -1,0 +1,207 @@
+use std.big.{Integer, Natural}
+
+fn read(text: str) -> Natural needs Alloc { Natural.parse(text, 16) else { panic("not a number: {text}") } }
+fn hex(mut out: String, x: Natural) needs Alloc { out.push_str(x.to_text(16)); out.push_byte(32) }
+fn signed(mut out: String, x: Integer) needs Alloc { out.push_str(x.to_text(16)); out.push_byte(32) }
+fn number(mut out: String, x: u64) needs Alloc { out.push_str("{x} ") }
+fn same(what: str, a: Natural, b: Natural) needs Alloc { if a != b { panic("{what}: {a} is not {b}") } }
+fn alike(what: str, a: Integer, b: Integer) needs Alloc { if a != b { panic("{what}: {a} is not {b}") } }
+
+fn plain(mut out: String, a: Natural, b: Natural, k: u64) needs Alloc {
+    let sum = a + b
+    var c = a.clone()
+    c += b
+    same("+=", c, sum)
+    c -= b
+    same("-=", c, a)
+    let product = a * b
+    var d = a.clone()
+    d *= b
+    same("*=", d, product)
+    hex(mut out, sum)
+    hex(mut out, a.distance(b))
+    hex(mut out, product)
+    hex(mut out, a.square())
+    hex(mut out, a & b)
+    hex(mut out, a | b)
+    hex(mut out, a ^ b)
+    if !b.is_zero() {
+        let (q, r) = a.divide(b)
+        same("/", a / b, q)
+        same("%", a % b, r)
+        hex(mut out, q)
+        hex(mut out, r)
+    }
+    out.push_str(if a < b { "< " } else if a == b { "= " } else { "> " })
+    if a >= b { same("-", a - b, a.distance(b)) } else if a.checked_sub(b).is_some() { panic("less than zero") }
+}
+
+fn small(mut out: String, a: Natural, b: Natural, k: u64) needs Alloc {
+    let sum = a + k
+    let product = a * k
+    var c = a.clone()
+    c += k
+    same("+= u64", c, sum)
+    c -= k
+    same("-= u64", c, a)
+    same("- u64", sum - k, a)
+    c *= k
+    same("*= u64", c, product)
+    hex(mut out, sum)
+    hex(mut out, product)
+    if k != 0 {
+        var d = a.clone()
+        let r = d.divide_small(k)
+        same("/ u64", a / k, d)
+        same("% u64", a % k, Natural.of(r))
+        hex(mut out, d)
+        number(mut out, r)
+    }
+    var e = b.clone()
+    e.add_product(a, k)
+    hex(mut out, e)
+    e.sub_product(a, k)
+    same("sub_product", e, b)
+    let count = (k % 700) as u32
+    let up = a << count
+    let down = a >> count
+    var f = a.clone()
+    f <<= count
+    same("<<=", f, up)
+    f >>= count
+    same("back", f, a)
+    f >>= count
+    same(">>=", f, down)
+    hex(mut out, up)
+    hex(mut out, down)
+    number(mut out, a.bit_length() as u64)
+    number(mut out, a.count_ones() as u64)
+    number(mut out, if a.bit((k % 700) as usize) { 1 } else { 0 })
+    if !a.is_zero() { number(mut out, a.trailing_zeros() as u64) }
+    f = a.clone()
+    f.set_bit((k % 700) as usize, k & 1024 != 0)
+    hex(mut out, f)
+}
+
+fn wise(mut out: String, a: Natural, b: Natural, k: u64) needs Alloc {
+    let g = a.gcd(b)
+    hex(mut out, g)
+    hex(mut out, a.lcm(b))
+    let (h, x, y) = a.gcd_with_factors(b)
+    same("gcd_with_factors", h, g)
+    alike("factors", x * Integer.from(a.clone()) + y * Integer.from(b.clone()), Integer.from(h.clone()))
+    if b > Natural.of(1) {
+        match a.inverse_modulo(b) {
+            Some(i) => hex(mut out, i)
+            None => out.push_str("none ")
+        }
+        let e = a >> (k % 64) as u32
+        hex(mut out, a.pow_modulo(if e.bit_length() > 300 { Natural.of(k) } else { e.clone() }, b))
+    }
+}
+
+fn roots(mut out: String, a: Natural, b: Natural, k: u64) needs Alloc {
+    hex(mut out, a.sqrt())
+    let degree = (k % 9 + 1) as u32
+    hex(mut out, a.root(degree))
+    out.push_str(if a.is_square() { "square " } else { "no " })
+    if a.bit_length() < 2000 { hex(mut out, a.pow(k % 12)) }
+}
+
+fn texts(mut out: String, a: Natural, b: Natural, k: u64) needs Alloc {
+    let base = (k % 35 + 2) as u32
+    let t = a.to_text(base)
+    out.push_str(t)
+    out.push_byte(32)
+    match Natural.parse(t, base) {
+        Some(back) => same("parse", back, a)
+        None => panic("no number of its own text")
+    }
+    out.push_str("{a} ")
+    let bytes = a.to_bytes()
+    same("bytes", Natural.from_bytes(bytes), a)
+    let other = a.to_bytes_big_endian()
+    same("bytes the other way", Natural.from_bytes_big_endian(other), a)
+    number(mut out, bytes.len as u64)
+    let f = a.to_f64()
+    number(mut out, f.to_bits())
+    if a.bit_length() <= 1024 && f.is_finite() {
+        match Natural.from_f64(f) {
+            Some(n) => hex(mut out, n)
+            None => panic("no number of a float")
+        }
+    }
+}
+
+fn below(mut out: String, a: Natural, b: Natural, k: u64) needs Alloc {
+    let x = Integer.new(k & 1 != 0, move a.clone())
+    let y = Integer.new(k & 2 != 0, move b.clone())
+    let sum = x + y
+    let rest = x - y
+    let product = x * y
+    signed(mut out, sum)
+    signed(mut out, rest)
+    signed(mut out, product)
+    var z = x.clone()
+    z += y
+    alike("+=", z, sum)
+    z -= y
+    alike("-=", z, x)
+    z -= y
+    alike("-=", z, rest)
+    z = x.clone()
+    z *= y
+    alike("*=", z, product)
+    if !y.is_zero() {
+        signed(mut out, x / y)
+        signed(mut out, x % y)
+        let (q, r) = x.divide_floor(y)
+        signed(mut out, q)
+        signed(mut out, r)
+        hex(mut out, x.modulo(b))
+    }
+    let w = (k >> 2) as i64 *% (if k & 8 != 0 { -1 } else { 1 })
+    signed(mut out, x + w)
+    signed(mut out, x - w)
+    signed(mut out, x * w)
+    if w != 0 {
+        signed(mut out, x / w)
+        signed(mut out, x % w)
+    }
+    z = x.clone()
+    z += w
+    alike("+= i64", z, x + w)
+    z -= w
+    alike("-= i64", z, x)
+    z *= w
+    alike("*= i64", z, x * w)
+    out.push_str(if x < y { "< " } else if x == y { "= " } else { "> " })
+    signed(mut out, -x)
+    out.push_str("{x} ")
+    signed(mut out, x << (k % 130) as u32)
+    signed(mut out, x >> (k % 130) as u32)
+}
+
+fn main() needs Alloc, In, Out fails IoError {
+    var a = Natural.of(0)
+    var b = Natural.of(0)
+    for line in In.lines() {
+        provide Alloc = Arena(64.kib)
+        var words = line.split(" ")
+        let kind = words.next() else { continue }
+        let a = read(words.next() else { continue })
+        let b = read(words.next() else { continue })
+        let k = words.next().and_then(|w| w.to_u64()) else { continue }
+        var out: String = ""
+        match kind {
+            "plain" => plain(mut out, a, b, k)
+            "small" => small(mut out, a, b, k)
+            "wise" => wise(mut out, a, b, k)
+            "roots" => roots(mut out, a, b, k)
+            "texts" => texts(mut out, a, b, k)
+            "below" => below(mut out, a, b, k)
+            _ => {}
+        }
+        Out.println(out)
+    }
+}

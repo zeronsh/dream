@@ -1,9 +1,9 @@
 use std::ffi::OsStr;
-use std::fs::{DirBuilder, DirEntry, File, FileType, Metadata, OpenOptions};
+use std::fs::{DirBuilder, DirEntry, File, FileType, Metadata, OpenOptions, Permissions};
 use std::io::{Error, Read as _, Result};
 use std::os::fd::{FromRawFd, IntoRawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, DirEntryExt, FileTypeExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, DirEntryExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub use std::os::unix::fs::FileExt as Positioned;
@@ -31,6 +31,12 @@ pub fn options(mode: i64) -> OpenOptions {
 }
 pub fn make_folder(path: &Path, mode: i64) -> Result<()> {
     DirBuilder::new().mode(mode as u32).create(path)
+}
+pub fn permissions(_: Metadata, mode: i64) -> Permissions {
+    Permissions::from_mode(mode as u32)
+}
+pub fn make_link(target: &Path, path: &Path) -> Result<()> {
+    std::os::unix::fs::symlink(target, path)
 }
 pub fn random(into: &mut [u8]) -> Result<usize> {
     File::open("/dev/urandom").and_then(|mut f| f.read(into))

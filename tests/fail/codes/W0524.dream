@@ -1,0 +1,21 @@
+use std.time.millis
+
+fn asked(n: usize) -> Vec<String>
+    needs Alloc
+{
+    ["get", "/page/{n}", "agent {n}"]
+}
+
+fn main()
+    needs Alloc, Io, Out
+{
+    var seen: Map<String, usize> = Map.new()
+    var n = 0usize
+    loop {
+        let words = asked(n)
+        if !seen.contains(words[1]) { seen.insert(words[1].clone(), n) }
+        n = (n + 1) % 100
+        Io.sleep(millis(100)) else {}
+        Out.println("{seen.len}")
+    }
+}

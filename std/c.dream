@@ -13,7 +13,7 @@ use std.string.String
 use std.sync.{futex_wait, futex_wake}
 use std.sys
 use std.task.{is_alone, wait_through}
-use std.thread.start_thread
+use std.thread.{give_up_rooms, start_thread}
 use std.traits.Eq
 
 pub service Foreign {}
@@ -276,9 +276,9 @@ fn errno_place() -> ptr<i32> { if on_macos() { __error() } else { __errno_locati
 
 const SCRATCH_BYTES: usize = 1073741824
 const LEAST_SCRATCH_BYTES: usize = 1048576
-const FIRST_FREE_WORD: usize = 168
+const FIRST_FREE_WORD: usize = 256
 const BYTES_WORD: usize = 19
-const HELPER_WORD: usize = 26
+const HELPER_WORD: usize = 210
 const KERNEL_LIBRARY: usize = 33
 
 foreign ""
@@ -370,6 +370,7 @@ fn variables() -> (usize, usize) {
 foreign fn detach(block: ptr<usize>) {
     give_up_chunks()
     dismiss_helpers()
+    give_up_rooms()
     let start = block.add(11).load()
     let end = block.add(2).load() + sys.guard_bytes()
     let bytes = block.add(BYTES_WORD).load()

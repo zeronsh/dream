@@ -1,0 +1,79 @@
+struct Pair { a: [u64; 4], b: [u64; 4] }
+
+enum Shape { Line([u64; 4]), Empty }
+
+@noinline
+fn made(n: u64) -> [u64; 4] { [n, n + 1, n + 2, n + 3] }
+
+@noinline
+fn pair(n: u64) -> Pair { Pair { a: made(n), b: made(n + 10) } }
+
+@noinline
+fn line(n: u64) -> Shape { Line(made(n)) }
+
+@inline
+fn after_change(a: [u64; 4]) -> u64 {
+    var own = a
+    own[0] += 100
+    own[1] = 0
+    a[0] + a[1] + own[0]
+}
+
+@inline
+fn twice(p: Pair) -> u64 { after_change(p.a) + after_change(p.a) }
+
+@inline
+fn whole(p: Pair) -> u64 {
+    var own = p
+    own.a[1] = 1000
+    own.b[2] = 1000
+    p.a[1] + p.b[2] + own.a[1]
+}
+
+@inline
+fn of_changed(mut a: [u64; 4]) -> u64 {
+    a[0] += 1
+    var own = a
+    own[0] = 500
+    a[0] + own[0]
+}
+
+fn each(a: [u64; 4]) -> Iter<u64> {
+    var own = a
+    own[0] = 77
+    yield a[0]
+    yield own[0]
+}
+
+fn main() needs Out {
+    let kept = pair(1)
+    Out.println("{after_change(made(1))} {twice(pair(1))} {whole(pair(1))} {of_changed(mut made(1))}")
+    Out.println("{after_change(kept.a)} {twice(kept)} {whole(kept)}")
+    let matched = match pair(5) {
+        Pair { a, b } => {
+            var own = a
+            own[0] = b[0]
+            a[0] + own[0]
+        }
+    }
+    let inner = match line(3) {
+        Line(a) => {
+            var own = a
+            own[0] = 40
+            a[0] + own[0]
+        }
+        Empty => 0
+    }
+    let shown = if line(3) is Line(a) {
+        var own = a
+        own[1] = 40
+        a[1] + own[1]
+    } else { 0 }
+    let of_closure = (|a: [u64; 4]| {
+        var own = a
+        own[3] = 40
+        a[3] + own[3]
+    })(made(1))
+    Out.println("{matched} {inner} {shown} {of_closure}")
+    for x in each(made(9)) { Out.println("{x}") }
+}

@@ -1,0 +1,533 @@
+use std.checksum.from_hex
+use std.digest.{HashKind, Hasher}
+use std.intrinsics.{add_overflow, mul_wide}
+use std.modular.{Modulus, is_same, mask_of, modulus}
+
+const LOW: u64 = (1 << 51) - 1
+
+struct Field {
+    limbs: [u64; 5]
+}
+
+@inline
+fn plus(sum: (u64, u64), a: u64, b: u64) -> (u64, u64) {
+    let (low, high) = mul_wide(a, b)
+    let (total, carry) = add_overflow(sum.0, low)
+    (total, sum.1 +% high +% carry as u64)
+}
+
+@inline
+fn more(sum: (u64, u64), a: u64) -> (u64, u64) {
+    let (total, carry) = add_overflow(sum.0, a)
+    (total, sum.1 +% carry as u64)
+}
+
+@inline
+fn upper(sum: (u64, u64)) -> u64 { sum.1 << 13 | sum.0 >> 51 }
+
+@inline
+fn carried(
+    r0: (u64, u64),
+    r1: (u64, u64),
+    r2: (u64, u64),
+    r3: (u64, u64),
+    r4: (u64, u64)
+) -> Field {
+    let s1 = more(r1, upper(r0))
+    let s2 = more(r2, upper(s1))
+    let s3 = more(r3, upper(s2))
+    let s4 = more(r4, upper(s3))
+    let first = (r0.0 & LOW) +% upper(s4) *% 19
+    Field {
+        limbs: [first & LOW, (s1.0 & LOW) +% (first >> 51), s2.0 & LOW, s3.0 & LOW, s4.0 & LOW]
+    }
+}
+
+impl Field {
+    @inline
+    fn of(x: u64) -> Field { Field { limbs: [x, 0, 0, 0, 0] } }
+
+    fn from_bytes(bytes: [u8; 32]) -> Field {
+        let w = |i: usize| bytes[..].read<u64>(i * 8)
+        Field {
+            limbs: [
+                w(0) & LOW,
+                (w(0) >> 51 | w(1) << 13) & LOW,
+                (w(1) >> 38 | w(2) << 26) & LOW,
+                (w(2) >> 25 | w(3) << 39) & LOW,
+                w(3) >> 12 & LOW
+            ]
+        }
+    }
+
+    @inline
+    fn settled(self) -> Field {
+        let [a, b, c, d, e] = self.limbs
+        let b = b +% (a >> 51)
+        let c = c +% (b >> 51)
+        let d = d +% (c >> 51)
+        let e = e +% (d >> 51)
+        Field { limbs: [(a & LOW) +% (e >> 51) *% 19, b & LOW, c & LOW, d & LOW, e & LOW] }
+    }
+
+    fn to_bytes(self) -> [u8; 32] {
+        var x = self.settled().settled().limbs
+        var over = (x[0] +% 19) >> 51
+        for i in 1..5usize { over = (x[i] +% over) >> 51 }
+        x[0] +%= over *% 19
+        for i in 0..4usize {
+            x[i + 1] +%= x[i] >> 51
+            x[i] &= LOW
+        }
+        x[4] &= LOW
+        var out = [0u8; 32]
+        let words = [
+            x[0] | x[1] << 51,
+            x[1] >> 13 | x[2] << 38,
+            x[2] >> 26 | x[3] << 25,
+            x[3] >> 39 | x[4] << 12
+        ]
+        for i in 0..4usize { out[..].write<u64>(i * 8, words[i]) }
+        out
+    }
+
+    @inline
+    fn add(self, other: Field) -> Field {
+        let (a, b) = (self.limbs, other.limbs)
+        Field { limbs: [a[0] +% b[0], a[1] +% b[1], a[2] +% b[2], a[3] +% b[3], a[4] +% b[4]] }
+    }
+
+    @inline
+    fn sub(self, other: Field) -> Field {
+        const FIRST: u64 = ((1 << 51) - 19) * 8
+        const OTHERS: u64 = ((1 << 51) - 1) * 8
+        let (a, b) = (self.limbs, other.limbs)
+        Field {
+            limbs: [
+                a[0] +% FIRST -% b[0],
+                a[1] +% OTHERS -% b[1],
+                a[2] +% OTHERS -% b[2],
+                a[3] +% OTHERS -% b[3],
+                a[4] +% OTHERS -% b[4]
+            ]
+        }.settled()
+    }
+
+    @inline
+    fn times(self, other: Field) -> Field {
+        let [a0, a1, a2, a3, a4] = self.limbs
+        let [b0, b1, b2, b3, b4] = other.limbs
+        let (c1, c2, c3, c4) = (b1 *% 19, b2 *% 19, b3 *% 19, b4 *% 19)
+        carried(
+            plus(plus(plus(plus(mul_wide(a0, b0), a1, c4), a2, c3), a3, c2), a4, c1),
+            plus(plus(plus(plus(mul_wide(a0, b1), a1, b0), a2, c4), a3, c3), a4, c2),
+            plus(plus(plus(plus(mul_wide(a0, b2), a1, b1), a2, b0), a3, c4), a4, c3),
+            plus(plus(plus(plus(mul_wide(a0, b3), a1, b2), a2, b1), a3, b0), a4, c4),
+            plus(plus(plus(plus(mul_wide(a0, b4), a1, b3), a2, b2), a3, b1), a4, b0)
+        )
+    }
+
+    @inline
+    fn squared(self) -> Field {
+        let [a0, a1, a2, a3, a4] = self.limbs
+        let (d0, d1, d2) = (a0 *% 2, a1 *% 2, a2 *% 2)
+        let (c3, c4) = (a3 *% 19, a4 *% 19)
+        carried(
+            plus(plus(mul_wide(a0, a0), d1, c4), d2, c3),
+            plus(plus(mul_wide(d0, a1), d2, c4), a3, c3),
+            plus(plus(mul_wide(d0, a2), a1, a1), a3 *% 2, c4),
+            plus(plus(mul_wide(d0, a3), d1, a2), a4, c4),
+            plus(plus(mul_wide(d0, a4), d1, a3), a2, a2)
+        )
+    }
+
+    fn squared_often(self, count: u32) -> Field {
+        var x = self
+        for _ in 0..count { x = x.squared() }
+        x
+    }
+
+    @inline
+    fn times_small(self, by: u64) -> Field {
+        let a = self.limbs
+        carried(
+            mul_wide(a[0], by),
+            mul_wide(a[1], by),
+            mul_wide(a[2], by),
+            mul_wide(a[3], by),
+            mul_wide(a[4], by)
+        )
+    }
+
+    fn to_the_250(self) -> (Field, Field) {
+        let two = self.squared()
+        let nine = two.squared_often(2).times(self)
+        let eleven = nine.times(two)
+        let e5 = eleven.squared().times(nine)
+        let e10 = e5.squared_often(5).times(e5)
+        let e20 = e10.squared_often(10).times(e10)
+        let e40 = e20.squared_often(20).times(e20)
+        let e50 = e40.squared_often(10).times(e10)
+        let e100 = e50.squared_often(50).times(e50)
+        let e200 = e100.squared_often(100).times(e100)
+        (e200.squared_often(50).times(e50), eleven)
+    }
+
+    fn inverse(self) -> Field {
+        let (e250, eleven) = self.to_the_250()
+        e250.squared_often(5).times(eleven)
+    }
+}
+
+@inline
+fn swap_if(mask: u64, mut a: Field, mut b: Field) {
+    for i in 0..5usize {
+        let change = mask & (a.limbs[i] ^ b.limbs[i])
+        a.limbs[i] ^= change
+        b.limbs[i] ^= change
+    }
+}
+
+pub fn x25519(secret: [u8; 32], point: [u8; 32]) -> [u8; 32] {
+    var e = secret
+    e[0] &= 248
+    e[31] = e[31] & 127 | 64
+    let x1 = Field.from_bytes(point)
+    var (x2, z2) = (Field.of(1), Field.of(0))
+    var (x3, z3) = (x1, Field.of(1))
+    var before = 0u64
+    var at = 255usize
+    while at > 0 {
+        at -= 1
+        let bit = (e[at / 8] >> (at % 8) as u32 & 1) as u64
+        let mask = mask_of(bit ^ before)
+        before = bit
+        swap_if(mask, mut x2, mut x3)
+        swap_if(mask, mut z2, mut z3)
+        let a = x2.add(z2)
+        let b = x2.sub(z2)
+        let aa = a.squared()
+        let bb = b.squared()
+        let da = x3.sub(z3).times(a)
+        let cb = x3.add(z3).times(b)
+        let e = aa.sub(bb)
+        x3 = da.add(cb).squared()
+        z3 = x1.times(da.sub(cb).squared())
+        x2 = aa.times(bb)
+        z2 = e.times(aa.add(e.times_small(121665)))
+    }
+    let mask = mask_of(before)
+    swap_if(mask, mut x2, mut x3)
+    swap_if(mask, mut z2, mut z3)
+    x2.times(z2.inverse()).to_bytes()
+}
+
+pub fn x25519_public(secret: [u8; 32]) -> [u8; 32] {
+    var e = secret
+    e[0] &= 248
+    e[31] = e[31] & 127 | 64
+    let place = times_base(words_of(e))
+    place.z.add(place.y).times(place.z.sub(place.y).inverse()).to_bytes()
+}
+
+const TWICE_D: Field = Field {
+    limbs: [0x69b9426b2f159, 0x35050762add7a, 0x3cf44c0038052, 0x6738cc7407977, 0x2406d9dc56dff]
+}
+
+const D: Field = Field {
+    limbs: [0x34dca135978a3, 0x1a8283b156ebd, 0x5e7a26001c029, 0x739c663a03cbb, 0x52036cee2b6ff]
+}
+
+const ROOT_OF_MINUS_ONE: Field = Field {
+    limbs: [0x61b274a0ea0b0, 0xd5a5fc8f189d, 0x7ef5e9cbd0c60, 0x78595a6804c9e, 0x2b8324804fc1d]
+}
+
+const BASE: Place = Place {
+    x: Field {
+        limbs: [0x62d608f25d51a, 0x412a4b4f6592a, 0x75b7171a4b31d, 0x1ff60527118fe, 0x216936d3cd6e5]
+    },
+    y: Field {
+        limbs: [0x6666666666658, 0x4cccccccccccc, 0x1999999999999, 0x3333333333333, 0x6666666666666]
+    },
+    z: Field { limbs: [1, 0, 0, 0, 0] },
+    t: Field {
+        limbs: [0x68ab3a5b7dda3, 0xeea2a5eadbb, 0x2af8df483c27e, 0x332b375274732, 0x67875f0fd78b7]
+    }
+}
+
+const ORDER: Modulus<4> =
+    comptime modulus([0x5812631a5cf5d3ed, 0x14def9dea2f79cd6, 0, 0x1000000000000000])
+
+struct Place {
+    x: Field
+    y: Field
+    z: Field
+    t: Field
+}
+
+struct Fixed {
+    less: Field
+    more: Field
+    twist: Field
+}
+
+const TEETH: [[Fixed; 16]; 2] = comptime teeth()
+
+fn teeth() -> [[Fixed; 16]; 2] {
+    let one = Field.of(1)
+    var made = [[Fixed { less: one, more: one, twist: Field.of(0) }; 16]; 2]
+    var places = [[Place.nowhere(); 16]; 2]
+    var tooth = BASE
+    for i in 0..8usize {
+        let (row, bit) = (i % 2, 1 << (i / 2) as u32)
+        for k in 0..bit {
+            let sum = places[row][k].add(tooth)
+            let back = sum.z.inverse()
+            let (x, y) = (sum.x.times(back), sum.y.times(back))
+            places[row][bit + k] = Place { x, y, z: one, t: x.times(y) }
+            made[row][bit + k] = Fixed {
+                less: y.sub(x),
+                more: y.add(x),
+                twist: x.times(y).times(TWICE_D)
+            }
+        }
+        for _ in 0..32 { tooth = tooth.double() }
+    }
+    made
+}
+
+fn times_base(by: [u64; 4]) -> Place {
+    var sum = Place.nowhere()
+    var at = 32usize
+    while at > 0 {
+        at -= 1
+        sum = sum.double()
+        for row in 0..2usize {
+            var digit = 0u64
+            for j in 0..4usize {
+                let place = at + (row + j * 2) * 32
+                digit |= (by[place / 64] >> (place % 64) as u32 & 1) << j as u32
+            }
+            sum = sum.add_fixed(chosen_fixed(TEETH[row], digit))
+        }
+    }
+    sum
+}
+
+fn chosen_fixed(table: [Fixed; 16], digit: u64) -> Fixed {
+    let nothing = Field.of(0)
+    var found = Fixed { less: nothing, more: nothing, twist: nothing }
+    for i in 0..16usize {
+        let mask = mask_of(is_same(i as u64, digit))
+        for k in 0..5usize {
+            found.less.limbs[k] |= mask & table[i].less.limbs[k]
+            found.more.limbs[k] |= mask & table[i].more.limbs[k]
+            found.twist.limbs[k] |= mask & table[i].twist.limbs[k]
+        }
+    }
+    found
+}
+
+impl Place {
+    fn add_fixed(self, other: Fixed) -> Place {
+        let a = self.y.sub(self.x).times(other.less)
+        let b = self.y.add(self.x).times(other.more)
+        let c = self.t.times(other.twist)
+        let d = self.z.add(self.z)
+        Place.from_parts(b.sub(a), d.sub(c), d.add(c), b.add(a))
+    }
+
+    fn nowhere() -> Place {
+        Place { x: Field.of(0), y: Field.of(1), z: Field.of(1), t: Field.of(0) }
+    }
+
+    @inline
+    fn from_parts(e: Field, f: Field, g: Field, h: Field) -> Place {
+        Place { x: e.times(f), y: g.times(h), z: f.times(g), t: e.times(h) }
+    }
+
+    fn add(self, other: Place) -> Place {
+        let a = self.y.sub(self.x).times(other.y.sub(other.x))
+        let b = self.y.add(self.x).times(other.y.add(other.x))
+        let c = self.t.times(TWICE_D).times(other.t)
+        let d = self.z.add(self.z).times(other.z)
+        Place.from_parts(b.sub(a), d.sub(c), d.add(c), b.add(a))
+    }
+
+    fn double(self) -> Place {
+        let a = self.x.squared()
+        let b = self.y.squared()
+        let c = self.z.squared()
+        let h = a.add(b)
+        let e = h.sub(self.x.add(self.y).squared())
+        let g = a.sub(b)
+        Place.from_parts(e, c.add(c).add(g), g, h)
+    }
+
+    fn table(self) -> [Place; 16] {
+        var table = [Place.nowhere(); 16]
+        for i in 1..16usize { table[i] = table[i - 1].add(self) }
+        table
+    }
+
+    fn to_bytes(self) -> [u8; 32] {
+        let z = self.z.inverse()
+        var out = self.y.times(z).to_bytes()
+        out[31] |= self.x.times(z).to_bytes()[0] << 7
+        out
+    }
+
+    fn from_bytes(bytes: [u8; 32]) -> Option<Place> {
+        let y = Field.from_bytes(bytes)
+        let negative = bytes[31] >> 7
+        var canonical = bytes
+        canonical[31] &= 127
+        if y.to_bytes() != canonical { return None }
+        let yy = y.squared()
+        let u = yy.sub(Field.of(1))
+        let v = yy.times(D).add(Field.of(1))
+        let v3 = v.squared().times(v)
+        let uv7 = v3.squared().times(v).times(u)
+        let (e250, _) = uv7.to_the_250()
+        var x = u.times(v3).times(e250.squared_often(2).times(uv7))
+        let found = v.times(x.squared()).to_bytes()
+        if found != u.to_bytes() {
+            if found != Field.of(0).sub(u).to_bytes() { return None }
+            x = x.times(ROOT_OF_MINUS_ONE)
+        }
+        let plain = x.to_bytes()
+        if plain[0] & 1 != negative {
+            if plain == [0u8; 32] { return None }
+            x = Field.of(0).sub(x)
+        }
+        Some(Place { x, y, z: Field.of(1), t: x.times(y) })
+    }
+}
+
+@inline
+fn digit(x: [u64; 4], at: usize) -> u64
+    requires at < 64
+{
+    x[at / 16] >> (at % 16 * 4) as u32 & 15
+}
+
+fn words_of(bytes: [u8]) -> [u64; 4]
+    requires bytes.len == 32
+{
+    [bytes.read<u64>(0), bytes.read<u64>(8), bytes.read<u64>(16), bytes.read<u64>(24)]
+}
+
+fn below_order(parts: [[u8]; 3]) -> [u64; 4] {
+    var hasher = Hasher.new(HashKind.Sha512)
+    for part in parts { hasher.add(part) }
+    let whole = hasher.finish()
+    let bytes = whole.bytes()
+    if bytes.len != 64 { return [0; 4] }
+    let high = ORDER.enter(ORDER.enter(words_of(bytes[32..])))
+    ORDER.leave(ORDER.add(ORDER.enter(words_of(bytes[..32])), high))
+}
+
+fn parts_of(secret: [u8; 32]) -> ([u64; 4], [u8; 32]) {
+    let whole = HashKind.Sha512.of(secret)
+    var (first, second) = ([0u8; 32], [0u8; 32])
+    if whole.bytes().len == 64 {
+        first[..].copy_from(whole.bytes()[..32])
+        second[..].copy_from(whole.bytes()[32..])
+    }
+    first[0] &= 248
+    first[31] = first[31] & 127 | 64
+    (words_of(first), second)
+}
+
+pub fn ed25519_public(secret: [u8; 32]) -> [u8; 32] { times_base(parts_of(secret).0).to_bytes() }
+
+pub fn ed25519_sign(secret: [u8; 32], message: [u8]) -> [u8; 64] {
+    let (a, prefix) = parts_of(secret)
+    let public = times_base(a).to_bytes()
+    let r = below_order([prefix[..], message, []])
+    let place = times_base(r).to_bytes()
+    let k = below_order([place[..], public[..], message])
+    let s = ORDER.leave(ORDER.add(ORDER.enter(r), ORDER.times(ORDER.enter(k), ORDER.enter(a))))
+    var out = [0u8; 64]
+    out[..32].copy_from(place)
+    for i in 0..4usize { out[..].write<u64>(32 + i * 8, s[i]) }
+    out
+}
+
+pub fn ed25519_verify(public: [u8; 32], message: [u8], signature: [u8; 64]) -> bool {
+    let a = Place.from_bytes(public) else { return false }
+    let s = words_of(signature[32..])
+    if !ORDER.is_below(s) { return false }
+    let k = below_order([signature[..32], public[..], message])
+    let nothing = Field.of(0)
+    let against = Place { x: nothing.sub(a.x), t: nothing.sub(a.t), ..a }
+    let (bases, others) = (BASE.table(), against.table())
+    var sum = Place.nowhere()
+    var at = 64usize
+    while at > 0 {
+        at -= 1
+        for _ in 0..4 { sum = sum.double() }
+        sum = sum.add(bases[digit(s, at) as usize]).add(others[digit(k, at) as usize])
+    }
+    sum.to_bytes()[..] == signature[..32]
+}
+
+fn from_hex32(text: str) -> [u8; 32]
+    needs Alloc
+{
+    var out = [0u8; 32]
+    out[..].copy_from(from_hex(text).unwrap())
+    out
+}
+
+test "published exchanges of keys" {
+    let a = from_hex32("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
+    let u = from_hex32("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")
+    expect x25519(a, u) ==
+        from_hex32("c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552")
+    var base = [0u8; 32]
+    base[0] = 9
+    for secret in [a, u, base, [255u8; 32]] {
+        expect x25519_public(secret) == x25519(secret, base)
+    }
+    var (k, v) = (base, base)
+    for i in 0..1000 {
+        let next = x25519(k, v)
+        v = k
+        k = next
+        if i == 0 {
+            expect k ==
+                from_hex32("422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079")
+        }
+    }
+    expect k == from_hex32("684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51")
+}
+
+test "published signatures" {
+    let cases = [
+        (
+            "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+            "",
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+        ),
+        (
+            "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7",
+            "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+            "af82",
+            "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"
+        )
+    ]
+    for (secret, public, message, wanted) in cases {
+        let (secret, public) = (from_hex32(secret), from_hex32(public))
+        let message = from_hex(message).unwrap()
+        expect ed25519_public(secret) == public
+        var made = ed25519_sign(secret, message)
+        expect made[..] == from_hex(wanted).unwrap()[..]
+        expect ed25519_verify(public, message, made)
+        expect !ed25519_verify(public, b"other", made)
+        made[40] ^= 1
+        expect !ed25519_verify(public, message, made)
+    }
+    expect !ed25519_verify([255u8; 32], [], [0u8; 64])
+}

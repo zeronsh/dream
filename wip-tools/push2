@@ -1,0 +1,21 @@
+#!/bin/bash
+# push2 REV "words": one full gate, then after a lost race: rebase, build, short gate, push; full gate again afterwards on what was pushed
+. ~/work/env.sh
+main() {
+rev=$(git -C ~/dream rev-parse ${1:-HEAD}); words="$2"
+cd ~/work/gate || exit 1
+git checkout -q --detach $rev || exit 1
+build() { cargo build -q --profile fastrel -p dream 2>&1 | grep -E "^error" -A8 | head -40; [ ${PIPESTATUS[0]} = 0 ] || { echo "does not build"; exit 1; }; cargo test -q --no-run --profile fastrel -p dream --test programs --test budget --test promises --test library 2>&1 | grep -E "^error" -A8; }
+full() { cargo test -q --no-fail-fast --profile fastrel -p dream --test programs --test budget --test promises --test library > /tmp/gate.out 2>&1; a=$?; b=0; [ -z "$PROVE" ] || { cargo test -q --profile fastrel -p dream-prove > /tmp/gate2.out 2>&1; b=$?; }; [ $a$b = 00 ] || { echo "$1: tests fail"; grep -h "FAILED\|panicked" /tmp/gate.out /tmp/gate2.out | head; return 1; }; }
+short() { for w in $words; do DREAM_TEST=$w cargo test -q --profile fastrel -p dream --test programs > /tmp/short.out 2>&1 || { echo "short tests fail ($w)"; grep "FAILED\|panicked" /tmp/short.out | head; exit 1; }; done; cargo test -q --profile fastrel -p dream --test budget >> /tmp/short.out 2>&1 || { echo budget; exit 1; }; }
+sync() { git fetch -q origin; git rebase -q origin/main || { git rebase --abort; echo conflict; exit 1; }; }
+sync; 
+[ -n "$PASSED" ] || { build; full before || exit 1; }
+for try in 1 2 3 4 5 6 7 8; do
+  before=$(git rev-parse HEAD); sync
+  if [ "$before" != "$(git rev-parse HEAD)" ] || [ -n "$PASSED" ]; then PASSED=; build; short; fi
+  if git push -q origin HEAD:main 2>/dev/null; then echo "pushed $(git log --oneline -1)"; [ "$before" = "$(git rev-parse HEAD)" ] || { full after && echo "full gate after the push: fine"; }; exit 0; fi
+done
+echo "lost every race"; exit 1
+}
+main "$@"; exit

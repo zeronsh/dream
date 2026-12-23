@@ -1,8 +1,8 @@
 use dream_base::system::Facts;
 use std::ffi::c_void;
-use std::fs::{DirEntry, File, FileType, OpenOptions};
+use std::fs::{DirEntry, File, FileType, Metadata, OpenOptions, Permissions};
 use std::io::{Error, Result};
-use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::fs::{OpenOptionsExt, symlink_dir, symlink_file};
 use std::os::windows::io::{FromRawHandle, IntoRawHandle};
 use std::path::{Path, PathBuf};
 
@@ -44,6 +44,16 @@ pub fn options(_: i64) -> OpenOptions {
 }
 pub fn make_folder(path: &Path, _: i64) -> Result<()> {
     std::fs::create_dir(path)
+}
+pub fn permissions(before: Metadata, mode: i64) -> Permissions {
+    const MAY_BE_WRITTEN: i64 = 0o200;
+    let mut now = before.permissions();
+    now.set_readonly(mode & MAY_BE_WRITTEN == 0);
+    now
+}
+pub fn make_link(target: &Path, path: &Path) -> Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    if folder.join(target).is_dir() { symlink_dir(target, path) } else { symlink_file(target, path) }
 }
 pub fn random(into: &mut [u8]) -> Result<usize> {
     unsafe { ProcessPrng(into.as_mut_ptr(), into.len()) };

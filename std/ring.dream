@@ -50,6 +50,18 @@ pub const TARGET_OF_LINK: u32 = 72
 pub const MAKE_LINK: u32 = 73
 pub const MAKE_NAME: u32 = 74
 pub const COPY: u32 = 75
+pub const SET_OWNER: u32 = 76
+pub const SPACE: u32 = 77
+pub const READ_ATTRIBUTE: u32 = 78
+pub const WRITE_ATTRIBUTE: u32 = 79
+pub const REMOVE_ATTRIBUTE: u32 = 80
+pub const LIST_ATTRIBUTES: u32 = 81
+pub const MAKE_HOLE: u32 = 82
+pub const CLONE: u32 = 83
+pub const MOVE_TO_FREE: u32 = 84
+pub const OPEN_NAMELESS: u32 = 85
+pub const REMOVE_INSIDE: u32 = 86
+pub const OPEN_FOLDER_INSIDE: u32 = 87
 
 pub const HERE: i32 = -100
 pub const HERE_AS_LENGTH: usize = 0xffff_ff9c
@@ -264,6 +276,15 @@ impl Request {
     }
     @inline
     @internal
+    pub fn names_a_path(self) -> bool {
+        self.code >= SET_OWNER && self.code < MAKE_HOLE || self.code == CLONE
+    }
+    @internal
+    pub fn act(self) -> isize {
+        if self.code >= SET_OWNER { self.rarely() } else { self.directly() }
+    }
+    @internal
+    @inline
     pub fn directly(self) -> isize {
         let fd = self.fd as isize as usize
         let flags = self.flags as usize
@@ -287,7 +308,7 @@ impl Request {
             } else {
                 sys.remove(self.at)
             }
-            CREATE_FOLDER => return sys.create_folder(self.at)
+            CREATE_FOLDER => return sys.create_folder(self.at, self.len)
             ALLOCATE => return sys.allocate(fd, self.at)
             CUT => return sys.cut(fd, self.at)
             DESCRIBE => return sys.describe_path(self.at, self.extra)
@@ -300,12 +321,32 @@ impl Request {
             TARGET_OF_LINK => return sys.target_of_link(self.at, self.extra, self.len)
             MAKE_LINK => return sys.make_link(self.at, self.extra)
             MAKE_NAME => return sys.make_name(self.at, self.extra)
-            COPY => return sys.copy_range(fd, self.at, self.len)
+            COPY => return sys.copy_between(fd, self.extra, self.len)
             _ => panic("an operation without a system call")
         }
         if !self.then_sync || written < 0 { return written }
         let synced = sys.sync_data(fd)
         if synced < 0 { synced } else { written }
+    }
+    @internal
+    @noinline
+    pub fn rarely(self) -> isize {
+        let fd = self.fd as isize as usize
+        match self.code {
+            SET_OWNER => sys.set_owner(self.at, self.len as u32, self.extra as u32, self.flags != 0)
+            SPACE => sys.space_at(self.at, self.extra)
+            READ_ATTRIBUTE => sys.read_attribute(self.at, self.payload, self.extra, self.len)
+            WRITE_ATTRIBUTE => sys.write_attribute(self.at, self.payload, self.extra, self.len)
+            REMOVE_ATTRIBUTE => sys.remove_attribute(self.at, self.payload)
+            LIST_ATTRIBUTES => sys.list_attributes(self.at, self.extra, self.len)
+            MAKE_HOLE => sys.make_hole(fd, self.at, self.len)
+            CLONE => sys.clone_file(self.at, self.extra)
+            MOVE_TO_FREE => sys.rename_to_free(self.at, self.extra)
+            OPEN_NAMELESS => sys.open_nameless(self.at)
+            REMOVE_INSIDE => sys.remove_inside(fd, self.at, self.flags == A_FOLDER)
+            OPEN_FOLDER_INSIDE => sys.open_folder_inside(fd, self.at)
+            _ => panic("an operation without a system call")
+        }
     }
     @internal
     pub fn attempt(self) -> isize {
@@ -315,7 +356,7 @@ impl Request {
             let result = match self.code {
                 RECEIVE => sys.receive_at_once(fd, self.at, self.len)
                 SEND => sys.send_at_once(fd, self.at, self.len, flags)
-                RECEIVE_MESSAGE => sys.receive_message_at_once(fd, self.at)
+                RECEIVE_MESSAGE => sys.receive_message_at_once(fd, self.at, flags)
                 SEND_MESSAGE => sys.send_message_at_once(fd, self.at, flags)
                 ACCEPT => sys.accept_at_once(fd, self.at, self.extra, flags)
                 CONNECT => sys.connect_at_once(fd, self.at, self.extra)
@@ -332,7 +373,7 @@ impl Request {
             let result = match self.code {
                 RECEIVE => sys.receive(fd, self.at, self.len)
                 SEND => sys.send(fd, self.at, self.len, flags)
-                RECEIVE_MESSAGE => sys.receive_message(fd, self.at)
+                RECEIVE_MESSAGE => sys.receive_message(fd, self.at, flags)
                 SEND_MESSAGE => sys.send_message(fd, self.at, flags)
                 ACCEPT => sys.accept_at_once(fd, self.at, self.extra, flags)
                 CONNECT => sys.connect_at_once(fd, self.at, self.extra)

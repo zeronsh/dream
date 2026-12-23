@@ -1,5 +1,8 @@
 use std.address.{Address, Ip}
-use std.dns.{ADDRESS, ADDRESS_V6, Failure, Reply, Resolver, encode_question, is_name, read_reply}
+use std.dns.{
+    ADDRESS, ADDRESS_V6, Failure, Reply, Resolver, encode_question, is_name, read_reply,
+    reverse_name
+}
 use std.fakenet.{FakeNet, Weather}
 use std.net.{Listener, Net, OsNet, Post}
 use std.os.{Env, Fs, IoError, OsEnv, OsFs, temporary_folder}
@@ -64,6 +67,11 @@ fn describe(r: Reply) -> String
         Found(ips) => {
             var out = String.new()
             for ip in ips { out.push_str("{ip} ") }
+            out
+        }
+        Other(records) => {
+            var out = String.new()
+            for r in records { out.push_str("{r:?} ") }
             out
         }
         Missing => "missing".to_string()
@@ -321,4 +329,59 @@ test "the system's lookup reads its files" {
     Io.cancel(server)
     try Io.wait(move server)
     expect found? == [Ip.V4(FOUR)]
+}
+
+test "records of every kind are read, broken ones are left out" {
+    let name = b"\x03www\x07example\x03org\x00"
+    let host = b"\x04mail\x07example\x03org\x00"
+    let check = |kind: u16, data: [u8]| {
+        let question = encode_question(7, "Www.Example.org", kind)
+        reads(answer_to(question, 0x8180, 1, record(name, kind, data)), kind)
+    }
+    expect check(15, joined([[0u8, 10].to_vec(), host.to_vec()])) ==
+        "Mail \{ host: \"mail.example.org\", preference: 10 \} "
+    expect check(16, b"\x03one\x04 two") == "Text([111, 110, 101, 32, 116, 119, 111]) "
+    expect check(33, joined([[0u8, 1, 0, 2, 0x1f, 0x90].to_vec(), host.to_vec()])) ==
+        "Service \{ host: \"mail.example.org\", port: 8080, priority: 1, weight: 2 \} "
+    expect check(12, host) == "Pointer(\"mail.example.org\") "
+    expect check(2, host) == "NameServer(\"mail.example.org\") "
+    expect check(257, b"\x00\x05issueca.org") ==
+        "Certifier \{ flags: 0, tag: \"issue\", value: \"ca.org\" \} "
+    let start = joined([host.to_vec(), host.to_vec(), [0u8, 0, 0, 5].to_vec()])
+    expect check(6, joined([start.clone(), [0u8; 12].to_vec(), [0u8, 0, 1, 0].to_vec()])) ==
+        "Authority \{ server: \"mail.example.org\", contact: \"mail.example.org\", serial: 5, least: 256s \} "
+    for (kind, data) in [
+        (15u16, b"\x00"[..]),
+        (16, b"\x09x"),
+        (33, b"\x00\x01"),
+        (257, b"\x00\x09a"),
+        (6, host[..])
+    ] {
+        expect check(kind, data) == ""
+    }
+}
+
+test "names of addresses" {
+    expect reverse_name(V4([192, 0, 2, 7])) == "7.2.0.192.in-addr.arpa"
+    let six = Ip.parse("2001:db8::1")?
+    expect reverse_name(six) ==
+        "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa"
+}
+
+test "damaged records are never read past their end" {
+    var random = Random.new(11)
+    let name = b"\x03www\x07example\x03org\x00"
+    for kind in [2u16, 5, 6, 12, 15, 16, 33, 257] {
+        for _ in 0..3000 {
+            var data: Vec<u8> = []
+            for _ in 0..random.next() % 24 {
+                let most = if random.next() % 4 == 0 { 256u64 } else { 16 }
+                data.push((random.next() % most) as u8)
+            }
+            let question = encode_question(7, "Www.Example.org", kind)
+            let whole = answer_to(question, 0x8180, 1, record(name, kind, data))
+            let end = whole.len - (random.next() % 4) as usize
+            reads(whole[..end], kind)
+        }
+    }
 }

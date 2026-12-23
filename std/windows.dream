@@ -224,6 +224,16 @@ pub fn forbid(at: usize, bytes: usize) -> isize {
     done(windows_call("VirtualAlloc@kernel32", [at, bytes, COMMIT, NO_ACCESS]))
 }
 
+@inline
+pub fn commit(at: usize, bytes: usize) -> isize {
+    address_or_error(windows_call("VirtualAlloc@kernel32", [at, bytes, COMMIT, READ_WRITE]))
+}
+
+pub fn forget_pages(at: usize, bytes: usize) {
+    const DECOMMIT: usize = 0x4000
+    windows_call("VirtualFree@kernel32", [at, bytes, DECOMMIT])
+}
+
 pub fn move_mapping(at: usize, old: usize, new: usize) -> isize {
     let fresh = map_private(new)
     if fresh < 0 { return fresh }
@@ -2029,8 +2039,18 @@ pub fn make_name(from: usize, to: usize) -> isize {
     result
 }
 
+const RENAME: usize = 65
+
+pub fn rename_to_free(from: usize, to: usize) -> isize {
+    let options = FOR_BACKUP | WAITING | THE_LINK_ITSELF
+    let file = open_place(HERE, from, TO_DELETE, OPEN, options)
+    if file < 0 { return file }
+    let result = rename_open(file as usize, to, RENAME, EVEN_WHILE_OPEN)
+    close(file as usize)
+    result
+}
+
 pub fn rename(from: usize, to: usize) -> isize {
-    const RENAME: usize = 65
     let options = FOR_BACKUP | WAITING | THE_LINK_ITSELF
     let file = open_place(HERE, from, TO_DELETE, OPEN, options)
     if file < 0 { return file }
@@ -2050,10 +2070,10 @@ pub fn rename(from: usize, to: usize) -> isize {
     result
 }
 
-fn remove_with(path: usize, options: usize) -> isize {
+fn remove_with(folder: usize, path: usize, options: usize) -> isize {
     const END: usize = 64
     const AT_ONCE: u32 = 0x13
-    let file = open_place(HERE, path, TO_DELETE, OPEN, FOR_BACKUP | THE_LINK_ITSELF | options)
+    let file = open_place(folder, path, TO_DELETE, OPEN, FOR_BACKUP | THE_LINK_ITSELF | options)
     if file < 0 { return file }
     var results = [0usize; 2]
     let flags = [AT_ONCE]
@@ -2068,18 +2088,21 @@ fn remove_with(path: usize, options: usize) -> isize {
     result
 }
 
-pub fn remove(path: usize) -> isize {
-    let result = remove_with(path, NO_FOLDERS)
+pub fn remove(path: usize) -> isize { remove_inside(HERE, path, false) }
+
+pub fn remove_inside(folder: usize, path: usize, is_folder: bool) -> isize {
+    if is_folder { return remove_with(folder, path, ONLY_FOLDERS) }
+    let result = remove_with(folder, path, NO_FOLDERS)
     if result != DENIED && result != -5 { return result }
     var known: Known = blank()
-    if describe_place(HERE, path, false, mut known) < 0 || known.attributes() & A_FOLDER == 0 {
+    if describe_place(folder, path, false, mut known) < 0 || known.attributes() & A_FOLDER == 0 {
         return result
     }
-    if known.is_link() { remove_with(path, 0) } else { IS_A_FOLDER }
+    if known.is_link() { remove_with(folder, path, 0) } else { IS_A_FOLDER }
 }
 
 pub fn remove_folder(path: usize) -> isize {
-    remove_with(path, ONLY_FOLDERS)
+    remove_with(HERE, path, ONLY_FOLDERS)
 }
 
 pub fn create_folder(path: usize) -> isize {
@@ -2088,31 +2111,72 @@ pub fn create_folder(path: usize) -> isize {
     close(folder as usize)
 }
 
-pub fn set_mode(path: usize, mode: u32) -> isize {
+fn attributes_for(mode: u32, before: u32) -> Option<[u64; 5]> {
     const WRITING: u32 = 0o200
+    let after = if mode & WRITING != 0 { before & ~ONLY_READ } else { before | ONLY_READ }
+    if after == before || before & A_FOLDER != 0 { return None }
+    Some([0, 0, 0, 0, max(after & 0x31a7, 0x80) as u64])
+}
+
+pub fn set_mode(path: usize, mode: u32) -> isize {
     var known: Known = blank()
     let result = describe_place(HERE, path, true, mut known)
     if result < 0 { return result }
-    let before = known.attributes()
-    let after = if mode & WRITING != 0 { before & ~ONLY_READ } else { before | ONLY_READ }
-    if after == before || before & A_FOLDER != 0 { return 0 }
-    change_facts(path, [0, 0, 0, 0, max(after & 0x31a7, 0x80) as u64])
+    if attributes_for(mode, known.attributes()) is Some(facts) {
+        change_facts(path, facts)
+    } else {
+        0
+    }
+}
+
+pub fn set_mode_of_file(fd: usize, mode: u32) -> isize {
+    var known: Known = blank()
+    let result = describe_open(handle_of(fd), mut known)
+    if result < 0 { return result }
+    if attributes_for(mode, known.attributes()) is Some(facts) {
+        change_facts_of(handle_of(fd), facts)
+    } else {
+        0
+    }
 }
 
 fn change_facts(path: usize, facts: [u64; 5]) -> isize {
-    const BASIC: usize = 4
     let file = open_place(HERE, path, 0x10_0100, OPEN, FOR_BACKUP | WAITING)
     if file < 0 { return file }
+    let result = change_facts_of(file as usize, facts)
+    close(file as usize)
+    result
+}
+
+fn change_facts_of(file: usize, facts: [u64; 5]) -> isize {
+    const BASIC: usize = 4
     var results = [0usize; 2]
-    let result = checked(windows_call("NtSetInformationFile@ntdll", [
-        file as usize,
+    checked(windows_call("NtSetInformationFile@ntdll", [
+        file,
         addr_of_mut(mut results).address(),
         slice_ptr(facts).address(),
         40,
         BASIC
     ]))
-    close(file as usize)
-    result
+}
+
+pub fn lock_file(fd: usize, alone: bool, at_once: bool) -> isize {
+    let place = [0usize, 0, PLACE_OF_LOCK, 0]
+    unlock_file(fd)
+    let how = if alone { 2usize } else { 0 } | if at_once { 1 } else { 0 }
+    let at = slice_ptr(place).address()
+    let result = done(windows_call("LockFileEx@kernel32", [handle_of(fd), how, 0, 1, 0, at]))
+    if result == DENIED && at_once { -11 } else { result }
+}
+
+const PLACE_OF_LOCK: usize = 0x7fff_ffff_ffff_fffe
+
+pub fn unlock_file(fd: usize) -> isize {
+    const NOT_LOCKED: isize = -5
+    let place = [0usize, 0, PLACE_OF_LOCK, 0]
+    let at = slice_ptr(place).address()
+    let result = done(windows_call("UnlockFileEx@kernel32", [handle_of(fd), 0, 1, 0, at]))
+    if result == NOT_LOCKED || result == DENIED { 0 } else { result }
 }
 
 pub fn set_times(path: usize, at: usize) -> isize {

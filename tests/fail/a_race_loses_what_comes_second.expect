@@ -1,0 +1,17 @@
+error[E0521]: `race` may lose the `Key` it is given, which must be finished
+ --> tests/fail/a_race_loses_what_comes_second.dream:7:13
+  |
+7 |     let k = Io.race(|| Key { n: 1 }, || Key { n: 2 })
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0503]: this value changes while the expression around it is still being evaluated
+  --> tests/fail/a_race_loses_what_comes_second.dream:10:13
+   |
+10 |     Io.race(|| n = 1, || n = 2)
+   |             ^^^^^^^^     ----- `n` is overwritten here
+   |             |
+   |             this value borrows `n` exclusively here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+2 errors; `dream explain E0521` tells more

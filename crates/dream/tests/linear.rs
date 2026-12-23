@@ -402,7 +402,7 @@ fn no_shape_of_input_costs_more_than_its_size() {
     let next = AtomicUsize::new(0);
     let rows = Mutex::new(vec![]);
     std::thread::scope(|s| {
-        for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
+        for _ in 0..dream_base::system::processors() {
             s.spawn(|| {
                 while let Some((i, shape)) = shapes.get(next.fetch_add(1, Ordering::Relaxed)).map(|s| (next.load(Ordering::Relaxed), s)) {
                     let small = shape.size * scale;

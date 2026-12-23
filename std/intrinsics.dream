@@ -545,3 +545,8 @@ pub fn is_associative<F>(f: F) -> bool
 
 @intrinsic("spent_buffer")
 pub fn spent_buffer<T, I>(items: I) -> Vec<T>
+
+@intrinsic("dispose")
+@internal
+pub fn dispose<T>(value: T)
+    needs Alloc

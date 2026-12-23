@@ -7,6 +7,7 @@ mod claims;
 mod compare;
 mod consts;
 mod cx;
+mod dispose;
 mod entry;
 mod expr;
 mod finish;
@@ -70,7 +71,8 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
         return (Module::default(), None, diags);
     }
     let Assembled { module, numbering, .. } = assemble(&cx, bodies, root);
-    (module, Some(Kept::new(cx, numbering)), diags)
+    let kept = diags.is_empty().then(|| Kept::new(cx, numbering));
+    (module, kept, diags)
 }
 
 pub fn scalar_size(t: dream_thir::Ty) -> u64 {

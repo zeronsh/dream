@@ -124,6 +124,8 @@ struct World {
     boxes: Vec<usize>
     next_port: u16
     cut_after: u64
+    written: u64
+    changed_at: u64
 }
 
 @sealed
@@ -373,7 +375,9 @@ impl FakeNet {
                 doors: [],
                 boxes: [],
                 next_port: 49151,
-                cut_after: u64.MAX
+                cut_after: u64.MAX,
+                written: 0,
+                changed_at: u64.MAX
             })
         }
     }
@@ -416,6 +420,10 @@ impl FakeNet {
     pub fn cut_after(self, bytes: u64) {
         self.world.change(|mut w| w.cut_after = bytes)
     }
+    pub fn change_byte(self, at: u64) {
+        self.world.change(|mut w| w.changed_at = if at == u64.MAX { at } else { w.written + at })
+    }
+    pub fn written(self) -> u64 { self.world.peek().written }
     pub fn change_weather(self, weather: Weather) {
         self.world.change(|mut w| w.weather = weather)
     }
@@ -698,7 +706,20 @@ impl Net for FakeNetHandler {
                 )
                 let n = min(wanted as u64, left) as usize
                 assert n <= bytes.len
-                if n > 0 { p.change(|mut p| p.push(bytes[..n], at)) }
+                if n > 0 {
+                    p.change(|mut p| p.push(bytes[..n], at))
+                    let hit = self.net.world.change(|mut w| {
+                        let hit = w.changed_at -% w.written
+                        w.written += n as u64
+                        hit
+                    })
+                    if hit < n as u64 {
+                        p.change(|mut p| {
+                            let place = p.bytes.len -| (n - hit as usize)
+                            if place < p.bytes.len { p.bytes[place] ^= 1 << (hit % 8) as u8 }
+                        })
+                    }
+                }
                 if n < wanted {
                     p.change(|mut p| p.broken = true)
                     back.change(|mut p| p.broken = true)
@@ -735,7 +756,7 @@ impl Net for FakeNetHandler {
         let Listener { fd, .. } = move listener
         self.shut(fd as usize)
     }
-    fn bind(self, at: Address) -> Post
+    fn bind(self, at: Address, shared: bool) -> Post
         needs Io, Alloc
         fails IoError
     {

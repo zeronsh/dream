@@ -1,12 +1,18 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
-    call_addr, fn_addr, int_to_ptr, is_associative, on_windows, publish, slice_ptr, thread_ptr
+    call_addr, fn_addr, int_to_ptr, is_associative, on_macos, on_windows, publish, size_of,
+    slice_ptr, thread_ptr
 }
+use std.alloc.empty_cache
 use std.option.Option
-use std.rt.{cpu_count, map_memory, unmap_memory}
-use std.sync.{futex_wait, futex_wake}
+use std.rt.{cpu_count, map_memory, unmap_memory, write_pending_output}
+use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
+use std.crew.{Slip, drop_in}
+use std.os.{IoError, check}
 use std.sys
+use std.task.{inbox_of_loop, rest, task_here}
 use std.vec.Vec
+use std.windows
 
 const STACK_BYTES: usize = 8388608
 const SIGNAL_BYTES: usize = 65536
@@ -14,10 +20,25 @@ const SCRATCH_BYTES: usize = 17179869184
 const HELPER_STACK_BYTES: usize = 262144
 const HELPER_SCRATCH_BYTES: usize = 1048576
 const SCRATCH_START_WORD: usize = 11
+const SCRATCH_HALF_WORD: usize = 12
 const POOL_WORD: usize = 14
 const CPU_FEATURES_WORD: usize = 16
 const CLOCK_WORD: usize = 18
 const PIECE_WORD: usize = 15
+const GIVEN_WORD: usize = 24
+const BESIDE_WORD: usize = 27
+const FIRST_WORD: usize = 29
+const SHARED_POOL_WORD: usize = 31
+const MAPPED_WORD: usize = 200
+const POOL_TURN_WORD: usize = 202
+const KEPT_BYTES: usize = 2048
+const MOST_CORES: usize = 1024
+const NEXT_WORD: usize = 203
+const ROOMS_WORD: usize = 206
+const ROOMS_COUNT_WORD: usize = 207
+const STACK_SIZE_WORD: usize = 208
+const MOST_ROOMS: usize = 16
+const WARM_BYTES: usize = 65536
 const MOST_WORKERS: usize = 256
 const SPINS: u32 = 2000
 const MOST_PIECES: usize = 256
@@ -28,6 +49,12 @@ fn stack_for(room: usize) -> usize {
 
 fn enter_thread(arg: usize) -> usize {
     let block = thread_ptr()
+    if on_windows() {
+        let prepared = int_to_ptr<usize>(arg - GIVEN_WORD * 8)
+        for i in [GIVEN_WORD + 1, BESIDE_WORD, FIRST_WORD] {
+            block.add(i).store(prepared.add(i).load())
+        }
+    }
     sys.set_signal_stack(block.address() + 4096, SIGNAL_BYTES)
     let start = int_to_ptr<usize>(arg)
     call_addr(start.load(), start.add(1).load())
@@ -35,13 +62,24 @@ fn enter_thread(arg: usize) -> usize {
 }
 
 @internal
+@inline
+pub fn runs_beside_others() -> bool {
+    thread_ptr().add(BESIDE_WORD).load() != 0 || thread_ptr().add(POOL_WORD).load() == 1
+}
+
+@internal
+@inline
+pub fn first_block() -> ptr<usize> {
+    let first = thread_ptr().add(FIRST_WORD).load()
+    if first == 0 { thread_ptr() } else { int_to_ptr<usize>(first) }
+}
+
+@internal
 pub fn start_thread(code: usize, arg: usize) -> bool {
-    let room = sys.most_addresses()
-    let stack = stack_for(room)
-    if stack < HELPER_STACK_BYTES { return false }
-    let share = max(stack, room / 2048 & ~65535)
-    prepare_thread(code, arg, stack, min(share, SCRATCH_BYTES)) != 0 ||
-        share > stack && prepare_thread(code, arg, stack, stack) != 0
+    let block_at = room_within_limits()
+    if block_at == 0 || !begin_or_end(block_at, code, arg) { return false }
+    sys.never_wait_for_thread(block_at)
+    true
 }
 
 @internal
@@ -52,11 +90,53 @@ pub fn start_helper(code: usize, arg: usize) -> usize {
 @internal
 pub fn end_of_thread(block: usize) {
     sys.wait_for_thread(block)
-    let guard = sys.guard_bytes()
-    unmap_memory(int_to_ptr<usize>(block).add(SCRATCH_START_WORD).load(), HELPER_SCRATCH_BYTES)
-    let own = own_stack(HELPER_STACK_BYTES)
-    let base = block + SIGNAL_BYTES - own - guard
-    unmap_memory(base, own + SIGNAL_BYTES + 2 * guard)
+    let mapped = int_to_ptr<usize>(block).add(MAPPED_WORD)
+    unmap_memory(mapped.load(), mapped.add(1).load())
+}
+
+struct End {
+    is_off: u32 = 0
+    signal: usize
+    at: u64
+    helper: usize = 0
+}
+
+@internal
+pub fn end_later(nanos: u64, signal: usize) -> usize {
+    let place = int_to_ptr<End>(map_memory(size_of<End>()))
+    place.store(End { signal, at: sys.nanos(Steady) +| nanos })
+    let helper = start_helper(fn_addr(wait_for_end), place.address())
+    if helper == 0 {
+        unmap_memory(place.address(), size_of<End>())
+        return 0
+    }
+    addr_of(place.place().helper).store(helper)
+    place.address()
+}
+
+fn wait_for_end(at: usize) -> usize {
+    let end = int_to_ptr<End>(at)
+    let is_off = addr_of(end.place().is_off)
+    while atomic_load(is_off) == 0 {
+        let left = end.peek().at -| sys.nanos(Steady)
+        if left == 0 {
+            sys.tell_process(sys.process_id() as usize, false, end.peek().signal)
+            return 0
+        }
+        sys.wait_on_for(is_off.address(), 0, left)
+    }
+    0
+}
+
+@internal
+pub fn never_mind(at: usize) {
+    if at == 0 { return }
+    let end = int_to_ptr<End>(at)
+    let is_off = addr_of(end.place().is_off)
+    atomic_store(is_off, 1u32)
+    sys.wake(is_off.address(), 1)
+    end_of_thread(end.peek().helper)
+    unmap_memory(at, size_of<End>())
 }
 
 fn own_stack(bytes: usize) -> usize {
@@ -64,51 +144,289 @@ fn own_stack(bytes: usize) -> usize {
 }
 
 fn prepare_thread(code: usize, arg: usize, stack_bytes: usize, scratch_bytes: usize) -> usize {
+    let block_at = make_room(stack_bytes, scratch_bytes)
+    if block_at != 0 && begin_or_end(block_at, code, arg) { block_at } else { 0 }
+}
+
+fn begin_or_end(block_at: usize, code: usize, arg: usize) -> bool {
+    if begin(block_at, code, arg) { return true }
+    let mapped = int_to_ptr<usize>(block_at).add(MAPPED_WORD)
+    unmap_memory(mapped.load(), mapped.add(1).load())
+    false
+}
+
+fn room_within_limits() -> usize {
+    let room = sys.most_addresses()
+    let stack = stack_for(room)
+    if stack < HELPER_STACK_BYTES { return 0 }
+    let share = max(stack, room / 2048 & ~65535)
+    let block_at = make_room(stack, min(share, SCRATCH_BYTES))
+    if block_at != 0 || share <= stack { block_at } else { make_room(stack, stack) }
+}
+
+fn make_room(stack_bytes: usize, scratch_bytes: usize) -> usize {
     let guard = sys.guard_bytes()
-    let own = own_stack(stack_bytes)
-    let size = own + SIGNAL_BYTES + 2 * guard
-    let reserved = if on_windows() { sys.map_private(size) } else { sys.map_reserved(size) }
+    let reserved = sys.map_reserved(size_of_room(stack_bytes, scratch_bytes))
     if sys.failed(reserved) { return 0 }
     let base = reserved as usize
-    let scratch_reserved = sys.map_reserved(scratch_bytes)
-    if sys.failed(scratch_reserved) {
-        unmap_memory(base, size)
+    let block_at = base + own_stack(stack_bytes) + guard - SIGNAL_BYTES
+    if on_windows() && windows.commit(base, block_at + 2 * SIGNAL_BYTES - base) < 0 {
+        unmap_memory(base, size_of_room(stack_bytes, scratch_bytes))
         return 0
     }
-    let scratch = scratch_reserved as usize
+    let scratch = block_at + 2 * SIGNAL_BYTES
     sys.forbid(base, guard)
-    let block_at = base + own + guard - SIGNAL_BYTES
-    let middle = scratch + scratch_bytes / 2
-    let limit = scratch + scratch_bytes - guard
-    sys.forbid(middle - guard, guard)
-    sys.forbid(limit, guard)
+    sys.forbid(scratch + scratch_bytes / 2 - guard, guard)
+    sys.forbid(scratch + scratch_bytes, guard)
+    furnish(block_at, stack_bytes, scratch_bytes)
+    block_at
+}
+
+fn size_of_room(stack_bytes: usize, scratch_bytes: usize) -> usize {
+    own_stack(stack_bytes) + SIGNAL_BYTES + scratch_bytes + 2 * sys.guard_bytes()
+}
+
+fn refuse_thread() -> never { panic("the system gives no more threads") }
+
+fn take_room() -> usize {
+    let first = first_block()
+    let turn = first.add(POOL_TURN_WORD).cast<u32>()
+    take_turn(turn)
+    let block_at = first.add(ROOMS_WORD).load()
+    if block_at != 0 {
+        first.add(ROOMS_WORD).store(int_to_ptr<usize>(block_at).add(NEXT_WORD).load())
+        first.add(ROOMS_COUNT_WORD).store(first.add(ROOMS_COUNT_WORD).load() - 1)
+    }
+    end_turn(turn)
+    if block_at == 0 {
+        let fresh = room_within_limits()
+        if fresh == 0 { refuse_thread() }
+        return fresh
+    }
+    let block = int_to_ptr<usize>(block_at)
+    let (stack_bytes, scratch_bytes) = (
+        block.add(STACK_SIZE_WORD).load(),
+        block.add(STACK_SIZE_WORD + 1).load()
+    )
+    for i in 0..KEPT_BYTES / 8 { block.add(i).store(0) }
+    furnish(block_at, stack_bytes, scratch_bytes)
+    block_at
+}
+
+fn give_room(block_at: usize) {
+    let mapped = int_to_ptr<usize>(block_at).add(MAPPED_WORD)
+    let (base, total) = (mapped.load(), mapped.add(1).load())
+    let first = first_block()
+    let turn = first.add(POOL_TURN_WORD).cast<u32>()
+    let count = first.add(ROOMS_COUNT_WORD)
+    if atomic_load(count) >= MOST_ROOMS {
+        unmap_memory(base, total)
+        return
+    }
+    let guard = sys.guard_bytes()
+    let stack = base + guard
+    let scratch = block_at + 2 * SIGNAL_BYTES
+    if !on_windows() { sys.forget_pages(stack, block_at - WARM_BYTES - stack) }
+    sys.forget_pages(scratch + WARM_BYTES, base + total - guard - scratch - WARM_BYTES)
+    if on_windows() {
+        sys.forbid(int_to_ptr<usize>(block_at).add(SCRATCH_HALF_WORD).load() - guard, guard)
+    }
+    take_turn(turn)
+    int_to_ptr<usize>(block_at).add(NEXT_WORD).store(first.add(ROOMS_WORD).load())
+    first.add(ROOMS_WORD).store(block_at)
+    atomic_store(count, count.load() + 1)
+    end_turn(turn)
+}
+
+@internal
+pub fn give_up_rooms() {
+    let first = thread_ptr()
+    var at = first.add(ROOMS_WORD).load()
+    first.add(ROOMS_WORD).store(0)
+    first.add(ROOMS_COUNT_WORD).store(0)
+    while at != 0 {
+        let block = int_to_ptr<usize>(at)
+        at = block.add(NEXT_WORD).load()
+        unmap_memory(block.add(MAPPED_WORD).load(), block.add(MAPPED_WORD + 1).load())
+    }
+}
+
+fn furnish(block_at: usize, stack_bytes: usize, scratch_bytes: usize) {
+    let guard = sys.guard_bytes()
+    let base = block_at + SIGNAL_BYTES - guard - own_stack(stack_bytes)
+    let scratch = block_at + 2 * SIGNAL_BYTES
+    let limit = scratch + scratch_bytes
     let block = int_to_ptr<usize>(block_at)
     block.store(block_at)
     block.add(1).store(scratch)
     block.add(2).store(limit)
     block.add(5).store(base + guard + 61440)
-    block.add(6).store(middle)
+    block.add(6).store(scratch + scratch_bytes / 2)
     block.add(10).store(thread_ptr().add(10).load())
     block.add(SCRATCH_START_WORD).store(scratch)
-    block.add(12).store(middle)
+    block.add(SCRATCH_HALF_WORD).store(scratch + scratch_bytes / 2)
     block.add(13).store(thread_ptr().add(13).load())
     block.add(14).store(thread_ptr().add(POOL_WORD).load())
     block.add(CPU_FEATURES_WORD).store(thread_ptr().add(CPU_FEATURES_WORD).load())
     block.add(CLOCK_WORD).store(thread_ptr().add(CLOCK_WORD).load())
-    let given = block.add(24)
+    block.add(FIRST_WORD).store(first_block().address())
+    block.add(MAPPED_WORD).store(base)
+    block.add(STACK_SIZE_WORD).store(stack_bytes)
+    block.add(STACK_SIZE_WORD + 1).store(scratch_bytes)
+    block.add(MAPPED_WORD + 1).store(size_of_room(stack_bytes, scratch_bytes))
+}
+
+fn begin(block_at: usize, code: usize, arg: usize) -> bool {
+    let block = int_to_ptr<usize>(block_at)
+    let given = block.add(GIVEN_WORD)
     given.store(code)
     given.add(1).store(arg)
-    let started = sys.start_thread(
-        base + guard,
-        stack_bytes,
-        block_at,
-        fn_addr(enter_thread),
-        given.address()
-    )
-    if started { return block_at }
-    unmap_memory(scratch, scratch_bytes)
-    unmap_memory(base, size)
-    0
+    let stack = block.add(MAPPED_WORD).load() + sys.guard_bytes()
+    let bytes = block.add(STACK_SIZE_WORD).load()
+    sys.start_thread(stack, bytes, block_at, fn_addr(enter_thread), given.address())
+}
+
+struct Start {
+    group: usize
+    body: usize
+    bytes: usize
+}
+
+struct Group<E> {
+    turn: u32
+    problem: Option<E>
+}
+
+fn start_at(block: usize) -> ptr<Start> { int_to_ptr<Start>(block + KEPT_BYTES) }
+
+fn like<T>(given: ptr<T>, at: usize) -> ptr<T> { int_to_ptr<T>(at) }
+
+fn size_at<T>(at: ptr<T>) -> usize { size_of<T>() }
+
+fn launch<F>(given: ptr<F>, code: usize, group: usize) -> usize {
+    let block = take_room()
+    let start = start_at(block)
+    let bytes = size_at(given)
+    let near = size_of<Start>() + bytes <= KEPT_BYTES
+    let body = if near { start.address() + size_of<Start>() } else { map_memory(bytes) }
+    int_to_ptr<u8>(body).copy_from(given.cast<u8>(), bytes)
+    start.store(Start { group, body, bytes: if near { 0 } else { bytes } })
+    let word = int_to_ptr<usize>(block).add(POOL_WORD)
+    if word.load() != 1 { word.store(0) }
+    int_to_ptr<usize>(block).add(BESIDE_WORD).store(1)
+    publish()
+    if !begin(block, code, start.address()) { refuse_thread() }
+    block
+}
+
+fn mine() -> ptr<Start> { int_to_ptr<Start>(thread_ptr().add(GIVEN_WORD + 1).load()) }
+
+fn join_thread(block: usize) {
+    sys.wait_for_thread(block)
+    let start = start_at(block).peek()
+    if start.bytes > 0 { unmap_memory(start.body, start.bytes) }
+    give_room(block)
+}
+
+@sealed
+pub struct Threads<E> {
+    at: usize
+    last: usize
+    group: ptr<Group<E>>
+    borrows: [move fn(); 0]
+}
+
+impl<E> Threads<E> {
+    @parallel
+    @keeps
+    pub fn start(mut self, body: once fn() fails E) {
+        if self.at != addr_of(self).address() {
+            panic("the threads of a scope cannot be moved to another scope")
+        }
+        let given = addr_of(body)
+        let run = || {
+            let start = mine()
+            let outcome = try like(given, start.peek().body).load()()
+            if outcome.err() is Some(e) {
+                let group = int_to_ptr<Group<E>>(start.peek().group)
+                take_turn(addr_of(group.place().turn))
+                if group.peek().problem is None { group.place().problem = Some(move e) }
+                end_turn(addr_of(group.place().turn))
+            }
+            empty_cache()
+        }
+        let block = launch(given, fn_addr(run), self.group.address())
+        int_to_ptr<usize>(block).add(NEXT_WORD).store(self.last)
+        self.last = block
+    }
+}
+
+pub fn threads<T, E, F>(body: once fn(mut Threads<E>) -> T fails F) -> T
+    fails E, F
+{
+    var group: Group<E> = Group { turn: 0, problem: None }
+    let g = addr_of_mut(mut group)
+    var started = Threads { at: 0, last: 0, group: int_to_ptr<Group<E>>(g.address()), borrows: [] }
+    started.at = addr_of(started).address()
+    let beside = thread_ptr().add(BESIDE_WORD)
+    beside.store(beside.load() + 1)
+    let outcome = try body(mut started)
+    while started.last != 0 {
+        let block = started.last
+        started.last = int_to_ptr<usize>(block).add(NEXT_WORD).load()
+        join_thread(block)
+    }
+    beside.store(beside.load() - 1)
+    let value = outcome?
+    if g.place().problem.take() is Some(e) { fail e }
+    value
+}
+
+@parallel
+pub fn outside<T, E>(body: once fn() -> T fails E) -> T
+    needs Io
+    fails E
+{
+    Io.start()
+    var outcome: Option<Result<T, E>> = None
+    let into = addr_of_mut(mut outcome)
+    var slip = Slip { owner: task_here() | 1 }
+    let ended = addr_of_mut(mut slip)
+    let (given, inbox) = (addr_of(body), inbox_of_loop())
+    var places = [into.address(), ended.address(), inbox]
+    let run = || {
+        let start = mine()
+        let places = int_to_ptr<[usize; 3]>(start.peek().group).load()
+        like(into, places[0]).store(Some(try like(given, start.peek().body).load()()))
+        empty_cache()
+        drop_in(places[2], places[1])
+    }
+    let beside = thread_ptr().add(BESIDE_WORD)
+    beside.store(beside.load() + 1)
+    let block = launch(given, fn_addr(run), addr_of_mut(mut places).address())
+    while ended.peek().owner != 0 { rest() }
+    beside.store(beside.load() - 1)
+    join_thread(block)
+    into.load().unwrap()?
+}
+
+pub fn set_name(name: str) {
+    var end = min(name.len, 15)
+    while !name.is_boundary(end) { end -= 1 }
+    var place = [0u8; 16]
+    addr_of_mut(mut place).cast<u8>().copy_from(slice_ptr(name.bytes()), end)
+    sys.name_thread(addr_of_mut(mut place).address())
+}
+
+pub fn stay_on(cores: [usize])
+    fails IoError
+{
+    var bits = [0u64; 16]
+    for core in cores {
+        if core >= MOST_CORES { fail NotFound }
+        bits[core / 64] |= 1 << (core % 64)
+    }
+    check(sys.stay_on(addr_of_mut(mut bits).address(), size_of<[u64; 16]>()))?
 }
 
 struct Pool {
@@ -118,22 +436,42 @@ struct Pool {
     left: u32
     code: usize
     job: usize
+    busy: u32
 }
 
 fn pool() -> ptr<Pool> {
     let word = thread_ptr().add(POOL_WORD)
-    if word.load() == 0 {
-        let p = int_to_ptr<Pool>(map_memory(4096))
-        let room = sys.most_addresses()
-        let wanted = min(min(cpu_count(), MOST_WORKERS), 1 + room / 8 / max(stack_for(room), 1))
-        p.store(Pool { workers: 1, round: 0, sleeping: 0, left: 0, code: 0, job: 0 })
-        word.store(p.address())
-        for i in 1..wanted {
-            if !start_thread(fn_addr(work), p.address() | i << 48) { break }
-            addr_of(p.place().workers).store(i + 1)
-        }
-    }
+    if word.load() == 0 { word.store(shared_pool()) }
     int_to_ptr<Pool>(word.load())
+}
+
+fn shared_pool() -> usize {
+    let first = first_block()
+    let turn = first.add(POOL_TURN_WORD).cast<u32>()
+    let word = first.add(SHARED_POOL_WORD)
+    take_turn(turn)
+    if word.load() == 0 { word.store(new_pool()) }
+    let at = word.load()
+    end_turn(turn)
+    at
+}
+
+fn new_pool() -> usize {
+    let p = int_to_ptr<Pool>(map_memory(4096))
+    let room = sys.most_addresses()
+    let wanted = min(min(cpu_count(), MOST_WORKERS), 1 + room / 8 / max(stack_for(room), 1))
+    p.store(Pool { workers: 1, round: 0, sleeping: 0, left: 0, code: 0, job: 0, busy: 0 })
+    for i in 1..wanted {
+        if !start_thread(fn_addr(work), p.address() | i << 48) { break }
+        addr_of(p.place().workers).store(i + 1)
+    }
+    p.address()
+}
+
+fn is_free(p: ptr<Pool>) -> bool {
+    p.peek().workers > 1 &&
+        (thread_ptr().add(BESIDE_WORD).load() == 0 ||
+            atomic_cas(addr_of(p.place().busy), 0u32, 1u32).1)
 }
 
 fn work(arg: usize) -> usize {
@@ -164,6 +502,10 @@ fn work(arg: usize) -> usize {
 }
 
 fn run_everywhere(p: ptr<Pool>, code: usize, job: usize) {
+    let word = thread_ptr().add(POOL_WORD)
+    let before = word.load()
+    word.store(1)
+    publish()
     let (round, sleeping, left) = (
         addr_of(p.place().round),
         addr_of(p.place().sleeping),
@@ -182,6 +524,8 @@ fn run_everywhere(p: ptr<Pool>, code: usize, job: usize) {
         spins += 1
         if spins > SPINS { futex_wait(left, n) }
     }
+    word.store(before)
+    if thread_ptr().add(BESIDE_WORD).load() != 0 { atomic_store(addr_of(p.place().busy), 0u32) }
 }
 
 struct Share {
@@ -249,11 +593,11 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
         return
     }
     let pool_at = pool()
-    let workers = pool_at.peek().workers
-    if workers == 1 {
+    if !is_free(pool_at) {
         body(0, count)
         return
     }
+    let workers = pool_at.peek().workers
     let call = || {
         let p = int_to_ptr<usize>(thread_ptr().add(PIECE_WORD).load())
         body(p.load(), p.add(1).load())
@@ -272,11 +616,7 @@ pub fn par_ranges(count: usize, grain: usize, body: fn(usize, usize)) {
             padding: [0; 7]
         })
     }
-    let before = thread_ptr().add(POOL_WORD).load()
-    thread_ptr().add(POOL_WORD).store(1)
-    publish()
     run_everywhere(pool_at, fn_addr(run_share), shares.address())
-    thread_ptr().add(POOL_WORD).store(before)
 }
 
 struct Post {
@@ -312,6 +652,10 @@ pub fn par_workers(limit: usize, body: fn(usize)) {
         return
     }
     let pool_at = pool()
+    if !is_free(pool_at) {
+        body(0)
+        return
+    }
     let workers = pool_at.peek().workers
     let call = || { body(int_to_ptr<usize>(thread_ptr().add(PIECE_WORD).load()).load()) }
     let held = [fn_addr(call), addr_of(call).address()]
@@ -325,11 +669,7 @@ pub fn par_workers(limit: usize, body: fn(usize)) {
             padding: [0; 5]
         })
     }
-    let before = thread_ptr().add(POOL_WORD).load()
-    thread_ptr().add(POOL_WORD).store(1)
-    publish()
     run_everywhere(pool_at, fn_addr(run_post), posts.address())
-    thread_ptr().add(POOL_WORD).store(before)
 }
 
 impl<T> [T] {

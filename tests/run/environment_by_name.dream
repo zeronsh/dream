@@ -6,7 +6,7 @@ fn main(args: [str])
 {
     if args.len == 1 {
         let pairs = [("PATH", "/usr/bin:/bin"), ("PAT", "short"), ("PATHS", "a=b"), ("EMPTY", "")]
-        Out.print(Proc.run(["/proc/self/exe", "child"], environment: Only(pairs))?.out)
+        Out.print(Proc.run([args[0], "child"], environment: Only(pairs))?.out)
         return
     }
     for name in ["PATH", "PAT", "PATHS", "EMPTY", "PA", "", "PATHS=a", "PATH\0", "MISSING"] {

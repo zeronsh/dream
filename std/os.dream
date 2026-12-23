@@ -5,24 +5,27 @@ use std.intrinsics.{
 }
 use std.map.Map
 use std.option.Option
-use std.path.parent
+use std.path.{file_name, join, parent}
 use std.ring.{
-    ALLOCATE, AT_ITS_PLACE, A_FOLDER, COPY, CREATE_FOLDER, CUT, DESCRIBE, DESCRIBE_LINK, HERE,
-    HERE_AS_LENGTH, LIST, LONGEST, MAKE_LINK, MAKE_NAME, ONLY_DATA, OPEN, READ, REAL_PATH, REMOVE,
-    RENAME, Request, SET_MODE, SET_TIMES, SYNC, TARGET_OF_LINK, WRITE, WRITE_PARTS
+    ALLOCATE, AT_ITS_PLACE, A_FOLDER, CREATE_FOLDER, CUT, DESCRIBE, DESCRIBE_LINK, HERE, CLONE,
+    COPY, HERE_AS_LENGTH, LIST, LIST_ATTRIBUTES, LONGEST, MAKE_HOLE, MAKE_LINK, MAKE_NAME,
+    MOVE_TO_FREE, ONLY_DATA, OPEN, OPEN_FOLDER_INSIDE, OPEN_NAMELESS, READ, READ_ATTRIBUTE,
+    REAL_PATH, REMOVE, REMOVE_ATTRIBUTE, REMOVE_INSIDE, RENAME, Request, SET_MODE, SET_OWNER,
+    SET_TIMES, SPACE, SYNC, TARGET_OF_LINK, WRITE, WRITE_ATTRIBUTE, WRITE_PARTS
 }
 use std.process.{OsProc, no_shell}
-use std.rt.{c_str, env_block, keep_blame, map_memory, unmap_memory}
+use std.rt.{blamed, c_str, env_block, keep_blame, map_memory, unmap_memory}
 use std.str.is_utf8
 use std.space.{LONGEST_PATH, SystemPath}
-use std.room.Space
+use std.room.Space as Blank
 use std.string.String
 use std.sys
-use std.task.{forget_fd, wait_for, works_alone}
+use std.task.{forget_fd, has_tasks, pause, wait_for, works_alone}
 use std.time.{Duration, Instant, Time}
 use std.vec.Vec
 
 const PAGE: usize = 4096
+const MOST_FILES: u32 = 0x7fff_ffff
 const COPIED_AT_ONCE: usize = 1 << 26
 
 pub enum IoError {
@@ -47,6 +50,13 @@ pub enum IoError {
     Cancelled
     UnexpectedEnd
     NotSupported
+    OtherDevice
+    TooManyLinks
+    FileTooLarge
+    Busy
+    DeviceFailed
+    NotTrusted
+    Garbled
     Other(i32)
 }
 
@@ -77,6 +87,11 @@ fn from_linux(code: i32) -> IoError {
         110 => TimedOut
         125 => Cancelled
         38 | 95 => NotSupported
+        18 => OtherDevice
+        31 | 40 => TooManyLinks
+        27 => FileTooLarge
+        16 | 26 => Busy
+        5 => DeviceFailed
         _ => Other(code)
     }
 }
@@ -102,36 +117,56 @@ fn from_macos(code: i32) -> IoError {
         60 => TimedOut
         89 => Cancelled
         45 | 78 | 102 => NotSupported
+        18 => OtherDevice
+        31 | 62 => TooManyLinks
+        27 => FileTooLarge
+        16 | 26 => Busy
+        5 => DeviceFailed
         _ => Other(code)
+    }
+}
+
+impl IoError {
+    @internal
+    pub fn text(self) -> str {
+        match self {
+            NotFound => "no such file or directory"
+            PermissionDenied => "permission denied"
+            AlreadyExists => "already exists"
+            NotADirectory => "not a directory"
+            IsADirectory => "is a directory"
+            NotEmpty => "directory not empty"
+            NoSpace => "no space left on device"
+            TooManyOpen => "too many open files"
+            BadPath => "invalid path"
+            NotText => "not valid UTF-8 text"
+            BrokenPipe => "broken pipe"
+            ConnectionRefused => "connection refused"
+            ConnectionReset => "connection reset"
+            AddressInUse => "address in use"
+            AddressNotAvailable => "address not available"
+            Unreachable => "network unreachable"
+            MessageTooLong => "message too long"
+            TimedOut => "timed out"
+            Cancelled => "cancelled"
+            UnexpectedEnd => "unexpected end of data"
+            NotSupported => "not supported here"
+            OtherDevice => "not on the same device"
+            TooManyLinks => "too many links"
+            FileTooLarge => "file too large"
+            Busy => "in use"
+            DeviceFailed => "the device failed"
+            NotTrusted => "the other side is not trusted"
+            Garbled => "the other side does not keep to the protocol"
+            Other(_) => "system error"
+        }
     }
 }
 
 impl Display for IoError {
     fn fmt(self, mut out: Fmt) {
-        match self {
-            NotFound => out.write("no such file or directory")
-            PermissionDenied => out.write("permission denied")
-            AlreadyExists => out.write("already exists")
-            NotADirectory => out.write("not a directory")
-            IsADirectory => out.write("is a directory")
-            NotEmpty => out.write("directory not empty")
-            NoSpace => out.write("no space left on device")
-            TooManyOpen => out.write("too many open files")
-            BadPath => out.write("invalid path")
-            NotText => out.write("not valid UTF-8 text")
-            BrokenPipe => out.write("broken pipe")
-            ConnectionRefused => out.write("connection refused")
-            ConnectionReset => out.write("connection reset")
-            AddressInUse => out.write("address in use")
-            AddressNotAvailable => out.write("address not available")
-            Unreachable => out.write("network unreachable")
-            MessageTooLong => out.write("message too long")
-            TimedOut => out.write("timed out")
-            Cancelled => out.write("cancelled")
-            UnexpectedEnd => out.write("unexpected end of data")
-            NotSupported => out.write("not supported here")
-            Other(code) => out.write("system error {code}")
-        }
+        if self is Other(code) { return out.write("system error {code}") }
+        out.write(self.text())
     }
 }
 
@@ -159,12 +194,61 @@ pub fn retrying(attempt: fn() -> isize) -> usize
 fn run(request: Request) -> usize
     fails IoError
 {
-    if !works_alone() { return check(wait_for(request))? }
-    retrying(|| request.directly())?
+    check(attempt(request))?
+}
+
+fn attempt_rarely(request: Request) -> isize {
+    if !works_alone() { return wait_for(request) }
+    loop {
+        let done = request.rarely()
+        if done != sys.INTERRUPTED { return done }
+    }
+}
+
+fn run_rarely(request: Request) -> usize
+    fails IoError
+{
+    let done = attempt_rarely(request)
+    if done < 0 { fail failure_of(request, done) }
+    done as usize
+}
+
+@inline
+fn attempt(request: Request) -> isize {
+    if !works_alone() { return wait_for(request) }
+    loop {
+        let done = request.directly()
+        if done != sys.INTERRUPTED { return done }
+    }
+}
+
+@inline
+fn run_on(request: Request) -> usize
+    fails IoError
+{
+    let done = attempt(request)
+    if done < 0 { fail failed_on(request.at, done) }
+    done as usize
+}
+
+@cold
+@noinline
+fn failed_on(path: usize, done: isize) -> IoError {
+    let error = IoError.from_errno(-done as i32)
+    keep_blame(c_str(path).bytes(), error.text())
+    error
+}
+
+@cold
+@noinline
+fn failure_of(request: Request, done: isize) -> IoError {
+    let error = IoError.from_errno(-done as i32)
+    if request.names_a_path() { keep_blame(c_str(request.at).bytes(), error.text()) }
+    error
 }
 
 @internal
-pub fn blame(path: [u8]) { keep_blame(path) }
+pub fn blame(path: [u8], error: IoError) { keep_blame(path, error.text()) }
 
 @internal
 @inline
@@ -175,8 +259,9 @@ pub fn on_path(path: [u8], attempt: fn() -> isize) -> usize
         let n = attempt()
         if n >= 0 { return n as usize }
         if n != sys.INTERRUPTED {
-            blame(path)
-            fail IoError.from_errno(-n as i32)
+            let error = IoError.from_errno(-n as i32)
+            blame(path, error)
+            fail error
         }
     }
 }
@@ -271,6 +356,13 @@ impl Info {
 }
 
 @derive(Eq, Debug)
+pub struct Space {
+    size: u64
+    free: u64
+    available: u64
+}
+
+@derive(Eq, Debug)
 pub struct DirEntry {
     name: String
     kind: FileKind
@@ -281,8 +373,6 @@ pub struct RawEntry {
     name: Vec<u8>
     kind: FileKind
 }
-
-const UNSUPPORTED: IoError = Other(95)
 
 fn zeroed_from_file(file: File, mut spare: [u8], most: usize) -> usize
     needs Fs
@@ -318,6 +408,11 @@ pub service Fs {
         fails IoError
     {
         match which { Input | Output | Errors => fail NotFound }
+    }
+    fn inherited(number: u32) -> File
+        fails IoError
+    {
+        fail NotFound
     }
     fn close(move file: File)
     fn read(file: File, mut into: [u8]) -> usize
@@ -376,16 +471,128 @@ pub service Fs {
         needs Alloc
         fails IoError
     {
-        let fresh: String = "{path}.fresh"
-        {
-            let file = Fs.open(fresh, Write)?
-            defer Fs.close(move file)
-            Fs.write_all(file, bytes)?
-            Fs.sync(file)?
+        Fs.replace_with(path, |file| Fs.write_all(file, bytes)?)?
+    }
+    fn replace_with<E>(path: str, write: once fn(File) fails E)
+        needs Alloc
+        fails E, IoError
+    {
+        let (path, mode) = target_of_change(path)?
+        let (file, fresh) = open_beside(path, mode)?
+        let written = try write(file)
+        let settled = if written is Ok(_) { try settle(file, mode) } else { Ok(()) }
+        Fs.close(move file)
+        if written is Err(_) || settled is Err(_) { Fs.remove(fresh) else {} }
+        written?
+        settled?
+        if try Fs.rename(fresh, path) is Err(e) {
+            Fs.remove(fresh) else {}
+            fail e
         }
-        Fs.rename(fresh, path)?
         let folder = parent(path).or("")
         Fs.sync_folder(if folder == "" { "." } else { folder })?
+    }
+    @internal
+    fn unguessable() -> u64 { 0 }
+    fn open_with(path: str, mode: Mode, permissions: u32) -> File
+        fails IoError
+    {
+        Fs.open(path, mode)?
+    }
+    fn set_mode_of(file: File, mode: u32)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn create_temporary_file() -> File
+        needs Alloc
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn create_temporary_dir(name: str = "dream") -> String
+        needs Alloc
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn with_temporary_dir<T, E>(body: once fn(String) -> T fails E, name: str = "dream") -> T
+        needs Alloc
+        fails E, IoError
+    {
+        let folder = Fs.create_temporary_dir(name)?
+        let done = try body(folder.clone())
+        Fs.remove_all(folder) else {}
+        done?
+    }
+    fn lock(file: File, shared: bool = false)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn try_lock(file: File, shared: bool = false) -> bool
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn unlock(file: File)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn make_hole(file: File, from: u64, len: u64)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn next_data(file: File, from: u64) -> Option<(u64, u64)>
+        fails IoError
+    {
+        let size = Fs.size(file)?
+        if from >= size { None } else { Some((from, size)) }
+    }
+    fn space(path: str) -> Space
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn set_owner(path: str, owner: Option<u32>, group: Option<u32> = None, of_link: bool = false)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn attribute(path: str, name: str) -> Option<Vec<u8>>
+        needs Alloc
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn attributes(path: str) -> Vec<String>
+        needs Alloc
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn set_attribute(path: str, name: str, value: [u8])
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn remove_attribute(path: str, name: str)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn rename_to_free(from: str, to: str)
+        fails IoError
+    {
+        if try Fs.link_info(to) is Ok(_) { fail AlreadyExists }
+        Fs.rename(from, to)?
+    }
+    fn failed_path() -> String
+        needs Alloc
+    {
+        String.from_utf8_lossy(blamed().to_vec())
     }
     fn seek(file: File, position: u64)
         fails IoError
@@ -406,28 +613,28 @@ pub service Fs {
     fn set_mode(path: str, mode: u32)
         fails IoError
     {
-        fail UNSUPPORTED
+        fail NotSupported
     }
     fn set_times(path: str, accessed: Time, modified: Time)
         fails IoError
     {
-        fail UNSUPPORTED
+        fail NotSupported
     }
     fn read_link(path: str) -> String
         needs Alloc
         fails IoError
     {
-        fail UNSUPPORTED
+        fail NotSupported
     }
     fn create_link(path: str, target: str)
         fails IoError
     {
-        fail UNSUPPORTED
+        fail NotSupported
     }
     fn create_hard_link(path: str, existing: str)
         fails IoError
     {
-        fail UNSUPPORTED
+        fail NotSupported
     }
     fn sync(file: File)
         fails IoError
@@ -593,11 +800,11 @@ pub service Fs {
         defer Fs.close(move source)
         let target = Fs.open(to, Write)?
         defer Fs.close(move target)
-        var block = [0u8; 65536]
+        var block: Blank<u8, 65536> = Blank.new()
         loop {
-            let n = Fs.read(source, mut block)?
+            let n = Fs.read(source, mut block.spare())?
             if n == 0 { break }
-            Fs.write_all(target, block[..n])?
+            Fs.write_all(target, block.filled(n))?
         }
     }
     fn create_dirs(path: str)
@@ -819,6 +1026,58 @@ impl Pages {
     }
 }
 
+const TRIES: u64 = 100
+const ONLY_FOR_US: u32 = 0o600
+
+fn beside(path: str, number: u64) -> String
+    needs Alloc
+{
+    const LONGEST_KEPT: usize = 230
+    let name = file_name(path).or("")
+    if name.len <= LONGEST_KEPT { return "{path}.{number:x}" }
+    join(parent(path).or(""), ".{number:x}")
+}
+
+fn target_of_change(path: str) -> (String, Option<u32>)
+    needs Fs, Alloc
+    fails IoError
+{
+    let info = Fs.link_info(path) catch {
+        NotFound => return (path.to_string(), None)
+        e => fail e
+    }
+    if info.kind != Link { return (path.to_string(), Some(info.mode)) }
+    let there = Fs.real_path(path)?
+    let mode = Fs.info(there)?.mode
+    (move there, Some(mode))
+}
+
+fn open_beside(path: str, mode: Option<u32>) -> (File, String)
+    needs Fs, Alloc
+    fails IoError
+{
+    let permissions = if mode is Some(_) { ONLY_FOR_US } else { 0o666 }
+    for i in 0..TRIES {
+        let fresh = beside(path, Fs.unguessable() +% i)
+        match move try Fs.open_with(fresh, CreateNew, permissions) {
+            Ok(file) => return (move file, move fresh)
+            Err(AlreadyExists) => {}
+            Err(e) => fail e
+        }
+    }
+    fail AlreadyExists
+}
+
+fn settle(file: File, mode: Option<u32>)
+    needs Fs
+    fails IoError
+{
+    if mode is Some(mode) {
+        Fs.set_mode_of(file, mode) catch { NotSupported => {}, e => fail e }
+    }
+    Fs.sync(file)?
+}
+
 fn kind_of_entry(number: u8) -> Option<FileKind> {
     match number {
         0 => None
@@ -854,7 +1113,7 @@ fn parse_info(stat: [u64; 18]) -> Info {
     }
 }
 
-fn open_file(path: [u8], mode: Mode, direct: bool) -> File
+fn open_file(path: [u8], mode: Mode, direct: bool, permissions: u32 = 0o666) -> File
     fails IoError
 {
     let (linux, macos) = match mode {
@@ -866,11 +1125,11 @@ fn open_file(path: [u8], mode: Mode, direct: bool) -> File
     }
     let buffer = SystemPath.of(path)?
     let flags = if on_macos() { macos | 0x100_0000 } else { linux | 0o2000000 }
-    let fd = run(Request {
+    let fd = run_on(Request {
         code: OPEN,
         fd: HERE,
         at: buffer.address(),
-        len: 0o666,
+        len: permissions as usize,
         flags: flags as u32 | if direct { sys.flag_for_direct() } else { 0 }
     })?
     if direct { sys.pass_by_memory(fd) }
@@ -930,6 +1189,77 @@ fn write_parts(file: File, parts: [[u8]], position: Option<u64>)
     }
 }
 
+const FIRST_PAUSE: u64 = 1_000_000
+const LONGEST_PAUSE: u64 = 50_000_000
+const TOO_SMALL: isize = -34
+const OF_USERS: str = "user."
+
+fn lock_of(shared: bool) -> usize { if shared { sys.LOCK_SHARED } else { sys.LOCK_ALONE } }
+
+fn place_for_temporary() -> str {
+    if on_windows() {
+        let env = OsEnv {}
+        for name in ["TMP", "TEMP", "USERPROFILE"] {
+            if env.get(name) is Some(folder) && !folder.is_empty() { return folder }
+        }
+        return "C:/Windows/Temp"
+    }
+    let named = OsEnv {}.get("TMPDIR").or("")
+    if named.starts_with("/") { named.strip_suffix("/").or(named) } else { "/tmp" }
+}
+
+fn name_of_attribute(name: str) -> SystemPath
+    fails IoError
+{
+    let known = ["user.", "trusted.", "security.", "system."]
+    if on_macos() || known.iter().any(|k| name.starts_with(k)) {
+        return SystemPath.of(name.bytes())?
+    }
+    SystemPath.joined(OF_USERS.bytes(), name.bytes())?
+}
+
+impl OsFs {
+    fn clone(self, from: str, to: str) -> bool {
+        let source = SystemPath.of(from.bytes()) else { return false }
+        let target = SystemPath.of(to.bytes()) else { return false }
+        attempt_rarely(Request {
+            code: CLONE,
+            fd: HERE,
+            at: source.address(),
+            extra: target.address()
+        }) >= 0
+    }
+}
+
+fn pour(source: File, target: File, size: u64)
+    fails IoError
+{
+    const AT_ONCE: usize = 0x4000_0000
+    provide Fs = OsFs {}
+    var copied = 0u64
+    loop {
+        let done = attempt(Request {
+            code: COPY,
+            fd: source.fd,
+            extra: target.fd as usize,
+            len: AT_ONCE
+        })
+        if done == 0 && (copied > 0 || on_macos()) { return }
+        if done <= 0 {
+            if done < 0 && !sys.cannot_copy_between(done) { check(done)? }
+            break
+        }
+        copied += done as u64
+        if copied == size { return }
+    }
+    var block: Blank<u8, 65536> = Blank.new()
+    loop {
+        let n = Fs.read(source, mut block.spare())?
+        if n == 0 { return }
+        Fs.write_all(target, block.filled(n))?
+    }
+}
+
 @root
 impl Fs for OsFs {
     fn only_fills(self) -> bool { true }
@@ -939,8 +1269,8 @@ impl Fs for OsFs {
         fails IoError
     {
         let from = SystemPath.of(path.bytes())?
-        var place: Space<u8, LONGEST_PATH> = Space.new()
-        let size = run(Request {
+        var place: Blank<u8, LONGEST_PATH> = Blank.new()
+        let size = run_on(Request {
             code: REAL_PATH,
             fd: HERE,
             at: from.address(),
@@ -964,40 +1294,273 @@ impl Fs for OsFs {
     {
         open_file(path.bytes(), mode, true)?
     }
+    fn open_with(self, path: str, mode: Mode, permissions: u32) -> File
+        fails IoError
+    {
+        open_file(path.bytes(), mode, false, permissions)?
+    }
+    fn unguessable(self) -> u64 {
+        var number = [0u64]
+        let at = addr_of_mut(mut number).address()
+        while sys.random(at, 8) != 8 {}
+        number[0]
+    }
+    fn create_temporary_file(self) -> File
+        needs Alloc
+        fails IoError
+    {
+        let folder = place_for_temporary()
+        let buffer = SystemPath.of(folder.bytes())?
+        let fd = attempt_rarely(Request { code: OPEN_NAMELESS, fd: HERE, at: buffer.address() })
+        if fd >= 0 { return File { fd: fd as i32 } }
+        if !sys.has_no_nameless(fd) { check(fd)? }
+        for _ in 0..TRIES {
+            let path: String = "{folder}/dream.{self.unguessable():x}"
+            match move try self.open_with(path, CreateNew, ONLY_FOR_US) {
+                Ok(file) => {
+                    self.remove(path) else {}
+                    return move file
+                }
+                Err(AlreadyExists) => {}
+                Err(e) => fail e
+            }
+        }
+        fail AlreadyExists
+    }
+    fn create_temporary_dir(self, name: str) -> String
+        needs Alloc
+        fails IoError
+    {
+        for _ in 0..TRIES {
+            let path: String = "{place_for_temporary()}/{name}.{self.unguessable():x}"
+            let buffer = SystemPath.of(path.bytes())?
+            let request = Request {
+                code: CREATE_FOLDER,
+                fd: HERE,
+                at: buffer.address(),
+                len: 0o700
+            }
+            match try run_on(request) {
+                Ok(_) => return if on_windows() { path.replace("\\", "/") } else { move path }
+                Err(AlreadyExists) => {}
+                Err(e) => fail e
+            }
+        }
+        fail AlreadyExists
+    }
+    fn lock(self, file: File, shared: bool)
+        fails IoError
+    {
+        if !has_tasks() {
+            retrying(|| sys.lock_file(file.fd as usize, lock_of(shared)))?
+            return
+        }
+        var turn = FIRST_PAUSE
+        while !self.try_lock(file, shared)? {
+            pause(turn)?
+            turn = min(turn * 2, LONGEST_PAUSE)
+        }
+    }
+    fn try_lock(self, file: File, shared: bool) -> bool
+        fails IoError
+    {
+        let done = sys.lock_file(file.fd as usize, lock_of(shared) | sys.LOCK_AT_ONCE)
+        if done == sys.again() { return false }
+        check(done)?
+        true
+    }
+    fn unlock(self, file: File)
+        fails IoError
+    {
+        check(sys.lock_file(file.fd as usize, sys.LOCK_END))?
+    }
+    fn make_hole(self, file: File, from: u64, len: u64)
+        fails IoError
+    {
+        if len == 0 { return }
+        run_rarely(Request { code: MAKE_HOLE, fd: file.fd, at: from as usize, len: len as usize })?
+    }
+    fn next_data(self, file: File, from: u64) -> Option<(u64, u64)>
+        fails IoError
+    {
+        let fd = file.fd as usize
+        let start = sys.next_stretch(fd, from as usize, true)
+        if sys.is_past_the_last(start) { return None }
+        let end = check(sys.next_stretch(fd, check(start)?, false))?
+        Some((start as u64, end as u64))
+    }
+    fn space(self, path: str) -> Space
+        fails IoError
+    {
+        let buffer = SystemPath.of(path.bytes())?
+        var facts = [0u64; 4]
+        let into = addr_of_mut(mut facts)
+        run_rarely(Request {
+            code: SPACE,
+            fd: HERE,
+            at: buffer.address(),
+            extra: into.address()
+        })?
+        let [block, size, free, available] = into.load()
+        let bytes = |blocks: u64| blocks.checked_mul(block).or(0xffff_ffff_ffff_ffff)
+        Space { size: bytes(size), free: bytes(free), available: bytes(available) }
+    }
+    fn set_mode_of(self, file: File, mode: u32)
+        fails IoError
+    {
+        check(sys.set_mode_of_file(file.fd as usize, mode))?
+    }
+    fn set_owner(self, path: str, owner: Option<u32>, group: Option<u32>, of_link: bool)
+        fails IoError
+    {
+        const AS_IT_IS: u32 = 0xffff_ffff
+        let buffer = SystemPath.of(path.bytes())?
+        run_rarely(Request {
+            code: SET_OWNER,
+            fd: HERE,
+            at: buffer.address(),
+            len: owner.or(AS_IT_IS) as usize,
+            extra: group.or(AS_IT_IS) as usize,
+            flags: of_link as u32
+        })?
+    }
+    fn attribute(self, path: str, name: str) -> Option<Vec<u8>>
+        needs Alloc
+        fails IoError
+    {
+        let (path, name) = (SystemPath.of(path.bytes())?, name_of_attribute(name)?)
+        var value: Vec<u8> = Vec.with_capacity(256)
+        loop {
+            let request = Request {
+                code: READ_ATTRIBUTE,
+                fd: HERE,
+                at: path.address(),
+                payload: name.address(),
+                extra: value.spare().address(),
+                len: value.capacity()
+            }
+            let size = attempt_rarely(request)
+            if sys.is_missing_attribute(size) { return None }
+            if size == TOO_SMALL {
+                value = Vec.with_capacity(value.capacity() * 8)
+                continue
+            }
+            if size < 0 { fail failure_of(request, size) }
+            assert size as usize <= value.cap
+            value.set_len(size as usize)
+            return Some(move value)
+        }
+    }
+    fn attributes(self, path: str) -> Vec<String>
+        needs Alloc
+        fails IoError
+    {
+        let path = SystemPath.of(path.bytes())?
+        var names: Vec<u8> = Vec.with_capacity(1024)
+        loop {
+            let request = Request {
+                code: LIST_ATTRIBUTES,
+                fd: HERE,
+                at: path.address(),
+                extra: names.spare().address(),
+                len: names.capacity()
+            }
+            let size = attempt_rarely(request)
+            if size == TOO_SMALL {
+                names = Vec.with_capacity(names.capacity() * 8)
+                continue
+            }
+            if size < 0 { fail failure_of(request, size) }
+            assert size as usize <= names.cap
+            names.set_len(size as usize)
+            break
+        }
+        var found: Vec<String> = []
+        for name in names.split(0) {
+            if name.len == 0 { continue }
+            let text = String.from_utf8_lossy(name.to_vec())
+            found.push(if on_macos() {
+                move text
+            } else {
+                text.strip_prefix(OF_USERS).or(text).to_string()
+            })
+        }
+        found
+    }
+    fn set_attribute(self, path: str, name: str, value: [u8])
+        fails IoError
+    {
+        let (path, name) = (SystemPath.of(path.bytes())?, name_of_attribute(name)?)
+        run_rarely(Request {
+            code: WRITE_ATTRIBUTE,
+            fd: HERE,
+            at: path.address(),
+            payload: name.address(),
+            extra: slice_ptr(value).address(),
+            len: value.len
+        })?
+    }
+    fn remove_attribute(self, path: str, name: str)
+        fails IoError
+    {
+        let (path, name) = (SystemPath.of(path.bytes())?, name_of_attribute(name)?)
+        run_rarely(Request {
+            code: REMOVE_ATTRIBUTE,
+            fd: HERE,
+            at: path.address(),
+            payload: name.address()
+        })?
+    }
+    fn rename_to_free(self, from: str, to: str)
+        fails IoError
+    {
+        let (a, b) = (SystemPath.of(from.bytes())?, SystemPath.of(to.bytes())?)
+        run_rarely(Request { code: MOVE_TO_FREE, fd: HERE, at: a.address(), extra: b.address() })?
+    }
     fn copy(self, from: str, to: str)
         fails IoError
     {
         let source = self.open(from, Read)?
         defer self.close(move source)
-        let target = self.open(to, Write)?
+        let about = self.info_of(source)?
+        if about.kind is Directory {
+            blame(from.bytes(), IsADirectory)
+            fail IsADirectory
+        }
+        if on_macos() && self.clone(from, to) { return }
+        let (linux, macos) = (0o2000101u32, 0x100_0201u32)
+        let place = SystemPath.of(to.bytes())?
+        let fd = run_on(Request {
+            code: OPEN,
+            fd: HERE,
+            at: place.address(),
+            len: (about.mode & 0o777) as usize,
+            flags: if on_macos() { macos } else { linux }
+        })?
+        let target = File { fd: fd as i32 }
         defer self.close(move target)
-        var copied = false
-        loop {
-            let request = Request {
-                code: COPY,
-                fd: source.fd,
-                at: target.fd as usize,
-                len: COPIED_AT_ONCE
-            }
-            let n = run(request) else { break }
-            if n == 0 && copied { return }
-            if n == 0 { break }
-            copied = true
-        }
-        var block: Space<u8, 65536> = Space.new()
-        loop {
-            let n = self.read(source, mut block.spare())?
-            if n == 0 { break }
-            var written = 0usize
-            while written < n {
-                written += self.write(target, block.filled(n)[written..])?
-            }
-        }
+        let before = self.info_of(target)?
+        if before.is_same_file(about) { return }
+        if before.kind is Regular && before.size > 0 { self.cut(target, 0)? }
+        pour(source, target, about.size)?
+    }
+    fn remove_all_raw(self, path: [u8])
+        needs Alloc
+        fails IoError
+    {
+        remove_tree(path)?
     }
     fn standard(self, which: Standard) -> File
         fails IoError
     {
         File { fd: match which { Input => 0, Output => 1, Errors => 2 } }
+    }
+    fn inherited(self, number: u32) -> File
+        fails IoError
+    {
+        if number < 3 || number > MOST_FILES { fail NotFound }
+        if sys.take_inherited(number as usize) < 0 { fail NotFound }
+        File { fd: number as i32 }
     }
     fn close(self, move file: File) {
         let File { fd } = move file
@@ -1053,13 +1616,28 @@ impl Fs for OsFs {
     {
         self.info_raw(path.bytes())?
     }
+    fn exists(self, path: str) -> bool {
+        let buffer = SystemPath.of(path.bytes()) else { return false }
+        var stat: Blank<u64, 18> = Blank.new()
+        attempt(Request {
+            code: DESCRIBE,
+            fd: HERE,
+            at: buffer.address(),
+            extra: stat.start().address()
+        }) == 0
+    }
     fn info_raw(self, path: [u8]) -> Info
         fails IoError
     {
         let buffer = SystemPath.of(path)?
         var stat = [0u64; 18]
         let into = addr_of_mut(mut stat)
-        run(Request { code: DESCRIBE, fd: HERE, at: buffer.address(), extra: into.address() })?
+        run_on(Request {
+            code: DESCRIBE,
+            fd: HERE,
+            at: buffer.address(),
+            extra: into.address()
+        })?
         parse_info(into.load())
     }
     fn link_info(self, path: str) -> Info
@@ -1073,7 +1651,12 @@ impl Fs for OsFs {
         let buffer = SystemPath.of(path)?
         var stat = [0u64; 18]
         let into = addr_of_mut(mut stat)
-        run(Request { code: DESCRIBE_LINK, fd: HERE, at: buffer.address(), extra: into.address() })?
+        run_on(Request {
+            code: DESCRIBE_LINK,
+            fd: HERE,
+            at: buffer.address(),
+            extra: into.address()
+        })?
         parse_info(into.load())
     }
     fn info_of(self, file: File) -> Info
@@ -1088,7 +1671,12 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path.bytes())?
-        run(Request { code: SET_MODE, fd: HERE, at: buffer.address(), flags: mode })?
+        run_on(Request {
+            code: SET_MODE,
+            fd: HERE,
+            at: buffer.address(),
+            flags: mode
+        })?
     }
     fn set_times(self, path: str, accessed: Time, modified: Time)
         fails IoError
@@ -1100,7 +1688,7 @@ impl Fs for OsFs {
             modified.seconds,
             modified.nanos as i64
         ]
-        run(Request {
+        run_on(Request {
             code: SET_TIMES,
             fd: HERE,
             at: buffer.address(),
@@ -1112,8 +1700,8 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path.bytes())?
-        var place: Space<u8, LONGEST_PATH> = Space.new()
-        let size = run(Request {
+        var place: Blank<u8, LONGEST_PATH> = Blank.new()
+        let size = run_on(Request {
             code: TARGET_OF_LINK,
             fd: HERE,
             at: buffer.address(),
@@ -1187,13 +1775,13 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path)?
-        run(Request { code: REMOVE, fd: HERE, at: buffer.address() })?
+        run_on(Request { code: REMOVE, fd: HERE, at: buffer.address() })?
     }
     fn rename(self, from: str, to: str)
         fails IoError
     {
         let (a, b) = (SystemPath.of(from.bytes())?, SystemPath.of(to.bytes())?)
-        run(Request {
+        run_on(Request {
             code: RENAME,
             fd: HERE,
             at: a.address(),
@@ -1205,7 +1793,12 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path.bytes())?
-        run(Request { code: CREATE_FOLDER, fd: HERE, at: buffer.address(), len: 0o777 })?
+        run_on(Request {
+            code: CREATE_FOLDER,
+            fd: HERE,
+            at: buffer.address(),
+            len: 0o777
+        })?
     }
     fn remove_dir(self, path: str)
         fails IoError
@@ -1216,7 +1809,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path)?
-        run(Request { code: REMOVE, fd: HERE, at: buffer.address(), flags: A_FOLDER })?
+        run_on(Request { code: REMOVE, fd: HERE, at: buffer.address(), flags: A_FOLDER })?
     }
     fn entries(self, path: str) -> Vec<DirEntry>
         needs Alloc
@@ -1233,7 +1826,7 @@ impl Fs for OsFs {
         fails IoError
     {
         let buffer = SystemPath.of(path)?
-        let fd = run(Request {
+        let fd = run_on(Request {
             code: OPEN,
             fd: HERE,
             at: buffer.address(),
@@ -1244,6 +1837,184 @@ impl Fs for OsFs {
         read_entries(fd, mut found)?
         found.sort_by(|a, b| a.name.cmp(b.name))
         found
+    }
+}
+
+struct Level {
+    fd: i32
+    name: usize = 0
+    next: usize = 0
+    id: Option<(u64, u64)> = None
+    folders: Vec<u8> = []
+}
+
+const MOST_OPEN_LEVELS: usize = 64
+const MOST_REFILLED: usize = 1000
+
+fn folder_behind(fd: i32) -> (u64, u64)
+    fails IoError
+{
+    var stat = [0u64; 18]
+    let into = addr_of_mut(mut stat)
+    check(sys.describe_file(fd as usize, into.address()))?
+    let facts = sys.facts_in(into.load())
+    (facts.device, facts.inode)
+}
+
+struct Removal {
+    levels: Vec<Level> = []
+    refilled: usize = 0
+}
+
+fn ignoring_missing(done: isize) -> bool
+    fails IoError
+{
+    if done >= 0 { return true }
+    match IoError.from_errno(-done as i32) {
+        NotFound => true
+        IsADirectory | NotADirectory | TooManyLinks | NotEmpty | AlreadyExists => false
+        e => fail e
+    }
+}
+
+fn remove_name(folder: i32, name: usize, flags: u32) -> bool
+    fails IoError
+{
+    let done = attempt_rarely(Request { code: REMOVE_INSIDE, fd: folder, at: name, flags })
+    ignoring_missing(done)?
+}
+
+impl Removal {
+    fn top(self) -> usize { self.levels.len - 1 }
+    fn descend(mut self, name: usize, place: usize) -> bool
+        needs Alloc
+        fails IoError
+    {
+        let above = self.levels[self.top()].fd
+        let fd = attempt_rarely(Request { code: OPEN_FOLDER_INSIDE, fd: above, at: name })
+        if fd < 0 { return ignoring_missing(fd)? }
+        self.levels.push(Level { fd: fd as i32, name: place })
+        if self.levels.len > MOST_OPEN_LEVELS {
+            let far = self.levels.len - MOST_OPEN_LEVELS - 1
+            let left = self.levels[far].fd
+            self.levels[far].id = Some(folder_behind(left)?)
+            sys.close(left as usize)
+            self.levels[far].fd = -1
+        }
+        true
+    }
+    fn empty(mut self, block: usize)
+        needs Alloc
+        fails IoError
+    {
+        let top = self.top()
+        let fd = self.levels[top].fd
+        loop {
+            let n = run(Request { code: LIST, fd, at: block, len: LISTING_BYTES })?
+            var at = block
+            while at < block + n {
+                let entry = at
+                at += sys.size_of_entry(entry)
+                if sys.is_left_empty(entry) { continue }
+                let place = sys.name_of_entry(entry)
+                let name = c_str(place)
+                if name == "." || name == ".." { continue }
+                if sys.kind_of_entry(entry) == 4 || !remove_name(fd, place, 0)? {
+                    self.levels[top].folders.extend(name.bytes())
+                    self.levels[top].folders.push(0)
+                }
+            }
+            if n == 0 || sys.was_the_end(block, LISTING_BYTES) { return }
+        }
+    }
+    fn return_above(mut self) -> usize
+        fails IoError
+    {
+        let top = self.top()
+        let (fd, name) = (self.levels[top].fd, self.levels[top].name)
+        if self.levels[top - 1].id is Some(id) {
+            let up = [b'.', b'.', 0]
+            let above = check(sys.open_folder_inside(fd as usize, slice_ptr(up).address()))? as i32
+            self.levels[top - 1].fd = above
+            self.levels[top - 1].id = None
+            if folder_behind(above)? != id { fail Busy }
+        }
+        sys.close(fd as usize)
+        self.levels.pop()
+        slice_ptr(self.levels[top - 1].folders).address() + name
+    }
+    fn run(mut self, block: usize)
+        needs Alloc
+        fails IoError
+    {
+        self.empty(block)?
+        loop {
+            let top = self.top()
+            let next = self.levels[top].next
+            if next < self.levels[top].folders.len {
+                let name = slice_ptr(self.levels[top].folders).address() + next
+                self.levels[top].next += c_str(name).len + 1
+                if self.descend(name, next)? {
+                    if self.top() > top { self.empty(block)? }
+                } else if !remove_name(self.levels[top].fd, name, 0)? {
+                    fail Busy
+                }
+                continue
+            }
+            if top == 0 { return }
+            let name = self.return_above()?
+            if !remove_name(self.levels[top - 1].fd, name, A_FOLDER)? {
+                self.refilled += 1
+                if self.refilled > MOST_REFILLED { fail NotEmpty }
+                self.levels[top - 1].next = name - slice_ptr(self.levels[top - 1].folders).address()
+            }
+        }
+    }
+    fn blame(self, path: [u8], error: IoError) {
+        provide Alloc = Heap {}
+        var whole = path.to_vec()
+        for i in 1..self.levels.len {
+            whole.push(b'/')
+            let names = slice_ptr(self.levels[i - 1].folders).address()
+            whole.extend(c_str(names + self.levels[i].name).bytes())
+        }
+        blame(whole, error)
+    }
+    fn close(self) {
+        for level in self.levels { if level.fd >= 0 { sys.close(level.fd as usize) } }
+    }
+}
+
+fn remove_tree(path: [u8])
+    needs Alloc
+    fails IoError
+{
+    const TRIES: usize = 8
+    let whole = SystemPath.of(path)?
+    var block: Blank<u64, 4096> = Blank.new()
+    for i in 1..=TRIES {
+        let first = Request { code: OPEN_FOLDER_INSIDE, fd: HERE, at: whole.address() }
+        let fd = attempt_rarely(first)
+        if fd < 0 {
+            if ignoring_missing(fd)? { fail failure_of(first, fd) }
+            run_on(Request { code: REMOVE, fd: HERE, at: whole.address() })?
+            return
+        }
+        var removal = Removal { levels: [Level { fd: fd as i32 }] }
+        let done = try removal.run(block.start().address())
+        if done is Err(e) { removal.blame(path, e) }
+        removal.close()
+        done?
+        match try run_on(Request {
+            code: REMOVE,
+            fd: HERE,
+            at: whole.address(),
+            flags: A_FOLDER
+        }) {
+            Ok(_) => return
+            Err(NotEmpty) if i < TRIES => {}
+            Err(e) => fail e
+        }
     }
 }
 
@@ -1262,7 +2033,7 @@ fn read_entries(fd: usize, mut found: Vec<RawEntry>)
     needs Alloc
     fails IoError
 {
-    var block: Space<u64, 4096> = Space.new()
+    var block: Blank<u64, 4096> = Blank.new()
     let base = block.start().address()
     loop {
         let n = run(Request { code: LIST, fd: fd as i32, at: base, len: LISTING_BYTES })?
@@ -2163,5 +2934,5 @@ test "names that are no text" {
     Fs.remove_all(folder)?
     expect !Fs.exists(folder)
     provide Fs = MemFs {}
-    expect try Fs.open_raw(name) is Err(NotText) && try Fs.read_link("x") is Err(Other(95))
+    expect try Fs.open_raw(name) is Err(NotText) && try Fs.read_link("x") is Err(NotSupported)
 }

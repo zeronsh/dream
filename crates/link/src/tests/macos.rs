@@ -224,7 +224,7 @@ fn thread_block_scratch_stacks_and_entry_stack() {
         a.load(LDR_X, Reg::X10, Mem::Off(Reg::X27, 16));
         a.store(STRB, Reg::X9, Mem::base(Reg::X10));
     });
-    assert_eq!(c.run().0, 128 + 10);
+    assert_eq!(c.run(), (101, "".into(), "panic: out of memory: a text is longer than the room for texts\n".into()));
 }
 
 #[test]

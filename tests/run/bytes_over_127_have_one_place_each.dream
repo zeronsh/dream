@@ -1,0 +1,14 @@
+@noinline
+fn pick(i: u64) -> u8
+    requires i < 24
+{
+    b"0123456789abcdefghi\x80\xc3u"[i as usize]
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let b = b"\x80\xff"
+    Out.println("{b.len} {b[1]} {pick(20)} {pick(21)}")
+    Out.println("{pick(min(args.len, 1) as u64 + 21)}")
+}

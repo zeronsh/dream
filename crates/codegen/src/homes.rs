@@ -20,6 +20,7 @@ pub struct Homes {
     passed: Vec<(VReg, VReg, f32)>,
     read: Vec<f32>,
     known: Vec<Lives>,
+    entered: Vec<(VReg, MBlock)>,
 }
 
 fn passed<M: Machine>(f: &MFunc<M>) -> Vec<(VReg, VReg, f32)> {
@@ -54,10 +55,9 @@ impl Homes {
         let blocks = live.start.len() - 1;
         let mut present = BitSet::new(blocks);
         present.insert(live.def_block[v.0 as usize].0 as usize);
-        for b in 0..blocks {
-            if live.at(MBlock(b as u32)).binary_search_by_key(&v, |l| l.v).is_ok() {
-                present.insert(b);
-            }
+        let from = self.entered.partition_point(|e| e.0 < v);
+        for e in self.entered[from..].iter().take_while(|e| e.0 == v) {
+            present.insert(e.1.0 as usize);
         }
         self.present.insert(v, present);
     }
@@ -111,6 +111,8 @@ impl Homes {
             }
             self.passed = passed(f);
             self.passed.sort_by_key(|p| p.0);
+            self.entered = f.blocks.ids().flat_map(|b| live.at(b).iter().map(move |l| (l.v, b))).collect();
+            self.entered.sort_unstable();
         }
         match self.known[v.0 as usize] {
             Lives::InRegisters => return false,

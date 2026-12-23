@@ -86,6 +86,9 @@ impl Checker<'_> {
                     if whole.lo <= span.lo && span.hi <= whole.hi {
                         let mut c = self.s.state.cells[l.0 as usize];
                         self.take(&mut c, Path::ROOT, span, true);
+                        if let Some(homes) = self.homes.as_mut() {
+                            homes.lasting.insert(l.0 as usize);
+                        }
                         self.s.state.set(l.0 as usize, c);
                     }
                 }

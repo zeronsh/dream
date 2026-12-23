@@ -1,11 +1,12 @@
 use std.address.{Address, Ip}
-use std.dns.{Failure, Resolver, is_name}
+use std.dns.{Failure, Record, RecordKind, Resolver, is_name, reverse_name}
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, on_macos, on_windows, slice_ptr}
-use std.os.IoError
+use std.os.{File, Fs, IoError, OsEnv, blame}
 use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MESSAGE}
+use std.room.Space
 use std.sync.Confined
 use std.sys
-use std.task.{forget_fd, is_alone_in_real_time, perform, wait_for_any}
+use std.task.{forget_fd, is_alone_in_real_time, perform, wait_for_any, wait_ready, works_alone}
 use std.time.{Duration, seconds}
 use std.windows
 
@@ -13,16 +14,20 @@ const STREAM: usize = 1
 const DATAGRAMS: usize = 2
 const CLOSE_ON_EXEC: u32 = 0o2000000
 const NO_SIGNAL: u32 = 0x4000
+const MOST_INHERITED: usize = 1024
 
 @sealed
 pub linear struct Socket {
     fd: i32
+    session: usize = 0
     thread: Confined = Confined {}
 }
 
 @sealed
 pub linear struct Listener {
     fd: i32
+    local: bool = false
+    secure: bool = false
     thread: Confined = Confined {}
 }
 
@@ -30,6 +35,52 @@ pub linear struct Listener {
 pub linear struct Post {
     fd: i32
     thread: Confined = Confined {}
+}
+
+pub enum Handle {
+    Stream(view Socket)
+    Listening(view Listener)
+    Datagrams(view Post)
+}
+
+pub enum Setting {
+    NoDelay(bool)
+    KeepAlive(Option<Duration>)
+    AnswerWithin(Duration)
+    LingerFor(Option<Duration>)
+    SendRoom(usize)
+    ReceiveRoom(usize)
+    Hops(u8)
+    Class(u8)
+    Broadcasts(bool)
+    MulticastHops(u8)
+    MulticastEcho(bool)
+    MulticastFrom(u32)
+}
+
+@derive(Eq, Debug)
+pub struct Peer {
+    user: u32
+    group: u32
+    process: Option<u32>
+}
+
+@derive(Eq, Debug)
+pub struct Interface {
+    name: String
+    number: u32
+    is_up: bool
+    is_loopback: bool
+    mtu: u32
+    hardware: Option<[u8; 6]>
+    addresses: Vec<(Ip, u8)>
+}
+
+pub struct Security {
+    cipher: str
+    host: String
+    protocol: String
+    certificate: Vec<u8>
 }
 
 @lang("Net")
@@ -50,7 +101,7 @@ pub service Net {
         fails IoError
     fn close(move socket: Socket)
     fn unlisten(move listener: Listener)
-    fn bind(at: Address) -> Post
+    fn bind(at: Address, shared: bool = false) -> Post
         fails IoError
     fn send(post: Post, bytes: [u8], to: Address)
         fails IoError
@@ -70,6 +121,100 @@ pub service Net {
         needs Alloc
         fails IoError
 
+    fn listen_at(path: str, permissions: u32 = 0o777) -> Listener
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn connect_at(path: str) -> Socket
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn pair() -> (Socket, Socket)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn peer(socket: Socket) -> Peer
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn pass(socket: Socket, file: File, note: [u8] = b"\0")
+        requires note.len > 0
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn take_passed(socket: Socket, mut note: [u8]) -> (usize, Option<File>)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn set(of: Handle, setting: Setting)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn join(post: Post, group: Ip, interface: u32 = 0)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn leave(post: Post, group: Ip, interface: u32 = 0)
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn interfaces() -> Vec<Interface>
+        needs Alloc
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn records(name: str, kind: RecordKind) -> Vec<Record>
+        needs Alloc
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn names_of(ip: Ip) -> Vec<String>
+        needs Alloc
+        fails IoError
+    {
+        var names: Vec<String> = []
+        for record in Net.records(reverse_name(ip), Pointer)? {
+            if record is Pointer(name) { names.push(name.clone()) }
+        }
+        names
+    }
+
+    fn secure(move socket: Socket, host: Option<str>) -> Socket
+        fails IoError
+    {
+        Net.close(move socket)
+        blame(b"TLS needs `provide Net = Tls {..}`", NotSupported)
+        fail NotSupported
+    }
+    fn listen_secure(at: Address, shared: bool = false) -> Listener
+        fails IoError
+    {
+        blame(b"TLS needs `provide Net = Tls {..}`", NotSupported)
+        fail NotSupported
+    }
+    fn security(socket: Socket) -> Option<Security>
+        needs Alloc
+    {
+        None
+    }
+    fn dial_secure(host: str, port: u16, limit: Duration = seconds(30)) -> Socket
+        needs Alloc
+        fails IoError
+    {
+        Net.secure(Net.dial(host, port, limit)?, Some(host))?
+    }
+
     @internal
     fn only_fills() -> bool { false }
     fn write_all(socket: Socket, bytes: [u8])
@@ -82,6 +227,14 @@ pub service Net {
             at += n
         }
     }
+    fn send_file(socket: Socket, file: File, from: u64, len: u64) -> u64
+        needs Fs
+        fails IoError
+        ensures result <= len
+    {
+        send_by_reading(socket, file, from, len)?
+    }
+    fn inherited(place: usize = 0) -> Option<Listener> { None }
     fn read_exact(socket: Socket, mut into: [u8])
         fails IoError
     {
@@ -121,6 +274,40 @@ pub service Net {
         }
         fail problem
     }
+}
+
+fn has_local_name(fd: usize) -> bool {
+    var words = [0u64; 16]
+    let at = addr_of_mut(mut words)
+    sys.name_of_socket(fd, false, at.address(), 128) >= 0 && sys.is_local_name(at.load()[0])
+}
+
+@internal
+pub fn read_part(file: File, from: u64, most: usize, mut room: [u8]) -> usize
+    needs Fs
+    fails IoError
+    ensures result <= most && result <= room.len
+{
+    Fs.read_from(file, from, mut room[..min(most, room.len)])?
+}
+
+fn send_by_reading(socket: Socket, file: File, from: u64, len: u64) -> u64
+    needs Net, Fs
+    fails IoError
+    ensures result <= len
+{
+    var block: Space<u8, 65536> = Space.new()
+    var sent = 0u64
+    while sent < len
+        invariant sent <= len
+    {
+        let most = min(len - sent, 65536) as usize
+        let n = read_part(file, from + sent, most, mut block.spare())?
+        if n == 0 { break }
+        Net.write_all(socket, block.filled(n))?
+        sent += n as u64
+    }
+    sent
 }
 
 const SETTINGS: str = "/etc/resolv.conf"
@@ -206,7 +393,157 @@ fn name_at(fd: i32, far: bool) -> Address
         addr_of_mut(mut words).address(),
         addr_of_mut(mut len).address()
     ))?
+    if !sys.is_inet_name(words[0]) { fail NotSupported }
     decode(words)
+}
+
+@internal
+pub struct LocalName {
+    words: [u64; 14] = [0; 14]
+    len: usize = 0
+}
+
+impl LocalName {
+    pub fn of(path: str) -> LocalName
+        fails IoError
+    {
+        if path.len == 0 || path.len > sys.longest_local_name() || path.bytes().contains(0) {
+            blame(path.bytes(), BadPath)
+            fail BadPath
+        }
+        var name = LocalName { len: path.len + 3 }
+        let at = addr_of_mut(mut name.words).cast<u8>()
+        at.cast<[u8; 2]>().store(sys.start_of_local_name(name.len))
+        at.add(2).copy_from(slice_ptr(path.bytes()), path.len)
+        name
+    }
+    pub fn address(self) -> usize { slice_ptr(self.words).address() }
+    fn path(self) -> usize { self.address() + 2 }
+}
+
+fn is_left_behind(name: LocalName) -> bool {
+    const SOCKETS: u32 = 12
+    var stat = [0u64; 18]
+    let into = addr_of_mut(mut stat)
+    if sys.describe_entry(sys.HERE, name.path(), into.address()) < 0 { return false }
+    if sys.mode_of(into.load()) >> 12 & 15 != SOCKETS { return false }
+    let fd = sys.create_local_socket(DATAGRAMS)
+    if fd < 0 { return false }
+    defer sys.close(fd as usize)
+    let result = sys.connect_at_once(fd as usize, name.address(), name.len)
+    result < 0 && IoError.from_errno(-result as i32) is ConnectionRefused
+}
+
+fn remove_local_name(fd: i32) {
+    var name = [0u64; 14]
+    let at = addr_of_mut(mut name).address()
+    var len = [112u32]
+    let into = addr_of_mut(mut len).address()
+    let result = sys.name_of_socket(fd as usize, false, at, into)
+    if result >= 0 && sys.is_local_name(name[0]) { sys.remove(at + 2) }
+}
+
+fn tune(fd: usize, which: sys.Tuning, value: i32)
+    fails IoError
+{
+    let given = [value]
+    checked(sys.tune(fd, which, false, slice_ptr(given).address(), 4))?
+}
+
+fn tune_ip(fd: usize, which: sys.Tuning, value: i32)
+    fails IoError
+{
+    let v6 = !(name_at(fd as i32, false)?.ip is V4(_))
+    let given = [value]
+    checked(sys.tune(fd, which, v6, slice_ptr(given).address(), 4))?
+}
+
+fn whole_seconds(time: Duration) -> i32 {
+    max(min((time.nanos +| 999_999_999) / 1_000_000_000, 32767), 1) as i32
+}
+
+fn apply(fd: usize, setting: Setting)
+    fails IoError
+{
+    match setting {
+        NoDelay(on) => tune(fd, SendsAtOnce, on as i32)?
+        KeepAlive(None) => tune(fd, KeepsAlive, 0)?
+        KeepAlive(Some(idle)) => {
+            let first = whole_seconds(idle)
+            tune(fd, AliveAfter, first)?
+            tune(fd, AliveEvery, max(first / 5, 1))?
+            tune(fd, AliveCount, 5)?
+            tune(fd, KeepsAlive, 1)?
+        }
+        AnswerWithin(limit) => {
+            tune(fd, AnswerLimit, max(limit.nanos / sys.unit_of_answer_limit(), 1) as i32)?
+        }
+        LingerFor(limit) => {
+            let given = [
+                limit.is_some() as i32,
+                if limit is Some(time) { whole_seconds(time) } else { 0 }
+            ]
+            checked(sys.tune(fd, Lingers, false, slice_ptr(given).address(), 8))?
+        }
+        SendRoom(bytes) => tune(fd, SendRoom, min(bytes, 1 << 30) as i32)?
+        ReceiveRoom(bytes) => tune(fd, ReceiveRoom, min(bytes, 1 << 30) as i32)?
+        Hops(count) => tune_ip(fd, Hops, count as i32)?
+        Class(class) => tune_ip(fd, Class, class as i32)?
+        Broadcasts(on) => tune(fd, Broadcasts, on as i32)?
+        MulticastHops(count) => tune_ip(fd, MulticastHops, count as i32)?
+        MulticastEcho(on) => tune_ip(fd, MulticastEcho, on as i32)?
+        MulticastFrom(interface) => {
+            if name_at(fd as i32, false)?.ip is V4(_) {
+                let given = [0u32, 0, interface]
+                checked(sys.tune(fd, MulticastFrom, false, slice_ptr(given).address(), 12))?
+            } else {
+                tune_ip(fd, MulticastFrom, interface as i32)?
+            }
+        }
+    }
+}
+
+fn change_membership(post: Post, which: sys.Tuning, group: Ip, interface: u32)
+    fails IoError
+{
+    let fd = post.fd as usize
+    match group {
+        V4(b) => {
+            let given = [word_of(b), 0, interface]
+            checked(sys.tune(fd, which, false, slice_ptr(given).address(), 12))?
+        }
+        V6(b) => {
+            var given = [0u8; 20]
+            given[..16].copy_from(b)
+            for i in 0..4usize { given[16 + i] = (interface >> (i * 8) as u32) as u8 }
+            checked(sys.tune(fd, which, true, slice_ptr(given).address(), 20))?
+        }
+    }
+}
+
+fn note_interface(mut found: Vec<Interface>, facts: sys.InterfaceFacts)
+    needs Alloc
+{
+    var place = found.len
+    for i in 0..found.len { if found[i].number == facts.number { place = i } }
+    if place == found.len {
+        let end = facts.name.iter().position(|b| b == 0).or(16)
+        found.push(Interface {
+            name: String.from_utf8_lossy(facts.name[..end].to_vec()),
+            number: facts.number,
+            is_up: facts.flags & sys.IS_UP != 0,
+            is_loopback: facts.flags & sys.IS_LOOPBACK != 0,
+            mtu: 0,
+            hardware: None,
+            addresses: []
+        })
+    }
+    if facts.mtu != 0 { found[place].mtu = facts.mtu }
+    if facts.hardware is Some(_) { found[place].hardware = facts.hardware }
+    if facts.address is Some((v4, bytes, prefix)) {
+        let ip: Ip = if v4 { V4([bytes[0], bytes[1], bytes[2], bytes[3]]) } else { V6(bytes) }
+        found[place].addresses.push((ip, prefix))
+    }
 }
 
 fn look_up_on_windows(name: str) -> Vec<Ip>
@@ -335,6 +672,43 @@ impl Net for OsNet {
         assert n <= bytes.len
         n
     }
+    fn send_file(self, socket: Socket, file: File, from: u64, len: u64) -> u64
+        needs Io, Fs
+        fails IoError
+    {
+        if on_windows() || !Fs.on_disk() {
+            provide Net = OsNet {}
+            return send_by_reading(socket, file, from, len)?
+        }
+        Io.start()
+        let fd = socket.fd as usize
+        let waits = !works_alone()
+        if waits { checked(sys.never_block(fd, 2))? }
+        defer if waits { sys.block_again(fd) }
+        var sent = 0u64
+        while sent < len
+            invariant sent <= len
+        {
+            let most = min(len - sent, 0x7fff_f000) as usize
+            let n = sys.send_file(fd, file.fd as usize, from + sent, most)
+            if n == 0 { break }
+            if n == sys.again() {
+                wait_ready(socket.fd, true)?
+            } else if n != sys.INTERRUPTED {
+                sent += min(checked(n)?, most) as u64
+            }
+        }
+        sent
+    }
+    fn inherited(self, place: usize) -> Option<Listener> {
+        let env = OsEnv {}
+        let is_for_us = env.get("LISTEN_PID").or("").to_u32() == Some(sys.process_id())
+        let count = env.get("LISTEN_FDS").or("").to_usize().or(0)
+        if !is_for_us || place >= min(count, MOST_INHERITED) { return None }
+        let fd = 3 + place
+        if !sys.listens(fd) || sys.take_inherited(fd) < 0 { return None }
+        Some(Listener { fd: fd as i32, local: has_local_name(fd) })
+    }
     fn finish(self, socket: Socket)
         fails IoError
     {
@@ -345,13 +719,149 @@ impl Net for OsNet {
         end(fd)
     }
     fn unlisten(self, move listener: Listener) {
-        let Listener { fd, .. } = move listener
+        let Listener { fd, local, .. } = move listener
+        if local { remove_local_name(fd) }
         end(fd)
     }
-    fn bind(self, at: Address) -> Post
+    fn listen_at(self, path: str, permissions: u32) -> Listener
+        fails IoError
+    {
+        let name = LocalName.of(path)?
+        let fd = checked(sys.create_local_socket(STREAM))?
+        var bound = sys.bind(fd, name.address(), name.len)
+        if IoError.from_errno(-bound as i32) is AddressInUse && is_left_behind(name) {
+            sys.remove(name.path())
+            bound = sys.bind(fd, name.address(), name.len)
+        }
+        if bound == 0 && permissions != 0o777 { bound = sys.set_mode(name.path(), permissions) }
+        if bound == 0 { bound = sys.listen(fd) }
+        if bound < 0 { blame(path.bytes(), IoError.from_errno(-bound as i32)) }
+        end_on_failure(fd, bound)?
+        Listener { fd: fd as i32, local: true }
+    }
+    fn connect_at(self, path: str) -> Socket
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        let name = LocalName.of(path)?
+        let fd = checked(sys.create_local_socket(STREAM))?
+        let result = perform(Request {
+            code: CONNECT,
+            fd: fd as i32,
+            at: name.address(),
+            extra: name.len
+        })
+        if result < 0 { blame(path.bytes(), IoError.from_errno(-result as i32)) }
+        end_on_failure(fd, result)?
+        Socket { fd: fd as i32 }
+    }
+    fn pair(self) -> (Socket, Socket)
+        fails IoError
+    {
+        var ends = [0i32; 2]
+        checked(sys.socket_pair(addr_of_mut(mut ends).address()))?
+        (Socket { fd: ends[0] }, Socket { fd: ends[1] })
+    }
+    fn peer(self, socket: Socket) -> Peer
+        fails IoError
+    {
+        let about = sys.peer_of(socket.fd as usize) else { fail NotSupported }
+        let process = if about[0] == 0xffff_ffff { None } else { Some(about[0]) }
+        Peer { user: about[1], group: about[2], process }
+    }
+    fn pass(self, socket: Socket, file: File, note: [u8])
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        let part = [slice_ptr(note).address(), note.len]
+        var control = [0u64; 3]
+        let held = addr_of_mut(mut control).address()
+        let size = sys.write_passed_file(held, file.fd as usize)
+        let message = [0, 0, slice_ptr(part).address(), 1, held, size, 0]
+        let n = checked(perform(Request {
+            code: SEND_MESSAGE,
+            fd: socket.fd,
+            at: slice_ptr(message).address(),
+            len: 1,
+            flags: NO_SIGNAL
+        }))?
+        if n < note.len {
+            provide Net = OsNet {}
+            Net.write_all(socket, note[n..])?
+        }
+    }
+    fn take_passed(self, socket: Socket, mut note: [u8]) -> (usize, Option<File>)
+        needs Io
+        fails IoError
+    {
+        Io.start()
+        let part = [slice_ptr(note).address(), note.len]
+        var control = [0u64; 3]
+        let held = addr_of_mut(mut control).address()
+        var message = [0, 0, slice_ptr(part).address(), 1, held, sys.room_for_passed_file(), 0]
+        let at = addr_of_mut(mut message).cast<u64>()
+        let n = checked(perform(Request {
+            code: RECEIVE_MESSAGE,
+            fd: socket.fd,
+            at: at.address(),
+            len: 1,
+            flags: sys.PASSES_CLOSED_ON_EXEC
+        }))?
+        let fd = sys.read_passed_file(at, held)
+        assert n <= note.len
+        (n, if fd < 0 { None } else { Some(File { fd: fd as i32 }) })
+    }
+    fn set(self, of: Handle, setting: Setting)
+        fails IoError
+    {
+        let fd = match of {
+            Stream(socket) => socket.fd
+            Listening(listener) => listener.fd
+            Datagrams(post) => post.fd
+        }
+        apply(fd as usize, setting)?
+    }
+    fn join(self, post: Post, group: Ip, interface: u32)
+        fails IoError
+    {
+        change_membership(post, JoinsGroup, group, interface)?
+    }
+    fn leave(self, post: Post, group: Ip, interface: u32)
+        fails IoError
+    {
+        change_membership(post, LeavesGroup, group, interface)?
+    }
+    fn interfaces(self) -> Vec<Interface>
+        needs Alloc
+        fails IoError
+    {
+        var found: Vec<Interface> = []
+        checked(sys.each_interface(|facts| note_interface(mut found, facts)))?
+        found
+    }
+    fn records(self, name: str, kind: RecordKind) -> Vec<Record>
+        needs Io, Alloc
+        fails IoError
+    {
+        provide Net = OsNet {}
+        let resolver = Resolver.read(self.settings, self.hosts, self.name_port)
+        resolver.records(name, kind) catch {
+            Failure.NoSuchName => fail NotFound
+            Failure.BadName => fail NotFound
+            Failure.Unanswered => fail TimedOut
+            e @ IoError => fail e
+        }
+    }
+    fn bind(self, at: Address, shared: bool) -> Post
         fails IoError
     {
         let fd = checked(sys.create_socket(is_v4(at), DATAGRAMS))?
+        if shared {
+            sys.choose(fd, ReuseAddress)
+            sys.choose(fd, ReusePort)
+        }
         let name = encode(at)
         end_on_failure(fd, sys.bind(fd, slice_ptr(name.words).address(), name.len))?
         Post { fd: fd as i32 }

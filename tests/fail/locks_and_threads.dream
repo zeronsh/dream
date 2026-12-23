@@ -1,0 +1,40 @@
+use std.lock.Lock
+use std.task.Channel
+use std.thread.threads
+
+fn a_view_that_leaves(words: Lock<String>) -> usize {
+    let word = words.read(|w| w.as_str())
+    word.len
+}
+
+fn memory_of_a_shorter_alloc(words: Lock<Vec<String>>) {
+    provide Alloc = Arena.new(100)
+    let word = "inner".to_string()
+    words.change(|mut w| { w = [move word] })
+}
+
+fn a_channel_on_two_threads(line: Lock<Channel<u8>>) {
+    threads(|mut t| t.start(|| { line.read(|c| c.len()) }))
+}
+
+fn what_dies_before_the_thread()
+    needs Alloc
+{
+    threads(|mut t| {
+        let words = "a".to_string()
+        t.start(|| { words.len })
+    })
+}
+
+fn an_alloc_of_one_thread() {
+    provide Alloc = Arena.new(100)
+    threads(|mut t| t.start(|| { "a".to_string().len }))
+}
+
+fn a_text_that_is_only_lent(word: str)
+    needs Alloc
+{
+    let kept: Lock<str> = Lock.new(word)
+}
+
+fn main() {}

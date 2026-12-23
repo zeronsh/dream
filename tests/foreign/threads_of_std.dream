@@ -1,0 +1,66 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.addr_of_mut
+use std.lock.Lock
+use std.thread.{outside, threads}
+
+type ThreadId = u64
+
+foreign "c" {
+    fn abs(n: i32) -> i32
+        needs ()
+    fn pthread_create(
+        out thread: ThreadId,
+        attributes: ptr<u8>?,
+        start: foreign fn(ptr<u32>) -> ptr<u32>,
+        given: ptr<u32>
+    ) -> i32
+    fn pthread_join(thread: ThreadId, result: ptr<ptr<u32>>?) -> i32
+        needs Io
+}
+
+fn counted() -> i32
+    needs Alloc
+{
+    let total = Lock.new(0i32)
+    threads(|mut group| {
+        for i in 0..4 {
+            group.start(|| {
+                var frame = [0u8; 20000]
+                for k in 0..frame.len { frame[k] = (k & 3) as u8 }
+                var sum = 0
+                for b in frame { sum += abs(-(b as i32)) }
+                total.change(|mut t| t += sum + i)
+            })
+        }
+    })
+    total.read(|t| t)
+}
+
+foreign fn counts(at: ptr<u32>) -> ptr<u32>
+    needs Alloc
+{
+    for _ in 0..20 { at.store(at.load() + counted() as u32) }
+    at
+}
+
+fn main()
+    needs Out, Foreign, Alloc, Io
+{
+    var good = 0
+    for _ in 0..200 { good += counted() }
+    Out.println("{good}")
+    let kept = outside(|| abs(-7))
+    Out.println("{kept}")
+    var numbers = [0u32; 8]
+    for round in 0..5 {
+        var made = [0u64; 8]
+        for i in 0..8 {
+            let (r, t) = pthread_create(None, counts, addr_of_mut(mut numbers[i]))
+            made[i] = t
+        }
+        for t in made { pthread_join(t, None) }
+    }
+    Out.println("{numbers:?}")
+}

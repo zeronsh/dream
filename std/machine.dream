@@ -1,0 +1,101 @@
+use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, on_windows}
+use std.os.OsFs
+use std.room.Space
+use std.rt.{c_str, cpu_count}
+use std.sys
+use std.time.{Duration, seconds}
+
+pub struct About {
+    host: String
+    system: String
+    release: String
+    processor: String
+}
+
+@derive(Debug, Eq)
+pub struct Memory {
+    total: u64
+    available: u64
+    swap: u64
+    free_swap: u64
+}
+
+pub service Machine {
+    fn about() -> About
+        needs Alloc
+    fn cores() -> usize
+    fn memory() -> Memory
+    fn load() -> Option<(f64, f64, f64)>
+    fn up() -> Duration
+}
+
+pub struct OsMachine {}
+
+fn facts() -> [u64; 14] {
+    var facts = [0u64; 14]
+    sys.load_and_memory(addr_of_mut(mut facts).address())
+    facts
+}
+
+@root
+impl Machine for OsMachine {
+    fn about(self) -> About
+        needs Alloc
+    {
+        var names: Space<u8, 1280> = Space.new()
+        let at = names.start().address()
+        sys.describe_system(at)
+        let name = |i: usize| c_str(at + i * sys.length_of_system_name()).to_string()
+        About { host: name(1), system: name(0), release: name(2), processor: name(4) }
+    }
+    fn cores(self) -> usize { cpu_count() }
+    fn memory(self) -> Memory {
+        if on_macos() {
+            let f = facts()
+            return Memory { total: f[4], available: f[5], swap: f[8], free_swap: f[9] }
+        }
+        var place: Space<u8, 1024> = Space.new()
+        let text = beginning_of("/proc/meminfo", mut place.spare()) else { "" }
+        let of = |name: str| kilobytes_after(text, name).or(0)
+        Memory {
+            total: of("MemTotal:"),
+            available: of("MemAvailable:"),
+            swap: of("SwapTotal:"),
+            free_swap: of("SwapFree:")
+        }
+    }
+    fn load(self) -> Option<(f64, f64, f64)> {
+        let f = facts()
+        let share = |x: u64| x as f64 / 65536.0
+        Some((share(f[1]), share(f[2]), share(f[3])))
+    }
+    fn up(self) -> Duration { seconds(facts()[0] as i64) }
+}
+
+@internal
+pub fn beginning_of(path: str, mut place: [u8]) -> Option<str> {
+    provide Fs = OsFs {}
+    let file = Fs.open(path) else { return None }
+    let n = Fs.read(file, mut place) else { 0 }
+    Fs.close(move file)
+    str.from_utf8(place[..n])
+}
+
+@internal
+pub fn kilobytes_after(text: str, name: str) -> Option<u64> {
+    let line = text.lines().find(|l| l.starts_with(name))?
+    Some(line[name.len..].trim().strip_suffix(" kB")?.trim().to_u64()? * 1024)
+}
+
+test "the machine has a name, memory and a load" {
+    if on_windows() { return }
+    provide Machine = OsMachine {}
+    let about = Machine.about()
+    expect about.host.len > 0 && about.system.len > 0 && about.release.len > 0
+    let memory = Machine.memory()
+    expect memory.available > 0 && memory.available <= memory.total && memory.total > 1 << 26
+    expect memory.free_swap <= memory.swap
+    expect Machine.up() > Duration.ZERO && Machine.cores() > 0
+    let (one, five, fifteen) = Machine.load().unwrap()
+    expect one >= 0.0 && five >= 0.0 && fifteen >= 0.0 && one < 100000.0
+}

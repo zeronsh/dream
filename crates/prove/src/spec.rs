@@ -14,6 +14,10 @@ impl<'p> Ops<'p> {
             ExprKind::Int(i) => self.ar.int(i),
             ExprKind::Bool(v) => Arena::boolean(v),
             ExprKind::Char(c) => self.ar.int(c as i128),
+            ExprKind::Bytes(s) if !s.as_str().is_ascii() => {
+                let bytes: Vec<T> = s.as_str().chars().map(|c| self.ar.int(c as i128)).collect();
+                self.sequence(&bytes, ty)
+            }
             ExprKind::Str(s) | ExprKind::Bytes(s) => self.ar.str_lit(s),
             ExprKind::Float(bits) => {
                 let n = Ty::const_int(bits as i128);

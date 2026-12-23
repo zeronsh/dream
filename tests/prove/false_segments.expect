@@ -1,0 +1,6 @@
+12: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+12: open assert
+19: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+19: open assert
+26: E0706 cannot prove this `assert`, and it cannot be checked at runtime
+26: open assert

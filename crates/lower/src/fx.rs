@@ -142,6 +142,7 @@ pub struct Frame<'a> {
     pub visit: u32,
     pub kept: u32,
     pub homes: Option<FxHashMap<LocalId, Slot>>,
+    pub alive: FxHashMap<LocalId, Var>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -180,6 +181,7 @@ pub enum Action {
     Release { ty: Ty, addr: Addr },
     Drop(LocalId),
     GiveBack(Bind),
+    Dispose(Bind),
     Close { ty: Ty, addr: Addr },
     EndState { frame: Value, size: u64, align: u32 },
     TakeBack { from: crate::turns::Stand, when: crate::turns::When, fails: bool },
@@ -226,7 +228,9 @@ pub struct Fx<'a, 'c> {
     pub active: Vec<DefId>,
     pub sigs: Vec<Sig>,
     pub writebacks: Vec<Writeback>,
-    pub loose: Vec<(usize, Until, Bind)>,
+    pub loose: Vec<(usize, Until, Action)>,
+    pub direct: (usize, ExprId),
+    pub held: (usize, ExprId),
     pub suspends: crate::machine::Suspends,
     pub apart: u8,
     pub in_memory: bool,
@@ -265,6 +269,8 @@ where
             sigs: vec![],
             writebacks: vec![],
             loose: vec![],
+            direct: (0, ExprId::NONE),
+            held: (0, ExprId::NONE),
             suspends: Default::default(),
             keeps_homes: cx.opts.homes,
             found: vec![],
@@ -919,6 +925,7 @@ where
                 if local.mutable || matches!(local.kind, Param(Mode::Mut)) { self.new_vars(lay, &v) } else { Place::Val(v) }
             }
         };
+        let place = if let Place::Mem(a) = place { Place::Mem(a.kept()) } else { place };
         self.set_bind(l, place, lay);
     }
 

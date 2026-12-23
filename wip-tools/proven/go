@@ -1,0 +1,2 @@
+#!/bin/bash
+python3 ~/work/gen_first.py && cd /tmp/p && (sed 's/^use std.intrinsics.*//; s/add_carry(\([^,]*\), \([^,]*\), \([^)]*\))/\1.carrying_add(\2, \3)/; s/sub_borrow(\([^,]*\), \([^,]*\), \([^)]*\))/\1.borrowing_sub(\2, \3)/; s/mul_wide(\([^,]*\), \([^)]*\))/\1.mul_full(\2)/' x.dream; echo 'fn main() {}') > y.dream; time ~/dream/target/chk/fastrel/dream check y.dream

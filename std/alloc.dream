@@ -482,6 +482,23 @@ fn give_chunk(chunk: usize, bytes: usize) {
 }
 
 @internal
+pub fn empty_cache() {
+    let word = thread_ptr().add(CACHE_WORD)
+    let table = word.load()
+    if table == 0 { return }
+    for class in 0..CACHED_CLASSES {
+        var chunk = int_to_ptr<usize>(table).add(class).load()
+        while chunk != 0 {
+            let next = int_to_ptr<usize>(chunk).load()
+            unmap_memory(chunk, FIRST_CHUNK << class)
+            chunk = next
+        }
+    }
+    unmap_memory(table, 4096)
+    word.store(0)
+}
+
+@internal
 pub fn take_bytes(size: usize) -> usize {
     take_chunk(chunk_size_for(size))
 }
@@ -722,6 +739,7 @@ impl Alloc for Heap {
         self.free(p, old, align)
         q
     }
+    @lang("Heap.free")
     @inline
     fn free(mut self, p: ptr<u8>, size: usize, align: usize) {
         let class = size_class(size, align)
@@ -735,6 +753,17 @@ impl Alloc for Heap {
         p.cast<usize>().store(self.lists[class])
         self.lists[class] = p.address()
     }
+}
+
+@lang("Heap.free_spoiled")
+@internal
+@noinline
+pub fn free_spoiled(mut heap: Heap, p: ptr<u8>, size: usize, align: usize)
+    requires owned(p, size)
+    requires inside(p, size)
+{
+    ptr_set(p, SPOILED, size)
+    heap.free(p, size, align)
 }
 
 impl Release for Heap {

@@ -1,4 +1,4 @@
-use crate::rat::{R, Rat, TooBig};
+use crate::rat::{R, Rat, TooBig, forget_large, work_of_large};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -90,6 +90,7 @@ impl Simplex {
         self.undo.clear();
         self.suspects.clear();
         self.work = 0;
+        forget_large();
     }
     pub fn new_var(&mut self, lo: i128, hi: i128) -> u32 {
         let start = if lo > 0 && lo < HUGE {
@@ -245,6 +246,7 @@ impl Simplex {
     }
     pub fn check(&mut self, limit: u64) -> Result<bool, Failure> {
         loop {
+            self.work += work_of_large();
             if self.work > limit {
                 return Ok(false);
             }

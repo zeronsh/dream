@@ -1,0 +1,215 @@
+use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, slice_ptr, on_windows}
+use std.os.{IoError, OsFs, check}
+use std.rt.c_str
+use std.sys
+
+@derive(Debug, Eq)
+pub struct User {
+    id: u32
+    name: String
+    group: u32
+    about: String
+    home: String
+    shell: String
+}
+
+@derive(Debug, Eq)
+pub struct Group {
+    id: u32
+    name: String
+    members: Vec<String>
+}
+
+pub service Users {
+    fn me() -> u32
+    fn my_groups() -> Vec<u32>
+        needs Alloc
+        fails IoError
+    fn user(id: u32) -> Option<User>
+        needs Alloc
+        fails IoError
+    fn user_named(name: str) -> Option<User>
+        needs Alloc
+        fails IoError
+    fn group(id: u32) -> Option<Group>
+        needs Alloc
+        fails IoError
+    fn group_named(name: str) -> Option<Group>
+        needs Alloc
+        fails IoError
+}
+
+pub struct OsUsers {}
+
+const MOST_GROUPS: usize = 65536
+const ROOM: usize = 16384
+
+@root
+impl Users for OsUsers {
+    fn me(self) -> u32 { sys.own_user() }
+    fn my_groups(self) -> Vec<u32>
+        needs Alloc
+        fails IoError
+    {
+        let count = check(sys.own_groups(0, 0))?
+        var found: Vec<u32> = [0; count]
+        let n = check(sys.own_groups(slice_ptr(found).address(), count))?
+        found.truncate(n)
+        if !found.contains(sys.own_group()) { found.push(sys.own_group()) }
+        found
+    }
+    fn user(self, id: u32) -> Option<User>
+        needs Alloc
+        fails IoError
+    {
+        if on_macos() { return user_of_macos(0, id as usize)? }
+        user_in(file("/etc/passwd")?, |u| u.id == id)
+    }
+    fn user_named(self, name: str) -> Option<User>
+        needs Alloc
+        fails IoError
+    {
+        if on_macos() { return user_of_macos(1, slice_ptr("{name}\0".bytes()).address())? }
+        user_in(file("/etc/passwd")?, |u| u.name == name)
+    }
+    fn group(self, id: u32) -> Option<Group>
+        needs Alloc
+        fails IoError
+    {
+        if on_macos() { return group_of_macos(2, id as usize)? }
+        group_in(file("/etc/group")?, |g| g.id == id)
+    }
+    fn group_named(self, name: str) -> Option<Group>
+        needs Alloc
+        fails IoError
+    {
+        if on_macos() { return group_of_macos(3, slice_ptr("{name}\0".bytes()).address())? }
+        group_in(file("/etc/group")?, |g| g.name == name)
+    }
+}
+
+struct Entry {
+    id: u32
+    name: str
+}
+
+fn file(path: str) -> String
+    needs Alloc
+    fails IoError
+{
+    provide Fs = OsFs {}
+    Fs.read_text(path)?
+}
+
+fn user_in(text: str, wanted: fn(Entry) -> bool) -> Option<User>
+    needs Alloc
+{
+    for line in text.lines() {
+        var parts = line.split(":")
+        let (name, _) = (parts.next() else { continue }, parts.next())
+        let id = parts.next().or("").to_u32() else { continue }
+        let group = parts.next().or("").to_u32() else { continue }
+        if !wanted(Entry { id, name }) { continue }
+        let (about, home, shell) = (parts.next().or(""), parts.next().or(""), parts.next().or(""))
+        return Some(User {
+            id,
+            name: name.to_string(),
+            group,
+            about: about.to_string(),
+            home: home.to_string(),
+            shell: shell.to_string()
+        })
+    }
+    None
+}
+
+fn group_in(text: str, wanted: fn(Entry) -> bool) -> Option<Group>
+    needs Alloc
+{
+    for line in text.lines() {
+        var parts = line.split(":")
+        let (name, _) = (parts.next() else { continue }, parts.next())
+        let id = parts.next().or("").to_u32() else { continue }
+        if !wanted(Entry { id, name }) { continue }
+        let members = parts.next().or("").split(",").filter(|m| m != "").map(|m| m.to_string())
+        return Some(Group { id, name: name.to_string(), members: members.collect() })
+    }
+    None
+}
+
+fn asked(what: usize, key: usize, mut words: [u64; 10], mut texts: Vec<u8>) -> bool
+    fails IoError
+{
+    let into = addr_of_mut(mut words).address()
+    let room = slice_ptr(texts).address()
+    check(sys.look_up_on_macos(what, key, into, room, texts.len))? != 0
+}
+
+fn text_at(at: u64) -> String
+    needs Alloc
+{
+    if at == 0 { "".to_string() } else { c_str(at as usize).to_string() }
+}
+
+fn user_of_macos(what: usize, key: usize) -> Option<User>
+    needs Alloc
+    fails IoError
+{
+    var words = [0u64; 10]
+    var texts = [0u8; ROOM].to_vec()
+    if !asked(what, key, mut words, mut texts)? { return None }
+    Some(User {
+        id: (words[2] & 0xffff_ffff) as u32,
+        name: text_at(words[0]),
+        group: (words[2] >> 32) as u32,
+        about: text_at(words[5]),
+        home: text_at(words[6]),
+        shell: text_at(words[7])
+    })
+}
+
+fn group_of_macos(what: usize, key: usize) -> Option<Group>
+    needs Alloc
+    fails IoError
+{
+    var words = [0u64; 10]
+    var texts = [0u8; ROOM * 4].to_vec()
+    if !asked(what, key, mut words, mut texts)? { return None }
+    var members: Vec<String> = []
+    var at = int_to_ptr<u64>(words[3] as usize)
+    while at.address() != 0 && at.load() != 0 {
+        members.push(text_at(at.load()))
+        at = at.add(1)
+    }
+    Some(Group { id: (words[2] & 0xffff_ffff) as u32, name: text_at(words[0]), move members })
+}
+
+test "entries of users and groups" {
+    let text =
+        "root:x:0:0:root:/root:/bin/bash\n\nbroken\nbad:x:y:1::/:/x\nann:x:1000:100:Ann,,,:/home/ann:/bin/zsh\nlast:x:7:7"
+    let ann = user_in(text, |u| u.name == "ann").unwrap()
+    expect ann.id == 1000 &&
+        ann.group == 100 &&
+        ann.about == "Ann,,," &&
+        ann.home == "/home/ann" &&
+        ann.shell == "/bin/zsh"
+    expect user_in(text, |u| u.id == 0).unwrap().name == "root"
+    expect user_in(text, |u| u.id == 7).unwrap().home == ""
+    expect user_in(text, |u| u.name == "bad") is None && user_in(text, |u| u.id == 9) is None
+    let groups = "wheel:x:10:ann,bob\nempty:x:11:\n"
+    expect group_in(groups, |g| g.id == 10).unwrap().members == ["ann", "bob"]
+    expect group_in(groups, |g| g.name == "empty").unwrap().members.len == 0
+}
+
+test "root exists and we have a number and groups" {
+    if on_windows() { return }
+    provide Users = OsUsers {}
+    let root = Users.user(0)?.unwrap()
+    expect root.name == "root" && Users.user_named("root")? == Some(move root)
+    expect Users.user_named("nobody has such a name")? is None
+    expect Users.my_groups()?.len > 0
+    if Users.user(Users.me())? is Some(me) {
+        expect Users.user_named(me.name)?.unwrap().id == Users.me()
+        expect Users.group(me.group)? is Some(_)
+    }
+}

@@ -35,7 +35,7 @@ use state::Cell;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use regions::{Leaving, Outlives};
+pub use regions::{Homes, Leaving, Outlives};
 
 pub struct Borrow<'p> {
     id: u64,
@@ -168,19 +168,26 @@ struct Outcome {
     generator: pin::Generator,
     skipped: u64,
     outlived: Option<u32>,
+    homes: Option<regions::Homes>,
+}
+#[derive(Clone, Copy, Default)]
+struct Asks {
+    region: Option<(LocalId, Leaving)>,
+    homes: bool,
 }
 
 fn check_body(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body) -> Outcome {
-    check_with(p, flows, s, def, b, None)
+    check_with(p, flows, s, def, b, Asks::default())
 }
-fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body, region: Option<(LocalId, Leaving)>) -> Outcome {
+fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body, asks: Asks) -> Outcome {
     if p.fns.get(&def).is_some_and(|f| f.flavor == FnFlavor::Ghost) || p.defs[def].kind == DefKind::Law {
         return Outcome::default();
     }
     let mut c = Checker::new(p, flows, s, def, b);
-    if let Some((region, when)) = region {
+    if let Some((region, when)) = asks.region {
         (c.region, c.when) = (region, when);
     }
+    c.homes = asks.homes.then(Default::default);
     c.open();
     for (i, l) in b.params.iter().enumerate() {
         c.params[l.0 as usize] = i.min(254) as u8;
@@ -205,5 +212,5 @@ fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
     }
     c.announce();
     c.warn_unused();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes }, skipped: c.skipped, outlived: c.outlived }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes }, skipped: c.skipped, outlived: c.outlived, homes: c.homes.take() }
 }

@@ -11,6 +11,7 @@ pub enum EnvSource {
 pub enum Until {
     After(ExprId),
     EndOf(LocalId),
+    EndOfBlock,
 }
 
 #[derive(Default, PartialEq, Eq, Debug)]
@@ -27,6 +28,7 @@ pub struct Info {
     pub replaced: BitSet,
     pub released: BitSet,
     pub loose: FxHashMap<ExprId, Until>,
+    pub loose_whole: FxHashMap<ExprId, Until>,
     pub viewing: BitSet,
     pub made_here: BitSet,
     pub fresh: BitSet,
@@ -35,6 +37,8 @@ pub struct Info {
     pub refilled: BitSet,
     pub turns: BitSet,
     pub freed: BitSet,
+    pub plain: bool,
+    pub lasting: BitSet,
 }
 
 pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
@@ -154,12 +158,6 @@ pub fn leaves_with_value(b: &Body, e: ExprId) -> bool {
     found
 }
 
-pub fn reads_ghosts(b: &Body, e: ExprId) -> bool {
-    let mut found = matches!(b.exprs[e].kind, ExprKind::Coerce(Coercion::FromGhost, _));
-    children(b, e, &mut |x| found = found || reads_ghosts(b, x));
-    found
-}
-
 pub fn runs(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, called: &mut Vec<DefId>) -> bool {
     let mut all = match b.exprs[e].kind {
         ExprKind::Old(_) | ExprKind::Coerce(Coercion::ToGhost | Coercion::FromGhost, _) => false,
@@ -176,6 +174,22 @@ pub fn runs(p: &Program, bodies: &dyn crate::Bodies, b: &Body, e: ExprId, called
     };
     children(b, e, &mut |x| all = all && runs(p, bodies, b, x, called));
     all
+}
+
+pub fn reads_ghosts(b: &Body, e: ExprId) -> bool {
+    let mut found = matches!(b.exprs[e].kind, ExprKind::Coerce(Coercion::FromGhost, _));
+    children(b, e, &mut |x| found = found || reads_ghosts(b, x));
+    found
+}
+
+pub fn only_states(p: &Program, b: &Body, e: ExprId) -> bool {
+    let mut found = match b.exprs[e].kind {
+        ExprKind::Old(_) | ExprKind::Coerce(Coercion::ToGhost | Coercion::FromGhost, _) => true,
+        ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost),
+        _ => false,
+    };
+    children(b, e, &mut |x| found = found || only_states(p, b, x));
+    found
 }
 
 pub fn root_local(b: &Body, mut e: ExprId) -> Option<LocalId> {
@@ -220,9 +234,11 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
     if b.value.0.is_some() {
         s.expr(b.value.0);
     }
-    if s.info.yields > 0 || b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_))) {
+    s.info.plain = s.info.yields == 0 && !b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)));
+    if !s.info.plain {
         s.info.released = BitSet::default();
         s.info.loose.clear();
+        s.info.loose_whole.clear();
         s.info.viewing = BitSet::default();
         s.info.steady = BitSet::default();
     }
@@ -239,7 +255,9 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, d: DefId) -> Info {
         }
     }
     let viewing = &s.info.viewing;
-    s.info.loose.retain(|_, until| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
+    for loose in [&mut s.info.loose, &mut s.info.loose_whole] {
+        loose.retain(|_, until| !matches!(until, Until::EndOf(l) if !viewing.contains(l.0 as usize)));
+    }
     s.info.refilled = crate::refill::refilled(p, b);
     s.info
 }
@@ -323,6 +341,31 @@ impl Scan<'_> {
         let ty = |a: &Arg| self.b.exprs[a.value].ty;
         let alone = self.program.fns.get(&def).is_some_and(|s| s.needs.iter().all(|n| self.is_alloc(*n)));
         alone && (self.lends_nothing(result, false) || self.is_buffer(result) && self.lends_nothing(result, true)) && self.lends_nothing(fails, false) && args.iter().all(|a| if a.mode == Mode::Mut { self.lends_nothing(ty(a), true) } else { self.stores_nothing(ty(a)) })
+    }
+    fn gives_nothing_back(&self, callee: Callee, args: &[Arg], fails: Ty, result: Ty) -> bool {
+        let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return false };
+        let ty = |a: &Arg| self.b.exprs[a.value].ty;
+        let alone = self.program.fns.get(&def).is_some_and(|s| s.needs.iter().all(|n| self.is_alloc(*n)));
+        alone && self.holds_no_view(result, MOST_NESTED) && self.holds_no_view(fails, MOST_NESTED) && args.iter().all(|a| if a.mode == Mode::Read { self.is_plain(ty(a), MOST_NESTED) } else { self.holds_no_view(ty(a), MOST_NESTED) })
+    }
+    fn holds_no_view(&self, t: Ty, depth: u32) -> bool {
+        match t.kind() {
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|t| self.holds_no_view(*t, depth)),
+            TyKind::Array(x, _) => self.holds_no_view(x, depth),
+            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.holds_no_view(*t, depth)),
+            TyKind::Adt(d, args) if depth > 0 && !self.program.is_trusted(d) => self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.holds_no_view(f.ty.subst(args), depth - 1))),
+            _ => self.lends_nothing(t, false),
+        }
+    }
+    fn is_plain(&self, t: Ty, depth: u32) -> bool {
+        match t.kind() {
+            TyKind::Str => true,
+            TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) => self.is_plain(x, depth),
+            TyKind::Tuple(ts) => ts.iter().all(|t| self.is_plain(*t, depth)),
+            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.is_plain(*t, depth)),
+            TyKind::Adt(d, args) if depth > 0 && !self.program.is_trusted(d) => self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.is_plain(f.ty.subst(args), depth - 1))),
+            _ => self.lends_nothing(t, false),
+        }
     }
     fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if self.is_lang(d, "Alloc"))
@@ -434,18 +477,23 @@ impl Scan<'_> {
         let is_text = b.exprs[x].ty == Ty::STR && matches!(b.exprs[x].kind, ExprKind::Interp { .. });
         if made && (is_text || self.is_buffer(b.exprs[x].ty)) {
             match until {
-                Until::After(_) => _ = self.info.loose.insert(x, until),
                 Until::EndOf(_) => _ = self.info.loose.entry(x).or_insert(until),
+                _ => _ = self.info.loose.insert(x, until),
             }
             if self.is_fresh(x) {
                 self.info.fresh.insert(x.0 as usize);
+            }
+        } else if (made || matches!(b.exprs[x].kind, ExprKind::Adt { .. } | ExprKind::Tuple(_))) && !self.lends_nothing(b.exprs[x].ty, false) {
+            match until {
+                Until::EndOf(_) => _ = self.info.loose_whole.entry(x).or_insert(until),
+                _ => _ = self.info.loose_whole.insert(x, until),
             }
         }
         if let Until::EndOf(_) = until {
             return;
         }
         match b.exprs[x].kind {
-            ExprKind::Slice { base, .. } => self.loosen(base, until),
+            ExprKind::Slice { base, .. } | ExprKind::Field(base, _) | ExprKind::Index(base, _) => self.loosen(base, until),
             ExprKind::Array(items) => b.expr_lists[items].iter().for_each(|x| self.loosen(*x, until)),
             ExprKind::Call { callee, args, fails } if self.passes_on(callee, &b.args[args], fails) => b.args[args].iter().for_each(|a| self.loosen(a.value, until)),
             _ => {}
@@ -453,6 +501,7 @@ impl Scan<'_> {
     }
     fn own(&mut self, s: &Stmt, dies: &mut bool) {
         match s.kind {
+            StmtKind::Let { pat, .. } if *dies => self.outlasts(pat),
             StmtKind::Let { pat, init, els, mode: Mode::Move } if init.is_some() && els.is_none() && !*dies => {
                 if let PatKind::Bind { local, sub } = self.b.pats[pat].kind
                     && sub.is_none()
@@ -477,6 +526,11 @@ impl Scan<'_> {
             }
             _ => {}
         }
+    }
+    fn outlasts(&mut self, pat: PatId) {
+        let mut found = vec![];
+        crate::pat::locals_of(self.b, pat, &mut found);
+        found.into_iter().for_each(|l| _ = self.info.lasting.insert(l.0 as usize));
     }
     fn look(&mut self, mut e: ExprId, reads: bool) {
         loop {
@@ -507,7 +561,12 @@ impl Scan<'_> {
                 self.look(x, true);
                 self.loosen(x, Until::After(e));
             }
-            ExprKind::Field(x, _) if self.looked.contains(e.0 as usize) || self.lends_nothing(b.exprs[e].ty, false) => self.look(x, false),
+            ExprKind::Field(x, _) if self.looked.contains(e.0 as usize) || self.lends_nothing(b.exprs[e].ty, false) => {
+                self.look(x, false);
+                if self.lends_nothing(b.exprs[e].ty, false) {
+                    self.loosen(x, Until::After(e));
+                }
+            }
             ExprKind::Slice { base: x, .. } => self.look(x, self.read.contains(e.0 as usize)),
             ExprKind::Is(x, _) | ExprKind::Assign { place: x, .. } | ExprKind::AssignOp { place: x, .. } => self.look(x, false),
             ExprKind::Match { scrut: x, mode, .. } | ExprKind::For { iter: x, mode, .. } if mode != Mode::Move => {
@@ -535,7 +594,7 @@ impl Scan<'_> {
             ExprKind::Call { callee, args, fails } => {
                 let args = &b.args[args];
                 let reads = self.only_reads(callee, args, fails, b.exprs[e].ty);
-                if reads {
+                if reads || self.gives_nothing_back(callee, args, fails, b.exprs[e].ty) {
                     args.iter().filter(|a| a.mode == Mode::Read).for_each(|a| self.loosen(a.value, Until::After(e)));
                 }
                 let reads = reads || self.read.contains(e.0 as usize) && self.passes_on(callee, args, fails);
@@ -828,6 +887,15 @@ fn takes_in_turn(b: &Body, from: LocalId) -> bool {
 pub fn holds_no_text(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never | TyKind::Tuple([]))
 }
+pub fn made_by(b: &Body, mut e: ExprId) -> ExprId {
+    while let ExprKind::Coerce(c, x) = b.exprs[e].kind
+        && c != Coercion::Closure
+    {
+        e = x;
+    }
+    e
+}
+
 fn strip(b: &Body, e: ExprId) -> ExprKind {
     match b.exprs[e].kind {
         ExprKind::Coerce(Coercion::Closure, x) => strip(b, x),

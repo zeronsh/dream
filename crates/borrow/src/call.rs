@@ -724,6 +724,11 @@ impl<'a> Checker<'a> {
         let tie = self.mask(Val { top: site.ties, ..Val::NONE }, t);
         self.join(v, tie)
     }
+    fn callee_lends(&mut self, callee: Callee, sig: Option<&FnSig>) -> bool {
+        let Callee::Service { service, .. } = callee else { return false };
+        let TyKind::Service(_, args) = service.kind() else { return true };
+        sig.is_none_or(|s| Builder { p: self.p, props: &mut self.s.props }.method_lends(s, args))
+    }
     pub fn service_views(&mut self, service: Ty) -> Set {
         let Some(h) = self.provides.iter().rev().find(|x| x.0 == service).map(|x| x.1) else {
             return self.token(Token::Caller { alloc: false });
@@ -789,7 +794,8 @@ impl<'a> Checker<'a> {
                 ok.deep = each.all(&mut self.s.sets);
             }
         }
-        if let Callee::Service { .. } = callee {
+        let lends = self.callee_lends(callee, sig);
+        if lends {
             let builder = Builder { p: self.p, props: &mut self.s.props };
             let from_caller = sig.is_some_and(|s| builder.needs_alloc(s));
             let v = Val { owned: if from_caller { Set::EMPTY } else { site.services }, top: site.services, deep: site.services, home: Set::EMPTY };
@@ -814,7 +820,7 @@ impl<'a> Checker<'a> {
         let mut err = thrown;
         if fails_with_views {
             let mut v = self.gather_all(&contract.error, fails, &site, contract.places_as_views);
-            if let Callee::Service { .. } = callee {
+            if lends {
                 v.top = self.union(v.top, site.services);
             }
             v = self.tied(v, fails, &site);

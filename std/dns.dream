@@ -19,8 +19,61 @@ pub enum Failure {
     Unanswered
 }
 
+pub enum RecordKind {
+    NameServer
+    Alias
+    Authority
+    Pointer
+    Mail
+    Text
+    Service
+    Certifier
+}
+
+@derive(Clone, Eq, Debug)
+pub enum Record {
+    NameServer(String)
+    Alias(String)
+    Authority { server: String, contact: String, serial: u32, least: Duration }
+    Pointer(String)
+    Mail { host: String, preference: u16 }
+    Text(Vec<u8>)
+    Service { host: String, port: u16, priority: u16, weight: u16 }
+    Certifier { flags: u8, tag: String, value: String }
+}
+
+impl RecordKind {
+    fn number(self) -> u16 {
+        match self {
+            NameServer => 2
+            Alias => ALIAS
+            Authority => 6
+            Pointer => 12
+            Mail => 15
+            Text => 16
+            Service => 33
+            Certifier => 257
+        }
+    }
+}
+
+pub fn reverse_name(ip: Ip) -> String
+    needs Alloc
+{
+    match ip {
+        V4(b) => "{b[3]}.{b[2]}.{b[1]}.{b[0]}.in-addr.arpa"
+        V6(b) => {
+            var name = String.new()
+            for i in 0..16usize { name.push_str("{b[15 - i] & 15:x}.{b[15 - i] >> 4:x}.") }
+            name.push_str("ip6.arpa")
+            name
+        }
+    }
+}
+
 pub enum Reply {
     Found(Vec<Ip>)
+    Other(Vec<Record>)
     Missing
     Refused
     Shortened
@@ -117,6 +170,70 @@ struct Entry {
     kind: u16
     alias: Vec<u8>
     ip: Option<Ip>
+    record: Option<Record> = None
+}
+
+fn u32_at(bytes: [u8], at: usize) -> Option<u32> {
+    Some((u16_at(bytes, at)? as u32) << 16 | u16_at(bytes, at + 2)? as u32)
+}
+
+fn host_at(bytes: [u8], at: usize) -> Option<(String, usize)>
+    needs Alloc
+{
+    var name: Vec<u8> = []
+    let after = read_name(bytes, at, mut name)?
+    if name.len > 1 { name.pop() }
+    Some((String.from_utf8_lossy(move name), after))
+}
+
+fn record_at(bytes: [u8], kind: u16, start: usize, end: usize) -> Option<Record>
+    needs Alloc
+{
+    match kind {
+        2 => Some(NameServer(host_at(bytes, start)?.0))
+        ALIAS => Some(Alias(host_at(bytes, start)?.0))
+        6 => {
+            let (server, after) = host_at(bytes, start)?
+            let (contact, after) = host_at(bytes, after)?
+            Some(Authority {
+                server: move server,
+                contact: move contact,
+                serial: u32_at(bytes, after)?,
+                least: seconds(u32_at(bytes, after + 16)? as i64)
+            })
+        }
+        12 => Some(Pointer(host_at(bytes, start)?.0))
+        15 => Some(Mail { host: host_at(bytes, start + 2)?.0, preference: u16_at(bytes, start)? })
+        16 => {
+            var text: Vec<u8> = []
+            var at = start
+            while at < end {
+                let size = bytes[at] as usize
+                if end - at <= size { return None }
+                text.extend(bytes[at + 1..at + 1 + size])
+                at += size + 1
+            }
+            Some(Text(move text))
+        }
+        33 => Some(Service {
+            host: host_at(bytes, start + 6)?.0,
+            port: u16_at(bytes, start + 4)?,
+            priority: u16_at(bytes, start)?,
+            weight: u16_at(bytes, start + 2)?
+        })
+        257 => {
+            if end - start < 2 { return None }
+            let size = bytes[start + 1] as usize
+            if end - start < 2 + size { return None }
+            let split = start + 2 + size
+            Some(Certifier {
+                flags: bytes[start],
+                tag: String.from_utf8_lossy(bytes[start + 2..split].to_vec()),
+                value: String.from_utf8_lossy(bytes[split..end].to_vec())
+            })
+        }
+        _ => None
+    }
 }
 
 fn read_entries(bytes: [u8], start: usize, count: u16) -> Option<Vec<Entry>>
@@ -139,8 +256,9 @@ fn read_entries(bytes: [u8], start: usize, count: u16) -> Option<Vec<Entry>>
                 var ip = [0u8; 16]
                 ip.copy_from(bytes[data..data + 16])
                 entry.ip = Some(V6(ip))
-            } else if entry.kind == ALIAS {
-                read_name(bytes, data, mut entry.alias)?
+            } else {
+                if entry.kind == ALIAS { read_name(bytes, data, mut entry.alias)? }
+                entry.record = record_at(bytes, entry.kind, data, data + size)
             }
             entries.push(move entry)
         }
@@ -149,16 +267,16 @@ fn read_entries(bytes: [u8], start: usize, count: u16) -> Option<Vec<Entry>>
     Some(move entries)
 }
 
-fn follow(entries: [Entry], name: str, kind: u16) -> Vec<Ip>
+fn follow<T>(entries: [Entry], name: str, kind: u16, part: fn(Entry) -> Option<T>) -> Vec<T>
     needs Alloc
 {
-    var found: Vec<Ip> = []
+    var found: Vec<T> = []
     var wanted: Vec<u8> = []
     for b in name.strip_suffix('.').or(name).bytes() { wanted.push(lower(b)) }
     wanted.push(b'.')
     for _ in 0..MOST_ALIASES {
         for e in entries {
-            if e.kind == kind && e.owner == wanted && e.ip is Some(ip) { found.push(ip) }
+            if e.kind == kind && e.owner == wanted && part(e) is Some(x) { found.push(move x) }
         }
         if found.len > 0 { break }
         var next: Option<usize> = None
@@ -195,7 +313,8 @@ pub fn read_reply(bytes: [u8], id: u16, name: str, kind: u16) -> Reply
     }
     let count = u16_at(bytes, 6) else { return Refused }
     let entries = read_entries(bytes, after + 4, count) else { return Refused }
-    Found(follow(entries, name, kind))
+    if kind == ADDRESS || kind == ADDRESS_V6 { return Found(follow(entries, name, kind, |e| e.ip)) }
+    Other(follow(entries, name, kind, |e| e.record.clone()))
 }
 
 pub struct Resolver {
@@ -300,11 +419,30 @@ impl Resolver {
         }
         fail NoSuchName
     }
+    pub fn records(self, name: str, kind: RecordKind) -> Vec<Record>
+        needs Net, Io, Alloc
+        fails IoError, Failure
+    {
+        let plain = name.strip_suffix('.').or(name)
+        if !is_name(plain) { fail BadName }
+        match self.ask(plain, kind.number())? {
+            Other(records) => records
+            Missing => fail NoSuchName
+            _ => []
+        }
+    }
+    fn addresses(self, name: str, kind: u16) -> Vec<Ip>
+        needs Net, Io, Alloc
+        fails IoError, Failure
+    {
+        if self.ask(name, kind)? is Found(ips) { ips } else { [] }
+    }
     fn answers(self, name: str) -> Option<Vec<Ip>>
         needs Net, Io, Alloc
         fails IoError, Failure
     {
-        let (v4, v6) = Io.both(|| try self.ask(name, ADDRESS), || try self.ask(name, ADDRESS_V6))
+        let (v4, v6) =
+            Io.both(|| try self.addresses(name, ADDRESS), || try self.addresses(name, ADDRESS_V6))
         match (move v4, move v6) {
             (Err(Cancelled), _) => fail IoError.Cancelled
             (_, Err(Cancelled)) => fail IoError.Cancelled
@@ -319,7 +457,7 @@ impl Resolver {
             (Err(e), Err(_)) => fail e
         }
     }
-    fn ask(self, name: str, kind: u16) -> Vec<Ip>
+    fn ask(self, name: str, kind: u16) -> Reply
         needs Net, Io, Alloc
         fails IoError, Failure
     {
@@ -330,8 +468,8 @@ impl Resolver {
                 let id = (random[0] as u16) << 8 | random[1] as u16
                 let question = encode_question(id, name, kind)
                 match try Io.within(self.wait, || ask_server(server, question, id, name, kind)?) {
-                    Ok(Some(Found(ips))) => return ips
-                    Ok(Some(Missing)) => return []
+                    Ok(Some(Refused)) => {}
+                    Ok(Some(reply)) => return move reply
                     Err(Cancelled.Cancelled) => fail IoError.Cancelled
                     Err(IoError.Cancelled) => fail IoError.Cancelled
                     _ => {}

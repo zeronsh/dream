@@ -1349,7 +1349,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 14] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 21] = [(
     "a result comes from one more argument, and a caller has changed that one",
     "fn pick(a: str, b: str) -> str from a { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
     "fn pick(a: str, b: str) -> str from (a, b) { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
@@ -1478,6 +1478,82 @@ ghost fn leapfrog(a: i64, b: i64)
     "a type lends no longer",
     "struct In { n: u64 }\nstruct Small { n: i8 }\n@lends(kept)\nstruct Held { a: In, b: Small }\nimpl Held { fn kept(self) -> view In { self.a } }\nfn made() -> Held { Held { a: In { n: 7 }, b: Small { n: 1 } } }\nfn main() needs Out { Out.println(\"{made().n}\") }\n",
     "struct In { n: u64 }\nstruct Small { n: i8 }\nstruct Held { a: In, b: Small }\nimpl Held { fn kept(self) -> view In { self.a } }\nfn made() -> Held { Held { a: In { n: 7 }, b: Small { n: 1 } } }\nfn main() needs Out { Out.println(\"{made().n}\") }\n",
+), (
+    "the type of a function of C changed",
+    "@trusted
+
+foreign \"c\" {
+    fn div(a: i32, b: i32) -> i32
+        needs ()
+}
+
+fn half(n: i32) -> i32 { div(n, 2) }
+
+fn main() {}
+",
+    "@trusted
+
+foreign \"c\" {
+    fn div(a: i64, b: i32) -> i32
+        needs ()
+}
+
+fn half(n: i32) -> i32 { div(n, 2) }
+
+fn main() {}
+",
+), (
+    "what C has stayed beside a new function",
+    "@trusted
+
+foreign \"c\" {
+    struct Pair { a: i32, b: i32 }
+    fn abs(n: i32) -> i32
+        needs ()
+}
+
+fn sum(p: Pair) -> i32 { abs(p.a) + p.b }
+
+fn three() -> i32 { sum(Pair { a: 1, b: 2 }) }
+
+fn main() {}
+",
+    "@trusted
+
+foreign \"c\" {
+    struct Pair { a: i32, b: i32 }
+    fn abs(n: i32) -> i32
+        needs ()
+}
+
+fn sum(p: Pair) -> i32 { abs(p.a) + p.b }
+
+fn drei() -> i32 { sum(Pair { a: 1, b: 2 }) }
+
+fn more() -> i32 { sum(Pair { a: 5, b: 6 }) + abs(1) }
+
+fn main() {}
+",
+), (
+    "the last declaration of C goes",
+    "@trusted\nforeign \"c\" {\n    fn labs(a: i64) -> i64\n}\n\nstruct Rows { a: u32 }\n\nfn main() {}\n",
+    "@trusted\nstruct Rows { a: u32 }\n\nfn size() -> usize { 1 }\n\nfn main() {}\n",
+), (
+    "one of two declarations of C goes",
+    "@trusted\nforeign \"c\" {\n    fn labs(a: i64) -> i64\n}\n\nforeign struct Pair { a: i64 }\n\nfn main() {}\n",
+    "@trusted\nforeign struct Pair { a: i64 }\n\nfn main() {}\n",
+), (
+    "the import of what C has goes",
+    "use std.c\n\nfn main() {}\n",
+    "fn main() {}\n",
+), (
+    "the only type of a function of C goes from a body",
+    "@trusted\nfn main() {\n    let f: Option<foreign fn(i32) -> i32> = None\n    assert f is None\n}\n",
+    "@trusted\nfn main() {\n    let f: Option<fn(i32) -> i32> = None\n    assert f is None\n}\n",
+), (
+    "the only type of a function of C goes from a head",
+    "@trusted\nfn none(f: Option<foreign fn(i32) -> i32>) -> bool { f is None }\n\nfn main() {}\n",
+    "@trusted\nfn none(f: Option<u32>) -> bool { f is None }\n\nfn main() {}\n",
 )];
 
 fn fixed(dir: &Path, sources: &Sources, cache: &str) -> (Built, Sources) {

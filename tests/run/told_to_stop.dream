@@ -1,0 +1,61 @@
+use std.process.{Child, Signal}
+use std.signal.Signals
+use std.time.{Duration, millis, seconds}
+
+fn work(kind: str)
+    needs Signals, Io, Out, Clock
+    fails IoError
+{
+    let grace = if kind == "slow" { millis(30) } else { seconds(20) }
+    let outcome = Signals.until_stopped(
+        || {
+            defer {
+                Out.println("{kind}: tidied up")
+                Out.flush()
+                if kind != "quick" { Clock.pause(seconds(20)) }
+            }
+            Out.println("ready")
+            Out.flush()
+            Io.sleep(seconds(20))?
+        },
+        grace: grace
+    )?
+    Out.println("{kind}: stopped {outcome is None}")
+}
+
+fn await_line(child: Child, line: str)
+    needs Alloc, Fs, Out
+    fails IoError
+{
+    var text = String.new()
+    while !text.ends_with(line) {
+        var one = [0u8; 1]
+        if Fs.read(child.out(), mut one)? == 0 { break }
+        text.push(one[0] as char)
+    }
+    Out.print(text)
+}
+
+fn tell_twice(child: Child, kind: str)
+    needs Alloc, Fs, Out, Proc
+    fails IoError
+{
+    await_line(child, "ready\n")?
+    Proc.tell(child, Terminate)?
+    await_line(child, "up\n")?
+    if kind == "twice" { Proc.tell(child, Interrupt)? }
+    Out.print(Fs.read_all(child.out())?)
+}
+
+fn main(args: [str])
+    needs Alloc, Fs, Out, Proc, Signals, Io, Clock
+    fails IoError
+{
+    if args.len == 2 { return work(args[1])? }
+    for kind in ["quick", "slow", "twice"] {
+        let child = Proc.start([args[0], kind], out: Piped)?
+        let told = try tell_twice(child, kind)
+        Out.println("{Proc.stop(move child):?}")
+        told?
+    }
+}

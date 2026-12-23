@@ -274,3 +274,57 @@ fn owned_without_captures() -> Held {
     provide Alloc = Arena.new(4096)
     Held { f: move |x| x + 1 }
 }
+
+service Notes {
+    fn hold<T, E>(body: once fn(u32) -> T fails E) -> T
+        fails E
+    fn count() -> u32
+}
+service Shows { fn show<T>(body: once fn(str) -> T) -> T }
+struct Pad { n: u32 }
+impl Notes for Pad {
+    fn hold<T, E>(self, body: once fn(u32) -> T fails E) -> T
+        fails E
+    {
+        body(self.n)?
+    }
+    fn count(self) -> u32 { self.n }
+}
+struct Named { name: String }
+impl Shows for Named { fn show<T>(self, body: once fn(str) -> T) -> T { body(self.name) } }
+
+struct Taker { text: str }
+fn taker(text: str) -> Taker
+    needs Notes
+{
+    Taker { text: text }
+}
+fn named_taker(text: str) -> Taker
+    needs Shows
+{
+    Taker { text: text }
+}
+
+fn what_the_caller_gave_outlives_the_handler(text: str) -> usize {
+    var kept = Taker { text: "" }
+    var held = ""
+    {
+        provide Notes = Pad { n: 1 }
+        kept = taker(text)
+        held = Notes.hold(|n| text)
+    }
+    kept.text.len + held.len
+}
+
+fn e0502_what_may_be_of_the_handler(text: str)
+    needs Alloc
+{
+    var kept = Taker { text: "" }
+    {
+        provide Shows = Named { name: "pad".to_string() }
+        kept = named_taker(text)
+    }
+    needs_text(kept.text)
+}
+
+fn needs_text(s: str) {}

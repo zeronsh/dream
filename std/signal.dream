@@ -1,0 +1,254 @@
+use std.intrinsics.{on_macos, on_windows}
+use std.os.{IoError, check}
+use std.sys
+use std.task.{
+    Cancelled, Channel, cancel_run, close_file, enter_scope, leave_scope, this_run, wait_ready
+}
+use std.process.OsProc
+use std.task.TaskIo
+use std.thread.{end_later, never_mind, par_ranges}
+use std.time.{Duration, millis, seconds}
+pub use std.process.Signal
+
+pub const USUAL_REASONS_TO_STOP: [Signal; 2] = [Interrupt, Terminate]
+
+@sealed
+pub linear struct Watched {
+    signals: u64 = 0
+    fd: i32 = -1
+}
+
+pub service Signals {
+    fn watch(signals: [Signal]) -> Watched
+        fails IoError
+    fn next(watched: Watched) -> Signal
+        fails IoError
+    fn unwatch(move watched: Watched)
+    @internal
+    fn insist(watched: Watched, signal: Signal, grace: Duration) -> usize
+    @internal
+    fn relent(insisting: usize)
+    fn until_stopped<T, E>(
+        body: once fn() -> T fails E,
+        grace: Duration = seconds(10),
+        signals: [Signal] = USUAL_REASONS_TO_STOP
+    ) -> Option<T>
+        needs Io
+        fails E, IoError
+    {
+        Io.start()
+        let watched = Signals.watch(signals)?
+        defer Signals.unwatch(move watched)
+        let run = this_run()
+        let depth = enter_scope()
+        let guard = Io.spawn(|| {
+            let signal = Signals.next(watched)?
+            let insisting = Signals.insist(watched, signal, grace)
+            cancel_run(run, depth)
+            insisting
+        })
+        let outcome = try body()
+        let stopped = leave_scope(depth)
+        Io.cancel(guard)
+        let insisting = try Io.wait(move guard)
+        if insisting is Ok(insisting) { Signals.relent(insisting) }
+        match move outcome {
+            Ok(x) => Some(move x)
+            Err(e) => {
+                if !stopped { fail e }
+                None
+            }
+        }
+    }
+}
+
+pub struct OsSignals {}
+
+fn mask_of(signals: [Signal]) -> u64
+    fails IoError
+{
+    var mask = 0u64
+    for signal in signals {
+        let number = signal.number()
+        if signal == Kill || signal == Pause || number < 1 || number > 64 { fail NotSupported }
+        mask |= 1 << (number - 1) as u32
+    }
+    mask
+}
+
+@root
+impl Signals for OsSignals {
+    fn watch(self, signals: [Signal]) -> Watched
+        fails IoError
+    {
+        let mask = mask_of(signals)?
+        if !sys.is_first_thread() { fail NotSupported }
+        if sys.watched_signals() & mask != 0 { fail AlreadyExists }
+        let fd = check(sys.watch_signals(mask))?
+        Watched { signals: mask, fd: fd as i32 }
+    }
+    fn next(self, watched: Watched) -> Signal
+        fails IoError
+    {
+        loop {
+            let number = sys.take_signal(watched.fd as usize)
+            if number > 0 { return Signal.from_number(number as i32) }
+            if number == sys.again() {
+                wait_ready(watched.fd, false)?
+            } else if number != sys.INTERRUPTED {
+                check(number)?
+            }
+        }
+    }
+    fn unwatch(self, move watched: Watched) {
+        let Watched { signals, fd } = move watched
+        close_file(fd)
+        sys.answer_signals_as_usual(signals)
+    }
+    fn insist(self, watched: Watched, signal: Signal, grace: Duration) -> usize {
+        let (nanos, number) = (max(grace.nanos, 1) as u64, signal.number() as usize)
+        if on_macos() {
+            sys.answer_signals_as_usual(watched.signals)
+            return end_later(nanos, number)
+        }
+        let timer = sys.end_by_signal_after(nanos, number)
+        sys.answer_signals_as_usual(watched.signals)
+        timer
+    }
+    fn relent(self, insisting: usize) {
+        if on_macos() { never_mind(insisting) } else { sys.stop_waiting_for_end(insisting) }
+    }
+}
+
+pub struct FakeSignals {
+    sent: Channel<Signal>
+}
+
+impl FakeSignals {
+    pub fn new() -> FakeSignals
+        needs Alloc
+    {
+        FakeSignals { sent: Channel.new(64) }
+    }
+    pub fn send(self, signal: Signal)
+        needs Io
+    {
+        self.sent.send(signal) else {}
+    }
+    pub fn handler(self) -> FakeSignalsHandler { FakeSignalsHandler { signals: self } }
+}
+
+pub struct FakeSignalsHandler {
+    signals: view FakeSignals
+}
+
+impl Signals for FakeSignalsHandler {
+    fn watch(self, signals: [Signal]) -> Watched
+        fails IoError
+    {
+        Watched { signals: mask_of(signals)? }
+    }
+    fn next(self, watched: Watched) -> Signal
+        needs Io
+        fails IoError
+    {
+        loop {
+            let signal = self.signals.sent.receive()? else { fail UnexpectedEnd }
+            if watched.signals >> (signal.number() - 1) as u32 & 1 != 0 { return signal }
+        }
+    }
+    fn unwatch(self, move watched: Watched) { let Watched { .. } = move watched }
+    fn insist(self, watched: Watched, signal: Signal, grace: Duration) -> usize { 0 }
+    fn relent(self, insisting: usize) {}
+}
+
+fn tell_self(signal: Signal) {
+    sys.tell_process(OsProc {}.id() as usize, false, signal.number() as usize)
+}
+
+fn told_in(watched: Watched, limit: Duration) -> Option<Signal>
+    needs Signals, Io
+    fails IoError
+{
+    Io.within(limit, || Signals.next(watched)?)?
+}
+
+test "signals wait until they are asked for" {
+    if on_windows() { return }
+    provide Signals = OsSignals {}
+    let watched = Signals.watch([Interrupt, Resized, User1])?
+    defer Signals.unwatch(move watched)
+    tell_self(User1)
+    expect Signals.next(watched)? == User1
+    tell_self(Resized)
+    tell_self(Interrupt)
+    provide Io = TaskIo.new()
+    let first = Signals.next(watched)?
+    let second = Signals.next(watched)?
+    expect first != second && first != User1 && second != User1
+    expect told_in(watched, millis(1))? is None
+    Io.both(|| { Io.sleep(millis(5))?; tell_self(User1) }, || {
+        expect Signals.next(watched)? == User1
+    })?
+}
+
+test "a signal is watched once, and only one that can be" {
+    if on_windows() { return }
+    provide Signals = OsSignals {}
+    let watched = Signals.watch([Interrupt])?
+    match move try Signals.watch([Interrupt, Resized]) {
+        Ok(again) => { Signals.unwatch(move again); expect false }
+        Err(e) => expect e is AlreadyExists
+    }
+    Signals.unwatch(move watched)
+    match move try Signals.watch([Kill]) {
+        Ok(again) => { Signals.unwatch(move again); expect false }
+        Err(e) => expect e is NotSupported
+    }
+    let again = Signals.watch([Interrupt])?
+    Signals.unwatch(move again)
+}
+
+test "work that is told to stop runs its ends" {
+    provide Io = TaskIo.with_fake_time()
+    let signals = FakeSignals.new()
+    provide Signals = signals.handler()
+    var ended = 0
+    let outcome: ((), Option<i32>) = Io.both(
+        || { Io.sleep(seconds(30))?; signals.send(Resized); signals.send(Terminate) },
+        || Signals.until_stopped(|| {
+            defer ended += 1
+            loop { Io.sleep(seconds(7))?; ended += 10 }
+            5
+        })?
+    )?
+    expect outcome.1 is None && ended == 41
+    expect Signals.until_stopped(|| { Io.sleep(seconds(7))?; 5 })? is Some(5)
+    let failing = try Signals.until_stopped(|| check(-2)?)
+    expect failing is Err(NotFound)
+}
+
+test "threads take no signal away from whoever waits for it" {
+    if on_windows() { return }
+    provide Signals = OsSignals {}
+    let watched = Signals.watch([User1, User2])?
+    defer Signals.unwatch(move watched)
+    for _ in 0..50 {
+        par_ranges(64, 1, |start, end| for i in start..end { if i % 16 == 3 { tell_self(User2) } })
+        tell_self(User1)
+        let (first, second) = (Signals.next(watched)?, Signals.next(watched)?)
+        expect first != second
+    }
+}
+
+test "a child of a program that watches signals hears them as always" {
+    if on_windows() { return }
+    provide Signals = OsSignals {}
+    provide Proc = OsProc {}
+    let watched = Signals.watch([Terminate, User1])?
+    defer Signals.unwatch(move watched)
+    for signal in ["TERM", "USR1"] {
+        let ended = Proc.run(["sh", "-c", "kill -{signal} $$; echo no"])?
+        expect ended.ending is Signal(_) && ended.out == ""
+    }
+}

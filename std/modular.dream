@@ -1,0 +1,216 @@
+use std.intrinsics.{add_overflow, black_box, mul_wide, sub_overflow}
+
+@internal
+@inline
+pub fn mask_of(bit: u64) -> u64 { black_box(0 -% bit) }
+
+@internal
+@inline
+pub fn multiply_add(a: u64, b: u64, c: u64, d: u64) -> (u64, u64) {
+    let (low, high) = mul_wide(a, b)
+    let (x, one) = add_overflow(low, c)
+    let (y, two) = add_overflow(x, d)
+    (y, high +% one as u64 +% two as u64)
+}
+
+@internal
+@inline
+pub fn add_with(a: u64, b: u64, carry: u64) -> (u64, u64) {
+    let (x, one) = add_overflow(a, b)
+    let (y, two) = add_overflow(x, carry)
+    (y, one as u64 | two as u64)
+}
+
+@internal
+@inline
+pub fn sub_with(a: u64, b: u64, borrow: u64) -> (u64, u64) {
+    let (x, one) = sub_overflow(a, b)
+    let (y, two) = sub_overflow(x, borrow)
+    (y, one as u64 | two as u64)
+}
+
+const P256_TOP: u64 = 0xffffffff00000001
+
+@internal
+pub struct Modulus<const N: usize> {
+    m: [u64; N]
+    inverse: u64
+    one: [u64; N]
+    square: [u64; N]
+}
+
+@internal
+pub fn modulus<const N: usize>(m: [u64; N]) -> Modulus<N> {
+    var inverse = 1u64
+    for _ in 0..6 { inverse = inverse *% (2 -% m[0] *% inverse) }
+    var made = Modulus { m, inverse: 0 -% inverse, one: [0; N], square: [0; N] }
+    var x = [0u64; N]
+    x[0] = 1
+    for i in 0..N * 128 {
+        if i == N * 64 { made.one = x }
+        x = made.add(x, x)
+    }
+    made.square = x
+    made
+}
+
+impl<const N: usize> Modulus<N> {
+    @inline
+    fn below(self, x: [u64; N], extra: u64) -> [u64; N] {
+        var less = x
+        var borrow = 0u64
+        for i in 0..N { (less[i], borrow) = sub_with(x[i], self.m[i], borrow) }
+        let back = mask_of(borrow & (extra ^ 1))
+        var carry = 0u64
+        for i in 0..N { (less[i], carry) = add_with(less[i], self.m[i] & back, carry) }
+        less
+    }
+    @inline
+    pub fn add(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
+        var sum = a
+        var carry = 0u64
+        for i in 0..N { (sum[i], carry) = add_with(a[i], b[i], carry) }
+        self.below(sum, carry)
+    }
+    @inline
+    pub fn sub(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
+        var rest = a
+        var borrow = 0u64
+        for i in 0..N { (rest[i], borrow) = sub_with(a[i], b[i], borrow) }
+        let more = mask_of(borrow)
+        var carry = 0u64
+        for i in 0..N { (rest[i], carry) = add_with(rest[i], self.m[i] & more, carry) }
+        rest
+    }
+    @inline
+    pub fn times(self, a: [u64; N], b: [u64; N]) -> [u64; N] {
+        if N == 4 && self.m[3] == P256_TOP && self.m[2] == 0 {
+            return self.times_for_p256(a, b)
+        }
+        var t = [0u64; N]
+        var top = 0u64
+        for i in 0..N {
+            var carry = 0u64
+            for j in 0..N { (t[j], carry) = multiply_add(a[i], b[j], t[j], carry) }
+            let (sum, over) = add_with(top, carry, 0)
+            let factor = t[0] *% self.inverse
+            var (_, passed) = multiply_add(factor, self.m[0], t[0], 0)
+            for j in 1..N { (t[j - 1], passed) = multiply_add(factor, self.m[j], t[j], passed) }
+            let (last, more) = add_with(sum, passed, 0)
+            t[N - 1] = last
+            top = over +% more
+        }
+        self.below(t, top)
+    }
+    @inline
+    fn times_for_p256(self, a: [u64; N], b: [u64; N]) -> [u64; N]
+        requires N == 4
+    {
+        var (t0, t1, t2, t3, t4) = (0u64, 0u64, 0u64, 0u64, 0u64)
+        for i in 0..4usize {
+            let (r0, c0) = multiply_add(a[i], b[0], t0, 0)
+            let (r1, c1) = multiply_add(a[i], b[1], t1, c0)
+            let (r2, c2) = multiply_add(a[i], b[2], t2, c1)
+            let (r3, c3) = multiply_add(a[i], b[3], t3, c2)
+            let (r4, r5) = add_with(t4, c3, 0)
+            let (low, high) = mul_wide(r0, P256_TOP)
+            let (s1, d1) = add_with(r1, r0 << 32, 0)
+            let (s2, d2) = add_with(r2, r0 >> 32, d1)
+            let (s3, d3) = add_with(r3, low, d2)
+            let (s4, d4) = add_with(r4, high, d3)
+            t0 = s1
+            t1 = s2
+            t2 = s3
+            t3 = s4
+            t4 = r5 +% d4
+        }
+        var whole = a
+        whole[0] = t0
+        whole[1] = t1
+        whole[2] = t2
+        whole[3] = t3
+        self.below(whole, t4)
+    }
+    pub fn enter(self, x: [u64; N]) -> [u64; N] { self.times(x, self.square) }
+    pub fn leave(self, x: [u64; N]) -> [u64; N] {
+        var one = [0u64; N]
+        one[0] = 1
+        self.times(x, one)
+    }
+    pub fn power(self, x: [u64; N], exponent: [u64; N]) -> [u64; N] {
+        var table = [self.one; 16]
+        for i in 1..16usize { table[i] = self.times(table[i - 1], x) }
+        var result = self.one
+        var at = N * 16
+        while at > 0 {
+            at -= 1
+            for _ in 0..4 { result = self.times(result, result) }
+            let digit = exponent[at / 16] >> (at % 16 * 4) as u32 & 15
+            result = self.times(result, chosen(table, digit))
+        }
+        result
+    }
+    pub fn inverse_of(self, x: [u64; N]) -> [u64; N] {
+        var exponent = self.m
+        exponent[0] -= 2
+        self.power(x, exponent)
+    }
+    pub fn is_below(self, x: [u64; N]) -> bool {
+        var borrow = 0u64
+        for i in 0..N { (_, borrow) = sub_with(x[i], self.m[i], borrow) }
+        borrow == 1
+    }
+}
+
+@internal
+@inline
+pub fn is_same(a: u64, b: u64) -> u64 {
+    let x = a ^ b
+    ((x | 0 -% x) >> 63) ^ 1
+}
+
+@internal
+pub fn is_nothing(x: [u64]) -> bool {
+    var all = 0u64
+    for w in x { all |= w }
+    black_box(all) == 0
+}
+
+fn chosen<const N: usize>(table: [[u64; N]; 16], digit: u64) -> [u64; N] {
+    var found = [0u64; N]
+    for i in 0..16usize {
+        let mask = mask_of(is_same(i as u64, digit))
+        for k in 0..N { found[k] |= mask & table[i][k] }
+    }
+    found
+}
+
+@internal
+pub fn words_be<const N: usize>(bytes: [u8]) -> [u64; N]
+    requires bytes.len == N * 8
+{
+    var words = [0u64; N]
+    for i in 0..N { words[i] = bytes.read_be<u64>((N - 1 - i) * 8) }
+    words
+}
+
+@internal
+pub fn put_be<const N: usize>(words: [u64; N], mut into: [u8])
+    requires into.len == N * 8
+{
+    for i in 0..N { into.write_be<u64>((N - 1 - i) * 8, words[i]) }
+}
+
+const SMALL: Modulus<2> = comptime modulus([0xffff_ffff_ffff_ff61, 0xffff_ffff_ffff_ffff])
+
+test "arithmetic below a number" {
+    let m = SMALL
+    let (three, seven) = (m.enter([3, 0]), m.enter([7, 0]))
+    expect m.leave(m.times(three, seven)) == [21, 0] && m.leave(m.add(three, seven)) == [10, 0]
+    expect m.leave(m.sub(three, seven)) == [0xffff_ffff_ffff_ff5d, 0xffff_ffff_ffff_ffff]
+    expect m.times(three, m.inverse_of(three)) == m.one
+    expect m.leave(m.times(m.inverse_of(three), m.enter([21, 0]))) == [7, 0]
+    let big = [0xffff_ffff_ffff_ff60, 0xffff_ffff_ffff_ffff]
+    expect m.leave(m.times(m.enter(big), m.enter(big))) == [1, 0]
+    expect m.add(big, big) == [0xffff_ffff_ffff_ff5f, 0xffff_ffff_ffff_ffff]
+}

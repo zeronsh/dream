@@ -1,5 +1,5 @@
 use std.intrinsics.{addr_of, slice_ptr}
-use std.os.IoError
+use std.os.{IoError, blame}
 use std.rt.c_str
 use std.room.Space
 
@@ -11,13 +11,20 @@ pub struct SystemPath {
     space: Space<u8, LONGEST_PATH>
 }
 
+@cold
+@noinline
+fn refused(path: [u8]) -> IoError {
+    blame(path, BadPath)
+    BadPath
+}
+
 impl SystemPath {
     @internal
     @inline
     pub fn of(path: [u8]) -> SystemPath
         fails IoError
     {
-        if path.len >= LONGEST_PATH || path.contains(0) { fail BadPath }
+        if path.len >= LONGEST_PATH || path.contains(0) { fail refused(path) }
         var p = SystemPath { space: Space.new() }
         let start = p.space.start()
         start.copy_from(slice_ptr(path), path.len)
@@ -28,15 +35,21 @@ impl SystemPath {
     pub fn inside(folder: [u8], name: [u8]) -> SystemPath
         fails IoError
     {
-        if folder.len >= LONGEST_PATH || name.len >= LONGEST_PATH - 1 - folder.len { fail BadPath }
-        if folder.contains(0) || name.contains(0) { fail BadPath }
+        SystemPath.joined(folder, name, b"/")?
+    }
+    @internal
+    pub fn joined(first: [u8], last: [u8], between: [u8] = b"") -> SystemPath
+        fails IoError
+    {
+        if first.len >= LONGEST_PATH || between.len >= LONGEST_PATH - first.len { fail BadPath }
+        let len = first.len + between.len
+        if last.len >= LONGEST_PATH - len || first.contains(0) || last.contains(0) { fail BadPath }
         var p = SystemPath { space: Space.new() }
         let start = p.space.start()
-        start.copy_from(slice_ptr(folder), folder.len)
-        start.add(folder.len).store(b'/')
-        let after = start.add(folder.len + 1)
-        after.copy_from(slice_ptr(name), name.len)
-        after.add(name.len).store(0)
+        start.copy_from(slice_ptr(first), first.len)
+        start.add(first.len).copy_from(slice_ptr(between), between.len)
+        start.add(len).copy_from(slice_ptr(last), last.len)
+        start.add(len + last.len).store(0)
         p
     }
     @internal
@@ -50,7 +63,11 @@ test "a path for the system ends with a zero, and nothing in it does" {
     expect try SystemPath.of(b"a\0b") is Err(BadPath)
     let inside = SystemPath.inside(b"/some", b"place") else { panic("a path") }
     expect c_str(inside.address()) == "/some/place"
+    let joined = SystemPath.joined(b"user.", b"name") else { panic("a path") }
+    expect c_str(joined.address()) == "user.name"
     expect try SystemPath.inside(b"/so\0me", b"place") is Err(BadPath)
+    let joined = SystemPath.joined(b"user.", b"name") else { panic("a path") }
+    expect c_str(joined.address()) == "user.name"
     expect try SystemPath.inside(b"/some", b"pl\0ace") is Err(BadPath)
 }
 

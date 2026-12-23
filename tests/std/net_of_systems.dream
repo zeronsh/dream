@@ -1,0 +1,226 @@
+use std.address.{Address, Ip}
+use std.net.{Handle, Listener, OsNet, Post, Setting}
+use std.os.OsFs
+use std.process.OsProc
+use std.task.TaskIo
+use std.time.{millis, seconds}
+
+fn greet(listener: Listener, path: str)
+    needs Net, Io, Fs
+    fails IoError
+{
+    expect Fs.info(path)?.mode == 0o600
+    expect try Net.listen_at(path) is Err(AddressInUse)
+    Io.both(
+        || {
+            let far = Net.accept(listener)?
+            defer Net.close(move far)
+            var block = [0u8; 16]
+            let n = Net.read(far, mut block)?
+            Net.write_all(far, block[..n])?
+            let peer = Net.peer(far)?
+            expect peer.process == None || peer.process == Some(OsProc {}.id())
+        },
+        || {
+            let near = Net.connect_at(path)?
+            defer Net.close(move near)
+            Net.write_all(near, b"hello")?
+            Net.finish(near)?
+            var block = [0u8; 16]
+            Net.read_exact(near, mut block[..5])?
+            expect block[..5] == b"hello" && Net.read(near, mut block)? == 0
+            expect try Net.near(near) is Err(NotSupported)
+        }
+    )?
+}
+
+test "a local socket carries bytes, knows its peer and takes its name away" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        let path = "{root}/door"
+        let listener = Net.listen_at(path, permissions: 0o600)?
+        let done = try greet(listener, path)
+        Net.unlisten(move listener)
+        done?
+        expect !Fs.exists(path)
+        expect try Net.connect_at(path) is Err(NotFound)
+        expect try Net.connect_at("{root}/{"long".repeat(30)}") is Err(BadPath)
+    })?
+}
+
+test "the name of a server that is gone is taken over, that of a file is not" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        let path = "{root}/door"
+        let first = Net.listen_at(path)?
+        Fs.create_hard_link("{root}/copy", path) else {}
+        Net.unlisten(move first)
+        if Fs.exists("{root}/copy") {
+            Fs.rename("{root}/copy", path)?
+            let second = Net.listen_at(path)?
+            Net.unlisten(move second)
+        }
+        Fs.write_text(path, "precious")?
+        expect try Net.listen_at(path) is Err(AddressInUse)
+        expect Fs.read_text(path)? == "precious"
+    })?
+}
+
+test "an open file goes to another process" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    provide Fs = OsFs {}
+    let (near, far) = Net.pair()?
+    defer Net.close(move near)
+    defer Net.close(move far)
+    let file = Fs.create_temporary_file()?
+    let written = try Fs.write_all(file, b"what was in it")
+    let passed = try Net.pass(near, file, b"take this")
+    Fs.close(move file)
+    written?
+    passed?
+    var note = [0u8; 32]
+    let (n, got) = Net.take_passed(far, mut note)?
+    expect note[..n] == b"take this"
+    match move got {
+        Some(file) => {
+            var bytes = [0u8; 32]
+            let read = try Fs.read_from(file, 0, mut bytes)
+            Fs.close(move file)
+            expect bytes[..read?] == b"what was in it"
+        }
+        None => expect false
+    }
+    Net.write_all(near, b"plain")?
+    let (n, nothing) = Net.take_passed(far, mut note)?
+    expect n == 5
+    match move nothing {
+        Some(file) => { Fs.close(move file); expect false }
+        None => {}
+    }
+}
+
+test "settings of sockets" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    for ip in [Ip.LOCAL, Ip.LOCAL_V6] {
+        let listener = Net.listen(Address { ip, port: 0 }) else { continue }
+        defer Net.unlisten(move listener)
+        Net.set(Listening(listener), ReceiveRoom(100000))?
+        let socket = Net.connect(Net.listens_at(listener)?)?
+        defer Net.close(move socket)
+        for setting in [
+            Setting.NoDelay(false),
+            KeepAlive(Some(seconds(30))),
+            KeepAlive(None),
+            AnswerWithin(seconds(5)),
+            LingerFor(Some(seconds(1))),
+            LingerFor(None),
+            SendRoom(50000),
+            Hops(9),
+            Class(16)
+        ] {
+            Net.set(Stream(socket), setting)?
+        }
+        expect try Net.set(Stream(socket), MulticastFrom(9999999)) is Err(_)
+    }
+}
+
+fn hears(post: Post, text: [u8]) -> bool
+    needs Net, Io
+    fails IoError
+{
+    var block = [0u8; 64]
+    let heard = Io.within(seconds(2), || Net.receive(post, mut block)?)? else { return false }
+    block[..heard.0] == text
+}
+
+test "a group of listeners hears one message" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    let group: Ip = V4([239, 77, 13, 2])
+    let first = Net.bind(Address { ip: Ip.ANY, port: 0 }, shared: true)?
+    defer Net.unbind(move first)
+    let port = Net.bound_at(first)?.port
+    let second = Net.bind(Address { ip: Ip.ANY, port }, shared: true)?
+    defer Net.unbind(move second)
+    let loopback = Net.interfaces()?.iter().find(|i| i.is_loopback) else { return }
+    Net.join(first, group, loopback.number)?
+    Net.join(second, group, loopback.number)?
+    let speaker = Net.bind(Address { ip: Ip.LOCAL, port: 0 })?
+    defer Net.unbind(move speaker)
+    Net.set(Datagrams(speaker), MulticastFrom(loopback.number))?
+    Net.set(Datagrams(speaker), MulticastEcho(true))?
+    Net.set(Datagrams(speaker), MulticastHops(1))?
+    Net.send(speaker, b"all of you", Address { ip: group, port }) else { return }
+    expect hears(first, b"all of you")? && hears(second, b"all of you")?
+    Net.leave(second, group, loopback.number)?
+    expect try Net.leave(second, group, loopback.number) is Err(AddressNotAvailable)
+}
+
+test "the interfaces of this machine" {
+    provide Net = OsNet {}
+    let all = Net.interfaces()?
+    expect all.iter()
+        .any(
+            |i| i.is_loopback &&
+                i.mtu > 0 &&
+                i.name != "" &&
+                i.addresses.iter().any(|(ip, prefix)| ip == Ip.LOCAL && prefix == 8)
+        )
+}
+
+test "a file goes into a socket" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    provide Fs = OsFs {}
+    var bytes: Vec<u8> = []
+    for i in 0..3_000_000usize { bytes.push((i * 7 + i / 251) as u8) }
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    Fs.write_all(file, bytes)?
+    let listener = Net.listen(Address { ip: Ip.LOCAL, port: 0 })?
+    defer Net.unlisten(move listener)
+    let near = Net.connect(Net.listens_at(listener)?)?
+    defer Net.close(move near)
+    let far = Net.accept(listener)?
+    defer Net.close(move far)
+    let (sent, got) = Io.both(
+        || {
+            let whole = Net.send_file(near, file, 0, 10_000_000)?
+            let part = Net.send_file(near, file, 2_999_990, 5)?
+            Net.write_all(near, b"end")?
+            let none = Net.send_file(near, file, 5_000_000, 5)?
+            Net.finish(near)?
+            (whole, part, none)
+        },
+        || {
+            var into: Vec<u8> = []
+            Net.read_to_end(far, mut into, 10_000_000)?
+            into
+        }
+    )?
+    expect sent == (3_000_000, 5, 0)
+    expect got.len == 3_000_008
+    expect got[..3_000_000] == bytes[..]
+    expect got[3_000_000..3_000_005] == bytes[2_999_990..2_999_995]
+    expect got[3_000_005..] == b"end"
+}
+
+test "a file goes nowhere when nobody listens any more" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    provide Fs = OsFs {}
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    Fs.write_all(file, [1u8; 100000])?
+    let (near, far) = Net.pair()?
+    Net.close(move far)
+    let sent = try Net.send_file(near, file, 0, 100000)
+    Net.close(move near)
+    expect sent is Err(BrokenPipe)
+}

@@ -1,215 +1,1884 @@
+use std.alloc.Alloc
 use std.intrinsics.{add_carry, mul_wide, sub_borrow}
+use std.transform
+
+const KARATSUBA: usize = 28
+const KARATSUBA_SQUARE: usize = 56
+const TRANSFORM: usize = 240
+const TRANSFORM_SQUARE: usize = 280
+const DIVIDE_IN_HALVES: usize = 50
+
+pub fn significant(a: [u64]) -> usize
+    ensures result <= a.len
+{
+    var n = a.len
+    while n > 0 && a[n - 1] == 0 { n -= 1 }
+    n
+}
+
+pub fn compare(a: [u64], b: [u64]) -> Ordering {
+    if a.len != b.len {
+        let (n, m) = (significant(a), significant(b))
+        if n != m { return n.cmp(m) }
+        return compare(a[..n], b[..n])
+    }
+    var i = a.len
+    while i > 0 {
+        i -= 1
+        if a[i] != b[i] { return a[i].cmp(b[i]) }
+    }
+    Equal
+}
+
+const HALF: u64 = 1 << 32
+
+pub ghost fn power(n: usize) -> u64
+    ensures result >= 1
+{ if n == 0 { 1 } else { HALF * HALF * power(n - 1) } }
+
+pub ghost fn value(a: [u64]) -> u64
+    ensures result >= 0
+{ if a.len == 0 { 0 } else { value(a[..a.len - 1]) + a[a.len - 1] * power(a.len - 1) } }
+
+ghost fn next(i: usize)
+    requires i < 9223372036854775807
+    ensures power(i + 1) == HALF * HALF * power(i)
+{}
+
+ghost fn longer(a: [u64], i: usize)
+    requires i < a.len
+    ensures value(a[..i + 1]) == value(a[..i]) + a[i] * power(i)
+{}
+
+ghost fn unfolded(a: [u64], n: usize)
+    requires a.len == n + 1
+    ensures value(a) == value(a[..n]) + a[n] * power(n)
+{}
+
+ghost fn scaled(x: u64, y: u64, p: u64)
+    requires x == y
+    ensures x * p == y * p
+{}
+
+ghost fn at_most(x: u64, n: usize)
+    ensures x * power(n) <= (HALF * HALF - 1) * power(n)
+{}
+
+ghost fn sum_scaled(a: [u64], b: [u64], x: u64, k: usize, i: usize)
+    requires value(a) == value(b) + x * power(k)
+    ensures value(a) * power(i) == value(b) * power(i) + x * power(k) * power(i)
+{}
+
+ghost fn changed(r: [u64], s: [u64], i: usize)
+    requires r.len == s.len && i < r.len && r[..i] == s[..i] && r[i + 1..] == s[i + 1..]
+    ensures value(s) + r[i] * power(i) == value(r) + s[i] * power(i)
+{
+    let n = r.len - 1
+    assert value(r) == value(r[..n]) + r[n] * power(n) by unfolded(r, n)
+    assert value(s) == value(s[..n]) + s[n] * power(n) by unfolded(s, n)
+    if i < n {
+        assert r[n] == s[n]
+        assert r[..n][..i] == s[..n][..i]
+        assert r[..n][i + 1..] == s[..n][i + 1..]
+        assert value(s[..n]) + r[i] * power(i) == value(r[..n]) + s[i] * power(i) by changed(r[..n], s[..n], i)
+        assert value(s) == value(s[..n]) + r[n] * power(n)
+        assert value(s) + r[i] * power(i) == value(r) + s[i] * power(i)
+    } else {
+        assert r[..n] == s[..n]
+        assert value(r[..n]) == value(s[..n])
+        assert value(s) + r[n] * power(n) == value(r) + s[n] * power(n)
+        assert value(s) + r[i] * power(i) == value(r) + s[i] * power(i)
+    }
+}
+
+ghost fn powers(i: usize, k: usize)
+    requires i + k <= 9223372036854775807
+    ensures power(i + k) == power(i) * power(k)
+{
+    if k > 0 {
+        assert power(i + (k - 1)) == power(i) * power(k - 1) by powers(i, k - 1)
+        assert power(i + (k - 1) + 1) == HALF * HALF * power(i + (k - 1)) by next(i + (k - 1))
+        assert power(k) == HALF * HALF * power(k - 1) by next(k - 1)
+        assert power(k) * power(i) == HALF * HALF * power(k - 1) * power(i) by scaled(power(k), HALF * HALF * power(k - 1), power(i))
+    }
+}
+
+ghost fn joined(a: [u64], i: usize)
+    requires i <= a.len
+    ensures value(a) == value(a[..i]) + value(a[i..]) * power(i)
+{
+    if i < a.len {
+        let n = a.len - 1
+        assert value(a) == value(a[..n]) + a[n] * power(n) by unfolded(a, n)
+        assert value(a[i..]) == value(a[i..][..n - i]) + a[i..][n - i] * power(n - i) by unfolded(a[i..], n - i)
+        assert a[i..][..n - i] == a[..n][i..]
+        assert a[i..][n - i] == a[n]
+        assert a[..n][..i] == a[..i]
+        assert value(a[..n]) == value(a[..n][..i]) + value(a[..n][i..]) * power(i) by joined(a[..n], i)
+        assert power(i + (n - i)) == power(i) * power(n - i) by powers(i, n - i)
+        assert a[n] * power(n) == a[n] * power(i) * power(n - i) by scaled(power(n), power(i) * power(n - i), a[n])
+        assert value(a[i..]) == value(a[..n][i..]) + a[n] * power(n - i) by scaled(a[i..][n - i], a[n], power(n - i))
+        assert value(a[i..]) * power(i) == value(a[..n][i..]) * power(i) + a[n] * power(n - i) * power(i) by sum_scaled(a[i..], a[..n][i..], a[n], n - i, i)
+    } else {
+        assert a[..i] == a
+        assert a[i..].len == 0
+        assert value(a[i..]) == 0
+        assert value(a[i..]) * power(i) == 0 by scaled(value(a[i..]), 0, power(i))
+    }
+}
+
+ghost fn bounded(a: [u64])
+    ensures value(a) + 1 <= power(a.len)
+{
+    if a.len > 0 {
+        let n = a.len - 1
+        assert value(a) == value(a[..n]) + a[n] * power(n) by unfolded(a, n)
+        assert value(a[..n]) + 1 <= power(n) by bounded(a[..n])
+        assert a[n] * power(n) <= (HALF * HALF - 1) * power(n) by at_most(a[n], n)
+        assert power(n + 1) == HALF * HALF * power(n) by next(n)
+    }
+}
+
+ghost fn one_added(x: u64, d: bool, y: u64, z: u64, c: bool, i: usize)
+    requires x + HALF * HALF * (d as u64) == y + z + c as u64
+    ensures x * power(i) + d as u64 * (HALF * HALF * power(i)) == y * power(i) + z * power(i) + c as u64 * power(i)
+{}
+
+ghost fn one_taken(x: u64, d: bool, y: u64, z: u64, c: bool, i: usize)
+    requires x + z + c as u64 == y + HALF * HALF * (d as u64)
+    ensures x * power(i) + z * power(i) + c as u64 * power(i) == y * power(i) + d as u64 * (HALF * HALF * power(i))
+{}
+
+ghost fn flag_moves(d: bool, i: usize)
+    requires i < 9223372036854775807
+    ensures d as u64 * power(i + 1) == d as u64 * (HALF * HALF * power(i))
+{
+    assert power(i + 1) == HALF * HALF * power(i) by next(i)
+}
+
+ghost fn limb_moves(x: u64, i: usize)
+    requires i < 9223372036854775807
+    ensures x * power(i + 1) == x * (HALF * HALF * power(i))
+{
+    assert power(i + 1) == HALF * HALF * power(i) by next(i)
+}
+
+ghost fn times_step(x: u64, up: u64, d: bool, high: u64, c: bool, y: u64, f: u64, i: usize)
+    requires x + HALF * HALF * (up + d as u64) == y * f + high + c as u64
+    ensures x * power(i) + (up + d as u64) * (HALF * HALF * power(i)) == y * f * power(i) + (high + c as u64) * power(i)
+{}
+
+ghost fn fits(y: u64, f: u64, high: u64, c: bool, x: u64, up: u64, d: bool)
+    requires high + c as u64 <= u64.MAX && x + HALF * HALF * (up + d as u64) == y * f + high + c as u64
+    ensures up + d as u64 <= f
+{
+    assert y * f <= (HALF * HALF - 1) * f
+}
+
+ghost fn times_sum(r: [u64], a: [u64], i: usize, x: u64, f: u64, out: u64, into: u64, start: u64)
+    requires i < r.len && i < a.len && r[i] == x
+    requires value(r[..i]) + into * power(i) == value(a[..i]) * f + start
+    requires x * power(i) + out * (HALF * HALF * power(i)) == a[i] * f * power(i) + into * power(i)
+    ensures value(r[..i + 1]) + out * power(i + 1) == value(a[..i + 1]) * f + start
+{
+    assert value(r[..i + 1]) == value(r[..i]) + r[i] * power(i) by longer(r, i)
+    assert value(r[..i + 1]) == value(r[..i]) + x * power(i)
+    assert value(a[..i + 1]) == value(a[..i]) + a[i] * power(i) by longer(a, i)
+    assert value(a[..i + 1]) * f == value(a[..i]) * f + a[i] * power(i) * f
+    assert out * power(i + 1) == out * (HALF * HALF * power(i)) by limb_moves(out, i)
+}
 
 @inline
-fn step(a: u64, f: u64, high: u64, c: bool) -> (u64, u64, bool) {
-    let (low, up) = mul_wide(a, f)
+fn step(y: u64, f: u64, high: u64, c: bool) -> (u64, u64, bool)
+    requires high + c as u64 <= u64.MAX
+    ensures result.0 + HALF * HALF * (result.1 + result.2 as u64) == y * f + high + c as u64
+    ensures result.1 + result.2 as u64 <= f
+{
+    let (low, up) = mul_wide(y, f)
     let (x, d) = add_carry(low, high, c)
+    assert up + d as u64 <= f by fits(y, f, high, c, x, up, d)
     (x, up, d)
 }
 
 @inline
-fn add_block<const N: usize>(mut r: [u64], a: [u64], b: [u64], at: usize, start: bool) -> bool
-    requires a.len == r.len && b.len == r.len && at + N <= r.len
+fn add_one(mut r: [u64], a: [u64], b: [u64], i: usize, c: bool, start: bool) -> bool
+    requires a.len == r.len && b.len == r.len && i < r.len
+    requires value(r[..i]) + c as u64 * power(i) == value(a[..i]) + value(b[..i]) + start as u64
+    ensures value(r[..i + 1]) + result as u64 * power(i + 1) == value(a[..i + 1]) + value(b[..i + 1]) + start as u64
 {
-    var c = start
-    for k in 0..N {
-        let (x, d) = add_carry(a[at + k], b[at + k], c)
-        r[at + k] = x
-        c = d
+    let (x, d) = add_carry(a[i], b[i], c)
+    assert x * power(i) + d as u64 * (HALF * HALF * power(i)) == a[i] * power(i) + b[i] * power(i) + c as u64 * power(i) by one_added(x, d, a[i], b[i], c, i)
+    r[i] = x
+    assert r[i] == x
+    assert value(r[..i + 1]) == value(r[..i]) + r[i] * power(i) by longer(r, i)
+    assert value(r[..i + 1]) == value(r[..i]) + x * power(i)
+    assert value(a[..i + 1]) == value(a[..i]) + a[i] * power(i) by longer(a, i)
+    assert value(b[..i + 1]) == value(b[..i]) + b[i] * power(i) by longer(b, i)
+    assert d as u64 * power(i + 1) == d as u64 * (HALF * HALF * power(i)) by flag_moves(d, i)
+    d
+}
+
+@inline
+fn add_block<const N: usize>(mut r: [u64], a: [u64], b: [u64], at: usize, c: bool, start: bool) -> bool
+    requires a.len == r.len && b.len == r.len && at + N <= r.len
+    requires value(r[..at]) + c as u64 * power(at) == value(a[..at]) + value(b[..at]) + start as u64
+    ensures value(r[..at + N]) + result as u64 * power(at + N) == value(a[..at + N]) + value(b[..at + N]) + start as u64
+{
+    var d = c
+    for k in 0..N
+        invariant value(r[..at + k]) + d as u64 * power(at + k) == value(a[..at + k]) + value(b[..at + k]) + start as u64
+    {
+        d = add_one(mut r, a, b, at + k, d, start)
     }
-    c
+    d
 }
 
 @noinline
+@checked
 pub fn add(mut r: [u64], a: [u64], b: [u64], start: bool = false) -> bool
     requires a.len == r.len && b.len == r.len
+    ensures value(r) + result as u64 * power(r.len) == value(a) + value(b) + start as u64
 {
     let n = r.len
     var c = start
     var i = 0
-    while i + 8 <= n {
-        c = add_block<8>(mut r, a, b, i, c)
+    while i + 16 <= n
+        invariant i <= n && value(r[..i]) + c as u64 * power(i) == value(a[..i]) + value(b[..i]) + start as u64
+    {
+        c = add_block<16>(mut r, a, b, i, c, start)
+        i += 16
+    }
+    if i + 8 <= n {
+        c = add_block<8>(mut r, a, b, i, c, start)
         i += 8
     }
-    if n & 4 != 0 && i + 4 <= n {
-        c = add_block<4>(mut r, a, b, i, c)
-        i += 4
-    }
-    while i < n {
-        c = add_block<1>(mut r, a, b, i, c)
-        i += 1
+    match n - i {
+        1 => {
+            c = add_block<1>(mut r, a, b, i, c, start)
+            assert value(r) + c as u64 * power(r.len) == value(a) + value(b) + start as u64
+        }
+        2 => {
+            c = add_block<2>(mut r, a, b, i, c, start)
+            assert value(r) + c as u64 * power(r.len) == value(a) + value(b) + start as u64
+        }
+        3 => {
+            c = add_block<3>(mut r, a, b, i, c, start)
+            assert value(r) + c as u64 * power(r.len) == value(a) + value(b) + start as u64
+        }
+        4 => {
+            c = add_block<4>(mut r, a, b, i, c, start)
+            assert value(r) + c as u64 * power(r.len) == value(a) + value(b) + start as u64
+        }
+        5 => {
+            c = add_block<5>(mut r, a, b, i, c, start)
+            assert value(r) + c as u64 * power(r.len) == value(a) + value(b) + start as u64
+        }
+        6 => {
+            c = add_block<6>(mut r, a, b, i, c, start)
+            assert value(r) + c as u64 * power(r.len) == value(a) + value(b) + start as u64
+        }
+        7 => {
+            c = add_block<7>(mut r, a, b, i, c, start)
+            assert value(r) + c as u64 * power(r.len) == value(a) + value(b) + start as u64
+        }
+        _ => assert value(r) + c as u64 * power(r.len) == value(a) + value(b) + start as u64
     }
     c
 }
 
 @inline
-fn sub_block<const N: usize>(mut r: [u64], a: [u64], b: [u64], at: usize, start: bool) -> bool
-    requires a.len == r.len && b.len == r.len && at + N <= r.len
+fn sub_one(mut r: [u64], a: [u64], b: [u64], i: usize, c: bool, start: bool) -> bool
+    requires a.len == r.len && b.len == r.len && i < r.len
+    requires value(r[..i]) + value(b[..i]) + start as u64 == value(a[..i]) + c as u64 * power(i)
+    ensures value(r[..i + 1]) + value(b[..i + 1]) + start as u64 == value(a[..i + 1]) + result as u64 * power(i + 1)
 {
-    var c = start
-    for k in 0..N {
-        let (x, d) = sub_borrow(a[at + k], b[at + k], c)
-        r[at + k] = x
-        c = d
+    let (x, d) = sub_borrow(a[i], b[i], c)
+    assert x * power(i) + b[i] * power(i) + c as u64 * power(i) == a[i] * power(i) + d as u64 * (HALF * HALF * power(i)) by one_taken(x, d, a[i], b[i], c, i)
+    r[i] = x
+    assert r[i] == x
+    assert value(r[..i + 1]) == value(r[..i]) + r[i] * power(i) by longer(r, i)
+    assert value(r[..i + 1]) == value(r[..i]) + x * power(i)
+    assert value(a[..i + 1]) == value(a[..i]) + a[i] * power(i) by longer(a, i)
+    assert value(b[..i + 1]) == value(b[..i]) + b[i] * power(i) by longer(b, i)
+    assert d as u64 * power(i + 1) == d as u64 * (HALF * HALF * power(i)) by flag_moves(d, i)
+    d
+}
+
+@inline
+fn sub_block<const N: usize>(mut r: [u64], a: [u64], b: [u64], at: usize, c: bool, start: bool) -> bool
+    requires a.len == r.len && b.len == r.len && at + N <= r.len
+    requires value(r[..at]) + value(b[..at]) + start as u64 == value(a[..at]) + c as u64 * power(at)
+    ensures value(r[..at + N]) + value(b[..at + N]) + start as u64 == value(a[..at + N]) + result as u64 * power(at + N)
+{
+    var d = c
+    for k in 0..N
+        invariant value(r[..at + k]) + value(b[..at + k]) + start as u64 == value(a[..at + k]) + d as u64 * power(at + k)
+    {
+        d = sub_one(mut r, a, b, at + k, d, start)
     }
-    c
+    d
 }
 
 @noinline
+@checked
 pub fn sub(mut r: [u64], a: [u64], b: [u64], start: bool = false) -> bool
     requires a.len == r.len && b.len == r.len
+    ensures value(r) + value(b) + start as u64 == value(a) + result as u64 * power(r.len)
 {
     let n = r.len
     var c = start
     var i = 0
-    while i + 8 <= n {
-        c = sub_block<8>(mut r, a, b, i, c)
+    while i + 16 <= n
+        invariant i <= n && value(r[..i]) + value(b[..i]) + start as u64 == value(a[..i]) + c as u64 * power(i)
+    {
+        c = sub_block<16>(mut r, a, b, i, c, start)
+        i += 16
+    }
+    if i + 8 <= n {
+        c = sub_block<8>(mut r, a, b, i, c, start)
         i += 8
     }
-    if n & 4 != 0 && i + 4 <= n {
-        c = sub_block<4>(mut r, a, b, i, c)
-        i += 4
-    }
-    while i < n {
-        c = sub_block<1>(mut r, a, b, i, c)
-        i += 1
+    match n - i {
+        1 => {
+            c = sub_block<1>(mut r, a, b, i, c, start)
+            assert value(r) + value(b) + start as u64 == value(a) + c as u64 * power(r.len)
+        }
+        2 => {
+            c = sub_block<2>(mut r, a, b, i, c, start)
+            assert value(r) + value(b) + start as u64 == value(a) + c as u64 * power(r.len)
+        }
+        3 => {
+            c = sub_block<3>(mut r, a, b, i, c, start)
+            assert value(r) + value(b) + start as u64 == value(a) + c as u64 * power(r.len)
+        }
+        4 => {
+            c = sub_block<4>(mut r, a, b, i, c, start)
+            assert value(r) + value(b) + start as u64 == value(a) + c as u64 * power(r.len)
+        }
+        5 => {
+            c = sub_block<5>(mut r, a, b, i, c, start)
+            assert value(r) + value(b) + start as u64 == value(a) + c as u64 * power(r.len)
+        }
+        6 => {
+            c = sub_block<6>(mut r, a, b, i, c, start)
+            assert value(r) + value(b) + start as u64 == value(a) + c as u64 * power(r.len)
+        }
+        7 => {
+            c = sub_block<7>(mut r, a, b, i, c, start)
+            assert value(r) + value(b) + start as u64 == value(a) + c as u64 * power(r.len)
+        }
+        _ => assert value(r) + value(b) + start as u64 == value(a) + c as u64 * power(r.len)
     }
     c
 }
 
 @inline
-fn times_block<const N: usize>(mut r: [u64], a: [u64], at: usize, f: u64, start: u64) -> u64
-    requires a.len == r.len && at + N <= r.len
+fn times_one(mut r: [u64], a: [u64], i: usize, f: u64, high: u64, c: bool, start: u64) -> (u64, bool)
+    requires a.len == r.len && i < r.len && high + c as u64 <= u64.MAX
+    requires value(r[..i]) + (high + c as u64) * power(i) == value(a[..i]) * f + start
+    ensures result.0 + result.1 as u64 <= u64.MAX
+    ensures value(r[..i + 1]) + (result.0 + result.1 as u64) * power(i + 1) == value(a[..i + 1]) * f + start
 {
-    var high = start
-    var c = false
-    for k in 0..N {
-        let (x, h, d) = step(a[at + k], f, high, c)
-        r[at + k] = x
-        high = h
+    let (x, up, d) = step(a[i], f, high, c)
+    assert x * power(i) + (up + d as u64) * (HALF * HALF * power(i)) == a[i] * f * power(i) + (high + c as u64) * power(i) by times_step(x, up, d, high, c, a[i], f, i)
+    r[i] = x
+    assert r[i] == x
+    assert value(r[..i + 1]) + (up + d as u64) * power(i + 1) == value(a[..i + 1]) * f + start by times_sum(r, a, i, x, f, up + d as u64, high + c as u64, start)
+    (up, d)
+}
+
+@inline
+fn times_block<const N: usize>(mut r: [u64], a: [u64], at: usize, f: u64, high: u64, start: u64) -> u64
+    requires a.len == r.len && at + N <= r.len
+    requires value(r[..at]) + high * power(at) == value(a[..at]) * f + start
+    ensures value(r[..at + N]) + result * power(at + N) == value(a[..at + N]) * f + start
+{
+    var (up, c) = (high, false)
+    for k in 0..N
+        invariant up + c as u64 <= u64.MAX
+        invariant value(r[..at + k]) + (up + c as u64) * power(at + k) == value(a[..at + k]) * f + start
+    {
+        let (x, d) = times_one(mut r, a, at + k, f, up, c, start)
+        up = x
         c = d
     }
-    high +% c as u64
+    up + c as u64
 }
 
 @noinline
+@checked
 pub fn times(mut r: [u64], a: [u64], f: u64, start: u64 = 0) -> u64
     requires a.len == r.len
+    ensures value(r) + result * power(r.len) == value(a) * f + start
 {
     let n = r.len
     var high = start
     var i = 0
-    while i + 8 <= n {
-        high = times_block<8>(mut r, a, i, f, high)
+    while i + 8 <= n
+        invariant i <= n && value(r[..i]) + high * power(i) == value(a[..i]) * f + start
+    {
+        high = times_block<8>(mut r, a, i, f, high, start)
         i += 8
     }
-    if n & 4 != 0 && i + 4 <= n {
-        high = times_block<4>(mut r, a, i, f, high)
-        i += 4
-    }
-    while i < n {
-        high = times_block<1>(mut r, a, i, f, high)
-        i += 1
+    match n - i {
+        1 => {
+            high = times_block<1>(mut r, a, i, f, high, start)
+            assert value(r) + high * power(r.len) == value(a) * f + start
+        }
+        2 => {
+            high = times_block<2>(mut r, a, i, f, high, start)
+            assert value(r) + high * power(r.len) == value(a) * f + start
+        }
+        3 => {
+            high = times_block<3>(mut r, a, i, f, high, start)
+            assert value(r) + high * power(r.len) == value(a) * f + start
+        }
+        4 => {
+            high = times_block<4>(mut r, a, i, f, high, start)
+            assert value(r) + high * power(r.len) == value(a) * f + start
+        }
+        5 => {
+            high = times_block<5>(mut r, a, i, f, high, start)
+            assert value(r) + high * power(r.len) == value(a) * f + start
+        }
+        6 => {
+            high = times_block<6>(mut r, a, i, f, high, start)
+            assert value(r) + high * power(r.len) == value(a) * f + start
+        }
+        7 => {
+            high = times_block<7>(mut r, a, i, f, high, start)
+            assert value(r) + high * power(r.len) == value(a) * f + start
+        }
+        _ => assert value(r) + high * power(r.len) == value(a) * f + start
     }
     high
 }
 
 @inline
-fn add_times_block<const N: usize>(mut r: [u64], a: [u64], at: usize, f: u64, start: u64) -> u64
-    requires a.len == r.len && at + N <= r.len
+fn add_to_one(mut r: [u64], a: [u64], i: usize, c: bool) -> bool
+    requires i < r.len && i < a.len
+    ensures value(r) + result as u64 * power(i + 1) == value(old(r)) + a[i] * power(i) + c as u64 * power(i)
 {
-    var x = [0u64; N]
-    var high = start
-    var c = false
-    for k in 0..N {
-        let (y, h, d) = step(a[at + k], f, high, c)
-        x[k] = y
-        high = h
-        c = d
-    }
-    high = high +% c as u64
-    c = false
-    for k in 0..N {
-        let (y, d) = add_carry(r[at + k], x[k], c)
-        r[at + k] = y
-        c = d
-    }
-    high +% c as u64
-}
-
-@noinline
-pub fn add_times(mut r: [u64], a: [u64], f: u64, start: u64 = 0) -> u64
-    requires a.len == r.len
-{
-    let n = r.len
-    var high = start
-    var i = 0
-    while i + 8 <= n {
-        high = add_times_block<8>(mut r, a, i, f, high)
-        i += 8
-    }
-    if n & 4 != 0 && i + 4 <= n {
-        high = add_times_block<4>(mut r, a, i, f, high)
-        i += 4
-    }
-    while i < n {
-        high = add_times_block<1>(mut r, a, i, f, high)
-        i += 1
-    }
-    high
+    let before = r[i]
+    let (x, d) = add_carry(before, a[i], c)
+    assert x * power(i) + d as u64 * (HALF * HALF * power(i)) == before * power(i) + a[i] * power(i) + c as u64 * power(i) by one_added(x, d, before, a[i], c, i)
+    r[i] = x
+    assert r[i] == x
+    assert value(r) + old(r)[i] * power(i) == value(old(r)) + r[i] * power(i) by changed(old(r), r, i)
+    assert value(r) + before * power(i) == value(old(r)) + x * power(i)
+    assert d as u64 * power(i + 1) == d as u64 * (HALF * HALF * power(i)) by flag_moves(d, i)
+    d
 }
 
 @inline
-fn sub_times_block<const N: usize>(mut r: [u64], a: [u64], at: usize, f: u64, start: u64) -> u64
-    requires a.len == r.len && at + N <= r.len
+fn add_to_block<const N: usize>(mut r: [u64], a: [u64], at: usize, c: bool) -> bool
+    requires at + N <= r.len && at + N <= a.len
+    ensures value(r) + result as u64 * power(at + N) + value(a[..at]) == value(old(r)) + value(a[..at + N]) + c as u64 * power(at)
 {
-    var x = [0u64; N]
-    var high = start
-    var c = false
-    for k in 0..N {
-        let (y, h, d) = step(a[at + k], f, high, c)
-        x[k] = y
-        high = h
-        c = d
+    var d = c
+    for k in 0..N
+        invariant value(r) + d as u64 * power(at + k) + value(a[..at]) == value(old(r)) + value(a[..at + k]) + c as u64 * power(at)
+    {
+        assert value(a[..at + k + 1]) == value(a[..at + k]) + a[at + k] * power(at + k) by longer(a, at + k)
+        d = add_to_one(mut r, a, at + k, d)
     }
-    high = high +% c as u64
-    c = false
-    for k in 0..N {
-        let (y, d) = sub_borrow(r[at + k], x[k], c)
-        r[at + k] = y
-        c = d
+    d
+}
+
+@inline
+fn carry_on_one(mut r: [u64], i: usize) -> bool
+    requires i < r.len
+    ensures value(r) + result as u64 * power(i + 1) == value(old(r)) + power(i)
+{
+    let before = r[i]
+    let (x, d) = add_carry(before, 0, true)
+    assert x * power(i) + d as u64 * (HALF * HALF * power(i)) == before * power(i) + power(i) by one_added(x, d, before, 0, true, i)
+    r[i] = x
+    assert r[i] == x
+    assert value(r) + old(r)[i] * power(i) == value(old(r)) + r[i] * power(i) by changed(old(r), r, i)
+    assert value(r) + before * power(i) == value(old(r)) + x * power(i)
+    assert d as u64 * power(i + 1) == d as u64 * (HALF * HALF * power(i)) by flag_moves(d, i)
+    d
+}
+
+@checked
+pub fn carry_on(mut r: [u64], from: usize, start: bool) -> bool
+    requires from <= r.len
+    ensures value(r) + result as u64 * power(r.len) == value(old(r)) + start as u64 * power(from)
+{
+    var c = start
+    var i = from
+    while c && i < r.len
+        invariant i <= r.len && value(r) + c as u64 * power(i) == value(old(r)) + start as u64 * power(from)
+    {
+        c = carry_on_one(mut r, i)
+        i += 1
     }
-    high +% c as u64
+    c
 }
 
 @noinline
-pub fn sub_times(mut r: [u64], a: [u64], f: u64, start: u64 = 0) -> u64
-    requires a.len == r.len
-{
-    let n = r.len
-    var high = start
-    var i = 0
-    while i + 8 <= n {
-        high = sub_times_block<8>(mut r, a, i, f, high)
-        i += 8
-    }
-    if n & 4 != 0 && i + 4 <= n {
-        high = sub_times_block<4>(mut r, a, i, f, high)
-        i += 4
-    }
-    while i < n {
-        high = sub_times_block<1>(mut r, a, i, f, high)
-        i += 1
-    }
-    high
-}
-
-pub fn multiply_short(mut r: [u64], a: [u64], b: [u64])
-    requires r.len == a.len + b.len && b.len > 0 && a.len >= b.len
+@checked
+pub fn add_to(mut r: [u64], a: [u64], start: bool = false) -> bool
+    requires a.len <= r.len
+    ensures value(r) + result as u64 * power(r.len) == value(old(r)) + value(a) + start as u64
 {
     let n = a.len
-    r[n] = times(mut r[..n], a, b[0])
-    for j in 1..b.len {
-        r[n + j] = add_times(mut r[j..n + j], a, b[j])
+    var c = start
+    var i = 0
+    while i + 16 <= n
+        invariant i <= n && value(r) + c as u64 * power(i) == value(old(r)) + value(a[..i]) + start as u64
+    {
+        c = add_to_block<16>(mut r, a, i, c)
+        i += 16
+    }
+    if i + 8 <= n {
+        c = add_to_block<8>(mut r, a, i, c)
+        i += 8
+    }
+    match n - i {
+        1 => {
+            c = add_to_block<1>(mut r, a, i, c)
+            assert r.len >= n && value(r) + c as u64 * power(n) == value(old(r)) + value(a) + start as u64
+        }
+        2 => {
+            c = add_to_block<2>(mut r, a, i, c)
+            assert r.len >= n && value(r) + c as u64 * power(n) == value(old(r)) + value(a) + start as u64
+        }
+        3 => {
+            c = add_to_block<3>(mut r, a, i, c)
+            assert r.len >= n && value(r) + c as u64 * power(n) == value(old(r)) + value(a) + start as u64
+        }
+        4 => {
+            c = add_to_block<4>(mut r, a, i, c)
+            assert r.len >= n && value(r) + c as u64 * power(n) == value(old(r)) + value(a) + start as u64
+        }
+        5 => {
+            c = add_to_block<5>(mut r, a, i, c)
+            assert r.len >= n && value(r) + c as u64 * power(n) == value(old(r)) + value(a) + start as u64
+        }
+        6 => {
+            c = add_to_block<6>(mut r, a, i, c)
+            assert r.len >= n && value(r) + c as u64 * power(n) == value(old(r)) + value(a) + start as u64
+        }
+        7 => {
+            c = add_to_block<7>(mut r, a, i, c)
+            assert r.len >= n && value(r) + c as u64 * power(n) == value(old(r)) + value(a) + start as u64
+        }
+        _ => assert r.len >= n && value(r) + c as u64 * power(n) == value(old(r)) + value(a) + start as u64
+    }
+    assert value(r) + c as u64 * power(n) == value(old(r)) + value(a) + start as u64
+    ghost let b = r
+    let d = carry_on(mut r, n, c)
+    assert value(r) + d as u64 * power(r.len) == value(b) + c as u64 * power(n)
+    d
+}
+
+@inline
+fn sub_from_one(mut r: [u64], a: [u64], i: usize, c: bool) -> bool
+    requires i < r.len && i < a.len
+    ensures value(r) + a[i] * power(i) + c as u64 * power(i) == value(old(r)) + result as u64 * power(i + 1)
+{
+    let before = r[i]
+    let (x, d) = sub_borrow(before, a[i], c)
+    assert x * power(i) + a[i] * power(i) + c as u64 * power(i) == before * power(i) + d as u64 * (HALF * HALF * power(i)) by one_taken(x, d, before, a[i], c, i)
+    r[i] = x
+    assert r[i] == x
+    assert value(r) + old(r)[i] * power(i) == value(old(r)) + r[i] * power(i) by changed(old(r), r, i)
+    assert value(r) + before * power(i) == value(old(r)) + x * power(i)
+    assert d as u64 * power(i + 1) == d as u64 * (HALF * HALF * power(i)) by flag_moves(d, i)
+    d
+}
+
+@inline
+fn sub_from_block<const N: usize>(mut r: [u64], a: [u64], at: usize, c: bool) -> bool
+    requires at + N <= r.len && at + N <= a.len
+    ensures value(r) + value(a[..at + N]) + c as u64 * power(at) == value(old(r)) + value(a[..at]) + result as u64 * power(at + N)
+{
+    var d = c
+    for k in 0..N
+        invariant value(r) + value(a[..at + k]) + c as u64 * power(at) == value(old(r)) + value(a[..at]) + d as u64 * power(at + k)
+    {
+        assert value(a[..at + k + 1]) == value(a[..at + k]) + a[at + k] * power(at + k) by longer(a, at + k)
+        d = sub_from_one(mut r, a, at + k, d)
+    }
+    d
+}
+
+@inline
+fn borrow_on_one(mut r: [u64], i: usize) -> bool
+    requires i < r.len
+    ensures value(r) + power(i) == value(old(r)) + result as u64 * power(i + 1)
+{
+    let before = r[i]
+    let (x, d) = sub_borrow(before, 0, true)
+    assert x * power(i) + power(i) == before * power(i) + d as u64 * (HALF * HALF * power(i)) by one_taken(x, d, before, 0, true, i)
+    r[i] = x
+    assert r[i] == x
+    assert value(r) + old(r)[i] * power(i) == value(old(r)) + r[i] * power(i) by changed(old(r), r, i)
+    assert value(r) + before * power(i) == value(old(r)) + x * power(i)
+    assert d as u64 * power(i + 1) == d as u64 * (HALF * HALF * power(i)) by flag_moves(d, i)
+    d
+}
+
+@checked
+pub fn borrow_on(mut r: [u64], from: usize, start: bool) -> bool
+    requires from <= r.len
+    ensures value(r) + start as u64 * power(from) == value(old(r)) + result as u64 * power(r.len)
+{
+    var c = start
+    var i = from
+    while c && i < r.len
+        invariant i <= r.len && value(r) + start as u64 * power(from) == value(old(r)) + c as u64 * power(i)
+    {
+        c = borrow_on_one(mut r, i)
+        i += 1
+    }
+    c
+}
+
+@noinline
+@checked
+pub fn sub_from(mut r: [u64], a: [u64], start: bool = false) -> bool
+    requires a.len <= r.len
+    ensures value(r) + value(a) + start as u64 == value(old(r)) + result as u64 * power(r.len)
+{
+    let n = a.len
+    var c = start
+    var i = 0
+    while i + 16 <= n
+        invariant i <= n && value(r) + value(a[..i]) + start as u64 == value(old(r)) + c as u64 * power(i)
+    {
+        c = sub_from_block<16>(mut r, a, i, c)
+        i += 16
+    }
+    if i + 8 <= n {
+        c = sub_from_block<8>(mut r, a, i, c)
+        i += 8
+    }
+    match n - i {
+        1 => {
+            c = sub_from_block<1>(mut r, a, i, c)
+            assert r.len >= n && value(r) + value(a) + start as u64 == value(old(r)) + c as u64 * power(n)
+        }
+        2 => {
+            c = sub_from_block<2>(mut r, a, i, c)
+            assert r.len >= n && value(r) + value(a) + start as u64 == value(old(r)) + c as u64 * power(n)
+        }
+        3 => {
+            c = sub_from_block<3>(mut r, a, i, c)
+            assert r.len >= n && value(r) + value(a) + start as u64 == value(old(r)) + c as u64 * power(n)
+        }
+        4 => {
+            c = sub_from_block<4>(mut r, a, i, c)
+            assert r.len >= n && value(r) + value(a) + start as u64 == value(old(r)) + c as u64 * power(n)
+        }
+        5 => {
+            c = sub_from_block<5>(mut r, a, i, c)
+            assert r.len >= n && value(r) + value(a) + start as u64 == value(old(r)) + c as u64 * power(n)
+        }
+        6 => {
+            c = sub_from_block<6>(mut r, a, i, c)
+            assert r.len >= n && value(r) + value(a) + start as u64 == value(old(r)) + c as u64 * power(n)
+        }
+        7 => {
+            c = sub_from_block<7>(mut r, a, i, c)
+            assert r.len >= n && value(r) + value(a) + start as u64 == value(old(r)) + c as u64 * power(n)
+        }
+        _ => assert r.len >= n && value(r) + value(a) + start as u64 == value(old(r)) + c as u64 * power(n)
+    }
+    assert value(r) + value(a) + start as u64 == value(old(r)) + c as u64 * power(n)
+    ghost let b = r
+    let d = borrow_on(mut r, n, c)
+    assert value(r) + c as u64 * power(n) == value(b) + d as u64 * power(r.len)
+    d
+}
+
+ghost fn moved(a: [u64], b: [u64], i: usize)
+    requires a == b
+    ensures value(a) * power(i) == value(b) * power(i)
+{
+    assert value(a) == value(b)
+}
+
+ghost fn cut(a: [u64], i: usize, j: usize)
+    requires i <= j && j <= a.len
+    ensures value(a[..j]) == value(a[..i]) + value(a[i..j]) * power(i)
+{
+    assert a[..j][..i] == a[..i] && a[..j][i..] == a[i..j]
+    assert value(a[..j]) == value(a[..j][..i]) + value(a[..j][i..]) * power(i) by joined(a[..j], i)
+    assert value(a[..j][i..]) * power(i) == value(a[i..j]) * power(i) by moved(a[..j][i..], a[i..j], i)
+}
+
+ghost fn same_segment(a: [u64], b: [u64], i: usize, j: usize)
+    requires i <= j && j <= a.len && j <= b.len && a[i..j] == b[i..j]
+    ensures value(a[..j]) + value(b[..i]) == value(b[..j]) + value(a[..i])
+{
+    assert a[..j][..i] == a[..i]
+    assert b[..j][..i] == b[..i]
+    assert a[..j][i..] == a[i..j]
+    assert b[..j][i..] == b[i..j]
+    assert value(a[..j]) == value(a[..j][..i]) + value(a[..j][i..]) * power(i) by joined(a[..j], i)
+    assert value(b[..j]) == value(b[..j][..i]) + value(b[..j][i..]) * power(i) by joined(b[..j], i)
+    assert value(a[..j][i..]) == value(b[..j][i..])
+    assert value(a[..j][i..]) * power(i) == value(b[..j][i..]) * power(i)
+}
+
+ghost fn scale_step(r: [u64], first: [u64], f: u64, i: usize)
+    requires i < r.len && r.len == first.len && r[i..] == first[i..]
+    ensures value(first[..i + 1]) * f == value(first[..i]) * f + r[i] * f * power(i)
+{
+    assert r[i] == r[i..][0] && first[i] == first[i..][0]
+    assert value(first[..i + 1]) == value(first[..i]) + first[i] * power(i) by longer(first, i)
+    assert first[i] * f * power(i) == r[i] * f * power(i)
+}
+
+ghost fn sums_scaled(a: [u64], b: [u64], c: [u64], d: [u64], f: u64)
+    requires value(a) + value(b) == value(c) + value(d)
+    ensures value(a) * f + value(b) * f == value(c) * f + value(d) * f
+{}
+
+ghost fn scale_sum(b: [u64], first: [u64], i: usize, j: usize, f: u64)
+    requires i <= j && j <= b.len && b.len == first.len && b[i..] == first[i..]
+    ensures value(b[..j]) * f + value(first[..i]) * f == value(first[..j]) * f + value(b[..i]) * f
+{
+    assert b[i..j] == b[i..][..j - i] && first[i..j] == first[i..][..j - i]
+    assert value(b[..j]) + value(first[..i]) == value(first[..j]) + value(b[..i]) by same_segment(b, first, i, j)
+    assert value(b[..j]) * f + value(first[..i]) * f == value(first[..j]) * f + value(b[..i]) * f by sums_scaled(b[..j], first[..i], first[..j], b[..i], f)
+}
+
+@inline
+fn scale_one(mut r: [u64], i: usize, f: u64, high: u64, c: bool) -> (u64, bool)
+    requires i < r.len && high + c as u64 <= u64.MAX
+    ensures result.0 + result.1 as u64 <= u64.MAX
+    ensures r[..i] == old(r)[..i] && r[i + 1..] == old(r)[i + 1..]
+    ensures value(r[..i + 1]) + (result.0 + result.1 as u64) * power(i + 1) == value(r[..i]) + old(r)[i] * f * power(i) + (high + c as u64) * power(i)
+{
+    let before = r[i]
+    let (x, up, d) = step(before, f, high, c)
+    assert x * power(i) + (up + d as u64) * (HALF * HALF * power(i)) == before * f * power(i) + (high + c as u64) * power(i) by times_step(x, up, d, high, c, before, f, i)
+    r[i] = x
+    assert r[i] == x
+    assert value(r[..i + 1]) == value(r[..i]) + r[i] * power(i) by longer(r, i)
+    assert value(r[..i + 1]) == value(r[..i]) + x * power(i)
+    assert (up + d as u64) * power(i + 1) == (up + d as u64) * (HALF * HALF * power(i)) by limb_moves(up + d as u64, i)
+    (up, d)
+}
+
+@inline
+fn scale_block<const N: usize>(mut r: [u64], at: usize, f: u64, high: u64) -> u64
+    requires at + N <= r.len
+    ensures r[at + N..] == old(r)[at + N..]
+    ensures value(r[..at + N]) + result * power(at + N) + value(old(r)[..at]) * f == value(old(r)[..at]) + value(old(r)[..at + N]) * f + high * power(at)
+{
+    var (up, c) = (high, false)
+    for k in 0..N
+        invariant up + c as u64 <= u64.MAX && r[at + k..] == old(r)[at + k..]
+        invariant value(r[..at + k]) + (up + c as u64) * power(at + k) + value(old(r)[..at]) * f == value(old(r)[..at]) + value(old(r)[..at + k]) * f + high * power(at)
+    {
+        assert value(old(r)[..at + k + 1]) * f == value(old(r)[..at + k]) * f + r[at + k] * f * power(at + k) by scale_step(r, old(r), f, at + k)
+        assert r[at + k + 1..] == r[at + k..][1..] && old(r)[at + k + 1..] == old(r)[at + k..][1..]
+        let (x, d) = scale_one(mut r, at + k, f, up, c)
+        up = x
+        c = d
+    }
+    up + c as u64
+}
+
+@noinline
+pub fn scale(mut r: [u64], f: u64, start: u64 = 0) -> u64
+    ensures value(r) + result * power(r.len) == value(old(r)) * f + start
+{
+    let n = r.len
+    var high = start
+    var i = 0
+    while i + 8 <= n
+        invariant i <= n && r[i..] == old(r)[i..] && value(r[..i]) + high * power(i) == value(old(r)[..i]) * f + start
+    {
+        ghost let b = r
+        high = scale_block<8>(mut r, i, f, high)
+        assert value(b[..i + 8]) * f + value(old(r)[..i]) * f == value(old(r)[..i + 8]) * f + value(b[..i]) * f by scale_sum(b, old(r), i, i + 8, f)
+        assert r[i + 8..] == b[i + 8..] && b[i + 8..] == b[i..][8..] && old(r)[i + 8..] == old(r)[i..][8..]
+        i += 8
+    }
+    match n - i {
+        1 => {
+            ghost let b = r
+            high = scale_block<1>(mut r, i, f, high)
+            assert value(b[..i + 1]) * f + value(old(r)[..i]) * f == value(old(r)[..i + 1]) * f + value(b[..i]) * f by scale_sum(b, old(r), i, i + 1, f)
+            assert r[i + 1..] == b[i + 1..] && b[i + 1..] == b[i..][1..] && old(r)[i + 1..] == old(r)[i..][1..]
+            assert value(r) + high * power(r.len) == value(old(r)) * f + start
+        }
+        2 => {
+            ghost let b = r
+            high = scale_block<2>(mut r, i, f, high)
+            assert value(b[..i + 2]) * f + value(old(r)[..i]) * f == value(old(r)[..i + 2]) * f + value(b[..i]) * f by scale_sum(b, old(r), i, i + 2, f)
+            assert r[i + 2..] == b[i + 2..] && b[i + 2..] == b[i..][2..] && old(r)[i + 2..] == old(r)[i..][2..]
+            assert value(r) + high * power(r.len) == value(old(r)) * f + start
+        }
+        3 => {
+            ghost let b = r
+            high = scale_block<3>(mut r, i, f, high)
+            assert value(b[..i + 3]) * f + value(old(r)[..i]) * f == value(old(r)[..i + 3]) * f + value(b[..i]) * f by scale_sum(b, old(r), i, i + 3, f)
+            assert r[i + 3..] == b[i + 3..] && b[i + 3..] == b[i..][3..] && old(r)[i + 3..] == old(r)[i..][3..]
+            assert value(r) + high * power(r.len) == value(old(r)) * f + start
+        }
+        4 => {
+            ghost let b = r
+            high = scale_block<4>(mut r, i, f, high)
+            assert value(b[..i + 4]) * f + value(old(r)[..i]) * f == value(old(r)[..i + 4]) * f + value(b[..i]) * f by scale_sum(b, old(r), i, i + 4, f)
+            assert r[i + 4..] == b[i + 4..] && b[i + 4..] == b[i..][4..] && old(r)[i + 4..] == old(r)[i..][4..]
+            assert value(r) + high * power(r.len) == value(old(r)) * f + start
+        }
+        5 => {
+            ghost let b = r
+            high = scale_block<5>(mut r, i, f, high)
+            assert value(b[..i + 5]) * f + value(old(r)[..i]) * f == value(old(r)[..i + 5]) * f + value(b[..i]) * f by scale_sum(b, old(r), i, i + 5, f)
+            assert r[i + 5..] == b[i + 5..] && b[i + 5..] == b[i..][5..] && old(r)[i + 5..] == old(r)[i..][5..]
+            assert value(r) + high * power(r.len) == value(old(r)) * f + start
+        }
+        6 => {
+            ghost let b = r
+            high = scale_block<6>(mut r, i, f, high)
+            assert value(b[..i + 6]) * f + value(old(r)[..i]) * f == value(old(r)[..i + 6]) * f + value(b[..i]) * f by scale_sum(b, old(r), i, i + 6, f)
+            assert r[i + 6..] == b[i + 6..] && b[i + 6..] == b[i..][6..] && old(r)[i + 6..] == old(r)[i..][6..]
+            assert value(r) + high * power(r.len) == value(old(r)) * f + start
+        }
+        7 => {
+            ghost let b = r
+            high = scale_block<7>(mut r, i, f, high)
+            assert value(b[..i + 7]) * f + value(old(r)[..i]) * f == value(old(r)[..i + 7]) * f + value(b[..i]) * f by scale_sum(b, old(r), i, i + 7, f)
+            assert r[i + 7..] == b[i + 7..] && b[i + 7..] == b[i..][7..] && old(r)[i + 7..] == old(r)[i..][7..]
+            assert value(r) + high * power(r.len) == value(old(r)) * f + start
+        }
+        _ => assert value(r) + high * power(r.len) == value(old(r)) * f + start
+    }
+    high
+}
+
+ghost fn below(a: [u64], f: u64)
+    ensures value(a) * f + f <= power(a.len) * f
+{
+    assert value(a) + 1 <= power(a.len) by bounded(a)
+}
+
+ghost fn highest(n: usize, f: u64)
+    ensures power(n) * f + (HALF * HALF - 1) <= power(n) * (HALF * HALF - 1) + f
+{}
+
+ghost fn never_over(r: [u64], b: [u64], a: [u64], f: u64, high: u64, up: u64, c: bool)
+    requires r.len == a.len && b.len == a.len
+    requires value(r) + (up + c as u64) * power(a.len) == value(b) + value(a) * f + high
+    ensures up + c as u64 <= u64.MAX
+{
+    assert value(b) + 1 <= power(b.len) by bounded(b)
+    assert value(a) * f + f <= power(a.len) * f by below(a, f)
+    assert power(a.len) * f + (HALF * HALF - 1) <= power(a.len) * (HALF * HALF - 1) + f by highest(a.len, f)
+    assert value(b) + 1 <= power(a.len)
+    assert value(a) * f + (HALF * HALF - 1) <= power(a.len) * (HALF * HALF - 1)
+    assert high <= HALF * HALF - 1
+    assert value(a) * f + high <= power(a.len) * (HALF * HALF - 1)
+    assert value(r) >= 0
+    assert value(b) + value(a) * f + high + 1 <= power(a.len) + power(a.len) * (HALF * HALF - 1)
+    assert (up + c as u64) * power(a.len) <= value(b) + value(a) * f + high
+    assert (up + c as u64) * power(a.len) + 1 <= power(a.len) + power(a.len) * (HALF * HALF - 1)
+    assert (up + c as u64) * power(a.len) < HALF * HALF * power(a.len)
+}
+
+ghost fn out_moves(out: u64, i: usize, k: usize, j: usize)
+    requires i + k == j && j <= 9223372036854775807
+    ensures out * power(j) == out * power(k) * power(i)
+{
+    assert power(i + k) == power(i) * power(k) by powers(i, k)
+}
+
+ghost fn add_times_scaled(r: [u64], b: [u64], a: [u64], k: usize, i: usize, f: u64, high: u64, out: u64)
+    requires value(r) + out * power(k) == value(b) + value(a) * f + high
+    ensures value(r) * power(i) + out * power(k) * power(i) == value(b) * power(i) + value(a) * f * power(i) + high * power(i)
+{}
+
+ghost fn add_times_sum(r: [u64], b: [u64], a: [u64], i: usize, j: usize, f: u64, high: u64, out: u64)
+    requires i <= j && j <= a.len && j <= 9223372036854775807 && r.len == a.len && b.len == a.len && r[..i] == b[..i]
+    requires value(r[i..j]) + out * power(j - i) == value(b[i..j]) + value(a[i..j]) * f + high
+    ensures value(r[..j]) + out * power(j) + value(a[..i]) * f == value(b[..j]) + value(a[..j]) * f + high * power(i)
+{
+    assert value(r[..j]) == value(r[..i]) + value(r[i..j]) * power(i) by cut(r, i, j)
+    assert value(b[..j]) == value(b[..i]) + value(b[i..j]) * power(i) by cut(b, i, j)
+    assert value(a[..j]) == value(a[..i]) + value(a[i..j]) * power(i) by cut(a, i, j)
+    assert value(a[..j]) * f == value(a[..i]) * f + value(a[i..j]) * power(i) * f
+    assert out * power(j) == out * power(j - i) * power(i) by out_moves(out, i, j - i, j)
+    assert value(r[i..j]) * power(i) + out * power(j - i) * power(i) == value(b[i..j]) * power(i) + value(a[i..j]) * f * power(i) + high * power(i) by add_times_scaled(r[i..j], b[i..j], a[i..j], j - i, i, f, high, out)
+}
+
+@inline
+fn add_to_blocks<const N: usize>(mut r: [u64], a: [u64]) -> bool
+    requires r.len == N && a.len == N
+    ensures value(r) + result as u64 * power(N) == value(old(r)) + value(a)
+{
+    assert a[..0 + N] == a && value(a[..0]) == 0
+    assert value(a[..0 + N]) == value(a)
+    assert 0 + N == N && power(0 + N) == power(N)
+    add_to_block<N>(mut r, a, 0, false)
+}
+
+@inline
+fn add_times_block<const N: usize>(mut r: [u64], a: [u64], at: usize, f: u64, high: u64) -> u64
+    requires a.len == r.len && at + N <= r.len
+    ensures r[..at] == old(r)[..at] && r[at + N..] == old(r)[at + N..]
+    ensures value(r[..at + N]) + result * power(at + N) + value(a[..at]) * f == value(old(r)[..at + N]) + value(a[..at + N]) * f + high * power(at)
+{
+    var x = [0u64; N]
+    let up = times_block<N>(mut x, a[at..at + N], 0, f, high, high)
+    assert value(x) + up * power(N) == value(a[at..at + N]) * f + high
+    let c = add_to_blocks<N>(mut r[at..at + N], x)
+    assert r[..at] == old(r)[..at]
+    assert r[at + N..] == old(r)[at + N..]
+    assert value(r[at..at + N]) + c as u64 * power(N) == value(old(r)[at..at + N]) + value(x)
+    assert value(r[at..at + N]) + (up + c as u64) * power(N) == value(old(r)[at..at + N]) + value(a[at..at + N]) * f + high
+    assert up + c as u64 <= u64.MAX by never_over(r[at..at + N], old(r)[at..at + N], a[at..at + N], f, high, up, c)
+    let out = up + c as u64
+    assert value(r[..at + N]) + out * power(at + N) + value(a[..at]) * f == value(old(r)[..at + N]) + value(a[..at + N]) * f + high * power(at) by add_times_sum(r, old(r), a, at, at + N, f, high, out)
+    out
+}
+
+@noinline
+@checked
+pub fn add_times(mut r: [u64], a: [u64], f: u64, start: u64 = 0) -> u64
+    requires a.len == r.len
+    ensures value(r) + result * power(r.len) == value(old(r)) + value(a) * f + start
+{
+    let n = r.len
+    var high = start
+    var i = 0
+    while i + 8 <= n
+        invariant i <= n && r[i..] == old(r)[i..] && value(r[..i]) + high * power(i) == value(old(r)[..i]) + value(a[..i]) * f + start
+    {
+        ghost let b = r
+        high = add_times_block<8>(mut r, a, i, f, high)
+        assert b[i..i + 8] == b[i..][..8] && old(r)[i..i + 8] == old(r)[i..][..8]
+        assert value(b[..i + 8]) + value(old(r)[..i]) == value(old(r)[..i + 8]) + value(b[..i]) by same_segment(b, old(r), i, i + 8)
+        assert r[i + 8..] == b[i + 8..] && b[i + 8..] == b[i..][8..] && old(r)[i + 8..] == old(r)[i..][8..]
+        i += 8
+    }
+    match n - i {
+        1 => {
+            ghost let b = r
+            high = add_times_block<1>(mut r, a, i, f, high)
+            assert b[i..i + 1] == b[i..][..1] && old(r)[i..i + 1] == old(r)[i..][..1]
+            assert value(b[..i + 1]) + value(old(r)[..i]) == value(old(r)[..i + 1]) + value(b[..i]) by same_segment(b, old(r), i, i + 1)
+            assert r[i + 1..] == b[i + 1..] && b[i + 1..] == b[i..][1..] && old(r)[i + 1..] == old(r)[i..][1..]
+            assert value(r) + high * power(r.len) == value(old(r)) + value(a) * f + start
+        }
+        2 => {
+            ghost let b = r
+            high = add_times_block<2>(mut r, a, i, f, high)
+            assert b[i..i + 2] == b[i..][..2] && old(r)[i..i + 2] == old(r)[i..][..2]
+            assert value(b[..i + 2]) + value(old(r)[..i]) == value(old(r)[..i + 2]) + value(b[..i]) by same_segment(b, old(r), i, i + 2)
+            assert r[i + 2..] == b[i + 2..] && b[i + 2..] == b[i..][2..] && old(r)[i + 2..] == old(r)[i..][2..]
+            assert value(r) + high * power(r.len) == value(old(r)) + value(a) * f + start
+        }
+        3 => {
+            ghost let b = r
+            high = add_times_block<3>(mut r, a, i, f, high)
+            assert b[i..i + 3] == b[i..][..3] && old(r)[i..i + 3] == old(r)[i..][..3]
+            assert value(b[..i + 3]) + value(old(r)[..i]) == value(old(r)[..i + 3]) + value(b[..i]) by same_segment(b, old(r), i, i + 3)
+            assert r[i + 3..] == b[i + 3..] && b[i + 3..] == b[i..][3..] && old(r)[i + 3..] == old(r)[i..][3..]
+            assert value(r) + high * power(r.len) == value(old(r)) + value(a) * f + start
+        }
+        4 => {
+            ghost let b = r
+            high = add_times_block<4>(mut r, a, i, f, high)
+            assert b[i..i + 4] == b[i..][..4] && old(r)[i..i + 4] == old(r)[i..][..4]
+            assert value(b[..i + 4]) + value(old(r)[..i]) == value(old(r)[..i + 4]) + value(b[..i]) by same_segment(b, old(r), i, i + 4)
+            assert r[i + 4..] == b[i + 4..] && b[i + 4..] == b[i..][4..] && old(r)[i + 4..] == old(r)[i..][4..]
+            assert value(r) + high * power(r.len) == value(old(r)) + value(a) * f + start
+        }
+        5 => {
+            ghost let b = r
+            high = add_times_block<5>(mut r, a, i, f, high)
+            assert b[i..i + 5] == b[i..][..5] && old(r)[i..i + 5] == old(r)[i..][..5]
+            assert value(b[..i + 5]) + value(old(r)[..i]) == value(old(r)[..i + 5]) + value(b[..i]) by same_segment(b, old(r), i, i + 5)
+            assert r[i + 5..] == b[i + 5..] && b[i + 5..] == b[i..][5..] && old(r)[i + 5..] == old(r)[i..][5..]
+            assert value(r) + high * power(r.len) == value(old(r)) + value(a) * f + start
+        }
+        6 => {
+            ghost let b = r
+            high = add_times_block<6>(mut r, a, i, f, high)
+            assert b[i..i + 6] == b[i..][..6] && old(r)[i..i + 6] == old(r)[i..][..6]
+            assert value(b[..i + 6]) + value(old(r)[..i]) == value(old(r)[..i + 6]) + value(b[..i]) by same_segment(b, old(r), i, i + 6)
+            assert r[i + 6..] == b[i + 6..] && b[i + 6..] == b[i..][6..] && old(r)[i + 6..] == old(r)[i..][6..]
+            assert value(r) + high * power(r.len) == value(old(r)) + value(a) * f + start
+        }
+        7 => {
+            ghost let b = r
+            high = add_times_block<7>(mut r, a, i, f, high)
+            assert b[i..i + 7] == b[i..][..7] && old(r)[i..i + 7] == old(r)[i..][..7]
+            assert value(b[..i + 7]) + value(old(r)[..i]) == value(old(r)[..i + 7]) + value(b[..i]) by same_segment(b, old(r), i, i + 7)
+            assert r[i + 7..] == b[i + 7..] && b[i + 7..] == b[i..][7..] && old(r)[i + 7..] == old(r)[i..][7..]
+            assert value(r) + high * power(r.len) == value(old(r)) + value(a) * f + start
+        }
+        _ => assert value(r) + high * power(r.len) == value(old(r)) + value(a) * f + start
+    }
+    high
+}
+
+ghost fn sub_times_scaled(r: [u64], b: [u64], a: [u64], k: usize, i: usize, f: u64, high: u64, out: u64)
+    requires value(r) + value(a) * f + high == value(b) + out * power(k)
+    ensures value(r) * power(i) + value(a) * f * power(i) + high * power(i) == value(b) * power(i) + out * power(k) * power(i)
+{}
+
+ghost fn sub_times_sum(r: [u64], b: [u64], a: [u64], i: usize, j: usize, f: u64, high: u64, out: u64)
+    requires i <= j && j <= a.len && j <= 9223372036854775807 && r.len == a.len && b.len == a.len && r[..i] == b[..i]
+    requires value(r[i..j]) + value(a[i..j]) * f + high == value(b[i..j]) + out * power(j - i)
+    ensures value(r[..j]) + value(a[..j]) * f + high * power(i) == value(b[..j]) + value(a[..i]) * f + out * power(j)
+{
+    assert value(r[..j]) == value(r[..i]) + value(r[i..j]) * power(i) by cut(r, i, j)
+    assert value(b[..j]) == value(b[..i]) + value(b[i..j]) * power(i) by cut(b, i, j)
+    assert value(a[..j]) == value(a[..i]) + value(a[i..j]) * power(i) by cut(a, i, j)
+    assert value(a[..j]) * f == value(a[..i]) * f + value(a[i..j]) * power(i) * f
+    assert out * power(j) == out * power(j - i) * power(i) by out_moves(out, i, j - i, j)
+    assert value(r[i..j]) * power(i) + value(a[i..j]) * f * power(i) + high * power(i) == value(b[i..j]) * power(i) + out * power(j - i) * power(i) by sub_times_scaled(r[i..j], b[i..j], a[i..j], j - i, i, f, high, out)
+}
+
+@inline
+fn sub_from_blocks<const N: usize>(mut r: [u64], a: [u64]) -> bool
+    requires r.len == N && a.len == N
+    ensures value(r) + value(a) == value(old(r)) + result as u64 * power(N)
+{
+    assert a[..0 + N] == a && value(a[..0]) == 0
+    assert value(a[..0 + N]) == value(a)
+    assert 0 + N == N && power(0 + N) == power(N)
+    sub_from_block<N>(mut r, a, 0, false)
+}
+
+@inline
+fn sub_times_block<const N: usize>(mut r: [u64], a: [u64], at: usize, f: u64, high: u64) -> u64
+    requires a.len == r.len && at + N <= r.len
+    ensures r[..at] == old(r)[..at] && r[at + N..] == old(r)[at + N..]
+    ensures value(r[..at + N]) + value(a[..at + N]) * f + high * power(at) == value(old(r)[..at + N]) + value(a[..at]) * f + result * power(at + N)
+{
+    var x = [0u64; N]
+    let up = times_block<N>(mut x, a[at..at + N], 0, f, high, high)
+    assert value(x) + up * power(N) == value(a[at..at + N]) * f + high
+    let c = sub_from_blocks<N>(mut r[at..at + N], x)
+    assert r[..at] == old(r)[..at]
+    assert r[at + N..] == old(r)[at + N..]
+    assert value(r[at..at + N]) + value(x) == value(old(r)[at..at + N]) + c as u64 * power(N)
+    assert value(r[at..at + N]) + value(a[at..at + N]) * f + high == value(old(r)[at..at + N]) + (up + c as u64) * power(N)
+    assert up + c as u64 <= u64.MAX by never_over(old(r)[at..at + N], r[at..at + N], a[at..at + N], f, high, up, c)
+    let out = up + c as u64
+    assert value(r[..at + N]) + value(a[..at + N]) * f + high * power(at) == value(old(r)[..at + N]) + value(a[..at]) * f + out * power(at + N) by sub_times_sum(r, old(r), a, at, at + N, f, high, out)
+    out
+}
+
+@noinline
+@checked
+pub fn sub_times(mut r: [u64], a: [u64], f: u64, start: u64 = 0) -> u64
+    requires a.len == r.len
+    ensures value(r) + value(a) * f + start == value(old(r)) + result * power(r.len)
+{
+    let n = r.len
+    var high = start
+    var i = 0
+    while i + 8 <= n
+        invariant i <= n && r[i..] == old(r)[i..] && value(r[..i]) + value(a[..i]) * f + start == value(old(r)[..i]) + high * power(i)
+    {
+        ghost let b = r
+        high = sub_times_block<8>(mut r, a, i, f, high)
+        assert b[i..i + 8] == b[i..][..8] && old(r)[i..i + 8] == old(r)[i..][..8]
+        assert value(b[..i + 8]) + value(old(r)[..i]) == value(old(r)[..i + 8]) + value(b[..i]) by same_segment(b, old(r), i, i + 8)
+        assert r[i + 8..] == b[i + 8..] && b[i + 8..] == b[i..][8..] && old(r)[i + 8..] == old(r)[i..][8..]
+        i += 8
+    }
+    match n - i {
+        1 => {
+            ghost let b = r
+            high = sub_times_block<1>(mut r, a, i, f, high)
+            assert b[i..i + 1] == b[i..][..1] && old(r)[i..i + 1] == old(r)[i..][..1]
+            assert value(b[..i + 1]) + value(old(r)[..i]) == value(old(r)[..i + 1]) + value(b[..i]) by same_segment(b, old(r), i, i + 1)
+            assert r[i + 1..] == b[i + 1..] && b[i + 1..] == b[i..][1..] && old(r)[i + 1..] == old(r)[i..][1..]
+            assert value(r) + value(a) * f + start == value(old(r)) + high * power(r.len)
+        }
+        2 => {
+            ghost let b = r
+            high = sub_times_block<2>(mut r, a, i, f, high)
+            assert b[i..i + 2] == b[i..][..2] && old(r)[i..i + 2] == old(r)[i..][..2]
+            assert value(b[..i + 2]) + value(old(r)[..i]) == value(old(r)[..i + 2]) + value(b[..i]) by same_segment(b, old(r), i, i + 2)
+            assert r[i + 2..] == b[i + 2..] && b[i + 2..] == b[i..][2..] && old(r)[i + 2..] == old(r)[i..][2..]
+            assert value(r) + value(a) * f + start == value(old(r)) + high * power(r.len)
+        }
+        3 => {
+            ghost let b = r
+            high = sub_times_block<3>(mut r, a, i, f, high)
+            assert b[i..i + 3] == b[i..][..3] && old(r)[i..i + 3] == old(r)[i..][..3]
+            assert value(b[..i + 3]) + value(old(r)[..i]) == value(old(r)[..i + 3]) + value(b[..i]) by same_segment(b, old(r), i, i + 3)
+            assert r[i + 3..] == b[i + 3..] && b[i + 3..] == b[i..][3..] && old(r)[i + 3..] == old(r)[i..][3..]
+            assert value(r) + value(a) * f + start == value(old(r)) + high * power(r.len)
+        }
+        4 => {
+            ghost let b = r
+            high = sub_times_block<4>(mut r, a, i, f, high)
+            assert b[i..i + 4] == b[i..][..4] && old(r)[i..i + 4] == old(r)[i..][..4]
+            assert value(b[..i + 4]) + value(old(r)[..i]) == value(old(r)[..i + 4]) + value(b[..i]) by same_segment(b, old(r), i, i + 4)
+            assert r[i + 4..] == b[i + 4..] && b[i + 4..] == b[i..][4..] && old(r)[i + 4..] == old(r)[i..][4..]
+            assert value(r) + value(a) * f + start == value(old(r)) + high * power(r.len)
+        }
+        5 => {
+            ghost let b = r
+            high = sub_times_block<5>(mut r, a, i, f, high)
+            assert b[i..i + 5] == b[i..][..5] && old(r)[i..i + 5] == old(r)[i..][..5]
+            assert value(b[..i + 5]) + value(old(r)[..i]) == value(old(r)[..i + 5]) + value(b[..i]) by same_segment(b, old(r), i, i + 5)
+            assert r[i + 5..] == b[i + 5..] && b[i + 5..] == b[i..][5..] && old(r)[i + 5..] == old(r)[i..][5..]
+            assert value(r) + value(a) * f + start == value(old(r)) + high * power(r.len)
+        }
+        6 => {
+            ghost let b = r
+            high = sub_times_block<6>(mut r, a, i, f, high)
+            assert b[i..i + 6] == b[i..][..6] && old(r)[i..i + 6] == old(r)[i..][..6]
+            assert value(b[..i + 6]) + value(old(r)[..i]) == value(old(r)[..i + 6]) + value(b[..i]) by same_segment(b, old(r), i, i + 6)
+            assert r[i + 6..] == b[i + 6..] && b[i + 6..] == b[i..][6..] && old(r)[i + 6..] == old(r)[i..][6..]
+            assert value(r) + value(a) * f + start == value(old(r)) + high * power(r.len)
+        }
+        7 => {
+            ghost let b = r
+            high = sub_times_block<7>(mut r, a, i, f, high)
+            assert b[i..i + 7] == b[i..][..7] && old(r)[i..i + 7] == old(r)[i..][..7]
+            assert value(b[..i + 7]) + value(old(r)[..i]) == value(old(r)[..i + 7]) + value(b[..i]) by same_segment(b, old(r), i, i + 7)
+            assert r[i + 7..] == b[i + 7..] && b[i + 7..] == b[i..][7..] && old(r)[i + 7..] == old(r)[i..][7..]
+            assert value(r) + value(a) * f + start == value(old(r)) + high * power(r.len)
+        }
+        _ => assert value(r) + value(a) * f + start == value(old(r)) + high * power(r.len)
+    }
+    high
+}
+
+ghost fn times_same(a: [u64], b: [u64], x: u64)
+    requires value(b) == x
+    ensures value(a) * value(b) == value(a) * x
+{}
+
+ghost fn powers_same(x: u64, i: usize, k: usize)
+    requires i == k
+    ensures x * power(i) == x * power(k)
+{}
+
+ghost fn row_scaled(r: [u64], s: [u64], a: [u64], f: u64, out: u64, j: usize)
+    requires value(r) + out * power(a.len) == value(s) + value(a) * f
+    ensures value(r) * power(j) + out * power(a.len) * power(j) == value(s) * power(j) + value(a) * (f * power(j))
+{}
+
+ghost fn rows_joined(a: [u64], b: [u64], j: usize)
+    requires j < b.len
+    ensures value(a) * value(b[..j + 1]) == value(a) * value(b[..j]) + value(a) * (b[j] * power(j))
+{
+    assert value(b[..j + 1]) == value(b[..j]) + b[j] * power(j) by longer(b, j)
+}
+
+ghost fn row(r: [u64], s: [u64], a: [u64], b: [u64], j: usize, out: u64)
+    requires j < b.len && a.len + j < r.len && r.len == s.len && r[..j] == s[..j] && r[a.len + j] == out
+    requires value(r[j..a.len + j]) + out * power(a.len) == value(s[j..a.len + j]) + value(a) * b[j]
+    requires value(s[..a.len + j]) == value(a) * value(b[..j])
+    ensures value(r[..a.len + j + 1]) == value(a) * value(b[..j + 1])
+{
+    let n = a.len
+    assert value(r[..n + j + 1]) == value(r[..n + j]) + r[n + j] * power(n + j) by longer(r, n + j)
+    assert value(r[..n + j]) == value(r[..j]) + value(r[j..n + j]) * power(j) by cut(r, j, n + j)
+    assert value(s[..n + j]) == value(s[..j]) + value(s[j..n + j]) * power(j) by cut(s, j, n + j)
+    assert out * power(n + j) == out * power(n) * power(j) by out_moves(out, j, n, n + j)
+    assert value(r[j..n + j]) * power(j) + out * power(n) * power(j) == value(s[j..n + j]) * power(j) + value(a) * (b[j] * power(j)) by row_scaled(r[j..n + j], s[j..n + j], a, b[j], out, j)
+    assert value(a) * value(b[..j + 1]) == value(a) * value(b[..j]) + value(a) * (b[j] * power(j)) by rows_joined(a, b, j)
+}
+
+@checked
+fn multiply_short(mut r: [u64], a: [u64], b: [u64])
+    requires r.len == a.len + b.len && b.len > 0
+    ensures value(r) == value(a) * value(b)
+{
+    let n = a.len
+    let first = times(mut r[..n], a, b[0])
+    r[n] = first
+    assert value(r[..n]) + first * power(n) == value(a) * b[0]
+    assert value(r[..n + 1]) == value(r[..n]) + r[n] * power(n) by longer(r, n)
+    assert value(b[..1]) == value(b[..0]) + b[0] * power(0) by longer(b, 0)
+    assert value(b[..0]) == 0 && power(0) == 1
+    assert value(b[..1]) == b[0]
+    assert value(a) * value(b[..1]) == value(a) * b[0] by times_same(a, b[..1], b[0])
+    for j in 1..b.len
+        invariant value(r[..n + j]) == value(a) * value(b[..j])
+    {
+        ghost let s = r
+        let out = add_times(mut r[j..n + j], a, b[j], 0)
+        assert r[j..n + j].len == n
+        assert power(r[j..n + j].len) == power(n)
+        assert value(r[j..n + j]) + out * power(r[j..n + j].len) == value(s[j..n + j]) + value(a) * b[j]
+        assert out * power(r[j..n + j].len) == out * power(n) by powers_same(out, r[j..n + j].len, n)
+        assert value(r[j..n + j]) + out * power(n) == value(s[j..n + j]) + value(a) * b[j]
+        assert r[..j] == s[..j]
+        ghost let t = r
+        r[n + j] = out
+        assert r[j..n + j] == t[j..n + j] && r[..j] == t[..j]
+        assert value(r[j..n + j]) == value(t[j..n + j])
+        assert value(r[j..n + j]) + out * power(n) == value(s[j..n + j]) + value(a) * b[j]
+        assert value(r[..n + j + 1]) == value(a) * value(b[..j + 1]) by row(r, s, a, b, j, out)
+    }
+}
+
+@checked
+pub fn shift_up(mut r: [u64], a: [u64], by: u32) -> u64
+    requires r.len == a.len && by > 0 && by < 64
+{
+    if a.len == 0 { return 0 }
+    r[0] = a[0] << by
+    for i in 1..a.len { r[i] = a[i] << by | a[i - 1] >> 64 - by }
+    a[a.len - 1] >> 64 - by
+}
+
+@checked
+pub fn shift_down(mut r: [u64], a: [u64], by: u32) -> u64
+    requires r.len == a.len && by > 0 && by < 64
+{
+    if a.len == 0 { return 0 }
+    for i in 0..a.len - 1 { r[i] = a[i] >> by | a[i + 1] << 64 - by }
+    r[a.len - 1] = a[a.len - 1] >> by
+    a[0] << 64 - by
+}
+
+@checked
+pub fn shift_up_here(mut r: [u64], by: u32) -> u64
+    requires by > 0 && by < 64
+{
+    var out = 0u64
+    for i in 0..r.len {
+        let x = r[i]
+        r[i] = x << by | out
+        out = x >> 64 - by
+    }
+    out
+}
+
+@checked
+pub fn shift_down_here(mut r: [u64], by: u32)
+    requires by > 0 && by < 64
+{
+    let n = r.len
+    if n == 0 { return }
+    for i in 0..n - 1 { r[i] = r[i] >> by | r[i + 1] << 64 - by }
+    r[n - 1] >>= by
+}
+
+@inline
+@checked
+fn square_fixed<const N: usize>(mut t: [u64], a: [u64])
+    requires t.len == 2 * N && a.len == N && N > 0
+{
+    var high = 0u64
+    var c = false
+    for i in 1..N {
+        let (y, u, d) = step(a[i], a[0], high, c)
+        t[i] = y
+        high = u
+        c = d
+    }
+    t[N] = high +% c as u64
+    for j in 1..N {
+        var x = [0u64; N]
+        high = 0
+        c = false
+        for i in j + 1..N {
+            let (y, u, d) = step(a[i], a[j], high, c)
+            x[i] = y
+            high = u
+            c = d
+        }
+        high = high +% c as u64
+        c = false
+        for i in j + 1..N {
+            let (y, d) = add_carry(t[i + j], x[i], c)
+            t[i + j] = y
+            c = d
+        }
+        t[N + j] = high +% c as u64
+    }
+    t[0] = 0
+    c = false
+    for i in 1..2 * N - 1 {
+        let (x, d) = add_carry(t[i], t[i], c)
+        t[i] = x
+        c = d
+    }
+    t[2 * N - 1] = c as u64
+    c = false
+    for i in 0..N {
+        let (low, up) = mul_wide(a[i], a[i])
+        let (s, d) = add_carry(t[2 * i], low, c)
+        let (z, e) = add_carry(t[2 * i + 1], up, d)
+        t[2 * i] = s
+        t[2 * i + 1] = z
+        c = e
+    }
+}
+
+@inline
+@checked
+fn square_added<const N: usize, const M: usize>(mut r: [u64], a: [u64], at: usize, before: bool, start: bool) -> (bool, bool)
+    requires r.len == 2 * a.len && at + N <= a.len && N > 0 && M == 2 * N
+{
+    var t = [0u64; M]
+    square_fixed<N>(mut t, a[at..at + N])
+    var twice = before
+    for i in 0..M {
+        let (x, d) = add_carry(r[2 * at + i], r[2 * at + i], twice)
+        r[2 * at + i] = x
+        twice = d
+    }
+    var c = start
+    for i in 0..M {
+        let (x, d) = add_carry(r[2 * at + i], t[i], c)
+        r[2 * at + i] = x
+        c = d
+    }
+    (twice, c)
+}
+
+@inline
+@checked
+fn add_tile<const R: usize>(mut r: [u64], a: [u64], b: [u64], mut high: [u64; R])
+    requires r.len == R + 7 && a.len == 8 && b.len == R
+{
+    for j in 0..R {
+        var x = [0u64; 8]
+        var up = high[j]
+        var c = false
+        for i in 0..8 {
+            let (y, u, d) = step(a[i], b[j], up, c)
+            x[i] = y
+            up = u
+            c = d
+        }
+        up = up +% c as u64
+        c = false
+        for i in 0..8 {
+            let (y, d) = add_carry(r[i + j], x[i], c)
+            r[i + j] = y
+            c = d
+        }
+        high[j] = up +% c as u64
+    }
+}
+
+@inline
+@checked
+fn add_block_to<const R: usize>(mut r: [u64], x: [u64]) -> bool
+    requires r.len == R && x.len == R
+{
+    var c = false
+    for i in 0..R {
+        let (y, d) = add_carry(r[i], x[i], c)
+        r[i] = y
+        c = d
+    }
+    c
+}
+
+@inline
+@checked
+fn add_tiles<const R: usize>(mut r: [u64], a: [u64], b: [u64])
+    requires r.len == a.len + R && b.len == R && a.len % 8 == 0
+{
+    var high = [0u64; R]
+    r[a.len..].fill(0)
+    var i = 0
+    while i + 8 <= a.len {
+        add_tile<R>(mut r[i..i + R + 7], a[i..i + 8], b, mut high)
+        i += 8
+    }
+    _ = add_block_to<R>(mut r[a.len..], high)
+}
+
+@checked
+fn square_short(mut r: [u64], a: [u64])
+    requires r.len == 2 * a.len && a.len > 0
+{
+    let n = a.len
+    match n {
+        1 => return square_fixed<1>(mut r, a)
+        2 => return square_fixed<2>(mut r, a)
+        3 => return square_fixed<3>(mut r, a)
+        4 => return square_fixed<4>(mut r, a)
+        5 => return square_fixed<5>(mut r, a)
+        6 => return square_fixed<6>(mut r, a)
+        7 => return square_fixed<7>(mut r, a)
+        8 => return square_fixed<8>(mut r, a)
+        _ => {}
+    }
+    r[..n].fill(0)
+    let first = (n - 1 & 7) + 1
+    match first {
+        1 => add_tiles<1>(mut r[1..n + 1], a[1..], a[..1])
+        2 => add_tiles<2>(mut r[2..n + 2], a[2..], a[..2])
+        3 => add_tiles<3>(mut r[3..n + 3], a[3..], a[..3])
+        4 => add_tiles<4>(mut r[4..n + 4], a[4..], a[..4])
+        5 => add_tiles<5>(mut r[5..n + 5], a[5..], a[..5])
+        6 => add_tiles<6>(mut r[6..n + 6], a[6..], a[..6])
+        7 => add_tiles<7>(mut r[7..n + 7], a[7..], a[..7])
+        _ => add_tiles<8>(mut r[8..n + 8], a[8..], a[..8])
+    }
+    var k = first
+    while k + 8 < n {
+        add_tiles<8>(mut r[2 * k + 8..n + k + 8], a[k + 8..], a[k..k + 8])
+        k += 8
+    }
+    r[n + k..].fill(0)
+    var (top, c) = match first {
+        1 => square_added<1, 2>(mut r, a, 0, false, false)
+        2 => square_added<2, 4>(mut r, a, 0, false, false)
+        3 => square_added<3, 6>(mut r, a, 0, false, false)
+        4 => square_added<4, 8>(mut r, a, 0, false, false)
+        5 => square_added<5, 10>(mut r, a, 0, false, false)
+        6 => square_added<6, 12>(mut r, a, 0, false, false)
+        7 => square_added<7, 14>(mut r, a, 0, false, false)
+        _ => square_added<8, 16>(mut r, a, 0, false, false)
+    }
+    k = first
+    while k + 8 <= n {
+        (top, c) = square_added<8, 16>(mut r, a, k, top, c)
+        k += 8
+    }
+}
+
+@checked
+fn apart(mut r: [u64], a: [u64], b: [u64]) -> bool
+    requires r.len == a.len && b.len <= a.len
+{
+    let n = b.len
+    if a.len == n || significant(a[n..]) == 0 {
+        if compare(a[..n], b) == Less {
+            _ = sub(mut r[..n], b, a[..n])
+            r[n..].fill(0)
+            return true
+        }
+    }
+    let c = sub(mut r[..n], a[..n], b)
+    r[n..].copy_from(a[n..])
+    _ = borrow_on(mut r, n, c)
+    false
+}
+
+fn room_for(n: usize) -> usize
+    ensures result == 4 * n + 256
+{ 4 * n + 256 }
+
+@checked
+fn multiply_halves(mut r: [u64], a: [u64], b: [u64], mut t: [u64])
+    requires a.len == b.len && r.len == 2 * a.len && a.len > 0 && t.len >= 4 * a.len + 256
+{
+    let n = a.len
+    if n < KARATSUBA { return multiply_short(mut r, a, b) }
+    let h = n - n / 2
+    let less = apart(mut r[..h], a[..h], a[h..])
+    let other = apart(mut r[h..2 * h], b[..h], b[h..])
+    t.split_change(2 * h, |mut m, mut u| {
+        multiply_halves(mut m, r[..h], r[h..2 * h], mut u)
+        multiply_halves(mut r[..2 * h], a[..h], b[..h], mut u)
+        multiply_halves(mut r[2 * h..], a[h..], b[h..], mut u)
+        middle(mut r, m, h, less == other)
+    })
+}
+
+@checked
+fn middle(mut r: [u64], m: [u64], h: usize, minus: bool)
+    requires m.len == 2 * h && r.len > 3 * h && r.len <= 4 * h
+{
+    let w = r.len - 3 * h
+    var (first, second, last) = (false, false, false)
+    r.split_change(2 * h, |mut below, mut above| {
+        first = add_to(mut below[h..], above[..h])
+        above.split_change(h, |mut two, three| {
+            last = add(mut two[..w], below[h..h + w], three)
+            two[w..].copy_from(below[h + w..])
+            last = carry_on(mut two, w, last)
+        })
+        below.split_change(h, |zero, mut one| {
+            second = add_to(mut one, zero)
+        })
+    })
+    var top = first as i64 + last as i64
+    if minus {
+        top -= sub_from(mut r[h..3 * h], m) as i64
+    } else {
+        top += add_to(mut r[h..3 * h], m) as i64
+    }
+    _ = carry_on(mut r[2 * h..], 0, first)
+    _ = carry_on(mut r[2 * h..], 0, second)
+    if top < 0 {
+        _ = borrow_on(mut r[3 * h..], 0, true)
+    }
+    while top > 0 {
+        _ = carry_on(mut r[3 * h..], 0, true)
+        top -= 1
+    }
+}
+
+@checked
+fn square_halves(mut r: [u64], a: [u64], mut t: [u64])
+    requires r.len == 2 * a.len && a.len > 0 && t.len >= 4 * a.len + 256
+{
+    let n = a.len
+    if n < KARATSUBA_SQUARE { return square_short(mut r, a) }
+    let h = n - n / 2
+    _ = apart(mut r[..h], a[..h], a[h..])
+    t.split_change(2 * h, |mut m, mut u| {
+        square_halves(mut m, r[..h], mut u)
+        square_halves(mut r[..2 * h], a[..h], mut u)
+        square_halves(mut r[2 * h..], a[h..], mut u)
+        middle(mut r, m, h, true)
+    })
+}
+
+@checked
+pub fn square(mut r: [u64], a: [u64])
+    needs Alloc
+    requires r.len == 2 * a.len
+{
+    let n = a.len
+    if n == 0 { return }
+    if n < KARATSUBA_SQUARE { return square_short(mut r, a) }
+    if n >= TRANSFORM_SQUARE && 2 * n <= transform.LONGEST { return transform.multiply(mut r, a, a) }
+    var t: Vec<u64> = [0; room_for(n)]
+    square_halves(mut r, a, mut t)
+}
+
+@checked
+pub fn multiply(mut r: [u64], a: [u64], b: [u64])
+    needs Alloc
+    requires r.len == a.len + b.len
+{
+    if a.len < b.len { return multiply(mut r, b, a) }
+    let (n, m) = (a.len, b.len)
+    if m == 0 {
+        r.fill(0)
+        return
+    }
+    if m < KARATSUBA { return multiply_short(mut r, a, b) }
+    if m >= TRANSFORM && n < 3 * m && n + m <= transform.LONGEST { return transform.multiply(mut r, a, b) }
+    if n == m && m <= transform.LONGEST / 2 {
+        var t: Vec<u64> = [0; room_for(n)]
+        return multiply_halves(mut r, a, b, mut t)
+    }
+    multiply_pieces(mut r, a, b)
+}
+
+@checked
+fn multiply_pieces(mut r: [u64], a: [u64], b: [u64])
+    needs Alloc
+    requires r.len == a.len + b.len && a.len >= b.len && b.len > 0
+{
+    let most = transform.LONGEST / 2
+    let m = if b.len > most { most } else { b.len }
+    let piece = if m >= TRANSFORM && 2 * m <= most { 2 * m } else { m }
+    var u: Vec<u64> = [0; piece + b.len]
+    r.fill(0)
+    var i = 0
+    while i < a.len {
+        let k = if a.len - i < piece { a.len - i } else { piece }
+        if b.len > most {
+            var j = 0
+            while j < b.len {
+                let l = if b.len - j < most { b.len - j } else { most }
+                multiply(mut u[..k + l], a[i..i + k], b[j..j + l])
+                _ = add_to(mut r[i + j..], u[..k + l])
+                j += l
+            }
+        } else {
+            multiply(mut u[..k + b.len], a[i..i + k], b)
+            _ = add_to(mut r[i..], u[..k + b.len])
+        }
+        i += k
+    }
+}
+
+@checked
+pub fn reciprocal(d: u64) -> u64
+    requires d >= 1 << 63
+{
+    let d9 = d >> 55
+    let v0 = ((1u64 << 19) - 3 * 256) / d9
+    let d40 = (d >> 24) + 1
+    let v1 = (v0 << 11) -% (v0 *% v0 *% d40 >> 40) -% 1
+    let v2 = (v1 << 13) +% (v1 *% ((1u64 << 60) -% v1 *% d40) >> 47)
+    let odd = d & 1
+    let d63 = (d >> 1) +% odd
+    let e = (v2 >> 1 & 0u64 -% odd) -% v2 *% d63
+    let (_, h) = mul_wide(v2, e)
+    let v3 = (v2 <<% 31) +% (h >> 1)
+    let (low, high) = mul_wide(v3, d)
+    let (_, c) = add_carry(low, d, false)
+    v3 -% (high +% d +% c as u64)
+}
+
+@inline
+pub fn divide_two(high: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
+    let (q0, q1) = mul_wide(high, v)
+    let (l, c) = add_carry(q0, low, false)
+    let (h, _) = add_carry(q1, high, c)
+    var q = h +% 1
+    var r = low -% q *% d
+    if r > l {
+        q -%= 1
+        r +%= d
+    }
+    if r >= d {
+        q +%= 1
+        r -%= d
+    }
+    (q, r)
+}
+
+pub struct Divisor {
+    d: u64
+    v: u64
+    shift: u32
+}
+
+impl Divisor {
+    @checked
+    pub fn of(d: u64) -> Divisor
+        requires d > 0
+    {
+        let shift = d.leading_zeros()
+        let whole = d <<% shift
+        Divisor { d: whole, v: reciprocal(whole | 1 << 63), shift }
+    }
+}
+
+@checked
+pub fn divide_one(mut q: [u64], a: [u64], by: Divisor, start: u64 = 0) -> u64
+    requires q.len == a.len
+{
+    let n = a.len
+    if n == 0 { return start }
+    let (d, v, s) = (by.d, by.v, by.shift)
+    var i = n
+    if s == 0 {
+        var r = start
+        while i > 0 {
+            i -= 1
+            let (x, y) = divide_two(r, a[i], d, v)
+            q[i] = x
+            r = y
+        }
+        return r
+    }
+    var above = a[n - 1]
+    var r = start <<% s | above >>% 64 - s
+    while i > 1 {
+        i -= 1
+        let below = a[i - 1]
+        let (x, y) = divide_two(r, above <<% s | below >>% 64 - s, d, v)
+        q[i] = x
+        r = y
+        above = below
+    }
+    let (x, y) = divide_two(r, above <<% s, d, v)
+    q[0] = x
+    y >>% s
+}
+
+pub fn divide_one_here(mut q: [u64], by: Divisor, start: u64 = 0) -> u64 {
+    let (d, v, s) = (by.d, by.v, by.shift)
+    var r = start <<% s
+    var i = q.len
+    while i > 0 {
+        i -= 1
+        let x = q[i]
+        let high = if s == 0 { r } else { r | x >>% 64 - s }
+        let (y, z) = divide_two(high, x <<% s, d, v)
+        q[i] = y
+        r = z
+    }
+    r >>% s
+}
+
+pub fn remainder_one(a: [u64], by: Divisor, start: u64 = 0) -> u64 {
+    let (d, v, s) = (by.d, by.v, by.shift)
+    var r = start <<% s
+    var i = a.len
+    while i > 0 {
+        i -= 1
+        let x = a[i]
+        let high = if s == 0 { r } else { r | x >>% 64 - s }
+        r = divide_two(high, x <<% s, d, v).1
+    }
+    r >>% s
+}
+
+@checked
+fn reciprocal_of_two(d1: u64, d0: u64) -> u64
+    requires d1 >= 1 << 63
+{
+    var v = reciprocal(d1)
+    var p = d1 *% v +% d0
+    if p < d0 {
+        v -%= 1
+        if p >= d1 {
+            v -%= 1
+            p -%= d1
+        }
+        p -%= d1
+    }
+    let (t0, t1) = mul_wide(v, d0)
+    p +%= t1
+    if p < t1 {
+        v -%= 1
+        if p > d1 || p == d1 && t0 >= d0 { v -%= 1 }
+    }
+    v
+}
+
+@checked
+fn divide_short(mut q: [u64], mut u: [u64], d: [u64], v: u64) -> bool
+    requires d.len >= 2 && u.len == q.len + d.len
+{
+    let n = d.len
+    let (d1, d0) = (d[n - 1], d[n - 2])
+    let m = q.len
+    var over = false
+    if compare(u[m..], d) != Less {
+        _ = sub_from(mut u[m..], d)
+        over = true
+    }
+    var i = m
+    while i > 0 {
+        i -= 1
+        let (u2, u1, u0) = (u[i + n], u[i + n - 1], u[i + n - 2])
+        if u2 == d1 && u1 == d0 {
+            let c = sub_times(mut u[i..i + n], d, u64.MAX)
+            u[i + n] = 0
+            _ = c
+            q[i] = u64.MAX
+            continue
+        }
+        let (p0, p1) = mul_wide(u2, v)
+        let (l, c) = add_carry(p0, u1, false)
+        var x = p1 +% u2 +% c as u64
+        var r1 = u1 -% x *% d1
+        let (t0, t1) = mul_wide(d0, x)
+        x +%= 1
+        let (a0, b0) = sub_borrow(u0, t0, false)
+        let (a1, _) = sub_borrow(r1, t1, b0)
+        let (s0, b1) = sub_borrow(a0, d0, false)
+        let (s1, _) = sub_borrow(a1, d1, b1)
+        r1 = s1
+        var r0 = s0
+        if r1 >= l {
+            x -%= 1
+            let (y0, c0) = add_carry(r0, d0, false)
+            let (y1, _) = add_carry(r1, d1, c0)
+            r0 = y0
+            r1 = y1
+        }
+        if r1 > d1 || r1 == d1 && r0 >= d0 {
+            x +%= 1
+            let (y0, c0) = sub_borrow(r0, d0, false)
+            let (y1, _) = sub_borrow(r1, d1, c0)
+            r0 = y0
+            r1 = y1
+        }
+        let c = sub_times(mut u[i..i + n - 2], d[..n - 2], x)
+        let (y0, c0) = sub_borrow(r0, c, false)
+        let (y1, c1) = sub_borrow(r1, 0, c0)
+        u[i + n - 2] = y0
+        u[i + n - 1] = y1
+        u[i + n] = 0
+        if c1 {
+            x -%= 1
+            _ = add_to(mut u[i..i + n], d)
+        }
+        q[i] = x
+    }
+    over
+}
+
+@checked
+fn divide_halves(mut q: [u64], mut u: [u64], d: [u64], v: u64, mut t: [u64]) -> bool
+    needs Alloc
+    requires q.len == d.len && u.len == 2 * d.len && d.len >= 4 && t.len >= d.len
+{
+    let n = d.len
+    let k = n / 2
+    let h = n - k
+    var over = divide_level(mut q[k..], mut u[2 * k..], d[k..], v, mut t)
+    multiply(mut t[..n], q[k..], d[..k])
+    var c = sub_from(mut u[k..k + n], t[..n]) as i64
+    if over { c += sub_from(mut u[n..n + k], d[..k]) as i64 }
+    while c != 0 {
+        if borrow_on(mut q[k..], 0, true) { over = false }
+        c -= add_to(mut u[k..k + n], d) as i64
+    }
+    let more = divide_level(mut q[..k], mut u[h..h + 2 * k], d[h..], v, mut t)
+    multiply(mut t[..n], d[..h], q[..k])
+    c = sub_from(mut u[..n], t[..n]) as i64
+    if more { c += sub_from(mut u[k..n], d[..h]) as i64 }
+    while c != 0 {
+        _ = borrow_on(mut q[..k], 0, true)
+        c -= add_to(mut u[..n], d) as i64
+    }
+    over
+}
+
+@checked
+fn divide_level(mut q: [u64], mut u: [u64], d: [u64], v: u64, mut t: [u64]) -> bool
+    needs Alloc
+    requires q.len == d.len && u.len == 2 * d.len && d.len >= 2 && t.len >= d.len
+{
+    if d.len < DIVIDE_IN_HALVES { divide_short(mut q, mut u, d, v) } else { divide_halves(mut q, mut u, d, v, mut t) }
+}
+
+@checked
+pub fn divide(mut q: [u64], mut u: [u64], d: [u64])
+    needs Alloc
+    requires d.len >= 2 && d[d.len - 1] >= 1 << 63 && u.len == q.len + d.len
+{
+    let n = d.len
+    let v = reciprocal_of_two(d[n - 1], d[n - 2])
+    if n < DIVIDE_IN_HALVES || q.len < DIVIDE_IN_HALVES {
+        _ = divide_short(mut q, mut u, d, v)
+        return
+    }
+    var t: Vec<u64> = [0; n]
+    if q.len < n {
+        divide_by_top(mut q, mut u, d, v, mut t)
+        return
+    }
+    var i = q.len
+    let first = q.len % n
+    if first > 0 {
+        i -= first
+        if first < DIVIDE_IN_HALVES {
+            _ = divide_short(mut q[i..], mut u[i..], d, v)
+        } else {
+            divide_by_top(mut q[i..], mut u[i..], d, v, mut t)
+        }
+    }
+    while i > 0 {
+        i -= n
+        _ = divide_halves(mut q[i..i + n], mut u[i..i + 2 * n], d, v, mut t)
+    }
+}
+
+@checked
+fn divide_by_top(mut q: [u64], mut u: [u64], d: [u64], v: u64, mut t: [u64])
+    needs Alloc
+    requires d.len > q.len && u.len == q.len + d.len && t.len >= d.len && q.len >= 2
+{
+    let (n, k) = (d.len, q.len)
+    let rest = n - k
+    let over = divide_level(mut q, mut u[rest..], d[rest..], v, mut t)
+    multiply(mut t[..n], q, d[..rest])
+    var c = sub_from(mut u[..n], t[..n]) as i64
+    if over { c += sub_from(mut u[k..n], d[..rest]) as i64 }
+    while c != 0 {
+        _ = borrow_on(mut q, 0, true)
+        c -= add_to(mut u[..n], d) as i64
     }
 }

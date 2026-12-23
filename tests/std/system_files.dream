@@ -1,0 +1,250 @@
+use std.os.OsFs
+use std.process.OsProc
+use std.task.TaskIo
+use std.time.{millis, seconds}
+
+fn bytes_of(size: usize) -> Vec<u8>
+    needs Alloc
+{
+    (0..size).map(|i| (i % 251) as u8).collect()
+}
+
+test "temporary folders are for us alone, never the same and gone afterwards" {
+    provide Fs = OsFs {}
+    let (a, b) = Fs.with_temporary_dir(|a| {
+        let b = Fs.with_temporary_dir(|b| {
+            expect a != b && Fs.info(a)?.mode == 0o700
+            Fs.write_text("{b}/x", "1")?
+            b.to_string()
+        })?
+        expect !Fs.exists(b)
+        (a.to_string(), move b)
+    })?
+    expect !Fs.exists(a) && !Fs.exists(b)
+    var kept = String.new()
+    let failing = try Fs.with_temporary_dir(|a| {
+        kept = a.to_string()
+        Fs.read_text("{a}/none")?
+    })
+    expect failing is Err(NotFound) && !Fs.exists(kept)
+}
+
+test "a temporary file has no name" {
+    provide Fs = OsFs {}
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    Fs.write_all(file, b"hidden")?
+    var read = [0u8; 16]
+    expect Fs.read_from(file, 0, mut read)? == 6 && read[..6] == b"hidden"
+    let info = Fs.info_of(file)?
+    expect info.links == 0 && info.mode & 0o77 == 0
+}
+
+test "replacing keeps the permissions, follows links and leaves nothing behind" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        let (path, link) = ("{root}/settings", "{root}/link")
+        Fs.replace(path, b"one")?
+        expect Fs.read_text(path)? == "one"
+        Fs.set_mode(path, 0o640)?
+        Fs.create_link(link, "settings")?
+        Fs.replace(link, b"two")?
+        expect Fs.read_text(path)? == "two" && Fs.info(path)?.mode == 0o640
+        expect Fs.read_link(link)? == "settings"
+        let failing = try Fs.replace_with(path, |file| {
+            Fs.write_all(file, b"three")?
+            expect Fs.read_text(path)? == "two" && Fs.info_of(file)?.mode == 0o600
+            fail IoError.TimedOut
+        })
+        expect failing is Err(TimedOut)
+        expect Fs.list(root)? == ["link", "settings"] && Fs.read_text(path)? == "two"
+        let long = "n".repeat(255)
+        Fs.replace("{root}/{long}", b"x")?
+        expect Fs.read_text("{root}/{long}")? == "x"
+        expect try Fs.replace("{root}/none/x", b"") is Err(NotFound)
+    })?
+}
+
+test "readers of a file that is replaced see the old one or the new one" {
+    provide Fs = OsFs {}
+    provide Proc = OsProc {}
+    Fs.with_temporary_dir(|root| {
+        let path = "{root}/value"
+        let (old, new) = (bytes_of(100000), bytes_of(70000))
+        Fs.replace(path, old)?
+        let script = "for i in $(seq 200); do wc -c < \"$0\" || exit 1; done"
+        let reader = Proc.start(["sh", "-c", script, path], out: Piped)?
+        for i in 0..100 { Fs.replace(path, if i % 2 == 0 { new } else { old }) else { break } }
+        let seen = try Fs.read_all(reader.out())
+        expect Proc.wait(move reader)?.is_good()
+        for line in seen?.lines() { expect ["100000", "70000"].contains(line.trim()) }
+    })?
+}
+
+test "a lock keeps others out until it ends" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        let path = "{root}/lock"
+        let a = Fs.open(path, Write)?
+        defer Fs.close(move a)
+        let b = Fs.open(path, ReadWrite)?
+        defer Fs.close(move b)
+        Fs.lock(a)?
+        expect !Fs.try_lock(b)? && !Fs.try_lock(b, shared: true)?
+        Fs.lock(a, shared: true)?
+        expect Fs.try_lock(b, shared: true)? && !Fs.try_lock(a)?
+        Fs.unlock(b)?
+        Fs.lock(a)?
+        provide Io = TaskIo.new()
+        let start = Io.now()
+        let (locked, _) =
+            Io.both(|| { Fs.lock(b)?; Io.now() }, || { Io.sleep(millis(20))?; Fs.unlock(a)? })?
+        expect locked.since(start) >= millis(20)
+        expect Io.within(millis(5), || Fs.lock(a)?)? is None
+    })?
+}
+
+test "holes take no space and are skipped" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        let path = "{root}/sparse"
+        let file = Fs.open(path, ReadWrite)?
+        defer Fs.close(move file)
+        let block = bytes_of(4096)
+        for i in 0..256u64 { Fs.write_to(file, i * 4096, block)? }
+        Fs.make_hole(file, 4096, 200 * 4096)?
+        Fs.make_hole(file, 210 * 4096 + 10, 5)?
+        expect Fs.size(file)? == 1048576
+        var read = [1u8; 32]
+        expect Fs.read_from(file, 210 * 4096, mut read)? == 32
+        expect read[9] == 9 && read[10] == 0 && read[14] == 0 && read[15] == 15
+        expect Fs.read_from(file, 5000, mut read)? == 32 && read.iter().all(|b| b == 0)
+        if Fs.next_data(file, 4096)? is Some((start, end)) {
+            expect start <= 201 * 4096 && end <= 1048576 && start < end
+            if Fs.info_of(file)?.space() < 1048576 { expect start == 201 * 4096 }
+        }
+        expect Fs.next_data(file, 1048576)? is None
+    })?
+}
+
+test "copies are whole, keep the mode and never empty their source" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        let (from, to) = ("{root}/from", "{root}/to")
+        for size in [0usize, 1, 65536, 300001] {
+            Fs.save(from, bytes_of(size))?
+            Fs.copy(from, to)?
+            expect Fs.load(to)? == bytes_of(size)
+        }
+        Fs.save(from, b"short")?
+        Fs.set_mode(from, 0o700)?
+        Fs.copy(from, to)?
+        expect Fs.load(to)? == b"short"
+        Fs.remove(to)?
+        Fs.copy(from, to)?
+        expect Fs.info(to)?.mode == 0o700
+        Fs.create_link("{root}/same", "from")?
+        Fs.copy(from, "{root}/same")?
+        Fs.copy(from, from)?
+        expect Fs.load(from)? == b"short"
+        expect try Fs.copy(root, to) is Err(IsADirectory)
+        expect try Fs.copy("{root}/none", to) is Err(NotFound)
+        if Fs.exists("/proc/version") {
+            Fs.copy("/proc/version", to)?
+            expect Fs.load(to)? == Fs.load("/proc/version")?
+        }
+    })?
+}
+
+test "attributes of files" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        let path = "{root}/file"
+        Fs.write_text(path, "x")?
+        match try Fs.set_attribute(path, "origin", b"here\0there") {
+            Err(NotSupported) => return
+            other => other?
+        }
+        let long = bytes_of(3000)
+        Fs.set_attribute(path, "long", long)?
+        expect Fs.attribute(path, "origin")? == Some(b"here\0there".to_vec())
+        expect Fs.attribute(path, "long")? == Some(move long)
+        var names = Fs.attributes(path)?
+        names.sort()
+        expect names == ["long", "origin"]
+        Fs.remove_attribute(path, "long")?
+        expect Fs.attribute(path, "long")? is None && Fs.attributes(path)? == ["origin"]
+        expect try Fs.attribute("{root}/none", "origin") is Err(NotFound)
+    })?
+}
+
+test "space, owners and names that are free" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        let space = Fs.space(root)?
+        expect space.size > 0 && space.free <= space.size && space.available <= space.free
+        let (a, b) = ("{root}/a", "{root}/b")
+        Fs.write_text(a, "a")?
+        Fs.write_text(b, "b")?
+        let info = Fs.info(a)?
+        Fs.set_owner(a, None, Some(info.group))?
+        Fs.set_owner(a, Some(info.owner))?
+        if info.owner != 0 { expect try Fs.set_owner(a, Some(0)) is Err(PermissionDenied) }
+        expect try Fs.rename_to_free(a, b) is Err(AlreadyExists)
+        expect Fs.read_text(b)? == "b"
+        Fs.rename_to_free(a, "{root}/c")?
+        expect Fs.list(root)? == ["b", "c"]
+        expect try Fs.space("{root}/none") is Err(NotFound)
+        expect Fs.failed_path() == "{root}/none"
+    })?
+}
+
+test "a tree far deeper than the longest path is removed" {
+    provide Fs = OsFs {}
+    provide Proc = OsProc {}
+    Fs.with_temporary_dir(|root| {
+        let script =
+            "cd \"$0\" && mkdir deep && cd deep && for i in $(seq 700); do mkdir folder_$i && touch f && cd folder_$i || exit 1; done"
+        expect Proc.run(["bash", "-c", script, root])?.ending.is_good()
+        Fs.remove_all("{root}/deep")?
+        expect Fs.list(root)?.is_empty()
+    })?
+}
+
+test "a folder that turns into a link while its tree is removed leads nowhere" {
+    provide Fs = OsFs {}
+    provide Proc = OsProc {}
+    Fs.with_temporary_dir(|root| {
+        Fs.create_dirs("{root}/kept/inner")?
+        for i in 0..50 { Fs.write_text("{root}/kept/inner/{i}", "x")? }
+        let script =
+            "cd \"$0\" && while :; do mkdir -p tree/a/inner; mv tree/a tree/b; ln -s ../kept tree/a; mv -T tree/b tree/a; rm -f tree/a; done"
+        let hostile = Proc.start(
+            ["sh", "-c", script, root],
+            input: Nothing,
+            out: Nothing,
+            err: Nothing,
+            group: Own
+        )?
+        for _ in 0..500 { Fs.remove_all("{root}/tree") else {} }
+        Proc.stop(move hostile)
+        Fs.remove_all("{root}/tree") else {}
+        expect Fs.list("{root}/kept/inner")?.len == 50
+    })?
+}
+
+test "files of tasks are handled beside other tasks" {
+    provide Fs = OsFs {}
+    provide Io = TaskIo.new()
+    Fs.with_temporary_dir(|root| {
+        Io.each((0..20u32).iter(), 8, |i| {
+            let path = "{root}/{i}"
+            Fs.create_dirs("{path}/x/y")?
+            Fs.replace("{path}/x/y/file", bytes_of(5000))?
+            Fs.copy("{path}/x/y/file", "{path}/copy")?
+            expect Fs.load("{path}/copy")? == bytes_of(5000)
+            Fs.remove_all(path)?
+        })?
+        expect Fs.list(root)?.is_empty()
+    })?
+}

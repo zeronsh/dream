@@ -27,10 +27,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             IterSource::Range => self.for_range(c, iter),
             IterSource::Slice | IterSource::Array => {
                 let loose = self.loose.len();
+                if self.direct == (self.fr, e) && mode == Mode::Read {
+                    self.held = (self.fr, scan::made_by(self.body(), iter));
+                }
                 let (p, l) = match mode {
                     Mode::Mut => self.changeable_sequence(iter),
                     _ => self.sequence(iter),
                 };
+                self.held.1 = ExprId::NONE;
                 let adopts = self.adopts(iter, mode, p);
                 self.for_elements(c, p, l, adopts);
                 let unit = self.lay(Ty::UNIT);
@@ -63,7 +67,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.claim_all(&self.body().expr_lists[c.invariants]);
         let unit = self.lay(Ty::UNIT);
         self.scopes.push(Scope::Loop { frame: self.fr, id: c.id, brk, cont: Some(cont), dst: None, lay: unit });
-        self.with_scratch(c.body, |s| s.eval_turn(c.body, None));
+        let owned = self.dying(c.pat);
+        self.with_scratch(c.body, |s| s.while_owned(owned, unit, None, |s, d| s.eval_turn(c.body, d)));
         self.b.goto(cont, &[]);
         self.scopes.pop();
         self.b.seal(cont);

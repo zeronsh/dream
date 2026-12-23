@@ -283,7 +283,7 @@ impl Parser<'_> {
             KwUse => {
                 self.bump();
                 let u = self.use_tree()?;
-                self.ast.speaks_c |= matches!(self.ast.idents[u.path], [a, b, ..] if a.sym.as_str() == "std" && b.sym.as_str() == "c");
+                self.ast.speaks_c |= is_of_c(&self.ast.idents[u.path]);
                 Ok((u.alias, ItemKind::Use(u)))
             }
             Ident if self.at_foreign(self.i) => self.foreign_block_or_fn(s),
@@ -660,4 +660,8 @@ impl Parser<'_> {
         })?;
         Ok((name, ItemKind::Law { params: self.ast.params.extend(params), body }))
     }
+}
+
+pub fn is_of_c(path: &[dream_ast::Ident]) -> bool {
+    matches!(path, [a, b, ..] if a.sym.as_str() == "std" && b.sym.as_str() == "c")
 }

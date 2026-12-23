@@ -1,8 +1,11 @@
 fn reads_loop_variable()
-    needs Io
+    needs Io, Alloc
 {
     Io.scope(|mut tasks| {
-        for i in 0..3u32 { tasks.spawn(|| { let twice = i * 2 }) }
+        for i in 0..3u32 {
+            let word = "{i}".to_string()
+            tasks.spawn(|| { let long = word.len })
+        }
     })
 }
 
@@ -17,7 +20,7 @@ fn changed_too_early() -> u32
 }
 
 fn main()
-    needs Io
+    needs Io, Alloc
 {
     reads_loop_variable()
     changed_too_early()

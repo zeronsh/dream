@@ -2133,10 +2133,14 @@ test "names that are no text" {
     provide Fs = OsFs {}
     let root = place_for_test("std-walk-raw")
     if on_windows() { return }
-    shell("mkdir -p {root}; cd {root}; echo x > a; echo x > \"$(printf 'n\\377')\"")?
+    Fs.create_dir(root)?
     defer Fs.remove_all(root) else {}
+    var raw = "{root}/n".bytes().to_vec()
+    raw.push(0xff)
+    let file = Fs.open_raw(raw, Write) else { return }
+    Fs.close(move file)
+    Fs.write_text("{root}/a", "x")?
     provide Alloc = SharedArena.new()
-    if Fs.entries(root)?.len < 2 { return }
     for sorted in [false, true] {
         var names: [Vec<Vec<u8>>; 1] = [[]]
         Walk { roots: [root], sorted }.run(

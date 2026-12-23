@@ -1,0 +1,29 @@
+ghost fn total(a: [u64]) -> u64 { if a.len == 0 { 0 } else { total(a[..a.len - 1]) + a[a.len - 1] } }
+
+@noinline
+fn takes(mut r: [u64], x: u64) -> u64
+    ensures total(r) + result == total(old(r)) + x
+{ x }
+
+fn one_further(mut r: [u64], at: usize, x: u64)
+    requires at + 5 <= r.len
+{
+    let c = takes(mut r[at..at + 4], x)
+    assert total(r[at + 1..at + 5]) + c == total(old(r)[at + 1..at + 5]) + x
+}
+
+fn over_the_edge(mut r: [u64], at: usize, x: u64)
+    requires at + 4 <= r.len && at > 0
+{
+    let c = takes(mut r[at..at + 4], x)
+    assert r[..at + 1] == old(r)[..at + 1]
+}
+
+fn before_the_end(mut r: [u64], at: usize, x: u64)
+    requires at + 4 <= r.len
+{
+    let c = takes(mut r[at..at + 4], x)
+    assert r[at + 3..] == old(r)[at + 3..]
+}
+
+fn main() {}

@@ -145,6 +145,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (ptr, cap) = self.spent_buffer(p, il, item).unwrap_or((none, zero));
                 return Place::Val(Vals::of(&[ptr, zero, cap]));
             }
+            I::Dispose => {
+                let (p, al) = self.operand(args[0]);
+                self.dispose(p, al);
+                return Self::unit();
+            }
             I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
             I::CCall => return self.call_c(args, l),
             I::Foreign | I::ForeignWaits | I::ForeignVariadic => return self.call_foreign(op, args, l, dst),
@@ -545,7 +550,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall | I::WindowsCall | I::WindowsCallAt | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CCall | I::WindowsCall | I::WindowsCallAt | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }

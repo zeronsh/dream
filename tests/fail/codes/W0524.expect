@@ -1,0 +1,9 @@
+warning[W0524]: this loop never ends and what its turns allocate stays: `provide Alloc = Heap {}` before it gives back what is dropped or replaced
+  --> tests/fail/codes/W0524.dream:14:5
+   |
+14 |     loop {
+   |     ^^^^^
+   = an `Arena` gives the memory of a turn back when nothing outlives it, but `seen` keeps a part of it
+   = `provide Alloc = Arena {}` around a part of the turn that keeps nothing is the cheaper remedy
+
+1 warning
