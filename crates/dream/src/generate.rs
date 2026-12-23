@@ -85,11 +85,17 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
 }
 
 pub fn web_assembly(o: &Options, module: &Module, sources: &SourceMap, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
-    let options = dream_wasm::Options { names: !o.strip, ..Default::default() };
+    let map = has_debug_info(o).then(|| output.with_added_extension("map"));
+    let url = map.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy());
+    let options = dream_wasm::Options { names: !o.strip, map: url.as_deref(), ..Default::default() };
     let program = dream_wasm::Program { module, sources };
-    let image = timings.phase("codegen", || dream_wasm::write(&program, options))?;
-    timings.work(image.len(), "bytes");
-    write_image(output, &image, timings)
+    let written = timings.phase("codegen", || dream_wasm::write(&program, options))?;
+    timings.work(written.module.len(), "bytes");
+    let stamp = write_image(output, &written.module, timings)?;
+    if let (Some(path), Some(map)) = (map, written.map) {
+        std::fs::write(&path, map).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    Ok(stamp)
 }
 
 fn has_debug_info(o: &Options) -> bool {

@@ -339,9 +339,10 @@ impl<'a> Select<'a> {
     }
     fn make(&mut self, v: Value) {
         let Def::Inst(i, 0) = self.f.values[v].def else { unreachable!() };
-        let span = std::mem::replace(&mut self.span, self.f.spans[i]);
+        let span = self.span;
+        self.mark(self.f.spans[i]);
         self.value(v, &self.f.insts[i].op);
-        self.span = span;
+        self.mark(span);
     }
 
     fn root(&mut self, i: InstId) {

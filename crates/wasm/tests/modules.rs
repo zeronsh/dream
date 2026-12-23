@@ -1,6 +1,6 @@
 mod common;
 use common::{baseline, optimizing};
-use dream_base::SourceMap;
+use dream_base::{SourceMap, Span};
 use dream_interp::diff::Native;
 use dream_ir::parse::parse_module;
 use dream_wasm::{Options, Program, write};
@@ -95,6 +95,42 @@ entry @main
 "#,
     )
     .unwrap();
-    let bytes = write(&Program { module: &m, sources: &SourceMap::default() }, Options { names: false, ..Options::default() }).unwrap();
+    let bytes = write(&Program { module: &m, sources: &SourceMap::default() }, Options { names: false, ..Options::default() }).unwrap().module;
     assert!(bytes.len() <= 120, "{} bytes", bytes.len());
+}
+
+#[test]
+fn a_source_map_changes_no_code() {
+    let mut sources = SourceMap::default();
+    sources.add("a \"b\".dream", "a", "first\n  second\nthird\n");
+    let mut m = parse_module(
+        r#"narrow
+func @main(v0: i32) -> i32 export {
+b0:
+  v1 = iconst.i32 3
+  jump b1(v0)
+b1(v2: i32):
+  v3 = sub v2, v1
+  v4 = cmp.slt v3, v0
+  br v4, b2, b1(v3)
+b2:
+  ret v3
+}
+"#,
+    )
+    .unwrap();
+    let base = sources.files[0].base;
+    let main = m.find("main").unwrap();
+    m.decls[main].name = "export.main".into();
+    let f = m.bodies[main].as_mut().unwrap();
+    for (k, s) in f.spans.iter_mut().enumerate() {
+        let at = base + [0, 8, 15, 8][k % 4];
+        *s = Span::new(at, at + 1);
+    }
+    let made = |map| write(&Program { module: &m, sources: &sources }, Options { names: false, map, ..Options::default() }).unwrap();
+    let (plain, mapped) = (made(None), made(Some("a.map")));
+    assert!(mapped.module.starts_with(&plain.module));
+    let map = mapped.map.unwrap();
+    assert!(plain.map.is_none() && map.starts_with(r#"{"version":3,"sources":["a \"b\".dream"],"sourcesContent":["first\n  second\nthird\n"],"names":[],"mappings":""#), "{map}");
+    assert!(map.contains(",") && map.ends_with("\"}"));
 }

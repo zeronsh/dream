@@ -73,7 +73,7 @@ pub fn assembled(m: &Module, entry: FuncId) -> Result<Vec<u8>, String> {
             *f = first;
         }
     }
-    write(&Program { module: &m, sources: &SourceMap::default() }, Options::default())
+    write(&Program { module: &m, sources: &SourceMap::default() }, Options::default()).map(|w| w.module)
 }
 
 pub fn is_refused(why: &str) -> bool {

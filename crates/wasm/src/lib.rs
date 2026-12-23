@@ -5,6 +5,7 @@ mod helpers;
 mod int;
 mod lanes;
 mod locals;
+mod map;
 mod memory;
 mod module;
 mod op;
@@ -15,4 +16,4 @@ mod structure;
 mod vector;
 mod write;
 
-pub use module::{Options, Program, START, TRAPPED, write};
+pub use module::{Options, Program, START, TRAPPED, Written, write};

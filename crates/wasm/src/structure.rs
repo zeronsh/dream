@@ -4,6 +4,7 @@ use crate::op::*;
 use crate::select::{Body, End, Piece};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{Block, Function};
+use dream_base::Span;
 use std::collections::HashSet;
 
 struct Shaper<'a> {
@@ -199,18 +200,17 @@ fn before_moves(ops: &[Op]) -> usize {
     if wanted == 0 { k } else { ops.len() }
 }
 
-pub fn invert(ops: &mut Vec<Op>) {
+enum Edit {
+    Remove(usize),
+    Replace(usize, Op),
+    Insert(usize, Op),
+}
+
+fn inverted(ops: &[Op]) -> Edit {
     let k = before_moves(ops);
-    if k == 0 {
-        ops.push(Op::Plain(i32_eqz));
-        return;
-    }
-    let other = match ops[k - 1] {
-        Op::Plain(code) => match code {
-            i32_eqz => {
-                ops.remove(k - 1);
-                return;
-            }
+    let other = match k.checked_sub(1).map(|k| ops[k]) {
+        Some(Op::Plain(code)) => match code {
+            i32_eqz => return Edit::Remove(k - 1),
             i32_eq => i32_ne,
             i32_ne => i32_eq,
             i32_lt_s => i32_ge_s,
@@ -235,28 +235,61 @@ pub fn invert(ops: &mut Vec<Op>) {
             f32_ne => f32_eq,
             f64_eq => f64_ne,
             f64_ne => f64_eq,
-            _ => {
-                ops.insert(k, Op::Plain(i32_eqz));
-                return;
-            }
+            _ => return Edit::Insert(k, Op::Plain(i32_eqz)),
         },
-        _ => {
-            ops.insert(k, Op::Plain(i32_eqz));
-            return;
-        }
+        _ => return Edit::Insert(k, Op::Plain(i32_eqz)),
     };
-    ops[k - 1] = Op::Plain(other);
+    Edit::Replace(k - 1, Op::Plain(other))
 }
 
-pub fn finish(shaped: &Shaped, locals: &Locals) -> Vec<Op> {
+fn invert(ops: &mut Vec<Op>) {
+    match inverted(ops) {
+        Edit::Remove(k) => _ = ops.remove(k),
+        Edit::Replace(k, op) => ops[k] = op,
+        Edit::Insert(k, op) => ops.insert(k, op),
+    }
+}
+
+#[derive(Default)]
+pub struct Finished {
+    pub ops: Vec<Op>,
+    pub spans: Vec<Span>,
+}
+impl Finished {
+    fn remove(&mut self, k: usize) {
+        self.ops.remove(k);
+        self.spans.remove(k);
+    }
+    fn push(&mut self, op: Op, span: Span) {
+        self.ops.push(op);
+        self.spans.push(span);
+    }
+    fn invert(&mut self) {
+        match inverted(&self.ops) {
+            Edit::Remove(k) => self.remove(k),
+            Edit::Replace(k, op) => self.ops[k] = op,
+            Edit::Insert(k, op) => {
+                self.ops.insert(k, op);
+                self.spans.insert(k, self.spans[k - 1]);
+            }
+        }
+    }
+}
+
+pub fn finish(shaped: &Shaped, locals: &Locals) -> Finished {
     let ops = &shaped.ops;
     let mut used: HashSet<Label> = shaped.tables.iter().flatten().copied().collect();
     used.extend(ops.iter().filter_map(|op| if let Op::Br(l) | Op::BrIf(l) = op { Some(*l) } else { None }));
     let mut open: Vec<bool> = vec![];
-    let mut out: Vec<Op> = Vec::with_capacity(ops.len());
+    let mut out = Finished::default();
+    let mut span = Span::NONE;
     let place = |v: crate::code::Var| crate::code::Var(locals.of[v.0 as usize]);
     for &op in ops {
         let op = match op {
+            Op::At(s) => {
+                span = s;
+                continue;
+            }
             Op::Block(l) | Op::Loop(l) => {
                 open.push(used.contains(&l));
                 if !used.contains(&l) {
@@ -272,16 +305,16 @@ pub fn finish(shaped: &Shaped, locals: &Locals) -> Vec<Op> {
                 if !open.pop().unwrap() {
                     continue;
                 }
-                if out.last() == Some(&Op::Else) {
-                    out.pop();
+                if out.ops.last() == Some(&Op::Else) {
+                    out.remove(out.ops.len() - 1);
                 }
                 op
             }
             Op::Get(v) => Op::Get(place(v)),
             Op::Set(v) => Op::Set(place(v)),
             Op::Tee(v) => Op::Tee(place(v)),
-            Op::Plain(i32_eqz) if ends_in_test(&out) => {
-                invert(&mut out);
+            Op::Plain(i32_eqz) if ends_in_test(&out.ops) => {
+                out.invert();
                 continue;
             }
             Op::Plain(nop) => continue,
@@ -289,28 +322,29 @@ pub fn finish(shaped: &Shaped, locals: &Locals) -> Vec<Op> {
         };
         match op {
             Op::Set(x) => {
-                if let Some(k) = untouched(&out, x) {
+                if let Some(k) = untouched(&out.ops, x) {
                     out.remove(k);
                     continue;
                 }
             }
-            Op::Tee(x) if out.last() == Some(&Op::Get(x)) => continue,
+            Op::Tee(x) if out.ops.last() == Some(&Op::Get(x)) => continue,
             Op::BrIf(_) | Op::If | Op::TrapIf(..) | Op::Plain(select) => {
-                let k = before_moves(&out);
-                if matches!(out[..k], [.., Op::Plain(i32_eqz), Op::Plain(i32_eqz)]) {
-                    out.drain(k - 2..k);
+                let k = before_moves(&out.ops);
+                if matches!(out.ops[..k], [.., Op::Plain(i32_eqz), Op::Plain(i32_eqz)]) {
+                    out.remove(k - 1);
+                    out.remove(k - 2);
                 }
             }
-            Op::Get(x) if out.last() == Some(&Op::Set(x)) => {
-                *out.last_mut().unwrap() = Op::Tee(x);
+            Op::Get(x) if out.ops.last() == Some(&Op::Set(x)) => {
+                *out.ops.last_mut().unwrap() = Op::Tee(x);
                 continue;
             }
             _ => {}
         }
-        out.push(op);
+        out.push(op, span);
     }
-    if out.last() == Some(&Op::Plain(return_)) {
-        out.pop();
+    if out.ops.last() == Some(&Op::Plain(return_)) {
+        out.remove(out.ops.len() - 1);
     }
     out
 }

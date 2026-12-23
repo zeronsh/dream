@@ -5,7 +5,8 @@ use crate::op::{memory_copy, memory_fill, unreachable_};
 use crate::prepare::{loops, prepare, unknown_to_engines};
 use crate::select::select;
 use crate::shape::Shape;
-use crate::structure::{finish, shape};
+use crate::map::{Mark, source_map};
+use crate::structure::{Finished, finish, shape};
 use crate::write::Bytes;
 use dream_base::par::par_map_large;
 use dream_base::{IndexVec, SourceMap, Span};
@@ -21,14 +22,20 @@ const STACK_LIMIT_WORD: u32 = 5;
 const LONGEST_GAP: usize = 8;
 
 #[derive(Clone, Copy, Debug)]
-pub struct Options {
+pub struct Options<'a> {
     pub names: bool,
     pub stack: u32,
+    pub map: Option<&'a str>,
 }
-impl Default for Options {
+impl Default for Options<'_> {
     fn default() -> Self {
-        Options { names: true, stack: 1 << 20 }
+        Options { names: true, stack: 1 << 20, map: None }
     }
+}
+
+pub struct Written {
+    pub module: Vec<u8>,
+    pub map: Option<String>,
 }
 
 pub struct Program<'a> {
@@ -38,6 +45,7 @@ pub struct Program<'a> {
 
 struct Compiled {
     ops: Vec<Op>,
+    spans: Vec<Span>,
     tables: Vec<Vec<Label>>,
     vectors: Vec<[u8; 16]>,
     params: usize,
@@ -60,20 +68,21 @@ impl Types {
     }
 }
 
-fn compile(m: &Module, f: &Function) -> Result<Compiled, String> {
+fn compile(m: &Module, f: &Function, trace: bool) -> Result<Compiled, String> {
     if let Some(op) = unknown_to_engines(f) {
         return Err(format!("{op} has no instruction in WebAssembly"));
     }
     let f = prepare(f);
-    let mut body = select(m, &f, false)?;
+    let mut body = select(m, &f, trace)?;
     let (cfg, loops) = loops(&f);
     let locals = locals::assign(&mut body, &cfg, &loops);
     let shaped = shape(&mut body, &cfg, &loops);
-    let mut ops = finish(&shaped, &locals);
+    let Finished { mut ops, mut spans } = finish(&shaped, &locals);
     if ops.last() == Some(&Op::End) && Shape::of(&f.sig).signature().1 != [] {
         ops.push(Op::Plain(unreachable_));
+        spans.push(Span::NONE);
     }
-    Ok(Compiled { ops, tables: shaped.tables, vectors: body.vectors, params: body.params, locals: locals.types })
+    Ok(Compiled { ops, spans, tables: shaped.tables, vectors: body.vectors, params: body.params, locals: locals.types })
 }
 
 struct Reached {
@@ -153,7 +162,7 @@ struct Places {
     hidden: Vec<Num>,
 }
 
-pub fn write(p: &Program, options: Options) -> Result<Vec<u8>, String> {
+pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     let m = p.module;
     let exports: Vec<(FuncId, &str)> = m.decls.iter_enumerated().filter(|(id, _)| m.bodies[*id].is_some()).filter_map(|(id, d)| Some((id, d.name.strip_prefix(dream_obj::EXPORT_PREFIX)?))).collect();
     let trapped = m.find(TRAPPED);
@@ -164,7 +173,7 @@ pub fn write(p: &Program, options: Options) -> Result<Vec<u8>, String> {
     let (defined, declared): (Vec<FuncId>, Vec<FuncId>) = reached.functions.iter().partition(|f| m.bodies[**f].is_some());
     let compiled = par_map_large(defined.len(), |k| {
         let id = defined[k];
-        compile(m, m.bodies[id].as_ref().unwrap()).map_err(|why| format!("`{}`: {why}", m.decls[id].name))
+        compile(m, m.bodies[id].as_ref().unwrap(), options.map.is_some()).map_err(|why| format!("`{}`: {why}", m.decls[id].name))
     });
     let mut code: Vec<(Fun, Compiled)> = vec![];
     for (id, c) in defined.iter().zip(compiled) {
@@ -182,7 +191,7 @@ pub fn write(p: &Program, options: Options) -> Result<Vec<u8>, String> {
         wanted.dedup();
         for h in wanted {
             if !code.iter().any(|c| c.0 == Fun::Helper(h)) {
-                code.push((Fun::Helper(h), compile(m, &Helper::ALL[h as usize].body())?));
+                code.push((Fun::Helper(h), compile(m, &Helper::ALL[h as usize].body(), false)?));
             }
         }
     }
@@ -298,7 +307,7 @@ pub fn write(p: &Program, options: Options) -> Result<Vec<u8>, String> {
         }
     }
 
-    let bodies: Vec<Bytes> = par_map_large(code.len(), |k| body(&code[k].1, &places));
+    let bodies: Vec<(Bytes, Vec<Mark>)> = par_map_large(code.len(), |k| body(&code[k].1, &places, options.map.is_some()));
     let mut whole = Bytes(b"\0asm\x01\0\0\0".to_vec());
     let mut s = Bytes::default();
     s.u32(types.list.len() as u32);
@@ -367,8 +376,11 @@ pub fn write(p: &Program, options: Options) -> Result<Vec<u8>, String> {
     }
     let mut s = Bytes::default();
     s.u32((bodies.len() + wrapped as usize) as u32);
-    for b in &bodies {
+    let mut marks: Vec<Mark> = vec![];
+    for (b, own) in &bodies {
         s.u32(b.0.len() as u32);
+        marks.extend(own.iter().map(|k| Mark { at: k.at + s.0.len() as u32, ..*k }));
+        marks.extend(options.map.map(|_| Mark { at: (s.0.len() + b.0.len()) as u32, span: Span::NONE }));
         s.0.extend_from_slice(&b.0);
     }
     if let Some((id, (params, results))) = start.as_ref().filter(|_| wrapped) {
@@ -383,6 +395,7 @@ pub fn write(p: &Program, options: Options) -> Result<Vec<u8>, String> {
         s.0.extend_from_slice(&b.0);
     }
     whole.section(10, &s);
+    let code_start = whole.0.len() - s.0.len();
     segments(&data, &mut whole);
     if options.names {
         let mut list: Vec<(u32, String)> = places.functions.iter().map(|(f, k)| (*k, name_of(m, *f))).collect();
@@ -397,7 +410,13 @@ pub fn write(p: &Program, options: Options) -> Result<Vec<u8>, String> {
         s.section(1, &names);
         whole.custom("name", &s);
     }
-    Ok(whole.0)
+    let map = options.map.map(|url| {
+        let mut s = Bytes::default();
+        s.name(url);
+        whole.custom("sourceMappingURL", &s);
+        source_map(p.sources, &marks, code_start as u32)
+    });
+    Ok(Written { module: whole.0, map })
 }
 
 pub fn pointer_bytes(m: &Module) -> usize {
@@ -479,8 +498,9 @@ fn segments(data: &Data, whole: &mut Bytes) {
     whole.section(11, &s);
 }
 
-fn body(c: &Compiled, places: &Places) -> Bytes {
+fn body(c: &Compiled, places: &Places, trace: bool) -> (Bytes, Vec<Mark>) {
     let mut b = Bytes::default();
+    let mut marks: Vec<Mark> = vec![];
     let mut groups: Vec<(u32, Num)> = vec![];
     for n in &c.locals {
         match groups.last_mut() {
@@ -505,7 +525,10 @@ fn body(c: &Compiled, places: &Places) -> Bytes {
         b.code(unreachable_);
     };
     const EMPTY: u8 = 0x40;
-    for op in &c.ops {
+    for (k, op) in c.ops.iter().enumerate() {
+        if trace && marks.last().is_none_or(|m| m.span != c.spans[k]) {
+            marks.push(Mark { at: b.0.len() as u32, span: c.spans[k] });
+        }
         match *op {
             Op::Plain(code) => {
                 b.code(code);
@@ -635,5 +658,5 @@ fn body(c: &Compiled, places: &Places) -> Bytes {
         }
     }
     b.byte(0x0b);
-    b
+    (b, marks)
 }

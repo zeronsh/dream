@@ -48,6 +48,6 @@ fn main() {
     if let Some(start) = m.entry.take().or(m.find("main")) {
         m.decls[start].name = format!("{}main", dream_obj::EXPORT_PREFIX);
     }
-    let bytes = write(&Program { module: &m, sources: &SourceMap::default() }, Options::default()).unwrap();
+    let bytes = write(&Program { module: &m, sources: &SourceMap::default() }, Options::default()).unwrap().module;
     std::fs::write(to, bytes).unwrap();
 }
