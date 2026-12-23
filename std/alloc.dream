@@ -39,6 +39,7 @@ pub service Alloc {
 
 const CHUNK_HEADER: usize = 64
 const FIRST_CHUNK: usize = 65536
+const MOST_NEEDED: usize = if usize.BITS == 64 { 1 << 48 } else { 1 << 31 }
 const LARGEST: usize = if usize.BITS == 64 { 1 << 46 } else { 1 << 30 }
 const LARGEST_STEP: usize = 67108864
 const DEDICATED: usize = 1048576
@@ -157,7 +158,7 @@ fn add_dedicated(
 ) -> ptr<u8>
     requires lasting(first, 1)
     requires needed >= CHUNK_HEADER + align &&
-        needed <= 1 << 48 &&
+        needed <= MOST_NEEDED &&
         extra <= SMALL_PAGE &&
         within(first, 1)
 {
@@ -207,7 +208,7 @@ fn drop_dedicated(found: Linked) {
 
 fn take_dedicated(first: ptr<Chunk>, needed: usize, align: usize) -> ptr<u8>
     requires lasting(first, 1)
-    requires needed >= CHUNK_HEADER + align && needed <= 1 << 48 && within(first, 1)
+    requires needed >= CHUNK_HEADER + align && needed <= MOST_NEEDED && within(first, 1)
 {
     if align <= CHUNK_HEADER && find_spare(first) is Some(found) {
         addr_of(int_to_ptr<Header>(found.chunk.at).place().kind).store(1)
@@ -555,7 +556,7 @@ impl Release for Arena {
 fn room_for(size: usize) -> usize
     ensures result >= SMALLEST_HOLE
     ensures result % 8 == 0
-    ensures size <= i64.MAX as usize implies result >= size
+    ensures size <= isize.MAX as usize implies result >= size
 {
     max((size +% 7) & ~7, SMALLEST_HOLE)
 }

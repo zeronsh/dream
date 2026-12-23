@@ -40,5 +40,6 @@ web tests/run/exit_writes_what_is_pending.dream: Proc
 web tests/run/locks_in_a_ring.dream: threads
 web tests/run/opened_in_a_condition.dream: Fs
 web tests/run/tasks_and_threads_keep_copies.dream: threads
+web tests/run/the_first_line_of_an_empty_input.dream: In
 web tests/run/told_to_stop.dream: Fs, Proc, Signals
 web tests/run/two_programs_and_one_folder.dream: Fs, Proc
