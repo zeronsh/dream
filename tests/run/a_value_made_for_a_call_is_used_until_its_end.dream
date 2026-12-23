@@ -1,0 +1,92 @@
+use std.alloc.Heap
+
+struct Wide { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64 }
+
+fn wide(n: u64) -> Wide { Wide { a: n, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: n + 1 } }
+
+struct Leaf { name: String, spot: (u32, u32) }
+struct Twig { leaves: Vec<Leaf>, wides: Vec<Wide> }
+struct Branch { twigs: Vec<Twig> }
+struct Tree { age: u64, height: u64, branches: Vec<Branch>, marks: Vec<Vec<u64>> }
+
+fn vec_of(a: u64, b: u64) -> Vec<u64>
+    needs Alloc
+{
+    [a, b]
+}
+
+fn grow(age: u64) -> Tree
+    needs Alloc
+{
+    Tree {
+        age
+        height: 3
+        branches: [Branch {
+            twigs: [Twig {
+                leaves: [Leaf { name: "leaf {age}", spot: (1, 2) }],
+                wides: [wide(age), wide(7)]
+            }]
+        }]
+        marks: (0..40u64).iter().map(|n| vec_of(n, age)).collect()
+    }
+}
+
+fn older(tree: Tree) -> Tree
+    needs Alloc
+{
+    var next = grow(tree.age + 1)
+    next.marks = tree.marks.clone()
+    next
+}
+
+fn older_if(tree: Tree, yes: bool) -> Option<Tree>
+    needs Alloc
+{
+    if yes { Some(older(tree)) } else { None }
+}
+
+@inline
+fn widest(tree: Tree) -> Wide
+    needs Alloc
+{
+    tree.branches[0].twigs[0].wides[0]
+}
+
+fn letters(tree: Tree) -> usize
+    needs Alloc
+{
+    tree.branches[0].twigs[0].leaves[0].name.len()
+}
+
+fn sum(name: str, body: fn() -> u64)
+    needs Out
+{
+    var sum = 0u64
+    for _ in 0..100 { sum += body() }
+    Out.println("{name}: {sum}")
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    sum("text", || letters(grow(1)) as u64)
+    sum("tree", || older(grow(1)).age)
+    sum("kept", || {
+        let tree = older(grow(4))
+        tree.age + tree.marks[39][1]
+    })
+    sum("perhaps", || if older_if(grow(1), true) is Some(tree) { tree.marks[39][0] } else { 0 })
+    sum("none", || if older_if(grow(1), false) is Some(tree) { tree.age } else { 1 })
+    sum("wide", || {
+        let found = widest(grow(5))
+        let other = grow(9)
+        found.a + found.j + other.age
+    })
+    sum("front", || {
+        var trees: Vec<Tree> = []
+        for n in 0..4u64 { trees.push(grow(n)) }
+        trees.drain_front(3)
+        trees[0].age + trees[0].marks[39][1] + trees.len() as u64
+    })
+}

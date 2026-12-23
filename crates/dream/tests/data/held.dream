@@ -33,6 +33,54 @@ fn texts(n: usize) -> Vec<String>
     v
 }
 
+struct Leaf {
+    name: String
+}
+
+struct Twig {
+    leaves: Vec<Leaf>
+}
+
+struct Branch {
+    twigs: Vec<Twig>
+}
+
+struct Tree {
+    age: usize
+    height: usize
+    branches: Vec<Branch>
+    marks: Vec<String>
+}
+
+@noinline
+fn tree(age: usize) -> Tree
+    needs Alloc
+{
+    let branches: Vec<Branch> = [Branch { twigs: [Twig { leaves: [Leaf { name: text(age) }] }] }]
+    Tree { age, height: 3, move branches, marks: texts(3) }
+}
+
+@noinline
+fn letters(of: Tree) -> usize
+    needs Alloc
+{
+    of.branches[0].twigs[0].leaves[0].name.len
+}
+
+@noinline
+fn older(than: Tree) -> Tree
+    needs Alloc
+{
+    tree(than.age + 1)
+}
+
+@noinline
+fn older_if(than: Tree, yes: bool) -> Option<Tree>
+    needs Alloc
+{
+    if yes { Some(tree(than.age + 1)) } else { None }
+}
+
 @noinline
 fn shape(n: usize) -> Shape
     needs Alloc
@@ -217,6 +265,13 @@ fn main(args: [str])
                     acts.clear()
                 }
             }
+            "front" => {
+                for x in 0..5usize { words.push(text(x)) }
+                words.drain_front(5)
+            }
+            "deep" => k += letters(tree(i))
+            "wide" => k += older(tree(i)).age
+            "perhaps" => if older_if(tree(i), i % 2 == 0) is Some(t) { k += t.age }
             "nested" => k += total(doubled(texts(3)))
             _ => return
         }

@@ -63,7 +63,7 @@ fn what_dies_inside_of_something_goes_back_at_the_end_of_a_turn() {
 fn a_heap_gets_back_all_of_a_value() {
     let cases = [
         "local", "enum", "temporary", "moved", "index", "assigned", "element", "through", "variable", "ignored", "keys", "same", "pop", "loop", "field", "clear", "truncate", "retain", "clearmap", "compare", "nested", "server", "recursion",
-        "names", "deque", "callbacks",
+        "names", "deque", "callbacks", "front", "deep", "wide", "perhaps",
     ];
     for mode in ["--debug", "--release"] {
         let program = built("held", mode);

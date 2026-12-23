@@ -218,6 +218,7 @@ pub fn root_local(b: &Body, mut e: ExprId) -> Option<LocalId> {
 }
 
 const MOST_NESTED: u32 = 3;
+const MOST_SEEN: usize = 64;
 
 struct Scan<'a> {
     b: &'a Body,
@@ -380,37 +381,41 @@ impl Scan<'_> {
         let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return false };
         let ty = |a: &Arg| self.b.exprs[a.value].ty;
         let alone = self.program.fns.get(&def).is_some_and(|s| s.needs.iter().all(|n| self.is_alloc(*n)));
-        alone && self.holds_no_view(result, MOST_NESTED) && self.holds_no_view(fails, MOST_NESTED) && args.iter().all(|a| if a.mode == Mode::Read { self.is_plain(ty(a), MOST_NESTED) } else { self.holds_no_view(ty(a), MOST_NESTED) })
+        alone && self.holds_no_view(result, &mut vec![]) && self.holds_no_view(fails, &mut vec![]) && args.iter().all(|a| if a.mode == Mode::Read { self.is_plain(ty(a), &mut vec![]) } else { self.holds_no_view(ty(a), &mut vec![]) })
     }
-    fn holds_no_view(&self, t: Ty, depth: u32) -> bool {
+    fn enters(t: Ty, seen: &mut Vec<Ty>) -> bool {
+        seen.push(t);
+        seen.len() <= MOST_SEEN
+    }
+    fn holds_no_view(&self, t: Ty, seen: &mut Vec<Ty>) -> bool {
         match t.kind() {
-            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|t| self.holds_no_view(*t, depth)),
-            TyKind::Array(x, _) => self.holds_no_view(x, depth),
-            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.holds_no_view(*t, depth)),
-            TyKind::Adt(d, args) if depth > 0 && !self.program.is_trusted(d) => self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.holds_no_view(f.ty.subst(args), depth - 1))),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|t| self.holds_no_view(*t, seen)),
+            TyKind::Array(x, _) => self.holds_no_view(x, seen),
+            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.holds_no_view(*t, seen)),
+            TyKind::Adt(d, args) if !self.program.is_trusted(d) => seen.contains(&t) || Self::enters(t, seen) && self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.holds_no_view(f.ty.subst(args), seen))),
             _ => self.lends_nothing(t, false),
         }
     }
-    fn is_plain(&self, t: Ty, depth: u32) -> bool {
+    fn is_plain(&self, t: Ty, seen: &mut Vec<Ty>) -> bool {
         match t.kind() {
             TyKind::Str => true,
-            TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) => self.is_plain(x, depth),
-            TyKind::Tuple(ts) => ts.iter().all(|t| self.is_plain(*t, depth)),
-            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.is_plain(*t, depth)),
-            TyKind::Adt(d, args) if depth > 0 && !self.program.is_trusted(d) => self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.is_plain(f.ty.subst(args), depth - 1))),
+            TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) => self.is_plain(x, seen),
+            TyKind::Tuple(ts) => ts.iter().all(|t| self.is_plain(*t, seen)),
+            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.is_plain(*t, seen)),
+            TyKind::Adt(d, args) if !self.program.is_trusted(d) => seen.contains(&t) || Self::enters(t, seen) && self.program.adts.get(&d).is_some_and(|a| !a.linear && a.variants.iter().flat_map(|v| &v.fields).all(|f| self.is_plain(f.ty.subst(args), seen))),
             _ => self.lends_nothing(t, false),
         }
     }
     fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if self.is_lang(d, "Alloc"))
     }
-    fn makes_no_buffers(&self, t: Ty, depth: u32) -> bool {
+    fn makes_no_buffers(&self, t: Ty, seen: &mut Vec<Ty>) -> bool {
         match t.kind() {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Never | TyKind::Str => true,
-            TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) | TyKind::MutRef(x) => self.makes_no_buffers(x, depth),
-            TyKind::Tuple(ts) => ts.iter().all(|t| self.makes_no_buffers(*t, depth)),
-            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.makes_no_buffers(*t, depth)),
-            TyKind::Adt(d, args) if depth > 0 => self.program.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).all(|f| self.makes_no_buffers(f.ty.subst(args), depth - 1))),
+            TyKind::Slice(x) | TyKind::View(x) | TyKind::Array(x, _) | TyKind::MutRef(x) => self.makes_no_buffers(x, seen),
+            TyKind::Tuple(ts) => ts.iter().all(|t| self.makes_no_buffers(*t, seen)),
+            TyKind::Adt(d, args) if self.is_buffer(t) || ["Option", "Map", "Deque"].iter().any(|name| self.is_lang(d, name)) => args.iter().all(|t| self.makes_no_buffers(*t, seen)),
+            TyKind::Adt(d, args) => seen.contains(&t) || Self::enters(t, seen) && self.program.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).all(|f| self.makes_no_buffers(f.ty.subst(args), seen))),
             TyKind::Opaque(d, args) => self.program.fns.get(&d).and_then(|s| s.generator).is_some_and(|item| self.lends_nothing(item.subst(args), false)),
             _ => false,
         }
@@ -419,7 +424,7 @@ impl Scan<'_> {
         let (Callee::Fn { def, .. } | Callee::Trait { method: def, .. }) = callee else { return false };
         let Some(sig) = self.program.fns.get(&def) else { return false };
         let ty = |a: &Arg| self.b.exprs[a.value].ty;
-        sig.needs.iter().all(|n| self.is_alloc(*n)) && args.iter().all(|a| if sig.needs.is_empty() { self.lends_nothing(ty(a), false) } else { self.makes_no_buffers(ty(a), MOST_NESTED) })
+        sig.needs.iter().all(|n| self.is_alloc(*n)) && args.iter().all(|a| if sig.needs.is_empty() { self.lends_nothing(ty(a), false) } else { self.makes_no_buffers(ty(a), &mut vec![]) })
     }
     fn is_fresh(&self, mut e: ExprId) -> bool {
         loop {

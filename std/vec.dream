@@ -299,6 +299,7 @@ impl<T> Vec<T> {
         p.copy_from(slice_ptr(items), items.len)
         self.len +%= items.len
     }
+    @lang("Vec.drain_front")
     @checked
     pub fn drain_front(mut self, count: usize)
         requires count <= self.len
@@ -384,6 +385,16 @@ pub fn vec_truncate_freeing<T>(mut v: Vec<T>, len: usize)
     if len >= v.len { return }
     dispose_each(v[len..])
     v.truncate(len)
+}
+
+@lang("Vec.drain_front_freeing")
+@internal
+pub fn vec_drain_front_freeing<T>(mut v: Vec<T>, count: usize)
+    needs Alloc
+    requires count <= v.len
+{
+    dispose_each(v[..count])
+    v.drain_front(count)
 }
 
 @lang("Vec.retain_freeing")

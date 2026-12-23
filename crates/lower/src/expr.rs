@@ -1195,10 +1195,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn give_back_loose(&mut self, e: ExprId, from: usize, r: Place, l: Lay, dst: Option<Addr>) -> Place {
         let loose = self.take_loose(from, Until::After(e));
-        if loose.is_empty() || self.b.dead() || !l.ssa {
+        if loose.is_empty() || self.b.dead() {
             return r;
         }
-        let r = if matches!(r, Place::Mem(a) if Some(a) == dst) { r } else { Place::Val(self.read(r, l)) };
+        let r = match r {
+            Place::Mem(a) if Some(a) == dst => r,
+            _ if l.ssa => Place::Val(self.read(r, l)),
+            Place::Mem(a) if a.temp && matches!(a.base, Base::Slot(_)) => r,
+            Place::Mem(a) => {
+                let t = self.temp(l);
+                self.copy(t, a, l, false);
+                Place::Mem(t)
+            }
+            _ => return r,
+        };
         for a in loose.into_iter().rev() {
             self.run_action(self.fr, self.frames[self.fr].env, a);
         }
