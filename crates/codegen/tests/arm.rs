@@ -1,0 +1,129 @@
+use dream_a64::decode::decode;
+use dream_codegen::{Ctx, compile};
+use dream_cpu::Cpu;
+use dream_interp::fuzz::{Config, generate};
+use dream_ir::parse::parse_module;
+use dream_ir::{Inst, Sym, verify};
+use dream_obj::{Code, RelocKind, RelocTarget, Target};
+
+const SIZES: [(&str, &str); 4] = [("i8", "b"), ("i16", "h"), ("i32", ""), ("i64", "")];
+const ORDERS: [&str; 5] = ["relaxed", "acquire", "release", "acqrel", "seqcst"];
+
+fn names(cpu: &str, text: &str) -> Vec<String> {
+    let m = parse_module(text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    verify::module(&m).unwrap();
+    let main = m.find("main").unwrap();
+    let cx = Ctx { cpu: Cpu::named(cpu).unwrap(), check: true, target: Target::A64_LINUX, ..Ctx::default() };
+    let code = compile(&m, main, m.bodies[main].as_ref().unwrap(), &cx);
+    code.bytes.chunks(4).map(|w| decode(u32::from_le_bytes(w.try_into().unwrap())).unwrap().text(0)).collect()
+}
+fn accesses(cpu: &str, ty: &str, line: &str) -> Vec<String> {
+    let all = names(cpu, &format!("func @main(v0: ptr, v1: {ty}) -> i64 {{\nb0:\n  {line}\n  v9 = iconst.i64 0\n  ret v9\n}}\n"));
+    all.iter().filter(|l| l.contains("[x") || l.starts_with("dmb")).map(|l| l.split(' ').next().unwrap().into()).collect()
+}
+
+#[test]
+fn atomics_keep_their_order() {
+    const RMW: [(&str, &str); 6] = [("add", "ldadd"), ("sub", "ldadd"), ("and", "ldclr"), ("or", "ldset"), ("xor", "ldeor"), ("xchg", "swp")];
+    for (ty, size) in SIZES {
+        for (cpu, acquires) in [("apple-m1", "ldapr"), ("armv8-a", "ldar")] {
+            for (order, name) in [("relaxed", "ldr"), ("acquire", acquires), ("seqcst", "ldar")] {
+                assert_eq!(accesses(cpu, ty, &format!("v2 = aload.{ty} v0 {order}")), [format!("{name}{size}")], "{cpu} {order}");
+            }
+            for (order, name) in [("relaxed", "str"), ("release", "stlr"), ("seqcst", "stlr")] {
+                assert_eq!(accesses(cpu, ty, &format!("astore v1, v0 {order}")), [format!("{name}{size}")], "{cpu} {order}");
+            }
+        }
+        for order in ORDERS {
+            let (acquires, releases) = (!matches!(order, "relaxed" | "release"), !matches!(order, "relaxed" | "acquire"));
+            let suffix = format!("{}{}{size}", if acquires { "a" } else { "" }, if releases { "l" } else { "" });
+            let pair = [format!("ld{}xr{size}", if acquires { "a" } else { "" }), format!("st{}xr{size}", if releases { "l" } else { "" })];
+            for (op, name) in RMW {
+                let line = format!("v2 = armw.{op} v0, v1 {order}");
+                assert_eq!(accesses("apple-m1", ty, &line), [format!("{name}{suffix}")], "{line}");
+                assert_eq!(accesses("armv8-a", ty, &line), pair, "{line}");
+            }
+            let line = format!("v2, v3 = cmpxchg v0, v1, v1 {order}");
+            assert_eq!(accesses("apple-m1", ty, &line), [format!("cas{suffix}")]);
+            assert_eq!(accesses("armv8-a", ty, &line), pair);
+        }
+    }
+    for (order, want) in [("acquire", "dmb ishld"), ("release", "dmb ish"), ("acqrel", "dmb ish"), ("seqcst", "dmb ish")] {
+        let all = names("armv8-a", &format!("func @main() {{\nb0:\n  fence {order}\n  ret\n}}\n"));
+        assert!(all.iter().any(|l| l == want), "{order}: {all:#?}");
+    }
+}
+
+#[test]
+fn a_store_that_loses_its_place_is_tried_again() {
+    for op in ["armw.add", "armw.xchg", "armw.and"] {
+        let all = names("armv8-a", &format!("func @main(v0: ptr, v1: i64) -> i64 {{\nb0:\n  v2 = {op} v0, v1 seqcst\n  ret v2\n}}\n"));
+        let at = all.iter().position(|l| l.starts_with("stlxr ")).unwrap();
+        let status = all[at].split([' ', ',']).nth(1).unwrap();
+        assert!(all[at + 1].starts_with(&format!("cbnz {status},")), "{op}: {all:#?}");
+    }
+}
+
+fn text_of(code: &Code) -> Vec<String> {
+    code.bytes.chunks(4).map(|w| decode(u32::from_le_bytes(w.try_into().unwrap())).map_or("?".into(), |d| d.text(0))).collect()
+}
+fn check_calls(code: &Code) -> Result<(), String> {
+    for r in code.relocs.iter().filter(|r| r.kind == RelocKind::Branch26) {
+        if let RelocTarget::Sym(Sym::Func(f)) = r.target
+            && !code.callees.contains(&f)
+        {
+            return Err(format!("{f:?} is called but not listed"));
+        }
+    }
+    let all = text_of(code);
+    let jumps = |k: usize| all[k] == "br x16" && k > 0 && all[k - 1] == "add x16, x16, x17";
+    match (0..all.len()).find(|k| all[*k].starts_with("blr ") || all[*k].starts_with("br ") && !jumps(*k)) {
+        Some(k) if !code.has_indirect_calls => Err(format!("`{}` is not reported", all[k])),
+        _ => Ok(()),
+    }
+}
+fn check_record(code: &Code) -> Result<(), String> {
+    const PAIRS: [(u32, &str); 9] =
+        [(1, "x20, x19"), (2, "x22, x21"), (4, "x24, x23"), (8, "x26, x25"), (0x10, "x28, x27"), (0x100, "d9, d8"), (0x200, "d11, d10"), (0x400, "d13, d12"), (0x800, "d15, d14")];
+    let all = text_of(code);
+    let at = all.iter().position(|l| l.starts_with("stp x29, x30, "));
+    if code.unwind >> 24 == 2 {
+        let moved: u32 = all.iter().skip_while(|l| !l.starts_with("sub sp, ")).take_while(|l| l.starts_with("sub sp, sp, #")).map(|l| amount(l)).sum();
+        let never = moved == 0 && code.unframed.iter().map(|r| r.1 - r.0).sum::<u32>() as usize == code.bytes.len();
+        return if !never && (at.is_some() || moved != (code.unwind >> 12 & 0xfff) * 16) { Err(format!("{:#x} without a record, the stack moves by {moved}", code.unwind)) } else { Ok(()) };
+    }
+    let Some(at) = at else { return Err("the frame has no record".into()) };
+    let saved: Vec<&str> = PAIRS.iter().filter(|p| code.unwind & p.0 != 0).map(|p| p.1).collect();
+    let want: Vec<String> = if all[at].ends_with("!") {
+        let pushed = saved.iter().map(|p| format!("stp {p}, [sp, #-0x10]!"));
+        ["stp x29, x30, [sp, #-0x10]!".into(), "mov x29, sp".into()].into_iter().chain(pushed).collect()
+    } else {
+        let top = amount(&all[at - 1]) - 16;
+        let place = |k: u32| if k == 0 { "[sp]".to_string() } else { format!("[sp, #{k:#x}]") };
+        let stored = saved.iter().zip(1..).map(|(p, n)| format!("stp {p}, {}", place(top - 16 * n)));
+        let set = if top == 0 { "mov x29, sp".to_string() } else { format!("add x29, sp, #{top:#x}") };
+        [format!("stp x29, x30, {}", place(top))].into_iter().chain(stored).chain([set]).collect()
+    };
+    if all[at..].starts_with(&want) { Ok(()) } else { Err(format!("{:#x} promises {want:#?} but there is {:#?}", code.unwind, &all[at..all.len().min(at + 14)])) }
+}
+fn amount(line: &str) -> u32 {
+    let mut parts = line.split('#').skip(1);
+    let n = u32::from_str_radix(parts.next().unwrap().trim_start_matches("0x").trim_end_matches(", lsl "), 16).unwrap();
+    if parts.next().is_some() { n << 12 } else { n }
+}
+
+#[test]
+fn frames_and_calls_are_what_the_code_says_of_itself() {
+    let (mut records, mut without) = (0, 0);
+    for seed in 0..400 {
+        let c = generate(seed, &Config { stacks: false, ..Config::native(seed) });
+        for (id, f) in c.module.bodies.iter_enumerated().filter(|(_, f)| !f.as_ref().unwrap().insts.iter().any(|i| matches!(i.op, Inst::Digest(..)))) {
+            let cpu = Cpu::named(if seed % 2 == 0 { "apple-m1" } else { "armv8-a" }).unwrap();
+            let target = if seed % 2 == 0 { Target::A64_MACOS } else { Target::A64_LINUX };
+            let code = compile(&c.module, id, f.as_ref().unwrap(), &Ctx { cpu, check: true, target, withheld_registers: seed as u32 % 13, ..Ctx::default() });
+            check_calls(&code).and_then(|_| check_record(&code)).unwrap_or_else(|e| panic!("seed {seed}: @{}: {e}", c.module.decls[id].name));
+            *(if code.unwind >> 24 == 2 { &mut without } else { &mut records }) += 1;
+        }
+    }
+    assert!(records > 200 && without > 100, "{records} {without}");
+}

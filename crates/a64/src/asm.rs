@@ -405,8 +405,8 @@ impl Asm {
     }
     pub fn take_stack(&mut self, top: Reg) {
         self.mov_sp(Reg::X16, Reg::SP);
-        self.store(op::STR_X, Reg::X16, Mem::Pre(top, -16));
-        self.mov_sp(Reg::SP, top);
+        self.store(op::STR_X, Reg::X16, Mem::Off(top, -16));
+        self.alu_imm12(op::SUB, Width::X, Reg::SP, top, 16);
     }
     pub fn give_stack_back(&mut self) {
         self.load(op::LDR_X, Reg::X16, Mem::base(Reg::SP));

@@ -19,7 +19,7 @@ impl Gen<'_> {
     fn bin(&mut self, op: BinOp, a: Value, b: Value) -> Value {
         self.raw(Inst::Bin(op, a, b))
     }
-    fn keep(&mut self, v: Value) {
+    pub(super) fn keep(&mut self, v: Value) {
         self.vals.push((self.f.ty(v), v));
     }
     fn mask_operand(&mut self, ty: Type) -> Value {

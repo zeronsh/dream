@@ -1028,6 +1028,121 @@ fn values_survive_a_large_frame_that_is_built_late() {
 }
 
 #[test]
+fn a_function_that_brings_its_own_stack_sees_the_top_it_was_given() {
+    let text = "global $away align 64 writable x zero 65536
+func @deep(v0: i64, v1: ptr) -> i64 noinline ownstack {
+  slot s0 256 align 16
+b0:
+  v2 = global $away+65536
+  v3 = cmp.eq v1, v2
+  v4 = zext.i64 v3
+  v5 = slotaddr s0+0
+  store v0, v5 + 8 align 8 volatile
+  v6 = load.i64 v5 + 8 align 8 volatile
+  v7 = add v4, v6
+  ret v7
+}
+func @main(v0: ptr) -> i64 {
+b0:
+  v1 = iconst.i64 41
+  v2 = global $away+65536
+  v3 = call @deep(v1, v2)
+  ret v3
+}
+";
+    assert_eq!(native(text), Native::Returned(42));
+    let frameless = text.replace("  slot s0 256 align 16\n", "").replace("  v5 = slotaddr s0+0\n  store v0, v5 + 8 align 8 volatile\n  v6 = load.i64 v5 + 8 align 8 volatile\n  v7 = add v4, v6\n", "  v7 = add v4, v0\n");
+    assert_eq!(native(&frameless), Native::Returned(42));
+}
+
+#[test]
+fn an_address_between_two_words_leaves_the_carry() {
+    agrees(
+        "func @add(v0: ptr, v1: ptr, v2: i64, v20: i64, v21: i64, v22: i64) -> i64 noinline {
+b0:
+  v3 = load.i64 v0 + 0 align 8
+  v4 = load.i64 v1 + 0 align 8
+  v5, v6 = ovf.uadd v3, v4
+  v7 = addr v1 + v2 * 1 + 24
+  v8 = load.i64 v0 + 8 align 8
+  v9 = load.i64 v7 + 0 align 8
+  v10, v11 = carry.add v8, v9, v6
+  store v10, v7 + 8 align 8
+  v12 = zext.i64 v11
+  v16 = cmp.ugt v7, v0
+  v13 = zext.i64 v16
+  v14 = xor v13, v12
+  v15 = add v14, v5
+  v30 = mul v15, v20
+  v31 = mul v30, v21
+  v32 = mul v31, v22
+  v33 = mul v32, v2
+  ret v33
+}
+func @main(v0: ptr) -> i64 {
+b0:
+  v1 = addr v0 + 256
+  v2 = iconst.i64 40
+  v3 = iconst.i64 3
+  v4 = blackbox v2
+  v5 = blackbox v3
+  v6 = call @add(v0, v1, v4, v5, v5, v5)
+  ret v6
+}
+",
+    );
+}
+
+#[test]
+fn a_pointer_takes_the_register_of_the_one_it_came_from() {
+    for (next, value) in [(0, 8), (8, 0)] {
+        for later in [false, true] {
+            let (one, two) = if later { ("v14 = load.i64 v11 + VALUE align 8", "v13 = load.ptr v11 + NEXT align 8") } else { ("v13 = load.ptr v11 + NEXT align 8", "v14 = load.i64 v11 + VALUE align 8") };
+            let text = format!(
+                "func @walk(v10: ptr) -> i64 noinline {{
+b0:
+  v20 = iconst.i64 0
+  jump b1(v10, v20)
+b1(v11: ptr, v12: i64):
+  {one}
+  {two}
+  v15 = iconst.i64 3
+  v16 = mul v12, v15
+  v17 = add v16, v14
+  v18 = iconst.ptr 0
+  v19 = cmp.eq v13, v18
+  br v19, b2, b1(v13, v17)
+b2:
+  ret v17
+}}
+func @main(v0: ptr) -> i64 {{
+  slot s0 48 align 16
+b0:
+  v1 = slotaddr s0+0
+  v2 = slotaddr s0+16
+  v3 = slotaddr s0+32
+  v4 = iconst.ptr 0
+  v5 = iconst.i64 5
+  v6 = iconst.i64 7
+  v7 = iconst.i64 11
+  store v2, v1 + NEXT align 8
+  store v5, v1 + VALUE align 8
+  store v3, v2 + NEXT align 8
+  store v6, v2 + VALUE align 8
+  store v4, v3 + NEXT align 8
+  store v7, v3 + VALUE align 8
+  v8 = call @walk(v1)
+  ret v8
+}}
+"
+            );
+            let text = text.replace("NEXT", &next.to_string()).replace("VALUE", &value.to_string());
+            assert_eq!(native(&text), Native::Returned(5 * 9 + 7 * 3 + 11), "{next} {value} {later}");
+        }
+    }
+}
+
+#[test]
 fn machine_operations() {
     let pid = native(&format!("func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = iconst.i64 {GETPID}\n  v2 = syscall(v1)\n  ret v2\n}}\n"));
     assert_eq!(pid, Native::Returned(std::process::id() as i64));
