@@ -911,7 +911,7 @@ impl Arena {
             Op::BitOr if ra.0 >= 0 && rb.0 >= 0 => (ra.0.max(rb.0), pow(ra.1.max(rb.1))),
             Op::Shl if ra.0 >= 0 && rb.0 >= 0 => (if rb.0 < 64 { sat_mul(ra.0, 1 << rb.0) } else { ra.0 }, if rb.1 < 64 { sat_mul(ra.1, 1 << rb.1) } else { INF }),
             Op::BitXor if ra.0 >= 0 && rb.0 >= 0 => (0, pow(ra.1.max(rb.1))),
-            Op::Shr if ra.0 >= 0 && rb.0 >= 0 => (0, if rb.0 < 120 && ra.1 != INF { ra.1 >> rb.0 } else { ra.1 }),
+            Op::Shr if ra.0 >= 0 => (0, if (0..120).contains(&rb.0) && ra.1 != INF { ra.1 >> rb.0 } else { ra.1 }),
             _ => (NEG_INF, INF),
         };
         self.intern(op, K::MATH, 0, &[a, b], lo, hi)

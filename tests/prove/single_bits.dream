@@ -1,0 +1,81 @@
+ghost fn has(w: u64, i: u32) -> bool { i < 64 && w >> i & 1 == 1 }
+
+fn with(w: u64, i: u32) -> u64
+    requires i < 64
+    ensures forall j in 0u32..64: has(result, j) == (j == i || has(w, j))
+{
+    w | 1 << i
+}
+
+fn without(w: u64, i: u32) -> u64
+    requires i < 64
+    ensures forall j in 0u32..64: has(result, j) == (j != i && has(w, j))
+{
+    w & ~(1u64 << i)
+}
+
+fn turned(w: u64, i: u32) -> u64
+    requires i < 64
+    ensures forall j in 0u32..64: has(result, j) == (has(w, j) != (j == i))
+{
+    w ^ 1u64 << i
+}
+
+fn last(w: u64) -> u32
+    requires w != 0
+    ensures has(w, result)
+    ensures forall j in result + 1..64: !has(w, j)
+{
+    63 - w.leading_zeros()
+}
+
+fn first(w: u32) -> u32
+    requires w != 0
+    ensures result < 32 && w >> result & 1 == 1
+    ensures forall j in 0..result: w >> j & 1 == 0
+{
+    w.trailing_zeros()
+}
+
+fn holds(w: u64, i: u32) -> bool
+    requires i < 64
+    ensures result == has(w, i)
+{
+    w & 1 << i != 0
+}
+
+fn forgets_another(w: u64, i: u32) -> u64
+    requires i < 64
+    ensures forall j in 0u32..64: has(result, j) == (j == i || has(w, j))
+{
+    w ^ 1u64 << i
+}
+
+fn keeps_the_bit(w: u64, i: u32) -> u64
+    requires i < 63
+    ensures forall j in 0u32..64: has(result, j) == (j != i && has(w, j))
+{
+    w & ~(1u64 << i + 1)
+}
+
+fn one_too_low(w: u64) -> u32
+    requires w > 1
+    ensures has(w, result)
+{
+    62 - w.leading_zeros()
+}
+
+fn of_an_empty_word(w: u32) -> u32
+    ensures w >> result & 1 == 1
+{
+    w.trailing_zeros()
+}
+
+fn not_the_value_one(w: u64, i: u32) -> bool
+    requires i < 64
+    ensures result == has(w, i)
+{
+    w & 1 << i == 1
+}
+
+fn main() {}

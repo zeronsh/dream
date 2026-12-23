@@ -26,6 +26,9 @@ pub enum Rule {
     OrAbove(T, bool),
     OrBelow(T),
     XorBelow(T),
+    Bit(T, T, u8),
+    Masked(T, bool, bool),
+    OneFits(T),
     Observe(T, T),
     MkInjective(T, T),
     Parts(T, u32),
@@ -120,6 +123,11 @@ impl B<'_> {
         let n = self.ar.seq_len(s);
         self.when_nonneg(lo).when_le(lo, hi).when_le(hi, n)
     }
+    fn bit(&mut self, x: T, j: T) -> T {
+        let two = self.k(2);
+        let v = self.ar.bit(Op::Shr, x, j);
+        self.ar.rem(v, two)
+    }
     fn indicator(&mut self, a: T, b: T) -> T {
         let c = self.ar.eq(a, b);
         let (o, z) = (self.k(1), self.k(0));
@@ -131,6 +139,33 @@ impl Rule {
     pub fn descends(self) -> bool {
         use Rule::*;
         matches!(self, Observe(..) | SubSub(_) | SubWhole(_) | SubStore(..) | SelStoreSame(_) | SelStoreOther(_) | SelSub(_) | SelCatLeft(_) | SelCatRight(_) | SelRep(_) | SelLit(..) | LenSub(_) | LenRep(_) | CntStore(_) | CntCat(_) | CntRep(_) | CntLit(_))
+    }
+}
+
+pub fn bit_of(ar: &Arena, t: T) -> Option<(T, T)> {
+    let ok = ar.op(t) == Op::Div && ar.as_int(ar.arg(t, 1)) == Some(2) && ar.op(ar.arg(t, 0)) == Op::Shr;
+    ok.then(|| (ar.arg(ar.arg(t, 0), 0), ar.arg(ar.arg(t, 0), 1)))
+}
+pub fn one_shifted(ar: &Arena, u: T) -> bool {
+    ar.op(u) == Op::Shl && ar.as_int(ar.arg(u, 0)) == Some(1)
+}
+pub fn masks_one(ar: &Arena, m: T) -> bool {
+    one_shifted(ar, if ar.op(m) == Op::Wrap { ar.arg(m, 0) } else { m })
+}
+pub fn complement(ar: &Arena, u: T) -> Option<(T, u32)> {
+    if ar.op(u) != Op::Lin {
+        return None;
+    }
+    let l = ar.lin(u);
+    let full = l.k > 0 && l.k < 1 << 64 && (l.k + 1) & l.k == 0;
+    (full && l.v.len() == 1 && l.v[0].1 == -1).then(|| (l.v[0].0, l.k.count_ones()))
+}
+pub fn bit_parts(ar: &Arena, u: T) -> u8 {
+    match ar.op(u) {
+        Op::BitOr | Op::BitAnd => 3,
+        Op::BitXor => 4,
+        Op::Shl if one_shifted(ar, u) => 2,
+        _ => complement(ar, u).is_some() as u8,
     }
 }
 
@@ -246,6 +281,79 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
             let (x, y) = (b.ar.arg(t, 0), b.ar.arg(t, 1));
             let s = b.ar.add(x, y);
             b.when_nonneg(x).when_nonneg(y).le(t, s);
+        }
+        Rule::Bit(half, u, part) => {
+            let Some((w, j)) = bit_of(b.ar, half) else { return vec![Arena::TRUE] };
+            let t = b.bit(w, j);
+            if w != u {
+                let same = b.ar.eq_raw(w, u);
+                b.unless(same);
+            }
+            let (one, zero) = (b.k(1), b.k(0));
+            b.when_nonneg(j);
+            if let Some((x, width)) = complement(b.ar, u) {
+                let (most, bits) = (b.k((1 << width) - 1), b.k(width as i128));
+                let v = b.bit(x, j);
+                let v = b.ar.sub(one, v);
+                b.when_nonneg(x).when_le(x, most).when_lt(j, bits).eq(t, v);
+                return b.out;
+            }
+            let (x, y) = (b.ar.arg(u, 0), b.ar.arg(u, 1));
+            if b.ar.op(u) == Op::Shl {
+                let here = b.ar.eq(y, j);
+                b.when_nonneg(y);
+                if part == 0 { b.unless(here).eq(t, one) } else { b.or(here).eq(t, zero) };
+                return b.out;
+            }
+            let (p, q) = (b.bit(x, j), b.bit(y, j));
+            let both = b.ar.add(p, q);
+            b.when_nonneg(x).when_nonneg(y);
+            match (b.ar.op(u), part) {
+                (Op::BitOr | Op::BitXor, 0) => b.le(t, both),
+                (Op::BitOr, 1) => b.le(p, t),
+                (Op::BitOr, _) => b.le(q, t),
+                (Op::BitAnd, 0) => {
+                    let v = b.ar.sub(both, one);
+                    b.le(v, t)
+                }
+                (Op::BitAnd, 1) => b.le(t, p),
+                (Op::BitAnd, _) => b.le(t, q),
+                (_, 1) => {
+                    let v = b.ar.add(t, both);
+                    let two = b.k(2);
+                    b.le(v, two)
+                }
+                (_, 2) => {
+                    let v = b.ar.add(t, q);
+                    b.le(p, v)
+                }
+                _ => {
+                    let v = b.ar.add(t, p);
+                    b.le(q, v)
+                }
+            };
+        }
+        Rule::OneFits(w) => {
+            let x = b.ar.arg(w, 0);
+            let n = b.ar.arg(x, 1);
+            let ty = int_ty_of(b.ar.payload(w));
+            let bits = b.k(ty.bits() as i128 - ty.signed() as i128);
+            b.when_nonneg(n).when_lt(n, bits).eq(w, x);
+        }
+        Rule::Masked(t, second, set) => {
+            let (m, x) = (b.ar.arg(t, second as usize), b.ar.arg(t, !second as usize));
+            let wraps = b.ar.op(m) == Op::Wrap;
+            let one = if wraps { b.ar.arg(m, 0) } else { m };
+            let n = b.ar.arg(one, 1);
+            if wraps {
+                let ty = int_ty_of(b.ar.payload(m));
+                let bits = b.k(ty.bits() as i128 - ty.signed() as i128);
+                b.when_lt(n, bits);
+            }
+            let (v, r) = (b.bit(x, n), b.k(set as i128));
+            let is = b.ar.eq(v, r);
+            let zero = b.k(0);
+            b.when_nonneg(x).when_nonneg(n).unless(is).eq(t, if set { m } else { zero });
         }
         Rule::Observe(o, u) => {
             let x = b.ar.arg(o, 0);

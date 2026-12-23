@@ -50,6 +50,28 @@ impl Gen {
         let (bools, seqs, generic, elems, structs, choices) = (mk(K::BOOL, 2), mk(K::STR, 2), mk(K::SEQ, 2), mk(K::VAL, 2), mk(pair, 3), mk(choice, 3));
         Gen { ar, r: Rand(seed), ints, bools, seqs, generic, elems, structs, choices, bound: vec![], shifts: false }
     }
+    fn one_bit(&mut self) -> T {
+        let (one, two, full) = (self.ar.int(1), self.ar.int(2), self.ar.int(255));
+        let (j, n) = (self.int(0), self.int(0));
+        let set = self.ar.bit(Op::Shl, one, n);
+        let set = if self.r.below(2) == 0 { self.ar.wrap(IntTy::U8, set) } else { set };
+        let (x, y) = (self.int(0), if self.r.below(2) == 0 { set } else { self.int(0) });
+        let op = [Op::BitAnd, Op::BitOr, Op::BitXor][self.r.below(3) as usize];
+        let word = match self.r.below(5) {
+            0 => set,
+            1 => self.ar.sub(full, x),
+            2 => {
+                let rest = self.ar.sub(full, set);
+                self.ar.bit(Op::BitAnd, x, rest)
+            }
+            _ => self.ar.bit(op, x, y),
+        };
+        if self.r.below(4) == 0 {
+            return word;
+        }
+        let v = self.ar.bit(Op::Shr, word, j);
+        self.ar.rem(v, two)
+    }
     fn pick(&mut self, v: &[T]) -> T {
         v[self.r.below(v.len() as u64) as usize]
     }
@@ -101,6 +123,7 @@ impl Gen {
                 let a = self.int(d - 1);
                 self.ar.wrap(IntTy::U8, a)
             }
+            16 if self.shifts && self.r.below(2) == 0 => self.one_bit(),
             16 => {
                 let (a, b) = (self.int(d - 1), self.int(d - 1));
                 let op = [Op::BitAnd, Op::BitOr, Op::BitXor, Op::Shl, Op::Shr][self.r.below(if self.shifts { 5 } else { 3 }) as usize];
