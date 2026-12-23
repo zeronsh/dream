@@ -3,7 +3,7 @@ use std.fmt.{Debug, Display, Fmt}
 use std.ignore.{Rules, Verdict}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, fence,
-    int_to_ptr, on_macos, on_windows, size_of, slice_from_raw, slice_ptr
+    int_to_ptr, on_android, on_macos, on_windows, size_of, slice_from_raw, slice_ptr
 }
 use std.memory.lasting
 use std.option.Option
@@ -2350,7 +2350,7 @@ test "what is known of an entry" {
             entry.load(mut text) else {}
             if stat.size == 5 &&
                 (on_windows() || stat.mode == 0o100640) &&
-                stat.links == 2 &&
+                stat.links == (if on_android() { 1 } else { 2 }) &&
                 text == b"hello"
             {
                 n += 1
@@ -2365,9 +2365,9 @@ test "what is known of an entry" {
 test "facts that come with the entries are those of a look at each" {
     provide Fs = OsFs {}
     let root = place_for_test("std-walk-facts")
-    let (pipe, wanted) = if on_windows() { ("", 16) } else { ("mkfifo p; ", 18) }
+    let (pipe, wanted) = if on_windows() { ("", 16) } else { ("mkfifo p || touch p; ", 18) }
     if no_shell() || no_links(root) { return }
-    shell("mkdir -p {root}/a/b; cd {root}; printf hello > f; chmod 640 f; ln f a/h; ln -s nowhere l; ln -s f k; {pipe}touch -t 202001010000 a/b/{"é".repeat(120)}")?
+    shell("mkdir -p {root}/a/b; cd {root}; printf hello > f; chmod 640 f; ln f a/h || cp f a/h; ln -s nowhere l; ln -s f k; {pipe}touch -t 202001010000 a/b/{"é".repeat(120)}")?
     defer shell("rm -rf {root}") else {}
     provide Alloc = SharedArena.new()
     var states: Vec<(usize, usize)> = [(0, 0); 2]

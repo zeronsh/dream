@@ -1,4 +1,4 @@
-use std.intrinsics.on_windows
+use std.intrinsics.{on_android, on_windows}
 use std.os.{File, FileKind, Mapped, OsEnv, OsFs}
 use std.png.read_png
 use std.typeface.{Face, Ink, Step, bounds}
@@ -135,6 +135,7 @@ impl Shelf {
             }
             return
         }
+        if on_android() { return self.read_folder("/system/fonts", 0) }
         if Env.get("HOME") is Some(home) {
             self.read_folder("{home}/.local/share/fonts", 0)
             self.read_folder("{home}/.fonts", 0)

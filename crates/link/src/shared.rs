@@ -245,7 +245,13 @@ impl SharedLibrary {
     pub fn knows_all(&self) -> bool {
         matches!(self.symbols, Symbols::Stubs(_))
     }
+    pub fn holder(&self, symbol: &str) -> &SharedLibrary {
+        self.also.iter().find(|l| self.knows(symbol).is_none() && l.find(symbol).is_some()).map_or(self, |l| l.holder(symbol))
+    }
     pub fn find(&self, symbol: &str) -> Option<Found<'_>> {
+        self.knows(symbol).or_else(|| self.also.iter().find_map(|l| l.find(symbol)))
+    }
+    fn knows(&self, symbol: &str) -> Option<Found<'_>> {
         let is_there = match &self.symbols {
             Symbols::Unknown => true,
             Symbols::Asked(handle, has) => has(*handle, symbol),
@@ -257,7 +263,7 @@ impl SharedLibrary {
                 false
             }
         };
-        if is_there { Some(Found { kind: SymbolKind::Function, version: None }) } else { self.also.iter().find_map(|l| l.find(symbol)) }
+        is_there.then_some(Found { kind: SymbolKind::Function, version: None })
     }
     pub fn functions(&self) -> impl Iterator<Item = &str> {
         let (table, stubs) = match &self.symbols {

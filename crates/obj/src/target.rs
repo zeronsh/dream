@@ -7,6 +7,7 @@ pub use dream_cpu::Arch;
 pub enum Os {
     #[default]
     Linux,
+    Android,
     MacOs,
     Ios,
     IosSimulator,
@@ -18,6 +19,9 @@ pub enum Os {
 impl Os {
     pub fn is_apple(self) -> bool {
         matches!(self, Os::MacOs | Os::Ios | Os::IosSimulator)
+    }
+    pub fn has_kernel_of_linux(self) -> bool {
+        matches!(self, Os::Linux | Os::Android)
     }
     pub fn is_ios(self) -> bool {
         matches!(self, Os::Ios | Os::IosSimulator)
@@ -69,13 +73,15 @@ impl Target {
     pub const A64_MACOS: Target = Target { arch: Arch::A64, os: Os::MacOs, form: Form::Static, moves_tasks: false };
     pub const A64_IOS: Target = Target { arch: Arch::A64, os: Os::Ios, form: Form::Static, moves_tasks: false };
     pub const A64_IOS_SIMULATOR: Target = Target { arch: Arch::A64, os: Os::IosSimulator, form: Form::Static, moves_tasks: false };
+    pub const A64_ANDROID: Target = Target { arch: Arch::A64, os: Os::Android, form: Form::Static, moves_tasks: false };
+    pub const X64_ANDROID: Target = Target { arch: Arch::X64, os: Os::Android, form: Form::Static, moves_tasks: false };
     pub const X64_WINDOWS: Target = Target { arch: Arch::X64, os: Os::Windows, form: Form::Static, moves_tasks: false };
     pub const WASM32_WEB: Target = Target { arch: Arch::Wasm32, os: Os::Web, form: Form::Static, moves_tasks: false };
     pub const WASM32_WASI: Target = Target { arch: Arch::Wasm32, os: Os::Wasi, form: Form::Static, moves_tasks: false };
     pub const X64_NONE: Target = Target { arch: Arch::X64, os: Os::None, form: Form::Static, moves_tasks: false };
     pub const A64_NONE: Target = Target { arch: Arch::A64, os: Os::None, form: Form::Static, moves_tasks: false };
-    pub const MACHINES: [Target; 6] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR];
-    pub const ALL: [Target; 10] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::WASM32_WEB, Target::WASM32_WASI, Target::X64_NONE, Target::A64_NONE];
+    pub const MACHINES: [Target; 8] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target { form: Form::Hosted, ..Target::A64_ANDROID }, Target { form: Form::Hosted, ..Target::X64_ANDROID }];
+    pub const ALL: [Target; 12] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::A64_ANDROID, Target::X64_ANDROID, Target::WASM32_WEB, Target::WASM32_WASI, Target::X64_NONE, Target::A64_NONE];
 
     pub const fn host() -> Target {
         Target {
@@ -130,7 +136,13 @@ impl Target {
         self.arch.is_narrow()
     }
     pub fn has_tables(self) -> bool {
-        self.arch == Arch::A64 || self.form != Form::Library
+        self.arch == Arch::A64 || !self.lies_anywhere()
+    }
+    pub fn lies_anywhere(self) -> bool {
+        self.form == Form::Library || self.os == Os::Android
+    }
+    pub fn asks_for_thread(self) -> bool {
+        self.os == Os::Android && self.form == Form::Library && self.arch == Arch::A64
     }
     pub fn has_libc(self) -> bool {
         !self.is_wasm() && !self.is_bare() && (self.os != Os::Linux || self.form != Form::Static)
@@ -153,11 +165,13 @@ impl Target {
     pub fn name(self) -> &'static str {
         match (self.arch, self.os) {
             (Arch::X64, Os::Linux) => "x86_64-linux",
+            (Arch::X64, Os::Android) => "x86_64-android",
             (Arch::X64, Os::MacOs) => "x86_64-macos",
             (Arch::X64, Os::Ios) => "x86_64-ios",
             (Arch::X64, Os::IosSimulator) => "x86_64-ios-sim",
             (Arch::X64, Os::Windows) => "x86_64-windows",
             (Arch::A64, Os::Linux) => "aarch64-linux",
+            (Arch::A64, Os::Android) => "aarch64-android",
             (Arch::A64, Os::MacOs) => "aarch64-macos",
             (Arch::A64, Os::Ios) => "aarch64-ios",
             (Arch::A64, Os::IosSimulator) => "aarch64-ios-sim",

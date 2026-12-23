@@ -19,6 +19,7 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     if let Some(file) = o.output.as_deref().filter(|f| is_library(f)) {
         let known: &[&str] = match target.plain() {
             Target::X64_LINUX | Target::A64_LINUX => &["so", "a"],
+            Target::A64_ANDROID | Target::X64_ANDROID => &["so"],
             Target::A64_MACOS => &["dylib", "so", "a"],
             _ => &[],
         };

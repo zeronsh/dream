@@ -6,6 +6,9 @@ dream_start_begin:
 .ifndef LINUX
 .set LINUX, 0
 .endif
+.ifndef ANDROID
+.set ANDROID, 0
+.endif
 .set MACOS, 0
 .set THREAD_BLOCK, 4
 .set SIGNAL_STACK, 8
@@ -70,7 +73,21 @@ Lstart:
 .if FORM == 2
     b Lattach
 .else
-.if FORM == 1 && LINUX
+.if FORM == 1 && ANDROID
+    mov x0, sp
+    mov x1, #0
+    mov x29, #0
+    mov x30, #0
+    adr x2, Lmain
+    adr x3, Lnothing_to_run
+    adr x9, Lparams
+    ldrsw x9, [x9, #IMPORTS]
+    adr x16, Lstart
+    ldr x16, [x16, x9]
+    blr x16
+    brk #0xd004
+Lmain:
+.elseif FORM == 1 && LINUX
     mov x5, x0
     ldr x1, [sp]
     add x2, sp, #8
@@ -362,7 +379,34 @@ Lremember:
 .endif
 
 Lset_thread:
-.if LINUX
+.if FORM == 2 && ANDROID
+    stp x29, x30, [sp, #-32]!
+    str x0, [sp, #16]
+    bl Lplace_of_thread
+    ldr x27, [sp, #16]
+    str x27, [x0]
+    mov x9, x0
+    ldp x29, x30, [sp], #32
+    ret
+Lplace_of_thread:
+    str x30, [sp, #-16]!
+    adr x0, Lstart
+    adr x9, Lthread_slot
+    ldrsw x9, [x9]
+    add x0, x0, x9
+    ldr x9, [x0]
+    blr x9
+    mrs x9, tpidr_el0
+    add x0, x9, x0
+    ldr x30, [sp], #16
+    ret
+Lset_abort_message:
+    adr x16, Lparams
+    ldrsw x17, [x16, #IMPORTS]
+    adr x16, Lstart
+    ldr x16, [x16, x17]
+    br x16
+.elseif LINUX
     mrs x9, tpidr_el0
     FIND_THREAD_SLOT 10, Lslot_to_set
     add x9, x9, x10
@@ -567,7 +611,11 @@ Lcontext_found:
 .if FORM == 0
     ldr x27, [x21, #SAVED_X27]
 .else
-.if LINUX
+.if FORM == 2 && ANDROID
+    bl Lplace_of_thread
+    mov x27, x0
+    mov x9, #0
+.elseif LINUX
     FIND_THREAD_SLOT 9, Lslot_to_read
     mrs x27, tpidr_el0
 .else
@@ -681,6 +729,15 @@ Lno_pending_output:
     mov w9, #CALL_WRITE
     bl Lsystem
 Lleave:
+.if FORM == 2 && ANDROID
+    ldrb w0, [x20]
+    cmp w0, #' '
+    b.eq Lhas_last_words
+    strb wzr, [x28, #-1]
+    mov x0, x20
+    bl Lset_abort_message
+Lhas_last_words:
+.endif
 .if FORM == 2 && LINUX
     mov w8, #172
     svc #0
@@ -901,6 +958,10 @@ Lreasons:
     .asciz "expected a value"
     .asciz "explicit panic"
 .p2align 3
+.if FORM == 1 && ANDROID
+Lnothing_to_run:
+    .zero 64
+.endif
 Lparams:
     .long 0
     .long 0
@@ -930,7 +991,7 @@ dream_start_sizes:
 .if FORM != 0
     .long Lattach - Lstart
 .endif
-.if LINUX
+.if LINUX && !(FORM == 2 && ANDROID)
     .long Lslot_to_set - Lstart
     .long Lslot_to_read - Lstart
 .endif

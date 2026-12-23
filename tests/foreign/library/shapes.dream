@@ -113,12 +113,14 @@ pub foreign fn time_goes_on(count: usize) -> bool
 {
     let start = Clock.now()
     var last = start
-    for _ in 0..count {
+    var read = 0usize
+    while read < count || last == start {
         let now = Clock.now()
         if now < last { return false }
         last = now
+        read += 1
     }
-    last > start
+    true
 }
 
 pub foreign let moves: i64 = 40

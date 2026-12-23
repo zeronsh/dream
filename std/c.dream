@@ -4,7 +4,7 @@ use std.fmt.{Debug, Display, Fmt}
 use std.cores.moves
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, atomic_store, c_call, call_addr, fn_addr,
-    foreign_closure, foreign_pointer, int_to_ptr, on_arm, on_macos, on_windows, ptr_cast,
+    foreign_closure, foreign_pointer, int_to_ptr, on_android, on_arm, on_macos, on_windows, ptr_cast,
     slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, zeroed
 }
 use std.memory.agreed
@@ -202,6 +202,7 @@ foreign "c"
     needs ()
 {
     fn __errno_location() -> ptr<i32>
+    fn __errno() -> ptr<i32>
     fn __error() -> ptr<i32>
     fn _errno() -> ptr<i32>
     fn dlopen(file: CStr?, how: i32) -> ptr<u8>?
@@ -304,7 +305,8 @@ pub fn last_errno() -> Errno { Errno { code: errno_place().load() } }
 @inline
 fn errno_place() -> ptr<i32> {
     if on_windows() { return _errno() }
-    if on_macos() { __error() } else { __errno_location() }
+    if on_macos() { return __error() }
+    if on_android() { __errno() } else { __errno_location() }
 }
 
 const MOST_THROWN: usize = 240

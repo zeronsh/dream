@@ -55,6 +55,7 @@ pub struct Asm {
     pub prologue: u32,
     pub changes: Vec<u32>,
     pub thread_slot: Option<Conv>,
+    asks_for_thread: bool,
 }
 
 impl Encode for Asm {
@@ -423,7 +424,23 @@ impl Asm {
             _ => self.lines.push((at, span)),
         }
     }
+    fn ask_for_thread(&mut self) {
+        self.mov(Width::X, Reg::X17, Reg::LR);
+        self.adrp(Reg::X0, RelocTarget::ThreadSlot, 0);
+        self.access_low(op::LDR_X, Reg::X16, Reg::X0, RelocTarget::ThreadSlot, 0);
+        self.add_low(Reg::X0, Reg::X0, RelocTarget::ThreadSlot, 0);
+        self.blr(Reg::X16);
+        self.mov(Width::X, Reg::LR, Reg::X17);
+        self.mrs(Reg::X16, op::TPIDR_EL0);
+    }
     pub fn find_thread(&mut self, conv: Conv) {
+        if self.asks_for_thread {
+            self.mov(Width::X, THREAD, Reg::X0);
+            self.ask_for_thread();
+            self.load(op::LDR_X, Reg::X16, Mem::Index(Reg::X16, Reg::X0, Extend::Uxtx, false));
+            self.mov(Width::X, Reg::X0, THREAD);
+            return self.mov(Width::X, THREAD, Reg::X16);
+        }
         if conv == Conv::Apple {
             self.mrs(THREAD, op::TPIDRRO_EL0);
             self.logic_field(op::AND, Width::X, THREAD, THREAD, imm::logical(!7, 64).unwrap());
@@ -437,6 +454,12 @@ impl Asm {
     pub fn set_thread_ptr(&mut self, block: Reg, free: Reg) {
         self.mov(Width::X, THREAD, block);
         let Some(conv) = self.thread_slot else { return };
+        if self.asks_for_thread {
+            self.mov(Width::X, free, Reg::X0);
+            self.ask_for_thread();
+            self.store(op::STR_X, block, Mem::Index(Reg::X16, Reg::X0, Extend::Uxtx, false));
+            return self.mov(Width::X, Reg::X0, free);
+        }
         if conv == Conv::Apple {
             self.mrs(free, op::TPIDRRO_EL0);
             self.logic_field(op::AND, Width::X, free, free, imm::logical(!7, 64).unwrap());
@@ -448,6 +471,7 @@ impl Asm {
         self.store(op::STR_X, block, Mem::Index(free, Reg::X16, Extend::Uxtx, false));
     }
     pub fn set_target(&mut self, target: Target) {
+        self.asks_for_thread = target.asks_for_thread();
         self.thread_slot = target.has_libc().then_some(if target.os.is_apple() { Conv::Apple } else { Conv::Aapcs });
     }
     pub fn take_stack(&mut self, top: Reg) {

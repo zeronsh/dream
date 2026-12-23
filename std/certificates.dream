@@ -6,12 +6,17 @@ use std.curve25519.{ed25519_public, ed25519_sign, ed25519_verify}
 use std.digest.{Digest, HashKind}
 use std.hash.hash_with
 use std.nist.NistCurve
-use std.intrinsics.on_windows
+use std.intrinsics.{on_android, on_windows}
 use std.os.{Env, FakeEnv, Fs, IoError, MemFs, check}
 use std.rand.Random
 use std.rsa.{Padding, RsaPublic, RsaSecret}
 use std.sys
 use std.time.{Date, Time}
+
+const ROOTS_OF_ANDROID: [str; 2] = [
+    "/apex/com.android.conscrypt/cacerts",
+    "/system/etc/security/cacerts"
+]
 
 const BOOLEAN: u8 = 1
 const INTEGER: u8 = 2
@@ -624,6 +629,13 @@ impl Roots {
             }
             return if roots.list.len > 0 { roots } else { fail NotFound }
         }
+        if on_android() {
+            for folder in ROOTS_OF_ANDROID {
+                let roots = Roots.in_folder(folder)
+                if roots.list.len > 0 { return roots }
+            }
+            fail NotFound
+        }
         if on_windows() {
             var roots = Roots.new()
             check(sys.each_root(|der| roots.add(der)))?
@@ -641,6 +653,18 @@ impl Roots {
             if roots.list.len > 0 { return roots }
         }
         fail NotFound
+    }
+
+    fn in_folder(folder: str) -> Roots
+        needs Fs, Alloc
+    {
+        var roots = Roots.new()
+        var names = Fs.list(folder) else { return roots }
+        names.sort()
+        for name in names {
+            if (try Fs.load("{folder}/{name}")) is Ok(text) { roots.add_pem(text) }
+        }
+        roots
     }
 
     pub fn from_pem(text: str) -> Roots

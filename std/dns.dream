@@ -1,8 +1,10 @@
 use std.address.{Address, Ip}
+use std.android
 use std.net.{Net, OsNet, Post, Socket}
-use std.os.{Fs, IoError, OsFs}
+use std.os.{Fs, IoError, OsFs, check}
 use std.process.OsProc
 use std.rand.system_random
+use std.task.{forget_fd, wait_ready_within}
 use std.time.{Duration, millis, seconds}
 
 pub const ADDRESS: u16 = 1
@@ -324,6 +326,7 @@ pub struct Resolver {
     dots: usize = 1
     attempts: usize = 2
     wait: Duration = seconds(5)
+    by_system: bool = false
 }
 
 fn small_file(path: str) -> String
@@ -461,6 +464,7 @@ impl Resolver {
         needs Net, Io, Alloc
         fails IoError, Failure
     {
+        if self.by_system { return self.ask_system(name, kind)? }
         for _ in 0..self.attempts {
             for server in self.servers {
                 var random = [0u8; 2]
@@ -477,6 +481,31 @@ impl Resolver {
             }
         }
         fail Unanswered
+    }
+}
+
+impl Resolver {
+    fn ask_system(self, name: str, kind: u16) -> Reply
+        needs Io, Alloc
+        fails IoError, Failure
+    {
+        const LONGEST_WAIT: Duration = seconds(30)
+        var random = [0u8; 2]
+        system_random(mut random)
+        let id = (random[0] as u16) << 8 | random[1] as u16
+        let question = encode_question(id, name, kind)
+        let asked = check(android.ask_resolver(question))? as i32
+        let waited = try wait_ready_within(asked, false, LONGEST_WAIT.nanos as u64)
+        forget_fd(asked)
+        if !(waited is Ok(true)) { android.forget_resolver(asked) }
+        if !waited? { fail Unanswered }
+        var block = [0u8; LARGEST_REPLY]
+        let n = android.answer_of_resolver(asked, mut block)
+        if n < 0 { fail Unanswered }
+        match read_reply(block[..n as usize], id, name, kind) {
+            Unrelated | Shortened | Refused => fail Unanswered
+            reply => reply
+        }
     }
 }
 

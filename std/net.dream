@@ -1,6 +1,8 @@
 use std.address.{Address, Ip}
 use std.dns.{Failure, Record, RecordKind, Resolver, is_name, reverse_name}
-use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, on_macos, on_web, on_windows, slice_ptr}
+use std.intrinsics.{
+    addr_of, addr_of_mut, int_to_ptr, on_android, on_macos, on_web, on_windows, slice_ptr
+}
 use std.os.{File, Fs, IoError, OsEnv, blame}
 use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MESSAGE}
 use std.room.Space
@@ -1179,7 +1181,10 @@ impl Net for OsNet {
         fails IoError
     {
         provide Net = OsNet {}
-        let resolver = Resolver.read(self.settings, self.hosts, self.name_port)
+        let resolver = Resolver {
+            by_system: on_android() && self.settings == SETTINGS,
+            ..Resolver.read(self.settings, self.hosts, self.name_port)
+        }
         resolver.records(name, kind) catch {
             Failure.NoSuchName => fail NotFound
             Failure.BadName => fail NotFound
@@ -1309,7 +1314,10 @@ impl Net for OsNet {
             return look_up_on_windows(name)?
         }
         provide Net = OsNet {}
-        let resolver = Resolver.read(self.settings, self.hosts, self.name_port)
+        let resolver = Resolver {
+            by_system: on_android() && self.settings == SETTINGS,
+            ..Resolver.read(self.settings, self.hosts, self.name_port)
+        }
         resolver.lookup(name) catch {
             Failure.NoSuchName => fail NotFound
             Failure.BadName => fail NotFound

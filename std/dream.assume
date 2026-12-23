@@ -1,3 +1,9 @@
+outside std.android: __android_log_write
+outside std.android: __system_property_get
+outside std.android: android_get_device_api_level
+outside std.android: android_set_abort_message
+outside std.android: std.c.Library.function
+outside std.android: syscall if on_arm() { 79 } else { 262 }
 outside std.appkit: CACurrentMediaTime@QuartzCore.framework
 outside std.appkit: NSAccessibilityPostNotification@AppKit.framework
 outside std.appkit: class_addMethod@objc
@@ -36,6 +42,7 @@ outside std.bare: readcr
 outside std.bare: sti
 outside std.bare: stihlt
 outside std.bare: wfi
+outside std.c: __errno@c
 outside std.c: __errno_location@c
 outside std.c: __error@c
 outside std.c: _errno@c
@@ -246,6 +253,7 @@ outside std.store: store_find@dream
 outside std.store: store_put@dream
 outside std.store: store_remove@dream
 outside std.store: store_take@dream
+outside std.sys: __errno
 outside std.sys: __errno_location
 outside std.sys: __error
 outside std.sys: __getdirentries64
@@ -385,9 +393,6 @@ outside std.sys: sys_icache_invalidate
 outside std.sys: syscall 21
 outside std.sys: syscall 220
 outside std.sys: syscall 233
-outside std.sys: syscall 34
-outside std.sys: syscall 35
-outside std.sys: syscall 38
 outside std.sys: syscall 441
 outside std.sys: syscall 57
 outside std.sys: syscall 82
@@ -4318,9 +4323,9 @@ std.tls.keep: ready(int_to_ptr(at), bytes.len)
 std.tls.kept: ready(int_to_ptr(at), len)
 std.tls.outgoing: alone(int_to_ptr(at + 4096 + IN_ROOM), OUT_ROOM)
 std.tls.outgoing: ready(int_to_ptr(at + 4096 + IN_ROOM), OUT_ROOM)
-std.users.group_of_macos: aligned(words[3] as usize)
-std.users.group_of_macos: ready(at, 1)
-std.users.group_of_macos: within(at, 1)
+std.users.group_of_libc: aligned(words[3] as usize)
+std.users.group_of_libc: ready(at, 1)
+std.users.group_of_libc: within(at, 1)
 std.variables.drop_places: mine(int_to_ptr(at), room_for_places())
 std.variables.drop_places: ready(ptr_add(block, OWN_PLACES_WORD), 1)
 std.variables.drop_places: within(block, OWN_PLACES_WORD)

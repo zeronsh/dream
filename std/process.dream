@@ -1,5 +1,6 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, int_to_ptr, on_arm, on_macos, on_windows, slice_from_raw, slice_ptr
+    addr_of, addr_of_mut, fn_addr, int_to_ptr, on_android, on_arm, on_macos, on_windows,
+    slice_from_raw, slice_ptr
 }
 use std.machine.{beginning_of, kilobytes_after}
 use std.option.Option
@@ -15,6 +16,7 @@ use std.task.{
     TaskIo, close_file, has_tasks, hold_cancelling, resume_cancelling, wait_for_any,
     wait_ready_within
 }
+use std.thread.start_beside
 use std.time.{Duration, seconds}
 use std.vec.Vec
 use std.windows
@@ -425,6 +427,7 @@ fn block_of(environment: Environment) -> Vec<usize>
 }
 
 const USUAL_PLACES: str = "/usr/local/bin:/usr/bin:/bin"
+const USUAL_ON_ANDROID: str = "/product/bin:/system/bin:/odm/bin:/vendor/bin"
 
 fn places_to_look(environment: Environment) -> str {
     match environment {
@@ -433,7 +436,7 @@ fn places_to_look(environment: Environment) -> str {
         }
         Same => {}
     }
-    OsEnv {}.get("PATH").or(USUAL_PLACES)
+    OsEnv {}.get("PATH").or(if on_android() { USUAL_ON_ANDROID } else { USUAL_PLACES })
 }
 
 fn programs_for(name: [u8], environment: Environment) -> Vec<usize>
@@ -612,13 +615,35 @@ fn nanos_of(limit: Duration) -> u64 {
     if limit == Duration.MAX { NO_LIMIT } else { max(limit.nanos, 0) as u64 }
 }
 
+fn watch_child(number: usize) -> isize {
+    const LEAVES_IT: usize = 0x100_0000
+    const CLOSED_BY_CHILDREN: usize = 0o2000000
+    let handle = sys.watch_child(number)
+    if !on_android() || handle >= 0 { return handle }
+    var ends = [0i32; 2]
+    let made = sys.linux(293, addr_of_mut(mut ends).address(), CLOSED_BY_CHILDREN, 0, 0, 0, 0)
+    if made < 0 { return made }
+    fn wait_for_end(asked: usize) -> usize {
+        let number = asked & 0xffff_ffff
+        while sys.linux(247, 1, number, 0, LEAVES_IT | 4, 0, 0) == sys.INTERRUPTED {}
+        sys.close(asked >> 32)
+        0
+    }
+    if start_beside(fn_addr(wait_for_end), number | (ends[1] as usize) << 32) {
+        return ends[0] as isize
+    }
+    sys.close(ends[0] as usize)
+    sys.close(ends[1] as usize)
+    -1
+}
+
 fn await_child(number: usize, limit: u64) -> Option<(Ending, Usage)>
     fails IoError
 {
     if limit == NO_LIMIT && !has_tasks() { return collect(number, true)? }
     if collect(number, false)? is Some(done) { return Some(done) }
     if limit == 0 { return None }
-    let handle = sys.watch_child(number)
+    let handle = watch_child(number)
     if handle < 0 { return collect(number, true)? }
     defer close_file(handle as i32)
     if !wait_ready_within(handle as i32, false, limit)? { return None }
@@ -827,7 +852,7 @@ fn finish(number: usize, leads: bool, grace: u64) -> (Ending, Usage) {
     defer resume_cancelling(cut)
     if grace > 0 {
         sys.tell_process(number, leads, Signal.Terminate.number() as usize)
-        let handle = sys.watch_child(number)
+        let handle = watch_child(number)
         defer close_file(handle as i32)
         let end = now() +| grace
         while handle >= 0 {
@@ -1139,7 +1164,7 @@ impl Proc for OsProc {
                 let ended = held.look(0)?
                 children.all[i] = Some(held)
                 if ended is Some(_) { return Some(i) }
-                watched.push(sys.watch_child(held.number) as u32 as u64 | 1 << 32)
+                watched.push(watch_child(held.number) as u32 as u64 | 1 << 32)
             }
             if watched.len == 0 { return None }
             let left = if end == NO_LIMIT { NO_LIMIT } else { end -| now() }
@@ -1358,13 +1383,13 @@ test "running commands" {
     expect Proc.run(["sh", "-c", "exit 7"])?.code == 7
     let killed = Proc.run(["sh", "-c", "kill -9 $$"])?
     expect killed.ending == Signal(9) && killed.code == 137
-    expect Proc.run(["pwd"], folder: "/usr/bin")?.out == "/usr/bin\n"
+    expect Proc.run(["pwd"], folder: "/dev")?.out == "/dev\n"
 }
 
 test "a child sees the environment it was given" {
     provide Proc = OsProc {}
     if on_windows() { return }
-    let only = Proc.run(["/usr/bin/env"], environment: Only([("ONE", "1"), ("TWO", "a=b c")]))?
+    let only = Proc.run(["env"], environment: Only([("ONE", "1"), ("TWO", "a=b c")]))?
     expect only.out == "ONE=1\nTWO=a=b c\n"
     let more = Proc.run(
         ["sh", "-c", "echo $HOME$DREAM_X"],

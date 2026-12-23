@@ -1,4 +1,6 @@
-use std.intrinsics.{addr_of_mut, on_macos, slice_ptr, on_windows}
+use std.android
+use std.c.CStr
+use std.intrinsics.{addr_of_mut, on_android, on_macos, slice_ptr, on_windows}
 use std.net.LocalName
 use std.os.{Fs, IoError, OsFs, check, on_path}
 use std.process.{OsProc, Proc}
@@ -72,6 +74,7 @@ impl OsSystemLog {
         needs Alloc
         fails IoError
     {
+        if on_android() { return OsSystemLog { place, start: "{name}\0" } }
         let fd = if on_macos() { -1 } else { on_path(place.bytes(), || connect_to(place))? as i32 }
         OsSystemLog { fd, place, start: "{name}[{sys.process_id()}]: " }
     }
@@ -90,6 +93,10 @@ impl SystemLog for OsSystemLog {
     {
         if on_macos() {
             sys.write_log_of_macos(level.number(), slice_ptr(text.bytes()).address(), text.len)
+            return
+        }
+        if on_android() {
+            android.write_log(level.number(), CStr.ended(self.start), text.bytes())
             return
         }
         let first = STARTS[level.number()]
@@ -202,11 +209,28 @@ fn exercise_on_macos()
     expect "the message" == "in the log"
 }
 
+fn exercise_on_android()
+    needs Alloc, Proc
+    fails IoError
+{
+    let pid: String = "--pid={Proc.id()}"
+    provide SystemLog = OsSystemLog.open("shop")?
+    SystemLog.write(Warning, "tests of Dream, 100% %s")?
+    SystemLog.write(Error, "")?
+    let shown = Proc.run(["logcat", "-d", "-v", "tag", pid])?
+    expect shown.out.contains("W/shop") && shown.out.contains(": tests of Dream, 100% %s\n")
+}
+
 test "messages reach the log of the system, also after it started again" {
     if on_windows() { return }
     if on_macos() {
         provide Proc = OsProc {}
         exercise_on_macos()?
+        return
+    }
+    if on_android() {
+        provide Proc = OsProc {}
+        exercise_on_android()?
         return
     }
     provide Fs = OsFs {}
