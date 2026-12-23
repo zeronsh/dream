@@ -107,7 +107,6 @@ fn choose(first: bool, a: usize, b: usize) -> usize
     if first { a } else { b }
 }
 
-@inline
 fn sort_four<T>(p: ptr<Held<T>>, to: ptr<Held<T>>, less: fn(T, T) -> bool)
     requires lent(p, 4)
     requires room(to, 4)
@@ -128,7 +127,6 @@ fn sort_four<T>(p: ptr<Held<T>>, to: ptr<Held<T>>, less: fn(T, T) -> bool)
     to.add(3).copy_from(p.add(choose(last, b, d)), 1)
 }
 
-@inline
 fn merge_halves<T>(
     from: ptr<Held<T>>,
     middle: usize,
@@ -290,6 +288,27 @@ fn sort_few_copied<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T
     p.copy_from(space, n)
 }
 
+fn insert_copies<T>(
+    p: ptr<Held<T>>,
+    to: ptr<Held<T>>,
+    sorted_len: usize,
+    n: usize,
+    less: fn(T, T) -> bool
+)
+    requires 0 < sorted_len && sorted_len <= n
+    requires lent(p, n)
+    requires room(to, n)
+    requires ready(to, sorted_len)
+    ensures ready(to, n)
+{
+    for i in sorted_len..n
+        invariant ready(to, i)
+    {
+        to.add(i).copy_from(p.add(i), 1)
+        insert_one(to, i, less)
+    }
+}
+
 fn sort_few<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T, T) -> bool)
     requires lent(p, n)
     requires room(space, n + SPARE)
@@ -318,14 +337,8 @@ fn sort_few<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T, T) ->
         sort_four(p, space, less)
         sort_four(p.add(middle), space.add(middle), less)
     }
-    for i in done..middle {
-        space.add(i).copy_from(p.add(i), 1)
-        insert_one(space, i, less)
-    }
-    for i in done..n -% middle {
-        space.add(middle +% i).copy_from(p.add(middle +% i), 1)
-        insert_one(space.add(middle), i, less)
-    }
+    insert_copies(p, space, done, middle, less)
+    insert_copies(p.add(middle), space.add(middle), done, n -% middle, less)
     merge_halves(space, middle, n, p, less)
 }
 
@@ -537,6 +550,13 @@ fn next_run<T, Q: Quick>(
     piece
 }
 
+@noinline
+fn level_between(start: usize, middle: usize, end: usize, n: usize) -> u32 {
+    let a = (start as f64 + middle as f64) / n as f64
+    let b = (middle as f64 + end as f64) / n as f64
+    ((a * 2147483648.0) as u64 ^ (b * 2147483648.0) as u64).leading_zeros()
+}
+
 fn merge_runs<T, Q: Quick>(
     p: ptr<Held<T>>,
     n: usize,
@@ -559,9 +579,7 @@ fn merge_runs<T, Q: Quick>(
     {
         let next = start + length
         let next_length = next_run<T, Q>(p.add(next), n - next, space, quick_depth, less)
-        let a = (start as f64 * 2.0 + length as f64) / n as f64
-        let b = (next as f64 * 2.0 + next_length as f64) / n as f64
-        let level = ((a * 2147483648.0) as u64 ^ (b * 2147483648.0) as u64).leading_zeros()
+        let level = level_between(start, next, next + next_length, n)
         while top > 0 && levels[top - 1] >= level
             invariant start <= n && length <= n - start && start + length == next
             invariant top <= 66
