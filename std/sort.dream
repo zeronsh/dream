@@ -1259,7 +1259,7 @@ fn packed_aside(address: u64, len: u64, aside: usize) -> Option<u64> {
 @inline
 fn unpacked(at: u64) -> (usize, usize) {
     let (address, len) = ((at & PACKED_ADDRESS) as usize, at >> PACKED_BITS)
-    if unlikely(len == LONG) { return (nth<usize>(address, 0).load(), nth<usize>(address, 1).load()) }
+    if unlikely(len == LONG) { return (nth<u64>(address, 0).load() as usize, nth<u64>(address, 1).load() as usize) }
     (address, len as usize)
 }
 
