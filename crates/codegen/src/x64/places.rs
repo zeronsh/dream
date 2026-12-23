@@ -3,6 +3,8 @@ use dream_ir::build::Builder;
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
 
+const MOST_USES: u32 = 4;
+
 fn reached(f: &Function) -> Vec<InstId> {
     let mut uses: IndexVec<Value, u32> = IndexVec::from_elem(0, f.values.len());
     let mut asked = uses.clone();
@@ -25,7 +27,7 @@ fn reached(f: &Function) -> Vec<InstId> {
         let Inst::Addr { base, index, .. } = f.insts[*i].op else { unreachable!() };
         let only = asked[v] == uses[v];
         asked[base] += (only && index.is_none()) as u32;
-        only && index.is_some() && uses[v] > 1
+        only && index.is_some() && (2..=MOST_USES).contains(&uses[v])
     });
     found
 }
