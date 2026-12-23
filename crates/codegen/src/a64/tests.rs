@@ -15,6 +15,34 @@ enum Way {
     Along(bool),
 }
 
+pub fn in_one_step(f: &Function) -> Option<Function> {
+    let compared = |v: Value| match f.def_inst(v)? {
+        Inst::Fcmp(k, x, y) if f.ty(x).is_vector() => Some((k, x, y)),
+        _ => None,
+    };
+    let joined = |op: &Inst| {
+        let Inst::Bin(BinOp::Or, a, b) = *op else { return None };
+        let (a, b) = (compared(a)?, compared(b)?);
+        [(a, b), (b, a)].into_iter().find_map(|((k, x, y), (l, p, q))| {
+            let k = match k {
+                Fcc::Lt => Fcc::Le,
+                Fcc::Gt => Fcc::Ge,
+                _ => return None,
+            };
+            (l == Fcc::Eq && ((x, y) == (p, q) || (x, y) == (q, p))).then_some(Inst::Fcmp(k, x, y))
+        })
+    };
+    let found: Vec<(InstId, Inst)> = f.blocks.iter().flat_map(|b| &b.insts).filter_map(|i| Some((*i, joined(&f.insts[*i].op)?))).collect();
+    if found.is_empty() {
+        return None;
+    }
+    let mut out = f.clone();
+    for (i, op) in found {
+        out.insts[i].op = op;
+    }
+    Some(out)
+}
+
 pub fn without_bits(f: &Function) -> Option<Function> {
     let any = |t: fn(&Inst) -> bool| f.insts.iter().any(|i| t(&i.op));
     if !any(|i| matches!(i, Inst::Un(UnOp::MoveMask, _))) {
@@ -39,7 +67,7 @@ pub fn without_bits(f: &Function) -> Option<Function> {
                 let here = |v: Value| matches!(f.values[v].def, Def::Inst(i, _) if home.get(&i) == Some(&block));
                 let free = |v: Value| here(v) && (v == mask || uses.get(&v).map_or(0, Vec::len) == 1 && !ends.contains_key(&v));
                 let mut parts = vec![];
-                leaves(f, mask, &free, &mut parts).filter(|_| f.as_iconst(k) == Some(0) && parts.len() > 1)?;
+                leaves(f, mask, 2, &free, &mut parts).filter(|_| f.as_iconst(k) == Some(0) && parts.len() > 1)?;
                 let parts: Vec<Value> = parts.iter().map(|p| p.0).collect();
                 parts.iter().all(|p| f.ty(*p) == f.ty(parts[0])).then_some(Test { block, cmp, mask, parts })
             })

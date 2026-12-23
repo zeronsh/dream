@@ -781,11 +781,39 @@ impl Isel<'_, A64> {
             _ => None,
         }
     }
+    fn comes_from_memory(&self, v: Value) -> bool {
+        match self.def(v) {
+            Some(Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, x)) => self.comes_from_memory(x),
+            Some(Inst::Load(..)) => true,
+            _ => false,
+        }
+    }
+    fn next_of_chain(&mut self, d: VReg, a: Value, b: Value, size: u8) -> bool {
+        let found = [(a, b), (b, a)].into_iter().find_map(|(p, q)| {
+            let Some(Inst::Bin(BinOp::Mul, x, k)) = self.takes(p) else { return None };
+            let k = masked(self.iconst(k)?, size);
+            let more = k > 2 && (k - 1).is_power_of_two();
+            let less = k > 2 && k < 1 << 31 && (k + 1).is_power_of_two();
+            ((more || less) && self.comes_from_memory(q) && !self.comes_from_memory(x)).then_some((x, q, k, more))
+        });
+        let Some((x, q, k, more)) = found else { return false };
+        let w = width_of(size);
+        let (x, q) = (self.reg(x), self.reg(q));
+        let (part, high) = (self.gpr(), self.gpr());
+        let by = if more { k - 1 } else { k + 1 }.trailing_zeros();
+        self.put(Kind::Alu, word(|e| e.alu(if more { ADD } else { SUB }, w, O, O, O)), part, &[q, x]);
+        self.put(Kind::Shift, word(|e| e.lsl(w, O, O, by)), high, &[x]);
+        self.put(Kind::Alu, word(|e| e.alu(ADD, w, O, O, O)), d, &[high, part]);
+        true
+    }
     fn add(&mut self, d: VReg, a: Value, b: Value, size: u8) {
         let w = width_of(size);
         if let Some(c) = self.iconst(b) {
             let x = self.reg(a);
             return self.add_imm(size, d, x, c);
+        }
+        if self.next_of_chain(d, a, b, size) {
+            return;
         }
         for (p, q) in [(a, b), (b, a)] {
             if let Some(m) = self.product(q, size) {

@@ -401,6 +401,7 @@ fn rewrite(f: &mut Function, masks: &FxHashMap<Value, Mask>) {
 pub fn leaves(
     f: &Function,
     v: Value,
+    least: u32,
     free: &impl Fn(Value) -> bool,
     out: &mut Vec<(Value, u32)>,
 ) -> Option<u32> {
@@ -409,19 +410,19 @@ pub fn leaves(
         return None;
     }
     match f.def_inst(v)? {
-        Inst::Un(UnOp::MoveMask, x) if f.ty(x).lanes() == 16 && f.ty(x).bytes() <= 16 => {
+        Inst::Un(UnOp::MoveMask, x) if f.ty(x).lanes() >= least && f.ty(x).bytes() <= 16 => {
             out.push((x, 0));
-            Some(16)
+            Some(f.ty(x).lanes())
         }
-        Inst::Cast(CastOp::Zext, _, x) => leaves(f, x, free, out),
+        Inst::Cast(CastOp::Zext, _, x) => leaves(f, x, least, free, out),
         Inst::Bin(BinOp::Or, x, y) => {
-            let n = leaves(f, x, free, out)?;
-            Some(n.max(leaves(f, y, free, out)?))
+            let n = leaves(f, x, least, free, out)?;
+            Some(n.max(leaves(f, y, least, free, out)?))
         }
         Inst::Bin(BinOp::Shl, x, k) => {
             let by = f.as_iconst(k)? as u32 & (bits - 1);
             let from = out.len();
-            let n = leaves(f, x, free, out)? + by;
+            let n = leaves(f, x, least, free, out)? + by;
             out[from..].iter_mut().for_each(|l| l.1 += by);
             (n <= bits).then_some(n)
         }

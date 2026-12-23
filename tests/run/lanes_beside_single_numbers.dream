@@ -1,0 +1,74 @@
+fn pick(i: usize) -> f64 {
+    [0.0, -0.0, 1.5, -1.5, 0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0, 4.0][i % 8]
+}
+
+@noinline
+fn wide(a: [f64; 4], b: [f64; 4]) -> (u32, u32, bool, bool, u32) {
+    let (x, y): (Simd<f64, 4>, Simd<f64, 4>) = (Simd.load(a), Simd.load(b))
+    let (le, ge) = (x.lanes_le(y), x.lanes_ge(y))
+    var steps = 0u32
+    if le.any() { steps += 1 }
+    if (le & ge).any() { steps += 2 }
+    if !ge.any() { steps += 4 }
+    (le.mask(), ge.mask(), le.any(), ge.all(), steps)
+}
+
+@noinline
+fn narrow(a: [f32; 4], b: [f32; 4]) -> (u32, u32, bool, bool) {
+    let (x, y): (Simd<f32, 4>, Simd<f32, 4>) = (Simd.load(a), Simd.load(b))
+    (x.lanes_le(y).mask(), x.lanes_ge(y).mask(), x.lanes_le(y).any(), x.lanes_ge(y).all())
+}
+
+@noinline
+fn long(a: [f32; 8], b: [f32; 8]) -> (bool, bool, u32) {
+    let (x, y): (Simd<f32, 8>, Simd<f32, 8>) = (Simd.load(a), Simd.load(b))
+    let le = x.lanes_le(y)
+    (le.any(), le.all(), if le.any() { le.mask() } else { 0 })
+}
+
+@noinline
+fn whole(a: [i32; 8], b: [i32; 8]) -> (bool, bool, u32, u32) {
+    let (x, y): (Simd<i32, 8>, Simd<i32, 8>) = (Simd.load(a), Simd.load(b))
+    (x.lanes_le(y).any(), x.lanes_ge(y).all(), x.lanes_le(y).mask(), x.lanes_ge(y).mask())
+}
+
+fn main()
+    needs Out
+{
+    var (wrong, digest) = (0u32, 0u64)
+    for round in 0..8usize * 8 * 8 {
+        var (a, b) = ([0.0f64; 4], [0.0f64; 4])
+        var (c, d) = ([0.0f32; 4], [0.0f32; 4])
+        var (le, ge) = (0u32, 0u32)
+        for i in 0..4usize {
+            let (p, q) = (pick(round / 8 + i * (round / 64)), pick(round % 8 + i * 3))
+            a[i] = p
+            b[i] = q
+            c[i] = p as f32
+            d[i] = q as f32
+            le |= (p <= q) as u32 << i as u32
+            ge |= (p >= q) as u32 << i as u32
+        }
+        let steps = (le != 0) as u32 + (le & ge != 0) as u32 * 2 + (ge == 0) as u32 * 4
+        if wide(a, b) != (le, ge, le != 0, ge == 15, steps) { wrong += 1 }
+        if narrow(c, d) != (le, ge, le != 0, ge == 15) { wrong += 1 }
+        var (e, f) = ([0.0f32 / 0.0; 8], [0.0f32; 8])
+        let at = round % 8
+        if round % 3 != 0 { e[at] = c[round % 4] }
+        f[at] = d[round % 4]
+        let one = (e[at] <= f[at]) as u32 << at as u32
+        if long(e, f) != (one != 0, false, one) { wrong += 1 }
+        var (g, h) = ([1i32; 8], [0i32; 8])
+        g[round % 8] = (round / 8) as i32 - 3
+        let small = (g[round % 8] <= 0) as u32 << (round % 8) as u32
+        h[(round + 1) % 8] = if round % 5 == 0 { i32.MAX } else { 0 }
+        var (less, more) = (0u32, 0u32)
+        for i in 0..8usize {
+            less |= (g[i] <= h[i]) as u32 << i as u32
+            more |= (g[i] >= h[i]) as u32 << i as u32
+        }
+        if whole(g, h) != (less != 0, more == 255, less, more) { wrong += 1 }
+        digest = digest *% 31 +% (le | ge << 4 | less << 8 | more << 16 | small << 24) as u64
+    }
+    Out.println("{wrong} wrong, {digest:x}")
+}

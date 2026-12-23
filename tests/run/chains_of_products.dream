@@ -1,0 +1,335 @@
+@noinline
+fn plain(start: u64, factor: u64, bytes: [u8]) -> u64 {
+    var h = start
+    for b in bytes { h = h *% factor +% b as u64 }
+    h
+}
+
+@noinline
+fn plain_short(start: u32, factor: u32, bytes: [u8]) -> u32 {
+    var h = start
+    for b in bytes { h = h *% factor +% b as u32 }
+    h
+}
+
+@noinline
+fn signed(start: i64, words: [i16]) -> (i64, i64, i32) {
+    var (g, h, k) = (start, start, start as i32)
+    for w in words {
+        g = w as i64 +% g *% 31
+        h = h *% 33 +% w as i64
+        k = k *% 127 +% w as i32
+    }
+    (g, h, k)
+}
+
+@noinline
+fn signed_plain(start: i64, words: [i16], a: i64, b: i64, c: i32) -> (i64, i64, i32) {
+    var (g, h, k) = (start, start, start as i32)
+    for w in words {
+        g = w as i64 +% g *% a
+        h = h *% b +% w as i64
+        k = k *% c +% w as i32
+    }
+    (g, h, k)
+}
+
+@noinline
+fn sums(bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (0u64, 0u32)
+    for b in bytes {
+        g = g +% b as u64 *% 31
+        h = h +% b as u32 *% 33
+    }
+    (g, h)
+}
+
+@noinline
+fn by_3(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 3 +% b as u64
+        h = b as u32 +% h *% 3
+    }
+    (g, h)
+}
+
+@noinline
+fn by_5(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 5 +% b as u64
+        h = b as u32 +% h *% 5
+    }
+    (g, h)
+}
+
+@noinline
+fn by_7(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 7 +% b as u64
+        h = b as u32 +% h *% 7
+    }
+    (g, h)
+}
+
+@noinline
+fn by_9(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 9 +% b as u64
+        h = b as u32 +% h *% 9
+    }
+    (g, h)
+}
+
+@noinline
+fn by_15(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 15 +% b as u64
+        h = b as u32 +% h *% 15
+    }
+    (g, h)
+}
+
+@noinline
+fn by_17(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 17 +% b as u64
+        h = b as u32 +% h *% 17
+    }
+    (g, h)
+}
+
+@noinline
+fn by_31(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 31 +% b as u64
+        h = b as u32 +% h *% 31
+    }
+    (g, h)
+}
+
+@noinline
+fn by_33(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 33 +% b as u64
+        h = b as u32 +% h *% 33
+    }
+    (g, h)
+}
+
+@noinline
+fn by_63(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 63 +% b as u64
+        h = b as u32 +% h *% 63
+    }
+    (g, h)
+}
+
+@noinline
+fn by_65(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 65 +% b as u64
+        h = b as u32 +% h *% 65
+    }
+    (g, h)
+}
+
+@noinline
+fn by_127(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 127 +% b as u64
+        h = b as u32 +% h *% 127
+    }
+    (g, h)
+}
+
+@noinline
+fn by_129(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 129 +% b as u64
+        h = b as u32 +% h *% 129
+    }
+    (g, h)
+}
+
+@noinline
+fn by_255(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 255 +% b as u64
+        h = b as u32 +% h *% 255
+    }
+    (g, h)
+}
+
+@noinline
+fn by_257(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 257 +% b as u64
+        h = b as u32 +% h *% 257
+    }
+    (g, h)
+}
+
+@noinline
+fn by_1023(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 1023 +% b as u64
+        h = b as u32 +% h *% 1023
+    }
+    (g, h)
+}
+
+@noinline
+fn by_4097(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 4097 +% b as u64
+        h = b as u32 +% h *% 4097
+    }
+    (g, h)
+}
+
+@noinline
+fn by_65537(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 65537 +% b as u64
+        h = b as u32 +% h *% 65537
+    }
+    (g, h)
+}
+
+@noinline
+fn by_2147483647(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 2147483647 +% b as u64
+        h = b as u32 +% h *% 2147483647
+    }
+    (g, h)
+}
+
+@noinline
+fn by_2147483649(start: u64, bytes: [u8]) -> (u64, u32) {
+    var (g, h) = (start, start as u32)
+    for b in bytes {
+        g = g *% 2147483649 +% b as u64
+        h = b as u32 +% h *% 2147483649
+    }
+    (g, h)
+}
+
+fn main()
+    needs Out
+{
+    var bytes = [0u8; 100]
+    var words = [0i16; 100]
+    var x = 5u64
+    for i in 0..100usize {
+        x = x *% 6364136223846793005 +% 1442695040888963407
+        bytes[i] = (x >> 40) as u8
+        words[i] = (x >> 33) as i16
+    }
+    var (wrong, digest) = (0u32, 0u64)
+    for n in [0usize, 1, 2, 3, 7, 8, 31, 100] {
+        let part = bytes[..n]
+        for start in [0u64, 1, 5381, u64.MAX, 0x8000_0000_7fff_ffff] {
+            if by_3(start, part) != (plain(start, 3, part), plain_short(start as u32, 3, part)) {
+                wrong += 1
+            }
+            if by_5(start, part) != (plain(start, 5, part), plain_short(start as u32, 5, part)) {
+                wrong += 1
+            }
+            if by_7(start, part) != (plain(start, 7, part), plain_short(start as u32, 7, part)) {
+                wrong += 1
+            }
+            if by_9(start, part) != (plain(start, 9, part), plain_short(start as u32, 9, part)) {
+                wrong += 1
+            }
+            if by_15(start, part) != (plain(start, 15, part), plain_short(start as u32, 15, part)) {
+                wrong += 1
+            }
+            if by_17(start, part) != (plain(start, 17, part), plain_short(start as u32, 17, part)) {
+                wrong += 1
+            }
+            if by_31(start, part) != (plain(start, 31, part), plain_short(start as u32, 31, part)) {
+                wrong += 1
+            }
+            if by_33(start, part) != (plain(start, 33, part), plain_short(start as u32, 33, part)) {
+                wrong += 1
+            }
+            if by_63(start, part) != (plain(start, 63, part), plain_short(start as u32, 63, part)) {
+                wrong += 1
+            }
+            if by_65(start, part) != (plain(start, 65, part), plain_short(start as u32, 65, part)) {
+                wrong += 1
+            }
+            if by_127(start, part) !=
+                (plain(start, 127, part), plain_short(start as u32, 127, part))
+            {
+                wrong += 1
+            }
+            if by_129(start, part) !=
+                (plain(start, 129, part), plain_short(start as u32, 129, part))
+            {
+                wrong += 1
+            }
+            if by_255(start, part) !=
+                (plain(start, 255, part), plain_short(start as u32, 255, part))
+            {
+                wrong += 1
+            }
+            if by_257(start, part) !=
+                (plain(start, 257, part), plain_short(start as u32, 257, part))
+            {
+                wrong += 1
+            }
+            if by_1023(start, part) !=
+                (plain(start, 1023, part), plain_short(start as u32, 1023, part))
+            {
+                wrong += 1
+            }
+            if by_4097(start, part) !=
+                (plain(start, 4097, part), plain_short(start as u32, 4097, part))
+            {
+                wrong += 1
+            }
+            if by_65537(start, part) !=
+                (plain(start, 65537, part), plain_short(start as u32, 65537, part))
+            {
+                wrong += 1
+            }
+            if by_2147483647(start, part) !=
+                (plain(start, 2147483647, part), plain_short(start as u32, 2147483647, part))
+            {
+                wrong += 1
+            }
+            if by_2147483649(start, part) !=
+                (plain(start, 2147483649, part), plain_short(start as u32, 2147483649, part))
+            {
+                wrong += 1
+            }
+            let chain = signed(start as i64, words[..n])
+            if chain != signed_plain(start as i64, words[..n], 31, 33, 127) { wrong += 1 }
+            digest = digest *% 31 +% chain.0 as u64 +% by_31(start, part).0
+        }
+        let (a, b) = sums(part)
+        if a % 31 != 0 || b % 33 != 0 || a / 31 != b as u64 / 33 { wrong += 1 }
+    }
+    Out.println("{wrong} wrong, {digest:x}")
+}

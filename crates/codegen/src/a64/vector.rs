@@ -945,7 +945,7 @@ impl Isel<'_, A64> {
     pub fn joined_masks(&mut self, d: VReg, a: Value, b: Value, bits: u32) -> bool {
         let mut parts = vec![];
         let free = |v: Value| self.takes(v).is_some();
-        let found = leaves(self.f, a, &free, &mut parts).and_then(|_| leaves(self.f, b, &free, &mut parts));
+        let found = leaves(self.f, a, 16, &free, &mut parts).and_then(|_| leaves(self.f, b, 16, &free, &mut parts));
         parts.sort_by_key(|p| p.1);
         if found.is_none() || !matches!(parts.len(), 2 | 4) || parts.iter().enumerate().any(|(k, p)| p.1 != 16 * k as u32) {
             return false;
