@@ -3462,6 +3462,19 @@ pub fn no_links(path: str) -> bool
     false
 }
 
+test "a listing ends however many entries a folder has" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        for (turn, more) in [1usize, 1, 1, 300, 1000].iter().enumerate() {
+            let before = Fs.list(root)?.len
+            for i in 0..more {
+                Fs.save("{root}/a name that takes some of the room {turn} {i}", [])?
+            }
+            expect Fs.list(root)?.len == before + more
+        }
+    })?
+}
+
 test "links are removed and what they lead to stays" {
     provide Fs = OsFs {}
     provide Proc = OsProc {}

@@ -42,6 +42,9 @@ struct Opened {
 
 struct Listed {
     next: u64
+    names: usize
+    room: usize
+    end: usize
     fd: usize
     is_used: usize
 }
@@ -576,7 +579,7 @@ fn new_listing(fd: usize) -> usize {
     let list = int_to_ptr<Listed>(addr_of(k.place().listed).load())
     var i = 0usize
     while list.add(i).peek().is_used != 0 { i += 1 }
-    list.add(i).store(Listed { next: 0, fd, is_used: 1 })
+    list.add(i).store(Listed { next: 0, names: 0, room: 0, end: 0, fd, is_used: 1 })
     addr_of(k.place().listing).store(listing + 1)
     list.add(i).address()
 }
@@ -587,37 +590,63 @@ fn kind_on_linux(kind: u8) -> u8 { (mode_of(kind) >> 12) as u8 }
 fn read_folder(fd: usize, into: usize, len: usize) -> isize {
     const HEAD: usize = 24
     const HEAD_ON_LINUX: usize = 19
-    let k = known()
+    const AT_THE_END: u64 = u64.MAX
+    let shared = addr_of(known().place().room).address()
     let found = listing_of(fd)
-    let place =
-        addr_of(int_to_ptr<Listed>(if found == 0 { new_listing(fd) } else { found }).place().next)
-    let room = addr_of(k.place().room).address()
-    var given = 0u32
-    let problem = host_call<(usize, usize, usize, u64, ptr<u32>), u32>(
-        "fd_readdir@wasi_snapshot_preview1",
-        (fd, room, ROOM, place.load(), addr_of_mut(mut given))
-    )
-    if problem != 0 { return as_on_linux(problem) }
-    let end = room + min(given as usize, ROOM)
-    var (from, to) = (room, into)
+    let slot = if found == 0 { new_listing(fd) } else { found }
+    var l = int_to_ptr<Listed>(slot).load()
+    if l.next == AT_THE_END { return 0 }
+    if l.next == 0 {
+        if l.names != 0 { unmap(l.names, l.room) }
+        l = Listed { next: 0, names: 0, room: ROOM, end: 0, fd, is_used: 1 }
+        loop {
+            var given = 0u32
+            let at = if l.names == 0 { shared } else { l.names }
+            let problem = host_call<(usize, usize, usize, u64, ptr<u32>), u32>(
+                "fd_readdir@wasi_snapshot_preview1",
+                (fd, at, l.room, 0, addr_of_mut(mut given))
+            )
+            l.end = min(given as usize, l.room)
+            if problem == 0 && l.end < l.room { break }
+            if l.names != 0 { unmap(l.names, l.room) }
+            l.names = 0
+            if problem != 0 {
+                int_to_ptr<Listed>(slot).store(l)
+                return as_on_linux(problem)
+            }
+            l.room *= 2
+            l.names = needed(l.room)
+        }
+    }
+    let start = if l.names == 0 { shared } else { l.names }
+    let end = start + l.end
+    var (from, to) = (start + l.next as usize, into)
     while end - from >= HEAD {
         let name = int_to_ptr<u32>(from + 16).load() as usize
         if name > end - from - HEAD { break }
         let size = (HEAD_ON_LINUX + name + 1 + 7) & ~7
         if size > into + len - to { break }
-        let next = int_to_ptr<u64>(from).load()
         int_to_ptr<u64>(to).store(int_to_ptr<u64>(from + 8).load())
         int_to_ptr<u64>(to + 8).store(0)
         int_to_ptr<u16>(to + 16).store(size as u16)
         int_to_ptr<u8>(to + 18).store(kind_on_linux(byte(from + 20)))
         copy(to + HEAD_ON_LINUX, from + HEAD, name)
         for i in HEAD_ON_LINUX + name..size { int_to_ptr<u8>(to + i).store(0) }
-        place.store(next)
         from += HEAD + name
         to += size
     }
-    if to == into && end - from >= HEAD { return INVALID }
-    (to - into) as isize
+    if end - from < HEAD {
+        if l.names != 0 { unmap(l.names, l.room) }
+        l = Listed { next: AT_THE_END, names: 0, room: 0, end: 0, fd, is_used: 1 }
+    } else {
+        if l.names == 0 {
+            l.names = needed(l.room)
+            copy(l.names, shared, l.end)
+        }
+        l.next = (from - start) as u64
+    }
+    int_to_ptr<Listed>(slot).store(l)
+    if to == into && l.next != AT_THE_END { INVALID } else { (to - into) as isize }
 }
 
 @internal
@@ -626,9 +655,12 @@ pub fn close(fd: usize) -> isize {
     if fd < FIRST_OF_ITS_OWN { return 0 }
     let slot = listing_of(fd)
     if slot != 0 {
+        let names = addr_of(int_to_ptr<Listed>(slot).place().names).load()
+        let room = addr_of(int_to_ptr<Listed>(slot).place().room).load()
         addr_of(int_to_ptr<Listed>(slot).place().is_used).store(0)
         let listing = addr_of(known().place().listing)
         listing.store(listing.load() - 1)
+        if names != 0 { unmap(names, room) }
     }
     as_on_linux(host_call<(usize,), u32>("fd_close@wasi_snapshot_preview1", (fd,)))
 }
