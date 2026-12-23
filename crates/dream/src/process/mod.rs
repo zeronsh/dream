@@ -23,6 +23,9 @@ fn with_directory(program: &Path) -> PathBuf {
 }
 
 pub fn command(program: &Path, args: &[OsString]) -> Command {
+    if crate::engine::is_module(program) {
+        return crate::engine::command(program, args);
+    }
     let mut command = Command::new(with_directory(program));
     command.args(args);
     command

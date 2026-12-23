@@ -309,6 +309,15 @@ fn is_computed_again(op: &Inst) -> bool {
     matches!(op, Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..) | Inst::GlobalAddr(..) | Inst::FuncAddr(_) | Inst::SlotAddr(..) | Inst::ThreadPtr)
 }
 
+fn never_resumed(m: &Module, again: FuncId) -> Function {
+    let d = &m.decls[again];
+    let mut f = Function { sig: d.sig.clone(), attrs: d.attrs, ..Function::default() };
+    f.add_block();
+    f.add_param(Function::ENTRY, Type::PTR32);
+    f.blocks[Function::ENTRY].term = Term::Trap(TrapCode::Unreachable);
+    f
+}
+
 fn move_block(f: &mut Function, from: Block) -> Block {
     let to = f.add_block();
     let data = std::mem::take(&mut f.blocks[from]);
@@ -468,6 +477,9 @@ impl<'a> Split<'a> {
     }
 
     fn both(&self, m: &Module, again: FuncId) -> (Function, Function) {
+        if self.points.is_empty() {
+            return (self.f.clone(), never_resumed(m, again));
+        }
         (self.first(again), self.resumed(m, again))
     }
 

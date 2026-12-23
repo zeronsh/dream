@@ -1,5 +1,5 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, host_call, int_to_ptr, on_wasm, on_web, ptr_set, size_of, slice_from_raw,
+    addr_of, addr_of_mut, host_call, int_to_ptr, memory_grow, memory_size, on_wasm, on_web, ptr_set, size_of, slice_from_raw,
     slice_ptr, str_bytes, switch_stack, thread_ptr, trap
 }
 use std.rt.{c_bytes, out_of_memory, panic, text_of_system, write_pending_output}
@@ -22,17 +22,15 @@ const PENDING_WORD: usize = 7
 const FREE_WORD: usize = 226
 const SAID_WORD: usize = 227
 
+@internal
 pub const ROOM_FOR_TEXTS: usize = 4194304
 const LAST_STACK: usize = 16384
 const TELLER_WORD: usize = 224
 const TOLD_WORD: usize = 225
+@internal
 pub const LEFT_OVER: usize = 131072
 
 fn has_failed(at: usize) -> bool { at == usize.MAX }
-
-fn more_pages(count: usize) -> usize { host_call<(usize,), usize>("memory.grow@wasm", (count,)) }
-
-fn pages_so_far() -> usize { host_call<(), usize>("memory.size@wasm", ()) }
 
 struct Run {
     next: usize
@@ -74,14 +72,14 @@ fn give(at: usize, bytes: usize, clean: usize) {
 }
 
 fn enlarge(bytes: usize) -> bool {
-    let here = pages_so_far()
+    let here = memory_size()
     let needed = (bytes + PAGE - 1) / PAGE
     if here + needed > MOST_PAGES { return false }
     var pages = min(max(needed, here / 8), MOST_PAGES - here)
-    var at = more_pages(pages)
+    var at = memory_grow(pages)
     if has_failed(at) && pages > needed {
         pages = needed
-        at = more_pages(pages)
+        at = memory_grow(pages)
     }
     if has_failed(at) || at + pages > MOST_PAGES { return false }
     give(at * PAGE, pages * PAGE, at * PAGE)
@@ -116,6 +114,7 @@ fn take(size: usize, wipes: bool) -> usize {
     0
 }
 
+@internal
 pub fn map(bytes: usize, wipes: bool) -> isize {
     if bytes > isize.MAX as usize { return NONE_LEFT }
     let size = rounded(max(bytes, 1))
@@ -125,6 +124,7 @@ pub fn map(bytes: usize, wipes: bool) -> isize {
     take(size, wipes) as isize
 }
 
+@internal
 pub fn unmap(at: usize, bytes: usize) -> isize {
     let size = rounded(bytes)
     if size > 0 { give(at, size, at + size) }
@@ -139,13 +139,14 @@ fn grow_in_place(at: usize, more: usize) -> bool {
         cut_from(link, more, false)
         return true
     }
-    at + has == pages_so_far() * PAGE &&
+    at + has == memory_size() * PAGE &&
         enlarge(more - has) &&
         link.load() == at &&
         run_at(at).peek().bytes >= more &&
         cut_from(link, more, false) == at
 }
 
+@internal
 pub fn move_mapping(at: usize, old: usize, new: usize) -> isize {
     if new > isize.MAX as usize { return NONE_LEFT }
     let (had, wanted) = (rounded(old), rounded(new))
@@ -164,15 +165,15 @@ pub fn start(trapped: usize) {
     let words = thread_ptr()
     if !on_wasm() || words.add(SCRATCH_START_WORD).load() != 0 { return }
     const ALL: usize = 3 * ROOM_FOR_TEXTS
-    let here = pages_so_far() * PAGE
+    let here = memory_size() * PAGE
     let first = (here + ROOM_FOR_TEXTS - 1) & ~(ROOM_FOR_TEXTS - 1)
     var bytes = if here == 0 { ALL } else { first + 2 * ROOM_FOR_TEXTS - here }
-    var at = more_pages(bytes / PAGE)
+    var at = memory_grow(bytes / PAGE)
     if has_failed(at) { trap() }
     if at * PAGE != here && here != 0 {
         give(at * PAGE, bytes, at * PAGE)
         bytes = ALL
-        at = more_pages(bytes / PAGE)
+        at = memory_grow(bytes / PAGE)
         if has_failed(at) { trap() }
     }
     at *= PAGE
@@ -190,6 +191,7 @@ pub fn start(trapped: usize) {
     words.add(SCRATCH_HALF_WORD).store(scratch + ROOM_FOR_TEXTS)
 }
 
+@internal
 @inline
 pub fn is_for_texts(at: usize) -> bool {
     let words = thread_ptr()
@@ -208,6 +210,7 @@ const TICKETS_COUNT_WORD: usize = 244
 const UNUSED_WORD: usize = 245
 const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 
+@internal
 pub fn sleep(time: u64) {
     let end = nanos(false) +| time
     loop {
@@ -217,6 +220,7 @@ pub fn sleep(time: u64) {
     }
 }
 
+@internal
 pub fn rest(time: u64) {
     if on_web() { wait_for_page(time) } else { doze(time) }
 }
@@ -276,6 +280,7 @@ fn ticket_at(i: usize) -> ptr<Ticket> {
     int_to_ptr<Ticket>(thread_ptr().add(TICKETS_WORD).load()).add(i)
 }
 
+@internal
 pub fn new_ticket(woken: usize) -> u32 {
     let words = thread_ptr()
     words.add(WOKEN_WORD).store(woken)
@@ -302,6 +307,7 @@ pub fn new_ticket(woken: usize) -> u32 {
     turn << 16 | i as u32
 }
 
+@internal
 pub fn answer(ticket: u32, value: u32) -> usize {
     let i = (ticket & 0xffff) as usize
     if i >= thread_ptr().add(TICKETS_COUNT_WORD).load() { return 0 }
@@ -312,14 +318,17 @@ pub fn answer(ticket: u32, value: u32) -> usize {
     now.waiter
 }
 
+@internal
 pub fn is_answered(ticket: u32) -> bool {
     ticket_at((ticket & 0xffff) as usize).peek().state == DONE
 }
 
+@internal
 pub fn waits_with(ticket: u32, waiter: usize) {
     addr_of(ticket_at((ticket & 0xffff) as usize).place().waiter).store(waiter)
 }
 
+@internal
 pub fn give_back(ticket: u32) -> u32 {
     let i = (ticket & 0xffff) as usize
     let t = ticket_at(i)
@@ -330,6 +339,7 @@ pub fn give_back(ticket: u32) -> u32 {
     now.value
 }
 
+@internal
 pub fn is_room_left(at: usize, more: usize) -> bool {
     let words = thread_ptr()
     let start = words.add(SCRATCH_START_WORD).load()
@@ -355,6 +365,7 @@ struct Part {
     len: usize
 }
 
+@internal
 pub fn write(fd: usize, at: usize, len: usize) -> isize {
     if on_web() {
         if fd != 1 && fd != 2 { return NO_SUCH_FILE }
@@ -370,6 +381,7 @@ pub fn write(fd: usize, at: usize, len: usize) -> isize {
     if problem == 0 { count as isize } else { as_on_linux(problem) }
 }
 
+@internal
 pub fn read(fd: usize, at: usize, len: usize) -> isize {
     if on_web() { return if fd == 0 { 0 } else { NO_SUCH_FILE } }
     var part = Part { at, len }
@@ -381,11 +393,13 @@ pub fn read(fd: usize, at: usize, len: usize) -> isize {
     if problem == 0 { count as isize } else { as_on_linux(problem) }
 }
 
+@internal
 pub fn close(fd: usize) -> isize {
     if on_web() { return NO_SUCH_FILE }
     as_on_linux(host_call<(usize,), u32>("fd_close@wasi_snapshot_preview1", (fd,)))
 }
 
+@internal
 pub fn random(at: usize, len: usize) -> isize {
     if on_web() {
         host_call<(usize, usize), ()>("random@dream", (at, len))
@@ -395,6 +409,7 @@ pub fn random(at: usize, len: usize) -> isize {
     if problem == 0 { len as isize } else { as_on_linux(problem) }
 }
 
+@internal
 pub fn nanos(of_day: bool) -> u64 {
     const MILLIS: f64 = 1000000.0
     if on_web() {
@@ -414,6 +429,7 @@ pub fn nanos(of_day: bool) -> u64 {
     now
 }
 
+@internal
 pub fn end_process(code: usize) -> isize {
     if on_web() {
         host_call<(usize,), ()>("exit@dream", (code,))
@@ -423,6 +439,7 @@ pub fn end_process(code: usize) -> isize {
     trap()
 }
 
+@internal
 pub fn say(message: str) { thread_ptr().add(SAID_WORD).cast<str>().store(message) }
 
 fn reason(code: u32) -> str {
@@ -462,6 +479,7 @@ impl Letters {
     }
 }
 
+@internal
 pub struct Record {
     file: str
     line: u32
@@ -520,6 +538,7 @@ fn tell_apart(at: ptr<Record>, was_said: bool) {
 const LIST_WORD: usize = 229
 const BLOCK_WORD: usize = 231
 
+@internal
 pub fn args() -> [str] {
     let kept = thread_ptr().add(LIST_WORD).cast<[str]>()
     if thread_ptr().add(LIST_WORD).load() != 0 { return kept.load() }
@@ -569,6 +588,7 @@ fn needed(bytes: usize) -> usize {
     at as usize
 }
 
+@internal
 pub fn environment() -> ptr<usize> {
     let word = thread_ptr().add(BLOCK_WORD)
     if word.load() == 0 {

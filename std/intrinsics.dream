@@ -524,6 +524,12 @@ pub fn on_wasm() -> bool
 @intrinsic("on_web")
 pub fn on_web() -> bool
 
+@intrinsic("memory_grow")
+pub fn memory_grow(pages: usize) -> usize
+
+@intrinsic("memory_size")
+pub fn memory_size() -> usize
+
 @intrinsic("host_call")
 pub fn host_call<A, R>(name: str, args: A) -> R
     requires agreed()

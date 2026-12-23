@@ -3,7 +3,7 @@ mod loader;
 mod server;
 mod watch;
 
-use crate::cli::Options;
+use crate::cli::{Engine, Options};
 use crate::driver::Project;
 use dream_ir::Module;
 use dream_obj::{Os, extern_of};
@@ -44,7 +44,7 @@ fn builder(o: &Options, module: &Path) -> Command {
 }
 
 pub fn is_for(o: &Options) -> bool {
-    o.target.os == Os::Web
+    o.target.os == Os::Web && o.engine != Engine::Interpreter
 }
 
 pub fn write_beside(program: &Program, module: &Module, output: &Path) -> Result<(), String> {

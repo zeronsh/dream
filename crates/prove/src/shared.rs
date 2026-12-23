@@ -383,7 +383,7 @@ fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
         op,
-        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | VolatileStore | Fence | FenceOf | Syscall | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | ThreadPtr | WatchTable | CoverTable | OrderTable | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem | StackNeed | EntryStack | CycleCount | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
+        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileLoad | VolatileStore | Fence | FenceOf | Syscall | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | ThreadPtr | WatchTable | CoverTable | OrderTable | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem | StackNeed | EntryStack | CycleCount | MemoryGrow | MemorySize | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
     )
 }
 
@@ -399,7 +399,7 @@ fn touch(op: Intrinsic) -> Touch {
     use Intrinsic::*;
     match op {
         AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | AtomicChange | AtomicReplace | VolatileStore | Syscall | CCall | WindowsCall | WindowsCallAt | HostCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | SwitchStack | SwitchTask | CallAddr | CallCode | CallSystem => Touch::Acts,
-        AtomicLoad | AtomicPeek | AtomicObserve | VolatileLoad | RefPlace | ThreadPtr | WatchTable | StackNeed | EntryStack | CycleCount | ServiceData => Touch::Varies,
+        AtomicLoad | AtomicPeek | AtomicObserve | VolatileLoad | RefPlace | ThreadPtr | WatchTable | StackNeed | EntryStack | CycleCount | MemoryGrow | MemorySize | ServiceData => Touch::Varies,
         PtrStore | PtrCopy | PtrMove | PtrSet | SimdStore => Touch::Writes,
         PtrLoad | PtrPeek | PtrEqBytes | PtrCmpBytes | SimdLoad => Touch::Reads,
         _ => Touch::Nothing,

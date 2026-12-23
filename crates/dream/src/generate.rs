@@ -1,7 +1,6 @@
-use crate::backend;
-use crate::bundle;
+use crate::{backend, bundle, engine};
 use crate::foreign::{Linked, is_archive, is_library};
-use crate::cli::{Command, Emit, Engine, Options};
+use crate::cli::{Command, Emit, Engine, Options, Style};
 use crate::modules::{FileState, Stamp};
 use crate::process;
 use crate::timing::Timings;
@@ -40,7 +39,13 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     if target.arch != Arch::X64 && o.validate {
         return Err(format!("`--validate` does not know the machine code of {target} yet"));
     }
-    if runs && !(target.os == Os::Web && o.command == Command::Run) && target.with(Form::Static) != Target::host() {
+    if runs && target.is_wasm() {
+        if o.command == Command::Test && target.os == Os::Web && o.diagnostics == Some(Style::Json) {
+            return Err(format!("a program for {target} cannot see how its tests are to be reported: leave out the option, or use --target=wasm32-wasi"));
+        }
+        return if o.command == Command::Run && target.os == Os::Web { Ok(()) } else { engine::find(target.os == Os::Web).map_err(Into::into) };
+    }
+    if runs && target.with(Form::Static) != Target::host() {
         return Err(format!("programs for {target} do not run on this machine ({}); `dream build --target={target}` writes one", Target::host()));
     }
     Ok(())

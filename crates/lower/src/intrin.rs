@@ -5,6 +5,7 @@ use crate::fx::*;
 use crate::lanes::Lanes;
 use crate::layout::*;
 use crate::ssa::*;
+use dream_base::Symbol;
 use dream_ir::{Conv, DigestOp, Param, Sig, BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, ShaOp, RmwOp, TrapCode, Type, UnOp as U, Value};
 use dream_obj::{Arch, Form, Os};
 use dream_sema::resolve;
@@ -176,6 +177,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ForeignEntry => return self.entry_of_c(args[0]),
             I::ForeignClosure => return self.entry_of_closure(args[0], args[1]),
             I::HostCall => return self.call_host(args, l),
+            I::MemoryGrow | I::MemorySize => return self.ask_engine(op, args, l),
             I::WindowsCall | I::WindowsCallAt => return self.call_windows(op, args, l),
             I::BlackBox if !l.ssa || l.n() != 1 => {
                 let p = self.eval(args[0], dst);
@@ -648,7 +650,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }
@@ -846,11 +848,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
+        self.call_import(name, &given, l)
+    }
+    fn ask_engine(&mut self, op: Intrinsic, args: &[ExprId], l: Lay) -> Place {
+        if self.cx.opts.target.arch != Arch::Wasm32 {
+            self.b.trap(TrapCode::Unreachable);
+            return self.dead_place(l);
+        }
+        let given: Vec<Value> = args.iter().map(|a| self.value(*a)[0]).collect();
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let name = if op == Intrinsic::MemoryGrow { "memory.grow@wasm" } else { "memory.size@wasm" };
+        self.call_import(Symbol::intern(name), &given, l)
+    }
+    fn call_import(&mut self, name: Symbol, given: &[Value], l: Lay) -> Place {
         let params = given.iter().map(|v| Param::new(self.b.f.ty(*v))).collect();
         let rets: Vec<Type> = l.comps.iter().map(|c| c.ty).collect();
         let sig = crate::c::kept(Sig { params, rets: rets.clone(), conv: dream_ir::Conv::Wasm, ..Sig::default() });
         let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, sig), args: &[] });
-        Place::Val(Vals::of(&self.b.call(dream_ir::Callee::Func(f), &given, &rets)))
+        Place::Val(Vals::of(&self.b.call(dream_ir::Callee::Func(f), given, &rets)))
     }
     fn call_windows(&mut self, op: Intrinsic, args: &[ExprId], l: Lay) -> Place {
         if self.cx.opts.target.os != Os::Windows {
