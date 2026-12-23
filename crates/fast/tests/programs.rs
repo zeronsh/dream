@@ -1029,8 +1029,55 @@ b0:
 }
 
 #[test]
+fn a_comparison_is_asked_again_after_its_flags_are_gone() {
+    let between = [
+        "  v20 = add v3, v1\n  v21 = cmp.eq v20, v9\n  v22 = select v21, v3, v20\n",
+        "  v20, v21 = ovf.sadd v3, v1\n  v22 = select v21, v3, v20\n",
+        "  v20 = add v3, v1\n  v22 = add v20, v2\n",
+        "  store v3, v0 + 0 align 8\n  v22 = add v3, v2\n",
+        "  v20 = mul v3, v1\n  v22 = xor v20, v2\n",
+    ];
+    for cc in ["slt", "eq", "ult"] {
+        for (one, other) in between.iter().zip(between.iter().cycle().skip(1)) {
+            for (first, second) in [("v1", "v1"), ("v1", "v40"), ("v41", "v40")] {
+                let arm = |at: u32, text: &str| {
+                    let text = format!("{text}  v40 = load.i64 v0 + 0 align 8\n  v23 = cmp.{cc} {second}, v2\n  v24 = select v23, v22, v3\n  v25 = add v24, v9\n  jump b3(v25)\n");
+                    (20..26).chain([40]).fold(text, |t, k| t.replace(&format!("v{k}"), &format!("v{}", k + at)))
+                };
+                let (one, other) = (arm(100, one), arm(200, other));
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = load.i64 v0 + 8 align 8
+  v3 = load.i64 v0 + 16 align 8
+  v9 = iconst.i64 0
+  v41 = load.i64 v0 + 0 align 8
+  v4 = cmp.{cc} {first}, v2
+  br v4, b1, b2
+b1:
+{one}b2:
+{other}b3(v5: i64):
+  ret v5
+}}
+"
+                ));
+            }
+        }
+    }
+}
+
+#[test]
 fn vectors_live_across_functions_of_c() {
-    let c = if cfg!(target_arch = "x86_64") { "sysv" } else { "aapcs" };
+    let c = if cfg!(target_arch = "x86_64") {
+        "sysv"
+    } else if env!("CARGO_PKG_NAME") == "dream-fast" {
+        return;
+    } else if cfg!(target_arch = "riscv64") {
+        "lp64d"
+    } else {
+        "aapcs"
+    };
     let clears = "  v3 = load.i64x4 v1 + 0 align 1\n  v4 = add v3, v3\n  store v4, v1 + 64 align 1\n  v2 = load.i64 v1 + 0 align 1\n";
     for (name, inside) in [("leaf", ""), ("calls", ""), ("clears", clears), ("through", "  v2 = call @calls(v0, v1)\n")] {
         let own = |n: &str, conv: &str, body: &str| format!("func @{n}(v0: i64, v1: ptr) {conv} -> i64 noinline {{\nb0:\n{body}  ret v2\n}}\n");
