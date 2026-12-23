@@ -580,6 +580,16 @@ impl Engine {
             }
         }
         let mut out = vec![];
+        if left.len() > limit {
+            let said = statements(ar, goal);
+            left.retain(|f| {
+                let near = out.len() < limit && statements(ar, *f).iter().any(|x| said.contains(x));
+                if near {
+                    out.push(*f);
+                }
+                !near
+            });
+        }
         for _ in 0..5 {
             let mut fresh = vec![];
             left.retain(|f| {
@@ -615,6 +625,17 @@ impl Engine {
     }
 }
 
+fn statements(ar: &Arena, t: T) -> FxHashSet<T> {
+    let (mut out, mut open) = (FxHashSet::default(), vec![t]);
+    while let Some(t) = open.pop() {
+        match ar.op(t) {
+            Op::Not | Op::And | Op::Or => open.extend_from_slice(ar.args(t)),
+            Op::App => _ = out.insert(t),
+            _ => {}
+        }
+    }
+    out
+}
 fn undecided(ar: &Arena, goal: T) -> Option<T> {
     let mut queue = vec![goal];
     let mut seen: FxHashSet<T> = queue.iter().copied().collect();

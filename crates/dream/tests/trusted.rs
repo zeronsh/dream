@@ -312,6 +312,24 @@ fn without_what_is_open(dir: &Path, mut text: String) -> Option<String> {
 }
 
 #[test]
+fn a_value_of_many_parts_is_known_to_be_whole() {
+    let dir = folder("many_parts");
+    let fields = |n: &str| (0..40).map(|i| format!("    {n}{i}: Vec<u8> = []\n")).collect::<String>();
+    let text = format!(
+        "@trusted\n\nuse std.memory.lasting\n\nstruct A {{\n{}}}\n\nstruct B {{\n{}}}\n\nenum Link {{\n    X(A)\n    Y(B)\n}}\n\nfn keep(p: ptr<Link>, move l: Link)\n    requires lasting(p, 1)\n{{\n    p.store(move l)\n}}\n\nfn asked<R>(p: ptr<Link>, act: once fn(view Link) -> R) -> R\n    requires lasting(p, 1)\n{{\n    act(p.peek())\n}}\n\nfn main() {{}}\n",
+        fields("a"),
+        fields("b")
+    );
+    let check = |text: &str| {
+        std::fs::write(dir.join("main.dream"), text).unwrap();
+        errors(&String::from_utf8_lossy(&dream(&dir, &["check", "main.dream"]).stderr))
+    };
+    assert_eq!(check(&text), []);
+    let shown = text.replace("requires lasting(p, 1)\n{\n    act", "requires p.address() != 0\n{\n    act");
+    assert!(shown != text && check(&shown).iter().any(|e| e.0 == "E0714"));
+}
+
+#[test]
 fn a_module_whose_conditions_are_all_proven_never_stops() {
     let asked = |name: &str, usual: u64| std::env::var(name).ok().and_then(|r| r.parse().ok()).unwrap_or(usual);
     let (rounds, first) = (asked("DREAM_ROUNDS", 64) as usize, asked("DREAM_SEED", 1));
