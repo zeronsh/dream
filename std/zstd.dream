@@ -465,6 +465,22 @@ fn extra_of(slot: u64) -> u32 { slot as u32 >> EXTRA }
 fn base_of(slot: u64) -> usize { (slot >> 32) as usize }
 
 @inline
+fn next_of(slot: u64, mut word: u64) -> usize {
+    let bits = (slot >> MOVE) as u32 & 15
+    let more = word & low_bits(bits)
+    word >>= bits
+    ((slot >> NEXT) +% more) as usize
+}
+
+@inline
+fn grown(slot: u64, mut word: u64) -> usize {
+    let bits = extra_of(slot)
+    let more = word & low_bits(bits)
+    word >>= bits
+    base_of(slot) +% more as usize
+}
+
+@inline
 fn turn(mut first: usize, mut second: usize, mut third: usize, far: usize, no_run: bool) {
     if far > 3 {
         third = second
@@ -506,7 +522,7 @@ fn swiftly(
     let limit = out.len - SLACK
     let most = min(most, BLOCK) + SLACK
     let used = targets.used
-    if used > most { fail Damaged }
+    if used > most - SLACK || targets.to > limit { fail Damaged }
     var unread = literals[used..most]
     var rest = data[low..bits.at + 8]
     var (held, left) = (bits.held, bits.left)
@@ -514,41 +530,34 @@ fn swiftly(
     var (first, second, third) = (targets.first, targets.second, targets.third)
     var to = targets.to
     var count = count
-    while count > 1 && rest.len >= 32 {
+    while count > 1 && rest.len >= 32
+        invariant to <= limit && unread.len >= SLACK
+    {
         let run_slot = slots[RUNS + (run_at & (STATES - 1))]
         let match_slot = slots[MATCHES + (match_at & (STATES - 1))]
         let offset_slot = slots[OFFSETS + (offset_at & (STATES - 1))]
         let all = run_slot as u32 +% match_slot as u32 +% offset_slot as u32
-        if all & 255 > 56 { break }
+        if all as u8 > 56 { break }
         rest = rest[..rest.len -% 7 +% (left >> 3 & 7) as usize]
         held = rest.read<u64>(rest.len - 8)
         left = (left | 56) -% all
-        let place = left +% (all >> MOVE)
-        let more = held >> (place & 63)
-        let run = base_of(run_slot) +% (more & low_bits(extra_of(run_slot))) as usize
-        let place = place +% extra_of(run_slot)
-        let more = held >> (place & 63)
-        let len = base_of(match_slot) +% (more & low_bits(extra_of(match_slot))) as usize
-        let place = place +% extra_of(match_slot)
-        let more = held >> (place & 63)
-        let far = base_of(offset_slot) +% (more & low_bits(extra_of(offset_slot))) as usize
-        let place = left
-        offset_at = moved(offset_slot, held >> (place & 63))
-        let place = place +% ((offset_slot >> MOVE) as u32 & 15)
-        match_at = moved(match_slot, held >> (place & 63))
-        let place = place +% ((match_slot >> MOVE) as u32 & 15)
-        run_at = moved(run_slot, held >> (place & 63))
-        count -= 1
+        var word = held >> (left & 63)
+        offset_at = next_of(offset_slot, mut word)
+        match_at = next_of(match_slot, mut word)
+        run_at = next_of(run_slot, mut word)
+        let run = grown(run_slot, mut word) as u32 as usize
+        let len = grown(match_slot, mut word) as u32 as usize
+        let far = grown(offset_slot, mut word)
         turn(mut first, mut second, mut third, far, run == 0)
-        if run + SLACK > unread.len { fail Damaged }
-        if to > limit || run + len > limit - to { fail Damaged }
+        count -= 1
+        if run > unread.len - SLACK || run + len > limit - to { fail Damaged }
         copy_over(unread, 0, mut out, to, run)
         unread = unread[run..]
         to += run
-        if first == 0 { fail Damaged }
-        if first <= to {
+        if first -% 1 < to {
             copy_back(mut out, to, first, len)
         } else {
+            if first == 0 { fail Damaged }
             copy_old(mut out, to, old_end, window, first, len)?
         }
         to += len
