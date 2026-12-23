@@ -335,7 +335,12 @@ impl Changes for OsChanges {
             }
             let any = !watching.waiting.is_empty()
             if any && quiet.nanos <= 0 { return watching.take() }
-            if !any && !on_macos() && watching.folders.is_empty() {
+            let is_gone = if on_macos() {
+                watching.only is None && watching.seen.is_empty()
+            } else {
+                watching.folders.is_empty()
+            }
+            if !any && is_gone {
                 blame(watching.path.bytes(), NotFound)
                 fail NotFound
             }
@@ -537,7 +542,7 @@ test "a tree that goes away ends the watching" {
         defer watching.close()
         Fs.remove_all(tree)?
         expect told(Changes.next(mut watching, millis(10))?, tree, Removed)
-        if !on_macos() { expect try Changes.next(mut watching) is Err(NotFound) }
+        expect try Changes.next(mut watching) is Err(NotFound)
         expect try Changes.watch("{root}/none/x") is Err(NotFound)
     })?
 }
