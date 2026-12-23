@@ -86,14 +86,20 @@ fn give(f: &mut Function, b: Block, params: &[Vec<bool>], made: &[(Value, Value)
 
 fn read_whole(f: &Function) -> BitSet {
     let mut whole = BitSet::new(f.values.len());
+    let mut work = vec![];
     for i in f.blocks.iter().flat_map(|b| &b.insts) {
         if let op @ (Inst::Cmp(..) | Inst::Bin(BinOp::LShr | BinOp::UDiv | BinOp::URem | BinOp::UMin | BinOp::UMax, ..)) = f.insts[*i].op {
-            f.operands(&op, |v| {
-                whole.insert(v.0 as usize);
-                if let Some(Inst::Cast(CastOp::Zext, _, x)) = f.def_inst(v) {
-                    whole.insert(x.0 as usize);
-                }
-            });
+            f.operands(&op, |v| work.push(v));
+        }
+    }
+    while let Some(v) = work.pop() {
+        if !whole.insert(v.0 as usize) {
+            continue;
+        }
+        match f.def_inst(v) {
+            Some(Inst::Cast(CastOp::Zext, _, x)) => work.push(x),
+            Some(Inst::Bin(BinOp::Sub, x, y)) => work.extend([x, y]),
+            _ => {}
         }
     }
     whole

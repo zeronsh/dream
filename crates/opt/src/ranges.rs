@@ -221,6 +221,18 @@ impl Steps {
             }
         }
         list.sort_unstable();
+        let mut handed = vec![];
+        for b in blocks {
+            f.successors(*b, |t| {
+                let params = &f.blocks[t.block].params;
+                for (p, a) in params[params.len() - t.args.len()..].iter().zip(&f.vals[t.args]) {
+                    let from = list.partition_point(|x| x.0 < *a);
+                    handed.extend(list[from..].iter().take_while(|x| x.0 == *a).map(|x| (*p, x.1, x.2)));
+                }
+            });
+        }
+        list.extend(handed);
+        list.sort_unstable();
         list.dedup();
         Steps { list }
     }
@@ -518,7 +530,14 @@ impl Ranges<'_> {
             let (k, bound) = (next as usize, self.bounds[next as usize]);
             next = bound.next;
             let Joined { init, trend, .. } = self.joined[self.slot(b, bound.index as usize)];
-            if bound.holds && !self.apply && (init.is_none() || trend == MIXED || !self.prove(init, bound.limit, bound.slack, bound.signed)) {
+            let limit = match self.partner(b, bound.limit) {
+                Some(k) => {
+                    let Joined { init, trend, .. } = self.joined[self.slot(b, k)];
+                    if trend == MIXED { Value::NONE } else { init }
+                }
+                None => bound.limit,
+            };
+            if bound.holds && !self.apply && (init.is_none() || limit.is_none() || trend == MIXED || !self.prove(init, limit, bound.slack, bound.signed)) {
                 self.bounds[k].holds = false;
                 self.disturbed = true;
             }
@@ -590,6 +609,15 @@ impl Ranges<'_> {
                 };
                 self.at[r.0 as usize] = if fact.is_empty() { Fact::top(ty) } else { fact };
             }
+        }
+        if let Inst::Bin(BinOp::Sub, a, b) = op
+            && self.highest.is_some()
+            && self.apply
+            && self.fact(node.first).umax > self.fact(a).umax
+            && self.prove(b, a, 0, false)
+        {
+            let most = self.fact(a);
+            self.refine(node.first, Cc::Ule, &most);
         }
         if let Inst::Bin(BinOp::Add, a, b) | Inst::Ck(CkOp::UAdd | CkOp::SAdd, a, b) = op {
             if let Some((high, strict)) = self.midpoint(a, b).or_else(|| self.midpoint(b, a)) {
@@ -787,7 +815,10 @@ impl Ranges<'_> {
             if bound.holds {
                 let kept = bound.index as usize >= lead && {
                     let a = self.f.vals[t.args][bound.index as usize - lead];
-                    a == self.f.blocks[b].params[bound.index as usize] || self.prove(a, bound.limit, bound.slack, bound.signed)
+                    match self.partner(b, bound.limit) {
+                        Some(k) => k >= lead && self.prove(a, self.f.vals[t.args][k - lead], bound.slack, bound.signed),
+                        None => a == self.f.blocks[b].params[bound.index as usize] || self.prove(a, bound.limit, bound.slack, bound.signed),
+                    }
                 };
                 if !kept {
                     self.bounds[k].holds = false;
@@ -821,7 +852,7 @@ impl Ranges<'_> {
                 }
             } else if !self.apply && a != p {
                 if pass == 0 {
-                    self.suggest(b, k, a);
+                    self.suggest(b, k, a, &self.f.vals[t.args].to_vec());
                 }
                 for signed in [false, true] {
                     for (bit, x, y) in [(FALLS << signed as u8, a, p), (RISES << signed as u8, p, a)] {
@@ -834,7 +865,13 @@ impl Ranges<'_> {
             }
         }
     }
-    fn suggest(&mut self, b: Block, index: usize, a: Value) {
+    fn partner(&self, b: Block, limit: Value) -> Option<usize> {
+        match self.f.values[limit].def {
+            Def::Param(home, k) if home == b => Some(k as usize),
+            _ => None,
+        }
+    }
+    fn suggest(&mut self, b: Block, index: usize, a: Value, args: &[Value]) {
         let from = self.bounds.len();
         for signed in [false, true] {
             let mut l = self.heads[(a.0 * 4 + signed as u32) as usize];
@@ -845,8 +882,13 @@ impl Ranges<'_> {
                     Def::Param(d, _) => d,
                     Def::Inst(..) => self.home[k.other.0 as usize],
                 };
-                if home != b && self.cfg.dominates(home, b) {
-                    self.bounds.push(Bound { next: self.bound_heads[b.0 as usize], index: index as u32, limit: k.other, slack: k.slack, signed, holds: true });
+                let params = &self.f.blocks[b].params;
+                let limit = match args.iter().position(|x| *x == k.other) {
+                    Some(at) => Some(params[params.len() - args.len() + at]),
+                    None => (home != b && self.cfg.dominates(home, b)).then_some(k.other),
+                };
+                if let Some(limit) = limit {
+                    self.bounds.push(Bound { next: self.bound_heads[b.0 as usize], index: index as u32, limit, slack: k.slack, signed, holds: true });
                     self.bound_heads[b.0 as usize] = self.bounds.len() as u32 - 1;
                     self.disturbed = true;
                 }
