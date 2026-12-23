@@ -12,7 +12,7 @@ use std.intrinsics.{
 use std.rand.Random
 use std.rt.{cpu_count, env_block, exit, text_of_system, write_all, write_err}
 use std.states
-use std.states.{choose_place, count_states, look_at_code, new_archive, steps_to, watch_states}
+use std.states.{ARCHIVE_BYTES, choose_place, count_states, look_at_code, steps_to, watch_states}
 use std.sys
 use std.windows
 use std.task.{Cancelled, TaskIo}
@@ -218,7 +218,6 @@ struct Board {
     seen: [[u64; 128]; 16] = [[0; 128]; 16]
     steps: [[Step; 64]; 16] = [[Step { seed: 0 }; 64]; 16]
     counts: [usize; 16] = [0; 16]
-    archive: usize = 0
     stop: usize = 0
     job: Job = Job {}
     section: usize = 0
@@ -238,11 +237,17 @@ struct Job {
     run: Run = Run {}
 }
 
+const ARCHIVE_AT: usize = size_of<Board>().next_multiple_of(4096)
+
+fn archive_of(board: ptr<Board>) -> usize { board.address() + ARCHIVE_AT }
+
 fn setting(name: str) -> Option<str> {
     let block = env_block()
     var i = 0usize
     while block.add(i).load() != 0 {
-        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(value) { return Some(value) }
+        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(value) {
+            return Some(value)
+        }
         i += 1
     }
     None
@@ -309,7 +314,11 @@ fn start_child<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fa
     if on_windows() {
         if board.peek().section == 0 { return -1 }
         addr_of(board.place().job).store(job)
-        return windows.start_seat(board.peek().section, worker + 1)
+        return windows.start_seat(
+            board.peek().section,
+            windows.FOR_SEEDS * windows.SEATS_OF_KIND + worker,
+            2
+        )
     }
     let child = sys.fork()
     if child == 0 { work(board, worker, job, body) }
@@ -327,7 +336,7 @@ fn work<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) 
 }
 
 fn wander<E>(board: ptr<Board>, worker: usize, until: u64, body: fn(World) fails E) -> never {
-    let archive = board.peek().archive
+    let archive = archive_of(board)
     let seen = addr_of(board.place().seen[worker]).address()
     int_to_ptr<usize>(seen).add(1).store(addr_of(board.place().dice[worker]).address())
     var random = Random.new(sys.nanos(Steady) ^ (worker as u64 << 56))
@@ -386,12 +395,11 @@ fn note_bad(board: ptr<Board>, i: usize) {
     }
 }
 
-fn wait_for_any(children: [isize], code: usize) -> isize {
-    if !on_windows() { return sys.wait_for_child(ANY_CHILD, code) }
-    let child = windows.wait_for_worker(children, code)
-    let code = int_to_ptr<i32>(code)
-    code.store(code.load() << 8)
-    child
+fn wait_for_any(children: [isize]) -> (isize, i32) {
+    if on_windows() { return windows.wait_for_worker(children) }
+    var code = 0i32
+    let child = sys.wait_for_child(ANY_CHILD, addr_of_mut(mut code).address())
+    (child, code)
 }
 
 fn tell_how_it_ended(seed: usize, signal: i32) {
@@ -402,16 +410,10 @@ fn tell_how_it_ended(seed: usize, signal: i32) {
     }
 }
 
-fn wait_for(child: isize, limit: usize) -> i32 {
+fn wait_for(child: isize) -> i32 {
+    if on_windows() { return windows.wait_for_worker([child]).1 }
     var code = 0i32
-    let place = addr_of_mut(mut code).address()
-    if on_windows() {
-        let start = sys.nanos(Steady)
-        windows.wait_for_worker([child], place)
-        let took = (sys.nanos(Steady) - start) / 1_000_000
-        return if code != 0 && took >= limit as u64 * 1000 { SIGNAL_OF_ALARM } else { code << 8 }
-    }
-    while sys.wait_for_child(child as usize, place) == INTERRUPTED {}
+    while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == INTERRUPTED {}
     code
 }
 
@@ -424,7 +426,7 @@ fn is_bad<E>(board: ptr<Board>, run: Run, quietly: bool, body: fn(World) fails E
         body
     )
     if child < 0 { return false }
-    let code = wait_for(child, limit)
+    let code = wait_for(child)
     if code & 127 == SIGNAL_OF_ALARM {
         if quietly { return false }
         write_err("the run took longer than {LONGEST_RUN} seconds\n")
@@ -487,34 +489,32 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
     needs Alloc
 {
     let call = if on_windows() { windows.next_call_of_test() } else { 0 }
-    if on_windows() {
-        let (at, seat) = windows.seat()
-        let board = int_to_ptr<Board>(at)
-        if seat != 0 && call < board.peek().job.call { return }
-        if seat != 0 { work(board, seat - 1, board.peek().job, body) }
+    if on_windows() && windows.is_seat(windows.FOR_SEEDS) {
+        let board = int_to_ptr<Board>(windows.board_of_seat())
+        if call < board.peek().job.call { return }
+        let (_, worker) = windows.begin_seat(windows.FOR_SEEDS)
+        work(board, worker, board.peek().job, body)
     }
+    let start = sys.nanos(Steady)
+    let until = match setting("DREAM_FUZZ=") {
+        None => 0
+        Some(n) => match n.to_u64().or(10) {
+            0 => u64.MAX
+            seconds => start + seconds * 1_000_000_000
+        }
+    }
+    let bytes = if until != 0 { ARCHIVE_AT + ARCHIVE_BYTES } else { size_of<Board>() }
     let (shared, section) = if on_windows() {
-        windows.board_for_seats(size_of<Board>())
+        windows.board_for_seats(bytes)
     } else {
         (0usize, 0usize)
     }
-    let bytes = size_of<Board>()
     let shared = if shared != 0 { shared } else { sys.map_shared(bytes) as usize }
     let board = int_to_ptr<Board>(shared)
     board.store(Board { job: Job { call }, section })
     if wanted_run(board) is Some(run) { return attempt(board, 0, run, body) }
     let count = if setting("DREAM_SEEDS=") is Some(n) { n.to_u64().or(0) as usize } else { count }
-    let start = sys.nanos(Steady)
-    let seconds = if setting("DREAM_FUZZ=") is Some(n) { n.to_u64().or(10) } else { u64.MAX }
-    let until = if seconds == u64.MAX || on_windows() {
-        0
-    } else if seconds == 0 {
-        u64.MAX
-    } else {
-        start + seconds * 1_000_000_000
-    }
-    if until != 0 { addr_of(board.place().archive).store(new_archive()) }
-    let job = Job { call, count, until: if board.peek().archive == 0 { 0 } else { until } }
+    let job = Job { call, count, until }
     let workers =
         min(if job.until != 0 { cpu_count() } else { min(cpu_count(), count) }, MOST_WORKERS)
     var children = [0isize; 16]
@@ -524,8 +524,7 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
         if children[w] < 0 && w == 0 { return one_after_the_other(board, count, body) }
     }
     loop {
-        var code = 0i32
-        let child = wait_for_any(children, addr_of_mut(mut code).address())
+        let (child, code) = wait_for_any(children)
         if child == INTERRUPTED { continue }
         if child < 0 { break }
         let Some(w) = children.iter().position(|c| c == child) else { continue }
@@ -543,7 +542,7 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
     }
     if job.until != 0 {
         let took = (sys.nanos(Steady) - start) / 1_000_000
-        let (runs, states) = (board.peek().next, count_states(board.peek().archive))
+        let (runs, states) = (board.peek().next, count_states(archive_of(board)))
         if setting("DREAM_JSON=") is Some(_) {
             write_all(1, "\{\"runs\":{runs},\"millis\":{took},\"states\":{states}\}\n")
         } else {

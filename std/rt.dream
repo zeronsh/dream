@@ -681,7 +681,9 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         var code = 0i32
         let place_of_code = addr_of_mut(mut code).address()
         let child = if on_windows() {
-            windows.wait_for_worker(children[..], place_of_code)
+            let ended = windows.wait_for_worker(children[..])
+            code = ended.1
+            ended.0
         } else {
             sys.wait_for_child(usize.MAX, place_of_code)
         }

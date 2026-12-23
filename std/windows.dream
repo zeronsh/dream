@@ -153,6 +153,7 @@ const ERRNO_FUNCTION: usize = 19
 const ENDS_OF_THREADS_OF_C: usize = 20
 const HEARINGS: usize = 21
 const RECENT_GAP: usize = 22
+const JOB_OF_WORKERS: usize = 23
 
 @cold
 @noinline
@@ -172,16 +173,17 @@ pub fn become(fd: usize, other: usize) -> isize {
     done(windows_call("SetStdHandle@kernel32", [0usize -% 10 -% other, copy]))
 }
 
+const ENDED_BY_ALARM: u32 = 0xe000_000e
+
 pub fn alarm(seconds: usize) {
     const ONCE: usize = 8
-    const THIS_PROCESS: usize = usize.MAX
     let timer = word_of_process(ALARM)
     if timer.load() != 0 {
         windows_call("ChangeTimerQueueTimer@kernel32", [0, timer.load(), seconds * 1000, 0])
         return
     }
     let library = b"kernel32\0"
-    let name = b"TerminateProcess\0"
+    let name = b"ExitProcess\0"
     let end = windows_call("GetProcAddress@kernel32", [
         windows_call("GetModuleHandleA@kernel32", [slice_ptr(library).address()]) as usize,
         slice_ptr(name).address()
@@ -190,7 +192,7 @@ pub fn alarm(seconds: usize) {
         timer.address(),
         0,
         end as usize,
-        THIS_PROCESS,
+        ENDED_BY_ALARM as usize,
         seconds * 1000,
         0,
         ONCE
@@ -3165,14 +3167,16 @@ fn section_at(section: usize) -> isize {
     ]))
 }
 
-pub fn share_with_workers(bytes: usize) -> (isize, usize) {
+pub fn share_with_workers(bytes: usize) -> (isize, usize) { shared_section(bytes, 0) }
+
+fn shared_section(bytes: usize, how: usize) -> (isize, usize) {
     let about = TO_BE_INHERITED
     let section = windows_call("CreateFileMappingW@kernel32", [
         NOWHERE,
         slice_ptr(about).address(),
-        READ_WRITE,
-        0,
-        bytes,
+        READ_WRITE | how,
+        bytes >> 32,
+        bytes & 0xffff_ffff,
         0
     ])
     if section == 0 { (last_error(), 0) } else { (section_at(section as usize), section as usize) }
@@ -3196,10 +3200,9 @@ pub fn given_to_worker() -> (usize, usize, usize) {
     if seat == 0 { return (shared as usize, log, 0) }
     word_of_process(SEAT).store(seat)
     word_of_process(BOARD).store(shared as usize)
-    (shared as usize + ROOM_OF_BOARD, log, seat)
+    (shared as usize, log, seat)
 }
 
-const ROOM_OF_BOARD: usize = 4096
 const ROOM_OF_SEATS: usize = 1 << 20
 
 pub fn note_test(i: usize, count: usize) {
@@ -3214,42 +3217,50 @@ pub fn next_call_of_test() -> usize {
     calls.load()
 }
 
-pub fn seat() -> (usize, usize) { (word_of_process(BOARD).load(), word_of_process(SEAT).load()) }
+pub const SEATS_OF_KIND: usize = 0x1000
+pub const FOR_CASES: usize = 1
+pub const FOR_A_LAW: usize = 2
+pub const FOR_SEEDS: usize = 3
 
-pub const SEAT_OF_A_LAW: usize = 0xffff
-
-pub fn block_for_a_law(bytes: usize) -> (usize, usize) {
-    let (shared, section) = seats_and(0, bytes)
-    if shared != 0 { return (shared + ROOM_OF_SEATS, section) }
-    (map_private(bytes) as usize, 0)
-}
-
-pub fn block_of_a_law() -> usize {
-    if word_of_process(SEAT).load() != SEAT_OF_A_LAW { return 0 }
+pub fn begin_seat(kind: usize) -> (usize, usize) {
+    if !is_seat(kind) { return (0, 0) }
+    let seat = seat()
     word_of_process(SEAT).store(0)
     word_of_process(TEST_AT_WORK).store(0)
-    word_of_process(BOARD).load() + ROOM_OF_SEATS
+    (board_of_seat(), seat % SEATS_OF_KIND)
 }
 
-pub fn forget_law(block: usize, section: usize) {
-    if section == 0 { return }
-    windows_call("UnmapViewOfFile@kernel32", [block - ROOM_OF_SEATS])
-    close(section)
-}
+fn seat() -> usize { word_of_process(SEAT).load() }
+
+pub fn is_seat(kind: usize) -> bool { seat() / SEATS_OF_KIND == kind }
+
+pub fn board_of_seat() -> usize { word_of_process(BOARD).load() + ROOM_OF_SEATS }
 
 pub fn board_for_seats(bytes: usize) -> (usize, usize) { seats_and(bytes, 0) }
 
-fn seats_and(bytes: usize, more: usize) -> (usize, usize) {
-    let (test, count) = (word_of_process(TEST_AT_WORK).load(), word_of_process(ALL_TESTS).load())
-    if test == 0 || bytes > ROOM_OF_BOARD || count > ROOM_OF_SEATS / 64 { return (0, 0) }
-    let (shared, section) = share_with_workers(ROOM_OF_SEATS + more)
-    if shared < 0 { return (0, 0) }
-    int_to_ptr<usize>(shared as usize + ROOM_OF_BOARD).add(1).store(test)
-    (shared as usize, section)
+pub fn room_for_seats(bytes: usize) -> (usize, usize) {
+    const ONLY_RESERVED: usize = 0x400_0000
+    seats_and(bytes, ONLY_RESERVED)
 }
 
-pub fn start_seat(section: usize, seat: usize) -> isize {
-    let log = inheritable(2)
+pub fn forget_board(board: usize, section: usize) {
+    if section == 0 { return }
+    windows_call("UnmapViewOfFile@kernel32", [board - ROOM_OF_SEATS])
+    close(section)
+}
+
+fn seats_and(bytes: usize, how: usize) -> (usize, usize) {
+    let (test, count) = (word_of_process(TEST_AT_WORK).load(), word_of_process(ALL_TESTS).load())
+    if test == 0 || count > ROOM_OF_SEATS / 64 { return (0, 0) }
+    let (shared, section) = shared_section(ROOM_OF_SEATS + bytes, how)
+    if shared < 0 { return (0, 0) }
+    if how != 0 { commit(shared as usize, ROOM_OF_SEATS) }
+    int_to_ptr<usize>(shared as usize).add(1).store(test)
+    (shared as usize + ROOM_OF_SEATS, section)
+}
+
+pub fn start_seat(section: usize, seat: usize, log: usize) -> isize {
+    let log = inheritable(log)
     let child = start_worker(section, log | seat << 32)
     if log != 0 { close(log) }
     child
@@ -3270,14 +3281,48 @@ pub fn start_worker(section: usize, words: usize) -> isize {
     let line = windows_call("GetCommandLineW@kernel32", []) as usize
     windows_call("SetEnvironmentVariableW@kernel32", [name, slice_ptr(text).address()])
     let (input, output) = (inheritable(0), inheritable(1))
-    let made = create_process(at, line, 0, 0, [input, output, log], section, 0, 0, 0)
+    let job = job_of_workers()
+    let made = create_process(at, line, 0, 0, [input, output, log], section, job, 0, 0)
     windows_call("SetEnvironmentVariableW@kernel32", [name, 0])
     if input != 0 { close(input) }
     if output != 0 { close(output) }
     made.0
 }
 
-pub fn wait_for_worker(workers: [isize], code: usize) -> isize {
+fn job_of_workers() -> usize {
+    const LIMITS: usize = 9
+    const ENDS_WITH_US: u64 = 0x2000
+    const OTHERS_STAY_OUT: u64 = 0x1000
+    let word = word_of_process(JOB_OF_WORKERS)
+    if word.load() != 0 { return word.load() }
+    let job = windows_call("CreateJobObjectW@kernel32", [0, 0]) as usize
+    if job == 0 { return 0 }
+    var limits = [0u64; 18]
+    limits[2] = ENDS_WITH_US | OTHERS_STAY_OUT
+    windows_call("SetInformationJobObject@kernel32", [
+        job,
+        LIMITS,
+        slice_ptr(limits).address(),
+        144
+    ])
+    word.store(job)
+    job
+}
+
+fn as_a_signal(code: u32) -> i32 {
+    match code {
+        0 => 0
+        ENDED_BY_ALARM => 14
+        0xc000_0005 | 0xc000_0006 | 0xc000_00fd => 11
+        0xc000_001d | 0xc000_0096 => 4
+        0xc000_0094 | 0xc000_0095 => 8
+        0xc000_013a => 2
+        1..=255 => (code << 8) as i32
+        _ => 6
+    }
+}
+
+pub fn wait_for_worker(workers: [isize]) -> (isize, i32) {
     var handles = [0usize; MOST_HANDLES]
     var n = 0usize
     for worker in workers {
@@ -3285,17 +3330,18 @@ pub fn wait_for_worker(workers: [isize], code: usize) -> isize {
         handles[n] = worker as usize
         n += 1
     }
-    if n == 0 { return NOT_FOUND }
+    if n == 0 { return (NOT_FOUND, 0) }
     let first = windows_call("WaitForMultipleObjects@kernel32", [
         n,
         slice_ptr(handles).address(),
         0,
         0xffff_ffff
     ]) as u32 as usize
-    if first >= n { return last_error() }
-    windows_call("GetExitCodeProcess@kernel32", [handles[first], code])
+    if first >= n { return (last_error(), 0) }
+    var code = 0u32
+    windows_call("GetExitCodeProcess@kernel32", [handles[first], addr_of_mut(mut code).address()])
     close(handles[first])
-    handles[first] as isize
+    (handles[first] as isize, as_a_signal(code))
 }
 
 pub fn hidden_file() -> isize {

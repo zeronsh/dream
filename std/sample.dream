@@ -630,16 +630,12 @@ impl Trial {
         if self.section == 0 { return -1 }
         self.block.add(WORK).store(work)
         self.block.add(QUIET).store(quiet as usize)
-        windows.start_seat(self.section, windows.SEAT_OF_A_LAW)
+        windows.start_seat(self.section, windows.FOR_A_LAW * windows.SEATS_OF_KIND, 2)
     }
     fn ends(self, child: isize) -> i32 {
+        if on_windows() { return windows.wait_for_worker([child]).1 }
         var code = 0i32
-        let place = addr_of_mut(mut code).address()
-        if on_windows() {
-            windows.wait_for_worker([child], place)
-        } else {
-            while sys.wait_for_child(child as usize, place) == -4 {}
-        }
+        while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == -4 {}
         code
     }
     fn outcome(self, quiet: bool, work: usize, law: fn()) -> usize
@@ -784,16 +780,21 @@ impl Shrinking {
     }
 }
 
+fn of_seats(bytes: usize) -> (usize, usize) {
+    let (shared, section) = windows.board_for_seats(bytes)
+    if shared != 0 { (shared, section) } else { (sys.map_private(bytes) as usize, 0) }
+}
+
 fn block_of_choices() -> (usize, usize) {
     let bytes = (HEADER + 2 * MOST_CHOICES) * 8
-    if on_windows() { return windows.block_for_a_law(bytes) }
+    if on_windows() { return of_seats(bytes) }
     (sys.map_shared(bytes) as usize, 0)
 }
 
 fn works_if_asked(seed: u64, law: fn())
     needs Alloc
 {
-    let at = windows.block_of_a_law()
+    let (at, _) = windows.begin_seat(windows.FOR_A_LAW)
     if at == 0 { return }
     let block = int_to_ptr<usize>(at)
     if block.add(QUIET).load() != 0 { sys.become(silence(), 2) }
@@ -826,7 +827,7 @@ pub fn run(name: str, law: fn())
         if said * 100 < cases {
             panic("the law `{name}` says something about only {said} of {cases} random cases")
         }
-        if on_windows() { windows.forget_law(shared, section) }
+        if on_windows() { windows.forget_board(shared, section) }
         return
     }
     trial.keep(trial.made())

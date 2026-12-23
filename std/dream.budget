@@ -48,9 +48,9 @@ std.rt 93
 std.runloop 14
 std.sample 87
 std.screen 79
-std.seal 5
+std.seal 4
 std.shared 34
-std.sim 33
+std.sim 28
 std.simd 4
 std.slice 8
 std.sort 54

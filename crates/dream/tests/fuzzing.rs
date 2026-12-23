@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", windows))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -81,6 +81,77 @@ fn mistakes_in_tests_with_parameters_are_explained() {
     }
 }
 
+const ENDINGS: &str = "fn deep(n: u64) -> u64 { if n == 0 { 0 } else { deep(n - 1) + n % 7 } }
+
+test \"never ends\"(x: u8) {
+    var y = x
+    while y == 77 { y = y / 1 }
+}
+
+test \"ends the program\"(x: u8) {
+    if x == 79 { Proc.exit(0) }
+}
+
+test \"ends the program badly\"(x: u8) {
+    if x == 78 { Proc.exit(1) }
+}
+
+test \"goes too deep\"(x: u16) {
+    if x > 60000 { expect deep(1 << 40) == 1 }
+}
+
+test \"fine\"(x: u8) {
+    expect x as u32 < 256
+}
+";
+
+#[test]
+fn a_case_that_ends_the_program_or_never_ends_is_told() {
+    let dir = place("endings", "fine.dream");
+    std::fs::write(dir.join("endings.dream"), ENDINGS).unwrap();
+    let (said, passed) = ran(&dir, &["test", "--fuzz=2", "endings.dream"]);
+    assert!(!passed && said.contains("1 passed, 4 failed"), "{said}");
+    for wanted in ["@case(77)\n  it takes longer than 5 seconds", "@case(79)\n  it ends the program, with status 0", "@case(78)\n  it ends the program, with status 1", "@case(60001)\npanic: stack overflow"] {
+        assert!(said.contains(wanted), "{wanted}\n{said}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_for_windows_starts_itself_again_for_its_cases() {
+    let dir = place("windows", "found.dream");
+    let wine = || {
+        let mut c = Command::new("wine");
+        c.current_dir(&dir).env("WINEPREFIX", dir.join("prefix")).env("WINEDEBUG", "-all").env_remove("DREAM_DIAGNOSTICS").env_remove("DISPLAY");
+        c
+    };
+    if wine().args(["cmd", "/c", "exit"]).output().is_err() {
+        return;
+    }
+    let world = "use std.sim\n\ntest \"worlds\" {\n    sim.each_seed(200, |w| { expect w.roll(50) != 7 })\n}\n";
+    std::fs::write(dir.join("worlds.dream"), world).unwrap();
+    std::fs::write(dir.join("endings.dream"), ENDINGS.replace("deep(1 << 40)", "deep(1)")).unwrap();
+    for (program, seconds, wanted) in [
+        ("found", "10", &["0 passed, 2 failed", "@case(b\"DREAMBOX\\xef\\xbe\\xad\\xde\\xcb\\xd5\")", "@case(\"magic\", 77123)"][..]),
+        ("endings", "2", &["2 passed, 3 failed", "@case(77)\n  it takes longer than 5 seconds", "@case(79)\n  it ends the program, with status 0", "@case(78)\n  it ends the program, with status 1"][..]),
+        ("worlds", "", &["0 passed, 1 failed", "seed 35 of 200 fails; `dream test --seed 35:1 ..` runs it again, with chance only in its first 1 decisions"][..]),
+    ] {
+        let file = format!("{program}.exe");
+        let (said, built) = ran(&dir, &["test", "--fuzz", "--target=x86_64-windows", "--no-run", "-o", &file, &format!("{program}.dream")]);
+        assert!(built, "{said}");
+        let mut run = wine();
+        if !seconds.is_empty() {
+            run.env("DREAM_FUZZ", seconds);
+        }
+        let o = run.arg(&file).args((program == "found").then_some("number")).output().unwrap();
+        let said = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).replace("\r\n", "\n");
+        for wanted in wanted {
+            assert!(!o.status.success() && said.contains(wanted), "{wanted}\n{said}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn a_run_of_a_simulated_world_that_a_signal_ends_says_so() {
     let dir = place("ended", "fine.dream");

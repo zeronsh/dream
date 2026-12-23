@@ -50,13 +50,8 @@ const VISITS_AT: usize = PLACES_AT + MOST_PLACES * 32
 const KEYS_AT: usize = VISITS_AT + MOST_STATES * 4
 const CODE_AT: usize = KEYS_AT + MOST_STATES * 8
 const CODE_BYTES: usize = 1 << 20
-const ARCHIVE_BYTES: usize = CODE_AT + CODE_BYTES
-
 @internal
-pub fn new_archive() -> usize {
-    let at = sys.map_shared(ARCHIVE_BYTES)
-    if sys.failed(at) { 0 } else { at as usize }
-}
+pub const ARCHIVE_BYTES: usize = CODE_AT + CODE_BYTES
 
 fn head(archive: usize) -> ptr<Head> { int_to_ptr<Head>(archive) }
 

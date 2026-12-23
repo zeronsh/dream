@@ -605,6 +605,9 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     if o.target.is_wasm() && (o.fuzz || o.orders || o.coverage) {
         return Err("`--fuzz`, `--orders` and `--coverage` need a program that runs here, not one for WebAssembly".into());
     }
+    if o.orders && o.target.os != Os::Linux {
+        return Err("`--orders` needs a program for Linux: it goes back to every point where threads could have gone on differently, and only there a program can be copied while it runs".into());
+    }
     if o.coverage && (o.engine == Engine::Interpreter || o.target.os == Os::Windows) {
         return Err("`--coverage` needs a program that runs here: it knows neither `--interp` nor Windows".into());
     }
