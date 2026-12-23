@@ -34,6 +34,7 @@ pub struct Node {
     pub hides: bool,
     pub computes: bool,
     pub nests: bool,
+    pub is_macro: bool,
 }
 
 #[derive(Default)]
@@ -90,7 +91,7 @@ impl Mentions {
             };
             let lends = a.attrs[item.attrs].iter().any(|x| x.name.sym == sym::LENDS);
             let computes = lends || a.tokens[head.clone()].iter().any(|t| matches!(t.kind, TokenKind::Eq | TokenKind::Semi));
-            self.nodes.push(Node { ast: index, item: id, def: def(id).unwrap_or(DefId::NONE), outer: outer.unwrap_or(u32::MAX), hides: expands(a, id), computes, nests: false });
+            self.nodes.push(Node { ast: index, item: id, def: def(id).unwrap_or(DefId::NONE), outer: outer.unwrap_or(u32::MAX), hides: expands(a, id), computes, nests: false, is_macro: matches!(item.kind, ItemKind::Fn(f) if f.flavor == FnFlavor::Macro) });
             by[tokens].fill(By::new(at, false));
             by[head].fill(By::new(at, true));
             open.push(at);
@@ -134,7 +135,7 @@ impl Known {
         s.mentions = all;
     }
 
-    pub(crate) fn users(&self, d: DefId) -> Option<Vec<DefId>> {
+    pub(crate) fn users(&self, d: DefId, is_as_it_was: bool) -> Option<Vec<DefId>> {
         let m = &self.0.mentions;
         let mut users = FxHashSet::default();
         for by in m.of(plain(self.0.p.defs[d].name)) {
@@ -146,7 +147,7 @@ impl Known {
                 continue;
             }
             match self.0.p.defs[n.def].kind {
-                _ if n.hides || n.nests || by.in_header() && n.computes => return None,
+                _ if n.hides || n.nests || by.in_header() && n.computes && !(n.is_macro && is_as_it_was) => return None,
                 DefKind::Struct | DefKind::Enum => {}
                 DefKind::Fn | DefKind::Test | DefKind::Law => _ = users.insert(n.def),
                 _ => return None,

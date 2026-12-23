@@ -32,7 +32,7 @@ impl Judge<'_> {
     }
     fn by_place(&self, program: &Program, found: &[(DefId, Diag)]) -> Vec<Diag> {
         let mut found: Vec<_> = found.iter().collect();
-        found.sort_by_cached_key(|f| program.defs.get(f.0).map(|d| self.sources.settled_span(d.span)));
+        found.sort_by_cached_key(|f| program.defs.get(f.0).map(|d| (self.sources.settled_span(d.span), d.span.lo)));
         found.into_iter().map(|f| f.1.clone()).collect()
     }
     pub fn uncaused<'d>(&self, diags: impl IntoIterator<Item = &'d Diag>) -> Vec<Diag> {
@@ -49,7 +49,8 @@ impl Judge<'_> {
     }
 
     pub fn bodies(&mut self, program: &mut Program, found: &mut Found, unfinished: Option<&[DefId]>, borrow: impl FnOnce(&Program, &[DefId]) -> Owned, prove: impl FnOnce(&mut Program, &[DefId], &mut Found) -> Option<()>) -> Option<Judged> {
-        let news = self.settled(self.uncaused(found.headers.iter().chain(&found.checked).map(|f| &f.1)));
+        let told = [&found.headers, &found.checked].map(|f| self.by_place(program, f)).concat();
+        let news = self.settled(self.uncaused(&told));
         if diagnostics::hold(dream_sema::arrange(news, self.shown_in()), self.shown_in()) {
             self.damage.add(found.headers.iter().chain(&found.checked).map(|f| &f.1), Stage::Expanded, self.asts, self.sources);
         }

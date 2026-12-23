@@ -39,13 +39,13 @@ pub(crate) fn with_users(known: &Known, bodies: &[Rewritten], left_out: &[DefId]
         if !may_change(&known.0.p, r.def) {
             return None;
         }
-        for user in known.users(r.def)? {
+        for user in known.users(r.def, false)? {
             all.push(as_it_was(user));
         }
     }
     for d in left_out {
         all.push(as_it_was(*d));
-        all.extend(known.users(*d)?.into_iter().map(as_it_was));
+        all.extend(known.users(*d, true)?.into_iter().map(as_it_was));
     }
     let mut seen = dream_base::FxHashSet::default();
     all.retain(|r| seen.insert(r.def));

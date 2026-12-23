@@ -1781,6 +1781,21 @@ fn edits_of_files_that_once_differed_equal_clean_builds() {
 }
 
 #[test]
+fn errors_in_the_code_of_a_macro_do_not_start_over() {
+    let dir = fresh("edits-macro-errors");
+    let text = "macro steps(args: Tokens) -> Code {\n    let name = args[0]\n    quote {\n        fn step_0(x: $name) -> i64 { x.two() }\n        fn step_1(x: $name) -> i64 { x.one() }\n        fn step_2(x: $name) -> i64 { step_0(x) + x.one() }\n        fn step_3(x: $name) -> i64 { x.one() }\n        fn step_4(x: $name) -> i64 { step_0(x) + x.one() }\n        fn step_5(x: $name) -> i64 { x.one() }\n        fn step_6(x: $name) -> i64 { step_0(x) + x.one() }\n    }\n}\n\nstruct Thing { a: i64 }\n\nsteps! { Thing }\n\nfn other() -> i64 { 1 }\n\nfn main() {}\n";
+    for how in [MODES[0], MODES[2]] {
+        for n in 1..5 {
+            save(&dir, &vec![("main.dream".into(), text.replace("{ 1 }", &format!("{{ {n} }}")))]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+            assert!(reused == clean && clean.code == Some(1), "{how:?}, step {n}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            assert!(reused.quick || n < 3, "{how:?}, step {n}: everything was compiled again");
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_damaged_state_is_not_used() {
     let dir = fresh("edits-state");
     let mut r = Rng::new(5);
