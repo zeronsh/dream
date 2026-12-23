@@ -1,6 +1,6 @@
 use dream_a64::decode::decode;
 use dream_codegen::{Ctx, compile};
-use dream_cpu::Cpu;
+use dream_cpu::{Cpu, Feature};
 use dream_interp::fuzz::{Config, generate};
 use dream_ir::parse::parse_module;
 use dream_ir::{Inst, Sym, verify};
@@ -65,7 +65,16 @@ fn a_store_that_loses_its_place_is_tried_again() {
 }
 
 fn text_of(code: &Code) -> Vec<String> {
-    code.bytes.chunks(4).map(|w| decode(u32::from_le_bytes(w.try_into().unwrap())).map_or("?".into(), |d| d.text(0))).collect()
+    let words: Vec<u32> = code.bytes.chunks(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect();
+    let mut is_data = vec![false; words.len()];
+    for (k, w) in words.iter().enumerate().filter(|(_, w)| **w & 0x3b00_0000 == 0x1800_0000) {
+        let from = k as i64 + ((*w << 8) as i32 >> 13) as i64;
+        let long = if w >> 26 & 1 != 0 { 1 << (w >> 30) } else { 1 + (w >> 30 & 1) as usize };
+        if let Some(d) = usize::try_from(from).ok().and_then(|from| is_data.get_mut(from..from + long)) {
+            d.fill(true);
+        }
+    }
+    words.iter().zip(is_data).map(|(w, is_data)| if is_data { None } else { decode(*w) }.map_or("?".into(), |d| d.text(0))).collect()
 }
 fn check_calls(code: &Code) -> Result<(), String> {
     for r in code.relocs.iter().filter(|r| r.kind == RelocKind::Branch26) {
@@ -80,6 +89,29 @@ fn check_calls(code: &Code) -> Result<(), String> {
     match (0..all.len()).find(|k| all[*k].starts_with("blr ") || all[*k].starts_with("br ") && !jumps(*k)) {
         Some(k) if !code.has_indirect_calls => Err(format!("`{}` is not reported", all[k])),
         _ => Ok(()),
+    }
+}
+fn check_needs(code: &Code, cpu: &Cpu) -> Result<(), String> {
+    const NEEDS: [(Feature, &[&str]); 3] = [
+        (Feature::Lse, &["cas", "swp", "ldadd", "ldset", "ldclr", "ldeor", "ldsmax", "ldsmin", "ldumax", "ldumin", "stadd", "stset", "stclr", "steor"]),
+        (Feature::Rcpc, &["ldapr"]),
+        (Feature::DotProd, &["udot", "sdot"]),
+    ];
+    let all = text_of(code);
+    match NEEDS.iter().filter(|n| !cpu.features.has(n.0)).find_map(|n| all.iter().find(|l| n.1.iter().any(|name| l.starts_with(name)))) {
+        Some(l) => Err(format!("{} does not have `{l}`", cpu.name)),
+        None => Ok(()),
+    }
+}
+fn check_places(code: &Code) -> Result<(), String> {
+    let end = code.bytes.len() as u32;
+    if !code.lines.is_sorted_by(|a, b| a.0 < b.0) || code.lines.last().is_some_and(|l| l.0 >= end) {
+        return Err(format!("{:?} are no places in {end} bytes", code.lines));
+    }
+    let all = text_of(code);
+    match code.traps.iter().find(|t| t.0 >= end || !all[t.0 as usize / 4].starts_with("brk ")) {
+        Some(t) => Err(format!("no trap at {:#x}", t.0)),
+        None => Ok(()),
     }
 }
 fn check_record(code: &Code) -> Result<(), String> {
@@ -116,12 +148,12 @@ fn amount(line: &str) -> u32 {
 fn frames_and_calls_are_what_the_code_says_of_itself() {
     let (mut records, mut without) = (0, 0);
     for seed in 0..400 {
-        let c = generate(seed, &Config { stacks: false, ..Config::native(seed) });
-        for (id, f) in c.module.bodies.iter_enumerated().filter(|(_, f)| !f.as_ref().unwrap().insts.iter().any(|i| matches!(i.op, Inst::Digest(..)))) {
+        let c = generate(seed, &Config { stacks: false, digests: false, ..Config::native(seed) });
+        for (id, f) in c.module.bodies.iter_enumerated() {
             let cpu = Cpu::named(if seed % 2 == 0 { "apple-m1" } else { "armv8-a" }).unwrap();
             let target = if seed % 2 == 0 { Target::A64_MACOS } else { Target::A64_LINUX };
             let code = compile(&c.module, id, f.as_ref().unwrap(), &Ctx { cpu, check: true, target, withheld_registers: seed as u32 % 13, ..Ctx::default() });
-            check_calls(&code).and_then(|_| check_record(&code)).unwrap_or_else(|e| panic!("seed {seed}: @{}: {e}", c.module.decls[id].name));
+            check_calls(&code).and_then(|_| check_record(&code)).and_then(|_| check_needs(&code, cpu)).and_then(|_| check_places(&code)).unwrap_or_else(|e| panic!("seed {seed}: @{}: {e}", c.module.decls[id].name));
             *(if code.unwind >> 24 == 2 { &mut without } else { &mut records }) += 1;
         }
     }

@@ -3,7 +3,7 @@ use super::*;
 impl Gen<'_> {
     pub(super) fn rare(&mut self, depth: usize) -> bool {
         let nest = depth < 4 && self.f.blocks.len() < 120;
-        match self.r.below(20) {
+        match self.r.below(21) {
             0..=2 if nest => return self.exhaustive_switch(depth),
             3..=5 if self.c.vectors && self.c.masks => self.merged(),
             6 if self.c.vectors => self.constant_flags(),
@@ -12,6 +12,7 @@ impl Gen<'_> {
             10 | 11 if self.c.vectors => self.widened_lanes(),
             12 | 13 if self.c.vectors => self.placed_lane(),
             14 | 15 if self.c.memory => return self.changed_after_the_test(depth, nest),
+            19 => self.widened_product(),
             16..=18 => return self.long_number(depth, nest),
             _ => self.awkward_factor(),
         }
@@ -165,6 +166,24 @@ impl Gen<'_> {
         let op = self.r.pick(&[CastOp::Zext, CastOp::Sext]);
         self.raw(Inst::Cast(op, ty, x))
     }
+    fn widened_product(&mut self) {
+        let narrow = self.r.pick(&[Type::I8, Type::I16, Type::I32, Type::I32]);
+        let how = self.r.pick(&[CastOp::Zext, CastOp::Sext]);
+        let [a, b] = [0; 2].map(|_| {
+            let x = self.operand(Type::I64);
+            let x = self.raw(Inst::Cast(CastOp::Trunc, narrow, x));
+            let how = if self.r.chance(90) { how } else { CastOp::Sext };
+            self.raw(Inst::Cast(how, Type::I64, x))
+        });
+        let mut v = self.raw(Inst::Bin(BinOp::Mul, a, b));
+        if self.r.chance(60) {
+            let (base, op) = (self.operand(Type::I64), self.r.pick(&[BinOp::Add, BinOp::Sub]));
+            let (a, b) = if self.r.chance(70) { (base, v) } else { (v, base) };
+            v = self.raw(Inst::Bin(op, a, b));
+        }
+        self.keep(v);
+    }
+
     fn widened_lanes(&mut self) {
         let ty = self.some_vector();
         let s = ty.scalar();

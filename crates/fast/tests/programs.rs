@@ -1028,6 +1028,162 @@ fn values_survive_a_large_frame_that_is_built_late() {
 }
 
 #[test]
+fn a_global_that_is_less_aligned_than_what_is_read_from_it() {
+    let bytes: String = (1..=24u8).map(|b| format!("{b:02x}")).collect();
+    for lead in 1..8 {
+        for (ty, at) in [("i64", 0), ("i64", 8), ("i32", 4), ("i32x4", 0), ("i16", 2)] {
+            let read = if ty == "i32x4" { "  v4 = reduce.xor v3\n  v5 = zext.i64 v4\n" } else if ty == "i64" { "  v5 = add v3, v3\n" } else { "  v5 = zext.i64 v3\n" };
+            agrees(&format!(
+                "global $lead align 1 x{}
+global $odd align 1 x{bytes}
+func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = global $lead+0
+  v2 = global $odd+0
+  v3 = load.{ty} v2 + {at} align 1
+{read}  v6 = load.i8 v1 + 0 align 1
+  v7 = zext.i64 v6
+  v8 = add v5, v7
+  ret v8
+}}
+",
+                "07".repeat(lead)
+            ));
+        }
+    }
+}
+
+#[test]
+fn neighbours_in_memory_are_read_where_the_code_reads_them() {
+    for (first, second) in [("add v1, v1", "mul v1, v2"), ("mul v1, v2", "add v1, v1")] {
+        agrees(&format!(
+            "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64 v0 + 16 align 8
+  v2 = load.i64 v0 + 24 align 8
+  v3 = cmp.slt v1, v2
+  br v3, b1, b2
+b1:
+  v4 = {first}
+  store v4, v0 + 32 align 8
+  v5 = load.i64 v0 + 0 align 8 volatile
+  jump b3(v5)
+b2:
+  v6 = {second}
+  store v6, v0 + 40 align 8
+  v7 = load.i64 v0 + 0 align 8 volatile
+  jump b3(v7)
+b3(v8: i64):
+  v9 = load.i64 v0 + 8 align 8
+  v10 = add v8, v9
+  ret v10
+}}
+"
+        ));
+    }
+    for n in [3, 5, 7, 8, 9, 12, 13, 16, 17, 24, 31, 32] {
+        for (at, flip) in [(0, 1), (0, 128), (n - 1, 1), (n / 2, 64), (0, 0)] {
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = addr v0 + 256
+  v2 = iconst.i64 {n}
+  memcopy v1, v0, v2 align 8
+  v3 = load.i8 v1 + {at} align 1
+  v4 = iconst.i8 {flip}
+  v5 = xor v3, v4
+  store v5, v1 + {at} align 1
+  v6 = memeq v0, v1, v2
+  v7 = zext.i64 v6
+  ret v7
+}}
+"
+            ));
+        }
+    }
+}
+
+#[test]
+fn masks_leave_the_function_or_meet_masks_of_another_shape() {
+    let start = "  v1 = load.i8x16 v0 + 0 align 1\n  v2 = load.i8x16 v0 + 16 align 1\n  v3 = load.i32x4 v0 + 32 align 1\n  v4 = load.i32x4 v0 + 48 align 1\n";
+    for body in [
+        "  v5 = movemask v1\n  ret v5\n",
+        "  v5 = movemask v1\n  v6 = iconst.i32 -1\n  v7 = add v5, v6\n  ret v7\n",
+        "  v5 = movemask v1\n  v6 = not v5\n  ret v6\n",
+        "  v5 = movemask v1\n  v6 = iconst.i32 65535\n  v7 = xor v5, v6\n  v8 = ctz v7\n  ret v8\n",
+        "  v5 = cmp.eq v1, v2\n  v6 = movemask v5\n  v7 = ctz v6\n  ret v7\n",
+        "  v5 = cmp.eq v1, v2\n  v6 = movemask v5\n  v7 = movemask v2\n  v8 = iconst.i32 0\n  v9 = cmp.ne v7, v8\n  br v9, b1, b2\nb1:\n  v10 = ctz v6\n  ret v10\nb2:\n  ret v8\n",
+        "  v5 = cmp.eq v1, v2\n  v6 = movemask v5\n  v7 = iconst.i32 0\n  v8 = cmp.eq v6, v7\n  br v8, b1, b2\nb1:\n  v9 = ctz v6\n  ret v9\nb2:\n  ret v7\n",
+        "  v5 = movemask v1\n  v6 = iconst.i32 0\n  v7 = cmp.slt v3, v4\n  v8 = extract v3, 0\n  v9 = cmp.sgt v8, v6\n  br v9, b1, b2\nb1:\n  jump b3(v5)\nb2:\n  v10 = movemask v7\n  jump b3(v10)\nb3(v11: i32):\n  v12 = iconst.i32 15\n  v13 = cmp.eq v11, v12\n  v14 = cmp.eq v11, v6\n  v15 = xor v13, v14\n  v16 = zext.i32 v15\n  ret v16\n",
+        "  v5 = cmp.eq v3, v3\n  v6 = cmp.eq v1, v1\n  v7 = iconst.i32 0\n  v8 = extract v3, 0\n  v9 = cmp.sgt v8, v7\n  br v9, b1, b2\nb1:\n  v10 = movemask v6\n  jump b3(v10)\nb2:\n  v11 = movemask v5\n  jump b3(v11)\nb3(v12: i32):\n  v13 = iconst.i32 65535\n  v14 = cmp.eq v12, v13\n  v15 = zext.i32 v14\n  ret v15\n",
+        "  v5 = movemask v1\n  jump b1(v5)\nb1(v6: i32):\n  v7 = ctz v6\n  v8 = iconst.i32 -1\n  v9 = add v6, v8\n  v10 = and v6, v9\n  v11 = iconst.i32 0\n  v12 = cmp.ne v10, v11\n  br v12, b1(v10), b2\nb2:\n  ret v7\n",
+    ] {
+        agrees(&format!("func @mask(v0: ptr) -> i32 noinline {{\nb0:\n{start}{body}}}\nfunc @main(v0: ptr) -> i64 {{\nb0:\n  v1 = call @mask(v0)\n  v2 = zext.i64 v1\n  ret v2\n}}\n"));
+    }
+    for (first, second, by) in [("v1", "v2", 16), ("v3", "v4", 16), ("v3", "v4", 4), ("v1", "v4", 16)] {
+        for (join, wide) in [("or", "i64"), ("add", "i64"), ("or", "i32")] {
+            let whole = if wide == "i64" { "  v11 = add v10, v10\n" } else { "  v11 = zext.i64 v10\n" };
+            let widened = if wide == "i64" { "  v7 = zext.i64 v5\n  v8 = zext.i64 v6\n" } else { "  v14 = iconst.i32 0\n  v7 = or v5, v14\n  v8 = or v6, v14\n" };
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 {{\nb0:\n{start}  v5 = movemask {first}\n  v6 = movemask {second}\n{widened}  v12 = iconst.{wide} {by}\n  v9 = shl v8, v12\n  v10 = {join} v7, v9\n{whole}  ret v11\n}}\n"
+            ));
+        }
+    }
+}
+
+#[test]
+fn what_lies_above_a_narrow_value_never_counts() {
+    for (narrow, how) in [("i8", "zext"), ("i8", "sext"), ("i16", "zext"), ("i16", "sext"), ("i32", "zext"), ("i32", "sext")] {
+        for last in ["v8 = blackbox v7", "v8 = add v7, v1", "v8 = sub v1, v7"] {
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = load.i64 v0 + 8 align 8
+  v3 = trunc.{narrow} v1
+  v4 = trunc.{narrow} v2
+  v5 = {how}.i64 v3
+  v6 = {how}.i64 v4
+  v7 = mul v5, v6
+  {last}
+  ret v8
+}}
+"
+            ));
+        }
+    }
+    let load = "  v1 = load.i64 v0 + 0 align 8\n  v2 = load.i16x8 v0 + 16 align 8\n  v3 = load.i32x4 v0 + 32 align 8\n  v4 = load.i8x8 v0 + 48 align 8\n  v5 = load.i8x16 v0 + 56 align 8\n  v6 = load.i32x2 v0 + 72 align 8\n";
+    for (ty, body) in [
+        ("i32x4", "  v10 = trunc.i32 v1\n  v11 = iconst.i32 0\n  v12 = splat.i32x4 v11\n  v9 = insert v12, v10, 0\n"),
+        ("i32x2", "  v10 = trunc.i32 v1\n  v11 = iconst.i32 0\n  v12 = splat.i32x2 v11\n  v9 = insert v12, v10, 0\n"),
+        ("i64", "  v10 = extract v2, 0\n  v9 = zext.i64 v10\n"),
+        ("i64", "  v10 = extract v5, 0\n  v9 = zext.i64 v10\n"),
+        ("i32", "  v10 = extract v2, 0\n  v11 = extract v2, 1\n  v12 = cmp.ult v10, v11\n  v9 = zext.i32 v12\n"),
+        ("i16x8", "  v10 = zext.i16x8 v4\n  v9 = sub v10, v2\n"),
+        ("i16x8", "  v10 = zext.i16x8 v4\n  v9 = sub v2, v10\n"),
+        ("i16x8", "  v10 = sext.i16x8 v4\n  v9 = sub v10, v2\n"),
+        ("i32x4", "  v10 = popcnt v3\n  v11 = trunc.i32 v1\n  v12 = splat.i32x4 v11\n  v9 = sub v12, v10\n"),
+        ("i16x8", "  v10 = popcnt v2\n  v9 = sub v2, v10\n"),
+        ("i16x8", "  v10 = popcnt v2\n  v9 = and v2, v10\n"),
+        ("f32x2", "  v10 = shuffle v3, v3, x0203\n  v9 = sitofp.f32x2 v10\n"),
+        ("f64x2", "  v10 = shuffle v3, v3, x0203\n  v9 = sitofp.f64x2 v10\n"),
+        ("i32x2", "  v10 = shuffle v3, v3, x0203\n  v9 = neg v10\n"),
+        ("i8x4", "  v10 = iconst.i32 8\n  v11 = splat.i32x4 v10\n  v12 = lshr v3, v11\n  v9 = trunc.i8x4 v12\n"),
+        ("i8x4", "  v10 = iconst.i32 5\n  v11 = splat.i32x4 v10\n  v12 = ashr v3, v11\n  v9 = trunc.i8x4 v12\n"),
+        ("i16x8", "  v10 = iconst.i16 3\n  v11 = splat.i16x8 v10\n  v12 = lshr v2, v11\n  v13 = trunc.b1x8 v12\n  v9 = zext.i16x8 v13\n"),
+        ("i32x2", "  v10 = trunc.b1 v1\n  v11 = neg v6\n  v9 = select v10, v11, v6\n"),
+        ("i32x4", "  v10 = trunc.b1 v1\n  v11 = not v3\n  v9 = select v10, v3, v11\n"),
+        ("i32x2", "  v10 = iconst.i32 65535\n  v11 = trunc.i16x2 v6\n  v12 = zext.i32x2 v11\n  v13 = trunc.i32 v1\n  v14 = and v13, v10\n  v15 = splat.i32x2 v14\n  v9 = mul v12, v15\n"),
+        ("i32x4", "  v10 = iconst.i32 65535\n  v11 = trunc.i16x4 v3\n  v12 = zext.i32x4 v11\n  v13 = trunc.i32 v1\n  v14 = and v13, v10\n  v15 = splat.i32x4 v14\n  v9 = mul v12, v15\n"),
+        ("i16x8", "  v10 = extract v4, 1\n  v11 = splat.i8x8 v10\n  v12 = shuffle v11, v11, x0001020304050607\n  v13 = shuffle v5, v5, x08090a0b0c0d0e0f\n  v14 = sext.i16x8 v12\n  v15 = sext.i16x8 v13\n  v9 = mul v14, v15\n"),
+        ("i8x16", "  v10 = iconst.i8 31\n  v11 = splat.i8x16 v10\n  v12 = and v5, v11\n  v13 = bitcast.i8x16 v2\n  v9 = shufbytes v13, v12\n"),
+        ("i8x8", "  v10 = shuffle v4, v4, x0100030205040706\n  v11 = bitcast.i8x8 v6\n  v9 = shuffle v10, v11, x0109030b050d070f\n"),
+    ] {
+        agrees(&format!("func @main(v0: ptr) -> i64 {{\nb0:\n{load}{body}  store v9, v0 + 96 align 8\n  v20 = load.{ty} v0 + 96 align 8\n  store v20, v0 + 128 align 8\n  v21 = iconst.i64 0\n  ret v21\n}}\n"));
+    }
+}
+
+#[test]
 fn a_function_that_brings_its_own_stack_sees_the_top_it_was_given() {
     let text = "global $away align 64 writable x zero 65536
 func @deep(v0: i64, v1: ptr) -> i64 noinline ownstack {
@@ -1495,7 +1651,7 @@ fn walks_over_the_bits_of_a_mask() {
             let start = if flip {
                 format!("  v8 = not v7\n  v9 = iconst.i32 {all}\n  v10 = and v8, v9\n")
             } else {
-                "  v9 = iconst.i32 0\n  v10 = or v7, v9\n".to_string()
+                String::new()
             };
             let from = if flip { "v10" } else { "v7" };
             for clears in [false, true] {
