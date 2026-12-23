@@ -1744,6 +1744,10 @@ pub fn reciprocal(d: u64) -> u64
     v3 -% (high +% d +% c as u64)
 }
 
+@cold
+@noinline
+fn one_more(q: u64, r: u64, d: u64) -> (u64, u64) { (q +% 1, r -% d) }
+
 @inline
 pub fn divide_two(high: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
     let (q0, q1) = mul_wide(high, v)
@@ -1755,10 +1759,7 @@ pub fn divide_two(high: u64, low: u64, d: u64, v: u64) -> (u64, u64) {
         q -%= 1
         r +%= d
     }
-    if r >= d {
-        q +%= 1
-        r -%= d
-    }
+    if r >= d { return one_more(q, r, d) }
     (q, r)
 }
 

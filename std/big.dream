@@ -244,17 +244,18 @@ impl Natural {
             while r < 0xffff_ffff && (r + 1) * (r + 1) <= x { r += 1 }
             return Natural.of(r)
         }
-        let c = (self.bit_length() - 1) / 2
-        var steps = 64 - (c as u64).leading_zeros()
-        var d = 0usize
-        var a = Natural.of(1)
-        while steps > 0 {
-            steps -= 1
-            let e = d
-            d = c >> steps
-            a = (a << (d - e - 1) as u32) + (self >> (2 * c + 1 - e - d) as u32) / a
+        let v = self.limbs()
+        if v.len == 2 {
+            let by = v[1].leading_zeros() & ~1
+            let high = if by == 0 { v[1] } else { v[1] << by | v[0] >> 64 - by }
+            return Natural.of(root_of_two(high, v[0] << by).0 >> by / 2)
         }
-        if a.square() > self { a - 1 } else { a }
+        let bits = self.bit_length()
+        let by = (bits + 127) / 128 * 128 - bits & ~1
+        if by == 0 { return root_and_rest(self.limbs(), false).0 }
+        let whole = self << by as u32
+        let r = root_and_rest(whole.limbs(), false).0
+        r >> (by / 2) as u32
     }
 
     pub fn root(self, degree: u32) -> Natural
@@ -365,6 +366,54 @@ impl Natural {
             if x < limit { return x }
         }
     }
+}
+
+fn root_of_two(high: u64, low: u64) -> (u64, u64, u64) {
+    let near = (high as f64 * 18446744073709551616.0 + low as f64).sqrt()
+    var r = if near >= 18446744073709549568.0 { u64.MAX } else { near as u64 }
+    let (x, y) = r.mul_full(r)
+    let (e, under) = low.borrowing_sub(x, false)
+    let above = (high -% y -% under as u64) as i64 as f64 * 18446744073709551616.0 + e as f64
+    let more = (above / near * 0.5) as i64
+    r = if more > 0 && r > u64.MAX -% more as u64 { u64.MAX } else { r +% more as u64 }
+    loop {
+        let (x, y) = r.mul_full(r)
+        let (rest, under) = low.borrowing_sub(x, false)
+        let (top, over) = high.borrowing_sub(y, under)
+        if over {
+            r -%= 1
+            continue
+        }
+        if top > r >> 63 || top == r >> 63 && rest > r *% 2 {
+            r +%= 1
+            continue
+        }
+        return (r, rest, top)
+    }
+}
+
+fn root_and_rest(v: [u64], wants_rest: bool) -> (Natural, Natural)
+    needs Alloc
+{
+    if v.len == 2 {
+        let (r, low, high) = root_of_two(v[1], v[0])
+        return (Natural.of(r), Natural.from_limbs([low, high]))
+    }
+    let l = v.len / 4
+    let by = (l * 64) as u32
+    let (s, r) = root_and_rest(v[2 * l..], true)
+    let (q, u) = ((r << by) + Natural.copied(v[l..2 * l])).divide(s << 1)
+    var root = (s << by) + q
+    if !wants_rest && u >= q { return (move root, Natural.of(0)) }
+    var rest = (u << by) + Natural.copied(v[..l])
+    let square = q.square()
+    if rest < square {
+        rest += root
+        root -= 1
+        rest += root
+    }
+    rest -= square
+    (move root, move rest)
 }
 
 impl Clone for Natural {

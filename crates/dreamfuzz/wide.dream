@@ -1,0 +1,119 @@
+use std.wide.{Flag, Wide}
+use std.vec.vec_repeat
+
+fn read<const N: usize>(text: str) -> Wide<N> { Wide.parse(text, 16) else { panic("not a number: {text}") } }
+fn hex<const N: usize>(mut out: String, x: Wide<N>) needs Alloc { out.push_str(x.to_text(16)); out.push_byte(32) }
+fn number(mut out: String, x: usize) needs Alloc { out.push_str("{x} ") }
+fn yes(mut out: String, x: bool) needs Alloc { out.push_str(if x { "1 " } else { "0 " }) }
+fn same<const N: usize>(what: str, a: Wide<N>, b: Wide<N>) { if a != b { panic("{what}: {a} is not {b}") } }
+
+fn all<const N: usize>(mut out: String, first: str, second: str, third: str, k: u64) needs Alloc {
+    let (a, b, m) = (read<N>(first), read<N>(second), read<N>(third))
+    let (sum, over) = a.carrying_add(b, k & 1 == 1)
+    let (rest, under) = a.borrowing_sub(b, k & 1 == 1)
+    hex(mut out, sum)
+    yes(mut out, over)
+    hex(mut out, rest)
+    yes(mut out, under)
+    match a.checked_add(b) {
+        Some(x) => { same("+", x, a + b); same("wrapping +", x, a.wrapping_add(b)) }
+        None => out.push_str("over ")
+    }
+    match a.checked_sub(b) {
+        Some(x) => { same("-", x, a - b); same("wrapping -", x, a.wrapping_sub(b)) }
+        None => out.push_str("under ")
+    }
+    let (low, high) = a.mul_full(b)
+    hex(mut out, low)
+    hex(mut out, high)
+    match a.checked_mul(b) {
+        Some(x) => { same("*", x, a * b); same("wrapping *", x, a.wrapping_mul(b)) }
+        None => out.push_str("over ")
+    }
+    let (short, top) = a.mul_small(k)
+    hex(mut out, short)
+    out.push_str("{top} ")
+    if !b.is_zero() {
+        let (q, r) = a.divide(b)
+        same("/", a / b, q)
+        same("%", a % b, r)
+        hex(mut out, q)
+        hex(mut out, r)
+    }
+    hex(mut out, a & b)
+    hex(mut out, a | b)
+    hex(mut out, a ^ b)
+    hex(mut out, ~a)
+    let by = (k % (N * 64) as u64) as u32
+    hex(mut out, a << by)
+    hex(mut out, a >> by)
+    number(mut out, a.bit_length())
+    number(mut out, a.trailing_zeros())
+    number(mut out, a.count_ones())
+    yes(mut out, a.bit(by as usize))
+    out.push_str(if a < b { "< " } else if a == b { "= " } else { "> " })
+    yes(mut out, a.less(b).reveal())
+    yes(mut out, a.same(b).reveal())
+    yes(mut out, a.nothing().reveal())
+    let flag = a.less(b).either(b.nothing()).both(Flag.of(k & 2 == 0)).opposite()
+    hex(mut out, Wide.chosen(flag, a, b))
+    var (c, d) = (a, b)
+    Wide.swap_when(flag, mut c, mut d)
+    hex(mut out, c)
+    hex(mut out, d)
+    if !m.is_zero() {
+        hex(mut out, a.times_modulo(b, m))
+        let (x, y) = (a % m, b % m)
+        hex(mut out, x.add_modulo(y, m))
+        hex(mut out, x.sub_modulo(y, m))
+        hex(mut out, x.times_modulo(y, m))
+    }
+    out.push_str("{a} ")
+    let base = (k % 35 + 2) as u32
+    let text = a.to_text(base)
+    out.push_str(text)
+    match Wide.parse(text, base) {
+        Some(back) => same("parse", back, a)
+        None => panic("no number of its own text")
+    }
+    let bytes = bytes_of(a)
+    same("bytes", Wide.from_bytes(bytes[..N * 8]), a)
+}
+
+@checked
+fn bytes_of<const N: usize>(a: Wide<N>) -> Vec<u8> needs Alloc {
+    var bytes = vec_repeat(0u8, N * 8)
+    var other = vec_repeat(0u8, N * 8)
+    a.write_bytes(mut bytes)
+    a.write_bytes_big_endian(mut other)
+    same("bytes the other way", Wide.from_bytes_big_endian(other), a)
+    for i in 0..N * 8 { if bytes[i] != other[N * 8 - 1 - i] { panic("the bytes are not in order") } }
+    bytes
+}
+
+fn main() needs Alloc, In, Out fails IoError {
+    for line in In.lines() {
+        provide Alloc = Arena(64.kib)
+        var words = line.split(" ")
+        let size = words.next() else { continue }
+        let a = words.next() else { continue }
+        let b = words.next() else { continue }
+        let m = words.next() else { continue }
+        let k = words.next().and_then(|w| w.to_u64()) else { continue }
+        var out: String = ""
+        match size {
+            "1" => all<1>(mut out, a, b, m, k)
+            "2" => all<2>(mut out, a, b, m, k)
+            "3" => all<3>(mut out, a, b, m, k)
+            "4" => all<4>(mut out, a, b, m, k)
+            "5" => all<5>(mut out, a, b, m, k)
+            "6" => all<6>(mut out, a, b, m, k)
+            "7" => all<7>(mut out, a, b, m, k)
+            "8" => all<8>(mut out, a, b, m, k)
+            "16" => all<16>(mut out, a, b, m, k)
+            "33" => all<33>(mut out, a, b, m, k)
+            _ => {}
+        }
+        Out.println(out)
+    }
+}
