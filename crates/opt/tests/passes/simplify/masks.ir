@@ -21,3 +21,18 @@ b0:
   v5 = reduce.add v4
   ret v5
 }
+
+func @mask_of_a_wider_answer(v0: i64x4, v1: i64x4) -> i32 export {
+b0:
+  v2 = cmp.eq v0, v1
+  v3 = bitcast.f64x4 v2
+  v4 = movemask v3
+  ret v4
+}
+
+func @mask_of_other_lanes(v0: i64x4) -> i32 export {
+b0:
+  v1 = bitcast.i32x8 v0
+  v2 = movemask v1
+  ret v2
+}

@@ -5,7 +5,7 @@ use dream_ir::*;
 
 type Placed = Option<(Value, u8)>;
 const SHUFFLES: u32 = 6;
-const JOINED: u32 = 2;
+const JOINED: u32 = 3;
 
 impl Simplifier<'_> {
     pub fn rules(&mut self, op: Inst, ty: Type) -> Option<Value> {
@@ -1160,6 +1160,11 @@ impl Simplifier<'_> {
         if o == MoveMask {
             if let Inst::Cmp(Cc::Slt, x, z) = self.def(a)
                 && self.k(z) == Some(0)
+            {
+                return Some(self.build(Inst::Un(MoveMask, x), ty, None));
+            }
+            if let Inst::Cast(CastOp::Bitcast, to, x) = self.def(a)
+                && self.f.ty(x).lanes() == to.lanes()
             {
                 return Some(self.build(Inst::Un(MoveMask, x), ty, None));
             }
