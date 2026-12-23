@@ -643,6 +643,27 @@ impl Lifter<'_> {
                 let by = self.read(d, 2)?;
                 let by = self.resolved(by);
                 let turned = |k: u8| part(&by, k, 1)[..] == [(Piece::Const(1 << (k % 8)), 1)];
+                if d.arg(3) == Arg::I(0) && !(0..all).all(turned) {
+                    let one = self.read(d, 1)?;
+                    let one = self.resolved(one);
+                    if (0..all).all(|k| part(&one, k, 1)[..] == [(Piece::Const(1 << (k % 8)), 1)]) {
+                        let rows = joined((0..all).flat_map(|k| part(&by, k ^ 7, 1)).collect());
+                        let r = self.lanes(vec![rows], I64, &mut |l, v, ty| {
+                            let mut x = v[0];
+                            for (by, mask) in [(7, 0x00aa_00aa_00aa_00aa), (14, 0x0000_cccc_0000_cccc), (28, 0xf0f0_f0f0)] {
+                                let (n, m) = (l.splat(ty, by), l.splat(ty, mask));
+                                let high = l.ins(Inst::Bin(BinOp::LShr, x, n));
+                                let both = l.ins(Inst::Bin(BinOp::Xor, x, high));
+                                let t = l.ins(Inst::Bin(BinOp::And, both, m));
+                                let low = l.ins(Inst::Bin(BinOp::Shl, t, n));
+                                let both = l.ins(Inst::Bin(BinOp::Xor, t, low));
+                                x = l.ins(Inst::Bin(BinOp::Xor, x, both));
+                            }
+                            Ok(x)
+                        })?;
+                        return self.write(d, 0, r);
+                    }
+                }
                 if d.arg(3) != Arg::I(0) || !(0..all).all(turned) {
                     return unsupported(self.describe("a product with a matrix of bits"));
                 }

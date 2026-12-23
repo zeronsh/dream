@@ -1,5 +1,5 @@
 use std.alloc.Alloc
-use std.cpu.has_newer_cpu_for
+use std.cpu.{has_newer_cpu_for, on_newer_cpu}
 use std.float.{eight_values, rounded_double}
 use std.fmt.{digit_count, eight_places}
 use std.intrinsics.{
@@ -16,6 +16,9 @@ pub const BLOCKS: usize = 64
 pub const LINKS: usize = 1024
 const ODD: u64 = 0xaaaa_aaaa_aaaa_aaaa
 
+const SLASH: u8 = 1
+const SPACE: u8 = 2
+const LINE: u8 = 4
 const CONTROL: u8 = 128
 const OPEN: u8 = 64
 const CLOSE: u8 = 32
@@ -29,7 +32,7 @@ comptime fn kinds_by_low() -> [u8; 64] {
     for k in [0usize, 16, 32, 48] {
         t[k + 0xb] |= OPEN
         t[k + 0xd] |= CLOSE
-        t[k + 0xc] |= COMMA
+        t[k + 0xc] |= COMMA | SLASH
         t[k + 0xa] |= COLON
         t[k] |= ZERO
         for d in 0..10usize { t[k + d] |= DIGIT }
@@ -44,8 +47,28 @@ comptime fn kinds_by_high() -> [u8; 64] {
         t[k + 1] = CONTROL
         t[k + 2] = COMMA
         t[k + 3] = COLON | DIGIT | ZERO
-        t[k + 5] = OPEN | CLOSE
+        t[k + 5] = OPEN | CLOSE | SLASH
         t[k + 7] = OPEN | CLOSE
+    }
+    t
+}
+
+comptime fn tree_by_low() -> [u8; 64] {
+    var t = kinds_by_low()
+    for k in 0..64usize {
+        t[k] &= ~(DIGIT | ZERO)
+        if k % 16 == 0 { t[k] |= SPACE }
+        if k % 16 == 0x9 || k % 16 == 0xa || k % 16 == 0xd { t[k] |= LINE }
+    }
+    t
+}
+
+comptime fn tree_by_high() -> [u8; 64] {
+    var t = kinds_by_high()
+    for k in 0..64usize {
+        t[k] &= ~(DIGIT | ZERO)
+        if k % 16 == 0 { t[k] |= LINE }
+        if k % 16 == 2 { t[k] |= SPACE }
     }
     t
 }
@@ -55,6 +78,15 @@ comptime fn blank_by_low() -> [u8; 64] {
     for k in [0usize, 16, 32, 48] {
         for i in 0..16usize { t[k + i] = 0xff }
         for b in " \t\n\r".bytes() { t[k + (b & 15) as usize] = b }
+    }
+    t
+}
+
+comptime fn bytes_of_pairs(first: usize) -> [u8; 64] {
+    var t = [0u8; 64]
+    for k in 0..64usize {
+        let lane = k / 8
+        t[k] = (lane % 2 * 64 + k % 8 * 8 + first + lane / 2) as u8
     }
     t
 }
@@ -77,7 +109,15 @@ comptime fn escapes_by_high() -> [u8; 64] {
 
 const KINDS_BY_LOW: [u8; 64] = comptime kinds_by_low()
 const KINDS_BY_HIGH: [u8; 64] = comptime kinds_by_high()
+const TREE_BY_LOW: [u8; 64] = comptime tree_by_low()
+const TREE_BY_HIGH: [u8; 64] = comptime tree_by_high()
 const BLANK_BY_LOW: [u8; 64] = comptime blank_by_low()
+const FIRST_FOUR: [u8; 64] = comptime bytes_of_pairs(0)
+const LAST_FOUR: [u8; 64] = comptime bytes_of_pairs(4)
+const FIRST_FOURS: [u64; 8] = [0, 1, 8, 9, 2, 3, 10, 11]
+const LAST_FOURS: [u64; 8] = [4, 5, 12, 13, 6, 7, 14, 15]
+const LOW_HALVES: [u64; 8] = [0, 1, 2, 3, 8, 9, 10, 11]
+const HIGH_HALVES: [u64; 8] = [4, 5, 6, 7, 12, 13, 14, 15]
 const ESCAPES_BY_LOW: [u8; 64] = comptime escapes_by_low()
 const ESCAPES_BY_HIGH: [u8; 64] = comptime escapes_by_high()
 const BIT_OF_LANE: [u64; 8] = [1, 2, 4, 8, 16, 32, 64, 128]
@@ -116,6 +156,76 @@ fn lay<const L: usize>(mut all: [u64], at: usize, x: Simd<u64, L>)
 }
 
 type Row = Table<u64, BLOCKS>
+
+type Lanes = Simd<u64, 8>
+
+@newer_cpu
+@inline
+fn turned(b: [u8]) -> Lanes
+    requires b.len >= 64
+{
+    let v: Simd<u8, 64> = Simd.load(b)
+    let (low, high): (Simd<u8, 64>, Simd<u8, 64>) = (Simd.load(TREE_BY_LOW), Simd.load(TREE_BY_HIGH))
+    var x = (simd_shuffle_bytes(low, v) & simd_shuffle_bytes(high, v >> 4)).view_as<u64, 8>()
+    var t = (x ^ x >> 7) & Simd.splat(0x00aa_00aa_00aa_00aa)
+    x ^= t ^ t << 7
+    t = (x ^ x >> 14) & Simd.splat(0x0000_cccc_0000_cccc)
+    x ^= t ^ t << 14
+    t = (x ^ x >> 28) & Simd.splat(0xf0f0_f0f0)
+    x ^ (t ^ t << 28)
+}
+
+@newer_cpu
+@inline
+fn paired(x: Lanes, y: Lanes, order: [u8; 64]) -> Lanes {
+    let from: Simd<u8, 64> = Simd.load(order)
+    x.view_as<u8, 64>().pick(y.view_as(), from).view_as()
+}
+
+@newer_cpu
+@inline
+fn mixed(x: Lanes, y: Lanes, order: [u64; 8]) -> Lanes {
+    let from: Lanes = Simd.load(order)
+    x.pick(y, from)
+}
+
+@newer_cpu
+@inline
+fn eight_rows(b: [u8]) -> (Lanes, Lanes, Lanes, Lanes, Lanes, Lanes, Lanes, Lanes)
+    requires b.len >= 512
+{
+    let (a0, a1) = (turned(b), turned(b[64..]))
+    let (a2, a3) = (turned(b[128..]), turned(b[192..]))
+    let (a4, a5) = (turned(b[256..]), turned(b[320..]))
+    let (a6, a7) = (turned(b[384..]), turned(b[448..]))
+    let (p0, q0) = (paired(a0, a1, FIRST_FOUR), paired(a0, a1, LAST_FOUR))
+    let (p1, q1) = (paired(a2, a3, FIRST_FOUR), paired(a2, a3, LAST_FOUR))
+    let (p2, q2) = (paired(a4, a5, FIRST_FOUR), paired(a4, a5, LAST_FOUR))
+    let (p3, q3) = (paired(a6, a7, FIRST_FOUR), paired(a6, a7, LAST_FOUR))
+    let (r0, r1) = (mixed(p0, p1, FIRST_FOURS), mixed(p2, p3, FIRST_FOURS))
+    let (r2, r3) = (mixed(p0, p1, LAST_FOURS), mixed(p2, p3, LAST_FOURS))
+    let (r4, r5) = (mixed(q0, q1, FIRST_FOURS), mixed(q2, q3, FIRST_FOURS))
+    let (r6, r7) = (mixed(q0, q1, LAST_FOURS), mixed(q2, q3, LAST_FOURS))
+    (
+        mixed(r0, r1, LOW_HALVES),
+        mixed(r0, r1, HIGH_HALVES),
+        mixed(r2, r3, LOW_HALVES),
+        mixed(r2, r3, HIGH_HALVES),
+        mixed(r4, r5, LOW_HALVES),
+        mixed(r4, r5, HIGH_HALVES),
+        mixed(r6, r7, LOW_HALVES),
+        mixed(r6, r7, HIGH_HALVES)
+    )
+}
+
+@newer_cpu
+@inline
+fn quotes_at(b: [u8], k: usize) -> u64
+    requires b.len / 64 > k
+{
+    let v: Simd<u8, 64> = Simd.load(b[64 * k..])
+    v.lanes_eq(Simd.splat(b'"')).mask64()
+}
 
 struct Masks {
     quotes: Row = Table.new()
@@ -249,6 +359,26 @@ fn after<const L: usize>(from: Simd<u64, L>, passed: Simd<u64, L>, mut carry: u6
 }
 
 @inline
+fn insides<const L: usize>(quotes: Simd<u64, L>, mut was_inside: u64) -> Simd<u64, L>
+    requires L >= 1 && L <= 8
+{
+    var inside = quotes ^ quotes << 1
+    inside ^= inside << 2
+    inside ^= inside << 4
+    inside ^= inside << 8
+    inside ^= inside << 16
+    inside ^= inside << 32
+    var odd = top(inside)
+    odd ^= odd << 1
+    odd ^= odd << 2
+    if L == 8 { odd ^= odd << 4 }
+    odd ^= 0u64 -% was_inside
+    let before = odd << 1 ^ was_inside
+    was_inside = odd >> L - 1 & 1
+    inside ^ spread<L>(before)
+}
+
+@inline
 fn some<const L: usize>(x: Simd<u64, L>) -> bool
     requires L <= 8
 {
@@ -279,7 +409,7 @@ impl Index {
 
     @inline
     fn fill_by<const W: usize, const L: usize, const TREE: usize>(mut self, b: [u8])
-        requires W <= 64 && L >= 1 && L <= 8
+        requires W <= 64 && L >= 1 && L <= 8 && (W <= 32 || on_newer_cpu())
     {
         let from = min(self.next, b.len)
         let full = min(min(self.most, BLOCKS), (b.len - from) / 64)
@@ -288,7 +418,9 @@ impl Index {
         self.next = end
         var m = Masks {}
         var tail = [b' '; 64]
-        var slashes = self.classify<W, L, TREE>(mut m, b[from..end], 0)
+        var (slashes, done) = (0u64, 0usize)
+        if TREE == 1 && W == 64 { (slashes, done) = self.classify_turned(mut m, b[from..end]) }
+        slashes |= self.classify<W, L, TREE>(mut m, b[from + 64 * done..end], done)
         var blocks = full
         if full < min(self.most, BLOCKS) && b.len - end < 64 {
             tail[..b.len - end].copy_from(b[end..])
@@ -335,6 +467,30 @@ impl Index {
             self.digit = (m.digit.get(last) & m.plain.get(last)) >> 63
         }
         !self.ended || self.inside | self.expected | self.depth as u64 == 0
+    }
+
+    @newer_cpu
+    @noinline
+    fn classify_turned(mut self, mut m: Masks, b: [u8]) -> (u64, usize)
+        ensures result.1 <= b.len / 64
+    {
+        var any: Simd<u64, 8> = Simd.splat(0)
+        var at = 0usize
+        while at <= BLOCKS - 8 && at <= b.len / 64 && b.len / 64 - at >= 8 {
+            let (slash, space, line, colon, comma, close, open, control) =
+                eight_rows(b[64 * at..])
+            any |= slash
+            keep(mut self.slashes, at, slash)
+            keep(mut m.blank, at, space | line)
+            keep(mut m.colon, at, colon)
+            keep(mut m.comma, at, comma)
+            keep(mut m.close, at, close)
+            keep(mut m.open, at, open)
+            keep(mut m.control, at, control)
+            for k in at..at + 8 { m.quotes.set(k, quotes_at(b, k)) }
+            at += 8
+        }
+        (some(any) as u64, at)
     }
 
     @inline
@@ -458,20 +614,7 @@ impl Index {
         var at = 0usize
         while at < blocks && at <= BLOCKS - L {
             let quotes = words<L>(m.quotes, at)
-            var inside = quotes ^ quotes << 1
-            inside ^= inside << 2
-            inside ^= inside << 4
-            inside ^= inside << 8
-            inside ^= inside << 16
-            inside ^= inside << 32
-            var odd = top(inside)
-            odd ^= odd << 1
-            odd ^= odd << 2
-            if L == 8 { odd ^= odd << 4 }
-            odd ^= 0u64 -% was_inside
-            let before = odd << 1 ^ was_inside
-            was_inside = odd >> L - 1 & 1
-            inside ^= spread<L>(before)
+            let inside = insides(quotes, mut was_inside)
             let blank = words<L>(m.blank, at) & ~inside
             let (open, close) = (words<L>(m.open, at) & ~inside, words<L>(m.close, at) & ~inside)
             let (comma, colon) = (words<L>(m.comma, at) & ~inside, words<L>(m.colon, at) & ~inside)
