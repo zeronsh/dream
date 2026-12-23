@@ -46,7 +46,7 @@ unsafe extern "C" {
     pub fn prlimit(process: i32, what: i32, new: *const Limit, old: *mut Limit) -> i32;
     fn dup2(from: i32, to: i32) -> i32;
     fn syscall(number: i64, ...) -> i64;
-    fn memfd_create(name: *const i8, flags: u32) -> i32;
+    fn memfd_create(name: *const std::ffi::c_char, flags: u32) -> i32;
     fn write(file: i32, bytes: *const u8, count: usize) -> isize;
 }
 
