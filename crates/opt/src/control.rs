@@ -908,6 +908,10 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
         if consumed.contains(b.0 as usize) {
             continue;
         }
+        if last && !f.blocks[b].cold && choose_arms(f, &cfg, b, &steering, &mut consumed) {
+            changed = true;
+            continue;
+        }
         while let Term::Br { cond, then, els, hint } = f.blocks[b].term {
             if last && hint != Hint::None && then.block == els.block {
                 break;
@@ -988,6 +992,100 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
     Change::cfg(changed)
 }
 
+const MOST_ARMS_AT_ONCE: usize = 3;
+const MOST_FOR_ALL_ARMS: u32 = 6;
+
+fn from_memory(f: &Function, v: Value) -> bool {
+    match f.def_inst(v) {
+        Some(Inst::Load(..)) => true,
+        Some(Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, x)) => from_memory(f, x),
+        _ => false,
+    }
+}
+
+fn key_test(f: &Function, b: Block) -> Option<(Value, i64, Target, Target)> {
+    let Term::Br { cond, then, els, hint: Hint::None } = f.blocks[b].term else { return None };
+    let Some(Inst::Cmp(cc @ (Cc::Eq | Cc::Ne), x, k)) = f.def_inst(cond) else { return None };
+    let k = f.as_iconst(k).filter(|_| f.ty(x).is_int() && f.ty(x) != Type::B1)?;
+    Some(if cc == Cc::Eq { (x, k, then, els) } else { (x, k, els, then) })
+}
+
+fn choose_arms(f: &mut Function, cfg: &Cfg, b: Block, steering: &[Value], consumed: &mut BitSet) -> bool {
+    let mut tests = vec![];
+    let (x, cases, default) = match f.blocks[b].term {
+        Term::Switch { val, cases, default } => (val, f.cases[cases].to_vec(), default),
+        _ => {
+            let Some((x, k, hit, mut miss)) = key_test(f, b) else { return false };
+            let mut cases = vec![(k, hit)];
+            while cases.len() < MOST_ARMS_AT_ONCE
+                && let Some((y, k, hit, next)) = key_test(f, miss.block)
+                && y == x
+                && miss.args.is_empty()
+                && matches!(cfg.preds[miss.block], [_])
+                && f.blocks[miss.block].params.is_empty()
+                && f.blocks[miss.block].insts.iter().all(|i| is_leaf(&f.insts[*i].op) || matches!(f.insts[*i].op, Inst::Cmp(..)))
+            {
+                tests.push(miss.block);
+                if !cases.iter().any(|c| c.0 == k) {
+                    cases.push((k, hit));
+                }
+                miss = next;
+            }
+            (x, cases, miss)
+        }
+    };
+    if !(2..MOST_ARMS_AT_ONCE).contains(&cases.len()) || !from_memory(f, x) {
+        return false;
+    }
+    let mut arms: Vec<Block> = vec![];
+    let mut cost = 0;
+    let mut ways: Vec<Target> = vec![];
+    for t in cases.iter().map(|c| c.1).chain([default]) {
+        let alone = matches!(cfg.preds[t.block], [_]) && t.args.is_empty() && f.blocks[t.block].params.is_empty() && t.block != b && !consumed.contains(t.block.0 as usize) && !tests.contains(&t.block);
+        match f.blocks[t.block].term {
+            Term::Jump(j) if alone && !arms.contains(&t.block) => {
+                let Some(more) = speculation_cost(f, t.block) else { return false };
+                cost += more;
+                arms.push(t.block);
+                ways.push(j);
+            }
+            _ => ways.push(t),
+        }
+    }
+    let to = ways[0].block;
+    if cost > MOST_FOR_ALL_ARMS || arms.is_empty() || to == b || arms.contains(&to) || tests.contains(&to) || ways.iter().any(|w| w.block != to) || f.blocks[to].params.len() != ways[0].args.len() {
+        return false;
+    }
+    let given: Vec<Vec<Value>> = ways.iter().map(|w| f.vals[w.args].to_vec()).collect();
+    let differing: Vec<usize> = (0..given[0].len()).filter(|k| given.iter().any(|g| g[*k] != given[0][*k])).collect();
+    let [k] = differing[..] else { return false };
+    let ty = f.ty(given[0][k]);
+    if !ty.is_int() || ty == Type::B1 || steers(f, steering, to, k, 3) {
+        return false;
+    }
+    for a in tests.into_iter().chain(arms) {
+        let insts = std::mem::take(&mut f.blocks[a].insts);
+        f.blocks[a].term = Term::Unreachable;
+        f.blocks[b].insts.extend(insts);
+        consumed.insert(a.0 as usize);
+    }
+    let span = f.blocks[b].term_span;
+    let add = |f: &mut Function, op: Inst, ty: Type| {
+        let i = f.make_inst(op, &[ty], span);
+        f.blocks[b].insts.push(i);
+        f.insts[i].first
+    };
+    let mut args = given[cases.len()].clone();
+    for (case, own) in cases.iter().zip(&given).rev() {
+        let key = add(f, Inst::Iconst(f.ty(x), case.0), f.ty(x));
+        let hit = add(f, Inst::Cmp(Cc::Eq, x, key), Type::B1);
+        args[k] = add(f, Inst::Select(hit, own[k], args[k]), ty);
+    }
+    let args = f.vals.extend(args);
+    f.blocks[b].term = Term::Jump(Target { block: to, args });
+    true
+}
+
 fn child_by_order(f: &mut Function, b: Block, cond: Value, then: Block, els: Block) -> bool {
     let (Term::Jump(j), Term::Jump(k)) = (f.blocks[then].term, f.blocks[els].term) else { return false };
     let ([one], [two]) = (&f.blocks[then].insts[..], &f.blocks[els].insts[..]) else { return false };
@@ -1006,7 +1104,7 @@ fn child_by_order(f: &mut Function, b: Block, cond: Value, then: Block, els: Blo
         return false;
     }
     let span = f.blocks[b].term_span;
-    let mut add = |f: &mut Function, op: Inst, ty: Type| {
+    let add = |f: &mut Function, op: Inst, ty: Type| {
         let i = f.make_inst(op, &[ty], span);
         f.blocks[b].insts.push(i);
         f.insts[i].first
