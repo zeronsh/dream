@@ -168,7 +168,7 @@ fn unresolved(root: &Path, file: &str) -> Vec<String> {
 
 #[test]
 fn every_name_of_a_valid_program_resolves() {
-    let files = programs(&["tests/run/", "examples/"]);
+    let files = programs(&["tests/run/", "tests/foreign/", "examples/"]);
     assert!(files.len() > 100);
     let wrong = par_map(files.len(), 1, |i| {
         let found = unresolved(&repository(), &files[i]);

@@ -5,7 +5,7 @@ use names.world.{
     is_builtin_type, is_primitive
 }
 use source.Span
-use symbol.{EMPTY, Names, OLD, PTR, RESULT, SELF_TYPE, SELF_VALUE, Symbol, UNDERSCORE}
+use symbol.{EMPTY, Names, OLD, PTR, RESULT, SELF_TYPE, SELF_VALUE, Symbol, UNDERSCORE, USER}
 use syntax.ast.{
     Arg, Arm, Ast, BinaryOp, ExprId, Field, Function, GenericArg, Generics, ItemId, LoopSpec, Name,
     Param, Path, PatternId, Segment, Statement, TypeId, Variant
@@ -39,6 +39,7 @@ struct Resolver {
     generics: Vec<Generic>
     unknown_types: Set<Symbol>
     has_self_type: bool
+    is_of_c: bool
     plain: Option<Name>
     unsure: bool
     bound_from: Option<usize>
@@ -59,6 +60,7 @@ pub fn resolve(world: World, file: usize)
         generics: [],
         unknown_types: Set.new(),
         has_self_type: false,
+        is_of_c: false,
         plain: None,
         unsure: world.modules.at(module).open,
         bound_from: None
@@ -99,6 +101,7 @@ impl Resolver {
         let it = self.tree.items.at(id)
         let outer = self.generics.len
         let had_self = self.has_self_type
+        let was_of_c = self.is_of_c
         let plain = self.plain
         self.plain = if had_self && it.kind is Function(_) { Some(it.name) } else { None }
         match it.kind {
@@ -143,7 +146,10 @@ impl Resolver {
                 self.twice_in_impl(items)
                 self.items(items)
             }
-            Foreign { items, .. } => self.items(items)
+            Foreign { items, .. } => {
+                self.is_of_c = true
+                self.items(items)
+            }
             Law { params, body } => {
                 self.parameters(self.tree.params.of(params))
                 self.expr(body)
@@ -158,6 +164,7 @@ impl Resolver {
         self.locals.clear()
         self.generics.truncate(outer)
         self.has_self_type = had_self
+        self.is_of_c = was_of_c
         self.plain = plain
     }
     fn items(mut self, all: List<ItemId>)
@@ -251,7 +258,9 @@ impl Resolver {
                     "parameter `{self.text(p.name)}` is declared twice"
                 ))
             }
-            self.type_node(p.declared)
+            let is_written =
+                p.declared.is_none() || self.tree.types.at(p.declared).span != p.name.span
+            if is_written { self.type_node(p.declared) }
             self.expr(p.default)
         }
         for p in all { self.locals.push(p.name.symbol) }
@@ -264,13 +273,24 @@ impl Resolver {
         self.type_node(f.result)
         self.types(f.services)
         self.types(f.errors)
-        for c in self.tree.expr_lists.of(f.conditions) { self.scoped_condition(c) }
-        for c in self.tree.expr_lists.of(f.promises) {
-            self.locals.push(RESULT)
-            self.scoped_condition(c)
-            self.locals.pop()
+        let conditions = self.tree.expr_lists.of(f.conditions)
+        let failures = if self.is_of_c { self.tree.type_lists.of(f.errors).len } else { 0 }
+        for (i, c) in conditions.iter().enumerate() {
+            if i + failures < conditions.len {
+                self.scoped_condition(c)
+            } else {
+                self.condition_of_result(c)
+            }
         }
+        for c in self.tree.expr_lists.of(f.promises) { self.condition_of_result(c) }
         self.expr(f.body)
+    }
+    fn condition_of_result(mut self, c: ExprId)
+        needs Alloc, Names, Report
+    {
+        self.locals.push(RESULT)
+        self.scoped_condition(c)
+        self.locals.pop()
     }
 
     fn types(mut self, all: List<TypeId>)
@@ -331,7 +351,9 @@ impl Resolver {
         if segments.len == 1 {
             let e = self.world.lookup(self.scope, first.symbol, TYPE)
             if e.kind.is_some() { return Declared(e.kind) }
-            if is_builtin_type(first.symbol) { return Other }
+            if is_builtin_type(first.symbol) || self.is_of_c && first.symbol == USER {
+                return Other
+            }
             fail NoType(first)
         }
         let e = self.module_path(segments)?
