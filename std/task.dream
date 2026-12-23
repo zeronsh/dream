@@ -163,6 +163,8 @@ pub struct Loop {
     port_number: u32 = 0
     port_clock: Clock = Clock {}
     floor: usize = 0
+    guest: usize = 0
+    turns_began: u64 = 0
 }
 
 @internal
@@ -339,10 +341,11 @@ impl Loop {
         self.cut(at, depth)
         if at != current() && self.is_waiting(at) { self.wake(at) }
     }
+    fn first_deadline(self) -> u64 { timer_at(self.timers).peek().deadline }
     fn expire(mut self) {
         if self.timers == 0 { return }
         let now = self.soon()
-        while self.timers != 0 && timer_at(self.timers).peek().deadline <= now {
+        while self.timers != 0 && self.first_deadline() <= now {
             let t = timer_at(self.timers)
             let (fiber, depth) = (t.peek().fiber, t.peek().depth)
             self.drop_timer(self.timers)
@@ -365,7 +368,7 @@ impl Loop {
             self.look(FOREVER)
             return
         }
-        let deadline = timer_at(self.timers).peek().deadline
+        let deadline = self.first_deadline()
         if self.is_virtual {
             let arrived = self.watching > 0 && self.look(deadline -| self.virtual_nanos)
             if !arrived { self.virtual_nanos = max(self.virtual_nanos, deadline) }
@@ -648,6 +651,7 @@ impl Loop {
             self.port = 0
         }
         self.driver = Undecided
+        self.guest = 0
         while self.blocks != 0 {
             let header = int_to_ptr<usize>(self.blocks)
             let next = header.load()
@@ -712,6 +716,24 @@ impl Loop {
         let slot = (class - 12 + if tag & 64 == 0 { 0 } else { 16 }) as usize
         int_to_ptr<usize>(memory + (1usize << class) - 8).store(self.free_stacks[slot])
         self.free_stacks[slot] = memory
+    }
+}
+
+impl Loop {
+    @inline
+    fn is_quiet(self) -> bool { self.others == 0 && self.timers == 0 }
+    @inline
+    fn is_alone_in_real_time(self) -> bool { self.others == 0 && !self.is_virtual }
+}
+
+impl Fiber {
+    @inline
+    fn take_result(mut self) -> (isize, isize, bool) {
+        let synced = self.synced as isize
+        self.phase = 0
+        self.stopping = false
+        self.synced = 0
+        (self.result as isize, synced, self.cut == NOT_CUT)
     }
 }
 
@@ -836,6 +858,7 @@ pub fn next_ready(l: ptr<Loop>) -> usize {
         } else if me.inbox != 0 {
             me.collect()
         }
+        if on_macos() && me.guest != 0 && me.owes_guest() { return me.guest }
         if me.ready.first == 0 && me.later.first == 0 { me.wait_for_work() }
         if me.dice != 0 { return me.pick() }
         if me.later.first == 0 { return take_first(addr_of_mut(mut me.ready)) }
@@ -851,7 +874,13 @@ pub fn next_ready(l: ptr<Loop>) -> usize {
 fn switch_to(next: usize) {
     let me = current()
     if next == me { return }
-    let f = pausing(me)
+    pausing(me)
+    leave_for(me, next)
+}
+
+@inline
+fn leave_for(me: usize, next: usize) {
+    let f = fiber_at(me)
     let ends = [thread_ptr().add(1).load(), thread_ptr().add(6).load()]
     let start = f.peek().scratch_start
     if ends[0] > start[0] || ends[1] > start[1] {
@@ -876,20 +905,26 @@ fn switch_with_scratch(me: usize, next: usize) {
 @internal
 @inline
 pub fn works_alone() -> bool {
-    let at = thread_ptr().add(LOOP_WORD).load()
-    if at == 0 || on_libc() && is_below_c() { return true }
-    let l = int_to_ptr<Loop>(at)
-    l.peek().others == 0 && l.peek().timers == 0 && !is_cancelled() ||
-        is_in_loop_of_pool() ||
-        holds_lock()
+    let l = active_loop()
+    if l.address() == 0 || on_libc() && is_below_c() { return true }
+    l.peek().is_quiet() && !is_cancelled() || is_in_loop_of_pool() || holds_lock()
 }
 
 @internal
 @inline
-pub fn has_company() -> bool {
-    let at = thread_ptr().add(LOOP_WORD).load()
-    at != 0 && int_to_ptr<Loop>(at).peek().others != 0
+pub fn has_company() -> bool { of_loop_here(false, |l| l.others != 0) }
+
+@inline
+fn of_loop_here<R>(move without: R, look: once fn(Loop) -> R) -> R {
+    let l = active_loop()
+    if l.address() == 0 { without } else { look(l.peek()) }
 }
+
+@inline
+fn outcome_here() -> usize { fiber_at(current()).peek().outcome }
+
+@inline
+fn scratch_here() -> [usize; 2] { fiber_at(current()).peek().scratch_start }
 
 @inline
 fn is_in_loop_of_pool() -> bool { thread_ptr().add(POOL_WORD).load() == 1 }
@@ -905,10 +940,9 @@ fn paused_with_lock() -> never {
 
 @internal
 pub fn is_alone_in_real_time() -> bool {
-    let at = thread_ptr().add(LOOP_WORD).load()
-    if at == 0 { return true }
-    let l = int_to_ptr<Loop>(at)
-    works_alone() && l.peek().others == 0 && !l.peek().is_virtual && !is_cancelled()
+    let l = active_loop()
+    if l.address() == 0 { return true }
+    works_alone() && l.peek().is_alone_in_real_time() && !is_cancelled()
 }
 
 @internal
@@ -927,11 +961,7 @@ pub fn wait_for(request: Request) -> isize {
             switch_stack(addr_of(f.place().stack_at), desk, me)
             restore_scratch(me)
         }
-        addr_of(f.place().phase).store(0)
-        addr_of(f.place().stopping).store(false)
-        let (result, synced) = (f.peek().result as isize, f.peek().synced as isize)
-        addr_of(f.place().synced).store(0)
-        let stray = f.peek().cut == NOT_CUT
+        let (result, synced, stray) = f.change(|mut me| me.take_result())
         if result == sys.INTERRUPTED || result == sys.cancelled() && stray {
             if request.code == WRITE_PARTS { return sys.INTERRUPTED }
             given.store(Errand { slip: Slip { owner: 0 }, request: request.again() })
@@ -1137,7 +1167,7 @@ fn begin_with(
         sys.prepare_stack(info_at, memory, memory + (1usize << (class & 63)), fn_addr(enter_task))
     let f = fiber_at(at)
     let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
-    let lent = fiber_at(current()).peek().scratch_start
+    let lent = scratch_here()
     let head = if group.address() == 0 { 0 } else { group.peek().first }
     f.store(Fiber {
         home: l.address()
@@ -1169,8 +1199,10 @@ fn begin_with(
     })
     if head != 0 { addr_of(fiber_at(head).place().group_previous).store(at) }
     if group.address() != 0 {
-        addr_of(group.place().first).store(at)
-        addr_of(group.place().live).store(group.peek().live + 1)
+        group.change(|mut all| {
+            all.first = at
+            all.live += 1
+        })
     }
     int_to_ptr<[usize; 4]>(info_at).store([code, env, group.address(), extra])
     let me = pausing(current()).address()
@@ -2103,9 +2135,7 @@ impl<E> Tasks<E> {
         let given = addr_of(body)
         let run = || {
             let mine = own_copy(given).load()
-            let shared = int_to_ptr<Tasks<E>>(
-                int_to_ptr<usize>(fiber_at(current()).peek().outcome).add(3).load()
-            )
+            let shared = int_to_ptr<Tasks<E>>(int_to_ptr<usize>(outcome_here()).add(3).load())
             let outcome = try mine()
             if outcome is Err(_) { note(shared.address(), true) }
             if outcome.err() is Some(e) && shared.peek().problem.peek() is None {
@@ -2708,6 +2738,8 @@ test "operations that never wait take one turn for each of a task that gives way
 
 const STACK_WORD: usize = 17
 const STILL_WORD: usize = 211
+const HOLDS: usize = 1
+const HOLDS_ALONE: usize = 2
 
 @inline
 fn owner_of_stack() -> usize {
@@ -2734,7 +2766,7 @@ fn pausing(me: usize) -> ptr<Fiber> {
         if is_below_c() {
             panic("a function that C calls cannot wait for other tasks: C stands on the stack between")
         }
-        if thread_ptr().add(STILL_WORD).load() != 0 {
+        if thread_ptr().add(STILL_WORD).load() == HOLDS {
             panic("a task cannot wait for others inside of an autorelease pool")
         }
     }
@@ -2749,7 +2781,8 @@ pub fn hold_still() -> usize {
     let at = thread_ptr().add(STILL_WORD)
     let before = at.load()
     let me = current()
-    if me != 0 && fiber_at(me).peek().memory != 0 { at.store(1) }
+    let is_task = me != 0 && (has_own_stack(me) || has_guest())
+    if is_task { at.store(HOLDS) } else if before == 0 { at.store(HOLDS_ALONE) }
     before
 }
 
@@ -2807,7 +2840,7 @@ pub struct Apart {
 
 @internal
 pub fn uses_scratch() -> bool {
-    let start = fiber_at(current()).peek().scratch_start
+    let start = scratch_here()
     thread_ptr().add(1).load() > start[0] || thread_ptr().add(6).load() > start[1]
 }
 
@@ -2914,6 +2947,134 @@ pub fn wait_through(fd: usize) {
     cut.store(NOT_CUT)
     try wait_ready(fd as i32, false)
     cut.store(min(before, cut.load()))
+}
+
+const GUEST_STACK: usize = 16777216
+const TURNS_AT_ONCE: u64 = 4_000_000
+
+@internal
+pub struct Rest {
+    wait: u64
+    events: isize
+}
+
+impl Loop {
+    fn owes_guest(mut self) -> bool {
+        if self.ready.first == 0 && self.later.first == 0 { return true }
+        self.soon() -% self.turns_began > TURNS_AT_ONCE
+    }
+    fn begin_turns(mut self, events_came: bool) {
+        if self.inbox != 0 {
+            wakes_up(self.inbox)
+            self.collect()
+        }
+        if events_came && self.watching > 0 { self.look(0) }
+        self.clock_cycles = 0
+        self.expire()
+        self.turns_began = self.soon()
+    }
+    fn may_rest(mut self) -> bool {
+        if self.ready.first != 0 || self.later.first != 0 { return false }
+        if self.inbox == 0 { return true }
+        self.start_driver()
+        self.hear_bell()
+        if falls_asleep(self.inbox, HEARS_BELL) { return true }
+        self.collect()
+        false
+    }
+    fn rest_or_go_on(mut self) -> Rest? {
+        if !self.may_rest() {
+            if self.soon() -% self.turns_began <= TURNS_AT_ONCE { return None }
+            return Some(Rest { wait: 0, events: -1 })
+        }
+        let wait = if self.timers == 0 { FOREVER } else { self.first_deadline() -| now_nanos() }
+        let watches = self.watching > 0 || self.bell_is_heard
+        Some(Rest { wait, events: if watches { self.events as isize - 1 } else { -1 } })
+    }
+    fn take_guest(mut self, at: usize, memory: usize) {
+        if self.outer != 0 { not_in_a_task() }
+        self.guest = at
+        self.keep_block(memory + GUEST_STACK, memory, GUEST_STACK + sys.guard_bytes())
+        self.others += 1
+    }
+}
+
+fn not_in_a_task() -> never { panic("the loop of the system starts in `main`, not in a task") }
+
+fn guest_here() -> usize { of_loop_here(0, |l| l.guest) }
+
+fn has_own_stack(at: usize) -> bool { fiber_at(at).peek().memory != 0 }
+
+@internal
+pub fn has_guest() -> bool { guest_here() != 0 }
+
+@internal
+pub fn invite(code: usize, given: usize) {
+    if has_guest() { return }
+    let me = current()
+    if has_own_stack(me) || owner_of_stack() != me { not_in_a_task() }
+    if thread_ptr().add(STILL_WORD).load() != 0 {
+        panic("the loop of the system cannot start inside of an autorelease pool")
+    }
+    let memory = reserve(GUEST_STACK + sys.guard_bytes())
+    sys.forbid(memory, sys.guard_bytes())
+    let end = memory + GUEST_STACK
+    let at = end - 512
+    let first = sys.prepare_stack(at, memory, end, code)
+    fiber_at(at).store(Fiber {
+        home: active_loop().address(),
+        stack_at: first,
+        next: 0,
+        previous: 0,
+        queue: 0,
+        phase: 0,
+        result: 0,
+        group_next: 0,
+        group_previous: 0,
+        cut: NOT_CUT,
+        depth: 0,
+        asked: 0,
+        synced: 0,
+        stopping: false,
+        resting: false,
+        class: 0,
+        finished: 0,
+        waiter: 0,
+        outcome: given,
+        memory,
+        floor: memory,
+        scratch: [0, 0],
+        scratch_start: [thread_ptr().add(1).load(), thread_ptr().add(6).load()],
+        kept: [0, 0],
+        kept_size: [0, 0],
+        kept_class: [0, 0]
+    })
+    active_loop().change(|mut s| s.take_guest(at, memory))
+    thread_ptr().add(STACK_WORD).store(at)
+}
+
+@internal
+pub fn given_to_guest() -> usize { outcome_here() }
+
+@internal
+pub fn give_turns(events_came: bool) -> Rest {
+    let me = current()
+    if me == 0 || guest_here() != me { return Rest { wait: FOREVER, events: -1 } }
+    var is_first = true
+    loop {
+        let rest = active_loop().change(|mut s| {
+            if is_first { s.begin_turns(events_came) }
+            s.rest_or_go_on()
+        })
+        if rest is Some(rest) { return rest }
+        is_first = false
+        let next = next_ready(active_loop())
+        if next == me { continue }
+        let still = thread_ptr().add(STILL_WORD).load()
+        thread_ptr().add(STILL_WORD).store(0)
+        leave_for(me, next)
+        thread_ptr().add(STILL_WORD).store(still)
+    }
 }
 
 test "the turns of a task that nobody interrupts are not counted" {

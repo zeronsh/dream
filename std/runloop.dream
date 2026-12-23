@@ -1,0 +1,164 @@
+@trusted
+
+use std.c.{Foreign, Function, Outside}
+use std.intrinsics.{addr_of, fn_addr, int_to_ptr, size_of}
+use std.memory.agreed
+use std.rt.panic
+use std.task.{give_turns, given_to_guest, has_guest, invite}
+
+foreign "CoreFoundation.framework" {
+    type RunLoop
+    type Observer
+    type Timer
+    type Descriptor
+    type Source
+    let kCFRunLoopCommonModes: ptr<u8>
+    fn CFRunLoopGetMain() -> ptr<RunLoop>
+    fn CFRunLoopObserverCreate(
+        allocator: ptr<u8>?,
+        moments: usize,
+        repeats: bool,
+        order: isize,
+        run: foreign fn(ptr<Observer>, usize, ptr<u8>?),
+        context: ptr<u8>?
+    ) -> ptr<Observer>
+    fn CFRunLoopAddObserver(to: ptr<RunLoop>, observer: ptr<Observer>, mode: ptr<u8>)
+    fn CFRunLoopTimerCreate(
+        allocator: ptr<u8>?,
+        first: f64,
+        every: f64,
+        flags: usize,
+        order: isize,
+        run: foreign fn(ptr<Timer>, ptr<u8>?),
+        context: ptr<u8>?
+    ) -> ptr<Timer>
+    fn CFRunLoopAddTimer(to: ptr<RunLoop>, timer: ptr<Timer>, mode: ptr<u8>)
+    fn CFRunLoopTimerSetNextFireDate(timer: ptr<Timer>, at: f64)
+    fn CFAbsoluteTimeGetCurrent() -> f64
+    fn CFFileDescriptorCreate(
+        allocator: ptr<u8>?,
+        file: i32,
+        closes: bool,
+        run: foreign fn(ptr<Descriptor>, usize, ptr<u8>?),
+        context: ptr<u8>?
+    ) -> ptr<Descriptor>?
+    fn CFFileDescriptorEnableCallBacks(of: ptr<Descriptor>, kinds: usize)
+    fn CFFileDescriptorCreateRunLoopSource(
+        allocator: ptr<u8>?,
+        of: ptr<Descriptor>,
+        order: isize
+    ) -> ptr<Source>
+    fn CFRunLoopAddSource(to: ptr<RunLoop>, source: ptr<Source>, mode: ptr<u8>)
+}
+
+const BEFORE_IT_SLEEPS: usize = 1 << 5
+const BEFORE_LAYERS_ARE_SHOWN: isize = 1_000_000
+const READABLE: usize = 1
+const NEVER: f64 = 1e10
+const LONGEST_NANOS: u64 = 1_000_000_000_000_000
+
+@ordered
+struct Loop {
+    version: usize
+    this: usize
+    unused: [usize; 3]
+    fires_at: f64
+    watched: isize
+    timer: ptr<Timer>?
+    descriptor: ptr<Descriptor>?
+    is_armed: bool
+    came: bool
+}
+
+foreign "c"
+    needs ()
+{
+    fn calloc(count: usize, bytes: usize) -> ptr<Loop>?
+    fn pthread_main_np() -> i32
+}
+
+@raw
+pub fn begin(run: foreign fn())
+    needs Foreign, Io
+    requires agreed()
+{
+    Io.start()
+    if has_guest() { return }
+    if pthread_main_np() == 0 { panic("only the first thread of a program can have windows") }
+    invite(fn_addr(beside_tasks), run.address())
+}
+
+fn beside_tasks(unused: usize) -> usize {
+    provide Foreign = Outside {}
+    let Some(l) = calloc(1, size_of<Loop>()) else { panic("no memory for the loop of the system") }
+    addr_of(l.place().this).store(l.address())
+    addr_of(l.place().watched).store(-1)
+    let here = CFRunLoopGetMain()
+    let modes = kCFRunLoopCommonModes().load()
+    let context = l.cast<u8>()
+    let timer = CFRunLoopTimerCreate(None, NEVER, NEVER, 0, 0, time_came, Some(context))
+    addr_of(l.place().fires_at).store(NEVER)
+    addr_of(l.place().timer).store(Some(timer))
+    CFRunLoopAddTimer(here, timer, modes)
+    let observer = CFRunLoopObserverCreate(
+        None,
+        BEFORE_IT_SLEEPS,
+        true,
+        BEFORE_LAYERS_ARE_SHOWN,
+        before_sleep,
+        Some(context)
+    )
+    CFRunLoopAddObserver(here, observer, modes)
+    let run: Function<(), ()> = Function.at(int_to_ptr<u8>(given_to_guest()))
+    loop { run.call(()) }
+}
+
+foreign fn before_sleep(observer: ptr<Observer>, moment: usize, given: ptr<u8>?)
+    needs Foreign
+{
+    let Some(at) = given else { return }
+    let l = at.cast<Loop>()
+    let came = l.load().came
+    addr_of(l.place().came).store(false)
+    let rest = give_turns(came)
+    watch(l, rest.events)
+    let fires_at = if rest.wait > LONGEST_NANOS {
+        NEVER
+    } else {
+        CFAbsoluteTimeGetCurrent() + rest.wait as f64 / 1e9
+    }
+    if fires_at == l.load().fires_at { return }
+    addr_of(l.place().fires_at).store(fires_at)
+    if l.load().timer is Some(timer) { CFRunLoopTimerSetNextFireDate(timer, fires_at) }
+}
+
+fn watch(l: ptr<Loop>, events: isize)
+    needs Foreign
+{
+    if events < 0 { return }
+    if l.load().watched != events {
+        let made =
+            CFFileDescriptorCreate(None, events as i32, false, events_came, Some(l.cast<u8>()))
+        let Some(descriptor) = made else { panic("the system cannot wait for the files of tasks") }
+        let source = CFFileDescriptorCreateRunLoopSource(None, descriptor, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes().load())
+        addr_of(l.place().descriptor).store(Some(descriptor))
+        addr_of(l.place().watched).store(events)
+        addr_of(l.place().is_armed).store(false)
+    }
+    if l.load().is_armed { return }
+    addr_of(l.place().is_armed).store(true)
+    if l.load().descriptor is Some(d) { CFFileDescriptorEnableCallBacks(d, READABLE) }
+}
+
+foreign fn events_came(descriptor: ptr<Descriptor>, kinds: usize, given: ptr<u8>?) {
+    let Some(at) = given else { return }
+    let l = at.cast<Loop>()
+    addr_of(l.place().came).store(true)
+    addr_of(l.place().is_armed).store(false)
+}
+
+foreign fn time_came(timer: ptr<Timer>, given: ptr<u8>?) {
+    let Some(at) = given else { return }
+    addr_of(at.cast<Loop>().place().fires_at).store(NEVER)
+}

@@ -1,0 +1,106 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.addr_of
+use std.runloop
+use std.task.{Channel, SendError}
+use std.time.millis
+
+foreign struct Timing {
+    version: isize = 0
+    given: ptr<u8>? = None
+    keep: usize = 0
+    release: usize = 0
+    describe: usize = 0
+}
+
+foreign "CoreFoundation.framework" {
+    type Timer
+    type RunLoop
+    let kCFRunLoopCommonModes: ptr<u8>
+    let kCFRunLoopDefaultMode: ptr<u8>
+    fn CFRunLoopRun()
+    fn CFRunLoopRunInMode(mode: ptr<u8>, seconds: f64, once: bool) -> i32
+    fn CFRunLoopGetMain() -> ptr<RunLoop>
+    fn CFRunLoopStop(which: ptr<RunLoop>)
+    fn CFRunLoopTimerCreate(
+        allocator: ptr<u8>?,
+        first: f64,
+        every: f64,
+        flags: usize,
+        order: isize,
+        run: foreign fn(ptr<Timer>, ptr<u8>?),
+        context: ptr<Timing>
+    ) -> ptr<Timer>
+    fn CFRunLoopAddTimer(to: ptr<RunLoop>, timer: ptr<Timer>, mode: ptr<u8>)
+    fn CFAbsoluteTimeGetCurrent() -> f64
+}
+
+foreign fn turns()
+    needs Foreign
+{
+    CFRunLoopRun()
+}
+
+const BEFORE: usize = 0
+const INSIDE: usize = 1
+const LEAVES: usize = 2
+const AFTER: usize = 3
+
+foreign fn nests(timer: ptr<Timer>, stage: ptr<u8>?)
+    needs Foreign
+{
+    let Some(at) = stage else { return }
+    let stage = at.cast<usize>()
+    stage.store(INSIDE)
+    while stage.load() == INSIDE { CFRunLoopRunInMode(kCFRunLoopDefaultMode().load(), 60.0, false) }
+    stage.store(AFTER)
+}
+
+fn main()
+    needs Foreign, Io, Out, Alloc, Fs, Net
+    fails IoError, Cancelled, SendError
+{
+    runloop.begin(turns)
+    let start = Io.now()
+    Io.sleep(millis(20))?
+    Out.println("{Io.now().since(start) >= millis(20)}")
+    let (near, far) = Net.pair()?
+    defer Net.close(move near)
+    defer Net.close(move far)
+    let (heard, _) = Io.both(
+        || {
+            var room = [0u8; 16]
+            Net.read(near, mut room)?
+        },
+        || {
+            Io.sleep(millis(5))?
+            Net.write_all(far, "a file".bytes())?
+        }
+    )?
+    Out.println("{heard}")
+    let stage = Alloc.alloc(8, 8).cast<usize>()
+    stage.store(BEFORE)
+    let about = Timing { given: Some(stage.cast<u8>()) }
+    let timer = CFRunLoopTimerCreate(
+        None,
+        CFAbsoluteTimeGetCurrent() + 0.01,
+        0.0,
+        0,
+        0,
+        nests,
+        addr_of(about)
+    )
+    CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes().load())
+    while stage.load() == BEFORE { Io.sleep(millis(1))? }
+    for _ in 0..3 { Io.sleep(millis(1))? }
+    let inside = stage.load() == INSIDE
+    stage.store(LEAVES)
+    CFRunLoopStop(CFRunLoopGetMain())
+    while stage.load() != AFTER { Io.sleep(millis(1))? }
+    Out.println("{inside}")
+    let bell: Channel<u32> = Channel.new(1)
+    Io.both(|| for i in 0..100000u32 { bell.send(i)? }, || for _ in 0..100000 { bell.receive()? })?
+    let text = Fs.read_text("/etc/hosts") else { "none".to_string() }
+    Out.println("{text.len > 0}")
+}
