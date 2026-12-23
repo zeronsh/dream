@@ -83,8 +83,8 @@ fn run(body: &mut Body) -> Change {
         head_undo: vec![],
         budget: 0,
         settled: true,
+        disturbed: false,
         apply: true,
-        pinned: false,
         repl: FxHashMap::default(),
         consts: FxHashMap::default(),
         front: vec![],
@@ -152,8 +152,8 @@ struct Ranges<'a> {
     head_undo: Vec<(u32, u32)>,
     budget: u32,
     settled: bool,
+    disturbed: bool,
     apply: bool,
-    pinned: bool,
     repl: FxHashMap<Value, Value>,
     consts: FxHashMap<(Type, u64), Value>,
     front: Vec<InstId>,
@@ -217,6 +217,17 @@ impl Steps {
 
 #[derive(Clone, Copy)]
 struct Mark(usize, usize, usize);
+
+fn grow(steps: &Steps, p: Value, ty: Type, old: &Fact, new: &Fact, grown: u8, pass: usize) -> Fact {
+    if pass >= MAX_PASSES && old.join(new) != *old {
+        return Fact::top(ty);
+    }
+    match grown {
+        _ if pass < 2 => old.join(new),
+        0..=MAX_STEPS => steps.widen(p, old, new, ty),
+        _ => widen(old, new, ty),
+    }
+}
 
 fn widen(old: &Fact, new: &Fact, ty: Type) -> Fact {
     let top = Fact::top(ty);
@@ -309,7 +320,7 @@ impl Ranges<'_> {
         let mut open = vec![];
         for pass in 0..GIVE_UP {
             self.settled = true;
-            self.pinned = pass >= MAX_PASSES;
+            self.disturbed = pass == 0;
             if pass == 1 {
                 self.steps = Steps::of(self.f, &blocks);
             }
@@ -322,6 +333,7 @@ impl Ranges<'_> {
             }
             self.rewind(start);
             open.clear();
+            let done = !self.disturbed && (self.settled || self.would_stay(&blocks, pass + 1));
             for &b in &blocks[1..] {
                 self.reached.remove(b.0 as usize);
                 for k in 0..self.f.blocks[b].params.len() {
@@ -329,12 +341,25 @@ impl Ranges<'_> {
                     self.joined[slot].forward = Fact::EMPTY;
                 }
             }
-            if self.settled {
+            if done {
                 self.apply = true;
                 return true;
             }
         }
         false
+    }
+
+    fn repeats_at(&self, b: Block) -> bool {
+        b != Function::ENTRY && self.cfg.preds[b].iter().any(|p| self.cfg.place(*p) >= self.cfg.place(b))
+    }
+
+    fn would_stay(&self, blocks: &[Block], pass: usize) -> bool {
+        blocks.iter().filter(|b| self.reached.contains(b.0 as usize) && self.repeats_at(**b)).all(|&b| {
+            self.f.blocks[b].params.iter().enumerate().all(|(k, &p)| {
+                let (j, ty) = (&self.joined[self.slot(b, k)], self.f.ty(p));
+                !Fact::tracks(ty) || grow(&self.steps, p, ty, &j.header, &j.forward.join(&j.back), j.grown, pass) == j.header
+            })
+        })
     }
 
     fn leave_scopes(&mut self, open: &mut Vec<(Block, Mark)>, b: Block) {
@@ -348,8 +373,7 @@ impl Ranges<'_> {
     }
 
     fn block(&mut self, b: Block, pass: usize) {
-        let here = self.cfg.place(b);
-        let header = b != Function::ENTRY && self.cfg.preds[b].iter().any(|p| self.cfg.place(*p) >= here);
+        let header = self.repeats_at(b);
         for k in 0..self.f.blocks[b].params.len() {
             let p = self.f.blocks[b].params[k];
             let ty = self.f.ty(p);
@@ -364,13 +388,7 @@ impl Ranges<'_> {
                 if !self.apply {
                     let old = j.header;
                     if !old.is_empty() {
-                        fact = if self.pinned && old.join(&fact) != old { Fact::top(ty) } else {
-                            match j.grown {
-                                _ if pass < 2 => old.join(&fact),
-                                0..=MAX_STEPS => self.steps.widen(p, &old, &fact, ty),
-                                _ => widen(&old, &fact, ty),
-                            }
-                        };
+                        fact = grow(&self.steps, p, ty, &old, &fact, j.grown, pass);
                         j.grown += (fact != old) as u8;
                     } else if pass == 0 {
                         j.trend |= if ty.is_int() && ty.scalar_bits() >= 32 && j.init.is_some() && j.trend == 0 { FALLS | FALLS << 1 | RISES | RISES << 1 } else { 0 };
@@ -457,7 +475,7 @@ impl Ranges<'_> {
             let Joined { init, trend, .. } = self.joined[self.slot(b, bound.index as usize)];
             if bound.holds && !self.apply && (init.is_none() || trend == MIXED || !self.prove(init, bound.limit, bound.slack, bound.signed)) {
                 self.bounds[k].holds = false;
-                self.settled = false;
+                self.disturbed = true;
             }
         }
         next = self.bound_heads[b.0 as usize];
@@ -673,7 +691,7 @@ impl Ranges<'_> {
         let again = self.cfg.place(from) >= self.cfg.place(b);
         if again {
             if self.looped.insert(b.0 as usize) && !self.apply {
-                self.settled = false;
+                self.disturbed = true;
             }
         } else {
             self.reached.insert(b.0 as usize);
@@ -691,7 +709,7 @@ impl Ranges<'_> {
                 };
                 if !kept {
                     self.bounds[k].holds = false;
-                    self.settled = false;
+                    self.disturbed = true;
                 }
             }
         }
@@ -727,7 +745,7 @@ impl Ranges<'_> {
                     for (bit, x, y) in [(FALLS << signed as u8, a, p), (RISES << signed as u8, p, a)] {
                         if self.joined[i].trend & bit != 0 && !self.prove(x, y, 0, signed) {
                             self.joined[i].trend &= !bit;
-                            self.settled = false;
+                            self.disturbed = true;
                         }
                     }
                 }
@@ -748,7 +766,7 @@ impl Ranges<'_> {
                 if home != b && self.cfg.dominates(home, b) {
                     self.bounds.push(Bound { next: self.bound_heads[b.0 as usize], index: index as u32, limit: k.other, slack: k.slack, signed, holds: true });
                     self.bound_heads[b.0 as usize] = self.bounds.len() as u32 - 1;
-                    self.settled = false;
+                    self.disturbed = true;
                 }
             }
         }
@@ -756,7 +774,7 @@ impl Ranges<'_> {
     fn mix(&mut self, i: usize) {
         if self.joined[i].trend != MIXED {
             self.joined[i].trend = MIXED;
-            self.settled = false;
+            self.disturbed = true;
         }
     }
 
