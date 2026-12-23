@@ -1,4 +1,4 @@
-use crate::elf::{EHDR_SIZE, FileLayout, PHDR_SIZE, SHDR_SIZE, SYMBOL_SIZE, Section, Segment, machine, put_ehdr, put_phdr, put_shdr, put_symbol};
+use crate::elf::{EHDR_SIZE, FileLayout, PHDR_SIZE, SHDR_SIZE, SYMBOL_SIZE, Section, Segment, put_ehdr, put_phdr, put_shdr, put_symbol};
 use crate::elf::{DEBUG_SECTIONS, ET_EXEC, PF_R, PF_W, PF_X, PT_LOAD, SHF_ALLOC, SHF_EXEC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS, SHT_STRTAB, SHT_SYMTAB, STT_FUNC};
 use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, plan};
 use crate::pieces::Pieces;
@@ -171,7 +171,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     } else {
         let names_of_sections = file.add(Section { name: ".shstrtab", kind: SHT_STRTAB, size: names.len() as u64, align: 1, ..Default::default() });
         let table = file.next.next_multiple_of(8);
-        put_ehdr(&mut image, ET_EXEC, &machine(p.target.arch), m.text[0], count_of_segments, file.sections.len(), table);
+        put_ehdr(&mut image, ET_EXEC, p.target, m.text[0], count_of_segments, file.sections.len(), table);
         let segment = |flags, offset, address, file_size, memory_size| Segment { kind: PT_LOAD, flags, offset, address, file_size, memory_size, align: LOOSE };
         put_phdr(&mut image, &segment(PF_R | PF_X, text_offset, m.text[0], text.size, text.size));
         put_phdr(&mut image, &segment(PF_R, readonly_offset, m.readonly[0], plan.readonly_size, plan.readonly_size));

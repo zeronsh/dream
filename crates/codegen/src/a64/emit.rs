@@ -213,12 +213,12 @@ impl Emit<A64> for Emitter<'_> {
                 }
             }
             Op::Syscall => {
-                if i.imm != 0 {
+                if i.imm == 2 {
                     self.asm.mov(Width::X, Reg::X16, Reg::X8);
-                    self.asm.svc(0x80);
+                }
+                self.asm.svc(if i.imm == 2 { 0x80 } else { 0 });
+                if i.imm != 0 {
                     self.asm.sel(CSNEG, Width::X, Reg::X0, Reg::X0, Reg::X0, Cond::Lo);
-                } else {
-                    self.asm.svc(0);
                 }
             }
             Op::Privileged => self.asm.privileged(PrivilegedOp::ALL[i.sub as usize], i.imm as u32),

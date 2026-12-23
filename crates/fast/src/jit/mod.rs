@@ -4,8 +4,8 @@ mod native;
 #[cfg(all(target_arch = "riscv64", target_os = "linux"))]
 #[path = "rv64.rs"]
 mod native;
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-#[path = "x64_linux.rs"]
+#[cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd")))]
+#[path = "x64.rs"]
 mod native;
 
 use crate::machine::{Assign, Place};

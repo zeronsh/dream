@@ -1,4 +1,4 @@
-#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#![cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd")))]
 
 use dream_base::par::par_for;
 use std::os::unix::process::CommandExt;
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const ADDRESS_SPACE: i32 = 9;
+const ADDRESS_SPACE: i32 = if cfg!(target_os = "freebsd") { 10 } else { 9 };
 const ROOM: u64 = 64 << 20;
 
 unsafe extern "C" {

@@ -2,7 +2,7 @@ mod macho;
 
 use crate::dynamic::{Exported, LIBC, exported};
 use crate::image::{Addresses, Home, Places, Plan, Position, fill, fill_globals, largest_alignment, no_sections, plan, text_alignment};
-use crate::elf::{EHDR_SIZE, machine, SHDR_SIZE, SYMBOL_SIZE, Section, put_ehdr, put_shdr, put_symbol};
+use crate::elf::{EHDR_SIZE, SHDR_SIZE, SYMBOL_SIZE, Section, put_ehdr, put_shdr, put_symbol};
 use crate::pieces::{Pieces, code_of};
 use crate::{LinkError, Options, Program, start};
 use dream_base::FxHashMap;
@@ -284,7 +284,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
             image[(text_at + start_size) as usize - 8..][..8].fill(0);
         }
     } else {
-        for at in start::SLOTS_IN_LIBRARY {
+        for at in start::thread_slots_in_library(p.target) {
             in_text.add(at - 4, R_GOTTPOFF, THREAD_SLOT_SYMBOL, -4);
         }
         let params = start_size - start::X86_64_LIBRARY_PARAMS as u64;
@@ -431,7 +431,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     }
     image.resize(image.len().next_multiple_of(8), 0);
     let mut header = vec![];
-    put_ehdr(&mut header, ET_REL, &machine(p.target.arch), 0, 0, sections.len(), image.len() as u64);
+    put_ehdr(&mut header, ET_REL, p.target, 0, 0, sections.len(), image.len() as u64);
     header[54..56].fill(0);
     header[32..40].fill(0);
     image[..header.len()].copy_from_slice(&header);

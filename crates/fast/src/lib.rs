@@ -2,7 +2,7 @@ mod a64;
 mod analyze;
 mod calls;
 mod edges;
-#[cfg(any(all(any(target_arch = "x86_64", target_arch = "riscv64"), target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
+#[cfg(any(all(target_arch = "x86_64", target_os = "freebsd"), all(any(target_arch = "x86_64", target_arch = "riscv64"), target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
 pub mod jit;
 mod machine;
 mod origins;

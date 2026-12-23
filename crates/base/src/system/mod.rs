@@ -2,6 +2,10 @@ use std::io::Write as _;
 
 #[cfg(not(target_os = "linux"))]
 mod compared;
+#[cfg(target_os = "freebsd")]
+mod freebsd;
+#[cfg(target_os = "freebsd")]
+pub use freebsd::*;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -18,6 +22,8 @@ pub use unix::*;
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+#[cfg(any(target_os = "macos", target_os = "freebsd"))]
+mod without_faults;
 
 pub fn leave(status: i32) -> ! {
     let _ = std::io::stdout().flush();

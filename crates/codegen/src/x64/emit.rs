@@ -428,6 +428,7 @@ impl Emit<X64> for Emitter<'_> {
                     }
                 }
             }
+            Syscall if i.imm == 2 => self.asm.syscall_with_last_on_stack(Reg::RCX),
             Syscall => self.asm.syscall(),
             Machine | MachineOnStack => {
                 if self.f.opnds(i).first().is_some_and(|o| o.con == Con::Tied) {

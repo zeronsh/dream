@@ -4,7 +4,7 @@ use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
 use dream_base::{BitSet, Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
 use dream_ir::{FuncId, Global, GlobalId, Sym, Type};
-use dream_obj::{EXPORT_PREFIX, EXTERN_PREFIX, Form, Target};
+use dream_obj::{EXPORT_PREFIX, EXTERN_PREFIX, Form, Os, Target};
 use dream_sema::resolve;
 use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
 use dream_thir::*;
@@ -1028,6 +1028,7 @@ impl<'a> Cx<'a> {
             Part::Served { user, by_address } => s = format!("{}.served{user}.{by_address}", self.p.ty_str(k.args[0])),
             Part::Import(name, _) if dream_asm::Template::is_name(name.as_str()) => s = name.to_string(),
             Part::Import(name, _) if self.opts.card => s = name.to_string(),
+            Part::Import(name, _) if self.opts.target.os == Os::FreeBsd => s = format!("{EXTERN_PREFIX}{}", crate::freebsd::with_its_library(name.as_str())),
             Part::Import(name, _) => s = format!("{EXTERN_PREFIX}{name}"),
             Part::Extern(name, _) => s = format!("{EXTERN_PREFIX}{name}"),
         }

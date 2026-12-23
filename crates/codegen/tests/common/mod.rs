@@ -20,7 +20,7 @@ use std::time::Duration;
 pub use machine::*;
 
 pub const BACKEND: &str = "optimizing";
-const LIMIT: Duration = Duration::from_millis(if cfg!(all(any(target_arch = "aarch64", target_arch = "riscv64"), target_os = "linux")) { 2000 } else { 20 });
+const LIMIT: Duration = Duration::from_millis(if cfg!(all(any(target_arch = "aarch64", target_arch = "riscv64"), target_os = "linux")) { 2000 } else if cfg!(target_os = "freebsd") { 200 } else { 20 });
 pub const BACKENDS: &[Execute<'static>] = &[&execute, &execute_mixed];
 
 pub fn runnable() -> Vec<&'static Cpu> {

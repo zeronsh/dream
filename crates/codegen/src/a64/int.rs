@@ -224,7 +224,7 @@ impl Isel<'_, A64> {
         self.push(i, &[Opnd::fixed(d, R::X0)], &uses);
     }
     fn syscall(&mut self, r: Value, l: List<Value>) {
-        const ARGS: [R; 7] = [R::X8, R::X0, R::X1, R::X2, R::X3, R::X4, R::X5];
+        const ARGS: [R; 8] = [R::X8, R::X0, R::X1, R::X2, R::X3, R::X4, R::X5, R::X6];
         let vals = &self.f.vals[l];
         let mut uses = vec![];
         for (&v, &p) in vals.iter().zip(&ARGS) {
@@ -232,7 +232,7 @@ impl Isel<'_, A64> {
             uses.push(Opnd::fixed(x, p));
         }
         let d = self.reg(r);
-        let i = MInst { flags: EVERYTHING, imm: (self.cx.target.os.is_apple()) as i32, ..MInst::new(Op::Syscall, 8) };
+        let i = MInst { flags: EVERYTHING, imm: if self.cx.target.os.is_apple() { 2 } else { self.cx.target.os.is_bsd() as i32 }, ..MInst::new(Op::Syscall, 8) };
         self.push(i, &[Opnd::fixed(d, R::X0)], &uses);
     }
 

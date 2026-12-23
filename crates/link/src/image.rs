@@ -341,7 +341,7 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
         return relax::link(p, pieces, options);
     }
     match p.target.os {
-        Os::Linux | Os::Android => elf::link(p, pieces, options),
+        Os::Linux | Os::Android | Os::FreeBsd => elf::link(p, pieces, options),
         Os::MacOs | Os::Ios | Os::IosSimulator => macho::link(p, pieces, options),
         Os::Windows => pe::link(p, pieces, options),
         Os::None => bare::link(p, pieces, options),
@@ -376,7 +376,7 @@ pub struct Plan<'a> {
 }
 
 pub fn no_sections(p: &Program<'_>, plan: &Plan<'_>) -> Result<(), LinkError> {
-    let named = plan.globals.homes.iter().filter_map(|g| OwnPlace::read(&p.module.globals[g.0].name)).find(|own| !own.section.is_empty() && !(own.is_called() && p.target.os.has_kernel_of_linux()));
+    let named = plan.globals.homes.iter().filter_map(|g| OwnPlace::read(&p.module.globals[g.0].name)).find(|own| !own.section.is_empty() && !(own.is_called() && p.target.os.has_elf_programs()));
     named.map_or(Ok(()), |own| Err(if own.is_called() { LinkError::NotCalled } else { LinkError::NoSections { section: own.section.into() } }))
 }
 

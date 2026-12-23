@@ -591,12 +591,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = self.cx.target_of(self.frames[self.fr].def).form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OnMacos | I::OnIos | I::OnAndroid | I::OnArm | I::OnRiscv | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores | I::OnBare | I::OnCard => {
+            I::OnMacos | I::OnIos | I::OnAndroid | I::OnFreebsd | I::OnBsd | I::OnArm | I::OnRiscv | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores | I::OnBare | I::OnCard => {
                 let target = self.cx.target_of(self.frames[self.fr].def);
                 let is = match op {
                     I::OnMacos => target.os.is_apple(),
                     I::OnIos => target.os.is_ios(),
                     I::OnAndroid => target.os == Os::Android,
+                    I::OnFreebsd => target.os == Os::FreeBsd,
+                    I::OnBsd => target.os.is_bsd(),
                     I::OnWindows => target.os == Os::Windows,
                     I::OnRiscv => target.arch == Arch::Rv64,
                     I::OnWasm => target.arch == Arch::Wasm32,
@@ -899,6 +901,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         order::list(&args[1..], &mut |_, _, a| given.push(self.value(a)[0]));
         if self.b.dead() {
             return self.dead_place(l);
+        }
+        if self.cx.opts.target.os == Os::FreeBsd {
+            let is_static = self.cx.opts.target.form == Form::Static;
+            if let Some(number) = crate::freebsd::number_of(name.as_str()).filter(|_| is_static || name.as_str() != "fork") {
+                let mut words = vec![self.b.i64(number)];
+                words.extend(given);
+                if name.as_str() == "sendfile" {
+                    words.push(self.b.i64(0));
+                }
+                let list = self.b.f.vals.extend(words);
+                return Place::Val(Vals::of(&[self.b.ins(Inst::Syscall(list))]));
+            }
+            if is_static {
+                self.unsupported("a function of C that is no system call of FreeBSD");
+                return self.dead_place(l);
+            }
+            if name.as_str().starts_with("pthread_") {
+                let name = Symbol::intern(&format!("{name}@pthread"));
+                let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Extern(name, given.len() as u8), args: &[] });
+                return Place::Val(Vals::of(&self.b.call(dream_ir::Callee::Func(f), &given, &[Type::I64])));
+            }
         }
         if let Some((_, fixed)) = VARIADIC.iter().find(|v| v.0 == name.as_str()) {
             let none = self.b.i64(0);

@@ -5,6 +5,9 @@ use dream_obj::{Arch, Form, Os, RelocKind, Target};
 static X86_64: &[u8] = include_bytes!("start/x86_64.bin");
 static X86_64_HOSTED: &[u8] = include_bytes!("start/x86_64_hosted.bin");
 static X86_64_LIBRARY: &[u8] = include_bytes!("start/x86_64_library.bin");
+static X86_64_FREEBSD: &[u8] = include_bytes!("start/x86_64_freebsd.bin");
+static X86_64_FREEBSD_HOSTED: &[u8] = include_bytes!("start/x86_64_freebsd_hosted.bin");
+static X86_64_FREEBSD_LIBRARY: &[u8] = include_bytes!("start/x86_64_freebsd_library.bin");
 static X86_64_WINDOWS: &[u8] = include_bytes!("start/x86_64_windows.bin");
 static X86_64_BARE: &[u8] = include_bytes!("start/x86_64_bare.bin");
 static AARCH64_BARE: &[u8] = include_bytes!("start/aarch64_bare.bin");
@@ -20,6 +23,9 @@ static AARCH64_ANDROID_LIBRARY: &[u8] = include_bytes!("start/aarch64_android_li
 static RISCV64: &[u8] = include_bytes!("start/riscv64.bin");
 static RISCV64_HOSTED: &[u8] = include_bytes!("start/riscv64_hosted.bin");
 static RISCV64_LIBRARY: &[u8] = include_bytes!("start/riscv64_library.bin");
+static AARCH64_FREEBSD: &[u8] = include_bytes!("start/aarch64_freebsd.bin");
+static AARCH64_FREEBSD_HOSTED: &[u8] = include_bytes!("start/aarch64_freebsd_hosted.bin");
+static AARCH64_FREEBSD_LIBRARY: &[u8] = include_bytes!("start/aarch64_freebsd_library.bin");
 
 const SCRATCH_SIZE: u64 = 64 << 30;
 const SCRATCH_SIZE_ON_IOS: u64 = 256 << 20;
@@ -32,6 +38,7 @@ pub const IMPORTS: [&str; 7] = ["mmap", "mprotect", "getrlimit", "sigaltstack", 
 const IMPORTS_BESIDE_C: [&str; 11] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit", "pthread_key_create", "pthread_setspecific", "pthread_key_delete", "abort"];
 pub const SIZE_OF_THREAD_PLACE: u64 = 16;
 const OF_LINUX: [&str; 1] = ["__libc_start_main"];
+const OF_FREEBSD: [&str; 1] = ["__libc_start1"];
 const OF_ANDROID: [&str; 1] = ["__libc_init"];
 const OF_LIBRARIES_ON_ANDROID: [&str; 4] = ["android_set_abort_message", "pthread_key_create", "pthread_setspecific", "pthread_getspecific"];
 pub const SLOT_ALWAYS_EMPTY: u64 = 48;
@@ -53,6 +60,8 @@ pub const LEAVE_ON_ARM: u64 = 1388;
 pub const CALL_WRITE_ON_ARM: u64 = 5;
 
 pub const ATTACH_IN_HOSTED: u64 = 0x2ea;
+pub const ATTACH_IN_HOSTED_ON_FREEBSD: u64 = 0x31d;
+pub const SLOTS_IN_LIBRARY_ON_FREEBSD: [u64; 3] = [0x16e, 0x224, 0x3ae];
 pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 496;
 pub const ATTACH_IN_HOSTED_ON_ARM_LINUX: u64 = 0x280;
 pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x164, 0x217, 0x38f];
@@ -62,6 +71,9 @@ pub const ATTACH_IN_HOSTED_ON_ANDROID: u64 = 0x308;
 pub const ATTACH_IN_HOSTED_ON_ARM_ANDROID: u64 = 0x274;
 pub const LOADED_ON_ANDROID: u64 = 0x4ab;
 pub const SLOTS_IN_HOSTED_ON_ARM_ANDROID: [u64; 2] = [0x2ec, 0x49c];
+pub const ATTACH_IN_HOSTED_ON_ARM_FREEBSD: u64 = 0x260;
+pub const SLOTS_IN_HOSTED_ON_ARM_FREEBSD: [u64; 2] = [0x2d8, 0x4bc];
+pub const SLOTS_IN_LIBRARY_ON_ARM_FREEBSD: [u64; 2] = [0xcc, 0x2d4];
 
 pub const ATTACH_IN_HOSTED_ON_RISCV: u64 = 464;
 pub const SLOTS_IN_HOSTED_ON_RISCV: [u64; 2] = [560, 1182];
@@ -69,7 +81,7 @@ pub const SLOTS_IN_LIBRARY_ON_RISCV: [u64; 2] = [144, 798];
 
 pub fn thread_block_size(target: Target) -> u64 {
     match target {
-        Target::X64_LINUX => THREAD_BLOCK_SIZE + FIRST_OUTPUT_SIZE,
+        Target::X64_LINUX | Target::X64_FREEBSD => THREAD_BLOCK_SIZE + FIRST_OUTPUT_SIZE,
         _ => THREAD_BLOCK_SIZE,
     }
 }
@@ -78,8 +90,10 @@ pub fn attach(target: Target) -> u64 {
     match (target.form, target.arch) {
         (Form::Hosted, Arch::X64) if target.os == Os::Android => ATTACH_IN_HOSTED_ON_ANDROID,
         (Form::Hosted, Arch::A64) if target.os == Os::Android => ATTACH_IN_HOSTED_ON_ARM_ANDROID,
+        (Form::Hosted, Arch::X64) if target.os == Os::FreeBsd => ATTACH_IN_HOSTED_ON_FREEBSD,
         (Form::Hosted, Arch::X64) => ATTACH_IN_HOSTED,
         (Form::Hosted, Arch::A64) if target.os == Os::Linux => ATTACH_IN_HOSTED_ON_ARM_LINUX,
+        (Form::Hosted, Arch::A64) if target.os == Os::FreeBsd => ATTACH_IN_HOSTED_ON_ARM_FREEBSD,
         (Form::Hosted, Arch::A64) => ATTACH_IN_HOSTED_ON_ARM,
         (Form::Hosted, Arch::Rv64) => ATTACH_IN_HOSTED_ON_RISCV,
         _ => 0,
@@ -95,9 +109,14 @@ pub fn first_imports(target: Target) -> &'static [&'static str] {
         (Os::Android, Form::Hosted) => &OF_ANDROID,
         (Os::Android, Form::Library) if target.asks_for_thread() => &OF_LIBRARIES_ON_ANDROID[..1],
         (Os::Android, Form::Library) => &OF_LIBRARIES_ON_ANDROID,
+        (Os::FreeBsd, Form::Hosted) => &OF_FREEBSD,
         (_, Form::Hosted) => &OF_LINUX,
         _ => &[],
     }
+}
+
+pub fn thread_slots_in_library(target: Target) -> [u64; 3] {
+    if target.os == Os::FreeBsd { SLOTS_IN_LIBRARY_ON_FREEBSD } else { SLOTS_IN_LIBRARY }
 }
 
 pub fn thread_slots(target: Target) -> &'static [u64] {
@@ -107,6 +126,8 @@ pub fn thread_slots(target: Target) -> &'static [u64] {
         (Os::Linux, Form::Hosted) => &SLOTS_IN_HOSTED_ON_ARM_LINUX,
         (Os::Android, Form::Hosted) => &SLOTS_IN_HOSTED_ON_ARM_ANDROID,
         (Os::Linux, Form::Library) => &SLOTS_IN_LIBRARY_ON_ARM_LINUX,
+        (Os::FreeBsd, Form::Hosted) => &SLOTS_IN_HOSTED_ON_ARM_FREEBSD,
+        (Os::FreeBsd, Form::Library) => &SLOTS_IN_LIBRARY_ON_ARM_FREEBSD,
         _ => &[],
     }
 }
@@ -146,8 +167,10 @@ pub fn code(target: Target) -> &'static [u8] {
         Arch::X64 if target.os == Os::Windows => X86_64_WINDOWS,
         Arch::X64 if target.os == Os::Android => [&[], X86_64_ANDROID_HOSTED, X86_64_ANDROID_LIBRARY][target.form as usize],
         Arch::A64 if target.os == Os::Android => [&[], AARCH64_ANDROID_HOSTED, AARCH64_ANDROID_LIBRARY][target.form as usize],
+        Arch::X64 if target.os == Os::FreeBsd => [X86_64_FREEBSD, X86_64_FREEBSD_HOSTED, X86_64_FREEBSD_LIBRARY][target.form as usize],
         Arch::X64 => [X86_64, X86_64_HOSTED, X86_64_LIBRARY][target.form as usize],
         Arch::A64 if target.os == Os::Linux => [AARCH64, AARCH64_LINUX_HOSTED, AARCH64_LINUX_LIBRARY][target.form as usize],
+        Arch::A64 if target.os == Os::FreeBsd => [AARCH64_FREEBSD, AARCH64_FREEBSD_HOSTED, AARCH64_FREEBSD_LIBRARY][target.form as usize],
         Arch::A64 => [AARCH64, AARCH64_HOSTED, AARCH64_LIBRARY][target.form as usize],
         Arch::Rv64 => [RISCV64, RISCV64_HOSTED, RISCV64_LIBRARY][target.form as usize],
         Arch::Wasm32 => &[],
@@ -207,7 +230,7 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             params
         }
         Arch::X64 if target.form == Form::Library => {
-            for at in SLOTS_IN_LIBRARY {
+            for at in thread_slots_in_library(target) {
                 let distance = p.thread_slot.wrapping_sub(p.text + at) as i32;
                 out[at as usize - 4..][..4].copy_from_slice(&distance.to_le_bytes());
             }
@@ -301,7 +324,9 @@ fn needs(arch: Arch, options: &Options) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", target_os = "freebsd"))]
+    std::arch::global_asm!(concat!(".set FORM, 0\n.set BSD, 1\n", include_str!("start/x86_64_common.s"), include_str!("start/x86_64.s")), options(raw));
+    #[cfg(all(target_arch = "x86_64", not(target_os = "freebsd")))]
     std::arch::global_asm!(concat!(".set FORM, 0\n", include_str!("start/x86_64_common.s"), include_str!("start/x86_64.s")), options(raw));
     #[cfg(target_arch = "aarch64")]
     std::arch::global_asm!(concat!(".set FORM, 0\n", include_str!("start/aarch64.s")), options(raw));

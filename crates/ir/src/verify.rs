@@ -325,7 +325,7 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             ptr(p)?;
             same(a, b)
         }
-        Syscall(l) => want((1..=7).contains(&l.len()) && f.vals[l].iter().all(|v| t(*v) == Type::I64 || t(*v).is_ptr()), "syscall operands"),
+        Syscall(l) => want((1..=8).contains(&l.len()) && f.vals[l].iter().all(|v| t(*v) == Type::I64 || t(*v).is_ptr()), "syscall operands"),
         Privileged(_, _, a, b) => {
             i64_(a)?;
             i64_(b)

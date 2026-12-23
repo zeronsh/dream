@@ -125,7 +125,7 @@ fn compiling_stays_within_its_budget() {
     assert!(over.is_empty(), "the compiler works more than its budget allows; make it cheaper, or raise the number in {} if the work is worth it\n{table}{over}", file!());
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn pages_touched(compiler: &mut Command) -> u64 {
     unsafe extern "C" {
         fn wait4(process: i32, status: *mut i32, options: i32, usage: *mut [i64; 18]) -> i32;
@@ -138,7 +138,7 @@ fn pages_touched(compiler: &mut Command) -> u64 {
     usage[FAULTS] as u64
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[test]
 fn a_build_that_keeps_its_state_leaves_the_work_to_the_process_beside_it() {
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget-keep");

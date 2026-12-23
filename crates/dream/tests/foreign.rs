@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+#![cfg(any(target_os = "linux", target_os = "freebsd", all(target_os = "macos", target_arch = "aarch64")))]
 
 #[path = "common/foreign.rs"]
 mod shared;
@@ -11,12 +11,12 @@ use std::process::Command;
 fn has(program: &str) -> bool {
     Command::new(program).arg("--version").output().is_ok_and(|o| o.status.success())
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn has_library(name: &str) -> bool {
     const PLACES: [&str; 6] = if cfg!(target_arch = "aarch64") {
         ["/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/usr/local/lib"]
     } else {
-        ["/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/usr/local/lib"]
+        ["/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", if cfg!(target_os = "freebsd") { "/lib" } else { "/lib64" }, "/usr/lib64", "/usr/lib", "/usr/local/lib"]
     };
     let (exact, versioned) = (format!("lib{name}.so"), format!("lib{name}.so."));
     PLACES.iter().filter_map(|p| std::fs::read_dir(p).ok()).flatten().flatten().any(|e| e.file_name().to_str().is_some_and(|f| f == exact || f.starts_with(&versioned)))

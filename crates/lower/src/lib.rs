@@ -15,6 +15,7 @@ mod entry;
 mod expr;
 mod finish;
 mod forbidden;
+mod freebsd;
 mod fx;
 mod homes;
 mod intrin;

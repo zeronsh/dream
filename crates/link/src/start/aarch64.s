@@ -9,6 +9,9 @@ dream_start_begin:
 .ifndef ANDROID
 .set ANDROID, 0
 .endif
+.ifndef BSD
+.set BSD, 0
+.endif
 .set MACOS, 0
 .set THREAD_BLOCK, 4
 .set SIGNAL_STACK, 8
@@ -49,10 +52,11 @@ dream_start_begin:
 .set WORD_PATIENCE, 1760
 .set WORD_PAGE, 1752
 .set PAGE_SIZE, 6
-.set FEATURES, 16
+.set FEATURES, 16 + 9 * BSD
 .set MORE_FEATURES, 26
 .set PATIENCE_IS_A_SECOND_BY, 10000
 .set ACTION_OF_LINUX, 0x08000004
+.set ACTION_OF_FREEBSD, 0x41
 .set SLOT_ALWAYS_EMPTY, 48
 .set HANDLERS_SET, 8
 .set OLD_HANDLER, 16
@@ -87,6 +91,16 @@ Lstart:
     blr x16
     brk #0xd004
 Lmain:
+.elseif FORM == 1 && BSD
+    mov x3, x2
+    mov x9, x0
+    ldr x0, [x9]
+    add x1, x9, #8
+    add x2, x1, x0, lsl #3
+    add x2, x2, #8
+    mov x29, #0
+    mov x30, #0
+    adr x4, Lmain
 .elseif FORM == 1 && LINUX
     mov x5, x0
     ldr x1, [sp]
@@ -97,6 +111,8 @@ Lmain:
     mov x29, #0
     mov x30, #0
     adr x0, Lmain
+.endif
+.if FORM == 1 && LINUX
     adr x9, Lparams
     ldrsw x9, [x9, #IMPORTS]
     adr x16, Lstart
@@ -109,7 +125,9 @@ Lmain:
     adr x26, Lparams
     ldr w24, [x26, #MACOS]
     sub x19, x1, #8
-.if FORM == 0
+.if FORM == 0 && BSD
+    mov x19, x0
+.elseif FORM == 0
     mov x9, sp
     cmp w24, #0
     csel x19, x19, x9, ne
@@ -172,7 +190,7 @@ Lcpu_is_sufficient:
     csel x21, x21, x10, hs
     mov x9, #-1
     str x9, [sp]
-    mov w0, #9
+    mov w0, #9 + BSD
     mov w9, #5
     cmp w24, #0
     csel w0, w9, w0, ne
@@ -192,7 +210,11 @@ Lreserve_scratch:
     mov x1, x20
     mov w2, #3
     mov w3, #0x1042
+.if BSD
+    mov w9, #0x1002
+.else
     mov w9, #0x4022
+.endif
     cmp w24, #0
     csel w3, w3, w9, ne
     mov x4, #-1
@@ -242,9 +264,11 @@ Lscratch_reserved:
     mov x10, #0x10000
     stp x9, x10, [sp]
     str xzr, [sp, #16]
+.if !BSD
     cbnz w24, Lsignal_stack_described
     stp xzr, x10, [sp, #8]
 Lsignal_stack_described:
+.endif
     mov x0, sp
     mov x1, #0
     mov w9, #CALL_SIGALTSTACK
@@ -253,6 +277,11 @@ Lsignal_stack_described:
     adr x9, Lon_signal
     stp x9, xzr, [sp]
     stp xzr, xzr, [sp, #16]
+.if BSD
+    adr x20, Lsignals_of_macos
+    mov w10, #ACTION_OF_FREEBSD
+    str w10, [sp, #8]
+.else
     adr x20, Lsignals_of_linux
     cbnz w24, Lhandler_of_macos
     movz w10, #0x0800, lsl #16
@@ -263,6 +292,7 @@ Lhandler_of_macos:
     adr x20, Lsignals_of_macos
     mov w10, #0x41
     str w10, [sp, #12]
+.endif
 Lnext_signal:
     ldrb w0, [x20], #1
     cbz w0, Lsignals_handled
@@ -273,7 +303,7 @@ Lnext_signal:
     bl Lsystem
     b Lnext_signal
 Lsignals_handled:
-.if FORM == 0
+.if FORM == 0 && !BSD
     cbnz w24, Lno_calls_are_refused
     adr x9, Lon_refused_call
     str x9, [sp]
@@ -337,8 +367,12 @@ Ltake_handlers:
     mov x20, x10
     cbnz x20, Lattached
     adr x9, Lon_signal
+.if BSD
+    mov w10, #ACTION_OF_FREEBSD
+.else
     mov w10, #ACTION_OF_LINUX & 0xffff
     movk w10, #ACTION_OF_LINUX >> 16, lsl #16
+.endif
     stp xzr, xzr, [sp, #-16]!
     mov x3, #8
 .else
@@ -534,6 +568,9 @@ Lsystem_of_linux:
     adr x16, Lnumbers
     ldrh w8, [x16, w9, uxtw #1]
     svc #0
+.if BSD
+    csneg x0, x0, x0, lo
+.endif
     ret
 
 Lin_pthread:
@@ -557,6 +594,34 @@ Lin_pthread:
     ret
 
 Lclone_thread:
+.if BSD
+    ldp x10, x11, [x0]
+    sub sp, sp, #112
+    adr x9, Lin_clone
+    stp x9, x10, [sp]
+    mov x12, #4096
+    sub x9, x10, x12
+    stp x9, x12, [sp, #16]
+    stp x11, xzr, [sp, #32]
+    stp xzr, xzr, [sp, #48]
+    stp xzr, xzr, [sp, #64]
+    stp xzr, xzr, [sp, #80]
+    stp xzr, xzr, [sp, #96]
+    mov x0, sp
+    mov x1, #104
+    mov w8, #455
+    svc #0
+    csneg x0, x0, x0, lo
+    add sp, sp, #112
+    cbnz x0, Lno_thread
+    mov x0, #1
+Lno_thread:
+    ret
+Lin_clone:
+    mov sp, x0
+    ldp x9, x0, [sp], #16
+    mrs x27, tpidr_el0
+.else
     ldp x1, x6, [x0]
     mov x3, #0
     ldr x4, [x0, #16]
@@ -570,13 +635,14 @@ Lclone_thread:
 Lin_clone:
     ldp x9, x0, [sp], #16
     mov x27, x6
+.endif
     mov x28, #0
     mov x29, #0
     mov x30, #0
     blr x9
     brk #0xd004
 
-.if FORM == 0
+.if FORM == 0 && !BSD
 Lon_refused_call:
     ldr w9, [x1, #SIGNAL_CODE]
     cmp w9, #REFUSED_BY_A_FILTER
@@ -602,8 +668,13 @@ Lon_signal:
     adr x25, Lstart
     adr x26, Lparams
     ldr w24, [x26, #MACOS]
+.if BSD
+    ldr x20, [x1, #24]
+    add x21, x2, #16
+.else
     ldr x20, [x2, #176]
     add x21, x2, #184
+.endif
     cbz w24, Lcontext_found
     ldr x21, [x2, #48]
     ldr x20, [x21], #16
@@ -738,7 +809,18 @@ Lleave:
     bl Lset_abort_message
 Lhas_last_words:
 .endif
-.if FORM == 2 && LINUX
+.if FORM == 2 && BSD
+    str xzr, [sp, #-16]!
+    mov x0, sp
+    mov w8, #432
+    svc #0
+    ldr x0, [sp], #16
+    mov w1, #6
+    mov w8, #433
+    svc #0
+    mov w0, w19
+    mov w9, #CALL_EXIT
+.elseif FORM == 2 && LINUX
     mov w8, #172
     svc #0
     mov w20, w0
@@ -792,7 +874,7 @@ Lhandler_known:
     cmp w19, #11
     b.eq Lmemory_fault
     mov w9, #10
-    mov w10, #7
+    mov w10, #7 + 3 * BSD
     cmp w24, #0
     csel w9, w9, w10, ne
     cmp w19, w9
@@ -918,7 +1000,11 @@ Lprobe:
 Lprobe_of_loops:
     .long 0xf8706bff
 Lnumbers:
+.if BSD
+    .short 477, 74, 194, 53, 416, 4, 1
+.else
     .short 222, 226, 163, 132, 134, 64, 94
+.endif
 Lsignals_of_linux:
     .byte 4, 5, 7, 8, 11, 0
 Lsignals_of_macos:

@@ -5,15 +5,17 @@ use crate::signature::Seal;
 use crate::{LinkError, Program, start};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{AT_LOAD, AT_UNLOAD, Arch, EXPORT_PREFIX, Form, MAY_BE_MISSING, Os, OwnPlace, Target, extern_of, may_be_missing};
+use dream_obj::{AT_LOAD, AT_UNLOAD, Arch, EXPORT_PREFIX, Form, MAY_BE_MISSING, Os, OwnPlace, Target, WORDS_OF_LIBC_ON_FREEBSD, extern_of, may_be_missing};
 
 const INTERPRETER: &[u8] = b"/lib64/ld-linux-x86-64.so.2\0";
 const INTERPRETER_ON_ARM: &[u8] = b"/lib/ld-linux-aarch64.so.1\0";
 const INTERPRETER_ON_ANDROID: &[u8] = b"/system/bin/linker64\0";
 const INTERPRETER_ON_RISCV: &[u8] = b"/lib/ld-linux-riscv64-lp64d.so.1\0";
+const INTERPRETER_ON_FREEBSD: &[u8] = b"/libexec/ld-elf.so.1\0";
 pub fn interpreter(target: Target) -> &'static [u8] {
     match target.arch {
         _ if target.os == Os::Android => INTERPRETER_ON_ANDROID,
+        _ if target.os == Os::FreeBsd => INTERPRETER_ON_FREEBSD,
         Arch::A64 => INTERPRETER_ON_ARM,
         Arch::Rv64 => INTERPRETER_ON_RISCV,
         _ => INTERPRETER,
@@ -282,8 +284,11 @@ impl Tables {
                 words(&mut needed_versions, &[texts.add(name), if k + 1 == versions.len() { 0 } else { 16 }]);
             }
         }
-        let mut exports = if form == Form::Library { exported(p, plan) } else { vec![] };
-        let hash = if lies_anywhere { table_of_hashes(&mut exports, names.len() + 1) } else { vec![] };
+        let mut exports = if form == Form::Static { vec![] } else { exported(p, plan) };
+        if form != Form::Library {
+            exports.retain(|e| p.target.os == Os::FreeBsd && WORDS_OF_LIBC_ON_FREEBSD.contains(&&*e.name));
+        }
+        let hash = if lies_anywhere || !exports.is_empty() { table_of_hashes(&mut exports, names.len() + 1) } else { vec![] };
         versions.extend(exports.iter().map(|_| UNVERSIONED));
         if let Some(name) = p.needs.name {
             entries.push((DT_SONAME, texts.add(name) as u64));
