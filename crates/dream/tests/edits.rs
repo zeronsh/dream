@@ -1421,7 +1421,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 21] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 23] = [(
     "a result comes from one more argument, and a caller has changed that one",
     "fn pick(a: str, b: str) -> str from a { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
     "fn pick(a: str, b: str) -> str from (a, b) { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
@@ -1626,6 +1626,14 @@ fn main() {}
     "the only type of a function of C goes from a head",
     "@trusted\nfn none(f: Option<foreign fn(i32) -> i32>) -> bool { f is None }\n\nfn main() {}\n",
     "@trusted\nfn none(f: Option<u32>) -> bool { f is None }\n\nfn main() {}\n",
+), (
+    "an impl whose macro makes a constant gets another method",
+    "macro told(args: Tokens, item: Item) -> Code fails MacroError {\n    let name = Code.ident(args[0].text)\n    let text = item.name\n    quote { const $name: str = $text }\n}\n\nstruct P { a: i64 }\n\n@told(e)\nimpl P {\n    fn first(self) -> i64 { self.a }\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{e} {P { a: 1 }.first()}\")\n}\n",
+    "macro told(args: Tokens, item: Item) -> Code fails MacroError {\n    let name = Code.ident(args[0].text)\n    let text = item.name\n    quote { const $name: str = $text }\n}\n\nstruct P { a: i64 }\n\n@told(e)\nimpl P {\n    fn second(self) -> i64 { 2 }\n    fn first(self) -> i64 { self.a }\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{e} {P { a: 1 }.first()}\")\n}\n",
+), (
+    "an impl whose macro makes a constant is broken no longer",
+    "macro told(args: Tokens, item: Item) -> Code fails MacroError {\n    let name = Code.ident(args[0].text)\n    let text = item.name\n    quote { const $name: str = $text }\n}\n\nstruct P { a: i64 }\n\n@told(e)\nimpl P {\n    fn first(self) *> i64 { self.a }\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{e} {P { a: 1 }.first()}\")\n}\n",
+    "macro told(args: Tokens, item: Item) -> Code fails MacroError {\n    let name = Code.ident(args[0].text)\n    let text = item.name\n    quote { const $name: str = $text }\n}\n\nstruct P { a: i64 }\n\n@told(e)\nimpl P {\n    fn first(self) -> i64 { self.a }\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{e} {P { a: 1 }.first()}\")\n}\n",
 )];
 
 fn fixed(dir: &Path, sources: &Sources, cache: &str) -> (Built, Sources) {

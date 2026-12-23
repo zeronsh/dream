@@ -615,6 +615,10 @@ impl Pairs<'_> {
         let is_inside = |b: &Span| span.lo <= b.lo && b.hi <= span.hi;
         !self.blocks.iter().any(is_inside) && has_plain_body(self.ast, item) && yields(self.ast, tokens) == before && self.ast.items.iter().filter(|x| within(x)).count() == 1
     }
+    fn has_macros_in_its_head(&self, item: ItemId) -> bool {
+        let tokens = self.ast.items[item].tokens;
+        braces(self.ast, item).is_none_or(|open| has_macros(self.ast, TokenRange { end: open as u32, ..tokens }))
+    }
     fn head(&self, slot: &Slot, item: ItemId) -> Option<bool> {
         let (lo, _) = self.extent(item)?;
         let inside = self.offset(self.ast.tokens[braces(self.ast, item)?].lo);
@@ -703,7 +707,7 @@ impl Pairs<'_> {
     fn rewritten(&mut self, s: &Slot, item: ItemId, (lo, hi): (u32, u32)) -> Option<(Was, Vec<Unit>)> {
         let was = match (s.what, self.ast.items[item].kind) {
             (What::Body { def, yields: before }, _) if self.keeps_its_shape(item, before) => (Was::Rewritten(def), vec![]),
-            (What::Group { first, end }, ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. }) => {
+            (What::Group { first, end }, ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } | ItemKind::Service { items, .. }) if !self.has_macros_in_its_head(item) => {
                 let members = &self.of.outline.members[first as usize..end as usize];
                 let items: Vec<ItemId> = self.ast.item_lists[items].to_vec();
                 (Was::Extended(self.of.old_index, s.item), self.arrange(members, &items, true).concat())
