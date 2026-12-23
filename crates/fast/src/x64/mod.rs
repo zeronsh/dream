@@ -10,9 +10,9 @@ use crate::regs::*;
 use crate::Compiler;
 use dream_base::{List, Span};
 use dream_ir::*;
-use dream_obj::{Code, Label};
+use dream_obj::{Code, EXTERN_PREFIX, Label, Os};
 use dream_x64::Mem;
-use dream_x64::abi::{self, Assigner, CALLEE_SAVED, CALLER_SAVED, CTX};
+use dream_x64::abi::{self, Assigner, CALLEE_SAVED, CALLER_SAVED, CTX, WIN64_ALSO_PUSHED};
 use dream_x64::*;
 use std::cell::Cell;
 use std::thread::LocalKey;
@@ -34,10 +34,11 @@ pub struct State {
     helpers: [Option<Label>; memory::HELPERS],
     tested: (u32, Reg, Sz),
     lanes_slot: i32,
+    saved_vectors: i32,
 }
 impl Default for State {
     fn default() -> State {
-        State { incoming: vec![], stubs: vec![], helpers: [None; memory::HELPERS], tested: (0, Reg::RAX, Sz::B), lanes_slot: -1 }
+        State { incoming: vec![], stubs: vec![], helpers: [None; memory::HELPERS], tested: (0, Reg::RAX, Sz::B), lanes_slot: -1, saved_vectors: 0 }
     }
 }
 
@@ -149,6 +150,7 @@ impl Machine for X64 {
     const PARTS: &'static [u32] = &[legalize::LARGEST];
     fn set_target(_: &mut State, a: &mut Asm, target: obj::Target) {
         a.form = target.form;
+        a.os = target.os;
     }
     fn idle() -> &'static LocalKey<Idle<X64>> {
         thread_local!(static IDLE: Idle<X64> = const { Cell::new(None) });
@@ -220,9 +222,20 @@ fn near(a: i32, b: i32) -> Option<i32> {
 }
 
 impl Compiler64<'_> {
+    fn is_import(&self, f: FuncId) -> bool {
+        self.a.os == Os::Windows && self.m.decls[f].name.starts_with(EXTERN_PREFIX)
+    }
+    fn is_called_by_windows(&self) -> bool {
+        self.f.sig.conv == Conv::Win64
+    }
+    fn saved_vectors(&self) -> impl Iterator<Item = (Reg, i32)> + use<> {
+        let at = self.own.saved_vectors;
+        abi::also_saved(self.f.sig.conv).inter(abi::RegSet::VECTORS).iter().enumerate().map(move |(k, r)| (r, at + 16 * k as i32))
+    }
     pub fn pushes(&self) -> impl DoubleEndedIterator<Item = Reg> + use<> {
         let used = self.used & X64::CALLEE | if self.realign != 0 { bit(Reg::RBP) } else { 0 };
-        PUSH_ORDER.into_iter().filter(move |r| used & bit(*r) != 0)
+        let also = if self.is_called_by_windows() { WIN64_ALSO_PUSHED.as_slice() } else { &[] };
+        PUSH_ORDER.into_iter().filter(move |r| used & bit(*r) != 0).chain(also.iter().copied())
     }
     fn leave_frame(&mut self) {
         if self.realign != 0 {
@@ -437,6 +450,14 @@ impl Frames<X64> for Compiler64<'_> {
             self.gprs &= !bit(Reg::RBP);
         }
         self.a.buf.resize(PROLOGUE_ROOM, 0xcc);
+        if self.is_called_by_windows() {
+            self.own.saved_vectors = self.frame + 15 & !15;
+            self.frame = self.own.saved_vectors + 16 * self.saved_vectors().count() as i32;
+            for (r, at) in self.saved_vectors() {
+                let m = self.frame_mem(at);
+                self.a.v_st(vop::VMOVUPS_ST, L::X, m, r);
+            }
+        }
     }
     fn reset_state(&mut self) {
         self.own.stubs.clear();
@@ -493,10 +514,7 @@ impl Frames<X64> for Compiler64<'_> {
         if self.realign != 0 {
             self.a.mov(Sz::Q, Reg::RBP, Reg::RSP);
         }
-        if size != 0 {
-            self.a.alu_imm(Alu::Sub, Sz::Q, Reg::RSP, size);
-        }
-        self.a.probe_stack(size, self.realign);
+        self.a.enter_frame(size, self.realign);
         if self.realign != 0 {
             self.a.alu_imm(Alu::And, Sz::Q, Reg::RSP, -self.realign);
         }
@@ -643,6 +661,7 @@ impl Frames<X64> for Compiler64<'_> {
                     self.a.lea(Sz::Q, r, Mem::base(r, off));
                 }
             }
+            Kind::FuncAddr if self.is_import(FuncId(i.aux as u32)) => panic!("the address of a function of a library is in a slot"),
             Kind::FuncAddr => self.a.mov_addr(r, obj::RelocTarget::Sym(Sym::Func(FuncId(i.aux as u32))), 0),
             Kind::Ctx => self.a.mov(Sz::Q, r, CTX),
             Kind::Load => {
@@ -685,6 +704,7 @@ impl Control<X64> for Compiler64<'_> {
             self.a.vzeroupper();
         }
         match direct {
+            Some(g) if self.is_import(g) => self.a.call_import(g),
             Some(g) => self.a.call(Sym::Func(g)),
             None => self.a.call_rm(Reg::RAX),
         }
@@ -692,6 +712,12 @@ impl Control<X64> for Compiler64<'_> {
     fn before_return(&mut self) {
         if self.f.sig.conv != Conv::Dream && self.f.sig.rets.iter().all(|t| t.bytes() <= 16) {
             self.a.vzeroupper();
+        }
+        if self.is_called_by_windows() {
+            for (r, at) in self.saved_vectors() {
+                let m = self.frame_mem(at);
+                self.a.v2(vop::VMOVUPS, L::X, r, m);
+            }
         }
     }
     fn outcome(&mut self, failed: bool) {
@@ -745,7 +771,7 @@ impl Control<X64> for Compiler64<'_> {
         let vals = [save, to, arg];
         self.fixed_args(&vals, &[Reg::RCX, Reg::RDX, Reg::RAX], X64::CLOBBERS);
         self.makes_calls = true;
-        self.extra_stack = self.extra_stack.max(56);
+        self.extra_stack = self.extra_stack.max(56 + self.a.bytes_of_stack_limits());
         let resume = self.a.label();
         self.a.mov(Sz::Q, Reg::RDI, Reg::RAX);
         self.a.lea(Sz::Q, Reg::R8, Mem::label(resume));
@@ -753,8 +779,10 @@ impl Control<X64> for Compiler64<'_> {
         for r in PUSH_ORDER {
             self.a.push(r);
         }
+        self.a.save_limits_of_stack();
         self.a.mov_store(Sz::Q, Mem::base(Reg::RCX, 0), Reg::RSP);
         self.a.mov(Sz::Q, Reg::RSP, Reg::RDX);
+        self.a.restore_limits_of_stack();
         for r in PUSH_ORDER.into_iter().rev() {
             self.a.pop(r);
         }

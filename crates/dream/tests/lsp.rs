@@ -100,7 +100,8 @@ impl Client {
         self.answer(id)
     }
     fn uri(&self, name: &str) -> String {
-        format!("file://{}", self.root.join(name).display())
+        let path = self.root.join(name).display().to_string();
+        if cfg!(windows) { format!("file:///{}", path.replace('\\', "/").replacen(':', "%3A", 1)) } else { format!("file://{path}") }
     }
     fn document(&self, name: &str) -> Json {
         object(&[("uri", self.uri(name).into())])
@@ -507,7 +508,8 @@ fn names_are_explained_and_followed() {
     assert_eq!(go(&mut c, "tools", 0), ["tools.dream 0:0"]);
     let answer = c.request("textDocument/definition", c.at("main.dream", SHAPES, nth(SHAPES, "push", 0)));
     let place = &answer.get("result").list()[0];
-    let file = std::fs::read_to_string(place.get("uri").text().unwrap().strip_prefix("file://").unwrap()).unwrap();
+    let path = place.get("uri").text().unwrap().strip_prefix(if cfg!(windows) { "file:///" } else { "file://" }).unwrap().replace("%3A", ":");
+    let file = std::fs::read_to_string(path).unwrap();
     assert!(file[offset(&file, place.at("range.start"))..].starts_with("push(mut self"));
 
     let uses = |c: &mut Client, word: &str, n: usize| c.places("textDocument/references", "main.dream", SHAPES, nth(SHAPES, word, n));

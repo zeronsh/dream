@@ -1,7 +1,9 @@
-use std.intrinsics.{addr_of, addr_of_mut, on_macos, slice_ptr}
+use std.intrinsics.{
+    addr_of, addr_of_mut, int_to_ptr, on_macos, on_windows, slice_from_raw, slice_ptr
+}
 use std.option.Option
-use std.os.{Env, File, Fs, IoError, OsEnv, OsFs, blame, on_path, retrying}
-use std.rt.{c_str, env_block, write_and_exit, write_pending_output}
+use std.os.{Env, File, Fs, IoError, OsEnv, OsFs, blame, check, on_path, retrying}
+use std.rt.{c_str, env_block, map_memory, unmap_memory, write_and_exit, write_pending_output}
 use std.room.Space
 use std.space.{LONGEST_PATH, SystemPath}
 use std.string.String
@@ -12,6 +14,8 @@ use std.task.{
 }
 use std.time.{Duration, seconds}
 use std.vec.Vec
+use std.windows
+use std.windows.Transfer
 
 pub enum Stream {
     Shared
@@ -135,7 +139,7 @@ const CLOSED: i32 = -1
 const NAMES: [str; 3] = ["input", "output", "error stream"]
 
 impl Child {
-    pub fn id(self) -> u32 { self.held.number as u32 }
+    pub fn id(self) -> u32 { sys.id_of_child(self.held.number) }
     pub fn input(self) -> view File { self.end(0) }
     pub fn out(self) -> view File { self.end(1) }
     pub fn err(self) -> view File { self.end(2) }
@@ -181,7 +185,7 @@ impl Children {
     pub fn len(self) -> usize { self.all.iter().filter(|c| c is Some(_)).count() }
     pub fn id(self, place: usize) -> u32 {
         let held = self.all[place] else { panic("no child is kept at {place}") }
-        held.number as u32
+        sys.id_of_child(held.number)
     }
     pub fn take(mut self, place: usize) -> Option<Child> {
         if place >= self.all.len { return None }
@@ -312,6 +316,15 @@ fn open_pipe() -> Pipe
     open_pipe()?
 }
 
+fn open_pipe_for_exchange(we_write: bool) -> Pipe
+    fails IoError
+{
+    var ends = [0i32; 2]
+    let at = addr_of_mut(mut ends).cast<i32>()
+    check(windows.open_pipe_for_exchange(at, we_write))?
+    Pipe { from: at.load() as usize, to: at.add(1).load() as usize }
+}
+
 impl Pipe {
     fn close(self) {
         sys.close(self.from)
@@ -364,7 +377,7 @@ fn block_of(environment: Environment) -> Vec<usize>
         while ours.add(i).load() != 0 {
             let entry = ours.add(i).load()
             let name = c_str(entry).split('=').first().or("")
-            if !changes.iter().any(|(key, _)| key == name) { block.push(entry) }
+            if !changes.iter().any(|(key, _)| sys.is_same_variable(key, name)) { block.push(entry) }
             i += 1
         }
     }
@@ -385,7 +398,7 @@ const USUAL_PLACES: str = "/usr/local/bin:/usr/bin:/bin"
 fn places_to_look(environment: Environment) -> str {
     match environment {
         With(pairs) | Only(pairs) => {
-            for (key, value) in pairs { if key == "PATH" { return value } }
+            for (key, value) in pairs { if sys.is_same_variable(key, "PATH") { return value } }
         }
         Same => {}
     }
@@ -397,6 +410,7 @@ fn programs_for(name: [u8], environment: Environment) -> Vec<usize>
     fails IoError
 {
     if name.is_empty() { fail NotFound }
+    if on_windows() { return programs_on_windows(name, environment)? }
     if name.contains(b'/') { return list_of([name])? }
     var found: Vec<usize> = []
     for folder in places_to_look(environment).split(':') {
@@ -405,6 +419,42 @@ fn programs_for(name: [u8], environment: Environment) -> Vec<usize>
         path.push(b'/')
         path.extend(name)
         found.push(ended_by_zero(path)?)
+    }
+    found.push(0)
+    found
+}
+
+fn programs_on_windows(name: [u8], environment: Environment) -> Vec<usize>
+    needs Alloc
+    fails IoError
+{
+    for folder in ["/bin/", "/usr/bin/"] {
+        if name.starts_with(folder.bytes()) {
+            return programs_on_windows(name[folder.len..], environment)?
+        }
+    }
+    var found: Vec<usize> = []
+    let start = name.len - name.rev().take_while(|b| b != b'/' && b != b'\\' && b != b':').count()
+    let has_ending = name[start..].contains(b'.')
+    let endings: [str] = if has_ending { ["", ".exe"] } else { [".exe", ".com"] }
+    if start > 0 {
+        for ending in endings {
+            var path = name.to_vec()
+            path.extend(ending.bytes())
+            found.push(ended_by_zero(path)?)
+        }
+    } else {
+        for folder in places_to_look(environment).split(';') {
+            let folder = folder.trim_matches(|c| c == '"')
+            if folder.len < 3 || !(folder[1] == b':' || folder.starts_with("\\\\")) { continue }
+            for ending in endings {
+                var path = folder.bytes().to_vec()
+                path.push(b'\\')
+                path.extend(name)
+                path.extend(ending.bytes())
+                found.push(ended_by_zero(path)?)
+            }
+        }
     }
     found.push(0)
     found
@@ -446,20 +496,24 @@ struct Ends {
 }
 
 impl Ends {
-    fn of(stream: Stream, number: usize) -> Ends
+    fn of(stream: Stream, number: usize, is_exchanged: bool = false) -> Ends
         fails IoError
     {
         match stream {
             Shared | WithOut => Ends { theirs: number }
             Given(file) => Ends { theirs: file.fd as usize }
             Nothing => {
-                let path = SystemPath.of("/dev/null".bytes())?
+                let path = SystemPath.of((if on_windows() { "NUL" } else { "/dev/null" }).bytes())?
                 let flags = 0o2000002usize
                 let fd = retrying(|| sys.open(path.address(), flags, flags, 0x100_0002, 0))?
                 Ends { theirs: fd, is_new: true }
             }
             Piped => {
-                let pipe = open_pipe()?
+                let pipe = if on_windows() && is_exchanged {
+                    open_pipe_for_exchange(number == 0)?
+                } else {
+                    open_pipe()?
+                }
                 let (ours, theirs) = if number == 0 {
                     (pipe.to, pipe.from)
                 } else {
@@ -559,6 +613,7 @@ impl Exchange {
         needs Alloc
         fails IoError
     {
+        if on_windows() { return self.run_on_windows(input, mut out, mut err)? }
         for fd in [self.input, self.out, self.err] { sys.never_block(fd, 0) }
         var writing = true
         defer if writing { sys.close(self.input) }
@@ -595,6 +650,92 @@ impl Exchange {
     }
 }
 
+const ROOM_OF_PIPE: usize = 65536
+
+fn receive(mut from: Transfer, held: usize, mut into: Vec<u8>) -> bool
+    needs Alloc
+{
+    loop {
+        let n = if from.is_under_way {
+            from.finish()
+        } else if held != 0 {
+            from.start(false, held, ROOM_OF_PIPE)
+        } else {
+            into.reserve(ROOM_OF_PIPE)
+            from.start(false, into.spare().address(), into.capacity() - into.len)
+        }
+        if n == windows.NOT_YET { return true }
+        if n < 0 { return false }
+        if held != 0 {
+            into.extend(slice_from_raw(int_to_ptr<u8>(held), n as usize))
+        } else {
+            assert n as usize <= into.capacity() - into.len
+            into.set_len(into.len + n as usize)
+        }
+    }
+}
+
+fn send_rest(mut to: Transfer, held: usize, input: [u8], mut written: usize) -> bool {
+    loop {
+        let rest = input[written..]
+        let n = if to.is_under_way {
+            to.finish()
+        } else if rest.len == 0 {
+            return false
+        } else if held != 0 {
+            let size = min(rest.len, ROOM_OF_PIPE)
+            int_to_ptr<u8>(held).copy_from(slice_ptr(rest), size)
+            to.start(true, held, size)
+        } else {
+            to.start(true, slice_ptr(rest).address(), rest.len)
+        }
+        if n == windows.NOT_YET { return true }
+        if n < 0 { return false }
+        written += n as usize
+    }
+}
+
+fn waits_for(event: usize, wanted: bool) -> u64 {
+    if wanted { event as u64 | 1 << 32 } else { 0xffff_ffff }
+}
+
+impl Exchange {
+    fn run_on_windows(self, input: [u8], mut out: Vec<u8>, mut err: Vec<u8>) -> bool
+        needs Alloc
+        fails IoError
+    {
+        let held = if has_tasks() { map_memory(3 * ROOM_OF_PIPE) } else { 0 }
+        defer if held != 0 { unmap_memory(held, 3 * ROOM_OF_PIPE) }
+        let place = |i: usize| if held == 0 { 0 } else { held + i * ROOM_OF_PIPE }
+        var writing = true
+        defer if writing { sys.close(self.input) }
+        var (first, second) = (Transfer.new(self.out), Transfer.new(self.err))
+        var third = Transfer.new(self.input)
+        defer first.end()
+        defer second.end()
+        defer if writing { third.end() }
+        var open = [true, true]
+        var written = 0usize
+        loop {
+            if writing && !send_rest(mut third, place(2), input, mut written) {
+                third.end()
+                sys.close(self.input)
+                writing = false
+            }
+            if open[0] { open[0] = receive(mut first, place(0), mut out) }
+            if open[1] { open[1] = receive(mut second, place(1), mut err) }
+            if !writing && !open[0] && !open[1] { return true }
+            let watched = [
+                waits_for(first.event(), open[0]),
+                waits_for(second.event(), open[1]),
+                waits_for(third.event(), writing)
+            ]
+            let left = if self.end == NO_LIMIT { NO_LIMIT } else { self.end -| now() }
+            if wait_for_any(addr_of(watched).address(), 3, left)? == 0 { return false }
+        }
+    }
+}
+
 fn now() -> u64 {
     sys.nanos(Steady)
 }
@@ -617,6 +758,56 @@ fn finish(number: usize, leads: bool, grace: u64) -> (Ending, Usage) {
     sys.tell_process(number, leads, Signal.Kill.number() as usize)
     let done = collect(number, true) else { None }
     done.or((Code(0), Usage {}))
+}
+
+fn begin_child(
+    command: [[u8]],
+    input: Stream,
+    out: Stream,
+    err: Stream,
+    folder: str,
+    environment: Environment,
+    group: Group,
+    is_exchanged: bool
+) -> Child
+    needs Alloc
+    fails IoError
+{
+    var plan = plan_of(command, folder, environment)?
+    plan.group = match group {
+        Ours => sys.SAME_GROUP
+        Own => sys.OWN_GROUP
+        Detached => sys.OWN_SESSION
+        Of(leader) => sys.GROUP_OF | leader.held.number
+    }
+    let first = Ends.of(input, 0, is_exchanged)?
+    let second = Ends.of(out, 1, is_exchanged) catch { e => { first.close(); fail e } }
+    let third = Ends.of(err, 2, is_exchanged) catch {
+        e => {
+            first.close()
+            second.close()
+            fail e
+        }
+    }
+    plan.streams = [
+        first.theirs,
+        second.theirs,
+        if err is WithOut { second.theirs } else { third.theirs }
+    ]
+    let at = addr_of_mut(mut plan)
+    let number = sys.launch(at)
+    for ends in [first, second, third] {
+        if number > 0 { ends.close_theirs() } else { ends.close() }
+    }
+    let plan = at.load()
+    explain_failure(plan, number, command, folder)?
+    Child {
+        held: Held {
+            number: number as usize,
+            leads: group is Own || group is Detached,
+            ends: [first.number(), second.number(), third.number()]
+        }
+    }
 }
 
 @root
@@ -652,41 +843,7 @@ impl Proc for OsProc {
         needs Alloc
         fails IoError
     {
-        var plan = plan_of(command, folder, environment)?
-        plan.group = match group {
-            Ours => sys.SAME_GROUP
-            Own => sys.OWN_GROUP
-            Detached => sys.OWN_SESSION
-            Of(leader) => sys.GROUP_OF | leader.held.number
-        }
-        let first = Ends.of(input, 0)?
-        let second = Ends.of(out, 1) catch { e => { first.close(); fail e } }
-        let third = Ends.of(err, 2) catch {
-            e => {
-                first.close()
-                second.close()
-                fail e
-            }
-        }
-        plan.streams = [
-            first.theirs,
-            second.theirs,
-            if err is WithOut { second.theirs } else { third.theirs }
-        ]
-        let at = addr_of_mut(mut plan)
-        let number = sys.launch(at)
-        for ends in [first, second, third] {
-            if number > 0 { ends.close_theirs() } else { ends.close() }
-        }
-        let plan = at.load()
-        explain_failure(plan, number, command, folder)?
-        Child {
-            held: Held {
-                number: number as usize,
-                leads: group is Own || group is Detached,
-                ends: [first.number(), second.number(), third.number()]
-            }
-        }
+        begin_child(command, input, out, err, folder, environment, group, false)?
     }
     fn capture(
         self,
@@ -700,7 +857,7 @@ impl Proc for OsProc {
         fails IoError
     {
         let end = if nanos_of(limit) == NO_LIMIT { NO_LIMIT } else { now() +| nanos_of(limit) }
-        let child = self.start_raw(command, Piped, Piped, Piped, folder, environment, Ours)?
+        let child = begin_child(command, Piped, Piped, Piped, folder, environment, Ours, true)?
         let Child { held: Held { number, ends, .. } } = move child
         let (to, from, also) = (ends[0] as usize, ends[1] as usize, ends[2] as usize)
         defer sys.close(from)
@@ -802,7 +959,45 @@ impl Proc for OsProc {
     fn leave(self, move child: Child) {
         let Child { held } = move child
         close_ends(held.ends)
+        if held.ended is None { sys.let_go(held.number) }
     }
+}
+
+@internal
+pub fn no_shell() -> bool
+    needs Alloc
+{
+    provide Proc = OsProc {}
+    on_windows() && try Proc.run(["sh", "-c", ""]) is Err(_)
+}
+
+test "children on Windows" {
+    if !on_windows() { return }
+    provide Proc = OsProc {}
+    let long = "0123456789abcde\n".repeat(65536)
+    let sorted = Proc.run(["sort"], long)?
+    expect sorted.ending == Code(0) && sorted.out.len == long.len + 65536 && sorted.err == ""
+    expect Proc.run(["cmd", "/c", "exit 7"], long)?.ending == Code(7)
+    expect Proc.run(
+        ["cmd", "/c", "echo %DREAM_X%"],
+        environment: With([("DREAM_X", "a b")])
+    )?.out == "a b\r\n"
+    expect Proc.run(["cmd", "/c", "cd"], folder: "C:/Windows")?.out == "C:\\Windows\r\n"
+    let waits = ["ping", "-n", "30", "127.0.0.1"]
+    let start = now()
+    let slow = Proc.start(waits, out: Nothing)?
+    expect Proc.stop(move slow, Duration { nanos: 1_000_000 }) == Signal(15)
+    expect try Proc.run(waits, limit: Duration { nanos: 50_000_000 }) is Err(TimedOut)
+    expect now() - start < 5_000_000_000
+    let first = Proc.start(["cmd", "/c", "echo b& echo a"], out: Piped)?
+    let second = Proc.start(["sort"], input: Given(first.out()), out: Piped) catch {
+        e => panic("no second child: {e}")
+    }
+    let one = try Proc.wait(move first)
+    provide Fs = OsFs {}
+    let text = try Fs.read_all(second.out())
+    let two = try Proc.wait(move second)
+    expect one? == Code(0) && two? == Code(0) && text? == "a\r\nb\r\n"
 }
 
 test "a missing command" {
@@ -811,6 +1006,7 @@ test "a missing command" {
         expect try Proc.run([command]) is Err(NotFound)
         expect try Proc.start([command]) is Err(NotFound)
     }
+    if on_windows() { return }
     expect try Proc.run(["/etc/passwd"]) is Err(PermissionDenied)
     expect try Proc.run(["/etc/passwd/below"]) is Err(NotFound)
     expect try Proc.run(["true"], folder: "/no/such/folder") is Err(NotFound)
@@ -819,6 +1015,7 @@ test "a missing command" {
 
 test "a command that does not read its input" {
     provide Proc = OsProc {}
+    if no_shell() { return }
     let long = "0123456789abcdef".repeat(65536)
     for command in ["true", "exec 0<&-; exit 0"] {
         expect Proc.run(["sh", "-c", command], long)?.code == 0
@@ -830,6 +1027,7 @@ test "a command that does not read its input" {
 
 test "commands with many words and bytes that are no text" {
     provide Proc = OsProc {}
+    if on_windows() { return }
     var words: Vec<str> = ["sh", "-c", "printf '\\377%s' $#", "x"]
     for _ in 0..5000 { words.push("w") }
     expect Proc.capture(raw_words(words))?.out == b"\xff5000"
@@ -839,6 +1037,7 @@ test "commands with many words and bytes that are no text" {
 
 test "running commands" {
     provide Proc = OsProc {}
+    if on_windows() { return }
     let done = Proc.run(["/bin/cat"], "through the pipe")?
     expect done.ending == Code(0) && done.out == "through the pipe" && done.err == ""
     expect Proc.run(["sh", "-c", "exit 7"])?.code == 7
@@ -849,6 +1048,7 @@ test "running commands" {
 
 test "a child sees the environment it was given" {
     provide Proc = OsProc {}
+    if on_windows() { return }
     let only = Proc.run(["/usr/bin/env"], environment: Only([("ONE", "1"), ("TWO", "a=b c")]))?
     expect only.out == "ONE=1\nTWO=a=b c\n"
     let more = Proc.run(
@@ -862,6 +1062,7 @@ test "a child sees the environment it was given" {
 
 test "a time limit ends the command" {
     provide Proc = OsProc {}
+    if no_shell() { return }
     let start = now()
     expect try Proc.run(["sleep", "30"], limit: Duration { nanos: 50_000_000 }) is Err(TimedOut)
     expect now() - start < 5_000_000_000
@@ -869,6 +1070,7 @@ test "a time limit ends the command" {
 
 test "children are asked to stop and then made to" {
     provide Proc = OsProc {}
+    if on_windows() { return }
     let polite = Proc.start(["sleep", "30"])?
     expect Proc.stop(move polite) == Signal(15)
     let script = "trap '' TERM; echo ready; while :; do sleep 0.01; done"
@@ -888,6 +1090,7 @@ test "children are asked to stop and then made to" {
 
 test "output of one child is the input of the next" {
     provide Proc = OsProc {}
+    if on_windows() { return }
     provide Fs = OsFs {}
     let first = Proc.start(["sh", "-c", "echo b; echo a; echo c >&2"], out: Piped, err: WithOut)?
     let second = Proc.start(["sort"], input: Given(first.out()), out: Piped) catch {
@@ -908,6 +1111,7 @@ fn open_in_child(child: str) -> String
 
 test "a child has no file that was not meant for it" {
     provide Proc = OsProc {}
+    if on_windows() { return }
     let listing = "ls /dev/fd/ | tr '\\n' ' '"
     let before = open_in_child(listing)?
     let leaked = sys.duplicate_above(1, 40) as usize
@@ -920,6 +1124,7 @@ test "a child has no file that was not meant for it" {
 
 test "several children are waited for at once" {
     provide Proc = OsProc {}
+    if no_shell() { return }
     var all = Children {}
     for wait in ["30", "0.05", "30"] {
         all.keep(Proc.start(["sleep", wait]) catch { e => panic("no child: {e}") })
@@ -952,7 +1157,8 @@ fn exercise_children_beside_tasks()
             }
         }
     )?
-    expect codes == [3, 1, 2] && ticks == 40 && now() - start < 550_000_000
+    expect codes == [3, 1, 2] && ticks == 40
+    expect now() - start < if on_windows() { 5_000_000_000 } else { 550_000_000 }
     let late = Io.within(milli) || { Proc.wait(Proc.start(["sleep", "30"])?)? }?
     expect late is None && now() - start < 5_000_000_000
 }
@@ -973,6 +1179,7 @@ fn exercise_cancelled_stop()
     needs Alloc, Io, Proc
     fails IoError
 {
+    if on_windows() { return }
     let slow = Io.spawn(|| stop_a_slow_child()?)
     Io.cancel(slow)
     expect Io.wait(move slow)? == Code(5)
@@ -980,6 +1187,7 @@ fn exercise_cancelled_stop()
 
 test "children beside tasks" {
     provide Proc = OsProc {}
+    if no_shell() { return }
     provide Io = TaskIo.new()
     exercise_children_beside_tasks()?
     exercise_cancelled_stop()?
@@ -987,6 +1195,7 @@ test "children beside tasks" {
 
 test "children beside tasks on epoll" {
     provide Proc = OsProc {}
+    if no_shell() { return }
     provide Io = TaskIo.on_epoll()
     exercise_children_beside_tasks()?
     exercise_cancelled_stop()?

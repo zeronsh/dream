@@ -152,6 +152,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ForeignPlace => return self.place_of_c(args, l),
             I::ForeignEntry => return self.entry_of_c(args[0]),
             I::ForeignClosure => return self.entry_of_closure(args[0], args[1]),
+            I::WindowsCall | I::WindowsCallAt => return self.call_windows(op, args, l),
             I::BlackBox if !l.ssa || l.n() != 1 => {
                 let p = self.eval(args[0], dst);
                 let p = self.settle(p, l);
@@ -430,6 +431,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 const NO_SUCH_CALL_ON_MACOS: i64 = -78;
                 self.b.iconst(ty, NO_SUCH_CALL_ON_MACOS)
             }
+            I::Syscall if self.cx.opts.target.os == Os::Windows => {
+                const NO_SUCH_CALL: i64 = -38;
+                self.b.iconst(ty, NO_SUCH_CALL)
+            }
             I::Syscall => {
                 let list = self.b.f.vals.extend(v.iter().copied());
                 self.b.ins(Inst::Syscall(list))
@@ -442,9 +447,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = self.cx.opts.target.os == Os::Linux && self.cx.opts.target.has_libc();
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OnMacos | I::OnArm => {
+            I::OnMacos | I::OnArm | I::OnWindows => {
                 let target = self.cx.opts.target;
-                let is = if op == I::OnMacos { target.os == Os::MacOs } else { target.arch == Arch::A64 };
+                let is = match op {
+                    I::OnMacos => target.os == Os::MacOs,
+                    I::OnWindows => target.os == Os::Windows,
+                    _ => target.arch == Arch::A64,
+                };
                 self.b.iconst(Type::B1, is as i64)
             }
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
@@ -535,7 +544,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::FnAddr | I::StackNeed | I::CCall | I::WindowsCall | I::WindowsCallAt | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }
@@ -669,6 +678,32 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Extern(name, given.len() as u8), args: &[] });
         Place::Val(Vals::of(&self.b.call(dream_ir::Callee::Func(f), &given, &[Type::I64])))
+    }
+    fn call_windows(&mut self, op: Intrinsic, args: &[ExprId], l: Lay) -> Place {
+        if self.cx.opts.target.os != Os::Windows {
+            self.b.trap(TrapCode::Unreachable);
+            return self.dead_place(l);
+        }
+        let ExprKind::Array(words) = self.kind(args[1]) else {
+            self.unsupported("a function of Windows whose arguments are not written out");
+            return self.dead_place(l);
+        };
+        let code = (op == Intrinsic::WindowsCallAt).then(|| self.value(args[0])[0]);
+        let words = self.body().expr_lists[words].to_vec();
+        let given: Vec<Value> = words.iter().map(|w| self.value(*w)[0]).collect();
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let callee = if let Some(code) = code {
+            let sig = self.local_sig(&crate::abi::of_system(self.cx, given.len()).sig);
+            dream_ir::Callee::Indirect(self.b.cast(CastOp::IntToPtr, Type::PTR, code), sig)
+        } else if let ExprKind::Str(name) = self.kind(args[0]) {
+            dream_ir::Callee::Func(self.cx.inst(InstKey { def: DefId::NONE, part: Part::Extern(name, given.len() as u8), args: &[] }).0)
+        } else {
+            self.unsupported("a function of Windows whose name is not written out");
+            return self.dead_place(l);
+        };
+        Place::Val(Vals::of(&self.b.call(callee, &given, &[Type::I64])))
     }
     fn code_address(&mut self, op: Intrinsic, f: ExprId, l: Lay) -> Place {
         if let ExprKind::FnItem(def, args) = self.kind(f) {

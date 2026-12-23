@@ -1,8 +1,8 @@
 use crate::abi::Reg;
-use crate::obj::{Code, Form, Reloc, RelocKind, RelocTarget, THREAD_SLOT};
+use crate::obj::{Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT};
 pub use crate::obj::Label;
 use dream_base::{FxHashMap, Span};
-use dream_ir::{Sym, TrapCode, Type};
+use dream_ir::{FuncId, Sym, TrapCode, Type};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -161,6 +161,7 @@ impl Cond {
 
 const STACK_PAGE: i32 = 4096;
 const UNROLLED_PROBES: i32 = 4;
+pub const LOOP_OF_PROBES: u32 = 27;
 const NO_REG: u8 = 0xff;
 const RIP: u8 = 0xfe;
 
@@ -544,6 +545,8 @@ struct LoopAlign {
     log2: u8,
 }
 
+const BLOCKS_OF_THREAD: i32 = 0x58;
+const LIMITS_OF_STACK: [i32; 3] = [0x08, 0x10, 0x1478];
 const LINE_LOG2: u8 = 6;
 const LINE: usize = 1 << LINE_LOG2;
 const MAX_LINES: usize = 4;
@@ -557,6 +560,7 @@ fn badly_placed(start: usize, size: usize) -> bool {
 
 #[derive(Default)]
 pub struct Asm {
+    pub os: Os,
     pub form: Form,
     pub buf: Vec<u8>,
     pub rodata: Vec<u8>,
@@ -830,6 +834,35 @@ impl Asm {
         self.legacy(0xf6 | Self::wide_op(sz), sz, ByteRegs::rm(sz), 0, a, imm as i64, Self::imm_size(sz));
     }
 
+    pub fn enter_frame(&mut self, size: i32, below: i32) {
+        let probes_first = self.os == Os::Windows;
+        if probes_first {
+            self.touch_stack(size + below);
+        }
+        if size != 0 {
+            self.alu_imm(Alu::Sub, Sz::Q, Reg::RSP, size);
+        }
+        if !probes_first {
+            self.probe_stack(size, below);
+        }
+    }
+    fn touch_stack(&mut self, below: i32) {
+        let pages = below / STACK_PAGE;
+        if pages <= UNROLLED_PROBES {
+            return self.probe_stack(0, below);
+        }
+        let start = self.pos();
+        self.push(Reg::RAX);
+        self.mov_imm(Reg::RAX, -STACK_PAGE as i64);
+        let again = self.pos();
+        self.test(Sz::D, Mem::base_index(Reg::RSP, Reg::RAX, 1, 8), Reg::RSP);
+        self.alu_imm(Alu::Sub, Sz::Q, Reg::RAX, STACK_PAGE);
+        self.alu_imm(Alu::Cmp, Sz::Q, Reg::RAX, -pages * STACK_PAGE);
+        let back = again as i32 - (self.pos() as i32 + 2);
+        self.bytes(&[0x70 | Cond::Ge as u8, back as i8 as u8]);
+        self.pop(Reg::RAX);
+        debug_assert_eq!(self.pos() - start, LOOP_OF_PROBES);
+    }
     pub fn probe_stack(&mut self, reserved: i32, below: i32) {
         let pages = (reserved + below) / STACK_PAGE;
         if pages <= UNROLLED_PROBES {
@@ -946,6 +979,11 @@ impl Asm {
         self.mov(Sz::Q, dst, Mem::abs(disp));
     }
     pub fn thread_ptr(&mut self, dst: Reg) {
+        if self.os == Os::Windows {
+            self.byte(0x65);
+            self.mov(Sz::Q, dst, Mem::abs(BLOCKS_OF_THREAD));
+            return self.mov(Sz::Q, dst, Mem::base(dst, 0));
+        }
         match self.form {
             Form::Static => self.mov_fs(dst, 0),
             Form::Hosted => self.mov_fs(dst, THREAD_SLOT),
@@ -956,6 +994,30 @@ impl Asm {
                 self.mov(Sz::Q, dst, Mem::base(dst, 0));
             }
         }
+    }
+    pub fn bytes_of_stack_limits(&self) -> u32 {
+        if self.os == Os::Windows { 8 * LIMITS_OF_STACK.len() as u32 } else { 0 }
+    }
+    pub fn save_limits_of_stack(&mut self) {
+        if self.os == Os::Windows {
+            LIMITS_OF_STACK.iter().for_each(|at| self.push_gs(*at));
+        }
+    }
+    pub fn restore_limits_of_stack(&mut self) {
+        if self.os == Os::Windows {
+            LIMITS_OF_STACK.iter().rev().for_each(|at| self.pop_gs(*at));
+        }
+    }
+    fn push_gs(&mut self, disp: i32) {
+        self.byte(0x65);
+        self.legacy(0xff, Sz::D, ByteRegs::None, 6, Rm::M(Mem::abs(disp)), 0, 0);
+    }
+    fn pop_gs(&mut self, disp: i32) {
+        self.byte(0x65);
+        self.legacy(0x8f, Sz::D, ByteRegs::None, 0, Rm::M(Mem::abs(disp)), 0, 0);
+    }
+    pub fn call_import(&mut self, f: FuncId) {
+        self.call_rm(Mem::sym(Sym::Func(f), 0));
     }
     pub fn wrfsbase(&mut self, src: Reg) {
         self.legacy(op(PF3, M0F, 0xae), Sz::Q, ByteRegs::None, 2, Rm::R(src), 0, 0);

@@ -3,11 +3,12 @@ use std.fmt.{Debug, Display, Fmt}
 use std.ignore.{Rules, Verdict}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, fence,
-    int_to_ptr, on_macos, size_of, slice_from_raw, slice_ptr, str_from_bytes
+    int_to_ptr, on_macos, on_windows, size_of, slice_from_raw, slice_ptr, str_from_bytes
 }
 use std.option.Option
-use std.os.{File, Fs, Info, IoError, MemFs, OsFs, RawEntry}
-use std.process.OsProc
+use std.os.{File, Fs, Info, IoError, MemFs, OsFs, RawEntry, no_links, place_for_test}
+use std.path
+use std.process.{OsProc, no_shell}
 use std.rt.{cpu_count, map_memory, unmap_memory}
 use std.space.SystemPath
 use std.string.String
@@ -751,7 +752,7 @@ fn add_excludes(level: ptr<Level>, folder: isize, ignore_case: bool) {
     var common: Vec<u8> = []
     let shared = if read_beside(folder, "{real}/commondir", mut common) {
         let name = str_from_bytes(common).trim()
-        if name.starts_with('/') { name.to_string() } else { "{real}/{name}" }
+        path.join(real, name)
     } else {
         real.to_string()
     }
@@ -2094,7 +2095,7 @@ test "rules in memory" {
 
 test "rules on disk" {
     provide Fs = OsFs {}
-    let root = "/tmp/dream-std-walk-{OsProc {}.id()}"
+    let root = place_for_test("std-walk")
     exercise_rules(root, 1)?
     Fs.remove_all(root)?
     exercise_rules(root, 4)?
@@ -2130,7 +2131,8 @@ fn count_all(walk: Walk, threads: usize) -> (usize, usize, usize, bool)
 
 test "names that are no text" {
     provide Fs = OsFs {}
-    let root = "/tmp/dream-std-walk-raw-{OsProc {}.id()}"
+    let root = place_for_test("std-walk-raw")
+    if on_windows() { return }
     shell("mkdir -p {root}; cd {root}; echo x > a; echo x > \"$(printf 'n\\377')\"")?
     defer Fs.remove_all(root) else {}
     provide Alloc = SharedArena.new()
@@ -2155,7 +2157,8 @@ test "names that are no text" {
 
 test "links and loops" {
     provide Fs = OsFs {}
-    let root = "/tmp/dream-std-walk-links-{OsProc {}.id()}"
+    let root = place_for_test("std-walk-links")
+    if no_shell() || no_links(root) { return }
     shell("mkdir -p {root}/a/b {root}/c; cd {root}; echo x > c/f; ln -s ../../a a/b/up; ln -s c d; ln -s ../../c a/b/c; ln -s none e; ln -s c/f g")?
     defer Fs.remove_dir(root) else {}
     defer shell("rm -rf {root}/*") else {}
@@ -2179,7 +2182,8 @@ test "links and loops" {
 
 test "deeper than the longest path" {
     provide Fs = OsFs {}
-    let root = "/tmp/dream-std-walk-deep-{OsProc {}.id()}"
+    let root = place_for_test("std-walk-deep")
+    if no_shell() { return }
     shell("mkdir {root}; cd -P {root}; i=0; n=abcdefghijklmnopqrstuvwxyz; while [ $i -lt 400 ]; do mkdir $n s; cd -P $n; i=$((i+1)); done; echo > end")?
     defer shell("rm -rf {root}") else {}
     for threads in [1usize, 3] {
@@ -2191,7 +2195,8 @@ test "deeper than the longest path" {
 
 test "rules above the root, many roots, wide folders" {
     provide Fs = OsFs {}
-    let root = "/tmp/dream-std-walk-wide-{OsProc {}.id()}"
+    let root = place_for_test("std-walk-wide")
+    if no_shell() { return }
     shell("mkdir -p {root}/.git {root}/s/t {root}/w; cd {root}; printf '*.o\n/s/t/x\n/w/1*\n' > .gitignore; echo > s/t/x; echo > s/t/y; echo > s/t/z.o; cd w; seq 5000 | xargs touch")?
     defer shell("rm -rf {root}") else {}
     let inner = "{root}/s/t"
@@ -2208,7 +2213,8 @@ test "rules above the root, many roots, wide folders" {
 
 test "stopping and skipping" {
     provide Fs = OsFs {}
-    let root = "/tmp/dream-std-walk-stop-{OsProc {}.id()}"
+    let root = place_for_test("std-walk-stop")
+    if no_shell() { return }
     shell("mkdir -p {root}/a/b {root}/c/d; cd {root}; touch a/b/x c/d/y")?
     defer shell("rm -rf {root}") else {}
     var states = [0usize; 4]
@@ -2227,7 +2233,8 @@ test "the number of a device is the one other programs show" {
 
 test "the order in which a folder lists its entries" {
     provide Fs = OsFs {}
-    let root = "/tmp/dream-std-walk-order-{OsProc {}.id()}"
+    let root = place_for_test("std-walk-order")
+    if no_shell() { return }
     shell("mkdir -p {root}/a; cd {root}/a; seq -f name-that-takes-some-room-%g 2000 | xargs touch")?
     defer shell("rm -rf {root}") else {}
     provide Alloc = SharedArena.new()
@@ -2250,7 +2257,8 @@ test "the order in which a folder lists its entries" {
 
 test "what is known of an entry" {
     provide Fs = OsFs {}
-    let root = "/tmp/dream-std-walk-stat-{OsProc {}.id()}"
+    let root = place_for_test("std-walk-stat")
+    if no_shell() { return }
     shell("mkdir -p {root}/a; cd {root}; printf hello > f; chmod 640 f; ln f h; touch a/TAG")?
     defer shell("rm -rf {root}") else {}
     provide Alloc = SharedArena.new()
@@ -2258,9 +2266,17 @@ test "what is known of an entry" {
     Walk { roots: [root] }.run(mut states, |mut n, f| {}) |mut n, entry| {
         if entry.name == b"f" {
             let stat = entry.stat() else { Stat {} }
+            let info = try Fs.info("{root}/f")
+            if info is Ok(info) && (info.device, info.inode) != (stat.device, stat.inode) {
+                return Continue
+            }
             var text: Vec<u8> = []
             entry.load(mut text) else {}
-            if stat.size == 5 && stat.mode == 0o100640 && stat.links == 2 && text == b"hello" {
+            if stat.size == 5 &&
+                (on_windows() || stat.mode == 0o100640) &&
+                stat.links == 2 &&
+                text == b"hello"
+            {
                 n += 1
             }
         }
@@ -2272,8 +2288,10 @@ test "what is known of an entry" {
 
 test "facts that come with the entries are those of a look at each" {
     provide Fs = OsFs {}
-    let root = "/tmp/dream-std-walk-facts-{OsProc {}.id()}"
-    shell("mkdir -p {root}/a/b; cd {root}; printf hello > f; chmod 640 f; ln f a/h; ln -s nowhere l; ln -s f k; mkfifo p; touch -t 202001010000 a/b/{"é".repeat(120)}")?
+    let root = place_for_test("std-walk-facts")
+    let (pipe, wanted) = if on_windows() { ("", 16) } else { ("mkfifo p; ", 18) }
+    if no_shell() || no_links(root) { return }
+    shell("mkdir -p {root}/a/b; cd {root}; printf hello > f; chmod 640 f; ln f a/h; ln -s nowhere l; ln -s f k; {pipe}touch -t 202001010000 a/b/{"é".repeat(120)}")?
     defer shell("rm -rf {root}") else {}
     provide Alloc = SharedArena.new()
     var states: Vec<(usize, usize)> = [(0, 0); 2]
@@ -2296,5 +2314,5 @@ test "facts that come with the entries are those of a look at each" {
         }
     }
     let (all, right) = (states.iter().map(|n| n.0).sum(), states.iter().map(|n| n.1).sum())
-    expect all == 18 && right == 18
+    expect all == wanted && right == wanted
 }

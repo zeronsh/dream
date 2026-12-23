@@ -91,9 +91,9 @@ impl Emit<X64> for Emitter<'_> {
         for k in 0..self.frame.saved.len() {
             self.asm.push(Reg(self.frame.saved[k].0));
         }
-        if self.frame.size > 0 {
-            self.asm.alu_imm(Alu::Sub, Sz::Q, Reg::RSP, self.frame.size as i32);
-            self.asm.probe_stack(self.frame.size as i32, 0);
+        self.asm.enter_frame(self.frame.size as i32, 0);
+        for &(r, at) in &self.frame.saved_vectors {
+            self.asm.v_st(vop::VMOVAPS_ST, L::X, Mem::base(Reg::RSP, at as i32), Reg(r.0));
         }
     }
     fn steps(&mut self, steps: &[Step], flags_live: bool) {
@@ -384,7 +384,7 @@ impl Emit<X64> for Emitter<'_> {
                 self.leave_dream(i);
                 let id = self.f.calls[i.imm as usize].target.unwrap();
                 self.callees.push(id);
-                self.asm.call(Sym::Func(id));
+                if self.f.calls[i.imm as usize].through_slot { self.asm.call_import(id) } else { self.asm.call(Sym::Func(id)) }
             }
             CallInd => {
                 self.leave_program(i.imm);
@@ -404,7 +404,7 @@ impl Emit<X64> for Emitter<'_> {
                 match self.f.calls[i.imm as usize].target {
                     Some(id) => {
                         self.callees.push(id);
-                        self.asm.jmp_sym(Sym::Func(id));
+                        if self.f.calls[i.imm as usize].through_slot { self.asm.jmp_rm(Mem::sym(Sym::Func(id), 0)) } else { self.asm.jmp_sym(Sym::Func(id)) }
                     }
                     None => {
                         self.leave_program(i.imm);
@@ -455,15 +455,17 @@ impl Emit<X64> for Emitter<'_> {
             RepMovs => self.asm.rep_movs(sz),
             RepStos => self.asm.rep_stos(sz),
             SwitchStack => {
-                self.extra_stack = self.extra_stack.max(8 + 8 * X64::SAVE_ORDER.len() as u32);
+                self.extra_stack = self.extra_stack.max(8 + 8 * X64::SAVE_ORDER.len() as u32 + self.asm.bytes_of_stack_limits());
                 let resume = self.asm.label();
                 self.asm.lea(Sz::Q, Reg::RAX, Mem::label(resume));
                 self.asm.push(Reg::RAX);
                 for r in X64::SAVE_ORDER {
                     self.asm.push(Reg(r.0));
                 }
+                self.asm.save_limits_of_stack();
                 self.asm.mov_store(Sz::Q, Mem::base(Reg::RSI, 0), Reg::RSP);
                 self.asm.mov(Sz::Q, Reg::RSP, Reg::RDX);
+                self.asm.restore_limits_of_stack();
                 for r in X64::SAVE_ORDER.iter().rev() {
                     self.asm.pop(Reg(r.0));
                 }
@@ -547,6 +549,9 @@ impl Emitter<'_> {
     fn epilogue(&mut self, keep_flags: bool) -> bool {
         if !self.framed {
             return false;
+        }
+        for &(r, at) in &self.frame.saved_vectors {
+            self.asm.v2(vop::VMOVAPS, L::X, Reg(r.0), Mem::base(Reg::RSP, at as i32));
         }
         let n = self.frame.size as i32;
         if n > 0 {

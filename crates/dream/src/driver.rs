@@ -8,16 +8,15 @@ use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
 use crate::{debugger, EXIT_FAILURE, EXIT_INTERNAL, api, bench, checks, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, process, query, rebuild, reduce, state};
 use dream_base::image::{self, Zone};
+use dream_base::system::FORKS;
 use dream_base::{Diag, Hash128, SourceMap, Span};
-use dream_obj::{Form, Target};
+use dream_obj::{Form, Os, Target};
 use dream_prove::ledger::Ledger;
 use dream_sema::uses::Uses;
 use dream_store::{Kind, Store};
 use dream_thir::DefId;
 use std::ffi::OsString;
-use std::fs::File;
 use std::mem::ManuallyDrop;
-use std::os::fd::FromRawFd;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
@@ -63,7 +62,7 @@ impl Project {
             Some((modules_root, module))
         };
         let within = |p: &Path| p.components().all(|c| c != Component::ParentDir);
-        let found = Some(&self.file).filter(|f| within(f)).and_then(|f| around(f)).or_else(|| around(&self.file.canonicalize().ok()?));
+        let found = Some(&self.file).filter(|f| within(f)).and_then(|f| around(f)).or_else(|| around(&dream_base::system::whole(&self.file).ok()?));
         match found {
             Some((modules_root, module)) => Project { directory: package_of(&modules_root).to_owned(), modules_root, module, ..self },
             None => self,
@@ -74,7 +73,7 @@ impl Project {
         let module = file.file_stem().and_then(|s| s.to_str()).ok_or("the root file needs a name")?.to_owned();
         let std = Some(modules_root.clone()).filter(|d| is_std(d)).or_else(|| std::env::var_os("DREAM_STD").map(PathBuf::from));
         let directory = package_of(&modules_root).to_owned();
-        let named = Path::new(".").join(&directory).canonicalize().ok().and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
+        let named = dream_base::system::whole(&Path::new(".").join(&directory)).ok().and_then(|d| Some(d.file_name()?.to_str()?.to_owned()));
         let name = if module == "main" { named.unwrap_or_else(|| module.clone()) } else { module.clone() };
         Ok(Project { file, module, modules_root, directory, name, std })
     }
@@ -101,11 +100,12 @@ impl Project {
         }
     }
     fn output(&self, o: &Options) -> PathBuf {
+        let suffix = if o.target.os == Os::Windows && o.engine != Engine::Interpreter { "exe" } else { "" };
         match (&o.output, self.cache_directory(o)) {
             (Some(out), _) => out.clone(),
-            (None, Some(cache)) if o.command != Command::Build => cache.join(o.command.name()).join(&self.name),
-            (None, None) if o.command != Command::Build => process::passing_place(&self.name),
-            (None, _) => PathBuf::from(&self.name),
+            (None, Some(cache)) if o.command != Command::Build => cache.join(o.command.name()).join(&self.name).with_added_extension(suffix),
+            (None, None) if o.command != Command::Build => process::passing_place(&self.name).with_added_extension(suffix),
+            (None, _) => PathBuf::from(&self.name).with_added_extension(suffix),
         }
     }
 }
@@ -194,10 +194,14 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::std)? };
     let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| o.engine == Engine::Fast || generate::opt_options(o).are_plain()).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let ledger = project.modules_root.join("dream.assume");
-    let (output, ledger_kept) = match refresh {
-        Some(_) => {
+    let next = refresh.as_ref().map(|_| process::input_as_file());
+    let (output, ledger_kept) = match &next {
+        Some(next) => {
             dream_base::system::give_way();
-            (PathBuf::from("/dev/null"), None)
+            if !FORKS && next.try_lock().is_err() {
+                return Ok(Built::Nothing);
+            }
+            (PathBuf::from(process::NOWHERE), None)
         }
         None => (output, Some(Recorded { path: &ledger, is_kept: true })),
     };
@@ -280,9 +284,9 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     };
     if let (Some(results), Some(place), false) = (results, place, diagnostics::found_internal_error()) {
         let state = State::of(Made { loaded, names, first_file: main, expanded, results, began, roots: files.clone(), given: vec![], read: None });
-        let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o: given, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new("/dev/null") }, state, what);
-        if refresh.is_some() {
-            place.save_next(unsafe { File::from_raw_fd(0) }, state, try_out);
+        let try_out = |state: &mut State, what| rebuild::try_out(&rebuild::Job { o: given, project: &project, files: &files, texts: &texts, ledger: None, store: None, output: Path::new(process::NOWHERE) }, state, what);
+        if let Some(next) = next {
+            place.save_next(next, state, try_out);
             std::process::exit(0);
         }
         timings.phase("keep", || place.save(state, o.command != Command::Build, try_out));

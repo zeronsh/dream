@@ -254,7 +254,7 @@ where
         let sig = self.m.callee_sig(callee);
         let vals = &f.vals[args];
         let mut a = M::Assigner::of(sig.conv);
-        let mut fits = true;
+        let mut fits = f.sig.conv != Conv::Win64;
         let mut rest = vals.iter();
         for p in &sig.params {
             for _ in 0..M::Assigner::parts(p.ty) {
@@ -266,6 +266,7 @@ where
         }
         if !fits || a.stack_bytes() > self.incoming_bytes {
             self.call(callee, args);
+            self.before_return();
             return self.leave();
         }
         let mut moves = std::mem::take(&mut self.moves);

@@ -1,6 +1,6 @@
 use crate::pieces::{Pieces, code_of};
 use crate::start::{self, SIGNAL_STACK_SIZE};
-use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, debug, elf, macho, stack_needs};
+use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, debug, elf, macho, pe, stack_needs};
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
 use dream_ir::{FuncId, Global, GlobalId, Sym};
@@ -95,7 +95,7 @@ pub struct Placed {
     pub function: FuncId,
     pub offset: u32,
     pub rodata: u32,
-    owns_rodata: bool,
+    pub owns_rodata: bool,
     pub name: u32,
 }
 
@@ -285,6 +285,7 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
     match p.target.os {
         Os::Linux => elf::link(p, pieces, options),
         Os::MacOs => macho::link(p, pieces, options),
+        Os::Windows => pe::link(p, pieces, options),
     }
 }
 

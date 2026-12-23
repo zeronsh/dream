@@ -58,14 +58,22 @@ pub fn path_of(uri: &str) -> PathBuf {
             }
         }
     }
-    use std::os::unix::ffi::OsStringExt;
-    PathBuf::from(std::ffi::OsString::from_vec(bytes))
+    let is_on_a_drive = cfg!(windows) && matches!(&bytes[..], [b'/', drive, b':', ..] if drive.is_ascii_alphabetic());
+    if is_on_a_drive {
+        bytes.remove(0);
+    }
+    crate::process::path_from_bytes(bytes)
 }
 
 pub fn uri_of(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
-    let mut out = String::from("file://");
-    for b in path.as_os_str().as_bytes() {
+    let path = dream_base::system::shown(path);
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let mut out = String::from(match bytes {
+        [b'/', b'/', ..] => "file:",
+        [b'/', ..] => "file://",
+        _ => "file:///",
+    });
+    for b in bytes {
         if b.is_ascii_alphanumeric() || b"/-._~".contains(b) { out.push(*b as char) } else { out += &format!("%{b:02X}") }
     }
     out

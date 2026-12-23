@@ -123,7 +123,7 @@ where
         m,
         f,
         cx,
-        out: MFunc { fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, returns_to_c: f.sig.conv != Conv::Dream && f.sig.rets.iter().all(|t| t.bytes() <= 16), wide, alias: f.alias.clone(), ..Default::default() },
+        out: MFunc { fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: M::also_saved(f.sig.conv), returns_to_c: f.sig.conv != Conv::Dream && f.sig.rets.iter().all(|t| t.bytes() <= 16), wide, alias: f.alias.clone(), ..Default::default() },
         vmap: vec![VReg::NONE; nv],
         kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
         masks: if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) },
@@ -469,7 +469,10 @@ where
                 first
             }
             Inst::GlobalAddr(g, o) if near(o) => self.constant(Remat::Global(g, o), 8),
-            Inst::FuncAddr(g) => self.constant(Remat::Func(g), 8),
+            Inst::FuncAddr(g) => {
+                assert!(!self.is_import(g), "the address of a function of a library is in a slot");
+                self.constant(Remat::Func(g), 8)
+            }
             Inst::SlotAddr(s, o) if self.f.slots[s].align_log2 <= 4 && near(o) => self.constant(Remat::Slot(s.0, o), 8),
             _ => return None,
         })
@@ -1037,7 +1040,7 @@ where
             Callee::Func(id) => (self.cx.clobbers)(id).map_or(M::clobbered_by(sig.conv), RegSet),
             Callee::Indirect(..) => M::clobbered_by(sig.conv),
         };
-        self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, asks_system: sig.conv == Conv::System, enters_c: !matches!(sig.conv, Conv::Dream | Conv::System) && sig.params.iter().all(|p| p.ty.bytes() <= 16) });
+        self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, asks_system: sig.conv == Conv::System, enters_c: !matches!(sig.conv, Conv::Dream | Conv::System) && sig.params.iter().all(|p| p.ty.bytes() <= 16), through_slot: matches!(callee, Callee::Func(id) if self.is_import(id)) });
         let imm = self.out.calls.len() as i32 - 1;
         let i = MInst { imm, flags: MInst::<M>::EFFECT | MInst::<M>::READS | MInst::<M>::WRITES, ..MInst::new(M::Op::CALL, 8) };
         let ind = match callee {
@@ -1045,6 +1048,9 @@ where
             Callee::Indirect(v, _) => Some(self.callee(v, stack.is_empty())),
         };
         (uses, i, ind, stack, asg.stack)
+    }
+    fn is_import(&self, f: FuncId) -> bool {
+        self.cx.target.calls_through_slots() && self.m.decls[f].name.starts_with(dream_obj::EXTERN_PREFIX)
     }
     fn store_args(&mut self, stack: &[(VReg, u32)]) {
         for &(v, o) in stack {

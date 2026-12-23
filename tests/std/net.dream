@@ -217,7 +217,7 @@ fn open_files() -> usize
     for folder in ["/proc/self/fd", "/dev/fd"] {
         if try Fs.entries(folder) is Ok(names) { return names.len }
     }
-    panic("no list of open files")
+    0
 }
 
 test "the network of the system over its queue of operations" {

@@ -1,11 +1,13 @@
-use crate::driver::{Results, now};
+use crate::driver::{REFRESH, Results, SUCCESS, now};
 use crate::modules::{Loaded, Stamp};
 use crate::outline::Outline;
+use crate::process::{go_on_apart, start_beside};
 use crate::rebuild::Pretended;
 use dream_base::alloc::with_room;
 use dream_base::{Diag, FxHashSet, Hash128, Span, Symbol};
 use dream_base::image::{self, Zone};
 use dream_base::kept::{self, Belongs, Restart};
+use dream_base::system::FORKS;
 use dream_ir::Module;
 use dream_link::Pieces;
 use dream_ast::token::TokenKind;
@@ -15,7 +17,6 @@ use dream_thir::{Assumption, DefId};
 use dream_x64::obj::Code;
 use std::fs::File;
 use std::mem::ManuallyDrop;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -188,6 +189,9 @@ impl State {
             Lowered::Program(generated) => generated.settle(),
         }
     }
+    pub fn outcome(&self) -> &'static str {
+        if self.is_broken { "" } else { SUCCESS }
+    }
     pub fn is_far(&self, now: Duration, succeeded: bool) -> bool {
         let pays = now.saturating_sub(self.began) > (self.took * WORTH_WAITING_FOR).min(LONGEST_WAIT);
         let is_far = self.edited.items > MANY_ITEMS || self.edited.bytes > MANY_BYTES;
@@ -227,18 +231,6 @@ pub enum Loading {
     State(&'static mut State),
 }
 
-unsafe extern "C" {
-    fn _exit(status: i32) -> !;
-    fn flock(file: i32, operation: i32) -> i32;
-    fn dup2(from: i32, to: i32) -> i32;
-    fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
-}
-const SHARED: i32 = 1;
-const EXCLUSIVE: i32 = 2;
-const WITHOUT_WAITING: i32 = 4;
-const UNLOCK: i32 = 8;
-const KEPT_FILE: i32 = 3;
-
 pub struct Place {
     path: PathBuf,
     belongs: Belongs,
@@ -256,7 +248,7 @@ impl Place {
 
     pub fn load(&self, restart: Restart) -> Loading {
         let Ok(file) = File::open(&self.path) else { return Loading::Nothing };
-        if unsafe { flock(file.as_raw_fd(), SHARED) } != 0 {
+        if file.lock_shared().is_err() {
             return Loading::Nothing;
         }
         match kept::load_state(&file, &self.belongs, std::env::var_os(UNPACKED_AT_ONCE).is_none(), restart) {
@@ -266,42 +258,29 @@ impl Place {
         }
     }
 
-    pub fn save(&self, state: State, process_goes_on: bool, try_out: impl Fn(&mut State, Pretended)) {
-        if image::current() != Zone::Kept {
-            return;
-        }
+    pub fn make_room(&self) {
         let directory = self.path.parent().expect("a state lies in a directory");
         let _ = std::fs::create_dir_all(directory);
         let _ = std::fs::remove_file(&self.path);
         forget_old_states(directory, &self.path);
+    }
+
+    pub fn save(&self, state: State, process_goes_on: bool, try_out: impl Fn(&mut State, Pretended)) {
+        if image::current() != Zone::Kept {
+            return;
+        }
+        self.make_room();
+        if !FORKS {
+            if let Some(next) = self.reserve_next() {
+                start_beside(REFRESH, state.outcome(), next);
+            }
+            return;
+        }
         let Ok(file) = File::options().read(true).write(true).create_new(true).open(&self.path) else { return };
-        if unsafe { flock(file.as_raw_fd(), EXCLUSIVE) } != 0 {
+        if file.lock().is_err() {
             return;
         }
-        let child = dream_base::par::fork();
-        if child > 0 && process_goes_on {
-            unsafe { waitpid(child, std::ptr::null_mut(), 0) };
-        }
-        if child != 0 {
-            return;
-        }
-        unsafe {
-            if process_goes_on && dream_base::par::fork() != 0 {
-                _exit(0);
-            }
-            if file.as_raw_fd() != KEPT_FILE {
-                dup2(file.as_raw_fd(), KEPT_FILE);
-            }
-            if let Ok(nowhere) = File::options().read(true).write(true).open("/dev/null") {
-                (0..3).for_each(|f| {
-                    dup2(nowhere.as_raw_fd(), f);
-                });
-            }
-            dream_base::system::close_files_from(KEPT_FILE + 1);
-            let file: File = std::os::fd::FromRawFd::from_raw_fd(KEPT_FILE);
-            self.write(&file, &self.path, state, try_out);
-            _exit(0);
-        }
+        go_on_apart(file, process_goes_on, |file| _ = self.write(&file, &self.path, state, try_out));
     }
 
     fn write(&self, file: &File, path: &Path, state: State, try_out: impl Fn(&mut State, Pretended)) -> bool {
@@ -312,7 +291,7 @@ impl Place {
             Ok(written) => {
                 forget_old_states(path.parent().unwrap_or(Path::new(".")), path);
                 if path == self.path {
-                    unsafe { flock(file.as_raw_fd(), UNLOCK) };
+                    let _ = file.unlock();
                 }
                 let state = &raw mut *state;
                 written.note_what_is_near(file, [Pretended::Body, Pretended::Item].map(|what| {
@@ -335,7 +314,7 @@ impl Place {
 
     pub fn reserve_next(&self) -> Option<File> {
         let file = File::options().read(true).write(true).create(true).truncate(false).open(self.next()).ok()?;
-        (unsafe { flock(file.as_raw_fd(), EXCLUSIVE | WITHOUT_WAITING) } == 0).then_some(file)
+        file.try_lock().is_ok().then_some(file)
     }
 
     pub fn save_next(&self, file: File, state: State, try_out: impl Fn(&mut State, Pretended)) {

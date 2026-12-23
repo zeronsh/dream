@@ -172,18 +172,18 @@ fn split_position(wanted: &str) -> Option<(String, usize, Option<usize>)> {
 }
 
 fn root_around(file: &Path) -> Option<PathBuf> {
-    let file = file.canonicalize().ok()?;
+    let file = dream_base::system::whole(&file).ok()?;
     let main = file.ancestors().skip(1).take(6).flat_map(|d| [d.join("src/main.dream"), d.join("main.dream")]).find(|p| p.is_file());
     main.or(Some(file))
 }
 
 fn position(ix: &Index, wanted: &str) -> Option<Result<Vec<(Thing, Span)>, String>> {
     let (file, line, column) = split_position(wanted)?;
-    let full = Path::new(&file).canonicalize().ok();
+    let full = dream_base::system::whole(Path::new(&file)).ok();
     let short = file.trim_start_matches("./");
     let known = (0..ix.asts.len()).map(|i| ix.asts[i].file.0).find(|f| {
         let path = &ix.sources.file(*f).path;
-        path.ends_with(short) || full.is_some() && path.canonicalize().ok() == full
+        path.ends_with(short) || full.is_some() && dream_base::system::whole(&path).ok() == full
     });
     let Some(f) = known else { return Some(Err(format!("`{file}` is not part of this program"))) };
     let f = ix.sources.file(f);
@@ -217,8 +217,8 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
             let within = |root: PathBuf| Checked::program(&Options { inputs: vec![root], ..o.clone() });
             let around = root_around(Path::new(&file)).unwrap_or_else(|| PathBuf::from(&file));
             let checked = within(around)?;
-            let full = Path::new(&file).canonicalize().ok();
-            let part = checked.index().sources.files.iter().any(|f| f.path.canonicalize().ok() == full);
+            let full = dream_base::system::whole(Path::new(&file)).ok();
+            let part = checked.index().sources.files.iter().any(|f| dream_base::system::whole(&f.path).ok() == full);
             if part { checked } else { within(PathBuf::from(&file))? }
         }
         None => Checked::program_or_std(o)?,

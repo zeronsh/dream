@@ -1,5 +1,6 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_macos, ptr_set, slice_ptr, syscall
+    addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_macos, on_windows, ptr_set, slice_ptr,
+    syscall
 }
 use std.rt.unmap_memory
 use std.sys
@@ -252,7 +253,7 @@ impl Request {
 
     @inline
     @internal
-    pub fn fits_ring(self) -> bool { self.code <= LAST_OF_RING }
+    pub fn fits_ring(self) -> bool { !on_windows() && self.code <= LAST_OF_RING }
     @inline
     @internal
     pub fn gives_back(self) -> bool { self.code == REMOVE }

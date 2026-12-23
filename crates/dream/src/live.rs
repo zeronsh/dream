@@ -11,6 +11,7 @@ use crate::timing::Timings;
 use crate::{diagnostics, fingerprint, process};
 use dream_base::image;
 use dream_base::source::is_made;
+use dream_base::system::FORKS;
 use dream_base::{Diag, SourceFile, SourceMap, Span};
 use dream_highlight::{Meanings, Piece};
 use dream_sema::uses::{Meaning, Name, Reader, Uses};
@@ -35,7 +36,6 @@ struct Check<'a> {
     reports: &'a dyn Reports,
 }
 
-const NOWHERE: &str = "/dev/null";
 const EDITOR: &str = "editor";
 
 pub fn check(files: &[PathBuf], texts: &Texts, keeps: bool, asked: &str, reports: &dyn Reports) -> Result<(), String> {
@@ -70,12 +70,12 @@ pub fn check(files: &[PathBuf], texts: &Texts, keeps: bool, asked: &str, reports
             }
         }
     }
-    check.whole(library, place, refresh)
+    check.whole(library, place, refresh, asked)
 }
 
 impl Check<'_> {
     fn job(&self) -> Job<'_> {
-        Job { o: &self.o, project: &self.origin.project, files: &self.origin.files, texts: self.texts, ledger: None, store: None, output: Path::new(NOWHERE) }
+        Job { o: &self.o, project: &self.origin.project, files: &self.origin.files, texts: self.texts, ledger: None, store: None, output: Path::new(process::NOWHERE) }
     }
     fn ledger(&self) -> PathBuf {
         self.origin.project.modules_root.join("dream.assume")
@@ -111,7 +111,7 @@ impl Check<'_> {
         Ok(true)
     }
 
-    fn whole(&self, library: Library, place: Option<Place>, refresh: Option<OsString>) -> Result<(), String> {
+    fn whole(&self, library: Library, place: Option<Place>, refresh: Option<OsString>, asked: &str) -> Result<(), String> {
         let Check { o, origin, texts, .. } = self;
         let next = match (&refresh, &place) {
             (Some(_), Some(place)) => {
@@ -147,7 +147,7 @@ impl Check<'_> {
             self.reports.found(diagnostics::held_so_far(), sources, first_file, false);
             read.replace(Some(new));
         };
-        let whole = Whole { o, tested: loaded.asts.len() - first_file, loaded: &loaded, store: None, output: Path::new(NOWHERE), keep: place.is_some(), shows_at_once: false };
+        let whole = Whole { o, tested: loaded.asts.len() - first_file, loaded: &loaded, store: None, output: Path::new(process::NOWHERE), keep: place.is_some(), shows_at_once: false };
         let ledger = self.ledger();
         let mut results = None;
         let listener = Listener { uses: Some(&uses), before_proofs: Some(&before_proofs) };
@@ -163,7 +163,13 @@ impl Check<'_> {
             let try_out = |state: &mut State, what| rebuild::try_out(&self.job(), state, what);
             match next {
                 Some(next) => place.save_next(next, state, try_out),
-                None => place.save(state, false, try_out),
+                None if FORKS => place.save(state, false, try_out),
+                None => {
+                    place.make_room();
+                    if let Ok(input) = process::put_aside(asked) {
+                        process::start_beside(REFRESH, state.outcome(), input);
+                    }
+                }
             }
         }
         Ok(())

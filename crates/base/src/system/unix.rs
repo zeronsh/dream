@@ -1,0 +1,131 @@
+use super::{ANONYMOUS, FIXED_IF_FREE, Facts, NORESERVE, POPULATE, WITHOUT_LINKS_OR_WAITING};
+use std::ffi::{CString, OsString, c_char};
+use std::fs::{File, Metadata};
+use std::io::{Error, Result};
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::Path;
+use std::ptr::null_mut;
+
+pub use std::os::unix::fs::FileExt as Positioned;
+
+pub(crate) const MAPPED_IN: usize = super::PAGE;
+pub(crate) const COMMITS: bool = false;
+pub const FORKS: bool = true;
+pub(crate) const FAULTS_IN_THE_LIBRARY: bool = true;
+const READ: i32 = 1;
+pub(crate) const READ_WRITE: i32 = 3;
+const SHARED: i32 = 0x1;
+const PRIVATE: i32 = 0x2;
+const FIXED: i32 = 0x10;
+
+unsafe extern "C" {
+    #[link_name = "fork"]
+    fn fork_process() -> i32;
+    fn setpriority(which: i32, who: u32, priority: i32) -> i32;
+    fn mmap(at: *mut u8, len: usize, protection: i32, flags: i32, file: i32, offset: i64) -> *mut u8;
+    fn munmap(at: *mut u8, len: usize) -> i32;
+    fn execve(program: *const c_char, args: *const *const c_char, environment: *const *const c_char) -> i32;
+    fn _exit(status: i32) -> !;
+}
+
+pub fn give_way() {
+    const THIS_PROCESS: i32 = 0;
+    const LEAST: i32 = 19;
+    unsafe { setpriority(THIS_PROCESS, 0, LEAST) };
+}
+
+pub fn leave_at_once(status: i32) -> ! {
+    unsafe { _exit(status) }
+}
+
+pub(crate) fn fork() -> i32 {
+    unsafe { fork_process() }
+}
+
+pub(crate) fn map(at: usize, len: usize, file: Option<&File>) -> Result<()> {
+    map_as(FIXED_IF_FREE, at, len, file)
+}
+pub(crate) fn map_over(at: usize, len: usize) -> Result<()> {
+    map_as(FIXED, at, len, None)
+}
+fn map_as(fixed: i32, at: usize, len: usize, file: Option<&File>) -> Result<()> {
+    let flags = PRIVATE | fixed | if file.is_some() { 0 } else { ANONYMOUS | NORESERVE };
+    let got = unsafe { mmap(at as *mut u8, len, READ_WRITE, flags, file.map_or(-1, |f| f.as_raw_fd()), 0) };
+    if got as usize == at {
+        return Ok(());
+    }
+    if got as isize != -1 {
+        unsafe { munmap(got, len) };
+    }
+    Err(Error::other("the address of the image is taken"))
+}
+pub(crate) fn commit(_: usize, _: usize) -> bool {
+    true
+}
+
+pub(crate) fn map_shared(file: &File, len: usize, at_once: bool) -> Result<*const u8> {
+    let start = unsafe { mmap(null_mut(), len, READ, SHARED | if at_once { POPULATE } else { 0 }, file.as_raw_fd(), 0) };
+    if start as isize == -1 { Err(Error::last_os_error()) } else { Ok(start) }
+}
+pub(crate) unsafe fn unmap_shared(start: *const u8, len: usize) {
+    unsafe { munmap(start.cast_mut(), len) };
+}
+
+impl From<&Metadata> for Facts {
+    fn from(m: &Metadata) -> Facts {
+        Facts { is_file: m.is_file(), is_folder: m.is_dir(), device: m.dev(), inode: m.ino(), links: m.nlink(), size: m.size(), modified: (m.mtime(), m.mtime_nsec()), changed: (m.ctime(), m.ctime_nsec()) }
+    }
+}
+impl Facts {
+    pub fn of(path: &Path) -> Result<Facts> {
+        std::fs::metadata(path).map(|m| Facts::from(&m))
+    }
+    pub fn of_file(file: &File) -> Result<Facts> {
+        file.metadata().map(|m| Facts::from(&m))
+    }
+}
+
+pub fn open_plain(path: &Path) -> Result<File> {
+    File::options().read(true).custom_flags(WITHOUT_LINKS_OR_WAITING).open(path)
+}
+
+pub(crate) fn hold_folder(folder: &Path) -> Result<File> {
+    let folder = File::open(folder)?;
+    folder.lock()?;
+    Ok(folder)
+}
+
+pub struct Restart {
+    program: CString,
+    args: Vec<*const c_char>,
+    environment: Vec<*const c_char>,
+}
+unsafe impl Sync for Restart {}
+
+impl Restart {
+    pub fn new(program: &Path, args: impl Iterator<Item = OsString>, environment: impl Iterator<Item = (OsString, OsString)>) -> Option<Restart> {
+        let list = |all: &mut dyn Iterator<Item = Vec<u8>>| -> Option<Vec<*const c_char>> {
+            let mut out: Vec<*const c_char> = all.map(|x| CString::new(x).ok().map(|x| x.into_raw().cast_const())).collect::<Option<_>>()?;
+            out.push(null_mut());
+            Some(out)
+        };
+        let args = list(&mut args.map(OsString::into_vec))?;
+        let environment = list(&mut environment.map(|(name, value)| [&name.into_vec()[..], b"=", &value.into_vec()].concat()))?;
+        Some(Restart { program: CString::new(program.as_os_str().to_owned().into_vec()).ok()?, args, environment })
+    }
+    pub fn now(&self) -> ! {
+        unsafe {
+            execve(self.program.as_ptr(), self.args.as_ptr(), self.environment.as_ptr());
+            _exit(101)
+        }
+    }
+}
+
+pub fn whole(path: &Path) -> Result<std::path::PathBuf> {
+    path.canonicalize()
+}
+pub fn shown(path: &Path) -> &Path {
+    path
+}

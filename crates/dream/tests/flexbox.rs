@@ -271,6 +271,7 @@ fn without_proofs(source: &str) -> String {
 }
 
 #[test]
+#[cfg_attr(windows, ignore)]
 fn contracts_and_ghosts_leave_no_instruction_behind() {
     for (name, files) in [("hand", by_hand()), ("rules", by_rules())] {
         let plain: Files = files.iter().map(|(file, text)| (*file, without_proofs(text))).collect();

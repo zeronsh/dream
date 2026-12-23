@@ -194,6 +194,7 @@ impl Machine for X64 {
     }
     fn set_target(asm: &mut Asm, target: dream_obj::Target) {
         asm.form = target.form;
+        asm.os = target.os;
     }
     fn idle() -> &'static LocalKey<RefCell<Asm>> {
         thread_local!(static ASM: RefCell<Asm> = RefCell::new(Asm::new()));
@@ -225,6 +226,9 @@ impl Machine for X64 {
         let places: Vec<Place> = tys.iter().map(|t| place(a.ret(*t))).collect();
         assert!(places_are_registers(&places), "too many results for registers");
         Assignment { places, stack: 0 }
+    }
+    fn also_saved(conv: Conv) -> RegSet {
+        RegSet(abi::also_saved(conv).bits())
     }
     fn clobbered_by(conv: Conv) -> RegSet {
         RegSet(abi::clobbers(conv).bits())

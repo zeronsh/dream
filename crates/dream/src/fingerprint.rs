@@ -1,10 +1,10 @@
 use crate::cli::{Command, Engine, Options};
 use crate::diagnostics::{self, Shown};
+use crate::process;
 use crate::modules::{FileState, Stamp};
 use dream_base::{Hash128, StableHasher};
 use dream_store::{Kind, Store, key};
 use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -15,19 +15,19 @@ pub fn build_key(o: &Options, root: &Path, output: &Path) -> Option<Hash128> {
     h.u64(o.check_all as u64).u64(o.check_proofs as u64).u64(o.accept_assume as u64 | (o.check_facts as u64) << 1).u64(diagnostics::style());
     h.u64(o.no_assume.is_some() as u64).str(&o.no_assume.iter().flatten().map(|m| format!("{m},")).collect::<String>());
     for folder in o.library_path.iter().map(|p| p.as_os_str()).chain(o.rpath.iter().map(OsStr::new)) {
-        h.bytes(folder.as_bytes());
+        h.bytes(folder.as_encoded_bytes());
     }
     for path in [std::env::current_dir().ok()?.as_path(), root, output] {
-        h.bytes(path.as_os_str().as_bytes());
+        h.bytes(path.as_os_str().as_encoded_bytes());
     }
     for name in ["DREAM_STD", "DREAM_SKIP_PASS"] {
-        h.bytes(std::env::var_os(name).unwrap_or_default().as_bytes());
+        h.bytes(std::env::var_os(name).unwrap_or_default().as_encoded_bytes());
     }
     Some(key(Kind::Build, h.finish()))
 }
 
 fn put_stamp(out: &mut Vec<u8>, s: &Stamp) {
-    let path = s.path.as_os_str().as_bytes();
+    let path = s.path.as_os_str().as_encoded_bytes();
     let words = match s.state {
         None => [0, 0, 0, 0, u64::MAX, 0],
         Some(FileState::Unreadable) => [1, 0, 0, 0, u64::MAX, 0],
@@ -63,7 +63,7 @@ fn unchanged(mut data: &[u8]) -> Option<bool> {
             [_, a, b, _, u64::MAX, _] => Some(FileState::Folder(Hash128(a, b))),
             [seconds, nanos, changed, changed_nanos, size, inode] => Some(FileState::File { modified: (seconds as i64, nanos as i64), changed: (changed as i64, changed_nanos as i64), size, inode }),
         };
-        if !(Stamp { path: OsStr::from_bytes(path).into(), state }).is_current() {
+        if !(Stamp { path: process::path_from_bytes(path.to_vec()), state }).is_current() {
             return Some(false);
         }
     }

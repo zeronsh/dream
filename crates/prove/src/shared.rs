@@ -376,7 +376,7 @@ fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
         op,
-        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Fence | Syscall | CCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | ThreadPtr | WatchTable | SwitchStack | CallAddr | CallSystem | StackNeed | EntryStack | CycleCount | Pause | BlackBox | ServiceData | SpentBuffer | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
+        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Fence | Syscall | CCall | WindowsCall | WindowsCallAt | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | ThreadPtr | WatchTable | SwitchStack | CallAddr | CallSystem | StackNeed | EntryStack | CycleCount | Pause | BlackBox | ServiceData | SpentBuffer | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
     )
 }
 
@@ -391,7 +391,7 @@ enum Touch {
 fn touch(op: Intrinsic) -> Touch {
     use Intrinsic::*;
     match op {
-        AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Syscall | CCall | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | SwitchStack | CallAddr | CallSystem => Touch::Acts,
+        AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Syscall | CCall | WindowsCall | WindowsCallAt | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | SwitchStack | CallAddr | CallSystem => Touch::Acts,
         AtomicLoad | AtomicPeek | AtomicObserve | RefPlace | ThreadPtr | WatchTable | StackNeed | EntryStack | CycleCount | ServiceData => Touch::Varies,
         PtrStore | PtrCopy | PtrMove | PtrSet | SimdStore => Touch::Writes,
         PtrLoad | PtrPeek | PtrEqBytes | PtrCmpBytes | SimdLoad => Touch::Reads,

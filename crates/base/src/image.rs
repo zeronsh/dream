@@ -1,12 +1,10 @@
 use crate::Hash128;
 use crate::alloc::enter_zone;
-use crate::system::{ANONYMOUS, FIXED, FIXED_IF_FREE, NORESERVE, Original, PAGE, PRIVATE, READ_WRITE, mmap, munmap, prefer_huge_pages};
+use crate::system::{self, COMMITS, MAPPED_IN, Original, PAGE, Positioned, hold_folder, prefer_huge_pages};
 use std::alloc::Layout;
 use std::fs::File;
 use std::hash::BuildHasher;
 use std::io::{Error, Result};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::ptr::null_mut;
 use std::sync::{Mutex, OnceLock};
@@ -52,28 +50,37 @@ impl Zone {
 
 static ENDS: [AtomicUsize; ZONES] = [const { AtomicUsize::new(0) }; ZONES];
 pub(crate) static IS_LOADED: AtomicBool = AtomicBool::new(false);
+static COMMITTED: [AtomicUsize; ZONES] = [const { AtomicUsize::new(0) }; ZONES];
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static ORIGINAL: OnceLock<Original> = OnceLock::new();
 
 pub(crate) const HUGE_PAGE: usize = 2 << 20;
+const COMMITTED_AT_ONCE: usize = 16 << 20;
 
-pub(crate) fn map(at: usize, len: usize, file: Option<(&File, u64)>) -> Result<()> {
-    map_as(FIXED_IF_FREE, at, len, file)
+pub(crate) fn reserve(zone: Zone, len: usize) -> Result<()> {
+    system::map(zone.start(), len, None)?;
+    COMMITTED[zone as usize - 1].store(zone.start(), Ordering::Relaxed);
+    Ok(())
 }
-pub(crate) fn map_over(at: usize, len: usize) -> Result<()> {
-    map_as(FIXED, at, len, None)
+#[inline]
+pub(crate) fn commit(zone: Zone, end: usize) -> bool {
+    !COMMITS || end <= COMMITTED[zone as usize - 1].load(Ordering::Acquire) || commit_more(zone, end)
 }
-fn map_as(fixed: i32, at: usize, len: usize, file: Option<(&File, u64)>) -> Result<()> {
-    let flags = PRIVATE | fixed | if file.is_some() { 0 } else { ANONYMOUS | NORESERVE };
-    let (file, offset) = file.map_or((-1, 0), |(f, offset)| (f.as_raw_fd(), offset as i64));
-    let got = unsafe { mmap(at as *mut u8, len, READ_WRITE, flags, file, offset) };
-    if got as usize == at {
-        return Ok(());
+#[cold]
+fn commit_more(zone: Zone, end: usize) -> bool {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _held = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let committed = &COMMITTED[zone as usize - 1];
+    let now = committed.load(Ordering::Relaxed);
+    if end <= now {
+        return true;
     }
-    if got as isize != -1 {
-        unsafe { munmap(got, len) };
+    let next = end.next_multiple_of(COMMITTED_AT_ONCE).min(zone.start() + ZONE);
+    let is_done = system::commit(now, next - now);
+    if is_done {
+        committed.store(next, Ordering::Release);
     }
-    Err(Error::other("the address of the image is taken"))
+    is_done
 }
 
 #[inline]
@@ -115,7 +122,8 @@ pub(crate) fn alloc(zone: Zone, l: Layout) -> *mut u8 {
             return null_mut();
         }
         match end.compare_exchange_weak(at, next, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return start as *mut u8,
+            Ok(_) if commit(zone, next) => return start as *mut u8,
+            Ok(_) => return null_mut(),
             Err(now) => at = now,
         }
     }
@@ -123,7 +131,7 @@ pub(crate) fn alloc(zone: Zone, l: Layout) -> *mut u8 {
 pub(crate) fn extend(p: *mut u8, old: usize, new: usize) -> bool {
     let zone = Zone::of(p);
     let end = p as usize + old;
-    p as usize + new <= zone.start() + ZONE && zone.end().compare_exchange(end, p as usize + new, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+    p as usize + new <= zone.start() + ZONE && commit(zone, p as usize + new) && zone.end().compare_exchange(end, p as usize + new, Ordering::Relaxed, Ordering::Relaxed).is_ok()
 }
 
 const SIZE_CLASSES: usize = 4 * ZONE_BITS as usize;
@@ -271,7 +279,7 @@ pub(crate) fn nonce() -> Hash128 {
 }
 
 pub fn record<T>(roots: &[&dyn Saved], make: impl FnOnce() -> T) -> (T, Option<Recording>) {
-    if roots.iter().any(|r| r.address() != 0) || map(Zone::Library.start(), ZONE, None).is_err() {
+    if roots.iter().any(|r| r.address() != 0) || reserve(Zone::Library, ZONE).is_err() {
         return (make(), None);
     }
     Zone::Library.end().store(Zone::Library.start() + PAGE, Ordering::SeqCst);
@@ -286,7 +294,8 @@ pub struct Recording {
 }
 impl Recording {
     pub fn save(&self, path: &Path, identity: Hash128, roots: &[&dyn Saved], first: usize) -> Result<()> {
-        let len = (self.end - Zone::Library.start()).next_multiple_of(PAGE);
+        let len = (self.end - Zone::Library.start()).next_multiple_of(MAPPED_IN);
+        assert!(commit(Zone::Library, Zone::Library.start() + len), "the last page of the image is there");
         let mut header = Header { magic: MAGIC, identity, made: nonce(), len, ..NO_HEADER };
         header.roots[0] = first;
         for (slot, root) in header.roots[1..].iter_mut().zip(roots) {
@@ -295,8 +304,7 @@ impl Recording {
         assert!(roots.len() < ROOTS && header.roots[..=roots.len()].iter().all(|r| Zone::of(*r as *const u8) == Zone::Library), "a root is outside the image");
         let written = path.with_added_extension(std::process::id().to_string());
         let publish = || {
-            let directory = File::open(path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
-            directory.lock()?;
+            let _held = hold_folder(path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
             if header_of(path, identity).is_ok() { std::fs::remove_file(&written) } else { std::fs::rename(&written, path) }
         };
         let result = self.write(&written, &header, len).and_then(|()| publish());
@@ -344,7 +352,7 @@ pub fn load(path: &Path, identity: Hash128, roots: &[&dyn Saved]) -> Result<Load
     }
     let (file, header) = header_of(path, identity)?;
     let original = Original::of(&file, header.len)?;
-    map(Zone::Library.start(), header.len, Some((&file, 0)))?;
+    system::map(Zone::Library.start(), header.len, Some(&file))?;
     let _ = ORIGINAL.set(original);
     Zone::Library.end().store(Zone::Library.start() + header.len, Ordering::SeqCst);
     for (root, address) in roots.iter().zip(&header.roots[1..]) {
@@ -363,7 +371,7 @@ pub fn begin() -> bool {
         return false;
     }
     for zone in [Zone::Kept, Zone::Scratch] {
-        if map(zone.start(), ZONE, None).is_err() {
+        if reserve(zone, ZONE).is_err() {
             return false;
         }
         prefer_huge_pages(zone.start() + HUGE_PAGE, ZONE - HUGE_PAGE);

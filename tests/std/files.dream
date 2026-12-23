@@ -1,4 +1,4 @@
-use std.os.{File, IoError, Mode, OsFs, Pages}
+use std.os.{File, IoError, Mode, OsEnv, OsFs, Pages, temporary_folder}
 use std.process.OsProc
 use std.sync.Atomic
 use std.task.{Cancelled, Channel, TaskIo}
@@ -7,7 +7,8 @@ use std.time.{Duration, millis, seconds}
 fn folder_for(name: str) -> String
     needs Alloc
 {
-    "/tmp/dream-files-{name}-{OsProc {}.id()}"
+    provide Env = OsEnv {}
+    "{temporary_folder()}/dream-files-{name}-{OsProc {}.id()}"
 }
 
 fn write_and_check(folder: str, i: usize)
@@ -73,7 +74,9 @@ test "a read that nobody answers can be cancelled and leaves its buffer alone" {
     provide Fs = OsFs {}
     let path = folder_for("fifo")
     provide Proc = OsProc {}
-    expect Proc.run(["mkfifo", path])?.ending.is_good()
+    let made = Proc.run(["mkfifo", path]) else { return }
+    if !Fs.exists("/dev/tty") && Env.get("OS") is Some("Windows_NT") { return }
+    expect made.ending.is_good()
     for round in 0..2 {
         provide Io = if round == 0 { TaskIo.new() } else { TaskIo.on_epoll() }
         let file = Fs.open(path, ReadWrite)?

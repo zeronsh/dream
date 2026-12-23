@@ -5,6 +5,7 @@ mod machine;
 mod report;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod system;
 mod tables;
 mod trace;
@@ -23,7 +24,7 @@ use machine::{PAST_BREAK, return_address};
 use system::{Memory, registers, slide, symbols};
 use tracee::{Stepped, Watcher};
 
-const EXISTS: bool = cfg!(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")));
+const EXISTS: bool = cfg!(any(target_os = "linux", windows, all(target_os = "macos", target_arch = "aarch64")));
 const CHECK_FAILED: &str = "rt.expect_failed";
 
 pub fn watches(o: &Options) -> bool {

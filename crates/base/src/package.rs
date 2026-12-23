@@ -1,13 +1,12 @@
 use crate::hash::{Hash128, StableHasher};
 use std::collections::BTreeMap;
-use std::fs::Metadata;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use crate::system::{Facts, open_plain};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const LARGEST_FILE: u64 = 1 << 26;
-const NO_FOLLOW_NO_WAIT: i32 = if cfg!(target_arch = "aarch64") { 0o104000 } else { 0o404000 };
+const STRANGE_SEPARATOR: char = if cfg!(windows) { '\\' } else { '\0' };
 
 const FINE_GRANULARITY: Duration = Duration::from_millis(20);
 const COARSE_GRANULARITY: Duration = Duration::from_secs(2);
@@ -37,11 +36,11 @@ impl Stamp {
 }
 impl FileState {
     pub fn of(path: &Path) -> Option<FileState> {
-        let m = std::fs::metadata(path).ok()?;
-        if m.is_dir() { Some(listed(path).map_or(FileState::Unreadable, |names| FileState::of_names(&names))) } else { FileState::from(&m) }
+        let m = Facts::of(path).ok()?;
+        if m.is_folder { Some(listed(path).map_or(FileState::Unreadable, |names| FileState::of_names(&names))) } else { FileState::from(&m) }
     }
-    pub fn from(m: &Metadata) -> Option<FileState> {
-        m.is_file().then(|| FileState::File { modified: (m.mtime(), m.mtime_nsec()), changed: (m.ctime(), m.ctime_nsec()), size: m.size(), inode: m.ino() })
+    pub fn from(m: &Facts) -> Option<FileState> {
+        m.is_file.then_some(FileState::File { modified: m.modified, changed: m.changed, size: m.size, inode: m.inode })
     }
     fn of_names(names: &[String]) -> FileState {
         let mut h = StableHasher::default();
@@ -107,7 +106,7 @@ pub struct Package {
 impl Package {
     pub fn new(root: &Path, open_texts: impl Iterator<Item = (PathBuf, Arc<str>)>) -> Package {
         let root = Path::new(".").join(root);
-        Package { root: root.canonicalize().ok(), open_texts: open_texts.filter_map(|(p, t)| Some((p.canonicalize().ok()?, t))).collect(), seen: Mutex::default() }
+        Package { root: crate::system::whole(&root).ok(), open_texts: open_texts.filter_map(|(p, t)| Some((crate::system::whole(&p).ok()?, t))).collect(), seen: Mutex::default() }
     }
 
     fn place(&self, source: &Path, path: &str) -> Result<PathBuf, String> {
@@ -115,13 +114,13 @@ impl Package {
         if path.is_empty() {
             return Err("the path is empty".into());
         }
-        if path.starts_with('/') || path.contains('\0') {
+        if Path::new(path).components().any(|c| matches!(c, Component::Prefix(_) | Component::RootDir)) || path.contains(['\0', STRANGE_SEPARATOR]) {
             return Err(format!("`{path}` is not a path inside the package: write it from the root of the package, or from this file with `./`"));
         }
         let mut at = root.to_owned();
         if path == "." || path == ".." || path.starts_with("./") || path.starts_with("../") {
             let folder = source.parent().unwrap_or(Path::new(""));
-            at = Path::new(".").join(folder).canonicalize().ok().filter(|f| f.starts_with(root)).ok_or("this source file is not in the package")?;
+            at = crate::system::whole(&Path::new(".").join(folder)).ok().filter(|f| f.starts_with(root)).ok_or("this source file is not in the package")?;
         }
         for part in Path::new(path).components() {
             match part {
@@ -146,7 +145,7 @@ impl Package {
             std::io::ErrorKind::PermissionDenied => format!("`{path}` may not be read"),
             _ => format!("`{path}` cannot be read: {e}"),
         };
-        let real = at.canonicalize().map_err(reason)?;
+        let real = crate::system::whole(&at).map_err(reason)?;
         if !real.starts_with(root) {
             return Err(format!("`{path}` is a link that leads out of the package"));
         }
@@ -176,8 +175,8 @@ impl Package {
         }
         let mut read = || {
             use std::io::Read;
-            let mut file = std::fs::File::options().read(true).custom_flags(NO_FOLLOW_NO_WAIT).open(&real)?;
-            stamp.state = FileState::from(&file.metadata()?);
+            let mut file = open_plain(&real)?;
+            stamp.state = FileState::from(&Facts::of_file(&file)?);
             let mut data = Vec::with_capacity(m.len() as usize + 1);
             (&mut file).take(LARGEST_FILE + 1).read_to_end(&mut data)?;
             if data.len() as u64 != m.len() {
@@ -225,7 +224,7 @@ impl Package {
     pub fn has(&self, source: &Path, path: &str) -> Result<bool, String> {
         let at = self.place(source, path)?;
         let stamp = Stamp::of(&at);
-        let is_inside = at.canonicalize().is_ok_and(|real| real.starts_with(self.root.as_deref().unwrap()));
+        let is_inside = crate::system::whole(&at).is_ok_and(|real| real.starts_with(self.root.as_deref().unwrap()));
         let found = is_inside && matches!(stamp.state, Some(FileState::File { .. } | FileState::Folder(_)));
         self.seen.lock().unwrap().entry((at, false)).or_insert(Seen { stamp, content: None });
         Ok(found)
@@ -243,6 +242,25 @@ impl Package {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn paths_of_windows_do_not_lead_out() {
+        let dir = std::env::temp_dir().join(format!("dream-package-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("app/data")).unwrap();
+        std::fs::write(dir.join("app/data/a.txt"), b"a").unwrap();
+        std::fs::write(dir.join("secret"), b"secret").unwrap();
+        let root = dir.join("app");
+        let p = Package::new(&root, std::iter::empty());
+        let source = root.join("main.dream");
+        assert_eq!(*p.bytes(&source, "data/a.txt").unwrap(), *b"a");
+        let whole = dir.join("secret");
+        for path in ["../secret", "..\\secret", "data\\a.txt", "C:secret", "C:/Windows/win.ini", "/Windows/win.ini", "//./NUL", "NUL", "data/a.txt:x", whole.to_str().unwrap()] {
+            assert!(p.bytes(&source, path).is_err(), "{path}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_file_that_was_just_written_may_still_change_without_a_trace() {
         let path = std::env::temp_dir().join(format!("dream-just-written-{}", std::process::id()));
@@ -257,6 +275,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_what_lies_in_the_package_can_be_read() {
         let dir = std::env::temp_dir().join(format!("dream-package-{}", std::process::id()));

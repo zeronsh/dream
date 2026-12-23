@@ -5,12 +5,13 @@ use std.address.Ip
 use std.fakedisk.{FakeDisk, FakeFiles, Wear}
 use std.fakenet.{FakeNet, FakeNetHandler, Weather}
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, size_of,
-    slice_ptr, thread_ptr
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_windows,
+    size_of, slice_ptr, thread_ptr
 }
 use std.rand.Random
 use std.rt.{c_str, cpu_count, env_block, exit, write_err}
 use std.sys
+use std.windows
 use std.task.{Cancelled, TaskIo}
 use std.time.{Duration, Instant, Time, millis, nanos}
 
@@ -25,6 +26,7 @@ const RUNS_OF_A_WORKER: usize = 100
 const WANTS_MORE: i32 = 9
 const ANY_CHILD: usize = 0xffff_ffff_ffff_ffff
 const INTERRUPTED: isize = -4
+const SIGNAL_OF_ALARM: i32 = 14
 const NONE: usize = 0xffff_ffff_ffff_ffff
 
 @sealed
@@ -154,11 +156,21 @@ struct Board {
     running: [usize; 16] = [NONE; 16]
     status: [u8; 16] = [0; 16]
     dice: [[u64; 8]; 16] = [[0; 8]; 16]
+    job: Job = Job {}
+    section: usize = 0
 }
 
 struct Run {
     seed: u64
     calm_after: u64 = u64.MAX
+}
+
+struct Job {
+    call: usize = 0
+    count: usize = 0
+    is_quiet: bool = true
+    limit: usize = LONGEST_RUN
+    run: Run = Run { seed: 0 }
 }
 
 fn setting(name: str) -> Option<str> {
@@ -207,14 +219,33 @@ fn begin_child(board: ptr<Board>, worker: usize) -> usize {
     addr_of(board.place().dice[worker]).address()
 }
 
+fn start_child<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) -> isize {
+    if on_windows() {
+        if board.peek().section == 0 { return -1 }
+        addr_of(board.place().job).store(job)
+        return windows.start_seat(board.peek().section, worker + 1)
+    }
+    let child = sys.fork()
+    if child == 0 { work(board, worker, job, body) }
+    child
+}
+
+fn work<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) -> never {
+    if job.is_quiet { silence() }
+    let dice = begin_child(board, worker)
+    if job.count != 0 { look_for_bad(board, worker, dice, job.count, body) }
+    sys.alarm(job.limit)
+    attempt(dice, job.run, body)
+    exit(if board.peek().status[worker] == TEST_FAILED { 1 } else { 0 })
+}
+
 fn look_for_bad<E>(
     board: ptr<Board>,
     worker: usize,
+    dice: usize,
     count: usize,
     body: fn(World) fails E
 ) -> never {
-    silence()
-    let dice = begin_child(board, worker)
     for _ in 0..RUNS_OF_A_WORKER {
         let i = atomic_add(addr_of(board.place().next), 1usize)
         if i >= count || i > atomic_load(addr_of(board.place().first_bad)) { exit(0) }
@@ -238,24 +269,38 @@ fn note_bad(board: ptr<Board>, i: usize) {
     }
 }
 
-fn wait_for(child: isize) -> i32 {
+fn wait_for_any(children: [isize], code: usize) -> isize {
+    if !on_windows() { return sys.wait_for_child(ANY_CHILD, code) }
+    let child = windows.wait_for_worker(children, code)
+    let code = int_to_ptr<i32>(code)
+    code.store(code.load() << 8)
+    child
+}
+
+fn wait_for(child: isize, limit: usize) -> i32 {
     var code = 0i32
-    while sys.wait_for_child(child as usize, addr_of_mut(mut code).address()) == INTERRUPTED {}
+    let place = addr_of_mut(mut code).address()
+    if on_windows() {
+        let start = sys.nanos(Steady)
+        windows.wait_for_worker([child], place)
+        let took = (sys.nanos(Steady) - start) / 1_000_000
+        return if code != 0 && took >= limit as u64 * 1000 { SIGNAL_OF_ALARM } else { code << 8 }
+    }
+    while sys.wait_for_child(child as usize, place) == INTERRUPTED {}
     code
 }
 
 fn is_bad<E>(board: ptr<Board>, run: Run, quietly: bool, body: fn(World) fails E) -> bool {
-    let child = sys.fork()
-    if child == 0 {
-        if quietly { silence() }
-        let dice = begin_child(board, 0)
-        sys.alarm(if quietly { LONGEST_CALM_RUN } else { LONGEST_RUN })
-        attempt(dice, run, body)
-        exit(if board.peek().status[0] == TEST_FAILED { 1 } else { 0 })
-    }
+    let limit = if quietly { LONGEST_CALM_RUN } else { LONGEST_RUN }
+    let child = start_child(
+        board,
+        0,
+        Job { call: board.peek().job.call, is_quiet: quietly, limit, run },
+        body
+    )
     if child < 0 { return false }
-    let code = wait_for(child)
-    if code & 127 == 14 {
+    let code = wait_for(child, limit)
+    if code & 127 == SIGNAL_OF_ALARM {
         if quietly { return false }
         write_err("the run took longer than {LONGEST_RUN} seconds\n")
     }
@@ -291,8 +336,22 @@ fn one_after_the_other<E>(board: ptr<Board>, count: usize, body: fn(World) fails
 pub fn each_seed<E>(count: usize, body: fn(World) fails E)
     needs Alloc
 {
-    let board = int_to_ptr<Board>(sys.map_shared(size_of<Board>()) as usize)
-    board.store(Board {})
+    let call = if on_windows() { windows.next_call_of_test() } else { 0 }
+    if on_windows() {
+        let (at, seat) = windows.seat()
+        let board = int_to_ptr<Board>(at)
+        if seat != 0 && call < board.peek().job.call { return }
+        if seat != 0 { work(board, seat - 1, board.peek().job, body) }
+    }
+    let (shared, section) = if on_windows() {
+        windows.board_for_seats(size_of<Board>())
+    } else {
+        (0usize, 0usize)
+    }
+    let bytes = size_of<Board>()
+    let shared = if shared != 0 { shared } else { sys.map_shared(bytes) as usize }
+    let board = int_to_ptr<Board>(shared)
+    board.store(Board { job: Job { call }, section })
     if wanted_run() is Some(run) {
         attempt(addr_of(board.place().dice[0]).address(), run, body)
         return
@@ -301,20 +360,18 @@ pub fn each_seed<E>(count: usize, body: fn(World) fails E)
     let workers = min(min(cpu_count(), count), MOST_WORKERS)
     var children = [0isize; 16]
     for w in 0..workers {
-        children[w] = sys.fork()
-        if children[w] == 0 { look_for_bad(board, w, count, body) }
+        children[w] = start_child(board, w, Job { call, count }, body)
         if children[w] < 0 && w == 0 { return one_after_the_other(board, count, body) }
     }
     loop {
         var code = 0i32
-        let child = sys.wait_for_child(ANY_CHILD, addr_of_mut(mut code).address())
+        let child = wait_for_any(children, addr_of_mut(mut code).address())
         if child == INTERRUPTED { continue }
         if child < 0 { break }
         let Some(w) = children.iter().position(|c| c == child) else { continue }
         children[w] = 0
         if code == WANTS_MORE << 8 {
-            children[w] = sys.fork()
-            if children[w] == 0 { look_for_bad(board, w, count, body) }
+            children[w] = start_child(board, w, Job { call, count }, body)
         } else if code != 0 {
             note_bad(board, board.peek().running[w])
         }

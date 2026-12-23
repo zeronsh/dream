@@ -19,12 +19,13 @@ const KNOWN_ON_ARM: &str = "  2 * 9223372036854775807 does not fit `i64`\n";
 
 #[test]
 fn interpreted_programs_use_the_files_of_this_system() {
-    let said = ran(&cases().join("../.."), "test --interp std/os.dream files folders failures clocks environment links, database");
-    assert!(said.ends_with("12 passed, 0 failed\n--- exit status 0\n"), "{said}");
+    let (more, count) = if cfg!(windows) { ("", 11) } else { (" links, database", 12) };
+    let said = ran(&cases().join("../.."), &format!("test --interp std/os.dream files folders failures clocks environment{more}"));
+    assert!(said.ends_with(&format!("{count} passed, 0 failed\n--- exit status 0\n")), "{said}");
 }
 
 #[test]
-#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(any(target_os = "linux", windows, all(target_os = "macos", target_arch = "aarch64")))]
 fn reports_and_traces_are_as_written() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugging");
     let _ = std::fs::remove_dir_all(&dir);
@@ -39,6 +40,9 @@ fn reports_and_traces_are_as_written() {
         let expected: String = runs.map(|r| format!("$ {r}")).collect();
         let lines: Vec<&str> = expected.lines().filter_map(|l| l.strip_prefix("$ ")).collect();
         let mut got: String = lines.iter().map(|l| ran(&dir, l)).collect();
+        if cfg!(windows) {
+            got = got.replace(".dream\\\\run\\\\", ".dream/run/").replace(".exe\"", "\"");
+        }
         if cfg!(target_arch = "aarch64") {
             got = got.replace(KNOWN_ON_ARM, "");
         }
@@ -110,7 +114,7 @@ fn tests_go_on_after_more_crashes_than_there_are_workers() {
 }
 
 #[test]
-#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(any(target_os = "linux", windows, all(target_os = "macos", target_arch = "aarch64")))]
 fn endless_recursion_is_shortened() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("recursion");
     let _ = std::fs::remove_dir_all(&dir);

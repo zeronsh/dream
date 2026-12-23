@@ -172,6 +172,7 @@ impl Search {
             self.absolute(entry.path, mut w.full)
             w.out.extend(b"\x1b]8;;file://")
             w.out.extend(host.bytes())
+            if !w.full.starts_with(b"/") { w.out.push(b'/') }
             put_encoded(w.full, mut w.out)
             w.out.extend(b"\x1b\\")
         }

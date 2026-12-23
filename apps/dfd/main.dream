@@ -1,6 +1,7 @@
 use std.ignore.{Rules, git_excludes_file}
 use std.io.{OsErr, SharedOut}
 use std.os.{OsClock, OsEnv, OsFs}
+use std.path
 use std.process.OsProc
 use std.sync.Atomic
 use std.walk.{usual_workers, Walk}
@@ -88,7 +89,7 @@ fn find_files(o: Options) -> i32
     if o.ignore && o.global_ignore {
         let home = Env.get("HOME").or("")
         let config = Env.get("XDG_CONFIG_HOME").or("")
-        let file: String = if config.starts_with('/') {
+        let file: String = if path.is_absolute(config) {
             "{config}/fd/ignore"
         } else {
             "{home}/.config/fd/ignore"

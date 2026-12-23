@@ -1,0 +1,2880 @@
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, blank, int_to_ptr,
+    slice_from_raw, slice_ptr, str_from_bytes, thread_ptr, trap, windows_call
+}
+
+const RESERVE: usize = 0x2000
+const COMMIT: usize = 0x1000
+const RELEASE: usize = 0x8000
+const READ_WRITE: usize = 4
+const NO_ACCESS: usize = 1
+
+const HERE: usize = 0xffff_ffff_ffff_ff9c
+const HANDLE_WORD: usize = 21
+const NOT_FOUND: isize = -2
+const NOT_PERMITTED: isize = -1
+const NOT_A_FILE: isize = -9
+const DENIED: isize = -13
+const UNREACHABLE_MEMORY: isize = -14
+const EXISTS: isize = -17
+const NOT_A_FOLDER: isize = -20
+const IS_A_FOLDER: isize = -21
+const NOT_VALID: isize = -22
+const TOO_LONG: isize = -36
+const NOT_EMPTY: isize = -39
+
+const PLACE_UNITS: usize = 4480
+const LINK_TO_ANYTHING: u32 = 0xa000_000c
+const LINK_TO_FOLDER: u32 = 0xa000_0003
+const A_FOLDER: u32 = 0x10
+const POINTS_ELSEWHERE: u32 = 0x400
+const ONLY_READ: u32 = 1
+
+const ATTRIBUTES_ONLY: usize = 0x10_0080
+const TO_DELETE: usize = 0x11_0000
+const TO_READ: usize = 0x12_0089
+const TO_WRITE: usize = 0x12_0116
+const TO_APPEND: usize = 0x12_0114
+const SHARED_WITH_ALL: usize = 7
+const OPEN: usize = 1
+const CREATE: usize = 2
+const OPEN_OR_CREATE: usize = 3
+const EMPTY: usize = 4
+const EMPTY_OR_CREATE: usize = 5
+const ONLY_FOLDERS: usize = 1
+const THROUGH_CACHES: usize = 2
+const WITHOUT_CACHE: usize = 8
+const WAITING: usize = 0x20
+const NO_FOLDERS: usize = 0x40
+const FOR_BACKUP: usize = 0x4000
+const THE_LINK_ITSELF: usize = 0x20_0000
+
+fn last_error() -> isize {
+    error_of(windows_call("GetLastError@kernel32", []) as u32)
+}
+
+@cold
+@internal
+pub fn status_error(status: isize) -> isize {
+    error_of(windows_call("RtlNtStatusToDosError@ntdll", [status as u32 as usize]) as u32)
+}
+
+@inline
+fn checked(status: isize) -> isize {
+    if status as i32 < 0 { status_error(status) } else { 0 }
+}
+
+@inline
+fn done(ok: isize) -> isize {
+    if ok as i32 == 0 { last_error() } else { 0 }
+}
+
+@cold
+@internal
+pub fn error_of(code: u32) -> isize {
+    match code {
+        0 => 0
+        1 | 50 => -95
+        2 | 3 | 15 | 53 | 67 | 123 | 126 | 161 => NOT_FOUND
+        4 => -24
+        5 | 32 | 33 | 303 => DENIED
+        1314 => NOT_PERMITTED
+        6 => -9
+        8 | 14 | 1450 | 1455 => -12
+        17 => -18
+        19 => -30
+        39 | 112 => -28
+        80 | 183 => EXISTS
+        87 => NOT_VALID
+        109 | 232 | 233 => -32
+        145 => NOT_EMPTY
+        206 | 111 => TOO_LONG
+        258 | 1460 | 121 | 10060 => -110
+        267 => NOT_A_FOLDER
+        995 | 1223 => -125
+        996 | 997 | 10035 => -11
+        998 => UNREACHABLE_MEMORY
+        1142 => -31
+        1921 => -40
+        4390 => NOT_VALID
+        10004 => -4
+        10013 => DENIED
+        10014 => UNREACHABLE_MEMORY
+        10022 => NOT_VALID
+        10024 => -24
+        10036 | 10037 => -115
+        10038 => -88
+        10040 | 234 => -90
+        10043 | 10044 | 10045 | 10046 | 10047 => -95
+        10048 | 1227 => -98
+        10049 | 1228 | 1214 => -99
+        10050 | 10051 | 1231 => -101
+        10053 | 1236 => -103
+        10054 | 64 | 1235 => -104
+        10055 => -105
+        10056 => -106
+        10057 | 1229 => -107
+        10058 => -32
+        10061 | 1225 | 1234 => -111
+        10065 | 1232 | 1233 => -113
+        _ => -5
+    }
+}
+
+pub fn handle_of(fd: usize) -> usize {
+    if fd > 2 { return fd & ~3 }
+    windows_call("GetStdHandle@kernel32", [0usize -% 10 -% fd]) as usize
+}
+
+@inline
+fn word_of_process(i: usize) -> ptr<usize> {
+    int_to_ptr<usize>(thread_ptr().add(10).load()).add(i)
+}
+
+const ENVIRONMENT: usize = 0
+const KIND_OF_STREAM: usize = 1
+const REST_OF_STREAM: usize = 4
+const HALF_OF_INPUT: usize = 7
+const TABLE_OF_FILES: usize = 8
+const LAST_PORT: usize = 9
+const SOCKETS_READY: usize = 10
+const CONNECT_FUNCTION: usize = 11
+const LAST_PIPE: usize = 12
+const ALARM: usize = 13
+const TEST_AT_WORK: usize = 14
+const ALL_TESTS: usize = 15
+const SEAT: usize = 16
+const BOARD: usize = 17
+const CALLS_OF_TEST: usize = 18
+
+@cold
+@noinline
+fn touch(at: usize, len: usize) {
+    var page = at
+    while page < at + len {
+        atomic_load(int_to_ptr<u32>(page & ~4095))
+        page = (page & ~4095) + 4096
+    }
+}
+
+pub fn become(fd: usize, other: usize) -> isize {
+    if other > 2 { return -38 }
+    let copy = duplicated(handle_of(fd), false)
+    if copy == 0 { return last_error() }
+    word_of_process(KIND_OF_STREAM + other).store(0)
+    done(windows_call("SetStdHandle@kernel32", [0usize -% 10 -% other, copy]))
+}
+
+pub fn alarm(seconds: usize) {
+    const ONCE: usize = 8
+    const THIS_PROCESS: usize = 0xffff_ffff_ffff_ffff
+    let timer = word_of_process(ALARM)
+    if timer.load() != 0 {
+        windows_call("ChangeTimerQueueTimer@kernel32", [0, timer.load(), seconds * 1000, 0])
+        return
+    }
+    let library = b"kernel32\0"
+    let name = b"TerminateProcess\0"
+    let end = windows_call("GetProcAddress@kernel32", [
+        windows_call("GetModuleHandleA@kernel32", [slice_ptr(library).address()]) as usize,
+        slice_ptr(name).address()
+    ])
+    windows_call("CreateTimerQueueTimer@kernel32", [
+        timer.address(),
+        0,
+        end as usize,
+        THIS_PROCESS,
+        seconds * 1000,
+        0,
+        ONCE
+    ])
+}
+
+pub fn end_process(code: usize) -> isize {
+    windows_call("ExitProcess@kernel32", [code & 0xff])
+}
+
+@inline
+fn address_or_error(at: isize) -> isize {
+    if at == 0 { last_error() } else { at }
+}
+
+@inline
+pub fn map_private(bytes: usize) -> isize {
+    address_or_error(windows_call("VirtualAlloc@kernel32", [
+        0,
+        bytes,
+        RESERVE | COMMIT,
+        READ_WRITE
+    ]))
+}
+
+@inline
+pub fn map_reserved(bytes: usize) -> isize {
+    address_or_error(windows_call("VirtualAlloc@kernel32", [0, bytes, RESERVE, READ_WRITE]))
+}
+
+@inline
+pub fn unmap(at: usize) -> isize {
+    done(windows_call("VirtualFree@kernel32", [at, 0, RELEASE]))
+}
+
+@inline
+pub fn forbid(at: usize, bytes: usize) -> isize {
+    done(windows_call("VirtualAlloc@kernel32", [at, bytes, COMMIT, NO_ACCESS]))
+}
+
+pub fn move_mapping(at: usize, old: usize, new: usize) -> isize {
+    let fresh = map_private(new)
+    if fresh < 0 { return fresh }
+    int_to_ptr<u8>(fresh as usize).copy_from(int_to_ptr<u8>(at), min(old, new))
+    unmap(at)
+    fresh
+}
+
+pub fn map_file(fd: usize) -> isize {
+    const ONLY_TO_READ: usize = 2
+    const VIEW_TO_READ: usize = 4
+    let whole = windows_call("CreateFileMappingW@kernel32", [fd, 0, ONLY_TO_READ, 0, 0, 0])
+    if whole == 0 { return last_error() }
+    let at = address_or_error(windows_call("MapViewOfFile@kernel32", [
+        whole as usize,
+        VIEW_TO_READ,
+        0,
+        0,
+        0
+    ]))
+    close(whole as usize)
+    at
+}
+
+pub fn unmap_file(at: usize) -> isize {
+    done(windows_call("UnmapViewOfFile@kernel32", [at]))
+}
+
+pub fn processors() -> usize {
+    const THIS_PROCESS: usize = 0xffff_ffff_ffff_ffff
+    var masks = [0u64; 2]
+    let at = addr_of_mut(mut masks)
+    windows_call("GetProcessAffinityMask@kernel32", [THIS_PROCESS, at.address(), at.address() + 8])
+    let count = at.load()[0].count_ones() as usize
+    if count > 0 { return count }
+    max(windows_call("GetActiveProcessorCount@kernel32", [0xffff]) as u32 as usize, 1)
+}
+
+pub fn wait_on(at: usize, expected: u32) {
+    let value = [expected]
+    windows_call("WaitOnAddress@api-ms-win-core-synch-l1-2-0", [
+        at,
+        slice_ptr(value).address(),
+        4,
+        0xffff_ffff
+    ])
+}
+
+@inline
+pub fn wake(at: usize, count: usize) {
+    if count == 1 {
+        windows_call("WakeByAddressSingle@api-ms-win-core-synch-l1-2-0", [at])
+    } else {
+        windows_call("WakeByAddressAll@api-ms-win-core-synch-l1-2-0", [at])
+    }
+}
+
+@inline
+pub fn random(at: usize, len: usize) -> isize {
+    windows_call("ProcessPrng@bcryptprimitives", [at, len])
+    len as isize
+}
+
+const TICKS_PER_SECOND: i64 = 10_000_000
+const START_OF_UNIX: i64 = 116_444_736_000_000_000
+
+@inline
+fn parts_of(ticks: i64) -> [i64; 2] {
+    let since = ticks -% START_OF_UNIX
+    let seconds = since.div_floor(TICKS_PER_SECOND)
+    [seconds, (since -% seconds *% TICKS_PER_SECOND) *% 100]
+}
+
+@inline
+pub fn time() -> (i64, u32) {
+    var now = [0i64]
+    let at = addr_of_mut(mut now)
+    windows_call("GetSystemTimePreciseAsFileTime@kernel32", [at.address()])
+    let parts = parts_of(at.load()[0])
+    (parts[0], parts[1] as u32)
+}
+
+@inline
+pub fn recent_time() -> (i64, u32) {
+    var now = [0i64]
+    let at = addr_of_mut(mut now)
+    windows_call("GetSystemTimeAsFileTime@kernel32", [at.address()])
+    let parts = parts_of(at.load()[0])
+    (parts[0], parts[1] as u32)
+}
+
+@inline
+fn count_and_speed() -> (u64, u64) {
+    var now = [0u64]
+    var speed = [0u64]
+    let (at, speed_at) = (addr_of_mut(mut now), addr_of_mut(mut speed))
+    windows_call("QueryPerformanceCounter@kernel32", [at.address()])
+    windows_call("QueryPerformanceFrequency@kernel32", [speed_at.address()])
+    (at.load()[0], max(speed_at.load()[0], 1))
+}
+
+@inline
+pub fn steady_clock() -> (i64, u32) {
+    let (count, per_second) = count_and_speed()
+    if per_second == TICKS_PER_SECOND as u64 {
+        return (
+            (count / TICKS_PER_SECOND as u64) as i64,
+            (count % TICKS_PER_SECOND as u64 * 100) as u32
+        )
+    }
+    ((count / per_second) as i64, ((count % per_second) *% 1_000_000_000 / per_second) as u32)
+}
+
+@inline
+pub fn steady_nanos() -> u64 {
+    let (count, per_second) = count_and_speed()
+    if per_second == TICKS_PER_SECOND as u64 { return count *% 100 }
+    count / per_second *% 1_000_000_000 +% (count % per_second) *% 1_000_000_000 / per_second
+}
+
+pub fn sleep(wait: usize) -> isize {
+    const PRECISE: usize = 2
+    const ALL_RIGHTS: usize = 0x1f_0003
+    let [seconds, nanos] = int_to_ptr<[i64; 2]>(wait).load()
+    let ticks = [0i64 - (min(seconds, 1 << 38) * TICKS_PER_SECOND + (nanos + 99) / 100)]
+    let timer = windows_call("CreateWaitableTimerExW@kernel32", [0, 0, PRECISE, ALL_RIGHTS])
+    if timer == 0 {
+        windows_call("Sleep@kernel32", [min(ticks[0] / -10_000 + 1, 0xffff_fffe) as usize])
+        return 0
+    }
+    windows_call("SetWaitableTimer@kernel32", [
+        timer as usize,
+        slice_ptr(ticks).address(),
+        0,
+        0,
+        0,
+        0
+    ])
+    wait_for(timer as usize)
+    close(timer as usize)
+    0
+}
+
+fn wait_for(handle: usize) {
+    windows_call("WaitForSingleObject@kernel32", [handle, 0xffff_ffff])
+}
+
+pub fn start_thread(bytes: usize, block: usize, code: usize, arg: usize) -> bool {
+    const ONLY_RESERVED: usize = 0x1_0000
+    let words = int_to_ptr<usize>(block)
+    let request = words.add(18)
+    request.store(block)
+    request.add(1).store(code)
+    request.add(2).store(arg)
+    let thread = windows_call("CreateThread@kernel32", [
+        0,
+        bytes,
+        words.add(13).load(),
+        request.address(),
+        ONLY_RESERVED,
+        0
+    ])
+    words.add(HANDLE_WORD).store(thread as usize)
+    thread != 0
+}
+
+pub fn wait_for_thread(block: usize) {
+    let thread = int_to_ptr<usize>(block).add(HANDLE_WORD).load()
+    wait_for(thread)
+    close(thread)
+}
+
+pub fn stop_waiting(block: usize) -> bool {
+    let thread = int_to_ptr<usize>(block).add(HANDLE_WORD).load()
+    windows_call("CancelSynchronousIo@kernel32", [thread]) as i32 != 0
+}
+
+pub fn give_way() -> isize {
+    windows_call("SwitchToThread@kernel32", [])
+}
+
+pub fn process_id() -> u32 {
+    windows_call("GetCurrentProcessId@kernel32", []) as u32
+}
+
+fn widen(from: usize, into: ptr<u16>, room: usize) -> isize {
+    let bytes = int_to_ptr<u8>(from)
+    var (i, n) = (0usize, 0usize)
+    loop {
+        let b = bytes.add(i).load() as u32
+        if b == 0 { return n as isize }
+        if n + 2 >= room { return TOO_LONG }
+        if b < 0x80 {
+            into.add(n).store(b as u16)
+            i += 1
+            n += 1
+            continue
+        }
+        let more = if b < 0xc2 || b > 0xf4 {
+            return TOO_LONG
+        } else if b < 0xe0 {
+            1usize
+        } else if b < 0xf0 {
+            2
+        } else {
+            3
+        }
+        var c = b & 0x3f >> more as u32
+        for k in 1..more + 1 {
+            let next = bytes.add(i + k).load() as u32
+            if next & 0xc0 != 0x80 { return TOO_LONG }
+            c = c << 6 | next & 0x3f
+        }
+        if more == 2 && c < 0x800 || more == 3 && (c < 0x1_0000 || c > 0x10_ffff) {
+            return TOO_LONG
+        }
+        if c < 0x1_0000 {
+            into.add(n).store(c as u16)
+            n += 1
+        } else {
+            into.add(n).store((0xd7c0 + (c >> 10)) as u16)
+            into.add(n + 1).store((0xdc00 + (c & 0x3ff)) as u16)
+            n += 2
+        }
+        i += more + 1
+    }
+}
+
+@inline
+fn is_first_half(unit: u32) -> bool { unit & 0xfc00 == 0xd800 }
+
+@inline
+fn is_second_half(unit: u32) -> bool { unit & 0xfc00 == 0xdc00 }
+
+fn narrow(from: ptr<u16>, count: usize, into: ptr<u8>) -> usize {
+    var (i, n) = (0usize, 0usize)
+    while i < count {
+        var c = from.add(i).load() as u32
+        i += 1
+        if c < 0x80 {
+            into.add(n).store(c as u8)
+            n += 1
+            continue
+        }
+        if c < 0x800 {
+            into.add(n).store((0xc0 | c >> 6) as u8)
+            into.add(n + 1).store((0x80 | c & 0x3f) as u8)
+            n += 2
+            continue
+        }
+        if is_first_half(c) && i < count && is_second_half(from.add(i).load() as u32) {
+            c = 0x1_0000 + ((c & 0x3ff) << 10 | from.add(i).load() as u32 & 0x3ff)
+            i += 1
+            into.add(n).store((0xf0 | c >> 18) as u8)
+            into.add(n + 1).store((0x80 | c >> 12 & 0x3f) as u8)
+            n += 2
+        } else {
+            into.add(n).store((0xe0 | c >> 12) as u8)
+            n += 1
+        }
+        into.add(n).store((0x80 | c >> 6 & 0x3f) as u8)
+        into.add(n + 1).store((0x80 | c & 0x3f) as u8)
+        n += 2
+    }
+    n
+}
+
+fn size_when_narrow(from: ptr<u16>, count: usize) -> usize {
+    var size = 0usize
+    for i in 0..count {
+        let c = from.add(i).load() as u32
+        size += if c < 0x80 {
+            1usize
+        } else if c < 0x800 {
+            2
+        } else if is_second_half(c) && i > 0 && is_first_half(from.add(i - 1).load() as u32) {
+            1
+        } else {
+            3
+        }
+    }
+    size
+}
+
+fn narrow_path(from: ptr<u16>, count: usize, into: usize, room: usize) -> isize {
+    const PREFIX: usize = 4
+    var (at, left) = (from, count)
+    var is_far = false
+    let unit = |i: usize| i < count && from.add(i).load() == b'\\' as u16
+    if unit(0) && unit(1) && unit(3) && count > PREFIX && from.add(2).load() == b'?' as u16 {
+        is_far = count > 8 && from.add(4).load() == b'U' as u16 && unit(7)
+        at = from.add(if is_far { 6 } else { PREFIX })
+        left -= if is_far { 6 } else { PREFIX }
+        if is_far { at.store(b'\\' as u16) }
+    }
+    for i in 0..left { if at.add(i).load() == b'\\' as u16 { at.add(i).store(b'/' as u16) } }
+    let size = size_when_narrow(at, left)
+    if size > room { return TOO_LONG }
+    narrow(at, left, int_to_ptr<u8>(into))
+    size as isize
+}
+
+struct Place {
+    attributes: [usize; 6]
+    name: [usize; 2]
+    units: [u16; PLACE_UNITS]
+}
+
+fn is_dotted(at: ptr<u16>, count: usize) -> bool {
+    var start = 0usize
+    for i in 0..count + 1 {
+        if i < count && at.add(i).load() != b'\\' as u16 { continue }
+        let len = i - start
+        if at.add(start).load() == b'.' as u16 &&
+            (len == 1 && i > start || len == 2 && at.add(start + 1).load() == b'.' as u16)
+        {
+            return true
+        }
+        start = i + 1
+    }
+    false
+}
+
+@noinline
+fn find_from_here(path: usize, into: ptr<u16>) -> isize {
+    var raw: [u16; 4200] = blank()
+    let at = addr_of_mut(mut raw).cast<u16>()
+    let count = widen(path, at, 4200)
+    if count <= 0 { return if count == 0 { NOT_FOUND } else { count } }
+    at.add(count as usize).store(0)
+    whole_place(at, into)
+}
+
+fn whole_place(at: ptr<u16>, into: ptr<u16>) -> isize {
+    const PREFIX: usize = 8
+    const FAR: usize = 6
+    let room = PLACE_UNITS - PREFIX
+    let whole = into.add(PREFIX)
+    let found =
+        windows_call("GetFullPathNameW@kernel32", [at.address(), room, whole.address(), 0]) as u32
+    var size = found as usize
+    if size == 0 { return NOT_FOUND }
+    if size >= room { return TOO_LONG }
+    while size > 3 && whole.add(size - 1).load() == b'\\' as u16 { size -= 1 }
+    let put = |at: usize, text: [u8]| {
+        for i in 0..text.len { into.add(at + i).store(text[i] as u16) }
+    }
+    if whole.load() != b'\\' as u16 {
+        put(PREFIX - 4, b"\\??\\")
+        return (PREFIX - 4) as isize << 32 | (size + 4) as isize
+    }
+    let third = whole.add(2).load()
+    if (third == b'.' as u16 || third == b'?' as u16) && whole.add(3).load() == b'\\' as u16 {
+        put(PREFIX, b"\\??\\")
+        return PREFIX as isize << 32 | size as isize
+    }
+    put(PREFIX - FAR, b"\\??\\UNC")
+    (PREFIX - FAR) as isize << 32 | (size + FAR) as isize
+}
+
+@noinline
+fn find_inside(folder: usize, name: usize, into: ptr<u16>) -> isize {
+    let first = int_to_ptr<u8>(name).load()
+    if first == b'/' || first == b'\\' || first != 0 && int_to_ptr<u8>(name + 1).load() == b':' {
+        return find_from_here(name, into)
+    }
+    let count = widen(name, into, PLACE_UNITS)
+    if count <= 0 { return if count == 0 { NOT_FOUND } else { count } }
+    let size = count as usize
+    for i in 0..size { if into.add(i).load() == b'/' as u16 { into.add(i).store(b'\\' as u16) } }
+    if into.load() != b'.' as u16 && !is_dotted(into, size) { return count }
+    var joined: [u16; PLACE_UNITS] = blank()
+    let at = addr_of_mut(mut joined).cast<u16>()
+    let start = windows_call("GetFinalPathNameByHandleW@kernel32", [
+        folder,
+        at.address(),
+        PLACE_UNITS - 1,
+        0
+    ]) as u32 as usize
+    if start == 0 { return last_error() }
+    if start + size + 2 >= PLACE_UNITS { return TOO_LONG }
+    at.add(start).store(b'\\' as u16)
+    for i in 0..size { at.add(start + 1 + i).store(into.add(i).load()) }
+    at.add(start + 1 + size).store(0)
+    whole_place(at, into)
+}
+
+impl Place {
+    @inline
+    fn find(mut self, folder: usize, name: usize) -> isize {
+        let at = addr_of_mut(mut self.units)
+        let units = at.cast<u16>()
+        let found = if folder == HERE {
+            find_from_here(name, units)
+        } else {
+            find_inside(folder, name, units)
+        }
+        if found < 0 { return found }
+        let (start, bytes) = (found as usize >> 32, (found as usize & 0xffff_ffff) * 2)
+        self.name = [bytes | bytes << 16, units.add(start).address()]
+        let is_inside = folder != HERE && start == 0
+        self.attributes = [
+            48,
+            if is_inside { folder & ~3 } else { 0 },
+            addr_of(self.name).address(),
+            0x40,
+            0,
+            0
+        ]
+        0
+    }
+}
+
+@noinline
+fn open_place(folder: usize, name: usize, access: usize, how: usize, options: usize) -> isize {
+    var place: Place = blank()
+    let found = place.find(folder, name)
+    if found < 0 { return found }
+    let file = open_known(addr_of(place.attributes).address(), access, how, options)
+    if file == NOT_FOUND || file == NO_WAY_THERE { why_not(mut place, file) } else { file }
+}
+
+@inline
+fn open_known(attributes: usize, access: usize, how: usize, options: usize) -> isize {
+    const PLAIN: usize = 0x80
+    var results = [0usize; 3]
+    let into = addr_of_mut(mut results)
+    let status = windows_call("NtCreateFile@ntdll", [
+        into.address(),
+        access,
+        attributes,
+        into.address() + 8,
+        0,
+        PLAIN,
+        SHARED_WITH_ALL,
+        how,
+        options,
+        0,
+        0
+    ])
+    if status as i32 >= 0 { into.load()[0] as isize } else { error_on_the_way(status) }
+}
+
+const NO_WAY_THERE: isize = -4000
+
+fn error_on_the_way(status: isize) -> isize {
+    const FOLDER_IS_MISSING: u32 = 0xc000_003a
+    if status as u32 == FOLDER_IS_MISSING { NO_WAY_THERE } else { status_error(status) }
+}
+
+@cold
+fn why_not(mut place: Place, error: isize) -> isize {
+    const LONGEST_NAME: usize = 255
+    let name = int_to_ptr<u32>(place.attributes[2])
+    let units = int_to_ptr<u16>(int_to_ptr<usize>(place.attributes[2] + 8).load())
+    var n = name.load() as usize & 0xffff
+    n /= 2
+    var length = 0usize
+    for i in 0..n {
+        length = if units.add(i).load() == b'\\' as u16 { 0 } else { length + 1 }
+        if length > LONGEST_NAME { return TOO_LONG }
+    }
+    if error != NO_WAY_THERE { return NOT_FOUND }
+    while n > 0 && units.add(n - 1).load() != b'\\' as u16 { n -= 1 }
+    if n < 2 { return NOT_FOUND }
+    name.store((n as u32 - 1) * 0x2_0002)
+    var facts = [0usize; 5]
+    let found = windows_call("NtQueryAttributesFile@ntdll", [
+        addr_of(place.attributes).address(),
+        addr_of_mut(mut facts).address()
+    ])
+    let attributes = addr_of(facts).load()[4] as u32
+    if found as i32 >= 0 && attributes & A_FOLDER == 0 { NOT_A_FOLDER } else { NOT_FOUND }
+}
+
+fn open_device(name: usize) -> isize {
+    let text = int_to_ptr<u8>(name)
+    for i in 0..5usize { if text.add(i).load() != b"/dev/"[i] { return NOT_FOUND } }
+    let has = |wanted: [u8]| {
+        for i in 0..wanted.len { if text.add(5 + i).load() != wanted[i] { return false } }
+        true
+    }
+    if has(b"null\0") {
+        let nothing = b"NUL\0"
+        return open_place(HERE, slice_ptr(nothing).address(), TO_READ | TO_WRITE, OPEN, WAITING)
+    }
+    let which = if has(b"stdin\0") {
+        0usize
+    } else if has(b"stdout\0") {
+        1
+    } else if has(b"stderr\0") {
+        2
+    } else {
+        return NOT_FOUND
+    }
+    let copy = duplicated(handle_of(which), false)
+    if copy == 0 { NOT_FOUND } else { copy as isize }
+}
+
+pub fn open(folder: usize, name: usize, flags: usize) -> isize {
+    if int_to_ptr<u8>(name).load() == b'/' {
+        let device = open_device(name)
+        if device >= 0 { return device }
+    }
+    let (access, writes) = match flags & 3 {
+        0 => (TO_READ, false)
+        1 => (if flags & 0o2000 != 0 { TO_APPEND } else { TO_WRITE }, true)
+        _ => (if flags & 0o2000 != 0 { TO_READ | TO_APPEND } else { TO_READ | TO_WRITE }, true)
+    }
+    let access = if flags & 0o42000 == 0o40000 { access & ~4 } else { access }
+    let how = if flags & 0o300 == 0o300 {
+        CREATE
+    } else if flags & 0o1100 == 0o1100 {
+        EMPTY_OR_CREATE
+    } else if flags & 0o100 != 0 {
+        OPEN_OR_CREATE
+    } else if flags & 0o1000 != 0 {
+        EMPTY
+    } else {
+        OPEN
+    }
+    let options = WAITING |
+        FOR_BACKUP |
+        if writes { NO_FOLDERS } else { 0 } |
+        if flags & 0o200000 != 0 { ONLY_FOLDERS } else { 0 } |
+        if flags & 0o400000 != 0 { THE_LINK_ITSELF } else { 0 } |
+        if flags & 0o40000 != 0 { WITHOUT_CACHE } else { 0 } |
+        if flags & 0o10000 != 0 { THROUGH_CACHES } else { 0 }
+    let access = if flags & 0o10000000 != 0 { ATTRIBUTES_ONLY } else { access }
+    let file = open_place(folder, name, access, how, options)
+    if file >= 0 || !writes { return file }
+    if (file == DENIED || file == -5 || file == EXISTS && how != CREATE) &&
+        is_folder(folder, name)
+    {
+        return IS_A_FOLDER
+    }
+    file
+}
+
+fn is_folder(folder: usize, name: usize) -> bool {
+    var known: Known = blank()
+    describe_place(folder, name, true, mut known) == 0 && known.attributes() & A_FOLDER != 0
+}
+
+pub fn close(fd: usize) -> isize {
+    if fd <= 2 { return 0 }
+    if atomic_load(word_of_process(TABLE_OF_FILES)) != 0 && fd < HIGHEST_FILE {
+        let facts = facts_of_file(fd)
+        let known = atomic_load(facts)
+        if known != 0 {
+            atomic_store(facts, 0u32)
+            if known & IS_SOCKET != 0 {
+                return done_on_net(windows_call("closesocket@ws2_32", [fd]))
+            }
+        }
+    }
+    done(windows_call("CloseHandle@kernel32", [fd]))
+}
+
+const HIGHEST_FILE: usize = 1 << 24
+const IS_SOCKET: u32 = 1
+const IS_IPV6: u32 = 2
+const NEVER_WAITS: u32 = 4
+const FIRST_OF_PORT: u32 = 8
+
+fn facts_of_file(fd: usize) -> ptr<u32> {
+    let table = word_of_process(TABLE_OF_FILES)
+    if atomic_load(table) == 0 {
+        let fresh = map_reserved(HIGHEST_FILE)
+        if fresh < 0 { trap() }
+        if !atomic_cas(table, 0usize, fresh as usize).1 { unmap(fresh as usize) }
+    }
+    int_to_ptr<u32>(atomic_load(table) + (fd & ~3))
+}
+
+@inline
+fn done_on_net(result: isize) -> isize {
+    if result as i32 == 0 { 0 } else { net_error() }
+}
+
+@cold
+fn net_error() -> isize { error_of(windows_call("WSAGetLastError@ws2_32", []) as u32) }
+
+@internal
+pub fn is_ipv6(fd: usize) -> bool { atomic_load(facts_of_file(fd)) & IS_IPV6 != 0 }
+
+fn start_sockets() -> isize {
+    let is_ready = word_of_process(SOCKETS_READY)
+    if atomic_load(is_ready) != 0 { return 0 }
+    var facts: [u64; 64] = blank()
+    let code = windows_call("WSAStartup@ws2_32", [0x202, addr_of_mut(mut facts).address()])
+    if code != 0 { return error_of(code as u32) }
+    atomic_store(is_ready, 1usize)
+    0
+}
+
+pub fn create_socket(v4: bool, kind: usize) -> isize {
+    const OVERLAPPING_AND_OWN: usize = 0x81
+    const NO_SOCKET: isize = -1
+    const DATAGRAMS: usize = 2
+    const ONLY_IPV6: usize = 27
+    const REPORTS_RESETS: usize = 0x9800_000c
+    let ready = start_sockets()
+    if ready < 0 { return ready }
+    let kind = kind & 15
+    let family = if v4 { 2usize } else { 23 }
+    let socket = windows_call("WSASocketW@ws2_32", [family, kind, 0, 0, 0, OVERLAPPING_AND_OWN])
+    if socket == NO_SOCKET { return net_error() }
+    let fd = socket as usize
+    if fd >= HIGHEST_FILE {
+        windows_call("closesocket@ws2_32", [fd])
+        return -24
+    }
+    atomic_store(facts_of_file(fd), IS_SOCKET | if v4 { 0 } else { IS_IPV6 })
+    let off = [0u32]
+    if !v4 { choose(fd, 41, ONLY_IPV6, slice_ptr(off).address(), 4) }
+    if kind == DATAGRAMS { change_socket(fd, REPORTS_RESETS, slice_ptr(off).address(), 4) }
+    socket
+}
+
+fn change_socket(fd: usize, what: usize, at: usize, len: usize) -> isize {
+    var size = [0u32; 2]
+    done_on_net(windows_call("WSAIoctl@ws2_32", [
+        fd,
+        what,
+        at,
+        len,
+        0,
+        0,
+        addr_of_mut(mut size).address(),
+        0,
+        0
+    ]))
+}
+
+@internal
+pub fn give_up_at_once(fd: usize) {
+    const FIRST_WAIT: usize = 0x9800_0011
+    const NOT_AGAIN: u32 = 0xfffe_ffff
+    let given = [NOT_AGAIN]
+    change_socket(fd, FIRST_WAIT, slice_ptr(given).address(), 4)
+}
+
+pub fn choose(fd: usize, level: usize, option: usize, at: usize, len: usize) -> isize {
+    done_on_net(windows_call("setsockopt@ws2_32", [fd, level, option, at, len]))
+}
+
+pub fn choose_no_delay(fd: usize) {
+    let on = [1u32]
+    choose(fd, 6, 1, slice_ptr(on).address(), 4)
+}
+
+pub fn bind(fd: usize, name: usize, len: usize) -> isize {
+    done_on_net(windows_call("bind@ws2_32", [fd, name, len]))
+}
+
+pub fn listen(fd: usize) -> isize {
+    done_on_net(windows_call("listen@ws2_32", [fd, 0x7fff_ffff]))
+}
+
+pub fn finish_sending(fd: usize) -> isize {
+    done_on_net(windows_call("shutdown@ws2_32", [fd, 1]))
+}
+
+pub fn name_of_socket(fd: usize, far: bool, into: usize, len: usize) -> isize {
+    done_on_net(if far {
+        windows_call("getpeername@ws2_32", [fd, into, len])
+    } else {
+        windows_call("getsockname@ws2_32", [fd, into, len])
+    })
+}
+
+@internal
+pub fn connect_function(fd: usize) -> usize {
+    const FIND: usize = 0xc800_0006
+    let known = word_of_process(CONNECT_FUNCTION)
+    let held = atomic_load(known)
+    if held != 0 { return held }
+    let name = [0x4660_ddf3_25a2_07b9u64, 0x3e06_748c_e576_e98e]
+    var found = [0usize]
+    var size = [0u32; 2]
+    windows_call("WSAIoctl@ws2_32", [
+        fd,
+        FIND,
+        slice_ptr(name).address(),
+        16,
+        addr_of_mut(mut found).address(),
+        8,
+        addr_of_mut(mut size).address(),
+        0,
+        0
+    ])
+    let code = addr_of(found).load()[0]
+    atomic_store(known, code)
+    code
+}
+
+@internal
+@sealed
+pub struct Lookup {
+    overlapped: [usize; 4] = [0; 4]
+    first: usize = 0
+    handle: usize = 0
+    name: [u16; 256] = [0; 256]
+}
+
+@internal
+pub fn start_lookup(at: ptr<Lookup>, name: [u8]) -> isize {
+    const STREAMS: u64 = 1
+    const UNDER_WAY: isize = 997
+    let ready = start_sockets()
+    if ready < 0 { return ready }
+    if name.len >= 256 { return NOT_FOUND }
+    let units = addr_of(at.place().name).cast<u16>()
+    for i in 0..name.len { units.add(i).store(name[i] as u16) }
+    let event = windows_call("CreateEventW@kernel32", [0, 1, 0, 0])
+    if event == 0 { return last_error() }
+    addr_of(at.place().overlapped).cast<usize>().add(3).store(event as usize)
+    let wanted = [0u64, STREAMS, 0, 0, 0, 0, 0, 0, 0]
+    let code = windows_call("GetAddrInfoExW@ws2_32", [
+        units.address(),
+        0,
+        0,
+        0,
+        slice_ptr(wanted).address(),
+        addr_of(at.place().first).address(),
+        0,
+        at.address(),
+        0,
+        addr_of(at.place().handle).address()
+    ])
+    if code as i32 as isize == UNDER_WAY { return event }
+    close(event as usize)
+    addr_of(at.place().overlapped).cast<usize>().add(3).store(0)
+    error_of_lookup(code as u32)
+}
+
+fn error_of_lookup(code: u32) -> isize {
+    match code {
+        0 => 0
+        11001 | 11003 | 11004 | 10109 | 10022 => NOT_FOUND
+        11002 => -110
+        _ => error_of(code)
+    }
+}
+
+@internal
+pub fn end_lookup(at: ptr<Lookup>, stops: bool) -> isize {
+    let event = at.peek().overlapped[3]
+    if stops {
+        windows_call("GetAddrInfoExCancel@ws2_32", [addr_of(at.place().handle).address()])
+    }
+    wait_for(event)
+    let code = windows_call("GetAddrInfoExOverlappedResult@ws2_32", [at.address()])
+    close(event)
+    error_of_lookup(code as u32)
+}
+
+@internal
+pub fn next_address(found: usize) -> (usize, usize) {
+    if found == 0 { return (0, 0) }
+    (int_to_ptr<usize>(found + 32).load(), int_to_ptr<usize>(found + 64).load())
+}
+
+@internal
+pub fn forget_lookup(at: ptr<Lookup>) {
+    let first = at.peek().first
+    if first != 0 { windows_call("FreeAddrInfoExW@ws2_32", [first]) }
+}
+
+const OF_BELL: usize = 1
+const OF_CLOCK: usize = 2
+const OF_OPERATIONS: usize = 3
+const NOWHERE: usize = 0xffff_ffff_ffff_ffff
+
+@internal
+pub fn open_port() -> (isize, u32) {
+    let port = windows_call("CreateIoCompletionPort@kernel32", [NOWHERE, 0, 0, 1])
+    if port == 0 { return (last_error(), 0) }
+    (port, atomic_add(word_of_process(LAST_PORT), 1usize) as u32 + 1)
+}
+
+pub fn ring_port(port: usize) {
+    windows_call("PostQueuedCompletionStatus@kernel32", [port, 0, OF_BELL, 0])
+}
+
+@internal
+pub fn join_port(fd: usize, port: usize, number: u32) -> isize {
+    const NO_ENTRY_WHEN_DONE_AT_ONCE: usize = 3
+    const CHANGE_PORT: usize = 61
+    if fd >= HIGHEST_FILE { return NOT_A_FILE }
+    let facts = facts_of_file(fd)
+    let known = atomic_load(facts)
+    if known / FIRST_OF_PORT == number { return 0 }
+    let result = if known < FIRST_OF_PORT {
+        address_or_error(windows_call("CreateIoCompletionPort@kernel32", [
+            fd, port, OF_OPERATIONS, 0
+        ]))
+    } else {
+        let given = [port, OF_OPERATIONS]
+        var results = [0usize; 2]
+        checked(windows_call("NtSetInformationFile@ntdll", [
+            fd,
+            addr_of_mut(mut results).address(),
+            slice_ptr(given).address(),
+            16,
+            CHANGE_PORT
+        ]))
+    }
+    if result < 0 { return result }
+    windows_call("SetFileCompletionNotificationModes@kernel32", [fd, NO_ENTRY_WHEN_DONE_AT_ONCE])
+    atomic_store(facts, known % FIRST_OF_PORT | number *% FIRST_OF_PORT)
+    0
+}
+
+@internal
+pub struct Clock {
+    timer: usize = 0
+    packet: usize = 0
+}
+
+impl Clock {
+    fn arm(mut self, port: usize, limit: u64) -> bool {
+        const PRECISE: usize = 2
+        const ALL_RIGHTS: usize = 0x1f_0003
+        if self.timer == 0 {
+            let timer = windows_call("CreateWaitableTimerExW@kernel32", [0, 0, PRECISE, ALL_RIGHTS])
+            if timer == 0 { return false }
+            self.timer = timer as usize
+            self.packet = new_packet()
+        }
+        if self.packet == 0 { return false }
+        let ticks = [0i64 - ((limit + 99) / 100) as i64]
+        let at = slice_ptr(ticks).address()
+        windows_call("SetWaitableTimer@kernel32", [self.timer, at, 0, 0, 0, 0])
+        tie(self.packet, port, self.timer, OF_CLOCK, 0) == 0
+    }
+    @internal
+    pub fn end(mut self) {
+        if self.timer != 0 { close(self.timer) }
+        if self.packet != 0 { close(self.packet) }
+        self.timer = 0
+        self.packet = 0
+    }
+}
+
+@internal
+pub fn new_packet() -> usize {
+    var packet = [0usize]
+    let at = addr_of_mut(mut packet)
+    let status = windows_call("NtCreateWaitCompletionPacket@ntdll", [at.address(), 1, 0])
+    if status as i32 < 0 { 0 } else { at.load()[0] }
+}
+
+fn tie(packet: usize, port: usize, handle: usize, key: usize, place: usize) -> isize {
+    checked(windows_call("NtAssociateWaitCompletionPacket@ntdll", [
+        packet, port, handle, key, place, 0, 0, 0
+    ]))
+}
+
+@internal
+pub fn tie_to_port(packet: usize, port: usize, handle: usize, place: usize) -> isize {
+    tie(packet, port, handle, OF_OPERATIONS, place)
+}
+
+@internal
+pub fn untie(packet: usize) {
+    windows_call("NtCancelWaitCompletionPacket@ntdll", [packet, 1])
+}
+
+pub const MOST_ARRIVALS: usize = 64
+
+@internal
+pub fn wait_on_port(port: usize, mut clock: Clock, into: usize, limit: u64) -> usize {
+    const FOREVER: usize = 0xffff_ffff
+    const WHERE_CLOCKS_ARE_ROUGH: u64 = 40_000_000
+    const ROUGHNESS: u64 = 20
+    var millis = FOREVER
+    var armed = false
+    if limit < WHERE_CLOCKS_ARE_ROUGH {
+        armed = limit > 0 && clock.arm(port, limit)
+        if !armed { millis = ((limit + 999_999) / 1_000_000) as usize }
+    } else if limit != 0xffff_ffff_ffff_ffff {
+        millis = min(limit / 1_000_000 - ROUGHNESS, 0x7fff_ffff) as usize
+    }
+    var removed = [0u32; 2]
+    let ok = windows_call("GetQueuedCompletionStatusEx@kernel32", [
+        port,
+        into,
+        MOST_ARRIVALS,
+        addr_of_mut(mut removed).address(),
+        millis,
+        0
+    ])
+    let count = if ok as i32 == 0 { 0 } else { addr_of(removed).load()[0] as usize }
+    if armed {
+        var rang = false
+        for i in 0..count { if arrival(into, i)[0] == OF_CLOCK { rang = true } }
+        if !rang { untie(clock.packet) }
+    }
+    count
+}
+
+@inline
+fn arrival(at: usize, i: usize) -> [usize; 4] { int_to_ptr<[usize; 4]>(at + i * 32).load() }
+
+@internal
+@inline
+pub fn operation_at(at: usize, i: usize) -> usize {
+    let [key, place, ..] = arrival(at, i)
+    if key == OF_OPERATIONS { place } else { 0 }
+}
+
+@internal
+@inline
+pub fn is_bell_at(at: usize, i: usize) -> bool { arrival(at, i)[0] == OF_BELL }
+
+fn millis_of(limit: u64) -> usize {
+    if limit == 0xffff_ffff_ffff_ffff { return 0xffff_ffff }
+    min((limit +| 999_999) / 1_000_000, 0xffff_fffe) as usize
+}
+
+pub fn wait_on_for(at: usize, expected: u32, nanos: u64) {
+    let value = [expected]
+    windows_call("WaitOnAddress@api-ms-win-core-synch-l1-2-0", [
+        at,
+        slice_ptr(value).address(),
+        4,
+        millis_of(nanos)
+    ])
+}
+
+const MOST_HANDLES: usize = 64
+
+pub fn wait_for_files(watched: usize, count: usize, limit: u64) -> isize {
+    const TOO_LATE: u32 = 0x102
+    if count > MOST_HANDLES { return NOT_VALID }
+    var handles: [usize; MOST_HANDLES] = blank()
+    let at = addr_of_mut(mut handles).cast<usize>()
+    let entries = int_to_ptr<u64>(watched)
+    var n = 0usize
+    for i in 0..count {
+        let entry = entries.add(i).load() & 0xffff_ffff_ffff
+        entries.add(i).store(entry)
+        if entry as i32 < 0 { continue }
+        at.add(n).store(handle_of(entry as u32 as usize))
+        n += 1
+    }
+    if n == 0 { return 0 }
+    let result = windows_call("WaitForMultipleObjects@kernel32", [
+        n,
+        at.address(),
+        0,
+        millis_of(limit)
+    ]) as u32
+    if result == TOO_LATE { return 0 }
+    if result == 0xffff_ffff { return last_error() }
+    var ready = 0isize
+    for i in 0..count {
+        let entry = entries.add(i).load()
+        if entry as i32 < 0 { continue }
+        if !is_signaled(handle_of(entry as u32 as usize)) { continue }
+        entries.add(i).store(entry | (entry >> 32 & 0xffff) << 48)
+        ready += 1
+    }
+    max(ready, 1)
+}
+
+fn is_signaled(handle: usize) -> bool {
+    windows_call("WaitForSingleObject@kernel32", [handle, 0]) as i32 == 0
+}
+
+pub fn open_pipe(ends: ptr<i32>) -> isize {
+    const ROOM: usize = 65536
+    var pair = [0usize; 2]
+    let at = addr_of_mut(mut pair).cast<usize>()
+    let ok = windows_call("CreatePipe@kernel32", [at.address(), at.address() + 8, 0, ROOM])
+    if ok as i32 == 0 { return last_error() }
+    for i in 0..2usize { ends.add(i).store(at.add(i).load() as i32) }
+    0
+}
+
+pub fn open_pipe_for_exchange(ends: ptr<i32>, we_write: bool) -> isize {
+    const OVERLAPPED: usize = 0x4000_0000
+    const FIRST: usize = 0x8_0000
+    const NO_REMOTES: usize = 8
+    const ROOM: usize = 65536
+    var name = [0u16; 64]
+    let at = addr_of_mut(mut name).cast<u16>()
+    let start = b"\\\\.\\pipe\\dream."
+    for i in 0..start.len { at.add(i).store(start[i] as u16) }
+    let number = process_id() as usize << 32 | atomic_add(word_of_process(LAST_PIPE), 1usize)
+    for i in 0..16usize {
+        let digit = number >> (60 - i * 4) as u32 & 15
+        at.add(start.len + i).store(b"0123456789abcdef"[digit] as u16)
+    }
+    let ours = windows_call("CreateNamedPipeW@kernel32", [
+        at.address(),
+        OVERLAPPED | FIRST | if we_write { 2 } else { 1 },
+        NO_REMOTES,
+        1,
+        ROOM,
+        ROOM,
+        0,
+        0
+    ])
+    if ours == -1 { return last_error() }
+    let theirs = windows_call("CreateFileW@kernel32", [
+        at.address(),
+        if we_write { 0x8000_0000 } else { 0x4000_0000 },
+        0,
+        0,
+        3,
+        0,
+        0
+    ])
+    if theirs == -1 {
+        let error = last_error()
+        close(ours as usize)
+        return error
+    }
+    ends.add(if we_write { 1 } else { 0 }).store(ours as i32)
+    ends.add(if we_write { 0 } else { 1 }).store(theirs as i32)
+    0
+}
+
+@internal
+pub struct Transfer {
+    words: [usize; 4] = [0; 4]
+    fd: usize
+    is_under_way: bool = false
+}
+
+pub const NOT_YET: isize = -11
+
+impl Transfer {
+    @internal
+    pub fn new(fd: usize) -> Transfer {
+        let event = windows_call("CreateEventW@kernel32", [0, 1, 0, 0]) as usize
+        Transfer { words: [0, 0, 0, event], fd }
+    }
+    @internal
+    pub fn event(self) -> usize { self.words[3] }
+    @internal
+    pub fn start(mut self, writing: bool, at: usize, len: usize) -> isize {
+        const PENDING: u32 = 997
+        let place = addr_of_mut(mut self.words).address()
+        let ok = if writing {
+            windows_call("WriteFile@kernel32", [self.fd, at, min(len, LONGEST), 0, place])
+        } else {
+            windows_call("ReadFile@kernel32", [self.fd, at, min(len, LONGEST), 0, place])
+        }
+        if ok as i32 != 0 {
+            self.is_under_way = true
+            return self.finish()
+        }
+        let code = windows_call("GetLastError@kernel32", []) as u32
+        if code != PENDING { return error_of(code) }
+        self.is_under_way = true
+        NOT_YET
+    }
+    @internal
+    pub fn finish(mut self) -> isize {
+        const UNFINISHED: u32 = 996
+        var count = [0u32; 2]
+        let ok = windows_call("GetOverlappedResult@kernel32", [
+            self.fd,
+            addr_of_mut(mut self.words).address(),
+            addr_of_mut(mut count).address(),
+            0
+        ])
+        if ok as i32 != 0 {
+            self.is_under_way = false
+            return addr_of(count).load()[0] as isize
+        }
+        let code = windows_call("GetLastError@kernel32", []) as u32
+        if code == UNFINISHED { return NOT_YET }
+        self.is_under_way = false
+        error_of(code)
+    }
+    @internal
+    pub fn end(mut self) {
+        if self.is_under_way {
+            let place = addr_of_mut(mut self.words).address()
+            var count = [0u32; 2]
+            windows_call("CancelIoEx@kernel32", [self.fd, place])
+            windows_call("GetOverlappedResult@kernel32", [
+                self.fd,
+                place,
+                addr_of_mut(mut count).address(),
+                1
+            ])
+            self.is_under_way = false
+        }
+        close(self.words[3])
+    }
+}
+
+const LONGEST: usize = 0x4000_0000
+
+@inline
+fn about_position(position: usize) -> [usize; 4] {
+    [0, 0, position, 0]
+}
+
+fn read_with(fd: usize, at: usize, len: usize, place: usize) -> isize {
+    loop {
+        var count = [0u32; 2]
+        let into = addr_of_mut(mut count)
+        let ok =
+            windows_call("ReadFile@kernel32", [fd, at, min(len, LONGEST), into.address(), place])
+        if ok as i32 != 0 { return into.load()[0] as isize }
+        let code = windows_call("GetLastError@kernel32", []) as u32
+        if code == 38 || code == 109 { return 0 }
+        if code == 1 { return IS_A_FOLDER }
+        let error = error_of(code)
+        if error != UNREACHABLE_MEMORY { return error }
+        touch(at, len)
+    }
+}
+
+fn write_with(fd: usize, at: usize, len: usize, place: usize) -> isize {
+    var count = [0u32; 2]
+    let into = addr_of_mut(mut count)
+    let ok = windows_call("WriteFile@kernel32", [fd, at, min(len, LONGEST), into.address(), place])
+    if ok as i32 == 0 { last_error() } else { into.load()[0] as isize }
+}
+
+@inline
+pub fn read(fd: usize, at: usize, len: usize) -> isize {
+    if fd > 2 { return read_with(fd, at, len, 0) }
+    let handle = handle_of(fd)
+    if is_console(fd, handle) { return read_from_console(fd, handle, at, len) }
+    read_with(handle, at, len, 0)
+}
+
+@inline
+pub fn write(fd: usize, at: usize, len: usize) -> isize {
+    if fd > 2 { return write_with(fd, at, len, 0) }
+    let handle = handle_of(fd)
+    if is_console(fd, handle) { return write_to_console(fd, handle, at, len) }
+    write_with(handle, at, len, 0)
+}
+
+const NO_CONSOLE: usize = 1
+const CONSOLE: usize = 2
+const CONSOLE_WITH_SEQUENCES: usize = 3
+
+@inline
+fn is_console(fd: usize, handle: usize) -> bool {
+    let known = atomic_load(word_of_process(KIND_OF_STREAM + fd))
+    if known != 0 { known != NO_CONSOLE } else { ask_for_console(fd, handle) }
+}
+
+@cold
+fn ask_for_console(fd: usize, handle: usize) -> bool {
+    let found = mode_of_console(handle) is Some(_)
+    atomic_store(word_of_process(KIND_OF_STREAM + fd), if found { CONSOLE } else { NO_CONSOLE })
+    found
+}
+
+fn mode_of_console(handle: usize) -> Option<u32> {
+    var mode = [0u32; 2]
+    let into = addr_of_mut(mut mode)
+    let ok = windows_call("GetConsoleMode@kernel32", [handle, into.address()])
+    if ok as i32 == 0 { None } else { Some(into.load()[0]) }
+}
+
+fn length_of_character(first: u8) -> usize {
+    if first < 0xc2 || first > 0xf4 {
+        1
+    } else if first < 0xe0 {
+        2
+    } else if first < 0xf0 {
+        3
+    } else {
+        4
+    }
+}
+
+@noinline
+fn write_to_console(fd: usize, handle: usize, at: usize, len: usize) -> isize {
+    const SEQUENCES: u32 = 4
+    let bytes = slice_from_raw(int_to_ptr<u8>(at), len)
+    let kind = word_of_process(KIND_OF_STREAM + fd)
+    let rest = word_of_process(REST_OF_STREAM + fd)
+    if atomic_load(kind) == CONSOLE && bytes.contains(27) {
+        let mode = mode_of_console(handle).or(3)
+        windows_call("SetConsoleMode@kernel32", [handle, (mode | SEQUENCES) as usize])
+        atomic_store(kind, CONSOLE_WITH_SEQUENCES)
+    }
+    if rest.load() == 0 && bytes.iter().all(|b| b < 0x80) { return write_with(handle, at, len, 0) }
+    var units: [u16; 4096] = blank()
+    let out = addr_of_mut(mut units).cast<u16>()
+    var held = [0u8; 4]
+    var have = rest.load() >> 32
+    for i in 0..have { held[i] = (rest.load() >> (8 * i) as u32) as u8 }
+    rest.store(0)
+    var (i, n) = (0usize, 0usize)
+    while i < len {
+        if have == 0 && bytes[i] < 0x80 {
+            out.add(n).store(bytes[i] as u16)
+            n += 1
+            i += 1
+        } else {
+            if have > 0 && bytes[i] & 0xc0 != 0x80 {
+                out.add(n).store(0xfffd)
+                n += 1
+                have = 0
+                continue
+            }
+            held[have] = bytes[i]
+            have += 1
+            i += 1
+            if have == length_of_character(held[0]) {
+                n += put_character(held[..have], out.add(n))
+                have = 0
+            }
+        }
+        if n + 4 > 4096 || i == len {
+            let result = write_units(handle, out, n)
+            if result < 0 { return result }
+            n = 0
+        }
+    }
+    if have > 0 {
+        var packed = have << 32
+        for i in 0..have { packed |= (held[i] as usize) << (8 * i) as u32 }
+        rest.store(packed)
+    }
+    len as isize
+}
+
+fn put_character(bytes: [u8], out: ptr<u16>) -> usize {
+    let text = str.from_utf8(bytes) else {
+        out.store(0xfffd)
+        return 1
+    }
+    let c = text.chars().next().or('?') as u32
+    if c < 0x1_0000 {
+        out.store(c as u16)
+        return 1
+    }
+    out.store((0xd7c0 + (c >> 10)) as u16)
+    out.add(1).store((0xdc00 + (c & 0x3ff)) as u16)
+    2
+}
+
+fn write_units(handle: usize, units: ptr<u16>, count: usize) -> isize {
+    var at = 0usize
+    while at < count {
+        var written = [0u32; 2]
+        let into = addr_of_mut(mut written)
+        let ok = windows_call("WriteConsoleW@kernel32", [
+            handle,
+            units.add(at).address(),
+            count - at,
+            into.address(),
+            0
+        ])
+        if ok as i32 == 0 { return last_error() }
+        at += max(into.load()[0], 1) as usize
+    }
+    count as isize
+}
+
+@noinline
+fn read_from_console(fd: usize, handle: usize, at: usize, len: usize) -> isize {
+    const END_KEY: u16 = 26
+    if len == 0 { return 0 }
+    let rest = word_of_process(REST_OF_STREAM + fd)
+    let half = word_of_process(HALF_OF_INPUT)
+    let out = int_to_ptr<u8>(at)
+    var small = [0u8; 16]
+    let small_at = addr_of_mut(mut small).cast<u8>()
+    var units: [u16; 4100] = blank()
+    let into = addr_of_mut(mut units).cast<u16>()
+    while rest.load() == 0 {
+        var before = 0usize
+        if half.load() != 0 {
+            into.store(half.load() as u16)
+            half.store(0)
+            before = 1
+        }
+        var got = [0u32; 2]
+        let got_at = addr_of_mut(mut got)
+        let ok = windows_call("ReadConsoleW@kernel32", [
+            handle,
+            into.add(before).address(),
+            min(max(len / 3, 2), 4096) - before,
+            got_at.address(),
+            0
+        ])
+        if ok as i32 == 0 { return last_error() }
+        var count = before + got_at.load()[0] as usize
+        if count == before || into.load() == END_KEY { return 0 }
+        if is_first_half(into.add(count - 1).load() as u32) {
+            count -= 1
+            half.store(into.add(count).load() as usize)
+        }
+        var kept = 0usize
+        for i in 0..count {
+            let unit = into.add(i).load()
+            if unit == b'\r' as u16 && i + 1 < count && into.add(i + 1).load() == b'\n' as u16 {
+                continue
+            }
+            into.add(kept).store(unit)
+            kept += 1
+        }
+        if kept == 0 { continue }
+        if len >= 6 { return narrow(into, kept, out) as isize }
+        let size = narrow(into, kept, small_at)
+        var packed = 0usize
+        for i in 0..size { packed |= (small[i] as usize) << (8 * i) as u32 }
+        rest.store(packed | size << 56)
+    }
+    let size = rest.load() >> 56
+    let count = min(size, len)
+    for i in 0..count { out.add(i).store((rest.load() >> (8 * i) as u32) as u8) }
+    let left = size - count
+    let bytes = if left == 0 { 0 } else { (rest.load() & ((1 << 56) - 1)) >> (8 * count) as u32 }
+    rest.store(if left == 0 { 0 } else { bytes | left << 56 })
+    count as isize
+}
+
+@inline
+pub fn read_from(fd: usize, at: usize, len: usize, position: usize) -> isize {
+    let place = about_position(position)
+    read_with(fd, at, len, slice_ptr(place).address())
+}
+
+@inline
+pub fn write_to(fd: usize, at: usize, len: usize, position: usize) -> isize {
+    let place = about_position(position)
+    write_with(fd, at, len, slice_ptr(place).address())
+}
+
+pub fn write_parts(fd: usize, parts: usize, count: usize, position: usize) -> isize {
+    const AT_ITS_PLACE: usize = 0xffff_ffff_ffff_ffff
+    var total = 0usize
+    for i in 0..count {
+        let [at, len] = int_to_ptr<[usize; 2]>(parts + i * 16).load()
+        if len == 0 { continue }
+        let n = if position == AT_ITS_PLACE {
+            write(fd, at, len)
+        } else {
+            write_to(fd, at, len, position + total)
+        }
+        if n < 0 { return if total > 0 { total as isize } else { n } }
+        total += n as usize
+        if n as usize < len { break }
+    }
+    total as isize
+}
+
+fn change_file(fd: usize, class: usize, at: usize, len: usize) -> isize {
+    done(windows_call("SetFileInformationByHandle@kernel32", [fd, class, at, len]))
+}
+
+pub fn cut(fd: usize, size: usize) -> isize {
+    const END_OF_FILE: usize = 6
+    let given = [size]
+    change_file(fd, END_OF_FILE, slice_ptr(given).address(), 8)
+}
+
+pub fn allocate(fd: usize, size: usize) -> isize {
+    const ROOM_ON_DISK: usize = 5
+    var known: Known = blank()
+    let described = describe_open(fd, mut known)
+    if described < 0 { return described }
+    if known.size() as usize >= size { return 0 }
+    let given = [size]
+    let result = change_file(fd, ROOM_ON_DISK, slice_ptr(given).address(), 8)
+    if result < 0 { result } else { cut(fd, size) }
+}
+
+fn move_place(fd: usize, distance: usize, from: usize) -> isize {
+    var place = [0isize]
+    let into = addr_of_mut(mut place)
+    let ok = windows_call("SetFilePointerEx@kernel32", [fd, distance, into.address(), from])
+    if ok as i32 == 0 { last_error() } else { into.load()[0] }
+}
+
+pub fn seek(fd: usize, position: usize) -> isize { move_place(handle_of(fd), position, 0) }
+pub fn end_of(fd: usize) -> isize { move_place(handle_of(fd), 0, 2) }
+
+pub fn sync(fd: usize) -> isize {
+    let result = done(windows_call("FlushFileBuffers@kernel32", [handle_of(fd)]))
+    if result == DENIED { sync_folder(handle_of(fd)) } else { result }
+}
+
+fn sync_folder(fd: usize) -> isize {
+    let itself = [0usize, 0]
+    let attributes = [48usize, fd, slice_ptr(itself).address(), 0, 0, 0]
+    let folder = open_known(slice_ptr(attributes).address(), TO_APPEND, OPEN, WAITING | FOR_BACKUP)
+    if folder < 0 { return DENIED }
+    let result = done(windows_call("FlushFileBuffers@kernel32", [folder as usize]))
+    close(folder as usize)
+    result
+}
+
+struct Known {
+    words: [u64; 14]
+}
+
+impl Known {
+    fn inode(self) -> u64 { self.words[0] }
+    fn created(self) -> [i64; 2] { parts_of(self.words[1] as i64) }
+    fn accessed(self) -> [i64; 2] { parts_of(self.words[2] as i64) }
+    fn modified(self) -> [i64; 2] { parts_of(self.words[3] as i64) }
+    fn changed(self) -> [i64; 2] { parts_of(self.words[4] as i64) }
+    fn blocks(self) -> u64 { self.words[5] / 512 }
+    fn size(self) -> u64 { self.words[6] }
+    fn attributes(self) -> u32 { self.words[7] as u32 }
+    fn tag(self) -> u32 { (self.words[7] >> 32) as u32 }
+    fn links(self) -> u64 { self.words[8] & 0xffff_ffff }
+    fn device(self) -> u64 { self.words[10] & 0xffff_ffff }
+    fn is_link(self) -> bool { is_link(self.attributes(), self.tag()) }
+    fn mode(self) -> u64 {
+        const FOLDER: u64 = 0o040755
+        const LINK: u64 = 0o120777
+        const PLAIN: u64 = 0o100644
+        const WRITING: u64 = 0o222
+        const CHARACTERS: u64 = 0o020666
+        if self.words[9] != 0 { return self.words[9] }
+        if self.is_link() { return LINK }
+        let mode = if self.attributes() & A_FOLDER != 0 { FOLDER } else { PLAIN }
+        if self.attributes() & ONLY_READ != 0 && mode == PLAIN { mode & ~WRITING } else { mode }
+    }
+}
+
+fn is_link(attributes: u32, tag: u32) -> bool {
+    attributes & POINTS_ELSEWHERE != 0 && (tag == LINK_TO_ANYTHING || tag == LINK_TO_FOLDER)
+}
+
+const WHOLE_KNOWLEDGE: usize = 77
+const KNOWLEDGE: usize = 68
+
+@noinline
+fn describe_place(folder: usize, name: usize, follow: bool, mut into: Known) -> isize {
+    if int_to_ptr<u8>(name).load() == b'/' {
+        let device = open_device(name)
+        if device >= 0 {
+            let result = describe_open(device as usize, mut into)
+            close(device as usize)
+            return result
+        }
+    }
+    var place: Place = blank()
+    let found = place.find(folder, name)
+    if found < 0 { return found }
+    var results = [0usize; 2]
+    let at = addr_of_mut(mut into)
+    let status = windows_call("NtQueryInformationByName@ntdll", [
+        addr_of(place.attributes).address(),
+        addr_of_mut(mut results).address(),
+        at.address(),
+        104,
+        WHOLE_KNOWLEDGE
+    ])
+    if status as i32 >= 0 {
+        into.words[9] = 0
+        if !follow || into.attributes() & POINTS_ELSEWHERE == 0 || !into.is_link() { return 0 }
+    } else if is_final(status as u32) {
+        let error = error_on_the_way(status)
+        return if error == NOT_FOUND || error == NO_WAY_THERE {
+            why_not(mut place, error)
+        } else {
+            error
+        }
+    }
+    let options = FOR_BACKUP | WAITING | if follow { 0 } else { THE_LINK_ITSELF }
+    let file = open_place(folder, name, ATTRIBUTES_ONLY, OPEN, options)
+    if file < 0 { return file }
+    let result = describe_open(file as usize, mut into)
+    close(file as usize)
+    result
+}
+
+fn is_final(status: u32) -> bool {
+    status == 0xc000_0034 || status == 0xc000_003a || status == 0xc000_0033 || status == 0xc000_0022
+}
+
+fn describe_open(file: usize, mut into: Known) -> isize {
+    const ABOUT_VOLUME: usize = 1
+    const DISK: u32 = 1
+    var results = [0usize; 2]
+    let results_at = addr_of_mut(mut results).address()
+    let at = addr_of_mut(mut into)
+    let status = windows_call("NtQueryInformationFile@ntdll", [
+        file,
+        results_at,
+        at.address(),
+        72,
+        KNOWLEDGE
+    ])
+    if status as i32 < 0 {
+        let kind = windows_call("GetFileType@kernel32", [file]) as u32
+        if kind == DISK || kind == 0 { return status_error(status) }
+        into.words = [0; 14]
+        into.words[1] = START_OF_UNIX as u64
+        into.words[2] = START_OF_UNIX as u64
+        into.words[3] = START_OF_UNIX as u64
+        into.words[4] = START_OF_UNIX as u64
+        into.words[8] = 1
+        into.words[9] = if kind == 3 { 0o010600 } else { 0o020666 }
+        return 0
+    }
+    into.words[9] = 0
+    var volume: [u64; 72] = blank()
+    let volume_at = addr_of_mut(mut volume)
+    let named = windows_call("NtQueryVolumeInformationFile@ntdll", [
+        file,
+        results_at,
+        volume_at.address(),
+        576,
+        ABOUT_VOLUME
+    ])
+    into.words[10] = if named as i32 < 0 { 0 } else { volume_at.cast<u64>().add(1).load() }
+    0
+}
+
+fn write_as_stat(known: Known, into: usize) {
+    let words = int_to_ptr<u64>(into)
+    let put = |i: usize, time: [i64; 2]| {
+        words.add(i).store(time[0] as u64)
+        words.add(i + 1).store(time[1] as u64)
+    }
+    words.store(known.device())
+    words.add(1).store(known.inode())
+    words.add(2).store(known.links())
+    words.add(3).store(known.mode())
+    words.add(4).store(0)
+    words.add(5).store(0)
+    words.add(6).store(known.size())
+    words.add(7).store(4096)
+    words.add(8).store(known.blocks())
+    put(9, known.accessed())
+    put(11, known.modified())
+    put(13, known.changed())
+}
+
+pub fn describe_file(fd: usize, into: usize) -> isize {
+    var known: Known = blank()
+    let result = describe_open(handle_of(fd), mut known)
+    if result == 0 { write_as_stat(known, into) }
+    result
+}
+
+pub fn describe(folder: usize, name: usize, follow: bool, into: usize) -> isize {
+    var known: Known = blank()
+    let result = describe_place(folder, name, follow, mut known)
+    if result == 0 { write_as_stat(known, into) }
+    result
+}
+
+pub fn describe_fully(folder: usize, name: usize, flags: usize, into: usize) -> isize {
+    const THE_LINK: usize = 0x100
+    const THE_FOLDER: usize = 0x1000
+    var known: Known = blank()
+    let result = if flags & THE_FOLDER != 0 && int_to_ptr<u8>(name).load() == 0 {
+        describe_open(folder, mut known)
+    } else {
+        describe_place(folder, name, flags & THE_LINK == 0, mut known)
+    }
+    if result < 0 { return result }
+    let words = int_to_ptr<u64>(into)
+    let put = |i: usize, time: [i64; 2]| {
+        words.add(i).store(time[0] as u64)
+        words.add(i + 1).store(time[1] as u64)
+    }
+    words.add(2).store(known.links())
+    words.add(3).store(known.mode() << 32)
+    words.add(4).store(known.inode())
+    words.add(5).store(known.size())
+    words.add(6).store(known.blocks())
+    put(8, known.accessed())
+    put(10, known.created())
+    put(12, known.changed())
+    put(14, known.modified())
+    let device = known.device()
+    words.add(17).store(device >> 8 & 0xfff | (device & 0xff | device >> 20 << 8) << 32)
+    0
+}
+
+pub fn read_folder(fd: usize, into: usize, len: usize) -> isize {
+    const WITH_NUMBERS: usize = 38
+    const NO_MORE: u32 = 0x8000_0006
+    const NONE_AT_ALL: u32 = 0xc000_000f
+    let room = min(len / 2, 1 << 20) & ~7
+    let from = (into + len - room) & ~7
+    var results = [0usize; 2]
+    let status = windows_call("NtQueryDirectoryFile@ntdll", [
+        fd,
+        0,
+        0,
+        0,
+        addr_of_mut(mut results).address(),
+        from,
+        room,
+        WITH_NUMBERS,
+        0,
+        0,
+        0
+    ])
+    if status as u32 == NO_MORE || status as u32 == NONE_AT_ALL { return 0 }
+    if status as i32 < 0 {
+        let error = status_error(status)
+        if error == UNREACHABLE_MEMORY {
+            touch(from, room)
+            return read_folder(fd, into, len)
+        }
+        return if error == NOT_VALID { NOT_A_FOLDER } else { error }
+    }
+    var (entry, out) = (from, into)
+    loop {
+        let half = |distance: usize| int_to_ptr<u32>(entry + distance).load()
+        let (next, attributes, bytes, tag) = (half(0), half(56), half(60), half(64))
+        let number = int_to_ptr<u64>(entry + 72).load()
+        let kind = if is_link(attributes, tag) {
+            10u8
+        } else if attributes & A_FOLDER != 0 {
+            4
+        } else {
+            8
+        }
+        let size = narrow(int_to_ptr<u16>(entry + 80), bytes as usize / 2, int_to_ptr<u8>(out + 19))
+        let whole = (size + 27) & ~7
+        int_to_ptr<u64>(out).store(max(number, 1))
+        int_to_ptr<u64>(out + 8).store(0)
+        int_to_ptr<u16>(out + 16).store(whole as u16)
+        int_to_ptr<u8>(out + 18).store(kind)
+        for i in 19 + size..whole { int_to_ptr<u8>(out + i).store(0) }
+        out += whole
+        if next == 0 { return (out - into) as isize }
+        entry += next as usize
+    }
+}
+
+pub fn exists_inside(folder: usize, name: usize) -> bool {
+    var place: Place = blank()
+    if place.find(folder, name) < 0 { return false }
+    var facts: [u64; 5] = blank()
+    windows_call("NtQueryAttributesFile@ntdll", [
+        addr_of(place.attributes).address(),
+        addr_of_mut(mut facts).address()
+    ]) as i32 >= 0
+}
+
+fn attributes_of(folder: usize, name: usize) -> Option<u32> {
+    var known: Known = blank()
+    if describe_place(folder, name, false, mut known) < 0 { return None }
+    Some(known.attributes())
+}
+
+pub fn may_run_inside(folder: usize, name: usize) -> bool {
+    var end = name
+    while int_to_ptr<u8>(end).load() != 0 { end += 1 }
+    if end - name < 4 { return false }
+    let last = int_to_ptr<[u8; 4]>(end - 4).load()
+    let ends = |text: [u8]| (0..4usize).all(|i| last[i].to_lower() == text[i])
+    (ends(b".exe") || ends(b".com") || ends(b".bat") || ends(b".cmd")) &&
+        exists_inside(folder, name)
+}
+
+pub fn target_of_link(path: usize, into: usize, len: usize) -> isize {
+    const ASK_FOR_LINK: usize = 0x9_00a8
+    const NOT_A_LINK: isize = NOT_VALID
+    let options = FOR_BACKUP | WAITING | THE_LINK_ITSELF
+    let file = open_place(HERE, path, ATTRIBUTES_ONLY, OPEN, options)
+    if file < 0 { return file }
+    var held: [u64; 2048] = blank()
+    let at = addr_of_mut(mut held).address()
+    var size = [0u32; 2]
+    let ok = windows_call("DeviceIoControl@kernel32", [
+        file as usize,
+        ASK_FOR_LINK,
+        0,
+        0,
+        at,
+        16384,
+        addr_of_mut(mut size).address(),
+        0
+    ])
+    let error = if ok as i32 == 0 { last_error() } else { 0 }
+    close(file as usize)
+    if error < 0 { return error }
+    let half = |distance: usize| int_to_ptr<u16>(at + distance).load() as usize
+    let tag = int_to_ptr<u32>(at).load()
+    if tag != LINK_TO_ANYTHING && tag != LINK_TO_FOLDER { return NOT_A_LINK }
+    let start = at + if tag == LINK_TO_ANYTHING { 20 } else { 16 }
+    var (from, bytes) = (half(12), half(14))
+    if bytes == 0 {
+        from = half(8)
+        bytes = half(10)
+    }
+    if start + from + bytes > at + 16384 { return -5 }
+    narrow_path(int_to_ptr<u16>(start + from), bytes / 2, into, len)
+}
+
+pub fn place_of_folder(fd: usize, into: usize, len: usize) -> isize {
+    var units: [u16; PLACE_UNITS] = blank()
+    let at = addr_of_mut(mut units).cast<u16>()
+    let count = windows_call("GetFinalPathNameByHandleW@kernel32", [
+        fd,
+        at.address(),
+        PLACE_UNITS,
+        0
+    ]) as u32 as usize
+    if count == 0 { return last_error() }
+    if count >= PLACE_UNITS { return TOO_LONG }
+    narrow_path(at, count, into, len)
+}
+
+pub fn real_path(path: usize, into: usize, len: usize) -> isize {
+    let file = open_place(HERE, path, ATTRIBUTES_ONLY, OPEN, FOR_BACKUP | WAITING)
+    if file < 0 { return file }
+    let size = place_of_folder(file as usize, into, len)
+    close(file as usize)
+    size
+}
+
+pub fn make_link(target: usize, path: usize) -> isize {
+    const TO_A_FOLDER: usize = 1
+    const WITHOUT_RIGHTS: usize = 2
+    var near: [u16; PLACE_UNITS] = blank()
+    let near_at = addr_of_mut(mut near).cast<u16>()
+    let found = find_from_here(path, near_at)
+    if found < 0 { return found }
+    let (start, size) = (found as usize >> 32, found as usize & 0xffff_ffff)
+    near_at.add(start + 1).store(b'\\' as u16)
+    near_at.add(start + size).store(0)
+    var text: [u16; PLACE_UNITS] = blank()
+    let at = addr_of_mut(mut text).cast<u16>()
+    let count = widen(target, at, PLACE_UNITS)
+    if count <= 0 { return if count == 0 { NOT_FOUND } else { count } }
+    for i in 0..count as usize {
+        if at.add(i).load() == b'/' as u16 { at.add(i).store(b'\\' as u16) }
+    }
+    at.add(count as usize).store(0)
+    let kind = if leads_to_folder(near_at.add(start), size, at, count as usize) {
+        TO_A_FOLDER
+    } else {
+        0
+    }
+    let ok = windows_call("CreateSymbolicLinkW@kernel32", [
+        near_at.add(start).address(),
+        at.address(),
+        kind | WITHOUT_RIGHTS
+    ])
+    if ok as u8 == 0 { last_error() } else { 0 }
+}
+
+fn leads_to_folder(path: ptr<u16>, size: usize, target: ptr<u16>, count: usize) -> bool {
+    const NOTHING: u32 = 0xffff_ffff
+    var joined: [u16; PLACE_UNITS] = blank()
+    let at = addr_of_mut(mut joined).cast<u16>()
+    var end = size
+    let is_whole = target.load() == b'\\' as u16 || count > 1 && target.add(1).load() == b':' as u16
+    if is_whole { end = 0 }
+    while end > 0 && path.add(end - 1).load() != b'\\' as u16 { end -= 1 }
+    if end + count >= PLACE_UNITS { return false }
+    for i in 0..end { at.add(i).store(path.add(i).load()) }
+    for i in 0..count + 1 { at.add(end + i).store(target.add(i).load()) }
+    let attributes = windows_call("GetFileAttributesW@kernel32", [at.address()]) as u32
+    attributes != NOTHING && attributes & A_FOLDER != 0
+}
+
+@noinline
+fn rename_open(file: usize, to: usize, class: usize, flags: usize) -> isize {
+    var place: Place = blank()
+    let found = place.find(HERE, to)
+    if found < 0 { return found }
+    let [sizes, name] = place.name
+    let bytes = sizes & 0xffff
+    var about: [u64; PLACE_UNITS / 4 + 3] = blank()
+    let at = addr_of_mut(mut about).cast<u64>()
+    at.store(flags as u64)
+    at.add(1).store(0)
+    at.add(2).store(bytes as u64)
+    int_to_ptr<u16>(at.address() + 20).copy_from(int_to_ptr<u16>(name), bytes / 2)
+    var results = [0usize; 2]
+    checked(windows_call("NtSetInformationFile@ntdll", [
+        file,
+        addr_of_mut(mut results).address(),
+        at.address(),
+        20 + bytes,
+        class
+    ]))
+}
+
+const REPLACING: usize = 1
+const EVEN_WHILE_OPEN: usize = 2
+const EVEN_WHEN_ONLY_READ: usize = 0x40
+
+pub fn make_name(from: usize, to: usize) -> isize {
+    const LINK: usize = 11
+    let options = FOR_BACKUP | WAITING | THE_LINK_ITSELF
+    let file = open_place(HERE, from, 0x10_0100, OPEN, options)
+    if file < 0 { return file }
+    let result = rename_open(file as usize, to, LINK, 0)
+    close(file as usize)
+    result
+}
+
+pub fn rename(from: usize, to: usize) -> isize {
+    const RENAME: usize = 65
+    let options = FOR_BACKUP | WAITING | THE_LINK_ITSELF
+    let file = open_place(HERE, from, TO_DELETE, OPEN, options)
+    if file < 0 { return file }
+    let how = REPLACING | EVEN_WHILE_OPEN | EVEN_WHEN_ONLY_READ
+    var result = rename_open(file as usize, to, RENAME, how)
+    if result == DENIED || result == EXISTS {
+        if attributes_of(HERE, to) is Some(facts) && facts & A_FOLDER != 0 {
+            result = if attributes_of(HERE, from).or(0) & A_FOLDER == 0 {
+                IS_A_FOLDER
+            } else {
+                remove_folder(to)
+            }
+            if result == 0 { result = rename_open(file as usize, to, RENAME, how) }
+        }
+    }
+    close(file as usize)
+    result
+}
+
+fn remove_with(path: usize, options: usize) -> isize {
+    const END: usize = 64
+    const AT_ONCE: u32 = 0x13
+    let file = open_place(HERE, path, TO_DELETE, OPEN, FOR_BACKUP | THE_LINK_ITSELF | options)
+    if file < 0 { return file }
+    var results = [0usize; 2]
+    let flags = [AT_ONCE]
+    let result = checked(windows_call("NtSetInformationFile@ntdll", [
+        file as usize,
+        addr_of_mut(mut results).address(),
+        slice_ptr(flags).address(),
+        4,
+        END
+    ]))
+    close(file as usize)
+    result
+}
+
+pub fn remove(path: usize) -> isize {
+    let result = remove_with(path, NO_FOLDERS)
+    if result != DENIED && result != -5 { return result }
+    var known: Known = blank()
+    if describe_place(HERE, path, false, mut known) < 0 || known.attributes() & A_FOLDER == 0 {
+        return result
+    }
+    if known.is_link() { remove_with(path, 0) } else { IS_A_FOLDER }
+}
+
+pub fn remove_folder(path: usize) -> isize {
+    remove_with(path, ONLY_FOLDERS)
+}
+
+pub fn create_folder(path: usize) -> isize {
+    let folder = open_place(HERE, path, 0x10_0001, CREATE, ONLY_FOLDERS | FOR_BACKUP | WAITING)
+    if folder < 0 { return folder }
+    close(folder as usize)
+}
+
+pub fn set_mode(path: usize, mode: u32) -> isize {
+    const WRITING: u32 = 0o200
+    var known: Known = blank()
+    let result = describe_place(HERE, path, true, mut known)
+    if result < 0 { return result }
+    let before = known.attributes()
+    let after = if mode & WRITING != 0 { before & ~ONLY_READ } else { before | ONLY_READ }
+    if after == before || before & A_FOLDER != 0 { return 0 }
+    change_facts(path, [0, 0, 0, 0, max(after & 0x31a7, 0x80) as u64])
+}
+
+fn change_facts(path: usize, facts: [u64; 5]) -> isize {
+    const BASIC: usize = 4
+    let file = open_place(HERE, path, 0x10_0100, OPEN, FOR_BACKUP | WAITING)
+    if file < 0 { return file }
+    var results = [0usize; 2]
+    let result = checked(windows_call("NtSetInformationFile@ntdll", [
+        file as usize,
+        addr_of_mut(mut results).address(),
+        slice_ptr(facts).address(),
+        40,
+        BASIC
+    ]))
+    close(file as usize)
+    result
+}
+
+pub fn set_times(path: usize, at: usize) -> isize {
+    let given = int_to_ptr<[i64; 4]>(at).load()
+    let ticks = |i: usize| {
+        (given[i] *% TICKS_PER_SECOND +% given[i + 1] / 100 +% START_OF_UNIX) as u64
+    }
+    change_facts(path, [0, ticks(0), ticks(2), 0, 0])
+}
+
+pub fn current_folder(into: usize, len: usize) -> isize {
+    var units: [u16; PLACE_UNITS] = blank()
+    let at = addr_of_mut(mut units).cast<u16>()
+    let count = windows_call("GetCurrentDirectoryW@kernel32", [PLACE_UNITS, at.address()])
+    if count == 0 { return last_error() }
+    let size = narrow_path(at, count as u32 as usize, into, len - 1)
+    if size < 0 { return size }
+    int_to_ptr<u8>(into + size as usize).store(0)
+    size + 1
+}
+
+pub fn enter_folder(path: usize) -> isize {
+    var units: [u16; PLACE_UNITS] = blank()
+    let at = addr_of_mut(mut units).cast<u16>()
+    let count = widen(path, at, PLACE_UNITS)
+    if count <= 0 { return if count == 0 { NOT_FOUND } else { count } }
+    at.add(count as usize).store(0)
+    done(windows_call("SetCurrentDirectoryW@kernel32", [at.address()]))
+}
+
+pub fn is_terminal(fd: usize) -> bool { mode_of_console(handle_of(fd)) is Some(_) }
+
+pub fn size_of_terminal(fd: usize, into: usize) -> isize {
+    var facts = [0u16; 12]
+    let at = addr_of_mut(mut facts)
+    let ok = windows_call("GetConsoleScreenBufferInfo@kernel32", [handle_of(fd), at.address()])
+    if ok as i32 == 0 { return last_error() }
+    let f = at.load()
+    let sizes = int_to_ptr<u16>(into)
+    sizes.store(f[8] -% f[6] +% 1)
+    sizes.add(1).store(f[7] -% f[5] +% 1)
+    0
+}
+
+@internal
+pub fn arguments(place: usize) -> (ptr<str>, usize, usize) {
+    let line = int_to_ptr<u16>(windows_call("GetCommandLineW@kernel32", []) as usize)
+    var size = 0usize
+    while line.add(size).load() != 0 { size += 1 }
+    let list = int_to_ptr<str>((place + 15) & ~15)
+    let most = size / 2 + 2
+    var out = int_to_ptr<u8>(list.address() + most * 16)
+    let rest = out
+    let units = int_to_ptr<u16>((rest.address() + size * 3 + most + 1) & ~1)
+    var (i, count) = (0usize, 0usize)
+    let is_gap = |i: usize| line.add(i).load() == b' ' as u16 || line.add(i).load() == b'\t' as u16
+    while i < size || count == 0 {
+        var n = 0usize
+        var quoted = false
+        while i < size && (quoted || !is_gap(i)) {
+            let unit = line.add(i).load()
+            if count == 0 {
+                i += 1
+                if unit == b'"' as u16 {
+                    quoted = !quoted
+                } else {
+                    units.add(n).store(unit)
+                    n += 1
+                }
+                continue
+            }
+            var slashes = 0usize
+            while i < size && line.add(i).load() == b'\\' as u16 {
+                slashes += 1
+                i += 1
+            }
+            let at_quote = i < size && line.add(i).load() == b'"' as u16
+            for _ in 0.. if at_quote { slashes / 2 } else { slashes } {
+                units.add(n).store(b'\\' as u16)
+                n += 1
+            }
+            if !at_quote {
+                if slashes > 0 { continue }
+                units.add(n).store(unit)
+                n += 1
+                i += 1
+            } else if slashes % 2 == 1 || quoted && line.add(i + 1).load() == b'"' as u16 {
+                units.add(n).store(b'"' as u16)
+                n += 1
+                i += if slashes % 2 == 1 { 1 } else { 2 }
+            } else {
+                quoted = !quoted
+                i += 1
+            }
+        }
+        let len = narrow(units, n, out)
+        out.add(len).store(0)
+        list.add(count).store(str_from_bytes(slice_from_raw(out, len)))
+        out = out.add(len + 1)
+        count += 1
+        while i < size && is_gap(i) { i += 1 }
+    }
+    (list, count, out.address())
+}
+
+pub fn environment() -> ptr<usize> {
+    let known = word_of_process(ENVIRONMENT)
+    let held = atomic_load(known)
+    if held != 0 { return int_to_ptr<usize>(held) }
+    let block = windows_call("GetEnvironmentStringsW@kernel32", []) as usize
+    let from = int_to_ptr<u16>(block)
+    var (size, count) = (0usize, 0usize)
+    while block != 0 && from.add(size).load() != 0 {
+        while from.add(size).load() != 0 { size += 1 }
+        size += 1
+        count += 1
+    }
+    let bytes = (count + 1) * 8 + size * 3
+    let made = map_private(bytes)
+    if made < 0 { trap() }
+    let list = int_to_ptr<usize>(made as usize)
+    var out = int_to_ptr<u8>(made as usize + (count + 1) * 8)
+    var (at, n) = (0usize, 0usize)
+    while at < size {
+        let start = at
+        while from.add(at).load() != 0 { at += 1 }
+        if from.add(start).load() != b'=' as u16 {
+            let len = narrow(from.add(start), at - start, out)
+            out.add(len).store(0)
+            list.add(n).store(out.address())
+            n += 1
+            out = out.add(len + 1)
+        }
+        at += 1
+    }
+    windows_call("FreeEnvironmentStringsW@kernel32", [block])
+    let (before, mine) = atomic_cas(known, 0usize, list.address())
+    if mine { return list }
+    unmap(list.address())
+    int_to_ptr<usize>(before)
+}
+
+struct Child {
+    id: usize
+    process: usize
+    job: usize
+}
+
+fn child_at(at: usize) -> Child { int_to_ptr<Child>(at).load() }
+pub fn id_of_child(child: usize) -> u32 { child_at(child).id as u32 }
+
+fn give(bytes: usize) -> usize {
+    let heap = windows_call("GetProcessHeap@kernel32", []) as usize
+    windows_call("HeapAlloc@kernel32", [heap, 0, bytes]) as usize
+}
+
+fn give_back(at: usize) {
+    let heap = windows_call("GetProcessHeap@kernel32", []) as usize
+    windows_call("HeapFree@kernel32", [heap, 0, at])
+}
+
+pub fn let_go(child: usize) {
+    let known = child_at(child)
+    close(known.process)
+    if known.job != 0 { close(known.job) }
+    give_back(child)
+}
+
+fn length_of(at: usize) -> usize {
+    var n = 0usize
+    while int_to_ptr<u8>(at + n).load() != 0 { n += 1 }
+    n
+}
+
+fn put_word(word: usize, into: ptr<u8>) -> usize {
+    let bytes = slice_from_raw(int_to_ptr<u8>(word), length_of(word))
+    let plain = bytes.len > 0 && bytes.iter().all(|b| b != b' ' && b != b'\t' && b != b'"')
+    if plain {
+        into.copy_from(slice_ptr(bytes), bytes.len)
+        return bytes.len
+    }
+    into.store(b'"')
+    var (n, slashes) = (1usize, 0usize)
+    let put = |mut n: usize, b: u8, times: usize| {
+        for i in 0..times { into.add(n + i).store(b) }
+        n += times
+    }
+    for b in bytes {
+        if b == b'\\' {
+            slashes += 1
+        } else {
+            if b == b'"' { put(mut n, b'\\', slashes + 1) }
+            slashes = 0
+        }
+        put(mut n, b, 1)
+    }
+    put(mut n, b'\\', slashes)
+    put(mut n, b'"', 1)
+    n
+}
+
+fn list_size(list: usize) -> usize {
+    var (i, size) = (0usize, 0usize)
+    loop {
+        let at = int_to_ptr<usize>(list).add(i).load()
+        if at == 0 { return size }
+        size += length_of(at) + 4
+        i += 1
+    }
+}
+
+const LONGEST_LINE: usize = 32767
+const TOO_MANY_WORDS: isize = -7
+
+fn command_line(words: usize, into: ptr<u16>, room: ptr<u8>) -> isize {
+    var (i, n) = (0usize, 0usize)
+    loop {
+        let at = int_to_ptr<usize>(words).add(i).load()
+        if at == 0 { break }
+        if i > 0 {
+            room.add(n).store(b' ')
+            n += 1
+        }
+        n += put_word(at, room.add(n))
+        i += 1
+    }
+    room.add(n).store(0)
+    let size = widen(room.address(), into, LONGEST_LINE)
+    if size == TOO_LONG { return TOO_MANY_WORDS }
+    into.add(size as usize).store(0)
+    0
+}
+
+fn put_environment(block: usize, into: ptr<u16>, units: usize) {
+    var (i, n) = (0usize, 0usize)
+    loop {
+        let at = int_to_ptr<usize>(block).add(i).load()
+        if at == 0 { break }
+        let size = widen(at, into.add(n), units - n)
+        if size > 0 {
+            n += size as usize
+            into.add(n).store(0)
+            n += 1
+        }
+        i += 1
+    }
+    if n == 0 {
+        into.store(0)
+        n = 1
+    }
+    into.add(n).store(0)
+}
+
+@sealed
+pub struct Start {
+    programs: usize
+    words: usize
+    environment: usize
+    folder: usize
+    streams: [usize; 3]
+    group: usize
+}
+
+pub enum Failing {
+    Nothing
+    TheFolder
+    TheProgram
+}
+
+pub const OWN_GROUP: usize = 1
+pub const OWN_SESSION: usize = 2
+pub const GROUP_OF: usize = 1 << 62
+
+pub fn launch(start: Start) -> (isize, Failing) {
+    let environment_units = list_size(start.environment) + 2
+    let most = list_size(start.words) * 2 + 2
+    let line_bytes = (LONGEST_LINE + 1) * 2
+    let bytes = line_bytes + environment_units * 2 + most + PLACE_UNITS * 4
+    let memory = map_private(bytes)
+    if memory < 0 { return (memory, Nothing) }
+    let result = launch_with(start, memory as usize, line_bytes, environment_units)
+    unmap(memory as usize)
+    result
+}
+
+fn launch_with(
+    start: Start,
+    memory: usize,
+    line_bytes: usize,
+    environment_units: usize
+) -> (isize, Failing) {
+    let line = int_to_ptr<u16>(memory)
+    let environment = int_to_ptr<u16>(memory + line_bytes)
+    let folder = environment.add(environment_units)
+    let program = folder.add(PLACE_UNITS)
+    let rest = program.add(PLACE_UNITS).cast<u8>()
+    put_environment(start.environment, environment, environment_units)
+    let made = command_line(start.words, line, rest)
+    if made < 0 { return (made, TheProgram) }
+    if start.folder != 0 {
+        let found = usual_place(start.folder, folder)
+        if found < 0 { return (found, TheFolder) }
+        let attributes = windows_call("GetFileAttributesW@kernel32", [folder.address()]) as u32
+        if attributes == 0xffff_ffff { return (last_error(), TheFolder) }
+        if attributes & A_FOLDER == 0 { return (NOT_A_FOLDER, TheFolder) }
+    }
+    var streams = [0usize; 3]
+    for i in 0..3usize { streams[i] = inheritable(start.streams[i]) }
+    var job = 0usize
+    var own_job = false
+    if start.group & GROUP_OF != 0 {
+        job = child_at(start.group & ~GROUP_OF).job
+    } else if start.group != 0 {
+        job = windows_call("CreateJobObjectW@kernel32", [0, 0]) as usize
+        own_job = job != 0
+    }
+    var error = NOT_FOUND
+    var i = 0usize
+    loop {
+        let at = int_to_ptr<usize>(start.programs).add(i).load()
+        i += 1
+        if at == 0 { break }
+        let found = place_of_program(at, start.folder, folder, program)
+        if found < 0 { continue }
+        let result = create_process(
+            program.address(),
+            line.address(),
+            environment.address(),
+            if start.folder == 0 { 0 } else { folder.address() },
+            streams,
+            0,
+            job,
+            start.group
+        )
+        if result.0 == NOT_FOUND || result.0 == NOT_A_FOLDER { continue }
+        if result.0 == DENIED {
+            error = DENIED
+            continue
+        }
+        error = result.0
+        if error < 0 { break }
+        let child = give(32)
+        int_to_ptr<Child>(child).store(Child {
+            id: result.1,
+            process: error as usize,
+            job: if own_job { job } else { 0 }
+        })
+        own_job = false
+        error = child as isize
+        break
+    }
+    for stream in streams { if stream != 0 { close(stream) } }
+    if own_job { close(job) }
+    (error, if error < 0 { TheProgram } else { Nothing })
+}
+
+fn usual_place(path: usize, into: ptr<u16>) -> isize {
+    const LONGEST_USUAL: usize = 248
+    var place: [u16; PLACE_UNITS] = blank()
+    let at = addr_of_mut(mut place).cast<u16>()
+    let found = find_from_here(path, at)
+    if found < 0 { return found }
+    let (from, size) = (found as usize >> 32, found as usize & 0xffff_ffff)
+    if from == 2 {
+        into.store(b'\\' as u16)
+        into.add(1).copy_from(at.add(9), size - 7)
+        into.add(size - 6).store(0)
+        return 0
+    }
+    if size - 4 < LONGEST_USUAL {
+        into.copy_from(at.add(from + 4), size - 4)
+        into.add(size - 4).store(0)
+        return 0
+    }
+    into.copy_from(at.add(from), size)
+    into.add(1).store(b'\\' as u16)
+    into.add(size).store(0)
+    0
+}
+
+fn place_of_program(path: usize, folder: usize, folder_at: ptr<u16>, into: ptr<u16>) -> isize {
+    let bytes = int_to_ptr<u8>(path)
+    let first = bytes.load()
+    let is_whole = first == b'/' || first == b'\\' || first != 0 && bytes.add(1).load() == b':'
+    if folder == 0 || is_whole { return usual_place(path, into) }
+    var n = 0usize
+    while folder_at.add(n).load() != 0 { n += 1 }
+    var joined: [u16; PLACE_UNITS] = blank()
+    let at = addr_of_mut(mut joined).cast<u16>()
+    at.copy_from(folder_at, n)
+    at.add(n).store(b'\\' as u16)
+    let size = widen(path, at.add(n + 1), PLACE_UNITS - n - 1)
+    if size < 0 { return size }
+    at.add(n + 1 + size as usize).store(0)
+    let result = windows_call("GetFullPathNameW@kernel32", [
+        at.address(),
+        PLACE_UNITS,
+        into.address(),
+        0
+    ]) as u32 as usize
+    if result == 0 || result >= PLACE_UNITS { TOO_LONG } else { 0 }
+}
+
+const THIS_PROCESS: usize = 0xffff_ffff_ffff_ffff
+const SAME_RIGHTS: usize = 2
+
+fn duplicated(handle: usize, inherited: bool) -> usize {
+    var copy = [0usize]
+    let at = addr_of_mut(mut copy)
+    windows_call("DuplicateHandle@kernel32", [
+        THIS_PROCESS,
+        handle,
+        THIS_PROCESS,
+        at.address(),
+        0,
+        if inherited { 1 } else { 0 },
+        SAME_RIGHTS
+    ])
+    at.load()[0]
+}
+
+fn inheritable(fd: usize) -> usize {
+    let handle = handle_of(fd)
+    if handle == 0 || handle == NOWHERE { 0 } else { duplicated(handle, true) }
+}
+
+fn create_process(
+    program: usize,
+    line: usize,
+    environment: usize,
+    folder: usize,
+    streams: [usize; 3],
+    beside: usize,
+    job: usize,
+    group: usize
+) -> (isize, usize) {
+    const HANDLES: usize = 0x2_0002
+    const JOBS: usize = 0x2_000d
+    const WITH_LIST: usize = 0x8_0000
+    const WIDE_ENVIRONMENT: usize = 0x400
+    const NEW_GROUP: usize = 0x200
+    const DETACHED: usize = 8
+    const WITHOUT_WINDOW: usize = 0x800_0000
+    var list = [0usize; 32]
+    let list_at = addr_of_mut(mut list).address()
+    var size = [256usize]
+    windows_call("InitializeProcThreadAttributeList@kernel32", [
+        list_at,
+        2,
+        0,
+        addr_of_mut(mut size).address()
+    ])
+    var given = [0usize; 4]
+    var n = 0usize
+    for handle in [streams[0], streams[1], streams[2], beside] {
+        if handle == 0 { continue }
+        given[n] = handle
+        n += 1
+    }
+    let set = |what: usize, at: usize, len: usize| {
+        windows_call("UpdateProcThreadAttribute@kernel32", [list_at, 0, what, at, len, 0, 0])
+    }
+    if n > 0 { set(HANDLES, slice_ptr(given).address(), n * 8) }
+    let jobs = [job]
+    if job != 0 { set(JOBS, slice_ptr(jobs).address(), 8) }
+    var about = [0usize; 14]
+    about[0] = 112
+    about[7] = 0x100 << 32
+    about[10] = streams[0]
+    about[11] = streams[1]
+    about[12] = streams[2]
+    about[13] = list_at
+    let has_console = windows_call("GetConsoleCP@kernel32", []) as u32 != 0
+    let flags = WITH_LIST |
+        WIDE_ENVIRONMENT |
+        if group == OWN_GROUP || group == OWN_SESSION { NEW_GROUP } else { 0 } |
+        if group == OWN_SESSION { DETACHED } else if has_console { 0 } else { WITHOUT_WINDOW }
+    var made = [0usize; 3]
+    let made_at = addr_of_mut(mut made)
+    let ok = windows_call("CreateProcessW@kernel32", [
+        program,
+        line,
+        0,
+        0,
+        if n > 0 { 1 } else { 0 },
+        flags,
+        environment,
+        folder,
+        slice_ptr(about).address(),
+        made_at.address()
+    ])
+    let error = if ok as i32 == 0 { error_of_start() } else { 0 }
+    windows_call("DeleteProcThreadAttributeList@kernel32", [list_at])
+    if error < 0 { return (error, 0) }
+    close(made_at.load()[1])
+    (made_at.load()[0] as isize, made_at.load()[2] & 0xffff_ffff)
+}
+
+fn error_of_start() -> isize {
+    let code = windows_call("GetLastError@kernel32", []) as u32
+    match code {
+        193 | 216 | 740 | 1392 => DENIED
+        _ => error_of(code)
+    }
+}
+
+const FOR_WORKERS: [u16; 13] = [68, 82, 69, 65, 77, 95, 87, 79, 82, 75, 69, 82, 0]
+const TO_BE_INHERITED: [usize; 3] = [24, 0, 1]
+
+fn section_at(section: usize) -> isize {
+    const READING_AND_WRITING: usize = 6
+    address_or_error(windows_call("MapViewOfFile@kernel32", [
+        section, READING_AND_WRITING, 0, 0, 0
+    ]))
+}
+
+pub fn share_with_workers(bytes: usize) -> (isize, usize) {
+    let about = TO_BE_INHERITED
+    let section = windows_call("CreateFileMappingW@kernel32", [
+        NOWHERE,
+        slice_ptr(about).address(),
+        READ_WRITE,
+        0,
+        bytes,
+        0
+    ])
+    if section == 0 { (last_error(), 0) } else { (section_at(section as usize), section as usize) }
+}
+
+pub fn given_to_worker() -> (usize, usize, usize) {
+    let name = FOR_WORKERS
+    let name = slice_ptr(name).address()
+    var text = [0u16; 40]
+    let at = addr_of_mut(mut text)
+    let size = windows_call("GetEnvironmentVariableW@kernel32", [name, at.address(), 40]) as u32
+    if size != 32 { return (0, 0, 0) }
+    windows_call("SetEnvironmentVariableW@kernel32", [name, 0])
+    var words = [0usize; 2]
+    for i in 0..32usize {
+        words[i / 16] = words[i / 16] << 4 | (at.cast<u16>().add(i).load() as usize -% 97) & 15
+    }
+    let shared = section_at(words[0])
+    if shared < 0 { return (0, 0, 0) }
+    let (log, seat) = (words[1] & 0xffff_ffff, words[1] >> 32)
+    if seat == 0 { return (shared as usize, log, 0) }
+    word_of_process(SEAT).store(seat)
+    word_of_process(BOARD).store(shared as usize)
+    (shared as usize + ROOM_OF_BOARD, log, seat)
+}
+
+const ROOM_OF_BOARD: usize = 4096
+const ROOM_OF_SEATS: usize = 1 << 20
+
+pub fn note_test(i: usize, count: usize) {
+    word_of_process(TEST_AT_WORK).store(i + 1)
+    word_of_process(ALL_TESTS).store(count)
+    word_of_process(CALLS_OF_TEST).store(0)
+}
+
+pub fn next_call_of_test() -> usize {
+    let calls = word_of_process(CALLS_OF_TEST)
+    calls.store(calls.load() + 1)
+    calls.load()
+}
+
+pub fn seat() -> (usize, usize) { (word_of_process(BOARD).load(), word_of_process(SEAT).load()) }
+
+pub fn board_for_seats(bytes: usize) -> (usize, usize) {
+    let (test, count) = (word_of_process(TEST_AT_WORK).load(), word_of_process(ALL_TESTS).load())
+    if test == 0 || bytes > ROOM_OF_BOARD || count > ROOM_OF_SEATS / 64 { return (0, 0) }
+    let (shared, section) = share_with_workers(ROOM_OF_SEATS)
+    if shared < 0 { return (0, 0) }
+    int_to_ptr<usize>(shared as usize + ROOM_OF_BOARD).add(1).store(test)
+    (shared as usize, section)
+}
+
+pub fn start_seat(section: usize, seat: usize) -> isize {
+    let log = inheritable(2)
+    let child = start_worker(section, log | seat << 32)
+    if log != 0 { close(log) }
+    child
+}
+
+pub fn start_worker(section: usize, words: usize) -> isize {
+    let log = words & 0xffff_ffff
+    let name = FOR_WORKERS
+    let name = slice_ptr(name).address()
+    var text = [0u16; 40]
+    for i in 0..32usize {
+        let word = if i < 16 { section } else { words }
+        text[i] = 97 + (word >> (60 - i % 16 * 4) & 15) as u16
+    }
+    var place: [u16; PLACE_UNITS] = blank()
+    let at = addr_of_mut(mut place).address()
+    windows_call("GetModuleFileNameW@kernel32", [0, at, PLACE_UNITS])
+    let line = windows_call("GetCommandLineW@kernel32", []) as usize
+    windows_call("SetEnvironmentVariableW@kernel32", [name, slice_ptr(text).address()])
+    let (input, output) = (inheritable(0), inheritable(1))
+    let made = create_process(at, line, 0, 0, [input, output, log], section, 0, 0)
+    windows_call("SetEnvironmentVariableW@kernel32", [name, 0])
+    if input != 0 { close(input) }
+    if output != 0 { close(output) }
+    made.0
+}
+
+pub fn wait_for_worker(workers: [isize], code: usize) -> isize {
+    var handles = [0usize; MOST_HANDLES]
+    var n = 0usize
+    for worker in workers {
+        if worker <= 0 || n == MOST_HANDLES { continue }
+        handles[n] = worker as usize
+        n += 1
+    }
+    if n == 0 { return NOT_FOUND }
+    let first = windows_call("WaitForMultipleObjects@kernel32", [
+        n,
+        slice_ptr(handles).address(),
+        0,
+        0xffff_ffff
+    ]) as u32 as usize
+    if first >= n { return last_error() }
+    windows_call("GetExitCodeProcess@kernel32", [handles[first], code])
+    close(handles[first])
+    handles[first] as isize
+}
+
+pub fn hidden_file() -> isize {
+    const READING_AND_APPENDING: usize = 0x8010_0004
+    const ONLY_NEW: usize = 1
+    const GONE_WHEN_CLOSED: usize = 0x400_0100
+    var place: [u16; PLACE_UNITS] = blank()
+    let at = addr_of_mut(mut place).cast<u16>()
+    let size = windows_call("GetTempPathW@kernel32", [PLACE_UNITS - 32, at.address()]) as u32
+    if size == 0 || size as usize > PLACE_UNITS - 32 { return NOT_FOUND }
+    var word = [0u64]
+    let random_at = addr_of_mut(mut word)
+    random(random_at.address(), 8)
+    for i in 0..16usize {
+        at.add(size as usize + i).store(97 + (random_at.load()[0] >> (i * 4) as u32 & 15) as u16)
+    }
+    at.add(size as usize + 16).store(0)
+    let about = TO_BE_INHERITED
+    address_or_error(
+        windows_call("CreateFileW@kernel32", [
+            at.address(),
+            READING_AND_APPENDING,
+            SHARED_WITH_ALL,
+            slice_ptr(about).address(),
+            ONLY_NEW,
+            GONE_WHEN_CLOSED,
+            0
+        ]) +% 1
+    ) -% 1
+}
+
+pub fn watch_child(child: usize) -> isize {
+    let handle = duplicated(child_at(child).process, false)
+    if handle == 0 { last_error() } else { handle as isize }
+}
+
+const MARK_OF_SIGNAL: u32 = 0x2d5e_a000
+
+fn status_of(code: u32) -> usize {
+    if code & 0xffff_ff00 == MARK_OF_SIGNAL { return (code & 127) as usize }
+    match code {
+        0xc000_0005 | 0xc000_00fd => 11
+        0xc000_001d => 4
+        0xc000_0094 | 0xc000_0095 => 8
+        0xc000_013a => 2
+        0xc000_0409 => 6
+        _ => ((code & 0xff_ffff) << 8) as usize
+    }
+}
+
+pub fn has_ended(child: usize, status: usize, usage: usize, waits: bool) -> isize {
+    let process = child_at(child).process
+    if waits { wait_for(process) } else if !is_signaled(process) { return 0 }
+    var code = [0u32; 2]
+    windows_call("GetExitCodeProcess@kernel32", [process, addr_of_mut(mut code).address()])
+    int_to_ptr<u32>(status).store(status_of(addr_of(code).load()[0]) as u32)
+    var times = [0u64; 4]
+    let at = addr_of_mut(mut times).address()
+    windows_call("GetProcessTimes@kernel32", [process, at, at + 8, at + 16, at + 24])
+    let times = addr_of(times).load()
+    let into = int_to_ptr<u64>(usage)
+    for (place, ticks) in [(0usize, times[3]), (2, times[2])] {
+        into.add(place).store(ticks / 10_000_000)
+        into.add(place + 1).store(ticks % 10_000_000 / 10)
+    }
+    var counters = [0usize; 10]
+    counters[0] = 80
+    windows_call("K32GetProcessMemoryInfo@kernel32", [
+        process,
+        addr_of_mut(mut counters).address(),
+        80
+    ])
+    into.add(4).store((addr_of(counters).load()[1] / 1024) as u64)
+    let_go(child)
+    1
+}
+
+pub fn tell_process(child: usize, whole_group: bool, signal: usize) -> isize {
+    const BREAK: usize = 1
+    let known = child_at(child)
+    if is_signaled(known.process) { return 0 }
+    match signal {
+        2 | 15 if whole_group => {
+            let ok = windows_call("GenerateConsoleCtrlEvent@kernel32", [BREAK, known.id])
+            if ok as i32 != 0 { return 0 }
+        }
+        19 | 20 => return checked(windows_call("NtSuspendProcess@ntdll", [known.process]))
+        18 => return checked(windows_call("NtResumeProcess@ntdll", [known.process]))
+        2 | 9 | 15 | 1 | 3 => {}
+        _ => return -95
+    }
+    let code = MARK_OF_SIGNAL as usize | signal
+    if whole_group && known.job != 0 {
+        return done(windows_call("TerminateJobObject@kernel32", [known.job, code]))
+    }
+    done(windows_call("TerminateProcess@kernel32", [known.process, code]))
+}
+
+pub fn read_settings(into: usize) -> isize {
+    let modes = int_to_ptr<u64>(into)
+    let input = mode_of_console(handle_of(0)) else { return -25 }
+    modes.store(input as u64)
+    modes.add(1).store(mode_of_console(handle_of(1)).or(0) as u64)
+    0
+}
+
+pub fn write_settings(from: usize) -> isize {
+    let modes = int_to_ptr<u64>(from)
+    let result =
+        done(windows_call("SetConsoleMode@kernel32", [handle_of(0), modes.load() as usize]))
+    if result < 0 { return result }
+    let out = modes.add(1).load() as usize
+    if out != 0 { windows_call("SetConsoleMode@kernel32", [handle_of(1), out]) }
+    0
+}
+
+pub fn wait_for_input(fd: usize, millis: usize) -> isize {
+    const MOST_RECORDS: usize = 32
+    const SIZE_OF_RECORD: usize = 20
+    let handle = handle_of(fd)
+    if !is_console(fd, handle) { return 1 }
+    if atomic_load(word_of_process(REST_OF_STREAM + fd)) != 0 { return 1 }
+    let end = steady_nanos() + millis as u64 * 1_000_000
+    loop {
+        let left = (end -| steady_nanos() + 999_999) / 1_000_000
+        let result = windows_call("WaitForSingleObject@kernel32", [handle, left as usize]) as i32
+        if result != 0 { return if result == 0x102 { 0 } else { last_error() } }
+        var records: [u32; 160] = blank()
+        let at = addr_of_mut(mut records).address()
+        var count = [0u32; 2]
+        let count_at = addr_of_mut(mut count)
+        windows_call("PeekConsoleInputW@kernel32", [handle, at, MOST_RECORDS, count_at.address()])
+        let n = count_at.load()[0] as usize
+        for i in 0..n {
+            let record = int_to_ptr<u32>(at + i * SIZE_OF_RECORD)
+            let has_text = int_to_ptr<u16>(record.address() + 14).load() != 0
+            if record.load() as u16 == 1 && record.add(1).load() != 0 && has_text { return 1 }
+        }
+        windows_call("ReadConsoleInputW@kernel32", [handle, at, max(n, 1), count_at.address()])
+    }
+}

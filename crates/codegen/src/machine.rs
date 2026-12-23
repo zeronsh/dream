@@ -148,6 +148,9 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn args(conv: Conv, params: &[Param]) -> Assignment;
     fn rets(conv: Conv, tys: &[Type]) -> Assignment;
     fn clobbered_by(conv: Conv) -> RegSet;
+    fn also_saved(_: Conv) -> RegSet {
+        RegSet::default()
+    }
     fn reads_flags(i: &MInst<Self>) -> bool;
     fn writes_flags(i: &MInst<Self>) -> bool;
     fn is_term(i: &MInst<Self>) -> bool;

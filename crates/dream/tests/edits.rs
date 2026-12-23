@@ -504,6 +504,9 @@ fn build_with(mut compiler: Command, dir: &Path, how: &[&str], cache: &str, outp
     }
     let Output { status, stderr, .. } = compiler.args(&args).output().unwrap();
     let program = (how[0] != "check" && status.success()).then(|| std::fs::read(&path).unwrap_or_else(|e| panic!("{e}: {} after {args:?} succeeded\n{}", path.display(), String::from_utf8_lossy(&stderr))));
+    if cfg!(windows) {
+        wait_for_new_states(dir);
+    }
     let text = String::from_utf8(stderr).unwrap();
     let (table, rest) = text.find("phase  ").map_or(("", ""), |at| text[at..].split_at(text[at..].find("\ntotal").and_then(|t| Some(t + 1 + text[at + t + 1..].find('\n')? + 1)).unwrap()));
     let diagnostics = format!("{}{rest}", &text[..text.len() - table.len() - rest.len()]);
@@ -519,6 +522,9 @@ fn seen_in_the_editor(mut compiler: Command, dir: &Path, sources: &Sources, is_k
     let mut child = compiler.args(EDITOR).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(job.to_string().as_bytes()).unwrap();
     let Output { status, stdout, stderr } = child.wait_with_output().unwrap();
+    if cfg!(windows) {
+        wait_for_new_states(dir);
+    }
     let mut lines: Vec<&str> = std::str::from_utf8(&stdout).unwrap().lines().collect();
     let count = lines.len();
     lines.retain(|l| !l.ends_with("\"done\":false}"));
@@ -622,7 +628,19 @@ fn remove(dir: &Path) {
 
 fn wait_for_new_states(dir: &Path) {
     let files = ["store", ".dream/store"].iter().flat_map(|d| std::fs::read_dir(dir.join(d))).flatten().flatten().map(|e| e.path());
-    files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| _ = std::fs::File::open(p).map(|f| f.lock()));
+    files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| {
+        const ROUNDS_WITHOUT_A_WRITER: usize = 400;
+        let mut free = 0;
+        while let Ok(file) = std::fs::File::open(&p)
+            && file.lock().is_ok()
+            && cfg!(windows)
+            && free < ROUNDS_WITHOUT_A_WRITER
+        {
+            free += 1;
+            drop(file);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    });
 }
 
 fn in_a_file(edit: impl Fn(&mut Rng, &str) -> String + Sync) -> impl Fn(&mut Rng, &mut Sources) + Sync {
@@ -1525,7 +1543,7 @@ fn a_damaged_state_is_not_used() {
         save(&dir, &vec![("main.dream".into(), LIVELY.to_owned())]);
         build(&dir, MODES[0], "--cache=store", "program");
         wait_for_new_states(&dir);
-        let states: Vec<PathBuf> = std::fs::read_dir(dir.join("store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.to_str().unwrap().contains("/state-")).collect();
+        let states: Vec<PathBuf> = std::fs::read_dir(dir.join("store")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("state-")).collect();
         assert!(!states.is_empty());
         for state in states {
             std::fs::File::open(&state).unwrap().lock_shared().unwrap();

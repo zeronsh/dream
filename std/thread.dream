@@ -1,6 +1,6 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
-    call_addr, fn_addr, int_to_ptr, is_associative, publish, slice_ptr, thread_ptr
+    call_addr, fn_addr, int_to_ptr, is_associative, on_windows, publish, slice_ptr, thread_ptr
 }
 use std.option.Option
 use std.rt.{cpu_count, map_memory, unmap_memory}
@@ -54,23 +54,30 @@ pub fn end_of_thread(block: usize) {
     sys.wait_for_thread(block)
     let guard = sys.guard_bytes()
     unmap_memory(int_to_ptr<usize>(block).add(SCRATCH_START_WORD).load(), HELPER_SCRATCH_BYTES)
-    let base = block + SIGNAL_BYTES - HELPER_STACK_BYTES - guard
-    unmap_memory(base, HELPER_STACK_BYTES + SIGNAL_BYTES + 2 * guard)
+    let own = own_stack(HELPER_STACK_BYTES)
+    let base = block + SIGNAL_BYTES - own - guard
+    unmap_memory(base, own + SIGNAL_BYTES + 2 * guard)
+}
+
+fn own_stack(bytes: usize) -> usize {
+    if on_windows() { SIGNAL_BYTES } else { bytes }
 }
 
 fn prepare_thread(code: usize, arg: usize, stack_bytes: usize, scratch_bytes: usize) -> usize {
     let guard = sys.guard_bytes()
-    let reserved = sys.map_reserved(stack_bytes + SIGNAL_BYTES + 2 * guard)
+    let own = own_stack(stack_bytes)
+    let size = own + SIGNAL_BYTES + 2 * guard
+    let reserved = if on_windows() { sys.map_private(size) } else { sys.map_reserved(size) }
     if sys.failed(reserved) { return 0 }
     let base = reserved as usize
     let scratch_reserved = sys.map_reserved(scratch_bytes)
     if sys.failed(scratch_reserved) {
-        unmap_memory(base, stack_bytes + SIGNAL_BYTES + 2 * guard)
+        unmap_memory(base, size)
         return 0
     }
     let scratch = scratch_reserved as usize
     sys.forbid(base, guard)
-    let block_at = base + stack_bytes + guard - SIGNAL_BYTES
+    let block_at = base + own + guard - SIGNAL_BYTES
     let middle = scratch + scratch_bytes / 2
     let limit = scratch + scratch_bytes - guard
     sys.forbid(middle - guard, guard)
@@ -91,10 +98,16 @@ fn prepare_thread(code: usize, arg: usize, stack_bytes: usize, scratch_bytes: us
     let given = block.add(24)
     given.store(code)
     given.add(1).store(arg)
-    let started = sys.start_thread(base + guard, block_at, fn_addr(enter_thread), given.address())
+    let started = sys.start_thread(
+        base + guard,
+        stack_bytes,
+        block_at,
+        fn_addr(enter_thread),
+        given.address()
+    )
     if started { return block_at }
     unmap_memory(scratch, scratch_bytes)
-    unmap_memory(base, stack_bytes + SIGNAL_BYTES + 2 * guard)
+    unmap_memory(base, size)
     0
 }
 

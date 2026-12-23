@@ -1,3 +1,5 @@
+#[cfg(not(target_os = "linux"))]
+mod compared;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -6,20 +8,23 @@ pub use linux::*;
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+pub use unix::*;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;
 
-pub fn give_way() {
-    const THIS_PROCESS: i32 = 0;
-    const LEAST: i32 = 19;
-    unsafe { setpriority(THIS_PROCESS, 0, LEAST) };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Facts {
+    pub is_file: bool,
+    pub is_folder: bool,
+    pub device: u64,
+    pub inode: u64,
+    pub links: u64,
+    pub size: u64,
+    pub modified: (i64, i64),
+    pub changed: (i64, i64),
 }
-
-unsafe extern "C" {
-    fn setpriority(which: i32, who: u32, priority: i32) -> i32;
-    pub(crate) fn mmap(at: *mut u8, len: usize, protection: i32, flags: i32, file: i32, offset: i64) -> *mut u8;
-    pub(crate) fn munmap(at: *mut u8, len: usize) -> i32;
-}
-pub(crate) const READ: i32 = 1;
-pub(crate) const READ_WRITE: i32 = 3;
-pub(crate) const SHARED: i32 = 0x1;
-pub(crate) const PRIVATE: i32 = 0x2;
-pub(crate) const FIXED: i32 = 0x10;

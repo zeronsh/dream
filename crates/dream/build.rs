@@ -22,13 +22,18 @@ fn main() {
             println!("cargo::rustc-link-arg-bins=-Wl,--wrap={registration}");
         }
     }
+    let is_msvc = std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc");
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+        let options: &[&str] = if is_msvc { &["/DYNAMICBASE:NO", "/FIXED"] } else { &["-Wl,--disable-dynamicbase"] };
+        options.iter().for_each(|option| println!("cargo::rustc-link-arg-bins={option}"));
+    }
     let root = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..").canonicalize().unwrap();
     let mut files = vec![];
     collect(&root.join("std"), &mut files);
     let mut modules: Vec<(String, String, PathBuf)> = files
         .into_iter()
         .map(|file| {
-            let relative = file.strip_prefix(&root).unwrap().to_str().unwrap().to_owned();
+            let relative = file.strip_prefix(&root).unwrap().to_str().unwrap().replace('\\', "/");
             (relative.trim_end_matches(".dream").replace('/', "."), relative, file)
         })
         .collect();

@@ -1,4 +1,5 @@
 use crate::cli::Options;
+use crate::process::{kill_group, memory_is_short, on_its_own, status_of};
 use dream_ast::{ExprKind, StmtKind};
 use dream_base::par::par_map;
 use dream_base::{SourceMap, Span};
@@ -6,7 +7,6 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::File;
 use std::ops::Range;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
@@ -16,13 +16,8 @@ const LONGEST: Duration = Duration::from_secs(120);
 const LEAST_WAIT: Duration = Duration::from_secs(2);
 const MOST_COPIED: u64 = 32 << 20;
 const BETWEEN_LOOKS: u32 = 64;
-const KILL: i32 = 9;
 const DEFAULTS: [&str; 6] = ["{}", "0", "\"\"", "[]", "false", "None"];
 const LEFT_OUT: [&str; 4] = [".dream", ".git", "target", "node_modules"];
-
-unsafe extern "C" {
-    safe fn kill(pid: i32, signal: i32) -> i32;
-}
 
 type Edit = Vec<(Range<usize>, String)>;
 
@@ -66,18 +61,17 @@ fn run_in(place: &Path, command: &[OsString], patience: Duration) -> Result<Ran,
     let failed = |e: std::io::Error| format!("cannot run {}: {e}", command[0].display());
     let out = File::create(&said).map_err(failed)?;
     let mut c = Command::new(&command[0]);
-    c.args(&command[1..]).current_dir(place).stdin(std::process::Stdio::null()).stdout(out.try_clone().map_err(failed)?).stderr(out).process_group(0);
-    let mut child = c.spawn().map_err(failed)?;
+    c.args(&command[1..]).current_dir(place).stdin(std::process::Stdio::null()).stdout(out.try_clone().map_err(failed)?).stderr(out);
+    let mut child = on_its_own(&mut c).spawn().map_err(failed)?;
     let began = Instant::now();
     let mut looks = 0u32;
     let status = loop {
         if let Some(status) = child.try_wait().map_err(failed)? {
-            use std::os::unix::process::ExitStatusExt;
-            break Some(status.code().unwrap_or(128 + status.signal().unwrap_or(0)));
+            break Some(status_of(status));
         }
         looks += 1;
         if began.elapsed() > patience || looks % BETWEEN_LOOKS == 0 && memory_is_short() {
-            kill(-(child.id() as i32), KILL);
+            kill_group(&mut child);
             let _ = child.wait();
             break None;
         }
@@ -85,12 +79,6 @@ fn run_in(place: &Path, command: &[OsString], patience: Duration) -> Result<Ran,
     };
     let bytes = std::fs::read(&said).unwrap_or_default();
     Ok(Ran { status, text: String::from_utf8_lossy(&bytes).into_owned() })
-}
-
-fn memory_is_short() -> bool {
-    let text = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
-    let field = |name: &str| text.lines().find_map(|l| l.strip_prefix(name)?.split_whitespace().next()?.parse::<u64>().ok());
-    matches!((field("MemAvailable:"), field("MemTotal:")), (Some(left), Some(all)) if left < all / 8)
 }
 
 fn essence(text: &str) -> Option<String> {

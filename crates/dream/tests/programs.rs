@@ -15,6 +15,7 @@ struct Expectation {
     stdout: Option<String>,
     stderr: Vec<String>,
     errors: Vec<(String, usize)>,
+    needs_unix: bool,
 }
 
 impl Expectation {
@@ -28,6 +29,7 @@ impl Expectation {
             let (head, body) = section.split_once('\n').unwrap_or((section, ""));
             let (key, value) = head.split_once(' ').unwrap_or((head, ""));
             match key {
+                "unix" => e.needs_unix = true,
                 "exit" => e.exit = value.trim().parse().expect("exit needs a number"),
                 "args" => e.args = value.split_whitespace().map(str::to_owned).collect(),
                 "stdin" => e.stdin = body.into(),
@@ -73,7 +75,6 @@ struct Ran {
 
 fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
     use std::io::{Seek, Write};
-    use std::os::unix::process::ExitStatusExt;
     let mut input = tempfile();
     input.write_all(stdin.as_bytes()).unwrap();
     input.rewind().unwrap();
@@ -85,8 +86,12 @@ fn execute(program: &Path, args: &[&str], stdin: &str) -> Ran {
             r => break r.unwrap(),
         }
     };
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(&output.status);
+    #[cfg(windows)]
+    let signal = None::<i32>;
     Ran {
-        exit: output.status.code().unwrap_or_else(|| 128 + output.status.signal().unwrap()),
+        exit: output.status.code().unwrap_or_else(|| 128 + signal.unwrap()),
         stdout: String::from_utf8_lossy(&output.stdout).into(),
         stderr: String::from_utf8_lossy(&output.stderr).into(),
     }
@@ -135,6 +140,9 @@ fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict
     let e = Expectation::parse(&std::fs::read_to_string(path.with_extension("expect")).unwrap());
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
     let tag = relative.replace('/', "-");
+    if cfg!(windows) && e.needs_unix {
+        return Verdict::Passed;
+    }
     let mut pending = false;
     for mode in &modes(wanted) {
         let output = scratch().join(format!("{tag}{mode}"));
@@ -403,6 +411,7 @@ fn emits(path: &Path) -> Verdict {
 }
 
 #[test]
+#[cfg_attr(windows, ignore)]
 fn emitted_code() {
     summarize("checks of emitted code", &cases("tests/emit", "dream", true), emits);
 }

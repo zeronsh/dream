@@ -1,19 +1,28 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, call_addr, cycle_count, fn_addr, int_to_ptr, publish, size_of, slice_ptr,
-    on_arm, on_libc, on_macos, stack_need, switch_stack, thread_ptr
+    addr_of, addr_of_mut, blank, call_addr, cycle_count, fn_addr, int_to_ptr, publish, size_of,
+    slice_ptr, on_arm, on_libc, on_macos, on_windows, stack_need, switch_stack, thread_ptr
 }
 use std.cells.close_cells
 use std.dice.roll_at
 use std.os.IoError
 use std.crew.{
-    Errand, HEARS_BELL, Slip, bell_of, close_inbox, errand_at, falls_asleep, has_bell, nap,
-    new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
+    Errand, HEARS_BELL, Slip, bell_of, break_off, close_inbox, errand_at, falls_asleep, has_bell,
+    nap, new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
 }
-use std.ring.{FOREVER, ONLY_DATA, OPEN, POLL, Request, Ring, SEND, SYNC, WHOLE, WRITE, WRITE_PARTS}
+use std.port
+use std.port.Operation
+use std.ring.{
+    AT_ITS_PLACE, READ, FOREVER, ONLY_DATA, OPEN, POLL, RECEIVE, Request, Ring, SEND, SYNC, WHOLE,
+    WRITE, WRITE_PARTS
+}
 use std.rt.{c_str, env_block, map_memory, unmap_memory}
 use std.sync.Confined
 use std.sys
 use std.time.{Duration, Instant, seconds}
+use std.windows.{
+    Clock, MOST_ARRIVALS, is_bell_at, new_packet, open_port, operation_at, tie_to_port, untie,
+    wait_on_port
+}
 
 const CURRENT_WORD: usize = 3
 const LOOP_WORD: usize = 4
@@ -138,6 +147,9 @@ pub struct Loop {
     bell_is_heard: bool = false
     resting: usize = 0
     cells: usize = 0
+    port: usize = 0
+    port_number: u32 = 0
+    port_clock: Clock = Clock {}
 }
 
 @inline
@@ -240,6 +252,10 @@ fn meld(a: usize, b: usize) -> usize {
 
 fn now_nanos() -> u64 {
     sys.nanos(Steady)
+}
+
+fn stacks(bytes: usize) -> usize {
+    if on_windows() { map_memory(bytes) } else { reserve(bytes) }
 }
 
 fn reserve(bytes: usize) -> usize {
@@ -443,7 +459,8 @@ impl Loop {
     fn hear_bell(mut self) {
         if self.bell_is_heard { return }
         self.bell_is_heard = true
-        if !has_bell(self.inbox) { panic("the system cannot wake a waiting thread") }
+        if !has_bell(self.inbox, self.port) { panic("the system cannot wake a waiting thread") }
+        if on_windows() { return }
         let bell = bell_of(self.inbox) as i32
         if self.driver is Completion {
             self.ring.submit(Request { code: POLL, fd: bell, flags: 1 }, BELL)
@@ -453,9 +470,32 @@ impl Loop {
     }
     fn send_out(mut self, at: usize) -> bool {
         if self.inbox == 0 { self.inbox = new_inbox() }
-        has_bell(self.inbox) && send_errand(self.inbox, at)
+        has_bell(self.inbox, self.port) && send_errand(self.inbox, at)
+    }
+    fn take_from_port(mut self, limit: u64) -> bool {
+        var arrivals: [usize; MOST_ARRIVALS * 4] = blank()
+        let at = addr_of_mut(mut arrivals).address()
+        let count = wait_on_port(self.port, mut self.port_clock, at, limit)
+        var any = false
+        for i in 0..count {
+            if is_bell_at(at, i) {
+                self.bell_is_heard = false
+                continue
+            }
+            let operation = operation_at(at, i)
+            if operation == 0 { continue }
+            let owner = int_to_ptr<Operation>(operation).peek().owner
+            let f = fiber_at(owner)
+            if f.peek().phase != UNDER_WAY { continue }
+            addr_of(f.place().phase).store(COMPLETE)
+            self.watching -= 1
+            self.wake(owner)
+            any = true
+        }
+        any
     }
     fn take_completions(mut self, limit: u64) -> bool {
+        if on_windows() { return self.take_from_port(limit) }
         self.ring.exchange(limit)
         var any = false
         while self.ring.next() is Some(done) {
@@ -515,6 +555,14 @@ impl Loop {
     }
     @noinline
     fn choose_driver(mut self) {
+        if on_windows() {
+            let (port, number) = open_port()
+            if port < 0 { panic("the system has no more queues of events") }
+            self.port = port as usize
+            self.port_number = number
+            self.driver = Completion
+            return
+        }
         if !on_macos() {
             if !self.prefers_epoll && !epoll_is_wanted() && self.ring.open() {
                 self.driver = Completion
@@ -545,7 +593,12 @@ impl Loop {
             self.events = 0
             self.watches = 0
         }
-        if self.driver is Completion { self.ring.close() }
+        if self.driver is Completion && !on_windows() { self.ring.close() }
+        if on_windows() && self.port != 0 {
+            self.port_clock.end()
+            sys.close(self.port)
+            self.port = 0
+        }
         self.driver = Undecided
         while self.blocks != 0 {
             let header = int_to_ptr<usize>(self.blocks)
@@ -559,7 +612,7 @@ impl Loop {
     }
     fn stack_for(mut self, need: usize) -> (usize, u32) {
         let known = need > 0
-        let wanted = if known { need + if on_arm() { 1024 } else { 512 } } else { UNKNOWN_STACK }
+        let wanted = if known { need + room_beyond_need() } else { UNKNOWN_STACK }
         let class = max(64 - (wanted - 1).leading_zeros(), 12)
         let slot = (class - 12 + if known { 0 } else { 16 }) as usize
         let size = 1usize << class
@@ -571,7 +624,7 @@ impl Loop {
         if !known { return (self.new_stack(), class | 64) }
         let page = sys.guard_bytes()
         let bytes = page + size * STACKS_AT_ONCE
-        let start = reserve(bytes)
+        let start = stacks(bytes)
         self.keep_block(start, start, bytes)
         let block = start + page
         for i in 1..STACKS_AT_ONCE {
@@ -585,7 +638,7 @@ impl Loop {
         let page = sys.guard_bytes()
         if self.uncut[0] == self.uncut[1] {
             let bytes = (UNKNOWN_STACK + page) * min(max(self.stacks, 1), 64)
-            let start = reserve(bytes + page)
+            let start = stacks(bytes + page)
             self.uncut = [start, start + bytes]
             self.new_guard()
             self.keep_block(start + bytes, start, bytes + page)
@@ -612,6 +665,12 @@ impl Loop {
         int_to_ptr<usize>(memory + (1usize << class) - 8).store(self.free_stacks[slot])
         self.free_stacks[slot] = memory
     }
+}
+
+@inline
+fn room_beyond_need() -> usize {
+    const FOR_REPORTS_OF_FAULTS: usize = 12288
+    if on_windows() { FOR_REPORTS_OF_FAULTS } else if on_arm() { 1024 } else { 512 }
 }
 
 @inline
@@ -876,6 +935,8 @@ impl Loop {
             self.complete(me, sys.cancelled())
         } else if self.inbox != 0 && take_back(self.inbox, errand.address()) {
             self.complete(me, sys.cancelled())
+        } else if on_windows() && request.waits_for_others() {
+            break_off(self.inbox, errand.address())
         }
     }
 }
@@ -911,7 +972,8 @@ fn begin_with(
     let at = memory + (1usize << (class & 63)) - 256
     let info_at = at - 32 - room
     int_to_ptr<u8>(at - room).copy_from(int_to_ptr<u8>(kept), kept_len)
-    let first = sys.prepare_stack(info_at, fn_addr(enter_task))
+    let first =
+        sys.prepare_stack(info_at, memory, memory + (1usize << (class & 63)), fn_addr(enter_task))
     let f = fiber_at(at)
     let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
     let lent = fiber_at(current()).peek().scratch_start
@@ -1133,6 +1195,10 @@ pub fn wait_ready(fd: i32, writing: bool)
     }
     stop_if_cancelled()?
     l.change(|mut s| s.start_driver())
+    if on_windows() {
+        let watched = [fd as u32 as u64 | 1 << 32]
+        return wait_for_handles(slice_ptr(watched).address(), 1)?
+    }
     let result = if l.peek().driver is Completion {
         wait_on_ring(l, fd, writing)
     } else {
@@ -1158,13 +1224,20 @@ pub fn wait_ready_within(fd: i32, writing: bool, limit: u64) -> bool
         let watched = [fd as u32 as u64 | (if writing { 4u64 } else { 1 }) << 32]
         return wait_for_any(slice_ptr(watched).address(), 1, limit)? > 0
     }
+    within_limit(limit, || wait_ready(fd, writing)?)?
+}
+
+fn within_limit(limit: u64, wait: once fn() fails IoError) -> bool
+    fails IoError
+{
+    let l = active_loop()
     stop_if_cancelled()?
     let depth = enter_scope()
     let deadline = l.peek().now() +| max(limit, 1)
     var timer = Timer { deadline, fiber: current(), depth }
     let at = addr_of_mut(mut timer).address()
     l.change(|mut s| s.add_timer(at))
-    let outcome = try wait_ready(fd, writing)
+    let outcome = try wait()
     l.change(|mut s| s.drop_timer(at))
     let late = leave_scope(depth)
     if outcome is Ok(_) { return true }
@@ -1192,6 +1265,12 @@ pub fn wait_for_any(watched: usize, count: usize, limit: u64) -> usize
         if n < 0 && n != sys.INTERRUPTED { fail IoError.from_errno(-n as i32) }
         if waits_here {
             if n == 0 { return 0 }
+            continue
+        }
+        if on_windows() {
+            let left = if end == FOREVER { FOREVER } else { end -| now_nanos() }
+            if left == 0 { return 0 }
+            within_limit(left, || wait_for_handles(watched, count)?)?
             continue
         }
         let queue = sys.create_events()
@@ -1243,12 +1322,14 @@ pub fn resume_cancelling(cut: u32) {
 pub fn perform(request: Request) -> isize {
     if is_cancelled() { return sys.cancelled() }
     let l = active_loop()
-    if l.peek().others == 0 && l.peek().timers == 0 {
+    if !on_windows() && l.peek().others == 0 && l.peek().timers == 0 {
         let result = request.at_length()
         if result != sys.again() && result != sys.in_progress() { return result }
     }
     l.change(|mut s| s.start_driver())
-    let result = if l.peek().driver is Completion {
+    let result = if on_windows() {
+        on_port(l, request)
+    } else if l.peek().driver is Completion {
         on_ring(l, request)
     } else {
         by_readiness(l, request)
@@ -1264,6 +1345,94 @@ pub fn perform(request: Request) -> isize {
 fn is_scratch(at: usize) -> bool {
     let start = thread_ptr().add(11).load()
     at -% start < thread_ptr().add(2).load() - start
+}
+
+fn is_text_of_task(request: Request) -> bool {
+    let at = if request.code == RECEIVE || request.code == SEND {
+        request.at
+    } else {
+        request.payload
+    }
+    is_scratch(at)
+}
+
+fn on_port(l: ptr<Loop>, request: Request) -> isize {
+    if !is_text_of_task(request) { return operate(l, request) }
+    let is_plain = request.code == RECEIVE || request.code == SEND
+    let whole = if is_plain { request.len } else { port.length_of_message(request.at) }
+    let len = min(whole, 65536)
+    let from = if is_plain { request.at } else { request.payload }
+    let (memory, class) = l.change(|mut s| s.stack_for(max(len, 1)))
+    var moved = request.again()
+    if is_plain {
+        moved.at = memory
+        moved.len = len
+    } else {
+        moved.payload = memory
+    }
+    if request.writes() { int_to_ptr<u8>(memory).copy_from(int_to_ptr<u8>(from), len) }
+    let result = operate(l, moved)
+    if !request.writes() && result > 0 {
+        int_to_ptr<u8>(from).copy_from(int_to_ptr<u8>(memory), min(result as usize, len))
+    }
+    l.change(|mut s| s.free_stack(memory, class))
+    result
+}
+
+fn operate(l: ptr<Loop>, request: Request) -> isize {
+    let me = current()
+    let f = fiber_at(me)
+    loop {
+        var operation = Operation { owner: me }
+        let at = addr_of_mut(mut operation)
+        let result = port.start(l.peek().port, l.peek().port_number, request, at)
+        if result != port.STARTED { return result }
+        addr_of(f.place().phase).store(UNDER_WAY)
+        l.change(|mut s| s.watching += 1)
+        var asked = false
+        while f.peek().phase == UNDER_WAY {
+            if is_cancelled() && !asked {
+                asked = true
+                port.stop(request, at)
+            }
+            suspend()
+        }
+        addr_of(f.place().phase).store(0)
+        let result = port.finish(request, at)
+        if result != sys.cancelled() || is_cancelled() { return result }
+    }
+}
+
+fn wait_for_handles(watched: usize, count: usize)
+    fails IoError
+{
+    let l = active_loop()
+    let me = current()
+    let f = fiber_at(me)
+    let entries = int_to_ptr<u64>(watched)
+    l.change(|mut s| s.start_driver())
+    var operation = Operation { owner: me }
+    let place = addr_of_mut(mut operation).address()
+    var packets: [usize; 64] = [0; 64]
+    let at = addr_of_mut(mut packets).cast<usize>()
+    if count > 64 { fail NotSupported }
+    addr_of(f.place().phase).store(UNDER_WAY)
+    l.change(|mut s| s.watching += 1)
+    for i in 0..count {
+        let entry = entries.add(i).load()
+        if entry as i32 < 0 { continue }
+        at.add(i).store(new_packet())
+        tie_to_port(at.add(i).load(), l.peek().port, entry as u32 as usize, place)
+    }
+    while f.peek().phase == UNDER_WAY && !is_cancelled() { suspend() }
+    if f.peek().phase == UNDER_WAY { l.change(|mut s| s.watching -= 1) }
+    addr_of(f.place().phase).store(0)
+    for i in 0..count {
+        if at.add(i).load() == 0 { continue }
+        untie(at.add(i).load())
+        sys.close(at.add(i).load())
+    }
+    stop_if_cancelled()?
 }
 
 fn on_ring(l: ptr<Loop>, request: Request) -> isize {
@@ -1703,7 +1872,7 @@ impl TaskIo {
         if self.at != NOT_STARTED {
             panic("tasks of one `Io` handler cannot be used while another one is running")
         }
-        let block = reserve(DESK_BYTES)
+        let block = if on_windows() { map_memory(DESK_BYTES) } else { reserve(DESK_BYTES) }
         let at = block + DESK_BYTES - ((size_of<Scheduler>() + 63) & ~63)
         self.at = at
         let s = int_to_ptr<Scheduler>(at)
@@ -1719,7 +1888,7 @@ impl TaskIo {
                 prefers_epoll: self.manner is OnEpoll,
                 is_virtual: self.manner is WithFakeTime,
                 dice: self.dice,
-                desk: sys.prepare_stack(at, fn_addr(serve_desk))
+                desk: sys.prepare_stack(at, block, block + DESK_BYTES, fn_addr(serve_desk))
             }
             root: Fiber {
                 home: at,
@@ -2119,6 +2288,34 @@ test "a scope reports the failure of its body, not the cancellation it causes" {
     expect seen == 2
 }
 
+test "a read of a pipe on Windows can be cancelled" {
+    if !on_windows() { return }
+    provide Io = TaskIo.new()
+    var ends = [0i32; 2]
+    expect sys.open_pipe(addr_of_mut(mut ends).cast<i32>()) == 0
+    let (out, into) = (ends[0] as usize, ends[1] as usize)
+    defer sys.close(out)
+    defer sys.close(into)
+    let read = |at: usize| {
+        wait_for(Request { code: READ, fd: out as i32, at, len: 100, extra: AT_ITS_PLACE })
+    }
+    var block = [7u8; 100]
+    let at = addr_of_mut(mut block).address()
+    for _ in 0..50 {
+        let late = Io.within(Duration { nanos: 1_000_000 }, || {
+            let (n, _) = Io.both(|| read(at), || Io.sleep(seconds(60))?)?
+            n
+        })?
+        expect late is None
+    }
+    expect addr_of(block).load() == [7u8; 100]
+    let (n, _) = Io.both(|| read(at), || {
+        Io.sleep(Duration { nanos: 1_000_000 })?
+        sys.write(into, slice_ptr(b"late").address(), 4)
+    })?
+    expect n == 4 && addr_of(block).load()[..5] == b"late\x07"
+}
+
 test "operations that never wait take one turn for each of a task that gives way" {
     provide Io = TaskIo.with_fake_time()
     Io.start()
@@ -2128,7 +2325,7 @@ test "operations that never wait take one turn for each of a task that gives way
     let no_socket = l.peek().events as i32 - 1
     let byte = [0u8]
     let request = Request { code: SEND, fd: no_socket, at: slice_ptr(byte).address(), len: 1 }
-    let refused = if on_macos() { -38 } else { -88 }
+    let refused = if on_macos() { -38 } else if on_windows() { -9 } else { -88 }
     let ended = Channel<bool>.new(1)
     let (operations, _) = Io.both(
         || {
@@ -2199,7 +2396,7 @@ pub fn on_own_stack(code: usize, env: usize) {
     let free = if me == owner { at.address() - 4096 } else { fiber_at(owner).peek().stack_at - 256 }
     let top = free & ~63
     thread_ptr().add(STACK_WORD).store(me)
-    switch_stack(at.add(2), sys.prepare_stack(top, fn_addr(run_on_own_stack)), at.address())
+    switch_stack(at.add(2), sys.prepare_stack(top, 0, 0, fn_addr(run_on_own_stack)), at.address())
     thread_ptr().add(STACK_WORD).store(owner)
 }
 

@@ -1,0 +1,452 @@
+.set FORM, 3
+.set VIRTUAL_ALLOC, 0
+.set VIRTUAL_QUERY, 8
+.set ADD_HANDLER, 16
+.set KEEP_FOR_HANDLER, 24
+.set STANDARD_FILE, 32
+.set WRITE_FILE, 40
+.set END_PROCESS, 48
+
+.set RESERVE, 0x2000
+.set COMMIT, 0x1000
+.set READ_WRITE, 4
+.set NO_ACCESS, 1
+.set AT_ONCE, 0x100000
+.set ROOM_FOR_HANDLER, 0x8000
+.set BLOCK_WORDS, 18
+
+.macro SYSTEM function
+    lea rax, [rip + .Lbegin]
+    movsxd r10, dword ptr [rip + .Limports]
+    call qword ptr [rax + r10 + \function]
+.endm
+.macro THREAD_BLOCK register
+    mov \register, qword ptr gs:[0x58]
+    mov \register, qword ptr [\register]
+.endm
+.macro PREPARE_STACK_OF_THREAD
+    mov rax, qword ptr gs:[0x30]
+    mov rax, qword ptr [rax + 0x1478]
+    add rax, 0x10000
+    mov qword ptr [rbp + 40], rax
+    lea rcx, [rsp + 32]
+    mov dword ptr [rcx], ROOM_FOR_HANDLER
+    SYSTEM KEEP_FOR_HANDLER
+.endm
+
+.section .rodata.dream_start_windows,"a",@progbits
+.balign 16
+.globl dream_windows_begin
+.hidden dream_windows_begin
+dream_windows_begin:
+.Lbegin:
+    sub rsp, 40
+    cld
+    mov r12, rsp
+    READ_CPU_AND_NEEDS
+    sub rdx, rsi
+    mov rsp, r12
+    sub rsp, 0x1840
+    mov ecx, -12
+    call .Lwrite
+    or rcx, -1
+    mov edx, 132
+    SYSTEM END_PROCESS
+    ud2
+.Lcpu_is_sufficient:
+    FEATURES_IN_R13
+    mov rsp, r12
+
+    lea rax, [rip + .Lbegin]
+    shr rax, 31
+    jz .Lwithin_reach
+    ud2
+.Lwithin_reach:
+    THREAD_BLOCK rbp
+    mov qword ptr [rbp], rbp
+    mov qword ptr [rbp + 128], r13
+    lea rax, [rip + .Lbegin]
+    movsxd rcx, dword ptr [rip + .Lwords_of_process]
+    add rax, rcx
+    mov qword ptr [rbp + 80], rax
+
+    mov r12, qword ptr [rip + .Lscratch_size]
+.Lreserve_scratch:
+    xor ecx, ecx
+    mov rdx, r12
+    mov r8d, RESERVE
+    mov r9d, READ_WRITE
+    SYSTEM VIRTUAL_ALLOC
+    test rax, rax
+    jnz .Lscratch_reserved
+    shr r12, 1
+    jnz .Lreserve_scratch
+    ud2
+.Lscratch_reserved:
+    mov rbx, rax
+    mov qword ptr [rbp + 8], rax
+    mov qword ptr [rbp + 88], rax
+    mov rsi, r12
+    shr rsi, 1
+    add rsi, rax
+    mov qword ptr [rbp + 48], rsi
+    mov qword ptr [rbp + 96], rsi
+    lea rcx, [rax + r12 - 4096]
+    mov qword ptr [rbp + 16], rcx
+    mov edx, 4096
+    mov r8d, COMMIT
+    mov r9d, NO_ACCESS
+    SYSTEM VIRTUAL_ALLOC
+    lea rcx, [rsi - 4096]
+    mov edx, 4096
+    mov r8d, COMMIT
+    mov r9d, NO_ACCESS
+    SYSTEM VIRTUAL_ALLOC
+    mov rcx, rbx
+    call .Lcommit_first
+    mov rcx, rsi
+    call .Lcommit_first
+    lea rax, [rip + .Lstart_thread]
+    mov qword ptr [rbp + 104], rax
+    PREPARE_STACK_OF_THREAD
+    mov ecx, 1
+    lea rdx, [rip + .Lon_exception]
+    SYSTEM ADD_HANDLER
+
+    lea rax, [rip + .Lbegin]
+    movsxd rcx, dword ptr [rip + .Lentry]
+    add rax, rcx
+    xor edi, edi
+    xor ebp, ebp
+    call rax
+    ud2
+
+.Lcommit_first:
+    sub rsp, 40
+    mov edx, AT_ONCE
+    mov r8d, COMMIT
+    mov r9d, READ_WRITE
+    SYSTEM VIRTUAL_ALLOC
+    add rsp, 40
+    ret
+
+.Lstart_thread:
+    push rbx
+    push rbp
+    push rsi
+    push rdi
+    push r12
+    sub rsp, 48
+    cld
+    mov rbx, rcx
+    THREAD_BLOCK rbp
+    mov rdi, rbp
+    mov rsi, qword ptr [rbx]
+    mov ecx, BLOCK_WORDS
+    rep movsq
+    mov qword ptr [rbp], rbp
+    PREPARE_STACK_OF_THREAD
+    mov rdi, qword ptr [rbx + 16]
+    call qword ptr [rbx + 8]
+    vzeroupper
+    xor eax, eax
+    add rsp, 48
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    ret
+
+.Lon_exception:
+    mov rax, qword ptr [rcx]
+    mov edx, dword ptr [rax]
+    cmp edx, 0xc00000fd
+    je .Lends
+    mov r8, qword ptr [rax + 16]
+    lea r9, [rip + .Lbegin]
+    sub r8, r9
+    mov r9d, dword ptr [rip + .Ltext_size]
+    cmp edx, 0xc0000005
+    je .Lbad_access
+    cmp edx, 0xc000001d
+    je .Lbad_instruction
+    cmp edx, 0xc0000094
+    je .Lbad_instruction
+    cmp edx, 0xc0000095
+    je .Lbad_instruction
+    cmp edx, 0xc0000006
+    je .Lbad_instruction
+.Lnot_for_us:
+    xor eax, eax
+    ret
+.Lbad_instruction:
+    cmp r8, r9
+    jae .Lnot_for_us
+.Lends:
+    mov r14, rcx
+    jmp .Lend_of_program
+
+.Lbad_access:
+    push rbx
+    push rsi
+    push rdi
+    push r14
+    push r15
+    sub rsp, 96
+    mov r14, rcx
+    mov rbx, qword ptr [rax + 40]
+    mov rsi, r8
+    mov rdi, r9
+    mov rcx, rbx
+    lea rdx, [rsp + 40]
+    mov r8d, 48
+    SYSTEM VIRTUAL_QUERY
+    test rax, rax
+    jz .Lnot_reserved
+    cmp dword ptr [rsp + 40 + 32], COMMIT
+    jne .Lnot_there_already
+    cmp dword ptr [rsp + 40 + 36], READ_WRITE
+    je .Lgo_on
+.Lnot_there_already:
+    cmp dword ptr [rsp + 40 + 32], RESERVE
+    jne .Lnot_reserved
+    cmp dword ptr [rsp + 40 + 16], READ_WRITE
+    jne .Lnot_reserved
+    mov rax, qword ptr gs:[0x30]
+    mov rax, qword ptr [rax + 0x1478]
+    cmp rax, qword ptr [rsp + 40 + 8]
+    je .Lnot_reserved
+    mov rcx, rbx
+    and rcx, -AT_ONCE
+    lea rdx, [rcx + AT_ONCE]
+    mov rax, qword ptr [rsp + 40]
+    mov r8, qword ptr [rsp + 40 + 24]
+    add r8, rax
+    cmp rcx, rax
+    cmovb rcx, rax
+    cmp rdx, r8
+    cmova rdx, r8
+    sub rdx, rcx
+    mov r8d, COMMIT
+    mov r9d, READ_WRITE
+    SYSTEM VIRTUAL_ALLOC
+    test rax, rax
+    jz .Lno_memory
+.Lgo_on:
+    or eax, -1
+.Lleave_handler:
+    add rsp, 96
+    pop r15
+    pop r14
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+.Lnot_reserved:
+    THREAD_BLOCK rax
+    mov rcx, rbx
+    sub rcx, qword ptr [rax + 16]
+    cmp rcx, 4096
+    jb .Llong_text
+    mov rcx, rbx
+    sub rcx, qword ptr [rax + 96]
+    cmp rcx, -4096
+    jae .Llong_text
+    cmp rsi, rdi
+    jb .Lend_of_program
+    xor eax, eax
+    jmp .Lleave_handler
+.Llong_text:
+    lea r12, [rip + .Ltext_too_long]
+    jmp .Lend_with_text
+.Lno_memory:
+    lea r12, [rip + .Lout_of_memory]
+    jmp .Lend_with_text
+
+.Lend_of_program:
+    xor r12d, r12d
+.Lend_with_text:
+    and rsp, -16
+    sub rsp, 0x2040
+    mov rax, qword ptr [r14 + 8]
+    mov rbp, qword ptr [rax + 0xf8]
+    mov rax, qword ptr [r14]
+    mov r13d, dword ptr [rax]
+    lea rdi, [rsp + 64]
+    lea rsi, [rip + .Lpanic_of_stack]
+    cmp r13d, 0xc00000fd
+    je .Lsay
+    mov rsi, r12
+    test rsi, rsi
+    jnz .Lsay
+    lea r8, [rip + .Lbegin]
+    movsxd rsi, dword ptr [rip + .Ltrap_table]
+    add rsi, r8
+    neg r8
+    add r8, rbp
+    mov qword ptr [rsp + 48], r14
+    FIND_TRAP
+    push rax
+    push rax
+    THREAD_BLOCK rax
+    cmp qword ptr [rax + 56], 1
+    je .Lreason_written
+    lea rsi, [rip + .Lpanic]
+    call .Lput_text
+    lea rsi, [rip + .Lreasons]
+    lea ecx, [rbx - 1]
+    call .Lput_nth_text
+.Lreason_written:
+    pop r9
+    pop r9
+    test r9d, r9d
+    jz .Lpanic_done
+    mov eax, 0x20746120
+    stosd
+    lea rsi, [rip + .Lbegin]
+    movsxd rcx, dword ptr [rip + .Lfile_names]
+    add rsi, rcx
+    PUT_PLACE_OF_TRAP
+    jmp .Lpanic_done
+.Lsay:
+    call .Lput_text
+.Lpanic_done:
+    mov ebx, 101
+.Lfinish:
+    mov al, 10
+    stosb
+    mov r12, rdi
+    lea r15, [rsp + 64]
+    mov r14, rsp
+    THREAD_BLOCK rax
+    mov rax, qword ptr [rax + 56]
+    push 0
+.Lnext_output:
+    cmp rax, 1
+    jbe .Lwrite_outputs
+    push qword ptr [rax + 8]
+    mov rax, qword ptr [rax]
+    jmp .Lnext_output
+.Lwrite_outputs:
+    pop rax
+    test rax, rax
+    jz .Lno_pending_output
+    mov rsi, qword ptr [rax]
+    mov rdx, qword ptr [rax + 8]
+    mov ecx, -11
+    mov rbp, rsp
+    and rsp, -16
+    call .Lwrite
+    mov rsp, rbp
+    jmp .Lwrite_outputs
+.Lno_pending_output:
+    mov rsp, r14
+    mov rsi, r15
+    mov rdx, r12
+    sub rdx, rsi
+    mov ecx, -12
+    call .Lwrite
+    or rcx, -1
+    mov edx, ebx
+    SYSTEM END_PROCESS
+    ud2
+
+.Lnot_a_known_trap:
+    mov r14, qword ptr [rsp + 48]
+    mov ebx, r13d
+    cmp r13d, 0xc000001d
+    jne .Lunknown_exception
+    cmp word ptr [rbp], 0x0b0f
+    je .Lunknown_exception
+    lea rsi, [rip + .Lold_cpu]
+    call .Lput_text
+    jmp .Lfinish
+.Lunknown_exception:
+    lea rsi, [rip + .Lfatal_exception]
+    call .Lput_text
+    mov edx, r13d
+    mov ecx, 28
+    call .Lhex_digit
+    lea rsi, [rip + .Lat_pc]
+    call .Lput_text
+    mov rax, rbp
+    call .Lput_hex
+    cmp r13d, 0xc0000005
+    jne .Lfinish
+    lea rsi, [rip + .Lat_address]
+    call .Lput_text
+    mov rax, qword ptr [r14]
+    mov rax, qword ptr [rax + 40]
+    call .Lput_hex
+    jmp .Lfinish
+
+.Lwrite:
+    push rbx
+    push rdi
+    push r13
+    sub rsp, 48
+    mov rdi, rdx
+    SYSTEM STANDARD_FILE
+    mov r13, rax
+.Lwrite_rest:
+    test rdi, rdi
+    jz .Lall_written
+    mov rcx, r13
+    mov rdx, rsi
+    mov r8d, 0x40000000
+    cmp rdi, r8
+    cmovb r8, rdi
+    lea r9, [rsp + 40]
+    mov dword ptr [r9], 0
+    mov qword ptr [rsp + 32], 0
+    SYSTEM WRITE_FILE
+    mov ecx, dword ptr [rsp + 40]
+    test eax, eax
+    jz .Lall_written
+    test ecx, ecx
+    jz .Lall_written
+    add rsi, rcx
+    sub rdi, rcx
+    jmp .Lwrite_rest
+.Lall_written:
+    add rsp, 48
+    pop r13
+    pop rdi
+    pop rbx
+    ret
+
+    ROUTINES_FOR_TEXT
+
+    TEXTS
+.Lpanic_of_stack:
+    .asciz "panic: stack overflow"
+.Lout_of_memory:
+    .asciz "panic: out of memory"
+.Lfatal_exception:
+    .asciz "fatal: exception 0x"
+
+.balign 8
+.globl dream_windows_params
+.hidden dream_windows_params
+dream_windows_params:
+.Lscratch_size:
+    .quad 0
+.Ltext_size:
+    .long 0
+.Lentry:
+    .long 0
+.Ltrap_table:
+    .long 0
+.Lfile_names:
+    .long 0
+.Limports:
+    .long 0
+.Lwords_of_process:
+    .long 0
+.Lneeds:
+    .zero 384
+.globl dream_windows_end
+.hidden dream_windows_end
+dream_windows_end:
+.text

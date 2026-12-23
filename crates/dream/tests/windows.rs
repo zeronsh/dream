@@ -1,0 +1,147 @@
+use dream_base::par::par_for;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const PROGRAMS: [&str; 12] = [
+    "apps/dawk/main", "apps/ddu/main", "apps/dfd/main", "apps/dgrep/main", "apps/djq/main", "examples/actors/main", "examples/chess/main", "examples/get", "examples/kv/main", "examples/library/main", "examples/quorum/main", "examples/search/main",
+];
+const BASE: u64 = 0x40_0000;
+
+struct Image {
+    bytes: Vec<u8>,
+    sections: Vec<(String, usize, usize, usize)>,
+}
+
+impl Image {
+    fn read(bytes: Vec<u8>) -> Image {
+        let mut image = Image { bytes, sections: vec![] };
+        assert!(image.bytes.starts_with(b"MZ") && &image.bytes[0x40..0x44] == b"PE\0\0" && image.half(0x44) == 0x8664);
+        assert_eq!(image.word(0x48), 0, "the time of the link is in the file");
+        for i in 0..image.half(0x46) {
+            let at = 0x58 + 240 + i * 40;
+            let name = String::from_utf8(image.bytes[at..at + 8].iter().copied().take_while(|b| *b != 0).collect()).unwrap();
+            let (address, size, offset) = (image.word(at + 12), image.word(at + 16), image.word(at + 20));
+            assert!(address % 4096 == 0 && offset % 512 == 0 && offset + size <= image.bytes.len(), "{name}");
+            let writes_code = 0xa000_0000;
+            assert_ne!(image.word(at + 36) & writes_code, writes_code, "{name}");
+            image.sections.push((name, address, size, offset));
+        }
+        image
+    }
+    fn half(&self, at: usize) -> usize {
+        u16::from_le_bytes(self.bytes[at..at + 2].try_into().unwrap()) as usize
+    }
+    fn word(&self, at: usize) -> usize {
+        u32::from_le_bytes(self.bytes[at..at + 4].try_into().unwrap()) as usize
+    }
+    fn place(&self, address: usize) -> usize {
+        let s = self.sections.iter().find(|s| (s.1..s.1 + s.2).contains(&address)).unwrap_or_else(|| panic!("{address:#x} is not in the file"));
+        address - s.1 + s.3
+    }
+    fn directory(&self, i: usize) -> (usize, usize) {
+        let at = 0x58 + 112 + i * 8;
+        (self.word(at), self.word(at + 4))
+    }
+    fn text(&self, address: usize) -> &str {
+        let at = self.place(address);
+        std::str::from_utf8(self.bytes[at..].split(|b| *b == 0).next().unwrap()).unwrap()
+    }
+    fn section(&self, name: &str) -> &(String, usize, usize, usize) {
+        self.sections.iter().find(|s| s.0 == name).unwrap()
+    }
+
+    fn imports(&self) -> Vec<(String, String)> {
+        let mut found = vec![];
+        let mut at = self.place(self.directory(1).0);
+        while self.word(at + 12) != 0 {
+            let library = self.text(self.word(at + 12)).to_owned();
+            let mut slot = self.place(self.word(at));
+            while self.word(slot) != 0 {
+                found.push((library.clone(), self.text(self.word(slot) + 2).to_owned()));
+                slot += 8;
+            }
+            at += 20;
+        }
+        found
+    }
+
+    fn check_relocations(&self) {
+        let (address, size) = self.directory(5);
+        let (start, end) = (self.place(address), self.place(address) + size);
+        let highest = self.sections.iter().map(|s| s.1 + s.2.max(1 << 24)).max().unwrap() as u64;
+        let (mut at, mut last) = (start, 0);
+        while at < end {
+            let (page, len) = (self.word(at), self.word(at + 4));
+            assert!(page % 4096 == 0 && page >= last && len % 4 == 0 && len > 8, "{page:#x}");
+            for entry in (at + 8..at + len).step_by(2).map(|e| self.half(e)).filter(|e| *e != 0) {
+                let there = self.place(page + (entry & 4095));
+                let value = match entry >> 12 {
+                    3 => self.word(there) as u64,
+                    10 => u64::from_le_bytes(self.bytes[there..there + 8].try_into().unwrap()),
+                    kind => panic!("a relocation of kind {kind}"),
+                };
+                assert!((BASE..BASE + highest).contains(&value), "{value:#x} at {:#x}", page + (entry & 4095));
+            }
+            (at, last) = (at + len, page);
+        }
+    }
+
+    fn check_unwinding(&self) {
+        let (address, size) = self.directory(3);
+        let code = self.section(".text");
+        let mut last = code.1;
+        for at in (self.place(address)..self.place(address) + size).step_by(12) {
+            let (start, end, about) = (self.word(at), self.word(at + 4), self.place(self.word(at + 8)));
+            assert!(start >= last && start < end && end <= code.1 + code.2, "{start:#x} to {end:#x}");
+            last = end;
+            let [version, prologue, codes, _] = self.bytes[about..about + 4] else { unreachable!() };
+            assert!(version & 7 == 1 && prologue as usize <= end - start);
+            let codes: Vec<usize> = (0..codes as usize).map(|i| self.half(about + 4 + i * 2)).collect();
+            let mut i = 0;
+            let mut before = prologue as usize;
+            while i < codes.len() {
+                let (offset, what, more) = (codes[i] & 255, codes[i] >> 8 & 15, codes[i] >> 12);
+                assert!(offset <= before, "the steps of a prologue are listed backwards");
+                before = offset;
+                i += match (what, more) {
+                    (0 | 2 | 3, _) => 1,
+                    (1, 0) | (4 | 8, _) => 2,
+                    (1, 1) | (5 | 9, _) => 3,
+                    _ => panic!("step {what} with {more}"),
+                };
+            }
+            assert_eq!(i, codes.len());
+        }
+        assert!(last > code.1);
+    }
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn built(name: &str, mode: &str, out: &str) -> Vec<u8> {
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("windows-{}{mode}{out}.exe", name.replace('/', "-")));
+    let done = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", mode, "--no-cache", "--target=x86_64-windows", &format!("{name}.dream"), "-o"]).arg(&out).current_dir(root()).output().unwrap();
+    assert!(done.status.success(), "{name} {mode}\n{}", String::from_utf8_lossy(&done.stderr));
+    let bytes = std::fs::read(&out).unwrap();
+    std::fs::remove_file(&out).unwrap();
+    bytes
+}
+
+#[test]
+fn programs_for_windows_are_what_its_loader_expects() {
+    par_for(PROGRAMS.len() * 2, 1, |i| {
+        let (name, mode) = (PROGRAMS[i / 2], ["--debug", "--release"][i % 2]);
+        let bytes = built(name, mode, "");
+        assert!(i > 5 || built(name, mode, "-again") == bytes, "{name} {mode} is not the same twice");
+        let image = Image::read(bytes);
+        let imports = image.imports();
+        assert!(imports.iter().any(|(library, name)| library.eq_ignore_ascii_case("kernel32.dll") && name == "WriteFile"), "{imports:?}");
+        for (library, function) in &imports {
+            assert!(function.bytes().all(|b| b.is_ascii_alphanumeric()) && library.ends_with(".dll"), "{library} {function}");
+        }
+        image.check_relocations();
+        image.check_unwinding();
+    });
+}
