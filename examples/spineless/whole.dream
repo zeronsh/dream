@@ -1,0 +1,24 @@
+use rules.{LIMIT, Rule, content, held, laid_out, largest, line, pile, right, sum}
+use tree.Tree
+
+ghost fn same_kids_same_content(owner: [usize], a: [i32], b: [i32], box: usize, blocks: usize)
+    requires blocks <= owner.len && a.len == 8 * owner.len && b.len == a.len
+    requires forall c in 0..owner.len: owner[c] == box implies box < 8 * c
+    requires forall s in box + 1..a.len: a[s] == b[s]
+    ensures line(owner, a, box, blocks) == line(owner, b, box, blocks) &&
+        pile(owner, a, box, blocks) == pile(owner, b, box, blocks)
+{
+    if blocks > 0 { same_kids_same_content(owner, a, b, box, blocks - 1) }
+}
+
+pub ghost fn only_one_layout(rules: [Rule], owner: [usize], a: [i32], b: [i32], from: usize)
+    requires laid_out(rules, owner, a) && laid_out(rules, owner, b) && from <= a.len
+    requires forall c in 0..owner.len: owner[c] < 8 * c || owner[c] >= a.len
+    ensures forall s in from..a.len: a[s] == b[s]
+{
+    if from < a.len {
+        only_one_layout(rules, owner, a, b, from + 1)
+        same_kids_same_content(owner, a, b, from, owner.len)
+        assert right(rules, owner, a, from) && right(rules, owner, b, from)
+    }
+}
