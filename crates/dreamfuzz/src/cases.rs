@@ -3,7 +3,7 @@ use crate::corpus::Corpus;
 use crate::judge::{Depth, Trial, Verdict, alone};
 use crate::model::eval::Eval;
 use crate::model::tree::Program;
-use crate::pipeline::{self, Std};
+use crate::pipeline::{self, Std, Tuning};
 use crate::{damage, grow, model};
 use dream_cpu::Cpu;
 use dream_obj::Target;
@@ -81,15 +81,21 @@ impl Bench {
 
     fn trial(&self, expected: Option<Behaviour>, seed: u64, wanted: Option<&str>) -> Trial<'_> {
         let rotating = self.processors[seed as usize % self.processors.len()];
-        let mut processors = match wanted.and_then(|w| w.strip_prefix("optimized ")) {
-            Some(w) => self.processors.iter().copied().filter(|c| w.starts_with(&format!("{} ", c.name))).collect(),
-            None => vec![Target::host().baseline(), Cpu::native().unwrap_or(Target::host().baseline()), rotating],
+        let mut tunings = match wanted.and_then(|w| w.strip_prefix("optimized ")) {
+            Some(w) => {
+                let all = self.processors.iter().flat_map(|cpu| [true, false].map(|small| Tuning { cpu, small }));
+                all.filter(|t| w.starts_with(&format!("{} ", t.name())) && (t.small || !w.starts_with(&format!("{} small ", t.name())))).collect()
+            }
+            None => {
+                let usual = [Target::host().baseline(), Cpu::native().unwrap_or(Target::host().baseline()), rotating];
+                usual.map(Tuning::fast).into_iter().chain([Tuning { cpu: rotating, small: true }]).collect::<Vec<_>>()
+            }
         };
-        processors.dedup();
+        tunings.dedup();
         if expected.is_some() && seed % ANY_VECTORS.0 == ANY_VECTORS.1 {
             unsafe { std::env::set_var("DREAM_VEC_ANY", "1") };
         }
-        Trial { std: &self.std, processors, depth: wanted.map_or_else(|| std::env::var("DREAMFUZZ_UP_TO").map_or(Depth::Optimized, |stage| Depth::showing(&stage)), Depth::showing), expected, validate: cfg!(target_arch = "x86_64") && seed % VALIDATED == 0 }
+        Trial { std: &self.std, tunings, depth: wanted.map_or_else(|| std::env::var("DREAMFUZZ_UP_TO").map_or(Depth::Optimized, |stage| Depth::showing(&stage)), Depth::showing), expected, validate: cfg!(target_arch = "x86_64") && seed % VALIDATED == 0 }
     }
 }
 

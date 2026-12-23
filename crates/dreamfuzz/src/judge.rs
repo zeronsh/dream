@@ -1,9 +1,8 @@
 use crate::execute::{PROCESSOR_TIME, PROCESSOR_TIME_TO_COMPARE};
 use crate::behaviour::{Behaviour, End};
 use crate::isolate::{self, Ending};
-use crate::pipeline::{self, Rejected, Std};
+use crate::pipeline::{self, Rejected, Std, Tuning};
 use dream::cli::Engine;
-use dream_cpu::Cpu;
 use dream_ir::Module;
 
 const FUEL: u64 = 1 << 24;
@@ -80,7 +79,7 @@ impl Depth {
 
 pub struct Trial<'s> {
     pub std: &'s Std,
-    pub processors: Vec<&'static Cpu>,
+    pub tunings: Vec<Tuning>,
     pub depth: Depth,
     pub expected: Option<Behaviour>,
     pub validate: bool,
@@ -120,11 +119,10 @@ impl Trial<'_> {
         checked.prove(true)?;
         let assumed = checked.lower(false, false)?;
         let tested = checked.lower(true, false)?;
-        let needs_c = plain.decls.iter().any(|d| dream_obj::extern_of(&d.name).is_some());
-        if self.depth == Depth::Compiled || needs_c {
+        if self.depth == Depth::Compiled {
             return Ok(Verdict::Discarded);
         }
-        let baseline = dream_obj::Target::host().baseline();
+        let baseline = Tuning::fast(dream_obj::Target::host().baseline());
         let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validate, PROCESSOR_TIME);
         let by_chance = |detail: &str| self.expected.is_none() && (detail.contains(BROKEN_PIPE) || text.contains("std.time"));
         if let End::Crash(why) = &debug.end {
@@ -181,15 +179,15 @@ impl Trial<'_> {
             }
             return Ok(differs(format!("facts {}", d.what), d.detail));
         }
-        for cpu in &self.processors {
-            let module = pipeline::optimized(&assumed, cpu);
-            let optimized = checked.run_native(&module, Engine::Optimizing, cpu, self.validate, PROCESSOR_TIME_TO_COMPARE);
+        for tuning in self.tunings.iter().copied() {
+            let module = pipeline::optimized(&assumed, tuning);
+            let optimized = checked.run_native(&module, Engine::Optimizing, tuning, self.validate, PROCESSOR_TIME_TO_COMPARE);
             let alike = |b: &Behaviour| debug.without_places().difference(&b.without_places());
             if let Some(d) = alike(&optimized) {
-                if by_threads(&|| alike(&checked.run_native(&module, Engine::Optimizing, cpu, false, PROCESSOR_TIME_TO_COMPARE)).is_none()) {
+                if by_threads(&|| alike(&checked.run_native(&module, Engine::Optimizing, tuning, false, PROCESSOR_TIME_TO_COMPARE)).is_none()) {
                     return Ok(Verdict::Endless);
                 }
-                return Ok(differs(format!("optimized {} {}", cpu.name, d.what), d.detail));
+                return Ok(differs(format!("optimized {} {}", tuning.name(), d.what), d.detail));
             }
         }
         let panicked = String::from_utf8_lossy(&debug.stderr).contains("panic: ");

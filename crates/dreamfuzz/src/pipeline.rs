@@ -119,8 +119,8 @@ impl Checked {
         }
         Ok(module)
     }
-    pub fn run_native(&self, module: &Module, engine: Engine, cpu: &'static Cpu, validate: bool, processor_time: u64) -> Behaviour {
-        let code = backend::compile(module, dream_obj::Target::host(), engine, dream_cpu::CpuName::of(cpu), false, None).expect("both backends generate code");
+    pub fn run_native(&self, module: &Module, engine: Engine, Tuning { cpu, small }: Tuning, validate: bool, processor_time: u64) -> Behaviour {
+        let code = backend::compile(module, dream_obj::Target::host(), engine, dream_cpu::CpuName::of(cpu), small, None).expect("both backends generate code");
         let is_validated = validate && instructions(module) < MOST_VALIDATED;
         if is_validated {
             crate::isolate::take_time_to_validate();
@@ -145,9 +145,23 @@ pub fn processors() -> Vec<&'static Cpu> {
     Cpu::all(dream_obj::Target::host().arch).filter(|c| dream_codegen::features_used(c.arch, c.features).minus(here).is_empty()).collect()
 }
 
-pub fn optimized(module: &Module, cpu: &'static Cpu) -> Module {
+#[derive(Clone, Copy, PartialEq)]
+pub struct Tuning {
+    pub cpu: &'static Cpu,
+    pub small: bool,
+}
+impl Tuning {
+    pub fn fast(cpu: &'static Cpu) -> Tuning {
+        Tuning { cpu, small: false }
+    }
+    pub fn name(self) -> String {
+        format!("{}{}", self.cpu.name, if self.small { " small" } else { "" })
+    }
+}
+
+pub fn optimized(module: &Module, Tuning { cpu, small }: Tuning) -> Module {
     let mut m = module.clone();
-    let options = dream_opt::Opts { verify: false, cpu, ..Default::default() };
+    let options = dream_opt::Opts { verify: false, cpu, small, ..Default::default() };
     dream_opt::optimize(&mut m, &options);
     if let Err(e) = dream_ir::verify::module(&m) {
         panic!("the optimizer made invalid IR: {e}");
