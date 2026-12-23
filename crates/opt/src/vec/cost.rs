@@ -4,7 +4,9 @@ use dream_cpu::{Arch, Cpu, Feature, Kind, Pressure, Width};
 use dream_ir::*;
 
 const WHOLE: u32 = 32;
-pub(super) const LOOP_OVERHEAD: f64 = 0.6;
+pub(super) const FEW_TURNS: u64 = 64;
+const ENTERING: f64 = 3.0;
+const LOOP_OVERHEAD: f64 = 0.6;
 const MASK_OVERHEAD: f64 = 2.0;
 
 pub(super) struct Work<'a> {
@@ -455,6 +457,12 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
         }
     }
     let (per, vf, bytes) = best?;
+    if p.trip.known.is_none() && p.masked.is_none() && most <= FEW_TURNS && !pays_for_few(per * vf as f64, vf as u64, scalar_cycles, most) {
+        if std::env::var_os("DREAM_VEC_DEBUG").is_some() {
+            eprintln!("not vectorized: at most {most} turns at vf {vf}");
+        }
+        return None;
+    }
     if per * 1.2 > scalar_cycles {
         if std::env::var_os("DREAM_VEC_DEBUG").is_some() {
             eprintln!("not vectorized: {per:.2} vector cycles per element at vf {vf}, {scalar_cycles:.2} scalar");
@@ -462,6 +470,11 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
         return None;
     }
     Some((per, vf, bytes))
+}
+
+fn pays_for_few(cycles: f64, vf: u64, scalar: f64, most: u64) -> bool {
+    let whole = most / vf;
+    (whole as f64 * cycles + ENTERING) * 1.2 <= (whole * vf) as f64 * scalar
 }
 
 fn added_in_order(cpu: &Cpu, p: &Plan) -> f64 {

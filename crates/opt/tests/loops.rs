@@ -540,3 +540,14 @@ fn a_small_dividend_needs_one_product_and_a_mask_stays_a_mask() {
     }
     assert_eq!(lanes("order_of_two", "znver5", |i| matches!(i, Inst::Cast(CastOp::Bitcast, ..))), 0);
 }
+
+#[test]
+fn a_loop_of_few_turns_stays_as_it_is() {
+    let m = parse::parse_module(include_str!("loops/few.ir")).unwrap();
+    for cpu in ["x86-64-v3", "znver5"] {
+        let mut f = m.bodies[m.find("what_is_left_of_eight").unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named(cpu).unwrap());
+        f.compact();
+        assert!(!f.values.iter().any(|v| v.ty.is_vector()), "{cpu}:\n{}", print::function(Some(&m), "what_is_left_of_eight", &f));
+    }
+}

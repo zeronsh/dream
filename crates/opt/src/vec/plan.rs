@@ -1877,7 +1877,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         })
     }
     pub fn most_turns(&mut self, t: &Trip) -> u64 {
-        const SHORT: [u64; 6] = [15, 16, 31, 32, 63, 64];
+        const SHORT: [u64; 8] = [7, 8, 15, 16, 31, 32, 63, super::cost::FEW_TURNS];
         let l = self.l;
         let mut within = |k: &u64| {
             let Some(most) = k.checked_mul(t.den).map(|most| Poly::konst(most as i64)) else { return true };

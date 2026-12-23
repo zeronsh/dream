@@ -108,7 +108,7 @@ pub fn open_nests(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> boo
         let cfg = known.cfg(&trial).0;
         crate::control::fold_constants(&mut trial, &cfg);
         known.insts();
-        if crate::control::thread_edges(&mut trial, &cfg) {
+        if crate::control::thread_edges(&mut trial, &cfg, false) {
             known = Known::default();
             crate::loops::canon::run(&mut trial, &mut known);
             crate::loops::canon::simplify(&mut trial, &mut known);

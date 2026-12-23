@@ -1,0 +1,22 @@
+func @what_is_left_of_eight(v0: ptr readonly nonnull, v1: i64, v2: i64) -> i64 {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i64 7
+  v6 = iconst.i64 8
+  v7 = and v1, v5
+  v8 = cmp.ne v7, v3
+  br v8, b1(v3, v3), b2(v3)
+b1(v9: i64, v10: i64):
+  v11 = addr v0 + v9 * 1 + 0
+  v12 = load.i8 v11 + 0 align 1
+  v13 = zext.i64 v12
+  v14 = mul v9, v6
+  v15 = shl v13, v14
+  v16 = or v10, v15
+  v17 = add v9, v4
+  v18 = cmp.ult v17, v7
+  br v18, b1(v17, v16), b2(v16)
+b2(v19: i64):
+  ret v19
+}

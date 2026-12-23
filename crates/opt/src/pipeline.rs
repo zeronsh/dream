@@ -8,6 +8,7 @@ use dream_ir::*;
 pub const ALL: &[Pass] = &[
     control::CLEAN_CFG,
     control::THREAD,
+    control::THREAD_DECIDED,
     control::IF_CONVERT,
     control::IF_CONVERT_LATE,
     control::FORM_SWITCHES,
@@ -79,6 +80,7 @@ const KNOWN: &[Pass] = &[ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG]
 const LATE: &[Pass] = &[
     calls::CALLS,
     loops::EARLY,
+    control::THREAD_DECIDED,
     calls::HOIST_CALLS,
     orders::JOIN_ORDERS,
     control::IF_CONVERT,

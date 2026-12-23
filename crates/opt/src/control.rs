@@ -11,7 +11,8 @@ use dream_ir::*;
 use std::rc::Rc;
 
 pub const CLEAN_CFG: Pass = Pass { name: "clean-cfg", run: clean };
-pub const THREAD: Pass = Pass { name: "thread-jumps", run: thread };
+pub const THREAD: Pass = Pass { name: "thread-jumps", run: |b| thread(b, false) };
+pub const THREAD_DECIDED: Pass = Pass { name: "thread-decided", run: |b| thread(b, true) };
 pub const IF_CONVERT: Pass = Pass { name: "if-convert", run: |b| if_convert(b, false) };
 pub const IF_CONVERT_LATE: Pass = Pass { name: "if-convert-late", run: |b| if_convert(b, true) };
 pub const FORM_SWITCHES: Pass = Pass { name: "form-switches", run: form_switches };
@@ -408,7 +409,10 @@ impl Threader<'_> {
                     Known::Const(k) => Some(k),
                     Known::Nothing => None,
                 };
-                return evaluate(self.f, &self.f.insts[i].op, get).map_or(Known::Nothing, Known::Const);
+                if let Some(k) = evaluate(self.f, &self.f.insts[i].op, get) {
+                    return Known::Const(k);
+                }
+                v
             }
             _ => v,
         };
@@ -526,15 +530,15 @@ pub fn fold_constants(f: &mut Function, cfg: &Cfg) {
 
 const MAX_THREADED: usize = 8;
 
-fn thread(body: &mut Body) -> Change {
+fn thread(body: &mut Body, whole: bool) -> Change {
     let cfg = body.cfg();
-    match thread_edges(&mut body.f, &cfg) {
+    match thread_edges(&mut body.f, &cfg, whole) {
         true => Change::Cfg,
         false => Change::None,
     }
 }
 
-pub fn thread_edges(f: &mut Function, cfg: &Cfg) -> bool {
+pub fn thread_edges(f: &mut Function, cfg: &Cfg, whole: bool) -> bool {
     if cfg.rpo.len() < 4 {
         return false;
     }
@@ -589,7 +593,7 @@ pub fn thread_edges(f: &mut Function, cfg: &Cfg) -> bool {
                     }
                 });
             }
-            if !edges.is_empty() {
+            if !edges.is_empty() && (!whole || edges.len() == cfg.preds[b].len()) {
                 budget -= bd.insts.len();
                 plans.push(Plan { block: b, edges });
             }
