@@ -1,4 +1,4 @@
-use std.device.{Both, Reads, Registers, Row, Window, Writes, order}
+use device.{Both, Reads, Registers, Row, Window, Writes, order}
 
 @derive(Registers)
 struct Common {

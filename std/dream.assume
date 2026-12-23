@@ -63,14 +63,6 @@ outside std.context: call_code
 outside std.cores: call_addr
 outside std.cores: switch_task
 outside std.cpu: call_addr
-outside std.device: dmb
-outside std.device: dsb
-outside std.device: in16
-outside std.device: in32
-outside std.device: in8
-outside std.device: out16
-outside std.device: out32
-outside std.device: out8
 outside std.direct: CloseHandle@kernel32
 outside std.direct: CreateEventW@kernel32
 outside std.direct: WaitForSingleObject@kernel32
@@ -1613,20 +1605,6 @@ std.crew.inbox_at: aligned(at)
 std.crew.inbox_at: ensures lasting(result, 1)
 std.crew.slip_at: aligned(at)
 std.crew.slip_at: ensures lent(result, 1)
-std.device.read_at: aligned(at)
-std.device.read_at: aligned(at)
-std.device.read_at: aligned(at)
-std.device.read_at: ready(int_to_ptr(at), 1)
-std.device.read_at: ready(int_to_ptr(at), 1)
-std.device.read_at: ready(int_to_ptr(at), 1)
-std.device.read_at: ready(int_to_ptr(at), 1)
-std.device.write_at: aligned(at)
-std.device.write_at: aligned(at)
-std.device.write_at: aligned(at)
-std.device.write_at: inside(int_to_ptr(at), 1)
-std.device.write_at: inside(int_to_ptr(at), 1)
-std.device.write_at: inside(int_to_ptr(at), 1)
-std.device.write_at: inside(int_to_ptr(at), 1)
 std.dice.chance_at: ready(state_at(at), 1)
 std.dice.has_order_at: ready(state_at(at), 1)
 std.dice.next_at: alone(addr_of(ptr_load(s).0), 1)

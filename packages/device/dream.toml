@@ -1,0 +1,7 @@
+[package]
+name = "device"
+version = "0.1.0"
+public = ["device"]
+
+[from_std]
+device = "device"

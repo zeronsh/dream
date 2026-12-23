@@ -271,7 +271,7 @@ empties std.map.Set<K>.clear by tests/run/promises/what_clear_forgets.dream
 empties std.vec.Vec<T>.clear by tests/run/promises/what_clear_forgets.dream
 hidden_type actor.Actors.A by tests/fail/packages/an_actor_outside_its_host.dream
 hidden_type actor.One.A by tests/fail/packages/an_actor_outside_its_host.dream
-hidden_type std.device.Row.N by examples/kernel/virtio.dream
+hidden_type device.Row.N by examples/kernel/virtio.dream
 hidden_type std.fakenet.Kept.T by std/fakenet.dream
 hidden_type std.map.Beside.K by std/map.dream
 hidden_type std.task.Task.E by tests/run/promises/linear_values_come_out_once.dream
@@ -357,6 +357,11 @@ sealed actor.roster.InDen by packages/actor/src/actor/roster.dream
 sealed actor.roster.Pile by packages/actor/src/actor/roster.dream
 sealed actor.roster.Rooms by packages/actor/src/actor/roster.dream
 sealed actor.roster.Roster by packages/actor/src/actor/roster.dream
+sealed device.Both by examples/kernel/virtio.dream
+sealed device.Reads by examples/kernel/virtio.dream
+sealed device.Row by examples/kernel/virtio.dream
+sealed device.Window by examples/kernel/virtio.dream
+sealed device.Writes by examples/kernel/virtio.dream
 sealed http.Block by packages/http/src/http.dream
 sealed http.Connection by tests/packages/serving.dream
 sealed http.Reply by tests/packages/serving.dream
@@ -394,11 +399,6 @@ sealed std.cores.ReadyList by tests/std/cores.dream
 sealed std.crew.Errand by std/crew.dream
 sealed std.crew.Inbox by std/crew.dream
 sealed std.crew.Slip by std/crew.dream
-sealed std.device.Both by examples/kernel/virtio.dream
-sealed std.device.Reads by examples/kernel/virtio.dream
-sealed std.device.Row by examples/kernel/virtio.dream
-sealed std.device.Window by examples/kernel/virtio.dream
-sealed std.device.Writes by examples/kernel/virtio.dream
 sealed std.dice.Dice by std/cores.dream
 sealed std.direct.Buffer by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
 sealed std.direct.Commands by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream

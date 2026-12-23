@@ -81,7 +81,7 @@ pub ghost fn aligned_to(address: usize, align: usize) -> bool
 pub ghost fn is_text(bytes: [u8]) -> bool
 
 @lang("agreed")
-@internal
+@raw
 pub ghost fn agreed() -> bool
 
 @lang("Keeps")

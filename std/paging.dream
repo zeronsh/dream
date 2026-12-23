@@ -27,7 +27,7 @@ pub enum Access {
     Device
 }
 
-@internal
+@raw
 pub fn whole(bytes: usize) -> usize { (bytes + PAGE - 1) & ~(PAGE - 1) }
 
 fn root() -> usize {
@@ -243,7 +243,7 @@ pub fn lend(at: usize, bytes: usize) {
     held_back(|| put(root(), at, at, bytes, Data, true, on_arm()))
 }
 
-@internal
+@raw
 pub fn set(at: usize, bytes: usize, access: Access) {
     for page in 0..bytes / PAGE {
         let place = at + page * PAGE

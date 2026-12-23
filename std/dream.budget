@@ -13,7 +13,6 @@ std.context 11
 std.cores 196
 std.cpu 2
 std.crew 13
-std.device 14
 std.dice 22
 std.direct 23
 std.fakedisk 22

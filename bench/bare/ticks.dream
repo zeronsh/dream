@@ -3,7 +3,7 @@
 use std.alloc.Fixed
 use std.bare
 use std.bare.{Held, Image, Panic}
-use std.device.{Registers, Window, Writes}
+use device.{Registers, Window, Writes}
 use std.intrinsics.cycle_count
 
 const TICKS: u32 = 100
