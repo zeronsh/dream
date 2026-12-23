@@ -614,6 +614,9 @@ pub fn is_associative<F>(f: F) -> bool
 @intrinsic("orders_numbers")
 pub fn orders_numbers<F>(order: F) -> bool
 
+@intrinsic("orders_by_number")
+pub fn orders_by_number<F>(order: F) -> bool
+
 @intrinsic("order_number")
 pub fn order_number<T, F>(x: T, order: F) -> u64
 

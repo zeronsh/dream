@@ -903,9 +903,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let of = self.type_of(first?);
                 Some(crate::laws::associative(self.cx, of))
             }
-            Intrinsic::OrdersNumbers => {
+            Intrinsic::OrdersNumbers | Intrinsic::OrdersByNumber => {
                 let of = self.type_of(first?);
-                Some(crate::laws::order_of_numbers(self.cx, of).is_some())
+                Some(crate::laws::order_of_numbers(self.cx, of).is_some_and(|o| o.path.is_empty() || op == Intrinsic::OrdersByNumber))
             }
             _ => None,
         }

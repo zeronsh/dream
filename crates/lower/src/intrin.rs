@@ -49,6 +49,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn intrinsic(&mut self, op: Intrinsic, targs: Tys, args: &[ExprId], l: Lay, dst: Option<Addr>) -> Place {
         let one = |v: Value| Place::Val(Vals::of(&[v]));
         match op {
+            I::OrderNumber => {
+                let of = self.type_of(args[1]);
+                let p = self.eval(args[0], None);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                let Some(order) = crate::laws::order_of_numbers(self.cx, of) else {
+                    self.b.trap(TrapCode::Unreachable);
+                    return self.dead_place(l);
+                };
+                let mut at = (p, self.lay(targs[0]));
+                for i in &order.path {
+                    at = self.field(at.0, at.1, *i);
+                }
+                let x = self.read(at.0, at.1)[0];
+                return one(self.place_in_order(x, order.signed, order.down));
+            }
             I::PtrLoad => {
                 let p = self.scalar(args[0]);
                 self.watch_value(p, targs[0]);
@@ -513,17 +530,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = crate::laws::associative(self.cx, tys[0]);
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OrdersNumbers => {
-                let is = crate::laws::order_of_numbers(self.cx, tys[0]).is_some();
+            I::OrdersNumbers | I::OrdersByNumber => {
+                let is = crate::laws::order_of_numbers(self.cx, tys[0]).is_some_and(|o| o.path.is_empty() || op == I::OrdersByNumber);
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OrderNumber => match crate::laws::order_of_numbers(self.cx, tys[1]) {
-                Some(order) => self.place_in_order(v[0], order),
-                None => {
-                    self.b.trap(TrapCode::Unreachable);
-                    return self.dead_place(l);
-                }
-            },
             I::OnLibc => {
                 let is = self.cx.opts.target.form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
@@ -655,12 +665,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }
 
-    fn place_in_order(&mut self, x: Value, order: crate::laws::NumberOrder) -> Value {
+    fn place_in_order(&mut self, x: Value, signed: bool, down: bool) -> Value {
         let ty = self.b.f.ty(x);
         let (bits, whole) = match ty {
             Type::F32 => (Type::I32, true),
@@ -668,7 +678,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => (ty, false),
         };
         let mut x = if whole { self.b.cast(CastOp::Bitcast, bits, x) } else { x };
-        if order.signed {
+        if signed {
             let last = bits.scalar_bits() as i64 - 1;
             if whole {
                 let by = self.b.iconst(bits, last);
@@ -680,7 +690,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let sign = self.b.iconst(bits, i64::MIN >> (63 - last));
             x = self.b.bin(dream_ir::BinOp::Xor, x, sign);
         }
-        if order.down {
+        if down {
             let all = self.b.iconst(bits, -1);
             x = self.b.bin(dream_ir::BinOp::Xor, x, all);
         }

@@ -97,8 +97,8 @@ pub fn associative(cx: &Cx, callback: Ty) -> bool {
     if cx.opts.check_facts || !cx.opts.laws {
         return false;
     }
-    let Some((body, a, b, e)) = answer_of_two(cx, def, id) else { return false };
-    let both = |x: ExprId, y: ExprId| is_given(body, x, &a) && is_given(body, y, &b) || is_given(body, x, &b) && is_given(body, y, &a);
+    let Some((body, [a, b], e)) = answer(cx, def, id) else { return false };
+    let both = |x: ExprId, y: ExprId| is_given(body, x, a) && is_given(body, y, b) || is_given(body, x, b) && is_given(body, y, a);
     match body.exprs[e].kind {
         ExprKind::Call { callee: Callee::Fn { def, args: &[] }, args, .. } => {
             let [x, y] = body.args[args] else { return false };
@@ -120,10 +120,9 @@ pub fn associative(cx: &Cx, callback: Ty) -> bool {
     }
 }
 
-fn answer_of_two<'a>(cx: &Cx<'a>, def: DefId, id: u32) -> Option<(&'a Body, ClosureParam, ClosureParam, ExprId)> {
+fn answer<'a>(cx: &Cx<'a>, def: DefId, id: u32) -> Option<(&'a Body, &'a [ClosureParam], ExprId)> {
     let body = cx.bodies.body(def)?;
     let c = &body.closures[ClosureId(id)];
-    let [a, b] = c.params[..] else { return None };
     let mut e = c.body;
     while let ExprKind::Block { stmts, tail } = body.exprs[e].kind {
         if !stmts.is_empty() || tail.is_none() {
@@ -131,7 +130,7 @@ fn answer_of_two<'a>(cx: &Cx<'a>, def: DefId, id: u32) -> Option<(&'a Body, Clos
         }
         e = tail;
     }
-    Some((body, a, b, e))
+    Some((body, &c.params, e))
 }
 
 fn is_given(body: &Body, e: ExprId, p: &ClosureParam) -> bool {
@@ -140,15 +139,22 @@ fn is_given(body: &Body, e: ExprId, p: &ClosureParam) -> bool {
     p.mode != Mode::Mut && (named || v == p.local)
 }
 
-#[derive(Clone, Copy)]
 pub struct NumberOrder {
+    pub path: Vec<u32>,
     pub signed: bool,
     pub down: bool,
 }
 
 pub fn order_of_numbers(cx: &Cx, callback: Ty) -> Option<NumberOrder> {
     let TyKind::Closure(def, id, outer) = callback.kind() else { return None };
-    let (body, a, b, e) = answer_of_two(cx, def, id)?;
+    let (body, params, e) = answer(cx, def, id)?;
+    let number = |t: Ty| matches!(t.kind(), TyKind::Int(i) if i.bits() <= 64);
+    let signed = |t: Ty| !matches!(t.kind(), TyKind::Int(i) if !i.signed());
+    if let [one] = params {
+        let ty = body.exprs[e].ty.subst(outer);
+        return Some(NumberOrder { path: path_from(body, e, one).filter(|_| number(ty))?, signed: signed(ty), down: false });
+    }
+    let [a, b] = params else { return None };
     let ExprKind::Call { callee, args, .. } = body.exprs[e].kind else { return None };
     let [x, y] = body.args[args] else { return None };
     let (method, on) = match callee {
@@ -161,17 +167,30 @@ pub fn order_of_numbers(cx: &Cx, callback: Ty) -> Option<NumberOrder> {
         _ => return None,
     };
     let of = cx.p.impls.get(&cx.p.defs[method].parent)?;
-    if of.ty != on {
+    let known = match (of.of, cx.p.defs[method].name.as_str()) {
+        (ImplOf::Trait(t), "cmp") => t.def == cx.lang.ord && number(on),
+        (ImplOf::Inherent, "total_cmp") => matches!(on.kind(), TyKind::Float(_)),
+        _ => false,
+    };
+    if !known || of.ty != on {
         return None;
     }
-    let name = cx.p.defs[method].name;
-    let signed = match (on.kind(), of.of) {
-        (TyKind::Int(i), ImplOf::Trait(t)) if t.def == cx.lang.ord && name.as_str() == "cmp" && i.bits() <= 64 => i.signed(),
-        (TyKind::Float(_), ImplOf::Inherent) if name.as_str() == "total_cmp" => true,
-        _ => return None,
-    };
-    let down = is_given(body, x.value, &b) && is_given(body, y.value, &a);
-    (down || is_given(body, x.value, &a) && is_given(body, y.value, &b)).then_some(NumberOrder { signed, down })
+    let both = |a, b| path_from(body, x.value, a).filter(|p| path_from(body, y.value, b).as_ref() == Some(p));
+    let (path, down) = both(a, b).map(|p| (p, false)).or_else(|| both(b, a).map(|p| (p, true)))?;
+    Some(NumberOrder { path, signed: signed(on), down })
+}
+
+fn path_from(body: &Body, mut e: ExprId, p: &ClosureParam) -> Option<Vec<u32>> {
+    let mut path = vec![];
+    while let ExprKind::Field(of, i) = body.exprs[e].kind {
+        if !matches!(body.exprs[of].ty.kind(), TyKind::Adt(..) | TyKind::Tuple(_)) {
+            return None;
+        }
+        path.push(i);
+        e = of;
+    }
+    path.reverse();
+    is_given(body, e, p).then_some(path)
 }
 
 fn exact(l: Lay) -> bool {
