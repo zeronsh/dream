@@ -94,7 +94,8 @@ impl Pane {
     }
 
     pub fn count_click(mut self, button: Button, at: Place, when: u64) -> u32 {
-        let is_near = (at.x - self.clicked_at.x).abs() < NEAR && (at.y - self.clicked_at.y).abs() < NEAR
+        let is_near =
+            (at.x - self.clicked_at.x).abs() < NEAR && (at.y - self.clicked_at.y).abs() < NEAR
         let goes_on = is_near && button == self.clicked && when -% self.clicked_when < DOUBLE
         self.clicks = if goes_on { self.clicks + 1 } else { 1 }
         self.clicked = button

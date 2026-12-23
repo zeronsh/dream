@@ -17,10 +17,9 @@ use std.vk.{
     VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
     VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER,
-    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-    VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_VIEWPORT,
-    VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_SCISSOR,
+    VK_DYNAMIC_STATE_VIEWPORT, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
     VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
     VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
     VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
@@ -37,29 +36,28 @@ use std.vk.{
     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, VK_PHYSICAL_DEVICE_TYPE_CPU,
     VK_PIPELINE_BIND_POINT_COMPUTE, VK_PIPELINE_BIND_POINT_GRAPHICS,
     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
-    VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP,
-    VK_QUEUE_COMPUTE_BIT, VK_QUEUE_FAMILY_FOREIGN_EXT, VK_QUEUE_FAMILY_IGNORED,
-    VK_QUEUE_GRAPHICS_BIT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLE_COUNT_1_BIT,
-    VK_SEMAPHORE_IMPORT_TEMPORARY_BIT, VK_SHADER_STAGE_COMPUTE_BIT, VK_SHADER_STAGE_FRAGMENT_BIT,
-    VK_SHADER_STAGE_VERTEX_BIT, VkApplicationInfo, VkBuffer, VkBufferCreateInfo,
-    VkBufferImageCopy, VkClearColorValue, VkCommandBuffer, VkCommandBufferAllocateInfo,
-    VkCommandBufferBeginInfo, VkCommandBufferSubmitInfo, VkCommandPool, VkCommandPoolCreateInfo,
-    VkComputePipelineCreateInfo, VkDependencyInfo, VkDescriptorBufferInfo, VkDescriptorImageInfo,
-    VkDescriptorPool, VkDescriptorPoolCreateInfo, VkDescriptorPoolSize, VkDescriptorSet,
-    VkDescriptorSetAllocateInfo, VkDescriptorSetLayout, VkDescriptorSetLayoutBinding,
-    VkDescriptorSetLayoutCreateInfo, VkDevice, VkDeviceCreateInfo, VkDeviceMemory,
-    VkDeviceQueueCreateInfo, VkDrmFormatModifierPropertiesEXT,
-    VkDrmFormatModifierPropertiesListEXT, VkExportMemoryAllocateInfo,
-    VkExportSemaphoreCreateInfo, VkExtensionProperties, VkExtent2D, VkExtent3D,
-    VkExternalMemoryBufferCreateInfo, VkExternalMemoryImageCreateInfo, VkFence,
-    VkFenceCreateInfo, VkFormatProperties2, VkGraphicsPipelineCreateInfo, VkImage,
-    VkImageCreateInfo, VkImageDrmFormatModifierListCreateInfoEXT,
-    VkImageDrmFormatModifierPropertiesEXT, VkImageMemoryBarrier2, VkImageSubresource,
-    VkImageSubresourceLayers, VkImageSubresourceRange, VkImageView, VkImageViewCreateInfo,
-    VkImportMemoryHostPointerInfoEXT, VkImportSemaphoreFdInfoKHR, VkInstance,
-    VkInstanceCreateInfo, VkMemoryAllocateInfo, VkMemoryBarrier2, VkMemoryDedicatedAllocateInfo,
-    VkMemoryGetFdInfoKHR, VkMemoryHostPointerPropertiesEXT, VkMemoryRequirements, VkOffset2D,
-    VkOffset3D, VkPhysicalDevice, VkPhysicalDeviceExternalMemoryHostPropertiesEXT,
+    VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, VK_QUEUE_COMPUTE_BIT,
+    VK_QUEUE_FAMILY_FOREIGN_EXT, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_GRAPHICS_BIT,
+    VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLE_COUNT_1_BIT, VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
+    VK_SHADER_STAGE_COMPUTE_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_VERTEX_BIT,
+    VkApplicationInfo, VkBuffer, VkBufferCreateInfo, VkBufferImageCopy, VkClearColorValue,
+    VkCommandBuffer, VkCommandBufferAllocateInfo, VkCommandBufferBeginInfo,
+    VkCommandBufferSubmitInfo, VkCommandPool, VkCommandPoolCreateInfo, VkComputePipelineCreateInfo,
+    VkDependencyInfo, VkDescriptorBufferInfo, VkDescriptorImageInfo, VkDescriptorPool,
+    VkDescriptorPoolCreateInfo, VkDescriptorPoolSize, VkDescriptorSet, VkDescriptorSetAllocateInfo,
+    VkDescriptorSetLayout, VkDescriptorSetLayoutBinding, VkDescriptorSetLayoutCreateInfo, VkDevice,
+    VkDeviceCreateInfo, VkDeviceMemory, VkDeviceQueueCreateInfo, VkDrmFormatModifierPropertiesEXT,
+    VkDrmFormatModifierPropertiesListEXT, VkExportMemoryAllocateInfo, VkExportSemaphoreCreateInfo,
+    VkExtensionProperties, VkExtent2D, VkExtent3D, VkExternalMemoryBufferCreateInfo,
+    VkExternalMemoryImageCreateInfo, VkFence, VkFenceCreateInfo, VkFormatProperties2,
+    VkGraphicsPipelineCreateInfo, VkImage, VkImageCreateInfo,
+    VkImageDrmFormatModifierListCreateInfoEXT, VkImageDrmFormatModifierPropertiesEXT,
+    VkImageMemoryBarrier2, VkImageSubresource, VkImageSubresourceLayers, VkImageSubresourceRange,
+    VkImageView, VkImageViewCreateInfo, VkImportMemoryHostPointerInfoEXT,
+    VkImportSemaphoreFdInfoKHR, VkInstance, VkInstanceCreateInfo, VkMemoryAllocateInfo,
+    VkMemoryBarrier2, VkMemoryDedicatedAllocateInfo, VkMemoryGetFdInfoKHR,
+    VkMemoryHostPointerPropertiesEXT, VkMemoryRequirements, VkOffset2D, VkOffset3D,
+    VkPhysicalDevice, VkPhysicalDeviceExternalMemoryHostPropertiesEXT,
     VkPhysicalDeviceMemoryProperties, VkPhysicalDeviceProperties, VkPhysicalDeviceProperties2,
     VkPhysicalDeviceVulkan13Features, VkPipeline, VkPipelineCache,
     VkPipelineColorBlendAttachmentState, VkPipelineColorBlendStateCreateInfo,
@@ -244,10 +242,18 @@ struct Core {
 
 @sealed
 pub linear struct Gpu { core: usize, thread: Confined = Confined {} }
+
 @sealed
-pub linear struct Shaders { module_: VkShaderModule, core: usize, group: u32, thread: Confined = Confined {} }
+pub linear struct Shaders {
+    module_: VkShaderModule,
+    core: usize,
+    group: u32,
+    thread: Confined = Confined {}
+}
+
 @sealed
 pub linear struct Pipeline { at: VkPipeline, core: usize, thread: Confined = Confined {} }
+
 @sealed
 pub linear struct Kernel { at: VkPipeline, core: usize, group: u32, thread: Confined = Confined {} }
 
@@ -312,8 +318,9 @@ pub struct Plan {
     blends: bool = true
 }
 
-fn core_at(at: usize) -> ptr<Core> { int_to_ptr<Core>(at) }
-fn heap_of(at: usize) -> usize { addr_of(core_at(at).place().heap).address() }
+fn look(core: usize) -> view Core { int_to_ptr<Core>(core).peek() }
+fn change<R>(core: usize, act: once fn(mut Core) -> R) -> R { int_to_ptr<Core>(core).change(act) }
+fn heap_of(core: usize) -> usize { addr_of(look(core).heap).address() }
 
 fn first<T>(items: [T]) -> usize { if items.len == 0 { 0 } else { slice_ptr(items).address() } }
 
@@ -334,10 +341,10 @@ fn has_name(all: [VkExtensionProperties], name: [u8]) -> bool {
     })
 }
 
-fn all_extensions(c: ptr<Core>) -> Vec<VkExtensionProperties>
+fn all_extensions(c: usize) -> Vec<VkExtensionProperties>
     needs Alloc, Foreign
 {
-    let (calls, physical) = (c.peek().calls, c.peek().physical)
+    let (calls, physical) = (look(c).calls, look(c).physical)
     var count = 0u32
     let at = addr_of_mut(mut count)
     calls.vkEnumerateDeviceExtensionProperties.call((physical, 0usize, at, 0usize))
@@ -346,11 +353,11 @@ fn all_extensions(c: ptr<Core>) -> Vec<VkExtensionProperties>
     all
 }
 
-fn choose_device(c: ptr<Core>) -> bool
+fn choose_device(c: usize) -> bool
     needs Alloc, Foreign
 {
-    let calls = c.peek().calls
-    let instance = c.peek().instance
+    let calls = look(c).calls
+    let instance = look(c).instance
     var count = 0u32
     let at = addr_of_mut(mut count)
     calls.vkEnumeratePhysicalDevices.call((instance, at, 0usize))
@@ -365,7 +372,7 @@ fn choose_device(c: ptr<Core>) -> bool
         let rank = if about.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU { 1u32 } else { 2 }
         if rank > best {
             best = rank
-            c.change(|mut c| {
+            change(c, |mut c| {
                 c.physical = p
                 c.family = family
             })
@@ -374,37 +381,41 @@ fn choose_device(c: ptr<Core>) -> bool
     best > 0
 }
 
-fn family_of(c: ptr<Core>, p: VkPhysicalDevice) -> u32?
+fn family_of(c: usize, p: VkPhysicalDevice) -> u32?
     needs Alloc, Foreign
 {
-    let calls = c.peek().calls
+    let calls = look(c).calls
     var count = 0u32
     let at = addr_of_mut(mut count)
     calls.vkGetPhysicalDeviceQueueFamilyProperties.call((p, at, 0usize))
     var all: Vec<VkQueueFamilyProperties> = [VkQueueFamilyProperties {}; count as usize]
     calls.vkGetPhysicalDeviceQueueFamilyProperties.call((p, at, first(all)))
     let both = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT
-    for (i, f) in all.iter().enumerate() { if f.queueFlags & both == both { return Some(i as u32) } }
+    for (i, f) in all.iter().enumerate() {
+        if f.queueFlags & both == both { return Some(i as u32) }
+    }
     None
 }
 
 fn start(core: usize) -> bool
     needs Alloc, Foreign
 {
-    let c = core_at(core)
-    let finder = c.peek().finder
-    let calls = c.peek().calls
+    let c = core
+    let finder = look(c).finder
+    let calls = look(c).calls
     let about = VkApplicationInfo { apiVersion: VK_API_VERSION_1_3 }
     let plan = VkInstanceCreateInfo { pApplicationInfo: addr_of(about).address() }
     var instance = VkInstance {}
-    if calls.vkCreateInstance.call((addr_of(plan), 0usize, addr_of_mut(mut instance))) != 0 { return false }
+    if calls.vkCreateInstance.call((addr_of(plan), 0usize, addr_of_mut(mut instance))) != 0 {
+        return false
+    }
     let own = calls.of_instance(finder, instance.at)
-    c.change(|mut c| {
+    change(c, |mut c| {
         c.instance = instance
         c.calls = move own
     })
     if !choose_device(c) { return false }
-    let calls = c.peek().calls
+    let calls = look(c).calls
     let known = all_extensions(c)
     var names: Vec<CStr> = []
     var can = Can {}
@@ -427,13 +438,13 @@ fn start(core: usize) -> bool
         names.push(host)
         var limits = VkPhysicalDeviceExternalMemoryHostPropertiesEXT {}
         var all = VkPhysicalDeviceProperties2 { pNext: addr_of_mut(mut limits).address() }
-        calls.vkGetPhysicalDeviceProperties2.call((c.peek().physical, addr_of_mut(mut all)))
+        calls.vkGetPhysicalDeviceProperties2.call((look(c).physical, addr_of_mut(mut all)))
         can.host_alignment = limits.minImportedHostPointerAlignment
     }
     let modern = VkPhysicalDeviceVulkan13Features { dynamicRendering: 1, synchronization2: 1 }
     let weight = 1.0f32
     let queues = VkDeviceQueueCreateInfo {
-        queueFamilyIndex: c.peek().family,
+        queueFamilyIndex: look(c).family,
         queueCount: 1,
         pQueuePriorities: addr_of(weight).address()
     }
@@ -445,12 +456,17 @@ fn start(core: usize) -> bool
         ppEnabledExtensionNames: first(names)
     }
     var device = VkDevice {}
-    if calls.vkCreateDevice.call((c.peek().physical, addr_of(plan), 0usize, addr_of_mut(mut device))) != 0 {
+    if calls.vkCreateDevice.call((
+        look(c).physical,
+        addr_of(plan),
+        0usize,
+        addr_of_mut(mut device)
+    )) != 0 {
         return false
     }
     var queue = VkQueue {}
     let own = calls.of_device(finder, instance.at)
-    c.change(|mut c| {
+    change(c, |mut c| {
         c.can = can
         c.device = device
         c.calls = move own
@@ -463,10 +479,10 @@ fn start(core: usize) -> bool
     true
 }
 
-fn make_layouts(c: ptr<Core>)
+fn make_layouts(c: usize)
     needs Alloc, Foreign
 {
-    let (calls, device) = (c.peek().calls, c.peek().device)
+    let (calls, device) = (look(c).calls, look(c).device)
     var samplers = [VkSampler {}; 2]
     for i in 0..2usize {
         let filter = if i == 0 { VK_FILTER_NEAREST } else { VK_FILTER_LINEAR }
@@ -478,9 +494,18 @@ fn make_layouts(c: ptr<Core>)
             addressModeV: edge,
             addressModeW: edge
         }
-        must(calls.vkCreateSampler.call((device, addr_of(plan), 0usize, addr_of_mut(mut samplers[i]))), "a sampler")
+        must(
+            calls.vkCreateSampler.call((
+                device,
+                addr_of(plan),
+                0usize,
+                addr_of_mut(mut samplers[i])
+            )),
+            "a sampler"
+        )
     }
-    let stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT
+    let stages =
+        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT
     var places: Vec<VkDescriptorSetLayoutBinding> = []
     for i in 0..PLACES as u32 {
         places.push(VkDescriptorSetLayoutBinding {
@@ -518,7 +543,15 @@ fn make_layouts(c: ptr<Core>)
         pBindings: first(places)
     }
     var set_layout = VkDescriptorSetLayout {}
-    must(calls.vkCreateDescriptorSetLayout.call((device, addr_of(plan), 0usize, addr_of_mut(mut set_layout))), "a layout")
+    must(
+        calls.vkCreateDescriptorSetLayout.call((
+            device,
+            addr_of(plan),
+            0usize,
+            addr_of_mut(mut set_layout)
+        )),
+        "a layout"
+    )
     let count = VkPushConstantRange { stageFlags: VK_SHADER_STAGE_COMPUTE_BIT, offset: 0, size: 16 }
     let plan = VkPipelineLayoutCreateInfo {
         setLayoutCount: 1,
@@ -527,8 +560,11 @@ fn make_layouts(c: ptr<Core>)
         pPushConstantRanges: addr_of(count).address()
     }
     var layout = VkPipelineLayout {}
-    must(calls.vkCreatePipelineLayout.call((device, addr_of(plan), 0usize, addr_of_mut(mut layout))), "a layout")
-    c.change(|mut c| {
+    must(
+        calls.vkCreatePipelineLayout.call((device, addr_of(plan), 0usize, addr_of_mut(mut layout))),
+        "a layout"
+    )
+    change(c, |mut c| {
         c.near = samplers[0]
         c.smooth = samplers[1]
         c.set_layout = set_layout
@@ -536,20 +572,29 @@ fn make_layouts(c: ptr<Core>)
     })
 }
 
-fn make_slot(c: ptr<Core>, i: usize)
+fn make_slot(c: usize, i: usize)
     needs Foreign
 {
-    let (calls, device) = (c.peek().calls, c.peek().device)
-    let plan = VkCommandPoolCreateInfo { queueFamilyIndex: c.peek().family }
+    let (calls, device) = (look(c).calls, look(c).device)
+    let plan = VkCommandPoolCreateInfo { queueFamilyIndex: look(c).family }
     var pool = VkCommandPool {}
-    must(calls.vkCreateCommandPool.call((device, addr_of(plan), 0usize, addr_of_mut(mut pool))), "a command pool")
+    must(
+        calls.vkCreateCommandPool.call((device, addr_of(plan), 0usize, addr_of_mut(mut pool))),
+        "a command pool"
+    )
     let plan = VkCommandBufferAllocateInfo { commandPool: pool, commandBufferCount: 2 }
     var both = [VkCommandBuffer {}; 2]
-    must(calls.vkAllocateCommandBuffers.call((device, addr_of(plan), addr_of_mut(mut both[0]))), "commands")
+    must(
+        calls.vkAllocateCommandBuffers.call((device, addr_of(plan), addr_of_mut(mut both[0]))),
+        "commands"
+    )
     let plan = VkFenceCreateInfo {}
     var fence = VkFence {}
-    must(calls.vkCreateFence.call((device, addr_of(plan), 0usize, addr_of_mut(mut fence))), "a fence")
-    c.change(|mut c| {
+    must(
+        calls.vkCreateFence.call((device, addr_of(plan), 0usize, addr_of_mut(mut fence))),
+        "a fence"
+    )
+    change(c, |mut c| {
         c.slots[i].pool = pool
         c.slots[i].commands = both[0]
         c.slots[i].uploads = both[1]
@@ -557,11 +602,13 @@ fn make_slot(c: ptr<Core>, i: usize)
     })
 }
 
-fn memory_kind(c: ptr<Core>, allowed: u32, wishes: [u32]) -> u32 {
-    let all = c.peek().memory
+fn memory_kind(c: usize, allowed: u32, wishes: [u32]) -> u32 {
+    let all = look(c).memory
     for wish in wishes {
         for i in 0..all.memoryTypeCount {
-            if allowed >> i & 1 != 0 && all.memoryTypes[i as usize].propertyFlags & wish == wish { return i }
+            if allowed >> i & 1 != 0 && all.memoryTypes[i as usize].propertyFlags & wish == wish {
+                return i
+            }
         }
     }
     panic("this GPU has no memory of the kind that is needed")
@@ -569,10 +616,10 @@ fn memory_kind(c: ptr<Core>, allowed: u32, wishes: [u32]) -> u32 {
 
 const SEEN: u32 = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
 
-fn make_chunk(c: ptr<Core>, bytes: usize) -> Chunk
+fn make_chunk(c: usize, bytes: usize) -> Chunk
     needs Foreign
 {
-    let (calls, device) = (c.peek().calls, c.peek().device)
+    let (calls, device) = (look(c).calls, look(c).device)
     let plan = VkBufferCreateInfo {
         size: bytes as u64,
         usage: VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
@@ -581,29 +628,46 @@ fn make_chunk(c: ptr<Core>, bytes: usize) -> Chunk
             VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
     }
     var buffer = VkBuffer {}
-    must(calls.vkCreateBuffer.call((device, addr_of(plan), 0usize, addr_of_mut(mut buffer))), "a buffer")
+    must(
+        calls.vkCreateBuffer.call((device, addr_of(plan), 0usize, addr_of_mut(mut buffer))),
+        "a buffer"
+    )
     var needs_ = VkMemoryRequirements {}
     calls.vkGetBufferMemoryRequirements.call((device, buffer, addr_of_mut(mut needs_)))
-    let kind = memory_kind(c, needs_.memoryTypeBits, [SEEN | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, SEEN])
+    let kind =
+        memory_kind(c, needs_.memoryTypeBits, [SEEN | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, SEEN])
     let plan = VkMemoryAllocateInfo { allocationSize: needs_.size, memoryTypeIndex: kind }
     var memory = VkDeviceMemory {}
-    must(calls.vkAllocateMemory.call((device, addr_of(plan), 0usize, addr_of_mut(mut memory))), "memory on the GPU")
+    must(
+        calls.vkAllocateMemory.call((device, addr_of(plan), 0usize, addr_of_mut(mut memory))),
+        "memory on the GPU"
+    )
     must(calls.vkBindBufferMemory.call((device, buffer, memory, 0u64)), "memory of a buffer")
     var at: ptr<u8>? = None
-    must(calls.vkMapMemory.call((device, memory, 0u64, needs_.size, 0u32, addr_of_mut(mut at).cast<ptr<u8>>())), "mapped memory")
+    must(
+        calls.vkMapMemory.call((
+            device,
+            memory,
+            0u64,
+            needs_.size,
+            0u32,
+            addr_of_mut(mut at).cast<ptr<u8>>()
+        )),
+        "mapped memory"
+    )
     let Some(at) = at else { panic("the memory of the GPU cannot be seen") }
     Chunk { buffer, memory, at: at.address(), bytes }
 }
 
 fn drop_later(core: usize, thing: Thing) {
     provide Alloc = in_heap(heap_of(core))
-    core_at(core).change(|mut c| c.dying.push(Dying { thing, after: c.serial }))
+    change(core, |mut c| c.dying.push(Dying { thing, after: c.serial }))
 }
 
-fn destroy(c: ptr<Core>, thing: Thing)
+fn destroy(c: usize, thing: Thing)
     needs Foreign
 {
-    let (calls, device) = (c.peek().calls, c.peek().device)
+    let (calls, device) = (look(c).calls, look(c).device)
     match thing {
         Image(x) => calls.vkDestroyImage.call((device, x, 0usize))
         View(x) => calls.vkDestroyImageView.call((device, x, 0usize))
@@ -614,54 +678,60 @@ fn destroy(c: ptr<Core>, thing: Thing)
     }
 }
 
-fn bury(c: ptr<Core>)
+fn bury(c: usize)
     needs Foreign
 {
-    if c.peek().dying.len == 0 { return }
+    if look(c).dying.len == 0 { return }
     var oldest = FOREVER
-    for s in c.peek().slots { if s.is_sent || s.is_open { oldest = min(oldest, s.serial) } }
+    for s in look(c).slots { if s.is_sent || s.is_open { oldest = min(oldest, s.serial) } }
     var kept = 0
-    for i in 0..c.peek().dying.len {
-        let d = c.peek().dying[i]
+    for i in 0..look(c).dying.len {
+        let d = look(c).dying[i]
         if d.after < oldest {
             destroy(c, d.thing)
         } else {
-            c.change(|mut c| c.dying[kept] = d)
+            change(c, |mut c| c.dying[kept] = d)
             kept += 1
         }
     }
-    c.change(|mut c| c.dying.truncate(kept))
+    change(c, |mut c| c.dying.truncate(kept))
 }
 
-fn finish(c: ptr<Core>, i: usize)
+fn finish(c: usize, i: usize)
     needs Foreign
 {
-    if !c.peek().slots[i].is_sent { return }
-    let (calls, device, fence) = (c.peek().calls, c.peek().device, c.peek().slots[i].fence)
-    must(calls.vkWaitForFences.call((device, 1u32, addr_of(fence), 1u32, FOREVER)), "waiting for the GPU")
+    if !look(c).slots[i].is_sent { return }
+    let (calls, device, fence) = (look(c).calls, look(c).device, look(c).slots[i].fence)
+    must(
+        calls.vkWaitForFences.call((device, 1u32, addr_of(fence), 1u32, FOREVER)),
+        "waiting for the GPU"
+    )
     must(calls.vkResetFences.call((device, 1u32, addr_of(fence))), "a fence")
-    c.change(|mut c| c.slots[i].is_sent = false)
+    change(c, |mut c| c.slots[i].is_sent = false)
 }
 
 fn room_of(core: usize, slot: usize, bytes: usize) -> (VkBuffer, usize, ptr<u8>)
     needs Foreign
 {
-    let c = core_at(core)
-    let s = addr_of(c.place().slots[slot])
-    let from = s.peek().used + ALIGNED - 1 & ~(ALIGNED - 1)
-    let count = s.peek().chunks.len
-    if count == 0 || from + bytes > s.peek().chunks[count - 1].bytes {
-        let last = if count == 0 { FIRST_ROOM / 2 } else { s.peek().chunks[count - 1].bytes }
+    let c = core
+    let from = look(c).slots[slot].used + ALIGNED - 1 & ~(ALIGNED - 1)
+    let count = look(c).slots[slot].chunks.len
+    if count == 0 || from + bytes > look(c).slots[slot].chunks[count - 1].bytes {
+        let last = if count == 0 {
+            FIRST_ROOM / 2
+        } else {
+            look(c).slots[slot].chunks[count - 1].bytes
+        }
         let chunk = make_chunk(c, max(last * 2, bytes.next_power_of_two()))
         provide Alloc = in_heap(heap_of(core))
-        c.change(|mut c| {
+        change(c, |mut c| {
             c.slots[slot].chunks.push(chunk)
             c.slots[slot].used = bytes
         })
         return (chunk.buffer, 0, int_to_ptr<u8>(chunk.at))
     }
-    c.change(|mut c| c.slots[slot].used = from + bytes)
-    let chunk = c.peek().slots[slot].chunks[count - 1]
+    change(c, |mut c| c.slots[slot].used = from + bytes)
+    let chunk = look(c).slots[slot].chunks[count - 1]
     (chunk.buffer, from, int_to_ptr<u8>(chunk.at + from))
 }
 
@@ -669,7 +739,7 @@ fn whole_image() -> VkImageSubresourceRange {
     VkImageSubresourceRange { aspectMask: VK_IMAGE_ASPECT_COLOR_BIT, levelCount: 1, layerCount: 1 }
 }
 
-fn fence_all(c: ptr<Core>, into: VkCommandBuffer, images: [VkImageMemoryBarrier2])
+fn fence_all(c: usize, into: VkCommandBuffer, images: [VkImageMemoryBarrier2])
     needs Foreign
 {
     let all = VkMemoryBarrier2 {
@@ -684,7 +754,7 @@ fn fence_all(c: ptr<Core>, into: VkCommandBuffer, images: [VkImageMemoryBarrier2
         imageMemoryBarrierCount: images.len as u32,
         pImageMemoryBarriers: first(images)
     }
-    c.peek().calls.vkCmdPipelineBarrier2.call((into, addr_of(what)))
+    look(c).calls.vkCmdPipelineBarrier2.call((into, addr_of(what)))
 }
 
 fn turned(image: VkImage, from: i32, to: i32) -> VkImageMemoryBarrier2 {
@@ -702,25 +772,25 @@ fn turned(image: VkImage, from: i32, to: i32) -> VkImageMemoryBarrier2 {
     }
 }
 
-fn begin_list(c: ptr<Core>, list: VkCommandBuffer)
+fn begin_list(c: usize, list: VkCommandBuffer)
     needs Foreign
 {
     let plan = VkCommandBufferBeginInfo { flags: VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT }
-    must(c.peek().calls.vkBeginCommandBuffer.call((list, addr_of(plan))), "commands")
+    must(look(c).calls.vkBeginCommandBuffer.call((list, addr_of(plan))), "commands")
 }
 
 fn put_uploads(core: usize, slot: usize) -> bool
     needs Foreign
 {
-    let c = core_at(core)
-    if c.peek().uploads.len == 0 { return false }
-    let calls = c.peek().calls
-    let list = c.peek().slots[slot].uploads
+    let c = core
+    if look(c).uploads.len == 0 { return false }
+    let calls = look(c).calls
+    let list = look(c).slots[slot].uploads
     begin_list(c, list)
-    let bytes = c.peek().staged.len
+    let bytes = look(c).staged.len
     let (buffer, from, at) = room_of(core, slot, max(bytes, 1))
-    at.copy_from(slice_ptr(c.peek().staged), bytes)
-    for u in c.peek().uploads {
+    at.copy_from(slice_ptr(look(c).staged), bytes)
+    for u in look(c).uploads {
         if !u.is_new { continue }
         fence_all(c, list, [turned(u.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL)])
         let nothing = VkClearColorValue {}
@@ -735,11 +805,14 @@ fn put_uploads(core: usize, slot: usize) -> bool
         ))
     }
     fence_all(c, list, [])
-    for u in c.peek().uploads {
+    for u in look(c).uploads {
         if u.is_new { continue }
         let part = VkBufferImageCopy {
             bufferOffset: (from + u.from) as u64,
-            imageSubresource: VkImageSubresourceLayers { aspectMask: VK_IMAGE_ASPECT_COLOR_BIT, layerCount: 1 },
+            imageSubresource: VkImageSubresourceLayers {
+                aspectMask: VK_IMAGE_ASPECT_COLOR_BIT,
+                layerCount: 1
+            },
             imageOffset: VkOffset3D { x: u.x as i32, y: u.y as i32, z: 0 },
             imageExtent: VkExtent3D { width: u.width, height: u.height, depth: 1 }
         }
@@ -754,7 +827,7 @@ fn put_uploads(core: usize, slot: usize) -> bool
     }
     fence_all(c, list, [])
     must(calls.vkEndCommandBuffer.call((list,)), "commands")
-    c.change(|mut c| {
+    change(c, |mut c| {
         c.uploads.clear()
         c.staged.clear()
     })
@@ -764,14 +837,13 @@ fn put_uploads(core: usize, slot: usize) -> bool
 fn send_slot(core: usize, slot: usize, after: VkSemaphore, tells: VkSemaphore)
     needs Foreign
 {
-    let c = core_at(core)
-    let calls = c.peek().calls
+    let c = core
+    let calls = look(c).calls
     let has_uploads = put_uploads(core, slot)
-    let s = addr_of(c.place().slots[slot])
-    must(calls.vkEndCommandBuffer.call((s.peek().commands,)), "commands")
+    must(calls.vkEndCommandBuffer.call((look(c).slots[slot].commands,)), "commands")
     let lists = [
-        VkCommandBufferSubmitInfo { commandBuffer: s.peek().uploads },
-        VkCommandBufferSubmitInfo { commandBuffer: s.peek().commands }
+        VkCommandBufferSubmitInfo { commandBuffer: look(c).slots[slot].uploads },
+        VkCommandBufferSubmitInfo { commandBuffer: look(c).slots[slot].commands }
     ]
     let used = if has_uploads { lists[..] } else { lists[1..] }
     let waits = VkSemaphoreSubmitInfo { semaphore: after, stageMask: ALL }
@@ -784,15 +856,18 @@ fn send_slot(core: usize, slot: usize, after: VkSemaphore, tells: VkSemaphore)
         signalSemaphoreInfoCount: if tells.at == 0 { 0 } else { 1 },
         pSignalSemaphoreInfos: addr_of(gives).address()
     }
-    must(calls.vkQueueSubmit2.call((c.peek().queue, 1u32, addr_of(plan), s.peek().fence)), "work for the GPU")
-    c.change(|mut c| {
+    must(
+        calls.vkQueueSubmit2.call((look(c).queue, 1u32, addr_of(plan), look(c).slots[slot].fence)),
+        "work for the GPU"
+    )
+    change(c, |mut c| {
         c.slots[slot].is_open = false
         c.slots[slot].is_sent = true
     })
 }
 
 fn new_image(
-    c: ptr<Core>,
+    c: usize,
     format: i32,
     width: usize,
     height: usize,
@@ -814,16 +889,21 @@ fn new_image(
         usage
     }
     var image = VkImage {}
-    if c.peek().calls.vkCreateImage.call((c.peek().device, addr_of(plan), 0usize, addr_of_mut(mut image))) < 0 {
+    if look(c).calls.vkCreateImage.call((
+        look(c).device,
+        addr_of(plan),
+        0usize,
+        addr_of_mut(mut image)
+    )) < 0 {
         return None
     }
     Some(image)
 }
 
-fn image_memory(c: ptr<Core>, image: VkImage, is_shared: bool) -> VkDeviceMemory?
+fn image_memory(c: usize, image: VkImage, is_shared: bool) -> VkDeviceMemory?
     needs Foreign
 {
-    let (calls, device) = (c.peek().calls, c.peek().device)
+    let (calls, device) = (look(c).calls, look(c).device)
     var needs_ = VkMemoryRequirements {}
     calls.vkGetImageMemoryRequirements.call((device, image, addr_of_mut(mut needs_)))
     let own = VkMemoryDedicatedAllocateInfo { image }
@@ -834,7 +914,10 @@ fn image_memory(c: ptr<Core>, image: VkImage, is_shared: bool) -> VkDeviceMemory
     let plan = VkMemoryAllocateInfo {
         pNext: if is_shared { addr_of(shares).address() } else { addr_of(own).address() },
         allocationSize: needs_.size,
-        memoryTypeIndex: memory_kind(c, needs_.memoryTypeBits, [VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0])
+        memoryTypeIndex: memory_kind(c, needs_.memoryTypeBits, [
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            0
+        ])
     }
     var memory = VkDeviceMemory {}
     if calls.vkAllocateMemory.call((device, addr_of(plan), 0usize, addr_of_mut(mut memory))) < 0 {
@@ -847,7 +930,7 @@ fn image_memory(c: ptr<Core>, image: VkImage, is_shared: bool) -> VkDeviceMemory
     Some(memory)
 }
 
-fn view_of(c: ptr<Core>, image: VkImage, format: i32) -> VkImageView
+fn view_of(c: usize, image: VkImage, format: i32) -> VkImageView
     needs Foreign
 {
     let plan = VkImageViewCreateInfo {
@@ -858,7 +941,12 @@ fn view_of(c: ptr<Core>, image: VkImage, format: i32) -> VkImageView
     }
     var made = VkImageView {}
     must(
-        c.peek().calls.vkCreateImageView.call((c.peek().device, addr_of(plan), 0usize, addr_of_mut(mut made))),
+        look(c).calls.vkCreateImageView.call((
+            look(c).device,
+            addr_of(plan),
+            0usize,
+            addr_of_mut(mut made)
+        )),
         "a view of an image"
     )
     made
@@ -871,18 +959,20 @@ impl Gpu {
         let at = map_memory(size_of<Core>())
         provide Alloc = in_heap(heap_of(at))
         let Ok(library) = try Library.open("libvulkan.so.1") else { return None }
-        let found: Function<(usize, CStr), usize> = library.function("vkGetInstanceProcAddr") else { return None }
-        let c = core_at(at)
-        c.store(Core { calls: Calls.new(found), finder: found })
+        let found: Function<(usize, CStr), usize> = library.function("vkGetInstanceProcAddr") else {
+            return None
+        }
+        let c = at
+        int_to_ptr<Core>(c).store(Core { calls: Calls.new(found), finder: found })
         if !start(at) { return None }
         Some(Gpu { core: at })
     }
     pub fn name(self) -> String
         needs Foreign, Alloc
     {
-        let c = core_at(self.core)
+        let c = self.core
         var about = VkPhysicalDeviceProperties {}
-        c.peek().calls.vkGetPhysicalDeviceProperties.call((c.peek().physical, addr_of_mut(mut about)))
+        look(c).calls.vkGetPhysicalDeviceProperties.call((look(c).physical, addr_of_mut(mut about)))
         let bytes = slice_from_raw(addr_of(about.deviceName).cast<u8>(), 256)
         let end = bytes.find(0) else { 256 }
         str.from_utf8_prefix(bytes[..end]).to_string()
@@ -890,17 +980,17 @@ impl Gpu {
     pub fn wait(self)
         needs Foreign
     {
-        for i in 0..IN_FLIGHT { finish(core_at(self.core), i) }
+        for i in 0..IN_FLIGHT { finish(self.core, i) }
     }
     pub fn close(move self)
         needs Foreign
     {
         self.wait()
         let Gpu { core, .. } = move self
-        let c = core_at(core)
+        let c = core
         bury(c)
-        let (calls, device) = (c.peek().calls, c.peek().device)
-        for s in c.peek().slots {
+        let (calls, device) = (look(c).calls, look(c).device)
+        for s in look(c).slots {
             for chunk in s.chunks {
                 destroy(c, Buffer(chunk.buffer))
                 destroy(c, Memory(chunk.memory))
@@ -909,24 +999,24 @@ impl Gpu {
             calls.vkDestroyCommandPool.call((device, s.pool, 0usize))
             calls.vkDestroyFence.call((device, s.fence, 0usize))
         }
-        calls.vkDestroyPipelineLayout.call((device, c.peek().layout, 0usize))
-        calls.vkDestroyDescriptorSetLayout.call((device, c.peek().set_layout, 0usize))
-        calls.vkDestroySampler.call((device, c.peek().near, 0usize))
-        calls.vkDestroySampler.call((device, c.peek().smooth, 0usize))
+        calls.vkDestroyPipelineLayout.call((device, look(c).layout, 0usize))
+        calls.vkDestroyDescriptorSetLayout.call((device, look(c).set_layout, 0usize))
+        calls.vkDestroySampler.call((device, look(c).near, 0usize))
+        calls.vkDestroySampler.call((device, look(c).smooth, 0usize))
         calls.vkDestroyDevice.call((device, 0usize))
-        calls.vkDestroyInstance.call((c.peek().instance, 0usize))
-        c.change(|mut c| c.heap.release())
+        calls.vkDestroyInstance.call((look(c).instance, 0usize))
+        change(c, |mut c| c.heap.release())
     }
     pub fn shaders(self, words: [u32]) -> Shaders
         needs Foreign
         fails Problem
     {
-        let c = core_at(self.core)
+        let c = self.core
         let plan = VkShaderModuleCreateInfo { codeSize: words.len * 4, pCode: first(words) }
         var module_ = VkShaderModule {}
         checked(
-            c.peek().calls.vkCreateShaderModule.call((
-                c.peek().device,
+            look(c).calls.vkCreateShaderModule.call((
+                look(c).device,
                 addr_of(plan),
                 0usize,
                 addr_of_mut(mut module_)
@@ -939,7 +1029,7 @@ impl Gpu {
         needs Foreign
         fails Problem
     {
-        let c = core_at(self.core)
+        let c = self.core
         let stages = [
             VkPipelineShaderStageCreateInfo {
                 stage: VK_SHADER_STAGE_VERTEX_BIT,
@@ -958,10 +1048,14 @@ impl Gpu {
             pColorAttachmentFormats: addr_of(format).address()
         }
         let nothing = VkPipelineVertexInputStateCreateInfo {}
-        let shape = VkPipelineInputAssemblyStateCreateInfo { topology: VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST }
+        let shape = VkPipelineInputAssemblyStateCreateInfo {
+            topology: VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+        }
         let area = VkPipelineViewportStateCreateInfo { viewportCount: 1, scissorCount: 1 }
         let faces = VkPipelineRasterizationStateCreateInfo { lineWidth: 1.0 }
-        let samples = VkPipelineMultisampleStateCreateInfo { rasterizationSamples: VK_SAMPLE_COUNT_1_BIT }
+        let samples = VkPipelineMultisampleStateCreateInfo {
+            rasterizationSamples: VK_SAMPLE_COUNT_1_BIT
+        }
         let blend = VkPipelineColorBlendAttachmentState {
             blendEnable: if plan.blends { 1 } else { 0 },
             srcColorBlendFactor: VK_BLEND_FACTOR_ONE,
@@ -970,13 +1064,19 @@ impl Gpu {
             dstAlphaBlendFactor: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
             colorWriteMask: 15
         }
-        let blends = VkPipelineColorBlendStateCreateInfo { attachmentCount: 1, pAttachments: addr_of(blend).address() }
+        let blends = VkPipelineColorBlendStateCreateInfo {
+            attachmentCount: 1,
+            pAttachments: addr_of(blend).address()
+        }
         let changing = [
             VK_DYNAMIC_STATE_VIEWPORT,
             VK_DYNAMIC_STATE_SCISSOR,
             VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY
         ]
-        let changes = VkPipelineDynamicStateCreateInfo { dynamicStateCount: 3, pDynamicStates: first(changing) }
+        let changes = VkPipelineDynamicStateCreateInfo {
+            dynamicStateCount: 3,
+            pDynamicStates: first(changing)
+        }
         let whole = VkGraphicsPipelineCreateInfo {
             pNext: addr_of(target).address(),
             stageCount: 2,
@@ -988,12 +1088,12 @@ impl Gpu {
             pMultisampleState: addr_of(samples).address(),
             pColorBlendState: addr_of(blends).address(),
             pDynamicState: addr_of(changes).address(),
-            layout: c.peek().layout
+            layout: look(c).layout
         }
         var at = VkPipeline {}
         checked(
-            c.peek().calls.vkCreateGraphicsPipelines.call((
-                c.peek().device,
+            look(c).calls.vkCreateGraphicsPipelines.call((
+                look(c).device,
                 VkPipelineCache {},
                 1u32,
                 addr_of(whole),
@@ -1008,19 +1108,19 @@ impl Gpu {
         needs Foreign
         fails Problem
     {
-        let c = core_at(self.core)
+        let c = self.core
         let plan = VkComputePipelineCreateInfo {
             stage: VkPipelineShaderStageCreateInfo {
                 stage: VK_SHADER_STAGE_COMPUTE_BIT,
                 module: shaders.module_,
                 pName: name.address()
             },
-            layout: c.peek().layout
+            layout: look(c).layout
         }
         var at = VkPipeline {}
         checked(
-            c.peek().calls.vkCreateComputePipelines.call((
-                c.peek().device,
+            look(c).calls.vkCreateComputePipelines.call((
+                look(c).device,
                 VkPipelineCache {},
                 1u32,
                 addr_of(plan),
@@ -1034,7 +1134,7 @@ impl Gpu {
     pub fn buffer<T: Plain>(self, items: [T]) -> Buffer<T>
         needs Foreign
     {
-        let chunk = make_chunk(core_at(self.core), max(items.len * size_of<T>(), 4))
+        let chunk = make_chunk(self.core, max(items.len * size_of<T>(), 4))
         int_to_ptr<T>(chunk.at).copy_from(slice_ptr(items), items.len)
         Buffer { chunk, core: self.core, len: items.len, of: [] }
     }
@@ -1057,7 +1157,7 @@ impl Gpu {
         if width == 0 || height == 0 || width > 16384 || height > 16384 {
             panic("a texture of {width} x {height} does not exist")
         }
-        let c = core_at(self.core)
+        let c = self.core
         let usage = VK_IMAGE_USAGE_SAMPLED_BIT |
             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
             VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
@@ -1070,7 +1170,7 @@ impl Gpu {
             panic("no memory on the GPU for a texture of {width} x {height}")
         }
         provide Alloc = in_heap(heap_of(self.core))
-        c.change(|mut c| c.uploads.push(Upload { image, is_new: true }))
+        change(c, |mut c| c.uploads.push(Upload { image, is_new: true }))
         Texture {
             image,
             view_of: view_of(c, image, format.number()),
@@ -1084,9 +1184,9 @@ impl Gpu {
     pub fn read_texture(self, texture: Texture) -> Vec<u8>
         needs Foreign, Alloc
     {
-        let c = core_at(self.core)
+        let c = self.core
         let commands = self.begin()
-        let list = c.peek().slots[commands.slot].commands
+        let list = look(c).slots[commands.slot].commands
         let bytes = texture.width * texture.height * texture.format.bytes()
         let chunk = make_chunk(c, bytes)
         fence_all(c, list, [])
@@ -1101,33 +1201,35 @@ impl Gpu {
     pub fn layer(self, window: Window) -> Layer
         needs Foreign, Screen
     {
-        let c = core_at(self.core)
+        let c = self.core
         let pane = Screen.surface(window).address()
         provide Alloc = in_heap(heap_of(self.core))
-        c.change(|mut c| c.fronts.push(Front { pane }))
-        Layer { core: self.core, number: c.peek().fronts.len - 1 }
+        change(c, |mut c| c.fronts.push(Front { pane }))
+        Layer { core: self.core, number: look(c).fronts.len - 1 }
     }
     pub fn begin(self) -> Commands
         needs Foreign
     {
-        let c = core_at(self.core)
-        c.change(|mut c| c.at = (c.at + 1) % IN_FLIGHT)
-        let at = c.peek().at
-        if c.peek().slots[at].is_open {
+        let c = self.core
+        change(c, |mut c| c.at = (c.at + 1) % IN_FLIGHT)
+        let at = look(c).at
+        if look(c).slots[at].is_open {
             panic("more than {IN_FLIGHT} lists of commands were begun and not sent")
         }
         finish(c, at)
         bury(c)
-        let (calls, device) = (c.peek().calls, c.peek().device)
-        let s = addr_of(c.place().slots[at])
-        while s.peek().chunks.len > 1 {
-            let old = c.change(|mut c| c.slots[at].chunks.remove(0))
+        let (calls, device) = (look(c).calls, look(c).device)
+        while look(c).slots[at].chunks.len > 1 {
+            let old = change(c, |mut c| c.slots[at].chunks.remove(0))
             destroy(c, Buffer(old.buffer))
             destroy(c, Memory(old.memory))
         }
-        for p in s.peek().sets { calls.vkResetDescriptorPool.call((device, p, 0u32)) }
-        must(calls.vkResetCommandPool.call((device, s.peek().pool, 0u32)), "a command pool")
-        c.change(|mut c| {
+        for p in look(c).slots[at].sets { calls.vkResetDescriptorPool.call((device, p, 0u32)) }
+        must(
+            calls.vkResetCommandPool.call((device, look(c).slots[at].pool, 0u32)),
+            "a command pool"
+        )
+        change(c, |mut c| {
             c.serial += 1
             c.slots[at].serial = c.serial
             c.slots[at].is_open = true
@@ -1135,7 +1237,7 @@ impl Gpu {
             c.slots[at].set_pool = 0
             c.slots[at].set_count = 0
         })
-        begin_list(c, s.peek().commands)
+        begin_list(c, look(c).slots[at].commands)
         Commands { gpu: self, slot: at, picture: None }
     }
 }
@@ -1144,14 +1246,16 @@ fn group_in(words: [u32]) -> u32 {
     var at = 5
     while at < words.len {
         let count = (words[at] >> 16) as usize
-        if words[at] & 0xffff == 16 && at + 3 < words.len && words[at + 2] == 17 { return words[at + 3] }
+        if words[at] & 0xffff == 16 && at + 3 < words.len && words[at + 2] == 17 {
+            return words[at + 3]
+        }
         at += max(count, 1)
     }
     1
 }
 
 fn copy_out(
-    c: ptr<Core>,
+    c: usize,
     list: VkCommandBuffer,
     image: VkImage,
     into: VkBuffer,
@@ -1163,10 +1267,13 @@ fn copy_out(
 {
     let part = VkBufferImageCopy {
         bufferOffset: from as u64,
-        imageSubresource: VkImageSubresourceLayers { aspectMask: VK_IMAGE_ASPECT_COLOR_BIT, layerCount: 1 },
+        imageSubresource: VkImageSubresourceLayers {
+            aspectMask: VK_IMAGE_ASPECT_COLOR_BIT,
+            layerCount: 1
+        },
         imageExtent: VkExtent3D { width: width as u32, height: height as u32, depth: 1 }
     }
-    c.peek().calls.vkCmdCopyImageToBuffer.call((
+    look(c).calls.vkCmdCopyImageToBuffer.call((
         list,
         image,
         VK_IMAGE_LAYOUT_GENERAL,
@@ -1181,7 +1288,7 @@ fn copy_out(
         dstAccessMask: VK_ACCESS_2_HOST_READ_BIT
     }
     let what = VkDependencyInfo { memoryBarrierCount: 1, pMemoryBarriers: addr_of(seen).address() }
-    c.peek().calls.vkCmdPipelineBarrier2.call((list, addr_of(what)))
+    look(c).calls.vkCmdPipelineBarrier2.call((list, addr_of(what)))
 }
 
 impl Shaders {
@@ -1189,8 +1296,8 @@ impl Shaders {
         needs Foreign
     {
         let Shaders { module_, core, group, .. } = move self
-        let c = core_at(core)
-        c.peek().calls.vkDestroyShaderModule.call((c.peek().device, module_, 0usize))
+        let c = core
+        look(c).calls.vkDestroyShaderModule.call((look(c).device, module_, 0usize))
     }
 }
 
@@ -1234,7 +1341,7 @@ impl Texture {
         if bytes.len < whole { panic("{bytes.len} bytes are too few for {width} x {height}") }
         provide Alloc = in_heap(heap_of(self.core))
         let image = self.image
-        core_at(self.core).change(|mut c| {
+        change(self.core, |mut c| {
             while c.staged.len & 15 != 0 { c.staged.push(0) }
             c.uploads.push(Upload {
                 image,
@@ -1251,7 +1358,7 @@ impl Texture {
         needs Foreign
     {
         let Texture { image, view_of, memory, core, .. } = move self
-        core_at(core).change(|mut c| c.uploads.retain(|u| u.image.at != image.at))
+        change(core, |mut c| c.uploads.retain(|u| u.image.at != image.at))
         drop_later(core, View(view_of))
         drop_later(core, Image(image))
         drop_later(core, Memory(memory))
@@ -1261,10 +1368,10 @@ impl Texture {
 fn drop_faces(core: usize, number: usize)
     needs Foreign
 {
-    let c = core_at(core)
-    let pane = c.peek().fronts[number].pane
-    for i in 0..c.peek().fronts[number].faces.len {
-        let f = c.peek().fronts[number].faces[i]
+    let c = core
+    let pane = look(c).fronts[number].pane
+    for i in 0..look(c).fronts[number].faces.len {
+        let f = look(c).fronts[number].faces[i]
         if f.buffer != 0 { linuxscreen.drop_buffer(pane, f.buffer) }
         close_file(f.file)
         drop_later(core, View(f.view_of))
@@ -1273,55 +1380,76 @@ fn drop_faces(core: usize, number: usize)
         if f.free.at != 0 { drop_later(core, Semaphore(f.free)) }
         if f.done.at != 0 { drop_later(core, Semaphore(f.done)) }
     }
-    let s = c.peek().fronts[number].shared
+    let s = look(c).fronts[number].shared
     if s.bytes != 0 {
         for i in 0..IN_FLIGHT { finish(c, i) }
         if s.buffer.at != 0 { destroy(c, Buffer(s.buffer)) }
         if s.memory.at != 0 { destroy(c, Memory(s.memory)) }
         SharedBytes.again(s.file, s.at, s.bytes).close()
     }
-    c.change(|mut c| {
+    change(c, |mut c| {
         c.fronts[number].faces.clear()
         c.fronts[number].shared = Shared {}
     })
 }
 
-fn layouts_for(c: ptr<Core>, pane: usize) -> Vec<u64>
+fn layouts_for(c: usize, pane: usize) -> Vec<u64>
     needs Alloc, Foreign
 {
-    let wanted = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+    let wanted =
+        VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
     var found: Vec<u64> = []
-    if !c.peek().can.share_files { return found }
-    let calls = c.peek().calls
+    if !look(c).can.share_files { return found }
+    let calls = look(c).calls
     var list = VkDrmFormatModifierPropertiesListEXT {}
     var about = VkFormatProperties2 { pNext: addr_of_mut(mut list).address() }
-    if !c.peek().can.choose_layouts { about.pNext = 0 }
+    if !look(c).can.choose_layouts { about.pNext = 0 }
     let at = addr_of_mut(mut about)
-    calls.vkGetPhysicalDeviceFormatProperties2.call((c.peek().physical, VK_FORMAT_B8G8R8A8_UNORM, at))
-    if !c.peek().can.choose_layouts {
+    calls.vkGetPhysicalDeviceFormatProperties2.call((
+        look(c).physical,
+        VK_FORMAT_B8G8R8A8_UNORM,
+        at
+    ))
+    if !look(c).can.choose_layouts {
         let is_fit = about.formatProperties.linearTilingFeatures & wanted == wanted
         if is_fit && linuxscreen.has_layout(pane, XR24, 0) { found.push(0) }
         return found
     }
-    var all: Vec<VkDrmFormatModifierPropertiesEXT> =
-        [VkDrmFormatModifierPropertiesEXT {}; list.drmFormatModifierCount as usize]
+    var all: Vec<VkDrmFormatModifierPropertiesEXT> = [VkDrmFormatModifierPropertiesEXT {}; list.drmFormatModifierCount as usize]
     list.pDrmFormatModifierProperties = first(all)
-    calls.vkGetPhysicalDeviceFormatProperties2.call((c.peek().physical, VK_FORMAT_B8G8R8A8_UNORM, at))
+    calls.vkGetPhysicalDeviceFormatProperties2.call((
+        look(c).physical,
+        VK_FORMAT_B8G8R8A8_UNORM,
+        at
+    ))
     for m in all {
-        if m.drmFormatModifierTilingFeatures & wanted != wanted || m.drmFormatModifierPlaneCount > 4 { continue }
-        if linuxscreen.has_layout(pane, XR24, m.drmFormatModifier) { found.push(m.drmFormatModifier) }
+        if m.drmFormatModifierTilingFeatures & wanted != wanted ||
+            m.drmFormatModifierPlaneCount > 4
+        {
+            continue
+        }
+        if linuxscreen.has_layout(pane, XR24, m.drmFormatModifier) {
+            found.push(m.drmFormatModifier)
+        }
     }
     found
 }
 
-fn new_semaphore(c: ptr<Core>) -> VkSemaphore
+fn new_semaphore(c: usize) -> VkSemaphore
     needs Foreign
 {
-    let shares = VkExportSemaphoreCreateInfo { handleTypes: VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT }
+    let shares = VkExportSemaphoreCreateInfo {
+        handleTypes: VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT
+    }
     let plan = VkSemaphoreCreateInfo { pNext: addr_of(shares).address() }
     var made = VkSemaphore {}
     must(
-        c.peek().calls.vkCreateSemaphore.call((c.peek().device, addr_of(plan), 0usize, addr_of_mut(mut made))),
+        look(c).calls.vkCreateSemaphore.call((
+            look(c).device,
+            addr_of(plan),
+            0usize,
+            addr_of_mut(mut made)
+        )),
         "a semaphore"
     )
     made
@@ -1330,11 +1458,15 @@ fn new_semaphore(c: ptr<Core>) -> VkSemaphore
 fn direct_face(core: usize, number: usize, layouts: [u64]) -> bool
     needs Foreign
 {
-    let c = core_at(core)
-    let (calls, device) = (c.peek().calls, c.peek().device)
-    let (pane, width, height) = (c.peek().fronts[number].pane, c.peek().fronts[number].width, c.peek().fronts[number].height)
+    let c = core
+    let (calls, device) = (look(c).calls, look(c).device)
+    let (pane, width, height) = (
+        look(c).fronts[number].pane,
+        look(c).fronts[number].width,
+        look(c).fronts[number].height
+    )
     let usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
-    let chooses = c.peek().can.choose_layouts
+    let chooses = look(c).can.choose_layouts
     let list = VkImageDrmFormatModifierListCreateInfoEXT {
         drmFormatModifierCount: layouts.len as u32,
         pDrmFormatModifiers: first(layouts)
@@ -1343,15 +1475,30 @@ fn direct_face(core: usize, number: usize, layouts: [u64]) -> bool
         pNext: if chooses { addr_of(list).address() } else { 0 },
         handleTypes: VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT
     }
-    let tiling = if chooses { VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT } else { VK_IMAGE_TILING_LINEAR }
-    let image = new_image(c, VK_FORMAT_B8G8R8A8_UNORM, width, height, usage, tiling, addr_of(shares).address()) else {
+    let tiling = if chooses {
+        VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT
+    } else {
+        VK_IMAGE_TILING_LINEAR
+    }
+    let image = new_image(
+        c,
+        VK_FORMAT_B8G8R8A8_UNORM,
+        width,
+        height,
+        usage,
+        tiling,
+        addr_of(shares).address()
+    ) else {
         return false
     }
     let memory = image_memory(c, image, true) else {
         destroy(c, Image(image))
         return false
     }
-    let which = VkMemoryGetFdInfoKHR { memory, handleType: VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT }
+    let which = VkMemoryGetFdInfoKHR {
+        memory,
+        handleType: VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT
+    }
     var file = -1i32
     if calls.vkGetMemoryFdKHR.call((device, addr_of(which), addr_of_mut(mut file))) < 0 {
         destroy(c, Image(image))
@@ -1374,11 +1521,16 @@ fn direct_face(core: usize, number: usize, layouts: [u64]) -> bool
         }
         let part = VkImageSubresource { aspectMask: aspect }
         var lies = VkSubresourceLayout {}
-        calls.vkGetImageSubresourceLayout.call((device, image, addr_of(part), addr_of_mut(mut lies)))
+        calls.vkGetImageSubresourceLayout.call((
+            device,
+            image,
+            addr_of(part),
+            addr_of_mut(mut lies)
+        ))
         planes.push((file, lies.offset as u32, lies.rowPitch as u32))
     }
     let buffer = linuxscreen.gpu_buffer(pane, planes, width as u32, height as u32, XR24, layout)
-    let passes = c.peek().can.pass_fences
+    let passes = look(c).can.pass_fences
     let face = Face {
         image,
         view_of: view_of(c, image, VK_FORMAT_B8G8R8A8_UNORM),
@@ -1388,20 +1540,19 @@ fn direct_face(core: usize, number: usize, layouts: [u64]) -> bool
         free: if passes { new_semaphore(c) } else { VkSemaphore {} },
         done: if passes { new_semaphore(c) } else { VkSemaphore {} }
     }
-    c.change(|mut c| c.fronts[number].faces.push(face))
+    change(c, |mut c| c.fronts[number].faces.push(face))
     true
 }
 
-fn planes_of(c: ptr<Core>, layout: u64) -> u32
+fn planes_of(c: usize, layout: u64) -> u32
     needs Alloc, Foreign
 {
-    if !c.peek().can.choose_layouts { return 1 }
+    if !look(c).can.choose_layouts { return 1 }
     var list = VkDrmFormatModifierPropertiesListEXT {}
     var about = VkFormatProperties2 { pNext: addr_of_mut(mut list).address() }
-    let (find, physical) = (c.peek().calls.vkGetPhysicalDeviceFormatProperties2, c.peek().physical)
+    let (find, physical) = (look(c).calls.vkGetPhysicalDeviceFormatProperties2, look(c).physical)
     find.call((physical, VK_FORMAT_B8G8R8A8_UNORM, addr_of_mut(mut about)))
-    var all: Vec<VkDrmFormatModifierPropertiesEXT> =
-        [VkDrmFormatModifierPropertiesEXT {}; list.drmFormatModifierCount as usize]
+    var all: Vec<VkDrmFormatModifierPropertiesEXT> = [VkDrmFormatModifierPropertiesEXT {}; list.drmFormatModifierCount as usize]
     list.pDrmFormatModifierProperties = first(all)
     find.call((physical, VK_FORMAT_B8G8R8A8_UNORM, addr_of_mut(mut about)))
     for m in all { if m.drmFormatModifier == layout { return m.drmFormatModifierPlaneCount } }
@@ -1411,15 +1562,19 @@ fn planes_of(c: ptr<Core>, layout: u64) -> u32
 fn copied_face(core: usize, number: usize) -> bool
     needs Foreign
 {
-    let c = core_at(core)
-    let (pane, width, height) = (c.peek().fronts[number].pane, c.peek().fronts[number].width, c.peek().fronts[number].height)
+    let c = core
+    let (pane, width, height) = (
+        look(c).fronts[number].pane,
+        look(c).fronts[number].width,
+        look(c).fronts[number].height
+    )
     let one = width * height * 4
-    if c.peek().fronts[number].shared.bytes == 0 {
+    if look(c).fronts[number].shared.bytes == 0 {
         let Some(bytes) = SharedBytes.new(one * FACES) else { return false }
         let (file, at, whole) = bytes.give_up()
         var shared = Shared { file, at, bytes: whole }
         see_host_memory(c, mut shared)
-        c.change(|mut c| c.fronts[number].shared = shared)
+        change(c, |mut c| c.fronts[number].shared = shared)
     }
     let usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
     let image = new_image(c, VK_FORMAT_B8G8R8A8_UNORM, width, height, usage) else { return false }
@@ -1427,26 +1582,40 @@ fn copied_face(core: usize, number: usize) -> bool
         destroy(c, Image(image))
         return false
     }
-    let i = c.peek().fronts[number].faces.len
-    let shared = c.peek().fronts[number].shared
+    let i = look(c).fronts[number].faces.len
+    let shared = look(c).fronts[number].shared
     let row = width as u32 * 4
-    let buffer = linuxscreen.plain_buffer(pane, shared.file, shared.bytes, one * i, width as u32, height as u32, row)
+    let buffer = linuxscreen.plain_buffer(
+        pane,
+        shared.file,
+        shared.bytes,
+        one * i,
+        width as u32,
+        height as u32,
+        row
+    )
     let face = Face { image, view_of: view_of(c, image, VK_FORMAT_B8G8R8A8_UNORM), memory, buffer }
     provide Alloc = in_heap(heap_of(core))
-    c.change(|mut c| c.fronts[number].faces.push(face))
+    change(c, |mut c| c.fronts[number].faces.push(face))
     true
 }
 
-fn see_host_memory(c: ptr<Core>, mut s: Shared)
+fn see_host_memory(c: usize, mut s: Shared)
     needs Foreign
 {
-    let (calls, device) = (c.peek().calls, c.peek().device)
+    let (calls, device) = (look(c).calls, look(c).device)
     let kind = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT
-    let edge = c.peek().can.host_alignment - 1
-    if !c.peek().can.share_host_memory || s.at as u64 & edge != 0 || s.bytes as u64 & edge != 0 { return }
+    let edge = look(c).can.host_alignment - 1
+    if !look(c).can.share_host_memory || s.at as u64 & edge != 0 || s.bytes as u64 & edge != 0 {
+        return
+    }
     var fits = VkMemoryHostPointerPropertiesEXT {}
     let at = int_to_ptr<u8>(s.at)
-    if calls.vkGetMemoryHostPointerPropertiesEXT.call((device, kind, at, addr_of_mut(mut fits))) < 0 { return }
+    if calls.vkGetMemoryHostPointerPropertiesEXT.call((device, kind, at, addr_of_mut(mut fits))) <
+        0
+    {
+        return
+    }
     let shares = VkExternalMemoryBufferCreateInfo { handleTypes: kind }
     let plan = VkBufferCreateInfo {
         pNext: addr_of(shares).address(),
@@ -1454,7 +1623,9 @@ fn see_host_memory(c: ptr<Core>, mut s: Shared)
         usage: VK_BUFFER_USAGE_TRANSFER_DST_BIT
     }
     var buffer = VkBuffer {}
-    if calls.vkCreateBuffer.call((device, addr_of(plan), 0usize, addr_of_mut(mut buffer))) < 0 { return }
+    if calls.vkCreateBuffer.call((device, addr_of(plan), 0usize, addr_of_mut(mut buffer))) < 0 {
+        return
+    }
     var needs_ = VkMemoryRequirements {}
     calls.vkGetBufferMemoryRequirements.call((device, buffer, addr_of_mut(mut needs_)))
     let allowed = needs_.memoryTypeBits & fits.memoryTypeBits
@@ -1481,17 +1652,17 @@ fn see_host_memory(c: ptr<Core>, mut s: Shared)
 fn new_face(core: usize, number: usize) -> bool
     needs Foreign
 {
-    let c = core_at(core)
-    let is_first = c.peek().fronts[number].faces.len == 0
-    if is_first || c.peek().fronts[number].is_direct {
+    let c = core
+    let is_first = look(c).fronts[number].faces.len == 0
+    if is_first || look(c).fronts[number].is_direct {
         provide Alloc = in_heap(heap_of(core))
-        let layouts = layouts_for(c, c.peek().fronts[number].pane)
+        let layouts = layouts_for(c, look(c).fronts[number].pane)
         let is_direct = layouts.len > 0 && direct_face(core, number, layouts)
         if is_direct || !is_first {
-            c.change(|mut c| c.fronts[number].is_direct = true)
+            change(c, |mut c| c.fronts[number].is_direct = true)
             return is_direct
         }
-        c.change(|mut c| c.fronts[number].is_direct = false)
+        change(c, |mut c| c.fronts[number].is_direct = false)
     }
     copied_face(core, number)
 }
@@ -1501,19 +1672,23 @@ impl Layer {
         needs Foreign
     {
         if width == 0 || height == 0 { return None }
-        let c = core_at(self.core)
-        let f = addr_of(c.place().fronts[self.number])
-        if f.peek().width != width || f.peek().height != height {
+        let c = self.core
+        if look(c).fronts[self.number].width != width ||
+            look(c).fronts[self.number].height != height
+        {
             drop_faces(self.core, self.number)
-            c.change(|mut c| {
+            change(c, |mut c| {
                 c.fronts[self.number].width = width
                 c.fronts[self.number].height = height
             })
         }
-        let count = f.peek().faces.len
+        let count = look(c).fronts[self.number].faces.len
         for step in 1..count + 1 {
-            let i = (f.peek().last + step) % count
-            if !linuxscreen.is_busy(f.peek().pane, f.peek().faces[i].buffer) {
+            let i = (look(c).fronts[self.number].last + step) % count
+            if !linuxscreen.is_busy(
+                look(c).fronts[self.number].pane,
+                look(c).fronts[self.number].faces[i].buffer
+            ) {
                 return Some(self.picture(i))
             }
         }
@@ -1521,7 +1696,7 @@ impl Layer {
         Some(self.picture(count))
     }
     fn picture(self, face: usize) -> Picture {
-        core_at(self.core).change(|mut c| c.fronts[self.number].last = face)
+        change(self.core, |mut c| c.fronts[self.number].last = face)
         Picture { core: self.core, front: self.number, face }
     }
     pub fn close(move self)
@@ -1533,7 +1708,7 @@ impl Layer {
 }
 
 impl Commands {
-    fn list(self) -> VkCommandBuffer { core_at(self.gpu.core).peek().slots[self.slot].commands }
+    fn list(self) -> VkCommandBuffer { look(self.gpu.core).slots[self.slot].commands }
     fn put<T: Plain>(mut self, items: [T]) -> VkDescriptorBufferInfo
         needs Foreign
     {
@@ -1542,11 +1717,17 @@ impl Commands {
         at.cast<T>().copy_from(slice_ptr(items), items.len)
         VkDescriptorBufferInfo { buffer, offset: from as u64, range: bytes as u64 }
     }
-    fn draw_into(move self, into: VkImageView, width: usize, height: usize, clear: [f64; 4]?) -> Pass
+    fn draw_into(
+        move self,
+        into: VkImageView,
+        width: usize,
+        height: usize,
+        clear: [f64; 4]?
+    ) -> Pass
         needs Foreign
     {
-        let c = core_at(self.gpu.core)
-        let calls = c.peek().calls
+        let c = self.gpu.core
+        let calls = look(c).calls
         let list = self.list()
         var target = VkRenderingAttachmentInfo {
             imageView: into,
@@ -1580,14 +1761,14 @@ impl Commands {
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass
         needs Foreign
     {
-        fence_all(core_at(self.gpu.core), self.list(), [])
+        fence_all(self.gpu.core, self.list(), [])
         (move self).draw_into(into.view_of, into.width, into.height, clear)
     }
     pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass
         needs Foreign
     {
-        let c = core_at(into.core)
-        let f = c.peek().fronts[into.front]
+        let c = into.core
+        let f = look(c).fronts[into.front]
         let face = f.faces[into.face]
         let (width, height) = (f.width, f.height)
         let keeps = clear is None && self.picture == Some(into.face)
@@ -1595,7 +1776,12 @@ impl Commands {
         fence_all(c, self.list(), [turned(face.image, before, VK_IMAGE_LAYOUT_GENERAL)])
         var own = move self
         own.picture = Some(into.face)
-        (move own).draw_into(face.view_of, width, height, if keeps { None } else { Some(clear.or([0.0; 4])) })
+        (move own).draw_into(
+            face.view_of,
+            width,
+            height,
+            if keeps { None } else { Some(clear.or([0.0; 4])) }
+        )
     }
     pub fn compute(move self) -> Work
         needs Foreign
@@ -1612,9 +1798,15 @@ impl Commands {
         needs Foreign
     {
         let Picture { core, front, face, .. } = move picture
-        let c = core_at(core)
-        let f = c.peek().fronts[front]
-        let (pane, width, height, is_direct, shared) = (f.pane, f.width, f.height, f.is_direct, f.shared)
+        let c = core
+        let f = look(c).fronts[front]
+        let (pane, width, height, is_direct, shared) = (
+            f.pane,
+            f.width,
+            f.height,
+            f.is_direct,
+            f.shared
+        )
         let own = f.faces[face]
         let list = self.list()
         let Commands { gpu, slot, .. } = move self
@@ -1622,7 +1814,7 @@ impl Commands {
         var seen = 0usize
         if is_direct {
             var gives = turned(own.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL)
-            gives.srcQueueFamilyIndex = c.peek().family
+            gives.srcQueueFamilyIndex = look(c).family
             gives.dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT
             gives.dstStageMask = 0
             gives.dstAccessMask = 0
@@ -1634,7 +1826,15 @@ impl Commands {
         } else {
             fence_all(c, list, [])
             if shared.is_seen {
-                copy_out(c, list, own.image, shared.buffer, width * height * 4 * face, width, height)
+                copy_out(
+                    c,
+                    list,
+                    own.image,
+                    shared.buffer,
+                    width * height * 4 * face,
+                    width,
+                    height
+                )
             } else {
                 let (buffer, from, at) = room_of(core, slot, width * height * 4)
                 copy_out(c, list, own.image, buffer, from, width, height)
@@ -1651,7 +1851,7 @@ impl Commands {
     }
 }
 
-fn fence_of(c: ptr<Core>, face: Face) -> VkSemaphore
+fn fence_of(c: usize, face: Face) -> VkSemaphore
     needs Foreign
 {
     var asked = Fence { flags: 2, file: -1 }
@@ -1662,14 +1862,14 @@ fn fence_of(c: ptr<Core>, face: Face) -> VkSemaphore
         handleType: VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
         fd: asked.file
     }
-    if c.peek().calls.vkImportSemaphoreFdKHR.call((c.peek().device, addr_of(plan))) < 0 {
+    if look(c).calls.vkImportSemaphoreFdKHR.call((look(c).device, addr_of(plan))) < 0 {
         close_file(asked.file)
         return VkSemaphore {}
     }
     face.free
 }
 
-fn pass_fence(c: ptr<Core>, face: Face) -> bool
+fn pass_fence(c: usize, face: Face) -> bool
     needs Foreign
 {
     let plan = VkSemaphoreGetFdInfoKHR {
@@ -1677,7 +1877,11 @@ fn pass_fence(c: ptr<Core>, face: Face) -> bool
         handleType: VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT
     }
     var file = -1i32
-    if c.peek().calls.vkGetSemaphoreFdKHR.call((c.peek().device, addr_of(plan), addr_of_mut(mut file))) < 0 {
+    if look(c).calls.vkGetSemaphoreFdKHR.call((
+        look(c).device,
+        addr_of(plan),
+        addr_of_mut(mut file)
+    )) < 0 {
         return false
     }
     if file < 0 { return true }
@@ -1690,37 +1894,60 @@ fn pass_fence(c: ptr<Core>, face: Face) -> bool
 fn new_set(core: usize, slot: usize) -> VkDescriptorSet
     needs Foreign
 {
-    let c = core_at(core)
-    let (calls, device) = (c.peek().calls, c.peek().device)
-    let s = addr_of(c.place().slots[slot])
-    if s.peek().set_count == SETS {
-        c.change(|mut c| {
+    let c = core
+    let (calls, device) = (look(c).calls, look(c).device)
+    if look(c).slots[slot].set_count == SETS {
+        change(c, |mut c| {
             c.slots[slot].set_pool += 1
             c.slots[slot].set_count = 0
         })
     }
-    if s.peek().set_pool == s.peek().sets.len {
+    if look(c).slots[slot].set_pool == look(c).slots[slot].sets.len {
         let sizes = [
-            VkDescriptorPoolSize { kind: VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, descriptorCount: SETS * PLACES as u32 },
-            VkDescriptorPoolSize { kind: VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, descriptorCount: SETS * PLACES as u32 },
+            VkDescriptorPoolSize {
+                kind: VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                descriptorCount: SETS * PLACES as u32
+            },
+            VkDescriptorPoolSize {
+                kind: VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                descriptorCount: SETS * PLACES as u32
+            },
             VkDescriptorPoolSize { kind: VK_DESCRIPTOR_TYPE_SAMPLER, descriptorCount: SETS * 2 },
-            VkDescriptorPoolSize { kind: VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, descriptorCount: SETS * DRAWN_PLACES as u32 }
+            VkDescriptorPoolSize {
+                kind: VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                descriptorCount: SETS * DRAWN_PLACES as u32
+            }
         ]
-        let plan = VkDescriptorPoolCreateInfo { maxSets: SETS, poolSizeCount: 4, pPoolSizes: first(sizes) }
+        let plan = VkDescriptorPoolCreateInfo {
+            maxSets: SETS,
+            poolSizeCount: 4,
+            pPoolSizes: first(sizes)
+        }
         var pool = VkDescriptorPool {}
-        must(calls.vkCreateDescriptorPool.call((device, addr_of(plan), 0usize, addr_of_mut(mut pool))), "room for bindings")
+        must(
+            calls.vkCreateDescriptorPool.call((
+                device,
+                addr_of(plan),
+                0usize,
+                addr_of_mut(mut pool)
+            )),
+            "room for bindings"
+        )
         provide Alloc = in_heap(heap_of(core))
-        c.change(|mut c| c.slots[slot].sets.push(pool))
+        change(c, |mut c| c.slots[slot].sets.push(pool))
     }
-    let layout = c.peek().set_layout
+    let layout = look(c).set_layout
     let plan = VkDescriptorSetAllocateInfo {
-        descriptorPool: s.peek().sets[s.peek().set_pool],
+        descriptorPool: look(c).slots[slot].sets[look(c).slots[slot].set_pool],
         descriptorSetCount: 1,
         pSetLayouts: addr_of(layout).address()
     }
     var made = VkDescriptorSet {}
-    must(calls.vkAllocateDescriptorSets.call((device, addr_of(plan), addr_of_mut(mut made))), "bindings")
-    c.change(|mut c| c.slots[slot].set_count += 1)
+    must(
+        calls.vkAllocateDescriptorSets.call((device, addr_of(plan), addr_of_mut(mut made))),
+        "bindings"
+    )
+    change(c, |mut c| c.slots[slot].set_count += 1)
     made
 }
 
@@ -1729,13 +1956,17 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
 {
     if !given.is_changed { return }
     given.is_changed = false
-    let c = core_at(core)
-    let (calls, device) = (c.peek().calls, c.peek().device)
+    let c = core
+    let (calls, device) = (look(c).calls, look(c).device)
     let made = new_set(core, slot)
     var writes = [VkWriteDescriptorSet {}; PLACES * 2]
     var images = [VkDescriptorImageInfo {}; PLACES]
     var count = 0
-    let drawn = if is_work { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE } else { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE }
+    let drawn = if is_work {
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+    } else {
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+    }
     let from = PLACES as u32 * if is_work { 3 } else { 1 }
     for i in 0..PLACES {
         if given.buffers[i].buffer.at != 0 {
@@ -1749,7 +1980,10 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
             count += 1
         }
         if given.images[i].at != 0 {
-            images[i] = VkDescriptorImageInfo { imageView: given.images[i], imageLayout: VK_IMAGE_LAYOUT_GENERAL }
+            images[i] = VkDescriptorImageInfo {
+                imageView: given.images[i],
+                imageLayout: VK_IMAGE_LAYOUT_GENERAL
+            }
             writes[count] = VkWriteDescriptorSet {
                 dstSet: made,
                 dstBinding: from + i as u32,
@@ -1761,9 +1995,22 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
         }
     }
     calls.vkUpdateDescriptorSets.call((device, count as u32, slice_ptr(writes), 0u32, 0))
-    let point = if is_work { VK_PIPELINE_BIND_POINT_COMPUTE } else { VK_PIPELINE_BIND_POINT_GRAPHICS }
-    let list = c.peek().slots[slot].commands
-    calls.vkCmdBindDescriptorSets.call((list, point, c.peek().layout, 0u32, 1u32, addr_of(made), 0u32, 0usize))
+    let point = if is_work {
+        VK_PIPELINE_BIND_POINT_COMPUTE
+    } else {
+        VK_PIPELINE_BIND_POINT_GRAPHICS
+    }
+    let list = look(c).slots[slot].commands
+    calls.vkCmdBindDescriptorSets.call((
+        list,
+        point,
+        look(c).layout,
+        0u32,
+        1u32,
+        addr_of(made),
+        0u32,
+        0usize
+    ))
 }
 
 fn check_place(at: usize, count: usize) {
@@ -1774,8 +2021,12 @@ impl Pass {
     pub fn use_pipeline(self, pipeline: Pipeline)
         needs Foreign
     {
-        let calls = core_at(self.commands.gpu.core).peek().calls
-        calls.vkCmdBindPipeline.call((self.commands.list(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.at))
+        let calls = look(self.commands.gpu.core).calls
+        calls.vkCmdBindPipeline.call((
+            self.commands.list(),
+            VK_PIPELINE_BIND_POINT_GRAPHICS,
+            pipeline.at
+        ))
     }
     pub fn give<T: Plain>(mut self, at: usize, items: [T])
         needs Foreign
@@ -1787,7 +2038,10 @@ impl Pass {
     }
     pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>) {
         check_place(at, PLACES)
-        self.given.buffers[at] = VkDescriptorBufferInfo { buffer: buffer.chunk.buffer, range: buffer.chunk.bytes as u64 }
+        self.given.buffers[at] = VkDescriptorBufferInfo {
+            buffer: buffer.chunk.buffer,
+            range: buffer.chunk.bytes as u64
+        }
         self.given.is_changed = true
     }
     pub fn give_texture(mut self, at: usize, texture: Texture) {
@@ -1807,14 +2061,14 @@ impl Pass {
                 height: min(height as u32, self.height - y)
             }
         }
-        let calls = core_at(self.commands.gpu.core).peek().calls
+        let calls = look(self.commands.gpu.core).calls
         calls.vkCmdSetScissor.call((self.commands.list(), 0u32, 1u32, addr_of(area)))
     }
     fn paint(mut self, shape: i32, vertices: usize, copies: usize)
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
-        let calls = core_at(self.commands.gpu.core).peek().calls
+        let calls = look(self.commands.gpu.core).calls
         bind(self.commands.gpu.core, self.commands.slot, mut self.given, false)
         let list = self.commands.list()
         calls.vkCmdSetPrimitiveTopology.call((list, shape))
@@ -1834,7 +2088,7 @@ impl Pass {
         needs Foreign
     {
         let Pass { commands, .. } = move self
-        core_at(commands.gpu.core).peek().calls.vkCmdEndRendering.call((commands.list(),))
+        look(commands.gpu.core).calls.vkCmdEndRendering.call((commands.list(),))
         commands
     }
 }
@@ -1850,7 +2104,10 @@ impl Work {
     }
     pub fn give_buffer<T>(mut self, at: usize, buffer: Buffer<T>) {
         check_place(at, PLACES)
-        self.given.buffers[at] = VkDescriptorBufferInfo { buffer: buffer.chunk.buffer, range: buffer.chunk.bytes as u64 }
+        self.given.buffers[at] = VkDescriptorBufferInfo {
+            buffer: buffer.chunk.buffer,
+            range: buffer.chunk.bytes as u64
+        }
         self.given.is_changed = true
     }
     pub fn give_texture(mut self, at: usize, texture: Texture) {
@@ -1862,16 +2119,28 @@ impl Work {
         needs Foreign
     {
         if count == 0 { return }
-        let c = core_at(self.commands.gpu.core)
-        let calls = c.peek().calls
+        let c = self.commands.gpu.core
+        let calls = look(c).calls
         let list = self.commands.list()
         fence_all(c, list, [])
         calls.vkCmdBindPipeline.call((list, VK_PIPELINE_BIND_POINT_COMPUTE, kernel.at))
         bind(self.commands.gpu.core, self.commands.slot, mut self.given, true)
         let told = [count as u32, 0, 0, 0]
         let bytes = slice_ptr(told).cast<u8>()
-        calls.vkCmdPushConstants.call((list, c.peek().layout, VK_SHADER_STAGE_COMPUTE_BIT, 0u32, 16u32, bytes))
-        calls.vkCmdDispatch.call((list, (count as u32 + kernel.group - 1) / kernel.group, 1u32, 1u32))
+        calls.vkCmdPushConstants.call((
+            list,
+            look(c).layout,
+            VK_SHADER_STAGE_COMPUTE_BIT,
+            0u32,
+            16u32,
+            bytes
+        ))
+        calls.vkCmdDispatch.call((
+            list,
+            (count as u32 + kernel.group - 1) / kernel.group,
+            1u32,
+            1u32
+        ))
     }
     pub fn end(move self) -> Commands
         needs Foreign

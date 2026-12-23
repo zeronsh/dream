@@ -478,7 +478,9 @@ fn hash_defs(cx: &mut Cx) {
         let d = DefId(i as u32);
         let mut h = dream_base::StableHasher::default();
         h.str(&this.p.path(d));
-        if this.p.defs[d].kind != DefKind::Module {
+        if let Ok(length) = this.p.lengths.binary_search_by_key(&d, |l| l.0) {
+            h.u64(this.p.lengths[length].1 as u64);
+        } else if this.p.defs[d].kind != DefKind::Module {
             let a = this.ast(d);
             for t in &a.tokens[this.item(d).tokens.range()] {
                 h.u64(t.kind as u64);

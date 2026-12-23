@@ -25,7 +25,11 @@ pub fn from_wide(units: [u16]) -> String
         let a = units[i] as u32
         i += 1
         if a >= 0xd800 && a < 0xdc00 && i < units.len && units[i] >= 0xdc00 && units[i] < 0xe000 {
-            text.push(char.from_u32(0x10000 + (a - 0xd800 << 10) + (units[i] as u32 - 0xdc00)) else { '\u{fffd}' })
+            text.push(
+                char.from_u32(0x10000 + (a - 0xd800 << 10) + (units[i] as u32 - 0xdc00)) else {
+                    '\u{fffd}'
+                }
+            )
             i += 1
         } else {
             text.push(char.from_u32(a) else { '\u{fffd}' })

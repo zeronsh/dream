@@ -99,11 +99,29 @@ pub fn edit_of(key: Key, held: Held) -> (Edit, bool)? {
         _ => {
             let what: Edit = match key {
                 Enter => NewLine
-                Tab => if held.control { return None } else if held.shift { Edit.BackTab } else { Edit.Tab }
+                Tab => if held.control {
+                    return None
+                } else if held.shift {
+                    Edit.BackTab
+                } else {
+                    Edit.Tab
+                }
                 Escape => Cancel
                 Backspace => if word { Edit.DeleteWordBack } else { Edit.DeleteBack }
-                Delete => if held.shift { Edit.Cut } else if word { Edit.DeleteWordForward } else { Edit.DeleteForward }
-                Insert => if held.shift { Edit.Paste } else if word { Edit.Copy } else { return None }
+                Delete => if held.shift {
+                    Edit.Cut
+                } else if word {
+                    Edit.DeleteWordForward
+                } else {
+                    Edit.DeleteForward
+                }
+                Insert => if held.shift {
+                    Edit.Paste
+                } else if word {
+                    Edit.Copy
+                } else {
+                    return None
+                }
                 _ => return None
             }
             return Some((what, false))
@@ -159,7 +177,9 @@ impl Typist {
         let held = self.held()
         let plain = self.symbol(code, self.held & 0xf0 & ~self.alt & ~self.logo, self.group)
         var key = key_of(plain).or_try(key_of(self.symbol(code, self.held, self.group)))
-        if key is None && char_of(plain) is None && key_of(self.symbol(code, 0, 0)) is Some(k) { key = Some(k) }
+        if key is None && char_of(plain) is None && key_of(self.symbol(code, 0, 0)) is Some(k) {
+            key = Some(k)
+        }
         let key = match key {
             Some(k) => k
             None => {
@@ -168,7 +188,9 @@ impl Typist {
                 if (held.control || held.command) && !(c is Some(l) && l.is_ascii()) {
                     c = place_of(code)
                     for g in (0..4u32).rev() {
-                        if char_of(self.symbol(code, 0, g)) is Some(l) && l.is_ascii() { c = Some(l) }
+                        if char_of(self.symbol(code, 0, g)) is Some(l) && l.is_ascii() {
+                            c = Some(l)
+                        }
                     }
                 }
                 match c {
@@ -237,7 +259,11 @@ impl Typist {
         if !self.has_looked && self.compose.starts(symbol) { self.look_for_rules() }
         match self.compose.next(symbol) {
             Waiting => if !is_modifier(symbol) {
-                let text = if is_dead(symbol) { accent_of(symbol) } else { char_of(symbol) else { '·' } }
+                let text = if is_dead(symbol) {
+                    accent_of(symbol)
+                } else {
+                    char_of(symbol) else { '·' }
+                }
                 let text: String = "{text}"
                 let to = text.len
                 tell(Composing { text: move text, from: to, to })
@@ -314,8 +340,8 @@ test "the keys of a layout become events" {
 
 const SEEN: str =
     "down Char('q'), text q, down Char('q'), text Q, down Char('c'), Copy false, down Left, WordLeft true, down Unknown, composing ´, composing , text é"
-const LAYOUT: str =
-    r#"xkb_keymap { xkb_keycodes "x" { <Q> = 24; <E> = 26; <C> = 54; <ACC> = 21; <LEFT> = 113; };
+
+const LAYOUT: str = r#"xkb_keymap { xkb_keycodes "x" { <Q> = 24; <E> = 26; <C> = 54; <ACC> = 21; <LEFT> = 113; };
 xkb_types "x" { type "ALPHABETIC" { modifiers= Shift+Lock; map[Shift]= Level2; map[Lock]= Level2; };
     type "TWO_LEVEL" { modifiers= Shift; map[Shift]= Level2; }; };
 xkb_compatibility "x" { };

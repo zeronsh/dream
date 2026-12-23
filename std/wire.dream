@@ -66,7 +66,9 @@ impl Wire {
         self.out_files.push(file)
     }
 
-    pub fn take_file(mut self) -> i32 { if self.files.len == 0 { -1 } else { self.files.remove(0) } }
+    pub fn take_file(mut self) -> i32 {
+        if self.files.len == 0 { -1 } else { self.files.remove(0) }
+    }
 
     pub fn flush(mut self) {
         var sent = 0usize
@@ -83,8 +85,17 @@ impl Wire {
                 control[1] = 1 | 1 << 32
                 int_to_ptr<i32>(held + 16).copy_from(slice_ptr(self.out_files), count)
             }
-            let message = [0, 0, slice_ptr(part).address(), 1, if count > 0 { held } else { 0 }, size, 0]
-            let n = sys.send_message_at_once(self.fd as usize, slice_ptr(message).address(), NO_SIGNAL)
+            let message = [
+                0,
+                0,
+                slice_ptr(part).address(),
+                1,
+                if count > 0 { held } else { 0 },
+                size,
+                0
+            ]
+            let n =
+                sys.send_message_at_once(self.fd as usize, slice_ptr(message).address(), NO_SIGNAL)
             if n == sys.again() {
                 wait_ready(self.fd, true) else { self.is_cut = true }
             } else if n < 0 {
@@ -112,7 +123,11 @@ impl Wire {
         let into = room.start()
         let part = [into.address(), ROOM]
         let message = [0, 0, slice_ptr(part).address(), 1, held, CONTROL_WORDS * 8, 0]
-        let n = sys.receive_message_at_once(self.fd as usize, slice_ptr(message).address(), CLOSED_ON_EXEC)
+        let n = sys.receive_message_at_once(
+            self.fd as usize,
+            slice_ptr(message).address(),
+            CLOSED_ON_EXEC
+        )
         if n == sys.again() || n == sys.INTERRUPTED { return false }
         if n <= 0 {
             self.is_cut = true
@@ -176,7 +191,9 @@ impl SharedBytes {
     pub fn file(self) -> i32 { self.fd }
     pub fn len(self) -> usize { self.len }
     pub fn bytes(self) -> [u8] { slice_from_raw(self.start(), self.len) }
-    pub fn change<R>(mut self, f: once fn(mut [u8]) -> R) -> R { f(mut mut_slice_from_raw(self.start(), self.len)) }
+    pub fn change<R>(mut self, f: once fn(mut [u8]) -> R) -> R {
+        f(mut mut_slice_from_raw(self.start(), self.len))
+    }
     @raw
     pub fn start(self) -> ptr<u8> { int_to_ptr<u8>(self.at) }
     @raw

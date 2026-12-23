@@ -2,8 +2,15 @@ const DEEPEST: u32 = 8
 const LONGEST: usize = 100_000
 
 fn byte(b: [u8], at: usize) -> u32 { if at < b.len { b[at] as u32 } else { 0 } }
-fn two(b: [u8], at: usize) -> u32 { if at < b.len && b.len - at >= 2 { b.read_be<u16>(at) as u32 } else { 0 } }
-fn four(b: [u8], at: usize) -> u32 { if at < b.len && b.len - at >= 4 { b.read_be<u32>(at) } else { 0 } }
+
+fn two(b: [u8], at: usize) -> u32 {
+    if at < b.len && b.len - at >= 2 { b.read_be<u16>(at) as u32 } else { 0 }
+}
+
+fn four(b: [u8], at: usize) -> u32 {
+    if at < b.len && b.len - at >= 4 { b.read_be<u32>(at) } else { 0 }
+}
+
 fn signed(b: [u8], at: usize) -> i32 { two(b, at) as u16 as i16 as i32 }
 fn place(b: [u8], at: usize) -> usize { four(b, at) as usize }
 fn near(b: [u8], at: usize) -> usize { two(b, at) as usize }
@@ -82,7 +89,9 @@ fn list_at(b: [u8], at: usize) -> List {
 impl List {
     fn place(self, b: [u8], i: usize) -> usize {
         var n = 0usize
-        for k in 0..min(self.size, 4) { n = n << 8 | byte(b, self.places + i * self.size + k) as usize }
+        for k in 0..min(self.size, 4) {
+            n = n << 8 | byte(b, self.places + i * self.size + k) as usize
+        }
         n
     }
     fn part(self, b: [u8], i: usize) -> [u8] from b {
@@ -187,9 +196,12 @@ impl Face {
             let (platform, coding) = (two(b, entry), two(b, entry + 2))
             let at = cmap +| place(b, entry + 4)
             let kind = two(b, at)
-            let is_unicode = platform == 0 && coding != 5 || platform == 3 && (coding == 1 || coding == 10)
+            let is_unicode =
+                platform == 0 && coding != 5 || platform == 3 && (coding == 1 || coding == 10)
             let is_symbol = platform == 3 && coding == 0
-            if (is_unicode || is_symbol && self.map == 0) && (kind == 12 || kind == 4 && self.map_kind != 12) {
+            if (is_unicode || is_symbol && self.map == 0) &&
+                (kind == 12 || kind == 4 && self.map_kind != 12)
+            {
                 self.map = at
                 self.map_kind = kind
             }
@@ -256,7 +268,9 @@ impl Face {
             var at = 0usize
             var own = (0usize, 0usize)
             while next_entry(d, mut at) is Some(e) {
-                if e.op == 18 { own = (max(e.numbers[2], 0.0) as usize, max(e.numbers[3], 0.0) as usize) }
+                if e.op == 18 {
+                    own = (max(e.numbers[2], 0.0) as usize, max(e.numbers[3], 0.0) as usize)
+                }
             }
             self.privates.push(private_at(b, cff, own.0, own.1))
         }
@@ -317,7 +331,11 @@ impl Face {
                     let middle = (low + high) / 2
                     let other = two(b, set + 2 + middle * each)
                     if other == right as u32 {
-                        return if first & 4 != 0 { signed(b, set + 4 + middle * each + before) as f32 } else { 0.0 }
+                        return if first & 4 != 0 {
+                            signed(b, set + 4 + middle * each + before) as f32
+                        } else {
+                            0.0
+                        }
                     }
                     if other < right as u32 { low = middle + 1 } else { high = middle }
                 }
@@ -383,7 +401,9 @@ impl Face {
                 if flags & 2 != 0 { (x, y) = (signed(b, at) as f32, signed(b, at + 2) as f32) }
                 at += 4
             } else {
-                if flags & 2 != 0 { (x, y) = (byte(b, at) as u8 as i8 as f32, byte(b, at + 1) as u8 as i8 as f32) }
+                if flags & 2 != 0 {
+                    (x, y) = (byte(b, at) as u8 as i8 as f32, byte(b, at + 1) as u8 as i8 as f32)
+                }
                 at += 2
             }
             var k = [1.0f32, 0.0, 0.0, 1.0]
@@ -417,7 +437,9 @@ impl Face {
         if byte(b, at) == 0 { return byte(b, at + 1 + id as usize) as usize }
         for i in 0..near(b, at + 1) {
             let range = at + 3 + i * 3
-            if id as u32 >= two(b, range) && (id as u32) < two(b, range + 3) { return byte(b, range + 2) as usize }
+            if id as u32 >= two(b, range) && (id as u32) < two(b, range + 3) {
+                return byte(b, range + 2) as usize
+            }
         }
         0
     }
@@ -446,7 +468,10 @@ impl Face {
             if has == id as u32 {
                 for i in 0..near(b, entry + 4) {
                     let layer = layers + (near(b, entry + 2) + i) * 4
-                    found.push(Layer { id: two(b, layer) as u16, color: self.color(b, two(b, layer + 2)) })
+                    found.push(Layer {
+                        id: two(b, layer) as u16,
+                        color: self.color(b, two(b, layer + 2))
+                    })
                 }
                 return found
             }
@@ -512,7 +537,9 @@ fn private_at(b: [u8], cff: usize, size: usize, from: usize) -> Private {
     let d = b[start..min(start +| size, b.len)]
     var at = 0usize
     while next_entry(d, mut at) is Some(e) {
-        if e.op == 19 { return Private { subrs: list_at(b, start +| max(e.numbers[3], 0.0) as usize) } }
+        if e.op == 19 {
+            return Private { subrs: list_at(b, start +| max(e.numbers[3], 0.0) as usize) }
+        }
     }
     Private {}
 }
@@ -547,7 +574,11 @@ fn class_of(b: [u8], at: usize, id: u16) -> usize {
     let id = id as u32
     if two(b, at) == 1 {
         let first = two(b, at + 2)
-        return if id >= first && id - first < two(b, at + 4) { near(b, at + 6 + (id - first) as usize * 2) } else { 0 }
+        return if id >= first && id - first < two(b, at + 4) {
+            near(b, at + 6 + (id - first) as usize * 2)
+        } else {
+            0
+        }
     }
     var (low, high) = (0usize, near(b, at + 2))
     while low < high {
@@ -589,7 +620,8 @@ fn add_rings(b: [u8], from: usize, rings: usize, m: [f32; 6], mut steps: Vec<Ste
         for _ in 0..times { if flags.len < count { flags.push(f as u8) } }
         if at > b.len { return }
     }
-    var spots: Vec<Spot> = flags.iter().map(|f| Spot { x: 0.0, y: 0.0, is_on: f & 1 != 0 }).collect()
+    var spots: Vec<Spot> =
+        flags.iter().map(|f| Spot { x: 0.0, y: 0.0, is_on: f & 1 != 0 }).collect()
     for is_y in [false, true] {
         let (short, same) = if is_y { (4u8, 32u8) } else { (2, 16) }
         var now = 0i32
@@ -617,7 +649,9 @@ fn add_rings(b: [u8], from: usize, rings: usize, m: [f32; 6], mut steps: Vec<Ste
     }
 }
 
-fn middle_of(a: Spot, b: Spot) -> Spot { Spot { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0, is_on: true } }
+fn middle_of(a: Spot, b: Spot) -> Spot {
+    Spot { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0, is_on: true }
+}
 
 fn add_ring(ring: [Spot], mut steps: Vec<Step>)
     needs Alloc
@@ -747,7 +781,13 @@ impl Pen {
                     if self.count == 0 { return }
                     self.count -= 1
                     let list = if op == 10 { own } else { shared }
-                    let bias = if list.count < 1240 { 107 } else if list.count < 33900 { 1131 } else { 32768 }
+                    let bias = if list.count < 1240 {
+                        107
+                    } else if list.count < 33900 {
+                        1131
+                    } else {
+                        32768
+                    }
                     let which = self.stack[self.count] as i32 + bias
                     if which < 0 { return }
                     self.run(b, list.part(b, which as usize), shared, own, deep + 1, mut steps)
@@ -780,7 +820,11 @@ impl Pen {
                 i += 2
             }
             6 | 7 => while i < n {
-                if (op == 6) == (i % 2 == 0) { self.line(s[i], 0.0, mut steps) } else { self.line(0.0, s[i], mut steps) }
+                if (op == 6) == (i % 2 == 0) {
+                    self.line(s[i], 0.0, mut steps)
+                } else {
+                    self.line(0.0, s[i], mut steps)
+                }
                 i += 1
             }
             8 | 24 => {
@@ -795,7 +839,9 @@ impl Pen {
                     self.line(s[i], s[i + 1], mut steps)
                     i += 2
                 }
-                if i + 6 <= n { self.bend([s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4], s[i + 5]], mut steps) }
+                if i + 6 <= n {
+                    self.bend([s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4], s[i + 5]], mut steps)
+                }
             }
             26 => {
                 var dx = 0.0f32
@@ -883,7 +929,11 @@ impl Ink {
 
     pub fn line(mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
         if y0 == y1 { return }
-        let (way, ax, ay, bx, by) = if y0 < y1 { (1.0f32, x0, y0, x1, y1) } else { (-1.0f32, x1, y1, x0, y0) }
+        let (way, ax, ay, bx, by) = if y0 < y1 {
+            (1.0f32, x0, y0, x1, y1)
+        } else {
+            (-1.0f32, x1, y1, x0, y0)
+        }
         let lean = (bx - ax) / (by - ay)
         var x = if ay < 0.0 { ax - ay * lean } else { ax }
         let widest = self.width as f32
@@ -940,7 +990,12 @@ impl Ink {
                     (px, py) = (nx, ny)
                 }
                 Curve(a, b, c, d) => {
-                    let (cx, cy, nx, ny) = (x + a * scale, y - b * scale, x + c * scale, y - d * scale)
+                    let (cx, cy, nx, ny) = (
+                        x + a * scale,
+                        y - b * scale,
+                        x + c * scale,
+                        y - d * scale
+                    )
                     let off = (px - 2.0 * cx + nx).abs() + (py - 2.0 * cy + ny).abs()
                     let n = min(1 + (off * 2.0).sqrt() as u32, 64)
                     let (fx, fy) = (px, py)
@@ -954,7 +1009,12 @@ impl Ink {
                     }
                 }
                 Bend(a, b, c, d, e, f) => {
-                    let (ax, ay, bx, by) = (x + a * scale, y - b * scale, x + c * scale, y - d * scale)
+                    let (ax, ay, bx, by) = (
+                        x + a * scale,
+                        y - b * scale,
+                        x + c * scale,
+                        y - d * scale
+                    )
                     let (nx, ny) = (x + e * scale, y - f * scale)
                     let first = (px - 2.0 * ax + bx).abs() + (py - 2.0 * ay + by).abs()
                     let second = (ax - 2.0 * bx + nx).abs() + (ay - 2.0 * by + ny).abs()
@@ -963,7 +1023,12 @@ impl Ink {
                     for i in 1..n + 1 {
                         let t = i as f32 / n as f32
                         let u = 1.0 - t
-                        let (k0, k1, k2, k3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
+                        let (k0, k1, k2, k3) = (
+                            u * u * u,
+                            3.0 * u * u * t,
+                            3.0 * u * t * t,
+                            t * t * t
+                        )
                         let qx = k0 * fx + k1 * ax + k2 * bx + k3 * nx
                         let qy = k0 * fy + k1 * ay + k2 * by + k3 * ny
                         self.line(px, py, qx, qy)

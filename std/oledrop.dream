@@ -3,7 +3,9 @@
 use std.alloc.Arena
 use std.c.{Foreign, Function}
 use std.com.method
-use std.intrinsics.{addr_of, addr_of_mut, atomic_add, atomic_sub, int_to_ptr, size_of, slice_from_raw, slice_ptr}
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_add, atomic_sub, int_to_ptr, size_of, slice_from_raw, slice_ptr
+}
 use std.screen.{Clip, Event}
 use std.utf16.to_wide
 use std.windows
@@ -109,16 +111,25 @@ const COPIES: u32 = 1
 fn is_known(id: ptr<u8>, first: u32) -> bool {
     let words = id.cast<u32>()
     let own = words.load()
-    (own == 0 || own == first) && words.add(1).load() == 0 && words.add(2).load() == 0xc0 && words.add(3).load() == 0x4600_0000
+    (own == 0 || own == first) &&
+        words.add(1).load() == 0 &&
+        words.add(2).load() == 0xc0 &&
+        words.add(3).load() == 0x4600_0000
 }
 
-foreign fn ask_target(own: ptr<Target>, id: ptr<u8>, into: ptr<usize>) -> i32 { answer(own.address(), is_known(id, 0x122), into) }
+foreign fn ask_target(own: ptr<Target>, id: ptr<u8>, into: ptr<usize>) -> i32 {
+    answer(own.address(), is_known(id, 0x122), into)
+}
+
 foreign fn ask_data(own: ptr<Data>, id: ptr<u8>, into: ptr<usize>) -> i32 {
     let is_good = is_known(id, 0x10e)
     if is_good { atomic_add(addr_of(own.place().users), 1u32) }
     answer(own.address(), is_good, into)
 }
-foreign fn ask_source(own: ptr<Source>, id: ptr<u8>, into: ptr<usize>) -> i32 { answer(own.address(), is_known(id, 0x121), into) }
+
+foreign fn ask_source(own: ptr<Source>, id: ptr<u8>, into: ptr<usize>) -> i32 {
+    answer(own.address(), is_known(id, 0x121), into)
+}
 
 fn answer(own: usize, is_good: bool, into: ptr<usize>) -> i32 {
     into.store(if is_good { own } else { 0 })
@@ -150,7 +161,8 @@ foreign fn enter(own: ptr<Target>, data: usize, keys: u32, at: u64, effect: ptr<
     needs Foreign
 {
     let sheet = own.peek().sheet
-    let is_good = does_take_drops(sheet) && (has(data, TEXT) || has(data, FILES) || has(data, png_of(sheet)))
+    let is_good =
+        does_take_drops(sheet) && (has(data, TEXT) || has(data, FILES) || has(data, png_of(sheet)))
     addr_of(own.place().is_welcome).store(is_good)
     effect.store(if is_good { COPIES } else { 0 })
     addr_of(own.place().last).store(at)
@@ -207,7 +219,15 @@ pub fn watch(window: usize, sheet: usize)
         sheet,
         is_welcome: false,
         last: 0,
-        own: TargetTable { ask: ask_target, keep: keep_target, release: release_target, enter, over, leave, drop }
+        own: TargetTable {
+            ask: ask_target,
+            keep: keep_target,
+            release: release_target,
+            enter,
+            over,
+            leave,
+            drop
+        }
     })
     RegisterDragDrop(window, place.address())
 }
@@ -254,12 +274,20 @@ foreign fn get(own: ptr<Data>, wanted: ptr<Format>, into: ptr<Medium>) -> i32
 }
 
 foreign fn get_here(own: ptr<Data>, wanted: ptr<Format>, into: ptr<Medium>) -> i32 { NOT_THERE }
-foreign fn has_format(own: ptr<Data>, wanted: ptr<Format>) -> i32 { if find(own, wanted) is Some(_) { 0 } else { NO_FORMAT } }
+
+foreign fn has_format(own: ptr<Data>, wanted: ptr<Format>) -> i32 {
+    if find(own, wanted) is Some(_) { 0 } else { NO_FORMAT }
+}
+
 foreign fn plain(own: ptr<Data>, wanted: ptr<Format>, into: ptr<Format>) -> i32 {
     addr_of(into.place().target).store(0)
     NOT_THERE
 }
-foreign fn set(own: ptr<Data>, kind: ptr<Format>, medium: ptr<Medium>, takes: i32) -> i32 { NOT_THERE }
+
+foreign fn set(own: ptr<Data>, kind: ptr<Format>, medium: ptr<Medium>, takes: i32) -> i32 {
+    NOT_THERE
+}
+
 foreign fn list(own: ptr<Data>, way: u32, into: ptr<usize>) -> i32
     needs Foreign
 {
@@ -267,7 +295,15 @@ foreign fn list(own: ptr<Data>, way: u32, into: ptr<usize>) -> i32
     if way != 1 { return NOT_THERE }
     SHCreateStdEnumFmtEtc(own.peek().count, addr_of(own.place().formats).cast<Format>(), into)
 }
-foreign fn watch_data(own: ptr<Data>, kind: ptr<Format>, how: u32, watcher: usize, into: ptr<u32>) -> i32 { NOT_THERE }
+
+foreign fn watch_data(
+    own: ptr<Data>,
+    kind: ptr<Format>,
+    how: u32,
+    watcher: usize,
+    into: ptr<u32>
+) -> i32 { NOT_THERE }
+
 foreign fn unwatch(own: ptr<Data>, id: u32) -> i32 { NOT_THERE }
 foreign fn watchers(own: ptr<Data>, into: ptr<usize>) -> i32 { NOT_THERE }
 
@@ -275,6 +311,7 @@ foreign fn goes_on(own: ptr<Source>, escaped: i32, keys: u32) -> i32 {
     if escaped != 0 { return 0x40101 }
     if keys & 0x13 == 0 { 0x40100 } else { 0 }
 }
+
 foreign fn looks(own: ptr<Source>, effect: u32) -> i32 { 0x40102 }
 
 @internal
@@ -316,7 +353,13 @@ pub fn drag(clip: usize, png: u32)
     place.store(move data)
     var source = Source {
         table: 0,
-        own: SourceTable { ask: ask_source, keep: keep_source, release: release_source, goes_on, looks }
+        own: SourceTable {
+            ask: ask_source,
+            keep: keep_source,
+            release: release_source,
+            goes_on,
+            looks
+        }
     }
     let own = addr_of_mut(mut source)
     addr_of(own.place().table).store(addr_of(own.place().own).address())
@@ -331,6 +374,7 @@ fn put(mut into: Vec<u8>, value: usize)
 {
     into.extend([value].as_bytes())
 }
+
 fn put_half(mut into: Vec<u8>, value: u32)
     needs Alloc
 {
@@ -362,7 +406,11 @@ pub fn ask(window: usize, texts: usize, answers: u32) -> i32
     let is_active = context != -1 && ActivateActCtx(context, mut cookie) != 0
     defer if is_active { DeactivateActCtx(0, cookie) }
     let library = windows.open_library(slice_ptr(b"comctl32.dll\0").address())
-    let place = if library == 0 { 0 } else { windows.find_in_library(library, slice_ptr(b"TaskDialogIndirect\0").address()) }
+    let place = if library == 0 {
+        0
+    } else {
+        windows.find_in_library(library, slice_ptr(b"TaskDialogIndirect\0").address())
+    }
     if place == 0 { return -1 }
     var buttons: Vec<u8> = []
     for i in 0..answers {

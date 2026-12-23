@@ -11,18 +11,8 @@ use std.rt.{args, map_memory, panic}
 use std.screen.{Area, Board, Clip, Cursor, Event, ScreenError, Size, State, Waiting, Wish, take}
 use std.sys
 use std.task.{
-    call_back,
-    cancel_run,
-    enter_scope,
-    forget_fd,
-    is_cancelled,
-    leave_scope,
-    now_nanos,
-    pause,
-    rest,
-    this_run,
-    wait_for_any,
-    wait_ready_within
+    call_back, cancel_run, enter_scope, forget_fd, is_cancelled, leave_scope, now_nanos, pause,
+    rest, this_run, wait_for_any, wait_ready_within
 }
 use std.wayland.Wayland
 use std.wire.close_file
@@ -45,53 +35,58 @@ struct Desk {
 
 @internal
 pub struct Sheet {
-    desk: ptr<Desk>
+    desk: usize
     number: u32
 }
 
-fn desk_at(at: usize) -> ptr<Desk> { int_to_ptr<Desk>(at) }
-fn sheet_at(at: usize) -> ptr<Sheet> { int_to_ptr<Sheet>(at) }
+fn desk(at: usize) -> view Desk { int_to_ptr<Desk>(at).peek() }
+fn set<R>(at: usize, act: once fn(mut Desk) -> R) -> R { int_to_ptr<Desk>(at).change(act) }
+fn sheet(at: usize) -> view Sheet { int_to_ptr<Sheet>(at).peek() }
 
-fn heap_of(d: ptr<Desk>) -> usize { addr_of(d.place().heap).address() }
+fn heap_of(d: usize) -> usize { addr_of(desk(d).heap).address() }
 
 @internal
 pub fn new_desk() -> usize {
     let at = map_memory(size_of<Desk>())
-    desk_at(at).store(Desk {})
+    int_to_ptr<Desk>(at).store(Desk {})
     at
 }
 
-fn with_link<R>(desk: usize, act: once fn(mut Link) -> R) -> R {
-    let d = desk_at(desk)
-    let result = place_of_link(d).change(|mut w| act(mut w))
+fn with_link<R>(d: usize, act: once fn(mut Link) -> R) -> R {
+    let result = place_of_link(d).change(act)
     nudge(d)
     result
 }
 
+fn asked<R>(d: usize, act: once fn(view Link) -> R) -> R { act(place_of_link(d).peek()) }
+
 fn change<R>(at: usize, act: once fn(mut Link, u32) -> R) -> R {
-    let (d, number) = (sheet_at(at).peek().desk, sheet_at(at).peek().number)
-    with_link(d.address(), |mut w| act(mut w, number))
+    let number = sheet(at).number
+    with_link(sheet(at).desk, |mut w| act(mut w, number))
 }
 
-fn home_of(at: usize) -> usize { heap_of(sheet_at(at).peek().desk) }
+fn home_of(at: usize) -> usize { heap_of(sheet(at).desk) }
 
-fn place_of_link(d: ptr<Desk>) -> ptr<Link> {
-    d.peek().link else { panic("there is no window and no screen") }
+fn place_of_link(d: usize) -> ptr<Link> {
+    desk(d).link else { panic("there is no window and no screen") }
 }
 
-fn link_of(d: ptr<Desk>) -> view Link { place_of_link(d).peek() }
-
-fn waiting_in(d: ptr<Desk>, number: u32) -> ptr<Waiting> {
-    let waiting = addr_of(link_of(d).pane(number).waiting)
-    int_to_ptr<Waiting>(waiting.address())
+fn waiting_in(d: usize, number: u32) -> usize {
+    asked(d, |w| addr_of(w.pane(number).waiting).address())
 }
 
-fn nudge(d: ptr<Desk>) {
-    let pumper = d.peek().pumper
-    if pumper == 0 || pumper == this_run() || d.peek().is_told { return }
-    if waiting_in(d, d.peek().pumped).peek().is_empty() { return }
-    d.change(|mut d| d.is_told = true)
-    cancel_run(pumper, d.peek().depth)
+fn waiting(at: usize) -> view Waiting { int_to_ptr<Waiting>(at).peek() }
+
+fn set_waiter(d: usize, number: u32, waiter: usize) {
+    int_to_ptr<Waiting>(waiting_in(d, number)).change(|mut w| w.waiter = waiter)
+}
+
+fn nudge(d: usize) {
+    let pumper = desk(d).pumper
+    if pumper == 0 || pumper == this_run() || desk(d).is_told { return }
+    if waiting(waiting_in(d, desk(d).pumped)).is_empty() { return }
+    set(d, |mut d| d.is_told = true)
+    cancel_run(pumper, desk(d).depth)
 }
 
 fn wayland() -> Link?
@@ -110,44 +105,43 @@ fn x11() -> Link?
     Some(X11(X11.open(Env.get("DISPLAY")?)?))
 }
 
-fn await_link(d: ptr<Desk>, is_done: fn(view Link) -> bool) -> bool {
+fn await_link(d: usize, is_done: fn(view Link) -> bool) -> bool {
     let end = now_nanos() + PATIENCE
     provide Alloc = in_heap(heap_of(d))
     loop {
-        with_link(d.address(), |mut w| {
+        with_link(d, |mut w| {
             w.flush()
             w.listen()
             w.flush()
         })
-        let w = link_of(d)
-        if w.is_gone() { return false }
-        if is_done(w) { return true }
+        if asked(d, |w| w.is_gone()) { return false }
+        if asked(d, |w| is_done(w)) { return true }
         let left = end -| now_nanos()
         if left == 0 { return false }
-        let watched = [w.file() as u32 as u64 | 1 << 32]
+        let watched = [asked(d, |w| w.file()) as u32 as u64 | 1 << 32]
         sys.wait_for_files(slice_ptr(watched).address(), 1, left)
     }
 }
 
-fn connect(d: ptr<Desk>) -> bool {
-    if d.peek().link is Some(w) && !w.peek().is_gone() { return true }
+fn connect(d: usize) -> bool {
+    if desk(d).link is Some(_) && !asked(d, |w| w.is_gone()) { return true }
     provide Alloc = in_heap(heap_of(d))
-    (wayland() is Some(w) && settle(d.address(), move w)) || (x11() is Some(x) && settle(d.address(), move x))
+    (wayland() is Some(w) && settle(d, move w)) || (x11() is Some(x) && settle(d, move x))
 }
 
 fn settle(desk: usize, move link: Link) -> bool
     needs Alloc
 {
-    let d = desk_at(desk)
+    let d = desk
     let at = Alloc.alloc(size_of<Link>(), 64).cast<Link>()
     at.store(move link)
-    d.change(|mut d| {
+    set(d, |mut d| {
         d.link = Some(at)
         d.is_over = false
     })
     if !await_link(d, |w| w.is_settled()) { return false }
-    with_link(d.address(), |mut w| w.sync())
-    await_link(d, |w| w.is_settled()) && link_of(d).is_usable()
+    with_link(d, |mut w| w.sync())
+    await_link(d, |w| w.is_settled()) && asked(d, |w| w.is_usable())
 }
 
 @internal
@@ -156,12 +150,12 @@ pub fn open(desk: usize, wish: Wish) -> usize
     fails ScreenError
 {
     Io.start()
-    let d = desk_at(desk)
+    let d = desk
     if !connect(d) { fail NoScreen }
     provide Alloc = in_heap(heap_of(d))
     let program = args()[0]
     let name = if program.rfind("/") is Some(i) { program[i + 1..] } else { program }
-    let number = with_link(d.address(), |mut w| w.open_window(wish, name))
+    let number = with_link(d, |mut w| w.open_window(wish, name))
     if !await_link(d, |w| w.is_met(number)) { fail Refused }
     let at = Alloc.alloc(size_of<Sheet>(), 16).cast<Sheet>()
     at.store(Sheet { desk: d, number })
@@ -179,51 +173,51 @@ pub fn next(at: usize) -> Event
     needs Alloc
     fails Cancelled
 {
-    let (d, number) = (sheet_at(at).peek().desk, sheet_at(at).peek().number)
+    let (d, number) = (sheet(at).desk, sheet(at).number)
     loop {
         if is_cancelled() { fail Cancelled }
-        let waiting = waiting_in(d, number)
-        if take(waiting, heap_of(d)) is Some(event) { return event.clone() }
-        if waiting.peek().waiter != 0 { panic("two tasks wait for the events of one window") }
-        if d.peek().is_over {
+        let place = waiting_in(d, number)
+        if take(int_to_ptr<Waiting>(place), heap_of(d)) is Some(event) { return event.clone() }
+        if waiting(place).waiter != 0 { panic("two tasks wait for the events of one window") }
+        if desk(d).is_over {
             pause(1_000_000_000)?
-        } else if d.peek().pumper == 0 {
+        } else if desk(d).pumper == 0 {
             pump(d, number)
         } else {
-            waiting.change(|mut w| w.waiter = this_run())
+            set_waiter(d, number, this_run())
             rest()
-            waiting_in(d, number).change(|mut w| w.waiter = 0)
+            set_waiter(d, number, 0)
         }
     }
 }
 
-fn pump(d: ptr<Desk>, number: u32) {
+fn pump(d: usize, number: u32) {
     provide Alloc = in_heap(heap_of(d))
-    with_link(d.address(), |mut w| w.flush())
-    if link_of(d).gifts().len > 0 { with_link(d.address(), |mut w| w.give(give_part)) }
+    with_link(d, |mut w| w.flush())
+    if asked(d, |w| w.gifts().len) > 0 { with_link(d, |mut w| w.give(give_part)) }
     let depth = enter_scope()
-    d.change(|mut d| {
+    set(d, |mut d| {
         d.pumper = this_run()
         d.pumped = number
         d.depth = depth
         d.is_told = false
     })
-    let outcome = try wait(d.address())
+    let outcome = try wait(d)
     leave_scope(depth)
-    with_link(d.address(), |mut w| w.listen())
-    receive_drops(d.address())
-    d.change(|mut d| d.pumper = 0)
-    if link_of(d).is_gone() || outcome is Err(e) && !(e is Cancelled) {
-        d.change(|mut d| d.is_over = true)
-        for n in 0..link_of(d).windows() {
-            if link_of(d).has_window(n) {
-                with_link(d.address(), |mut w| w.change_pane(n as u32, |mut p| p.tell(Closing)))
+    with_link(d, |mut w| w.listen())
+    receive_drops(d)
+    set(d, |mut d| d.pumper = 0)
+    if asked(d, |w| w.is_gone()) || outcome is Err(e) && !(e is Cancelled) {
+        set(d, |mut d| d.is_over = true)
+        for n in 0..asked(d, |w| w.windows()) {
+            if asked(d, |w| w.has_window(n)) {
+                with_link(d, |mut w| w.change_pane(n as u32, |mut p| p.tell(Closing)))
             }
         }
     }
-    for n in 0..link_of(d).windows() {
-        if n as u32 == number || !link_of(d).has_window(n) { continue }
-        let waiter = waiting_in(d, n as u32).peek().waiter
+    for n in 0..asked(d, |w| w.windows()) {
+        if n as u32 == number || !asked(d, |w| w.has_window(n)) { continue }
+        let waiter = waiting(waiting_in(d, n as u32)).waiter
         if waiter != 0 {
             call_back(waiter)
             break
@@ -235,15 +229,14 @@ fn wait(desk: usize)
     needs Alloc
     fails IoError
 {
-    let w = link_of(desk_at(desk))
-    let (file, wakes_at) = (w.file(), w.wakes_at())
+    let (file, wakes_at) = asked(desk, |w| (w.file(), w.wakes_at()))
     let limit = if wakes_at == NEVER { NEVER } else { max(wakes_at -| now_nanos(), 1) }
-    if w.gifts().len == 0 {
+    if asked(desk, |w| w.gifts().len) == 0 {
         wait_ready_within(file, false, limit)?
         return
     }
     var watched: Vec<u64> = [file as u32 as u64 | 1 << 32]
-    for g in w.gifts() { watched.push(g.file as u32 as u64 | 4 << 32) }
+    asked(desk, |w| for g in w.gifts() { watched.push(g.file as u32 as u64 | 4 << 32) })
     wait_for_any(slice_ptr(watched).address(), watched.len, limit)?
 }
 
@@ -257,16 +250,16 @@ fn give_part(file: i32, bytes: [u8]) -> isize {
 fn receive_drops(desk: usize)
     needs Alloc
 {
-    let d = desk_at(desk)
+    let d = desk
     loop {
-        let Some((number, at, offer)) = with_link(d.address(), |mut w| w.take_dropped()) else { break }
-        let kinds = link_of(d).kinds_of(offer)
-        let clip = if link_of(d).own_drag() is Some(own) { own.clone() } else { fetch(d, offer, kinds) }
-        with_link(d.address(), |mut w| w.finish_drop(offer, number, at, move clip))
+        let Some((number, at, offer)) = with_link(d, |mut w| w.take_dropped()) else { break }
+        let kinds = asked(d, |w| w.kinds_of(offer).clone())
+        let clip = asked(d, |w| w.own_drag().clone()) else { fetch(d, offer, kinds) }
+        with_link(d, |mut w| w.finish_drop(offer, number, at, move clip))
     }
 }
 
-fn fetch(d: ptr<Desk>, offer: u32, kinds: [String]) -> Clip
+fn fetch(d: usize, offer: u32, kinds: [String]) -> Clip
     needs Alloc
 {
     var clip = Clip {}
@@ -277,14 +270,16 @@ fn fetch(d: ptr<Desk>, offer: u32, kinds: [String]) -> Clip
     clip
 }
 
-fn await_part(d: ptr<Desk>, from: i32) -> bool
+fn await_part(d: usize, from: i32) -> bool
     fails IoError
 {
-    if link_of(d).tells_by_itself() || d.peek().pumper != 0 { return wait_ready_within(from, false, SILENCE)? }
+    if asked(d, |w| w.tells_by_itself()) || desk(d).pumper != 0 {
+        return wait_ready_within(from, false, SILENCE)?
+    }
     let end = now_nanos() + SILENCE
     provide Alloc = in_heap(heap_of(d))
     loop {
-        with_link(d.address(), |mut w| {
+        with_link(d, |mut w| {
             w.flush()
             w.listen()
             w.flush()
@@ -293,13 +288,13 @@ fn await_part(d: ptr<Desk>, from: i32) -> bool
         let own = [from as u32 as u64 | 1 << 32]
         if sys.wait_for_files(slice_ptr(own).address(), 1, 0) != 0 { return true }
         let left = end -| now_nanos()
-        if left == 0 || link_of(d).is_gone() { return false }
-        let watched = [own[0], link_of(d).file() as u32 as u64 | 1 << 32]
+        if left == 0 || asked(d, |w| w.is_gone()) { return false }
+        let watched = [own[0], asked(d, |w| w.file()) as u32 as u64 | 1 << 32]
         wait_for_any(slice_ptr(watched).address(), 2, left)?
     }
 }
 
-fn fetch_one(d: ptr<Desk>, offer: u32, kind: str) -> Vec<u8>
+fn fetch_one(d: usize, offer: u32, kind: str) -> Vec<u8>
     needs Alloc
 {
     var ends = [0i32; 2]
@@ -307,15 +302,15 @@ fn fetch_one(d: ptr<Desk>, offer: u32, kind: str) -> Vec<u8>
     let from = ends[0]
     {
         provide Alloc = in_heap(heap_of(d))
-        with_link(d.address(), |mut w| w.ask_for(offer, kind, ends[1]))
+        with_link(d, |mut w| w.ask_for(offer, kind, ends[1]))
     }
     var bytes: Vec<u8> = []
     var room = [0u8; PIPE]
-    var seen = link_of(d).progress()
+    var seen = asked(d, |w| w.progress())
     loop {
         let Ok(is_ready) = try await_part(d, from) else { break }
         if !is_ready {
-            if replace(mut seen, link_of(d).progress()) == seen { break }
+            if replace(mut seen, asked(d, |w| w.progress())) == seen { break }
             continue
         }
         let n = sys.read(from as usize, addr_of_mut(mut room).address(), PIPE)
@@ -330,8 +325,8 @@ fn fetch_one(d: ptr<Desk>, offer: u32, kind: str) -> Vec<u8>
 
 @internal
 pub fn state(at: usize) -> State {
-    let s = sheet_at(at).peek()
-    link_of(s.desk).pane(s.number).state()
+    let s = sheet(at)
+    asked(s.desk, |w| w.pane(s.number).state())
 }
 
 @internal
@@ -385,34 +380,41 @@ pub fn drag(at: usize, clip: Clip) {
 }
 
 @internal
-pub fn copy(desk: usize, clip: Clip, to: Board) {
-    let d = desk_at(desk)
-    if d.peek().link is None { return }
+pub fn copy(d: usize, clip: Clip, to: Board) {
+    if desk(d).link is None { return }
     provide Alloc = in_heap(heap_of(d))
-    with_link(d.address(), |mut w| w.copy(clip, to))
+    with_link(d, |mut w| w.copy(clip, to))
 }
 
 @internal
-pub fn paste(desk: usize, from: Board) -> Clip
+pub fn paste(d: usize, from: Board) -> Clip
     needs Alloc
 {
-    let d = desk_at(desk)
-    if d.peek().link is None { return Clip {} }
-    if link_of(d).held_clip(from) is Some(own) { return own.clone() }
-    let (offer, kinds) = link_of(d).offered(from)
-    if link_of(d).tells_by_itself() { return fetch(d, offer, kinds) }
-    let named = link_of(d).kinds_named(fetch_one(d, offer, "TARGETS"))
+    if desk(d).link is None { return Clip {} }
+    if asked(d, |w| w.held_clip(from).clone()) is Some(own) { return own }
+    let (offer, kinds) = asked(d, |w| w.offered(from))
+    if asked(d, |w| w.tells_by_itself()) { return fetch(d, offer, kinds) }
+    let numbers = fetch_one(d, offer, "TARGETS")
+    let named = asked(d, |w| w.kinds_named(numbers))
     fetch(d, offer, named)
 }
 
 @internal
-pub fn plain_buffer(at: usize, file: i32, bytes: usize, from: usize, width: u32, height: u32, row: u32) -> u32 {
+pub fn plain_buffer(
+    at: usize,
+    file: i32,
+    bytes: usize,
+    from: usize,
+    width: u32,
+    height: u32,
+    row: u32
+) -> u32 {
     provide Alloc = in_heap(home_of(at))
     change(at, |mut w, n| w.plain_buffer(file, bytes, from, width, height, row))
 }
 
 @internal
-pub fn is_busy(at: usize, buffer: u32) -> bool { link_of(sheet_at(at).peek().desk).is_busy(buffer) }
+pub fn is_busy(at: usize, buffer: u32) -> bool { asked(sheet(at).desk, |w| w.is_busy(buffer)) }
 
 @internal
 pub fn show(at: usize, buffer: u32, width: u32, height: u32) {
@@ -431,11 +433,18 @@ pub fn surface(at: usize) -> ptr<u8> { int_to_ptr<u8>(at) }
 
 @internal
 pub fn has_layout(at: usize, format: u32, layout: u64) -> bool {
-    link_of(sheet_at(at).peek().desk).has_layout(format, layout)
+    asked(sheet(at).desk, |w| w.has_layout(format, layout))
 }
 
 @internal
-pub fn gpu_buffer(at: usize, planes: [(i32, u32, u32)], width: u32, height: u32, format: u32, layout: u64) -> u32 {
+pub fn gpu_buffer(
+    at: usize,
+    planes: [(i32, u32, u32)],
+    width: u32,
+    height: u32,
+    format: u32,
+    layout: u64
+) -> u32 {
     provide Alloc = in_heap(home_of(at))
     change(at, |mut w, n| w.gpu_buffer(planes, width, height, format, layout))
 }

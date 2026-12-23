@@ -46,14 +46,19 @@ pub struct Part {
 pub fn parts_of(look: Look) -> [Part; 4] {
     let edge = if look.is_tight { 0.0 } else { EDGE }
     let places = [
-        (-edge, -TALL - edge, look.width + 2.0 * edge, TALL + edge), (-edge, 0.0, edge, look.height),
-        (look.width, 0.0, edge, look.height), (-edge, look.height, look.width + 2.0 * edge, edge)
+        (-edge, -TALL - edge, look.width + 2.0 * edge, TALL + edge),
+        (-edge, 0.0, edge, look.height),
+        (look.width, 0.0, edge, look.height),
+        (-edge, look.height, look.width + 2.0 * edge, edge)
     ]
     var parts = [Part { x: 0.0, y: 0.0, width: 0.0, height: 0.0, wide: 0, tall: 0, from: 0 }; 4]
     var from = 0usize
     for i in 0..4usize {
         let (x, y, width, height) = places[i]
-        let (wide, tall) = ((width * look.scale).round() as usize, (height * look.scale).round() as usize)
+        let (wide, tall) = (
+            (width * look.scale).round() as usize,
+            (height * look.scale).round() as usize
+        )
         parts[i] = Part { x, y, width, height, wide, tall, from }
         from += wide * tall
     }
@@ -89,7 +94,10 @@ fn far_from_line(x: f64, y: f64, a: (f64, f64), b: (f64, f64)) -> f64 {
 
 fn sign_at(zone: Zone, x: f64, y: f64) -> f64 {
     match zone {
-        Close => min(far_from_line(x, y, (-ARM, -ARM), (ARM, ARM)), far_from_line(x, y, (-ARM, ARM), (ARM, -ARM)))
+        Close => min(
+            far_from_line(x, y, (-ARM, -ARM), (ARM, ARM)),
+            far_from_line(x, y, (-ARM, ARM), (ARM, -ARM))
+        )
         Grow => (max(x.abs(), y.abs()) - ARM).abs()
         _ => far_from_line(x, y, (-ARM, ARM), (ARM, ARM))
     }
@@ -98,7 +106,12 @@ fn sign_at(zone: Zone, x: f64, y: f64) -> f64 {
 fn mixed(under: [f64; 4], over: f64, much: f64) -> [f64; 4] {
     let m = much.clamp(0.0, 1.0)
     let left = 1.0 - m
-    [under[0] * left + over * m, under[1] * left + over * m, under[2] * left + over * m, under[3] * left + 255.0 * m]
+    [
+        under[0] * left + over * m,
+        under[1] * left + over * m,
+        under[2] * left + over * m,
+        under[3] * left + 255.0 * m
+    ]
 }
 
 fn color_at(look: Look, x: f64, y: f64) -> [f64; 4] {
@@ -123,7 +136,11 @@ fn color_at(look: Look, x: f64, y: f64) -> [f64; 4] {
     color = mixed(color, base, 0.5 - out / (2.0 * half))
     if y >= TALL - 1.0 { color = mixed(color, if look.is_dark { 24.0 } else { 208.0 }, 1.0) }
     let ink = if look.is_dark { 238.0 } else { 40.0 }
-    let zone = zone_at(look, Part { x: 0.0, y: -TALL, width: 0.0, height: 0.0, wide: 0, tall: 0, from: 0 }, Place { x, y })
+    let zone = zone_at(
+        look,
+        Part { x: 0.0, y: -TALL, width: 0.0, height: 0.0, wide: 0, tall: 0, from: 0 },
+        Place { x, y }
+    )
     if zone is Title || zone is Nowhere || zone is Edge(_) { return color }
     let n = match zone {
         Close => 0.5
@@ -131,8 +148,14 @@ fn color_at(look: Look, x: f64, y: f64) -> [f64; 4] {
         _ => if look.is_resizable { 2.5 } else { 1.5 }
     }
     let (bx, by) = (x - (look.width - n * BUTTON), y - TALL / 2.0)
-    if look.over == Some(zone) { color = mixed(color, ink, (13.0 - (bx * bx + by * by).sqrt()).clamp(0.0, 1.0) * 0.12) }
-    mixed(color, ink, (0.6 + half - sign_at(zone, bx, by)) * look.scale * if look.is_focused { 0.9 } else { 0.5 })
+    if look.over == Some(zone) {
+        color = mixed(color, ink, (13.0 - (bx * bx + by * by).sqrt()).clamp(0.0, 1.0) * 0.12)
+    }
+    mixed(
+        color,
+        ink,
+        (0.6 + half - sign_at(zone, bx, by)) * look.scale * if look.is_focused { 0.9 } else { 0.5 }
+    )
 }
 
 fn packed(c: [f64; 4]) -> u32 {
@@ -172,13 +195,25 @@ pub fn paint(mut out: [u32], look: Look, parts: [Part; 4], mut shelf: Shelf)
         let shape = shelf.draw(g.cut, g.id, k, x - x.floor())
         for row in 0..shape.height {
             for col in 0..shape.width {
-                let (px, py) = (x.floor() as isize + shape.left as isize + col as isize, base - shape.top as isize + row as isize)
-                if px < 0 || py < 0 || px as usize >= top.wide || py as usize >= top.tall { continue }
+                let (px, py) = (
+                    x.floor() as isize + shape.left as isize + col as isize,
+                    base - shape.top as isize + row as isize
+                )
+                if px < 0 || py < 0 || px as usize >= top.wide || py as usize >= top.tall {
+                    continue
+                }
                 if shape.bytes.len != shape.width * shape.height { continue }
-                let much = shape.bytes[row * shape.width + col] as f64 / 255.0 * if look.is_focused { 0.95 } else { 0.55 }
+                let much = shape.bytes[row * shape.width + col] as f64 /
+                    255.0 *
+                    if look.is_focused { 0.95 } else { 0.55 }
                 let at = top.from + py as usize * top.wide + px as usize
                 let c = out[at]
-                let under = [(c >> 16 & 255) as f64, (c >> 8 & 255) as f64, (c & 255) as f64, (c >> 24) as f64]
+                let under = [
+                    (c >> 16 & 255) as f64,
+                    (c >> 8 & 255) as f64,
+                    (c & 255) as f64,
+                    (c >> 24) as f64
+                ]
                 out[at] = packed(mixed(under, ink, much))
             }
         }

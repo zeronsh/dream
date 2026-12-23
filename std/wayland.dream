@@ -287,7 +287,9 @@ impl Wayland {
         self.kinds.len as u32 - 1
     }
 
-    fn kind(self, id: u32) -> Kind { if (id as usize) < self.kinds.len { self.kinds[id as usize] } else { Free } }
+    fn kind(self, id: u32) -> Kind {
+        if (id as usize) < self.kinds.len { self.kinds[id as usize] } else { Free }
+    }
 
     fn drop(mut self, id: u32, op: u32)
         needs Alloc
@@ -327,7 +329,10 @@ impl Wayland {
 
     pub fn is_settled(self) -> bool { self.awaited == 0 || self.is_gone() }
     pub fn is_usable(self) -> bool {
-        !self.is_gone() && self.globals.compositor != 0 && self.globals.base != 0 && self.globals.shm != 0
+        !self.is_gone() &&
+            self.globals.compositor != 0 &&
+            self.globals.base != 0 &&
+            self.globals.shm != 0
     }
 
     pub fn flush(mut self) { self.wire.flush() }
@@ -494,7 +499,9 @@ impl Wayland {
         }
     }
 
-    fn change_in(mut self, number: u32, act: once fn(mut Shown)) { self.change(number, |mut s| act(mut s)) }
+    fn change_in(mut self, number: u32, act: once fn(mut Shown)) {
+        self.change(number, |mut s| act(mut s))
+    }
 
     fn bind(mut self, name: u32, word: str, version: u32, kind: Kind) -> u32
         needs Alloc
@@ -524,7 +531,8 @@ impl Wayland {
                 self.outputs.push(Screenful { id, name })
             }
             "wp_viewporter" => self.globals.viewporter = self.bind(name, word, 1, Quiet)
-            "wp_fractional_scale_manager_v1" => self.globals.scaler = self.bind(name, word, 1, Quiet)
+            "wp_fractional_scale_manager_v1" =>
+                self.globals.scaler = self.bind(name, word, 1, Quiet)
             "wp_cursor_shape_manager_v1" => {
                 self.globals.shapes = self.bind(name, word, 1, Quiet)
                 self.meet_pointer()
@@ -543,7 +551,9 @@ impl Wayland {
                 self.globals.words = self.bind(name, word, 1, Quiet)
                 self.meet_seat()
             }
-            "zwp_linux_dmabuf_v1" => if version >= 3 { self.globals.dmabuf = self.bind(name, word, 3, Formats) }
+            "zwp_linux_dmabuf_v1" => if version >= 3 {
+                self.globals.dmabuf = self.bind(name, word, 3, Formats)
+            }
             "zwp_pointer_gestures_v1" => {
                 self.globals.gestures = self.bind(name, word, 1, Quiet)
                 self.meet_pointer()
@@ -631,7 +641,9 @@ impl Wayland {
                 args.i()
                 args.i()
                 let rate = args.i()
-                if is_current && rate > 0 { o.every = Duration { nanos: 1_000_000_000_000 / rate as i64 } }
+                if is_current && rate > 0 {
+                    o.every = Duration { nanos: 1_000_000_000_000 / rate as i64 }
+                }
             } else if op == 3 {
                 o.scale = max(args.i(), 1)
             }
@@ -740,7 +752,9 @@ impl Wayland {
             let is_first = !s.pane.is_ready
             s.pane.is_ready = true
             s.pane.change(s.next)
-            if is_first && s.pane.wants_frame && s.pane.waiting.frame is None { s.pane.give_frame() }
+            if is_first && s.pane.wants_frame && s.pane.waiting.frame is None {
+                s.pane.give_frame()
+            }
             answers = s.is_mapped && s.next.size == before.size && s.next.scale == before.scale
             ids = (s.shell, s.surface)
             if answers { s.owes_answer = false }
@@ -767,7 +781,14 @@ impl Wayland {
         self.send(g.base, 2, [shell, surface])
         let top = self.make(Top(n))
         self.send(shell, 1, [top])
-        var s = Shown { pane: Pane.new(wish), surface, shell, top, asked: wish.size, title: wish.title.to_string() }
+        var s = Shown {
+            pane: Pane.new(wish),
+            surface,
+            shell,
+            top,
+            asked: wish.size,
+            title: wish.title.to_string()
+        }
         s.has_bar = g.bars == 0 && g.nested != 0 && !(wish.border is None)
         let more = if s.has_bar { TALL as u32 } else { 0 }
         s.next = s.pane.state()
@@ -775,7 +796,9 @@ impl Wayland {
         self.send_text(top, 3, [], id)
         self.send(top, 8, [wish.least.width as u32, wish.least.height as u32 + more])
         if !wish.is_resizable {
-            for op in 7..9u32 { self.send(top, op, [wish.size.width as u32, wish.size.height as u32 + more]) }
+            for op in 7..9u32 {
+                self.send(top, op, [wish.size.width as u32, wish.size.height as u32 + more])
+            }
         }
         if g.bars != 0 {
             s.bar = self.make(Bar(n))
@@ -843,7 +866,9 @@ impl Wayland {
             self.await_turn(number, surface)
             self.send(surface, 6, [])
         } else {
-            self.change_in(number, |mut s| if !s.is_mapped && s.pane.waiting.frame is None { s.pane.give_frame() })
+            self.change_in(number, |mut s| if !s.is_mapped && s.pane.waiting.frame is None {
+                s.pane.give_frame()
+            })
         }
     }
 
@@ -858,9 +883,17 @@ impl Wayland {
     pub fn show(mut self, number: u32, buffer: u32, width: u32, height: u32)
         needs Alloc
     {
-        if self.pane(number).is_hidden { return self.change_in(number, |mut s| s.pane.has_drawn = true) }
+        if self.pane(number).is_hidden {
+            return self.change_in(number, |mut s| s.pane.has_drawn = true)
+        }
         let Some(s) = self.shown[number as usize] else { return }
-        let (surface, shell, port, serial, owes) = (s.surface, s.shell, s.port, s.serial, s.owes_answer)
+        let (surface, shell, port, serial, owes) = (
+            s.surface,
+            s.shell,
+            s.port,
+            s.serial,
+            s.owes_answer
+        )
         let (state, sent) = (s.pane.state(), s.sent_scale)
         let is_due = s.pane.is_due
         if owes { self.send(shell, 4, [serial]) }
@@ -870,7 +903,9 @@ impl Wayland {
             self.send(surface, 8, [state.scale as u32])
         }
         self.send(surface, 1, [buffer, 0, 0])
-        self.send(surface, if self.globals.compositor_version >= 4 { 9 } else { 2 }, [0, 0, width, height])
+        self.send(surface, if self.globals.compositor_version >= 4 { 9 } else { 2 }, [
+            0, 0, width, height
+        ])
         if !is_due { self.await_turn(number, surface) }
         self.dress(number)
         self.send(surface, 6, [])
@@ -913,8 +948,14 @@ impl Wayland {
             is_resizable: s.pane.is_resizable,
             over: s.bar_over
         }
-        if s.frame is Some(f) && f.is_hidden == is_hidden && (is_hidden || f.look == look) { return }
-        var frame = if s.frame is Some(f) { f.clone() } else { self.new_frame(number, surface, look) }
+        if s.frame is Some(f) && f.is_hidden == is_hidden && (is_hidden || f.look == look) {
+            return
+        }
+        var frame = if s.frame is Some(f) {
+            f.clone()
+        } else {
+            self.new_frame(number, surface, look)
+        }
         frame.is_hidden = is_hidden
         frame.look = look.clone()
         if is_hidden {
@@ -969,7 +1010,8 @@ impl Wayland {
                 continue
             }
             let (wide, tall) = (p.wide as u32, p.tall as u32)
-            frame.buffers[i] = self.plain_buffer(bytes.file(), cells * 4, p.from * 4, wide, tall, wide * 4)
+            frame.buffers[i] =
+                self.plain_buffer(bytes.file(), cells * 4, p.from * 4, wide, tall, wide * 4)
             self.send(frame.places[i], 1, [p.x as i32 as u32, p.y as i32 as u32])
             if frame.ports[i] != 0 {
                 self.send(frame.ports[i], 2, [p.width as u32, p.height as u32])
@@ -1016,7 +1058,12 @@ impl Wayland {
         let zone = s.bar_over else { return }
         let (top, seat, is_large) = (s.top, self.globals.seat, s.is_large)
         if button is Second && is_down && zone is Title {
-            self.send(top, 4, [seat, self.serial, self.at.x as i32 as u32, self.at.y as i32 as u32 -% TALL as u32])
+            self.send(top, 4, [
+                seat,
+                self.serial,
+                self.at.x as i32 as u32,
+                self.at.y as i32 as u32 -% TALL as u32
+            ])
             return self.flush()
         }
         if !(button is Main) { return }
@@ -1042,7 +1089,15 @@ impl Wayland {
 
     pub fn is_busy(self, buffer: u32) -> bool { self.busy.contains(buffer) }
 
-    pub fn plain_buffer(mut self, file: i32, bytes: usize, from: usize, width: u32, height: u32, row: u32) -> u32
+    pub fn plain_buffer(
+        mut self,
+        file: i32,
+        bytes: usize,
+        from: usize,
+        width: u32,
+        height: u32,
+        row: u32
+    ) -> u32
         needs Alloc
     {
         let pool = self.make(Quiet)
@@ -1054,10 +1109,19 @@ impl Wayland {
         buffer
     }
 
-    pub fn has_layout(self, format: u32, layout: u64) -> bool { self.layouts.contains((format, layout)) }
+    pub fn has_layout(self, format: u32, layout: u64) -> bool {
+        self.layouts.contains((format, layout))
+    }
     pub fn layouts(self) -> [(u32, u64)] { self.layouts }
 
-    pub fn gpu_buffer(mut self, planes: [(i32, u32, u32)], width: u32, height: u32, format: u32, layout: u64) -> u32
+    pub fn gpu_buffer(
+        mut self,
+        planes: [(i32, u32, u32)],
+        width: u32,
+        height: u32,
+        format: u32,
+        layout: u64
+    ) -> u32
         needs Alloc
     {
         let params = self.make(Quiet)
@@ -1137,12 +1201,25 @@ impl Wayland {
     fn show_drawn(mut self, n: u32, cursor: Cursor)
         needs Alloc
     {
-        let scale = if self.globals.compositor_version < 3 { 1 } else { max(self.pane(n).state().scale.ceil() as u32, 1) }
-        let i = (0..self.cursors.len).find(|i| self.cursors[i].cursor == cursor && self.cursors[i].scale == scale) else {
+        let scale = if self.globals.compositor_version < 3 {
+            1
+        } else {
+            max(self.pane(n).state().scale.ceil() as u32, 1)
+        }
+        let i = (0..self.cursors.len).find(
+            |i| self.cursors[i].cursor == cursor && self.cursors[i].scale == scale
+        ) else {
             let own = picture_of(cursor, size_of_cursors() * scale)
             var bytes = SharedBytes.new(own.colors.len * 4) else { return }
             bytes.change(|mut b| b[..own.colors.len * 4].copy_from(own.colors[..].as_bytes()))
-            let buffer = self.plain_buffer(bytes.file(), own.colors.len * 4, 0, own.width, own.height, own.width * 4)
+            let buffer = self.plain_buffer(
+                bytes.file(),
+                own.colors.len * 4,
+                0,
+                own.width,
+                own.height,
+                own.width * 4
+            )
             bytes.close()
             let is_fit = own.width % scale == 0 && own.height % scale == 0
             self.cursors.push(Drawn {
@@ -1159,7 +1236,9 @@ impl Wayland {
             self.cursor = self.make(Quiet)
             self.send(self.globals.compositor, 0, [self.cursor])
         }
-        if scale > 1 || self.globals.compositor_version >= 3 { self.send(self.cursor, 8, [d.x >> 16]) }
+        if scale > 1 || self.globals.compositor_version >= 3 {
+            self.send(self.cursor, 8, [d.x >> 16])
+        }
         self.send(self.cursor, 1, [d.buffer, 0, 0])
         self.send(self.cursor, 2, [0, 0, 0x7fff_ffff, 0x7fff_ffff])
         self.send(self.cursor, 6, [])
@@ -1196,10 +1275,19 @@ impl Wayland {
                 if self.over is Some(n) { self.tell_moved(n) } else { self.move_on_bar() }
             }
             3 => {
-                let (serial, _, button, is_down) = (args.u(), args.u(), button_of(args.u()), args.u() == 1)
+                let (serial, _, button, is_down) = (
+                    args.u(),
+                    args.u(),
+                    button_of(args.u()),
+                    args.u() == 1
+                )
                 self.serial = serial
                 if is_down { self.pressed = serial }
-                if self.over is Some(n) { self.tell_button(n, self.at, button, is_down) } else { self.push_bar(button, is_down) }
+                if self.over is Some(n) {
+                    self.tell_button(n, self.at, button, is_down)
+                } else {
+                    self.push_bar(button, is_down)
+                }
             }
             4 => {
                 args.u()
@@ -1250,7 +1338,14 @@ impl Wayland {
         self.scroll.goes = s.is_smooth && !s.ends
         if self.over is Some(n) {
             let held = self.typist.held()
-            self.tell(n, Scrolled { at: self.at, x: s.x, y: s.y, is_smooth: s.is_smooth, phase, held })
+            self.tell(n, Scrolled {
+                at: self.at,
+                x: s.x,
+                y: s.y,
+                is_smooth: s.is_smooth,
+                phase,
+                held
+            })
         }
     }
 
@@ -1309,7 +1404,9 @@ impl Wayland {
     {
         let Some(i) = (0..self.fingers.len).find(|i| self.fingers[i].id == id) else { return }
         let (pane, at) = (self.fingers[i].pane, self.fingers[i].at)
-        if self.pane(pane).takes_touch { return self.tell(pane, Touched { finger: id as u32, at, phase }) }
+        if self.pane(pane).takes_touch {
+            return self.tell(pane, Touched { finger: id as u32, at, phase })
+        }
         if i != 0 { return }
         self.at = at
         if phase is Ends {
@@ -1435,7 +1532,12 @@ impl Wayland {
                 self.send(self.words, 5, [0, 0])
             }
             let words = [c.at.x as i32, c.at.y as i32, c.size.width as i32, c.size.height as i32]
-            self.send(self.words, 6, [words[0] as u32, words[1] as u32, words[2] as u32, words[3] as u32])
+            self.send(self.words, 6, [
+                words[0] as u32,
+                words[1] as u32,
+                words[2] as u32,
+                words[3] as u32
+            ])
         }
         self.send(self.words, 7, [])
         self.words_count +%= 1
@@ -1447,7 +1549,9 @@ impl Wayland {
         match op {
             0 => {
                 self.words_into = self.owner_of(args.u())
-                if self.words_into is Some(n) && self.pane(n).takes_text { self.tell_words(n, true) }
+                if self.words_into is Some(n) && self.pane(n).takes_text {
+                    self.tell_words(n, true)
+                }
             }
             1 => {
                 if self.words_into is Some(n) {
@@ -1557,7 +1661,9 @@ impl Wayland {
     fn leave_drop(mut self)
         needs Alloc
     {
-        if self.drop_over is Some(n) && self.pane(n).takes_drops && !self.has_dropped { self.tell(n, DragLeft) }
+        if self.drop_over is Some(n) && self.pane(n).takes_drops && !self.has_dropped {
+            self.tell(n, DragLeft)
+        }
         if !self.has_dropped {
             self.forget_offer(self.drop)
             self.drop = 0
@@ -1642,7 +1748,9 @@ impl Wayland {
     pub fn held_clip(self, from: Board) -> Clip?
         needs Alloc
     {
-        if from is Selected { return if self.chosen_source != 0 { Some(self.chosen.clone()) } else { None } }
+        if from is Selected {
+            return if self.chosen_source != 0 { Some(self.chosen.clone()) } else { None }
+        }
         if self.source != 0 { Some(self.given.clone()) } else { None }
     }
 
@@ -1714,4 +1822,3 @@ impl Wayland {
 
     pub fn give(mut self, write: fn(i32, [u8]) -> isize) { give_on(mut self.gifts, write) }
 }
-

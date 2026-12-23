@@ -14,7 +14,9 @@ const LEVELS: usize = 8
 const MOST_CODES: usize = 4096
 const LONGEST_NAME: usize = 40
 
-fn digit_of(b: u8) -> usize { if b >= b'a' { (b - b'a') as usize + 10 } else { (b -| b'0') as usize } }
+fn digit_of(b: u8) -> usize {
+    if b >= b'a' { (b - b'a') as usize + 10 } else { (b -| b'0') as usize }
+}
 
 fn each_name(stop_at: fn(str, u32, u32) -> bool) {
     var name = [0u8; LONGEST_NAME]
@@ -35,7 +37,13 @@ fn each_name(stop_at: fn(str, u32, u32) -> bool) {
             symbol = symbol << 4 | digit_of(text[i]) as u32
             i += 1
         }
-        var code = if symbol < 0x100 { symbol } else if symbol >= DIRECT { symbol - DIRECT } else { 0 }
+        var code = if symbol < 0x100 {
+            symbol
+        } else if symbol >= DIRECT {
+            symbol - DIRECT
+        } else {
+            0
+        }
         if i < text.len && text[i] == b':' {
             i += 1
             code = 0
@@ -54,7 +62,9 @@ pub fn symbol_named(name: str) -> u32 {
     if b.len == 1 { return b[0] as u32 }
     if name == "NoSymbol" { return NO_SYMBOL }
     if b.len >= 5 && b[0] == b'U' {
-        if b[1..].to_int<u32>(16) is Some(code) { return if code < 0x100 { code } else { DIRECT + code } }
+        if b[1..].to_int<u32>(16) is Some(code) {
+            return if code < 0x100 { code } else { DIRECT + code }
+        }
     }
     if name.starts_with("0x") { return b[2..].to_int<u32>(16) else { NO_SYMBOL } }
     var found = NO_SYMBOL
@@ -323,8 +333,17 @@ impl Keymap {
                 _ => continue
             }
             let word = part(self.text.bytes(), sections.span)
-            let which = if word == b"xkb_keycodes" { 1 } else if word == b"xkb_types" { 2 } else if word ==
-                b"xkb_compatibility" || word == b"xkb_compat" { 3 } else if word == b"xkb_symbols" { 4 } else { 0 }
+            let which = if word == b"xkb_keycodes" {
+                1
+            } else if word == b"xkb_types" {
+                2
+            } else if word == b"xkb_compatibility" || word == b"xkb_compat" {
+                3
+            } else if word == b"xkb_symbols" {
+                4
+            } else {
+                0
+            }
             if which == 0 { continue }
             if sections.peek(self.text.bytes()) == Quoted { sections.next(self.text.bytes()) }
             if !sections.eat(self.text.bytes(), b'\{') { continue }
@@ -355,7 +374,9 @@ impl Keymap {
                     p.finish(self.text.bytes(), b';')
                 }
                 Word => {
-                    if part(self.text.bytes(), p.span) == b"alias" && p.next(self.text.bytes()) == Key {
+                    if part(self.text.bytes(), p.span) == b"alias" &&
+                        p.next(self.text.bytes()) == Key
+                    {
                         let name = p.span
                         if p.eat(self.text.bytes(), b'=') && p.next(self.text.bytes()) == Key {
                             if self.code_of(p.span) is Some(code) { self.keep_name(name, code) }
@@ -402,7 +423,9 @@ impl Keymap {
             match p.next(self.text.bytes()) {
                 End | Sign(b'\}') => return
                 Word => {
-                    if part(self.text.bytes(), p.span) != b"type" || p.next(self.text.bytes()) != Quoted {
+                    if part(self.text.bytes(), p.span) != b"type" ||
+                        p.next(self.text.bytes()) != Quoted
+                    {
                         p.finish(self.text.bytes(), b';')
                         continue
                     }
@@ -477,9 +500,15 @@ impl Keymap {
                     _ => continue
                 }
                 let word = part(text, p.span)
-                if word.eq_ignore_case(b"virtualModifier") && p.eat(text, b'=') && p.next(text) == Word {
+                if word.eq_ignore_case(b"virtualModifier") &&
+                    p.eat(text, b'=') &&
+                    p.next(text) == Word
+                {
                     m.gives = p.span
-                } else if word.eq_ignore_case(b"useModMapMods") && p.eat(text, b'=') && p.next(text) == Word {
+                } else if word.eq_ignore_case(b"useModMapMods") &&
+                    p.eat(text, b'=') &&
+                    p.next(text) == Word
+                {
                     m.first_level_only = last_number(part(text, p.span)) == 1
                 }
                 p.finish(text, b';')
@@ -506,7 +535,9 @@ impl Keymap {
                 let mask = self.modifier(part(self.text.bytes(), p.span))
                 loop {
                     match p.next(self.text.bytes()) {
-                        Key => { if self.code_of(p.span) is Some(code) { gives.push((code, mask)) } }
+                        Key => {
+                            if self.code_of(p.span) is Some(code) { gives.push((code, mask)) }
+                        }
                         End | Sign(b'\}') => break
                         _ => {}
                     }
@@ -541,7 +572,9 @@ impl Keymap {
                     if word == b"symbols" && p.eat(text, b'[') {
                         self.read_levels(mut p, mut key, group)
                     } else if word == b"type" && p.next(text) == Quoted {
-                        for g in group..(if is_for_one { group + 1 } else { GROUPS }) { key.groups[g].kind = p.span }
+                        for g in group..(if is_for_one { group + 1 } else { GROUPS }) {
+                            key.groups[g].kind = p.span
+                        }
                     } else if word == b"repeat" && p.next(text) == Word {
                         let how = part(text, p.span)
                         key.repeats = !(how.eq_ignore_case(b"no") || how.eq_ignore_case(b"false"))
@@ -602,10 +635,17 @@ impl Keymap {
             }
             for g in 0..key.count {
                 for level in 0..key.groups[g].count {
-                    let name = self.means(meanings, key.groups[g].levels[level], g == 0 && level == 0, mask) else { continue }
+                    let name = self.means(
+                        meanings,
+                        key.groups[g].levels[level],
+                        g == 0 && level == 0,
+                        mask
+                    ) else { continue }
                     for i in 0..self.modifiers.len {
                         let text = self.text.bytes()
-                        if part(text, self.modifiers[i].name) == part(text, name) { self.modifiers[i].mask |= mask }
+                        if part(text, self.modifiers[i].name) == part(text, name) {
+                            self.modifiers[i].mask |= mask
+                        }
                     }
                 }
             }
@@ -630,7 +670,13 @@ impl Keymap {
             } else {
                 true
             }
-            if fits { return if m.gives.to == 0 || m.first_level_only && !is_first { None } else { Some(m.gives) } }
+            if fits {
+                return if m.gives.to == 0 || m.first_level_only && !is_first {
+                    None
+                } else {
+                    Some(m.gives)
+                }
+            }
         }
         None
     }
@@ -647,7 +693,9 @@ impl Keymap {
         let (a, b) = (self.symbol_at(group, 0), self.symbol_at(group, 1))
         let has_case = is_pair(a, b)
         let is_pad = is_on_pad(a) || is_on_pad(b)
-        if group.count == 2 { return if has_case { "ALPHABETIC" } else if is_pad { "KEYPAD" } else { "TWO_LEVEL" } }
+        if group.count == 2 {
+            return if has_case { "ALPHABETIC" } else if is_pad { "KEYPAD" } else { "TWO_LEVEL" }
+        }
         if has_case {
             let (c, d) = (self.symbol_at(group, 2), self.symbol_at(group, 3))
             return if is_pair(c, d) { "FOUR_LEVEL_ALPHABETIC" } else { "FOUR_LEVEL_SEMIALPHABETIC" }
@@ -659,13 +707,19 @@ impl Keymap {
         needs Alloc
     {
         let text = self.text.bytes()
-        let wanted = if group.kind.to != 0 { part(text, group.kind) } else { self.natural_kind(group).bytes() }
+        let wanted = if group.kind.to != 0 {
+            part(text, group.kind)
+        } else {
+            self.natural_kind(group).bytes()
+        }
         for kind in self.kinds {
             if part(text, kind.name) != wanted { continue }
             let held = modifiers & kind.mask
             for i in kind.first..kind.first + kind.count {
                 let step = self.steps[i]
-                if !step.is_dead && step.mask == held { return (step.level as usize, kind.mask & ~step.keeps) }
+                if !step.is_dead && step.mask == held {
+                    return (step.level as usize, kind.mask & ~step.keeps)
+                }
             }
             return (0, kind.mask)
         }
@@ -684,7 +738,8 @@ impl Keymap {
     {
         self.read()
         let key = self.key(code) else { return false }
-        key.repeats && !(0..key.groups[0].count).any(|level| is_modifier(self.symbol_at(key.groups[0], level)))
+        key.repeats &&
+            !(0..key.groups[0].count).any(|level| is_modifier(self.symbol_at(key.groups[0], level)))
     }
 
     pub fn symbol(mut self, code: u32, modifiers: u32, group: u32) -> Found
@@ -721,7 +776,9 @@ fn is_pair(a: u32, b: u32) -> bool
 fn is_on_pad(symbol: u32) -> bool { symbol >= 0xff80 && symbol <= 0xffbd }
 
 pub fn is_modifier(symbol: u32) -> bool {
-    symbol >= 0xffe1 && symbol <= 0xffee || symbol >= 0xfe01 && symbol <= 0xfe13 || symbol == 0xff7e ||
+    symbol >= 0xffe1 && symbol <= 0xffee ||
+        symbol >= 0xfe01 && symbol <= 0xfe13 ||
+        symbol == 0xff7e ||
         symbol == 0xff7f
 }
 
@@ -860,8 +917,7 @@ test "names give symbols and symbols letters" {
     expect upper(symbol_named("odiaeresis")) == 0xd6
 }
 
-const SMALL: str =
-    r#"xkb_keymap {
+const SMALL: str = r#"xkb_keymap {
 xkb_keycodes "x" { minimum = 8; maximum = 255;
     <AD01> = 24; <AD03> = 26; <CAPS> = 66; <LFSH> = 50; <LVL3> = 92; <NMLK> = 77; <KP7> = 79; <AC10> = 47; <RALT> = 108;
     indicator 1 = "Caps Lock"; alias <ALGR> = <RALT>; };
@@ -887,7 +943,9 @@ xkb_symbols "x" { name[Group1]="German"; name[Group2]="Russian";
 
 test "a layout is read as the system writes it" {
     var map = Keymap.new(SMALL.to_string())
-    var say = |code: u32, held: u32, group: u32| char_of(map.symbol(code, held, group).symbol) else { '-' }
+    var say = |code: u32, held: u32, group: u32| char_of(
+        map.symbol(code, held, group).symbol
+    ) else { '-' }
     expect say(24, 0, 0) == 'q'
     expect say(24, SHIFT, 0) == 'Q'
     expect say(24, LOCK, 0) == 'Q'
@@ -906,7 +964,9 @@ test "a layout is read as the system writes it" {
 
 test "keys that wait for the next one" {
     var compose = Compose {}
-    compose.add_file("# rules\n<dead_acute> <e> : \"é\" eacute\n<Multi_key> <less> <3> : \"♥\" U2665\n<Multi_key> <b> : \"\\142\\\"\"\n".to_string())
+    compose.add_file(
+        "# rules\n<dead_acute> <e> : \"é\" eacute\n<Multi_key> <less> <3> : \"♥\" U2665\n<Multi_key> <b> : \"\\142\\\"\"\n".to_string()
+    )
     expect compose.next(0x65) == Alone
     expect compose.next(0xfe51) == Waiting
     expect compose.next(0xffe1) == Waiting

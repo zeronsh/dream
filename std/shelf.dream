@@ -4,18 +4,36 @@ use std.png.read_png
 use std.typeface.{Face, Ink, Step, bounds}
 
 const PLAIN: [str; 14] = [
-    "adwaitasans", "inter", "cantarell", "ubuntusans", "ubuntu", "segoeui", "notosans", "roboto", "opensans",
-    "dejavusans", "liberationsans", "lato", "freesans", "arial"
+    "adwaitasans", "inter", "cantarell", "ubuntusans", "ubuntu", "segoeui", "notosans", "roboto",
+    "opensans", "dejavusans", "liberationsans", "lato", "freesans", "arial"
 ]
+
 const EVEN: [str; 12] = [
-    "adwaitamono", "jetbrainsmono", "ubuntusansmono", "ubuntumono", "cascadiamono", "consola", "notosansmono",
-    "firacode", "dejavusansmono", "liberationmono", "freemono", "cour"
+    "adwaitamono", "jetbrainsmono", "ubuntusansmono", "ubuntumono", "cascadiamono", "consola",
+    "notosansmono", "firacode", "dejavusansmono", "liberationmono", "freemono", "cour"
 ]
+
 const HELPERS: [str; 18] = [
-    "notosanssymbols", "notosanssymbols2", "segoeuisymbol", "seguisym", "notosanscjk", "notosansjp", "notosanssc",
-    "sourcehansans", "droidsansfallbackfull", "droidsansfallback", "wqymicrohei", "msyh", "yugothm", "malgun",
-    "notocoloremoji", "seguiemj", "dejavusans", "unifont"
+    "notosanssymbols",
+    "notosanssymbols2",
+    "segoeuisymbol",
+    "seguisym",
+    "notosanscjk",
+    "notosansjp",
+    "notosanssc",
+    "sourcehansans",
+    "droidsansfallbackfull",
+    "droidsansfallback",
+    "wqymicrohei",
+    "msyh",
+    "yugothm",
+    "malgun",
+    "notocoloremoji",
+    "seguiemj",
+    "dejavusans",
+    "unifont"
 ]
+
 const NOTHING: u32 = 0xffff_ffff
 
 struct Entry {
@@ -78,7 +96,10 @@ fn is_passed_over(c: char) -> bool {
     n >= 0x200b && n <= 0x200f ||
         n >= 0xfe00 && n <= 0xfe0f ||
         n >= 0xe0000 && n <= 0xe01ef ||
-        n == 0x2060 || n == 0xfeff || n == 0xad || n >= 0x202a && n <= 0x202e
+        n == 0x2060 ||
+        n == 0xfeff ||
+        n == 0xad ||
+        n >= 0x202a && n <= 0x202e
 }
 
 impl Shelf {
@@ -91,14 +112,20 @@ impl Shelf {
         if on_windows() {
             let root = Env.get("SystemRoot").or("C:\\Windows")
             self.read_folder("{root}\\Fonts", 0)
-            if Env.get("LOCALAPPDATA") is Some(own) { self.read_folder("{own}\\Microsoft\\Windows\\Fonts", 0) }
+            if Env.get("LOCALAPPDATA") is Some(own) {
+                self.read_folder("{own}\\Microsoft\\Windows\\Fonts", 0)
+            }
             return
         }
         if Env.get("HOME") is Some(home) {
             self.read_folder("{home}/.local/share/fonts", 0)
             self.read_folder("{home}/.fonts", 0)
         }
-        for f in ["/usr/local/share/fonts", "/usr/share/fonts", "/run/current-system/sw/share/X11/fonts"] {
+        for f in [
+            "/usr/local/share/fonts",
+            "/usr/share/fonts",
+            "/run/current-system/sw/share/X11/fonts"
+        ] {
             self.read_folder(f, 0)
         }
     }
@@ -124,7 +151,9 @@ impl Shelf {
     fn load(mut self, entry: u32, index: u32 = 0) -> u32?
         needs Alloc
     {
-        if self.known.get((entry, index)) is Some(k) { return if k == NOTHING { None } else { Some(k) } }
+        if self.known.get((entry, index)) is Some(k) {
+            return if k == NOTHING { None } else { Some(k) }
+        }
         self.known.insert((entry, index), NOTHING)
         provide Fs = OsFs {}
         let Ok(file) = try Fs.open(self.entries[entry as usize].path) else { return None }
@@ -143,7 +172,10 @@ impl Shelf {
     fn entry_of(self, family: str, endings: [str]) -> u32? {
         for end in endings {
             for (i, e) in self.entries.iter().enumerate() {
-                if e.name.len == family.len + end.len && e.name.starts_with(family) && e.name.ends_with(end) {
+                if e.name.len == family.len + end.len &&
+                    e.name.starts_with(family) &&
+                    e.name.ends_with(end)
+                {
                     return Some(i as u32)
                 }
             }
@@ -159,8 +191,16 @@ impl Shelf {
         let strong: [str; 7] = ["semibold", "demibold", "sb", "bold", "b", "bd", "medium"]
         let medium: [str; 3] = ["medium", "m", "sb"]
         let regular: [str; 7] = ["regular", "", "r", "book", "variablefont", "variable", "vf"]
-        let heavier = if weight == 3 { bold[..] } else if weight == 2 { strong[..] } else { medium[..] }
-        if weight > 0 && self.entry_of(family, heavier) is Some(e) && self.load(e) is Some(f) { return Some((f, false)) }
+        let heavier = if weight == 3 {
+            bold[..]
+        } else if weight == 2 {
+            strong[..]
+        } else {
+            medium[..]
+        }
+        if weight > 0 && self.entry_of(family, heavier) is Some(e) && self.load(e) is Some(f) {
+            return Some((f, false))
+        }
         let e = self.entry_of(family, regular)?
         Some((self.load(e)?, weight > 1))
     }
@@ -183,7 +223,9 @@ impl Shelf {
                 return self.cut(face, size, if smears { size / 28.0 } else { 0.0 })
             }
         }
-        for i in 0..self.entries.len { if self.load(i as u32) is Some(face) { return self.cut(face, size, 0.0) } }
+        for i in 0..self.entries.len {
+            if self.load(i as u32) is Some(face) { return self.cut(face, size, 0.0) }
+        }
         self.cut(NOTHING, size, 0.0)
     }
 
@@ -247,7 +289,11 @@ impl Shelf {
         needs Alloc
     {
         var out: Vec<Placed> = []
-        let (own, size, smear) = (self.cuts[cut as usize].face, self.cuts[cut as usize].size, self.cuts[cut as usize].smear)
+        let (own, size, smear) = (
+            self.cuts[cut as usize].face,
+            self.cuts[cut as usize].size,
+            self.cuts[cut as usize].smear
+        )
         var x = 0.0
         var at = 0usize
         var (before, before_face) = (0u16, NOTHING)
@@ -268,7 +314,9 @@ impl Shelf {
             if face == NOTHING { continue }
             let l = self.loaded[face as usize]
             let k = size / l.face.units as f64
-            if before_face == face && before != 0 { x += l.face.kerning(l.map.bytes(), before, id) as f64 * k }
+            if before_face == face && before != 0 {
+                x += l.face.kerning(l.map.bytes(), before, id) as f64 * k
+            }
             out.push(Placed { cut: of, id, x, at: from })
             x += l.face.advance(l.map.bytes(), id) as f64 * k + smear
             before = id
@@ -287,7 +335,8 @@ impl Shelf {
         let k = (c.size * scale / l.face.units as f64) as f32
         let smear = (c.smear * scale) as f32
         if !l.face.has_colors() {
-            let Some((ink, left, top)) = ink_of(l.face.outline(b, id), k, shift as f32, smear) else { return Shape {} }
+            let Some((ink, left, top)) =
+                ink_of(l.face.outline(b, id), k, shift as f32, smear) else { return Shape {} }
             return Shape { left, top, width: ink.width, height: ink.height, bytes: ink.coverage() }
         }
         if l.face.picture(b, id) is Some(p) && p.size > 0.0 {
@@ -308,7 +357,8 @@ impl Shelf {
         }
         let layers = l.face.layers(b, id)
         if layers.len == 0 {
-            let Some((ink, left, top)) = ink_of(l.face.outline(b, id), k, shift as f32, smear) else { return Shape {} }
+            let Some((ink, left, top)) =
+                ink_of(l.face.outline(b, id), k, shift as f32, smear) else { return Shape {} }
             var bytes: Vec<u8> = []
             for a in ink.coverage() { bytes.extend([a / 2, a / 2, a / 2, a]) }
             return Shape { left, top, width: ink.width, height: ink.height, bytes: move bytes }
@@ -337,7 +387,8 @@ impl Shelf {
                 for n in 0..4usize {
                     let over = if n == 3 { 255 } else { color >> (n as u32 * 8) & 255 }
                     let under = bytes[i * 4 + n] as u32
-                    bytes[i * 4 + n] = min((over * alpha + under * (255 - alpha) + 127) / 255, 255) as u8
+                    bytes[i * 4 + n] =
+                        min((over * alpha + under * (255 - alpha) + 127) / 255, 255) as u8
                 }
             }
         }

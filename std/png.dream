@@ -17,8 +17,15 @@ struct Head {
 }
 
 const SIGN: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]
+
 const WEAVES: [[usize; 4]; 7] = [
-    [0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]
+    [0, 0, 8, 8],
+    [4, 0, 8, 8],
+    [0, 4, 4, 8],
+    [2, 0, 4, 4],
+    [0, 2, 2, 4],
+    [1, 0, 2, 2],
+    [0, 1, 1, 2]
 ]
 
 impl Head {
@@ -84,7 +91,11 @@ fn pixel(h: Head, line: [u8], x: usize, palette: [u8], clear: [u8]) -> [u8; 4]? 
     let each = h.parts()
     let raw = |n: usize| sample(line, x * each + n, h.depth)
     let small = |v: u32| ((v * 255 + most / 2) / most) as u8
-    let key = |n: usize| if clear.len >= n * 2 + 2 { clear[n * 2] as u32 << 8 | clear[n * 2 + 1] as u32 } else { 0x1_0000 }
+    let key = |n: usize| if clear.len >= n * 2 + 2 {
+        clear[n * 2] as u32 << 8 | clear[n * 2 + 1] as u32
+    } else {
+        0x1_0000
+    }
     Some(match h.kind {
         0 => {
             let v = small(raw(0))
@@ -97,7 +108,12 @@ fn pixel(h: Head, line: [u8], x: usize, palette: [u8], clear: [u8]) -> [u8; 4]? 
         3 => {
             let i = raw(0) as usize
             if i * 3 + 3 > palette.len { return None }
-            [palette[i * 3 + 2], palette[i * 3 + 1], palette[i * 3], if i < clear.len { clear[i] } else { 255 }]
+            [
+                palette[i * 3 + 2],
+                palette[i * 3 + 1],
+                palette[i * 3],
+                if i < clear.len { clear[i] } else { 255 }
+            ]
         }
         4 => {
             let v = small(raw(0))
@@ -145,7 +161,7 @@ pub fn read_png(b: [u8]) -> Image?
     var bytes: Vec<u8> = [0; h.width * h.height * 4]
     var from = 0usize
     let step = max(h.parts() * h.depth as usize / 8, 1)
-    for i in 0..if h.is_woven { 7 } else { 1usize } {
+    for i in 0.. if h.is_woven { 7 } else { 1usize } {
         let [x0, y0, dx, dy] = if h.is_woven { WEAVES[i] } else { [0, 0, 1, 1] }
         if h.width <= x0 || h.height <= y0 { continue }
         let (width, height) = ((h.width - x0 + dx - 1) / dx, (h.height - y0 + dy - 1) / dy)
@@ -157,7 +173,9 @@ pub fn read_png(b: [u8]) -> Image?
             for x in 0..width {
                 let p = pixel(h, line, x, palette, clear)?
                 let to = ((y0 + y * dy) * h.width + x0 + x * dx) * 4
-                for n in 0..3usize { bytes[to + n] = ((p[n] as u32 * p[3] as u32 + 127) / 255) as u8 }
+                for n in 0..3usize {
+                    bytes[to + n] = ((p[n] as u32 * p[3] as u32 + 127) / 255) as u8
+                }
                 bytes[to + 3] = p[3]
             }
         }
@@ -209,7 +227,9 @@ fn weights(count: usize, by: f32, shift: f32, into: usize) -> Vec<(usize, Vec<f3
 }
 
 test "pictures of PNG" {
-    let red_and_blue = [0u8, 0, 255, 255, 0, 128, 0, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255]
+    let red_and_blue = [
+        0u8, 0, 255, 255, 0, 128, 0, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255
+    ]
     for text in [
         "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAFklEQVQI12P4z8Dwn+E/QwMDKvj/HwBO1AV83QNwLwAAAABJRU5ErkJggg==",
         "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAAHqc1aMAAAAF0lEQVQI12P4z8DwnwEC/jM0MCDA//8ATNYFfA+wdWYAAAAASUVORK5CYII="
@@ -226,9 +246,12 @@ test "pictures of PNG" {
             read_png(other)
         }
     }
-    let bits = from_base64("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACAQAAAAC1D1u3AAAADElEQVQI12N4wLAAAANEAYGnLrPlAAAAAElFTkSuQmCC").or([])
+    let bits = from_base64("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACAQAAAAC1D1u3AAAADElEQVQI12N4wLAAAANEAYGnLrPlAAAAAElFTkSuQmCC")
+        .or([])
     let image = read_png(bits) else { panic("not read") }
-    for i in 0..6usize { expect image.bytes[i * 4..i * 4 + 4] == if i == 4 { [0u8, 0, 0, 255] } else { [255; 4] } }
+    for i in 0..6usize {
+        expect image.bytes[i * 4..i * 4 + 4] == if i == 4 { [0u8, 0, 0, 255] } else { [255; 4] }
+    }
     let half = image.scaled(0.5, 0.0, 0.0, 2, 1)
     expect half[0..4] == [191u8, 191, 191, 255]
 }

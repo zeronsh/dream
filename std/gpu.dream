@@ -175,15 +175,27 @@ impl Gpu {
     {
         if on_macos() {
             let Some(g) = self.metal else { nowhere() }
-            let made = g.texture(width, height, if format == Color { metal.Format.Color } else { metal.Format.Coverage })
+            let made = g.texture(
+                width,
+                height,
+                if format == Color { metal.Format.Color } else { metal.Format.Coverage }
+            )
             Texture { metal: Some(move made) }
         } else if on_windows() {
             let Some(g) = self.direct else { nowhere() }
-            let made = g.texture(width, height, if format == Color { direct.Format.Color } else { direct.Format.Coverage })
+            let made = g.texture(
+                width,
+                height,
+                if format == Color { direct.Format.Color } else { direct.Format.Coverage }
+            )
             Texture { direct: Some(move made) }
         } else {
             let Some(g) = self.vulkan else { nowhere() }
-            let made = g.texture(width, height, if format == Color { vulkan.Format.Color } else { vulkan.Format.Coverage })
+            let made = g.texture(
+                width,
+                height,
+                if format == Color { vulkan.Format.Color } else { vulkan.Format.Coverage }
+            )
             Texture { vulkan: Some(move made) }
         }
     }

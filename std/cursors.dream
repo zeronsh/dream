@@ -15,9 +15,10 @@ pub struct Picture {
 }
 
 const ARROW: [str; 19] = [
-    "#           ", "##          ", "#.#         ", "#..#        ", "#...#       ", "#....#      ", "#.....#     ",
-    "#......#    ", "#.......#   ", "#........#  ", "#.........# ", "#......#####", "#...#..#    ", "#..# #..#   ",
-    "#.#  #..#   ", "##    #..#  ", "#     #..#  ", "       #..# ", "       ###  "
+    "#           ", "##          ", "#.#         ", "#..#        ", "#...#       ", "#....#      ",
+    "#.....#     ", "#......#    ", "#.......#   ", "#........#  ", "#.........# ", "#......#####",
+    "#...#..#    ", "#..# #..#   ", "#.#  #..#   ", "##    #..#  ", "#     #..#  ", "       #..# ",
+    "       ###  "
 ]
 
 fn arrow(size: u32) -> Picture
@@ -65,7 +66,9 @@ pub fn picture_in(b: [u8], size: u32) -> Picture?
         if word(b, at) != IMAGE { continue }
         let own = word(b, at + 4)
         let far = max(own, size) - min(own, size)
-        if best is None || best is Some((far_before, _)) && far < far_before { best = Some((far, word(b, at + 8) as usize)) }
+        if best is None || best is Some((far_before, _)) && far < far_before {
+            best = Some((far, word(b, at + 8) as usize))
+        }
     }
     let (_, at) = best?
     let (width, height) = (word(b, at + 16), word(b, at + 20))
@@ -132,7 +135,9 @@ pub fn picture_of(cursor: Cursor, size: u32, wanted: str = "") -> Picture
         roots.push("{home}/.local/share/icons")
         roots.push("{home}/.icons")
     }
-    for place in Env.get("XDG_DATA_DIRS").or("/usr/local/share:/usr/share").split(":") { roots.push("{place}/icons") }
+    for place in Env.get("XDG_DATA_DIRS").or("/usr/local/share:/usr/share").split(":") {
+        roots.push("{place}/icons")
+    }
     roots.push("/usr/share/pixmaps")
     let own = Env.get("XCURSOR_THEME").or("").to_string()
     for theme in [own[..], wanted, "default", "Adwaita"] {
@@ -167,7 +172,9 @@ test "damaged files give nothing or a whole picture" {
         for wrong in [0u8, 1, 0x7f, 0xff] {
             var bad = b.clone()
             bad[i] = wrong
-            if picture_in(bad, 24) is Some(p) { expect p.colors.len == p.width as usize * p.height as usize }
+            if picture_in(bad, 24) is Some(p) {
+                expect p.colors.len == p.width as usize * p.height as usize
+            }
         }
     }
 }

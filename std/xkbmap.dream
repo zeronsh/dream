@@ -1,9 +1,14 @@
 use std.typing.Typist
 
 const REAL: [str; 8] = ["Shift", "Lock", "Control", "Mod1", "Mod2", "Mod3", "Mod4", "Mod5"]
+
 const TOLD: [(str, u32, u32); 6] = [
-    ("NumLock", 0xff7f, 0xff7f), ("Alt", 0xffe9, 0xffea), ("Super", 0xffeb, 0xffec), ("LevelThree", 0xfe03, 0xfe03),
-    ("LevelFive", 0xfe11, 0xfe11), ("Meta", 0xffe7, 0xffe8)
+    ("NumLock", 0xff7f, 0xff7f),
+    ("Alt", 0xffe9, 0xffea),
+    ("Super", 0xffeb, 0xffec),
+    ("LevelThree", 0xfe03, 0xfe03),
+    ("LevelFive", 0xfe11, 0xfe11),
+    ("Meta", 0xffe7, 0xffe8)
 ]
 
 fn byte(b: [u8], at: usize) -> u32 { if at < b.len { b[at] as u32 } else { 0 } }
@@ -36,7 +41,12 @@ pub fn text_of_map(b: [u8]) -> String
     var at = 40usize
     var kinds: String = "xkb_types \{\n"
     for i in 0..byte(b, 15) {
-        let (mask, levels, entries, keeps) = (byte(b, at), byte(b, at + 4), byte(b, at + 5) as usize, byte(b, at + 6))
+        let (mask, levels, entries, keeps) = (
+            byte(b, at),
+            byte(b, at + 4),
+            byte(b, at + 5) as usize,
+            byte(b, at + 6)
+        )
         kinds.push_str("type \"T{i}\" \{ modifiers = ")
         put_mask(mut kinds, mask)
         kinds.push_str(";\n")
@@ -93,10 +103,13 @@ pub fn text_of_map(b: [u8]) -> String
     for i in 0..total {
         let mods = byte(b, map_at + i * 2 + 1)
         for m in 0..8usize {
-            if mods >> m as u32 & 1 != 0 { symbols.push_str("modifier_map {REAL[m]} \{ <K{byte(b, map_at + i * 2)}> \};\n") }
+            if mods >> m as u32 & 1 != 0 {
+                symbols.push_str("modifier_map {REAL[m]} \{ <K{byte(b, map_at + i * 2)}> \};\n")
+            }
         }
     }
-    let marks = "virtual_modifiers NumLock=0x{told[0]:x},Alt=0x{told[1]:x},Super=0x{told[2]:x},LevelThree=0x{told[3]:x},LevelFive=0x{told[4]:x},Meta=0x{told[5]:x};\n"
+    let marks =
+        "virtual_modifiers NumLock=0x{told[0]:x},Alt=0x{told[1]:x},Super=0x{told[2]:x},LevelThree=0x{told[3]:x},LevelFive=0x{told[4]:x},Meta=0x{told[5]:x};\n"
     out.push_str(kinds.replace("xkb_types \{\n", "xkb_types \{\n{marks}"))
     out.push_str("xkb_compatibility \{\n{marks}\};\n")
     out.push_str(symbols)
