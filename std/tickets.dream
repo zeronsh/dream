@@ -1,13 +1,13 @@
-use std.alloc.take_bytes
-use std.intrinsics.{int_to_ptr, mut_slice_from_raw, size_of}
+use std.alloc.{give_bytes, take_bytes}
+use std.intrinsics.{atomic_cas, atomic_load, int_to_ptr, mut_slice_from_raw, size_of}
 use std.option.Option
 use std.sync.{end_turn, take_turn}
 use std.thread.first_block
 
-const SHELF_WORD: usize = 230
-const SHELF_TURN_WORD: usize = 231
+const SHELF_WORD: usize = 255
 const ROOM: usize = 65536 - 8192
 const PLACES: usize = 32
+const TURN_BYTES: usize = 64
 
 @internal
 pub struct Terms {
@@ -115,23 +115,27 @@ impl Shelf {
     }
 }
 
-fn with_shelf<R>(makes: bool, f: once fn(mut Shelf) -> R) -> Option<R> {
+fn shelf(makes: bool) -> Option<usize> {
     let word = first_block().add(SHELF_WORD)
-    let turn = first_block().add(SHELF_TURN_WORD).cast<u32>()
+    let known = atomic_load(word)
+    if known != 0 { return Some(known) }
+    if !makes { return None }
+    let bytes = TURN_BYTES + size_of<Shelf>()
+    let at = take_bytes(bytes)
+    mut_slice_from_raw(int_to_ptr<u8>(at), bytes).fill(0)
+    int_to_ptr<Shelf>(at + TURN_BYTES).change(|mut shelf| { shelf.places = [None; 32] })
+    let (other, is_first) = atomic_cas(word, 0, at)
+    if is_first { return Some(at) }
+    give_bytes(at, bytes)
+    Some(other)
+}
+
+fn with_shelf<R>(makes: bool, f: once fn(mut Shelf) -> R) -> Option<R> {
+    let at = shelf(makes)?
+    let turn = int_to_ptr<u32>(at)
     take_turn(turn)
     defer end_turn(turn)
-    if word.load() == 0 {
-        if !makes { return None }
-        let at = take_bytes(size_of<Shelf>())
-        let shelf = int_to_ptr<Shelf>(at)
-        mut_slice_from_raw(int_to_ptr<u8>(at), size_of<Shelf>()).fill(0)
-        shelf.change(|mut shelf| {
-            shelf.count = 0
-            shelf.places = [None; 32]
-        })
-        word.store(at)
-    }
-    Some(int_to_ptr<Shelf>(word.load()).change(f))
+    Some(int_to_ptr<Shelf>(at + TURN_BYTES).change(f))
 }
 
 @internal
