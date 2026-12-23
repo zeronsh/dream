@@ -1,0 +1,483 @@
+use blocks.{GONE, Rule, content, held, laid_out, largest, line, pile, right, sum}
+use marks.Marks
+use rules.{BLOCKS, LIMIT}
+use tree.Tree
+
+pub struct Side<S: Marks> {
+    size: Vec<i32>
+    rules: Vec<Rule>
+    late: S
+    ghost trace: Trace
+}
+
+ghost fn small(size: [i32]) -> bool { forall s in 0..size.len: 0 <= size[s] && size[s] <= LIMIT }
+
+ghost fn waits<S: Marks>(late: S, first: [usize], box: usize) -> bool
+    requires box < first.len
+{
+    first[box] != 0 && late.has(first[box])
+}
+
+ghost fn lists_only<S: Marks>(late: S, owner: [usize], first: [usize]) -> bool {
+    owner.len <= late.end() &&
+        forall b in 0..late.end(): late.has(b) implies
+            1 <= b && b < owner.len && owner[b] < first.len && first[owner[b]] == b
+}
+
+ghost fn ready_but<S: Marks>(a: Side<S>, t: Tree, but: usize) -> bool {
+    a.size.len == t.first.len &&
+        a.rules.len == t.first.len &&
+        small(a.size) &&
+        lists_only(a.late, t.owner, t.first) &&
+        forall box in 0..t.first.len: box != but implies
+            waits(a.late, t.first, box) || right(a.rules, t.owner, a.size, box)
+}
+
+pub ghost fn ready<S: Marks>(a: Side<S>, t: Tree) -> bool { ready_but(a, t, t.first.len) }
+
+pub ghost fn same_lists_same_state<S: Marks>(a: Side<S>, from: Tree, to: Tree)
+    requires ready(a, from) && identical(from.owner, to.owner) && identical(from.first, to.first)
+    ensures ready(a, to)
+{}
+
+ghost fn others_between(owner: [usize], size: [i32], box: usize, from: usize, blocks: usize)
+    requires from <= blocks && blocks <= owner.len && size.len == 8 * owner.len
+    requires forall b in from..blocks: owner[b] != box
+    ensures line(owner, size, box, blocks) == line(owner, size, box, from)
+    ensures pile(owner, size, box, blocks) == pile(owner, size, box, from)
+{
+    if from < blocks { others_between(owner, size, box, from, blocks - 1) }
+}
+
+ghost fn one_owner_sees(owner: [usize], a: [i32], b: [i32], changed: usize, blocks: usize)
+    requires blocks <= owner.len && a.len == 8 * owner.len && b.len == a.len && changed < a.len
+    requires forall s in 0..a.len: s != changed implies a[s] == b[s]
+    ensures forall box in 0..a.len: box != owner[changed / 8] implies
+        line(owner, a, box, blocks) == line(owner, b, box, blocks) &&
+            pile(owner, a, box, blocks) == pile(owner, b, box, blocks)
+{
+    if blocks > 0 { one_owner_sees(owner, a, b, changed, blocks - 1) }
+}
+
+fn line_of(t: Tree, size: [i32], box: usize) -> i64
+    requires size.len == t.first.len && box < size.len && small(size)
+    ensures result == line(t.owner, size, box, t.owner.len) &&
+        0 <= result &&
+        result <= 8 * BLOCKS as i64 * LIMIT as i64
+{
+    var all: i64 = 0
+    var b = t.first[box]
+    ghost var seen = if b == 0 { t.owner.len } else { b }
+    assert 0 == line(t.owner, size, box, seen) by others_between(t.owner, size, box, 0, seen)
+    while b != 0
+        invariant b < t.owner.len &&
+            seen <= t.owner.len &&
+            if b == 0 { seen == t.owner.len } else { seen == b && t.owner[b] == box }
+        invariant all == line(t.owner, size, box, seen) &&
+            0 <= all &&
+            all <= 8 * seen as i64 * LIMIT as i64
+        decreases t.owner.len - seen
+    {
+        assert 0 <= sum(size, b) && sum(size, b) <= 8 * LIMIT as i64
+        all += sum(size, b)
+        let last = b
+        b = t.next[b]
+        ghost seen = if b == 0 { t.owner.len } else { b }
+        assert all == line(t.owner, size, box, seen) by others_between(
+            t.owner,
+            size,
+            box,
+            last + 1,
+            seen
+        )
+    }
+    all
+}
+
+fn pile_of(t: Tree, size: [i32], box: usize) -> i64
+    requires size.len == t.first.len && box < size.len && small(size)
+    ensures result == pile(t.owner, size, box, t.owner.len) && 0 <= result && result <= LIMIT as i64
+{
+    var all: i64 = 0
+    var b = t.first[box]
+    ghost var seen = if b == 0 { t.owner.len } else { b }
+    assert 0 == pile(t.owner, size, box, seen) by others_between(t.owner, size, box, 0, seen)
+    while b != 0
+        invariant b < t.owner.len &&
+            seen <= t.owner.len &&
+            if b == 0 { seen == t.owner.len } else { seen == b && t.owner[b] == box }
+        invariant all == pile(t.owner, size, box, seen) && 0 <= all && all <= LIMIT as i64
+        decreases t.owner.len - seen
+    {
+        all = max(all, largest(size, b))
+        let last = b
+        b = t.next[b]
+        ghost seen = if b == 0 { t.owner.len } else { b }
+        assert all == pile(t.owner, size, box, seen) by others_between(
+            t.owner,
+            size,
+            box,
+            last + 1,
+            seen
+        )
+    }
+    all
+}
+
+fn wanted(rule: Rule, t: Tree, size: [i32], box: usize) -> i32
+    requires size.len == t.first.len && box < size.len && small(size)
+    ensures result == held(content(rule, t.owner, size, box), rule)
+{
+    held(
+        rule.own + if rule.along { line_of(t, size, box) } else { pile_of(t, size, box) },
+        rule
+    )
+}
+
+@inline
+fn put(mut size: Vec<i32>, t: Tree, box: usize, v: i32)
+    requires size.len == t.first.len && small(size) && box < size.len && 0 <= v && v <= LIMIT
+    ensures size.len == t.first.len && small(size) && size[box] == v
+    ensures forall s in 0..size.len: s != box implies size[s] == old(size)[s]
+    ensures forall s in 0..size.len: s != t.owner[box / 8] implies
+        line(t.owner, size, s, t.owner.len) == line(t.owner, old(size), s, t.owner.len) &&
+            pile(t.owner, size, s, t.owner.len) == pile(t.owner, old(size), s, t.owner.len)
+{
+    size[box] = v
+    assert forall s in 0..size.len: s != t.owner[box / 8] implies
+        line(t.owner, size, s, t.owner.len) == line(t.owner, old(size), s, t.owner.len) &&
+            pile(t.owner, size, s, t.owner.len) ==
+                pile(t.owner, old(size), s, t.owner.len) by one_owner_sees(
+                    t.owner,
+                    size,
+                    old(size),
+                    box,
+                    t.owner.len
+                )
+}
+
+ghost fn goes_on(t: Tree, box: usize, changed: bool, b: usize) -> bool {
+    changed && 8 <= box && box / 8 < t.owner.len && t.owner[box / 8] < t.first.len && b == t.first[t.owner[box / 8]]
+}
+
+@inline
+fn change<S: Marks>(mut a: Side<S>, t: Tree, box: usize, v: i32)
+    requires box < t.first.len && 0 <= v && v <= LIMIT && ready_but(a, t, box)
+    ensures ready_but(a, t, box) && identical(a.rules, old(a).rules) && a.size[box] == v
+    ensures content(a.rules[box], t.owner, a.size, box) ==
+        content(a.rules[box], t.owner, old(a).size, box)
+    ensures forall s in 0..a.size.len: s != box implies a.size[s] == old(a).size[s]
+    ensures a.late.end() == old(a).late.end() && a.late.most() == old(a).late.most()
+    ensures forall b in box / 8 + 1..a.late.end(): a.late.has(b) == old(a).late.has(b)
+    ensures forall b in 0..a.late.end(): a.late.has(b) implies old(a).late.has(b) || goes_on(t, box, old(a).size[box] != v, b)
+    ensures identical(a.trace, old(a).trace)
+{
+    if v != a.size[box] {
+        put(mut a.size, t, box, v)
+        if box >= 8 { a.late.mark(t.first[t.owner[box / 8]]) }
+    }
+}
+
+ghost fn only_seen_ones_changed(t: Tree, before: [i32], now: [i32], seen: [bool]) -> bool {
+    before.len <= t.first.len && now.len == before.len && t.owner.len <= seen.len &&
+        forall s in 0..before.len: now[s] != before[s] implies t.first[s] < seen.len && seen[t.first[s]]
+}
+
+ghost fn all_had_reasons<S: Marks>(first: S, late: S, t: Tree, before: [i32], now: [i32], trace: Trace) -> bool {
+    t.owner.len <= BLOCKS && t.owner.len <= late.end() && t.owner.len <= first.end() &&
+        forall b in 0..t.owner.len: late.has(b) || trace.seen[b] implies had_a_reason(first.has(b), t, before, now, b, trace.why[b])
+}
+
+fn turn<S: Marks>(mut a: Side<S>, t: Tree, list: usize)
+    requires ready(a, t) && list < a.late.end() && a.late.has(list) && forall b in list + 1..a.late.end(): !a.late.has(b)
+    ensures ready(a, t) && identical(a.rules, old(a).rules) && identical(a.trace, old(a).trace)
+    ensures a.late.end() == old(a).late.end() && a.late.most() == old(a).late.most()
+    ensures list < t.owner.len && t.owner[list] < a.size.len && forall b in list..a.late.end(): !a.late.has(b)
+    ensures forall s in 0..a.size.len: s != t.owner[list] implies a.size[s] == old(a).size[s]
+    ensures forall b in 0..a.late.end(): a.late.has(b) implies old(a).late.has(b) || goes_on(t, t.owner[list], old(a).size[t.owner[list]] != a.size[t.owner[list]], b)
+{
+    a.late.clear(list)
+    let box = t.owner[list]
+    change(mut a, t, box, wanted(a.rules[box], t, a.size, box))
+}
+
+ghost fn who_was_computed_is_seen(t: Tree, before: [i32], was: [i32], now: [i32], seen: [bool], more: [bool], list: usize)
+    requires only_seen_ones_changed(t, before, was, seen) && now.len == was.len && more.len == seen.len && list < t.owner.len
+    requires t.owner[list] < t.first.len && t.first[t.owner[list]] == list && more[list]
+    requires forall s in 0..now.len: s != t.owner[list] implies now[s] == was[s]
+    requires forall b in 0..seen.len: b != list implies more[b] == seen[b]
+    ensures only_seen_ones_changed(t, before, now, more)
+{
+    assert forall s in 0..now.len: s != t.owner[list] && now[s] != before[s] implies was[s] != before[s] && seen[t.first[s]]
+}
+
+ghost fn old_reasons_hold<S: Marks>(first: S, late: S, then: S, t: Tree, before: [i32], was: [i32], now: [i32], old_trace: Trace, trace: Trace, list: usize)
+    requires all_had_reasons(first, late, t, before, was, old_trace) && late.has(list) && list < t.owner.len && t.owner[list] < was.len
+    requires now.len == was.len && before.len == was.len && was.len == t.first.len && then.end() == late.end() && was[t.owner[list]] == before[t.owner[list]]
+    requires forall s in 0..now.len: s != t.owner[list] implies now[s] == was[s]
+    requires forall b in 0..then.end(): then.has(b) implies late.has(b) || goes_on(t, t.owner[list], was[t.owner[list]] != now[t.owner[list]], b)
+    requires forall b in 0..t.owner.len: trace.seen[b] implies b == list || old_trace.seen[b]
+    requires forall b in 0..t.owner.len: trace.why[b] == if goes_on(t, t.owner[list], was[t.owner[list]] != now[t.owner[list]], b) { t.owner[list] } else { old_trace.why[b] }
+    requires forall b in 0..t.owner.len: goes_on(t, t.owner[list], true, b) implies t.owner[b] == t.owner[t.owner[list] / 8]
+    ensures all_had_reasons(first, then, t, before, now, trace)
+{
+    assert forall b in 0..t.owner.len: (then.has(b) || trace.seen[b]) && !goes_on(t, t.owner[list], was[t.owner[list]] != now[t.owner[list]], b) implies
+        had_a_reason(first.has(b), t, before, was, b, old_trace.why[b])
+}
+
+pub fn settle<S: Marks>(mut a: Side<S>, t: Tree)
+    requires ready(a, t)
+    ensures ready(a, t) && laid_out(a.rules, t.owner, a.size)
+    ensures identical(a.rules, old(a).rules) &&
+        a.late.end() == old(a).late.end() &&
+        a.late.most() == old(a).late.most()
+    ensures only_what_changed(old(a).late, t, old(a).size, a.size, a.trace)
+{
+    ghost a.trace = NEVER
+    ghost var top = a.late.end()
+    assert a.trace.turns == how_many(a.trace.seen, t.owner.len) by none_is_seen(a.trace.seen, t.owner.len)
+    while a.late.last() is Some(list)
+        invariant ready(a, t) && identical(a.rules, old(a).rules)
+        invariant a.late.end() == old(a).late.end() && a.late.most() == old(a).late.most()
+        invariant forall b in top..a.late.end(): !a.late.has(b)
+        invariant forall b in 0..top: b < BLOCKS implies !a.trace.seen[b]
+        invariant a.trace.turns == how_many(a.trace.seen, t.owner.len)
+        invariant only_seen_ones_changed(t, old(a).size, a.size, a.trace.seen)
+        invariant all_had_reasons(old(a).late, a.late, t, old(a).size, a.size, a.trace)
+        decreases top
+    {
+        ghost top = list
+        ghost let was = a.size
+        ghost let late = a.late
+        ghost let trace = a.trace
+        ghost let box = t.owner[list]
+        assert !a.trace.seen[list] && t.first[box] == list
+        assert trace.turns == how_many(trace.seen, t.owner.len)
+        turn(mut a, t, list)
+        ghost let next = if a.size[box] != was[box] && 8 <= box { t.first[t.owner[box / 8]] } else { list }
+        ghost a.trace.why[next] = if next == list { trace.why[list] } else { box }
+        ghost a.trace.seen[list] = true
+        ghost a.trace.turns = trace.turns + 1
+        assert a.trace.turns == how_many(trace.seen, t.owner.len) + 1
+        assert how_many(a.trace.seen, t.owner.len) == how_many(trace.seen, t.owner.len) + 1 by one_more_is_seen(trace.seen, a.trace.seen, list, t.owner.len)
+        assert only_seen_ones_changed(t, old(a).size, a.size, a.trace.seen) by who_was_computed_is_seen(t, old(a).size, was, a.size, trace.seen, a.trace.seen, list)
+        assert all_had_reasons(old(a).late, a.late, t, old(a).size, a.size, a.trace) by old_reasons_hold(old(a).late, late, a.late, t, old(a).size, was, a.size, trace, a.trace, list)
+    }
+}
+
+pub struct Trace {
+    turns: usize
+    seen: [bool; 0x0100_0000]
+    why: [usize; 0x0100_0000]
+}
+
+const NEVER: Trace = Trace { turns: 0, seen: [false; 0x0100_0000], why: [0; 0x0100_0000] }
+
+pub ghost fn how_many(seen: [bool], blocks: usize) -> usize
+    requires blocks <= seen.len
+    ensures result <= blocks
+{
+    if blocks == 0 { 0 } else { how_many(seen, blocks - 1) + if seen[blocks - 1] { 1 } else { 0 } }
+}
+
+pub ghost fn had_a_reason(late: bool, t: Tree, before: [i32], after: [i32], b: usize, why: usize) -> bool {
+    late || b < t.owner.len && why < before.len && before.len <= after.len && why / 8 < t.owner.len && t.owner[why / 8] == t.owner[b] && before[why] != after[why]
+}
+
+pub ghost fn only_what_changed<S: Marks>(late: S, t: Tree, before: [i32], after: [i32], trace: Trace) -> bool {
+    t.owner.len <= BLOCKS && t.owner.len <= late.end() && trace.turns == how_many(trace.seen, t.owner.len) &&
+        forall b in 0..t.owner.len: trace.seen[b] implies had_a_reason(late.has(b), t, before, after, b, trace.why[b])
+}
+
+ghost fn one_more_is_seen(a: [bool], b: [bool], list: usize, blocks: usize)
+    requires blocks <= a.len && a.len == b.len && list < a.len && !a[list] && b[list] && forall i in 0..a.len: i != list implies a[i] == b[i]
+    ensures how_many(b, blocks) == how_many(a, blocks) + if list < blocks { 1 } else { 0 }
+{
+    if blocks > 0 { one_more_is_seen(a, b, list, blocks - 1) }
+}
+
+ghost fn none_is_seen(seen: [bool], blocks: usize)
+    requires blocks <= seen.len && forall b in 0..blocks: !seen[b]
+    ensures how_many(seen, blocks) == 0
+{
+    if blocks > 0 { none_is_seen(seen, blocks - 1) }
+}
+
+pub fn one_box<S: Marks>(t: Tree) -> Side<S>
+    needs Alloc
+    requires t.owner.len == 1 && forall s in 0..t.first.len: t.first[s] == 0
+    ensures ready(result, t) && result.size.len == 8 && forall s in 0..8: identical(result.rules[s], GONE)
+{
+    let a = Side<S> { size: [0; 8], rules: [GONE; 8], late: S.none(), trace: NEVER }
+    assert forall box in 0..t.first.len: right(a.rules, t.owner, a.size, box) by who_is_gone_has_no_size(
+        a.rules,
+        t.owner,
+        a.size,
+        box
+    )
+    a
+}
+
+pub fn restyle<S: Marks>(mut a: Side<S>, t: Tree, box: usize, rule: Rule)
+    requires ready(a, t) && box < t.first.len
+    ensures ready(a, t) && a.late.most() == old(a).late.most()
+    ensures a.rules.len == old(a).rules.len && identical(a.rules[box], rule)
+    ensures forall s in 0..a.rules.len: s != box implies identical(a.rules[s], old(a).rules[s])
+    ensures a.size.len == old(a).size.len && forall s in 0..a.size.len: s != box implies a.size[s] == old(a).size[s]
+{
+    a.rules[box] = rule
+    if t.first[box] == 0 || rule.least == rule.most {
+        assert small(a.size) && ready_but(a, t, box)
+        change(mut a, t, box, if rule.least == rule.most { rule.most } else { wanted(rule, t, a.size, box) })
+        assert right(a.rules, t.owner, a.size, box)
+        assert ready_but(a, t, box)
+        assert forall other in 0..t.first.len: waits(a.late, t.first, other) || right(a.rules, t.owner, a.size, other)
+    } else {
+        a.late.mark(t.first[box])
+        assert lists_only(a.late, t.owner, t.first)
+        assert forall other in 0..t.first.len: waits(a.late, t.first, other) ||
+            right(a.rules, t.owner, a.size, other)
+    }
+}
+
+pub ghost fn grown(owner: [usize], more: [usize]) -> bool {
+    more.len == owner.len + 1 && forall b in 0..owner.len: more[b] == owner[b]
+}
+
+ghost fn longer(size: [i32], more: [i32]) -> bool {
+    more.len == size.len + 8 &&
+        forall s in 0..more.len: more[s] == if s < size.len { size[s] } else { 0 }
+}
+
+ghost fn old_blocks_say_the_same(owner: [usize], more: [usize], a: [i32], b: [i32], blocks: usize)
+    requires grown(owner, more) &&
+        longer(a, b) &&
+        small(a) &&
+        a.len == 8 * owner.len &&
+        blocks <= owner.len
+    ensures forall box in 0..b.len: line(owner, a, box, blocks) == line(more, b, box, blocks)
+    ensures forall box in 0..b.len: pile(owner, a, box, blocks) == pile(more, b, box, blocks) &&
+        0 <= pile(more, b, box, blocks)
+{
+    if blocks > 0 { old_blocks_say_the_same(owner, more, a, b, blocks - 1) }
+}
+
+ghost fn an_empty_block_adds_nothing(owner: [usize], more: [usize], a: [i32], b: [i32])
+    requires grown(owner, more) && longer(a, b) && small(a) && a.len == 8 * owner.len
+    ensures forall box in 0..a.len: line(more, b, box, more.len) == line(owner, a, box, owner.len)
+    ensures forall box in 0..a.len: pile(more, b, box, more.len) == pile(owner, a, box, owner.len)
+{
+    old_blocks_say_the_same(owner, more, a, b, owner.len)
+}
+
+ghost fn who_is_gone_has_no_size(rules: [Rule], owner: [usize], size: [i32], box: usize)
+    requires size.len == 8 * owner.len && rules.len == size.len && box < size.len
+    requires size[box] == 0 && rules[box].most == 0
+    ensures right(rules, owner, size, box)
+{}
+
+pub ghost fn widened<S: Marks>(from: Side<S>, to: Side<S>) -> bool {
+    to.size.len == from.size.len + 8 &&
+        to.rules.len == from.rules.len + 8 &&
+        to.late.most() == from.late.most() &&
+        (forall s in 0..to.size.len: to.size[s] ==
+            if s < from.size.len { from.size[s] } else { 0 }) &&
+        (forall s in 0..to.rules.len: identical(
+            to.rules[s],
+            if s < from.rules.len { from.rules[s] } else { GONE }
+        )) &&
+        from.late.end() <= to.late.end() &&
+        forall b in 0..to.late.end(): to.late.has(b) == (b < from.late.end() && from.late.has(b))
+}
+
+pub fn widen<S: Marks>(mut a: Side<S>, blocks: usize)
+    needs Alloc
+    requires blocks <= BLOCKS &&
+        a.late.most() >= BLOCKS &&
+        blocks <= a.late.end() + 1 &&
+        a.size.len <= 8 * BLOCKS &&
+        a.rules.len <= 8 * BLOCKS
+    ensures widened(old(a), a) && blocks <= a.late.end()
+{
+    for n in 0..8
+        invariant a.size.len == old(a).size.len + n &&
+            a.rules.len == old(a).rules.len + n &&
+            identical(a.late, old(a).late)
+        invariant forall s in 0..a.size.len: a.size[s] ==
+            if s < old(a).size.len { old(a).size[s] } else { 0 }
+        invariant forall s in 0..a.rules.len: identical(
+            a.rules[s],
+            if s < old(a).rules.len { old(a).rules[s] } else { GONE }
+        )
+    {
+        a.size.push(0)
+        a.rules.push(GONE)
+    }
+    if a.late.size() < blocks { a.late.grow() }
+}
+
+ghost fn still_lists_only<S: Marks>(late: S, wide: S, from: Tree, to: Tree)
+    requires lists_only(late, from.owner, from.first) &&
+        to.owner.len <= wide.end() &&
+        grown(from.owner, to.owner) &&
+        same_lists(from, to)
+    requires forall b in 0..wide.end(): wide.has(b) == (b < late.end() && late.has(b))
+    ensures lists_only(wide, to.owner, to.first)
+{}
+
+pub ghost fn same_lists(from: Tree, to: Tree) -> bool {
+    to.first.len == from.first.len + 8 &&
+        (forall s in 0..from.first.len: to.first[s] == from.first[s] ||
+            from.first[s] == 0 && s == to.owner[to.owner.len - 1]) &&
+        forall s in from.first.len..to.first.len: to.first[s] == 0
+}
+
+ghost fn a_box_stays_right(
+    rules: [Rule],
+    wide: [Rule],
+    owner: [usize],
+    more: [usize],
+    a: [i32],
+    b: [i32],
+    box: usize
+)
+    requires grown(owner, more) &&
+        longer(a, b) &&
+        small(a) &&
+        a.len == 8 * owner.len &&
+        rules.len == a.len &&
+        wide.len == b.len
+    requires box < a.len && identical(wide[box], rules[box]) && right(rules, owner, a, box)
+    ensures right(wide, more, b, box)
+{
+    an_empty_block_adds_nothing(owner, more, a, b)
+}
+
+ghost fn a_box_stays_ready<S: Marks>(from: Tree, to: Tree, a: Side<S>, b: Side<S>, box: usize)
+    requires grown(from.owner, to.owner) &&
+        same_lists(from, to) &&
+        widened(a, b) &&
+        ready(a, from) &&
+        to.owner.len <= b.late.end()
+    requires box < to.first.len
+    ensures waits(b.late, to.first, box) || right(b.rules, to.owner, b.size, box)
+{
+    if box >= from.first.len {
+        who_is_gone_has_no_size(b.rules, to.owner, b.size, box)
+    } else if !waits(a.late, from.first, box) {
+        a_box_stays_right(a.rules, b.rules, from.owner, to.owner, a.size, b.size, box)
+    }
+}
+
+pub ghost fn a_side_stays_ready<S: Marks>(from: Tree, to: Tree, a: Side<S>, b: Side<S>)
+    requires grown(from.owner, to.owner) &&
+        same_lists(from, to) &&
+        widened(a, b) &&
+        ready(a, from) &&
+        to.owner.len <= b.late.end()
+    ensures ready(b, to)
+{
+    assert lists_only(b.late, to.owner, to.first) by still_lists_only(a.late, b.late, from, to)
+    assert forall box in 0..to.first.len: waits(b.late, to.first, box) ||
+        right(b.rules, to.owner, b.size, box) by a_box_stays_ready(from, to, a, b, box)
+}

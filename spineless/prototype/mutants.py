@@ -16,7 +16,7 @@ def run(k):
     p=os.path.join(d,f); s=open(p).read()
     if s.count(old)<1: return name,"NOT FOUND",""
     open(p,"w").write(s.replace(old,new,1))
-    r=subprocess.run(["dream","check","-j","2","--no-cache","main.dream"],cwd=d,capture_output=True,text=True,timeout=100)
+    r=subprocess.run([os.environ.get("DREAM","dream"),"check","-j","2","--no-cache","main.dream"],cwd=d,capture_output=True,text=True,timeout=400)
     o=r.stdout+r.stderr; m=re.search(r"error (E\d+): (.*)",o); shutil.rmtree(d)
     code=m.group(1) if m else ""
     ok="refused" if r.returncode and code[:3]=="E07" else ("ACCEPTED" if r.returncode==0 else "BROKEN")

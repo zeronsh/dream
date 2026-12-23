@@ -1,0 +1,170 @@
+use layout.Layout
+use living.is_inside
+use rules.{Kids, LIMIT, Span, Style, lives}
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn below(mut self, n: usize) -> usize
+        requires 0 < n
+        ensures result < n
+    {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as usize % n
+    }
+}
+
+fn some_size(mut d: Dice, n: usize) -> i32
+    requires 0 < n && n <= 1000
+    ensures 0 <= result && result <= 1000
+{
+    d.below(n) as i32
+}
+
+fn span(mut d: Dice) -> Span {
+    let a = some_size(mut d, 100)
+    match d.below(4) {
+        0 => Span { least: a, most: a }
+        1 => Span { least: a, most: LIMIT }
+        2 => Span { least: a, most: a + 200 }
+        _ => Span { least: 0, most: LIMIT }
+    }
+}
+
+fn some_style(mut d: Dice) -> Style {
+    let width = span(mut d)
+    let height = span(mut d)
+    let padding = some_size(mut d, 12)
+    let gap = if d.below(2) == 0 { 0 } else { some_size(mut d, 9) }
+    Style { width: width, height: height, padding: padding, gap: gap, kids: if d.below(2) == 0 { Row } else { Column } }
+}
+
+fn say(s: Style)
+    needs Out
+{
+    let way = if s.kids == Row { 1 } else { 0 }
+    Out.println(" {s.width.least} {s.width.most} {s.height.least} {s.height.most} {s.padding} {s.gap} {way}")
+}
+
+ghost fn all_there(page: Layout, there: [usize]) -> bool { forall k in 0..there.len: page.has(there[k]) }
+
+fn is_in(page: Layout, s: usize, of: usize) -> bool
+    requires page.has(s) && of != 0
+    ensures result == is_inside(page.boxes.order.parent, s, of)
+{
+    var at = s
+    while at != of
+        invariant page.has(at) && is_inside(page.boxes.order.parent, at, of) == is_inside(page.boxes.order.parent, s, of)
+        decreases at
+    {
+        if at == 0 { return false }
+        at = page.parent(at)
+    }
+    true
+}
+
+fn who_stays(page: Layout, there: [usize], of: usize) -> Vec<usize>
+    needs Alloc
+    requires all_there(page, there) && of != 0
+    ensures forall k in 0..result.len: page.has(result[k]) && !is_inside(page.boxes.order.parent, result[k], of)
+{
+    var out: Vec<usize> = []
+    for k in 0..there.len
+        invariant forall j in 0..out.len: page.has(out[j]) && !is_inside(page.boxes.order.parent, out[j], of)
+    {
+        if !is_in(page, there[k], of) { out.push(there[k]) }
+    }
+    out
+}
+
+fn add(mut page: Layout, mut there: Vec<usize>, mut d: Dice)
+    needs Out, Alloc
+    requires all_there(page, there)
+    ensures all_there(page, there)
+{
+    if there.len == 0 { return }
+    let near = there[d.below(there.len)]
+    var p = near
+    var left = 0
+    if near != 0 && d.below(3) != 0 {
+        p = page.parent(near)
+        left = near
+    }
+    let style = some_style(mut d)
+    let Some(s) = page.add(p, left, style) else { return }
+    Out.print("add {s} {p} {left}")
+    say(style)
+    there.push(s)
+}
+
+fn remove(mut page: Layout, mut there: Vec<usize>, mut d: Dice)
+    needs Out, Alloc
+    requires all_there(page, there)
+    ensures all_there(page, there)
+{
+    if there.len == 0 { return }
+    let s = there[d.below(there.len)]
+    if s == 0 { return }
+    let rest = who_stays(page, there, s)
+    page.remove(s)
+    Out.println("remove {s}")
+    there = move rest
+}
+
+fn change(mut page: Layout, there: [usize], mut d: Dice)
+    needs Out
+    requires all_there(page, there)
+    ensures all_there(page, there)
+{
+    if there.len == 0 { return }
+    let s = there[d.below(there.len)]
+    let style = some_style(mut d)
+    page.style(s, style)
+    Out.print("style {s}")
+    say(style)
+}
+
+fn look(page: Layout, there: [usize])
+    needs Out
+    requires all_there(page, there)
+{
+    for k in 0..there.len {
+        let s = there[k]
+        let (w, h) = page.size(s)
+        if s == 0 {
+            Out.println("box 0 {w} {h} 0 0")
+        } else {
+            let (x, y) = page.position(s)
+            Out.println("box {s} {w} {h} {x} {y}")
+        }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for seed in 1..40u64 {
+        var d = Dice { state: seed *% 7919 }
+        let first = some_style(mut d)
+        Out.print("new")
+        say(first)
+        var page = Layout.new(first)
+        var there: Vec<usize> = [0]
+        for _ in 0..60
+            invariant all_there(page, there)
+        {
+            for _ in 0..1 + d.below(8)
+                invariant all_there(page, there)
+            {
+                match d.below(9) {
+                    0 => remove(mut page, mut there, mut d)
+                    1 | 2 | 3 => change(mut page, there, mut d)
+                    _ => add(mut page, mut there, mut d)
+                }
+            }
+            page.relayout()
+            Out.println("look")
+            look(page, there)
+        }
+    }
+}

@@ -1,0 +1,115 @@
+use rules.BLOCKS
+
+pub struct Tree {
+    owner: Vec<usize>
+    used: Vec<usize>
+    next: Vec<usize>
+    first: Vec<usize>
+    last: Vec<usize>
+
+    invariant 1 <= owner.len &&
+        owner.len <= BLOCKS &&
+        used.len == owner.len &&
+        next.len == owner.len
+    invariant first.len == 8 * owner.len && last.len == 8 * owner.len
+    invariant owner[0] == usize.MAX && used[0] == 1 && next[0] == 0
+    invariant forall b in 1..owner.len: owner[b] < 8 * b &&
+        1 <= used[b] &&
+        used[b] <= 8 &&
+        is_box(used, owner[b])
+    invariant forall b in 1..owner.len: first[owner[b]] != 0 &&
+        first[owner[b]] <= b &&
+        b <= last[owner[b]]
+    invariant forall b in 1..owner.len: if next[b] == 0 {
+        last[owner[b]] == b
+    } else {
+        b < next[b] && next[b] < owner.len && owner[next[b]] == owner[b]
+    }
+    invariant forall s in 0..first.len: first[s] < owner.len &&
+        last[s] < owner.len &&
+        (first[s] == 0) == (last[s] == 0)
+    invariant forall s in 0..first.len: first[s] != 0 implies
+        owner[first[s]] == s && owner[last[s]] == s
+    invariant forall b in 1..owner.len, c in b + 1..owner.len: owner[c] == owner[b] implies
+        next[b] != 0 && next[b] <= c
+}
+
+pub ghost fn is_box(used: [usize], s: usize) -> bool { s / 8 < used.len && s % 8 < used[s / 8] }
+
+fn eight_more(mut list: Vec<usize>)
+    needs Alloc
+    requires list.len <= 8 * BLOCKS
+    ensures list.len == old(list).len + 8
+    ensures forall i in 0..list.len: list[i] == if i < old(list).len { old(list)[i] } else { 0 }
+{
+    for n in 0..8
+        invariant list.len == old(list).len + n
+        invariant forall i in 0..list.len: list[i] ==
+            if i < old(list).len { old(list)[i] } else { 0 }
+    {
+        list.push(0)
+    }
+}
+
+impl Tree {
+    pub fn new() -> Tree
+        needs Alloc
+        ensures result.owner.len == 1 &&
+            result.used[0] == 1 &&
+            forall s in 0..result.first.len: result.first[s] == 0
+    {
+        var first: Vec<usize> = []
+        var last: Vec<usize> = []
+        eight_more(mut first)
+        eight_more(mut last)
+        Tree { owner: [usize.MAX], used: [1], next: [0], first: move first, last: move last }
+    }
+
+    pub fn needs_block(self, box: usize) -> bool
+        requires is_box(self.used, box)
+    {
+        self.last[box] == 0 || self.used[self.last[box]] == 8
+    }
+
+    pub fn add_block(mut self, box: usize)
+        needs Alloc
+        requires is_box(self.used, box) && self.owner.len < BLOCKS && self.needs_block(box)
+        ensures self.owner.len == old(self).owner.len + 1 && self.last[box] == old(self).owner.len
+        ensures self.first[box] != 0 &&
+            self.owner[self.owner.len - 1] == box &&
+            self.used[self.owner.len - 1] == 1
+        ensures forall b in 0..old(self).owner.len: self.owner[b] == old(self).owner[b] &&
+            self.used[b] == old(self).used[b]
+        ensures forall s in 0..old(self).first.len: s != box || old(self).first[box] != 0 implies
+            self.first[s] == old(self).first[s]
+        ensures forall s in old(self).first.len..self.first.len: self.first[s] == 0
+    {
+        let b = self.owner.len
+        self.owner.push(box)
+        self.used.push(1)
+        self.next.push(0)
+        eight_more(mut self.first)
+        eight_more(mut self.last)
+        if self.last[box] == 0 { self.first[box] = b } else { self.next[self.last[box]] = b }
+        self.last[box] = b
+    }
+
+    pub fn add_lane(mut self, box: usize) -> usize
+        requires is_box(self.used, box) && !self.needs_block(box)
+        ensures result / 8 == self.last[box] &&
+            result % 8 == old(self).used[self.last[box]] &&
+            result < self.first.len
+        ensures identical(self.owner, old(self).owner) &&
+            identical(self.first, old(self).first) &&
+            identical(self.last, old(self).last) &&
+            identical(self.next, old(self).next)
+        ensures self.used.len == old(self).used.len
+        ensures forall b in 0..self.used.len: self.used[b] ==
+            old(self).used[b] + if b == self.last[box] { 1 } else { 0 }
+    {
+        let b = self.last[box]
+        let lane = self.used[b]
+        self.used[b] = lane + 1
+        8 * b + lane
+    }
+}

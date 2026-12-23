@@ -5,7 +5,7 @@ use marks.Set
 use order.adopted
 use places.{is_at, offset}
 use rules.{BLOCKS, Style, is_laid_out, lives}
-use side.{Side, a_side_stays_ready, one_box, ready, restyle, same_lists_same_state, settle, widen, widened}
+use side.{Side, a_side_stays_ready, one_box, only_what_changed, ready, restyle, same_lists_same_state, settle, widen, widened}
 use styling.{a_gap_fits, a_gap_is_there, all_styled, dress, drops_a_gap, every_box_has_its_size, gone, one_is_gone, one_is_styled_anew, one_kid_less, one_more_kid, says, still_styled, styled, styled_says, takes_a_gap, two_are_styled_anew, undress}
 
 pub struct Layout {
@@ -249,6 +249,8 @@ impl Layout {
     pub fn relayout(mut self)
         ensures identical(self.boxes, old(self).boxes) && identical(self.styles, old(self).styles) && identical(self.gap, old(self).gap)
         ensures is_laid_out(self.boxes.order.parent, self.styles, self.boxes.order.count, self.x.size, self.y.size)
+        ensures only_what_changed(old(self).x.late, self.boxes.tree, old(self).x.size, self.x.size, self.x.trace)
+        ensures only_what_changed(old(self).y.late, self.boxes.tree, old(self).y.size, self.y.size, self.y.trace)
     {
         settle(mut self.x, self.boxes.tree)
         settle(mut self.y, self.boxes.tree)

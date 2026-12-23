@@ -1,0 +1,134 @@
+use boxes.as_before
+use order.{Order, adopted}
+use rules.{PLACES, lives}
+
+ghost fn who_lives_stays(was: [usize], parent: [usize], places: usize, s: usize, gone: usize)
+    requires lives(was, s) && s < places && places <= was.len && places <= parent.len
+    requires 1 <= gone && (gone < places implies was[gone] == usize.MAX)
+    requires forall i in 1..places: i != gone && was[i] != gone implies parent[i] == was[i]
+    ensures lives(parent, s) && s != gone && (s != 0 implies was[s] != gone && parent[s] == was[s])
+{
+    if s != 0 && was[s] < s { who_lives_stays(was, parent, places, was[s], gone) }
+}
+
+pub ghost fn is_inside(parent: [usize], s: usize, of: usize) -> bool {
+    s == of || s != 0 && s < parent.len && parent[s] < s && is_inside(parent, parent[s], of)
+}
+
+pub ghost fn who_is_inside_goes(was: [usize], parent: [usize], places: usize, s: usize, gone: usize)
+    requires s < places && places <= was.len && places <= parent.len && 1 <= gone && gone < places && parent[gone] == usize.MAX
+    requires forall i in 0..places: i != gone implies parent[i] == was[i]
+    ensures lives(parent, s) == (lives(was, s) && !is_inside(was, s, gone))
+{
+    if s != 0 && was[s] < s { who_is_inside_goes(was, parent, places, was[s], gone) }
+    if s != 0 && parent[s] < s { who_is_inside_goes(was, parent, places, parent[s], gone) }
+}
+
+ghost fn who_is_new_was_not_there(was: [usize], parent: [usize], places: usize, s: usize, new: usize)
+    requires s != new && 1 <= new && places <= was.len && places <= parent.len && lives(parent, s) && s < places
+    requires forall i in 1..places: i != new implies parent[i] != new && (parent[i] == was[i] || parent[i] == usize.MAX)
+    ensures lives(was, s)
+{
+    if s != 0 && parent[s] < s { who_is_new_was_not_there(was, parent, places, parent[s], new) }
+}
+
+pub ghost fn made_room(a: Order, b: Order, was: usize, now: usize) -> bool {
+    was <= now && now <= a.count.len && was == b.count.len &&
+        (forall i in 0..was: as_before(a, b, i)) && (forall i in was..now: !a.holds(i) && a.count[i] == 0)
+}
+
+pub ghost fn half_cleared(a: Order, b: Order, p: usize, places: usize) -> bool {
+    places == a.count.len && places == b.count.len &&
+        (forall i in 0..places: i != p && b.parent[i] != p implies as_before(a, b, i)) &&
+        (forall i in 0..places: b.parent[i] == p implies !a.holds(i) || a.parent[i] == p)
+}
+
+pub ghost fn cleared(a: Order, b: Order, p: usize, places: usize) -> bool {
+    places == a.count.len && places == b.count.len &&
+        (forall i in 0..places: i != p && b.parent[i] != p implies as_before(a, b, i)) &&
+        (forall i in 0..places: b.parent[i] == p implies !a.holds(i))
+}
+
+pub ghost fn took_place(a: Order, b: Order, s: usize) -> bool {
+    b.count.len <= a.count.len &&
+        (forall i in 0..b.count.len: i != s && b.parent[i] != s implies as_before(a, b, i)) &&
+        (forall i in 0..b.count.len: b.parent[i] == s implies !a.holds(i)) &&
+        (forall i in b.count.len..a.count.len: !a.holds(i))
+}
+
+pub ghost fn was_free(a: Order, b: Order, s: usize)
+    requires made_room(a, b, b.count.len, a.count.len) && !a.holds(s)
+    ensures !b.holds(s)
+{
+    assert forall i in 0..b.count.len: as_before(a, b, i) && a.parent[i] == b.parent[i]
+}
+
+pub ghost fn who_lives_keeps_its_place(a: Order, b: Order, s: usize, i: usize)
+    requires took_place(a, b, s) && 1 <= s && s < PLACES && !b.holds(s) && i < b.count.len && lives(b.parent, i)
+    ensures lives(a.parent, i) && i != s && as_before(a, b, i)
+{
+    assert forall k in 0..b.count.len: k != s && b.parent[k] != s implies as_before(a, b, k) && a.parent[k] == b.parent[k] && a.index[k] == b.index[k] && a.count[k] == b.count[k]
+    who_lives_stays(b.parent, a.parent, b.count.len, i, s)
+}
+
+pub ghost fn first_room_then_order(a: Order, mid: Order, b: Order, s: usize)
+    requires made_room(mid, b, b.count.len, mid.count.len) && cleared(a, mid, s, mid.count.len) && !a.holds(s)
+    ensures took_place(a, b, s)
+{
+    assert forall i in 0..b.count.len: as_before(mid, b, i) && mid.parent[i] == b.parent[i]
+    assert forall i in 0..b.count.len: i != s && b.parent[i] != s implies as_before(a, mid, i) && as_before(mid, b, i)
+    assert forall i in b.count.len..a.count.len: !mid.holds(i) && (mid.parent[i] == s implies !a.holds(i)) && (i != s && mid.parent[i] != s implies as_before(a, mid, i)) && !a.holds(i)
+}
+
+pub ghost fn all_cleared(a: Order, b: Order, p: usize, places: usize)
+    requires half_cleared(a, b, p, places) && forall i in 0..places: a.parent[i] != p
+    ensures cleared(a, b, p, places)
+{}
+
+pub ghost fn one_less(a: Order, b: Order, c: Order, p: usize, s: usize, places: usize)
+    requires half_cleared(b, a, p, places) && places == c.count.len && s < places && s < PLACES && b.parent[s] == p && !c.holds(s)
+    requires forall i in 0..places: i != s && i != p && b.parent[i] != p implies as_before(c, b, i)
+    requires forall i in 0..places: i != s implies c.parent[i] == b.parent[i]
+    ensures half_cleared(c, a, p, places)
+{
+    assert forall i in 0..places: i != p && a.parent[i] != p implies as_before(b, a, i) && as_before(c, b, i)
+}
+
+pub ghost fn came_in(a: Order, b: Order, p: usize, left: usize, s: usize) -> bool {
+    p < PLACES && left < PLACES && s < PLACES && b.count.len <= a.count.len && a.parent[s] == p &&
+        a.index[s] == (if left == 0 { 0 } else { b.index[left] + 1 }) &&
+        (forall i in 0..a.count.len: i != s implies lives(a.parent, i) == (i < b.count.len && lives(b.parent, i))) &&
+        forall i in 0..b.count.len: lives(b.parent, i) implies kept_in(a, b, p, s, i)
+}
+
+pub ghost fn kept_in(a: Order, b: Order, p: usize, s: usize, i: usize) -> bool {
+    i < PLACES && s < PLACES && i < a.count.len && i < b.count.len && a.parent[i] == b.parent[i] && a.count[i] == b.count[i] + (if i == p { 1 } else { 0 }) &&
+        a.index[i] == b.index[i] + if i != 0 && a.parent[i] == p && b.index[i] >= a.index[s] { 1 } else { 0 }
+}
+
+pub ghost fn who_lived_is_kept(a: Order, mid: Order, b: Order, p: usize, left: usize, s: usize, i: usize)
+    requires adopted(a, mid, p, left, s) && lives(mid.parent, i) && i != s && as_before(mid, b, i)
+    ensures lives(a.parent, i) && kept_in(a, b, p, s, i) && a.parent[i] == b.parent[i]
+{
+    who_lives_stays(mid.parent, a.parent, a.count.len, i, s)
+}
+
+pub ghost fn that_is_coming_in(a: Order, mid: Order, b: Order, p: usize, left: usize, s: usize)
+    requires adopted(a, mid, p, left, s) && as_before(mid, b, left) && b.count.len <= a.count.len && s < PLACES && p < s && lives(a.parent, p)
+    requires forall i in 0..b.count.len: lives(b.parent, i) implies lives(a.parent, i) && kept_in(a, b, p, s, i)
+    requires forall i in 0..a.count.len: i != s && lives(a.parent, i) implies i < b.count.len && lives(b.parent, i)
+    ensures came_in(a, b, p, left, s) && lives(a.parent, s)
+{}
+
+pub ghost fn who_lives_now_lived(a: Order, mid: Order, b: Order, p: usize, left: usize, s: usize, i: usize)
+    requires adopted(a, mid, p, left, s) && mid.count[s] == 0 && took_place(mid, b, s) && i < a.count.len && i != s && lives(a.parent, i)
+    ensures i < b.count.len && lives(b.parent, i)
+{
+    mid.no_kids_left(s)
+    assert forall k in 1..a.count.len: k != s implies a.parent[k] == mid.parent[k] && a.parent[k] != s
+    who_is_new_was_not_there(mid.parent, a.parent, a.count.len, i, s)
+    assert forall k in 0..b.count.len: k != s && b.parent[k] != s implies as_before(mid, b, k) && mid.parent[k] == b.parent[k]
+    assert forall k in 1..b.count.len: k != s implies mid.parent[k] != s && (mid.parent[k] == b.parent[k] || mid.parent[k] == usize.MAX)
+    assert i < b.count.len || !mid.holds(i)
+    who_is_new_was_not_there(b.parent, mid.parent, b.count.len, i, s)
+}
