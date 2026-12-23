@@ -25,7 +25,7 @@ std.journal 23
 std.json 5
 std.lock 36
 std.logbook 56
-std.mail 27
+std.mail 26
 std.map 36
 std.mem 3
 std.memory 1
