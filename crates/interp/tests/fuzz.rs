@@ -48,7 +48,7 @@ fn miscompiles_are_found_and_reduced() {
             }
         }
     };
-    let mut c = Campaign::new(0, 400);
+    let mut c = Campaign::new(0, 1000);
     c.max_failures = 8;
     let f = c.run(&|c| check_transform(c, &broken));
     assert!(f.len() == 8);
