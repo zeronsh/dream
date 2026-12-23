@@ -133,6 +133,7 @@ pub struct Plan {
     pub ahead: bool,
     pub leave_one: bool,
     pub gap: bool,
+    pub ends_sharp: FxHashMap<u32, u32>,
     pub repeatable: bool,
     pub masks: bool,
     pub masked: Option<u64>,
@@ -321,6 +322,7 @@ impl<'a> Planner<'a, '_> {
             ahead: false,
             leave_one: latch_exit.is_none(),
             gap: false,
+            ends_sharp: FxHashMap::default(),
             steps: FxHashMap::default(),
             minmax: FxHashMap::default(),
             same_mask: FxHashMap::default(),
@@ -385,6 +387,12 @@ impl<'a> Planner<'a, '_> {
         let first = f.insts[first.inst].first;
         if p.deferred || p.reds.iter().any(|r| !matches!(r.overflow, Overflow::Impossible | Overflow::Bounded)) || !guarded.iter().all(|m| self.unconditional(p, m.block)) {
             no!("load {first} may not be speculated past an early exit");
+        }
+        for m in p.mem.values().filter(|m| m.store.is_none()) {
+            if let Shape::Strided { factor, member, group } = m.shape {
+                let unused = p.ends_sharp.entry(group).or_insert(factor);
+                *unused = (*unused).min(factor - 1 - member);
+            }
         }
         let mut after: FxHashSet<Value> = guarded.iter().map(|m| f.insts[m.inst].first).collect();
         let mut known = 0;

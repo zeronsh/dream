@@ -668,8 +668,13 @@ impl Gen<'_> {
                         Some(&x) => self.recast(x, vty),
                         None => {
                             let mask = self.left_mask(Lanes { bytes: m.ty.bytes(), count: lanes, from: j * lanes, factor, down: false });
-                            let at = self.part_addr(&m, (j * lanes) as i64 * size - member as i64 * size);
-                            let x = self.load(vty, at, mem, mask);
+                            let end = lanes * count * factor - self.p.ends_sharp.get(&group).copied().unwrap_or(0);
+                            let beyond = ((j + 1) * lanes).saturating_sub(end);
+                            let at = self.part_addr(&m, ((j * lanes) as i64 - member as i64 - beyond as i64) * size);
+                            let mut x = self.load(vty, at, mem, mask);
+                            if beyond != 0 {
+                                x = self.emit(|e| e.shuffle(x, x, (0..lanes).map(|t| if t + beyond < lanes { t + beyond } else { 0 } as u8).collect()));
+                            }
                             self.group_loads.insert((group, j), x);
                             x
                         }
