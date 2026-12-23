@@ -1415,8 +1415,6 @@ std.cells.close_cells: what a turn of this loop gives away is its own again in t
 std.cells.give_up: mine(int_to_ptr(ptr_to_int(block)), BLOCK_BYTES)
 std.cells.take_cell: inside(addr_of(ptr_load(block_at(at)).6), 1)
 std.cells.take_cell: lent(block, 1)
-std.changes.Watching.listen: aligned(at)
-std.changes.Watching.listen: ready(int_to_ptr(at), 1)
 std.code.Code.bytes: ready(int_to_ptr(self.place), self.room)
 std.code.Code.change: alone(int_to_ptr(self.place), self.room)
 std.code.Code.change: ready(int_to_ptr(self.place), self.room)

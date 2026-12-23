@@ -287,10 +287,10 @@ fn failure_of(request: Request, done: isize) -> IoError {
     error
 }
 
-@internal
+@raw
 pub fn blame(path: [u8], error: IoError) { keep_blame(path, error.text()) }
 
-@internal
+@raw
 @inline
 pub fn on_path(path: [u8], attempt: fn() -> isize) -> usize
     fails IoError

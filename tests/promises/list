@@ -366,7 +366,6 @@ sealed std.c.Function by tests/foreign/conventions.dream
 sealed std.c.Library by tests/foreign/loaded_at_run_time.dream
 sealed std.cells.Block by std/cells.dream
 sealed std.cells.Cell by std/cells.dream
-sealed std.changes.Watching by std/changes.dream
 sealed std.code.Code by tests/foreign/code_made_at_run_time.dream
 sealed std.code.Entry by tests/foreign/code_made_at_run_time.dream
 sealed std.collections.Deque by tests/run/collection_models.dream
@@ -499,7 +498,6 @@ sealed std.sync.Atomics by tests/run/atomic_orders.dream, tests/fail/atomic_cell
 sealed std.sync.Confined by std/sync.dream
 sealed std.sync.OfTasks by std/task.dream
 sealed std.sys.Launch by std/process.dream
-sealed std.systemlog.OsSystemLog by std/systemlog.dream
 sealed std.tape.Tape by std/fuzz.dream, std/tape.dream
 sealed std.task.Apart by std/task.dream
 sealed std.task.Channel by tests/run/buffers_through_channels.dream
@@ -511,7 +509,6 @@ sealed std.task.Task by tests/run/promises/linear_values_come_out_once.dream
 sealed std.task.TaskIo by std/task.dream
 sealed std.task.Tasks by std/task.dream
 sealed std.task.Timer by std/task.dream
-sealed std.terminal.OsTerminal by std/terminal.dream
 sealed std.thread.Threads by std/thread.dream
 sealed std.vec.Vec by tests/run/promises/vec_and_iterators_as_proven.dream, tests/run/collection_models.dream
 sealed std.vulkan.Buffer by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
@@ -528,4 +525,7 @@ sealed std.vulkan.Work by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed std.windows.Lookup by std/windows.dream
 sealed std.windows.Start by std/windows.dream
 sealed std.wire.SharedBytes by std/wire.dream
+sealed systemlog.OsSystemLog by packages/systemlog/src/systemlog.dream
+sealed terminal.OsTerminal by packages/terminal/src/terminal.dream
 sealed walk.Entry by packages/walk/src/walk.dream
+sealed watch.Watching by packages/watch/src/watch.dream

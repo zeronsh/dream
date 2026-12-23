@@ -1,3 +1,5 @@
+@trusted
+
 use std.android
 use std.c.CStr
 use std.intrinsics.{addr_of_mut, on_android, on_macos, slice_ptr, on_windows}

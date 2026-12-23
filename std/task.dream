@@ -1698,7 +1698,7 @@ fn epoll_is_wanted() -> bool {
     false
 }
 
-@internal
+@raw
 pub fn wait_ready(fd: i32, writing: bool)
     fails IoError
 {
@@ -1732,7 +1732,7 @@ pub fn wait_ready(fd: i32, writing: bool)
     if result < 0 { fail IoError.from_errno(-result as i32) }
 }
 
-@internal
+@raw
 pub fn wait_ready_within(fd: i32, writing: bool, limit: u64) -> bool
     fails IoError
 {
@@ -1829,7 +1829,7 @@ fn close_queue(queue: usize) {
     sys.close(queue)
 }
 
-@internal
+@raw
 pub fn pause(wait: u64)
     fails Cancelled
 {
@@ -1855,7 +1855,7 @@ pub fn pause(wait: u64)
 @internal
 pub fn has_tasks() -> bool { loop_here() != 0 }
 
-@internal
+@raw
 pub fn close_file(fd: i32) {
     if fd < 0 { return }
     forget_fd(fd)

@@ -121,7 +121,7 @@ impl CStr {
             left = left[1..]
         }
     }
-    @internal
+    @raw
     @lang("c.text")
     pub fn ended(text: str) -> CStr {
         let bytes = str_bytes(text)

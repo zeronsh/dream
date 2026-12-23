@@ -86,10 +86,14 @@ impl Cx<'_> {
                 Head::Trait(t) => drop(self.p.traits.insert(d, t)),
                 Head::Service(s) => drop(self.p.services.insert(d, s)),
                 Head::Impl(i, root) => {
-                    if let (true, ImplOf::Service(s, _)) = (root, i.of)
-                        && let Some(s) = self.p.services.get_mut(&s)
-                    {
-                        s.root_handler = Some(d);
+                    if let (true, ImplOf::Service(s, _)) = (root, i.of) {
+                        let is_own = self.in_std(d) || self.sm.packages.package_of(self.module_name_of(d)).is_some() || self.package_of(s) == self.package_of(d);
+                        if !is_own {
+                            let e = Diag::error("E0104", self.p.defs[d].span, format!("a program cannot be the system behind `{}`, which is not its own service", self.name(s)));
+                            found.push((d, e.note("without `@root` it is a handler like any other, and who wants it writes `provide`")));
+                        } else if let Some(s) = self.p.services.get_mut(&s) {
+                            s.root_handler = Some(d);
+                        }
                     }
                     self.p.impls.insert(d, i);
                 }

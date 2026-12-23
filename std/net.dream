@@ -656,7 +656,7 @@ fn name_at(fd: i32, far: bool) -> Address
     decode(words)
 }
 
-@internal
+@raw
 pub struct LocalName {
     words: [u64; 14] = [0; 14]
     len: usize = 0

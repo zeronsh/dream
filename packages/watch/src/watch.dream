@@ -1,3 +1,5 @@
+@trusted
+
 use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, on_windows}
 use std.os.{FileKind, Info, IoError, OsFs, blame, check}
 use std.path.{file_name, join, parent}

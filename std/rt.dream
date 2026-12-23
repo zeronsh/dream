@@ -258,7 +258,7 @@ fn entry_stack() -> ptr<usize> {
     int_to_ptr<usize>(thread_ptr().add(ENTRY_STACK_WORD).load())
 }
 
-@internal
+@raw
 pub fn c_bytes(at: usize) -> [u8] {
     let p = int_to_ptr<u8>(at)
     var n = 0usize

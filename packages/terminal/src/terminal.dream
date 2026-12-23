@@ -1,3 +1,5 @@
+@trusted
+
 use std.intrinsics.{addr_of_mut, on_macos, slice_ptr}
 use std.os.IoError
 use std.sys

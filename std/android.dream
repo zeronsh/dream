@@ -91,7 +91,7 @@ pub fn remember_end(text: str) {
     c_call("android_set_abort_message", slice_ptr(all).address(), 0, 0, 0, 0, 0)
 }
 
-@internal
+@raw
 pub fn write_log(level: usize, tag: CStr, text: [u8]) {
     if !on_android() { return }
     let importance = match level {
