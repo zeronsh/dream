@@ -1,7 +1,7 @@
 use std.intrinsics.{
     addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, int_to_ptr, on_arm, on_ios,
-    on_libc, on_macos, on_wasm, on_web, on_windows, ptr_set, publish, slice_ptr, switch_stack, syscall,
-    thread_ptr
+    on_libc, on_macos, on_wasm, on_web, on_windows, ptr_set, publish, slice_ptr, switch_stack,
+    syscall, thread_ptr
 }
 use std.memory.{aligned, mine, owned, ready}
 use std.room.Space

@@ -37,6 +37,8 @@ web tests/run/children_that_do_not_start.dream: Proc
 web tests/run/design/everyday_syntax.dream: Fs
 web tests/run/environment_by_name.dream: Proc
 web tests/run/exit_writes_what_is_pending.dream: Proc
+web tests/run/files_on_every_system.dream: Fs
+web tests/run/first_line.dream: In
 web tests/run/locks_in_a_ring.dream: threads
 web tests/run/opened_in_a_condition.dream: Fs
 web tests/run/tasks_and_threads_keep_copies.dream: threads

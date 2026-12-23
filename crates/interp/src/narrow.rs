@@ -2,6 +2,7 @@ use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::*;
 
 const WORD: i64 = 1 << 32;
+const BACK: i64 = 4;
 const WORKER: &str = "worker";
 
 fn cut(ty: &mut Type) {
@@ -124,6 +125,23 @@ fn counts_in_words(f: &mut Function) {
     }
 }
 
+fn indexes_below_zero(f: &mut Function) {
+    each_inst(f, |f, i, insts| {
+        if let Inst::Addr { base, index, scale, disp } = f.insts[i].op
+            && i.0 % 3 == 0
+            && index.is_some()
+            && let Ok(disp) = i32::try_from(disp as i64 + BACK * scale as i64)
+        {
+            let low = before(f, i, insts, Inst::Cast(CastOp::Trunc, Type::I32, index), Some(Type::I32));
+            let back = before(f, i, insts, Inst::Iconst(Type::I32, -BACK), Some(Type::I32));
+            let back = if i.0 % 2 == 0 { before(f, i, insts, Inst::BlackBox(back), Some(Type::I32)) } else { back };
+            let less = before(f, i, insts, Inst::Bin(BinOp::Add, low, back), Some(Type::I32));
+            let index = before(f, i, insts, Inst::Cast(CastOp::Zext, Type::I64, less), Some(Type::I64));
+            f.insts[i].op = Inst::Addr { base, index, scale, disp };
+        }
+    });
+}
+
 fn stacks_in_short_words(m: &mut Module) {
     let on_stacks: Vec<FuncId> = m.decls.ids().filter(|f| m.decls[*f].name == WORKER).collect();
     for &w in &on_stacks {
@@ -147,10 +165,10 @@ fn stacks_in_short_words(m: &mut Module) {
     }
     for f in m.bodies.iter_mut().flatten() {
         each_inst(f, |f, i, insts| match f.insts[i].op {
-            Inst::SwitchStack { save, to, arg, block } => {
+            Inst::SwitchStack { save, to, arg, .. } => {
                 let half = before(f, i, insts, Inst::Cast(CastOp::Trunc, Type::I32, arg), Some(Type::I32));
                 let arg = before(f, i, insts, Inst::Cast(CastOp::Zext, Type::I64, half), Some(Type::I64));
-                f.insts[i].op = Inst::SwitchStack { save, to, arg, block };
+                f.insts[i].op = Inst::SwitchStack { save, to, arg, block: Value::NONE };
             }
             Inst::Store(code, image, at, mem) if matches!(f.def_inst(code), Some(Inst::FuncAddr(w)) if on_stacks.contains(&w)) => {
                 f.insts[i].op = Inst::Store(code, image, at / 2, mem);
@@ -193,6 +211,7 @@ pub fn narrowed(mut m: Module) -> Module {
         f.values.iter_mut().for_each(|v| cut(&mut v.ty));
         counts_in_words(f);
         sums_in_whole_words(f);
+        indexes_below_zero(f);
     }
     m
 }

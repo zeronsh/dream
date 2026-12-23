@@ -1,0 +1,19 @@
+narrow
+global $t0 align 32 x0000000000000000000000000000000000000000000000000000000000000000
+
+func @f0(v0: i32) fails () {
+b0:
+  v3 = global $t0+0
+  jump b1
+b1:
+  v5 = iconst.i32 0
+  v6 = cmp.ne v0, v5
+  check.divzero v6
+  v7 = iconst.i64 1
+  v8 = ptrtoint.i64 v3
+  v9 = add v8, v7
+  v10 = iconst.i64 4294967296
+  v11 = cmp.ult v9, v10
+  check.overflow v11
+  jump b1
+}

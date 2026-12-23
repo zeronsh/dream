@@ -12,7 +12,7 @@ const WORD: i64 = 1 << 32;
 pub enum Most {
     Number(i64),
     Value(Value),
-    Widened(Value),
+    Widened(Fac),
     Sum(Vec<Most>),
     Product(Box<Most>, Box<Most>),
 }
@@ -59,7 +59,7 @@ fn most_of(s: &mut Scev, top: LoopId, p: &Poly, depth: u32) -> Option<Most> {
 fn most_of_factor(s: &mut Scev, top: LoopId, x: Fac, depth: u32) -> Option<Most> {
     match x.kind() {
         FacKind::Val(v) if s.f.ty(v) == Type::I64 && !s.n.defined_in(top, v) => Some(Most::Value(v)),
-        FacKind::Zext(v) if !s.n.defined_in(top, v) => Some(Most::Widened(v)),
+        FacKind::Zext(v) if !s.n.defined_in(top, v) => Some(Most::Widened(x)),
         FacKind::Iter(l) => {
             let trip = s.exit_trip(l, s.n.shape[l].as_ref()?.latch)?;
             if let Some(k) = trip.known {
@@ -91,7 +91,7 @@ fn emit(e: &mut Emit, m: &Most, met: &mut Vec<Value>) -> Value {
     let v = match m {
         Most::Number(k) => return e.iconst(Type::I64, *k),
         Most::Value(v) => *v,
-        Most::Widened(v) => return e.cast(CastOp::Zext, Type::I64, *v),
+        Most::Widened(x) => return emit_fac64(e, *x),
         Most::Sum(all) => {
             let mut sum = emit(e, &all[0], met);
             for x in &all[1..] {

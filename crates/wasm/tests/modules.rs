@@ -53,6 +53,30 @@ b0:
 }
 
 #[test]
+fn an_index_below_zero_reaches_the_start_of_a_table() {
+    answers(
+        r#"narrow
+global $table align 1 x0a0b0c0d0e0f
+
+func @main(v0: ptr32) -> i64 export {
+b0:
+  v1 = global $table+0
+  v2 = load.i32 v0 + 0 align 4
+  v3 = iconst.i32 0
+  v4 = cmp.eq v2, v3
+  v5 = sext.i32 v4
+  v6 = zext.i64 v5
+  v7 = addr v1 + v6 * 1 + 4
+  v8 = load.i8 v7 + 0 align 1
+  v9 = zext.i64 v8
+  ret v9
+}
+"#,
+        13,
+    );
+}
+
+#[test]
 fn memory_grows_by_the_instructions_of_the_engine() {
     answers(
         r#"narrow

@@ -1,8 +1,8 @@
 use std.fmt.{Debug, Display}
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, fn_addr, int_to_ptr, simd_eq, simd_load,
-    simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_macos, on_wasm, on_windows, slice_ptr,
-    thread_ptr, trap, watch_table
+    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, fn_addr, int_to_ptr, simd_eq,
+    simd_load, simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_macos, on_wasm, on_windows,
+    slice_ptr, thread_ptr, trap, watch_table
 }
 use std.memory.{aligned, mine, ready}
 use std.room.Space

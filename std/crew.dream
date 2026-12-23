@@ -1,6 +1,7 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, size_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store,
-    atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_libc, on_wasm, on_windows, pause, slice_ptr, str_bytes
+    atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_libc, on_wasm, on_windows, pause, slice_ptr,
+    str_bytes
 }
 use std.orders
 use std.ring.{CALL, READ, Request}

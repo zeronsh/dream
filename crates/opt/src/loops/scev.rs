@@ -1573,7 +1573,7 @@ fn emit_fac(e: &mut Emit, x: Fac) -> Value {
         FacKind::Iter(_) => unreachable!("iteration numbers have no value outside their loop"),
     }
 }
-fn emit_fac64(e: &mut Emit, x: Fac) -> Value {
+pub fn emit_fac64(e: &mut Emit, x: Fac) -> Value {
     let v = emit_fac(e, x);
     let ty = e.f.ty(v);
     if ty.is_ptr() {

@@ -869,6 +869,7 @@ test "what one thread writes before it hands over is what the other one reads" {
 }
 
 test "all orders of a round of the pool" {
+    if on_wasm() { refuse_thread() }
     orders.every_order(|| {
         var seen = [0u32; 2]
         let at = addr_of_mut(mut seen).cast<u32>()
@@ -878,6 +879,7 @@ test "all orders of a round of the pool" {
 }
 
 test "all orders of two rounds of the pool" {
+    if on_wasm() { refuse_thread() }
     orders.every_order(|| {
         var seen = [0u32; 2]
         let at = addr_of_mut(mut seen).cast<u32>()

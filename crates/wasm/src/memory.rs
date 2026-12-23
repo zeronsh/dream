@@ -6,6 +6,8 @@ use dream_ir::{BinOp, CastOp, GlobalId, Inst, Mem, RmwOp, Type, Value};
 
 const LARGEST_INLINE_COPY: i64 = 64;
 const LARGEST_INLINE_COMPARISON: i64 = 16;
+const HIGHEST_DEPTH: u32 = 6;
+const LARGEST_OFFSET_IN_A_GLOBAL: u128 = 1 << 31;
 
 #[derive(Clone, Copy)]
 pub enum Spot {
@@ -43,12 +45,28 @@ impl Select<'_> {
             self.put(i32_add);
         }
     }
-    fn is_natural(&self, v: Value) -> bool {
+    fn highest(&self, v: Value, depth: u32) -> u64 {
+        let end = u64::MAX >> (64 - self.ty(v).scalar_bits().min(64));
+        let known = |v: Value| if depth == 0 { u64::MAX } else { self.highest(v, depth - 1) };
+        let within = |x: Option<u64>| x.unwrap_or(end).min(end);
+        let constant = |v: Value| self.f.as_iconst(v).map(|k| k as u64 & end);
+        let exact = |x: Option<u64>| if x.is_some_and(|x| x <= end) { x.unwrap() } else { end };
         match self.f.def_inst(v) {
-            Some(Inst::Cast(CastOp::Zext, _, a)) => self.ty(a).scalar_bits() <= 32,
-            Some(Inst::Bin(BinOp::And, _, c)) => self.f.as_iconst(c).is_some_and(|c| (0..1 << 31).contains(&c)),
-            _ => false,
+            Some(Inst::Iconst(_, k)) => k as u64 & end,
+            Some(Inst::Cast(CastOp::Zext, _, a)) => within(Some(known(a).min(u64::MAX >> (64 - self.ty(a).scalar_bits())))),
+            Some(Inst::Cast(CastOp::Trunc, _, a)) => within(Some(known(a))),
+            Some(Inst::Bin(BinOp::And | BinOp::UMin, a, b)) => within(Some(known(a).min(known(b)))),
+            Some(Inst::Bin(BinOp::URem, _, b)) => within(constant(b).and_then(|k| k.checked_sub(1))),
+            Some(Inst::Bin(BinOp::LShr, a, b)) => constant(b).filter(|k| *k < self.ty(v).scalar_bits() as u64).map_or(end, |k| known(a).min(end) >> k),
+            Some(Inst::Bin(BinOp::Add, a, b)) => exact(known(a).checked_add(known(b))),
+            Some(Inst::Bin(BinOp::Mul, a, b)) => exact(known(a).checked_mul(known(b))),
+            Some(Inst::Bin(BinOp::Shl, a, b)) => exact(constant(b).filter(|k| *k < 32).and_then(|k| known(a).checked_mul(1 << k))),
+            _ => end,
         }
+    }
+    fn never_wraps(&self, index: Value, scale: u32, disp: i64) -> bool {
+        let last = self.highest(index, HIGHEST_DEPTH) as u128 * scale as u128 + disp as u128;
+        last < LARGEST_OFFSET_IN_A_GLOBAL
     }
     pub fn place(&mut self, p: Value, o: i32) -> Spot {
         match self.f.def_inst(p) {
@@ -74,8 +92,8 @@ impl Select<'_> {
                 }
                 if let Some(Inst::GlobalAddr(g, d)) = self.f.def_inst(base)
                     && index.is_some()
-                    && self.is_natural(index)
                     && disp >= 0
+                    && self.never_wraps(index, scale, disp)
                     && let Ok(d) = i32::try_from(d as i64 + disp)
                 {
                     self.index(index, scale);
