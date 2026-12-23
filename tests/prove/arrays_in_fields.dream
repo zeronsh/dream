@@ -1,0 +1,31 @@
+struct Grid { rows: [[u8; 4]; 3] }
+struct Links { ghost parent: [usize; 20], ghost index: [usize; 20] }
+
+fn put(mut g: Grid, r: usize, c: usize, v: u8)
+    requires r < 3 && c < 4
+    ensures g.rows[r][c] == v
+{
+    g.rows[r][c] = v
+}
+
+fn link(mut l: Links, s: usize, p: usize)
+    requires s < 20
+    ensures l.parent[s] == p && l.index[s] == 7
+    ensures forall i in 0..20: i != s implies l.parent[i] == old(l).parent[i]
+{
+    ghost l.index[s] = 7
+    ghost l.parent[s] = p
+}
+
+fn wrong(mut l: Links, s: usize, p: usize)
+    requires s < 20
+    ensures forall i in 0..20: l.parent[i] == old(l).parent[i]
+{
+    ghost l.parent[s] = p
+}
+
+fn main() {
+    var g = Grid { rows: [[0; 4]; 3] }
+    put(mut g, 2, 3, 9)
+    assert g.rows[2][3] == 9
+}

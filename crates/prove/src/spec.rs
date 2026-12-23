@@ -396,6 +396,7 @@ impl<'p> Ops<'p> {
     }
     pub fn length(&mut self, v: T, t: Ty, valid: bool) -> T {
         if let TyKind::Array(_, n) = self.bare(t).kind() {
+            self.array_len(v, t);
             return self.const_ty(n);
         }
         let s = self.seq_of(v, t);

@@ -3,12 +3,8 @@ error[E0701]: cannot prove this `ensures`
    |
 14 |     ensures forall s in Side: at(b, s) == 0
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
-   |                               |
-   |                               this part is not known to hold
 15 | {
    | - of the value returned here
-   = missing: `at(b, Left) == 0`
-   = counterexample, as far as is known here: at(b, Left) = 1
    = missing: `at(b, Top) == 0`
    = counterexample, as far as is known here: at(b, Top) = 1
 
@@ -68,7 +64,7 @@ error[E0700]: cannot prove what `keeps` requires
    = missing: `b.sizes[0] >= 0`, which `good(b)` asks for
    = counterexample, as far as is known here: b.sizes[0] = -1
    = missing: `b.sizes[i] < 100` for every `i` in `0..3`, which `good(b)` asks for
-   = counterexample, as far as is known here: b.sizes[i] = 100, i = 0
+   = counterexample, as far as is known here: b.sizes[i] = 100, i = 1
 
 error[E0704]: cannot prove this law
   --> tests/fail/messages/elements.dream:46:5
@@ -84,7 +80,7 @@ error[E0704]: cannot prove this law
 51 |     total(xs) >= 0 && total(xs) < 1000
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
    = missing: `total(xs) < 1000`
-   = counterexample, as far as is known here: total(xs) = 1000, xs.len = 4, total(xs[..xs.len - 1]) = 1000, xs[xs.len - 1] = 0
+   = counterexample, as far as is known here: total(xs) = 1000, xs.len = 4, total(xs[..xs.len - 1]) = 745, xs[xs.len - 1] = 255
 
 error[E0704]: cannot prove this law
   --> tests/fail/messages/elements.dream:56:5
