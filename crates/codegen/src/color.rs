@@ -23,6 +23,8 @@ pub struct Coloring {
     pub used: RegSet,
 }
 pub const SPLIT: u8 = 0xff;
+const MUCH_HOTTER: f32 = 16.0;
+const RENT: f32 = 0.5;
 const UNSET: u8 = 0xfe;
 
 impl Coloring {
@@ -111,6 +113,7 @@ struct Colorer<'a, M: Machine> {
     rank: Vec<u32>,
     stuck: Vec<u32>,
     halves_lost: Vec<(u32, u64)>,
+    calls: Vec<u32>,
 }
 
 struct Resident {
@@ -180,6 +183,7 @@ pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan) -> Option<Coloring> 
         rank: vec![],
         stuck: vec![],
         halves_lost: vec![],
+        calls: if n == 0 { vec![] } else { (0..f.insts.len() as u32).filter(|i| f.insts[*i as usize].op.is_call()).map(|i| 2 * i + 1).collect() },
     };
     let aff = c.collect();
     c.coalesce(&aff);
@@ -300,6 +304,10 @@ impl<M: Machine> Colorer<'_, M> {
         false
     }
 
+    fn called(&self, from: u32, to: u32) -> bool {
+        self.calls.get(self.calls.partition_point(|c| *c <= from)).is_some_and(|c| *c < to)
+    }
+
     fn coalesce(&mut self, aff: &[Affinity]) {
         let firm = aff.iter().enumerate().filter(|(_, a)| a.firm);
         let mut order: Vec<u64> = firm.map(|(i, a)| (!a.weight.to_bits() as u64) << 32 | i as u64).collect();
@@ -309,6 +317,8 @@ impl<M: Machine> Colorer<'_, M> {
             bound[x.frag as usize] = x.reg;
         }
         let frags = &self.p.frags;
+        let mut crosses: Vec<bool> = if self.calls.is_empty() { vec![] } else { frags.iter().map(|r| self.called(r.start, r.end)).collect() };
+        let mut hot = if self.calls.is_empty() { vec![] } else { self.hot.clone() };
         let key = |i: u32| (frags[i as usize].start, frags[i as usize].end, i);
         let (at_once, mut next) = (order.len(), 0);
         while let Some(&i) = order.get(next) {
@@ -322,6 +332,16 @@ impl<M: Machine> Colorer<'_, M> {
             }
             if x == y || self.overlaps(x, y) {
                 continue;
+            }
+            if !crosses.is_empty() {
+                let (p, q) = (x as usize, y as usize);
+                if crosses[p] != crosses[q] && a.weight * MUCH_HOTTER < if crosses[p] { hot[q] } else { hot[p] } {
+                    continue;
+                }
+                crosses[p] |= crosses[q];
+                crosses[q] = crosses[p];
+                hot[p] = hot[p].max(hot[q]);
+                hot[q] = hot[p];
             }
             let (x, y) = if self.members(x).len() >= self.members(y).len() { (x, y) } else { (y, x) };
             let mut big = std::mem::take(&mut self.lists[x as usize]);
@@ -630,9 +650,27 @@ impl<M: Machine> Colorer<'_, M> {
         best.1
     }
 
+    fn rent(&self, frags: &[u32]) -> f32 {
+        let beside_calls = |i: &u32| {
+            let l = self.fl.loop_of[self.frag(*i).block];
+            l != NO_LOOP && {
+                let l = &self.fl.loops[l as usize];
+                self.called(2 * self.f.blocks[MBlock(l.start)].insts.start, 2 * self.f.blocks[MBlock(l.end)].insts.end)
+            }
+        };
+        if self.calls.is_empty() || !frags.iter().any(beside_calls) || frags.iter().any(|i| self.called(self.frag(*i).start, self.frag(*i).end)) {
+            return 0.0;
+        }
+        frags.iter().map(|i| self.hot[*i as usize]).fold(0.0, f32::max) * RENT
+    }
+
     fn choose(&self, frags: &[u32], fixed: &[u32], free: u64) -> Reg {
         let mut score: Score = [0.0; MOST_REGS];
         self.wishes(frags, fixed, |r, w| score[r as usize] += w);
+        let rent = self.rent(frags);
+        if rent > 0.0 {
+            self.f.kept().iter().for_each(|r| score[r.0 as usize] -= rent);
+        }
         self.best(&score, free)
     }
 

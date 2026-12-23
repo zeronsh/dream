@@ -102,6 +102,7 @@ impl Plan {
 pub struct Pressure {
     pub block: Vec<[u32; CLASSES]>,
     calls: Vec<(f32, u32)>,
+    across: Vec<Option<u32>>,
 }
 
 fn class_mask<M: Machine>(c: usize) -> u64 {
@@ -110,7 +111,7 @@ fn class_mask<M: Machine>(c: usize) -> u64 {
 
 pub fn pressure<M: Machine>(f: &MFunc<M>, live: &Live) -> Pressure {
     let mut stamp = vec![0u32; f.vregs.len()];
-    let mut p = Pressure { block: vec![[0; CLASSES]; f.blocks.len()], calls: vec![] };
+    let mut p = Pressure { block: vec![[0; CLASSES]; f.blocks.len()], calls: vec![], across: vec![None; f.blocks.len()] };
     let mut epoch = 0;
     for (b, d) in f.blocks.iter_enumerated() {
         epoch += 1;
@@ -152,7 +153,9 @@ pub fn pressure<M: Machine>(f: &MFunc<M>, live: &Live) -> Pressure {
             }
             if ins.op.is_call() {
                 let kept = M::CALLER_SAVED.minus(f.clobbers(ins)).inter(M::GPRS).count();
-                p.calls.push((d.freq, n[0].saturating_sub(kept)));
+                let across = n[0].saturating_sub(kept);
+                p.calls.push((d.freq, across));
+                p.across[b.0 as usize] = p.across[b.0 as usize].max(Some(across));
             }
             for o in uses {
                 enter(o.v, &mut n, &mut stamp);
@@ -232,6 +235,7 @@ struct Spiller<'a, M: Machine> {
     touched: [bool; CLASSES],
     homes_in_loops: bool,
     idle: &'a [(MBlock, VReg)],
+    across: Vec<Option<u32>>,
 }
 
 pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressure, avail: RegSet, shrink: [u32; CLASSES], idle: &[(MBlock, VReg)]) -> Option<Plan> {
@@ -270,6 +274,7 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         touched: [true; CLASSES],
         homes_in_loops: false,
         idle,
+        across: vec![],
     };
     let mut loop_max = vec![[0u32; CLASSES]; fl.loops.len()];
     for (l, m) in fl.loops.iter().zip(&mut loop_max) {
@@ -279,6 +284,10 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
             }
         }
     }
+    s.across = fl.loops.iter().map(|l| {
+        let often = f.blocks[MBlock(l.start)].freq * SELDOM;
+        (l.start..=l.end).filter(|b| f.blocks[MBlock(*b)].freq >= often).filter_map(|b| pressure.across[b as usize]).max()
+    }).collect();
     for i in 0..nb as u32 {
         s.block(MBlock(i), &loop_max)?;
     }
@@ -460,6 +469,9 @@ impl<M: Machine> Spiller<'_, M> {
                     }
                 }
                 let mut room = k.saturating_sub((peak + remats).max(picks[c].len() + left_out));
+                if let (0, Some(across)) = (c, self.across[self.fl.loop_of[b] as usize]) {
+                    room = room.min((survivors + through_n).saturating_sub(across as usize));
+                }
                 for &(_, dist, v) in &through[c] {
                     if room == 0 {
                         break;
