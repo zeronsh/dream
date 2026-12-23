@@ -41,25 +41,24 @@ struct Site {
     depth: u32,
 }
 
+pub fn has_calls(f: &Function) -> bool {
+    f.blocks.iter().any(|b| matches!(b.term, Term::Invoke { .. } | Term::TailCall(..)) || b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..))))
+}
+
 fn run(body: &mut Body, only_heads: bool) -> Change {
     let cx = body.cx;
     let Some(inliner) = cx.inliner else { return Change::None };
-    let mut calls = false;
     let mut times: FxHashMap<FuncId, i64> = FxHashMap::default();
     for b in body.f.blocks.iter() {
         let term = if let Term::Invoke { callee, .. } | Term::TailCall(callee, _) = b.term { Some(callee) } else { None };
         let insts = b.insts.iter().filter_map(|i| if let Inst::Call(c, _) = body.f.insts[*i].op { Some(c) } else { None });
         for c in insts.chain(term) {
-            calls = true;
             if let Callee::Func(g) = c
                 && !b.cold
             {
                 *times.entry(g).or_default() += 1;
             }
         }
-    }
-    if !calls {
-        return Change::None;
     }
     let cfg = body.cfg();
     let loops = body.loops();

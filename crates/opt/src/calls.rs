@@ -34,7 +34,7 @@ fn callee(cx: &ModCx, f: &Function, i: InstId) -> Option<(FuncId, List<Value>)> 
     }
 }
 
-fn has_calls(f: &Function) -> bool {
+pub fn has_calls(f: &Function) -> bool {
     f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(Callee::Func(_), _)) && f.insts[*i].count > 0))
 }
 

@@ -64,7 +64,7 @@ fn touch(ptrs: &Pointers, v: Value, write: bool) -> Touch {
     }
 }
 
-fn calls_itself(body: &Body) -> bool {
+pub fn calls_itself(body: &Body) -> bool {
     let own = Callee::Func(body.id);
     body.f.blocks.iter().any(|b| {
         b.insts.iter().any(|i| matches!(body.f.insts[*i].op, Inst::Call(c, _) if c == own)) || matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if callee == own)

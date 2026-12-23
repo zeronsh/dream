@@ -32,13 +32,17 @@ struct Joined {
     swapped: bool,
 }
 
-fn run(body: &mut Body) -> Change {
-    let cfg = body.cfg();
-    let f = &mut body.f;
+pub fn loads_parts(f: &Function) -> bool {
     let narrow = |op: &Inst| matches!(op, Inst::Load(Type::I8 | Type::I16 | Type::I32, ..));
-    if !cfg.rpo.iter().any(|b| f.blocks[*b].insts.iter().filter(|i| narrow(&f.insts[**i].op)).nth(1).is_some()) {
+    f.blocks.iter().any(|b| b.insts.iter().filter(|i| narrow(&f.insts[**i].op)).nth(1).is_some())
+}
+
+fn run(body: &mut Body) -> Change {
+    if !loads_parts(&body.f) {
         return Change::None;
     }
+    let cfg = body.cfg();
+    let f = &mut body.f;
     let mut uses = vec![0u32; f.values.len()];
     for &b in &cfg.rpo {
         for i in &f.blocks[b].insts {

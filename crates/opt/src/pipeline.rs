@@ -152,7 +152,7 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Func
 
 fn inline_calls(b: &mut Body) {
     for _ in 0..INLINE_ROUNDS {
-        if !b.run(inline::INLINE) {
+        if !inline::has_calls(&b.f) || !b.run(inline::INLINE) {
             break;
         }
         b.run_all(TIDY);
@@ -178,13 +178,13 @@ pub fn middle(cx: &ModCx, id: FuncId, f: Function) -> (Function, Summary, Cost) 
         inline_calls(&mut b);
         b.run_all(SCALAR);
     }
-    if b.run(calls::CALLS) {
+    if calls::has_calls(&b.f) && b.run(calls::CALLS) {
         b.run_all(SCALAR);
     }
-    if b.run(tail::TAIL_RECURSION) {
+    if summarize::calls_itself(&b) && b.run(tail::TAIL_RECURSION) {
         b.run_all(SCALAR);
     }
-    if b.run(bits::BIT_ORDERS) | b.run(bytes::JOIN_LOADS) {
+    if (bits::moves_bits(&b.f) && b.run(bits::BIT_ORDERS)) | (bytes::loads_parts(&b.f) && b.run(bytes::JOIN_LOADS)) {
         b.run_all(TIDY);
     }
     if b.run(nests::JOIN_NESTS) | b.run(settle::SETTLE_STATES) {

@@ -25,13 +25,17 @@ impl Order {
     }
 }
 
-fn run(body: &mut Body) -> Change {
-    let cfg = body.cfg();
-    let f = &mut body.f;
+pub fn moves_bits(f: &Function) -> bool {
     let moves = |op: &Inst| matches!(op, Inst::Bin(BinOp::Or | BinOp::And | BinOp::Shl | BinOp::LShr, ..));
-    if f.blocks.iter().flat_map(|b| &b.insts).filter(|i| moves(&f.insts[**i].op)).count() < FEWEST {
+    f.blocks.iter().flat_map(|b| &b.insts).filter(|i| moves(&f.insts[**i].op)).nth(FEWEST - 1).is_some()
+}
+
+fn run(body: &mut Body) -> Change {
+    if !moves_bits(&body.f) {
         return Change::None;
     }
+    let cfg = body.cfg();
+    let f = &mut body.f;
     let mut orders: FxHashMap<Value, Order> = FxHashMap::default();
     let mut changed = false;
     for &b in &cfg.rpo {

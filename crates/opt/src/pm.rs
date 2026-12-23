@@ -30,6 +30,8 @@ impl Change {
     }
 }
 
+const FOR_LOOPS: [(&str, usize); 8] = [("loops-early", 1), ("loops", 1), ("hoist-calls", 1), ("join-nests", 2), ("settle-states", 1), ("leap", 1), ("split-known-states", 1), ("split-states", 1)];
+
 #[derive(Clone, Copy)]
 pub struct Pass {
     pub name: &'static str,
@@ -165,6 +167,9 @@ impl<'a> Body<'a> {
             return false;
         }
         if self.ran.iter().any(|r| *r == (p.name, self.epoch)) || opts.skip.iter().any(|s| s == p.name) {
+            return false;
+        }
+        if FOR_LOOPS.iter().any(|(name, least)| *name == p.name && self.loops().loops.len() < *least) {
             return false;
         }
         let before = opts.validate.map(|_| self.f.clone());
