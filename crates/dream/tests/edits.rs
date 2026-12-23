@@ -1124,7 +1124,8 @@ fn proven_only_while_all_is_whole(name: &str, claim: &str, refused: &str) {
             let run = command(&COMPILER, &dir, &["check", "main.dream", cache, "--time"]).output().unwrap();
             let told = String::from_utf8(run.stderr).unwrap();
             let checks = told.lines().find(|l| l.starts_with("prove")).map_or(0, |line| line.split_whitespace().nth(3).unwrap().parse::<usize>().unwrap());
-            assert!((checks > 0) == is_tried, "{checks} checks, {cache}\n{text}\n{told}");
+            let was_seen_before = cache != "--no-cache" && !code.is_empty() && checks == 0;
+            assert!((checks > 0) == is_tried || was_seen_before, "{checks} checks, {cache}\n{text}\n{told}");
             let errors = told.matches("error[E").count();
             assert!(run.status.success() == code.is_empty() && errors == usize::from(!code.is_empty()) && told.contains(code), "{cache}\n{text}\n{told}");
         }

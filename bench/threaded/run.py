@@ -25,7 +25,7 @@ def compile_all(dream, cc):
     jobs = [([*build, f"{n}.dream", "-o", OUT / n], HERE) for n in ["rest", "direct", "chain", "match"]]
     jobs += [([*build, "--accept-assume", "raw.dream", "-o", OUT / "raw"], HERE / "raw"), ([*build, "--accept-assume", "main.dream", "-o", OUT / "script"], HERE / "script")]
     jobs += [([*build, "--accept-assume", "main.dream", "-o", OUT / "floor"], HERE / "floor"), ([*c, "floor/floor.c", "-o", OUT / "c_floor"], HERE)]
-    jobs += [([*build, "bytecode_vm.dream", "-o", OUT / "bytecode_vm"], ROOT / "examples"), ([*build, "main.dream", "-o", OUT / "threaded_vm"], ROOT / "examples/threaded_vm")]
+    jobs += [([*build, "bytecode_vm.dream", "-o", OUT / "bytecode_vm"], ROOT / "examples"), ([*build, "threaded_vm.dream", "-o", OUT / "threaded_vm"], ROOT / "examples")]
     jobs += [([*c, "switch.c", "-o", OUT / "c_switch"], HERE), ([*c, "tail.c", "-o", OUT / "c_tail"], HERE), ([*c, "-DNONE", "-DBRANCH", "tail.c", "-o", OUT / "c_tail_none"], HERE)]
     jobs += [([*c, "direct.c", "-o", OUT / "c_direct"], HERE), ([*c, "script/core.c", "-lm", "-o", OUT / "c_script"], HERE)]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
