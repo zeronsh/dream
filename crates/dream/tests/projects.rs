@@ -28,6 +28,15 @@ fn succeeds(dir: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn a_program_that_dream_runs_knows_which_compiler_started_it() {
+    let dir = fresh("compiler");
+    std::fs::write(dir.join("main.dream"), "fn main()\n    needs Out, Env\n{\n    Out.println(Env.get(\"DREAM_COMPILER\").or(\"nobody\"))\n}\n").unwrap();
+    let started = succeeds(&dir, &["run", "main.dream"]);
+    let (named, ours) = (Path::new(started.trim_end()), Path::new(env!("CARGO_BIN_EXE_dream")));
+    assert_eq!(named.canonicalize().unwrap(), ours.canonicalize().unwrap());
+}
+
+#[test]
 fn a_project_of_several_modules_is_rebuilt_exactly_when_it_changed() {
     let dir = fresh("project");
     let write = |name: &str, text: &str| {

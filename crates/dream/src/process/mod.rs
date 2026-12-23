@@ -16,6 +16,7 @@ use std::io::ErrorKind;
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
+pub const COMPILER: &str = "DREAM_COMPILER";
 const PATIENCE: Duration = Duration::from_secs(5);
 
 fn with_directory(program: &Path) -> PathBuf {
@@ -28,6 +29,9 @@ pub fn command(program: &Path, args: &[OsString]) -> Command {
     }
     let mut command = Command::new(with_directory(program));
     command.args(args);
+    if let Ok(compiler) = std::env::current_exe() {
+        command.env(COMPILER, compiler);
+    }
     command
 }
 
