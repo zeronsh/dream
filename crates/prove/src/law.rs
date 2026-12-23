@@ -183,10 +183,6 @@ fn member<'p>(sh: &'p Shared<'p>, def: DefId, family: &[DefId]) -> Option<(Membe
     if !sh.info(def).inline && !(lemma && crate::shared::simple(b, b.value.0, true)) {
         return None;
     }
-    let by_trait = |x: &Expr| matches!(x.kind, ExprKind::Call { callee: Callee::Trait { method, args, .. }, .. } if sh.may_run(method, args).iter().any(|d| family.contains(d)));
-    if b.exprs.raw.iter().any(by_trait) {
-        return None;
-    }
     let mut o = Ops::new(sh);
     o.bounds = sig.generics.bounds.clone();
     let mut fr = Frame::new(def, b, &[]);

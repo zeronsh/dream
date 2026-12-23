@@ -1,0 +1,9 @@
+8: E0705 cannot prove that `one` terminates
+17: E0705 cannot prove that `again` terminates
+20: E0705 cannot prove that `weight` terminates
+23: E0705 cannot prove that `weight` terminates
+26: E0705 cannot prove that `weight` terminates
+29: E0705 cannot prove that `counted` terminates
+32: E0705 cannot prove that `steps` terminates
+36: E0705 cannot prove that `steps` terminates
+40: E0705 cannot prove that `two` terminates

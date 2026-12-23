@@ -1092,14 +1092,17 @@ impl<'p> Ops<'p> {
         self.fact(f);
     }
 
-    pub fn call(&mut self, def: DefId, targs: Tys, args: &[T], ret: Ty) -> T {
-        let p = self.sh.p;
+    pub fn watched(&mut self, def: DefId, args: &[T]) {
         if self.watch.as_ref().is_some_and(|w| w.family.contains(&def)) {
             let path = self.path.clone();
             let path = self.ar.and(&path);
             let w = self.watch.as_mut().unwrap();
             w.calls.push(Watched { to: def, path, args: args.to_vec(), in_a_step: w.in_a_step });
         }
+    }
+    pub fn call(&mut self, def: DefId, targs: Tys, args: &[T], ret: Ty) -> T {
+        let p = self.sh.p;
+        self.watched(def, args);
         let Some(sig) = p.fns.get(&def) else {
             let k = self.kind(ret);
             return self.app(Key::Fn(def, targs), args, k);
