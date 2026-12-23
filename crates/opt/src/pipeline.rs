@@ -22,6 +22,7 @@ pub const ALL: &[Pass] = &[
     dce::DCE,
     inline::INLINE,
     inline::UNFOLD,
+    inline::INLINE_HEADS,
     laws::LAWS,
     calls::CALLS,
     calls::HOIST_CALLS,
@@ -152,6 +153,9 @@ fn inline_calls(b: &mut Body) {
         if !b.run(inline::INLINE) {
             break;
         }
+        b.run_all(TIDY);
+    }
+    if b.quick_ways && b.run(inline::INLINE_HEADS) {
         b.run_all(TIDY);
     }
 }

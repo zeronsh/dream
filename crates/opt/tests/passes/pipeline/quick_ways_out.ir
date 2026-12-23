@@ -1,0 +1,57 @@
+func @compare(v0: i64, v1: ptr, v2: i64, v3: ptr) -> b1 {
+b0:
+  v4 = cmp.eq v0, v2
+  br v4, b1, b2
+b2:
+  v5 = cmp.ult v0, v2
+  ret v5
+b1:
+  v6 = iconst.i64 0
+  jump b3(v6)
+b3(v7: i64):
+  v8 = addr v1 + v7 * 1 + 0
+  v9 = addr v3 + v7 * 1 + 0
+  v10 = load.i8 v8 + 0 align 1
+  v11 = load.i8 v9 + 0 align 1
+  v12 = cmp.eq v10, v11
+  br v12, b4, b5
+b5:
+  v13 = cmp.ult v10, v11
+  ret v13
+b4:
+  v14 = iconst.i64 1
+  v15 = add v7, v14
+  v16 = cmp.ult v15, v0
+  br v16, b3(v15), b6
+b6:
+  v17 = load.i64 v1 + 64 align 8
+  v18 = load.i64 v3 + 64 align 8
+  v19 = mul v17, v18
+  v20 = udiv v19, v0
+  v21 = xor v20, v18
+  v22 = sub v21, v17
+  v23 = lshr v22, v2
+  v24 = urem v23, v18
+  v25 = cmp.ult v24, v2
+  ret v25
+}
+
+func @smallest(v0: ptr, v1: ptr, v2: ptr) -> i64 export {
+b0:
+  v3 = load.i64 v0 + 0 align 8
+  v4 = load.i64 v1 + 0 align 8
+  v5 = load.i64 v2 + 0 align 8
+  v6 = call @compare(v3, v0, v4, v1)
+  v7 = call @compare(v4, v1, v5, v2)
+  v8 = call @compare(v3, v0, v5, v2)
+  v9 = call @compare(v5, v2, v3, v0)
+  v10 = call @compare(v5, v2, v4, v1)
+  v11 = call @compare(v4, v1, v3, v0)
+  v12 = select v6, v3, v4
+  v13 = select v7, v12, v5
+  v14 = select v8, v13, v3
+  v15 = select v9, v14, v4
+  v16 = select v10, v15, v5
+  v17 = select v11, v16, v12
+  ret v17
+}

@@ -1,4 +1,5 @@
 pub mod graph;
+pub mod heads;
 pub mod inline;
 pub mod merge;
 pub mod reach;

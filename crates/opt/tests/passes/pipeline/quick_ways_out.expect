@@ -1,0 +1,164 @@
+
+func @compare(v0: i64, v1: ptr, v2: i64, v3: ptr) -> b1 {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  v6 = iconst.i64 -1
+  v7 = iconst.i64 8
+  v8 = iconst.i64 7
+  v9 = iconst.i64 -8
+  v10 = cmp.eq v0, v2
+  br v10, b1, b20
+b1:
+  v11 = add v0, v6
+  v12 = cmp.ugt v0, v5
+  v13 = select v12, v11, v4
+  v14 = add v13, v5
+  v15 = cmp.ugt v14, v8
+  v16 = and v14, v9
+  br v15, b2, b14(v4) likely
+b2:
+  jump b3(v4)
+b3(v17: i64):
+  v18 = addr v1 + v17 * 1 + 0
+  v19 = addr v3 + v17 * 1 + 0
+  v20 = load.i8 v18 + 0 align 1
+  v21 = load.i8 v19 + 0 align 1
+  v22 = cmp.eq v20, v21
+  br v22, b4, b13(v20, v21)
+b4:
+  v23 = load.i8 v18 + 1 align 1
+  v24 = load.i8 v19 + 1 align 1
+  v25 = cmp.eq v23, v24
+  br v25, b5, b13(v23, v24)
+b5:
+  v26 = load.i8 v18 + 2 align 1
+  v27 = load.i8 v19 + 2 align 1
+  v28 = cmp.eq v26, v27
+  br v28, b6, b13(v26, v27)
+b6:
+  v29 = load.i8 v18 + 3 align 1
+  v30 = load.i8 v19 + 3 align 1
+  v31 = cmp.eq v29, v30
+  br v31, b7, b13(v29, v30)
+b7:
+  v32 = load.i8 v18 + 4 align 1
+  v33 = load.i8 v19 + 4 align 1
+  v34 = cmp.eq v32, v33
+  br v34, b8, b13(v32, v33)
+b8:
+  v35 = load.i8 v18 + 5 align 1
+  v36 = load.i8 v19 + 5 align 1
+  v37 = cmp.eq v35, v36
+  br v37, b9, b13(v35, v36)
+b9:
+  v38 = load.i8 v18 + 6 align 1
+  v39 = load.i8 v19 + 6 align 1
+  v40 = cmp.eq v38, v39
+  br v40, b10, b13(v38, v39)
+b10:
+  v41 = load.i8 v18 + 7 align 1
+  v42 = load.i8 v19 + 7 align 1
+  v43 = cmp.eq v41, v42
+  br v43, b11, b13(v41, v42)
+b11:
+  v44 = add v17, v7
+  v45 = cmp.ne v16, v44
+  br v45, b3(v44), b12 likely
+b12:
+  v46 = cmp.eq v14, v16
+  br v46, b17, b14(v44) likely
+b13(v47: i8, v48: i8):
+  jump b19(v47, v48)
+b14(v49: i64):
+  jump b15(v49)
+b15(v50: i64):
+  v51 = addr v1 + v50 * 1 + 0
+  v52 = addr v3 + v50 * 1 + 0
+  v53 = load.i8 v51 + 0 align 1
+  v54 = load.i8 v52 + 0 align 1
+  v55 = cmp.eq v53, v54
+  br v55, b16, b18
+b16:
+  v56 = add v50, v5
+  v57 = cmp.ult v56, v0
+  br v57, b15(v56), b17
+b17:
+  v58 = load.i64 v1 + 64 align 8
+  v59 = load.i64 v3 + 64 align 8
+  v60 = mul v58, v59
+  v61 = udiv v60, v0
+  v62 = xor v59, v61
+  v63 = sub v62, v58
+  v64 = lshr v63, v2
+  v65 = urem v64, v59
+  v66 = cmp.ult v65, v2
+  ret v66
+b18:
+  jump b19(v53, v54)
+b19(v67: i8, v68: i8):
+  v69 = cmp.ult v67, v68
+  ret v69
+b20:
+  v70 = cmp.ult v0, v2
+  ret v70
+}
+
+func @smallest(v0: ptr, v1: ptr, v2: ptr) -> i64 export {
+b0:
+  v3 = load.i64 v0 + 0 align 8
+  v4 = load.i64 v1 + 0 align 8
+  v5 = load.i64 v2 + 0 align 8
+  v6 = cmp.eq v3, v4
+  br v6, b1, b2
+b1:
+  v7 = call @compare(v3, v0, v4, v1)
+  jump b3(v7)
+b2:
+  v8 = cmp.ult v3, v4
+  jump b3(v8)
+b3(v9: b1):
+  v10 = cmp.eq v4, v5
+  br v10, b4, b5
+b4:
+  v11 = call @compare(v4, v1, v5, v2)
+  jump b6(v11)
+b5:
+  v12 = cmp.ult v4, v5
+  jump b6(v12)
+b6(v13: b1):
+  v14 = cmp.eq v3, v5
+  br v14, b7, b8
+b7:
+  v15 = call @compare(v3, v0, v5, v2)
+  v16 = call @compare(v5, v2, v3, v0)
+  jump b9(v16, v15)
+b8:
+  v17 = cmp.ult v3, v5
+  v18 = cmp.ult v5, v3
+  jump b9(v18, v17)
+b9(v19: b1, v20: b1):
+  br v10, b10, b11
+b10:
+  v21 = call @compare(v5, v2, v4, v1)
+  jump b12(v21)
+b11:
+  v22 = cmp.ult v5, v4
+  jump b12(v22)
+b12(v23: b1):
+  br v6, b13, b14
+b13:
+  v24 = call @compare(v4, v1, v3, v0)
+  jump b15(v24)
+b14:
+  v25 = cmp.ult v4, v3
+  jump b15(v25)
+b15(v26: b1):
+  v27 = select v9, v3, v4
+  v28 = select v13, v27, v5
+  v29 = select v20, v28, v3
+  v30 = select v19, v29, v4
+  v31 = select v23, v30, v5
+  v32 = select v26, v31, v27
+  ret v32
+}

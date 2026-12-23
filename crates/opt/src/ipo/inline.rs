@@ -1,9 +1,11 @@
+use super::heads;
 use super::summarize::Cost;
 use crate::pm::{Body, Change, Pass, Read};
 use dream_base::FxHashMap;
 use dream_ir::*;
 
-pub const INLINE: Pass = Pass { name: "inline", run };
+pub const INLINE: Pass = Pass { name: "inline", run: |b| run(b, false) };
+pub const INLINE_HEADS: Pass = Pass { name: "inline-heads", run: |b| run(b, true) };
 
 pub const UNFOLD: Pass = Pass { name: "unfold-recursion", run: unfold };
 
@@ -38,7 +40,7 @@ struct Site {
     depth: u32,
 }
 
-fn run(body: &mut Body) -> Change {
+fn run(body: &mut Body, only_heads: bool) -> Change {
     let cx = body.cx;
     let Some(inliner) = cx.inliner else { return Change::None };
     let mut calls = false;
@@ -61,6 +63,7 @@ fn run(body: &mut Body) -> Change {
     let cfg = body.cfg();
     let loops = body.loops();
     let mut sites = vec![];
+    let mut quick_ways = false;
     let mut size = body.f.live_insts();
     let limit = (size * 4).max(MAX_GROWTH);
     let limit_in_circles = (size + size / 4).max(MAX_IN_CIRCLES);
@@ -81,14 +84,17 @@ fn run(body: &mut Body) -> Change {
                 return;
             }
             cx.read(Read::Cost(g));
-            let n = cost.live;
+            let n = if only_heads { cost.head.unwrap_or(0) as usize } else { cost.live };
             if cost.recursive && size + n > limit_in_circles {
                 return;
             }
             let place = Place { cold: bd.cold, depth, full: size + n > limit, calls: times.get(&g).copied().unwrap_or(1) };
-            if worthwhile(&body.f, cx, g, cost, args, &place) {
+            let chosen = if only_heads { quick_ways_help(cx, g, cost, &place) } else { worthwhile(&body.f, cx, g, cost, args, &place) };
+            if chosen {
                 size += n;
                 sites.push(Site { block: b, at, callee: g, depth });
+            } else {
+                quick_ways |= quick_ways_help(cx, g, cost, &place);
             }
         };
         for (at, i) in bd.insts.iter().enumerate() {
@@ -105,13 +111,17 @@ fn run(body: &mut Body) -> Change {
             }
         }
     }
+    body.quick_ways = quick_ways;
     if sites.is_empty() {
         return Change::None;
     }
     let claims_hold = !cfg.has_loops_with_several_entries();
+    let mut cut: FxHashMap<FuncId, Function> = FxHashMap::default();
     for s in sites.iter().rev() {
         cx.read(Read::Body(s.callee));
-        splice(&mut body.f, inliner.finished.body(s.callee).expect("a function that is copied is finished"), s, claims_hold);
+        let whole = inliner.finished.body(s.callee).expect("a function that is copied is finished");
+        let g = if only_heads { cut.entry(s.callee).or_insert_with(|| heads::cut(whole, s.callee)) } else { whole };
+        splice(&mut body.f, g, s, claims_hold);
     }
     Change::Cfg
 }
@@ -157,7 +167,12 @@ fn fixed_size(m: &Module, g: FuncId, cost: &Cost) -> i64 {
 
 pub fn is_too_large(m: &Module, g: FuncId, cost: &Cost) -> bool {
     let most: i64 = cost.gains.iter().map(|g| (g.constant + g.func).max(g.slot) as i64).sum();
-    m.decls[g].attrs.inline != Inline::Always && fixed_size(m, g, cost) - most > ONLY_SITE
+    cost.head.is_none() && m.decls[g].attrs.inline != Inline::Always && fixed_size(m, g, cost) - most > ONLY_SITE
+}
+
+fn quick_ways_help(cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, at: &Place) -> bool {
+    let attrs = &cx.m.decls[g].attrs;
+    cost.head.is_some() && attrs.inline == Inline::Auto && !(cost.recursive || at.cold || attrs.cold || at.full)
 }
 
 fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args: dream_base::List<Value>, at: &Place) -> bool {
