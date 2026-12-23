@@ -142,7 +142,7 @@ impl Solver {
             for k in 0..args.min(ar.args(self.eg.nodes[j as usize].t).len()) {
                 let (a, b) = (self.eg.node_arg(i, k), self.eg.node_arg(j, k));
                 if self.eg.root(a) != self.eg.root(b) && vals[a as usize].is_some() && vals[a as usize] == vals[b as usize] {
-                    out.push(Lemma::Split(ar.eq_raw(self.eg.nodes[a as usize].t, self.eg.nodes[b as usize].t), true));
+                    out.push(Lemma::Split(ar.eq_raw(self.eg.nodes[a as usize].t, self.eg.nodes[b as usize].t), false));
                 }
             }
         }
