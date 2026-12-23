@@ -1,11 +1,12 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
     addr_of, addr_of_mut, fn_addr, int_to_ptr, mut_slice_from_raw, on_macos, on_windows, ptr_set,
-    slice_from_raw, slice_ptr
+    simd_load, slice_from_raw, slice_ptr, str_from_bytes
 }
 use std.map.Map
 use std.option.Option
 use std.path.{file_name, join, parent}
+use std.rand.Random
 use std.ring.{
     ALLOCATE, AT_ITS_PLACE, A_FOLDER, CREATE_FOLDER, CUT, DESCRIBE, DESCRIBE_LINK, HERE, CLONE,
     COPY, HERE_AS_LENGTH, LIST, LIST_ATTRIBUTES, LONGEST, MAKE_HOLE, MAKE_LINK, MAKE_NAME,
@@ -14,8 +15,8 @@ use std.ring.{
     SET_TIMES, SPACE, SYNC, TARGET_OF_LINK, WRITE, WRITE_ATTRIBUTE, WRITE_PARTS
 }
 use std.process.{OsProc, no_shell}
-use std.rt.{blamed, c_str, env_block, keep_blame, map_memory, unmap_memory}
-use std.str.is_utf8
+use std.rt.{blamed, c_str, env_block, keep_blame, map_memory, text_of_system, unmap_memory}
+use std.str.{is_utf8, utf8_prefix}
 use std.space.{LONGEST_PATH, SystemPath}
 use std.room.Space as Blank
 use std.string.String
@@ -864,13 +865,80 @@ pub service Fs {
 }
 
 const BLOCK: usize = 65536
+const ROOM_FOR_A_START: usize = 4096
+
+fn read_block(file: File, mut spare: [u8], known: usize) -> usize
+    needs Fs
+    fails IoError
+    ensures result <= spare.len
+{
+    let room = min(spare.len, BLOCK)
+    if known < room && !Fs.only_fills() { spare[known..room].fill(0) }
+    Fs.read(file, mut spare[..room])?
+}
 
 @sealed
 pub linear struct Reader {
     file: File
     block: Vec<u8>
-    at: usize
+    place: Place
     filled: usize
+}
+
+struct Place {
+    at: usize = 0
+    checked: usize = 0
+    ends: u64 = 0
+    base: usize = 0
+    searched: usize = 0
+    verified: bool = false
+}
+
+const STRIDE: usize = 64
+
+@inline
+fn newlines(held: [u8], at: usize) -> u64
+    requires at <= held.len && held.len - at >= STRIDE
+{
+    let p = slice_ptr(held).add(at)
+    let newline: Simd<u8, 32> = Simd.splat(b'\n')
+    let low = simd_load<u8, 32>(p).lanes_eq(newline).mask() as u64
+    let high = simd_load<u8, 32>(p.add(32)).lanes_eq(newline).mask() as u64
+    low | high << 32
+}
+
+@inline
+fn next_line(held: [u8], mut place: Place) -> Option<(usize, usize)>
+    ensures result is Some(r) implies r.0 <= r.1 && r.1 < held.len
+{
+    var (ends, base, searched) = (place.ends, place.base, place.searched)
+    while ends == 0 {
+        if searched >= place.checked || held.len < STRIDE || searched >= held.len { return None }
+        let left = held.len - searched
+        if left >= STRIDE {
+            base = searched
+            ends = newlines(held, base)
+            searched += STRIDE
+        } else {
+            base = held.len - STRIDE
+            ends = newlines(held, base) >> (STRIDE - left) as u32 << (STRIDE - left) as u32
+            searched = held.len
+        }
+    }
+    let end = base +% ends.trailing_zeros() as usize
+    let start = place.at
+    if end >= place.checked || end >= held.len || start > end { return None }
+    place.ends = ends & (ends -% 1)
+    place.base = base
+    place.searched = searched
+    place.at = end + 1
+    Some((start, if end > start && held[end - 1] == b'\r' { end - 1 } else { end }))
+}
+
+fn verify(held: [u8], mut place: Place) {
+    if place.verified { return }
+    let at = min(place.at, held.len)
+    place = Place { at, searched: at, verified: true, checked: at + utf8_prefix(held[at..]) }
 }
 
 impl Reader {
@@ -879,49 +947,89 @@ impl Reader {
         fails IoError
     {
         let file = Fs.open(path)?
-        Reader { file: move file, block: Vec.with_capacity(BLOCK), at: 0, filled: 0 }
+        Reader.over(move file)
     }
-    fn refill(mut self) -> bool
-        needs Fs
-        fails IoError
+    pub fn over(move file: File) -> Reader
+        needs Alloc
     {
-        self.at = 0
-        self.block.clear()
-        let room = self.block.capacity()
-        if self.filled < room && !Fs.only_fills() {
-            self.block.spare_slice().fill(0)
-            self.filled = room
+        Reader {
+            file: move file,
+            block: Vec.with_capacity(BLOCK + ROOM_FOR_A_START),
+            place: Place {},
+            filled: 0
         }
-        let n = Fs.read(self.file, mut self.block.spare_slice())?
-        self.block.set_len(n)
-        self.filled = max(self.filled, n)
-        n > 0
     }
-    pub fn read(mut self, mut into: [u8]) -> usize
-        needs Fs
-        fails IoError
-    {
-        if self.at == self.block.len && !self.refill()? { return 0 }
-        let n = min(into.len, self.block.len - self.at)
-        into[..n].copy_from(self.block[self.at..self.at + n])
-        self.at += n
-        n
-    }
-    pub fn read_line(mut self, mut line: String) -> bool
+    fn refill(mut self) -> usize
         needs Fs, Alloc
         fails IoError
     {
-        line.clear()
-        var any = false
-        loop {
-            if self.at == self.block.len && !self.refill()? { break }
-            any = true
-            let (used, done) = take_line(self.block[self.at..], mut line)
-            self.at += used
-            if done { break }
+        let at = min(self.place.at, self.block.len)
+        let left = self.block.len - at
+        if at > 0 { self.block.drain_front(at) }
+        self.place = Place {}
+        if self.block.capacity() - left < BLOCK / 2 {
+            self.block.reserve(max(left, BLOCK))
+            self.filled = left
         }
-        finish_line(mut line)?
-        any
+        let known = max(self.filled, left) - left
+        if !Fs.only_fills() { self.filled = max(self.filled, left + BLOCK) }
+        let n = read_block(self.file, mut self.block.spare_slice(), known)?
+        self.block.set_len(left + n)
+        self.filled = max(self.filled, left + n)
+        n
+    }
+    pub fn read(mut self, mut into: [u8]) -> usize
+        needs Fs, Alloc
+        fails IoError
+    {
+        if self.place.at >= self.block.len && self.refill()? == 0 { return 0 }
+        let at = self.place.at
+        let n = min(into.len, self.block.len - at)
+        into[..n].copy_from(self.block[at..at + n])
+        self.place = Place { at: at + n }
+        n
+    }
+    @inline
+    pub fn read_line(mut self) -> Option<str> from self
+        needs Fs, Alloc
+        fails IoError
+    {
+        let found = next_line(self.block, mut self.place)
+        let (start, end) = if found is Some(line) { line } else { self.look_further()? }
+        if end == usize.MAX { return None }
+        Some(str_from_bytes(self.block[start..end]))
+    }
+    @cold
+    @noinline
+    fn look_further(mut self) -> (usize, usize)
+        needs Fs, Alloc
+        fails IoError
+    {
+        var searched = min(self.place.at, self.block.len)
+        loop {
+            let ended = if self.block[searched..].find(b'\n') is Some(i) {
+                verify(self.block, mut self.place)
+                if next_line(self.block, mut self.place) is Some(line) { return line }
+                return self.judge(searched + i, 1)?
+            } else {
+                searched = self.block.len - self.place.at
+                self.refill()? == 0
+            }
+            if ended {
+                if self.block.is_empty() { return (0, usize.MAX) }
+                return self.judge(self.block.len, 0)?
+            }
+        }
+    }
+    fn judge(mut self, end: usize, after: usize) -> (usize, usize)
+        fails IoError
+    {
+        let start = self.place.at
+        self.place.at = end + after
+        let line = self.block[start..end]
+        let line = if line.last() == Some(b'\r') { line[..line.len - 1] } else { line }
+        if !is_utf8(line) { fail NotText }
+        (start, start + line.len)
     }
     pub fn close(move self)
         needs Fs
@@ -1815,28 +1923,43 @@ impl Fs for OsFs {
         needs Alloc
         fails IoError
     {
-        var found: Vec<DirEntry> = []
-        for entry in self.entries_raw(path.bytes())?.into_iter() {
-            found.push(DirEntry { name: String.from_utf8_lossy(move entry.name), kind: entry.kind })
-        }
-        found
+        let all = listing_of(path.bytes())?
+        var entries: Vec<DirEntry> = Vec.with_capacity(all.found.len)
+        for f in all.found { entries.push(DirEntry { name: all.text_of(f), kind: f.kind }) }
+        entries
     }
     fn entries_raw(self, path: [u8]) -> Vec<RawEntry>
         needs Alloc
         fails IoError
     {
-        let buffer = SystemPath.of(path)?
-        let fd = run_on(Request {
-            code: OPEN,
-            fd: HERE,
-            at: buffer.address(),
-            flags: sys.flags_for_folders()
-        })?
+        let all = listing_of(path)?
+        var entries: Vec<RawEntry> = Vec.with_capacity(all.found.len)
+        for f in all.found {
+            entries.push(RawEntry { name: all.name_of(f).to_vec(), kind: f.kind })
+        }
+        entries
+    }
+    fn list(self, path: str) -> Vec<String>
+        needs Alloc
+        fails IoError
+    {
+        let all = listing_of(path.bytes())?
+        var names: Vec<String> = Vec.with_capacity(all.found.len)
+        for f in all.found { names.push(all.text_of(f)) }
+        names
+    }
+    fn walk(self, path: str) -> Vec<String>
+        needs Alloc
+        fails IoError
+    {
+        let fd = open_listing(path.bytes())?
         defer sys.close(fd)
-        var found: Vec<RawEntry> = []
-        read_entries(fd, mut found)?
-        found.sort_by(|a, b| a.name.cmp(b.name))
-        found
+        var tour = Tour {}
+        tour.path.extend(path.bytes())
+        tour.path.push(b'/')
+        tour.visit(fd as i32, 1)?
+        if !tour.listing.is_text { tour.files.sort() }
+        move tour.files
     }
 }
 
@@ -1912,8 +2035,9 @@ impl Removal {
         loop {
             let n = run(Request { code: LIST, fd, at: block, len: LISTING_BYTES })?
             var at = block
+            var entry = block
             while at < block + n {
-                let entry = at
+                entry = at
                 at += sys.size_of_entry(entry)
                 if sys.is_left_empty(entry) { continue }
                 let place = sys.name_of_entry(entry)
@@ -1924,7 +2048,7 @@ impl Removal {
                     self.levels[top].folders.push(0)
                 }
             }
-            if n == 0 || sys.was_the_end(block, LISTING_BYTES) { return }
+            if n == 0 || sys.was_the_end(block, LISTING_BYTES, n, entry) { return }
         }
     }
     fn return_above(mut self) -> usize
@@ -2029,29 +2153,170 @@ pub fn number_of_account(name: str, is_group: bool) -> Option<u32>
 
 const LISTING_BYTES: usize = 32768
 
-fn read_entries(fd: usize, mut found: Vec<RawEntry>)
+struct Found {
+    key: u64
+    at: u32
+    len: u16
+    kind: FileKind
+}
+
+struct Listing {
+    names: Vec<u8> = []
+    found: Vec<Found> = []
+    is_text: bool = true
+    for_paths: bool = false
+}
+
+@inline
+fn key_of(name_at: usize, len: usize, is_folder: bool) -> u64 {
+    let start = int_to_ptr<u64>(name_at).load()
+    if len >= 8 { return start.swap_bytes() }
+    let bits = 8 * len as u32
+    let end = if is_folder { b'/' as u64 << bits } else { 0 }
+    (start & ((1u64 << bits) - 1) | end).swap_bytes()
+}
+
+impl Listing {
+    fn name_of(self, f: Found) -> [u8] {
+        let at = f.at as usize
+        let has_slash = self.for_paths && f.kind is Directory
+        self.names[at..at + f.len as usize - has_slash as usize]
+    }
+    fn text_of(self, f: Found) -> String
+        needs Alloc
+    {
+        if self.is_text { return String { bytes: self.name_of(f).to_vec() } }
+        String.from_utf8_lossy(self.name_of(f).to_vec())
+    }
+    fn read(mut self, fd: i32)
+        needs Alloc
+        fails IoError
+    {
+        var block: Blank<u64, 4097> = Blank.new()
+        let base = block.start().address()
+        let (first, start) = (self.found.len, self.names.len)
+        if first == 0 {
+            self.names.reserve(4096)
+            self.found.reserve(128)
+        }
+        loop {
+            let n = run(Request { code: LIST, fd, at: base, len: LISTING_BYTES })?
+            int_to_ptr<u64>(base + n).store(0)
+            var at = base
+            var entry = base
+            while at < base + n {
+                entry = at
+                at += sys.size_of_entry(entry)
+                if sys.is_left_empty(entry) { continue }
+                let name_at = sys.name_of_entry(entry)
+                let name = slice_from_raw(int_to_ptr<u8>(name_at), sys.length_of_name(entry))
+                if name.len <= 2 && (name == b"." || name == b"..") { continue }
+                let kind = kind_of_entry(sys.kind_of_entry(entry)) else {
+                    kind_at(fd as usize, name_at)
+                }
+                let place = self.names.len
+                let has_slash = self.for_paths && kind is Directory
+                let key = key_of(name_at, name.len, has_slash)
+                self.names.extend(name)
+                if has_slash { self.names.push(b'/') }
+                let len = self.names.len - place
+                self.names.push(0)
+                self.found.push(Found { key, at: place as u32, len: len as u16, kind })
+            }
+            if n == 0 || sys.was_the_end(base, LISTING_BYTES, n, entry) { break }
+        }
+        if !is_utf8(self.names[start..]) { self.is_text = false }
+        let names = self.names.as_slice()
+        let last = self.found.len
+        if last - first > 1 && self.found[first].key > self.found[last - 1].key {
+            self.found[first..].reverse()
+        }
+        self.found[first..].sort_by(|a, b| {
+            if a.key != b.key { return a.key.cmp(b.key) }
+            let (x, y) = (a.at as usize, b.at as usize)
+            names[x..x + a.len as usize].cmp(names[y..y + b.len as usize])
+        })
+    }
+}
+
+fn open_listing(path: [u8]) -> usize
+    fails IoError
+{
+    let buffer = SystemPath.of(path)?
+    run_on(Request {
+        code: OPEN,
+        fd: HERE,
+        at: buffer.address(),
+        flags: sys.flags_for_folders()
+    })?
+}
+
+fn listing_of(path: [u8]) -> Listing
     needs Alloc
     fails IoError
 {
-    var block: Blank<u64, 4096> = Blank.new()
-    let base = block.start().address()
-    loop {
-        let n = run(Request { code: LIST, fd: fd as i32, at: base, len: LISTING_BYTES })?
-        if n == 0 { return }
-        var at = base
-        while at < base + n {
-            let entry = at
-            at += sys.size_of_entry(entry)
-            if sys.is_left_empty(entry) { continue }
-            let name_at = int_to_ptr<u8>(sys.name_of_entry(entry))
-            let name = slice_from_raw(name_at, sys.length_of_name(entry))
-            if name == b"." || name == b".." { continue }
-            let kind = kind_of_entry(sys.kind_of_entry(entry)) else {
-                kind_at(fd, sys.name_of_entry(entry))
+    let fd = open_listing(path)?
+    defer sys.close(fd)
+    var all = Listing {}
+    all.read(fd as i32)?
+    all
+}
+
+struct Tour {
+    listing: Listing = Listing { for_paths: true }
+    path: Vec<u8> = []
+    files: Vec<String> = []
+}
+
+impl Tour {
+    fn visit(mut self, fd: i32, depth: usize)
+        needs Alloc
+        fails IoError
+    {
+        let (first, start, above) = (
+            self.listing.found.len,
+            self.listing.names.len,
+            self.path.len
+        )
+        self.listing.read(fd)?
+        for i in first..self.listing.found.len {
+            let f = self.listing.found[i]
+            if f.kind != Directory {
+                let name = self.listing.name_of(f)
+                if self.listing.is_text {
+                    var whole: Vec<u8> = Vec.with_capacity(above + name.len)
+                    whole.extend(self.path)
+                    whole.extend(name)
+                    self.files.push(String { bytes: move whole })
+                } else {
+                    var whole = self.path.clone()
+                    whole.extend(name)
+                    self.files.push(String.from_utf8_lossy(move whole))
+                }
+                continue
             }
-            found.push(RawEntry { name: name.to_vec(), kind })
+            let place = f.at as usize
+            let end = place + f.len as usize
+            self.path.extend(self.listing.names[place..end])
+            let inner = self.open_inside(fd, place, end - 1, depth)?
+            defer sys.close(inner as usize)
+            self.visit(inner, depth + 1)?
+            self.path.truncate(above)
         }
-        if sys.was_the_end(base, LISTING_BYTES) { return }
+        self.listing.found.truncate(first)
+        self.listing.names.truncate(start)
+    }
+    fn open_inside(mut self, fd: i32, place: usize, end: usize, depth: usize) -> i32
+        fails IoError
+    {
+        if depth >= MOST_OPEN_LEVELS { return open_listing(self.path)? as i32 }
+        self.listing.names[end] = 0
+        let at = slice_ptr(self.listing.names).address() + place
+        let inner = attempt_rarely(Request { code: OPEN_FOLDER_INSIDE, fd, at })
+        if inner >= 0 { return inner as i32 }
+        let error = IoError.from_errno(-inner as i32)
+        blame(self.path[..self.path.len - 1], error)
+        fail error
     }
 }
 
@@ -2135,8 +2400,8 @@ pub service In {
 @sealed
 pub struct OsIn {
     buffer: usize = 0
-    at: usize = 0
     end: usize = 0
+    place: Place = Place {}
 }
 
 const IN_BUFFER: usize = 65536
@@ -2146,13 +2411,13 @@ impl OsIn {
         fails IoError
     {
         if self.buffer == 0 { self.buffer = map_memory(IN_BUFFER) }
-        self.at = 0
+        self.place = Place {}
         self.end = 0
         self.end = retrying(|| sys.read(0, self.buffer, IN_BUFFER))?
         self.end > 0
     }
     fn held(self) -> [u8] {
-        slice_from_raw(int_to_ptr<u8>(self.buffer + self.at), self.end - self.at)
+        slice_from_raw(int_to_ptr<u8>(self.buffer), self.end)
     }
 }
 
@@ -2177,7 +2442,7 @@ impl In for OsIn {
     fn read(mut self, mut into: [u8]) -> usize
         fails IoError
     {
-        if self.at == self.end {
+        if self.place.at == self.end {
             if into.len >= IN_BUFFER {
                 let (at, len) = (slice_ptr(into).address(), into.len)
                 let n = retrying(|| sys.read(0, at, len))?
@@ -2186,9 +2451,10 @@ impl In for OsIn {
             }
             if !self.refill()? { return 0 }
         }
-        let n = min(into.len, self.end - self.at)
-        into[..n].copy_from(self.held()[..n])
-        self.at += n
+        let at = self.place.at
+        let n = min(into.len, self.end - at)
+        into[..n].copy_from(self.held()[at..at + n])
+        self.place = Place { at: at + n }
         n
     }
     fn read_line(mut self, mut line: String) -> bool
@@ -2196,12 +2462,21 @@ impl In for OsIn {
         fails IoError
     {
         line.clear()
+        for _ in 0..2 {
+            let held = self.held()
+            if next_line(held, mut self.place) is Some((start, end)) {
+                line.bytes.extend(held[start..end])
+                return true
+            }
+            verify(held, mut self.place)
+        }
         var any = false
         loop {
-            if self.at == self.end && !self.refill()? { break }
+            if self.place.at == self.end && !self.refill()? { break }
             any = true
-            let (used, done) = take_line(self.held(), mut line)
-            self.at += used
+            let at = self.place.at
+            let (used, done) = take_line(self.held()[at..], mut line)
+            self.place = Place { at: at + used, verified: self.place.verified }
             if done { break }
         }
         finish_line(mut line)?
@@ -2263,20 +2538,24 @@ impl Env for OsEnv {
             }
             return None
         }
-        if name.contains('=') || name.contains('\0') { return None }
-        let block = env_block()
-        var i = 0usize
-        while block.add(i).load() != 0 {
-            if value_of(block.add(i).load(), name.bytes()) is Some(at) { return Some(c_str(at)) }
-            i += 1
+        for b in name.bytes() { if b == b'=' || b == 0 { return None } }
+        if name.is_empty() { return None }
+        let first = name.bytes()[0]
+        var place = env_block()
+        loop {
+            let entry = place.load()
+            if entry == 0 { return None }
+            if int_to_ptr<u8>(entry).load() == first && value_of(entry, name.bytes()) is Some(at) {
+                return Some(text_of_system(at))
+            }
+            place = place.add(1)
         }
-        None
     }
     fn all(self) -> Iter<(str, str)> {
         let block = env_block()
         var i = 0usize
         while block.add(i).load() != 0 {
-            if c_str(block.add(i).load()).split_once('=') is Some(pair) { yield pair }
+            if text_of_system(block.add(i).load()).split_once('=') is Some(pair) { yield pair }
             i += 1
         }
     }
@@ -2768,6 +3047,181 @@ fn exercise_folders(root: str)
     expect !Fs.exists("{root}/a/x.bin") && try Fs.remove_all("{root}/log") is Err(NotFound)
 }
 
+struct InPieces {
+    text: Vec<u8>
+    at: usize = 0
+    most: usize
+}
+
+impl Fs for InPieces {
+    fn open(self, path: str, mode: Mode) -> File
+        fails IoError
+    {
+        File { fd: 0 }
+    }
+    fn close(self, move file: File) { let File { fd: _ } = move file }
+    fn read(mut self, file: File, mut into: [u8]) -> usize
+        fails IoError
+    {
+        let n = min(min(self.most, into.len), self.text.len - self.at)
+        into[..n].copy_from(self.text[self.at..self.at + n])
+        self.at += n
+        n
+    }
+    fn write(self, file: File, bytes: [u8]) -> usize
+        fails IoError
+    {
+        fail NotSupported
+    }
+    fn seek(self, file: File, position: u64)
+        fails IoError
+    {}
+    fn info(self, path: str) -> Info
+        fails IoError
+    {
+        fail NotFound
+    }
+    fn size(self, file: File) -> u64
+        fails IoError
+    {
+        0
+    }
+    fn sync(self, file: File)
+        fails IoError
+    {}
+    fn remove(self, path: str)
+        fails IoError
+    {}
+    fn rename(self, from: str, to: str)
+        fails IoError
+    {}
+    fn create_dir(self, path: str)
+        fails IoError
+    {}
+    fn remove_dir(self, path: str)
+        fails IoError
+    {}
+    fn entries(self, path: str) -> Vec<DirEntry>
+        needs Alloc
+        fails IoError
+    {
+        []
+    }
+}
+
+fn some_text(seed: u64, longest: u64, is_poor: bool) -> Vec<u8>
+    needs Alloc
+    requires longest > 0
+{
+    provide Rand = Random.new(seed)
+    let pieces = [
+        b"a",
+        b"\r",
+        b"\xc3\xa9",
+        b"\xe2\x82\xac",
+        b"\xf0\x9f\x98\x80",
+        b"some longer text",
+        b"\xff",
+        b"\xe2\x82"
+    ]
+    var text: Vec<u8> = []
+    for _ in 0..Rand.below(300) {
+        for _ in 0..Rand.below(longest) {
+            text.extend(pieces[Rand.below(if is_poor { 8 } else { 6 }) as usize])
+        }
+        if Rand.below(4) == 0 { text.push(b'\r') }
+        text.push(b'\n')
+    }
+    if Rand.below(2) == 0 { text.extend(pieces[Rand.below(8) as usize]) }
+    text
+}
+
+fn told_by_line(text: [u8]) -> Vec<Option<String>>
+    needs Alloc
+{
+    var all: Vec<Option<String>> = []
+    var rest = text
+    while !rest.is_empty() {
+        let end = rest.find(b'\n').or(rest.len)
+        let line = rest[..end]
+        all.push(String.from_utf8(line.strip_suffix(b"\r").or(line).to_vec()))
+        rest = rest[min(end + 1, rest.len)..]
+    }
+    all
+}
+
+test "lines are the same whatever pieces they come in" {
+    for seed in 0..120u64 {
+        let text = some_text(seed, [3, 12, 40, 9000][seed as usize % 4], seed % 3 == 0)
+        let expected = told_by_line(text)
+        for most in [1usize, 7, 63, 64, 65, 5000, 1 << 20] {
+            if text.len / most > 20000 { continue }
+            provide Fs = InPieces { text: text.clone(), most }
+            var from = Reader.open("text")?
+            defer from.close()
+            for line in expected {
+                match try from.read_line() {
+                    Ok(Some(found)) => expect line is Some(l) && l == found
+                    Ok(None) => expect false
+                    Err(e) => expect e is NotText && line is None
+                }
+            }
+            expect from.read_line()? is None && from.read_line()? is None
+        }
+    }
+}
+
+test "a walk is in the order of the paths, and a listing in the order of the names" {
+    provide Fs = OsFs {}
+    let root = place_for_test("std-order")
+    let folders = ["a", "a/z", "a.b", "b", "b/empty", "long-name-of-a-folder", "a/z/y"]
+    let files = [
+        "a-b",
+        "a/x",
+        "a/z/1",
+        "a/z-1",
+        "a/z/y/deep",
+        "a.b/file",
+        "a0",
+        "long-name-of-a-file",
+        "long-name-of-a-folder/long-name-of-a-file",
+        "long-name-of-a-folder.txt",
+        "b/caf\u{e9}"
+    ]
+    Fs.create_dir(root)?
+    defer Fs.remove_all(root) else {}
+    for f in folders { Fs.create_dir("{root}/{f}")? }
+    for f in files { Fs.save("{root}/{f}", b"")? }
+    var paths: Vec<String> = files.iter().map(|f| "{root}/{f}".to_string()).collect()
+    paths.sort()
+    expect Fs.walk(root)? == paths
+    let own = [
+        "a", "a-b", "a.b", "a0", "b", "long-name-of-a-file", "long-name-of-a-folder",
+        "long-name-of-a-folder.txt"
+    ]
+    expect Fs.list(root)?.iter().map(|n| n.as_str()).collect() == own
+    expect Fs.entries(root)?.iter().map(|e| e.name.as_str()).collect() == own
+    expect Fs.entries_raw(root.bytes())?.iter().map(|e| e.name.as_slice()).collect() ==
+        own.iter().map(|n| n.bytes()).collect()
+    expect try Fs.walk("{root}/none") is Err(NotFound)
+    var many: Vec<String> = []
+    Fs.create_dir("{root}/many")?
+    for i in 0..3000 {
+        let name: String = "{i * 7919 % 3001}-{"x".repeat(i % 60)}"
+        Fs.save("{root}/many/{name}", b"")?
+        many.push(move name)
+    }
+    many.sort()
+    expect Fs.list("{root}/many")? == many && Fs.walk("{root}/many")?.len == 3000
+    var deep: String = "{root}/deep"
+    for _ in 0..90 {
+        Fs.create_dir(deep)?
+        deep.push_str("/d")
+    }
+    Fs.save(deep, b"")?
+    expect Fs.walk("{root}/deep")? == [deep.clone()]
+}
+
 fn exercise_buffers(path: str)
     needs Fs, Alloc
     fails IoError
@@ -2780,13 +3234,12 @@ fn exercise_buffers(path: str)
     }
     var from = Reader.open(path)?
     defer from.close()
-    var line = String.new()
     var count = 0
-    while from.read_line(mut line)? {
+    while from.read_line()? is Some(line) {
         if count == 20000 { expect line == "last" } else { expect line == "line {count}" }
         count += 1
     }
-    expect count == 20001 && !from.read_line(mut line)?
+    expect count == 20001 && from.read_line()? is None
 }
 
 test "failures have the same names on every system" {

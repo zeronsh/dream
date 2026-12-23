@@ -1,10 +1,11 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, ptr_set, slice_ptr, thread_ptr,
-    watch_table
+    addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_macos, on_windows, ptr_set,
+    slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{map_memory, out_of_memory, remap_memory, unmap_memory}
 use std.memory.{carried, inside, owned}
 use std.rt.panic
+use std.sys
 use std.task.has_company
 use std.traits.{Release, max, min}
 use std.vec.Vec
@@ -41,6 +42,8 @@ const LINE: usize = 64
 const LONG: usize = 1024
 const SPARE: usize = 2
 const LARGEST_SPARE: usize = 67108864
+const LARGEST_AT_REST: usize = 1073741824
+const REST_SLOT: usize = 64
 
 fn add_dedicated(first: ptr<usize>, needed: usize, align: usize, extra: usize) -> ptr<u8> {
     let bytes = dedicated_size_for(needed) + extra
@@ -425,19 +428,58 @@ fn cache_slot(bytes: usize) -> usize {
 }
 
 fn take_chunk(bytes: usize) -> usize {
+    let table = thread_ptr().add(CACHE_WORD).load()
+    if table == 0 { return map_memory(bytes) }
     let class = cache_slot(bytes)
     if class < CACHED_CLASSES && bytes.is_power_of_two() {
-        let table = thread_ptr().add(CACHE_WORD).load()
-        if table != 0 {
-            let head = int_to_ptr<usize>(table).add(class)
-            let chunk = head.load()
-            if chunk != 0 {
-                head.store(int_to_ptr<usize>(chunk).load())
-                return chunk
-            }
+        let head = int_to_ptr<usize>(table).add(class)
+        let chunk = head.load()
+        if chunk != 0 {
+            head.store(int_to_ptr<usize>(chunk).load())
+            return chunk
         }
     }
+    if can_rest(bytes) && wake_rest(int_to_ptr<usize>(table).add(REST_SLOT), bytes) is Some(chunk) {
+        return chunk
+    }
     map_memory(bytes)
+}
+
+fn can_rest(bytes: usize) -> bool {
+    bytes > LARGEST_KEPT && bytes <= LARGEST_AT_REST && bytes % LARGE_PAGE == 0 && !on_windows()
+}
+
+@cold
+@noinline
+fn wake_rest(rest: ptr<usize>, bytes: usize) -> Option<usize> {
+    let chunk = rest.load()
+    if chunk == 0 { return None }
+    let had = rest.add(1).load()
+    rest.store(0)
+    if had == bytes { return Some(chunk) }
+    if !on_macos() {
+        let moved = sys.move_mapping(chunk, had, bytes)
+        if !sys.failed(moved) { return Some(moved as usize) }
+    }
+    unmap_memory(chunk, had)
+    None
+}
+
+@cold
+@noinline
+fn lay_to_rest(chunk: usize, bytes: usize) {
+    if !can_rest(bytes) { return unmap_memory(chunk, bytes) }
+    let rest = cache_table().add(REST_SLOT)
+    if rest.load() != 0 { unmap_memory(rest.load(), rest.add(1).load()) }
+    sys.lend_pages(chunk, bytes)
+    rest.store(chunk)
+    rest.add(1).store(bytes)
+}
+
+fn cache_table() -> ptr<usize> {
+    let word = thread_ptr().add(CACHE_WORD)
+    if word.load() == 0 { word.store(map_memory(4096)) }
+    int_to_ptr<usize>(word.load())
 }
 
 fn has_chunk(bytes: usize) -> bool {
@@ -446,7 +488,9 @@ fn has_chunk(bytes: usize) -> bool {
 }
 
 fn give_large(chunk: usize, bytes: usize) {
-    if bytes <= LARGEST_KEPT { give_chunk(chunk, bytes) } else { unmap_memory(chunk, bytes) }
+    if bytes <= LARGEST_KEPT { return give_chunk(chunk, bytes) }
+    if watch_table().address() != 0 { forget(chunk, bytes) }
+    lay_to_rest(chunk, bytes)
 }
 
 fn keep_chunk(chunk: usize, bytes: usize) {
@@ -466,17 +510,8 @@ fn wipe_bytes(from: usize, to: usize, spoils: bool) {
 fn give_chunk(chunk: usize, bytes: usize) {
     if watch_table().address() != 0 { forget(chunk, bytes) }
     let class = cache_slot(bytes)
-    if class >= CACHED_CLASSES || !bytes.is_power_of_two() {
-        unmap_memory(chunk, bytes)
-        return
-    }
-    let word = thread_ptr().add(CACHE_WORD)
-    var table = word.load()
-    if table == 0 {
-        table = map_memory(4096)
-        word.store(table)
-    }
-    let head = int_to_ptr<usize>(table).add(class)
+    if class >= CACHED_CLASSES || !bytes.is_power_of_two() { return lay_to_rest(chunk, bytes) }
+    let head = cache_table().add(class)
     int_to_ptr<usize>(chunk).store(head.load())
     head.store(chunk)
 }
@@ -494,6 +529,8 @@ pub fn empty_cache() {
             chunk = next
         }
     }
+    let rest = int_to_ptr<usize>(table).add(REST_SLOT)
+    if rest.load() != 0 { unmap_memory(rest.load(), rest.add(1).load()) }
     unmap_memory(table, 4096)
     word.store(0)
 }
@@ -631,7 +668,7 @@ fn unmap_chunks(first: usize) {
     while chunk != 0 {
         let header = int_to_ptr<usize>(chunk)
         let next = header.load()
-        unmap_memory(chunk, header.add(1).load())
+        lay_to_rest(chunk, header.add(1).load())
         chunk = next
     }
 }
@@ -902,6 +939,39 @@ test "a heap that grows and frees long blocks keeps few of them" {
         Alloc.free(p, size, 8)
     }
     for (i, bytes) in sizes.iter().enumerate() { expect chunks_kept(bytes) <= before[i] + 1 }
+}
+
+fn at_rest() -> (usize, usize) {
+    let rest = cache_table().add(REST_SLOT)
+    (rest.load(), rest.add(1).load())
+}
+
+test "the last large block that was given back serves the next one, whatever its size" {
+    empty_cache()
+    var last = 0usize
+    for size in [20.mib, 20.mib, 9.mib, 33.mib, 33.mib] {
+        provide Alloc = Arena(1.kib)
+        Alloc.alloc(8, 8)
+        let p = Alloc.alloc(size, 8)
+        if last == size { expect at_rest().0 == 0 }
+        p.store(1)
+        p.add(size - 1).store(2)
+        expect p.load() == 1 && p.add(size - 1).load() == 2
+        last = size
+    }
+    if on_windows() { return }
+    expect at_rest().0 != 0 && at_rest().1 == 34.mib
+    {
+        provide Alloc = Heap {}
+        for size in [200.mib, 5.mib, 90.mib] {
+            let p = Alloc.alloc(size, 8)
+            p.add(size - 1).store(3)
+            Alloc.free(p, size, 8)
+        }
+    }
+    expect at_rest().0 != 0
+    empty_cache()
+    expect thread_ptr().add(CACHE_WORD).load() == 0
 }
 
 test "fixed buffers do not touch the system" {
@@ -1209,23 +1279,6 @@ test "blocks of a sparse arena never overlap" {
     provide Alloc = Arena.sparse()
     exercise_blocks(3000, 64, 50, 100000, 1)
     exercise_blocks(2000, 24, 5, 3000000, 1021)
-}
-
-@internal
-pub fn give_up_chunks() {
-    let word = thread_ptr().add(CACHE_WORD)
-    let table = word.load()
-    if table == 0 { return }
-    for class in 0..CACHED_CLASSES {
-        var chunk = int_to_ptr<usize>(table).add(class).load()
-        while chunk != 0 {
-            let next = int_to_ptr<usize>(chunk).load()
-            unmap_memory(chunk, FIRST_CHUNK << class as u32)
-            chunk = next
-        }
-    }
-    unmap_memory(table, 4096)
-    word.store(0)
 }
 
 fn filled(arena: ptr<Arena>, size: usize, with: u8) -> ptr<u8> {

@@ -131,8 +131,7 @@ fn files(what: str, reps: usize, folder: str) -> u64
             for _ in 0..reps {
                 var from = Reader.open(lines)?
                 defer from.close()
-                var line = String.new()
-                while from.read_line(mut line)? { sum += line.len as u64 }
+                while from.read_line()? is Some(line) { sum += line.len as u64 }
             }
         }
         "write_lines" => for _ in 0..reps {

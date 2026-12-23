@@ -119,8 +119,7 @@ fn main()
     var first = [0u8; 6]
     Out.println("{kept.read(mut first)?}")
     provide Fs = Nosy { left: 20000, seen: 0 }
-    var line: String = ""
-    while kept.read_line(mut line)? { Out.println("{line.as_str().len}") }
+    while kept.read_line()? is Some(line) { Out.println("{line.len}") }
     provide Fs = Nosy { left: 20000, seen: 0 }
     let file = Fs.open("a")?
     defer Fs.close(move file)

@@ -1,6 +1,6 @@
 use std.alloc.{Alloc, Arena}
 use std.fmt.{Debug, Display, Fmt}
-use std.alloc.give_up_chunks
+use std.alloc.empty_cache
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, atomic_store, call_addr, fn_addr,
     foreign_closure, foreign_pointer, int_to_ptr, on_macos, on_windows, ptr_cast, slice_from_raw,
@@ -428,7 +428,7 @@ fn variables() -> (usize, usize) {
 }
 
 foreign fn detach(block: ptr<usize>) {
-    give_up_chunks()
+    empty_cache()
     if on_windows() { return windows.forget_thread_of_c(block) }
     dismiss_helpers()
     give_up_rooms()

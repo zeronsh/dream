@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::process::ExitCode;
 use std::rc::Rc;
 
+const READ_AT_ONCE: usize = 32;
 const READ: i64 = 0;
 const WRITE: i64 = 1;
 const CLOSE: i64 = 3;
@@ -305,18 +306,18 @@ impl Host for Terminal {
 
 fn start_block(machine: &mut Machine, program: &str, args: &[OsString]) -> Res<Val> {
     let mut words = vec![args.len() as u64 + 1];
-    let mut add = |bytes: &[u8]| -> Res<()> {
-        let text = machine.buffer(&[bytes, &[0]].concat(), 1)?;
-        words.push(text.w[0]);
-        Ok(())
+    let mut place = |bytes: &[u8]| -> Res<u64> {
+        let mut bytes = [bytes, &[0]].concat();
+        bytes.resize(bytes.len().next_multiple_of(READ_AT_ONCE), 0);
+        Ok(machine.buffer(&bytes, READ_AT_ONCE as u32)?.w[0])
     };
-    add(program.as_bytes())?;
-    args.iter().try_for_each(|a| add(a.as_encoded_bytes()))?;
-    let mut words = std::mem::take(&mut words);
+    words.push(place(program.as_bytes())?);
+    for a in args {
+        words.push(place(a.as_encoded_bytes())?);
+    }
     words.push(0);
     for (name, value) in std::env::vars_os().filter(|v| !v.0.as_encoded_bytes().starts_with(b"=")) {
-        let text = machine.buffer(&[name.as_encoded_bytes(), b"=", value.as_encoded_bytes(), &[0]].concat(), 1)?;
-        words.push(text.w[0]);
+        words.push(place(&[name.as_encoded_bytes(), b"=", value.as_encoded_bytes()].concat())?);
     }
     words.extend([0; 8]);
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();

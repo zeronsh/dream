@@ -1149,7 +1149,9 @@ impl Worker {
                     break
                 }
                 filled += n as usize
-                if !walk.wants_facts && sys.was_the_end(into, room) {
+                if !(on_macos() && walk.wants_facts) &&
+                    sys.was_the_end_of_few(into, room, n as usize)
+                {
                     ended = true
                     break
                 }

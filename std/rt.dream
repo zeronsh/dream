@@ -1,7 +1,8 @@
 use std.fmt.{Debug, Display}
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_load, int_to_ptr, slice_from_raw, str_bytes,
-    str_from_bytes, on_macos, on_windows, slice_ptr, thread_ptr, trap, watch_table
+    addr_of, addr_of_mut, atomic_add, atomic_load, ctz, int_to_ptr, simd_eq, simd_load, simd_mask,
+    slice_from_raw, str_bytes, str_from_bytes, on_macos, on_windows, slice_ptr, thread_ptr, trap,
+    watch_table
 }
 use std.sys
 use std.windows
@@ -156,6 +157,25 @@ pub fn c_str(at: usize) -> str {
     str_from_bytes(slice_from_raw(p, n))
 }
 
+const LANES: usize = 32
+
+@internal
+pub fn text_of_system(at: usize) -> str {
+    let none: Simd<u8, 32> = Simd.splat(0)
+    let into = at % LANES
+    var block = at -% into
+    var ends =
+        simd_mask(simd_eq(simd_load<u8, 32>(int_to_ptr<u8>(block)), none)) >> into as u32
+    var before = 0usize
+    while ends == 0 {
+        block +%= LANES
+        before = block -% at
+        ends = simd_mask(simd_eq(simd_load<u8, 32>(int_to_ptr<u8>(block)), none))
+    }
+    let n = before +% ctz(ends) as usize
+    str_from_bytes(slice_from_raw(int_to_ptr<u8>(at), n))
+}
+
 @internal
 @lang("rt.args")
 pub fn args() -> [str] {
@@ -172,7 +192,7 @@ pub fn args() -> [str] {
     let list = int_to_ptr<str>((scratch.load() + 15) & ~15)
     scratch.store(list.address() + count * 16)
     thread_ptr().add(SCRATCH_START_WORD).store(list.address() + count * 16)
-    for i in 0..count { list.add(i).store(c_str(stack.add(i + 1).load())) }
+    for i in 0..count { list.add(i).store(text_of_system(stack.add(i + 1).load())) }
     slice_from_raw(list, count)
 }
 
@@ -204,7 +224,7 @@ fn wanted_processors() -> usize {
     let block = env_block()
     var i = 0usize
     while block.add(i).load() != 0 {
-        if c_str(block.add(i).load()).strip_prefix("DREAM_CPUS=") is Some(count) {
+        if text_of_system(block.add(i).load()).strip_prefix("DREAM_CPUS=") is Some(count) {
             return count.to_u32().or(0) as usize
         }
         i += 1

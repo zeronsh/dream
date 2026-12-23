@@ -400,6 +400,16 @@ pub fn forget_pages(at: usize, bytes: usize) {
 }
 
 @inline
+pub fn lend_pages(at: usize, bytes: usize) {
+    if on_windows() { return }
+    if on_macos() {
+        c_call("madvise", at, bytes, 5, 0, 0, 0)
+    } else {
+        linux(28, at, bytes, 8, 0, 0, 0)
+    }
+}
+
+@inline
 pub fn choose_pages(at: usize, bytes: usize, large: bool) {
     if on_windows() { return }
     if !on_macos() { linux(28, at, bytes, if large { 14 } else { 15 }, 0, 0, 0) }
@@ -1259,8 +1269,28 @@ pub fn read_folder(fd: usize, into: usize, len: usize) -> isize {
 }
 
 @inline
-pub fn was_the_end(into: usize, len: usize) -> bool {
-    on_macos() && int_to_ptr<u32>(into + len - 4).load() & 1 != 0
+pub fn was_the_end(into: usize, len: usize, filled: usize, last: usize) -> bool {
+    const LONGEST_ENTRY: usize = 280
+    const PAST_ALL: u64 = 0x7fff_ffff_ffff_ffff
+    const PAST_ALL_IN_32_BITS: u64 = 0x7fff_ffff
+    if on_macos() { return int_to_ptr<u32>(into + len - 4).load() & 1 != 0 }
+    if on_windows() || filled == 0 { return false }
+    let next = int_to_ptr<u64>(last + 8).load()
+    next == PAST_ALL || next == PAST_ALL_IN_32_BITS && filled + LONGEST_ENTRY <= len
+}
+
+@inline
+pub fn was_the_end_of_few(into: usize, len: usize, filled: usize) -> bool {
+    const FEW: usize = 4096
+    if on_macos() { return was_the_end(into, len, filled, into) }
+    if filled > FEW { return false }
+    var last = into
+    var at = into
+    while at < into + filled {
+        last = at
+        at += size_of_entry(at)
+    }
+    was_the_end(into, len, filled, last)
 }
 
 @inline
@@ -1277,18 +1307,14 @@ pub fn name_of_entry(entry: usize) -> usize {
 }
 
 @inline
-pub fn least_length_of_name(entry: usize) -> usize {
+pub fn length_of_name(entry: usize) -> usize {
+    const BEFORE_A_SHORT_NAME: u64 = 0xff_ffff
     if on_macos() { return int_to_ptr<u16>(entry + 18).load() as usize }
     let size = size_of_entry(entry)
-    if size < 32 { 0 } else { size -% 27 }
-}
-
-@inline
-pub fn length_of_name(entry: usize) -> usize {
-    let name = int_to_ptr<u8>(name_of_entry(entry))
-    var len = least_length_of_name(entry)
-    while name.add(len).load() != 0 { len +%= 1 }
-    len
+    let word = int_to_ptr<u64>(entry + size - 8).load() |
+        if size == 24 { BEFORE_A_SHORT_NAME } else { 0 }
+    let ends = (word -% 0x0101_0101_0101_0101) & ~word & 0x8080_8080_8080_8080
+    size + ends.trailing_zeros() as usize / 8 - 27
 }
 
 @inline
