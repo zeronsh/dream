@@ -98,6 +98,8 @@ struct Tally {
     failed: BTreeMap<String, Group>,
 }
 
+const SHOWN_OF_A_KIND: u64 = 20;
+
 pub fn text_of(bench: &Bench, kind: Kind, seed: u64) -> String {
     match kind {
         Kind::Valid => model::print::program(&grow::program(seed)),
@@ -108,8 +110,8 @@ pub fn text_of(bench: &Bench, kind: Kind, seed: u64) -> String {
 fn note(all: &mut BTreeMap<String, Group>, seed: u64, signature: &str, detail: &str, at_once: bool) {
     let g = all.entry(signature.to_owned()).or_default();
     g.times += 1;
-    if g.times == 1 && at_once {
-        println!("seed {seed}: {signature}");
+    if g.times <= SHOWN_OF_A_KIND && at_once {
+        println!("seed {seed}: {signature}: {}", detail.chars().take(200).collect::<String>());
     }
     if g.failure.is_none() || seed < g.seed {
         g.seed = seed;

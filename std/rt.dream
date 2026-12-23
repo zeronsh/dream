@@ -168,6 +168,9 @@ pub fn args() -> [str] {
     slice_from_raw(list, count)
 }
 
+@internal
+pub fn entry_is_known() -> bool { thread_ptr().add(ENTRY_STACK_WORD).load() != 0 }
+
 pub fn env_block() -> ptr<usize> {
     let stack = entry_stack()
     stack.add(stack.load() + 2)

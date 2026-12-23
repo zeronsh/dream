@@ -21,6 +21,7 @@ const HELPER_SCRATCH_BYTES: usize = 1048576
 const SCRATCH_START_WORD: usize = 11
 const POOL_WORD: usize = 14
 const CPU_FEATURES_WORD: usize = 16
+const CLOCK_WORD: usize = 18
 const PIECE_WORD: usize = 15
 const BESIDE_WORD: usize = 27
 const FIRST_WORD: usize = 29
@@ -202,6 +203,7 @@ fn furnish(block_at: usize, stack_bytes: usize, scratch_bytes: usize) {
     block.add(13).store(thread_ptr().add(13).load())
     block.add(14).store(thread_ptr().add(POOL_WORD).load())
     block.add(CPU_FEATURES_WORD).store(thread_ptr().add(CPU_FEATURES_WORD).load())
+    block.add(CLOCK_WORD).store(thread_ptr().add(CLOCK_WORD).load())
     block.add(FIRST_WORD).store(first_block().address())
     block.add(MAPPED_WORD).store(base)
     block.add(STACK_SIZE_WORD).store(stack_bytes)
@@ -571,7 +573,9 @@ fn run_post(at: usize) -> usize {
 
 @internal
 pub fn most_workers() -> usize {
-    if thread_ptr().add(POOL_WORD).load() == 1 { 1 } else { min(cpu_count(), MOST_WORKERS) }
+    let word = thread_ptr().add(POOL_WORD).load()
+    if word == 0 { return min(cpu_count(), MOST_WORKERS) }
+    if word == 1 { 1 } else { int_to_ptr<Pool>(word).peek().workers }
 }
 
 @internal

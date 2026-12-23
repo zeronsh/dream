@@ -204,6 +204,7 @@ where
                     self.callees.push(g);
                 }
             }
+            None if sig.conv == Conv::System => self.asks_system = true,
             None => self.indirect = true,
         }
         if !own_ctx {

@@ -103,6 +103,7 @@ pub(crate) struct Compiler<'a, M: Machine> {
     has_calls: bool,
     makes_calls: bool,
     indirect: bool,
+    asks_system: bool,
     keeps_flags: bool,
     tables: bool,
     shares_epilogue: bool,
@@ -160,6 +161,7 @@ where
             has_calls: false,
             makes_calls: false,
             indirect: false,
+            asks_system: false,
             keeps_flags: false,
             tables: true,
             shares_epilogue: false,
@@ -194,6 +196,7 @@ where
         self.reset_state();
         self.makes_calls = false;
         self.indirect = false;
+        self.asks_system = false;
         self.keeps_flags = self.f.sig.errs.is_some();
         self.shares_epilogue = false;
         self.returns_at_end = false;
@@ -241,6 +244,7 @@ where
         code.unwind = frame.unwind;
         code.callees = self.callees.as_slice().into();
         code.has_indirect_calls = self.indirect;
+        code.asks_system = self.asks_system;
         code.clobbers = M::CLOBBERS;
         code.slots = self.slot_at.iter().map(|at| Some(at - frame.below)).collect();
         code

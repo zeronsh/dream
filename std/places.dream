@@ -79,12 +79,14 @@ impl Env for GivenEnv {
 }
 
 test "places of a user" {
-    provide Env = GivenEnv { given: [
-        ("HOME", "/home/ann"),
-        ("XDG_CONFIG_HOME", "relative"),
-        ("XDG_CACHE_HOME", "/fast/cache"),
-        ("TMPDIR", "/var/tmp/")
-    ] }
+    provide Env = GivenEnv {
+        given: [
+            ("HOME", "/home/ann"),
+            ("XDG_CONFIG_HOME", "relative"),
+            ("XDG_CACHE_HOME", "/fast/cache"),
+            ("TMPDIR", "/var/tmp/")
+        ]
+    }
     expect home() == Some("/home/ann") && temporary() == "/var/tmp"
     if on_macos() {
         expect config("tool") == Some("/home/ann/Library/Application Support/tool")

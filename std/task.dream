@@ -19,6 +19,7 @@ use std.time.{Duration, Instant, seconds}
 const CURRENT_WORD: usize = 3
 const LOOP_WORD: usize = 4
 const UNKNOWN_STACK: usize = 1048576
+const STACKS_AT_ONCE: usize = 32
 const HIGHEST_FD: usize = 1048576
 const READ_READY: u32 = sys.READABLE
 const WRITE_READY: u32 = sys.WRITABLE
@@ -130,6 +131,8 @@ pub struct Loop {
     dice: usize = 0
     free_stacks: [usize; 32] = [0; 32]
     blocks: usize = 0
+    uncut: [usize; 2] = [0; 2]
+    stacks: usize = 0
     outer: usize = 0
     others: usize = 0
     desk: usize = 0
@@ -239,8 +242,7 @@ fn meld(a: usize, b: usize) -> usize {
 
 @internal
 pub fn now_nanos() -> u64 {
-    let parts = sys.clock(true)
-    parts[0] as u64 * 1_000_000_000 + parts[1] as u64
+    sys.nanos(Steady)
 }
 
 fn reserve(bytes: usize) -> usize {
@@ -551,9 +553,11 @@ impl Loop {
         while self.blocks != 0 {
             let header = int_to_ptr<usize>(self.blocks)
             let next = header.load()
-            unmap_memory(self.blocks, header.add(1).load())
+            unmap_memory(header.add(1).load(), header.add(2).load())
             self.blocks = next
         }
+        self.uncut = [0; 2]
+        self.stacks = 0
         self.free_stacks = [0; 32]
     }
     fn stack_for(mut self, need: usize) -> (usize, u32) {
@@ -567,22 +571,43 @@ impl Loop {
             self.free_stacks[slot] = int_to_ptr<usize>(memory + size - 8).load()
             return (memory, class | if known { 0 } else { 64 })
         }
-        let count = if known { 32usize } else { 1 }
+        if !known { return (self.new_stack(), class | 64) }
         let page = sys.guard_bytes()
-        let guard = if known { 0usize } else { page }
-        let bytes = page + (size + guard) * count
+        let bytes = page + size * STACKS_AT_ONCE
         let start = reserve(bytes)
-        int_to_ptr<usize>(start).store(self.blocks)
-        int_to_ptr<usize>(start).add(1).store(bytes)
-        self.blocks = start
-        let block = start + page + guard
-        if guard > 0 { sys.forbid(block - guard, guard) }
-        for i in 1..count {
+        self.keep_block(start, start, bytes)
+        let block = start + page
+        for i in 1..STACKS_AT_ONCE {
             let memory = block + i * size
             int_to_ptr<usize>(memory + size - 8).store(self.free_stacks[slot])
             self.free_stacks[slot] = memory
         }
-        (block, class | if known { 0 } else { 64 })
+        (block, class)
+    }
+    fn new_stack(mut self) -> usize {
+        let page = sys.guard_bytes()
+        if self.uncut[0] == self.uncut[1] {
+            let bytes = (UNKNOWN_STACK + page) * min(max(self.stacks, 1), 64)
+            let start = reserve(bytes + page)
+            self.uncut = [start, start + bytes]
+            self.new_guard()
+            self.keep_block(start + bytes, start, bytes + page)
+        } else {
+            self.new_guard()
+        }
+        self.stacks += 1
+        self.uncut[1] + page
+    }
+    fn new_guard(mut self) {
+        let page = sys.guard_bytes()
+        self.uncut[1] -= UNKNOWN_STACK + page
+        sys.forbid(self.uncut[1], page)
+    }
+    fn keep_block(mut self, header: usize, start: usize, bytes: usize) {
+        int_to_ptr<usize>(header).store(self.blocks)
+        int_to_ptr<usize>(header).add(1).store(start)
+        int_to_ptr<usize>(header).add(2).store(bytes)
+        self.blocks = header
     }
     fn free_stack(mut self, memory: usize, tag: u32) {
         let class = tag & 63
@@ -722,6 +747,14 @@ fn holds_lock() -> bool { thread_ptr().add(HELD_WORD).load() != 0 }
 @noinline
 fn paused_with_lock() -> never {
     panic("a task cannot wait while it holds a lock: the whole thread would stop")
+}
+
+@internal
+pub fn is_alone_in_real_time() -> bool {
+    let at = thread_ptr().add(LOOP_WORD).load()
+    if at == 0 { return true }
+    let l = int_to_ptr<Loop>(at)
+    works_alone() && l.peek().others == 0 && !l.peek().is_virtual && !is_cancelled()
 }
 
 @internal
@@ -1251,6 +1284,10 @@ pub fn resume_cancelling(cut: u32) {
 pub fn perform(request: Request) -> isize {
     if is_cancelled() { return sys.cancelled() }
     let l = active_loop()
+    if l.peek().others == 0 && l.peek().timers == 0 {
+        let result = request.at_length()
+        if result != sys.again() && result != sys.in_progress() { return result }
+    }
     l.change(|mut s| s.start_driver())
     let result = if l.peek().driver is Completion {
         on_ring(l, request)

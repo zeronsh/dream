@@ -1,0 +1,16 @@
+use std.os.IoError
+
+fn main(args: [str])
+    needs Alloc, Env, Out, Proc
+    fails IoError
+{
+    if args.len == 1 {
+        let pairs = [("PATH", "/usr/bin:/bin"), ("PAT", "short"), ("PATHS", "a=b"), ("EMPTY", "")]
+        Out.print(Proc.run(["/proc/self/exe", "child"], environment: Only(pairs))?.out)
+        return
+    }
+    for name in ["PATH", "PAT", "PATHS", "EMPTY", "PA", "", "PATHS=a", "PATH\0", "MISSING"] {
+        Out.println("{name:?} {Env.get(name):?}")
+    }
+    for (key, value) in Env.all() { assert Env.get(key) == Some(value) }
+}

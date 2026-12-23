@@ -11,6 +11,7 @@ static void* work(void* a){
         char x[16]; snprintf(x,16,"t%ld",id);
         int n=concat(x,"abc",room,64); assert(n==(int)strlen(x)+4); assert(!strncmp((char*)room,x,strlen(x)));
         assert(apply(twice,5,1)==32);
+        assert(time_goes_on(50));
         void*p=malloc(100+i); free(p);
     }
     return 0;
@@ -18,7 +19,7 @@ static void* work(void* a){
 int main(){
     setenv("LAST_OF_ALL","some words",1);
     assert(variable("LAST_OF_ALL","/there/is/no/such/folder/there/is/no/such/folder/there/is/no/such/folder")==10);
-    assert(add(2,3)==5);
+    assert(add(2,3)==5 && time_goes_on(1000));
     Point a={0,2},b={4,8}; Point m=middle(a,&b); assert(m.x==2&&m.y==5);
     move_by(&m,1.5); assert(m.x==3.5&&m.y==6.5);
     assert(length("hello")==5);

@@ -452,6 +452,10 @@ fn stops_runaway_macros() {
     let main = "\nfn main() { m! {} }";
     let stops = |src: &str, msg: &str| fails_with(run_within(&[("main", src)], Options { fuel: 20_000_000, memory: 64 << 20, record: false }), "E0310", msg, "m! {}");
     stops(&format!("macro m(input: Tokens) -> Code {{ loop {{}}\n quote {{}} }}{main}"), "ran longer");
+    for change in ["a.push(b.len)", "a[0] = b.len"] {
+        stops(&format!("macro m(input: Tokens) -> Code {{ var a = [0; 100000]\n loop {{ let b = a\n {change} }}\n quote {{}} }}{main}"), "ran longer");
+    }
+    stops(&format!("macro m(input: Tokens) -> Code {{ var a = input.code()\n loop {{ let b = a\n a = b + quote {{ x }} }}\n quote {{}} }}{main}"), "ran longer");
     stops(&format!("fn f(n: i32) -> i32 {{ f(n + 1) + 1 }}\nmacro m(input: Tokens) -> Code {{ f(0)\n quote {{}} }}{main}"), "recursed too deeply");
     stops(&format!("macro m(input: Tokens) -> Code {{ var v = [0]\n loop {{ v.extend(v) }}\n quote {{}} }}{main}"), "more memory");
     stops(&format!("macro m(input: Tokens) -> Code {{ let v = [1]\n let n = v[4]\n quote {{}} }}{main}"), "index 4 is out of bounds");

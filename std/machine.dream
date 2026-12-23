@@ -1,5 +1,6 @@
 use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos}
 use std.os.OsFs
+use std.room.Space
 use std.rt.{c_str, cpu_count}
 use std.sys
 use std.time.{Duration, seconds}
@@ -41,8 +42,8 @@ impl Machine for OsMachine {
     fn about(self) -> About
         needs Alloc
     {
-        var names = [0u8; 1280]
-        let at = addr_of_mut(mut names).address()
+        var names: Space<u8, 1280> = Space.new()
+        let at = names.start().address()
         sys.describe_system(at)
         let name = |i: usize| c_str(at + i * sys.length_of_system_name()).to_string()
         About { host: name(1), system: name(0), release: name(2), processor: name(4) }
@@ -53,8 +54,8 @@ impl Machine for OsMachine {
             let f = facts()
             return Memory { total: f[4], available: f[5], swap: f[8], free_swap: f[9] }
         }
-        var place = [0u8; 1024]
-        let text = beginning_of("/proc/meminfo", mut place) else { "" }
+        var place: Space<u8, 1024> = Space.new()
+        let text = beginning_of("/proc/meminfo", mut place.spare()) else { "" }
         let of = |name: str| kilobytes_after(text, name).or(0)
         Memory {
             total: of("MemTotal:"),

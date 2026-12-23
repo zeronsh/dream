@@ -1,0 +1,24 @@
+no-such-program-anywhere: no such file or directory
+/no/such/program: no such file or directory
+/etc/passwd: permission denied
+/etc/passwd/below: no such file or directory
+true: Code(0)
+sh: Code(4)
+: no such file or directory
+no-such-program-anywhere: no such file or directory
+/no/such/program: no such file or directory
+/etc/passwd: permission denied
+/etc/passwd/below: no such file or directory
+true: Code(0)
+sh: Code(5)
+: no such file or directory
+no-such-program-anywhere: no such file or directory
+/no/such/program: no such file or directory
+/etc/passwd: permission denied
+/etc/passwd/below: no such file or directory
+true: Code(0)
+sh: Code(6)
+: no such file or directory
+5 given err
+
+15

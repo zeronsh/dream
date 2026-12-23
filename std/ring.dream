@@ -320,25 +320,12 @@ impl Request {
             TARGET_OF_LINK => return sys.target_of_link(self.at, self.extra, self.len)
             MAKE_LINK => return sys.make_link(self.at, self.extra)
             MAKE_NAME => return sys.make_name(self.at, self.extra)
-            SET_OWNER => return sys.set_owner(
-                self.at,
-                self.len as u32,
-                self.extra as u32,
-                self.flags != 0
-            )
+            SET_OWNER =>
+                return sys.set_owner(self.at, self.len as u32, self.extra as u32, self.flags != 0)
             SPACE => return sys.space_at(self.at, self.extra)
-            READ_ATTRIBUTE => return sys.read_attribute(
-                self.at,
-                self.payload,
-                self.extra,
-                self.len
-            )
-            WRITE_ATTRIBUTE => return sys.write_attribute(
-                self.at,
-                self.payload,
-                self.extra,
-                self.len
-            )
+            READ_ATTRIBUTE => return sys.read_attribute(self.at, self.payload, self.extra, self.len)
+            WRITE_ATTRIBUTE =>
+                return sys.write_attribute(self.at, self.payload, self.extra, self.len)
             REMOVE_ATTRIBUTE => return sys.remove_attribute(self.at, self.payload)
             LIST_ATTRIBUTES => return sys.list_attributes(self.at, self.extra, self.len)
             MAKE_HOLE => return sys.make_hole(fd, self.at, self.len)
@@ -364,6 +351,23 @@ impl Request {
                 SEND => sys.send_at_once(fd, self.at, self.len, flags)
                 RECEIVE_MESSAGE => sys.receive_message_at_once(fd, self.at, flags)
                 SEND_MESSAGE => sys.send_message_at_once(fd, self.at, flags)
+                ACCEPT => sys.accept_at_once(fd, self.at, self.extra, flags)
+                CONNECT => sys.connect_at_once(fd, self.at, self.extra)
+                _ => panic("an operation without a system call")
+            }
+            if result != sys.INTERRUPTED { return result }
+        }
+    }
+    @internal
+    pub fn at_length(self) -> isize {
+        let fd = self.fd as usize
+        let flags = self.flags as usize
+        loop {
+            let result = match self.code {
+                RECEIVE => sys.receive(fd, self.at, self.len)
+                SEND => sys.send(fd, self.at, self.len, flags)
+                RECEIVE_MESSAGE => sys.receive_message(fd, self.at, flags)
+                SEND_MESSAGE => sys.send_message(fd, self.at, flags)
                 ACCEPT => sys.accept_at_once(fd, self.at, self.extra, flags)
                 CONNECT => sys.connect_at_once(fd, self.at, self.extra)
                 _ => panic("an operation without a system call")

@@ -267,12 +267,7 @@ fn read_entries(bytes: [u8], start: usize, count: u16) -> Option<Vec<Entry>>
     Some(move entries)
 }
 
-fn follow<T>(
-    entries: [Entry],
-    name: str,
-    kind: u16,
-    part: fn(Entry) -> Option<T>
-) -> Vec<T>
+fn follow<T>(entries: [Entry], name: str, kind: u16, part: fn(Entry) -> Option<T>) -> Vec<T>
     needs Alloc
 {
     var found: Vec<T> = []
@@ -446,10 +441,8 @@ impl Resolver {
         needs Net, Io, Alloc
         fails IoError, Failure
     {
-        let (v4, v6) = Io.both(
-            || try self.addresses(name, ADDRESS),
-            || try self.addresses(name, ADDRESS_V6)
-        )
+        let (v4, v6) =
+            Io.both(|| try self.addresses(name, ADDRESS), || try self.addresses(name, ADDRESS_V6))
         match (move v4, move v6) {
             (Err(Cancelled), _) => fail IoError.Cancelled
             (_, Err(Cancelled)) => fail IoError.Cancelled

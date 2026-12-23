@@ -1,8 +1,10 @@
 use std.intrinsics.{addr_of, addr_of_mut, on_arm, on_macos, slice_ptr}
 use std.machine.{beginning_of, kilobytes_after}
 use std.option.Option
-use std.os.{Env, File, Fs, IoError, OsEnv, OsFs, PathBuffer, blame, check, on_path, retrying}
+use std.os.{Env, File, Fs, IoError, OsEnv, OsFs, blame, check, on_path, retrying}
 use std.rt.{c_str, env_block, write_and_exit, write_pending_output}
+use std.room.Space
+use std.space.{LONGEST_PATH, SystemPath}
 use std.string.String
 use std.sys
 use std.task.{
@@ -472,7 +474,7 @@ impl Ends {
             Shared | WithOut => Ends { theirs: number }
             Given(file) => Ends { theirs: file.fd as usize }
             Nothing => {
-                let path = PathBuffer.of("/dev/null")?
+                let path = SystemPath.of("/dev/null".bytes())?
                 let flags = 0o2000002usize
                 let fd = retrying(|| sys.open(path.address(), flags, flags, 0x100_0002, 0))?
                 Ends { theirs: fd, is_new: true }
@@ -619,8 +621,7 @@ impl Exchange {
 }
 
 fn now() -> u64 {
-    let t = sys.clock(true)
-    t[0] as u64 * 1_000_000_000 + t[1] as u64
+    sys.nanos(Steady)
 }
 
 fn finish(number: usize, leads: bool, grace: u64) -> (Ending, Usage) {
@@ -651,15 +652,15 @@ impl Proc for OsProc {
         needs Alloc
         fails IoError
     {
-        var buffer = [0u8; 4096]
-        let at = addr_of_mut(mut buffer)
-        let n = retrying(|| sys.current_folder(at.address(), 4096))?
-        String.from_utf8(at.place()[..n - 1].to_vec()) else { fail NotText }
+        var place: Space<u8, LONGEST_PATH> = Space.new()
+        let into = place.start().address()
+        let n = retrying(|| sys.current_folder(into, LONGEST_PATH))?
+        String.from_utf8(place.filled(n - 1).to_vec()) else { fail NotText }
     }
     fn enter(self, path: str)
         fails IoError
     {
-        let buffer = PathBuffer.of(path)?
+        let buffer = SystemPath.of(path.bytes())?
         on_path(path.bytes(), || sys.enter_folder(buffer.address()))?
     }
     fn on_terminal(self, stream: usize) -> bool { sys.is_terminal(stream) }
@@ -671,9 +672,9 @@ impl Proc for OsProc {
     }
     fn memory(self) -> u64 {
         if on_macos() { return sys.own_memory() }
-        var room = [0u8; 4096]
+        var room: Space<u8, 4096> = Space.new()
         let place = if on_arm() { "/proc/self/status" } else { "/proc/self/statm" }
-        let text = beginning_of(place, mut room) else { return 0 }
+        let text = beginning_of(place, mut room.spare()) else { return 0 }
         if on_arm() { return kilobytes_after(text, "VmRSS:").or(0) }
         text.split(" ").nth(1).or("").to_u64().or(0) * 4096
     }

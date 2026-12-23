@@ -2,6 +2,8 @@ use std.intrinsics.{
     addr_of_mut, atomic_load, c_call, call_addr, fn_addr, int_to_ptr, on_arm, on_libc, on_macos,
     ptr_set, publish, slice_ptr, switch_stack, syscall, thread_ptr
 }
+use std.room.Space
+use std.vdso.read_clock
 
 pub const INTERRUPTED: isize = -4
 pub const BROKEN_PIPE: isize = -32
@@ -463,16 +465,46 @@ pub fn random(at: usize, len: usize) -> isize {
     }
 }
 
+pub enum Clocks {
+    Wall
+    Steady
+    RecentWall
+    RecentSteady
+}
+
 @inline
-pub fn clock(steady: bool) -> [i64; 2] {
-    var parts = [0i64; 2]
-    if on_macos() {
-        let nanos = c_call("clock_gettime_nsec_np", if steady { 8 } else { 0 }, 0, 0, 0, 0, 0)
-        parts = [(nanos / 1_000_000_000) as i64, (nanos % 1_000_000_000) as i64]
-    } else {
-        linux(228, if steady { 1 } else { 0 }, addr_of_mut(mut parts).address(), 0, 0, 0, 0)
+fn nanos_on_macos(which: Clocks) -> u64 {
+    let number = match which {
+        Wall | RecentWall => 0usize
+        Steady => 8
+        RecentSteady => 9
     }
-    parts
+    c_call("clock_gettime_nsec_np", number, 0, 0, 0, 0, 0) as u64
+}
+
+@inline
+pub fn clock(which: Clocks) -> (i64, u32) {
+    if on_macos() {
+        let nanos = nanos_on_macos(which)
+        return ((nanos / 1_000_000_000) as i64, (nanos % 1_000_000_000) as u32)
+    }
+    let number = match which {
+        Wall => 0usize
+        Steady => 1
+        RecentWall => 5
+        RecentSteady => 6
+    }
+    var parts = [0i64; 2]
+    let into = addr_of_mut(mut parts).cast<i64>()
+    read_clock(number, into.address())
+    (into.load(), into.add(1).load() as u32)
+}
+
+@inline
+pub fn nanos(which: Clocks) -> u64 {
+    if on_macos() { return nanos_on_macos(which) }
+    let (seconds, rest) = clock(which)
+    seconds as u64 *% 1_000_000_000 +% rest as u64
 }
 
 @inline
@@ -503,7 +535,7 @@ pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool
     let starter = thread_ptr().add(13).load()
     let words = int_to_ptr<usize>(block)
     if on_macos() || on_libc() {
-        let request = words.add(18)
+        let request = words.add(20)
         request.store(block)
         request.add(1).store(code)
         request.add(2).store(arg)
@@ -522,7 +554,7 @@ pub fn start_thread(stack: usize, block: usize, code: usize, arg: usize) -> bool
             0
         )
         c_call("pthread_attr_destroy", about, 0, 0, 0, 0, 0)
-        words.add(21).store(id[0])
+        words.add(23).store(id[0])
         result as i32 == 0
     } else {
         let top = int_to_ptr<usize>(block - 64)
@@ -590,8 +622,8 @@ pub fn load_and_memory(into: usize) -> isize {
     for i in 0..3 { words.add(1 + i).store((load[i] * 65536.0) as u64) }
     var started = [0u64; 2]
     value_of("kern.boottime\0", addr_of_mut(mut started).address(), 16)
-    let now = clock(false)
-    words.store((now[0] as u64) -| started[0])
+    let now = clock(Wall)
+    words.store((now.0 as u64) -| started[0])
     value_of("hw.memsize\0", words.add(4).address(), 8)
     var swap = [0u64; 4]
     value_of("vm.swapusage\0", addr_of_mut(mut swap).address(), 32)
@@ -828,14 +860,14 @@ pub fn stop_waiting_for_end(timer: usize) {
 
 pub fn never_wait_for_thread(block: usize) {
     if on_macos() || on_libc() {
-        c_call("pthread_detach", int_to_ptr<usize>(block).add(21).load(), 0, 0, 0, 0, 0)
+        c_call("pthread_detach", int_to_ptr<usize>(block).add(23).load(), 0, 0, 0, 0, 0)
     }
 }
 
 pub fn wait_for_thread(block: usize) {
     let words = int_to_ptr<usize>(block)
     if on_macos() || on_libc() {
-        c_call("pthread_join", words.add(21).load(), 0, 0, 0, 0, 0)
+        c_call("pthread_join", words.add(23).load(), 0, 0, 0, 0, 0)
     } else {
         let running = words.add(17).cast<u32>()
         while atomic_load(running) != 0 { linux(202, running.address(), 0, 1, 0, 0, 0) }
@@ -1093,6 +1125,14 @@ pub fn least_length_of_name(entry: usize) -> usize {
     if on_macos() { return int_to_ptr<u16>(entry + 18).load() as usize }
     let size = size_of_entry(entry)
     if size < 32 { 0 } else { size -% 27 }
+}
+
+@inline
+pub fn length_of_name(entry: usize) -> usize {
+    let name = int_to_ptr<u8>(name_of_entry(entry))
+    var len = least_length_of_name(entry)
+    while name.add(len).load() != 0 { len +%= 1 }
+    len
 }
 
 @inline
@@ -1822,7 +1862,7 @@ pub struct Launch {
 }
 
 const NO_CLOSING: usize = 4
-const LAUNCH_STACK: usize = 65536
+const LAUNCH_WORDS: usize = 2048
 
 fn set_up_streams(streams: [usize; 3]) -> isize {
     var from = streams
@@ -1912,16 +1952,15 @@ fn part(launch: ptr<Launch>, stack: usize) -> isize {
 }
 
 fn launch_on_linux(launch: ptr<Launch>) -> isize {
-    let room = map_private(LAUNCH_STACK)
-    if failed(room) { return room }
-    let stack = prepare_stack(room as usize + LAUNCH_STACK - 256, fn_addr(be_child))
+    var room: Space<usize, LAUNCH_WORDS> = Space.new()
+    let top = room.start().address() + LAUNCH_WORDS * 8 - 256
+    let stack = prepare_stack(top & ~15, fn_addr(be_child))
     let all = [0xffff_ffff_ffff_ffffu64]
     var before = [0u64]
     let kept = addr_of_mut(mut before).address()
     linux(14, 2, slice_ptr(all).address(), kept, 8, 0, 0)
     let child = part(launch, stack)
     linux(14, 2, kept, 0, 8, 0, 0)
-    unmap(room as usize, LAUNCH_STACK)
     if child < 0 { return child }
     let error = launch.peek().error
     if error == 0 { return child }
@@ -2246,6 +2285,16 @@ fn prepare_socket(fd: usize) {
     c_call("setsockopt", fd, 0xffff, 0x1022, slice_ptr(on).address(), 4, 0)
 }
 
+pub fn connect_within(fd: usize, name: usize, len: usize, nanos: u64) -> isize {
+    let limit = [nanos / 1_000_000_000, (nanos % 1_000_000_000 + 999) / 1000]
+    linux(54, fd, 1, 21, slice_ptr(limit).address(), 16, 0)
+    var result = INTERRUPTED
+    while result == INTERRUPTED { result = connect_at_once(fd, name, len) }
+    let none = [0u64; 2]
+    linux(54, fd, 1, 21, slice_ptr(none).address(), 16, 0)
+    if result == in_progress() { timed_out() } else { result }
+}
+
 pub enum Choice {
     ReuseAddress
     ReusePort
@@ -2348,6 +2397,47 @@ pub fn send_at_once(fd: usize, at: usize, len: usize, flags: usize) -> isize {
         linux(44, fd, at, len, flags | 0x40, 0, 0)
     }
 }
+
+@inline
+pub fn receive(fd: usize, at: usize, len: usize) -> isize {
+    if on_macos() {
+        long(c_call("recv", fd, at, len, 0, 0, 0))
+    } else {
+        linux(45, fd, at, len, 0, 0, 0)
+    }
+}
+
+@inline
+pub fn send(fd: usize, at: usize, len: usize, flags: usize) -> isize {
+    if on_macos() {
+        long(c_call("send", fd, at, len, 0, 0, 0))
+    } else {
+        linux(44, fd, at, len, flags, 0, 0)
+    }
+}
+
+pub fn receive_message(fd: usize, message: usize, flags: usize) -> isize {
+    if on_macos() { return long(c_call("recvmsg", fd, message, 0, 0, 0, 0)) }
+    let words = int_to_ptr<usize>(message)
+    if words.add(4).load() != 0 { return linux(47, fd, message, flags, 0, 0, 0) }
+    let part = int_to_ptr<usize>(words.add(2).load())
+    let room = part.add(1).load()
+    let n = linux(45, fd, part.load(), room, WHOLE_LENGTH, words.load(), words.add(1).address())
+    if n <= room as isize { return n }
+    words.add(6).store(WHOLE_LENGTH)
+    room as isize
+}
+
+pub fn send_message(fd: usize, message: usize, flags: usize) -> isize {
+    if on_macos() { return long(c_call("sendmsg", fd, message, 0, 0, 0, 0)) }
+    let words = int_to_ptr<usize>(message)
+    if words.add(4).load() != 0 { return linux(46, fd, message, flags, 0, 0, 0) }
+    let part = int_to_ptr<usize>(words.add(2).load())
+    let (at, len) = (part.load(), part.add(1).load())
+    linux(44, fd, at, len, flags, words.load(), words.add(1).load())
+}
+
+const WHOLE_LENGTH: usize = 0x20
 
 @inline
 pub fn receive_message_at_once(fd: usize, message: usize, flags: usize) -> isize {
@@ -2578,8 +2668,8 @@ fn hear_of_interfaces(fd: usize, question: u32, visit: fn(InterfaceFacts)) -> is
     let sent = linux(44, fd, slice_ptr(message).address(), 20, 0, 0, 0)
     if sent < 0 { return sent }
     loop {
-        var block = [0u64; 4096]
-        let start = addr_of_mut(mut block).address()
+        var block: Space<u64, 4096> = Space.new()
+        let start = block.start().address()
         let n = linux(45, fd, start, 32768, 0, 0, 0)
         if n == INTERRUPTED { continue }
         if n <= 0 { return n }

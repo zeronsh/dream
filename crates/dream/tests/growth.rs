@@ -117,3 +117,10 @@ fn a_hundred_thousand_errors_in_calls_of_macros_and_in_the_code_they_make() {
         std::fs::remove_file(source).unwrap();
     }
 }
+
+#[test]
+fn a_text_that_a_derive_takes_apart_token_by_token() {
+    let text = "{x} ".repeat(60_000);
+    let before = format!("@derive(Display)\n@display(\"{text}\")\nstruct Told {{ x: u32 }}\n");
+    compiles_in_time("told", &before, "    Out.println(\"{Told { x: seed }.x}\")\n");
+}

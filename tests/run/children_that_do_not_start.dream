@@ -1,0 +1,32 @@
+use std.os.IoError
+
+fn started(command: [str])
+    needs Alloc, Out, Proc
+    fails IoError
+{
+    match move try Proc.start(command) {
+        Ok(child) => Out.println("{command[0]}: {Proc.wait(move child)?:?}")
+        Err(e) => Out.println("{command[0]}: {e}")
+    }
+}
+
+fn main()
+    needs Alloc, Out, Proc
+    fails IoError
+{
+    let numbers = [1, 2, 3, 4, 5]
+    for round in 0..3 {
+        started(["no-such-program-anywhere", "x"])?
+        started(["/no/such/program"])?
+        started(["/etc/passwd"])?
+        started(["/etc/passwd/below"])?
+        started(["true"])?
+        started(["sh", "-c", "exit {round + 4}"])?
+        started([""])?
+    }
+    let done = Proc.run(["sh", "-c", "cat; echo err >&2; exit 5"], "given")?
+    Out.println("{done.code} {done.out} {done.err}")
+    var sum = 0
+    for n in numbers { sum += n }
+    Out.println("{sum}")
+}

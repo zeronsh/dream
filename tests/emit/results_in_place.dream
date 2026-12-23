@@ -1,0 +1,29 @@
+struct Block { bytes: [u8; 4096], n: usize }
+
+@noinline
+fn filled(text: [u8]) -> Block {
+    var b = Block { bytes: [0; 4096], n: 0 }
+    for x in text {
+        if b.n < b.bytes.len {
+            b.bytes[b.n] = x
+            b.n += 1
+        }
+    }
+    b
+}
+
+@noinline
+fn either(text: [u8]) -> Block {
+    var b = filled(text)
+    if b.n == 3 { return Block { bytes: [b.bytes[0]; 4096], n: b.n } }
+    b.n += 1
+    b
+}
+
+fn main()
+    needs Out
+{
+    let b = filled("some text".bytes())
+    let c = either("abc".bytes())
+    Out.println("{b.n} {b.bytes[3]} {c.n} {c.bytes[9]}")
+}

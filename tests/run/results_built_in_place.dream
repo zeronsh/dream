@@ -1,0 +1,89 @@
+struct Odd { at: i64 }
+
+struct Big { a: [i64; 32], n: i64 }
+
+@noinline
+fn made(n: i64) -> Big {
+    var b = Big { a: [0; 32], n }
+    for i in 0..b.a.len { b.a[i] = n +% i as i64 }
+    b
+}
+
+@noinline
+fn chosen(n: i64) -> Big {
+    var b = made(n)
+    if n == 2 { return Big { a: [b.a[31]; 32], n: b.a[1] } }
+    b.n = -1
+    b
+}
+
+@noinline
+fn turned(n: i64) -> Big {
+    var b = made(n)
+    let old = b
+    for i in 0..b.a.len { b.a[i] = old.a[31 - i] }
+    b
+}
+
+@noinline
+fn deferred(n: i64) -> Big
+    needs Out
+{
+    var b = made(n)
+    defer Out.println("left {b.n}")
+    b.n = 9
+    b
+}
+
+@noinline
+fn tried(n: i64) -> Big
+    fails Odd
+{
+    var b = made(n)
+    if n % 2 == 1 { fail Odd { at: b.a[3] } }
+    b.n = 5
+    b
+}
+
+@noinline
+fn inner(n: i64) -> Big {
+    let whole = loop {
+        var b = made(n)
+        if n == 4 { break Big { a: [b.a[2]; 32], n: b.a[5] } }
+        b.n = 77
+        break b
+    }
+    let again = {
+        var c = whole
+        c.a[0] = c.a[0] +% 100
+        c
+    }
+    again
+}
+
+fn sum(b: Big) -> i64 {
+    var s = b.n
+    for x in b.a { s = s *% 3 +% x }
+    s
+}
+
+fn main()
+    needs Out
+{
+    for n in 1..5 {
+        Out.println("{sum(chosen(n))} {sum(turned(n))} {sum(inner(n))}")
+        Out.println("{sum(deferred(n))}")
+        var x = made(100)
+        x = {
+            var y = made(n)
+            y.a[1] = x.a[2]
+            y
+        }
+        Out.println("{sum(x)}")
+        x = tried(n) catch e { made(e.at) }
+        Out.println("{sum(x)}")
+        let kept = x
+        x = tried(x.a[0]) catch e { Big { a: [e.at +% x.n; 32], n: x.a[1] } }
+        Out.println("{sum(x)} {sum(kept)}")
+    }
+}

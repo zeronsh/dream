@@ -1,5 +1,7 @@
 use std.alloc.Alloc
-use std.intrinsics.{atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, ptr_set, watch_table}
+use std.intrinsics.{
+    atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, ptr_set, watch_table
+}
 use std.rt.{map_memory, report}
 
 const PIECE: usize = 65536
@@ -200,7 +202,9 @@ fn owned(at: usize, size: usize) -> bool {
         report("freeing {size} bytes a second time")
         return false
     }
-    if first & FIRST != 0 && wrong(at, size, true) == 0 && state(at +% size) & 7 == BEYOND { return true }
+    if first & FIRST != 0 && wrong(at, size, true) == 0 && state(at +% size) & 7 == BEYOND {
+        return true
+    }
     report("freeing {size} bytes that are not what was allocated")
     false
 }

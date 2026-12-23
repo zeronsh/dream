@@ -223,7 +223,7 @@ ops! {
         Shift = "shift", Cast = "cast", StackOverflow = "stackoverflow", OutOfMemory = "oom", Expect = "expect", Panic = "panic",
     }
 }
-ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple" } }
+ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", System = "system" } }
 impl Default for Conv {
     fn default() -> Conv {
         Conv::Dream

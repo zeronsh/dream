@@ -1018,7 +1018,7 @@ where
             Callee::Func(id) => (self.cx.clobbers)(id).map_or(M::clobbered_by(sig.conv), RegSet),
             Callee::Indirect(..) => M::clobbered_by(sig.conv),
         };
-        self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, enters_c: sig.conv != Conv::Dream && sig.params.iter().all(|p| p.ty.bytes() <= 16) });
+        self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, asks_system: sig.conv == Conv::System, enters_c: !matches!(sig.conv, Conv::Dream | Conv::System) && sig.params.iter().all(|p| p.ty.bytes() <= 16) });
         let imm = self.out.calls.len() as i32 - 1;
         let i = MInst { imm, flags: MInst::<M>::EFFECT | MInst::<M>::READS | MInst::<M>::WRITES, ..MInst::new(M::Op::CALL, 8) };
         let ind = match callee {

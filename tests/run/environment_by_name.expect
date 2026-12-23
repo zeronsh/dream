@@ -1,0 +1,9 @@
+"PATH" Some("/usr/bin:/bin")
+"PAT" Some("short")
+"PATHS" Some("a=b")
+"EMPTY" Some("")
+"PA" None
+"" None
+"PATHS=a" None
+"PATH\0" None
+"MISSING" None

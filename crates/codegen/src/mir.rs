@@ -216,6 +216,7 @@ pub struct CallInfo {
     pub target: Option<FuncId>,
     pub clobbers: RegSet,
     pub enters_c: bool,
+    pub asks_system: bool,
 }
 
 #[derive(Clone, Debug, Default)]

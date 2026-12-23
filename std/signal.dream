@@ -1,6 +1,8 @@
 use std.os.{IoError, check}
 use std.sys
-use std.task.{Cancelled, Channel, cancel_run, close_file, enter_scope, leave_scope, this_run, wait_ready}
+use std.task.{
+    Cancelled, Channel, cancel_run, close_file, enter_scope, leave_scope, this_run, wait_ready
+}
 use std.process.OsProc
 use std.task.TaskIo
 use std.thread.par_ranges
@@ -152,7 +154,9 @@ impl Signals for FakeSignalsHandler {
     fn relent(self, insisting: usize) {}
 }
 
-fn tell_self(signal: Signal) { sys.tell_process(OsProc {}.id() as usize, false, signal.number() as usize) }
+fn tell_self(signal: Signal) {
+    sys.tell_process(OsProc {}.id() as usize, false, signal.number() as usize)
+}
 
 fn told_in(watched: Watched, limit: Duration) -> Option<Signal>
     needs Signals, Io
@@ -174,10 +178,9 @@ test "signals wait until they are asked for" {
     let second = Signals.next(watched)?
     expect first != second && first != User1 && second != User1
     expect told_in(watched, millis(1))? is None
-    Io.both(
-        || { Io.sleep(millis(5))?; tell_self(User1) },
-        || { expect Signals.next(watched)? == User1 }
-    )?
+    Io.both(|| { Io.sleep(millis(5))?; tell_self(User1) }, || {
+        expect Signals.next(watched)? == User1
+    })?
 }
 
 test "a signal is watched once, and only one that can be" {

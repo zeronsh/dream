@@ -1,0 +1,194 @@
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+
+use dream_base::par::par_map;
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const TRACE_ME: i64 = 0;
+const PEEK_TEXT: i64 = 1;
+const PEEK_USER: i64 = 3;
+const SINGLE_STEP: i64 = 9;
+const NEXT_CALL: i64 = 24;
+const RESULT: usize = 10 * 8;
+const NUMBER: usize = 15 * 8;
+const INSTRUCTION_POINTER: usize = 16 * 8;
+const SYSCALL: [u8; 2] = [0x0f, 0x05];
+const ENTERS: i64 = -38;
+const REPEATS: usize = 8;
+const STEPPED: usize = 100_000;
+const ATTEMPTS: usize = 5;
+
+unsafe extern "C" {
+    fn ptrace(request: i64, pid: i32, address: usize, data: usize) -> i64;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+}
+
+#[derive(Default)]
+struct Ran {
+    instructions: usize,
+    calls: BTreeMap<i64, usize>,
+}
+
+fn run(program: &Path, args: &[&str], stepping: bool) -> Ran {
+    let mut command = Command::new(program);
+    command.args(args).env_clear().env("PATH", "/usr/bin:/bin").stdin(Stdio::null()).stdout(Stdio::null());
+    unsafe {
+        command.pre_exec(|| if ptrace(TRACE_ME, 0, 0, 0) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
+    }
+    let pid = command.spawn().unwrap().id() as i32;
+    let mut ran = Ran::default();
+    let mut signal = 0;
+    let mut started = false;
+    loop {
+        let mut raw = 0;
+        assert_eq!(unsafe { waitpid(pid, &mut raw, 0) }, pid);
+        let status = std::process::ExitStatus::from_raw(raw);
+        let Some(stopped) = status.stopped_signal() else {
+            let there = args.last().map(|f| std::fs::read_dir(f).map(|d| d.count()));
+            assert!(status.success(), "{} {args:?}: {status}, stepping {stepping}, files there: {there:?}", program.display());
+            return ran;
+        };
+        let word = |at| unsafe { ptrace(PEEK_USER, pid, at, 0) };
+        const TRAP: i32 = 5;
+        if stopped != TRAP {
+            signal = stopped as usize;
+        } else if stepping {
+            let code = unsafe { ptrace(PEEK_TEXT, pid, word(INSTRUCTION_POINTER) as usize, 0) }.to_le_bytes();
+            ran.instructions += 1;
+            if code[..2] == SYSCALL {
+                *ran.calls.entry(word(RESULT)).or_default() += 1;
+            }
+        } else if started && word(RESULT) == ENTERS {
+            *ran.calls.entry(word(NUMBER)).or_default() += 1;
+        }
+        started = true;
+        assert_eq!(unsafe { ptrace(if stepping { SINGLE_STEP } else { NEXT_CALL }, pid, 0, signal) }, 0);
+        signal = 0;
+    }
+}
+
+const NAMES: &[(i64, &str)] = &[
+    (0, "read"),
+    (1, "write"),
+    (3, "close"),
+    (5, "fstat"),
+    (7, "poll"),
+    (9, "mmap"),
+    (10, "mprotect"),
+    (11, "munmap"),
+    (13, "sigaction"),
+    (14, "sigprocmask"),
+    (17, "pread"),
+    (18, "pwrite"),
+    (20, "writev"),
+    (28, "madvise"),
+    (33, "dup2"),
+    (41, "socket"),
+    (42, "connect"),
+    (44, "sendto"),
+    (45, "recvfrom"),
+    (54, "setsockopt"),
+    (56, "clone"),
+    (57, "fork"),
+    (61, "wait4"),
+    (72, "fcntl"),
+    (82, "rename"),
+    (83, "mkdir"),
+    (84, "rmdir"),
+    (87, "unlink"),
+    (97, "getrlimit"),
+    (131, "sigaltstack"),
+    (158, "arch_prctl"),
+    (217, "getdents"),
+    (228, "clock_gettime"),
+    (231, "exit_group"),
+    (257, "openat"),
+    (262, "newfstatat"),
+    (288, "accept4"),
+    (293, "pipe2"),
+    (318, "getrandom"),
+    (326, "copy_file_range"),
+    (332, "statx"),
+    (425, "ring_setup"),
+    (426, "ring_enter"),
+];
+
+fn named(calls: &BTreeMap<i64, usize>) -> String {
+    let name = |n: &i64| NAMES.iter().find(|x| x.0 == *n).map_or(format!("call-{n}"), |x| x.1.into());
+    let mut parts: Vec<String> = calls.iter().filter(|c| *c.1 > 0).map(|(n, times)| if *times == 1 { name(n) } else { format!("{}*{times}", name(n)) }).collect();
+    parts.sort();
+    parts.join(" ")
+}
+
+fn build(folder: &Path, source: &Path) -> PathBuf {
+    let output = folder.join(source.file_stem().unwrap());
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--release", "--no-cache", "-o"]).arg(&output).arg(source).output().unwrap();
+    assert!(built.status.success(), "{} does not compile\n{}", source.display(), String::from_utf8_lossy(&built.stderr));
+    output
+}
+
+fn prepare(folder: &Path) {
+    let _ = std::fs::remove_dir_all(folder);
+    std::fs::create_dir_all(folder.join("many")).unwrap();
+    std::fs::write(folder.join("small"), [b'x'; 100]).unwrap();
+    std::fs::write(folder.join("large"), vec![b'x'; 1 << 20]).unwrap();
+    (0..50).for_each(|i| std::fs::write(folder.join(format!("many/file{i}")), "").unwrap());
+    for i in 0..3 {
+        std::fs::create_dir_all(folder.join(format!("tree/{i}"))).unwrap();
+        (0..4).for_each(|k| std::fs::write(folder.join(format!("tree/{i}/{k}")), "").unwrap());
+    }
+}
+
+#[test]
+fn what_reaches_the_system_stays_within_its_budget() {
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("system");
+    prepare(&folder);
+    let operations = build(&folder, &own.join("../../bench/system/system.dream"));
+    let hello = build(&folder, &own.join("tests/system/hello.dream"));
+    let budgets = std::fs::read_to_string(own.join("tests/system/budgets")).unwrap();
+    let lines: Vec<&str> = budgets.lines().collect();
+    let names: BTreeSet<&str> = lines.iter().filter_map(|l| l.split(' ').next()).collect();
+    assert_eq!(names.len(), lines.len(), "an operation has two budgets");
+    let filter = std::env::var("DREAM_TEST").unwrap_or_default();
+    let rows = par_map(lines.len(), 1, |i| {
+        let mut words = lines[i].split(' ');
+        let (name, most) = (words.next().unwrap(), words.next().unwrap().parse::<usize>().unwrap());
+        if !name.contains(&filter) {
+            return (String::new(), false);
+        }
+        let wanted = words.collect::<Vec<_>>().join(" ");
+        let place = folder.join(format!("for-{name}"));
+        let stepped = (STEPPED / most).clamp(2, 64);
+        let mut least = [usize::MAX; 2];
+        let mut row = (String::new(), true);
+        for _ in 0..ATTEMPTS {
+            let (instructions, calls) = if name == "hello" {
+                let ran = run(&hello, &[], true);
+                (ran.instructions, ran.calls)
+            } else {
+                prepare(&place);
+                let run = |n: usize, stepping| run(&operations, &[name, &n.to_string(), place.to_str().unwrap()], stepping);
+                let [few, many] = [1, REPEATS + 1].map(|n| run(n, false));
+                let calls = many.calls.iter().map(|(n, times)| (*n, (times - few.calls.get(n).unwrap_or(&0).min(times)) / REPEATS)).collect();
+                for (least, n) in least.iter_mut().zip([1, stepped + 1]) {
+                    *least = run(n, true).instructions.min(*least);
+                }
+                (least[1].saturating_sub(least[0]) / stepped, calls)
+            };
+            let calls = named(&calls);
+            let verdict = if calls != wanted { "OTHER CALLS" } else if instructions > most { "SLOWER" } else { "" };
+            row = (format!("{name} {instructions} {calls} {verdict}"), !verdict.is_empty());
+            if !row.1 {
+                break;
+            }
+        }
+        row
+    });
+    let _ = std::fs::remove_dir_all(&folder);
+    let table: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    println!("{}", table.join("\n"));
+    assert!(rows.iter().all(|r| !r.1), "more reaches the system than tests/system/budgets allows, or something else\n{}", table.join("\n"));
+}

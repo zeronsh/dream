@@ -10,6 +10,29 @@ struct Blank<T, const N: usize> {
     held: [T; N]
 }
 
+@internal
+@sealed
+pub struct Space<T, const N: usize> {
+    held: Blank<T, N>
+}
+
+impl<T, const N: usize> Space<T, N> {
+    @internal
+    @inline
+    pub fn new() -> Space<T, N> { Space { held: blank<Blank<T, N>>() } }
+    @internal
+    @inline
+    pub fn start(mut self) -> ptr<T> { loose_cast<Blank<T, N>, T>(addr_of_mut(mut self.held)) }
+    @internal
+    @inline
+    pub fn spare(mut self) -> mut [T] { mut_slice_from_raw(self.start(), N) }
+    @internal
+    @inline
+    pub fn filled(self, count: usize) -> [T] {
+        slice_from_raw(loose_cast<Blank<T, N>, T>(addr_of(self.held)), min(count, N))
+    }
+}
+
 @sealed
 pub struct Room<T, const N: usize> {
     places: Blank<T, N>
@@ -152,4 +175,12 @@ test "a room for values that own memory" {
     expect r.clone() == r
     kept = Some(move r)
     expect kept is Some(k) && k.len() == 2
+}
+
+test "of memory that was filled only so much is seen" {
+    var some: Space<u8, 4> = Space.new()
+    let at = some.start()
+    for i in 0..4usize { at.add(i).store(i as u8) }
+    expect some.filled(2) == [0, 1]
+    expect some.filled(9).len == 4
 }

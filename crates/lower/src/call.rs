@@ -5,7 +5,7 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_base::FxHashMap;
-use dream_ir::{Callee as Target, Inst, SigId, TrapCode, Value};
+use dream_ir::{Sig, Callee as Target, Inst, SigId, TrapCode, Value};
 use dream_sema::resolve;
 use dream_thir::*;
 
@@ -624,7 +624,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             TyKind::Fn(f) => {
                 let v = self.read(p, vl);
                 let abi = abi::owned(self.cx, f.params, f.ret, f.fails);
-                let sig = self.local_sig(&abi);
+                let sig = self.local_sig(&abi.sig);
                 if self.b.dead() {
                     return self.dead_place(l);
                 }
@@ -636,11 +636,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => panic!("calling a value of type {}", self.cx.p.ty_str(vl.ty)),
         }
     }
-    pub fn local_sig(&mut self, abi: &FnAbi) -> SigId {
-        if let Some(i) = self.sigs.iter().position(|s| *s == abi.sig) {
+    pub fn local_sig(&mut self, sig: &Sig) -> SigId {
+        if let Some(i) = self.sigs.iter().position(|s| s == sig) {
             return SigId(i as u32);
         }
-        self.sigs.push(abi.sig.clone());
+        self.sigs.push(sig.clone());
         SigId(self.sigs.len() as u32 - 1)
     }
 

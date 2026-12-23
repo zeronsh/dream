@@ -34,6 +34,7 @@ pub struct Code {
     pub unframed: Vec<(u32, u32)>,
     pub callees: Vec<FuncId>,
     pub has_indirect_calls: bool,
+    pub asks_system: bool,
     pub clobbers: u64,
     pub slots: Vec<Option<i32>>,
 }

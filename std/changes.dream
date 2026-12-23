@@ -1,7 +1,9 @@
 use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos}
-use std.os.{FileKind, Info, IoError, OsFs, PathBuffer, blame, check}
+use std.os.{FileKind, Info, IoError, OsFs, blame, check}
 use std.path.{file_name, join, parent}
+use std.room.Space
 use std.rt.c_str
+use std.space.SystemPath
 use std.sys
 use std.task.{Channel, TaskIo, close_file, pause, wait_ready, wait_ready_within}
 use std.time.{Duration, Time, millis, seconds}
@@ -123,7 +125,7 @@ impl Watching {
         needs Alloc
         fails IoError
     {
-        let buffer = PathBuffer.of(folder)?
+        let buffer = SystemPath.of(folder.bytes())?
         let is_first = self.folders.is_empty()
         let number = sys.watch_folder(self.fd as usize, buffer.address(), is_first)
         if number < 0 {
@@ -160,8 +162,7 @@ impl Watching {
         needs Alloc
     {
         let inside = join(folder, "")
-        let gone: Vec<i32> = self
-            .folders
+        let gone: Vec<i32> = self.folders
             .iter()
             .filter(|(_, path)| path == folder || path.starts_with(inside[..]))
             .map(|(number, _)| number)
@@ -207,8 +208,8 @@ impl Watching {
     {
         const ROOM: usize = 4096
         loop {
-            var block = [0u64; 512]
-            let start = addr_of_mut(mut block).address()
+            var block: Space<u64, 512> = Space.new()
+            let start = block.start().address()
             let n = sys.read(self.fd as usize, start, ROOM)
             if n == sys.again() || n == sys.INTERRUPTED { return }
             let end = start + check(n)?
@@ -278,7 +279,7 @@ impl Watching {
         self.seen = move found
     }
     fn open_for_events(mut self, mut found: Map<String, Seen>, path: str) {
-        let buffer = PathBuffer.of(path) else { return }
+        let buffer = SystemPath.of(path.bytes()) else { return }
         let fd = sys.open_to_watch(buffer.address())
         if fd >= 0 && sys.watch_open_file(self.fd as usize, fd as usize) >= 0 {
             found.change(path, |mut s| s.fd = fd as i32)
@@ -447,7 +448,12 @@ fn exercise(root: str)
     Fs.create_dirs("{tree}/new/deep/down")?
     Fs.write_text("{tree}/new/deep/down/x", "1")?
     let second = Changes.next(mut watching, CALM)?
-    for path in ["{tree}/new", "{tree}/new/deep", "{tree}/new/deep/down", "{tree}/new/deep/down/x"] {
+    for path in [
+        "{tree}/new",
+        "{tree}/new/deep",
+        "{tree}/new/deep/down",
+        "{tree}/new/deep/down/x"
+    ] {
         expect told(second, path, Created)
     }
     Fs.rename("{tree}/new", "{tree}/moved")?
@@ -556,8 +562,6 @@ test "changes that a test makes up" {
     changes.send("/project/a", Changed)
     changes.send("/project/b", Changed)
     changes.send("/project/a", Changed)
-    expect Changes.next(mut watching, seconds(1))? == [
-        Change { path: "/project/a", kind: Changed },
-        Change { path: "/project/b", kind: Changed }
-    ]
+    expect Changes.next(mut watching, seconds(1))? ==
+        [Change { path: "/project/a", kind: Changed }, Change { path: "/project/b", kind: Changed }]
 }

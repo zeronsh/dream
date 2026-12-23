@@ -1,0 +1,18 @@
+fn deep(n: u64) -> u64 { if n == 0 { 0 } else { 1 + deep(n - 1) ^ n } }
+
+fn main()
+    needs Io, Alloc, Out
+    fails Cancelled
+{
+    for count in [1usize, 2, 3, 63, 64, 65, 300] {
+        let all: Vec<u64> = (0..count as u64).iter().collect()
+        let sums = Io.map(all, count, |n| {
+            let a = deep(2000 + n % 50)
+            Io.yield()?
+            a ^ deep(3000)
+        })?
+        var x = 0u64
+        for s in sums { x +%= s }
+        Out.println("{count} {x}")
+    }
+}

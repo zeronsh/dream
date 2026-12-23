@@ -193,7 +193,7 @@ impl Emit<A64> for Emitter<'_> {
                 self.asm.bl_sym(Sym::Func(id));
             }
             Op::CallInd => {
-                self.indirect = true;
+                self.leave_program(i.imm);
                 let skipped = self.load_tail(i);
                 let to = self.loc[i.n() - 1 - skipped];
                 match to {
@@ -220,7 +220,7 @@ impl Emit<A64> for Emitter<'_> {
                         self.asm.b_sym(Sym::Func(id));
                     }
                     None => {
-                        self.indirect = true;
+                        self.leave_program(i.imm);
                         self.asm.br(Reg(A64::TAIL_TARGET.0));
                     }
                 }

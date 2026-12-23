@@ -194,7 +194,9 @@ impl<T> Vec<T> {
             self.reserve(len -% self.len)
             for i in self.len..len
                 invariant ready(self.ptr, i)
-            { self.ptr.add(i).store(value) }
+            {
+                self.ptr.add(i).store(value)
+            }
         }
         self.len = len
     }
@@ -375,7 +377,9 @@ pub fn vec_repeat<T: Copy>(value: T, n: usize) -> Vec<T>
     let v: Vec<T> = vec_with_len(n)
     for i in 0..n
         invariant ready(v.ptr, i)
-    { v.ptr.add(i).store(value) }
+    {
+        v.ptr.add(i).store(value)
+    }
     v
 }
 

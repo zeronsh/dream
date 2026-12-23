@@ -293,7 +293,7 @@ impl Host for Terminal {
             LIMITS => NOT_OFFERED,
             IOCTL => NOT_A_TERMINAL,
             WAIT_FOR_CHILD => NO_CHILDREN,
-            FORK | MEMFD_CREATE | RING_SETUP => NOT_OFFERED,
+            FORK | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE => NOT_OFFERED,
             EXIT | EXIT_GROUP => {
                 self.exit.set(Some(a as u8));
                 return Err(Stop::Unsupported("exit".into()));

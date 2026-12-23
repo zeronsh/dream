@@ -66,6 +66,9 @@ impl Evaluator<'_> {
             (BinOp::Add, Value::Code(mut x), b @ (Value::Code(_) | Value::Tokens(_) | Value::Token(_))) => {
                 let y = self.to_code(&b)?;
                 self.charge(48)?;
+                if Rc::strong_count(&x.rc) > 1 {
+                    self.burn(x.rc.len())?;
+                }
                 x.push(Piece::Code(y, Lead { nl: false, ws: true }));
                 Value::Code(x)
             }
