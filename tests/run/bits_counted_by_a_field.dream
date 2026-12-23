@@ -1,0 +1,34 @@
+@noinline
+fn by_top_bits(word: u64, slot: u32) -> (u64, u32) {
+    let n = slot >> 26
+    (word & ((1u64 << n) -% 1), 60 -% n)
+}
+
+@noinline
+fn by_seven_bits(word: u64, slot: u32) -> u64 { word & ((1u64 << (slot >> 25 & 63)) -% 1) }
+
+@noinline
+fn by_half(word: u32, slot: u32) -> u32 { word & ((1u32 << (slot >> 27)) -% 1) }
+
+@noinline
+fn by_middle_bits(word: u64, slot: u64) -> (u64, u32) {
+    let n = (slot >> 8) as u32 & 15
+    (word & ((1u64 << n) -% 1), 60 -% n)
+}
+
+fn main()
+    needs Out
+{
+    let word = 0xfedc_ba98_7654_3210u64
+    var sum = 0u64
+    for i in 0..256u32 {
+        let slot = i << 24 | 0xa5f3c1
+        let (a, left) = by_top_bits(word, slot)
+        let (b, other) = by_middle_bits(word, (i as u64) << 8 | 0x7000_0000_0000_00ff)
+        sum = sum *% 31 +% a +% left as u64
+        sum = sum *% 31 +% b +% other as u64
+        sum = sum *% 31 +% by_seven_bits(word, slot) +% by_half(word as u32, slot) as u64
+    }
+    Out.println("{sum}")
+    Out.println("{by_top_bits(word, u32.MAX).0} {by_top_bits(word, 0).0} {by_half(u32.MAX, u32.MAX)}")
+}

@@ -1466,6 +1466,10 @@ impl Isel<'_, X64> {
         match self.def(v) {
             Some(Inst::Bin(BinOp::And, _, m)) => self.iconst(m).is_some_and(|m| (0..=most).contains(&m)),
             Some(Inst::Cast(CastOp::Zext, _, x)) => self.ty(x) != Type::B1 && self.is_masked(x, most),
+            Some(Inst::Bin(BinOp::LShr, x, k)) => {
+                let bits = self.ty(x).scalar_bits() as i64;
+                self.iconst(k).is_some_and(|k| (1..bits).contains(&k) && bits - k < 32 && (1i64 << (bits - k)) - 1 <= most)
+            }
             _ => false,
         }
     }

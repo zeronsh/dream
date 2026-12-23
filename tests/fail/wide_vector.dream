@@ -1,6 +1,6 @@
 fn main()
     needs Out
 {
-    let wide: Simd<u64, 8> = Simd.splat(3)
+    let wide: Simd<u64, 16> = Simd.splat(3)
     Out.println("{wide.sum()}")
 }

@@ -1286,7 +1286,7 @@ impl Simplifier<'_> {
                     };
                     self.distribute(o, to, p, ck, x, c)
                 }
-                Inst::Bin(BinOp::And, x, c) if from != Type::B1 && self.k(c).is_some() && matches!(self.def(x), Inst::Cast(Trunc, _, _)) => {
+                Inst::Bin(BinOp::And, x, c) if from != Type::B1 && self.k(c).is_some() && self.single(a) && matches!(self.def(x), Inst::Cast(Trunc, _, _)) => {
                     let (y, c) = (self.cast(Zext, to, x), self.k(c)?);
                     Some(self.bin_k(BinOp::And, y, c))
                 }
