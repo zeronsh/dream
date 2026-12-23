@@ -1,0 +1,237 @@
+use std.btree.BTree
+use std.checksum.{crc32, from_base64, to_base64}
+use std.digest.{HashKind, Hasher}
+use std.gzip.gunzip
+use std.hash.hash_of
+use std.time.Instant
+use std.zstd.unzstd
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state
+    }
+    fn roll(mut self, sides: u64) -> u64
+        requires sides > 0
+    {
+        (self.next() >> 33) % sides
+    }
+}
+
+@derive(Clone)
+struct Record { key: u32, place: u32, rest: [u64; 3] }
+
+fn read(folder: str, name: str) -> Vec<u8>
+    needs Fs, Alloc
+    fails IoError
+{
+    let file = Fs.open("{folder}/{name}")?
+    defer Fs.close(move file)
+    Fs.read_bytes(file)?
+}
+
+fn text_of(bytes: [u8]) -> str { str.from_utf8(bytes) else { "" } }
+
+fn texts(what: str, folder: str, mut from: Instant) -> u64
+    needs Alloc, Clock, Fs
+    fails IoError
+{
+    let bytes = read(folder, match what {
+        "utf8" | "lower" => "mixed.txt"
+        "read_ints" | "write_ints" => "ints.txt"
+        "read_floats" | "write_floats" => "floats.txt"
+        _ => "words.txt"
+    })?
+    let text = text_of(bytes)
+    var sum = 0u64
+    from = Clock.now()
+    match what {
+        "lines" => for line in text.lines() { sum += line.len as u64 & 1 }
+        "count_words" => for word in text.words() { sum += word.len as u64 & 1 }
+        "find" => sum = text.count("quophakaneter") as u64
+        "utf8" => for i in 0..10usize { sum += bytes[min(i, bytes.len)..].is_utf8() as u64 }
+        "lower" => sum = text.to_lower().len as u64
+        "replace" => sum = text.replace("ter", "x").len as u64
+        "read_ints" => for line in text.lines() { sum +%= line.to_i64() else { 0 } as u64 }
+        "read_floats" => for line in text.lines() { sum ^= (line.to_f64() else { 0.0 }).to_bits() }
+        "write_ints" => {
+            let all: Vec<i64> = text.lines().filter_map(|l| l.to_i64()).collect()
+            var out: String = ""
+            from = Clock.now()
+            for x in all { out.push_str("{x}\n") }
+            sum = out.len as u64
+        }
+        _ => {
+            let all: Vec<f64> = text.lines().filter_map(|l| l.to_f64()).collect()
+            var out: String = ""
+            from = Clock.now()
+            for x in all { out.push_str("{x}\n") }
+            sum = (out.len > 1_000_000) as u64
+        }
+    }
+    sum
+}
+
+fn codecs(what: str, folder: str, mut from: Instant) -> u64
+    needs Alloc, Clock, Fs
+    fails IoError
+{
+    let bytes = read(folder, match what {
+        "gunzip" => "words.gz",
+        "unzstd" => "words.zst",
+        _ => "words.txt"
+    })?
+    from = Clock.now()
+    match what {
+        "gunzip" => (gunzip(bytes) catch { _ => [] }).len as u64
+        "unzstd" => (unzstd(bytes) catch { _ => [] }).len as u64
+        "crc32" => {
+            var sum = 0u64
+            for i in 0..10usize { sum = sum *% 31 +% crc32(bytes[min(i, bytes.len)..]) as u64 }
+            sum
+        }
+        "sha256" => {
+            var h = Hasher.new(HashKind.Sha256)
+            h.add(bytes)
+            h.finish().bytes()[0] as u64
+        }
+        "hash" => {
+            var sum = 0u64
+            for i in 0..10usize { sum ^= hash_of(bytes[min(i, bytes.len)..]) }
+            (sum != 1) as u64
+        }
+        "to_base64" => to_base64(bytes).len as u64
+        _ => {
+            let coded = to_base64(bytes)
+            from = Clock.now()
+            (from_base64(coded) else { [] }).len as u64
+        }
+    }
+}
+
+fn sorts(what: str, folder: str, mut from: Instant) -> u64
+    needs Alloc, Clock, Fs
+    fails IoError
+{
+    var dice = Dice { state: 1 }
+    let n = 1_000_000usize
+    if what == "sort_strings" {
+        let bytes = read(folder, "words.txt")?
+        var all: Vec<str> = text_of(bytes).words().take(500_000).collect()
+        from = Clock.now()
+        all.sort()
+        return all[250_000].len as u64
+    }
+    if what == "sort_records" {
+        var all: Vec<Record> = (0..n)
+            .map(
+                |i| Record { key: dice.roll(100_000) as u32, place: i as u32, rest: [i as u64; 3] }
+            )
+            .collect()
+        from = Clock.now()
+        all.sort_by_key(|r| r.key)
+        return all[n / 2].place as u64
+    }
+    if what == "sort_floats" {
+        var all: Vec<f64> = (0..n).map(|_| dice.next() as f64 / 1e9).collect()
+        from = Clock.now()
+        all.sort_unstable_by(|a, b| a.total_cmp(b))
+        return all[n / 2] as u64
+    }
+    var all: Vec<u64> = (0..n)
+        .map(|i| match what {
+            "sort_random" => dice.next()
+            "sort_nearly" => if dice.roll(100) == 0 { dice.roll(n as u64) } else { i as u64 }
+            _ => dice.roll(20)
+        })
+        .collect()
+    from = Clock.now()
+    all.sort_unstable()
+    all[n / 2]
+}
+
+fn maps(what: str, folder: str, mut from: Instant) -> u64
+    needs Alloc, Clock, Fs
+    fails IoError
+{
+    let n = 1_000_000
+    var dice = Dice { state: 1 }
+    var sum = 0u64
+    if what == "map_words" {
+        let bytes = read(folder, "words.txt")?
+        from = Clock.now()
+        var counts: Map<str, u64> = Map.new()
+        for word in text_of(bytes).words() { counts.update(word, 0) |mut c| { c += 1 } }
+        return counts.len as u64
+    }
+    if what == "map_churn" {
+        var map: Map<u64, u64> = Map.new()
+        var old = Dice { state: 1 }
+        for i in 0..100_000u64 { map.insert(dice.next() >> 1, i) }
+        from = Clock.now()
+        for i in 0..3_000_000u64 {
+            sum +%= map.remove(old.next() >> 1) else { 0 }
+            map.insert(dice.next() >> 1, i)
+        }
+        return sum +% map.len as u64
+    }
+    var map: Map<u64, u64> = Map.new()
+    for i in 0..n { map.insert(dice.next() >> 1, i as u64) }
+    if what == "map_insert" { return map.len as u64 }
+    from = Clock.now()
+    if what == "map_iterate" {
+        for _ in 0..10 { for (k, v) in map.iter() { sum +%= k ^ v } }
+        return sum
+    }
+    for _ in 0..2 {
+        dice.state = if what == "map_hit" { 1 } else { 2 }
+        for _ in 0..n { if map.get(dice.next() >> 1) is Some(v) { sum +%= v } }
+    }
+    sum
+}
+
+fn trees(what: str, mut from: Instant) -> u64
+    needs Alloc, Clock
+{
+    let n = 500_000
+    var dice = Dice { state: 1 }
+    var tree: BTree<u64, u64> = BTree.new()
+    for i in 0..n { tree.insert(dice.next() >> 1, i as u64) }
+    if what == "tree_insert" { return tree.len as u64 }
+    var sum = 0u64
+    from = Clock.now()
+    if what == "tree_range" {
+        for _ in 0..50_000 { for (k, v) in tree.from(dice.next() >> 1).take(50) { sum +%= k ^ v } }
+        return sum
+    }
+    dice.state = 1
+    for _ in 0..n { if tree.get(dice.next() >> 1) is Some(v) { sum +%= v } }
+    sum
+}
+
+fn main(args: [str])
+    needs Alloc, Out, Err, Clock, Fs
+    fails IoError
+{
+    let what = args.at(1) else { "" }
+    if what == "gzip" || what == "zstd" { return }
+    let folder = args.at(2) else { "." }
+    var from = Clock.now()
+    let sum = match what {
+        "gunzip" | "unzstd" | "crc32" | "sha256" | "hash" | "to_base64" | "from_base64" =>
+            codecs(what, folder, mut from)?
+        _ => if what.starts_with("sort") {
+            sorts(what, folder, mut from)?
+        } else if what.starts_with("map") {
+            maps(what, folder, mut from)?
+        } else if what.starts_with("tree") {
+            trees(what, mut from)
+        } else {
+            texts(what, folder, mut from)?
+        }
+    }
+    Out.println("{what} {Clock.now().since(from).nanos as f64 / 1e6:.3} ms")
+    Err.println("{sum}")
+}

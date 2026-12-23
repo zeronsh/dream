@@ -82,6 +82,8 @@ def meters(row_of, contenders, rounds, limit=300, agree=False):
             if done.returncode:
                 print(f"{who} {pathlib.Path(command[0]).parent.name}: ended with {done.returncode}: {done.stderr[-300:]}")
                 continue
+            if not done.stdout.strip():
+                continue
             if agree and said.setdefault(who, done.stderr) != next(iter(said.values())):
                 print(f"{who} {' '.join(map(str, command[1:]))}: {done.stderr.strip()[:80]!r} is not {next(iter(said.values())).strip()[:80]!r}")
                 continue

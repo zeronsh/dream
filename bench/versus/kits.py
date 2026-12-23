@@ -1,5 +1,6 @@
 import re
 
+import data
 from build import ENDINGS, HERE, build_all, job
 from measure import Row, meters
 from setup import SOURCES
@@ -10,10 +11,21 @@ KITS = {
     "change": ("living", ["change"]),
     "tasks": ("tasks", ["thread_start", "spawn_and_wait", "a_thousand_tasks", "channel", "channel_of_threads", "lock_alone", "lock_crowd", "spread_small", "spread_big", "spread_uneven"]),
     "patterns": ("patterns", ["interpreter", "callbacks", "shapes", "tree", "arena", "collector", "entities", "parser", "stream", "events"]),
+    "library": ("library", [
+        "lines", "count_words", "find", "utf8", "lower", "replace", "read_ints", "write_ints", "read_floats", "write_floats",
+        "gunzip", "unzstd", "gzip", "zstd", "crc32", "sha256", "hash", "to_base64", "from_base64",
+        "sort_random", "sort_nearly", "sort_few", "sort_floats", "sort_strings", "sort_records",
+        "map_insert", "map_hit", "map_miss", "map_iterate", "map_churn", "map_words", "tree_insert", "tree_find", "tree_range",
+    ]),
 }
-AGREE = {"patterns"}
+AGREE = {"patterns", "library"}
+LIBRARY = [
+    f"-I{SOURCES}/verstable", f"-I{SOURCES}/klib", f"-I{SOURCES}/simdutf/include", f"-I{SOURCES}/libdeflate", f"-I{SOURCES}/zstd/lib", f"-I{SOURCES}/yyjson/src", f"-I{SOURCES}/xxhash", "-D_GNU_SOURCE",
+    SOURCES / "simdutf/simdutf.o", SOURCES / "libdeflate/libdeflate.a", SOURCES / "zstd/lib/libzstd.a", SOURCES / "yyjson/yyjson.o", "-lstdc++",
+]
 EXTRA = {
     "living": {"c": [f"-I{SOURCES}/verstable"]},
+    "library": {"c": LIBRARY},
 }
 MORE = {
     "living": [("clang", "mimalloc", {"c": MIMALLOC})],
@@ -47,6 +59,7 @@ def entries(folder, who, mode="release"):
 
 def run(group):
     folder, parts = KITS[group]
+    more = [data.make] if group == "library" else []
 
     def measure(o):
         good, rows = entries(folder, o.who), {}
@@ -56,7 +69,7 @@ def run(group):
 
         for part in parts:
             if len(parts) == 1 or group == "tails" or re.search(o.row, part):
-                meters(row, [(who, [out, part], {}) for who, out in good], 2 if o.quick else o.rounds, agree=group in AGREE)
+                meters(row, [(who, [out, part, *(f() for f in more)], {}) for who, out in good], 2 if o.quick else o.rounds, agree=group in AGREE)
         return [r for r in rows.values() if re.search(o.row, r.name)]
 
     return measure

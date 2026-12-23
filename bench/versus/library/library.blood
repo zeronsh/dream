@@ -1,0 +1,215 @@
+namespace app
+
+struct Dice { state: u64 }
+
+@inline(always) @overflow(wrap)
+fn Dice.next(mut d: Dice) -> u64 {
+    d.state = d.state * 6364136223846793005 + 1442695040888963407
+    d.state
+}
+
+@inline(always)
+fn Dice.roll(mut d: Dice, sides: u64) -> u64 { (d.next() >> 33) % sides }
+
+fn load(folder: str, name: str) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let data = std.bytes.Bytes.new()
+    try { std.sys.Fs.read_into("$folder/$name", mut data)? } catch { _ => {} }
+    data
+}
+
+@overflow(wrap)
+fn texts(what: str, folder: str, mut from: u64) -> Option<u64> needs { std.sys.Fs } {
+    let name = if what == "utf8" || what == "lower" { "mixed.txt" } else if what == "read_ints" || what == "write_ints" { "ints.txt" } else if what == "read_floats" || what == "write_floats" { "floats.txt" } else { "words.txt" }
+    let bytes = load(folder, name)
+    let sum: u64 = 0
+    if what == "utf8" {
+        let all = bytes.view_of()
+        from = std.perf.now_ns()
+        for i in 0..10u64 { if std.bytes.is_valid_utf8(all[i..all.len()]) { sum += 1 } }
+        return .Some(sum)
+    }
+    let text = bytes.into_str() ?? ""
+    from = std.perf.now_ns()
+    if what == "lines" {
+        for line in text.lines_views() { sum += line.len() & 1 }
+    } else if what == "count_words" {
+        for word in text.words_views() { sum += word.len() & 1 }
+    } else if what == "find" {
+        sum = std.text.count(text, "quophakaneter")
+    } else if what == "lower" {
+        sum = std.text.lower(text).len()
+    } else if what == "replace" {
+        sum = std.text.replace(text, "ter", "x").len()
+    } else if what == "read_ints" {
+        for line in text.lines_views() { sum += (std.num.parse_i64(line) ?? 0).to_u64() }
+    } else if what == "read_floats" {
+        for line in text.lines_views() { sum = sum ^ (std.num.parse_f64(line) ?? 0.0).to_bits() }
+    } else if what == "write_ints" {
+        let all: Vec<i64> = Vec.new()
+        for line in text.lines_views() { all.push(std.num.parse_i64(line) ?? 0) }
+        let out = std.bytes.Bytes.new()
+        from = std.perf.now_ns()
+        for x in all { out.push_i64(x); out.push_byte('\n') }
+        sum = out.len()
+    } else if what == "write_floats" {
+        let all: Vec<f64> = Vec.new()
+        for line in text.lines_views() { all.push(std.num.parse_f64(line) ?? 0.0) }
+        let out = std.bytes.Bytes.new()
+        from = std.perf.now_ns()
+        for x in all { out.push_str("$x\n") }
+        sum = if out.len() > 1000000 { 1 } else { 0 }
+    } else {
+        return .None
+    }
+    .Some(sum)
+}
+
+@overflow(wrap)
+fn codecs(what: str, folder: str, mut from: u64) -> Option<u64> needs { std.sys.Fs } {
+    let bytes = load(folder, if what == "gunzip" { "words.gz" } else if what == "unzstd" { "words.zst" } else { "words.txt" })
+    let sum: u64 = 0
+    let all = bytes.view_of()
+    from = std.perf.now_ns()
+    if what == "gunzip" {
+        sum = (std.compress.gzip.decompress(bytes, 100000000) ?? Vec.new()).len()
+    } else if what == "unzstd" {
+        sum = (std.compress.zstd.decompress(bytes, 100000000) ?? Vec.new()).len()
+    } else if what == "gzip" {
+        sum = if std.compress.gzip.compress_level(bytes, 6).len() < bytes.len() { 1 } else { 0 }
+    } else if what == "zstd" {
+        sum = if std.compress.zstd.compress(bytes).len() < bytes.len() { 1 } else { 0 }
+    } else if what == "crc32" {
+        for i in 0..10u64 { sum = sum * 31 + std.hash.crc32(all[i..all.len()]).to_u64() }
+    } else if what == "sha256" {
+        sum = std.crypto.sha256(bytes)[0].to_u64()
+    } else if what == "hash" {
+        for i in 0..10u64 { sum = sum ^ std.hash.wyhash(all[i..all.len()], i) }
+        sum = if sum == 1 { 0 } else { 1 }
+    } else if what == "to_base64" {
+        sum = std.enc.base64_str(bytes, .Standard).len()
+    } else if what == "from_base64" {
+        let coded = std.enc.base64_str(bytes, .Standard)
+        from = std.perf.now_ns()
+        sum = (std.enc.base64_decode_vec(std.bytes.of_str(coded), .Standard) ?? Vec.new()).len()
+    } else {
+        return .None
+    }
+    .Some(sum)
+}
+
+@derive(Copy)
+struct Record { key: u32, place: u32, a: u64, b: u64, c: u64 }
+
+fn sorts(what: str, folder: str, mut from: u64) -> u64 needs { std.sys.Fs } {
+    let dice = Dice { state: 1 }
+    let n: u64 = 1000000
+    if what == "sort_strings" {
+        let text = load(folder, "words.txt").into_str() ?? ""
+        let all = text.words_views()
+        all.truncate(500000)
+        from = std.perf.now_ns()
+        all.sort_unstable_by { a, b => a.cmp(b) }
+        return all[250000].len()
+    }
+    if what == "sort_records" {
+        let all: Vec<Record> = Vec.with_capacity(n)
+        for i in 0..n { all.push(Record { key: dice.roll(100000).to_u32(), place: i.to_u32(), a: i, b: i, c: i }) }
+        from = std.perf.now_ns()
+        all.sort_by_key { r => r.key }
+        return all[n / 2].place.to_u64()
+    }
+    if what == "sort_floats" {
+        let all: Vec<f64> = Vec.with_capacity(n)
+        for _ in 0..n { all.push(dice.next().to_f64() / 1000000000.0) }
+        from = std.perf.now_ns()
+        all.sort_unstable_by { a, b => a.cmp(b) }
+        return all[n / 2].to_u64()
+    }
+    let all: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n {
+        all.push(if what == "sort_random" { dice.next() } else if what == "sort_nearly" { if dice.roll(100) == 0 { dice.roll(n) } else { i } } else { dice.roll(20) })
+    }
+    from = std.perf.now_ns()
+    all.sort_unstable()
+    all[n / 2]
+}
+
+fn visit(map: Map<u64, u64>) -> u64 {
+    let sum: u64 = 0
+    for _ in 0..10u64 { map.for_each { k, v => sum = sum.wrapping_add(k ^ v) } }
+    sum
+}
+
+@overflow(wrap)
+fn maps(what: str, folder: str, mut from: u64) -> u64 needs { std.sys.Fs } {
+    let n: u64 = 1000000
+    let dice = Dice { state: 1 }
+    let sum: u64 = 0
+    if what == "map_words" {
+        let text = load(folder, "words.txt").into_str() ?? ""
+        from = std.perf.now_ns()
+        let counts: Map<str, u64> = Map.new()
+        for word in text.words_views() {
+            let at = counts.ensure_str(word, 0)
+            counts.with_value_mut(at) { mut c => c += 1 }
+        }
+        return counts.len()
+    }
+    let map: Map<u64, u64> = Map.new()
+    if what == "map_churn" {
+        let old = Dice { state: 1 }
+        for i in 0..100000u64 { map.insert(dice.next() >> 1, i) }
+        from = std.perf.now_ns()
+        for i in 0..3000000u64 {
+            let key = old.next() >> 1
+            if map.lookup(key) is .Some(v) {
+                sum += v
+                map.remove(key)
+            }
+            map.insert(dice.next() >> 1, i)
+        }
+        return sum + map.len()
+    }
+    for i in 0..n { map.insert(dice.next() >> 1, i) }
+    if what == "map_insert" { return map.len() }
+    from = std.perf.now_ns()
+    if what == "map_iterate" { return visit(map) }
+    for _ in 0..2u64 {
+        dice.state = if what == "map_hit" { 1 } else { 2 }
+        for _ in 0..n { if map.lookup(dice.next() >> 1) is .Some(v) { sum += v } }
+    }
+    sum
+}
+
+@overflow(wrap)
+fn trees(what: str, mut from: u64) -> Option<u64> {
+    if what == "tree_range" { return .None }
+    let n: u64 = 500000
+    let dice = Dice { state: 1 }
+    let tree: std.BTreeMap<u64, u64> = std.BTreeMap.new()
+    for i in 0..n { tree.insert(dice.next() >> 1, i) }
+    if what == "tree_insert" { return .Some(tree.len()) }
+    let sum: u64 = 0
+    from = std.perf.now_ns()
+    dice.state = 1
+    for _ in 0..n { if tree.get_cloned(dice.next() >> 1) is .Some(v) { sum += v } }
+    .Some(sum)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let args = std.os.args()
+    if args.len() < 2 { return 1 }
+    let what = args[0]
+    let from = std.perf.now_ns()
+    let found: Option<u64> = if what.starts_with("sort") { .Some(sorts(what, args[1], mut from)) }
+        else if what.starts_with("map") { .Some(maps(what, args[1], mut from)) }
+        else if what.starts_with("tree") { trees(what, mut from) }
+        else { codecs(what, args[1], mut from) }
+    if found is .None { found = texts(what, args[1], mut from) }
+    if found is .Some(sum) {
+        let millis = (std.perf.now_ns() - from).to_f64() / 1000000.0
+        try { std.sys.Stdio.write_out("$what $millis ms\n")? } catch { std.sys.IoError { .. } => {} }
+        std.sys.Stdio.eprintln("$sum")
+    }
+    0
+}
