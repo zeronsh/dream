@@ -7,6 +7,7 @@ use std.sys
 
 const SYS_RING_SETUP: usize = 425
 const SYS_RING_ENTER: usize = 426
+const SYS_RING_REGISTER: usize = 427
 
 const ENTRIES: u32 = 1024
 const COMPLETIONS: u32 = 8192
@@ -14,6 +15,9 @@ const SETUP_FLAGS: u32 = 0x3208
 const SHARED_POPULATED: usize = 0x8001
 const WAITS: usize = 1
 const WAITS_WITH_LIMIT: usize = 9
+const BY_ITS_PLACE: usize = 16
+const KEEP_RING: usize = 20
+const FORGET_RING: usize = 21
 const TASKS_PENDING: u32 = 4
 const COMPLETIONS_PENDING: u32 = 2
 const QUIET: u32 = 64
@@ -99,6 +103,8 @@ pub struct Completion {
 @sealed
 pub struct Ring {
     fd: usize = 0
+    place: usize = 0
+    is_kept: usize = 0
     queues: usize = 0
     queues_size: usize = 0
     entries: usize = 0
@@ -165,9 +171,24 @@ impl Ring {
         self.entry_mask = entry_mask
         self.completion_mask = completion_mask
         self.completions = self.queues + p[25] as usize
+        self.place = self.fd
+        self.is_kept = 0
+        self.keep()
         true
     }
+    fn keep(mut self) {
+        var wish = [0xffff_ffffu64, self.fd as u64]
+        let at = addr_of_mut(mut wish)
+        if syscall(SYS_RING_REGISTER, self.fd, KEEP_RING, at.address(), 1, 0, 0) != 1 { return }
+        self.place = at.load()[0] as u32 as usize
+        self.is_kept = BY_ITS_PLACE
+    }
     pub fn close(mut self) {
+        if self.is_kept != 0 {
+            let place = [self.place as u64, 0]
+            syscall(SYS_RING_REGISTER, self.fd, FORGET_RING, slice_ptr(place).address(), 1, 0, 0)
+            self.is_kept = 0
+        }
         if self.entries != 0 { unmap_memory(self.entries, self.entries_size) }
         if self.queues != 0 { unmap_memory(self.queues, self.queues_size) }
         sys.close(self.fd)
@@ -191,8 +212,13 @@ impl Ring {
             self.add(Request { code: SYNC, fd: request.fd, flags: ONLY_DATA }, owner | 1, 0)
         }
     }
-    fn add(mut self, request: Request, owner: usize, link: u32) {
+    @cold
+    @noinline
+    fn make_room(mut self) {
         while self.waiting_entries() > self.entry_mask { self.enter(0, 0) }
+    }
+    fn add(mut self, request: Request, owner: usize, link: u32) {
+        if self.waiting_entries() > self.entry_mask { self.make_room() }
         let entry = int_to_ptr<u64>(self.entries + (self.tail & self.entry_mask) as usize * 64)
         ptr_set(entry.cast<u8>(), 0, 64)
         let quiet = if owner == 0 { QUIET } else { link }
@@ -239,15 +265,16 @@ impl Ring {
         let result = if bounded {
             syscall(
                 SYS_RING_ENTER,
-                self.fd,
+                self.place,
                 self.waiting_entries() as usize,
                 wanted,
-                WAITS_WITH_LIMIT,
+                WAITS_WITH_LIMIT | self.is_kept,
                 slice_ptr(argument).address(),
                 24
             )
         } else {
-            syscall(SYS_RING_ENTER, self.fd, self.waiting_entries() as usize, wanted, WAITS, 0, 8)
+            let how = WAITS | self.is_kept
+            syscall(SYS_RING_ENTER, self.place, self.waiting_entries() as usize, wanted, how, 0, 8)
         }
         let expected =
             result >= 0 || result == -4 || result == -62 || result == -11 || result == -16
