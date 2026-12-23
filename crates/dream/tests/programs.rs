@@ -150,6 +150,21 @@ fn programs_and_std_run_on_arm_linux() {
     });
 }
 
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn an_arm_processor_is_asked_for_its_own_features() {
+    if !Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
+        return println!("skipped: this system runs no programs for ARM (the package qemu-user-binfmt does)");
+    }
+    let output = scratch().join("features-arm-tests");
+    let built = compiler(&["test", "--no-run", "--target=aarch64-linux", "--release", "std/cpu.dream", "-o", output.to_str().unwrap()]);
+    assert!(built.exit == 0, "{}", built.stderr);
+    for processor in ["cortex-a72", "neoverse-n1", "max"] {
+        let ran = std::process::Command::new(&output).env("QEMU_CPU", processor).output().unwrap();
+        assert!(ran.status.success(), "{processor}: {}", String::from_utf8_lossy(&ran.stderr));
+    }
+}
+
 fn is_beside_a_link_kept_as_text(path: &Path) -> bool {
     let is_link = |p: &Path| p.extension().is_some_and(|e| e == "dream") && std::fs::read_to_string(p).is_ok_and(|t| t.starts_with("../") && t.lines().count() == 1);
     path.parent().unwrap().read_dir().unwrap().any(|e| is_link(&e.unwrap().path()))
