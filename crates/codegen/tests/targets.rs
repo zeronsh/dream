@@ -394,6 +394,20 @@ fn members_of_a_record_found_by_its_number_need_no_sum() {
 }
 
 #[test]
+fn a_product_that_the_next_turn_waits_for_is_a_shift_in_an_arm_too() {
+    for (factor, waits) in [(31, true), (17, true), (127, true), (31, false)] {
+        let on = if waits { "v7" } else { "v10" };
+        let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = iconst.i64 0\n  v2 = iconst.i64 1\n  v3 = iconst.i64 {factor}\n  v4 = iconst.i64 100\n  v5 = iconst.i64 64\n  jump b1(v1, v2)\nb1(v6: i64, v7: i64):\n  v8 = addr v0 + v6 * 8 + 0\n  v10 = load.i64 v8 + 0 align 8\n  v11 = cmp.ult v10, v4\n  br v11, b2, b3\nb2:\n  v12 = mul {on}, v3\n  v13 = add v12, v10\n  jump b4(v13)\nb3:\n  v14 = load.i64 v8 + 8 align 8\n  v15 = xor v7, v14\n  jump b4(v15)\nb4(v16: i64):\n  v17 = add v6, v2\n  v18 = cmp.ult v17, v5\n  br v18, b1(v17, v16), b5\nb5:\n  ret v16\n}}\n");
+        let m = parse_module(&text).unwrap();
+        let id = m.find("main").unwrap();
+        let bytes = (0..520u32).map(|k| if k % 24 >= 8 && k % 8 > 0 { 0 } else { (k * k * 37 >> 3) as u8 }).collect();
+        common::agree(m, id, bytes).unwrap_or_else(|e| panic!("{factor}: {e}"));
+        let Some(code) = listing("waits", "x86-64-v3", &text) else { return };
+        assert_eq!(code.contains("imul"), !waits, "{factor}\n{code}");
+    }
+}
+
+#[test]
 fn an_instruction_that_reaches_16_registers_leaves_the_others_to_the_rest() {
     let n = 24;
     let loads: String = (0..n).map(|k| format!("  v{} = load.i32x16 v0 + {} align 4\n", 10 + k, 64 * k)).collect();

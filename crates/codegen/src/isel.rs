@@ -423,12 +423,29 @@ where
         let mut seen = vec![v];
         let mut at = 0;
         while at < seen.len() && seen.len() < LONGEST_CHAIN {
-            if let Some(i @ (Inst::Bin(..) | Inst::Cast(..) | Inst::Select(..))) = self.def(seen[at]) {
-                self.f.operands(&i, |x| {
-                    if !seen.contains(&x) {
-                        seen.push(x);
+            match self.f.values[seen[at]].def {
+                Def::Param(b, k) if !self.loops.loops.iter().any(|l| l.header == b) => {
+                    for &p in &self.cfg.preds[b] {
+                        self.f.successors(p, |t| {
+                            let given = &self.f.vals[t.args];
+                            let lead = self.f.blocks[b].params.len() - if t.block == b { given.len() } else { 0 };
+                            if let Some(x) = (k as usize).checked_sub(lead).filter(|_| t.block == b).map(|k| given[k])
+                                && !seen.contains(&x)
+                            {
+                                seen.push(x);
+                            }
+                        });
                     }
-                });
+                }
+                _ => {
+                    if let Some(i @ (Inst::Bin(..) | Inst::Cast(..) | Inst::Select(..))) = self.def(seen[at]) {
+                        self.f.operands(&i, |x| {
+                            if !seen.contains(&x) {
+                                seen.push(x);
+                            }
+                        });
+                    }
+                }
             }
             at += 1;
         }
