@@ -1,7 +1,7 @@
 use crate::keys::Settled;
 use crate::visit::children;
 use dream_base::{FxHashMap, FxHashSet, Hash128, Slots, StableHasher, Symbol, sym};
-use dream_thir::reads::{Read, Reads, note, separately};
+use dream_thir::reads::{Read, Reads, note, replay, separately};
 use dream_thir::*;
 use std::sync::{Mutex, OnceLock};
 
@@ -61,6 +61,7 @@ pub struct Shared<'p> {
     pub ids: Ids,
     infos: Slots<(FnInfo, Reads)>,
     demands: Slots<bool>,
+    stirring: Slots<(bool, Reads)>,
     pub conditions: OnceLock<FxHashMap<(Intrinsic, bool), DefId>>,
     shared: Mutex<FxHashMap<Ty, bool>>,
     pub lawful: Mutex<FxHashMap<DefId, crate::law::Answer>>,
@@ -127,7 +128,7 @@ impl<'p> Shared<'p> {
             system_memory: ["rt.map_memory", "rt.unmap_memory"].map(|n| id(Symbol::intern(n))),
         };
         let any_invariant = p.adts.iter().any(|a| a.1.invariant.is_some_and(|i| p.contract(i).is_none_or(|b| !b.requires.is_empty())));
-        Shared { p, any_invariant, any_ghost: OnceLock::new(), lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: OnceLock::new(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: OnceLock::new(), before: None }
+        Shared { p, any_invariant, any_ghost: OnceLock::new(), lending: Mutex::default(), handing_out: Mutex::default(), staying: Mutex::default(), std_modules: OnceLock::new(), ids, infos: Slots::new(p.defs.len()), demands: Slots::new(p.defs.len()), stirring: Slots::new(p.defs.len()), shared: Mutex::default(), lawful: Mutex::default(), terminates: Mutex::default(), conditions: OnceLock::new(), before: None }
     }
     pub fn any_ghost(&self) -> bool {
         let ghost = self.ids.ghost;
@@ -260,6 +261,11 @@ impl<'p> Shared<'p> {
         }
     }
 
+    fn stirs(&self, d: DefId, b: &Body) -> bool {
+        let known = self.stirring.get_or_init(d.0 as usize, || separately(|| any_stirs_alone(self.p, b)));
+        replay(&known.1);
+        known.0
+    }
     pub fn demands(&self, d: DefId) -> bool {
         *self.demands.get_or_init(d.0 as usize, || self.contracts(d, &[]).iter().any(|s| !s.body.requires.is_empty()))
     }
@@ -463,6 +469,10 @@ pub fn stirs_alone(p: &Program, b: &Body, e: ExprId) -> bool {
     }
 }
 
+fn any_stirs_alone(p: &Program, b: &Body) -> bool {
+    (0..b.exprs.len()).any(|i| stirs_alone(p, b, ExprId(i as u32)))
+}
+
 struct Reach<'a, 'p> {
     sh: &'a Shared<'p>,
     target: DefId,
@@ -514,8 +524,8 @@ impl Reach<'_, '_> {
             return;
         };
         self.shared = self.shared || sig.is_some_and(|s| s.params.iter().any(|p| sh.is_shared(p.ty)));
-        for (i, e) in b.exprs.raw.iter().enumerate() {
-            self.stirs |= stirs_alone(sh.p, b, ExprId(i as u32));
+        self.stirs = self.stirs || sh.stirs(d, b);
+        for e in &b.exprs.raw {
             match e.kind {
                 ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if sh.p.states_of_memory(def) => self.deterministic = false,
                 ExprKind::Call { callee, .. } => match callee {
@@ -558,8 +568,7 @@ impl Reach<'_, '_> {
 
 pub fn deeds(p: &Program, b: &Body) -> Hash128 {
     let mut h = StableHasher::default();
-    let stirs = (0..b.exprs.len()).any(|i| stirs_alone(p, b, ExprId(i as u32)));
-    h.u32(stirs as u32);
+    h.u32(any_stirs_alone(p, b) as u32);
     for e in &b.exprs.raw {
         match e.kind {
             ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => _ = h.u32(1).u32(def.0),
