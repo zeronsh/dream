@@ -29,7 +29,7 @@ std.map 36
 std.mem 3
 std.memory 1
 std.net 5
-std.objc 40
+std.objc 39
 std.orders 470
 std.os 27
 std.pattern 65

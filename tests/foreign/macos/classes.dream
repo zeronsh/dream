@@ -1,0 +1,105 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.addr_of
+use std.objc.{NSString, Object, Own, Selector, keep, objc}
+
+linear struct Shelf {
+    names: Vec<String>
+    last: Own<NSString>
+    seen: usize = 0
+}
+
+impl Shelf {
+    fn new(first: str, more: Vec<String>) -> Shelf
+        needs Foreign, Alloc
+    {
+        var names: Vec<String> = [first.to_string()]
+        for m in more { names.push(m.clone()) }
+        Shelf { names: move names, last: NSString.of("nothing") }
+    }
+    fn put(mut self, this: view Row, name: view NSString) -> usize
+        needs Foreign, Alloc
+    {
+        self.names.push(name.text())
+        replace(mut self.last, keep(name)).release()
+        self.seen = addr_of(this).address()
+        self.names.len
+    }
+    fn count(self) -> usize { self.names.len }
+    fn dealloc(move self)
+        needs Foreign, Out, Alloc
+    {
+        Out.println("{self.names.len} {self.names[self.names.len - 1]} {self.last.get().text()}")
+        let Shelf { last, .. } = move self
+        last.release()
+    }
+}
+
+struct Words { all: String }
+
+impl Words {
+    fn new() -> Words
+        needs Alloc
+    {
+        Words { all: "from the start".to_string() }
+    }
+    fn more(mut self) -> usize
+        needs Alloc
+    {
+        self.all.push_str(" and more");
+        self.all.len
+    }
+}
+
+objc! {
+    from "Foundation.framework"
+    class NSObject {}
+    @confined class Row: NSObject owns Shelf {
+        fn new(first: str, more: Vec<String>)
+        fn put(mut self, this, name: view NSString) -> usize
+        fn count(self) -> usize
+        fn dealloc(move self) needs Out
+    }
+    class Made: NSObject owns Words {
+        fn new()
+        fn more(mut self) -> usize
+    }
+}
+
+foreign "objc selector" {
+    @symbol("new")
+    let new: ptr<Selector>
+}
+
+foreign "objc" {
+    @symbol("objc_msgSend")
+    fn one_of(class: ptr<Object>, selector: ptr<Selector>) -> ptr<Made>?
+}
+
+fn main()
+    needs Out, Alloc, Foreign
+{
+    let row = Row.new("first", ["second".to_string()])
+    for i in 0..3 {
+        let word = NSString.of("word number {i}, long enough to need memory")
+        Out.println("{row.put(word.get())} {row.count()}")
+        word.release()
+    }
+    Out.println("{row.look(|s| s.seen == addr_of(row.get()).address())}")
+    var copy = String.new()
+    row.look(|s| copy.push_str(s.names[2]))
+    Out.println(copy)
+    Out.flush()
+    row.release()
+    let made = Made.new()
+    Out.println("{made.more()} {made.more()}")
+    made.release()
+    let class = Made.class_itself()
+    for _ in 0..2 {
+        let Some(at) = one_of(class, new().load()) else { panic("no object") }
+        let own: Own<Made> = Own.of(at)
+        Out.println("{own.more()}")
+        own.release()
+    }
+}

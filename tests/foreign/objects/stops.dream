@@ -2,12 +2,15 @@
 
 use std.c.Foreign
 use std.time.millis
+use std.intrinsics.addr_of
 use std.objc.{Own, objc, pool}
+use std.thread.outside
 
 @ordered
 struct Sum { total: isize = 0 }
 
 impl Sum {
+    fn total(self) -> isize { self.total }
     fn run(mut self, again: view Nested)
         needs Foreign
     {
@@ -18,6 +21,7 @@ impl Sum {
 objc! {
     from "Foundation.framework"
     class Nested with Sum { fn run(mut self, again: view Nested) }
+    @confined class Alone with Sum { fn total(self) -> isize }
 }
 
 fn waits(n: i32) -> i32
@@ -33,7 +37,14 @@ fn main(args: [str])
     needs Foreign, Out, Io, Alloc
 {
     Out.println("before")
-    if args.len == 1 {
+    if args.len > 2 {
+        let alone = Alone.new(Sum { total: 5 })
+        defer alone.release()
+        Out.println("{alone.total()}")
+        Out.flush()
+        let at = addr_of(alone.get())
+        Out.println("{outside(|| at.peek().total())}")
+    } else if args.len == 1 {
         let n = Nested.new(Sum {})
         defer n.release()
         n.run(n.get())
