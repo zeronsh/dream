@@ -46,6 +46,18 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Whose {
+    Lent,
+    Kept,
+    Copied,
+}
+impl Whose {
+    fn serves(self, asked: Whose) -> bool {
+        asked == Whose::Lent || self == asked
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Mark {
     state: State,
@@ -56,6 +68,7 @@ struct Mark {
     count: T,
     known: T,
     shown: bool,
+    whose: Whose,
     stays: bool,
     told: bool,
 }
@@ -67,6 +80,7 @@ struct Mine {
     to: T,
     known: T,
     shown: bool,
+    whose: Whose,
 }
 
 struct Given {
@@ -94,6 +108,7 @@ pub struct Memory {
     pub assuming: bool,
     pub only_asks: bool,
     pub plain: bool,
+    whose: Whose,
     at_once: ExprId,
     lending: bool,
     through: bool,
@@ -104,7 +119,7 @@ pub struct Memory {
     pub provided: T,
     held: FxHashSet<T>,
     pub earlier: T,
-    answers: FxHashMap<(State, [bool; 5], [T; 5]), T>,
+    answers: FxHashMap<((State, Whose), [bool; 5], [T; 5]), T>,
     work: u32,
     marks: Vec<Mark>,
     mine: Vec<Mine>,
@@ -164,7 +179,7 @@ impl Memory {
 
 impl Default for Memory {
     fn default() -> Memory {
-        Memory { on: false, now: Arena::TRUE, contents: Arena::TRUE, blind: false, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], shown_to: FxHashMap::default(), assuming: false, only_asks: false, plain: false, at_once: ExprId::NONE, lending: false, through: false, by_parts: false, covering: false, written: false, only_bits: false, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], mine: vec![], given: vec![], own_words: false, told: false, starts: false, repeats: false, lent: vec![], ranges: vec![], rooms: FxHashSet::default(), kin: FxHashMap::default(), sees: FxHashSet::default(), seen_first: FxHashMap::default(), loaded_from: FxHashMap::default(), looking: false, beside: vec![], gave: vec![], passes: false, owned: FxHashSet::default(), slots: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default(), reaching: FxHashMap::default(), texts: FxHashMap::default(), begun: FxHashMap::default(), parted: Default::default(), assumed: FxHashMap::default() }
+        Memory { on: false, now: Arena::TRUE, contents: Arena::TRUE, blind: false, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], shown_to: FxHashMap::default(), assuming: false, only_asks: false, plain: false, whose: Whose::Lent, at_once: ExprId::NONE, lending: false, through: false, by_parts: false, covering: false, written: false, only_bits: false, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], mine: vec![], given: vec![], own_words: false, told: false, starts: false, repeats: false, lent: vec![], ranges: vec![], rooms: FxHashSet::default(), kin: FxHashMap::default(), sees: FxHashSet::default(), seen_first: FxHashMap::default(), loaded_from: FxHashMap::default(), looking: false, beside: vec![], gave: vec![], passes: false, owned: FxHashSet::default(), slots: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default(), reaching: FxHashMap::default(), texts: FxHashMap::default(), begun: FxHashMap::default(), parted: Default::default(), assumed: FxHashMap::default() }
     }
 }
 
@@ -186,7 +201,6 @@ pub enum Loses {
 const MOST_FOLLOWED: usize = 2000;
 const STEPS: u32 = 24;
 const MOST_HELD: u32 = 60;
-const MOST_DEEP: u32 = 32;
 const LEAST_TO_SPLIT: u32 = 6;
 const WORK: u32 = 200;
 const MOST_LOOKED_AT: usize = 400;
@@ -1219,7 +1233,7 @@ impl<'p> Ops<'p> {
         let ready = self.known_or_asked(State::Ready, of, p, one);
         self.memory.assuming = true;
         let mut out = vec![];
-        self.sound(v, of, 0, &mut out);
+        self.sound(v, of, &mut out);
         self.memory.assuming = assuming;
         let mut known: Vec<T> = out.into_iter().map(|x| x.0).collect();
         known.push(self.valid(v, of));
@@ -1385,7 +1399,7 @@ impl<'p> Ops<'p> {
             let known = self.prim("mine", Ty::UNIT, &[m, from, to], K::BOOL);
             let shown = self.memory.plain;
             if !self.memory.mine.iter().any(|x| x.known == known && !x.shown) {
-                self.memory.mine.push(Mine { memory: m, from, to, known, shown });
+                self.memory.mine.push(Mine { memory: m, from, to, known, shown, whose: self.memory.whose });
             }
             let under = self.origin(p);
             if !matches!(self.prim_of(under), Some(("int_to_ptr", _))) {
@@ -1454,7 +1468,7 @@ impl<'p> Ops<'p> {
             }
             for i in 0..self.memory.mine.len() {
                 let x = self.memory.mine[i];
-                if x.memory != m || x.shown && !self.memory.plain || x.known == Arena::FALSE {
+                if x.memory != m || x.shown && !(self.memory.plain && x.whose.serves(self.memory.whose)) || x.known == Arena::FALSE {
                     continue;
                 }
                 let mut free = when.to_vec();
@@ -1898,14 +1912,14 @@ impl<'p> Ops<'p> {
         if !self.memory.marks.iter().any(|x| x.known == known && !x.shown) {
             let shown = self.memory.plain && (state == State::Owned || (state == State::Inside || lasts) && self.memory.lending);
             let of = self.bare(of);
-            self.memory.marks.push(Mark { state, memory: m, base, of, from, count, known, shown, stays: lasts && self.stays(of), told: self.memory.told });
+            self.memory.marks.push(Mark { state, memory: m, base, of, from, count, known, shown, whose: self.memory.whose, stays: lasts && self.stays(of), told: self.memory.told });
         }
         known
     }
 
     #[allow(clippy::too_many_arguments)]
     fn holds(&mut self, state: State, m: T, p: T, from: T, count: T, by: Option<T>, steps: u32) -> T {
-        let asked = (state, [self.memory.plain, self.memory.by_parts, self.memory.covering, self.memory.written, self.memory.only_bits], [m, p, from, count, by.unwrap_or(T::NONE)]);
+        let asked = ((state, self.memory.whose), [self.memory.plain, self.memory.by_parts, self.memory.covering, self.memory.written, self.memory.only_bits], [m, p, from, count, by.unwrap_or(T::NONE)]);
         if let Some(known) = self.memory.answers.get(&asked) {
             return *known;
         }
@@ -2247,13 +2261,13 @@ impl<'p> Ops<'p> {
     }
     #[allow(clippy::too_many_arguments)]
     fn marked(&mut self, state: State, m: T, base: T, from: T, count: T, by: Option<T>, ways: &mut Vec<T>) {
-        let plain = self.memory.plain;
+        let (plain, whose) = (self.memory.plain, self.memory.whose);
         let gives = |x: &Mark| match (state, x.state) {
             (State::Within, _) => true,
             (State::Ready, State::Lasting | State::Lent) => x.stays,
             (State::Inside, State::Owned | State::Lasting | State::Standing | State::Lent) => plain || !x.shown,
             (State::Standing, State::Lasting) => true,
-            (a, b) => a == b && (plain || !x.shown || b.endures()),
+            (a, b) => a == b && (!x.shown || b.endures() || plain && (a != State::Owned || x.whose.serves(whose))),
         };
         let only_bits = state == State::Ready && self.memory.only_bits;
         let mut found: Vec<Mark> = self.memory.marks.iter().filter(|x| (x.memory == m || x.state.endures()) && x.base == base && gives(x) && (!only_bits || self.any_bits(x.of))).copied().collect();
@@ -2261,11 +2275,11 @@ impl<'p> Ops<'p> {
         let known = Arena::TRUE;
         match self.prim_of(base) {
             _ if only_bits || state == State::Owned || state.endures() || state == State::Inside && self.is_shown(base) => {}
-            Some(("addr_of" | "ptr_part" | "addr_seen", _)) if self.is_the_start(m, base) => found.push(Mark { state, memory: m, base, of: Ty::UNIT, from: zero, count: self.ar.int(1), known, shown: false, stays: false, told: false }),
+            Some(("addr_of" | "ptr_part" | "addr_seen", _)) if self.is_the_start(m, base) => found.push(Mark { state, memory: m, base, of: Ty::UNIT, from: zero, count: self.ar.int(1), known, shown: false, whose: Whose::Lent, stays: false, told: false }),
             Some(("slice_ptr", _)) if self.is_the_start(m, base) => {
                 let s = self.ar.arg(base, 0);
                 let count = self.ar.seq_len(s);
-                found.push(Mark { state, memory: m, base, of: Ty::UNIT, from: zero, count, known, shown: false, stays: false, told: false })
+                found.push(Mark { state, memory: m, base, of: Ty::UNIT, from: zero, count, known, shown: false, whose: Whose::Lent, stays: false, told: false })
             }
             _ => {}
         }
@@ -2456,8 +2470,8 @@ impl<'p> Ops<'p> {
         self.memory.carrying.insert(t, c);
         c
     }
-    pub fn pointers_in(&mut self, v: T, t: Ty, depth: u32, out: &mut Vec<T>) {
-        if depth > 5 || !self.points(t) {
+    pub fn pointers_in(&mut self, v: T, t: Ty, out: &mut Vec<T>) {
+        if !self.points(t) {
             return;
         }
         let t = self.bare(t);
@@ -2465,7 +2479,7 @@ impl<'p> Ops<'p> {
             return out.push(v);
         }
         for (_, x, ft) in self.parts_of(v, t) {
-            self.pointers_in(x, ft, depth + 1, out);
+            self.pointers_in(x, ft, out);
         }
     }
     fn parts_of(&mut self, v: T, t: Ty) -> Vec<(T, T, Ty)> {
@@ -2501,17 +2515,22 @@ impl<'p> Ops<'p> {
         }
         out
     }
-    pub fn sound(&mut self, v: T, t: Ty, depth: u32, out: &mut Vec<(T, DefId, ExprId)>) {
-        if depth > MOST_DEEP || !self.points(t) {
+    pub fn sound(&mut self, v: T, t: Ty, out: &mut Vec<(T, DefId, ExprId)>) {
+        if !self.points(t) {
             return;
         }
         let t = self.bare(t);
-        let given = (self.memory.plain, self.memory.lending);
-        let copied = t.as_adt().is_some_and(|(d, _)| self.sh.p.defs[d].shared || self.sh.hands_out(d)) || !self.moves(t);
-        if copied && self.memory.assuming {
-            (self.memory.plain, self.memory.lending) = (true, true);
-        } else if copied {
+        let given = (self.memory.plain, self.memory.lending, self.memory.whose);
+        let doubled = t.as_adt().is_some_and(|(d, _)| self.sh.p.defs[d].shared) || !self.moves(t);
+        let copied = doubled || t.as_adt().is_some_and(|(d, _)| self.sh.hands_out(d));
+        if copied {
+            self.memory.whose = match doubled {
+                true if self.memory.assuming || !given.0 => Whose::Copied,
+                false if !given.0 => Whose::Kept,
+                _ => given.2,
+            };
             self.memory.plain = true;
+            self.memory.lending |= self.memory.assuming;
         }
         if let TyKind::Adt(d, args) = t.kind()
             && let Some(def) = self.sh.raw_promises(d)
@@ -2542,13 +2561,13 @@ impl<'p> Ops<'p> {
             let from = out.len();
             let before = self.memory.provided;
             self.memory.provided = self.ar.and(&[before, given]);
-            self.sound(x, ft, depth + 1, out);
+            self.sound(x, ft, out);
             self.memory.provided = before;
             for p in &mut out[from..] {
                 p.0 = self.ar.implies(given, p.0);
             }
         }
-        (self.memory.plain, self.memory.lending) = given;
+        (self.memory.plain, self.memory.lending, self.memory.whose) = given;
     }
     pub fn follow(&mut self, def: DefId, targs: Tys, args: &[T], depth: u32) -> Option<T> {
         let body = self.sh.p.body(def)?;
@@ -2734,7 +2753,7 @@ impl<'p> Exec<'_, 'p> {
             let Shown { place, ty, .. } = self.shown[i].clone();
             if self.fr.env[place.root.0 as usize].is_some() && self.o.points(ty) {
                 let v = self.o.read(&self.fr, &place);
-                self.o.pointers_in(v, ty, 0, lost);
+                self.o.pointers_in(v, ty, lost);
                 self.o.within_reach(v, ty, reached);
             }
         }
@@ -3115,10 +3134,10 @@ impl<'p> Exec<'_, 'p> {
         let (mut lost, mut shown) = (vec![], vec![]);
         for (v, t, mode) in given {
             let through = *mode != Mode::Read || matches!(self.o.bare(*t).kind(), TyKind::Ptr(_));
-            self.o.pointers_in(*v, *t, 0, if through { &mut lost } else { &mut shown });
+            self.o.pointers_in(*v, *t, if through { &mut lost } else { &mut shown });
         }
         for (v, t, _) in looked {
-            self.o.pointers_in(*v, *t, 0, &mut shown);
+            self.o.pointers_in(*v, *t, &mut shown);
         }
         let mut reached = vec![];
         if loses != Loses::Nothing {
@@ -3516,7 +3535,7 @@ impl<'p> Exec<'_, 'p> {
         let (mut lost, mut taken) = (vec![], vec![]);
         for (v, of) in self.used_within(e) {
             let mut all = vec![];
-            self.o.pointers_in(v, of, 0, &mut all);
+            self.o.pointers_in(v, of, &mut all);
             for p in all {
                 let from = self.o.origin(p);
                 lost.push(from);
@@ -3702,7 +3721,7 @@ impl<'p> Exec<'_, 'p> {
             return;
         }
         let mut all = vec![];
-        self.o.pointers_in(v, t, 0, &mut all);
+        self.o.pointers_in(v, t, &mut all);
         for p in all {
             let from = self.o.origin(p);
             if !self.lent_out.contains(&(from, v, t)) {
@@ -3796,15 +3815,15 @@ impl<'p> Exec<'_, 'p> {
     }
     pub fn trust_pointers(&mut self, v: T, t: Ty) {
         let mut out = vec![];
-        self.supposing(|x| x.o.sound(v, t, 0, &mut out));
+        self.supposing(|x| x.o.sound(v, t, &mut out));
         self.flush();
         out.into_iter().for_each(|x| self.assume(x.0));
     }
     pub fn keep_pointers(&mut self, old: T, new: T, t: Ty, at: Span) {
         self.told_already(|x| x.trust_pointers(old, t));
         let (mut had, mut has) = (vec![], vec![]);
-        self.o.pointers_in(old, t, 0, &mut had);
-        self.o.pointers_in(new, t, 0, &mut has);
+        self.o.pointers_in(old, t, &mut had);
+        self.o.pointers_in(new, t, &mut has);
         let had: Vec<T> = had.into_iter().map(|p| self.o.origin(p)).collect();
         let brings = has.into_iter().any(|p| !had.contains(&self.o.origin(p)));
         let lent = self.o.memory.lent.clone();
@@ -3821,7 +3840,7 @@ impl<'p> Exec<'_, 'p> {
     pub fn owe_pointers(&mut self, v: T, t: Ty, at: Span, when: When) {
         let mut out = vec![];
         let now = self.o.memory.now;
-        self.o.sound(v, t, 0, &mut out);
+        self.o.sound(v, t, &mut out);
         let then = std::mem::replace(&mut self.o.memory.now, now);
         self.flush();
         for (goal, of, c) in out {

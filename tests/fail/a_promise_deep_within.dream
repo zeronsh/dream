@@ -1,0 +1,71 @@
+@trusted
+
+use std.memory.{inside, owned, ready}
+
+pub struct O {
+    p: ptr<u64>,
+    n: usize
+    invariant owned(p, 8) && inside(p, 1) && ready(p, n)
+}
+
+pub struct S0 { v: O }
+pub struct S1 { v: S0 }
+pub struct S2 { v: S1 }
+pub struct S3 { v: S2 }
+pub struct S4 { v: S3 }
+pub struct S5 { v: S4 }
+pub struct S6 { v: S5 }
+pub struct S7 { v: S6 }
+pub struct S8 { v: S7 }
+pub struct S9 { v: S8 }
+pub struct S10 { v: S9 }
+pub struct S11 { v: S10 }
+pub struct S12 { v: S11 }
+pub struct S13 { v: S12 }
+pub struct S14 { v: S13 }
+pub struct S15 { v: S14 }
+pub struct S16 { v: S15 }
+pub struct S17 { v: S16 }
+pub struct S18 { v: S17 }
+pub struct S19 { v: S18 }
+pub struct S20 { v: S19 }
+pub struct S21 { v: S20 }
+pub struct S22 { v: S21 }
+pub struct S23 { v: S22 }
+pub struct S24 { v: S23 }
+pub struct S25 { v: S24 }
+pub struct S26 { v: S25 }
+pub struct S27 { v: S26 }
+pub struct S28 { v: S27 }
+pub struct S29 { v: S28 }
+pub struct S30 { v: S29 }
+pub struct S31 { v: S30 }
+pub struct S32 { v: S31 }
+pub struct S33 { v: S32 }
+pub struct S34 { v: S33 }
+pub struct S35 { v: S34 }
+pub struct S36 { v: S35 }
+pub struct S37 { v: S36 }
+pub struct S38 { v: S37 }
+pub struct S39 { v: S38 }
+
+fn bad1(mut x: S39) {
+    x.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.n = 100
+}
+
+fn bad2(mut x: [S39]) {
+    if x.len > 0 {
+        x[0].v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.n = 100
+    }
+}
+
+fn bad3(mut x: S39, y: S39) {
+    x.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.p =
+        y.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.p
+}
+
+fn good1(mut x: S39) {
+    x.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.v.n = 0
+}
+
+fn main() {}
