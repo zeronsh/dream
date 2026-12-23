@@ -1,0 +1,37 @@
+sig 0 (ptr, i64) -> i64
+
+global $steps align 8 x00000000000000000000000000000000 reloc 0 @step+0 reloc 8 @stop+0
+
+func @step(v0: ptr, v1: i64) -> i64 noinline {
+b0:
+  v2 = iconst.i64 3
+  v3 = mul v1, v2
+  v4 = call @next(v0, v3)
+  ret v4
+}
+
+func @stop(v0: ptr, v1: i64) -> i64 noinline {
+b0:
+  ret v1
+}
+
+func @next(v0: ptr, v1: i64) -> i64 inline {
+b0:
+  v2 = load.i8 v0 + 0 align 1
+  v3 = iconst.i8 1
+  v4 = and v2, v3
+  v5 = zext.i64 v4
+  v6 = global $steps+0
+  v7 = addr v6 + v5*8
+  v8 = load.ptr v7 + 0 align 8
+  v9 = addr v0 + 1
+  v10 = call v8:sig0(v9, v1)
+  ret v10
+}
+
+func @main(v0: ptr) -> i64 noinline export {
+b0:
+  v1 = iconst.i64 1
+  v2 = call @next(v0, v1)
+  ret v2
+}

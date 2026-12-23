@@ -152,6 +152,32 @@ impl CallGraph {
         &self.edges[self.start[n] as usize..self.start[n + 1] as usize]
     }
 
+    fn callees_first(&self, nodes: &mut [u32], comp: &[u32], own: u32, placed: &mut [bool]) {
+        let mut order = Vec::with_capacity(nodes.len());
+        let mut walk: Vec<(u32, u32)> = vec![];
+        for &root in nodes.iter() {
+            if placed[root as usize] {
+                continue;
+            }
+            placed[root as usize] = true;
+            walk.push((root, 0));
+            while let Some((v, k)) = walk.last_mut() {
+                let v = *v;
+                if let Some(&w) = self.successors(v as usize).get(*k as usize) {
+                    *k += 1;
+                    if (w as usize) < self.functions && comp[w as usize] == own && !placed[w as usize] {
+                        placed[w as usize] = true;
+                        walk.push((w, 0));
+                    }
+                    continue;
+                }
+                walk.pop();
+                order.push(v);
+            }
+        }
+        nodes.copy_from_slice(&order);
+    }
+
     pub fn components(&self) -> Components {
         let (n, nf) = (self.start.len() - 1, self.functions);
         let function = |k: u32| self.nodes.as_ref().map_or(FuncId(k), |n| n[k as usize]);
@@ -161,6 +187,7 @@ impl CallGraph {
         let mut stack: Vec<u32> = vec![];
         let mut walk: Vec<(u32, u32)> = vec![];
         let mut nodes: Vec<u32> = vec![];
+        let mut placed = vec![false; nf];
         let mut out = Components { start: vec![0], members: vec![], dependents: vec![], pending: vec![] };
         let (mut next, mut comps) = (0, 0);
         for root in 0..n {
@@ -202,6 +229,9 @@ impl CallGraph {
                         }
                     }
                     nodes.sort_unstable();
+                    if nodes.len() > 1 {
+                        self.callees_first(&mut nodes, &comp, comps, &mut placed);
+                    }
                     out.members.extend(nodes.drain(..).map(function).filter(|f| self.defined[f.0 as usize]));
                     out.start.push(out.members.len() as u32);
                     comps += 1;

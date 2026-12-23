@@ -163,8 +163,8 @@ mod tests {
             let of = |name: &str| code[id(name).0 as usize].as_ref().unwrap().clobbers;
             assert_eq!(of("leaf"), own(id("leaf")));
             assert_eq!(of("middle"), own(id("middle")) | of("leaf"));
-            assert_eq!(of("loop_a"), UNKNOWN | own(id("loop_a")));
-            assert_eq!(of("loop_b"), of("loop_a") | own(id("loop_b")));
+            assert_eq!(of("loop_b"), UNKNOWN | own(id("loop_b")));
+            assert_eq!(of("loop_a"), of("loop_b") | own(id("loop_a")));
             assert_eq!(of("top"), own(id("top")) | of("middle") | of("loop_a"));
         }
     }
