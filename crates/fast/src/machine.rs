@@ -120,6 +120,9 @@ pub trait Frames<M: Machine> {
     fn load_slot(&mut self, r: M::Reg, ty: Type, slot: i32);
     fn store_slot(&mut self, slot: i32, ty: Type, r: M::Reg);
     fn store_remat(&mut self, slot: i32, v: Value);
+    fn store_packed(&mut self, _: &crate::edges::Move) {
+        unreachable!("only one convention packs its arguments")
+    }
     fn copy(&mut self, d: M::Reg, s: M::Reg, ty: Type);
     fn copy_whole(&mut self, d: M::Reg, s: M::Reg, wide: bool);
     fn exchange(&mut self, d: M::Reg, s: M::Reg);

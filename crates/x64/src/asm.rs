@@ -989,7 +989,7 @@ impl Asm {
             Form::Hosted => self.mov_fs(dst, THREAD_SLOT),
             Form::Library => {
                 self.buf.extend([0x48 | (dst.0 >> 3) << 2, 0x8b, (dst.0 & 7) << 3 | 5, 0, 0, 0, 0]);
-                self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::ThreadSlot, target: RelocTarget::Code(0), addend: -4 });
+                self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::Pc32, target: RelocTarget::ThreadSlot, addend: -4 });
                 self.byte(0x64);
                 self.mov(Sz::Q, dst, Mem::base(dst, 0));
             }

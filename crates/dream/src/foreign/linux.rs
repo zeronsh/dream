@@ -1,0 +1,60 @@
+use super::Folders;
+use dream_link::{LIBC, SharedLibrary};
+use std::path::{Path, PathBuf};
+
+const FOLDERS: [&str; 8] = ["/usr/local/lib/x86_64-linux-gnu", "/usr/local/lib", "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/lib"];
+const KNOWN_FILES: [(&str, &str); 1] = [(LIBC, "libc.so.6")];
+
+fn number_of(file: &str, start: &str) -> Option<Vec<u64>> {
+    let rest = file.strip_prefix(start)?;
+    rest.split('.').skip(1).map(|n| n.parse().ok()).collect()
+}
+
+fn is_elf(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0; 4];
+    std::fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && head == *b"\x7fELF")
+}
+
+pub fn find(folders: Folders<'_>, name: &str) -> Option<PathBuf> {
+    let known = KNOWN_FILES.iter().find(|k| k.0 == name).map(|k| k.1);
+    let start = file_of(name);
+    for folder in folders.iter().map(PathBuf::as_path).chain(FOLDERS.map(Path::new)) {
+        let named = folder.join(known.unwrap_or(&start));
+        if is_elf(&named) {
+            return Some(named);
+        }
+        let Ok(entries) = std::fs::read_dir(folder) else { continue };
+        let versions = entries.flatten().filter_map(|e| {
+            let number = number_of(e.file_name().to_str()?, &start)?;
+            Some((number, e.path()))
+        });
+        let mut versions: Vec<_> = versions.collect();
+        versions.sort();
+        if let Some((_, path)) = versions.into_iter().rev().find(|v| is_elf(&v.1)) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn file_of(name: &str) -> String {
+    if name.contains(".so") { name.to_owned() } else { format!("lib{name}.so") }
+}
+
+pub fn library(folders: Folders<'_>, name: &str, is_here: bool) -> Result<SharedLibrary, String> {
+    if let Some(path) = find(folders, name) {
+        let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let file = path.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
+        return SharedLibrary::read(name, file, &bytes).ok_or_else(|| format!("{} is no shared library for this target", path.display()));
+    }
+    if !is_here {
+        let known = KNOWN_FILES.iter().find(|k| k.0 == name).map(|k| k.1.to_owned());
+        return Ok(SharedLibrary::unchecked(name, &known.unwrap_or_else(|| file_of(name))));
+    }
+    Err(format!("the library `{name}` is not installed: there is no `{}` in the folders of the system; `--library-path=FOLDER` names another one", file_of(name)))
+}
+
+pub fn folder_at_start(folder: &str) -> Option<String> {
+    (folder.starts_with('/') || folder == "$ORIGIN" || folder.starts_with("$ORIGIN/")).then(|| folder.to_owned())
+}

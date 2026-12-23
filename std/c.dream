@@ -3,7 +3,7 @@ use std.fmt.{Debug, Display, Fmt}
 use std.alloc.give_up_chunks
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, atomic_store, call_addr, fn_addr,
-    foreign_closure, foreign_pointer, int_to_ptr, ptr_cast, slice_from_raw, slice_ptr, str_bytes,
+    foreign_closure, foreign_pointer, int_to_ptr, on_macos, ptr_cast, slice_from_raw, slice_ptr, str_bytes,
     str_from_bytes, thread_ptr, trap, zeroed
 }
 use std.memory.agreed
@@ -195,6 +195,7 @@ foreign "c"
     needs ()
 {
     fn __errno_location() -> ptr<i32>
+    fn __error() -> ptr<i32>
     fn dlopen(file: CStr?, how: i32) -> ptr<u8>?
     fn dlsym(library: ptr<u8>, name: CStr) -> ptr<u8>?
     fn dlclose(library: ptr<u8>) -> i32
@@ -262,7 +263,10 @@ fn opened(found: Option<ptr<u8>>) -> Library
 }
 
 @internal
-pub fn last_errno() -> Errno { Errno { code: __errno_location().load() } }
+pub fn last_errno() -> Errno { Errno { code: errno_place().load() } }
+
+@inline
+fn errno_place() -> ptr<i32> { if on_macos() { __error() } else { __errno_location() } }
 
 const SCRATCH_BYTES: usize = 1073741824
 const LEAST_SCRATCH_BYTES: usize = 1048576
@@ -288,6 +292,7 @@ foreign "c"
         value: ptr<usize>,
         image: ptr<u8>
     ) -> i32
+    fn _tlv_atexit(release: foreign fn(ptr<usize>), value: ptr<usize>)
 }
 
 @internal
@@ -329,7 +334,7 @@ pub fn attach() {
     let was_used = set_block(Some(block))
     block.add(14).store(if was_used == 0 { 0 } else { 1 })
     detach_at_end(block)
-    tell_where_the_clock_is(block.add(FIRST_FREE_WORD + 3 + count))
+    if !on_macos() { tell_where_the_clock_is(block.add(FIRST_FREE_WORD + 3 + count)) }
 }
 
 @noinline
@@ -341,7 +346,11 @@ fn tell_where_the_clock_is(at: ptr<usize>) {
 @noinline
 fn detach_at_end(block: ptr<usize>) {
     let release: foreign fn(ptr<usize>) = detach
-    __cxa_thread_atexit_impl(release, block, int_to_ptr<u8>(release.address()))
+    if on_macos() {
+        _tlv_atexit(release, block)
+    } else {
+        __cxa_thread_atexit_impl(release, block, int_to_ptr<u8>(release.address()))
+    }
 }
 
 fn variables() -> (usize, usize) {
@@ -371,6 +380,7 @@ struct Helper {
     env: usize
     errno: i32
     counter: usize
+    bell: usize
     next: usize
 }
 
@@ -398,24 +408,30 @@ pub fn beside(code: usize, env: usize) -> bool {
     let errno = helper.peek().errno
     addr_of(helper.place().next).store(list.load())
     list.store(at)
-    __errno_location().store(errno)
+    errno_place().store(errno)
     true
 }
 
 fn new_helper() -> usize {
-    let counter = sys.counter()
+    let (counter, bell) = sys.counter()
     if sys.failed(counter) { return 0 }
     let memory = sys.map_private(4096)
     if sys.failed(memory) {
-        sys.close(counter as usize)
+        close_counter(counter as usize, bell as usize)
         return 0
     }
     let helper = int_to_ptr<Helper>(memory as usize)
     addr_of(helper.place().counter).store(counter as usize)
+    addr_of(helper.place().bell).store(bell as usize)
     if start_thread(fn_addr(help), helper.address()) { return helper.address() }
-    sys.close(counter as usize)
+    close_counter(counter as usize, bell as usize)
     sys.unmap(helper.address(), 4096)
     0
+}
+
+fn close_counter(counter: usize, bell: usize) {
+    sys.close(counter)
+    if bell != counter { sys.close(bell) }
 }
 
 fn help(at: usize) -> usize {
@@ -428,11 +444,11 @@ fn help(at: usize) -> usize {
         seen = atomic_load(turn)
         if helper.peek().code == 0 { break }
         call_addr(helper.peek().code, helper.peek().env)
-        addr_of(helper.place().errno).store(__errno_location().load())
+        addr_of(helper.place().errno).store(errno_place().load())
         atomic_store(addr_of(helper.place().is_done), 1u32)
-        sys.write(helper.peek().counter, slice_ptr(one).address(), 8)
+        sys.write(helper.peek().bell, slice_ptr(one).address(), 8)
     }
-    sys.close(helper.peek().counter)
+    close_counter(helper.peek().counter, helper.peek().bell)
     sys.unmap(at, 4096)
     0
 }

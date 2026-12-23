@@ -1,0 +1,70 @@
+enum Shape {
+    Dot(i64)
+    Line(i64)
+    Box { w: i64, h: i64 }
+}
+
+fn told(what: str, x: i64, yes: bool) -> bool
+    needs Out
+{
+    Out.println("  {what} {x}")
+    yes
+}
+
+fn pairs(p: (i64, i64), least: i64) -> i64
+    needs Out
+{
+    match p {
+        (x, 1) | (1, x) | (x, _) if told("first", x, x > least) => x
+        (_, x) if told("second", x, x > least) => 10 * x
+        _ => -1
+    }
+}
+
+fn numbers(k: i64, yes: bool) -> str
+    needs Out
+{
+    match k {
+        1 | 2 | 1..=5 if told("number", k, yes) => "small"
+        _ => "other"
+    }
+}
+
+fn shapes(s: Shape, least: i64) -> i64
+    needs Out
+{
+    match s {
+        Dot(x) | Line(x) | Box { w: x, .. } | Box { h: x, .. } if told("shape", x, x > least) => x
+        _ => 0
+    }
+}
+
+fn nested(p: (i64, i64), wanted: i64) -> i64
+    needs Out
+{
+    var tries = 0
+    match p {
+        (1 | 1..=3, 2 | _) if ({
+            tries += 1
+            told("nested", tries, tries == wanted)
+        }) => tries
+        _ => -tries
+    }
+}
+
+fn main()
+    needs Out
+{
+    for least in [0i64, 1, 4, 9] {
+        Out.println("{pairs((1, 1), least)}")
+        Out.println("{pairs((5, 1), least)}")
+        Out.println("{pairs((1, 5), least)}")
+        Out.println("{pairs((2, 7), least)}")
+        Out.println("{shapes(Box { w: 3, h: 8 }, least)}")
+        Out.println("{shapes(Line(5), least)}")
+    }
+    for wanted in [1i64, 4, 5] {
+        Out.println("{nested((1, 2), wanted)} {nested((3, 2), wanted)} {nested((3, 9), wanted)}")
+    }
+    for k in [1i64, 2, 3, 6] { Out.println("{numbers(k, false)} {numbers(k, true)}") }
+}

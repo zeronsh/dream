@@ -4,7 +4,7 @@ use crate::lanes::Lanes;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_ir::{Conv, DigestOp, Param, Sig, BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, Mem, Order, RedOp, RmwOp, TrapCode, Type, UnOp as U, Value};
-use dream_obj::{Arch, Os};
+use dream_obj::{Arch, Form, Os};
 use dream_sema::resolve;
 use dream_thir::Intrinsic as I;
 use dream_thir::order;
@@ -444,7 +444,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.iconst(Type::B1, is as i64)
             }
             I::OnLibc => {
-                let is = self.cx.opts.target.os == Os::Linux && self.cx.opts.target.has_libc();
+                let is = self.cx.opts.target.os != Os::Windows && self.cx.opts.target.form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
             I::OnMacos | I::OnArm | I::OnWindows => {

@@ -61,9 +61,10 @@ impl Select<A64> for Isel<'_, A64> {
             _ => self.add_imm(size, d, x, lo.wrapping_neg()),
         }
     }
-    fn store_out(&mut self, v: VReg, at: u32) {
+    fn store_out(&mut self, v: VReg, at: u32, packed: Option<Type>) {
         let am = Am { sym: MSym::Out, disp: at as i32, ..Am::NONE };
         let form = match (self.out.class(v), self.out.vregs[v].bytes) {
+            _ if let Some(ty) = packed => store_form(!ty.is_gpr(), ty.bytes()),
             (Class::Gpr, _) => STR_X,
             (_, 16) => STR_Q,
             _ => STR_D,

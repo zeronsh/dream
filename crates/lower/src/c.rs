@@ -6,7 +6,7 @@ use crate::ssa::*;
 use dream_base::{FxHashSet, Symbol};
 use dream_ir::foreign::{Agreement, Piece as Word, Refusal, Shape, Way, agree};
 use dream_ir::{Callee, CastOp, Cc, Conv, Global, Hint, Inst, Mem, Param, Sig, Sym, Type, Value};
-use dream_obj::{Arch, Os, Target};
+use dream_obj::{Arch, Form, Os, Target};
 use dream_thir::order;
 use dream_thir::*;
 use std::sync::{Mutex, OnceLock};
@@ -71,10 +71,10 @@ fn shape(cx: &Cx, l: Lay) -> Option<Shape> {
     if is_record(cx, l) {
         let mut scalars = vec![];
         collect(l, 0, &mut scalars);
-        return Some(Shape { size: l.size as u32, align: l.align, is_record: true, scalars });
+        return Some(Shape { size: l.size as u32, align: l.align, is_record: true, narrow: None, scalars });
     }
     match l.comps[..] {
-        [c] if l.ssa => Some(Shape::scalar(if is_small(c.ty) { Type::I32 } else { c.ty })),
+        [c] if l.ssa => Some(Shape::scalar(c.ty)),
         _ => None,
     }
 }
@@ -316,11 +316,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn narrowed(&mut self, l: Lay, v: Value) -> Value {
         match l.comps[0].ty {
             Type::B1 => {
-                let byte = self.b.cast(CastOp::Trunc, Type::I8, v);
+                let byte = if self.b.ty(v) == Type::I8 { v } else { self.b.cast(CastOp::Trunc, Type::I8, v) };
                 let zero = self.b.iconst(Type::I8, 0);
                 self.b.cmp(Cc::Ne, byte, zero)
             }
-            ty if is_small(ty) => self.b.cast(CastOp::Trunc, ty, v),
+            ty if is_small(ty) && ty != self.b.ty(v) => self.b.cast(CastOp::Trunc, ty, v),
             _ => v,
         }
     }
@@ -337,7 +337,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn words(&mut self, l: Lay, p: Place, pieces: &[Word], out: &mut Vec<Value>) {
         if !is_record(self.cx, l) {
             let v = self.read(p, l)[0];
-            let v = self.widened(l, v);
+            let v = if pieces[0].ty == self.b.ty(v) { v } else if pieces[0].ty == Type::I8 { self.b.cast(CastOp::Zext, Type::I8, v) } else { self.widened(l, v) };
             out.push(v);
             return;
         }
@@ -470,7 +470,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn call_c_on_stack(&mut self, pointer: Option<Value>, name: Symbol, sig: &'static Sig, v: &[Value], manner: Manner) -> Vals {
         let way = if manner == Manner::Waits { self.cx.lang.beside } else { self.cx.lang.through };
-        if way.is_none() || self.cx.opts.target.os != Os::Linux || name.as_str().ends_with('@') {
+        if way.is_none() || self.cx.opts.target.form == Form::Static || name.as_str().ends_with('@') {
             return self.call_c_here(pointer, name, sig, v);
         }
         let (here, away, after) = (self.b.join(0), self.b.join(0), self.b.join(sig.rets.len()));
@@ -492,7 +492,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let env = self.b.cast(CastOp::PtrToInt, Type::I64, env);
         let word = self.lay(Ty::USIZE);
         let given = |v: Value| Operand { place: Place::Val(Vals::of(&[v])), lay: word, mode: Mode::Read };
-        let changes_itself = manner != Manner::Waits && self.cx.opts.target.arch == Arch::X64;
+        let changes_itself = manner != Manner::Waits;
         let part = if changes_itself { Part::AwayOnStack(name, sig) } else { Part::Away(name, sig) };
         let (thunk, thunk_sig) = self.cx.inst(InstKey { def: DefId::NONE, part, args: &[] });
         if changes_itself {

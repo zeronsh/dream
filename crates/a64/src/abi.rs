@@ -68,11 +68,12 @@ pub const VEC_ARGS: [Reg; 16] = vecs([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20
 pub const CTX: Reg = Reg::X28;
 pub const THREAD: Reg = Reg::X27;
 pub const SCRATCH: [Reg; 2] = [Reg::X16, Reg::X17];
-pub const SAVED_PAIRS: [(Reg, Reg); 8] = [
+pub const SAVED_PAIRS: [(Reg, Reg); 9] = [
     (Reg::X19, Reg::X20),
     (Reg::X21, Reg::X22),
     (Reg::X23, Reg::X24),
     (Reg::X25, Reg::X26),
+    (THREAD, CTX),
     (Reg::v(8), Reg::v(9)),
     (Reg::v(10), Reg::v(11)),
     (Reg::v(12), Reg::v(13)),
@@ -81,13 +82,16 @@ pub const SAVED_PAIRS: [(Reg, Reg); 8] = [
 pub const CALLEE_SAVED_INTS: RegSet = RegSet(0x3ff << 19 | 1 << 29);
 pub const CALLEE_SAVED_LOW_HALVES: RegSet = RegSet(0xff << (32 + 8));
 pub const CALLER_SAVED: RegSet = RegSet(!(CALLEE_SAVED_INTS.0 | 1 << 18 | 1 << 31));
+pub const fn is_entered_by_c(conv: Conv) -> bool {
+    matches!(conv, Conv::Aapcs | Conv::Apple)
+}
 pub const STACK_PAGE: u32 = 4096;
 pub const TRAP: u32 = 0xd000;
 pub const SWITCH_IMAGE: i32 = 160;
 
 pub const UNWIND_FRAME: u32 = 0x0400_0000;
 pub const UNWIND_FRAMELESS: u32 = 0x0200_0000;
-pub const UNWIND_PAIRS: [u32; 8] = [1, 2, 4, 8, 0x100, 0x200, 0x400, 0x800];
+pub const UNWIND_PAIRS: [u32; 9] = [1, 2, 4, 8, 0x10, 0x100, 0x200, 0x400, 0x800];
 
 pub const PART: u32 = 16;
 pub const fn parts(ty: Type) -> u32 {
@@ -140,6 +144,9 @@ impl Assigner {
             return Place::Reg(Reg::X8);
         }
         let (pool, n) = if p.ty.is_gpr() { (&INT_ARGS[..], &mut self.ints) } else { (&VEC_ARGS[..8], &mut self.vecs) };
+        if p.ty == Type::I64 && p.align_log2 == Param::EVEN_REGISTER {
+            *n = n.next_multiple_of(2);
+        }
         if !p.has(Param::ON_STACK)
             && let Some(&r) = pool.get(*n)
         {

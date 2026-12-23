@@ -1,0 +1,15 @@
+@trusted
+
+use std.c.{CStr, Foreign, Library}
+
+fn main()
+    needs Out, Foreign, Alloc
+{
+    let math = try Library.open("libSystem.B.dylib") else { panic("no libm") }
+    let cosine: foreign fn(f64) -> f64 = math.function("cos") else { panic("no cos") }
+    Out.println("{cosine(0.0)} {cosine(3.141592653589793)} {math.find("nothing_{1}").is_none()}")
+    match try Library.open("libnothing.dylib") {
+        Ok(_) => Out.println("found")
+        Err(e) => Out.println("{"{e}".starts_with("dlopen(libnothing.dylib")}")
+    }
+}

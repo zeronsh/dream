@@ -1,3 +1,5 @@
+mod macho;
+
 use crate::dynamic::{LIBC, exported};
 use crate::image::{Addresses, Home, Places, Plan, Position, fill, fill_globals, largest_alignment, plan, text_alignment};
 use crate::elf::{EHDR_SIZE, SHDR_SIZE, SYMBOL_SIZE, Section, put_ehdr, put_shdr, put_symbol};
@@ -5,7 +7,7 @@ use crate::pieces::{Pieces, code_of};
 use crate::{LinkError, Options, Program, start};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{RelocKind, RelocTarget, extern_of};
+use dream_obj::{Os, RelocKind, RelocTarget, extern_of};
 
 const ET_REL: u16 = 1;
 const X86_64: u16 = 62;
@@ -68,8 +70,11 @@ impl Symbols {
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     let plan = plan(p, pieces, |g| if g.relocs.is_empty() { Home::Readonly } else { Home::Rebased })?;
     let exports = exported(p, &plan);
-    let object = object(p, pieces, options, &plan, &exports)?;
-    Ok(archive(&exports.iter().map(|e| &*e.0).collect::<Vec<_>>(), &object))
+    let names: Vec<&str> = exports.iter().map(|e| &*e.0).collect();
+    Ok(match p.target.os {
+        Os::MacOs => macho::archive(&names, &macho::object(p, pieces, options, &plan)?),
+        _ => archive(&names, &object(p, pieces, options, &plan, &exports)?),
+    })
 }
 
 fn archive(names: &[&str], object: &[u8]) -> Vec<u8> {
@@ -173,10 +178,6 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
         assert!(code.rodata_relocs.is_empty(), "libraries have no tables of addresses");
         for r in &code.relocs {
             let place = f.offset as u64 + r.offset as u64;
-            if r.kind == RelocKind::ThreadSlot {
-                in_text.add(place, R_GOTTPOFF, THREAD_SLOT_SYMBOL, r.addend);
-                continue;
-            }
             assert!(r.kind == RelocKind::Pc32 || matches!(r.target, RelocTarget::Code(_)), "libraries have no absolute addresses in their code");
             match r.target {
                 RelocTarget::Sym(Sym::Func(g)) => {
@@ -190,6 +191,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
                 }
                 RelocTarget::Rodata(o) => in_text.add(place, R_PC32, HOMES[0] as u32, f.rodata as i64 + o as i64 + r.addend),
                 RelocTarget::Code(_) => {}
+                RelocTarget::ThreadSlot => in_text.add(place, R_GOTTPOFF, THREAD_SLOT_SYMBOL, r.addend),
             }
         }
     }

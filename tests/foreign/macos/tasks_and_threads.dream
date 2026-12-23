@@ -1,0 +1,87 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.intrinsics.addr_of_mut
+use std.time.{Instant, millis}
+
+type ThreadId = u64
+
+foreign "c" {
+    fn usleep(micros: u32) -> i32
+        needs Io
+    fn close(fd: i32) -> i32
+        needs Io
+        fails Errno when result == -1
+    fn getenv(name: CStr) -> CStr?
+    fn qsort_r(
+        mut base: [i32],
+        count: usize,
+        size: usize,
+        user,
+        compare: fn(user, view i32, view i32) -> i32
+    )
+    fn pthread_create(
+        out thread: ThreadId,
+        attributes: ptr<u8>?,
+        start: foreign fn(ptr<u32>) -> ptr<u32>,
+        given: ptr<u32>
+    ) -> i32
+    fn pthread_join(thread: ThreadId, result: ptr<ptr<u32>>?) -> i32
+        needs Io
+}
+
+use std.c.Errno
+
+foreign fn adds(at: ptr<u32>) -> ptr<u32>
+    needs Out, Alloc
+{
+    var words: Vec<String> = []
+    for i in 0..1000 { words.push("{i}") }
+    var sum = 0u32
+    for w in words { sum += w.to_u32().or(0) }
+    at.store(at.load() + sum)
+    at
+}
+
+fn sorted(n: i32) -> i32
+    needs Foreign
+{
+    var list = [0i32; 64]
+    for i in 0..64 { list[i] = (i as i32 * 37 + n) % 64 }
+    var steps = 0
+    qsort_r(mut list, 64, 4, |a, b| {
+        steps += 1
+        a - b
+    })
+    for i in 0..64 { if list[i] != i as i32 { return -1 } }
+    min(steps, 1)
+}
+
+fn main()
+    needs Out, Foreign, Alloc, Io, Clock
+{
+    let start = Clock.now()
+    let jobs = [0i32; 70]
+    let done = Io.map(jobs, 70, |_| {
+        usleep(50_000)
+        var good = sorted(3)
+        for _ in 0..20 {
+            good += sorted(5)
+            Io.yield()?
+        }
+        good
+    }) catch { _ => return }
+    var good = 0
+    for d in done { good += d }
+    let took = Clock.now().since(start)
+    Out.println("{good} {took < millis(1000)}")
+    if try close(-1) is Err(e) { Out.println("{e:?}") }
+    var numbers = [1u32, 2, 3, 4]
+    var threads = [0u64; 4]
+    for i in 0..4 {
+        let (r, t) = pthread_create(None, adds, addr_of_mut(mut numbers[i]))
+        threads[i] = t
+    }
+    for t in threads { pthread_join(t, None) }
+    Out.println("{numbers:?}")
+}

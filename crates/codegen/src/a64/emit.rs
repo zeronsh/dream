@@ -13,18 +13,6 @@ use dream_base::Span;
 use dream_ir::{GlobalId, Sym, TrapCode};
 use dream_obj::{Code, Label, RelocTarget};
 
-const PAIRS: [(Reg, Reg); 9] = [
-    SAVED_PAIRS[0],
-    SAVED_PAIRS[1],
-    SAVED_PAIRS[2],
-    SAVED_PAIRS[3],
-    (abi::THREAD, abi::CTX),
-    SAVED_PAIRS[4],
-    SAVED_PAIRS[5],
-    SAVED_PAIRS[6],
-    SAVED_PAIRS[7],
-];
-const PAIR_BITS: [u32; 9] = [UNWIND_PAIRS[0], UNWIND_PAIRS[1], UNWIND_PAIRS[2], UNWIND_PAIRS[3], 0x10, UNWIND_PAIRS[4], UNWIND_PAIRS[5], UNWIND_PAIRS[6], UNWIND_PAIRS[7]];
 const LARGEST_FRAMELESS: u32 = 0xfff * 16;
 const FURTHEST_PAIR: u32 = 504;
 const FUNCTION_ALIGN: u8 = 4;
@@ -44,7 +32,7 @@ type Emitter<'a> = crate::emit::Emitter<'a, A64>;
 
 pub fn pairs(frame: &Frame) -> impl DoubleEndedIterator<Item = usize> + Clone + use<'_> {
     let saves = |r: Reg| frame.saved.iter().any(|s| s.0 == r.0);
-    (0..PAIRS.len()).filter(move |k| saves(PAIRS[*k].0) || saves(PAIRS[*k].1))
+    (0..SAVED_PAIRS.len()).filter(move |k| saves(SAVED_PAIRS[*k].0) || saves(SAVED_PAIRS[*k].1))
 }
 pub fn keeps_record(frame: &Frame) -> bool {
     frame.calls || !frame.saved.is_empty() || frame.size > LARGEST_FRAMELESS
@@ -112,38 +100,12 @@ impl Emit<A64> for Emitter<'_> {
         }
     }
     fn take_stack(&mut self) {
-        unreachable!("the lowering asks for this on x86-64 only")
+        self.asm.take_stack(Reg::X1);
     }
     fn prologue(&mut self) {
-        let below = A64::frame_bytes(&self.frame);
-        if !keeps_record(&self.frame) {
-            if below > 0 {
-                self.move_sp(SUB, below);
-                self.asm.probe_stack(below);
-            }
-            return;
-        }
-        let saved: Vec<usize> = pairs(&self.frame).collect();
-        if below - 16 <= FURTHEST_PAIR {
-            let top = below as i32 - 16;
-            self.asm.alu_imm12(SUB, Width::X, Reg::SP, Reg::SP, below);
-            self.asm.pair(STP_X, Reg::FP, Reg::LR, Mem::Off(Reg::SP, top));
-            for (n, k) in saved.into_iter().enumerate() {
-                let (x, y) = PAIRS[k];
-                self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Off(Reg::SP, top - 16 * (n as i32 + 1)));
-            }
-            self.asm.alu_imm12(ADD, Width::X, Reg::FP, Reg::SP, top as u32);
-            return;
-        }
-        self.asm.pair(STP_X, Reg::FP, Reg::LR, Mem::Pre(Reg::SP, -16));
-        self.asm.mov_sp(Reg::FP, Reg::SP);
-        for k in saved {
-            let (x, y) = PAIRS[k];
-            self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Pre(Reg::SP, -16));
-        }
-        if self.frame.size > 0 {
-            self.move_sp(SUB, self.frame.size);
-            self.asm.probe_stack(self.frame.size);
+        self.build_frame();
+        if self.f.also_saved.has(abi::THREAD.into()) {
+            self.asm.find_thread();
         }
     }
     fn steps(&mut self, steps: &[Step], _: bool) {
@@ -238,6 +200,9 @@ impl Emit<A64> for Emitter<'_> {
             Op::SwitchStack => self.switch_stack(),
             Op::Ret => {
                 self.epilogue();
+                if self.f.own_stack {
+                    self.asm.give_stack_back();
+                }
                 if matches!(i.sub, 1 | 2) {
                     self.asm.alu(if i.sub == 2 { SUBS } else { ADDS }, Width::X, Reg::ZR, Reg::ZR, Reg::ZR);
                 }
@@ -285,12 +250,44 @@ impl Emit<A64> for Emitter<'_> {
         c.prologue = prologue;
         c.unframed = changes.as_chunks::<2>().0.iter().map(|r| (r[0], r[1])).filter(|r| r.0 != r.1).collect();
         c.align_log2 = c.align_log2.max(FUNCTION_ALIGN);
-        c.unwind = if keeps_record(&self.frame) { pairs(&self.frame).fold(UNWIND_FRAME, |u, k| u | PAIR_BITS[k]) } else { UNWIND_FRAMELESS | (self.frame.size / 16) << 12 };
+        c.unwind = if keeps_record(&self.frame) { pairs(&self.frame).fold(UNWIND_FRAME, |u, k| u | UNWIND_PAIRS[k]) } else { UNWIND_FRAMELESS | (self.frame.size / 16) << 12 };
         c
     }
 }
 
 impl Emitter<'_> {
+    fn build_frame(&mut self) {
+        let below = A64::frame_bytes(&self.frame);
+        if !keeps_record(&self.frame) {
+            if below > 0 {
+                self.move_sp(SUB, below);
+                self.asm.probe_stack(below);
+            }
+            return;
+        }
+        let saved: Vec<usize> = pairs(&self.frame).collect();
+        if below - 16 <= FURTHEST_PAIR {
+            let top = below as i32 - 16;
+            self.asm.alu_imm12(SUB, Width::X, Reg::SP, Reg::SP, below);
+            self.asm.pair(STP_X, Reg::FP, Reg::LR, Mem::Off(Reg::SP, top));
+            for (n, k) in saved.into_iter().enumerate() {
+                let (x, y) = SAVED_PAIRS[k];
+                self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Off(Reg::SP, top - 16 * (n as i32 + 1)));
+            }
+            self.asm.alu_imm12(ADD, Width::X, Reg::FP, Reg::SP, top as u32);
+            return;
+        }
+        self.asm.pair(STP_X, Reg::FP, Reg::LR, Mem::Pre(Reg::SP, -16));
+        self.asm.mov_sp(Reg::FP, Reg::SP);
+        for k in saved {
+            let (x, y) = SAVED_PAIRS[k];
+            self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Pre(Reg::SP, -16));
+        }
+        if self.frame.size > 0 {
+            self.move_sp(SUB, self.frame.size);
+            self.asm.probe_stack(self.frame.size);
+        }
+    }
     fn jump_by(&mut self, x: crate::mir::Reg, table: Label) {
         self.asm.adr(Reg::X16, table);
         self.asm.load(LDRSW, FAR, Mem::Index(Reg::X16, Reg(x.0), Extend::Uxtw, true));
@@ -597,7 +594,7 @@ impl Emitter<'_> {
         if below - 16 <= FURTHEST_PAIR {
             let top = below as i32 - 16;
             for (n, &k) in saved.iter().enumerate().rev() {
-                let (x, y) = PAIRS[k];
+                let (x, y) = SAVED_PAIRS[k];
                 self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Off(Reg::SP, top - 16 * (n as i32 + 1)));
             }
             self.asm.pair(LDP_X, Reg::FP, Reg::LR, Mem::Off(Reg::SP, top));
@@ -607,7 +604,7 @@ impl Emitter<'_> {
             self.move_sp(ADD, self.frame.size);
         }
         for k in saved.into_iter().rev() {
-            let (x, y) = PAIRS[k];
+            let (x, y) = SAVED_PAIRS[k];
             self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Post(Reg::SP, 16));
         }
         self.asm.pair(LDP_X, Reg::FP, Reg::LR, Mem::Post(Reg::SP, 16));
@@ -634,7 +631,7 @@ impl Emitter<'_> {
     }
     fn switch_stack(&mut self) {
         const IMAGE: [(Reg, Reg); 9] =
-            [(Reg::X19, Reg::X20), (Reg::X21, Reg::X22), (Reg::X23, Reg::X24), (Reg::X25, Reg::X26), (abi::CTX, Reg::ZR), SAVED_PAIRS[4], SAVED_PAIRS[5], SAVED_PAIRS[6], SAVED_PAIRS[7]];
+            [(Reg::X19, Reg::X20), (Reg::X21, Reg::X22), (Reg::X23, Reg::X24), (Reg::X25, Reg::X26), (abi::CTX, Reg::ZR), SAVED_PAIRS[5], SAVED_PAIRS[6], SAVED_PAIRS[7], SAVED_PAIRS[8]];
         self.extra_stack = self.extra_stack.max(SWITCH_IMAGE as u32);
         let a = &mut *self.asm;
         let resume = a.label();

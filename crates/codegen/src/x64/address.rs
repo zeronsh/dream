@@ -78,7 +78,7 @@ impl Select<X64> for Isel<'_, X64> {
             }
         }
     }
-    fn store_out(&mut self, v: VReg, at: u32) {
+    fn store_out(&mut self, v: VReg, at: u32, _: Option<Type>) {
         let am = Am { sym: MSym::Out, disp: at as i32, ..Am::NONE };
         let bytes = self.out.vregs[v].bytes;
         if self.out.class(v) == Class::Gpr {

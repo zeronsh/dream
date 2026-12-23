@@ -295,7 +295,7 @@ impl Grow {
                 }
                 self.thaw(held);
                 let (fields, mut values): (Vec<usize>, Vec<Expr>) = given_fields.into_iter().unzip();
-                self.in_order(&mut values, true);
+                self.in_order(&mut values, true, false);
                 let given_fields: Vec<(usize, Expr)> = fields.into_iter().zip(values).collect();
                 let omitted = tys.iter().enumerate().any(|(i, t)| !t.1 && !given_fields.iter().any(|g| g.0 == i));
                 let base = base.filter(|p| omitted || self.readable(p.root)).map(|p| Box::new(self.place(&p)));
@@ -686,10 +686,11 @@ impl Grow {
         Rc::new(l)
     }
 
-    pub fn in_order(&mut self, items: &mut [Expr], demand: bool) {
+    pub fn in_order(&mut self, items: &mut [Expr], demand: bool, viewed: bool) {
         let uses: Vec<Uses> = items.iter().map(Uses::of).collect();
+        let roots: Vec<Vec<usize>> = uses.iter().map(|u| if viewed { self.origins_of(u) } else { u.named.iter().copied().collect() }).collect();
         for j in 1..items.len() {
-            let clash = (0..j).any(|i| !matches!(items[i].ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Single | Ty::Unit) && uses[i].named.iter().any(|l| uses[j].takes(*l)));
+            let clash = (0..j).any(|i| !matches!(items[i].ty, Ty::Int(_) | Ty::Bool | Ty::Char | Ty::Float | Ty::Single | Ty::Unit) && roots[i].iter().any(|l| uses[j].takes(*l)));
             if clash {
                 items[j] = self.simplest(&items[j].ty.clone(), demand);
             }
@@ -715,7 +716,7 @@ impl Grow {
         let mut held = vec![];
         let mut all: Vec<Expr> = tys.iter().map(|t| self.own_beside(&mut held, t, demand, d)).collect();
         self.thaw(held);
-        self.in_order(&mut all, demand);
+        self.in_order(&mut all, demand, false);
         all
     }
 
@@ -1015,7 +1016,7 @@ impl Grow {
         }
         self.thaw(held);
         let mut shown: Vec<Expr> = all.iter().filter_map(|p| if let Piece::Show(e, _) = p { Some(e.clone()) } else { None }).collect();
-        self.in_order(&mut shown, false);
+        self.in_order(&mut shown, false, true);
         let mut shown = shown.into_iter();
         for p in &mut all {
             if let Piece::Show(e, _) = p {

@@ -361,6 +361,7 @@ impl Param {
     pub const CTX: u8 = 8;
     pub const UNSHARED: u8 = 16;
     pub const ON_STACK: u8 = 32;
+    pub const EVEN_REGISTER: u8 = 4;
     pub const RESULT_ADDRESS: u8 = 64;
     pub const VECTOR_COUNT: u8 = 128;
     pub fn pointer_align_log2(self) -> u32 {

@@ -99,7 +99,7 @@ fn step_demands<M: Machine>(f: &MFunc<M>, steps: &[Step], written: &mut RegSet) 
 }
 
 pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, RegSet, Needs) {
-    let mut written = RegSet::default();
+    let mut written = f.also_saved.inter(M::SET_ON_ENTRY);
     let mut halves_lost = RegSet::default();
     let mut blocks = Vec::with_capacity(f.blocks.len());
     let mut at = 0;
@@ -119,6 +119,7 @@ pub fn demands<M: Machine>(f: &MFunc<M>, a: &Allocation) -> (RegSet, RegSet, Nee
         }
         blocks.push(need);
     }
+    blocks[0] |= f.also_saved.inter(M::SET_ON_ENTRY).0 != 0;
     let edges = (0..f.succs.raw.len()).map(|k| step_demands(f, a.edge(k as u32), &mut written)).collect();
     (M::restored(written), halves_lost, Needs { blocks, edges })
 }

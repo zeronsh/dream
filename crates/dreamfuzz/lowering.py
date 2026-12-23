@@ -1,5 +1,6 @@
 import collections
 import concurrent.futures
+import math
 import os
 import pathlib
 import random
@@ -621,7 +622,7 @@ class Gen:
         if pick == 4 and k not in ("float", "bool"):
             some = [self.shape(t, d - 1, None) for _ in range(2)]
             if all(x[0] != "_" and "|" not in x[0] for x in some):
-                return f"({some[0][0]} | {some[1][0]})", lambda v, e: some[0][1](v, e) or some[1][1](v, e)
+                return f"({some[0][0]} | {some[1][0]})", lambda v, e: some[0][1](v, e) + some[1][1](v, e)
         if k == "bool":
             want = r.random() < 0.5
             return "true" if want else "false", lambda v, e: bool(v) == want
@@ -636,7 +637,7 @@ class Gen:
         if k in ("tuple", "array"):
             inner = [self.shape(x, d - 1, binds) for _, _, x in parts(t)]
             text = ", ".join(x[0] for x in inner)
-            return (f"({text})" if k == "tuple" else f"[{text}]"), lambda v, e: all([x[1](y, e) for x, y in zip(inner, v)])
+            return (f"({text})" if k == "tuple" else f"[{text}]"), lambda v, e: math.prod([x[1](y, e) for x, y in zip(inner, v)])
         i = r.randrange(len(self.variants(t))) if k != "struct" else 0
         label, fs = self.variants(t)[i] if k != "struct" else ("", t[2])
         kept = [j for j in range(len(fs)) if k == "option" or r.random() < 0.7]
@@ -645,7 +646,7 @@ class Gen:
         at = 0 if k == "struct" else 1
 
         def test(v, e):
-            return (k == "struct" or v[0] == i) and all([x[2](v[x[0] + at], e) for x in inner])
+            return (k == "struct" or v[0] == i) and math.prod([x[2](v[x[0] + at], e) for x in inner])
 
         if k == "option":
             return (f"Some({inner[0][1]})" if inner else "None"), test
@@ -676,7 +677,8 @@ class Gen:
         def run(e):
             got = fv(e)
             for _, test, guard, body in arms:
-                if test(got, e) and (guard is None or guard(e)):
+                ways = test(got, e)
+                if ways and (guard is None or any(guard(e) for _ in range(ways))):
                     return body(e)
             return fl(e)
 

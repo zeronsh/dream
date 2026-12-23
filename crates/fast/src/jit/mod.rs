@@ -159,6 +159,7 @@ impl Jit {
                             RelocTarget::Sym(s) => address(s),
                             RelocTarget::Rodata(o) => mapping.address(ro + o as usize),
                             RelocTarget::Code(o) => mapping.address(at + o as usize),
+                            RelocTarget::ThreadSlot => unreachable!("code of the compiler is no library"),
                         } as i64
                             + r.addend;
                         let p = start + r.offset as usize;

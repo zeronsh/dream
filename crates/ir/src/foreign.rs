@@ -8,11 +8,16 @@ pub struct Shape {
     pub size: u32,
     pub align: u32,
     pub is_record: bool,
+    pub narrow: Option<Type>,
     pub scalars: Vec<(u32, Type)>,
 }
 impl Shape {
     pub fn scalar(ty: Type) -> Shape {
-        Shape { size: ty.bytes(), align: ty.bytes(), is_record: false, scalars: vec![(0, ty)] }
+        let wide = if ty.is_gpr() && ty.bytes() < 4 { Type::I32 } else { ty };
+        Shape { size: wide.bytes(), align: wide.bytes(), is_record: false, narrow: (wide != ty).then_some(if ty == Type::B1 { Type::I8 } else { ty }), scalars: vec![(0, wide)] }
+    }
+    fn natural_align(&self) -> u32 {
+        self.scalars.iter().map(|s| s.1.bytes()).max().unwrap_or(1)
     }
 }
 
@@ -87,11 +92,13 @@ pub fn agree(conv: Conv, args: &[Shape], fixed: Option<usize>, result: Option<&S
         let way = match conv {
             Conv::Win64 => win64_way(s, is_variable),
             Conv::SysV => sysv_way(s)?,
-            _ => arm_way(s)?,
+            _ => arm_way(s),
         };
         let way = match way {
             Way::Address => {
-                a.sig.params.push(Param { flags: Param::NONNULL, ..Param::new(Type::PTR) });
+                let on_stack = conv == Conv::Apple && is_variable || conv != Conv::Win64 && left.ints == 0;
+                let (flags, align_log2) = if on_stack { (Param::NONNULL | Param::ON_STACK, 3) } else { (Param::NONNULL, 0) };
+                a.sig.params.push(Param { flags, align_log2, ..Param::new(Type::PTR) });
                 left.ints = left.ints.saturating_sub(1);
                 way
             }
@@ -123,11 +130,18 @@ fn place(conv: Conv, s: &Shape, pieces: Vec<Piece>, is_variable: bool, left: &mu
     }
     let ints = pieces.iter().filter(|p| p.ty.is_gpr()).count();
     let vecs = pieces.len() - ints;
+    if conv == Conv::Aapcs && is_pair(s, ints) && left.ints % 2 == 1 {
+        left.ints -= 1;
+    }
     let in_memory = conv == Conv::Apple && is_variable || conv == Conv::SysV && lives_in_memory(s);
     if !in_memory && ints <= left.ints && vecs <= left.vecs {
         left.ints -= ints;
         left.vecs -= vecs;
+        let first = params.len();
         params.extend(pieces.iter().map(|p| Param::new(p.ty)));
+        if conv == Conv::Aapcs && is_pair(s, ints) {
+            params[first].align_log2 = Param::EVEN_REGISTER;
+        }
         return Ok(pieces);
     }
     if s.size > LARGEST_BY_VALUE {
@@ -136,7 +150,7 @@ fn place(conv: Conv, s: &Shape, pieces: Vec<Piece>, is_variable: bool, left: &mu
     if pieces.iter().any(|p| p.ty.bytes() > 16) {
         return Err(Refusal::VectorOnStack);
     }
-    if s.align > 2 * WORD {
+    if s.align > 2 * WORD && (conv == Conv::SysV || is_variable) {
         return Err(Refusal::AlignedRecord);
     }
     if conv != Conv::SysV {
@@ -147,14 +161,28 @@ fn place(conv: Conv, s: &Shape, pieces: Vec<Piece>, is_variable: bool, left: &mu
             left.vecs = 0;
         }
     }
-    let packs = conv == Conv::Apple && !is_variable && !s.is_record;
-    let pieces = if s.is_record { words(s.size) } else { pieces };
+    let packs = conv == Conv::Apple && !is_variable && (!s.is_record || ints == 0);
+    let pieces = match s.narrow {
+        Some(ty) if packs => vec![Piece::whole(0, ty)],
+        _ if !s.is_record || packs => pieces,
+        _ if conv == Conv::Apple => words(s.size).into_iter().map(|p| Piece { ty: Type::I64, ..p }).collect(),
+        _ => words(s.size),
+    };
+    let own = if conv == Conv::Aapcs { s.align.min(s.natural_align()) } else { s.align };
     for (k, p) in pieces.iter().enumerate() {
-        let align = if k > 0 || packs { p.ty.bytes() } else { s.align.max(WORD) };
+        if packs {
+            params.push(Param { flags: Param::ON_STACK, align_log2: p.ty.bytes().trailing_zeros() as u8, ..Param::new(p.ty) });
+            continue;
+        }
+        let align = if k > 0 { p.ty.bytes() } else { own.max(WORD) };
         let align = if s.is_record && k > 0 { WORD } else { align };
         params.push(Param { flags: Param::ON_STACK, align_log2: align.trailing_zeros() as u8, ..Param::new(p.ty) });
     }
     Ok(pieces)
+}
+
+fn is_pair(s: &Shape, ints: usize) -> bool {
+    s.is_record && ints == 2 && s.natural_align() == 2 * WORD
 }
 
 fn words(size: u32) -> Vec<Piece> {
@@ -246,20 +274,24 @@ fn win64_way(s: &Shape, is_variable: bool) -> Way {
 
 fn equal_floats(s: &Shape) -> Option<Vec<Piece>> {
     let first = s.scalars.first()?.1;
-    let alike = !first.is_gpr() && s.scalars.iter().enumerate().all(|(k, (at, ty))| *ty == first && *at == k as u32 * first.bytes());
-    (alike && s.scalars.len() <= 4 && s.size == s.scalars.len() as u32 * first.bytes()).then(|| s.scalars.iter().map(|(at, ty)| Piece::whole(*at, *ty)).collect())
+    let is_like_it = |ty: Type| ty == first || ty.is_vector() && first.is_vector() && ty.bytes() == first.bytes();
+    if first.is_gpr() || first.bytes() > 2 * WORD || !s.scalars.iter().all(|x| is_like_it(x.1)) {
+        return None;
+    }
+    let mut places: Vec<u32> = s.scalars.iter().map(|x| x.0).collect();
+    places.sort_unstable();
+    places.dedup();
+    let fill = places.len() <= 4 && s.size == places.len() as u32 * first.bytes() && places.iter().enumerate().all(|(k, at)| *at == k as u32 * first.bytes());
+    fill.then(|| places.into_iter().map(|at| Piece::whole(at, first)).collect())
 }
-fn arm_way(s: &Shape) -> Result<Way, Refusal> {
+fn arm_way(s: &Shape) -> Way {
     if let Some(p) = equal_floats(s) {
-        return if p[0].ty.bytes() > 16 { Err(Refusal::VectorOnStack) } else { Ok(Way::Pieces(p)) };
+        return Way::Pieces(p);
     }
-    if !s.is_record {
-        return Ok(Way::Pieces(vec![Piece::whole(0, s.scalars[0].1)]));
+    if s.size > 2 * WORD {
+        return Way::Address;
     }
-    if s.size > 16 {
-        return Ok(Way::Address);
-    }
-    if s.align > WORD { Err(Refusal::AlignedRecord) } else { Ok(Way::Pieces(words(s.size))) }
+    if s.is_record { Way::Pieces(words(s.size)) } else { Way::Pieces(vec![Piece::whole(0, s.scalars[0].1)]) }
 }
 
 fn result_way(conv: Conv, s: &Shape) -> Result<Way, Refusal> {
@@ -268,6 +300,6 @@ fn result_way(conv: Conv, s: &Shape) -> Result<Way, Refusal> {
         Conv::Win64 => win64_way(s, false),
         Conv::SysV if s.is_record && lives_in_memory(s) => Way::Address,
         Conv::SysV => sysv_way(s)?,
-        _ => arm_way(s)?,
+        _ => arm_way(s),
     })
 }

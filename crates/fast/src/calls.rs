@@ -191,6 +191,7 @@ where
         self.settle_args(vals);
         self.moves = moves;
         self.save_across(M::clobbers(sig.conv));
+        self.packs_args = sig.conv == Conv::Apple;
         let mut ctx_slot = -1;
         if !own_ctx {
             ctx_slot = self.new_slot(0);
@@ -298,6 +299,7 @@ where
             Jump::Register => self.indirect = true,
         }
         self.moves = moves;
+        self.packs_args = sig.conv == Conv::Apple;
         self.run_moves();
         self.tails.push((self.a.pos(), to));
         self.reserve_tail(to);

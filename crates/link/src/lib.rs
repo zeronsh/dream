@@ -1,5 +1,6 @@
 mod archive;
 mod debug;
+mod dylib;
 mod dynamic;
 mod elf;
 mod image;
@@ -13,6 +14,7 @@ mod shared;
 mod signature;
 mod stack;
 mod start;
+mod stubs;
 mod unwind;
 
 pub use image::{link, link_archive, link_pieces};
@@ -22,7 +24,7 @@ pub use pe::{BASE_OF_WINDOWS_PROGRAMS, functions_of_windows_program};
 pub use pieces::{Edit, Pieces};
 pub use shared::{Found, SharedLibrary, SymbolKind};
 pub use stack::stack_needs;
-pub use start::{ATTACH_IN_HOSTED, CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SLOTS_IN_LIBRARY, SYSTEM_ON_ARM};
+pub use start::{ATTACH_IN_HOSTED, ATTACH_IN_HOSTED_ON_ARM, CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SLOTS_IN_LIBRARY, SYSTEM_ON_ARM};
 
 use dream_cpu::{CpuName, Features};
 use dream_base::SourceMap;
