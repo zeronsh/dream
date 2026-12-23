@@ -2,7 +2,7 @@ use std.fmt.{
     Align, Debug, Display, Fmt, Spec, digit_count, eight_places, put_all_digits, put_digits,
     ten_to_the, write_u64, zero_fill
 }
-use std.intrinsics.{int_to_ptr, loose_cast, mul_wide, ptr_set, slice_ptr}
+use std.intrinsics.{int_to_ptr, loose_cast, mul_wide, ptr_set, simd_shuffle_bytes, slice_ptr}
 use std.mem.Loose
 use std.option.Option
 use std.pow10.{HIGHEST, LOWEST, POWERS_OF_FIVE}
@@ -806,14 +806,18 @@ fn leading_digits(x: u64) -> (u64, usize)
     ensures result.1 <= 8
 {
     let digits = x ^ 0x3030_3030_3030_3030
-    let others =
-        ((digits & 0x7f7f_7f7f_7f7f_7f7f) + 0x7676_7676_7676_7676 | digits) & 0x8080_8080_8080_8080
+    let others = (digits +% 0x7676_7676_7676_7676 | digits) & 0x8080_8080_8080_8080
+    if others & 0x80 != 0 { return (0, 0) }
     let bits = min(others.trailing_zeros() & ~7, 64)
-    let half = (64 - bits) / 2
-    let ones = digits << half << half
-    let pairs = (ones *% 2561) >> 8 & 0x00ff_00ff_00ff_00ff
-    let fours = (pairs *% 6553601) >> 16 & 0x0000_ffff_0000_ffff
-    ((fours *% 42949672960001) >> 32, bits as usize / 8)
+    (eight_values(digits << (64 - bits & 63)), bits as usize / 8)
+}
+
+@inline
+fn eight_values(digits: u64) -> u64 {
+    let pairs = digits *% 10 +% (digits >> 8)
+    let left = (pairs & 0x0000_00ff_0000_00ff) *% 0x000f_4240_0000_0064
+    let right = (pairs >> 16 & 0x0000_00ff_0000_00ff) *% 0x0000_2710_0000_0001
+    (left +% right) >> 32
 }
 
 @inline
@@ -832,6 +836,23 @@ pub fn more_digits(b: [u8], from: usize, start: u64) -> (u64, usize)
         if count < 8 { return (x, i) }
     }
     digits(b, i, x)
+}
+
+@inline
+pub fn short_f64(b: [u8], from: usize) -> Option<(f64, usize)>
+    requires from < b.len
+    ensures result is Some((_, end)) implies from <= end && end <= b.len
+{
+    let negative = b[from] == b'-'
+    let first = from + negative as usize
+    let (whole, point) = digits(b, first, 0)
+    if point >= b.len || b[point] != b'.' { return None }
+    let (all, end) = more_digits(b, point + 1, whole)
+    if end >= b.len || end - first > 16 || b[end] | 32 == b'e' { return None }
+    let places = end - (point + 1)
+    if places == 0 || places >= EXACT_POWERS.len { return None }
+    let x = all as i64 as f64 / EXACT_POWERS[places]
+    Some((if negative { -x } else { x }, end))
 }
 
 fn scan_number(b: [u8], from: usize) -> Option<Number>
@@ -1216,4 +1237,28 @@ test "the shortest digits of a number" {
     expect shortest_decimal(1e300) == (1, 300) && shortest_decimal(5e-324) == (5, -324)
     expect shortest_decimal(123456789012345678.0) == (12345678901234568, 1)
     expect shortest_decimal(0.0) == (0, 0) && shortest_decimal(f64.INFINITY) == (0, 0)
+}
+
+test "short numbers are read as long ones are" {
+    var seed = 0x9e37_79b9_7f4a_7c15u64
+    for i in 0..20000 {
+        seed ^= seed <<% 13
+        seed ^= seed >>% 7
+        seed ^= seed <<% 17
+        let whole = seed >> 40 + (seed >> 5 & 15) as u32
+        let places = (seed & 15) as usize + 1
+        let part = "{seed >> 9:020}"
+        let sign = if seed >> 4 & 1 == 1 { "-" } else { "" }
+        let text = "{sign}{whole}.{part[20 - places..]},"
+        let b = text.bytes()
+        let Some((x, end)) = parse_f64_prefix(b, 0) else { panic("not a number: {text}") }
+        if b.len > 0 && short_f64(b, 0) is Some((y, last)) {
+            expect y.to_bits() == x.to_bits() && last == end
+        } else {
+            expect end - sign.len > 16
+        }
+    }
+    expect short_f64(b"0.5", 0) is None && short_f64(b"1.5e3 ", 0) is None
+    expect short_f64(b"17,", 0) is None && short_f64(b"1.x", 0) is None
+    expect short_f64(b"-0.0,", 0)?.0.to_bits() == 1 << 63
 }

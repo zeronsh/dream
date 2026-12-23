@@ -1,5 +1,5 @@
 use std.derive.{rebuild, variant_pattern}
-use std.float.{digits, f64_from_decimal, more_digits, parse_f64_prefix}
+use std.float.{digits, f64_from_decimal, more_digits, parse_f64_prefix, short_f64}
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{ctz, str_from_bytes}
 use std.jsonindex.{DEEPEST, Index, LINKS}
@@ -424,7 +424,6 @@ pub struct Reader {
     left: u64 = 0
     block: usize = 0
     start: usize = 0
-    at: usize = 0
     depth: usize = 0
     checked: usize = usize.MAX
 }
@@ -514,10 +513,20 @@ impl Reader {
         self.depth +%= 1
     }
     @inline
-    fn leave(mut self, at: usize) {
+    fn leave(mut self) {
         self.pass()
         self.depth -%= 1
-        self.at = at +% 1
+    }
+    @cold
+    pub fn place(self) -> usize {
+        var k = self.block
+        var passed = self.index.tokens_of(k) & ~self.left
+        while passed == 0 && k > 0 {
+            k -= 1
+            passed = self.index.tokens_of(k)
+        }
+        if passed == 0 { return self.index.from }
+        self.index.from +% 64 *% k +% (64 - passed.leading_zeros()) as usize
     }
     @inline
     pub fn begin_object(mut self)
@@ -537,7 +546,7 @@ impl Reader {
     {
         let (at, b) = self.next()?
         if b != b']' { return true }
-        self.leave(at)
+        self.leave()
         false
     }
     @inline
@@ -547,7 +556,7 @@ impl Reader {
     {
         let (at, b) = self.next()?
         if b == b'\}' {
-            self.leave(at)
+            self.leave()
             return None
         }
         Some(self.string_at(at, b)?)
@@ -569,11 +578,14 @@ impl Reader {
         self.pass()
         let end = self.here()?
         self.pass()
-        self.at = end +% 1
         let from = at +% 1
         if from > end || end > self.text.len { fail BadText { at } }
         let found = self.text[from..end]
-        if self.index.has_slash(from, end) { return self.unescaped(found)? }
+        if (at < self.start || self.index.slashes_of(self.block) != 0) &&
+            self.index.has_slash(from, end)
+        {
+            return self.unescaped(found)?
+        }
         str_from_bytes(found)
     }
     @noinline
@@ -598,7 +610,6 @@ impl Reader {
         let at = self.here()?
         if at > self.text.len || !self.text[at..].starts_with(word.bytes()) { return false }
         self.pass()
-        self.at = at + word.len
         true
     }
     @inline
@@ -623,7 +634,6 @@ impl Reader {
     @inline
     fn pass_number(mut self, n: Number) {
         self.pass()
-        self.at = n.end
     }
     @noinline
     pub fn int<T: Int>(mut self) -> T
@@ -644,7 +654,6 @@ impl Reader {
         }
         let x = found else { fail BadNumber { at } }
         self.pass()
-        self.at = end
         x
     }
     @inline
@@ -654,6 +663,17 @@ impl Reader {
     }
     @noinline
     pub fn float(mut self) -> f64
+        fails JsonError
+    {
+        let at = self.start_of_number()?
+        if at < self.text.len && short_f64(self.text, at) is Some((x, end)) {
+            self.pass()
+            return x
+        }
+        self.long_float()?
+    }
+    @noinline
+    fn long_float(mut self) -> f64
         fails JsonError
     {
         let n = self.number()?
@@ -678,7 +698,6 @@ impl Reader {
             self.here()?
             self.pass()
         }
-        self.at = at + 1
     }
     @inline
     pub fn open_object(mut self) -> Opened
@@ -694,7 +713,7 @@ impl Reader {
         fails JsonError
     {
         let (at, b) = self.next()?
-        if b == b'\}' { self.leave(at) } else { self.skip_far(opened)? }
+        if b == b'\}' { self.leave() } else { self.skip_far(opened)? }
     }
     @noinline
     fn skip_far(mut self, opened: Opened)
@@ -732,7 +751,6 @@ impl Reader {
         self.block = place / 64
         self.start = self.index.from + 64 * self.block
         self.left = self.index.tokens_of(self.block) & (u64.MAX - 1) << (place % 64) as u32
-        self.at = self.index.from + place + 1
     }
     @cold
     fn walk_over(mut self, from: usize)
@@ -743,7 +761,6 @@ impl Reader {
             let (at, b) = self.next()?
             self.pass()
             if b | 32 == b'\{' { depth += 1 } else if b | 32 == b'\}' { depth -= 1 }
-            self.at = at + 1
             if depth == 0 { return }
         }
     }
@@ -986,12 +1003,12 @@ pub fn read_as<T: Json>(mut from: Reader) -> T
     T.read(mut from)?
 }
 
-pub fn or_absent<T: Json>(move value: Option<T>, name: str, at: usize) -> T
+pub fn or_absent<T: Json>(move value: Option<T>, name: str, from: Reader) -> T
     fails JsonError
 {
     match move value {
         Some(x) => x
-        None => T.absent() else { fail MissingField { name, at } }
+        None => T.absent() else { fail MissingField { name, at: from.place() } }
     }
 }
 
@@ -1094,7 +1111,9 @@ impl Json for Value {
             b'[' => List(read_as(mut from)?)
             b't' | b'f' => Bool(bool.read(mut from)?)
             b'n' => {
-                if !from.literal("null")? { fail Unexpected { at: from.at, wanted: "a value" } }
+                if !from.literal("null")? {
+                    fail Unexpected { at: from.place(), wanted: "a value" }
+                }
                 Null
             }
             _ => {
@@ -1135,7 +1154,7 @@ impl Json for bool {
     {
         if from.literal("true")? { return true }
         if from.literal("false")? { return false }
-        fail Unexpected { at: from.at, wanted: "`true` or `false`" }
+        fail Unexpected { at: from.place(), wanted: "`true` or `false`" }
     }
 }
 
@@ -1164,7 +1183,7 @@ impl Json for f32 {
         fails JsonError
     {
         let x = from.float()? as f32
-        if !x.is_finite() { fail BadNumber { at: from.at } }
+        if !x.is_finite() { fail BadNumber { at: from.place() } }
         x
     }
 }
@@ -1414,11 +1433,11 @@ impl<A: Json, B: Json> Json for (A, B) {
         fails JsonError
     {
         from.begin_list()?
-        if !from.next_item()? { fail Unexpected { at: from.at, wanted: "two items" } }
+        if !from.next_item()? { fail Unexpected { at: from.place(), wanted: "two items" } }
         let a = A.read(mut from)?
-        if !from.next_item()? { fail Unexpected { at: from.at, wanted: "two items" } }
+        if !from.next_item()? { fail Unexpected { at: from.place(), wanted: "two items" } }
         let b = B.read(mut from)?
-        if from.next_item()? { fail Unexpected { at: from.at, wanted: "two items" } }
+        if from.next_item()? { fail Unexpected { at: from.place(), wanted: "two items" } }
         (move a, move b)
     }
 }
@@ -1447,7 +1466,7 @@ comptime fn read_fields(fields: [Field], build: fn(Vec<Code>) -> Code) -> Code {
             if f.default is Some(d) {
                 quote { $(slots[f.index]) else { $d } }
             } else {
-                quote { or_absent(move $(slots[f.index]), $(f.name), from.at)? }
+                quote { or_absent(move $(slots[f.index]), $(f.name), from)? }
             }
         })
         .collect()
@@ -1503,10 +1522,10 @@ comptime fn read_variant(t: Type, v: Variant) -> Code {
     quote {
         from.begin_list()?
         $for f in v.fields {
-            if !from.next_item()? { fail Unexpected { at: from.at, wanted: "another item" } }
+            if !from.next_item()? { fail Unexpected { at: from.place(), wanted: "another item" } }
             let $(slots[f.index]) = read_as<$(f.ty)>(mut from)?
         }
-        if from.next_item()? { fail Unexpected { at: from.at, wanted: "`]`" } }
+        if from.next_item()? { fail Unexpected { at: from.place(), wanted: "`]`" } }
         $(rebuild(t, v, slots.iter().map(|s| quote { move $s }).collect()))
     }
 }
@@ -1532,18 +1551,18 @@ pub comptime fn derive_json(t: Type) -> Code {
                         if from.peek()? == b'"' {
                             return match from.string()? {
                                 $for v in plain { $(v.name) => $(rebuild(t, v, [])) }
-                                _ => fail UnknownVariant { at: from.at }
+                                _ => fail UnknownVariant { at: from.place() }
                             }
                         }
                     }
-                    $if full.len == 0 { fail Unexpected { at: from.at, wanted: "the name of a variant" } } else {
+                    $if full.len == 0 { fail Unexpected { at: from.place(), wanted: "the name of a variant" } } else {
                         from.begin_object()?
-                        let name = from.next_key()? else { fail UnknownVariant { at: from.at } }
+                        let name = from.next_key()? else { fail UnknownVariant { at: from.place() } }
                         let value = match name {
                             $for v in full { $(v.name) => { $(read_variant(t, v)) } }
-                            _ => fail UnknownVariant { at: from.at }
+                            _ => fail UnknownVariant { at: from.place() }
                         }
-                        if from.next_key()? is Some(_) { fail Unexpected { at: from.at, wanted: "one variant" } }
+                        if from.next_key()? is Some(_) { fail Unexpected { at: from.place(), wanted: "one variant" } }
                         value
                     }
                 }

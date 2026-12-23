@@ -585,6 +585,8 @@ impl Index {
 
     @inline
     pub fn tokens_of(self, block: usize) -> u64 { self.tokens.get(block % BLOCKS) }
+    @inline
+    pub fn slashes_of(self, block: usize) -> u64 { self.slashes.get(block % BLOCKS) }
 
     @inline
     pub fn has_slash(self, from: usize, to: usize) -> bool {
