@@ -1,17 +1,20 @@
 use crate::pm::{Body, Change, Pass};
+use crate::residues;
 use crate::{dce, members};
 use dream_base::BitSet;
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::*;
 
-pub const BALANCE: Pass = Pass { name: "balance", run };
+pub const BALANCE: Pass = Pass { name: "balance", run: |b| run(b, false) };
+pub const RESIDUES: Pass = Pass { name: "residues", run: |b| if residues::any(&b.f) { run(b, true) } else { Change::None } };
 
 const LONGEST: usize = 32;
 const FREE: u32 = 0;
+const MOST_WAYS: usize = 4;
 
-fn run(body: &mut Body) -> Change {
+fn run(body: &mut Body, divided: bool) -> Change {
     let cfg = body.cfg();
-    let sets = members::are_there(&body.f, &cfg);
+    let sets = !divided && members::are_there(&body.f, &cfg);
     let loops = body.loops();
     if !sets && loops.loops.is_empty() {
         return Change::None;
@@ -24,7 +27,7 @@ fn run(body: &mut Body) -> Change {
     }
     let mut changed = joined;
     for l in loops.loops.ids() {
-        changed |= balance(&mut body.f, &cfg, &loops, l, &uses);
+        changed |= balance(&mut body.f, &cfg, &loops, l, &uses, divided);
     }
     Change::insts(changed)
 }
@@ -58,7 +61,7 @@ fn turns(op: &Inst) -> u32 {
     }
 }
 
-fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId, uses: &[u32]) -> bool {
+fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId, uses: &[u32], divided: bool) -> bool {
     let header = loops.loops[l].header;
     let mut ready = vec![FREE; f.values.len()];
     let counts = |f: &Function, p: Value, v: Value| matches!(f.def_inst(v), Some(Inst::Bin(BinOp::Add | BinOp::Sub, a, c)) if a == p && f.as_iconst(c).is_some());
@@ -103,6 +106,17 @@ fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId, uses: &[u32]) 
             _ => {}
         }
     }
+    let arrivals = |f: &Function, b: Block, k: u32| {
+        let mut out = vec![];
+        for p in &cfg.preds[b] {
+            f.successors(*p, |t| {
+                if t.block == b {
+                    out.extend(f.vals[t.args].get(k as usize).copied());
+                }
+            });
+        }
+        if out.len() > MOST_WAYS { vec![] } else { out }
+    };
     let mut changed = false;
     for &b in cfg.rpo.iter().filter(|b| loops.of[**b] == l) {
         let mut inside = BitSet::new(f.insts.len());
@@ -130,6 +144,39 @@ fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId, uses: &[u32]) 
             let cost = turns(&f.insts[i].op);
             let direct = if when == FREE { FREE } else { when + cost };
             f.insts[i].results().for_each(|r| ready[r.0 as usize] = direct);
+            if divided {
+                if direct == FREE || !returns.contains(v.0 as usize) || !matches!(f.insts[i].op, Inst::Bin(BinOp::URem, ..)) {
+                    at += 1;
+                    continue;
+                }
+                let moves = |x: Value| ready.get(x.0 as usize).is_some_and(|r| *r != FREE);
+                if let Some(made) = residues::hasten(f, &arrivals, i, &moves) {
+                    ready.resize(f.values.len(), FREE);
+                    let grown = made.len();
+                    f.blocks[b].insts.splice(at..at, made);
+                    at += grown;
+                    changed = true;
+                }
+                at += 1;
+                continue;
+            }
+            if direct != FREE
+                && returns.contains(v.0 as usize)
+                && let Some(Inst::Bin(BinOp::Add, s, k)) = f.def_inst(v)
+                && f.as_iconst(k).is_some()
+                && uses[s.0 as usize] == 1
+                && let Some(Inst::Bin(BinOp::Sub, x, y)) = f.def_inst(s)
+                && ready[y.0 as usize] > ready[x.0 as usize] + 1
+            {
+                let earlier = f.make_inst(Inst::Bin(BinOp::Add, x, k), &[f.ty(v)], f.spans[i]);
+                f.insts[i].op = Inst::Bin(BinOp::Sub, f.insts[earlier].first, y);
+                ready.resize(f.values.len(), FREE);
+                ready[v.0 as usize] = ready[y.0 as usize] + 1;
+                f.blocks[b].insts.insert(at, earlier);
+                at += 2;
+                changed = true;
+                continue;
+            }
             if let Some((o, ..)) = joins(f, v).filter(|_| direct != FREE && returns.contains(v.0 as usize) && !inner.contains(v.0 as usize)) {
                 let mut leaves = vec![];
                 let mut nodes = vec![];

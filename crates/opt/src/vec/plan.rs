@@ -208,6 +208,10 @@ pub struct Plan {
 }
 
 impl Plan {
+    pub fn left_of(&self, turns: u64) -> u64 {
+        let one = self.leave_one as u64;
+        turns.saturating_sub(one) % self.vf as u64 + one
+    }
     pub fn disappears_at(&self, vf: u32) -> bool {
         self.trip.known == Some(vf as u64)
             && !(self.leave_one || self.gap)

@@ -28,6 +28,7 @@ pub mod pipeline;
 pub mod pm;
 pub mod promote;
 pub mod ranges;
+pub mod residues;
 pub mod settle;
 pub mod simplify;
 pub mod sink;

@@ -28,6 +28,7 @@ pub const ALL: &[Pass] = &[
     bits::BIT_ORDERS,
     bytes::JOIN_LOADS,
     balance::BALANCE,
+    balance::RESIDUES,
     pack::PACK,
     nests::JOIN_NESTS,
     settle::SETTLE_STATES,
@@ -85,6 +86,7 @@ const LATE: &[Pass] = &[
 
 const LAST: &[Pass] = &[
     simplify::SIMPLIFY,
+    balance::RESIDUES,
     simplify::SIMPLIFY_LATE,
     balance::BALANCE,
     pack::PACK,

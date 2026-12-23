@@ -364,8 +364,8 @@ pub fn epilogue(f: &Function, p: &Plan) -> Option<u32> {
     }
     let whole = p.vector.max(WHOLE);
     let vf = if small == 1 { whole / 2 } else { whole / big.max(small) };
-    let simple = p.conflicts.is_empty() && p.start_checks.is_empty() && !p.leave_one && !p.gap;
-    let left = p.trip.known.map_or(u64::MAX, |k| k % p.vf as u64);
+    let simple = p.conflicts.is_empty() && p.start_checks.is_empty() && !p.leave_one | (p.gap && p.latch_exit.is_some() && p.limits.is_empty());
+    let left = p.trip.known.map_or(u64::MAX, |k| p.left_of(k) - p.leave_one as u64);
     (simple && vf >= 4 && p.vf >= 2 * vf && left >= vf as u64).then_some(vf)
 }
 
