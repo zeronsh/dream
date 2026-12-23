@@ -1434,7 +1434,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 29] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 30] = [(
     "a result comes from one more argument, and a caller has changed that one",
     "fn pick(a: str, b: str) -> str from a { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
     "fn pick(a: str, b: str) -> str from (a, b) { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
@@ -1671,6 +1671,10 @@ fn main() {}
     "a promise is broken by a method and by the body it replaces",
     "trait Area {\n    fn area(self) -> i64\n    fn twice(self) -> i64\n        ensures false\n    {\n        self.area()\n    }\n}\n\nstruct Strip {}\n\nimpl Area for Strip {\n    fn area(self) -> i64 { 1 }\n    fn twice(self) -> i64 { -1 }\n}\n\nfn main() {}\n",
     "trait Area {\n    fn area(self) -> i64\n    fn twice(self) -> i64\n        ensures false\n    {\n        self.area() * 2\n    }\n}\n\nstruct Strip {}\n\nimpl Area for Strip {\n    fn area(self) -> i64 { 1 }\n    fn twice(self) -> i64 { -1 }\n}\n\nfn main() {}\n",
+), (
+    "a function that rests on a broken one breaks a promise, seen when the other is repaired",
+    "struct List { all: Vec<i64> }\n\nimpl List {\n    fn first(self, xs: [i64]) -> i64\n        requires xs.len >= 2\n    {\n        xs[0] + xs[1]\n    }\n    fn add(mut self, xs: [i64]) -> i64 { self.first(xs) + self.walk(2) }\n    fn walk(mut self, n: i64) -> i64 { self.all[0] = n; self.visit(n) + 1 }\n    fn visit(mut self, n: i64) -> i64 { self.all[0] = n; choose(n) + 1 }\n}\n\nfn main()\n    needs Out, Alloc\n{\n    var l = List { all: [1] }\n    Out.println(\"{l.add([1, 2, 3])}\")\n}\n",
+    "struct List { all: Vec<i64> }\n\nimpl List {\n    fn first(self, xs: [i64]) -> i64\n        requires xs.len >= 2\n    {\n        xs[0] + xs[1]\n    }\n    fn add(mut self, xs: [i64]) -> i64 { self.first(xs) + self.walk(2) }\n    fn walk(mut self, n: i64) -> i64 { self.all[0] = n; self.visit(n) + 1 }\n    fn visit(mut self, n: i64) -> i64 { self.all[0] = n; choose(n) + 1 }\n}\n\nfn main()\n    needs Out, Alloc\n{\n    var l = List { all: [1] }\n    Out.println(\"{l.add([1, 2, 3])}\")\n}\n\nfn choose(n: i64) -> i64 { n * 2 }\n",
 )];
 
 fn fixed(dir: &Path, sources: &Sources, cache: &str) -> (Built, Sources) {

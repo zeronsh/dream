@@ -535,7 +535,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     if foreign::form(job.o, &state.loaded.asts[state.first_file..]) != form || form == Form::Hosted && !speaks_c(state, &texts, &shape, first_piece) {
         return Ok(None);
     }
-    let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, read, .. } = state;
+    let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, read, left_out: left_out_before, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
     old.made = sources.made.clone();
     let real = SourceMap { files: sources.files.clone(), ..SourceMap::default() };
@@ -571,7 +571,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             let changed = with(left_out);
             stale.extend(&changed);
             let mut t = timings.borrow_mut();
-            let redone = t.phase("prove", || proofs.redo(program, &changed, is_reshaped.then_some(&around), prove_options(o, first), store.map(Proofs).as_ref().map(|p| p as _)))?;
+            let redone = t.phase("prove", || proofs.redo(program, &[&changed[..], left_out_before].concat(), is_reshaped.then_some(&around), prove_options(o, first), store.map(Proofs).as_ref().map(|p| p as _)))?;
             t.work(redone.stats.checks as usize, "checks");
             if let Some(unlawful) = redone.unlawful {
                 program.unlawful = unlawful;
