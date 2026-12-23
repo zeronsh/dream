@@ -1182,6 +1182,12 @@ fn exercise_screens()
     expect after.contains("10 20\r\n") && after.ends_with("got hello\r\n")
     let left = Proc.start_on_screen(["sleep", "30"])?
     expect Proc.wait(move left)? == Signal(1)
+    let stopped = Proc.start_on_screen(["sleep", "30"])?
+    let asked = try Proc.write_screen(stopped, b"\x03")
+    let shown = try seen_on_screen(stopped, "")
+    expect Proc.wait(move stopped)? == Signal(2)
+    asked?
+    shown?
 }
 
 test "a child with a screen" {

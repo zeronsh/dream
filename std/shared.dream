@@ -6,7 +6,7 @@ use std.intrinsics.{
 }
 use std.lock.{during, holds, refuse_second_time}
 use std.mem.Plain
-use std.os.{File, Fs, IoError, OsFs, check}
+use std.os.{File, Fs, IoError, OsFs, check, retrying}
 use std.rt.unmap_memory
 use std.sys
 use std.task.{close_file, now_nanos}
@@ -15,6 +15,7 @@ use std.time.{Duration, millis}
 
 const MARK: u64 = 0x3172_6168_536d_6144
 const SEATS: u32 = 0x1fff_ffff
+const FIRST_SEAT: u32 = 0
 const ABANDONED: u32 = 0x2000_0000
 const AWAITED: u32 = 0x8000_0000
 const SPINS: u32 = 100
@@ -57,8 +58,9 @@ fn prepare<T: Plain>(file: File, start: T)
 {
     let whole = (HEAD + size_of<T>()) as u64
     if Fs.size(file)? == whole { return }
-    Fs.lock(file)?
-    defer Fs.unlock(file) else {}
+    let fd = file.fd as usize
+    retrying(|| sys.wait_for_seat(fd, FIRST_SEAT))?
+    defer sys.leave_seat(fd, FIRST_SEAT)
     let size = Fs.size(file)?
     if size == whole { return }
     let head = Head { size: size_of<T>() as u64 }

@@ -1705,23 +1705,36 @@ pub fn lock_file(fd: usize, how: usize) -> isize {
 
 const SEATS: u64 = 1 << 40
 
-fn seat(fd: usize, number: u32, asks: bool) -> (isize, u64) {
+enum SeatStep {
+    Asking
+    Taking
+    Waiting
+    Leaving
+}
+
+fn seat(fd: usize, number: u32, step: SeatStep) -> (isize, u64) {
     let at = SEATS + number as u64
-    var lock = if on_macos() { [at, 1, 3 << 32, 0] } else { [1, at, 1, 0] }
+    let kind = if step is Leaving { 2u64 } else if on_macos() { 3 } else { 1 }
+    var lock = if on_macos() { [at, 1, kind << 32, 0] } else { [kind, at, 1, 0] }
     let into = addr_of_mut(mut lock)
+    let what = match step { Asking => 0usize, Waiting => 2, _ => 1 }
     let result = if on_macos() {
-        short(c_call("fcntl", fd, if asks { 92 } else { 90 }, into.address(), 0, 0, 0))
+        short(c_call("fcntl", fd, [92, 90, 91][what], into.address(), 0, 0, 0))
     } else {
-        linux(72, fd, if asks { 36 } else { 37 }, into.address(), 0, 0, 0)
+        linux(72, fd, 36 + what, into.address(), 0, 0, 0)
     }
     let after = into.load()
     (result, (if on_macos() { after[2] >> 32 } else { after[0] }) & 0xffff)
 }
 
-pub fn take_seat(fd: usize, number: u32) -> isize { seat(fd, number, false).0 }
+pub fn take_seat(fd: usize, number: u32) -> isize { seat(fd, number, Taking).0 }
+
+pub fn wait_for_seat(fd: usize, number: u32) -> isize { seat(fd, number, Waiting).0 }
+
+pub fn leave_seat(fd: usize, number: u32) -> isize { seat(fd, number, Leaving).0 }
 
 pub fn is_seat_taken(fd: usize, number: u32) -> bool {
-    let (result, kind) = seat(fd, number, true)
+    let (result, kind) = seat(fd, number, Asking)
     result < 0 || kind != 2
 }
 
@@ -2189,9 +2202,7 @@ fn launch_on_macos(launch: ptr<Launch>, replaces: bool) -> isize {
         }
     }
     for to in 0..3usize {
-        if plan.screen != 0 && to == 0 {
-            c_call("posix_spawn_file_actions_addopen", doing, 0, plan.screen, 2, 0, 0)
-        } else if c_call("fcntl", from[to], 1, 0, 0, 0, 0) as i32 != -1 {
+        if c_call("fcntl", from[to], 1, 0, 0, 0, 0) as i32 != -1 {
             c_call("posix_spawn_file_actions_adddup2", doing, from[to], to, 0, 0, 0)
         }
     }
@@ -2252,6 +2263,49 @@ fn spawn_first(plan: Launch, doing: usize, how: usize) -> isize {
         }
         i += 1
     }
+}
+
+fn launch_on_screen_of_macos(launch: ptr<Launch>) -> isize {
+    const TAKE_SCREEN: usize = 0x2000_7461
+    const EVERY_SIGNAL: usize = 1
+    const EXACTLY: usize = 3
+    var ends = [0i32; 2]
+    let opened = open_pipe(slice_ptr(ends))
+    if opened < 0 { return opened }
+    let (hears, says) = (ends[0] as usize, ends[1] as usize)
+    let all = [0xffff_ffffu32]
+    var before = [0u32]
+    let kept = addr_of_mut(mut before).address()
+    c_call("pthread_sigmask", EVERY_SIGNAL, slice_ptr(all).address(), kept, 0, 0, 0)
+    let child = short(c_call("fork", 0, 0, 0, 0, 0, 0))
+    if child == 0 {
+        let plan = launch.peek()
+        let screen = plan.streams[0]
+        c_call("setsid", 0, 0, 0, 0, 0, 0)
+        c_call("fcntl", screen, 2, 0, 0, 0, 0)
+        var error = short(c_call("ioctl", screen, TAKE_SCREEN, 0, 0, 0, 0))
+        addr_of_mut(mut launch.place().screen).store(0)
+        addr_of_mut(mut launch.place().group).store(SAME_GROUP)
+        if error >= 0 { error = launch_on_macos(launch, true) }
+        let said = [error as usize, (launch.peek().step is Entering) as usize]
+        write(says, slice_ptr(said).address(), 16)
+        loop { end_process(127) }
+    }
+    c_call("pthread_sigmask", EXACTLY, kept, 0, 0, 0, 0)
+    close(says)
+    defer close(hears)
+    if child < 0 { return child }
+    var said = [0usize; 2]
+    let into = addr_of_mut(mut said)
+    var n = INTERRUPTED
+    while n == INTERRUPTED { n = read(hears, into.address(), 16) }
+    let step = addr_of_mut(mut launch.place().step)
+    step.store(Running)
+    if n != 16 { return child }
+    while wait_for_child(child as usize, 0) == INTERRUPTED {}
+    let after = into.load()
+    if after[1] == 1 { step.store(Entering) }
+    after[0] as isize
 }
 
 pub struct NewScreen {
@@ -2362,7 +2416,12 @@ pub fn let_go(child: usize) { if on_windows() { windows.let_go(child) } }
 
 pub fn launch(plan: ptr<Launch>) -> isize {
     if on_windows() { return launch_on_windows(plan) }
-    if on_macos() { launch_on_macos(plan, false) } else { launch_on_linux(plan) }
+    if !on_macos() { return launch_on_linux(plan) }
+    if plan.peek().screen != 0 {
+        launch_on_screen_of_macos(plan)
+    } else {
+        launch_on_macos(plan, false)
+    }
 }
 
 pub fn replace_process(plan: ptr<Launch>) -> isize {
