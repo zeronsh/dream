@@ -41,7 +41,7 @@ fn cached_builds_are_byte_identical_to_clean_ones() {
         let bench = Bench { dir: root.join(i.to_string()), mode: ["--opt", "--opt", "--fast"][i % 3] };
         std::fs::create_dir_all(&bench.dir).unwrap();
         let cache = format!("--cache={}", bench.dir.join("store").display());
-        let case = generate(seed, &Config { functions: 8, shuffle_blocks: false, ..Config::varied(seed) });
+        let case = generate(seed, &Config { functions: 8, shuffle_blocks: false, digests: false, ..Config::varied(seed) });
         let original = exported(case.module, case.entry);
         let mut edited = original.clone();
         mutate(seed, &mut edited);

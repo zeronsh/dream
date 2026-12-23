@@ -47,6 +47,9 @@ pub struct Mapping {
     pub shape: Shape,
 }
 
+pub fn thread_slot() -> u64 {
+    unreachable!("code of the compiler is no library")
+}
 impl Mapping {
     pub fn create(shape: Shape) -> Mapping {
         let size = shape.size as i64;

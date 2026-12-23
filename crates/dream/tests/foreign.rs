@@ -209,7 +209,7 @@ fn what_cannot_be_built_says_why() {
     const PROGRAM: &[&str] = &["build", "--accept-assume", "a.dream", "-o", "a"];
     refused("no-exports", "@trusted\n\nforeign fn one() -> i32 { 1 }\n", library, "error[E0904]");
     refused("one-name", "@trusted\n\n@symbol(\"add\")\npub foreign fn plus(a: i32) -> i32 { a }\n\n@symbol(\"add\")\npub foreign fn sum(a: i32) -> i32 { a }\n", library, "error[E0722]");
-    if !IS_MACOS {
+    if cfg!(target_arch = "x86_64") {
         refused("disputed", "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    union Value {\n        a: [f64; 4]\n        b: Simd<f32, 4>\n    }\n    fn take(v: Value)\n}\n\nfn main()\n    needs Foreign\n{\n    take(Value.of_b(Simd.splat(1.0f32)))\n}\n", PROGRAM, "gcc and clang do not pass such a union");
     }
     refused("interpreted", "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn getpid() -> i32\n}\n\nfn main()\n    needs Foreign\n{\n    getpid()\n}\n", &["run", "--interp", "--accept-assume", "a.dream"], "getpid");

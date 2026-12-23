@@ -50,6 +50,9 @@ unsafe fn forget_old_code(start: usize, size: usize) {
         asm!("dsb ish", "isb");
     }
 }
+pub fn thread_slot() -> u64 {
+    unreachable!("code of the compiler is no library")
+}
 pub unsafe fn registers(context: *mut u8) -> *mut u64 {
     unsafe { context.add(CONTEXT_X0) as *mut u64 }
 }

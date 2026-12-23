@@ -34,6 +34,7 @@ unsafe extern "C" {
     fn sys_icache_invalidate(at: *mut c_void, size: usize);
     fn sigaction(signal: i32, new: *const Action, old: *mut Action) -> i32;
     fn pthread_self() -> usize;
+    fn pthread_key_create(key: *mut usize, end: Option<extern "C" fn(*mut c_void)>) -> i32;
     fn pthread_kill(thread: usize, signal: i32) -> i32;
     fn pthread_mach_thread_np(thread: usize) -> u32;
     fn thread_info(port: u32, flavor: u32, out: *mut i32, words: *mut u32) -> i32;
@@ -54,6 +55,15 @@ pub fn map_between_guards(room: usize) -> usize {
     base
 }
 
+pub fn thread_slot() -> u64 {
+    static KEY: OnceLock<usize> = OnceLock::new();
+    *KEY.get_or_init(|| {
+        let mut key = 0;
+        assert_eq!(unsafe { pthread_key_create(&mut key, None) }, 0, "no key for the block of a thread");
+        key
+    }) as u64
+        * 8
+}
 pub unsafe fn registers(context: *mut u8) -> *mut u64 {
     unsafe { (*(context.add(CONTEXT_MACHINE) as *const *mut u8)).add(MACHINE_X0) as *mut u64 }
 }

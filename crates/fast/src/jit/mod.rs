@@ -139,6 +139,7 @@ impl Jit {
                 globals[i] = l.add(g.data.len() + g.zeroed as usize, 1 << g.align_log2);
             }
         }
+        let slot = l.add(8, 8);
         let size = l.page().max(PAGE);
         let mapping = Mapping::obtain(Shape { readonly, data, size });
         let address = |s: Sym| match s {
@@ -159,7 +160,10 @@ impl Jit {
                             RelocTarget::Sym(s) => address(s),
                             RelocTarget::Rodata(o) => mapping.address(ro + o as usize),
                             RelocTarget::Code(o) => mapping.address(at + o as usize),
-                            RelocTarget::ThreadSlot => unreachable!("code of the compiler is no library"),
+                            RelocTarget::ThreadSlot => {
+                                image[slot..slot + 8].copy_from_slice(&native::thread_slot().to_le_bytes());
+                                mapping.address(slot)
+                            }
                         } as i64
                             + r.addend;
                         let p = start + r.offset as usize;

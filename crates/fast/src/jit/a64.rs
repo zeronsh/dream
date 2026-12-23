@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::sync::Once;
 use std::time::Duration;
 use system::{SIGNALS, SYSTEM_CALL, Timer};
-pub use system::{Mapping, PAGE, map_between_guards, unmap};
+pub use system::{Mapping, PAGE, map_between_guards, thread_slot, unmap};
 
 #[cfg(target_os = "linux")]
 #[path = "a64_linux.rs"]
