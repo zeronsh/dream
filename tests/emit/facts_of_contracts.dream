@@ -36,7 +36,7 @@ fn climbs(n: usize) -> usize {
     while i != n
         invariant i <= n
     {
-        if i > n { s += 1000 }
+        if i > n { s += 7654321 }
         s +%= i * 3 / 2
         i += 1
     }

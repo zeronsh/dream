@@ -7,4 +7,4 @@ has call @facts_of_contracts.bucket
 == release ir facts_of_contracts.known
 lacks 77
 == release ir facts_of_contracts.climbs
-lacks 1000
+lacks 7654321
