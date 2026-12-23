@@ -17,7 +17,7 @@ const MAX_STEPS: u8 = 3;
 const GIVE_UP: usize = 64;
 const MAX_BOUNDS: usize = 4;
 const DEPTH: u32 = 6;
-const BUDGET: u32 = 48;
+const BUDGET: u32 = 16;
 
 const FALLS: u8 = 1;
 const RISES: u8 = 4;
