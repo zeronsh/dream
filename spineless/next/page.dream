@@ -316,8 +316,14 @@ impl<F: Font> Page<F> {
         assert is_measured(self.font, self.layout.x, self.layout.styles, self.text, self.seen, s)
         assert look_of(self.layout.styles[s]).words.width == self.font.wide_of(self.text[s])
         let look = self.layout.looks[s]
+        assert 0 <= look.margin &&
+            look.margin <= WIDEST / 2 &&
+            0 <= look.padding &&
+            look.padding <= WIDEST / 2
+        assert frame(self.layout.styles[s]) == 2 * (look.margin + look.padding) as i64
         let width =
             whole(self.layout.x.side.size, self.layout.x.share.pull, self.layout.x.share.given, s)
+        assert 0 <= width && width <= LIMIT
         let room = max(0, width - 2 * (look.margin + look.padding))
         if room == self.seen[s] { return }
         let height = self.font.tall(self.text[s], room)

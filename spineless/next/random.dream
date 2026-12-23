@@ -200,29 +200,30 @@ fn grown(p: Plain, natural: Vec<i64>, words: Vec<i64>, wide: bool) -> Vec<i64>
     size
 }
 
-fn placed(p: Plain, mut l: Look)
+fn placed(p: Plain, wide: Vec<i64>, tall: Vec<i64>, mut l: Look)
     needs Alloc
 {
     for up in p.line {
         let style = p.styles[up]
         let row = style.kids == Row
         let edge = 2 * (style.padding + style.margin) as i64
+        let room = (l.w[up] - edge - wide[up], l.h[up] - edge - tall[up])
         var all: i64 = -(style.gap as i64)
         for s in p.line {
             if s != 0 && p.parent[s] == up {
                 all += style.gap as i64 + if row { l.w[s] } else { l.h[s] }
             }
         }
-        var at = shift(style.along, (if row { l.w[up] } else { l.h[up] }) - edge - all)
+        var at = shift(style.along, (if row { room.0 } else { room.1 }) - all)
         for s in p.line {
             if s == 0 || p.parent[s] != up { continue }
             let near = style.padding as i64 + p.styles[s].margin as i64
             if row {
                 l.x[s] = near + at
-                l.y[s] = near + shift(style.across, l.h[up] - edge - l.h[s])
+                l.y[s] = near + shift(style.across, room.1 - l.h[s])
                 at += l.w[s] + style.gap as i64
             } else {
-                l.x[s] = near + shift(style.across, l.w[up] - edge - l.w[s])
+                l.x[s] = near + shift(style.across, room.0 - l.w[s])
                 l.y[s] = near + at
                 at += l.h[s] + style.gap as i64
             }
@@ -235,16 +236,17 @@ fn from_scratch(p: Plain, print: Print) -> Look
 {
     let n = p.parent.len
     var l = Look { w: numbers(n, -1), h: numbers(n, -1), x: numbers(n, 0), y: numbers(n, 0) }
-    var words = numbers(n, 0)
-    for s in p.line { words[s] = in_a_line(print, p.text[s]) }
-    l.w = grown(p, natural(p, words, true), words, true)
+    var wide = numbers(n, 0)
+    var tall = numbers(n, 0)
+    for s in p.line { wide[s] = in_a_line(print, p.text[s]) }
+    l.w = grown(p, natural(p, wide, true), wide, true)
     for s in p.line {
         let style = p.styles[s]
         let room = max(l.w[s] - 2 * (style.padding + style.margin) as i64, 0)
-        words[s] = in_lines(print, p.text[s], room)
+        tall[s] = in_lines(print, p.text[s], room)
     }
-    l.h = grown(p, natural(p, words, false), words, false)
-    placed(p, mut l)
+    l.h = grown(p, natural(p, tall, false), tall, false)
+    placed(p, wide, tall, mut l)
     l
 }
 

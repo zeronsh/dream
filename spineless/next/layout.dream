@@ -15,7 +15,7 @@ use living.{
 use linking.an_axis_is_laid_out
 use marks.Set
 use order.{Order, adopted}
-use places.{Look, is_at, is_measured, look_of, place_on, that_is_at}
+use places.{Look, is_measured, look_of, place_of, place_on, that_is_at}
 use rules.{
     BLOCKS, Kids, NOTHING, PLACES, Place, Size, Style, WIDEST, filled, final_size, fixed,
     is_laid_out, lives, resized
@@ -1468,6 +1468,18 @@ impl Layout {
         final_size(self.styles, false, self.y.side.size, self.y.share.given, s)
     }
 
+    pub ghost fn left(self, s: usize) -> i64
+        requires s != 0 && self.has(s)
+    {
+        place_of(self.boxes.order, self.styles, true, self.x.side.size, self.x.share.given, s)
+    }
+
+    pub ghost fn top(self, s: usize) -> i64
+        requires s != 0 && self.has(s)
+    {
+        place_of(self.boxes.order, self.styles, false, self.y.side.size, self.y.share.given, s)
+    }
+
     ghost fn all_measured(self, i: usize)
         requires i < self.boxes.tree.first.len
         ensures is_measured(
@@ -1527,24 +1539,7 @@ impl Layout {
 
     pub fn position(self, s: usize) -> (i64, i64)
         requires s != 0 && self.has(s)
-        ensures is_at(
-            self.boxes.order,
-            self.styles,
-            true,
-            self.x.side.size,
-            self.x.share.given,
-            s,
-            result.0
-        )
-        ensures is_at(
-            self.boxes.order,
-            self.styles,
-            false,
-            self.y.side.size,
-            self.y.share.given,
-            s,
-            result.1
-        )
+        ensures result.0 == self.left(s) && result.1 == self.top(s)
     {
         let p = self.parent(s)
         let look = self.looks[p]
@@ -1582,6 +1577,7 @@ impl Layout {
             self.x.share.pull,
             self.x.share.given,
             look,
+            look.words.width,
             margin,
             look.kids == Row,
             p,
@@ -1593,49 +1589,50 @@ impl Layout {
             self.y.share.pull,
             self.y.share.given,
             look,
+            look.words.height,
             margin,
             look.kids != Row,
             p,
             s
         )
-        assert is_at(
-            self.boxes.order,
-            self.styles,
-            true,
-            self.x.side.size,
-            self.x.share.given,
-            s,
-            left
-        ) by that_is_at(
-            self.boxes.order,
-            self.styles,
-            true,
-            self.x.side.size,
-            self.x.share.pull,
-            self.x.share.given,
-            p,
-            s,
-            left
-        )
-        assert is_at(
-            self.boxes.order,
-            self.styles,
-            false,
-            self.y.side.size,
-            self.y.share.given,
-            s,
-            top
-        ) by that_is_at(
-            self.boxes.order,
-            self.styles,
-            false,
-            self.y.side.size,
-            self.y.share.pull,
-            self.y.share.given,
-            p,
-            s,
-            top
-        )
+        assert left ==
+            place_of(
+                self.boxes.order,
+                self.styles,
+                true,
+                self.x.side.size,
+                self.x.share.given,
+                s
+            ) by that_is_at(
+                self.boxes.order,
+                self.styles,
+                true,
+                self.x.side.size,
+                self.x.share.pull,
+                self.x.share.given,
+                p,
+                s,
+                left
+            )
+        assert top ==
+            place_of(
+                self.boxes.order,
+                self.styles,
+                false,
+                self.y.side.size,
+                self.y.share.given,
+                s
+            ) by that_is_at(
+                self.boxes.order,
+                self.styles,
+                false,
+                self.y.side.size,
+                self.y.share.pull,
+                self.y.share.given,
+                p,
+                s,
+                top
+            )
         (left, top)
     }
 }

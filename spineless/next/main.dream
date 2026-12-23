@@ -1,4 +1,5 @@
 use layout.Layout
+use one_page.{is_done, is_the_same_page, the_same_page_looks_the_same}
 use page.{Page, all_live_on}
 use print.Print
 use random.play
@@ -123,6 +124,16 @@ fn with_a_larger_logo(mut page: Page<Print>, parts: Parts)
     page.style(parts.logo, icon(100))
     assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
     show_all(mut page, parts)
+}
+
+ghost fn how_it_was_edited_leaves_no_trace(a: Page<Print>, b: Page<Print>, s: usize)
+    requires is_the_same_page(a, b) && is_done(a) && is_done(b) && a.layout.has(s)
+    ensures b.layout.has(s) &&
+        a.layout.width(s) == b.layout.width(s) &&
+        a.layout.height(s) == b.layout.height(s) &&
+        (s != 0 implies a.layout.left(s) == b.layout.left(s) && a.layout.top(s) == b.layout.top(s))
+{
+    the_same_page_looks_the_same(a, b, s)
 }
 
 fn main()

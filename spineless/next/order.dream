@@ -119,6 +119,11 @@ impl Order {
         assert self.count[p] != 0 implies was_kid(self, p, 0)
     }
 
+    pub ghost fn who_has_a_place_is_there(self, s: usize)
+        requires s != 0 && self.holds(s)
+        ensures in_place(self.kid[self.parent[s]], self.count[self.parent[s]], self.index[s], s)
+    {}
+
     pub ghost fn no_kids_left(self, p: usize)
         requires p < self.count.len && self.count[p] == 0
         ensures forall i in 0..self.count.len: self.parent[i] != p

@@ -1,3 +1,4 @@
+use rules.own_words
 use order.{Order, was_kid}
 use rules.{
     Kids, LIMIT, PLACES, Place, Size, Style, WIDEST, final_size, frame, is_line, shift, start
@@ -191,7 +192,9 @@ pub ghost fn place_of(
         o.parent[s] < min(natural.len, PLACES)
 {
     let p = o.parent[s]
-    let room = final_size(styles, wide, natural, given, p) as i64 - frame(styles[p])
+    let room = final_size(styles, wide, natural, given, p) as i64 -
+        frame(styles[p]) -
+        own_words(styles[p], wide) as i64
     styles[p].padding as i64 + styles[s].margin as i64 + if is_line(styles[p], wide) {
         start(o.kid[p], styles, wide, natural, given, styles[p].gap, o.index[s]) +
             shift(
@@ -204,23 +207,168 @@ pub ghost fn place_of(
     }
 }
 
-pub ghost fn is_at(
-    o: Order,
+ghost fn it_starts_the_same(
+    kids: [usize; 0x0800_0000],
+    others: [usize; 0x0800_0000],
     styles: [Style],
     wide: bool,
     natural: [i32],
     given: [i32],
-    s: usize,
-    at: i64
-) -> bool {
-    1 <= s &&
-        o.holds(s) &&
-        natural.len == o.count.len &&
-        s < min(natural.len, PLACES) &&
-        o.parent[s] < min(natural.len, PLACES) &&
-        natural.len <= styles.len &&
+    looks: [Style],
+    sizes: [i32],
+    shares: [i32],
+    gap: i32,
+    i: usize
+)
+    requires natural.len <= styles.len &&
         given.len == natural.len &&
-        at == place_of(o, styles, wide, natural, given, s)
+        sizes.len <= looks.len &&
+        shares.len == sizes.len &&
+        i <= PLACES
+    requires forall k in 0..i: kids[k] == others[k] &&
+        kids[k] < natural.len &&
+        kids[k] < sizes.len &&
+        final_size(styles, wide, natural, given, kids[k]) ==
+            final_size(looks, wide, sizes, shares, kids[k])
+    ensures start(kids, styles, wide, natural, given, gap, i) ==
+        start(others, looks, wide, sizes, shares, gap, i)
+{
+    if i > 0 {
+        it_starts_the_same(
+            kids,
+            others,
+            styles,
+            wide,
+            natural,
+            given,
+            looks,
+            sizes,
+            shares,
+            gap,
+            i - 1
+        )
+    }
+}
+
+pub ghost fn is_as_large(
+    styles: [Style],
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    looks: [Style],
+    sizes: [i32],
+    shares: [i32],
+    s: usize
+) -> bool {
+    s < styles.len &&
+        s < natural.len &&
+        s < given.len &&
+        s < looks.len &&
+        s < sizes.len &&
+        s < shares.len &&
+        final_size(styles, wide, natural, given, s) == final_size(looks, wide, sizes, shares, s)
+}
+
+pub ghost fn it_has_the_same_place(
+    o: Order,
+    other: Order,
+    styles: [Style],
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    looks: [Style],
+    sizes: [i32],
+    shares: [i32],
+    s: usize
+)
+    requires natural.len <= styles.len &&
+        given.len == natural.len &&
+        natural.len == o.count.len &&
+        sizes.len <= looks.len &&
+        shares.len == sizes.len &&
+        sizes.len == o.count.len &&
+        other.count.len == o.count.len
+    requires s != 0 && o.holds(s) && other.parent[s] == o.parent[s] && other.index[s] == o.index[s]
+    requires o.count[o.parent[s]] == other.count[o.parent[s]]
+    requires forall k in 1..o.count.len: o.parent[k] == o.parent[s] implies
+        other.parent[k] == o.parent[s] &&
+            other.index[k] == o.index[k] &&
+            is_as_large(styles, wide, natural, given, looks, sizes, shares, k)
+    requires is_as_large(styles, wide, natural, given, looks, sizes, shares, o.parent[s])
+    requires styles[s].margin == looks[s].margin &&
+        is_set_alike(styles[o.parent[s]], looks[o.parent[s]], wide)
+    ensures place_of(o, styles, wide, natural, given, s) ==
+        place_of(other, looks, wide, sizes, shares, s)
+{
+    let p = o.parent[s]
+    assert forall i in 0..o.count[p]: o.kid[p][i] == other.kid[p][i] &&
+        o.kid[p][i] < natural.len &&
+        final_size(styles, wide, natural, given, o.kid[p][i]) ==
+            final_size(looks, wide, sizes, shares, o.kid[p][i]) by a_kid_has_its_place(
+                o,
+                other,
+                p,
+                i
+            )
+    let gap = styles[p].gap
+    it_starts_the_same(
+        o.kid[p],
+        other.kid[p],
+        styles,
+        wide,
+        natural,
+        given,
+        looks,
+        sizes,
+        shares,
+        gap,
+        o.index[s]
+    )
+    it_starts_the_same(
+        o.kid[p],
+        other.kid[p],
+        styles,
+        wide,
+        natural,
+        given,
+        looks,
+        sizes,
+        shares,
+        gap,
+        o.count[p]
+    )
+    assert identical(styles[p].along, looks[p].along) &&
+        identical(styles[p].across, looks[p].across)
+    assert final_size(styles, wide, natural, given, p) == final_size(looks, wide, sizes, shares, p)
+    assert final_size(styles, wide, natural, given, s) == final_size(looks, wide, sizes, shares, s)
+    assert start(o.kid[p], styles, wide, natural, given, gap, o.index[s]) ==
+        start(other.kid[p], looks, wide, sizes, shares, looks[p].gap, other.index[s])
+    assert all_of_line(o.kid[p], styles, wide, natural, given, gap, o.count[p]) ==
+        all_of_line(other.kid[p], looks, wide, sizes, shares, looks[p].gap, other.count[p])
+}
+
+ghost fn a_kid_has_its_place(o: Order, other: Order, p: usize, i: usize)
+    requires other.count.len == o.count.len && p < o.count.len && i < o.count[p]
+    requires o.count[p] == other.count[p]
+    requires forall k in 1..o.count.len: o.parent[k] == p implies
+        other.parent[k] == p && other.index[k] == o.index[k]
+    ensures 1 <= o.kid[p][i] &&
+        o.kid[p][i] < o.count.len &&
+        o.parent[o.kid[p][i]] == p &&
+        o.kid[p][i] == other.kid[p][i]
+{
+    assert was_kid(o, p, i)
+    other.who_has_a_place_is_there(o.kid[p][i])
+}
+
+pub ghost fn is_set_alike(a: Style, b: Style, wide: bool) -> bool {
+    is_line(a, wide) == is_line(b, wide) &&
+        frame(a) == frame(b) &&
+        a.padding == b.padding &&
+        a.gap == b.gap &&
+        a.along == b.along &&
+        a.across == b.across &&
+        own_words(a, wide) == own_words(b, wide)
 }
 
 fn all_kids(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, p: usize) -> i64
@@ -254,6 +402,7 @@ pub fn place_on(
     pull: [i32],
     given: [i32],
     look: Look,
+    words: i32,
     margin: i32,
     line: bool,
     p: usize,
@@ -266,6 +415,8 @@ pub fn place_on(
         size.len == o.count.len &&
         pull.len == size.len &&
         given.len == size.len &&
+        0 <= words &&
+        words <= WIDEST &&
         0 <= margin &&
         margin <= WIDEST / 2
     requires forall i in 0..size.len: 0 <= size[i] &&
@@ -280,6 +431,7 @@ pub fn place_on(
                         look.along,
                         whole(size, pull, given, p) as i64 -
                             2 * (look.margin + look.padding) as i64 -
+                            words as i64 -
                             (reached(o.kid[p], size, pull, given, look.gap, o.count[p]) -
                                 look.gap as i64)
                     )
@@ -288,11 +440,13 @@ pub fn place_on(
                     look.across,
                     whole(size, pull, given, p) as i64 -
                         2 * (look.margin + look.padding) as i64 -
+                        words as i64 -
                         whole(size, pull, given, s) as i64
                 )
             }
 {
-    let room = whole(size, pull, given, p) as i64 - 2 * (look.margin + look.padding) as i64
+    let room =
+        whole(size, pull, given, p) as i64 - 2 * (look.margin + look.padding) as i64 - words as i64
     let at = if line {
         offset(o, size, pull, given, look.gap, s) + if look.along == Start {
             0
@@ -336,6 +490,7 @@ pub ghost fn that_is_at(
                     styles[p].along,
                     whole(size, pull, given, p) as i64 -
                         2 * (styles[p].margin + styles[p].padding) as i64 -
+                        own_words(styles[p], wide) as i64 -
                         (reached(o.kid[p], size, pull, given, styles[p].gap, o.count[p]) -
                             styles[p].gap as i64)
                 )
@@ -344,10 +499,11 @@ pub ghost fn that_is_at(
                 styles[p].across,
                 whole(size, pull, given, p) as i64 -
                     2 * (styles[p].margin + styles[p].padding) as i64 -
+                    own_words(styles[p], wide) as i64 -
                     whole(size, pull, given, s) as i64
             )
         }
-    ensures is_at(o, styles, wide, size, given, s, at)
+    ensures at == place_of(o, styles, wide, size, given, s)
 {
     assert is_measured(o, styles, wide, size, pull, given, s) && o.index[s] < o.count[p]
     assert frame(styles[p]) == 2 * (styles[p].margin + styles[p].padding) as i64
