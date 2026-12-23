@@ -1,0 +1,100 @@
+use std.json.{Value, parse}
+use std.pattern.Matcher
+use std.time.Instant
+
+@derive(Json)
+struct User { screen_name: str, followers_count: u64 }
+
+@derive(Json)
+struct Status { id: u64, text: str, user: User, retweet_count: u64 }
+
+@derive(Json)
+struct Timeline { statuses: Vec<Status> }
+
+fn load(folder: str, name: str) -> String
+    needs Fs, Alloc
+    fails IoError
+{
+    Fs.read_text("{folder}/{name}")?
+}
+
+fn size(v: Value) -> u64 {
+    match v {
+        List(all) => all.len as u64
+        Object(all) => all.len as u64
+        _ => 1
+    }
+}
+
+fn whole(text: str, turns: usize, key: str) -> u64
+    needs Alloc
+{
+    var sum = 0u64
+    for _ in 0..turns {
+        provide Alloc = Arena.new(1 << 20)
+        let v = Value.parse(text) else { return 0 }
+        sum += size(v) + (if v.get(key) is Some(inner) { size(inner) } else { 0 })
+    }
+    sum
+}
+
+fn count(text: str, pattern: str) -> u64
+    needs Alloc
+{
+    let m = Matcher.new(pattern) else { return 0 }
+    var cache = m.cache()
+    var (at, n) = (0usize, 0u64)
+    while m.find(mut cache, text.bytes(), at) is Some((from, to)) {
+        n += (to - from) as u64
+        at = to
+    }
+    n
+}
+
+fn main(args: [str])
+    needs Alloc, Out, Err, Clock, Fs
+    fails IoError
+{
+    let what = args.at(1) else { "" }
+    let folder = args.at(2) else { "." }
+    let json = "{folder}/../sources/simdjson-data/jsonexamples"
+    let text = match what {
+        "json_twitter" | "json_typed" | "json_write" => load(json, "twitter.json")?
+        "json_citm" => load(json, "citm_catalog.json")?
+        "json_canada" => load(json, "canada.json")?
+        _ => load(folder, "words.txt")?
+    }
+    var from: Instant = Clock.now()
+    let sum = match what {
+        "json_twitter" => whole(text, 50, "statuses")
+        "json_citm" => whole(text, 20, "events")
+        "json_canada" => whole(text, 10, "features")
+        "json_typed" => {
+            var sum = 0u64
+            for _ in 0..50 {
+                provide Alloc = Arena.new(1 << 20)
+                let t: Timeline = parse(text) else { panic("damaged") }
+                for s in t.statuses {
+                    sum += s.user.followers_count +
+                        s.retweet_count +
+                        s.user.screen_name.len as u64 +
+                        s.text.len as u64
+                }
+            }
+            sum
+        }
+        "json_write" => {
+            let v = Value.parse(text) else { panic("damaged") }
+            from = Clock.now()
+            var sum = 0u64
+            for _ in 0..50 { sum += (v.to_json().len > 400_000) as u64 }
+            sum
+        }
+        "regex_choice" => count(text, "quophaka|terranne|velyl|suranbur")
+        "regex_word" => count(text, r"[a-z]+ranter\b")
+        "regex_pair" => count(text, r"\bka[a-z]* lo[a-z]*\b")
+        _ => count(text, r"[a-z]{12,}\n")
+    }
+    Out.println("{what} {Clock.now().since(from).nanos as f64 / 1e6:.3} ms")
+    Err.println("{sum}")
+}

@@ -1,0 +1,48 @@
+namespace app
+
+@derive(std.Json)
+struct User { screen_name: str, followers_count: u64 }
+
+@derive(std.Json)
+struct Status { id: u64, text: str, user: User, retweet_count: u64 }
+
+@derive(std.Json)
+struct Timeline { statuses: Vec<Status> }
+
+fn whole(text: str, turns: u64, key: str) -> u64 {
+    let sum: u64 = 0
+    for _ in 0..turns {
+        let v = std.json.Value.parse(text) ?? std.json.Value.Null
+        sum += v.len()
+        if v.get_view(key) is .Some(inner) { sum += inner.len() }
+    }
+    sum
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let args = std.os.args()
+    if args.len() < 2 { return 1 }
+    let what = args[0]
+    if what.starts_with("regex") { return 0 }
+    let name = if what == "json_citm" { "citm_catalog.json" } else if what == "json_canada" { "canada.json" } else { "twitter.json" }
+    let text = try { std.sys.Fs.read_text("${args[1]}/../sources/simdjson-data/jsonexamples/$name")? } catch { _ => "" }
+    let from = std.perf.now_ns()
+    let sum: u64 = 0
+    if what == "json_twitter" { sum = whole(text, 50, "statuses") }
+    else if what == "json_citm" { sum = whole(text, 20, "events") }
+    else if what == "json_canada" { sum = whole(text, 10, "features") }
+    else if what == "json_typed" {
+        for _ in 0..50u64 {
+            let t = std.json.decode<Timeline>(text) ?? Timeline { statuses: Vec.new() }
+            for s in t.statuses { sum += s.user.followers_count + s.retweet_count + s.user.screen_name.len() + s.text.len() }
+        }
+    } else {
+        let v = std.json.Value.parse(text) ?? std.json.Value.Null
+        from = std.perf.now_ns()
+        for _ in 0..50u64 { if v.encode().len() > 400000 { sum += 1 } }
+    }
+    let millis = (std.perf.now_ns() - from).to_f64() / 1000000.0
+    try { std.sys.Stdio.write_out("$what $millis ms\n")? } catch { std.sys.IoError { .. } => {} }
+    std.sys.Stdio.eprintln("$sum")
+    0
+}
