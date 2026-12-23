@@ -67,6 +67,11 @@ struct Match<'m> {
 
 type Shared = (LocalId, Lay, Place);
 
+struct Twins {
+    variants: Vec<(u32, u32)>,
+    otherwise: u32,
+}
+
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn iter_pattern(&self, p: PatId) -> bool {
         matches!(self.body().pats[p].kind, PatKind::IterSeq { .. })
@@ -85,7 +90,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let pats: Vec<PatId> = arms.iter().map(|a| a.pat).collect();
         let guards: Vec<ExprId> = arms.iter().map(|a| a.guard).collect();
         let keeps = std::mem::replace(&mut self.b.keeps_ways, keeps_ways);
-        let (leaves, bound) = self.decide(p, l, &pats, &guards, None);
+        let (leaves, bound) = match self.twins(l, arms) {
+            Some(twins) => (self.decide_twins(p, l, &twins), vec![vec![]; arms.len()]),
+            None => self.decide(p, l, &pats, &guards, None),
+        };
         self.b.keeps_ways = keeps;
         let mut of_arm: Vec<Vec<&Leaf>> = vec![vec![]; arms.len()];
         leaves.iter().for_each(|x| of_arm[x.arm as usize].push(x));
@@ -109,6 +117,72 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.deliver(end, r, rl, dst);
         }
         self.collect(end, dst)
+    }
+
+    fn twins(&mut self, l: Lay, arms: &[Arm]) -> Option<Twins> {
+        let (last, pairs) = arms.split_last().filter(|(_, pairs)| pairs.len() > 1)?;
+        let (TyKind::Tuple(_), Kind::Struct(sides)) = (l.ty.kind(), &l.kind) else { return None };
+        let [x, y] = &sides[..] else { return None };
+        let (x, y) = (self.see_through(x.lay), self.see_through(y.lay));
+        let plain = matches!(&x.kind, Kind::Enum { tag: Tag::Direct { .. }, .. });
+        let b = self.body();
+        if !plain || x.ty != y.ty || last.guard.is_some() || !matches!(b.pats[last.pat].kind, PatKind::Wild) {
+            return None;
+        }
+        let variant = |p: PatId| match b.pats[p].kind {
+            PatKind::Variant { variant, fields } if b.field_pats[fields].iter().all(|(_, s)| matches!(b.pats[*s].kind, PatKind::Wild) || matches!(b.pats[*s].kind, PatKind::Bind { sub, .. } if sub.is_none())) => Some(variant),
+            _ => None,
+        };
+        let mut seen = dream_base::FxHashSet::default();
+        let mut variants = Vec::with_capacity(pairs.len());
+        let mut constants: Vec<(bool, u32)> = vec![];
+        for (i, a) in pairs.iter().enumerate() {
+            let PatKind::Tuple(both) = b.pats[a.pat].kind else { return None };
+            let [p, q] = b.pat_lists[both] else { return None };
+            let v = variant(p).filter(|v| a.guard.is_none() && variant(q) == Some(*v) && seen.insert(*v))?;
+            let shown = match b.exprs[a.body].kind {
+                ExprKind::Bool(c) => constants.iter().find(|x| x.0 == c).map(|x| x.1).unwrap_or_else(|| {
+                    constants.push((c, i as u32));
+                    i as u32
+                }),
+                _ => i as u32,
+            };
+            variants.push((v, shown));
+        }
+        Some(Twins { variants, otherwise: pairs.len() as u32 })
+    }
+    fn decide_twins(&mut self, p: Place, l: Lay, twins: &Twins) -> Vec<Leaf> {
+        let base = self.b.base();
+        let mut joins: Vec<Option<JoinId>> = vec![None; twins.otherwise as usize + 1];
+        let mut join = |fx: &mut Self, arm: u32| *joins[arm as usize].get_or_insert_with(|| fx.b.join_at(0, &base));
+        let other = join(self, twins.otherwise);
+        let ((px, lx), (py, ly)) = (self.field(p, l, 0), self.field(p, l, 1));
+        let ((px, lx), (py, ly)) = (self.through(px, lx), self.through(py, ly));
+        let (px, py) = (self.settle(px, lx), self.settle(py, ly));
+        let (x, y) = (self.tag_of(px, lx), self.tag_of(py, ly));
+        let same = self.b.cmp(Cc::Eq, x, y);
+        let alike = self.b.join(0);
+        self.b.branch(same, alike, other, Hint::None);
+        self.b.seal(alike);
+        let cases: Vec<(u32, JoinId)> = twins.variants.iter().map(|(v, arm)| (*v, join(self, *arm))).collect();
+        let Kind::Enum { variants, .. } = &lx.kind else { unreachable!() };
+        let live = |v: u32| !variants[v as usize].absent;
+        let is_whole = cases.iter().filter(|c| live(c.0)).count() == (0..variants.len() as u32).filter(|v| live(*v)).count();
+        let rest = if is_whole {
+            let mut counts: FxHashMap<u32, usize> = FxHashMap::default();
+            cases.iter().filter(|c| live(c.0)).for_each(|c| *counts.entry(c.1.0).or_default() += 1);
+            counts.into_iter().max_by_key(|(j, n)| (*n, *j)).map_or(other, |x| JoinId(x.0))
+        } else {
+            other
+        };
+        let cases: Vec<(u32, JoinId)> = cases.into_iter().filter(|c| c.1 != rest).collect();
+        if cases.is_empty() {
+            self.b.goto(rest, &[]);
+        } else {
+            self.switch_variant(px, lx, &cases, Some(rest));
+        }
+        self.b.done_with(base);
+        joins.into_iter().enumerate().filter_map(|(arm, j)| Some(Leaf { join: j?, choices: vec![], arm: arm as u32 })).collect()
     }
 
     fn bind_shared(&mut self, pat: PatId, p: Place, l: Lay, moved: bool, leaves: &[&Leaf]) {

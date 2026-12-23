@@ -1,0 +1,129 @@
+@derive(Eq, Debug)
+enum Color {
+    Red
+    Green
+    Blue
+    Black
+}
+
+@derive(Eq, Debug)
+enum Shape {
+    Dot
+    Circle { r: u32 }
+    Box { w: u32, h: u32 }
+    Named(String)
+    Tinted(Color, u8)
+    Many(Vec<Color>)
+    Empty
+}
+
+@derive(Eq, Ord, Debug, Clone, Hash)
+enum Never {}
+
+@derive(Eq)
+enum Rare {
+    Some_(u8)
+    Impossible(Never)
+    Other
+}
+
+fn color(n: usize) -> Color {
+    match n % 4 {
+        0 => Red
+        1 => Green
+        2 => Blue
+        _ => Black
+    }
+}
+
+fn shape(n: usize) -> Shape
+    needs Alloc
+{
+    match n % 11 {
+        0 => Dot
+        1 => Circle { r: 4 }
+        2 => Circle { r: 5 }
+        3 => Box { w: 1, h: 2 }
+        4 => Box { w: 1, h: 3 }
+        5 => Named("a")
+        6 => Named("{n}")
+        7 => Tinted(Red, 1)
+        8 => Tinted(color(n), 1)
+        9 => Many([color(n), Blue])
+        _ => Empty
+    }
+}
+
+@noinline
+fn joined(a: Shape, b: Shape) -> u32 {
+    match (a, b) {
+        (Circle { r: x }, Circle { r: y }) => x * 100 + y
+        (Box { w, h: _ }, Box { w: _, h }) => w * 1000 + h
+        (Named(x), Named(y)) => (x.len * 10 + y.len) as u32
+        (Dot, Dot) => 1
+        _ => 7
+    }
+}
+
+@noinline
+fn mostly(a: Color, b: Color) -> bool {
+    match (a, b) {
+        (Red, Red) => false
+        (Green, Green) => true
+        (Black, Black) => false
+        _ => true
+    }
+}
+
+@noinline
+fn whole(a: Color, b: Color) -> u32 {
+    match (a, b) {
+        (Red, Red) => 10
+        (Green, Green) => 20
+        (Blue, Blue) => 30
+        (Black, Black) => 40
+        _ => 50
+    }
+}
+
+@noinline
+fn crossed(a: Color, b: Color) -> u32 {
+    match (a, b) {
+        (Red, Green) => 1
+        (Green, Green) => 2
+        (Red, Red) => 3
+        _ => 4
+    }
+}
+
+@noinline
+fn same<T: Eq>(a: T, b: T) -> bool {
+    a == b
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let from = args.len - 1
+    for i in 0..4usize {
+        for j in 0..4usize {
+            let (a, b) = (color(from + i), color(from + j))
+            Out.print(
+                "{a == b}{same(a, b)}{mostly(a, b)} {whole(a, b)} {crossed(a, b)}; "
+                    .replace("true", "+")
+                    .replace("false", "-")
+            )
+        }
+        Out.println("{color(from + i):?} {color(from + i) == Blue}")
+    }
+    for i in 0..11usize {
+        let a = shape(from + i)
+        for j in 0..22usize {
+            let b = shape(from + j)
+            Out.print("{if a == b { "=" } else { "." }}{joined(a, b)} ")
+        }
+        Out.println("{same(a, a)} {a != Dot}")
+    }
+    let (x, y): (Rare, Rare) = (Some_(from as u8), Other)
+    Out.println("{x == y} {x == Some_(0)} {y == Other} {x == Some_(1)}")
+}

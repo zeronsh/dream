@@ -1,0 +1,14 @@
+== release ir equal_variants.is_comma
+count 1 cmp.eq
+lacks switch
+lacks br 
+== release ir equal_variants.same
+count 1 cmp.eq
+lacks switch
+lacks br 
+== release ir equal_variants.is_stop
+count 1 cmp.eq
+lacks switch
+lacks br 
+== debug ir equal_variants.same
+lacks switch

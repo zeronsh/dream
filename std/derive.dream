@@ -32,6 +32,13 @@ pub comptime fn rebuild(t: Type, v: Variant, values: Vec<Code>) -> Code {
 }
 
 pub comptime fn derive_eq(t: Type) -> Code {
+    if t.kind is Enum && t.variants.len == 0 {
+        return quote {
+            impl Eq for $t {
+                fn eq(self, _other: $t) -> bool { match self {} }
+            }
+        }
+    }
     if t.kind is Enum {
         return quote {
             impl Eq for $t {
@@ -61,6 +68,13 @@ comptime fn all_equal(tests: Vec<Code>) -> Code {
 }
 
 pub comptime fn derive_ord(t: Type) -> Code {
+    if t.kind is Enum && t.variants.len == 0 {
+        return quote {
+            impl Ord for $t {
+                fn cmp(self, _other: $t) -> Ordering { match self {} }
+            }
+        }
+    }
     if t.kind is Enum {
         return quote {
             impl Ord for $t {

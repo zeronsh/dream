@@ -1,0 +1,63 @@
+@derive(Eq)
+enum Kind {
+    Name
+    Number
+    Text
+    Open
+    Close
+    Comma
+    Plus
+    Minus
+    Star
+    Slash
+    End
+}
+
+@derive(Eq)
+enum Item {
+    Word(u32)
+    Pair { left: u32, right: u32 }
+    Gap
+    Stop
+}
+
+@noinline
+fn is_comma(k: Kind) -> bool {
+    k == Comma
+}
+
+@noinline
+fn same(a: Kind, b: Kind) -> bool {
+    a == b
+}
+
+@noinline
+fn is_stop(i: Item) -> bool {
+    i == Stop
+}
+
+fn kind(n: usize) -> Kind {
+    match n % 7 {
+        0 => Name
+        1 => Comma
+        2 => Text
+        3 => Open
+        4 => End
+        5 => Star
+        _ => Slash
+    }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let n = args.len
+    let item = if n > 3 {
+        Item.Word(n as u32)
+    } else if n > 2 {
+        Item.Pair { left: 1, right: n as u32 }
+    } else {
+        Item.Stop
+    }
+    Out.println("{is_comma(kind(n))} {same(kind(n), kind(n + 1))} {same(kind(n), kind(n + 7))} {is_stop(item)} {is_stop(Gap)}")
+}
