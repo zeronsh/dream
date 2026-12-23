@@ -1,6 +1,6 @@
 @trusted
 
-use std.intrinsics.{call_addr, cpu_features, on_riscv, on_x64, thread_ptr}
+use std.intrinsics.{call_addr, cpu_features, for_size, on_riscv, on_x64, thread_ptr}
 pub use std.intrinsics.{likely, on_arm, pause, unlikely}
 
 const CPU_FEATURES_WORD: usize = 16
@@ -95,7 +95,7 @@ fn is_newer(known: u64) -> bool
 pub fn has_newer_cpu() -> bool
     ensures result implies on_newer_cpu()
 {
-    is_newer(known())
+    !for_size() && is_newer(known())
 }
 
 @inline
