@@ -164,7 +164,7 @@ impl Checked {
         if is_validated {
             crate::isolate::take_time_to_validate();
         }
-        if is_validated && let Err(why) = backend::validate(module, engine, cpu, &code) {
+        if is_validated && let Err(why) = backend::validate(module, target(), engine, cpu, &code) {
             panic!("the translation is wrong: {why}");
         }
         let program = Program { target: target(), module, code: &code, sources: &self.loaded.sources, needs: Default::default() };

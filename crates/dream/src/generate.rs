@@ -118,7 +118,7 @@ pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Opti
     backend::keep_promises(module, o.target, o.engine, &code)?;
     timings.measured(|| code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
     if o.validate {
-        let report = timings.phase("validate", || backend::validate(module, o.engine, o.cpu.get(), &code))?;
+        let report = timings.phase("validate", || backend::validate(module, o.target, o.engine, o.cpu.get(), &code))?;
         eprint!("{report}");
     }
     let program = Program { target: o.target, module, code: &code, sources, needs: linked.needs() };

@@ -70,7 +70,7 @@ fn withheld(m: &Module) -> u32 {
 const MOST_WITHHELD: u32 = 7;
 #[cfg(target_arch = "x86_64")]
 fn check_code(m: &Module, code: &[Option<Code>], cpu: &'static Cpu, report: &Report) -> Result<(), String> {
-    dream_validate::Machine { m, code, helpers: &[], expand: Some(&|f| dream_codegen::expand(f, &Ctx { cpu, ..Ctx::default() })) }.check_all(report, BACKEND)
+    dream_validate::Machine { m, code, helpers: &[], expand: Some(&|f| dream_codegen::expand(f, &Ctx { cpu, ..Ctx::default() })), system: dream_obj::Target::host().os }.check_all(report, BACKEND)
 }
 #[cfg(target_arch = "aarch64")]
 const MOST_WITHHELD: u32 = 19;

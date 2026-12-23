@@ -10,7 +10,7 @@ use dream_ir::{Callee, CastOp, FuncId, Function, Inst, Mem, Module, Order, RmwOp
 use dream_x64::abi::{self, Place};
 use dream_x64::{Cond, RegSet};
 use dream_x64::decode::{Arg, Decoded, Op};
-use dream_x64::obj::{Code, RelocTarget};
+use dream_x64::obj::{Code, Os, RelocTarget};
 use lift::{Access, Lifted, Mark, Marks, Sites};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -28,6 +28,7 @@ pub struct Target<'a> {
     pub code: &'a Code,
     pub clobbers: &'a dyn Fn(FuncId) -> RegSet,
     pub helpers: &'a [Vec<u8>],
+    pub system: Os,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -389,6 +390,7 @@ pub struct Machine<'a> {
     pub code: &'a [Option<Code>],
     pub helpers: &'a [Vec<u8>],
     pub expand: Option<Expand<'a>>,
+    pub system: Os,
 }
 impl Machine<'_> {
     pub fn check(&self, report: &Report, backend: &str, id: FuncId) -> Result<Verdict, String> {
@@ -401,7 +403,7 @@ impl Machine<'_> {
             }
         }
         let clobbers = |f: FuncId| self.code.get(f.0 as usize).and_then(|c| c.as_ref()).map_or(abi::clobbers(self.m.decls[f].sig.conv), |c| RegSet::from_bits(c.clobbers));
-        let t = Target { m: self.m, id, f: source(f, expanded.as_ref()), code, clobbers: &clobbers, helpers: self.helpers };
+        let t = Target { m: self.m, id, f: source(f, expanded.as_ref()), code, clobbers: &clobbers, helpers: self.helpers, system: self.system };
         match report.check(backend, &t) {
             Verdict::Failed(why) => failed(why),
             v => Ok(v),

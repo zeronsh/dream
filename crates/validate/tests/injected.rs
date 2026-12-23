@@ -12,11 +12,12 @@ use dream_validate::{Report, Target, Verdict, check, source};
 use dream_x64::abi::{CALLER_SAVED, Reg, RegSet};
 use dream_x64::asm::Alu;
 use dream_x64::decode::{Arg, Decoded, Op, decode, disassemble};
-use dream_x64::obj::{Code, RelocTarget};
+use dream_x64::obj::{Code, Os, RelocTarget};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+const SYSTEM: Os = dream_x64::obj::Target::host().os;
 const PER_FUNCTION: usize = 14;
 const TRIES: usize = 60;
 const LIMIT: Duration = Duration::from_millis(20);
@@ -308,7 +309,7 @@ fn inject(c: &Case, optimizing: bool, report: &Report) -> Result<(), String> {
             None => dream_fast::expand(body),
         };
         let f = source(body, expanded.as_ref());
-        let judged = |code: &Code, seen: &dyn Fn(&Target) -> Verdict| seen(&Target { m, id, f, code, clobbers: &clobbers, helpers: &helpers });
+        let judged = |code: &Code, seen: &dyn Fn(&Target) -> Verdict| seen(&Target { m, id, f, code, clobbers: &clobbers, helpers: &helpers, system: SYSTEM });
         let all = reached(right)?;
         if judged(right, &check) != Verdict::Proven {
             continue;
@@ -426,7 +427,7 @@ fn a_realigned_frame_needs_its_room() {
         let expanded = if optimizing { dream_codegen::expand(body, &dream_codegen::Ctx::default()) } else { dream_fast::expand(body) };
         let helpers = if optimizing { vec![] } else { dream_fast::helpers() };
         let f = source(body, expanded.as_ref());
-        let judged = |code: &Code| check(&Target { m: &m, id, f, code, clobbers: &|_| CALLER_SAVED, helpers: &helpers });
+        let judged = |code: &Code| check(&Target { m: &m, id, f, code, clobbers: &|_| CALLER_SAVED, helpers: &helpers, system: SYSTEM });
         assert_eq!(judged(&right), Verdict::Proven);
         let reserve = reached(&right).unwrap().into_iter().find(|d| d.op == Op::Alu(Alu::Sub) && d.arg(0) == Arg::R(Reg::RSP)).unwrap();
         let mut wrong = right.clone();
@@ -445,7 +446,7 @@ fn an_address_in_the_slot_below_belongs_to_the_next() {
         let code = compile(&m, optimizing.then_some(CPUS[0]))[id.0 as usize].take().unwrap();
         let expanded = if optimizing { dream_codegen::expand(body, &dream_codegen::Ctx::default()) } else { dream_fast::expand(body) };
         let helpers = if optimizing { vec![] } else { dream_fast::helpers() };
-        let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code: &code, clobbers: &|_| CALLER_SAVED, helpers: &helpers });
+        let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code: &code, clobbers: &|_| CALLER_SAVED, helpers: &helpers, system: SYSTEM });
         assert!(!matches!(v, Verdict::Failed(_)), "optimizing: {optimizing}: {v:?}");
     }
 }
@@ -459,7 +460,7 @@ fn half_of_an_address_in_the_frame_may_come_around_a_loop() {
     for cpu in [Cpu::baseline(), Cpu::named("x86-64-v3").unwrap()] {
         let code = compile(&m, Some(cpu))[id.0 as usize].take().unwrap();
         let expanded = dream_codegen::expand(body, &dream_codegen::Ctx { cpu, ..Default::default() });
-        let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code: &code, clobbers: &|_| CALLER_SAVED, helpers: &[] });
+        let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code: &code, clobbers: &|_| CALLER_SAVED, helpers: &[], system: SYSTEM });
         assert!(!matches!(v, Verdict::Failed(_)), "{v:?}");
         println!("{v:?}");
     }
@@ -473,7 +474,7 @@ fn a_masked_store_that_writes_nothing_may_reach_past_its_slot() {
     let body = m.bodies[id].as_ref().unwrap();
     let code = compile(&m, Some(Cpu::baseline()))[id.0 as usize].take().unwrap();
     let expanded = dream_codegen::expand(body, &dream_codegen::Ctx::default());
-    let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code: &code, clobbers: &|_| CALLER_SAVED, helpers: &[] });
+    let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code: &code, clobbers: &|_| CALLER_SAVED, helpers: &[], system: SYSTEM });
     assert!(!matches!(v, Verdict::Failed(_)), "{v:?}");
 }
 
@@ -515,7 +516,7 @@ fn registers_exchanged_between_a_call_and_the_branch_on_its_failure() {
                 continue;
             }
             let expanded = dream_codegen::expand(body, &dream_codegen::Ctx::default());
-            let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code, clobbers: &clobbers, helpers: &[] });
+            let v = check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code, clobbers: &clobbers, helpers: &[], system: SYSTEM });
             assert!(!matches!(v, Verdict::Failed(_)), "seed {seed}: {v:?}");
             proven += (v == Verdict::Proven) as u32;
         }
@@ -615,7 +616,7 @@ fn verdict_of_the_split(text: &str) -> Verdict {
     let main = m.bodies.iter_enumerated().find_map(|(i, b)| b.as_ref().map(|_| i)).unwrap();
     let (f, code) = (m.bodies[main].as_ref().unwrap(), code[main.0 as usize].as_ref().unwrap());
     let split = dream_codegen::expand(f, &dream_codegen::Ctx::default());
-    check(&Target { m: &m, id: main, f: source(f, split.as_ref()), code, clobbers: &|_| CALLER_SAVED, helpers: &dream_fast::helpers() })
+    check(&Target { m: &m, id: main, f: source(f, split.as_ref()), code, clobbers: &|_| CALLER_SAVED, helpers: &dream_fast::helpers(), system: SYSTEM })
 }
 
 #[test]
@@ -633,7 +634,7 @@ fn judged(text: &str, code: &Code) -> Verdict {
     let id = m.find("f").unwrap();
     let body = m.bodies[id].as_ref().unwrap();
     let expanded = dream_codegen::expand(body, &dream_codegen::Ctx::default());
-    check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code, clobbers: &|_| CALLER_SAVED, helpers: &[] })
+    check(&Target { m: &m, id, f: source(body, expanded.as_ref()), code, clobbers: &|_| CALLER_SAVED, helpers: &[], system: SYSTEM })
 }
 fn leaf(bytes: &[u8]) -> Code {
     Code { bytes: bytes.to_vec(), frame_size: 8, clobbers: CALLER_SAVED.bits(), ..Default::default() }
