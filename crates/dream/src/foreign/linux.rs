@@ -1,8 +1,12 @@
 use super::Folders;
 use dream_link::{LIBC, SharedLibrary};
+use dream_obj::{Arch, Target};
 use std::path::{Path, PathBuf};
 
-const FOLDERS: [&str; 8] = ["/usr/local/lib/x86_64-linux-gnu", "/usr/local/lib", "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/lib"];
+const FOLDERS: [&str; 5] = ["/usr/local/lib", "/lib64", "/usr/lib64", "/usr/lib", "/lib"];
+const FOLDERS_OF_X64: [&str; 3] = ["/usr/local/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu"];
+const FOLDERS_OF_ARM: [&str; 4] = ["/usr/local/lib/aarch64-linux-gnu", "/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/aarch64-linux-gnu/lib"];
+const NUMBER_OF_MACHINE: usize = 18;
 const KNOWN_FILES: [(&str, &str); 1] = [(LIBC, "libc.so.6")];
 
 fn number_of(file: &str, start: &str) -> Option<Vec<u64>> {
@@ -10,18 +14,20 @@ fn number_of(file: &str, start: &str) -> Option<Vec<u64>> {
     rest.split('.').skip(1).map(|n| n.parse().ok()).collect()
 }
 
-fn is_elf(path: &Path) -> bool {
+fn is_elf(path: &Path, arch: Arch) -> bool {
     use std::io::Read;
-    let mut head = [0; 4];
-    std::fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && head == *b"\x7fELF")
+    let number = if arch == Arch::A64 { 183 } else { 62 };
+    let mut head = [0; NUMBER_OF_MACHINE + 2];
+    std::fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && head.starts_with(b"\x7fELF") && head[NUMBER_OF_MACHINE..] == u16::to_le_bytes(number))
 }
 
-pub fn find(folders: Folders<'_>, name: &str) -> Option<PathBuf> {
+pub fn find(folders: Folders<'_>, name: &str, arch: Arch) -> Option<PathBuf> {
     let known = KNOWN_FILES.iter().find(|k| k.0 == name).map(|k| k.1);
     let start = file_of(name);
-    for folder in folders.iter().map(PathBuf::as_path).chain(FOLDERS.map(Path::new)) {
+    let own = if arch == Arch::A64 { &FOLDERS_OF_ARM[..] } else { &FOLDERS_OF_X64 };
+    for folder in folders.iter().map(PathBuf::as_path).chain(own.iter().chain(&FOLDERS).map(Path::new)) {
         let named = folder.join(known.unwrap_or(&start));
-        if is_elf(&named) {
+        if is_elf(&named, arch) {
             return Some(named);
         }
         let Ok(entries) = std::fs::read_dir(folder) else { continue };
@@ -31,7 +37,7 @@ pub fn find(folders: Folders<'_>, name: &str) -> Option<PathBuf> {
         });
         let mut versions: Vec<_> = versions.collect();
         versions.sort();
-        if let Some((_, path)) = versions.into_iter().rev().find(|v| is_elf(&v.1)) {
+        if let Some((_, path)) = versions.into_iter().rev().find(|v| is_elf(&v.1, arch)) {
             return Some(path);
         }
     }
@@ -42,13 +48,13 @@ fn file_of(name: &str) -> String {
     if name.contains(".so") { name.to_owned() } else { format!("lib{name}.so") }
 }
 
-pub fn library(folders: Folders<'_>, name: &str, is_here: bool) -> Result<SharedLibrary, String> {
-    if let Some(path) = find(folders, name) {
+pub fn library(folders: Folders<'_>, name: &str, target: Target) -> Result<SharedLibrary, String> {
+    if let Some(path) = find(folders, name, target.arch) {
         let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let file = path.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
-        return SharedLibrary::read(name, file, &bytes).ok_or_else(|| format!("{} is no shared library for this target", path.display()));
+        return SharedLibrary::read(name, file, &bytes, target.arch).ok_or_else(|| format!("{} is no shared library for this target", path.display()));
     }
-    if !is_here {
+    if target != Target::host() {
         let known = KNOWN_FILES.iter().find(|k| k.0 == name).map(|k| k.1.to_owned());
         return Ok(SharedLibrary::unchecked(name, &known.unwrap_or_else(|| file_of(name))));
     }

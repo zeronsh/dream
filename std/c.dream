@@ -2,8 +2,8 @@ use std.alloc.{Alloc, Arena}
 use std.fmt.{Debug, Display, Fmt}
 use std.alloc.empty_cache
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_load, atomic_store, call_addr, fn_addr,
-    foreign_closure, foreign_pointer, int_to_ptr, on_macos, on_windows, ptr_cast, slice_from_raw,
+    addr_of, addr_of_mut, atomic_add, atomic_load, atomic_store, c_call, call_addr, fn_addr,
+    foreign_closure, foreign_pointer, int_to_ptr, on_arm, on_macos, on_windows, ptr_cast, slice_from_raw,
     slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, zeroed
 }
 use std.memory.agreed
@@ -327,6 +327,7 @@ pub fn last_win_error() -> WinError { WinError { code: windows.last_error_of_c()
 const SCRATCH_BYTES: usize = 1073741824
 const LEAST_SCRATCH_BYTES: usize = 1048576
 const FIRST_FREE_WORD: usize = 256
+const CPU_FEATURES_WORD: usize = 16
 const BYTES_WORD: usize = 19
 const HELPER_WORD: usize = 210
 const TOO_DEEP: usize = 0xffff_ffff_ffff_ffff
@@ -389,6 +390,7 @@ pub fn attach() {
     for i in 0..count {
         block.add(FIRST_FREE_WORD + 2 + i).store(int_to_ptr<usize>(known).add(i).load())
     }
+    if on_arm() && !on_macos() { block.add(CPU_FEATURES_WORD).store(features_on_arm()) }
     let was_used = set_block(Some(block))
     block.add(14).store(if was_used == 0 { 0 } else { 1 })
     detach_at_end(block)
@@ -401,6 +403,11 @@ fn attach_on_windows() {
     let release: foreign fn(ptr<usize>) = detach
     if !windows.prepare_thread_of_c(block, release.address()) { trap() }
     block.store(block.address())
+}
+
+fn features_on_arm() -> usize {
+    let of_kind = |kind: usize| c_call("getauxval", kind, 0, 0, 0, 0, 0) as usize
+    of_kind(16) | of_kind(26) << 32
 }
 
 @noinline

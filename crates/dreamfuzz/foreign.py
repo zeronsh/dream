@@ -10,13 +10,16 @@ import sys
 DREAM = os.environ.get("DREAM") or sys.exit("DREAM must name the compiler")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or sys.exit("DREAM_FUZZ_KEEP must name a directory for the programs"))
 SIGNATURES = 150
-ARM = platform.machine() == "arm64"
-SHARED = "dylib" if ARM else "so"
-HERE = "@loader_path" if ARM else "$ORIGIN"
+APPLE = platform.machine() == "arm64"
+LINUX_ON_ARM = platform.machine() == "aarch64" or os.environ.get("DREAM_FUZZ_TARGET") == "aarch64-linux"
+FOR_OTHER = ["--target=aarch64-linux"] if LINUX_ON_ARM and platform.machine() != "aarch64" else []
+ARM = APPLE or LINUX_ON_ARM
+SHARED = "dylib" if APPLE else "so"
+HERE = "@loader_path" if APPLE else "$ORIGIN"
 WINDOWS = os.name == "nt" or os.environ.get("DREAM_FUZZ_TARGET") == "x86_64-windows"
 ON_WINDOWS = os.name == "nt"
 WITH_CL = ON_WINDOWS and not os.environ.get("DREAM_FUZZ_GCC")
-COMPILERS = ["cl"] if WITH_CL else ["x86_64-w64-mingw32-gcc", "clang --target=x86_64-w64-mingw32"] if WINDOWS else ["clang"] if ARM else ["gcc", "clang"]
+COMPILERS = ["cl"] if WITH_CL else ["x86_64-w64-mingw32-gcc", "clang --target=x86_64-w64-mingw32"] if WINDOWS else ["clang"] if APPLE else ["aarch64-linux-gnu-gcc", "clang --target=aarch64-linux-gnu"] if FOR_OTHER else ["gcc", "clang"]
 MEMBERS_OF_CL = {"v4f32": ("__m128", "m128_f32"), "v2f64": ("__m128d", "m128d_f64"), "v4i32": ("__m128i", "m128i_i32"), "v16u8": ("__m128i", "m128i_u8"), "v8f32": ("__m256", "m256_f32"), "v4i64": ("__m256i", "m256i_i64")}
 INTS = {"i8": ("int8_t", 8, True), "i16": ("int16_t", 16, True), "i32": ("int32_t", 32, True), "i64": ("int64_t", 64, True), "isize": ("ptrdiff_t", 64, True), "u8": ("uint8_t", 8, False), "u16": ("uint16_t", 16, False), "u32": ("uint32_t", 32, False), "u64": ("uint64_t", 64, False), "usize": ("size_t", 64, False)}
 SAVED = ["rbx", "rbp", "r12", "r13", "r14", "r15"]
@@ -223,6 +226,10 @@ class Array:
         return [x for i, e in enumerate(v) for x in self.of.c_tests(f"{at}[{i}]", e)]
 
 
+def gcc_reads_nothing(t):
+    return isinstance(t, Struct) and (t.union and has_vector(t) or any(gcc_reads_nothing(f) for _, f in t.fields))
+
+
 def has_vector(t):
     return isinstance(t, Vector) or isinstance(t, Array) and has_vector(t.of) or isinstance(t, Struct) and any(has_vector(f) for _, f in t.fields)
 
@@ -401,7 +408,7 @@ class Batch:
             values, result = [t.value(r) for t in args], ret and ret.value(r)
             variadic = r.random() < 0.15 and args and not any(isinstance(t, Vector) and t.size == 32 and not ARM or isinstance(t, Struct) and t.align >= (32 if ARM else 16) for t in args)
             fixed = r.randrange(1, len(args) + 1) if variadic else len(args)
-            if variadic and cl_starts_at_the_wrong_place(args[fixed - 1]):
+            if variadic and (cl_starts_at_the_wrong_place(args[fixed - 1]) or LINUX_ON_ARM and any(map(gcc_reads_nothing, args[fixed:]))):
                 variadic, fixed = False, len(args)
             c_ret = ret.c if ret else "void"
             params = ", ".join([f"{t.c} a{k}" for k, t in enumerate(args[:fixed])] + ["..."] * bool(variadic)) or "void"
@@ -525,8 +532,16 @@ ON_X86 = [
 ]
 
 
+def page(name):
+    return f"_{name}@PAGE" if APPLE else name
+
+
+def rest_of(name):
+    return f"_{name}@PAGEOFF" if APPLE else f":lo12:{name}"
+
+
 def global_on_arm(op, register, name, through="x16"):
-    return [f"adrp {through}, _{name}@PAGE", f"{op} {register}, [{through}, _{name}@PAGEOFF]"]
+    return [f"adrp {through}, {page(name)}", f"{op} {register}, [{through}, {rest_of(name)}]"]
 
 
 def pairs_on_arm(op, base):
@@ -538,19 +553,20 @@ def number_on_arm(register, k):
     return [f"mov {register}, #{0x1111 * (k - 18) + k}", f"movk {register}, #{0x2222 + k}, lsl #32"]
 
 
+CALLED = "_" if APPLE else ""
 ON_ARM = [
-    "mov x16, sp", "tst x16, #15", "b.eq 1f", "and x16, x16, #-16", "mov sp, x16", "bl _askew", "brk #1", "1:",
+    "mov x16, sp", "tst x16, #15", "b.eq 1f", "and x16, x16, #-16", "mov sp, x16", f"bl {CALLED}askew", "brk #1", "1:",
     *global_on_arm("ldr", "x17", "top"), "add x10, x17, #160", *global_on_arm("str", "x10", "top"), *pairs_on_arm("stp", "x17"),
     *[line for k in range(19, 30) for line in number_on_arm(f"x{k}", k)], *[f"fmov d{k}, x{k + 11}" for k in range(8, 16)],
     *global_on_arm("ldr", "x9", "target"), "blr x9",
     *[line for k in range(19, 30) for line in (*number_on_arm("x9", k), f"cmp x{k}, x9", "b.ne 2f")], *[line for k in range(8, 16) for line in (f"fmov x9, d{k}", f"cmp x9, x{k + 11}", "b.ne 2f")],
     *global_on_arm("ldr", "x17", "top"), "sub x17, x17, #160", *global_on_arm("str", "x17", "top"), *pairs_on_arm("ldp", "x17"),
     "mov x9, #0x5a5a", "movk x9, #0x5a5a, lsl #32", *[f"mov x{k}, x9" for k in [*range(2, 9), *range(10, 18)]], *[f"dup v{k}.2d, x9" for k in [*range(4, 8), *range(16, 32)]],
-    "ret", "2: bl _changed", "brk #1",
+    "ret", f"2: bl {CALLED}changed", "brk #1",
 ]
 if ARM:
-    ENTRY = ".globl _f{i}\\n.p2align 2\\n_f{i}: adrp x16, _real_f{i}@PAGE\\n add x16, x16, _real_f{i}@PAGEOFF\\n adrp x17, _target@PAGE\\n str x16, [x17, _target@PAGEOFF]\\n b probing\\n"
-    PROBE = PROBE.replace(".globl probe\\n.type probe,@function\\nprobe:", ".globl _probe\\n.p2align 2\\n_probe:").replace("shadow[7 * 1000]", "shadow[20 * 1000]")
+    ENTRY = f".globl {CALLED}f{{i}}\\n.p2align 2\\n{CALLED}f{{i}}: adrp x16, {page('real_f{i}')}\\n add x16, x16, {rest_of('real_f{i}')}\\n adrp x17, {page('target')}\\n str x16, [x17, {rest_of('target')}]\\n b probing\\n"
+    PROBE = PROBE.replace(".globl probe\\n.type probe,@function\\nprobe:", f".globl {CALLED}probe\\n.p2align 2\\n{CALLED}probe:").replace("shadow[7 * 1000]", "shadow[20 * 1000]")
 PROBE += "".join(f'"{line}\\n"\n' for line in (ON_ARM if ARM else ON_X86)) + ");\n"
 DREAM_HEAD = """@trusted
 
@@ -678,15 +694,15 @@ def judge(seed):
     (folder / "fuzzed.c").write_text(c)
     (folder / "made.dream").write_text(dream)
     flags = ["-w", b.c_level, "-Wno-psabi"] + ["-mavx2"] * (b.wide and not ARM)
-    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", f"--rpath={HERE}"] + ["-O"] * b.optimized + ["--cpu=x86-64-v3"] * (b.wide and not ARM)
-    steps = [[b.compiler, *flags, "-shared", "-fPIC", "fuzzed.c", "-o", f"libfuzzed.{SHARED}"]]
+    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", f"--rpath={HERE}", *FOR_OTHER] + ["-O"] * b.optimized + ["--cpu=x86-64-v3"] * (b.wide and not ARM)
+    steps = [[*b.compiler.split(), *flags, "-shared", "-fPIC", "fuzzed.c", "-o", f"libfuzzed.{SHARED}"]]
     if WINDOWS:
         steps = steps_on_windows(b, folder)
     elif b.library:
         (folder / "main.c").write_text(main)
         static = b.r.random() < 0.5
         name = "libmade.a" if static else f"libmade.{SHARED}"
-        steps += [[*made, "-o", name], [b.r.choice(COMPILERS), *flags, "main.c", name, f"libfuzzed.{SHARED}", f"-Wl,-rpath,{HERE}", "-pthread", "-o", "run"]]
+        steps += [[*made, "-o", name], [*b.r.choice(COMPILERS).split(), *flags, "main.c", name, f"libfuzzed.{SHARED}", f"-Wl,-rpath,{HERE}", "-pthread", "-o", "run"]]
     else:
         steps += [[*made, "-o", "run"]]
     if not WINDOWS:

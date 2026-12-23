@@ -251,7 +251,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
         relocations[TEXT].push(Relocation { place: place as u64, symbol, kind: UNSIGNED, size_log2 });
     };
     let params = start::params_on_arm();
-    let block_size = start::thread_block_size(p.target);
+    let block_size = start::THREAD_BLOCK_SIZE;
     for (word, to) in [(1, (ZEROED, 0)), (2, (ZEROED, block_size)), (5, (READONLY, plan.traps_in_readonly)), (6, (READONLY, plan.names_in_readonly)), (7, (IMPORTS, 0))] {
         distance(&mut here, start_size - params + word * 4, to, 2);
         image[(base + at[TEXT]) as usize + start_size - params + word * 4..][..4].fill(0);

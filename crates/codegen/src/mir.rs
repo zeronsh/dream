@@ -1,5 +1,5 @@
 use dream_base::{BitSet, IndexVec, List, Pool, Span, newtype_index};
-use dream_ir::{AliasClass, AliasId, FuncId, GlobalId, TrapCode};
+use dream_ir::{AliasClass, AliasId, Conv, FuncId, GlobalId, TrapCode};
 
 pub use crate::machine::{Machine, Place, Operation, Reg, RegSet};
 
@@ -240,6 +240,7 @@ pub struct MFunc<M: Machine> {
     pub ctx: Option<VReg>,
     pub fallible: bool,
     pub returns_to_c: bool,
+    pub conv: Conv,
     pub own_stack: bool,
     pub also_saved: RegSet,
     pub wide: bool,

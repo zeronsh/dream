@@ -5,7 +5,7 @@ use crate::unwind::{Ranges, of_function};
 use crate::{LinkError, Options, Program, signature, start};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::{FuncId, Sym};
-use dream_obj::{Form, RelocKind, extern_of, may_be_missing};
+use dream_obj::{Form, extern_of, may_be_missing};
 
 const BASE_OF_PROGRAMS: u64 = 1 << 32;
 const PAGE: u64 = 16 << 10;
@@ -353,7 +353,7 @@ fn fixups(base: u64, segments: &[Segment], chains: &[Chain], imports: &Imports<'
 
 fn put_stub(out: &mut [u8], address: u64, slot: u64) -> bool {
     out.as_chunks_mut::<4>().0.iter_mut().zip(STUB).for_each(|(o, w)| *o = w.to_le_bytes());
-    RelocKind::Page21.apply(out, address, slot as i64) && RelocKind::Low12.apply(&mut out[4..], address + 4, slot as i64)
+    start::put_address_on_arm(out, address, slot)
 }
 
 const DEBUG_SECTIONS: [&str; 4] = ["__debug_line", "__debug_frame", "__debug_abbrev", "__debug_info"];

@@ -14,7 +14,7 @@ const LIBRARIES: [(&str, &str); 2] = [("c", "libc.so.6"), ("z", "libz.so.1")];
 fn libraries() -> Vec<SharedLibrary> {
     let read = |(name, file): (&str, &str)| {
         let bytes = std::fs::read(Path::new("/usr/lib/x86_64-linux-gnu").join(file)).unwrap();
-        SharedLibrary::read(name, file, &bytes).unwrap()
+        SharedLibrary::read(name, file, &bytes, Target::host().arch).unwrap()
     };
     LIBRARIES.into_iter().filter(|l| Path::new("/usr/lib/x86_64-linux-gnu").join(l.1).exists()).map(read).collect()
 }

@@ -3,6 +3,9 @@
 .globl dream_start_begin
 _dream_start_begin:
 dream_start_begin:
+.ifndef LINUX
+.set LINUX, 0
+.endif
 .set MACOS, 0
 .set THREAD_BLOCK, 4
 .set SIGNAL_STACK, 8
@@ -34,6 +37,12 @@ dream_start_begin:
 .set WORD_SCRATCH_START, 88
 .set WORD_OTHER_SCRATCH_START, 96
 .set WORD_THREAD_STARTER, 104
+.set WORD_FEATURES, 128
+.set WORD_PATIENCE, 1728
+.set FEATURES, 16
+.set MORE_FEATURES, 26
+.set PATIENCE_IS_A_SECOND_BY, 10000
+.set ACTION_OF_LINUX, 0x08000004
 .set SLOT_ALWAYS_EMPTY, 48
 .set HANDLERS_SET, 8
 .set OLD_HANDLER, 16
@@ -42,17 +51,43 @@ dream_start_begin:
 .set SAVED_SP, 248
 .set SAVED_PC, 256
 
+.macro FIND_THREAD_SLOT register, label
+\label:
+    .inst 0x90000000 | \register
+    .inst 0xf9400000 | \register << 5 | \register
+.endm
+
 Lstart:
 .if FORM == 2
     b Lattach
 .else
+.if FORM == 1 && LINUX
+    mov x5, x0
+    ldr x1, [sp]
+    add x2, sp, #8
+    mov x6, sp
+    mov x3, #0
+    mov x4, #0
+    mov x29, #0
+    mov x30, #0
+    adr x0, Lmain
+    adr x9, Lparams
+    ldrsw x9, [x9, #IMPORTS]
+    adr x16, Lstart
+    ldr x16, [x16, x9]
+    blr x16
+    brk #0xd004
+Lmain:
+.endif
     adr x25, Lstart
     adr x26, Lparams
     ldr w24, [x26, #MACOS]
     sub x19, x1, #8
+.if FORM == 0
     mov x9, sp
     cmp w24, #0
     csel x19, x19, x9, ne
+.endif
     ldrsw x27, [x26, #THREAD_BLOCK]
     add x27, x25, x27
     str x27, [x27]
@@ -60,6 +95,7 @@ Lstart:
     mov x0, x27
     bl Lset_thread
 .endif
+.if FORM == 0 || LINUX
     cbnz w24, Lcpu_is_sufficient
 
     ldr x9, [x19]
@@ -68,54 +104,25 @@ Lstart:
 Lnext_variable:
     ldr x10, [x9], #8
     cbnz x10, Lnext_variable
-Lnext_auxiliary:
-    ldp x10, x11, [x9], #16
-    cmp x10, #16
-    b.eq Lfeatures_known
-    cbnz x10, Lnext_auxiliary
     mov x11, #0
+Lnext_auxiliary:
+    ldp x10, x12, [x9], #16
+    cbz x10, Lfeatures_known
+    cmp x10, #FEATURES
+    b.eq Lfirst_features
+    cmp x10, #MORE_FEATURES
+    b.ne Lnext_auxiliary
+    bfi x11, x12, #32, #32
+    b Lnext_auxiliary
+Lfirst_features:
+    bfxil x11, x12, #0, #32
+    b Lnext_auxiliary
 Lfeatures_known:
-    sub sp, sp, #512
-    mov x28, sp
-    mov w12, #0
-    adr x20, Lneeds
-    mov x1, x20
-Lnext_text_of_needs:
-    ldrb w9, [x1], #1
-    cbnz w9, Lnext_text_of_needs
-    ldrb w9, [x1]
-    cmp w9, #255
-    b.eq Lneeds_checked
-    ldrb w9, [x1, #1]
-    add x1, x1, #2
-    lsr x9, x11, x9
-    tbnz w9, #0, Lnext_text_of_needs
-    mov x13, x1
-    adr x1, Lalso_needs
-    add w12, w12, #1
-    cmp w12, #1
-    b.ne Lbefore_name
-    adr x1, Lcompiled_for
-    bl Lput_text
-    mov x1, x20
-    bl Lput_text
-    adr x1, Land_needs
-Lbefore_name:
-    bl Lput_text
-    mov x1, x13
-    bl Lput_text
-    mov x1, x13
-    b Lnext_text_of_needs
-Lneeds_checked:
-    cbz w12, Lfeatures_checked
-    adr x1, Lmissing_here
-    bl Lput_text
-    mov x20, sp
-    mov w19, #132
-    b Lno_pending_output
-Lfeatures_checked:
-    add sp, sp, #512
+    str x11, [x27, #WORD_FEATURES]
+    bl Lcheck_needs
+    bl Lset_patience
 Lcpu_is_sufficient:
+.endif
 
     sub sp, sp, #48
     mov w0, #3
@@ -178,21 +185,23 @@ Lscratch_reserved:
     str x9, [x27, #WORD_OTHER_SCRATCH]
     str x9, [x27, #WORD_OTHER_SCRATCH_START]
     add x0, x0, x20
-    sub x0, x0, #4, lsl #12
+    sub x0, x0, #16, lsl #12
     str x0, [x27, #WORD_SCRATCH_LIMIT]
     str x19, [x27, #WORD_ENTRY_STACK]
     adr x9, Lin_pthread
+.if FORM == 0 || !LINUX
     adr x10, Lclone_thread
     cmp w24, #0
     csel x9, x9, x10, ne
+.endif
     str x9, [x27, #WORD_THREAD_STARTER]
-    mov x1, #0x4000
+    mov x1, #0x10000
     mov w2, #0
     mov w9, #CALL_MPROTECT
     bl Lsystem
     ldr x0, [x27, #WORD_OTHER_SCRATCH_START]
-    sub x0, x0, #4, lsl #12
-    mov x1, #0x4000
+    sub x0, x0, #16, lsl #12
+    mov x1, #0x10000
     mov w2, #0
     mov w9, #CALL_MPROTECT
     bl Lsystem
@@ -254,6 +263,11 @@ Lattach:
     bl Lset_thread
     mov w20, #1
     cbz x19, Lattached
+.if LINUX
+    ldr x11, [x19, #WORD_FEATURES]
+    bl Lcheck_needs
+    bl Lset_patience
+.endif
     adr x9, Lin_pthread
     str x9, [x19, #WORD_THREAD_STARTER]
     adr x10, Lstart
@@ -265,11 +279,25 @@ Lattach:
     str x9, [x19, #WORD_ENTRY_STACK]
 .else
     add x9, x10, #HANDLERS_SET
+.if LINUX
+Ltake_handlers:
+    ldaxr x10, [x9]
+    stlxr w11, x20, [x9]
+    cbnz w11, Ltake_handlers
+    mov x20, x10
+    cbnz x20, Lattached
+    adr x9, Lon_signal
+    mov w10, #ACTION_OF_LINUX & 0xffff
+    movk w10, #ACTION_OF_LINUX >> 16, lsl #16
+    stp xzr, xzr, [sp, #-16]!
+    mov x3, #8
+.else
     swpal x20, x20, [x9]
     cbnz x20, Lattached
     adr x9, Lon_signal
     mov x10, #0x41
     lsl x10, x10, #32
+.endif
     stp x9, x10, [sp, #-16]!
     mov w0, #5
     mov x1, sp
@@ -281,6 +309,9 @@ Lattach:
     mov w9, #CALL_SIGACTION
     bl Lsystem
     add sp, sp, #16
+.if LINUX
+    add sp, sp, #16
+.endif
 .endif
 Lattached:
     mov w0, w20
@@ -289,6 +320,13 @@ Lattached:
     ret
 
 Lset_thread:
+.if LINUX
+    mrs x9, tpidr_el0
+    FIND_THREAD_SLOT 10, Lslot_to_set
+    str x0, [x9, x10]
+    mov x27, x0
+    ret
+.else
     stp x29, x30, [sp, #-48]!
     stp x19, x20, [sp, #16]
     mov x29, sp
@@ -332,6 +370,67 @@ Lkey_is_known:
     ldp x29, x30, [sp], #48
     ret
 Lno_key:
+    brk #0xd004
+.endif
+.endif
+
+.if FORM == 0 || LINUX
+Lset_patience:
+    mrs x9, cntfrq_el0
+    mov w10, #PATIENCE_IS_A_SECOND_BY
+    udiv x9, x9, x10
+    str x9, [x27, #WORD_PATIENCE]
+    ret
+
+Lcheck_needs:
+    stp x28, x30, [sp, #-16]!
+    sub sp, sp, #512
+    mov x28, sp
+    mov w12, #0
+    adr x14, Lneeds
+    mov x1, x14
+Lnext_text_of_needs:
+    ldrb w9, [x1], #1
+    cbnz w9, Lnext_text_of_needs
+    ldrb w9, [x1]
+    cmp w9, #255
+    b.eq Lneeds_checked
+    ldrb w9, [x1, #1]
+    add x1, x1, #2
+    lsr x9, x11, x9
+    tbnz w9, #0, Lnext_text_of_needs
+    mov x13, x1
+    adr x1, Lalso_needs
+    add w12, w12, #1
+    cmp w12, #1
+    b.ne Lbefore_name
+    adr x1, Lcompiled_for
+    bl Lput_text
+    mov x1, x14
+    bl Lput_text
+    adr x1, Land_needs
+Lbefore_name:
+    bl Lput_text
+    mov x1, x13
+    bl Lput_text
+    mov x1, x13
+    b Lnext_text_of_needs
+Lneeds_checked:
+    cbnz w12, Lcpu_is_not_sufficient
+    add sp, sp, #512
+    ldp x28, x30, [sp], #16
+    ret
+Lcpu_is_not_sufficient:
+    adr x1, Lmissing_here
+    bl Lput_text
+    mov w0, #2
+    mov x1, sp
+    sub x2, x28, x1
+    mov w9, #CALL_WRITE
+    bl Lsystem
+    mov w0, #132
+    mov w9, #CALL_EXIT
+    bl Lsystem
     brk #0xd004
 .endif
 
@@ -415,11 +514,16 @@ Lcontext_found:
 .if FORM == 0
     ldr x27, [x21, #SAVED_X27]
 .else
+.if LINUX
+    FIND_THREAD_SLOT 9, Lslot_to_read
+    mrs x27, tpidr_el0
+.else
     adr x9, Lthread_slot
     ldrsw x9, [x9]
     ldr x9, [x25, x9]
     mrs x27, tpidrro_el0
     and x27, x27, #0xfffffffffffffff8
+.endif
     ldr x27, [x27, x9]
 .endif
     ldr x23, [x21, #SAVED_SP]
@@ -524,7 +628,20 @@ Lno_pending_output:
     mov w9, #CALL_WRITE
     bl Lsystem
 Lleave:
-.if FORM == 2
+.if FORM == 2 && LINUX
+    mov w8, #172
+    svc #0
+    mov w20, w0
+    mov w8, #178
+    svc #0
+    mov w1, w0
+    mov w0, w20
+    mov w2, #6
+    mov w8, #131
+    svc #0
+    mov w0, w19
+    mov w9, #CALL_EXIT
+.elseif FORM == 2
     mov w9, #CALL_ABORT
 .else
     mov w0, w19
@@ -544,6 +661,9 @@ Lnot_a_known_trap:
     ldr w0, [sp, #96]
     add x1, x9, #OLD_HANDLER
     mov x2, #0
+.if LINUX
+    mov x3, #8
+.endif
     mov w9, #CALL_SIGACTION
     bl Lsystem
     mov x16, #0
@@ -756,4 +876,8 @@ dream_start_sizes:
     .long Lleave - Lstart
 .if FORM != 0
     .long Lattach - Lstart
+.endif
+.if LINUX
+    .long Lslot_to_set - Lstart
+    .long Lslot_to_read - Lstart
 .endif

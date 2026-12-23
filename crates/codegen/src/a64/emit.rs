@@ -105,7 +105,7 @@ impl Emit<A64> for Emitter<'_> {
     fn prologue(&mut self) {
         self.build_frame();
         if self.f.also_saved.has(abi::THREAD.into()) {
-            self.asm.find_thread();
+            self.asm.find_thread(self.f.conv);
         }
     }
     fn steps(&mut self, steps: &[Step], _: bool) {

@@ -1,6 +1,6 @@
 use crate::Options;
 use dream_cpu::{Feature, Features, Leaf};
-use dream_obj::{Arch, Form, Os, Target};
+use dream_obj::{Arch, Form, Os, RelocKind, Target};
 
 static X86_64: &[u8] = include_bytes!("start/x86_64.bin");
 static X86_64_HOSTED: &[u8] = include_bytes!("start/x86_64_hosted.bin");
@@ -9,10 +9,11 @@ static X86_64_WINDOWS: &[u8] = include_bytes!("start/x86_64_windows.bin");
 static AARCH64: &[u8] = include_bytes!("start/aarch64.bin");
 static AARCH64_HOSTED: &[u8] = include_bytes!("start/aarch64_hosted.bin");
 static AARCH64_LIBRARY: &[u8] = include_bytes!("start/aarch64_library.bin");
+static AARCH64_LINUX_HOSTED: &[u8] = include_bytes!("start/aarch64_linux_hosted.bin");
+static AARCH64_LINUX_LIBRARY: &[u8] = include_bytes!("start/aarch64_linux_library.bin");
 
 const SCRATCH_SIZE: u64 = 64 << 30;
 pub const THREAD_BLOCK_SIZE: u64 = dream_ir::THREAD_BLOCK_WORDS as u64 * 8;
-pub const HOSTED_THREAD_BLOCK_SIZE: u64 = 256;
 pub const FIRST_OUTPUT_SIZE: u64 = 1024;
 pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
 pub const IMPORTS_ON_WINDOWS: [&str; 7] = ["VirtualAlloc", "VirtualQuery", "AddVectoredExceptionHandler", "SetThreadStackGuarantee", "GetStdHandle", "WriteFile", "TerminateProcess"];
@@ -31,17 +32,19 @@ const YMM_SAVED: u8 = 2;
 const ZMM_SAVED: u8 = 7;
 const END: u8 = 255;
 
-pub const SYSTEM_ON_ARM: u64 = 688;
-pub const LEAVE_ON_ARM: u64 = 1220;
+pub const SYSTEM_ON_ARM: u64 = 780;
+pub const LEAVE_ON_ARM: u64 = 1312;
 pub const CALL_WRITE_ON_ARM: u64 = 5;
 
 pub const ATTACH_IN_HOSTED: u64 = 0x2d9;
-pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 696;
+pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 496;
+pub const ATTACH_IN_HOSTED_ON_ARM_LINUX: u64 = 0x270;
 pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x153, 0x1f7, 0x36f];
+pub const SLOTS_IN_HOSTED_ON_ARM_LINUX: [u64; 2] = [0x2cc, 0x478];
+pub const SLOTS_IN_LIBRARY_ON_ARM_LINUX: [u64; 2] = [0xb4, 0x284];
 
 pub fn thread_block_size(target: Target) -> u64 {
     match target {
-        Target { form: Form::Hosted, .. } => HOSTED_THREAD_BLOCK_SIZE,
         Target::X64_LINUX => THREAD_BLOCK_SIZE + FIRST_OUTPUT_SIZE,
         _ => THREAD_BLOCK_SIZE,
     }
@@ -50,8 +53,17 @@ pub fn thread_block_size(target: Target) -> u64 {
 pub fn attach(target: Target) -> u64 {
     match (target.form, target.arch) {
         (Form::Hosted, Arch::X64) => ATTACH_IN_HOSTED,
+        (Form::Hosted, Arch::A64) if target.os == Os::Linux => ATTACH_IN_HOSTED_ON_ARM_LINUX,
         (Form::Hosted, Arch::A64) => ATTACH_IN_HOSTED_ON_ARM,
         _ => 0,
+    }
+}
+
+pub fn thread_slots_on_arm(target: Target) -> &'static [u64] {
+    match (target.os, target.form) {
+        (Os::Linux, Form::Hosted) => &SLOTS_IN_HOSTED_ON_ARM_LINUX,
+        (Os::Linux, Form::Library) => &SLOTS_IN_LIBRARY_ON_ARM_LINUX,
+        _ => &[],
     }
 }
 
@@ -82,6 +94,7 @@ pub fn code(target: Target) -> &'static [u8] {
     match target.arch {
         Arch::X64 if target.os == Os::Windows => X86_64_WINDOWS,
         Arch::X64 => [X86_64, X86_64_HOSTED, X86_64_LIBRARY][target.form as usize],
+        Arch::A64 if target.os == Os::Linux => [AARCH64, AARCH64_LINUX_HOSTED, AARCH64_LINUX_LIBRARY][target.form as usize],
         Arch::A64 => [AARCH64, AARCH64_HOSTED, AARCH64_LIBRARY][target.form as usize],
         Arch::Wasm32 => &[],
     }
@@ -90,7 +103,7 @@ pub fn code(target: Target) -> &'static [u8] {
 pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
     let code = code(target);
     out.copy_from_slice(code);
-    let signal_stack = p.thread_block + thread_block_size(target);
+    let signal_stack = p.thread_block + THREAD_BLOCK_SIZE;
     let params = match target.arch {
         Arch::X64 if target.os == Os::Windows => {
             let mut params = SCRATCH_SIZE.to_le_bytes().to_vec();
@@ -124,6 +137,10 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             params
         }
         Arch::A64 => {
+            for at in thread_slots_on_arm(target) {
+                let fits = put_address_on_arm(&mut out[*at as usize..][..8], p.text + at, p.thread_slot);
+                assert!(fits, "the place of the thread is near the code");
+            }
             let from_text = |v: u64| v.wrapping_sub(p.text) as i32;
             let is_macos = (target.os == Os::MacOs) as i32;
             let words = [is_macos, from_text(p.thread_block), from_text(signal_stack), from_text(p.entry), p.text_size as i32, from_text(p.trap_table), from_text(p.file_names), from_text(p.imports)];
@@ -141,6 +158,10 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
         Arch::Wasm32 => vec![],
     };
     out[code.len() - params.len()..].copy_from_slice(&params);
+}
+
+pub fn put_address_on_arm(pair: &mut [u8], at: u64, place: u64) -> bool {
+    RelocKind::Page21.apply(pair, at, place as i64) && RelocKind::Low12.apply(&mut pair[4..], at + 4, place as i64)
 }
 
 fn needs(arch: Arch, options: &Options) -> Vec<u8> {

@@ -25,7 +25,7 @@ pub use lines::{Cursor, LineIndex, Position};
 pub use pieces::{Edit, Pieces};
 pub use shared::{Found, SharedLibrary, SymbolKind};
 pub use stack::stack_needs;
-pub use start::{ATTACH_IN_HOSTED, ATTACH_IN_HOSTED_ON_ARM, CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SLOTS_IN_LIBRARY, SYSTEM_ON_ARM};
+pub use start::{ATTACH_IN_HOSTED, ATTACH_IN_HOSTED_ON_ARM, ATTACH_IN_HOSTED_ON_ARM_LINUX, CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SLOTS_IN_HOSTED_ON_ARM_LINUX, SLOTS_IN_LIBRARY, SLOTS_IN_LIBRARY_ON_ARM_LINUX, SYSTEM_ON_ARM};
 
 use dream_cpu::{CpuName, Features};
 use dream_base::SourceMap;

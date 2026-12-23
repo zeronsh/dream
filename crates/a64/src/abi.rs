@@ -144,7 +144,7 @@ impl Assigner {
             return Place::Reg(Reg::X8);
         }
         let (pool, n) = if p.ty.is_gpr() { (&INT_ARGS[..], &mut self.ints) } else { (&VEC_ARGS[..8], &mut self.vecs) };
-        if p.ty == Type::I64 && p.align_log2 == Param::EVEN_REGISTER {
+        if p.ty == Type::I64 && !p.has(Param::ON_STACK) && p.align_log2 == Param::EVEN_REGISTER {
             *n = n.next_multiple_of(2);
         }
         if !p.has(Param::ON_STACK)

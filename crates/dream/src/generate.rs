@@ -18,7 +18,7 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     let runs = matches!(o.command, Command::Run | Command::Test | Command::Bench) && !o.no_run || o.run;
     if let Some(file) = o.output.as_deref().filter(|f| is_library(f)) {
         let known: &[&str] = match target.with(Form::Static) {
-            Target::X64_LINUX => &["so", "a"],
+            Target::X64_LINUX | Target::A64_LINUX => &["so", "a"],
             Target::A64_MACOS => &["dylib", "so", "a"],
             _ => &[],
         };

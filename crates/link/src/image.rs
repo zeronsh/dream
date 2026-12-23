@@ -199,7 +199,7 @@ fn place_globals(p: &Program<'_>, order: &[GlobalId], readonly_start: u64, reado
     let mut sizes = [0; 4];
     sizes[Home::Readonly as usize] = readonly_start;
     sizes[Home::Writable as usize] = start::slot_in_data(p.target);
-    sizes[Home::Zeroed as usize] = start::thread_block_size(p.target) + SIGNAL_STACK_SIZE;
+    sizes[Home::Zeroed as usize] = start::THREAD_BLOCK_SIZE + SIGNAL_STACK_SIZE;
     let is_selector = |id: &GlobalId| p.module.globals[*id].name.starts_with(SELECTOR_PREFIX);
     let selectors: Vec<GlobalId> = if start::slot_in_data(p.target) > 0 { order.iter().copied().filter(is_selector).collect() } else { vec![] };
     let mut g = Globals { homes: Vec::with_capacity(order.len()), sizes, selectors: selectors.len() };

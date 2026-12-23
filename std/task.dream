@@ -546,7 +546,7 @@ impl Loop {
         let base = addr_of_mut(mut events).address()
         let n = sys.wait_for_events(self.events - 1, base, limit)
         if n < 0 && n != sys.INTERRUPTED {
-            panic("this system cannot wait for events (Linux 5.11 or newer is needed)")
+            panic("this system cannot wait for events")
         }
         for i in 0..max(n, 0) as usize {
             let (fd, marks) = sys.event_at(base, i)

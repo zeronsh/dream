@@ -35,7 +35,7 @@ pub fn form(o: &Options, asts: &[Ast]) -> Form {
 
 pub fn formed(o: &Options, asts: &[Ast]) -> Result<Options, String> {
     let form = form(o, asts);
-    if form != Form::Static && ![Target::X64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS].contains(&o.target.with(Form::Static)) {
+    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS].contains(&o.target.with(Form::Static)) {
         return Err(format!("programs for {} that use or are libraries of C are not part of this compiler yet", o.target));
     }
     if form == Form::Library && o.target.os == Os::Windows {
@@ -61,7 +61,7 @@ pub fn stamps(o: &Options, asts: &[Ast]) -> Vec<Stamp> {
         Os::Windows => windows::find,
         _ => linux::find,
     };
-    let found = |name: Symbol| find(&o.library_path, name.as_str());
+    let found = |name: Symbol| find(&o.library_path, name.as_str(), o.target.arch);
     let mut all: Vec<Stamp> = libraries(asts).into_iter().chain([Symbol::intern(LIBC)]).filter_map(found).map(|p| Stamp::of(&p)).collect();
     all.extend(o.library_path.iter().map(|d| Stamp::of(d)));
     all
@@ -87,13 +87,12 @@ impl Linked {
             Os::Windows => windows::library,
             _ => linux::library,
         };
-        let is_here = o.target.with(Form::Static) == Target::host();
         let mut names: Vec<&str> = imports.iter().map(|i| i.1).chain((o.target.os == Os::Linux).then_some(LIBC)).collect();
         names.sort_unstable();
         names.dedup();
         let mut libraries = vec![];
         for name in names {
-            libraries.push(library(&o.library_path, name, is_here)?);
+            libraries.push(library(&o.library_path, name, o.target.with(Form::Static))?);
         }
         if is_macos {
             macos::check_places(&libraries, o)?;

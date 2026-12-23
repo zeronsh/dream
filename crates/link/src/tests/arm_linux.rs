@@ -23,7 +23,7 @@ fn starts_on(has: &[Feature], needs: &[Feature]) -> (i32, String) {
     let options = Options { compiled_for: "a test", needs: Features::of(needs), ..Options::default() };
     let memory = unsafe { mmap(std::ptr::null_mut(), 3 * PAGE, 3, 0x22, -1, 0) };
     let text = memory as u64;
-    let size = start::code(Target::A64_LINUX.arch).len();
+    let size = start::code(Target::A64_LINUX).len();
     let entry = size.next_multiple_of(16);
     let data = text + PAGE as u64;
     let places = Places { text, text_size: PAGE as u64, thread_block: data, entry: text + entry as u64, trap_table: data, file_names: data, imports: data, thread_slot: 0, makes_texts: true };

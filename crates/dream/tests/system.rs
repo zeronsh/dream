@@ -212,6 +212,28 @@ fn every_call_of_linux_by_number_has_a_number_on_arm() {
             }
         }
     }
+    let of_one_machine = |function: &str| {
+        let direct = function.split(" syscall(").skip(1).filter_map(|c| c.split(',').next()?.trim().parse().ok());
+        !function.contains("on_arm()") && direct.into_iter().any(|n: usize| !is_common(n))
+    };
+    for file in std::fs::read_dir(&std).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|x| x == "dream")) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        missing.extend(text.split("\n}\n").filter(|f| of_one_machine(f)).map(|f| format!("{}: a number of x86-64 in {f}", file.display())));
+    }
     assert!(found > 100 && known.len() > 100, "{found} calls, {} numbers", known.len());
     assert!(missing.is_empty(), "{missing:#?}");
+}
+
+#[test]
+fn every_word_of_a_thread_has_one_name() {
+    let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let mut names: BTreeMap<usize, String> = BTreeMap::new();
+    for file in std::fs::read_dir(&std).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|x| x == "dream")) {
+        for line in std::fs::read_to_string(&file).unwrap().lines() {
+            let Some((name, at)) = line.trim_start_matches("pub ").strip_prefix("const ").and_then(|l| l.split_once("_WORD: usize = ")) else { continue };
+            let known = names.entry(at.parse().unwrap()).or_insert_with(|| name.to_owned());
+            assert_eq!(known, name, "word {at} of the block of a thread is used for two things");
+        }
+    }
+    assert!(names.len() > 30);
 }

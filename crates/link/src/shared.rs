@@ -1,13 +1,14 @@
 use crate::dylib;
+use crate::elf::machine;
 use crate::stubs::Stubs;
 use dream_base::FxHashMap;
+use dream_obj::Arch;
 
 const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
 const PHDR_SIZE: usize = 56;
 const SYMBOL_SIZE: usize = 24;
 const SHARED_OBJECT: u16 = 3;
-const X86_64: u16 = 62;
 const HIDDEN: u16 = 0x8000;
 const FIRST_NAMED_VERSION: u16 = 2;
 const ANY_VERSION: u32 = 1 << 16;
@@ -124,12 +125,12 @@ impl SharedLibrary {
         SharedLibrary { name: name.into(), file: file.into(), symbols: Symbols::Table(functions.map(|f| (f.into(), (SymbolKind::Function, 0))).collect()), ..Default::default() }
     }
 
-    pub fn read(name: &str, file: &str, bytes: &[u8]) -> Option<SharedLibrary> {
+    pub fn read(name: &str, file: &str, bytes: &[u8], arch: Arch) -> Option<SharedLibrary> {
         if !bytes.starts_with(b"\x7fELF") {
             return dylib::read(name, file, bytes);
         }
         let mut image = Image { bytes, segments: vec![] };
-        if !bytes.starts_with(&[0x7f, b'E', b'L', b'F', 2, 1]) || image.u16(16)? != SHARED_OBJECT || image.u16(18)? != X86_64 {
+        if !bytes.starts_with(&[0x7f, b'E', b'L', b'F', 2, 1]) || image.u16(16)? != SHARED_OBJECT || image.u16(18)? != machine(arch).number {
             return None;
         }
         let (headers, count) = (image.u64(32)? as usize, image.u16(56)? as usize);

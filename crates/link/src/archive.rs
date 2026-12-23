@@ -2,15 +2,14 @@ mod macho;
 
 use crate::dynamic::{LIBC, exported};
 use crate::image::{Addresses, Home, Places, Plan, Position, fill, fill_globals, largest_alignment, plan, text_alignment};
-use crate::elf::{EHDR_SIZE, SHDR_SIZE, SYMBOL_SIZE, Section, put_ehdr, put_shdr, put_symbol};
+use crate::elf::{EHDR_SIZE, machine, SHDR_SIZE, SYMBOL_SIZE, Section, put_ehdr, put_shdr, put_symbol};
 use crate::pieces::{Pieces, code_of};
 use crate::{LinkError, Options, Program, start};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{Os, RelocKind, RelocTarget, extern_of, may_be_missing};
+use dream_obj::{Arch, Os, Reloc, RelocKind, RelocTarget, extern_of, may_be_missing};
 
 const ET_REL: u16 = 1;
-const X86_64: u16 = 62;
 const MEMBER: &str = "dream.o/";
 
 const SHT_PROGBITS: u32 = 1;
@@ -29,6 +28,33 @@ const R_PC32: u32 = 2;
 const R_PLT32: u32 = 4;
 const R_GOTTPOFF: u32 = 22;
 const R_PC64: u32 = 24;
+
+const ARM_64: u32 = 257;
+const ARM_PC32: u32 = 261;
+const ARM_PAGE: u32 = 275;
+const ARM_LOW_OF_SUM: u32 = 277;
+const ARM_LOW_OF_ACCESS: [u32; 5] = [278, 284, 285, 286, 299];
+const ARM_JUMP: u32 = 282;
+const ARM_CALL: u32 = 283;
+const ARM_PAGE_OF_SLOT: u32 = 311;
+const ARM_LOW_OF_SLOT: u32 = 312;
+const ARM_PAGE_OF_THREAD_SLOT: u32 = 541;
+const ARM_LOW_OF_THREAD_SLOT: u32 = 542;
+const STUB_ON_ARM: [u32; 3] = [0x9000_0010, 0xf940_0210, 0xd61f_0200];
+const STUB_SIZE_ON_ARM: u64 = 12;
+
+fn kind_on_arm(r: &Reloc, word: u32) -> u32 {
+    const IS_LOAD_OR_STORE: u32 = 0x0800_0000;
+    match r.kind {
+        RelocKind::Branch26 if word >> 31 != 0 => ARM_CALL,
+        RelocKind::Branch26 => ARM_JUMP,
+        RelocKind::Page21 => ARM_PAGE,
+        RelocKind::Low12 if word & IS_LOAD_OR_STORE == 0 => ARM_LOW_OF_SUM,
+        RelocKind::Low12 => ARM_LOW_OF_ACCESS[if word & 0x0480_0000 == 0x0480_0000 && word >> 30 == 0 { 4 } else { word >> 30 } as usize],
+        _ => unreachable!("the code for this machine has no such fields"),
+    }
+}
+
 const RELOCATION_SIZE: usize = 24;
 
 const FUNCTION: u8 = 2;
@@ -96,13 +122,27 @@ fn archive(names: &[&str], object: &[u8]) -> Vec<u8> {
     out
 }
 
+fn addressed(p: &Program<'_>, plan: &Plan<'_>) -> Vec<FuncId> {
+    if p.target.arch != Arch::A64 {
+        return vec![];
+    }
+    let is_extern = |g: &FuncId| plan.live.externs.contains(g);
+    let relocs = plan.text.functions.iter().flat_map(|f| code_of(p, f.function).relocs.iter());
+    let mut all: Vec<FuncId> = relocs.filter(|r| r.kind != RelocKind::Branch26).filter_map(|r| if let RelocTarget::Sym(Sym::Func(g)) = r.target { Some(g) } else { None }).filter(is_extern).collect();
+    all.sort_unstable_by_key(|f| f.0);
+    all.dedup();
+    all
+}
+
 fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, exports: &[(String, FuncId)]) -> Result<Vec<u8>, LinkError> {
     let text = &plan.text;
     let alignment = largest_alignment(p, plan.live).max(64);
     let sizes = [Home::Readonly, Home::Rebased, Home::Writable, Home::Zeroed].map(|h| if h == Home::Readonly { plan.readonly_size } else { plan.globals.size(h) });
     let mut next = (EHDR_SIZE).next_multiple_of(4096);
     let text_at = next;
-    next += text.size;
+    let stubs_at = (text_at + text.size).next_multiple_of(4);
+    let text_size = stubs_at - text_at + addressed(p, plan).len() as u64 * STUB_SIZE_ON_ARM;
+    next += text_size;
     let homes = sizes.map(|size| {
         let at = next.next_multiple_of(alignment);
         next = at + size;
@@ -149,6 +189,10 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
         externs.insert(*f, *known.entry(symbol).or_insert_with(|| symbols.add(symbol, if is_weak { WEAK } else { GLOBAL }, 0, 0, 0)));
     }
 
+    let mut far: Vec<u32> = addressed(p, plan).iter().map(|f| externs[f]).collect();
+    far.sort_unstable();
+    far.dedup();
+
     let mut image = vec![0u8; in_file as usize];
     let places = start::Places {
         text: text_at,
@@ -170,36 +214,80 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     for &(id, home, at) in &plan.globals.homes {
         of_globals[id.0 as usize] = (HOMES[home as usize], at);
     }
+    let is_arm = p.target.arch == Arch::A64;
     let mut in_text = Relocations(vec![]);
-    for at in start::SLOTS_IN_LIBRARY {
-        in_text.add(at - 4, R_GOTTPOFF, THREAD_SLOT_SYMBOL, -4);
-    }
-    let params = start_size - start::X86_64_LIBRARY_PARAMS as u64;
-    for (i, (section, at)) in [(HOMES[3], 0), (HOMES[0], plan.traps_in_readonly), (HOMES[0], plan.names_in_readonly)].into_iter().enumerate() {
-        let place = params + i as u64 * 8;
-        in_text.add(place, R_PC64, section as u32, (at + place) as i64);
+    let on_page_of_slot = |place: u64, symbol: u32, kinds: [u32; 2], in_text: &mut Relocations| {
+        in_text.add(place, kinds[0], symbol, 0);
+        in_text.add(place + 4, kinds[1], symbol, 0);
+    };
+    const OF_THREAD: [u32; 2] = [ARM_PAGE_OF_THREAD_SLOT, ARM_LOW_OF_THREAD_SLOT];
+    let places = [(HOMES[3], 0), (HOMES[0], plan.traps_in_readonly), (HOMES[0], plan.names_in_readonly)];
+    if is_arm {
+        for at in start::thread_slots_on_arm(p.target) {
+            image[(text_at + at) as usize..][..8].copy_from_slice(&start::code(p.target)[*at as usize..][..8]);
+            on_page_of_slot(*at, THREAD_SLOT_SYMBOL, OF_THREAD, &mut in_text);
+        }
+        let params = start_size - start::params_on_arm() as u64;
+        for word in [3, 7] {
+            image[(text_at + params) as usize + word * 4..][..4].fill(0);
+        }
+        for (word, (section, at)) in [1, 5, 6, 2].into_iter().zip(places.into_iter().chain([(HOMES[3], start::THREAD_BLOCK_SIZE)])) {
+            let place = params + word * 4;
+            image[(text_at + place) as usize..][..4].fill(0);
+            in_text.add(place, ARM_PC32, section as u32, (at + place) as i64);
+        }
+        image[(text_at + start_size) as usize - 8..][..8].fill(0);
+    } else {
+        for at in start::SLOTS_IN_LIBRARY {
+            in_text.add(at - 4, R_GOTTPOFF, THREAD_SLOT_SYMBOL, -4);
+        }
+        let params = start_size - start::X86_64_LIBRARY_PARAMS as u64;
+        for (i, (section, at)) in places.into_iter().enumerate() {
+            let place = params + i as u64 * 8;
+            in_text.add(place, R_PC64, section as u32, (at + place) as i64);
+        }
     }
     for f in &text.functions {
         let code = code_of(p, f.function);
         assert!(code.rodata_relocs.is_empty(), "libraries have no tables of addresses");
         for r in &code.relocs {
             let place = f.offset as u64 + r.offset as u64;
-            assert!(r.kind == RelocKind::Pc32 || matches!(r.target, RelocTarget::Code(_)), "libraries have no absolute addresses in their code");
-            match r.target {
-                RelocTarget::Sym(Sym::Func(g)) => {
-                    if let Some(symbol) = externs.get(&g) {
-                        in_text.add(place, R_PLT32, *symbol, r.addend);
-                    }
+            let is_near = is_arm || r.kind == RelocKind::Pc32;
+            assert!(is_near || matches!(r.target, RelocTarget::Code(_)), "libraries have no absolute addresses in their code");
+            let word = if is_arm { u32::from_le_bytes(code.bytes[r.offset as usize..][..4].try_into().unwrap()) } else { 0 };
+            let (near, call) = if is_arm { (kind_on_arm(r, word), kind_on_arm(r, word)) } else { (R_PC32, R_PLT32) };
+            let mut add = |kind, symbol, addend| {
+                in_text.add(place, kind, symbol, addend);
+                if is_arm {
+                    image[(text_at + place) as usize..][..4].copy_from_slice(&word.to_le_bytes());
                 }
+            };
+            match r.target {
+                RelocTarget::Sym(Sym::Func(g)) => match externs.get(&g) {
+                    Some(symbol) if !is_arm || r.kind == RelocKind::Branch26 => add(call, *symbol, r.addend),
+                    Some(symbol) => {
+                        let stub = far.binary_search(symbol).expect("the stubs were counted") as u64 * STUB_SIZE_ON_ARM;
+                        add(near, TEXT as u32, (stubs_at - text_at + stub) as i64 + r.addend);
+                    }
+                    None if is_arm && r.kind != RelocKind::Branch26 => add(near, TEXT as u32, (addresses.of(Sym::Func(g)) - text_at) as i64 + r.addend),
+                    None => {}
+                },
                 RelocTarget::Sym(Sym::Global(g)) => {
                     let (section, at) = of_globals[g.0 as usize];
-                    in_text.add(place, R_PC32, section as u32, at as i64 + r.addend);
+                    add(near, section as u32, at as i64 + r.addend);
                 }
-                RelocTarget::Rodata(o) => in_text.add(place, R_PC32, HOMES[0] as u32, f.rodata as i64 + o as i64 + r.addend),
+                RelocTarget::Rodata(o) => add(near, HOMES[0] as u32, f.rodata as i64 + o as i64 + r.addend),
+                RelocTarget::Code(o) if is_arm && r.kind != RelocKind::Branch26 => add(near, TEXT as u32, f.offset as i64 + o as i64 + r.addend),
                 RelocTarget::Code(_) => {}
-                RelocTarget::ThreadSlot => in_text.add(place, R_GOTTPOFF, THREAD_SLOT_SYMBOL, r.addend),
+                RelocTarget::ThreadSlot if is_arm => add(if r.kind == RelocKind::Page21 { OF_THREAD[0] } else { OF_THREAD[1] }, THREAD_SLOT_SYMBOL, 0),
+                RelocTarget::ThreadSlot => add(R_GOTTPOFF, THREAD_SLOT_SYMBOL, r.addend),
             }
         }
+    }
+    for (i, symbol) in far.iter().enumerate() {
+        let place = stubs_at - text_at + i as u64 * STUB_SIZE_ON_ARM;
+        image[(text_at + place) as usize..][..STUB_SIZE_ON_ARM as usize].copy_from_slice(&STUB_ON_ARM.map(u32::to_le_bytes).concat());
+        on_page_of_slot(place, *symbol, [ARM_PAGE_OF_SLOT, ARM_LOW_OF_SLOT], &mut in_text);
     }
     let mut in_globals = [Home::Rebased, Home::Writable].map(|_| Relocations(vec![]));
     for &(id, home, at) in &plan.globals.homes {
@@ -209,7 +297,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
                 Sym::Func(f) => externs.get(&f).map_or((TEXT as u32, offsets.get(&f).copied().unwrap_or(0)), |s| (*s, 0)),
                 Sym::Global(g) => (of_globals[g.0 as usize].0 as u32, of_globals[g.0 as usize].1),
             };
-            list.add(at + offset as u64, R_64, symbol, base as i64 + addend);
+            list.add(at + offset as u64, if is_arm { ARM_64 } else { R_64 }, symbol, base as i64 + addend);
         }
     }
 
@@ -223,7 +311,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     };
     let mut sections = vec![
         (Section::default(), None),
-        memory(".text", SHT_PROGBITS, read | SHF_EXEC, text_at, text.size, 1 << text_alignment(plan.live, pieces)),
+        memory(".text", SHT_PROGBITS, read | SHF_EXEC, text_at, text_size, 1 << text_alignment(plan.live, pieces)),
         memory(".rodata", SHT_PROGBITS, read, homes[0], sizes[0], alignment),
         memory(".data.rel.ro", SHT_PROGBITS, read | SHF_WRITE, homes[1], sizes[1], alignment),
         memory(".data", SHT_PROGBITS, read | SHF_WRITE, homes[2], sizes[2], alignment),
@@ -252,7 +340,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
     }
     image.resize(image.len().next_multiple_of(8), 0);
     let mut header = vec![];
-    put_ehdr(&mut header, ET_REL, X86_64, 0, 0, sections.len(), image.len() as u64);
+    put_ehdr(&mut header, ET_REL, machine(p.target.arch).number, 0, 0, sections.len(), image.len() as u64);
     header[54..56].fill(0);
     header[32..40].fill(0);
     image[..header.len()].copy_from_slice(&header);

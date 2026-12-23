@@ -4,7 +4,7 @@ use crate::obj::{Code, Label, Reloc, RelocKind, RelocTarget};
 use crate::insts::Encode;
 use crate::op::{self, Access, Cond, Extend, Mem, Width};
 use dream_base::Span;
-use dream_ir::{Sym, TrapCode};
+use dream_ir::{Conv, Sym, TrapCode};
 
 const UNBOUND: u32 = u32::MAX;
 const NEVER: usize = usize::MAX;
@@ -396,9 +396,13 @@ impl Asm {
             _ => self.lines.push((at, span)),
         }
     }
-    pub fn find_thread(&mut self) {
-        self.mrs(THREAD, op::TPIDRRO_EL0);
-        self.logic_field(op::AND, Width::X, THREAD, THREAD, imm::logical(!7, 64).unwrap());
+    pub fn find_thread(&mut self, conv: Conv) {
+        if conv == Conv::Apple {
+            self.mrs(THREAD, op::TPIDRRO_EL0);
+            self.logic_field(op::AND, Width::X, THREAD, THREAD, imm::logical(!7, 64).unwrap());
+        } else {
+            self.mrs(THREAD, op::TPIDR_EL0);
+        }
         self.adrp(Reg::X16, RelocTarget::ThreadSlot, 0);
         self.access_low(op::LDR_X, Reg::X16, Reg::X16, RelocTarget::ThreadSlot, 0);
         self.load(op::LDR_X, THREAD, Mem::Index(THREAD, Reg::X16, Extend::Uxtx, false));

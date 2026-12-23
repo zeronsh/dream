@@ -467,7 +467,7 @@ impl Frames<A64> for Compiler64<'_> {
             self.a.logic_field(AND, Width::X, Reg::SP, FAR, imm::logical(-(self.realign as i64) as u64, 64).unwrap());
         }
         if self.is_entered_by_c() {
-            self.a.find_thread();
+            self.a.find_thread(self.f.sig.conv);
         }
         let n = self.a.buf.len() - end;
         assert!(n <= PROLOGUE_ROOM);

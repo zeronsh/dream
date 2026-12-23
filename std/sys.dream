@@ -138,6 +138,7 @@ fn number_on_arm(number: usize) -> usize {
         271 => 73
         275 => 76
         280 => 88
+        281 => 22
         285 => 47
         288 => 242
         289 => 74
@@ -230,9 +231,12 @@ pub fn guard_bytes() -> usize {
     if on_arm() { 65536 } else { 4096 }
 }
 
+pub const PATIENCE_WORD: usize = 216
+
 @inline
 pub fn patience() -> u64 {
-    if on_arm() { 2400 } else { 300_000 }
+    if !on_arm() { return 300_000 }
+    if on_macos() { 2400 } else { thread_ptr().add(PATIENCE_WORD).load() as u64 }
 }
 
 @inline
@@ -284,7 +288,7 @@ pub fn send_file(socket: usize, file: usize, from: u64, len: usize) -> isize {
     quietly(|| linux(40, socket, file, slice_ptr(place).address(), len, 0, 0))
 }
 
-const BROKEN_PIPE_IS_IGNORED_WORD: usize = 212
+const BROKEN_PIPE_IS_IGNORED_WORD: usize = 217
 const AS_USUAL: usize = 0
 const IGNORED: usize = 1
 
@@ -2694,16 +2698,18 @@ pub fn wait_for_events(events: usize, into: usize, limit: u64) -> isize {
     if on_macos() {
         short(c_call("kevent", events, 0, 0, into, EVENTS_BYTES / 32, bound))
     } else {
-        syscall(
-            441,
-            events,
-            into,
-            if on_arm() { EVENTS_BYTES / 16 } else { EVENTS_BYTES / 12 },
-            bound,
-            0,
-            0
-        )
+        let room = if on_arm() { EVENTS_BYTES / 16 } else { EVENTS_BYTES / 12 }
+        let answers = syscall(441, events, into, room, bound, 0, 0)
+        if answers != UNKNOWN_CALL { return answers }
+        linux(281, events, into, room, in_whole_millis(limit), 0, 0)
     }
+}
+
+const UNKNOWN_CALL: isize = -38
+
+fn in_whole_millis(limit: u64) -> usize {
+    if limit == FOREVER { return usize.MAX }
+    min(limit / 1_000_000 + (if limit % 1_000_000 == 0 { 0u64 } else { 1 }), 0x7fff_ffff) as usize
 }
 
 @inline
@@ -3378,7 +3384,7 @@ pub fn counter() -> (isize, isize) {
         let result = open_pipe(addr_of_mut(mut ends).cast<i32>())
         (if result < 0 { result } else { ends[0] as isize }, ends[1] as isize)
     } else {
-        let one = syscall(290, 0, 0x80800, 0, 0, 0, 0)
+        let one = linux(290, 0, 0x80800, 0, 0, 0, 0)
         (one, one)
     }
 }

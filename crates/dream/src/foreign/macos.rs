@@ -1,7 +1,7 @@
 use super::Folders;
 use crate::cli::Options;
 use dream_link::SharedLibrary;
-use dream_obj::Form;
+use dream_obj::{Arch, Form, Target};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -42,7 +42,7 @@ fn is_library(path: &PathBuf) -> bool {
     path.is_file()
 }
 
-pub fn find(folders: Folders<'_>, name: &str) -> Option<PathBuf> {
+pub fn find(folders: Folders<'_>, name: &str, _: Arch) -> Option<PathBuf> {
     let name = known(name);
     let in_kit = |folder: &str| kit().map(|k| k.join(folder));
     if let Some(short) = framework(name) {
@@ -57,7 +57,7 @@ pub fn find(folders: Folders<'_>, name: &str) -> Option<PathBuf> {
 fn read(name: &str, path: &Path) -> Result<SharedLibrary, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let file = path.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
-    let found = if bytes.starts_with(b"---") { String::from_utf8(bytes).ok().and_then(|t| SharedLibrary::of_stubs(name, t)) } else { SharedLibrary::read(name, file, &bytes) };
+    let found = if bytes.starts_with(b"---") { String::from_utf8(bytes).ok().and_then(|t| SharedLibrary::of_stubs(name, t)) } else { SharedLibrary::read(name, file, &bytes, Arch::A64) };
     let mut library = found.ok_or_else(|| format!("{} is no shared library for macOS on ARM", path.display()))?;
     if !library.file.starts_with(['/', '@']) {
         library.file = format!("@rpath/{}", library.file.rsplit('/').next().unwrap_or(file));
@@ -117,11 +117,11 @@ fn loaded(_: &str) -> Option<SharedLibrary> {
     None
 }
 
-pub fn library(folders: Folders<'_>, name: &str, is_here: bool) -> Result<SharedLibrary, String> {
-    if let Some(path) = find(folders, name) {
+pub fn library(folders: Folders<'_>, name: &str, target: Target) -> Result<SharedLibrary, String> {
+    if let Some(path) = find(folders, name, target.arch) {
         return Ok(with_reexported(read(name, &path)?, 0).named(name));
     }
-    if !is_here {
+    if target != Target::host() {
         let is_of_system = framework(name).is_some() || NUMBERED.iter().any(|n| n.0 == known(name));
         let file = if is_of_system { names_in_the_system(name).swap_remove(0) } else { format!("@rpath/{}", if name.contains(".dylib") { name.to_owned() } else { format!("lib{name}.dylib") }) };
         return Ok(SharedLibrary::unchecked(name, &file));

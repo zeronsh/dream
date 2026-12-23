@@ -4,14 +4,17 @@ use crate::shared::SharedLibrary;
 use crate::{LinkError, Program};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{EXPORT_PREFIX, Form, extern_of, may_be_missing};
+use dream_obj::{Arch, EXPORT_PREFIX, Form, extern_of, may_be_missing};
 
-pub const INTERPRETER: &[u8] = b"/lib64/ld-linux-x86-64.so.2\0";
+const INTERPRETER: &[u8] = b"/lib64/ld-linux-x86-64.so.2\0";
+const INTERPRETER_ON_ARM: &[u8] = b"/lib/ld-linux-aarch64.so.1\0";
+pub fn interpreter(arch: Arch) -> &'static [u8] {
+    if arch == Arch::A64 { INTERPRETER_ON_ARM } else { INTERPRETER }
+}
 pub const LIBC: &str = "c";
 pub const ATTACH: &str = "attach";
 const START_MAIN: &str = "__libc_start_main";
 
-pub const STUB_SIZE: u64 = 8;
 pub const SLOT_SIZE: u64 = 8;
 const SYMBOL_SIZE: usize = 24;
 const RELOCATION_SIZE: usize = 24;
@@ -27,10 +30,20 @@ const SHF_ALLOC: u64 = 2;
 
 const GLOBAL_FUNCTION: u8 = 1 << 4 | 2;
 const WEAK_FUNCTION: u8 = 2 << 4 | 2;
-const R_GLOB_DAT: u64 = 6;
-const R_64: u64 = 1;
-const R_RELATIVE: u64 = 8;
-const R_TPOFF64: u64 = 18;
+
+struct Kinds {
+    slot: u64,
+    pointer: u64,
+    from_base: u64,
+    from_thread: u64,
+}
+fn kinds(arch: Arch) -> Kinds {
+    match arch {
+        Arch::X64 => Kinds { slot: 6, pointer: 1, from_base: 8, from_thread: 18 },
+        Arch::A64 => Kinds { slot: 1025, pointer: 257, from_base: 1027, from_thread: 1030 },
+        Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
+    }
+}
 
 const DT_NEEDED: u64 = 1;
 const DT_STRTAB: u64 = 5;
@@ -82,6 +95,8 @@ impl Texts {
 
 pub struct Tables {
     form: Form,
+    kinds: Kinds,
+    has_thread_slot: bool,
     texts: Vec<u8>,
     imports: Vec<(u32, bool)>,
     pub slots: Vec<Option<u32>>,
@@ -234,6 +249,8 @@ impl Tables {
         let relocated = pointers.filter(|r| form == Form::Library || matches!(r.1, Sym::Func(f) if of_import.contains_key(&f))).count();
         Ok(Tables {
             form,
+            kinds: kinds(p.target.arch),
+            has_thread_slot: form == Form::Library || p.target.arch == Arch::A64,
             texts: texts.bytes,
             imports,
             slots,
@@ -249,10 +266,10 @@ impl Tables {
     }
 
     fn relocations(&self) -> usize {
-        self.relocated + self.imports.len() + (self.form == Form::Library) as usize
+        self.relocated + self.imports.len() + self.has_thread_slot as usize
     }
     pub fn slots_size(&self) -> u64 {
-        (self.imports.len() as u64 + (self.form == Form::Library) as u64) * SLOT_SIZE
+        (self.imports.len() as u64 + self.has_thread_slot as u64) * SLOT_SIZE
     }
     pub fn thread_slot(&self, slots: u64) -> u64 {
         slots + self.imports.len() as u64 * SLOT_SIZE
@@ -293,18 +310,18 @@ impl Tables {
                 let place = homes[home as usize] + start + offset as u64;
                 let import = if let Sym::Func(f) = target { self.of_import.get(&f) } else { None };
                 let entry = match import {
-                    Some(i) => [place, (*i as u64 + 1) << 32 | R_64, addend as u64],
-                    None if self.form == Form::Library => [place, R_RELATIVE, addresses.of(target).wrapping_add_signed(addend)],
+                    Some(i) => [place, (*i as u64 + 1) << 32 | self.kinds.pointer, addend as u64],
+                    None if self.form == Form::Library => [place, self.kinds.from_base, addresses.of(target).wrapping_add_signed(addend)],
                     None => continue,
                 };
                 out.extend(entry.map(u64::to_le_bytes).concat());
             }
         }
         for i in 0..self.imports.len() as u64 {
-            out.extend([slots + i * SLOT_SIZE, (i + 1) << 32 | R_GLOB_DAT, 0].map(u64::to_le_bytes).concat());
+            out.extend([slots + i * SLOT_SIZE, (i + 1) << 32 | self.kinds.slot, 0].map(u64::to_le_bytes).concat());
         }
-        if self.form == Form::Library {
-            out.extend([self.thread_slot(slots), R_TPOFF64, 0].map(u64::to_le_bytes).concat());
+        if self.has_thread_slot {
+            out.extend([self.thread_slot(slots), self.kinds.from_thread, 0].map(u64::to_le_bytes).concat());
         }
         assert_eq!(out.len() as u64, relocations.size);
         image[at(relocations)..][..out.len()].copy_from_slice(&out);

@@ -111,7 +111,9 @@ fn shape(cx: &Cx, l: Lay) -> Option<Shape> {
     if is_record(cx, l) {
         let mut scalars = vec![];
         collect(l, 0, &mut scalars);
-        return Some(Shape { size: l.size as u32, align: l.align, is_record: true, has_gaps: has_gaps(l), narrow: None, scalars });
+        let is_packed = l.ty.as_adt().is_some_and(|(d, _)| cx.p.adts[&d].c == Some(CKind::Packed));
+        let align_of_parts = if is_packed { 1 } else { l.fields().iter().map(|f| f.lay.align).max().unwrap_or(1) };
+        return Some(Shape { size: l.size as u32, align: l.align, align_of_parts, is_record: true, has_gaps: has_gaps(l), narrow: None, scalars });
     }
     match l.comps[..] {
         [c] if l.ssa => Some(Shape::scalar(c.ty)),
