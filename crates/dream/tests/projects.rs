@@ -452,3 +452,13 @@ fn a_file_of_a_program_is_looked_at_as_a_part_of_it() {
     assert!(fixed.status.success(), "{}", String::from_utf8_lossy(&fixed.stderr));
     assert_eq!(succeeds(&dir, &["run"]), "16\n");
 }
+
+#[test]
+fn an_assert_that_is_checked_when_it_runs_is_listed() {
+    let dir = fresh("asserts");
+    std::fs::write(dir.join("main.dream"), "fn main(args: [str]) {\n    let n = args.len\n    assert n < 5\n    assert n < 9\n    assert n < 5 || n > 2\n}\n").unwrap();
+    let told = succeeds(&dir, &["check", "-O", "--emit=checks", "main.dream"]);
+    assert!(told.contains("main.dream:3:12 assert: n < 5\n") && told.contains("asserts        3 checks      2 proven      1 left"), "{told}");
+    let told = succeeds(&dir, &["build", "-O", "--emit=checks", "main.dream", "-o", "main"]);
+    assert!(told.contains("main.dream:3:12 assert: n < 5\n") && !told.contains("main.dream:4:"), "{told}");
+}

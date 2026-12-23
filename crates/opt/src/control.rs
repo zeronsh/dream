@@ -29,7 +29,7 @@ fn invoke_lead(f: &Function, cx: &ModCx, p: Block, to: Block) -> usize {
 }
 
 fn clean(body: &mut Body) -> Change {
-    let mut changed = stop_after_noreturn(body) | branches_to_checks(&mut body.f);
+    let mut changed = stop_after_noreturn(body) | branches_to_checks(&mut body.f) | cases_that_never_are(&mut body.f);
     if changed {
         body.invalidate(Change::Cfg);
     }
@@ -69,6 +69,24 @@ fn stop_after_noreturn(body: &mut Body) -> bool {
             bd.term = Term::Unreachable;
             changed = true;
         }
+    }
+    changed
+}
+
+fn cases_that_never_are(f: &mut Function) -> bool {
+    let mut changed = false;
+    for b in f.blocks.ids() {
+        let Term::Switch { val, cases, default } = f.blocks[b].term else { continue };
+        let is = |c: &&(i64, Target)| {
+            let to = &f.blocks[c.1.block];
+            to.term != Term::Unreachable || !to.insts.is_empty()
+        };
+        let kept: Vec<(i64, Target)> = f.cases[cases].iter().filter(is).copied().collect();
+        if kept.len() == cases.len() {
+            continue;
+        }
+        f.blocks[b].term = if kept.is_empty() { Term::Jump(default) } else { Term::Switch { val, cases: f.cases.extend(kept), default } };
+        changed = true;
     }
     changed
 }

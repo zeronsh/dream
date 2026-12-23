@@ -3,7 +3,7 @@ use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::{Block, BlockData, Callee, CastOp, Function, Global, Inst, InstId, Module, Order, RmwOp, Term, TrapCode, Type, Value};
 use dream_obj::EXTERN_PREFIX;
 use dream_prove::audit::{checks, code_exprs};
-use dream_thir::{FnFlavor, Program, fact};
+use dream_thir::{ExprKind, FnFlavor, Program, StmtKind, fact};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write;
@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 pub const KINDS: [(u8, &str); 5] = [(fact::IN_BOUNDS, "bounds"), (fact::NO_OVERFLOW, "overflow"), (fact::NONZERO, "zero"), (fact::SHIFT_OK, "shift"), (fact::BETWEEN_CHARS, "characters")];
-const COUNTED: [TrapCode; 4] = [TrapCode::Bounds, TrapCode::Overflow, TrapCode::DivZero, TrapCode::Shift];
+const COUNTED: [TrapCode; 5] = [TrapCode::Bounds, TrapCode::Overflow, TrapCode::DivZero, TrapCode::Shift, TrapCode::Assert];
 const COUNTS_FILE: i32 = 200;
 const EXIT: &str = "_exit";
 const WRITE: &str = "write";
@@ -27,6 +27,7 @@ fn excerpt(sources: &SourceMap, span: Span) -> String {
 pub fn unproven(p: &Program, sources: &SourceMap, all: bool) -> String {
     let mut out = String::new();
     let mut totals = [(0, 0); KINDS.len()];
+    let mut asserts = (0, 0);
     for (d, b) in p.bodies.iter_enumerated() {
         let Some(b) = b else { continue };
         if p.fns.get(&d).is_none_or(|s| s.flavor != FnFlavor::Normal) || !all && p.path(d).starts_with("std.") {
@@ -34,6 +35,17 @@ pub fn unproven(p: &Program, sources: &SourceMap, all: bool) -> String {
         }
         let mut open: Vec<(Span, String)> = vec![];
         for e in code_exprs(b) {
+            if let ExprKind::Block { stmts, .. } = b.exprs[e].kind {
+                for s in &b.stmts[stmts] {
+                    if let StmtKind::Assert { cond, .. } = s.kind {
+                        asserts.0 += 1;
+                        if !b.has_fact(cond, fact::HOLDS) {
+                            asserts.1 += 1;
+                            open.push((b.exprs[cond].span, "assert".into()));
+                        }
+                    }
+                }
+            }
             let needed = checks(b, &b.exprs[e]);
             let mut names = vec![];
             for (k, (bit, name)) in KINDS.iter().enumerate() {
@@ -54,7 +66,7 @@ pub fn unproven(p: &Program, sources: &SourceMap, all: bool) -> String {
             let _ = writeln!(out, "{} {names}: {}", place(sources, span), excerpt(sources, span));
         }
     }
-    for ((_, name), (needed, open)) in KINDS.iter().zip(totals) {
+    for (name, (needed, open)) in KINDS.iter().map(|k| k.1).zip(totals).chain([("asserts", asserts)]) {
         let _ = writeln!(out, "{name:<9} {needed:>6} checks {:>6} proven {open:>6} left", needed - open);
     }
     out
