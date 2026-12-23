@@ -6,8 +6,8 @@ use blocks.{Rule, laid_out}
 use marks.Marks
 use rules.{BLOCKS, PULL}
 use share.{
-    Share, fitting, is_fine, is_fine_or_late, is_passed_on, is_told_of, is_same_kid,
-    same_kids_same_share, share, shared, who_was_not_told_is_fine
+    Share, all_known, fitting, is_listening, is_fine, is_fine_or_late, is_passed_on, is_told_of,
+    is_same_kid, same_kids_same_share, share, shared, who_was_not_told_is_fine
 }
 use side.{Side, how_many, lists_only, only_what_changed, ready, restyle, settle}
 use tree.Tree
@@ -302,6 +302,8 @@ pub fn dress<S: Marks>(mut a: Axis<S>, t: Tree, box: usize, rule: Rule, pull: i3
     }
     assert box >= 8 implies t.owner[box / 8] < t.first.len && t.first[t.owner[box / 8]] != 0
     assert lists_only(a.share.low, t.owner, t.first)
+    assert all_known(t.owner, a.side.rules, a.side.size, a.share.pull, a.share.given)
+    assert is_listening(a.share, t.owner.len)
     assert fitting(a.share, t, a.side.rules, a.side.size)
     assert forall i in 0..t.first.len: i != box implies
         is_same_kid(
