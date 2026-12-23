@@ -367,11 +367,31 @@ impl Proof {
     }
 }
 
+const GROUP: usize = 16;
+const LARGE: usize = 400;
+
+fn large_first(sizes: &[usize]) -> Vec<Vec<usize>> {
+    let mut order: Vec<usize> = (0..sizes.len()).collect();
+    order.sort_by_key(|i| std::cmp::Reverse(sizes[*i]));
+    let mut groups: Vec<Vec<usize>> = vec![];
+    let mut size = LARGE;
+    for i in order {
+        if size >= LARGE || groups.last().is_none_or(|g| g.len() == GROUP) {
+            groups.push(vec![]);
+            size = 0;
+        }
+        groups.last_mut().unwrap().push(i);
+        size += sizes[i];
+    }
+    groups
+}
+
 pub fn prove_each<'p>(sh: &'p Shared<'p>, defs: &[DefId], options: Options, cache: Option<&dyn ProofCache>) -> (Vec<(DefId, Proof, Evidence)>, keys::Closures) {
     let owed = par_map(defs.len(), 256, |i| options.optimize || !sh.is_std(defs[i]) && sh.owes_proof(defs[i]));
     let work: Vec<DefId> = defs.iter().zip(owed).filter(|(_, owed)| *owed).map(|(d, _)| *d).collect();
     let cache = cache.filter(|_| !options.check_proofs && !work.is_empty());
     let (keys, closures) = cache.map_or_else(Default::default, |_| separately(|| keys::keys(sh, &work, options.optimize as u64)).0);
+    let groups = large_first(&work.iter().map(|d| sh.p.body(*d).map_or(0, |b| b.exprs.len())).collect::<Vec<_>>());
     let known = |prover: &mut Prover<'p>, i: usize| {
         let d = work[i];
         if sh.p.defs[d].kind == DefKind::Law && keys::rests_on_what_is_left_out(sh, d) {
@@ -388,16 +408,17 @@ pub fn prove_each<'p>(sh: &'p Shared<'p>, defs: &[DefId], options: Options, cach
         }
         (proof, None)
     };
-    let chunk = 16;
-    let results = par_map(work.len().div_ceil(chunk), 1, |i| {
+    let results = par_map(groups.len(), 1, |g| {
         let mut prover = Prover::new(sh, options);
-        let one = |i: usize| {
+        let one = |&i: &usize| {
             let ((proof, closure), reads) = separately(|| known(&mut prover, i));
-            (work[i], proof, closure.map_or(Evidence::Read(reads), Evidence::Closure))
+            (i, (work[i], proof, closure.map_or(Evidence::Read(reads), Evidence::Closure)))
         };
-        (i * chunk..work.len().min((i + 1) * chunk)).map(one).collect::<Vec<_>>()
+        groups[g].iter().map(one).collect::<Vec<_>>()
     });
-    (results.into_iter().flatten().collect(), closures)
+    let mut results: Vec<_> = results.into_iter().flatten().collect();
+    results.sort_unstable_by_key(|r| r.0);
+    (results.into_iter().map(|r| r.1).collect(), closures)
 }
 
 pub enum Evidence {
