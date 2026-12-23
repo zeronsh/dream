@@ -2,7 +2,7 @@ use std.alloc.Alloc
 use std.intrinsics.{
     atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, ptr_set, watch_table
 }
-use std.memory.power_of_two
+use std.memory.{inside, power_of_two, ready}
 use std.rt.{map_memory, report}
 
 const FARTHEST: usize = if usize.BITS == 64 { 1 << 47 } else { 1 << 31 }
@@ -41,7 +41,9 @@ fn piece_of(alike: usize) -> usize {
     piece
 }
 
-fn place_of(at: usize, make: bool, alike: usize) -> ptr<usize> {
+fn place_of(at: usize, make: bool, alike: usize) -> ptr<usize>
+    ensures result.address() == 0 || ready(result, 1) && inside(result, 1)
+{
     let table = watch_table()
     let key = at / PIECE + 1
     let first = ((key as u64 *% 0x9e37_79b9_7f4a_7c15) >> 48) as usize
