@@ -1,4 +1,4 @@
-use super::Grow;
+use super::{Binding, Grow};
 use super::scope::{Bind, State};
 use crate::helpers::helper;
 use crate::model::tree::*;
@@ -188,7 +188,7 @@ impl Grow {
             return self.leaf(ty, demand);
         }
         for _ in 0..4 {
-            let made = match self.d.weighted(&[22, 16, 8, 7, 4, 5, 44, 1, if self.f.effects.io { 7 } else { 0 }, 5]) {
+            let made = match self.d.weighted(&[22, 16, 8, 7, 4, 5, 44, 1, if self.f.effects.io { 7 } else { 0 }, 5, 3]) {
                 0 => Some(self.leaf(ty, demand)),
                 1 => self.call(ty, demand, d - 1),
                 2 => Some(self.choose(ty, demand, d - 1)),
@@ -198,6 +198,7 @@ impl Grow {
                 7 => self.replaced(ty),
                 8 => self.tasks(ty, demand, d - 1),
                 9 => self.held(ty, demand, d - 1),
+                10 => self.looping(ty, demand, d - 1),
                 _ => self.special(ty, demand, d - 1),
             };
             if let Some(e) = made
@@ -347,9 +348,41 @@ impl Grow {
 
     fn choose(&mut self, ty: &Ty, demand: bool, d: usize) -> Expr {
         let c = self.condition(d.min(2));
-        let a = self.value_block(ty, demand, d);
-        let b = self.value_block(ty, demand, d);
+        let left = self.d.below(16);
+        let mut way = |g: &mut Self, leaves: bool| match if leaves { g.scoped(|g| g.departure()) } else { None } {
+            Some(s) => Block { stmts: vec![s], tail: None },
+            None => g.value_block(ty, demand, d),
+        };
+        let a = way(self, left == 0);
+        let b = way(self, left == 1);
         node(ty, Kind::If(Box::new(c), a, Some(b)))
+    }
+
+    fn looping(&mut self, ty: &Ty, demand: bool, d: usize) -> Option<Expr> {
+        if self.p.views(ty) || self.mentions_param(ty) || self.f.calm > 0 {
+            return None;
+        }
+        let count = self.int_ty();
+        let number = |x| Box::new(node(&count, Kind::Int(x, false)));
+        let start = self.d.between(0, 5) as i128;
+        let e = node(ty, Kind::Block(self.scoped(|g| {
+            let l = g.declare(&count, Bind::Var, vec![]);
+            let local = node(&count, Kind::Local(l));
+            let init = node(&count, Kind::Int(start, true));
+            g.f.locals[l].frozen += 1;
+            let e = g.looped(Some(ty), |g, label| {
+                let last = g.scoped(|g| g.own(ty, true, 1));
+                let over = node(&Ty::Bool, Kind::Binary(BinOp::Eq, Box::new(local.clone()), number(0)));
+                let give = Block { stmts: vec![Stmt::Give(if g.d.chance(30) { label } else { None }, last)], tail: None };
+                let mut body = g.then(2, d);
+                body.stmts.insert(0, Stmt::Assign { place: local, op: Some(BinOp::Sub), value: *number(1) });
+                body.stmts.insert(0, Stmt::Expr(node(&Ty::Unit, Kind::If(Box::new(over), give, None))));
+                node(ty, Kind::LoopValue(body, label))
+            });
+            g.f.locals[l].frozen -= 1;
+            Block { stmts: vec![Stmt::Let { pat: Pat::Bind(l), ty: None, init, mutable: true, otherwise: None }], tail: Some(Box::new(e)) }
+        })));
+        Some(if demand { e } else { self.annotated(ty, e) })
     }
 
     fn inner_block(&mut self, ty: &Ty, demand: bool, d: usize) -> Expr {
@@ -363,6 +396,20 @@ impl Grow {
         node(ty, Kind::Block(b))
     }
 
+    pub fn taken_or_seen(&mut self, d: usize) -> (Expr, Vec<usize>, Binding) {
+        let whole = |l: &usize| {
+            let x = &self.f.locals[*l];
+            matches!(x.ty, Ty::Option(_) | Ty::Result(..) | Ty::Named(..) | Ty::Tuple(_) | Ty::Array(..)) && self.movable(*l) && !self.p.copies(&x.ty) && !self.p.views(&x.ty) && !x.part_of_array
+        };
+        let all: Vec<usize> = self.f.visible.iter().copied().filter(whole).collect();
+        if self.d.chance(30)
+            && let Some(l) = self.d.maybe(&all)
+        {
+            return (self.taken(l), vec![], Binding::Takes);
+        }
+        let (e, origins, _) = self.subject(d);
+        (e, origins, Binding::Views)
+    }
     pub fn subject(&mut self, d: usize) -> (Expr, Vec<usize>, bool) {
         let interesting = |t: &Ty| matches!(t, Ty::Option(_) | Ty::Result(..) | Ty::Named(..) | Ty::Tuple(_) | Ty::Int(_) | Ty::Str | Ty::Char | Ty::Array(..) | Ty::Slice(_) | Ty::Bool);
         let mut places = self.paths(false, &|t| interesting(t) && !matches!(t, Ty::Named(id, _) if *id >= super::scope::HANDLER_STATE));
@@ -385,9 +432,14 @@ impl Grow {
     }
 
     fn pick_arm(&mut self, ty: &Ty, demand: bool, d: usize) -> Option<Expr> {
-        let (e, origins, _) = self.subject(d.min(1));
+        let (e, origins, binding) = self.taken_or_seen(d.min(1));
         let subject = e.ty.clone();
-        let arms = self.arms(&subject, &origins, &mut |g| {
+        let arms = self.arms_of(&subject, &origins, binding, &mut |g| {
+            if g.d.chance(6)
+                && let Some(s) = g.scoped(|g| g.departure())
+            {
+                return Block { stmts: vec![s], tail: None };
+            }
             let e = g.own(ty, demand, d);
             g.leaving(e, ty, demand)
         });
@@ -395,16 +447,16 @@ impl Grow {
     }
 
     pub fn arms(&mut self, subject: &Ty, origins: &[usize], body: &mut dyn FnMut(&mut Self) -> Block) -> Vec<Arm> {
-        self.arms_of(subject, origins, false, body)
+        self.arms_of(subject, origins, Binding::Views, body)
     }
-    pub fn arms_of(&mut self, subject: &Ty, origins: &[usize], changing: bool, body: &mut dyn FnMut(&mut Self) -> Block) -> Vec<Arm> {
+    pub fn arms_of(&mut self, subject: &Ty, origins: &[usize], binding: Binding, body: &mut dyn FnMut(&mut Self) -> Block) -> Vec<Arm> {
         let mut arms = vec![];
         let mut open = true;
         let mut arm = |g: &mut Self, make: &mut dyn FnMut(&mut Self) -> (Pat, bool)| -> bool {
             g.scoped(|g| {
-                let before = std::mem::replace(&mut g.changing, changing);
+                let before = std::mem::replace(&mut g.binding, binding);
                 let (pat, full) = make(g);
-                g.changing = before;
+                g.binding = before;
                 let guard = if g.d.chance(12) { Some(g.calmly(|g| g.condition(1))) } else { None };
                 let full = full && guard.is_none();
                 let body = body(g);
@@ -448,9 +500,9 @@ impl Grow {
         }
         if open {
             self.scoped(|g| {
-                let before = std::mem::replace(&mut g.changing, changing);
+                let before = std::mem::replace(&mut g.binding, binding);
                 let pat = if g.d.chance(70) { Pat::Wild } else { g.bound(subject, origins) };
-                g.changing = before;
+                g.binding = before;
                 let body = body(g);
                 arms.push(Arm { pat, guard: None, body: g.outliving_the_arm(body) });
             });
@@ -542,6 +594,11 @@ impl Grow {
         if d == 0 || self.d.chance(45) {
             return if self.d.chance(20) { (Pat::Wild, true) } else { (self.bound(ty, origins), true) };
         }
+        if refutable && self.binding == Binding::Views && self.d.chance(5) && matches!(ty, Ty::Option(_) | Ty::Result(..)) && (self.p.copies(ty) || !origins.is_empty()) {
+            let l = self.declare(ty, Bind::View, origins.to_vec());
+            let n = self.d.below(2);
+            return (Pat::At(l, Box::new(self.variant_pattern(ty, n, origins).0)), false);
+        }
         if refutable
             && self.d.chance(12)
             && let Some(p) = self.alternatives(ty, origins)
@@ -602,7 +659,7 @@ impl Grow {
                 let rest = if head + back < most || matches!(ty, Ty::Slice(_)) && self.d.chance(70) { Some(self.d.chance(50)) } else { None };
                 let front: Vec<Pat> = (0..head).map(|_| self.pattern(t, origins, refutable, d - 1).0).collect();
                 let slice = Ty::Slice(t.clone());
-                let exclusive = self.changing || origins.iter().any(|l| self.f.locals[*l].writable || *l == 0 && self.f.state.is_some());
+                let exclusive = self.binding != Binding::Views || origins.iter().any(|l| self.f.locals[*l].writable || *l == 0 && self.f.state.is_some());
                 let rest = rest.map(|named| {
                     (named && !exclusive).then(|| {
                         let l = self.declare(&slice, Bind::View, origins.to_vec());
@@ -932,6 +989,12 @@ impl Grow {
                 callees.push((Callee::Function(i, args.clone()), params.iter().map(|(m, t)| (*m, t.substitute(&args))).collect(), ty.clone(), fails));
             }
         }
+        for (k, o) in self.p.operators.iter().enumerate().take(self.f.operators) {
+            if (if o.assigns { Ty::Unit } else { o.left.clone() }) == *ty && (!o.assigns || self.f.calm == 0) {
+                let mode = if o.assigns { Mode::Mut } else { Mode::Read };
+                callees.push((Callee::Operator(k), vec![(mode, o.left.clone()), (Mode::Read, o.right.clone())], ty.clone(), None));
+            }
+        }
         for s in self.f.provided.iter().chain(&self.f.effects.services).filter(|_| self.f.calm == 0) {
             for (m, method) in self.p.services[*s].methods.iter().enumerate() {
                 if method.alloc && !self.f.effects.alloc {
@@ -1189,6 +1252,13 @@ impl Grow {
                 }
             }
             Ty::Vec(t) => {
+                if self.f.effects.alloc && self.p.copies(t) && !self.p.views(t) && self.d.chance(12) {
+                    let x = self.own(t, true, d);
+                    let n = self.own(&Ty::USIZE, false, d);
+                    let n = node(&Ty::USIZE, Kind::Binary(BinOp::And, Box::new(n), Box::new(node(&Ty::USIZE, Kind::Int(7, false)))));
+                    let e = node(ty, Kind::VecRepeated(Box::new(x), Box::new(n)));
+                    return Some(if demand { e } else { self.annotated(ty, e) });
+                }
                 let roll = self.d.below(10);
                 if roll < 5 && !self.p.views(t) {
                     return self.collected(ty, t, d);

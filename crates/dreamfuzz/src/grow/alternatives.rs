@@ -1,4 +1,4 @@
-use super::Grow;
+use super::{Binding, Grow};
 use super::scope::{Bind, HANDLER_STATE};
 use crate::model::tree::{Body, Pat, Ty};
 
@@ -16,8 +16,10 @@ fn fill(p: &mut Pat, with: &Pat) {
 
 impl Grow {
     pub fn bound(&mut self, ty: &Ty, origins: &[usize]) -> Pat {
-        if !self.changing {
-            return Pat::Bind(self.declare(ty, Bind::View, origins.to_vec()));
+        match self.binding {
+            Binding::Views => return Pat::Bind(self.declare(ty, Bind::View, origins.to_vec())),
+            Binding::Takes => return Pat::Bind(self.declare(ty, Bind::Let, vec![])),
+            Binding::Changes => {}
         }
         if self.p.copies(ty) && self.d.chance(25) {
             return Pat::Bind(self.declare(ty, Bind::View, vec![]));

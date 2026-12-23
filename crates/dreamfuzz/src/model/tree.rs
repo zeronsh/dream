@@ -241,6 +241,14 @@ pub struct ConstDef {
     pub comptime: bool,
 }
 
+#[derive(Clone)]
+pub struct OperatorDef {
+    pub op: BinOp,
+    pub assigns: bool,
+    pub left: Ty,
+    pub right: Ty,
+    pub body: Function,
+}
 #[derive(Default, Clone)]
 pub struct Program {
     pub types: Vec<TypeDef>,
@@ -248,6 +256,7 @@ pub struct Program {
     pub traits: Vec<TraitDef>,
     pub impls: Vec<ImplDef>,
     pub froms: Vec<FromDef>,
+    pub operators: Vec<OperatorDef>,
     pub services: Vec<ServiceDef>,
     pub handlers: Vec<HandlerDef>,
     pub functions: Vec<Function>,
@@ -271,6 +280,8 @@ pub enum Stmt {
     For { pat: Pat, over: Over, body: Block, label: Option<usize> },
     Return(Option<Expr>),
     Break(Option<usize>),
+    Give(Option<usize>, Expr),
+    AssignParts(Vec<Expr>, Expr),
     Continue(Option<usize>),
     Fail(Expr),
     Yield(Expr),
@@ -446,6 +457,7 @@ pub enum Callee {
     Function(usize, Vec<Ty>),
     Local(usize),
     Method(usize, usize),
+    Operator(usize),
     Service(usize, usize),
     Helper(usize),
 }
@@ -599,6 +611,9 @@ pub enum Kind {
     Tuple(Vec<Expr>),
     List(Vec<Expr>),
     Repeated(Box<Expr>, usize),
+    VecRepeated(Box<Expr>, Box<Expr>),
+    LoopValue(Block, Option<usize>),
+    Items(Box<Chain>, Vec<Pat>),
     Struct(Vec<(usize, Expr)>, Option<Box<Expr>>),
     Variant(usize, Vec<Expr>),
     Some(Box<Expr>),

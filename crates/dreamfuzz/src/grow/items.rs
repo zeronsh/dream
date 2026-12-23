@@ -33,6 +33,9 @@ impl Grow {
             let grid = known() + MADE + self.d.below(MADE);
             self.p.helpers.push(grid);
         }
+        for _ in 0..self.d.below(4) {
+            self.operator_def();
+        }
         for t in 0..self.d.below(3) {
             self.trait_def(t);
         }
@@ -109,7 +112,7 @@ impl Grow {
     }
 
     fn enter(&mut self, effects: Effects, bounds: Vec<Bounds>, budget: usize) {
-        self.f = Frame { effects, bounds, budget, functions: self.p.functions.len(), traits: self.p.traits.len(), ..Frame::default() };
+        self.f = Frame { effects, bounds, budget, functions: self.p.functions.len(), operators: self.p.operators.len(), traits: self.p.traits.len(), ..Frame::default() };
     }
 
     fn param(&mut self, ty: &Ty, mode: Mode) -> ParamDef {
@@ -187,6 +190,28 @@ impl Grow {
         let n = self.d.below(3);
         let body = self.finish(ret, n, 2);
         self.done(all, ret.clone(), body, true)
+    }
+
+    fn operator_def(&mut self) {
+        let types: Vec<Ty> = (0..self.p.types.len()).filter(|t| self.p.types[*t].generics == 0).map(|t| Ty::Named(t, vec![])).collect();
+        let Some(left) = self.d.maybe(&types) else { return };
+        let right = match self.d.below(3) {
+            0 => self.scalar(),
+            1 => self.d.pick(&types),
+            _ => left.clone(),
+        };
+        let assigns = self.d.chance(40);
+        let op = self.d.pick(&[BinOp::Add, BinOp::Sub, BinOp::Mul]);
+        if !self.p.copies(&left) || self.p.views(&left) || self.p.views(&right) || self.p.operators.iter().any(|o| (o.op, o.assigns, &o.left) == (op, assigns, &left)) {
+            return;
+        }
+        self.enter(Effects::default(), vec![], 25);
+        let params = vec![self.param(&left, if assigns { Mode::Mut } else { Mode::Read }), self.param(&right, Mode::Read)];
+        let ret = if assigns { Ty::Unit } else { left.clone() };
+        let n = self.d.between(assigns as usize, 3);
+        let body = self.finish(&ret, n, 2);
+        let body = self.done(params, ret, body, true);
+        self.p.operators.push(OperatorDef { op, assigns, left, right, body });
     }
 
     fn service_def(&mut self) {
@@ -397,7 +422,7 @@ impl Grow {
                 }
                 if g.d.chance(70) {
                     let (ty, a, b, inclusive) = g.range();
-                    g.f.loops.push(None);
+                    g.f.loops.push((None, None));
                     let s = g.turning(|g| {
                         g.scoped(|g| {
                             let l = g.declare(&ty, Bind::View, vec![]);

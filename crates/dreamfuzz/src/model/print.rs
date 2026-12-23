@@ -49,6 +49,16 @@ pub fn program(p: &Program) -> String {
         x.line();
         x.out.push_str("}\n\n");
     }
+    for o in &p.operators {
+        let (name, method) = operator_trait(o.op, o.assigns);
+        let _ = write!(x.out, "impl {name}<{}> for {} {{", x.ty(&o.right), x.ty(&o.left));
+        x.depth += 1;
+        x.line();
+        x.function(method, &o.body, vec![]);
+        x.depth -= 1;
+        x.line();
+        x.out.push_str("}\n\n");
+    }
     for (i, s) in p.services.iter().enumerate() {
         x.service(i, s);
     }
@@ -192,6 +202,19 @@ fn form(f: Std, ty: &Ty) -> Form {
         Std::Sqrt => Method("sqrt"),
         Std::FloatBits => Free("float_bits_of"),
         Std::Compare => Free("compared"),
+    }
+}
+
+fn operator_trait(op: BinOp, assigns: bool) -> (&'static str, &'static str) {
+    match (op, assigns) {
+        (BinOp::Add, false) => ("Add", "add"),
+        (BinOp::Sub, false) => ("Sub", "sub"),
+        (BinOp::Mul, false) => ("Mul", "mul"),
+        (BinOp::Div, false) => ("Div", "div"),
+        (BinOp::Add, true) => ("AddAssign", "add_assign"),
+        (BinOp::Sub, true) => ("SubAssign", "sub_assign"),
+        (BinOp::Mul, true) => ("MulAssign", "mul_assign"),
+        _ => panic!("no trait stands for this operator"),
     }
 }
 
@@ -546,6 +569,22 @@ impl Printer<'_> {
                     let _ = write!(self.out, " 'l{l}");
                 }
             }
+            Stmt::Give(l, e) => {
+                self.out.push_str("break ");
+                if let Some(l) = l {
+                    let _ = write!(self.out, "'l{l} ");
+                }
+                self.expr(e, 0);
+            }
+            Stmt::AssignParts(places, e) => {
+                self.free("(", ") = ", |p| {
+                    for (i, place) in places.iter().enumerate() {
+                        p.out.push_str(if i > 0 { ", " } else { "" });
+                        p.expr(place, POSTFIX);
+                    }
+                });
+                self.expr(e, 0);
+            }
             Stmt::Continue(l) => {
                 self.out.push_str("continue");
                 if let Some(l) = l {
@@ -895,8 +934,8 @@ impl Printer<'_> {
             Kind::Moved(_) => HANDLED + 1,
             Kind::Binary(op, ..) => op.level(),
             Kind::Cast(_) => CAST,
-            Kind::Is(..) => COMPARISON,
-            Kind::If(..) | Kind::Match(..) | Kind::MatchMut(..) | Kind::Block(_) | Kind::Spawned(..) | Kind::Called { .. } => 0,
+            Kind::Is(..) | Kind::Items(..) => COMPARISON,
+            Kind::If(..) | Kind::Match(..) | Kind::MatchMut(..) | Kind::Block(_) | Kind::LoopValue(..) | Kind::Spawned(..) | Kind::Called { .. } => 0,
             Kind::ElseValue(..) | Kind::MapTasks(..) => HANDLED,
             Kind::Struct(..) | Kind::Variant(..) if self.head => 0,
             Kind::Call(callee, args, handle) => match handle {
@@ -912,7 +951,7 @@ impl Printer<'_> {
 
     fn expr(&mut self, e: &Expr, least: u8) {
         let level = self.level(e);
-        let bare = level >= least && !(self.head && matches!(level, HANDLED)) && !(self.head && matches!(e.kind, Kind::Struct(..) | Kind::Variant(..) | Kind::If(..) | Kind::Match(..) | Kind::MatchMut(..) | Kind::Block(_) | Kind::Spawned(..)));
+        let bare = level >= least && !(self.head && matches!(level, HANDLED)) && !(self.head && matches!(e.kind, Kind::Struct(..) | Kind::Variant(..) | Kind::If(..) | Kind::Match(..) | Kind::MatchMut(..) | Kind::Block(_) | Kind::LoopValue(..) | Kind::Spawned(..)));
         if !bare {
             return self.free("(", ")", |p| p.expr(e, 0));
         }
@@ -1019,6 +1058,21 @@ impl Printer<'_> {
             Kind::Repeated(e, n) => {
                 self.free("[", "", |p| p.expr(e, 0));
                 let _ = write!(self.out, "; {n}]");
+            }
+            Kind::VecRepeated(e, n) => {
+                self.free("[", "", |p| p.expr(e, 0));
+                self.free("; ", "]", |p| p.expr(n, 0));
+            }
+            Kind::LoopValue(b, label) => {
+                self.label(label);
+                self.out.push_str("loop ");
+                self.block(b);
+            }
+            Kind::Items(c, items) => {
+                self.chain(c);
+                self.out.push_str(" is [");
+                self.pats(items);
+                self.out.push(']');
             }
             Kind::Struct(given, base) => {
                 let Ty::Named(id, _) = &e.ty else { panic!("a struct literal has a struct type") };
@@ -1171,6 +1225,15 @@ impl Printer<'_> {
             Callee::Service(s, m) => {
                 let _ = write!(self.out, "S{s}.s{m}");
                 self.args(args);
+            }
+            Callee::Operator(k) => {
+                let o = &self.p.operators[*k];
+                let (Arg::Read(a) | Arg::Mut(a), Arg::Read(b)) = (&args[0], &args[1]) else { panic!("operators borrow their operands") };
+                self.out.push_str(if o.assigns { "" } else { "(" });
+                self.expr(a, POSTFIX);
+                let _ = write!(self.out, " {}{} ", o.op.text(), if o.assigns { "=" } else { "" });
+                self.expr(b, POSTFIX);
+                self.out.push_str(if o.assigns { "" } else { ")" });
             }
             Callee::Method(t, m) => {
                 let Arg::Read(receiver) = &args[0] else { panic!("trait methods borrow their receiver") };

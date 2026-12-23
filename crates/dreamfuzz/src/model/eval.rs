@@ -10,6 +10,7 @@ pub enum Ctl {
     Fail(Value),
     Return(Value),
     Break(Option<usize>),
+    Give(Option<usize>, Value),
     Continue(Option<usize>),
     Done(usize),
     Stopped,
@@ -387,6 +388,17 @@ impl<'p> Eval<'p> {
             }
             Stmt::Break(l) => return Err(Ctl::Break(*l)),
             Stmt::Continue(l) => return Err(Ctl::Continue(*l)),
+            Stmt::Give(l, e) => {
+                let v = self.expr(e)?;
+                return Err(Ctl::Give(*l, v));
+            }
+            Stmt::AssignParts(places, e) => {
+                let v = self.expr(e)?;
+                for (place, v) in places.iter().zip(v.items()) {
+                    let place = self.place(place)?;
+                    self.write(&place, v.clone());
+                }
+            }
             Stmt::Fail(e) => {
                 let e = self.expr(e)?;
                 return Err(Ctl::Fail(e));
@@ -823,6 +835,28 @@ impl<'p> Eval<'p> {
             Kind::Tuple(es) => Value::Tuple(self.exprs(es)?),
             Kind::List(es) => Value::List(self.exprs(es)?),
             Kind::Repeated(e, n) => Value::List(vec![self.expr(e)?; *n]),
+            Kind::VecRepeated(e, n) => {
+                let v = self.expr(e)?;
+                let n = self.expr(n)?.int() as usize;
+                Value::List(vec![v; n])
+            }
+            Kind::LoopValue(b, label) => loop {
+                self.burn()?;
+                match self.plain_block(b) {
+                    Err(Ctl::Give(l, v)) if l.is_none() || l == *label => break v,
+                    r => assert!(Self::looped(r, *label)?, "only `break` with a value leaves this loop"),
+                }
+            },
+            Kind::Items(c, items) => {
+                let token = self.token();
+                let mut found = vec![];
+                let r = self.chain(c, &mut |_, v| {
+                    found.push(v);
+                    if found.len() > items.len() { Err(Ctl::Done(token)) } else { Ok(()) }
+                });
+                Self::until(r, token)?;
+                Value::Bool(found.len() == items.len() && items.iter().zip(&found).all(|(p, v)| self.matches(p, v)))
+            }
             Kind::Struct(given, base) => {
                 let Ty::Named(id, _) = &e.ty else { panic!("a struct literal has a struct type") };
                 let Body::Struct(fields) = &self.p.types[*id].body else { panic!("a struct literal has a struct type") };
@@ -938,6 +972,7 @@ impl<'p> Eval<'p> {
                 let args = args.iter().map(|t| self.concrete(t)).collect();
                 self.function(&self.p.functions[*f], Bound { args, this: None }, values, None)?
             }
+            Callee::Operator(k) => self.function(&self.p.operators[*k].body, Bound::default(), values, None)?,
             Callee::Helper(h) => {
                 let mut all = values;
                 match (helper(*h).run)(&mut all) {

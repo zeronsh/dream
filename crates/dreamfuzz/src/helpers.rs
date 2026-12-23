@@ -757,5 +757,243 @@ fn told_to_a_list(xs: [u64], n: usize) -> Vec<u64>
                 Ok(list(out.into_iter().map(i128::from).collect::<Vec<i128>>()))
             }),
         },
+        Helper {
+            name: "ring_marks".into(),
+            text: "trait Folds {
+    type Sum
+    fn name() -> str
+    fn started() -> Self.Sum
+    fn folded(self, mut into: Self.Sum)
+    fn twice(self, mut into: Self.Sum) {
+        self.folded(mut into)
+        self.folded(mut into)
+    }
+}
+
+impl Folds for u64 {
+    type Sum = u64
+    fn name() -> str { \"wide\" }
+    fn started() -> u64 { 7 }
+    fn folded(self, mut into: u64) { into = into *% 31 +% self }
+}
+
+impl Folds for u8 {
+    type Sum = (u64, [u8; 3])
+    fn name() -> str { \"a\" }
+    fn started() -> (u64, [u8; 3]) { (0, [1; 3]) }
+    fn folded(self, mut into: (u64, [u8; 3])) {
+        into.0 += 1
+        into.1[(self % 3) as usize] +%= self
+    }
+    fn twice(self, mut into: (u64, [u8; 3])) { into.0 = into.0 << 1 }
+}
+
+struct Ring<T, const N: usize> { slots: [Option<T>; N], next: usize }
+
+impl<T: Copy + Folds, const N: usize> Ring<T, N> {
+    fn new() -> Ring<T, N> { Ring { slots: [None; N], next: 0 } }
+    fn put(mut self, x: T) -> Option<T> {
+        let was = self.slots[self.next % N]
+        self.slots[self.next % N] = Some(x)
+        self.next += 1
+        was
+    }
+    fn kept(self) -> T.Sum {
+        var sum = T.started()
+        for i in 0..N {
+            match self.slots[(self.next + i) % N] {
+                Some(x) if i % 2 == 0 => x.folded(mut sum)
+                Some(x) => x.twice(mut sum)
+                None => {}
+            }
+        }
+        sum
+    }
+}
+
+fn wide<T: Folds, const N: usize>(xs: [T; N]) -> usize { T.name().len * N + xs.len }
+
+fn ring_marks(xs: [u64]) -> [u64; 4] {
+    var first: Ring<u64, 3> = Ring.new()
+    var last: Ring<u8, 5> = Ring.new()
+    for x in xs { if first.put(x) is Some(y) { last.put(y as u8) } }
+    let (n, parts) = last.kept()
+    [first.kept(), n, parts[0] as u64 | parts[1] as u64 << 20 | parts[2] as u64 << 40, (wide([1u8; 5]) * 100 + wide([1u64, 2, 3])) as u64]
+}".into(),
+            params: || vec![(Mode::Read, u64s())],
+            ret: || Ty::Array(Box::new(Ty::U64), 4),
+            allocates: false,
+            run: Box::new(|v| {
+                let mut first = [None; 3];
+                let mut last = [None; 5];
+                let (mut a, mut b) = (0, 0);
+                for x in ints(&v[0]) {
+                    if let Some(y) = first[a % 3].replace(x as u64) {
+                        last[b % 5] = Some(y as u8);
+                        b += 1;
+                    }
+                    a += 1;
+                }
+                let mut sum = 7u64;
+                for i in 0..3 {
+                    for x in first[(a + i) % 3].iter().flat_map(|x| std::iter::repeat_n(*x, 1 + i % 2)) {
+                        sum = sum.wrapping_mul(31).wrapping_add(x);
+                    }
+                }
+                let (mut n, mut parts) = (0u64, [1u8; 3]);
+                for i in 0..5 {
+                    match last[(b + i) % 5] {
+                        Some(x) if i % 2 == 0 => {
+                            n += 1;
+                            parts[x as usize % 3] = parts[x as usize % 3].wrapping_add(x);
+                        }
+                        Some(_) => n <<= 1,
+                        None => {}
+                    }
+                }
+                let parts = parts.map(u64::from);
+                Ok(list([sum, n, parts[0] | parts[1] << 20 | parts[2] << 40, 1015].map(i128::from)))
+            }),
+        },
+        Helper {
+            name: "queues".into(),
+            text: "use std.collections.{Deque, MinHeap, Reverse}
+use std.btree.{BTree, SortedSet}
+
+fn queues(xs: [u32]) -> Vec<u64>
+    needs Alloc
+{
+    var line: Deque<(u32, String)> = Deque.new()
+    var seen: Set<u32> = Set.new()
+    var low: MinHeap<(Reverse<u8>, u32)> = MinHeap.new()
+    var by: BTree<u32, Vec<u32>> = BTree.new()
+    var tall: SortedSet<i16> = SortedSet.new()
+    var all: Vec<u64> = []
+    for x in xs {
+        match x % 5 {
+            0 => if line.pop_front() is Some((n, text)) { all.push(n as u64 << 8 | text.len as u64) }
+            1 => if line.pop_back() is Some((_, text)) { all.push(text.len as u64) }
+            2 => line.push_front((x, \"{x}\".to_string()))
+            _ => line.push_back((x ^ 1, \"text {x} of some length\".to_string()))
+        }
+        if !seen.insert(x % 7) {
+            seen.remove((x >> 3) % 7)
+            all.push(seen.len as u64)
+        }
+        low.push((Reverse { value: (x % 3) as u8 }, x))
+        by.update(x % 11, [], |mut known| known.push(x))
+        tall.insert((x % 64) as i16 - 32)
+    }
+    all.push(line.iter().fold(line.len as u64, |h, (n, text)| h *% 31 +% n as u64 +% text.len as u64))
+    if by.first() is Some((k, _)) {
+        let k = k
+        if by.remove(k) is Some(gone) { all.push(gone.len as u64 << 32 | k as u64) }
+    }
+    for (k, known) in by.range(2, 9) { all.push(known.iter().fold(k as u64, |h, x| h *% 31 +% x as u64)) }
+    while low.pop() is Some((Reverse { value: turn }, x)) { all.push(turn as u64 << 40 | x as u64) }
+    all.push(tall.rev().fold(tall.len as u64, |h, x| h *% 31 +% x as u64))
+    all
+}".into(),
+            params: || vec![(Mode::Read, Ty::Slice(Box::new(Ty::U32)))],
+            ret: || Ty::U64.vec(),
+            allocates: true,
+            run: Box::new(|v| {
+                let mut line: std::collections::VecDeque<(u32, usize)> = Default::default();
+                let mut seen = std::collections::BTreeSet::new();
+                let mut low = vec![];
+                let mut by: std::collections::BTreeMap<u32, Vec<u32>> = Default::default();
+                let mut tall = std::collections::BTreeSet::new();
+                let mut all: Vec<u64> = vec![];
+                for x in ints(&v[0]) {
+                    let x = x as u32;
+                    let digits = x.to_string().len();
+                    match x % 5 {
+                        0 => all.extend(line.pop_front().map(|(n, len)| (n as u64) << 8 | len as u64)),
+                        1 => all.extend(line.pop_back().map(|(_, len)| len as u64)),
+                        2 => line.push_front((x, digits)),
+                        _ => line.push_back((x ^ 1, digits + 20)),
+                    }
+                    if !seen.insert(x % 7) {
+                        seen.remove(&((x >> 3) % 7));
+                        all.push(seen.len() as u64);
+                    }
+                    low.push((std::cmp::Reverse(x % 3), x));
+                    by.entry(x % 11).or_default().push(x);
+                    tall.insert((x % 64) as i64 - 32);
+                }
+                let mixed = |start: u64, items: &mut dyn Iterator<Item = u64>| items.fold(start, |h, x| h.wrapping_mul(31).wrapping_add(x));
+                all.push(line.iter().fold(line.len() as u64, |h, (n, len)| h.wrapping_mul(31).wrapping_add(*n as u64).wrapping_add(*len as u64)));
+                all.extend(by.pop_first().map(|(k, gone)| (gone.len() as u64) << 32 | k as u64));
+                all.extend(by.range(2..9).map(|(k, known)| mixed(*k as u64, &mut known.iter().map(|x| *x as u64))));
+                low.sort();
+                all.extend(low.iter().map(|(turn, x)| (turn.0 as u64) << 40 | *x as u64));
+                all.push(mixed(tall.len() as u64, &mut tall.iter().rev().map(|x| *x as u64)));
+                Ok(list(all.into_iter().map(i128::from).collect::<Vec<i128>>()))
+            }),
+        },
+        Helper {
+            name: "looked_through".into(),
+            text: "fn largest(xs: [i32]) -> Option<i32>
+    ensures match result {
+        Some(m) => (forall x in xs: x <= m) && (exists x in xs: x == m)
+        None => xs.len == 0
+    }
+{
+    if xs.len == 0 { return None }
+    var at = 0usize
+    for i in 1..xs.len
+        invariant at < xs.len
+        invariant forall j in 0..i: xs[j] <= xs[at]
+    {
+        if xs[i] > xs[at] { at = i }
+    }
+    assert xs[at] == xs[at]
+    Some(xs[at])
+}
+
+fn in_order(xs: [i32]) -> bool
+    ensures result implies forall i, j in 0..xs.len: i <= j implies xs[i] <= xs[j]
+{
+    if xs.len == 0 { return true }
+    for i in 1..xs.len
+        invariant forall a, b in 0..i: a <= b implies xs[a] <= xs[b]
+    {
+        if xs[i - 1] > xs[i] { return false }
+    }
+    true
+}
+
+fn first_low(xs: [i32], under: i32) -> usize
+    ensures result <= xs.len
+    ensures forall x in xs[..result]: x >= under
+    ensures result < xs.len implies xs[result] < under
+{
+    var i = 0usize
+    while i < xs.len && xs[i] >= under
+        invariant i <= xs.len
+        invariant forall x in xs[..i]: x >= under
+        decreases xs.len - i
+    {
+        i += 1
+    }
+    i
+}
+
+fn looked_through(xs: [i32], under: i32) -> (Option<i32>, bool, usize, i32) {
+    let i = first_low(xs, under)
+    let low = if i < xs.len { xs[i] } else { under }
+    (largest(xs), in_order(xs), i, low)
+}".into(),
+            params: || vec![(Mode::Read, Ty::Slice(Box::new(Ty::Int(IntTy::I32)))), (Mode::Read, Ty::Int(IntTy::I32))],
+            ret: || Ty::Tuple(vec![Ty::Int(IntTy::I32).option(), Ty::Bool, Ty::USIZE, Ty::Int(IntTy::I32)]),
+            allocates: false,
+            run: Box::new(|v| {
+                let xs = ints(&v[0]);
+                let under = v[1].int();
+                let i = xs.iter().position(|x| *x < under).unwrap_or(xs.len());
+                let largest = xs.iter().max().map_or(Value::none(), |x| Value::some(Value::Int(*x)));
+                Ok(Value::Tuple(vec![largest, Value::Bool(xs.is_sorted()), count(i), Value::Int(xs.get(i).copied().unwrap_or(under))]))
+            }),
+        },
     ]
 }

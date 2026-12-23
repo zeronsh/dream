@@ -25,6 +25,7 @@ pub fn bodies(p: &mut Program) -> Vec<&mut Block> {
     all.extend(p.traits.iter_mut().flat_map(|t| &mut t.methods).filter_map(|m| m.default.as_mut()).map(|f| &mut f.body));
     all.extend(p.impls.iter_mut().flat_map(|i| &mut i.methods).flatten().map(|f| &mut f.body));
     all.extend(p.froms.iter_mut().map(|f| &mut f.body.body));
+    all.extend(p.operators.iter_mut().map(|f| &mut f.body.body));
     all.extend(p.handlers.iter_mut().flat_map(|h| &mut h.methods).map(|f| &mut f.body));
     all.extend(p.functions.iter_mut().map(|f| &mut f.body));
     all
@@ -57,7 +58,11 @@ pub fn stmt(s: &mut Stmt, v: &mut dyn Visit) {
             expr(place, v);
             expr(value, v);
         }
-        Stmt::Expr(e) | Stmt::Return(Some(e)) | Stmt::Fail(e) | Stmt::Yield(e) | Stmt::Defer(e) | Stmt::Assert(e) => expr(e, v),
+        Stmt::AssignParts(places, e) => {
+            expr(e, v);
+            places.iter_mut().for_each(|e| expr(e, v));
+        }
+        Stmt::Expr(e) | Stmt::Give(_, e) | Stmt::Return(Some(e)) | Stmt::Fail(e) | Stmt::Yield(e) | Stmt::Defer(e) | Stmt::Assert(e) => expr(e, v),
         Stmt::While { cond, body, .. } => {
             expr(cond, v);
             block(body, v);
@@ -165,7 +170,12 @@ pub fn expr(e: &mut Expr, v: &mut dyn Visit) {
             expr(a, v);
             arms(all, v);
         }
-        Kind::Block(b) => block(b, v),
+        Kind::Block(b) | Kind::LoopValue(b, _) => block(b, v),
+        Kind::VecRepeated(a, n) => {
+            expr(a, v);
+            expr(n, v);
+        }
+        Kind::Items(c, _) => chain(c, v),
         Kind::Tuple(es) | Kind::List(es) | Kind::Variant(_, es) => es.iter_mut().for_each(|e| expr(e, v)),
         Kind::Struct(given, base) => {
             given.iter_mut().for_each(|(_, e)| expr(e, v));
@@ -307,7 +317,7 @@ pub fn leaves(b: &Block) -> bool {
 }
 pub fn departs(s: &Stmt) -> bool {
     match s {
-        Stmt::Return(_) | Stmt::Fail(_) | Stmt::Break(_) | Stmt::Continue(_) => true,
+        Stmt::Return(_) | Stmt::Fail(_) | Stmt::Give(..) | Stmt::Break(_) | Stmt::Continue(_) => true,
         Stmt::Let { init, .. } => never(init),
         Stmt::Expr(e) => never(e),
         Stmt::Scope(b) => leaves(b),
@@ -340,6 +350,9 @@ impl Visit for Uses {
     fn stmt(&mut self, s: &mut Stmt) {
         if let Stmt::Assign { place: e, .. } | Stmt::For { over: Over::Exclusive(e), .. } | Stmt::Provide { borrowed: Some(e), .. } = s {
             self.changed.extend(root(e));
+        }
+        if let Stmt::AssignParts(places, _) = s {
+            self.changed.extend(places.iter().filter_map(root));
         }
     }
 }

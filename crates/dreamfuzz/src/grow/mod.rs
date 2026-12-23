@@ -19,11 +19,19 @@ pub struct Grow {
     pub handler_effects: Vec<Effects>,
     pub errors: Vec<usize>,
     pub labels: usize,
-    pub changing: bool,
+    pub binding: Binding,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Binding {
+    #[default]
+    Views,
+    Changes,
+    Takes,
 }
 
 pub fn unrepaired(seed: u64) -> Grow {
-    let mut g = Grow { d: Dice::new(seed), p: Program::default(), f: Frame::default(), handler_effects: vec![], errors: vec![], labels: 0, changing: false };
+    let mut g = Grow { d: Dice::new(seed), p: Program::default(), f: Frame::default(), handler_effects: vec![], errors: vec![], labels: 0, binding: Binding::Views };
     g.items();
     g
 }
