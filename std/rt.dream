@@ -31,7 +31,7 @@ pub fn start() { if on_wasm() { wasm.start(fn_addr(trapped)) } }
 @cold
 @noinline
 fn trapped(at: ptr<wasm.Record>) {
-    if progress().peek().status != TEST_REFUSED as usize { wasm.tell(at) }
+    if wasm.tests().status != TEST_REFUSED as usize { wasm.tell(at) }
 }
 
 @internal
@@ -538,39 +538,28 @@ fn share_points() {
     if setting("DREAM_POINTS=") is Some(text) && text.to_usize() is Some(bytes) {
         let at = sys.share_file(bytes, POINTS_FILE)
         if sys.failed(at) {
-            write_err("the counters of what the tests cover cannot be shared\n")
+            write_err("the counters of what the tests cover cannot be shared
+")
             exit(1)
         }
         cover_table().store(at as usize)
     }
 }
 
-const TESTS_WORD: usize = 248
-
-struct Progress {
-    next: usize
-    status: usize
-    passed: usize
-    failed: usize
-    refused: usize
-}
-
-fn progress() -> ptr<Progress> { thread_ptr().add(TESTS_WORD).cast<Progress>() }
-
 @internal
 @lang("rt.tests_place")
-pub fn tests_place() -> usize { progress().address() }
+pub fn tests_place() -> usize { wasm.place_of_tests() }
 
 @internal
 @lang("rt.refuse_test")
 pub fn refuse_test(why: str) {
-    addr_of(progress().place().status).store(TEST_REFUSED as usize)
+    wasm.tell_state(TEST_REFUSED)
     if !wants_json() { write_err("  refused: {why}\n") }
 }
 
 @internal
 @inline
-pub fn is_testing() -> bool { on_wasm() && progress().peek().next != 0 }
+pub fn is_testing() -> bool { on_wasm() && wasm.tests().next != 0 }
 
 @internal
 @cold
@@ -583,8 +572,7 @@ pub fn refuse(why: str) -> never {
 }
 
 fn end_test(name: str) {
-    let all = progress()
-    var now = all.load()
+    var now = wasm.tests()
     let state = now.status as u8
     now.status = TEST_WAITING as usize
     if state == TEST_WAITING { return }
@@ -595,7 +583,7 @@ fn end_test(name: str) {
     } else {
         now.failed += 1
     }
-    all.store(now)
+    wasm.keep_tests(now)
     if wants_json() {
         write_all(1, "\{")
         write_json("test", name)
@@ -612,22 +600,20 @@ fn end_test(name: str) {
 }
 
 fn run_tests_one_by_one(names: [str], run: fn(usize)) -> never {
-    let all = progress()
     let wanted = args()
-    if all.peek().next > 0 { end_test(names[all.peek().next - 1]) }
+    let last = wasm.tests().next
+    if last > 0 { end_test(names[last - 1]) }
     loop {
-        let i = all.peek().next
+        let i = wasm.tests().next
         if i >= names.len { break }
-        addr_of(all.place().next).store(i + 1)
+        wasm.begin_test(i + 1, TEST_WAITING)
         if !is_chosen(names[i], wanted) { continue }
-        let status = addr_of(all.place().status)
-        status.store(TEST_RUNNING as usize)
-        thread_ptr().add(TEST_WORD).store(status.address())
+        wasm.begin_test(i + 1, TEST_RUNNING)
         run(i)
-        if status.load() == TEST_RUNNING as usize { status.store(TEST_PASSED as usize) }
+        if wasm.tests().status == TEST_RUNNING as usize { wasm.tell_state(TEST_PASSED) }
         end_test(names[i])
     }
-    let now = all.load()
+    let now = wasm.tests()
     if now.passed + now.failed + now.refused == 0 && names.len > 0 {
         write_err("no test has this in its name; there are:\n")
         for name in names { write_err("  {name}\n") }

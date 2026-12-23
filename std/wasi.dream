@@ -280,6 +280,8 @@ fn spot(folder: usize, path: usize, is_second: bool) -> Spot {
     spot_of_name(wasm.bytes_at(into, whole_name(name, into)))
 }
 
+fn bit(flags: usize, mask: usize, to: u32) -> u32 { if flags & mask == mask { to } else { 0 } }
+
 @noinline
 fn open(folder: usize, path: usize, flags: usize) -> isize {
     const ALONE: usize = 0o200
@@ -291,9 +293,14 @@ fn open(folder: usize, path: usize, flags: usize) -> isize {
     }
     let s = spot(folder, path, false)
     if s.problem < 0 { return s.problem }
-    let bit = |mask: usize, to: u32| if flags & mask == mask { to } else { 0u32 }
-    let how = bit(0o100, 1) | bit(0o200000, 2) | bit(ALONE, 4) | bit(0o1000, 8)
-    let later = bit(0o2000, 1) | bit(0o10000, 2) | bit(0o4000, 4) | bit(0o4010000, 16)
+    let how = bit(flags, 0o100, 1) |
+        bit(flags, 0o200000, 2) |
+        bit(flags, ALONE, 4) |
+        bit(flags, 0o1000, 8)
+    let later = bit(flags, 0o2000, 1) |
+        bit(flags, 0o10000, 2) |
+        bit(flags, 0o4000, 4) |
+        bit(flags, 0o4010000, 16)
     var wanted = ~(MAY_READ | MAY_WRITE)
     if flags & 3 != 1 { wanted |= MAY_READ }
     if flags & 3 != 0 { wanted |= MAY_WRITE }
@@ -719,11 +726,22 @@ fn target_of_link(folder: usize, path: usize, into: usize, len: usize) -> isize 
     target_of_spot(spot(folder, path, false), into, len)
 }
 
-fn set_mode(result: Result<About, isize>, mode: usize, otherwise: fn() -> isize) -> isize {
+fn set_mode(result: Result<About, isize>, mode: usize) -> isize {
     match result {
         Err(problem) => problem
-        Ok(a) => if mode_of(a.kind) as usize & 0o7777 == mode { 0 } else { otherwise() }
+        Ok(a) => if mode_of(a.kind) as usize & 0o7777 == mode { 0 } else { NOT_SUPPORTED }
     }
+}
+
+fn set_mode_of_name(folder: usize, name: usize, mode: usize) -> isize {
+    let done = set_mode(about(folder, name, 0), mode)
+    if done == NOT_SUPPORTED { lacks_call() } else { done }
+}
+
+fn nanos_at(place: usize) -> Option<i64> {
+    let words = int_to_ptr<i64>(place)
+    let whole = words.load().checked_mul(SECOND as i64)?
+    whole.checked_add(words.add(1).load())
 }
 
 @noinline
@@ -731,15 +749,9 @@ fn set_times(folder: usize, path: usize, times: usize) -> isize {
     const BOTH: u32 = 5
     let s = spot(folder, path, false)
     if s.problem < 0 { return s.problem }
-    let words = int_to_ptr<i64>(times)
-    let nanos = |i: usize| {
-        words
-            .add(i)
-            .load()
-            .checked_mul(SECOND as i64)
-            .and_then(|n| n.checked_add(words.add(i + 1).load()))
+    let (Some(read), Some(written)) = (nanos_at(times), nanos_at(times + 16)) else {
+        return INVALID
     }
-    let (Some(read), Some(written)) = (nanos(0), nanos(2)) else { return INVALID }
     if read < 0 || written < 0 { return INVALID }
     as_on_linux(host_call<(usize, u32, usize, usize, i64, i64, u32), u32>(
         "path_filestat_set_times@wasi_snapshot_preview1",
@@ -883,7 +895,7 @@ pub fn call(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: 
         77 => cut(a, b)
         79 => current_folder(a, b)
         80 => enter_folder(a)
-        91 => set_mode(about_file(a), b, || NOT_SUPPORTED)
+        91 => set_mode(about_file(a), b)
         217 => read_folder(a, b, c)
         257 => open(a, b, c)
         258 => create_folder(a, b)
@@ -893,7 +905,7 @@ pub fn call(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: 
         265 => make_name(a, b, c, d)
         266 => make_link(a, b, c)
         267 => target_of_link(a, b, c, d)
-        268 => set_mode(about(a, b, 0), c, || lacks_call())
+        268 => set_mode_of_name(a, b, c)
         269 | 439 => is_there(a, b, c)
         280 => set_times(a, b, c)
         285 => allocate(a, b, c, d)

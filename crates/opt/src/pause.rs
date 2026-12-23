@@ -38,7 +38,7 @@ fn insts(f: &Function) -> impl Iterator<Item = &Inst> {
 }
 
 fn switches(f: &Function) -> bool {
-    insts(f).any(|op| matches!(op, Inst::SwitchStack { .. }))
+    insts(f).any(|op| matches!(op, Inst::SwitchStack { block: Value::NONE, .. }))
 }
 
 fn callees(f: &Function, mut each: impl FnMut(Callee)) {
@@ -354,7 +354,7 @@ impl<'a> Split<'a> {
         let f = &mut self.f;
         let place = f.blocks[b].insts.iter().position(|i| match f.insts[*i].op {
             Inst::Call(c, _) => self.pausing.is(c),
-            Inst::SwitchStack { .. } => true,
+            Inst::SwitchStack { block, .. } => block.is_none(),
             _ => false,
         });
         if let Some(k) = place {
@@ -366,7 +366,7 @@ impl<'a> Split<'a> {
             f.blocks[next] = BlockData { params: vec![], insts: rest, term, term_span, cold };
             f.blocks[b].term = Term::Jump(Target { block: next, args: Default::default() });
             f.blocks[b].term_span = f.spans[i];
-            let switched = if let Inst::SwitchStack { save, to, arg } = f.insts[i].op { Some(Switched { save, to, arg }) } else { None };
+            let switched = if let Inst::SwitchStack { save, to, arg, .. } = f.insts[i].op { Some(Switched { save, to, arg }) } else { None };
             if switched.is_some() {
                 f.blocks[b].insts.pop();
             }

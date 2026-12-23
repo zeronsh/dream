@@ -213,6 +213,9 @@ impl<'p> Shared<'p> {
 impl<'p> Shared<'p> {
     fn loses(&self, d: DefId, targs: Tys, bounds: &[Bound], seen: &mut FxHashSet<(DefId, Tys)>) -> Loses {
         let sig = self.p.fns.get(&d);
+        if sig.is_some_and(|s| s.ret == Ty::NEVER) {
+            return Loses::Nothing;
+        }
         let typed = seen.len() < MOST_FOLLOWED && (!targs.is_empty() || sig.is_some_and(|s| s.generics.params.is_empty()));
         let (targs, bounds) = if typed { (targs, bounds) } else { (&[][..], sig.map_or(&[][..], |s| &s.generics.bounds)) };
         if !seen.insert((d, targs)) {

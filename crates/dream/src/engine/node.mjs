@@ -58,8 +58,8 @@ function load() {
   let wasi
   if (WASI) {
     const preopens = { "/": "/", ".": "." }
-    wasi = new WASI({ version: "preview1", args: [file, ...args], env: { ...process.env, PWD: process.cwd() }, preopens, returnOnExit: false })
-    given[PREVIEW] = wasi.wasiImport
+    wasi = new WASI({ version: "preview1", args: [file, ...args], env: { ...process.env, PWD: process.cwd() }, preopens })
+    given[PREVIEW] = { ...wasi.wasiImport, proc_exit: code => process.exit(code) }
   }
   for (const { module: from, name, kind } of asked) {
     given[from] ??= {}

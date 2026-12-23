@@ -135,6 +135,7 @@ fn number_on_arm(number: usize) -> usize {
         260 => 54
         262 => 79
         263 => 35
+        264 => 38
         265 => 37
         266 => 36
         267 => 78
@@ -253,11 +254,7 @@ pub fn patience() -> u64 {
 
 @inline
 pub fn cycles() -> u64 {
-    if on_wasm() {
-        let word = thread_ptr().add(232)
-        word.store(word.load() +% 1)
-        return word.load() as u64
-    }
+    if on_wasm() { return wasm.count_up() }
     cycle_count()
 }
 
@@ -751,8 +748,7 @@ pub fn nanos(which: Clocks) -> u64 {
 @inline
 pub fn sleep(wait: usize, left: usize) -> isize {
     if on_wasm() {
-        let time = int_to_ptr<u64>(wait)
-        wasm.sleep(min(time.load(), 18_000_000_000) * 1_000_000_000 + time.add(1).load())
+        wasm.sleep_as_asked(wait)
         return 0
     }
     if on_windows() { return windows.sleep(wait) }

@@ -37,8 +37,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     pub fn order_table(&mut self) -> Value {
         if !self.cx.opts.ordered {
-            let none = self.b.i64(0);
-            return self.b.cast(CastOp::IntToPtr, Type::PTR, none);
+            return self.b.iconst(self.b.pointer(), 0);
         }
         let g = self.cx.global(Global { name: ORDER_TABLE.into(), zeroed: COVER_BYTES, align_log2: 6, writable: true, ..Global::default() });
         self.b.ins(Inst::GlobalAddr(g, 0))

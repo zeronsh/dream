@@ -1,0 +1,30 @@
+@trusted
+
+use std.intrinsics.addr_of_mut
+use std.memory.ready
+
+fn give_up(why: fn() -> usize) -> never { panic("given up: {why()}") }
+
+fn go_on(why: fn() -> usize) -> usize { why() }
+
+fn after_a_check(p: ptr<u64>, n: usize) -> u64
+    requires ready(p, 1)
+{
+    if n > 4 { give_up(|| n) }
+    p.load()
+}
+
+fn after_a_call(p: ptr<u64>, n: usize) -> u64
+    requires ready(p, 1)
+{
+    if n > 4 { go_on(|| n) }
+    p.load()
+}
+
+fn main()
+    needs Out
+{
+    var x = 7u64
+    let p = addr_of_mut(mut x)
+    Out.println("{after_a_check(p, 2)} {after_a_call(p, 2)}")
+}

@@ -460,7 +460,7 @@ fn stable_quicksort<T>(
     depth: u32,
     less: fn(T, T) -> bool
 )
-    requires count <= i64.MAX as usize
+    requires count <= isize.MAX as usize
     requires lent(start, count)
     requires room(space, count + SPARE)
 {
@@ -511,7 +511,7 @@ fn next_run<T, Q: Quick>(
     quick_depth: u32,
     less: fn(T, T) -> bool
 ) -> usize
-    requires n <= i64.MAX as usize
+    requires n <= isize.MAX as usize
     requires lent(p, n)
     requires room(space, n + SPARE)
     ensures result <= n
@@ -541,7 +541,7 @@ fn merge_runs<T, Q: Quick>(
     quick_depth: u32,
     less: fn(T, T) -> bool
 )
-    requires n <= i64.MAX as usize
+    requires n <= isize.MAX as usize
     requires lent(p, n)
     requires room(space, n + SPARE)
 {
@@ -587,7 +587,7 @@ fn merge_runs<T, Q: Quick>(
 
 @inline
 fn digit(key: u64, shift: u32, mask: u64) -> usize
-    ensures result <= mask as usize
+    ensures mask <= 0xffff_ffff implies result as u64 <= mask
 {
     (key >> shift & mask) as usize
 }
@@ -642,7 +642,7 @@ fn scatter<T>(
 }
 
 fn sort_piece<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: fn(T, T) -> Ordering)
-    requires n <= i64.MAX as usize
+    requires n <= isize.MAX as usize
     requires n > 0
     requires lent(p, n)
 {
@@ -702,7 +702,7 @@ fn sort_piece<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: fn(T, T)
 }
 
 fn sort_digits<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: fn(T, T) -> Ordering)
-    requires n <= i64.MAX as usize
+    requires n <= isize.MAX as usize
     requires lent(p, n)
 {
     if n <= PIECE {
@@ -759,7 +759,7 @@ fn sort_digits<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: fn(T, T
     if shift == 0 { return }
     var (start, end) = (0usize, 0usize)
     for d in 0..size {
-        let next = ends[d & 255] as usize
+        let next = min(ends[d & 255] as usize, n)
         if next - start > PIECE || end - start > 1000 {
             if end > start { sort_digits(p.add(start), end - start, space, order) }
             start = end
@@ -837,7 +837,7 @@ fn unstable_partition<T>(p: ptr<Held<T>>, n: usize, goes_left: fn(T) -> bool) ->
 
 fn heap_sort<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires lent(p, n)
-    requires n <= i64.MAX as usize
+    requires n <= isize.MAX as usize
 {
     var i = n + n / 2
     while i > 0
@@ -880,7 +880,7 @@ fn unstable_quicksort<T>(
 )
     requires lent(start, count)
     requires room(space, few<T>() + SPARE)
-    requires count <= i64.MAX as usize
+    requires count <= isize.MAX as usize
 {
     var p = start
     var n = count
@@ -927,7 +927,7 @@ fn select_with<T>(
 )
     requires lent(start, count)
     requires room(space, few<T>() + SPARE)
-    requires count <= i64.MAX as usize
+    requires count <= isize.MAX as usize
 {
     var p = start
     var n = count
@@ -969,7 +969,7 @@ fn depth_for(n: usize) -> u32 {
 }
 
 fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T, T) -> bool)
-    requires n <= i64.MAX as usize
+    requires n <= isize.MAX as usize
     requires lent(p, n)
 {
     if n <= TINY && is_copy<T>() {
@@ -989,7 +989,7 @@ fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T
 }
 
 fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T, T) -> bool)
-    requires n <= i64.MAX as usize
+    requires n <= isize.MAX as usize
     requires lent(p, n)
 {
     if n <= TINY && is_copy<T>() {
@@ -1009,7 +1009,7 @@ fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T,
 }
 
 fn sort_numbers<T>(p: ptr<Held<T>>, n: usize, order: fn(T, T) -> Ordering)
-    requires n <= i64.MAX as usize
+    requires n <= isize.MAX as usize
     requires lent(p, n)
 {
     if n < RADIX_SMALLEST || n >= u32.MAX as usize {

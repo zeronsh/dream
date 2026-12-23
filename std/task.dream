@@ -1172,11 +1172,7 @@ fn begin_with(
         addr_of(group.place().first).store(at)
         addr_of(group.place().live).store(group.peek().live + 1)
     }
-    let info = int_to_ptr<usize>(info_at)
-    info.store(code)
-    info.add(1).store(env)
-    info.add(2).store(group.address())
-    info.add(3).store(extra)
+    int_to_ptr<[usize; 4]>(info_at).store([code, env, group.address(), extra])
     let me = pausing(current()).address()
     addr_of(l.place().others).store(l.peek().others + 1)
     push_front(addr_of(l.place().ready), me)
@@ -1189,11 +1185,11 @@ fn begin_with(
 
 fn enter_task(at: usize) -> usize {
     let f = fiber_at(at)
-    let info = int_to_ptr<usize>(f.peek().outcome)
-    call_code(info.load(), info.add(1).load())
+    let [code, env, group_at, _] = int_to_ptr<[usize; 4]>(f.peek().outcome).load()
+    call_code(code, env)
     let l = active_loop()
-    if info.add(2).load() != 0 {
-        let group = int_to_ptr<Group>(info.add(2).load())
+    if group_at != 0 {
+        let group = int_to_ptr<Group>(group_at)
         let (next, previous) = (f.peek().group_next, f.peek().group_previous)
         if previous == 0 {
             addr_of(group.place().first).store(next)

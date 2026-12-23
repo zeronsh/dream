@@ -1,0 +1,17 @@
+const FAR: usize = if usize.BITS == 64 { 1 << 62 } else { 1 << 30 }
+const WORD: u32 = usize.BITS / 8
+const PAGE: usize = if WORD > 100 { 0 } else { 4096 }
+
+fn within(n: usize) -> usize
+    requires n <= FAR
+{
+    n / PAGE
+}
+
+fn few(n: u16) -> usize { within(n as usize) }
+
+fn main()
+    needs Out
+{
+    Out.println("{few(60000)} {WORD >= 4}")
+}

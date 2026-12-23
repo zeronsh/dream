@@ -1,7 +1,8 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, host_call, int_to_ptr, memory_grow, memory_size, on_wasm, on_web, ptr_set,
-    size_of, slice_from_raw, slice_ptr, str_bytes, switch_stack, thread_ptr, trap
+    size_of, slice_from_raw, slice_ptr, str_bytes, thread_ptr, trap
 }
+use std.memory.{aligned, mine, ready}
 use std.rt.{c_bytes, is_testing, out_of_memory, panic, refuse, text_of_system, write_pending_output}
 use std.traits.{max, min}
 
@@ -16,8 +17,8 @@ const NO_SUCH_FILE: isize = -9
 const WRITE_WORD: usize = 1
 const OTHER_WORD: usize = 6
 const SCRATCH_START_WORD: usize = 11
-const SCRATCH_HALF_WORD: usize = 12
-const SCRATCH_END_WORD: usize = 2
+const MIDDLE_WORD: usize = 12
+const END_WORD: usize = 2
 const LIMIT_WORD: usize = 5
 const PENDING_WORD: usize = 7
 const FREE_WORD: usize = 226
@@ -26,6 +27,7 @@ const SAID_WORD: usize = 227
 @internal
 pub const ROOM_FOR_TEXTS: usize = 4194304
 
+const CYCLES_WORD: usize = 232
 const PROCESS_WORD: usize = 254
 const LAST_STACK: usize = 16384
 const TELLER_WORD: usize = 224
@@ -48,6 +50,39 @@ fn has_failed(at: usize) -> bool { at == usize.MAX }
 @internal
 pub fn memory() -> (u64, u64) {
     ((MOST_PAGES * PAGE) as u64, (memory_size() * PAGE) as u64)
+}
+
+@internal
+pub struct Tests {
+    pub next: usize
+    pub status: usize
+    pub passed: usize
+    pub failed: usize
+    pub refused: usize
+}
+
+const TESTS_WORD: usize = 248
+const TEST_WORD: usize = 9
+
+fn kept_tests() -> ptr<Tests> { thread_ptr().add(TESTS_WORD).cast<Tests>() }
+
+@internal
+pub fn place_of_tests() -> usize { kept_tests().address() }
+
+@internal
+pub fn tests() -> Tests { kept_tests().load() }
+
+@internal
+pub fn keep_tests(now: Tests) { kept_tests().store(now) }
+
+@internal
+pub fn tell_state(state: u8) { addr_of(kept_tests().place().status).store(state as usize) }
+
+@internal
+pub fn begin_test(next: usize, state: u8) {
+    addr_of(kept_tests().place().next).store(next)
+    tell_state(state)
+    thread_ptr().add(TEST_WORD).store(addr_of(kept_tests().place().status).address())
 }
 
 struct Run {
@@ -133,7 +168,13 @@ fn take(size: usize, wipes: bool) -> usize {
 }
 
 @internal
-pub fn map(bytes: usize, wipes: bool) -> isize {
+pub fn map(bytes: usize, wipes: bool) -> isize
+    ensures result < 0 && result > -4096 ||
+        aligned<usize>(result as usize) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), bytes) &&
+            ready(int_to_ptr<u8>(result as usize), bytes)
+{
     if bytes > isize.MAX as usize { return NONE_LEFT }
     let size = rounded(max(bytes, 1))
     let at = take(size, wipes)
@@ -165,7 +206,13 @@ fn grow_in_place(at: usize, more: usize) -> bool {
 }
 
 @internal
-pub fn move_mapping(at: usize, old: usize, new: usize) -> isize {
+pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
+    ensures result < 0 && result > -4096 ||
+        aligned<usize>(result as usize) &&
+            result != 0 &&
+            mine(int_to_ptr<u8>(result as usize), new) &&
+            ready(int_to_ptr<u8>(result as usize), new)
+{
     if new > isize.MAX as usize { return NONE_LEFT }
     let (had, wanted) = (rounded(old), rounded(new))
     if wanted < had { unmap(at + wanted, had - wanted) }
@@ -205,8 +252,8 @@ pub fn start(trapped: usize) {
     words.add(WRITE_WORD).store(scratch)
     words.add(OTHER_WORD).store(scratch + ROOM_FOR_TEXTS)
     words.add(SCRATCH_START_WORD).store(scratch)
-    words.add(SCRATCH_END_WORD).store(scratch + 2 * ROOM_FOR_TEXTS - 65536)
-    words.add(SCRATCH_HALF_WORD).store(scratch + ROOM_FOR_TEXTS)
+    words.add(END_WORD).store(scratch + 2 * ROOM_FOR_TEXTS - 65536)
+    words.add(MIDDLE_WORD).store(scratch + ROOM_FOR_TEXTS)
 }
 
 @internal
@@ -214,7 +261,7 @@ pub fn start(trapped: usize) {
 pub fn is_for_texts(at: usize) -> bool {
     let words = thread_ptr()
     let start = words.add(SCRATCH_START_WORD).load()
-    at >= start && at - start < 2 * (words.add(SCRATCH_HALF_WORD).load() - start)
+    at >= start && at - start < 2 * (words.add(MIDDLE_WORD).load() - start)
 }
 
 const CURRENT_WORD: usize = 3
@@ -229,6 +276,19 @@ const UNUSED_WORD: usize = 245
 const ANSWERED_WORD: usize = 246
 const LAST_ANSWERED_WORD: usize = 247
 const FOREVER: u64 = 0xffff_ffff_ffff_ffff
+
+@internal
+pub fn count_up() -> u64 {
+    let word = thread_ptr().add(CYCLES_WORD)
+    word.store(word.load() +% 1)
+    word.load() as u64
+}
+
+@internal
+pub fn sleep_as_asked(wait: usize) {
+    let time = int_to_ptr<u64>(wait)
+    sleep(min(time.load(), 18_000_000_000) * 1_000_000_000 + time.add(1).load())
+}
 
 @internal
 pub fn sleep(time: u64) {
@@ -263,7 +323,7 @@ fn wait_for_page(time: u64) {
     words.add(LIMIT_WORD).store(words.add(FLOOR_WORD).load())
     words.add(CURRENT_WORD).store(0)
     words.add(LOOP_WORD).store(0)
-    switch_stack(words.add(HOST_WORD), 0, 0)
+    host_call<(ptr<usize>,), ()>("stack.leave@wasm", (words.add(HOST_WORD),))
     words.add(LIMIT_WORD).store(limit)
     words.add(CURRENT_WORD).store(current)
     words.add(LOOP_WORD).store(tasks)
@@ -400,7 +460,7 @@ fn free_ticket(t: ptr<Ticket>) {
 pub fn is_room_left(at: usize, more: usize) -> bool {
     let words = thread_ptr()
     let start = words.add(SCRATCH_START_WORD).load()
-    let half = words.add(SCRATCH_HALF_WORD).load()
+    let half = words.add(MIDDLE_WORD).load()
     if !is_for_texts(at) { return true }
     let end = half + (half - start)
     let room = (if at < half { half } else { end }) - at

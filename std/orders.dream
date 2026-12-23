@@ -1070,7 +1070,7 @@ fn cell(e: ptr<Engine>, at: usize) -> ptr<Cell> {
     let key = at >> 2
     let cells = int_to_ptr<Cell>(e.address() + CELLS_AT)
     let run = e.peek().run
-    var i = (key *% 0x9e37_79b9_7f4a_7c15 >> 40) % MOST_CELLS
+    var i = (key as u64 *% 0x9e37_79b9_7f4a_7c15 >> 40) as usize % MOST_CELLS
     for _ in 0..MOST_CELLS {
         let c = cells.add(i)
         if c.peek().run != run {
@@ -1232,7 +1232,7 @@ fn join_tasks(into: ptr<u16>, other: ptr<u16>) {
 fn task_cell(e: ptr<Engine>, key: usize) -> ptr<TaskCell> {
     let cells = int_to_ptr<TaskCell>(e.address() + TASK_CELLS_AT)
     let run = e.peek().run
-    var i = (key *% 0x9e37_79b9_7f4a_7c15 >> 40) % MOST_CELLS
+    var i = (key as u64 *% 0x9e37_79b9_7f4a_7c15 >> 40) as usize % MOST_CELLS
     for _ in 0..MOST_CELLS {
         let c = cells.add(i)
         if c.peek().run != run {
@@ -2308,7 +2308,7 @@ fn explore_together(e: ptr<Engine>, code: usize, arg: usize, shown: Shown) {
     loop {
         var status = 0i32
         let place = addr_of_mut(mut status)
-        let child = sys.wait_for_child(0xffff_ffff_ffff_ffff, place.address())
+        let child = sys.wait_for_child(usize.MAX, place.address())
         if child == INTERRUPTED { continue }
         if child < 0 { break }
         if place.load() == 0 { continue }

@@ -380,8 +380,8 @@ impl<'p> Ops<'p> {
         if let Some(b) = self.sh.p.body(d)
             && b.value.0.is_some()
             && b.exprs.len() < if matches!(self.bare(ty).kind(), TyKind::Array(..) | TyKind::Slice(_)) { TABLE } else { 24 }
-            && self.depth < 4
-            && b.exprs.iter().all(|e| matches!(e.kind, ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Binary(..) | ExprKind::Unary(..) | ExprKind::Cast(_) | ExprKind::Const(..) | ExprKind::Block { .. } | ExprKind::Comptime(_) | ExprKind::Coerce(..) | ExprKind::Array(_) | ExprKind::VecLit(_) | ExprKind::Repeat(..) | ExprKind::Adt { base: ExprId::NONE, .. }))
+            && self.depth < 8
+            && b.exprs.iter().all(|e| matches!(e.kind, ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Binary(..) | ExprKind::Unary(..) | ExprKind::Cast(_) | ExprKind::Const(..) | ExprKind::Block { .. } | ExprKind::If { .. } | ExprKind::Comptime(_) | ExprKind::Coerce(..) | ExprKind::Array(_) | ExprKind::VecLit(_) | ExprKind::Repeat(..) | ExprKind::Adt { base: ExprId::NONE, .. }))
         {
             let mut fr = Frame::new(d, b, targs);
             self.depth += 1;

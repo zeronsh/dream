@@ -3,8 +3,8 @@ use std.fmt.{Debug, Display, Fmt}
 use std.alloc.empty_cache
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, atomic_store, c_call, call_addr, fn_addr,
-    foreign_closure, foreign_pointer, int_to_ptr, on_arm, on_macos, on_windows, ptr_cast, slice_from_raw,
-    slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, zeroed
+    foreign_closure, foreign_pointer, int_to_ptr, on_arm, on_macos, on_windows, ptr_cast,
+    slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, zeroed
 }
 use std.memory.agreed
 use std.option.Option
@@ -312,7 +312,9 @@ pub struct Thrown {
 }
 
 impl Thrown {
-    pub fn message(self) -> str from self { str_from_bytes(self.text[..self.len.min(MOST_THROWN)]) }
+    pub fn message(self) -> str from self {
+        str.from_utf8_prefix(self.text[..self.len.min(MOST_THROWN)])
+    }
 }
 
 impl Debug for Thrown {
@@ -390,7 +392,9 @@ foreign "c"
 @inline
 pub fn region() -> Arena { Arena {} }
 
-foreign "dream" needs () {
+foreign "dream"
+    needs ()
+{
     fn failed(at: ptr<u8>, len: usize)
     fn thrown() -> i32
     fn problem(at: ptr<u8>, most: usize) -> usize

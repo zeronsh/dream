@@ -14,6 +14,7 @@ use dream_thir::order;
 use dream_thir::*;
 
 const ENTRY_STACK_WORD: i32 = 10;
+const WAIT_FOR_HOST: &str = "stack.leave@wasm";
 const CPU_FEATURES_WORD: i32 = 16;
 const EVERY_APPLE_PROCESSOR: i64 = 1 << 3 | 1 << 4 | 1 << 6 | 1 << 7;
 
@@ -851,6 +852,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let given: Vec<Value> = words.iter().flat_map(|w| self.value(*w).to_vec()).collect();
         if self.b.dead() {
             return self.dead_place(l);
+        }
+        if name.as_str() == WAIT_FOR_HOST {
+            let nothing = self.b.iconst(self.b.word(), 0);
+            let to = self.b.pointer_at(nothing);
+            let nothing = self.b.wide(nothing);
+            self.b.ins(Inst::SwitchStack { save: given[0], to, arg: nothing, block: Value::NONE });
+            return Place::Val(Vals::of(&[]));
         }
         self.call_import(name, &given, l)
     }

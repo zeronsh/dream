@@ -147,10 +147,10 @@ fn stacks_in_short_words(m: &mut Module) {
     }
     for f in m.bodies.iter_mut().flatten() {
         each_inst(f, |f, i, insts| match f.insts[i].op {
-            Inst::SwitchStack { save, to, arg } => {
+            Inst::SwitchStack { save, to, arg, block } => {
                 let half = before(f, i, insts, Inst::Cast(CastOp::Trunc, Type::I32, arg), Some(Type::I32));
                 let arg = before(f, i, insts, Inst::Cast(CastOp::Zext, Type::I64, half), Some(Type::I64));
-                f.insts[i].op = Inst::SwitchStack { save, to, arg };
+                f.insts[i].op = Inst::SwitchStack { save, to, arg, block };
             }
             Inst::Store(code, image, at, mem) if matches!(f.def_inst(code), Some(Inst::FuncAddr(w)) if on_stacks.contains(&w)) => {
                 f.insts[i].op = Inst::Store(code, image, at / 2, mem);
