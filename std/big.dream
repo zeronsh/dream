@@ -12,9 +12,9 @@ pub struct Natural {
 
 const TEXT_IN_HALVES: usize = 30
 const PARSE_IN_HALVES: usize = 60
-const GCD_IN_HALVES: usize = 150
+const GCD_IN_HALVES: usize = 2000
 const WIDE_TURN: usize = 64
-const HALVES_BY_WORDS: usize = 4800
+const HALVES_BY_WORDS: usize = 25600
 
 @noinline
 fn below_zero() -> never { panic("a natural number is never less than zero") }
