@@ -1,0 +1,79 @@
+#![cfg(target_os = "linux")]
+
+use dream_ir::{FuncId, MachineOp};
+use dream_x64::{Asm, Reg, RegSet, interrupt};
+use std::process::Command;
+
+fn disassemble(name: &str, bytes: &[u8]) -> Option<Vec<String>> {
+    let path = std::env::temp_dir().join(format!("dream-x64-interrupt-{name}-{}", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    let out = Command::new("objdump").args(["-D", "-b", "binary", "-m", "i386:x86-64", "-M", "intel", "--no-show-raw-insn"]).arg(&path).output();
+    std::fs::remove_file(&path).unwrap();
+    let Ok(out) = out else {
+        eprintln!("objdump not found, skipping");
+        return None;
+    };
+    let text = String::from_utf8(out.stdout).unwrap();
+    Some(text.lines().filter_map(|l| l.split_once(":\t")).map(|(_, i)| i.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|i| i != "nop" && !i.starts_with("nop ")).collect())
+}
+
+#[test]
+fn instructions_of_the_machine() {
+    use MachineOp::*;
+    let cases: [(MachineOp, u32, &str); 20] = [
+        (In8, 0, "in al,dx;movzx eax,al"),
+        (In16, 0, "in ax,dx;movzx eax,ax"),
+        (In32, 0, "in eax,dx"),
+        (Out8, 0, "mov eax,ecx;out dx,al"),
+        (Out16, 0, "mov eax,ecx;out dx,ax"),
+        (Out32, 0, "mov eax,ecx;out dx,eax"),
+        (ReadControl, 3, "mov rax,cr3"),
+        (WriteControl, 4, "mov cr4,rdx"),
+        (ReadSpecific, 0, "mov ecx,edx;rdmsr;shl rdx,0x20;or rax,rdx"),
+        (WriteSpecific, 0, "mov rax,rcx;mov ecx,edx;mov rdx,rax;shr rdx,0x20;wrmsr"),
+        (LoadInterrupts, 0, "lidt [rdx]"),
+        (LoadSegments, 0, "lgdt [rdx]"),
+        (LoadTask, 0, "ltr edx"),
+        (ForgetPage, 0, "invlpg BYTE PTR [rdx]"),
+        (CpuId, 1, "mov eax,edx;mov rsi,rbx;cpuid;mov eax,ebx;mov rbx,rsi"),
+        (Allow, 0, "sti"),
+        (Forbid, 0, "cli"),
+        (ReadFlags, 0, "pushf;pop rax"),
+        (Halt, 0, "hlt"),
+        (AllowAndHalt, 0, "sti;hlt"),
+    ];
+    for (op, n, want) in cases {
+        let mut a = Asm::new();
+        a.machine(op, n);
+        let Some(got) = disassemble(&op.to_string(), &a.buf) else { return };
+        assert_eq!(got.join(";"), want, "{op}");
+    }
+}
+
+#[test]
+fn an_entry_restores_what_the_function_it_calls_changes() {
+    let kept = |clobbers: &[Reg], gets_code, wide| disassemble("entry", &interrupt::entry(FuncId(0), RegSet::of(clobbers).bits(), gets_code, wide).bytes);
+    let Some(small) = kept(&[Reg::RCX], false, false) else { return };
+    let block = "mov rax,QWORD PTR [rax+0x748]";
+    assert_eq!(
+        small,
+        [
+            "push rax", "push rcx", "push rdi", "mov rax,QWORD PTR fs:0x0", "push rax", block, "mov QWORD PTR fs:0x0,rax", "sub rsp,0x8", "lea rdi,[rsp+0x28]", small[9].as_str(),
+            "add rsp,0x8", "pop rax", "mov QWORD PTR fs:0x0,rax", "pop rdi", "pop rcx", "pop rax", "iretq",
+        ]
+    );
+    assert!(small[9].starts_with("call"));
+    for wide in [false, true] {
+        for gets_code in [false, true] {
+            let all = kept(&(0..64).map(Reg).collect::<Vec<_>>(), gets_code, wide).unwrap();
+            let count = |start: &str| all.iter().filter(|l| l.starts_with(start)).count();
+            assert_eq!(count("push "), 10);
+            assert_eq!(count("pop "), 10);
+            let (registers, named) = if wide { (32, "zmm") } else { (16, "ymm") };
+            assert_eq!(all.iter().filter(|l| l.starts_with("vmovups") && l.contains(named)).count(), 2 * registers);
+            assert_eq!(count("kmovq") > 0, wide);
+            assert_eq!(all.iter().any(|l| l == "mov rsi,QWORD PTR [rdi-0x8]"), gets_code);
+            assert_eq!(all.iter().any(|l| l == "lea rsp,[rsp+0x8]"), gets_code);
+        }
+    }
+}

@@ -80,7 +80,7 @@ fn walks_with(f: &Function, p: Value, counter: Value) -> Option<u32> {
 }
 fn ends_by_count(f: &Function, block: Block, counter: Value) -> bool {
     let ops = || f.blocks[block].insts.iter().map(|i| &f.insts[*i].op);
-    let leaves = |op: &Inst| op.may_trap() || matches!(op, Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. });
+    let leaves = |op: &Inst| op.may_trap() || matches!(op, Inst::Call(..) | Inst::Syscall(_) | Inst::Machine(..) | Inst::SwitchStack { .. });
     ops().any(|op| matches!(op, Inst::Load(_, p, ..) | Inst::Store(_, p, ..) if walks_with(f, *p, counter).is_some())) && !ops().any(leaves)
 }
 fn is_direct(f: &Function, block: Block, counter: Value) -> bool {

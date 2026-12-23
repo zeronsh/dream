@@ -794,6 +794,11 @@ impl P {
             "cmpxchg" => CmpXchg(v!(), v!(,), v!(,), ord!()),
             "fence" => Fence(ord!()),
             "syscall" => Syscall(self.val_list(f, fix)?),
+            "machine" => {
+                let op = sub!(MachineOp);
+                let n = self.int()?;
+                Machine(op, n as u32, v!(,), v!(,))
+            }
             "prefetch" => Prefetch(v!()),
             "cyclecount" => CycleCount,
             "pause" => Pause,

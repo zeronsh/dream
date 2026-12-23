@@ -85,7 +85,7 @@ fn world(f: &Function, n: &Nest, top: LoopId) -> Option<World> {
                     }
                 }
                 Inst::Cast(CastOp::UiToFp | CastOp::SiToFp, _, a) if f.ty(a) == Type::I64 => limit = FLOAT_LIMIT,
-                Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. } => return None,
+                Inst::Call(..) | Inst::Syscall(_) | Inst::Machine(..) | Inst::SwitchStack { .. } => return None,
                 _ => {}
             }
         }

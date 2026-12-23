@@ -44,6 +44,9 @@ pub fn function(m: &Module, f: &Function) -> Result<(), String> {
     if f.attrs.own_stack && entry != [Type::I64, Type::I64] && entry != [Type::I64, f.pointer()] {
         return Err("a function that brings its own stack takes an address and the end of the stack".into());
     }
+    if f.sig.conv == Conv::Interrupt && f.answers_interrupt().is_none() {
+        return Err("a function that the machine enters only calls another one with what it was given".into());
+    }
     if f.attrs.block.is_some_and(|op| op.sig() != f.sig) {
         return Err("a function that stands for a block operation has other parameters or results".into());
     }
@@ -323,6 +326,10 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             same(a, b)
         }
         Syscall(l) => want((1..=7).contains(&l.len()) && f.vals[l].iter().all(|v| t(*v) == Type::I64 || t(*v).is_ptr()), "syscall operands"),
+        Machine(_, _, a, b) => {
+            i64_(a)?;
+            i64_(b)
+        }
         SwitchStack { save, to, arg, block } => {
             ptr(save)?;
             ptr(to)?;

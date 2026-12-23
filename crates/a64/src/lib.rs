@@ -4,6 +4,7 @@ pub mod decode;
 mod forms;
 pub mod imm;
 mod insts;
+pub mod interrupt;
 pub mod op;
 
 pub use abi::{Reg, RegSet};

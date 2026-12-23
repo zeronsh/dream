@@ -142,6 +142,7 @@ pub trait Control<M: Machine> {
     fn jump_key(&mut self, c: M::Case, ty: Type, key: i64, cc: Cc, l: Label);
     fn jump_table(&mut self, c: M::Case, ty: Type, min: i64, range: i64, default: Label, table: impl Iterator<Item = Label>);
     fn syscall(&mut self, args: List<Value>, result: Value);
+    fn privileged(&mut self, op: MachineOp, n: u32, args: [Value; 2], result: Value);
     fn switch_stack(&mut self, vals: [Value; 4], result: Value);
     fn thread_ptr(&mut self, v: Value);
     fn cycle_count(&mut self, v: Value);

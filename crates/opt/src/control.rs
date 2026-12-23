@@ -562,7 +562,7 @@ pub fn thread_edges(f: &mut Function, cfg: &Cfg, whole: bool) -> bool {
             if !depends || cfg.preds[b].len() < 2 || bd.insts.len() > MAX_THREADED || bd.insts.len() > budget {
                 continue;
             }
-            let copyable = |i: &InstId| !matches!(f.insts[*i].op, Inst::Call(..) | Inst::SwitchStack { .. } | Inst::Syscall(_) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..));
+            let copyable = |i: &InstId| !matches!(f.insts[*i].op, Inst::Call(..) | Inst::SwitchStack { .. } | Inst::Syscall(_) | Inst::Machine(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..));
             if !bd.insts.iter().all(copyable) || cfg.preds[b].iter().any(|p| cfg.dominates(b, *p)) || stores_then_selects(f, cfg, b) {
                 continue;
             }

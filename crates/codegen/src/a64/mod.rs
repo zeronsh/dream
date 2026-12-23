@@ -54,6 +54,7 @@ pub enum Op {
     Syscall,
     Machine,
     MachineOnStack,
+    Privileged,
     SwitchStack,
     Exclusive,
     FillLines,
@@ -283,7 +284,7 @@ impl Machine for A64 {
         match i.op {
             Op::Plain => i.has(SETS),
             Op::Carry => true,
-            Op::Call | Op::CallInd | Op::Syscall | Op::SwitchStack | Op::Exclusive | Op::FillLines | Op::CopyLines | Op::Machine | Op::MachineOnStack => true,
+            Op::Call | Op::CallInd | Op::Syscall | Op::Privileged | Op::SwitchStack | Op::Exclusive | Op::FillLines | Op::CopyLines | Op::Machine | Op::MachineOnStack => true,
             _ => false,
         }
     }
@@ -301,13 +302,13 @@ impl Machine for A64 {
     }
     fn clobbers(i: &MInst) -> RegSet {
         match i.op {
-            Op::Syscall => RegSet(0xffff).minus(RegSet(1)),
+            Op::Syscall | Op::Privileged => RegSet(0xffff).minus(RegSet(1)),
             Op::SwitchStack => Self::CALLER_SAVED,
             _ => RegSet::default(),
         }
     }
     fn effects(i: &MInst) -> Effects {
-        let heavy = matches!(i.op, Op::Call | Op::CallInd | Op::Syscall | Op::SwitchStack);
+        let heavy = matches!(i.op, Op::Call | Op::CallInd | Op::Syscall | Op::Privileged | Op::SwitchStack);
         Effects {
             reads: heavy || i.has(MInst::READS),
             writes: heavy || i.has(MInst::WRITES),

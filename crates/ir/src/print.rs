@@ -113,6 +113,7 @@ impl FnCtx<'_> {
             CmpXchg(p, e, n, o) => format!("cmpxchg {p}, {e}, {n} {o}"),
             Fence(o) => format!("fence {o}"),
             Syscall(a) => format!("syscall({})", self.vals(a)),
+            Machine(o, n, a, b) => format!("machine.{o} {n}, {a}, {b}"),
             Prefetch(a) => format!("prefetch {a}"),
             CycleCount => "cyclecount".into(),
             Pause => "pause".into(),

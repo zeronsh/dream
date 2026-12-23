@@ -62,7 +62,7 @@ pub fn effect_of(f: &Function, op: &Inst) -> Effect {
         Inst::MemCopy(d, s, n, _) | Inst::MemMove(d, s, n, _) => Effect::Access([at(d, len(n), true), at(s, len(n), false)]),
         Inst::MemSet(d, _, n, _) => Effect::Access([at(d, len(n), true), None]),
         Inst::MemEq(a, b, n) | Inst::MemCmp(a, b, n) => Effect::Access([at(a, len(n), false), at(b, len(n), false)]),
-        Inst::Call(..) | Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..) | Inst::Fence(_) | Inst::Syscall(_) | Inst::SwitchStack { .. } => Effect::Opaque,
+        Inst::Call(..) | Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..) | Inst::Fence(_) | Inst::Syscall(_) | Inst::Machine(..) | Inst::SwitchStack { .. } => Effect::Opaque,
         _ => Effect::None,
     }
 }
@@ -100,6 +100,10 @@ impl<'a> Alias<'a> {
                         if block.is_some() {
                             a.capture(block);
                         }
+                    }
+                    Inst::Machine(_, _, x, y) => {
+                        a.capture(x);
+                        a.capture(y);
                     }
                     Inst::Syscall(_) => {}
                     _ => {}

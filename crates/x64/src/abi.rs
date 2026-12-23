@@ -91,6 +91,8 @@ pub const INT_RETS: [Reg; 8] = [Reg::RAX, Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX
 pub const VEC_RETS: [Reg; 8] = VEC_ARGS;
 pub const CHAIN_INT_ARGS: [Reg; Conv::CHAIN_WORDS] = [Reg::RBX, Reg::R14, Reg::R12, Reg::R13, Reg::RDI, Reg::RSI, Reg::R8, Reg::R9, Reg::R10, Reg::R11, Reg::RDX];
 pub const CTX: Reg = Reg::R15;
+pub const MACHINE_ARGS: [Reg; 2] = [Reg::RDX, Reg::RCX];
+pub const MACHINE_CLOBBERS: RegSet = RegSet::of(&[Reg::RAX, Reg::RCX, Reg::RDX, Reg::RSI]);
 pub const CALLEE_SAVED: RegSet = RegSet::of(&[Reg::RBX, Reg::RBP, Reg::R12, Reg::R13, Reg::R14, Reg::R15]);
 pub const CALLER_SAVED: RegSet = RegSet((1 << Reg::COUNT) - 1 & !CALLEE_SAVED.0 & !(1 << 4));
 

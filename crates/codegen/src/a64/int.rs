@@ -88,6 +88,7 @@ impl Isel<'_, A64> {
             Addr { base, index, scale, disp } => self.addr(r, base, index, scale, disp),
             Call(callee, args) => self.call_inst(i, callee, args),
             Syscall(l) => self.syscall(r, l),
+            Machine(op, n, a, b) => self.privileged(op, n, [a, b], r),
             BlackBox(a) => {
                 for k in 0..self.parts_of(self.ty(a)) {
                     let d = self.part(r, k);
@@ -211,6 +212,16 @@ impl Isel<'_, A64> {
             let d = self.reg(r);
             self.add_imm(8, d, u, o as i64);
         }
+    }
+    fn privileged(&mut self, op: MachineOp, n: u32, args: [Value; 2], r: Value) {
+        let mut uses = vec![];
+        for (v, p) in args.into_iter().zip([R::X0, R::X1]).take(op.takes()) {
+            let x = self.reg(v);
+            uses.push(Opnd::fixed(x, p));
+        }
+        let d = self.reg(r);
+        let i = MInst { flags: EVERYTHING, sub: op as u8, imm: n as i32, ..MInst::new(Op::Privileged, 8) };
+        self.push(i, &[Opnd::fixed(d, R::X0)], &uses);
     }
     fn syscall(&mut self, r: Value, l: List<Value>) {
         const ARGS: [R; 7] = [R::X8, R::X0, R::X1, R::X2, R::X3, R::X4, R::X5];

@@ -29,7 +29,7 @@ pub fn store(i: &MInst, cpu: &Cpu) -> Option<Cost> {
     (i.op == Op::Store).then(|| cpu.cost(if is_vector_access(i) { Kind::VStore } else { Kind::Store }, Width::B16))
 }
 pub fn latency(i: &MInst, cpu: &Cpu) -> u32 {
-    let serial = matches!(i.op, Op::Syscall | Op::Call | Op::CallInd | Op::SwitchStack);
+    let serial = matches!(i.op, Op::Syscall | Op::Privileged | Op::Call | Op::CallInd | Op::SwitchStack);
     let work = cost(i, cpu).map_or(0, |c| c.latency as u32) + load(i, cpu).map_or(0, |l| l.1);
     work + if serial { SERIAL } else { 0 }
 }

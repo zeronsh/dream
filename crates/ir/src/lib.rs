@@ -246,7 +246,7 @@ ops! {
         Shift = "shift", Cast = "cast", StackOverflow = "stackoverflow", OutOfMemory = "oom", Expect = "expect", Panic = "panic",
     }
 }
-ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", System = "system", Wasm = "wasm", Chain = "chain" } }
+ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", System = "system", Wasm = "wasm", Chain = "chain", Interrupt = "interrupt" } }
 impl Conv {
     pub const CHAIN_STACK: u32 = 256;
     pub const CHAIN_WORDS: usize = 11;
@@ -270,6 +270,34 @@ impl Conv {
 impl Default for Conv {
     fn default() -> Conv {
         Conv::Dream
+    }
+}
+pub const BLOCK_OF_INTERRUPTS_WORD: usize = 233;
+ops! {
+    pub enum MachineOp {
+        In8 = "in8", In16 = "in16", In32 = "in32", Out8 = "out8", Out16 = "out16", Out32 = "out32",
+        ReadControl = "readcr", WriteControl = "writecr", ReadSpecific = "rdmsr", WriteSpecific = "wrmsr",
+        LoadInterrupts = "lidt", LoadSegments = "lgdt", LoadTask = "ltr", ForgetPage = "invlpg", CpuId = "cpuid",
+        Allow = "sti", Forbid = "cli", ReadFlags = "pushf", Halt = "hlt", AllowAndHalt = "stihlt",
+        ReadSystem = "mrs", WriteSystem = "msr", System = "sys", AllowOnArm = "daifclr", ForbidOnArm = "daifset",
+        Wait = "wfi", SyncData = "dsb", OrderData = "dmb", SyncInstructions = "isb", CallHypervisor = "hvc", CallMonitor = "smc",
+    }
+}
+impl MachineOp {
+    pub fn is_of_arm(self) -> bool {
+        self >= MachineOp::ReadSystem
+    }
+    pub fn takes(self) -> usize {
+        use MachineOp::*;
+        match self {
+            Out8 | Out16 | Out32 | WriteSpecific | CpuId | CallHypervisor | CallMonitor => 2,
+            In8 | In16 | In32 | WriteControl | ReadSpecific | LoadInterrupts | LoadSegments | LoadTask | ForgetPage | WriteSystem | System => 1,
+            ReadControl | Allow | Forbid | ReadFlags | Halt | AllowAndHalt | ReadSystem | AllowOnArm | ForbidOnArm | Wait | SyncData | OrderData | SyncInstructions => 0,
+        }
+    }
+    pub fn gives(self) -> bool {
+        use MachineOp::*;
+        matches!(self, In8 | In16 | In32 | ReadControl | ReadSpecific | CpuId | ReadFlags | ReadSystem | CallHypervisor | CallMonitor)
     }
 }
 ops! { pub enum Hint { None = "", Likely = "likely", Unlikely = "unlikely" } }
@@ -363,6 +391,7 @@ pub enum Inst {
     CmpXchg(Value, Value, Value, Order),
     Fence(Order),
     Syscall(List<Value>),
+    Machine(MachineOp, u32, Value, Value),
     Prefetch(Value),
     Pause,
     CycleCount,
@@ -613,7 +642,7 @@ impl Inst {
         use Inst::*;
         match self {
             Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..)
-            | AtomicRmw(..) | CmpXchg(..) | Fence(_) | Syscall(_) | Prefetch(_) | Pause | BlackBox(_) | SwitchStack { .. }
+            | AtomicRmw(..) | CmpXchg(..) | Fence(_) | Syscall(_) | Machine(..) | Prefetch(_) | Pause | BlackBox(_) | SwitchStack { .. }
             | Check(..) | Ck(..) | Assume(_) | Valid(..) | CycleCount => true,
             Load(_, _, _, m) => m.has(Mem::VOLATILE),
             _ => false,
@@ -631,11 +660,11 @@ impl Inst {
     }
     pub fn reads_mem(&self) -> bool {
         use Inst::*;
-        matches!(self, Load(..) | MaskLoad(..) | MemCopy(..) | MemMove(..) | MemEq(..) | MemCmp(..) | Call(..) | AtomicLoad(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | SwitchStack { .. } | Fence(_))
+        matches!(self, Load(..) | MaskLoad(..) | MemCopy(..) | MemMove(..) | MemEq(..) | MemCmp(..) | Call(..) | AtomicLoad(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | Machine(..) | SwitchStack { .. } | Fence(_))
     }
     pub fn writes_mem(&self) -> bool {
         use Inst::*;
-        matches!(self, Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | SwitchStack { .. } | Fence(_))
+        matches!(self, Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | Machine(..) | SwitchStack { .. } | Fence(_))
     }
 }
 
@@ -650,6 +679,14 @@ pub fn classes_disjoint(classes: &IndexVec<AliasId, AliasClass>, a: AliasId, b: 
 impl Function {
     pub const ENTRY: Block = Block(0);
     pub const LARGEST_FRAME: u64 = (1 << 30) - (1 << 26);
+    pub fn answers_interrupt(&self) -> Option<FuncId> {
+        let [b] = &self.blocks.raw[..] else { return None };
+        let [i] = b.insts[..] else { return None };
+        let Inst::Call(Callee::Func(target), given) = self.insts[i].op else { return None };
+        let word = |k: usize| self.sig.params.get(k).is_none_or(|p| p.ty == Type::I64 && p.flags == 0);
+        let is_plain = (1..=2).contains(&b.params.len()) && word(0) && word(1) && self.sig.rets.is_empty();
+        (is_plain && self.vals[given] == b.params[..] && matches!(b.term, Term::Ret(l) if l.is_empty())).then_some(target)
+    }
     pub fn frame_never_fits(&self) -> bool {
         self.slots.iter().map(|s| s.size as u64 + (1 << s.align_log2)).sum::<u64>() > Self::LARGEST_FRAME
     }
@@ -750,7 +787,7 @@ impl Function {
             Shuffle(a, _, m) => ResultTys::one(t(a).scalar().vec(self.consts[m].len() as u32)),
             AtomicRmw(_, _, v, _) => ResultTys::one(t(v)),
             CmpXchg(_, e, ..) => ResultTys::two(t(e), Type::B1),
-            Syscall(_) | CycleCount | SwitchStack { .. } => ResultTys::one(Type::I64),
+            Syscall(_) | Machine(..) | CycleCount | SwitchStack { .. } => ResultTys::one(Type::I64),
             Check(..) | Assume(_) | Valid(..) | Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | AtomicStore(..) | Fence(_) | Prefetch(_) | Pause | Nop => ResultTys::none(),
             Call(..) => return None,
         })
@@ -862,7 +899,7 @@ pub fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List
     match op {
         Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Fence(_) | CycleCount | Pause | Nop => {}
         Bin(_, a, b) | Cmp(_, a, b) | Fcmp(_, a, b) | Ck(_, a, b) | Ovf(_, a, b) | MulWide(_, a, b) | Store(a, b, ..) | MaskLoad(_, a, b, ..)
-        | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | Digest(_, a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) | Valid(a, b, _) => {
+        | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | Digest(_, a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) | Valid(a, b, _) | Machine(_, _, a, b) => {
             f(a);
             f(b);
         }

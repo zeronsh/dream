@@ -92,6 +92,7 @@ pub enum Op {
     Syscall,
     Machine,
     MachineOnStack,
+    Privileged,
     Xchg,
     Xadd,
     CmpXchg,
@@ -260,7 +261,7 @@ impl Machine for X64 {
         use Op::*;
         match i.op {
             Alu | Carry | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp => true,
-            Call | CallInd | Syscall | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack | Mfence | Machine | MachineOnStack => true,
+            Call | CallInd | Syscall | Privileged | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack | Mfence | Machine | MachineOnStack => true,
             Bmi3 => i.vop == vop::ANDN,
             BmiShift => matches!(i.vop, vop::BZHI | vop::BEXTR),
             _ => false,
@@ -281,13 +282,14 @@ impl Machine for X64 {
     fn clobbers(i: &MInst) -> RegSet {
         match i.op {
             Op::Syscall => RegSet::of(regs([R::RCX, R::R11])),
+            Op::Privileged => RegSet(dream_x64::abi::MACHINE_CLOBBERS.bits()).minus(RegSet::of(regs([R::RAX]))),
             Op::SwitchStack => Self::CALLER_SAVED,
             _ => RegSet::default(),
         }
     }
     fn effects(i: &MInst) -> Effects {
         use Op::*;
-        let locked = matches!(i.op, Xchg | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | Mfence | SwitchStack | Syscall | Call | CallInd);
+        let locked = matches!(i.op, Xchg | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | Mfence | SwitchStack | Syscall | Privileged | Call | CallInd);
         let writes = locked || i.has(MInst::WRITES) || matches!(i.op, Store | StoreImm | MAlu | MAluImm | VStore | RepMovs | RepStos);
         let reads = locked || i.has(MInst::READS) || i.has(MInst::HAS_MEM) && i.op != Lea || matches!(i.op, RepMovs | Div1);
         Effects { reads, writes, barrier: locked || i.has(MInst::EFFECT) || matches!(i.op, TrapIf | Args | Rdtsc | BlackBox | Prefetch | Pause) }

@@ -406,7 +406,7 @@ impl Flow {
                     guaranteed = true;
                     break 'body;
                 }
-                if f.insts[i].op.may_trap() || matches!(f.insts[i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. }) {
+                if f.insts[i].op.may_trap() || matches!(f.insts[i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::Machine(..) | Inst::SwitchStack { .. }) {
                     break 'body;
                 }
             }

@@ -204,7 +204,7 @@ pub fn store(i: &MInst, cpu: &Cpu) -> Option<Cost> {
 }
 
 pub fn latency(i: &MInst, cpu: &Cpu) -> u32 {
-    let serial = matches!(i.op, Op::Syscall | Op::Call | Op::CallInd | Op::Xchg | Op::Xadd | Op::CmpXchg | Op::LockAlu | Op::LockAluImm | Op::RmwLoop | Op::Mfence | Op::Rdtsc | Op::SwitchStack | Op::RepMovs | Op::RepStos);
+    let serial = matches!(i.op, Op::Syscall | Op::Privileged | Op::Call | Op::CallInd | Op::Xchg | Op::Xadd | Op::CmpXchg | Op::LockAlu | Op::LockAluImm | Op::RmwLoop | Op::Mfence | Op::Rdtsc | Op::SwitchStack | Op::RepMovs | Op::RepStos);
     let work = cost(i, cpu).map_or(FREE as u32, |c| c.latency as u32) + load(i, cpu).map_or(0, |l| l.1);
     work + if serial { SERIAL } else { 0 }
 }

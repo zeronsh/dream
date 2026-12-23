@@ -26,7 +26,7 @@ opcodes! {
     Ld8 Ld16 Ld32 Ld64 LdN Ldx8 Ldx32 Ldx64
     St8 St16 St32 St64 StN Stx8 Stx32 Stx64 MaskLd MaskSt
     MemCopy MemMove MemSet MemEq MemCmp
-    Rmw CmpXchg Syscall CycleCount SwitchStack
+    Rmw CmpXchg Syscall Machine CycleCount SwitchStack
     VAdd VSub VAnd VOr VXor VAndNot VEq VSgt VUMin VUMax VShuf VMask VSplat VFAdd VFSub VFMul
     Jmp Back Jnz Jz JEq JNe JUlt JUle JEqI JNeI JUltI JUgtI JSlt JSle JSltI JSgtI
     Switch Table
@@ -1145,6 +1145,9 @@ impl Dec<'_> {
             Syscall(l) => {
                 let w = self.arg_words(&f.vals[l]);
                 self.op(Opc::Syscall, 0, d, w, 0);
+            }
+            Machine(..) => {
+                self.op(Opc::Machine, 0, d, 0, 0);
             }
             CycleCount => {
                 self.op(Opc::CycleCount, 0, d, 0, 0);

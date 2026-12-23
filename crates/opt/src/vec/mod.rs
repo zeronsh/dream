@@ -92,7 +92,7 @@ fn openings(f: &Function, n: &Nest) -> Vec<Opening> {
 }
 
 fn never_vectorized(f: &Function, b: Block) -> bool {
-    !matches!(f.blocks[b].term, Term::Jump(_) | Term::Br { .. }) || f.blocks[b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. }))
+    !matches!(f.blocks[b].term, Term::Jump(_) | Term::Br { .. }) || f.blocks[b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::Machine(..) | Inst::SwitchStack { .. }))
 }
 
 pub fn open_nests(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {

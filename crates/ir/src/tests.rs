@@ -226,3 +226,32 @@ fn the_second_half_of_an_access_at_the_last_offset_stays_in_place() {
     assert_eq!(text.matches("+ 2147483640").count(), 2, "{text}");
     assert_eq!(text.matches("+ 16").count(), 2, "{text}");
 }
+
+const HANDLER: &str = r#"
+func @tick(v0: i64) {
+b0:
+  v1 = machine.in8 0, v0, v0
+  v2 = machine.stihlt 0, v1, v1
+  v3 = machine.mrs 16912, v2, v2
+  ret
+}
+
+func @entry(v0: i64) interrupt {
+b0:
+  call @tick(v0)
+  ret
+}
+"#;
+
+#[test]
+fn the_entry_of_an_interrupt_only_calls() {
+    let m = parse::parse_module(HANDLER).unwrap();
+    verify::module(&m).unwrap();
+    assert_eq!(m.to_string(), parse::parse_module(&m.to_string()).unwrap().to_string());
+    let entry = m.bodies[m.find("entry").unwrap()].as_ref().unwrap();
+    assert_eq!(entry.answers_interrupt(), m.find("tick"));
+    for (from, to) in [("  call @tick(v0)\n  ret", "  ret"), ("  call @tick(v0)\n  ret", "  call @tick(v0)\n  call @tick(v0)\n  ret"), ("(v0: i64) interrupt", "(v0: i64, v1: i64) interrupt")] {
+        let m = parse::parse_module(&HANDLER.replace(from, to)).unwrap();
+        assert!(verify::module(&m).is_err(), "{to}");
+    }
+}

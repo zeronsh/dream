@@ -21,8 +21,8 @@ mod spill;
 mod timing;
 mod x64;
 
-use dream_cpu::{Cpu, Features};
-use dream_ir::{FuncId, Function, Module};
+use dream_cpu::{Cpu, Feature, Features};
+use dream_ir::{Conv, FuncId, Function, Module};
 use dream_obj::{Arch, Code, Target};
 use machine::Machine;
 use mir::MFunc;
@@ -68,6 +68,14 @@ pub fn expand(f: &Function, cx: &Ctx) -> Option<Function> {
 
 pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
     assert_eq!(cx.cpu.arch, cx.target.arch, "{} is no CPU of {}", cx.cpu.name, cx.target);
+    if f.sig.conv == Conv::Interrupt {
+        let target = f.answers_interrupt().expect("the verifier has seen that it only calls");
+        let clobbers = (cx.clobbers)(target).unwrap_or(u64::MAX);
+        return match cx.target.arch {
+            Arch::A64 => dream_a64::interrupt::entry(target, clobbers),
+            _ => dream_x64::interrupt::entry(target, clobbers, f.sig.params.len() > 1, cx.cpu.features.has(Feature::Avx512f)),
+        };
+    }
     match cx.target.arch {
         Arch::X64 => compile_with::<x64::X64>(m, id, f, cx),
         Arch::A64 => compile_with::<a64::A64>(m, id, f, cx),

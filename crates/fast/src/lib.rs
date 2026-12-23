@@ -32,6 +32,13 @@ pub fn compile(m: &Module, id: FuncId, f: &Function) -> Code {
 }
 
 pub fn compile_for(target: Target, m: &Module, id: FuncId, f: &Function) -> Code {
+    if f.sig.conv == Conv::Interrupt {
+        let target_of_entry = f.answers_interrupt().expect("the verifier has seen that it only calls");
+        return match target.arch {
+            Arch::A64 => dream_a64::interrupt::entry(target_of_entry, u64::MAX),
+            _ => dream_x64::interrupt::entry(target_of_entry, u64::MAX, f.sig.params.len() > 1, false),
+        };
+    }
     match target.arch {
         Arch::X64 => compile_with::<x64::X64>(m, id, f, target),
         Arch::A64 => compile_with::<a64::A64>(m, id, f, target),
@@ -401,6 +408,7 @@ where
             }
             Fence(o) => self.fence(o),
             Syscall(l) => self.syscall(l, v),
+            Machine(op, n, a, b) => self.privileged(op, n, [a, b], v),
             Prefetch(p) => self.prefetch(p),
             Pause => self.pause(),
             CycleCount => self.cycle_count(v),

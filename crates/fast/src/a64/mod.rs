@@ -663,6 +663,12 @@ impl Control<A64> for Compiler64<'_> {
         self.bury_args(vals);
         self.define(result, Reg::X0);
     }
+    fn privileged(&mut self, op: MachineOp, n: u32, args: [Value; 2], result: Value) {
+        self.fixed_args(&args, &[Reg::X0, Reg::X1], 0xffff);
+        self.a.machine(op, n);
+        self.bury_args(&args);
+        self.define(result, Reg::X0);
+    }
     fn switch_stack(&mut self, vals: [Value; 4], result: Value) {
         let moves = vals[3].is_some();
         let vals = &vals[..if moves { 4 } else { 3 }];

@@ -26,7 +26,7 @@ const FRESH_CLASSES: usize = 256;
 fn weight(f: &Function, i: InstId) -> usize {
     match f.insts[i].op {
         Inst::Iconst(..) | Inst::Fconst(..) | Inst::Vconst(..) | Inst::Addr { .. } | Inst::SlotAddr(..) | Inst::GlobalAddr(..) | Inst::Assume(_) | Inst::Valid(..) | Inst::Nop | Inst::Cast(CastOp::PtrToInt | CastOp::IntToPtr, ..) => 0,
-        Inst::Call(..) | Inst::Syscall(_) => 8,
+        Inst::Call(..) | Inst::Syscall(_) | Inst::Machine(..) => 8,
         Inst::Ck(..) => 2,
         _ => 1,
     }
@@ -175,7 +175,7 @@ pub fn slanted_nests(f: &mut Function, known: &mut Known) -> bool {
 fn slanted(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Block, usize)> {
     let shape = n.shape[l].as_ref().filter(|x| !x.innermost && !n.cold.contains(x.header.0 as usize))?;
     let blocks = &n.loops.loops[l].blocks;
-    let plain = |b: &Block| matches!(f.blocks[*b].term, Term::Jump(_) | Term::Br { .. }) && !f.blocks[*b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. }));
+    let plain = |b: &Block| matches!(f.blocks[*b].term, Term::Jump(_) | Term::Br { .. }) && !f.blocks[*b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::Machine(..) | Inst::SwitchStack { .. }));
     if !blocks.iter().all(plain) {
         return None;
     }
@@ -222,7 +222,7 @@ fn unfold(f: &mut Function, n: &Nest, l: LoopId, at: Block, k: usize, is_known: 
 fn is_plain(f: &Function, blocks: &[Block]) -> bool {
     let suits = |i: &InstId| {
         let node = &f.insts[*i];
-        !matches!(node.op, Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. }) && (node.first.is_none() || !f.ty(node.first).is_vector())
+        !matches!(node.op, Inst::Call(..) | Inst::Syscall(_) | Inst::Machine(..) | Inst::SwitchStack { .. }) && (node.first.is_none() || !f.ty(node.first).is_vector())
     };
     blocks.iter().all(|b| matches!(f.blocks[*b].term, Term::Jump(_) | Term::Br { .. }) && f.blocks[*b].insts.iter().all(suits))
 }
@@ -264,7 +264,7 @@ fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bo
                 continue;
             };
             let vector = insts().any(|i| f.insts[*i].first.is_some() && f.ty(f.insts[*i].first).is_vector());
-            let calls = insts().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_))) || n.loops.loops[l].blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Invoke { .. }));
+            let calls = insts().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::Machine(..))) || n.loops.loops[l].blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Invoke { .. }));
             let limit = if is_rare {
                 0
             } else if calls {
@@ -389,7 +389,7 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) 
         return 1;
     }
     let insts: Vec<InstId> = lp.blocks.iter().flat_map(|b| f.blocks[*b].insts.iter().copied()).filter(|i| !matches!(f.insts[*i].op, Inst::Check(..)) || !removed.contains(i)).collect();
-    if insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) | Inst::Check(..) | Inst::Ck(..))) {
+    if insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..) | Inst::Syscall(_) | Inst::Machine(..) | Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) | Inst::Check(..) | Inst::Ck(..))) {
         return 1;
     }
     let size: usize = insts.iter().map(|i| weight(f, *i)).sum();

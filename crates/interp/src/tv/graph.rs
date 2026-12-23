@@ -651,7 +651,7 @@ impl Run<'_, '_> {
                 n.results().zip(r).for_each(|(v, t)| self.set(v, t));
                 return;
             }
-            Syscall(_) | CycleCount | BlackBox(_) | SwitchStack { .. } | AtomicLoad(..) | AtomicStore(..) | AtomicRmw(..) | CmpXchg(..) | Fence(_) => {
+            Syscall(_) | Machine(..) | CycleCount | BlackBox(_) | SwitchStack { .. } | AtomicLoad(..) | AtomicStore(..) | AtomicRmw(..) | CmpXchg(..) | Fence(_) => {
                 match n.op {
                     AtomicLoad(ty, ..) => self.range_of(a[0], ty, false),
                     AtomicStore(v, ..) => self.range_of(a[1], f.ty(v), true),
@@ -666,7 +666,7 @@ impl Run<'_, '_> {
                 visit_direct(&mut shape, |v| *v = Value(0));
                 let kind = match n.op {
                     Syscall(_) => Eff::Syscall,
-                    CycleCount | BlackBox(_) | SwitchStack { .. } => Eff::Opaque(shape),
+                    CycleCount | BlackBox(_) | Machine(..) | SwitchStack { .. } => Eff::Opaque(shape),
                     _ => Eff::Atomic(shape),
                 };
                 let mut args = operands.clone();

@@ -4,7 +4,7 @@ use crate::obj::{Code, Label, Reloc, RelocKind, RelocTarget, Target};
 use crate::insts::Encode;
 use crate::op::{self, Access, Cond, Extend, Mem, Width};
 use dream_base::Span;
-use dream_ir::{Conv, Sym, TrapCode};
+use dream_ir::{Conv, MachineOp, Sym, TrapCode};
 
 const UNBOUND: u32 = u32::MAX;
 const NEVER: usize = usize::MAX;
@@ -209,6 +209,32 @@ impl Asm {
     fn sym(&mut self, w: u32, kind: RelocKind, target: RelocTarget, addend: i64) {
         self.word(w);
         self.relocs.push(Reloc { offset: self.pos() - 4, kind, target, addend });
+    }
+    pub fn machine(&mut self, op: MachineOp, n: u32) {
+        use MachineOp::*;
+        self.word(match op {
+            ReadSystem => 0xd530_0000 | (n & 0x7fff) << 5,
+            WriteSystem => 0xd510_0000 | (n & 0x7fff) << 5,
+            System => 0xd508_0000 | (n & 0x3fff) << 5,
+            AllowOnArm => 0xd503_40ff | (n & 15) << 8,
+            ForbidOnArm => 0xd503_40df | (n & 15) << 8,
+            Wait => 0xd503_207f,
+            SyncData => 0xd503_309f | (n & 15) << 8,
+            OrderData => 0xd503_30bf | (n & 15) << 8,
+            SyncInstructions => 0xd503_3fdf,
+            CallHypervisor => 0xd400_0002,
+            CallMonitor => 0xd400_0003,
+            _ => panic!("`{op}` is no instruction of ARM"),
+        });
+    }
+    pub fn system_into(&mut self, d: Reg, register: u32) {
+        self.word(0xd530_0000 | register << 5 | d.enc());
+    }
+    pub fn system_from(&mut self, s: Reg, register: u32) {
+        self.word(0xd510_0000 | register << 5 | s.enc());
+    }
+    pub fn eret(&mut self) {
+        self.word(0xd69f_03e0);
     }
     pub fn bl_sym(&mut self, s: Sym) {
         self.sym(0x9400_0000, RelocKind::Branch26, RelocTarget::Sym(s), 0);

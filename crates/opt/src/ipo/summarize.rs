@@ -177,7 +177,7 @@ pub fn weight(op: &Inst) -> u32 {
         Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | Nop | Assume(_) | Valid(..) => 0,
         Cast(CastOp::Trunc | CastOp::Bitcast | CastOp::PtrToInt | CastOp::IntToPtr, ..) => 0,
         Call(_, l) => 4 + l.len,
-        Syscall(_) | SwitchStack { .. } => 12,
+        Syscall(_) | Machine(..) | SwitchStack { .. } => 12,
         MemCopy(..) | MemMove(..) | MemSet(..) | MemEq(..) | MemCmp(..) => 4,
         Bin(o, ..) if o.is_div() => 4,
         Check(..) | Ck(..) => 2,

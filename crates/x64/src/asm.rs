@@ -2,7 +2,7 @@ use crate::abi::Reg;
 use crate::obj::{Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT};
 pub use crate::obj::{Label, Tail};
 use dream_base::{FxHashMap, Span};
-use dream_ir::{FuncId, Sym, TrapCode, Type};
+use dream_ir::{FuncId, MachineOp, Sym, TrapCode, Type};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -1326,6 +1326,36 @@ impl Asm {
     }
     pub fn pause(&mut self) {
         self.bytes(&[0xf3, 0x90]);
+    }
+    pub fn machine(&mut self, op: MachineOp, n: u32) {
+        use MachineOp::*;
+        let code: &[u8] = match op {
+            In8 => &[0xec, 0x0f, 0xb6, 0xc0],
+            In16 => &[0x66, 0xed, 0x0f, 0xb7, 0xc0],
+            In32 => &[0xed],
+            Out8 => &[0x89, 0xc8, 0xee],
+            Out16 => &[0x89, 0xc8, 0x66, 0xef],
+            Out32 => &[0x89, 0xc8, 0xef],
+            ReadControl => &[0x0f, 0x20, 0xc0 | (n as u8 & 7) << 3],
+            WriteControl => &[0x0f, 0x22, 0xc2 | (n as u8 & 7) << 3],
+            ReadSpecific => &[0x89, 0xd1, 0x0f, 0x32, 0x48, 0xc1, 0xe2, 0x20, 0x48, 0x09, 0xd0],
+            WriteSpecific => &[0x48, 0x89, 0xc8, 0x89, 0xd1, 0x48, 0x89, 0xc2, 0x48, 0xc1, 0xea, 0x20, 0x0f, 0x30],
+            LoadInterrupts => &[0x0f, 0x01, 0x1a],
+            LoadSegments => &[0x0f, 0x01, 0x12],
+            LoadTask => &[0x0f, 0x00, 0xda],
+            ForgetPage => &[0x0f, 0x01, 0x3a],
+            CpuId => &[0x89, 0xd0, 0x48, 0x89, 0xde, 0x0f, 0xa2, 0x89, [0xc0, 0xd8, 0xc8, 0xd0][n as usize & 3], 0x48, 0x89, 0xf3],
+            Allow => &[0xfb],
+            Forbid => &[0xfa],
+            ReadFlags => &[0x9c, 0x58],
+            Halt => &[0xf4],
+            AllowAndHalt => &[0xfb, 0xf4],
+            _ => panic!("`{op}` is no instruction of x86-64"),
+        };
+        self.bytes(code);
+    }
+    pub fn iretq(&mut self) {
+        self.bytes(&[0x48, 0xcf]);
     }
     pub fn rdtsc(&mut self) {
         self.bytes(&[0x0f, 0x31]);

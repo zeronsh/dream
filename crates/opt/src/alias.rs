@@ -264,6 +264,7 @@ impl<'a> Pointers<'a> {
                         p.capture(v);
                     }
                     Inst::SwitchStack { save, to, arg, block } => [save, to, arg, block].into_iter().filter(|v| v.is_some()).for_each(|v| p.capture(v)),
+                    Inst::Machine(_, _, a, b) => [a, b].into_iter().for_each(|v| p.capture(v)),
                     Inst::Syscall(l) => f.vals[l].iter().for_each(|v| p.capture(*v)),
                     Inst::Call(c, l) => p.capture_args(f, c, l),
                     _ => {}
