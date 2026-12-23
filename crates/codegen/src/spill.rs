@@ -441,7 +441,10 @@ impl<M: Machine> Spiller<'_, M> {
                 cands[c].sort_by_key(|x| (x.2, x.0, x.1));
                 through[c].sort();
                 let survivors = if c == 0 { self.plan.avail.inter(M::CALLEE_SAVED).inter(M::GPRS) } else { M::HALF_SAVED }.count() as usize;
+                let across = self.across[self.fl.loop_of[b] as usize].map_or(0, |a| a as usize);
+                let spare = (survivors + through_n).saturating_sub(across);
                 let mut after_call = 0;
+                let mut kept = 0;
                 let peak = (lm[c] as usize).saturating_sub(through_n);
                 let mut remats = 0;
                 let idle = |v: VReg| self.idle.contains(&(b, v));
@@ -451,10 +454,11 @@ impl<M: Machine> Spiller<'_, M> {
                         break;
                     }
                     if dist >= CALL {
-                        if after_call >= survivors || remat || c == 1 && f.is_wide(v) {
+                        if after_call >= survivors || remat && (c != 0 || kept >= spare || !f.remat(v).is_some_and(M::worth_keeping)) || c == 1 && f.is_wide(v) {
                             continue;
                         }
                         after_call += 1;
+                        kept += remat as usize;
                     }
                     if remat {
                         if peak + remats >= k {
@@ -469,8 +473,8 @@ impl<M: Machine> Spiller<'_, M> {
                     }
                 }
                 let mut room = k.saturating_sub((peak + remats).max(picks[c].len() + left_out));
-                if let (0, Some(across)) = (c, self.across[self.fl.loop_of[b] as usize]) {
-                    room = room.min((survivors + through_n).saturating_sub(across as usize));
+                if c == 0 && self.across[self.fl.loop_of[b] as usize].is_some() {
+                    room = room.min(spare.saturating_sub(kept));
                 }
                 for &(_, dist, v) in &through[c] {
                     if room == 0 {

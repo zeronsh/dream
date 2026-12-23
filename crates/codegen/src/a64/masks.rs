@@ -1,5 +1,6 @@
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::build::Builder;
+use dream_ir::cfg::Cfg;
 use dream_ir::*;
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -12,6 +13,7 @@ enum Role {
     Moved(Value),
     Cleared(Value),
     Flipped(Value),
+    Kept(Value, i64),
     Joined,
 }
 #[derive(Clone, Copy)]
@@ -49,6 +51,14 @@ fn every_lane(lanes: u32) -> i64 {
 fn first_bits(lanes: u32) -> i64 {
     let step = 64 / lanes;
     (0..lanes).fold(0u64, |m, k| m | 1 << (k * step)) as i64
+}
+
+fn chosen_lanes(lanes: u32, chosen: i64, single: bool) -> i64 {
+    let step = 64 / lanes;
+    let one = if single { 1 } else { u64::MAX >> (64 - step) };
+    (0..lanes)
+        .filter(|k| chosen >> k & 1 != 0)
+        .fold(0, |m, k| m | one << (k * step)) as i64
 }
 
 fn lowered_by_one(f: &Function, v: Value) -> Option<Value> {
@@ -113,13 +123,14 @@ fn candidates(f: &Function) -> FxHashMap<Value, Mask> {
                                     single: true,
                                 });
                             }
-                            let of = flipped(f, x)?;
-                            let m = masks
-                                .get(&of)
-                                .filter(|m| f.as_iconst(y) == Some(every_lane(m.lanes)))?;
+                            let k = f.as_iconst(y)?;
+                            let (role, m) = match flipped(f, x) {
+                                Some(of) => (Role::Flipped(of), masks.get(&of).filter(|m| k == every_lane(m.lanes))?),
+                                None => (Role::Kept(x, k), masks.get(&x)?),
+                            };
                             Some(Mask {
                                 lanes: m.lanes,
-                                role: Role::Flipped(of),
+                                role,
                                 single: false,
                             })
                         })
@@ -174,7 +185,7 @@ fn keep_whole_webs(f: &Function, masks: &mut FxHashMap<Value, Mask>) {
                         Inst::Un(UnOp::Ctz, _) => nonzero.within(v, b),
                         Inst::Bin(BinOp::And, ..) => masks
                             .get(&i.first)
-                            .is_some_and(|m| m.role == Role::Cleared(v)),
+                            .is_some_and(|m| matches!(m.role, Role::Cleared(x) | Role::Kept(x, _) if x == v)),
                         _ => helped(f, i.first) == Some(v),
                     };
                     if !fine {
@@ -210,7 +221,7 @@ fn keep_whole_webs(f: &Function, masks: &mut FxHashMap<Value, Mask>) {
         out.extend(&f.blocks[Function::ENTRY].params);
         for (v, m) in masks.iter() {
             let from = match m.role {
-                Role::Cleared(x) | Role::Flipped(x) => {
+                Role::Cleared(x) | Role::Flipped(x) | Role::Kept(x, _) => {
                     masks.get(&x).is_some_and(|x| x.lanes == m.lanes)
                 }
                 _ => true,
@@ -241,7 +252,7 @@ fn spread_single(f: &Function, masks: &mut FxHashMap<Value, Mask>) {
     let mut flips: Vec<(Value, Value)> = masks
         .iter()
         .filter_map(|(v, m)| {
-            if let Role::Flipped(x) = m.role {
+            if let Role::Flipped(x) | Role::Kept(x, _) = m.role {
                 Some((*v, x))
             } else {
                 None
@@ -278,6 +289,7 @@ fn spread_single(f: &Function, masks: &mut FxHashMap<Value, Mask>) {
 
 struct Nonzero<'a> {
     f: &'a Function,
+    cfg: Cfg,
     before: FxHashMap<Block, Vec<Block>>,
     left: Cell<u32>,
 }
@@ -289,13 +301,27 @@ impl<'a> Nonzero<'a> {
         }
         Nonzero {
             f,
+            cfg: Cfg::compute(f),
             before,
             left: Cell::new(0),
         }
     }
     fn within(&self, v: Value, b: Block) -> bool {
         self.left.set(STEPS);
-        self.at(v, b)
+        self.above(v, b) || self.at(v, b)
+    }
+    fn above(&self, v: Value, mut b: Block) -> bool {
+        while b.is_some() && b != Function::ENTRY {
+            if let [p] = self.cfg.preds[b][..] {
+                let mut taken = false;
+                self.f.successors(p, |t| taken |= t.block == b && self.taken(v, p, t));
+                if taken {
+                    return true;
+                }
+            }
+            b = self.cfg.idom[b];
+        }
+        false
     }
     fn at(&self, v: Value, b: Block) -> bool {
         let Some(left) = self.left.get().checked_sub(1) else {
@@ -458,6 +484,10 @@ impl Lower for Builder<'_> {
                 let one = self.i64(-1);
                 let less = self.bin(BinOp::Add, x, one);
                 return Some(Inst::Bin(BinOp::And, x, less));
+            }
+            Role::Kept(x, chosen) => {
+                let k = self.i64(chosen_lanes(m.lanes, chosen, m.single));
+                return Some(Inst::Bin(BinOp::And, x, k));
             }
             Role::Joined => unreachable!(),
         };

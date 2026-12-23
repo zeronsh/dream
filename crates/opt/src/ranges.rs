@@ -25,7 +25,14 @@ const RISES: u8 = 4;
 const MIXED: u8 = 16;
 
 fn has_facts(f: &Function) -> bool {
-    f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Assume(_))))
+    f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Assume(_)) || cuts_a_count(f, &f.insts[*i].op)))
+}
+
+fn cuts_a_count(f: &Function, op: &Inst) -> bool {
+    let Inst::Bin(BinOp::And, x, k) = *op else { return false };
+    let count = if let Some(Inst::Cast(CastOp::Zext, _, x)) = f.def_inst(x) { x } else { x };
+    let Some(Inst::Bin(BinOp::Add | BinOp::Sub, whole, _)) = f.def_inst(count) else { return false };
+    f.as_iconst(k).is_some() && matches!(f.def_inst(whole), Some(Inst::Cast(CastOp::Zext, ..)))
 }
 
 fn run(body: &mut Body) -> Change {

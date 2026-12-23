@@ -153,6 +153,11 @@ pub const FAR: R = R::X17;
 pub const V31: R = R::v(31);
 const SCRATCH: RegSet = RegSet(1 << 16 | 1 << 17 | 1 << 30 | 1 << (32 + 31));
 
+fn parts(c: i64) -> usize {
+    let but = |skipped: u64| (0..4).filter(|k| (c as u64) >> (16 * k) & 0xffff != skipped).count();
+    if dream_a64::imm::logical(c as u64, 64).is_some() { 1 } else { but(0).min(but(0xffff)) }
+}
+
 impl Machine for A64 {
     type Op = Op;
     type Vop = Code;
@@ -197,10 +202,7 @@ impl Machine for A64 {
     }
     fn worth_keeping(r: Remat) -> bool {
         match r {
-            Remat::Int(c) => {
-                let parts = |skipped: u64| (0..4).filter(|k| (c as u64) >> (16 * k) & 0xffff != skipped).count();
-                parts(0).min(parts(0xffff)) > 1 && dream_a64::imm::logical(c as u64, 64).is_none()
-            }
+            Remat::Int(c) => parts(c) > 1,
             Remat::Rodata { .. } | Remat::Global(..) | Remat::Func(_) | Remat::Table(_) => true,
             _ => false,
         }

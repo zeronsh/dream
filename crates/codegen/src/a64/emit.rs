@@ -3,6 +3,7 @@ use super::memory::{COMPARES, EXCHANGES, MANY_LINES, LINE};
 use super::compare::{BY_MASK, CLEAR, NOT_ZERO, ZERO};
 use super::{A64, ALWAYS, FAR, MInst, Op, V31};
 use crate::emit::{Assembler, Emit};
+use crate::flow::NO_LOOP;
 use crate::frame::Frame;
 use crate::mir::{Class, ConstLoad, MSym, Machine, NO_OPND, Remat, VReg};
 use crate::resolve::{Loc, Step};
@@ -18,15 +19,16 @@ const FURTHEST_PAIR: u32 = 504;
 const FUNCTION_ALIGN: u8 = 4;
 const CPU_FEATURES_WORD: i32 = 16;
 const HAS_LSE: u32 = 8;
+const MOST_PARTS: usize = 3;
 
 #[derive(Default)]
-pub struct Stored(u64);
+pub struct Stored {
+    anywhere: u64,
+    within: Vec<u64>,
+}
 impl Stored {
     fn field(at: i32) -> u64 {
         1 << (at >> 3 & 63)
-    }
-    fn touches(&self, at: i32) -> bool {
-        self.0 & Stored::field(at) != 0
     }
 }
 
@@ -91,13 +93,19 @@ impl Emit<A64> for Emitter<'_> {
     fn begin(&mut self) {
         let f = self.f;
         let mut moved: Vec<VReg> = vec![];
-        for b in &f.blocks.raw {
+        self.notes.within = vec![0; self.fl.loops.len()];
+        for (n, b) in f.blocks.iter_enumerated() {
             moved.clear();
             for i in &f.insts[b.insts.start as usize..b.insts.end as usize] {
                 if i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND {
                     let whole = i.size == 16 && i.mbase != NO_OPND && moved.contains(&f.opnds(i)[i.mbase as usize].v);
                     if !whole {
-                        self.notes.0 |= Stored::field(i.disp);
+                        self.notes.anywhere |= Stored::field(i.disp);
+                        let mut around = self.fl.loop_of[n];
+                        while around != NO_LOOP {
+                            self.notes.within[around as usize] |= Stored::field(i.disp);
+                            around = self.fl.loops[around as usize].parent;
+                        }
                     }
                 } else if i.op == Op::Plain && b.freq > 1.0 && i.ndefs == 1 && f.class(f.opnds(i)[0].v) == Class::Gpr && moved.len() < 32 {
                     moved.push(f.opnds(i)[0].v);
@@ -115,15 +123,15 @@ impl Emit<A64> for Emitter<'_> {
         }
     }
     fn steps(&mut self, steps: &[Step], _: bool) {
-        for s in steps {
-            if s.swap {
-                let (Some(a), Some(b)) = (reg(s.dst), reg(s.src)) else { unreachable!() };
-                let t = if s.class == Class::Gpr { FAR } else { V31 };
-                self.mov(t, a);
-                self.mov(a, b);
-                self.mov(b, t);
+        let mut rest = steps;
+        while let Some(s) = rest.first() {
+            let swaps = rest.iter().take_while(|s| s.swap).count();
+            if swaps > 0 {
+                self.turn(&rest[..swaps]);
+                rest = &rest[swaps..];
                 continue;
             }
+            rest = &rest[1..];
             match (s.dst, s.src) {
                 (Loc::Reg(d), Loc::Remat(k)) => self.materialize(Reg(d.0), k, s.bytes),
                 (Loc::Reg(d), Loc::Reg(a)) => self.mov(Reg(d.0), Reg(a.0)),
@@ -446,7 +454,7 @@ impl Emitter<'_> {
         {
             let step = 1 << form.log2();
             let is_load = is_load(form);
-            let clash = is_load && (first == t || first == b || b == Reg::SP || self.notes.touches(first_off) || self.notes.touches(off));
+            let clash = is_load && (first == t || first == b || b == Reg::SP || self.stored_apart(first_off) || self.stored_apart(off));
             let low = off.min(first_off);
             if !clash && (off - first_off).abs() == step && low % step == 0 && (-64..64).contains(&(low / step)) {
                 self.asm.buf.pop();
@@ -455,6 +463,13 @@ impl Emitter<'_> {
             }
         }
         self.asm.load(form, t, Mem::Off(b, off));
+    }
+    fn stored_apart(&self, off: i32) -> bool {
+        let stored = match self.fl.loop_of[self.at] {
+            NO_LOOP => self.notes.anywhere,
+            l => self.notes.within[l as usize],
+        };
+        stored & Stored::field(off) != 0
     }
     fn previous(&self, form: Access, b: Reg) -> Option<(Reg, i32)> {
         let at = self.asm.pos();
@@ -499,8 +514,34 @@ impl Emitter<'_> {
         off + if self.framed { A64::frame_bytes(&self.frame) } else { 0 }
     }
 
+    fn turn(&mut self, swaps: &[Step]) {
+        let mut holds: [u8; 64] = std::array::from_fn(|k| k as u8);
+        for s in swaps {
+            let (Loc::Reg(a), Loc::Reg(b)) = (s.dst, s.src) else { unreachable!("only registers are exchanged") };
+            holds.swap(a.0 as usize, b.0 as usize);
+        }
+        for first in 0..holds.len() {
+            if holds[first] as usize == first {
+                continue;
+            }
+            let free = if Reg(first as u8).is_vec() { V31 } else { FAR };
+            self.mov(free, Reg(first as u8));
+            let mut to = first;
+            loop {
+                let from = std::mem::replace(&mut holds[to], to as u8) as usize;
+                if from == first {
+                    break;
+                }
+                self.mov(Reg(to as u8), Reg(from as u8));
+                to = from;
+            }
+            self.mov(Reg(to as u8), free);
+        }
+    }
+
     fn materialize(&mut self, d: Reg, k: u32, bytes: u8) {
         match self.f.remats[k as usize] {
+            Remat::Int(c) if super::parts(c) > MOST_PARTS => self.asm.load_literal(d, &c.to_le_bytes()),
             Remat::Int(c) => self.asm.mov_imm(d, c as u64),
             Remat::Zero => self.asm.movi(true, d, imm::modified(0).unwrap()),
             Remat::Ones => self.asm.movi(true, d, imm::modified(!0).unwrap()),

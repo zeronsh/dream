@@ -29,7 +29,9 @@ const RARE: f32 = 0.5;
 
 pub struct Emitter<'a, M: Machine> {
     pub f: &'a MFunc<M>,
+    pub fl: &'a Flow,
     pub a: &'a Allocation,
+    pub at: MBlock,
     pub cpu: &'a Cpu,
     small: bool,
     pub asm: &'a mut M::Asm,
@@ -77,7 +79,9 @@ where
     let blocks = asm.labels(lay.nodes.len());
     let mut e = Emitter {
         f,
+        fl,
         a,
+        at: MBlock(0),
         cpu,
         small,
         asm,
@@ -237,6 +241,7 @@ where
             self.steps(a.edge(e), false);
         }
         if let Some(b) = node.block {
+            self.at = b;
             let d = &f.blocks[b];
             let mut at = a.before.partition_point(|x| x.0 < d.insts.start);
             for i in d.insts.clone() {

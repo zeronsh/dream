@@ -90,7 +90,7 @@ fn run(body: &mut Body) -> Change {
         }
         changed = true;
     }
-    if changed | into_arms(f, &cfg, &loops) | into_cold(f, &cfg, &loops) { Change::Insts } else { Change::None }
+    if changed | into_arms(f, &cfg, &loops) | into_one(f, &cfg, &loops) { Change::Insts } else { Change::None }
 }
 
 const LONGEST_WAY: usize = 8;
@@ -113,8 +113,9 @@ fn is_quiet_between(f: &Function, cfg: &Cfg, from: Block, to: Block) -> bool {
     true
 }
 
-fn into_cold(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
-    if !cfg.rpo.iter().any(|b| f.blocks[*b].cold && cfg.preds[*b].len() > 1) {
+fn into_one(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
+    let decides = |f: &Function, b: Block| matches!(f.blocks[b].term, Term::Switch { .. });
+    if !cfg.rpo.iter().any(|b| f.blocks[*b].cold && cfg.preds[*b].len() > 1 || decides(f, *b)) {
         return false;
     }
     let mut used = vec![Place::Nowhere; f.values.len()];
@@ -140,7 +141,7 @@ fn into_cold(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
                 && let Inst::Load(..) | Inst::Cast(..) = node.op
                 && let Place::In(to) = used[node.first.0 as usize]
                 && to != b
-                && f.blocks[to].cold
+                && (f.blocks[to].cold || matches!(node.op, Inst::Cast(..)) && decides(f, b))
                 && loops.depth(to) <= loops.depth(b)
                 && could_move(&node.op, settled)
                 && (!matches!(node.op, Inst::Load(..)) || is_quiet_between(f, cfg, b, to))
