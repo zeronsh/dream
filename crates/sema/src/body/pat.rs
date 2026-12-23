@@ -271,6 +271,7 @@ impl<'a> Fcx<'a> {
         };
         let direct = direct.map(|(el, rest)| (self.part(el, viewed), if viewed && !matches!(rest.kind(), TyKind::Slice(_)) { Ty::slice(el) } else { rest }));
         let Some((el, rest_ty)) = direct else {
+            self.cause = span;
             let Some(item) = self.iterated(t) else {
                 self.diags.push(Diag::error("E0200", span, format!("a sequence pattern cannot match {}", self.quoted(t))));
                 bs.iter().chain(afs).for_each(|p| {

@@ -489,6 +489,7 @@ impl<'a> Fcx<'a> {
             mode = Mode::Mut;
         }
         let mut through = self.see_through(t);
+        self.cause = self.ast.exprs[iter].span;
         if mode == Mode::Read
             && matches!(through.kind(), TyKind::Adt(d, _) if d != self.cx.lang.vec)
             && self.iterated(t).is_none()

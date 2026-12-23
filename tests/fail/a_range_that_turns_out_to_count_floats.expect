@@ -1,0 +1,19 @@
+error[E0200]: a range needs integers, found `f64`
+ --> tests/fail/a_range_that_turns_out_to_count_floats.dream:4:16
+  |
+4 |     let from = 3..
+  |                ^^^
+
+error[E0200]: a range needs integers, found `f64`
+ --> tests/fail/a_range_that_turns_out_to_count_floats.dream:6:14
+  |
+6 |     for i in 1.. { if i > 4.5 { break } }
+  |              ^^^
+
+error[E0200]: a range needs integers, found `f64`
+ --> tests/fail/a_range_that_turns_out_to_count_floats.dream:7:16
+  |
+7 |     let kept = 3..
+  |                ^^^
+
+3 errors; `dream explain E0200` tells more

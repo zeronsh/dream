@@ -1088,10 +1088,16 @@ impl<'a> Fcx<'a> {
         let a = if a.is_some() { self.coerce(a, t2) } else { a };
         let b = if b.is_some() { self.coerce(b, t2) } else { b };
         let t = self.s.infer.shallow(t2);
-        if !(t.is_int() || self.is_generic_int(t) || t == Ty::CHAR || t == Ty::ERROR || self.s.infer.kind(t) == Some(Kind::Int)) {
-            self.diags.push(Diag::error("E0200", span, format!("a range needs integers, found {}", self.quoted(t))));
+        match self.s.infer.kind(t) {
+            Some(Kind::Int) => self.counted.push((t, span)),
+            _ => self.counts(t, span),
         }
         (a, b, t)
+    }
+    pub(super) fn counts(&mut self, t: Ty, span: Span) {
+        if !(t.is_int() || self.is_generic_int(t) || t == Ty::CHAR || t == Ty::ERROR) {
+            self.diags.push(Diag::error("E0200", span, format!("a range needs integers, found {}", self.quoted(t))));
+        }
     }
     pub(super) fn is_generic_int(&self, t: Ty) -> bool {
         let int = self.cx.lang.int;

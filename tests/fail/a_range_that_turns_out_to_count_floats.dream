@@ -1,0 +1,11 @@
+fn main()
+    needs Out
+{
+    let from = 3..
+    for i in from { if i > 4.5 { break } }
+    for i in 1.. { if i > 4.5 { break } }
+    let kept = 3..
+    let start: f64 = kept.start
+    let small: u8 = 3
+    for i in 1..small { Out.println("{i} {start}") }
+}

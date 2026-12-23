@@ -433,6 +433,7 @@ impl<'a> Fcx<'a> {
     pub fn iterator_arg(&mut self, v: ExprId, slot: Ty, bound: Ty, span: Span) -> ExprId {
         let t = self.shallow_ty(v);
         let TyKind::Adt(_, args) = bound.kind() else { return v };
+        self.cause = span;
         match self.iterated(t) {
             Some(i) => {
                 if !self.s.infer.unify(args[0], i) {

@@ -14,6 +14,10 @@ impl<'a> Fcx<'a> {
         self.run_deferred();
         self.forget_dropped();
         self.settle();
+        for (t, span) in std::mem::take(&mut self.counted) {
+            let t = self.s.infer.shallow(t);
+            self.counts(t, span);
+        }
         self.report_open();
         self.zonk_body();
         self.lend_choices();
