@@ -927,7 +927,12 @@ where
         id
     }
 
-    fn probabilities(&self, b: Block, then: Block, els: Block, hint: Hint) -> f32 {
+    fn is_rare(&self, cond: Value) -> bool {
+        let Def::Inst(i, 1) = self.f.values[cond].def else { return false };
+        matches!(self.f.insts[i].op, Inst::Ovf(CkOp::SAdd | CkOp::SSub | CkOp::SMul | CkOp::UMul, ..))
+    }
+
+    fn probabilities(&self, b: Block, cond: Value, then: Block, els: Block, hint: Hint) -> f32 {
         let f = self.f;
         match hint {
             Hint::Likely => return 0.99,
@@ -939,6 +944,9 @@ where
             (true, false) => return 0.005,
             (false, true) => return 0.995,
             _ => {}
+        }
+        if self.is_rare(cond) {
+            return 0.02;
         }
         let l = self.loops.of[b];
         if l.is_some() {
@@ -961,7 +969,7 @@ where
                 self.out.succs.extend([s])
             }
             Term::Br { cond, then, els, hint } => {
-                let p = self.probabilities(b, then.block, els.block, hint);
+                let p = self.probabilities(b, cond, then.block, els.block, hint);
                 let st = self.succ(b, then, &[], p);
                 let se = self.succ(b, els, &[], 1.0 - p);
                 if self.splits(cond).is_none() {
@@ -1146,10 +1154,15 @@ where
     fn from_an_argument(&mut self, am: Am, args: List<Value>) -> Am {
         let f = self.f;
         for &v in &f.vals[args] {
-            if let Some(Inst::Addr { base, index, disp, .. }) = self.def(v)
-                && index.is_none()
+            let moved = match self.def(v) {
+                Some(Inst::Addr { base, index, disp, .. }) if index.is_none() => Some((base, disp)),
+                Some(Inst::Bin(BinOp::Add, x, c)) if self.ty(v) == Type::I64 => self.imm32(c).map(|c| (x, c)),
+                _ => None,
+            };
+            if let Some((base, disp)) = moved
                 && am.index.is_none()
                 && am.sym == MSym::None
+                && self.needed(base)
                 && am.base == Some(self.reg(base))
                 && let Some(disp) = am.disp.checked_sub(disp)
             {

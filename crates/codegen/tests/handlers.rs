@@ -1,0 +1,79 @@
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+
+mod common;
+use common::{agree, compile_all, valid};
+use dream_cpu::Cpu;
+use dream_ir::parse::parse_module;
+
+const STEPS: &str = "
+sig 0 (i64, i64) chain -> i64
+func @add(v0: i64, v1: i64) chain -> i64 {
+b0:
+  v2 = inttoptr.ptr v0
+  v3 = load.i64 v2 + 8 align 8
+  v4 = inttoptr.ptr v1
+  v5 = addr v4 + v3*8
+  v6 = load.i32 v4 + 0 align 4
+  v7 = load.i32 v5 + 0 align 4
+  v8, v9 = ovf.sadd v6, v7
+  br v9, b1, b2
+b1:
+  tailcall @large(v0, v1)
+b2:
+  store v8, v4 + 0 align 4
+  v10 = iconst.i64 16
+  v11 = add v0, v10
+  v13 = load.ptr v2 + 16 align 8
+  tailcall v13:sig0(v11, v1)
+}
+func @large(v0: i64, v1: i64) chain -> i64 noinline {
+b0:
+  v2 = iconst.i64 -1
+  ret v2
+}
+func @last(v0: i64, v1: i64) chain -> i64 {
+b0:
+  v2 = inttoptr.ptr v1
+  v3 = load.i32 v2 + 0 align 4
+  v4 = zext.i64 v3
+  ret v4
+}
+func @main(v0: ptr) -> i64 {
+b0:
+  v1 = funcaddr @add
+  v2 = funcaddr @last
+  v3 = iconst.i64 1
+  v4 = iconst.i32 2147483600
+  v5 = iconst.i32 FIRST
+  store v1, v0 + 0 align 8
+  store v3, v0 + 8 align 8
+  store v1, v0 + 16 align 8
+  store v3, v0 + 24 align 8
+  store v2, v0 + 32 align 8
+  store v5, v0 + 64 align 4
+  store v4, v0 + 72 align 4
+  v6 = ptrtoint.i64 v0
+  v7 = iconst.i64 64
+  v8 = add v6, v7
+  v9 = call v1:sig0(v6, v8)
+  store v3, v0 + 0 align 8
+  store v3, v0 + 16 align 8
+  store v3, v0 + 32 align 8
+  ret v9
+}
+";
+
+#[test]
+fn a_handler_goes_on_in_a_straight_line_where_nothing_overflows() {
+    for first in ["-2147483600", "40", "-5"] {
+        let m = parse_module(&STEPS.replace("FIRST", first)).unwrap();
+        valid(&m);
+        agree(m.clone(), m.find("main").unwrap(), vec![0; 1024]).unwrap();
+    }
+    let m = parse_module(&STEPS.replace("FIRST", "1")).unwrap();
+    let code = compile_all(&m, Cpu::baseline(), 0)[m.find("add").unwrap().0 as usize].clone().unwrap();
+    let at = |what: &[u8]| code.bytes.windows(what.len()).position(|w| w == what);
+    let next = at(&[0x48, 0x83, 0xc3, 0x10, 0xff, 0x23]).unwrap_or_else(|| panic!("{:02x?}", code.bytes));
+    let large = at(&[0xe9]).unwrap_or_else(|| panic!("{:02x?}", code.bytes));
+    assert!(next < large, "{:02x?}", code.bytes);
+}
