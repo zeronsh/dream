@@ -1,8 +1,6 @@
 use std.intrinsics.{
     add_carry, add_overflow, bitrev, bswap, clz, ctz, deposit_bits, extract_bits, float_bits,
-    float_from_bits, is_copy, mul_overflow, mul_wide, on_arm, on_wasm, popcnt, prim_abs, prim_ceil,
-    prim_copysign, prim_floor, prim_fma, prim_max, prim_min, prim_round, prim_sqrt, prim_trunc, rotl,
-    rotr, size_of, sub_borrow, sub_overflow
+    float_from_bits, is_copy, mul_overflow, mul_wide, on_arm, on_wasm, popcnt, prim_abs, prim_ceil, prim_copysign, prim_floor, prim_fma, prim_max, prim_min, prim_round, prim_sqrt, prim_trunc, rotl, rotr, size_of, sub_borrow, sub_overflow
 }
 use std.option.Option
 use std.traits.{
@@ -286,9 +284,9 @@ impl f32 {
         float_from_bits<u32, f32>(bits)
     }
     @inline
-    pub fn total_cmp(self, other: f32) -> Ordering {
-        total_place(self.to_bits() as i32).cmp(total_place(other.to_bits() as i32))
-    }
+    pub fn total_cmp(self, other: f32) -> Ordering { self.total_order().cmp(other.total_order()) }
+    @inline
+    pub fn total_order(self) -> i32 { total_place(self.to_bits() as i32) }
     @inline
     pub fn is_finite(self) -> bool {
         self.to_bits() & 0x7f80_0000 != 0x7f80_0000
@@ -313,9 +311,9 @@ impl f64 {
         float_from_bits<u64, f64>(bits)
     }
     @inline
-    pub fn total_cmp(self, other: f64) -> Ordering {
-        total_place(self.to_bits() as i64).cmp(total_place(other.to_bits() as i64))
-    }
+    pub fn total_cmp(self, other: f64) -> Ordering { self.total_order().cmp(other.total_order()) }
+    @inline
+    pub fn total_order(self) -> i64 { total_place(self.to_bits() as i64) }
     @inline
     pub fn is_finite(self) -> bool {
         self.to_bits() & 0x7ff0_0000_0000_0000 != 0x7ff0_0000_0000_0000
