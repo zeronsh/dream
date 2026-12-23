@@ -1,10 +1,30 @@
+use solve.{Frames, no_frames}
 use look.{FAR, Holds, Line, Look, Part, Span, always, frame, is_line, span, within}
 
 @derive(Clone)
 pub struct Hole { part: u32, own: Line, exact: bool }
 
+@derive(Eq, Clone, Debug)
+pub enum Kind { Rigid, Open, Words, Soft, Group }
+
+pub struct Brief {
+    kind: Kind
+    row: bool
+    single: bool
+    gap: i32
+    near: i32
+    w: Span
+    h: Span
+    natural: Line
+    inner: Line
+    tall: Line
+}
+
 pub struct Shape {
     parts: Vec<Part>
+    solved_w: i64 = -1
+    solved_h: i64 = -1
+    frames: Frames
     holes: Vec<Hole>
     open: usize
     texts: usize
@@ -133,6 +153,7 @@ pub fn a_shape(move parts: Vec<Part>) -> Shape
     var stiff = true
     for h in holes { if !h.exact { stiff = false } }
     Shape {
+        frames: no_frames(),
         holes: move holes,
         open: open,
         texts: texts,
@@ -148,3 +169,31 @@ pub fn a_shape(move parts: Vec<Part>) -> Shape
     }
 }
 
+
+pub fn brief(s: Shape) -> Brief {
+    let kind = if s.texts == 0 && s.open == NO_PART { Kind.Rigid } else if !s.stiff || s.texts > 1 || s.texts == 1 && s.open != NO_PART { Soft } else if s.texts == 1 { Words } else { Open }
+    var inner = s.inner
+    if kind == Words {
+        let p = s.holes[0].part as usize
+        inner = s.holes[0].own.then(Line { add: -frame(s.parts[p].look), least: 0, most: FAR })
+    }
+    let o = if s.open == NO_PART { s.parts[0].look } else { s.parts[s.open].look }
+    Brief {
+        kind: kind,
+        row: s.row,
+        single: s.parts.len == 1,
+        gap: s.gap as i32,
+        near: o.margin + o.padding,
+        w: s.w,
+        h: s.h,
+        natural: s.natural,
+        inner: inner,
+        tall: s.tall
+    }
+}
+
+pub fn a_group() -> Brief {
+    let any = Span { least: 0, most: 0x7fff_ffff, pull: 1 }
+    let same = Line { add: 0, least: -FAR, most: FAR }
+    Brief { kind: Group, row: false, single: true, gap: 0, near: 0, w: any, h: Span { least: 0, most: 0x7fff_ffff, pull: 0 }, natural: same, inner: same, tall: same }
+}

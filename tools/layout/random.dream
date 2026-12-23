@@ -106,7 +106,7 @@ fn add(mut w: World, mut d: Dice)
     let at = if d.below(3) == 0 { kids } else { d.below(kids + 1) }
     let after = if at == kids { LAST } else if at == 0 { FIRST } else { w.plain.all[w.plain.all[b].kids[at - 1]].name }
     if has_text && many > 1 || has_list && many > 64 { return }
-    if w.loud { Out.println("add to {b} at {at} of {kids}, {many} of {ps.len} parts, holds {has_text} {has_list}, looks {ps[0].look:?}") }
+    if w.loud { Out.println("add to {b} at {at} of {kids}, {many} of {ps.len} parts {ps:?}") }
     let first = w.layout.add(w.plain.all[b].name, after, s, many, if has_text { text } else { NONE })
     for i in 0..many {
         let base = w.plain.all.len
@@ -127,6 +127,7 @@ fn remove(mut w: World, mut d: Dice)
     let b = all[d.below(all.len)]
     if b == 0 || w.plain.all[b].part != 0 { return }
     if w.loud { Out.println("remove {b}") }
+    if w.loud { w.layout.chain(w.plain.all[b].name) }
     w.layout.remove(w.plain.all[b].name)
     let up = w.plain.all[b].up
     w.plain.all[up].kids.retain(|k| k != b)
@@ -181,6 +182,8 @@ fn play(seed: u64, turns: usize, loud: bool)
             6 | 7 | 8 => style(mut w, mut d)
             _ => { let (a, b) = (d.size(1000) as i64, d.size(1000) as i64); if loud { Out.println("resize {a} {b}") }; w.layout.resize(a, b) }
         }
+        if loud { Out.println("turn {turn}") }
+        w.layout.verify(0)
         compare(mut w, seed, turn)
     }
 }
@@ -191,6 +194,6 @@ fn main(args: [str])
     let from = (args.at(1) else { "1" }).to_u64() else { 1 }
     let to = (args.at(2) else { "50" }).to_u64() else { 50 }
     let turns = (args.at(3) else { "30" }).to_usize() else { 30 }
-    for seed in from..to { play(seed, turns, args.at(4) is Some(_)) }
+    for seed in from..to { Out.println("s{seed}"); play(seed, turns, args.at(4) is Some(_)) }
     Out.println("right")
 }
