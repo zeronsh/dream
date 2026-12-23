@@ -117,9 +117,10 @@ pub fn remark(message: &str) {
     write(&format!("note: {message}\n"));
 }
 
-pub fn arrange(diags: &[Diag]) -> Vec<Diag> {
+pub fn arrange(diags: &[Diag], sources: &SourceMap) -> Vec<Diag> {
     let mut diags: Vec<Diag> = diags.iter().cloned().map(Diag::without_marks).collect();
-    diags.sort_by(|a, b| (a.span, a.severity, a.code, &a.msg).cmp(&(b.span, b.severity, b.code, &b.msg)));
+    let file_of_std = |d: &Diag| sources.file_of(d.span.lo).map(|f| sources.file(f)).filter(|f| f.module == "std" || f.module.starts_with("std.")).map(|f| f.path.clone());
+    diags.sort_by_cached_key(|d| (file_of_std(d), d.span, d.severity, d.code, d.msg.clone()));
     diags.dedup_by(|a, b| (a.span, a.code, &a.msg) == (b.span, b.code, &b.msg));
     diags
 }
@@ -137,7 +138,7 @@ fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
     if diags.is_empty() {
         return false;
     }
-    let diags = arrange(diags);
+    let diags = arrange(diags, sources);
     let mut s = state();
     let mut out = String::new();
     let most = match s.style {
@@ -176,7 +177,13 @@ fn describe(diags: &[Diag], sources: &SourceMap, text: &mut String) -> bool {
             Style::Brief => {
                 out += &d.brief(sources);
                 let mut alike = diags[i + 1..].iter().filter(|e| (d.code, &d.msg, &d.notes) == (e.code, &e.msg, &e.notes));
-                let others: Vec<String> = alike.by_ref().filter_map(|e| sources.loc(e.span.lo)).map(|l| format!("{}:{}", l.line, l.col)).take(MOST_PLACES).collect();
+                let mut named = sources.loc(d.span.lo).map(|l| &l.file.path);
+                let place = |e: &Diag| {
+                    let l = sources.loc(e.span.lo)?;
+                    let is_named = named.replace(&l.file.path) == Some(&l.file.path);
+                    Some(if is_named { format!("{}:{}", l.line, l.col) } else { format!("{}:{}:{}", l.file.path.display(), l.line, l.col) })
+                };
+                let others: Vec<String> = alike.by_ref().filter_map(place).take(MOST_PLACES).collect();
                 if !others.is_empty() {
                     let more = alike.count();
                     let rest = if more > 0 { format!(" and {more} more places") } else { String::new() };
@@ -257,4 +264,30 @@ pub fn internal_error(what: &str) {
 
 pub fn found_internal_error() -> bool {
     state().internal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dream_base::Span;
+
+    #[test]
+    fn errors_have_one_order_whenever_std_was_loaded() {
+        const FILES: [(&str, &str); 4] = [("std/a.dream", "std.a"), ("std/z.dream", "std.z"), ("main.dream", "main"), ("other.dream", "other")];
+        let told = |order: [usize; 4]| {
+            let mut sources = SourceMap::default();
+            let mut diags = vec![];
+            for i in order {
+                let file = sources.add(FILES[i].0, FILES[i].1, "let a = 1\n");
+                let base = sources.file(file).base;
+                diags.extend([4, 0].map(|at| Diag::error("E0900", Span::new(base + at, base + at + 1), "refused")));
+            }
+            let place = |d: &Diag| sources.loc(d.span.lo).map(|l| format!("{}:{}", l.file.path.display(), l.col)).unwrap();
+            arrange(&diags, &sources).iter().map(place).collect::<Vec<_>>()
+        };
+        let first = told([0, 1, 2, 3]);
+        assert_eq!(first, ["main.dream:1", "main.dream:5", "other.dream:1", "other.dream:5", "std/a.dream:1", "std/a.dream:5", "std/z.dream:1", "std/z.dream:5"]);
+        assert_eq!(told([2, 3, 1, 0]), first);
+        assert_eq!(told([1, 2, 0, 3]), first);
+    }
 }

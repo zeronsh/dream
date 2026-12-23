@@ -122,6 +122,14 @@ fn piped_messages_are_brief_and_repeated_ones_are_joined() {
     assert!(stderr(&dream(&dir, &["check", "--diagnostics=text", "main.dream"])).contains("2 |     let mut a = 1\n"));
 }
 
+#[test]
+fn joined_messages_name_the_file_when_it_is_another_one() {
+    let dir = with("brief-files", "use other.g\n\nfn main() {\n    let mut a = 1\n    g()\n}\n");
+    std::fs::write(dir.join("other.dream"), "pub fn g() {\n    let mut a = 1\n    let mut a = 1\n}\n").unwrap();
+    let told = stderr(&dream(&dir, &["check", "main.dream"]));
+    assert!(told.starts_with("main.dream:4:5: ") && told.contains("\n  also at other.dream:2:5, 3:5\n"), "{told}");
+}
+
 const SHAPES: &str = "enum Bad { Empty }\n\nstruct Shape { sides: u32, name: String }\n\nimpl Shape {\n    fn label(self) -> String needs Alloc { \"{self.name}!\" }\n}\n\nfn first(text: str) -> u8\n    fails Bad\n{\n    if text.len == 0 { fail Empty }\n    text[0]\n}\n\nfn middle(text: str) -> u8 fails Bad { first(text)? }\n\nfn main() needs Alloc, Out fails Bad {\n    let s = Shape { sides: 3, name: \"tri\".to_string() }\n    Out.println(s.label())\n    Out.println(\"{middle(s.name)?}\")\n}\n";
 
 #[test]

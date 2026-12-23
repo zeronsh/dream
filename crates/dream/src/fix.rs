@@ -37,7 +37,7 @@ fn shown(path: &str, text: &str, at: usize, edit: &Edit) -> String {
 pub fn apply() -> Result<(), String> {
     let round: usize = std::env::var(ROUND).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
     let Some((diags, sources)) = diagnostics::take_held() else { return Ok(()) };
-    let edits = if round < MOST_ROUNDS { chosen(&diagnostics::arrange(&diags), &sources) } else { vec![] };
+    let edits = if round < MOST_ROUNDS { chosen(&diagnostics::arrange(&diags, &sources), &sources) } else { vec![] };
     if edits.is_empty() {
         diagnostics::hold(diags, &sources);
         return Ok(());
