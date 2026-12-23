@@ -1,0 +1,250 @@
+use order.{Leaf, Order, Seat, low}
+use std.rand.Random
+
+const MANY: usize = 1 << 11
+
+@derive(Eq, Debug)
+pub struct Row {
+    pub count: u32
+    pub icon: u8
+}
+
+pub struct Names {
+    bytes: Vec<u8> = []
+    start: Vec<u32> = []
+    len: Vec<u8> = []
+    letters: Vec<u32> = []
+}
+
+pub struct Rows {
+    pub names: Names = Names {}
+    rows: Vec<Row> = []
+    order: Order
+    spare: Vec<u32> = []
+    query: String = String.new()
+    pub total: u64 = 0
+    pub len: usize = 0
+    pub turn: u32 = 0
+    pub touched: Vec<u32> = []
+}
+
+fn letter(b: u8) -> u32 {
+    let small = b | 0x20
+    if small >= b'a' && small <= b'z' { return 1 << (small - b'a') as u32 }
+    if b >= b'0' && b <= b'9' { return 1 << 26 + (b - b'0') as u32 / 2 }
+    1 << 31
+}
+
+fn letters(text: str) -> u32 {
+    var all = 0u32
+    for b in text.bytes() { all |= letter(b) }
+    all
+}
+
+fn is_one_letter(text: str) -> bool { text.len == 1 && text.bytes()[0].is_alpha() }
+
+fn small(b: u8) -> u8 { if b >= b'A' && b <= b'Z' { b | 0x20 } else { b } }
+
+fn has(name: [u8], query: [u8]) -> bool {
+    if query.len > name.len { return false }
+    for at in 0..name.len - query.len + 1 {
+        var i = 0usize
+        while i < query.len && small(name[at + i]) == small(query[i]) { i += 1 }
+        if i == query.len { return true }
+    }
+    false
+}
+
+impl Names {
+    pub fn get(self, key: u32) -> str from self {
+        let from = self.start[key as usize] as usize
+        str.from_utf8(self.bytes[from..from + self.len[key as usize] as usize]) else { "" }
+    }
+    fn room(self, key: u32) -> usize {
+        let from = self.start[key as usize] as usize
+        let to = if key as usize + 1 == self.start.len { self.bytes.len } else { self.start[key as usize + 1] as usize }
+        to - from
+    }
+    fn add(mut self, name: str) -> u32
+        needs Alloc
+    {
+        let name = shortened(name)
+        self.start.push(self.bytes.len as u32)
+        self.len.push(name.len as u8)
+        self.letters.push(letters(name))
+        self.bytes.extend(name.bytes())
+        self.start.len as u32 - 1
+    }
+    fn set(mut self, key: u32, name: str) {
+        let name = shortened(name)
+        let from = self.start[key as usize] as usize
+        self.bytes[from..from + name.len].copy_from(name.bytes())
+        self.len[key as usize] = name.len as u8
+        self.letters[key as usize] = letters(name)
+    }
+    fn matches(self, key: u32, wanted: u32, query: str, is_exact: bool) -> bool {
+        self.letters[key as usize] & wanted == wanted && (is_exact || has(self.get(key).bytes(), query.bytes()))
+    }
+}
+
+fn shortened(name: str) -> str {
+    var len = min(name.len, 255)
+    while !name.is_boundary(len) { len -= 1 }
+    name[..len]
+}
+
+impl Rows {
+    pub fn load(names: [String]) -> Rows
+        needs Alloc
+    {
+        var rows = Rows { order: Order.new(names.len) }
+        rows.names.bytes.reserve(names.len * 20)
+        rows.names.start.reserve(names.len)
+        rows.names.len.reserve(names.len)
+        rows.names.letters.reserve(names.len)
+        rows.rows.reserve(names.len)
+        for (i, name) in names.iter().enumerate() {
+            let _ = rows.names.add(name)
+            let row = Row { count: i as u32 % 100, icon: (i % 5) as u8 }
+            rows.total += row.count as u64
+            rows.rows.push(row)
+        }
+        rows.len = names.len
+        rows
+    }
+
+    pub fn get(self, key: u32) -> Row { self.rows[key as usize] }
+    pub fn shown(self) -> usize { self.order.shown() }
+    pub fn seat(self, place: usize) -> Seat? { self.order.seat(place) }
+    pub fn after(self, seat: Seat) -> Seat? { self.order.after(seat) }
+    pub fn key(self, seat: Seat) -> u32 { self.order.key(seat) }
+    pub fn at(self, place: usize) -> u32? { self.order.seat(place).map(|seat| self.order.key(seat)) }
+    pub fn first(self) -> u32? { if self.len == 0 { None } else { Some(self.order.key(self.order.first_seat())) } }
+    pub fn place(self, key: u32) -> usize? { if self.order.is_shown(key) { Some(self.order.place(key)) } else { None } }
+    pub fn query(self) -> str from self { self.query }
+
+    pub fn change<R>(mut self, key: u32, body: once fn(mut Row) -> R) -> R
+        needs Alloc
+    {
+        let before = self.rows[key as usize].count
+        let result = body(mut self.rows[key as usize])
+        self.total = self.total - before as u64 + self.rows[key as usize].count as u64
+        self.touched.push(key)
+        result
+    }
+
+    pub fn insert(mut self, name: str, row: Row, before: u32?) -> u32
+        needs Alloc
+    {
+        let key = if self.spare.pop() is Some(key) && self.names.room(key) >= min(name.len, 255) {
+            self.names.set(key, name)
+            self.rows[key as usize] = row
+            key
+        } else {
+            self.rows.push(row)
+            self.names.add(name)
+        }
+        let seat = if before is Some(other) { self.order.seat_of(other) } else { self.order.end_seat() }
+        self.order.insert(key, seat, self.matches(key))
+        self.total += row.count as u64
+        self.len += 1
+        self.turn += 1
+        key
+    }
+
+    pub fn remove(mut self, key: u32)
+        needs Alloc
+    {
+        let _ = self.order.remove(key)
+        self.total -= self.rows[key as usize].count as u64
+        self.len -= 1
+        self.turn += 1
+        self.spare.push(key)
+    }
+
+    pub fn move_to(mut self, key: u32, before: u32?)
+        needs Alloc
+    {
+        if before == Some(key) { return }
+        let is_shown = self.order.remove(key)
+        let seat = if before is Some(other) { self.order.seat_of(other) } else { self.order.end_seat() }
+        self.order.insert(key, seat, is_shown)
+        self.turn += 1
+    }
+
+    fn matches(self, key: u32) -> bool { self.names.matches(key, letters(self.query), self.query, is_one_letter(self.query)) }
+
+    pub fn filter(mut self, query: str)
+        needs Alloc
+    {
+        let narrows = query.contains(self.query.as_str())
+        self.query.clear()
+        self.query.push_str(query)
+        self.turn += 1
+        let (wanted, is_exact) = (letters(query), is_one_letter(query) || query.is_empty())
+        let names: view Names = self.names
+        let look = |mut leaf: Leaf| {
+            var left = if narrows { leaf.shown } else { low(leaf.len) }
+            if is_exact {
+                var all = 0u64
+                for i in 0..leaf.len as usize { all |= ((names.letters[leaf.keys[i] as usize] & wanted == wanted) as u64) << i }
+                leaf.shown = left & all
+                return
+            }
+            var found = 0u64
+            while left != 0 {
+                let i = left.trailing_zeros()
+                left &= left - 1
+                found |= (names.matches(leaf.keys[i as usize], wanted, query, false) as u64) << i
+            }
+            leaf.shown = found
+        }
+        if self.order.leaves.len >= MANY { self.order.leaves.par_change(look) } else {
+            for mut leaf in mut self.order.leaves { look(mut leaf) }
+        }
+        self.order.count_again()
+    }
+}
+
+test "rows are found, changed, moved and removed as in a plain list" {
+    provide Rand = Random.new(11)
+    let words = ["ash", "Birch", "cedar", "Dogwood 12", "elm", "fir 7", "ginkgo", "holly"]
+    let names: Vec<String> = (0..500).iter().map(|i| { let text: String = "{words[i % 8]} {words[i / 8 % 8]} {i}"; move text }).collect()
+    var rows = Rows.load(names)
+    var plain: Vec<(u32, String, u32)> = names.iter().enumerate().map(|(i, name)| (i as u32, name.clone(), i as u32 % 100)).collect()
+    var query: String = ""
+    for step in 0..4000 {
+        let at = if plain.len == 0 { 0 } else { Rand.below(plain.len as u64) as usize }
+        match Rand.below(6) {
+            0 | 1 => {
+                let name: String = "{words[at % 8]} new {step}"
+                let key = rows.insert(name, Row { count: 5, icon: 1 }, if at < plain.len { Some(plain[at].0) } else { None })
+                plain.insert(at, (key, move name, 5))
+            }
+            2 => if plain.len > 0 {
+                let (key, _, _) = plain.remove(at)
+                rows.remove(key)
+            }
+            3 => if plain.len > 0 {
+                let row = plain.remove(at)
+                let to = Rand.below(plain.len as u64 + 1) as usize
+                rows.move_to(row.0, if to < plain.len { Some(plain[to].0) } else { None })
+                plain.insert(to, move row)
+            }
+            4 => if plain.len > 0 {
+                rows.change(plain[at].0, |mut row| row.count += 3)
+                plain[at].2 += 3
+            }
+            _ => {
+                query = "{["", "a", "c", "ce", "ced", "7", "12", "d 1", "new 3", "zz"][Rand.below(10) as usize]}"
+                rows.filter(query)
+            }
+        }
+        if step % 20 != 0 { continue }
+        expect rows.len == plain.len && rows.total == plain.iter().map(|x| x.2 as u64).sum()
+        let shown: Vec<u32> = plain.iter().filter(|x| x.1.to_lower().contains(query.as_str())).map(|x| x.0).collect()
+        expect rows.shown() == shown.len
+        for (i, key) in shown.iter().enumerate() { expect rows.at(i) == Some(key) }
+        for (key, name, count) in plain { expect rows.names.get(key) == name && rows.get(key).count == count }
+    }
+}

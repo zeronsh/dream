@@ -1,0 +1,187 @@
+pub const PARTS: usize = 12
+pub const LETTERS: usize = 48
+
+@derive(Eq, Debug, Default)
+@ordered
+pub struct Box {
+    x: i16 = 0
+    y: i16 = 0
+    w: i16 = 0
+    h: i16 = 0
+}
+
+impl Box {
+    pub fn holds(self, x: i32, y: i32) -> bool {
+        let (across, down) = (x - self.x as i32, y - self.y as i32)
+        across >= 0 && down >= 0 && across < self.w as i32 && down < self.h as i32
+    }
+    pub fn take_left(mut self, w: i16) -> Box {
+        let cut = Box { w, ..self }
+        self.x += w
+        self.w -= w
+        cut
+    }
+    pub fn take_right(mut self, w: i16) -> Box {
+        self.w -= w
+        Box { x: self.x + self.w, y: self.y, w, h: self.h }
+    }
+    pub fn take_top(mut self, h: i16) -> Box {
+        let cut = Box { h, ..self }
+        self.y += h
+        self.h -= h
+        cut
+    }
+    pub fn within(self, x: i16, y: i16) -> Box { Box { x: self.x + x, y: self.y + y, w: self.w - 2 * x, h: self.h - 2 * y } }
+}
+
+@derive(Eq, Debug, Default)
+@ordered
+pub struct Color {
+    bits: u32 = 0
+}
+
+@derive(Eq, Debug)
+@ordered
+pub struct Part {
+    pub at: Box = Box {}
+    pub color: Color = Color {}
+    pub round: u8 = 0
+    pub size: u8 = 0
+    pub len: u8 = 0
+    pub kind: u8 = 0
+    pub letters: [u8; LETTERS] = [0; LETTERS]
+}
+
+impl Part {
+    pub fn text(self) -> str from self { str.from_utf8(self.letters[0..min(self.len as usize, LETTERS)]) else { "" } }
+}
+
+@derive(Eq, Debug)
+pub enum Command {
+    Place { tile: u16, x: i32, y: i32 }
+    Draw { tile: u16, part: u16, shape: Part }
+    Hide { tile: u16, from: u16 }
+    Scroll(i32)
+}
+
+pub service Ui<A: Copy> {
+    fn fill(at: Box, color: Color, round: u8 = 0)
+    fn text(at: Box, words: str, color: Color, size: u8 = 14)
+    fn press(at: Box, move act: A)
+}
+
+pub trait View: Copy + Eq + Owned {
+    type Act: Copy
+    type Data
+    fn draw(self, data: Self.Data)
+        needs Ui<Self.Act>
+}
+
+struct Painter {
+    parts: mut [Part; PARTS]
+    out: mut Vec<Command>
+    tile: u16
+    count: mut usize
+}
+
+impl Painter {
+    fn put(mut self, part: Part)
+        needs Alloc
+    {
+        let i = self.count
+        if i == PARTS { panic("a view of more than {PARTS} parts") }
+        if self.parts[i] != part {
+            self.parts[i] = part
+            self.out.push(Draw { tile: self.tile, part: i as u16, shape: part })
+        }
+        self.count = i + 1
+    }
+}
+
+impl<A: Copy> Ui<A> for Painter {
+    fn fill(mut self, at: Box, color: Color, round: u8)
+        needs Alloc
+    {
+        self.put(Part { at, color, round, kind: 1 })
+    }
+    fn text(mut self, at: Box, words: str, color: Color, size: u8)
+        needs Alloc
+    {
+        var part = Part { at, color, size, kind: 2 }
+        var len = min(words.len, LETTERS)
+        while !words.is_boundary(len) { len -= 1 }
+        part.len = len as u8
+        part.letters[0..len].copy_from(words.bytes()[0..len])
+        self.put(part)
+    }
+    fn press(mut self, at: Box, move act: A) {}
+}
+
+struct Finger<A> {
+    x: i32
+    y: i32
+    found: mut A?
+}
+
+impl<A: Copy> Ui<A> for Finger<A> {
+    fn fill(mut self, at: Box, color: Color, round: u8) {}
+    fn text(mut self, at: Box, words: str, color: Color, size: u8) {}
+    fn press(mut self, at: Box, move act: A) { if at.holds(self.x, self.y) { self.found = Some(act) } }
+}
+
+fn keep(mut parts: [Part; PARTS], before: usize, now: usize, tile: u16, mut out: Vec<Command>) -> usize
+    needs Alloc
+{
+    if now < before {
+        out.push(Hide { tile, from: now as u16 })
+        for i in now..before { parts[i] = Part {} }
+    }
+    now
+}
+
+pub struct Tile<V> {
+    name: u16
+    view: V? = None
+    x: i32 = 0
+    y: i32 = i32.MIN
+    count: usize = 0
+    parts: [Part; PARTS] = [Part {}; PARTS]
+}
+
+impl<V: View> Tile<V> {
+    pub fn new(name: u16) -> Tile<V> { Tile { name } }
+    pub fn place(mut self, x: i32, y: i32, mut out: Vec<Command>)
+        needs Alloc
+    {
+        if self.x == x && self.y == y { return }
+        self.x = x
+        self.y = y
+        out.push(Place { tile: self.name, x, y })
+    }
+    pub fn show(mut self, view: V, data: V.Data, mut out: Vec<Command>)
+        needs Alloc
+    {
+        if self.view == Some(view) { return }
+        var count = 0usize
+        {
+            provide Ui<V.Act> = Painter { parts: mut self.parts, out: mut out, tile: self.name, count: mut count }
+            view.draw(data)
+        }
+        self.count = keep(mut self.parts, self.count, count, self.name, mut out)
+        self.view = Some(view)
+    }
+    pub fn hide(mut self, mut out: Vec<Command>)
+        needs Alloc
+    {
+        self.view = None
+        self.count = keep(mut self.parts, self.count, 0, self.name, mut out)
+    }
+    pub fn pressed(self, x: i32, y: i32, data: V.Data) -> V.Act? {
+        var found: V.Act? = None
+        if self.view is Some(view) {
+            provide Ui<V.Act> = Finger { x: x - self.x, y: y - self.y, found: mut found }
+            view.draw(data)
+        }
+        found
+    }
+}

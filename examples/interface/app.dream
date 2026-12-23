@@ -1,0 +1,399 @@
+use field.{Field, Key}
+use rows.{Names, Row, Rows}
+use ui.{Box, Color, Command, Tile, Ui, View}
+
+pub const WIDE: i16 = 800
+pub const TALL: i16 = 720
+pub const HEAD: i16 = 44
+pub const LIST: i16 = 84
+pub const FOOT: i16 = 696
+pub const ROW: i32 = 28
+pub const PANEL: i16 = 220
+pub const ADVANCE: i16 = 8
+const SEEN: usize = 24
+const NONE: u32 = u32.MAX
+
+const PAPER: Color = Color { bits: 0xffffff }
+const GROUND: Color = Color { bits: 0xeef0f4 }
+const INK: Color = Color { bits: 0x1d2330 }
+const PALE: Color = Color { bits: 0x7a8296 }
+const BLUE: Color = Color { bits: 0x3557d6 }
+const SKY: Color = Color { bits: 0xdce4ff }
+const ICONS: [Color; 5] = [Color { bits: 0xd6455d }, Color { bits: 0x3a9d5d }, Color { bits: 0xe0a526 }, Color { bits: 0x3557d6 }, Color { bits: 0x8b5cd6 }]
+
+@derive(Eq, Debug)
+pub enum Act {
+    Add
+    Bump(u32)
+    Choose(u32)
+    Remove(u32)
+    Raise(u32)
+    Lower(u32)
+    First(u32)
+    Step
+    Panel
+    Write
+}
+
+@derive(Eq, Debug)
+pub enum Event {
+    Press { x: i16, y: i16 }
+    Wheel(i32)
+    Letter(char)
+    Typed(Key)
+    Do(Act)
+}
+
+pub struct Texts {
+    names: view Names
+    query: str
+}
+
+fn button(at: Box, title: str, act: Act)
+    needs Ui<Act>
+{
+    Ui.press(at, act)
+    Ui.fill(at, PAPER, round: 5)
+    Ui.text(at.within(10, 6), title, INK)
+}
+
+@derive(Eq)
+struct Line {
+    key: u32
+    count: u32
+    step: u32
+    width: i16
+    icon: u8
+    is_chosen: bool
+}
+
+impl View for Line {
+    type Act = Act
+    type Data = Names
+    fn draw(self, names: Names)
+        needs Ui<Act>
+    {
+        var row = Box { x: 0, y: 0, w: self.width, h: ROW as i16 }
+        Ui.press(row, Choose(self.key))
+        Ui.fill(row, if self.is_chosen { SKY } else { PAPER })
+        Ui.fill(row.take_left(28).within(6, 6), ICONS[self.icon as usize % 5], round: 4)
+        let button = row.take_right(52).within(4, 4)
+        Ui.press(button, Bump(self.key))
+        Ui.fill(button, BLUE, round: 5)
+        Ui.text(button.within(8, 2), "+{self.step}", PAPER)
+        Ui.text(row.take_right(56).within(4, 6), "{self.count}", PALE)
+        Ui.text(row.within(4, 6), names.get(self.key), INK)
+    }
+}
+
+@derive(Eq)
+struct Head {
+    shown: usize
+    all: usize
+    step: u32
+    is_open: bool
+}
+
+impl View for Head {
+    type Act = Act
+    type Data = ()
+    fn draw(self, _: ())
+        needs Ui<Act>
+    {
+        var bar = Box { x: 0, y: 0, w: WIDE, h: HEAD }
+        Ui.fill(bar, GROUND)
+        button(bar.take_right(100).within(6, 8), if self.is_open { "Close" } else { "Open" }, Panel)
+        button(bar.take_right(100).within(6, 8), "Step {self.step}", Step)
+        button(bar.take_right(80).within(6, 8), "Add", Add)
+        Ui.text(bar.within(12, 12), "Rows: {self.shown} of {self.all}", INK, size: 18)
+    }
+}
+
+@derive(Eq)
+struct Entry {
+    turn: u32
+    is_writing: bool
+    width: i16
+}
+
+impl View for Entry {
+    type Act = Act
+    type Data = Field
+    fn draw(self, field: Field)
+        needs Ui<Act>
+    {
+        let bar = Box { x: 0, y: 0, w: self.width, h: LIST - HEAD }
+        let entry = bar.within(10, 6)
+        let inside = entry.within(8, 6)
+        Ui.fill(bar, GROUND)
+        Ui.fill(entry, if self.is_writing { BLUE } else { PALE }, round: 5)
+        Ui.fill(entry.within(1, 1), PAPER, round: 4)
+        Ui.press(entry, Write)
+        if field.text().is_empty() && !self.is_writing { Ui.text(inside, "Filter", PALE) } else { Ui.text(inside, field.text(), INK) }
+        if self.is_writing {
+            let before = field.text()[..field.caret()].char_count() as i16
+            Ui.fill(Box { x: inside.x + before * ADVANCE, w: 2, ..inside }, INK)
+        }
+    }
+}
+
+@derive(Eq)
+struct Foot {
+    total: u64
+    step: u32
+    first: usize
+    shown: usize
+}
+
+impl View for Foot {
+    type Act = Act
+    type Data = ()
+    fn draw(self, _: ())
+        needs Ui<Act>
+    {
+        var bar = Box { x: 0, y: 0, w: WIDE, h: TALL - FOOT }
+        Ui.fill(bar, GROUND)
+        Ui.text(bar.take_right(120).within(8, 5), "Step {self.step}", PALE, size: 12)
+        Ui.text(bar.take_right(240).within(8, 5), "Total {self.total}", PALE, size: 12)
+        Ui.text(bar.within(12, 5), "From {self.first} of {self.shown}", PALE, size: 12)
+    }
+}
+
+@derive(Eq)
+struct Detail {
+    key: u32
+    count: u32
+    step: u32
+    total: u64
+}
+
+impl View for Detail {
+    type Act = Act
+    type Data = Names
+    fn draw(self, names: Names)
+        needs Ui<Act>
+    {
+        var all = Box { x: 0, y: 0, w: PANEL, h: FOOT - HEAD }
+        Ui.fill(all, GROUND)
+        if self.key == NONE {
+            Ui.text(all.take_top(40).within(12, 12), "Nothing chosen", PALE)
+            return
+        }
+        Ui.text(all.take_top(40).within(12, 12), names.get(self.key), INK)
+        Ui.text(all.take_top(28).within(12, 6), "{self.count} of {self.total}", PALE)
+        button(all.take_top(36).within(12, 4), "Add {self.step}", Bump(self.key))
+        button(all.take_top(36).within(12, 4), "Up", Raise(self.key))
+        button(all.take_top(36).within(12, 4), "Down", Lower(self.key))
+        button(all.take_top(36).within(12, 4), "Remove", Remove(self.key))
+    }
+}
+
+pub struct App {
+    pub rows: Rows
+    pub field: Field = Field {}
+    pub step: u32 = 1
+    pub scrolled: i32 = 0
+    pub chosen: u32 = NONE
+    pub is_open: bool = false
+    pub is_writing: bool = false
+    added: u32 = 0
+}
+
+impl App {
+    pub fn new(move rows: Rows) -> App { App { rows: move rows } }
+
+    fn width(self) -> i16 { if self.is_open { WIDE - PANEL } else { WIDE } }
+
+    fn line(self, key: u32) -> Line {
+        let row = self.rows.get(key)
+        Line { key, count: row.count, step: self.step, width: self.width(), icon: row.icon, is_chosen: key == self.chosen }
+    }
+
+    fn scroll_to(mut self, y: i32) {
+        let most = self.rows.shown() as i32 * ROW - (FOOT - LIST) as i32
+        self.scrolled = max(0, min(y, most))
+    }
+
+    fn reveal(mut self, place: usize) {
+        let y = place as i32 * ROW
+        if y < self.scrolled { self.scroll_to(y) } else if y + ROW > self.scrolled + (FOOT - LIST) as i32 { self.scroll_to(y + ROW - (FOOT - LIST) as i32) }
+    }
+
+    fn choose_beside(mut self, by: isize) {
+        let shown = self.rows.shown()
+        if shown == 0 { return }
+        let now = if self.chosen == NONE { None } else { self.rows.place(self.chosen) }
+        let place = if now is Some(place) { max(0, min(place as isize + by, shown as isize - 1)) as usize } else { 0 }
+        if self.rows.at(place) is Some(key) { self.chosen = key }
+        self.reveal(place)
+    }
+
+    pub fn perform(mut self, act: Act)
+        needs Alloc
+    {
+        match act {
+            Add => {
+                self.added += 1
+                let before = if self.chosen == NONE { self.rows.at(0) } else { Some(self.chosen) }
+                self.rows.insert("new row {self.added}", Row { count: 0, icon: 0 }, before)
+            }
+            Bump(key) => self.rows.change(key, |mut row| row.count = row.count +% self.step)
+            Choose(key) => self.chosen = key
+            Remove(key) => {
+                if self.chosen == key { self.chosen = NONE }
+                self.rows.remove(key)
+                self.scroll_to(self.scrolled)
+            }
+            Raise(key) => if self.rows.place(key) is Some(place) && place > 0 { self.rows.move_to(key, self.rows.at(place - 1)) }
+            Lower(key) => if self.rows.place(key) is Some(place) && place + 1 < self.rows.shown() { self.rows.move_to(key, self.rows.at(place + 2)) }
+            First(key) => self.rows.move_to(key, self.rows.first())
+            Step => self.step = self.step % 9 + 1
+            Panel => self.is_open = !self.is_open
+            Write => self.is_writing = true
+        }
+    }
+
+    fn filter(mut self)
+        needs Alloc
+    {
+        self.rows.filter(self.field.text())
+        self.scroll_to(0)
+    }
+
+    pub fn hear(mut self, screen: Screen, event: Event)
+        needs Alloc
+    {
+        match event {
+            Press { x, y } => {
+                self.is_writing = false
+                if screen.pressed(self, x as i32, y as i32) is Some(act) { self.perform(act) }
+                if self.is_writing { self.field.put_caret(max(0, x - 18) as usize / ADVANCE as usize) }
+            }
+            Wheel(by) => self.scroll_to(self.scrolled + by)
+            Do(act) => self.perform(act)
+            Letter(c) => if self.is_writing {
+                self.field.write(c)
+                self.filter()
+            }
+            Typed(key) => match key {
+                Up => self.choose_beside(-1)
+                Down => self.choose_beside(1)
+                Escape => {
+                    self.field.clear()
+                    self.filter()
+                }
+                Enter => if self.chosen != NONE { self.perform(Bump(self.chosen)) }
+                Delete if !self.is_writing => if self.chosen != NONE { self.perform(Remove(self.chosen)) }
+                _ => if self.is_writing && self.field.press(key) { self.filter() }
+            }
+        }
+    }
+}
+
+@derive(Eq)
+struct Page {
+    turn: u32 = NONE
+    scrolled: i32 = 0
+    step: u32 = 0
+    chosen: u32 = NONE
+    width: i16 = 0
+}
+
+pub struct Screen {
+    head: Tile<Head>
+    entry: Tile<Entry>
+    foot: Tile<Foot>
+    detail: Tile<Detail>
+    lines: Vec<Tile<Line>>
+    keys: [u32; SEEN] = [NONE; SEEN]
+    page: Page = Page {}
+    pub out: Vec<Command> = []
+}
+
+impl Screen {
+    pub fn new() -> Screen
+        needs Alloc
+    {
+        Screen { head: Tile.new(0), entry: Tile.new(1), foot: Tile.new(2), detail: Tile.new(3), lines: (0..SEEN).iter().map(|i| Tile.new(i as u16 + 4)).collect() }
+    }
+
+    fn tile_of(self, key: u32) -> usize? {
+        for i in 0..SEEN { if self.keys[i] == key { return Some(i) } }
+        None
+    }
+
+    pub fn paint(mut self, mut app: App)
+        needs Alloc
+    {
+        self.out.clear()
+        let page = Page { turn: app.rows.turn, scrolled: app.scrolled, step: app.step, chosen: app.chosen, width: app.width() }
+        if page == self.page {
+            for key in app.rows.touched {
+                if self.tile_of(key) is Some(i) { self.lines[i].show(app.line(key), app.rows.names, mut self.out) }
+            }
+        } else { self.fill(app, page) }
+        app.rows.touched.clear()
+        self.head.place(0, 0, mut self.out)
+        self.head.show(Head { shown: app.rows.shown(), all: app.rows.len, step: app.step, is_open: app.is_open }, (), mut self.out)
+        self.entry.place(0, HEAD as i32, mut self.out)
+        self.entry.show(Entry { turn: app.field.turn, is_writing: app.is_writing, width: app.width() }, app.field, mut self.out)
+        self.foot.place(0, FOOT as i32, mut self.out)
+        self.foot.show(Foot { total: app.rows.total, step: app.step, first: (app.scrolled / ROW) as usize, shown: app.rows.shown() }, (), mut self.out)
+        if app.is_open {
+            let count = if app.chosen == NONE { 0 } else { app.rows.get(app.chosen).count }
+            self.detail.place((WIDE - PANEL) as i32, HEAD as i32, mut self.out)
+            self.detail.show(Detail { key: app.chosen, count, step: app.step, total: app.rows.total }, app.rows.names, mut self.out)
+        } else { self.detail.hide(mut self.out) }
+    }
+
+    fn fill(mut self, app: App, page: Page)
+        needs Alloc
+    {
+        if page.scrolled != self.page.scrolled { self.out.push(Scroll(page.scrolled)) }
+        self.page = page
+        let first = (page.scrolled / ROW) as usize
+        let last = ((page.scrolled + (FOOT - LIST) as i32 + ROW - 1) / ROW) as usize
+        var seen: [u32; SEEN] = [NONE; SEEN]
+        var count = 0usize
+        var seat = app.rows.seat(first)
+        while seat is Some(now) && first + count < last {
+            seen[count] = app.rows.key(now)
+            seat = app.rows.after(now)
+            count += 1
+        }
+        var used = 0u32
+        var tiles: [usize; SEEN] = [SEEN; SEEN]
+        for i in 0..count {
+            if self.tile_of(seen[i]) is Some(tile) {
+                tiles[i] = tile
+                used |= 1 << tile as u32
+            }
+        }
+        for i in 0..count {
+            if tiles[i] == SEEN {
+                tiles[i] = (~used).trailing_zeros() as usize
+                used |= used + 1
+            }
+            let tile = tiles[i]
+            self.keys[tile] = seen[i]
+            self.lines[tile].place(0, (first + i) as i32 * ROW, mut self.out)
+            self.lines[tile].show(app.line(seen[i]), app.rows.names, mut self.out)
+        }
+        for tile in 0..SEEN {
+            if used >> tile as u32 & 1 == 0 && self.keys[tile] != NONE {
+                self.keys[tile] = NONE
+                self.lines[tile].hide(mut self.out)
+            }
+        }
+    }
+
+    pub fn pressed(self, app: App, x: i32, y: i32) -> Act? {
+        if y >= FOOT as i32 { return self.foot.pressed(x, y, ()) }
+        if y < HEAD as i32 { return self.head.pressed(x, y, ()) }
+        if app.is_open && x >= (WIDE - PANEL) as i32 { return self.detail.pressed(x, y, app.rows.names) }
+        if y < LIST as i32 { return self.entry.pressed(x, y, app.field) }
+        let down = y - LIST as i32 + app.scrolled
+        let key = app.rows.at((down / ROW) as usize)?
+        self.lines[self.tile_of(key)?].pressed(x, down, app.rows.names)
+    }
+}

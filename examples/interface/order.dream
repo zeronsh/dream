@@ -1,0 +1,327 @@
+use std.rand.Random
+
+pub const FAN: usize = 64
+pub const NONE: u32 = u32.MAX
+
+pub struct Leaf {
+    pub keys: [u32; FAN] = [0; FAN]
+    pub shown: u64 = 0
+    pub len: u32 = 0
+    up: u32 = NONE
+}
+
+struct Branch {
+    ends: [u32; FAN] = [0; FAN]
+    kids: [u32; FAN] = [0; FAN]
+    len: u32 = 0
+    up: u32 = NONE
+}
+
+pub struct Order {
+    leaves: Vec<Leaf> = []
+    branches: Vec<Branch> = []
+    home: Vec<u32> = []
+    root: u32 = NONE
+    depth: u32 = 0
+    spare_leaves: Vec<u32> = []
+    spare_branches: Vec<u32> = []
+}
+
+@derive(Eq, Debug)
+pub struct Seat {
+    leaf: u32
+    at: u32
+}
+
+pub fn low(count: u32) -> u64 { if count >= 64 { u64.MAX } else { (1u64 << count) - 1 } }
+
+fn find(xs: [u32; FAN], len: u32, wanted: u32) -> usize {
+    for i in 0..min(len as usize, FAN) { if xs[i] == wanted { return i } }
+    panic("the order of the rows lost {wanted}")
+}
+
+impl Order {
+    pub fn new(count: usize) -> Order
+        needs Alloc
+    {
+        var order = Order {}
+        order.leaves = Vec.with_capacity(count / FAN + 1)
+        order.home = Vec.with_capacity(count)
+        var from = 0usize
+        loop {
+            let len = min(FAN, count - from)
+            var leaf = Leaf { len: len as u32, shown: low(len as u32) }
+            for i in 0..len { leaf.keys[i] = (from + i) as u32 }
+            for _ in 0..len { order.home.push(order.leaves.len as u32) }
+            order.leaves.push(move leaf)
+            from += len
+            if from == count { break }
+        }
+        var level: Vec<u32> = (0..order.leaves.len).iter().map(|i| i as u32).collect()
+        loop {
+            var above: Vec<u32> = []
+            for part in level.chunks(FAN) {
+                let id = order.branches.len as u32
+                var branch = Branch { len: part.len as u32 }
+                branch.kids[0..part.len].copy_from(part)
+                order.branches.push(move branch)
+                for kid in part { order.set_up(order.depth, kid, id) }
+                above.push(id)
+            }
+            order.depth += 1
+            if above.len == 1 {
+                order.root = above[0]
+                break
+            }
+            level = move above
+        }
+        order.count_again()
+        order
+    }
+
+    pub fn shown(self) -> usize {
+        let root: view Branch = self.branches[self.root as usize]
+        root.ends[(root.len as usize - 1) % FAN] as usize
+    }
+
+    fn set_up(mut self, height: u32, kid: u32, up: u32) {
+        if height == 0 { self.leaves[kid as usize].up = up } else { self.branches[kid as usize].up = up }
+    }
+
+    pub fn count_again(mut self) { let _ = self.count_below(self.depth, self.root) }
+
+    fn count_below(mut self, height: u32, id: u32) -> u32 {
+        if height == 0 { return self.leaves[id as usize].shown.count_ones() }
+        var sum = 0u32
+        for i in 0..self.branches[id as usize].len as usize {
+            sum += self.count_below(height - 1, self.branches[id as usize].kids[i])
+            self.branches[id as usize].ends[i] = sum
+        }
+        sum
+    }
+
+    fn change_counts(mut self, leaf: u32, by: i32) {
+        var (kid, up) = (leaf, self.leaves[leaf as usize].up)
+        while up != NONE {
+            let from = self.seat_in(up, kid)
+            for i in from..FAN { self.branches[up as usize].ends[i] = self.branches[up as usize].ends[i] +% by as u32 }
+            kid = up
+            up = self.branches[up as usize].up
+        }
+    }
+
+    pub fn seat(self, place: usize) -> Seat? {
+        if place >= self.shown() { return None }
+        var (id, left) = (self.root, place as u32)
+        for _ in 0..self.depth {
+            let branch: view Branch = self.branches[id as usize]
+            var i = 0usize
+            for k in 0..FAN { i += (k < branch.len as usize && branch.ends[k] <= left) as usize }
+            if i > 0 { left -= branch.ends[(i - 1) % FAN] }
+            id = branch.kids[i % FAN]
+        }
+        Some(Seat { leaf: id, at: (1u64 << left).deposit_bits(self.leaves[id as usize].shown).trailing_zeros() })
+    }
+
+    pub fn key(self, seat: Seat) -> u32 { self.leaves[seat.leaf as usize].keys[seat.at as usize % FAN] }
+
+    pub fn after(self, seat: Seat) -> Seat? {
+        let left = self.leaves[seat.leaf as usize].shown & ~low(seat.at + 1)
+        if left != 0 { return Some(Seat { leaf: seat.leaf, at: left.trailing_zeros() }) }
+        self.seat(self.before_leaf(seat.leaf) + self.leaves[seat.leaf as usize].shown.count_ones() as usize)
+    }
+
+    fn seat_in(self, up: u32, kid: u32) -> usize { find(self.branches[up as usize].kids, self.branches[up as usize].len, kid) }
+
+    fn up_of(self, height: u32, kid: u32) -> u32 { if height == 0 { self.leaves[kid as usize].up } else { self.branches[kid as usize].up } }
+
+    fn before_leaf(self, leaf: u32) -> usize {
+        var (kid, up, sum) = (leaf, self.leaves[leaf as usize].up, 0usize)
+        while up != NONE {
+            let branch: view Branch = self.branches[up as usize]
+            let i = self.seat_in(up, kid)
+            if i > 0 { sum += branch.ends[(i - 1) % FAN] as usize }
+            kid = up
+            up = branch.up
+        }
+        sum
+    }
+
+    pub fn seat_of(self, key: u32) -> Seat {
+        let leaf = self.home[key as usize]
+        let at: view Leaf = self.leaves[leaf as usize]
+        Seat { leaf, at: find(at.keys, at.len, key) as u32 }
+    }
+
+    pub fn is_shown(self, key: u32) -> bool {
+        let seat = self.seat_of(key)
+        self.leaves[seat.leaf as usize].shown >> seat.at & 1 != 0
+    }
+
+    pub fn place(self, key: u32) -> usize {
+        let seat = self.seat_of(key)
+        self.before_leaf(seat.leaf) + (self.leaves[seat.leaf as usize].shown & low(seat.at)).count_ones() as usize
+    }
+
+    pub fn insert(mut self, key: u32, before: Seat, is_shown: bool)
+        needs Alloc
+    {
+        if key as usize == self.home.len { self.home.push(NONE) }
+        var (leaf, at) = (before.leaf, before.at)
+        if self.leaves[leaf as usize].len == FAN as u32 {
+            let right = self.split(leaf)
+            if at > FAN as u32 / 2 { (leaf, at) = (right, at - FAN as u32 / 2) }
+        }
+        let i = leaf as usize
+        let (from, to) = (at as usize, self.leaves[i].len as usize)
+        self.leaves[i].keys.copy_within(from, to - from, from + 1)
+        self.leaves[i].keys[from] = key
+        let old = self.leaves[i].shown
+        self.leaves[i].shown = old & low(at) | (old & ~low(at)) << 1 | (is_shown as u64) << at
+        self.leaves[i].len += 1
+        self.home[key as usize] = leaf
+        if is_shown { self.change_counts(leaf, 1) }
+    }
+
+    pub fn remove(mut self, key: u32) -> bool
+        needs Alloc
+    {
+        let seat = self.seat_of(key)
+        let i = seat.leaf as usize
+        let old = self.leaves[i].shown
+        let was_shown = old >> seat.at & 1 != 0
+        let (at, to) = (seat.at as usize, self.leaves[i].len as usize)
+        self.leaves[i].keys.copy_within(at + 1, to - at - 1, at)
+        self.leaves[i].shown = old & low(seat.at) | (old >> 1) & ~low(seat.at)
+        self.leaves[i].len -= 1
+        self.home[key as usize] = NONE
+        if was_shown { self.change_counts(seat.leaf, -1) }
+        if self.leaves[i].len == 0 { self.drop_kid(0, seat.leaf) }
+        was_shown
+    }
+
+    fn split(mut self, leaf: u32) -> u32
+        needs Alloc
+    {
+        let (i, half) = (leaf as usize, FAN / 2)
+        var right = Leaf { len: half as u32, shown: self.leaves[i].shown >> half as u32 }
+        right.keys[0..half].copy_from(self.leaves[i].keys[half..])
+        self.leaves[i].shown &= low(half as u32)
+        self.leaves[i].len = half as u32
+        let id = if self.spare_leaves.pop() is Some(id) { id } else { self.leaves.len as u32 }
+        for k in right.keys[0..half] { self.home[k as usize] = id }
+        if id as usize == self.leaves.len { self.leaves.push(move right) } else { self.leaves[id as usize] = move right }
+        self.add_kid(0, leaf, id, self.leaves[i].shown.count_ones())
+        id
+    }
+
+    fn split_branch(mut self, height: u32, id: u32)
+        needs Alloc
+    {
+        let (i, half) = (id as usize, FAN / 2)
+        let kept = self.branches[i].ends[half - 1]
+        var right = Branch { len: half as u32 }
+        for k in 0..half {
+            right.kids[k] = self.branches[i].kids[half + k]
+            right.ends[k] = self.branches[i].ends[half + k] - kept
+        }
+        self.branches[i].len = half as u32
+        let new = if self.spare_branches.pop() is Some(id) { id } else { self.branches.len as u32 }
+        for k in right.kids[0..half] { self.set_up(height - 1, k, new) }
+        let sum = kept + right.ends[half - 1]
+        if new as usize == self.branches.len { self.branches.push(move right) } else { self.branches[new as usize] = move right }
+        if self.branches[i].up == NONE {
+            var root = Branch { len: 1 }
+            root.kids[0] = id
+            root.ends[0] = sum
+            self.root = self.branches.len as u32
+            self.depth += 1
+            self.branches[i].up = self.root
+            self.branches.push(move root)
+        }
+        self.add_kid(height, id, new, kept)
+    }
+
+    fn add_kid(mut self, height: u32, left: u32, right: u32, kept: u32)
+        needs Alloc
+    {
+        if self.branches[self.up_of(height, left) as usize].len == FAN as u32 { self.split_branch(height + 1, self.up_of(height, left)) }
+        let up = self.up_of(height, left)
+        let (i, at) = (up as usize, self.seat_in(up, left))
+        let len = self.branches[i].len as usize
+        let start = if at == 0 { 0 } else { self.branches[i].ends[at - 1] }
+        self.branches[i].kids.copy_within(at + 1, len - at - 1, at + 2)
+        self.branches[i].ends.copy_within(at, len - at, at + 1)
+        self.branches[i].kids[at + 1] = right
+        self.branches[i].ends[at] = start + kept
+        self.branches[i].len += 1
+        self.set_up(height, right, up)
+    }
+
+    fn drop_kid(mut self, height: u32, kid: u32)
+        needs Alloc
+    {
+        let up = self.up_of(height, kid)
+        if up == NONE { return }
+        let (i, len) = (up as usize, self.branches[up as usize].len as usize)
+        if len == 1 {
+            if self.branches[i].up == NONE { return }
+            self.drop_kid(height + 1, up)
+        } else {
+            let at = self.seat_in(up, kid)
+            self.branches[i].kids.copy_within(at + 1, len - at - 1, at)
+            self.branches[i].ends.copy_within(at + 1, len - at - 1, at)
+            self.branches[i].len -= 1
+        }
+        if height == 0 { self.spare_leaves.push(kid) } else { self.spare_branches.push(kid) }
+    }
+
+    pub fn end_seat(self) -> Seat {
+        var id = self.root
+        for _ in 0..self.depth {
+            let branch: view Branch = self.branches[id as usize]
+            id = branch.kids[(branch.len as usize - 1) % FAN]
+        }
+        Seat { leaf: id, at: self.leaves[id as usize].len }
+    }
+
+    pub fn first_seat(self) -> Seat {
+        var id = self.root
+        for _ in 0..self.depth { id = self.branches[id as usize].kids[0] }
+        Seat { leaf: id, at: 0 }
+    }
+}
+
+test "the order of the rows agrees with a plain list" {
+    provide Rand = Random.new(3)
+    for start in [0usize, 1, 63, 64, 65, 5000] {
+        var order = Order.new(start)
+        var plain: Vec<(u32, bool)> = (0..start).iter().map(|i| (i as u32, true)).collect()
+        var next = start as u32
+        for step in 0..3000 {
+            let grows = Rand.below(100) < (if step < 1500 { 70 } else { 20 })
+            if grows || plain.len == 0 {
+                let at = Rand.below(plain.len as u64 + 1) as usize
+                let seat = if at == plain.len { order.end_seat() } else { order.seat_of(plain[at].0) }
+                let is_shown = Rand.below(3) > 0
+                order.insert(next, seat, is_shown)
+                plain.insert(at, (next, is_shown))
+                next += 1
+            } else {
+                let (key, was) = plain.remove(Rand.below(plain.len as u64) as usize)
+                expect order.remove(key) == was
+            }
+            if step % 50 != 0 { continue }
+            let shown: Vec<u32> = plain.iter().filter(|x| x.1).map(|x| x.0).collect()
+            expect order.shown() == shown.len
+            var at = order.seat(0)
+            for (i, key) in shown.iter().enumerate() {
+                let seat = at.unwrap()
+                expect order.key(seat) == key
+                if i % 17 == 0 { expect order.place(key) == i && order.seat(i) == Some(seat) }
+                at = order.after(seat)
+            }
+            expect at == None
+        }
+    }
+}

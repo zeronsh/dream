@@ -1,0 +1,82 @@
+use app.{Act, App, Event, Screen}
+use field.Key
+use rows.Rows
+use ui.Command
+
+const FIRST: [str; 8] = ["amber", "brisk", "calm", "dusty", "eager", "faint", "grand", "humble"]
+const SECOND: [str; 8] = ["falcon", "garden", "harbor", "island", "jungle", "kettle", "lantern", "meadow"]
+
+pub fn names(count: usize) -> Vec<String>
+    needs Alloc
+{
+    var names: Vec<String> = Vec.with_capacity(count)
+    for i in 0..count { names.push("{FIRST[i % 8]} {SECOND[i / 8 % 8]} {i}") }
+    names
+}
+
+struct Script {
+    name: str
+    before: [Event]
+    turns: [Event]
+}
+
+const SCRIPTS: [Script; 16] = [
+    Script { name: "nothing", before: [], turns: [Wheel(0)] },
+    Script { name: "bump", before: [], turns: [Press { x: 770, y: 290 }] },
+    Script { name: "choose", before: [], turns: [Press { x: 100, y: 290 }, Press { x: 100, y: 318 }] },
+    Script { name: "down", before: [Press { x: 100, y: 290 }], turns: [Typed(Down), Typed(Up)] },
+    Script { name: "scroll_pixels", before: [Wheel(2800)], turns: [Wheel(3), Wheel(-3)] },
+    Script { name: "scroll_row", before: [Wheel(2800)], turns: [Wheel(28), Wheel(-28)] },
+    Script { name: "scroll_far", before: [], turns: [Wheel(1400), Wheel(-1400)] },
+    Script { name: "step", before: [], turns: [Do(Step)] },
+    Script { name: "panel", before: [Press { x: 100, y: 290 }], turns: [Do(Panel)] },
+    Script { name: "add_remove", before: [Press { x: 100, y: 290 }, Do(Add), Press { x: 100, y: 290 }], turns: [Do(Add), Typed(Up), Typed(Delete), Typed(Down)] },
+    Script { name: "move", before: [Press { x: 100, y: 290 }], turns: [Do(Lower(7)), Do(Raise(7))] },
+    Script { name: "first", before: [], turns: [Do(First(90)), Do(First(70))] },
+    Script { name: "type_a", before: [Press { x: 100, y: 64 }], turns: [Letter('a'), Typed(Back)] },
+    Script { name: "type_falcon", before: [Press { x: 100, y: 64 }], turns: [Letter('f'), Letter('a'), Letter('l'), Letter('c'), Letter('o'), Letter('n'), Typed(Escape)] },
+    Script { name: "type_digits", before: [Press { x: 100, y: 64 }], turns: [Letter('9'), Letter('9'), Typed(Back), Typed(Back)] },
+    Script { name: "wheel_filtered", before: [Press { x: 100, y: 64 }, Letter('f'), Letter('a'), Letter('l')], turns: [Wheel(28), Wheel(-28)] },
+]
+
+fn show(out: [Command])
+    needs Out
+{
+    for command in out {
+        match command {
+            Place { tile, x, y } => Out.println("place {tile} {x} {y}")
+            Hide { tile, from } => Out.println("hide {tile} {from}")
+            Scroll(y) => Out.println("scroll {y}")
+            Draw { tile, part, shape } => Out.println("draw {tile}.{part} {shape.at.x} {shape.at.y} {shape.at.w} {shape.at.h} {shape.color.bits:06x} {shape.round} {shape.size} {shape.text()}")
+        }
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out, Err, Proc
+{
+    let count = (args.at(1) else { "20" }).to_usize() else { 20 }
+    let which = args.at(2) else { "all" }
+    let times = (args.at(3) else { "0" }).to_usize() else { 0 }
+    var app = App.new(Rows.load(names(count)))
+    var screen = Screen.new()
+    screen.paint(mut app)
+    if which == "start" { return }
+    if which == "all" { show(screen.out) }
+    var sum = 0usize
+    for script in SCRIPTS {
+        if which != "all" && which != script.name { continue }
+        if which == "all" { Out.println("== {script.name}") }
+        for event in script.before {
+            app.hear(screen, event)
+            screen.paint(mut app)
+        }
+        for i in 0..max(times, if which == "all" { script.turns.len } else { 0 }) {
+            app.hear(screen, script.turns[i % script.turns.len])
+            screen.paint(mut app)
+            sum += screen.out.len
+            if which == "all" { show(screen.out) }
+        }
+    }
+    if times > 0 { Out.println("{which}: {sum as f64 / times as f64:.2} commands an event") }
+}

@@ -1,0 +1,84 @@
+pub struct Field {
+    text: String = String.new()
+    caret: usize = 0
+    pub turn: u32 = 0
+}
+
+@derive(Eq, Debug)
+pub enum Key {
+    Up
+    Down
+    Left
+    Right
+    Home
+    End
+    Back
+    Delete
+    Enter
+    Escape
+}
+
+impl Field {
+    pub fn text(self) -> str from self { self.text }
+    pub fn caret(self) -> usize { self.caret }
+    fn step(self, by: isize) -> usize {
+        var at = self.caret
+        loop {
+            if by < 0 && at == 0 || by > 0 && at >= self.text.len { return at }
+            at = (at as isize + by) as usize
+            if self.text.is_boundary(at) { return at }
+        }
+    }
+    pub fn write(mut self, c: char)
+        needs Alloc
+    {
+        let before = self.text.len
+        self.text.insert(self.caret, c)
+        self.caret += self.text.len - before
+        self.turn += 1
+    }
+    pub fn clear(mut self) {
+        self.text.clear()
+        self.caret = 0
+        self.turn += 1
+    }
+    pub fn put_caret(mut self, letter: usize) {
+        self.caret = self.text.len
+        for (i, (at, _)) in self.text.char_indices().enumerate() {
+            if i == letter { self.caret = at }
+        }
+        self.turn += 1
+    }
+    pub fn press(mut self, key: Key) -> bool {
+        let before = self.text.len
+        match key {
+            Left => self.caret = self.step(-1)
+            Right => self.caret = self.step(1)
+            Home => self.caret = 0
+            End => self.caret = self.text.len
+            Back => if self.caret > 0 {
+                let from = self.step(-1)
+                self.text.remove(from, self.caret)
+                self.caret = from
+            }
+            Delete => if self.caret < self.text.len { self.text.remove(self.caret, self.step(1)) }
+            _ => return false
+        }
+        self.turn += 1
+        self.text.len != before
+    }
+}
+
+test "text is written, deleted and walked through" {
+    var field = Field {}
+    for c in "añb".chars() { field.write(c) }
+    expect field.text() == "añb" && field.caret() == 4
+    expect !field.press(Left) && field.press(Back) && field.text() == "ab" && field.caret() == 1
+    field.write('x')
+    expect field.text() == "axb"
+    expect !field.press(Home) && field.press(Delete) && field.text() == "xb"
+    field.put_caret(1)
+    expect field.caret() == 1
+    field.put_caret(9)
+    expect field.caret() == 2 && !field.press(Delete)
+}
