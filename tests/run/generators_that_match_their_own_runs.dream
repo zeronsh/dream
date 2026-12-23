@@ -1,0 +1,61 @@
+fn count_to(n: u32) -> Iter<u32> {
+    var i = 0
+    while i < n {
+        yield i
+        if n > 1 {
+            let [a, b] = count_to(n - 1) else {
+                yield 100 + n
+                i += 1
+                continue
+            }
+            yield 10 * a + b
+        }
+        i += 1
+    }
+}
+
+fn halves(text: String, n: u32) -> Iter<String>
+    needs Alloc, Out
+{
+    defer Out.println("closed {text} {n}")
+    yield "{text}{n}"
+    if n > 0 {
+        match halves("{text}/".to_string(), n - 1) {
+            [] => yield "none".to_string(),
+            [only] => yield "only {only}",
+            [first, second] => yield "two {first} {second}",
+            _ => yield "more".to_string(),
+        }
+        if halves(text.clone(), n / 2) is [x] {
+            yield "one {x}"
+        }
+    }
+}
+
+fn even(n: u32) -> Iter<u32>
+    needs Alloc
+{
+    yield n
+    if n > 0 && odd(n - 1) is [a] {
+        yield a
+    }
+}
+
+fn odd(n: u32) -> Iter<u32>
+    needs Alloc
+{
+    if n > 0 {
+        if even(n - 1) is [a, b] {
+            yield a + b
+        }
+    }
+    yield n
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for x in count_to(4) { Out.println("{x}") }
+    for n in 0..5 { for x in even(n) { Out.println("even {n}: {x}") } }
+    for x in halves("a".to_string(), 3) { Out.println(x) }
+}

@@ -1,0 +1,14 @@
+fn count_to(n: u32) -> Iter<u32> {
+    var i = 0
+    while i < n {
+        yield i
+        let [a, b] = count_to(3) else { panic("three") }
+        i += 1
+    }
+}
+
+fn main()
+    needs Out
+{
+    for x in count_to(3) { Out.println("{x}") }
+}
