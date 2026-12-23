@@ -644,7 +644,7 @@ fn the_least_constant_has_no_opposite() {
 
 #[test]
 fn a_slot_aligned_when_it_runs_needs_room_to_move() {
-    let text = "func @f(v0: i64) -> i64 {\n  slot s0 32 align 32\n  slot s1 16 align 8\nb0:\n  v1 = slotaddr s0+0\n  v2 = slotaddr s1+0\n  v3 = blackbox v2\n  store v0, v3 + 0 align 8\n  v4 = blackbox v1\n  store v0, v4 + 16 align 8\n  v5 = load.i64 v3 + 0 align 8\n  ret v5\n}\n";
+    let text = "func @f(v0: i64) -> i64 {\n  slot s0 32 align 32\n  slot s1 64 align 8\nb0:\n  v1 = slotaddr s0+0\n  v2 = slotaddr s1+0\n  v3 = blackbox v2\n  store v0, v3 + 0 align 8\n  v4 = blackbox v1\n  store v0, v4 + 16 align 8\n  v5 = load.i64 v3 + 0 align 8\n  ret v5\n}\n";
     let m = parse_module(text).unwrap_or_else(|e| panic!("{e}"));
     let id = m.find("f").unwrap();
     let mut code = compile(&m, Some(CPUS[0]))[id.0 as usize].take().unwrap();
