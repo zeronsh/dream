@@ -32,6 +32,35 @@ outside std.c: problem@dream
 outside std.c: std.c.foreign fn(..) -> R.at
 outside std.c: thrown@dream
 outside std.cpu: call_addr
+outside std.fonts: CFArrayGetCount@CoreFoundation.framework
+outside std.fonts: CFArrayGetValueAtIndex@CoreFoundation.framework
+outside std.fonts: CFAttributedStringCreate@CoreFoundation.framework
+outside std.fonts: CFDictionaryCreate@CoreFoundation.framework
+outside std.fonts: CFDictionaryGetValue@CoreFoundation.framework
+outside std.fonts: CFEqual@CoreFoundation.framework
+outside std.fonts: CFRelease@CoreFoundation.framework
+outside std.fonts: CFRetain@CoreFoundation.framework
+outside std.fonts: CGBitmapContextCreate@CoreGraphics.framework
+outside std.fonts: CGColorSpaceCreateDeviceRGB@CoreGraphics.framework
+outside std.fonts: CGColorSpaceRelease@CoreGraphics.framework
+outside std.fonts: CGContextRelease@CoreGraphics.framework
+outside std.fonts: CGContextScaleCTM@CoreGraphics.framework
+outside std.fonts: CGContextSetGrayFillColor@CoreGraphics.framework
+outside std.fonts: CTFontDrawGlyphs@CoreText.framework
+outside std.fonts: CTFontGetAscent@CoreText.framework
+outside std.fonts: CTFontGetBoundingRectsForGlyphs@CoreText.framework
+outside std.fonts: CTFontGetDescent@CoreText.framework
+outside std.fonts: CTFontGetLeading@CoreText.framework
+outside std.fonts: CTFontGetSymbolicTraits@CoreText.framework
+outside std.fonts: CTLineCreateWithAttributedString@CoreText.framework
+outside std.fonts: CTLineGetGlyphRuns@CoreText.framework
+outside std.fonts: CTLineGetTypographicBounds@CoreText.framework
+outside std.fonts: CTRunGetAttributes@CoreText.framework
+outside std.fonts: CTRunGetGlyphCount@CoreText.framework
+outside std.fonts: CTRunGetGlyphs@CoreText.framework
+outside std.fonts: CTRunGetPositions@CoreText.framework
+outside std.fonts: CTRunGetStringIndices@CoreText.framework
+outside std.fonts: objc_msgSend@objc
 outside std.fuzz: call_code
 outside std.intrinsics: thread_ptr ensures lasting(result, 256)
 outside std.metal: MTLCreateSystemDefaultDevice@Metal.framework
@@ -1601,6 +1630,19 @@ std.fmt.put_hex_digits: within(to, at)
 std.fmt.write_hex: within(to, count)
 std.fmt.zero_fill: inside(ptr_add(from, missing), end - digits)
 std.fmt.zero_fill: ready(from, end - digits)
+std.fonts.Fonts.keep: Vec keeps `inside(ptr, cap) && len <= cap` when left
+std.fonts.Fonts.keep: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.fonts.Fonts.keep: Vec keeps `owned(ptr, cap)` when left
+std.fonts.Fonts.keep: Vec keeps `owned(ptr, cap)` when passed
+std.fonts.Fonts.keep: Vec keeps `ready(ptr, len)` when left
+std.fonts.Fonts.keep: Vec keeps `ready(ptr, len)` when passed
+std.fonts.Fonts.line: Vec keeps `inside(ptr, cap) && len <= cap` when left
+std.fonts.Fonts.line: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.fonts.Fonts.line: Vec keeps `owned(ptr, cap)` when left
+std.fonts.Fonts.line: Vec keeps `owned(ptr, cap)` when passed
+std.fonts.Fonts.line: Vec keeps `ready(ptr, len)` when left
+std.fonts.Fonts.line: Vec keeps `ready(ptr, len)` when passed
+std.fonts.Fonts.line: ready(kCTFontAttributeName(), 1)
 std.fuzz.Shared.add: within(self.board(), 1)
 std.fuzz.Shared.board: aligned(self.table)
 std.fuzz.Shared.count: within(self.board(), 1)

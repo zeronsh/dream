@@ -14,6 +14,7 @@ std.fakedisk 58
 std.fakenet 191
 std.float 30
 std.fmt 24
+std.fonts 13
 std.fuzz 350
 std.hall 6
 std.html 1

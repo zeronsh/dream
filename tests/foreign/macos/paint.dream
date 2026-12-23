@@ -1,0 +1,64 @@
+use std.c.Foreign
+use std.fonts.Fonts
+use std.metal.Gpu
+use std.objc.Problem
+use std.paint.{Color, Look, Painter}
+use std.screen.{Area, Place, Size}
+
+const WIDE: usize = 200
+const HIGH: usize = 100
+
+fn pixel(bytes: [u8], x: usize, y: usize) -> [u8; 4] {
+    let at = (y * WIDE + x) * 4
+    [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+    fails Problem
+{
+    let gpu = Gpu.open() else {
+        Out.println("this machine has no GPU that Metal can use")
+        return
+    }
+    defer gpu.close()
+    var fonts = Fonts.new()
+    defer fonts.close()
+    var painter = Painter.new(gpu)?
+    defer painter.close()
+    let into = gpu.texture(WIDE, HIGH)
+    defer into.close()
+    let font = fonts.system(20.0)
+    let line = fonts.line(font, "ink 日本 🎨")
+    Out.println("{line.nearest(0.0)} {line.nearest(1000.0)} {line.x_of(3) > line.x_of(1)}")
+
+    painter.begin(gpu, Size { width: 100.0, height: 50.0 }, 2.0)
+    painter.fill(Area.of(0.0, 0.0, 40.0, 20.0), Look {
+        fill: Color.of(0xff0000),
+        round: 10.0,
+        edge: 2.0,
+        edge_color: Color.of(0x0000ff)
+    })
+    painter.clip(Some(Area.of(50.0, 0.0, 10.0, 10.0)))
+    painter.fill(Area.of(50.0, 0.0, 50.0, 20.0), Look { fill: Color.of(0x00ff00) })
+    painter.clip(None)
+    painter.text(fonts, line, Place { x: 2.0, y: 44.0 }, Color.of(0xffffff))
+    var pass = gpu.begin().draw(into, Some([0.0, 0.0, 0.0, 1.0]))
+    let is_whole = painter.finish(mut pass)
+    pass.end().send()
+    gpu.wait()
+
+    let bytes = gpu.read_texture(into)
+    Out.println("{is_whole}")
+    Out.println("{pixel(bytes, 40, 20):?} {pixel(bytes, 40, 1):?} {pixel(bytes, 0, 0):?}")
+    Out.println("{pixel(bytes, 110, 10):?} {pixel(bytes, 130, 10):?}")
+    var (colored, bright) = (0, 0)
+    for y in 50..HIGH {
+        for x in 0..WIDE {
+            let p = pixel(bytes, x, y)
+            if p[0] == p[1] && p[1] == p[2] && p[0] > 128 { bright += 1 }
+            if p[0] != p[1] || p[1] != p[2] { colored += 1 }
+        }
+    }
+    Out.println("{bright > 200} {colored > 200}")
+}
