@@ -165,7 +165,7 @@ impl Assigner {
             *n += 1;
             return Place::Reg(r);
         }
-        let own = p.ty.bytes().max(1 << p.align_log2);
+        let own = p.ty.bytes().max(p.align_on_stack());
         let size = if self.conv == Conv::Apple { own } else { own.max(8) };
         self.stack = self.stack.next_multiple_of(size) + p.ty.bytes().max(if self.conv == Conv::Apple { 1 } else { 8 });
         Place::Stack(self.stack - p.ty.bytes().max(if self.conv == Conv::Apple { 1 } else { 8 }))

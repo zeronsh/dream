@@ -451,6 +451,9 @@ impl Param {
     pub fn pointer_align_log2(self) -> u32 {
         if self.has(Param::ON_STACK) { 0 } else { self.align_log2 as u32 }
     }
+    pub fn align_on_stack(self) -> u32 {
+        if self.has(Param::ON_STACK) { 1 << self.align_log2 } else { 1 }
+    }
     pub fn new(ty: Type) -> Param {
         Param { ty, flags: 0, align_log2: 0, deref: 0 }
     }

@@ -75,11 +75,15 @@ pub fn expand(f: &Function, cx: &Ctx) -> Option<Function> {
     let cx = &cx.of(f);
     let cpu = cx.cpu;
     match cx.target.arch {
-        Arch::X64 => x64::X64::expand(f, cpu, false),
-        Arch::A64 => a64::A64::expand(f, cpu, false),
-        Arch::Rv64 => rv64::Rv64::expand(f, cpu, rv64::keeps_vectors(f, cx, false)),
+        Arch::X64 => expand_with::<x64::X64>(f, cpu, false),
+        Arch::A64 => expand_with::<a64::A64>(f, cpu, false),
+        Arch::Rv64 => expand_with::<rv64::Rv64>(f, cpu, rv64::keeps_vectors(f, cx, false)),
         Arch::Wasm32 => None,
     }
+}
+fn expand_with<M: Machine>(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
+    let in_words = f.attrs.scalar.then(|| plain::in_words(f)).flatten();
+    M::expand(in_words.as_ref().unwrap_or(f), cpu, wide).or(in_words)
 }
 
 pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
@@ -131,9 +135,7 @@ where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
     let wide = M::wide(m, f, cx);
-    let in_words = f.attrs.scalar.then(|| plain::in_words(f)).flatten();
-    let f = in_words.as_ref().unwrap_or(f);
-    let expanded = M::expand(f, cx.cpu, wide);
+    let expanded = expand_with::<M>(f, cx.cpu, wide);
     let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), wide, cx);
     M::share(&mut f);
     let fl = flow::Flow::compute(&mut f);

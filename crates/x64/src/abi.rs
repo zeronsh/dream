@@ -188,7 +188,7 @@ impl Assigner {
             return Place::Reg(r);
         }
         let size = p.ty.bytes().max(8);
-        self.stack = self.stack.next_multiple_of(size.max(1 << p.align_log2)) + size;
+        self.stack = self.stack.next_multiple_of(size.max(p.align_on_stack())) + size;
         Place::Stack(self.stack - size)
     }
     #[inline]
