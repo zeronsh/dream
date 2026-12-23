@@ -66,6 +66,9 @@ impl Assembler for Asm {
     fn align_loop(&mut self, log2: u8, end: Label) {
         self.align_loop(log2, end);
     }
+    fn align_ahead(&mut self) {
+        self.align_ahead();
+    }
     fn here(&self) -> u32 {
         self.pos()
     }

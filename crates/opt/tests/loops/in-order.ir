@@ -271,3 +271,24 @@ b1(v7: i64):
 b2:
   ret
 }
+
+func @checked_products_of_a_narrow_factor(v0: ptr readonly nonnull, v1: i64) -> i64 {
+b0:
+  v3 = iconst.i64 0
+  v5 = iconst.i64 1
+  valid v0, v1 * 16
+  v6 = cmp.ne v1, v3
+  br v6, b1(v3, v3), b2(v3)
+b1(v30: i64, v31: i64):
+  v9 = addr v0 + v30 * 16 + 0
+  v10 = load.i32 v9 + 0 align 4
+  v11 = load.i64 v9 + 8 align 8
+  v13 = zext.i64 v10
+  v15 = ck.umul v13, v11
+  v27 = xor v15, v31
+  v28 = add v30, v5
+  v8 = cmp.ult v28, v1
+  br v8, b1(v28, v27), b2(v27)
+b2(v32: i64):
+  ret v32
+}

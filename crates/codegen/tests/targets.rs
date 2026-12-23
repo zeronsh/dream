@@ -356,6 +356,44 @@ fn clamping_and_narrowing_is_one_instruction() {
 }
 
 #[test]
+fn whether_a_high_bit_is_set_is_asked_without_a_shift() {
+    for (ty, bits) in [("i64x8", 64), ("i32x16", 32), ("i16x32", 16)] {
+        for by in [1, bits / 2, bits - 1] {
+            for (k, op) in ["eq", "ne"].into_iter().enumerate() {
+                let one = ty.split('x').next().unwrap();
+                let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.{ty} v0 + 0 align 1\n  v2 = iconst.{one} {by}\n  v3 = splat.{ty} v2\n  v4 = iconst.{one} 0\n  v5 = splat.{ty} v4\n  v6 = lshr v1, v3\n  v7 = cmp.{op} v6, v5\n  v8 = select v7, v1, v3\n  store v8, v0 + 64 align 1\n  v9 = iconst.i64 0\n  ret v9\n}}\n");
+                let Some(code) = listing("high", "znver5", &text) else { return };
+                assert!(code.contains(["vptestnm", "vptestm"][k]) && !code.contains("vpsrl"), "{ty} {by}\n{code}");
+                for seed in 0..8u32 {
+                    let bytes = (0..128u32).map(|k| if (k / 8 + seed) % 3 == 0 { (k % 8 == seed) as u8 } else { (k.wrapping_mul(k + seed).wrapping_mul(2654435761) >> 11) as u8 >> (k % 8) }).collect();
+                    let m = parse_module(&text).unwrap();
+                    let id = m.find("main").unwrap();
+                    common::agree(m, id, bytes).unwrap_or_else(|e| panic!("{ty} {by} {op}: {e}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn members_of_a_record_found_by_its_number_need_no_sum() {
+    for size in [6, 7, 12, 16, 24, 28, 40, 48, 56, 80, 88] {
+        for ahead in [0, 3, -2] {
+            let text = format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = iconst.i64 0\n  v2 = iconst.i64 1\n  v3 = iconst.i64 7\n  v4 = iconst.i64 {ahead}\n  v5 = iconst.i64 20\n  jump b1(v1, v1)\nb1(v6: i64, v7: i64):\n  v8 = and v7, v3\n  v9 = add v8, v4\n  v10 = addr v0 + v9 * {size} + 256\n  v11 = load.i16 v10 + 0 align 1\n  v12 = load.i16 v10 + 4 align 1\n  v13 = addr v10 + 2\n  v14 = load.i16 v13 + 0 align 1\n  v15 = zext.i64 v11\n  v16 = zext.i64 v12\n  v17 = zext.i64 v14\n  v18 = xor v15, v16\n  v19 = add v18, v17\n  v20 = xor v19, v6\n  store v12, v10 + 2 align 1\n  v21 = add v6, v2\n  v22 = cmp.ult v21, v5\n  br v22, b1(v21, v20), b2\nb2:\n  ret v20\n}}\n");
+            for seed in 0..6u32 {
+                let bytes = (0..1200u32).map(|k| (k.wrapping_mul(k + seed).wrapping_mul(2654435761) >> 13) as u8).collect();
+                let m = parse_module(&text).unwrap();
+                let id = m.find("main").unwrap();
+                common::agree(m, id, bytes).unwrap_or_else(|e| panic!("{size} {ahead}: {e}"));
+            }
+            let Some(code) = listing("members", "x86-64-v3", &text) else { return };
+            let lines: Vec<&str> = code.lines().filter(|l| l.contains("movzx") && l.contains("PTR")).collect();
+            assert!(lines.len() == 3 && lines.iter().all(|l| l.split('[').nth(1).is_some_and(|m| m.contains("rdi+") && m.contains('*'))), "{size} {ahead}\n{code}");
+        }
+    }
+}
+
+#[test]
 fn an_instruction_that_reaches_16_registers_leaves_the_others_to_the_rest() {
     let n = 24;
     let loads: String = (0..n).map(|k| format!("  v{} = load.i32x16 v0 + {} align 4\n", 10 + k, 64 * k)).collect();

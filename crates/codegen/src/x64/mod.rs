@@ -4,6 +4,7 @@ mod expand;
 pub mod memory;
 mod narrow;
 mod order;
+mod places;
 mod scalar;
 mod shuffle;
 pub mod timing;

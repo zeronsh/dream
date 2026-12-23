@@ -19,6 +19,7 @@ pub trait Assembler: 'static {
     fn trap(&mut self, code: TrapCode, span: Span);
     fn align(&mut self, log2: u8);
     fn align_loop(&mut self, log2: u8, end: Label);
+    fn align_ahead(&mut self) {}
     fn mark_prologue(&mut self);
     fn mark_frame(&mut self, framed: bool);
     fn here(&self) -> u32;
@@ -175,6 +176,9 @@ where
             let n = lay.order[k];
             let node = &lay.nodes[n as usize];
             let next = lay.order.get(k + 1).copied();
+            if node.leads && !self.small {
+                self.asm.align_ahead();
+            }
             if node.place != Place::Any && !self.small {
                 let log2 = if node.place == Place::Aligned { self.cpu.align_loop.trailing_zeros() as u8 } else { 0 };
                 if node.repeats == NONE {

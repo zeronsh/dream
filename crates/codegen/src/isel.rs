@@ -995,6 +995,15 @@ where
         matches!(self.f.insts[i].op, Inst::Ovf(CkOp::SAdd | CkOp::SSub | CkOp::SMul | CkOp::UMul, ..))
     }
 
+    fn skips(&self, cond: Value, while_true: bool) -> bool {
+        let loaded = |v: Value| match self.def(v) {
+            Some(Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, x)) => matches!(self.def(x), Some(Inst::Load(..))),
+            Some(Inst::Load(..)) => true,
+            _ => false,
+        };
+        matches!(self.def(cond), Some(Inst::Cmp(k, x, y)) if k == if while_true { Cc::Eq } else { Cc::Ne } && self.iconst(y).is_some() && loaded(x))
+    }
+
     fn probabilities(&self, b: Block, cond: Value, then: Block, els: Block, hint: Hint) -> f32 {
         let f = self.f;
         match hint {
@@ -1015,7 +1024,8 @@ where
         if l.is_some() {
             let (ti, ei) = (self.loops.contains(l, then), self.loops.contains(l, els));
             if ti != ei {
-                return if ti { 0.9 } else { 0.1 };
+                let stays = if self.skips(cond, ti) { 0.5 } else { 0.9 };
+                return if ti { stays } else { 1.0 - stays };
             }
         }
         0.5

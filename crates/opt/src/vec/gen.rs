@@ -1090,7 +1090,12 @@ impl Gen<'_> {
             return (0..r.len())
                 .map(|j| {
                     let [x, y] = [a[j], b[j]].map(|x| if signed { self.ins(Inst::Bin(BinOp::Add, x, half)) } else { x });
-                    let both = self.ins(Inst::Bin(BinOp::Or, x, y));
+                    let fits = |x: Value| !signed && matches!(self.f.def_inst(x), Some(Inst::Cast(CastOp::Zext, ..)));
+                    let both = match (fits(x), fits(y)) {
+                        (true, _) => y,
+                        (_, true) => x,
+                        _ => self.ins(Inst::Bin(BinOp::Or, x, y)),
+                    };
                     let high = self.ins(Inst::Bin(BinOp::LShr, both, by));
                     self.ins(Inst::Cmp(Cc::Ne, high, zero))
                 })

@@ -544,8 +544,16 @@ impl Isel<'_, X64> {
         if self.is_zero(b) {
             if matches!(c, Cc::Eq | Cc::Ne) {
                 let vop = lane_op(if c == Cc::Eq { NO_BIT } else { ANY_BIT }, sb);
-                let (x, y) = match self.def(a) {
-                    Some(Inst::Bin(BinOp::And, x, y)) if self.single(a) && !self.needed(a) && self.def_block(a) == self.cur && !self.is_mask(a) => (x, y),
+                let inner = self.def(a).filter(|_| self.single(a) && !self.needed(a) && self.def_block(a) == self.cur && !self.is_mask(a));
+                if let Some(Inst::Bin(BinOp::LShr, x, n)) = inner
+                    && let Some(n) = self.splat_const(n).filter(|n| (0..8 * sb as i64).contains(n))
+                {
+                    let above = self.splat_bytes(&(u64::MAX << n).to_le_bytes()[..sb as usize], w);
+                    let x = self.reg(x);
+                    return self.compare_op(d, MInst { vop, ..MInst::new(Op::V3, w) }, x, Src::R(above), within);
+                }
+                let (x, y) = match inner {
+                    Some(Inst::Bin(BinOp::And, x, y)) => (x, y),
                     _ => (a, a),
                 };
                 let x = self.reg(x);
