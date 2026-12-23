@@ -48,8 +48,16 @@ impl Rng {
     }
     pub fn float_bits(&mut self, single: bool) -> u64 {
         const V: [f64; 14] = [0.0, -0.0, 1.0, -1.0, 0.5, 2.0, 1e10, -1e10, 1e300, 1e-310, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 9223372036854775808.0];
-        let v = match self.below(3) {
+        let v = match self.below(4) {
             0 => self.pick(&V),
+            2 => {
+                let bits = if single { 23 } else { 52 };
+                let low = self.next() & ((1 << bits) - 1);
+                let keep = self.pick(&[bits, bits, 4, 4, 5, 1]);
+                let v = 1.0 + (low >> (bits - keep) << (bits - keep)) as f64 / (1u64 << bits) as f64;
+                let v = v * 2f64.powi(self.range(0, 9) as i32 - 4);
+                if self.chance(30) { -v } else { v }
+            }
             1 => (self.next() as i64 >> 40) as f64 / 8.0,
             _ => f64::from_bits(self.next()),
         };

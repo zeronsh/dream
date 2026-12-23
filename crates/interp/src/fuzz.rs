@@ -196,6 +196,7 @@ struct Gen<'c> {
     depth_left: Option<Value>,
     self_calls: u32,
     stacks: Option<stacks::Worker>,
+    elsewhere: Option<stacks::Away>,
 }
 
 pub fn generate(seed: u64, c: &Config) -> Case {
@@ -222,13 +223,19 @@ pub fn generate(seed: u64, c: &Config) -> Case {
         depth_left: None,
         self_calls: 0,
         stacks: None,
+        elsewhere: None,
     };
     g.globals();
     if c.stacks {
         if c.calls && g.r.chance(70) {
             g.function();
         }
-        g.worker();
+        if g.r.chance(75) {
+            g.worker();
+        }
+        if cfg!(target_arch = "x86_64") && g.r.chance(60) {
+            g.away();
+        }
     }
     if c.calls {
         for _ in 0..g.r.below(c.functions + 1) {
@@ -1208,6 +1215,9 @@ impl Gen<'_> {
         false
     }
     fn tail_call(&mut self) -> bool {
+        if self.f.attrs.own_stack {
+            return false;
+        }
         let room = self.c.dynamic.saturating_sub(self.cost) / self.mult;
         let ok: Vec<Proto> = self.protos.iter().filter(|p| p.sig.rets == self.f.sig.rets && p.sig.errs == self.f.sig.errs && p.cost < room).cloned().collect();
         if ok.is_empty() {
@@ -1539,6 +1549,9 @@ impl Gen<'_> {
         if self.stacks.is_some_and(|w| w.turn.is_none()) && self.r.chance(12) {
             self.change_stacks();
         }
+        if self.elsewhere.is_some() && self.r.chance(12) {
+            self.go_away();
+        }
         if self.c.rare && self.r.chance(12) {
             return self.rare(depth);
         }
@@ -1846,12 +1859,13 @@ impl Gen<'_> {
         h
     }
     fn finish(&mut self, id: FuncId, pure_: bool) {
+        let own_stack = self.f.attrs.own_stack;
         self.f.attrs = FuncAttrs {
-            inline: self.r.pick(&[Inline::Auto, Inline::Auto, Inline::Always, Inline::Never]),
+            inline: if own_stack { Inline::Never } else { self.r.pick(&[Inline::Auto, Inline::Auto, Inline::Always, Inline::Never]) },
             pure_: pure_ && self.r.chance(60),
             cold: self.r.chance(8),
             task_entry: false,
-            own_stack: false,
+            own_stack,
             grows: 0,
             export: false,
             laws: Laws::NONE,
