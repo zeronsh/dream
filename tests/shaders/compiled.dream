@@ -1,0 +1,62 @@
+@trusted
+
+use std.c.{Foreign, Function, Library}
+use std.intrinsics.{addr_of_mut, int_to_ptr, slice_from_raw, slice_ptr}
+
+const STRICT_AND_BEST: u32 = 0x8800
+const NEITHER_NAMES_NOR_TESTS: u32 = 7
+
+type Blob = usize
+
+fn method(of: Blob, number: usize) -> usize {
+    int_to_ptr<usize>(int_to_ptr<usize>(of).load()).add(number).load()
+}
+
+fn bytes_in(of: Blob) -> [u8]
+    needs Foreign
+{
+    let at: Function<(usize,), usize> = Function.at(int_to_ptr<u8>(method(of, 3)))
+    let len: Function<(usize,), usize> = Function.at(int_to_ptr<u8>(method(of, 4)))
+    slice_from_raw(int_to_ptr<u8>(at.call((of,))), len.call((of,)))
+}
+
+fn main(args: [str])
+    needs Out, Fs, Foreign, Alloc
+{
+    let library = try Library.open("{args[1]}") else { panic("no compiler") }
+    let compile: Function<(usize, usize, usize, usize, usize, usize, usize, u32, u32, usize, usize), i32> =
+        Function.at(library.find("D3DCompile").unwrap())
+    let strip: Function<(usize, usize, u32, usize), i32> =
+        Function.at(library.find("D3DStripShader").unwrap())
+    let file = try Fs.open(args[2]) else { panic("no shaders") }
+    let source = try Fs.read_all(file)
+    Fs.close(move file)
+    let Ok(source) = move source else { panic("shaders cannot be read") }
+    for i in 3..args.len / 2 + 2 {
+        let (name, kind) = ("{args[2 * i - 3]}\0", "{args[2 * i - 2]}\0")
+        var (made, says, small) = (0usize, 0usize, 0usize)
+        let code = compile.call((
+            slice_ptr(source.bytes()).address(),
+            source.len,
+            0,
+            0,
+            0,
+            slice_ptr(name.bytes()).address(),
+            slice_ptr(kind.bytes()).address(),
+            STRICT_AND_BEST,
+            0u32,
+            addr_of_mut(mut made).address(),
+            addr_of_mut(mut says).address()
+        ))
+        if says != 0 { Out.println("{str.from_utf8_prefix(bytes_in(says))}") }
+        if code < 0 { panic("{name} does not compile") }
+        let whole = bytes_in(made)
+        let to = addr_of_mut(mut small).address()
+        let code = strip.call((slice_ptr(whole).address(), whole.len, NEITHER_NAMES_NOR_TESTS, to))
+        if code < 0 { panic("{name} cannot be made smaller") }
+        let bytes = bytes_in(small)
+        Out.print("{bytes.len / 4}:")
+        for i in 0..bytes.len / 4 { Out.print(" 0x{bytes.read<u32>(i * 4):x}") }
+        Out.println("")
+    }
+}

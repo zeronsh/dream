@@ -246,11 +246,57 @@ fn without_a_screen_there_is_an_error() {
     assert!(o.status.code() == Some(1), "{o:?}");
 }
 
+fn words_of(std: &str, name: &str, len: usize) -> Vec<u32> {
+    let text = std.split_once(&format!("const {name}: [u32; {len}] = [")).and_then(|t| t.1.split_once(']')).unwrap_or_else(|| panic!("std.paint has no {name} of {len} words")).0;
+    text.split(',').map(|w| w.trim().replace('_', "")).filter(|w| !w.is_empty()).map(|w| w.strip_prefix("0x").map_or_else(|| w.parse(), |h| u32::from_str_radix(h, 16)).unwrap()).collect()
+}
+
+fn under_wine(program: &Path, server: &str) -> Command {
+    let dir = program.parent().unwrap();
+    let (fonts, own) = (dir.join("Microsoft/Windows"), format!("set LOCALAPPDATA=Z:{}&&", dir.display()).replace('/', "\\"));
+    std::fs::create_dir_all(&fonts).unwrap();
+    let _ = std::os::unix::fs::symlink("/usr/share/fonts", fonts.join("Fonts"));
+    let mut c = Command::new("wine");
+    c.args(["cmd", "/c", &own]).arg(program.file_name().unwrap()).envs([("WINEDEBUG", "-all"), ("VKD3D_CONFIG", "virtual_heaps"), ("DISPLAY", server)]).env_remove("WAYLAND_DISPLAY").current_dir(dir);
+    c
+}
+
+fn built_for_windows(name: &str, from: &str, mode: usize) -> PathBuf {
+    let dir = folder(&format!("wine-{name}-{mode}"), &repository().join(from));
+    let file = format!("{name}.dream");
+    good(dream(&dir, &[&["build", "--accept-assume", "--target=x86_64-windows"], MODES[mode], &[&file, "-o", "program.exe"]].concat()), &file);
+    dir.join("program.exe")
+}
+
+#[test]
+fn std_draws_with_direct3d_and_compiles_no_shader() {
+    if !has("wine") {
+        return skipped("screens", "this system has no wine");
+    }
+    let Some(server) = x_server() else { return };
+    for mode in 0..2 {
+        let program = built_for_windows("paint", "tests/foreign", mode);
+        let said = good(under_wine(&program, &server.name).env("WINEDLLOVERRIDES", "d3dcompiler_47=d").output().unwrap(), "paint").replace("\r\n", "\n");
+        if !is_skipped("paint", &said) {
+            assert_eq!(said, std::fs::read_to_string(repository().join("tests/foreign/paint.expect")).unwrap(), "{:?}", MODES[mode]);
+        }
+    }
+    let Some(compiler) = std::env::var_os("DREAM_D3D_COMPILER") else {
+        return skipped("shaders for Windows", "DREAM_D3D_COMPILER names no compiler of Microsoft for wine");
+    };
+    let program = built_for_windows("compiled", "tests/shaders", 0);
+    let said = good(under_wine(&program, &server.name).arg(compiler).args(["paint.hlsl", "corner", "vs_5_0", "paint", "ps_5_0"]).output().unwrap(), "compiled.dream");
+    let std = std::fs::read_to_string(repository().join("std/paint.dream")).unwrap();
+    for (line, name) in said.lines().zip(["DIRECT_CORNER", "DIRECT_PAINT"]) {
+        let made: Vec<u32> = line.split_once(':').unwrap().1.split_whitespace().map(|w| u32::from_str_radix(w.trim_start_matches("0x"), 16).unwrap()).collect();
+        assert!(made == words_of(&std, name, made.len()), "{name} of std.paint is not what paint.hlsl becomes");
+    }
+}
+
 #[test]
 fn shaders_of_std_are_their_sources() {
     let from = repository().join("tests/shaders");
     let std = std::fs::read_to_string(repository().join("std/paint.dream")).unwrap();
-    assert!(std.contains(&std::fs::read_to_string(from.join("paint.hlsl")).unwrap()), "std.paint holds other HLSL than tests/shaders/paint.hlsl");
     let version = |c: &str| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
     let same = Command::new("glslangValidator").arg("--version").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("11:15.1.0"));
     if !same || !version("spirv-opt") {
@@ -261,8 +307,7 @@ fn shaders_of_std_are_their_sources() {
         good(Command::new("glslangValidator").args(["-V", "--target-env", "vulkan1.3", "-g0", "-o", "made", file]).current_dir(&dir).output().unwrap(), file);
         good(Command::new("spirv-opt").args(["-O", "made", "-o", "small"]).current_dir(&dir).output().unwrap(), file);
         let made: Vec<u32> = std::fs::read(dir.join("small")).unwrap().chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
-        let text = std.split_once(&format!("const {name}: [u32; {}] = [", made.len())).and_then(|t| t.1.split_once(']')).unwrap_or_else(|| panic!("std.paint has no {name} of {} words", made.len())).0;
-        let held: Vec<u32> = text.split(',').map(|w| w.trim().replace('_', "")).filter(|w| !w.is_empty()).map(|w| w.strip_prefix("0x").map_or_else(|| w.parse(), |h| u32::from_str_radix(h, 16)).unwrap()).collect();
+        let held = words_of(&std, name, made.len());
         assert!(made == held, "{name} of std.paint is not what {file} becomes");
     }
 }

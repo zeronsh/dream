@@ -14,7 +14,8 @@ pub struct Program {
     metal: str
     vertex: [u32]
     fragment: [u32]
-    direct: str
+    direct_vertex: [u32]
+    direct_fragment: [u32]
     vertex_name: str = "corner"
     fragment_name: str = "paint"
     format: Format = Color
@@ -280,9 +281,7 @@ fn direct_pipeline(g: direct.Gpu, program: Program) -> direct.Pipeline
     needs Foreign, Alloc
     fails direct.Problem
 {
-    g.pipeline(program.direct, direct.Plan {
-        vertex: program.vertex_name,
-        fragment: program.fragment_name,
+    g.pipeline_of(program.direct_vertex, program.direct_fragment, direct.Plan {
         format: if program.format == Color { direct.Format.Color } else { direct.Format.Coverage },
         blends: program.blends
     })?
