@@ -416,6 +416,27 @@ fn packages_that_come_with_the_compiler_need_no_network_and_dream_fix_lists_them
 }
 
 #[test]
+fn what_left_std_names_the_package_that_has_it() {
+    let p = Place::new("left");
+    let main = "\nfn main() {}\n";
+    let cases = [
+        ("a module", "use std.http\n", "", &["E0101", "`std.http` is no longer part of std", "dream add http"][..]),
+        ("a name in a module", "use std.walk.Walk\n", "", &["E0101", "`std.walk` is no longer part of std", "dream add walk"]),
+        ("a module of a larger package", "use std.pattern\n", "", &["E0101", "`std.pattern` is no longer part of std", "dream add regex"]),
+        ("a derive", "", "@derive(Letter)\nstruct A { x: u32 }\n", &["the package `actor` has", "dream add actor"]),
+        ("an attribute", "", "struct A {}\n\n@actor\nimpl A {}\n", &["the package `actor` has", "dream add actor"]),
+        ("a macro", "", "fn f() { let a = regex! { a } }\n", &["the package `regex` has", "dream add regex"]),
+        ("a macro of a package that was always one", "", "fn f() { let a = sql! { select 1 } }\n", &["the package `sql` has", "dream add sql"]),
+        ("a derive that std has", "", "@derive(Pack)\nstruct A { x: u32 }\n", &["use std.pack.Pack"]),
+    ];
+    for (what, uses, body, wanted) in cases {
+        p.write("app/src/main.dream", &format!("{uses}{body}{main}"));
+        let text = p.fails("app", &["check"], wanted);
+        assert!(!text.contains("panicked"), "{what}: {text}");
+    }
+}
+
+#[test]
 fn every_package_in_the_repository_holds_its_own_tests() {
     let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
     let mut names: Vec<_> = std::fs::read_dir(&all).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
