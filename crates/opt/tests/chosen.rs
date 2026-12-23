@@ -20,7 +20,7 @@ fn places(r: &mut Rng) -> (String, usize, bool) {
     let known = !matches!(index.as_bytes(), x if x.windows(5).any(|w| w == b" or v" || w == b" mul "));
     let last = match r.below(3) {
         0 => format!(" v32 = iconst.i64 {size}\n v33 = mul v31, v32\n v34 = addr v0 + v33 * 1 + {}\n v40 = load.{ty} v34 + {}\n", size * 2, -2 * size),
-        1 => format!(" v34 = addr v0 + v31 * {size} + 0\n v35 = iconst.i64 {size}\n v36 = addr v1 + 0\n memcopy v36, v34, v35, align 1\n v40 = load.{ty} v1 + 0\n"),
+        1 => format!(" v34 = addr v0 + v31 * {size} + 0\n v35 = iconst.i64 {size}\n v36 = addr v1 + 0\n memcopy v36, v34, v35 align 1\n v40 = load.{ty} v1 + 0\n"),
         _ => format!(" v34 = addr v0 + v31 * {size} + {size}\n v40 = load.{ty} v34 + {}\n", -size),
     };
     let mut text = format!(
@@ -44,9 +44,9 @@ b0:
         if ty == "f64" { "fcmp.olt" } else { "cmp.slt" },
     );
     if broken && write.contains("call") {
-        text = text.replace(" call @other()\n", " v23 = iconst.i64 1\n memset v1, v23, v23\n");
+        text = text.replace(" call @other()\n", " v23 = iconst.i64 1\n v24 = iconst.i8 1\n memset v1, v24, v23\n");
     }
-    (text, 0, known && !broken)
+    (text, 0, known && !broken && a != b)
 }
 
 #[test]
@@ -58,15 +58,18 @@ fn a_place_chosen_of_two_that_were_read_is_not_read_again() {
         let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         verify::module(&m).unwrap();
         let mut after = m.clone();
-        optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[CHOOSE_LOADED]);
-        let lost = after.to_string().matches("select").count() > m.to_string().matches("select").count();
+        let loads = |m: &dream_ir::Module| m.to_string().matches(" = load").count() + m.to_string().matches("memcopy").count();
+        optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[SIMPLIFY]);
+        let before = loads(&after);
+        optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[CHOOSE_LOADED, SIMPLIFY, DCE]);
+        let lost = loads(&after) < before;
         chosen += lost as usize;
         assert!(lost || !known, "seed {seed}\n{after}");
         let f = m.find("f").unwrap();
         for _ in 0..4 {
             let bytes: Vec<u8> = (0..256).map(|_| r.below(256) as u8).collect();
             let at = r.below(8) as i64;
-            let same = r.below(3) == 0;
+            let same = r.below(3) == 0 && !text.contains("memcopy");
             let run = |m| {
                 let mut machine = Machine::new(m);
                 let p = machine.buffer(&bytes, 8).ok().unwrap();

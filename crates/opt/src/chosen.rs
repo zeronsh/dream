@@ -40,8 +40,12 @@ struct Known {
 }
 
 fn run(body: &mut Body) -> Change {
-    let chooses = |op: &Inst| matches!(op, Inst::Cast(CastOp::Zext, ..) | Inst::Select(..));
     let f = &body.f;
+    let chooses = |op: &Inst| match *op {
+        Inst::Cast(CastOp::Zext | CastOp::Sext, _, c) => f.ty(c) == Type::B1,
+        Inst::Select(..) => true,
+        _ => false,
+    };
     let loads = |b: &BlockData| b.insts.iter().filter(|i| matches!(f.insts[**i].op, Inst::Load(..))).count() > 1;
     if !f.blocks.iter().any(|b| loads(b) && b.insts.iter().any(|i| chooses(&f.insts[*i].op))) {
         return Change::None;
