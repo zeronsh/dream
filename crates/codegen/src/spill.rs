@@ -429,10 +429,12 @@ impl<M: Machine> Spiller<'_, M> {
         self.plan.frags.len() as u32 - 1
     }
 
-    fn evict(&mut self, h: Held, b: MBlock, pt: u32) {
+    fn evict(&mut self, h: Held, b: MBlock, pt: u32, late: bool) {
+        let first = 2 * self.f.blocks[b].insts.start == pt && self.plan.frags[h.frag as usize].start == pt;
+        let kept = late && first && self.live.def_block[h.v.0 as usize] != b && self.seldom(b);
         let end = if h.used & USED_LATE != 0 {
             pt + 2
-        } else if h.used != 0 {
+        } else if h.used != 0 || kept {
             pt + 1
         } else {
             pt
@@ -451,6 +453,9 @@ impl<M: Machine> Spiller<'_, M> {
                 }
             }
         }
+    }
+    fn seldom(&self, b: MBlock) -> bool {
+        self.f.blocks[b].freq < self.f.blocks[self.fl.idom[b]].freq * SELDOM
     }
     fn implicit_eviction(&mut self, v: VReg, b: MBlock) {
         self.plan.spilled[v.0 as usize] = true;
@@ -638,7 +643,7 @@ impl<M: Machine> Spiller<'_, M> {
                     h.used = 0;
                     self.plan.op_frag[base + nd..base + ops.len()].iter_mut().filter(|f| **f == h.frag).for_each(|f| *f = MEM);
                 }
-                self.evict(h, b, pt);
+                self.evict(h, b, pt, false);
             }
             let mut j = 0;
             let mut dying_late = 0;
@@ -677,7 +682,7 @@ impl<M: Machine> Spiller<'_, M> {
                 let tied_down: Vec<VReg> = ops[nd..].iter().filter(|o| o.con == Con::Fixed && fixed_late >> o.arg & 1 == 0).map(|o| o.v).collect();
                 let v = self.victim(c, true, &tied_down, |v| !only_wide || f.is_wide(v))?;
                 let h = self.w[c].swap_remove(v);
-                self.evict(h, b, pt);
+                self.evict(h, b, pt, true);
             }
         }
         for (k, o) in ops[..nd].iter().enumerate() {

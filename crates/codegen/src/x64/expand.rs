@@ -125,6 +125,15 @@ fn expand_each(f: &Function, cpu: &Cpu) -> Option<Function> {
     Some(expand_ops::<X64>(&f, cpu, false).unwrap_or(f))
 }
 
+fn small_step(f: &Function, a: Value, b: Value) -> bool {
+    let small = |v: Value| match f.def_inst(v) {
+        Some(Inst::Cast(CastOp::Zext, to, _)) => to == Type::I64,
+        Some(Inst::Iconst(Type::I64, k)) => k >> 32 == 0,
+        _ => false,
+    };
+    small(a) || small(b)
+}
+
 pub fn needed(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool {
     use BinOp::*;
     let known = |n: Value, limit: i64| f.as_iconst(n).is_some_and(|k| (0..=limit).contains(&k));
@@ -135,6 +144,9 @@ pub fn needed(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> boo
         Inst::MemCmp(_, _, n) => !f.as_iconst(n).is_some_and(|k| matches!(k, 0 | 1 | 2 | 4 | 8)),
         Inst::Bin(o, a, b) => {
             let ty = f.ty(a);
+            if o == UAddSat && small_step(f, a, b) {
+                return true;
+            }
             if !ty.is_vector() || o.is_float() {
                 return false;
             }

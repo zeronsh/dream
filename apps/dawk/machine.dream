@@ -303,7 +303,7 @@ impl Machine {
         for (key, value) in entries {
             let cell = Cell.Input(self.texts.make(value.bytes()))
             let place = match whole_key(key.bytes()) {
-                Some(k) => self.tables[id as usize].place_whole(k)
+                Some(k) => self.tables[id as usize].place_whole(self.texts, k)
                 None => self.tables[id as usize].place_word(mut self.texts, key.bytes())
             }
             self.tables[id as usize].put(place, cell)
@@ -878,13 +878,13 @@ impl Machine {
     {
         match key {
             Number(x) if (x as i64) as f64 == x && x.abs() < 9e15 =>
-                return self.tables[id].place_whole(x as i64)
-            Digits(x) => return self.tables[id].place_whole(x as i64)
+                return self.tables[id].place_whole(self.texts, x as i64)
+            Digits(x) => return self.tables[id].place_whole(self.texts, x as i64)
             _ => {}
         }
         let page = page_of(self.owned, self.own, self.main.buffer)
         let word = show(self.texts, page, self.number_style, mut self.first, key)
-        if whole_key(word) is Some(k) { return self.tables[id].place_whole(k) }
+        if whole_key(word) is Some(k) { return self.tables[id].place_whole(self.texts, k) }
         if self.tables[id].find_place(self.texts, word) is Some(place) { return place }
         self.second.clear()
         self.second.extend(word)
@@ -1308,7 +1308,7 @@ impl Machine {
             } else {
                 self.texts.make(text)
             }
-            let place = self.tables[id].place_whole(i as i64 + 1)
+            let place = self.tables[id].place_whole(self.texts, i as i64 + 1)
             self.tables[id].put(place, Input(made))
         }
         if between is Some(place) { self.keep_between(self.table_at(place)?, how.by is Blanks) }
@@ -1325,7 +1325,7 @@ impl Machine {
             let to = if i == count { self.second.len } else { self.pieces.spans[i].from as usize }
             if blanks && from == to { continue }
             let made = self.texts.make(self.second[from..to])
-            let place = self.tables[id].place_whole(i as i64)
+            let place = self.tables[id].place_whole(self.texts, i as i64)
             self.tables[id].put(place, Cell.Text(made))
         }
     }
@@ -1352,7 +1352,7 @@ impl Machine {
             let (from, to) = (groups[2 * i], groups[2 * i + 1])
             if from == usize.MAX { continue }
             let made = self.texts.make(self.second[from..to])
-            let place = self.tables[id].place_whole(i as i64)
+            let place = self.tables[id].place_whole(self.texts, i as i64)
             self.tables[id].put(place, Input(made))
             let start = letters(self.second[..from], self.utf8)
             let length = letters(self.second[from..to], self.utf8)
@@ -1668,7 +1668,7 @@ impl Machine {
         order.sort_by(|a, b| a.rank(b))
         self.tables[target].clear(mut self.texts)
         for i in 0..order.len {
-            let place = self.tables[target].place_whole(i as i64 + 1)
+            let place = self.tables[target].place_whole(self.texts, i as i64 + 1)
             self.tables[target].put(place, order[i].cell)
         }
         let count = order.len

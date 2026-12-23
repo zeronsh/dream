@@ -1,0 +1,287 @@
+use std.alloc.Alloc
+use std.hash.{Hash, Hasher, START, hash_with}
+use std.intrinsics.{ptr_to_int, slice_ptr}
+use std.mem.replace
+use std.option.Option
+use std.vec.Vec
+
+const FREE: u64 = 0
+const REMOVED: u64 = 1
+const FIRST: u64 = 2
+const SMALLEST: usize = 8
+const FARTHEST: usize = 256
+
+@sealed
+pub struct Index {
+    slots: Vec<u64>
+    used: usize
+    len: usize
+    seed: u64
+}
+
+pub struct WithoutCase {
+    text: [u8]
+}
+
+@inline
+fn small_letters(eight: u64) -> u64 {
+    let ones = 0x0101_0101_0101_0101u64
+    let low = eight & ones * 0x7f
+    let capital = (low + ones * (0x80 - 0x41) ^ low + ones * (0x7f - 0x5a)) & ~eight & ones * 0x80
+    eight | capital >> 2
+}
+
+impl Hash for WithoutCase {
+    fn hash(self, mut h: Hasher) {
+        var at = 0usize
+        while self.text.len - at > 8 {
+            h.word(small_letters(self.text.read<u64>(at)))
+            at += 8
+        }
+        h.word(small_letters(self.text.read_padded(at)))
+        h.word(self.text.len as u64)
+    }
+}
+
+pub fn ignoring_case(text: [u8]) -> WithoutCase { WithoutCase { text } }
+
+impl Index {
+    pub fn new() -> Index { Index { slots: Vec.new(), used: 0, len: 0, seed: START } }
+
+    @inline
+    pub fn len(self) -> usize { self.len }
+
+    @inline
+    pub fn is_empty(self) -> bool { self.len == 0 }
+
+    @inline
+    fn place<K: Hash>(self, key: K, same: fn(u32) -> bool) -> Option<usize>
+        ensures result is Some(i) implies i < self.slots.len
+    {
+        if self.slots.len == 0 { return None }
+        let mask = self.slots.len - 1
+        let hash = hash_with(key, self.seed) as u32
+        var at = hash as usize & mask
+        loop {
+            let slot = self.slots[at]
+            if slot == FREE { return None }
+            if (slot >> 32) as u32 == hash &&
+                slot as u32 >= FIRST as u32 &&
+                same(slot as u32 -% FIRST as u32)
+            {
+                return Some(at)
+            }
+            at = (at +% 1) & mask
+        }
+    }
+
+    @inline
+    pub fn find<K: Hash>(self, key: K, same: fn(u32) -> bool) -> Option<u32> {
+        let at = self.place(key, same)?
+        Some(self.number_at(at))
+    }
+
+    @inline
+    fn number_at(self, at: usize) -> u32
+        requires at < self.slots.len
+    {
+        self.slots[at] as u32 -% FIRST as u32
+    }
+
+    @inline
+    fn hash_by(self, number: u32, hash_again: fn(u32, mut Hasher)) -> u32 {
+        var h = Hasher.seeded(self.seed)
+        hash_again(number, mut h)
+        h.finish() as u32
+    }
+
+    @inline
+    pub fn insert(mut self, number: u32, hash_again: fn(u32, mut Hasher))
+        needs Alloc
+    {
+        assert number < u32.MAX - 1
+        if self.used * 4 >= self.slots.len * 3 { self.grow() }
+        if !self.put(self.hash_by(number, hash_again), number, FARTHEST) {
+            self.scatter(hash_again)
+            self.put(self.hash_by(number, hash_again), number, usize.MAX)
+        }
+        self.len += 1
+    }
+
+    pub fn remove<K: Hash>(mut self, key: K, same: fn(u32) -> bool) -> Option<u32> {
+        let at = self.place(key, same)?
+        let number = self.number_at(at)
+        self.slots[at] = REMOVED
+        self.len -= 1
+        Some(number)
+    }
+
+    pub fn farthest(self) -> usize {
+        var most = 0usize
+        for at in 0..self.slots.len {
+            let slot = self.slots[at]
+            if slot >= FIRST {
+                most = max(most, (at -% (slot >> 32) as usize) & (self.slots.len - 1))
+            }
+        }
+        most
+    }
+
+    pub fn clear(mut self) {
+        self.slots.fill(FREE)
+        self.used = 0
+        self.len = 0
+    }
+
+    pub fn free(move self)
+        needs Alloc
+    {
+        let Index { slots, .. } = move self
+        slots.free()
+    }
+
+    @inline
+    fn put(mut self, hash: u32, number: u32, farthest: usize) -> bool {
+        let mask = self.slots.len - 1
+        var at = hash as usize & mask
+        var steps = 0usize
+        while self.slots[at] != FREE {
+            at = (at +% 1) & mask
+            steps +%= 1
+            if steps == farthest && self.seed == START { return false }
+        }
+        self.slots[at] = (hash as u64) << 32 | number as u64 + FIRST
+        self.used += 1
+        true
+    }
+
+    @cold
+    @noinline
+    fn grow(mut self)
+        needs Alloc
+    {
+        let before = self.slots.len
+        let size = if self.len * 2 < before { before } else { max(before * 2, SMALLEST) }
+        self.slots.resize(size, FREE)
+        self.used = 0
+        var first: Vec<u64> = []
+        var at = 0usize
+        while at < before && self.slots[at] != FREE {
+            first.push(replace(mut self.slots[at], FREE))
+            at += 1
+        }
+        while at < before {
+            self.settle(replace(mut self.slots[at], FREE))
+            at += 1
+        }
+        for slot in first { self.settle(slot) }
+        first.free()
+    }
+
+    @inline
+    fn settle(mut self, slot: u64) {
+        if slot >= FIRST { self.put((slot >> 32) as u32, slot as u32 -% FIRST as u32, usize.MAX) }
+    }
+
+    @cold
+    @noinline
+    fn scatter(mut self, hash_again: fn(u32, mut Hasher))
+        needs Alloc
+    {
+        let old = replace(mut self.slots, [FREE; self.slots.len])
+        self.seed = hash_with(ptr_to_int(slice_ptr(self.slots.as_slice())) as u64, START)
+        self.used = 0
+        for slot in old {
+            if slot >= FIRST {
+                let number = slot as u32 -% FIRST as u32
+                self.put(self.hash_by(number, hash_again), number, usize.MAX)
+            }
+        }
+        old.free()
+    }
+}
+
+fn lookups_of_a_list(keys: [u64]) -> usize
+    needs Alloc
+{
+    var found = Index.new()
+    for i in 0..keys.len { found.insert(i as u32, |n, mut h| keys[n as usize].hash(mut h)) }
+    var sum = 0usize
+    for k in keys {
+        sum += found.find(k, |n| keys[n as usize] == k) else { panic("{k} is lost") } as usize
+    }
+    sum
+}
+
+test "numbers are found by their keys" {
+    var words: Vec<String> = []
+    for i in 0..3000 { words.push("word {i * 7}") }
+    var index = Index.new()
+    expect index.find("word 0", |_| true) is None
+    for i in 0..words.len {
+        index.insert(i as u32, |n, mut h| words[n as usize].hash(mut h))
+    }
+    for i in 0..words.len {
+        expect index.find(words[i], |n| words[n as usize] == words[i]) == Some(i as u32)
+    }
+    expect index.len() == 3000 && index.find("word 1", |n| words[n as usize] == "word 1") is None
+    for i in 0..2000 {
+        let gone = index.remove(words[i], |n| words[n as usize] == words[i])
+        expect gone == Some(i as u32)
+    }
+    for turn in 0..20 {
+        for i in 0..2000 {
+            index.insert(i as u32, |n, mut h| words[n as usize].hash(mut h))
+        }
+        for i in 0..2000 { index.remove(words[i], |n| words[n as usize] == words[i]) }
+        expect index.len() == 1000 && index.slots.len <= 8192
+        for i in 2000..3000 {
+            expect index.find(words[i], |n| words[n as usize] == words[i]) == Some(i as u32)
+        }
+    }
+    for i in 0..3000 {
+        let there = index.find(words[i], |n| words[n as usize] == words[i])
+        expect (there is Some(_)) == (i >= 2000)
+    }
+    index.clear()
+    expect index.is_empty() && index.find(words[2500], |_| true) is None
+}
+
+test "chosen keys do not crowd an index" {
+    let size = 1u64 << 17
+    var chosen: Vec<u64> = []
+    var k = 0u64
+    while chosen.len < 2000 {
+        if hash_with(k, START) & (size - 1) < 64 { chosen.push(k) }
+        k += 1
+    }
+    let count = chosen.len
+    expect lookups_of_a_list(chosen) == count * (count - 1) / 2
+    var index = Index.new()
+    for i in 0..count {
+        index.insert(i as u32, |n, mut h| chosen[n as usize].hash(mut h))
+    }
+    expect index.seed != START && index.farthest() < FARTHEST
+}
+
+test "case makes no difference to a key that ignores it" {
+    var index = Index.new()
+    let names = ["README.md", "Makefile", "x", "a long name with Capitals.TXT", ""]
+    for i in 0..names.len {
+        index.insert(i as u32, |n, mut h| ignoring_case(names[n as usize].bytes()).hash(mut h))
+    }
+    for i in 0..names.len {
+        let small = names[i].to_lower()
+        let at =
+            index.find(ignoring_case(small.bytes()), |n| names[n as usize].eq_ignore_case(small))
+        expect at == Some(i as u32)
+    }
+}
+
+test "only letters have a small form" {
+    for b in 0..256u32 {
+        let small = (b as u8).to_lower() as u64
+        expect small_letters((b as u64) << 8 | 0x41) == small << 8 | 0x61
+        expect small_letters((b as u64) << 56) == small << 56
+    }
+}

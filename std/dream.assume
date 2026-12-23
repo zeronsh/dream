@@ -1061,8 +1061,6 @@ std.fmt.zero_fill: inside(from, missing)
 std.fmt.zero_fill: inside(ptr_add(from, missing), end - digits)
 std.fmt.zero_fill: ready(from, end - digits)
 std.fmt.zero_fill: within(from, missing)
-std.glob.hash_of: aligned(ptr_to_int(at))
-std.glob.hash_of: aligned(ptr_to_int(ptr_add(at, key.len - 8)))
 std.hash.Hasher.bytes: within(p, at)
 std.hash.Hasher.bytes: within(p, at)
 std.hash.Hasher.bytes: within(q, 16)
@@ -3623,8 +3621,29 @@ std.walk.has_work: ready(ptr_peek(s).queue(i), 1)
 std.walk.has_work: ready(s, 1)
 std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
 std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
+std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
+std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
+std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
+std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
+std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
+std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
+std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
+std.walk.judge: Vec keeps `ready(ptr, len)` when passed
+std.walk.judge: Vec keeps `ready(ptr, len)` when passed
+std.walk.judge: Vec keeps `ready(ptr, len)` when passed
+std.walk.judge: Vec keeps `ready(ptr, len)` when passed
+std.walk.judge: Vec keeps `ready(ptr, len)` when passed
+std.walk.judge: Vec keeps `ready(ptr, len)` when passed
+std.walk.judge: Vec keeps `ready(ptr, len)` when passed
 std.walk.judge: Vec keeps `ready(ptr, len)` when passed
 std.walk.judge: Vec keeps `ready(ptr, len)` when passed
 std.walk.judge: aligned(at)
@@ -3655,6 +3674,8 @@ std.walk.name_of: ready(node, 1)
 std.walk.name_of: ready(ptr_cast(ptr_add(node, 1)), ptr_peek(node).name_len as usize)
 std.walk.name_of: within(node, 1)
 std.walk.name_of_address: within(node, 1)
+std.walk.new_level: Vec keeps `owned(ptr, cap)` when built
+std.walk.new_level: Vec keeps `owned(ptr, cap)` when passed
 std.walk.new_level: aligned(above)
 std.walk.new_level: aligned(above)
 std.walk.new_level: aligned(map_memory(4096))

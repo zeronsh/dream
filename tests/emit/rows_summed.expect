@@ -1,0 +1,4 @@
+== release asm rows_summed.product
+count 27 vbroadcastss
+== release asm rows_summed.weighted
+count 10 vbroadcastss

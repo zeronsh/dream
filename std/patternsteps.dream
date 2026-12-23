@@ -1,4 +1,4 @@
-use std.hash.Hasher
+use std.hash.{Hasher, START}
 use std.option.Option
 use std.patternsyntax.{FOREVER, Look, Options, Part, PatternError, Tree, parse}
 use std.unicode.word_ranges
@@ -567,7 +567,7 @@ impl Builder {
         needs Alloc
         fails PatternError
     {
-        var h = Hasher {}
+        var h = Hasher.seeded(START)
         for arc in arcs {
             h.word((arc.low as u64) << 40 | (arc.high as u64) << 32 | arc.next as u64)
         }

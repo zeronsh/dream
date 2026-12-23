@@ -29,6 +29,7 @@ struct Nest<'a> {
     depth: usize,
     close: bool,
     wide: bool,
+    sums: bool,
 }
 
 pub fn generate(seed: u64) -> Case {
@@ -42,7 +43,8 @@ pub fn generate(seed: u64) -> Case {
     if wide {
         tys[1..].fill(Type::I64);
     }
-    let tidy = wide || r.chance(40);
+    let sums = !wide && r.chance(15);
+    let tidy = wide || sums || r.chance(40);
     let alone = tidy || r.chance(75);
     let mut params = vec![];
     for k in 0..REGIONS {
@@ -84,8 +86,8 @@ pub fn generate(seed: u64) -> Case {
         let b = Builder::start(&mut f);
         let ptrs = (0..REGIONS).map(|k| b.param(k)).collect();
         let (n, w, len) = (b.param(REGIONS), b.param(REGIONS + 1), b.param(REGIONS + 2));
-        let depth = r.pick(&[2usize, 2, 2, 3, 3, 1]);
-        let mut g = Nest { r: Rng::new(seed), b, ptrs, tys, dims: vec![n, if square { n } else { w }], len, levels: vec![], vals: vec![], checked, exact: checked && r.chance(70), tidy, depth, close: r.chance(6), wide };
+        let depth = if sums { r.pick(&[2usize, 3]) } else { r.pick(&[2usize, 2, 2, 3, 3, 1]) };
+        let mut g = Nest { r: Rng::new(seed), b, ptrs, tys, dims: vec![n, if square { n } else { w }], len, levels: vec![], vals: vec![], checked, exact: checked && r.chance(70), tidy, depth, close: r.chance(6), wide, sums };
         if known {
             let (x, y) = (g.b.i64(rows), g.b.i64(cols));
             g.dims = vec![x, if square { x } else { y }];
@@ -190,6 +192,9 @@ impl Nest<'_> {
     }
     fn own_place(&mut self, k: usize) -> Value {
         let last = self.levels.len() - 1;
+        if self.sums && last > 0 && self.r.chance(95) {
+            return self.sum_place(k);
+        }
         let across = last > 0 && self.r.chance(70);
         let mut i = self.levels[if across { last } else { 0 }].iv;
         if across {
@@ -199,6 +204,20 @@ impl Nest<'_> {
         for d in 1..if across { 0 } else { last + 1 } {
             let row = self.b.bin(BinOp::Mul, i, self.levels[d].dim);
             i = self.b.bin(BinOp::Add, row, self.levels[d].iv);
+        }
+        if self.checked {
+            let c = self.b.cmp(Cc::Ult, i, self.len);
+            self.b.emit(Inst::Check(c, TrapCode::Bounds));
+        }
+        self.b.addr(self.ptrs[k], i, self.apart(self.tys[k]), 0)
+    }
+    fn sum_place(&mut self, k: usize) -> Value {
+        let last = self.levels.len() - 1;
+        let mut i = self.levels[last].iv;
+        if last > 1 {
+            let dim = if self.r.chance(90) { self.levels[last].dim } else { self.dims[0] };
+            let row = self.b.bin(BinOp::Mul, self.levels[0].iv, dim);
+            i = self.b.bin(BinOp::Add, row, i);
         }
         if self.checked {
             let c = self.b.cmp(Cc::Ult, i, self.len);
@@ -239,9 +258,16 @@ impl Nest<'_> {
         let p = self.own_place(k);
         let old = self.b.ins(Inst::Load(ty, p, 0, m));
         let op = if ty.is_float() { self.r.pick(&[BinOp::FAdd, BinOp::FSub, BinOp::FMul]) } else { self.r.pick(&[BinOp::Add, BinOp::Sub, BinOp::Xor]) };
-        let v = self.b.bin(op, old, x);
+        let mut v = self.b.bin(op, old, x);
+        if self.sums && self.r.chance(30) {
+            let op = if ty.is_float() { self.r.pick(&[BinOp::FMax, BinOp::FAdd]) } else { self.r.pick(&[BinOp::SMin, BinOp::Mul]) };
+            let y = self.val(ty);
+            v = self.b.bin(op, v, y);
+        }
         self.b.emit(Inst::Store(v, p, 0, m));
-        self.vals.push((ty, old));
+        if !self.sums || self.r.chance(10) {
+            self.vals.push((ty, old));
+        }
     }
     fn bounded(&mut self) -> Value {
         let x = self.val(Type::I64);
@@ -359,7 +385,7 @@ impl Nest<'_> {
         };
         let to = if trimmed { if self.exact { self.b.ins(Inst::Ck(CkOp::USub, dim, one)) } else { self.b.bin(BinOp::USubSat, dim, one) } } else { dim };
         let ty = self.tys[0];
-        let carried = self.r.chance(if innermost && self.tidy { 85 } else if innermost { 60 } else if self.tidy { 3 } else { 15 });
+        let carried = self.r.chance(if self.sums { 3 } else if innermost && self.tidy { 85 } else if innermost { 60 } else if self.tidy { 3 } else { 15 });
         let start = self.constant(ty);
         let (head, body, done) = (self.b.block(), self.b.block(), self.b.block());
         self.b.jump(head, if carried { vec![from, start] } else { vec![from] }.as_slice());
@@ -371,22 +397,28 @@ impl Nest<'_> {
         self.b.switch_to(body);
         self.levels.push(Level { iv, dim });
         let mark = self.vals.len();
-        self.statements(2, writes);
+        if self.sums && !innermost {
+            self.load();
+        } else {
+            self.statements(2, writes);
+        }
         if innermost {
             self.load();
             self.statements(3, writes);
-            if acc.is_none() && self.r.chance(15) {
+            if acc.is_none() && self.r.chance(if self.sums { 95 } else { 15 }) {
                 self.update(writes);
             } else if acc.is_none() {
                 self.store(writes);
             }
         } else {
             self.level(writes);
-            self.statements(1, writes);
-            if self.r.chance(if self.close { 60 } else { 15 }) {
-                self.update(writes);
-            } else if self.r.chance(80) {
-                self.store(writes);
+            if !self.sums || self.r.chance(10) {
+                self.statements(1, writes);
+                if self.r.chance(if self.close { 60 } else { 15 }) {
+                    self.update(writes);
+                } else if self.r.chance(80) {
+                    self.store(writes);
+                }
             }
         }
         let next = acc.map(|a| {

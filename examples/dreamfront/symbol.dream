@@ -1,4 +1,5 @@
-use std.hash.Hasher
+use std.hash.{START, hash_with}
+use std.index.Index
 
 @derive(Eq, Ord, Hash)
 pub struct Symbol {
@@ -67,17 +68,9 @@ pub service Names {
     fn text(name: Symbol) -> str
 }
 
-struct Slot {
-    hash: u32
-    id: u32
-}
-
-const FREE: u32 = u32.MAX
-
 pub struct Interner {
     texts: Vec<str>
-    slots: Vec<Slot>
-    mask: usize
+    index: Index
     block: String
 }
 
@@ -89,49 +82,28 @@ impl Interner {
     {
         var all = Interner {
             texts: Vec.with_capacity(4096),
-            slots: [Slot { hash: 0, id: FREE }; 8192],
-            mask: 8191,
+            index: Index.new(),
             block: String.with_capacity(BLOCK)
         }
         for text in KNOWN { all.find_or_add(text) }
         all
     }
-    fn grow(mut self)
-        needs Alloc
-    {
-        let old = replace(mut self.slots, [Slot { hash: 0, id: FREE }; (self.mask + 1) * 2])
-        self.mask = self.mask * 2 + 1
-        for s in old {
-            if s.id == FREE { continue }
-            var i = s.hash as usize & self.mask
-            while self.slots[i].id != FREE { i = (i + 1) & self.mask }
-            self.slots[i] = s
-        }
-    }
     @inline
     fn find_or_add(mut self, text: str) -> Symbol
         needs Alloc
     {
-        var h = Hasher {}
-        h.bytes(text.bytes())
-        let hash = h.finish() as u32
-        var i = hash as usize & self.mask
-        loop {
-            let s = self.slots[i]
-            if s.id == FREE { break }
-            if s.hash == hash && self.texts[s.id as usize] == text { return Symbol { id: s.id } }
-            i = (i + 1) & self.mask
+        match self.index.find(text, |id| self.texts[id as usize] == text) {
+            Some(id) => Symbol { id }
+            None => self.add(text)
         }
-        self.add(text, hash, i)
     }
     @noinline
-    fn add(mut self, text: str, hash: u32, at: usize) -> Symbol
+    fn add(mut self, text: str) -> Symbol
         needs Alloc
     {
         let id = self.texts.len as u32
         self.texts.push(text.to_string().leak())
-        self.slots[at] = Slot { hash, id }
-        if self.texts.len * 2 > self.mask { self.grow() }
+        self.index.insert(id, |id, mut h| self.texts[id as usize].hash(mut h))
         Symbol { id }
     }
 }
@@ -159,4 +131,19 @@ test "symbols are equal when their texts are" {
         Names.intern("macro").id == KEYWORD_COUNT - 1
     let many = (0..9000u32).iter().map(|i| Names.intern("n{i}")).collect()
     for i in 0..9000u32 { expect Names.text(many[i as usize]) == "n{i}" }
+}
+
+test "names made to collide are found as fast as others" {
+    var all = Interner.new()
+    var names: Vec<String> = []
+    var n = 0
+    while names.len < 3000 {
+        let name: String = "name_{n}"
+        if hash_with(name, START) & 0x1ffff < 64 { names.push(move name) }
+        n += 1
+    }
+    let first = all.find_or_add(names[0]).id
+    for i in 0..names.len { expect all.find_or_add(names[i]).id == first + i as u32 }
+    for i in 0..names.len { expect all.find_or_add(names[i]).id == first + i as u32 }
+    expect all.index.farthest() < 256
 }

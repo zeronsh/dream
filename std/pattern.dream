@@ -1,5 +1,5 @@
-use std.hash.Hasher
-use std.intrinsics.{ctz, simd_eq, simd_load, simd_mask, simd_splat, slice_ptr}
+use std.hash.{Hasher, START, hash_with}
+use std.intrinsics.{ctz, simd_eq, simd_load, simd_mask, simd_splat, ptr_to_int, slice_ptr}
 use std.option.Option
 use std.patternliterals.{
     ByteSet, Finder, Row, Stretch, finder_of_first, literals_of, row_of, stretch_of
@@ -22,6 +22,7 @@ const PLACE: u32 = 0x07ff_ffff
 const SPECIAL: u32 = RESTING
 const BETWEEN: u32 = u32.MAX
 const MOST_STATES: usize = 16384
+const FARTHEST: usize = 256
 const STEP_ROOM: usize = 512
 const LEAST_ROOM: usize = 131072
 const NO_CLASS: u16 = u16.MAX
@@ -67,6 +68,7 @@ struct Automaton {
     states: Vec<State>
     lists: Vec<u32>
     index: Vec<u32>
+    seed: u64
     starts: [u32; 16]
     shift: u32
     most_entries: usize
@@ -446,6 +448,7 @@ impl Automaton {
             states: []
             lists: []
             index: []
+            seed: START
             starts: [UNKNOWN; 16]
             shift: 0
             most_entries: 0
@@ -473,6 +476,7 @@ impl Automaton {
             states: Vec.with_capacity(states)
             lists: Vec.with_capacity(items)
             index: [0; slots_for(states)]
+            seed: START
             starts: [UNKNOWN; 16]
             shift
             most_entries: states << shift
@@ -579,10 +583,11 @@ impl Automaton {
         while self.next_len > 0 && self.next[self.next_len - 1] == BETWEEN { self.next_len -= 1 }
         let count = self.next_len
         if count == 0 && !searching { return if matched { DEAD | MATCHED } else { DEAD } }
-        var h = Hasher {}
+        var h = Hasher.seeded(self.seed)
         h.word((kind as u64) << 2 | (searching as u64) << 1 | matched as u64)
         for item in self.next[..count] { h.word(item as u64) }
         var slot = h.finish() as usize & (self.index.len - 1)
+        var steps = 0usize
         while self.index[slot] != 0 {
             let known = self.index[slot] as usize - 1
             let s = self.states[known]
@@ -595,6 +600,13 @@ impl Automaton {
                 return self.entry(known)
             }
             slot = (slot + 1) & (self.index.len - 1)
+            steps += 1
+            if steps == FARTHEST && self.seed == START {
+                self.seed = hash_with(ptr_to_int(slice_ptr(self.index.as_slice())) as u64, START)
+                self.clear()
+                self.flushes += 1
+                return self.intern(kind, searching, matched, resting)
+            }
         }
         let row = 1usize << self.shift
         if self.states.len >= self.states.capacity() ||
@@ -1361,6 +1373,17 @@ test "groups" {
     expect slots == [3, 10, 3, 7, 8, 10, usize.MAX, usize.MAX]
     expect matcher.group_named("y") == Some(1) && matcher.group_count() == 4
     expect !matcher.find_groups(mut cache, b"on", 0, mut slots)
+}
+
+test "a crowded cache starts again" {
+    let matcher = Matcher.new("[ab]+[cd]")?
+    var cache = matcher.cache()
+    expect matcher.find(mut cache, b"xabc", 0) == Some((1, 4))
+    if cache.forward.states.len > 0 { cache.forward.index.fill(1) }
+    if cache.backward.states.len > 0 { cache.backward.index.fill(1) }
+    expect matcher.find(mut cache, b"aa", 0) is None
+    expect matcher.find(mut cache, b"abxbbacd", 0) == Some((3, 7))
+    expect cache.forward.seed != START || cache.backward.seed != START
 }
 
 test "lines" {

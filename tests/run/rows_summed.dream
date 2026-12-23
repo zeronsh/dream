@@ -1,0 +1,108 @@
+@noinline
+fn product(a: [f64], b: [f64], mut c: [f64], n: usize) {
+    for i in 0..n {
+        for k in 0..n {
+            let x = a[i * n + k]
+            for j in 0..n { c[i * n + j] += x * b[k * n + j] }
+        }
+    }
+}
+
+@noinline
+fn uneven(a: [i32], b: [i32], mut c: [i32], rows: usize, inner: usize, cols: usize) {
+    for i in 0..rows {
+        for k in 0..inner {
+            for j in 0..cols {
+                c[i * cols + j] = c[i * cols + j] +% a[i * inner + k] *% b[k * cols + j]
+            }
+        }
+    }
+}
+
+@noinline
+fn weighted(a: [f32], x: [f32], mut y: [f32], side: usize) {
+    for r in 0..side {
+        for c in 0..side { y[c] = (y[c] - a[r * side + c]) * x[r] }
+    }
+}
+
+@noinline
+fn highest(a: [u16], mut y: [u16], rows: usize, cols: usize) {
+    for r in 0..rows {
+        for c in 0..cols { y[c] = y[c].max(a[r * cols + c]) }
+    }
+}
+
+@noinline
+fn within(mut a: [i32], side: usize) {
+    for r in 1..side {
+        for c in 0..side { a[c] = a[c] +% a[r * side + c] *% r as i32 }
+    }
+}
+
+@noinline
+fn over_itself(mut a: [i32], n: usize, rows: usize) {
+    for r in 0..rows {
+        for c in 0..n { a[c + 1] = a[c + 1] +% a[c] *% (r + 3) as i32 }
+    }
+}
+
+@noinline
+fn remembered(a: [i32], mut y: [i32], mut before: [i32], rows: usize, cols: usize) {
+    for r in 0..rows {
+        for c in 0..cols {
+            let old = y[c]
+            y[c] = old +% a[r * cols + c]
+            before[r * cols + c] = old
+        }
+    }
+}
+
+fn mixed(xs: [f64]) -> u64 {
+    var h = 7u64
+    for x in xs { h = (h ^ x.to_bits()) *% 1099511628211 }
+    h
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let more = args.len as u32
+    var (a, b) = ([0.0f64; 1600], [0.0f64; 1600])
+    var (p, q) = ([0i32; 1600], [0i32; 1600])
+    var (f, g) = ([0.0f32; 1600], [0.0f32; 40])
+    var u = [0u16; 1600]
+    var x = 12345u32 +% more
+    for i in 0..1600usize {
+        x = x *% 1664525 +% 1013904223
+        let v = x >> 12
+        a[i] = (v % 1000) as f64 * 0.37 - 100.0
+        b[i] = (v % 777) as f64 * 0.11 - 40.0
+        p[i] = (v % 20001) as i32 - 10000
+        q[i] = (v % 317) as i32 - 100
+        f[i] = (v % 100) as f32 * 0.1
+        if i < 40 { g[i] = 0.5 + (v % 10) as f32 * 0.05 }
+        u[i] = v as u16
+    }
+    for n in [0usize, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 40] {
+        var c = [0.25f64; 1600]
+        product(a, b, mut c, n)
+        var d = [3i32; 1600]
+        let cols = 1600 / 40
+        uneven(p, q, mut d, n, 40 - n, cols)
+        var y = [1.0f32; 40]
+        weighted(f, g, mut y, n)
+        var top = [0u16; 40]
+        highest(u, mut top, 40 - n, n)
+        var own = p
+        within(mut own, n)
+        over_itself(mut own, n * 30, n)
+        var kept = [0i32; 1600]
+        remembered(q, mut own, mut kept, n, 40)
+        var s = 0i64
+        for i in 0..1600usize { s = s *% 31 +% (d[i] ^ own[i] +% kept[i]) as i64 }
+        var t = 0.0f32
+        for i in 0..40usize { t = t * 0.75 + y[i] + top[i] as f32 }
+        Out.println("{n} {mixed(c)} {s} {t}")
+    }
+}

@@ -1,0 +1,21 @@
+error[E0301]: this can fail with `Refusal`, which the function does not declare
+  --> tests/fail/an_error_that_is_left.dream:15:42
+   |
+12 | fn one_is_forgotten(n: u64) -> u64
+   |    ---------------- add `fails Refusal` to this function
+...
+15 |     take(n) catch { TooLittle => 5, e => fail e }
+   |                                          ^^^^^^
+   = try: fails Broken, Refusal
+
+error[E0301]: this can fail with `Refusal`, which the function does not declare
+  --> tests/fail/an_error_that_is_left.dream:21:49
+   |
+18 | fn only_sometimes(n: u64) -> u64
+   |    -------------- add `fails Refusal` to this function
+...
+21 |     take(n) catch { Refusal if n > 2 => 5, e => fail e }
+   |                                                 ^^^^^^
+   = try: fails Broken, Refusal
+
+2 errors; `dream explain E0301` tells more

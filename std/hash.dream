@@ -12,8 +12,9 @@ const K2: u64 = 0x4b33_a62e_d433_d4a3
 
 pub const START: u64 = 0x9e37_79b9_7f4a_7c15
 
+@sealed
 pub struct Hasher {
-    state: u64 = START
+    state: u64
 }
 
 @inline
@@ -33,9 +34,8 @@ fn read_u32(p: ptr<u8>) -> u64 {
 }
 
 impl Hasher {
-    pub fn seeded(seed: u64) -> Hasher {
-        Hasher { state: seed ^ K0 }
-    }
+    @inline
+    pub fn seeded(seed: u64) -> Hasher { Hasher { state: seed } }
     @inline
     pub fn word(mut self, x: u64) {
         self.state = mix(self.state ^ x, K1)

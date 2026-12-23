@@ -88,7 +88,7 @@ fn output(s: &mut Scev, l: LoopId, shape: &LoopShape, v: Value) -> Option<Out> {
         return Some(Out::Same(v));
     }
     let ty = f.ty(v);
-    if !ty.is_int() && !ty.is_ptr() || ty == Type::B1 {
+    if !ty.is_int() && !ty.is_ptr() || ty.is_vector() || ty == Type::B1 {
         return None;
     }
     let p = s.poly(v);

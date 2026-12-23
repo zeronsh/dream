@@ -1,5 +1,5 @@
 use super::cost;
-use super::outer::{Class, Nested};
+use super::outer::{Class, Nested, Sum};
 use super::tiles::Rows;
 use super::weave;
 use super::widen::{self, Parts};
@@ -45,10 +45,16 @@ pub struct Jam<'a> {
     masks: FxHashMap<(Value, u32), Parts>,
     phis: Vec<Phi>,
     turned: Vec<Rows>,
+    sums: FxHashMap<InstId, Value>,
+    apart: FxHashMap<(u32, AliasId), AliasId>,
+    domain: u32,
 }
 
 impl<'a> Jam<'a> {
     pub fn build(f: &'a mut Function, n: &'a Nest, x: &'a Nested, mode: Mode, vf: u32) -> Option<Built> {
+        if mode != Mode::Copies && !x.sums.is_empty() {
+            return None;
+        }
         let span = f.blocks[x.shape.latch].term_span;
         let pre = f.add_block();
         let mut blocks = FxHashMap::default();
@@ -57,7 +63,8 @@ impl<'a> Jam<'a> {
             f.blocks[c].term_span = f.blocks[b].term_span;
             blocks.insert(b, c);
         }
-        let mut j = Jam { f, n, x, mode, vf, span, blocks, pre, now: FxHashMap::default(), parts: FxHashMap::default(), rows: FxHashMap::default(), masks: FxHashMap::default(), phis: vec![], turned: vec![] };
+        let domain = f.alias.iter().map(|c| c.domain + 1).max().unwrap_or(0);
+        let mut j = Jam { f, n, x, mode, vf, span, blocks, pre, now: FxHashMap::default(), parts: FxHashMap::default(), rows: FxHashMap::default(), masks: FxHashMap::default(), phis: vec![], turned: vec![], sums: FxHashMap::default(), apart: FxHashMap::default(), domain };
         for &b in &x.blocks {
             j.params(b)?;
         }
@@ -436,7 +443,11 @@ impl<'a> Jam<'a> {
             Inst::Load(ty, p, off, mem) => {
                 let v = self.f.insts[i].first;
                 let mem = self.flags(mem, ty);
-                if self.x.class(v) == Class::Uniform {
+                if self.x.sums.iter().any(|s| s.load == i) {
+                    let q = self.scalar(p);
+                    let r = self.put(at, Inst::Load(ty, q, off, mem));
+                    self.sums.insert(i, r);
+                } else if self.x.class(v) == Class::Uniform {
                     let q = self.scalar(p);
                     let r = self.put(at, Inst::Load(ty, q, off, mem));
                     self.now.insert(v, r);
@@ -446,18 +457,43 @@ impl<'a> Jam<'a> {
             }
             Inst::Store(x, p, off, mem) => {
                 let mem = self.flags(mem, self.f.ty(x));
-                self.store(at, x, p, off, mem)?;
+                if let Some(s) = self.x.sums.iter().find(|s| s.store == i) {
+                    let mut sum = self.sums[&s.load];
+                    for k in 0..self.vf {
+                        let mut known = Subst::default();
+                        known.insert(self.f.insts[s.load].first, sum);
+                        sum = self.summed(x, k, s, &mut known)?;
+                    }
+                    let q = self.scalar(p);
+                    let op = self.f.make_inst(Inst::Store(sum, q, off, mem), &[], self.span);
+                    self.f.blocks[at].insts.push(op);
+                } else {
+                    self.store(at, i, x, p, off, mem)?;
+                }
             }
             _ => {}
         }
         self.span = span;
         Some(())
     }
+    fn summed(&mut self, v: Value, k: u32, s: &Sum, known: &mut Subst) -> Option<Value> {
+        if !s.along.contains(&v) {
+            return self.row(v, k);
+        }
+        if let Some(x) = known.get(&v) {
+            return Some(*x);
+        }
+        let r = self.copy(v, |g, x| g.summed(x, k, s, known))?;
+        known.insert(v, r);
+        Some(r)
+    }
     fn load(&mut self, at: Block, i: InstId, ty: Type, p: Value, off: i32, mem: Mem) -> Option<()> {
         let v = self.f.insts[i].first;
         let size = ty.bytes() as i64;
         if self.mode == Mode::Copies {
-            let list: Parts = self.each(p)?.into_iter().map(|q| self.put(at, Inst::Load(ty, q, off, mem))).collect();
+            let each = self.each(p)?;
+            let own = self.own_classes(i, mem);
+            let list: Parts = each.into_iter().zip(own).map(|(q, mem)| self.put(at, Inst::Load(ty, q, off, mem))).collect();
             self.rows.insert(v, list);
             return Some(());
         }
@@ -494,19 +530,35 @@ impl<'a> Jam<'a> {
         self.parts.insert(v, list);
         Some(())
     }
+    fn own_classes(&mut self, i: InstId, mem: Mem) -> Vec<Mem> {
+        if !self.x.reuses || !self.x.apart.contains(&i) {
+            return vec![mem; self.vf as usize];
+        }
+        let (domain, depth) = (self.domain, self.n.loops.loops[self.x.l].depth);
+        (0..self.vf)
+            .map(|class| {
+                let f = &mut *self.f;
+                let alias = *self.apart.entry((class, mem.alias)).or_insert_with(|| f.alias.push(AliasClass { domain, class, depth, parent: mem.alias, owned: false }));
+                Mem { alias, ..mem }
+            })
+            .collect()
+    }
     fn reversed(&mut self, at: Block, x: Value) -> Value {
         let l = self.f.ty(x).lanes() as u8;
         self.emit(at, |e| e.shuffle(x, x, (0..l).rev().collect()))
     }
-    fn store(&mut self, at: Block, x: Value, p: Value, off: i32, mem: Mem) -> Option<()> {
+    fn store(&mut self, at: Block, i: InstId, x: Value, p: Value, off: i32, mem: Mem) -> Option<()> {
         let ty = self.f.ty(x);
-        let write = |s: &mut Self, v: Value, q: Value, off: i32| {
+        let write = |s: &mut Self, v: Value, q: Value, off: i32, mem: Mem| {
             let i = s.f.make_inst(Inst::Store(v, q, off, mem), &[], s.span);
             s.f.blocks[at].insts.push(i);
         };
         if self.mode == Mode::Copies {
             let (vs, ps) = (self.each(x)?, self.each(p)?);
-            vs.into_iter().zip(ps).for_each(|(v, q)| write(self, v, q, off));
+            let own = self.own_classes(i, mem);
+            for ((v, q), mem) in vs.into_iter().zip(ps).zip(own) {
+                write(self, v, q, off, mem);
+            }
             return Some(());
         }
         let size = ty.bytes() as i64;
@@ -521,7 +573,7 @@ impl<'a> Jam<'a> {
             let k = k as u32;
             let first = if d > 0 { k * lanes } else { (k + 1) * lanes - 1 };
             let v = if d > 0 { v } else { self.reversed(at, v) };
-            write(self, v, q, i32::try_from(off as i64 + first as i64 * d).ok()?);
+            write(self, v, q, i32::try_from(off as i64 + first as i64 * d).ok()?, mem);
         }
         Some(())
     }

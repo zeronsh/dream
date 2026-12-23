@@ -75,8 +75,27 @@ impl<M: Machine> Expander<'_, M> {
         Inst::Cast(CastOp::Bitcast, self.ty(v), v)
     }
 
+    fn sum_up_to_most(&mut self, x: Value, y: Value) -> Inst {
+        let ty = self.ty(x);
+        let sum = self.b.ins(Inst::Ovf(CkOp::UAdd, x, y));
+        let (full, done) = (self.b.block(), self.b.block());
+        let r = self.b.f.add_param(done, ty);
+        self.b.br(Value(sum.0 + 1), full, &[], done, &[sum]);
+        let from = self.b.cur;
+        if let Term::Br { hint, .. } = &mut self.b.f.blocks[from].term {
+            *hint = Hint::Unlikely;
+        }
+        self.b.f.blocks[full].cold = true;
+        self.b.switch_to(full);
+        let most = self.b.iconst(ty, -1);
+        self.b.jump(done, &[most]);
+        self.b.switch_to(done);
+        self.copy(r)
+    }
+
     fn lower(&mut self, op: Inst) -> Inst {
         match op {
+            Inst::Bin(BinOp::UAddSat, x, y) if !self.ty(x).is_vector() => self.sum_up_to_most(x, y),
             Inst::MemCopy(d, s, n, _) => self.copy_bytes(d, s, n, false),
             Inst::MemMove(d, s, n, _) => self.copy_bytes(d, s, n, true),
             Inst::MemSet(d, c, n, _) => self.set_bytes(d, c, n),

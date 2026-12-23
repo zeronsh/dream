@@ -1,0 +1,40 @@
+
+func @known_sum(v0: i32, v1: i64) -> i32 export {
+b0:
+  v2 = iconst.i32 7
+  v3 = cmp.eq v0, v2
+  v4 = iconst.i64 0
+  br v3, b1(v4), b2
+b1(v5: i64):
+  v6 = iconst.i64 4294967295
+  v7 = cmp.ule v5, v6
+  check.overflow v7
+  v8 = trunc.i32 v5
+  ret v8
+b2:
+  v9 = mul v1, v1
+  jump b3(v9)
+b3(v10: i64):
+  v11 = iconst.i64 4294967295
+  v12 = cmp.ule v10, v11
+  check.overflow v12
+  v13 = trunc.i32 v10
+  ret v13
+}
+
+func @little_known(v0: i32, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i32 7
+  v3 = cmp.eq v0, v2
+  v4 = iconst.i64 3
+  br v3, b2(v4, v1), b1
+b1:
+  v5 = mul v1, v1
+  jump b2(v5, v5)
+b2(v6: i64, v7: i64):
+  v8 = add v6, v4
+  v9 = mul v8, v7
+  v10 = xor v9, v7
+  v11 = mul v10, v9
+  ret v11
+}

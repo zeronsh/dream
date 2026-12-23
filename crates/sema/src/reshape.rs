@@ -210,7 +210,7 @@ impl<'a> Spread<'a> {
             self.fates[m as usize] = Fate::Gone;
         }
     }
-    fn on(&mut self, name: Symbol, by: By, is_name: bool) {
+    fn on(&mut self, by: By, is_name: bool) {
         if by.node() == By::STRAY {
             if !std::mem::replace(&mut self.strayed, true) {
                 self.s.mentions.hiding.iter().for_each(|i| self.lose(*i));
@@ -218,7 +218,7 @@ impl<'a> Spread<'a> {
             return;
         }
         let n = self.s.mentions.nodes[by.node() as usize];
-        if by.in_header() && (is_name || n.computes || n.nests || n.lends == name) { self.lose(by.node()) } else { self.check_again(by.node()) }
+        if by.in_header() && (is_name || n.computes || n.nests) { self.lose(by.node()) } else { self.check_again(by.node()) }
     }
 
     fn node(&self, ast: usize, item: ItemId) -> Option<u32> {
@@ -295,7 +295,7 @@ impl<'a> Spread<'a> {
     fn run(&mut self) {
         while let Some((name, is_name)) = self.work.pop() {
             let users: Vec<By> = self.s.mentions.of(name).collect();
-            users.into_iter().for_each(|by| self.on(name, by, is_name));
+            users.into_iter().for_each(|by| self.on(by, is_name));
         }
     }
 

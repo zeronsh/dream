@@ -12,7 +12,7 @@ error[E0205]: this method changes its receiver, but the value is only a view of 
    |     ^^^^^^^
    = only `set` changes it
 
-error[E0208]: this would change only a copy that nobody keeps
+error[E0208]: this cannot be changed here
   --> tests/fail/what_a_type_lends.dream:21:35
    |
 21 | fn three(mut g: Guarded<Plain>) { g.n += 5 }

@@ -166,8 +166,10 @@ sealed std.fakenet.FakeNet by tests/std/net.dream
 sealed std.fakenet.FakeNetHandler by std/fakenet.dream
 sealed std.fmt.Fmt by tests/run/formatting.dream
 sealed std.fmt.Spec by std/fmt.dream
+sealed std.hash.Hasher by std/hash.dream
 sealed std.http.Connection by tests/std/http.dream
 sealed std.http.Reply by tests/std/http.dream
+sealed std.index.Index by std/index.dream
 sealed std.io.OsOut by tests/run/output_handlers_inside_each_other.dream
 sealed std.io.SharedOut by tests/run/out_shared_by_threads.dream
 sealed std.journal.Journal by tests/std/journal.dream

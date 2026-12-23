@@ -1,0 +1,4 @@
+== release asm sums_by_recursion.leaves
+lacks cmov
+count 2 ret
+count 1 movabs

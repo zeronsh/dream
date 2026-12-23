@@ -1,0 +1,42 @@
+func @kernel(v0: ptr, v1: ptr, v2: ptr, v3: ptr noalias nonnull, v4: i64, v5: i64, v6: i64, v7: i32, v8: i64, v9: i16) -> i64, i16 export {
+b0:
+  v10 = iconst.i64 0
+  v11 = iconst.i16 0
+  v12 = iconst.i64 1
+  jump b1(v10, v11)
+b1(v13: i64, v14: i16):
+  v15 = cmp.slt v13, v4
+  br v15, b2, b5(v14)
+b2:
+  v16 = addr v3 + v13 * 1 + 0
+  v17 = load.i8 v16 + 8 align 1
+  v18 = zext.i32 v17
+  v19 = iconst.i32 21
+  v20 = shl v18, v19
+  v21 = iconst.i8 1
+  v22 = zext.i32 v21
+  v23 = iconst.i32 16
+  v24 = shl v22, v23
+  v25 = xor v20, v24
+  v26 = iconst.i32 11
+  v27 = lshr v25, v26
+  v28 = trunc.i8 v27
+  v29 = iconst.i32 19
+  v30 = lshr v25, v29
+  v31 = trunc.i8 v30
+  v32 = addr v1 + v13 * 2 + 0
+  v33 = load.i16 v32 + 2 align 2
+  store v33, v32 + 6 align 2
+  v34 = cmp.ne v31, v28
+  br v34, b3, b4(v14)
+b3:
+  v35 = iconst.i16 1
+  v36 = add v14, v35
+  jump b4(v36)
+b4(v37: i16):
+  v38 = add v13, v12
+  jump b1(v38, v37)
+b5(v39: i16):
+  v40 = iconst.i64 0
+  ret v40, v39
+}
