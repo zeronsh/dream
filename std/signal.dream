@@ -238,9 +238,9 @@ test "a child of a program that watches signals hears them as always" {
     if on_windows() { return }
     provide Signals = OsSignals {}
     provide Proc = OsProc {}
-    let watched = Signals.watch([Interrupt, Hangup])?
+    let watched = Signals.watch([Terminate, User1])?
     defer Signals.unwatch(move watched)
-    for signal in ["INT", "HUP"] {
+    for signal in ["TERM", "USR1"] {
         let ended = Proc.run(["sh", "-c", "kill -{signal} $$; echo no"])?
         expect ended.ending is Signal(_) && ended.out == ""
     }
