@@ -288,12 +288,12 @@ impl Link {
         }
     }
 
-    pub fn ask_for(mut self, offer: u32, kind: str, into: i32)
+    pub fn ask_for(mut self, offer: u32, kind: str, file: i32)
         needs Alloc
     {
         match mut self {
-            Wayland(mut w) => w.ask_for(offer, kind, into)
-            X11(mut x) => x.ask_for(offer, kind, into)
+            Wayland(mut w) => w.ask_for(offer, kind, file)
+            X11(mut x) => x.ask_for(offer, kind, file)
         }
     }
 

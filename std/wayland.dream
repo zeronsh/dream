@@ -1818,12 +1818,12 @@ impl Wayland {
         (offer, self.kinds_of(offer))
     }
 
-    pub fn ask_for(mut self, offer: u32, kind: str, into: i32)
+    pub fn ask_for(mut self, offer: u32, kind: str, file: i32)
         needs Alloc
     {
         let is_choice = offer == self.choice
-        if !self.offers.iter().any(|o| o.id == offer) { return close_file(into) }
-        self.wire.give_file(into)
+        if !self.offers.iter().any(|o| o.id == offer) { return close_file(file) }
+        self.wire.give_file(file)
         self.send_text(offer, if is_choice { 0 } else { 1 }, [], kind)
         self.flush()
     }

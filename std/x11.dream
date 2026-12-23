@@ -1779,12 +1779,12 @@ impl X11 {
         (if from is Selected { PRIMARY } else { self.atoms[CLIPBOARD] }, [])
     }
 
-    pub fn ask_for(mut self, offer: u32, kind: str, into: i32)
+    pub fn ask_for(mut self, offer: u32, kind: str, file: i32)
         needs Alloc
     {
         let is_board = offer == PRIMARY || offer == self.atoms[CLIPBOARD]
         let which = if is_board { offer } else { self.atoms[DRAGGED] }
-        self.fetches.push(Fetch { which, kind: self.atom_named(kind), into, since: now_nanos() })
+        self.fetches.push(Fetch { which, kind: self.atom_named(kind), into: file, since: now_nanos() })
         if self.fetches.len > 1 && self.fetches[0].since + PATIENCE < now_nanos() {
             self.end_fetch()
         } else if self.fetches.len == 1 {
