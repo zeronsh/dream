@@ -197,7 +197,7 @@ fn apply(b: &Body, n: &Nest, site: &Site, f: &mut Function) -> bool {
     let mut known = Known::default();
     let nest = known.nest(&as_it_is);
     let same = nest.loops.loops.ids().find(|l| nest.loops.loops[*l].header == site.shape.header);
-    if same.is_some_and(|_| Costs::new(&as_it_is, nest.clone(), b.cx.m).cycles(b.cx.opts.cpu, site.shape.header).is_some()) {
+    if same.is_some_and(|_| Costs::new(&as_it_is, nest.clone(), b.cx.m).cycles(b.cpu(), site.shape.header).is_some()) {
         return false;
     }
     if site.reds.iter().all(|r| r.op.may(Laws::COMMUTATIVE)) {
@@ -214,7 +214,7 @@ fn apply(b: &Body, n: &Nest, site: &Site, f: &mut Function) -> bool {
         }
     }
     let Some(l) = same.filter(|l| nest.shape[*l].as_ref().is_some_and(|s| s.innermost)) else { return false };
-    if effects > Effects::Loads || !unroll::is_bound_by_latency(&as_it_is, &nest, l, b.cx.opts.cpu) {
+    if effects > Effects::Loads || !unroll::is_bound_by_latency(&as_it_is, &nest, l, b.cpu()) {
         return false;
     }
     let Some(steps) = split::steps(f, n, site) else { return false };
@@ -255,7 +255,7 @@ fn is_vectorized(b: &Body, f: Function, slot: Slot, k: u32) -> bool {
         }
     }
     let mut costs = Costs::new(&f, nest.clone(), b.cx.m);
-    found.iter().any(|h| costs.cycles(b.cx.opts.cpu, *h).is_some())
+    found.iter().any(|h| costs.cycles(b.cpu(), *h).is_some())
 }
 
 pub fn waits(b: &Body, c: Callee, results: &[Value], args: &[Value]) -> bool {

@@ -23,7 +23,10 @@ use dream_ir::{Block, Function, Module};
 use known::Known;
 
 pub const EARLY: Pass = Pass { name: "loops-early", run: |b| with_loops(b, |b, k| early(&mut b.f, k, b.cx.m)) };
-pub const MAIN: Pass = Pass { name: "loops", run: |b| with_loops(b, |b, k| main(&mut b.f, k, b.cx.m, b.cx.opts.cpu)) };
+pub const MAIN: Pass = Pass { name: "loops", run: |b| with_loops(b, |b, k| {
+        let cpu = b.cpu();
+        main(&mut b.f, k, b.cx.m, cpu)
+    }) };
 
 fn with_loops(b: &mut Body, run: impl Fn(&mut Body, &mut Known) -> bool) -> Change {
     let loops = b.loops();
