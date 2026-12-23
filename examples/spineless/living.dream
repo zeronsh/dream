@@ -143,6 +143,8 @@ pub ghost fn came_in(a: Order, b: Order, p: usize, left: usize, s: usize) -> boo
         s < PLACES &&
         b.count.len <= a.count.len &&
         a.parent[s] == p &&
+        s < a.count.len &&
+        a.count[s] == 0 &&
         a.index[s] == (if left == 0 { 0 } else { b.index[left] + 1 }) &&
         (forall i in 0..a.count.len: i != s implies
             lives(a.parent, i) == (i < b.count.len && lives(b.parent, i))) &&
@@ -181,6 +183,7 @@ pub ghost fn that_is_coming_in(a: Order, mid: Order, b: Order, p: usize, left: u
         b.count.len <= a.count.len &&
         s < PLACES &&
         p < s &&
+        mid.count[s] == 0 &&
         lives(a.parent, p)
     requires forall i in 0..b.count.len: lives(b.parent, i) implies
         lives(a.parent, i) && kept_in(a, b, p, s, i)

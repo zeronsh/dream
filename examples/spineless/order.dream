@@ -157,6 +157,36 @@ impl Order {
 
     pub ghost fn holds(self, s: usize) -> bool { s < self.count.len && self.parent[s] != usize.MAX }
 
+    pub fn first(self, p: usize) -> usize
+        requires p < self.count.len
+        ensures if self.count[p] == 0 {
+            result == 0
+        } else {
+            result != 0 && self.holds(result) && self.parent[result] == p && self.index[result] == 0
+        }
+    {
+        assert self.count[p] != 0 implies was_kid(self, p, 0)
+        self.head[p]
+    }
+
+    pub fn next(self, s: usize) -> usize
+        requires s != 0 && self.holds(s)
+        ensures if self.index[s] + 1 == self.count[self.parent[s]] {
+            result == 0
+        } else {
+            result != 0 &&
+                self.holds(result) &&
+                self.parent[result] == self.parent[s] &&
+                self.index[result] == self.index[s] + 1
+        }
+    {
+        ghost let p = self.parent[s]
+        assert in_place(self.kid[p], self.count[p], self.index[s], s)
+        assert linked(self.kid[p], self.count[p], self.index[s], self.before[s], self.after[s])
+        assert self.index[s] + 1 < self.count[p] implies was_kid(self, p, self.index[s] + 1)
+        self.after[s]
+    }
+
     pub fn insert(mut self, p: usize, left: usize, s: usize)
         requires p < self.count.len && 1 <= s && s < self.count.len && !self.holds(s)
         requires left == 0 || self.holds(left) && self.parent[left] == p

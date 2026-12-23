@@ -1,0 +1,397 @@
+use carrying.{
+    all_full, all_stand, first_kids, has_its_kids, is_kid_of, it_is_there, it_stays, others_stay,
+    stands
+}
+use grafting.{
+    is_grafted, is_new, lived, no_old_one_is_inside_the_root, the_root_is_there,
+    who_is_new_hangs_on_a_new_one, who_is_new_is_inside_the_root, who_is_new_is_not_inside,
+    who_lived_is_inside_as_before, who_lived_lives
+}
+use living.{is_inside, kept_in}
+use luggage.Moved
+use order.Order
+use page.{Font, Page, is_a_copy, is_untouched}
+use rules.{PLACES, lives}
+
+ghost fn is_one_later(o: Order, i: usize, q: usize, s: usize) -> bool
+    requires i < PLACES && s < PLACES
+{
+    o.parent[i] == q && o.index[i] > o.index[s]
+}
+
+ghost fn is_as_it_was(now: Order, was: Order, q: usize, s: usize, i: usize) -> bool {
+    i < PLACES &&
+        s < PLACES &&
+        i < now.count.len &&
+        i < was.count.len &&
+        now.count[i] == was.count[i] - (if i == q { 1 } else { 0 }) &&
+        (i != 0 && i != s implies
+            now.index[i] ==
+                was.index[i] - if now.parent[i] == q && was.index[i] > was.index[s] {
+                    1
+                } else {
+                    0
+                })
+}
+
+pub ghost fn is_sorted_out<F: Font>(
+    mid: Page<F>,
+    now: Page<F>,
+    q: usize,
+    s: usize,
+    i: usize
+) -> bool {
+    now.layout.has(i) == (mid.layout.has(i) && !is_inside(mid.layout.boxes.order.parent, i, s)) &&
+        (now.layout.has(i) implies
+            is_untouched(mid, now, i) &&
+                now.layout.boxes.order.parent[i] == mid.layout.boxes.order.parent[i]) &&
+        is_as_it_was(now.layout.boxes.order, mid.layout.boxes.order, q, s, i)
+}
+
+@folded
+pub ghost fn is_taken_out<F: Font>(mid: Page<F>, now: Page<F>, q: usize, s: usize) -> bool {
+    now.text.len == mid.text.len && forall i in 0..mid.text.len: is_sorted_out(mid, now, q, s, i)
+}
+
+pub ghost fn is_where_it_was<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    s: usize,
+    p: usize,
+    root: usize,
+    i: usize
+) -> bool {
+    let old = was.layout.boxes.order
+    let new = now.layout.boxes.order
+    i < min(old.count.len, new.count.len) &&
+        i < PLACES &&
+        s < PLACES &&
+        root < PLACES &&
+        is_untouched(was, now, i) &&
+        new.parent[i] == old.parent[i] &&
+        new.count[i] + (if i == old.parent[s] { 1 } else { 0 }) ==
+            old.count[i] + (if i == p { 1 } else { 0 }) &&
+        (i != 0 implies
+            new.index[i] +
+                    (if old.parent[i] == old.parent[s] && old.index[i] > old.index[s] {
+                        1
+                    } else {
+                        0
+                    }) ==
+                old.index[i] +
+                    if old.parent[i] == p && old.index[i] >= new.index[root] { 1 } else { 0 })
+}
+
+pub ghost fn is_unchanged<F: Font>(was: Page<F>, now: Page<F>, i: usize) -> bool {
+    let old = was.layout.boxes.order
+    let new = now.layout.boxes.order
+    i < min(old.count.len, new.count.len) &&
+        i < PLACES &&
+        is_untouched(was, now, i) &&
+        new.parent[i] == old.parent[i] &&
+        new.count[i] == old.count[i] &&
+        (i != 0 implies new.index[i] == old.index[i])
+}
+
+ghost fn who_is_not_inside_stays<F: Font>(mid: Page<F>, now: Page<F>, q: usize, s: usize, i: usize)
+    requires is_taken_out(mid, now, q, s) &&
+        lived(mid.layout.boxes.order, i) &&
+        !is_inside(mid.layout.boxes.order.parent, i, s)
+    ensures now.layout.has(i) &&
+        lived(now.layout.boxes.order, i) &&
+        is_untouched(mid, now, i) &&
+        now.layout.boxes.order.parent[i] == mid.layout.boxes.order.parent[i] &&
+        is_as_it_was(now.layout.boxes.order, mid.layout.boxes.order, q, s, i)
+{
+    it_is_there(mid, i)
+    assert mid.layout.has(i) && i < mid.text.len
+    assert is_sorted_out(mid, now, q, s, i)
+    assert now.layout.has(i)
+    it_is_there(now, i)
+}
+
+ghost fn it_stays_when_it_leaves<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    s: usize,
+    q: usize,
+    p: usize,
+    left: usize,
+    root: usize,
+    i: usize
+)
+    requires is_grafted(mid.layout.boxes.order, was.layout.boxes.order, p, left, root) &&
+        is_taken_out(mid, now, q, s) &&
+        s != 0 &&
+        p != q &&
+        lived(was.layout.boxes.order, s) &&
+        lived(was.layout.boxes.order, q) &&
+        !is_inside(was.layout.boxes.order.parent, p, s) &&
+        is_new(mid.layout.boxes.order, was.layout.boxes.order, i)
+    ensures now.layout.has(i) &&
+        lived(now.layout.boxes.order, i) &&
+        !was.layout.has(i) &&
+        i != 0 &&
+        is_untouched(mid, now, i) &&
+        now.layout.boxes.order.parent[i] == mid.layout.boxes.order.parent[i] &&
+        now.layout.boxes.order.count[i] == mid.layout.boxes.order.count[i] &&
+        now.layout.boxes.order.index[i] == mid.layout.boxes.order.index[i]
+{
+    let old = was.layout.boxes.order
+    let half = mid.layout.boxes.order
+    it_is_there(was, i)
+    who_is_new_is_not_inside(half, old, p, left, root, i, s)
+    who_is_not_inside_stays(mid, now, q, s, i)
+    who_is_new_hangs_on_a_new_one(half, old, p, left, root, i)
+    assert half.parent[i] != q && i != q && i != s
+    assert now.layout.boxes.order.parent[i] != q
+}
+
+ghost fn a_kid_stays_when_it_leaves<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    s: usize,
+    q: usize,
+    p: usize,
+    left: usize,
+    root: usize,
+    up: Moved,
+    kid: Moved,
+    i: usize
+)
+    requires is_grafted(mid.layout.boxes.order, was.layout.boxes.order, p, left, root) &&
+        is_taken_out(mid, now, q, s) &&
+        s != 0 &&
+        p != q &&
+        lived(was.layout.boxes.order, s) &&
+        lived(was.layout.boxes.order, q) &&
+        !is_inside(was.layout.boxes.order.parent, p, s) &&
+        is_new(mid.layout.boxes.order, was.layout.boxes.order, up.now) &&
+        is_kid_of(was.layout.boxes.order, mid.layout.boxes.order, up, kid, i)
+    ensures is_kid_of(was.layout.boxes.order, now.layout.boxes.order, up, kid, i)
+{
+    assert lived(was.layout.boxes.order, kid.now) implies
+        kid.now < was.layout.boxes.order.count.len &&
+            kept_in(
+                mid.layout.boxes.order,
+                was.layout.boxes.order,
+                p,
+                root,
+                kid.now
+            ) by who_lived_lives(
+                mid.layout.boxes.order,
+                was.layout.boxes.order,
+                p,
+                left,
+                root,
+                kid.now
+            )
+    assert !lived(was.layout.boxes.order, kid.now)
+    it_stays_when_it_leaves(was, mid, now, s, q, p, left, root, kid.now)
+}
+
+pub ghost fn is_moved<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    s: usize,
+    all: [Moved],
+    m: Moved
+) -> bool {
+    stands(was, now, s, m) && has_its_kids(was.layout.boxes.order, now.layout.boxes.order, all, m)
+}
+
+pub ghost fn one_has_moved<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    s: usize,
+    q: usize,
+    p: usize,
+    left: usize,
+    root: usize,
+    all: [Moved],
+    m: Moved
+)
+    requires is_grafted(mid.layout.boxes.order, was.layout.boxes.order, p, left, root) &&
+        is_taken_out(mid, now, q, s) &&
+        s != 0 &&
+        p != q &&
+        lived(was.layout.boxes.order, s) &&
+        lived(was.layout.boxes.order, q) &&
+        !is_inside(was.layout.boxes.order.parent, p, s) &&
+        is_moved(was, mid, s, all, m)
+    ensures is_moved(was, now, s, all, m)
+{
+    it_stays_when_it_leaves(was, mid, now, s, q, p, left, root, m.now)
+    assert stands(was, now, s, m)
+    assert forall i in 0..was.layout.boxes.order.count[m.was]: is_kid_of(
+        was.layout.boxes.order,
+        now.layout.boxes.order,
+        m,
+        all[m.kids + i],
+        i
+    ) by a_kid_stays_when_it_leaves(was, mid, now, s, q, p, left, root, m, all[m.kids + i], i)
+}
+
+pub ghost fn an_old_one_is_where_it_was<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    s: usize,
+    p: usize,
+    left: usize,
+    root: usize,
+    i: usize
+)
+    requires is_grafted(mid.layout.boxes.order, was.layout.boxes.order, p, left, root) &&
+        s != 0 &&
+        lived(was.layout.boxes.order, s) &&
+        p != was.layout.boxes.order.parent[s] &&
+        root < PLACES &&
+        now.layout.boxes.order.index[root] == mid.layout.boxes.order.index[root] &&
+        is_taken_out(mid, now, was.layout.boxes.order.parent[s], s) &&
+        others_stay(was, mid) &&
+        lived(was.layout.boxes.order, i)
+    ensures now.layout.has(i) == !is_inside(was.layout.boxes.order.parent, i, s)
+    ensures now.layout.has(i) implies is_where_it_was(was, now, s, p, root, i)
+{
+    let old = was.layout.boxes.order
+    let half = mid.layout.boxes.order
+    who_lived_lives(half, old, p, left, root, i)
+    who_lived_lives(half, old, p, left, root, s)
+    who_lived_is_inside_as_before(half, old, p, left, root, i, s)
+    it_stays(was, mid, i)
+    it_is_there(mid, i)
+    assert mid.layout.has(i) && i < mid.text.len
+    if is_inside(old.parent, i, s) {
+        assert is_sorted_out(mid, now, old.parent[s], s, i)
+    } else {
+        who_is_not_inside_stays(mid, now, old.parent[s], s, i)
+        assert kept_in(half, old, p, root, i) && kept_in(half, old, p, root, s)
+        assert half.index[s] == old.index[s] && i != s
+        assert is_untouched(was, now, i)
+    }
+}
+
+pub ghost fn nothing_has_changed<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    p: usize,
+    left: usize,
+    root: usize,
+    i: usize
+)
+    requires is_grafted(mid.layout.boxes.order, was.layout.boxes.order, p, left, root) &&
+        is_taken_out(mid, now, p, root) &&
+        others_stay(was, mid) &&
+        i < now.text.len
+    ensures now.layout.has(i) == was.layout.has(i)
+    ensures was.layout.has(i) implies is_unchanged(was, now, i)
+{
+    let old = was.layout.boxes.order
+    let half = mid.layout.boxes.order
+    it_is_there(was, i)
+    it_is_there(mid, i)
+    assert is_sorted_out(mid, now, p, root, i)
+    if was.layout.has(i) {
+        who_lived_lives(half, old, p, left, root, i)
+        no_old_one_is_inside_the_root(half, old, p, left, root, i)
+        who_is_not_inside_stays(mid, now, p, root, i)
+        it_stays(was, mid, i)
+        the_root_is_there(half, old, p, left, root)
+        assert kept_in(half, old, p, root, i) && i != root
+        assert is_as_it_was(now.layout.boxes.order, half, p, root, i)
+        assert now.layout.boxes.order.parent[i] == old.parent[i]
+        assert now.layout.boxes.order.count[i] == old.count[i]
+        assert i != 0 implies now.layout.boxes.order.index[i] == old.index[i]
+        assert is_untouched(was, now, i)
+    } else if mid.layout.has(i) {
+        who_is_new_is_inside_the_root(half, old, p, left, root, i)
+    }
+}
+
+pub ghost fn it_is_taken_out<F: Font>(mid: Page<F>, now: Page<F>, s: usize)
+    requires s != 0 &&
+        mid.layout.has(s) &&
+        s < mid.text.len &&
+        now.text.len == mid.text.len &&
+        mid.text.len <= PLACES &&
+        mid.layout.boxes.order.count.len == mid.text.len &&
+        now.layout.boxes.order.count.len == mid.text.len
+    requires forall i in 0..mid.text.len: now.layout.has(i) ==
+        (mid.layout.has(i) && !is_inside(mid.layout.boxes.order.parent, i, s))
+    requires forall i in 0..mid.text.len: now.layout.has(i) implies
+        is_untouched(mid, now, i) &&
+            now.layout.boxes.order.parent[i] == mid.layout.boxes.order.parent[i]
+    requires forall i in 0..mid.text.len: now.layout.boxes.order.count[i] ==
+        mid.layout.boxes.order.count[i] - if i == mid.layout.boxes.order.parent[s] { 1 } else { 0 }
+    requires forall i in 1..mid.text.len: i != s implies
+        now.layout.boxes.order.index[i] ==
+            mid.layout.boxes.order.index[i] - if now.layout.boxes.order.parent[i] ==
+                mid.layout.boxes.order.parent[s] &&
+                mid.layout.boxes.order.index[i] > mid.layout.boxes.order.index[s]
+            {
+                1
+            } else {
+                0
+            }
+    ensures is_taken_out(mid, now, mid.layout.boxes.order.parent[s], s)
+{
+    let q = mid.layout.boxes.order.parent[s]
+    assert forall i in 0..mid.text.len: is_as_it_was(
+        now.layout.boxes.order,
+        mid.layout.boxes.order,
+        q,
+        s,
+        i
+    )
+    assert forall i in 0..mid.text.len: is_sorted_out(mid, now, q, s, i)
+}
+
+pub ghost fn is_put(now: Order, was: Order, p: usize, left: usize, root: usize) -> bool {
+    lived(now, root) &&
+        root < PLACES &&
+        left < PLACES &&
+        now.parent[root] == p &&
+        now.index[root] == if left == 0 { 0 } else { was.index[left] + 1 }
+}
+
+pub ghost fn the_root_stays_put<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    s: usize,
+    q: usize,
+    p: usize,
+    left: usize,
+    root: usize
+)
+    requires is_grafted(mid.layout.boxes.order, was.layout.boxes.order, p, left, root) &&
+        is_taken_out(mid, now, q, s) &&
+        s != 0 &&
+        p != q &&
+        lived(was.layout.boxes.order, s) &&
+        lived(was.layout.boxes.order, q) &&
+        !is_inside(was.layout.boxes.order.parent, p, s)
+    ensures is_put(now.layout.boxes.order, was.layout.boxes.order, p, left, root) &&
+        root < PLACES &&
+        root < now.layout.boxes.order.count.len &&
+        root < mid.layout.boxes.order.count.len &&
+        now.layout.boxes.order.index[root] == mid.layout.boxes.order.index[root]
+{
+    the_root_is_there(mid.layout.boxes.order, was.layout.boxes.order, p, left, root)
+    it_stays_when_it_leaves(was, mid, now, s, q, p, left, root, root)
+    it_is_there(now, root)
+    assert lived(now.layout.boxes.order, root) && root < now.layout.boxes.order.count.len
+    assert now.layout.boxes.order.parent[root] == p
+    assert now.layout.boxes.order.index[root] ==
+        if left == 0 { 0 } else { was.layout.boxes.order.index[left] + 1 }
+}
+
+pub ghost fn as_many_places<F: Font>(mid: Page<F>, now: Page<F>, q: usize, s: usize)
+    requires is_taken_out(mid, now, q, s)
+    ensures now.text.len == mid.text.len
+{}

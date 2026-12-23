@@ -84,6 +84,7 @@ ghost fn holds(layout: Layout, parts: Parts) -> bool {
         layout.has(parts.title) &&
         layout.has(parts.body) &&
         parts.head != 0 &&
+        parts.logo != 0 &&
         parts.title != 0 &&
         parts.body != 0
 }
@@ -119,9 +120,22 @@ fn narrow(mut page: Page<Print>, parts: Parts)
 fn with_a_larger_logo(mut page: Page<Print>, parts: Parts)
     needs Out
     requires holds(page.layout, parts)
+    ensures holds(page.layout, parts)
 {
     Out.println("a larger logo")
     page.style(parts.logo, icon(100))
+    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
+    show_all(mut page, parts)
+}
+
+fn with_the_logo_last(mut page: Page<Print>, parts: Parts)
+    needs Out, Alloc
+    requires holds(page.layout, parts)
+{
+    let (logo, title) = (parts.logo, parts.title)
+    if page.layout.parent(logo) != page.layout.parent(title) || logo == title { return }
+    Out.println("the logo last")
+    page.shift(logo, title)
     assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
     show_all(mut page, parts)
 }
@@ -154,6 +168,7 @@ fn main()
     show_all(mut page, parts)
     narrow(mut page, parts)
     with_a_larger_logo(mut page, parts)
+    with_the_logo_last(mut page, parts)
 }
 
 test "a relayout gives what a layout from scratch gives" {

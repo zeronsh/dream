@@ -137,6 +137,7 @@ Loops need an `invariant`: what holds before every round; `decreases` shows that
 A `ghost fn` that calls itself in such a step, with a smaller number, list or part of a value, is a proof by induction.
 An `invariant` in a struct holds wherever others see a value; the body of a function may break it for a while. Only contracts and ghost code read `ghost`
 fields and variables, and nothing of them is left in the program: `ghost let before = xs`, `ghost self.count += 1`.
+A ghost number is a whole number without bounds, also as `usize`: a lemma about a `usize` says nothing for `t.k` until an invariant says `0 <= k && k < N`.
 `@sampled` before a law: `dream test` tries it on random values and shows the smallest that fail; it proves nothing, and nothing can rest on it.
 `@folded` before a ghost fn: only the proofs of its own file see what it says, for others it is a name that contracts hand on. Proofs about
 large values stay fast that way; a `ghost fn` of that file states what others need to know.

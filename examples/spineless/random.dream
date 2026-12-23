@@ -1,6 +1,8 @@
+use bringing.bring
+use history.{all_came, all_new, all_there, is_under, the_rest_is_there, who_stays}
+use luggage.Moved
 use page.Page
 use print.Print
-use living.is_inside
 use rules.{Kids, LIMIT, NOTHING, Place, Span, Style, WIDEST, is_line, shift, span}
 use print.all_fit
 
@@ -73,6 +75,24 @@ struct Plain {
     styles: Vec<Style>
     text: Vec<usize>
     crowd: usize
+}
+
+impl Plain {
+    fn put(mut self, s: usize, up: usize, style: Style, text: usize)
+        needs Alloc
+        ensures identical(self.line, old(self).line)
+    {
+        while self.parent.len <= s
+            invariant identical(self.line, old(self).line)
+        {
+            self.parent.push(0)
+            self.styles.push(style)
+            self.text.push(TEXTS)
+        }
+        self.text[s] = text
+        self.parent[s] = up
+        self.styles[s] = style
+    }
 }
 
 fn a_print(mut d: Dice) -> Print
@@ -251,47 +271,6 @@ fn from_scratch(p: Plain, print: Print) -> Look
     l
 }
 
-ghost fn all_there(page: Page<Print>, line: [usize]) -> bool {
-    0 < line.len && line[0] == 0 && forall k in 0..line.len: page.layout.has(line[k])
-}
-
-fn is_under(page: Page<Print>, s: usize, of: usize) -> bool
-    requires page.layout.has(s) && of != 0
-    ensures result == is_inside(page.layout.boxes.order.parent, s, of)
-{
-    var at = s
-    while at != of
-        invariant page.layout.has(at) &&
-            is_inside(page.layout.boxes.order.parent, at, of) ==
-                is_inside(page.layout.boxes.order.parent, s, of)
-        decreases at
-    {
-        if at == 0 { return false }
-        at = page.layout.parent(at)
-    }
-    true
-}
-
-fn who_stays(page: Page<Print>, line: [usize], of: usize) -> Vec<usize>
-    needs Alloc
-    requires all_there(page, line) && of != 0
-    ensures 0 < result.len &&
-        result[0] == 0 &&
-        forall k in 0..result.len: page.layout.has(result[k]) &&
-            !is_inside(page.layout.boxes.order.parent, result[k], of)
-{
-    var out: Vec<usize> = [0]
-    for k in 1..line.len
-        invariant 0 < out.len &&
-            out[0] == 0 &&
-            forall j in 0..out.len: page.layout.has(out[j]) &&
-                !is_inside(page.layout.boxes.order.parent, out[j], of)
-    {
-        if !is_under(page, line[k], of) { out.push(line[k]) }
-    }
-    out
-}
-
 fn add(mut page: Page<Print>, mut p: Plain, mut d: Dice)
     needs Alloc
     requires all_there(page, p.line)
@@ -307,16 +286,9 @@ fn add(mut page: Page<Print>, mut p: Plain, mut d: Dice)
     }
     let style = d.style()
     let Some(s) = page.add(up, left, style) else { return }
-    while p.parent.len <= s
-        invariant all_there(page, p.line)
-    {
-        p.parent.push(0)
-        p.styles.push(style)
-        p.text.push(TEXTS)
-    }
-    p.text[s] = TEXTS
-    p.parent[s] = up
-    p.styles[s] = style
+    assert all_there(page, p.line)
+    p.put(s, up, style, TEXTS)
+    assert all_there(page, p.line)
     p.line.insert(if left == 0 { 1 } else { k + 1 }, s)
 }
 
@@ -369,15 +341,95 @@ fn compare(page: Page<Print>, p: Plain)
     }
 }
 
+fn with(line: [usize], s: usize, left: usize, page: Page<Print>) -> Vec<usize>
+    needs Alloc
+    requires all_there(page, line) && page.layout.has(s)
+    ensures all_there(page, result)
+{
+    var out: Vec<usize> = [0]
+    if left == 0 { out.push(s) }
+    for k in 1..line.len
+        invariant all_there(page, out)
+    {
+        if line[k] != s { out.push(line[k]) }
+        if left != 0 && line[k] == left { out.push(s) }
+    }
+    out
+}
+
+fn shift_one(mut page: Page<Print>, mut p: Plain, mut d: Dice)
+    needs Alloc
+    requires all_there(page, p.line)
+    ensures all_there(page, p.line)
+{
+    let s = p.line[d.below(p.line.len)]
+    let near = p.line[d.below(p.line.len)]
+    if s == 0 || near == s { return }
+    let beside = near != 0 && page.layout.parent(near) == page.layout.parent(s)
+    let left = if beside { near } else { 0 }
+    page.shift(s, left)
+    p.line = with(p.line, s, left, page)
+}
+
+fn note(mut p: Plain, all: [Moved], up: usize, page: Page<Print>)
+    needs Alloc
+    requires all_there(page, p.line) && all_new(page, all)
+    ensures all_there(page, p.line)
+{
+    var goes: Vec<usize> = []
+    for _ in 0..p.parent.len { goes.push(0) }
+    for e in 0..all.len
+        invariant all_there(page, p.line)
+    {
+        let m = all[e]
+        goes[m.was] = m.now
+        p.put(
+            m.now,
+            if e == 0 { up } else { goes[p.parent[m.was]] },
+            p.styles[m.was],
+            p.text[m.was]
+        )
+        if e != 0 { p.line.push(m.now) }
+    }
+}
+
+fn bring_one(mut page: Page<Print>, mut p: Plain, mut d: Dice)
+    needs Alloc
+    requires all_there(page, p.line)
+    ensures all_there(page, p.line)
+{
+    let s = p.line[d.below(p.line.len)]
+    let near = p.line[d.below(p.line.len)]
+    if s == 0 { return }
+    var up = near
+    var left = 0
+    if near != 0 && d.below(3) != 0 {
+        up = page.layout.parent(near)
+        left = near
+    }
+    if is_under(page, up, s) || page.layout.parent(s) == up { return }
+    let rest = who_stays(page, p.line, s)
+    ghost let was = page
+    let brought = bring(mut page, s, up, left)
+    assert brought.is_some()
+    let Some(all) = brought else { return }
+    assert all_new(page, all) by all_came(was, page, s, up, left, all)
+    assert all_there(page, rest) by the_rest_is_there(was, page, s, up, left, all, rest)
+    p.line = with(rest, all[0].now, left, page)
+    note(mut p, all, up, page)
+}
+
 fn edit(mut page: Page<Print>, mut p: Plain, mut d: Dice)
     needs Alloc
     requires all_there(page, p.line)
     ensures all_there(page, p.line)
 {
-    match d.below(12) {
+    match d.below(15) {
         0 => remove(mut page, mut p, mut d)
         1 | 2 | 3 => change(mut page, mut p, mut d)
         4 | 5 => write(mut page, mut p, mut d)
+        6 | 7 => shift_one(mut page, mut p, mut d)
+        8 => bring_one(mut page, mut p, mut d)
         _ => add(mut page, mut p, mut d)
     }
 }

@@ -1,0 +1,314 @@
+use bringing.{bring, is_all_unchanged, is_brought}
+use carrying.{it_is_there, stands}
+use living.is_inside
+use luggage.Moved
+use one_page.{is_done, is_the_same_page, the_same_page_looks_the_same}
+use page.{Font, Page, all_live_on}
+use rules.{Size, Style}
+use unloading.is_moved
+
+pub enum Edit {
+    Dress { at: usize, style: Style }
+    Write { at: usize, text: usize }
+    Add { near: usize, beside: bool, style: Style }
+    Remove { at: usize }
+    Shift { at: usize, near: usize }
+    Bring { at: usize, near: usize, beside: bool }
+    Resize { size: Size }
+    Relayout
+}
+
+pub ghost fn all_there<F: Font>(page: Page<F>, boxes: [usize]) -> bool {
+    0 < boxes.len && boxes[0] == 0 && forall k in 0..boxes.len: page.layout.has(boxes[k])
+}
+
+ghost fn all_there_still<F: Font>(was: Page<F>, page: Page<F>, boxes: [usize])
+    requires all_there(was, boxes) && all_live_on(was.layout, page.layout)
+    ensures all_there(page, boxes)
+{
+    assert forall k in 0..boxes.len: was.layout.has(boxes[k]) && page.layout.has(boxes[k])
+}
+
+ghost fn nobody_is_gone<F: Font>(was: Page<F>, page: Page<F>, boxes: [usize])
+    requires all_there(was, boxes) && is_all_unchanged(was, page)
+    ensures all_there(page, boxes)
+{
+    assert forall k in 0..boxes.len: was.layout.has(boxes[k]) &&
+        boxes[k] < was.text.len by it_is_there(was, boxes[k])
+    assert forall k in 0..boxes.len: page.layout.has(boxes[k])
+}
+
+pub fn is_under<F: Font>(page: Page<F>, s: usize, of: usize) -> bool
+    requires page.layout.has(s) && of != 0
+    ensures result == is_inside(page.layout.boxes.order.parent, s, of)
+{
+    var at = s
+    while at != of
+        invariant page.layout.has(at) &&
+            is_inside(page.layout.boxes.order.parent, at, of) ==
+                is_inside(page.layout.boxes.order.parent, s, of)
+        decreases at
+    {
+        if at == 0 { return false }
+        at = page.layout.parent(at)
+    }
+    true
+}
+
+pub fn who_stays<F: Font>(page: Page<F>, boxes: [usize], of: usize) -> Vec<usize>
+    needs Alloc
+    requires all_there(page, boxes) && of != 0
+    ensures 0 < result.len &&
+        result[0] == 0 &&
+        forall k in 0..result.len: page.layout.has(result[k]) &&
+            !is_inside(page.layout.boxes.order.parent, result[k], of)
+{
+    var out: Vec<usize> = [0]
+    for k in 1..boxes.len
+        invariant 0 < out.len &&
+            out[0] == 0 &&
+            forall j in 0..out.len: page.layout.has(out[j]) &&
+                !is_inside(page.layout.boxes.order.parent, out[j], of)
+    {
+        if !is_under(page, boxes[k], of) { out.push(boxes[k]) }
+    }
+    out
+}
+
+pub ghost fn all_new<F: Font>(page: Page<F>, all: [Moved]) -> bool {
+    forall e in 0..all.len: page.layout.has(all[e].now)
+}
+
+ghost fn who_came_is_there<F: Font>(was: Page<F>, page: Page<F>, s: usize, m: Moved)
+    requires stands(was, page, s, m)
+    ensures page.layout.has(m.now)
+{
+    it_is_there(page, m.now)
+}
+
+pub ghost fn all_came<F: Font>(
+    was: Page<F>,
+    page: Page<F>,
+    s: usize,
+    up: usize,
+    left: usize,
+    all: [Moved]
+)
+    requires is_brought(was, page, s, up, left, all)
+    ensures all_new(page, all)
+{
+    assert forall e in 0..all.len: is_moved(was, page, s, all, all[e]) &&
+        page.layout.has(all[e].now) by who_came_is_there(was, page, s, all[e])
+}
+
+pub ghost fn the_rest_is_there<F: Font>(
+    was: Page<F>,
+    page: Page<F>,
+    s: usize,
+    up: usize,
+    left: usize,
+    all: [Moved],
+    rest: [usize]
+)
+    requires is_brought(was, page, s, up, left, all) && 0 < rest.len && rest[0] == 0
+    requires forall k in 0..rest.len: was.layout.has(rest[k]) &&
+        !is_inside(was.layout.boxes.order.parent, rest[k], s)
+    ensures all_there(page, rest)
+{
+    assert forall k in 0..rest.len: rest[k] < was.text.len by it_is_there(was, rest[k])
+    assert forall k in 0..rest.len: page.layout.has(rest[k])
+}
+
+pub struct Story<F: Font> {
+    page: Page<F>
+    boxes: Vec<usize>
+
+    invariant all_there(page, boxes)
+}
+
+impl<F: Font> Story<F> {
+    pub fn new(move font: F, style: Style) -> Story<F>
+        needs Alloc
+    {
+        Story { page: Page.new(move font, style), boxes: [0] }
+    }
+
+    fn pick(self, k: usize) -> usize
+        ensures self.page.layout.has(result)
+    {
+        self.boxes[k % self.boxes.len]
+    }
+
+    fn place(self, near: usize, beside: bool) -> (usize, usize)
+        ensures self.page.layout.has(result.0) &&
+            (result.1 == 0 ||
+                self.page.layout.has(result.1) &&
+                    self.page.layout.boxes.order.parent[result.1] == result.0)
+    {
+        let left = self.pick(near)
+        if !beside || left == 0 { return (left, 0) }
+        (self.page.layout.parent(left), left)
+    }
+
+    fn add(mut self, near: usize, beside: bool, style: Style)
+        needs Alloc
+    {
+        let (up, left) = self.place(near, beside)
+        let Some(s) = self.page.add(up, left, style) else { return }
+        assert all_there(self.page, self.boxes) by all_there_still(
+            old(self).page,
+            self.page,
+            self.boxes
+        )
+        self.boxes.push(s)
+    }
+
+    fn remove(mut self, at: usize)
+        needs Alloc
+    {
+        let s = self.pick(at)
+        if s == 0 { return }
+        let rest = who_stays(self.page, self.boxes, s)
+        self.page.remove(s)
+        self.boxes = move rest
+    }
+
+    fn shift(mut self, at: usize, near: usize)
+        needs Alloc
+    {
+        let s = self.pick(at)
+        let other = self.pick(near)
+        if s == 0 || other == s { return }
+        let beside = other != 0 && self.page.layout.parent(other) == self.page.layout.parent(s)
+        self.page.shift(s, if beside { other } else { 0 })
+    }
+
+    fn bring(mut self, at: usize, near: usize, beside: bool)
+        needs Alloc
+    {
+        let s = self.pick(at)
+        let (up, left) = self.place(near, beside)
+        if s == 0 || is_under(self.page, up, s) || self.page.layout.parent(s) == up { return }
+        let rest = who_stays(self.page, self.boxes, s)
+        ghost let was = self.page
+        let Some(all) = bring(mut self.page, s, up, left) else {
+            assert all_there(self.page, self.boxes) by nobody_is_gone(was, self.page, self.boxes)
+            return
+        }
+        assert all_new(self.page, all) by all_came(was, self.page, s, up, left, all)
+        assert all_there(self.page, rest) by the_rest_is_there(
+            was,
+            self.page,
+            s,
+            up,
+            left,
+            all,
+            rest
+        )
+        self.boxes = move rest
+        for e in 0..all.len
+            invariant all_there(self.page, self.boxes) && all_new(self.page, all)
+        {
+            self.boxes.push(all[e].now)
+        }
+    }
+
+    pub fn apply(mut self, edit: Edit)
+        needs Alloc
+    {
+        match edit {
+            Add { near, beside, style } => self.add(near, beside, style)
+            Remove { at } => self.remove(at)
+            Shift { at, near } => self.shift(at, near)
+            Bring { at, near, beside } => self.bring(at, near, beside)
+            Dress { at, style } => self.dress(at, style)
+            Write { at, text } => self.write(at, text)
+            Resize { size } => self.resize(size)
+            Relayout => self.relayout()
+        }
+    }
+
+    fn dress(mut self, at: usize, style: Style) {
+        self.page.style(self.pick(at), style)
+        assert all_there(self.page, self.boxes) by all_there_still(
+            old(self).page,
+            self.page,
+            self.boxes
+        )
+    }
+
+    fn write(mut self, at: usize, text: usize) {
+        self.page.write(self.pick(at), text)
+        assert all_there(self.page, self.boxes) by all_there_still(
+            old(self).page,
+            self.page,
+            self.boxes
+        )
+    }
+
+    fn resize(mut self, size: Size) {
+        self.page.resize(size.width, size.height)
+        assert all_there(self.page, self.boxes) by all_there_still(
+            old(self).page,
+            self.page,
+            self.boxes
+        )
+    }
+
+    fn relayout(mut self)
+        ensures is_done(self.page)
+    {
+        self.page.relayout()
+        assert all_there(self.page, self.boxes) by all_there_still(
+            old(self).page,
+            self.page,
+            self.boxes
+        )
+    }
+
+    pub fn replay(mut self, edits: [Edit])
+        needs Alloc
+        ensures is_done(self.page)
+    {
+        for edit in edits { self.apply(edit) }
+        self.relayout()
+    }
+}
+
+pub fn two_stories_with_one_end<F: Font>(
+    mut a: Story<F>,
+    mut b: Story<F>,
+    first: [Edit],
+    second: [Edit]
+)
+    needs Alloc
+    ensures is_the_same_page(a.page, b.page) implies looks_the_same(a.page, b.page)
+{
+    a.replay(first)
+    b.replay(second)
+    assert is_the_same_page(a.page, b.page) implies looks_the_same(a.page, b.page) by one_look(
+        a.page,
+        b.page
+    )
+}
+
+pub ghost fn looks_the_same<F: Font>(a: Page<F>, b: Page<F>) -> bool {
+    forall s in 0..a.text.len: is_seen_alike(a, b, s)
+}
+
+ghost fn is_seen_alike<F: Font>(a: Page<F>, b: Page<F>, s: usize) -> bool {
+    a.layout.has(s) implies
+        b.layout.has(s) &&
+            a.layout.width(s) == b.layout.width(s) &&
+            a.layout.height(s) == b.layout.height(s) &&
+            (s != 0 implies
+                a.layout.left(s) == b.layout.left(s) && a.layout.top(s) == b.layout.top(s))
+}
+
+ghost fn one_look<F: Font>(a: Page<F>, b: Page<F>)
+    requires is_done(a) && is_done(b)
+    ensures is_the_same_page(a, b) implies looks_the_same(a, b)
+{
+    assert forall s in 0..a.text.len: is_the_same_page(a, b) && a.layout.has(s) implies
+        is_seen_alike(a, b, s) by the_same_page_looks_the_same(a, b, s)
+}

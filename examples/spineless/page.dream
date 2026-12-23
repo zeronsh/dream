@@ -1,5 +1,6 @@
 use living.came_in
 use living.is_inside
+use shifting.shifted
 use styling.is_held
 use side.small
 use places.look_of
@@ -228,6 +229,44 @@ pub ghost fn is_untouched<F: Font>(was: Page<F>, now: Page<F>, s: usize) -> bool
         now.text[s] == was.text[s] &&
         now.has_text(s) == was.has_text(s) &&
         identical(now.layout.styles[s], was.layout.styles[s])
+}
+
+pub ghost fn is_a_copy<F: Font>(was: Page<F>, now: Page<F>, s: usize, t: usize) -> bool {
+    s < was.text.len &&
+        t < now.text.len &&
+        s < was.layout.styles.len &&
+        t < now.layout.styles.len &&
+        now.has_text(t) == was.has_text(s) &&
+        is_the_same_but_for_words(now.layout.styles[t], was.layout.styles[s]) &&
+        if was.has_text(s) {
+            now.text[t] == was.text[s]
+        } else {
+            identical(now.layout.styles[t], was.layout.styles[s])
+        }
+}
+
+ghost fn it_is_untouched_twice<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    t: usize,
+    s: usize
+)
+    requires is_untouched(was, mid, s) &&
+        (s != t implies is_untouched(mid, now, s)) &&
+        !was.layout.has(t) &&
+        was.layout.has(s)
+    ensures is_untouched(was, now, s)
+{
+    assert s != t
+    assert is_untouched(mid, now, s)
+}
+
+ghost fn is_a_copy_but_for_text<F: Font>(was: Page<F>, now: Page<F>, s: usize, t: usize) -> bool {
+    s < was.layout.styles.len &&
+        t < now.layout.styles.len &&
+        !now.has_text(t) &&
+        identical(now.layout.styles[t], was.layout.styles[s])
 }
 
 ghost fn it_is_untouched<F: Font>(was: Page<F>, now: Page<F>, s: usize)
@@ -836,6 +875,29 @@ impl<F: Font> Page<F> {
         )
     }
 
+    pub fn shift(mut self, s: usize, left: usize)
+        needs Alloc
+        requires s != 0 && self.layout.has(s) && left != s
+        requires left == 0 ||
+            self.layout.has(left) &&
+                self.layout.boxes.order.parent[left] == self.layout.boxes.order.parent[s]
+        ensures all_live_on(old(self).layout, self.layout)
+        ensures shifted(
+            self.layout.boxes.order,
+            old(self).layout.boxes.order,
+            old(self).layout.boxes.order.parent[s],
+            left,
+            s
+        )
+        ensures identical(self.text, old(self).text) &&
+            identical(self.layout.styles, old(self).layout.styles) &&
+            identical(self.layout.x, old(self).layout.x) &&
+            identical(self.layout.y, old(self).layout.y)
+        ensures forall i in 0..self.text.len: self.layout.has(i) == old(self).layout.has(i)
+    {
+        self.layout.shift(s, left)
+    }
+
     pub fn remove(mut self, s: usize)
         requires s != 0 && self.layout.has(s)
         ensures identical(self.text, old(self).text) &&
@@ -890,6 +952,53 @@ impl<F: Font> Page<F> {
             self.seen,
             i
         )
+    }
+
+    pub fn copy(mut self, s: usize, p: usize, left: usize) -> Option<usize>
+        needs Alloc
+        requires s != 0 && self.layout.has(s) && self.layout.has(p)
+        requires left == 0 || self.layout.has(left) && self.layout.boxes.order.parent[left] == p
+        ensures match result {
+            None => identical(self.layout, old(self).layout) &&
+                identical(self.text, old(self).text) &&
+                self.layout.boxes.tree.owner.len == BLOCKS
+            Some(t) => all_live_on(old(self).layout, self.layout) &&
+                !old(self).layout.has(t) &&
+                self.layout.has(t) &&
+                came_in(self.layout.boxes.order, old(self).layout.boxes.order, p, left, t) &&
+                is_a_copy(old(self), self, s, t) &&
+                forall i in 0..old(self).text.len: old(self).layout.has(i) implies
+                    is_untouched(old(self), self, i)
+        }
+    {
+        let style = self.layout.style_of(s)
+        let has_text = self.layout.x.share.asks[s]
+        let text = self.text[s]
+        let t = self.add(p, left, style)?
+        ghost let first = self
+        assert identical(style, old(self).layout.styles[s]) &&
+            is_the_same_but_for_words(style, style)
+        assert is_a_copy_but_for_text(old(self), first, s, t)
+        assert forall i in 0..old(self).text.len: old(self).layout.has(i) implies
+            is_untouched(old(self), first, i)
+        if has_text {
+            self.write(t, text)
+            assert forall i in 0..first.text.len: i != t implies is_untouched(first, self, i)
+            assert old(self).text.len <= first.text.len && !old(self).layout.has(t)
+            assert identical(self.layout.boxes, first.layout.boxes)
+            assert is_the_same_but_for_words(self.layout.styles[t], first.layout.styles[t])
+            assert forall i in 0..old(self).text.len: old(self).layout.has(i) implies
+                is_untouched(old(self), self, i) by it_is_untouched_twice(
+                    old(self),
+                    first,
+                    self,
+                    t,
+                    i
+                )
+        }
+        assert is_a_copy(old(self), self, s, t)
+        assert all_live_on(old(self).layout, self.layout)
+        Some(t)
     }
 
     pub fn add(mut self, p: usize, left: usize, style: Style) -> Option<usize>

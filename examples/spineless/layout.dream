@@ -4,6 +4,7 @@ use telling.{
     dress_and_tell, grew_by_zeros, is_kept, let_in, no_bunches, nothing_is_told_yet, see_off,
     welcome, widen_by_eight
 }
+use shifting.{all_live_as_before, all_stay_in_place, shift, shifted, they_wear_the_same}
 use one_layout.it_is_laid_out_still
 use axis.{Axis, in_order, is_heard, is_roomy, texts_stay, texts_stay_twice, what_is_heard_stays}
 use dressing.{ask, only_box_changed, who_heard_is_in_order}
@@ -21,8 +22,8 @@ use marks.Set
 use order.{Order, adopted}
 use places.{nobody_pulls, Look, is_measured, look_of, place_of, place_on, that_is_at}
 use rules.{
-    BLOCKS, Kids, NOTHING, PLACES, Place, Size, Style, WIDEST, filled, final_size, fixed,
-    is_laid_out, lives, resized
+    BLOCKS, Kids, NOTHING, PLACES, Place, Size, Span, Style, WIDEST, filled, final_size, fixed,
+    is_laid_out, lives, resized, span
 }
 use share.whole
 use side.small
@@ -87,6 +88,14 @@ ghost fn looks_stay_known(
 {
     assert forall i in 0..looks.len: i != s && is_held(now.parent, i) implies
         is_held(was.parent, i) && identical(looks[i], look_of(old_styles[i]))
+}
+
+ghost fn all_look_the_same(was: Order, now: Order, looks: [Look], styles: [Style])
+    requires looks_are_known(was, looks, styles) && now.count.len == was.count.len
+    requires forall i in 0..was.count.len: now.parent[i] == was.parent[i]
+    ensures looks_are_known(now, looks, styles)
+{
+    assert forall i in 0..looks.len: is_held(now.parent, i) implies is_held(was.parent, i)
 }
 
 ghost fn wider_looks_are_known(was: Order, now: Order, looks: [Look], more: [Look], styles: [Style])
@@ -264,6 +273,28 @@ ghost fn one_is_filled(
 ghost fn who_asks_is_held(a: Axis<Set>, o: Order) -> bool {
     a.share.asks.len == o.count.len &&
         forall s in 0..a.share.asks.len: a.share.asks[s] implies is_held(o.parent, s)
+}
+
+ghost fn who_asks_stays_held(a: Axis<Set>, was: Order, now: Order)
+    requires who_asks_is_held(a, was) && now.count.len == was.count.len
+    requires forall i in 0..was.count.len: now.parent[i] == was.parent[i]
+    ensures who_asks_is_held(a, now)
+{
+    assert forall i in 0..was.count.len: is_held(was.parent, i) implies is_held(now.parent, i)
+}
+
+ghost fn is_cut_from(rule: Rule, pull: i32, style: Style, wide: bool) -> bool {
+    let own = if wide { style.width } else { style.height }
+    pull == own.pull &&
+        rule.least == own.least + 2 * style.margin &&
+        rule.most == own.most + 2 * style.margin
+}
+
+ghost fn a_rule_is_cut(rule: Rule, pull: i32, style: Style, wide: bool, kids: usize, s: usize)
+    requires wears(rule, pull, style, wide, kids, s) && 8 <= s
+    ensures is_cut_from(rule, pull, style, wide)
+{
+    assert span(style, wide).pull == pull && rule.least == span(style, wide).least
 }
 
 ghost fn who_wears_the_same_is_worn(
@@ -1325,6 +1356,81 @@ impl Layout {
         assert forall i in 0..self.boxes.tree.first.len: self.has(i) implies i != s
     }
 
+    pub fn shift(mut self, s: usize, left: usize)
+        needs Alloc
+        requires s != 0 && self.has(s) && left != s
+        requires left == 0 ||
+            self.has(left) && self.boxes.order.parent[left] == self.boxes.order.parent[s]
+        ensures shifted(
+            self.boxes.order,
+            old(self).boxes.order,
+            old(self).boxes.order.parent[s],
+            left,
+            s
+        )
+        ensures identical(self.boxes.tree, old(self).boxes.tree) &&
+            identical(self.styles, old(self).styles) &&
+            identical(self.x, old(self).x) &&
+            identical(self.y, old(self).y)
+        ensures forall i in 0..self.boxes.tree.first.len: self.has(i) == old(self).has(i)
+    {
+        let p = self.parent(s)
+        shift(
+            mut self.boxes.order,
+            mut self.bunches,
+            mut self.wide,
+            mut self.tall,
+            self.x.side.size,
+            self.y.side.size,
+            p,
+            left,
+            s
+        )
+        assert forall i in 0..self.boxes.order.count.len: self.boxes.order.parent[i] ==
+            old(self).boxes.order.parent[i] &&
+            self.boxes.order.count[i] == old(self).boxes.order.count[i]
+        assert in_place(
+            self.boxes.tree.used,
+            self.boxes.tree.owner,
+            self.boxes.order.parent,
+            self.boxes.spare.of,
+            self.boxes.tree.first.len
+        ) by all_stay_in_place(old(self).boxes, self.boxes.order)
+        assert looks_are_known(self.boxes.order, self.looks, self.styles) by all_look_the_same(
+            old(self).boxes.order,
+            self.boxes.order,
+            self.looks,
+            self.styles
+        )
+        assert who_asks_is_held(self.x, self.boxes.order) by who_asks_stays_held(
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order
+        )
+        assert is_worn(self.x, self.boxes.order, self.styles, true) by they_wear_the_same(
+            self.x,
+            old(self).boxes.order,
+            self.boxes.order,
+            self.styles,
+            true
+        )
+        assert is_worn(self.y, self.boxes.order, self.styles, false) by they_wear_the_same(
+            self.y,
+            old(self).boxes.order,
+            self.boxes.order,
+            self.styles,
+            false
+        )
+        assert forall i in 0..self.boxes.order.count.len: lives(self.boxes.order.parent, i) ==
+            lives(old(self).boxes.order.parent, i) by all_live_as_before(
+                self.boxes.order,
+                old(self).boxes.order,
+                p,
+                left,
+                s
+            )
+    }
+
     pub fn style(mut self, s: usize, style: Style)
         requires self.has(s)
         ensures identical(self.boxes, old(self).boxes) && identical(self.styles[s], style)
@@ -1778,6 +1884,71 @@ impl Layout {
         })
     }
 
+    pub ghost fn a_kid_is_there(self, c: usize)
+        requires c != 0 &&
+            self.boxes.order.holds(c) &&
+            self.boxes.order.parent[c] < PLACES &&
+            self.has(self.boxes.order.parent[c])
+        ensures self.has(c) && self.boxes.order.parent[c] < c
+    {
+        self.boxes.a_parent_comes_first(c)
+    }
+
+    pub fn style_of(self, s: usize) -> Style
+        requires s != 0 && self.has(s)
+        ensures identical(result, self.styles[s])
+    {
+        assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) &&
+            is_worn_by(self.y, self.boxes.order, self.styles, false, s)
+        assert self.boxes.order.parent[s] < s && !self.boxes.order.holds(0)
+        assert s < 8 implies !self.boxes.order.holds(s) by self.boxes.the_first_block_is_empty(s)
+        let look = self.looks[s]
+        assert identical(look, look_of(self.styles[s]))
+        assert 0 <= look.margin && look.margin <= WIDEST / 2
+        let edge = 2 * look.margin
+        let wide = self.x.side.rules[s]
+        let tall = self.y.side.rules[s]
+        assert is_cut_from(wide, self.x.share.pull[s], self.styles[s], true) by a_rule_is_cut(
+            wide,
+            self.x.share.pull[s],
+            self.styles[s],
+            true,
+            self.boxes.order.count[s],
+            s
+        )
+        assert is_cut_from(tall, self.y.share.pull[s], self.styles[s], false) by a_rule_is_cut(
+            tall,
+            self.y.share.pull[s],
+            self.styles[s],
+            false,
+            self.boxes.order.count[s],
+            s
+        )
+        assert identical(self.x.side.rules[s], wide) &&
+            0 <= wide.least - edge &&
+            0 <= wide.most - edge &&
+            0 <= tall.least - edge
+        Style {
+            width: Span {
+                least: wide.least - edge,
+                most: wide.most - edge,
+                pull: self.x.share.pull[s]
+            },
+            height: Span {
+                least: tall.least - edge,
+                most: tall.most - edge,
+                pull: self.y.share.pull[s]
+            },
+            words: look.words,
+            margin: look.margin,
+            padding: look.padding,
+            gap: look.gap,
+            kids: look.kids,
+            along: look.along,
+            across: look.across
+        }
+    }
+
     pub fn parent(self, s: usize) -> usize
         requires s != 0 && self.has(s)
         ensures result == self.boxes.order.parent[s] &&
@@ -1956,6 +2127,7 @@ impl Layout {
             result.1 == self.height(s) - 2 * self.styles[s].margin
     {
         let look = self.looks[s]
+        assert 0 <= look.margin && look.margin <= WIDEST / 2
         assert 0 <= look.margin && look.margin <= WIDEST / 2
         let edge = 2 * look.margin
         assert edge == 2 * self.styles[s].margin
