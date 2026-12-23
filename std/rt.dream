@@ -164,7 +164,7 @@ fn whole_pages(bytes: usize) -> usize { (bytes +% (LARGE_PAGE - 1)) & ~(LARGE_PA
 fn takes_large_pages(bytes: usize) -> bool { bytes % UNIT == 0 }
 
 fn room_for(bytes: usize) -> usize {
-    if on_windows() || on_macos() || bytes < LARGE_PAGE || !takes_large_pages(bytes) {
+    if on_windows() || on_macos() || on_wasm() || bytes < LARGE_PAGE || !takes_large_pages(bytes) {
         return bytes
     }
     whole_pages(bytes)

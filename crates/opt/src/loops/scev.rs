@@ -500,7 +500,8 @@ impl<'a> Scev<'a> {
                 }
                 Inst::Bin(BinOp::And, a, b) => {
                     let (x, y) = (self.range(a, false), self.range(b, false));
-                    nonneg(x.1.min(y.1))
+                    let rounded = self.f.as_iconst(b).filter(|k| (k.wrapping_neg() as u64).is_power_of_two()).map_or(x.1, |k| x.1 & (k as u64 as i128));
+                    nonneg(rounded.min(y.1))
                 }
                 Inst::Bin(BinOp::Or | BinOp::Xor, a, b) => {
                     let (x, y) = (self.range(a, signed), self.range(b, signed));
@@ -967,7 +968,7 @@ impl<'a> Scev<'a> {
         }
         out.filter(|r| r.0 <= r.1)
     }
-    fn known_at(&mut self, b: Block) -> Rc<Vec<Fact>> {
+    pub fn known_at(&mut self, b: Block) -> Rc<Vec<Fact>> {
         if let Some(k) = self.known_at.get(&b) {
             return k.clone();
         }

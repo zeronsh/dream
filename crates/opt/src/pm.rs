@@ -158,6 +158,9 @@ impl<'a> Body<'a> {
 
     pub fn run(&mut self, p: Pass) -> bool {
         let opts = self.cx.opts;
+        if !self.f.attrs.narrow && crate::words::ONLY_NARROW.contains(&p.name) {
+            return false;
+        }
         if self.ran.iter().any(|r| *r == (p.name, self.epoch)) || opts.skip.iter().any(|s| s == p.name) {
             return false;
         }

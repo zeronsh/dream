@@ -162,6 +162,10 @@ impl Cc {
         use Cc::*;
         match self { Eq => Ne, Ne => Eq, Slt => Sge, Sge => Slt, Sle => Sgt, Sgt => Sle, Ult => Uge, Uge => Ult, Ule => Ugt, Ugt => Ule }
     }
+    pub fn unsigned(self) -> Cc {
+        use Cc::*;
+        match self { Slt => Ult, Sle => Ule, Sgt => Ugt, Sge => Uge, cc => cc }
+    }
     pub fn swap(self) -> Cc {
         use Cc::*;
         match self { Eq => Eq, Ne => Ne, Slt => Sgt, Sgt => Slt, Sle => Sge, Sge => Sle, Ult => Ugt, Ugt => Ult, Ule => Uge, Uge => Ule }

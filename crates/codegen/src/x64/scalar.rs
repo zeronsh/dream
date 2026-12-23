@@ -1918,7 +1918,7 @@ impl Isel<'_, X64> {
                 let d = self.reg(r);
                 self.sext_to(a, alu_size(to), d);
             }
-            CastOp::Trunc => {
+            CastOp::Trunc | CastOp::Exact => {
                 let d = self.reg(r);
                 if to == Type::B1 {
                     let x = self.reg(a);

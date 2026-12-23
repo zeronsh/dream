@@ -342,7 +342,7 @@ impl Isel<'_, A64> {
                 }
                 self.sext_to(a, size, d);
             }
-            CastOp::Trunc => {
+            CastOp::Trunc | CastOp::Exact => {
                 let d = self.reg(r);
                 if to == Type::B1 {
                     if let Some(Inst::Bin(BinOp::LShr | BinOp::AShr, x, n)) = self.takes(a)

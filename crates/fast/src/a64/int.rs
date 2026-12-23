@@ -236,7 +236,7 @@ impl Integers<A64> for Compiler64<'_> {
                 let d = self.result(v);
                 self.a.logic_field(AND, Width::W, d, x, imm::logical(1, 32).unwrap());
             }
-            Trunc | PtrToInt | IntToPtr => {
+            Trunc | Exact | PtrToInt | IntToPtr => {
                 let d = self.take(a, v);
                 self.define(v, d);
             }

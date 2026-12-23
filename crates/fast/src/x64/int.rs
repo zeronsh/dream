@@ -258,7 +258,7 @@ impl Integers<X64> for Compiler64<'_> {
                     self.a.movzx(Sz::of(from), d, o);
                 }
             }
-            Trunc => {
+            Trunc | Exact => {
                 let d = self.take(a, v);
                 if to == Type::B1 {
                     self.a.alu_imm(Alu::And, Sz::D, d, 1);

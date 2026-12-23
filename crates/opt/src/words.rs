@@ -1,12 +1,20 @@
 use crate::edit::rename_all;
 use crate::loops::edit::{append, for_targets};
+use crate::loops::poly::{Fac, Poly};
+use crate::loops::scev::{Nest, Scev};
 use crate::pm::{Body, Change, Pass};
 use dream_base::{BitSet, FxHashMap, Span};
+use dream_ir::cfg::LoopId;
 use dream_ir::*;
 
 pub const WIDEN_WORDS: Pass = Pass { name: "widen-words", run: widen };
 pub const FORGET_EXACT: Pass = Pass { name: "forget-exact", run: forget };
-pub const NARROW_WORDS: Pass = Pass { name: "narrow-words", run: narrow };
+pub const NARROW_WORDS: Pass = Pass { name: "narrow-words", run: |b| narrow(b, &BitSet::new(0)) };
+pub const SHORTEN_WORDS: Pass = Pass { name: "shorten-words", run: shorten };
+
+pub const ONLY_NARROW: [&str; 4] = [WIDEN_WORDS.name, FORGET_EXACT.name, NARROW_WORDS.name, SHORTEN_WORDS.name];
+
+const WORD: i128 = 1 << 32;
 
 fn exact(f: &Function, v: Value) -> Option<Value> {
     match f.def_inst(v) {
@@ -74,7 +82,7 @@ fn give(f: &mut Function, b: Block, params: &[Vec<bool>], made: &[(Value, Value)
 }
 
 fn widen(body: &mut Body) -> Change {
-    if !body.f.attrs.narrow || !body.f.insts.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::Exact, ..))) {
+    if !body.f.insts.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::Exact, ..))) {
         return Change::None;
     }
     let wide = wide_params(&body.f);
@@ -128,9 +136,12 @@ fn widen(body: &mut Body) -> Change {
     Change::Insts
 }
 
-fn low_half_suffices(op: &Inst, f: &Function) -> bool {
+fn low_half_suffices(op: &Inst, f: &Function, below: &BitSet) -> bool {
     use BinOp::*;
+    let below = |v: Value| below.contains(v.0 as usize);
     match *op {
+        Inst::Bin(UMin | UMax | UDiv | URem, x, y) => below(x) && below(y),
+        Inst::Bin(LShr, x, by) => below(x) && f.as_iconst(by).is_some_and(|by| (0..32).contains(&by)),
         Inst::Bin(Add | Sub | Mul | And | Or | Xor, ..) | Inst::Select(..) => true,
         Inst::Bin(Shl, _, by) => f.as_iconst(by).is_some_and(|by| (0..32).contains(&by)),
         Inst::Cast(CastOp::Zext | CastOp::Sext, _, x) => f.ty(x) != Type::B1,
@@ -138,12 +149,17 @@ fn low_half_suffices(op: &Inst, f: &Function) -> bool {
     }
 }
 
-fn read_by_halves(f: &Function) -> BitSet {
+fn compares_halves(node: &InstNode, f: &Function, below: &BitSet) -> bool {
+    let below = |v: Value| below.contains(v.0 as usize);
+    matches!(node.op, Inst::Cmp(_, x, y) if f.ty(x) == Type::I64 && (below(x) && below(y) || below(node.first)))
+}
+
+fn read_by_halves(f: &Function, below: &BitSet) -> BitSet {
     let mut low = BitSet::new(f.values.len());
     let mut barred: Vec<Value> = f.blocks[Function::ENTRY].params.clone();
     let mut incomes: FxHashMap<Value, Vec<Value>> = FxHashMap::default();
     for b in f.blocks.ids() {
-        let of_insts = f.blocks[b].insts.iter().filter(|i| low_half_suffices(&f.insts[**i].op, f)).map(|i| f.insts[*i].first);
+        let of_insts = f.blocks[b].insts.iter().filter(|i| low_half_suffices(&f.insts[**i].op, f, below)).map(|i| f.insts[*i].first);
         for v in f.blocks[b].params.iter().copied().chain(of_insts) {
             if f.ty(v) == Type::I64 {
                 low.insert(v.0 as usize);
@@ -158,8 +174,12 @@ fn read_by_halves(f: &Function) -> BitSet {
     for b in f.blocks.ids() {
         for &i in &f.blocks[b].insts {
             let node = &f.insts[i];
-            if !matches!(node.op, Inst::Cast(CastOp::Trunc, ..)) && !(node.count == 1 && low.contains(node.first.0 as usize)) {
-                f.operands(&node.op, |v| whole.push(v));
+            match node.op {
+                Inst::Cast(CastOp::Trunc, ..) => {}
+                Inst::Addr { base, .. } if !below.words.is_empty() => whole.push(base),
+                _ if compares_halves(node, f, below) => {}
+                _ if node.count == 1 && low.contains(node.first.0 as usize) => {}
+                op => f.operands(&op, |v| whole.push(v)),
             }
         }
         if !matches!(f.blocks[b].term, Term::Jump(_) | Term::Br { .. }) {
@@ -191,9 +211,10 @@ impl Halves<'_> {
         if self.low.contains(v.0 as usize) || self.f.ty(v) != Type::I64 {
             return v;
         }
-        let op = match self.f.as_iconst(v) {
-            Some(k) => Inst::Iconst(Type::I32, k as i32 as i64),
-            None => Inst::Cast(CastOp::Trunc, Type::I32, v),
+        let op = match self.f.def_inst(v) {
+            Some(Inst::Iconst(_, k)) => Inst::Iconst(Type::I32, k as i32 as i64),
+            Some(Inst::Cast(CastOp::Zext | CastOp::Sext, _, x)) if self.f.ty(x) == Type::I32 => return x,
+            _ => Inst::Cast(CastOp::Trunc, Type::I32, v),
         };
         let made = self.f.make_inst(op, &[Type::I32], Span::NONE);
         before.push(made);
@@ -207,6 +228,16 @@ impl Halves<'_> {
         }
         let halved = self.low.contains(node.first.0 as usize);
         match node.op {
+            Inst::Addr { base, index, scale, disp } if self.low.contains(index.0 as usize) => {
+                let made = self.f.make_inst(Inst::Cast(CastOp::Zext, Type::I64, index), &[Type::I64], Span::NONE);
+                let index = self.f.insts[made].first;
+                self.now.push(index);
+                before.push(made);
+                self.f.insts[i].op = Inst::Addr { base, index, scale, disp };
+            }
+            Inst::Cmp(cc, x, y) if self.low.contains(x.0 as usize) || self.low.contains(y.0 as usize) => {
+                self.f.insts[i].op = Inst::Cmp(cc.unsigned(), self.half(x, before), self.half(y, before));
+            }
             Inst::Cast(CastOp::Trunc, Type::I32, x) if self.low.contains(x.0 as usize) => self.now[node.first.0 as usize] = x,
             Inst::Cast(_, _, x) if halved && self.f.ty(x) == Type::I32 => self.now[node.first.0 as usize] = x,
             Inst::Cast(op, _, x) if halved => self.f.insts[i].op = Inst::Cast(op, Type::I32, x),
@@ -217,11 +248,8 @@ impl Halves<'_> {
     }
 }
 
-fn narrow(body: &mut Body) -> Change {
-    if !body.f.attrs.narrow {
-        return Change::None;
-    }
-    let low = read_by_halves(&body.f);
+fn narrow(body: &mut Body, below: &BitSet) -> Change {
+    let low = read_by_halves(&body.f, below);
     if low.words.iter().all(|w| *w == 0) {
         return Change::None;
     }
@@ -263,4 +291,90 @@ fn narrow(body: &mut Body) -> Change {
         block.insts.retain(|i| f.insts[*i].count != 1 || now[f.insts[*i].first.0 as usize] == f.insts[*i].first);
     }
     Change::Insts
+}
+
+fn shorten(body: &mut Body) -> Change {
+    let (cfg, loops) = (body.cfg(), body.loops());
+    let below = below_a_word(&body.f, &Nest::with(&body.f, cfg, loops));
+    narrow(body, &below)
+}
+
+fn below_a_word(f: &Function, n: &Nest) -> BitSet {
+    let mut below = BitSet::new(f.values.len());
+    let mut s = Scev::new(f, n);
+    for &b in &n.cfg.rpo {
+        let results = f.blocks[b].insts.iter().filter(|i| f.insts[**i].count == 1).map(|i| f.insts[*i].first);
+        for v in f.blocks[b].params.iter().copied().chain(results) {
+            if f.ty(v) == Type::I64 && (s.range(v, false).1 < WORD || stays_below(&mut s, b, &below, v)) {
+                below.insert(v.0 as usize);
+            }
+        }
+    }
+    for l in n.loops.loops.ids() {
+        if let Some(c) = ends_within_a_word(&mut s, l) {
+            below.insert(c.0 as usize);
+        }
+    }
+    below
+}
+
+fn stays_below(s: &mut Scev, b: Block, below: &BitSet, v: Value) -> bool {
+    let below = |v: Value| below.contains(v.0 as usize);
+    match s.f.def_inst(v) {
+        Some(Inst::Bin(BinOp::And | BinOp::UMin, x, y)) => below(x) || below(y),
+        Some(Inst::Bin(BinOp::LShr | BinOp::UDiv | BinOp::URem, x, _)) => below(x),
+        Some(Inst::Bin(BinOp::Sub, x, y)) => {
+            below(x) && s.known_at(b).iter().any(|k| matches!(k.cc, Cc::Ult | Cc::Ule | Cc::Eq) && (k.a, k.b) == (y, x) || matches!(k.cc, Cc::Ugt | Cc::Uge) && (k.a, k.b) == (x, y))
+        }
+        _ => false,
+    }
+}
+
+fn ends_within_a_word(s: &mut Scev, l: LoopId) -> Option<Value> {
+    let shape = s.n.shape[l].clone()?;
+    let Term::Br { cond, .. } = s.f.blocks[shape.latch].term else { return None };
+    let Some(Inst::Cmp(Cc::Eq | Cc::Ne, x, y)) = s.f.def_inst(cond) else { return None };
+    s.focus(l);
+    let (px, py) = (s.poly(x), s.poly(y));
+    let (next, end) = if s.n.invariant(l, &py) { (px, py) } else { (py, px) };
+    let (start, step) = next.split_iter(l)?;
+    let step = step.as_const().filter(|d| (1..WORD as i64).contains(d) && d.count_ones() == 1)?;
+    let left = end.sub(&start.plus(-step))?;
+    let alone = match (left.terms(), left.c) {
+        ([m], 0) if m.k == 1 && m.b == Fac::ONE => m.a.value(),
+        _ => None,
+    };
+    let range = s.poly_range(&left, false);
+    let most = alone.map_or(range.1, |v| most_left(s, l, v));
+    let whole = left.divisible(step) || alone.is_some_and(|v| multiple(s.f, v, step));
+    let runs = range.0 > 0 || s.prove(l, Cc::Ne, &left, &Poly::konst(0)) || alone.is_some_and(|v| some_left(s, l, v));
+    (s.n.invariant(l, &end) && s.n.invariant(l, &start) && whole && runs && most <= WORD).then_some(cond)
+}
+
+fn most_left(s: &mut Scev, l: LoopId, v: Value) -> i128 {
+    let whole = s.range(v, false).1;
+    match s.f.def_inst(v) {
+        Some(Inst::Bin(BinOp::And, x, _)) => whole.min(most_left(s, l, x)),
+        Some(Inst::Bin(BinOp::Sub, x, y)) => {
+            let (from, to) = (s.poly(y), s.poly(x));
+            if s.prove(l, Cc::Ule, &from, &to) { whole.min(s.range(x, false).1) } else { whole }
+        }
+        _ => whole,
+    }
+}
+
+fn some_left(s: &mut Scev, l: LoopId, v: Value) -> bool {
+    let Some(Inst::Bin(BinOp::And, x, k)) = s.f.def_inst(v) else { return false };
+    let Some(least) = s.f.as_iconst(k).map(i64::wrapping_neg).filter(|k| *k > 0 && k.count_ones() == 1) else { return false };
+    let x = s.poly(x);
+    s.prove(l, Cc::Ule, &Poly::konst(least), &x)
+}
+
+fn multiple(f: &Function, v: Value, of: i64) -> bool {
+    match f.def_inst(v) {
+        Some(Inst::Bin(BinOp::And, _, k)) => f.as_iconst(k).is_some_and(|k| k % of == 0),
+        Some(Inst::Bin(BinOp::Shl, _, k)) => f.as_iconst(k).is_some_and(|k| (0..32).contains(&k) && (1i64 << k) % of == 0),
+        Some(Inst::Iconst(_, k)) => k % of == 0,
+        _ => false,
+    }
 }
