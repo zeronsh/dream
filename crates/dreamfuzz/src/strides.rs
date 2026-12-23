@@ -285,7 +285,7 @@ impl Loop {
     }
     fn run(&self, r: &mut Run) -> Result<(), TrapCode> {
         let bound = |t: &Term, r: &Run| t.value(r);
-        let mut each = |i: i128, r: &mut Run| {
+        let each = |i: i128, r: &mut Run| {
             r.names[INDEX] = i;
             r.steps(&self.steps)
         };

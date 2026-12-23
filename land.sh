@@ -13,7 +13,7 @@ for turn in 1 2 3 4 5 6; do
         cargo check -q --workspace --all-targets || { echo "not landed: a crate, a test or an example does not compile" >&2; exit 1; }
         printf '%s\n' "$state" > "$seen"
     fi
-    changed=$(git diff --name-only --diff-filter=AM origin/main HEAD -- 'std/*.dream')
+    changed=$(git diff --name-only --diff-filter=AM origin/main...HEAD -- 'std/*.dream')
     if [ -n "$changed" ]; then
         cargo build -q -p dream || exit 1
         for file in $changed; do
