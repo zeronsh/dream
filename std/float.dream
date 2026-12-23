@@ -361,6 +361,7 @@ fn write_fixed(mut out: Fmt, c: u64, q: i32, precision: usize) {
     }
 }
 
+@cold
 fn write_exact(mut out: Fmt, c: u64, q: i32, precision: usize) {
     if q >= 0 {
         var whole = Big.from_u64(c)

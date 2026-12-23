@@ -134,7 +134,7 @@ pub fn cold_blocks(f: &Function, cfg: &Cfg) -> BitSet {
                 Term::Br { then, els, hint, .. } => then.block == b && hint == Hint::Unlikely || els.block == b && hint == Hint::Likely,
                 _ => false,
             };
-        if f.blocks[b].cold || dead_end || inherited || unlikely {
+        if f.attrs.cold || f.blocks[b].cold || dead_end || inherited || unlikely {
             cold.insert(b.0 as usize);
         }
     }

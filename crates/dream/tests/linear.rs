@@ -22,14 +22,16 @@ fn main_of(before: &str, body: &str) -> Files {
     vec![("main.dream".into(), format!("{before}\nfn main(args: [str])\n    needs Out\n{{\n    let seed = args.len as u32\n{body}}}\n"))]
 }
 
+const NUMBER: &str = "    Out.println(\"{seed}\")\n";
+
 fn long_comment(n: usize) -> Files {
-    main_of(&format!("/*{}*/", many(n, |_| "words / and * stars and \"quotes\" {\n".into())), "")
+    main_of(&format!("/*{}*/", many(n, |_| "words / and * stars and \"quotes\" {\n".into())), NUMBER)
 }
 fn line_comments(n: usize) -> Files {
-    main_of(&many(n, |i| format!("// line {i} of a long story\n")), "")
+    main_of(&many(n, |i| format!("// line {i} of a long story\n")), NUMBER)
 }
 fn long_text(n: usize) -> Files {
-    main_of("", &format!("    Out.println(\"{}\")\n", many(n, |i| format!("part {i} \\n and more, "))))
+    main_of("", &format!("{NUMBER}    Out.println(\"{}\")\n", many(n, |i| format!("part {i} \\n and more, "))))
 }
 fn long_line(n: usize) -> Files {
     main_of("", &format!("    var x = seed; {}\n    Out.println(\"{{x}}\")\n", many(n, |i| format!("x = x +% {i}; "))))
@@ -397,7 +399,8 @@ fn no_shape_of_input_costs_more_than_its_size() {
     let keep = std::env::var_os("LINEAR_KEEP").map(PathBuf::from);
     let directory = keep.clone().unwrap_or_else(|| Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("linear-{}", std::process::id())));
     let compiler = Compiler { path, directory, keep: keep.is_some() };
-    let nothing = compiler.cost("nothing", main_of("", "    Out.println(\"{seed}\")\n")).and_then(|_| compiler.cost("nothing", main_of("", "    Out.println(\"{seed}\")\n"))).unwrap();
+    let nothing = || compiler.cost("nothing", main_of("", NUMBER));
+    let nothing = nothing().and_then(|_| nothing()).unwrap();
     let shapes: Vec<&Shape> = SHAPES.iter().filter(|s| chosen.as_ref().is_none_or(|c| s.name.contains(c.as_str()))).collect();
     let next = AtomicUsize::new(0);
     let rows = Mutex::new(vec![]);

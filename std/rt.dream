@@ -62,6 +62,7 @@ pub fn panic(message: str) -> never {
     trap()
 }
 
+@noinline
 fn write_pending(base: usize) {
     if base <= 1 { return }
     let link = int_to_ptr<usize>(base)

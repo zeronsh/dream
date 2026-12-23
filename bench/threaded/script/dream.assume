@@ -18,8 +18,6 @@ core.Heap.collect: ready(ptr_add(self.stack.at, i), 1)
 core.Heap.collect: within(self.cells, i)
 core.Heap.collect: within(self.stack.at, i)
 core.Heap.collect: within(self.stack.at, i)
-core.Heap.place: inside(o.at, 1)
-core.Heap.place: ready(o.at, 1)
 core.Heap.start: At keeps `ready(step, 1) && inside(step, 1)` when built
 core.Registers.from: Registers keeps `ready(at, 256) && inside(at, 256)` when built
 core.Value.to_object: Object keeps `ready(at, 1) && inside(at, 1)` when built
