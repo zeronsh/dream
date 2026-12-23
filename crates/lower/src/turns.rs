@@ -197,9 +197,6 @@ fn jumps_in(b: &Body, e: ExprId) -> bool {
     found
 }
 
-fn has_pointers(b: &Body) -> bool {
-    b.exprs.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)))
-}
 
 impl<'a> Cx<'a> {
     fn ends_with(&self, def: DefId, e: ExprId, when: Leaving) -> bool {
@@ -314,7 +311,7 @@ impl<'a> Cx<'a> {
     fn habits(&self, d: DefId) -> Arc<Habits> {
         once_for(&self.turns.habits, d, || {
             let needs_alloc = self.p.fns.get(&d).is_some_and(|sig| sig.needs.iter().any(|n| self.is_alloc(*n)));
-            match self.bodies.body(d).filter(|b| needs_alloc && b.value.0.is_some() && !has_pointers(b)) {
+            match self.bodies.body(d).filter(|b| needs_alloc && b.value.0.is_some() && !scan::is_by_hand(b)) {
                 Some(b) => self.leaves(b, self.info(d), b.value.0, true, &mut AsWritten),
                 None => Habits::default(),
             }
@@ -671,7 +668,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let def = self.frames[self.fr].def;
         let b = self.body();
-        if has_pointers(b) || self.cx.p.is_trusted(def) {
+        if scan::is_by_hand(b) || self.cx.p.is_trusted(def) {
             return None;
         }
         let is_body = e == b.value.0;

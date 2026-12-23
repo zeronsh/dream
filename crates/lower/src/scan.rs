@@ -300,6 +300,10 @@ pub fn asks_for_cores(p: &Program, b: &Body, e: ExprId) -> bool {
     }
 }
 
+pub fn is_by_hand(b: &Body) -> bool {
+    b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)) || matches!(x.kind, ExprKind::Intrinsic { op: Intrinsic::Dispose, .. }))
+}
+
 pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, card: bool, d: DefId) -> Info {
     let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
@@ -310,7 +314,7 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, card: bool, d: Def
     if b.value.0.is_some() {
         s.expr(b.value.0);
     }
-    s.info.plain = s.info.yields == 0 && !b.exprs.raw.iter().any(|x| matches!(x.ty.kind(), TyKind::Ptr(_)));
+    s.info.plain = s.info.yields == 0 && !is_by_hand(b);
     if !s.info.plain {
         s.info.released = BitSet::default();
         s.info.loose.clear();
