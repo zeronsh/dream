@@ -36,6 +36,7 @@ impl Host for System {
                 }
                 bytes.len() as i64
             }
+            system::READ if arg(1) == 0 => 0,
             system::MMAP => {
                 let at = mem.alloc(arg(2), PAGE)?;
                 mem.write(at, &vec![0; arg(2) as usize])?;

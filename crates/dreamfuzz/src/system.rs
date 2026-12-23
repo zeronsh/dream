@@ -2,6 +2,7 @@ const fn by_processor(x64: i64, a64: i64) -> i64 {
     if cfg!(target_arch = "aarch64") { a64 } else { x64 }
 }
 
+pub const READ: i64 = by_processor(0, 63);
 pub const WRITE: i64 = by_processor(1, 64);
 pub const CLOSE: i64 = by_processor(3, 57);
 pub const MMAP: i64 = by_processor(9, 222);
