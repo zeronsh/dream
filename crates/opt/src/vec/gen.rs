@@ -1244,10 +1244,20 @@ impl Gen<'_> {
                 let preds = self.n.cfg.preds[b].to_vec();
                 let mut acc: Option<Parts> = None;
                 for q in preds {
-                    if edge_args(self.f, q, b)[k as usize] == param {
+                    let a = edge_args(self.f, q, b)[k as usize];
+                    if a == param {
                         continue;
                     }
-                    let m = self.edge_mask(q, b, w)?;
+                    let m = match (self.edge_mask(q, b, w), chosen(self.f, param, a)) {
+                        (m, None) => m?,
+                        (m, Some((c, when, _))) => {
+                            let c = self.count_mask(CountSrc::Cond(c, when), param, w)?;
+                            match m {
+                                None => c,
+                                Some(m) => m.into_iter().zip(c).map(|(m, c)| self.ins(Inst::Bin(BinOp::And, m, c))).collect(),
+                            }
+                        }
+                    };
                     acc = Some(match acc {
                         None => m,
                         Some(a) => a.into_iter().zip(m).map(|(x, y)| self.ins(Inst::Bin(BinOp::Or, x, y))).collect(),

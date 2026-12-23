@@ -1,0 +1,50 @@
+func @one_of_four(v0: ptr readonly nonnull, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = iconst.i8 97
+  v5 = iconst.i8 26
+  v6 = iconst.i8 48
+  v7 = iconst.i8 10
+  v8 = iconst.i8 32
+  v9 = cmp.ne v1, v2
+  br v9, b1(v2, v2, v2, v2, v2), b6(v2, v2, v2, v2)
+b1(v10: i64, v11: i64, v12: i64, v13: i64, v14: i64):
+  v15 = addr v0 + v10 * 1 + 0
+  v16 = load.i8 v15 + 0 align 1
+  v17 = sub v16, v4
+  v18 = cmp.ult v17, v5
+  br v18, b2, b3
+b2:
+  v19 = add v11, v3
+  jump b5(v19, v12, v13, v14)
+b3:
+  v20 = sub v16, v6
+  v21 = cmp.ult v20, v7
+  br v21, b4, b7
+b4:
+  v22 = add v12, v3
+  jump b5(v11, v22, v13, v14)
+b7:
+  v23 = cmp.eq v16, v8
+  v24 = add v13, v3
+  v25 = add v14, v3
+  v26 = select v23, v24, v13
+  v27 = select v23, v14, v25
+  jump b5(v11, v12, v26, v27)
+b5(v30: i64, v31: i64, v32: i64, v33: i64):
+  v34 = add v10, v3
+  v35 = cmp.ult v34, v1
+  br v35, b1(v34, v30, v31, v32, v33), b6(v30, v31, v32, v33)
+b6(v40: i64, v41: i64, v42: i64, v43: i64):
+  v44 = iconst.i64 1000003
+  v45 = iconst.i64 10007
+  v46 = mul v40, v44
+  v47 = mul v41, v45
+  v48 = iconst.i64 101
+  v49 = mul v42, v48
+  v50 = add v46, v47
+  v51 = add v49, v43
+  v52 = add v50, v51
+  ret v52
+}

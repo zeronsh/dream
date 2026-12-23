@@ -17,6 +17,13 @@ const NEAR: i64 = 1 << 20;
 const MOST_LANES: i64 = 256;
 const STORE_WINDOW: u32 = 16;
 
+pub fn chosen(f: &Function, v: Value, a: Value) -> Option<(Value, bool, Value)> {
+    match f.def_inst(a) {
+        Some(Inst::Select(c, x, y)) if (x == v) != (y == v) => Some((c, y == v, if y == v { x } else { y })),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CountSrc {
     Cond(Value, bool),
@@ -1096,9 +1103,18 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                 }
                 _ => None,
             },
-            Def::Param(b, k) if chain.len() == 3 && b != p.shape.header => {
-                let args: Vec<Value> = self.s.n.cfg.preds[b].iter().map(|x| edge_args(f, *x, b)[k as usize]).collect();
-                args.iter().all(|a| *a == v || one(*a)).then_some(CountSrc::Edge(b, k))
+            Def::Param(b, k) if b != p.shape.header => {
+                let mut met = vec![v, next];
+                let mut meet = |x: Value| if !met.contains(&x) { met.push(x) };
+                for q in &self.s.n.cfg.preds[b] {
+                    let a = edge_args(f, *q, b)[k as usize];
+                    meet(a);
+                    if a != v && !one(a) {
+                        let (_, _, more) = chosen(f, v, a).filter(|x| self.inside(x.0))?;
+                        one(more).then(|| meet(more))?;
+                    }
+                }
+                (met.len() == chain.len()).then_some(CountSrc::Edge(b, k))
             }
             _ => None,
         }
@@ -1131,7 +1147,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                     Some((r, 0)) => (Shape::Uniform, r, 0),
                     Some((r, s)) if s == size => (Shape::Consecutive, r, s),
                     Some((r, s)) if s == -size => (Shape::Reverse, r, s),
-                    Some((r, s)) if s > 0 && s % size == 0 && s / size <= 4 => (Shape::Strided { factor: (s / size) as u32, member: 0, group: u32::MAX }, r, s),
+                    Some((r, s)) if s > 0 && s % size == 0 && (s / size <= 4 || matches!(s / size, 5 | 7) && size <= 4 && store.is_none() && !p.in_steps) => (Shape::Strided { factor: (s / size) as u32, member: 0, group: u32::MAX }, r, s),
                     _ if store.is_none() && self.table(&mut p.tables, i, ptr, off, ty) => (Shape::Table, loc.addr, 0),
                     Some((r, s)) => (Shape::Gather, r, s),
                     None => (Shape::Gather, loc.addr, 0),
@@ -1489,8 +1505,9 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             self.mask_conds(p, b, &mut work);
         }
         for r in &p.reds {
-            if let Some(CountSrc::Edge(b, _)) = r.count {
+            if let Some(CountSrc::Edge(b, k)) = r.count {
                 for &q in &self.s.n.cfg.preds[b] {
+                    work.extend(chosen(f, r.param, edge_args(f, q, b)[k as usize]).map(|x| x.0));
                     self.edge_cond(q, &mut work);
                     self.mask_conds(p, q, &mut work);
                 }

@@ -1159,6 +1159,7 @@ impl Kernel<'_> {
                 let one = self.b.cast(CastOp::Zext, ty, c);
                 self.b.bin(BinOp::Add, acc, one)
             }
+            2 if self.r.chance(40) => self.ladder(acc),
             2 => {
                 let c = self.cond();
                 let (a, m) = (self.b.block(), self.b.block());
@@ -1186,6 +1187,32 @@ impl Kernel<'_> {
                 self.b.bin(op, acc, x)
             }
         }
+    }
+    fn ladder(&mut self, acc: Value) -> Value {
+        let ty = self.b.f.ty(acc);
+        let one = self.b.iconst(ty, 1);
+        let m = self.b.block();
+        let p = self.b.f.add_param(m, ty);
+        for _ in 0..1 + self.r.below(3) {
+            let c = self.cond();
+            let (hit, next) = (self.b.block(), self.b.block());
+            self.b.br(c, hit, &[], next, &[]);
+            self.b.switch_to(hit);
+            let v = if self.r.chance(30) { self.b.bin(BinOp::Add, acc, one) } else { acc };
+            self.b.jump(m, &[v]);
+            self.b.switch_to(next);
+        }
+        let more = self.b.bin(BinOp::Add, acc, one);
+        let last = match self.r.below(4) {
+            0 => more,
+            k => {
+                let d = self.cond();
+                self.b.ins(if k == 1 { Inst::Select(d, acc, more) } else { Inst::Select(d, more, acc) })
+            }
+        };
+        self.b.jump(m, &[last]);
+        self.b.switch_to(m);
+        p
     }
     fn whether(&mut self) -> (Vec<Value>, Vec<Type>) {
         let (head, exit) = (self.b.block(), self.b.block());

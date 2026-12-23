@@ -242,6 +242,19 @@ fn bytes_are_taken_256_at_a_time_unless_they_depend_on_nearer_ones() {
 }
 
 #[test]
+fn counters_of_which_one_moves_are_bits_of_a_mask() {
+    let m = parse::parse_module(include_str!("loops/classes.ir")).unwrap();
+    for (cpu, lanes) in [("x86-64-v3", 32), ("znver5", 64)] {
+        let mut f = m.bodies[m.find("one_of_four").unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named(cpu).unwrap());
+        f.compact();
+        let all = f.insts.iter().filter(|i| matches!(i.op, dream_ir::Inst::Un(dream_ir::UnOp::MoveMask, x) if f.ty(x).lanes() == lanes)).count();
+        let wide = f.values.iter().any(|v| v.ty.is_vector() && v.ty.scalar() == Type::I64);
+        assert!(all >= 4 && !wide, "{cpu}: {all}\n{}", print::function(Some(&m), "one_of_four", &f));
+    }
+}
+
+#[test]
 fn narrow_results_are_computed_in_narrow_lanes() {
     let fills = parse::parse_module(include_str!("loops/low-bits.ir")).unwrap();
     let m = parse::parse_module(include_str!("loops/narrow.ir")).unwrap();

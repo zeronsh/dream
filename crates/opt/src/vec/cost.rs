@@ -431,7 +431,12 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
         }
         let r = vector_cost(cpu, f, p, vf, bytes);
         let waiting = |x: &Sum| r.split(vf, f.ty(x.param).scalar_bytes()) * (1 + x.steps.iter().any(|s| s.gate.is_some()) as u32) as f64;
-        let regs = p.reds.iter().map(|x| r.split(vf, f.ty(x.param).scalar_bytes())).sum::<f64>() + p.sums.iter().map(waiting).sum::<f64>();
+        let held = |x: &Red| match x.count.map(|c| counted(f, p, c)) {
+            Some(1..4) => 0.0,
+            Some(w) => r.split(vf, w),
+            None => r.split(vf, f.ty(x.param).scalar_bytes()),
+        };
+        let regs = p.reds.iter().map(held).sum::<f64>() + p.sums.iter().map(waiting).sum::<f64>();
         if regs <= cpu.registers_of_a_loop().1 as f64 * 0.8 {
             let mut cycles = if p.disappears_at(vf) { r.cycles() } else { (r.cycles().max(slowest(cpu, p, r.width)) + LOOP_OVERHEAD).max(added_in_order(cpu, p) * vf as f64) };
             if let Some(k) = p.trip.known {
@@ -648,7 +653,14 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                 r.vector(Kind::VMoveMask, n);
                 r.scalar(Kind::Alu, 2.0 * n - 1.0);
             }
-            (Some(_), _) => r.alu(r.split(vf, 4)),
+            (Some(c), _) => match counted(f, p, c) {
+                w @ 1..4 => {
+                    let n = r.split(vf, w);
+                    r.vector(Kind::VMoveMask, n);
+                    r.scalar(Kind::Alu, 2.0 * n);
+                }
+                w => r.alu(r.split(vf, w)),
+            },
             (_, Overflow::Magnitude) => r.alu((1.0 + x.signed as u32 as f64) * n * x.terms.len() as f64),
             (_, Overflow::AbsSum) => {
                 r.alu(3.0 * n * x.terms.len() as f64);
@@ -671,6 +683,15 @@ fn unchecked(op: &Inst) -> Inst {
         Inst::Ck(o, a, b) => Inst::Bin(o.wrapping(), a, b),
         op => op,
     }
+}
+
+fn counted(f: &Function, p: &Plan, c: CountSrc) -> u32 {
+    let both = |b: Block| if let Term::Br { cond, then, els, .. } = f.blocks[b].term { [then, els].iter().all(|t| p.blocks.contains(&t.block)).then_some(cond) } else { None };
+    let c = match c {
+        CountSrc::Cond(c, _) => Some(c),
+        CountSrc::Edge(..) => p.blocks.iter().find_map(|b| both(*b)),
+    };
+    c.map_or(4, |c| compared(f, c))
 }
 
 fn compared(f: &Function, c: Value) -> u32 {

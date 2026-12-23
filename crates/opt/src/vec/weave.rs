@@ -173,7 +173,7 @@ struct Slots {
 impl Slots {
     fn of(factor: u32, lanes: u32, bytes: u32) -> Option<Slots> {
         let each = if bytes < 4 { 16 / bytes } else { lanes };
-        (matches!(factor, 3 | 5 | 7) && matches!(lanes * bytes, 16 | 32)).then_some(Slots { lanes, each })
+        (matches!(factor, 3 | 5 | 7) && (matches!(lanes * bytes, 16 | 32) || lanes * bytes == 64 && bytes >= 4)).then_some(Slots { lanes, each })
     }
     fn mask(&self, f: impl Fn(u32) -> u32) -> Vec<u8> {
         (0..self.lanes).map(|k| (k / self.each * self.each + f(k % self.each)) as u8).collect()
@@ -306,8 +306,8 @@ mod tests {
 
     #[test]
     fn odd_numbers_of_vectors_are_joined_and_taken_apart() {
-        for whole in [16u32, 32] {
-            for (bytes, count) in [(1u32, 3usize), (1, 5), (1, 7), (2, 3), (2, 5), (4, 3), (4, 7), (8, 3)] {
+        for whole in [16u32, 32, 64] {
+            for (bytes, count) in [(1u32, 3usize), (1, 5), (1, 7), (2, 3), (2, 5), (4, 3), (4, 7), (8, 3)].into_iter().filter(|(bytes, _)| whole < 64 || *bytes >= 4) {
                 let ty = Type::int_of_bytes(bytes);
                 let lanes = whole / bytes;
                 let mut f = Function::default();
