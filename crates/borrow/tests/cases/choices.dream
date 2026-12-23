@@ -147,3 +147,59 @@ fn found_in_blocks(names: [Name], other: Name, k: usize) -> usize {
         }
     })
 }
+fn a_new_choice_in_each_turn(c: bool) -> usize
+needs Alloc
+{
+    var a = made(1)
+    let b = made(2)
+    var n = 0usize
+    var v: view Name = a
+    for i in 0..3usize {
+        v = if i == 1 { a } else { b }
+        n += size(v)
+        if i == 2 { a.text.push('x') }
+    }
+    n
+}
+fn e0502_captured_choice(c: bool) -> usize
+needs Alloc
+{
+    var a = made(1)
+    let b = made(2)
+    let f = || size(if c { a } else { b })
+    a.text.push('x')
+    f()
+}
+fn e0502_choice_kept_in_a_list(c: bool) -> usize
+needs Alloc
+{
+    let a = made(1)
+    var out: Vec<view Name> = []
+    {
+        let b = made(2)
+        out.push(if c { a } else { b })
+    }
+    out.len
+}
+fn e0504_match_with_a_local(c: bool, k: Option<Name>) -> view Name
+needs Alloc
+{
+    let own = made(1)
+    same(match k { Some(x) => x, None => own })
+}
+fn e0504_choice_of_an_own_parameter(move a: Name, b: Name, c: bool) -> view Name { same(if c { a } else { b }) }
+fn e0502_choice_of_elements(c: bool) -> usize
+needs Alloc
+{
+    var all = [made(1), made(2)]
+    let v = same(if c { all[0] } else { all[1] })
+    all[0] = made(4)
+    size(v)
+}
+fn e0502_choice_and_a_new_value(mut a: Name, b: Name, c: bool) -> usize
+needs Alloc
+{
+    let v = same(if c { a } else { b })
+    a = made(3)
+    size(v)
+}
