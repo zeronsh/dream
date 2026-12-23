@@ -371,3 +371,20 @@ fn memory_blocks() {
         }
     }
 }
+
+#[test]
+fn long_fills() {
+    const LONG: usize = 1 << 20;
+    let mut r = Rng::new(6);
+    for size in [LONG - 1, LONG, LONG + 1, LONG + 4099] {
+        for op in 2..5 {
+            for dynamic in [false, true] {
+                let (m, main) = memory_program(op, size as i64, dynamic, 0);
+                let mut data: Vec<u8> = (0..LONG + 8192).map(|i| (i * 31) as u8 ^ (i >> 8) as u8).collect();
+                data[..1024].fill_with(|| r.next() as u8);
+                data[1016..1024].copy_from_slice(&size.to_le_bytes());
+                agree(m, main, data).unwrap();
+            }
+        }
+    }
+}
