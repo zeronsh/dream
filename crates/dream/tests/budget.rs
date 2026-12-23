@@ -22,9 +22,9 @@ const BUDGETS: [Budget; 5] = [
     Budget { name: "many_functions", visits: 465_000, size: 50_800, instructions: 616_000_000 },
 ];
 
-fn many_functions() -> String {
+fn many_functions(count: usize) -> String {
     let mut text = String::new();
-    for k in 0..60 {
+    for k in 0..count {
         let (a, b, c) = (k * 7 % 31 + 3, k % 5 + 1, [16, 32, 64][k % 3]);
         write!(
             text,
@@ -69,7 +69,7 @@ fn unit{k}(seed: u32) -> u32 {{
         )
         .unwrap();
     }
-    let calls: String = (0..60).map(|k| format!("    x = x *% 31 +% unit{k}(x)\n")).collect();
+    let calls: String = (0..count).map(|k| format!("    x = x *% 31 +% unit{k}(x)\n")).collect();
     text + "fn main(args: [str])\n    needs Out\n{\n    var x = args.len as u32\n" + &calls + "    Out.println(\"{x}\")\n}\n"
 }
 
@@ -78,7 +78,7 @@ fn source(name: &str, directory: &Path) -> PathBuf {
         return Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../bench/programs/{name}.dream"));
     }
     let file = directory.join("many_functions.dream");
-    std::fs::write(&file, many_functions()).unwrap();
+    std::fs::write(&file, many_functions(60)).unwrap();
     file
 }
 
@@ -128,4 +128,37 @@ fn compiling_stays_within_its_budget() {
         println!("executed instructions are not counted here: sysctl kernel.perf_event_paranoid=1 allows it");
     }
     assert!(over.is_empty(), "the compiler works more than its budget allows; make it cheaper, or raise the number in {} if the work is worth it\n{table}{over}", file!());
+}
+
+#[cfg(target_os = "linux")]
+fn pages_touched(compiler: &mut Command) -> u64 {
+    unsafe extern "C" {
+        fn wait4(process: i32, status: *mut i32, options: i32, usage: *mut [i64; 18]) -> i32;
+    }
+    const FAULTS: usize = 8;
+    let child = compiler.spawn().unwrap();
+    let (mut status, mut usage) = (0, [0i64; 18]);
+    let ended = unsafe { wait4(child.id() as i32, &mut status, 0, &mut usage) };
+    assert!(ended == child.id() as i32 && status == 0, "{compiler:?} ends with status {status}");
+    usage[FAULTS] as u64
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_build_that_keeps_its_state_leaves_the_work_to_the_process_beside_it() {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget-keep");
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("main.dream"), many_functions(1500)).unwrap();
+    for how in [&["check"][..], &["build", "--debug", "-o", "program"]] {
+        let build = |more: &[&str]| {
+            let _ = std::fs::remove_dir_all(directory.join(".dream"));
+            pages_touched(Command::new(env!("CARGO_BIN_EXE_dream")).args(how).arg("main.dream").args(more).env("DREAM_VERIFY", "0").current_dir(&directory))
+        };
+        build(&[]);
+        let (alone, keeps) = (build(&["--no-cache"]), build(&[]));
+        assert!(directory.join(".dream").is_dir(), "{how:?} keeps no state");
+        assert!(keeps < alone * 2, "{how:?} touches {keeps} pages when it keeps its state and {alone} when it does not");
+        println!("{how:?}: {keeps} pages touched, {alone} without a state");
+    }
 }

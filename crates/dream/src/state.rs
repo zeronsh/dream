@@ -266,6 +266,7 @@ impl Place {
     }
 
     pub fn save(&self, state: State, process_goes_on: bool, try_out: impl Fn(&mut State, Pretended)) {
+        let state = Box::leak(Box::new(state));
         if image::current() != Zone::Kept {
             return;
         }
@@ -283,8 +284,7 @@ impl Place {
         go_on_apart(file, process_goes_on, |file| _ = self.write(&file, &self.path, state, try_out));
     }
 
-    fn write(&self, file: &File, path: &Path, state: State, try_out: impl Fn(&mut State, Pretended)) -> bool {
-        let state = Box::leak(Box::new(state));
+    fn write(&self, file: &File, path: &Path, state: &'static mut State, try_out: impl Fn(&mut State, Pretended)) -> bool {
         state.settle();
         dream_base::alloc::wipe_freed();
         match kept::write_state(file, &self.belongs, &raw const *state as usize) {
@@ -319,7 +319,7 @@ impl Place {
 
     pub fn save_next(&self, file: File, state: State, try_out: impl Fn(&mut State, Pretended)) {
         let next = self.next();
-        if image::current() == Zone::Kept && file.set_len(0).is_ok() && self.write(&file, &next, state, try_out) {
+        if image::current() == Zone::Kept && file.set_len(0).is_ok() && self.write(&file, &next, Box::leak(Box::new(state)), try_out) {
             let _ = std::fs::rename(&next, &self.path);
         }
     }
