@@ -20,11 +20,8 @@ mod windows;
 pub use windows::*;
 
 pub fn leave(status: i32) -> ! {
-    if cfg!(windows) {
-        let _ = std::io::stdout().flush();
-        leave_at_once(status)
-    }
-    std::process::exit(status)
+    let _ = std::io::stdout().flush();
+    leave_at_once(status)
 }
 
 pub fn processors() -> usize {
