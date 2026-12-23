@@ -426,9 +426,10 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
             continue;
         }
         let r = vector_cost(cpu, f, p, vf, bytes);
-        let regs: f64 = p.reds.iter().map(|x| r.split(vf, f.ty(x.param).scalar_bytes())).sum::<f64>();
+        let waiting = |x: &Sum| r.split(vf, f.ty(x.param).scalar_bytes()) * (1 + x.steps.iter().any(|s| s.gate.is_some()) as u32) as f64;
+        let regs = p.reds.iter().map(|x| r.split(vf, f.ty(x.param).scalar_bytes())).sum::<f64>() + p.sums.iter().map(waiting).sum::<f64>();
         if regs <= cpu.registers_of_a_loop().1 as f64 * 0.8 {
-            let mut cycles = if p.disappears_at(vf) { r.cycles() } else { r.cycles().max(slowest(cpu, p, r.width)).max(added_in_order(cpu, p) * vf as f64) + LOOP_OVERHEAD };
+            let mut cycles = if p.disappears_at(vf) { r.cycles() } else { (r.cycles().max(slowest(cpu, p, r.width)) + LOOP_OVERHEAD).max(added_in_order(cpu, p) * vf as f64) };
             if let Some(k) = p.trip.known {
                 let whole = k / vf as u64;
                 let left = k - whole * vf as u64;
@@ -476,6 +477,10 @@ fn computed(f: &Function, mut v: Value) -> bool {
     matches!(f.def_inst(v), Some(Inst::Bin(..)))
 }
 
+fn joints(bytes: u32, vectors: f64) -> f64 {
+    (bytes as f64 / 16.0 - vectors).max(0.0)
+}
+
 fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) -> Work<'a> {
     let mut r = Work::new(cpu, bytes);
     if !p.disappears_at(vf) {
@@ -515,6 +520,7 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                 r.scalar(if m.store.is_some() { Kind::Store } else { Kind::Load }, vf as f64);
                 let own = 1.0 - m.ty.bytes() as f64 / 16.0;
                 r.scalar(Kind::VShufB, LANE_FROM_MEMORY * own * vf as f64);
+                r.shuffle(joints(vf * m.ty.bytes(), n));
                 match f.def_inst(m.ptr) {
                     Some(Inst::Addr { index, .. }) if p.single.contains(&index) => {
                         r.scalar(Kind::Load, vf as f64);
@@ -612,6 +618,8 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
         let steps = (s.steps.len() as u32 * vf) as f64;
         r.scalar(if s.op == BinOp::FMul { Kind::FMul } else { Kind::FAdd }, steps);
         r.scalar(Kind::VShufB, steps * 0.75);
+        let bytes = f.ty(s.param).scalar_bytes();
+        r.shuffle(joints(vf * bytes, r.split(vf, bytes)) * s.steps.len() as f64);
         let gates = s.steps.iter().filter(|x| x.gate.is_some()).count() as f64;
         r.vector(Kind::VBlendVar, gates * r.split(vf, f.ty(s.param).scalar_bytes()));
     }
