@@ -1,15 +1,21 @@
 use std.intrinsics.{mul_wide, ptr_cast, slice_ptr}
+use std.memory.ready
 use std.traits.Copy
 
 @lang("Hash")
 pub trait Hash {
     fn hash(self, mut h: Hasher)
+    @inline
+    @internal
+    fn text(self) -> str { "" }
 }
 
 const K0: u64 = 0x2d35_8dcc_aa6c_78a5
 const K1: u64 = 0x8bb8_4b93_962e_acc9
 const K2: u64 = 0x4b33_a62e_d433_d4a3
 
+@internal
+pub const WHOLE: usize = 8
 pub const START: u64 = 0x9e37_79b9_7f4a_7c15
 
 @sealed
@@ -33,6 +39,44 @@ fn read_u32(p: ptr<u8>) -> u64 {
     ptr_cast<u8, u32>(p).load() as u64
 }
 
+@inline
+fn word_of(p: ptr<u8>, n: usize) -> u64
+    requires ready(p, n)
+{
+    if n >= 4 {
+        read_u32(p) << 32 | read_u32(p.add(n -% 4))
+    } else if n > 0 {
+        (p.load() as u64) << 16 | (p.add(n >> 1).load() as u64) << 8 | p.add(n -% 1).load() as u64
+    } else {
+        0
+    }
+}
+
+@inline
+fn closed(a: u64, b: u64, n: usize, start: u64, seed: u64) -> u64 {
+    let (low, high) = mul_wide(a ^ (K1 ^ START) ^ start, b ^ seed)
+    mix(low ^ K0 ^ n as u64, high ^ K1)
+}
+
+@inline
+@internal
+pub fn hash_of_word(word: u64, n: usize, seed: u64) -> u64 {
+    closed(word, word << 32 | word >> 32, n, seed, seed)
+}
+
+@inline
+@internal
+pub fn text_and_word(text: str, seed: u64) -> (u64, u64) {
+    let n = text.len
+    if n <= WHOLE {
+        let word = word_of(slice_ptr(text.bytes()), n)
+        return (hash_of_word(word, n, seed), word)
+    }
+    var h = Hasher { state: seed }
+    h.bytes(text.bytes())
+    (h.state, h.state)
+}
+
 impl Hasher {
     @inline
     pub fn seeded(seed: u64) -> Hasher { Hasher { state: seed } }
@@ -47,16 +91,13 @@ impl Hasher {
         let start = seed
         var a = 0u64
         var b = 0u64
+        if n <= WHOLE {
+            self.state = hash_of_word(word_of(p, n), n, start)
+            return
+        }
         if n <= 16 {
-            if n >= 4 {
-                let middle = (n >> 3) << 2
-                a = read_u32(p) << 32 | read_u32(p.add(middle))
-                b = read_u32(p.add(n -% 4)) << 32 | read_u32(p.add(n -% 4 -% middle))
-            } else if n > 0 {
-                a = (p.load() as u64) << 16 |
-                    (p.add(n >> 1).load() as u64) << 8 |
-                    p.add(n -% 1).load() as u64
-            }
+            a = read_u64(p)
+            b = read_u64(p.add(n -% 8))
         } else {
             var at = 0usize
             let k0 = K0 ^ START ^ start
@@ -82,8 +123,7 @@ impl Hasher {
             a = read_u64(p.add(n -% 16))
             b = read_u64(p.add(n -% 8))
         }
-        let (low, high) = mul_wide(a ^ (K1 ^ START) ^ start, b ^ seed)
-        self.state = mix(low ^ K0 ^ n as u64, high ^ K1)
+        self.state = closed(a, b, n, start, seed)
     }
     @inline
     pub fn finish(self) -> u64 {
@@ -120,10 +160,7 @@ test "no part of a key hides the seed" {
     let zero = K1.to_le_bytes()
     for i in 0..8usize {
         var a = [0u8; 16]
-        for k in 0..4usize {
-            a[k] = zero[k + 4]
-            a[k + 8] = zero[k]
-        }
+        for k in 0..8usize { a[k] = zero[k] }
         var b = a
         b[12] = i as u8 + 1
         expect hash_from(START, a[..]) == hash_from(START, b[..])

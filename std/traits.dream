@@ -123,6 +123,11 @@ pub trait Ord: Eq {
     fn sort_key(self) -> u64 {
         0
     }
+    @inline
+    @internal
+    fn equal_is_same() -> bool {
+        false
+    }
 }
 
 @inline

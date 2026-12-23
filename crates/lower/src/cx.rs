@@ -505,6 +505,10 @@ impl<'a> Cx<'a> {
                     false if a.ordered || a.align > 1 => arranged(ty, &vs[0], a.ordered, a.align),
                     false if self.p.lang.items.get(&sym::LOOSE) == Some(&d) => opaque_bytes(ty, vs[0][0].size, 1),
                     false if self.p.lang.items.get(&sym::BLANK) == Some(&d) => opaque_bytes(ty, vs[0][0].size, vs[0][0].align),
+                    false if self.p.lang.items.get(&sym::BESIDE) == Some(&d) => {
+                        let is_text = args[0] == Ty::STR || args[0].as_adt().is_some_and(|x| x.0 == self.lang.string);
+                        if is_text { opaque_bytes(ty, 8, 8) } else { opaque_bytes(ty, 0, 1) }
+                    }
                     false => structure(ty, &vs[0]),
                 }
             }

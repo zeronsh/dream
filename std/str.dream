@@ -1067,6 +1067,8 @@ impl Eq for str {
 }
 
 impl Ord for str {
+    @inline
+    fn equal_is_same() -> bool { true }
     fn cmp(self, other: str) -> Ordering {
         let o = ptr_cmp_bytes(
             slice_ptr(self.bytes()),
@@ -1086,6 +1088,8 @@ impl Hash for str {
     fn hash(self, mut h: Hasher) {
         h.bytes(self.bytes())
     }
+    @inline
+    fn text(self) -> str { self }
 }
 
 impl Default for str {

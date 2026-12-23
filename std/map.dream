@@ -1,13 +1,14 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
-use std.hash.{Hash, START, hash_of, hash_with}
+use std.hash.{Hash, START, WHOLE, hash_of, hash_of_word, hash_with, text_and_word}
 use std.intrinsics.{
-    align_of, ctz, dispose, likely, ptr_set, ptr_to_int, simd_eq, simd_load, simd_mask, simd_splat,
-    size_of, slice_ptr
+    addr_of, addr_of_mut, align_of, blank, ctz, dispose, likely, loose_cast, ptr_set, ptr_to_int, simd_eq,
+    simd_load, simd_mask, simd_splat, size_of, slice_ptr
 }
 use std.mem.{dangling, replace}
 use std.memory.{inside, ready}
 use std.option.Option
+use std.rt.forget_memory
 use std.traits.{Clone, Default, Eq, max}
 use std.vec.Vec
 
@@ -16,11 +17,44 @@ const EMPTY: u8 = 0xff
 const DELETED: u8 = 0x80
 const SMALLEST: usize = 16
 const FARTHEST: usize = 40 * 16
+const LONG: usize = 4194304
 const TURNS: u64 = 3
+
+@lang("Beside")
+@sealed
+struct Beside<K> {
+    word: u64
+}
 
 struct Slot<K, V> {
     key: K
+    beside: Beside<K>
     value: V
+}
+
+@inline
+fn has_word<K>() -> bool {
+    size_of<Beside<K>>() != 0
+}
+
+@inline
+fn word_beside<K, V>(slot: view Slot<K, V>) -> u64 {
+    loose_cast<Beside<K>, u64>(addr_of(slot.beside)).load()
+}
+
+@inline
+fn put_beside<K, V>(slot: ptr<Slot<K, V>>, word: u64)
+    requires inside(slot, 1)
+    requires ready(slot, 1)
+{
+    if has_word<K>() {
+        loose_cast<Beside<K>, u64>(addr_of_mut(mut slot.place().beside)).store(word)
+    }
+}
+
+@inline
+fn hashed<K: Hash>(key: view K, seed: u64) -> (u64, u64) {
+    if has_word<K>() { text_and_word(key.text(), seed) } else { (hash_with(key, seed), 0) }
 }
 
 @lang("Map")
@@ -188,7 +222,7 @@ impl<K, V> Map<K, V> {
     }
     pub fn into_iter(move self) -> Iter<(K, V)> {
         for i in self.occupied() {
-            let Slot { key, value } = self.slots.add(i).load()
+            let Slot { key, value, .. } = self.slots.add(i).load()
             yield (move key, move value)
         }
     }
@@ -239,11 +273,39 @@ impl<K, V> Map<K, V> {
 
 impl<K: Hash + Eq, V> Map<K, V> {
     @inline
-    fn hash_of(self, key: view K) -> u64 {
-        hash_with(key, self.seed)
+    fn hash_again(self, slot: view Slot<K, V>, seed: u64) -> (u64, u64) {
+        if has_word<K>() {
+            let (n, word) = (slot.key.text().len, word_beside(slot))
+            if n <= WHOLE { return (hash_of_word(word, n, self.seed), word) }
+            if self.seed == seed { return (word, word) }
+        }
+        let hash = hash_with(slot.key, self.seed)
+        (hash, hash)
     }
     @inline
-    fn find(self, key: view K, hash: u64) -> Option<usize>
+    fn same(self, at: usize, key: view K, word: u64) -> bool
+        requires inside(self.slots, at)
+        requires ready(self.slots.add(at), 1)
+    {
+        let s = self.slot_view(at)
+        if has_word<K>() {
+            let (n, m) = (key.text().len, s.key.text().len)
+            if (word_beside(s) ^ word) | (n ^ m) as u64 != 0 { return false }
+            if n <= WHOLE { return true }
+        }
+        s.key == key
+    }
+    @inline
+    fn look(self, key: view K) -> Option<usize>
+        ensures result is Some(i) implies i <= self.mask
+        ensures result is Some(i) implies inside(self.slots, i) && ready(self.slots.add(i), 1)
+        ensures result is Some(_) implies inside(self.control(), self.mask + 1 + GROUP)
+    {
+        let (hash, word) = hashed(key, self.seed)
+        self.find(key, hash, word)
+    }
+    @inline
+    fn find(self, key: view K, hash: u64, word: u64) -> Option<usize>
         ensures result is Some(i) implies i <= self.mask
         ensures result is Some(i) implies inside(self.slots, i) && ready(self.slots.add(i), 1)
         ensures result is Some(_) implies inside(self.control(), self.mask + 1 + GROUP)
@@ -258,7 +320,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
             var found = matches(group, tag)
             while found != 0 {
                 let i = (at +% ctz(found) as usize) & self.mask
-                if likely(self.slot_view(i).key == key) { return Some(i) }
+                if likely(self.same(i, key, word)) { return Some(i) }
                 found &= found -% 1
             }
             if likely(matches(group, EMPTY) != 0) { return None }
@@ -288,12 +350,16 @@ impl<K: Hash + Eq, V> Map<K, V> {
         var next: Map<K, V> = Map.new()
         next.allocate(count)
         next.seed = seed
+        let is_long = (self.mask + 1) * size_of<Slot<K, V>>() > LONG
+        var left = self.slots.address()
         for i in self.occupied() {
             let p = self.slots.add(i)
-            let hash = next.hash_of(self.slot_view(i).key)
+            if is_long && p.address() - left > LONG { left = forget_memory(left, p.address()) }
+            let (hash, word) = next.hash_again(self.slot_view(i), self.seed)
             let at = next.vacancy(hash)
             next.mark(at, tag_of(hash))
             next.slots.add(at).copy_from(p, 1)
+            put_beside(next.slots.add(at), word)
         }
         next.len = self.len
         next.left -%= self.len
@@ -312,7 +378,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
         self.rebuild(self.mask + 1, hash_with(from as u64, self.seed) & ~TURNS | turn)
     }
     @inline
-    fn put(mut self, at: usize, tag: u8, move key: K, move value: V)
+    fn put(mut self, at: usize, tag: u8, move key: K, move value: V, word: u64)
         requires at <= self.mask
         requires inside(self.control(), self.mask + 1 + GROUP)
         requires inside(self.slots, at)
@@ -321,28 +387,30 @@ impl<K: Hash + Eq, V> Map<K, V> {
     {
         self.left -%= (self.control().add(at).load() & 1) as usize
         self.mark(at, tag)
-        self.slots.add(at).store(Slot { key: move key, value: move value })
+        let slot = self.slots.add(at)
+        slot.store(Slot { key: move key, value: move value, beside: blank() })
+        put_beside(slot, word)
         self.len +%= 1
     }
     @cold
     @noinline
-    fn place_far(mut self, hash: u64, move key: K, move value: V) -> usize
+    fn place_far(mut self, hash: u64, move key: K, move value: V, word: u64) -> usize
         needs Alloc
         ensures result <= self.mask
         ensures ready(self.slots.add(result), 1)
     {
         if self.left == 0 { self.fill() }
-        var hash = hash
+        var (hash, word) = (hash, word)
         if self.seed & TURNS != 0 && self.crowded(hash) {
             self.scatter()
-            hash = self.hash_of(key)
+            (hash, word) = hashed(key, self.seed)
         }
         let at = self.vacancy(hash)
-        self.put(at, tag_of(hash), move key, move value)
+        self.put(at, tag_of(hash), move key, move value, word)
         at
     }
     @inline
-    fn place(mut self, hash: u64, move key: K, move value: V) -> usize
+    fn place(mut self, hash: u64, move key: K, move value: V, word: u64) -> usize
         needs Alloc
         ensures result <= self.mask
         ensures ready(self.slots.add(result), 1)
@@ -352,37 +420,37 @@ impl<K: Hash + Eq, V> Map<K, V> {
             let found = vacancies(self.control().add(start))
             if likely(found != 0) {
                 let at = (start +% ctz(found) as usize) & self.mask
-                self.put(at, tag_of(hash), move key, move value)
+                self.put(at, tag_of(hash), move key, move value, word)
                 return at
             }
         }
-        self.place_far(hash, move key, move value)
+        self.place_far(hash, move key, move value, word)
     }
 
     pub fn get(self, key: view K) -> Option<view V> from self {
-        match self.find(key, self.hash_of(key)) {
+        match self.look(key) {
             Some(i) => Some(self.slot_view(i).value)
             None => None
         }
     }
     pub fn contains(self, key: view K) -> bool {
-        self.find(key, self.hash_of(key)) is Some(_)
+        self.look(key) is Some(_)
     }
     pub fn insert(mut self, move key: K, move value: V) -> Option<V>
         needs Alloc
     {
-        let hash = self.hash_of(key)
-        if self.find(key, hash) is Some(i) {
+        let (hash, word) = hashed(key, self.seed)
+        if self.find(key, hash, word) is Some(i) {
             dispose(key)
             let p = self.slots.add(i)
             return Some(replace(mut p.place().value, move value))
         }
-        self.place(hash, move key, move value)
+        self.place(hash, move key, move value, word)
         None
     }
     @lang("Map.remove")
     pub fn remove(mut self, key: view K) -> Option<V> {
-        let i = self.find(key, self.hash_of(key))?
+        let i = self.look(key)?
         let Slot { value, .. } = self.slots.add(i).load()
         self.erase(i)
         Some(move value)
@@ -391,20 +459,20 @@ impl<K: Hash + Eq, V> Map<K, V> {
     pub fn update(mut self, move key: K, move start: V, change: once fn(mut V))
         needs Alloc
     {
-        let hash = self.hash_of(key)
-        let i = match self.find(key, hash) {
+        let (hash, word) = hashed(key, self.seed)
+        let i = match self.find(key, hash, word) {
             Some(i) => {
                 dispose(key)
                 dispose(start)
                 i
             }
-            None => self.place(hash, move key, move start)
+            None => self.place(hash, move key, move start, word)
         }
         let p = self.slots.add(i)
         change(mut p.place().value)
     }
     pub fn change(mut self, key: view K, change: once fn(mut V)) -> bool {
-        let Some(i) = self.find(key, self.hash_of(key)) else { return false }
+        let Some(i) = self.look(key) else { return false }
         let p = self.slots.add(i)
         change(mut p.place().value)
         true
@@ -460,7 +528,10 @@ impl<K: Hash + Eq + Clone, V: Clone> Clone for Map<K, V> {
     {
         var m: Map<K, V> = Map.with_capacity(self.len)
         m.seed = self.seed
-        for (k, v) in self.iter() { m.place(m.hash_of(k), k.clone(), v.clone()) }
+        for (k, v) in self.iter() { 
+            let (hash, word) = hashed(k, m.seed)
+            m.place(hash, k.clone(), v.clone(), word)
+        }
         m
     }
 }
@@ -529,8 +600,8 @@ pub fn map_retain_freeing<K, V>(mut m: Map<K, V>, keep: fn(K, V) -> bool)
 pub fn map_remove_freeing<K: Hash + Eq, V>(mut m: Map<K, V>, key: view K) -> Option<V>
     needs Alloc
 {
-    let i = m.find(key, m.hash_of(key))?
-    let Slot { key: old, value } = m.slots.add(i).load()
+    let i = m.look(key)?
+    let Slot { key: old, value, .. } = m.slots.add(i).load()
     m.erase(i)
     dispose(old)
     Some(move value)
@@ -803,6 +874,45 @@ test "keys made to collide are scattered, others stay in the same order" {
     for i in 0..2_000u64 { expect hostile.remove(alike(i)) == Some(i) }
     hostile.reserve(50_000)
     for i in 0..4_000u64 { expect hostile.contains(alike(i)) == (i >= 2_000) }
+}
+
+fn text_key(i: u64) -> String
+    needs Alloc
+{
+    "{i:x}:{"-".repeat((i % 24) as usize)}"
+}
+
+test "text keys of every length survive growth, a new seed and copies" {
+    var m: Map<String, u64> = Map.new()
+    m.insert("", 7)
+    for i in 0..5_000u64 { expect m.insert(text_key(i), i) == None }
+    expect m.len == 5_001 && m.get("") == Some(7)
+    for i in 0..2_000u64 { m.insert(alike(i), i) }
+    expect m.seed & TURNS != START & TURNS
+    let copy = m.clone()
+    expect copy == m
+    for i in 0..5_000u64 {
+        expect m.get(text_key(i)) == Some(i) && copy.get(text_key(i)) == Some(i)
+        expect !m.contains("{text_key(i)}\0")
+        if i % 3 == 0 { expect m.remove(text_key(i)) == Some(i) }
+    }
+    m.reserve(40_000)
+    for i in 0..5_000u64 { expect m.get(text_key(i)) == (if i % 3 == 0 { None } else { Some(i) }) }
+    m.clear()
+    expect m.get("") == None && m.insert(text_key(9), 1) == None && m.len == 1
+}
+
+test "keys that differ in a zero byte, one place or their length are different" {
+    let keys = [
+        "", "\0", "\0\0", "a", "a\0", "\0a", "abcdefg", "abcdefgh", "abcdefg\0", "abcdefgh\0", "abcdefghi",
+        "abcdefghabcdefgh", "abcdefghabcdefg\0", "abcdefghabcdefghi", "bbcdefghabcdefghi"
+    ]
+    var m: Map<str, usize> = Map.new()
+    for (i, key) in keys.iter().enumerate() { expect m.insert(key, i) == None }
+    for (i, key) in keys.iter().enumerate() { expect m.get(key) == Some(i) }
+    var s: Set<str> = Set.from_iter(keys.iter())
+    for key in keys { expect s.remove(key) && !s.contains(key) }
+    expect s.is_empty
 }
 
 test "maps poured into each other stay fast and end the same way each time" {
