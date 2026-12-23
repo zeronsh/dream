@@ -455,15 +455,21 @@ impl Edited<'_> {
     }
 
     fn region(&self, slots: &[Slot], mut range: std::ops::Range<usize>, bounds: (u32, u32), first_token: usize) -> Option<Region> {
-        while range.start > 0 && (!slots[range.start - 1].is_closed || self.brackets_cross(first_token, slots[range.start - 1].hi)) {
+        let blamed_at_the_start = |range: &std::ops::Range<usize>| {
+            let before = if range.start > 0 { slots[range.start - 1].hi } else { bounds.0 };
+            let first = slots.get(range.start).map_or(bounds.1, |s| s.lo);
+            self.diags.iter().any(|d| before <= d.span.lo && d.span.lo <= first)
+        };
+        while range.start > 0 && (!slots[range.start - 1].is_closed || self.brackets_cross(first_token, slots[range.start - 1].hi) || blamed_at_the_start(&range)) {
             range.start -= 1;
         }
         let left = if range.start > 0 { slots[range.start - 1].hi } else { bounds.0 };
         let right = slots.get(range.end).map_or(bounds.1, |s| s.lo);
         let start = (left - self.old.base) as usize;
         let end = (right - self.old.base) as usize + self.new.len() - self.old.text.len();
-        let is_whole = range.end == slots.len() && std::ptr::eq(slots, &self.outline.root[..]);
-        let is_open = !is_whole && self.brackets_cross(first_token, right);
+        let is_root = std::ptr::eq(slots, &self.outline.root[..]);
+        let is_whole = range.end == slots.len() && is_root;
+        let is_open = !is_whole && self.brackets_cross(first_token, right) || !is_root && range.start == 0 && blamed_at_the_start(&range);
         Some(Region { slots: range, left, right, start, end, is_open })
     }
 
@@ -855,6 +861,10 @@ mod tests {
         dream_parse::parse_file(FileId(0), &SourceFile { path: Default::default(), module: String::new(), text: text.into(), base: 1 }).0.root.len()
     }
 
+    fn errors(text: &str) -> usize {
+        dream_parse::parse_file(FileId(0), &SourceFile { path: Default::default(), module: String::new(), text: text.into(), base: 1 }).1.len()
+    }
+
     #[test]
     fn an_error_is_kept_apart_from_the_items_around_it_or_left_to_a_whole_build() {
         let broken = |from: &str, to: &str| after(&[(from, to)]).map(|c| c.broken);
@@ -867,6 +877,11 @@ mod tests {
             assert_eq!(repaired.broken, 0);
             let elsewhere = wrong.replace("one() }", "two() }");
             assert_eq!(edited(&wrong, &elsewhere, true).unwrap().broken, 0);
+        }
+        let read_on = BEFORE.replace("struct S { a: u32 }", "struct S<T: Copy< { a: u32 }");
+        let (blamed, repaired) = (read_on.replace("impl S {", "impl S  {"), read_on.replace("impl S {", "impl T {"));
+        for (from, to) in [(&read_on, &repaired), (&blamed, &read_on)] {
+            assert_eq!(edited(from, to, true).map_or(errors(to), |c| c.broken), errors(to));
         }
         let stray = BEFORE.replace("test \"a\"", "}\ntest \"a\"");
         let endless = "@a\nimpl A {\n    \"\n    fn a() {}\n}\nfn b() {}\n";
