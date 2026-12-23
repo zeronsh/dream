@@ -102,7 +102,8 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, blind: bool) -> Optio
     }
     let size = |b: Block| f.blocks[b].insts.len() + 1;
     let limit = lp.blocks.iter().map(|b| size(*b)).sum::<usize>() * 2 + MAX_GROWTH;
-    let (mut done, mut total, mut decided) = (0, 0, 0);
+    let (mut done, mut total) = (0, 0);
+    let mut decided = vec![];
     while done < x.nodes.len() {
         let (b, head, env) = (x.nodes[done].block, x.nodes[done].head, x.nodes[done].env.clone());
         total += size(b);
@@ -116,7 +117,9 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, blind: bool) -> Optio
             },
             _ => (None, false),
         };
-        decided += open as usize;
+        if open {
+            decided.push(done);
+        }
         let outs = chosen.map_or_else(|| targets(f, b), |t| vec![t]);
         let succ = outs.into_iter().map(|t| loops.contains(l, t.block).then(|| {
             let env = x.enter(t, &learned(f, &tracked, b, t, &env));
@@ -126,12 +129,28 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, blind: bool) -> Optio
         done += 1;
     }
     let heads = x.nodes.iter().filter(|n| n.block == h).count();
-    if decided == 0 || !(2..=MAX_ENTRIES).contains(&heads) {
+    if !(2..=MAX_ENTRIES).contains(&heads) || !decided.iter().any(|k| comes_back(&x.nodes, *k)) {
         return None;
     }
     let depth = nesting(&x.nodes, &entries)?;
     let before = lp.blocks.iter().map(|b| loops.depth(*b)).max().unwrap() + 1 - lp.depth;
     Some(Plan { nodes: x.nodes, entries, extra_depth: depth.saturating_sub(before) })
+}
+
+fn comes_back(nodes: &[Node], from: usize) -> bool {
+    let mut seen = BitSet::new(nodes.len());
+    let mut open = vec![from];
+    while let Some(k) = open.pop() {
+        for next in nodes[k].succ.iter().flatten() {
+            if *next == from {
+                return true;
+            }
+            if seen.insert(*next) {
+                open.push(*next);
+            }
+        }
+    }
+    false
 }
 
 fn equality(f: &Function, b: Block) -> Option<(Value, u64, Block)> {
