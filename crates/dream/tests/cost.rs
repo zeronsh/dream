@@ -24,6 +24,13 @@ const SIZES: [(&str, &str, u64); 11] = [
     ("apps/dfd/main", "--small", 660_000),
     ("apps/djq/main", "--small", 874_000),
 ];
+const TURNS: [u64; 2] = [1_000, 21_000];
+const SCRIPTS: [(&str, &str, f64); 4] = [
+    ("integers", "let s = 0; for (let i = 0; i < TURNS; i++) { s = (s + (i ^ (i >> 3))) | 0; if (s < 0) s = 1; }", 84.0),
+    ("truth", "let s = 0, a = [1, 0, 2, 0]; for (let i = 0; i < TURNS; i++) { const x = a[i & 3]; if (x) s += x; }", 82.0),
+    ("fields", "const p = { x: 1, y: 2 }; for (let i = 0; i < TURNS; i++) { p.x = p.y + i; p.y = p.x - i; }", 113.0),
+    ("methods", "class P { constructor() { this.n = 0; } add(x) { this.n += x; return this; } } const p = new P(); for (let i = 0; i < TURNS; i++) p.add(i).add(1);", 180.0),
+];
 const TRACE_ME: i64 = 0;
 const PEEK_TEXT: i64 = 1;
 const PEEK_USER: i64 = 3;
@@ -170,4 +177,30 @@ fn programs_do_not_grow() {
     let table = format!("{:<35} {:>9} {:>9}\n{}", "bytes of a program", "used", "allowed", table.join("\n"));
     println!("{table}");
     assert!(rows.iter().all(|r| !r.1), "a program has another size than tests/cost.rs allows\n{table}");
+}
+
+#[test]
+#[cfg_attr(not(all(target_arch = "x86_64", target_os = "linux")), ignore = "steps through x86-64 code")]
+fn handlers_of_an_interpreter_stay_short() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ember = dir.join("ember");
+    let built = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--release", "--no-cache", "-o"]).arg(&ember).arg(root.join("apps/ember/main.dream")).output().unwrap();
+    assert!(built.status.success(), "ember does not compile\n{}", String::from_utf8_lossy(&built.stderr));
+    let rows = par_map(SCRIPTS.len(), 1, |i| {
+        let (name, text, budget) = SCRIPTS[i];
+        let [few, many] = TURNS.map(|n| {
+            let script = dir.join(format!("{name}{n}.js"));
+            std::fs::write(&script, format!("function run() {{ {} }}\nrun();\n", text.replace("TURNS", &n.to_string()))).unwrap();
+            instructions(&ember, script.to_str().unwrap(), 0, 0)
+        });
+        let used = (many - few) as f64 / (TURNS[1] - TURNS[0]) as f64;
+        let verdict = if used > budget { "MORE" } else if used < budget * LEAST_OF_BUDGET { "much less: lower its budget" } else { "" };
+        (format!("{name:<26} {used:>9.1} {budget:>9.1} {verdict}"), !verdict.is_empty())
+    });
+    let table: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    let table = format!("{:<26} {:>9} {:>9}\n{}", "instructions a turn", "used", "allowed", table.join("\n"));
+    println!("{table}");
+    assert!(rows.iter().all(|r| !r.1), "a script in ember executes another number of instructions than tests/cost.rs allows\n{table}");
 }
