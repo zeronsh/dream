@@ -65,6 +65,10 @@ pub fn convert(e: &mut Emit, parts: Parts, o: CastOp, to: Type, lanes: u32) -> P
 
 pub fn float_to_narrow_int(e: &mut Emit, parts: Parts, to: Type, ints: u32, signed: bool) -> Parts {
     let bits = to.scalar_bits();
+    if parts.iter().all(|x| floats::span(e.f, *x).holds(signed, bits)) {
+        let y = convert(e, parts, CastOp::FpToSi, Type::I32, ints);
+        return truncate(e, y, to);
+    }
     let (lo, hi) = if signed { (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1) } else { (0, (1i64 << bits) - 1) };
     let ty = Type::I32.vec(ints);
     let (lo, hi) = (e.vconst(ty, splat_bytes(Type::I32, ints, lo)), e.vconst(ty, splat_bytes(Type::I32, ints, hi)));

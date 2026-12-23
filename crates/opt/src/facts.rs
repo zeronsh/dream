@@ -468,6 +468,14 @@ pub fn transfer(f: &Function, op: &Inst, ty: Type, at: impl Fn(Value) -> Fact) -
         Inst::Bin(o, a, b) => Fact::bin(o, ty, &at(a), &at(b)),
         Inst::Un(UnOp::MoveMask, a) => Fact::unsigned(ty, 0, mask(f.ty(a).lanes())),
         Inst::Un(o, a) => Fact::un(o, ty, &at(a)),
+        Inst::Cast(o @ (CastOp::FpToSi | CastOp::FpToUi), _, a) => {
+            let signed = o == CastOp::FpToSi;
+            match floats::span(f, a).whole(signed, ty.scalar_bits()) {
+                Some((lo, hi)) if signed => Fact::signed(ty, lo, hi),
+                Some((lo, hi)) => Fact::unsigned(ty, lo as u64, hi as u64),
+                None => Fact::top(ty),
+            }
+        }
         Inst::Cast(o, _, a) => Fact::cast(o, f.ty(a), ty, &at(a)),
         Inst::Select(c, a, b) => match at(c).as_const() {
             Some(0) => at(b),

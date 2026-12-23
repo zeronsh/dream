@@ -1309,7 +1309,9 @@ impl Isel<'_, X64> {
         let mut x = self.reg(a);
         let mut from = from;
         let bits = to.scalar_bits();
-        if from == Type::F32 && bits == 32 {
+        let known = floats::span(self.f, a);
+        let direct = if signed { known.holds(true, bits) || bits >= 32 && known.below(bits) } else { known.holds(false, bits.min(63)) };
+        if from == Type::F32 && bits == 32 && !direct {
             let t = self.vec(8);
             self.v3(vop::VCVTSS2SD, 16, t, x, x);
             x = t;
@@ -1328,6 +1330,9 @@ impl Isel<'_, X64> {
                 self.push_vrm(MInst { vop: pick(vop::VUCOMISS, vop::VUCOMISD), ..MInst::new(Op::VCmp, 16) }, &[], &[Opnd::reg(x)], Src::R(hi));
             }
             return self.setcc(Cond::Ae as u8, d);
+        }
+        if direct {
+            return self.v2(cvtt.wide_if(bits == 64 || !signed && bits == 32), 16, d, x);
         }
         if !signed {
             let z = self.constant(Remat::Zero, 16);
@@ -1513,6 +1518,7 @@ impl Isel<'_, X64> {
                 }
             }
             CastOp::FpTrunc => self.narrow(r, to, a, vop::VCVTPD2PS),
+            CastOp::FpToSi if to.scalar() == Type::I32 && floats::span(self.f, a).below(32) => self.convert_or_least(r, a),
             CastOp::FpToSi if from.scalar() == Type::F32 && to.scalar() == Type::I32 => {
                 let lim = self.splat_bytes(&2147483648f32.to_le_bytes(), w);
                 for k in 0..parts {

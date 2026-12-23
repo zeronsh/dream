@@ -82,6 +82,9 @@ const FLOAT: &[&str] = &[
     "fadd f f", "fsub f f", "fadd f fneg g", "fsub f fneg g", "fneg fneg f", "fabs fneg f", "fabs fabs f", "fneg fsub f g", "fmin f f", "fmax f g", "fneg fabs f", "fsqrt fabs f", "@N kf",
     "sel olt.B f g f g", "sel olt.B f g g f", "sel ogt.B f g f g", "sel ogt.B f g g f", "sel @F f g f g", "sel @F f g g f", "sel ole.B f g f g", "sel x f g", "sel x sel x f g h", "sel @F f 0f f fneg f",
     "fptrunc.G fpext.F gg", "fpext.F fptrunc.G ff", "fptosi.T fpext.F gg", "fptoui.T kf", "fptosi.T kf",
+    "smax smin fptosi.T f 100 0", "smin smax fptosi.T f 3 100", "smax smin fptosi.T f 7 9", "smax smin fptosi.T f 100 -3", "sel slt fptosi.T f 0 0 smin fptosi.T f 100", "sel sgt fptosi.T f 9 9 smax fptosi.T f 1", "sel slt fptosi.T f 0 0 smin fptosi.T f -2",
+    "fptosi.T fmin fmax f 0f kf", "fptoui.T fmin fmax f 0f kf", "fptosi.T fmax fmin f kf kg", "fptoui.T fmax fmin f kf kg", "fptosi.T fmin f kf", "fptoui.T fmin f kf", "fptosi.T fmin kf f", "fptosi.T fmax f kf", "fptoui.T fmax f 0f",
+    "fptoui.T fmul fmin fmax f 0f 1f kf", "fptosi.T fadd fmul fmin fmax f -1f 1f kf half", "fptosi.T sel x fmin f kf kg", "fptosi.T fneg fmin fmax f kf kg", "fptosi.T fabs fmin fmax f kf kg", "fptoui.T ffloor fmin fmax f 0f kf",
     "@F f f", "@F f g", "@F f kf", "@F kf kg", "@F f 0f",
 ];
 

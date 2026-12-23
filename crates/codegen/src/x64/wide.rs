@@ -970,6 +970,10 @@ impl Isel<'_, X64> {
             (CastOp::UiToFp, Type::I64, Type::F64) => converted(self, VCVTUQQ2PD, w),
             (CastOp::FpExt, ..) => converted(self, VCVTPS2PD, w),
             (CastOp::FpTrunc, ..) => converted(self, VCVTPD2PS, fw),
+            (CastOp::FpToSi, _, Type::I32) if floats::span(self.f, a).below(32) => {
+                let (d, x) = (self.reg(r), self.reg(a));
+                self.v2(if fb == 8 { VCVTTPD2DQ } else { VCVTTPS2DQ }, fw, d, x);
+            }
             (CastOp::FpToSi, _, Type::I32) => {
                 let double = fb == 8;
                 let (d, x) = (self.reg(r), self.reg(a));

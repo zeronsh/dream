@@ -2,6 +2,7 @@
 pub mod build;
 pub mod cfg;
 pub mod edit;
+pub mod floats;
 pub mod foreign;
 pub mod legalize;
 pub mod parse;

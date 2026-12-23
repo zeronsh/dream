@@ -178,10 +178,13 @@ impl Simplifier<'_> {
                 if a == b {
                     return Some(a);
                 }
-                let (fa, fb) = (self.known(a)?, self.known(b)?);
-                let less = Fact::compare(if matches!(o, SMin | SMax) { Cc::Sle } else { Cc::Ule }, &fa, &fb)?;
-                let min = matches!(o, SMin | UMin);
-                Some(if less == min { a } else { b })
+                if let (Some(fa), Some(fb)) = (self.known(a), self.known(b))
+                    && let Some(less) = Fact::compare(if matches!(o, SMin | SMax) { Cc::Sle } else { Cc::Ule }, &fa, &fb)
+                {
+                    let min = matches!(o, SMin | UMin);
+                    return Some(if less == min { a } else { b });
+                }
+                self.converted_between(o, a, b, ty)
             }
             SAddSat | SSubSat | UAddSat | USubSat => {
                 if kb == Some(0) {
@@ -1369,6 +1372,7 @@ impl Simplifier<'_> {
                 Inst::Cast(FpExt, _, x) => Some(x),
                 _ => None,
             },
+            FpToUi if to.scalar_bits() >= 32 && floats::span(&self.f, a).holds(true, to.scalar_bits()) && floats::span(&self.f, a).lo > -1.0 => Some(self.cast(FpToSi, to, a)),
             FpExt | FpToSi | FpToUi | Bitcast => None,
         }
     }
@@ -1766,6 +1770,27 @@ impl Simplifier<'_> {
         None
     }
 
+    fn converted_between(&mut self, o: BinOp, a: Value, b: Value, ty: Type) -> Option<Value> {
+        use BinOp::*;
+        let outer = self.k(b)?;
+        let (whole, lo, hi) = match (o, self.def(a)) {
+            (SMax, Inst::Bin(SMin, w, hi)) if self.single(a) => (w, outer, self.k(hi)?),
+            (SMin, Inst::Bin(SMax, w, lo)) if self.single(a) => (w, self.k(lo)?, outer),
+            _ => return None,
+        };
+        let Inst::Cast(CastOp::FpToSi, _, x) = self.def(whole) else { return None };
+        let from = self.f.ty(x);
+        let exact = if from.scalar() == Type::F32 { 1 << 24 } else { 1 << 53 };
+        if !self.single(whole) || lo > hi || hi >= exact || hi >> (ty.scalar_bits() - 1) != 0 {
+            return None;
+        }
+        let float = |k: u64| if from.scalar() == Type::F32 { (k as f32).to_bits() as u64 } else { (k as f64).to_bits() };
+        let (lo, hi) = (self.konst(from, float(lo)), self.konst(from, float(hi)));
+        let x = self.bin(FMax, x, lo);
+        let x = self.bin(FMin, x, hi);
+        Some(self.cast(CastOp::FpToSi, ty, x))
+    }
+
     fn select_compare(&mut self, cc: Cc, x: Value, y: Value, a: Value, b: Value, ty: Type) -> Option<Value> {
         use BinOp::*;
         let m = mask(ty.scalar_bits());
@@ -1795,6 +1820,15 @@ impl Simplifier<'_> {
             return Some(self.bin(when_second, x, y));
         }
         if let Some(k) = self.k(y) {
+            if matches!(cc, Cc::Slt | Cc::Sgt)
+                && let (o, beyond, inner) = if cc == Cc::Slt { (SMax, SMin, Cc::Sge) } else { (SMin, SMax, Cc::Sle) }
+                && let Inst::Bin(p, z, far) = self.def(b)
+                && (p, z, self.k(a)) == (beyond, x, Some(k))
+                && let Some(far) = self.k(far)
+                && fold::cmp(inner, ty, far, k)
+            {
+                return Some(self.bin(o, b, a));
+            }
             let near = match cc {
                 Cc::Slt | Cc::Ult => k.wrapping_sub(1) & m,
                 Cc::Sgt | Cc::Ugt => k.wrapping_add(1) & m,
