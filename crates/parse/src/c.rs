@@ -235,13 +235,17 @@ impl Parser<'_> {
         self.ast.tys.push(Ty { kind: TyKind::Path(Path { segs: List::new(start, 1), span }), span })
     }
 
+    fn is_optional(&self, attrs: List<Attr>) -> bool {
+        self.ast.attrs[attrs].iter().any(|a| a.name.sym == sym::OPTIONAL)
+    }
     fn symbol(&mut self, attrs: List<Attr>, name: Name, library: Library) -> Symbol {
         let given = self.ast.attrs[attrs].iter().find(|a| a.name.sym == sym::SYMBOL).copied();
         let given = given.and_then(|a| match self.ast.expr_lists[a.args] {
             [e] => if let ExprKind::Str(s) = self.ast.exprs[e].kind { Some(s) } else { None },
             _ => None,
         });
-        Symbol::intern(&format!("{}@{}", given.unwrap_or(name.sym), library.name))
+        let may_miss = if self.is_optional(attrs) { "?" } else { "" };
+        Symbol::intern(&format!("{}@{}{may_miss}", given.unwrap_or(name.sym), library.name))
     }
 
     pub(crate) fn foreign_fn_ty(&mut self) -> R<TyKind> {
@@ -265,11 +269,34 @@ impl Parser<'_> {
                 _ => p.ty,
             });
         }
+        let t = self.type_of_c_function(given, ret, s);
+        Ok(self.ast.tys[t].kind)
+    }
+    fn type_of_c_function(&mut self, given: Vec<TyId>, ret: TyId, s: Span) -> TyId {
         let given = self.ast.ty_lists.extend(given);
         let given = self.ast.tys.push(Ty { kind: TyKind::Tuple(given), span: s });
         let ret = if ret.is_some() { ret } else { self.ast.tys.push(Ty { kind: TyKind::Tuple(List::EMPTY), span: s }) };
-        let t = self.made_ty(at_home("Function", C), &[given, ret], s);
-        Ok(self.ast.tys[t].kind)
+        self.made_ty(at_home("Function", C), &[given, ret], s)
+    }
+    fn function_that_may_miss(&mut self, name: Name, symbol: Symbol, given: &[(Name, Given)], written: &[Param], result: TyId) -> R<(Name, ItemKind)> {
+        let mut tys = vec![];
+        for ((at, how), p) in given.iter().zip(written) {
+            tys.push(match (how, self.ast.tys[p.ty].kind) {
+                (Given::Value, _) => p.ty,
+                (Given::Changed, _) => self.made_ty(sym::PTR, &[p.ty], at.span),
+                (Given::Address, TyKind::View(inner)) => self.made_ty(sym::PTR, &[inner], at.span),
+                _ => return self.err("E0017", at.span, "a function that may be missing is called through its address, which takes only what C has: write `ptr<T>` for memory and `foreign fn(..)` for a callback"),
+            });
+        }
+        let s = name.span;
+        let function = self.type_of_c_function(tys, result, s);
+        let ret = self.made_ty(at_home("Option", "std.option"), &[function], s);
+        let symbol = self.made(ExprKind::Str(symbol), s);
+        let place = self.made_call(at_home("foreign_place", INTRINSICS), &[(Mode::Read, symbol)], s);
+        let found = self.made_call(at_home("found", C), &[(Mode::Read, place)], s);
+        let body = self.made_block(vec![], found, s);
+        let decl = FnDecl { flavor: FnFlavor::Normal, generics: Generics::default(), params: List::EMPTY, ret, from: List::EMPTY, needs: List::EMPTY, fails: List::EMPTY, requires: List::EMPTY, ensures: List::EMPTY, body, body_tokens: TokenRange::default() };
+        Ok((name, ItemKind::Fn(decl)))
     }
 
     fn foreign_fn(&mut self, library: Library, attrs: List<Attr>) -> R<(Name, ItemKind)> {
@@ -417,6 +444,10 @@ impl Parser<'_> {
         if let Some(why) = refused.filter(|_| waits) {
             return self.err("E0017", name.span, format!("`{}` {why}, so it cannot run beside the other tasks: leave out `needs Io`", name.sym));
         }
+        let is_optional = self.is_optional(attrs);
+        if is_optional && (variadic.is_some() || !(failures.is_empty() && requires.is_empty() && ensures.is_empty())) {
+            return self.err("E0017", name.span, format!("`{}` may be missing, so its name gives its address or `None`: it takes no `...` and has no clauses", name.sym));
+        }
         if self.as_written {
             let params = self.ast.params.extend(written);
             let fails = self.ast.ty_lists.extend(failures.iter().map(|f| f.ty).collect::<Vec<_>>());
@@ -424,6 +455,9 @@ impl Parser<'_> {
             let ensures = self.ast.expr_lists.extend(ensures);
             let needs = needs.unwrap_or(List::EMPTY);
             return Ok((name, ItemKind::Fn(FnDecl { flavor: FnFlavor::Normal, generics, params, ret: result, from, needs, fails, requires, ensures, body: ExprId::NONE, body_tokens: TokenRange::default() })));
+        }
+        if is_optional {
+            return self.function_that_may_miss(name, symbol, &given, &written, result);
         }
         let (ret, body) = self.crossing(name, symbol, &given, variadic, waits, &outs, result, &failures);
         let from = if ret.is_some() { from } else { List::EMPTY };

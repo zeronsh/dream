@@ -22,6 +22,7 @@ const LIBRARY: u32 = 6;
 const NO_UNDEFINED_DYNAMIC_TWO_LEVEL: u32 = 0x85;
 const POSITION_INDEPENDENT: u32 = 0x20_0000;
 const NO_REEXPORTED_LIBRARIES: u32 = 0x10_0000;
+const NEVER_UNLOADED: u32 = 0x80_0000;
 
 const LC_SYMTAB: u32 = 0x2;
 const LC_DYSYMTAB: u32 = 0xb;
@@ -518,7 +519,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
 
     let mut image = vec![0u8; file.next as usize];
     let mut start = vec![];
-    words(&mut start, &[MAGIC, CPU_ARM64, 0, if is_library { LIBRARY } else { EXECUTE }, (segments.len() + 8 + imports.libraries.len() + p.needs.search.len()) as u32, commands_size as u32, NO_UNDEFINED_DYNAMIC_TWO_LEVEL | if is_library { NO_REEXPORTED_LIBRARIES } else { POSITION_INDEPENDENT }, 0]);
+    words(&mut start, &[MAGIC, CPU_ARM64, 0, if is_library { LIBRARY } else { EXECUTE }, (segments.len() + 8 + imports.libraries.len() + p.needs.search.len()) as u32, commands_size as u32, NO_UNDEFINED_DYNAMIC_TWO_LEVEL | if is_library { NO_REEXPORTED_LIBRARIES | NEVER_UNLOADED } else { POSITION_INDEPENDENT }, 0]);
     start.extend(header);
     image[..start.len()].copy_from_slice(&start);
 

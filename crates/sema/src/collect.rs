@@ -271,6 +271,9 @@ impl<'a> Collector<'a> {
             if name == sym::PACKED && !of_c(sym::C_STRUCT) {
                 self.complain(d, Diag::error("E0104", at.name.span, "only a `struct` in a `foreign` block can be `@packed`"));
             }
+            if name == sym::OPTIONAL && !of_c(sym::C_IMPORT) {
+                self.complain(d, Diag::error("E0104", at.name.span, "only a function in a `foreign` block can be `@optional`"));
+            }
             if name == sym::SYMBOL && !matches!(a.expr_lists[at.args], [e] if matches!(a.exprs[e].kind, ExprKind::Str(_))) {
                 self.complain(d, Diag::error("E0104", at.span, "`@symbol` takes the name that C knows, as in `@symbol(\"compress2\")`"));
             }
