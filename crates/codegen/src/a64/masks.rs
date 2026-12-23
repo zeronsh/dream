@@ -1,6 +1,5 @@
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::build::Builder;
-use dream_ir::cfg::Cfg;
 use dream_ir::*;
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -12,8 +11,9 @@ const STEPS: u32 = 64;
 enum Role {
     Moved(Value),
     Cleared(Value),
-    Flipped(Value),
     Kept(Value, i64),
+    Flipped(Value, i64),
+    Paired(BinOp, Value, Value),
     Joined,
 }
 #[derive(Clone, Copy)]
@@ -52,13 +52,12 @@ fn first_bits(lanes: u32) -> i64 {
     let step = 64 / lanes;
     (0..lanes).fold(0u64, |m, k| m | 1 << (k * step)) as i64
 }
-
-fn chosen_lanes(lanes: u32, chosen: i64, single: bool) -> i64 {
+fn is_set_of(k: i64, lanes: u32) -> bool {
+    k & !every_lane(lanes) == 0
+}
+fn spread_set(k: i64, lanes: u32) -> i64 {
     let step = 64 / lanes;
-    let one = if single { 1 } else { u64::MAX >> (64 - step) };
-    (0..lanes)
-        .filter(|k| chosen >> k & 1 != 0)
-        .fold(0, |m, k| m | one << (k * step)) as i64
+    (0..lanes).filter(|l| k >> l & 1 != 0).fold(0u64, |m, l| m | u64::MAX >> (64 - step) << (l * step)) as i64
 }
 
 fn lowered_by_one(f: &Function, v: Value) -> Option<Value> {
@@ -88,6 +87,11 @@ fn passed(f: &Function, t: Target) -> impl Iterator<Item = (Value, Value)> + '_ 
         .iter()
         .copied()
         .zip(args.iter().copied())
+}
+
+fn paired(masks: &FxHashMap<Value, Mask>, o: BinOp, x: Value, y: Value) -> Option<Mask> {
+    let (a, b) = (masks.get(&x)?, masks.get(&y)?);
+    (a.lanes == b.lanes).then_some(Mask { lanes: a.lanes, role: Role::Paired(o, x, y), single: false })
 }
 
 fn candidates(f: &Function) -> FxHashMap<Value, Mask> {
@@ -124,17 +128,17 @@ fn candidates(f: &Function) -> FxHashMap<Value, Mask> {
                                 });
                             }
                             let k = f.as_iconst(y)?;
-                            let (role, m) = match flipped(f, x) {
-                                Some(of) => (Role::Flipped(of), masks.get(&of).filter(|m| k == every_lane(m.lanes))?),
-                                None => (Role::Kept(x, k), masks.get(&x)?),
-                            };
+                            let of = flipped(f, x);
+                            let m = masks.get(&of.unwrap_or(x)).filter(|m| is_set_of(k, m.lanes))?;
                             Some(Mask {
                                 lanes: m.lanes,
-                                role,
+                                role: of.map_or(Role::Kept(x, k), |of| Role::Flipped(of, k)),
                                 single: false,
                             })
                         })
+                        .or_else(|| paired(&masks, BinOp::And, x, y))
                     }
+                    Inst::Bin(o @ (BinOp::Or | BinOp::Xor), x, y) => paired(&masks, o, x, y),
                     _ => None,
                 };
                 if let Some(m) = found {
@@ -170,7 +174,7 @@ fn keep_whole_webs(f: &Function, masks: &mut FxHashMap<Value, Mask>) {
                 f.operands(&i.op, |v| {
                     if let Some(x) = helped(f, v)
                         && !masks.get(&i.first).is_some_and(
-                            |m| matches!(m.role, Role::Cleared(y) | Role::Flipped(y) if x == y),
+                            |m| matches!(m.role, Role::Cleared(y) | Role::Flipped(y, _) if x == y),
                         )
                     {
                         out.insert(x);
@@ -180,13 +184,16 @@ fn keep_whole_webs(f: &Function, masks: &mut FxHashMap<Value, Mask>) {
                         Inst::Cmp(Cc::Eq | Cc::Ne, x, k) => {
                             x == v
                                 && f.as_iconst(k)
-                                    .is_some_and(|k| k == 0 || k == every_lane(m.lanes))
+                                    .is_some_and(|k| is_set_of(k, m.lanes))
                         }
                         Inst::Un(UnOp::Ctz, _) => nonzero.within(v, b),
-                        Inst::Bin(BinOp::And, ..) => masks
-                            .get(&i.first)
-                            .is_some_and(|m| matches!(m.role, Role::Cleared(x) | Role::Kept(x, _) if x == v)),
-                        _ => helped(f, i.first) == Some(v),
+                        _ if helped(f, i.first) == Some(v) => true,
+                        Inst::Bin(BinOp::And | BinOp::Or | BinOp::Xor, ..) => masks.get(&i.first).is_some_and(|m| match m.role {
+                            Role::Cleared(x) | Role::Kept(x, _) => x == v,
+                            Role::Paired(_, x, y) => x == v || y == v,
+                            _ => false,
+                        }),
+                        _ => false,
                     };
                     if !fine {
                         out.insert(v);
@@ -220,10 +227,10 @@ fn keep_whole_webs(f: &Function, masks: &mut FxHashMap<Value, Mask>) {
         }
         out.extend(&f.blocks[Function::ENTRY].params);
         for (v, m) in masks.iter() {
+            let whole = |x: Value| masks.get(&x).is_some_and(|x| x.lanes == m.lanes);
             let from = match m.role {
-                Role::Cleared(x) | Role::Flipped(x) | Role::Kept(x, _) => {
-                    masks.get(&x).is_some_and(|x| x.lanes == m.lanes)
-                }
+                Role::Cleared(x) | Role::Kept(x, _) | Role::Flipped(x, _) => whole(x),
+                Role::Paired(_, x, y) => whole(x) && whole(y),
                 _ => true,
             };
             if !from {
@@ -239,26 +246,16 @@ fn keep_whole_webs(f: &Function, masks: &mut FxHashMap<Value, Mask>) {
 }
 
 fn spread_single(f: &Function, masks: &mut FxHashMap<Value, Mask>) {
-    let mut linked: Vec<(Value, Value)> = masks
-        .iter()
-        .filter_map(|(v, m)| {
-            if let Role::Cleared(x) = m.role {
-                Some((*v, x))
-            } else {
-                None
-            }
-        })
-        .collect();
-    let mut flips: Vec<(Value, Value)> = masks
-        .iter()
-        .filter_map(|(v, m)| {
-            if let Role::Flipped(x) | Role::Kept(x, _) = m.role {
-                Some((*v, x))
-            } else {
-                None
-            }
-        })
-        .collect();
+    let mut linked: Vec<(Value, Value)> = vec![];
+    let mut flips: Vec<(Value, Value)> = vec![];
+    for (v, m) in masks.iter() {
+        match m.role {
+            Role::Cleared(x) => linked.push((*v, x)),
+            Role::Paired(_, x, y) => linked.extend([(*v, x), (*v, y)]),
+            Role::Kept(x, _) | Role::Flipped(x, _) => flips.push((*v, x)),
+            _ => {}
+        }
+    }
     linked.sort_unstable();
     flips.sort_unstable();
     for b in f.blocks.ids() {
@@ -289,7 +286,6 @@ fn spread_single(f: &Function, masks: &mut FxHashMap<Value, Mask>) {
 
 struct Nonzero<'a> {
     f: &'a Function,
-    cfg: Cfg,
     before: FxHashMap<Block, Vec<Block>>,
     left: Cell<u32>,
 }
@@ -301,27 +297,13 @@ impl<'a> Nonzero<'a> {
         }
         Nonzero {
             f,
-            cfg: Cfg::compute(f),
             before,
             left: Cell::new(0),
         }
     }
     fn within(&self, v: Value, b: Block) -> bool {
         self.left.set(STEPS);
-        self.above(v, b) || self.at(v, b)
-    }
-    fn above(&self, v: Value, mut b: Block) -> bool {
-        while b.is_some() && b != Function::ENTRY {
-            if let [p] = self.cfg.preds[b][..] {
-                let mut taken = false;
-                self.f.successors(p, |t| taken |= t.block == b && self.taken(v, p, t));
-                if taken {
-                    return true;
-                }
-            }
-            b = self.cfg.idom[b];
-        }
-        false
+        self.at(v, b)
     }
     fn at(&self, v: Value, b: Block) -> bool {
         let Some(left) = self.left.get().checked_sub(1) else {
@@ -388,13 +370,8 @@ fn rewrite(f: &mut Function, masks: &FxHashMap<Value, Mask>) {
             let new = match op {
                 Inst::Cmp(k, v, z) if let Some(m) = masks.get(&v) => {
                     let k0 = x.f.as_iconst(z).unwrap();
-                    let z = x.i64(if k0 == 0 {
-                        0
-                    } else if m.single {
-                        first_bits(m.lanes)
-                    } else {
-                        -1
-                    });
+                    let set = spread_set(k0, m.lanes);
+                    let z = x.i64(if m.single { set & first_bits(m.lanes) } else { set });
                     Some(Inst::Cmp(k, v, z))
                 }
                 Inst::Un(UnOp::Ctz, v) if let Some(m) = masks.get(&v) => {
@@ -474,20 +451,24 @@ impl Lower for Builder<'_> {
                 }
                 self.cast(CastOp::Bitcast, Type::I64, v)
             }
-            Role::Flipped(x) => {
-                if !m.single {
+            Role::Kept(x, k) | Role::Flipped(x, k) => {
+                let flips = matches!(m.role, Role::Flipped(..));
+                let set = spread_set(k, m.lanes);
+                if !m.single && set == -1 && flips {
                     return Some(Inst::Un(UnOp::Not, x));
                 }
-                self.un(UnOp::Not, x)
+                let x = if flips { self.un(UnOp::Not, x) } else { x };
+                let set = self.i64(set);
+                if !m.single {
+                    return Some(Inst::Bin(BinOp::And, x, set));
+                }
+                if self.f.as_iconst(set) == Some(-1) { x } else { self.bin(BinOp::And, x, set) }
             }
+            Role::Paired(o, x, y) => return Some(Inst::Bin(o, x, y)),
             Role::Cleared(x) => {
                 let one = self.i64(-1);
                 let less = self.bin(BinOp::Add, x, one);
                 return Some(Inst::Bin(BinOp::And, x, less));
-            }
-            Role::Kept(x, chosen) => {
-                let k = self.i64(chosen_lanes(m.lanes, chosen, m.single));
-                return Some(Inst::Bin(BinOp::And, x, k));
             }
             Role::Joined => unreachable!(),
         };

@@ -1096,6 +1096,73 @@ fn masks_put_together_and_counted() {
 }
 
 #[test]
+fn masks_of_which_some_lanes_count() {
+    let mut looked = 0;
+    for seed in 0..600 {
+        let r = &mut Rng::new(seed);
+        let (one, lanes) = [("i8", 16u32), ("i8", 8), ("i16", 8), ("i32", 4), ("i64", 2), ("f32", 4)][r.below(6)];
+        let every = (1i64 << lanes) - 1;
+        let set = |r: &mut Rng| [every, every >> 2, r.below(1 << lanes.min(15)) as i64 & every, 1, every & !1][r.below(5)];
+        let mut body = String::new();
+        let mut n = 40;
+        let mut known: Vec<u32> = vec![];
+        for k in 0..3 {
+            let how = if one == "f32" { "fcmp.olt" } else { ["cmp.eq", "cmp.slt", "cmp.ne"][r.below(3)] };
+            body += &format!("  v{} = {how} v{}, v{}\n  v{} = movemask v{}\n", n, 10 + k, 10 + (k + 1) % 3, n + 1, n);
+            known.push(n + 1);
+            n += 2;
+        }
+        for _ in 0..r.below(5) {
+            let x = known[r.below(known.len())];
+            let y = known[r.below(known.len())];
+            match r.below(6) {
+                0 | 1 => body += &format!("  v{} = iconst.i32 {}\n  v{} = and v{x}, v{}\n", n, set(r), n + 2, n),
+                2 => body += &format!("  v{} = not v{x}\n  v{} = iconst.i32 {}\n  v{} = and v{}, v{}\n", n, n + 1, set(r), n + 2, n, n + 1),
+                k => body += &format!("  v{} = {} v{x}, v{y}\n", n + 2, ["and", "or", "xor"][k - 3]),
+            }
+            known.push(n + 2);
+            n += 3;
+        }
+        let (last, other) = (known[known.len() - 1], known[r.below(known.len())]);
+        body += &format!("  v{} = iconst.i32 {}\n  v{} = cmp.{} v{other}, v{}\n  v30 = zext.i64 v{}\n", n, if r.chance(50) { set(r) } else { 0 }, n + 1, ["eq", "ne"][r.below(2)], n, n + 1);
+        let counts = if r.chance(10) { format!("  v29 = zext.i64 v{last}\n  v31 = add v30, v29\n") } else { "  v31 = or v30, v30\n".into() };
+        let text = format!(
+            "func @f(v0: ptr) -> i64 export {{
+b0:
+  v10 = load.{one}x{lanes} v0 + 0 align 8
+  v11 = load.{one}x{lanes} v0 + 16 align 8
+  v12 = load.{one}x{lanes} v0 + 32 align 8
+  v13 = iconst.i32 0
+  v14 = iconst.i32 1
+  v15 = iconst.i64 37
+{body}{counts}  jump b1(v{last}, v31)
+b1(v16: i32, v17: i64):
+  v18 = cmp.ne v16, v13
+  br v18, b2, b3
+b2:
+  v19 = ctz v16
+  v20 = zext.i64 v19
+  v21 = mul v17, v15
+  v22 = add v21, v20
+  v23 = sub v16, v14
+  v24 = and v16, v23
+  jump b1(v24, v22)
+b3:
+  ret v17
+}}
+"
+        );
+        let m = parse::parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        valid(&m);
+        for _ in 0..3 {
+            let mem: Vec<u8> = (0..96).map(|k| if one == "f32" { [0, 0, 128, 63 + r.below(2) as u8][k % 4] } else { [0, 1, 255][r.below(3)] }).collect();
+            looked += agree(m.clone(), FuncId(0), mem).is_ok() as usize;
+        }
+    }
+    assert!(looked > 1700, "{looked}");
+}
+
+#[test]
 fn quotients_of_integers() {
     for (from, to) in [(Type::I32.vec(4), Type::F32.vec(4)), (Type::I16.vec(4), Type::F32.vec(4)), (Type::I8.vec(4), Type::F32.vec(4)), (Type::I32.vec(2), Type::F64.vec(2)), (Type::I64.vec(2), Type::F64.vec(2)), (Type::I64.vec(4), Type::F32.vec(4))] {
         patterns("quotients", 60, from, 1, &|b, v, r| {
