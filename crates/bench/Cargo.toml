@@ -6,6 +6,5 @@ publish.workspace = true
 [[bin]]
 name = "dream-bench"
 path = "src/main.rs"
-test = false
 [lints]
 workspace = true
