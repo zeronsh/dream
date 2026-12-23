@@ -1,0 +1,35 @@
+@trusted
+
+use std.c.Foreign
+use std.jni.{Object, enter, jni, keep, new_text, text_from, use_loader_of}
+use std.sync.Atomic
+
+jni! {
+    @name("Host$Hears") interface Hears { fn heard(self, text: str, count: i32) -> String }
+}
+
+pub foreign fn Java_Host_greet(env: usize, class: usize, name: usize, times: i64) -> usize
+    needs Foreign, Alloc
+{
+    enter(env)
+    let name = text_from(env, name)
+    new_text(env, "hello {name}".repeat(times as usize))
+}
+
+pub foreign fn Java_Host_tell(env: usize, class: usize, hears: view Hears, threads: i32) -> i32
+    needs Foreign, Io, Alloc
+{
+    enter(env)
+    use_loader_of(hears)
+    let kept = keep(hears)
+    let good = Atomic.new(0i32)
+    Io.scope(|mut s| {
+        for _ in 0..threads {
+            s.spawn(
+                || for n in 0..100 { if kept.get().heard("{n} é", n) == "{n} é!" { good.add(1) } }
+            )
+        }
+    })
+    kept.release()
+    good.load()
+}

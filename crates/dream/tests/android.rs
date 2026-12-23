@@ -2,13 +2,14 @@
 
 #[path = "common/foreign.rs"]
 mod shared;
+#[path = "common/device.rs"]
+mod device;
 
 use dream_base::par::par_for;
+use device::{Device, TARGETS};
 use shared::*;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-const TARGETS: [(&str, u16); 2] = [("--target=x86_64-android", 62), ("--target=aarch64-android", 183)];
 const MODES: [&[&str]; 3] = [&[], &["-O"], &["-O", "--small"]];
 const PAGE: u64 = 16384;
 const PROGRAMS: [&str; 10] = [
@@ -152,36 +153,24 @@ fn what_a_level_of_android_does_not_have_is_an_error_that_names_the_level() {
     assert!(!o.status.success() && said.contains("Android has no library `crypto` that an app may use"), "{said}");
 }
 
-struct Device {
-    serial: String,
-    folder: String,
-}
+const REFUSED: &str = "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn setuid(user: u32) -> i32\n    fn sethostname(name: ptr<u8>?, len: usize) -> i32\n    fn clock_settime(clock: i32, time: ptr<i64>?) -> i32\n    fn getuid() -> u32\n}\n\npub foreign fn ask() -> i32\n    needs Foreign\n{\n    CALL\n}\n\nfn main()\n    needs Foreign\n{\n    ask()\n}\n";
 
-impl Device {
-    fn given(name: &str) -> Option<Device> {
-        let Ok(serial) = std::env::var("DREAM_ANDROID") else {
-            eprintln!("skipped: DREAM_ANDROID does not name a device that `adb devices` lists");
-            return None;
-        };
-        let device = Device { serial, folder: format!("/data/local/tmp/dream-{name}") };
-        device.shell(&format!("rm -rf {0}; mkdir -p {0}", device.folder));
-        Some(device)
+#[test]
+fn what_ends_an_app_is_an_error_that_names_it() {
+    let cases = [("user", "setuid(0)", "another user", "`setuid`"), ("name", "sethostname(None, 0)", "changes the system", "`sethostname`"), ("clock", "clock_settime(0, None)", "sets the clock", "`clock_settime`")];
+    for (name, call, what, how) in cases {
+        let dir = place(name, &REFUSED.replace("CALL", call));
+        for (target, _) in TARGETS {
+            for mode in MODES {
+                let o = dream(&dir, &[&["build", target, "--accept-assume", "a.dream", "-o", "liba.so"], mode].concat());
+                let said = String::from_utf8_lossy(&o.stderr);
+                assert!(!o.status.success() && ["a.dream:15:", "E0907", what, how].iter().all(|w| said.contains(w)), "{name} {target} {mode:?}: {said}");
+            }
+            good(dream(&dir, &["build", target, "--accept-assume", "a.dream", "-o", "a"]), "a program of the shell may ask");
+        }
     }
-    fn adb(&self, args: &[&str]) -> String {
-        let o = Command::new("adb").args(["-s", &self.serial]).args(args).output().expect("adb is needed");
-        String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned()
-    }
-    fn shell(&self, line: &str) -> String {
-        self.adb(&["shell", line])
-    }
-    fn runs(&self) -> Vec<(&'static str, u16)> {
-        let known = self.shell("getprop ro.product.cpu.abilist64");
-        TARGETS.into_iter().filter(|t| known.contains(if t.1 == 62 { "x86_64" } else { "arm64-v8a" })).collect()
-    }
-    fn send(&self, path: &Path) {
-        self.adb(&["push", path.to_str().unwrap(), &self.folder]);
-        self.shell(&format!("chmod 755 {}/{}", self.folder, path.file_name().unwrap().to_str().unwrap()));
-    }
+    let dir = place("harmless", &REFUSED.replace("CALL", "getuid() as i32"));
+    good(dream(&dir, &["build", TARGETS[0].0, "--accept-assume", "a.dream", "-o", "liba.so"]), "a question about the user");
 }
 
 const SAYS: &str = "fn half(n: i64) -> i64 {\n    if n % 2 == 1 { panic(\"{n} is odd\") }\n    n / 2\n}\n\nfn main(args: [str])\n    needs Out\n{\n    var n = args.len as i64 * 8\n    for _ in 0..5 {\n        Out.println(\"{n}\")\n        n = half(n)\n    }\n}\n";
@@ -217,6 +206,32 @@ fn libraries_run_on_a_device() {
             device.send(&dir.join("use"));
             let said = device.shell(&format!("cd {}; timeout 60 ./use 1 2>&1; echo =$?", device.folder));
             assert_eq!(said, "ok\n=0\n", "{target} {mode:?}");
+        }
+    }
+}
+
+#[test]
+fn java_loads_a_library_on_a_device() {
+    let Some(device) = Device::given("java") else { return };
+    let Ok(tools) = std::env::var("DREAM_ANDROID_TOOLS") else {
+        eprintln!("skipped: DREAM_ANDROID_TOOLS is not the folder with the d8 of the SDK");
+        return;
+    };
+    let dir = folder("java-on-a-device", &repository().join("tests/foreign/android/host"));
+    good(run("javac", &["--release", "11", "Host.java"], &dir), "Host.java");
+    let classes: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.ends_with(".class")).collect();
+    let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
+    good(run(&format!("{tools}/d8"), &[&["--min-api", "29", "--output", "host.jar"], &classes[..]].concat(), &dir), "d8");
+    device.send(&dir.join("host.jar"));
+    for (target, machine) in device.runs() {
+        if machine != if device.shell("getprop ro.product.cpu.abi").contains("x86_64") { 62 } else { 183 } {
+            continue;
+        }
+        for mode in MODES {
+            good(dream(&dir, &[&["build", target, "--accept-assume", "native.dream", "-o", "libnative.so"], mode].concat()), target);
+            device.send(&dir.join("libnative.so"));
+            let said = device.shell(&format!("cd {0}; CLASSPATH=host.jar timeout 60 app_process {0} Host {0}/libnative.so 2>&1; echo =$?", device.folder));
+            assert_eq!(said, "hello Ré 😀hello Ré 😀hello Ré 😀\n400 19800\n.\n=0\n", "{target} {mode:?}");
         }
     }
 }

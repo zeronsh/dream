@@ -1,5 +1,6 @@
 internal std.attached
 internal std.com
+internal std.dex
 internal std.dice
 internal std.dx
 internal std.oledrop
@@ -50,6 +51,7 @@ open std.index
 open std.intrinsics
 open std.io
 open std.iter
+open std.jni
 open std.json
 open std.jsonindex
 open std.keymap

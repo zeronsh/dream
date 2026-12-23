@@ -144,7 +144,7 @@ impl Header<'_> {
 }
 
 pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> String {
-    let exports: Vec<_> = p.of_c().filter_map(|(d, _)| Some((d, Symbol::intern(p.export(d)?.as_str().trim_end_matches(dream_obj::MAY_BE_MISSING))))).collect();
+    let exports: Vec<_> = p.of_c().filter(|(d, _)| !p.is_std(*d)).filter_map(|(d, _)| Some((d, Symbol::intern(p.export(d)?.as_str().trim_end_matches(dream_obj::MAY_BE_MISSING))))).collect();
     let places: Vec<_> = p.of_c().filter_map(|(d, _)| {
         let symbol = p.shown_place(d)?;
         if let TyKind::Ptr(ty) = p.sig(d).ret.kind() { Some((symbol, ty)) } else { None }

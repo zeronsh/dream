@@ -47,7 +47,15 @@ pub fn formed(o: &Options, asts: &[Sheet], sources: &SourceMap) -> Result<Option
     if moves_tasks && !o.target.can_move_tasks() {
         return Err(format!("tasks cannot move between the cores of {} yet: leave `std.cores` out and use `TaskIo`", o.target));
     }
-    Ok(with_form(o, form, moves_tasks))
+    Ok(Options { exports_of_std: exports_of_std(o, form, asts, sources), ..with_form(o, form, moves_tasks) })
+}
+
+fn exports_of_std(o: &Options, form: Form, asts: &[Sheet], sources: &SourceMap) -> &'static [&'static str] {
+    let speaks_java = || asts.iter().any(|a| names(a, &a.root, sources, &["std", "jni"]));
+    match form {
+        Form::Library if o.target.os == Os::Android && speaks_java() => &["JNI_OnLoad"],
+        _ => &[],
+    }
 }
 
 pub fn with_form(o: &Options, form: Form, moves_tasks: bool) -> Options {
@@ -59,8 +67,12 @@ pub fn moves_tasks(asts: &[Sheet], sources: &SourceMap) -> bool {
 }
 
 pub fn names_cores(ast: &Ast, item: ItemId, sources: &SourceMap) -> bool {
+    names(ast, &[item], sources, &["std", "cores"])
+}
+
+fn names(ast: &Ast, items: &[ItemId], sources: &SourceMap, module: &[&str]) -> bool {
     let is_of_std = sources.files.get(ast.file.0.0 as usize).is_some_and(|f| f.module.starts_with("std."));
-    !is_of_std && imports(ast, &[item]).iter().any(|path| path.starts_with(&["std", "cores"]))
+    !is_of_std && imports(ast, items).iter().any(|path| path.starts_with(module))
 }
 
 pub fn libraries(asts: &[Sheet]) -> Vec<Symbol> {
