@@ -1172,10 +1172,27 @@ impl Gen<'_> {
         let v = if self.r.chance(50) {
             self.raw(Inst::FuncAddr(p.id))
         } else {
-            let g = Global { name: format!("fp{}", self.m.globals.len()), data: vec![0; 8], zeroed: 0, align_log2: 3, writable: false, relocs: vec![(0, Sym::Func(p.id), 0)] };
-            let g = self.m.globals.push(g);
-            let a = self.raw(Inst::GlobalAddr(g, 0));
-            self.raw(Inst::Load(Type::PTR, a, 0, Mem::natural(Type::PTR).with(Mem::INVARIANT)))
+            let places = if self.r.chance(50) { self.r.pick(&[2, 4, 8, 32]) } else { 1 };
+            let mut m = Mem::natural(Type::PTR);
+            let mut a = if self.r.chance(30) {
+                let slot = self.b().slot(8 * places, 8);
+                let a = self.raw(Inst::SlotAddr(slot, 0));
+                let to = self.raw(Inst::FuncAddr(p.id));
+                (0..places).for_each(|k| self.eff(Inst::Store(to, a, 8 * k as i32, m)));
+                a
+            } else {
+                m = m.with(Mem::INVARIANT);
+                let relocs = (0..places).map(|k| (8 * k, Sym::Func(p.id), 0)).collect();
+                let g = Global { name: format!("fp{}", self.m.globals.len()), data: vec![0; 8 * places as usize], zeroed: 0, align_log2: 3, writable: false, relocs };
+                let g = self.m.globals.push(g);
+                self.raw(Inst::GlobalAddr(g, 0))
+            };
+            if places > 1 {
+                let (k, most) = (self.val(Type::I64), self.iconst(Type::I64, places as i64 - 1));
+                let index = self.raw(Inst::Bin(BinOp::And, k, most));
+                a = self.raw(Inst::Addr { base: a, index, scale: 8, disp: 0 });
+            }
+            self.raw(Inst::Load(Type::PTR, a, 0, m))
         };
         Callee::Indirect(v, s)
     }
