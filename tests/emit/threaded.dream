@@ -1,0 +1,63 @@
+type Run = static fn(Rest, mut [u64; 256], Rest, u64) -> u64
+
+struct Op { run: Run, a: u8, b: u8, c: u8, k: i32 }
+
+struct Rest {
+    ops: [Op]
+    invariant ops.len > 0
+}
+
+@inline
+fn next(at: Rest, mut r: [u64; 256], code: Rest, limit: u64) -> u64 {
+    let ops = at.ops[1..]
+    if ops.len == 0 { return r[2] }
+    become ops[0].run(Rest { ops }, mut r, code, limit)
+}
+
+fn add(at: Rest, mut r: [u64; 256], code: Rest, limit: u64) -> u64 {
+    let i = at.ops[0]
+    r[i.a as usize] = r[i.b as usize] +% r[i.c as usize]
+    become next(at, mut r, code, limit)
+}
+
+@cold
+@noinline
+fn slow(x: u64, y: u64) -> bool { x.count_ones() < y.count_ones() }
+
+fn less(at: Rest, mut r: [u64; 256], code: Rest, limit: u64) -> u64 {
+    let i = at.ops[0]
+    let (x, y) = (r[i.a as usize], r[i.b as usize])
+    let holds = if x < limit { x < y } else { slow(x, y) }
+    if holds { become code.ops[0].run(code, mut r, code, limit) }
+    become next(at, mut r, code, limit)
+}
+
+fn add_or_ask(at: Rest, mut r: [u64; 256], code: Rest, limit: u64) -> u64 {
+    let i = at.ops[0]
+    let x = r[i.b as usize]
+    r[i.a as usize] = if x < limit { x +% r[i.c as usize] } else { slow(x, limit) as u64 }
+    become next(at, mut r, code, limit)
+}
+
+fn again<const COPY: usize>(at: Rest, mut r: [u64; 256], code: Rest, limit: u64) -> u64 {
+    become next(at, mut r, code, limit)
+}
+
+fn halt(_at: Rest, mut _r: [u64; 256], _code: Rest, _limit: u64) -> u64 { _r[2] }
+
+const PROGRAM: [Op; 6] = [
+    Op { run: add, a: 2, b: 2, c: 1, k: 0 },
+    Op { run: add_or_ask, a: 1, b: 1, c: 3, k: 0 },
+    Op { run: less, a: 2, b: 4, c: 0, k: 0 },
+    Op { run: again<0>, a: 0, b: 0, c: 0, k: 0 },
+    Op { run: again<1>, a: 0, b: 0, c: 0, k: 0 },
+    Op { run: halt, a: 0, b: 0, c: 0, k: 0 },
+]
+
+fn main() {
+    var r = [1u64; 256]
+    r[4] = 5000
+    let all = Rest { ops: PROGRAM }
+    let sum = add(all, mut r, all, 1 << 40)
+    assert sum >= 5000
+}

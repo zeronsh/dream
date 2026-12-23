@@ -16,6 +16,7 @@ pub const IF_CONVERT: Pass = Pass { name: "if-convert", run: |b| if_convert(b, f
 pub const IF_CONVERT_LATE: Pass = Pass { name: "if-convert-late", run: |b| if_convert(b, true) };
 pub const FORM_SWITCHES: Pass = Pass { name: "form-switches", run: form_switches };
 pub const MERGE_TAILS: Pass = Pass { name: "merge-tails", run: merge_tails };
+pub const PART_WAYS: Pass = Pass { name: "part-ways", run: part_ways };
 
 fn invoke_lead(f: &Function, cx: &ModCx, p: Block, to: Block) -> usize {
     match f.blocks[p].term {
@@ -965,18 +966,30 @@ const LONGEST_DECODING: usize = 64;
 fn steering_params(f: &Function, cfg: &Cfg) -> Vec<Value> {
     let mut found = vec![];
     for &b in &cfg.rpo {
-        let Term::Switch { val, cases, .. } = f.blocks[b].term else { continue };
-        if cases.len() < HANDLERS || f.blocks[b].params.is_empty() || f.blocks[b].insts.len() > LONGEST_DECODING {
-            continue;
+        let next = match f.blocks[b].term {
+            Term::Switch { val, cases, .. } if cases.len() >= HANDLERS => val,
+            Term::TailCall(Callee::Indirect(to, _), _) => to,
+            _ => continue,
+        };
+        let mut wanted: Vec<(Value, bool)> = vec![(next, false)];
+        let (mut b, mut seen) = (b, 0);
+        loop {
+            seen += f.blocks[b].insts.len();
+            if seen > LONGEST_DECODING {
+                break;
+            }
+            for &i in f.blocks[b].insts.iter().rev() {
+                let node = f.insts[i];
+                let Some(loaded) = wanted.iter().filter(|w| node.results().any(|r| r == w.0)).map(|w| w.1).reduce(|a, b| a | b) else { continue };
+                let loaded = loaded || matches!(node.op, Inst::Load(..));
+                f.operands(&node.op, |v| wanted.push((v, loaded)));
+            }
+            found.extend(f.blocks[b].params.iter().copied().filter(|p| wanted.contains(&(*p, true))));
+            match cfg.preds[b][..] {
+                [before] if f.blocks[b].params.is_empty() && before != b => b = before,
+                _ => break,
+            }
         }
-        let mut wanted: Vec<(Value, bool)> = vec![(val, false)];
-        for &i in f.blocks[b].insts.iter().rev() {
-            let node = f.insts[i];
-            let Some(loaded) = wanted.iter().filter(|w| node.results().any(|r| r == w.0)).map(|w| w.1).reduce(|a, b| a | b) else { continue };
-            let loaded = loaded || matches!(node.op, Inst::Load(..));
-            f.operands(&node.op, |v| wanted.push((v, loaded)));
-        }
-        found.extend(f.blocks[b].params.iter().copied().filter(|p| wanted.contains(&(*p, true))));
     }
     found
 }
@@ -1096,6 +1109,60 @@ fn merge_tails(body: &mut Body) -> Change {
         f.map_targets(b, |t| Target { block: *merged.get(&t.block).unwrap_or(&t.block), args: t.args });
     }
     Change::Cfg
+}
+
+const LONGEST_REST: usize = 48;
+const MOST_IN_REST: usize = 8;
+
+fn part_ways(body: &mut Body) -> Change {
+    let calls = |f: &Function, b: Block| matches!(f.blocks[b].term, Term::Invoke { .. }) || f.blocks[b].insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(..)));
+    if body.f.sig.conv != Conv::Chain || !body.f.blocks.iter().any(|b| b.cold) {
+        return Change::None;
+    }
+    let cfg = body.cfg();
+    let f = &mut body.f;
+    if cfg.rpo.iter().any(|b| !f.blocks[*b].cold && calls(f, *b)) {
+        return Change::None;
+    }
+    let mut cloner = Cloner::default();
+    let mut changed = false;
+    for &b in &cfg.rpo {
+        let Term::Jump(Target { block: to, args }) = f.blocks[b].term else { continue };
+        if !f.blocks[b].cold || f.blocks[to].cold {
+            continue;
+        }
+        let Some(rest) = rest_from(f, &cfg, to) else { continue };
+        cloner.clear();
+        cloner.region(f, &rest);
+        rest.iter().for_each(|r| f.blocks[cloner.block(*r)].cold = true);
+        f.blocks[b].term = Term::Jump(Target { block: cloner.block(to), args });
+        changed = true;
+    }
+    Change::cfg(changed)
+}
+
+fn rest_from(f: &Function, cfg: &Cfg, to: Block) -> Option<Vec<Block>> {
+    let mut rest = vec![to];
+    let (mut k, mut size) = (0, 0);
+    while k < rest.len() {
+        let b = rest[k];
+        size += f.blocks[b].insts.len();
+        if size > LONGEST_REST || rest.len() > MOST_IN_REST {
+            return None;
+        }
+        let mut forward = true;
+        f.successors(b, |t| {
+            forward &= cfg.place(t.block) > cfg.place(b);
+            if !rest.contains(&t.block) {
+                rest.push(t.block);
+            }
+        });
+        if !forward {
+            return None;
+        }
+        k += 1;
+    }
+    Some(rest)
 }
 
 fn shape_hash(f: &Function, b: Block, home: &[Block]) -> u64 {

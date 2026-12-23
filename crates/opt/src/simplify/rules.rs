@@ -1645,6 +1645,7 @@ impl Simplifier<'_> {
                 }
             }
             Inst::Cast(CastOp::PtrToInt, _, x) if equality && k == 0 => Some(self.cmp_k(cc, x, 0)),
+            Inst::Cast(CastOp::IntToPtr, _, x) if k != 0 => Some(self.cmp_k(cc, x, k)),
             _ => None,
         }
     }

@@ -1,0 +1,48 @@
+sig 0 (ptr, ptr) chain -> i64
+
+func @slow(v0: i64, v1: i64) -> b1 cold {
+b0:
+  v2 = cmp.slt v1, v0
+  ret v2
+}
+
+func @less(v0: ptr, v1: ptr) chain -> i64 export {
+b0:
+  v2 = load.i64 v1 + 0 align 8
+  v3 = load.i64 v1 + 8 align 8
+  v4 = iconst.i64 1000
+  v5 = cmp.ult v2, v4
+  br v5, b1, b2 likely
+b1:
+  v6 = cmp.ult v2, v3
+  jump b3(v6)
+b2 cold:
+  v7 = call @slow(v2, v3)
+  jump b3(v7)
+b3(v8: b1):
+  br v8, b4, b5
+b4:
+  v9 = addr v0 + 8
+  v10 = load.ptr v9 + 0 align 8
+  tailcall v10:sig0(v9, v1)
+b5:
+  v11 = addr v0 + 16
+  v12 = load.ptr v11 + 0 align 8
+  tailcall v12:sig0(v11, v1)
+}
+
+func @an_ordinary_function(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 1000
+  v3 = cmp.ult v0, v2
+  br v3, b1, b2 likely
+b1:
+  v4 = cmp.ult v0, v1
+  jump b3(v4)
+b2 cold:
+  v5 = call @slow(v0, v1)
+  jump b3(v5)
+b3(v6: b1):
+  v7 = zext.i64 v6
+  ret v7
+}

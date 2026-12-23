@@ -30,21 +30,21 @@ fn has_facts(f: &Function) -> bool {
 
 fn run(body: &mut Body) -> Change {
     let f = &body.f;
-    let (mut traps, mut compares) = (false, false);
+    let (mut traps, mut compares) = (false, 0);
     for bd in f.blocks.iter() {
         for &i in &bd.insts {
             traps |= matches!(f.insts[i].op, Inst::Check(..) | Inst::Ck(..) | Inst::Assume(_));
-            compares |= matches!(f.insts[i].op, Inst::Cmp(..));
+            compares += matches!(f.insts[i].op, Inst::Cmp(..)) as u32;
         }
     }
-    if !traps && !compares {
+    if !traps && compares == 0 {
         return Change::None;
     }
     let cfg = body.cfg();
     let sequence = cfg.dominator_order();
     let backward = |b: Block, p: Block| cfg.place(p) >= cfg.place(b);
     let cyclic = cfg.rpo.iter().any(|b| cfg.preds[*b].iter().any(|p| backward(*b, *p)));
-    if !traps && !cyclic || cfg.rpo.iter().any(|b| cfg.preds[*b].iter().any(|p| backward(*b, *p) && !cfg.dominates(*b, *p))) {
+    if !traps && !cyclic && compares < 2 || cfg.rpo.iter().any(|b| cfg.preds[*b].iter().any(|p| backward(*b, *p) && !cfg.dominates(*b, *p))) {
         return Change::None;
     }
     let loops = body.loops();
@@ -83,7 +83,7 @@ fn run(body: &mut Body) -> Change {
         region: BitSet::new(nb),
         undo: vec![],
         links: vec![],
-        heads: vec![NIL; if cyclic || traps { n * 4 } else { 0 }],
+        heads: vec![NIL; n * 4],
         head_undo: vec![],
         budget: 0,
         settled: true,
@@ -808,6 +808,17 @@ impl Ranges<'_> {
         }
         if new != old {
             self.set(v, new);
+            if let Some(Inst::Bin(BinOp::And, x, k)) = self.f.def_inst(v)
+                && let Some(k) = self.f.as_iconst(k)
+                && let (zeros, ones) = (new.zeros & k as u64, new.ones & k as u64)
+                && zeros | ones != 0
+            {
+                let inner = self.fact(x).meet(&Fact::bits(ty, zeros, ones), ty);
+                if inner.is_empty() {
+                    return false;
+                }
+                self.set(x, inner);
+            }
             if let Some(Inst::Cast(CastOp::Zext, _, x)) = self.f.def_inst(v) {
                 let from = self.f.ty(x);
                 if new.umax <= fold::mask(from.scalar_bits()) {

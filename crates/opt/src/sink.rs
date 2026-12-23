@@ -90,7 +90,76 @@ fn run(body: &mut Body) -> Change {
         }
         changed = true;
     }
-    if changed | into_arms(f, &cfg, &loops) { Change::Insts } else { Change::None }
+    if changed | into_arms(f, &cfg, &loops) | into_cold(f, &cfg, &loops) { Change::Insts } else { Change::None }
+}
+
+const LONGEST_WAY: usize = 8;
+
+fn is_quiet_between(f: &Function, cfg: &Cfg, from: Block, to: Block) -> bool {
+    let mut way = vec![to];
+    let mut k = 0;
+    while k < way.len() {
+        for &p in &cfg.preds[way[k]] {
+            if p == from || p != to && way.contains(&p) {
+                continue;
+            }
+            if p == to || way.len() == LONGEST_WAY || f.blocks[p].insts.iter().any(|i| f.insts[*i].op.has_effect()) || matches!(f.blocks[p].term, Term::Invoke { .. }) {
+                return false;
+            }
+            way.push(p);
+        }
+        k += 1;
+    }
+    true
+}
+
+fn into_cold(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
+    if !cfg.rpo.iter().any(|b| f.blocks[*b].cold && cfg.preds[*b].len() > 1) {
+        return false;
+    }
+    let mut used = vec![Place::Nowhere; f.values.len()];
+    let mut uses = vec![0u32; f.values.len()];
+    for &b in &cfg.rpo {
+        let mut note = |v: Value| {
+            used[v.0 as usize] = used[v.0 as usize].and(b);
+            uses[v.0 as usize] += 1;
+        };
+        f.blocks[b].insts.iter().for_each(|i| f.operands(&f.insts[*i].op, &mut note));
+        f.term_operands(&f.blocks[b].term, &mut note);
+    }
+    let mut changed = false;
+    for &b in cfg.rpo.iter().rev() {
+        if f.blocks[b].cold {
+            continue;
+        }
+        let mut settled = matches!(f.blocks[b].term, Term::Invoke { .. });
+        let mut moved: Vec<(InstId, Block)> = vec![];
+        for &i in f.blocks[b].insts.iter().rev() {
+            let node = f.insts[i];
+            if node.count == 1
+                && let Inst::Load(..) | Inst::Cast(..) = node.op
+                && let Place::In(to) = used[node.first.0 as usize]
+                && to != b
+                && f.blocks[to].cold
+                && loops.depth(to) <= loops.depth(b)
+                && could_move(&node.op, settled)
+                && (!matches!(node.op, Inst::Load(..)) || is_quiet_between(f, cfg, b, to))
+            {
+                moved.push((i, to));
+                f.operands(&node.op, |v| {
+                    let k = v.0 as usize;
+                    used[k] = if uses[k] == 1 { Place::In(to) } else { used[k].and(to) };
+                });
+            }
+            settled |= node.op.has_effect();
+        }
+        f.blocks[b].insts.retain(|i| !moved.iter().any(|m| m.0 == *i));
+        for (i, to) in moved {
+            f.blocks[to].insts.insert(0, i);
+            changed = true;
+        }
+    }
+    changed
 }
 
 const MOST_ARMS: usize = 127;

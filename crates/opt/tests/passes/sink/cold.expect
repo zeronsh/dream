@@ -1,0 +1,46 @@
+
+func @find(v0: ptr, v1: i32) -> i64 cold {
+b0:
+  v2 = iconst.i64 9
+  store v2, v0 + 0 align 8
+  ret v2
+}
+
+func @get(v0: ptr, v1: ptr) -> i64 export {
+b0:
+  v2 = load.i32 v0 + 12 align 4
+  v3 = load.i32 v1 + 0 align 4
+  v4 = cmp.eq v2, v3
+  br v4, b1, b3 likely
+b1:
+  v5 = load.i32 v1 + 4 align 4
+  v6 = cmp.eq v2, v5
+  br v6, b2, b3 likely
+b2:
+  v7 = load.i64 v1 + 8 align 8
+  ret v7
+b3 cold:
+  v8 = load.i32 v0 + 8 align 4
+  v9 = call @find(v1, v8)
+  ret v9
+}
+
+func @written_between(v0: ptr, v1: ptr) -> i64 export {
+b0:
+  v2 = load.i32 v0 + 8 align 4
+  v3 = load.i32 v0 + 12 align 4
+  v4 = load.i32 v1 + 0 align 4
+  v5 = cmp.eq v3, v4
+  br v5, b1, b3 likely
+b1:
+  store v3, v1 + 4 align 4
+  v6 = load.i32 v1 + 16 align 4
+  v7 = cmp.eq v3, v6
+  br v7, b2, b3 likely
+b2:
+  v8 = load.i64 v1 + 8 align 8
+  ret v8
+b3 cold:
+  v9 = call @find(v1, v2)
+  ret v9
+}

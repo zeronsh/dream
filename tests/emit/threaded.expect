@@ -1,0 +1,21 @@
+== release asm threaded.add.link
+lacks rsp
+lacks push
+lacks call
+count 1 jmp qword ptr [rbx]
+== release asm threaded.add_or_ask.link
+count 1 sub rsp
+count 2 jmp qword ptr [rbx]
+count 1 mov rdx,rdi
+== release asm threaded.less.link
+count 1 sub rsp
+count 2 jmp qword ptr [rbx]
+count 2 jmp qword ptr [r13
+count 1 mov rdx,rdi
+count 1 mov r8,rsi
+== release asm threaded.again<0>.link
+count 1 jmp qword ptr [rbx]
+== release asm threaded.again<1>.link
+count 1 jmp qword ptr [rbx]
+== release sections
+lacks .data.rel

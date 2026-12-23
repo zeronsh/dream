@@ -1,0 +1,17 @@
+func @boxed(v0: i64) -> i64 export {
+b0:
+  v1 = iconst.i64 -562949953421310
+  v2 = iconst.i64 0
+  v3 = iconst.i64 -1
+  v4 = and v0, v1
+  v5 = cmp.eq v4, v2
+  br v5, b1, b3
+b1:
+  v6 = cmp.eq v0, v3
+  br v6, b3, b2
+b2:
+  v7 = add v0, v0
+  ret v7
+b3:
+  ret v2
+}

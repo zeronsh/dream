@@ -12,6 +12,7 @@ pub const ALL: &[Pass] = &[
     control::IF_CONVERT_LATE,
     control::FORM_SWITCHES,
     control::MERGE_TAILS,
+    control::PART_WAYS,
     simplify::SIMPLIFY,
     simplify::SIMPLIFY_LATE,
     promote::PROMOTE,
@@ -94,6 +95,9 @@ const LAST: &[Pass] = &[
     abreast::ABREAST,
     control::MERGE_TAILS,
     control::CLEAN_CFG,
+];
+
+const END: &[Pass] = &[
     sink::SINK,
     steps::REUSE_STEPS,
     tail::TAIL_CALLS,
@@ -117,10 +121,14 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Func
         b.run_all(TIDY);
     }
     b.run_all(LATE);
-    if b.f.sig.conv != Conv::Dream {
+    if !b.f.sig.conv.is_own() {
         b.run(entries::FREE_ENTRIES);
     }
     b.run_all(LAST);
+    if b.f.sig.conv == Conv::Chain {
+        b.run_all(&[control::PART_WAYS, control::CLEAN_CFG]);
+    }
+    b.run_all(END);
     b.f.compact();
     b.finish()
 }
