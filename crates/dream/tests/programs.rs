@@ -376,7 +376,7 @@ fn every_word_of_the_block_of_a_thread_has_one_use() {
 
 #[test]
 fn what_std_asks_of_linux_has_a_side_for_macos() {
-    let only_on_linux = ["linux", "answer_broken_pipes", "change_blocked", "watch_folder", "unwatch_folder", "end_by_signal_after", "stop_waiting_for_end", "set_up_streams", "set_up_files", "join_group", "run_first", "prepare_child", "be_child", "part", "launch_on_linux", "connect_within", "hear_of_interfaces"];
+    let only_on_linux = ["linux", "open_wide_pipe", "move_between", "answer_broken_pipes", "change_blocked", "watch_folder", "unwatch_folder", "end_by_signal_after", "stop_waiting_for_end", "set_up_streams", "set_up_files", "join_group", "run_first", "prepare_child", "be_child", "part", "launch_on_linux", "connect_within", "hear_of_interfaces"];
     let text = std::fs::read_to_string(repository().join("std/sys.dream")).unwrap();
     let starts = |l: &str| l.starts_with("fn ") || l.starts_with("pub fn ");
     let mut functions: Vec<(&str, String)> = vec![];

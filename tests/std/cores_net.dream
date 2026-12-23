@@ -53,3 +53,37 @@ test "sockets that are read on one core and written on another" {
     provide Net = OsNet {}
     exercise(100)?
 }
+
+fn passes_on(size: usize)
+    needs Net, Io, Alloc
+    fails IoError
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let to = Net.listens_at(listener)?
+    let guest = Net.connect(to)?
+    defer Net.close(move guest)
+    let near = Net.accept(listener)?
+    defer Net.close(move near)
+    let sent = pattern(size, size)
+    let (passed, (_, back)) = Io.both(
+        || {
+            let passed = Net.relay(near, near)?
+            Net.finish(near)?
+            passed
+        },
+        || Io.both(|| { Net.write_all(guest, sent)?; Net.finish(guest)? }, || {
+            var all: Vec<u8> = []
+            Net.read_to_end(guest, mut all, 10_000_000)?
+            all
+        })?
+    )?
+    expect passed == size as u64 && back == sent
+}
+
+test "what is passed on by tasks that move" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    provide Net = OsNet {}
+    Io.each((0..24usize).iter(), 8, |i| passes_on(i * i * 6007 + 1)?)?
+}

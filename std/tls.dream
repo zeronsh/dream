@@ -2089,13 +2089,13 @@ impl Tls {
         done
     }
 
-    fn exchange_some(self, at: usize, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
+    fn hand_over(self, at: usize, bytes: [u8], mut sent: usize, listens: bool)
         needs Net, Clock
         fails IoError
-        ensures result <= into.len
     {
+        defer change(at, |mut s| s.writing = false)
         while sent < bytes.len {
-            let last = bytes.len - sent <= PLAIN_MOST && into.len > 0
+            let last = bytes.len - sent <= PLAIN_MOST && listens
             let held = ask(at, |s| s.raw_end > s.raw_at || s.plain_end > s.plain_at || s.ended)
             if held || !last {
                 sent += self.write_some(at, [], bytes[sent..])?
@@ -2110,8 +2110,6 @@ impl Tls {
             sent += done
             fill_after(at, outgoing(at), used)?
         }
-        change(at, |mut s| s.writing = false)
-        self.read_some(at, mut into)?
     }
 
     fn finish_session(self, at: usize)
@@ -2443,9 +2441,13 @@ impl Net for Tls {
             false
         })
         if is_busy { fail Busy }
-        defer change(at, |mut s| { s.reading = false; s.writing = false })
-        if ask(at, |s| s.finished) { fail BrokenPipe }
-        self.exchange_some(at, bytes, mut sent, mut into)?
+        defer change(at, |mut s| s.reading = false)
+        if ask(at, |s| s.finished) {
+            change(at, |mut s| s.writing = false)
+            fail BrokenPipe
+        }
+        self.hand_over(at, bytes, mut sent, into.len > 0)?
+        self.read_some(at, mut into)?
     }
     fn send_file(self, socket: Socket, file: File, from: u64, len: u64) -> u64
         needs Net, Io, Clock, Fs

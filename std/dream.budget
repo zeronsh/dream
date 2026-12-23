@@ -18,9 +18,9 @@ std.float 30
 std.fmt 18
 std.fonts 7
 std.fuzz 345
-std.hall 6
+std.hall 8
 std.http 13
-std.http2 17
+std.http2 18
 std.httpwire 1
 std.io 28
 std.journal 23
@@ -65,10 +65,10 @@ std.string 3
 std.sync 5
 std.sys 203
 std.tape 23
-std.task 201
+std.task 219
 std.thread 89
 std.tickets 10
-std.tls 28
+std.tls 32
 std.users 3
 std.vdso 6
 std.vec 8

@@ -332,7 +332,7 @@ mod tests {
                     let is_address = |i: usize| op.is_some_and(makes_addresses) || addresses.contains(&(def, i));
                     args.iter().enumerate().filter(|(i, _)| is_address(*i)).for_each(|(_, a)| numbers_in(b, *a, &from, &mut found));
                 }
-                let numbers = b.params.iter().enumerate().filter(|(_, l)| found.contains(l) && matches!(b.locals[**l].ty.kind(), TyKind::Int(_)));
+                let numbers = b.params.iter().enumerate().filter(|(_, l)| found.contains(l) && matches!(b.locals[**l].ty.kind(), TyKind::Int(kind) if kind.bits() == 64));
                 addresses.extend(numbers.map(|(i, _)| (d, i)));
             }
             if addresses.len() == before {

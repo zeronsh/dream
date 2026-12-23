@@ -217,22 +217,22 @@ impl Block {
     @inline
     pub fn space(mut self) -> mut [u8] { mut_slice_from_raw(int_to_ptr<u8>(self.at), self.size) }
     @checked
-    pub fn after(mut self, at: usize) -> mut [u8]
-        requires at <= self.size
+    pub fn after(mut self, from: usize) -> mut [u8]
+        requires from <= self.size
     {
-        mut_slice_from_raw(int_to_ptr<u8>(self.at + at), self.size - at)
+        mut_slice_from_raw(int_to_ptr<u8>(self.at + from), self.size - from)
     }
     @checked
-    pub fn part(mut self, at: usize, count: usize) -> mut [u8]
-        requires at <= self.size && count <= self.size - at
+    pub fn part(mut self, from: usize, count: usize) -> mut [u8]
+        requires from <= self.size && count <= self.size - from
     {
-        mut_slice_from_raw(int_to_ptr<u8>(self.at + at), count)
+        mut_slice_from_raw(int_to_ptr<u8>(self.at + from), count)
     }
     @checked
-    pub fn put_at(mut self, at: usize, bytes: [u8])
-        requires at <= self.size && bytes.len <= self.size - at
+    pub fn put_at(mut self, from: usize, bytes: [u8])
+        requires from <= self.size && bytes.len <= self.size - from
     {
-        int_to_ptr<u8>(self.at + at).copy_from(slice_ptr(bytes), bytes.len)
+        int_to_ptr<u8>(self.at + from).copy_from(slice_ptr(bytes), bytes.len)
     }
 }
 
