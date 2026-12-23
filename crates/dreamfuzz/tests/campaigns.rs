@@ -49,6 +49,13 @@ fn a_wrong_assumption_that_nobody_recorded_is_rejected() {
 }
 
 #[test]
+fn a_program_that_needs_c_is_compiled_but_not_run() {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("needs_c.dream");
+    std::fs::write(&file, "use std.c.{Foreign, Library}\n\nfn main()\n    needs Foreign, Alloc\n{\n    let Ok(_) = try Library.of_program() else { return }\n}\n").unwrap();
+    assert_eq!(text(&fuzzer(&["survive", file.to_str().unwrap()])), format!("{}: discarded\n", file.display()));
+}
+
+#[test]
 fn programs_behave_the_same_everywhere() {
     let mut programs = vec![];
     programs_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run"), &mut programs);

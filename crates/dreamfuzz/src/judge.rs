@@ -120,7 +120,8 @@ impl Trial<'_> {
         checked.prove(true)?;
         let assumed = checked.lower(false, false)?;
         let tested = checked.lower(true, false)?;
-        if self.depth == Depth::Compiled {
+        let needs_c = plain.decls.iter().any(|d| dream_obj::extern_of(&d.name).is_some());
+        if self.depth == Depth::Compiled || needs_c {
             return Ok(Verdict::Discarded);
         }
         let baseline = dream_obj::Target::host().baseline();
