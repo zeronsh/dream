@@ -1,9 +1,9 @@
 import argparse, sys, time
 
-import building, guard, kits, net, people, programs, report, start
+import arm, building, guard, kits, net, people, programs, report, start
 from build import RIVALS
 
-GROUPS = {"programs": programs.run, "debug": programs.debug, **kits.GROUPS, "start": start.run, "net": net.run, "people": people.run, "build": building.run}
+GROUPS = {"programs": programs.run, "debug": programs.debug, **kits.GROUPS, "start": start.run, "net": net.run, "people": people.run, "build": building.run, "arm": arm.run}
 
 
 def main():
@@ -12,6 +12,7 @@ def main():
     p.add_argument("--row", default="", help="only rows whose name matches")
     p.add_argument("--who", default=",".join(["dream", *RIVALS]))
     p.add_argument("--rounds", type=int, default=7)
+    p.add_argument("--hot", action="store_true", help="for arm: the hottest blocks of the rows that lose")
     p.add_argument("--quick", action="store_true")
     p.add_argument("--keep", default="latest")
     p.add_argument("--show", action="store_true", help="print what was kept, measure nothing")

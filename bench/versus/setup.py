@@ -50,13 +50,34 @@ def make_rust(archive, to):
     unpack(archive, source)
     run([source / "install.sh", f"--prefix={to}", "--components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu", "--disable-ldconfig"])
     shutil.rmtree(source)
+    shutil.rmtree(TOOLS / "rust-arm", ignore_errors=True)
+
+
+def make_rust_arm(archive, to):
+    unpack(archive, to)
+    run([to / "install.sh", f"--prefix={TOOLS / 'rust'}", "--disable-ldconfig"])
+    shutil.rmtree(to)
+    to.mkdir()
+
+
+def make_qemu(archive, to):
+    source, build = PLACE / "work/qemu-source", PLACE / "work/qemu-build"
+    unpack(archive, source)
+    shutil.rmtree(build, ignore_errors=True)
+    build.mkdir(parents=True)
+    run([source / "configure", f"--prefix={to}", "--target-list=aarch64-linux-user", "--enable-plugins", "--disable-docs", "--disable-system", "--disable-tools", "--disable-rust"], cwd=build)
+    run(["ninja", "qemu-aarch64"], cwd=build)
+    to.mkdir(parents=True)
+    shutil.copy(build / "qemu-aarch64", to)
+    shutil.copy(source / "include/plugins/qemu-plugin.h", to)
+    shutil.rmtree(PLACE / "work")
 
 
 def make_blood(archive, to):
     unpack(archive, to, 0)
 
 
-MAKERS = {"blood": make_blood, "gcc": make_gcc, "rust": make_rust}
+MAKERS = {"blood": make_blood, "gcc": make_gcc, "qemu": make_qemu, "rust": make_rust, "rust-arm": make_rust_arm}
 
 
 SOURCES = PLACE / "sources"

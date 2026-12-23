@@ -28,5 +28,15 @@
   "version": "0.0.19", "licence": "MIT",
   "from": "https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz",
   "sha256": "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8", "made": "official release"
+ },
+ "rust-arm": {
+  "version": "1.100.1", "licence": "MIT or Apache-2.0",
+  "from": "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz",
+  "sha256": "0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26", "made": "official release"
+ },
+ "qemu": {
+  "version": "11.2.0", "licence": "GPL-2.0",
+  "from": "https://download.qemu.org/qemu-11.2.0.tar.xz",
+  "sha256": "baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5", "made": "from source"
  }
 }
