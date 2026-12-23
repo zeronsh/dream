@@ -16,7 +16,7 @@ walk 7300 close*4 getdents*4 openat*4
 now 200
 recent 80
 random_16 34 getrandom
-env 47
+env 55
 print_lines 41
 error_lines 34 write
 start_true 1100 clone sigprocmask*2 wait4
