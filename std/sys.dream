@@ -254,13 +254,28 @@ pub fn write(fd: usize, at: usize, len: usize) -> isize {
 }
 
 pub fn write_quietly(fd: usize, at: usize, len: usize) -> isize {
+    quietly(|| write(fd, at, len))
+}
+
+pub fn send_file(socket: usize, file: usize, from: u64, len: usize) -> isize {
+    if on_macos() {
+        var sent = [len]
+        let count = addr_of_mut(mut sent).address()
+        let result = short(c_call("sendfile", file, socket, from as usize, count, 0, 0))
+        return if sent[0] > 0 || result == 0 { sent[0] as isize } else { result }
+    }
+    let place = [from]
+    quietly(|| linux(40, socket, file, slice_ptr(place).address(), len, 0, 0))
+}
+
+fn quietly(act: fn() -> isize) -> isize {
     const BROKEN_PIPE_BIT: u64 = 1 << 12
-    if on_macos() { return write(fd, at, len) }
+    if on_macos() { return act() }
     let pipe_signal = [BROKEN_PIPE_BIT]
     var before = [0u64]
     let mask = slice_ptr(pipe_signal).address()
     linux(14, 0, mask, addr_of_mut(mut before).address(), 8, 0, 0)
-    let n = write(fd, at, len)
+    let n = act()
     if n == BROKEN_PIPE && before[0] & BROKEN_PIPE_BIT == 0 {
         let at_once = [0u64; 2]
         linux(128, mask, 0, slice_ptr(at_once).address(), 8, 0, 0)
@@ -1808,6 +1823,38 @@ pub fn never_block(fd: usize, others: usize) -> isize {
     }
 }
 
+pub fn block_again(fd: usize) -> isize {
+    if on_macos() {
+        short(c_call("fcntl", fd, 4, 0, 0, 0, 0))
+    } else {
+        linux(72, fd, 4, 2, 0, 0, 0)
+    }
+}
+
+pub fn take_inherited(fd: usize) -> isize {
+    const NOT_OPEN: isize = -9
+    let flags = if on_macos() {
+        short(c_call("fcntl", fd, 1, 0, 0, 0, 0))
+    } else {
+        linux(72, fd, 1, 0, 0, 0, 0)
+    }
+    if flags < 0 { return flags }
+    if flags & 1 != 0 { return NOT_OPEN }
+    if on_macos() { close_on_exec(fd) } else { linux(72, fd, 2, 1, 0, 0, 0) }
+    0
+}
+
+pub fn listens(fd: usize) -> bool {
+    var answer = [0u32, 4]
+    let at = addr_of_mut(mut answer).address()
+    let result = if on_macos() {
+        short(c_call("getsockopt", fd, 0xffff, 2, at, at + 4, 0))
+    } else {
+        linux(55, fd, 1, 30, at, at + 4, 0)
+    }
+    result == 0 && answer[0] != 0
+}
+
 pub fn is_ready(fd: usize, writing: bool) -> bool {
     let watched = [fd as u64 & 0xffff_ffff | (if writing { 4u64 } else { 1 }) << 32]
     let at = slice_ptr(watched).address()
@@ -1856,6 +1903,8 @@ pub struct Launch {
     streams: [usize; 3]
     group: usize
     screen: usize = 0
+    files: usize = 0
+    count: usize = 0
     error: isize = 0
     step: Step = Preparing
     parent_stack: usize = 0
@@ -1882,6 +1931,29 @@ fn set_up_streams(streams: [usize; 3]) -> isize {
             linux(292, from[to], to, 0, 0, 0, 0)
         }
         if result < 0 && result != -9 { return result }
+    }
+    0
+}
+
+const RAISED: usize = 1 << 32
+
+fn raise_files(files: ptr<usize>, count: usize) -> isize {
+    for i in 0..count {
+        let from = files.add(i).load()
+        if from >= 3 + count { continue }
+        let kept = duplicate_above(from, 3 + count)
+        if kept < 0 { return kept }
+        files.add(i).store(kept as usize | RAISED)
+    }
+    0
+}
+
+fn set_up_files(files: ptr<usize>, count: usize) -> isize {
+    let raised = raise_files(files, count)
+    if raised < 0 { return raised }
+    for i in 0..count {
+        let result = linux(292, files.add(i).load() & ~RAISED, 3 + i, 0, 0, 0, 0)
+        if result < 0 { return result }
     }
     0
 }
@@ -1921,7 +1993,11 @@ fn prepare_child(launch: ptr<Launch>) -> isize {
         let taken = linux(16, 0, 0x540e, 0, 0, 0, 0)
         if taken < 0 { return taken }
     }
-    linux(436, 3, 0xffff_ffff, NO_CLOSING, 0, 0, 0)
+    if plan.count > 0 {
+        let given = set_up_files(int_to_ptr<usize>(plan.files), plan.count)
+        if given < 0 { return given }
+    }
+    linux(436, 3 + plan.count, 0xffff_ffff, NO_CLOSING, 0, 0, 0)
     if plan.folder != 0 {
         addr_of_mut(mut launch.place().step).store(Entering)
         let entered = linux(80, plan.folder, 0, 0, 0, 0, 0)
@@ -2004,6 +2080,22 @@ fn launch_on_macos(launch: ptr<Launch>, replaces: bool) -> isize {
         } else if c_call("fcntl", from[to], 1, 0, 0, 0, 0) as i32 != -1 {
             c_call("posix_spawn_file_actions_adddup2", doing, from[to], to, 0, 0, 0)
         }
+    }
+    let files = int_to_ptr<usize>(plan.files)
+    let raised = raise_files(files, plan.count)
+    defer {
+        for i in 0..plan.count {
+            let copy = files.add(i).load()
+            if copy & RAISED != 0 { close(copy & ~RAISED) }
+        }
+    }
+    if raised < 0 {
+        for copy in kept { if copy != 0 { close(copy) } }
+        return raised
+    }
+    for i in 0..plan.count {
+        let from = files.add(i).load() & ~RAISED
+        c_call("posix_spawn_file_actions_adddup2", doing, from, 3 + i, 0, 0, 0)
     }
     if plan.folder != 0 {
         c_call("posix_spawn_file_actions_addchdir_np", doing, plan.folder, 0, 0, 0, 0)

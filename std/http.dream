@@ -7,9 +7,11 @@ use std.httpwire.{
 use std.intrinsics.{int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr}
 use std.json.{Json, JsonError, parse}
 use std.net.{Listener, Net, Socket}
-use std.os.IoError
+use std.os.{File, Fs, IoError}
 use std.task.{Cancelled, Channel}
 use std.time.{Duration, Weekday, millis, seconds}
+
+const FILE_PART: u64 = 1 << 23
 
 pub enum HttpError {
     BadAddress
@@ -468,6 +470,29 @@ impl Reply {
         }
         self.send_until(self.filled)?
         self.deliver(bytes)?
+    }
+    pub fn file(mut self, kind: str, file: File, from: u64, len: u64)
+        needs Net, Io, Clock, Fs
+        fails IoError, HttpError
+    {
+        self.header("Content-Type", kind)?
+        self.length(len)?
+        if self.head_only || has_no_body(self.status) { return }
+        self.send_until(self.filled)?
+        while self.left > 0 {
+            let (at, part) = (from + (len - self.left), min(self.left, FILE_PART))
+            let sent = try Io.within(
+                self.settings.write_time,
+                || Net.send_file(self.socket, file, at, part)?
+            )
+            match sent {
+                Ok(Some(n)) if n == part => self.left -= n
+                Ok(Some(_)) => { self.broken = true; fail WrongLength }
+                Ok(None) => { self.broken = true; fail IoError.TimedOut }
+                Err(Cancelled.Cancelled) => { self.broken = true; fail IoError.Cancelled }
+                Err(e @ IoError) => { self.broken = true; fail e }
+            }
+        }
     }
     pub fn text(mut self, text: str)
         needs Net, Io, Clock

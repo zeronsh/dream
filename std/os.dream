@@ -25,6 +25,7 @@ use std.time.{Duration, Instant, Time}
 use std.vec.Vec
 
 const PAGE: usize = 4096
+const MOST_FILES: u32 = 0x7fff_ffff
 const COPIED_AT_ONCE: usize = 1 << 26
 
 pub enum IoError {
@@ -376,6 +377,11 @@ pub service Fs {
         fails IoError
     {
         match which { Input | Output | Errors => fail NotFound }
+    }
+    fn inherited(number: u32) -> File
+        fails IoError
+    {
+        fail NotFound
     }
     fn close(move file: File)
     fn read(file: File, mut into: [u8]) -> usize
@@ -1500,6 +1506,13 @@ impl Fs for OsFs {
         fails IoError
     {
         File { fd: match which { Input => 0, Output => 1, Errors => 2 } }
+    }
+    fn inherited(self, number: u32) -> File
+        fails IoError
+    {
+        if number < 3 || number > MOST_FILES { fail NotFound }
+        if sys.take_inherited(number as usize) < 0 { fail NotFound }
+        File { fd: number as i32 }
     }
     fn close(self, move file: File) {
         let File { fd } = move file

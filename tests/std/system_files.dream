@@ -97,10 +97,8 @@ test "a lock keeps others out until it ends" {
         Fs.lock(a)?
         provide Io = TaskIo.new()
         let start = Io.now()
-        let (locked, _) = Io.both(
-            || { Fs.lock(b)?; Io.now() },
-            || { Io.sleep(millis(20))?; Fs.unlock(a)? }
-        )?
+        let (locked, _) =
+            Io.both(|| { Fs.lock(b)?; Io.now() }, || { Io.sleep(millis(20))?; Fs.unlock(a)? })?
         expect locked.since(start) >= millis(20)
         expect Io.within(millis(5), || Fs.lock(a)?)? is None
     })?
@@ -205,7 +203,8 @@ test "a tree far deeper than the longest path is removed" {
     provide Fs = OsFs {}
     provide Proc = OsProc {}
     Fs.with_temporary_dir(|root| {
-        let script = "cd \"$0\" && mkdir deep && cd deep && for i in $(seq 700); do mkdir folder_$i && touch f && cd folder_$i || exit 1; done"
+        let script =
+            "cd \"$0\" && mkdir deep && cd deep && for i in $(seq 700); do mkdir folder_$i && touch f && cd folder_$i || exit 1; done"
         expect Proc.run(["bash", "-c", script, root])?.ending.is_good()
         Fs.remove_all("{root}/deep")?
         expect Fs.list(root)?.is_empty()
@@ -218,7 +217,8 @@ test "a folder that turns into a link while its tree is removed leads nowhere" {
     Fs.with_temporary_dir(|root| {
         Fs.create_dirs("{root}/kept/inner")?
         for i in 0..50 { Fs.write_text("{root}/kept/inner/{i}", "x")? }
-        let script = "cd \"$0\" && while :; do mkdir -p tree/a/inner; mv tree/a tree/b; ln -s ../kept tree/a; mv -T tree/b tree/a; rm -f tree/a; done"
+        let script =
+            "cd \"$0\" && while :; do mkdir -p tree/a/inner; mv tree/a tree/b; ln -s ../kept tree/a; mv -T tree/b tree/a; rm -f tree/a; done"
         let hostile = Proc.start(
             ["sh", "-c", script, root],
             input: Nothing,

@@ -222,7 +222,8 @@ pub service Proc {
         err: Stream = Shared,
         folder: str = ".",
         environment: Environment = Same,
-        group: Group = Ours
+        group: Group = Ours,
+        files: [Stream] = []
     ) -> Child
         needs Alloc
         fails IoError
@@ -233,12 +234,13 @@ pub service Proc {
         err: Stream = Shared,
         folder: str = ".",
         environment: Environment = Same,
-        group: Group = Ours
+        group: Group = Ours,
+        files: [Stream] = []
     ) -> Child
         needs Alloc
         fails IoError
     {
-        Proc.start_raw(raw_words(command), input, out, err, folder, environment, group)?
+        Proc.start_raw(raw_words(command), input, out, err, folder, environment, group, files)?
     }
     fn start_on_screen(
         command: [str],
@@ -458,6 +460,14 @@ fn explain_failure(plan: sys.Launch, error: isize, command: [[u8]], folder: str)
         Preparing => {}
     }
     fail problem
+}
+
+fn number_given(file: Stream) -> usize
+    fails IoError
+{
+    if file is Given(f) { return f.fd as usize }
+    blame(b"a file beside the three streams of a child is `Given`", NotSupported)
+    fail NotSupported
 }
 
 struct Ends {
@@ -686,12 +696,19 @@ impl Proc for OsProc {
         err: Stream,
         folder: str,
         environment: Environment,
-        group: Group
+        group: Group,
+        files: [Stream]
     ) -> Child
         needs Alloc
         fails IoError
     {
         var plan = plan_of(command, folder, environment)?
+        if files.len > 0 {
+            var given: Vec<usize> = []
+            for file in files { given.push(number_given(file)?) }
+            plan.count = given.len
+            plan.files = slice_ptr(given.leak()).address()
+        }
         plan.group = match group {
             Ours => sys.SAME_GROUP
             Own => sys.OWN_GROUP
@@ -808,7 +825,7 @@ impl Proc for OsProc {
         fails IoError
     {
         let end = if nanos_of(limit) == NO_LIMIT { NO_LIMIT } else { now() +| nanos_of(limit) }
-        let child = self.start_raw(command, Piped, Piped, Piped, folder, environment, Ours)?
+        let child = self.start_raw(command, Piped, Piped, Piped, folder, environment, Ours, [])?
         let Child { held: Held { number, ends, .. } } = move child
         let (to, from, also) = (ends[0] as usize, ends[1] as usize, ends[2] as usize)
         defer sys.close(from)
@@ -1161,4 +1178,39 @@ test "children beside tasks on epoll" {
     provide Io = TaskIo.on_epoll()
     exercise_children_beside_tasks()?
     exercise_cancelled_stop()?
+}
+
+fn exercise_files()
+    needs Alloc, Proc, Fs
+    fails IoError
+{
+    let first = Fs.create_temporary_file()?
+    defer Fs.close(move first)
+    let second = Fs.create_temporary_file()?
+    defer Fs.close(move second)
+    let third = Fs.open("/dev/null")?
+    defer Fs.close(move third)
+    Fs.write_to(first, 0, b"one")?
+    Fs.write_to(second, 0, b"two")?
+    for turned in [false, true] {
+        let files = if turned {
+            [Given(second), Given(first)]
+        } else {
+            [Given(first), Given(second)]
+        }
+        let script = "cat <&3; cat <&4; for i in 5 6 7 8 9; do (: <&$i) 2>&- && echo $i; done; :"
+        let child = Proc.start(["sh", "-c", script], out: Piped, files: files)?
+        let said = try Fs.read_all(child.out())
+        expect Proc.wait(move child)? == Code(0)
+        expect said? == if turned { "twoone" } else { "onetwo" }
+        Fs.seek(first, 0)?
+        Fs.seek(second, 0)?
+    }
+    expect try Proc.start(["true"], files: [Piped]) is Err(NotSupported)
+}
+
+test "a child has the files it is given and no other" {
+    provide Proc = OsProc {}
+    provide Fs = OsFs {}
+    if try exercise_files() is Err(_) { expect false }
 }

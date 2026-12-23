@@ -1,17 +1,19 @@
 use std.address.{Address, Ip}
 use std.dns.{Failure, Record, RecordKind, Resolver, reverse_name}
 use std.intrinsics.{addr_of, addr_of_mut, on_macos, slice_ptr}
-use std.os.{File, IoError, blame}
+use std.os.{File, Fs, IoError, OsEnv, blame}
 use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MESSAGE}
+use std.room.Space
 use std.sync.Confined
 use std.sys
-use std.task.{forget_fd, is_alone_in_real_time, perform}
+use std.task.{forget_fd, is_alone_in_real_time, perform, wait_ready, works_alone}
 use std.time.{Duration, seconds}
 
 const STREAM: usize = 1
 const DATAGRAMS: usize = 2
 const CLOSE_ON_EXEC: u32 = 0o2000000
 const NO_SIGNAL: u32 = 0x4000
+const MOST_INHERITED: usize = 1024
 
 @sealed
 pub linear struct Socket {
@@ -224,6 +226,14 @@ pub service Net {
             at += n
         }
     }
+    fn send_file(socket: Socket, file: File, from: u64, len: u64) -> u64
+        needs Fs
+        fails IoError
+        ensures result <= len
+    {
+        send_by_reading(socket, file, from, len)?
+    }
+    fn inherited(place: usize = 0) -> Option<Listener> { None }
     fn read_exact(socket: Socket, mut into: [u8])
         fails IoError
     {
@@ -263,6 +273,40 @@ pub service Net {
         }
         fail problem
     }
+}
+
+fn has_local_name(fd: usize) -> bool {
+    var words = [0u64; 16]
+    let at = addr_of_mut(mut words)
+    sys.name_of_socket(fd, false, at.address(), 128) >= 0 && sys.is_local_name(at.load()[0])
+}
+
+@internal
+pub fn read_part(file: File, from: u64, most: usize, mut room: [u8]) -> usize
+    needs Fs
+    fails IoError
+    ensures result <= most && result <= room.len
+{
+    Fs.read_from(file, from, mut room[..min(most, room.len)])?
+}
+
+fn send_by_reading(socket: Socket, file: File, from: u64, len: u64) -> u64
+    needs Net, Fs
+    fails IoError
+    ensures result <= len
+{
+    var block: Space<u8, 65536> = Space.new()
+    var sent = 0u64
+    while sent < len
+        invariant sent <= len
+    {
+        let most = min(len - sent, 65536) as usize
+        let n = read_part(file, from + sent, most, mut block.spare())?
+        if n == 0 { break }
+        Net.write_all(socket, block.filled(n))?
+        sent += n as u64
+    }
+    sent
 }
 
 pub struct OsNet {
@@ -586,6 +630,43 @@ impl Net for OsNet {
         }))?
         assert n <= bytes.len
         n
+    }
+    fn send_file(self, socket: Socket, file: File, from: u64, len: u64) -> u64
+        needs Io, Fs
+        fails IoError
+    {
+        if !Fs.on_disk() {
+            provide Net = OsNet {}
+            return send_by_reading(socket, file, from, len)?
+        }
+        Io.start()
+        let fd = socket.fd as usize
+        let waits = !works_alone()
+        if waits { checked(sys.never_block(fd, 2))? }
+        defer if waits { sys.block_again(fd) }
+        var sent = 0u64
+        while sent < len
+            invariant sent <= len
+        {
+            let most = min(len - sent, 0x7fff_f000) as usize
+            let n = sys.send_file(fd, file.fd as usize, from + sent, most)
+            if n == 0 { break }
+            if n == sys.again() {
+                wait_ready(socket.fd, true)?
+            } else if n != sys.INTERRUPTED {
+                sent += min(checked(n)?, most) as u64
+            }
+        }
+        sent
+    }
+    fn inherited(self, place: usize) -> Option<Listener> {
+        let env = OsEnv {}
+        let is_for_us = env.get("LISTEN_PID").or("").to_u32() == Some(sys.process_id())
+        let count = env.get("LISTEN_FDS").or("").to_usize().or(0)
+        if !is_for_us || place >= min(count, MOST_INHERITED) { return None }
+        let fd = 3 + place
+        if !sys.listens(fd) || sys.take_inherited(fd) < 0 { return None }
+        Some(Listener { fd: fd as i32, local: has_local_name(fd) })
     }
     fn finish(self, socket: Socket)
         fails IoError

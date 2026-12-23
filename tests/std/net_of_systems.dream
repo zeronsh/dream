@@ -165,6 +165,62 @@ test "a group of listeners hears one message" {
 test "the interfaces of this machine" {
     provide Net = OsNet {}
     let all = Net.interfaces()?
-    expect all.iter().any(|i| i.is_loopback && i.mtu > 0 && i.name != "" &&
-        i.addresses.iter().any(|(ip, prefix)| ip == Ip.LOCAL && prefix == 8))
+    expect all.iter()
+        .any(
+            |i| i.is_loopback &&
+                i.mtu > 0 &&
+                i.name != "" &&
+                i.addresses.iter().any(|(ip, prefix)| ip == Ip.LOCAL && prefix == 8)
+        )
+}
+
+test "a file goes into a socket" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    provide Fs = OsFs {}
+    var bytes: Vec<u8> = []
+    for i in 0..3_000_000usize { bytes.push((i * 7 + i / 251) as u8) }
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    Fs.write_all(file, bytes)?
+    let listener = Net.listen(Address { ip: Ip.LOCAL, port: 0 })?
+    defer Net.unlisten(move listener)
+    let near = Net.connect(Net.listens_at(listener)?)?
+    defer Net.close(move near)
+    let far = Net.accept(listener)?
+    defer Net.close(move far)
+    let (sent, got) = Io.both(
+        || {
+            let whole = Net.send_file(near, file, 0, 10_000_000)?
+            let part = Net.send_file(near, file, 2_999_990, 5)?
+            Net.write_all(near, b"end")?
+            let none = Net.send_file(near, file, 5_000_000, 5)?
+            Net.finish(near)?
+            (whole, part, none)
+        },
+        || {
+            var into: Vec<u8> = []
+            Net.read_to_end(far, mut into, 10_000_000)?
+            into
+        }
+    )?
+    expect sent == (3_000_000, 5, 0)
+    expect got.len == 3_000_008
+    expect got[..3_000_000] == bytes[..]
+    expect got[3_000_000..3_000_005] == bytes[2_999_990..2_999_995]
+    expect got[3_000_005..] == b"end"
+}
+
+test "a file goes nowhere when nobody listens any more" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    provide Fs = OsFs {}
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    Fs.write_all(file, [1u8; 100000])?
+    let (near, far) = Net.pair()?
+    Net.close(move far)
+    let sent = try Net.send_file(near, file, 0, 100000)
+    Net.close(move near)
+    expect sent is Err(BrokenPipe)
 }

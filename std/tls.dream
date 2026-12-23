@@ -10,10 +10,13 @@ use std.curve25519.{x25519, x25519_public}
 use std.digest.{Digest, HashKind, Hasher, hkdf_expand, hkdf_extract, hmac}
 use std.dns.{Record, RecordKind}
 use std.intrinsics.{int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw}
-use std.net.{Handle, Interface, Listener, Net, OsNet, Peer, Post, Security, Setting, Socket}
+use std.net.{
+    Handle, Interface, Listener, Net, OsNet, Peer, Post, Security, Setting, Socket, read_part
+}
 use std.nist.NistCurve
-use std.os.{File, IoError, blame}
+use std.os.{File, Fs, IoError, blame}
 use std.rand.{Random, system_random}
+use std.room.Space
 use std.seal.{Cipher, SealKey, is_equal_in_constant_time}
 use std.task.{Cancelled, Io}
 use std.time.{Duration, millis, seconds}
@@ -367,6 +370,8 @@ fn ask<R>(at: usize, f: once fn(Session) -> R) -> R {
 }
 
 @inline
+const FILE_PART: usize = 32768
+
 fn change<R>(at: usize, f: once fn(mut Session) -> R) -> R { int_to_ptr<Session>(at).change(f) }
 
 @inline
@@ -1756,6 +1761,30 @@ impl Net for Tls {
         change(at, |mut s| s.writing = true)
         defer change(at, |mut s| s.writing = false)
         self.write_some(at, bytes)?
+    }
+    fn send_file(self, socket: Socket, file: File, from: u64, len: u64) -> u64
+        needs Net, Io, Clock, Fs
+        fails IoError
+    {
+        if socket.session == 0 { return Net.send_file(socket, file, from, len)? }
+        var block: Space<u8, FILE_PART> = Space.new()
+        var sent = 0u64
+        while sent < len
+            invariant sent <= len
+        {
+            let most = min(len - sent, FILE_PART as u64) as usize
+            let n = read_part(file, from + sent, most, mut block.spare())?
+            if n == 0 { break }
+            var written = 0usize
+            while written < n { written += self.write(socket, block.filled(n)[written..])? }
+            sent += n as u64
+        }
+        sent
+    }
+    fn inherited(self, place: usize) -> Option<Listener>
+        needs Net
+    {
+        Net.inherited(place)
     }
     fn finish(self, socket: Socket)
         needs Net

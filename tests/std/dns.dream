@@ -1,6 +1,7 @@
 use std.address.{Address, Ip}
 use std.dns.{
-    ADDRESS, ADDRESS_V6, Failure, Reply, Resolver, encode_question, is_name, read_reply, reverse_name
+    ADDRESS, ADDRESS_V6, Failure, Reply, Resolver, encode_question, is_name, read_reply,
+    reverse_name
 }
 use std.fakenet.{FakeNet, Weather}
 use std.net.{Listener, Net, OsNet, Post}
@@ -340,7 +341,13 @@ test "records of every kind are read, broken ones are left out" {
     let start = joined([host.to_vec(), host.to_vec(), [0u8, 0, 0, 5].to_vec()])
     expect check(6, joined([start.clone(), [0u8; 12].to_vec(), [0u8, 0, 1, 0].to_vec()])) ==
         "Authority \{ server: \"mail.example.org\", contact: \"mail.example.org\", serial: 5, least: 256s \} "
-    for (kind, data) in [(15u16, b"\x00"[..]), (16, b"\x09x"), (33, b"\x00\x01"), (257, b"\x00\x09a"), (6, host[..])] {
+    for (kind, data) in [
+        (15u16, b"\x00"[..]),
+        (16, b"\x09x"),
+        (33, b"\x00\x01"),
+        (257, b"\x00\x09a"),
+        (6, host[..])
+    ] {
         expect check(kind, data) == ""
     }
 }

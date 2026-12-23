@@ -3,7 +3,7 @@ use std.certificates.{Identity, Roots}
 use std.fakenet.{FakeNet, Weather}
 use std.http.{Call, Connection, HttpError, Settings, fetch, serve}
 use std.net.{Net, OsNet, Socket}
-use std.os.{FakeClock, IoError}
+use std.os.{FakeClock, IoError, MemFs}
 use std.rand.Random
 use std.task.{Cancelled, Task, TaskIo}
 use std.time.{Duration, Time, millis, seconds}
@@ -253,10 +253,21 @@ test "http and https beside each other" {
         Net.unlisten(move secure)
     }
     let page = long_text(50_000)
+    provide Fs = MemFs {}
+    Fs.save("page", page)?
+    let file = Fs.open("page")?
+    defer Fs.close(move file)
     let servers: Task<(), _> = Io.spawn(|| {
         Io.both(
             || serve(plain, Settings {}, |request, mut reply| reply.text("open {request.path}")?)?,
-            || serve(secure, Settings {}, |request, mut reply| reply.send("a/b", page)?)?
+            || serve(secure, Settings {}, |request, mut reply| {
+                let len = page.len as u64
+                if request.path == "/a" {
+                    reply.file("a/b", file, 0, len)?
+                } else {
+                    reply.send("a/b", page)?
+                }
+            })?
         )?
     })
     expect fetch("http://other.test/a")?.body == b"open /a"

@@ -207,12 +207,14 @@ impl Watching {
         fails IoError
     {
         const ROOM: usize = 4096
+        const LONGEST_EVENT: usize = 272
         loop {
             var block: Space<u64, 512> = Space.new()
             let start = block.start().address()
             let n = sys.read(self.fd as usize, start, ROOM)
             if n == sys.again() || n == sys.INTERRUPTED { return }
-            let end = start + check(n)?
+            let count = check(n)?
+            let end = start + count
             var at = start
             while at < end {
                 let head = int_to_ptr<[u32; 4]>(at).load()
@@ -220,6 +222,7 @@ impl Watching {
                 self.hear(head[0] as i32, head[1], String.from_utf8_lossy(name.bytes().to_vec()))
                 at += 16 + head[3] as usize
             }
+            if count + LONGEST_EVENT <= ROOM { return }
         }
     }
 

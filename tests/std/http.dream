@@ -6,7 +6,7 @@ use std.http.{
 }
 use std.httpwire.Limits
 use std.net.{Net, OsNet, Socket}
-use std.os.{FakeClock, IoError}
+use std.os.{FakeClock, File, IoError, OsFs}
 use std.rand.Random
 use std.sync.Atomic
 use std.task.{Cancelled, Task, TaskIo}
@@ -517,4 +517,48 @@ test "failures of the network end one connection, not the server" {
         })?
         expect net.open_sockets() == 0
     }
+}
+
+fn exercise_files(file: File)
+    needs Net, Io, Alloc, Fs
+    fails IoError, HttpError, Cancelled
+{
+    provide Err = Silent {}
+    provide Clock = FakeClock { start: Time { seconds: 784111777, nanos: 0 } }
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    let server: Task<(), _> = Io.spawn(
+        || serve(listener, Settings {}, |request, mut reply| {
+            let len = if request.path == "/more" { 200001u64 } else { 199900 }
+            reply.file("a/b", file, 200000 -| len, len)?
+        })?
+    )
+    let said = try talk(at, "GET / {H}\r\nHEAD / {H}\r\nGET / {H}\r\n")
+    let cut = try talk(at, "GET /more {H}\r\nGET / {H}\r\n")
+    Io.cancel(server)
+    try Io.wait(move server)
+    let (said, cut) = (said?, cut?)
+    var body = String.new()
+    for i in 100..200000usize { body.push((b'a' + (i % 26) as u8) as char) }
+    let head = "HTTP/1.1 200 OK/Content-Type: a/b/Content-Length: 199900//"
+    expect said == "{head}{body}{head}{head}{body}"
+    expect cut.len == "HTTP/1.1 200 OK/Content-Type: a/b/Content-Length: 200001//".len + 200000
+}
+
+test "a file as the body of an answer" {
+    provide Io = TaskIo.new()
+    provide Fs = OsFs {}
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    var bytes: Vec<u8> = []
+    for i in 0..200000usize { bytes.push(b'a' + (i % 26) as u8) }
+    Fs.write_all(file, bytes)?
+    {
+        provide Net = OsNet {}
+        exercise_files(file)?
+    }
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    exercise_files(file)?
 }
