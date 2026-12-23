@@ -7,7 +7,7 @@ use std.intrinsics.{
 }
 use std.macros.{Code, MacroError, Module, Parser, Span, Token, TokenKind, Tokens}
 use std.mem.Plain
-use std.memory.agreed
+use std.memory.{agreed, inside}
 use std.option.Option
 use std.rt.panic
 use std.string.String
@@ -16,7 +16,6 @@ use std.task.{hold_still, move_again}
 foreign "objc" {
     pub type Object
     pub type Selector
-    type Class
     type Protocol
     type Super
     fn objc_retain(object: ptr<Object>) -> ptr<Object>
@@ -26,21 +25,21 @@ foreign "objc" {
     fn objc_autoreleasePoolPop(pool: ptr<Object>)
     fn object_getClassName(object: view Object) -> CStr
     fn object_getIndexedIvars(object: ptr<Object>) -> ptr<u8>
-    fn objc_getClass(name: CStr) -> ptr<Class>?
+    fn objc_getClass(name: CStr) -> ptr<Object>?
     fn objc_getProtocol(name: CStr) -> ptr<Protocol>?
-    fn objc_allocateClassPair(base: ptr<Object>, name: CStr, extra: usize) -> ptr<Class>?
-    fn objc_registerClassPair(class: ptr<Class>)
-    fn object_getClass(object: ptr<Class>) -> ptr<Class>
+    fn objc_allocateClassPair(base: ptr<Object>, name: CStr, extra: usize) -> ptr<Object>?
+    fn objc_registerClassPair(class: ptr<Object>)
+    fn object_getClass(object: ptr<Object>) -> ptr<Object>
     fn class_addMethod(
-        class: ptr<Class>,
+        class: ptr<Object>,
         selector: ptr<Selector>,
         code: ptr<u8>,
         types: CStr
     ) -> bool
-    fn class_addProtocol(class: ptr<Class>, protocol: ptr<Protocol>) -> bool
-    fn class_createInstance(class: ptr<Class>, extra: usize) -> ptr<Object>?
-    fn objc_getAssociatedObject(object: ptr<Class>, key: ptr<u8>) -> ptr<First>?
-    fn objc_setAssociatedObject(object: ptr<Class>, key: ptr<u8>, value: ptr<First>, policy: usize)
+    fn class_addProtocol(class: ptr<Object>, protocol: ptr<Protocol>) -> bool
+    fn class_createInstance(class: ptr<Object>, extra: usize) -> ptr<Object>?
+    fn objc_getAssociatedObject(object: ptr<Object>, key: ptr<u8>) -> ptr<First>?
+    fn objc_setAssociatedObject(object: ptr<Object>, key: ptr<u8>, value: ptr<First>, policy: usize)
     fn sel_registerName(name: CStr) -> ptr<Selector>
 }
 
@@ -224,6 +223,8 @@ foreign "c"
     let _NSConcreteMallocBlock: u8
     fn sched_yield() -> i32
     fn malloc(bytes: usize) -> ptr<u8>?
+    @symbol("malloc")
+    fn place_for_first(bytes: usize) -> ptr<First>?
     fn memcpy(to: ptr<u8>, from: ptr<u8>, bytes: usize) -> ptr<u8>
     fn _Block_release(block: ptr<Object>)
 }
@@ -344,6 +345,13 @@ fn room_of(object: ptr<Object>) -> ptr<Room>
 }
 
 @inline
+fn behind<H, S>(head: ptr<H>) -> ptr<S>
+    ensures inside(result, 1)
+{
+    head.add(1).cast<S>()
+}
+
+@inline
 fn enter(object: ptr<Object>, more: usize) -> ptr<Room>
     needs Foreign
 {
@@ -384,7 +392,7 @@ pub fn reading<S, R>(object: ptr<Object>, run: once fn(S) -> R) -> R
 {
     let at = enter(object, 1)
     defer leave(at)
-    run(at.add(1).cast<S>().peek())
+    run(behind<Room, S>(at).peek())
 }
 
 @internal
@@ -394,7 +402,7 @@ pub fn changing<S, R>(object: ptr<Object>, run: once fn(mut S) -> R) -> R
 {
     let at = enter(object, HOLDS_STILL + 1)
     defer leave(at)
-    run(mut at.add(1).cast<S>().place())
+    run(mut behind<Room, S>(at).place())
 }
 
 @internal
@@ -415,7 +423,7 @@ fn registered(
     mark: usize,
     methods: [(ptr<Selector>, usize, str)],
     protocols: [str]
-) -> ptr<Class>
+) -> ptr<Object>
     needs Foreign
 {
     itself(base, sel_registerName("class"))
@@ -442,7 +450,7 @@ fn registered(
     }
 }
 
-fn with_room(class: ptr<Class>, size: usize) -> ptr<Object>?
+fn with_room(class: ptr<Object>, size: usize) -> ptr<Object>?
     needs Foreign
 {
     let object = class_createInstance(class, size_of<Room>() + size + 16)?
@@ -465,7 +473,7 @@ pub fn defined<T, S: Plain>(
         with_room(registered(base, name, mark, methods, protocols), size_of<S>()) else {
             panic("no memory for an object")
         }
-    room_of(object).add(1).cast<S>().store(state)
+    behind<Room, S>(room_of(object)).store(state)
     let Some(ready) = init(object, sel_registerName("init")) else { panic("`init` gave no object") }
     if ready != object { panic("`init` gave another object") }
     Own { at: object }
@@ -483,18 +491,17 @@ pub fn given_to_the_system<S: Plain>(
     needs Foreign
 {
     let class = registered(base, name, mark, methods, protocols)
-    let Some(memory) = malloc(size_of<First>() + size_of<S>()) else {
+    let Some(first) = place_for_first(size_of<First>() + size_of<S>()) else {
         panic("no memory for a class")
     }
-    let first = memory.cast<First>()
     first.store(First { size: size_of<S>(), unused: 0 })
-    first.add(1).cast<S>().store(state)
+    behind<First, S>(first).store(state)
     objc_setAssociatedObject(class, int_to_ptr<u8>(code_at(made_by_the_system)), first, 0)
-    class.cast<Object>()
+    class
 }
 
 foreign fn made_by_the_system(
-    class: ptr<Class>,
+    class: ptr<Object>,
     selector: ptr<Selector>,
     zone: ptr<u8>?
 ) -> ptr<Object>?
@@ -503,7 +510,7 @@ foreign fn made_by_the_system(
     let first = objc_getAssociatedObject(class, int_to_ptr<u8>(code_at(made_by_the_system)))?
     let size = first.load().size
     let object = with_room(class, size)?
-    memcpy(room_of(object).add(1).cast<u8>(), first.add(1).cast<u8>(), size)
+    memcpy(behind<Room, u8>(room_of(object)), behind<First, u8>(first), size)
     Some(object)
 }
 

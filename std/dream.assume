@@ -21,17 +21,20 @@ outside std.objc: class_addMethod@objc
 outside std.objc: class_addProtocol@objc
 outside std.objc: class_createInstance@objc
 outside std.objc: malloc@c
+outside std.objc: memcpy@c
 outside std.objc: objc_alloc@objc
 outside std.objc: objc_allocateClassPair@objc
 outside std.objc: objc_autoreleasePoolPop@objc
 outside std.objc: objc_autoreleasePoolPush@objc
 outside std.objc: objc_claimAutoreleasedReturnValue@objc
+outside std.objc: objc_getAssociatedObject@objc
 outside std.objc: objc_getClass@objc
 outside std.objc: objc_getProtocol@objc
 outside std.objc: objc_msgSend@objc
 outside std.objc: objc_registerClassPair@objc
 outside std.objc: objc_release@objc
 outside std.objc: objc_retain@objc
+outside std.objc: objc_setAssociatedObject@objc
 outside std.objc: object_getClass@objc
 outside std.objc: object_getClassName@objc
 outside std.objc: object_getIndexedIvars@objc
@@ -59,6 +62,7 @@ outside std.sys: chmod
 outside std.sys: clock_gettime_nsec_np
 outside std.sys: clonefile
 outside std.sys: close
+outside std.sys: confstr
 outside std.sys: connect
 outside std.sys: dup2
 outside std.sys: exit
@@ -110,6 +114,7 @@ outside std.sys: listen
 outside std.sys: listxattr
 outside std.sys: lseek
 outside std.sys: mach_host_self
+outside std.sys: mach_task_self
 outside std.sys: madvise
 outside std.sys: mkdir
 outside std.sys: mkostemp
@@ -192,6 +197,7 @@ outside std.sys: syscall number
 outside std.sys: syscall number_on_arm(number)
 outside std.sys: sysconf
 outside std.sys: sysctlbyname
+outside std.sys: task_info
 outside std.sys: tcgetattr
 outside std.sys: tcsetattr
 outside std.sys: uname
@@ -1983,15 +1989,13 @@ std.objc.Own<T>.get: aligned(ptr_to_int(self.at))
 std.objc.Own<T>.get: ready(ptr_cast(self.at), 1)
 std.objc.Own<T>.give_up: aligned(ptr_to_int(at))
 std.objc.Own<T>.of: aligned(ptr_to_int(object))
+std.objc.behind: aligned(ptr_to_int(ptr_add(head, 1)))
+std.objc.behind: ensures inside(result, 1)
+std.objc.behind: within(head, 1)
 std.objc.block_of: aligned(closure)
-std.objc.changing: aligned(ptr_to_int(ptr_add(at, 1)))
-std.objc.changing: alone(ptr_cast(ptr_add(at, 1)), 1)
-std.objc.changing: ready(ptr_cast(ptr_add(at, 1)), 1)
-std.objc.changing: within(at, 1)
+std.objc.changing: alone(behind(at), 1)
+std.objc.changing: ready(behind(at), 1)
 std.objc.claimed: aligned(ptr_to_int(at))
-std.objc.defined: aligned(ptr_to_int(ptr_add(at, 1)))
-std.objc.defined: inside(at, 1)
-std.objc.defined: inside(ptr_cast(ptr_add(at, 1)), 1)
 std.objc.disposed: ready(block, 1)
 std.objc.enter: inside(at, 1)
 std.objc.enter: inside(ptr_add(owner, 1), 1)
@@ -2008,18 +2012,18 @@ std.objc.leave: inside(at, 1)
 std.objc.leave: ready(at, 1)
 std.objc.leave: ready(ptr_cast(at), 1) && inside(ptr_cast(at), 1)
 std.objc.made: aligned(ptr_to_int(at))
+std.objc.made_by_the_system: ready(first, 1)
 std.objc.place_of: aligned(ptr_to_int(at))
 std.objc.problem: aligned(ptr_to_int(at))
 std.objc.problem: ready(ptr_cast(at), 1)
-std.objc.reading: aligned(ptr_to_int(ptr_add(at, 1)))
-std.objc.reading: ready(ptr_cast(ptr_add(at, 1)), 1)
-std.objc.reading: within(at, 1)
+std.objc.reading: ready(behind(at), 1)
 std.objc.room_of: aligned(ptr_to_int(object_getIndexedIvars(object)) + 15 &% ~15)
 std.objc.run_later: ready(at, 1)
 std.objc.seen_as: aligned(ptr_to_int(addr_of(object)))
 std.objc.seen_as: ready(ptr_cast(addr_of(object)), 1)
 std.objc.state_of: aligned(ptr_to_int(addr_of(object)))
 std.objc.target_of: ready(at, 1)
+std.objc.with_room: inside(room_of(object), 1)
 std.os.Files.at: ready(ptr_cast(ptr_add(slice_ptr(self.fds), place)), 1)
 std.os.Listing.read: aligned(base + n)
 std.os.Listing.read: inside(int_to_ptr(base + n), 1)
