@@ -2494,18 +2494,19 @@ pub service In {
 
 @sealed
 pub struct OsIn {
-    buffer: usize = 0
+    buffer: usize = NO_BUFFER
     end: usize = 0
     place: Place = Place {}
 }
 
 const IN_BUFFER: usize = 65536
+const NO_BUFFER: usize = 1
 
 impl OsIn {
     fn refill(mut self) -> bool
         fails IoError
     {
-        if self.buffer == 0 { self.buffer = map_memory(IN_BUFFER) }
+        if self.buffer == NO_BUFFER { self.buffer = map_memory(IN_BUFFER) }
         self.place = Place {}
         self.end = 0
         self.end = retrying(|| sys.read(0, self.buffer, IN_BUFFER))?

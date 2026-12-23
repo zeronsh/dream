@@ -1,0 +1,7 @@
+fn main()
+    needs In, Out, Alloc
+{
+    var line = String.new()
+    let more = In.read_line(mut line) else { false }
+    Out.println("{more} {line}")
+}
