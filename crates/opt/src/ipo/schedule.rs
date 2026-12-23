@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 pub fn bottom_up(comps: &Components, run: impl Fn(usize) + Sync) {
     let pending = comps.pending.iter().map(|p| AtomicU32::new(*p)).collect();
-    in_order(comps, pending, (0..comps.len() as u32).collect(), run);
+    in_order(comps, pending, (0..comps.len() as u32).collect(), 0, run);
 }
 
 pub fn bottom_up_some(comps: &Components, wanted: &BitSet, run: impl Fn(usize) + Sync) {
@@ -20,17 +20,18 @@ pub fn bottom_up_some(comps: &Components, wanted: &BitSet, run: impl Fn(usize) +
         }
     }
     let which = above.iter().map(|c| c as u32).collect();
-    in_order(comps, pending.into_iter().map(AtomicU32::new).collect(), which, |c| {
+    let at_once = wanted.iter().filter(|c| pending[*c] == 0).count();
+    in_order(comps, pending.into_iter().map(AtomicU32::new).collect(), which, at_once.saturating_sub(1), |c| {
         if wanted.contains(c) {
             run(c);
         }
     });
 }
 
-fn in_order(comps: &Components, pending: Vec<AtomicU32>, which: Vec<u32>, run: impl Fn(usize) + Sync) {
+fn in_order(comps: &Components, pending: Vec<AtomicU32>, which: Vec<u32>, helpers: usize, run: impl Fn(usize) + Sync) {
     let ready = Queue::default();
     which.into_iter().rev().filter(|c| pending[*c as usize].load(Ordering::Relaxed) == 0).for_each(|c| ready.push(c));
-    ready.run(|| (), |_, first| {
+    ready.run_large(helpers, || (), |_, first| {
         let mut next = Some(first);
         while let Some(c) = next.take() {
             run(c as usize);

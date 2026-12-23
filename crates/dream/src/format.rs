@@ -97,10 +97,10 @@ fn only_lines(id: FileId, file: &SourceFile, (first, last): (usize, usize)) -> R
 }
 
 pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
-    let target = path.canonicalize().map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let partial = target.with_extension(format!("dream-{}", std::process::id()));
     let permissions = std::fs::metadata(&target).map(|m| m.permissions());
-    let written = std::fs::write(&partial, text).and_then(|()| std::fs::set_permissions(&partial, permissions?)).and_then(|()| std::fs::rename(&partial, &target));
+    let written = std::fs::write(&partial, text).and_then(|()| permissions.map_or(Ok(()), |p| std::fs::set_permissions(&partial, p))).and_then(|()| std::fs::rename(&partial, &target));
     written.map_err(|e| {
         let _ = std::fs::remove_file(&partial);
         format!("cannot write {}: {e}", path.display())

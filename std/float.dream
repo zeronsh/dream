@@ -1,5 +1,9 @@
-use std.fmt.{Align, Debug, Display, Fmt, Spec, digit_count, put_digits, write_u64, zero_fill}
-use std.intrinsics.{int_to_ptr, mul_wide, ptr_set, slice_ptr}
+use std.fmt.{
+    Align, Debug, Display, Fmt, Spec, digit_count, eight_places, put_all_digits, put_digits,
+    ten_to_the, write_u64, zero_fill
+}
+use std.intrinsics.{int_to_ptr, loose_cast, mul_wide, ptr_set, slice_ptr}
+use std.mem.Loose
 use std.option.Option
 use std.pow10.{HIGHEST, LOWEST, POWERS_OF_FIVE}
 
@@ -32,6 +36,10 @@ const SINGLE: Format = Format {
     tie_low: -17,
     tie_high: 10
 }
+
+const LEAST_EXPONENT: i32 = 1023 - 9
+const MOST_EXPONENT: i32 = 1023 + 25
+const ZEROS: u64 = 0x3030303030303030
 
 struct Decimal {
     digits: u64
@@ -133,10 +141,30 @@ fn write_shortest(mut out: Fmt, d: Decimal, whole: bool) {
         return
     }
     let to = out.tail()
-    put_digits(to.add(1), d.digits, n as usize)
-    to.move_from(to.add(1), point as usize)
+    let after = -d.exponent as usize
+    let scale = ten_to_the(after)
+    let whole_part = d.digits / scale
+    put_digits(to, whole_part, point as usize)
     to.add(point as usize).store(b'.')
+    put_all_digits(to.add(point as usize + 1), d.digits -% whole_part *% scale, after)
     out.advance_to(to.add(n as usize + 1))
+}
+
+@inline
+fn write_few_places(mut out: Fmt, x: f64) -> bool {
+    let millionths = (x * 1000000.0 + 0.5) as u64
+    if millionths as f64 / 1000000.0 != x { return false }
+    let whole = millionths / 1000000
+    let places = eight_places((millionths -% whole *% 1000000) * 100)
+    if places == 0 { return false }
+    let to = out.tail()
+    let count = digit_count(whole)
+    let from_first = eight_places(whole) >> (64 - count as u32 * 8)
+    loose_cast<u8, Loose<u64>>(to).store(Loose.of(from_first +% ZEROS))
+    to.add(count).store(b'.')
+    loose_cast<u8, Loose<u64>>(to.add(count + 1)).store(Loose.of(places +% ZEROS))
+    out.advance_to(to.add(count + 9 - (places.leading_zeros() / 8) as usize))
+    true
 }
 
 fn write_scientific(mut out: Fmt, d: Decimal, n: i32) {
@@ -493,6 +521,14 @@ fn write_float(
     if negative { out.byte(b'-') }
     if fraction == 0 && exponent == 0 {
         out.write(if whole { "0.0" } else { "0" })
+        return
+    }
+    if format.mantissa_bits == DOUBLE.mantissa_bits &&
+        exponent >= LEAST_EXPONENT &&
+        exponent <= MOST_EXPONENT &&
+        fraction << (exponent - 1023 & 63) as u32 << 12 != 0 &&
+        write_few_places(mut out, f64.from_bits((exponent as u64) << 52 | fraction))
+    {
         return
     }
     write_shortest(mut out, shortest(fraction, exponent, format), whole)

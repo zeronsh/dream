@@ -273,12 +273,6 @@ impl Writer {
     {
         self.text.push_str(text)
     }
-    fn float(mut self, text: str)
-        needs Alloc
-    {
-        self.raw(text)
-        if text.bytes().iter().all(|b| b.is_digit() || b == b'-') { self.raw(".0") }
-    }
     fn new_line(mut self)
         needs Alloc
     {
@@ -337,6 +331,14 @@ impl Writer {
         self.item()
         self.string(name)
         self.text.push_byte(b':')
+        if self.indent > 0 { self.text.push_byte(b' ') }
+    }
+    @inline
+    pub fn known_key(mut self, quoted: str)
+        needs Alloc
+    {
+        self.item()
+        self.raw(quoted)
         if self.indent > 0 { self.text.push_byte(b' ') }
     }
     pub fn field<T: Json>(mut self, name: str, value: T)
@@ -912,7 +914,7 @@ impl Json for f64 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        if self.is_finite() { out.float("{self}") } else { out.raw("null") }
+        if self.is_finite() { out.raw("{self:?}") } else { out.raw("null") }
     }
     fn read(mut from: Reader) -> f64
         needs Alloc
@@ -926,7 +928,7 @@ impl Json for f32 {
     fn write(self, mut out: Writer)
         needs Alloc
     {
-        if self.is_finite() { out.float("{self}") } else { out.raw("null") }
+        if self.is_finite() { out.raw("{self:?}") } else { out.raw("null") }
     }
     fn read(mut from: Reader) -> f32
         needs Alloc
@@ -1193,10 +1195,18 @@ impl<A: Json, B: Json> Json for (A, B) {
     }
 }
 
+comptime fn known_key(name: str) -> Code {
+    let quoted: String = "\"{name}\":"
+    quote { out.known_key($(quoted.as_str())) }
+}
+
 comptime fn write_fields(fields: [Field], value: fn(Field) -> Code) -> Code {
     quote {
         out.begin_object()
-        $for f in fields { out.field($(f.name), $(value(f))) }
+        $for f in fields {
+            $(known_key(f.name))
+            $(value(f)).write(mut out)
+        }
         out.end_object()
     }
 }
@@ -1244,7 +1254,7 @@ comptime fn write_variant(v: Variant) -> Code {
     }
     quote {
         out.begin_object()
-        out.key($(v.name))
+        $(known_key(v.name))
         $body
         out.end_object()
     }

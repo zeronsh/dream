@@ -10,8 +10,10 @@ const K0: u64 = 0x2d35_8dcc_aa6c_78a5
 const K1: u64 = 0x8bb8_4b93_962e_acc9
 const K2: u64 = 0x4b33_a62e_d433_d4a3
 
+pub const START: u64 = 0x9e37_79b9_7f4a_7c15
+
 pub struct Hasher {
-    state: u64 = 0x9e37_79b9_7f4a_7c15
+    state: u64 = START
 }
 
 @inline
@@ -42,6 +44,7 @@ impl Hasher {
         let n = data.len
         let p = slice_ptr(data)
         var seed = self.state
+        let start = seed
         var a = 0u64
         var b = 0u64
         if n <= 16 {
@@ -56,27 +59,30 @@ impl Hasher {
             }
         } else {
             var at = 0usize
+            let k0 = K0 ^ START ^ start
             if n > 48 {
+                let k1 = K1 ^ START ^ start
+                let k2 = K2 ^ START ^ start
                 var s1 = seed
                 var s2 = seed
                 while n -% at > 48 {
                     let q = p.add(at)
-                    seed = mix(read_u64(q) ^ K0, read_u64(q.add(8)) ^ seed)
-                    s1 = mix(read_u64(q.add(16)) ^ K1, read_u64(q.add(24)) ^ s1)
-                    s2 = mix(read_u64(q.add(32)) ^ K2, read_u64(q.add(40)) ^ s2)
+                    seed = mix(read_u64(q) ^ k0, read_u64(q.add(8)) ^ seed)
+                    s1 = mix(read_u64(q.add(16)) ^ k1, read_u64(q.add(24)) ^ s1)
+                    s2 = mix(read_u64(q.add(32)) ^ k2, read_u64(q.add(40)) ^ s2)
                     at +%= 48
                 }
                 seed ^= s1 ^ s2
             }
             while n -% at > 16 {
                 let q = p.add(at)
-                seed = mix(read_u64(q) ^ K0, read_u64(q.add(8)) ^ seed)
+                seed = mix(read_u64(q) ^ k0, read_u64(q.add(8)) ^ seed)
                 at +%= 16
             }
             a = read_u64(p.add(n -% 16))
             b = read_u64(p.add(n -% 8))
         }
-        let (low, high) = mul_wide(a ^ K1, b ^ seed)
+        let (low, high) = mul_wide(a ^ (K1 ^ START) ^ start, b ^ seed)
         self.state = mix(low ^ K0 ^ n as u64, high ^ K1)
     }
     @inline
@@ -87,7 +93,12 @@ impl Hasher {
 
 @inline
 pub fn hash_of<K: Hash>(key: K) -> u64 {
-    var h = Hasher {}
+    hash_with(key, START)
+}
+
+@inline
+pub fn hash_with<K: Hash>(key: K, seed: u64) -> u64 {
+    var h = Hasher { state: seed }
     key.hash(mut h)
     h.finish()
 }
@@ -97,4 +108,25 @@ test "hashes spread" {
     for i in 0..6400u64 { low[(hash_of(i) & 63) as usize] += 1 }
     for n in low { expect n > 60 && n < 150 }
     expect hash_of("abc") != hash_of("abd") && hash_of("abc") == hash_of("xabc"[1..])
+}
+
+fn hash_from(seed: u64, data: [u8]) -> u64 {
+    var h = Hasher { state: seed }
+    h.bytes(data)
+    h.finish()
+}
+
+test "no part of a key hides the seed" {
+    let zero = K1.to_le_bytes()
+    for i in 0..8usize {
+        var a = [0u8; 16]
+        for k in 0..4usize {
+            a[k] = zero[k + 4]
+            a[k + 8] = zero[k]
+        }
+        var b = a
+        b[12] = i as u8 + 1
+        expect hash_from(START, a[..]) == hash_from(START, b[..])
+        expect hash_from(12345, a[..]) != hash_from(12345, b[..])
+    }
 }

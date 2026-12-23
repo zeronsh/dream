@@ -73,7 +73,7 @@ impl<'a> Spread<'a> {
         let mut out = Spread {
             s,
             asts,
-            node_of: nodes.iter().enumerate().map(|(i, n)| ((n.ast, n.item), i as u32)).collect(),
+            node_of: nodes.iter().enumerate().map(|(i, n)| ((n.ast, n.item), i as u32)).chain(s.mentions.of_c.iter().map(|(ast, item, node)| ((*ast, *item), *node))).collect(),
             inside: FxHashMap::default(),
             types: FxHashSet::default(),
             aliases: FxHashSet::default(),
@@ -99,7 +99,6 @@ impl<'a> Spread<'a> {
         let it = &a.items[item];
         match it.kind {
             ItemKind::Struct { .. } | ItemKind::Enum { .. } | ItemKind::TypeAlias { .. } => _ = self.types.insert(plain(it.name.sym)),
-            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|m| self.introduce(a, *m)),
             ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } => {
                 let methods = a.item_lists[items].iter().map(|m| plain(a.items[*m].name.sym));
                 self.traits.entry(plain(it.name.sym)).or_default().extend(methods);
@@ -109,6 +108,7 @@ impl<'a> Spread<'a> {
                 aliases(a, &u, &mut all);
                 self.aliases.extend(all);
             }
+            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|i| self.introduce(a, *i)),
             _ => {}
         }
     }
@@ -144,9 +144,9 @@ impl<'a> Spread<'a> {
                 self.name(it.name.sym);
                 a.variants[variants].iter().for_each(|v| self.member(v.name.sym));
             }
+            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|i| self.declare(a, *i, false)),
             ItemKind::Test { .. } | ItemKind::Error => {}
             ItemKind::MacroCall { .. } => self.failed = true,
-            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|m| self.declare(a, *m, false)),
             _ => self.name(it.name.sym),
         }
     }
@@ -532,16 +532,16 @@ impl<'a> Collector<'a> {
                         return self.keep(ast, old, d, m, scope);
                     }
                     let a = &self.cx.asts[ast];
-                    if let ItemKind::Foreign { items, .. } = a.items[old].kind {
-                        self.foreign(a, a.items[old], m);
-                        for i in &a.item_lists[items] {
-                            if let Some(d) = self.cx.item_defs[ast].get(i).copied() {
-                                self.keep(ast, *i, d, m, scope);
-                            }
-                        }
+                    let ItemKind::Foreign { items, .. } = a.items[old].kind else {
+                        self.item(ast as u32, old, m, scope);
                         return;
+                    };
+                    self.foreign(a, a.items[old], m);
+                    for i in &a.item_lists[items] {
+                        if let Some(d) = self.cx.item_defs[ast].get(i).copied() {
+                            self.keep(ast, *i, d, m, scope);
+                        }
                     }
-                    self.item(ast as u32, old, m, scope);
                     return;
                 }
                 Fate::Regrouped => {

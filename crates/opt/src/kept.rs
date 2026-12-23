@@ -544,12 +544,13 @@ impl Stages<'_> {
 
     fn each(&self, jobs: &[(FuncId, Version)], bodies: Vec<Function>, summaries: &Summaries, reads: &mut [Vec<Read>], run: impl Fn(&ModCx, FuncId, Function) -> Function + Sync) -> Vec<Function> {
         let bodies: Vec<Mutex<Option<Function>>> = bodies.into_iter().map(|b| Mutex::new(Some(b))).collect();
-        let done = par::par_map(jobs.len(), 4, |i| {
+        let work = |i: usize| {
             let cx = self.cx(summaries, None);
             let f = bodies[i].lock().unwrap().take().expect("a body is worked on once");
             let f = run(&cx, jobs[i].0, f);
             (f, cx.into_reads())
-        });
+        };
+        let done = if self.before.is_some() { par::par_map_large(jobs.len(), work) } else { par::par_map(jobs.len(), 4, work) };
         let mut out = Vec::with_capacity(done.len());
         for ((f, r), (id, _)) in done.into_iter().zip(jobs) {
             out.push(f);

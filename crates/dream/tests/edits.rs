@@ -50,6 +50,15 @@ fn alone(p: &Path) -> Sources {
     vec![("main.dream".to_owned(), std::fs::read_to_string(p).unwrap())]
 }
 
+fn with_its_assumptions(dir: &Path, mut sources: Sources) -> Sources {
+    let _ = std::fs::remove_file(dir.join("dream.assume"));
+    save(dir, &sources);
+    let checked = command(&COMPILER, dir, &["check", "--accept-assume", "--no-cache", "main.dream"]).output().unwrap();
+    assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+    sources.push(("dream.assume".to_owned(), std::fs::read_to_string(dir.join("dream.assume")).unwrap_or_default()));
+    sources
+}
+
 fn by_name(files: &[PathBuf], case: usize) -> Sources {
     let of_name = |p: &PathBuf| p.strip_prefix(repository()).unwrap().to_str().unwrap().bytes().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     let drawn = |p: &&PathBuf| Rng::new(of_name(p) ^ (case as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)).next();
@@ -215,8 +224,12 @@ fn edit_body(r: &mut Rng, text: &str) -> String {
     [&lines[..i], &[&line], &lines[i + 1..]].concat().join("\n")
 }
 
-const WITHOUT_MACROS: usize = 24;
-const NEW_ITEMS: [&str; 35] = [
+const WITHOUT_MACROS: usize = 28;
+const NEW_ITEMS: [&str; 39] = [
+    "foreign \"c\" {\n    @flags\n    enum Kind#: i32 { FIRST = #, SECOND }\n    struct Pair# { a: i32, b: Kind# }\n    union Either# { a: i32, b: f32 }\n    fn labs(a: i64) -> i64\n}",
+    "foreign \"c\" {\n    enum Kind#: i64 { FIRST = 1, THIRD = # }\n    fn labs(a: i64) -> i64\n        needs ()\n}",
+    "foreign struct Pair# { a: i64, b: i32 }",
+    "fn pairs_#(p: Pair#) -> bool { p.b == Kind#.FIRST && labs(#) > 0 }",
     "fn new_#(a: u32) -> u32 { a +% # }",
     "pub fn new_#<T: Eq>(a: T, b: T) -> bool { a == b }",
     "struct New# { a: u32, b: New0 }",
@@ -661,6 +674,23 @@ fn builds_after_edits_of_several_modules_equal_clean_builds() {
 fn builds_after_edits_of_the_corpus_equal_clean_builds() {
     let corpus = corpus_files();
     campaign("edits-corpus", corpus.len(), 8, &MODES, in_a_file(edit), |i| alone(&corpus[i % corpus.len()]));
+}
+
+#[test]
+fn builds_after_edits_of_declarations_of_c_equal_clean_builds() {
+    let dir = fresh("edits-foreign-start");
+    let corpus: Vec<Sources> = files_in("tests/foreign").iter().map(|p| with_its_assumptions(&dir, alone(p))).collect();
+    remove(&dir);
+    let programs = |i: usize| corpus[i % corpus.len()].clone();
+    let in_the_program = |edit: fn(&mut Rng, &mut Sources)| {
+        move |r: &mut Rng, sources: &mut Sources| {
+            let mut program = vec![sources[0].clone()];
+            edit(r, &mut program);
+            sources[0] = program.remove(0);
+        }
+    };
+    campaign("edits-foreign", 3 * corpus.len(), 8, &MODES, in_the_program(|r, s| in_a_file(edit)(r, s)), programs);
+    campaign("edits-foreign-items", 3 * corpus.len(), 12, &ITEM_MODES, in_the_program(edit_items), programs);
 }
 
 #[test]

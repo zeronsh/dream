@@ -40,6 +40,7 @@ pub struct Node {
 pub struct Mentions {
     all: Vec<Mention>,
     pub nodes: Vec<Node>,
+    pub of_c: Vec<(u32, ItemId, u32)>,
     pub hiding: Vec<u32>,
 }
 
@@ -62,7 +63,8 @@ impl Mentions {
         let first = self.nodes.len() as u32;
         let mut by: Vec<By> = vec![By::new(By::STRAY, true); a.tokens.len()];
         let mut items: Vec<ItemId> = a.items.iter_enumerated().filter(|(_, i)| !i.tokens.is_empty() && !matches!(i.kind, ItemKind::MacroCall { .. } | ItemKind::Error)).map(|(id, _)| id).collect();
-        items.sort_by_key(|i| (a.items[*i].tokens.start, std::cmp::Reverse(a.items[*i].tokens.end)));
+        let is_foreign = |i: ItemId| matches!(a.items[i].kind, ItemKind::Foreign { .. });
+        items.sort_by_key(|i| (a.items[*i].tokens.start, std::cmp::Reverse(a.items[*i].tokens.end), !is_foreign(*i)));
         let mut open: Vec<u32> = vec![];
         for id in items {
             let item = &a.items[id];
@@ -76,6 +78,9 @@ impl Mentions {
             {
                 by[tokens].fill(By::new(o, true));
                 self.nodes[o as usize].nests = true;
+                if is_foreign(self.nodes[o as usize].item) {
+                    self.of_c.push((index, id, o));
+                }
                 continue;
             }
             let at = self.nodes.len() as u32;
@@ -127,6 +132,9 @@ impl Known {
         for by in m.of(plain(self.0.p.defs[d].name)) {
             let n = m.nodes.get(by.node() as usize)?;
             if n.def.is_none() {
+                if n.nests {
+                    return None;
+                }
                 continue;
             }
             match self.0.p.defs[n.def].kind {
