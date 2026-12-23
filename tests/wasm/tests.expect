@@ -1,6 +1,19 @@
 wasi examples/web/stars.dream: a graphics card
+wasi packages/signals/src/behaviour.dream: a program for WebAssembly has one thread: use tasks
+wasi packages/signals/src/choice.dream: a program for WebAssembly has one thread: use tasks
+wasi packages/signals/src/edits.dream: a program for WebAssembly has one thread: use tasks
+wasi packages/signals/src/ends.dream: a program for WebAssembly has one thread: use tasks
+wasi packages/signals/src/forest.dream: a program for WebAssembly has one thread: use tasks
+wasi packages/signals/src/model.dream: a program for WebAssembly has one thread: use tasks
+wasi packages/signals/src/rows.dream: a program for WebAssembly has one thread: use tasks
+wasi packages/signals/src/signals.dream: a program for WebAssembly has one thread: use tasks
+wasi packages/signals/src/signals/post.dream: a program for WebAssembly has one thread: use tasks
+wasi packages/systemlog/src/systemlog.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/terminal/src/terminal.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/tls/src/tls.dream: it asks the system for something WebAssembly has no way to do
+wasi packages/walk/src/walk.dream: a program for WebAssembly has one thread: use tasks; it asks the system for something WebAssembly has no way to do
+wasi packages/watch/src/watch.dream: it asks the system for something WebAssembly has no way to do
 wasi std/cells.dream: a program for WebAssembly has one thread: use tasks
-wasi std/changes.dream: it asks the system for something WebAssembly has no way to do
 wasi std/cores.dream: a program for WebAssembly has one thread: use tasks
 wasi std/crew.dream: a program for WebAssembly has no threads that help; a program for WebAssembly has one thread: use tasks
 wasi std/desktop.dream: it asks the system for something WebAssembly has no way to do
@@ -11,35 +24,45 @@ wasi std/process.dream: it asks the system for something WebAssembly has no way 
 wasi std/shared.dream: a program for WebAssembly has one thread: use tasks; it asks the system for something WebAssembly has no way to do
 wasi std/signal.dream: it asks the system for something WebAssembly has no way to do
 wasi std/sys.dream: it asks the system for something WebAssembly has no way to do
-wasi std/systemlog.dream: it asks the system for something WebAssembly has no way to do
 wasi std/task.dream: a program for WebAssembly has no sockets to wait for; it asks the system for something WebAssembly has no way to do
-wasi std/terminal.dream: it asks the system for something WebAssembly has no way to do
 wasi std/thread.dream: a program for WebAssembly has one thread: use tasks
-wasi std/tls.dream: it asks the system for something WebAssembly has no way to do
 wasi std/users.dream: it asks the system for something WebAssembly has no way to do
-wasi std/walk.dream: a program for WebAssembly has one thread: use tasks; it asks the system for something WebAssembly has no way to do
 wasi std/wire.dream: it asks the system for something WebAssembly has no way to do
+wasi tests/packages/cores_http.dream: tasks that move between cores
+wasi tests/packages/cores_websocket.dream: tasks that move between cores
+wasi tests/packages/serving.dream: it asks the system for something WebAssembly has no way to do
+wasi tests/packages/tls_sessions.dream: it asks the system for something WebAssembly has no way to do
+wasi tests/packages/websocket.dream: it needs `Net`: WASI preview 1 opens no connections
 wasi tests/std/actors_cores.dream: tasks that move between cores
 wasi tests/std/actors_on_simulated_cores.dream: tasks that move between cores
 wasi tests/std/cores.dream: tasks that move between cores
-wasi tests/std/cores_http.dream: tasks that move between cores
 wasi tests/std/cores_linear.dream: tasks that move between cores
 wasi tests/std/cores_net.dream: tasks that move between cores
 wasi tests/std/cores_sim.dream: tasks that move between cores
-wasi tests/std/cores_websocket.dream: tasks that move between cores
 wasi tests/std/dns.dream: it asks the system for something WebAssembly has no way to do; it needs `Net`: WASI preview 1 opens no connections
 wasi tests/std/fairness.dream: it asks the system for something WebAssembly has no way to do
 wasi tests/std/files.dream: it asks the system for something WebAssembly has no way to do
-wasi tests/std/http.dream: it asks the system for something WebAssembly has no way to do
 wasi tests/std/journal.dream: it needs `Proc`: WebAssembly starts no processes
 wasi tests/std/net.dream: it asks the system for something WebAssembly has no way to do
 wasi tests/std/net_of_systems.dream: it asks the system for something WebAssembly has no way to do
 wasi tests/std/system_files.dream: it asks the system for something WebAssembly has no way to do
 wasi tests/std/threads_and_locks.dream: a program for WebAssembly has one thread: use tasks
-wasi tests/std/tls.dream: it asks the system for something WebAssembly has no way to do
-wasi tests/std/websocket.dream: it needs `Net`: WASI preview 1 opens no connections
+web packages/signals/src/behaviour.dream: a program for WebAssembly has one thread: use tasks
+web packages/signals/src/choice.dream: a program for WebAssembly has one thread: use tasks
+web packages/signals/src/edits.dream: a program for WebAssembly has one thread: use tasks
+web packages/signals/src/ends.dream: a program for WebAssembly has one thread: use tasks
+web packages/signals/src/forest.dream: a program for WebAssembly has one thread: use tasks
+web packages/signals/src/model.dream: a program for WebAssembly has one thread: use tasks
+web packages/signals/src/rows.dream: a program for WebAssembly has one thread: use tasks
+web packages/signals/src/signals.dream: a program for WebAssembly has one thread: use tasks
+web packages/signals/src/signals/post.dream: a program for WebAssembly has one thread: use tasks
+web packages/systemlog/src/systemlog.dream: it asks the system for something WebAssembly has no way to do
+web packages/terminal/src/terminal.dream: it asks the system for something WebAssembly has no way to do
+web packages/tls/src/tls.dream: it asks the system for something WebAssembly has no way to do
+web packages/walk/src/walk.dream: a program for WebAssembly has one thread: use tasks; it asks the system for something WebAssembly has no way to do
+web packages/watch/src/watch.dream: it asks the system for something WebAssembly has no way to do
+web std/cards.dream: it asks the system for something WebAssembly has no way to do
 web std/cells.dream: a program for WebAssembly has one thread: use tasks
-web std/changes.dream: it asks the system for something WebAssembly has no way to do
 web std/cores.dream: a program for WebAssembly has one thread: use tasks
 web std/crew.dream: a program for WebAssembly has no threads that help; a program for WebAssembly has one thread: use tasks
 web std/desktop.dream: it asks the system for something WebAssembly has no way to do
@@ -51,31 +74,27 @@ web std/process.dream: it asks the system for something WebAssembly has no way t
 web std/shared.dream: it asks the system for something WebAssembly has no way to do
 web std/signal.dream: it asks the system for something WebAssembly has no way to do
 web std/sys.dream: it asks the system for something WebAssembly has no way to do
-web std/systemlog.dream: it asks the system for something WebAssembly has no way to do
 web std/task.dream: a program for WebAssembly has no sockets to wait for; it asks the system for something WebAssembly has no way to do
-web std/terminal.dream: it asks the system for something WebAssembly has no way to do
 web std/thread.dream: a program for WebAssembly has one thread: use tasks
-web std/tls.dream: it asks the system for something WebAssembly has no way to do
 web std/users.dream: it asks the system for something WebAssembly has no way to do
-web std/walk.dream: a program for WebAssembly has one thread: use tasks; it asks the system for something WebAssembly has no way to do
 web std/wire.dream: it asks the system for something WebAssembly has no way to do
+web tests/packages/cores_http.dream: tasks that move between cores
+web tests/packages/cores_websocket.dream: tasks that move between cores
+web tests/packages/serving.dream: it asks the system for something WebAssembly has no way to do
+web tests/packages/tls_sessions.dream: it asks the system for something WebAssembly has no way to do
+web tests/packages/websocket.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/actors_cores.dream: tasks that move between cores
 web tests/std/actors_on_simulated_cores.dream: tasks that move between cores
 web tests/std/cores.dream: tasks that move between cores
-web tests/std/cores_http.dream: tasks that move between cores
 web tests/std/cores_linear.dream: tasks that move between cores
 web tests/std/cores_net.dream: tasks that move between cores
 web tests/std/cores_sim.dream: tasks that move between cores
-web tests/std/cores_websocket.dream: tasks that move between cores
 web tests/std/dns.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/fairness.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/files.dream: it asks the system for something WebAssembly has no way to do
-web tests/std/http.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/journal.dream: it needs `Proc`: WebAssembly starts no processes
 web tests/std/net.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/net_of_systems.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/sparse_memory.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/system_files.dream: it asks the system for something WebAssembly has no way to do
 web tests/std/threads_and_locks.dream: a program for WebAssembly has one thread: use tasks
-web tests/std/tls.dream: it asks the system for something WebAssembly has no way to do
-web tests/std/websocket.dream: it asks the system for something WebAssembly has no way to do
