@@ -1,5 +1,5 @@
 use order.{Order, was_kid}
-use rules.{LIMIT, PLACES, Style, final_size, is_line, start}
+use rules.{Kids, LIMIT, PLACES, Place, Style, WIDEST, edges, final_size, is_line, shift, start}
 use share.whole
 
 ghost fn a_step_back(o: Order, s: usize)
@@ -130,6 +130,76 @@ pub fn offset(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, s: usi
     sum
 }
 
+@derive(Eq)
+pub struct Look {
+    margin: i32
+    padding: i32
+    gap: i32
+    kids: Kids
+    along: Place
+    across: Place
+
+    invariant 0 <= margin &&
+        margin <= WIDEST / 2 &&
+        0 <= padding &&
+        padding <= WIDEST / 2 &&
+        0 <= gap &&
+        gap <= LIMIT
+}
+
+pub fn look_of(style: Style) -> Look {
+    Look {
+        margin: style.margin,
+        padding: style.padding,
+        gap: style.gap,
+        kids: style.kids,
+        along: style.along,
+        across: style.across
+    }
+}
+
+pub ghost fn all_of_line(
+    kids: [usize; 0x0800_0000],
+    styles: [Style],
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    gap: i32,
+    count: usize
+) -> i64
+    requires natural.len <= styles.len && given.len == natural.len
+{
+    start(kids, styles, wide, natural, given, gap, count) - gap as i64
+}
+
+pub ghost fn place_of(
+    o: Order,
+    styles: [Style],
+    wide: bool,
+    natural: [i32],
+    given: [i32],
+    s: usize
+) -> i64
+    requires natural.len <= styles.len &&
+        given.len == natural.len &&
+        natural.len == o.count.len &&
+        s < min(natural.len, PLACES) &&
+        o.parent[s] < min(natural.len, PLACES)
+{
+    let p = o.parent[s]
+    let room = final_size(styles, wide, natural, given, p) as i64 - edges(styles[p], wide, 0)
+    styles[p].padding as i64 + styles[s].margin as i64 + if is_line(styles[p], wide) {
+        start(o.kid[p], styles, wide, natural, given, styles[p].gap, o.index[s]) +
+            shift(
+                styles[p].along,
+                room -
+                    all_of_line(o.kid[p], styles, wide, natural, given, styles[p].gap, o.count[p])
+            )
+    } else {
+        shift(styles[p].across, room - final_size(styles, wide, natural, given, s) as i64)
+    }
+}
+
 pub ghost fn is_at(
     o: Order,
     styles: [Style],
@@ -141,20 +211,95 @@ pub ghost fn is_at(
 ) -> bool {
     1 <= s &&
         o.holds(s) &&
-        o.parent[s] < PLACES &&
-        o.parent[s] < styles.len &&
+        natural.len == o.count.len &&
+        s < min(natural.len, PLACES) &&
+        o.parent[s] < min(natural.len, PLACES) &&
         natural.len <= styles.len &&
         given.len == natural.len &&
-        {
-            let p = o.parent[s]
-            let edge = styles[p].padding as i64
-            at ==
-                edge + if is_line(styles[p], wide) {
-                    start(o.kid[p], styles, wide, natural, given, styles[p].gap, o.index[s])
-                } else {
-                    0
-                }
+        at == place_of(o, styles, wide, natural, given, s)
+}
+
+fn all_kids(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, p: usize) -> i64
+    requires p < o.count.len &&
+        0 < o.count[p] &&
+        size.len == o.count.len &&
+        pull.len == size.len &&
+        given.len == size.len &&
+        0 <= gap &&
+        gap <= LIMIT
+    requires forall i in 0..size.len: 0 <= size[i] &&
+        size[i] <= LIMIT &&
+        0 <= given[i] &&
+        given[i] <= LIMIT
+    ensures 0 <= result + gap as i64 && result <= (PLACES as i64 + 1) * 2 * LIMIT as i64
+    ensures p < PLACES &&
+        o.count[p] <= PLACES &&
+        result + gap as i64 == reached(o.kid[p], size, pull, given, gap, o.count[p])
+{
+    let last = o.tail[p]
+    assert o.holds(last) &&
+        o.parent[last] == p &&
+        1 <= last &&
+        o.index[last] + 1 == o.count[p] by o.last_is_a_kid(p)
+    offset(o, size, pull, given, gap, last) + whole(size, pull, given, last) as i64
+}
+
+pub fn place_on(
+    o: Order,
+    size: [i32],
+    pull: [i32],
+    given: [i32],
+    look: Look,
+    margin: i32,
+    line: bool,
+    p: usize,
+    s: usize
+) -> i64
+    requires 1 <= s &&
+        o.holds(s) &&
+        o.parent[s] == p &&
+        p < o.count.len &&
+        size.len == o.count.len &&
+        pull.len == size.len &&
+        given.len == size.len &&
+        0 <= margin &&
+        margin <= WIDEST / 2
+    requires forall i in 0..size.len: 0 <= size[i] &&
+        size[i] <= LIMIT &&
+        0 <= given[i] &&
+        given[i] <= LIMIT
+    ensures p < PLACES &&
+        result ==
+            look.padding as i64 + margin as i64 + if line {
+                reached(o.kid[p], size, pull, given, look.gap, o.index[s]) +
+                    shift(
+                        look.along,
+                        whole(size, pull, given, p) as i64 -
+                            2 * (look.margin + look.padding) as i64 -
+                            (reached(o.kid[p], size, pull, given, look.gap, o.count[p]) -
+                                look.gap as i64)
+                    )
+            } else {
+                shift(
+                    look.across,
+                    whole(size, pull, given, p) as i64 -
+                        2 * (look.margin + look.padding) as i64 -
+                        whole(size, pull, given, s) as i64
+                )
+            }
+{
+    let room = whole(size, pull, given, p) as i64 - 2 * (look.margin + look.padding) as i64
+    let at = if line {
+        offset(o, size, pull, given, look.gap, s) + if look.along == Start {
+            0
+        } else {
+            shift(look.along, room - all_kids(o, size, pull, given, look.gap, p))
         }
+    } else {
+        shift(look.across, room - whole(size, pull, given, s) as i64)
+    }
+    assert -(1 << 60) <= at && at <= 1 << 60
+    look.padding as i64 + margin as i64 + at
 }
 
 pub ghost fn that_is_at(
@@ -175,16 +320,33 @@ pub ghost fn that_is_at(
         given.len == size.len &&
         size.len <= styles.len &&
         o.parent[s] == p &&
-        p < styles.len
+        p < size.len &&
+        o.count[p] <= PLACES &&
+        p < PLACES
     requires forall k in 0..size.len: is_measured(o, styles, wide, size, pull, given, k)
+    requires whole(size, pull, given, p) == final_size(styles, wide, size, given, p)
     requires at ==
-        styles[p].padding as i64 + if is_line(styles[p], wide) {
-            reached(o.kid[p], size, pull, given, styles[p].gap, o.index[s])
+        styles[p].padding as i64 + styles[s].margin as i64 + if is_line(styles[p], wide) {
+            reached(o.kid[p], size, pull, given, styles[p].gap, o.index[s]) +
+                shift(
+                    styles[p].along,
+                    whole(size, pull, given, p) as i64 -
+                        2 * (styles[p].margin + styles[p].padding) as i64 -
+                        (reached(o.kid[p], size, pull, given, styles[p].gap, o.count[p]) -
+                            styles[p].gap as i64)
+                )
         } else {
-            0
+            shift(
+                styles[p].across,
+                whole(size, pull, given, p) as i64 -
+                    2 * (styles[p].margin + styles[p].padding) as i64 -
+                    whole(size, pull, given, s) as i64
+            )
         }
     ensures is_at(o, styles, wide, size, given, s, at)
 {
-    assert p < o.count.len && o.index[s] < o.count[p] && o.count[p] <= PLACES
+    assert is_measured(o, styles, wide, size, pull, given, s) && o.index[s] < o.count[p]
+    assert edges(styles[p], wide, 0) == 2 * (styles[p].margin + styles[p].padding) as i64
     what_is_reached_is_the_start(o, styles, wide, size, pull, given, styles[p].gap, p, o.index[s])
+    what_is_reached_is_the_start(o, styles, wide, size, pull, given, styles[p].gap, p, o.count[p])
 }

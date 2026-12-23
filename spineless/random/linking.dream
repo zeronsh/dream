@@ -1,69 +1,201 @@
-use blocks.{Rule, blocks_hold_the_kids, content, held, laid_out, only_boxes_have_sizes, right, rule_of}
-use boxes.in_place
+use axis.Axis
+use blocks.{
+    Rule, blocks_hold_the_kids, content, held, laid_out, only_boxes_have_sizes, right, rule_of
+}
+use boxes.{Boxes, in_place}
 use level.{all_pull, eight, four, is_level, spread}
-use rules.{LIMIT, PLACES, Style, all_sizes, edges, final_size, greatest, handed_out, has_its_share, in_reach, is_highest, is_laid_out, is_line, is_stretched, lives, natural_size, pulled, span, together}
+use marks.Set
+use rules.{
+    LIMIT, PLACES, Style, all_sizes, edges, final_size, greatest, handed_out, has_its_share,
+    in_reach, is_highest, is_laid_out, is_line, is_stretched, lives, natural_size, pulled, span,
+    together
+}
 use share.{all_known, gets_its_share, shared, whole}
-use styling.{all_dressed, is_dressed, is_held, wears}
+use styling.{all_dressed, is_dressed, is_held, is_worn, wears}
 
-ghost fn boxes_only(used: [usize], parent: [usize], owner: [usize], of: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], wide: bool, size: [i32])
-    requires in_place(used, owner, parent, of, size.len) && all_dressed(parent, rules, pull, bends, styles, count, wide, size.len) && laid_out(rules, owner, size)
+ghost fn boxes_only(
+    used: [usize],
+    parent: [usize],
+    owner: [usize],
+    of: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    size: [i32]
+)
+    requires in_place(used, owner, parent, of, size.len) &&
+        all_dressed(parent, rules, pull, bends, styles, count, wide, size.len) &&
+        laid_out(rules, owner, size)
     ensures only_boxes_have_sizes(parent, owner, size)
 {
-    assert forall s in 0..size.len: right(rules, owner, size, s) && is_dressed(parent, rules, pull, bends, styles, count, wide, s) &&
+    assert forall s in 0..size.len: right(rules, owner, size, s) &&
+        is_dressed(parent, rules, pull, bends, styles, count, wide, s) &&
         (!is_held(parent, s) implies rules[s].most == 0)
 }
 
-ghost fn a_box_has_its_size(parent: [usize], owner: [usize], size: [i32], rule: Rule, style: Style, kids: usize, wide: bool, s: usize)
-    requires only_boxes_have_sizes(parent, owner, size) && s < size.len && 1 <= owner.len && parent[0] == usize.MAX && owner[0] >= size.len
-    requires kids <= PLACES && identical(rule, rule_of(style, wide, kids)) && size[s] == held(content(rule, owner, size, s), rule)
+ghost fn a_box_has_its_size(
+    parent: [usize],
+    owner: [usize],
+    size: [i32],
+    rule: Rule,
+    style: Style,
+    kids: usize,
+    wide: bool,
+    s: usize
+)
+    requires only_boxes_have_sizes(parent, owner, size) &&
+        s < size.len &&
+        1 <= owner.len &&
+        parent[0] == usize.MAX &&
+        owner[0] >= size.len
+    requires kids <= PLACES &&
+        identical(rule, rule_of(style, wide, kids)) &&
+        size[s] == held(content(rule, owner, size, s), rule)
     ensures size[s] == natural_size(style, wide, parent, kids, size, s)
 {
     blocks_hold_the_kids(parent, owner, size, s, owner.len)
-    assert content(rule, owner, size, s) == rule.own + if rule.along { together(parent, size, s, size.len) } else { greatest(parent, size, s, size.len) }
-    assert rule.own == edges(style, wide, kids) && rule.along == is_line(style, wide) && rule.least == span(style, wide).least && rule.most == span(style, wide).most
+    assert content(rule, owner, size, s) ==
+        rule.own + if rule.along {
+            together(parent, size, s, size.len)
+        } else {
+            greatest(parent, size, s, size.len)
+        }
+    assert rule.own == edges(style, wide, kids) &&
+        rule.along == is_line(style, wide) &&
+        rule.least == span(style, wide).least &&
+        rule.most == span(style, wide).most
 }
 
-ghost fn is_ranked(parent: [usize], styles: [Style], wide: bool, size: [i32], pull: [i32], rules: [Rule], p: usize, s: usize) -> bool {
-    s < parent.len && s < styles.len && s < size.len && s < pull.len && s < rules.len && 0 <= size[s] && if parent[s] == p {
-        pull[s] == span(styles[s], wide).pull && rules[s].least == span(styles[s], wide).least && rules[s].most == span(styles[s], wide).most
-    } else {
-        size[s] == 0 && pull[s] == 0 && rules[s].most == 0
-    }
+ghost fn is_ranked(
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    pull: [i32],
+    rules: [Rule],
+    p: usize,
+    s: usize
+) -> bool {
+    s < parent.len &&
+        s < styles.len &&
+        s < size.len &&
+        s < pull.len &&
+        s < rules.len &&
+        0 <= size[s] &&
+        if parent[s] == p {
+            pull[s] == span(styles[s], wide).pull &&
+                rules[s].least == span(styles[s], wide).least &&
+                rules[s].most == span(styles[s], wide).most
+        } else {
+            size[s] == 0 && pull[s] == 0 && rules[s].most == 0
+        }
 }
 
-ghost fn all_ranked(parent: [usize], styles: [Style], wide: bool, size: [i32], pull: [i32], rules: [Rule], p: usize, b: usize) -> bool {
+ghost fn all_ranked(
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    pull: [i32],
+    rules: [Rule],
+    p: usize,
+    b: usize
+) -> bool {
     forall s in 8 * b..8 * b + 8: is_ranked(parent, styles, wide, size, pull, rules, p, s)
 }
 
-ghost fn one_more_is_handed(parent: [usize], styles: [Style], wide: bool, size: [i32], pull: [i32], rules: [Rule], p: usize, t: i64, s: usize)
-    requires is_ranked(parent, styles, wide, size, pull, rules, p, s) && all_pull(size, pull, rules) && in_reach(t) && size.len <= parent.len && size.len <= styles.len
-    ensures all_sizes(size) && handed_out(parent, styles, wide, size, p, t, s + 1) == handed_out(parent, styles, wide, size, p, t, s) + pulled(size[s], pull[s], rules[s].least, rules[s].most, t) as i64
+ghost fn one_more_is_handed(
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    pull: [i32],
+    rules: [Rule],
+    p: usize,
+    t: i64,
+    s: usize
+)
+    requires is_ranked(parent, styles, wide, size, pull, rules, p, s) &&
+        all_pull(size, pull, rules) &&
+        in_reach(t) &&
+        size.len <= parent.len &&
+        size.len <= styles.len
+    ensures all_sizes(size) &&
+        handed_out(parent, styles, wide, size, p, t, s + 1) ==
+            handed_out(parent, styles, wide, size, p, t, s) +
+                pulled(size[s], pull[s], rules[s].least, rules[s].most, t) as i64
 {
     assert parent[s] != p implies pulled(size[s], pull[s], rules[s].least, rules[s].most, t) == 0
 }
 
-ghost fn four_are_handed(parent: [usize], styles: [Style], wide: bool, size: [i32], pull: [i32], rules: [Rule], p: usize, t: i64, s: usize)
-    requires all_pull(size, pull, rules) && in_reach(t) && s + 4 <= size.len && size.len <= parent.len && size.len <= styles.len
+ghost fn four_are_handed(
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    pull: [i32],
+    rules: [Rule],
+    p: usize,
+    t: i64,
+    s: usize
+)
+    requires all_pull(size, pull, rules) &&
+        in_reach(t) &&
+        s + 4 <= size.len &&
+        size.len <= parent.len &&
+        size.len <= styles.len
     requires forall i in s..s + 4: is_ranked(parent, styles, wide, size, pull, rules, p, i)
-    ensures all_sizes(size) && handed_out(parent, styles, wide, size, p, t, s + 4) == handed_out(parent, styles, wide, size, p, t, s) + four(size, pull, rules, t, s)
+    ensures all_sizes(size) &&
+        handed_out(parent, styles, wide, size, p, t, s + 4) ==
+            handed_out(parent, styles, wide, size, p, t, s) + four(size, pull, rules, t, s)
 {
-    assert is_ranked(parent, styles, wide, size, pull, rules, p, s) && is_ranked(parent, styles, wide, size, pull, rules, p, s + 1)
-    assert is_ranked(parent, styles, wide, size, pull, rules, p, s + 2) && is_ranked(parent, styles, wide, size, pull, rules, p, s + 3)
+    assert is_ranked(parent, styles, wide, size, pull, rules, p, s) &&
+        is_ranked(parent, styles, wide, size, pull, rules, p, s + 1)
+    assert is_ranked(parent, styles, wide, size, pull, rules, p, s + 2) &&
+        is_ranked(parent, styles, wide, size, pull, rules, p, s + 3)
     one_more_is_handed(parent, styles, wide, size, pull, rules, p, t, s)
     one_more_is_handed(parent, styles, wide, size, pull, rules, p, t, s + 1)
     one_more_is_handed(parent, styles, wide, size, pull, rules, p, t, s + 2)
     one_more_is_handed(parent, styles, wide, size, pull, rules, p, t, s + 3)
 }
 
-ghost fn nobody_is_handed(parent: [usize], styles: [Style], wide: bool, size: [i32], p: usize, t: i64, from: usize, to: usize)
-    requires all_sizes(size) && in_reach(t) && from <= to && to <= size.len && size.len <= parent.len && size.len <= styles.len
+ghost fn nobody_is_handed(
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    p: usize,
+    t: i64,
+    from: usize,
+    to: usize
+)
+    requires all_sizes(size) &&
+        in_reach(t) &&
+        from <= to &&
+        to <= size.len &&
+        size.len <= parent.len &&
+        size.len <= styles.len
     requires forall i in from..to: parent[i] != p
-    ensures handed_out(parent, styles, wide, size, p, t, to) == handed_out(parent, styles, wide, size, p, t, from)
+    ensures handed_out(parent, styles, wide, size, p, t, to) ==
+        handed_out(parent, styles, wide, size, p, t, from)
 {
     if from < to { nobody_is_handed(parent, styles, wide, size, p, t, from, to - 1) }
 }
 
-ghost fn is_ranked_well(owner: [usize], parent: [usize], styles: [Style], wide: bool, size: [i32], pull: [i32], rules: [Rule], p: usize, b: usize) -> bool {
+ghost fn is_ranked_well(
+    owner: [usize],
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    pull: [i32],
+    rules: [Rule],
+    p: usize,
+    b: usize
+) -> bool {
     b < owner.len && 8 * b + 8 <= parent.len && if owner[b] == p {
         all_ranked(parent, styles, wide, size, pull, rules, p, b)
     } else {
@@ -71,10 +203,38 @@ ghost fn is_ranked_well(owner: [usize], parent: [usize], styles: [Style], wide: 
     }
 }
 
-ghost fn blocks_hand_out_the_same(owner: [usize], parent: [usize], styles: [Style], wide: bool, size: [i32], pull: [i32], rules: [Rule], p: usize, t: i64, blocks: usize)
-    requires all_pull(size, pull, rules) && in_reach(t) && size.len == 8 * owner.len && size.len <= parent.len && size.len <= styles.len && blocks <= owner.len
-    requires forall b in 0..owner.len: is_ranked_well(owner, parent, styles, wide, size, pull, rules, p, b)
-    ensures all_sizes(size) && spread(owner, size, pull, rules, p, t, blocks) == handed_out(parent, styles, wide, size, p, t, 8 * blocks)
+ghost fn blocks_hand_out_the_same(
+    owner: [usize],
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    pull: [i32],
+    rules: [Rule],
+    p: usize,
+    t: i64,
+    blocks: usize
+)
+    requires all_pull(size, pull, rules) &&
+        in_reach(t) &&
+        size.len == 8 * owner.len &&
+        size.len <= parent.len &&
+        size.len <= styles.len &&
+        blocks <= owner.len
+    requires forall b in 0..owner.len: is_ranked_well(
+        owner,
+        parent,
+        styles,
+        wide,
+        size,
+        pull,
+        rules,
+        p,
+        b
+    )
+    ensures all_sizes(size) &&
+        spread(owner, size, pull, rules, p, t, blocks) ==
+            handed_out(parent, styles, wide, size, p, t, 8 * blocks)
 {
     if blocks > 0 {
         let b = blocks - 1
@@ -83,97 +243,400 @@ ghost fn blocks_hand_out_the_same(owner: [usize], parent: [usize], styles: [Styl
         if owner[b] == p {
             four_are_handed(parent, styles, wide, size, pull, rules, p, t, 8 * b)
             four_are_handed(parent, styles, wide, size, pull, rules, p, t, 8 * b + 4)
-            assert eight(size, pull, rules, t, b) == four(size, pull, rules, t, 8 * b) + four(size, pull, rules, t, 8 * b + 4)
+            assert eight(size, pull, rules, t, b) ==
+                four(size, pull, rules, t, 8 * b) + four(size, pull, rules, t, 8 * b + 4)
         } else {
             nobody_is_handed(parent, styles, wide, size, p, t, 8 * b, 8 * b + 8)
         }
     }
 }
 
-ghost fn the_level_is_the_highest(owner: [usize], parent: [usize], styles: [Style], wide: bool, size: [i32], pull: [i32], rules: [Rule], p: usize, room: i64, t: i64)
-    requires is_level(owner, size, pull, rules, p, room, t) && size.len <= parent.len && size.len <= styles.len
-    requires forall b in 0..owner.len: is_ranked_well(owner, parent, styles, wide, size, pull, rules, p, b)
+ghost fn the_level_is_the_highest(
+    owner: [usize],
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    pull: [i32],
+    rules: [Rule],
+    p: usize,
+    room: i64,
+    t: i64
+)
+    requires is_level(owner, size, pull, rules, p, room, t) &&
+        size.len <= parent.len &&
+        size.len <= styles.len
+    requires forall b in 0..owner.len: is_ranked_well(
+        owner,
+        parent,
+        styles,
+        wide,
+        size,
+        pull,
+        rules,
+        p,
+        b
+    )
     ensures all_sizes(size) && is_highest(parent, styles, wide, size, p, room, t)
 {
     blocks_hand_out_the_same(owner, parent, styles, wide, size, pull, rules, p, t, owner.len)
-    if t != LIMIT as i64 { blocks_hand_out_the_same(owner, parent, styles, wide, size, pull, rules, p, t + 1, owner.len) }
+    if t != LIMIT as i64 {
+        blocks_hand_out_the_same(
+            owner,
+            parent,
+            styles,
+            wide,
+            size,
+            pull,
+            rules,
+            p,
+            t + 1,
+            owner.len
+        )
+    }
 }
 
-ghost fn a_kid_is_ranked(used: [usize], parent: [usize], owner: [usize], of: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], wide: bool, size: [i32], p: usize, s: usize)
-    requires in_place(used, owner, parent, of, size.len) && is_dressed(parent, rules, pull, bends, styles, count, wide, s) && only_boxes_have_sizes(parent, owner, size)
+ghost fn a_kid_is_ranked(
+    used: [usize],
+    parent: [usize],
+    owner: [usize],
+    of: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    size: [i32],
+    p: usize,
+    s: usize
+)
+    requires in_place(used, owner, parent, of, size.len) &&
+        is_dressed(parent, rules, pull, bends, styles, count, wide, s) &&
+        only_boxes_have_sizes(parent, owner, size)
     requires s < size.len && 8 <= s && p != usize.MAX
-    ensures if owner[s / 8] == p { is_ranked(parent, styles, wide, size, pull, rules, p, s) } else { parent[s] != p }
+    ensures if owner[s / 8] == p {
+        is_ranked(parent, styles, wide, size, pull, rules, p, s)
+    } else {
+        parent[s] != p
+    }
 {}
 
-ghost fn a_block_is_ranked(owner: [usize], parent: [usize], styles: [Style], wide: bool, size: [i32], pull: [i32], rules: [Rule], p: usize, b: usize)
-    requires b < owner.len && 8 * b + 8 <= parent.len && p < size.len && owner[0] == usize.MAX && forall s in 0..8: parent[s] == usize.MAX
-    requires 1 <= b implies forall s in 8 * b..8 * b + 8: if owner[b] == p { is_ranked(parent, styles, wide, size, pull, rules, p, s) } else { parent[s] != p }
+ghost fn a_block_is_ranked(
+    owner: [usize],
+    parent: [usize],
+    styles: [Style],
+    wide: bool,
+    size: [i32],
+    pull: [i32],
+    rules: [Rule],
+    p: usize,
+    b: usize
+)
+    requires b < owner.len &&
+        8 * b + 8 <= parent.len &&
+        p < size.len &&
+        owner[0] == usize.MAX &&
+        forall s in 0..8: parent[s] == usize.MAX
+    requires 1 <= b implies
+        forall s in 8 * b..8 * b + 8: if owner[b] == p {
+            is_ranked(parent, styles, wide, size, pull, rules, p, s)
+        } else {
+            parent[s] != p
+        }
     ensures is_ranked_well(owner, parent, styles, wide, size, pull, rules, p, b)
 {}
 
-ghost fn blocks_are_ranked(used: [usize], parent: [usize], owner: [usize], of: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], wide: bool, size: [i32], p: usize)
-    requires in_place(used, owner, parent, of, size.len) && all_dressed(parent, rules, pull, bends, styles, count, wide, size.len) && only_boxes_have_sizes(parent, owner, size)
-    requires 1 <= owner.len && p < size.len && owner[0] == usize.MAX && 8 <= parent.len && forall s in 0..8: parent[s] == usize.MAX
-    ensures forall b in 0..owner.len: is_ranked_well(owner, parent, styles, wide, size, pull, rules, p, b)
+ghost fn blocks_are_ranked(
+    used: [usize],
+    parent: [usize],
+    owner: [usize],
+    of: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    size: [i32],
+    p: usize
+)
+    requires in_place(used, owner, parent, of, size.len) &&
+        all_dressed(parent, rules, pull, bends, styles, count, wide, size.len) &&
+        only_boxes_have_sizes(parent, owner, size)
+    requires 1 <= owner.len &&
+        p < size.len &&
+        owner[0] == usize.MAX &&
+        8 <= parent.len &&
+        forall s in 0..8: parent[s] == usize.MAX
+    ensures forall b in 0..owner.len: is_ranked_well(
+        owner,
+        parent,
+        styles,
+        wide,
+        size,
+        pull,
+        rules,
+        p,
+        b
+    )
 {
-    assert forall s in 8..size.len: if owner[s / 8] == p { is_ranked(parent, styles, wide, size, pull, rules, p, s) } else { parent[s] != p } by a_kid_is_ranked(
-        used, parent, owner, of, rules, pull, bends, styles, count, wide, size, p, s)
-    assert forall b in 0..owner.len: is_ranked_well(owner, parent, styles, wide, size, pull, rules, p, b) by a_block_is_ranked(owner, parent, styles, wide, size, pull, rules, p, b)
+    assert forall s in 8..size.len: if owner[s / 8] == p {
+        is_ranked(parent, styles, wide, size, pull, rules, p, s)
+    } else {
+        parent[s] != p
+    } by a_kid_is_ranked(
+        used,
+        parent,
+        owner,
+        of,
+        rules,
+        pull,
+        bends,
+        styles,
+        count,
+        wide,
+        size,
+        p,
+        s
+    )
+    assert forall b in 0..owner.len: is_ranked_well(
+        owner,
+        parent,
+        styles,
+        wide,
+        size,
+        pull,
+        rules,
+        p,
+        b
+    ) by a_block_is_ranked(owner, parent, styles, wide, size, pull, rules, p, b)
 }
 
-ghost fn a_final_size(parent: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], wide: bool, size: [i32], given: [i32], s: usize)
-    requires is_dressed(parent, rules, pull, bends, styles, count, wide, s) && is_held(parent, s) && (s == 0 || 8 <= s) && s < size.len && s < given.len
-    ensures whole(size, pull, given, s) == final_size(styles, wide, size, given, s) && (pull[s] != 0) == is_stretched(styles, wide, s)
+ghost fn a_final_size(
+    parent: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    size: [i32],
+    given: [i32],
+    s: usize
+)
+    requires is_dressed(parent, rules, pull, bends, styles, count, wide, s) &&
+        is_held(parent, s) &&
+        (s == 0 || 8 <= s) &&
+        s < size.len &&
+        s < given.len
+    ensures whole(size, pull, given, s) == final_size(styles, wide, size, given, s) &&
+        (pull[s] != 0) == is_stretched(styles, wide, s)
 {}
 
-ghost fn a_box_has_its_share(used: [usize], parent: [usize], owner: [usize], of: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], wide: bool, size: [i32], given: [i32], level: [i64; 0x0800_0000], s: usize)
-    requires in_place(used, owner, parent, of, size.len) && all_dressed(parent, rules, pull, bends, styles, count, wide, size.len) && only_boxes_have_sizes(parent, owner, size)
-    requires 1 <= owner.len && owner[0] == usize.MAX && 8 <= parent.len && forall i in 0..8: parent[i] == usize.MAX
-    requires size.len <= styles.len && size.len <= count.len && s < size.len && is_held(parent, s) && is_stretched(styles, wide, s) && parent[s] < size.len && is_held(parent, parent[s])
-    requires all_known(owner, rules, size, pull, given) && gets_its_share(owner, rules, size, pull, given, level, s)
+ghost fn a_box_has_its_share(
+    used: [usize],
+    parent: [usize],
+    owner: [usize],
+    of: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    size: [i32],
+    given: [i32],
+    level: [i64; 0x0800_0000],
+    s: usize
+)
+    requires in_place(used, owner, parent, of, size.len) &&
+        all_dressed(parent, rules, pull, bends, styles, count, wide, size.len) &&
+        only_boxes_have_sizes(parent, owner, size)
+    requires 1 <= owner.len &&
+        owner[0] == usize.MAX &&
+        8 <= parent.len &&
+        forall i in 0..8: parent[i] == usize.MAX
+    requires size.len <= styles.len &&
+        size.len <= count.len &&
+        s < size.len &&
+        is_held(parent, s) &&
+        is_stretched(styles, wide, s) &&
+        parent[s] < size.len &&
+        is_held(parent, parent[s])
+    requires all_known(owner, rules, size, pull, given) &&
+        gets_its_share(owner, rules, size, pull, given, level, s)
     ensures all_sizes(size) && has_its_share(parent, styles, count, wide, size, given, level, s)
 {
     let p = parent[s]
     assert owner[s / 8] == p && (p == 0 || 8 <= p) && 8 <= s
     a_final_size(parent, rules, pull, bends, styles, count, wide, size, given, p)
     a_final_size(parent, rules, pull, bends, styles, count, wide, size, given, s)
-    assert wears(rules[p], pull[p], styles[p], wide, count[p], p) && wears(rules[s], pull[s], styles[s], wide, count[s], s)
+    assert wears(rules[p], pull[p], styles[p], wide, count[p], p) &&
+        wears(rules[s], pull[s], styles[s], wide, count[s], s)
     let room = whole(size, pull, given, p) as i64 - rules[p].own
-    assert room == final_size(styles, wide, size, given, p) as i64 - edges(styles[p], wide, count[p])
+    assert room ==
+        final_size(styles, wide, size, given, p) as i64 - edges(styles[p], wide, count[p])
     assert rules[p].along == is_line(styles[p], wide) && p < level.len && all_sizes(size)
-    assert rules[s].least == span(styles[s], wide).least && rules[s].most == span(styles[s], wide).most && pull[s] == span(styles[s], wide).pull
+    assert rules[s].least == span(styles[s], wide).least &&
+        rules[s].most == span(styles[s], wide).most &&
+        pull[s] == span(styles[s], wide).pull
     if rules[p].along {
         blocks_are_ranked(used, parent, owner, of, rules, pull, bends, styles, count, wide, size, p)
         the_level_is_the_highest(owner, parent, styles, wide, size, pull, rules, p, room, level[p])
     }
 }
 
-ghost fn a_living_one_is_right(used: [usize], parent: [usize], owner: [usize], of: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], wide: bool, size: [i32], given: [i32], level: [i64; 0x0800_0000], s: usize)
-    requires in_place(used, owner, parent, of, size.len) && all_dressed(parent, rules, pull, bends, styles, count, wide, size.len) && only_boxes_have_sizes(parent, owner, size)
-    requires 1 <= owner.len && owner[0] == usize.MAX && 8 <= parent.len && forall i in 0..8: parent[i] == usize.MAX
+ghost fn a_living_one_is_right(
+    used: [usize],
+    parent: [usize],
+    owner: [usize],
+    of: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    size: [i32],
+    given: [i32],
+    level: [i64; 0x0800_0000],
+    s: usize
+)
+    requires in_place(used, owner, parent, of, size.len) &&
+        all_dressed(parent, rules, pull, bends, styles, count, wide, size.len) &&
+        only_boxes_have_sizes(parent, owner, size)
+    requires 1 <= owner.len &&
+        owner[0] == usize.MAX &&
+        8 <= parent.len &&
+        forall i in 0..8: parent[i] == usize.MAX
     requires size.len <= styles.len && size.len <= count.len && s < size.len && lives(parent, s)
     requires laid_out(rules, owner, size) && shared(owner, rules, size, pull, given, bends, level)
-    ensures all_sizes(size) && count[s] <= PLACES && size[s] == natural_size(styles[s], wide, parent, count[s], size, s)
-    ensures is_stretched(styles, wide, s) implies has_its_share(parent, styles, count, wide, size, given, level, s)
+    ensures all_sizes(size) &&
+        count[s] <= PLACES &&
+        size[s] == natural_size(styles[s], wide, parent, count[s], size, s)
+    ensures is_stretched(styles, wide, s) implies
+        has_its_share(parent, styles, count, wide, size, given, level, s)
 {
     assert is_held(parent, s) && is_dressed(parent, rules, pull, bends, styles, count, wide, s)
     assert right(rules, owner, size, s) && wears(rules[s], pull[s], styles[s], wide, count[s], s)
     a_box_has_its_size(parent, owner, size, rules[s], styles[s], count[s], wide, s)
     if is_stretched(styles, wide, s) {
         assert lives(parent, parent[s]) && is_held(parent, parent[s]) && 8 <= s && pull[s] != 0
-        a_box_has_its_share(used, parent, owner, of, rules, pull, bends, styles, count, wide, size, given, level, s)
+        a_box_has_its_share(
+            used,
+            parent,
+            owner,
+            of,
+            rules,
+            pull,
+            bends,
+            styles,
+            count,
+            wide,
+            size,
+            given,
+            level,
+            s
+        )
     }
 }
 
-pub ghost fn an_axis_is_laid_out(used: [usize], parent: [usize], owner: [usize], of: [usize], rules: [Rule], pull: [i32], bends: [bool], styles: [Style], count: [usize], wide: bool, size: [i32], given: [i32], level: [i64; 0x0800_0000])
-    requires in_place(used, owner, parent, of, size.len) && all_dressed(parent, rules, pull, bends, styles, count, wide, size.len)
-    requires 1 <= owner.len && owner[0] == usize.MAX && 8 <= parent.len && forall i in 0..8: parent[i] == usize.MAX
+ghost fn lists_are_laid_out(
+    used: [usize],
+    parent: [usize],
+    owner: [usize],
+    of: [usize],
+    rules: [Rule],
+    pull: [i32],
+    bends: [bool],
+    styles: [Style],
+    count: [usize],
+    wide: bool,
+    size: [i32],
+    given: [i32],
+    level: [i64; 0x0800_0000]
+)
+    requires in_place(used, owner, parent, of, size.len) &&
+        all_dressed(parent, rules, pull, bends, styles, count, wide, size.len)
+    requires 1 <= owner.len &&
+        owner[0] == usize.MAX &&
+        8 <= parent.len &&
+        forall i in 0..8: parent[i] == usize.MAX
     requires size.len <= styles.len && size.len <= count.len
     requires laid_out(rules, owner, size) && shared(owner, rules, size, pull, given, bends, level)
     ensures is_laid_out(parent, styles, count, wide, size, given, level)
 {
     boxes_only(used, parent, owner, of, rules, pull, bends, styles, count, wide, size)
-    assert forall s in 0..size.len: lives(parent, s) implies count[s] <= PLACES && size[s] == natural_size(styles[s], wide, parent, count[s], size, s) &&
-        (is_stretched(styles, wide, s) implies has_its_share(parent, styles, count, wide, size, given, level, s)) by a_living_one_is_right(
-            used, parent, owner, of, rules, pull, bends, styles, count, wide, size, given, level, s)
+    assert forall s in 0..size.len: lives(parent, s) implies
+        count[s] <= PLACES &&
+            size[s] == natural_size(styles[s], wide, parent, count[s], size, s) &&
+            (is_stretched(styles, wide, s) implies
+                has_its_share(
+                    parent,
+                    styles,
+                    count,
+                    wide,
+                    size,
+                    given,
+                    level,
+                    s
+                )) by a_living_one_is_right(
+                    used,
+                    parent,
+                    owner,
+                    of,
+                    rules,
+                    pull,
+                    bends,
+                    styles,
+                    count,
+                    wide,
+                    size,
+                    given,
+                    level,
+                    s
+                )
+}
+
+pub ghost fn an_axis_is_laid_out(b: Boxes, a: Axis<Set>, styles: [Style], wide: bool)
+    requires is_worn(a, b.order, styles, wide) &&
+        a.side.size.len == b.order.count.len &&
+        a.side.size.len <= styles.len &&
+        forall i in 0..8: b.order.parent[i] == usize.MAX
+    requires laid_out(a.side.rules, b.tree.owner, a.side.size) &&
+        shared(
+            b.tree.owner,
+            a.side.rules,
+            a.side.size,
+            a.share.pull,
+            a.share.given,
+            a.share.bends,
+            a.share.level
+        )
+    ensures is_laid_out(
+        b.order.parent,
+        styles,
+        b.order.count,
+        wide,
+        a.side.size,
+        a.share.given,
+        a.share.level
+    )
+{
+    lists_are_laid_out(
+        b.tree.used,
+        b.order.parent,
+        b.tree.owner,
+        b.spare.of,
+        a.side.rules,
+        a.share.pull,
+        a.share.bends,
+        styles,
+        b.order.count,
+        wide,
+        a.side.size,
+        a.share.given,
+        a.share.level
+    )
 }

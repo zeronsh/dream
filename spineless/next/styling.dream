@@ -634,20 +634,3 @@ pub fn drop_a_kid(mut a: Axis<Set>, t: Tree, p: usize, s: usize, gap: i32, kids:
     lose_a_kid(mut a, t, p, gap, kids)
     take_off(mut a, t, s)
 }
-
-pub ghost fn both_are_worn(
-    a: Rule,
-    b: Rule,
-    pull: i32,
-    pulls: i32,
-    style: Style,
-    kids: usize,
-    s: usize
-)
-    requires wears(a, pull, style, true, kids, s) && wears(b, pulls, style, false, kids, s)
-    ensures a.along == (style.kids == Row) &&
-        min(a.own, b.own) == 2 * style.padding as i64 &&
-        b.along == (style.kids != Row)
-{
-    assert 0 <= gaps(style.gap, kids)
-}

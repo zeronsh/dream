@@ -1,6 +1,6 @@
 use random.play
 use layout.Layout
-use rules.{ANY, FILL, Kids, Span, Style, fixed, lives}
+use rules.{ANY, FILL, Kids, Place, Span, Style, fixed, lives}
 use living.is_inside
 use one_layout.{it_lives_in_both, same_tree, there_is_one_layout}
 
@@ -80,12 +80,30 @@ fn show(l: Layout, name: str, s: usize)
     Out.println("{name} {w} x {h} at {x}, {y}")
 }
 
-const LINE: Style = Style { width: FILL, height: ANY, padding: 4, gap: 6, kids: Row }
+const LINE: Style = Style {
+    width: FILL,
+    height: ANY,
+    margin: 2,
+    padding: 4,
+    gap: 6,
+    kids: Row,
+    along: End,
+    across: Center
+}
 
 fn icon(size: i32) -> Style
     requires 0 <= size && size <= 1000
 {
-    Style { width: fixed(size), height: fixed(size), padding: 0, gap: 0, kids: Row }
+    Style {
+        width: fixed(size),
+        height: fixed(size),
+        margin: 0,
+        padding: 0,
+        gap: 0,
+        kids: Row,
+        along: Start,
+        across: Start
+    }
 }
 
 fn without_the_head(mut page: Layout, head: usize, body: usize)
@@ -128,7 +146,16 @@ fn with_a_head(mut page: Layout, head: usize, logo: usize, title: usize)
 fn main()
     needs Out, Alloc
 {
-    var page = Layout.new(Style { width: ANY, height: ANY, padding: 10, gap: 5, kids: Column })
+    var page = Layout.new(Style {
+        width: ANY,
+        height: ANY,
+        margin: 0,
+        padding: 10,
+        gap: 5,
+        kids: Column,
+        along: Start,
+        across: Start
+    })
     let Some(head) = page.add(0, 0, LINE) else { return }
     let Some(logo) = page.add(head, 0, icon(16)) else { return }
     let Some(title) = page.add(head, logo, icon(120)) else { return }

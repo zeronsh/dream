@@ -8,15 +8,16 @@ use living.{
 use linking.an_axis_is_laid_out
 use marks.Set
 use order.{Order, adopted}
-use places.{is_at, is_measured, offset, reached, that_is_at}
-use rules.{BLOCKS, PLACES, Style, final_size, is_laid_out, is_line, lives}
+use places.{Look, is_at, is_measured, look_of, place_on, that_is_at}
+use rules.{
+    BLOCKS, Kids, PLACES, Place, Style, WIDEST, final_size, fixed, is_laid_out, lives, resized
+}
 use share.whole
 use side.{small, widened}
 use styling.{
-    a_first_box, a_gap_fits, a_gap_is_there, a_wider_one_is_worn, both_are_worn,
-    an_edit_keeps_it_worn, can_gain, can_lose, drop_a_kid, is_held, is_untouched, is_worn,
-    is_worn_by, it_is_taken_off, it_is_worn_anew, it_is_worn_first, put_on, take_a_kid, take_off,
-    wears
+    a_first_box, a_gap_fits, a_gap_is_there, a_wider_one_is_worn, an_edit_keeps_it_worn, can_gain,
+    can_lose, drop_a_kid, is_held, is_untouched, is_worn, is_worn_by, it_is_taken_off,
+    it_is_worn_anew, it_is_worn_first, put_on, take_a_kid, take_off, wears
 }
 use widening.{an_axis_stays_in_order, same_lists_same_order, share_widened, widen_axis}
 
@@ -24,7 +25,7 @@ pub struct Layout {
     boxes: Boxes
     x: Axis<Set>
     y: Axis<Set>
-    gap: Vec<i32>
+    looks: Vec<Look>
     ghost styles: [Style; 0x0800_0000]
 
     invariant in_order(x, boxes.tree) && in_order(y, boxes.tree)
@@ -32,58 +33,57 @@ pub struct Layout {
         y.side.late.most() >= BLOCKS &&
         x.share.low.most() >= BLOCKS &&
         y.share.low.most() >= BLOCKS
-    invariant gaps_are_known(boxes.order, gap, styles)
+    invariant looks_are_known(boxes.order, looks, styles)
     invariant is_worn(x, boxes.order, styles, true)
     invariant is_worn(y, boxes.order, styles, false)
 }
 
-ghost fn gaps_are_known(o: Order, gap: [i32], styles: [Style]) -> bool {
-    gap.len == o.count.len &&
-        gap.len <= styles.len &&
-        forall s in 0..gap.len: is_held(o.parent, s) implies gap[s] == styles[s].gap
+ghost fn looks_are_known(o: Order, looks: [Look], styles: [Style]) -> bool {
+    looks.len == o.count.len &&
+        looks.len <= styles.len &&
+        forall s in 0..looks.len: is_held(o.parent, s) implies
+            identical(looks[s], look_of(styles[s]))
 }
 
-ghost fn gaps_stay_known(
+ghost fn looks_stay_known(
     was: Order,
     now: Order,
-    gap: [i32],
-    gaps: [i32],
+    looks: [Look],
+    more: [Look],
     old_styles: [Style],
     styles: [Style],
     s: usize
 )
-    requires gaps_are_known(was, gap, old_styles) &&
-        gaps.len == gap.len &&
-        now.count.len == gap.len &&
-        gap.len <= styles.len
-    requires forall i in 0..gap.len: i != s implies
-        now.parent[i] == was.parent[i] && gaps[i] == gap[i] && identical(styles[i], old_styles[i])
-    requires s < gap.len && is_held(now.parent, s) implies gaps[s] == styles[s].gap
-    ensures gaps_are_known(now, gaps, styles)
+    requires looks_are_known(was, looks, old_styles) &&
+        more.len == looks.len &&
+        now.count.len == looks.len &&
+        looks.len <= styles.len
+    requires forall i in 0..looks.len: i != s implies
+        now.parent[i] == was.parent[i] &&
+            identical(more[i], looks[i]) &&
+            identical(styles[i], old_styles[i])
+    requires s < looks.len && is_held(now.parent, s) implies identical(more[s], look_of(styles[s]))
+    ensures looks_are_known(now, more, styles)
 {
-    assert forall i in 0..gap.len: i != s && is_held(now.parent, i) implies
-        is_held(was.parent, i) && gap[i] == old_styles[i].gap
+    assert forall i in 0..looks.len: i != s && is_held(now.parent, i) implies
+        is_held(was.parent, i) && identical(looks[i], look_of(old_styles[i]))
 }
 
-ghost fn wider_gaps_are_known(was: Order, now: Order, gap: [i32], gaps: [i32], styles: [Style])
-    requires gaps_are_known(was, gap, styles) &&
-        gaps.len == gap.len + 8 &&
-        now.count.len == gaps.len &&
-        gaps.len <= styles.len
-    requires (forall i in 0..gap.len: gaps[i] == gap[i] && now.parent[i] == was.parent[i]) &&
-        forall i in gap.len..gaps.len: !is_held(now.parent, i)
-    ensures gaps_are_known(now, gaps, styles)
+ghost fn wider_looks_are_known(was: Order, now: Order, looks: [Look], more: [Look], styles: [Style])
+    requires looks_are_known(was, looks, styles) &&
+        more.len == looks.len + 8 &&
+        now.count.len == more.len &&
+        more.len <= styles.len
+    requires (forall i in 0..looks.len: identical(more[i], looks[i]) &&
+            now.parent[i] == was.parent[i]) &&
+        forall i in looks.len..more.len: !is_held(now.parent, i)
+    ensures looks_are_known(now, more, styles)
 {
-    assert forall i in 0..gap.len: is_held(now.parent, i) implies
-        is_held(was.parent, i) && gaps[i] == styles[i].gap
+    assert forall i in 0..looks.len: is_held(now.parent, i) implies
+        is_held(was.parent, i) && identical(more[i], look_of(styles[i]))
 }
 
-fn half(v: i64) -> i64
-    requires 0 <= v
-    ensures 2 * result <= v && v < 2 * result + 2
-{
-    v / 2
-}
+const PLAIN: Look = Look { margin: 0, padding: 0, gap: 0, kids: Row, along: Start, across: Start }
 
 ghost fn lives_is_held(o: Order, s: usize)
     requires lives(o.parent, s) && s < o.count.len && s != 0
@@ -174,7 +174,7 @@ impl Layout {
             boxes: move boxes,
             x: move x,
             y: move y,
-            gap: [style.gap, 0, 0, 0, 0, 0, 0, 0],
+            looks: [look_of(style), PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN],
             styles: [style; 0x0800_0000]
         }
     }
@@ -198,7 +198,7 @@ impl Layout {
         ensures identical(self.boxes.tree, old(self).boxes.tree) &&
             self.boxes.order.count.len == old(self).boxes.order.count.len &&
             identical(self.styles, old(self).styles) &&
-            identical(self.gap, old(self).gap)
+            identical(self.looks, old(self).looks)
         ensures !self.boxes.order.holds(s) &&
             self.boxes.spare.of[s] == p &&
             self.boxes.order.count[p] + 1 == old(self).boxes.order.count[p]
@@ -217,11 +217,11 @@ impl Layout {
             as_before(self.boxes.order, old(self).boxes.order, i)
         take_off(mut self.x, self.boxes.tree, s)
         take_off(mut self.y, self.boxes.tree, s)
-        assert gaps_are_known(self.boxes.order, self.gap, self.styles) by gaps_stay_known(
+        assert looks_are_known(self.boxes.order, self.looks, self.styles) by looks_stay_known(
             old(self).boxes.order,
             self.boxes.order,
-            old(self).gap,
-            self.gap,
+            old(self).looks,
+            self.looks,
             self.styles,
             self.styles,
             s
@@ -280,7 +280,7 @@ impl Layout {
             invariant identical(self.boxes.tree, old(self).boxes.tree) &&
                 self.boxes.order.count.len == old(self).boxes.order.count.len &&
                 identical(self.styles, old(self).styles)
-            invariant identical(self.gap, old(self).gap) &&
+            invariant identical(self.looks, old(self).looks) &&
                 !self.boxes.order.holds(p) &&
                 self.boxes.spare.of[p] == old(self).boxes.spare.of[p]
             invariant half_cleared(
@@ -352,9 +352,10 @@ impl Layout {
             self.y
         )
         for k in 0..8
-            invariant self.gap.len == s + k && forall i in 0..s: self.gap[i] == old(self).gap[i]
+            invariant self.looks.len == s + k &&
+                forall i in 0..s: identical(self.looks[i], old(self).looks[i])
         {
-            self.gap.push(0)
+            self.looks.push(PLAIN)
         }
         assert forall i in 0..s: as_before(self.boxes.order, old(self).boxes.order, i) &&
             self.boxes.order.parent[i] == old(self).boxes.order.parent[i]
@@ -362,11 +363,11 @@ impl Layout {
             self.boxes.order,
             i
         )
-        assert gaps_are_known(self.boxes.order, self.gap, self.styles) by wider_gaps_are_known(
+        assert looks_are_known(self.boxes.order, self.looks, self.styles) by wider_looks_are_known(
             old(self).boxes.order,
             self.boxes.order,
-            old(self).gap,
-            self.gap,
+            old(self).looks,
+            self.looks,
             self.styles
         )
         assert is_worn(self.x, self.boxes.order, self.styles, true) by a_wide_one_is_worn(
@@ -459,7 +460,7 @@ impl Layout {
             identical(self.styles[i], old(self).styles[i])
     {
         let kids = self.boxes.order.count[p]
-        let gap = self.gap[p]
+        let gap = self.looks[p].gap
         assert is_worn_by(self.x, self.boxes.order, self.styles, true, p) &&
             is_worn_by(self.y, self.boxes.order, self.styles, false, p)
         assert forall i in 0..self.boxes.order.count.len: self.boxes.order.parent[i] !=
@@ -483,14 +484,14 @@ impl Layout {
         )
         take_a_kid(mut self.x, self.boxes.tree, p, s, gap, kids, style, true)
         take_a_kid(mut self.y, self.boxes.tree, p, s, gap, kids, style, false)
-        assert self.gap.len == self.boxes.tree.first.len
-        self.gap[s] = style.gap
+        assert self.looks.len == self.boxes.tree.first.len
+        self.looks[s] = look_of(style)
         ghost self.styles[s] = style
-        assert gaps_are_known(self.boxes.order, self.gap, self.styles) by gaps_stay_known(
+        assert looks_are_known(self.boxes.order, self.looks, self.styles) by looks_stay_known(
             old(self).boxes.order,
             self.boxes.order,
-            old(self).gap,
-            self.gap,
+            old(self).looks,
+            self.looks,
             old(self).styles,
             self.styles,
             s
@@ -669,7 +670,7 @@ impl Layout {
     {
         let p = self.parent(s)
         let kids = self.boxes.order.count[p]
-        let gap = self.gap[p]
+        let gap = self.looks[p].gap
         assert is_worn_by(self.x, self.boxes.order, self.styles, true, p) &&
             is_worn_by(self.y, self.boxes.order, self.styles, false, p)
         assert gap == self.styles[p].gap && 1 <= kids
@@ -688,11 +689,11 @@ impl Layout {
         )
         drop_a_kid(mut self.x, self.boxes.tree, p, s, gap, kids)
         drop_a_kid(mut self.y, self.boxes.tree, p, s, gap, kids)
-        assert gaps_are_known(self.boxes.order, self.gap, self.styles) by gaps_stay_known(
+        assert looks_are_known(self.boxes.order, self.looks, self.styles) by looks_stay_known(
             old(self).boxes.order,
             self.boxes.order,
-            old(self).gap,
-            self.gap,
+            old(self).looks,
+            self.looks,
             self.styles,
             self.styles,
             s
@@ -787,14 +788,14 @@ impl Layout {
                 self.boxes.has(self.boxes.tree.owner[s / 8]) by self.its_parent_is_there(s)
         put_on(mut self.x, self.boxes.tree, s, style, true, kids)
         put_on(mut self.y, self.boxes.tree, s, style, false, kids)
-        assert self.gap.len == self.boxes.tree.first.len
-        self.gap[s] = style.gap
+        assert self.looks.len == self.boxes.tree.first.len
+        self.looks[s] = look_of(style)
         ghost self.styles[s] = style
-        assert gaps_are_known(self.boxes.order, self.gap, self.styles) by gaps_stay_known(
+        assert looks_are_known(self.boxes.order, self.looks, self.styles) by looks_stay_known(
             self.boxes.order,
             self.boxes.order,
-            old(self).gap,
-            self.gap,
+            old(self).looks,
+            self.looks,
             old(self).styles,
             self.styles,
             s
@@ -851,6 +852,26 @@ impl Layout {
         )
     }
 
+    pub fn resize(mut self, width: i32, height: i32)
+        requires 0 <= width && width <= WIDEST && 0 <= height && height <= WIDEST
+        ensures identical(self.boxes, old(self).boxes) &&
+            forall i in 1..self.styles.len: identical(self.styles[i], old(self).styles[i])
+        ensures identical(self.styles[0], resized(old(self).styles[0], width, height))
+    {
+        let look = self.looks[0]
+        assert is_held(self.boxes.order.parent, 0) && identical(look, look_of(self.styles[0]))
+        self.style(0, Style {
+            width: fixed(width),
+            height: fixed(height),
+            margin: look.margin,
+            padding: look.padding,
+            gap: look.gap,
+            kids: look.kids,
+            along: look.along,
+            across: look.across
+        })
+    }
+
     pub fn parent(self, s: usize) -> usize
         requires s != 0 && self.has(s)
         ensures result == self.boxes.order.parent[s] &&
@@ -896,7 +917,7 @@ impl Layout {
     pub fn relayout(mut self)
         ensures identical(self.boxes, old(self).boxes) &&
             identical(self.styles, old(self).styles) &&
-            identical(self.gap, old(self).gap)
+            identical(self.looks, old(self).looks)
         ensures self.is_right(true) && self.is_right(false)
         ensures looked_only_where_needed(old(self).x, self.x, self.boxes.tree) &&
             looked_only_where_needed(old(self).y, self.y, self.boxes.tree)
@@ -949,35 +970,35 @@ impl Layout {
             is_worn_by(self.y, self.boxes.order, self.styles, false, i)
     }
 
-    pub fn size(self, s: usize) -> (i32, i32)
+    ghost fn is_whole(self, s: usize)
         requires self.has(s)
-        ensures result.0 == self.width(s) && result.1 == self.height(s)
+        ensures whole(self.x.side.size, self.x.share.pull, self.x.share.given, s) == self.width(s)
+        ensures whole(self.y.side.size, self.y.share.pull, self.y.share.given, s) == self.height(s)
     {
-        assert s != 0 implies self.boxes.order.holds(s) by lives_is_held(self.boxes.order, s)
+        if s != 0 { lives_is_held(self.boxes.order, s) }
         assert is_worn_by(self.x, self.boxes.order, self.styles, true, s) &&
             is_worn_by(self.y, self.boxes.order, self.styles, false, s)
-        assert is_measured(
-            self.boxes.order,
-            self.styles,
-            true,
-            self.x.side.size,
-            self.x.share.pull,
-            self.x.share.given,
-            s
-        ) &&
-            is_measured(
-                self.boxes.order,
-                self.styles,
-                false,
-                self.y.side.size,
-                self.y.share.pull,
-                self.y.share.given,
-                s
-            ) by self.all_measured(s)
-        (
-            whole(self.x.side.size, self.x.share.pull, self.x.share.given, s),
-            whole(self.y.side.size, self.y.share.pull, self.y.share.given, s)
-        )
+        self.all_measured(s)
+    }
+
+    pub fn size(self, s: usize) -> (i32, i32)
+        requires self.has(s)
+        ensures result.0 == self.width(s) - 2 * self.styles[s].margin &&
+            result.1 == self.height(s) - 2 * self.styles[s].margin
+    {
+        let look = self.looks[s]
+        assert 0 <= look.margin && look.margin <= WIDEST / 2
+        let edge = 2 * look.margin
+        assert edge == 2 * self.styles[s].margin
+        assert small(self.x.side.size) &&
+            small(self.x.share.given) &&
+            small(self.y.side.size) &&
+            small(self.y.share.given)
+        let wide = whole(self.x.side.size, self.x.share.pull, self.x.share.given, s)
+        let tall = whole(self.y.side.size, self.y.share.pull, self.y.share.given, s)
+        assert wide == self.width(s) && tall == self.height(s) by self.is_whole(s)
+        assert 0 <= wide && 0 <= tall && 0 <= edge && edge <= WIDEST
+        (wide - edge, tall - edge)
     }
 
     pub fn position(self, s: usize) -> (i64, i64)
@@ -1002,9 +1023,14 @@ impl Layout {
         )
     {
         let p = self.parent(s)
-        assert is_worn_by(self.x, self.boxes.order, self.styles, true, p) &&
-            is_worn_by(self.y, self.boxes.order, self.styles, false, p)
-        assert self.gap[p] == self.styles[p].gap
+        let look = self.looks[p]
+        let margin = self.looks[s].margin
+        assert identical(look, look_of(self.styles[p])) && margin == self.styles[s].margin
+        assert small(self.x.side.size) &&
+            small(self.x.share.given) &&
+            small(self.y.side.size) &&
+            small(self.y.share.given)
+        assert self.boxes.order.count[p] <= PLACES && p < PLACES
         assert forall i in 0..self.boxes.tree.first.len: is_measured(
             self.boxes.order,
             self.styles,
@@ -1023,43 +1049,31 @@ impl Layout {
                 self.y.share.given,
                 i
             ) by self.all_measured(i)
-        let row = self.x.side.rules[p].along
-        let edge = half(min(self.x.side.rules[p].own, self.y.side.rules[p].own))
-        assert row == (self.styles[p].kids == Row) &&
-            edge == self.styles[p].padding as i64 by both_are_worn(
-                self.x.side.rules[p],
-                self.y.side.rules[p],
-                self.x.share.pull[p],
-                self.y.share.pull[p],
-                self.styles[p],
-                self.boxes.order.count[p],
-                p
-            )
-        assert small(self.x.side.size) &&
-            small(self.x.share.given) &&
-            small(self.y.side.size) &&
-            small(self.y.share.given)
-        let along = if row {
-            offset(
-                self.boxes.order,
-                self.x.side.size,
-                self.x.share.pull,
-                self.x.share.given,
-                self.gap[p],
-                s
-            )
-        } else {
-            offset(
-                self.boxes.order,
-                self.y.side.size,
-                self.y.share.pull,
-                self.y.share.given,
-                self.gap[p],
-                s
-            )
-        }
-        let left = if row { edge + along } else { edge }
-        let top = if row { edge } else { edge + along }
+        assert whole(self.x.side.size, self.x.share.pull, self.x.share.given, p) == self.width(p) &&
+            whole(self.y.side.size, self.y.share.pull, self.y.share.given, p) ==
+                self.height(p) by self.is_whole(p)
+        let left = place_on(
+            self.boxes.order,
+            self.x.side.size,
+            self.x.share.pull,
+            self.x.share.given,
+            look,
+            margin,
+            look.kids == Row,
+            p,
+            s
+        )
+        let top = place_on(
+            self.boxes.order,
+            self.y.side.size,
+            self.y.share.pull,
+            self.y.share.given,
+            look,
+            margin,
+            look.kids != Row,
+            p,
+            s
+        )
         assert is_at(
             self.boxes.order,
             self.styles,

@@ -3,11 +3,16 @@ use rules.{ALL_GAPS, BLOCKS, LIMIT, PULL, pulled}
 use tree.Tree
 
 pub ghost fn all_pull(size: [i32], pull: [i32], rules: [Rule]) -> bool {
-    pull.len == size.len && rules.len == size.len && forall s in 0..size.len: 0 <= size[s] && size[s] <= LIMIT && 0 <= pull[s] && pull[s] <= PULL
+    pull.len == size.len &&
+        rules.len == size.len &&
+        forall s in 0..size.len: 0 <= size[s] && size[s] <= LIMIT && 0 <= pull[s] && pull[s] <= PULL
 }
 
 pub ghost fn four(size: [i32], pull: [i32], rules: [Rule], t: i64, s: usize) -> i64
-    requires all_pull(size, pull, rules) && s + 4 <= size.len && -(LIMIT as i64) <= t && t <= LIMIT as i64
+    requires all_pull(size, pull, rules) &&
+        s + 4 <= size.len &&
+        -(LIMIT as i64) <= t &&
+        t <= LIMIT as i64
 {
     pulled(size[s], pull[s], rules[s].least, rules[s].most, t) as i64 +
         pulled(size[s + 1], pull[s + 1], rules[s + 1].least, rules[s + 1].most, t) as i64 +
@@ -16,13 +21,19 @@ pub ghost fn four(size: [i32], pull: [i32], rules: [Rule], t: i64, s: usize) -> 
 }
 
 pub ghost fn eight(size: [i32], pull: [i32], rules: [Rule], t: i64, b: usize) -> i64
-    requires all_pull(size, pull, rules) && 8 * b + 8 <= size.len && -(LIMIT as i64) <= t && t <= LIMIT as i64
+    requires all_pull(size, pull, rules) &&
+        8 * b + 8 <= size.len &&
+        -(LIMIT as i64) <= t &&
+        t <= LIMIT as i64
 {
     four(size, pull, rules, t, 8 * b) + four(size, pull, rules, t, 8 * b + 4)
 }
 
 fn sum_of_four(size: [i32], pull: [i32], rules: [Rule], t: i64, s: usize) -> i64
-    requires all_pull(size, pull, rules) && s + 4 <= size.len && -(LIMIT as i64) <= t && t <= LIMIT as i64
+    requires all_pull(size, pull, rules) &&
+        s + 4 <= size.len &&
+        -(LIMIT as i64) <= t &&
+        t <= LIMIT as i64
     ensures result == four(size, pull, rules, t, s) && 0 <= result && result <= 4 * LIMIT as i64
 {
     pulled(size[s], pull[s], rules[s].least, rules[s].most, t) as i64 +
@@ -31,50 +42,118 @@ fn sum_of_four(size: [i32], pull: [i32], rules: [Rule], t: i64, s: usize) -> i64
         pulled(size[s + 3], pull[s + 3], rules[s + 3].least, rules[s + 3].most, t) as i64
 }
 
-pub ghost fn spread(owner: [usize], size: [i32], pull: [i32], rules: [Rule], box: usize, t: i64, blocks: usize) -> i64
-    requires all_pull(size, pull, rules) && blocks <= owner.len && size.len == 8 * owner.len && -(LIMIT as i64) <= t && t <= LIMIT as i64
+pub ghost fn spread(
+    owner: [usize],
+    size: [i32],
+    pull: [i32],
+    rules: [Rule],
+    box: usize,
+    t: i64,
+    blocks: usize
+) -> i64
+    requires all_pull(size, pull, rules) &&
+        blocks <= owner.len &&
+        size.len == 8 * owner.len &&
+        -(LIMIT as i64) <= t &&
+        t <= LIMIT as i64
 {
     if blocks == 0 {
         0
     } else if owner[blocks - 1] == box {
-        spread(owner, size, pull, rules, box, t, blocks - 1) + eight(size, pull, rules, t, blocks - 1)
+        spread(owner, size, pull, rules, box, t, blocks - 1) +
+            eight(size, pull, rules, t, blocks - 1)
     } else {
         spread(owner, size, pull, rules, box, t, blocks - 1)
     }
 }
 
-pub ghost fn is_level(owner: [usize], size: [i32], pull: [i32], rules: [Rule], box: usize, room: i64, t: i64) -> bool {
-    all_pull(size, pull, rules) && size.len == 8 * owner.len && -(LIMIT as i64) <= t && t <= LIMIT as i64 &&
+pub ghost fn is_level(
+    owner: [usize],
+    size: [i32],
+    pull: [i32],
+    rules: [Rule],
+    box: usize,
+    room: i64,
+    t: i64
+) -> bool {
+    all_pull(size, pull, rules) &&
+        size.len == 8 * owner.len &&
+        -(LIMIT as i64) <= t &&
+        t <= LIMIT as i64 &&
         (t == -(LIMIT as i64) || spread(owner, size, pull, rules, box, t, owner.len) <= room) &&
         (t == LIMIT as i64 || spread(owner, size, pull, rules, box, t + 1, owner.len) > room)
 }
 
-ghost fn no_kids_between(owner: [usize], size: [i32], pull: [i32], rules: [Rule], box: usize, t: i64, from: usize, blocks: usize)
-    requires all_pull(size, pull, rules) && from <= blocks && blocks <= owner.len && size.len == 8 * owner.len && -(LIMIT as i64) <= t && t <= LIMIT as i64
+ghost fn no_kids_between(
+    owner: [usize],
+    size: [i32],
+    pull: [i32],
+    rules: [Rule],
+    box: usize,
+    t: i64,
+    from: usize,
+    blocks: usize
+)
+    requires all_pull(size, pull, rules) &&
+        from <= blocks &&
+        blocks <= owner.len &&
+        size.len == 8 * owner.len &&
+        -(LIMIT as i64) <= t &&
+        t <= LIMIT as i64
     requires forall b in from..blocks: owner[b] != box
-    ensures spread(owner, size, pull, rules, box, t, blocks) == spread(owner, size, pull, rules, box, t, from)
+    ensures spread(owner, size, pull, rules, box, t, blocks) ==
+        spread(owner, size, pull, rules, box, t, from)
 {
     if from < blocks { no_kids_between(owner, size, pull, rules, box, t, from, blocks - 1) }
 }
 
 fn spread_of(tree: Tree, size: [i32], pull: [i32], rules: [Rule], box: usize, t: i64) -> i64
-    requires all_pull(size, pull, rules) && size.len == tree.first.len && box < size.len && -(LIMIT as i64) <= t && t <= LIMIT as i64
-    ensures result == spread(tree.owner, size, pull, rules, box, t, tree.owner.len) && 0 <= result && result <= 8 * BLOCKS as i64 * LIMIT as i64
+    requires all_pull(size, pull, rules) &&
+        size.len == tree.first.len &&
+        box < size.len &&
+        -(LIMIT as i64) <= t &&
+        t <= LIMIT as i64
+    ensures result == spread(tree.owner, size, pull, rules, box, t, tree.owner.len) &&
+        0 <= result &&
+        result <= 8 * BLOCKS as i64 * LIMIT as i64
 {
     var all: i64 = 0
     var b = tree.first[box]
     ghost var seen = if b == 0 { tree.owner.len } else { b }
-    assert 0 == spread(tree.owner, size, pull, rules, box, t, seen) by no_kids_between(tree.owner, size, pull, rules, box, t, 0, seen)
+    assert 0 == spread(tree.owner, size, pull, rules, box, t, seen) by no_kids_between(
+        tree.owner,
+        size,
+        pull,
+        rules,
+        box,
+        t,
+        0,
+        seen
+    )
     while b != 0
-        invariant b < tree.owner.len && seen <= tree.owner.len && if b == 0 { seen == tree.owner.len } else { seen == b && tree.owner[b] == box }
-        invariant all == spread(tree.owner, size, pull, rules, box, t, seen) && 0 <= all && all <= 8 * seen as i64 * LIMIT as i64
+        invariant b < tree.owner.len &&
+            seen <= tree.owner.len &&
+            if b == 0 { seen == tree.owner.len } else { seen == b && tree.owner[b] == box }
+        invariant all == spread(tree.owner, size, pull, rules, box, t, seen) &&
+            0 <= all &&
+            all <= 8 * seen as i64 * LIMIT as i64
         decreases tree.owner.len - seen
     {
-        all += sum_of_four(size, pull, rules, t, 8 * b) + sum_of_four(size, pull, rules, t, 8 * b + 4)
+        all +=
+            sum_of_four(size, pull, rules, t, 8 * b) + sum_of_four(size, pull, rules, t, 8 * b + 4)
         let last = b
         b = tree.next[b]
         ghost seen = if b == 0 { tree.owner.len } else { b }
-        assert all == spread(tree.owner, size, pull, rules, box, t, seen) by no_kids_between(tree.owner, size, pull, rules, box, t, last + 1, seen)
+        assert all == spread(tree.owner, size, pull, rules, box, t, seen) by no_kids_between(
+            tree.owner,
+            size,
+            pull,
+            rules,
+            box,
+            t,
+            last + 1,
+            seen
+        )
     }
     all
 }
@@ -87,7 +166,11 @@ fn between(low: i64, high: i64, guess: i64) -> i64
 }
 
 fn guess(low: i64, high: i64, t: i64, spare: i64, down: i64) -> i64
-    requires -(LIMIT as i64) <= low && low < high && high <= LIMIT as i64 + 1 && -(LIMIT as i64) <= t && t <= LIMIT as i64
+    requires -(LIMIT as i64) <= low &&
+        low < high &&
+        high <= LIMIT as i64 + 1 &&
+        -(LIMIT as i64) <= t &&
+        t <= LIMIT as i64
     requires 1 <= down && -2 * ALL_GAPS - LIMIT as i64 <= spare && spare <= LIMIT as i64
     ensures low <= result && result < high
 {
@@ -95,7 +178,9 @@ fn guess(low: i64, high: i64, t: i64, spare: i64, down: i64) -> i64
 }
 
 fn slope(tree: Tree, pull: [i32], box: usize) -> i64
-    requires pull.len == tree.first.len && box < pull.len && forall s in 0..pull.len: 0 <= pull[s] && pull[s] <= PULL
+    requires pull.len == tree.first.len &&
+        box < pull.len &&
+        forall s in 0..pull.len: 0 <= pull[s] && pull[s] <= PULL
     ensures 1 <= result
 {
     var all: i64 = 1
@@ -115,7 +200,11 @@ fn slope(tree: Tree, pull: [i32], box: usize) -> i64
 }
 
 pub fn level(tree: Tree, size: [i32], pull: [i32], rules: [Rule], box: usize, room: i64) -> i64
-    requires all_pull(size, pull, rules) && size.len == tree.first.len && box < size.len && -ALL_GAPS - LIMIT as i64 <= room && room <= LIMIT as i64
+    requires all_pull(size, pull, rules) &&
+        size.len == tree.first.len &&
+        box < size.len &&
+        -ALL_GAPS - LIMIT as i64 <= room &&
+        room <= LIMIT as i64
     ensures is_level(tree.owner, size, pull, rules, box, room, result)
 {
     let down = slope(tree, pull, box)
@@ -124,9 +213,15 @@ pub fn level(tree: Tree, size: [i32], pull: [i32], rules: [Rule], box: usize, ro
     var at: i64 = 0
     var halves = false
     while low + 1 < high
-        invariant -(LIMIT as i64) <= low && low < high && high <= LIMIT as i64 + 1 && -(LIMIT as i64) <= at && at <= LIMIT as i64
-        invariant low == -(LIMIT as i64) || spread(tree.owner, size, pull, rules, box, low, tree.owner.len) <= room
-        invariant high == LIMIT as i64 + 1 || spread(tree.owner, size, pull, rules, box, high, tree.owner.len) > room
+        invariant -(LIMIT as i64) <= low &&
+            low < high &&
+            high <= LIMIT as i64 + 1 &&
+            -(LIMIT as i64) <= at &&
+            at <= LIMIT as i64
+        invariant low == -(LIMIT as i64) ||
+            spread(tree.owner, size, pull, rules, box, low, tree.owner.len) <= room
+        invariant high == LIMIT as i64 + 1 ||
+            spread(tree.owner, size, pull, rules, box, high, tree.owner.len) > room
         decreases high - low
     {
         let t = between(low, high, at)

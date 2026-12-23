@@ -100,6 +100,14 @@ pub ghost fn adopted(a: Order, b: Order, p: usize, left: usize, s: usize) -> boo
 }
 
 impl Order {
+    pub ghost fn last_is_a_kid(self, p: usize)
+        requires p < self.count.len && 0 < self.count[p]
+        ensures 1 <= self.tail[p] && self.holds(self.tail[p]) && self.parent[self.tail[p]] == p
+        ensures self.index[self.tail[p]] + 1 == self.count[p]
+    {
+        assert is_kid(self.kid, self.parent, self.index, self.count.len, p, self.count[p] - 1)
+    }
+
     pub ghost fn first_is_a_kid(self, p: usize)
         requires p < self.count.len
         ensures if self.count[p] == 0 {

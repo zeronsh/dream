@@ -2,16 +2,19 @@ import sys
 BIG=0x3fffffff
 class Box: pass
 def clamp(lo,v,hi): return max(lo,min(v,hi))
+def span(k,d):
+    lo,hi,p=k.style[3*d:3*d+3]; m=2*k.style[9]
+    return lo+m,hi+m,p
 def natural(b,d):
     for k in b.kids: natural(k,d)
-    lo,hi,_=b.style[3*d:3*d+3]; pad,gap,row=b.style[6:]
+    lo,hi,_=span(b,d); pad,gap,row,m=b.style[6:10]; pad+=m
     s=[k.n[d] for k in b.kids]
     line=bool(row)==(d==0)
     b.n[d]=clamp(lo,2*pad+(sum(s)+gap*max(0,len(s)-1) if line else max(s,default=0)),hi)
 def final(b,d,v):
-    b.f[d]=v; pad,gap,row=b.style[6:]; line=bool(row)==(d==0)
+    b.f[d]=v; inner,gap,row,m,along,across=b.style[6:]; pad=inner+m; line=bool(row)==(d==0)
     room=v-2*pad-(gap*max(0,len(b.kids)-1) if line else 0)
-    sp=[(k.n[d],)+tuple(k.style[3*d:3*d+3]) for k in b.kids]
+    sp=[(k.n[d],)+span(k,d) for k in b.kids]
     if line:
         f=lambda t:[clamp(lo,n+p*t,hi) for n,lo,hi,p in sp]
         t=-BIG
@@ -19,14 +22,16 @@ def final(b,d,v):
             if t+(1<<bit)<=BIG and sum(f(t+(1<<bit)))<=room: t+=1<<bit
         out=f(t)
     else: out=[clamp(lo,room,hi) if p else n for n,lo,hi,p in sp]
-    at=pad
+    out=[o if p else n for (n,lo,hi,p),o in zip(sp,out)]
+    move=lambda way,spare: [0,spare//2,spare][way]
+    at=move(along,room-sum(out)) if line else 0
     for k,(n,lo,hi,p),o in zip(b.kids,sp,out):
-        k.at[d]=at; o=o if p else n
-        if line: at+=o+gap
+        k.at[d]=inner+k.style[9]+(at if line else move(across,room-o))
+        at+=o+gap
         final(k,d,o)
 def lay(b):
     for d in 0,1: natural(b,d); final(b,d,b.n[d])
-    for k in every(b): k.w,k.h=k.f; k.x,k.y=k.at
+    for k in every(b): k.w,k.h=(x-2*k.style[9] for x in k.f); k.x,k.y=k.at
 def new(style):
     b=Box(); b.style=style; b.kids=[]; b.up=None; b.n=[0,0]; b.f=[0,0]; b.at=[0,0]; return b
 looks=boxes=0; at={}; seen=None
