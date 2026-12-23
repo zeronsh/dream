@@ -176,7 +176,7 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
         let Some(mut plan) = attempt(&[]) else { continue };
         let idle = plan.idle_in_loops(f, fl);
         if !idle.is_empty() {
-            plan = attempt(&idle).unwrap_or(plan);
+            plan = attempt(&idle).filter(|other| other.fetches(f, fl) < plan.fetches(f, fl)).unwrap_or(plan);
         }
         if (saved, shrink) == first && saved < most && plan.worth_more_registers(f, most - saved) {
             continue;

@@ -91,3 +91,37 @@ impl Repair<'_> {
         found
     }
 }
+
+pub fn forward_same(f: &mut Function, cfg: &Cfg) -> bool {
+    let mut now: Vec<Value> = f.values.ids().collect();
+    for &b in &cfg.rpo[1..] {
+        let given = cfg.preds[b].iter().all(|p| !matches!(f.blocks[*p].term, Term::Invoke { .. }));
+        if given {
+            f.blocks[b].params.iter().for_each(|p| now[p.0 as usize] = Value::NONE);
+        }
+    }
+    let mut again = true;
+    while again {
+        again = false;
+        for &b in &cfg.rpo {
+            let mut arriving = vec![];
+            f.successors(b, |t| arriving.push(t));
+            for t in arriving {
+                for (p, a) in f.blocks[t.block].params.iter().zip(&f.vals[t.args]) {
+                    let (old, new) = (now[p.0 as usize], now[a.0 as usize]);
+                    if old == *p || new == Value::NONE || old == new {
+                        continue;
+                    }
+                    now[p.0 as usize] = if old == Value::NONE { new } else { *p };
+                    again = true;
+                }
+            }
+        }
+    }
+    let changed = f.values.ids().any(|v| now[v.0 as usize] != v && now[v.0 as usize] != Value::NONE);
+    if changed {
+        f.values.ids().filter(|v| now[v.0 as usize] == Value::NONE).collect::<Vec<_>>().into_iter().for_each(|v| now[v.0 as usize] = v);
+        crate::edit::rename_all(f, cfg.rpo.iter().copied(), &now);
+    }
+    changed
+}

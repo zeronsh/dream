@@ -1,0 +1,57 @@
+
+func @descend(v0: ptr nonnull, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 -1
+  jump b1(v0)
+b1(v4: ptr):
+  v5 = load.i64 v4 + 8 align 8
+  v6 = cmp.eq v1, v5
+  br v6, b2, b3
+b2:
+  v7 = load.i64 v4 + 16 align 8
+  ret v7
+b3:
+  v8 = cmp.ult v1, v5
+  v9 = addr v4 + 0
+  v10 = addr v4 + 24
+  v11 = select v8, v9, v10
+  v12 = load.ptr v11 + 0 align 8
+  jump b4(v12)
+b4(v13: ptr):
+  v14 = ptrtoint.i64 v13
+  v15 = cmp.eq v14, v3
+  br v15, b5, b1(v13)
+b5:
+  ret v2
+}
+
+func @equal_is_foreseen(v0: ptr nonnull, v1: i64) -> i64 {
+b0:
+  v2 = load.i64 v0 + 8 align 8
+  v3 = cmp.eq v1, v2
+  br v3, b1, b2
+b1:
+  v4 = load.i64 v0 + 0 align 8
+  jump b3(v4)
+b2:
+  v5 = load.i64 v0 + 24 align 8
+  jump b3(v5)
+b3(v6: i64):
+  ret v6
+}
+
+func @volatile_reads_stay(v0: ptr nonnull, v1: i64) -> i64 {
+b0:
+  v2 = load.i64 v0 + 8 align 8
+  v3 = cmp.ult v1, v2
+  br v3, b1, b2
+b1:
+  v4 = load.i64 v0 + 0 align 8 volatile
+  jump b3(v4)
+b2:
+  v5 = load.i64 v0 + 24 align 8 volatile
+  jump b3(v5)
+b3(v6: i64):
+  ret v6
+}

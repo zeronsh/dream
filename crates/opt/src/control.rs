@@ -930,6 +930,12 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
                 }
                 _ => (a, c),
             };
+            if last && hint == Hint::None && !f.blocks[b].cold && alone(f, then) && alone(f, els) && child_by_order(f, b, cond, then.block, els.block) {
+                consumed.insert(then.block.0 as usize);
+                consumed.insert(els.block.0 as usize);
+                changed = true;
+                break;
+            }
             let plan = match (a, c) {
                 (Some((j, x)), Some((k, y))) if j.block == k.block => Some((j, k, x + y, vec![then.block, els.block])),
                 (Some((j, x)), _) if j.block == els.block => Some((j, els, x, vec![then.block])),
@@ -980,6 +986,43 @@ fn if_convert(body: &mut Body, last: bool) -> Change {
         }
     }
     Change::cfg(changed)
+}
+
+fn child_by_order(f: &mut Function, b: Block, cond: Value, then: Block, els: Block) -> bool {
+    let (Term::Jump(j), Term::Jump(k)) = (f.blocks[then].term, f.blocks[els].term) else { return false };
+    let ([one], [two]) = (&f.blocks[then].insts[..], &f.blocks[els].insts[..]) else { return false };
+    let (one, two) = (f.insts[*one], f.insts[*two]);
+    let (Inst::Load(ty, p, x, m), Inst::Load(other, q, y, n)) = (one.op, two.op) else { return false };
+    let is_order = |f: &Function, c: Value| match f.def_inst(c) {
+        Some(Inst::Cmp(cc, a, b)) => !matches!(cc, Cc::Eq | Cc::Ne) && [a, b].iter().any(|v| matches!(f.def_inst(*v), Some(Inst::Load(_, from, ..)) if from == p)),
+        _ => false,
+    };
+    let same = |v: Value, w: Value| v == w || v == one.first && w == two.first;
+    if ty != other || p != q || x == y || m.flags != n.flags || m.has(Mem::VOLATILE) || j.block != k.block || j.block == b || !is_order(f, cond) {
+        return false;
+    }
+    let args = f.vals[j.args].to_vec();
+    if !args.iter().zip(&f.vals[k.args]).all(|(v, w)| same(*v, *w)) {
+        return false;
+    }
+    let span = f.blocks[b].term_span;
+    let mut add = |f: &mut Function, op: Inst, ty: Type| {
+        let i = f.make_inst(op, &[ty], span);
+        f.blocks[b].insts.push(i);
+        f.insts[i].first
+    };
+    let near = add(f, Inst::Addr { base: p, index: Value::NONE, scale: 1, disp: x }, Type::PTR);
+    let far = add(f, Inst::Addr { base: p, index: Value::NONE, scale: 1, disp: y }, Type::PTR);
+    let at = add(f, Inst::Select(cond, near, far), Type::PTR);
+    let mem = Mem { align_log2: { m.align_log2 }.min(n.align_log2), flags: m.flags, alias: if { m.alias } == { n.alias } { m.alias } else { AliasId::NONE } };
+    let v = add(f, Inst::Load(ty, at, 0, mem), ty);
+    let args = f.vals.extend(args.into_iter().map(|a| if a == one.first { v } else { a }));
+    f.blocks[b].term = Term::Jump(Target { block: j.block, args });
+    f.blocks[then].term = Term::Unreachable;
+    f.blocks[els].term = Term::Unreachable;
+    f.blocks[then].insts.clear();
+    f.blocks[els].insts.clear();
+    true
 }
 
 const HANDLERS: usize = 6;

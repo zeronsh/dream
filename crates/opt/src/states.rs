@@ -25,6 +25,7 @@ const ROUNDS: usize = 6;
 const MAX_NODES: usize = 96;
 const MAX_ENTRIES: usize = 8;
 const MAX_GROWTH: usize = 160;
+const DIRECT_GROWTH: usize = 40;
 const MAX_DEPTH: u32 = 6;
 const MAX_KEYS: usize = 4;
 
@@ -56,19 +57,25 @@ fn run(body: &mut Body, way: Way) -> Change {
         body.invalidate(Change::Cfg);
         let cfg = body.cfg();
         ssa::repair(&mut body.f, &cfg, &defs);
+        if way == Way::Direct {
+            ssa::forward_same(&mut body.f, &cfg);
+        }
         changed = true;
     }
     Change::cfg(changed)
 }
 
+fn tested(f: &Function, b: Block) -> Option<Value> {
+    match f.blocks[b].term {
+        Term::Switch { val, .. } => Some(val),
+        _ => equality(f, b).map(|e| e.0),
+    }
+}
+
 fn steering(f: &Function, loops: &Loops, l: LoopId, arriving: &FxHashMap<Value, Vec<Value>>) -> Vec<Value> {
     let mut found: Vec<Value> = vec![];
     for &b in &loops.loops[l].blocks {
-        let tested = match f.blocks[b].term {
-            Term::Switch { val, .. } => Some(val),
-            _ => equality(f, b).map(|e| e.0),
-        };
-        found.extend(tested.filter(|v| arriving.contains_key(v)));
+        found.extend(tested(f, b).filter(|v| arriving.contains_key(v)));
     }
     let mut at = 0;
     while at < found.len() {
@@ -182,9 +189,29 @@ fn ask_before(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> Option<G
     Some(given)
 }
 
+fn works_for_inner_loops(f: &Function, loops: &Loops, l: LoopId) -> bool {
+    let (own, inner): (Vec<Block>, Vec<Block>) = loops.loops[l].blocks.iter().partition(|b| loops.of[**b] == l);
+    if inner.is_empty() {
+        return false;
+    }
+    let mut made = BitSet::new(f.values.len());
+    for i in own.iter().flat_map(|b| &f.blocks[*b].insts).filter(|i| !matches!(f.insts[**i].op, Inst::Iconst(..) | Inst::Fconst(..))) {
+        f.insts[*i].results().for_each(|v| _ = made.insert(v.0 as usize));
+    }
+    let mut read = false;
+    for b in inner {
+        f.blocks[b].insts.iter().for_each(|i| f.operands(&f.insts[*i].op, |v| read |= made.contains(v.0 as usize)));
+        f.term_operands(&f.blocks[b].term, |v| read |= made.contains(v.0 as usize));
+    }
+    read
+}
+
 fn direct(body: &Body, cfg: &Rc<Cfg>, loops: &Rc<Loops>, l: LoopId) -> Option<(Function, Plan)> {
     let f = &body.f;
     if f.blocks[loops.loops[l].header].cold || loops.loops[l].blocks.len() > MAX_NODES {
+        return None;
+    }
+    if works_for_inner_loops(f, loops, l) {
         return None;
     }
     let arriving = arrivals(f, cfg, loops, l);
@@ -200,9 +227,14 @@ fn direct(body: &Body, cfg: &Rc<Cfg>, loops: &Rc<Loops>, l: LoopId) -> Option<(F
     let (after, inside, same) = found(&trial, header)?;
     let given = ask_before(&mut trial, &after, &inside, same)?;
     let (after, inside, same) = found(&trial, header)?;
+    let goals = tracked_params(&trial, &after, &inside, same)?;
+    let asks_itself = |b: &Block| inside.of[*b] == same && tested(&trial, *b).is_some_and(|v| goals.contains(&(v, None)));
+    if !inside.loops[same].blocks.iter().any(asks_itself) {
+        return None;
+    }
     let plan = plan(&trial, &after, &inside, same, Way::Direct, &given)?;
     let nest = Rc::new(Nest::with(f, cfg.clone(), loops.clone()));
-    let wide = Costs::new(f, nest, body.cx.m).cycles(body.cpu(), loops.loops[l].header).is_some();
+    let wide = !f.attrs.scalar && Costs::new(f, nest, body.cx.m).cycles(body.cpu(), loops.loops[l].header).is_some();
     if wide {
         return None;
     }
@@ -216,7 +248,8 @@ fn open_choices(f: &mut Function, loops: &Loops, l: LoopId, steering: &[Value]) 
             let args = f.vals[t.args].to_vec();
             let chosen = f.blocks[t.block].params.iter().zip(&args).filter(|(p, _)| steering.contains(p)).find_map(|(_, a)| {
                 let c = choice(f, *a, 2)?;
-                (0..2).all(|k| eval(f, &[(c, k)], *a, 0).is_some()).then_some(c)
+                let handed_on = |k: u64| matches!(f.def_inst(*a), Some(Inst::Select(on, x, y)) if on == c && steering.contains(if k != 0 { &x } else { &y }));
+                (0..2).all(|k| eval(f, &[(c, k)], *a, 0).is_some() || handed_on(k)).then_some(c)
             });
             let Some(cond) = chosen.filter(|_| loops.contains(l, t.block)) else { continue };
             let span = f.blocks[b].term_span;
@@ -248,6 +281,7 @@ fn open_choices(f: &mut Function, loops: &Loops, l: LoopId, steering: &[Value]) 
     }
 }
 
+#[derive(Clone)]
 struct Node {
     block: Block,
     head: usize,
@@ -317,7 +351,8 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, way: Way, given: &Giv
         return None;
     }
     let size = |b: Block| f.blocks[b].insts.len() + 1;
-    let limit = lp.blocks.iter().map(|b| size(*b)).sum::<usize>() * 2 + MAX_GROWTH;
+    let whole = lp.blocks.iter().map(|b| size(*b)).sum::<usize>();
+    let limit = if way == Way::Direct { whole + whole / 2 + DIRECT_GROWTH } else { whole * 2 + MAX_GROWTH };
     let (mut done, mut total) = (0, 0);
     let mut decided = vec![];
     while done < x.nodes.len() {
@@ -349,11 +384,48 @@ fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, way: Way, given: &Giv
         return None;
     }
     if way == Way::Direct {
-        return Some(Plan { nodes: x.nodes, entries, extra_depth: 0 });
+        let mut nodes = x.nodes;
+        enter_at_heads(&mut nodes, h);
+        return Some(Plan { nodes, entries, extra_depth: 0 });
     }
     let depth = nesting(&x.nodes, &entries)?;
     let before = lp.blocks.iter().map(|b| loops.depth(*b)).max().unwrap() + 1 - lp.depth;
     Some(Plan { nodes: x.nodes, entries, extra_depth: depth.saturating_sub(before) })
+}
+
+fn enter_at_heads(nodes: &mut Vec<Node>, header: Block) {
+    let known = nodes.len();
+    let mut before = vec![vec![]; known];
+    for (k, n) in nodes.iter().enumerate() {
+        n.succ.iter().flatten().for_each(|s| before[*s].push(k));
+    }
+    let after: Vec<Vec<usize>> = nodes.iter().map(|n| n.succ.iter().flatten().copied().collect()).collect();
+    let is_head: Vec<bool> = nodes.iter().map(|n| n.block == header).collect();
+    let around = |from: usize, next: &[Vec<usize>]| {
+        let (mut seen, mut open) = (BitSet::new(known), vec![from]);
+        while let Some(k) = open.pop() {
+            open.extend(next[k].iter().copied().filter(|n| !is_head[*n] && seen.insert(*n)));
+        }
+        seen
+    };
+    for head in (0..known).filter(|k| is_head[*k]) {
+        let (down, up) = (around(head, &after), around(head, &before));
+        let own = |k: usize| down.contains(k) && up.contains(k);
+        let mut copies: FxHashMap<usize, usize> = FxHashMap::default();
+        let mut open: Vec<usize> = (0..nodes.len()).filter(|k| *k != head && (*k >= known || !own(*k))).collect();
+        while let Some(k) = open.pop() {
+            for at in 0..nodes[k].succ.len() {
+                let Some(s) = nodes[k].succ[at].filter(|s| *s < known && own(*s)) else { continue };
+                let next = nodes.len();
+                let copy = *copies.entry(s).or_insert(next);
+                if copy == next {
+                    nodes.push(nodes[s].clone());
+                    open.push(next);
+                }
+                nodes[k].succ[at] = Some(copy);
+            }
+        }
+    }
 }
 
 fn comes_back(nodes: &[Node], from: usize) -> bool {
@@ -618,8 +690,9 @@ impl Explorer<'_> {
             Some(k) => self.f.vals[t.args].get(k).and_then(|a| eval(self.f, from, *a, MAX_DEPTH)),
             None => eval(self.f, from, *v, MAX_DEPTH),
         };
-        let fits = |goal: Option<u64>, k: &u64| goal.is_none_or(|g| g == *k);
-        self.goals.iter().filter(|g| live.contains(&g.0)).filter_map(|(v, goal)| Some((*v, known(v).map(|k| self.told(*v, k)).filter(|k| fits(*goal, k))?))).collect()
+        let unasked = |v: &Value, k: &u64| matches!(self.asked.get(v), Some(Some(all)) if !all.contains(k));
+        let fits = |v: &Value, goal: Option<u64>, k: &u64| goal.is_none_or(|g| g == *k) || unasked(v, k);
+        self.goals.iter().filter(|g| live.contains(&g.0)).filter_map(|(v, goal)| Some((*v, known(v).map(|k| self.told(*v, k)).filter(|k| fits(v, *goal, k))?))).collect()
     }
     fn told(&self, v: Value, k: u64) -> u64 {
         match self.asked.get(&v) {

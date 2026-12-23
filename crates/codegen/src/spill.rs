@@ -46,6 +46,16 @@ impl Plan {
         reloads > PUSH_AND_POP * spilled.min(left) as f32
     }
 
+    pub fn fetches<M: Machine>(&self, f: &MFunc<M>, fl: &Flow) -> f32 {
+        let inside: f32 = self.reloads.iter().map(|r| f.blocks[self.frags[*r as usize].block].freq).sum();
+        let arriving = f.blocks.ids().map(|b| {
+            let wanted = self.entry[b.0 as usize].iter().filter(|e| !f.regs[f.blocks[b].params].contains(&e.0));
+            let preds = fl.preds(b);
+            wanted.map(|e| preds.iter().filter(|(p, _)| !self.exit[p.0 as usize].iter().any(|x| x.0 == e.0)).map(|&(p, s)| f.blocks[p].freq * f.succs.raw[s as usize].prob).sum::<f32>()).sum::<f32>()
+        });
+        inside + arriving.sum::<f32>()
+    }
+
     pub fn idle_in_loops<M: Machine>(&self, f: &MFunc<M>, fl: &Flow) -> Vec<(MBlock, VReg)> {
         let mut idle = vec![];
         for l in &fl.loops {

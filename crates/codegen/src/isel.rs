@@ -73,6 +73,8 @@ pub trait Select<M: Machine> {
 
 const FULL_TABLE: usize = 8;
 const COLD_ARM: f32 = 0.005;
+const LAST_SIGN: i64 = 47;
+const ABOVE_SIGNS: f32 = 0.6;
 const TESTED_IN_TURN: usize = 3;
 
 const LONGEST_CHAIN: usize = 64;
@@ -1367,7 +1369,16 @@ where
         let size = alu_size(ty);
         let clean = self.is_clean(val, size);
         let exact = impossible && cs.len() > 3 && (cs[cs.len() - 1].0 as i128 - cs[0].0 as i128) < 2 * cs.len() as i128 + 8;
+        let last = cs.iter().map(|c| c.0).max().unwrap();
+        let mostly_above = cs.len() > 2 && cs.len() <= TESTED_IN_TURN && !impossible && d.prob >= 1.0 && self.loops.depth(b) > 0 && last <= LAST_SIGN && self.most(val) == Some(255) && cs.iter().all(|c| c.0 >= 0);
         let root = match self.most(val) {
+            _ if mostly_above => {
+                let rest = self.switch_tree(x, clean, size, &cs, d, false);
+                let rest: Vec<Succ> = self.out.succs[rest].to_vec();
+                let rest = self.extra_block(&rest);
+                self.jump_compared(x, size, Cc::Ugt, last);
+                self.out.succs.extend([Succ { prob: ABOVE_SIGNS, ..d }, Succ { block: rest, args: List::EMPTY, prob: 1.0 - ABOVE_SIGNS }])
+            }
             Some(most) if self.cx.target.has_tables() && !exact && cs.len() >= FULL_TABLE && self.loops.depth(b) > 0 && cs[0].0 >= 0 && cs[cs.len() - 1].0 <= most => self.full_table(x, clean, size, &cs, d, most),
             _ => self.switch_tree(x, clean, size, &cs, d, impossible),
         };
