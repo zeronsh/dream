@@ -18,8 +18,8 @@ fn main()
     for round in 0..3 {
         started(["no-such-program-anywhere", "x"])?
         started(["/no/such/program"])?
-        started(["/etc/passwd"])?
-        started(["/etc/passwd/below"])?
+        started(["/etc/hosts"])?
+        started(["/etc/hosts/below"])?
         started(["true"])?
         started(["sh", "-c", "exit {round + 4}"])?
         started([""])?

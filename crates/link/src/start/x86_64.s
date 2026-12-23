@@ -1,6 +1,11 @@
 .ifndef ANDROID
 .set ANDROID, 0
 .endif
+.if ANDROID
+.set GUARD, 16384
+.else
+.set GUARD, 4096
+.endif
 .if FORM == 2 || ANDROID
 .set RELATIVE, 1
 .else
@@ -284,8 +289,8 @@ dream_start_slot:
     mov qword ptr [rbp + 48], rdi
     mov qword ptr [rbp + 96], rdi
     mov rdi, qword ptr [rbp + 96]
-    sub rdi, 4096
-    mov esi, 4096
+    sub rdi, GUARD
+    mov esi, GUARD
     xor edx, edx
     ASK 10, 74
     shr r12, 1
@@ -708,11 +713,11 @@ dream_start_last_slot:
     jz .Lnot_a_long_text
     mov rax, r13
     sub rax, rdx
-    cmp rax, 4096
+    cmp rax, GUARD
     jb .Llong_text
     mov rax, r13
     sub rax, qword ptr [rcx + 96]
-    cmp rax, -4096
+    cmp rax, -GUARD
     jae .Llong_text
 .Lnot_a_long_text:
     mov rax, qword ptr [r14 + 160 + 40 * BSD]

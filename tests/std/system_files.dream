@@ -17,7 +17,7 @@ test "temporary folders are for us alone, never the same and gone afterwards" {
     let (a, b) = Fs.with_temporary_dir(|a| {
         let b = Fs.with_temporary_dir(|b| {
             expect a != b &&
-                Fs.info(a)?.mode == if on_windows() || on_wasm() { 0o755 } else { 0o700 }
+                Fs.info(a)?.mode & 0o777 == if on_windows() || on_wasm() { 0o755 } else { 0o700 }
             Fs.write_text("{b}/x", "1")?
             b.to_string()
         })?

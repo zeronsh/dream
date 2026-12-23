@@ -261,6 +261,7 @@ pub fn too_long() -> isize {
 pub fn guard_bytes() -> usize {
     if on_windows() { return 4096 }
     if on_wasm() { return 64 }
+    if on_android() && on_x64() { return 16384 }
     if on_x64() || on_bare() { 4096 } else { 65536 }
 }
 
@@ -361,7 +362,7 @@ pub const PAGE_WORD: usize = 219
 
 @inline
 pub fn page_bytes() -> usize {
-    if on_macos() { return 16384 }
+    if on_macos() || on_android() && on_x64() { return 16384 }
     if on_x64() || on_wasm() { 4096 } else { thread_ptr().add(PAGE_WORD).load() }
 }
 
@@ -2916,18 +2917,19 @@ fn join_group(group: usize) -> isize {
 }
 
 fn run_first(programs: usize, words: usize, environment: usize) -> isize {
-    var worst = -2isize
+    var (first, worst) = (-2isize, -2isize)
     var i = 0usize
     loop {
         let program = int_to_ptr<usize>(programs).add(i).load()
-        if program == 0 { return worst }
+        if program == 0 { return if i == 1 { first } else { worst } }
         let error = if on_freebsd() {
             c_call("execve", program, words, environment, 0, 0, 0)
         } else {
             linux(59, program, words, environment, 0, 0, 0)
         }
         if error == -13 {
-            worst = error
+            if i == 0 { first = error }
+            if exists_inside(HERE, program) { worst = error }
         } else if error != -2 && error != -20 {
             return error
         }
@@ -2957,12 +2959,42 @@ fn take_screen() -> isize {
     0
 }
 
-fn close_from(first: usize) {
+fn close_in_program(file: usize) { linux(72, file, 2, 1, 0, 0, 0) }
+
+fn close_in_program_from(first: usize) {
+    const OPEN_FILES: str = "/proc/self/fd\0"
+    const USUAL_LIMIT: usize = 1024
     if on_freebsd() {
         c_call("close_range", first, 0xffff_ffff, NO_CLOSING, 0, 0, 0)
-    } else {
-        linux(436, first, 0xffff_ffff, NO_CLOSING, 0, 0, 0)
+        return
     }
+    if linux(436, first, 0xffff_ffff, NO_CLOSING, 0, 0, 0) >= 0 { return }
+    let list = linux(257, HERE, slice_ptr(OPEN_FILES.bytes()).address(), 0o2000000, 0, 0, 0)
+    if list < 0 {
+        for file in first..USUAL_LIMIT { close_in_program(file) }
+        return
+    }
+    var room = [0u8; 1024]
+    loop {
+        let start = addr_of_mut(mut room).address()
+        let filled = linux(217, list as usize, start, room.len, 0, 0, 0)
+        if filled <= 0 { break }
+        var rest = room[..min(filled as usize, room.len)]
+        while rest.len > 19 {
+            let size = rest[16] as usize | (rest[17] as usize) << 8
+            var file = 0usize
+            var digits = 0usize
+            for b in rest[19..] {
+                if !(b is b'0'..=b'9') { break }
+                file = file *% 10 +% (b - b'0') as usize
+                digits += 1
+            }
+            if digits > 0 && file >= first { close_in_program(file) }
+            if size < 19 || size > rest.len { break }
+            rest = rest[size..]
+        }
+    }
+    close(list as usize)
 }
 
 fn prepare_child(launch: ptr<Launch>) -> isize {
@@ -2979,7 +3011,7 @@ fn prepare_child(launch: ptr<Launch>) -> isize {
         let given = set_up_files(int_to_ptr<usize>(plan.files), plan.count)
         if given < 0 { return given }
     }
-    close_from(3 + plan.count)
+    close_in_program_from(3 + plan.count)
     if plan.folder != 0 {
         addr_of_mut(mut launch.place().step).store(Entering)
         let entered = enter_folder(plan.folder)
@@ -3327,13 +3359,14 @@ pub fn replace_process(plan: ptr<Launch>) -> isize {
         if entered < 0 { return entered }
         addr_of_mut(mut plan.place().step).store(Running)
     }
-    close_from(3)
+    let given = plan.peek()
+    close_in_program_from(3)
     var answer = [0usize; 4]
     let answered = addr_of_mut(mut answer).address()
     answer_broken_pipes(AS_USUAL, answered)
     if on_freebsd() { answer_signals(watched_signals(), 0) }
     let before = change_blocked(EXACTLY, 0)
-    let error = run_first(plan.peek().programs, plan.peek().words, plan.peek().environment)
+    let error = run_first(given.programs, given.words, given.environment)
     change_blocked(EXACTLY, before)
     if on_freebsd() {
         c_call("sigaction", 13, answered, 0, 0, 0, 0)
@@ -4002,7 +4035,19 @@ fn bytes_from<const N: usize>(at: usize, len: usize) -> [u8; N] {
     found
 }
 
-fn interfaces_on_macos(visit: fn(InterfaceFacts)) -> isize {
+fn mtu_of(name: usize, length: usize) -> u32 {
+    const ASKS_FOR_MTU: usize = 0x8921
+    let fd = create_socket(true, 2)
+    if fd < 0 { return 0 }
+    var asked = [0u8; 40]
+    asked[..length].copy_from(bytes_from<16>(name, length)[..length])
+    let result = linux(16, fd as usize, ASKS_FOR_MTU, addr_of_mut(mut asked).address(), 0, 0, 0)
+    close(fd as usize)
+    if result < 0 { return 0 }
+    (0..4u32).fold(0u32, |all, i| all | (asked[16 + i as usize] as u32) << i * 8)
+}
+
+fn interfaces_of_libc(visit: fn(InterfaceFacts)) -> isize {
     var list = [0usize]
     let result = short(c_call("getifaddrs", addr_of_mut(mut list).address(), 0, 0, 0, 0, 0))
     if result < 0 { return result }
@@ -4016,17 +4061,18 @@ fn interfaces_on_macos(visit: fn(InterfaceFacts)) -> isize {
         var facts = InterfaceFacts {
             name: bytes_from<64>(entry[1], length),
             number,
-            flags: entry[2] as u32
+            flags: entry[2] as u32,
+            mtu: if on_android() { mtu_of(entry[1], length) } else { 0 }
         }
         if entry[3] != 0 {
-            let family = int_to_ptr<u8>(entry[3] + 1).load()
-            if family == 18 {
+            let family = int_to_ptr<u8>(entry[3] + on_macos() as usize).load()
+            if family == 18 && on_macos() {
                 let head = bytes_from<8>(entry[3], 8)
                 if head[6] == 6 {
                     facts.hardware = Some(bytes_from<6>(entry[3] + 8 + head[5] as usize, 6))
                 }
                 if entry[6] != 0 { facts.mtu = int_to_ptr<u32>(entry[6] + 8).load() }
-            } else if family == 2 || family == 30 {
+            } else if family == 2 || family == if on_android() { 10 } else { 30 } {
                 let v4 = family == 2
                 let (start, size) = if v4 { (4usize, 4usize) } else { (8, 16) }
                 var prefix = 0u8
@@ -4124,7 +4170,8 @@ pub fn each_interface(visit: fn(InterfaceFacts)) -> isize {
     if on_windows() { return interfaces_on_windows(visit) }
     const LINKS: u32 = 18
     const ADDRESSES: u32 = 22
-    if on_macos() { return interfaces_on_macos(visit) }
+    const NOT_ALLOWED: isize = -13
+    if on_macos() { return interfaces_of_libc(visit) }
     const KERNEL_ON_FREEBSD: usize = 38
     let fd = if on_freebsd() {
         c_call("socket", KERNEL_ON_FREEBSD, CLOSED_ON_EXEC | 3, 0, 0, 0, 0)
@@ -4135,6 +4182,7 @@ pub fn each_interface(visit: fn(InterfaceFacts)) -> isize {
     var result = hear_of_interfaces(fd as usize, LINKS, visit)
     if result >= 0 { result = hear_of_interfaces(fd as usize, ADDRESSES, visit) }
     close(fd as usize)
+    if on_android() && result == NOT_ALLOWED { return interfaces_of_libc(visit) }
     result
 }
 
@@ -4220,9 +4268,10 @@ pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize) -> usize
 
 test "only whole pages are forgotten, what lies beside them stays" {
     const ROOM: usize = 4 * 65536
-    let at = map_private(ROOM) as usize
-    for i in 0..ROOM / 8 { int_to_ptr<usize>(at).add(i).store(i + 1) }
     let page = page_bytes()
+    let mapped = map_private(ROOM + page) as usize
+    let at = (mapped + page - 1) & ~(page - 1)
+    for i in 0..ROOM / 8 { int_to_ptr<usize>(at).add(i).store(i + 1) }
     expect page >= 4096 && 65536 % page == 0
     for (from, bytes) in [
         (4096usize, 4096usize),
@@ -4243,7 +4292,7 @@ test "only whole pages are forgotten, what lies beside them stays" {
         expect found == i + 1 || found == 0 && is_forgotten(i)
     }
     expect int_to_ptr<usize>(at + 2 * 65536).load() == 0 || on_bsd() || on_windows()
-    expect unmap(at, ROOM) == 0
+    expect unmap(mapped, ROOM + page) == 0
 }
 
 test "a call that a filter of the system refuses is one the system does not have" {

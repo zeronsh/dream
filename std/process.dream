@@ -1251,8 +1251,8 @@ test "a missing command" {
         expect try Proc.start([command]) is Err(NotFound)
     }
     if on_windows() { return }
-    expect try Proc.run(["/etc/passwd"]) is Err(PermissionDenied)
-    expect try Proc.run(["/etc/passwd/below"]) is Err(NotFound)
+    expect try Proc.run(["/etc/hosts"]) is Err(PermissionDenied)
+    expect try Proc.run(["/etc/hosts/below"]) is Err(NotFound)
     expect try Proc.run(["true"], folder: "/no/such/folder") is Err(NotFound)
     expect Proc.folder()?.starts_with("/") && Proc.id() > 0
 }
@@ -1462,6 +1462,27 @@ test "a child has no file that was not meant for it" {
     expect open_in_child(listing)? == before && !before.contains("40")
     let quiet = Proc.start(["sh", "-c", "cat; echo x"], input: Nothing, out: Nothing, err: Nothing)?
     expect Proc.wait(move quiet)? == Code(0)
+}
+
+test "a system that cannot close many files at once hides them one by one" {
+    if on_windows() || on_bsd() { return }
+    provide Proc = OsProc {}
+    const NUMBER_IS_CLOSE_RANGE: u64 = 0x01b4_0100_0015
+    let filter: [u64; 4] = [
+        0x20,
+        NUMBER_IS_CLOSE_RANGE,
+        0x0005_0026 << 32 | 6,
+        0x7fff_0000 << 32 | 6
+    ]
+    let program: [usize; 2] = [4, slice_ptr(filter).address()]
+    sys.linux(157, 38, 1, 0, 0, 0, 0)
+    if sys.linux(157, 22, 2, slice_ptr(program).address(), 0, 0, 0) < 0 { return }
+    let listing = "ls /dev/fd/ | tr '\\n' ' '"
+    let before = open_in_child(listing)?
+    let leaked = sys.duplicate_above(1, 700) as usize
+    sys.linux(72, leaked, 2, 0, 0, 0, 0)
+    defer sys.close(leaked)
+    expect open_in_child(listing)? == before
 }
 
 test "several children are waited for at once" {
