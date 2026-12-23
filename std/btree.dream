@@ -6,6 +6,7 @@ use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering, max, min}
 
 const LINE: usize = 64
 const DEEPEST: usize = 24
+const LINKS: usize = 8
 const LEAF_HEAD: usize = 24
 const BRANCH_HEAD: usize = 8
 const FEWEST: usize = 8
@@ -188,19 +189,19 @@ impl<K, V> Node<K, V> {
     }
     @inline
     fn next(self) -> usize {
-        self.part<usize>(0, 1).load()
+        self.part<usize>(LINKS, 0).load()
     }
     @inline
     fn prev(self) -> usize {
-        self.part<usize>(0, 2).load()
+        self.part<usize>(LINKS, 1).load()
     }
     @inline
     fn set_next(self, at: usize) {
-        self.part<usize>(0, 1).store(at)
+        self.part<usize>(LINKS, 0).store(at)
     }
     @inline
     fn set_prev(self, at: usize) {
-        self.part<usize>(0, 2).store(at)
+        self.part<usize>(LINKS, 1).store(at)
     }
     @inline
     fn key(self, at: usize) -> ptr<K>
