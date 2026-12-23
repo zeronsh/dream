@@ -203,7 +203,7 @@ ops! {
         ClmulLow = "clmullow", ClmulHigh = "clmulhigh", Crc32c = "crc32c", ShaMsg1 = "shamsg1", ShaMsg2 = "shamsg2",
         AesEnc = "aesenc", AesEncLast = "aesenclast", AesDec = "aesdec", AesDecLast = "aesdeclast",
         AesKeyed = "aeskeyed", AesKeyedLast = "aeskeyedlast", AesUnkeyed = "aesunkeyed", AesUnkeyedLast = "aesunkeyedlast",
-        ExtractBits = "extractbits", DepositBits = "depositbits",
+        ExtractBits = "extractbits", DepositBits = "depositbits", MulLow52 = "mullow52", MulHigh52 = "mulhigh52",
     }
 }
 ops! { pub enum ShaOp { Rounds = "rounds", Hash = "hash", HashSecond = "hashsecond", Schedule = "schedule" } }
@@ -213,7 +213,7 @@ impl DigestOp {
         match self {
             Crc32c => ty == Type::I64,
             ExtractBits | DepositBits => ty == Type::I64 || ty == Type::I32,
-            ClmulLow | ClmulHigh => [2, 4, 8].iter().any(|n| ty == Type::I64.vec(*n)),
+            ClmulLow | ClmulHigh | MulLow52 | MulHigh52 => [2, 4, 8].iter().any(|n| ty == Type::I64.vec(*n)),
             ShaMsg1 | ShaMsg2 => ty == Type::I32.vec(4),
             AesEnc | AesEncLast | AesDec | AesDecLast => [16, 32, 64].iter().any(|n| ty == Type::I8.vec(*n)),
             AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => ty == Type::I8.vec(16),

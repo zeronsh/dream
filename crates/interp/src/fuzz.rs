@@ -61,6 +61,7 @@ pub fn machine_knows(op: DigestOp, ty: Type) -> bool {
         ClmulLow | ClmulHigh | Crc32c | ShaMsg1 => true,
         AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => cfg!(target_arch = "aarch64"),
         ShaMsg2 | AesEnc | AesEncLast | AesDec | AesDecLast | ExtractBits | DepositBits => cfg!(target_arch = "x86_64"),
+        MulLow52 | MulHigh52 => cfg!(target_arch = "x86_64") && machine_is_newer(),
     };
     known && op.takes(ty) && (cfg!(target_arch = "x86_64") || ty.bytes() <= 16)
 }
@@ -675,7 +676,11 @@ impl Gen<'_> {
         let fit: Vec<Type> = fits(op).collect();
         let ty = self.r.pick(&fit);
         let (a, b) = (self.val(ty), self.val(ty));
-        self.ins(Inst::Digest(op, a, b));
+        let made = self.ins(Inst::Digest(op, a, b));
+        if matches!(op, DigestOp::MulLow52 | DigestOp::MulHigh52) && self.r.chance(80) {
+            let more = self.val(ty);
+            self.ins(Inst::Bin(BinOp::Add, more, made));
+        }
     }
     fn members(&mut self, ty: Type) {
         let x = self.val(ty);

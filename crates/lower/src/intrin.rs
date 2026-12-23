@@ -42,7 +42,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ if self.cx.opts.target.arch == Arch::Wasm32 => true,
             I::ShaHash | I::ShaHashSecond | I::ShaSchedule => !arm,
             I::ShaRounds | I::ShaMessageSecond => arm,
-            I::CarrylessLow | I::CarrylessHigh => arm && ty.bytes() > 16,
+            I::MultiplyLow52 | I::MultiplyHigh52 => arm,
+            I::CarrylessLow | I::CarrylessHigh | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound => arm && ty.bytes() > 16,
             _ => false,
         }
     }
@@ -578,7 +579,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let t = self.b.ins(Inst::ThreadPtr);
                 self.b.load(ty, t, self.b.word_at(CPU_FEATURES_WORD), Mem::natural(ty).with(Mem::DEREF))
             }
-            I::ShaMessageFirst | I::ShaMessageSecond | I::ShaRounds | I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::CarrylessLow | I::CarrylessHigh | I::Crc32cWord | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound if self.has_no_instruction(op, ty) => {
+            I::ShaMessageFirst | I::ShaMessageSecond | I::ShaRounds | I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::CarrylessLow | I::CarrylessHigh | I::MultiplyLow52 | I::MultiplyHigh52 | I::Crc32cWord | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound if self.has_no_instruction(op, ty) => {
                 self.b.trap(TrapCode::Unreachable);
                 return self.dead_place(l);
             }
@@ -599,6 +600,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ShaSchedule => self.b.ins(Inst::Sha(ShaOp::Schedule, v[0], v[1], v[2])),
             I::CarrylessLow => self.b.ins(Inst::Digest(DigestOp::ClmulLow, v[0], v[1])),
             I::CarrylessHigh => self.b.ins(Inst::Digest(DigestOp::ClmulHigh, v[0], v[1])),
+            I::MultiplyLow52 => self.b.ins(Inst::Digest(DigestOp::MulLow52, v[0], v[1])),
+            I::MultiplyHigh52 => self.b.ins(Inst::Digest(DigestOp::MulHigh52, v[0], v[1])),
             I::Crc32cWord => self.b.ins(Inst::Digest(DigestOp::Crc32c, v[0], v[1])),
             I::ShaMessageFirst => self.b.ins(Inst::Digest(DigestOp::ShaMsg1, v[0], v[1])),
             I::ShaMessageSecond => self.b.ins(Inst::Digest(DigestOp::ShaMsg2, v[0], v[1])),

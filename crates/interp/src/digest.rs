@@ -108,6 +108,11 @@ fn block(op: DigestOp, a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
     match op {
         DigestOp::ClmulLow => clmul(a[0], b[0]),
         DigestOp::ClmulHigh => clmul(a[1], b[1]),
+        DigestOp::MulLow52 | DigestOp::MulHigh52 => [0, 1].map(|k| {
+            const ALL: u64 = (1 << 52) - 1;
+            let whole = (a[k] & ALL) as u128 * (b[k] & ALL) as u128;
+            if op == DigestOp::MulLow52 { whole as u64 & ALL } else { (whole >> 52) as u64 }
+        }),
         DigestOp::Crc32c => [crc32c(a[0], b[0]), 0],
         DigestOp::ExtractBits => [extract_bits(a[0], b[0]), 0],
         DigestOp::DepositBits => [deposit_bits(a[0], b[0]), 0],

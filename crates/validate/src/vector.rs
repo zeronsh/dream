@@ -666,6 +666,14 @@ impl Lifter<'_> {
                 let r = self.ins(Inst::Digest(o, a, b));
                 self.write(d, 0, vec![(Piece::Val(r), all)])
             }
+            VPMADD52LUQ | VPMADD52HUQ => {
+                let ty = I64.vec(all as u32 / 8);
+                let mut v = [0, 1, 2].map(|k| self.read(d, k)).into_iter().map(|p| p.and_then(|p| self.typed(&p, ty)));
+                let (sum, a, b) = (v.next().unwrap()?, v.next().unwrap()?, v.next().unwrap()?);
+                let r = self.ins(Inst::Digest(if o == VPMADD52LUQ { DigestOp::MulLow52 } else { DigestOp::MulHigh52 }, a, b));
+                let r = self.bin(BinOp::Add, sum, r);
+                self.write(d, 0, vec![(Piece::Val(r), all)])
+            }
             VPMOVWB_ST | VPMOVDW_ST | VPMOVQD_ST | VPMOVDB_ST | VPMOVQW_ST | VPMOVQB_ST => {
                 let (from, to) = match o {
                     VPMOVWB_ST => (I16, I8),

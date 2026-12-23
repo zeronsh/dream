@@ -313,7 +313,7 @@ impl Isel<'_, X64> {
             }
             return;
         }
-        if self.ternary(r, o, a, b) || self.sum_of_products(r, o, a, b) {
+        if self.ternary(r, o, a, b) || self.sum_of_products(r, o, a, b) || self.sum_with_product(r, o, a, b) {
             return;
         }
         let (a, b) = if (o.commutative() && self.load_foldable(a)) && !self.load_foldable(b) { (b, a) } else { (a, b) };
@@ -1152,8 +1152,40 @@ impl Isel<'_, X64> {
         }
     }
 
+    fn sum_with_product(&mut self, r: Value, o: BinOp, a: Value, b: Value) -> bool {
+        if o != BinOp::Add {
+            return false;
+        }
+        for (sum, product) in [(a, b), (b, a)] {
+            if let Some(Inst::Digest(k @ (DigestOp::MulLow52 | DigestOp::MulHigh52), x, y)) = self.def(product)
+                && self.single(product)
+                && !self.needed(product)
+                && self.def_block(product) == self.cur
+            {
+                for part in 0..self.parts_of(self.ty(r)) {
+                    let (d, sum) = (self.part(r, part), self.part(sum, part));
+                    let by = (self.part(x, part), self.part(y, part));
+                    self.multiply_52(k, self.width(self.ty(r)), d, sum, by);
+                }
+                return true;
+            }
+        }
+        false
+    }
+    fn multiply_52(&mut self, o: DigestOp, w: u8, d: VReg, sum: VReg, by: (VReg, VReg)) {
+        let vop = if o == DigestOp::MulLow52 { vop::VPMADD52LUQ } else { vop::VPMADD52HUQ };
+        self.push(MInst { vop, ..MInst::new(Op::VTernary, w) }, &[Opnd::tied(d, 1)], &[Opnd::reg(sum), Opnd::reg(by.0).late(), Opnd::reg(by.1).late()]);
+    }
     pub fn digest(&mut self, r: Value, o: DigestOp, a: Value, b: Value) {
         let ty = self.ty(a);
+        if matches!(o, DigestOp::MulLow52 | DigestOp::MulHigh52) {
+            for part in 0..self.parts_of(ty) {
+                let none = self.constant(Remat::Zero, self.width(ty));
+                let (d, x, y) = (self.part(r, part), self.part(a, part), self.part(b, part));
+                self.multiply_52(o, self.width(ty), d, none, (x, y));
+            }
+            return;
+        }
         if matches!(o, DigestOp::ExtractBits | DigestOp::DepositBits) {
             let (d, x) = (self.reg(r), self.reg(a));
             let mask = self.rm(b);
@@ -1161,7 +1193,7 @@ impl Isel<'_, X64> {
         }
         let (d, x, y) = (self.reg(r), self.reg(a), self.reg(b));
         let (op, imm) = match o {
-            DigestOp::ExtractBits | DigestOp::DepositBits => unreachable!(),
+            DigestOp::ExtractBits | DigestOp::DepositBits | DigestOp::MulLow52 | DigestOp::MulHigh52 => unreachable!(),
             DigestOp::Crc32c => return self.push(MInst::new(Op::Crc32, 8), &[Opnd::tied(d, 1)], &[Opnd::reg(x), Opnd::mem_ok(y)]),
             DigestOp::ShaMsg1 | DigestOp::ShaMsg2 => {
                 let i = MInst { sub: 1 + (o == DigestOp::ShaMsg2) as u8, ..MInst::new(Op::Sha, 16) };

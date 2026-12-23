@@ -334,6 +334,12 @@ pub fn carryless_low_wide(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
 @intrinsic("carryless_high")
 pub fn carryless_high_wide(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
 
+@intrinsic("multiply_low_52")
+pub fn multiply_low_52(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+
+@intrinsic("multiply_high_52")
+pub fn multiply_high_52(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+
 @intrinsic("crc32c_word")
 pub fn crc32c_word(crc: u64, word: u64) -> u64
 
