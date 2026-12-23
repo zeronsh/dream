@@ -185,7 +185,7 @@ const MISTAKES: &[Mistake] = &[
         name: "actor: a timer rings although nothing says that it was set",
         file: "std/actor.dream",
         tests: "tests/std/actors.dream full",
-        seeds: 20_000,
+        seeds: 200_000,
         changes: &[("        addr_of(card_at(c).place().alarm).store(0)\n", "")],
     },
     Mistake {
