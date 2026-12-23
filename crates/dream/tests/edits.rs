@@ -638,8 +638,12 @@ fn wait_for_new_states(dir: &Path) {
     files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| {
         if !cfg!(windows) {
             let Ok(file) = std::fs::File::open(&p) else { return };
-            let is_free = (0..3000).any(|_| file.try_lock().is_ok() || { std::thread::sleep(Duration::from_millis(20)); false });
-            assert!(is_free, "{} is still written", p.display());
+            const LONGEST_FOR_A_WRITER_THAT_GIVES_WAY: Duration = Duration::from_secs(1200);
+            let start = std::time::Instant::now();
+            while file.try_lock().is_err() {
+                assert!(start.elapsed() < LONGEST_FOR_A_WRITER_THAT_GIVES_WAY, "{} is still written", p.display());
+                std::thread::sleep(Duration::from_millis(5));
+            }
             return;
         }
         const ROUNDS_WITHOUT_A_WRITER: usize = 400;

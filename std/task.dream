@@ -1248,11 +1248,11 @@ pub fn wait_ready(fd: i32, writing: bool)
     let result = if l.peek().driver is Completion {
         wait_on_ring(l, fd, writing)
     } else {
-        wait_for_edge(l, fd, writing)
-    }
-    if l.peek().driver is Readiness {
         let state = addr_of(l.peek().watch_of(fd as usize).place().state)
-        state.store(state.load() & ~ready_marks(writing))
+        if state.load() & ready_marks(writing) != 0 && !sys.is_ready(fd as usize, writing) {
+            state.store(state.load() & ~ready_marks(writing))
+        }
+        wait_for_edge(l, fd, writing)
     }
     if result < 0 { fail IoError.from_errno(-result as i32) }
 }

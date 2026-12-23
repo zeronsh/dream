@@ -191,6 +191,18 @@ test "the interfaces of this machine" {
 
 test "a file goes into a socket" {
     provide Io = TaskIo.new()
+    file_into_socket()?
+}
+
+test "a file goes into a socket over epoll" {
+    provide Io = TaskIo.on_epoll()
+    file_into_socket()?
+}
+
+fn file_into_socket()
+    needs Alloc, Io
+    fails IoError
+{
     provide Net = OsNet {}
     provide Fs = OsFs {}
     var bytes: Vec<u8> = []
