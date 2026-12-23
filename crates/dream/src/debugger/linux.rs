@@ -1,11 +1,13 @@
 use super::machine::{Registers, TRAP_SIGNAL};
 use super::tracee::{End, Stepped, Watcher, kill};
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write as _;
 use std::os::unix::fs::FileExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 unsafe extern "C" {
@@ -39,6 +41,7 @@ const DIE_WITH_US: usize = 0x10_0000;
 const EVENT_EXEC: i32 = 4;
 const EVENT_EXIT: i32 = 6;
 const ANY_KIND: i32 = 0x4000_0000;
+const AT_ONCE: i32 = 1;
 pub const TRAP: i32 = 5;
 const STOP: i32 = 19;
 const SA_SIGINFO: i32 = 4;
@@ -47,6 +50,7 @@ const FORWARDED: [i32; 6] = [1, 2, 3, 10, 12, 15];
 const CRASHES: [i32; 5] = [4, 7, 8, 11, TRAP_SIGNAL];
 
 static PROGRAM: AtomicI32 = AtomicI32::new(0);
+static WAITING: Mutex<VecDeque<(i32, i32)>> = Mutex::new(VecDeque::new());
 
 extern "C" fn forward(signal: i32, info: *const i32, _: *const u8) {
     let (code, sender) = unsafe { (*info.add(2), *info.add(4)) };
@@ -128,19 +132,37 @@ fn resume(how: i32, pid: i32, signal: i32) {
     unsafe { ptrace(how, pid, 0, signal as usize) };
 }
 
+fn has_ended(pid: i32) -> bool {
+    let Ok(said) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return true };
+    said.rsplit(") ").next().is_some_and(|rest| rest.starts_with(['Z', 'X']))
+}
+
 pub fn step(pid: i32) -> Stepped {
     let mut later = None;
+    let mut one_leaves = false;
     resume(STEP, pid, 0);
     let mut status = 0;
     loop {
-        let n = unsafe { waitpid(pid, &mut status, ANY_KIND) };
+        let n = unsafe { waitpid(-1, &mut status, if one_leaves { ANY_KIND | AT_ONCE } else { ANY_KIND }) };
         if n < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
             return Stepped::Gone(0);
         }
-        if n != pid {
+        if n == 0 {
+            if has_ended(pid) {
+                return Stepped::Gone(0);
+            }
+            std::thread::yield_now();
+        }
+        if n <= 0 {
             continue;
         }
-        if status & 0xff != 0x7f {
+        if n != pid {
+            one_leaves |= status & 0xff != 0x7f || status >> 16 == EVENT_EXIT;
+            WAITING.lock().unwrap().push_back((n, status));
+            continue;
+        }
+        if status & 0xff != 0x7f || status >> 16 != 0 {
+            WAITING.lock().unwrap().push_back((pid, status));
             return Stepped::Gone(status);
         }
         let signal = status >> 8 & 0xff;
@@ -171,10 +193,10 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
     PROGRAM.store(main, Ordering::Relaxed);
     let mut known = vec![];
     let mut children = vec![];
-    let mut gone = None;
     loop {
         let mut status = 0;
-        let pid = match gone.take() {
+        let waiting = WAITING.lock().unwrap().pop_front();
+        let pid = match waiting {
             Some((pid, how)) => {
                 status = how;
                 pid
@@ -243,10 +265,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
                     continue;
                 }
                 Stepped::Crashed(s) => signal = s,
-                Stepped::Gone(status) => {
-                    gone = Some((pid, status));
-                    continue;
-                }
+                Stepped::Gone(_) => continue,
             }
         }
         if CRASHES.contains(&signal) {

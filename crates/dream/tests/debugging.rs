@@ -2,7 +2,8 @@ mod common;
 
 use common::OPTIMIZES;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 fn cases() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/debug")
@@ -168,5 +169,29 @@ fn a_program_that_ran_without_a_cache_leaves_nothing_behind() {
         let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(how.split(' ')).args(["--no-cache", "seven.dream"]).current_dir(&dir).env(if cfg!(windows) { "TMP" } else { "TMPDIR" }, dir.join("tmp")).output().unwrap();
         assert_eq!(o.status.code(), Some(status), "{how}: {}", String::from_utf8_lossy(&o.stderr));
         assert_eq!(std::fs::read_dir(dir.join("tmp")).unwrap().count(), 0, "{how}");
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_thread_that_ends_a_traced_program_while_another_is_stepped_ends_it() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ends-while-stepped");
+    std::fs::create_dir_all(&dir).unwrap();
+    let begun = "use std.thread.threads\n\n@noinline\nfn half(n: u64) -> u64 { n / 2 }\n\nfn main() {\n    threads(|t| {\n";
+    let ends = "        t.start(|| {\n            var x = 1u64\n            for i in 0..1_000_000u64 { x = x *% 6364136223846793005 +% i }\n            if x != 0 { panic(\"over\") }\n        })\n";
+    let steps = "        var sum = 0u64\n        loop { sum += half(sum) + 1 }\n    })\n}\n";
+    std::fs::write(dir.join("ends.dream"), format!("{begun}{ends}{steps}")).unwrap();
+    for _ in 0..40 {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dream"));
+        command.args(["run", "ends.dream", "--trace", "half"]).current_dir(&dir).stdout(Stdio::null()).stderr(Stdio::null());
+        let (mut child, start) = (command.spawn().unwrap(), Instant::now());
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(120) {
+                child.kill().unwrap();
+                panic!("the program has ended and `dream` still waits");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(child.wait().unwrap().code(), Some(101));
     }
 }

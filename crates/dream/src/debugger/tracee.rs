@@ -16,7 +16,7 @@ mod signals {
 pub enum Stepped {
     Done(Option<i32>),
     Crashed(i32),
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(unix, allow(dead_code))]
     Gone(i32),
 }
 
