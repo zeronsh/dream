@@ -400,7 +400,8 @@ impl Verifier<'_> {
                     self.stmt(*s);
                 }
                 self.opt(tail);
-                if tail.is_some() && t != Ty::UNIT {
+                let never_ends = t == Ty::NEVER && self.b.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Expr(e) if self.b.exprs[e].ty == Ty::NEVER));
+                if tail.is_some() && t != Ty::UNIT && !never_ends {
                     self.same(tail, t, "the value of a block");
                 }
                 if tail.is_none() && t != Ty::UNIT && t != Ty::NEVER {
