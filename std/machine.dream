@@ -24,6 +24,7 @@ pub service Machine {
     fn about() -> About
         needs Alloc
     fn cores() -> usize
+    fn core() -> usize { 0 }
     fn memory() -> Memory
     fn load() -> Option<(f64, f64, f64)>
     fn up() -> Duration
@@ -49,6 +50,8 @@ impl Machine for OsMachine {
         About { host: name(1), system: name(0), release: name(2), processor: name(4) }
     }
     fn cores(self) -> usize { cpu_count() }
+    @inline
+    fn core(self) -> usize { sys.core() }
     fn memory(self) -> Memory {
         if on_macos() || on_windows() {
             let f = facts()
@@ -98,4 +101,9 @@ test "the machine has a name, memory and a load" {
     expect Machine.up() > Duration.ZERO && Machine.cores() > 0
     let (one, five, fifteen) = Machine.load() else { return }
     expect one >= 0.0 && five >= 0.0 && fifteen >= 0.0 && one < 100000.0
+}
+
+test "a thread runs on a core of this machine" {
+    provide Machine = OsMachine {}
+    for _ in 0..1000 { expect Machine.core() < 4096 }
 }

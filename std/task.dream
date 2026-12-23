@@ -1399,12 +1399,27 @@ pub fn perform(request: Request) -> isize {
     } else {
         by_readiness(l, request)
     }
-    if l.change(|mut s| s.has_run_for_long()) {
-        push_back(addr_of(l.place().ready), current())
-        l.change(|mut s| s.streak = LONGEST_STREAK)
-        suspend()
-    }
+    give_way_after_long_work(l)
     result
+}
+
+@inline
+fn give_way_after_long_work(l: ptr<Loop>) {
+    if !l.change(|mut s| s.has_run_for_long()) { return }
+    push_back(addr_of(l.place().ready), current())
+    l.change(|mut s| s.streak = LONGEST_STREAK)
+    suspend()
+}
+
+@internal
+pub fn rest_after_long_work()
+    fails IoError
+{
+    stop_if_cancelled()?
+    let l = active_loop()
+    if !on_windows() && l.peek().others == 0 && l.peek().timers == 0 { return }
+    l.change(|mut s| s.start_driver())
+    give_way_after_long_work(l)
 }
 
 fn is_scratch(at: usize) -> bool {
@@ -2537,8 +2552,12 @@ fn end_on_stack(owner: usize, before: usize) -> usize {
 @inline
 fn pausing(me: usize) -> ptr<Fiber> {
     if on_libc() {
-        if is_below_c() { panic("a function that C calls cannot wait for other tasks: C stands on the stack between") }
-        if thread_ptr().add(STILL_WORD).load() != 0 { panic("a task cannot wait for others inside of an autorelease pool") }
+        if is_below_c() {
+            panic("a function that C calls cannot wait for other tasks: C stands on the stack between")
+        }
+        if thread_ptr().add(STILL_WORD).load() != 0 {
+            panic("a task cannot wait for others inside of an autorelease pool")
+        }
     }
     fiber_at(me)
 }

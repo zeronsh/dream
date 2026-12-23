@@ -268,6 +268,10 @@ pub fn unmap_file(at: usize) -> isize {
     done(windows_call("UnmapViewOfFile@kernel32", [at]))
 }
 
+pub fn core() -> usize {
+    windows_call("GetCurrentProcessorNumber@kernel32", []) as u32 as usize
+}
+
 pub fn processors() -> usize {
     const THIS_PROCESS: usize = 0xffff_ffff_ffff_ffff
     var masks = [0u64; 2]

@@ -444,6 +444,22 @@ fn programs_for_macos_have_no_system_calls_by_number() {
 }
 
 #[test]
+fn every_word_of_the_block_of_a_thread_has_one_use() {
+    let mut names: std::collections::BTreeMap<usize, std::collections::BTreeSet<String>> = Default::default();
+    for file in cases("std", "dream", false) {
+        for line in std::fs::read_to_string(file).unwrap().lines() {
+            let Some((name, number)) = line.split_once("const ").and_then(|l| l.1.split_once("_WORD: usize = ")) else { continue };
+            if let Ok(number) = number.parse() {
+                names.entry(number).or_default().insert(name.into());
+            }
+        }
+    }
+    assert!(names.len() > 20, "the words of the block were not found");
+    let shared: Vec<_> = names.iter().filter(|(number, uses)| uses.len() > 1 && **number < dream_ir::THREAD_BLOCK_WORDS).collect();
+    assert!(shared.is_empty(), "two uses of one word of the block of a thread\n{shared:?}");
+}
+
+#[test]
 fn what_std_asks_of_linux_has_a_side_for_macos() {
     let only_on_linux = ["linux", "answer_broken_pipes", "change_blocked", "watch_folder", "unwatch_folder", "end_by_signal_after", "stop_waiting_for_end", "set_up_streams", "set_up_files", "join_group", "run_first", "prepare_child", "be_child", "part", "launch_on_linux", "connect_within", "hear_of_interfaces"];
     let text = std::fs::read_to_string(repository().join("std/sys.dream")).unwrap();

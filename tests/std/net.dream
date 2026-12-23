@@ -1,6 +1,6 @@
 use std.address.{Address, Ip}
 use std.fakenet.{FakeNet, Step, Weather}
-use std.net.{Listener, Net, OsNet, Socket}
+use std.net.{Letters, Listener, Net, OsNet, Socket}
 use std.os.{Fs, IoError, OsFs}
 use std.task.{Channel, SendError, TaskIo}
 use std.time.{Duration, millis, seconds}
@@ -173,6 +173,69 @@ fn exercise_posts()
     expect Io.within(millis(1), || Net.receive(b, mut into)?)? is None
 }
 
+fn exercise_letters()
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let a = Net.bind(Address.local(0))?
+    defer Net.unbind(move a)
+    let b = Net.bind(Address.local(0))?
+    defer Net.unbind(move b)
+    let (to, back) = (Net.bound_at(b)?, Net.bound_at(a)?)
+    var (out, into) = (Letters.new(20, 100), Letters.new(8, 100))
+    for i in 0..20usize { expect out.push([i as u8].repeat(i * 5), to) }
+    expect !out.push([], to) &&
+        out.len() == 20 &&
+        out.bytes(3) == [3u8].repeat(15) &&
+        out.peer(3) == to
+    Net.send_many(a, mut out)?
+    expect out.len() == 0 && !out.push([0; 101], to)
+    Net.send_many(a, mut out)?
+    var next = 0usize
+    while next < 20 {
+        Net.receive_many(b, mut into)?
+        expect into.len() > 0 && into.len() <= 8
+        for i in 0..into.len() {
+            expect into.bytes(i) == [next as u8].repeat(next * 5) && into.peer(i) == back
+            expect !into.is_cut(i)
+            next += 1
+        }
+    }
+    expect Io.within(millis(1), || Net.receive_many(b, mut into)?)? is None && into.len() == 0
+    Io.both(|| Net.receive_many(b, mut into)?, || {
+        Io.sleep(millis(1))?;
+        Net.send(a, b"late", to)?
+    })?
+    expect into.len() == 1 && into.bytes(0) == b"late" && into.peer(0) == back
+    Net.send_many(b, mut into)?
+    var small = Letters.new(2, 3)
+    var room = [0u8; 9]
+    expect Net.receive(a, mut room)?.0 == 4
+    Net.send(a, b"long", to)?
+    if try Net.receive_many(b, mut small) is Ok(_) {
+        expect small.len() == 1 && small.is_cut(0) && small.bytes(0) == b"lon"
+    }
+}
+
+fn exercise_a_greedy_task()
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let a = Net.bind(Address.local(0))?
+    defer Net.unbind(move a)
+    let to = Net.bound_at(a)?
+    let greedy: Option<()> = Io.within(millis(2), || {
+        var all = Letters.new(4, 8)
+        loop {
+            all.push(b"x", to)
+            Net.send_many(a, mut all)?
+            Net.receive_many(a, mut all)?
+            all.clear()
+        }
+    })?
+    expect greedy is None
+}
+
 fn exercise_formatted_text()
     needs Net, Io, Alloc
     fails IoError, Cancelled
@@ -208,6 +271,7 @@ fn exercise_all()
     exercise_cancelling()?
     exercise_errors()?
     exercise_posts()?
+    exercise_letters()?
 }
 
 fn open_files() -> usize
@@ -226,6 +290,7 @@ test "the network of the system over its queue of operations" {
         provide Io = TaskIo.new()
         provide Net = OsNet {}
         exercise_all()?
+        exercise_a_greedy_task()?
     }
     expect open_files() == before
 }
@@ -236,6 +301,7 @@ test "the network of the system over epoll" {
         provide Io = TaskIo.on_epoll()
         provide Net = OsNet {}
         exercise_all()?
+        exercise_a_greedy_task()?
     }
     expect open_files() == before
 }

@@ -25,6 +25,7 @@ const POOL_WORD: usize = 14
 const CPU_FEATURES_WORD: usize = 16
 const ASK_CPU_WORD: usize = 218
 const CLOCK_WORD: usize = 18
+const CORE_WORD: usize = 221
 const PIECE_WORD: usize = 15
 const GIVEN_WORD: usize = 24
 const BESIDE_WORD: usize = 27
@@ -272,6 +273,7 @@ fn furnish(block_at: usize, stack_bytes: usize, scratch_bytes: usize) {
     block.add(CPU_FEATURES_WORD).store(thread_ptr().add(CPU_FEATURES_WORD).load())
     block.add(ASK_CPU_WORD).store(thread_ptr().add(ASK_CPU_WORD).load())
     block.add(CLOCK_WORD).store(thread_ptr().add(CLOCK_WORD).load())
+    block.add(CORE_WORD).store(thread_ptr().add(CORE_WORD).load())
     block.add(sys.PATIENCE_WORD).store(thread_ptr().add(sys.PATIENCE_WORD).load())
     block.add(sys.PAGE_WORD).store(thread_ptr().add(sys.PAGE_WORD).load())
     block.add(FIRST_WORD).store(first_block().address())

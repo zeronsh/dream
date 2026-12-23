@@ -3,6 +3,7 @@ use std.rt.{c_str, entry_is_known, env_block}
 use std.sys
 
 const CLOCK_WORD: usize = 18
+const CORE_WORD: usize = 221
 const ABSENT: usize = 1
 
 const KERNEL_LIBRARY: usize = 33
@@ -100,6 +101,30 @@ pub fn read_clock(clock: usize, into: usize) {
     var place = thread_ptr().add(CLOCK_WORD).load()
     if place == 0 { place = find_clock() }
     if place == ABSENT { ask_kernel(clock, into) } else { call_system(place, clock, into) }
+}
+
+@cold
+@noinline
+fn find_core() -> usize {
+    let found = if on_arm() { 0 } else { find("__vdso_getcpu") }
+    let place = if found == 0 { ABSENT } else { found }
+    thread_ptr().add(CORE_WORD).store(place)
+    place
+}
+
+@internal
+@inline
+pub fn core_here() -> usize {
+    var place = thread_ptr().add(CORE_WORD).load()
+    if place == 0 { place = find_core() }
+    var core = 0u32
+    let into = addr_of_mut(mut core)
+    if place == ABSENT {
+        sys.linux(309, into.address(), 0, 0, 0, 0, 0)
+    } else {
+        call_system(place, into.address(), 0)
+    }
+    into.load() as usize
 }
 
 test "the clocks of the kernel's library and of the kernel agree" {

@@ -11,7 +11,8 @@ use std.digest.{Digest, HashKind, Hasher, hkdf_expand, hkdf_extract, hmac}
 use std.dns.{Record, RecordKind}
 use std.intrinsics.{int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw}
 use std.net.{
-    Handle, Interface, Listener, Net, OsNet, Peer, Post, Security, Setting, Socket, read_part
+    Handle, Interface, Letters, Listener, Net, OsNet, Peer, Post, Security, Setting, Socket,
+    read_part
 }
 use std.nist.NistCurve
 use std.os.{File, Fs, IoError, blame}
@@ -1919,6 +1920,18 @@ impl Net for Tls {
             Stream(socket) => Net.set(Stream(plain(socket)), setting)?
             _ => Net.set(of, setting)?
         }
+    }
+    fn receive_many(self, post: Post, mut letters: Letters)
+        needs Alloc, Net
+        fails IoError
+    {
+        Net.receive_many(post, mut letters)?
+    }
+    fn send_many(self, post: Post, mut letters: Letters)
+        needs Alloc, Net
+        fails IoError
+    {
+        Net.send_many(post, mut letters)?
     }
     fn join(self, post: Post, group: Ip, interface: u32)
         needs Net

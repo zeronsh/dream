@@ -6,7 +6,10 @@ use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MES
 use std.room.Space
 use std.sync.Confined
 use std.sys
-use std.task.{forget_fd, is_alone_in_real_time, perform, wait_for_any, wait_ready, works_alone}
+use std.task.{
+    forget_fd, is_alone_in_real_time, perform, rest_after_long_work, wait_for_any, wait_ready,
+    works_alone
+}
 use std.time.{Duration, seconds}
 use std.windows
 
@@ -35,6 +38,96 @@ pub linear struct Listener {
 pub linear struct Post {
     fd: i32
     thread: Confined = Confined {}
+}
+
+@sealed
+pub struct Letters {
+    room: Vec<u8>
+    names: Vec<[u64; 4]>
+    lens: Vec<Extent>
+    parts: Vec<[usize; 2]>
+    heads: Vec<[usize; 8]>
+    size: usize
+    len: usize = 0
+}
+
+struct Extent {
+    bytes: usize = 0
+    name: usize = 0
+    is_cut: bool = false
+}
+
+impl Letters {
+    pub fn new(most: usize, size: usize = 2048) -> Letters
+        needs Alloc
+        requires most > 0 && size > 0
+    {
+        Letters {
+            room: [0u8].repeat(most * size),
+            names: [[0u64; 4]].repeat(most),
+            lens: [Extent {}].repeat(most),
+            parts: [[0usize; 2]].repeat(most),
+            heads: [[0usize; 8]].repeat(most),
+            size
+        }
+    }
+    pub fn len(self) -> usize { self.len }
+    pub fn most(self) -> usize { self.names.len }
+    pub fn bytes(self, i: usize) -> [u8] {
+        self.check(i)
+        self.room[i * self.size..][..self.lens[i].bytes]
+    }
+    pub fn peer(self, i: usize) -> Address {
+        self.check(i)
+        decode(self.names[i])
+    }
+    pub fn is_cut(self, i: usize) -> bool {
+        self.check(i)
+        self.lens[i].is_cut
+    }
+    pub fn clear(mut self) { self.len = 0 }
+    pub fn push(mut self, bytes: [u8], to: Address) -> bool {
+        if bytes.len > self.size || self.len == self.most() { return false }
+        self.room[self.len * self.size..][..bytes.len].copy_from(bytes)
+        self.keep(bytes.len, to)
+        true
+    }
+    fn check(self, i: usize) {
+        if i >= self.len { panic("there are {self.len} letters and none with the number {i}") }
+    }
+    fn keep(mut self, count: usize, peer: Address) {
+        let name = encode(peer)
+        self.names[self.len] = name.words
+        self.lens[self.len] = Extent { bytes: count, name: name.len }
+        self.len += 1
+    }
+    fn lay(mut self, from: usize, upto: usize) -> usize {
+        for i in from..upto {
+            let extent = self.lens[i]
+            self.parts[i] = [slice_ptr(self.room[i * self.size..]).address(), extent.bytes]
+            let (name, part) = (slice_ptr(self.names[i..]), slice_ptr(self.parts[i..]))
+            self.heads[i] = [name.address(), extent.name, part.address(), 1, 0, 0, 0, 0]
+        }
+        slice_ptr(self.heads[from..]).address()
+    }
+    fn receive_at_once(mut self, fd: usize) -> isize {
+        self.lens.fill(Extent { bytes: self.size, name: 32 })
+        let at = self.lay(0, self.most())
+        let n = sys.receive_messages(fd, at, self.most())
+        if n <= 0 { return n }
+        assert n as usize <= self.most()
+        self.len = n as usize
+        for i in 0..self.len {
+            let head = self.heads[i]
+            let (count, is_cut) = sys.outcome_of(head)
+            self.lens[i] = Extent { bytes: min(count, self.size), name: head[1] & 0xff, is_cut }
+        }
+        n
+    }
+    fn send_at_once(mut self, fd: usize, from: usize) -> isize {
+        let at = self.lay(from, self.len)
+        sys.send_messages(fd, at, self.len - from)
+    }
 }
 
 pub enum Handle {
@@ -108,6 +201,21 @@ pub service Net {
     fn receive(post: Post, mut into: [u8]) -> (usize, Address)
         fails IoError
         ensures result.0 <= into.len
+    fn receive_many(post: Post, mut letters: Letters)
+        needs Alloc
+        fails IoError
+    {
+        letters.clear()
+        let (n, from) = Net.receive(post, mut letters.room[..letters.size])?
+        letters.keep(n, from)
+    }
+    fn send_many(post: Post, mut letters: Letters)
+        needs Alloc
+        fails IoError
+    {
+        for i in 0..letters.len() { Net.send(post, letters.bytes(i), letters.peer(i))? }
+        letters.clear()
+    }
     fn unbind(move post: Post)
     fn listens_at(listener: Listener) -> Address
         fails IoError
@@ -920,6 +1028,39 @@ impl Net for OsNet {
         if sys.was_cut_off(at) { fail MessageTooLong }
         assert n <= into.len
         (n, decode(addr_of(words).load()))
+    }
+    fn receive_many(self, post: Post, mut letters: Letters)
+        needs Alloc, Io
+        fails IoError
+    {
+        Io.start()
+        letters.clear()
+        rest_after_long_work()?
+        let n = letters.receive_at_once(post.fd as usize)
+        if n > 0 { return }
+        if n != sys.again() { checked(n)? }
+        let (n, from) = self.receive(post, mut letters.room[..letters.size])?
+        letters.keep(n, from)
+    }
+    fn send_many(self, post: Post, mut letters: Letters)
+        needs Alloc, Io
+        fails IoError
+    {
+        Io.start()
+        var sent = 0usize
+        while sent < letters.len() {
+            rest_after_long_work()?
+            let n = letters.send_at_once(post.fd as usize, sent)
+            if n > 0 {
+                sent += n as usize
+            } else if n == sys.again() {
+                self.send(post, letters.bytes(sent), letters.peer(sent))?
+                sent += 1
+            } else {
+                checked(n)?
+            }
+        }
+        letters.clear()
     }
     fn unbind(self, move post: Post) {
         let Post { fd, .. } = move post

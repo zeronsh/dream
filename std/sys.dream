@@ -3,7 +3,7 @@ use std.intrinsics.{
     on_windows, ptr_set, publish, slice_ptr, switch_stack, syscall, thread_ptr
 }
 use std.room.Space
-use std.vdso.read_clock
+use std.vdso.{core_here, read_clock}
 use std.windows
 
 pub const INTERRUPTED: isize = -4
@@ -148,7 +148,10 @@ fn number_on_arm(number: usize) -> usize {
         293 => 59
         294 => 26
         296 => 70
+        299 => 243
         302 => 261
+        307 => 269
+        309 => 168
         316 => 276
         318 => 278
         319 => 279
@@ -502,6 +505,16 @@ pub fn processors() -> usize {
     var count = 0usize
     for word in mask { count += word.count_ones() as usize }
     if count == 0 { 1 } else { count }
+}
+
+@inline
+pub fn core() -> usize {
+    if on_windows() { return windows.core() }
+    if !on_macos() { return core_here() }
+    var number = 0u64
+    let into = addr_of_mut(mut number)
+    c_call("pthread_cpu_number_np", into.address(), 0, 0, 0, 0, 0)
+    into.load() as usize
 }
 
 pub fn wait_on(at: usize, expected: u32) {
@@ -3342,6 +3355,22 @@ pub fn each_interface(visit: fn(InterfaceFacts)) -> isize {
 }
 
 @inline
+pub fn receive_messages(fd: usize, at: usize, count: usize) -> isize {
+    if on_macos() || on_windows() { return again() }
+    linux(299, fd, at, count, WHOLE_LENGTH | 0x40, 0, 0)
+}
+
+@inline
+pub fn send_messages(fd: usize, at: usize, count: usize) -> isize {
+    if on_macos() || on_windows() { return again() }
+    linux(307, fd, at, count, 0x4040, 0, 0)
+}
+
+pub fn outcome_of(message: [usize; 8]) -> (usize, bool) {
+    (message[7] as u32 as usize, message[6] & WHOLE_LENGTH != 0)
+}
+
+@inline
 pub fn was_cut_off(message: ptr<u64>) -> bool {
     if on_macos() {
         message.add(5).load() >> 32 & 0x10 != 0
@@ -3400,7 +3429,11 @@ test "only whole pages are forgotten, what lies beside them stays" {
     for i in 0..ROOM / 8 { int_to_ptr<usize>(at).add(i).store(i + 1) }
     let page = page_bytes()
     expect page >= 4096 && 65536 % page == 0
-    for (from, bytes) in [(4096usize, 4096usize), (page + 8, page), (2 * 65536 - 4096, 65536 + 8192)] {
+    for (from, bytes) in [
+        (4096usize, 4096usize),
+        (page + 8, page),
+        (2 * 65536 - 4096, 65536 + 8192)
+    ] {
         forget_pages(at + from, bytes)
     }
     let is_forgotten = |i: usize| {
