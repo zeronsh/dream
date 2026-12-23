@@ -12,6 +12,8 @@ pub struct Natural {
 
 const TEXT_IN_HALVES: usize = 30
 const PARSE_IN_HALVES: usize = 60
+const GCD_IN_HALVES: usize = 150
+const HALVES_BY_WORDS: usize = 4800
 
 @noinline
 fn below_zero() -> never { panic("a natural number is never less than zero") }
@@ -1335,7 +1337,8 @@ struct Turn {
     odd: bool
 }
 
-fn turn_of(high: u64, low: u64) -> Turn {
+fn turn_of(top: (u64, u64)) -> Turn {
+    let (high, low) = top
     var (x, y) = (high, low)
     var (a, b, c, d) = (1u64, 0u64, 0u64, 1u64)
     var odd = false
@@ -1354,6 +1357,188 @@ fn turn_of(high: u64, low: u64) -> Turn {
         odd = !odd
     }
     Turn { a, b, c, d, odd }
+}
+
+@checked
+fn tops(u: [u64], v: [u64]) -> (u64, u64)
+    requires u.len >= 2 && v.len <= u.len
+{
+    let n = u.len
+    let shift = u[n - 1].leading_zeros()
+    let high = u[n - 1] <<% shift | if shift == 0 { 0 } else { u[n - 2] >> 64 - shift }
+    let m = v.len
+    let low = if m == n {
+        v[n - 1] <<% shift | if shift == 0 { 0 } else { v[n - 2] >> 64 - shift }
+    } else if m == n - 1 && shift > 0 {
+        v[m - 1] >> 64 - shift
+    } else {
+        0
+    }
+    (high, low)
+}
+
+struct Matrix {
+    a: Natural
+    b: Natural
+    c: Natural
+    d: Natural
+    odd: bool
+}
+
+struct Halved {
+    m: Matrix
+    alpha: Natural
+    beta: Natural
+}
+
+impl Matrix {
+    fn one() -> Matrix { Matrix { a: Natural.of(1), b: Natural.of(0), c: Natural.of(0), d: Natural.of(1), odd: false } }
+    fn is_one(self) -> bool { self.b.is_zero() && self.c.is_zero() }
+    fn times(self, other: Matrix) -> Matrix
+        needs Alloc
+    {
+        Matrix {
+            a: self.a * other.a + self.b * other.c,
+            b: self.a * other.b + self.b * other.d,
+            c: self.c * other.a + self.d * other.c,
+            d: self.c * other.b + self.d * other.d,
+            odd: self.odd != other.odd,
+        }
+    }
+    fn step(mut self, q: Natural)
+        needs Alloc
+    {
+        let a = self.a * q + self.b
+        let c = self.c * q + self.d
+        self.b = replace(mut self.a, move a)
+        self.d = replace(mut self.c, move c)
+        self.odd = !self.odd
+    }
+    fn exchange(mut self) {
+        swap(mut self.a, mut self.b)
+        swap(mut self.c, mut self.d)
+        self.odd = !self.odd
+    }
+    fn turn(mut self, w: Turn)
+        needs Alloc
+    {
+        var a = self.a * w.d
+        a.add_product(self.b, w.c)
+        var b = self.a * w.b
+        b.add_product(self.b, w.a)
+        var c = self.c * w.d
+        c.add_product(self.d, w.c)
+        var d = self.c * w.b
+        d.add_product(self.d, w.a)
+        self.a = move a
+        self.b = move b
+        self.c = move c
+        self.d = move d
+        self.odd = self.odd != w.odd
+    }
+    fn undone(self, x: Natural, y: Natural) -> Option<(Natural, Natural)>
+        needs Alloc
+    {
+        let (p, q, r, t) = (self.d * x, self.b * y, self.a * y, self.c * x)
+        if self.odd { Some((q.checked_sub(p)?, t.checked_sub(r)?)) } else { Some((p.checked_sub(q)?, r.checked_sub(t)?)) }
+    }
+}
+
+fn halved_by_words(a: Natural, b: Natural, s: usize) -> Halved
+    needs Alloc
+{
+    var m = Matrix.one()
+    var u = a.clone()
+    var v = b.clone()
+    var x: Vec<u64> = [0; u.limbs().len + 1]
+    var y: Vec<u64> = [0; u.limbs().len + 1]
+    loop {
+        if v.bit_length() > s + 96 {
+            let n = u.far.len
+            let w = turn_of(tops(u.far, v.limbs()))
+            if w.b != 0 {
+                v.far.resize(n, 0)
+                if turned_both(mut x[..n + 1], mut y[..n + 1], u.far, v.far, w) {
+                    let k = limbs.significant(y[..n])
+                    if k > 0 && k * 64 - y[k - 1].leading_zeros() as usize > s {
+                        u.far.copy_from(x[..n])
+                        v.far.copy_from(y[..n])
+                        u.settle()
+                        v.settle()
+                        m.turn(w)
+                        if u < v {
+                            swap(mut u, mut v)
+                            m.exchange()
+                        }
+                        continue
+                    }
+                }
+                v.settle()
+            }
+        }
+        let (q, r) = u.divide(v)
+        if r.bit_length() <= s { break }
+        m.step(q)
+        u = move v
+        v = move r
+    }
+    Halved { m: move m, alpha: move u, beta: move v }
+}
+
+fn halved(a: Natural, b: Natural) -> Halved
+    needs Alloc
+{
+    let n = a.bit_length()
+    let s = n / 2 + 1
+    if b.bit_length() <= s { return Halved { m: Matrix.one(), alpha: a.clone(), beta: b.clone() } }
+    if n < HALVES_BY_WORDS { return halved_by_words(a, b, s) }
+    let first = halved(a >> s as u32, b >> s as u32)
+    var m = Matrix.one()
+    var u = a.clone()
+    var v = b.clone()
+    if !first.m.is_one() && first.m.undone(a, b) is Some((x, y)) {
+        m = move first.m
+        u = move x
+        v = move y
+    }
+    if u < v {
+        swap(mut u, mut v)
+        m.exchange()
+    }
+    loop {
+        let (q, r) = u.divide(v)
+        if r.bit_length() <= s { break }
+        m.step(q)
+        u = move v
+        v = move r
+        let top = u.bit_length()
+        if v.bit_length() > s + 64 {
+            let k = if top >= 2 * s { 0 } else { 2 * s - top }
+            let second = halved(u >> k as u32, v >> k as u32)
+            if !second.m.is_one() && second.m.undone(u, v) is Some((x, y)) {
+                m = m.times(second.m)
+                u = move x
+                v = move y
+                if u < v {
+                    swap(mut u, mut v)
+                    m.exchange()
+                }
+            }
+        }
+    }
+    Halved { m: move m, alpha: move u, beta: move v }
+}
+
+fn turned_both(mut s: [u64], mut t: [u64], u: [u64], v: [u64], w: Turn) -> bool
+    requires u.len == v.len && s.len == u.len + 1 && t.len == s.len
+{
+    let n = u.len
+    let wrong = if w.odd {
+        turned(mut s, v, w.b, u, w.a) || turned(mut t, u, w.c, v, w.d)
+    } else {
+        turned(mut s, u, w.a, v, w.b) || turned(mut t, v, w.d, u, w.c)
+    }
+    !wrong && s[n] == 0 && t[n] == 0
 }
 
 fn turned(mut r: [u64], x: [u64], f: u64, y: [u64], g: u64) -> bool
@@ -1388,21 +1573,22 @@ impl Natural {
             u = move v
             v = move r
         }
+        while v.limbs().len >= GCD_IN_HALVES {
+            let h = halved(u, v)
+            if h.m.is_one() {
+                let r = u % v
+                u = move v
+                v = move r
+            } else {
+                u = move h.alpha
+                v = move h.beta
+            }
+        }
         var s: Vec<u64> = [0; u.limbs().len + 1]
         var t: Vec<u64> = [0; u.limbs().len + 1]
         while v.far.len > 0 {
             let n = u.far.len
-            let shift = u.far[n - 1].leading_zeros()
-            let high = u.far[n - 1] <<% shift | if shift == 0 { 0 } else { u.far[n - 2] >> 64 - shift }
-            let m = v.far.len
-            let low = if m == n {
-                v.far[n - 1] <<% shift | if shift == 0 { 0 } else { v.far[n - 2] >> 64 - shift }
-            } else if m == n - 1 && shift > 0 {
-                v.far[m - 1] >> 64 - shift
-            } else {
-                0
-            }
-            let w = turn_of(high, low)
+            let w = turn_of(tops(u.far, v.limbs()))
             if w.b == 0 {
                 let r = u % v
                 u = move v
@@ -1410,12 +1596,12 @@ impl Natural {
                 continue
             }
             v.far.resize(n, 0)
-            if w.odd {
-                _ = turned(mut s[..n + 1], v.far, w.b, u.far, w.a)
-                _ = turned(mut t[..n + 1], u.far, w.c, v.far, w.d)
-            } else {
-                _ = turned(mut s[..n + 1], u.far, w.a, v.far, w.b)
-                _ = turned(mut t[..n + 1], v.far, w.d, u.far, w.c)
+            if !turned_both(mut s[..n + 1], mut t[..n + 1], u.far, v.far, w) {
+                v.settle()
+                let r = u % v
+                u = move v
+                v = move r
+                continue
             }
             u.far.copy_from(s[..n])
             v.far.copy_from(t[..n])
@@ -1438,29 +1624,21 @@ impl Natural {
     pub fn gcd_with_factors(self, other: Natural) -> (Natural, Integer, Integer)
         needs Alloc
     {
-        var (u, v) = (self.clone(), other.clone())
-        var (s, t) = (Integer.of(1), Integer.of(0))
-        while !v.is_zero() {
-            let (q, r) = u.divide(v)
-            let next = s - t * Integer.from(move q)
-            u = move v
-            v = move r
-            s = move t
-            t = move next
-        }
-        if other.is_zero() { return (move u, move s, Integer.of(0)) }
-        let rest = Integer.from(u.clone()) - s * Integer.from(self.clone())
-        let y = rest / Integer.from(other.clone())
-        (move u, move s, move y)
+        if other.is_zero() { return (self.clone(), Integer.of(1), Integer.of(0)) }
+        let (g, s, negative) = extended(self, other)
+        let x = signed(negative, move s)
+        let y = (Integer.from(g.clone()) - x * Integer.from(self.clone())) / Integer.from(other.clone())
+        (move g, move x, move y)
     }
 
     pub fn inverse_modulo(self, m: Natural) -> Option<Natural>
         needs Alloc
     {
         if m.is_zero() { return None }
-        let (g, s, _) = (self % m).gcd_with_factors(m)
+        let (g, s, negative) = extended(self % m, m)
         if g != Natural.of(1) { return None }
-        Some(s.modulo(m))
+        let r = s % m
+        Some(if negative && !r.is_zero() { m - r } else { move r })
     }
 
     pub fn pow_modulo(self, exponent: Natural, m: Natural) -> Natural
@@ -1481,6 +1659,122 @@ impl Natural {
         }
         r
     }
+}
+
+struct Factors {
+    u: Natural
+    v: Natural
+    su: Vec<u64>
+    sv: Vec<u64>
+    x: Vec<u64>
+    y: Vec<u64>
+    len: usize
+    negative: bool
+}
+
+impl Factors {
+    fn room(mut self, count: usize)
+        needs Alloc
+    {
+        if count <= self.su.len { return }
+        let more = count * 2
+        self.su.resize(more, 0)
+        self.sv.resize(more, 0)
+        self.x.resize(more, 0)
+        self.y.resize(more, 0)
+    }
+    fn exchange(mut self) {
+        swap(mut self.u, mut self.v)
+        swap(mut self.su, mut self.sv)
+        self.negative = !self.negative
+    }
+    fn divided(mut self)
+        needs Alloc
+    {
+        let (q, r) = self.u.divide(self.v)
+        let next = Natural.copied(self.su[..self.len]) + q * Natural.copied(self.sv[..self.len])
+        self.u = move r
+        self.exchange()
+        let k = next.limbs().len
+        self.room(k + 2)
+        self.sv.fill(0)
+        self.sv[..k].copy_from(next.limbs())
+        if k > self.len { self.len = k }
+    }
+    fn undone(mut self, m: Matrix)
+        needs Alloc
+    {
+        let (x, y) = (Natural.copied(self.su[..self.len]), Natural.copied(self.sv[..self.len]))
+        let p = m.d * x + m.b * y
+        let q = m.c * x + m.a * y
+        let k = max(p.limbs().len, q.limbs().len)
+        self.room(k + 2)
+        self.su.fill(0)
+        self.sv.fill(0)
+        self.su[..p.limbs().len].copy_from(p.limbs())
+        self.sv[..q.limbs().len].copy_from(q.limbs())
+        self.len = max(k, 1)
+        if m.odd { self.negative = !self.negative }
+    }
+    fn turned(mut self, w: Turn)
+        needs Alloc
+    {
+        self.room(self.len + 2)
+        let n = self.len
+        let hx = limbs.times(mut self.x[..n], self.su[..n], w.a) + limbs.add_times(mut self.x[..n], self.sv[..n], w.b)
+        let hy = limbs.times(mut self.y[..n], self.su[..n], w.c) + limbs.add_times(mut self.y[..n], self.sv[..n], w.d)
+        self.x[n] = hx
+        self.y[n] = hy
+        if hx != 0 || hy != 0 { self.len = n + 1 }
+        swap(mut self.su, mut self.x)
+        swap(mut self.sv, mut self.y)
+        if w.odd { self.negative = !self.negative }
+    }
+}
+
+fn extended(a: Natural, b: Natural) -> (Natural, Natural, bool)
+    needs Alloc
+{
+    let room = max(a.limbs().len, b.limbs().len) + 2
+    var f = Factors { u: a.clone(), v: b.clone(), su: [0; room], sv: [0; room], x: [0; room], y: [0; room], len: 1, negative: false }
+    f.su[0] = 1
+    if f.u < f.v { f.exchange() }
+    var s: Vec<u64> = [0; f.u.limbs().len + 1]
+    var t: Vec<u64> = [0; f.u.limbs().len + 1]
+    while f.v.limbs().len >= GCD_IN_HALVES {
+        let h = halved(f.u, f.v)
+        if h.m.is_one() {
+            f.divided()
+            continue
+        }
+        f.u = move h.alpha
+        f.v = move h.beta
+        f.undone(h.m)
+    }
+    while f.v.far.len > 0 {
+        let n = f.u.far.len
+        let w = turn_of(tops(f.u.far, f.v.limbs()))
+        if w.b == 0 {
+            f.divided()
+            continue
+        }
+        f.v.far.resize(n, 0)
+        let fine = turned_both(mut s[..n + 1], mut t[..n + 1], f.u.far, f.v.far, w)
+        if !fine {
+            f.v.settle()
+            f.divided()
+            continue
+        }
+        f.u.far.copy_from(s[..n])
+        f.v.far.copy_from(t[..n])
+        f.u.settle()
+        f.v.settle()
+        f.turned(w)
+        if f.u < f.v { f.exchange() }
+    }
+    while !f.v.is_zero() { f.divided() }
+    let s = Natural.copied(f.su[..f.len])
+    (move f.u, move s, f.negative)
 }
 
 fn negated_inverse(x: u64) -> u64 {
