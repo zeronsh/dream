@@ -221,6 +221,15 @@ impl Cfg {
         let ((from, to), (at, _)) = (self.below[a], self.below[b]);
         from <= at && at < to
     }
+    #[inline]
+    pub fn place(&self, b: Block) -> u32 {
+        self.below[b].0
+    }
+    pub fn dominator_order(&self) -> Vec<Block> {
+        let mut out = vec![Function::ENTRY; self.rpo.len()];
+        self.rpo.iter().for_each(|b| out[self.place(*b) as usize] = *b);
+        out
+    }
     pub fn dom_children(&self) -> IndexVec<Block, Vec<Block>> {
         let mut ch = IndexVec::from_elem(vec![], self.idom.len());
         for &b in self.rpo.iter().skip(1) {
