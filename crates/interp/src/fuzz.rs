@@ -533,6 +533,9 @@ impl Gen<'_> {
                 self.ins(Inst::Un(op, a));
             }
             2 => {
+                if ty.scalar() != Type::B1 && self.r.chance(15) {
+                    return self.members(ty);
+                }
                 let (a, b) = (self.val(ty), self.val(ty));
                 let cc = self.r.pick(Cc::ALL);
                 self.ins(Inst::Cmp(cc, a, b));
@@ -648,6 +651,27 @@ impl Gen<'_> {
         let ty = self.r.pick(&fit);
         let (a, b) = (self.val(ty), self.val(ty));
         self.ins(Inst::Digest(op, a, b));
+    }
+    fn members(&mut self, ty: Type) {
+        let x = self.val(ty);
+        let (cc, op) = self.r.pick(&[(Cc::Eq, BinOp::Or), (Cc::Ne, BinOp::And)]);
+        let (from, spread) = (self.r.pick(&[-70i64, -9, 0, 40, 100]), self.r.pick(&[8usize, 40, 90]));
+        let mut all = None;
+        for _ in 0..3 + self.r.below(4) {
+            let k = from + self.r.below(spread) as i64;
+            let k = if ty.is_vector() {
+                let lane = &k.to_le_bytes()[..ty.scalar_bytes() as usize];
+                let c = self.f.consts.push(lane.repeat(ty.lanes() as usize).into());
+                self.raw(Inst::Vconst(ty, c))
+            } else {
+                self.iconst(ty, (k << (64 - ty.scalar_bits())) >> (64 - ty.scalar_bits()))
+            };
+            let c = self.raw(Inst::Cmp(cc, x, k));
+            all = Some(match all {
+                None => c,
+                Some(all) => self.ins(Inst::Bin(op, all, c)),
+            });
+        }
     }
     fn vector_op(&mut self) {
         if self.c.masks && self.r.chance(50) {

@@ -1468,6 +1468,21 @@ impl Simplifier<'_> {
         let m = mask(w);
         let truth = |s: &mut Self, r: bool| Some(s.konst(Type::B1, r as u64));
         match self.def(a) {
+            Inst::Un(UnOp::MoveMask, lanes) if equality => {
+                let Inst::Cmp(each, x, y) = self.def(lanes) else { return None };
+                let ty = self.f.ty(x);
+                let all = match each {
+                    Cc::Ne => 0,
+                    Cc::Eq => mask(ty.lanes()),
+                    _ => return None,
+                };
+                if k != all || !matches!(ty.bytes(), 4 | 8) || ty.scalar() == Type::B1 {
+                    return None;
+                }
+                let whole = Type::int_of_bytes(ty.bytes());
+                let (x, y) = (self.cast(CastOp::Bitcast, whole, x), self.cast(CastOp::Bitcast, whole, y));
+                Some(self.cmp(cc, x, y))
+            }
             Inst::Cast(o @ (CastOp::Zext | CastOp::Sext), _, x) => {
                 let xt = self.f.ty(x);
                 let xw = xt.scalar_bits();

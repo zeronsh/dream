@@ -136,6 +136,7 @@ pub struct Plan {
     pub conflicts: Vec<(Span32, Span32)>,
     pub told_apart: FxHashMap<InstId, Vec<(u32, u32)>>,
     pub bails: Vec<Bail>,
+    pub leaves_to: Option<Target>,
     pub flagged: Vec<InstId>,
     pub deferred: bool,
     pub ahead: bool,
@@ -326,6 +327,7 @@ impl<'a> Planner<'a, '_> {
             masks: cost::has_masks(self.cpu),
             masked: None,
             bails: vec![],
+            leaves_to: None,
             flagged: vec![],
             deferred: false,
             ahead: false,
@@ -372,9 +374,29 @@ impl<'a> Planner<'a, '_> {
         super::slim::find(self, &mut p);
         p.mirrored = p.runs_down();
         p.resumed = self.s.resumption(self.l);
+        p.leaves_to = self.leaves_to(&p, counted);
         p.masked = self.most_left.filter(|_| p.may_be_masked());
         (p.cycles, p.vf, p.vector) = cost::choose(self, &p, max_vf.min(self.max_vf))?;
         Some(p)
+    }
+
+    fn leaves_to(&self, p: &Plan, counted: Block) -> Option<Target> {
+        let f = self.f();
+        if p.bails.len() + 1 != p.shape.exits.len() || !(p.stores.is_empty() && p.reds.is_empty() && p.flagged.is_empty()) {
+            return None;
+        }
+        let mut to: Option<Target> = None;
+        for &(b, e) in p.shape.exits.iter().filter(|x| x.0 != counted) {
+            let mut here = None;
+            f.successors(b, |t| if t.block == e { here = Some(t) });
+            let here = here?;
+            let args = &f.vals[here.args];
+            if args.iter().any(|v| self.inside(*v)) || to.is_some_and(|t| t.block != e || f.vals[t.args] != *args) {
+                return None;
+            }
+            to = Some(here);
+        }
+        to
     }
 
     fn bail(&self, block: Block, cond: Value, when: bool) -> Bail {

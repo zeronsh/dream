@@ -1,0 +1,14 @@
+== release asm members.null
+has 0x6c6c756e
+lacks vpcmpeqb
+lacks movzx
+== release asm members.blank
+has 0x100002600
+lacks sete
+== release asm members.blanks
+has vpshufb ymm
+lacks vpor
+== release asm members.has
+has vpcmpeqd ymm
+lacks tzcnt
+count 2 vmovmskps

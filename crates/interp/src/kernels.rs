@@ -366,6 +366,9 @@ impl Kernel<'_> {
             let cc = self.r.pick(&[Fcc::Lt, Fcc::Ge, Fcc::Eq, Fcc::Le]);
             return self.b.ins(Inst::Fcmp(cc, x, y));
         }
+        if self.r.chance(8) {
+            return self.member(x);
+        }
         let cc = self.r.pick(&[Cc::Eq, Cc::Ne, Cc::Slt, Cc::Ult, Cc::Sge, Cc::Ugt, Cc::Sle, Cc::Uge]);
         let c = self.b.cmp(cc, x, y);
         if self.size < 3 && self.r.chance(15) {
@@ -375,6 +378,18 @@ impl Kernel<'_> {
             return self.b.bin(op, c, d);
         }
         c
+    }
+    fn member(&mut self, x: Value) -> Value {
+        let (cc, op) = self.r.pick(&[(Cc::Eq, BinOp::Or), (Cc::Ne, BinOp::And)]);
+        let from = self.r.pick(&[-20i64, 0, 0, 32, 90]);
+        let tests: Vec<Value> = (0..3 + self.r.below(3))
+            .map(|_| {
+                let k = from + self.r.below(40) as i64;
+                let k = self.b.iconst(self.b.f.ty(x), k);
+                self.b.cmp(cc, x, k)
+            })
+            .collect();
+        tests.into_iter().reduce(|a, c| self.b.bin(op, a, c)).unwrap()
     }
     fn place(&mut self, k: usize) -> (Value, i32) {
         let w = self.tys[k].bytes();
@@ -866,7 +881,7 @@ impl Kernel<'_> {
         let x = self.val(ty);
         let c = self.r.pick(&[33i64, 59, 11, 61, -7]);
         let c = self.b.iconst(ty, c);
-        let cc = self.r.pick(&[Cc::Ne, Cc::Ne, Cc::Slt, Cc::Ule]);
+        let cc = self.r.pick(&[Cc::Eq, Cc::Ne, Cc::Ne, Cc::Slt, Cc::Ule]);
         self.b.cmp(cc, x, c)
     }
     fn gather(&mut self, acc: Value, ty: Type) -> Value {
@@ -963,7 +978,36 @@ impl Kernel<'_> {
             }
         }
     }
+    fn whether(&mut self) -> (Vec<Value>, Vec<Type>) {
+        let (head, exit) = (self.b.block(), self.b.block());
+        self.exit_block = exit;
+        let (zero, one) = (self.b.i64(0), self.b.i64(1));
+        let some = self.b.cmp(Cc::Ne, self.n, zero);
+        let answers = [0, 1].map(|_| self.r.range(1, 1000) as i64).map(|k| self.b.i64(k));
+        self.b.br(some, head, &[zero], exit, &[answers[0]]);
+        self.b.switch_to(head);
+        self.i = self.b.f.add_param(head, Type::I64);
+        let out = self.b.f.add_param(exit, Type::I64);
+        self.vals.clear();
+        for _ in 0..1 + self.r.below(2) {
+            self.load();
+            let c = if self.r.chance(80) { self.unlikely() } else { self.cond() };
+            let next = self.b.block();
+            let found = if self.r.chance(90) { answers[1] } else { self.i };
+            self.b.br(c, exit, &[found], next, &[]);
+            self.b.switch_to(next);
+        }
+        let next = self.b.bin(BinOp::Add, self.i, one);
+        let more = self.b.cmp(Cc::Ult, next, self.n);
+        self.b.br(more, head, &[next], exit, &[answers[0]]);
+        self.b.switch_to(exit);
+        self.vals.clear();
+        (vec![out], vec![Type::I64])
+    }
     fn inner(&mut self) -> (Vec<Value>, Vec<Type>) {
+        if self.r.chance(6) {
+            return self.whether();
+        }
         let step = match self.r.below(10) {
             0 => Step::Up(2),
             1 => Step::Up(3),

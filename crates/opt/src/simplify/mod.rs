@@ -400,7 +400,7 @@ impl<'a> Simplifier<'a> {
     fn loaded_as(&mut self, a: Value, to: Type) -> bool {
         let Def::Inst(i, _) = self.f.values[a].def else { return false };
         let Inst::Load(from, p, off, mem) = self.f.insts[i].op else { return false };
-        if self.uses[a.0 as usize] != 1 || mem.has(Mem::VOLATILE) || !to.is_float() || !numbers(from, to) {
+        if self.uses[a.0 as usize] != 1 || mem.has(Mem::VOLATILE) || !(to.is_float() && numbers(from, to) || from.is_vector() && to.is_int()) {
             return false;
         }
         self.f.insts[i].op = Inst::Load(to, p, off, mem);

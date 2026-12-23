@@ -1,4 +1,5 @@
 use crate::pm::{Body, Change, Pass};
+use crate::{dce, members};
 use dream_base::BitSet;
 use dream_ir::cfg::{Cfg, LoopId, Loops};
 use dream_ir::*;
@@ -9,12 +10,26 @@ const LONGEST: usize = 32;
 const FREE: u32 = 0;
 
 fn run(body: &mut Body) -> Change {
+    let cfg = body.cfg();
+    let sets = members::are_there(&body.f, &cfg);
     let loops = body.loops();
-    if loops.loops.is_empty() {
+    if !sets && loops.loops.is_empty() {
         return Change::None;
     }
-    let cfg = body.cfg();
-    let f = &mut body.f;
+    let mut uses = count_uses(&body.f, &cfg);
+    let joined = sets && members::join(&mut body.f, &cfg, &uses);
+    if joined {
+        dce::sweep_with(body, &cfg);
+        uses = count_uses(&body.f, &cfg);
+    }
+    let mut changed = joined;
+    for l in loops.loops.ids() {
+        changed |= balance(&mut body.f, &cfg, &loops, l, &uses);
+    }
+    Change::insts(changed)
+}
+
+fn count_uses(f: &Function, cfg: &Cfg) -> Vec<u32> {
     let mut uses = vec![0u32; f.values.len()];
     for &b in &cfg.rpo {
         for i in &f.blocks[b].insts {
@@ -22,11 +37,7 @@ fn run(body: &mut Body) -> Change {
         }
         f.term_operands(&f.blocks[b].term, |v| uses[v.0 as usize] += 1);
     }
-    let mut changed = false;
-    for l in loops.loops.ids() {
-        changed |= balance(f, &cfg, &loops, l, &uses);
-    }
-    Change::insts(changed)
+    uses
 }
 
 fn joins(f: &Function, v: Value) -> Option<(BinOp, Value, Value)> {

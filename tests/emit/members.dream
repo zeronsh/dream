@@ -1,0 +1,26 @@
+@noinline
+fn null(b: [u8]) -> bool { b.starts_with(b"null") }
+
+@noinline
+fn blank(b: u8) -> bool { b == b' ' || b == b'\n' || b == b'\r' || b == b'\t' }
+
+@noinline
+fn blanks(text: [u8]) -> usize {
+    var n = 0usize
+    for b in text { if b == b' ' || b == b'\n' || b == b'\r' || b == b'\t' { n += 1 } }
+    n
+}
+
+@noinline
+fn has(xs: [i32], wanted: i32) -> bool {
+    for x in xs { if x == wanted { return true } }
+    false
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let text = args[0].bytes()
+    let xs: Vec<i32> = text.iter().map(|b| b as i32).collect()
+    Out.println("{null(text)} {blank(text[0])} {blanks(text)} {has(xs, 300)}")
+}

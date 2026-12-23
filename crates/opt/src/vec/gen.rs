@@ -1617,19 +1617,25 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
                 Some(c) => g.ins(Inst::Bin(BinOp::Or, c, x)),
             });
         }
-        let out = g.f.add_block();
-        let rest = g.f.add_block();
         let insts = std::mem::take(&mut g.body);
         g.f.blocks[vhead].insts = insts;
-        let (t, r) = (Target { block: out, args: List::EMPTY }, Target { block: rest, args: List::EMPTY });
+        let t = if let Some(to) = p.leaves_to {
+            let args = g.f.vals[to.args].to_vec();
+            Target { block: to.block, args: list(g.f, &args) }
+        } else {
+            let out = g.f.add_block();
+            let vals = resume(&mut g, &entry_args, whole, false);
+            let insts = std::mem::take(&mut g.body);
+            g.f.blocks[out].insts = insts;
+            let args = list(g.f, &vals);
+            g.f.blocks[out].term = Term::Jump(Target { block: spre, args });
+            g.f.blocks[out].term_span = span;
+            Target { block: out, args: List::EMPTY }
+        };
+        let rest = g.f.add_block();
+        let r = Target { block: rest, args: List::EMPTY };
         g.f.blocks[vhead].term = Term::Br { cond: c.unwrap(), then: t, els: r, hint: Hint::Unlikely };
         g.f.blocks[vhead].term_span = span;
-        let vals = resume(&mut g, &entry_args, whole, false);
-        let insts = std::mem::take(&mut g.body);
-        g.f.blocks[out].insts = insts;
-        let args = list(g.f, &vals);
-        g.f.blocks[out].term = Term::Jump(Target { block: spre, args });
-        g.f.blocks[out].term_span = span;
         latch = rest;
     }
     for i in p.stores.iter().filter(|i| p.late.contains(i)) {

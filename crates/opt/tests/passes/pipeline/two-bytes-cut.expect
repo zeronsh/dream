@@ -30,44 +30,43 @@ b3(v28: i16x2, v29: i64):
   v30 = addr v1 + v29 * 2 + 0
   v31 = load.i16x2 v30 + 2 align 2 alias a1
   v32 = addr v3 + v29 * 1 + 0
-  v33 = load.i8x2 v32 + 8 align 1 alias a0
-  v34 = bitcast.i16 v33
-  v35 = shl v34, v20
-  v36 = bitcast.i8x2 v35
-  v37 = and v36, v21
-  v38 = cmp.ne v37, v22
-  v39 = and v38, v23
-  v40 = zext.i16x2 v39
-  v41 = add v28, v40
+  v33 = load.i16 v32 + 8 align 1 alias a0
+  v34 = shl v33, v20
+  v35 = bitcast.i8x2 v34
+  v36 = and v35, v21
+  v37 = cmp.ne v36, v22
+  v38 = and v37, v23
+  v39 = zext.i16x2 v38
+  v40 = add v28, v39
   store v31, v30 + 6 align 2 alias a1
-  v42 = add v29, v18
-  v43 = cmp.ne v26, v42
-  br v43, b3(v41, v42), b4
+  v41 = add v29, v18
+  v42 = cmp.ne v26, v41
+  br v42, b3(v40, v41), b4
 b4:
-  v44 = reduce.add v41
-  v45 = cmp.eq v4, v26
-  br v45, b5, b6(v42, v44)
+  v43 = reduce.add v40
+  v44 = cmp.eq v4, v26
+  br v44, b5, b6(v41, v43)
 b5:
-  jump b9(v44)
-b6(v46: i64, v47: i16):
-  jump b7(v46, v47)
-b7(v48: i64, v49: i16):
-  v50 = addr v3 + v48 * 1 + 0
-  v51 = load.i8 v50 + 8 align 1 alias a0
-  v52 = zext.i32 v51
-  v53 = shl v52, v15
-  v54 = trunc.i8 v53
-  v55 = addr v1 + v48 * 2 + 0
-  v56 = load.i16 v55 + 2 align 2 alias a1
-  store v56, v55 + 6 align 2 alias a1
-  v57 = cmp.ne v54, v13
-  v58 = add v49, v14
-  v59 = select v57, v58, v49
-  v60 = add v48, v12
-  v61 = cmp.slt v60, v4
-  br v61, b7(v60, v59), b8
+  jump b9(v43)
+b6(v45: i64, v46: i16):
+  jump b7(v45, v46)
+b7(v47: i64, v48: i16):
+  v49 = addr v3 + v47 * 1 + 0
+  v50 = load.i8 v49 + 8 align 1 alias a0
+  v51 = zext.i32 v50
+  v52 = shl v51, v15
+  v53 = trunc.i8 v52
+  v54 = addr v1 + v47 * 2 + 0
+  v55 = load.i16 v54 + 2 align 2 alias a1
+  store v55, v54 + 6 align 2 alias a1
+  v56 = cmp.ne v53, v13
+  v57 = add v48, v14
+  v58 = select v56, v57, v48
+  v59 = add v47, v12
+  v60 = cmp.slt v59, v4
+  br v60, b7(v59, v58), b8
 b8:
-  jump b9(v59)
-b9(v62: i16):
-  ret v10, v62
+  jump b9(v58)
+b9(v61: i16):
+  ret v10, v61
 }

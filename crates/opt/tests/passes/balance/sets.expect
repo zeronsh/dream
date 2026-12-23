@@ -1,0 +1,86 @@
+
+func @blank(v0: i8) -> b1 export {
+b0:
+  v1 = iconst.i8 32
+  v2 = cmp.ule v0, v1
+  v3 = iconst.i64 4294977024
+  v4 = zext.i64 v0
+  v5 = lshr v3, v4
+  v6 = trunc.b1 v5
+  v7 = and v2, v6
+  ret v7
+}
+
+func @none_of_them_and_one_more(v0: i64, v1: b1) -> b1 export {
+b0:
+  v2 = iconst.i64 -20
+  v3 = sub v0, v2
+  v4 = iconst.i64 17
+  v5 = cmp.ugt v3, v4
+  v6 = iconst.i64 -133122
+  v7 = lshr v6, v3
+  v8 = trunc.b1 v7
+  v9 = or v5, v8
+  v10 = and v1, v9
+  ret v10
+}
+
+func @too_far_apart(v0: i32) -> b1 export {
+b0:
+  v1 = iconst.i32 1
+  v2 = iconst.i32 2
+  v3 = iconst.i32 700
+  v4 = cmp.eq v0, v1
+  v5 = cmp.eq v0, v2
+  v6 = or v4, v5
+  v7 = cmp.eq v0, v3
+  v8 = or v6, v7
+  ret v8
+}
+
+func @one_twice(v0: i32) -> b1 export {
+b0:
+  v1 = iconst.i32 1
+  v2 = iconst.i32 2
+  v3 = cmp.eq v0, v1
+  v4 = cmp.eq v0, v2
+  v5 = or v3, v4
+  v6 = cmp.eq v0, v1
+  v7 = or v5, v6
+  ret v7
+}
+
+func @lanes(v0: i8x16) -> i32 export {
+b0:
+  v1 = vconst.i8x16 x200000000000000000000a00000d0000
+  v2 = shufbytes v1, v0
+  v3 = cmp.eq v0, v2
+  v4 = movemask v3
+  ret v4
+}
+
+func @lanes_that_share_a_place(v0: i8x16) -> i32 export {
+b0:
+  v1 = vconst.i8x16 x75757575757575757575757575757575
+  v2 = cmp.ne v0, v1
+  v3 = vconst.i8x16 x01610000006500000069000000000000
+  v4 = shufbytes v3, v0
+  v5 = cmp.ne v0, v4
+  v6 = and v2, v5
+  v7 = movemask v6
+  ret v7
+}
+
+func @lanes_above_the_letters(v0: i8x16) -> i32 export {
+b0:
+  v1 = vconst.i8x16 xe1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+  v2 = vconst.i8x16 x65656565656565656565656565656565
+  v3 = vconst.i8x16 x69696969696969696969696969696969
+  v4 = cmp.eq v0, v1
+  v5 = cmp.eq v0, v2
+  v6 = or v4, v5
+  v7 = cmp.eq v0, v3
+  v8 = or v6, v7
+  v9 = movemask v8
+  ret v9
+}

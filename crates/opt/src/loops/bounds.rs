@@ -12,6 +12,7 @@ use dream_ir::cfg::LoopId;
 use dream_ir::*;
 
 const SPLIT_SIZE: usize = 150;
+const SEARCH_SIZE: usize = 10;
 const SPLIT_BLOCKS: usize = 24;
 
 struct Item {
@@ -195,7 +196,8 @@ pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, c
             let Some(v) = survey(&mut s, l) else { continue };
             let gain = v.items.iter().filter(|x| x.safe.limit().is_some()).count();
             let Some((_, trip)) = &v.trip else { continue };
-            let copies = if v.items.len() == gain && !v.barrier { factor(f, &n, l, &v.items.iter().map(|x| x.inst).collect::<Vec<_>>(), cpu) } else { 1 };
+            let searches = shape.exits.len() > 1 && size > SEARCH_SIZE;
+            let copies = if v.items.len() == gain && !v.barrier && !searches { factor(f, &n, l, &v.items.iter().map(|x| x.inst).collect::<Vec<_>>(), cpu) } else { 1 };
             if gain == 0 && copies == 1 || trip.known.is_some_and(|k| k < 8.max(3 * copies as u64)) {
                 continue;
             }

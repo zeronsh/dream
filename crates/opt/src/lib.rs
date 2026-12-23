@@ -18,6 +18,7 @@ pub mod leaps;
 pub mod kept;
 pub mod laws;
 pub mod loops;
+pub mod members;
 pub mod memory;
 pub mod nests;
 pub mod orders;

@@ -1,0 +1,82 @@
+@noinline
+fn blank(b: u8) -> bool { b == b' ' || b == b'\n' || b == b'\r' || b == b'\t' }
+
+@noinline
+fn far(b: i64) -> bool { b == -3 || b == 60 || b == -4 || b == 11 }
+
+@noinline
+fn neither(b: i8) -> bool { b != -128 && b != -100 && b != -65 && b != 7 }
+
+@noinline
+fn vowels(text: [u8]) -> usize {
+    var n = 0usize
+    for b in text {
+        if b == b'a' || b == b'e' || b == b'i' || b == b'o' || b == b'u' || b == 0 { n += 1 }
+    }
+    n
+}
+
+@noinline
+fn skip(text: [u8], from: usize) -> usize {
+    var i = from
+    while i < text.len && (text[i] == b' ' || text[i] == b'\n' || text[i] == b'\t') { i += 1 }
+    i
+}
+
+@noinline
+fn has(xs: [i32], wanted: i32) -> bool {
+    for x in xs { if x == wanted { return true } }
+    false
+}
+
+@noinline
+fn kind(text: [u8]) -> i32 {
+    if text.starts_with(b"null") { return 1 }
+    if text.starts_with(b"false") { return 2 }
+    if text.starts_with(b"nullable") { return 3 }
+    if text.starts_with(b"no") { return 4 }
+    0
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var (blanks, others) = (0u64, 0u64)
+    for b in 0..256 {
+        if blank(b as u8) { blanks = blanks *% 31 +% b as u64 }
+        if neither(b as u8 as i8) { others = others *% 31 +% b as u64 }
+    }
+    Out.println("{blanks} {others}")
+    var near: Vec<i64> = []
+    for x in -200..200 { if far(x) { near.push(x) } }
+    Out.println("{near:?}")
+
+    var bytes: Vec<u8> = []
+    for k in 0..700 { bytes.push((k * 37 % 256) as u8) }
+    for (from, to) in [(0, 700), (0, 256), (3, 90), (9, 40), (650, 657)] {
+        Out.println("{vowels(bytes[from..to])}")
+    }
+
+    for n in [0, 1, 5, 31, 32, 33, 64, 200] {
+        for odd in [b' ', b'x', 0u8, 0x89, 0xa0, 0x1a] {
+            var text: Vec<u8> = []
+            for k in 0..n { text.push([b' ', b'\n', b'\t'][k % 3]) }
+            text.push(odd)
+            text.extend(b"  ")
+            Out.print("{skip(text, 0)} ")
+        }
+        Out.println("")
+    }
+
+    var xs: Vec<i32> = []
+    for k in 0..100 { xs.push(k * 3) }
+    var found = 0
+    for w in -10..310 { if has(xs, w) { found += 1 } }
+    Out.println("{found} {has(xs[..7], 18)} {has(xs[..7], 21)} {has(xs[..0], 0)}")
+    for text in [
+        "null", "nul", "nulk", "false", "falsf", "falze", "nullable", "no", "n", "", "Xull", "nuXl"
+    ] {
+        Out.print("{kind(text.bytes())} ")
+    }
+    Out.println("")
+}
