@@ -1,0 +1,15 @@
+error[E0103]: only std can build `Fonts` from its fields
+ --> tests/fail/on_aarch64-macos/pictures_made_by_hand.dream:4:25
+  |
+4 | fn made_up() -> Fonts { Fonts { faces: [] } }
+  |                         ^^^^^
+  = use one of its functions, such as `new`
+
+error[E0103]: only std can change the fields of a `Gpu`
+ --> tests/fail/on_aarch64-macos/pictures_made_by_hand.dream:8:26
+  |
+8 | fn moved(mut gpu: Gpu) { gpu.ring = 4096 }
+  |                          ^^^^^^^^
+  = use one of its methods
+
+2 errors; `dream explain E0103` tells more

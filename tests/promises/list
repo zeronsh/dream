@@ -11,6 +11,7 @@ address std.alloc.Linked.chunk by std/alloc.dream
 address std.alloc.Linked.link by std/alloc.dream
 address std.alloc.Slot.pos by std/alloc.dream
 address std.alloc.Spare.at by std/alloc.dream
+address std.appkit.Pane.desk by std/appkit.dream
 address std.btree.Node.at by std/btree.dream
 address std.c.CStr.place by tests/foreign/zlib.dream
 address std.c.Function.place by tests/foreign/conventions.dream
@@ -20,6 +21,9 @@ address std.dice.State.next by std/dice.dream
 address std.fakenet.World.boxes by std/fakenet.dream
 address std.fakenet.World.doors by std/fakenet.dream
 address std.fakenet.World.pipes by std/fakenet.dream
+address std.fonts.Face.at by std/fonts.dream
+address std.fonts.Font.number by std/fonts.dream
+address std.fonts.Fonts.faces by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream
 address std.fuzz.Coverage.at by std/fuzz.dream
 address std.fuzz.Entry.at by std/fuzz.dream
 address std.fuzz.Shared.index by std/fuzz.dream
@@ -43,7 +47,9 @@ address std.logbook.Buffer.at by std/logbook.dream
 address std.logbook.Buffer.len by std/logbook.dream
 address std.logbook.Logbook.segments by std/logbook.dream
 address std.mail.Waiter.line by std/mail.dream
+address std.metal.Gpu.ring by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream
 address std.net.Post.fd by std/net.dream
+address std.objc.First.begins by std/objc.dream
 address std.orders.Engine.bottom by std/orders.dream
 address std.orders.Engine.exchange by std/orders.dream
 address std.orders.Engine.own_block by std/orders.dream
@@ -68,6 +74,7 @@ address std.roster.Den.pos by std/roster.dream
 address std.roster.Pile.at by std/roster.dream
 address std.roster.Roster.slots by std/roster.dream
 address std.roster.Span.free by std/roster.dream
+address std.screen.SystemScreen.desk by std/screen.dream
 address std.sys.Launch.files by std/process.dream
 address std.sys.Launch.programs by std/process.dream
 address std.tape.Tape.words by std/tape.dream
@@ -105,6 +112,7 @@ address std.walk.Worker.here by std/walk.dream
 address std.walk.Worker.shared by std/walk.dream
 address std.windows.Place.attributes by std/windows.dream
 address std.windows.Start.programs by std/windows.dream
+address std.wire.SharedBytes.at by std/wire.dream
 callback std.c.Callback<T>.lend by tests/foreign/expat.dream
 callback std.fuzz.run by std/fuzz.dream
 callback std.orders.every_order by tests/orders/right.dream
@@ -250,6 +258,7 @@ never_loses std.task.Io.spawn T E by tests/run/promises/linear_values_come_out_o
 never_loses std.task.Io.wait T E by tests/run/promises/linear_values_come_out_once.dream
 never_loses std.task.Io.within T by tests/run/promises/linear_values_come_out_once.dream
 open std.alloc.Fixed.used by std/alloc.dream
+open std.fonts.Font.number by std/fonts.dream
 overlapping std.actor.host_actors by std/actor.dream
 overlapping std.actor.ring_all by std/actor.dream
 overlapping std.http.converse by std/http.dream
@@ -300,6 +309,7 @@ sealed std.fakenet.FakeNet by tests/std/net.dream
 sealed std.fakenet.FakeNetHandler by std/fakenet.dream
 sealed std.fmt.Fmt by tests/run/formatting.dream
 sealed std.fmt.Spec by std/fmt.dream
+sealed std.fonts.Fonts by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream
 sealed std.hash.Hasher by std/hash.dream
 sealed std.http.Block by std/http.dream
 sealed std.http.Connection by tests/std/http.dream
@@ -319,6 +329,7 @@ sealed std.mail.Mailbox by std/mail.dream
 sealed std.map.Beside by std/map.dream
 sealed std.map.Map by std/map.dream
 sealed std.mem.Loose by tests/run/plain_bytes.dream
+sealed std.metal.Gpu by tests/fail/on_aarch64-macos/pictures_made_by_hand.dream
 sealed std.net.Letters by tests/std/net.dream
 sealed std.net.Listener by tests/std/net.dream
 sealed std.net.Post by tests/std/dns.dream
@@ -356,6 +367,10 @@ sealed std.roster.InDen by std/roster.dream
 sealed std.roster.InHeap by std/roster.dream
 sealed std.roster.Rooms by std/roster.dream
 sealed std.roster.Roster by std/roster.dream
+sealed std.screen.FakeScreen by std/screen.dream
+sealed std.screen.FakeScreenHandler by std/screen.dream
+sealed std.screen.SystemScreen by std/screen.dream
+sealed std.screen.Window by tests/foreign/macos/windows.dream
 sealed std.shared.Shared by std/shared.dream
 sealed std.signal.Watched by std/signal.dream
 sealed std.sim.World by tests/std/sim.dream
@@ -381,3 +396,4 @@ sealed std.vec.Vec by tests/run/promises/vec_and_iterators_as_proven.dream, test
 sealed std.walk.Entry by std/walk.dream
 sealed std.windows.Lookup by std/windows.dream
 sealed std.windows.Start by std/windows.dream
+sealed std.wire.SharedBytes by std/wire.dream

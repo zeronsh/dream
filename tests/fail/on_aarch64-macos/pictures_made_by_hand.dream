@@ -1,0 +1,10 @@
+use std.fonts.Fonts
+use std.metal.Gpu
+
+fn made_up() -> Fonts { Fonts { faces: [] } }
+
+fn faces(fonts: Fonts) -> usize { fonts.faces.len }
+
+fn moved(mut gpu: Gpu) { gpu.ring = 4096 }
+
+fn main() {}

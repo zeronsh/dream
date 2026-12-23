@@ -155,6 +155,7 @@ struct Face {
     has_colors: bool
 }
 
+@sealed
 pub linear struct Fonts {
     faces: Vec<Face>
 }

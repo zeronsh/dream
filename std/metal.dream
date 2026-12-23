@@ -188,6 +188,7 @@ struct Ring {
     at: usize = 0
 }
 
+@sealed
 pub linear struct Gpu {
     device: Own<MTLDevice>
     queue: Own<MTLCommandQueue>
