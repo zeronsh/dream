@@ -4,7 +4,7 @@ import crypto from "node:crypto"
 const [, file, ...args] = process.argv
 const module = new WebAssembly.Module(fs.readFileSync(file))
 const asked = WebAssembly.Module.imports(module)
-const ABORTED = 134
+const ABORTED = 101
 
 let memory
 let timer

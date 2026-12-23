@@ -1,3 +1,5 @@
+pub mod cases;
+
 pub const OPTIMIZES: bool = true;
 
 #[allow(dead_code)]

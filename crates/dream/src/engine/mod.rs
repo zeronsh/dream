@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const NODE: &str = include_str!("node.mjs");
+const DEEP: &str = "--stack-size=3900";
 const MAGIC: [u8; 4] = *b"\0asm";
 const NONE_FOUND: &str = "programs for WebAssembly run in node 20 or newer, or in wasmtime when they are for wasm32-wasi; neither is on the PATH";
 
@@ -28,6 +29,9 @@ pub fn command(module: &Path, args: &[OsString]) -> Command {
         command.args(["run", "-S", "inherit-env=y", "--dir=/", "--dir=."]);
     } else {
         command = Command::new("node");
+        if cfg!(unix) {
+            command.arg(DEEP);
+        }
         command.args(["--no-warnings", "--input-type=module", "-e", NODE, "--"]);
     }
     command.arg(module).args(args);

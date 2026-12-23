@@ -30,7 +30,7 @@ impl Block {
 impl Pool {
     pub fn new(count: usize) -> Pool
         needs Alloc
-        requires count < 0x1000_0000_0000
+        requires count < 0x1000_0000
     {
         let words = Alloc.alloc(count * 8, align_of<u64>()).cast<u64>()
         for i in 0..count

@@ -37,7 +37,7 @@ impl<T> Vec<T> {
         ensures result.cap == cap
     {
         if cap == 0 { return Vec.new() }
-        if size_of<T>() == 0 { assert cap <= i64.MAX as usize }
+        if size_of<T>() == 0 { assert cap <= isize.MAX as usize }
         let p = Alloc.alloc(cap * size_of<T>(), align_of<T>()).cast<T>()
         Vec { ptr: p, len: 0, cap }
     }
@@ -75,8 +75,8 @@ impl<T> Vec<T> {
     {
         let wanted = self.len + extra
         if size_of<T>() == 0 {
-            assert wanted <= i64.MAX as usize
-            self.grow_to(i64.MAX as usize)
+            assert wanted <= isize.MAX as usize
+            self.grow_to(isize.MAX as usize)
             return
         }
         let first = if size_of<T>() <= 8 { 8 } else { 4 }
@@ -433,7 +433,7 @@ pub fn vec_with_len<T>(n: usize) -> Vec<T>
     needs Alloc
     ensures result.len == n
 {
-    assert n <= i64.MAX as usize
+    assert n <= isize.MAX as usize
     if n == 0 { return Vec.new() }
     let p = Alloc.alloc(n * size_of<T>(), align_of<T>()).cast<T>()
     Vec { ptr: p, len: n, cap: n }
@@ -445,7 +445,7 @@ pub fn vec_zeroed<T>(n: usize) -> Vec<T>
     needs Alloc
     ensures result.len == n
 {
-    assert n <= i64.MAX as usize
+    assert n <= isize.MAX as usize
     if n == 0 { return Vec.new() }
     let size = n * size_of<T>()
     let p = if size < LONG {

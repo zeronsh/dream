@@ -43,7 +43,7 @@ impl Shaper<'_> {
             let forward = self.cfg.preds[b].iter().filter(|p| !self.is_back(**p, b)).count();
             self.joins[b.0 as usize] |= forward > 1;
             if let Some(End::Table(list, other)) = self.body.pieces[b].as_ref().map(|p| &p.end) {
-                list.iter().chain([other]).for_each(|t| self.joins[t.0 as usize] = true);
+                list.iter().chain([other]).filter(|t| self.cfg.order[**t] > self.cfg.order[b]).for_each(|t| self.joins[t.0 as usize] = true);
             }
         }
         for &b in self.cfg.rpo.iter().skip(1) {

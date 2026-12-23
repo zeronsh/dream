@@ -1,0 +1,101 @@
+mod common;
+
+use common::cases::*;
+use dream_base::par::par_map;
+use std::path::{Path, PathBuf};
+
+const NODE: &str = include_str!("../src/engine/node.mjs");
+const WAYS: [(&str, &str); 4] = [("web", "--release"), ("wasi", "--debug"), ("web", "--debug"), ("wasi", "--release")];
+const REFUSED: &str = "tests/wasm/refused.expect";
+
+fn ways(at: usize) -> Vec<(&'static str, &'static str)> {
+    if std::env::var_os("DREAM_WASM_ALL").is_some() { WAYS.to_vec() } else { vec![WAYS[at % WAYS.len()]] }
+}
+
+fn named(path: &Path) -> &str {
+    path.strip_prefix(repository()).unwrap().to_str().unwrap()
+}
+
+fn lacking(said: &str) -> Option<String> {
+    let mut all: Vec<&str> = said.lines().filter_map(|l| l.split_once("`main` cannot need `")?.1.split('`').next()).collect();
+    all.dedup();
+    (!all.is_empty() && said.lines().all(|l| !l.starts_with("error[") || l.starts_with("error[E0261]"))).then(|| all.join(", "))
+}
+
+fn runs(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>, String> {
+    let relative = named(path);
+    let what = format!("{relative} on {system} {mode}");
+    let here = path.with_extension("wasm.expect");
+    let e = Expectation::parse(&std::fs::read_to_string(if here.exists() { here } else { path.with_extension("expect") }).unwrap());
+    let output = scratch().join(format!("{}-{system}{mode}.wasm", relative.replace('/', "-")));
+    let built = compiler(&["build", relative, mode, &format!("--target=wasm32-{system}"), "--no-cache", "-o", output.to_str().unwrap()]);
+    if built.exit != 0 {
+        return lacking(&built.stderr).map(Some).ok_or(format!("{what}: does not compile\n{}{}", built.stdout, built.stderr));
+    }
+    let mut args = vec!["--stack-size=3900", "--no-warnings", "--input-type=module", "-e", NODE, "--", output.to_str().unwrap()];
+    args.extend(e.args.iter().map(String::as_str));
+    let ran = execute(Path::new("node"), &args, &e.stdin);
+    std::fs::remove_file(&output).unwrap();
+    if ran.exit == 101 && ran.stderr.contains("panic: a program for WebAssembly has one thread") {
+        return Ok(Some("threads".into()));
+    }
+    compare(&what, &ran, &e).map(|()| None)
+}
+
+fn tests_run(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>, String> {
+    let relative = named(path);
+    let output = scratch().join(format!("{}-{system}{mode}-tests.wasm", relative.replace('/', "-")));
+    let ran = compiler(&["test", relative, mode, &format!("--target=wasm32-{system}"), "-o", output.to_str().unwrap()]);
+    let _ = std::fs::remove_file(&output);
+    if ran.exit != 0 {
+        return Err(format!("{relative} on {system} {mode}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr));
+    }
+    Ok(ran.stderr.lines().last().and_then(|l| l.rsplit_once(" refused")?.0.rsplit(' ').next().map(|n| format!("{n} tests"))))
+}
+
+fn agree_on_what_is_refused(what: &str, cases: &[PathBuf], run: impl Fn(&Path, (&str, &str)) -> Result<Option<String>, String> + Sync) {
+    let filter = std::env::var("DREAM_TEST").unwrap_or_default();
+    let blesses = std::env::var_os("DREAM_BLESS").is_some();
+    let all: Vec<(&PathBuf, (&str, &str))> = cases.iter().enumerate().flat_map(|(i, c)| ways(i).into_iter().map(move |w| (c, w))).filter(|(c, _)| c.to_str().unwrap().contains(&filter)).collect();
+    let ended = par_map(all.len(), 1, |i| run(all[i].0, all[i].1));
+    let file = repository().join(REFUSED);
+    let listed = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut lines: std::collections::BTreeSet<String> = listed.lines().map(str::to_owned).collect();
+    let (mut wrong, mut refused) = (vec![], 0);
+    for ((path, (system, _)), end) in all.iter().zip(ended) {
+        let head = format!("{system} {}: ", named(path));
+        let known = lines.iter().find(|l| l.starts_with(&head)).cloned();
+        let found = match end {
+            Ok(why) => why.map(|w| head + &w),
+            Err(message) => {
+                wrong.push(message);
+                continue;
+            }
+        };
+        refused += found.is_some() as usize;
+        if found == known {
+            continue;
+        }
+        if blesses {
+            known.iter().for_each(|l| _ = lines.remove(l));
+            lines.extend(found);
+        } else {
+            wrong.push(format!("{REFUSED} says {known:?}, found {found:?} (`DREAM_BLESS=1 DREAM_WASM_ALL=1` accepts it)"));
+        }
+    }
+    if blesses {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, lines.into_iter().map(|l| l + "\n").collect::<String>()).unwrap();
+    }
+    println!("{what} on WebAssembly: {} passed, {refused} refused, {} failed", all.len() - refused - wrong.len(), wrong.len());
+    assert!(wrong.is_empty(), "{} of {} {what} failed\n\n{}", wrong.len(), all.len(), wrong.join("\n\n"));
+}
+
+#[test]
+fn programs_and_tests_run_on_wasm() {
+    let programs = ["tests/run", "tests/programs", "tests/guide", "examples"].into_iter().flat_map(|d| cases(d, "dream", true)).collect::<Vec<_>>();
+    agree_on_what_is_refused("programs", &programs, runs);
+    let has_tests = |path: &PathBuf| std::fs::read_to_string(path).unwrap().lines().any(|l| l.starts_with("test \""));
+    let modules = ["std", "tests/std", "examples"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(has_tests).filter(|p| !belongs_to_a_program(p)).collect::<Vec<_>>();
+    agree_on_what_is_refused("modules with tests", &modules, tests_run);
+}

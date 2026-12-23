@@ -2,6 +2,7 @@ use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::*;
 
 const WORD: i64 = 1 << 32;
+const WORKER: &str = "worker";
 
 fn cut(ty: &mut Type) {
     if *ty == Type::PTR {
@@ -123,8 +124,45 @@ fn counts_in_words(f: &mut Function) {
     }
 }
 
+fn stacks_in_short_words(m: &mut Module) {
+    let on_stacks: Vec<FuncId> = m.decls.ids().filter(|f| m.decls[*f].name == WORKER).collect();
+    for &w in &on_stacks {
+        let Some(f) = m.bodies[w].as_mut() else { continue };
+        let first = f.blocks[Function::ENTRY].params[0];
+        for sig in [&mut m.decls[w].sig, &mut f.sig] {
+            sig.params[0].ty = Type::I32;
+            sig.rets = vec![Type::I32];
+        }
+        f.values[first].ty = Type::I32;
+        let whole = f.make_inst(Inst::Cast(CastOp::Zext, Type::I64, first), &[Type::I64], dream_base::Span::NONE);
+        let to = f.insts[whole].first;
+        let turn = |v| if v == first { to } else { v };
+        for b in f.blocks.ids() {
+            for i in f.blocks[b].insts.clone() {
+                f.map_operands(i, turn);
+            }
+            f.map_term_operands(b, turn);
+        }
+        f.blocks[Function::ENTRY].insts.insert(0, whole);
+    }
+    for f in m.bodies.iter_mut().flatten() {
+        each_inst(f, |f, i, insts| match f.insts[i].op {
+            Inst::SwitchStack { save, to, arg } => {
+                let half = before(f, i, insts, Inst::Cast(CastOp::Trunc, Type::I32, arg), Some(Type::I32));
+                let arg = before(f, i, insts, Inst::Cast(CastOp::Zext, Type::I64, half), Some(Type::I64));
+                f.insts[i].op = Inst::SwitchStack { save, to, arg };
+            }
+            Inst::Store(code, image, at, mem) if matches!(f.def_inst(code), Some(Inst::FuncAddr(w)) if on_stacks.contains(&w)) => {
+                f.insts[i].op = Inst::Store(code, image, at / 2, mem);
+            }
+            _ => {}
+        });
+    }
+}
+
 pub fn narrowed(mut m: Module) -> Module {
     m.narrow = true;
+    stacks_in_short_words(&mut m);
     m.sigs.iter_mut().for_each(cut_sig);
     for d in m.decls.iter_mut() {
         d.attrs.narrow = true;

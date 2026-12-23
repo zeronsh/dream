@@ -1,9 +1,9 @@
 mod common;
 use common::{BACKENDS, can_run};
 use dream_cpu::CpuName;
-use dream_interp::diff::{Campaign, check_natives, check_natives_after};
+use dream_interp::diff::{Campaign, check_natives, check_natives_after, well_defined};
 use dream_interp::fuzz::Case;
-use dream_ir::Module;
+use dream_ir::{Inst, Module};
 use dream_opt::{Opts, optimize};
 
 fn setting(name: &str, default: u64) -> u64 {
@@ -67,6 +67,23 @@ fn optimized_programs_with_short_pointers() {
     for all in [Campaign::new, Campaign::kernels, Campaign::edges, Campaign::native] {
         all(first(), count(300)).narrow().expect_clean(&optimized);
     }
+}
+
+#[test]
+fn programs_that_change_stacks_are_run() {
+    const LOOKS: u64 = 3000;
+    let changes = |m: &Module| m.bodies.iter().flatten().any(|f| f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::SwitchStack { .. }))));
+    let mut run = 0;
+    for campaign in [Campaign::new(0, 0), Campaign::native(0, 0)] {
+        let campaign = campaign.narrow();
+        for seed in 0..LOOKS {
+            let c = campaign.case(seed);
+            if changes(&c.module) && can_run(&c) && well_defined(&c).is_ok() {
+                run += 1;
+            }
+        }
+    }
+    assert!(run >= 200, "{run} programs that change stacks are run");
 }
 
 #[test]

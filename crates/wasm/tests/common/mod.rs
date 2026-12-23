@@ -61,6 +61,9 @@ thread_local! {
 pub fn assembled(m: &Module, entry: FuncId) -> Result<Vec<u8>, String> {
     let mut m = m.clone();
     m.decls[entry].name = format!("{}main", dream_obj::EXPORT_PREFIX);
+    if m.narrow {
+        dream_opt::pause::make_pausable(&mut m, false);
+    }
     let (head, ptr) = if m.narrow { ("narrow\n", "ptr32") } else { ("", "ptr") };
     let told = parse_module(&format!("{head}declare @\"extern.trapped@dream\"({ptr})\nfunc @{TRAPPED}(v0: {ptr}) {{\nb0:\n  call @\"extern.trapped@dream\"(v0)\n  ret\n}}\n")).unwrap();
     let first = m.decls.next_id();

@@ -78,6 +78,34 @@ b0:
 }
 
 #[test]
+fn a_table_that_leads_back_to_the_header_of_a_loop() {
+    answers(
+        r#"
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i64 v0 + 0
+  v2 = iconst.i64 0
+  v6 = cmp.eq v1, v2
+  br v6, b1, b4
+b1:
+  jump b2
+b2:
+  v3 = load.i64 v0 + 8
+  v4 = iconst.i64 1
+  v5 = add v3, v4
+  store v5, v0 + 8
+  switch v5 [0: b2, 1: b2, 2: b2, 3: b2, else b3]
+b3:
+  ret v5
+b4:
+  ret v2
+}
+"#,
+        4,
+    );
+}
+
+#[test]
 fn hello_is_small() {
     let m = parse_module(
         r#"narrow

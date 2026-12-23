@@ -61,7 +61,7 @@ fn edit_distance(a: str, b: str) -> usize
 fn knapsack(weights: [usize], values: [i64], capacity: usize) -> i64
     needs Alloc
     requires weights.len == values.len
-    requires capacity < 1 << 40
+    requires capacity < 1 << 30
 {
     var best: Vec<i64> = [0; capacity + 1]
     for i in 0..weights.len {
