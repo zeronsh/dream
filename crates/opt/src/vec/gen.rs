@@ -1049,9 +1049,27 @@ impl Gen<'_> {
             }
         }
     }
-    fn finish_reductions(&mut self) {
+    fn beyond(&mut self, b: Bound) -> (u32, Parts) {
+        let ty = self.f.ty(b.index);
+        let lanes = self.split(ty.scalar_bytes()).1;
+        let limit = self.hoisted(|g| {
+            let x = g.emit(|e| {
+                let most = e.iconst(e.f.ty(b.limit), (1i64 << ty.scalar_bits()) - 1);
+                let least = e.bin(BinOp::UMin, b.limit, most);
+                e.cast(CastOp::Trunc, ty, least)
+            });
+            g.splat(x, lanes)
+        });
+        let c = self.vec(b.index).into_iter().map(|x| self.ins(Inst::Cmp(b.cc, x, limit))).collect();
+        (ty.scalar_bytes(), c)
+    }
+
+    fn finish_reductions(&mut self, late: bool) {
         for k in 0..self.p.reds.len() {
             let r = self.p.reds[k].clone();
+            if r.late != late {
+                continue;
+            }
             let ty = self.f.ty(r.param);
             if let Some(src) = r.count {
                 let w = self.count_width(k);
@@ -1451,9 +1469,14 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
 
     let mut bail: Vec<(u32, Parts)> = vec![];
     for b in &p.bails {
-        let w = g.natural(b.cond);
-        let c = g.mask(b.cond, w);
-        let c = if b.when { c } else { g.invert(c) };
+        let (w, c) = match b.bound {
+            Some(x) => g.beyond(x),
+            None => {
+                let w = g.natural(b.cond);
+                let c = g.mask(b.cond, w);
+                (w, if b.when { c } else { g.invert(c) })
+            }
+        };
         let c = match g.block_mask(b.block, w) {
             None => c,
             Some(m) => c.into_iter().zip(m).map(|(x, m)| g.ins(Inst::Bin(BinOp::And, x, m))).collect(),
@@ -1472,7 +1495,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         let v = g.f.insts[i].first;
         g.vec(v);
     }
-    g.finish_reductions();
+    g.finish_reductions(false);
     for (k, hd) in p.headers.iter().enumerate() {
         if let Header::Rec(next) = hd {
             let v = g.f.blocks[h].params[k];
@@ -1561,6 +1584,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
     for i in p.stores.iter().filter(|i| p.late.contains(i)) {
         g.stored(p.mem[i].store.unwrap());
     }
+    g.finish_reductions(true);
     g.store_all();
 
     let iv = p.headers.iter().enumerate().find_map(|(k, hd)| {

@@ -96,6 +96,7 @@ pub struct Isel<'a, M: Machine> {
     pub group: Vec<MInst<M>>,
     rev: Vec<MInst<M>>,
     consts: FxHashMap<(Remat, u8), VReg>,
+    same: Vec<(VReg, VReg)>,
     pub cur: Block,
     cur_epoch: u32,
     pub root_pos: u32,
@@ -138,6 +139,7 @@ where
         group: vec![],
         rev: Vec::with_capacity(ni * 2),
         consts: FxHashMap::default(),
+        same: vec![],
         cur: Block(0),
         cur_epoch: 0,
         root_pos: 0,
@@ -255,6 +257,7 @@ where
     fn finish(mut self) -> MFunc<M> {
         self.built.reverse();
         self.prune();
+        self.unite();
         let n = self.built.len();
         let mut new_id: IndexVec<MBlock, MBlock> = IndexVec::from_elem(MBlock::NONE, self.next_block as usize);
         for (i, b) in self.built.iter().enumerate() {
@@ -610,6 +613,22 @@ where
 
     pub fn copy(&mut self, d: VReg, s: VReg) {
         self.push(MInst::new(M::Op::COPY, 8), &[Opnd::reg(d)], &[Opnd::reg(s)]);
+    }
+    pub fn as_one(&mut self, d: VReg, s: VReg) {
+        self.same.push((d, s));
+    }
+    fn unite(&mut self) {
+        if self.same.is_empty() {
+            return;
+        }
+        let mut to: IndexVec<VReg, VReg> = IndexVec::from_raw(self.out.vregs.ids().collect());
+        while let Some((d, s)) = self.same.pop() {
+            to[d] = to[s];
+        }
+        let ops = self.out.ops.iter_mut().map(|o| &mut o.v);
+        for v in ops.chain(&mut self.out.regs.raw).filter(|v| v.is_some()) {
+            *v = to[*v];
+        }
     }
     pub fn trap(&mut self, code: TrapCode) -> i32 {
         let span = if self.at == u32::MAX { Span::NONE } else { self.out.spans[self.at as usize] };

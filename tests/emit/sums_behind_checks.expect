@@ -1,0 +1,9 @@
+== release asm sums_behind_checks.picked
+has vpmaxud
+has vpmovsxdq
+== release asm sums_behind_checks.moved
+has vpmaxud
+lacks vpcmpgtq
+lacks vpmovzxdq
+== release asm sums_behind_checks.one
+count 2 mov 

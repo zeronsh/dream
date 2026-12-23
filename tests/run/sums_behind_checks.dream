@@ -1,0 +1,81 @@
+@noinline
+fn picked(at: [u32], a: [i32]) -> i64? {
+    var s = 0i64
+    for i in at {
+        if i as usize >= a.len { return None }
+        s = s +% a[i as usize] as i64
+    }
+    Some(s)
+}
+
+@noinline
+fn until(at: [u16], a: [u32]) -> (usize, u32) {
+    var (n, s) = (0usize, 7u32)
+    for i in at {
+        if i as usize >= a.len { break }
+        s ^= a[i as usize]
+        n += 1
+    }
+    (n, s)
+}
+
+@noinline
+fn largest(at: [u8], a: [f32]) -> f32 {
+    var most = 0.0f32
+    for i in at { most = most.max(a[i as usize]) }
+    most
+}
+
+@noinline
+fn moved(a: [i64], at: [u32], mut b: [i64]) {
+    for i in 0..at.len.min(b.len) { b[i] = a[at[i] as usize] }
+}
+
+@noinline
+fn halves(a: [f64], mut b: [f32]) {
+    for i in 0..a.len.min(b.len) { b[i] = a[i] as f32 }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let more = args.len
+    var (at, short, small) = ([0u32; 300], [0u16; 300], [0u8; 300])
+    var (a, b, c, d) = ([0i32; 256], [0u32; 256], [0.0f32; 256], [0i64; 256])
+    var e = [0.0f64; 256]
+    for i in 0..300usize {
+        at[i] = (i * 7919 % 251) as u32
+        short[i] = (i * 31 % 253) as u16
+        small[i] = (i * 17 % 256) as u8
+    }
+    for i in 0..256usize {
+        a[i] = (i * i) as i32 - 9000
+        b[i] = i as u32 *% 2654435761
+        c[i] = (i * 37 % 256) as f32
+        d[i] = i as i64 * 1000003
+        e[i] = i as f64 * 0.1
+    }
+    for n in [0usize, 1, 7, 8, 31, 32, 33, 64, 100, 299, 300] {
+        Out.println("{picked(at[..n], a[..251 + more % 1]):?} {until(short[..n], b):?} {largest(small[..n], c)}")
+    }
+    for k in [0usize, 5, 31, 32, 63, 200, 299] {
+        let (old, other) = (at[k], short[k])
+        for far in [256u32, 65535, 4294967295] {
+            at[k] = far
+            Out.println("{picked(at, a):?} {picked(at[..k], a):?}")
+        }
+        short[k] = 256
+        Out.println("{until(short, b):?}")
+        short[k] = 65535
+        Out.println("{until(short, b):?}")
+        at[k] = old
+        short[k] = other
+    }
+    var (to, half) = ([0i64; 300], [0.0f32; 256])
+    moved(d, at, mut to)
+    halves(e, mut half)
+    var (s, t) = (0i64, 0.0f32)
+    for (i, x) in to.iter().enumerate() { s = s *% 31 +% x +% i as i64 }
+    for x in half { t = t * 0.5 + x }
+    Out.println("{s} {t}")
+}

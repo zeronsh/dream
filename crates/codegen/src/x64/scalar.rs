@@ -1819,7 +1819,7 @@ impl Isel<'_, X64> {
                 let d = self.reg(r);
                 if self.upper_zero(a) && !self.load_foldable(a) {
                     let x = self.reg(a);
-                    self.copy(d, x);
+                    self.as_one(d, x);
                     return;
                 }
                 if self.compares_scalars(a) {
@@ -1846,13 +1846,13 @@ impl Isel<'_, X64> {
                     self.movzx(to.bytes() as u8, d, Src::M(m));
                 } else {
                     let x = self.reg(a);
-                    self.copy(d, x);
+                    self.as_one(d, x);
                 }
             }
             CastOp::PtrToInt | CastOp::IntToPtr => {
                 let d = self.reg(r);
                 let x = self.reg(a);
-                self.copy(d, x);
+                self.as_one(d, x);
             }
             _ => self.float_cast(r, o, to, a),
         }

@@ -959,10 +959,7 @@ impl Isel<'_, X64> {
             (CastOp::UiToFp, Type::I32, _) => converted(self, VCVTUDQ2PD, w),
             (CastOp::UiToFp, Type::I64, Type::F64) => converted(self, VCVTUQQ2PD, w),
             (CastOp::FpExt, ..) => converted(self, VCVTPS2PD, w),
-            (CastOp::FpTrunc, ..) => {
-                let (d, x) = (self.reg(r), self.reg(a));
-                self.v2(VCVTPD2PS, fw, d, x);
-            }
+            (CastOp::FpTrunc, ..) => converted(self, VCVTPD2PS, fw),
             (CastOp::FpToSi, _, Type::I32) => {
                 let double = fb == 8;
                 let (d, x) = (self.reg(r), self.reg(a));

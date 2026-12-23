@@ -1493,6 +1493,9 @@ impl Simplifier<'_> {
             Inst::Bin(Add, x, c) if self.k(c).is_some() => {
                 let c = self.k(c)?;
                 if equality {
+                    if !self.single(a) {
+                        return None;
+                    }
                     return Some(self.cmp_k(cc, x, k.wrapping_sub(c) & m));
                 }
                 let (fx, fc) = (self.fact(x), Fact::constant(t, c));

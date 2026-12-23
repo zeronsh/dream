@@ -576,6 +576,7 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
     if bails > 0.0 || !p.deferred && !p.flagged.is_empty() {
         r.alu(3.0);
         r.alu(bails * r.split(vf, 1).max(1.0));
+        r.alu(p.bails.iter().filter_map(|b| b.bound).map(|b| r.split(vf, f.ty(b.index).scalar_bytes())).sum());
     }
     r
 }

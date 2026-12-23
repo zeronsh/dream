@@ -130,12 +130,14 @@ pub fn generate(seed: u64) -> Case {
         _ => r.range(1, MAX_TRIP as usize) as i64,
     }
     .clamp(0, MAX_TRIP);
+    let opaque = r.chance(40);
     {
         let mut b = Builder::start(&mut f);
         let mem = b.param(0);
         let mut args: Vec<Value> = at.iter().map(|a| b.addr(mem, Value::NONE, 1, *a as i32)).collect();
-        args.push(b.i64(n));
-        args.push(b.i64(len));
+        for (k, x) in [n, len].into_iter().enumerate() {
+            args.push(if opaque { b.load(Type::I64, mem, k as i32 * 8) } else { b.i64(x) });
+        }
         for t in extra {
             let c = r.below(40) as i64 - 10;
             args.push(match t {
@@ -155,6 +157,10 @@ pub fn generate(seed: u64) -> Case {
     f.attrs = m.decls[entry].attrs;
     m.define(entry, f);
     let mut mem = vec![0u8; size];
+    if opaque {
+        mem[..8].copy_from_slice(&n.to_le_bytes());
+        mem[8..16].copy_from_slice(&len.to_le_bytes());
+    }
     let extremes = r.chance(25);
     for k in 0..REGIONS {
         let area = &mut mem[RESULTS + k * REGION..RESULTS + (k + 1) * REGION];
@@ -421,12 +427,26 @@ impl Kernel<'_> {
         let from = self.r.pick(&wholes);
         let (p, off) = self.place(from);
         let ty = self.tys[from];
-        let v = self.b.load(ty, p, off);
-        let most = self.b.iconst(ty, 63);
-        let v = self.b.bin(BinOp::And, v, most);
+        let mut v = self.b.load(ty, p, off);
+        let checked = self.traps && self.r.chance(50);
+        if !checked {
+            let most = self.b.iconst(ty, 63);
+            v = self.b.bin(BinOp::And, v, most);
+        } else if self.r.chance(30) {
+            let most = if ty == Type::I64 { self.len } else { self.b.cast(CastOp::Trunc, ty, self.len) };
+            v = self.b.bin(BinOp::UMin, v, most);
+        }
         let at = if ty == Type::I64 { v } else { self.b.cast(CastOp::Zext, Type::I64, v) };
         if self.traps {
-            let end = if self.r.chance(50) { self.len } else { self.b.i64(63) };
+            let end = match self.r.below(4) {
+                0 if !checked => self.b.i64(63),
+                1 if !checked => {
+                    let far = self.r.pick(&[200i64, 1 << 16, 1 << 32]);
+                    let far = self.b.i64(far);
+                    self.b.bin(BinOp::Add, self.len, far)
+                }
+                _ => self.len,
+            };
             let c = self.b.cmp(Cc::Ult, at, end);
             self.b.emit(Inst::Check(c, TrapCode::Bounds));
         }
@@ -809,7 +829,7 @@ impl Kernel<'_> {
     fn statement(&mut self, carried: &[Value]) {
         match self.r.below(16) {
             _ if !self.tables.is_empty() && self.r.chance(25) => self.table(),
-            0 if self.r.chance(35) => self.look_up(),
+            0 if self.r.chance(60) => self.look_up(),
             0..=3 => self.load(),
             4 if self.r.chance(15) => self.joined(),
             4 if self.r.chance(50) => self.wide_tree(),

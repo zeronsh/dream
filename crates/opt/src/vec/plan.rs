@@ -49,6 +49,7 @@ pub struct Red {
     pub overflow: Overflow,
     pub chain: Vec<Value>,
     pub terms: Vec<(Value, bool)>,
+    pub late: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,6 +99,14 @@ pub struct Bail {
     pub block: Block,
     pub cond: Value,
     pub when: bool,
+    pub bound: Option<Bound>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Bound {
+    pub index: Value,
+    pub cc: Cc,
+    pub limit: Value,
 }
 
 pub struct Plan {
@@ -332,7 +341,7 @@ impl<'a> Planner<'a, '_> {
                 continue;
             }
             let Term::Br { cond, then, .. } = f.blocks[b].term else { no!("exit without a branch") };
-            p.bails.push(Bail { block: b, cond, when: then.block == e });
+            p.bails.push(self.bail(b, cond, then.block == e));
         }
         self.control(&mut p);
         self.find_minmax(&mut p);
@@ -355,6 +364,19 @@ impl<'a> Planner<'a, '_> {
         p.masked = self.most_left.filter(|_| p.may_be_masked());
         (p.cycles, p.vf, p.vector) = cost::choose(self, &p, max_vf.min(self.max_vf))?;
         Some(p)
+    }
+
+    fn bail(&self, block: Block, cond: Value, when: bool) -> Bail {
+        Bail { block, cond, when, bound: self.bound(cond, when) }
+    }
+
+    fn bound(&self, cond: Value, when: bool) -> Option<Bound> {
+        let f = self.f();
+        let Some(Inst::Cmp(cc, a, b)) = f.def_inst(cond) else { return None };
+        let cc = if when { cc } else { cc.negate() };
+        let (cc, a, limit) = if self.inside(a) { (cc, a, b) } else { (cc.swap(), b, a) };
+        let Some(Inst::Cast(CastOp::Zext, _, index)) = f.def_inst(a) else { return None };
+        (matches!(cc, Cc::Uge | Cc::Ugt) && self.inside(a) && !self.inside(limit) && f.ty(index) != Type::B1).then_some(Bound { index, cc, limit })
     }
 
     fn behind_bails(&self, p: &mut Plan, guarded: &[MemOp]) -> Option<()> {
@@ -387,7 +409,10 @@ impl<'a> Planner<'a, '_> {
             }
         }
         let branches = p.blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Br { cond, .. } if after.contains(&cond))) || p.bails.iter().any(|b| after.contains(&b.cond));
-        let carried = edge_args(f, p.shape.latch, p.shape.header).iter().any(|x| after.contains(x));
+        for r in &mut p.reds {
+            r.late = after.contains(&r.next);
+        }
+        let carried = edge_args(f, p.shape.latch, p.shape.header).iter().zip(&p.headers).any(|(x, h)| after.contains(x) && !matches!(h, Header::Red(_)));
         let fails = p.flagged.iter().any(|i| f.insts[*i].results().any(|x| after.contains(&x)));
         let left = p.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(v) if after.contains(&v)));
         let decides = p.bails.iter().any(|b| after.contains(&b.cond));
@@ -646,7 +671,7 @@ impl<'a> Planner<'a, '_> {
         let gathered = if ck.is_none() { self.gathered_bits(op, v, next, &terms, &chain) } else { None };
         let bits = gathered.map(|g| g.1);
         let count = gathered.map(|g| g.0).or_else(|| self.count_source(p, v, next, &chain));
-        let mut r = Red { param: v, index, next, start, op, signed: ck.is_some_and(signed_ck), count, bits, overflow: Overflow::Impossible, chain, terms };
+        let mut r = Red { param: v, index, next, start, op, signed: ck.is_some_and(signed_ck), count, bits, overflow: Overflow::Impossible, chain, terms, late: false };
         if let Some(c) = ck {
             r.overflow = self.reduction_overflow(p, &r, c)?;
         }
@@ -952,7 +977,7 @@ impl<'a> Planner<'a, '_> {
                         match safe.limit() {
                             Some(t) => p.limits.push(t),
                             None if matches!(safe, Safe::Always) => {}
-                            None => p.bails.push(Bail { block: b, cond: c, when: false }),
+                            None => p.bails.push(self.bail(b, c, false)),
                         }
                     }
                     Inst::Ck(op, x, y) => {
@@ -1031,7 +1056,7 @@ impl<'a> Planner<'a, '_> {
             work.push(p.mem[&i].store.unwrap());
         }
         for b in &p.bails {
-            work.push(b.cond);
+            work.push(b.bound.map_or(b.cond, |x| x.index));
         }
         for &i in &p.flagged {
             work.push(f.insts[i].first);
