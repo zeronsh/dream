@@ -12,7 +12,7 @@ macro_rules! intrinsics {
     };
 }
 intrinsics! {
-    SizeOf = "size_of", AlignOf = "align_of", TypeName = "type_name", IsCopy = "is_copy",
+    SizeOf = "size_of", AlignOf = "align_of", TypeName = "type_name", IsCopy = "is_copy", IsHidden = "is_hidden", TypeTable = "type_table", TableBehind = "table_behind", Behind = "behind",
     PtrLoad = "ptr_load", PtrPeek = "ptr_peek", PtrStore = "ptr_store", PtrAdd = "ptr_add", PtrCast = "ptr_cast", LooseCast = "loose_cast", PtrToInt = "ptr_to_int", IntToPtr = "int_to_ptr",
     PtrCopy = "ptr_copy", PtrMove = "ptr_move", PtrSet = "ptr_set", PtrEqBytes = "ptr_eq_bytes", PtrCmpBytes = "ptr_cmp_bytes", AddrOf = "addr_of", AddrOfMut = "addr_of_mut",
     RefPlace = "ref_place", RefLoad = "ref_load", SliceFromRaw = "slice_from_raw", SlicePtr = "slice_ptr", StrFromBytes = "str_from_bytes", StrBytes = "str_bytes", MutSliceFromRaw = "mut_slice_from_raw",

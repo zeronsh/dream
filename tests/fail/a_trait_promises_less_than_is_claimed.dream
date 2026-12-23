@@ -1,0 +1,81 @@
+trait Tank {
+    fn level(self) -> i64
+        ensures result >= 0
+    fn fill(mut self, by: i64)
+        requires by >= 0 && by < 1000
+        ensures self.level() >= old(self.level())
+}
+
+struct Can { n: i64 }
+
+impl Tank for Can {
+    fn level(self) -> i64 { if self.n > 0 { self.n } else { 0 } }
+    fn fill(mut self, by: i64) { if self.n < 100000 && self.n > 0 { self.n += by } }
+}
+
+fn pour(mut t: any Tank)
+    ensures t.level() >= old(t.level())
+{
+    t.fill(5)
+}
+
+fn negative(mut t: any Tank) {
+    t.fill(-1)
+}
+
+fn stale() -> i64
+    ensures result == 3
+{
+    var c = Can { n: 3 }
+    pour(mut c)
+    c.n
+}
+
+fn other() -> i64
+    ensures result == 4
+{
+    let c = Can { n: 3 }
+    let a: view any Tank = c
+    a.level()
+}
+
+fn stale_in_a_loop(k: usize) -> i64
+    ensures result == 3
+{
+    var c = Can { n: 3 }
+    for i in 0..k { pour(mut c) }
+    c.n
+}
+
+fn stale_view(mut all: Vec<any Tank>) -> i64
+    requires all.len > 2
+    ensures result == old(all[1].level())
+{
+    pour(mut all[1])
+    all[1].level()
+}
+
+fn stale_field() -> i64
+    ensures result == 3
+{
+    var p = (Can { n: 3 }, 5)
+    pour(mut p.0)
+    p.0.n
+}
+
+fn stale_closure() -> i64
+    ensures result == 3
+{
+    var c = Can { n: 3 }
+    let f = || pour(mut c)
+    f()
+    c.n
+}
+
+fn unknown(t: any Tank) -> i64
+    ensures result < 100
+{
+    t.level()
+}
+
+fn main() {}

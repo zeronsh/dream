@@ -1,0 +1,67 @@
+trait Shape {
+    fn area(self) -> f64
+    fn grow(mut self)
+}
+
+struct Sq { a: f64 }
+
+impl Shape for Sq {
+    fn area(self) -> f64 { self.a }
+    fn grow(mut self) { self.a += 1.0 }
+}
+
+struct Ci { a: f64 }
+
+impl Shape for Ci {
+    fn area(self) -> f64 { self.a }
+    fn grow(mut self) { self.a += 1.0 }
+}
+
+struct Not {}
+linear struct Door { a: f64 }
+
+impl Shape for Door {
+    fn area(self) -> f64 { self.a }
+    fn grow(mut self) { self.a += 1.0 }
+}
+
+fn put(mut s: any Shape)
+    needs Alloc
+{
+    s = Ci { a: 2.0 }
+}
+
+fn put_whole<T>(mut a: T, mut b: T) { swap(mut a, mut b) }
+
+fn two(mut a: any Shape, mut b: any Shape) {
+    put_whole(mut a, mut b)
+    swap(mut a, mut b)
+}
+
+fn by_value(f: fn(mut any Shape)) {
+    var q = Sq { a: 1.0 }
+    f(mut q)
+}
+
+fn kept(s: Sq) -> any Shape { s }
+fn lent(s: view Sq) -> view any Shape { s }
+
+fn lost(move d: Door) -> any Shape
+    needs Alloc
+{
+    move d
+}
+
+fn hide<T: Shape>(move d: T) -> any Shape
+    needs Alloc
+{
+    move d
+}
+
+fn later(move d: Door) -> any Shape
+    needs Alloc
+{
+    hide(move d)
+}
+
+fn main() {}

@@ -80,7 +80,7 @@ impl<'a> Fcx<'a> {
             Base::Ty(t) => {
                 let mut all = self.variants_of(self.s.infer.shallow(t), NEAR);
                 for name in self.member_names() {
-                    let found = self.trying(|f| f.find_static(t, name).map(|m| m.def));
+                    let found = self.trying(|f| f.find_static(t, name, Span::NONE).map(|m| m.def));
                     if let Some(d) = found.filter(|d| self.may_use(*d) && self.cx.p.fns.get(d).is_none_or(|s| !s.has_self)) {
                         all.push(Choice::of(name, Meaning::Def(d), if self.by_interface(d) { EVERYWHERE } else { HERE }));
                     }

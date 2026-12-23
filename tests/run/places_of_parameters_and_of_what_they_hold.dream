@@ -1,0 +1,41 @@
+use std.io.Out
+struct Cell { n: i64, name: String }
+struct Room { cells: Vec<Cell>, total: i64 }
+
+impl Room {
+    fn cell(mut self, i: usize) -> mut Cell requires i < self.cells.len ensures self.cells.len == old(self.cells.len) { self.cells[i] }
+    fn sum(mut self) -> mut i64 ensures self.cells.len == old(self.cells.len) { self.total }
+    fn either(mut self, first: bool) -> mut i64 requires self.cells.len > 0 ensures self.cells.len == old(self.cells.len) {
+        if first { return self.total }
+        self.cells[0].n
+    }
+}
+
+fn bump(mut n: i64) { n = n +% 1 }
+fn pick(mut a: i64, mut b: i64, left: bool) -> mut i64 { if left { a } else { b } }
+fn same<T>(mut x: T) -> mut T { x }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var r = Room { cells: [Cell { n: 1, name: "a".to_string() }, Cell { n: 2, name: "b".to_string() }], total: 0 }
+    r.cell(1).n = 5
+    r.cell(0).n += 3
+    r.cell(0).name.push_str("bc")
+    r.sum() = 9
+    bump(mut r.sum())
+    bump(mut r.cell(1).n)
+    r.either(true) += 1
+    r.either(false) += 100
+    Out.println("{r.cells[0].n} {r.cells[0].name} {r.cells[1].n} {r.total}")
+    var a = 1
+    var b = 2
+    pick(mut a, mut b, true) = 10
+    pick(mut a, mut b, false) += 10
+    same(mut a) += 1
+    same(mut same(mut b)) += 1
+    Out.println("{a} {b}")
+    let read = r.cell(1).n
+    Out.println("{read} {r.cell(1).name}")
+    r.cell(1) = Cell { n: 7, name: "new".to_string() }
+    Out.println("{r.cells[1].n} {r.cells[1].name}")
+}

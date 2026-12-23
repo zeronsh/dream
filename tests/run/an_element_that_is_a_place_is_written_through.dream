@@ -1,0 +1,30 @@
+fn first(mut all: Vec<mut str> from all) { all[0] = all[1] }
+fn main() needs Out, Alloc {
+    var (a, b, c) = ("a", "b", "c")
+    {
+        var held: Vec<mut str> = [mut a, mut b, mut c]
+        first(mut held)
+        held[2] = "z"
+        let kept = held[0]
+        Out.println("{kept} {held[1]} {held[2].len}")
+    }
+    Out.println("{a} {b} {c}")
+    var (n, m) = (1, 2)
+    {
+        var held: Vec<mut i64> = [mut n, mut m]
+        held[0] += held[1]
+        held[1] = held[0] * 10
+        let again = mut held[1]
+        again += 1
+        Out.println("{held[0]} {held[1]}")
+    }
+    Out.println("{n} {m}")
+    var words: Vec<str> = []
+    {
+        var held = [mut words]
+        held[0].push("one")
+        held[0].push("two")
+        held[0][1] = "three"
+    }
+    Out.println("{words:?}")
+}

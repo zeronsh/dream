@@ -33,7 +33,7 @@ error[E0300]: an owned callback cannot capture the service `Out`
    |
 21 |     let f: move fn() = move || Out.println("x")
    |                             ^^^^^^^^^^^^^^^^^^^
-   = it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in
+   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn()` and let its callers hand the service over, or take the callback as `fn(..)`, which may use the services of the function it is written in
 
 error[E0503]: this value points into memory that ends before it is used
   --> tests/fail/an_owned_callback_ends_with_its_alloc.dream:26:46

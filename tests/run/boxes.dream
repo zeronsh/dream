@@ -1,0 +1,121 @@
+use std.intrinsics.size_of
+use std.io.Out
+
+enum Tree { Leaf, Node(Box<Tree>, i64, Box<Tree>) }
+
+fn grow(depth: u32) -> Tree needs Alloc {
+    if depth == 0 { Leaf } else { Node(grow(depth - 1), depth as i64, grow(depth - 1)) }
+}
+fn sum(t: Tree) -> i64 {
+    match t {
+        Leaf => 0
+        Node(l, v, r) => sum(l) + v + sum(r)
+    }
+}
+fn raise(mut t: Tree) {
+    if t is Node(mut l, mut v, mut r) {
+        v += 1
+        raise(mut l)
+        raise(mut r)
+    }
+}
+fn flip(move t: Tree) -> Tree needs Alloc {
+    match move t {
+        Leaf => Leaf
+        Node(l, v, r) => Node(flip(r.unbox()), v, flip(l.unbox()))
+    }
+}
+
+enum Expr { Num(i64), Add(Box<Expr>, Box<Expr>), Neg(Box<Expr>) }
+
+fn simple(move e: Expr) -> Expr needs Alloc {
+    match move e {
+        Neg(x) => match move x {
+            Neg(y) => simple(y.unbox())
+            other => Neg(simple(move other))
+        }
+        Add(a, b) => Add(simple(a.unbox()), simple(b.unbox()))
+        other => other
+    }
+}
+fn text(e: Expr) -> String needs Alloc {
+    match e {
+        Num(n) => "{n}".to_string()
+        Add(a, b) => "({text(a)} + {text(b)})".to_string()
+        Neg(a) => "-{text(a)}".to_string()
+    }
+}
+
+trait Counts {
+    fn count(self) -> i64
+    fn up(mut self)
+}
+struct List { value: i64, next: Box<List>? }
+impl Counts for List {
+    fn count(self) -> i64 { self.value }
+    fn up(mut self) { self.value += 1 }
+}
+impl List {
+    fn contents(self) -> str { "the list's own" }
+}
+fn told(c: any Counts) -> i64 { c.count() }
+fn upped(mut c: any Counts) { c.up() }
+fn last(mut l: List) -> mut List {
+    if l.next is Some(mut n) { return last(mut n) }
+    l
+}
+fn total(l: List) -> i64 {
+    var at: view List = l
+    var sum = l.value
+    while at.next is Some(n) {
+        sum += n.value
+        at = n
+    }
+    sum
+}
+fn larger(a: Box<i64>, b: i64) -> bool { a > b && a + 1 > b }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    Out.println("{size_of<Option<Box<i64>>>() == size_of<usize>()} {size_of<Box<List>>() == size_of<usize>()}")
+
+    var all = 0i64
+    for i in 0..50 {
+        var t = grow(8)
+        raise(mut t)
+        t = flip(move t)
+        all += sum(t)
+    }
+    Out.println("{all}")
+
+    Out.println(text(simple(Add(Neg(Neg(Num(1))), Neg(Neg(Neg(Num(2))))))))
+
+    var long = List { value: 0, next: None }
+    for i in 1..30000 { long = List { value: i, next: Some(move long) } }
+    Out.println("{total(long)}")
+
+    var b: Box<List> = List { value: 1, next: Some(List { value: 2, next: None }) }
+    upped(mut b)
+    last(mut b).value += 10
+    last(mut b).next = Some(List { value: 5, next: None })
+    let l = mut last(mut b)
+    l.value += 1
+    Out.println("{told(b)} {b.count()} {b.next is Some(n) && n.value == 12} {last(mut b).value} {total(b)}")
+    let first = b.next.take() else { return }
+    Out.println("{first.value} {b.next is None}")
+    var things: Vec<any Counts> = []
+    things.push(move b)
+    things.push(first.unbox())
+    Out.println("{things[0].count()} {things[1].count()}")
+
+    var n: Box<i64> = 5
+    n += 2
+    n *= 3
+    let same = n.clone()
+    n = 9
+    Out.println("{n} {same} {n == same} {n < 10} {larger(n, 8)} {n:?}")
+    let numbers: Vec<Box<i64>> = [3, 1, 2]
+    Out.println("{numbers:?} {numbers.iter().map(|x| x + 1).sum()}")
+    let v: i64 = n.unbox() + 1
+    Out.println("{v}")
+}

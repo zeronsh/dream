@@ -1,0 +1,75 @@
+trait Named {
+    fn name(self) -> Vec<u8>
+        needs Alloc
+}
+
+trait Part: Owned {
+    fn size(self) -> usize
+    fn copy(self) -> any Part
+        needs Alloc
+}
+
+impl Named for str {
+    fn name(self) -> Vec<u8>
+        needs Alloc
+    {
+        self.bytes().to_vec()
+    }
+}
+
+impl Part for Vec<u8> {
+    fn size(self) -> usize { self.len }
+    fn copy(self) -> any Part
+        needs Alloc
+    {
+        self.clone()
+    }
+}
+
+struct Place { x: Vec<i64> }
+
+enum Loan { Missing, Shared(view Place), Unique(mut Place) }
+
+fn note<T: Display>(value: T, mut into: Vec<String>)
+    needs Alloc
+{
+    into.push(value.to_string())
+}
+
+fn names<T: Named>(value: T, mut into: Vec<Vec<u8>>)
+    needs Alloc
+{
+    into.push(value.name())
+}
+
+fn copies(parts: Vec<any Part>, mut into: Vec<any Part>)
+    needs Alloc
+{
+    for p in parts { into.push(p.copy()) }
+}
+
+fn loans(places: Vec<Place>) -> Vec<Loan> from places
+    needs Alloc
+{
+    var out: Vec<Loan> = [Missing]
+    for p in places { out.push(Shared(p)) }
+    out
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var notes: Vec<String> = []
+    note(3, mut notes)
+    note("four", mut notes)
+    var kept: Vec<Vec<u8>> = []
+    names("five", mut kept)
+    var parts: Vec<any Part> = []
+    for k in move kept { parts.push(move k) }
+    var again: Vec<any Part> = []
+    copies(parts, mut again)
+    let places: Vec<Place> = [Place { x: [1, 2] }]
+    var seen = 0
+    for l in loans(places) { if l is Shared(p) { seen += p.x.len } }
+    Out.println("{notes:?} {parts.len} {again[0].size()} {seen}")
+}

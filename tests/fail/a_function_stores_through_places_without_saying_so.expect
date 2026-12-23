@@ -1,0 +1,45 @@
+error[E0505]: this stores a view from `self` in `self`, which the caller keeps
+ --> tests/fail/a_function_stores_through_places_without_saying_so.dream:2:52
+  |
+2 | impl Mark for (mut str, str) { fn mark(mut self) { self.0 = self.1 } }
+  |                                                    ^^^^^^^^^^^^^^^
+  = the declaration of the method has to say that `self` may hold views of it: `from self`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `x` in `list`, which the caller keeps
+ --> tests/fail/a_function_stores_through_places_without_saying_so.dream:4:67
+  |
+4 | fn fill(mut list: Vec<mut str>, x: str) { for mut w in mut list { w = x } }
+  |                                                                   ^^^^^
+  = the signature has to say it: `from x` after the type of `list`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = try: fn fill(mut list: Vec<mut str> from x, x: str) { for mut w in mut list { w = x } }
+
+error[E0505]: this stores a view from `x` in `list`, which the caller keeps
+ --> tests/fail/a_function_stores_through_places_without_saying_so.dream:5:69
+  |
+5 | fn take(move list: Vec<mut str>, x: str) { for mut w in move list { w = x } }
+  |                                                                     ^^^^^
+  = the signature has to say it: `from x` after the type of `list`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `pair` in `pair`, which the caller keeps
+ --> tests/fail/a_function_stores_through_places_without_saying_so.dream:6:40
+  |
+6 | fn its_own(mut pair: (mut str, str)) { pair.0 = pair.1 }
+  |                                        ^^^^^^^^^^^^^^^
+  = the signature has to say it: `from pair` after the type of `pair`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+  = try: fn its_own(mut pair: (mut str, str) from pair) { pair.0 = pair.1 }
+
+error[E0505]: this stores a view from `pairs` in `pairs`, which the caller keeps
+ --> tests/fail/a_function_stores_through_places_without_saying_so.dream:7:76
+  |
+7 | fn taken(move pairs: Vec<(mut str, str)>) { for (mut w, x) in move pairs { w = x } }
+  |                                                                            ^^^^^
+  = the signature has to say it: `from pairs` after the type of `pairs`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view into `all[1]` in `all`, which the caller keeps
+ --> tests/fail/a_function_stores_through_places_without_saying_so.dream:8:52
+  |
+8 | fn into_itself(mut all: Vec<mut Entry> from all) { all[0].shown = all[1].name }
+  |                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = `all` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)
+
+6 errors; `dream explain E0505` tells more

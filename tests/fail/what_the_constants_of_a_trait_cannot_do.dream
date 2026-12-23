@@ -1,0 +1,35 @@
+trait Num {
+    const ZERO: Self
+    const WEIGHT: u32 = 64
+    fn id(self) -> u32
+}
+
+trait Wide { const WEIGHT: u32 }
+
+impl Num for i32 {
+    const ZERO: u8 = 0
+    const WEIGHT: u32 = 32
+    fn id(self) -> u32 { 1 }
+}
+
+impl Num for u8 {
+    fn ZERO() -> u8 { 0 }
+    const id: u32 = 3
+}
+
+impl Num for u16 {
+    fn id(self) -> u32 { 1 }
+    const WEIGH: u32 = 3
+}
+
+impl Wide for u16 { const WEIGHT: u32 = 16 }
+
+fn of_the_value<T: Num>(x: T) -> u32 { x.WEIGHT }
+fn called<T: Num>() -> u32 { T.WEIGHT(3) }
+fn unknown<T: Num>() -> u32 { T.WEIGHTS }
+fn of_two<T: Num + Wide>() -> u32 { T.WEIGHT }
+fn of_a_trait() -> u32 { Num.WEIGHT }
+fn of_all<T: Num>(x: T) -> u32 { T.WEIGHT }
+fn behind(x: any Num) -> u32 { of_all(x) }
+
+fn main() {}

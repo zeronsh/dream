@@ -6,7 +6,7 @@ use crate::layout::*;
 use crate::scan::{ParamFace, Size};
 use crate::ssa::*;
 use dream_base::{Diag, FxHashMap};
-use dream_ir::{Sig, Callee as Target, Inst, SigId, TrapCode, Value};
+use dream_ir::{Sig, Callee as Target, SigId, TrapCode, Value};
 use dream_sema::resolve;
 use dream_thir::*;
 
@@ -114,6 +114,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     pub fn resolve_trait(&self, method: DefId, args: Tys) -> Option<(DefId, Tys)> {
         let p = self.cx.p;
+        if dream_sema::any::dispatches(p, method, args) {
+            return Some((method, args));
+        }
         if let Some(r) = resolve::resolve_method(p, method, args) {
             return Some(r);
         }
@@ -128,6 +131,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn argument(&mut self, e: ExprId, mode: Mode) -> Operand {
         let l = self.lay_of(e);
         match mode {
+            Mode::Read if matches!(l.ty.kind(), TyKind::MutRef(t) if !t.lies_apart()) => {
+                let p = if self.is_place(e) { self.place(e) } else { self.eval(e, None) };
+                Operand { place: Place::Val(self.read(p, l)), lay: l, mode }
+            }
             Mode::Read => {
                 let (p, l) = self.operand(e);
                 let p = match p {
@@ -490,6 +497,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let r = if !self.jumping && !ops.iter().any(is_loose) && self.should_splice(def, args, &ops) {
             self.splice(def, args, &ops, &env, l, dst, on_fail)
         } else {
+            if self.jumping && dream_sema::any::dispatches(self.cx.p, def, args) {
+                self.lands_behind();
+                return self.dead_place(l);
+            }
             let key = if self.jumping { InstKey { def, part: Part::Chained, args } } else { self.cx.whole(def, args) };
             let r = self.call_inst(key, &ops, &env, l, dst, on_fail);
             self.claim_results(def, args, &ops, r, l);
@@ -514,7 +525,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !sig.only_with.is_empty() || self.cx.shared.companions.contains(def.0 as usize) {
             return false;
         }
-        if self.cx.shared.laws.lawful(def) || self.cx.opts.ordered && self.is_of_the_system(def) {
+        if self.cx.shared.laws.lawful(def) || self.cx.opts.ordered && self.is_of_the_system(def) || self.cx.dispatches(&InstKey { def, part: Part::Fn, args }) {
             return false;
         }
         if self.active.len() >= MAX_DEPTH || self.active.iter().filter(|d| **d == def).count() > 1 {
@@ -698,15 +709,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             TyKind::Fn(f) => {
                 let v = self.read(p, vl);
-                let abi = abi::owned(self.cx, f.params, f.ret, f.fails);
-                let sig = self.local_sig(&abi.sig);
                 if self.b.dead() {
                     return self.dead_place(l);
                 }
-                let pl = self.lay(Ty::ptr(Ty::U8));
-                let mut all = vec![Operand { place: Place::Val(Vals::of(&[v[1]])), lay: pl, mode: Mode::Read }];
+                let env: Vec<EnvNode> = f.needs.iter().map(|n| self.env_find(*n)).collect();
+                let handlers: Vec<Ty> = env.iter().map(|n| n.ty).collect();
+                let mut all = vec![Operand { place: Place::Val(v), lay: vl, mode: Mode::Read }];
                 all.extend(ops);
-                self.call_abi(Target::Indirect(v[0], sig), &abi, &all, &[], l, dst, on_fail)
+                let key = InstKey { def: DefId::NONE, part: Part::Handed, args: intern_tys(&[&[vl.ty], &handlers[..]].concat()) };
+                self.call_inst(key, &all, &env, l, dst, on_fail)
             }
             _ => panic!("calling a value of type {}", self.cx.p.ty_str(vl.ty)),
         }
@@ -997,7 +1008,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.set_bind(cap.local, place, cl);
         }
         let handlers = self.cx.closure_handlers(d, id, args);
-        let mut e = NO_ENV;
+        let mut e = self.frames[self.fr].env;
         for (i, need) in c.needs.iter().enumerate() {
             let service = self.cx.mono(*need, args);
             let ty = handlers[i];
@@ -1014,17 +1025,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frames[self.fr].env = e;
     }
 
-    pub fn owned_closure(&mut self, id: ClosureId) -> Place {
+    pub fn owned_closure(&mut self, id: ClosureId, to: Ty) -> Place {
         let (def, args) = (self.frames[self.fr].def, self.frames[self.fr].args);
         let n = self.cx.generic_count(def);
         let ty = self.mono(Ty::new(TyKind::Closure(def, id.0, intern_tys(&args[..n]))));
-        let TyKind::Closure(_, _, full) = ty.kind() else { unreachable!() };
         let cl = self.lay(ty);
         let env = self.frames[self.fr].env;
         let ptr = if cl.zero() {
             self.dangling(cl)
-        } else if self.frees_all() {
-            self.allocate_owned(InstKey { def, part: Part::Disposal(id.0), args: full }, cl)
         } else {
             self.allocate(cl)
         };
@@ -1034,9 +1042,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.writebacks.truncate(start);
             self.start_over_in_memory();
         }
-        let (f, _) = self.cx.inst(InstKey { def, part: Part::OwnedCode(id.0), args: full });
-        let code = self.b.ins(Inst::FuncAddr(f));
-        Place::Val(Vals::of(&[code, ptr]))
+        self.with_table(ptr, crate::behind::Content::Value(ty), Some(to))
     }
     pub fn allocate(&mut self, l: Lay) -> Value {
         let l = self.solid(l);

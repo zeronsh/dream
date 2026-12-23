@@ -1,0 +1,19 @@
+use std.io.Out
+
+linear struct Ticket { id: u32 }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let names = Map.from_iter([("a".to_string(), 1), ("b".to_string(), 2)].into_iter())
+    Out.println("{names.len} {names.get("b"):?}")
+    for t in [Ticket { id: 1 }, Ticket { id: 2 }].into_iter() {
+        let Ticket { id } = move t
+        Out.println("{id}")
+    }
+    let words: Vec<String> = ["x {1 + 1}".to_string(), "y".to_string()].into_iter().filter(|w| w.len > 1).collect()
+    Out.println("{words:?}")
+    let none: [String; 0] = []
+    Out.println("{none.into_iter().count()}")
+}

@@ -1,0 +1,74 @@
+use std.io.Out
+struct Held { text: str }
+struct Outer { h: Held, list: Vec<str> }
+fn get(mut o: Outer) -> mut Held { o.h }
+fn list(mut o: Outer) -> mut Vec<str> { o.list }
+fn opt(mut o: Outer) -> Option<mut Held> { Some(mut o.h) }
+fn put(mut h: Held from s, s: str) { h.text = s }
+fn a() needs Out, Alloc {
+    var o = Outer { h: Held { text: "x" }, list: [] }
+    if o.list.len == 0 {
+        let s = "a{1}".to_string()
+        get(mut o).text = s
+        drop(move s)
+    }
+    Out.println(o.h.text)
+}
+fn b() needs Out, Alloc {
+    var o = Outer { h: Held { text: "x" }, list: [] }
+    if o.list.len == 0 {
+        let s = "a{1}".to_string()
+        get(mut o) = Held { text: s }
+        drop(move s)
+    }
+    Out.println(o.h.text)
+}
+fn c() needs Out, Alloc {
+    var o = Outer { h: Held { text: "x" }, list: [] }
+    if o.list.len == 0 {
+        let s = "a{1}".to_string()
+        list(mut o).push(s)
+        drop(move s)
+    }
+    Out.println(o.list[0])
+}
+fn d() needs Out, Alloc {
+    var o = Outer { h: Held { text: "x" }, list: [] }
+    if o.list.len == 0 {
+        let s = "a{1}".to_string()
+        let h = mut get(mut o)
+        h.text = s
+        drop(move s)
+    }
+    Out.println(o.h.text)
+}
+fn e() needs Out, Alloc {
+    var o = Outer { h: Held { text: "x" }, list: [] }
+    if o.list.len == 0 {
+        let s = "a{1}".to_string()
+        if opt(mut o) is Some(mut h) { h.text = s }
+        drop(move s)
+    }
+    Out.println(o.h.text)
+}
+fn f() needs Out, Alloc {
+    var o = Outer { h: Held { text: "x" }, list: [] }
+    if o.list.len == 0 {
+        let s = "a{1}".to_string()
+        put(mut get(mut o), s)
+        drop(move s)
+    }
+    Out.println(o.h.text)
+}
+fn g() needs Out, Alloc {
+    var o = Outer { h: Held { text: "x" }, list: [] }
+    if o.list.len == 0 {
+        let s = "a{1}".to_string()
+        let h = mut o.h
+        h.text = s
+        drop(move s)
+    }
+    Out.println(o.h.text)
+}
+fn drop(move s: String) {}
+fn main() needs Out, Alloc { a(); b(); c(); d(); e(); f(); g() }

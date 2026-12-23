@@ -73,9 +73,9 @@ macro_rules! lang_items {
     };
 }
 lang_items! {
-    option = "Option", result = "Result", vec = "Vec", string = "String", map = "Map", iter = "Iter", release = "Release",
+    option = "Option", result = "Result", vec = "Vec", string = "String", map = "Map", boxed = "Box", iter = "Iter", release = "Release",
     range = "Range", range_inclusive = "RangeInclusive", range_from = "RangeFrom", range_to = "RangeTo",
-    eq = "Eq", ord = "Ord", display = "Display", debug = "Debug", copy = "Copy", owned = "Owned", clone = "Clone", from = "From", index = "Index", int = "Int",
+    eq = "Eq", ord = "Ord", display = "Display", debug = "Debug", copy = "Copy", owned = "Owned", is = "Is", downcast = "Downcast", clone = "Clone", from = "From", index = "Index", index_mut = "IndexMut", int = "Int",
     add = "Add", sub = "Sub", mul = "Mul", div = "Div", rem = "Rem", neg = "Neg", not = "Not",
     bit_and = "BitAnd", bit_or = "BitOr", bit_xor = "BitXor", shl = "Shl", shr = "Shr",
     add_assign = "AddAssign", sub_assign = "SubAssign", mul_assign = "MulAssign", div_assign = "DivAssign", rem_assign = "RemAssign",
@@ -502,6 +502,7 @@ pub fn head_key(t: Ty) -> Option<u64> {
         View(_) => 1,
         ErrorSet(_) => 13,
         Service(d, _) => 2 << 32 | d.0 as u64,
+        Any(ts) => 3 << 32 | crate::any::parts(ts).next().map_or(0, |x| x.0.0 as u64),
         Opaque(..) => 14,
         ConstInt(_) => 15,
         Error | Param(..) | Assoc { .. } | Infer(_) => return None,

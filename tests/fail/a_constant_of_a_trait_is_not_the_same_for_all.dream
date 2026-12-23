@@ -1,0 +1,41 @@
+trait Num {
+    const ZERO: Self
+    const WEIGHT: u32 = 64
+}
+
+impl Num for i32 {
+    const ZERO: i32 = 0
+    const WEIGHT: u32 = 32
+}
+
+impl Num for u8 { const ZERO: u8 = 0 }
+
+fn taken<T: Num>() -> T { T.ZERO }
+
+fn of_all<T: Num>() -> u32
+    ensures result == 64
+{
+    T.WEIGHT
+}
+
+fn of_one() -> u32
+    ensures result == 64
+{
+    i32.WEIGHT
+}
+
+fn of_another() -> u32
+    ensures result == 64
+{
+    u8.WEIGHT
+}
+
+fn small<T: Num>(n: u32) -> u32
+    requires n < T.WEIGHT
+{
+    n
+}
+
+fn use_it() -> u32 { small<u8>(63) + small<i32>(32) }
+
+fn main() {}

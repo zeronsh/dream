@@ -39,7 +39,7 @@ macro_rules! sizes {
         }
     };
 }
-sizes! { items exprs pats tys stmts segs generic_params args params fields variants field_inits field_pats attrs uses idents }
+sizes! { items exprs pats tys stmts segs generic_params args params fields variants field_inits field_pats attrs uses idents fn_ty_params closure_params }
 
 #[derive(Default)]
 pub struct Names {
@@ -159,13 +159,15 @@ impl Settler<'_, '_> {
             }
         });
         ast.params.raw[from.params..].iter_mut().for_each(|x| kept(&mut x.name));
+        ast.fn_ty_params.raw[from.fn_ty_params..].iter_mut().for_each(|x| kept(&mut x.name));
         ast.generic_params.raw[from.generic_params..].iter_mut().for_each(|x| bare(&mut x.name));
         ast.args.raw[from.args..].iter_mut().for_each(|x| bare(&mut x.name));
         ast.fields.raw[from.fields..].iter_mut().for_each(|x| bare(&mut x.name));
         ast.variants.raw[from.variants..].iter_mut().for_each(|x| bare(&mut x.name));
         ast.field_inits.raw[from.field_inits..].iter_mut().for_each(|x| bare(&mut x.name));
         ast.field_pats.raw[from.field_pats..].iter_mut().for_each(|x| bare(&mut x.name));
-        ast.idents.raw[from.idents..].iter_mut().for_each(&bare);
+        let params: FxHashSet<u32> = ast.origins(from.items, from.tys, [from.params, from.fn_ty_params, from.closure_params]).flat_map(|l| l.start..l.start + l.len).collect();
+        ast.idents.raw.iter_mut().enumerate().skip(from.idents).for_each(|(i, x)| if params.contains(&(i as u32)) { kept(x) } else { bare(x) });
         ast.uses.raw[from.uses..].iter_mut().for_each(|x| bare(&mut x.alias));
         for e in &mut ast.exprs.raw[from.exprs..] {
             if let ExprKind::Field(_, name) | ExprKind::Method { name, .. } = &mut e.kind {

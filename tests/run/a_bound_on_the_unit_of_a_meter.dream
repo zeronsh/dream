@@ -1,0 +1,31 @@
+trait Meter {
+    type Unit
+    fn read(self) -> Self.Unit
+}
+struct Fixed { at: u32 }
+impl Meter for Fixed {
+    type Unit = u32
+    fn read(self) -> u32 { self.at }
+}
+fn half<M: Meter<Unit = u32>>(m: M) -> u32
+    ensures result <= 0x7fff_ffff
+{
+    m.read() / 2
+}
+fn largest<M: Meter>(all: [M]) -> M.Unit? where M.Unit: Ord + Copy {
+    var best: M.Unit? = None
+    for m in all {
+        let now = m.read()
+        best = match best { Some(b) if b > now => Some(b), _ => Some(now) }
+    }
+    best
+}
+fn over<M: Meter<Unit = u32>>(all: [M], line: u32) -> usize {
+    var n = 0
+    for m in all { if m.read() > line { n += 1 } }
+    n
+}
+fn main() needs Out {
+    let all = [Fixed { at: 3 }, Fixed { at: 9 }, Fixed { at: 5 }]
+    Out.println("{half(all[1])} {largest(all):?} {over(all, 4)}")
+}

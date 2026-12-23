@@ -1,0 +1,90 @@
+error[E0517]: a `move` closure cannot change `kept`, which it captured
+  --> tests/fail/callbacks_with_services.dream:14:14
+   |
+13 |     var kept: Vec<i64> = []
+   |         ---- captured from here
+14 |     move |x| kept.push(x)
+   |              ^^^^
+   = stored callbacks may be called through read-only values: start with `var kept = kept` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`
+
+error[E0517]: a `move` closure cannot change `kept`, which it captured
+  --> tests/fail/callbacks_with_services.dream:20:16
+   |
+19 |     var kept: Vec<i64> = []
+   |         ---- captured from here
+20 |     move |x| { kept = [x, x] }
+   |                ^^^^^^^^^^^^^
+   = stored callbacks may be called through read-only values: start with `var kept = kept` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`
+
+error[E0505]: this stores memory of this `provide` block in `app`, which the caller keeps
+  --> tests/fail/callbacks_with_services.dream:24:5
+   |
+23 |     provide Alloc = Arena.new(4096)
+   |                     --------------- freed when this block ends
+24 |     f(mut app)
+   |     ^^^^^^^^^^
+   = fill `app` outside the `provide` block, or build a local value and copy the result
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/callbacks_with_services.dream:28:5
+   |
+27 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the block's memory comes from here
+28 |     f(2)
+   |     ^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0300]: an owned callback cannot capture the service `Out`
+  --> tests/fail/callbacks_with_services.dream:33:10
+   |
+33 |     move |x| Out.println("{x}")
+   |          ^^^^^^^^^^^^^^^^^^^^^^
+   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn(i64)` and let its callers hand the service over, or take the callback as `fn(..)`, which may use the services of the function it is written in
+
+error[E0300]: this needs the service `Out`, which is not available here
+  --> tests/fail/callbacks_with_services.dream:36:5
+   |
+35 | fn no_such_service(f: move fn(i64) needs Out) {
+   |    --------------- add `needs Out` to this function, or `provide Out = ..` before the call
+36 |     f(1)
+   |     ^^^^
+   = try:
+         fn no_such_service(f: move fn(i64) needs Out)
+             needs Out
+         {
+
+error[E0300]: a callback type does not list services
+  --> tests/fail/callbacks_with_services.dream:38:26
+   |
+38 | fn many(f: fn(i64) needs Out)
+   |                          ^^^
+   = a callback uses the services of the function it is written in: leave `needs` out
+
+error[E0520]: the handler of `Queue` may keep what belongs to `v`, which it could outlive
+  --> tests/fail/callbacks_with_services.dream:44:14
+   |
+44 |     move |v| Queue.put(move v)
+   |              ^^^^^^^^^^^^^^^^^
+   = what is moved into a method of `Queue` belongs to its handler: move something that lives at least as long, or let the method take it without `move` and copy it
+
+error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+  --> tests/fail/callbacks_with_services.dream:53:5
+   |
+52 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the current `Alloc`
+   |                     |
+   |                     the memory is from here
+53 |     f([1, 2])
+   |     ^
+   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0520]: the handler of `Queue` may keep memory of this `provide` block, which it could outlive
+  --> tests/fail/callbacks_with_services.dream:53:5
+   |
+52 |     provide Alloc = Arena.new(4096)
+   |                     --------------- freed when this block ends
+53 |     f([1, 2])
+   |     ^^^^^^^^^
+   = what is moved into a method of `Queue` belongs to its handler: move something that lives at least as long, or let the method take it without `move` and copy it
+
+10 errors; `dream explain E0517` tells more

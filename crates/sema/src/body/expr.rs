@@ -60,7 +60,7 @@ impl<'a> Fcx<'a> {
             }
             self.body.exprs[r].kind = ExprKind::Error;
         }
-        r
+        self.given_place(r)
     }
 
     pub fn fallible(&mut self, e: ast::ExprId, want: Ty) -> ExprId {
@@ -81,6 +81,7 @@ impl<'a> Fcx<'a> {
             E::Error => self.error(span),
             E::Int { value, suffix } => self.int(value as i128, suffix, want, span),
             E::Float { bits, single, suffix } => {
+                let want = self.past_a_box(want);
                 let ty = match suffix {
                     sym::F32 => Ty::F32,
                     sym::F64 => Ty::F64,
@@ -137,11 +138,15 @@ impl<'a> Fcx<'a> {
                 let mut ids = self.take_ids();
                 let mut tys = self.take_tys();
                 for (i, x) in self.ast.expr_lists[es].iter().enumerate() {
-                    let v = match hints.get(i) {
-                        Some(h) => self.expr_to(*x, *h),
-                        None => self.expr(*x, NO),
+                    let v = match (self.ast.exprs[*x].kind, hints.get(i)) {
+                        (E::Place(x), h) => {
+                            let to = h.map_or_else(|| self.s.infer.fresh(Kind::Any, span), |h| *h);
+                            self.lent_part(x, to)
+                        }
+                        (_, Some(h)) => self.expr_to(*x, *h),
+                        (_, None) => self.expr(*x, NO),
                     };
-                    if !borrowed {
+                    if !borrowed && !matches!(self.ast.exprs[*x].kind, E::Place(_)) {
                         self.hand_over(*x, v);
                     }
                     ids.push(v);
@@ -156,8 +161,10 @@ impl<'a> Fcx<'a> {
             E::Array(es) => self.array(es, want, span),
             E::Repeat(v, n) => self.repeat(v, n, want, span),
             E::Paren(x) => self.fallible(x, want),
+            E::Place(x) => self.expr(x, want),
             E::Move(x) => {
                 let v = self.expr(x, want);
+                let v = self.lent_by_call(v);
                 if !self.is_place(v) {
                     self.diags.push(Diag::warning("W0205", span, "`move` has no effect on a temporary value"));
                 }
@@ -233,6 +240,7 @@ impl<'a> Fcx<'a> {
             E::Closure { .. } => {
                 let expected = match self.hint_kind(want) {
                     Some(TyKind::Fn(f)) => Some(f),
+                    Some(TyKind::View(t)) if let Some(TyKind::Fn(f)) = self.hint_kind(t) => Some(f),
                     _ => None,
                 };
                 self.closure(e, expected, None)
@@ -367,6 +375,7 @@ impl<'a> Fcx<'a> {
     }
 
     fn int(&mut self, value: i128, suffix: Symbol, want: Ty, span: Span) -> ExprId {
+        let want = self.past_a_box(want);
         let ty = if suffix != sym::EMPTY {
             crate::types::primitive(suffix).unwrap_or(Ty::ERROR)
         } else if want != NO && want.is_numeric() {
@@ -396,14 +405,27 @@ impl<'a> Fcx<'a> {
             E::Is(x, p) => {
                 let moved = self.is_handed_over(x);
                 let mut v = if moved { self.expr(x, NO) } else { self.matched(x) };
+                let changes = !moved && self.binds_to_change(p) && (self.is_place(v) || self.lies_in_a_given_place(v));
+                let mode = if moved {
+                    Mode::Move
+                } else if changes {
+                    Mode::Mut
+                } else {
+                    Mode::Read
+                };
+                if changes {
+                    v = self.to_change(v);
+                    self.settle();
+                }
+                v = self.opened(v, mode);
                 let t = self.shallow_ty(v);
-                let by = self.scrutinee(v, if moved { Mode::Move } else { Mode::Read });
+                let by = self.scrutinee(v, mode);
                 let p = self.pattern(p, t, by);
                 if moved {
                     let span = self.body.exprs[v].span;
                     v = self.push(ExprKind::Block { stmts: List::EMPTY, tail: v }, t, span);
                 }
-                self.push(ExprKind::Is(v, p), Ty::BOOL, span)
+                self.push(ExprKind::Is(v, if changes { Mode::Mut } else { Mode::Read }, p), Ty::BOOL, span)
             }
             E::Binary(op @ (ast::BinOp::And | ast::BinOp::Implies), l, r) => {
                 let a = self.cond(l);
@@ -531,6 +553,7 @@ impl<'a> Fcx<'a> {
         }
         let hint = if op.is_compare() || want == NO || !want.is_numeric() { NO } else { want };
         let a = self.expr(l, hint);
+        let a = self.opened(a, Mode::Read);
         let mut ta = self.see_through(self.shallow_ty(a));
         if self.s.infer.kind(ta) == Some(Kind::Any) {
             self.settle();
@@ -569,6 +592,7 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn operator(&mut self, op: ast::BinOp, a: ExprId, b: ExprId, span: Span) -> ExprId {
+        let (a, b) = (self.opened(a, Mode::Read), self.opened(b, Mode::Read));
         let (ta, tb) = (self.see_through(self.shallow_ty(a)), self.see_through(self.shallow_ty(b)));
         if ta == Ty::NEVER || tb == Ty::NEVER {
             let stmts = self.body.stmts.extend([Stmt { kind: StmtKind::Expr(a), span: self.body.exprs[a].span }, Stmt { kind: StmtKind::Expr(b), span: self.body.exprs[b].span }]);
@@ -637,10 +661,28 @@ impl<'a> Fcx<'a> {
             }
             return self.compare_call(op, a, b, span);
         }
-        if let Some(r) = self.operator_call(self.operator_trait(op, false), None, vec![a, b], span) {
+        let tr = self.operator_trait(op, false);
+        self.settle_number(ta, tr, tb);
+        if let Some(r) = self.operator_call(tr, None, vec![a, b], span) {
             return r;
         }
         self.bad_operands(op, a, b, span)
+    }
+    fn settle_number(&mut self, number: Ty, tr: DefId, other: Ty) {
+        let all: &[Ty] = match self.s.infer.kind(number) {
+            Some(Kind::Int) => &[Ty::I64, Ty::I32, Ty::U32, Ty::U64, Ty::USIZE, Ty::ISIZE, Ty::U8, Ty::I8, Ty::U16, Ty::I16],
+            Some(Kind::Float) => &[Ty::F64, Ty::F32],
+            _ => return,
+        };
+        let p = &self.cx.p;
+        let Some(other) = crate::cx::head_key(other) else { return };
+        let takes = |t: &Ty| {
+            let own = crate::cx::head_key(*t).and_then(|k| p.impl_index.get(&(tr, k)));
+            own.is_some_and(|l| l.iter().any(|d| matches!(p.impls[d].of, ImplOf::Trait(t) if t.args.first().is_some_and(|a| crate::cx::head_key(*a) == Some(other)))))
+        };
+        if let Some(t) = all.iter().copied().find(takes) {
+            self.s.infer.unify(number, t);
+        }
     }
     fn operator_trait(&self, op: ast::BinOp, assigns: bool) -> DefId {
         let l = &self.cx.lang;
@@ -778,8 +820,8 @@ impl<'a> Fcx<'a> {
         match self.body.exprs[e].kind {
             ExprKind::Local(_) => true,
             ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => self.is_place(b) || matches!(self.body.exprs[b].ty.kind(), TyKind::Slice(_) | TyKind::Str),
-            ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView, b) => self.is_place(b),
-            ExprKind::Const(..) => true,
+            ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView | Coercion::Behind, b) => self.is_place(b),
+            ExprKind::Const(..) | ExprKind::Coerce(Coercion::Through, _) => true,
             _ => false,
         }
     }
@@ -801,7 +843,7 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0208", e.span, "a slice cannot be assigned to: it is a view of its elements, not a variable").note("assign the elements one by one in a loop"));
             return false;
         }
-        let ok = matches!(e.kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..));
+        let ok = matches!(e.kind, ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Coerce(Coercion::Through, _));
         if !ok {
             self.diags.push(Diag::error("E0208", e.span, "this expression cannot be assigned to"));
         }
@@ -877,6 +919,7 @@ impl<'a> Fcx<'a> {
         }
         let p = self.expr(place, NO);
         let p = self.read_from(p).unwrap_or(p);
+        let p = self.to_change(p);
         if p == self.veiled {
             let name = self.cx.sm.text(self.ast.exprs[place].span);
             let d = self.diags.last_mut().unwrap();
@@ -884,6 +927,8 @@ impl<'a> Fcx<'a> {
             d.notes = vec![];
             d.fix.push((Span::new(span.lo, span.lo), "ghost ".into()));
         }
+        let p = if op.is_some() { self.opened(p, Mode::Mut) } else { p };
+        let p = self.given_place(p);
         let t = self.shallow_ty(p);
         if !self.assignable(p) {
             self.expr(value, NO);
@@ -918,8 +963,15 @@ impl<'a> Fcx<'a> {
             return r;
         }
         if !self.repeatable(p) {
-            self.diags.push(Diag::error("E0208", self.span_of(p), "the place would be evaluated twice").note("store the index in a variable first"));
-            return self.push(ExprKind::Error, Ty::UNIT, span);
+            let l = self.local(sym::EMPTY, t, true, LocalKind::MutBorrow, span);
+            let pat = self.body.pats.push(Pat { kind: PatKind::Bind { local: l, sub: PatId::NONE }, ty: t, span });
+            let again = self.push(ExprKind::Local(l), t, self.span_of(p));
+            let r = self.operator(op, again, v, span);
+            let r = self.coerce(r, t);
+            let place = self.push(ExprKind::Local(l), t, self.span_of(p));
+            let body = self.push(ExprKind::Assign { place, value: r }, Ty::UNIT, span);
+            let arms = self.body.arms.extend([Arm { pat, guard: ExprId::NONE, body }]);
+            return self.push(ExprKind::Match { scrut: p, mode: Mode::Mut, arms }, Ty::UNIT, span);
         }
         let again = self.expr(place, NO);
         let r = self.operator(op, again, v, span);
@@ -992,6 +1044,10 @@ impl<'a> Fcx<'a> {
         if t == Ty::ERROR {
             self.expr(i, NO);
             return self.error(span);
+        }
+        if let TyKind::MutRef(x) = t.kind() {
+            base = self.push(ExprKind::Coerce(Coercion::Through, base), x, self.span_of(base));
+            t = self.s.infer.shallow(x);
         }
         let shared = if let TyKind::Array(..) = t.kind() { self.read_from(base) } else { None };
         if let TyKind::Array(..) = t.kind() {
@@ -1072,40 +1128,15 @@ impl<'a> Fcx<'a> {
                 let element = self.push(ExprKind::Index(place, ix), el, span);
                 self.copied_out(element)
             }
-            None => self.push(ExprKind::Index(base, ix), el, span),
-        }
-    }
-    fn index_call(&mut self, base: ExprId, t: Ty, i: ast::ExprId, span: Span) -> ExprId {
-        let tr = self.cx.lang.index;
-        if tr.is_some() && !matches!(self.select_index(t), Sel::None) {
-            let target = self.trait_target(tr, self.cx.p.traits[&tr].methods[0].1, t, None, span);
-            let sig = &self.cx.p.fns[&target.def];
-            let to = sig.params[1].ty.subst(&target.inst);
-            let to = self.normalize(to);
-            let v = self.expr_to(i, to);
-            return self.finish_call(target.def, target.trait_, sig, target.inst, &[base, v], vec![], span, span);
-        }
-        self.expr(i, NO);
-        let d = Diag::error("E0207", span, format!("{} cannot be indexed", self.quoted(t)));
-        let place = self.cx.sm.text(self.span_of(base));
-        let d = match self.see_through(t).kind() {
-            TyKind::Adt(d2, _) if d2 == self.cx.lang.map && !place.contains('\n') => {
-                let key = self.cx.sm.text(self.ast.exprs[i].span);
-                d.note(format!("a key may be missing: read it with `{place}.get({key}) else {{ .. }}`, set it with `{place}.insert({key}, value)`"))
+            None => {
+                let element = self.push(ExprKind::Index(base, ix), el, span);
+                match self.s.infer.shallow(el).kind() {
+                    TyKind::MutRef(x) => self.push(ExprKind::Coerce(Coercion::Through, element), x, span),
+                    _ => element,
+                }
             }
-            TyKind::Opaque(..) => d.note("an iterator has no positions: collect it first, `let all: Vec<_> = ...collect()`, or take one with `.nth(i)`"),
-            TyKind::Tuple(_) => d.note("the parts of a tuple are `.0`, `.1` and so on"),
-            _ => d,
-        };
-        self.diags.push(d);
-        self.error(span)
+        }
     }
-    fn select_index(&mut self, t: Ty) -> Sel {
-        let tr = self.cx.lang.index;
-        let args: Vec<Ty> = self.cx.p.traits[&tr].generics.params[1..].iter().map(|_| self.s.infer.fresh(Kind::Any, Span::NONE)).collect();
-        self.select(t, TraitRef { def: tr, args: intern_tys(&args) })
-    }
-
     pub fn range_ends(&mut self, lo: ast::ExprId, hi: ast::ExprId, want: Ty, span: Span) -> (ExprId, ExprId, Ty) {
         let one = |s: &mut Self, e: ast::ExprId, t: Ty| if e.is_some() { s.expr(e, t) } else { ExprId::NONE };
         let a = one(self, lo, want);
@@ -1177,6 +1208,13 @@ impl<'a> Fcx<'a> {
         };
         let mut ids = self.take_ids();
         for x in &self.ast.expr_lists[es] {
+            if let E::Place(place) = self.ast.exprs[*x].kind {
+                if el == NO {
+                    el = self.s.infer.fresh(Kind::Any, span);
+                }
+                ids.push(self.lent_part(place, el));
+                continue;
+            }
             let v = if el == NO {
                 let v = self.expr(*x, NO);
                 if self.shallow_ty(v) != Ty::NEVER {
@@ -1455,7 +1493,7 @@ impl<'a> Fcx<'a> {
                     self.diags.push(Diag::error("E0253", self.ast.exprs[f.value].span, "a borrow can only be stored in a handler, for as long as its `provide` lasts").note(format!("write `provide .. = {} {{ .. }}`, or pass the value down as a `mut` argument", v.name)));
                 }
                 let v = self.expr(f.value, x);
-                self.lend_mut(v, x)
+                self.lend_mut(v, x, false)
             } else {
                 if mode == Mode::Mut {
                     self.diags.push(Diag::error("E0205", self.ast.exprs[f.value].span, format!("field `{}` holds a value, not a borrow: remove the `mut`", f.name.sym)));

@@ -24,7 +24,7 @@ error[E0205]: `Place` is not copyable, and it is only borrowed here
    |          ----- to take it over declare the parameter `move place: ..`; the caller writes `move` too
 14 |     var other = place
    |                 ^^^^^
-   = use it in place, or `place.clone()` it to get a value of your own
+   = there is only one of it: use it in place, or keep a `view` of it
 
 error[E0103]: only std can change the fields of a `Place`
   --> tests/fail/places_on_a_graphics_card_made_by_hand.dream:15:5

@@ -65,10 +65,10 @@ const TYPES: &[Word] = &[
     word(&["BinaryHeap", "PriorityQueue"], "write `use std.collections.MinHeap` and `MinHeap<T>`", None),
     word(&["VecDeque", "Deque", "Queue"], "use a `Vec` with an index of its first element", None),
     word(&["List", "list", "Array", "ArrayList"], "write `Vec<T>` for a growable list, `[T]` for a view of one and `[T; N]` for a fixed size", None),
-    word(&["any", "object", "Any", "unknown"], "every value has a known type: use a type parameter `fn name<T>(x: T)`, or an `enum` for a few kinds", None),
+    word(&["any", "object", "Any", "unknown"], "a value of any type that has a trait is written `any Trait`; a function for all types takes a type parameter, `fn name<T>(x: T)`, and an `enum` lists a few kinds", None),
     word(&["error", "Error", "Exception"], "an error is a type of your own, for example `enum ReadError { Missing }`, listed after `fails`", None),
     word(&["i128", "u128", "BigInt", "bigint", "int128"], "the widest integers are `i64` and `u64`: `a.checked_add(b)` and `a.checked_mul(b)` give `None` where the result does not fit, `a.mul_full(b)` gives both halves of a product", None),
-    word(&["Box", "Rc", "Arc"], "there are no boxes: values own what they contain, and a `Vec` holds parts of a recursive type", None),
+    word(&["Box", "Rc", "Arc"], "there are no boxes: values own what they contain, a `Vec` holds parts of a recursive type, and `any Trait` a value of any type that has the trait", None),
 ];
 
 const MEMBERS: &[Word] = &[
@@ -93,6 +93,7 @@ const MEMBERS: &[Word] = &[
     word(&["ok"], "write `try f()` for a `Result`, or `f() else { .. }` to ignore the error", None),
     word(&["entry", "setdefault"], "write `map.update(key, start) |mut value| { value += 1 }`: it inserts `start` if the key is missing, then changes the value", None),
     word(&["items", "entries"], "", Some("iter")),
+    word(&["get_mut"], "", Some("at_mut")),
     word(&["get_mut", "iter_mut", "values_mut"], "change one value with `map.change(key) |mut v| { .. }`, or elements in place with `for mut x in mut xs { .. }` and `xs[i] = value`", None),
     word(&["is_ascii_digit", "is_numeric", "isdigit", "isDigit", "is_digit"], "", Some("is_digit")),
     word(&["is_alphabetic", "is_ascii_alphabetic", "isalpha", "is_letter", "isLetter"], "", Some("is_ascii_alpha")),

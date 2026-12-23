@@ -314,6 +314,11 @@ impl<'a> Fcx<'a> {
                 }
                 let ty = self.body.locals[l].ty;
                 let v = self.push(ExprKind::Local(l), ty, span);
+                if let TyKind::MutRef(t) = self.s.infer.shallow(ty).kind()
+                    && !matches!(self.s.infer.shallow(t).kind(), TyKind::Slice(_))
+                {
+                    return self.push(ExprKind::Coerce(Coercion::Through, v), t, span);
+                }
                 self.unveiled(v, self.body.locals[l].name)
             }
             Value::Const(d) => {
@@ -325,7 +330,7 @@ impl<'a> Fcx<'a> {
                 let GenericKind::Const(ty) = self.generics.params[i as usize].kind else { unreachable!() };
                 self.push(ExprKind::ConstParam(t), ty, span)
             }
-            Value::Fn(d) => self.fn_item(d, targs, span),
+            Value::Fn(d) => self.fn_item(d, targs, want, span),
             Value::Struct(d) => {
                 if self.cx.p.adts[&d].variants[0].fields.is_empty() {
                     return self.construct_unit(d, 0, want, span);
@@ -356,7 +361,7 @@ impl<'a> Fcx<'a> {
         self.diags.push(problem);
         true
     }
-    fn fn_item(&mut self, d: DefId, targs: List<GenericArg>, span: Span) -> ExprId {
+    fn fn_item(&mut self, d: DefId, targs: List<GenericArg>, want: Ty, span: Span) -> ExprId {
         if self.runs_too_late(d, span) {
             return self.error(span);
         }
@@ -375,6 +380,14 @@ impl<'a> Fcx<'a> {
             let name = self.cx.name(d);
             self.diags.push(Diag::error("E0212", span, format!("`{name}` takes a borrowed callback, so it can be called but not used as a value")).note(format!("write a closure that calls it: `|..| {name}(..)`")));
             return self.error(span);
+        }
+        if want != NO
+            && let TyKind::Fn(ft) = self.s.infer.shallow(want).kind()
+            && ft.kind == FnKind::Owned
+            && !sig.needs.is_empty()
+            && targs.is_empty()
+        {
+            return self.eta(Value::Fn(d), ft, span);
         }
         let mut inst = self.fresh_args(&sig.generics);
         self.explicit_args(d, sig, &mut inst, targs, span);
@@ -445,14 +458,14 @@ impl<'a> Fcx<'a> {
             self.well_formed(t, span);
             return self.push(ExprKind::Adt { variant: v, fields: List::EMPTY, base: ExprId::NONE }, t, span);
         }
-        let found = self.find_static(t, name.sym);
+        let found = self.find_static(t, name.sym, name.span);
         if let Some(t) = &found {
             self.check_visible(t.def, name);
         }
         match found {
             Some(Target { def, inst, .. }) if self.cx.p.defs[def].kind == DefKind::Const => {
                 self.cx.note_def(name, def);
-                let ty = self.cx.p.consts[&def].subst(&inst);
+                let ty = self.normalize(self.cx.p.consts[&def].subst(&inst));
                 self.push(ExprKind::Const(def, intern_tys(&inst)), ty, span)
             }
             Some(t) => {

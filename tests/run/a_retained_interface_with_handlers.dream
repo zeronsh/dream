@@ -1,0 +1,108 @@
+use std.io.Out
+use std.refs.{Key, Slots}
+
+type Handler = move fn(mut Ui, mut App) needs Alloc
+
+struct App {
+    count: i64
+    log: Vec<String>
+}
+trait Widget {
+    fn draw(self, kids: str) -> String
+        needs Alloc
+}
+struct Label {
+    text: String
+}
+struct Row {
+    gap: str
+}
+struct Node {
+    widget: any Widget
+    on_click: Option<Handler>
+    parent: Option<Key<Node>>
+    kids: Vec<Key<Node>>
+}
+struct Ui {
+    nodes: Slots<Node>
+}
+impl Widget for Label {
+    fn draw(self, kids: str) -> String
+        needs Alloc
+    {
+        "[{self.text}]"
+    }
+}
+impl Widget for Row {
+    fn draw(self, kids: str) -> String
+        needs Alloc
+    {
+        "({kids}){self.gap}"
+    }
+}
+impl Ui {
+    fn add(mut self, parent: Option<Key<Node>>, move widget: any Widget) -> Key<Node>
+        needs Alloc
+    {
+        let k = self.nodes.insert(Node { widget: move widget, on_click: None, parent, kids: [] })
+        if parent is Some(p) {
+            self.nodes[p].kids.push(k)
+        }
+        k
+    }
+    fn on_click(mut self, k: Key<Node>, move f: Handler) {
+        self.nodes[k].on_click = Some(move f)
+    }
+    fn click(mut self, k: Key<Node>, mut app: App)
+        needs Alloc
+    {
+        var at = Some(k)
+        while at is Some(k) {
+            let node = mut self.nodes[k]
+            at = node.parent
+            if node.on_click.take() is Some(f) {
+                f(mut self, mut app)
+                if self.nodes.get_mut(k) is Some(mut n) && n.on_click is None {
+                    n.on_click = Some(move f)
+                }
+            }
+        }
+    }
+    fn draw(self, k: Key<Node>) -> String
+        needs Alloc
+    {
+        var kids: String = ""
+        for kid in self.nodes[k].kids {
+            kids.push_str(self.draw(kid))
+        }
+        self.nodes[k].widget.draw(kids)
+    }
+}
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var app = App { count: 0, log: [] }
+    var ui = Ui { nodes: Slots.new() }
+    let root = ui.add(None, Row { gap: "." })
+    let shown = ui.add(Some(root), Label { text: "0" })
+    let more = ui.add(Some(root), Label { text: "more" })
+    ui.on_click(more, move |ui, app| {
+        app.count += 1
+        app.log.push("clicked {app.count}")
+        ui.nodes[shown].widget = Label { text: "{app.count}" }
+    })
+    ui.on_click(root, move |ui, app| {
+        if app.count == 2 {
+            ui.on_click(more, move |ui, app| {
+                app.count *= 10
+                _ = ui.add(Some(root), Label { text: "new" })
+            })
+        }
+    })
+    for _ in 0..4 {
+        ui.click(more, mut app)
+        Out.println("{ui.draw(root)}")
+    }
+    Out.println("{app.count} {app.log:?}")
+}

@@ -1,5 +1,6 @@
 mod abi;
 mod asm;
+mod behind;
 mod boxed;
 mod c;
 mod call;
@@ -156,7 +157,7 @@ pub fn lower_recorded<'a>(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a S
     let mut bodies = run_to_the_end(&mut cx, root);
     let mut made: FxHashMap<FuncId, Option<Box<Record>>> = bodies.iter_mut().map(|(id, c)| (*id, c.record.take())).collect();
     let Assembled { module, order, .. } = assemble(&cx, bodies, root);
-    let records = order.iter().map(|f| made.remove(f).flatten().filter(|_| matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Chained | Part::Closure(_) | Part::OwnedCode(_)))).collect();
+    let records = order.iter().map(|f| made.remove(f).flatten().filter(|_| matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Chained | Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. }))).collect();
     Some(Recorded { cx, module, records })
 }
 
@@ -205,7 +206,7 @@ pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: imp
 }
 
 fn is_generic(p: &Program, d: DefId) -> bool {
-    p.fns.get(&d).is_some_and(|s| !s.generics.params.is_empty()) || p.impls.get(&p.defs[d].parent).is_some_and(|i| !i.generics.params.is_empty())
+    p.fns.get(&d).is_some_and(|s| !s.generics.params.is_empty()) || p.impls.get(&p.defs[d].parent).is_some_and(|i| !i.generics.params.is_empty()) || p.traits.contains_key(&p.defs[d].parent)
 }
 fn is_users(p: &Program, sources: &SourceMap, d: DefId) -> bool {
     let span = p.defs[d].span;
@@ -250,6 +251,18 @@ const FUNCTIONS_PER_TASK: usize = 64;
 pub(crate) type Lowered = Vec<(FuncId, Box<Compiled>)>;
 
 pub(crate) fn run_queue(cx: &Cx) -> Lowered {
+    let mut all = run_all(cx);
+    while cx.pair_up() {
+        all.extend(run_all(cx));
+    }
+    let dispatched = cx.fill_tables();
+    if !dispatched.is_empty() {
+        dispatched.into_iter().for_each(|f| cx.queue.push(f));
+        all.extend(run_all(cx));
+    }
+    all
+}
+fn run_all(cx: &Cx) -> Lowered {
     let done = cx.queue.run(Default::default, |(out, cache): &mut (Lowered, fx::Cache), id| {
         let key = cx.inst_of(id).key;
         match dream_base::crash::catch(|| entry::compile(cx, cache, key)) {

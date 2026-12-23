@@ -579,7 +579,7 @@ impl Parser {
         if self.at(LBrace) {
             f.body = self.block()?
         } else if !self.cur.first_on_line && !self.at(RBrace) && !self.at(Eof) && !self.at(Semi) {
-            self.unexpected("a clause or the body in `\{ \}`")?
+            self.unexpected("`\{`")?
         }
         (name, Function(f))
     }

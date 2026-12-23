@@ -1,0 +1,10 @@
+shout 0
+inner 1 0
+inner 2 0
+shout 1
+inner 1 1
+inner 2 1
+shout 2
+inner 1 2
+inner 2 2
+30 ["wing at 0", "wing at 1", "wing at 2"]

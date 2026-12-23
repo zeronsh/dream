@@ -1,0 +1,44 @@
+error[E0200]: expected `T`, found `D`
+ --> tests/fail/operators_with_another_result.dream:6:52
+  |
+6 | fn other<T: Sub<Output = D>, D>(a: T, b: T) -> T { a - b }
+  |                                                    ^^^^^
+
+error[E0240]: `Output` of `Moment` is `Span`, but `Moment` is asked for here
+ --> tests/fail/operators_with_another_result.dream:8:13
+  |
+8 |     let x = diff(Moment { at: 1 }, Moment { at: 2 })
+  |             ^^^^
+
+error[E0200]: expected `Moment`, found `Span`
+ --> tests/fail/operators_with_another_result.dream:9:20
+  |
+9 |     let f = |a, b| a - b
+  |                    ^^^^^
+
+error[E0200]: expected `Span`, found `Moment`
+  --> tests/fail/operators_with_another_result.dream:10:19
+   |
+10 |     let y: Span = f(Moment { at: 1 }, Moment { at: 2 })
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0200]: expected `Moment`, found `Span`
+  --> tests/fail/operators_with_another_result.dream:12:5
+   |
+12 |     m -= m
+   |     ^^^^^^
+
+error[E0237]: `Add` has no type `Outputs`
+  --> tests/fail/operators_with_another_result.dream:15:26
+   |
+15 | impl Add for Away { type Outputs = Span
+   |                          ^^^^^^^ did you mean `Output`?
+   = try: impl Add for Away { type Output = Span
+
+error[E0237]: `Eq` has no type `Output`
+  --> tests/fail/operators_with_another_result.dream:17:25
+   |
+17 | impl Eq for Away { type Output = bool
+   |                         ^^^^^^
+
+7 errors; `dream explain E0200` tells more

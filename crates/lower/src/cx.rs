@@ -62,7 +62,7 @@ lang_ids! {
     option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range_inclusive = "RangeInclusive",
     alloc = "Alloc", heap_alloc = "Heap.alloc", heap_alloc_zeroed = "Heap.alloc_zeroed", heap_grow = "Heap.grow", heap_release = "Heap.release", leaks_made = "leaks.made", leaks_freed = "leaks.freed", leaks_ended = "leaks.ended", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", heap = "Heap", release = "Release", release_at_end = "ReleaseAtEnd", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
-    vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
+    vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", boxed = "Box", box_drop = "Box.drop", box_dispose = "Box.dispose", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_check_room = "fmt.check_room", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
     rt_args = "rt.args", bare_begin = "bare.begin", rt_trapped = "rt.trapped", attach = "c.attach", detach = "c.detach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", cut_inside = "str.cut_inside", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     host_ticket = "task.host_ticket", wait_for_ticket = "task.wait_for_ticket", has_thrown = "c.has_thrown",
@@ -77,12 +77,14 @@ pub enum Part {
     Fn,
     Chained,
     Named,
+    Behind,
     Closure(u32),
     OwnedCode(u32),
     Interrupt { closure: u32, line: u32 },
     Interrupted { closure: u32, line: u32 },
     Ended { closure: u32, gets_code: bool },
-    Disposal(u32),
+    Held { id: u32, given: u32 },
+    Handed,
     ItemCode,
     Next,
     State,
@@ -168,6 +170,7 @@ pub struct Tables {
     pub(crate) stack_needs: Mutex<StackNeeds>,
     pub(crate) machines: Mutex<FxHashMap<Ty, Arc<crate::machine::Machine>>>,
     pub(crate) boxed: Mutex<FxHashMap<Ty, (bool, Arc<Reads>)>>,
+    pub(crate) behind: Mutex<crate::behind::Behind>,
 }
 impl Tables {
     pub(crate) fn shard(key: &InstKey) -> usize {
@@ -452,7 +455,9 @@ impl<'a> Cx<'a> {
             self.queue.stop();
             return (id, abi);
         }
-        if !matches!(key.part, Part::Extern(..) | Part::Import(..)) {
+        if self.dispatches(&key) {
+            self.called_behind(id);
+        } else if !matches!(key.part, Part::Extern(..) | Part::Import(..)) {
             if self.omits.parks && self.leaves_out(&key) { self.omits.parked.lock().unwrap().push(id) } else { self.queue.push(id) }
         }
         (id, abi)
@@ -583,6 +588,7 @@ impl<'a> Cx<'a> {
             TyKind::Float(FloatTy::F64) => plain(ty, Type::F64, None),
             TyKind::Str | TyKind::Slice(_) => fat(ty, self.pointer()),
             TyKind::MutRef(t) if matches!(t.kind(), TyKind::Slice(_)) => fat(ty, self.pointer()),
+            TyKind::MutRef(t) if t.is_lent_behind() => code_and_env(ty, self.pointer()),
             TyKind::MutRef(_) => pointer(NONNULL),
             TyKind::Ptr(_) => pointer(if self.opts.target.has_libc() { NONNULL } else { RAW }),
             TyKind::View(t) => {
@@ -644,7 +650,7 @@ impl<'a> Cx<'a> {
                 }
             }
             TyKind::Fn(f) if f.kind == FnKind::Address => pointer(NONNULL),
-            TyKind::Fn(_) => code_and_env(ty, self.pointer()),
+            TyKind::Fn(_) | TyKind::Any(_) => code_and_env(ty, self.pointer()),
             TyKind::ErrorSet(ts) => {
                 let vs: Vec<Vec<Lay>> = ts.iter().map(|t| vec![self.layout(*t)]).collect();
                 match ts.len() {
@@ -840,13 +846,15 @@ impl<'a> Cx<'a> {
                     return Ty::new(TyKind::Closure(d, id, full));
                 }
                 let handlers = if args.len() == n { &[] } else { &args[n..n + self.needs(d, args).len()] };
-                Ty::new(TyKind::Closure(d, id, intern_tys(&[full, handlers, &held].concat())))
+                let within = self.info(d).given_within[id as usize] as usize;
+                let handed = args.len().checked_sub(within).filter(|at| *at >= n + handlers.len()).map_or(&[][..], |at| &args[at..]);
+                Ty::new(TyKind::Closure(d, id, intern_tys(&[full, handlers, &held, handed].concat())))
             }
             TyKind::View(x) => {
                 let x = self.mono_with(x, args, fill);
                 if resolve::is_copy(self.p, x) { x } else { Ty::view(x) }
             }
-            TyKind::MutRef(x) if !matches!(x.kind(), TyKind::Slice(_)) => slot(self.mono_with(x, args, fill)),
+            TyKind::MutRef(x) if !x.lies_apart() => slot(self.mono_with(x, args, fill)),
             _ => t.map(&mut |t| self.mono_with(t, args, fill)),
         }
     }
@@ -905,16 +913,18 @@ impl<'a> Cx<'a> {
                     let provides: Vec<(Ty, Ty)> = provides.iter().map(|(s, h)| (self.mono(*s, args), self.mono(*h, args))).collect();
                     let given = |need: Ty| self.needs(d, args).into_iter().zip(args[n..].iter().copied()).find(|e| e.0 == need).map(|e| e.1);
                     let want = self.mono(*service, args);
-                    self.handler_among(want, &provides, &given).unwrap_or_else(|| panic!("no handler for {} in a closure", self.p.ty_str(want)))
+                    let handed = &args[args.len() - info.given_within[id as usize] as usize..];
+                    self.handler_among(want, &provides, &given, handed).unwrap_or_else(|| panic!("no handler for {} in a closure", self.p.ty_str(want)))
                 }
                 crate::scan::EnvSource::Need(k) => args[n + *k as usize],
             })
             .collect()
     }
 
-    fn handler_among(&self, want: Ty, provides: &[(Ty, Ty)], given: &dyn Fn(Ty) -> Option<Ty>) -> Option<Ty> {
+    fn handler_among(&self, want: Ty, provides: &[(Ty, Ty)], given: &dyn Fn(Ty) -> Option<Ty>, handed: Tys) -> Option<Ty> {
         match provides.iter().rposition(|p| p.0 == want) {
-            Some(i) => Some(self.handler_type(want, provides[i].1, &|need| self.handler_among(need, &provides[..i], given))),
+            Some(i) if let TyKind::ConstInt(k) = provides[i].1.kind() => handed.get(k as usize).copied(),
+            Some(i) => Some(self.handler_type(want, provides[i].1, &|need| self.handler_among(need, &provides[..i], given, handed))),
             None => given(want),
         }
     }
@@ -1072,11 +1082,14 @@ impl<'a> Cx<'a> {
     pub fn name_of(&self, k: &InstKey) -> String {
         let mut s = if k.def.is_some() { self.p.path(k.def) } else { String::new() };
         let n = if k.def.is_some() { self.generic_count(k.def) } else { 0 };
+        if k.part == Part::Behind {
+            return self.name_of(&InstKey { def: k.def, part: Part::Fn, args: intern_tys(&k.args[1..]) }) + &format!(".behind<{}>", self.p.ty_str(k.args[0])).replace(' ', "_");
+        }
         if k.args.len() > 0 && n > 0 {
             s += &format!("<{}>", k.args[..n.min(k.args.len())].iter().map(|t| self.p.ty_str(*t)).collect::<Vec<_>>().join(", "));
         }
         match k.part {
-            Part::Fn => {}
+            Part::Fn | Part::Behind => {}
             Part::Chained => s += ".link",
             Part::Named => s += ".named",
             Part::Closure(i) => s += &format!(".closure{i}"),
@@ -1084,7 +1097,8 @@ impl<'a> Cx<'a> {
             Part::Interrupt { closure, line } => s += &format!(".callback{closure}.entry{line}"),
             Part::Interrupted { closure, line } => s += &format!(".callback{closure}.interrupt{line}"),
             Part::Ended { closure, gets_code } => s += &format!(".callback{closure}.{}", if gets_code { "ended_with_code" } else { "ended" }),
-            Part::Disposal(i) => s += &format!(".callback{i}.disposed"),
+            Part::Held { id, .. } => s += &format!(".handler{id}"),
+            Part::Handed => s = format!("call<{}>", self.p.ty_str(k.args[0])).replace(' ', "_"),
             Part::ItemCode => s += ".callback",
             Part::Next => s += ".next",
             Part::State => s += ".state",
@@ -1115,7 +1129,7 @@ impl<'a> Cx<'a> {
 }
 
 fn slot(t: Ty) -> Ty {
-    Ty::mut_ref(if matches!(t.kind(), TyKind::Slice(_)) { Ty::new(TyKind::View(t)) } else { t })
+    Ty::mut_ref(if matches!(t.kind(), TyKind::Slice(_)) { Ty::new(TyKind::View(t)) } else { t.as_kept_behind() })
 }
 fn endless(args: Tys) -> bool {
     const DEPTH: u32 = 64;
@@ -1129,7 +1143,7 @@ fn endless(args: Tys) -> bool {
         let mut part = |x: Ty| over = over || walk(x, depth - 1, left);
         match t.kind() {
             TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::View(x) | TyKind::Ptr(x) | TyKind::Array(x, _) | TyKind::Simd(x, _) => part(x),
-            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) | TyKind::Adt(_, ts) | TyKind::Closure(_, _, ts) | TyKind::Opaque(_, ts) | TyKind::Service(_, ts) => ts.iter().copied().for_each(part),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) | TyKind::Adt(_, ts) | TyKind::Closure(_, _, ts) | TyKind::Opaque(_, ts) | TyKind::Service(_, ts) | TyKind::Any(ts) => ts.iter().copied().for_each(part),
             TyKind::Fn(f) => f.params.iter().map(|p| p.1).chain([f.ret]).chain(f.fails.iter().copied()).for_each(part),
             _ => {}
         }

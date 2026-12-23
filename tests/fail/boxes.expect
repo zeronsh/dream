@@ -1,0 +1,119 @@
+error[E0502]: `v` points into a value that has moved
+ --> tests/fail/boxes.dream:3:109
+  |
+3 | fn seen_after_it_is_gone(move b: Box<Node>) -> usize needs Alloc { let v: view Node = b; let n = b.unbox(); v.name.len }
+  |                                                                                       -          -          ^
+  |                                                                                       |          |
+  |                                                                                       |          `b` is moved away here
+  |                                                                                       `v` points into `b` since here
+  = finish using the view before the move, or keep an owned copy
+
+error[E0504]: the result would point into `b`, which ends here
+ --> tests/fail/boxes.dream:4:49
+  |
+4 | fn given_back(move b: Box<Node>) -> view Node { b }
+  |                    -                            ^
+  |                    |
+  |                    owned by this function
+  = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `b`, which ends here
+ --> tests/fail/boxes.dream:5:123
+  |
+5 | fn of_a_local_box() -> view String needs Alloc { let b: Box<Node> = Node { value: 1, name: "a".to_string(), next: None }; b.name }
+  |                                                      -                                                                    ^^^^^^
+  |                                                      |                                                                    |
+  |                                                      |                                                                    borrowed here
+  |                                                      local variable
+  = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `n` points into something that has changed
+ --> tests/fail/boxes.dream:6:84
+  |
+6 | fn replaced_while_changed(mut b: Node) { if b.next is Some(mut n) { b.next = None; n.value = 2 } }
+  |                                             ------                  -------------  ^
+  |                                             |                       |
+  |                                             |                       `b.next` is overwritten here
+  |                                             `n` borrows `b.next` exclusively here
+  = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0507]: `b.next` cannot be changed
+ --> tests/fail/boxes.dream:7:28
+  |
+7 | fn only_lent(b: Node) { if b.next is Some(mut n) { n.value = 2 } }
+  |              -             ^^^^^^
+  |              |
+  |              a plain parameter is read-only; declare it `mut b`
+
+error[E0507]: `b` cannot be changed
+ --> tests/fail/boxes.dream:8:34
+  |
+8 | fn only_lent_box(b: Box<Node>) { b.value = 2 }
+  |                  -               ^
+  |                  |
+  |                  a plain parameter is read-only; declare it `mut b`
+
+error[E0506]: `b` is only borrowed here, so its `Box<Node>` cannot be moved out
+ --> tests/fail/boxes.dream:9:50
+  |
+9 | fn moved_out(b: Box<Node>) -> Node needs Alloc { b.unbox() }
+  |              -                                   ^
+  |              |
+  |              write `move b` to take ownership
+  = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+error[E0500]: `b` was moved and can no longer be used
+  --> tests/fail/boxes.dream:10:70
+   |
+10 | fn twice(move b: Box<Node>) needs Alloc { let a = b.unbox(); let c = b.unbox() }
+   |                                                   -                  ^
+   |                                                   |
+   |                                                   `b` moved here
+   = pass `b` without `move` if the callee only reads it, or use `b.clone()` for a second copy
+
+error[E0503]: this value is passed to a call that also changes what it points into
+  --> tests/fail/boxes.dream:11:88
+   |
+11 | fn swapped_with_its_own_part(mut b: Node) { if b.next is Some(mut n) { swap(mut b, mut n) } }
+   |                                                ------                           -      ^
+   |                                                |                                |
+   |                                                |                                `swap` may change `b.next` here
+   |                                                this value borrows `b.next` exclusively here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0502]: `ends` points into something that has changed
+  --> tests/fail/boxes.dream:12:108
+   |
+12 | fn seen_while_changed(mut b: Node) { let ends = || b.next is None; if b.next is Some(mut n) { n.value = if ends() { 1 } else { 2 } } }
+   |                                                 -----------------                    -----                 ^^^^
+   |                                                 |                                    |
+   |                                                 |                                    `b.next` is borrowed as `mut` here
+   |                                                 `ends` points into `b.next` since here
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0300]: `new` needs the service `Alloc`, which is not available here
+  --> tests/fail/boxes.dream:13:41
+   |
+13 | fn without_memory(v: i64) -> Box<i64> { v }
+   |    --------------                       ^
+   |    |
+   |    add `needs Alloc` to this function, or `provide Alloc = ..` before the call
+   = try: fn without_memory(v: i64) -> Box<i64> needs Alloc { v }
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/boxes.dream:14:86
+   |
+14 | fn of_an_arena() -> Box<i64> { provide Alloc = Arena.new(4096); let b: Box<i64> = 5; b }
+   |                                                ---------------                       ^
+   |                                                |
+   |                                                the block's memory comes from here
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0234]: `Endless` contains itself, so its size would be infinite
+  --> tests/fail/boxes.dream:16:8
+   |
+16 | struct Endless { next: Endless? }
+   |        ^^^^^^^
+   = put a `Box` around the inner one, or keep an index of it
+
+13 errors; `dream explain E0502` tells more

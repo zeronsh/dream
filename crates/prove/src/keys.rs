@@ -147,6 +147,7 @@ impl<'a, 'p> Keys<'a, 'p> {
                 d.bound(&b.1);
             });
             d.methods(&t.methods);
+            d.methods(&t.consts);
             note(Read::around(def));
             for i in p.impls_of_trait.get(&def).into_iter().flatten() {
                 d.def(*i);
@@ -431,6 +432,10 @@ impl Digest<'_, '_> {
             TyKind::Adt(d, ts) => self.applied(13, d, ts),
             TyKind::Opaque(d, ts) => self.applied(14, d, ts),
             TyKind::Service(d, ts) => self.applied(15, d, ts),
+            TyKind::Any(ts) => {
+                self.n(22);
+                self.tys(ts);
+            }
             TyKind::Closure(d, i, ts) => {
                 self.applied(16, d, ts);
                 self.n(i);
@@ -590,9 +595,14 @@ impl Digest<'_, '_> {
                 self.ids(&[x.local.0, x.mode as u32]);
                 self.ty(x.ty);
             }
+            for x in &c.copies {
+                self.ids(&[x.0.0, x.1.0]);
+            }
             self.n(c.body.0);
             self.ty(c.ret);
             self.tys(&c.needs);
+            self.n(c.given.len() as u32);
+            c.given.iter().for_each(|g| self.ty(g.0));
             self.tys(&c.fails);
         }
     }
@@ -699,7 +709,7 @@ impl Digest<'_, '_> {
             ExprKind::Logic(op, l, r) => self.ids(&[14, op as u32, l.0, r.0]),
             ExprKind::Cast(a) => self.ids(&[15, a.0]),
             ExprKind::Coerce(c, a) => self.ids(&[16, c as u32, a.0]),
-            ExprKind::Is(a, q) => self.ids(&[17, a.0, q.0]),
+            ExprKind::Is(a, m, q) => self.ids(&[17, a.0, m as u32, q.0]),
             ExprKind::Field(a, i) => self.ids(&[18, a.0, i]),
             ExprKind::Len(a) => self.ids(&[19, a.0]),
             ExprKind::Index(a, i) => self.ids(&[20, a.0, i.0]),

@@ -112,7 +112,7 @@ impl Rooms {
             Io.race(hear, tell)?
         })?
     }
-    pub fn run(self, mut host: Host, bots: usize, watch: fn(Tally, usize))
+    pub fn run(self from host, mut host: Host, bots: usize, watch: fn(Tally, usize))
         needs Io, Clock, Alloc, Rand
         fails Cancelled
     {

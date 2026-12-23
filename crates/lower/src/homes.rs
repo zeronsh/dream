@@ -199,7 +199,7 @@ pub fn scopes(body: &Body) -> Vec<Span> {
 
 fn conditions(body: &Body, e: ExprId, until: u32, found: &mut [Span]) {
     match body.exprs[e].kind {
-        ExprKind::Is(x, pat) => {
+        ExprKind::Is(x, _, pat) => {
             bound(body, pat, Span::new(body.exprs[e].span.hi, until), found);
             conditions(body, x, until, found);
         }

@@ -1,0 +1,44 @@
+trait Mark { fn mark(mut self from name, name: str) }
+impl Mark for Vec<mut str> { fn mark(mut self from name, name: str) { for mut w in mut self { w = name } } }
+struct Entry { count: i64, tags: Vec<str> }
+fn fill(mut list: Vec<mut str> from x, x: str) { for mut w in mut list { w = x } }
+fn take(move list: Vec<mut str> from x, x: str) { for mut w in move list { w = x } }
+fn its_own(mut pair: (mut str, str) from pair) { pair.0 = pair.1 }
+fn each(move all: Iter<mut str> from x, x: str) { for mut w in move all { w = x } }
+fn count(mut all: Vec<mut Entry>, by: i64) {
+    for mut e in mut all { e.count += by }
+    all[0].count *= 2
+}
+fn tag(mut all: Vec<mut Entry> from tag, tag: str) needs Alloc { for mut e in mut all { e.tags.push(tag) } }
+
+fn main() needs Alloc, Out {
+    let long = "long".to_string()
+    var (a, b, c) = ("a", "b", "c")
+    {
+        var held: Vec<mut str> = [mut a, mut b]
+        fill(mut held, long)
+        held[1] = "second"
+    }
+    take([mut c], "taken")
+    Out.println("{a} {b} {c}")
+    {
+        var pair: (mut str, str) = (mut a, long)
+        its_own(mut pair)
+    }
+    {
+        var held: Vec<mut str> = [mut b, mut c]
+        held.mark(long)
+    }
+    Out.println("{a} {b} {c}")
+    var all = ["x", "y"]
+    each(all.iter_mut(), long)
+    Out.println("{all:?}")
+    var (one, two) = (Entry { count: 1, tags: [] }, Entry { count: 5, tags: [] })
+    {
+        let short = 10
+        var listed: Vec<mut Entry> = [mut one, mut two]
+        count(mut listed, short)
+        tag(mut listed, long)
+    }
+    Out.println("{one.count} {two.count} {one.tags:?} {two.tags:?}")
+}

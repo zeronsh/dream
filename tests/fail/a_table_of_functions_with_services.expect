@@ -1,0 +1,19 @@
+error[E0300]: a callback type does not list services
+ --> tests/fail/a_table_of_functions_with_services.dream:1:60
+  |
+1 | struct Op { name: str, run: static fn(i64) -> String needs Alloc }
+  |                                                            ^^^^^
+  = the address of a function says nothing about who serves it; a `move fn` is served where it is called
+  = try: struct Op { name: str, run: move fn(i64) -> String needs Alloc }
+
+error[E0308]: `show` needs `Alloc`, so it has no single address
+ --> tests/fail/a_table_of_functions_with_services.dream:6:40
+  |
+4 | fn show(n: i64) -> String needs Alloc { "n{n}" }
+  |    ---- defined here
+5 | fn main() needs Alloc, Out {
+6 |     let ops = [Op { name: "show", run: show }]
+  |                                        ^^^^
+  = its code is made for the handler of each caller: `move fn(..)` with the same `needs` holds it
+
+2 errors; `dream explain E0300` tells more

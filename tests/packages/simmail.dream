@@ -29,7 +29,7 @@ fn answer_to(number: usize) -> String
 
 fn deal_with(
     world: World,
-    office: Office,
+    office: Office from held,
     move question: Question,
     mut held: Option<(usize, Answer<String>)>
 )

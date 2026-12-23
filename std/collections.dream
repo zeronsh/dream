@@ -20,6 +20,7 @@ pub struct Deque<T> {
 }
 
 impl<T> Deque<T> {
+    @never_loses("T")
     pub fn new() -> Deque<T> {
         Deque { ptr: dangling<T>(), mask: 0, head: 0, len: 0, cap: 0 }
     }
@@ -45,6 +46,7 @@ impl<T> Deque<T> {
         self.mask = cap - 1
     }
     @inline
+    @never_loses("T")
     pub fn push_back(mut self, move value: T)
         needs Alloc
     {
@@ -53,6 +55,7 @@ impl<T> Deque<T> {
         self.len +%= 1
     }
     @inline
+    @never_loses("T")
     pub fn push_front(mut self, move value: T)
         needs Alloc
     {
@@ -62,6 +65,7 @@ impl<T> Deque<T> {
         self.len +%= 1
     }
     @inline
+    @never_loses("T")
     pub fn pop_front(mut self) -> Option<T> {
         if self.len == 0 { return None }
         let x = self.ptr.add(self.head).load()
@@ -70,6 +74,7 @@ impl<T> Deque<T> {
         Some(move x)
     }
     @inline
+    @never_loses("T")
     pub fn pop_back(mut self) -> Option<T> {
         if self.len == 0 { return None }
         self.len -%= 1
@@ -106,12 +111,14 @@ impl<T> Deque<T> {
     {
         for x in move items { self.push_back(move x) }
     }
+    @never_loses("T")
     pub fn change(mut self, index: usize, change: once fn(mut T)) -> bool {
         if index >= self.len { return false }
         change(mut self.ptr.add((self.head +% index) & self.mask).place())
         true
     }
     @lang("Deque.into_iter")
+    @never_loses("T")
     pub fn into_iter(move self) -> Iter<T> {
         for i in 0..self.len { yield self.ptr.add((self.head +% i) & self.mask).load() }
     }
@@ -418,6 +425,7 @@ impl<T> Slab<T> {
     pub fn new() -> Slab<T> {
         Slab { entries: Vec.new(), free: NO_ENTRY, len: 0 }
     }
+    @never_loses("T")
     pub fn insert(mut self, move value: T) -> u32
         needs Alloc
     {
@@ -432,6 +440,7 @@ impl<T> Slab<T> {
         self.entries.push(Entry.Used(move value))
         self.entries.len as u32 - 1
     }
+    @never_loses("T")
     pub fn remove(mut self, id: u32) -> Option<T> {
         if id as usize >= self.entries.len || self.entries[id as usize] is Free(_) { return None }
         let old = replace(mut self.entries[id as usize], Entry.Free(self.free))
@@ -440,6 +449,14 @@ impl<T> Slab<T> {
         match move old {
             Used(x) => Some(move x)
             Free(_) => None
+        }
+    }
+    pub fn into_iter(move self) -> Iter<T> {
+        for e in self.entries.into_iter() {
+            match move e {
+                Used(x) => { yield x }
+                Free(_) => {}
+            }
         }
     }
     @inline
@@ -460,11 +477,19 @@ impl<T> Slab<T> {
             Free(_) => None
         }
     }
+    @never_loses("T")
     pub fn change(mut self, id: u32, change: once fn(mut T)) -> bool {
         if id as usize >= self.entries.len { return false }
         match mut self.entries[id as usize] {
             Used(mut x) => { change(mut x); true }
             Free(_) => false
+        }
+    }
+    pub fn iter_mut(mut self) -> Iter<(u32, mut T)> {
+        var id = 0u32
+        for mut e in mut self.entries {
+            if e is Used(mut x) { yield (id, mut x) }
+            id += 1
         }
     }
     pub fn iter(self) -> Iter<(u32, view T)> {

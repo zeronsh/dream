@@ -1,0 +1,12 @@
+use std.io.Out
+struct Cell { n: i64 }
+struct Room { cells: Vec<Cell> }
+struct Held { text: str }
+impl Room {
+    fn read(self, i: usize) -> mut Cell requires i < self.cells.len { self.cells[i] }
+    fn first(mut self) -> mut Cell requires self.cells.len > 0 { self.cells[0] }
+}
+fn local() -> mut i64 { var x = 1; x }
+fn owned(move r: Room) -> mut Cell requires r.cells.len > 0 { var q = move r; q.cells[0] }
+fn value() -> mut i64 { 5 }
+fn read(x: i64) -> mut i64 { x }

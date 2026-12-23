@@ -378,7 +378,7 @@ fn forget(s: &mut State, gone: &[DefId]) {
             }
         }
         if let Some(t) = s.p.traits.get(d) {
-            for (name, _) in &t.methods {
+            for (name, _) in t.methods.iter().chain(&t.consts) {
                 let Some(list) = s.trait_methods.get_mut(name) else { continue };
                 list.retain(|x| lives(&x.0));
                 if list.is_empty() {

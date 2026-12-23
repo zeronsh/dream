@@ -1,7 +1,7 @@
 use arena.List
 use diag.{Diag, Report}
 use source.Span
-use symbol.{COMES_FROM, EMPTY, FOREIGN, LIKE, Names, ONCE, PTR, STATIC, UNDERSCORE, VIEW}
+use symbol.{ANY, COMES_FROM, EMPTY, FOREIGN, LIKE, Names, ONCE, PTR, STATIC, UNDERSCORE, VIEW}
 use syntax.ast.{
     Calls, FnTypeParam, Function, GenericArg, Name, Path, Segment, TypeId, TypeKind, TypeNode
 }
@@ -52,6 +52,10 @@ impl Parser {
                     let start = self.cur.span()
                     let kind = self.type_kind()?
                     return View(self.ast.types.push(TypeNode { kind, span: self.from(start) }))
+                }
+                if name == ANY && next == Ident {
+                    self.bump()
+                    return Any(self.bounds()?)
                 }
                 if next == Bang && self.macro_ahead() {
                     let path = self.path(false)?
@@ -238,6 +242,7 @@ impl Parser {
     pub fn generic_args_ahead(self) -> bool {
         var i = self.i
         var depth = 0
+        var bounds = false
         while i < self.end {
             let t = self.toks[i]
             if i > self.i &&
@@ -256,6 +261,8 @@ impl Parser {
                 LBrace if i > 0 &&
                     (self.toks[i - 1].kind == Lt || self.toks[i - 1].kind == Comma) =>
                         i = t.closing()
+                Ident if t.name() == ANY => bounds = true
+                Eq | Plus if bounds => {}
                 Ident | Comma | Dot | Question | Int | KwTrue | KwFalse | KwFn | KwMut | KwMove |
                     Arrow | KwNeeds | KwFails => {}
                 _ => return false
@@ -284,7 +291,19 @@ impl Parser {
         while !self.at_greater() {
             let arg: GenericArg = match self.cur.kind {
                 Int | LBrace | KwTrue | KwFalse => Value(self.primary()?)
+                Ident if self.next_kind() == Eq => {
+                    let name = self.ident()?
+                    self.bump()
+                    Is(name, self.type_node()?)
+                }
                 _ => Type(self.type_node()?)
+            }
+            if !(arg is Is(_, _)) &&
+                self.generic_args.len > from &&
+                self.generic_args[self.generic_args.len - 1] is Is(_, _)
+            {
+                let message = "the arguments of a trait come before what its associated types are: `Bag<u8, Item = usize>`"
+                self.report(Diag.error(11, self.prev, message.to_string()))
             }
             self.generic_args.push(arg)
             if !self.eat(Comma) && !self.at_greater() { self.unexpected("`,` or `>`")? }

@@ -101,7 +101,7 @@ pub fn assigns(kind: Kind) -> bool {
 
 fn unwrapped(ast: Ast, e: ExprId) -> ExprId {
     match ast.exprs.at(e).kind {
-        Comptime(inner) | Move(inner) | ToResult(inner) => unwrapped(ast, inner)
+        Comptime(inner) | Move(inner) | Place(inner) | ToResult(inner) => unwrapped(ast, inner)
         _ => e
     }
 }
@@ -544,7 +544,7 @@ impl Planner {
     }
     fn hangs(mut self, e: ExprId) -> bool {
         match self.ast.exprs.at(e).kind {
-            Comptime(inner) | Move(inner) | ToResult(inner) => self.hangs(inner)
+            Comptime(inner) | Move(inner) | Place(inner) | ToResult(inner) => self.hangs(inner)
             Return(inner) | Become(inner) | Fail(inner) | Yield(inner) if inner.is_some() =>
                 self.hangs(inner)
             Catch { .. } | OrElse { .. } | Repeat(_, _) => true

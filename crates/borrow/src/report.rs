@@ -316,7 +316,13 @@ impl<'a> Checker<'a> {
         if what == "the result" && self.flow.and_then(|f| f.sources(Origin::RESULT)).is_some_and(is_unlisted) {
             return self.report_unlisted_result(t, span);
         }
+        if what == "the result" && self.flow.and_then(|f| f.sources(Origin::RESULT)).is_none() && self.source_of(t).is_some() && self.may_be_a_view_unsaid() {
+            return self.report_unlisted_result(t, span);
+        }
         let d = match self.s.tokens.all[t as usize] {
+            Token::Loan { root, site, .. } if self.temps.iter().any(|(e, r)| *r == root && matches!(self.b.exprs[*e].kind, ExprKind::Coerce(Coercion::Behind, x) if self.is_place(x))) => {
+                Diag::error("E0504", span, format!("{what} is a view behind a trait that is made here, and it ends with this function")).label(site, "put behind the trait here").note("a small value is handed over in registers and has no place of its own that a view could lead to: return the value itself behind the trait, or a view of a field that has the type `any ..`")
+            }
             Token::Loan { root, path, site, .. } => {
                 let owner = self.path_text(root, path);
                 let mut d = Diag::error("E0504", span, format!("{what} would point into `{owner}`, which ends here"));
@@ -344,7 +350,7 @@ impl<'a> Checker<'a> {
                 } else if self.is_handler_self(local) && slot as usize == flow::PLACE {
                     Diag::error("E0504", span, format!("{what} would point into the handler, whose next call may change it")).note("a service method can only hand out views the handler itself holds, or memory from the caller's `Alloc`")
                 } else {
-                    Diag::error("E0504", span, format!("{what} takes a view from `{name}` that the signature does not announce")).note("callers rely on the signature: views in a type parameter only come from arguments of that same type")
+                    Diag::error("E0504", span, format!("{what} takes a view from `{name}` that the signature does not announce")).note(format!("callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `{name}` shares with others is given away only by a signature that says `from {name}` (for a method of a trait, the one in the trait)"))
                 }
             }
             Token::Caller { .. } => Diag::error("E0504", span, format!("{what} keeps memory of a service that may end earlier")).note("copy it, or store it in memory from the same `Alloc`"),
@@ -397,11 +403,16 @@ impl<'a> Checker<'a> {
         let d = match self.s.tokens.all[t as usize] {
             Token::Region { handler } if self.ends_with_its_call(handler) => d.note(KEPT_BY_C),
             Token::Region { handler } => d.label(self.b.locals[handler].span, "freed when this block ends").note(format!("fill `{name}` outside the `provide` block, or build a local value and copy the result")),
+            Token::Loan { root, .. } if root == l.0 => d.note(format!("`{name}` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)")),
             _ => match self.source_of(t).filter(|_| self.param_index(l).is_some()) {
                 Some(i) => self.say_from(d, self.param_index(l).unwrap_or(0) as u32, i),
+                None if self.closure_param(l).is_some_and(|(r, i)| !self.runs[r].body.shows_captured(i as u32)) => d.note(KEEPS_CAPTURED),
                 None => d.note("the caller cannot see from the signature that the two are connected").note("store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter"),
             },
         };
+        if matches!(self.s.tokens.all[t as usize], Token::Loan { root, .. } if root == l.0) {
+            return self.report(d);
+        }
         self.report_unannounced(d, self.param_index(l).map_or(Origin::RESULT, |i| i as u32), t);
     }
     fn source_of(&self, t: u32) -> Option<usize> {
@@ -427,16 +438,34 @@ impl<'a> Checker<'a> {
     fn report_unannounced(&mut self, d: Diag, into: u32, t: u32) {
         let known = self.diags.len();
         self.report(d);
-        if self.diags.len() > known && self.source_of(t).is_some() && !self.checks_contract {
-            self.unannounced.push((known, into));
+        if self.diags.len() > known
+            && let Some(source) = self.source_of(t).filter(|_| !self.checks_contract)
+        {
+            self.unannounced.push((known, into, source as u32));
         }
+    }
+    fn may_be_a_view_unsaid(&self) -> bool {
+        self.sig.is_some_and(|s| {
+            let hidden = match s.ret.kind() {
+                TyKind::Opaque(f, args) => self.p.opaque.get(&f).map(|o| o.item.subst(args)),
+                _ => None,
+            };
+            hidden.unwrap_or(s.ret).any(&mut |t| matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. }))
+        })
     }
     pub fn report_unlisted_result(&mut self, t: u32, span: Span) {
         let Some(source) = self.source_of(t) else { return };
+        let one = self.s.sets.one(t);
+        self.note_sources(Origin::RESULT, [one, Set::EMPTY]);
         let name = self.root_text(self.b.params[source].0);
-        let d = Diag::error("E0504", span, format!("the result holds a view from `{name}`, which `from` does not list"));
+        let unsaid = if self.flow.and_then(|f| f.sources(Origin::RESULT)).is_some() { "`from` does not list" } else { "the signature does not say" };
+        let d = Diag::error("E0504", span, format!("the result holds a view from `{name}`, which {unsaid}"));
         let d = self.say_from(d, Origin::RESULT, source);
         self.report_unannounced(d, Origin::RESULT, t);
+    }
+    pub fn report_kept_capture(&mut self, given: ExprId, into: u32) {
+        let d = Diag::error("E0505", self.span(given), format!("this callback may store a view it captured in argument {}, which the type it is used as rules out", into + 1));
+        self.report(d.note(KEEPS_CAPTURED));
     }
     pub fn report_wide_callback(&mut self, given: ExprId, into: u32, sources: u32) {
         let nth = |i: usize| ["first", "second", "third", "fourth", "fifth", "sixth"].get(i).map_or(format!("argument {}", i + 1), |n| format!("{n} argument"));
@@ -454,11 +483,11 @@ impl<'a> Checker<'a> {
         }
     }
     pub fn announce(&mut self) {
-        for (k, into) in std::mem::take(&mut self.unannounced) {
+        for (k, into, source) in std::mem::take(&mut self.unannounced) {
             let Some(at) = self.b.sinks.iter().find(|s| s.into == into).map(|s| s.at) else { continue };
             let own = if into == Origin::RESULT { 0 } else { 1 << into };
-            let sources = (self.flow.and_then(|f| f.sources(into)).unwrap_or(0) | Origin::of(&self.stored, into).unwrap_or(0)) & !own;
-            let text = self.clause(sources);
+            let sources = (self.flow.and_then(|f| f.sources(into)).unwrap_or(0) | Origin::of(&self.stored, into).unwrap_or(0) | 1 << source) & !own;
+            let text = self.clause(if sources == 0 { own } else { sources });
             self.diags[k].fix.push((at, text));
         }
     }
@@ -501,7 +530,9 @@ impl<'a> Checker<'a> {
         if pl.root != NOWHERE && self.is_body_local(pl.root) {
             let l = &self.b.locals[LocalId(pl.root)];
             let n = l.name;
+            let by_a_pattern = l.kind == LocalKind::Var && !self.b.stmts.raw.iter().any(|s| s.span.lo <= l.span.lo && l.span.hi <= s.span.hi && matches!(s.kind, StmtKind::Let { pat, .. } if self.b.pats[pat].span.lo <= l.span.lo && l.span.hi <= self.b.pats[pat].span.hi));
             d = match l.kind {
+                LocalKind::Var if by_a_pattern => d.label(l.span, format!("bound by this pattern; write `mut {n}` in it to change it")).insert_before(l.span, "mut "),
                 LocalKind::Var => d.label(l.span, format!("declared with `let`; write `var {n}` to make it mutable")),
                 LocalKind::Param(Mode::Read) => d.label(l.span, format!("a plain parameter is read-only; declare it `mut {n}`")),
                 LocalKind::Param(Mode::Move) => d.label(l.span, format!("bind it with `var {n} = move {n}` to change it")),
@@ -559,7 +590,7 @@ impl<'a> Checker<'a> {
     pub fn report_linear_storage(&mut self, l: LocalId) {
         let local = &self.b.locals[l];
         let t = self.p.ty_str(local.ty);
-        self.report(Diag::error("E0511", local.span, format!("`{t}` would store linear values")).note("collections may drop their elements, so linear values cannot be kept in them; use `Option`, a tuple or a struct"));
+        self.report(Diag::error("E0511", local.span, format!("`{t}` can be copied, so two copies could finish the same linear value")).note("keep the value where one owner finishes it: in a struct, a `Vec`, a `Map` or a `Box`, or in `Slots` and hand out its key"));
     }
     pub fn report_single_use(&mut self, e: ExprId) {
         self.report(Diag::error("E0512", self.span(e), "this closure moves what it captured, so it can run only once").note("it is expected to run any number of times here: copy what it needs inside the closure, or take a `once fn`"));
@@ -619,7 +650,7 @@ impl<'a> Checker<'a> {
     fn ends_with_its_call(&self, h: LocalId) -> bool {
         self.sig.is_some_and(|s| matches!(s.c, Some(CFn::Called { .. }))) && self.alloc_handlers.first() == Some(&h)
     }
-    fn is_alloc_handler(&self, h: LocalId) -> bool {
+    pub fn is_alloc_handler(&self, h: LocalId) -> bool {
         self.alloc_handlers.contains(&h)
     }
     fn label_regions(&mut self, mut d: Diag, foreign: u32) -> Diag {
@@ -707,6 +738,10 @@ impl<'a> Checker<'a> {
         let t = self.p.ty_str(t);
         self.report(Diag::error("E0509", self.span(e), format!("this `{t}` is linear and must not be dropped")).note("bind it and consume it: pass it on with `move`, or take it apart with a pattern"));
     }
+    pub fn report_hidden(&mut self, e: ExprId) {
+        let t = self.p.ty_str(self.ty(e));
+        self.report(Diag::error("E0509", self.span(e), format!("this `{t}` is linear, and behind a trait nobody would know that it must be finished")).note("only values that may be dropped can be put behind a trait"));
+    }
     pub fn report_ignored(&mut self, span: Span, t: Ty) {
         let t = self.p.ty_str(t);
         self.report(Diag::error("E0509", span, format!("`_` would drop a linear `{t}`")).note("bind it to a name and consume it"));
@@ -727,7 +762,9 @@ impl<'a> Checker<'a> {
     pub fn report_lost_operand(&mut self, op: &Operand, span: Span) {
         let t = self.p.ty_str(op.ty);
         let at = self.span(op.expr);
-        self.report(Diag::error("E0508", span, format!("leaving here loses a linear `{t}`")).label(at, "already evaluated for the call around it").note("evaluate the part that can leave first, with its own `let`"));
+        let d = Diag::error("E0508", span, format!("leaving here loses a linear `{t}`"));
+        let looped = self.b.exprs.iter().any(|x| matches!(x.kind, ExprKind::For { iter, .. } if iter == op.expr));
+        self.report(if looped { d.label(at, "the loop takes everything out of it").note("a loop over linear values runs to its end: finish the rest in the loop too, and leave after it") } else { d.label(at, "already evaluated for the call around it").note("evaluate the part that can leave first, with its own `let`") });
     }
     fn consumed(&mut self, t: Ty, path: Path, done: Set) -> bool {
         if self.s.sets.get(done).iter().any(|d| self.s.tokens.paths[*d as usize].covers(path)) {
@@ -768,6 +805,9 @@ impl<'a> Checker<'a> {
         self.report(d.note(format!("consume `{name}` on this path too, or right after creating it write `defer` with the call that consumes it")));
     }
     pub fn check_held_across_yield(&mut self, span: Span) {
+        if self.is_run_to_its_end() {
+            return;
+        }
         for l in self.linears.clone() {
             let done = self.s.state.cells[l.0 as usize].done;
             let local = &self.b.locals[l];
@@ -794,14 +834,13 @@ impl<'a> Checker<'a> {
         self.s.tokens.ensure_root(handed_out as u32);
         self.s.state.declare(handed_out, Cell::default());
         self.holders.push(handed_out as u32);
-        for l in &self.b.params {
-            let local = &self.b.locals[*l];
-            if local.kind == LocalKind::Param(Mode::Move) && self.is_linear(local.ty) {
-                let name = self.root_text(l.0);
-                let d = Diag::error("E0508", local.span, format!("a generator cannot take over `{name}`, which is linear"));
-                self.report(d.note(format!("an iterator that is never started, or not run to its end, would lose it: take `{name}` as a plain or `mut` parameter, and consume it after the loop")));
-            }
-        }
+    }
+    fn is_run_to_its_end(&mut self) -> bool {
+        let Some(item) = self.sig.and_then(|s| s.generator) else {
+            return false;
+        };
+        let taken = self.b.params.iter().map(|l| &self.b.locals[*l]).filter(|l| l.kind == LocalKind::Param(Mode::Move)).map(|l| l.ty);
+        taken.chain([item]).collect::<Vec<_>>().into_iter().any(|t| self.is_linear(t))
     }
     pub fn check_overwritten(&mut self, pl: &Place, e: ExprId, span: Span) {
         if pl.root == NOWHERE || !self.is_body_local(pl.root) {
@@ -872,6 +911,8 @@ impl<'a> Checker<'a> {
         }
     }
 }
+
+const KEEPS_CAPTURED: &str = "a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)";
 
 fn how_it_runs(overlap: Callbacks) -> &'static str {
     if overlap == Callbacks::Parallel { "it runs on several threads at once" } else { "several runs of it overlap" }

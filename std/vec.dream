@@ -25,12 +25,14 @@ pub struct Vec<T> {
 
 impl<T> Vec<T> {
     @inline
+    @never_loses("T")
     pub fn new() -> Vec<T>
         ensures result.len == 0
         ensures result.cap == 0
     {
         Vec { ptr: dangling<T>(), len: 0, cap: 0 }
     }
+    @never_loses("T")
     pub fn with_capacity(cap: usize) -> Vec<T>
         needs Alloc
         ensures result.len == 0
@@ -50,6 +52,7 @@ impl<T> Vec<T> {
         self.len == 0
     }
     @noinline
+    @never_loses("T")
     fn grow_to(mut self, cap: usize)
         needs Alloc
         requires cap >= self.len
@@ -68,6 +71,7 @@ impl<T> Vec<T> {
     @lang("Vec.grow_for")
     @cold
     @noinline
+    @never_loses("T")
     fn grow_for(mut self, extra: usize)
         needs Alloc
         ensures self.len == old(self.len)
@@ -83,6 +87,7 @@ impl<T> Vec<T> {
         self.grow_to(max(max(wanted, self.cap *% 2), first))
     }
     @inline
+    @never_loses("T")
     pub fn reserve(mut self, extra: usize)
         needs Alloc
         ensures self.len == old(self.len)
@@ -104,6 +109,7 @@ impl<T> Vec<T> {
         self = move fit
     }
     @inline
+    @never_loses("T")
     pub fn push(mut self, move value: T)
         needs Alloc
         ensures self.len == old(self.len) + 1
@@ -114,6 +120,7 @@ impl<T> Vec<T> {
         self.len = n +% 1
     }
     @inline
+    @never_loses("T")
     pub fn pop(mut self) -> Option<T>
         ensures result is Some(_) implies self.len == old(self.len) - 1
     {
@@ -122,6 +129,7 @@ impl<T> Vec<T> {
         Some(self.ptr.add(self.len).load())
     }
     @checked
+    @never_loses("T")
     pub fn insert(mut self, index: usize, move value: T)
         needs Alloc
         requires index <= self.len
@@ -134,6 +142,7 @@ impl<T> Vec<T> {
         self.len +%= 1
     }
     @checked
+    @never_loses("T")
     pub fn remove(mut self, index: usize) -> T
         requires index < self.len
         ensures self.len == old(self.len) - 1
@@ -145,6 +154,7 @@ impl<T> Vec<T> {
         x
     }
     @checked
+    @never_loses("T")
     pub fn swap_remove(mut self, index: usize) -> T
         requires index < self.len
         ensures self.len == old(self.len) - 1
@@ -192,6 +202,7 @@ impl<T> Vec<T> {
         self.ptr.add(self.len).copy_from(self.ptr.add(from), n)
         self.len +%= n
     }
+    @never_loses("T")
     pub fn append(mut self, mut other: Vec<T>)
         needs Alloc
     {
@@ -276,6 +287,7 @@ impl<T> Vec<T> {
         }
     }
     @checked
+    @never_loses("T")
     pub fn split_off(mut self, at: usize) -> Vec<T>
         needs Alloc
         requires at <= self.len
@@ -287,6 +299,7 @@ impl<T> Vec<T> {
         rest
     }
     @checked
+    @never_loses("T")
     pub fn drain(mut self, from: usize, to: usize) -> Vec<T>
         needs Alloc
         requires from <= to
@@ -321,6 +334,7 @@ impl<T> Vec<T> {
         self.ptr.move_from(self.ptr.add(count), self.len)
     }
     @lang("Vec.into_iter")
+    @never_loses("T")
     pub fn into_iter(move self) -> Iter<T> {
         let (p, n) = (self.ptr, self.len)
         for i in 0..n
@@ -454,6 +468,7 @@ pub fn dispose_apart<T>(move value: T)
 
 @lang("Vec.with_len")
 @internal
+@never_loses("T")
 pub fn vec_with_len<T>(n: usize) -> Vec<T>
     needs Alloc
     ensures result.len == n

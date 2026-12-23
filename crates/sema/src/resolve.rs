@@ -58,9 +58,10 @@ pub fn match_ty(pat: Ty, t: Ty, binds: &mut [Ty]) -> bool {
         }
         (TyKind::View(a), TyKind::View(b)) => match_ty(a, b, binds),
         (TyKind::View(a), _) => match_ty(a, t, binds),
+        (TyKind::MutRef(a), TyKind::MutRef(b)) if a.is_lent_behind() != b.is_lent_behind() => false,
         (TyKind::Slice(a), TyKind::Slice(b)) | (TyKind::Ptr(a), TyKind::Ptr(b)) | (TyKind::MutRef(a), TyKind::MutRef(b)) => match_ty(a, b, binds),
         (TyKind::Array(a, n), TyKind::Array(b, m)) | (TyKind::Simd(a, n), TyKind::Simd(b, m)) => match_ty(a, b, binds) && match_ty(n, m, binds),
-        (TyKind::Tuple(a), TyKind::Tuple(b)) | (TyKind::ErrorSet(a), TyKind::ErrorSet(b)) => all(a, b, binds),
+        (TyKind::Tuple(a), TyKind::Tuple(b)) | (TyKind::ErrorSet(a), TyKind::ErrorSet(b)) | (TyKind::Any(a), TyKind::Any(b)) => all(a, b, binds),
         (TyKind::Adt(d, a), TyKind::Adt(e, b)) | (TyKind::Service(d, a), TyKind::Service(e, b)) => d == e && all(a, b, binds),
         (TyKind::Fn(f), TyKind::Fn(g)) => {
             f.kind == g.kind
@@ -89,6 +90,11 @@ pub fn find_impl(p: &Program, trait_: DefId, self_ty: Ty, args: Tys) -> Option<(
 
 pub fn find_impl_in(p: &Program, env: &[Bound], trait_: DefId, self_ty: Ty, args: Tys, depth: u32) -> Option<(DefId, Tys)> {
     const OPEN: u8 = flags::PARAM | flags::INFER;
+    if let TyKind::Any(any) = self_ty.kind()
+        && crate::any::has(p, any, trait_, args)
+    {
+        return None;
+    }
     let cacheable = !self_ty.has(OPEN) && args.iter().all(|a| !a.has(OPEN)) && env.iter().all(|b| b.ty.has(OPEN));
     let key = (trait_, self_ty, args);
     if cacheable && let Some(hit) = p.impl_cache.get(&key) {
@@ -185,6 +191,11 @@ pub fn asks_more(p: &Program, im: DefId) -> Option<Ty> {
 }
 
 pub fn builtin(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
+    if let TyKind::Any(any) = ty.kind()
+        && crate::any::holds(p, any, t)
+    {
+        return true;
+    }
     let lang = |s: Symbol| p.lang.items.get(&s) == Some(&t.def);
     if lang(sym::COPY) {
         return is_copy_in(p, env, ty);
@@ -194,6 +205,9 @@ pub fn builtin(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
     }
     if lang(sym::PLAIN) {
         return plain(p, env, ty, 0).is_some();
+    }
+    if lang(sym::IS) {
+        return t.args.first().is_some_and(|is| normalize_in(p, env, ty) == normalize_in(p, env, *is));
     }
     if lang(sym::ITER) {
         return iter_item(p, env, ty).is_some_and(|i| t.args.first() == Some(&i));
@@ -300,6 +314,12 @@ pub fn find_handler(p: &Program, env: &[Bound], service: Ty, handler: Ty) -> Opt
 }
 
 pub fn assoc_type(p: &Program, env: &[Bound], of: Ty, trait_: DefId, args: Tys, name: Symbol) -> Option<Ty> {
+    let seen = if let TyKind::View(x) = of.kind() { x } else { of };
+    if let TyKind::Any(any) = seen.kind()
+        && let Some(t) = crate::any::assoc(p, any, trait_, args, name)
+    {
+        return Some(t);
+    }
     let (im, iargs) = find_impl_in(p, env, trait_, of, args, 0)?;
     p.impls[&im].assoc.iter().find(|a| a.0 == name).map(|a| a.1.subst(iargs))
 }
@@ -307,18 +327,40 @@ pub fn normalize(p: &Program, t: Ty) -> Ty {
     normalize_in(p, &[], t)
 }
 pub fn normalize_in(p: &Program, env: &[Bound], t: Ty) -> Ty {
-    if !t.has(flags::ASSOC | flags::VIEW) {
+    normalize_after(p, env, t, 0)
+}
+fn normalize_after(p: &Program, env: &[Bound], t: Ty, steps: u32) -> Ty {
+    if !t.has(flags::ASSOC | flags::VIEW) || steps > DEPTH {
         return t;
     }
-    let t = t.map(&mut |x| normalize_in(p, env, x));
+    let t = t.map(&mut |x| normalize_after(p, env, x, steps));
     match t.kind() {
         TyKind::View(x) if is_copy_in(p, env, x) => x,
-        TyKind::Assoc { of, trait_, args, name } => match assoc_type(p, env, of, trait_, args, name) {
-            Some(r) => normalize_in(p, env, r),
+        TyKind::Assoc { of, trait_, args, name } => match assoc_type(p, env, of, trait_, args, name).or_else(|| stated(p, env, t)) {
+            Some(r) => normalize_after(p, env, r, steps + 1),
             None => t,
         },
         _ => t,
     }
+}
+
+pub fn stated(p: &Program, env: &[Bound], t: Ty) -> Option<Ty> {
+    let TyKind::Assoc { of, .. } = t.kind() else { return None };
+    let is = p.lang.items.get(&sym::IS).copied()?;
+    if let Some(b) = env.iter().find(|b| b.trait_.def == is && b.ty == t) {
+        return Some(b.trait_.args[0]);
+    }
+    let from = |ty: Ty, have: TraitRef| {
+        let known = p.traits.get(&have.def)?;
+        if known.equal.is_empty() && known.supers.is_empty() {
+            return None;
+        }
+        with_supers(p, ty, have).into_iter().find_map(|s| {
+            let full: Vec<Ty> = std::iter::once(ty).chain(s.args.iter().copied()).collect();
+            p.traits.get(&s.def)?.equal.iter().find(|e| e.ty.subst(&full) == t).map(|e| e.trait_.args[0].subst(&full))
+        })
+    };
+    env.iter().find_map(|b| from(b.ty, b.trait_)).or_else(|| promised(p, of).find_map(|b| from(of, b)))
 }
 
 pub fn is_copy(p: &Program, t: Ty) -> bool {
@@ -334,7 +376,7 @@ fn copyable(p: &Program, env: &[Bound], t: Ty, depth: u32) -> bool {
         TyKind::Array(x, _) => copyable(p, env, x, depth),
         TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().all(|x| copyable(p, env, *x, depth)),
         TyKind::Fn(f) => matches!(f.kind, FnKind::Many | FnKind::Address),
-        TyKind::MutRef(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Service(..) | TyKind::Infer(_) => false,
+        TyKind::MutRef(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Service(..) | TyKind::Any(_) | TyKind::Infer(_) => false,
         TyKind::Param(..) | TyKind::Assoc { .. } => copy.is_some_and(|c| in_env(p, env, t, TraitRef { def: c, args: &[] })),
         TyKind::Adt(d, args) => {
             let closed = !t.has(flags::PARAM | flags::INFER | flags::ASSOC);

@@ -1,0 +1,55 @@
+use std.io.Out
+
+struct App {
+    items: Vec<i64>
+}
+service Queue {
+    fn put(move item: Vec<i64>)
+    fn count() -> usize
+}
+fn captured_grows() -> move fn(i64) needs Alloc
+    needs Alloc
+{
+    var kept: Vec<i64> = []
+    move |x| kept.push(x)
+}
+fn captured_is_replaced() -> move fn(i64) needs Alloc
+    needs Alloc
+{
+    var kept: Vec<i64> = []
+    move |x| { kept = [x, x] }
+}
+fn another_alloc(f: move fn(mut App) needs Alloc, mut app: App) {
+    provide Alloc = Arena.new(4096)
+    f(mut app)
+}
+fn result_of_another_alloc(f: move fn(i64) -> Vec<i64> needs Alloc) -> Vec<i64> {
+    provide Alloc = Arena.new(4096)
+    f(2)
+}
+fn not_listed() -> move fn(i64)
+    needs Out
+{
+    move |x| Out.println("{x}")
+}
+fn no_such_service(f: move fn(i64) needs Out) {
+    f(1)
+}
+fn many(f: fn(i64) needs Out)
+    needs Out
+{
+    f(1)
+}
+fn hands_param_on() -> move fn(move Vec<i64>) needs Queue {
+    move |v| Queue.put(move v)
+}
+fn hands_new() -> move fn(i64) needs Alloc, Queue {
+    move |v| Queue.put([v])
+}
+fn hands_short(f: move fn(move Vec<i64>) needs Queue)
+    needs Queue
+{
+    provide Alloc = Arena.new(4096)
+    f([1, 2])
+}
+fn main() {}

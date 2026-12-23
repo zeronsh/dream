@@ -1,0 +1,47 @@
+trait Shape {
+    fn area(self) -> i64
+    fn name(self) -> str { "shape" }
+}
+
+struct Sq { a: i64 }
+struct Ci { r: i64, name: String }
+impl Shape for Sq { fn area(self) -> i64 { self.a * self.a } }
+
+impl Shape for Ci {
+    fn area(self) -> i64 { self.r * 3 }
+    fn name(self) -> str { self.name }
+}
+
+impl Shape for i64 { fn area(self) -> i64 { self } }
+
+trait Same { fn same(self, other: Self) -> bool }
+trait Make { fn make() -> Self }
+
+trait Items {
+    type Item
+    fn first(self) -> Self.Item
+}
+
+impl Same for i64 { fn same(self, other: i64) -> bool { self == other } }
+fn f(x: any Same) -> bool { x.same(x) }
+fn g(x: any Items) {}
+fn h(x: any Nothing) {}
+fn i(x: any Sq) {}
+fn j(x: any Copy) {}
+fn k(x: any Items<Item = i64> + Items<Item = u8>) {}
+fn l<T: Same>(x: T) {}
+fn m(x: any Same) { l(x) }
+fn n(x: any Make) {}
+
+impl Shape for any Shape {
+    fn area(self) -> i64 { 1 }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let a: any Shape = 5
+    let b: any Shape = "text"
+    let c: any Same = 5
+    Out.println("{a} {a:?} {a == b}")
+}

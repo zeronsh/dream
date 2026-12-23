@@ -1,0 +1,96 @@
+struct Pair {
+    names: Vec<usize>
+    counts: Vec<usize>
+    invariant names.len == counts.len
+}
+impl Pair {
+    fn place(mut self, i: usize) -> Option<mut usize> { self.counts.at_mut(i) }
+}
+struct World { all: Vec<Pair> }
+
+fn count(mut world: World, i: usize, j: usize) -> Option<mut usize> {
+    let pair = mut world.all.at_mut(i)?
+    let one = mut pair.place(j)?
+    Some(mut one)
+}
+fn evens(move xs: Iter<mut usize>) -> Iter<mut usize> from xs {
+    for mut x in xs {
+        if x % 2 == 0 { yield x }
+    }
+}
+fn first(move xs: Vec<mut usize>) -> Option<mut usize> from xs {
+    for mut x in move xs { return Some(mut x) }
+    None
+}
+fn lend(mut xs: [usize]) -> Vec<mut usize> from xs
+    needs Alloc
+{
+    xs.iter_mut().collect()
+}
+fn counts(mut world: World, least: usize) -> Iter<mut usize> from world
+    needs Alloc
+{
+    for mut pair in mut world.all {
+        if pair.names.len >= least {
+            for mut x in lend(mut pair.counts).into_iter() { yield x }
+        }
+    }
+}
+fn raise(mut world: World)
+    ensures world.all.len == old(world.all.len)
+{
+    for mut pair in mut world.all {
+        for mut x in mut pair.counts { x = x +% 1 }
+        for mut x in pair.counts.iter_mut() { x = x *% 2 }
+        if pair.counts.len > 0 { pair.counts[0] = 100 }
+    }
+}
+trait Command: Owned {
+    fn run(move self, mut on: World)
+        needs Alloc
+}
+trait Part: Owned {
+    fn copy(self) -> any Part
+        needs Alloc
+    fn show(self) -> String
+        needs Alloc
+}
+struct One<T> { value: T }
+impl<T: Owned + Clone + Display> Part for One<T> {
+    fn copy(self) -> any Part
+        needs Alloc
+    {
+        One { value: self.value.clone() }
+    }
+    fn show(self) -> String
+        needs Alloc
+    {
+        "one {self.value}"
+    }
+}
+fn copies(parts: Vec<any Part>) -> Vec<any Part>
+    needs Alloc
+{
+    parts.iter().map(|p| p.copy()).collect()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var world = World { all: [] }
+    for i in 0..3 {
+        let names: Vec<usize> = (0..i + 1).iter().collect()
+        let counts = names.clone()
+        world.all.push(Pair { move names, move counts })
+    }
+    raise(mut world)
+    if count(mut world, 2, 1) is Some(mut x) { x += 5 }
+    for mut x in counts(mut world, 2) { x += 1 }
+    for mut x in evens(world.all[2].counts.iter_mut()) { x = 0 }
+    if first(lend(mut world.all[0].counts)) is Some(mut x) { x = 7 }
+    for pair in world.all { Out.println("{pair.counts:?}") }
+    var parts: Vec<any Part> = [One { value: 3 }, One { value: "text".to_string() }]
+    let more = copies(parts)
+    parts.clear()
+    for p in more { Out.println(p.show()) }
+}

@@ -64,6 +64,7 @@ pub fn build(cx: &Cx, s: Shape, attrs: FuncAttrs) -> FnAbi {
 }
 fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
     let ret = cx.layout(s.ret);
+    let gives_a_place = s.ret.any(&mut |t| matches!(t.kind(), TyKind::MutRef(_)));
     let fallible = !matches!(s.errs.kind(), TyKind::ErrorSet([]));
     let errs = fallible.then(|| cx.layout(s.errs));
     let mut sig = Sig { conv, ..Sig::default() };
@@ -105,7 +106,7 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
             Pass::Pointer
         } else if mode != Mode::Mut || lay.zero() || lends {
             Pass::Value
-        } else if conv == Conv::Dream && lay.n() <= MAX_IN_OUT && used.0 + g + used.1 + f <= MAX_REGS {
+        } else if conv == Conv::Dream && !gives_a_place && lay.n() <= MAX_IN_OUT && used.0 + g + used.1 + f <= MAX_REGS {
             used = (used.0 + g, used.1 + f);
             outs.extend(lay.comps.iter().map(|c| c.ty));
             Pass::InOut
@@ -213,6 +214,26 @@ fn role(declared: Ty, is_steady: bool) -> Role {
 pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
     let n = cx.generic_count(k.def);
     match k.part {
+        Part::Behind => of(cx, InstKey { def: k.def, part: Part::Fn, args: intern_tys(&k.args[1..]) }),
+        Part::Handed => {
+            let TyKind::Fn(f) = k.args[0].kind() else { unreachable!() };
+            handed(cx, f.params, f.ret, f.fails, f.needs, &k.args[1..])
+        }
+        Part::Held { id, given } => {
+            let c = &cx.bodies.body(k.def).unwrap().closures[ClosureId(id)];
+            let (own, handlers) = k.args.split_at(k.args.len() - given as usize);
+            let own = intern_tys(own);
+            let locals = &cx.bodies.body(k.def).unwrap().locals;
+            let params: Vec<_> = c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, own))).collect();
+            let services: Vec<Ty> = c.given.iter().map(|g| cx.mono(g.0, own)).collect();
+            handed(cx, &params, cx.mono_in_closure(k.def, id, c.ret, own), &flat_errors(cx, &c.fails, own), &services, handlers)
+        }
+        Part::Fn if cx.dispatches(&k) => {
+            let sig = cx.p.sig(k.def);
+            let params: Vec<_> = sig.params.iter().enumerate().map(|(i, p)| (p.mode, cx.mono(p.ty, k.args), if i == 0 || matches!(p.ty.kind(), TyKind::Slice(_)) { Role::Lender } else { Role::Plain })).collect();
+            let needs: Vec<(Ty, Ty)> = cx.needs(k.def, k.args).into_iter().zip(k.args[n..].iter().copied()).collect();
+            build(cx, Shape { params: &params, ret: cx.mono_inside(k.def, sig.ret, k.args), errs: Ty::error_set(&fn_errors(cx, k.def, k.args)), needs: &needs }, FuncAttrs::default())
+        }
         Part::Fn | Part::Chained | Part::Named => {
             if cx.p.defs[k.def].kind == DefKind::Test {
                 let needs: Vec<(Ty, Ty)> = cx.needs(k.def, k.args).into_iter().zip(k.args[n..].iter().copied()).collect();
@@ -276,11 +297,10 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let params = vec![(Mode::Read, Ty::USIZE, Role::Plain); 2 + gets_code as usize];
             build(cx, Shape { params: &params, ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, cold: true, ..FuncAttrs::default() })
         }
-        Part::Disposal(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[cx.heap_record()] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
         Part::ItemCode => {
             let sig = cx.p.sig(k.def);
             let params: Vec<_> = sig.params.iter().map(|p| (p.mode, cx.mono(p.ty, k.args))).collect();
-            owned(cx, &params, cx.mono(sig.ret, k.args), &fn_errors(cx, k.def, k.args))
+            handed(cx, &params, cx.mono(sig.ret, k.args), &fn_errors(cx, k.def, k.args), &[], &[])
         }
         Part::Next | Part::State => {
             let ty = Ty::new(TyKind::Opaque(k.def, k.args));
@@ -344,6 +364,13 @@ pub fn owned(cx: &Cx, params: &[(Mode, Ty)], ret: Ty, errs: &[Ty]) -> FnAbi {
     let mut v = vec![(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)];
     v.extend(params.iter().map(|(m, t)| (*m, *t, Role::Plain)));
     build(cx, Shape { params: &v, ret, errs: Ty::error_set(errs), needs: &[] }, FuncAttrs::default())
+}
+
+fn handed(cx: &Cx, params: &[(Mode, Ty)], ret: Ty, errs: &[Ty], services: &[Ty], handlers: &[Ty]) -> FnAbi {
+    let mut v = vec![(Mode::Read, Ty::func(FnKind::Owned, &[], Ty::UNIT, &[], &[]), Role::Plain)];
+    v.extend(params.iter().map(|(m, t)| (*m, *t, Role::Plain)));
+    let needs: Vec<(Ty, Ty)> = services.iter().copied().zip(handlers.iter().copied()).collect();
+    build(cx, Shape { params: &v, ret, errs: Ty::error_set(errs), needs: &needs }, FuncAttrs::default())
 }
 
 pub fn of_system(cx: &Cx, params: usize) -> FnAbi {

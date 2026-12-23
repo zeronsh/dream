@@ -1,0 +1,58 @@
+struct Page { lines: Vec<str>, title: str }
+fn direct() needs Alloc, Out {
+    var page = Page { lines: [], title: "" }
+    {
+        let short = "abc".to_string()
+        var held = [mut page.title]
+        held[0] = short
+    }
+    Out.println(page.title)
+}
+fn of_a_vec() needs Alloc, Out {
+    var page = Page { lines: [], title: "" }
+    {
+        let short = "abc".to_string()
+        var held: Vec<mut Vec<str>> = [mut page.lines]
+        held[0].push(short)
+    }
+    Out.println("{page.lines:?}")
+}
+fn in_a_loop() needs Alloc, Out {
+    var page = Page { lines: [], title: "" }
+    {
+        let short = "abc".to_string()
+        var held: Vec<mut str> = [mut page.title]
+        for mut w in mut held { w = short }
+    }
+    Out.println(page.title)
+}
+fn of_a_part() needs Alloc, Out {
+    var page = Page { lines: [], title: "" }
+    {
+        let short = "abc".to_string()
+        var held: Vec<mut str> = [mut page.title]
+        let part = mut held[0..1]
+        part[0] = short
+    }
+    Out.println(page.title)
+}
+fn nested() needs Alloc, Out {
+    var page = Page { lines: [], title: "" }
+    {
+        let short = "abc".to_string()
+        var held: Vec<Vec<(mut str, i64)>> = [[(mut page.title, 1)]]
+        held[0][0].0 = short
+    }
+    Out.println(page.title)
+}
+fn by_a_name() needs Alloc, Out {
+    var page = Page { lines: [], title: "" }
+    {
+        let short = "abc".to_string()
+        var held = [mut page.lines]
+        let first = mut held[0]
+        first.push(short)
+    }
+    Out.println("{page.lines:?}")
+}
+fn main() {}

@@ -1,0 +1,32 @@
+error[E0504]: the result is a view behind a trait that is made here, and it ends with this function
+  --> tests/fail/a_view_behind_a_trait_outlives_its_value.dream:11:41
+   |
+11 | fn lent(s: view Sq) -> view any Shape { s }
+   |                                         ^ put behind the trait here
+   = a small value is handed over in registers and has no place of its own that a view could lead to: return the value itself behind the trait, or a view of a field that has the type `any ..`
+
+error[E0502]: `list` points into memory that no longer exists
+  --> tests/fail/a_view_behind_a_trait_outlives_its_value.dream:21:19
+   |
+19 |         list.push(c)
+   |         ------------
+   |         |         |
+   |         |         `list` points into `c` since here
+   |         `c` ends with this block
+20 |     }
+21 |     Out.println("{list.len}")
+   |                   ^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `seen` points into something that has changed
+  --> tests/fail/a_view_behind_a_trait_outlives_its_value.dream:25:19
+   |
+23 |     let seen: view any Shape = w
+   |                                - `seen` points into `w` since here
+24 |     w.a = 5.0
+   |     --------- `w` is overwritten here
+25 |     Out.println("{seen.area()}")
+   |                   ^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+3 errors; `dream explain E0504` tells more

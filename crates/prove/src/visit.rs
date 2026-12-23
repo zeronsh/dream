@@ -36,7 +36,7 @@ pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
         | ExprKind::Break { value: a, .. }
         | ExprKind::Propagate { call: a, .. }
         | ExprKind::PropagateResult { value: a, .. } => opt(a),
-        ExprKind::Is(a, p) => {
+        ExprKind::Is(a, _, p) => {
             opt(a);
             pat_exprs(b, p, &mut opt);
         }
@@ -118,7 +118,10 @@ pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
             b.expr_lists[invariants].iter().for_each(|x| opt(*x));
             opt(body)
         }
-        ExprKind::Closure(c) => opt(b.closures[c].body),
+        ExprKind::Closure(c) => {
+            b.closures[c].copies.iter().for_each(|x| opt(x.1));
+            opt(b.closures[c].body)
+        }
         _ => {}
     }
 }
@@ -163,6 +166,12 @@ pub enum Change {
     Elements,
     Contents,
     Field(u32),
+    ElementsOf(u32),
+}
+impl Change {
+    fn field(self) -> Option<u32> {
+        if let Change::Field(i) | Change::ElementsOf(i) = self { Some(i) } else { None }
+    }
 }
 #[derive(Default)]
 pub struct Changes {
@@ -180,11 +189,22 @@ pub fn place_root(b: &Body, e: ExprId) -> Option<(LocalId, Change)> {
         }
         ExprKind::Index(x, _) | ExprKind::Slice { base: x, .. } => {
             let (l, c) = place_root(b, x)?;
-            (l, if c == Change::Whole { Change::Elements } else { c })
+            (l, elements(b, x, c))
         }
-        ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::FromGhost, x) => place_root(b, x)?,
+        ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::FromGhost | Coercion::Behind, x) => place_root(b, x)?,
         _ => return None,
     })
+}
+fn elements(b: &Body, of: ExprId, c: Change) -> Change {
+    let mut of = of;
+    while let ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice, x) = b.exprs[of].kind {
+        of = x;
+    }
+    match (c, b.exprs[of].kind) {
+        (Change::Whole, _) => Change::Elements,
+        (Change::Field(i), ExprKind::Field(x, _)) if matches!(b.exprs[x].kind, ExprKind::Local(_)) => Change::ElementsOf(i),
+        _ => c,
+    }
 }
 fn fixed_length(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Slice(_) | TyKind::Array(..))
@@ -204,7 +224,10 @@ pub fn distinct(changes: impl IntoIterator<Item = (LocalId, Change)>) -> Vec<(Lo
             None => v.push((l, c)),
             Some(_) if v.iter().any(|x| x.0 == l && (x.1 == c || x.1 == Change::Whole)) => {}
             Some(i) if matches!((v[i].1, c), (Change::Contents, Change::Elements) | (Change::Elements, Change::Contents)) => v[i].1 = Change::Contents,
-            Some(_) if matches!(c, Change::Field(_)) && v.iter().filter(|x| x.0 == l).all(|x| matches!(x.1, Change::Field(_))) => v.push((l, c)),
+            Some(_) if c.field().is_some() && v.iter().filter(|x| x.0 == l).all(|x| x.1.field().is_some()) => match v.iter_mut().find(|x| x.0 == l && x.1.field() == c.field()) {
+                Some(x) => x.1 = Change::Field(c.field().unwrap()),
+                None => v.push((l, c)),
+            },
             Some(_) => {
                 v.retain(|x| x.0 != l);
                 v.push((l, Change::Whole));
@@ -241,7 +264,7 @@ impl Changes {
     }
     fn borrow(&mut self, b: &Body, p: PatId, source: ExprId, looped: bool) {
         let Some((l, c)) = place_root(b, source) else { return };
-        let c = if looped && c == Change::Whole { Change::Elements } else { c };
+        let c = if looped { elements(b, source, c) } else { c };
         let to = self.resolve(l, c);
         pat_nodes(b, p, &mut |q| {
             if let PatKind::Bind { local, .. } = b.pats[q].kind
@@ -301,7 +324,14 @@ impl Changes {
                     self.captured(b, c, &mut vec![]);
                 }
             }
-            ExprKind::Is(place, p) if b.steps(p) => self.note(b, place, false),
+            ExprKind::Is(scrut, mode, pat) if mode == Mode::Mut || b.steps(pat) => {
+                if b.steps(pat) {
+                    self.note(b, scrut, false);
+                }
+                if mode == Mode::Mut {
+                    self.borrow(b, pat, scrut, false);
+                }
+            }
             ExprKind::Match { scrut, mode: Mode::Mut, arms } => {
                 if b.arms[arms].iter().any(|a| b.steps(a.pat)) {
                     self.note(b, scrut, false);

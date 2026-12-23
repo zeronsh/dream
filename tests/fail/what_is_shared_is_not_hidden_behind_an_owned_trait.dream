@@ -1,0 +1,21 @@
+use std.lock.Lock
+
+trait Part: Owned { fn size(self) -> usize }
+trait Made { type Out: Owned
+    fn out(self) -> Self.Out }
+struct Held { words: Lock<Vec<String>> }
+struct One<T> { value: T }
+impl Part for Held { fn size(self) -> usize { 1 } }
+impl<T: Owned> Part for One<T> { fn size(self) -> usize { 1 } }
+
+fn hidden(move words: Lock<Vec<String>>) -> any Part
+    needs Alloc
+{
+    Held { move words }
+}
+fn made<T: Made>(x: T) -> any Part
+    needs Alloc
+{
+    One { value: x.out() }
+}
+fn main() {}

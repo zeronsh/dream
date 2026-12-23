@@ -1,0 +1,17 @@
+use std.io.Out
+struct Cell { n: u32, kids: Vec<u32> }
+fn main() needs Out, Alloc {
+    var v = [Cell { n: 1, kids: [] }, Cell { n: 2, kids: [] }]
+    let fixed = 3
+    let c = mut v[1]
+    v[0].n = 7
+    c.n += 1
+    let d = mut fixed
+    d += 1
+    let e = mut 5
+    let f = mut c.n + 1
+    let t = mut v[0]
+    v.push(Cell { n: 3, kids: [] })
+    t.n = 4
+    Out.println("{v[1].n}")
+}

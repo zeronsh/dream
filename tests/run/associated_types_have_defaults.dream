@@ -1,0 +1,56 @@
+trait Store {
+    type Key = usize
+    type Value = Vec<Self.Key>
+    fn first(self) -> Self.Key
+        needs Alloc
+    fn all(self) -> Self.Value
+        needs Alloc
+}
+struct Plain { at: usize }
+struct Named { name: String }
+impl Store for Plain {
+    fn first(self) -> usize { self.at }
+    fn all(self) -> Vec<usize>
+        needs Alloc
+    {
+        [self.at, self.at + 1]
+    }
+}
+impl Store for Named {
+    type Key = String
+    type Value = usize
+    fn first(self) -> String
+        needs Alloc
+    {
+        "{self.name}!"
+    }
+    fn all(self) -> usize { self.name.len }
+}
+trait Small: Store {}
+impl Small for Plain {}
+
+fn next<S: Store>(s: S) -> usize
+    needs Alloc
+{
+    s.first() + 1
+}
+fn sum<S: Small>(s: S) -> usize
+    needs Alloc
+{
+    s.all().iter().sum() + s.first()
+}
+fn shown<K: Display, S: Store<Key = K, Value = usize>>(s: S) -> String
+    needs Alloc
+{
+    "{s.first()} {s.all()}"
+}
+fn main()
+    needs Out, Alloc
+{
+    let plain = Plain { at: 3 }
+    Out.println("{next(plain)} {sum(plain)} {shown(Named { name: "abc".to_string() })}")
+    let mixed: Vec<any Store> = [Plain { at: 7 }, Plain { at: 9 }]
+    for m in mixed { Out.println("{m.first()} {m.all():?}") }
+    let other: any Store<Key = String, Value = usize> = Named { name: "xy".to_string() }
+    Out.println("{other.first()} {other.all()}")
+}

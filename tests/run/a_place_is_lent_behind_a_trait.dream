@@ -1,0 +1,72 @@
+trait Widget {
+    fn size(self) -> i64
+    fn grow(mut self, by: i64)
+}
+struct Label { width: i64 }
+struct Text { said: String }
+struct Rule {}
+impl Widget for Label {
+    fn size(self) -> i64 { self.width }
+    fn grow(mut self, by: i64) { self.width += by }
+}
+impl Widget for Text {
+    fn size(self) -> i64 { self.said.len as i64 }
+    fn grow(mut self, by: i64) {}
+}
+impl Widget for Rule {
+    fn size(self) -> i64 { 1 }
+    fn grow(mut self, by: i64) {}
+}
+
+struct Panel { left: Label, right: Label, name: Text, line: Rule, more: Vec<any Widget> }
+impl Panel {
+    fn all(mut self) -> Vec<mut any Widget> from self needs Alloc { [mut self.left, mut self.right, mut self.name, mut self.line] }
+    fn part(mut self, i: usize) -> mut any Widget from self {
+        if i == 0 { self.left } else if i == 1 { self.right } else if i == 2 { self.line } else { self.more[i - 3] }
+    }
+    fn find(mut self, size: i64) -> Option<mut any Widget> from self {
+        if self.left.width == size { Some(mut self.left) } else if self.right.width == size { Some(mut self.right) } else { None }
+    }
+}
+fn twice(mut w: any Widget) { w.grow(1); w.grow(1) }
+fn lent(mut a: Label, mut b: Text, first: bool) -> mut any Widget from (a, b) { if first { a } else { b } }
+fn wide(mut w: any Widget) -> mut any Widget from w { w }
+
+struct Names { one: str, both: (str, i64) }
+impl Names {
+    fn first(mut self) -> Option<mut str> from self { Some(mut self.one) }
+    fn pair(mut self) -> Option<mut (str, i64)> from self { Some(mut self.both) }
+}
+
+fn main() needs Out, Alloc {
+    var one = Label { width: 1 }
+    let w: mut any Widget = mut one
+    w.grow(5)
+    twice(mut w)
+    Out.println("{one.width}")
+    var p = Panel { left: Label { width: 10 }, right: Label { width: 20 }, name: Text { said: "abc" }, line: Rule {}, more: [Label { width: 30 }, Rule {}] }
+    for i in 0..5 {
+        p.part(i).grow(1)
+        twice(mut p.part(i))
+    }
+    for mut w in p.all() { w.grow(100) }
+    if p.find(123) is Some(mut w) { w.grow(1000) }
+    p.right.grow(7)
+    for mut w in mut p.more { w.grow(1) }
+    let last = mut p.part(3)
+    last.grow(2)
+    var sum = 0
+    for w in p.all() { sum += w.size() }
+    Out.println("{p.left.width} {p.right.width} {p.more[0].size()} {sum}")
+    var t = Text { said: "four" }
+    lent(mut one, mut t, true).grow(1)
+    lent(mut one, mut t, false).grow(1)
+    wide(mut one).grow(1)
+    Out.println("{one.width} {lent(mut one, mut t, false).size()}")
+    for mut n in [mut p.left.width, mut one.width] { n = 0 }
+    Out.println("{p.left.width} {one.width}")
+    var names = Names { one: "a", both: ("b", 1) }
+    if names.first() is Some(mut s) { s = "z" }
+    if names.pair() is Some(mut s) { s.1 += 1 }
+    Out.println("{names.one} {names.both:?}")
+}

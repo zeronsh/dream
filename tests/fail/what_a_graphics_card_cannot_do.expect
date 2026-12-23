@@ -7,7 +7,7 @@ error[E0911]: this function runs on the graphics card, but calls `what_a_graphic
 6 | @shader.kernel(64)
   | ------------------ the function for the graphics card
 
-error[E0911]: this function runs on the graphics card, but takes the address of a function
+error[E0911]: this function runs on the graphics card, but uses `data0`, which holds addresses of memory a graphics card does not see
   --> tests/fail/what_a_graphics_card_cannot_do.dream:14:66
    |
 12 | @shader.kernel(64)

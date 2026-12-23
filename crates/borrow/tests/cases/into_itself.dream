@@ -133,6 +133,15 @@ needs Alloc
 {
     var l = Line { buf: move s, part: "" }
     l.part = l.buf[0..1]
+    let f = move || size(l)
+    f()
+}
+fn size(l: Line) -> usize { l.part.len + l.buf.len }
+fn moved_only_what_is_read(move s: String) -> usize
+needs Alloc
+{
+    var l = Line { buf: move s, part: "" }
+    l.part = l.buf[0..1]
     let f = move || l.part.len
     f()
 }

@@ -1,0 +1,43 @@
+use std.refs.Ref
+
+struct Letters { all: Vec<Vec<u8>> }
+
+trait Source {
+    fn take(self) -> Vec<u8>?
+        needs Alloc
+}
+
+trait Lender {
+    fn take_one(self) -> Vec<u8>? from self
+        needs Alloc
+}
+
+impl Source for Ref<Letters> {
+    fn take(self) -> Vec<u8>?
+        needs Alloc
+    {
+        if self.all.len > 0 { Some(self.all[0].clone()) } else { None }
+    }
+}
+
+impl Lender for Ref<Letters> {
+    fn take_one(self) -> Vec<u8>?
+        needs Alloc
+    {
+        if self.all.len > 0 { Some(self.all[0].clone()) } else { None }
+    }
+}
+
+fn all<T: Source>(source: T, mut out: Vec<Vec<u8>>)
+    needs Alloc
+{
+    if source.take() is Some(x) { out.push(move x) }
+}
+
+fn lent<T: Lender>(source: T, mut out: Vec<Vec<u8>>)
+    needs Alloc
+{
+    if source.take_one() is Some(x) { out.push(move x) }
+}
+
+fn main() {}

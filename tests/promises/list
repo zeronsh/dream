@@ -300,16 +300,83 @@ never_loses actor.mail.Mailbox<M>.receive M by packages/actor/src/actor/mail.dre
 never_loses actor.mail.Mailbox<M>.send M by packages/actor/src/actor/mail.dream
 never_loses actor.mail.Mailbox<M>.serve M by packages/actor/src/actor/mail.dream
 never_loses actor.mail.Mailbox<M>.take_first M by packages/actor/src/actor/mail.dream
+never_loses std.box.Box<T>.contents_mut T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.box.Box<T>.new T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.box.Box<T>.unbox T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.btree.BTree<K, V>.change V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.btree.BTree<K, V>.each_mut V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.btree.BTree<K, V>.get_mut V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.btree.BTree<K, V>.insert V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.btree.BTree<K, V>.into_iter V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.btree.BTree<K, V>.new V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.btree.BTree<K, V>.pop_first V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.btree.BTree<K, V>.pop_last V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.btree.BTree<K, V>.remove V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.collections.Deque<T>.change T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.collections.Deque<T>.into_iter T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.collections.Deque<T>.new T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.collections.Deque<T>.pop_back T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.collections.Deque<T>.pop_front T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.collections.Deque<T>.push_back T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.collections.Deque<T>.push_front T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.collections.Slab<T>.change T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.collections.Slab<T>.insert T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.collections.Slab<T>.remove T by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.cores.each T by tests/std/cores_linear.dream
 never_loses std.cores.spawn T E by tests/std/cores_linear.dream
 never_loses std.cores.wait T E by tests/std/cores_linear.dream
 never_loses std.cores.within T by tests/std/cores_linear.dream
+never_loses std.lock.Lock<T>.change T R by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.lock.Lock<T>.change_when T R by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.lock.Lock<T>.change_within T R by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.lock.Lock<T>.end T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.lock.Lock<T>.held T R by std/lock.dream
+never_loses std.lock.Lock<T>.new T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.lock.Lock<T>.read T R by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.lock.Lock<T>.try_change T R by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.lock.during R by std/lock.dream
+never_loses std.map.Map<K, V>.change V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.map.Map<K, V>.each_mut V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.map.Map<K, V>.get_mut V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.map.Map<K, V>.insert V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.map.Map<K, V>.into_iter V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.map.Map<K, V>.new V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.map.Map<K, V>.remove V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.map.Map<K, V>.reserve V by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.map.Map<K, V>.with_capacity V by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.mem.replace T by tests/run/promises/linear_values_come_out_once.dream
 never_loses std.mem.swap T by tests/run/promises/linear_values_come_out_once.dream
+never_loses std.refs.Slots<T>.get_mut T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.refs.Slots<T>.insert T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.refs.Slots<T>.remove T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.slice.[T; N].into_iter T by tests/run/arrays_hand_over_their_values.dream
+never_loses std.slice.[T].swap T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.sort.[T].partition T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.sort.[T].select T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.sort.[T].sort T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.sort.[T].sort_by T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.sort.[T].sort_by_key T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.sort.[T].sort_unstable T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.sort.[T].sort_unstable_by T by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.task.Io.each T by tests/run/promises/linear_values_come_out_once.dream
 never_loses std.task.Io.spawn T E by tests/run/promises/linear_values_come_out_once.dream
 never_loses std.task.Io.wait T E by tests/run/promises/linear_values_come_out_once.dream
 never_loses std.task.Io.within T by tests/run/promises/linear_values_come_out_once.dream
+never_loses std.vec.Vec<T>.append T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.Vec<T>.drain T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.Vec<T>.grow_for T by std/vec.dream
+never_loses std.vec.Vec<T>.grow_to T by std/vec.dream
+never_loses std.vec.Vec<T>.insert T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.Vec<T>.into_iter T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.Vec<T>.new T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.Vec<T>.pop T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.Vec<T>.push T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.Vec<T>.remove T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.Vec<T>.reserve T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.Vec<T>.split_off T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.Vec<T>.swap_remove T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.Vec<T>.with_capacity T by tests/run/promises/linear_values_in_collections_come_out_once.dream
+never_loses std.vec.vec_with_len T by std/vec.dream
 open std.alloc.Fixed.used by std/alloc.dream
 open std.fonts.Font.number by std/fonts.dream
 overlapping actor.host_actors by packages/actor/src/actor.dream
@@ -387,6 +454,7 @@ sealed std.bare.Bell by examples/kernel/main.dream
 sealed std.bare.Guards by tests/bare/plain.dream
 sealed std.bare.Held by tests/bare/handlers.dream, tests/fail/on_x86_64-none/values.dream
 sealed std.bare.Lines by examples/kernel/pc.dream
+sealed std.box.Box by tests/run/boxes.dream
 sealed std.btree.BTree by std/btree.dream, tests/run/collection_models.dream
 sealed std.c.CStr by tests/foreign/zlib.dream
 sealed std.c.Callback by tests/foreign/expat.dream
@@ -524,6 +592,7 @@ sealed std.task.TaskIo by std/task.dream
 sealed std.task.Tasks by std/task.dream
 sealed std.task.Timer by std/task.dream
 sealed std.thread.Threads by std/thread.dream
+sealed std.types.TypeId by tests/run/type_identity_and_downcasts.dream
 sealed std.vec.Vec by tests/run/promises/vec_and_iterators_as_proven.dream, tests/run/collection_models.dream
 sealed std.vulkan.Buffer by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed std.vulkan.Commands by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream

@@ -1,0 +1,82 @@
+use std.mem.swap
+trait Mark { fn mark(mut self from name, name: str) }
+impl Mark for Vec<mut str> { fn mark(mut self from name, name: str) { for mut w in mut self { w = name } } }
+fn fill(mut list: Vec<mut str> from x, x: str) { for mut w in mut list { w = x } }
+fn fill_one(mut one: (mut str, i64) from x, x: str) { one.0 = x }
+fn take(move list: Vec<mut str> from x, x: str) { for mut w in move list { w = x } }
+fn its_own(mut pair: (mut str, str) from pair) { pair.0 = pair.1 }
+fn each(move all: Iter<mut str> from x, x: str) { for mut w in move all { w = x } }
+fn run(mut list: Vec<mut str>, f: fn(mut Vec<mut str>)) { f(mut list) }
+
+fn filled() needs Alloc, Out {
+    var last = ""
+    {
+        let short = "abc".to_string()
+        var held: Vec<mut str> = [mut last]
+        fill(mut held, short)
+    }
+    Out.println(last)
+}
+fn one() needs Alloc, Out {
+    var last = ""
+    {
+        let short = "abc".to_string()
+        var held = (mut last, 1)
+        fill_one(mut held, short)
+    }
+    Out.println(last)
+}
+fn taken() needs Alloc, Out {
+    var last = ""
+    {
+        let short = "abc".to_string()
+        take([mut last], short)
+    }
+    Out.println(last)
+}
+fn moved_within() needs Alloc, Out {
+    var last = ""
+    {
+        let short = "abc".to_string()
+        var held: (mut str, str) = (mut last, short)
+        its_own(mut held)
+    }
+    Out.println(last)
+}
+fn by_a_trait() needs Alloc, Out {
+    var last = ""
+    {
+        let short = "abc".to_string()
+        var held: Vec<mut str> = [mut last]
+        held.mark(short)
+    }
+    Out.println(last)
+}
+fn by_an_iterator() needs Alloc, Out {
+    var all = ["x"]
+    {
+        let short = "abc".to_string()
+        each(all.iter_mut(), short)
+    }
+    Out.println("{all:?}")
+}
+fn by_a_callback() needs Alloc, Out {
+    var last = ""
+    {
+        let short = "abc".to_string()
+        var held: Vec<mut str> = [mut last]
+        run(mut held, |mut list| { for mut w in mut list { w = short } })
+    }
+    Out.println(last)
+}
+fn swapped() needs Alloc, Out {
+    var last = ""
+    {
+        let short = "abc".to_string()
+        var other: str = short
+        var held = [mut last, mut other]
+        swap(mut held[0], mut held[1])
+    }
+    Out.println(last)
+}
+fn main() {}

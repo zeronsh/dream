@@ -282,7 +282,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.guard_locals(a, out);
                 self.guard_locals(b, out);
             }
-            ExprKind::Is(_, p) => self.pattern_locals(p, out),
+            ExprKind::Is(_, _, p) => self.pattern_locals(p, out),
             _ => {}
         }
     }

@@ -101,10 +101,17 @@ fn e0500_closed_and_deferred() {
     close(move h)
 }
 
-fn e0511_kept_in_vec()
+fn e0508_kept_in_vec()
     needs Alloc
 {
     let v: Vec<Handle> = []
+}
+
+fn emptied_vec()
+    needs Alloc
+{
+    let v: Vec<Handle> = [open(1), open(2)]
+    for h in move v { close(move h) }
 }
 
 fn e0508_option_forgotten() {
@@ -336,8 +343,15 @@ fn e0521_or() {
     close(Some(open(1)).or(open(2)))
 }
 
-fn e0521_iterator(n: u32) {
+fn all_of_an_iterator(n: u32) {
     for h in std_once(open(n)) { close(move h) }
+}
+
+fn e0508_an_iterator_left_early(n: u32) {
+    for h in std_once(open(n)) {
+        close(move h)
+        break
+    }
 }
 
 fn std_once<T>(move x: T) -> Iter<T> { yield x }
@@ -413,6 +427,13 @@ fn held_back<T>(ids: [u32], make: fn(u32) -> T) -> Iter<T> {
     }
 }
 
-fn e0521_held_while_paused(ids: [u32]) {
+fn held_while_paused(ids: [u32]) {
     for h in held_back(ids, |id| open(id)) { close(move h) }
+}
+
+fn e0508_left_while_one_is_held(ids: [u32]) {
+    for h in held_back(ids, |id| open(id)) {
+        close(move h)
+        if ids.len > 3 { return }
+    }
 }

@@ -79,7 +79,7 @@ impl Checker<'_> {
                     self.forget_unmatched(b, holds);
                 }
             }
-            ExprKind::Is(_, pat) if !holds => {
+            ExprKind::Is(_, _, pat) if !holds => {
                 let whole = self.b.pats[pat].span;
                 for l in self.linears.clone() {
                     let span = self.b.locals[l].span;

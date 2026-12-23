@@ -10,7 +10,7 @@ error[E0254]: `text` is not a `mut` parameter, so nothing can be stored in it
   |
 7 | fn size(text: str from text) -> usize { text.len }
   |                        ^^^^
-  = `from` tells where the views in the result or in a `mut` parameter come from
+  = `from` tells where the views come from that the result, a `mut` parameter or something shared such as a `Channel` holds
 
 error[E0254]: there is no parameter `text`
  --> tests/fail/codes/E0254.dream:9:48

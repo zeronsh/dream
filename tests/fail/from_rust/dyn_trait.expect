@@ -1,7 +1,9 @@
-error[E0025]: there is no `dyn`: a function that takes any `Shape` is generic, `fn name<T: Shape>(x: T)`
+error[E0025]: there is no `dyn`: the type of a value that can be any `Shape` is written `any Shape`
  --> tests/fail/from_rust/dyn_trait.dream:5:16
   |
 5 | fn show(s: Box<dyn Shape>) -> f64 {
   |                ^^^
+  = a function that is compiled for each type is generic: `fn name<T: Shape>(x: T)`
+  = try: fn show(s: Box<any Shape>) -> f64 {
 
 1 error; `dream explain E0025` tells more

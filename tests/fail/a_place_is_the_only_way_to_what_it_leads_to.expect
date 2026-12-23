@@ -1,0 +1,98 @@
+error[E0502]: `x` points into something that has changed
+  --> tests/fail/a_place_is_the_only_way_to_what_it_leads_to.dream:14:9
+   |
+12 |     if h.find(3) is Some(mut x) {
+   |        - `x` borrows `h` exclusively here
+13 |         if h.find(3) is Some(mut y) { y.a = 1 }
+   |            - `find` may change `h` here
+14 |         x.a = 2
+   |         ^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `p` points into something that has changed
+  --> tests/fail/a_place_is_the_only_way_to_what_it_leads_to.dream:21:8
+   |
+18 |     let o = h.find(3)
+   |             - `p` borrows `h` exclusively here
+19 |     let p = o
+20 |     h.cells.clear()
+   |     ------- `clear` may change `h` here
+21 |     if p is Some(x) { assert x.a == 3 }
+   |        ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0507]: `h` cannot be changed
+  --> tests/fail/a_place_is_the_only_way_to_what_it_leads_to.dream:23:22
+   |
+23 | fn k(h: Holder) { if h.find(3) is Some(mut x) { x.a = 2 } }
+   |      -               ^
+   |      |
+   |      a plain parameter is read-only; declare it `mut h`
+
+error[E0507]: `x.a` cannot be changed
+  --> tests/fail/a_place_is_the_only_way_to_what_it_leads_to.dream:24:49
+   |
+24 | fn l(mut h: Holder) { if h.find(3) is Some(x) { x.a = 2 } }
+   |                                            -    ^^^
+   |                                            |
+   |                                            bound by this pattern; write `mut x` in it to change it
+   = try: fn l(mut h: Holder) { if h.find(3) is Some(mut x) { x.a = 2 } }
+
+error[E0504]: the result would point into `x`, which ends here
+  --> tests/fail/a_place_is_the_only_way_to_what_it_leads_to.dream:25:40
+   |
+25 | fn m() -> Option<mut i64> { var x = 3; Some(mut x) }
+   |                                 -      ^^^^^^^^^^^
+   |                                 |               |
+   |                                 |               borrowed here
+   |                                 local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0503]: `h.cells[0]` changes while the expression around it is still being evaluated
+  --> tests/fail/a_place_is_the_only_way_to_what_it_leads_to.dream:26:52
+   |
+26 | fn n(mut h: Holder) -> (mut Cell, mut Cell) { (mut h.cells[0], mut h.cells[1]) }
+   |                                                    ^^^^^^^^^^      ------- `h.cells[0]` is used directly here, which ends the exclusive borrow
+   |                                                    |
+   |                                                    `h.cells[0]` borrows `h.cells[0]` exclusively here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0503]: `v` changes while the expression around it is still being evaluated
+  --> tests/fail/a_place_is_the_only_way_to_what_it_leads_to.dream:27:86
+   |
+27 | fn p(mut h: Holder) needs Alloc { var v: Vec<mut Cell> = []; v.push(mut h.cells[0]); v.push(mut h.cells[0]) }
+   |                                                                         ----------   ^          ------- `h.cells[0]` is used directly here, which ends the exclusive borrow
+   |                                                                         |
+   |                                                                         `v` borrows `h.cells[0]` exclusively here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0502]: `q` points into something that has changed
+  --> tests/fail/a_place_is_the_only_way_to_what_it_leads_to.dream:32:5
+   |
+30 |     var q = part(mut a)
+   |                      - `q` borrows `a` exclusively here
+31 |     var r = part(mut a)
+   |                      - `part` may change `a` here
+32 |     q[0] = 1
+   |     ^^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `q` is no longer the only access to what it borrows
+  --> tests/fail/a_place_is_the_only_way_to_what_it_leads_to.dream:37:12
+   |
+35 |     let q = part(mut a)
+   |                      - `q` borrows `a` exclusively here
+36 |     a[0] = 5
+   |     - `a` is used directly here, which ends the exclusive borrow
+37 |     assert q[0] == 1 }
+   |            ^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0507]: `xs` cannot be changed
+  --> tests/fail/a_place_is_the_only_way_to_what_it_leads_to.dream:41:29
+   |
+41 | fn q4(xs: [i64]) { part(mut xs)[0] = 1 }
+   |                             ^^
+   = it is a read-only view of something else
+
+10 errors; `dream explain E0502` tells more

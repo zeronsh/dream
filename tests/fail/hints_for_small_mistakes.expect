@@ -1,43 +1,36 @@
-error[E0205]: this value is only borrowed, it cannot be changed here
-  --> tests/fail/hints_for_small_mistakes.dream:13:22
-   |
-13 |     if o is Some(mut f) { f += 1 }
-   |                      ^
-   = use `match mut value { .. }`, or `for mut x in mut value` for a loop, to change what is matched
-
 error[E0202]: missing fields `from`, `to` of `Range`
-  --> tests/fail/hints_for_small_mistakes.dream:14:13
+  --> tests/fail/hints_for_small_mistakes.dream:13:13
    |
-14 |     let q = Range { start: 1, end: 2 }
+13 |     let q = Range { start: 1, end: 2 }
    |             ^^^^^
    = this name is a case of the enum `Op` here
 
 error[E0112]: `Range` has no field `start`
-  --> tests/fail/hints_for_small_mistakes.dream:14:21
+  --> tests/fail/hints_for_small_mistakes.dream:13:21
    |
-14 |     let q = Range { start: 1, end: 2 }
+13 |     let q = Range { start: 1, end: 2 }
    |                     ^^^^^
    = this name is a case of the enum `Op` here
 
 error[E0112]: `Range` has no field `end`
-  --> tests/fail/hints_for_small_mistakes.dream:14:31
+  --> tests/fail/hints_for_small_mistakes.dream:13:31
    |
-14 |     let q = Range { start: 1, end: 2 }
+13 |     let q = Range { start: 1, end: 2 }
    |                               ^^^
    = this name is a case of the enum `Op` here
 
 error[E0204]: `({integer}, {integer})` is not a function
-  --> tests/fail/hints_for_small_mistakes.dream:15:14
+  --> tests/fail/hints_for_small_mistakes.dream:14:14
    |
-15 |     let a = [(1, 2)(3, 4)]
+14 |     let a = [(1, 2)(3, 4)]
    |              ^^^^^^
    = two tuples in a row need a `,` between them
 
 error[E0240]: `Name` does not implement `Copy`
-  --> tests/fail/hints_for_small_mistakes.dream:17:13
+  --> tests/fail/hints_for_small_mistakes.dream:16:13
    |
-17 |     let m = same(n)
+16 |     let m = same(n)
    |             ^^^^
    = it owns what it holds, so it is never copied: a function that keeps or returns its `T` takes it as `move x: T`, and is called with `move`
 
-6 errors; `dream explain E0205` tells more
+5 errors; `dream explain E0202` tells more

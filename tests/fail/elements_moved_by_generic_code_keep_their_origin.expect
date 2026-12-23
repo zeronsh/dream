@@ -1,0 +1,148 @@
+error[E0502]: `out` points into memory that no longer exists
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:17:5
+   |
+10 |         provide Alloc = Arena(4096)
+   |                         ----------- the memory belongs to this `provide` block
+...
+15 |         while t.mine.pop() is Some(x) { out.push(move x) }
+   |         -------------------------------------------------- `the block's memory` ends with this block
+16 |     }
+17 |     out
+   |     ^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:17:5
+   |
+10 |         provide Alloc = Arena(4096)
+   |                         ----------- the block's memory comes from here
+...
+17 |     out
+   |     ^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0502]: `got` points into memory that no longer exists
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:29:5
+   |
+25 |         provide Alloc = Arena(4096)
+   |                         ----------- the memory belongs to this `provide` block
+26 |         var rows: Vec<Vec<i64>> = [[1], [2]]
+27 |         got = first(mut rows, [])
+   |         ------------------------- `the block's memory` ends with this block
+28 |     }
+29 |     got
+   |     ^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:29:5
+   |
+25 |         provide Alloc = Arena(4096)
+   |                         ----------- the block's memory comes from here
+...
+29 |     got
+   |     ^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result would point into `text`, which ends here
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:39:5
+   |
+34 |     let text = "abc".to_string()
+   |         ---- local variable
+35 |     var rows: Vec<str> = ["a", "b"]
+36 |     rows[1] = text
+   |               ---- borrowed here
+...
+39 |     a
+   |     ^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `text`, which ends here
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:50:5
+   |
+44 |     let text = "abc".to_string()
+   |         ---- local variable
+...
+47 |     rows.push(text)
+   |               ---- borrowed here
+...
+50 |     more[0]
+   |     ^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0253]: a borrow can only be stored in a handler, for as long as its `provide` lasts
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:63:33
+   |
+63 |         var l = Lent { all: mut rows, own: [] }
+   |                                 ^^^^
+   = write `provide .. = Lent { .. }`, or pass the value down as a `mut` argument
+
+error[E0502]: `keep` points into memory that no longer exists
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:79:5
+   |
+75 |         provide Alloc = Arena(4096)
+   |                         ----------- the memory belongs to this `provide` block
+76 |         var rows: Vec<Vec<i64>> = [[1], [2]]
+77 |         swapped(mut rows, mut keep)
+   |         --------------------------- `the block's memory` ends with this block
+78 |     }
+79 |     keep
+   |     ^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:79:5
+   |
+75 |         provide Alloc = Arena(4096)
+   |                         ----------- the block's memory comes from here
+...
+79 |     keep
+   |     ^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0519]: `swapped4` may grow or free the memory of `keep`, but it is from the `Alloc` around the current one
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:91:32
+   |
+89 |         provide Alloc = Arena(4096)
+   |                         ----------- the current `Alloc`
+90 |         var rows: Vec<Vec<i64>> = [[1], [2]]
+91 |         swapped4(mut rows, mut keep)
+   |                                ^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `keep` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `keep` points into memory that no longer exists
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:93:5
+   |
+89 |         provide Alloc = Arena(4096)
+   |                         ----------- the memory belongs to this `provide` block
+90 |         var rows: Vec<Vec<i64>> = [[1], [2]]
+91 |         swapped4(mut rows, mut keep)
+   |         ---------------------------- `the block's memory` ends with this block
+92 |     }
+93 |     keep
+   |     ^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:93:5
+   |
+89 |         provide Alloc = Arena(4096)
+   |                         ----------- the block's memory comes from here
+...
+93 |     keep
+   |     ^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result would point into `text`, which ends here
+   --> tests/fail/elements_moved_by_generic_code_keep_their_origin.dream:102:5
+    |
+ 99 |     let text = "abc".to_string()
+    |         ---- local variable
+100 |     var rows: Vec<str> = [text]
+    |                           ---- borrowed here
+101 |     swapped2(mut rows, mut keep)
+102 |     keep
+    |     ^^^^
+    = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+13 errors; `dream explain E0502` tells more

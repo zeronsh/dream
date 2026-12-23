@@ -62,7 +62,7 @@ fn in_one_line(text: &str) -> String {
 
 impl Reader<'_> {
     fn ty(&self, t: Ty) -> String {
-        t.display(&|d| if d.is_none() { "start".into() } else { self.names.get(&d).cloned().unwrap_or_else(|| self.p.path(d)) })
+        t.display(&|d: DefId| if d.is_none() { "start".into() } else { self.names.get(&d).cloned().unwrap_or_else(|| self.p.path(d)) })
     }
     fn trait_(&self, t: TraitRef) -> String {
         let args: Vec<String> = t.args.iter().map(|a| self.ty(*a)).collect();

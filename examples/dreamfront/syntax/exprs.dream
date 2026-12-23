@@ -605,14 +605,28 @@ impl Parser {
         let (name, range) = over[0]
         Quantified { all, name, range, body }
     }
+    fn tuple_part(mut self) -> ExprId
+        needs Alloc, Names, Report
+        fails Syntax
+    {
+        if self.cur.kind != KwMut { return self.expr()? }
+        let start = self.cur.span()
+        self.bump()
+        let inner = self.expr()?
+        self.add_expr(Place(inner), start.to(self.ast.exprs.at(inner).span))
+    }
     fn parenthesized(mut self) -> ExprKind
         needs Alloc, Names, Report
         fails Syntax
     {
         let from = self.exprs.len
-        self.delimited(LParen, false, |mut p| p.exprs.push(p.expr()?))?
+        self.delimited(LParen, false, |mut p| p.exprs.push(p.tuple_part()?))?
         if self.exprs.len == from + 1 && !self.after_comma() {
-            return Paren(self.exprs.pop().unwrap())
+            let one = self.exprs.pop().unwrap()
+            if self.ast.exprs.at(one).kind is Place(_) {
+                self.report(Diag.error(24, self.ast.exprs.at(one).span, "one place in parentheses is no tuple".to_string()))
+            }
+            return Paren(one)
         }
         Tuple(self.ast.expr_lists.commit(mut self.exprs, from))
     }
@@ -1049,7 +1063,19 @@ impl Parser {
         let is_name = if shape.kind is Bind { inner, .. } { inner.is_none() } else { false }
         let is_wild = shape.kind is Wild
         let at = shape.span
+        var is_place = false
         if self.eat(Eq) {
+            if self.at(KwMut) {
+                if mutable || is_ghost {
+                    self.report(Diag.error(
+                        24,
+                        start.to(self.cur.span()),
+                        "a place that is changed under a name of its own is named with `let`: `let name = mut place`"
+                    ))
+                }
+                self.bump()
+                is_place = true
+            }
             value = self.expr_without_else()?
             if self.at(KwCatch) { value = self.handlers(value, false)? }
             if self.at(KwElse) {
@@ -1063,7 +1089,7 @@ impl Parser {
         } else if !is_ghost && !is_name {
             self.report(Diag.error(10, at, "a pattern takes a value apart, and here is none"))
         }
-        Let { pattern, mutable, is_ghost, declared, value, otherwise }
+        Let { pattern, mutable, is_ghost, is_place, declared, value, otherwise }
     }
 }
 

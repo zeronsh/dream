@@ -573,6 +573,7 @@ impl<'p> Shared<'p> {
             ExprKind::Adt { .. } => self.promises_memory(e.ty),
             ExprKind::Assign { place, .. } | ExprKind::AssignOp { place, .. } => self.changes_a_part(b, place),
             ExprKind::Match { scrut, mode: Mode::Mut, arms } => self.changes_a_part(b, scrut) || b.arms[arms].iter().any(|a| self.opens_a_part(b, a.pat)),
+            ExprKind::Is(scrut, Mode::Mut, pat) => self.changes_a_part(b, scrut) || self.opens_a_part(b, pat),
             ExprKind::For { pat, mode: Mode::Mut, .. } => self.opens_a_part(b, pat),
             _ => false,
         })
@@ -712,7 +713,7 @@ impl<'p> Shared<'p> {
             return true;
         }
         match t.kind() {
-            TyKind::Ptr(_) | TyKind::Fn(..) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::MutRef(_) => false,
+            TyKind::Ptr(_) | TyKind::Fn(..) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Any(_) | TyKind::MutRef(_) => false,
             TyKind::View(x) | TyKind::Slice(x) => lent && self.is_kept_to_itself(x, lent, seen),
             TyKind::Array(x, _) => self.is_kept_to_itself(x, lent, seen),
             TyKind::Tuple(ts) => ts.iter().all(|x| self.is_kept_to_itself(*x, lent, seen)),
@@ -1158,7 +1159,7 @@ impl<'p> Ops<'p> {
         }
         self.memory.reaching.insert(t, false);
         let c = match t.kind() {
-            TyKind::Ptr(_) | TyKind::Fn(..) | TyKind::Closure(..) | TyKind::Opaque(..) => true,
+            TyKind::Ptr(_) | TyKind::Fn(..) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Any(_) => true,
             TyKind::Slice(x) | TyKind::Array(x, _) => self.reaches(x),
             TyKind::Tuple(ts) => ts.iter().any(|x| self.reaches(*x)),
             TyKind::Adt(d, args) => {
@@ -1194,7 +1195,7 @@ impl<'p> Ops<'p> {
         mode == Mode::Read && self.sh.is_kept_to_itself(self.bare(t), true, &mut FxHashSet::default())
     }
     pub fn may_keep_what_it_is_shown(&self, t: Ty) -> bool {
-        !self.sh.is_kept_to_itself(self.bare(t), false, &mut FxHashSet::default())
+        matches!(t.kind(), TyKind::MutRef(_)) || !self.sh.is_kept_to_itself(self.bare(t), false, &mut FxHashSet::default())
     }
     pub fn takes_over(&mut self, new: T, t: Ty, from: &[T]) {
         self.comes_from(new, t, from, false);
@@ -4398,7 +4399,7 @@ impl<'p> Exec<'_, 'p> {
             let mut bound = vec![];
             let mut from = ExprId::NONE;
             match b.exprs[e].kind {
-                ExprKind::Is(x, p) => {
+                ExprKind::Is(x, _, p) => {
                     from = x;
                     bound_in(b, p, &mut bound);
                 }
@@ -4642,12 +4643,13 @@ impl<'p> Exec<'_, 'p> {
         match b.exprs[e].kind {
             ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) => self.is_used(e, how, uses),
             ExprKind::Len(x) => self.uses_within(x, Use::Harmless, uses),
+            ExprKind::Coerce(Coercion::ToMut, x) => self.uses_within(x, Use::Changed, uses),
             ExprKind::Coerce(_, x) | ExprKind::PropagateOption(x) => self.uses_within(x, how, uses),
             ExprKind::Slice { base, lo, hi, .. } => {
                 self.uses_within(base, if how == Use::Taken { Use::Shown } else { how }, uses);
                 [lo, hi].into_iter().filter(|x| !x.is_none()).for_each(|x| self.uses_within(x, Use::Taken, uses));
             }
-            ExprKind::Is(x, p) => self.uses_within(x, if b.steps(p) { Use::Changed } else { Use::Shown }, uses),
+            ExprKind::Is(x, mode, p) => self.uses_within(x, if b.steps(p) { Use::Changed } else { by(mode) }, uses),
             ExprKind::Assign { place, value } => {
                 let how = if root_of(b, place).is_some() { self.use_of_bound(value, Use::Taken) } else { Use::Taken };
                 self.uses_within(place, Use::Changed, uses);
@@ -4664,6 +4666,7 @@ impl<'p> Exec<'_, 'p> {
                         uses.push((x.local, vec![]));
                     }
                 }
+                b.closures[c].copies.iter().for_each(|x| self.uses_within(x.1, Use::Taken, uses));
                 self.uses_within(b.closures[c].body, Use::Taken, uses);
             }
             ExprKind::Intrinsic { args, .. } => {

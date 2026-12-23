@@ -1,0 +1,19 @@
+trait Part { fn size(self) -> usize }
+
+struct Store { parts: Vec<any Part> }
+
+fn put<T: Owned + Part>(mut store: Store, move part: T)
+    needs Alloc
+{
+    store.parts.push(move part)
+}
+
+fn both<A: Owned + Part, B: Owned + Part>(mut store: Store, move parts: (A, B))
+    needs Alloc
+{
+    let (a, b) = move parts
+    put(mut store, move a)
+    put(mut store, move b)
+}
+
+fn main() {}

@@ -1,0 +1,62 @@
+trait Shape {
+    fn area(self) -> usize
+}
+
+struct Sq { a: String }
+struct V { a: str }
+impl Shape for Sq { fn area(self) -> usize { self.a.len } }
+impl Shape for V { fn area(self) -> usize { self.a.len } }
+
+fn hide<T: Shape + Owned>(move d: T) -> any Shape
+    needs Alloc
+{
+    move d
+}
+
+fn hide_all<T: Shape>(move d: T) -> any Shape
+    needs Alloc
+{
+    move d
+}
+
+fn put<T: Shape + Owned>(mut list: Vec<any Shape>, move d: T)
+    needs Alloc
+{
+    list.push(move d)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var list: Vec<any Shape> = []
+    var f = hide(Sq { a: "x".to_string() })
+    var g = hide_all(V { a: "s" })
+    {
+        provide Alloc = Arena(1000)
+        let q = Sq { a: "a text that is long enough".to_string() }
+        f = hide(move q)
+    }
+    Out.println("{f.area()}")
+    {
+        provide Alloc = Arena(1000)
+        let q = Sq { a: "a text that is long enough".to_string() }
+        put(mut list, move q)
+    }
+    Out.println("{list.len}")
+    {
+        let text = "abc".to_string()
+        g = hide_all(V { a: text })
+    }
+    Out.println("{g.area()}")
+    var h: any Shape = V { a: "x" }
+    {
+        let text = "abc".to_string()
+        h = V { a: text }
+    }
+    Out.println("{h.area()}")
+    {
+        provide Alloc = Arena(1000)
+        h = V { a: "x" }
+    }
+    Out.println("{h.area()}")
+}

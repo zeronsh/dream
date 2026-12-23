@@ -1,0 +1,33 @@
+error[E0024]: one place in parentheses is no tuple
+ --> tests/fail/one_place_is_no_tuple.dream:1:31
+  |
+1 | fn one(mut a: i64) { let x = (mut a) }
+  |                               ^^^^^
+  = `mut` says which parts of a tuple can be changed, as in `(mut a, b)`
+  = try: fn one(mut a: i64) { let x = (a) }
+
+error[E0507]: `b` cannot be changed
+ --> tests/fail/one_place_is_no_tuple.dream:2:44
+  |
+2 | fn some(mut a: i64, b: i64) { let x = (mut b, 1) }
+  |                     -                      ^
+  |                     |
+  |                     a plain parameter is read-only; declare it `mut b`
+
+error[E0503]: `a` changes while the expression around it is still being evaluated
+ --> tests/fail/one_place_is_no_tuple.dream:5:31
+  |
+5 |     let (mut x, mut y) = (mut a, mut a)
+  |                               ^      - `a` is borrowed as `mut` here
+  |                               |
+  |                               `a` borrows `a` exclusively here
+  = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0208]: `mut i64` is a place that stays: a parameter, a variable or a part of one
+  --> tests/fail/one_place_is_no_tuple.dream:10:49
+   |
+10 | fn no_place(mut a: i64) { let (mut x, _) = (mut a + 1, 2) }
+   |                                                 ^^^^^
+   = a value that is made here has no place that could be handed on: give it as it is, without `mut`
+
+4 errors; `dream explain E0024` tells more

@@ -1,0 +1,70 @@
+trait Node {
+    fn sum(self) -> i64
+    fn into_sum(move self) -> i64
+    fn grown(move self) -> Self
+        needs Alloc
+}
+
+struct Leaf { v: i64 }
+struct Text { t: String, u: Vec<String> }
+struct Pair { l: any Node, r: any Node }
+
+impl Node for Leaf {
+    fn sum(self) -> i64 { self.v }
+    fn into_sum(move self) -> i64 { self.v }
+    fn grown(move self) -> Leaf { Leaf { v: self.v + 1 } }
+}
+
+impl Node for Text {
+    fn sum(self) -> i64 { self.t.len as i64 + self.u.len as i64 }
+    fn into_sum(move self) -> i64 { self.t.len as i64 }
+    fn grown(move self) -> Text { self }
+}
+
+impl Node for Pair {
+    fn sum(self) -> i64 { self.l.sum() + self.r.sum() }
+    fn into_sum(move self) -> i64 {
+        let Pair { l, r } = move self
+        l.into_sum() + r.into_sum()
+    }
+    fn grown(move self) -> Pair
+        needs Alloc
+    {
+        let Pair { l, r } = move self
+        Pair { l: l.grown(), r: r.grown() }
+    }
+}
+
+fn build(d: i64) -> any Node
+    needs Alloc
+{
+    if d == 0 { return Leaf { v: 1 } }
+    if d == 1 {
+        return Text {
+            t: "text {d}".to_string(),
+            u: ["a".to_string(), "bbbbbbbbbbbbbbbbbbbbbbb".to_string()]
+        }
+    }
+    Pair { l: build(d - 1), r: build(d - 2) }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Alloc = Heap {}
+    var total = 0
+    for i in 0..200 {
+        let a = build(i % 10)
+        total += a.sum()
+        var b = build(i % 7)
+        b = build(i % 5)
+        let c = b.grown()
+        total += c.into_sum()
+        var list: Vec<any Node> = []
+        list.push(move a)
+        list.push(build(3))
+        list[0] = build(2)
+        if list.pop() is Some(x) { total += x.sum() }
+    }
+    Out.println("{total}")
+}

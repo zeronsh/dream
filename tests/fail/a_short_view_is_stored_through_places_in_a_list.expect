@@ -1,0 +1,75 @@
+error[E0502]: `page` points into memory that no longer exists
+ --> tests/fail/a_short_view_is_stored_through_places_in_a_list.dream:9:17
+  |
+7 |         held[0] = short
+  |         --------------- `page` points into `short` since here
+  |         |
+  |         `short` ends with this block
+8 |     }
+9 |     Out.println(page.title)
+  |                 ^^^^^^^^^^
+  = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `page` points into memory that no longer exists
+  --> tests/fail/a_short_view_is_stored_through_places_in_a_list.dream:18:19
+   |
+16 |         held[0].push(short)
+   |         -------------------
+   |         |            |
+   |         |            `page` points into `short` since here
+   |         `short` ends with this block
+17 |     }
+18 |     Out.println("{page.lines:?}")
+   |                   ^^^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `page` points into memory that no longer exists
+  --> tests/fail/a_short_view_is_stored_through_places_in_a_list.dream:27:17
+   |
+25 |         for mut w in mut held { w = short }
+   |         -----------------------------------
+   |         |                           |
+   |         |                           `page` points into `short` since here
+   |         `short` ends with this block
+26 |     }
+27 |     Out.println(page.title)
+   |                 ^^^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `page` points into memory that no longer exists
+  --> tests/fail/a_short_view_is_stored_through_places_in_a_list.dream:37:17
+   |
+34 |         let part = mut held[0..1]
+   |         ------------------------- `short` ends with this block
+35 |         part[0] = short
+   |                   ----- `page` points into `short` since here
+36 |     }
+37 |     Out.println(page.title)
+   |                 ^^^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `page` points into memory that no longer exists
+  --> tests/fail/a_short_view_is_stored_through_places_in_a_list.dream:46:17
+   |
+44 |         held[0][0].0 = short
+   |         -------------------- `page` points into `short` since here
+   |         |
+   |         `short` ends with this block
+45 |     }
+46 |     Out.println(page.title)
+   |                 ^^^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `page` points into memory that no longer exists
+  --> tests/fail/a_short_view_is_stored_through_places_in_a_list.dream:56:19
+   |
+53 |         let first = mut held[0]
+   |         ----------------------- `short` ends with this block
+54 |         first.push(short)
+   |                    ----- `page` points into `short` since here
+55 |     }
+56 |     Out.println("{page.lines:?}")
+   |                   ^^^^^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+6 errors; `dream explain E0502` tells more

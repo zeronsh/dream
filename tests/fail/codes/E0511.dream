@@ -1,12 +1,9 @@
+use std.refs.Ref
+
 linear struct File {
     fd: i32
 }
 
-fn close_all(move files: Vec<File>) {}
+fn keep(file: Ref<File>) {}
 
-fn main()
-    needs Alloc
-{
-    let files: Vec<File> = []
-    close_all(move files)
-}
+fn main() {}

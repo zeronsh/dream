@@ -1,0 +1,35 @@
+use std.io.Out
+use std.refs.{Key, Slots}
+
+struct Shelf { rows: Vec<Vec<i64>> }
+
+impl Shelf {
+    fn row(mut self, i: usize) -> mut Vec<i64> { self.rows[i] }
+    fn first(mut self) -> Option<mut Vec<i64>> {
+        if self.rows.len == 0 { return None }
+        Some(mut self.rows[0])
+    }
+}
+
+fn main() needs Out, Alloc {
+    var t: Slots<Vec<i64>> = Slots.new()
+    let a = t.insert([1])
+    let b = t.insert([2])
+    t[b].push(7)
+    let n = mut t[a]
+    n.push(3)
+    Out.println("{t[a]:?} {t[b]:?}")
+
+    var s = Shelf { rows: [[1], [2]] }
+    s.row(1).push(5)
+    let r = mut s.row(0)
+    r.push(6)
+    r.push(7)
+    s.row(1).clear()
+    let before = s.row(0).len
+    s.row(0).push(8)
+    let m = mut s.row(0)
+    if m.len != before + 1 { Out.println("{m.len} after {before}") } else { Out.println("one more") }
+    if s.first() is Some(mut f) { f.push(9) }
+    Out.println("{s.rows:?}")
+}

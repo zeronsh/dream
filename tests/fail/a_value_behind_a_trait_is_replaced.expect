@@ -1,0 +1,86 @@
+error[E0208]: `s` cannot be replaced as a whole: a value of one certain type may have been lent for this `any Shape`
+  --> tests/fail/a_value_behind_a_trait_is_replaced.dream:31:5
+   |
+28 | fn put(mut s: any Shape)
+   |            - lent here
+...
+31 |     s = Ci { a: 2.0 }
+   |     ^
+   = its methods can change it; to put another value in its place, let the caller do that, or take it as a field of a struct
+
+error[E0208]: `a` cannot be replaced as a whole: a value of one certain type may have been lent for this `any Shape`
+  --> tests/fail/a_value_behind_a_trait_is_replaced.dream:37:19
+   |
+36 | fn two(mut a: any Shape, mut b: any Shape) {
+   |            - lent here
+37 |     put_whole(mut a, mut b)
+   |                   ^
+   = its methods can change it; to put another value in its place, let the caller do that, or take it as a field of a struct
+
+error[E0208]: `b` cannot be replaced as a whole: a value of one certain type may have been lent for this `any Shape`
+  --> tests/fail/a_value_behind_a_trait_is_replaced.dream:37:26
+   |
+36 | fn two(mut a: any Shape, mut b: any Shape) {
+   |                              - lent here
+37 |     put_whole(mut a, mut b)
+   |                          ^
+   = its methods can change it; to put another value in its place, let the caller do that, or take it as a field of a struct
+
+error[E0208]: `a` cannot be replaced as a whole: a value of one certain type may have been lent for this `any Shape`
+  --> tests/fail/a_value_behind_a_trait_is_replaced.dream:38:14
+   |
+36 | fn two(mut a: any Shape, mut b: any Shape) {
+   |            - lent here
+37 |     put_whole(mut a, mut b)
+38 |     swap(mut a, mut b)
+   |              ^
+   = its methods can change it; to put another value in its place, let the caller do that, or take it as a field of a struct
+
+error[E0208]: `b` cannot be replaced as a whole: a value of one certain type may have been lent for this `any Shape`
+  --> tests/fail/a_value_behind_a_trait_is_replaced.dream:38:21
+   |
+36 | fn two(mut a: any Shape, mut b: any Shape) {
+   |                              - lent here
+37 |     put_whole(mut a, mut b)
+38 |     swap(mut a, mut b)
+   |                     ^
+   = its methods can change it; to put another value in its place, let the caller do that, or take it as a field of a struct
+
+error[E0208]: `any Shape` can be replaced as a whole here, so this `Sq` cannot be lent for it
+  --> tests/fail/a_value_behind_a_trait_is_replaced.dream:43:11
+   |
+43 |     f(mut q)
+   |           ^
+   = a parameter that is written `mut any Shape` takes a `Sq` too; elsewhere keep it in a variable of the type `any Shape`
+
+error[E0300]: this needs the service `Alloc`, which is not available here
+  --> tests/fail/a_value_behind_a_trait_is_replaced.dream:46:31
+   |
+46 | fn kept(s: Sq) -> any Shape { s }
+   |    ----                       ^
+   |    |
+   |    add `needs Alloc` to this function, or `provide Alloc = ..` before the call
+   = try: fn kept(s: Sq) -> any Shape needs Alloc { s }
+
+error[E0504]: the result is a view behind a trait that is made here, and it ends with this function
+  --> tests/fail/a_value_behind_a_trait_is_replaced.dream:47:41
+   |
+47 | fn lent(s: view Sq) -> view any Shape { s }
+   |                                         ^ put behind the trait here
+   = a small value is handed over in registers and has no place of its own that a view could lead to: return the value itself behind the trait, or a view of a field that has the type `any ..`
+
+error[E0509]: this `Door` is linear, and behind a trait nobody would know that it must be finished
+  --> tests/fail/a_value_behind_a_trait_is_replaced.dream:52:10
+   |
+52 |     move d
+   |          ^
+   = only values that may be dropped can be put behind a trait
+
+error[E0521]: `hide` may lose the `Door` it is given, which must be finished
+  --> tests/fail/a_value_behind_a_trait_is_replaced.dream:64:5
+   |
+64 |     hide(move d)
+   |     ^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+10 errors; `dream explain E0208` tells more

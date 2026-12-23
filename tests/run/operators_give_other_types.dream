@@ -1,0 +1,43 @@
+use std.time.{Time, millis, minutes, seconds}
+struct Vec3 { x: f64, y: f64, z: f64 }
+struct Mat { rows: [Vec3; 3] }
+struct Meters { of: f64 }
+struct Moment { at: i64 }
+struct Span { of: i64 }
+impl Add for Vec3 { fn add(self, o: Vec3) -> Vec3 { Vec3 { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z } } }
+impl Mul<f64> for Vec3 { fn mul(self, k: f64) -> Vec3 { Vec3 { x: self.x * k, y: self.y * k, z: self.z * k } } }
+impl Mul<Vec3> for f64 { type Output = Vec3
+    fn mul(self, v: Vec3) -> Vec3 { v * self } }
+impl Mul for Vec3 { type Output = f64
+    fn mul(self, o: Vec3) -> f64 { self.x * o.x + self.y * o.y + self.z * o.z } }
+impl Mul<Vec3> for Mat { type Output = Vec3
+    fn mul(self, v: Vec3) -> Vec3 { Vec3 { x: self.rows[0] * v, y: self.rows[1] * v, z: self.rows[2] * v } } }
+impl Sub for Moment { type Output = Span
+    fn sub(self, o: Moment) -> Span { Span { of: self.at - o.at } } }
+impl Add<Span> for Moment { fn add(self, o: Span) -> Moment { Moment { at: self.at + o.of } } }
+fn total<T: Add>(xs: [T], move start: T) -> T { var t = move start
+    for x in xs { t = t + x }
+    t }
+fn gap<T: Sub<Output = D>, D>(a: T, b: T) -> D { a - b }
+fn norm<T: Mul>(a: T) -> T.Output { a * a }
+fn main() needs Out, Alloc, Clock {
+    let v = Vec3 { x: 1.0, y: 2.0, z: 3.0 }
+    let m = Mat { rows: [v, v, v] }
+    let w = m * v + 2.0 * v
+    Out.println("{w.x} {w.y} {w.z} {v * v} {(v * 2.0).z}")
+    let k = 0.5
+    Out.println("{(k * v).x}")
+    let d = Moment { at: 10 } - Moment { at: 4 }
+    Out.println("{d.of} {(Moment { at: 1 } + d).at}")
+    Out.println("{gap(Moment { at: 9 }, Moment { at: 1 }).of} {gap(5, 3)}")
+    Out.println("{total([v, v], v).x} {total([1, 2], 3)} {norm(3)}")
+    let start = Clock.now()
+    let later = start + millis(1500)
+    let took = later - start
+    Out.println("{took} {took * 2} {3 * took} {took / 3} {took / millis(100)} {-took} {later - took == start}")
+    var sum = seconds(0)
+    for i in 1..4 { sum += seconds(i) * i }
+    Out.println("{sum}")
+    let day = Time { seconds: 100 }
+    Out.println("{day + minutes(1) - day} {(day - seconds(1)) < day}")
+}

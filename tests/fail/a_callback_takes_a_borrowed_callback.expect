@@ -1,0 +1,16 @@
+error[E0212]: a callback cannot take a borrowed callback
+ --> tests/fail/a_callback_takes_a_borrowed_callback.dream:3:30
+  |
+3 | fn with_window(body: once fn(fn(mut Stage, Frame) -> bool)) { body(|mut s, f| { s.n += f.at; s.n < 10 }) }
+  |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = one that was made before with `move` can be lent to it: `view (move fn(..))`
+  = try: fn with_window(body: once fn(view (move fn(mut Stage, Frame) -> bool))) { body(|mut s, f| { s.n += f.at; s.n < 10 }) }
+
+error[E0206]: an owned callback must capture by move: write `move` before it
+ --> tests/fail/a_callback_takes_a_borrowed_callback.dream:3:68
+  |
+3 | fn with_window(body: once fn(fn(mut Stage, Frame) -> bool)) { body(|mut s, f| { s.n += f.at; s.n < 10 }) }
+  |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = try: fn with_window(body: once fn(fn(mut Stage, Frame) -> bool)) { body(move |mut s, f| { s.n += f.at; s.n < 10 }) }
+
+2 errors; `dream explain E0212` tells more

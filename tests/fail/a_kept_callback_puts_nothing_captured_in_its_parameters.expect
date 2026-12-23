@@ -1,0 +1,127 @@
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+ --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:4:29
+  |
+4 |   calls.push(move |mut g| { g.name = s })
+  |                             ^^^^^^^^^^
+  = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+ --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:7:33
+  |
+7 |   let f = move |mut g: Named| { g.name = s }
+  |                                 ^^^^^^^^^^
+  = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:11:62
+   |
+11 | fn broken2(s: str) needs Alloc { let f = keep(move |mut g| { g.name = s }) }
+   |                                                              ^^^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:13:56
+   |
+13 | fn broken3(s: str, mut g: Named from s) { only(|mut g| g.name = s, mut g) }
+   |                                                        ^^^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into `t` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:19:31
+   |
+19 |     calls.push(move |mut g| { g.name = s })
+   |                               ^^^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into `t` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:27:27
+   |
+27 |     fire8([move |mut g| { g.name = s }], mut g) }
+   |                           ^^^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:32:57
+   |
+32 | fn by_a(s: str) needs Alloc { let f = keep(move |mut g| put(mut g, s)) }
+   |                                                         ^^^^^^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:34:3
+   |
+34 |   n = s }) }
+   |   ^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:35:69
+   |
+35 | fn by_c(s: str) needs Alloc { let f = keep(move |mut g| { let old = replace(mut g, Named { name: s, all: [] }) }) }
+   |                                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:36:57
+   |
+36 | fn by_d(s: str) needs Alloc { let f = keep(move |mut g| inside(|mut h| h.name = s, mut g)) }
+   |                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:37:98
+   |
+37 | fn by_e(s: str) needs Alloc { let f = keep(move |mut g| { match mut g { Named { name, all } => { name = s } } }) }
+   |                                                                                                  ^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:38:57
+   |
+38 | fn by_f(s: str) needs Alloc { let f = keep(move |mut g| g.all.push(s)) }
+   |                                                         ^^^^^^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:40:4
+   |
+40 |    g.all.extend(x) }) }
+   |    ^^^^^^^^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view into `ss` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:41:87
+   |
+41 | fn by_h(move ss: Vec<String>) needs Alloc { let f = keep(move |mut g| { for s in ss { g.all.push(s) } }) }
+   |                                                                                       ^^^^^^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:43:29
+   |
+43 |   let f = keep(move |mut g| k(mut g)) }
+   |                             ^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this stores a view from `s` in `g`, which the caller keeps
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:45:3
+   |
+45 |   k(mut g) }) }
+   |   ^^^^^^^^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0505]: this callback may store a view it captured in argument 1, which the type it is used as rules out
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:48:10
+   |
+48 |     only(b, mut g)
+   |          ^
+   = a `move fn` puts no view that it captured into its parameters, so whoever calls it can keep the two apart: store an owned copy (`.to_string()`, `.clone()`)
+
+error[E0519]: `b` and `only` would grow or free the same memory with different `Alloc`s: it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`
+  --> tests/fail/a_kept_callback_puts_nothing_captured_in_its_parameters.dream:48:10
+   |
+48 |     only(b, mut g)
+   |          ^
+   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+18 errors; `dream explain E0505` tells more

@@ -50,6 +50,7 @@
 (macro_declaration name: [(identifier) (type_identifier)] @function.macro)
 (const_declaration name: [(identifier) (type_identifier)] @constant)
 (law_declaration name: (identifier) @function)
+(any_type (any) @keyword)
 (out_parameter name: (identifier) @variable.parameter)
 (string "\"" @string)
 (byte_string ["\"" "b\""] @string)

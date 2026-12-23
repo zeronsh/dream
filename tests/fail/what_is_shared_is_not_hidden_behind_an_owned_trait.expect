@@ -1,0 +1,24 @@
+error[E0505]: `Held` cannot be hidden behind `any Part`
+  --> tests/fail/what_is_shared_is_not_hidden_behind_an_owned_trait.dream:14:5
+   |
+14 |     Held { move words }
+   |     ^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Part: Owned` says that `any Part` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0504]: the result takes a view from `x` that the signature does not announce
+  --> tests/fail/what_is_shared_is_not_hidden_behind_an_owned_trait.dream:19:5
+   |
+19 |     One { value: x.out() }
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `x` shares with others is given away only by a signature that says `from x` (for a method of a trait, the one in the trait)
+
+error[E0505]: `One<T.Out>` cannot be hidden behind `any Part`
+  --> tests/fail/what_is_shared_is_not_hidden_behind_an_owned_trait.dream:19:5
+   |
+19 |     One { value: x.out() }
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Part: Owned` says that `any Part` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+3 errors; `dream explain E0505` tells more

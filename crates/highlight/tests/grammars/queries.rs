@@ -78,6 +78,7 @@ pub fn rows() -> Vec<Row> {
     out.extend([
         row("law", Contract),
         row("any", Contract),
+        within("any_type", "", "any", Keyword),
         row("by", Contract),
         row("from", Keyword),
         row("expect", Keyword),

@@ -62,7 +62,7 @@ enum Items {
 #[derive(Clone, Copy)]
 struct Cell {
     local: LocalId,
-    proj: Option<Proj>,
+    proj: [Option<Proj>; 2],
 }
 
 #[derive(Clone)]
@@ -545,11 +545,12 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
         match c {
             Change::Whole => self.like(cur, t, name),
-            Change::Field(i) => {
+            Change::Field(i) | Change::ElementsOf(i) => {
                 let p = self.o.field_proj(t, 0, i);
                 let old = self.o.get(cur, p);
                 let ft = self.o.field_ty(t, 0, i);
-                let new = self.like(old, ft, self.o.field_name(t, i));
+                let name = self.o.field_name(t, i);
+                let new = if matches!(c, Change::ElementsOf(_)) { self.changed(old, ft, Change::Elements, name) } else { self.like(old, ft, name) };
                 self.o.put(cur, &[p], new)
             }
             Change::Elements | Change::Contents if self.o.is_vec(t) => {
@@ -910,6 +911,12 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let p = self.place(a)?;
                 Some(p.then(Proj::VecSeq(self.o.vec_kind(self.fr.ty(a)))))
             }
+            ExprKind::Coerce(Coercion::Behind, a) => {
+                let p = self.place(a)?;
+                let t = self.o.bare(self.fr.ty(a));
+                let to = self.o.bare(self.fr.ty(e));
+                Some(if dream_sema::any::widens(t, to) { p } else { p.then(Proj::Behind(t, to)) })
+            }
             ExprKind::Coerce(Coercion::StringToStr, a) => Some(self.place(a)?.then(Proj::Field { variant: 0, i: 0, k: K::VAL }).then(Proj::VecSeq(K::STR))),
             _ => None,
         }
@@ -1081,14 +1088,45 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.dead = true;
                 JUNK
             }
+            ExprKind::Coerce(Coercion::ToMut, a) => {
+                let place = self.place(a);
+                if self.dead {
+                    return JUNK;
+                }
+                let t = self.fr.ty(a);
+                match place {
+                    Some(p) => {
+                        let now = self.o.read(&self.fr, &p);
+                        let n = self.changed(now, t, self.lent(t), sym::EMPTY);
+                        self.trust(n, t);
+                        self.write(&p, n, x.span);
+                    }
+                    None => {
+                        self.changed_unseen(a);
+                        self.written_at_a_place(a, None, x.span);
+                    }
+                }
+                let r = self.o.fresh(ty, sym::EMPTY);
+                self.flush();
+                self.trust(r, ty);
+                r
+            }
+            ExprKind::Coerce(Coercion::Through, a) => {
+                ev!(self, a);
+                let r = self.o.fresh(ty, sym::EMPTY);
+                self.flush();
+                self.trust(r, ty);
+                r
+            }
             ExprKind::Coerce(c, a) => {
                 let v = ev!(self, a);
                 let r = self.o.coerce(c, v, self.fr.ty(a), ty);
                 self.flush();
                 r
             }
-            ExprKind::Is(a, p) => {
-                let place = if b.steps(p) { self.place(a) } else { None };
+            ExprKind::Is(a, mode, p) => {
+                let counts = b.steps(p);
+                let place = if counts || mode == Mode::Mut { self.place(a) } else { None };
                 if self.dead {
                     return JUNK;
                 }
@@ -1096,8 +1134,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                     Some(p) => self.o.read(&self.fr, p),
                     None => ev!(self, a),
                 };
-                let c = self.o.pattern(&mut self.fr, p, v, None);
-                if let Some(pl) = place {
+                let c = self.o.pattern(&mut self.fr, p, v, if counts { None } else { place.as_ref() });
+                if counts && let Some(pl) = place {
                     self.stepped(&pl, v, self.fr.ty(a), x.span);
                 }
                 self.flush();
@@ -1964,6 +2002,13 @@ impl<'a, 'p> Exec<'a, 'p> {
 
     fn closure(&mut self, c: ClosureId) -> T {
         let cl = &self.fr.body.closures[c];
+        for &(pat, init) in &cl.copies {
+            let v = self.ex(init);
+            if !self.dead {
+                self.o.pattern(&mut self.fr, pat, v, None);
+                self.begins(pat);
+            }
+        }
         self.flush();
         let (base, mark) = (self.at, self.fr.log.len());
         let mut captured = vec![];
@@ -2083,21 +2128,32 @@ impl<'a, 'p> Exec<'a, 'p> {
         let loans = self.lends_to_a_call(args);
         let Some(ops) = self.operands(e, false) else { return JUNK };
         let mut vals = vec![];
-        let mut outs: Vec<(usize, Place, Ty)> = vec![];
+        let mut outs: Vec<(usize, Option<Place>, Ty)> = vec![];
         for (i, op) in ops.into_iter().enumerate() {
             vals.push(match &op.place {
                 Some(p) => self.o.read(&self.fr, p),
                 None => op.value,
             });
-            if let Some(p) = op.place {
-                outs.push((i, p, self.fr.ty(args[i].value)));
+            if op.place.is_some() || args[i].mode == Mode::Mut {
+                outs.push((i, op.place, self.fr.ty(args[i].value)));
             }
         }
         self.flush();
         let p = self.o.sh.p;
         let target = match callee {
             Callee::Fn { def, args } => Some((def, args)),
-            Callee::Trait { method, args, .. } => Some(self.dispatch(method, args)),
+            Callee::Trait { method, args, .. } => {
+                let known = vals.first().filter(|_| outs.is_empty() && matches!(self.o.bare(args[0]).kind(), TyKind::Any(_))).and_then(|v| self.o.seen_behind(*v));
+                match known {
+                    Some((t, v)) => {
+                        vals[0] = v;
+                        let mut args = args.to_vec();
+                        args[0] = t;
+                        Some(self.dispatch(method, intern_tys(&args)))
+                    }
+                    None => Some(self.dispatch(method, args)),
+                }
+            }
             Callee::Service { method, args, .. } => Some((method, args)),
             Callee::Value(_) => None,
         };
@@ -2169,7 +2225,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
         if self.o.raw && !target.is_some_and(|(d, targs)| self.is_still(d, targs)) {
-            let given: Vec<LocalId> = outs.iter().filter(|x| x.1.proj.is_empty()).map(|x| x.1.root).collect();
+            let given: Vec<LocalId> = outs.iter().filter_map(|x| x.1.as_ref()).filter(|p| p.proj.is_empty()).map(|p| p.root).collect();
             self.contents_go(&given);
         }
         let model = target.and_then(|(d, a)| self.model(d, a, &vals));
@@ -2184,7 +2240,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.o.comes_from(n, *t, &into, true);
             }
             self.trust(n, *t);
-            self.write(pl, n, span);
+            if let Some(pl) = pl {
+                self.write(pl, n, span);
+            }
         }
         if let Callee::Value(f) = callee {
             self.runs_closure(f);
@@ -2222,35 +2280,26 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.told_after(&stated, &vals, result);
         }
         self.trust(result, ty);
-        if let Some((def, targs)) = promised
-            && self.trusted(def, targs)
-        {
-            for s in &sources {
-                let mut fr = self.o.frame(s, &vals);
-                fr.old = vec![T::NONE; s.body.locals.len()];
-                for (l, v) in s.body.params.iter().zip(&old[s.skip..]) {
-                    fr.old[l.0 as usize] = *v;
-                }
-                if s.body.result_local.0.is_some() {
-                    fr.env[s.body.result_local.0.0 as usize] = result;
-                }
-                for c in &s.body.ensures {
-                    let v = self.o.eval(&mut fr, *c);
-                    self.flush();
-                    if !self.o.raw || !self.reads_contents(v) {
-                        self.assume(v);
-                    }
-                }
-            }
+        let trusted = promised.is_some_and(|(def, targs)| self.trusted(def, targs));
+        if trusted {
+            self.promised(&sources, &old, &vals, result);
         }
         if ty.any(&mut |x| matches!(x.kind(), TyKind::MutRef(_))) {
             for (i, pl, t) in outs {
-                let within = self.o.is_vec(t);
+                let within = self.o.is_vec(t) && !ty.any(&mut |x| matches!(x.kind(), TyKind::MutRef(m) if self.o.bare(m) == self.o.bare(t)));
                 let n = self.changed(vals[i], t, if within { Change::Elements } else { self.lent(t) }, self.o.ar.hint(vals[i]).unwrap_or(sym::EMPTY));
-                self.write(&pl, n, span);
                 self.trust(n, t);
+                if let Some(pl) = pl {
+                    self.write(&pl, n, span);
+                }
+                vals[i] = n;
             }
             self.flush();
+            let part = ty.any(&mut |x| matches!(x.kind(), TyKind::MutRef(m) if matches!(m.kind(), TyKind::Slice(_))));
+            let for_any_content = target.is_some_and(|(d, _)| !p.defs[d].raw && !p.traits.contains_key(&p.defs[d].parent));
+            if trusted && for_any_content && !part {
+                self.promised(&sources, &old, &vals, result);
+            }
         }
         if let Some((def, targs)) = target
             && matches!(self.o.bare(ty).kind(), TyKind::Opaque(..))
@@ -2259,6 +2308,25 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.items.insert(result, i);
         }
         result
+    }
+    fn promised(&mut self, sources: &[Source<'p>], old: &[T], vals: &[T], result: T) {
+        for s in sources {
+            let mut fr = self.o.frame(s, vals);
+            fr.old = vec![T::NONE; s.body.locals.len()];
+            for (l, v) in s.body.params.iter().zip(&old[s.skip..]) {
+                fr.old[l.0 as usize] = *v;
+            }
+            if s.body.result_local.0.is_some() {
+                fr.env[s.body.result_local.0.0 as usize] = result;
+            }
+            for c in &s.body.ensures {
+                let v = self.o.eval(&mut fr, *c);
+                self.flush();
+                if !self.o.raw || !self.reads_contents(v) {
+                    self.assume(v);
+                }
+            }
+        }
     }
     fn iterates(&mut self, def: DefId, targs: Tys, v: &[T]) -> Option<Items> {
         let p = self.o.sh.p;
@@ -2545,10 +2613,7 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     fn cell(&mut self, c: Cell) -> T {
         let v = self.fr.env[c.local.0 as usize];
-        match c.proj {
-            Some(p) => self.o.get(v, p),
-            None => v,
-        }
+        c.proj.into_iter().flatten().fold(v, |v, p| self.o.get(v, p))
     }
     fn invariants(&mut self, index: Option<(PatId, T)>, list: &[ExprId], why: impl Fn(Span) -> Why) {
         self.bind_counter(index);
@@ -2742,9 +2807,13 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             let t = self.fr.local_ty(l);
             let proj = match c {
-                Change::Field(i) => Some(self.o.field_proj(t, 0, i)),
-                Change::Elements if self.o.is_vec(t) => Some(Proj::VecSeq(self.o.vec_kind(t))),
-                _ => None,
+                Change::Field(i) => [Some(self.o.field_proj(t, 0, i)), None],
+                Change::ElementsOf(i) => {
+                    let of = self.o.field_ty(t, 0, i);
+                    [Some(self.o.field_proj(t, 0, i)), self.o.is_vec(of).then(|| Proj::VecSeq(self.o.vec_kind(of)))]
+                }
+                Change::Elements if self.o.is_vec(t) => [Some(Proj::VecSeq(self.o.vec_kind(t))), None],
+                _ => [None; 2],
             };
             cells.push((Cell { local: l, proj }, c, t));
         }
@@ -2793,8 +2862,8 @@ impl<'a, 'p> Exec<'a, 'p> {
         for (l, c) in own {
             for ((_, wider, t), h) in cells.iter().zip(&heads).filter(|x| x.0.0.local == l && (x.0.1 == c || x.0.1 == Change::Whole)) {
                 let (v, t) = match c {
-                    Change::Field(i) if *wider == c => (*h, self.o.field_ty(*t, 0, i)),
-                    Change::Field(i) => {
+                    Change::Field(i) | Change::ElementsOf(i) if *wider == c => (*h, self.o.field_ty(*t, 0, i)),
+                    Change::Field(i) | Change::ElementsOf(i) => {
                         let p = self.o.field_proj(*t, 0, i);
                         (self.o.get(*h, p), self.o.field_ty(*t, 0, i))
                     }

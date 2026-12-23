@@ -1519,6 +1519,7 @@ fn sort_whole_texts<T: Ord>(p: ptr<Held<T>>, n: usize)
 }
 
 impl<T> [T] {
+    @never_loses("T")
     pub fn sort(mut self)
         where T: Ord
         ensures sorted(self)
@@ -1536,6 +1537,7 @@ impl<T> [T] {
         assume sorted(self)
         assume permutation(old(self), self)
     }
+    @never_loses("T")
     pub fn sort_by(mut self, order: fn(T, T) -> Ordering)
         ensures permutation(old(self), self)
     {
@@ -1557,6 +1559,7 @@ impl<T> [T] {
         }
         assume permutation(old(self), self)
     }
+    @never_loses("T")
     pub fn sort_by_key<K: Ord>(mut self, key: fn(T) -> K)
         ensures permutation(old(self), self)
     {
@@ -1574,6 +1577,7 @@ impl<T> [T] {
         }
         assume permutation(old(self), self)
     }
+    @never_loses("T")
     pub fn sort_unstable_by(mut self, order: fn(T, T) -> Ordering)
         ensures permutation(old(self), self)
     {
@@ -1589,6 +1593,7 @@ impl<T> [T] {
         }
         assume permutation(old(self), self)
     }
+    @never_loses("T")
     pub fn sort_unstable(mut self)
         where T: Ord
         ensures permutation(old(self), self)
@@ -1603,6 +1608,7 @@ impl<T> [T] {
         assume permutation(old(self), self)
     }
     @checked
+    @never_loses("T")
     pub fn select(mut self, index: usize)
         where T: Ord
         requires index < self.len
@@ -1618,6 +1624,7 @@ impl<T> [T] {
         }
         assume permutation(old(self), self)
     }
+    @never_loses("T")
     pub fn partition(mut self, goes_left: fn(T) -> bool) -> usize
         ensures permutation(old(self), self)
         ensures result <= self.len

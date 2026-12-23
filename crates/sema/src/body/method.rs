@@ -50,7 +50,28 @@ impl<'a> Fcx<'a> {
         }
         None
     }
+    fn method_behind(&mut self, t: Ty, name: Symbol, span: Span) -> Option<Target> {
+        let any = crate::any::of(self.see_through(t))?;
+        let p = &self.cx.p;
+        let hits: Vec<(DefId, DefId)> = crate::any::parts(any).filter_map(|(d, _)| Some((d, p.trait_method(d, name)?))).collect();
+        let (tr, m) = *hits.first()?;
+        let mut me = self.see_through(t);
+        if hits.len() > 1 {
+            let names: Vec<String> = hits.iter().map(|h| format!("`{}`", self.cx.name(h.0))).collect();
+            self.diags.push(Diag::error("E0241", span, format!("`{name}` is ambiguous: {} provide it for `{}`", names.join(" and "), self.show(t))));
+        } else if let Some(why) = crate::any::why_not_called(p, m) {
+            let d = Diag::error("E0112", span, format!("`{name}` cannot be called on `{}`: {why}", self.show(t)));
+            self.diags.push(d.label(def_span(self.cx, m), "declared here"));
+            me = Ty::ERROR;
+        }
+        let mut inst = vec![me];
+        inst.extend_from_slice(crate::any::args_of(p, any, tr)?);
+        Some(Target { def: m, inst, trait_: true })
+    }
     fn trait_method(&mut self, t: Ty, name: Symbol, span: Span) -> Option<Target> {
+        if let Some(found) = self.method_behind(t, name, span) {
+            return Some(found);
+        }
         let list = self.cx.trait_methods.get(&name)?;
         let (mut hits, mut bounded) = (vec![], vec![]);
         for &(tr, m) in list {
@@ -90,7 +111,7 @@ impl<'a> Fcx<'a> {
                 Some(x) => Target { def: *x, inst: iargs, trait_: false },
                 None => Target { def: m, inst, trait_: false },
             },
-            Sel::Builtin if self.cx.p.fns[&m].has_body => Target { def: m, inst, trait_: false },
+            Sel::Builtin if self.cx.p.fns.get(&m).is_some_and(|f| f.has_body) => Target { def: m, inst, trait_: false },
             _ => Target { def: m, inst, trait_: true },
         }
     }
@@ -154,10 +175,28 @@ impl<'a> Fcx<'a> {
         }
         Some((target, all))
     }
-    fn lent_by(&mut self, e: ExprId, t: Ty, span: Span) -> Option<ExprId> {
+    pub fn lent_by(&mut self, e: ExprId, t: Ty, span: Span) -> Option<ExprId> {
         let (target, _) = self.lending(t)?;
         let at = self.span_of(e);
-        Some(self.call(target, Some(e), List::EMPTY, List::EMPTY, NO, at, span))
+        let call = self.call(target, Some(e), List::EMPTY, List::EMPTY, NO, at, span);
+        if self.lends(t).is_some_and(|l| l.changes != sym::EMPTY) {
+            self.by_lending.push(call);
+        }
+        Some(call)
+    }
+    pub fn lending_to_change(&mut self, x: Expr) -> Option<ExprId> {
+        let ExprKind::Call { args, .. } = x.kind else { unreachable!() };
+        let base = self.body.args[args].first()?.value;
+        let base = self.to_change(base);
+        let t = self.see_through(self.shallow_ty(base));
+        let target = self.inherent(t, self.lends(t)?.changes)?;
+        let sig = self.cx.p.fns.get(&target.def)?;
+        if !sig.has_self || sig.params.len() != 1 || sig.params[0].mode != Mode::Mut || !matches!(sig.ret.kind(), TyKind::MutRef(_)) {
+            return None;
+        }
+        let base = self.lent_by_call(base);
+        let call = self.finish_call(target.def, target.trait_, sig, target.inst, &[base], vec![], x.span, x.span);
+        Some(self.given_place(call))
     }
     fn lends_field(&mut self, t: Ty, name: Symbol) -> bool {
         let Some((_, all)) = self.lending(t) else { return false };
@@ -192,15 +231,16 @@ impl<'a> Fcx<'a> {
         Some(Found { target, recv })
     }
 
-    pub fn find_static(&mut self, t: Ty, name: Symbol) -> Option<Target> {
+    pub fn find_static(&mut self, t: Ty, name: Symbol, span: Span) -> Option<Target> {
         let t = self.s.infer.shallow(t);
         if let Some(x) = self.inherent(t, name) {
             return Some(x);
         }
-        self.trait_method(t, name, Span::NONE)
+        self.trait_method(t, name, span)
     }
 
     pub fn member(&mut self, b: ExprId, name: ast::Ident, want: Ty, span: Span) -> ExprId {
+        let b = self.lent_by_call(b);
         if self.cx.asks(name) {
             self.offer_members(b);
         }
@@ -275,6 +315,10 @@ impl<'a> Fcx<'a> {
                 && sig.params.len() == 1
             {
                 return self.call(f.target, Some(f.recv), List::EMPTY, List::EMPTY, want, span, name.span);
+            }
+            if self.cx.p.consts.contains_key(&f.target.def) {
+                self.diags.push(Diag::error("E0112", span, format!("`{0}` is a constant of the type, not a part of the value: write `{1}.{0}`", name.sym, self.show(t))));
+                return self.error(span);
             }
             self.diags.push(Diag::error("E0112", span, format!("`{0}` is a method with arguments; call it with `{0}(..)`", name.sym)));
             return self.error(span);
@@ -359,7 +403,7 @@ impl<'a> Fcx<'a> {
         self.cx.inherent.keys().filter(|k| heads.contains(&k.0)).for_each(|k| best.offer(k.1));
         let of_iterators = !on_type && head_key(t).is_some_and(|_| self.cx.inherent.keys().any(|k| heads.contains(&k.0) && k.1.as_str() == "iter")) && self.cx.p.traits.get(&self.cx.lang.iter).is_some_and(|i| i.methods.iter().any(|m| m.0 == name.sym));
         let has = |n: &str| n == "len" || self.cx.inherent.keys().any(|k| heads.contains(&k.0) && k.1.as_str() == n);
-        let word = vocabulary::member(&self.show(t), name.sym.as_str(), on_type).filter(|w| w.1.is_none_or(|n| has(n) || self.find_static(t, Symbol::intern(n)).is_some()));
+        let word = vocabulary::member(&self.show(t), name.sym.as_str(), on_type).filter(|w| w.1.is_none_or(|n| has(n) || self.find_static(t, Symbol::intern(n), Span::NONE).is_some()));
         let what = if on_type { "nothing called" } else { "no field or method" };
         let mut d = Diag::error("E0112", name.span, format!("`{}` has {what} `{}`", self.show(t), name.sym));
         if let TyKind::Param(_, p) = t.kind()
@@ -388,6 +432,10 @@ impl<'a> Fcx<'a> {
         {
             let d = d.note(format!("it is in the module `{module}`, which nothing uses yet: add `use {module}`"));
             return self.diags.push(self.cx.with_use(d, &module));
+        }
+        if name.sym.as_str() == "clone" && !on_type {
+            let d = if self.has_copies(t) { self.suggest_derive(d, t, self.cx.lang.clone) } else { d.note("there is only one of it: whoever only uses it takes it as a plain argument or as a `view`") };
+            return self.diags.push(d);
         }
         self.diags.push(match word {
             Some(w) => {
@@ -441,12 +489,38 @@ impl<'a> Fcx<'a> {
             _ => false,
         }
     }
+    fn items_before(&mut self, name: Symbol, want: Ty, items: Ty) -> Ty {
+        if want == NO && items == NO {
+            return NO;
+        }
+        let p = &self.cx.p;
+        let Some(sig) = p.traits.get(&self.cx.lang.iter).and_then(|t| t.methods.iter().find(|m| m.0 == name)).and_then(|m| p.fns.get(&m.1)) else { return NO };
+        let result = match sig.ret.kind() {
+            TyKind::Opaque(d, args) => p.opaque.get(&d).map(|o| (o.item.subst(args), items)),
+            _ => Some((sig.ret, want)),
+        };
+        let Some((given, wanted)) = result.filter(|r| r.1 != NO && !r.0.has(flags::ASSOC)) else { return NO };
+        let wanted = self.zonk(wanted);
+        if wanted.has(flags::INFER | flags::ERROR) || matches!(given.kind(), TyKind::Param(..)) && sig.ret == given {
+            return NO;
+        }
+        let snap = self.s.infer.snapshot();
+        let inst: Vec<Ty> = sig.generics.params.iter().map(|_| self.s.infer.fresh(Kind::Any, Span::NONE)).collect();
+        let fits = self.s.infer.unify(given.subst(&inst), wanted);
+        let found = inst.get(1).map_or(NO, |t| self.zonk(*t));
+        self.s.infer.rollback(snap);
+        if fits && !found.has(flags::INFER) { found } else { NO }
+    }
     pub fn method_call(&mut self, e: ast::ExprId, recv: ast::ExprId, name: ast::Ident, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty) -> ExprId {
         let span = self.ast.exprs[e].span;
         if let Some(b) = self.static_base(recv) {
             return self.static_call(b, name, targs, args, want, span);
         }
+        let items = if self.gathered.0 == e { std::mem::replace(&mut self.gathered, (ast::ExprId::NONE, NO)).1 } else { NO };
+        let before = self.items_before(name.sym, want, items);
+        self.gathered = if before == NO { (ast::ExprId::NONE, NO) } else { (recv, before) };
         let r = self.expr(recv, NO);
+        self.gathered = (ast::ExprId::NONE, NO);
         if self.cx.asks(name) {
             self.offer_members(r);
         }
@@ -465,6 +539,7 @@ impl<'a> Fcx<'a> {
                 self.check_args_loosely(args);
                 return self.error(span);
             }
+            self.items_wanted = items;
             return self.call(f.target, Some(f.recv), targs, args, want, span, name.span);
         }
         if let Some((d, targs2)) = self.see_through(t).as_adt()

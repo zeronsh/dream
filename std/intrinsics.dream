@@ -12,6 +12,18 @@ pub fn align_of<T>() -> usize
 @intrinsic("type_name")
 pub fn type_name<T>() -> str
 
+@intrinsic("type_table")
+pub fn type_table<T>() -> ptr<u8>
+
+@intrinsic("behind")
+pub fn behind<S>(x: S) -> ptr<u8>
+
+@intrinsic("table_behind")
+pub fn table_behind<S>(x: S) -> ptr<u8>
+
+@intrinsic("is_hidden")
+pub fn is_hidden<S>() -> bool
+
 @intrinsic("is_copy")
 pub fn is_copy<T>() -> bool
 

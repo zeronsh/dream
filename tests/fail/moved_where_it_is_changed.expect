@@ -1,0 +1,8 @@
+error[E0205]: parameter `other` is `mut`: write `mut b`
+ --> tests/fail/moved_where_it_is_changed.dream:5:19
+  |
+5 |     a.append(move b)
+  |                   ^
+  = try: a.append(mut b)
+
+1 error; `dream explain E0205` tells more

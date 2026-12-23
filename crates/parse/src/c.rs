@@ -244,7 +244,7 @@ impl Parser<'_> {
     }
     fn made_let(&mut self, name: Name, mutable: bool, ty: TyId, init: ExprId) -> Stmt {
         let pat = self.ast.pats.push(Pat { kind: PatKind::Bind { name, mode: Mode::Read, sub: PatId::NONE }, span: name.span });
-        Stmt { kind: StmtKind::Let { pat, mutable, ty, init, els: ExprId::NONE, ghost: false }, span: name.span }
+        Stmt { kind: StmtKind::Let { pat, mutable, ty, init, els: ExprId::NONE, ghost: false, place: false }, span: name.span }
     }
     pub(crate) fn made_block(&mut self, stmts: Vec<Stmt>, tail: ExprId, span: Span) -> ExprId {
         let stmts = self.ast.stmts.extend(stmts);

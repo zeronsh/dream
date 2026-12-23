@@ -1,0 +1,89 @@
+struct Broken { code: i64 }
+
+trait Step: Display {
+    fn run(self, x: i64) -> i64
+        needs Out
+        fails Broken
+    fn map<T>(self, f: fn(i64) -> T) -> T { f(self.base()) }
+    fn base(self) -> i64 { 40 }
+    fn copy(self) -> Self
+        needs Alloc
+}
+
+struct A { n: i64 }
+struct B { s: String }
+struct C {}
+struct D { x: u8 }
+impl Display for A { fn fmt(self, mut out: Fmt) { out.write("A{self.n}") } }
+impl Display for B { fn fmt(self, mut out: Fmt) { out.write("B{self.s}") } }
+impl Display for C { fn fmt(self, mut out: Fmt) { out.write("C") } }
+impl Display for D { fn fmt(self, mut out: Fmt) { out.write("D") } }
+
+impl Step for A {
+    fn run(self, x: i64) -> i64
+        needs Out
+        fails Broken
+    {
+        Out.println("run {self}")
+        x + self.n
+    }
+    fn copy(self) -> A { A { n: self.n + 1 } }
+}
+
+impl Step for B {
+    fn run(self, x: i64) -> i64
+        needs Out
+        fails Broken
+    {
+        Out.println("run {self}")
+        if x > 10 { fail Broken { code: x } }
+        x * 2
+    }
+    fn base(self) -> i64 { self.s.len as i64 }
+    fn copy(self) -> B
+        needs Alloc
+    {
+        B { s: "{self.s}{self.s}" }
+    }
+}
+
+impl Step for C {
+    fn run(self, x: i64) -> i64 { x }
+    fn copy(self) -> C { C {} }
+}
+
+impl Step for D {
+    fn run(self, x: i64) -> i64 { x - 1 }
+    fn copy(self) -> D { D { x: 2 } }
+}
+
+fn all(steps: [any Step], x: i64) -> i64
+    needs Out
+    fails Broken
+{
+    var x = x
+    for s in steps { x = s.run(x)? }
+    x
+}
+
+fn text(d: any Display) -> String
+    needs Alloc
+{
+    "<{d}>"
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var steps: Vec<any Step> = [A { n: 3 }, B { s: "zz".to_string() }, C {}, D { x: 1 }]
+    Out.println("{all(steps, 1) catch e { e.code }}")
+    Out.println("{all(steps, 100) catch e { e.code }}")
+    for s in steps { Out.println("{s} {s.map(|x| x + 1)} {s.map(|x| "t{x}")} {s.base()}") }
+    var more: Vec<any Step> = []
+    for s in steps { more.push(s.copy()) }
+    for s in more { Out.println("{s}") }
+    let d: view any Display = steps[1]
+    Out.println("{d} {text(steps[0])} {text(5)} {text("x")}")
+    let o: (any Step)? = more.pop()
+    if o is Some(s) { Out.println("{s}") }
+}

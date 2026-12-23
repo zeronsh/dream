@@ -1,0 +1,22 @@
+error[E0208]: after `mut` stands a place: a variable, a field, an element, or a call that gives a place back (`-> mut T`)
+  --> tests/fail/what_is_not_a_place.dream:11:17
+   |
+11 |     let e = mut 5
+   |                 ^
+   = a value that is made here is named by `let name = ..`, or `var name = ..` when it changes
+
+error[E0208]: after `mut` stands a place: a variable, a field, an element, or a call that gives a place back (`-> mut T`)
+  --> tests/fail/what_is_not_a_place.dream:12:17
+   |
+12 |     let f = mut c.n + 1
+   |                 ^^^^^^^
+   = a value that is made here is named by `let name = ..`, or `var name = ..` when it changes
+
+error[E0112]: `[Cell; 2]` has no field or method `push`
+  --> tests/fail/what_is_not_a_place.dream:14:7
+   |
+14 |     v.push(Cell { n: 3, kids: [] })
+   |       ^^^^
+   = `dream api [Cell;` lists what it has
+
+3 errors; `dream explain E0208` tells more

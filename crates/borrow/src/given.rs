@@ -13,6 +13,7 @@ enum Holder {
     Here(usize),
     Callers,
     Captured,
+    CallersOfCallback(usize),
 }
 
 pub fn gives(p: &Program, props: &mut props::Props, service: DefId, sig: &FnSig) -> bool {
@@ -46,7 +47,7 @@ impl<'a> Checker<'a> {
 
     fn holder_of(&self, service: Ty) -> Holder {
         if let Some(i) = self.provides.iter().rposition(|x| x.0 == service) {
-            return Holder::Here(i);
+            return if self.giver(self.provides[i].1).is_some() { Holder::CallersOfCallback(i) } else { Holder::Here(i) };
         }
         let TyKind::Service(d, _) = service.kind() else { return Holder::Captured };
         let is_it = |t: &&Ty| matches!(t.kind(), TyKind::Service(s, _) if s == d);
@@ -58,6 +59,12 @@ impl<'a> Checker<'a> {
             Holder::Captured
         }
     }
+    fn giver(&self, handler: LocalId) -> Option<&'a Closure> {
+        self.runs.iter().map(|r| &self.b.closures[r.closure]).find(|c| c.given.iter().any(|g| g.1 == handler))
+    }
+    fn alloc_given_beside(&self, handler: LocalId) -> Option<LocalId> {
+        self.giver(handler)?.given.iter().find(|g| self.is_alloc(g.0)).map(|g| g.1)
+    }
     fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if Some(d) == self.p.lang.items.get(&sym::ALLOC).copied())
     }
@@ -67,17 +74,20 @@ impl<'a> Checker<'a> {
     }
 
     pub fn give_to_services(&mut self, callee: Callee, sig: Option<&FnSig>, targs: Tys, first: usize, span: Span) {
-        let Some(sig) = sig.filter(|_| self.reach) else { return };
-        let allocates = Builder { p: self.p, props: &mut self.s.props }.needs_alloc(sig);
-        for s in &sig.needs {
-            self.give_all_to(s.subst(targs), sig, targs, first, span);
+        if !self.reach {
+            return;
         }
+        let allocates = self.hands_alloc(callee, sig);
+        for s in self.handed_over(callee, sig) {
+            self.give_all_to(s.subst(targs), sig, allocates, targs, first, span);
+        }
+        let Some(sig) = sig else { return };
         let Callee::Service { service, method, .. } = callee else { return };
         if self.is_alloc(service) {
             return;
         }
         if self.p.has_body(method) {
-            self.give_all_to(service, sig, targs, first, span);
+            self.give_all_to(service, Some(sig), allocates, targs, first, span);
         }
         let mut given = Val::NONE;
         for (i, q) in sig.params.iter().enumerate().filter(|(_, q)| q.mode == Mode::Move) {
@@ -101,9 +111,8 @@ impl<'a> Checker<'a> {
         let handed = ft.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied());
         handed.fold(0, |k, t| k | self.props(t.subst(targs))) & props::SLOTS == 0
     }
-    fn give_all_to(&mut self, service: Ty, sig: &FnSig, targs: Tys, first: usize, span: Span) {
+    fn give_all_to(&mut self, service: Ty, sig: Option<&FnSig>, allocates: bool, targs: Tys, first: usize, span: Span) {
         let bits = self.given_bits(service);
-        let allocates = Builder { p: self.p, props: &mut self.s.props }.needs_alloc(sig);
         if bits & props::SLOTS == 0 {
             return;
         }
@@ -112,7 +121,7 @@ impl<'a> Checker<'a> {
         }
         let (mut all, mut home) = (Set::EMPTY, Set::EMPTY);
         for i in first..self.pending.len() {
-            if self.hands_nothing_over(sig, i - first, targs) {
+            if sig.is_some_and(|sig| self.hands_nothing_over(sig, i - first, targs)) {
                 continue;
             }
             let op = self.pending[i];
@@ -143,6 +152,7 @@ impl<'a> Checker<'a> {
         let holder = self.holder_of(service);
         let around = match holder {
             Holder::Here(i) => self.region_around(i),
+            Holder::CallersOfCallback(i) if let Some(handler) = self.alloc_given_beside(self.provides[i].1) => self.token(Token::Region { handler }),
             _ => self.token(Token::Caller { alloc: true }),
         };
         if allocates {
@@ -172,6 +182,8 @@ impl<'a> Checker<'a> {
         let born = |root: u32| self.s.state.born[root as usize];
         match (self.s.tokens.all[t as usize], holder) {
             (Token::Param { local, .. }, _) if self.closure_param(local).is_some() => false,
+            (Token::Region { handler }, Holder::CallersOfCallback(i)) => self.alloc_given_beside(self.provides[i].1) == Some(handler),
+            (_, Holder::CallersOfCallback(_)) => false,
             (Token::Loan { root, exclusive, .. }, Holder::Here(i)) => !exclusive && self.is_body_local(root) && born(root) < born(self.provides[i].1.0),
             (Token::Loan { .. }, _) => false,
             (Token::Region { handler }, Holder::Here(i)) => self.provides[..i].iter().any(|x| x.1 == handler),
@@ -204,41 +216,6 @@ impl<'a> Checker<'a> {
         self.s.state.set(h.0 as usize, Cell { val, ..c });
         self.store_through(lent, v, span, &mut vec![]);
         self.rehome(h.0, lent, v.home, &mut vec![]);
-    }
-
-    fn lends_views_to_change(&mut self, handler: Ty) -> bool {
-        let mut seen = vec![handler];
-        let mut next = 0;
-        while let Some(t) = seen.get(next).copied() {
-            next += 1;
-            let parts: Vec<Ty> = match t.kind() {
-                TyKind::MutRef(x) if self.props(if let TyKind::Slice(item) = x.kind() { item } else { x }) & props::SLOTS != 0 => return true,
-                TyKind::Array(x, _) => vec![x],
-                TyKind::Tuple(ts) => ts.to_vec(),
-                TyKind::Adt(d, args) => self.p.adts.get(&d).into_iter().flat_map(|a| &a.variants).flat_map(|v| &v.fields).map(|f| f.ty.subst(args)).collect(),
-                _ => continue,
-            };
-            for x in parts {
-                if !seen.contains(&x) {
-                    seen.push(x);
-                }
-            }
-        }
-        false
-    }
-
-    pub fn store_what_is_provided(&mut self, value: ExprId, held: Val) {
-        if !self.lends_views_to_change(self.ty(value)) {
-            return;
-        }
-        let all = held.all(&mut self.s.sets);
-        let tokens = &self.s.tokens;
-        let lent = |t: u32| matches!(tokens.all[t as usize], Token::Loan { exclusive: true, .. });
-        let places = self.s.sets.filter(all, lent);
-        let given = Val { owned: held.owned, top: self.s.sets.filter(held.top, |t| !lent(t)), deep: self.s.sets.filter(held.deep, |t| !lent(t)), home: Set::EMPTY };
-        if !given.is_none() && !places.is_empty() {
-            self.store_through(places, given, self.span(value), &mut vec![]);
-        }
     }
 
     pub fn check_provided_storage(&mut self, service: Ty, value: ExprId, home: Set) {

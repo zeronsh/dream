@@ -1,0 +1,43 @@
+use std.io.Out
+
+enum Shape { Dot, Line(i64), Box2(i64, i64) }
+struct Cell { value: Option<i64>, shape: Shape }
+
+fn next(mut c: Cell) -> mut Cell { c }
+
+fn main() needs Out, Alloc {
+    var c = Cell { value: Some(1), shape: Line(4) }
+    if c.value is Some(mut v) { v += 5 }
+    if c.shape is Line(mut n) && n > 3 { n *= 2 }
+    if c.shape is Dot | Line(_) { Out.println("{c.value:?}") }
+    if next(mut c).shape is Line(mut n) { n += 1 }
+    match c.shape {
+        Line(n) => Out.println("{n}")
+        _ => Out.println("other")
+    }
+    c.shape = Box2(1, 2)
+    if c.shape is Box2(mut a, mut b) { swap(mut a, mut b) }
+    if c.shape is Box2(a, b) { Out.println("{a} {b}") }
+
+    var all: Vec<Option<i64>> = [Some(1), None, Some(3)]
+    for i in 0..all.len {
+        if all[i] is Some(mut x) && x < 3 { x += 10 }
+    }
+    var turns = 0
+    while all[2] is Some(mut x) && x < 6 {
+        x += 1
+        turns += 1
+    }
+    Out.println("{all:?} {turns}")
+
+    var by: Map<i64, Cell> = Map.new()
+    by.insert(1, move c)
+    if by.get_mut(1) is Some(mut found) && found.value is Some(mut v) { v += 1 }
+    if by.get(1) is Some(found) { Out.println("{found.value:?}") }
+
+    var pair = (Some(1), 2)
+    let add = |by: i64| { if pair.0 is Some(mut x) { x += by } }
+    add(4)
+    add(5)
+    Out.println("{pair:?}")
+}

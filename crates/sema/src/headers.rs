@@ -159,12 +159,13 @@ impl Cx<'_> {
                     let method = |e: ast::ExprId| if let ExprKind::Path(p) = a.exprs[e].kind { a.single_ident(p) } else { None };
                     let said = |e: ast::ExprId| if let ExprKind::Str(s) = a.exprs[e].kind { Some(s) } else { None };
                     let found = match a.expr_lists[at.args] {
-                        [m] => method(m).map(|m| Lends { method: m.sym, advice: sym::EMPTY }),
-                        [m, s] => method(m).zip(said(s)).map(|(m, advice)| Lends { method: m.sym, advice }),
+                        [m] => method(m).map(|m| Lends { method: m.sym, changes: sym::EMPTY, advice: sym::EMPTY }),
+                        [m, s] if let Some(advice) = said(s) => method(m).map(|m| Lends { method: m.sym, changes: sym::EMPTY, advice }),
+                        [m, c] => method(m).zip(method(c)).map(|(m, c)| Lends { method: m.sym, changes: c.sym, advice: sym::EMPTY }),
                         _ => None,
                     };
                     if found.is_none() {
-                        diags.push(Diag::error("E0104", at.span, "`@lends` takes the name of a method that lends what the value holds, and if wanted a text for who tries to change it, as in `@lends(inside, \"use `set`\")`"));
+                        diags.push(Diag::error("E0104", at.span, "`@lends` takes the name of a method that lends what the value holds, and if wanted one that lends it to be changed, as in `@lends(get, get_mut)`, or a text for who tries to change it, as in `@lends(inside, \"use `set`\")`"));
                     }
                     found
                 });
@@ -196,28 +197,30 @@ impl Cx<'_> {
                 let mut bounds = vec![];
                 let env = TyEnv { scope: src.scope, generics: &g, self_ty: Some(me), assoc: &[] };
                 self.lower_bounds(a, env, me, supers, &mut Sink { diags, infer: None }, &mut bounds);
-                let (mut methods, mut assoc, mut assoc_at, mut promises) = (vec![], vec![], vec![], vec![]);
+                let mut equal: Vec<Bound> = bounds.extract_if(.., |b| b.ty != me).collect();
+                let (mut methods, mut consts, mut assoc, mut assoc_at, mut promises) = (vec![], vec![], vec![], vec![], vec![]);
                 for i in &a.item_lists[items] {
                     let m = &a.items[*i];
                     match m.kind {
                         ItemKind::Fn(_) => methods.push((m.name.sym, self.item_defs[src.ast as usize][i])),
-                        ItemKind::TypeAlias { bounds: of, .. } => {
+                        ItemKind::TypeAlias { ty, bounds: of, .. } => {
+                            if ty.is_some() {
+                                self.lower_ty(a, env, ty, &mut Sink { diags, infer: None });
+                            }
                             assoc.push(m.name.sym);
                             assoc_at.push(written(a, m.name.span, of).0);
                             let t = Ty::new(TyKind::Assoc { of: me, trait_: d, args: intern_tys(&own), name: m.name.sym });
                             let mut out = vec![];
                             self.lower_bounds(a, env, t, of, &mut Sink { diags, infer: None }, &mut out);
+                            equal.extend(out.extract_if(.., |b| b.ty != t));
                             promises.extend(out.into_iter().map(|b| (m.name.sym, b.trait_)));
                         }
                         ItemKind::Error => {}
-                        ItemKind::Const { .. } => {
-                            let note = format!("declare a function instead: `fn {}() -> ..`", m.name.sym.as_str().to_lowercase());
-                            diags.push(Diag::error("E0225", m.span, "a trait cannot declare constants").note(note));
-                        }
-                        _ => diags.push(Diag::error("E0225", m.span, "only functions and associated types can appear in a trait")),
+                        ItemKind::Const { .. } => consts.push((m.name.sym, self.item_defs[src.ast as usize][i])),
+                        _ => diags.push(Diag::error("E0225", m.span, "only functions, constants and associated types can appear in a trait")),
                     }
                 }
-                Head::Trait(Trait { generics: g, supers: bounds.iter().map(|b| b.trait_).collect(), methods, assoc, assoc_at, promises })
+                Head::Trait(Trait { generics: g, supers: bounds.iter().map(|b| b.trait_).collect(), methods, consts, assoc, assoc_at, promises, equal })
             }
             ItemKind::Service { generics, items } => {
                 self.without_callbacks(a, generics, diags);
@@ -237,7 +240,7 @@ impl Cx<'_> {
             ItemKind::Const { ty, value } => {
                 let (g, self_ty) = self.container(d);
                 let env = TyEnv { scope: src.scope, generics: g.unwrap_or(&EMPTY), self_ty, assoc: self.own_assoc(d) };
-                if value.is_none() && self.p.defs[self.p.defs[d].parent].kind != DefKind::Trait {
+                if value.is_none() && self.p.defs[self.p.defs[d].parent].kind != DefKind::Trait && self.p.defs[self.p.defs[d].parent].kind != DefKind::Service {
                     diags.push(Diag::error("E0226", it.span, format!("constant `{}` has no value", it.name.sym)));
                 }
                 if ty.is_none() {
@@ -354,18 +357,18 @@ impl Cx<'_> {
                     }
                     continue;
                 }
-                if let Some(trait_) = self.lower_bound(a, env, me, *b, &mut Sink { diags, infer: None }) {
-                    out.bounds.push(Bound { ty: me, trait_ });
-                }
+                let mut found = vec![];
+                self.lower_whole_bound(a, env, me, *b, &mut Sink { diags, infer: None }, &mut found);
+                out.bounds.extend(found);
             }
         }
         for w in &a.wheres[g.wheres] {
             let ty = self.lower_ty(a, TyEnv { scope, generics: &out, self_ty, assoc }, w.ty, &mut Sink { diags, infer: None });
             for b in &a.ty_lists[w.bounds] {
                 let env = TyEnv { scope, generics: &out, self_ty, assoc };
-                if let Some(trait_) = self.lower_bound(a, env, ty, *b, &mut Sink { diags, infer: None }) {
-                    out.bounds.push(Bound { ty, trait_ });
-                }
+                let mut found = vec![];
+                self.lower_whole_bound(a, env, ty, *b, &mut Sink { diags, infer: None }, &mut found);
+                out.bounds.extend(found);
             }
         }
         out
@@ -445,6 +448,9 @@ impl Cx<'_> {
                     }
                     TypeRes::Error => {}
                     _ => {
+                        if let Some((name, _)) = crate::types::assigned(a, of).next() {
+                            diags.push(Diag::error("E0217", name.span, format!("an impl says what `{}` is with a line of its own", name.sym)).note(format!("write `type {} = ..` inside of the impl", name.sym)));
+                        }
                         if let Some(t) = self.lower_bound(a, env, self_ty, of, &mut Sink { diags, infer: None }) {
                             if Some(&t.def) == self.p.lang.items.get(&sym::COPY) && !((self.trusts(d) || self.in_std(d)) && self_ty.as_adt().is_some_and(|(s, _)| self.module_of(s) == self.module_of(d))) {
                                 diags.push(Diag::error("E0223", a.tys[of].span, "`Copy` cannot be implemented by hand").note("a type is copyable when all its parts are"));
@@ -455,7 +461,15 @@ impl Cx<'_> {
                             } else if self.p.defs[t.def].sealed && !self.in_std(d) {
                                 diags.push(Diag::error("E0103", a.tys[of].span, format!("only std can implement `{}`", self.p.defs[t.def].name)).note("its methods and the types built on it work on the numbers of the machine; implement `Num` instead"));
                             }
+                            if let TyKind::Any(any) = self_ty.kind()
+                                && crate::any::args_of(&self.p, any, t.def).is_some()
+                            {
+                                let shown = self.show(self_ty);
+                                diags.push(Diag::error("E0223", a.tys[of].span, format!("`{shown}` has the methods of `{}` already: they are those of the value behind it", self.p.defs[t.def].name)));
+                            }
                             target = ImplOf::Trait(t);
+                            let left: Vec<(Symbol, Ty)> = self.assoc_defaults(self_ty, t).into_iter().filter(|x| !assoc.iter().any(|y| y.0 == x.0)).collect();
+                            assoc.extend(left);
                             ok = self_ty != Ty::ERROR;
                         }
                     }
@@ -606,7 +620,7 @@ impl Cx<'_> {
             diags.push(Diag::error("E0212", a.tys[f.ret].span, "a borrowed callback cannot be returned").note("write `move fn(..)` for an owned callback"));
             ret = Ty::ERROR;
         }
-        let stated: Vec<Stated> = a.params[f.params].iter().zip(0..).map(|(p, into)| Stated { into, name: p.name.sym, mode: mode(p.mode), from: p.from }).collect();
+        let stated: Vec<Stated> = a.params[f.params].iter().zip(&params).zip(0..).map(|((p, q), into)| Stated { into, name: p.name.sym, is_open: crate::from::may_store(q.mode, q.ty), from: p.from }).collect();
         let from = crate::from::clauses(a, &stated, f.from, self.p.defs[self.p.defs[d].parent].kind == DefKind::Service, diags);
         let mut sig = FnSig {
             generics: g,
@@ -1010,7 +1024,7 @@ impl Cx<'_> {
             }
         }
         for (d, t) in p.traits.iter_from(old.traits) {
-            for (s, m) in &t.methods {
+            for (s, m) in t.methods.iter().chain(&t.consts) {
                 trait_methods.entry(*s).or_default().push((*d, *m));
             }
         }
@@ -1058,7 +1072,8 @@ impl Cx<'_> {
     }
     fn settle_views(&mut self) {
         let settle = |p: &Program, env: &[Bound], t: Ty| crate::resolve::normalize_in(p, env, t);
-        let viewed: Vec<DefId> = self.p.fns.iter_from(self.old.fns).filter(|(_, s)| s.ret.has(flags::VIEW) || s.params.iter().any(|q| q.ty.has(flags::VIEW)) || s.generator.is_some_and(|t| t.has(flags::VIEW))).map(|(d, _)| *d).collect();
+        let is = self.lang.is;
+        let viewed: Vec<DefId> = self.p.fns.iter_from(self.old.fns).filter(|(_, s)| s.generics.bounds.iter().any(|b| b.trait_.def == is) || s.ret.has(flags::VIEW) || s.params.iter().any(|q| q.ty.has(flags::VIEW)) || s.generator.is_some_and(|t| t.has(flags::VIEW))).map(|(d, _)| *d).collect();
         for d in viewed {
             let s = &self.p.fns[&d];
             let env = &s.generics.bounds;
@@ -1158,6 +1173,14 @@ impl Cx<'_> {
                 None => {}
             }
         }
+        let consts = self.p.traits.get(&target).map_or(&[][..], |t| &t.consts);
+        for (name, c) in consts {
+            match i.methods.get(name) {
+                Some(have) => self.check_constant(i, args, *c, *have, diags),
+                None if !self.has_value(*c) => missing.push(format!("`const {name}`")),
+                None => {}
+            }
+        }
         if let Some(t) = self.p.traits.get(&target) {
             missing.extend(t.assoc.iter().filter(|a| !i.assoc.iter().any(|b| b.0 == **a)).map(|a| format!("`type {a}`")));
             for s in &t.supers {
@@ -1186,19 +1209,45 @@ impl Cx<'_> {
                 }
             }
         }
+        if let Some(t) = self.p.traits.get(&target)
+            && missing.is_empty()
+        {
+            let mut full = vec![i.ty];
+            full.extend_from_slice(args);
+            for b in &t.equal {
+                let env = &i.generics.bounds;
+                let [given, want] = [b.ty, b.trait_.args[0]].map(|t| crate::resolve::normalize_in(&self.p, env, t.subst(&full)));
+                if given != want && !given.has(flags::ERROR) && !want.has(flags::ERROR) {
+                    let name = self.p.ty_str(b.ty);
+                    let d = Diag::error("E0235", self.impl_span(d), format!("`{what}` asks that `{name}` is `{}`, for `{}` it is `{}`", self.show(want), self.show(i.ty), self.show(given)));
+                    diags.push(d.label(def_span(self, target), "declared here"));
+                }
+            }
+        }
         if !missing.is_empty() {
             let kind = if is_service { "service" } else { "trait" };
             diags.push(Diag::error("E0236", self.impl_span(d), format!("this impl of {kind} `{what}` is missing {}", missing.join(", "))).label(def_span(self, target), "declared here"));
         }
+        if let ItemKind::Impl { items, .. } = self.item(d).kind {
+            let a = self.ast(d);
+            let known = self.assoc_names(target);
+            for m in a.item_lists[items].iter().map(|i| &a.items[*i]).filter(|m| matches!(m.kind, ItemKind::TypeAlias { .. }) && !known.contains(&m.name.sym)) {
+                let mut c = Closest::new(m.name.sym.as_str());
+                known.iter().for_each(|n| c.offer(*n));
+                diags.push(did_you_mean(Diag::error("E0237", m.name.span, format!("`{what}` has no type `{}`", m.name.sym)), c.get()));
+            }
+        }
         for (name, m) in sorted(&i.methods) {
             if let Some(w) = wanted.iter().find(|w| w.0 == name && !self.may_use(w.1, d)) {
                 diags.push(self.internal(w.1, dream_ast::Ident { sym: name, span: def_span(self, m) }));
-            } else if self.p.defs[m].kind == DefKind::Const {
-                diags.push(Diag::error("E0225", def_span(self, m), format!("an impl of `{what}` cannot define constants")).note(format!("move `{name}` into an `impl {} {{ .. }}` of its own", self.show(i.ty))));
+            } else if consts.iter().any(|c| c.0 == name) {
+            } else if self.p.defs[m].kind == DefKind::Const && consts.is_empty() {
+                diags.push(Diag::error("E0225", def_span(self, m), format!("`{what}` declares no constants")).note(format!("move `{name}` into an `impl {} {{ .. }}` of its own", self.show(i.ty))));
             } else if !wanted.iter().any(|w| w.0 == name) {
                 let mut c = Closest::new(name.as_str());
-                wanted.iter().for_each(|w| c.offer(w.0));
-                diags.push(did_you_mean(Diag::error("E0237", def_span(self, m), format!("`{what}` has no method `{name}`")), c.get()));
+                let (all, kind) = if self.p.defs[m].kind == DefKind::Const { (consts, "constant") } else { (wanted, "method") };
+                all.iter().for_each(|w| c.offer(w.0));
+                diags.push(did_you_mean(Diag::error("E0237", def_span(self, m), format!("`{what}` has no {kind} `{name}`")), c.get()));
             }
         }
     }
@@ -1212,10 +1261,26 @@ impl Cx<'_> {
             _ => self.impl_span(d),
         }
     }
+    fn has_value(&self, c: DefId) -> bool {
+        matches!(self.item(c).kind, ItemKind::Const { value, .. } if value.is_some())
+    }
+    fn check_constant(&self, i: &Impl, args: Tys, want: DefId, have: DefId, diags: &mut Vec<Diag>) {
+        let name = self.name(have);
+        let fail = |diags: &mut Vec<Diag>, msg: String| diags.push(Diag::error("E0238", def_span(self, have), msg).label(def_span(self, want), "declared here"));
+        let Some(h) = self.p.consts.get(&have) else { return fail(diags, format!("`{name}` is declared as a constant")) };
+        let full: Vec<Ty> = [i.ty].into_iter().chain(args.iter().copied()).collect();
+        let [w, h] = [self.p.consts[&want].subst(&full), *h].map(|t| crate::resolve::normalize_in(&self.p, &i.generics.bounds, t));
+        if w != h && !w.has(flags::ERROR) && !h.has(flags::ERROR) {
+            fail(diags, format!("`{name}` is declared as `{}`, this one is `{}`", self.show(w), self.show(h)));
+        }
+    }
     fn check_signature(&self, i: &Impl, args: Tys, want: DefId, have: DefId, is_service: bool, diags: &mut Vec<Diag>) {
-        let Some(h) = self.p.fns.get(&have) else { return };
-        let w = &self.p.fns[&want];
         let span = def_span(self, have);
+        let Some(h) = self.p.fns.get(&have) else {
+            let d = Diag::error("E0238", span, format!("`{}` is declared as a function", self.name(have)));
+            return diags.push(d.label(def_span(self, want), "declared here"));
+        };
+        let w = &self.p.fns[&want];
         let (wn, hn) = (w.generics.parent_count as usize, h.generics.parent_count as usize);
         let fail = |diags: &mut Vec<Diag>, msg: String| diags.push(Diag::error("E0238", span, msg).label(def_span(self, want), "declared here"));
         let name = self.name(have);

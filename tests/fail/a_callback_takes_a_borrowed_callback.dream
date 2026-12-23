@@ -1,0 +1,4 @@
+struct Stage { n: i64 }
+struct Frame { at: i64 }
+fn with_window(body: once fn(fn(mut Stage, Frame) -> bool)) { body(|mut s, f| { s.n += f.at; s.n < 10 }) }
+fn main() { with_window(|step| { var s = Stage { n: 0 }; while step(mut s, Frame { at: 3 }) {} }) }

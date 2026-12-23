@@ -1,0 +1,12 @@
+use std.io.Out
+trait Step { fn step(self, n: i64) -> i64 }
+struct A { k: i64 }
+impl Step for A { fn step(self, n: i64) -> i64 { n + self.k } }
+fn go(s: any Step, n: i64) -> i64 {
+    if n > 100 { return n }
+    become s.step(n)
+}
+fn main() needs Out, Alloc {
+    let a = A { k: 3 }
+    Out.println("{go(a, 4)}")
+}

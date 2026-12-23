@@ -1,0 +1,43 @@
+use std.io.Out
+
+struct Row { cells: Vec<u32>, mark: u32? }
+fn places<T>(mut xs: [T]) -> Iter<mut T> { for mut x in mut xs { yield x } }
+
+fn cells(mut rows: [Row]) -> Iter<mut u32> {
+    for mut r in mut rows { for mut c in mut r.cells { yield c } }
+}
+
+fn marks(mut rows: [Row]) -> Iter<mut u32> {
+    for mut r in mut rows { if r.mark is Some(mut m) { yield m } }
+}
+
+fn pairs(mut rows: [Row]) -> Iter<(mut Vec<u32>, mut Option<u32>)> {
+    for mut r in mut rows { yield (mut r.cells, mut r.mark) }
+}
+
+fn one_of_each(mut a: Vec<u32>, b: Vec<u32>, i: usize) -> (mut u32, view u32) { (mut a[i], b[i]) }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var a: Vec<u32> = [1, 2, 3]
+    var held: Vec<mut u32> = []
+    for mut x in mut a { held.push(mut x) }
+    for mut h in mut held { h += 10 }
+    Out.println("{a:?}")
+    var rows: Vec<Row> = [Row { cells: [1, 2], mark: None }, Row { cells: [3], mark: Some(4) }]
+    for mut c in cells(mut rows) { c *= 2 }
+    for mut m in marks(mut rows) { m += 1 }
+    for (mut c, mut m) in pairs(mut rows) { m = c.pop() }
+    for r in rows { Out.println("{r.cells:?} {r.mark:?}") }
+    var w: Vec<u32> = [1, 2]
+    let v: Vec<u32> = [5, 6]
+    let (mut a, b) = one_of_each(mut w, v, 1)
+    a += b
+    Out.println("{w:?}")
+    let (mut n, mut p) = (mut w, mut rows)
+    n.push(7)
+    p[0].cells.push(8)
+    Out.println("{w:?} {rows[0].cells:?}")
+}

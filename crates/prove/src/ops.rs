@@ -10,6 +10,7 @@ pub enum Key {
     Fn(DefId, Tys),
     Ran(DefId, Tys),
     Prim(&'static str, Ty),
+    Behind(Ty),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -21,6 +22,7 @@ pub enum Proj {
     Index(T),
     Sub(T, T),
     Somewhere(K),
+    Behind(Ty, Ty),
 }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Place {
@@ -436,7 +438,21 @@ impl<'p> Ops<'p> {
             Proj::Index(i) => self.element(v, i),
             Proj::Sub(a, b) => self.ar.sub_seq(v, a, b),
             Proj::Somewhere(k) => self.ar.sym(k, sym::EMPTY),
+            Proj::Behind(t, to) => self.behind(v, t, to),
         }
+    }
+    pub fn behind(&mut self, v: T, t: Ty, to: Ty) -> T {
+        if dream_sema::any::widens(self.bare(t), self.bare(to)) {
+            return v;
+        }
+        self.app(Key::Behind(self.bare(t)), &[v], K::VAL)
+    }
+    pub fn seen_behind(&self, v: T) -> Option<(Ty, T)> {
+        if self.ar.op(v) != Op::App {
+            return None;
+        }
+        let Some(Key::Behind(t)) = self.keys.get((self.ar.payload(v) as usize).checked_sub(16)?) else { return None };
+        Some((*t, self.ar.arg(v, 0)))
     }
     pub fn element(&mut self, s: T, i: T) -> T {
         if self.raw && !self.memory.speaks_of_each() {
@@ -484,6 +500,7 @@ impl<'p> Ops<'p> {
                 let y = self.ar.cat(x, post);
                 self.ar.cat(pre, y)
             }
+            Proj::Behind(t, _) => self.fresh(t, sym::EMPTY),
             Proj::Somewhere(_) => {
                 let k = self.ar.node(v).k;
                 let changed = self.ar.sym(k, sym::EMPTY);
@@ -1133,7 +1150,7 @@ impl<'p> Ops<'p> {
             }
             (Intrinsic::SizeOf, _) => self.size_of(targs[0]),
             (Intrinsic::AlignOf, _) => self.align_of(targs[0]),
-            (Intrinsic::IsCopy | Intrinsic::OwnsMemory | Intrinsic::TypeName, _) => {
+            (Intrinsic::IsCopy | Intrinsic::OwnsMemory | Intrinsic::IsHidden | Intrinsic::TypeName | Intrinsic::TypeTable, _) => {
                 let k = self.kind(ret);
                 self.app(Key::Prim(op.stated(), targs.first().copied().unwrap_or(Ty::UNIT)), &[], k)
             }
@@ -1421,6 +1438,13 @@ impl<'p> Ops<'p> {
         if let Some(v) = self.comparison(trait_, p.defs[method].name, args_ty[0], args) {
             return v;
         }
+        if matches!(self.bare(args_ty[0]).kind(), TyKind::Any(_))
+            && let Some((t, v)) = self.seen_behind(args[0])
+        {
+            let (mut tys, mut vals) = (args_ty.to_vec(), args.to_vec());
+            (tys[0], vals[0]) = (t, v);
+            return self.trait_call(method, intern_tys(&tys), &vals, ret);
+        }
         let n = p.traits[&trait_].generics.params.len();
         if let Some((im, iargs)) = resolve::find_impl_in(p, &self.bounds, trait_, self.bare(args_ty[0]), intern_tys(&args_ty[1..n]), 0) {
             let (f, fargs) = match p.impls[&im].methods.get(&p.defs[method].name) {
@@ -1465,7 +1489,7 @@ impl Unfold for Unfolder<'_, '_> {
         match key {
             Some(Key::Fn(def, _)) => self.sh.info(*def).heavy || self.sh.info(*def).folded,
             Some(Key::Prim(name, _)) => *name == "valid",
-            Some(Key::Ran(..)) | None => false,
+            Some(Key::Ran(..) | Key::Behind(_)) | None => false,
         }
     }
     fn unfold(&mut self, ar: &mut Arena, app: T) -> Option<T> {

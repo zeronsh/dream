@@ -62,8 +62,6 @@ impl Duration {
     pub fn as_millis(self) -> i64 { self.nanos / 1_000_000 }
     pub fn as_secs(self) -> i64 { self.nanos / 1_000_000_000 }
     pub fn as_secs_f64(self) -> f64 { self.nanos as f64 / 1e9 }
-    pub fn scale(self, factor: i64) -> Duration { Duration { nanos: self.nanos * factor } }
-    pub fn split(self, parts: i64) -> Duration { Duration { nanos: self.nanos / parts } }
 }
 
 impl Add for Duration {
@@ -72,6 +70,28 @@ impl Add for Duration {
 
 impl Sub for Duration {
     fn sub(self, other: Duration) -> Duration { Duration { nanos: self.nanos - other.nanos } }
+}
+
+impl Mul<i64> for Duration {
+    fn mul(self, times: i64) -> Duration { Duration { nanos: self.nanos * times } }
+}
+
+impl Mul<Duration> for i64 {
+    type Output = Duration
+    fn mul(self, one: Duration) -> Duration { Duration { nanos: self * one.nanos } }
+}
+
+impl Div<i64> for Duration {
+    fn div(self, parts: i64) -> Duration { Duration { nanos: self.nanos / parts } }
+}
+
+impl Div for Duration {
+    type Output = i64
+    fn div(self, one: Duration) -> i64 { self.nanos / one.nanos }
+}
+
+impl Neg for Duration {
+    fn neg(self) -> Duration { Duration { nanos: -self.nanos } }
 }
 
 impl Display for Duration {
@@ -103,6 +123,32 @@ impl Instant {
     pub fn after(self, wait: Duration) -> Instant {
         Instant { nanos: (self.nanos as i64 +| wait.nanos) as u64 }
     }
+}
+
+impl Sub for Instant {
+    type Output = Duration
+    fn sub(self, earlier: Instant) -> Duration { self.since(earlier) }
+}
+
+impl Add<Duration> for Instant {
+    fn add(self, wait: Duration) -> Instant { self.after(wait) }
+}
+
+impl Sub<Duration> for Instant {
+    fn sub(self, before: Duration) -> Instant { self.after(-before) }
+}
+
+impl Sub for Time {
+    type Output = Duration
+    fn sub(self, earlier: Time) -> Duration { self.since(earlier) }
+}
+
+impl Add<Duration> for Time {
+    fn add(self, wait: Duration) -> Time { self.after(wait) }
+}
+
+impl Sub<Duration> for Time {
+    fn sub(self, before: Duration) -> Time { self.after(-before) }
 }
 
 impl Debug for Instant { fn debug(self, mut out: Fmt) { out.write("Instant({self.nanos})") } }

@@ -1,0 +1,79 @@
+use std.io.Out
+struct Missing {
+    at: i64
+}
+service Names {
+    fn name(at: i64) -> String
+        needs Alloc
+        fails Missing
+}
+struct Fixed {
+    all: Vec<String>
+}
+impl Names for Fixed {
+    fn name(self, at: i64) -> String
+        needs Alloc
+        fails Missing
+    {
+        if at as usize >= self.all.len { fail Missing { at } }
+        self.all[at as usize].clone()
+    }
+}
+fn upto(n: i64) -> Iter<String>
+    needs Names, Alloc
+{
+    for i in 0..n {
+        yield Names.name(i) else { "?".to_string() }
+    }
+}
+struct Row<T> {
+    show: move fn(T) -> String needs Alloc, Names fails Missing
+    maybe: Option<move fn(i64) -> i64>
+    many: Map<i64, move fn(i64) -> i64>
+}
+impl<T> Row<T> {
+    fn shown(self, x: T) -> String
+        needs Alloc, Names
+        fails Missing
+    {
+        (self.show)(x)?
+    }
+    fn maybe(self, x: i64) -> i64 {
+        var n = 0
+        if self.maybe is Some(f) { n += f(x) }
+        if self.many.get(3) is Some(f) { n += f(x) }
+        n
+    }
+}
+fn both() -> move fn(i64) -> String needs Alloc, Names fails Missing
+    needs Alloc
+{
+    let pre: String = "<"
+    move |x| {
+        var s: String = ""
+        for n in upto(x) {
+            s.push_str(pre)
+            s.push_str(n)
+        }
+        let more = |k: i64| Names.name(x + k)?
+        s.push_str(more(1)?)
+        provide Names = Fixed { all: ["inner".to_string()] }
+        s.push_str(Names.name(0)?)
+        let again = || upto(2).each(|n| s.push_str(n))
+        again()
+        s
+    }
+}
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var row: Row<i64> = Row { show: both(), maybe: Some(move |x| x * 2), many: Map.new() }
+    let word: Row<str> = Row { show: move |s| "{s}{Names.name(1)?}", maybe: None, many: Map.new() }
+    row.many.insert(3, move |x| x + 1)
+    provide Names = Fixed { all: ["a".to_string(), "b".to_string(), "c".to_string()] }
+    Out.println("{row.shown(1) else { "missing".to_string() }}")
+    Out.println("{row.shown(2) else { "missing".to_string() }}")
+    Out.println("{word.shown("w") else { "missing".to_string() }}")
+    Out.println("{row.maybe(10)}")
+}

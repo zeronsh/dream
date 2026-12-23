@@ -1,0 +1,19 @@
+struct Tag { name: str, all: Vec<String> }
+fn reads(name: str) -> (move fn() -> str) from name
+    needs Alloc
+{ move || name.trim() }
+fn named(t: Tag) -> (move fn() -> str) from t
+    needs Alloc
+{ move || t.name }
+fn silent(name: str) -> move fn() -> str
+    needs Alloc
+{
+    let f = move || name
+    f
+}
+fn main() needs Out, Alloc {
+    let text = " abc ".to_string()
+    let f = reads(text)
+    let g = named(Tag { name: text, all: [] })
+    Out.println("[{f()}] [{g()}] [{silent("x")()}]")
+}

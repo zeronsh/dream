@@ -28,6 +28,7 @@ impl<'a> Fcx<'a> {
             let e = self.body.exprs[v];
             self.cx.check_given_to_c(self.s.infer.zonk(e.ty), changed, e.span, &mut self.diags);
         }
+        self.keep_behind();
         self.captures();
         self.cover();
         if !self.cx.in_std(self.owner) {
@@ -53,8 +54,8 @@ impl<'a> Fcx<'a> {
                 ExprKind::Call { args, .. } => changed.extend(self.body.args[args].iter().filter(|a| a.mode == Mode::Mut).map(|a| a.value)),
                 ExprKind::Adt { fields, .. } => changed.extend(self.body.field_inits[fields].iter().filter(|f| f.mode == Mode::Mut).map(|f| f.value)),
                 ExprKind::For { iter, mode: Mode::Mut, .. } => changed.push(iter),
-                ExprKind::Match { scrut, mode: Mode::Mut, .. } => changed.push(scrut),
-                ExprKind::Is(place, p) if self.body.steps(p) && self.is_place(place) => changed.push(place),
+                ExprKind::Match { scrut, mode: Mode::Mut, .. } | ExprKind::Is(scrut, Mode::Mut, _) | ExprKind::Coerce(Coercion::ToMut, scrut) => changed.push(scrut),
+                ExprKind::Is(place, _, p) if self.body.steps(p) && self.is_place(place) => changed.push(place),
                 _ => {}
             }
         }
@@ -260,8 +261,10 @@ impl<'a> Fcx<'a> {
             let src = self.cx.sm.text(span);
             let short = if src.len() < 30 && !src.contains('\n') { src } else { ".." };
             let shown = self.show(t);
+            let copies = self.has_copies(t);
             let d = if self.owns_place(v) {
-                Diag::error("E0205", span, format!("`{shown}` is not copyable: write `move {short}` to hand it over")).insert_before(span, "move ").note(format!("or `{short}.clone()` to keep the original"))
+                let d = Diag::error("E0205", span, format!("`{shown}` is not copyable: write `move {short}` to hand it over")).insert_before(span, "move ");
+                if copies { d.note(format!("or `{short}.clone()` to keep the original")) } else { d.note("there is only one of it: whoever only uses it takes it as a plain argument or as a `view`") }
             } else {
                 let d = Diag::error("E0205", span, format!("`{shown}` is not copyable, and it is only borrowed here"));
                 match self.body.exprs[v].kind {
@@ -269,7 +272,7 @@ impl<'a> Fcx<'a> {
                     ExprKind::Local(l) if self.body.locals[l].kind == LocalKind::Param(Mode::Read) => d.label(self.body.locals[l].span, format!("to take it over declare the parameter `move {short}: ..`; the caller writes `move` too")),
                     _ => d,
                 }
-                .note(format!("use it in place, or `{short}.clone()` it to get a value of your own"))
+                .note(if copies { format!("use it in place, or `{short}.clone()` it to get a value of your own") } else { "there is only one of it: use it in place, or keep a `view` of it".into() })
             };
             self.diags.push(d);
         }
@@ -307,7 +310,7 @@ impl<'a> Fcx<'a> {
                     None => (method, args),
                 })
             }
-            Sel::Builtin if self.cx.p.fns[&method].has_body => Some((method, args)),
+            Sel::Builtin if self.cx.p.fns.get(&method).is_some_and(|f| f.has_body) => Some((method, args)),
             _ => None,
         }
     }
@@ -359,7 +362,11 @@ impl<'a> Fcx<'a> {
                 },
                 ExprKind::Call { callee, args, fails, jumps } => ExprKind::Call { callee: self.final_callee(callee), args, fails: self.final_ty(fails), jumps },
                 ExprKind::Intrinsic { op, targs, args } => ExprKind::Intrinsic { op, targs: self.final_tys(targs), args },
-                ExprKind::Const(d, args) => ExprKind::Const(d, self.final_tys(args)),
+                ExprKind::Const(d, args) => {
+                    let args = self.final_tys(args);
+                    let (d, args) = self.final_target(d, args).unwrap_or((d, args));
+                    ExprKind::Const(d, args)
+                }
                 ExprKind::FnItem(d, args) => ExprKind::FnItem(d, self.final_tys(args)),
                 ExprKind::Repeat(e, n) => ExprKind::Repeat(e, self.final_ty(n)),
                 ExprKind::Fail { value, set } => ExprKind::Fail { value, set: self.final_ty(set) },
@@ -376,7 +383,7 @@ impl<'a> Fcx<'a> {
         for i in 0..self.body.locals.len() {
             let l = LocalId(i as u32);
             let t = self.final_ty(self.body.locals[l].ty);
-            let copy = self.body.locals[l].kind == LocalKind::Borrow && self.is_copy(t);
+            let copy = self.body.locals[l].kind == LocalKind::Borrow && (!self.looked_at.contains(&l) || matches!(t.kind(), TyKind::View(_))) && self.is_copy(t);
             let l = &mut self.body.locals[l];
             l.ty = t;
             if copy {
@@ -396,12 +403,13 @@ impl<'a> Fcx<'a> {
         }
         for i in 0..self.body.closures.len() {
             let c = ClosureId(i as u32);
-            let (ret, needs, fails) = {
+            let (ret, needs, given, fails) = {
                 let c = &self.body.closures[c];
-                (c.ret, c.needs.clone(), c.fails.clone())
+                (c.ret, c.needs.clone(), c.given.clone(), c.fails.clone())
             };
             let ret = self.final_ty(ret);
             let needs = needs.into_iter().map(|t| self.final_ty(t)).collect();
+            let given = given.into_iter().map(|(t, l)| (self.final_ty(t), l)).collect();
             let mut flat = vec![];
             for f in fails {
                 match self.final_ty(f).kind() {
@@ -412,6 +420,7 @@ impl<'a> Fcx<'a> {
             let c = &mut self.body.closures[c];
             c.ret = ret;
             c.needs = needs;
+            c.given = given;
             c.fails = flat;
         }
         for i in 0..self.body.stmts.raw.len() {
@@ -453,6 +462,7 @@ impl<'a> Fcx<'a> {
                     let d = Diag::error("E0240", x.span, format!("`{}` cannot be shown as text: it does not implement `{}`", self.show(ty), self.cx.name(tr)));
                     let d = match ty.kind() {
                         TyKind::Param(_, p) => d.note(format!("add the bound `{p}: {}`", self.cx.name(tr))),
+                        TyKind::Any(_) => d.note(format!("write `{} + {}` where the type is named", self.show(ty), self.cx.name(tr))),
                         _ if is_debug => self.suggest_derive(d, ty, tr),
                         k => match self.lacking(ty, tr) {
                             Some(a) if matches!(k, TyKind::Adt(d2, _) if d2 == a) => d.note(format!("write `impl Display for {}`, or use the format `{{..:?}}`", self.cx.name(a))),

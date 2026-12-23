@@ -1,0 +1,13 @@
+struct Line { v: Vec<i64> }
+impl Index<usize> for Line { type Item = i64
+    fn index(self, key: usize) -> view i64 { self.v[key] } }
+struct Plain { v: Vec<i64> }
+fn f(mut l: Line, p: Plain) {
+    l[0] = 1
+    let a = l["x"]
+    let b = p[0]
+    let c = mut l[1]
+    let o = Some(l.v[0])
+    let q: Option<mut i64> = Some(l.v[0])
+    let r: Option<i64> = Some(mut l.v[0])
+}

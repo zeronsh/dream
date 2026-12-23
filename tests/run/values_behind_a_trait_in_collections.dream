@@ -1,0 +1,42 @@
+trait Shape {
+    fn area(self) -> i64
+    fn name(self) -> str { "shape" }
+}
+
+struct Sq { a: i64 }
+struct Ci { r: i64, name: String }
+impl Shape for Sq { fn area(self) -> i64 { self.a * self.a } }
+
+impl Shape for Ci {
+    fn area(self) -> i64 { self.r * 3 }
+    fn name(self) -> str { self.name }
+}
+
+impl Shape for i64 { fn area(self) -> i64 { self } }
+
+fn main()
+    needs Out, Alloc
+{
+    var v: Vec<any Shape> = [Sq { a: 3 }, 7, Ci { r: 9, name: "ci".to_string() }]
+    Out.println("{v.iter().map(|s| s.area()).sum()}")
+    v.sort_by(|a, b| b.area().cmp(b.area()))
+    v.sort_by_key(|s| -s.area())
+    for s in v { Out.println("{s.name()} {s.area()}") }
+    let big = v.iter().filter(|s| s.area() > 8).count()
+    let first = v.iter().find(|s| s.area() < 10)
+    Out.println("{big} {first.map(|s| s.area()) else { 0 }}")
+    var m: Map<String, any Shape> = Map.new()
+    m.insert("a", Sq { a: 2 })
+    m.insert("b", 6)
+    if m.get("a") is Some(s) { Out.println("{s.area()}") }
+    let o = v.pop()
+    match o {
+        Some(s) => Out.println("got {s.name()}")
+        None => {}
+    }
+    var arr: [any Shape; 2] = [1, Sq { a: 4 }]
+    swap(mut arr[0], mut arr[1])
+    Out.println("{arr[0].area()}")
+    let t: (any Shape, i64) = (Sq { a: 4 }, 2)
+    Out.println("{t.0.area() + t.1}")
+}

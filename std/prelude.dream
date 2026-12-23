@@ -1,4 +1,5 @@
 pub use std.alloc.{Alloc, Arena, Fixed, Heap, SharedArena}
+pub use std.box.Box
 pub use std.bytes
 pub use std.char
 pub use std.float
@@ -42,8 +43,8 @@ pub use std.task.{Cancelled, Channel, Io}
 pub use std.thread
 pub use std.traits.{
     Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Clone, Copy,
-    Default, Div, DivAssign, Eq, From, Mul, MulAssign, Neg, Not, Ord, Ordering, Owned, Release, Rem,
-    RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign, max, min
+    Default, Div, DivAssign, Eq, From, Index, IndexMut, Mul, MulAssign, Neg, Not, Ord, Ordering,
+    Owned, Release, Rem, RemAssign, Shl, ShlAssign, Shr, ShrAssign, Sub, SubAssign, max, min
 }
 pub use std.traits.Ordering.{Equal, Greater, Less}
 pub use std.vec.Vec

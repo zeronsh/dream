@@ -1,0 +1,10 @@
+fn one(mut a: i64) { let x = (mut a) }
+fn some(mut a: i64, b: i64) { let x = (mut b, 1) }
+
+fn twice(mut a: i64) {
+    let (mut x, mut y) = (mut a, mut a)
+    x += 1
+    y += 1
+}
+
+fn no_place(mut a: i64) { let (mut x, _) = (mut a + 1, 2) }

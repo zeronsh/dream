@@ -1,0 +1,28 @@
+trait Shape {
+    fn area(self) -> i64
+    fn name(self) -> str { "shape" }
+}
+
+struct Sq { a: i64 }
+struct Ci { r: i64, name: String }
+impl Shape for Sq { fn area(self) -> i64 { self.a * self.a } }
+
+impl Shape for Ci {
+    fn area(self) -> i64 { self.r * 3 }
+    fn name(self) -> str { self.name }
+}
+
+impl Shape for i64 { fn area(self) -> i64 { self } }
+
+trait Big { fn big(self) -> i64 }
+impl<T: Shape> Big for T { fn big(self) -> i64 { self.area() * 1000 } }
+
+fn main()
+    needs Out, Alloc
+{
+    let s: any Shape = Sq { a: 3 }
+    let b: any Big = Sq { a: 3 }
+    Out.println("{s.big()} {5.big()} {b.big()}")
+    let c: any Big = move s
+    Out.println("{c.big()}")
+}

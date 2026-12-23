@@ -141,7 +141,7 @@ impl Refill<'_> {
             self.hand_over(l);
         }
         match b.exprs[e].kind {
-            ExprKind::Field(x, _) | ExprKind::Len(x) | ExprKind::Is(x, _) => self.expr(x, self.is_place(x)),
+            ExprKind::Field(x, _) | ExprKind::Len(x) | ExprKind::Is(x, ..) => self.expr(x, self.is_place(x)),
             ExprKind::Coerce(_, x) => self.expr(x, viewed),
             ExprKind::Index(x, i) => {
                 self.expr(x, self.is_place(x));
@@ -169,6 +169,7 @@ impl Refill<'_> {
                 b.args[args].iter().for_each(|a| self.expr(a.value, a.mode != Mode::Move));
             }
             ExprKind::Closure(c) => {
+                b.closures[c].copies.iter().for_each(|x| self.expr(x.1, false));
                 for x in b.closures[c].captures.iter().filter(|x| x.mode == Mode::Move) {
                     self.hand_over(x.local);
                 }

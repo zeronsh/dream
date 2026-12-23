@@ -1,0 +1,63 @@
+trait Counter {
+    type Unit
+    fn bump(mut self, by: i64)
+    fn count(self) -> i64
+    fn unit(self) -> Self.Unit
+}
+
+struct Small { n: i64 }
+struct Large { a: i64, b: i64, names: Vec<i64> }
+
+impl Counter for Small {
+    type Unit = i64
+    fn bump(mut self, by: i64) { self.n += by }
+    fn count(self) -> i64 { self.n }
+    fn unit(self) -> i64 { 1 }
+}
+
+impl Counter for Large {
+    type Unit = i64
+    fn bump(mut self, by: i64) { self.a += by; self.b += 2 * by }
+    fn count(self) -> i64 { self.a + self.b }
+    fn unit(self) -> i64 { 2 }
+}
+
+fn twice(mut c: any Counter<Unit = i64>, by: i64) {
+    c.bump(by)
+    c.bump(by)
+}
+
+fn thrice(mut c: any Counter<Unit = i64>) {
+    twice(mut c, 1)
+    c.bump(1)
+}
+
+fn sum<T: Counter<Unit = i64>>(xs: [T]) -> i64 {
+    var s = 0
+    for x in xs { s += x.count() * x.unit() }
+    s
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var s = Small { n: 1 }
+    twice(mut s, 10)
+    thrice(mut s)
+    Out.println("{s.n}")
+    var l = Large { a: 1, b: 2, names: [] }
+    twice(mut l, 10)
+    Out.println("{l.a} {l.b} {l.names.len}")
+    var all: Vec<any Counter<Unit = i64>> = []
+    all.push(s)
+    all.push(move l)
+    all.push(Small { n: 5 })
+    for mut c in mut all { c.bump(100) }
+    twice(mut all[1], 1)
+    for c in all { Out.println("{c.count()} {c.unit()}") }
+    Out.println("{sum(all)}")
+    all[0] = Small { n: 9 }
+    Out.println("{all[0].count()}")
+    let one: any Counter<Unit = i64> = Small { n: 77 }
+    Out.println("{one.count()}")
+}

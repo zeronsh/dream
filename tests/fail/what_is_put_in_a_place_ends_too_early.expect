@@ -1,0 +1,41 @@
+warning[W0521]: `b` is `mut` but never changed
+ --> tests/fail/what_is_put_in_a_place_ends_too_early.dream:8:25
+  |
+8 | fn two(mut a: Cell, mut b: Cell) { a.n = b.n }
+  |                         ^
+  = a plain parameter `b` lets callers keep using it
+
+error[E0503]: this value is passed to a call that also changes what it points into
+  --> tests/fail/what_is_put_in_a_place_ends_too_early.dream:13:13
+   |
+13 |     two(mut r.first(), mut r.first())
+   |             ^^^^^^^^^      - `first` may change `r` here
+   |             |
+   |             this value borrows `r` exclusively here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0502]: `v` points into something that has changed
+  --> tests/fail/what_is_put_in_a_place_ends_too_early.dream:16:19
+   |
+14 |     let v = r
+   |             - `v` points into `r` since here
+15 |     r.first().n = 2
+   |     - `first` may change `r` here
+16 |     Out.println("{v.cells[0].n}")
+   |                   ^^^^^^^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+  --> tests/fail/what_is_put_in_a_place_ends_too_early.dream:25:17
+   |
+23 |         held(mut h) = s.as_str()
+   |         ------------------------
+   |         |             |
+   |         |             `h` points into `s` since here
+   |         `s` ends with this block
+24 |     }
+25 |     Out.println(h.text)
+   |                 ^^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+3 errors, 1 warning; `dream explain E0503` tells more

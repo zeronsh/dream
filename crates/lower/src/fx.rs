@@ -709,7 +709,7 @@ where
     }
     pub fn through(&mut self, p: Place, l: Lay) -> (Place, Lay) {
         let inner = match l.ty.kind() {
-            TyKind::MutRef(t) if matches!(t.kind(), TyKind::Slice(_)) => return (p, self.lay(t)),
+            TyKind::MutRef(t) if t.lies_apart() => return (p, self.lay(t)),
             TyKind::View(t) => {
                 let i = self.lay(t);
                 if i.ssa {

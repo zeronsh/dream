@@ -30,6 +30,7 @@ impl<'a> Checker<'a> {
                 let of_trait = self.p.traits.contains_key(&self.p.defs[def].parent);
                 let callee = if of_trait { Callee::Trait { method: def, self_ty: args[0], args } } else { Callee::Fn { def, args } };
                 self.check_linear_arguments(callee, x.span);
+                self.check_shared_arguments(callee, x.span);
                 self.check_slices_kept(callee, self.p.sig(def), args, x.span);
                 if self.p.sig(def).callbacks == Callbacks::Parallel {
                     self.check_shared_by_threads(args, x.span);
@@ -62,8 +63,8 @@ impl<'a> Checker<'a> {
                 Val::NONE
             }
             ExprKind::Coerce(c, a) => self.coerce(e, c, a),
-            ExprKind::Is(a, pat) => {
-                self.scrutinee(a, if self.b.steps(pat) { Mode::Mut } else { Mode::Read }, |c, pl, owned| {
+            ExprKind::Is(a, mode, pat) => {
+                self.scrutinee(a, if self.b.steps(pat) { Mode::Mut } else { mode }, |c, pl, owned| {
                     if c.b.steps(pat) && !owned {
                         c.access(&pl, Access::Write, c.span(a));
                     }
@@ -369,6 +370,35 @@ impl<'a> Checker<'a> {
                 let region = self.allocate(self.span(e));
                 Val { owned: self.union(v.owned, region), ..v }
             }
+            Coercion::Boxed => {
+                let v = self.expr(a);
+                self.check_hides_nothing_shared(self.ty(a), self.ty(e), self.span(a));
+                if self.reach && self.is_linear(self.ty(a)) {
+                    self.report_hidden(a);
+                }
+                let v = self.shares_nothing_behind(v, self.ty(a), self.ty(e));
+                if dream_sema::any::widens(self.ty(a), self.ty(e)) { v } else { self.boxed(v, e) }
+            }
+            Coercion::Behind if self.hides_what_is_shared(self.ty(a), self.ty(e)) => {
+                self.check_hides_nothing_shared(self.ty(a), self.ty(e), self.span(a));
+                Val::NONE
+            }
+            Coercion::Behind if matches!(self.ty(a).kind(), TyKind::View(_)) => {
+                let v = self.expr(a);
+                let here = self.kept_in_function(e, a);
+                Val { top: self.union(v.top, here), ..v }
+            }
+            Coercion::ToMut => {
+                let sliced = matches!(self.ty(a).kind(), TyKind::Slice(_));
+                let pl = if sliced { self.elements(a) } else { self.place_or_temp(a) };
+                self.require_mutable(&pl, a);
+                self.access(&pl, Access::Borrow, self.span(a));
+                self.as_view(&pl, self.ty(a), true)
+            }
+            Coercion::Through => {
+                let pl = self.place(e);
+                self.take_value(&pl, e)
+            }
             _ if self.reborrows(c, e, a) => {
                 let pl = self.place(e);
                 self.take_value(&pl, e)
@@ -607,12 +637,9 @@ impl<'a> Checker<'a> {
                     self.check_provided_memory(service, value, val);
                     self.check_provided_storage(service, value, val.home);
                 }
-                self.store_what_is_provided(value, val);
+                self.store_in_places_provided(value, val);
                 self.declare(handler, Cell { val, ..Cell::default() });
-                if matches!(service.kind(), TyKind::Service(d, _) if self.p.lang.items.get(&dream_base::sym::ALLOC) == Some(&d)) && !self.alloc_handlers.contains(&handler) {
-                    self.alloc_handlers.push(handler);
-                }
-                self.provides.push((service, handler));
+                self.provide(service, handler);
             }
             StmtKind::Defer(e) => self.defers.push(Deferred { what: Late::Run(e), provided: self.provides.len() as u32 }),
             StmtKind::Assert { cond, .. } | StmtKind::Expect(cond) => {
@@ -984,7 +1011,9 @@ impl<'a> Checker<'a> {
                     held.place = self.borrow(&pl, true);
                     pl.val
                 } else {
-                    self.check_kept(iter, self.ty(iter), Ty::UNIT);
+                    if source != IterSource::Generator && !self.runs_to_its_end(self.ty(iter)) {
+                        self.check_kept(iter, self.ty(iter), Ty::UNIT);
+                    }
                     self.consume_iterator(iter)
                 };
                 held.val = v;
@@ -998,8 +1027,12 @@ impl<'a> Checker<'a> {
         if closed {
             self.iterated.push(Iterated { cell: cell as u32, iter, scope: self.scopes.len() as u32 });
         }
+        let given_item = match source {
+            IterSource::Slice | IterSource::Array => crate::place::element_of(self.ty(iter)),
+            _ => self.item_given_by(self.ty(iter)),
+        };
         let given = self.pending.len();
-        if owned && matches!(source, IterSource::Slice | IterSource::Array) && self.is_linear(self.ty(iter)) {
+        if owned && self.is_linear(self.ty(iter)) {
             self.hold(Val::NONE, iter);
         }
         let v = self.run_loop(id, given, |c, m| {
@@ -1008,8 +1041,10 @@ impl<'a> Checker<'a> {
                 c.report_iterated(iter, now.poison);
             }
             let out = c.reach.then(|| c.s.state.capture(m));
+            c.forget_names_of_places();
             c.open();
             let item = if owned { c.temp_place(iter, item.val) } else { item };
+            let item = c.behind_a_place(item, item.val, given_item, owned);
             c.bind(pat, item, owned);
             c.stated_at_the_head(invariants);
             let known = c.facts.len();
@@ -1027,6 +1062,38 @@ impl<'a> Checker<'a> {
             self.iterated.pop();
         }
         v
+    }
+    fn item_given_by(&self, t: Ty) -> Option<Ty> {
+        if !matches!(t.kind(), TyKind::Param(..)) {
+            return self.item_of(t);
+        }
+        self.item_given(&self.sig?.generics, t)
+    }
+    pub fn item_given(&self, g: &Generics, t: Ty) -> Option<Ty> {
+        let TyKind::Param(i, _) = t.kind() else { return self.item_of(t) };
+        if let GenericKind::Implicit(b) = g.params.get(i as usize)?.kind {
+            return b.as_adt().and_then(|(_, args)| args.first().copied());
+        }
+        let iter = *self.p.lang.items.get(&dream_base::sym::ITER)?;
+        let item = self.p.traits.get(&iter)?.assoc.first().copied()?;
+        let given = Ty::new(TyKind::Assoc { of: t, trait_: iter, args: &[], name: item });
+        Some(dream_sema::resolve::normalize_in(self.p, &g.bounds, given)).filter(|x| *x != given)
+    }
+    fn forget_names_of_places(&mut self) {
+        for h in 0..self.holders.len() {
+            let i = self.holders[h] as usize;
+            let c = self.s.state.cells[i];
+            let [place, top, deep] = [c.place, c.val.top, c.val.deep].map(|s| {
+                let (tokens, b, locals) = (&self.s.tokens, self.b, &self.locals);
+                self.s.sets.filter(s, |t| match tokens.all[t as usize] {
+                    Token::Loan { root, .. } => b.locals.raw.get(root as usize).is_none_or(|l| l.kind != LocalKind::MutBorrow) || locals.contains(&root),
+                    _ => true,
+                })
+            });
+            if (place, top, deep) != (c.place, c.val.top, c.val.deep) {
+                self.s.state.set(i, Cell { place, val: Val { top, deep, ..c.val }, ..c });
+            }
+        }
     }
     fn consume_iterator(&mut self, iter: ExprId) -> Val {
         if let ExprKind::Local(l) = self.b.exprs[iter].kind {
@@ -1249,6 +1316,7 @@ impl<'a> Checker<'a> {
         let was = std::mem::replace(&mut self.fails, failing);
         match self.runs.last() {
             None => {
+                let v = if !failing && self.sig.is_some_and(|s| s.ret == Ty::UNIT) { Val::NONE } else { v };
                 self.hold(v, e);
                 self.pending.last_mut().unwrap().linear = false;
                 let n = self.pending.len() - 1;
@@ -1273,6 +1341,8 @@ impl<'a> Checker<'a> {
                 let (scope, pending, mark, text) = (r.scope as usize, r.pending as usize, r.mark, r.scratch as usize);
                 let v = self.without_copied_numbers(v, e);
                 self.check_closure_exit(v, e, failing);
+                let closure = &self.b.closures[self.runs.last().unwrap().closure];
+                let v = self.without_given(v, closure);
                 self.leave_scopes(scope, pending, (v, e), true, span);
                 self.free_text_left(text, span);
                 self.check_filled_params(span);
@@ -1370,6 +1440,13 @@ impl<'a> Checker<'a> {
             self.use_service(Ty::new(TyKind::Service(*d, &[])), span);
         }
         self.alloc_region()
+    }
+    pub fn provide(&mut self, service: Ty, handler: LocalId) {
+        let is_alloc = matches!(service.kind(), TyKind::Service(d, _) if self.p.lang.items.get(&dream_base::sym::ALLOC) == Some(&d));
+        if is_alloc && !self.alloc_handlers.contains(&handler) {
+            self.alloc_handlers.push(handler);
+        }
+        self.provides.push((service, handler));
     }
     pub fn alloc_region(&mut self) -> Set {
         let alloc = self.p.lang.items.get(&dream_base::sym::ALLOC).copied();

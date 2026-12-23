@@ -1,0 +1,26 @@
+use std.io.Out
+struct Cell { n: i64 }
+struct Room { cells: Vec<Cell>, other: i64 }
+struct Held { text: str }
+impl Room {
+    fn first(mut self) -> mut Cell requires self.cells.len > 0 { self.cells[0] }
+}
+fn two(mut a: Cell, mut b: Cell) { a.n = b.n }
+fn held(mut h: Held) -> mut str { h.text }
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var r = Room { cells: [Cell { n: 1 }], other: 0 }
+    two(mut r.first(), mut r.first())
+    let v = r
+    r.first().n = 2
+    Out.println("{v.cells[0].n}")
+}
+fn escapes() needs Out {
+    provide Alloc = Heap {}
+    var h = Held { text: "x" }
+    if true {
+        let s = "a{1}".to_string()
+        held(mut h) = s.as_str()
+    }
+    Out.println(h.text)
+}

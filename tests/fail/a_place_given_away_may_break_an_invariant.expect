@@ -1,0 +1,24 @@
+error[E0710]: cannot prove the `invariant` of the `Outer` changed by the function that ends here
+  --> tests/fail/a_place_given_away_may_break_an_invariant.dream:13:34
+   |
+ 9 |     invariant self.a <= self.b
+   |               ---------------- this must hold
+...
+13 |     fn a_of(mut self) -> mut i64 { self.a }
+   |                                  ^^^^^^^^^^
+   = missing: `self.a <= self.b`
+   = counterexample, as far as is known here: self.a = 0, self.b = -1
+
+error[E0708]: a value with an `invariant` is changed here through a view the prover cannot follow
+  --> tests/fail/a_place_given_away_may_break_an_invariant.dream:20:5
+   |
+20 |     h.small().n = 20
+   |     ^^^^^^^^^^^
+
+error[E0708]: a value with an `invariant` is changed here through a view the prover cannot follow
+  --> tests/fail/a_place_given_away_may_break_an_invariant.dream:21:5
+   |
+21 |     h.small() = Small { n: 2 }
+   |     ^^^^^^^^^
+
+3 errors; `dream explain E0710` tells more

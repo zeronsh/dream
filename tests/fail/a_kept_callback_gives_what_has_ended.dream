@@ -1,0 +1,26 @@
+fn reads(name: str) -> (move fn() -> str) from name
+    needs Alloc
+{ move || name.trim() }
+fn silent(name: str) -> move fn() -> str
+    needs Alloc
+{ move || name }
+fn ended() -> move fn() -> str
+    needs Alloc
+{
+    let text = "abc".to_string()
+    reads(text)
+}
+fn changed() needs Out, Alloc {
+    var text = "abc".to_string()
+    let f = silent(text)
+    text.push_str("more")
+    Out.println(f())
+}
+fn answer() -> str
+    needs Alloc
+{
+    let text = "abc".to_string()
+    let f = reads(text)
+    f()
+}
+fn main() {}

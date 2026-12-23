@@ -1,0 +1,17 @@
+trait Shape { fn area(self) -> i64 }
+struct Square { side: i64 }
+impl Shape for Square { fn area(self) -> i64 { self.side * self.side } }
+fn rows(n: usize) -> Vec<Vec<i64>> needs Alloc { (0..n).iter().map(|_| []).collect() }
+fn shapes() -> Vec<any Shape> needs Alloc { (1..4).iter().map(|side| Square { side }).collect() }
+fn pairs() -> Vec<(usize, Vec<u8>)> needs Alloc { (0..2).iter().map(|_| []).enumerate().collect() }
+fn chosen() -> Vec<Option<String>> needs Alloc {
+    (0..4).iter().filter(|i| i % 2 == 0).map(|i| if i == 0 { None } else { Some("{i}") }).take(3).collect()
+}
+fn main() needs Alloc, Out {
+    var grid = rows(2)
+    grid[1].push(7)
+    let narrow: Vec<u8> = (0..3).iter().map(|_| 200).collect()
+    var sum = 0
+    for s in shapes() { sum += s.area() }
+    Out.println("{grid:?} {narrow:?} {sum} {pairs():?} {chosen():?}")
+}

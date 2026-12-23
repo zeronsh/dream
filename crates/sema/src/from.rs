@@ -3,25 +3,29 @@ use dream_ast::{self as ast, Ast, Ident};
 use dream_base::similar::Closest;
 use dream_base::written::base_name;
 use dream_base::{Diag, List, Span, Symbol, sym};
-use dream_thir::{Origin, DefKind, ImplOf, Mode};
+use dream_thir::{DefKind, ImplOf, Mode, Origin, Ty};
 use dream_thir::{DefId, Program};
 
 pub(crate) struct Stated {
     pub into: u32,
     pub name: Symbol,
-    pub mode: Mode,
+    pub is_open: bool,
     pub from: List<Ident>,
 }
 
+pub(crate) fn may_store(mode: Mode, t: Ty) -> bool {
+    mode == Mode::Mut || !t.always_copy()
+}
+
 pub(crate) fn clauses(a: &Ast, params: &[Stated], result: List<Ident>, of_service: bool, diags: &mut Vec<Diag>) -> Vec<Origin> {
-    let result = Stated { into: Origin::RESULT, name: sym::EMPTY, mode: Mode::Mut, from: result };
+    let result = Stated { into: Origin::RESULT, name: sym::EMPTY, is_open: true, from: result };
     let stated = params.iter().chain([&result]).filter(|s| !s.from.is_empty());
     let mut out = vec![];
     for s in stated {
         let names = &a.idents[s.from];
-        if s.mode != Mode::Mut {
+        if !s.is_open {
             let d = Diag::error("E0254", names[0].span.to(names[names.len() - 1].span), format!("`{}` is not a `mut` parameter, so nothing can be stored in it", s.name));
-            diags.push(d.note("`from` tells where the views in the result or in a `mut` parameter come from"));
+            diags.push(d.note("`from` tells where the views come from that the result, a `mut` parameter or something shared such as a `Channel` holds"));
             continue;
         }
         let mut from = 0u32;

@@ -1,0 +1,28 @@
+struct Pair { a: i64, b: (i64, f64) }
+struct Tag { name: str, pair: Pair, all: Vec<i64> }
+fn each(move fs: Vec<move fn() -> i64>) -> i64 { fs.iter().map(|f| f()).sum() }
+fn change(mut t: Tag) -> i64
+    needs Alloc
+{
+    let f: move fn(i64) -> i64 = move |x| x + t.pair.a + t.pair.b.0
+    t.pair.a += 100
+    t.all.push(f(1))
+    f(0) + t.pair.a
+}
+fn later<F: move fn(i64) -> i64>(move f: F, n: i64) -> i64 { f(n) }
+fn main() needs Out, Alloc {
+    var t = Tag { name: "abc", pair: Pair { a: 1, b: (2, 0.5) }, all: [] }
+    var fs: Vec<move fn() -> i64> = []
+    for i in 0..4 {
+        t.pair.a = i
+        fs.push(move || t.pair.a * 10 + t.pair.b.0)
+    }
+    Out.println("{each(move fs)} {change(mut t)} {t.all:?}")
+    Out.println("{later(move |x| x * t.pair.b.0, 7)} {t.pair.b.1}")
+    let outer = move || {
+        let inner = move |k: i64| k + t.pair.a
+        inner(1) + t.pair.b.0
+    }
+    t.pair.a = 0
+    Out.println("{outer()} {t.name}")
+}

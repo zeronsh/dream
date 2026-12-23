@@ -1,0 +1,34 @@
+use std.io.Out
+struct Room { all: Vec<Vec<i64>>, one: Vec<i64> }
+impl Room {
+    fn at(mut self, i: usize) -> mut Vec<i64> { self.all[i] }
+    fn first(mut self) -> Option<mut Vec<i64>> { Some(mut self.one) }
+}
+fn a() needs Out, Alloc {
+    var r = Room { all: [[1]], one: [] }
+    if r.all.len == 1 {
+        provide Alloc = Arena {}
+        r.at(0).push(1)
+    }
+    if r.all.len == 1 {
+        provide Alloc = Arena {}
+        let v = mut r.at(0)
+        v.push(1)
+    }
+    if r.all.len == 1 {
+        provide Alloc = Arena {}
+        if r.first() is Some(mut v) { v.push(1) }
+    }
+    if r.all.len == 1 {
+        provide Alloc = Arena {}
+        r.at(0) = [1, 2, 3]
+    }
+    if r.all.len == 1 {
+        provide Alloc = Arena {}
+        let v = mut r.one
+        v.push(3)
+    }
+    Out.println("{r.all[0].len}")
+}
+fn main() needs Out { provide Alloc = Heap {}
+    a() }

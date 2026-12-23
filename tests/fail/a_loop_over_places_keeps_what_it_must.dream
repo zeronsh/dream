@@ -1,0 +1,25 @@
+struct Pair {
+    names: Vec<usize>
+    counts: Vec<usize>
+    invariant names.len == counts.len
+}
+struct World { all: Vec<Pair> }
+
+fn longer(mut world: World)
+    needs Alloc
+{
+    for mut pair in mut world.all {
+        for i in 0..3 { pair.counts.push(i) }
+    }
+}
+fn shorter(mut world: World)
+    ensures world.all.len == old(world.all.len)
+{
+    for i in 0..3 { world.all.pop() }
+}
+fn leaves(mut world: World, mut other: Vec<usize>) -> Iter<mut usize> from world {
+    for mut pair in mut world.all {
+        for mut x in mut other { yield x }
+    }
+}
+fn main() {}

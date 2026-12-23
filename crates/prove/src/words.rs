@@ -159,7 +159,7 @@ impl Words<'_> {
             }
             ExprKind::Cast(a) => (format!("{} as {}", self.at(a, 8), self.p.ty_str(x.ty)), 8),
             ExprKind::Coerce(_, a) | ExprKind::Comptime(a) => self.expr(a),
-            ExprKind::Is(a, p) => (format!("{} is {}", self.at(a, 5), self.pat(p)), COMPARE),
+            ExprKind::Is(a, _, p) => (format!("{} is {}", self.at(a, 5), self.pat(p)), COMPARE),
             ExprKind::Field(a, i) => tight(format!("{}.{}", self.at(a, TIGHT), self.field(b.exprs[a].ty, 0, i))),
             ExprKind::Len(a) => tight(format!("{}.len", self.at(a, TIGHT))),
             ExprKind::Index(a, i) => tight(format!("{}[{}]", self.at(a, TIGHT), self.at(i, LOOSE))),

@@ -1,0 +1,45 @@
+fn twice<T>(mut xs: [T]) -> Iter<mut T> { for _ in 0..2 { for mut x in mut xs { yield x } } }
+
+fn again<T>(mut xs: [T]) -> Iter<mut T> {
+    for mut x in mut xs {
+        yield x
+        yield x
+    }
+}
+
+fn used(mut xs: [u32]) -> Iter<mut u32> {
+    for mut x in mut xs {
+        yield x
+        x += 1
+    }
+}
+
+fn both(mut xs: [u32]) -> Iter<mut u32> {
+    for mut x in mut xs { yield x }
+    for mut y in mut xs { yield y }
+}
+
+fn first(mut xs: [u32]) -> Iter<mut u32> { for _ in 0..3 { yield xs[0] } }
+
+fn other(mut xs: [u32], mut o: u32?) -> Iter<mut u32> {
+    for mut x in mut xs { if o is Some(mut y) { yield y } }
+}
+
+fn main() {
+    provide Alloc = Heap {}
+    var a: Vec<u32> = [1, 2, 3]
+    var held: Vec<mut u32> = []
+    for mut x in mut a { held.push(mut x) }
+    a[0] = 1
+    for mut h in mut held { h += 10 }
+    var held2: Vec<mut u32> = []
+    for mut x in mut a {
+        held2.push(mut x)
+        held2.push(mut x)
+    }
+    for mut h in mut held2 { h += 10 }
+    var o: u32? = Some(1)
+    var held3: Vec<mut u32> = []
+    for x in 0..2 { if o is Some(mut y) { held3.push(mut y) } }
+    for mut h in mut held3 { h += 10 }
+}

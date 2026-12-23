@@ -1,0 +1,52 @@
+error[E0507]: `self.cells[i]` cannot be changed
+ --> tests/fail/a_place_that_does_not_stay.dream:6:71
+  |
+6 |     fn read(self, i: usize) -> mut Cell requires i < self.cells.len { self.cells[i] }
+  |             ----                                                      ^^^^^^^^^^^^^
+  |             |
+  |             a plain parameter is read-only; declare it `mut self`
+  = try: fn read(mut self, i: usize) -> mut Cell requires i < self.cells.len { self.cells[i] }
+
+error[E0504]: the result would point into `x`, which ends here
+ --> tests/fail/a_place_that_does_not_stay.dream:9:36
+  |
+9 | fn local() -> mut i64 { var x = 1; x }
+  |                             -      ^
+  |                             |
+  |                             local variable
+  = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result would point into `q.cells[0]`, which ends here
+  --> tests/fail/a_place_that_does_not_stay.dream:10:79
+   |
+10 | fn owned(move r: Room) -> mut Cell requires r.cells.len > 0 { var q = move r; q.cells[0] }
+   |                                                                   -           ^^^^^^^^^^
+   |                                                                   |
+   |                                                                   local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0208]: `mut i64` is a place that stays: a parameter, a variable or a part of one
+  --> tests/fail/a_place_that_does_not_stay.dream:11:25
+   |
+11 | fn value() -> mut i64 { 5 }
+   |                         ^
+   = a value that is made here has no place that could be handed on: give it as it is, without `mut`
+
+error[E0504]: the result would point into `x`, which ends here
+  --> tests/fail/a_place_that_does_not_stay.dream:12:30
+   |
+12 | fn read(x: i64) -> mut i64 { x }
+   |         -                    ^
+   |         |
+   |         local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0507]: `x` cannot be changed
+  --> tests/fail/a_place_that_does_not_stay.dream:12:30
+   |
+12 | fn read(x: i64) -> mut i64 { x }
+   |         -                    ^
+   |         |
+   |         a plain parameter is read-only; declare it `mut x`
+
+6 errors; `dream explain E0507` tells more

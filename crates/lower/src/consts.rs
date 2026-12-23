@@ -1,3 +1,4 @@
+use crate::behind::Content;
 use crate::scan::Until;
 use crate::call::Operand;
 use crate::cx::*;
@@ -187,7 +188,7 @@ impl Shapes<'_, '_> {
             (TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..), _) => {}
             _ => {
                 let t = self.cx.p.ty_str(l.ty);
-                self.problem.get_or_insert(format!("a constant cannot hold a value of type `{t}`"));
+                self.problem.get_or_insert(format!("a constant cannot hold a value of type `{t}`, but a function can make it"));
             }
         }
     }
@@ -368,6 +369,7 @@ fn import(cx: &Cx, image: &ConstImage) -> dream_ir::GlobalId {
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn constant(&mut self, d: DefId, args: Tys, l: Lay) -> Place {
+        let (d, args) = self.cx.given(d, args);
         if self.b.dead() {
             return self.dead_place(l);
         }
@@ -421,10 +423,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let Some(f) = self.link_to(d, args, want) else { return self.dead_place(l) };
             return Place::Val(Vals::of(&[self.b.ins(Inst::FuncAddr(f))]));
         }
-        let (f, _) = self.cx.inst(InstKey { def: d, part: Part::ItemCode, args });
-        let code = self.b.ins(Inst::FuncAddr(f));
-        let env = self.b.iconst(self.b.pointer(), 0);
-        Place::Val(Vals::of(&[code, env]))
+        let env = self.b.iconst(self.b.pointer(), 1);
+        self.with_table(env, Content::Item(d, args), Some(l.ty))
     }
 
     fn link_to(&mut self, d: DefId, args: Tys, want: &'static FnTy) -> Option<dream_ir::FuncId> {
@@ -664,7 +664,19 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 }
 
 impl Cx<'_> {
+    pub fn given(&self, d: DefId, args: Tys) -> (DefId, Tys) {
+        let p = self.p;
+        if !p.traits.contains_key(&p.defs[d].parent) {
+            return (d, args);
+        }
+        if let TyKind::View(t) = args[0].kind() {
+            let bare: Vec<Ty> = [t].into_iter().chain(args[1..].iter().copied()).collect();
+            return self.given(d, intern_tys(&bare));
+        }
+        dream_sema::resolve::resolve_method(p, d, args).unwrap_or((d, args))
+    }
     pub fn fold_const(&self, d: DefId, args: Tys, depth: u32) -> Option<i128> {
+        let (d, args) = self.given(d, args);
         let b = self.bodies.body(d)?;
         self.fold(b, b.value.0, args, depth + 1)
     }
@@ -715,8 +727,9 @@ impl Cx<'_> {
             ExprKind::ConstParam(p) => self.mono(p, args).as_const().map(|v| v as i128),
             ExprKind::Field(x, i) => match b.exprs[x].kind {
                 ExprKind::Const(d, a) => {
+                    let (d, a) = self.given(d, self.mono_list(a, args));
                     let b = self.bodies.body(d)?;
-                    self.fold_field(b, b.value.0, i, self.mono_list(a, args), depth + 1)
+                    self.fold_field(b, b.value.0, i, a, depth + 1)
                 }
                 _ => self.fold_field(b, x, i, args, depth + 1),
             },
@@ -727,8 +740,9 @@ impl Cx<'_> {
         match b.exprs[x].kind {
             ExprKind::Adt { fields, .. } => self.fold(b, b.field_inits[fields].iter().find(|f| f.field == i)?.value, args, depth),
             ExprKind::Const(d, a) if depth < 24 => {
+                let (d, a) = self.given(d, self.mono_list(a, args));
                 let b = self.bodies.body(d)?;
-                self.fold_field(b, b.value.0, i, self.mono_list(a, args), depth + 1)
+                self.fold_field(b, b.value.0, i, a, depth + 1)
             }
             _ => None,
         }

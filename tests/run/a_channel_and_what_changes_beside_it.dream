@@ -1,0 +1,30 @@
+struct Inbox { got: Vec<u8> }
+struct Rooms { words: Channel<Vec<u8>> }
+fn note(r: Rooms, mut inbox: Inbox)
+    needs Alloc
+{ inbox.got.push(r.words.len() as u8) }
+fn hand_on(r: Rooms from inbox, mut inbox: Inbox) needs Io { r.words.send(take(mut inbox.got)) else {} }
+fn hand_all<T>(c: Channel<T>, mut all: Vec<T>) needs Io { while all.pop() is Some(x) { c.send(move x) else {} } }
+fn with(body: fn(mut Inbox))
+    needs Alloc
+{
+    var i = Inbox { got: [] }
+    body(mut i)
+    body(mut i)
+}
+fn main()
+    needs Out, Alloc, Io
+    fails Cancelled
+{
+    let r = Rooms { words: Channel.new(4) }
+    var inbox = Inbox { got: [7, 8] }
+    note(r, mut inbox)
+    hand_on(r, mut inbox)
+    with(|mut inbox| {
+        note(r, mut inbox)
+        Out.println("{inbox.got:?}")
+    })
+    var more: Vec<Vec<u8>> = [[1], [2]]
+    hand_all(r.words, mut more)
+    Out.println("{r.words.len()} {r.words.receive()?:?} {more.len} {inbox.got.len}")
+}

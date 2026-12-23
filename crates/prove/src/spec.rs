@@ -112,7 +112,7 @@ impl<'p> Ops<'p> {
                 let from = fr.ty(a);
                 self.coerce(c, v, from, ty)
             }
-            ExprKind::Is(a, p) => {
+            ExprKind::Is(a, _, p) => {
                 let v = self.eval(fr, a);
                 self.pattern(fr, p, v, None)
             }
@@ -426,7 +426,11 @@ impl<'p> Ops<'p> {
         (!sets.is_empty() && sets.iter().all(|s| s.len() == 1)).then_some(merged)
     }
     pub fn constant(&mut self, d: DefId, targs: Tys, ty: Ty) -> T {
-        if let Some(b) = self.sh.p.body(d)
+        let p = self.sh.p;
+        let given = if p.traits.contains_key(&p.defs[d].parent) { dream_sema::resolve::resolve_method(p, d, targs) } else { Some((d, targs)) };
+        let (d, targs) = given.unwrap_or((d, targs));
+        if given.is_some()
+            && let Some(b) = p.body(d)
             && b.value.0.is_some()
             && b.exprs.len() < if matches!(self.bare(ty).kind(), TyKind::Array(..) | TyKind::Slice(_)) { TABLE } else { 24 }
             && self.depth < 8
@@ -481,6 +485,7 @@ impl<'p> Ops<'p> {
             }
             Coercion::VecToSlice | Coercion::StringToStr => self.seq_of(v, from),
             Coercion::ToGhost | Coercion::FromGhost | Coercion::ToView => v,
+            Coercion::Behind | Coercion::Boxed => self.behind(v, from, to),
             Coercion::Subset | Coercion::Reveal | Coercion::Closure if self.ar.sort(v) == Sort::Val => v,
             _ => self.fresh(to, sym::EMPTY),
         }

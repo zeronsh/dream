@@ -89,14 +89,16 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     let dst = abi.ret_ptr.map(|i| Addr::ptr(fx.b.param(i as usize)));
     fx.push_scope(Scope::Body { join: None, dst, lay: abi.ret });
     match key.part {
+        Part::Fn | Part::Handed if cx.dispatches(&key) => fx.dispatch(key),
         Part::Fn | Part::Chained => fx.function(key),
         Part::Named => fx.b.trap(dream_ir::TrapCode::Unreachable),
+        Part::Behind => fx.adapter(key),
         Part::Closure(id) => fx.closure(key, id, false),
         Part::OwnedCode(id) => fx.closure(key, id, true),
         Part::Interrupt { closure, line } => fx.interrupt_entry(key, closure, line),
         Part::Interrupted { closure, line } => fx.interrupted(key, closure, line),
         Part::Ended { closure, gets_code } => fx.ended(key, closure, gets_code),
-        Part::Disposal(id) => fx.disposal(key, id),
+        Part::Held { id, given } => fx.held(key, id, given as usize),
         Part::ItemCode => fx.item_code(key),
         Part::Entry => fx.program_entry(false),
         Part::TestEntry => fx.program_entry(true),
@@ -109,7 +111,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::Through(name, sig) => fx.call_through(name, sig),
         Part::ConstEval(k) => fx.const_eval(key, k),
         Part::Next => fx.boxed_next(key),
-        Part::State | Part::Extern(..) | Part::Import(..) | Part::Block(_) => unreachable!(),
+        Part::State | Part::Extern(..) | Part::Import(..) | Part::Handed | Part::Block(_) => unreachable!(),
     }
     if fx.starts_over {
         return None;
@@ -123,7 +125,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
-    fn incoming(&mut self, i: usize, pinned: bool) -> Place {
+    pub fn incoming(&mut self, i: usize, pinned: bool) -> Place {
         let p = self.abi.params[i];
         let at = p.at as usize;
         match p.pass {
@@ -184,16 +186,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.return_place(r);
     }
     fn closure(&mut self, key: InstKey, id: u32, owned: bool) {
-        let frame = self.part_frame(key.def, key.args);
+        self.closure_part(key.def, id, key.args, key.args, NO_ENV, owned);
+    }
+    fn held(&mut self, key: InstKey, id: u32, given: usize) {
+        let env = self.handler_params();
+        let own = intern_tys(&key.args[..key.args.len() - given]);
+        self.closure_part(key.def, id, key.args, own, env, true);
+    }
+    fn closure_part(&mut self, def: DefId, id: u32, all: Tys, own: Tys, given: u32, owned: bool) {
+        let frame = self.part_frame(def, all);
         self.visits.iter_mut().for_each(|v| v.callback = true);
         self.go(frame);
+        self.frames[frame].env = given;
         let env = self.incoming(0, false);
-        let el = self.lay(Ty::new(TyKind::Closure(key.def, id, key.args)));
+        let el = self.lay(Ty::new(TyKind::Closure(def, id, own)));
         let env = match env {
             Place::Val(v) if owned => Place::Mem(Addr::ptr(v[0])),
             p => p,
         };
-        self.open_closure(key.def, id, key.args, env, el);
+        self.open_closure(def, id, own, env, el);
         let c = &self.body().closures[ClosureId(id)];
         let ops: Vec<Operand> = (1..self.abi.params.len())
             .map(|i| {

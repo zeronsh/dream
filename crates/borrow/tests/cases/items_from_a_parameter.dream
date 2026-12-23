@@ -1,0 +1,57 @@
+trait Term {
+    type Item
+    fn items(mut c: Vec<String>) -> Iter<Self.Item> from c
+}
+
+struct Shown {}
+struct Changed {}
+
+impl Term for Shown {
+    type Item = view String
+    fn items(mut c: Vec<String>) -> Iter<view String> from c {
+        for x in c { yield x }
+    }
+}
+impl Term for Changed {
+    type Item = mut String
+    fn items(mut c: Vec<String>) -> Iter<mut String> from c {
+        for mut x in mut c { yield x }
+    }
+}
+
+fn passed_on<T: Term>(mut c: Vec<String>) -> Iter<T.Item> from c {
+    for x in T.items(mut c) { yield x }
+}
+
+fn e0504_not_said<T: Term>(mut c: Vec<String>) -> Iter<T.Item> {
+    for x in T.items(mut c) { yield x }
+}
+
+fn e0504_from_another<T: Term>(mut c: Vec<String>, d: Vec<String>) -> Iter<T.Item> from d {
+    for x in T.items(mut c) { yield x }
+}
+
+fn e0504_from_a_local<T: Term>(mut c: Vec<String>) -> Iter<T.Item> from c
+    needs Alloc
+{
+    var own: Vec<String> = ["a"]
+    for x in T.items(mut own) { yield x }
+}
+
+fn both<A: Term, B: Term>(mut c: Vec<String>, mut d: Vec<String>) -> Iter<(A.Item, B.Item)> from (c, d) {
+    for x in A.items(mut c).zip(B.items(mut d)) { yield x }
+}
+
+fn e0502_changed_while_an_item_is_held<T: Term>(mut c: Vec<String>) -> T.Item? from c {
+    var kept: T.Item? = None
+    for x in T.items(mut c) { kept = Some(move x) }
+    c.clear()
+    kept
+}
+
+fn e0502_changed_while_a_known_item_is_held(mut c: Vec<String>) -> usize {
+    var kept: view String? = None
+    for x in Shown.items(mut c) { kept = Some(x) }
+    c.clear()
+    kept.unwrap().len
+}

@@ -1,0 +1,36 @@
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/a_place_lent_behind_a_trait_outlives_its_owner.dream:14:19
+   |
+12 |     let a = mut h.first()
+   |                 - `a` borrows `h` exclusively here
+13 |     h.parts.clear()
+   |     ------- `clear` may change `h` here
+14 |     Out.println("{a.n()}")
+   |                   ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `b` points into something that has changed
+  --> tests/fail/a_place_lent_behind_a_trait_outlives_its_owner.dream:17:8
+   |
+15 |     let b = h.one()
+   |             - `b` borrows `h` exclusively here
+16 |     h.one = Number { k: 3 }
+   |     ----------------------- `h` is overwritten here
+17 |     if b is Some(x) { Out.println("{x.n()}") }
+   |        ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `kept` points into memory that no longer exists
+  --> tests/fail/a_place_lent_behind_a_trait_outlives_its_owner.dream:23:8
+   |
+21 |         kept = Some(mut short)
+   |         ----------------------
+   |         |               |
+   |         |               `kept` borrows `short` exclusively here
+   |         `short` ends with this block
+22 |     }
+23 |     if kept is Some(x) { Out.println("{x.n()}") }
+   |        ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+3 errors; `dream explain E0502` tells more

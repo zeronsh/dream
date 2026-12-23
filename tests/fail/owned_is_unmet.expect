@@ -101,7 +101,7 @@ error[E0205]: `Channel<str>` is not copyable: write `move channel` to hand it ov
    |
 28 |     keep(channel)
    |          ^^^^^^^
-   = or `channel.clone()` to keep the original
+   = there is only one of it: whoever only uses it takes it as a plain argument or as a `view`
    = try: keep(move channel)
 
 error[E0240]: `closure in main` does not implement `Owned`

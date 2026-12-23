@@ -1,0 +1,106 @@
+use std.alloc.Alloc
+use std.fmt.{Debug, Display, Fmt}
+use std.hash.{Hash, Hasher}
+use std.intrinsics.{align_of, dispose, size_of}
+use std.memory.{inside, owned, ready}
+use std.traits.{Clone, Default, Eq, Ord, Ordering}
+
+@lang("Box")
+@sealed
+@lends(contents, contents_mut)
+pub struct Box<T> {
+    at: ptr<T>
+    invariant owned(at, 1)
+    invariant inside(at, 1) && ready(at, 1)
+}
+
+impl<T> Box<T> {
+    @inline
+    @never_loses("T")
+    pub fn new(move value: T) -> Box<T>
+        needs Alloc
+    {
+        let at = Alloc.alloc(size_of<T>(), align_of<T>()).cast<T>()
+        at.store(move value)
+        Box { at }
+    }
+    @inline
+    pub fn contents(self) -> view T { self.at.peek() }
+    @inline
+    @never_loses("T")
+    pub fn contents_mut(mut self) -> mut T { self.at.place() }
+    @inline
+    @never_loses("T")
+    pub fn unbox(move self) -> T
+        needs Alloc
+    {
+        let value = self.at.load()
+        Alloc.free(self.at.cast<u8>(), size_of<T>(), align_of<T>())
+        value
+    }
+}
+
+@lang("Box.drop")
+@inline
+@internal
+pub fn box_drop<T>(b: Box<T>)
+    needs Alloc
+    requires owned(b.at, 1) && inside(b.at, 1)
+{
+    Alloc.free(b.at.cast<u8>(), size_of<T>(), align_of<T>())
+}
+
+@lang("Box.dispose")
+@internal
+@noinline
+pub fn box_dispose<T>(move b: Box<T>)
+    needs Alloc
+{
+    dispose(b.at.peek())
+    box_drop(b)
+}
+
+impl<T: Eq> Eq for Box<T> {
+    fn eq(self, other: Box<T>) -> bool { self.contents() == other.contents() }
+}
+
+impl<T: Ord> Ord for Box<T> {
+    fn cmp(self, other: Box<T>) -> Ordering { self.contents().cmp(other.contents()) }
+}
+
+impl<T: Hash> Hash for Box<T> {
+    fn hash(self, mut h: Hasher) { self.contents().hash(mut h) }
+}
+
+impl<T: Clone> Clone for Box<T> {
+    fn clone(self) -> Box<T>
+        needs Alloc
+    {
+        Box.new(self.contents().clone())
+    }
+}
+
+impl<T: Debug> Debug for Box<T> {
+    fn debug(self, mut out: Fmt) { self.contents().debug(mut out) }
+}
+
+impl<T: Display> Display for Box<T> {
+    fn fmt(self, mut out: Fmt) { self.contents().fmt(mut out) }
+}
+
+struct Counted {
+    n: i64
+    next: Box<Counted>?
+}
+
+fn total(c: Counted) -> i64 {
+    c.n + if c.next is Some(n) { total(n) } else { 0 }
+}
+
+test "a chain of boxes" {
+    var c = Counted { n: 1, next: None }
+    for i in 2..5 { c = Counted { n: i, next: Some(move c) } }
+    expect total(c) == 10
+    let b: Box<Counted> = move c
+    expect b.n == 4 && b.next is Some(_)
+}

@@ -1,0 +1,54 @@
+use std.io.Out
+struct Cell { n: u32, kids: Vec<u32> }
+struct Grid { cells: Vec<Cell>, best: Option<Cell>, count: usize }
+impl Grid {
+    fn cell(mut self, p: usize) -> mut Cell { self.cells[p] }
+}
+fn sum(mut xs: [u32]) -> u32 { var s: u32 = 0; for x in xs { s += x }; xs[0] = s; s }
+fn first(mut g: Grid) -> mut u32 {
+    let c = mut g.cells[0]
+    c.kids.clear()
+    c.n
+}
+fn early(mut g: Grid, go: bool) -> u32 needs Alloc {
+    let c = mut g.cell(1)
+    if go { return c.n }
+    c.kids.push(9)
+    let k = mut c.kids
+    k.push(10)
+    k.len as u32
+}
+fn main() needs Out, Alloc {
+    var g = Grid { cells: [Cell { n: 1, kids: [] }, Cell { n: 2, kids: [] }], best: None, count: 0 }
+    let c = mut g.cells[1]
+    c.n += 1
+    c.kids.push(3)
+    g.count += 1
+    let d = mut g.cell(0)
+    d.n = 40
+    d.kids = [1, 2, 3]
+    let total = sum(mut d.kids)
+    Out.println("{total} {g.cells[0].kids:?} {g.cells[0].n} {g.cells[1].n} {g.cells[1].kids:?}")
+    let part = mut g.cells[0].kids[1..]
+    part[0] = 77
+    Out.println("{g.cells[0].kids:?}")
+    first(mut g) = 12
+    Out.println("{g.cells[0].n} {g.cells[0].kids.len}")
+    Out.println("{early(mut g, true)} {early(mut g, false)} {g.cells[1].kids:?}")
+    for i in 0..3 {
+        let n = mut g.count
+        n += i
+        if i == 1 { continue }
+        n += 10
+    }
+    Out.println("{g.count}")
+    var a = 5
+    let b = mut a
+    b += 1
+    Out.println("{b}")
+    Out.println("{a}")
+    let Cell { n, kids } = mut g.cells[0]
+    n = 3
+    kids.push(n)
+    Out.println("{g.cells[0].n} {g.cells[0].kids:?}")
+}

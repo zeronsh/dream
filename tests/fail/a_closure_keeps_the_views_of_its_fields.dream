@@ -1,0 +1,28 @@
+struct Tag { name: str, n: i64, all: Vec<i64> }
+fn keep(move f: move fn() -> usize) -> move fn() -> usize { f }
+fn named(t: Tag) -> move fn() -> usize
+    needs Alloc
+{ move || t.name.len }
+fn local() -> move fn() -> usize
+    needs Alloc
+{
+    let text = "abc".to_string()
+    let t = Tag { name: text, n: 1, all: [] }
+    move || t.name.len
+}
+fn whole(t: Tag) -> move fn() -> usize
+    needs Alloc
+{ move || t.all.len + t.n as usize }
+fn after() needs Alloc, Out {
+    var text = "abc".to_string()
+    let t = Tag { name: text, n: 1, all: [] }
+    let f = keep(move || t.name.len)
+    text.push_str("more")
+    Out.println("{f()}")
+}
+fn changed() needs Alloc, Out {
+    var t = Tag { name: "a", n: 1, all: [] }
+    let f = move || { t.n += 1; t.n }
+    Out.println("{f()} {t.n}")
+}
+fn main() {}

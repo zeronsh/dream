@@ -54,6 +54,14 @@ thread_local! {
     static ALIASES: RefCell<Aliases> = RefCell::default();
 }
 
+pub fn assigned(a: &Ast, bound: ast::TyId) -> impl Iterator<Item = (ast::Ident, ast::TyId)> {
+    let args = match a.tys[bound].kind {
+        A::Path(p) => a.segs[p.segs].last().map_or(&[][..], |s| &a.generic_args[s.args]),
+        _ => &[],
+    };
+    args.iter().filter_map(|g| if let GenericArg::Is(name, t) = g { Some((*name, *t)) } else { None })
+}
+
 pub fn too_large(span: Span) -> Diag {
     Diag::error("E0249", span, format!("this type is too large: it is made of more than {LARGEST} parts")).note("a type that holds the one before it twice doubles at every step; declare a `struct` for the repeated part, or keep the values in a list")
 }
@@ -80,6 +88,7 @@ impl Cx<'_> {
         let ast::Ty { kind, span } = a.tys[t];
         match kind {
             A::Error | A::MacroCall { .. } => Ty::ERROR,
+            A::Any(traits) => self.lower_any(a, env, traits, span, s),
             A::View(x) => Ty::view(self.inner_ty(a, env, x, s, depth)),
             A::Infer => match &mut s.infer {
                 Some(i) => i.fresh(Kind::Any, span),
@@ -103,18 +112,22 @@ impl Cx<'_> {
                 let e = self.inner_ty(a, env, e, s, depth);
                 self.lang_adt(self.lang.option, "Option", &[e], span, s.diags)
             }
-            A::Mut(e) => Ty::mut_ref(self.inner_ty(a, env, e, s, depth)),
+            A::Mut(e) => Ty::mut_ref(self.inner_ty(a, env, e, s, depth).lent_behind()),
             A::Fn { kind, params, ret, from, needs, fails, like } => {
-                let ps: Vec<(Mode, Ty)> = a.fn_ty_params[params].iter().map(|p| (mode(p.mode), self.inner_ty(a, env, p.ty, s, depth))).collect();
+                let ps: Vec<(Mode, Ty)> = a.fn_ty_params[params].iter().map(|p| (mode(p.mode), self.handed_ty(a, env, p.ty, s, depth))).collect();
                 let ret = if ret.is_some() { self.callback_result(a, env, ret, s, depth) } else { Ty::UNIT };
-                if let Some(n) = a.ty_lists[needs].first() {
+                let mut handed = vec![];
+                if matches!(kind, ast::FnTyKind::Owned) {
+                    handed = self.lower_needs(a, env, needs, s);
+                    handed.sort_by_key(|t| if let TyKind::Service(d, _) = t.kind() { d.0 } else { 0 });
+                } else if let Some(n) = a.ty_lists[needs].first() {
                     let borrowed = "a callback uses the services of the function it is written in: leave `needs` out";
-                    let owned = "an owned callback may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which uses the services of the function it is written in";
-                    s.diags.push(Diag::error("E0300", a.tys[*n].span, "a callback type does not list services").note(match kind {
-                        ast::FnTyKind::Owned => owned,
-                        ast::FnTyKind::Address => "the address of a function says nothing about who serves it: hand over what the function works on as a parameter",
-                        _ => borrowed,
-                    }));
+                    let d = Diag::error("E0300", a.tys[*n].span, "a callback type does not list services");
+                    let whole = a.tys[t].span;
+                    s.diags.push(match self.sm.text(whole).strip_prefix("static ") {
+                        Some(rest) => d.note("the address of a function says nothing about who serves it; a `move fn` is served where it is called").replace(whole, format!("move {rest}")),
+                        None => d.note(borrowed),
+                    });
                 }
                 let fails = self.lower_fails(a, env, fails, s);
                 let kind = match kind {
@@ -123,7 +136,7 @@ impl Cx<'_> {
                     ast::FnTyKind::Owned => FnKind::Owned,
                     ast::FnTyKind::Address => FnKind::Address,
                 };
-                let stated: Vec<Stated> = a.fn_ty_params[params].iter().zip(0..).map(|(p, into)| Stated { into, name: p.name.sym, mode: mode(p.mode), from: p.from }).collect();
+                let stated: Vec<Stated> = a.fn_ty_params[params].iter().zip(&ps).zip(0..).map(|((p, q), into)| Stated { into, name: p.name.sym, is_open: crate::from::may_store(q.0, q.1), from: p.from }).collect();
                 let known = s.diags.len();
                 let from = crate::from::clauses(a, &stated, from, false, s.diags);
                 s.diags[known..].iter_mut().for_each(|d| d.notes.push("in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`".to_string()));
@@ -134,7 +147,7 @@ impl Cx<'_> {
                     },
                     None => DefId::NONE,
                 };
-                Ty::func_like(kind, &ps, ret, &[], &fails, &from, like)
+                Ty::func_like(kind, &ps, ret, &handed, &fails, &from, like)
             }
         }
     }
@@ -163,6 +176,18 @@ impl Cx<'_> {
     fn inner_ty(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink, depth: u32) -> Ty {
         let r = self.ty_at(a, env, t, s, depth);
         self.storable(a, t, r, s)
+    }
+    fn handed_ty(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink, depth: u32) -> Ty {
+        let r = self.ty_at(a, env, t, s, depth);
+        let TyKind::Fn(f) = r.kind() else { return self.storable(a, t, r, s) };
+        if !f.kind.is_borrowed() {
+            return r;
+        }
+        let span = a.tys[t].span;
+        let d = Diag::error("E0212", span, "a callback cannot take a borrowed callback").note("one that was made before with `move` can be lent to it: `view (move fn(..))`");
+        let text = self.sm.text(span);
+        s.diags.push(if text.starts_with("fn") { d.replace(span, format!("view (move {text})")) } else { d });
+        Ty::view(Ty::func(FnKind::Owned, f.params, f.ret, f.needs, f.fails))
     }
     fn storable(&self, a: &Ast, t: ast::TyId, r: Ty, s: &mut Sink) -> Ty {
         match r.kind() {
@@ -424,8 +449,7 @@ impl Cx<'_> {
         }
         path.push(t.def);
         let me = Ty::param(0, sym::SELF_TYPE);
-        let mut generics = self.plain_generics(t.def);
-        generics.params.insert(0, dream_thir::GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type, at: dream_thir::Written::default(), is_named: true });
+        let generics = self.generics_with_self(t.def);
         let env = TyEnv { scope: self.src[t.def].scope, generics: &generics, self_ty: Some(me), assoc: &[] };
         let args: Vec<Ty> = std::iter::once(of).chain(t.args.iter().copied()).collect();
         for s in &a.ty_lists[supers] {
@@ -463,6 +487,14 @@ impl Cx<'_> {
     }
     fn generic_args(&self, a: &Ast, env: TyEnv, d: DefId, given: &[GenericArg], span: Span, s: &mut Sink, depth: u32) -> Vec<Ty> {
         let count = self.count_of_params(d);
+        let stated = given.iter().position(|g| matches!(g, GenericArg::Is(..)));
+        if let Some(GenericArg::Is(name, _)) = stated.map(|i| given[i])
+            && self.p.defs[d].kind != DefKind::Trait
+        {
+            s.diags.push(Diag::error("E0217", name.span, format!("`{} = ..` says what an associated type of a trait is, and `{}` is not a trait", name.sym, self.name(d))).note("it stands in a bound: `B: Bag<Item = usize>`"));
+            return vec![Ty::ERROR; count];
+        }
+        let given = &given[..stated.unwrap_or(given.len())];
         if given.is_empty()
             && count > 0
             && let Some(i) = &mut s.infer
@@ -496,6 +528,10 @@ impl Cx<'_> {
             },
             GenericArg::Ty(t) => self.inner_ty(a, env, t, s, depth),
             GenericArg::Const(e) if let Some(want) = constant => self.const_arg(a, env, e, want, s),
+            GenericArg::Is(name, _) => {
+                s.diags.push(Diag::error("E0217", name.span, format!("`{} = ..` says what an associated type of a trait is", name.sym)).note("it stands in a bound, `B: Bag<Item = usize>`, or after `any`"));
+                Ty::ERROR
+            }
             GenericArg::Const(e) => {
                 s.diags.push(Diag::error("E0217", a.exprs[e].span, "expected a type here, found a constant"));
                 Ty::ERROR
@@ -634,7 +670,8 @@ impl Cx<'_> {
         match self.type_path(a, env, p, s.diags) {
             TypeRes::Def(d) if self.p.defs[d].kind == DefKind::Trait => {
                 let wanted = self.count_of_params(d);
-                let args = if wanted > 0 && a.segs[p.segs].last().unwrap().args.is_empty() { vec![me; wanted] } else { self.path_args(a, env, d, p, s, 0) };
+                let given = &a.generic_args[a.segs[p.segs].last().unwrap().args];
+                let args = if wanted > 0 && !given.iter().any(|g| !matches!(g, GenericArg::Is(..))) { vec![me; wanted] } else { self.path_args(a, env, d, p, s, 0) };
                 Some(TraitRef { def: d, args: dream_thir::intern_tys(&args) })
             }
             TypeRes::Error => None,
@@ -646,10 +683,82 @@ impl Cx<'_> {
     }
     pub fn lower_bounds(&self, a: &Ast, env: TyEnv, ty: Ty, l: dream_base::List<ast::TyId>, s: &mut Sink, out: &mut Vec<Bound>) {
         for b in &a.ty_lists[l] {
-            if let Some(trait_) = self.lower_bound(a, env, ty, *b, s) {
-                out.push(Bound { ty, trait_ });
+            self.lower_whole_bound(a, env, ty, *b, s, out);
+        }
+    }
+    pub fn lower_whole_bound(&self, a: &Ast, env: TyEnv, ty: Ty, b: ast::TyId, s: &mut Sink, out: &mut Vec<Bound>) {
+        let Some(trait_) = self.lower_bound(a, env, ty, b, s) else { return };
+        out.push(Bound { ty, trait_ });
+        for (name, is) in self.assoc_defaults(ty, trait_) {
+            if self.lang.is.is_some() && !assigned(a, b).any(|x| x.0.sym == name) {
+                let of = Ty::new(TyKind::Assoc { of: ty, trait_: trait_.def, args: trait_.args, name });
+                out.push(Bound { ty: of, trait_: TraitRef { def: self.lang.is, args: intern_tys(&[is]) } });
             }
         }
+        for (name, is) in assigned(a, b) {
+            let is = self.lower_ty(a, env, is, s);
+            if let Some(of) = self.assoc_of(ty, trait_, name, s.diags)
+                && self.lang.is.is_some()
+            {
+                out.push(Bound { ty: of, trait_: TraitRef { def: self.lang.is, args: intern_tys(&[is]) } });
+            }
+        }
+    }
+    pub fn assoc_names(&self, trait_: DefId) -> Vec<Symbol> {
+        let ItemKind::Trait { items, .. } = self.item(trait_).kind else { return vec![] };
+        let a = self.ast(trait_);
+        a.item_lists[items].iter().map(|i| &a.items[*i]).filter(|m| matches!(m.kind, ItemKind::TypeAlias { .. })).map(|m| m.name.sym).collect()
+    }
+    pub fn assoc_defaults(&self, of: Ty, t: TraitRef) -> Vec<(Symbol, Ty)> {
+        let ItemKind::Trait { items, .. } = self.item(t.def).kind else { return vec![] };
+        let a = self.ast(t.def);
+        let given = |i: &dream_ast::ItemId| if let ItemKind::TypeAlias { ty, .. } = a.items[*i].kind { ty } else { ast::TyId::NONE };
+        if a.item_lists[items].iter().all(|i| given(i).is_none()) {
+            return vec![];
+        }
+        let args: Vec<Ty> = std::iter::once(of).chain(t.args.iter().copied()).collect();
+        let mut generics = self.generics_with_self(t.def);
+        let me = Ty::param(0, sym::SELF_TYPE);
+        let own: Vec<Ty> = generics.params.iter().enumerate().skip(1).map(|(i, p)| Ty::param(i as u32, p.name)).collect();
+        generics.bounds.push(Bound { ty: me, trait_: TraitRef { def: t.def, args: intern_tys(&own) } });
+        let env = TyEnv { scope: self.src[t.def].scope, generics: &generics, self_ty: Some(me), assoc: &[] };
+        let known = a.item_lists[items].iter().filter(|i| given(i).is_some());
+        known.map(|i| (a.items[*i].name.sym, self.lower_ty(a, env, given(i), &mut Sink { diags: &mut vec![], infer: None }).subst(&args))).collect()
+    }
+    fn generics_with_self(&self, trait_: DefId) -> Generics {
+        let mut generics = self.plain_generics(trait_);
+        generics.params.insert(0, dream_thir::GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type, at: dream_thir::Written::default(), is_named: true });
+        generics
+    }
+    pub fn bounds_above(&self, of: Ty, t: TraitRef) -> Vec<Bound> {
+        let ItemKind::Trait { supers, .. } = self.item(t.def).kind else { return vec![] };
+        if supers.is_empty() {
+            return vec![];
+        }
+        let a = self.ast(t.def);
+        let me = Ty::param(0, sym::SELF_TYPE);
+        let mut generics = self.plain_generics(t.def);
+        generics.params.insert(0, dream_thir::GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type, at: dream_thir::Written::default(), is_named: true });
+        let env = TyEnv { scope: self.src[t.def].scope, generics: &generics, self_ty: Some(me), assoc: &[] };
+        let mut found = vec![];
+        for s in &a.ty_lists[supers] {
+            self.lower_whole_bound(a, env, me, *s, &mut Sink { diags: &mut vec![], infer: None }, &mut found);
+        }
+        let args: Vec<Ty> = std::iter::once(of).chain(t.args.iter().copied()).collect();
+        found.into_iter().map(|b| Bound { ty: b.ty.subst(&args), trait_: TraitRef { def: b.trait_.def, args: dream_thir::subst_tys(b.trait_.args, &args) } }).collect()
+    }
+    pub fn assoc_of(&self, ty: Ty, trait_: TraitRef, name: ast::Ident, diags: &mut Vec<Diag>) -> Option<Ty> {
+        let mut givers = vec![];
+        self.traits_with_assoc(ty, trait_, name.sym, &mut vec![], &mut givers);
+        if let [t] = givers[..] {
+            return Some(Ty::new(TyKind::Assoc { of: ty, trait_: t.def, args: t.args, name: name.sym }));
+        }
+        let shown = self.name(trait_.def);
+        diags.push(match givers.len() {
+            0 => Diag::error("E0215", name.span, format!("`{shown}` has no associated type `{}`", name.sym)).label(def_span(self, trait_.def), "declared here"),
+            _ => Diag::error("E0241", name.span, format!("`{}` is ambiguous: several traits that `{shown}` asks for have one", name.sym)),
+        });
+        None
     }
 
     pub fn array_length(&self, a: &Ast, env: TyEnv, e: ast::ExprId, s: &mut Sink) -> Ty {

@@ -1,0 +1,12 @@
+error[E0502]: `l` points into something that has changed
+ --> tests/fail/a_view_of_a_plain_value_that_changes.dream:6:19
+  |
+4 |     let l: view Leaf = all[0]
+  |                        ------ `l` points into `all[0]` since here
+5 |     all[0].other = 9
+  |     ---------------- `all[0]` is overwritten here
+6 |     Out.println("{l.rows[1]}")
+  |                   ^^^^^^^^^
+  = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+1 error; `dream explain E0502` tells more

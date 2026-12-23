@@ -295,6 +295,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn find_method(&self, trait_: DefId, name: &str, t: Ty) -> Option<(DefId, Tys)> {
         let m = self.method_of(trait_, name)?;
+        let args = intern_tys(&[t]);
+        if dream_sema::any::dispatches(self.cx.p, m, args) {
+            return Some((m, args));
+        }
         dream_sema::resolve::find_impl(self.cx.p, trait_, t, &[])?;
         self.resolve_trait(m, intern_tys(&[t]))
     }

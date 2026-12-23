@@ -1,0 +1,90 @@
+use std.btree.BTree
+use std.collections.Slab
+use std.io.Out
+use std.mem.swap
+
+struct P { x: u32, name: String }
+
+fn both(mut xs: [u32]) -> (mut [u32], mut [u32]) {
+    let h = xs.len / 2
+    xs.split_at_mut(h)
+}
+
+fn quarter(mut xs: [u32]) -> Option<mut [u32]> {
+    let (mut a, _) = both(mut xs)
+    let (_, mut b) = both(mut a)
+    Some(mut b)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var a: Vec<u32> = [1, 2, 3]
+    let b: Vec<u32> = [10, 20, 30]
+    for (mut x, y) in a.iter_mut().zip(b.iter()) { x += y }
+    for (i, mut x) in a.iter_mut().enumerate() { x += i as u32 }
+    Out.println("{a:?}")
+    let (mut low, mut high) = a.split_at_mut(1)
+    swap(mut low[0], mut high[1])
+    low[0] += 1
+    high.sort()
+    Out.println("{a:?}")
+    var m: Map<u32, String> = Map.new()
+    m.insert(1, "one".to_string())
+    m.insert(2, "two".to_string())
+    for (k, mut v) in mut m { v.push('0') }
+    for mut v in m.values_mut() { v.push('!') }
+    for (k, v) in m { Out.println("{k} {v}") }
+    var t: BTree<u32, u32> = BTree.new()
+    for i in 0..40u32 { t.insert(i, i) }
+    for (k, mut v) in mut t { v += k }
+    Out.println("{t.values().sum()}")
+    var big = a.iter_mut().filter(|x| x > 12).max_by_key(|x| x)
+    if big is Some(mut b) { b = 0 }
+    Out.println("{a:?}")
+    var s: Slab<u32> = Slab.new()
+    s.insert(5)
+    for (id, mut x) in mut s { x += id + 1 }
+    Out.println("{s.get(0):?}")
+    halves()
+    mapped()
+}
+
+fn halves()
+    needs Out
+{
+    var a: [u32; 8] = [8, 7, 6, 5, 4, 3, 2, 1]
+    if quarter(mut a) is Some(mut q) {
+        q.sort()
+        q[0] = 100
+    }
+    Out.println("{a:?}")
+    let (mut x, mut y) = both(mut a)
+    x.sort()
+    y.reverse()
+    x[1] += y[0]
+    for (mut p, mut q) in x.iter_mut().zip(y.iter_mut()) { swap(mut p, mut q) }
+    Out.println("{a:?}")
+}
+
+fn mapped()
+    needs Alloc, Out
+{
+    var a: Vec<u32> = [1, 2, 3]
+    let total = a.iter_mut().map(|x| x + 2).sum()
+    Out.println("{total}")
+    let same = a.iter_mut().map(|x| x == 2).count()
+    let neg = a.iter_mut().map(|x| -(x as i32)).sum()
+    Out.println("{same} {neg}")
+    var ps: Vec<P> = [P { x: 1, name: "a".to_string() }, P { x: 2, name: "b".to_string() }]
+    for p in ps.iter_mut().map(|p| p.x + 1) { Out.println("{p}") }
+    ps.iter_mut().each(|mut p| p.x += 1)
+    for (i, mut p) in ps.iter_mut().enumerate() {
+        p.name.push('!')
+        Out.println("{i} {p.name} {p.x}")
+    }
+    let all: Vec<mut P> = ps.iter_mut().filter(|p| p.x > 2).collect()
+    Out.println("{all.len} {all[0].name}")
+    for x in a.iter_mut() { Out.println("{x} {x + 1}") }
+}

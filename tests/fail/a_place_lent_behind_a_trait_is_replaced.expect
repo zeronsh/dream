@@ -1,0 +1,79 @@
+error[E0504]: the result would point into `i`, which ends here
+  --> tests/fail/a_place_lent_behind_a_trait_is_replaced.dream:13:5
+   |
+12 |     var i = Number { k: 1 }
+   |         - local variable
+13 |     i
+   |     ^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0208]: `mut any Value` is a place that stays: a parameter, a variable or a part of one
+  --> tests/fail/a_place_lent_behind_a_trait_is_replaced.dream:15:30
+   |
+15 | fn made() -> mut any Value { Number { k: 1 } }
+   |                              ^^^^^^^^^^^^^^^
+   = a value that is made here has no place that could be handed on: give it as it is, without `mut`
+
+error[E0503]: `p.a` changes while the expression around it is still being evaluated
+  --> tests/fail/a_place_lent_behind_a_trait_is_replaced.dream:16:69
+   |
+16 | fn two(mut p: Pair) -> (mut any Value, mut any Value) from p { (mut p.a, mut p.a) }
+   |                                                                     ^^^      --- `p.a` is borrowed as `mut` here
+   |                                                                     |
+   |                                                                     `p.a` borrows `p.a` exclusively here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0507]: `p.a` cannot be changed
+  --> tests/fail/a_place_lent_behind_a_trait_is_replaced.dream:17:44
+   |
+17 | fn seen(p: Pair) -> mut any Value from p { p.a }
+   |         -                                  ^^^
+   |         |
+   |         a plain parameter is read-only; declare it `mut p`
+
+error[E0208]: `w` cannot be replaced as a whole: a value of one certain type may have been lent for this `any Value`
+  --> tests/fail/a_place_lent_behind_a_trait_is_replaced.dream:22:5
+   |
+21 |     let w = mut lend(mut i)
+   |         - lent here
+22 |     w = Text { said: "a" }
+   |     ^
+   = its methods can change it; to put another value in its place, let the caller do that, or take it as a field of a struct
+
+error[E0208]: `lend(mut i)` cannot be replaced as a whole: a value of one certain type may have been lent for this `any Value`
+  --> tests/fail/a_place_lent_behind_a_trait_is_replaced.dream:24:13
+   |
+24 |     put(mut lend(mut i), move boxed)
+   |             ^^^^^^^^^^^
+   = its methods can change it; to put another value in its place, let the caller do that, or take it as a field of a struct
+
+error[E0208]: `lend(mut i)` cannot be replaced as a whole: a value of one certain type may have been lent for this `any Value`
+  --> tests/fail/a_place_lent_behind_a_trait_is_replaced.dream:25:14
+   |
+25 |     swap(mut lend(mut i), mut lend(mut i))
+   |              ^^^^^^^^^^^
+   = its methods can change it; to put another value in its place, let the caller do that, or take it as a field of a struct
+
+error[E0208]: `lend(mut i)` cannot be replaced as a whole: a value of one certain type may have been lent for this `any Value`
+  --> tests/fail/a_place_lent_behind_a_trait_is_replaced.dream:25:31
+   |
+25 |     swap(mut lend(mut i), mut lend(mut i))
+   |                               ^^^^^^^^^^^
+   = its methods can change it; to put another value in its place, let the caller do that, or take it as a field of a struct
+
+error[E0200]: expected `Option<mut _>`, found `Option<mut any Value>`
+  --> tests/fail/a_place_lent_behind_a_trait_is_replaced.dream:28:16
+   |
+28 |     put_in(mut o, move other)
+   |                ^
+
+error[E0208]: `x` cannot be replaced as a whole: a value of one certain type may have been lent for this `any Value`
+  --> tests/fail/a_place_lent_behind_a_trait_is_replaced.dream:29:27
+   |
+29 |     if o is Some(mut x) { x = Text { said: "d" } }
+   |                      -    ^
+   |                      |
+   |                      lent here
+   = its methods can change it; to put another value in its place, let the caller do that, or take it as a field of a struct
+
+10 errors; `dream explain E0504` tells more

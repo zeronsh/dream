@@ -1,0 +1,5 @@
+fn counts(words: [str]) -> Map<str, usize> from words needs Alloc { words.iter().map(|w| (w, w.len)).collect() }
+fn main() needs Alloc, Out {
+    let s: String = "abc".chars().collect()
+    Out.println("{s} {counts(["a"]).len}")
+}

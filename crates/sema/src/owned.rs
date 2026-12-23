@@ -51,6 +51,7 @@ pub enum Why {
     Unknown,
     TooLarge,
     Hidden,
+    Behind,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Field {
@@ -94,6 +95,7 @@ impl Search<'_> {
             TyKind::Opaque(..) => borrowed(Why::Iterator),
             TyKind::Ptr(_) => borrowed(Why::Pointer),
             TyKind::Infer(_) | TyKind::Service(..) => borrowed(Why::Unknown),
+            TyKind::Any(ts) => if crate::any::parts(ts).any(|x| asks(self.p, x.0)) { None } else { borrowed(Why::Behind) },
             TyKind::Array(x, _) => self.borrow_in(x),
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => self.first_of(ts),
             TyKind::Param(..) => if self.is_promised(t) { None } else { borrowed(Why::Unknown) },
@@ -157,6 +159,7 @@ pub fn explain(p: &Program, env: &[Bound], t: Ty, want: DefId, d: Diag) -> Diag 
         Why::Pointer => format!("`{shown}` is an address"),
         Why::Unknown => format!("`{shown}` could be a type that borrows"),
         Why::TooLarge => format!("`{shown}` is too large to look through"),
+        Why::Behind => format!("`{shown}` may hide a value that borrows"),
         Why::Hidden => format!("`{shown}` may keep values of a type that borrows"),
     };
     let user = |f: &&Field| f.holder.as_adt().is_some_and(|(d, _)| !p.is_std(d));
@@ -167,6 +170,7 @@ pub fn explain(p: &Program, env: &[Bound], t: Ty, want: DefId, d: Diag) -> Diag 
     let path: Vec<String> = found.through.iter().filter(|f| user(f)).map(|f| field_text(p, *f)).collect();
     let instead = match (found.why, found.ty.kind()) {
         (Why::View, TyKind::Str) => "; `String` owns its text",
+        (Why::Behind, _) => &format!("; `{shown} + Owned` takes only what owns itself"),
         (Why::View, TyKind::Slice(_)) => "; a `Vec` owns its elements",
         (Why::Unknown, TyKind::Param(..) | TyKind::Assoc { .. }) => &format!("; ask for `{shown}: Owned`"),
         (Why::View, TyKind::View(_)) => "; `.clone()` makes a value that owns itself",
@@ -271,6 +275,11 @@ impl Needs<'_> {
             Callee::Value(_) => true,
         }
     }
+    fn hides(&self, value: Ty, shown: Ty) -> bool {
+        let seen = |t: Ty| if let TyKind::View(x) | TyKind::MutRef(x) = t.kind() { x } else { t };
+        let (value, shown) = (seen(value), seen(shown));
+        value == shown || crate::any::of(shown).is_none_or(|any| crate::any::meets(self.p, any).all(|(t, _)| holds(self.p, self.env, value, t)))
+    }
     fn compares(&self, full: &[Bound], t: Ty) -> bool {
         let t = t.erase_views();
         [sym::EQ, sym::ORD].iter().filter_map(|n| self.p.lang.items.get(n)).all(|d| {
@@ -284,6 +293,7 @@ impl Needs<'_> {
             && b.interp.raw.iter().all(|i| if let InterpPart::Expr { method, .. } = i { self.callee_holds(*method) } else { true })
             && b.exprs.raw.iter().all(|x| match x.kind {
                 ExprKind::Call { callee, .. } => self.callee_holds(callee),
+                ExprKind::Coerce(Coercion::Boxed | Coercion::Behind, value) => self.hides(b.ty(value), x.ty),
                 ExprKind::Const(d, args) | ExprKind::FnItem(d, args) => self.use_holds(d, args),
                 ExprKind::For { source: IterSource::Next { method, args }, .. } => self.use_holds(method, args),
                 ExprKind::Propagate { map: ErrorMap::From { def, args }, .. } | ExprKind::PropagateResult { map: ErrorMap::From { def, args }, .. } => self.use_holds(def, args),

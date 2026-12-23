@@ -59,6 +59,13 @@ test "different watchers are all served" {
     expect turn.read(|t| t) == 1600
 }
 
+test "a limit ends the wait when no other thread runs" {
+    let l = Lock.new(1)
+    expect l.change_within(millis(2), |x| x == 2, |mut x| x = 3) is None
+    expect l.change_within(millis(2), |x| x == 1, |mut x| x = 3) is Some(_)
+    expect l.read(|x| x) == 3
+}
+
 test "limits" {
     let l = Lock.new(1)
     threads(|mut t| {

@@ -104,6 +104,14 @@ impl Parser<'_> {
         self.ast.exprs[e].span
     }
 
+    fn tuple_part(&mut self) -> R<ExprId> {
+        if !self.at(KwMut) {
+            return self.expr();
+        }
+        let s = self.bump().span();
+        let e = self.expr()?;
+        Ok(self.mk(ExprKind::Place(e), s.to(self.ast.exprs[e].span)))
+    }
     pub fn expr(&mut self) -> R<ExprId> {
         let e = self.expr_no_else()?;
         match self.peek() {
@@ -500,9 +508,14 @@ impl Parser<'_> {
             }
             LParen => {
                 let from = self.exprs.len();
-                self.delimited(LParen, false, |p| p.expr(), |p, e| p.exprs.push(e))?;
+                self.delimited(LParen, false, |p| p.tuple_part(), |p, e| p.exprs.push(e))?;
                 if self.exprs.len() == from + 1 && self.toks[self.i - 2].kind != Comma {
-                    ExprKind::Paren(self.exprs.pop().unwrap())
+                    let e = self.exprs.pop().unwrap();
+                    if let ExprKind::Place(x) = self.ast.exprs[e].kind {
+                        let (at, x) = (self.ast.exprs[e].span, self.ast.exprs[x].span);
+                        self.diags.push(Diag::error("E0024", at, "one place in parentheses is no tuple").note("`mut` says which parts of a tuple can be changed, as in `(mut a, b)`").replace(Span::new(at.lo, x.lo), ""));
+                    }
+                    ExprKind::Paren(e)
                 } else {
                     ExprKind::Tuple(self.ast.expr_lists.commit(&mut self.exprs, from))
                 }
@@ -686,8 +699,9 @@ impl Parser<'_> {
         let from = self.exprs.len();
         let mut count = ExprId::NONE;
         self.within(false, |p| p.separated(RBracket, false, |p| {
-            let e = p.expr()?;
-            if p.exprs.len() == from && p.eat(Semi) {
+            let is_place = p.at(KwMut);
+            let e = p.tuple_part()?;
+            if !is_place && p.exprs.len() == from && p.eat(Semi) {
                 count = p.expr()?;
             }
             Ok(e)
@@ -947,9 +961,10 @@ impl Parser<'_> {
             _ if ghost && !matches!(t.kind, KwLet | KwVar) => StmtKind::Ghost(self.expr()?),
             KwLet | KwVar => {
                 self.bump();
-                let mutable = t.kind == KwVar || self.at(KwMut);
+                let names_place = t.kind == KwLet && self.at(KwMut) && self.nth(1).kind == Ident && self.nth(2).kind == Eq && self.nth(3).kind == KwMut;
+                let mutable = t.kind == KwVar || self.at(KwMut) && !names_place;
                 if self.at(KwMut) {
-                    self.mutable_let(s);
+                    self.mutable_let(s, names_place);
                 }
                 let first = self.i;
                 let pat = self.pattern()?;
@@ -963,7 +978,16 @@ impl Parser<'_> {
                 };
                 let mut init = ExprId::NONE;
                 let mut els = ExprId::NONE;
+                let mut place = false;
                 if self.eat(Eq) {
+                    if self.at(KwMut) {
+                        let m = self.bump().span();
+                        place = true;
+                        if mutable || ghost {
+                            let d = Diag::error("E0024", s.to(m), "a place that is changed under a name of its own is named with `let`: `let name = mut place`");
+                            self.diags.push(if ghost { d } else { d.replace(t.span(), "let") });
+                        }
+                    }
                     let e = self.expr_no_else()?;
                     init = self.handlers(e, false)?;
                     if self.at(KwElse) {
@@ -978,7 +1002,7 @@ impl Parser<'_> {
                     let d = Diag::error("E0010", self.ast.pats[pat].span, "a pattern takes a value apart, and here is none");
                     self.diags.push(d.note("only a variable with a name of its own can get its value later: `let name: Type`"));
                 }
-                StmtKind::Let { pat, mutable, ty, init, els, ghost }
+                StmtKind::Let { pat, mutable, ty, init, els, ghost, place }
             }
             KwProvide => {
                 self.bump();

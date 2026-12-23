@@ -71,6 +71,11 @@ impl<'a> Checker<'a> {
         sig.is_some_and(|s| Builder { p: self.p, props: &mut self.s.props }.needs_alloc(s))
     }
 
+    pub fn hands_alloc(&mut self, callee: Callee, sig: Option<&FnSig>) -> bool {
+        let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
+        self.needs_alloc(sig) || matches!(callee, Callee::Value(_)) && self.handed_over(callee, sig).iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc))
+    }
+
     pub fn param_home(&mut self, l: LocalId, mode: Mode) -> Set {
         if !self.runs.is_empty() {
             return self.alloc_region();
@@ -145,7 +150,7 @@ impl<'a> Checker<'a> {
             homes = self.handed_by_service(service);
         }
         if contract.hands_out {
-            for s in sig.map_or(&[][..], |s| &s.needs) {
+            for s in self.handed_over(callee, sig) {
                 let more = self.handed_by_service(s.subst(targs));
                 homes = self.union(homes, more);
             }
@@ -175,7 +180,7 @@ impl<'a> Checker<'a> {
         let mut homes = self.homes_of_operands(list, first);
         let services = self.homes_of_services(callee, contract, sig, targs);
         homes = self.union(homes, services);
-        if self.needs_alloc(sig) {
+        if self.hands_alloc(callee, sig) {
             let here = self.alloc_region();
             homes = self.union(homes, here);
         }
@@ -205,8 +210,11 @@ impl<'a> Checker<'a> {
         if !self.reach {
             return;
         }
-        if self.needs_alloc(sig) {
-            let sig = sig.unwrap();
+        if self.hands_alloc(callee, sig) {
+            let none = Generics::default();
+            let own = self.sig.map_or(&none, |s| &s.generics);
+            let called = if let Callee::Value(f) = callee { flow::callback_type(self.called_type(f), own) } else { None };
+            let generics = sig.map_or(own, |s| &s.generics);
             let here = self.alloc_region();
             for (i, a) in list.iter().enumerate() {
                 let Some(op) = self.pending.get(first + i).copied() else { continue };
@@ -217,17 +225,21 @@ impl<'a> Checker<'a> {
                 }
                 let home = self.home_of(&op);
                 let Some(foreign) = self.outside(home, here) else { continue };
-                let declared = sig.params.get(i).map_or(Ty::ERROR, |q| q.ty);
-                if matches!(callee, Callee::Trait { .. }) || self.may_grow(declared, &sig.generics) {
+                let declared = match called {
+                    Some(ft) => ft.params.get(i).map(|q| q.1),
+                    None => sig.and_then(|s| s.params.get(i)).map(|q| q.ty),
+                };
+                if matches!(callee, Callee::Trait { .. }) || self.may_grow(declared.unwrap_or(Ty::ERROR), generics) {
                     return self.report_foreign_memory(&op, foreign, is_callback);
                 }
             }
         }
         let handed = self.homes_of_operands(list, first);
+        let handed_over = matches!(callee, Callee::Value(_)) && self.hands_alloc(callee, sig);
         let from = first - matches!(callee, Callee::Value(_)) as usize;
         for i in from..self.pending.len() {
             let op = self.pending[i];
-            if op.ty.is_address() || i >= first && (self.closure_in(op.expr).is_some() || !self.is_callback_operand(&op)) || !self.changes_grown(op.ty) {
+            if op.ty.is_address() || i < first && handed_over || i >= first && (self.closure_in(op.expr).is_some() || !self.is_callback_operand(&op)) || !self.changes_grown(op.ty) {
                 continue;
             }
             let from_caller = self.is_callback(op.ty);

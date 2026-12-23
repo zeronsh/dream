@@ -1,0 +1,104 @@
+struct Two<T> { mine: Vec<T>, tx: view Channel<T> }
+fn shift<T>(mut t: Two<T>)
+    needs Alloc, Io
+{ t.mine.push(t.tx.receive_now() else { return }) }
+fn bad() -> Vec<Vec<i64>>
+    needs Alloc, Io
+{
+    var out: Vec<Vec<i64>> = []
+    {
+        provide Alloc = Arena(4096)
+        let c: Channel<Vec<i64>> = Channel.new(2)
+        _ = try c.send([1, 2])
+        var t = Two { mine: [], tx: c }
+        shift(mut t)
+        while t.mine.pop() is Some(x) { out.push(move x) }
+    }
+    out
+}
+fn first<T>(mut xs: [T], move y: T) -> T { replace(mut xs[0], move y) }
+fn bad2() -> Vec<i64>
+    needs Alloc
+{
+    var got: Vec<i64> = []
+    {
+        provide Alloc = Arena(4096)
+        var rows: Vec<Vec<i64>> = [[1], [2]]
+        got = first(mut rows, [])
+    }
+    got
+}
+fn bad3() -> str
+    needs Alloc
+{
+    let text = "abc".to_string()
+    var rows: Vec<str> = ["a", "b"]
+    rows[1] = text
+    rows.swap(0, 1)
+    let a = rows.pop() else { return "" }
+    a
+}
+fn bad4() -> str
+    needs Alloc
+{
+    let text = "abc".to_string()
+    var rows: Vec<str> = ["a", "b"]
+    var more: Vec<str> = []
+    rows.push(text)
+    rows.reverse()
+    more.push(rows.remove(0))
+    more[0]
+}
+struct Lent<T> { all: mut Vec<T>, own: Vec<T> }
+fn over<T>(mut l: Lent<T>)
+    needs Alloc
+{ while l.all.pop() is Some(x) { l.own.push(move x) } }
+fn bad5() -> Vec<Vec<i64>>
+    needs Alloc
+{
+    var keep: Vec<Vec<i64>> = []
+    {
+        provide Alloc = Arena(4096)
+        var rows: Vec<Vec<i64>> = [[1], [2]]
+        var l = Lent { all: mut rows, own: [] }
+        over(mut l)
+        while l.own.pop() is Some(x) { keep.push(move x) }
+    }
+    keep
+}
+fn swapped<T>(mut a: [T], mut b: [T] from a) { swap(mut a[0], mut b[0]) }
+fn bad6() -> Vec<Vec<i64>>
+    needs Alloc
+{
+    var keep: Vec<Vec<i64>> = [[7]]
+    {
+        provide Alloc = Arena(4096)
+        var rows: Vec<Vec<i64>> = [[1], [2]]
+        swapped(mut rows, mut keep)
+    }
+    keep
+}
+fn swapped2<T>(mut a: [T], mut b: [T]) { swap(mut a[0], mut b[0]) }
+fn swapped3<T>(mut a: Vec<T>, mut b: Vec<T>) { swap(mut a[0], mut b[0]) }
+fn swapped4<T>(mut a: Vec<T>, mut b: Vec<T>) needs Alloc { while a.pop() is Some(x) { b.push(move x) } }
+fn bad7() -> Vec<Vec<i64>>
+    needs Alloc
+{
+    var keep: Vec<Vec<i64>> = [[7]]
+    {
+        provide Alloc = Arena(4096)
+        var rows: Vec<Vec<i64>> = [[1], [2]]
+        swapped4(mut rows, mut keep)
+    }
+    keep
+}
+fn bad8() -> Vec<str>
+    needs Alloc
+{
+    var keep: Vec<str> = ["s"]
+    let text = "abc".to_string()
+    var rows: Vec<str> = [text]
+    swapped2(mut rows, mut keep)
+    keep
+}
+fn main() {}

@@ -95,7 +95,7 @@ impl Verifier<'_> {
         for c in &self.b.closures.raw {
             let span = self.b.exprs[c.body].span;
             self.ty(c.ret, span, "a closure's result");
-            c.fails.iter().chain(&c.needs).for_each(|t| self.ty(*t, span, "a closure's effects"));
+            c.fails.iter().chain(&c.needs).chain(c.given.iter().map(|g| &g.0)).for_each(|t| self.ty(*t, span, "a closure's effects"));
         }
     }
     fn peel(&self, t: Ty) -> Ty {
@@ -164,7 +164,7 @@ impl Verifier<'_> {
                 let parent = self.p.defs[method].parent;
                 let n = self.p.traits[&parent].generics.params.len();
                 let t = TraitRef { def: parent, args: intern_tys(&args[1..n]) };
-                if !self.iterates(self_ty, parent) && !resolve::in_env(self.p, &self.generics.bounds, self_ty, t) {
+                if !self.iterates(self_ty, parent) && !crate::any::dispatches(self.p, method, args) && !resolve::in_env(self.p, &self.generics.bounds, self_ty, t) {
                     let s = self.show(self_ty);
                     self.bad(x.span, format!("a trait call on `{s}` was not resolved"));
                 }
@@ -278,8 +278,8 @@ impl Verifier<'_> {
             ExprKind::Bool(_) | ExprKind::Is(..) | ExprKind::Quant { .. } | ExprKind::Logic(..) if t != Ty::BOOL => self.bad(x.span, "a condition that is no `bool`"),
             ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Wide(_) => {}
             ExprKind::Local(l) => self.exact(t, self.b.locals[l].ty, x.span, "a use of a local"),
-            ExprKind::Const(d, _) => match self.p.consts.get(&d) {
-                Some(c) => self.exact(t, *c, x.span, "a use of a constant"),
+            ExprKind::Const(d, args) => match self.p.consts.get(&d) {
+                Some(c) => self.exact(t, c.subst(args), x.span, "a use of a constant"),
                 None => self.bad(x.span, "a constant without a type"),
             },
             ExprKind::ConstParam(_) => {}
@@ -336,9 +336,9 @@ impl Verifier<'_> {
             ExprKind::Cast(a) => self.expr(a),
             ExprKind::Coerce(c, a) => {
                 self.expr(a);
-                self.coercion(c, self.peel(ty(a)), t, x.span);
+                self.coercion(c, if c == Coercion::Through { ty(a) } else { self.peel(ty(a)) }, t, x.span);
             }
-            ExprKind::Is(a, q) => {
+            ExprKind::Is(a, _, q) => {
                 self.expr(a);
                 self.pat(q, ty(a));
             }
@@ -536,6 +536,10 @@ impl Verifier<'_> {
             }
             ExprKind::Closure(c) => {
                 let c = &self.b.closures[c];
+                for (pat, init) in &c.copies {
+                    self.expr(*init);
+                    self.pat(*pat, self.b.exprs[*init].ty);
+                }
                 for q in &c.params {
                     if q.pat.is_some() {
                         self.pat(q.pat, self.b.locals[q.local].ty);
@@ -593,6 +597,8 @@ impl Verifier<'_> {
             (Coercion::StringToStr, _, TyKind::Str) => string(from),
             (Coercion::StrToString, TyKind::Str, _) => string(to_),
             (Coercion::ToView, ..) => matches!(to.kind(), TyKind::View(x) if self.fits(from, x)),
+            (Coercion::ToMut, ..) => matches!(to.kind(), TyKind::MutRef(x) if self.fits(from, x)),
+            (Coercion::Through, TyKind::MutRef(x), _) => self.fits(x, to),
             (Coercion::NeverToAny, TyKind::Never, _) => true,
             (Coercion::Subset, _, TyKind::ErrorSet(b)) => match from.kind() {
                 TyKind::ErrorSet(a) => a.iter().all(|x| b.contains(x)),
@@ -600,6 +606,9 @@ impl Verifier<'_> {
             },
             (Coercion::Closure, TyKind::Closure(..), TyKind::Fn(f)) => f.kind == FnKind::Owned,
             (Coercion::Reveal, _, TyKind::Opaque(..)) => true,
+            (Coercion::Behind | Coercion::Boxed, _, TyKind::Any(any)) => {
+                crate::any::widens(self.peel(from), to_) || crate::any::meets(self.p, any).all(|(t, _)| from.has(flags::PARAM | flags::ASSOC) || resolve::holds(self.p, &[], self.peel(from), t))
+            }
             (Coercion::ToGhost, ..) => self.ghost(to).is_some_and(|x| self.fits(from, x)),
             (Coercion::FromGhost, ..) => self.ghost(self.peel(from)).is_some_and(|x| self.fits(x, to_)),
             _ => false,

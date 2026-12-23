@@ -108,6 +108,7 @@ pub enum TyKind {
     ErrorSet(Tys),
     ConstInt(i128),
     Service(DefId, Tys),
+    Any(Tys),
     Param(u32, Symbol),
     Assoc { of: Ty, trait_: DefId, args: Tys, name: Symbol },
     Infer(u32),
@@ -261,7 +262,7 @@ impl Interner {
         let parts = match *k {
             TyKind::Slice(t) | TyKind::MutRef(t) | TyKind::Ptr(t) | TyKind::View(t) => f(t),
             TyKind::Array(t, n) | TyKind::Simd(t, n) => f(t).saturating_add(f(n)),
-            TyKind::Tuple(ts) | TyKind::Adt(_, ts) | TyKind::ErrorSet(ts) | TyKind::Service(_, ts) | TyKind::Closure(_, _, ts) | TyKind::Opaque(_, ts) => l(ts),
+            TyKind::Tuple(ts) | TyKind::Adt(_, ts) | TyKind::ErrorSet(ts) | TyKind::Service(_, ts) | TyKind::Any(ts) | TyKind::Closure(_, _, ts) | TyKind::Opaque(_, ts) => l(ts),
             TyKind::Assoc { of, args, .. } => f(of).saturating_add(l(args)),
             TyKind::Fn(ft) => ft.params.iter().fold(f(ft.ret).saturating_add(l(ft.needs)).saturating_add(l(ft.fails)), |a, (_, t)| a.saturating_add(f(*t))),
             _ => 0,
@@ -278,7 +279,7 @@ impl Interner {
             TyKind::Slice(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => f(t),
             TyKind::View(t) => f(t) | flags::VIEW,
             TyKind::Array(t, n) | TyKind::Simd(t, n) => f(t) | f(n),
-            TyKind::Tuple(ts) | TyKind::Adt(_, ts) | TyKind::ErrorSet(ts) | TyKind::Service(_, ts) => l(ts),
+            TyKind::Tuple(ts) | TyKind::Adt(_, ts) | TyKind::ErrorSet(ts) | TyKind::Service(_, ts) | TyKind::Any(ts) => l(ts),
             TyKind::Closure(_, _, ts) => l(ts) | flags::CLOSURE,
             TyKind::Opaque(_, ts) => l(ts) | flags::OPAQUE,
             TyKind::Assoc { of, args, .. } => f(of) | l(args) | flags::ASSOC,
@@ -347,6 +348,24 @@ impl Ty {
     }
     pub fn adt(d: DefId, args: &[Ty]) -> Ty {
         Ty::new(TyKind::Adt(d, intern_tys(args)))
+    }
+    pub fn lent_behind(self) -> Ty {
+        match self.kind() {
+            TyKind::Any(ts) if !self.is_lent_behind() => Ty::new(TyKind::Any(intern_tys(&[ts, &[Ty::UNIT]].concat()))),
+            _ => self,
+        }
+    }
+    pub fn is_lent_behind(self) -> bool {
+        matches!(self.kind(), TyKind::Any([.., last]) if *last == Ty::UNIT)
+    }
+    pub fn as_kept_behind(self) -> Ty {
+        match self.kind() {
+            TyKind::Any([ts @ .., last]) if *last == Ty::UNIT => Ty::new(TyKind::Any(ts)),
+            _ => self,
+        }
+    }
+    pub fn lies_apart(self) -> bool {
+        matches!(self.kind(), TyKind::Slice(_)) || self.is_lent_behind()
     }
     pub fn mut_ref(t: Ty) -> Ty {
         Ty::new(TyKind::MutRef(t))
@@ -447,6 +466,7 @@ impl Ty {
             TyKind::Closure(d, i, ts) => TyKind::Closure(d, i, l(ts, f)),
             TyKind::Opaque(d, ts) => TyKind::Opaque(d, l(ts, f)),
             TyKind::Service(d, ts) => TyKind::Service(d, l(ts, f)),
+            TyKind::Any(ts) => TyKind::Any(l(ts, f)),
             TyKind::ErrorSet(ts) => {
                 let ts: Vec<Ty> = ts.iter().map(|t| f(*t)).collect();
                 return Ty::error_set(&ts);
@@ -529,13 +549,47 @@ fn stable_key(t: Ty) -> u128 {
 
 impl std::fmt::Debug for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.display(&|d| format!("{d:?}")))
+        f.write_str(&self.display(&|d: DefId| format!("{d:?}")))
     }
 }
+pub trait TypeNames {
+    fn name(&self, d: DefId) -> String;
+    fn parts_of_trait(&self, _: DefId) -> (usize, Vec<Symbol>) {
+        (usize::MAX, vec![])
+    }
+    fn is_implied(&self, _: DefId, _: Tys) -> bool {
+        false
+    }
+}
+impl<F: Fn(DefId) -> String> TypeNames for F {
+    fn name(&self, d: DefId) -> String {
+        self(d)
+    }
+}
+
 impl Ty {
-    pub fn display(self, name: &dyn Fn(DefId) -> String) -> String {
+    fn display_any(ts: Tys, name: &dyn TypeNames) -> String {
+        let (mut all, mut left) = (vec![], vec![]);
+        for t in ts {
+            let TyKind::Service(d, args) = t.kind() else { continue };
+            let (own, assoc) = name.parts_of_trait(d);
+            let (args, is) = args.split_at(own.min(args.len()));
+            let is: Vec<String> = assoc.iter().zip(is).map(|(n, t)| format!("{n} = {}", t.display(name))).collect();
+            if name.is_implied(d, ts) {
+                left.extend(is);
+            } else {
+                all.push((name.name(d), args.iter().map(|t| t.display(name)).chain(is).collect::<Vec<_>>()));
+            }
+        }
+        if let Some(first) = all.first_mut() {
+            first.1.extend(left);
+        }
+        let all: Vec<String> = all.into_iter().map(|(n, args)| if args.is_empty() { n } else { format!("{n}<{}>", args.join(", ")) }).collect();
+        format!("any {}", all.join(" + "))
+    }
+    pub fn display(self, name: &dyn TypeNames) -> String {
         let l = |ts: Tys| ts.iter().map(|t| t.display(name)).collect::<Vec<_>>().join(", ");
-        let app = |d: DefId, ts: Tys| match (name(d), ts) {
+        let app = |d: DefId, ts: Tys| match (name.name(d), ts) {
             (n, []) => n,
             (n, [takes, gives]) if n == C_FUNCTION_NAME => {
                 let result = if *gives == Ty::UNIT { String::new() } else { format!(" -> {}", gives.display(name)) };
@@ -560,7 +614,8 @@ impl Ty {
             TyKind::Tuple([t]) => format!("({},)", t.display(name)),
             TyKind::Tuple(ts) => format!("({})", l(ts)),
             TyKind::Adt(d, ts) | TyKind::Service(d, ts) => app(d, ts),
-            TyKind::Closure(d, i, _) => format!("closure#{i} in {}", name(d)),
+            TyKind::Any(ts) => Ty::display_any(ts, name),
+            TyKind::Closure(d, i, _) => format!("closure#{i} in {}", name.name(d)),
             TyKind::Opaque(d, ts) => format!("Iter from {}", app(d, ts)),
             TyKind::MutRef(t) => format!("mut {}", t.display(name)),
             TyKind::View(t) => format!("view {}", t.display(name)),
@@ -604,7 +659,7 @@ impl Ty {
                     s += &format!(" fails {}", l(ft.fails));
                 }
                 if ft.like.is_some() {
-                    s += &format!(" like {}", name(ft.like));
+                    s += &format!(" like {}", name.name(ft.like));
                 }
                 s
             }
@@ -642,6 +697,10 @@ impl Ty {
             TyKind::Adt(d, ts) => {
                 tag(8, h);
                 h.hash(def(d));
+                l(ts, h)
+            }
+            TyKind::Any(ts) => {
+                tag(22, h);
                 l(ts, h)
             }
             TyKind::Service(d, ts) => {

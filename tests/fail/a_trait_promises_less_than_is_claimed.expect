@@ -1,0 +1,83 @@
+error[E0700]: cannot prove what `fill` requires
+  --> tests/fail/a_trait_promises_less_than_is_claimed.dream:23:5
+   |
+ 5 |         requires by >= 0 && by < 1000
+   |                  ------- required here
+...
+23 |     t.fill(-1)
+   |     ^^^^^^^^^^
+   = missing: `-1 >= 0`
+   = it is false whenever this point is reached
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_trait_promises_less_than_is_claimed.dream:27:13
+   |
+27 |     ensures result == 3
+   |             ^^^^^^^^^^^
+28 | {
+   | - of the value returned here
+   = missing: `result == 3`
+   = counterexample, as far as is known here: result = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_trait_promises_less_than_is_claimed.dream:35:13
+   |
+35 |     ensures result == 4
+   |             ^^^^^^^^^^^
+36 | {
+   | - of the value returned here
+   = missing: `result == 4`
+   = it is false whenever this point is reached
+   = counterexample, as far as is known here: result = 3
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_trait_promises_less_than_is_claimed.dream:43:13
+   |
+43 |     ensures result == 3
+   |             ^^^^^^^^^^^
+44 | {
+   | - of the value returned here
+   = missing: `result == 3`
+   = counterexample, as far as is known here: result = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_trait_promises_less_than_is_claimed.dream:52:13
+   |
+52 |     ensures result == old(all[1].level())
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+53 | {
+   | - of the value returned here
+   = missing: `result == old(all[1].level())`
+   = counterexample, as far as is known here: result = 0, old(all[1].level()) = 1
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_trait_promises_less_than_is_claimed.dream:59:13
+   |
+59 |     ensures result == 3
+   |             ^^^^^^^^^^^
+60 | {
+   | - of the value returned here
+   = missing: `result == 3`
+   = counterexample, as far as is known here: result = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_trait_promises_less_than_is_claimed.dream:67:13
+   |
+67 |     ensures result == 3
+   |             ^^^^^^^^^^^
+68 | {
+   | - of the value returned here
+   = missing: `result == 3`
+   = counterexample, as far as is known here: result = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_trait_promises_less_than_is_claimed.dream:76:13
+   |
+76 |     ensures result < 100
+   |             ^^^^^^^^^^^^
+77 | {
+   | - of the value returned here
+   = missing: `result < 100`
+   = counterexample, as far as is known here: result = 100
+
+8 errors; `dream explain E0700` tells more

@@ -1,15 +1,8 @@
-error[E0511]: `Vec<File>` would store linear values
- --> tests/fail/codes/E0511.dream:5:19
+error[E0511]: `Ref<File>` can be copied, so two copies could finish the same linear value
+ --> tests/fail/codes/E0511.dream:7:9
   |
-5 | fn close_all(move files: Vec<File>) {}
-  |                   ^^^^^
-  = collections may drop their elements, so linear values cannot be kept in them; use `Option`, a tuple or a struct
+7 | fn keep(file: Ref<File>) {}
+  |         ^^^^
+  = keep the value where one owner finishes it: in a struct, a `Vec`, a `Map` or a `Box`, or in `Slots` and hand out its key
 
-error[E0511]: `Vec<File>` would store linear values
-  --> tests/fail/codes/E0511.dream:10:9
-   |
-10 |     let files: Vec<File> = []
-   |         ^^^^^
-   = collections may drop their elements, so linear values cannot be kept in them; use `Option`, a tuple or a struct
-
-2 errors; `dream explain E0511` tells more
+1 error; `dream explain E0511` tells more

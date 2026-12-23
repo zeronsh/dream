@@ -73,6 +73,12 @@ impl Host for System {
                 streams.clock += part(0) * SECOND + part(1);
                 0
             }
+            system::FUTEX if arg(2) & 1 == 0 && arg(4) != 0 && mem.read(arg(1), 4)? == (arg(3) as u32).to_le_bytes() => {
+                let limit = mem.read(arg(4), 16)?;
+                let part = |i: usize| u64::from_le_bytes(limit[i * 8..][..8].try_into().unwrap());
+                streams.clock += part(0) * SECOND + part(1);
+                system::TIME_IS_UP
+            }
             system::EXIT | system::EXIT_GROUP => {
                 streams.left = Some(arg(1) as u8);
                 return Err(Stop::Unsupported("the program left".into()));

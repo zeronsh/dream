@@ -1,0 +1,58 @@
+trait Bag {
+    type Item
+    fn first(self) -> Self.Item?
+    fn count(self) -> usize
+}
+
+struct Ones { n: usize }
+struct Words { all: Vec<str> }
+
+impl Bag for Ones {
+    type Item = usize
+    fn first(self) -> usize? { if self.n > 0 { Some(1) } else { None } }
+    fn count(self) -> usize { self.n }
+}
+impl Bag for Words {
+    type Item = usize
+    fn first(self) -> usize? { if self.all.is_empty() { None } else { Some(self.all[0].len()) } }
+    fn count(self) -> usize { self.all.len() }
+}
+
+fn add<B: Bag<Item = usize>>(bag: B) -> usize {
+    (bag.first() else { 0 }) + bag.count()
+}
+fn both<A: Bag, B: Bag<Item = A.Item>>(a: A, b: B) -> bool where A.Item: Eq {
+    let x: A.Item? = a.first()
+    let y: A.Item? = b.first()
+    x == y
+}
+trait Counts: Bag<Item = usize> {
+    fn total(self) -> usize { (self.first() else { 0 }) + self.count() }
+}
+impl Counts for Ones {}
+fn total<C: Counts>(c: C) -> usize {
+    let one: usize = c.first() else { 0 }
+    one + c.total()
+}
+trait Nest {
+    type Inner: Bag<Item = usize>
+    fn inner(self) -> view Self.Inner
+}
+struct Two { ones: Ones }
+impl Nest for Two {
+    type Inner = Ones
+    fn inner(self) -> view Ones { self.ones }
+}
+fn deep<N: Nest>(n: N) -> usize { n.inner().first() else { 7 } }
+
+trait Sized { fn size(self) -> usize }
+struct Pair<A, B> { a: A, b: B }
+impl<A: Bag<Item = usize>, B> Sized for Pair<A, B> where B: Bag<Item = usize> {
+    fn size(self) -> usize { add(self.a) + add(self.b) }
+}
+
+fn main() needs Out, Alloc {
+    let words = Words { all: ["four", "five"] }
+    Out.println("{add(Ones { n: 4 })} {add(words)} {both(Ones { n: 4 }, Ones { n: 1 })} {both(Ones { n: 4 }, words)}")
+    Out.println("{total(Ones { n: 2 })} {deep(Two { ones: Ones { n: 3 } })} {Pair { a: Ones { n: 1 }, b: move words }.size()}")
+}

@@ -17,7 +17,7 @@ error[E0504]: the error takes a view from `self` that the signature does not ann
    |
 32 |         fail Text { s: replace(mut self.s, String.new()) }
    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = callers rely on the signature: views in a type parameter only come from arguments of that same type
+   = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `self` shares with others is given away only by a signature that says `from self` (for a method of a trait, the one in the trait)
 
 error[E0519]: this hands out memory of the handler, which may be from another `Alloc` than the caller's
   --> tests/fail/handler_hands_out_its_own_memory.dream:32:14
@@ -38,7 +38,7 @@ error[E0504]: the result takes a view from `self` that the signature does not an
    |
 58 |         self.all.pop() else { "none {1}" }
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = callers rely on the signature: views in a type parameter only come from arguments of that same type
+   = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `self` shares with others is given away only by a signature that says `from self` (for a method of a trait, the one in the trait)
 
 error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own
   --> tests/fail/handler_hands_out_its_own_memory.dream:63:43

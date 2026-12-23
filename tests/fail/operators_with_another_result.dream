@@ -1,0 +1,18 @@
+struct Moment { at: i64 }
+struct Span { of: i64 }
+impl Sub for Moment { type Output = Span
+    fn sub(self, o: Moment) -> Span { Span { of: self.at - o.at } } }
+fn diff<T: Sub>(a: T, b: T) -> T { a - b }
+fn other<T: Sub<Output = D>, D>(a: T, b: T) -> T { a - b }
+fn main() {
+    let x = diff(Moment { at: 1 }, Moment { at: 2 })
+    let f = |a, b| a - b
+    let y: Span = f(Moment { at: 1 }, Moment { at: 2 })
+    var m = Moment { at: 1 }
+    m -= m
+}
+struct Away { of: i64 }
+impl Add for Away { type Outputs = Span
+    fn add(self, o: Away) -> Away { Away { of: self.of + o.of } } }
+impl Eq for Away { type Output = bool
+    fn eq(self, o: Away) -> bool { self.of == o.of } }

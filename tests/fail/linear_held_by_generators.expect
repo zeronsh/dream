@@ -8,13 +8,6 @@ error[E0508]: `file` is linear, and is lost when nobody asks for the item after 
    |                                                            ------- a loop that stops here never comes back
    = let the caller own `file`: take it as a plain or `mut` parameter, and consume it after the loop
 
-error[E0508]: a generator cannot take over `ticket`, which is linear
-  --> tests/fail/linear_held_by_generators.dream:27:20
-   |
-27 | fn taken_over(move ticket: Ticket) -> Iter<u32> {
-   |                    ^^^^^^
-   = an iterator that is never started, or not run to its end, would lose it: take `ticket` as a plain or `mut` parameter, and consume it after the loop
-
 error[E0508]: leaving here loses a linear `Ticket`
   --> tests/fail/linear_held_by_generators.dream:33:46
    |
@@ -33,4 +26,22 @@ error[E0508]: `task` is linear, and is lost when nobody asks for the item after 
    |           ----- a loop that stops here never comes back
    = let the caller own `task`: take it as a plain or `mut` parameter, and consume it after the loop
 
-4 errors; `dream explain E0508` tells more
+error[E0508]: leaving here loses a linear `Iter from taken_over`
+  --> tests/fail/linear_held_by_generators.dream:63:69
+   |
+63 |     for n in taken_over(Ticket { number: 7 }) { Out.println("{n}"); break }
+   |              --------------------------------                       ^^^^^
+   |              |
+   |              the loop takes everything out of it
+   = a loop over linear values runs to its end: finish the rest in the loop too, and leave after it
+
+error[E0508]: leaving here loses a linear `Iter from handed_out`
+  --> tests/fail/linear_held_by_generators.dream:70:63
+   |
+70 |     for t in handed_out(5) { Out.println("{finish(move t)}"); break }
+   |              -------------                                    ^^^^^
+   |              |
+   |              the loop takes everything out of it
+   = a loop over linear values runs to its end: finish the rest in the loop too, and leave after it
+
+5 errors; `dream explain E0508` tells more

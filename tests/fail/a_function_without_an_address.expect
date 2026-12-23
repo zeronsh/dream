@@ -6,14 +6,15 @@ error[E0308]: `prints` needs `Out`, so it has no single address
 ...
 13 |     let a: static fn(u64) = prints
    |                             ^^^^^^
-   = its code is made for the handler of each caller: hand over what it works on as a parameter
+   = its code is made for the handler of each caller: `move fn(..)` with the same `needs` holds it
 
-error[E0212]: a borrowed callback can only be a parameter
+error[E0212]: a callback cannot take a borrowed callback
   --> tests/fail/a_function_without_an_address.dream:14:29
    |
 14 |     let b: static fn([u64], fn(u64)) = each
    |                             ^^^^^^^
-   = write `static fn(..)` for the address of a function, as in a table of functions, or `move fn(..)` for an owned callback; both can be stored
+   = one that was made before with `move` can be lent to it: `view (move fn(..))`
+   = try: let b: static fn([u64], view (move fn(u64))) = each
 
 error[E0308]: `each` takes a callback, so it has no single address
   --> tests/fail/a_function_without_an_address.dream:14:40

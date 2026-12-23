@@ -1,0 +1,34 @@
+error[E0504]: the result would point into `text`, which ends here
+  --> tests/fail/a_kept_callback_gives_what_has_ended.dream:11:5
+   |
+10 |     let text = "abc".to_string()
+   |         ---- local variable
+11 |     reads(text)
+   |     ^^^^^^^^^^^
+   |           |
+   |           borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `f` points into something that has changed
+  --> tests/fail/a_kept_callback_gives_what_has_ended.dream:17:17
+   |
+15 |     let f = silent(text)
+   |                    ---- `f` points into `text` since here
+16 |     text.push_str("more")
+   |     ---- `push_str` may change `text` here
+17 |     Out.println(f())
+   |                 ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0504]: the result would point into `text`, which ends here
+  --> tests/fail/a_kept_callback_gives_what_has_ended.dream:24:5
+   |
+22 |     let text = "abc".to_string()
+   |         ---- local variable
+23 |     let f = reads(text)
+   |                   ---- borrowed here
+24 |     f()
+   |     ^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+3 errors; `dream explain E0504` tells more

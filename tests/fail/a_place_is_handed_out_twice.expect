@@ -1,0 +1,110 @@
+error[E0502]: this changes what an item points into that was handed out by `yield`
+ --> tests/fail/a_place_is_handed_out_twice.dream:1:76
+  |
+1 | fn twice<T>(mut xs: [T]) -> Iter<mut T> { for _ in 0..2 { for mut x in mut xs { yield x } } }
+  |                                                                            ^^ `xs` is borrowed as `mut` here
+  = whoever runs this iterator may still hold the item: yield an owned copy, or change nothing the items point into
+
+error[E0502]: this changes what an item points into that was handed out by `yield`
+ --> tests/fail/a_place_is_handed_out_twice.dream:6:15
+  |
+5 |         yield x
+  |               - the item borrows `x` exclusively here
+6 |         yield x
+  |               ^ `x` is borrowed as `mut` here
+  = whoever runs this iterator may still hold the item: yield an owned copy, or change nothing the items point into
+
+error[E0502]: this changes what an item points into that was handed out by `yield`
+  --> tests/fail/a_place_is_handed_out_twice.dream:13:9
+   |
+12 |         yield x
+   |               - the item borrows `x` exclusively here
+13 |         x += 1
+   |         ^^^^^^ `x` is used directly here, which ends the exclusive borrow
+   = whoever runs this iterator may still hold the item: yield an owned copy, or change nothing the items point into
+
+error[E0502]: this changes what an item points into that was handed out by `yield`
+  --> tests/fail/a_place_is_handed_out_twice.dream:19:22
+   |
+18 |     for mut x in mut xs { yield x }
+   |                      -- the item borrows `xs` exclusively here
+19 |     for mut y in mut xs { yield y }
+   |                      ^^ `xs` is borrowed as `mut` here
+   = whoever runs this iterator may still hold the item: yield an owned copy, or change nothing the items point into
+
+error[E0502]: this changes what an item points into that was handed out by `yield`
+  --> tests/fail/a_place_is_handed_out_twice.dream:22:66
+   |
+22 | fn first(mut xs: [u32]) -> Iter<mut u32> { for _ in 0..3 { yield xs[0] } }
+   |                                                                  ^^--- the item borrows `xs[0]` exclusively here
+   |                                                                  |
+   |                                                                  `xs[0]` is used directly here, which ends the exclusive borrow
+   = whoever runs this iterator may still hold the item: yield an owned copy, or change nothing the items point into
+
+error[E0502]: this changes what an item points into that was handed out by `yield`
+  --> tests/fail/a_place_is_handed_out_twice.dream:25:30
+   |
+25 |     for mut x in mut xs { if o is Some(mut y) { yield y } }
+   |                              ^ `o` is used directly here, which ends the exclusive borrow
+   = whoever runs this iterator may still hold the item: yield an owned copy, or change nothing the items point into
+
+error[E0502]: `held` is no longer the only access to what it borrows
+  --> tests/fail/a_place_is_handed_out_twice.dream:34:22
+   |
+32 |     for mut x in mut a { held.push(mut x) }
+   |                      - `held` borrows `a` exclusively here
+33 |     a[0] = 1
+   |     - `a` is used directly here, which ends the exclusive borrow
+34 |     for mut h in mut held { h += 10 }
+   |                      ^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `held2` points into something that has changed
+  --> tests/fail/a_place_is_handed_out_twice.dream:37:9
+   |
+37 |         held2.push(mut x)
+   |         ^^^^^          - `held2` borrows `x` exclusively here
+38 |         held2.push(mut x)
+   |                        - `x` is borrowed as `mut` here
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0503]: `held2` changes while the expression around it is still being evaluated
+  --> tests/fail/a_place_is_handed_out_twice.dream:38:9
+   |
+37 |         held2.push(mut x)
+   |                        - `held2` borrows `x` exclusively here
+38 |         held2.push(mut x)
+   |         ^^^^^          - `x` is borrowed as `mut` here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0502]: `held2` points into something that has changed
+  --> tests/fail/a_place_is_handed_out_twice.dream:40:22
+   |
+37 |         held2.push(mut x)
+   |                        - `held2` borrows `x` exclusively here
+38 |         held2.push(mut x)
+   |                        - `x` is borrowed as `mut` here
+39 |     }
+40 |     for mut h in mut held2 { h += 10 }
+   |                      ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `held3` is no longer the only access to what it borrows
+  --> tests/fail/a_place_is_handed_out_twice.dream:43:43
+   |
+43 |     for x in 0..2 { if o is Some(mut y) { held3.push(mut y) } }
+   |                        -                  ^^^^^
+   |                        |
+   |                        `o` is used directly here, which ends the exclusive borrow
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `held3` is no longer the only access to what it borrows
+  --> tests/fail/a_place_is_handed_out_twice.dream:44:22
+   |
+43 |     for x in 0..2 { if o is Some(mut y) { held3.push(mut y) } }
+   |                        - `o` is used directly here, which ends the exclusive borrow
+44 |     for mut h in mut held3 { h += 10 }
+   |                      ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+12 errors; `dream explain E0502` tells more

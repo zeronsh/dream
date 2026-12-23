@@ -325,6 +325,9 @@ pub fn may_reach_channels(p: &Program, trait_: DefId) -> bool {
     false
 }
 pub fn may_hold_channels(p: &Program, env: &[Bound], t: Ty) -> bool {
+    if let TyKind::Any(any) = t.kind() {
+        return dream_sema::any::parts(any).any(|(d, _)| may_reach_channels(p, d));
+    }
     matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) && (env.iter().any(|b| b.ty == t && may_reach_channels(p, b.trait_.def)) || dream_sema::resolve::promised(p, t).any(|b| may_reach_channels(p, b.def)))
 }
 

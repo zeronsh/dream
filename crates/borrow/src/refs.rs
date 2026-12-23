@@ -4,8 +4,9 @@ use crate::props;
 use crate::sets::Set;
 use crate::state::Val;
 use crate::token::Token;
-use dream_base::{Span, sym};
+use dream_base::{Diag, Span, Symbol, sym};
 use dream_thir::*;
+use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Region {
@@ -20,6 +21,9 @@ impl<'a> Checker<'a> {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         match self.s.tokens.all[token as usize] {
             Token::Region { handler } => {
+                if let Some(run) = self.runs.iter().position(|r| self.b.closures[r.closure].given.iter().any(|g| g.1 == handler)) {
+                    return if self.is_alloc_handler(handler) { Region::Closure(run) } else { Region::Unknown };
+                }
                 let at = self.provides.iter().position(|(s, h)| *h == handler && matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc));
                 at.map_or(Region::Unknown, Region::Provided)
             }
@@ -51,8 +55,10 @@ impl<'a> Checker<'a> {
         }
         if self.props(op.ty) & props::V1 != 0 {
             let views = v.views(&mut self.s.sets);
+            let links = self.props(op.ty) & props::LINKS != 0;
             for t in self.s.sets.get(views).to_vec() {
-                if !homes.iter().all(|h| self.outlives_cell(t, *h)) {
+                let is_given = links && matches!((self.s.tokens.all[t as usize], self.region_of(t)), (Token::Region { .. }, Region::Closure(_)));
+                if !homes.iter().all(|h| self.outlives_cell(t, *h) || is_given && self.region_of(t) == self.region_of(*h)) {
                     self.report_link(t, op.ty, span);
                     return false;
                 }
@@ -66,7 +72,83 @@ impl<'a> Checker<'a> {
                 self.check_param_store(local, Val { top: Set::EMPTY, deep, ..v }, span);
             }
         }
+        if self.diags.len() > known
+            && let Some(name) = self.may_hide_what_is_shared(op.ty)
+        {
+            let d = self.diags.last_mut().unwrap();
+            d.notes.push(format!("`any {name}` may hide something that is shared, which would keep this: `trait {name}: Owned` says that it never does"));
+        }
         self.diags.len() == known
+    }
+    pub fn check_shared_arguments(&mut self, callee: Callee, span: Span) {
+        let (def, targs, services) = match callee {
+            Callee::Fn { def, args } | Callee::Trait { method: def, args, .. } => (def, args, None),
+            Callee::Service { method, args, service } => (method, args, Some(service)),
+            Callee::Value(_) => return,
+        };
+        if !self.reach || !targs.iter().any(|t| self.is_shared_with_others(*t) != 0) {
+            return;
+        }
+        let Some(sig) = self.p.fns.get(&def) else { return };
+        let kept = |i: usize| sig.generics.params.get(i).is_some_and(|q| dream_sema::owned::is_owned_in(self.p, &sig.generics.bounds, Ty::param(i as u32, q.name)))
+            || sig.generics.bounds.iter().any(|b| !matches!(b.ty.kind(), TyKind::Param(..)) && dream_sema::owned::asks(self.p, b.trait_.def) && b.ty.any(&mut |t| matches!(t.kind(), TyKind::Param(j, _) if j as usize == i)));
+        let kept: Vec<_> = (0..targs.len()).filter(|i| kept(*i)).collect();
+        let shown = sig.params.iter().map(|q| q.ty).chain([sig.ret]).chain(sig.fails.iter().copied()).chain(sig.needs.iter().copied()).map(|t| t.subst(targs)).chain(services);
+        if let Some(any) = flow::shows_owned_any(self.p, shown.collect())
+            && let promised = self.props(any)
+            && let Some(i) = kept.into_iter().find(|i| self.is_shared_with_others(targs[*i]) & !promised != 0)
+        {
+            let shared = self.p.ty_str(targs[i]);
+            let d = Diag::error("E0505", span, format!("`{}` may put `{shared}` behind `{}`", self.p.defs[def].name, self.p.ty_str(any)));
+            self.diags.push(self.hides_nothing(d, any));
+        }
+    }
+    fn is_shared_with_others(&mut self, t: Ty) -> u32 {
+        let count = self.p.fns.get(&self.def).map_or(0, |f| f.generics.params.len());
+        let open = t.any(&mut |t| matches!(t.kind(), TyKind::Assoc { .. }));
+        let known = if open { t } else { t.subst(&vec![Ty::UNIT; count]) };
+        self.props(known) & (props::REFS | props::RAW | props::SHARED | props::CHANNELS)
+    }
+    pub fn hides_what_is_shared(&mut self, from: Ty, to: Ty) -> bool {
+        let from = crate::shared::content(from);
+        if matches!(from.kind(), TyKind::Any(_)) {
+            return false;
+        }
+        flow::shows_owned_any(self.p, vec![to]).is_some_and(|any| self.is_shared_with_others(from) & !self.props(any) != 0)
+    }
+    pub fn shares_nothing_behind(&mut self, v: Val, from: Ty, to: Ty) -> Val {
+        if !self.reach || matches!(from.kind(), TyKind::Any(_)) || flow::shows_owned_any(self.p, vec![to]) != Some(to) || self.is_shared_with_others(from) != 0 {
+            return v;
+        }
+        let (tokens, b) = (&self.s.tokens, self.b);
+        let of_reader = |t: u32| matches!(tokens.all[t as usize], Token::Param { local, slot } if slot as usize == flow::OWNED && matches!(b.locals[local].kind, LocalKind::Param(Mode::Read)));
+        Val { owned: self.s.sets.filter(v.owned, |t| !of_reader(t)), ..v }
+    }
+    pub fn check_hides_nothing_shared(&mut self, from: Ty, to: Ty, span: Span) {
+        if self.reach && self.hides_what_is_shared(from, to)
+            && let Some(any) = flow::shows_owned_any(self.p, vec![to])
+        {
+            let d = Diag::error("E0505", span, format!("`{}` cannot be hidden behind `{}`", self.p.ty_str(crate::shared::content(from)), self.p.ty_str(any)));
+            self.diags.push(self.hides_nothing(d, any));
+        }
+    }
+    fn hides_nothing(&self, d: Diag, any: Ty) -> Diag {
+        let TyKind::Any(ts) = any.kind() else { return d };
+        let names = dream_sema::any::parts(ts).map(|x| self.p.defs[x.0].name);
+        let asks = names.filter(|n| *n != sym::OWNED).find(|n| dream_sema::any::parts(ts).any(|x| self.p.defs[x.0].name == *n && dream_sema::owned::asks(self.p, x.0)));
+        let promise = asks.map_or("`+ Owned`".to_owned(), |n| format!("`trait {n}: Owned`"));
+        let shown = self.p.ty_str(any);
+        d.note(format!("it leads to something that others share; {promise} says that `{shown}` never hides that, so nobody who has one needs to ask where it lives")).note(format!("without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead"))
+    }
+    fn may_hide_what_is_shared(&self, t: Ty) -> Option<Symbol> {
+        let found = Cell::new(None);
+        flow::holds_one(self.p, t, &|t| {
+            let TyKind::Any(ts) = t.kind() else { return false };
+            let shares = !dream_sema::owned::is_owned_in(self.p, &[], t);
+            found.set(dream_sema::any::parts(ts).next().map(|x| self.p.defs[x.0].name).filter(|_| shares));
+            found.get().is_some()
+        });
+        found.get()
     }
     pub fn kept_in_cells_of(&mut self, cells: Set, views: Set) -> Set {
         if self.s.sets.get(cells).iter().any(|c| matches!(self.region_of(*c), Region::Provided(_))) {

@@ -1,0 +1,9 @@
+struct Op { name: str, run: static fn(i64) -> String needs Alloc }
+struct Command { name: str, run: move fn(i64) -> String needs Alloc }
+const COMMANDS: [Command; 1] = [Command { name: "show", run: show }]
+fn show(n: i64) -> String needs Alloc { "n{n}" }
+fn main() needs Alloc, Out {
+    let ops = [Op { name: "show", run: show }]
+    for op in ops { Out.println("{op.name} {op.run(3)}") }
+    for c in COMMANDS { Out.println("{c.name} {c.run(3)}") }
+}

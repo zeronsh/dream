@@ -99,7 +99,7 @@ impl<'a> Roles<'a> {
     }
 
     fn origins(&mut self) {
-        for from in self.ast.origins() {
+        for from in self.ast.origins(0, 0, [0; 3]) {
             let names = &self.ast.idents[from];
             let Some(first) = self.at(names[0].span.lo) else { continue };
             let before = first.checked_sub(1).map(|i| if self.ast.tokens[i].kind == TokenKind::LParen { i.saturating_sub(1) } else { i });
@@ -130,6 +130,7 @@ impl<'a> Roles<'a> {
                 }
                 TyKind::MacroCall { path, .. } => self.macro_call(path),
                 TyKind::View(_) => self.word_at(self.at(t.span.lo), &[word::VIEW], Class::Keyword),
+                TyKind::Any(_) => self.word_at(self.at(t.span.lo), &[word::ANY], Class::Keyword),
                 TyKind::Fn { needs, fails, like, .. } => {
                     self.word_at(self.at(t.span.lo), &[word::ONCE, word::STATIC], Class::Keyword);
                     self.word_before(t.span.lo, word::ONCE, Class::Keyword);

@@ -1,0 +1,6 @@
+fn main() {
+    provide Alloc = Heap {}
+    var a: Vec<i64> = [1]
+    var b: Vec<i64> = [2]
+    a.append(move b)
+}

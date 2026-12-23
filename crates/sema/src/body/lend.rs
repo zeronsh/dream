@@ -18,7 +18,7 @@ impl Fcx<'_> {
                         }
                     }
                 }
-                ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView, x) | ExprKind::Len(x) | ExprKind::For { iter: x, mode: Mode::Read, .. } => self.lend(x),
+                ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView | Coercion::Behind, x) | ExprKind::Len(x) | ExprKind::For { iter: x, mode: Mode::Read, .. } => self.lend(x),
                 ExprKind::Field(x, _) | ExprKind::Index(x, _) if self.is_copy(self.body.exprs[e].ty) => self.lend(x),
                 ExprKind::Binary(_, _, a, b) => {
                     self.lend(a);
@@ -84,7 +84,7 @@ impl Fcx<'_> {
     }
     fn bound_by(&self, cond: ExprId, ending: &mut Vec<LocalId>) {
         match self.body.exprs[cond].kind {
-            ExprKind::Is(value, pat) if !self.outlives(value, ending) => self.bound_in(pat, ending),
+            ExprKind::Is(value, _, pat) if !self.outlives(value, ending) => self.bound_in(pat, ending),
             ExprKind::Logic(_, a, b) => {
                 self.bound_by(a, ending);
                 self.bound_by(b, ending);

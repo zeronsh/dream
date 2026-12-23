@@ -130,7 +130,7 @@ impl<'a> Fcx<'a> {
                     self.cx.note(name, Meaning::Variant(d, v));
                     return self.construct(d, v, args, want, t, span);
                 }
-                match self.find_static(t, name.sym) {
+                match self.find_static(t, name.sym, name.span) {
                     Some(target) => {
                         self.cx.note_def(name, target.def);
                         self.check_visible(target.def, name);
@@ -273,6 +273,7 @@ impl<'a> Fcx<'a> {
 
     #[allow(clippy::too_many_arguments)]
     pub fn call(&mut self, t: Target, recv: Option<ExprId>, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span, name_span: Span) -> ExprId {
+        let items = std::mem::replace(&mut self.items_wanted, NO);
         let Some(sig) = self.cx.p.fns.get(&t.def) else {
             self.diags.push(Diag::error("E0204", span, format!("`{}` cannot be called", self.cx.name(t.def))));
             return self.error(span);
@@ -303,9 +304,20 @@ impl<'a> Fcx<'a> {
             ids[0] = self.receiver(r, p, sig, &inst);
         }
         if want != NO && self.s.infer.shallow(want) != Ty::UNIT && sig.ret.has(flags::PARAM) && !matches!(sig.ret.kind(), TyKind::Param(..) if self.s.infer.is_open(want)) {
-            let ret = sig.ret.subst(&inst);
+            let ret = match sig.ret.subst(&inst) {
+                ret if matches!(self.s.infer.shallow(want).kind(), TyKind::MutRef(_)) => ret,
+                ret => if let TyKind::MutRef(x) = ret.kind() { x } else { ret },
+            };
             let snap = self.s.infer.snapshot();
             if ret.has(flags::ASSOC) || !self.s.infer.unify(ret, want) { self.s.infer.rollback(snap) } else { self.s.infer.commit(snap) }
+        }
+        if items != NO
+            && let TyKind::Opaque(d, args) = sig.ret.kind()
+            && let Some(o) = self.cx.p.opaque.get(&d)
+        {
+            let item = o.item.subst(args).subst(&inst);
+            let snap = self.s.infer.snapshot();
+            if item.has(flags::ASSOC) || !self.s.infer.unify(item, items) { self.s.infer.rollback(snap) } else { self.s.infer.commit(snap) }
         }
         let simple = given.len() + skip + is_open as usize == sig.params.len() && given.iter().all(|g| g.name.is_none());
         let mut slots: Vec<u32> = vec![];
@@ -340,6 +352,13 @@ impl<'a> Fcx<'a> {
                 let g = given[at];
                 let gspan = self.ast.exprs[g.value].span;
                 let before = self.diags.len();
+                if p.mode != Mode::Mut && implicit.is_none() {
+                    let pt = self.normalize(p.ty.subst(&inst));
+                    if let TyKind::MutRef(_) = self.s.infer.shallow(pt).kind() {
+                        ids[i] = self.place_handed_over(g, pt);
+                        continue;
+                    }
+                }
                 self.check_mode(p.mode, g, p.name);
                 let written = self.diags.len();
                 ids[i] = match implicit {
@@ -356,7 +375,7 @@ impl<'a> Fcx<'a> {
                     None => {
                         let pt = p.ty.subst(&inst);
                         let pt = self.normalize(pt);
-                        let v = self.argument(g, p.mode, pt);
+                        let v = self.argument(g, p.mode, pt, matches!(p.ty.kind(), TyKind::Any(_)));
                         if p.mode == Mode::Mut && self.diags.len() > written && matches!(self.body.exprs[v].kind, ExprKind::Error) {
                             self.diags.drain(before..written);
                             self.one_value_for_a_list(t.def, pt, name_span);
@@ -418,6 +437,12 @@ impl<'a> Fcx<'a> {
         None
     }
     fn receiver(&mut self, r: ExprId, p: &Param, sig: &FnSig, inst: &[Ty]) -> ExprId {
+        let r = if p.mode == Mode::Mut {
+            let r = self.to_change(r);
+            self.lent_by_call(r)
+        } else {
+            r
+        };
         if let Some((slot, bound)) = self.implicit_bound(sig, p.ty) {
             let span = self.span_of(r);
             return self.iterator_arg(r, inst[slot], bound.subst(inst), span);
@@ -441,11 +466,29 @@ impl<'a> Fcx<'a> {
                 self.error(span)
             }
             TyKind::MutRef(x) if p.mode == Mode::Mut && self.s.infer.unify(x, to) => r,
-            _ if p.mode == Mode::Mut => self.lend_mut(r, to),
+            _ if p.mode == Mode::Mut => self.lend_mut(r, to, matches!(p.ty.kind(), TyKind::Any(_))),
             _ => self.coerce(r, to),
         }
     }
-    pub fn lend_mut(&mut self, v: ExprId, to: Ty) -> ExprId {
+    pub fn lend_mut(&mut self, v: ExprId, to: Ty, declared_behind: bool) -> ExprId {
+        let wanted = self.s.infer.shallow(to);
+        if !matches!(wanted.kind(), TyKind::Infer(_)) && self.in_a_box(wanted).is_none() && self.in_a_box(self.see_through(self.shallow_ty(v))).is_some() {
+            let inside = self.opened(v, Mode::Mut);
+            return match self.shallow_ty(inside).kind() {
+                TyKind::MutRef(x) if self.s.infer.unify(x, to) => inside,
+                _ => self.lend_mut(inside, to, declared_behind),
+            };
+        }
+        if let TyKind::Any(any) = self.s.infer.shallow(to).kind()
+            && !matches!(self.shallow_ty(v).kind(), TyKind::Error | TyKind::Never)
+        {
+            let source = self.shallow_ty(v);
+            let source = if let TyKind::MutRef(x) = source.kind() { x } else { source };
+            let whole = self.normalize(source);
+            if whole != self.normalize(to) && !(matches!(whole.kind(), TyKind::Infer(_) | TyKind::Any(_)) && self.s.infer.unify(whole, to)) {
+                return self.change_behind(v, source, any, declared_behind);
+            }
+        }
         let lent = self.coerce(v, to);
         if let ExprKind::Coerce(Coercion::StringToStr | Coercion::ToView | Coercion::StrToString | Coercion::SliceToVec, x) = self.body.exprs[lent].kind {
             let (from, to) = (self.show(self.body.exprs[x].ty), self.show(self.body.exprs[lent].ty));
@@ -455,7 +498,7 @@ impl<'a> Fcx<'a> {
         }
         lent
     }
-    fn argument(&mut self, g: ast::Arg, mode: Mode, to: Ty) -> ExprId {
+    fn argument(&mut self, g: ast::Arg, mode: Mode, to: Ty, declared_behind: bool) -> ExprId {
         match mode {
             Mode::Read if self.is_interp(g.value) => self.scratch_interp(g.value, to),
             Mode::Read => {
@@ -466,9 +509,11 @@ impl<'a> Fcx<'a> {
             Mode::Move => self.expr_to(g.value, to),
             Mode::Mut => {
                 let v = self.expr(g.value, to);
+                let v = self.to_change(v);
+                let v = self.lent_by_call(v);
                 match self.shallow_ty(v).kind() {
                     TyKind::MutRef(x) if self.s.infer.unify(x, to) => v,
-                    _ => self.lend_mut(v, to),
+                    _ => self.lend_mut(v, to, declared_behind),
                 }
             }
         }
@@ -483,7 +528,7 @@ impl<'a> Fcx<'a> {
             }
             self.check_mode(Mode::Read, *g, sym::UNDERSCORE);
             let is_text = self.is_interp(g.value) || matches!(self.ast.exprs[g.value].kind, ast::ExprKind::Str(_));
-            values.push(if is_text { self.argument(*g, Mode::Read, text) } else { self.expr(g.value, NO) });
+            values.push(if is_text { self.argument(*g, Mode::Read, text, false) } else { self.expr(g.value, NO) });
         }
         let tys: Vec<Ty> = values.iter().map(|v| self.body.exprs[*v].ty).collect();
         self.given_to_c.extend(values.iter().zip(given).map(|(v, g)| (*v, g.mode == ast::Mode::Mut)));
@@ -495,6 +540,8 @@ impl<'a> Fcx<'a> {
     fn changed_by_c(&mut self, given: ast::ExprId) -> ExprId {
         let span = self.ast.exprs[given].span;
         let v = self.expr(given, NO);
+        let v = self.to_change(v);
+        let v = self.lent_by_call(v);
         let t = self.shallow_ty(v);
         let t = if let TyKind::MutRef(x) = t.kind() { self.s.infer.shallow(x) } else { t };
         let elements = match t.kind() {
@@ -504,7 +551,7 @@ impl<'a> Fcx<'a> {
         };
         let (name, of, to) = elements.map_or((sym::C_CHANGED, t, t), |x| (sym::C_ALL_CHANGED, x, Ty::slice(x)));
         let Some(d) = self.cx.p.lang.items.get(&name).copied() else { return self.error(span) };
-        let lent = if to == t { v } else { self.lend_mut(v, to) };
+        let lent = if to == t { v } else { self.lend_mut(v, to, false) };
         self.finish_call(d, false, &self.cx.p.fns[&d], vec![of], &[lent], vec![], span, span)
     }
     pub fn iterator_arg(&mut self, v: ExprId, slot: Ty, bound: Ty, span: Span) -> ExprId {
@@ -554,8 +601,10 @@ impl<'a> Fcx<'a> {
         let src = self.cx.sm.text(span);
         let short = if src.len() < 30 && !src.contains('\n') { src } else { ".." };
         let what = if name == sym::UNDERSCORE { "this parameter".to_string() } else { format!("parameter `{name}`") };
+        let moved = Span::new(span.lo.saturating_sub(5), span.lo);
+        let before = if have == Mode::Move && self.cx.sm.text(moved) == "move " { moved } else { Span::new(span.lo, span.lo) };
         let d = match (want, have) {
-            (Mode::Mut, _) => Diag::error("E0205", span, format!("{what} is `mut`: write `mut {short}`")).insert_before(span, "mut "),
+            (Mode::Mut, _) => Diag::error("E0205", span, format!("{what} is `mut`: write `mut {short}`")).replace(before, "mut "),
             (Mode::Move, Mode::Mut) => Diag::error("E0205", span, format!("{what} takes ownership: write `move {short}`")),
             (Mode::Move, _) => return,
             (Mode::Read, Mode::Mut) => Diag::error("E0205", span, format!("{what} is read-only: remove the `mut`")),
@@ -663,6 +712,10 @@ impl<'a> Fcx<'a> {
         for b in &sig.generics.bounds {
             let ty = b.ty.subst(inst);
             let t = TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, inst) };
+            if t.def == self.cx.lang.is {
+                self.require_same(ty, t, span);
+                continue;
+            }
             let ty = self.normalize(ty);
             self.require(ty, t, span);
         }
@@ -746,6 +799,30 @@ impl<'a> Fcx<'a> {
         };
         self.push(ExprKind::Call { callee, args, fails, jumps: false }, ret, span)
     }
+    pub fn given_place(&mut self, e: ExprId) -> ExprId {
+        let TyKind::MutRef(t) = self.shallow_ty(e).kind() else { return e };
+        if matches!(self.s.infer.shallow(t).kind(), TyKind::Slice(_)) {
+            return e;
+        }
+        match self.body.exprs[e].kind {
+            ExprKind::Call { .. }
+            | ExprKind::Propagate { .. }
+            | ExprKind::PropagateOption(_)
+            | ExprKind::PropagateResult { .. }
+            | ExprKind::Catch { .. }
+            | ExprKind::CatchResult { .. }
+            | ExprKind::ElseFail { .. }
+            | ExprKind::ElseOption { .. }
+            | ExprKind::ElseResult { .. } => self.push(ExprKind::Coerce(Coercion::Through, e), t, self.span_of(e)),
+            _ => e,
+        }
+    }
+    pub fn lent_by_call(&self, e: ExprId) -> ExprId {
+        match self.body.exprs[e].kind {
+            ExprKind::Coerce(Coercion::Through, x) if !matches!(self.body.exprs[x].kind, ExprKind::Index(..)) => x,
+            _ => e,
+        }
+    }
 
     pub fn call_value(&mut self, f: ExprId, args: List<ast::Arg>, want: Ty, span: Span) -> ExprId {
         let _ = want;
@@ -761,7 +838,11 @@ impl<'a> Fcx<'a> {
         if let Some(of) = self.c_function(t) {
             return self.call_c_function(f, of, args, span);
         }
-        let Some((params, ret, needs, mut fails)) = self.callable(t) else {
+        let seen = match t.kind() {
+            TyKind::View(x) if matches!(x.kind(), TyKind::Fn(_)) => x,
+            _ => t,
+        };
+        let Some((params, ret, needs, mut fails)) = self.callable(seen) else {
             let d = Diag::error("E0204", self.span_of(f), format!("{} is not a function", self.quoted(t)));
             let listed = matches!(self.body.exprs[f].kind, ExprKind::Tuple(_));
             self.diags.push(if listed { d.note("two tuples in a row need a `,` between them") } else { d });
@@ -786,7 +867,7 @@ impl<'a> Fcx<'a> {
         let mut out = vec![];
         for (g, (m, t)) in given.iter().zip(&params) {
             self.check_mode(*m, *g, sym::UNDERSCORE);
-            let value = self.argument(*g, *m, *t);
+            let value = self.argument(*g, *m, *t, false);
             out.push(Arg { mode: *m, value });
         }
         let args = self.body.args.extend(out);
@@ -819,7 +900,7 @@ impl<'a> Fcx<'a> {
         let mut values = vec![];
         for (g, t) in given.iter().zip(params) {
             self.check_mode(Mode::Read, *g, sym::UNDERSCORE);
-            values.push(self.argument(*g, Mode::Read, *t));
+            values.push(self.argument(*g, Mode::Read, *t, false));
         }
         let Some(call) = self.cx.p.lang.items.get(&sym::C_CALL).copied() else { return self.error(span) };
         let values = self.body.expr_lists.extend(values);
@@ -873,11 +954,45 @@ impl<'a> Fcx<'a> {
         let mut fs = vec![];
         for (i, (g, f)) in given.iter().zip(&v.fields).enumerate() {
             let ft = f.ty.subst(inst);
-            let value = if g.mode == ast::Mode::Move { self.expr_to(g.value, ft) } else { self.give(g.value, ft) };
+            let value = if g.mode == ast::Mode::Mut {
+                self.lent_part(g.value, ft)
+            } else if let TyKind::MutRef(_) = self.s.infer.shallow(ft).kind() {
+                let at = self.ast.exprs[g.value].span;
+                self.diags.push(Diag::error("E0205", at, format!("`{}` holds a place here: write `mut {}`", v.name, self.cx.sm.text(at))).insert_before(at, "mut "));
+                self.expr(g.value, NO)
+            } else if g.mode == ast::Mode::Move { self.expr_to(g.value, ft) } else { self.give(g.value, ft) };
             fs.push(FieldInit { field: i as u32, mode: Mode::Move, value });
         }
         let fields = self.body.field_inits.extend(fs);
         self.push(ExprKind::Adt { variant, fields, base: ExprId::NONE }, ty, span)
+    }
+
+    fn place_handed_over(&mut self, g: ast::Arg, to: Ty) -> ExprId {
+        if g.mode == ast::Mode::Mut {
+            return self.lent_part(g.value, to);
+        }
+        let v = self.expr(g.value, NO);
+        let v = self.lent_by_call(v);
+        if self.is_place(v) && !matches!(self.shallow_ty(v).kind(), TyKind::MutRef(_)) {
+            let at = self.ast.exprs[g.value].span;
+            self.diags.push(Diag::error("E0205", at, format!("this parameter is handed a place: write `mut {}`", self.cx.sm.text(at))).insert_before(at, "mut "));
+        }
+        self.coerce(v, to)
+    }
+    pub fn lent_part(&mut self, e: ast::ExprId, ft: Ty) -> ExprId {
+        let v = self.expr(e, NO);
+        let v = self.to_change(v);
+        let (t, ft) = (self.shallow_ty(v), self.s.infer.shallow(ft));
+        if t == Ty::ERROR {
+            return v;
+        }
+        let place = Ty::new(TyKind::MutRef(self.see_through(t)));
+        if matches!(ft.kind(), TyKind::MutRef(_)) || self.s.infer.unify(ft, place) {
+            return self.coerce(v, ft);
+        }
+        let at = self.ast.exprs[e].span;
+        self.diags.push(Diag::error("E0205", at, format!("this holds {}, not a place: remove the `mut`", self.quoted(ft))));
+        self.error(at)
     }
 
     pub fn callback(&mut self, e: ast::ExprId, ft: &'static FnTy, slot: Ty, hidden: &mut Vec<Ty>, receiver: Option<ExprId>) -> ExprId {
@@ -892,7 +1007,7 @@ impl<'a> Fcx<'a> {
                 }
                 let made = self.closure(e, Some(ft), lent);
                 if ft.kind == FnKind::Owned && matches!(self.body.exprs[made].kind, ExprKind::Closure(_)) {
-                    self.owns_what_it_uses(id, span);
+                    self.owns_what_it_uses(id, Ty::new(TyKind::Fn(ft)), span);
                 }
                 made
             }
@@ -987,7 +1102,7 @@ impl<'a> Fcx<'a> {
                     {
                         return (!self.cx.p.adts[&d].variants[v as usize].fields.is_empty()).then_some(Value::Variant(d, v));
                     }
-                    let t = self.find_static(t, name.sym)?;
+                    let t = self.find_static(t, name.sym, name.span)?;
                     self.cx.note_def(name, t.def);
                     self.check_visible(t.def, name);
                     (self.cx.p.defs[t.def].kind == DefKind::Fn).then_some(Value::Fn(t.def))
@@ -1085,7 +1200,7 @@ impl<'a> Fcx<'a> {
             && f.kind == FnKind::Owned
             && !owned
         {
-            self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it"));
+            self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it").insert_before(span, "move "));
         }
         let given = &self.ast.closure_params[params];
         if let Some(f) = expected
@@ -1117,6 +1232,7 @@ impl<'a> Fcx<'a> {
                 pat_mode = Some(crate::types::mode(m));
             }
             mode = pat_mode.unwrap_or(mode);
+            let mut handed = false;
             let mut ty = if p.ty.is_some() { self.lower_ty(p.ty) } else { NO };
             if let Some(f) = expected {
                 let (m, t) = f.params[i];
@@ -1124,7 +1240,8 @@ impl<'a> Fcx<'a> {
                     self.mismatch(pspan, t, ty);
                 }
                 ty = self.s.infer.shallow(t);
-                if mode != m && mode != Mode::Read {
+                handed = m == Mode::Move && mode == Mode::Mut && matches!(ty.kind(), TyKind::MutRef(x) if !matches!(self.s.infer.shallow(x).kind(), TyKind::Slice(_)));
+                if mode != m && mode != Mode::Read && !handed {
                     self.diags.push(Diag::error("E0205", pspan, format!("this callback parameter is {}", crate::headers::mode_words(m))));
                 }
                 mode = m;
@@ -1132,9 +1249,9 @@ impl<'a> Fcx<'a> {
                 ty = self.s.infer.fresh(Kind::Any, pspan);
             }
             let name = if let ast::PatKind::Bind { name, .. } = self.ast.pats[p.pat].kind { name.sym } else { sym::UNDERSCORE };
-            stated.push(Stated { into: first + i as u32, name, mode, from: p.from });
+            stated.push(Stated { into: first + i as u32, name, is_open: crate::from::may_store(mode, ty), from: p.from });
             match self.ast.pats[p.pat].kind {
-                ast::PatKind::Bind { name, sub: ast::PatId::NONE, .. } => {
+                ast::PatKind::Bind { name, sub: ast::PatId::NONE, .. } if !handed => {
                     let l = self.local(name.sym, ty, mode == Mode::Mut, LocalKind::Param(mode), pspan);
                     self.once(name, mark);
                     self.bind(name.sym, l);
@@ -1147,7 +1264,7 @@ impl<'a> Fcx<'a> {
                 _ => {
                     let l = self.local(sym::EMPTY, ty, false, LocalKind::Param(mode), pspan);
                     ps.push(ClosureParam { mode, local: l, pat: PatId::NONE });
-                    patterns.push((i, p.pat, ty, mode));
+                    patterns.push((i, p.pat, ty, if handed { Mode::Mut } else { mode }));
                 }
             }
         }
@@ -1191,7 +1308,7 @@ impl<'a> Fcx<'a> {
         let parent = self.frames.last().map_or(ClosureId::NONE, |f| f.closure);
         self.closure_parents.push(parent);
         self.closure_ranges.push((self.body.exprs.len() as u32, 0));
-        let id = self.body.closures.push(Closure { kind, moves, params: vec![], captures: vec![], body: ExprId::NONE, ret: Ty::UNIT, needs: vec![], fails: vec![], from: vec![] });
+        let id = self.body.closures.push(Closure { kind, moves, params: vec![], captures: vec![], copies: vec![], body: ExprId::NONE, ret: Ty::UNIT, needs: vec![], given: vec![], fails: vec![], from: vec![] });
         self.frames.push(Frame { closure: id, ret: NO, item: NO, fails: &[], raised: vec![], used: vec![], services_base: self.services.len(), loops_base: self.loops.len(), defer: None });
         id
     }
@@ -1201,18 +1318,27 @@ impl<'a> Fcx<'a> {
         let f = self.frames.last_mut().unwrap();
         f.ret = ret;
         f.fails = intern_tys(&fails);
+        if ft.kind != FnKind::Owned {
+            return;
+        }
+        for s in ft.needs {
+            let service = self.zonk(*s);
+            let handler = self.local(sym::EMPTY, Ty::UNIT, false, LocalKind::Var, Span::NONE);
+            self.services.push(service);
+            self.body.closures[id].given.push((service, handler));
+        }
     }
     fn end_closure(&mut self, id: ClosureId, kind: FnKind, params: Vec<ClosureParam>, body: ExprId, span: Span) -> ExprId {
         let f = self.frames.pop().unwrap();
         self.closure_ranges[id.0 as usize].1 = self.body.exprs.len() as u32;
+        self.services.truncate(f.services_base);
         if kind == FnKind::Owned && !self.in_place.contains(&id) && self.captures_anything(id) {
             self.need_alloc(span, "an owned callback that captures");
         }
-        self.services.truncate(f.services_base);
         let mut fails = f.fails.to_vec();
         fails.extend(f.raised);
         let c = &mut self.body.closures[id];
-        *c = Closure { kind, moves: c.moves, params, captures: vec![], body, ret: f.ret, needs: f.used, fails, from: std::mem::take(&mut c.from) };
+        *c = Closure { kind, moves: c.moves, params, captures: vec![], copies: vec![], body, ret: f.ret, needs: f.used, given: std::mem::take(&mut c.given), fails, from: std::mem::take(&mut c.from) };
         let args: Vec<Ty> = self.generics.params.iter().enumerate().map(|(i, p)| Ty::param(i as u32, p.name)).collect();
         let ty = Ty::new(TyKind::Closure(self.owner, id.0, intern_tys(&args)));
         self.push(ExprKind::Closure(id), ty, span)
@@ -1236,19 +1362,21 @@ impl<'a> Fcx<'a> {
         }
         let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
         if self.body.closures[id].kind != FnKind::Owned && self.body.closures[id].needs.iter().all(|s| *s == alloc) {
-            self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it"));
+            self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it").insert_before(span, "move "));
         }
         let extra: Vec<Ty> = self.body.closures[id].fails.iter().copied().filter(|t| !f.fails.contains(t)).collect();
         if let Some(t) = extra.first() {
             self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which its type `{}` does not allow", self.show(*t), self.show(to))));
         }
-        self.owns_what_it_uses(id, span);
+        self.owns_what_it_uses(id, to, span);
         self.push(ExprKind::Coerce(Coercion::Closure, e), to, span)
     }
-    fn owns_what_it_uses(&mut self, id: ClosureId, span: Span) {
+    fn owns_what_it_uses(&mut self, id: ClosureId, to: Ty, span: Span) {
         let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
         if let Some(s) = self.body.closures[id].needs.iter().find(|s| **s != alloc) {
-            self.diags.push(Diag::error("E0300", span, format!("an owned callback cannot capture the service `{}`", self.show(*s))).note("it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in"));
+            let s = self.show(*s);
+            let named = format!("it may be called where the service no longer exists: write `needs {s}` behind its type `{}` and let its callers hand the service over, or take the callback as `fn(..)`, which may use the services of the function it is written in", self.show(to));
+            self.diags.push(Diag::error("E0300", span, format!("an owned callback cannot capture the service `{s}`")).note(named));
         }
     }
 

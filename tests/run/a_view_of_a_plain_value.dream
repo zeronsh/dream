@@ -1,0 +1,32 @@
+struct Leaf { rows: [i64; 32], other: i64 }
+struct Pair { a: i32, b: i32 }
+fn last(leaf: Leaf) -> i64 { leaf.rows[31] + leaf.other }
+fn sum(ls: [Leaf]) -> i64 {
+    var t = 0
+    for i in 0..ls.len {
+        let leaf: view Leaf = ls[i]
+        let f = |k| leaf.rows[k] + 1
+        t += last(leaf) + f(0)
+        let copy = leaf
+        t += copy.other
+    }
+    t
+}
+fn pair(ps: [Pair]) -> view Pair {
+    let p: view Pair = ps[1]
+    p
+}
+fn first(ls: [Leaf], n: usize) -> [i64] {
+    let leaf: view Leaf = ls[0]
+    return leaf.rows[0..n]
+}
+fn main() needs Out, Alloc {
+    var all = [Leaf { rows: [7; 32], other: 1 }, Leaf { rows: [2; 32], other: 3 }]
+    Out.println("{sum(all)} {pair([Pair { a: 1, b: 2 }, Pair { a: 3, b: 4 }]).b}")
+    let l: view Leaf = all[0]
+    Out.println("{l.rows[1]}")
+    Out.println("{first(all, 3):?}")
+    let old = all[1]
+    all[1].other = 9
+    Out.println("{old.other}")
+}

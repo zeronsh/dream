@@ -126,7 +126,7 @@ impl<'a> Walk<'a> {
     }
     fn found_true(&self, cond: ExprId, scope: &mut Vec<Seen>) {
         match self.b.exprs[cond].kind {
-            ExprKind::Is(_, p) => self.bind(p, scope),
+            ExprKind::Is(_, _, p) => self.bind(p, scope),
             ExprKind::Logic(LogicOp::And, x, y) => {
                 self.found_true(x, scope);
                 self.found_true(y, scope);
@@ -332,7 +332,7 @@ impl Build<'_> {
             Leaf::Is(variant) => {
                 let e = self.place(s)?;
                 let pat = self.b.pats.push(Pat { kind: PatKind::Variant { variant, fields: List::EMPTY }, ty: s.ty, span: self.span });
-                Some(self.push(ExprKind::Is(e, pat), Ty::BOOL))
+                Some(self.push(ExprKind::Is(e, Mode::Read, pat), Ty::BOOL))
             }
         }
     }

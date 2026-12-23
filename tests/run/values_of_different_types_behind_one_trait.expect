@@ -1,0 +1,16 @@
+run A3
+run Bzz
+7
+run A3
+run Bzz
+103
+A3 41 t40 40
+Bzz 3 t2 2
+C 41 t40 40
+D 41 t40 40
+A4
+Bzzzz
+C
+D
+Bzz <A3> <5> <x>
+D

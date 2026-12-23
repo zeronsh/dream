@@ -1,6 +1,9 @@
 area 3.0
 area 4.0
 area 0.0
+area 12.0 12
+Ada's plot 9
+area 5.0 5
 Some(7) None
 Some(9) Some("b")
 44 -3 -1 4 255 9223372036854775807

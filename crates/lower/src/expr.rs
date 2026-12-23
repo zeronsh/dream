@@ -164,7 +164,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Str(s) => Place::Val(self.str_value(s.as_str())),
             ExprKind::Bytes(s) => Place::Val(self.bytes_value(&latin(s.as_str()))),
             ExprKind::Wide(s) => Place::Val(self.wide_value(s.as_str())),
-            ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. } => {
+            ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. } | ExprKind::Coerce(Coercion::Through, _) => {
                 let p = self.place(e);
                 match p {
                     Place::Vars(_) | Place::Packed(..) => Place::Val(self.read(p, l)),
@@ -490,8 +490,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if !self.frames[self.fr].alive.is_empty() {
                     body.closures[id].captures.iter().filter(|c| c.mode == Mode::Move).for_each(|c| self.note_alive(c.local, false));
                 }
+                self.copy_for(id);
                 if l.is_owned_fn() {
-                    return self.owned_closure(id);
+                    return self.owned_closure(id, l.ty);
                 }
                 let env = self.frames[self.fr].env;
                 self.known.push(Known::Closure { frame: self.fr, id, env, ty: l.ty });
@@ -603,7 +604,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         match self.kind(e) {
             ExprKind::Local(_) => true,
             ExprKind::Field(x, _) => self.is_place(x) || matches!(self.type_of(x).kind(), TyKind::View(_) | TyKind::MutRef(_)),
-            ExprKind::Index(..) | ExprKind::Intrinsic { op: Intrinsic::PtrPeek, .. } => true,
+            ExprKind::Index(..) | ExprKind::Intrinsic { op: Intrinsic::PtrPeek, .. } | ExprKind::Coerce(Coercion::Through, _) => true,
             _ => false,
         }
     }
@@ -711,6 +712,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let p = Place::Mem(Addr::ptr(self.scalar(at)));
                 let shown = self.viewed(want);
                 self.fit(p, shown, want)
+            }
+            ExprKind::Coerce(Coercion::Through, a) => {
+                let l = self.lay_of(a);
+                let p = self.eval(a, None);
+                if self.b.dead() { self.dead_place(want) } else { self.through(p, l).0 }
             }
             _ => self.eval(e, None),
         };
@@ -903,7 +909,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     fn gives_no_names(&self, e: ExprId) -> bool {
         match self.kind(e) {
-            ExprKind::Is(_, pat) => self.names_nothing(pat),
+            ExprKind::Is(_, _, pat) => self.names_nothing(pat),
             ExprKind::Logic(_, a, b) => {
                 let known = &self.frames[self.fr].nameless;
                 if let Some(answer) = known.borrow().get(&e) {
@@ -1042,7 +1048,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let loose = self.loose.len();
         let keeps = std::mem::replace(&mut self.b.keeps_ways, false);
         match self.kind(e) {
-            ExprKind::Is(x, pat) => {
+            ExprKind::Is(x, _, pat) => {
                 let loose = self.loose.len();
                 let (p, l) = self.operand(x);
                 let ours = !p.is_refilled() && !self.is_place(x) && self.splits(pat) && self.is_left_to_us(x, l, loose);
@@ -1248,6 +1254,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             lang.map_drop
         } else if d == lang.deque {
             lang.deque_drop
+        } else if d == lang.boxed {
+            lang.box_drop
         } else {
             let whole = self.cx.p.adts.get(&d).is_some_and(|a| !a.is_enum && !a.linear);
             for k in 0..if whole { lay.fields().len() as u32 } else { 0 } {
@@ -1773,14 +1781,51 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let p = self.eval(a, None);
                 self.widen(p, al, l, dst)
             }
-            Coercion::ToGhost | Coercion::FromGhost => Self::unit(),
+            Coercion::Behind => {
+                let to = self.viewed(l).ty;
+                self.lent_behind(a, to, l.ty == to)
+            },
+            Coercion::Boxed => self.boxed_behind(a, l.ty, dst),
+            Coercion::ToMut => {
+                let al = self.lay_of(a);
+                let p = if self.is_place(a) { self.place(a) } else { self.changeable(a) };
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                if matches!(l.ty.kind(), TyKind::MutRef(t) if t.lies_apart()) || matches!(al.ty.kind(), TyKind::Slice(_)) {
+                    return Place::Val(self.read(p, al));
+                }
+                match self.settle(p, al) {
+                    Place::Mem(at) => Place::Val(Vals::of(&[self.pointer(at)])),
+                    _ if al.zero() => Place::Val(Vals::of(&[self.dangling(al)])),
+                    _ => {
+                        if !self.b.dead() {
+                            self.start_over_in_memory();
+                        }
+                        self.dead_place(l)
+                    }
+                }
+            }
+            Coercion::ToGhost | Coercion::FromGhost | Coercion::Through => Self::unit(),
             Coercion::Closure | Coercion::Reveal => {
                 if l.is_owned_fn()
                     && let ExprKind::Closure(id) = self.kind(a)
                 {
-                    return self.owned_closure(id);
+                    self.copy_for(id);
+                    return self.owned_closure(id, l.ty);
                 }
                 self.eval(a, dst)
+            }
+        }
+    }
+
+    fn copy_for(&mut self, id: ClosureId) {
+        for &(pat, init) in &self.body().closures[id].copies {
+            let l = self.lay_of(init);
+            let p = self.eval(init, None);
+            let adopts = self.adopts(init, Mode::Move, p);
+            if !self.b.dead() {
+                self.bind(pat, p, l, adopts, &[]);
             }
         }
     }

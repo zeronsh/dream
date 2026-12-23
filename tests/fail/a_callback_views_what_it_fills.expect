@@ -11,7 +11,6 @@ error[E0505]: this stores a view into `g.world.text` in `g`, which the caller ke
    |
 19 |     run(mut g, |mut g| g.world.words.push(g.world.text.as_str()))
    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = `g` would point into itself: store an index or an owned copy (`.to_string()`, `.clone()`)
 
 2 errors; `dream explain E0505` tells more

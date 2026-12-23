@@ -1,0 +1,84 @@
+error[E0112]: `same` cannot be called on `any Same`: it takes another value of the same type, and two values behind a trait may be of different ones
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:26:31
+   |
+17 | trait Same { fn same(self, other: Self) -> bool }
+   |                 ---- declared here
+...
+26 | fn f(x: any Same) -> bool { x.same(x) }
+   |                               ^^^^
+
+error[E0216]: `any Items` has to say what `Item` is: `any Items<Item = ..>`
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:27:9
+   |
+20 | trait Items {
+   |       ----- declared here
+...
+27 | fn g(x: any Items) {}
+   |         ^^^^^^^^^
+   = each type may have another one, and who calls a method has to know what it gets
+
+error[E0110]: there is no type `Nothing` in scope
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:28:13
+   |
+28 | fn h(x: any Nothing) {}
+   |             ^^^^^^^
+
+error[E0220]: `Sq` is not a trait
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:29:13
+   |
+29 | fn i(x: any Sq) {}
+   |             ^^
+
+error[E0217]: a value behind a trait is not copyable: its size is known only when the program runs
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:30:9
+   |
+30 | fn j(x: any Copy) {}
+   |         ^^^^^^^^
+
+error[E0216]: `Item` of `Items` is said to be `i64` and `u8` here
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:31:9
+   |
+31 | fn k(x: any Items<Item = i64> + Items<Item = u8>) {}
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = one value has one type, and there `{name}` is one of the two
+
+error[E0240]: `any Same` does not implement `Same`
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:33:21
+   |
+33 | fn m(x: any Same) { l(x) }
+   |                     ^
+   = `same` cannot be called on a value behind the trait: it takes another value of the same type, and two values behind a trait may be of different ones
+
+error[E0223]: `any Shape` has the methods of `Shape` already: they are those of the value behind it
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:36:6
+   |
+36 | impl Shape for any Shape {
+   |      ^^^^^
+
+error[E0240]: `str` does not implement `Shape`
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:44:24
+   |
+44 |     let b: any Shape = "text"
+   |                        ^^^^^^
+
+error[E0240]: `any Shape` cannot be shown as text: it does not implement `Display`
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:46:19
+   |
+46 |     Out.println("{a} {a:?} {a == b}")
+   |                   ^
+   = write `any Shape + Display` where the type is named
+
+error[E0240]: `any Shape` cannot be shown as text: it does not implement `Debug`
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:46:23
+   |
+46 |     Out.println("{a} {a:?} {a == b}")
+   |                       ^
+   = write `any Shape + Debug` where the type is named
+
+error[E0240]: `any Shape` cannot be compared with `==`: it does not implement `Eq`
+  --> tests/fail/what_a_value_behind_a_trait_cannot_do.dream:46:29
+   |
+46 |     Out.println("{a} {a:?} {a == b}")
+   |                             ^^^^^^
+
+12 errors; `dream explain E0112` tells more

@@ -75,6 +75,10 @@ impl Dump<'_> {
             match *a {
                 GenericArg::Ty(t) => self.ty(t),
                 GenericArg::Const(e) => self.expr(e),
+                GenericArg::Is(n, t) => {
+                    self.line(Some(n.span), &format!("is {}", n.sym));
+                    self.inside(|d| d.ty(t));
+                }
             }
         }
     }
@@ -276,6 +280,7 @@ impl Dump<'_> {
             TyKind::Option(_) => "option type".into(),
             TyKind::Mut(_) => "mut type".into(),
             TyKind::View(_) => "view type".into(),
+            TyKind::Any(_) => "any type".into(),
             TyKind::Fn { kind, .. } => format!("fn type {kind:?}"),
             TyKind::MacroCall { .. } => "macro type".into(),
         };
@@ -288,7 +293,7 @@ impl Dump<'_> {
                 d.ty(t);
                 d.expr(n);
             }
-            TyKind::Tuple(l) => d.ast.ty_lists[l].iter().for_each(|t| d.ty(*t)),
+            TyKind::Tuple(l) | TyKind::Any(l) => d.ast.ty_lists[l].iter().for_each(|t| d.ty(*t)),
             TyKind::Fn { params, ret, from, needs, fails, like, .. } => {
                 for p in &d.ast.fn_ty_params[params] {
                     d.part(&format!("param {}{}", mode(p.mode), p.name.sym), |d| {
@@ -374,6 +379,7 @@ impl Dump<'_> {
     fn block_stmts(&mut self, l: dream_base::List<Stmt>) {
         for s in &self.ast.stmts[l] {
             let word = match s.kind {
+                StmtKind::Let { place: true, .. } => "let place",
                 StmtKind::Let { mutable: false, ghost: true, .. } => "ghost let",
                 StmtKind::Let { ghost: true, .. } => "ghost var",
                 StmtKind::Let { mutable: false, .. } => "let",
@@ -464,6 +470,7 @@ impl Dump<'_> {
             ExprKind::Repeat(..) => "repeat".into(),
             ExprKind::Paren(_) => "paren".into(),
             ExprKind::Move(_) => "move".into(),
+            ExprKind::Place(_) => "place".into(),
             ExprKind::Block { .. } => "block".into(),
             ExprKind::If { .. } => "if".into(),
             ExprKind::Match { mode: m, .. } => format!("match {}", mode(m)),
@@ -501,7 +508,7 @@ impl Dump<'_> {
                 }
             }
             ExprKind::Path(p) => self.path_args(p),
-            ExprKind::Unary(_, e) | ExprKind::Paren(e) | ExprKind::Move(e) | ExprKind::Propagate(e) | ExprKind::ToResult(e) | ExprKind::Comptime(e) | ExprKind::Field(e, _) | ExprKind::Become(e) | ExprKind::Fail(e) | ExprKind::Yield(e) => self.expr(e),
+            ExprKind::Unary(_, e) | ExprKind::Paren(e) | ExprKind::Move(e) | ExprKind::Place(e) | ExprKind::Propagate(e) | ExprKind::ToResult(e) | ExprKind::Comptime(e) | ExprKind::Field(e, _) | ExprKind::Become(e) | ExprKind::Fail(e) | ExprKind::Yield(e) => self.expr(e),
             ExprKind::Return(e) | ExprKind::Break { value: e, .. } => {
                 if e.is_some() {
                     self.expr(e);

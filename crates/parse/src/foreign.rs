@@ -663,7 +663,12 @@ impl Parser<'_> {
         let at = self.i;
         let ty = self.ty()?;
         let t = self.short(at, self.i, "Trait");
-        self.mention(Diag::error(SIGNATURE, s, format!("there is no `{word}`: a function that takes any `{t}` is generic, `fn name<T: {t}>(x: T)`")));
+        let d = if word == "dyn" {
+            Diag::error(SIGNATURE, s, format!("there is no `dyn`: the type of a value that can be any `{t}` is written `any {t}`")).replace(s, "any").note(format!("a function that is compiled for each type is generic: `fn name<T: {t}>(x: T)`"))
+        } else {
+            Diag::error(SIGNATURE, s, format!("there is no `{word}`: a function that takes any `{t}` is generic, `fn name<T: {t}>(x: T)`"))
+        };
+        self.mention(d);
         Ok(self.ast.tys[ty].kind)
     }
     #[cold]
@@ -698,9 +703,12 @@ impl Parser<'_> {
     }
 
     #[cold]
-    pub(crate) fn mutable_let(&mut self, s: Span) {
+    pub(crate) fn mutable_let(&mut self, s: Span, names_place: bool) {
         let m = self.bump().span();
         let x = if self.at(Ident) { self.cur.sym().as_str() } else { "x" };
+        if names_place {
+            return self.mention(Diag::error(DECLARATION, s.to(m), format!("the `mut` before the place says it: `let {x} = mut ..`")).replace(s.to(m), "let"));
+        }
         self.mention(Diag::error(DECLARATION, s.to(m), format!("a variable that changes is declared with `var {x}`")).replace(s.to(m), "var"));
     }
     #[cold]

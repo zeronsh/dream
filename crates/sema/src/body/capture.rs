@@ -6,7 +6,7 @@ impl<'a> Fcx<'a> {
             match self.body.exprs[e].kind {
                 ExprKind::Local(_) => return Some(e),
                 ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } => e = b,
-                ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView | Coercion::FromGhost, b) => e = b,
+                ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice | Coercion::StringToStr | Coercion::ToView | Coercion::FromGhost | Coercion::Behind, b) => e = b,
                 _ => return None,
             }
         }
@@ -37,7 +37,7 @@ impl<'a> Fcx<'a> {
                     self.mark(place, Mode::Mut, &mut marks);
                     consume(value, &mut marks);
                 }
-                ExprKind::AssignOp { place, .. } => self.mark(place, Mode::Mut, &mut marks),
+                ExprKind::AssignOp { place, .. } | ExprKind::Is(place, Mode::Mut, _) => self.mark(place, Mode::Mut, &mut marks),
                 ExprKind::Call { args, .. } => b.args[args].iter().filter(|a| a.mode != Mode::Read).for_each(|a| self.mark(a.value, a.mode, &mut marks)),
                 ExprKind::Adt { fields, base, .. } => {
                     b.field_inits[fields].iter().for_each(|a| self.mark(a.value, a.mode, &mut marks));
@@ -61,7 +61,7 @@ impl<'a> Fcx<'a> {
                     }
                     b.arms[arms].iter().for_each(|a| consume(a.body, &mut marks));
                 }
-                ExprKind::Is(a, p) if b.steps(p) => self.mark(a, Mode::Mut, &mut marks),
+                ExprKind::Is(a, _, p) if b.steps(p) => self.mark(a, Mode::Mut, &mut marks),
                 ExprKind::Catch { arms, .. } => b.arms[arms].iter().for_each(|a| consume(a.body, &mut marks)),
                 ExprKind::For { iter, mode, source, .. } => {
                     let m = if matches!(source, IterSource::Generator | IterSource::Next { .. }) { Mode::Move } else { mode };
@@ -84,12 +84,15 @@ impl<'a> Fcx<'a> {
             }
         }
         let ghosts: Vec<(u32, u32)> = self.spec_code.iter().filter(|s| s.ghost).map(|s| s.range()).collect();
+        let read = self.capture_copied_fields(&marks, &ghosts);
+        marks.resize(self.body.exprs.len(), Mode::Read);
+        let b = &self.body;
         let mut all = vec![];
         for c in b.closures.ids() {
             let (from, to) = self.closure_ranges[c.0 as usize];
             let owned = b.closures[c].moves;
             let mut found: Vec<Capture> = vec![];
-            for i in from..to {
+            for i in (from..to).chain(read.iter().filter(|r| self.inside(r.1, c)).map(|r| r.0.0)) {
                 let ExprKind::Local(l) = b.exprs[ExprId(i)].kind else { continue };
                 if self.inside(self.owners[l.0 as usize], c) {
                     continue;
@@ -117,6 +120,101 @@ impl<'a> Fcx<'a> {
             c.captures = f;
         }
         self.check_spec_code(&marks);
+    }
+    fn capture_copied_fields(&mut self, marks: &[Mode], ghosts: &[(u32, u32)]) -> Vec<(ExprId, ClosureId)> {
+        let mut read = vec![];
+        for c in self.body.closures.ids() {
+            if !self.body.closures[c].moves {
+                continue;
+            }
+            let (from, to) = self.closure_ranges[c.0 as usize];
+            let mut whole = vec![];
+            let mut parts: Vec<(ExprId, LocalId, Vec<u32>)> = vec![];
+            let mut within = vec![false; (to - from) as usize];
+            for i in (from..to).rev() {
+                let e = ExprId(i);
+                if within[(i - from) as usize] {
+                    continue;
+                }
+                let mut path = vec![];
+                let mut at = e;
+                while let ExprKind::Field(b, f) = self.body.exprs[at].kind {
+                    path.push(f);
+                    at = b;
+                }
+                let ExprKind::Local(l) = self.body.exprs[at].kind else { continue };
+                let mut b = e;
+                while let ExprKind::Field(inner, _) = self.body.exprs[b].kind {
+                    within[(inner.0 - from) as usize] = true;
+                    b = inner;
+                }
+                if self.inside(self.owners[l.0 as usize], c) {
+                    continue;
+                }
+                let ghost = ghosts.iter().any(|g| (g.0..g.1).contains(&at.0));
+                if path.is_empty() || ghost || marks[at.0 as usize] != Mode::Read || !self.is_copy(self.body.exprs[e].ty) {
+                    whole.push(l);
+                } else {
+                    path.reverse();
+                    parts.push((e, l, path));
+                }
+            }
+            parts.retain(|p| !whole.contains(&p.1) && !self.is_copy(self.body.locals[p.1].ty));
+            if parts.is_empty() {
+                continue;
+            }
+            parts.reverse();
+            let mut lets: Vec<(LocalId, Vec<u32>, LocalId)> = vec![];
+            let mut copies = vec![];
+            for (e, l, path) in parts {
+                let known = lets.iter().find(|x| x.0 == l && x.1 == path).map(|x| x.2);
+                let copy = known.unwrap_or_else(|| {
+                    let x = self.body.exprs[e];
+                    self.owners.push(self.closure_parents[c.0 as usize]);
+                    let mut name = self.body.locals[l].name.to_string();
+                    let mut of = self.body.locals[l].ty;
+                    for f in &path {
+                        of = of.erase_views();
+                        match (of.kind(), of.as_adt().and_then(|(d, _)| self.cx.p.adts.get(&d))) {
+                            (_, Some(a)) => {
+                                let field = &a.variants[0].fields[*f as usize];
+                                name = format!("{name}.{}", field.name);
+                                of = field.ty;
+                            }
+                            (TyKind::Tuple(ts), _) => {
+                                name = format!("{name}.{f}");
+                                of = ts[*f as usize];
+                            }
+                            _ => {}
+                        }
+                    }
+                    let name = Symbol::intern(&name);
+                    let copy = self.body.locals.push(Local { name, ty: x.ty, mutable: false, kind: LocalKind::Var, span: x.span });
+                    let mut chain = vec![];
+                    let mut at = e;
+                    while let ExprKind::Field(b, f) = self.body.exprs[at].kind {
+                        chain.push((at, f));
+                        at = b;
+                    }
+                    let mut init = self.body.exprs.push(self.body.exprs[at]);
+                    read.push((init, self.closure_parents[c.0 as usize]));
+                    for (of, f) in chain.into_iter().rev() {
+                        init = self.body.exprs.push(Expr { kind: ExprKind::Field(init, f), ..self.body.exprs[of] });
+                    }
+                    let pat = self.body.pats.push(Pat { kind: PatKind::Bind { local: copy, sub: PatId::NONE }, ty: x.ty, span: x.span });
+                    copies.push((pat, init));
+                    lets.push((l, path.clone(), copy));
+                    copy
+                });
+                let mut at = Some(e);
+                while let Some(e) = at {
+                    at = if let ExprKind::Field(b, _) = self.body.exprs[e].kind { Some(b) } else { None };
+                    self.body.exprs[e].kind = ExprKind::Local(copy);
+                }
+            }
+            self.body.closures[c].copies = copies;
+        }
+        read
     }
     fn changed_by_kept(&self, all: &[Vec<Capture>], c: ClosureId) -> Vec<LocalId> {
         let kept = |q: &Capture| match q.ty.kind() {

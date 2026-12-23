@@ -1,0 +1,55 @@
+use std.io.Out
+
+struct Kept {
+    name: String
+    runs: Option<move fn(i64) -> i64>
+}
+
+fn adds(texts: Vec<String>, n: i64) -> move fn(i64) -> i64
+    needs Alloc
+{
+    let own = texts.clone()
+    let inner: move fn(i64) -> i64 = move |x| x + own.len as i64
+    let large = [n; 100]
+    move |x| inner(x) + large[(x % 100) as usize]
+}
+
+fn largest(n: i64) -> move fn(i64) -> i64
+    needs Alloc
+{
+    if n % 2 == 0 { return move |x| x }
+    let text: String = "number {n}"
+    move |x| x * text.len as i64
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let texts: Vec<String> = ["a".to_string(), "a longer text that is not kept inline".to_string()]
+    var total = 0
+    for i in 0..300 {
+        let f = adds(texts, i)
+        total += f(i)
+        var g = largest(i)
+        total += g(2)
+        g = largest(i + 1)
+        total += g(3)
+        var all: Vec<move fn(i64) -> i64> = []
+        for k in 0..5 { all.push(adds(texts, k)) }
+        all[2] = largest(7)
+        if all.pop() is Some(last) { total += last(1) }
+        for f in all { total += f(i) }
+        var kept = Kept { name: "kept {i}", runs: Some(move f) }
+        if kept.runs is Some(f) { total += f(1) }
+        if i % 3 == 0 { kept.runs = None }
+        if i % 3 == 1 { kept.runs = Some(largest(i)) }
+        var by: Map<i64, move fn(i64) -> i64> = Map.new()
+        for k in 0..4 { by.insert(k, adds(texts, k)) }
+        by.insert(2, largest(3))
+        _ = by.remove(1)
+        if by.get(2) is Some(f) { total += f(5) }
+        total += kept.name.len as i64
+    }
+    Out.println("{total}")
+}

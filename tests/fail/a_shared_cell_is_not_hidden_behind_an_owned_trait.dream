@@ -1,0 +1,39 @@
+use std.refs.Ref
+
+trait Part: Owned {
+    fn join(self, other: any Part)
+    fn number(self) -> usize
+}
+
+struct Node { number: usize, next: Ref<Node>? }
+
+struct One<T> { value: T }
+
+impl Part for Ref<Node> {
+    fn join(self, other: any Part) {}
+    fn number(self) -> usize { if self.next is Some(n) { n.number } else { 0 } }
+}
+
+impl<T: Owned> Part for One<T> {
+    fn join(self, other: any Part) {}
+    fn number(self) -> usize { 1 }
+}
+
+fn put<T: Owned>(mut parts: Vec<any Part>, move value: T)
+    needs Alloc
+{
+    parts.push(One { value: move value })
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let node = Ref.new(Node { number: 1, next: None })
+    let a: any Part = node
+    var parts: Vec<any Part> = []
+    put(mut parts, node)
+    put(mut parts, 3)
+    parts.push(One { value: node })
+    let give = put<Ref<Node>>
+    Out.println("{a.number()} {node.number()} {parts[0].number()}")
+}

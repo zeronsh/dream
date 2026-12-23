@@ -35,6 +35,10 @@ impl Parser<'_> {
                 let kind = self.ty_kind()?;
                 TyKind::View(self.ast.tys.push(Ty { kind, span: self.spanning(s) }))
             }
+            Ident if self.cur.val == word::ANY.0 && self.nth(1).kind == Ident => {
+                self.bump();
+                TyKind::Any(self.bounds()?)
+            }
             Ident if self.cur.val == sym::FOREIGN.0 && self.nth(1).kind == KwFn => self.foreign_fn_ty()?,
             Ident if self.nth(1).kind == Bang && self.macro_ahead() => {
                 let path = self.path(false)?;
@@ -223,6 +227,7 @@ impl Parser<'_> {
     pub(crate) fn generic_args_ahead(&self) -> bool {
         let mut j = self.i;
         let mut depth = 0i32;
+        let mut bounds = false;
         while j < self.end {
             let t = self.toks[j];
             let starts = matches!(t.kind, Ident | Int | KwTrue | KwFalse | KwFn | LParen | LBracket | LBrace);
@@ -234,6 +239,8 @@ impl Parser<'_> {
                 Lt => depth += 1,
                 Gt => depth -= 1,
                 Shr => depth -= 2,
+                Ident if t.val == word::ANY.0 => bounds = true,
+                Eq | Plus if bounds => {}
                 LBracket | LParen | GroupOpen => j = t.close_index(),
                 LBrace if matches!(self.toks[j - 1].kind, Lt | Comma) => j = t.close_index(),
                 Ident | Comma | Dot | Question | Int | KwTrue | KwFalse | KwFn | KwMut | KwMove | Arrow | KwNeeds | KwFails => {}
@@ -259,8 +266,16 @@ impl Parser<'_> {
                 }
                 let a = match p.peek() {
                     Int | LBrace | KwTrue | KwFalse => GenericArg::Const(p.primary()?),
+                    Ident if p.nth(1).kind == Eq => {
+                        let name = p.ident()?;
+                        p.bump();
+                        GenericArg::Is(name, p.ty()?)
+                    }
                     _ => GenericArg::Ty(p.ty()?),
                 };
+                if !matches!(a, GenericArg::Is(..)) && matches!(p.gargs[from..].last(), Some(GenericArg::Is(..))) {
+                    p.report(Diag::error("E0011", p.prev, "the arguments of a trait come before what its associated types are: `Bag<u8, Item = usize>`"));
+                }
                 p.gargs.push(a);
                 if !p.eat(Comma) && !p.at_gt() {
                     return p.unexpected("`,` or `>`");

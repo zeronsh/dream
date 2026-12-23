@@ -82,6 +82,7 @@ pub struct Segment {
 pub enum GenericArg {
     Type(TypeId)
     Value(ExprId)
+    Is(Name, TypeId)
 }
 
 @derive(Eq)
@@ -125,6 +126,7 @@ pub enum TypeKind {
     Optional(TypeId)
     Mut(TypeId)
     View(TypeId)
+    Any(List<TypeId>)
     Function {
         calls: Calls,
         params: List<FnTypeParam>,
@@ -319,6 +321,7 @@ pub enum ExprKind {
     Repeat(ExprId, ExprId)
     Paren(ExprId)
     Move(ExprId)
+    Place(ExprId)
     Block { statements: List<Statement>, tail: ExprId }
     If { condition: ExprId, then: ExprId, otherwise: ExprId }
     Match { subject: ExprId, mode: Mode, arms: List<Arm> }
@@ -402,6 +405,7 @@ pub enum StatementKind {
         pattern: PatternId
         mutable: bool
         is_ghost: bool
+        is_place: bool
         declared: TypeId
         value: ExprId
         otherwise: ExprId

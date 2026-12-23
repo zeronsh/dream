@@ -16,6 +16,7 @@ error[E0206]: an owned callback must capture by move: write `move` before it
   |
 9 |     call(|x| x + a)
   |          ^^^^^^^^^
+  = try: call(move |x| x + a)
 
 error[E0200]: expected `move fn(i64) -> i64`, found `i64`
   --> tests/fail/a_named_callback_type.dream:10:5
@@ -34,6 +35,6 @@ error[E0300]: an owned callback cannot capture the service `Out`
    |
 12 |     call(move |x| { Out.println("a"); x })
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in
+   = it may be called where the service no longer exists: write `needs Out` behind its type `move fn(i64) -> i64` and let its callers hand the service over, or take the callback as `fn(..)`, which may use the services of the function it is written in
 
 6 errors; `dream explain E0220` tells more

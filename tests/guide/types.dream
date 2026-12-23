@@ -46,6 +46,17 @@ fn largest<T: Ord>(xs: [T]) -> view T? {
     Some(best)
 }
 
+struct Plot { side: f64, owner: String }
+
+impl Area for Plot {
+    fn area(self) -> f64 { self.side * self.side }
+    fn describe(self) -> String
+        needs Alloc
+    {
+        "{self.owner}'s plot"
+    }
+}
+
 const SIZE: usize = 2 * 4
 
 fn main()
@@ -53,6 +64,9 @@ fn main()
 {
     let shapes = [Circle(1.0), Rect { w: 2.0, h: 2.0 }, Empty]
     for s in shapes { Out.println(s.describe()) }
+    var mixed: Vec<any Area> = [Circle(2.0), Plot { side: 3.0, owner: "Ada".to_string() }]
+    mixed.push(Rect { w: 1.0, h: 5.0 })
+    for m in mixed { Out.println("{m.describe()} {m.area()}") }
     var g: Grid<u8, SIZE> = Grid.new(3, 0)
     g.set(1, 2, 7)
     Out.println("{g.get(1, 2):?} {g.get(0, 9):?}")

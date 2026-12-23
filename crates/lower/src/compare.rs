@@ -285,6 +285,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     pub fn builtin_method(&mut self, method: DefId, targs: Tys, args: &[Arg], l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         let ops = self.arguments(args);
+        self.builtin_with(method, targs, ops, l, dst, on_fail)
+    }
+    pub fn builtin_with(&mut self, method: DefId, targs: Tys, ops: Vec<Operand>, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
         if self.b.dead() {
             return self.dead_place(l);
         }

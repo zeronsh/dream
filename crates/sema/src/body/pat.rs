@@ -12,6 +12,16 @@ pub enum By {
 }
 
 impl<'a> Fcx<'a> {
+    pub fn binds_to_change(&self, p: ast::PatId) -> bool {
+        let any = |l: List<ast::PatId>| self.ast.pat_lists[l].iter().any(|p| self.binds_to_change(*p));
+        match self.ast.pats[p].kind {
+            ast::PatKind::Bind { mode, sub, .. } => mode == ast::Mode::Mut || sub.is_some() && self.binds_to_change(sub),
+            ast::PatKind::Tuple(l) | ast::PatKind::Or(l) | ast::PatKind::TupleVariant { pats: l, .. } => any(l),
+            ast::PatKind::Seq { before, rest, after } => any(before) || any(after) || rest.is_some_and(|r| r.is_some() && self.binds_to_change(r)),
+            ast::PatKind::Record { fields, .. } => self.ast.field_pats[fields].iter().any(|f| self.binds_to_change(f.pat)),
+            _ => false,
+        }
+    }
     pub fn scrutinee(&self, v: ExprId, mode: Mode) -> By {
         match mode {
             Mode::Move => By::Value,
@@ -197,11 +207,12 @@ impl<'a> Fcx<'a> {
 
     fn pattern_local(&mut self, name: ast::Ident, mode: ast::Mode, t: Ty, by: By) -> LocalId {
         self.once(name, self.bound_from.unwrap_or(self.undo.len()));
+        let given = if let TyKind::MutRef(x) = t.kind() { Some(self.s.infer.shallow(x)).filter(|x| mode == ast::Mode::Mut || !matches!(x.kind(), TyKind::Slice(_))) } else { None };
         if self.in_alternative {
             match self.alternatives.iter().find(|a| a.0 == name.sym).copied() {
                 Some((_, l)) => {
                     let old = self.body.locals[l].ty;
-                    if !self.s.infer.unify(old, t) {
+                    if !self.s.infer.unify(old, given.unwrap_or(t)) {
                         self.mismatch(name.span, old, t);
                     }
                     self.bind(name.sym, l);
@@ -212,6 +223,8 @@ impl<'a> Fcx<'a> {
         }
         let kind = match (by, mode) {
             (By::Mut, _) => LocalKind::MutBorrow,
+            (By::Value, ast::Mode::Mut) if given.is_some() => LocalKind::MutBorrow,
+            (By::Value, _) if given.is_some() => LocalKind::Borrow,
             (By::Value | By::Each(0), _) | (By::Borrow | By::Each(_), ast::Mode::Move) => LocalKind::Var,
             (By::Borrow | By::Each(_), ast::Mode::Mut) => {
                 self.diags.push(Diag::error("E0205", name.span, "this value is only borrowed, it cannot be changed here").note("use `match mut value { .. }`, or `for mut x in mut value` for a loop, to change what is matched"));
@@ -219,7 +232,7 @@ impl<'a> Fcx<'a> {
             }
             (By::Borrow | By::Each(_), ast::Mode::Read) => LocalKind::Borrow,
         };
-        let l = self.local(name.sym, t, mode == ast::Mode::Mut, kind, name.span);
+        let l = self.local(name.sym, given.unwrap_or(t), mode == ast::Mode::Mut, kind, name.span);
         self.bind(name.sym, l);
         l
     }

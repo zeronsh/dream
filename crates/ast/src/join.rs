@@ -176,10 +176,10 @@ macro_rules! enums {
 macro_rules! all_enums {
     ($do:ident) => {
         $do! {
-            GenericArg {} { Ty(a) Const(a) } {}
+            GenericArg {} { Ty(a) Const(a) Is(a, b) } {}
             LoopSpec {} { Invariant(a) Decreases(a) } {}
             InterpPart {} { Lit(a) } { Expr { value, spec } }
-            TyKind { Error Infer } { Path(a) Slice(a) Array(a, b) Tuple(a) Option(a) Mut(a) View(a) } { Fn { kind, params, ret, from, needs, fails, like } MacroCall { path, tokens } }
+            TyKind { Error Infer } { Path(a) Slice(a) Array(a, b) Tuple(a) Option(a) Mut(a) View(a) Any(a) } { Fn { kind, params, ret, from, needs, fails, like } MacroCall { path, tokens } }
             ItemKind { Error } { Fn(a) Use(a) } {
                 Struct { generics, fields, invariants, linear, tuple } Enum { generics, variants } TypeAlias { generics, ty, bounds } Const { ty, value } Trait { generics, supers, items }
                 Service { generics, items } Impl { generics, of, ty, items } Foreign { library, alone, items } Law { params, body } Test { params, requires, body } MacroCall { path, tokens }
@@ -187,10 +187,10 @@ macro_rules! all_enums {
             PatKind { Error Wild } { Lit(a) Tuple(a) Path(a) Or(a) } {
                 Bind { name, mode, sub } Range { lo, hi, inclusive } Seq { before, rest, after } TupleVariant { path, pats } Record { path, fields, rest } MacroCall { path, tokens }
             }
-            StmtKind {} { Expr(a) Ghost(a) Defer(a) Assume(a) Expect(a) Item(a) } { Let { pat, mutable, ty, init, els, ghost } Provide { service, value } Assert { cond, by } Step { goal, by } }
+            StmtKind {} { Expr(a) Ghost(a) Defer(a) Assume(a) Expect(a) Item(a) } { Let { pat, mutable, ty, init, els, ghost, place } Provide { service, value } Assert { cond, by } Step { goal, by } }
             ExprKind { Error } {
                 Bool(a) Char(a) Byte(a) Str(a) ByteStr(a) Interp(a) Path(a) Unary(a, b) Binary(a, b, c) Cast(a, b) Is(a, b) Field(a, b) Index(a, b) Tuple(a) Array(a) Repeat(a, b)
-                Paren(a) Move(a) Return(a) Become(a) Fail(a) Yield(a) Propagate(a) ToResult(a) Comptime(a) Quote(a)
+                Paren(a) Move(a) Place(a) Return(a) Become(a) Fail(a) Yield(a) Propagate(a) ToResult(a) Comptime(a) Quote(a)
             } {
                 Int { value, suffix } Float { bits, single, suffix } Assign { op, place, value } Call { callee, args } Method { recv, name, targs, args } Range { lo, hi, inclusive }
                 Struct { path, fields, base } Block { stmts, tail } If { cond, then, els } Match { scrut, mode, arms } Loop { label, specs, body } While { label, cond, specs, body }

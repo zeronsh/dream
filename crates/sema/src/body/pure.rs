@@ -110,8 +110,8 @@ impl<'a> Fcx<'a> {
             ExprKind::Call { args, .. } if b.args[args].iter().any(|a| a.mode == Mode::Mut) => "a call that changes its argument",
             ExprKind::Call { callee: Callee::Value(f), .. } if self.changes_captures(f) => "a call of a closure that changes a variable",
             ExprKind::Adt { fields, .. } if b.field_inits[fields].iter().any(|f| f.mode == Mode::Mut) => "a `mut` borrow",
-            ExprKind::Match { mode: Mode::Mut, .. } | ExprKind::For { mode: Mode::Mut, .. } => "a `mut` borrow",
-            ExprKind::Is(a, p) if b.steps(p) && self.is_place(a) => "a pattern that takes the next items of an iterator",
+            ExprKind::Match { mode: Mode::Mut, .. } | ExprKind::Is(_, Mode::Mut, _) | ExprKind::For { mode: Mode::Mut, .. } => "a `mut` borrow",
+            ExprKind::Is(a, _, p) if b.steps(p) && self.is_place(a) => "a pattern that takes the next items of an iterator",
             ExprKind::Closure(c) if b.closures[c].captures.iter().any(|x| x.mode == Mode::Move && !self.is_copy(x.ty)) => "a closure that takes ownership",
             ExprKind::Block { stmts, .. } => return b.stmts[stmts].iter().find_map(|s| match s.kind {
                 StmtKind::Provide { .. } => Some("`provide`"),

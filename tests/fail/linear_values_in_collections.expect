@@ -1,0 +1,219 @@
+error[E0509]: overwriting `all` would drop the linear value it holds
+  --> tests/fail/linear_values_in_collections.dream:15:35
+   |
+15 | fn replaced(mut all: Vec<Conn>) { all = [] }
+   |                                   ^^^^^^^^
+   = consume `all` before assigning to it
+
+error[E0509]: overwriting `p.idle` would drop the linear value it holds
+  --> tests/fail/linear_values_in_collections.dream:16:39
+   |
+16 | fn replaced_in_a_field(mut p: Pool) { p.idle = [] }
+   |                                       ^^^^^^^^^^^
+   = consume `p.idle` before assigning to it
+
+error[E0509]: overwriting `all[0]` would drop the linear value it holds
+  --> tests/fail/linear_values_in_collections.dream:17:63
+   |
+17 | fn an_element_is_replaced(mut all: Vec<Conn>, move c: Conn) { all[0] = move c }
+   |                                                               ^^^^^^^^^^^^^^^
+   = consume `all[0]` before assigning to it
+
+error[E0509]: `_` would drop a linear `Vec<Conn>`
+  --> tests/fail/linear_values_in_collections.dream:18:39
+   |
+18 | fn ignored(move all: Vec<Conn>) { let _ = move all }
+   |                                       ^
+   = bind it to a name and consume it
+
+error[E0509]: this pattern drops the linear field `idle` of type `Vec<Conn>`
+  --> tests/fail/linear_values_in_collections.dream:19:43
+   |
+19 | fn a_field_is_ignored(move p: Pool) { let Pool { size, .. } = move p }
+   |                                           ^^^^^^^^^^^^^^^^^
+   = name `idle` in the pattern and consume it
+
+error[E0508]: `all` is linear and is not consumed on every path
+  --> tests/fail/linear_values_in_collections.dream:20:27
+   |
+20 | fn left_by_a_failure(move all: Vec<Conn>) fails Refused { risky()?; finish(move all) }
+   |                           ^^^                             -------- still there when this path ends
+   = consume `all` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: leaving here loses a linear `Vec<Conn>`
+  --> tests/fail/linear_values_in_collections.dream:21:81
+   |
+21 | fn the_loop_ends_early(move all: Vec<Conn>) { for c in move all { shut(move c); break } }
+   |                                                             ---                 ^^^^^
+   |                                                             |
+   |                                                             the loop takes everything out of it
+   = a loop over linear values runs to its end: finish the rest in the loop too, and leave after it
+
+error[E0508]: leaving here loses a linear `Vec<Conn>`
+  --> tests/fail/linear_values_in_collections.dream:22:78
+   |
+22 | fn the_loop_returns(move all: Vec<Conn>) { for c in move all { shut(move c); return } }
+   |                                                          ---                 ^^^^^^
+   |                                                          |
+   |                                                          the loop takes everything out of it
+   = a loop over linear values runs to its end: finish the rest in the loop too, and leave after it
+
+error[E0508]: leaving here loses a linear `Vec<Conn>`
+  --> tests/fail/linear_values_in_collections.dream:23:90
+   |
+23 | fn the_loop_fails(move all: Vec<Conn>) fails Refused { for c in move all { shut(move c); risky()? } }
+   |                                                                      ---                 ^^^^^^^^
+   |                                                                      |
+   |                                                                      the loop takes everything out of it
+   = a loop over linear values runs to its end: finish the rest in the loop too, and leave after it
+
+error[E0509]: `_` would drop a linear `Conn`
+  --> tests/fail/linear_values_in_collections.dream:24:50
+   |
+24 | fn an_item_is_ignored(move all: Vec<Conn>) { for _ in move all {} }
+   |                                                  ^
+   = bind it to a name and consume it
+
+error[E0508]: `more` is linear and is not consumed on every path
+  --> tests/fail/linear_values_in_collections.dream:25:48
+   |
+25 | fn forgotten(all: Vec<Conn>) needs Alloc { let more: Vec<Conn> = [] }
+   |                                                ^^^^
+   = consume `more` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0521]: `clear` may lose the `Conn` it is given, which must be finished
+  --> tests/fail/linear_values_in_collections.dream:26:34
+   |
+26 | fn cleared(mut all: Vec<Conn>) { all.clear() }
+   |                                  ^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `truncate` may lose the `Conn` it is given, which must be finished
+  --> tests/fail/linear_values_in_collections.dream:27:30
+   |
+27 | fn cut(mut all: Vec<Conn>) { all.truncate(1) }
+   |                              ^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `retain` may lose the `Conn` it is given, which must be finished
+  --> tests/fail/linear_values_in_collections.dream:28:35
+   |
+28 | fn retained(mut all: Vec<Conn>) { all.retain(|c| c.id > 1) }
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `filter` may lose the `Conn` it is given, which must be finished
+  --> tests/fail/linear_values_in_collections.dream:29:45
+   |
+29 | fn filtered(move all: Vec<Conn>) { for c in all.into_iter().filter(|c| c.id > 1) { shut(move c) } }
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `take` may lose the `Iter from into_iter<Conn>` it is given, which must be finished
+  --> tests/fail/linear_values_in_collections.dream:30:47
+   |
+30 | fn some_taken(move all: Vec<Conn>) { for c in all.into_iter().take(1) { shut(move c) } }
+   |                                               ^^^^^^^^^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `count` may lose the `Conn` it is given, which must be finished
+  --> tests/fail/linear_values_in_collections.dream:31:44
+   |
+31 | fn counted(move all: Vec<Conn>) -> usize { all.into_iter().count() }
+   |                                            ^^^^^^^^^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0508]: `numbers` is linear and is not consumed on every path
+  --> tests/fail/linear_values_in_collections.dream:32:52
+   |
+32 | fn mapped_and_forgotten(move all: Vec<Conn>) { let numbers = all.into_iter().map(|c| { let id = c.id; shut(move c); id }) }
+   |                                                    ^^^^^^^
+   = consume `numbers` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: leaving here loses a linear `Iter from map<Iter from into_iter<Conn>, Conn, u32, closure in mapped_and_left>`
+  --> tests/fail/linear_values_in_collections.dream:33:128
+   |
+33 | fn mapped_and_left(move all: Vec<Conn>) { for id in all.into_iter().map(|c| { let id = c.id; shut(move c); id }) { if id > 1 { break } } }
+   |                                                     ------------------------------------------------------------               ^^^^^
+   |                                                     |
+   |                                                     the loop takes everything out of it
+   = a loop over linear values runs to its end: finish the rest in the loop too, and leave after it
+
+error[E0521]: `drop_it` may lose the `Vec<Conn>` it is given, which must be finished
+  --> tests/fail/linear_values_in_collections.dream:34:43
+   |
+34 | fn given_to_anyone(move all: Vec<Conn>) { drop_it(move all) }
+   |                                           ^^^^^^^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0509]: this `Option<Conn>` is linear and must not be dropped
+  --> tests/fail/linear_values_in_collections.dream:35:66
+   |
+35 | fn in_a_map(mut all: Map<u32, Conn>, move c: Conn) needs Alloc { all.insert(1, move c) }
+   |                                                                  ^^^^^^^^^^^^^^^^^^^^^
+   = bind it and consume it: pass it on with `move`, or take it apart with a pattern
+
+error[E0509]: this `Option<Conn>` is linear and must not be dropped
+  --> tests/fail/linear_values_in_collections.dream:36:39
+   |
+36 | fn removed(mut all: Map<u32, Conn>) { all.remove(1) }
+   |                                       ^^^^^^^^^^^^^
+   = bind it and consume it: pass it on with `move`, or take it apart with a pattern
+
+error[E0521]: `clear` may lose the `Conn` it is given, which must be finished
+  --> tests/fail/linear_values_in_collections.dream:37:48
+   |
+37 | fn a_map_is_cleared(mut all: Map<u32, Conn>) { all.clear() }
+   |                                                ^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0521]: `clear` may lose the `Conn` it is given, which must be finished
+  --> tests/fail/linear_values_in_collections.dream:38:47
+   |
+38 | fn a_deque_is_cleared(mut all: Deque<Conn>) { all.clear() }
+   |                                               ^^^^^^^^^^^
+   = it accepts any type, and there is a way through it that drops the value: finish the value yourself before the call, or take the parts apart with `match`
+
+error[E0508]: `all` is linear and is not consumed on every path
+  --> tests/fail/linear_values_in_collections.dream:39:16
+   |
+39 | fn a_tree(move all: BTree<u32, Conn>) {}
+   |                ^^^                    -- still there when this path ends
+   = consume `all` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `all` is linear and is not consumed on every path
+  --> tests/fail/linear_values_in_collections.dream:40:15
+   |
+40 | fn slots(move all: Slots<Conn>) {}
+   |               ^^^               -- still there when this path ends
+   = consume `all` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `all` is linear and is not consumed on every path
+  --> tests/fail/linear_values_in_collections.dream:41:16
+   |
+41 | fn locked(move all: Lock<Vec<Conn>>) {}
+   |                ^^^                   -- still there when this path ends
+   = consume `all` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: `c` is linear and is not consumed on every path
+  --> tests/fail/linear_values_in_collections.dream:42:15
+   |
+42 | fn boxed(move c: Box<Conn>) {}
+   |               ^             -- still there when this path ends
+   = consume `c` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0509]: overwriting `c` would drop the linear value it holds
+  --> tests/fail/linear_values_in_collections.dream:43:68
+   |
+43 | fn a_box_is_replaced(mut c: Box<Conn>, move d: Conn) needs Alloc { c = move d }
+   |                                                                    ^^^^^^^^^^
+   = consume `c` before assigning to it
+
+error[E0508]: `idle` is linear and is not consumed on every path
+  --> tests/fail/linear_values_in_collections.dream:44:65
+   |
+44 | fn nested(move all: Vec<Pool>) { for p in move all { let Pool { idle, .. } = move p } }
+   |                                                                 ^^^^
+   = consume `idle` on this path too, or right after creating it write `defer` with the call that consumes it
+
+30 errors; `dream explain E0509` tells more

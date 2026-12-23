@@ -99,6 +99,7 @@ pub struct PathSeg {
 pub enum GenericArg {
     Ty(TyId),
     Const(ExprId),
+    Is(Ident, TyId),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GenericParam {
@@ -128,6 +129,7 @@ pub enum TyKind {
     Option(TyId),
     Mut(TyId),
     View(TyId),
+    Any(List<TyId>),
     Fn { kind: FnTyKind, params: List<FnTyParam>, ret: TyId, from: List<Ident>, needs: List<TyId>, fails: List<TyId>, like: Option<Path> },
     MacroCall { path: Path, tokens: TokenRange },
 }
@@ -303,6 +305,7 @@ pub enum ExprKind {
     Repeat(ExprId, ExprId),
     Paren(ExprId),
     Move(ExprId),
+    Place(ExprId),
     Block { stmts: List<Stmt>, tail: ExprId },
     If { cond: ExprId, then: ExprId, els: ExprId },
     Match { scrut: ExprId, mode: Mode, arms: List<Arm> },
@@ -368,7 +371,7 @@ pub struct Stmt {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StmtKind {
-    Let { pat: PatId, mutable: bool, ty: TyId, init: ExprId, els: ExprId, ghost: bool },
+    Let { pat: PatId, mutable: bool, ty: TyId, init: ExprId, els: ExprId, ghost: bool, place: bool },
     Expr(ExprId),
     Ghost(ExprId),
     Provide { service: TyId, value: ExprId },
@@ -416,11 +419,11 @@ impl Ast {
             _ => None,
         }
     }
-    pub fn origins(&self) -> impl Iterator<Item = List<Ident>> {
+    pub fn origins(&self, items: usize, tys: usize, [params, of_types, of_closures]: [usize; 3]) -> impl Iterator<Item = List<Ident>> {
         let result = |k: &ItemKind| if let ItemKind::Fn(f) = k { f.from } else { List::EMPTY };
         let of_type = |k: &TyKind| if let TyKind::Fn { from, .. } = k { *from } else { List::EMPTY };
-        let params = self.params.raw.iter().map(|p| p.from).chain(self.fn_ty_params.raw.iter().map(|p| p.from)).chain(self.closure_params.raw.iter().map(|p| p.from));
-        params.chain(self.items.raw.iter().map(move |i| result(&i.kind))).chain(self.tys.raw.iter().map(move |t| of_type(&t.kind))).filter(|l| !l.is_empty())
+        let params = self.params.raw[params..].iter().map(|p| p.from).chain(self.fn_ty_params.raw[of_types..].iter().map(|p| p.from)).chain(self.closure_params.raw[of_closures..].iter().map(|p| p.from));
+        params.chain(self.items.raw[items..].iter().map(move |i| result(&i.kind))).chain(self.tys.raw[tys..].iter().map(move |t| of_type(&t.kind))).filter(|l| !l.is_empty())
     }
     pub fn written_tokens(&self) -> &[Token] {
         &self.tokens[..self.written.min(self.tokens.len())]

@@ -1,0 +1,10 @@
+error[E0505]: this stores memory of a service in `parts`, which the caller keeps
+  --> tests/fail/two_parts_into_a_list_of_any.dream:16:5
+   |
+16 |     put(mut store, move b)
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = `any Part` may hide something that is shared, which would keep this: `trait Part: Owned` says that it never does
+
+1 error; `dream explain E0505` tells more

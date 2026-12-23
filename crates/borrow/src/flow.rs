@@ -107,6 +107,9 @@ impl Flow {
     pub fn sources(&self, into: u32) -> Option<u32> {
         Origin::of(&self.from, into)
     }
+    pub fn shows_captured(&self, into: u32) -> bool {
+        self.params.get(into as usize).is_some_and(|s| (s[TOP] | s[DEEP]) & PRODUCED != 0)
+    }
     pub fn views_from(&self, into: u32) -> u32 {
         let sink = match self.params.get(into as usize) {
             Some(p) => *p,
@@ -135,6 +138,7 @@ pub struct Argument {
 #[derive(Clone, Copy, Default)]
 struct Need {
     explicit: bool,
+    callbacks: bool,
     ambient: bool,
     generics: u64,
     callee: Sources,
@@ -146,6 +150,7 @@ struct Producer {
 #[derive(Default)]
 struct Context {
     contains: Vec<u64>,
+    whole: u64,
     producers: Vec<Producer>,
 }
 
@@ -173,6 +178,7 @@ impl Builder<'_> {
         let mut s = Shape::default();
         match t.kind() {
             TyKind::Str => s.explicit = 1 << TOP,
+            TyKind::MutRef(x) if matches!(x.kind(), TyKind::Slice(_)) => s = self.shape(cx, x),
             TyKind::Slice(x) | TyKind::View(x) | TyKind::MutRef(x) => {
                 let inner = self.shape(cx, x);
                 let kept = if inner.explicit != 0 { 1 << DEEP } else { 0 };
@@ -225,7 +231,7 @@ impl Builder<'_> {
                 (s.top, s.deep, s.owned, s.viewed, s.lends) = (any, any, any, true, true);
             }
             TyKind::Fn(f) if f.kind == FnKind::Address => {}
-            TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Param(..) => {
+            TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Param(..) => {
                 s.explicit = 0b111;
                 s.viewed = true;
                 s.lends = true;
@@ -233,6 +239,19 @@ impl Builder<'_> {
             _ => {}
         }
         s
+    }
+    fn gives_only_places(&mut self, cx: &Context, t: Ty) -> bool {
+        fn without(t: Ty, found: &mut bool) -> Ty {
+            if let TyKind::MutRef(x) = t.kind() {
+                *found |= !matches!(x.kind(), TyKind::Slice(_));
+                return Ty::UNIT;
+            }
+            t.map(&mut |x| without(x, found))
+        }
+        let mut found = false;
+        let rest = without(t, &mut found);
+        let rest = self.shape(cx, rest);
+        found && rest.explicit == 0 && rest.generics() == 0
     }
     fn shape_of_all(&mut self, cx: &Context, ts: &[Ty]) -> Shape {
         ts.iter().fold(Shape::default(), |mut s, t| {
@@ -242,7 +261,7 @@ impl Builder<'_> {
     }
 
     fn context(&mut self, g: &Generics) -> Context {
-        let mut cx = Context { contains: vec![0; g.params.len().min(64)], producers: vec![] };
+        let mut cx = Context { contains: vec![0; g.params.len().min(64)], ..Context::default() };
         for (i, gp) in g.params.iter().take(64).enumerate() {
             if let GenericKind::Implicit(b) = gp.kind
                 && let TyKind::Adt(_, args) = b.kind()
@@ -271,7 +290,25 @@ impl Builder<'_> {
                 }
             }
         }
+        cx.whole = self.never_changed_inside(&cx, g);
         cx
+    }
+    fn never_changed_inside(&mut self, cx: &Context, g: &Generics) -> u64 {
+        g.bounds.iter().fold(self.never_taken_apart(cx, g), |a, b| {
+            let of = self.shape(cx, b.ty).generics();
+            let changes = resolve::with_supers(self.p, b.ty, b.trait_).iter().any(|t| {
+                let args: Vec<Ty> = std::iter::once(b.ty).chain(t.args.iter().copied()).collect();
+                self.p.traits.get(&t.def).is_none_or(|t| {
+                    t.methods.iter().any(|(_, m)| {
+                        self.p.fns.get(m).is_none_or(|sig| {
+                            let mut gives = |t: Ty| self.shape(cx, t.subst(&args)).generics() & of != 0;
+                            gives(sig.ret) || sig.fails.iter().any(|t| gives(*t)) || sig.params.iter().any(|q| q.mode == Mode::Mut && gives(q.ty))
+                        })
+                    })
+                })
+            });
+            if changes { a & !of } else { a }
+        })
     }
     fn with_promises(&self, bounds: &[Bound]) -> Vec<Bound> {
         let mentions = |t: Ty| {
@@ -355,6 +392,7 @@ impl Builder<'_> {
             for q in &sig.params {
                 let s = self.shape(cx, q.ty.subst(&args));
                 from.explicit |= s.explicit != 0;
+                from.callbacks |= takes_callbacks(self.p, q.ty, args.len());
                 from.generics |= s.generics();
             }
             if makes & !from.generics != 0 || makes != 0 && (from.explicit || from.ambient || from.generics & !makes != 0) {
@@ -371,6 +409,7 @@ impl Builder<'_> {
             let mut from = Need::default();
             for j in bits(set as u64) {
                 let s = self.shape(cx, sig.params[j].ty.subst(args));
+                from.callbacks |= takes_callbacks(self.p, sig.params[j].ty, args.len());
                 from.explicit |= s.explicit != 0 || sig.params[j].mode != Mode::Move && !is_scalar(sig.params[j].ty);
                 from.generics |= s.generics();
             }
@@ -487,7 +526,24 @@ impl Builder<'_> {
         flow
     }
     pub fn of_callback(&mut self, ft: &FnTy, generics: &Generics) -> Flow {
-        self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient: 0, in_callback: true, handler: None, allocates: false, keeps: false, services: &[], from: ft.from.to_vec() }, generics)
+        let ambient = self.ambient(ft.needs, true);
+        let hands_out = ft.needs.iter().any(|s| self.hands_out(*s));
+        let flow = self.of_signature(&Signature { params: ft.params, ret: ft.ret, item: None, fails: ft.fails, ambient, in_callback: true, handler: None, allocates: false, keeps: false, services: ft.needs, from: ft.from.to_vec() }, generics);
+        let mut params = flow.params;
+        for (i, sink) in params.iter_mut().enumerate() {
+            let shows_captured = match Origin::of(ft.from, i as u32) {
+                None => ft.kind != FnKind::Owned,
+                Some(from) => from != 1 << i,
+            };
+            if !shows_captured {
+                sink[TOP] &= !PRODUCED;
+                sink[DEEP] &= !PRODUCED;
+                if self.props.of(self.p, ft.params[i].1) & props::SHARED_OWNERS != 0 {
+                    sink[OWNED] &= !PRODUCED;
+                }
+            }
+        }
+        Flow { hands_out, params, ..flow }
     }
 
     fn unable(&self, sig: &Signature, generics: &Generics, out: Ty) -> [Sources; 3] {
@@ -513,7 +569,7 @@ impl Builder<'_> {
     }
     fn carries_nothing(&mut self, sig: &Signature) -> bool {
         let mut plain = |t: Ty| self.props.of(self.p, t) & props::SLOTS == 0;
-        sig.item.is_none() && plain(sig.ret) && sig.fails.iter().all(|t| plain(*t)) && sig.params.iter().all(|q| q.0 != Mode::Mut && callback_type(q.1, &Generics::default()).is_none() || plain(q.1)) && !sig.params.iter().any(|q| self.props.of(self.p, q.1) & props::SHARED != 0)
+        sig.from.is_empty() && sig.item.is_none() && plain(sig.ret) && sig.fails.iter().all(|t| plain(*t)) && sig.params.iter().all(|q| q.0 != Mode::Mut && callback_type(q.1, &Generics::default()).is_none() || plain(q.1)) && !sig.params.iter().any(|q| self.props.of(self.p, q.1) & props::SHARED != 0)
     }
     fn of_signature(&mut self, sig: &Signature, generics: &Generics) -> Flow {
         let n = sig.params.len();
@@ -555,9 +611,10 @@ impl Builder<'_> {
         }
 
         let mut all = sig.ambient;
+        let gives_places = sig.ret.any(&mut |t| matches!(t.kind(), TyKind::MutRef(_)));
         for i in 0..n {
             all |= source(i, OWNED) | source(i, TOP) | source(i, DEEP);
-            if sig.params[i].0 != Mode::Move && !is_scalar(sig.params[i].1) && !sig.in_callback {
+            if sig.params[i].0 != Mode::Move && (!is_scalar(sig.params[i].1) || gives_places && sig.params[i].0 == Mode::Mut) && !sig.in_callback {
                 let copied = sig.item.is_some() && sig.params[i].0 == Mode::Read && dream_sema::resolve::is_copy_in(self.p, &generics.bounds, sig.params[i].1);
                 if !copied {
                     all |= source(i, PLACE);
@@ -581,6 +638,7 @@ impl Builder<'_> {
             }
         }
         handed_over |= handed_in;
+        let lent = (0..n).filter(|i| sig.params[*i].0 == Mode::Mut).fold(0, |a, i| a | source(i, OWNED) | source(i, TOP) | source(i, DEEP));
         let refs = sig.params.iter().enumerate().fold(0, |a, (i, q)| a | ((self.props.of(self.p, q.1) & props::REFS != 0) as u32) << i);
         let linked = |slot: usize| bits(refs as u64).fold(0, |a, i| a | source(i, slot));
         let linked = [linked(OWNED) | linked(DEEP), 0, linked(DEEP)];
@@ -595,27 +653,46 @@ impl Builder<'_> {
         }
 
         let mut kept_by_owner = 0;
-        for (i, (mode, t)) in sig.params.iter().enumerate() {
-            if *mode == Mode::Read && told.as_mut().unwrap_or(self.props).of(self.p, *t) & (props::COPIED_OWNERS | props::SHARED) == 0 {
-                kept_by_owner |= source(i, OWNED);
+        let named = Origin::of(&sig.from, Origin::RESULT).unwrap_or(0);
+        for (i, (_, t)) in sig.params.iter().enumerate().filter(|(_, q)| q.0 == Mode::Read) {
+            let is_open = fn_types[i].is_some() || i < 32 && named >> i & 1 != 0 || t.any(&mut |t| matches!(t.kind(), TyKind::Assoc { .. })) || told.as_mut().unwrap_or(self.props).of(self.p, *t) & props::SHARED != 0;
+            let given = if is_open { *t } else { t.subst(&vec![Ty::UNIT; generics.params.len()]) };
+            if told.as_mut().unwrap_or(self.props).of(self.p, given) & (props::COPIED_OWNERS | props::SHARED) == 0 {
+                kept_by_owner |= (OWNED..=PLACE).fold(0, |a, slot| a | source(i, slot));
             }
         }
 
         let sealed_in = if sig.handler.is_some() || !cx.producers.is_empty() { 0 } else { self.never_taken_apart(&cx, generics) };
+        let hidden = std::iter::once(sig.ret).chain(sig.fails.iter().copied()).chain(sig.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1)).any(|t| holds_hidden(self.p, t));
+        let sealed_in = if hidden { 0 } else { sealed_in };
         let opaque = |s: &Shape| s.explicit == 0 && !s.wraps && s.generics() != 0 && s.generics() & !sealed_in == 0;
         let unnamed = shapes.iter().enumerate().take(MAX_PARAMS).filter(|(_, s)| opaque(s)).fold(0u32, |a, (i, _)| a | 1 << i);
         let opaque = bits(unnamed as u64).fold(0, |a, i| a | source(i, OWNED) | source(i, DEEP));
+        let said_by_type = |s: &Shape| {
+            let is_said = |i: &usize| sig.params.get(*i).is_some_and(|q| q.0 == Mode::Read) || shapes[*i].generics() & !s.generics() == 0;
+            bits(unnamed as u64).filter(is_said).fold(0, |a, i| a | source(i, OWNED) | source(i, DEEP))
+        };
         let mut made = Made::default();
         let is_only_called = |i: &usize| sig.params[*i].0 != Mode::Move && fn_types[*i].is_some_and(|ft| ft.kind != FnKind::Owned);
         let captured = (0..n).filter(is_only_called).fold(0, |a, i| a | source(i, TOP));
-        let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all & !captured, sig.ambient, &mut made)).collect();
+        let mut silent = 0;
+        for (i, ft) in fn_types.iter().enumerate().filter(|_| !sig.in_callback) {
+            let Some(ft) = ft.filter(|ft| matches!(ft.kind, FnKind::Many | FnKind::Once)) else { continue };
+            let given = ft.params.iter().filter(|q| q.0 == Mode::Mut || holds_hidden(self.p, q.1) || told.as_mut().unwrap_or(self.props).of(self.p, q.1) & (props::SHARED | props::REFS) != 0).map(|q| q.1);
+            let out: Vec<Ty> = given.chain([ft.ret]).chain(ft.fails.iter().copied()).collect();
+            let shown = self.shape_of_all(&cx, &out);
+            if shown.explicit == 0 && shown.generics() == 0 {
+                silent |= source(i, PLACE) | source(i, OWNED) | source(i, TOP) | source(i, DEEP);
+            }
+        }
+        let generic: Vec<Sink> = (0..generics.params.len()).map(|g| generic_sink(g, &cx, &shapes, all & !captured, silent, sig.ambient, &mut made)).collect();
         let sink = |s: &Shape, own: Option<usize>, unable: [Sources; 3], shares: bool| -> Sink {
             let explicit = |slot: usize| match own {
-                Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over,
+                Some(i) if slot == OWNED && s.top != 0 => source(i, OWNED) | handed_over & !said_by_type(s),
                 _ if s.explicit >> slot & 1 == 0 => 0,
                 None if slot == OWNED => all & REGIONS & !opaque & !if shares { 0 } else { kept_by_owner },
                 None => all & !unable[slot],
-                Some(i) if slot == OWNED => source(i, OWNED) | handed_over,
+                Some(i) if slot == OWNED => source(i, OWNED) | handed_over & !said_by_type(s),
                 Some(i) => handed_in | (TOP..=DEEP).filter(|o| s.explicit >> o & 1 != 0).fold(0, |a, o| a | source(i, o)),
             };
             let gather = |set: u64, slots: &[usize]| bits(set).filter_map(|g| generic.get(g)).fold(0, |a, k| slots.iter().fold(a, |a, s| a | k[*s]));
@@ -663,6 +740,8 @@ impl Builder<'_> {
                     if t.any(&mut |x| crate::shared::may_hold_channels(self.p, &generics.bounds, x)) {
                         kept[OWNED] |= handed_over & ALL_OWNED;
                     }
+                    let by_type = bits(shape.owned).filter_map(|g| generic.get(g)).fold(0, |a, k| a | k[OWNED]);
+                    kept[OWNED] &= !lent | by_type;
                     kept.map(|x| (x | own) & !SERVICES)
                 }
                 _ => [0; 3],
@@ -712,7 +791,8 @@ impl Builder<'_> {
             let own = sources_of(1 << i);
             let kept = narrowed(params[i], o.from | 1 << i);
             let views = if is_slice { [0, taken(TOP) | taken(DEEP)] } else { [taken(TOP), taken(DEEP)] };
-            params[i] = [kept[OWNED] | owned & !own, kept[TOP] | views[0], kept[DEEP] | views[1]];
+            let its = if sig.params[i].0 == Mode::Move { own } else { 0 };
+            params[i] = [kept[OWNED] | owned & !own | its & ALL_OWNED, kept[TOP] | views[0] | its, kept[DEEP] | views[1] | its];
         }
         let mut result = sink(&ret, None, if ret.explicit & VIEWS != 0 { self.unable(sig, generics, sig.ret) } else { [0; 3] }, result_shares);
         if sig.handler.is_some() && ret.generics() != 0 {
@@ -727,31 +807,43 @@ impl Builder<'_> {
             result = [all & REGIONS, all, item[0] | item[1] | item[2]];
         }
         if let Some(set) = Origin::of(&sig.from, Origin::RESULT) {
-            if item_ty.is_some() {
-                item = narrowed(item, set);
+            let given = sources_of(set) & all & if sig.in_callback { !PLACES } else { !0 };
+            let widened = |s: Sink, of: &Shape| {
+                let s = narrowed(s, set);
+                if of.generics() == 0 { s } else { [s[OWNED] | given & REGIONS, s[TOP] | given, s[DEEP] | given] }
+            };
+            if let Some(t) = item_ty {
+                item = widened(item, &self.shape(&cx, t));
                 result[DEEP] = item[0] | item[1] | item[2];
             } else {
-                result = narrowed(result, set);
-                if sig.in_callback && ret.generics() != 0 {
-                    let given = sources_of(set) & all & !PLACES;
-                    result = [result[OWNED] | given & REGIONS, result[TOP] | given, result[DEEP] | given];
-                }
+                result = widened(result, &ret);
+            }
+        }
+        let given = item_ty.unwrap_or(sig.ret);
+        if !sig.in_callback && self.gives_only_places(&cx, given) {
+            let filled = params.iter().zip(sig.params).filter(|(_, q)| q.0 == Mode::Mut).fold(0, |a, (s, _)| a | s[TOP] | s[DEEP]);
+            let sink = if item_ty.is_some() { &mut item } else { &mut result };
+            sink[DEEP] &= !PLACES | filled;
+            if item_ty.is_some() {
+                result[DEEP] = item[0] | item[1] | item[2];
             }
         }
         if self.calls_handlers(sig.ret, sig.services) {
             result = result.map(|s| s | SERVICES);
         }
         let mut callbacks = Vec::with_capacity(n);
+        let erases = sig.params.iter().any(|q| holds_one(self.p, q.1, &|t| t.as_adt().is_some_and(|(d, _)| self.p.defs[d].exclusive)));
         for ft in &fn_types {
             callbacks.push(ft.map(|ft| {
-                let params = ft.params.iter().map(|q| self.shape(&cx, q.1));
-                let params = params.map(|s| {
+                let params = ft.params.iter().map(|q| (q.0, self.shape(&cx, q.1)));
+                let params = params.map(|(mode, s)| {
                     let mut from = sink(&Shape { explicit: 0, ..s }, None, [0; 3], true);
                     if sig.handler.is_some() && s.generics() != 0 {
                         let held = source(0, TOP) | source(0, DEEP);
                         from = [from[OWNED] | held | source(0, OWNED), from[TOP] | held, from[DEEP] | held];
                     }
-                    Argument { explicit: s.explicit, from }
+                    let unknown = mode == Mode::Read && erases && s.generics() != 0;
+                    Argument { explicit: s.explicit | (unknown as u8) << OWNED, from }
                 }).collect();
                 Callback { params, body: Box::new(self.of_callback(ft, generics)) }
             }));
@@ -790,21 +882,22 @@ struct Made {
     built: u64,
 }
 
-fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, ambient: Sources, made: &mut Made) -> Sink {
+fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, silent: Sources, ambient: Sources, made: &mut Made) -> Sink {
     let everything = [all & REGIONS, all & !PLACES, all & !PLACES];
     if g >= 64 {
         return everything;
     }
     let mut need = Need { generics: 1 << g, ..Need::default() };
     loop {
-        let before = (need.explicit, need.generics, need.callee, need.ambient);
-        for pr in cx.producers.iter().filter(|pr| pr.makes & before.1 != 0) {
+        let before = (need.explicit, need.callbacks, need.generics, need.callee, need.ambient);
+        for pr in cx.producers.iter().filter(|pr| pr.makes & before.2 != 0) {
             need.explicit |= pr.from.explicit;
+            need.callbacks |= pr.from.callbacks;
             need.generics |= pr.from.generics;
             need.callee |= pr.from.callee;
             need.ambient |= pr.from.ambient;
         }
-        if before == (need.explicit, need.generics, need.callee, need.ambient) {
+        if before == (need.explicit, need.callbacks, need.generics, need.callee, need.ambient) {
             break;
         }
     }
@@ -813,7 +906,7 @@ fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, ambient:
     }
     if need.explicit {
         made.built |= 1 << g;
-        return everything;
+        return if need.callbacks { everything } else { everything.map(|s| s & !silent) };
     }
     let mut r = [need.callee & ALL_OWNED, need.callee & !ALL_OWNED, need.callee & !ALL_OWNED];
     for (i, s) in shapes.iter().enumerate() {
@@ -821,7 +914,9 @@ fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, ambient:
             r[OWNED] |= source(i, OWNED);
         }
         if s.top & need.generics != 0 {
-            r[OWNED] |= source(i, DEEP);
+            if s.top & need.generics & !cx.whole != 0 {
+                r[OWNED] |= source(i, DEEP);
+            }
             r[TOP] |= source(i, TOP);
             r[DEEP] |= source(i, DEEP);
         }
@@ -843,21 +938,75 @@ fn generic_sink(g: usize, cx: &Context, shapes: &[Shape], all: Sources, ambient:
 }
 
 fn holds_callback(p: &Program, t: Ty, open: bool) -> bool {
-    fn walk(p: &Program, t: Ty, open: bool, seen: &mut Vec<Ty>) -> bool {
-        match t.kind() {
-            TyKind::Fn(ft) => ft.kind == FnKind::Owned,
-            TyKind::Param(..) | TyKind::Assoc { .. } => open,
-            TyKind::Slice(x) => walk(p, x, open, seen),
-            _ if seen.contains(&t) => false,
-            _ => {
-                seen.push(t);
-                let mut found = false;
-                parts(p, t, &mut |x| found = found || walk(p, x, open, seen));
-                found
+    holds_one(p, t, &|t| match t.kind() {
+        TyKind::Fn(ft) => ft.kind == FnKind::Owned,
+        TyKind::Any(_) => true,
+        TyKind::Param(..) | TyKind::Assoc { .. } => open,
+        _ => false,
+    })
+}
+pub fn holds_callable(p: &Program, g: &Generics, t: Ty) -> bool {
+    holds_one(p, t, &|t| match t.kind() {
+        TyKind::Param(i, _) => g.params.get(i as usize).is_none_or(|q| matches!(q.kind, GenericKind::Implicit(_))),
+        TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) => true,
+        _ => false,
+    })
+}
+fn takes_callbacks(p: &Program, t: Ty, known: usize) -> bool {
+    holds_one(p, t, &|t| match t.kind() {
+        TyKind::Fn(ft) => ft.kind != FnKind::Address,
+        TyKind::Param(i, _) => i as usize >= known,
+        TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) => true,
+        _ => false,
+    })
+}
+fn holds_hidden(p: &Program, t: Ty) -> bool {
+    holds_one(p, t, &|t| matches!(t.kind(), TyKind::Any(_)))
+}
+pub fn holds_one(p: &Program, t: Ty, is_one: &dyn Fn(Ty) -> bool) -> bool {
+    let mut seen = vec![t];
+    let mut next = 0;
+    while let Some(t) = seen.get(next).copied() {
+        next += 1;
+        if is_one(t) {
+            return true;
+        }
+        let mut add = |x: Ty| {
+            if !seen.contains(&x) {
+                seen.push(x);
             }
+        };
+        match t.kind() {
+            TyKind::Slice(x) => add(x),
+            _ => parts(p, t, &mut add),
         }
     }
-    walk(p, t, open, &mut vec![])
+    false
+}
+
+pub fn shows_owned_any(p: &Program, shown: Vec<Ty>) -> Option<Ty> {
+    let mut seen = shown;
+    let mut next = 0;
+    while let Some(t) = seen.get(next).copied() {
+        next += 1;
+        let mut add = |x: Ty| {
+            if !seen.contains(&x) {
+                seen.push(x);
+            }
+        };
+        match t.kind() {
+            TyKind::Any(_) if dream_sema::owned::is_owned_in(p, &[], t) => return Some(t),
+            TyKind::Slice(x) => add(x),
+            TyKind::Fn(f) => f.params.iter().map(|q| q.1).chain([f.ret]).chain(f.fails.iter().copied()).chain(f.needs.iter().copied()).for_each(add),
+            TyKind::Opaque(f, args) => p.opaque.get(&f).map(|o| o.item.subst(args)).into_iter().chain(args.iter().copied()).for_each(add),
+            TyKind::Service(d, args) => {
+                let methods = p.services.get(&d).into_iter().flat_map(|s| &s.methods).filter_map(|m| p.fns.get(&m.1));
+                methods.flat_map(|sig| sig.params.iter().map(|q| q.ty).chain([sig.ret]).chain(sig.fails.iter().copied())).for_each(|x| add(x.subst(args)));
+            }
+            _ => parts(p, t, &mut add),
+        }
+    }
+    None
 }
 
 pub fn has_view(t: Ty) -> bool {
@@ -952,7 +1101,7 @@ impl<'p> Flows<'p> {
 }
 
 fn is_open(t: Ty) -> bool {
-    !t.is_address() && matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Fn(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Ptr(_) | TyKind::Error)
+    !t.is_address() && matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Ptr(_) | TyKind::Error)
 }
 fn behind_address(p: &Program, t: Ty) -> Option<Ty> {
     match t.kind() {
@@ -978,6 +1127,7 @@ pub struct Viewed {
     pub deep: Vec<Ty>,
     pub open: [Vec<Ty>; 2],
     seen: Vec<(Ty, bool)>,
+    within_nothing: bool,
 }
 impl Viewed {
     pub fn of(p: &Program, t: Ty) -> Viewed {
@@ -999,10 +1149,20 @@ impl Viewed {
         if inside && let Some(x) = behind_address(p, t) {
             return self.walk(p, x, true, true);
         }
+        if matches!(t.kind(), TyKind::Any(_) | TyKind::Fn(_)) && !self.within_nothing && !self.deep.contains(&Ty::ERROR) {
+            self.deep.push(Ty::ERROR);
+        }
         let content = match t.kind() {
             TyKind::Str | TyKind::Slice(_) => t,
+            TyKind::MutRef(x) if x == Ty::STR => t,
             TyKind::View(x) | TyKind::MutRef(x) => x,
             _ if is_open(t) || self.seen.len() > MOST_TYPES => Ty::ERROR,
+            TyKind::Array(x, n) if n.as_const() == Some(0) => {
+                let was = std::mem::replace(&mut self.within_nothing, true);
+                self.walk(p, x, behind, true);
+                self.within_nothing = was;
+                return;
+            }
             _ => return parts(p, t, &mut |x| self.walk(p, x, behind, true)),
         };
         let out = if behind { &mut self.deep } else { &mut self.top };
@@ -1026,7 +1186,7 @@ fn sequence_of(p: &Program, owner: Ty) -> Option<Ty> {
 }
 fn element(memory: Ty) -> Ty {
     match memory.kind() {
-        TyKind::Slice(x) => x,
+        TyKind::Slice(x) | TyKind::MutRef(x) => x,
         TyKind::Str => Ty::U8,
         _ => memory,
     }

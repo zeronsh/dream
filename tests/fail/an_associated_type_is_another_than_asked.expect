@@ -1,0 +1,53 @@
+error[E0240]: nothing says that `Item` of `B` is `usize`
+  --> tests/fail/an_associated_type_is_another_than_asked.dream:17:35
+   |
+17 | fn sum<B: Bag>(bag: B) -> usize { add(bag) }
+   |                                   ^^^
+   = write the bound `B: Bag<Item = usize>`
+
+error[E0235]: `Counts` asks that `Self.Item` is `usize`, for `Bits` it is `bool`
+  --> tests/fail/an_associated_type_is_another_than_asked.dream:20:6
+   |
+19 | trait Counts: Bag<Item = usize> {}
+   |       ------ declared here
+20 | impl Counts for Bits {}
+   |      ^^^^^^^^^^^^^^^
+
+error[E0235]: `Nest` asks that `Self.Inner.Item` is `usize`, for `Ones` it is `bool`
+  --> tests/fail/an_associated_type_is_another_than_asked.dream:22:6
+   |
+21 | trait Nest { type Inner: Bag<Item = usize> }
+   |       ---- declared here
+22 | impl Nest for Ones { type Inner = Bits }
+   |      ^^^^^^^^^^^^^
+
+error[E0215]: `Bag` has no associated type `Thing`
+  --> tests/fail/an_associated_type_is_another_than_asked.dream:24:17
+   |
+ 1 | trait Bag {
+   |       --- declared here
+...
+24 | fn wrong<B: Bag<Thing = usize>>(bag: B) {}
+   |                 ^^^^^
+
+error[E0217]: `Item = ..` says what an associated type of a trait is, and `Vec` is not a trait
+  --> tests/fail/an_associated_type_is_another_than_asked.dream:25:16
+   |
+25 | fn list(x: Vec<Item = usize>) {}
+   |                ^^^^
+   = it stands in a bound: `B: Bag<Item = usize>`
+
+error[E0217]: an impl says what `Item` is with a line of its own
+  --> tests/fail/an_associated_type_is_another_than_asked.dream:26:10
+   |
+26 | impl Bag<Item = usize> for u8 {
+   |          ^^^^
+   = write `type Item = ..` inside of the impl
+
+error[E0240]: `Item` of `Bits` is `bool`, but `usize` is asked for here
+  --> tests/fail/an_associated_type_is_another_than_asked.dream:32:40
+   |
+32 |     Out.println("{add(Ones { n: 4 })} {add(Bits { n: 4 })}")
+   |                                        ^^^
+
+7 errors; `dream explain E0240` tells more

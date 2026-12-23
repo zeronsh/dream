@@ -3,6 +3,7 @@ use std.fmt.{Debug, Display, Fmt, Spec, encode_utf8}
 use std.hash.{Hash, Hasher}
 use std.intrinsics.{addr_of_mut, slice_ptr, str_from_bytes}
 use std.option.Option
+use std.str.Pattern
 use std.traits.{Clone, Default, Eq, From, Ord, Ordering}
 use std.vec.Vec
 
@@ -202,6 +203,19 @@ impl Hash for String {
     fn hash(self, mut h: Hasher) { self.as_str().hash(mut h) }
     @inline
     fn text(self) -> str { self.as_str() }
+}
+
+impl Pattern for String {
+    @inline
+    fn matches_in(self, text: str) -> Iter<(usize, usize)> { self.as_str().matches_in(text) }
+    @inline
+    fn find_in(self, text: str) -> Option<(usize, usize)> { self.as_str().find_in(text) }
+    @inline
+    fn rfind_in(self, text: str) -> Option<(usize, usize)> { self.as_str().rfind_in(text) }
+    @inline
+    fn prefix_len(self, text: str) -> Option<usize> { self.as_str().prefix_len(text) }
+    @inline
+    fn suffix_len(self, text: str) -> Option<usize> { self.as_str().suffix_len(text) }
 }
 
 impl Default for String { fn default() -> String { String.new() } }

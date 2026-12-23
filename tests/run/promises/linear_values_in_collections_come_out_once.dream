@@ -1,0 +1,256 @@
+use std.btree.BTree
+use std.collections.{Deque, Slab}
+use std.io.Out
+use std.lock.Lock
+use std.refs.{Key, Slots}
+use std.task.TaskIo
+use std.time.millis
+
+struct Dice {
+    state: u64
+}
+
+impl Dice {
+    fn roll(mut self, sides: usize) -> usize {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as usize % sides
+    }
+}
+
+linear struct Token {
+    id: usize
+    marks: usize
+}
+
+impl Eq for Token {
+    fn eq(self, other: Self) -> bool { self.id == other.id }
+}
+
+impl Ord for Token {
+    fn cmp(self, other: Self) -> Ordering { self.id.cmp(other.id) }
+}
+
+struct Book {
+    made: usize
+    ended: Vec<usize>
+}
+
+impl Book {
+    fn token(mut self) -> Token
+        needs Alloc
+    {
+        self.made += 1
+        self.ended.push(0)
+        Token { id: self.made - 1, marks: 0 }
+    }
+
+    fn end(mut self, move t: Token) {
+        let Token { id, .. } = move t
+        self.ended[id] += 1
+    }
+
+    fn end_all(mut self, move all: Vec<Token>) {
+        for t in move all { self.end(move t) }
+    }
+
+    fn empty(self, n: usize) { assert n == 0 }
+
+    fn close(self) {
+        assert self.ended.len == self.made
+        for n in self.ended { assert n == 1 }
+    }
+}
+
+fn vecs(mut d: Dice, mut book: Book)
+    needs Alloc
+{
+    var all: Vec<Token> = if d.roll(2) == 0 { Vec.new() } else { Vec.with_capacity(d.roll(9)) }
+    for _ in 0..60 {
+        let n = all.len
+        match d.roll(13) {
+            0 | 1 | 2 => all.push(book.token())
+            3 => all.insert(d.roll(n + 1), book.token())
+            4 if n > 0 => book.end(all.remove(d.roll(n)))
+            5 if n > 0 => book.end(all.swap_remove(d.roll(n)))
+            6 => { if all.pop() is Some(t) { book.end(move t) } }
+            7 => {
+                let cut = d.roll(n + 1)
+                var rest = all.split_off(cut)
+                assert all.len == cut && rest.len == n - cut
+                if d.roll(2) == 0 { all.append(mut rest) }
+                book.end_all(move rest)
+            }
+            8 => {
+                let from = d.roll(n + 1)
+                let to = from + d.roll(n + 1 - from)
+                book.end_all(all.drain(from, to))
+            }
+            9 => all.reserve(d.roll(20))
+            10 if n > 1 => {
+                all.swap(d.roll(n), d.roll(n))
+                all.reverse()
+            }
+            11 => {
+                match d.roll(7) {
+                    0 => all.sort_by(|a, b| b.id.cmp(a.id))
+                    1 => all.sort_by_key(|t| t.id % 7)
+                    2 => all.sort_unstable_by(|a, b| a.id.cmp(b.id))
+                    3 => all.sort()
+                    4 => all.sort_unstable()
+                    5 => { if n > 0 { all.select(d.roll(n)) } }
+                    _ => { all.partition(|t| t.id % 2 == 0) }
+                }
+            }
+            _ => { for mut t in mut all { t.marks += 1 } }
+        }
+    }
+    for t in all.into_iter() { book.end(move t) }
+}
+
+fn queues(mut d: Dice, mut book: Book)
+    needs Alloc
+{
+    var q: Deque<Token> = Deque.new()
+    for _ in 0..60 {
+        match d.roll(6) {
+            0 | 1 => q.push_back(book.token())
+            2 => q.push_front(book.token())
+            3 => { if q.pop_front() is Some(t) { book.end(move t) } }
+            4 => { if q.pop_back() is Some(t) { book.end(move t) } }
+            _ => { q.change(d.roll(8), |mut t| t.marks += 1) }
+        }
+    }
+    for t in q.into_iter() { book.end(move t) }
+}
+
+fn maps(mut d: Dice, mut book: Book)
+    needs Alloc
+{
+    var m: Map<usize, Token> = if d.roll(2) == 0 { Map.new() } else { Map.with_capacity(d.roll(30)) }
+    var b: BTree<usize, Token> = BTree.new()
+    for _ in 0..120 {
+        let k = d.roll(24)
+        match d.roll(11) {
+            0 | 1 | 2 => { if m.insert(k, book.token()) is Some(old) { book.end(move old) } }
+            3 | 4 | 5 => { if b.insert(k, book.token()) is Some(old) { book.end(move old) } }
+            6 => { if m.remove(k) is Some(t) { book.end(move t) } }
+            7 => { if b.remove(k) is Some(t) { book.end(move t) } }
+            8 => {
+                if b.pop_first() is Some((_, t)) { book.end(move t) }
+                if b.pop_last() is Some((_, t)) { book.end(move t) }
+            }
+            9 => {
+                m.reserve(d.roll(40))
+                m.each_mut(|_, mut t| t.marks += 1)
+                b.each_mut(|_, mut t| t.marks += 1)
+            }
+            _ => {
+                m.change(k, |mut t| t.marks += 1)
+                b.change(k, |mut t| t.marks += 1)
+                if m.get_mut(k) is Some(mut t) { swap(mut t, mut fresh(mut b, k, mut book)) }
+                if b.get_mut(k) is Some(mut t) { t.marks += 1 }
+            }
+        }
+    }
+    for (_, t) in m.into_iter() { book.end(move t) }
+    for (_, t) in b.into_iter() { book.end(move t) }
+}
+
+fn fresh(mut b: BTree<usize, Token>, k: usize, mut book: Book) -> mut Token
+    needs Alloc
+{
+    if b.insert(k, book.token()) is Some(old) { book.end(move old) }
+    b.get_mut(k).unwrap()
+}
+
+fn places(mut d: Dice, mut book: Book)
+    needs Alloc
+{
+    var slots: Slots<Token> = Slots.new()
+    var keys: Vec<Key<Token>> = []
+    for _ in 0..60 {
+        match d.roll(4) {
+            0 | 1 => keys.push(slots.insert(book.token()))
+            2 if keys.len > 0 => {
+                let k = keys[d.roll(keys.len)]
+                if slots.remove(k) is Some(t) { book.end(move t) }
+            }
+            _ => { if keys.len > 0 && slots.get_mut(keys[d.roll(keys.len)]) is Some(mut t) { t.marks += 1 } }
+        }
+    }
+    for t in move slots.into_values() { book.end(move t) }
+
+    var slab: Slab<Token> = Slab.new()
+    let at = (0..d.roll(5)).map(|_| slab.insert(book.token())).collect()
+    for id in at { slab.change(id, |mut t| t.marks += 1) }
+    for id in at { if d.roll(2) == 0 && slab.remove(id) is Some(t) { book.end(move t) } }
+    slab.insert(book.token())
+    for t in slab.into_iter() { book.end(move t) }
+
+    let boxes: Vec<Box<Token>> = (0..d.roll(6)).map(|_| Box.new(book.token())).collect()
+    for mut b in move boxes {
+        b.contents_mut().marks += 1
+        book.end(b.unbox())
+    }
+}
+
+struct Tired {}
+
+fn locks(mut d: Dice, mut book: Book)
+    needs Alloc, Io
+{
+    let shared: Lock<Vec<Token>> = Lock.new([])
+    for _ in 0..40 {
+        match d.roll(6) {
+            0 | 1 => {
+                let t = book.token()
+                shared.change(|mut all| all.push(move t))
+            }
+            2 => { if shared.change(|mut all| all.pop()) is Some(t) { book.end(move t) } }
+            3 => {
+                match shared.try_change(|mut all| all.pop()) {
+                    Some(Some(t)) => book.end(move t)
+                    Some(None) | None => {}
+                }
+                let n = shared.read(|all| all.len)
+                if n > 0 { book.end(shared.change_when(|all| all.len > 0, |mut all| all.swap_remove(0))) }
+            }
+            4 => {
+                let back = shared.change_within(millis(1), |all| all.len > 2, |mut all| all.pop())
+                match move back {
+                    Some(Some(t)) => book.end(move t)
+                    Some(None) | None => {}
+                }
+            }
+            _ => {
+                let failed = try shared.change(|mut all| {
+                    if all.len == 0 { fail Tired {} }
+                    all.remove(0)
+                })
+                match move failed {
+                    Ok(t) => book.end(move t)
+                    Err(_) => { book.empty(shared.read(|all| all.len)) }
+                }
+            }
+        }
+    }
+    book.end_all(shared.end())
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    provide Io = TaskIo.with_fake_time()
+    for seed in 1..20u64 {
+        var d = Dice { state: seed * 7919 }
+        var book = Book { made: 0, ended: [] }
+        vecs(mut d, mut book)
+        queues(mut d, mut book)
+        maps(mut d, mut book)
+        places(mut d, mut book)
+        locks(mut d, mut book)
+        book.close()
+    }
+    Out.println("every token ended once")
+}

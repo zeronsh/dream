@@ -1,0 +1,33 @@
+trait Bag {
+    type Item
+    fn first(self) -> Self.Item?
+}
+struct Ones { n: usize }
+struct Bits { n: usize }
+impl Bag for Ones {
+    type Item = usize
+    fn first(self) -> usize? { Some(1) }
+}
+impl Bag for Bits {
+    type Item = bool
+    fn first(self) -> bool? { Some(true) }
+}
+
+fn add<B: Bag<Item = usize>>(bag: B) -> usize { bag.first() else { 0 } }
+fn sum<B: Bag>(bag: B) -> usize { add(bag) }
+
+trait Counts: Bag<Item = usize> {}
+impl Counts for Bits {}
+trait Nest { type Inner: Bag<Item = usize> }
+impl Nest for Ones { type Inner = Bits }
+
+fn wrong<B: Bag<Thing = usize>>(bag: B) {}
+fn list(x: Vec<Item = usize>) {}
+impl Bag<Item = usize> for u8 {
+    type Item = usize
+    fn first(self) -> usize? { None }
+}
+
+fn main() needs Out {
+    Out.println("{add(Ones { n: 4 })} {add(Bits { n: 4 })}")
+}

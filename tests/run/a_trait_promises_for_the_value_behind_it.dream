@@ -1,0 +1,73 @@
+trait Tank {
+    fn level(self) -> i64
+        ensures result >= 0
+    fn fill(mut self, by: i64)
+        requires by >= 0 && by < 1000
+        ensures self.level() >= old(self.level())
+}
+
+struct Can { n: i64 }
+
+impl Tank for Can {
+    fn level(self) -> i64 { if self.n > 0 { self.n } else { 0 } }
+    fn fill(mut self, by: i64) { if self.n < 100000 && self.n > 0 { self.n += by } }
+}
+
+fn pour(mut t: any Tank)
+    ensures t.level() >= old(t.level())
+{
+    t.fill(5)
+    t.fill(6)
+}
+
+fn known() -> i64
+    ensures result == 3
+{
+    let c = Can { n: 3 }
+    let a: view any Tank = c
+    a.level()
+}
+
+fn boxed() -> i64
+    ensures result == 3
+    needs Alloc
+{
+    let a: any Tank = Can { n: 3 }
+    a.level()
+}
+
+fn other_field() -> i64
+    ensures result == 5
+{
+    var p = (Can { n: 3 }, 5)
+    pour(mut p.0)
+    p.1
+}
+
+fn never_less(t: any Tank) -> i64
+    ensures result >= 0
+{
+    t.level()
+}
+
+fn after(mut t: any Tank) -> i64
+    ensures t.level() >= old(t.level())
+{
+    pour(mut t)
+    5
+}
+
+fn elements(mut all: Vec<any Tank>) -> i64
+    requires all.len > 2
+    ensures all.len > 2 && all[1].level() == old(all[1].level())
+{
+    pour(mut all[0])
+    7
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var all: Vec<any Tank> = [Can { n: 1 }, Can { n: 2 }, Can { n: 3 }]
+    Out.println("{known()} {boxed()} {other_field()} {never_less(all[2])} {after(mut all[0])} {elements(mut all)}")
+}

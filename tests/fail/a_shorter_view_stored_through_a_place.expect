@@ -1,0 +1,85 @@
+error[E0502]: `o` points into a value that has moved
+  --> tests/fail/a_shorter_view_stored_through_a_place.dream:15:17
+   |
+12 |         get(mut o).text = s
+   |                           - `o` points into `s` since here
+13 |         drop(move s)
+   |                   - `s` is moved away here
+14 |     }
+15 |     Out.println(o.h.text)
+   |                 ^^^^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `o` points into a value that has moved
+  --> tests/fail/a_shorter_view_stored_through_a_place.dream:24:17
+   |
+21 |         get(mut o) = Held { text: s }
+   |                                   - `o` points into `s` since here
+22 |         drop(move s)
+   |                   - `s` is moved away here
+23 |     }
+24 |     Out.println(o.h.text)
+   |                 ^^^^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `o` points into a value that has moved
+  --> tests/fail/a_shorter_view_stored_through_a_place.dream:33:17
+   |
+30 |         list(mut o).push(s)
+   |                          - `o` points into `s` since here
+31 |         drop(move s)
+   |                   - `s` is moved away here
+32 |     }
+33 |     Out.println(o.list[0])
+   |                 ^^^^^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `o` points into a value that has moved
+  --> tests/fail/a_shorter_view_stored_through_a_place.dream:43:17
+   |
+40 |         h.text = s
+   |                  - `o` points into `s` since here
+41 |         drop(move s)
+   |                   - `s` is moved away here
+42 |     }
+43 |     Out.println(o.h.text)
+   |                 ^^^^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `o` points into a value that has moved
+  --> tests/fail/a_shorter_view_stored_through_a_place.dream:52:17
+   |
+49 |         if opt(mut o) is Some(mut h) { h.text = s }
+   |                                                 - `o` points into `s` since here
+50 |         drop(move s)
+   |                   - `s` is moved away here
+51 |     }
+52 |     Out.println(o.h.text)
+   |                 ^^^^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `o` points into a value that has moved
+  --> tests/fail/a_shorter_view_stored_through_a_place.dream:61:17
+   |
+58 |         put(mut get(mut o), s)
+   |                             - `o` points into `s` since here
+59 |         drop(move s)
+   |                   - `s` is moved away here
+60 |     }
+61 |     Out.println(o.h.text)
+   |                 ^^^^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+error[E0502]: `o` points into a value that has moved
+  --> tests/fail/a_shorter_view_stored_through_a_place.dream:71:17
+   |
+68 |         h.text = s
+   |                  - `o` points into `s` since here
+69 |         drop(move s)
+   |                   - `s` is moved away here
+70 |     }
+71 |     Out.println(o.h.text)
+   |                 ^^^^^^^^
+   = finish using the view before the move, or keep an owned copy
+
+7 errors; `dream explain E0502` tells more

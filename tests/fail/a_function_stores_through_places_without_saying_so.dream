@@ -1,0 +1,9 @@
+trait Mark { fn mark(mut self) }
+impl Mark for (mut str, str) { fn mark(mut self) { self.0 = self.1 } }
+struct Entry { name: String, shown: str }
+fn fill(mut list: Vec<mut str>, x: str) { for mut w in mut list { w = x } }
+fn take(move list: Vec<mut str>, x: str) { for mut w in move list { w = x } }
+fn its_own(mut pair: (mut str, str)) { pair.0 = pair.1 }
+fn taken(move pairs: Vec<(mut str, str)>) { for (mut w, x) in move pairs { w = x } }
+fn into_itself(mut all: Vec<mut Entry> from all) { all[0].shown = all[1].name }
+fn main() {}

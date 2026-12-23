@@ -1,0 +1,41 @@
+struct Cell { a: i64, b: i64 }
+struct Holder { cells: Vec<Cell>, spare: Cell }
+impl Holder {
+    fn find(mut self, a: i64) -> Option<mut Cell> {
+        for i in 0..self.cells.len {
+            if self.cells[i].a == a { return Some(mut self.cells[i]) }
+        }
+        None
+    }
+}
+fn f(mut h: Holder) {
+    if h.find(3) is Some(mut x) {
+        if h.find(3) is Some(mut y) { y.a = 1 }
+        x.a = 2
+    }
+}
+fn g(mut h: Holder) {
+    let o = h.find(3)
+    let p = o
+    h.cells.clear()
+    if p is Some(x) { assert x.a == 3 }
+}
+fn k(h: Holder) { if h.find(3) is Some(mut x) { x.a = 2 } }
+fn l(mut h: Holder) { if h.find(3) is Some(x) { x.a = 2 } }
+fn m() -> Option<mut i64> { var x = 3; Some(mut x) }
+fn n(mut h: Holder) -> (mut Cell, mut Cell) { (mut h.cells[0], mut h.cells[1]) }
+fn p(mut h: Holder) needs Alloc { var v: Vec<mut Cell> = []; v.push(mut h.cells[0]); v.push(mut h.cells[0]) }
+fn part(mut xs: [i64]) -> mut [i64] { xs[1..] }
+fn q1() { var a = [1, 2, 3]
+    var q = part(mut a)
+    var r = part(mut a)
+    q[0] = 1
+    r[0] = 2 }
+fn q2() { var a = [1, 2, 3]
+    let q = part(mut a)
+    a[0] = 5
+    assert q[0] == 1 }
+fn q3() { var a = [1, 2, 3]
+    let q = part(mut a)
+    q[0] = 1 }
+fn q4(xs: [i64]) { part(mut xs)[0] = 1 }

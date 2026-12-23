@@ -1,6 +1,7 @@
 use crate::check::{Access, Checker, Place, Reach};
 use crate::path::{Path, Step};
 use crate::place::{content_of, is_view};
+use crate::sets::Set;
 use crate::state::{Cell, Val};
 use crate::token::NOWHERE;
 use dream_thir::*;
@@ -37,6 +38,7 @@ impl<'a> Checker<'a> {
                 let inner = self.opened(pl, q.ty);
                 for (i, x) in self.b.pat_lists[l].iter().enumerate() {
                     let part = self.step(&inner, Step::Field(i as u32));
+                    let part = self.behind_a_place(part, inner.val, self.stored_part(q.ty, i), owned);
                     self.bind(*x, part, owned);
                 }
             }
@@ -143,11 +145,7 @@ impl<'a> Checker<'a> {
         for (i, x) in list {
             let mut part = self.step(pl, Step::Field(*i));
             let stored = self.stored_field(q.ty, variant, *i);
-            if let Some(TyKind::MutRef(_)) = stored.map(|t| t.kind()) {
-                part.lent = self.union(part.lent, pl.val.top);
-                part.val = self.inside(part.val);
-                part.behind = true;
-            }
+            part = self.behind_a_place(part, pl.val, stored, owned);
             if let Some(TyKind::Ptr(_)) = stored.map(|t| t.kind()) {
                 part.val.top = self.union(part.val.top, part.val.owned);
             }
@@ -157,6 +155,22 @@ impl<'a> Checker<'a> {
         if owned && self.reach && self.is_linear(q.ty) {
             self.check_fields_consumed(q, variant, list);
         }
+    }
+    pub fn behind_a_place(&mut self, part: Place, whole: Val, stored: Option<Ty>, owned: bool) -> Place {
+        let Some(TyKind::MutRef(t)) = stored.map(|t| t.kind()) else { return part };
+        let val = self.inside(part.val);
+        let sliced = matches!(t.kind(), TyKind::Slice(_));
+        if owned {
+            return Place { root: NOWHERE, path: Path::ROOT, skipped: Some(0), lent: whole.top, val: Val { owned: Set::EMPTY, ..val }, reach: Reach::Exclusive, behind: true, viewed: false, sliced, expr: part.expr };
+        }
+        Place { lent: self.union(part.lent, whole.top), val, behind: true, sliced: sliced || part.sliced, ..part }
+    }
+    fn stored_part(&self, t: Ty, i: usize) -> Option<Ty> {
+        let mut t = t;
+        while let TyKind::View(x) | TyKind::MutRef(x) = t.kind() {
+            t = x;
+        }
+        if let TyKind::Tuple(all) = t.kind() { all.get(i).copied() } else { None }
     }
     fn stored_field(&self, t: Ty, variant: u32, i: u32) -> Option<Ty> {
         let mut t = t;

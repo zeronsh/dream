@@ -237,6 +237,7 @@ pub struct Adt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Lends {
     pub method: Symbol,
+    pub changes: Symbol,
     pub advice: Symbol,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -337,9 +338,11 @@ pub struct Trait {
     pub generics: Generics,
     pub supers: Vec<TraitRef>,
     pub methods: Vec<(Symbol, DefId)>,
+    pub consts: Vec<(Symbol, DefId)>,
     pub assoc: Vec<Symbol>,
     pub assoc_at: Vec<Span>,
     pub promises: Vec<(Symbol, TraitRef)>,
+    pub equal: Vec<Bound>,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Service {
@@ -495,6 +498,26 @@ pub trait Bodies: Sync {
         self.contract(d).map_or(&[], |b| &b.facts)
     }
 }
+impl crate::ty::TypeNames for Program {
+    fn name(&self, d: DefId) -> String {
+        match d {
+            _ if d.is_none() => "start".into(),
+            _ if self.lang.items.get(&sym::C_FUNCTION) == Some(&d) => crate::ty::C_FUNCTION_NAME.into(),
+            _ => self.defs[d].name.to_string(),
+        }
+    }
+    fn parts_of_trait(&self, d: DefId) -> (usize, Vec<Symbol>) {
+        self.traits.get(&d).map_or((usize::MAX, vec![]), |t| (t.generics.params.len() - 1, t.assoc.clone()))
+    }
+    fn is_implied(&self, d: DefId, by: Tys) -> bool {
+        by.iter().any(|t| matches!(t.kind(), TyKind::Service(other, _) if other != d && self.is_below(other, d, 0)))
+    }
+}
+impl Program {
+    pub fn is_below(&self, trait_: DefId, above: DefId, depth: u32) -> bool {
+        depth < 32 && self.traits.get(&trait_).is_some_and(|t| t.supers.iter().any(|s| s.def == above || self.is_below(s.def, above, depth + 1)))
+    }
+}
 impl Bodies for Program {
     fn body(&self, d: DefId) -> Option<&Body> {
         Program::body(self, d)
@@ -559,12 +582,7 @@ impl Program {
         parts.join(".")
     }
     pub fn ty_str(&self, t: Ty) -> String {
-        let of_c = self.lang.items.get(&sym::C_FUNCTION).copied();
-        t.display(&|d| match d {
-            _ if d.is_none() => "start".into(),
-            _ if Some(d) == of_c => crate::ty::C_FUNCTION_NAME.into(),
-            _ => self.defs[d].name.to_string(),
-        })
+        t.display(self)
     }
     pub fn name_and_type(&self, name: &str, t: Ty) -> String {
         match t.as_adt() {
@@ -666,6 +684,13 @@ impl Program {
         seen.push(trait_);
         let of_order = [dream_base::sym::EQ, dream_base::sym::ORD].iter().any(|s| self.lang.items.get(s) == Some(&trait_));
         of_order || self.traits.get(&trait_).is_some_and(|t| itself(t) || t.supers.iter().chain(t.promises.iter().map(|p| &p.1)).any(|s| self.promises(s.def, itself, seen)))
+    }
+    pub fn bounds_of(&self, d: DefId) -> &[Bound] {
+        if let Some(s) = self.fns.get(&d) {
+            return &s.generics.bounds;
+        }
+        let parent = self.defs[d].parent;
+        self.impls.get(&parent).map(|i| &i.generics).or_else(|| self.traits.get(&parent).map(|t| &t.generics)).map_or(&[], |g| &g.bounds)
     }
     pub fn trait_method(&self, trait_: DefId, name: Symbol) -> Option<DefId> {
         self.traits.get(&trait_)?.methods.iter().find(|m| m.0 == name).map(|m| m.1)

@@ -1,0 +1,71 @@
+use std.btree.BTree
+use std.collections.Deque
+use std.io.Out
+use std.lock.Lock
+use std.refs.Slots
+
+linear struct Conn { id: u32 }
+
+fn open(id: u32) -> Conn { Conn { id } }
+fn shut(move c: Conn) needs Out {
+    let Conn { id } = move c
+    Out.println("shut {id}")
+}
+
+struct Pool { idle: Vec<Conn>, named: Map<String, Conn>, by: Slots<Conn> }
+
+fn finish(move p: Pool) needs Out, Alloc {
+    let Pool { idle, named, by } = move p
+    for c in move idle { shut(move c) }
+    for (_, c) in move named { shut(move c) }
+    for c in move by.into_values() { shut(move c) }
+}
+fn numbers(move all: Vec<Conn>) -> Iter<u32> {
+    for c in move all {
+        let Conn { id } = move c
+        yield id
+    }
+}
+fn kept(all: Vec<Conn>) -> u32 { all.iter().map(|c| c.id).fold(0u32, |a, b| a + b) }
+
+fn main() needs Out {
+    provide Alloc = Heap {}
+    var p = Pool { idle: [open(1), open(2)], named: Map.new(), by: Slots.new() }
+    let k = p.by.insert(open(7))
+    p.by[k].id += 1
+    if p.named.insert("a".to_string(), open(3)) is Some(old) { shut(move old) }
+    if p.named.insert("a".to_string(), open(4)) is Some(old) { shut(move old) }
+    if p.named.get_mut("a") is Some(mut c) { c.id += 100 }
+    if p.idle.pop() is Some(c) { shut(move c) }
+    if p.by.remove(k) is Some(c) { shut(move c) }
+    p.by.insert(open(9))
+    finish(move p)
+
+    var q: Deque<Conn> = Deque.new()
+    q.push_back(open(20))
+    q.push_back(open(21))
+    if q.pop_front() is Some(c) { shut(move c) }
+    for c in move q { shut(move c) }
+
+    var b: BTree<u32, Conn> = BTree.new()
+    if b.insert(1, open(30)) is Some(old) { shut(move old) }
+    for (_, c) in move b { shut(move c) }
+
+    var all: Vec<Conn> = (0..6).map(|i| open(40 + i as u32)).collect()
+    all.swap(0, 5)
+    all.reverse()
+    all.sort_by_key(|c| c.id % 4)
+    all.insert(2, open(50))
+    shut(all.remove(0))
+    shut(all.swap_remove(1))
+    shut(replace(mut all[0], open(51)))
+    for mut c in mut all { c.id += 1 }
+    Out.println("{kept(all)}")
+    let boxed: Vec<Box<Conn>> = all.into_iter().map(|c| Box.new(move c)).collect()
+    let back: Vec<Conn> = boxed.into_iter().map(|c| c.unbox()).collect()
+    Out.println("{numbers(move back).map(|n| n * 2).sum()}")
+
+    let shared: Lock<Vec<Conn>> = Lock.new([open(60)])
+    shared.change(|mut v| v.push(open(61)))
+    for c in move shared.end() { shut(move c) }
+}

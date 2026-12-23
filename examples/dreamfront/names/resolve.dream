@@ -305,7 +305,7 @@ impl Resolver {
         match self.tree.types.at(id).kind {
             Named(path) => self.type_path(path)
             Slice(t) | Array(t, _) | Optional(t) | Mut(t) | View(t) => self.type_node(t)
-            Tuple(all) => self.types(all)
+            Tuple(all) | Any(all) => self.types(all)
             Function { params, result, services, errors, like, .. } => {
                 for p in self.tree.fn_type_params.of(params) { self.type_node(p.kind) }
                 self.type_node(result)
@@ -321,6 +321,9 @@ impl Resolver {
     {
         let segments = self.tree.segments.of(path.segments)
         let args = segments[segments.len - 1].args
+        for a in self.tree.generic_args.of(args) {
+            if a is Is(_, t) { self.type_node(t) }
+        }
         let found = self.type_name(segments, path.span) catch miss {
             self.missed(miss)
             return false
@@ -566,7 +569,7 @@ impl Resolver {
             Named(path) => {
                 self.value_path(path, false)
             }
-            Unary(_, a) | Paren(a) | Move(a) | Return(a) | Become(a) | Fail(a) | Yield(a) |
+            Unary(_, a) | Paren(a) | Move(a) | Place(a) | Return(a) | Become(a) | Fail(a) | Yield(a) |
                 Propagate(a) | ToResult(a) | Comptime(a) => self.expr(a)
             Binary(op, a, b) => {
                 if op == And || op == Implies {

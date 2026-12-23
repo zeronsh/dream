@@ -1,3 +1,4 @@
+use crate::flow;
 use crate::path::Path;
 use crate::sets::{Set, Sets};
 use dream_base::{FxHashMap, Span};
@@ -139,14 +140,15 @@ impl Tokens {
         self.blooms[i]
     }
     pub fn hit(&mut self, sets: &Sets, s: Set, root: u32, path: Path, death: Death) -> Option<u32> {
-        self.hit_apart_from(sets, s, root, path, death, &[])
+        self.hit_apart_from(sets, s, root, path, death, &[], false)
     }
-    pub fn hit_apart_from(&mut self, sets: &Sets, s: Set, root: u32, path: Path, death: Death, spared: &[u32]) -> Option<u32> {
+    pub fn hit_apart_from(&mut self, sets: &Sets, s: Set, root: u32, path: Path, death: Death, spared: &[u32], views_last: bool) -> Option<u32> {
         if s.is_empty() || self.bloom(sets, s) & root_bit(root) == 0 {
             return None;
         }
         sets.get(s).iter().copied().find(|t| match self.all[*t as usize] {
             Token::Loan { root: r, path: p, exclusive, .. } => r == root && p.overlaps(path) && (exclusive || death != Death::Read) && !spared.contains(t),
+            Token::Param { local, slot } if views_last && matches!(slot as usize, flow::TOP | flow::DEEP) && local.0 == root => false,
             Token::Param { local: r, .. } | Token::Region { handler: r } => r.0 == root && matches!(death, Death::ScopeEnd | Death::Handed),
             Token::Caller { .. } => false,
         })

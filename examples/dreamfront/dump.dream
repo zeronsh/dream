@@ -135,6 +135,11 @@ impl Tree {
             match a {
                 Type(t) => self.type_node(t)
                 Value(e) => self.expr(e)
+                Is(name, t) => {
+                    self.open_at(name.span, "is {Names.text(name.symbol)}")
+                    self.type_node(t)
+                    self.close()
+                }
             }
         }
     }
@@ -340,6 +345,7 @@ impl Tree {
             Optional(_) => "option type".to_string()
             Mut(_) => "mut type".to_string()
             View(_) => "view type".to_string()
+            Any(_) => "any type".to_string()
             Function { calls, .. } => "fn type {calls:?}"
             MacroCall { .. } => "macro type".to_string()
         }
@@ -352,7 +358,7 @@ impl Tree {
                 self.type_node(inner)
                 self.expr(count)
             }
-            Tuple(list) => for x in self.ast.type_lists.of(list) { self.type_node(x) }
+            Tuple(list) | Any(list) => for x in self.ast.type_lists.of(list) { self.type_node(x) }
             Function { params, result, origins, services, errors, like, .. } => {
                 for p in self.ast.fn_type_params.of(params) {
                     self.open("param {mode_text(p.mode)}{Names.text(p.name.symbol)}")
@@ -439,6 +445,7 @@ impl Tree {
     {
         for s in self.ast.statements.of(list) {
             self.open_at(s.span, match s.kind {
+                Let { is_place: true, .. } => "let place"
                 Let { mutable, is_ghost: true, .. } => if mutable {
                     "ghost var"
                 } else {
@@ -542,6 +549,7 @@ impl Tree {
             Repeat(_, _) => "repeat".to_string()
             Paren(_) => "paren".to_string()
             Move(_) => "move".to_string()
+            Place(_) => "place".to_string()
             Block { .. } => "block".to_string()
             If { .. } => "if".to_string()
             Match { mode, .. } => "match {mode_text(mode)}"
@@ -592,7 +600,7 @@ impl Tree {
                 self.close()
             }
             Named(path) => self.path_args(path)
-            Unary(_, e) | Paren(e) | Move(e) | Propagate(e) | ToResult(e) | Comptime(e) |
+            Unary(_, e) | Paren(e) | Move(e) | Place(e) | Propagate(e) | ToResult(e) | Comptime(e) |
                 Member(e, _) | Become(e) | Fail(e) | Yield(e) => self.expr(e)
             Return(e) | Break { value: e, .. } => if e.is_some() { self.expr(e) }
             Binary(_, a, b) | Assign { place: a, value: b, .. } | Index(a, b) | Repeat(a, b) |

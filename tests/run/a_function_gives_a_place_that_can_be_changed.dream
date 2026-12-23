@@ -1,0 +1,76 @@
+use std.io.Out
+struct Missing { at: i64 }
+struct Cell { a: i64, b: i64 }
+struct Holder { cells: Vec<Cell>, spare: Cell }
+impl Holder {
+    fn find(mut self, a: i64) -> Option<mut Cell> {
+        for i in 0..self.cells.len {
+            if self.cells[i].a == a { return Some(mut self.cells[i]) }
+        }
+        None
+    }
+    fn must(mut self, a: i64) -> mut Cell fails Missing {
+        for i in 0..self.cells.len {
+            if self.cells[i].a == a { return self.cells[i] }
+        }
+        fail Missing { at: a }
+    }
+    fn chain(mut self, a: i64) -> Option<mut i64> {
+        let c = mut self.find(a)?
+        Some(mut c.b)
+    }
+    fn or_spare(mut self, a: i64) -> mut Cell {
+        for i in 0..self.cells.len {
+            if self.cells[i].a == a { return self.cells[i] }
+        }
+        self.spare
+    }
+    fn again(mut self, a: i64) -> mut Cell fails Missing { self.must(a)? }
+}
+fn work(mut h: Holder) needs Out fails Missing {
+    h.must(3)?.b += 100
+    let c = mut h.must(3)?
+    c.b += 1
+    let d = mut h.must(77) else { return }
+    d.b = 0
+    Out.println("not here")
+}
+fn show(h: Holder) needs Out { Out.println("{h.cells[0].a} {h.cells[0].b} {h.cells[1].a} {h.cells[1].b} {h.spare.b}") }
+fn main() needs Out, Alloc {
+    var h = Holder { cells: [Cell { a: 1, b: 2 }, Cell { a: 3, b: 4 }], spare: Cell { a: 0, b: 0 } }
+    if h.find(3) is Some(mut x) { x.b = 9 }
+    show(h)
+    match h.find(8) { Some(mut x) => { x.a = 0 }, None => { Out.println("none") } }
+    if h.find(1) is Some(x) { Out.println("{x.b}") }
+    if h.chain(1) is Some(mut n) { n += 40 }
+    if h.chain(1) is Some(n) { Out.println("{n}") }
+    show(h)
+    let c = mut h.find(1) else { return }
+    c.b += 1
+    c.a = 11
+    show(h)
+    work(mut h) catch { Missing { at } => { Out.println("missing {at}") } }
+    show(h)
+    h.or_spare(5).b = 6
+    h.or_spare(3).b = 7
+    let z = mut h.again(3) catch { Missing { .. } => { return } }
+    z = Cell { a: 1, b: 1 }
+    show(h)
+    var o = h.find(11)
+    match mut o { Some(mut x) => { x.b = 55 }, None => {} }
+    show(h)
+}
+fn part(mut xs: [i64]) -> mut [i64] { xs[1..] }
+fn cut(mut xs: [i64], n: usize) -> Option<mut [i64]> { if xs.len < n { return None }
+    Some(mut xs[..n]) }
+
+test "slices" {
+    var a = [1, 2, 3]
+    let p = mut part(mut a)
+    p[0] = 9
+    part(mut a)[1] = 10
+    var q = part(mut a)
+    q[1] += 1
+    if cut(mut a, 2) is Some(mut c) { c[0] = 5 }
+    expect a[0] == 5 && a[1] == 9 && a[2] == 11
+}

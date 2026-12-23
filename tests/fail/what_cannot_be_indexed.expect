@@ -1,0 +1,41 @@
+error[E0207]: what `Line` gives for `[..]` can only be read
+ --> tests/fail/what_cannot_be_indexed.dream:6:5
+  |
+6 |     l[0] = 1
+  |     ^^^^
+  = `impl IndexMut<usize>` for it says which place is changed
+
+error[E0200]: expected `usize`, found `str`
+ --> tests/fail/what_cannot_be_indexed.dream:7:15
+  |
+7 |     let a = l["x"]
+  |               ^^^
+
+error[E0207]: `Plain` cannot be indexed
+ --> tests/fail/what_cannot_be_indexed.dream:8:13
+  |
+8 |     let b = p[0]
+  |             ^^^^
+  = `impl Index<usize> for Plain` says what `[..]` gives
+
+error[E0207]: what `Line` gives for `[..]` can only be read
+ --> tests/fail/what_cannot_be_indexed.dream:9:17
+  |
+9 |     let c = mut l[1]
+  |                 ^^^^
+  = `impl IndexMut<usize>` for it says which place is changed
+
+error[E0205]: `Some` holds a place here: write `mut l.v[0]`
+  --> tests/fail/what_cannot_be_indexed.dream:11:35
+   |
+11 |     let q: Option<mut i64> = Some(l.v[0])
+   |                                   ^^^^^^
+   = try: let q: Option<mut i64> = Some(mut l.v[0])
+
+error[E0205]: this holds `i64`, not a place: remove the `mut`
+  --> tests/fail/what_cannot_be_indexed.dream:12:35
+   |
+12 |     let r: Option<i64> = Some(mut l.v[0])
+   |                                   ^^^^^^
+
+6 errors; `dream explain E0207` tells more

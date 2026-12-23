@@ -3,5 +3,6 @@ error[E0206]: an owned callback must capture by move: write `move` before it
   |
 6 |     let n = run(|| 1)
   |                 ^^^^
+  = try: let n = run(move || 1)
 
 1 error; `dream explain E0206` tells more

@@ -100,11 +100,15 @@ pub const STATEMENTS: &[Habit] = &[
 pub const TOPICS: &[Topic] = &[
     topic!("types", "structs, enums, traits, generics, numbers", "\
 Variants are written without the name of their enum wherever the type is known. A `match` covers every case; its arms are separated by
-newlines or commas, and `_` stands for the rest. `T?` is `Option<T>`. A trait may have default bodies. `@derive(Eq, Ord, Hash, Clone, Debug, Default,
+newlines or commas, and `_` stands for the rest. `T?` is `Option<T>`. A trait may have default bodies, and constants: `const SIDES: u32`, read as `T.SIDES`. `@derive(Eq, Ord, Hash, Clone, Debug, Default,
 Display, Json)` writes the usual ones; a struct whose parts are all copyable is copied without asking, unless it has an `impl Clone` of its own. `/` truncates toward zero.
+`any Area` is a value of any type that has the trait, owned like every other: in lists, fields and results, `view any Area` lends one. A generic
+function is compiled for each type, `any` is one type whose methods are looked up when the program runs. `B: Bag<Item = u8>` also says what an
+associated type is.
 A type parameter may stand for a view. Where a value is kept beyond what it was made from (read out of a text, received from a task), ask for
 `T: Owned`: it holds for every type that borrows nothing, and the compiler says so when it is missing or not needed.", [
         ("Rect { w, h } if w == h", "a guard"),
+        ("Vec<any Area> =", "values of different types in one list"),
     ]),
     topic!("effects", "services, handlers, errors", "\
 A service is a set of functions whose meaning the caller decides. `provide S = handler` sets it for the rest of the block, also for everything

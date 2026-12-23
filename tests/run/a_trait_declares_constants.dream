@@ -1,0 +1,89 @@
+use std.io.Out
+
+trait Num {
+    const ZERO: Self
+    const ONE: Self
+    const WEIGHT: u32 = 64
+    const NAME: str = "number"
+    const WIDE: u32 = Self.WEIGHT * 2
+    fn plus(self, other: Self) -> Self
+}
+
+impl Num for i32 {
+    const ZERO: i32 = 0
+    const ONE: Self = 1
+    const WEIGHT: u32 = 32
+    fn plus(self, other: i32) -> i32 { self +% other }
+}
+
+impl Num for f64 {
+    const ZERO: f64 = 0.0
+    const ONE: f64 = 1.0
+    const NAME: str = "float"
+    fn plus(self, other: f64) -> f64 { self + other }
+}
+
+@derive(Debug)
+struct Two<T> { a: T, b: T }
+
+impl<T: Num + Copy> Num for Two<T> {
+    const ZERO: Self = Two { a: T.ZERO, b: T.ZERO }
+    const ONE: Self = Two { a: T.ONE, b: T.ONE }
+    const WEIGHT: u32 = T.WEIGHT * 2
+    fn plus(self, other: Self) -> Self { Two { a: self.a.plus(other.a), b: self.b.plus(other.b) } }
+}
+
+fn sum<T: Num + Copy>(xs: [T]) -> T {
+    var s = T.ZERO
+    for x in xs { s = s.plus(x) }
+    s
+}
+
+trait Table {
+    type Item
+    const FIRST: Self.Item
+    const ROWS: [u32; 3]
+}
+
+struct S {}
+
+impl Table for S {
+    type Item = char
+    const FIRST: char = 'q'
+    const ROWS: [u32; 3] = [1, 2, 3]
+}
+
+fn total<T: Table>() -> u32 {
+    var n: u32 = 0
+    for r in T.ROWS { n = n +% r }
+    n
+}
+
+fn small<T: Num>() -> bool {
+    if T.WEIGHT <= 32 { true } else { false }
+}
+
+fn which(bits: u32) -> str {
+    match bits { i32.WEIGHT => "i32", f64.WEIGHT => "f64", _ => "none" }
+}
+
+fn cut<T: Num>(n: u32) -> u32
+    requires n < T.WEIGHT
+    ensures result < T.WEIGHT
+{
+    n / 2
+}
+
+const AT_TOP: u32 = i32.WIDE + 1
+
+fn main()
+    needs Out
+{
+    Out.println("{sum([1i32, 2, 3])} {sum([1.5, 2.5])} {i32.WEIGHT} {f64.WEIGHT} {f64.NAME} {i32.NAME} {f64.WIDE} {i32.WIDE}")
+    let t = Two { a: 1i32, b: 5 }
+    Out.println("{sum([t, Two.ONE]):?} {Two<i32>.WEIGHT} {Two<Two<f64>>.WIDE}")
+    Out.println("{S.FIRST} {total<S>()} {small<i32>()} {small<f64>()} {AT_TOP} {cut<i32>(31)}")
+    Out.println("{which(32)} {which(64)} {which(1)} {Num.plus(i32.ONE, 4)}")
+    let k: [u8; 4] = [0; S.ROWS.len + 1]
+    Out.println("{k.len}")
+}

@@ -1,0 +1,55 @@
+error[E0519]: `body` and this call would grow or free the same memory with different `Alloc`s: it is from another `Alloc`
+ --> tests/fail/a_channel_takes_nothing_unsaid.dream:6:5
+  |
+4 |     provide Alloc = Arena(4096)
+  |                     ----------- the current `Alloc`
+  |                     |
+  |                     the memory is from here
+5 |     var i = Inbox { got: [1, 2, 3] }
+6 |     body(mut i)
+  |     ^^^^
+  = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
+
+error[E0505]: this stores a view from `inbox` in `r`, which the caller keeps
+ --> tests/fail/a_channel_takes_nothing_unsaid.dream:8:64
+  |
+8 | fn bad4(r: Rooms) needs Alloc, Io { with(|mut inbox| { _ = try r.words.send(take(mut inbox.got)) }) }
+  |                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = the caller cannot see from the signature that the two are connected
+  = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inbox` in `r`, which the caller keeps
+ --> tests/fail/a_channel_takes_nothing_unsaid.dream:9:75
+  |
+9 | fn bad5(r: Channel<Vec<u8>>) needs Alloc, Io { with(|mut inbox| { _ = try r.send(take(mut inbox.got)) }) }
+  |                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = the caller cannot see from the signature that the two are connected
+  = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `inbox` in `r`, which the caller keeps
+  --> tests/fail/a_channel_takes_nothing_unsaid.dream:10:55
+   |
+10 | fn bad(r: Rooms, mut inbox: Inbox) needs Io { _ = try r.words.send(take(mut inbox.got)) }
+   |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from inbox` after the type of `r`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0505]: this stores a view from `inbox` in `r`, which the caller keeps
+  --> tests/fail/a_channel_takes_nothing_unsaid.dream:11:67
+   |
+11 | fn bad6(r: Channel<Vec<u8>>, mut inbox: Inbox) needs Io { _ = try r.send(take(mut inbox.got)) }
+   |                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from inbox` after the type of `r`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0519]: this puts memory into `r` that is not from the `Alloc` it was made with
+  --> tests/fail/a_channel_takes_nothing_unsaid.dream:14:9
+   |
+12 | fn use_it(r: Rooms) needs Alloc, Io { provide Alloc = Arena(4096)
+   |                                                       ----------- the current `Alloc`
+   |                                                       |
+   |                                                       the memory is from here
+13 |     var i = Inbox { got: [1, 2, 3] }
+14 |     bad(r, mut i) }
+   |         ^
+   = whoever takes a value out of a `Rooms` grows and frees it with the `Alloc` the `Rooms` came from: make both under the same one, or put in a copy that was made there
+
+6 errors; `dream explain E0519` tells more

@@ -1,0 +1,15 @@
+struct Inbox { got: Vec<u8> }
+struct Rooms { words: Channel<Vec<u8>> }
+fn with(body: fn(mut Inbox)) needs Alloc {
+    provide Alloc = Arena(4096)
+    var i = Inbox { got: [1, 2, 3] }
+    body(mut i)
+}
+fn bad4(r: Rooms) needs Alloc, Io { with(|mut inbox| { _ = try r.words.send(take(mut inbox.got)) }) }
+fn bad5(r: Channel<Vec<u8>>) needs Alloc, Io { with(|mut inbox| { _ = try r.send(take(mut inbox.got)) }) }
+fn bad(r: Rooms, mut inbox: Inbox) needs Io { _ = try r.words.send(take(mut inbox.got)) }
+fn bad6(r: Channel<Vec<u8>>, mut inbox: Inbox) needs Io { _ = try r.send(take(mut inbox.got)) }
+fn use_it(r: Rooms) needs Alloc, Io { provide Alloc = Arena(4096)
+    var i = Inbox { got: [1, 2, 3] }
+    bad(r, mut i) }
+fn main() {}

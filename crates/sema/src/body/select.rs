@@ -38,13 +38,32 @@ impl<'a> Fcx<'a> {
         }
         let t = t.map(&mut |x| self.normalize_zonked(x));
         if let TyKind::Assoc { of, trait_, args, name } = t.kind()
+            && let TyKind::Any(any) = self.see_through(of).kind()
+            && let Some(is) = crate::any::assoc(&self.cx.p, any, trait_, args, name)
+        {
+            return is;
+        }
+        if let TyKind::Assoc { of, trait_, args, name } = t.kind()
             && let Sel::Impl(d, iargs) = self.select(of, TraitRef { def: trait_, args })
             && let Some(a) = self.cx.p.impls[&d].assoc.iter().find(|a| a.0 == name)
         {
             let r = a.1.subst(&iargs);
             return self.normalize(r);
         }
+        if let Some(is) = resolve::stated(&self.cx.p, &self.generics.bounds, t)
+            && is != t
+        {
+            return self.normalize(is);
+        }
         t
+    }
+    fn settles_as(&mut self, ty: Ty, is: Ty) -> Sel {
+        let (ty, is) = (self.normalize(ty), self.normalize(is));
+        let open = |t: Ty| t.has(flags::ASSOC) && t.has(flags::INFER);
+        if open(ty) || open(is) {
+            return Sel::Unknown;
+        }
+        if self.s.infer.unify(ty, is) { Sel::Builtin } else { Sel::None }
     }
 
     pub fn lacking(&mut self, ty: Ty, tr: DefId) -> Option<DefId> {
@@ -56,6 +75,20 @@ impl<'a> Fcx<'a> {
             TyKind::Adt(_, ts) | TyKind::Tuple(ts) => ts.iter().find_map(|t| self.lacking(*t, tr)),
             TyKind::Slice(t) | TyKind::Array(t, _) | TyKind::View(t) | TyKind::MutRef(t) => self.lacking(t, tr),
             _ => None,
+        }
+    }
+    pub fn has_copies(&self, t: Ty) -> bool {
+        self.has_copies_in(self.s.infer.zonk(t), 0)
+    }
+    fn has_copies_in(&self, t: Ty, depth: u32) -> bool {
+        let clone = self.cx.lang.clone;
+        if resolve::holds(&self.cx.p, &self.generics.bounds, t, TraitRef { def: clone, args: &[] }) || t.has(flags::INFER) || matches!(t.kind(), TyKind::Param(..)) || depth > 4 {
+            return true;
+        }
+        match t.kind() {
+            TyKind::Adt(d, args) if !self.cx.in_std(d) => self.cx.p.adts[&d].variants.iter().flat_map(|v| &v.fields).all(|f| self.has_copies_in(f.ty.subst(args), depth + 1)),
+            TyKind::Adt(_, ts) if !ts.is_empty() => ts.iter().any(|t| matches!(t.kind(), TyKind::Adt(d, _) if !self.cx.in_std(d))) && ts.iter().all(|t| self.has_copies_in(*t, depth + 1)),
+            _ => false,
         }
     }
     pub fn suggest_derive(&mut self, d: Diag, ty: Ty, tr: DefId) -> Diag {
@@ -88,6 +121,9 @@ impl<'a> Fcx<'a> {
         if ty.has(flags::ERROR) {
             return Sel::Builtin;
         }
+        if t.def == self.cx.lang.is && t.def.is_some() {
+            return self.settles_as(ty, t.args[0]);
+        }
         if t.args.iter().any(|a| a.has(flags::ASSOC)) {
             let args: Vec<Ty> = t.args.iter().map(|a| self.normalize(*a)).collect();
             if args != t.args {
@@ -110,6 +146,12 @@ impl<'a> Fcx<'a> {
         }
         if matches!(ty.kind(), TyKind::Infer(_)) {
             return Sel::Unknown;
+        }
+        if let TyKind::Any(any) = ty.kind()
+            && let Some(own) = crate::any::args_of(&self.cx.p, any, t.def)
+        {
+            let same = own.iter().zip(t.args).all(|(a, b)| self.s.infer.unify(*a, *b));
+            return if same && crate::any::lacks(&self.cx.p, t.def).is_none() { Sel::Env } else { Sel::None };
         }
         let p = &self.cx.p;
         let open = ty.has(flags::INFER) || t.args.iter().any(|a| a.has(flags::INFER));
@@ -231,7 +273,7 @@ impl<'a> Fcx<'a> {
         let ty = self.zonk(ty);
         self.cause = span;
         self.depth = 0;
-        if matches!(ty.kind(), TyKind::Infer(_)) {
+        if matches!(ty.kind(), TyKind::Infer(_)) && trait_.def != self.cx.lang.is {
             self.pending.push(Obligation { ty, trait_, span, depth: 0 });
             return;
         }
@@ -239,6 +281,29 @@ impl<'a> Fcx<'a> {
             Sel::Unknown => self.pending.push(Obligation { ty, trait_, span, depth: 0 }),
             Sel::None => self.unsatisfied(ty, trait_, span),
             Sel::Impl(d, _) if resolve::asks_more(&self.cx.p, d).is_some() => self.unsatisfied(ty, trait_, span),
+            _ => {}
+        }
+    }
+    pub fn require_same(&mut self, ty: Ty, trait_: TraitRef, span: Span) {
+        let named = self.zonk(ty);
+        self.cause = span;
+        match self.select(named, trait_) {
+            Sel::Unknown => self.pending.push(Obligation { ty: named, trait_, span, depth: 0 }),
+            Sel::None => {
+                let [given, want] = [named, trait_.args[0]].map(|t| self.normalize(t));
+                if given.has(flags::ERROR) || want.has(flags::ERROR) {
+                    return;
+                }
+                let TyKind::Assoc { of, trait_: from, name, .. } = named.kind() else { return self.unsatisfied(given, trait_, span) };
+                if given == named {
+                    let (of, from, want) = (self.show(of), self.cx.name(from), self.show(want));
+                    let d = Diag::error("E0240", span, format!("nothing says that `{name}` of `{}` is `{}`", shortened(of.clone()), shortened(want.clone())));
+                    self.diags.push(d.note(format!("write the bound `{of}: {from}<{name} = {want}>`")));
+                    return;
+                }
+                let (of, given, want) = (self.show(of), self.show(given), self.show(want));
+                self.diags.push(Diag::error("E0240", span, format!("`{name}` of `{}` is `{}`, but `{}` is asked for here", shortened(of), shortened(given), shortened(want))));
+            }
             _ => {}
         }
     }
@@ -265,9 +330,23 @@ impl<'a> Fcx<'a> {
         if ty.has(flags::ERROR) || args.iter().any(|a| a.has(flags::ERROR)) {
             return;
         }
+        if t.def == self.cx.lang.is {
+            let (ty, is) = (self.show(ty), self.show(args[0]));
+            self.diags.push(Diag::error("E0240", span, format!("expected `{}` here, found `{}`", shortened(is), shortened(ty))).note("the bound says what the associated type has to be"));
+            return;
+        }
         let name = self.cx.name(t.def);
         let shown = if args.is_empty() { name.to_string() } else { format!("{name}<{}>", args.iter().map(|a| self.show(*a)).collect::<Vec<_>>().join(", ")) };
         let d = Diag::error("E0240", span, format!("`{}` does not implement `{shown}`", shortened(self.show(ty))));
+        if let TyKind::Any(any) = self.see_through(ty).kind()
+            && crate::any::args_of(&self.cx.p, any, t.def).is_some()
+            && let Some((what, why)) = crate::any::lacks(&self.cx.p, t.def)
+        {
+            let cannot = if self.cx.p.consts.contains_key(&what) { "is not known for" } else { "cannot be called on" };
+            let what = self.cx.name(what);
+            self.diags.push(d.note(format!("`{what}` {cannot} a value behind the trait: {why}")));
+            return;
+        }
         if let Some((im, _)) = resolve::find_impl_in(&self.cx.p, &self.generics.bounds, t.def, ty, args, 0)
             && let Some(service) = resolve::asks_more(&self.cx.p, im)
         {

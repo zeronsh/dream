@@ -1,0 +1,7 @@
+struct Leaf { rows: [i64; 32], other: i64 }
+fn main() needs Out {
+    var all = [Leaf { rows: [7; 32], other: 1 }, Leaf { rows: [2; 32], other: 3 }]
+    let l: view Leaf = all[0]
+    all[0].other = 9
+    Out.println("{l.rows[1]}")
+}

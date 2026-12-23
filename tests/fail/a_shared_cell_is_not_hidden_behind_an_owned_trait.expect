@@ -1,0 +1,33 @@
+error[E0505]: `Ref<Node>` cannot be hidden behind `any Part`
+  --> tests/fail/a_shared_cell_is_not_hidden_behind_an_owned_trait.dream:32:23
+   |
+32 |     let a: any Part = node
+   |                       ^^^^
+   = it leads to something that others share; `trait Part: Owned` says that `any Part` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `put` may put `Ref<Node>` behind `any Part`
+  --> tests/fail/a_shared_cell_is_not_hidden_behind_an_owned_trait.dream:34:5
+   |
+34 |     put(mut parts, node)
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Part: Owned` says that `any Part` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `One<Ref<Node>>` cannot be hidden behind `any Part`
+  --> tests/fail/a_shared_cell_is_not_hidden_behind_an_owned_trait.dream:36:16
+   |
+36 |     parts.push(One { value: node })
+   |                ^^^^^^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Part: Owned` says that `any Part` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+error[E0505]: `put` may put `Ref<Node>` behind `any Part`
+  --> tests/fail/a_shared_cell_is_not_hidden_behind_an_owned_trait.dream:37:16
+   |
+37 |     let give = put<Ref<Node>>
+   |                ^^^^^^^^^^^^^^
+   = it leads to something that others share; `trait Part: Owned` says that `any Part` never hides that, so nobody who has one needs to ask where it lives
+   = without `Owned` the trait may hide it; otherwise keep an index or an owned copy instead
+
+4 errors; `dream explain E0505` tells more

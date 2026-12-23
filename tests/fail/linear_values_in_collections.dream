@@ -1,0 +1,46 @@
+use std.btree.BTree
+use std.collections.Deque
+use std.lock.Lock
+use std.refs.Slots
+
+linear struct Conn { id: u32 }
+struct Pool { idle: Vec<Conn>, size: u32 }
+struct Refused {}
+
+fn shut(move c: Conn) { let Conn { .. } = move c }
+fn finish(move all: Vec<Conn>) { for c in move all { shut(move c) } }
+fn risky() fails Refused { fail Refused {} }
+fn drop_it<T>(move x: T) {}
+
+fn replaced(mut all: Vec<Conn>) { all = [] }
+fn replaced_in_a_field(mut p: Pool) { p.idle = [] }
+fn an_element_is_replaced(mut all: Vec<Conn>, move c: Conn) { all[0] = move c }
+fn ignored(move all: Vec<Conn>) { let _ = move all }
+fn a_field_is_ignored(move p: Pool) { let Pool { size, .. } = move p }
+fn left_by_a_failure(move all: Vec<Conn>) fails Refused { risky()?; finish(move all) }
+fn the_loop_ends_early(move all: Vec<Conn>) { for c in move all { shut(move c); break } }
+fn the_loop_returns(move all: Vec<Conn>) { for c in move all { shut(move c); return } }
+fn the_loop_fails(move all: Vec<Conn>) fails Refused { for c in move all { shut(move c); risky()? } }
+fn an_item_is_ignored(move all: Vec<Conn>) { for _ in move all {} }
+fn forgotten(all: Vec<Conn>) needs Alloc { let more: Vec<Conn> = [] }
+fn cleared(mut all: Vec<Conn>) { all.clear() }
+fn cut(mut all: Vec<Conn>) { all.truncate(1) }
+fn retained(mut all: Vec<Conn>) { all.retain(|c| c.id > 1) }
+fn filtered(move all: Vec<Conn>) { for c in all.into_iter().filter(|c| c.id > 1) { shut(move c) } }
+fn some_taken(move all: Vec<Conn>) { for c in all.into_iter().take(1) { shut(move c) } }
+fn counted(move all: Vec<Conn>) -> usize { all.into_iter().count() }
+fn mapped_and_forgotten(move all: Vec<Conn>) { let numbers = all.into_iter().map(|c| { let id = c.id; shut(move c); id }) }
+fn mapped_and_left(move all: Vec<Conn>) { for id in all.into_iter().map(|c| { let id = c.id; shut(move c); id }) { if id > 1 { break } } }
+fn given_to_anyone(move all: Vec<Conn>) { drop_it(move all) }
+fn in_a_map(mut all: Map<u32, Conn>, move c: Conn) needs Alloc { all.insert(1, move c) }
+fn removed(mut all: Map<u32, Conn>) { all.remove(1) }
+fn a_map_is_cleared(mut all: Map<u32, Conn>) { all.clear() }
+fn a_deque_is_cleared(mut all: Deque<Conn>) { all.clear() }
+fn a_tree(move all: BTree<u32, Conn>) {}
+fn slots(move all: Slots<Conn>) {}
+fn locked(move all: Lock<Vec<Conn>>) {}
+fn boxed(move c: Box<Conn>) {}
+fn a_box_is_replaced(mut c: Box<Conn>, move d: Conn) needs Alloc { c = move d }
+fn nested(move all: Vec<Pool>) { for p in move all { let Pool { idle, .. } = move p } }
+
+fn main() {}

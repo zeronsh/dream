@@ -52,6 +52,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.trap(dream_ir::TrapCode::Unreachable);
     }
 
+    pub fn lands_behind(&mut self) {
+        let span = self.b.span;
+        self.errors += 1;
+        self.cx.error("E0307", span, "a jump to a method of a value behind a trait: which function it is stands in the table of the value");
+        self.b.trap(dream_ir::TrapCode::Unreachable);
+    }
+
     pub fn has_room(&mut self, sig: &Sig) -> bool {
         let has_vectors = self.cx.opts.target.arch != dream_obj::Arch::Rv64;
         let fits = || if has_vectors { Conv::chains(&sig.params) } else { Conv::chains(&sig.without_vectors().params) };

@@ -1,0 +1,7 @@
+error[E0307]: a jump to a method of a value behind a trait: which function it is stands in the table of the value
+ --> tests/fail/a_jump_to_a_method_behind_a_trait.dream:7:5
+  |
+7 |     become s.step(n)
+  |     ^^^^^^^^^^^^^^^^
+
+1 error; `dream explain E0307` tells more

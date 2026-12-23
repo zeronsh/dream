@@ -172,19 +172,21 @@ impl Compact for Local {
 }
 impl Compact for Closure {
     fn put(&self, w: &mut Writer) {
-        let Closure { kind, moves, params, captures, body, ret, needs, fails, from } = self;
+        let Closure { kind, moves, params, captures, copies, body, ret, needs, given, fails, from } = self;
         kind.put(w);
         moves.put(w);
         params.put(w);
         captures.put(w);
+        copies.put(w);
         body.put(w);
         ret.put(w);
         needs.put(w);
+        given.put(w);
         fails.put(w);
         from.put(w);
     }
     fn take(r: &mut Reader) -> Closure {
-        Closure { kind: Compact::take(r), moves: Compact::take(r), params: Compact::take(r), captures: Compact::take(r), body: Compact::take(r), ret: Compact::take(r), needs: Compact::take(r), fails: Compact::take(r), from: Compact::take(r) }
+        Closure { kind: Compact::take(r), moves: Compact::take(r), params: Compact::take(r), captures: Compact::take(r), copies: Compact::take(r), body: Compact::take(r), ret: Compact::take(r), needs: Compact::take(r), given: Compact::take(r), fails: Compact::take(r), from: Compact::take(r) }
     }
 }
 
@@ -196,7 +198,7 @@ compact_cases! {
     BinOp { 0 Add 1 Sub 2 Mul 3 Div 4 Rem 5 Shl 6 Shr 7 And 8 Or 9 Xor 10 Eq 11 Ne 12 Lt 13 Le 14 Gt 15 Ge }
     LogicOp { 0 And 1 Or 2 Implies }
     UnOp { 0 Neg 1 Not 2 BitNot }
-    Coercion { 0 ArrayToSlice 1 VecToSlice 2 StringToStr 3 ToView 4 StrToString 5 SliceToVec 6 NeverToAny 7 Subset 8 Closure 9 Reveal 10 ToGhost 11 FromGhost }
+    Coercion { 0 ArrayToSlice 1 VecToSlice 2 StringToStr 3 ToView 4 StrToString 5 SliceToVec 6 NeverToAny 7 Subset 8 Closure 9 Reveal 10 ToGhost 11 FromGhost 12 Behind 13 Boxed 14 ToMut 15 Through }
     Callee { 0 Fn { def args } 1 Trait { method self_ty args } 2 Service { service method args } 3 Value(e) }
     ErrorMap { 0 Same 1 Widen 2 From { def args } }
     IterSource { 0 Range 1 Slice 2 Array 3 Generator 4 Next { method args } }
@@ -210,7 +212,7 @@ compact_cases! {
     }
     ExprKind {
         0 Error 1 Int(n) 2 Float(n) 3 Bool(b) 4 Char(c) 5 Str(s) 6 Bytes(s) 7 Local(l) 8 Const(d a) 9 ConstParam(t) 10 FnItem(d a) 11 Interp { parts scratch }
-        12 Unary(o v e) 13 Binary(o v a b) 14 Logic(o a b) 15 Cast(e) 16 Coerce(c e) 17 Is(e p) 18 Field(e i) 19 Len(e) 20 Index(a b) 21 Slice { base lo hi inclusive }
+        12 Unary(o v e) 13 Binary(o v a b) 14 Logic(o a b) 15 Cast(e) 16 Coerce(c e) 17 Is(e mode p) 18 Field(e i) 19 Len(e) 20 Index(a b) 21 Slice { base lo hi inclusive }
         22 Adt { variant fields base } 23 Tuple(l) 24 Array(l) 25 Repeat(e t) 26 VecLit(l) 27 VecRepeat(a b) 28 Range { lo hi inclusive }
         29 Call { callee args fails jumps } 30 Intrinsic { op targs args } 31 Block { stmts tail } 32 If { cond then els } 33 Match { scrut mode arms }
         34 Loop { id invariants decreases body } 35 While { id cond invariants decreases body } 36 For { id pat iter source mode invariants body }

@@ -147,6 +147,10 @@ impl Checked {
     }
 
     pub fn redo(mut self, p: &Program, sources: &SourceMap, target: Target, bodies: &[DefId], headers: &[DefId], reads: &[Read]) -> Option<()> {
+        let behind = self.t.behind.get_mut().unwrap();
+        if !headers.is_empty() && !behind.is_empty() || behind.made_in(bodies) {
+            return None;
+        }
         Arc::get_mut(&mut self.shared)?.take_in(p, sources, Opts::default());
         let changed = with_summaries(&mut self.shared, p, target, reads)?;
         let cx = Cx::with(p, p, sources, Opts { target, ..Opts::default() }, self.lang.again(p), self.shared, self.t);
@@ -167,7 +171,7 @@ impl Checked {
         let changed_defs: FxHashSet<DefId> = headers.iter().chain(bodies).copied().collect();
         let names_old = |i: &usize| {
             let key = cx.inst_of(FuncId(*i as u32)).key;
-            let is_inside = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Next | Part::State);
+            let is_inside = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Held { .. } | Part::Next | Part::State);
             let is_deleted = key.def.is_some() && (is_inside || matches!(key.part, Part::Fn | Part::Chained)) && !p.fns.contains_key(&key.def) && !p.has_body(key.def);
             is_deleted || is_inside && changed_defs.contains(&key.def) || key.args.iter().any(|t| is_of_old_code(*t, p, &changed_defs))
         };
@@ -228,6 +232,7 @@ impl Kept {
             Sym::Func(f) => of_func(f).map(Sym::Func),
             Sym::Global(g) => of_global(g).map(Sym::Global),
         };
+        self.t.behind.get_mut().unwrap().renumber(of_func, of_global);
         self.t.machines.get_mut().unwrap().retain(|_, m| {
             let m = Arc::get_mut(m).expect("nothing is being compiled");
             crate::renumber(&mut m.f, found).is_some()
@@ -288,6 +293,10 @@ impl Kept {
         }
         let lawful = Arc::get_mut(&mut self.shared)?.take_in(p, sources, opts);
         let headers = &[headers, &lawful].concat();
+        let known_behind = self.t.behind.get_mut().unwrap().count();
+        if !headers.is_empty() && known_behind != (0, 0) {
+            return None;
+        }
         let mut changed = with_summaries(&mut self.shared, p, opts.target, changed)?;
         changed.extend(lawful.iter().map(|d| Read::summary(*d)));
         let t = std::mem::take(&mut self.t);
@@ -315,6 +324,7 @@ impl Kept {
             match d {
                 Dependent::Unit(f) => _ = stale.insert(f.0 as usize),
                 Dependent::Interface(f) => drop_inst(&cx, f, &mut stale),
+                Dependent::Layout(t) if cx.t.behind.lock().unwrap().holds(t) => return None,
                 d => forget(&cx, d),
             }
         }
@@ -340,6 +350,9 @@ impl Kept {
                         None => work.extend(self.of(f)),
                     },
                     Sym::Global(g) if seen.insert(g) => {
+                        if known_behind != (0, 0) && cx.t.behind.lock().unwrap().is_table(g) {
+                            continue;
+                        }
                         work.extend(cx.t.globals.lock().unwrap().list[g.0 as usize].relocs.iter().map(|r| r.1));
                         work.extend(cx.t.stack_needs.lock().unwrap().function(g).map(Sym::Func));
                     }
@@ -347,11 +360,20 @@ impl Kept {
                 }
             }
             if wave.is_empty() {
+                let behind = cx.t.behind.get_mut().unwrap();
+                let (called, taken) = (|f: FuncId| visited.contains(f.0 as usize), |g: GlobalId| seen.contains(&g));
+                work.extend(behind.reached(called, taken).filter(|a| !called(*a)).map(Sym::Func));
+                if !work.is_empty() {
+                    continue;
+                }
+                if !behind.is_all_used(called, taken) {
+                    return None;
+                }
                 break;
             }
             wave.iter().for_each(|f| cx.queue.push(*f));
             made.extend(run_queue(&cx));
-            if !cx.diags.get_mut().unwrap().is_empty() {
+            if !cx.diags.get_mut().unwrap().is_empty() || cx.t.behind.get_mut().unwrap().count() != known_behind {
                 return None;
             }
             for f in &wave {

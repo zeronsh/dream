@@ -1,9 +1,12 @@
+mod behind;
+mod boxes;
 mod call;
 mod capture;
 mod effects;
 mod exhaust;
 mod expr;
 mod finish;
+mod indexed;
 mod jump;
 mod lend;
 mod method;
@@ -131,6 +134,9 @@ pub struct Fcx<'a> {
     handler_value: ast::ExprId,
     asserting: bool,
     singles: dream_base::FxHashMap<ExprId, u32>,
+    looked_at: Vec<LocalId>,
+    gathered: (ast::ExprId, Ty),
+    items_wanted: Ty,
     s: Scratch<'a>,
     undo: Vec<(Symbol, u32)>,
     diags: Vec<Diag>,
@@ -151,6 +157,8 @@ pub struct Fcx<'a> {
     places: places::Places,
     repeated: Vec<ExprId>,
     given_to_c: Vec<(ExprId, bool)>,
+    by_index: Vec<(ExprId, Ty)>,
+    by_lending: Vec<ExprId>,
     lends: bool,
     views_in_arms: Vec<ExprId>,
     handlers: Vec<DefId>,
@@ -247,6 +255,9 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         closure_parents: vec![],
         in_place: vec![],
         singles: Default::default(),
+        looked_at: vec![],
+        gathered: (ast::ExprId::NONE, NO),
+        items_wanted: NO,
         closure_ranges: vec![],
         undo: std::mem::take(&mut s.undo),
         diags: vec![],
@@ -269,6 +280,8 @@ fn start<'a>(cx: &'a Cx<'a>, owner: DefId, src: Src, generics: &'a Generics, sel
         places: Default::default(),
         repeated: vec![],
         given_to_c: vec![],
+        by_index: vec![],
+        by_lending: vec![],
         lends: false,
         views_in_arms: vec![],
         s,
@@ -366,7 +379,7 @@ impl<'a> Fcx<'a> {
         let end = |t: ast::TyId, name: Span| if t.is_some() { self.ast.tys[t].span } else { name };
         let filled = self.ast.params[d.params].iter().zip(0..).filter(|(p, _)| p.mode == ast::Mode::Mut);
         self.body.sinks = filled.map(|(p, into)| SinkAt { into, at: crate::from::sink_at(self.ast, end(p.ty, p.name.span), p.from) }).collect();
-        if !d.from.is_empty() {
+        if d.ret.is_some() {
             self.body.sinks.push(SinkAt { into: Origin::RESULT, at: crate::from::sink_at(self.ast, end(d.ret, Span::NONE), d.from) });
         }
         let v = if sig.flavor == FnFlavor::Ghost { self.in_spec(true, |f| f.function_body(d.body, ret)) } else { self.function_body(d.body, ret) };
@@ -633,7 +646,7 @@ impl<'a> Fcx<'a> {
         let mut d = Diag::error("E0200", span, format!("expected {}, found {}", self.quoted(w), self.quoted(g)));
         if self.quoted(w) == self.quoted(g) {
             let (p, packages) = (&self.cx.p, &self.cx.sm.packages);
-            let whole = |t: Ty| t.display(&|d| if d.is_none() { "start".into() } else { p.path(d) });
+            let whole = |t: Ty| t.display(&|d: DefId| if d.is_none() { "start".into() } else { p.path(d) });
             d.msg = format!("expected `{}`, found `{}`", whole(w), whole(g));
             let from = |t: Ty| {
                 let mut found = vec![];
@@ -686,6 +699,9 @@ impl<'a> Fcx<'a> {
             (_, TyKind::Adt(o, args)) if o == lang.result && args[0] == w => d = d.note("handle the error with `?`, `catch` or `else`"),
             (TyKind::Adt(o, _), TyKind::Str) if o == lang.string => d = d.note("a `String` owns its text; build one from the `str`").insert_after(span, ".to_string()"),
             (TyKind::Adt(o, _), TyKind::Opaque(..)) if o == lang.vec => d = d.note("an iterator makes its items when they are asked for; `.collect()` puts them into a `Vec`").insert_after(span, ".collect()"),
+            (TyKind::Adt(o, _), TyKind::Adt(found, _)) if o != found && found == lang.vec && let Some((items, maker)) = self.made_from_items(span, w) => {
+                d = d.note(format!("`.collect()` makes a `Vec`; from an iterator `{maker}` makes this")).replace(span, format!("{maker}({items})"));
+            }
             (TyKind::Str, _) if g.is_numeric() || g == Ty::CHAR || self.s.infer.kind(g).is_some() => {
                 let text = self.cx.sm.text(span);
                 d = d.note("put the value into a string");
@@ -710,6 +726,12 @@ impl<'a> Fcx<'a> {
         self.diags.push(d);
     }
 
+    fn made_from_items(&self, span: Span, want: Ty) -> Option<(&str, String)> {
+        let items = self.cx.sm.text(span).strip_suffix(".collect()")?;
+        let head = head_key(want)?;
+        let maker = ["from_iter", "from_chars"].into_iter().find(|n| self.cx.inherent.contains_key(&(head, Symbol::intern(n))))?;
+        Some((items, format!("{}.{maker}", self.cx.name(want.as_adt()?.0))))
+    }
     fn with_cast(&self, d: Diag, span: Span, to: Ty) -> Diag {
         let text = self.cx.sm.text(span);
         if text.is_empty() || text.contains('\n') {
@@ -766,12 +788,36 @@ impl<'a> Fcx<'a> {
         if from == Ty::NEVER {
             return self.push(ExprKind::Coerce(Coercion::NeverToAny, e), to, span);
         }
+        if let TyKind::MutRef(t) = to.kind()
+            && from != Ty::ERROR
+        {
+            let mut e = self.to_change(e);
+            let inside = self.s.infer.shallow(t);
+            if self.in_a_box(inside).is_none() && !matches!(inside.kind(), TyKind::Infer(_)) {
+                e = self.opened(e, Mode::Mut);
+            }
+            return self.lend_as_result(e, t, to, span);
+        }
         if to == Ty::ERROR || from == Ty::ERROR {
             return e;
         }
         let source = self.see_through(from);
         let target = if let TyKind::View(x) = to.kind() { self.s.infer.shallow(x) } else { to };
         let (vec, string) = (self.cx.lang.vec, self.cx.lang.string);
+        if let TyKind::Any(_) = target.kind()
+            && self.in_a_box(source).is_some()
+        {
+            let inside = self.opened(e, if read || target != to { Mode::Read } else { Mode::Move });
+            return self.convert(inside, to, read);
+        }
+        if let TyKind::Any(any) = target.kind()
+            && let Some(v) = self.put_behind(e, source, any, if read || target != to { Mode::Read } else { Mode::Move })
+        {
+            return v;
+        }
+        if let Some(v) = self.boxed(e, source, to, read) {
+            return v;
+        }
         match (source.kind(), target.kind()) {
             (TyKind::Adt(d, args), TyKind::Slice(x)) if d == vec => {
                 if self.s.infer.unify(args[0], x) {
@@ -815,6 +861,90 @@ impl<'a> Fcx<'a> {
         }
         self.mismatch(span, to, from);
         self.error(span)
+    }
+    pub fn put_behind(&mut self, e: ExprId, source: Ty, any: Tys, how: Mode) -> Option<ExprId> {
+        let span = self.span_of(e);
+        let source = self.normalize(source);
+        if matches!(source.kind(), TyKind::Infer(_)) && self.s.infer.kind(source) == Some(Kind::Any) {
+            return None;
+        }
+        let to = Ty::new(TyKind::Any(any));
+        let from_view = matches!(self.shallow_ty(e).kind(), TyKind::View(_));
+        if from_view && how != Mode::Read || matches!(source.kind(), TyKind::Any(_)) && (source == to || self.s.infer.unify(source, to)) {
+            return None;
+        }
+        if !crate::any::widens(source, to) {
+            let asked: Vec<(TraitRef, Vec<(Symbol, Ty)>)> = crate::any::meets(&self.cx.p, any).collect();
+            let known = self.diags.len();
+            for (t, is) in asked {
+                self.require(source, t, span);
+                if self.diags.len() > known {
+                    return Some(self.error(span));
+                }
+                for (name, want) in is {
+                    let of = Ty::new(TyKind::Assoc { of: source, trait_: t.def, args: t.args, name });
+                    self.require_same(of, TraitRef { def: self.cx.lang.is, args: intern_tys(&[want]) }, span);
+                }
+            }
+            if how == Mode::Move {
+                self.use_service(Ty::new(TyKind::Service(self.cx.lang.alloc, &[])), span, None);
+            }
+        }
+        Some(match how {
+            Mode::Read => self.push(ExprKind::Coerce(Coercion::Behind, e), Ty::view(to), span),
+            Mode::Mut => self.push(ExprKind::Coerce(Coercion::Behind, e), to, span),
+            Mode::Move => self.push(ExprKind::Coerce(Coercion::Boxed, e), to, span),
+        })
+    }
+    fn lend_as_result(&mut self, e: ExprId, t: Ty, to: Ty, span: Span) -> ExprId {
+        let lent = self.lent_by_call(e);
+        if let TyKind::Any(any) = t.kind()
+            && t.is_lent_behind()
+            && self.shallow_ty(lent) != to
+        {
+            let place = if let TyKind::MutRef(x) = self.shallow_ty(e).kind() { self.push(ExprKind::Coerce(Coercion::Through, e), x, span) } else { e };
+            if !self.names_a_place(place) {
+                return self.has_no_place(t, span);
+            }
+            let source = self.shallow_ty(place);
+            let v = self.put_behind(place, source, any, Mode::Mut).unwrap_or(place);
+            return if self.shallow_ty(v) == Ty::ERROR { v } else { self.push(ExprKind::Coerce(Coercion::ToMut, v), to, span) };
+        }
+        if lent != e || matches!(self.shallow_ty(e).kind(), TyKind::MutRef(_)) {
+            if !self.s.infer.unify(self.shallow_ty(lent), to) {
+                self.mismatch(span, to, self.shallow_ty(lent));
+            }
+            return lent;
+        }
+        let v = self.coerce(e, t);
+        if self.shallow_ty(v) == Ty::ERROR {
+            return v;
+        }
+        if !self.names_a_place(v) {
+            return self.has_no_place(t, span);
+        }
+        self.push(ExprKind::Coerce(Coercion::ToMut, v), to, span)
+    }
+    fn has_no_place(&mut self, t: Ty, span: Span) -> ExprId {
+        self.diags.push(Diag::error("E0208", span, format!("`mut {}` is a place that stays: a parameter, a variable or a part of one", self.show(t))).note("a value that is made here has no place that could be handed on: give it as it is, without `mut`"));
+        self.error(span)
+    }
+    pub fn lies_in_a_given_place(&self, mut e: ExprId) -> bool {
+        loop {
+            if let TyKind::MutRef(_) = self.shallow_ty(e).kind() {
+                return true;
+            }
+            e = match self.body.exprs[e].kind {
+                ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } | ExprKind::Coerce(_, b) => b,
+                _ => return false,
+            };
+        }
+    }
+    pub fn names_a_place(&self, mut e: ExprId) -> bool {
+        while let ExprKind::Field(b, _) | ExprKind::Index(b, _) | ExprKind::Slice { base: b, .. } | ExprKind::Coerce(Coercion::VecToSlice | Coercion::ArrayToSlice, b) = self.body.exprs[e].kind {
+            e = b;
+        }
+        matches!(self.body.exprs[e].kind, ExprKind::Local(_) | ExprKind::Coerce(Coercion::Through, _) | ExprKind::Intrinsic { .. })
     }
     pub fn see_through(&self, t: Ty) -> Ty {
         match t.kind() {

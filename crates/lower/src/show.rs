@@ -141,7 +141,7 @@ impl Shower<'_> {
                 let at = if inner.ssa { at } else { self.word(at)? };
                 self.value(inner, at, depth, out)?;
             }
-            TyKind::MutRef(t) if matches!(t.kind(), TyKind::Slice(_)) => self.value(self.cx.layout(t), at, depth, out)?,
+            TyKind::MutRef(t) if t.lies_apart() => self.value(self.cx.layout(t), at, depth, out)?,
             TyKind::MutRef(t) => self.value(self.cx.layout(t), self.word(at)?, depth, out)?,
             TyKind::Ptr(_) => *out += &format!("0x{:x}", self.word(at)?),
             TyKind::Tuple(_) => {

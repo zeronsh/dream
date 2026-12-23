@@ -1,0 +1,7 @@
+fn main() needs Out, Alloc {
+    let words = ["a".to_string(), "b".to_string()]
+    let w: view String = words[0]
+    Out.println("{"abc".contains(w)} {"abc".find(words[1]):?} {"a-b".split(w).count()} {"abc".starts_with(w)}")
+    let k: Map<str, i64> = Map.new()
+    Out.println("{k.get(w):?}")
+}

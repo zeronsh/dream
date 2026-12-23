@@ -31,7 +31,7 @@ error[E0112]: `A` has no field or method `z`
 35 | fn five(a: A) -> u64 { a.z }
    |                          ^
 
-error[E0104]: `@lends` takes the name of a method that lends what the value holds, and if wanted a text for who tries to change it, as in `@lends(inside, "use `set`")`
+error[E0104]: `@lends` takes the name of a method that lends what the value holds, and if wanted one that lends it to be changed, as in `@lends(get, get_mut)`, or a text for who tries to change it, as in `@lends(inside, "use `set`")`
   --> tests/fail/what_a_type_lends.dream:37:1
    |
 37 | @lends(1)

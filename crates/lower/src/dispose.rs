@@ -1,16 +1,14 @@
 use crate::call::Operand;
-use crate::cx::{InstKey, Part, Returning};
+use crate::cx::Returning;
 use crate::fx::*;
 use crate::layout::{Kind, Lay};
 use crate::scan::Until;
 use crate::ssa::*;
 use crate::turns::Owns;
 use dream_borrow::Homes;
-use dream_ir::{Callee as Target, Cc, Hint, Inst, Mem, Type, Value};
+use dream_ir::{Hint, Type};
 use dream_thir::*;
 use std::sync::Arc;
-
-const LEAST_ADDRESS: i64 = 4096;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn frees_all(&self) -> bool {
@@ -347,7 +345,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
     pub fn held_by_condition(&mut self, cond: ExprId) -> Vec<LocalId> {
         match self.kind(cond) {
-            ExprKind::Is(_, pat) => self.dying(pat),
+            ExprKind::Is(_, _, pat) => self.dying(pat),
             ExprKind::Logic(LogicOp::And, x, y) => {
                 let mut held = self.held_by_condition(x);
                 held.extend(self.held_by_condition(y));
@@ -426,6 +424,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let lang = &self.cx.lang;
         match lay.ty.kind() {
+            TyKind::Any(_) | TyKind::Fn(_) => self.hand_to(lang.dispose_apart, intern_tys(&[lay.ty]), place, lay),
             TyKind::Tuple(_) => self.dispose_fields(place, lay),
             TyKind::Array(x, n) => {
                 let slice = self.lay(Ty::slice(x));
@@ -433,10 +432,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let (at, n) = (self.pointer(at), self.b.size(n.as_const().unwrap_or(0) as i64));
                 self.hand_to(lang.slice_dispose, intern_tys(&[x]), Place::Val(Vals::of(&[at, n])), slice);
             }
-            TyKind::Fn(f) if f.kind == FnKind::Owned => self.dispose_callback(place, lay),
             TyKind::Adt(d, args) => {
                 let is_flat = args.iter().all(|t| self.cx.owns(*t) == Owns::Nothing);
-                let whole = [(lang.vec, lang.vec_drop, lang.vec_dispose), (lang.map, lang.map_drop, lang.map_dispose), (lang.deque, lang.deque_drop, lang.deque_dispose)];
+                let whole = [(lang.vec, lang.vec_drop, lang.vec_dispose), (lang.map, lang.map_drop, lang.map_dispose), (lang.deque, lang.deque_drop, lang.deque_dispose), (lang.boxed, lang.box_drop, lang.box_dispose)];
                 if let Some((_, drop, dispose)) = whole.into_iter().find(|w| w.0 == d) {
                     return self.hand_to(if is_flat { drop } else { dispose }, args, place, lay);
                 }
@@ -455,64 +453,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => {}
         }
     }
-    pub fn allocate_owned(&mut self, disposal: InstKey, l: Lay) -> Value {
-        let l = self.solid(l);
-        let (before, align) = self.before_captures(l);
-        let whole = self.allocate_bytes(before + l.size, align);
-        if self.b.dead() {
-            return whole;
-        }
-        let (f, _) = self.cx.inst(disposal);
-        let code = self.b.ins(Inst::FuncAddr(f));
-        let word = self.b.pointer();
-        self.b.store(code, whole, before as i32 - word.bytes() as i32, Mem::natural(word));
-        self.pointer(Addr::ptr(whole).add(before as u32))
-    }
-    fn before_captures(&self, l: Lay) -> (u64, u32) {
-        let align = l.align.max(self.b.pointer().bytes());
-        (align as u64, align)
-    }
-    fn dispose_callback(&mut self, place: Place, lay: Lay) {
-        let captures = self.read(place, lay)[1];
-        let at = self.b.number_of(captures);
-        let least = self.b.iconst(self.b.word(), LEAST_ADDRESS);
-        let (yes, after) = (self.b.join(0), self.b.join(0));
-        let is_kept = self.b.cmp(Cc::Ult, at, least);
-        self.b.branch(is_kept, after, yes, Hint::None);
-        self.b.seal(yes);
-        let word = self.b.pointer();
-        let code = self.b.load(word, captures, -(word.bytes() as i32), Mem::natural(word));
-        let key = InstKey { def: DefId::NONE, part: Part::Disposal(0), args: &[] };
-        let abi = crate::abi::of(self.cx, key);
-        let sig = self.local_sig(&abi.sig);
-        let heap = self.env_find(self.cx.heap_record().0).addr;
-        let mut given = vec![captures];
-        given.extend(heap.map(|a| self.pointer(a)));
-        if abi.handlers[0].at == Some(0) {
-            given.reverse();
-        }
-        self.b.call(Target::Indirect(code, sig), &given, &[]);
-        self.b.goto(after, &[]);
-        self.b.seal(after);
-    }
-    pub fn disposal(&mut self, key: InstKey, id: u32) {
-        let env = self.handler_params();
-        let frame = self.part_frame(key.def, key.args);
-        self.go(frame);
-        self.frames[self.fr].env = env;
-        let held = self.cx.held_in_closure(key.def, id, key.args);
-        self.frames[self.fr].held.borrow_mut().extend(held);
-        let l = self.lay(Ty::new(TyKind::Closure(key.def, id, key.args)));
-        let captures = self.b.param(self.abi.params[0].at as usize);
-        for i in 0..self.body().closures[ClosureId(id)].captures.len() as u32 {
-            let (place, lay) = self.field(Place::Mem(Addr::ptr(captures)), l, i);
+    pub fn dispose_captures(&mut self, place: Place, lay: Lay) {
+        let TyKind::Closure(d, id, _) = lay.ty.kind() else { return };
+        let captures = &self.cx.bodies.body(d).unwrap().closures[ClosureId(id)].captures;
+        for (k, _) in captures.iter().enumerate().filter(|(_, c)| c.mode == Mode::Move && !c.ghost) {
+            let (place, lay) = self.field(place, lay, k as u32);
             self.dispose(place, lay);
         }
-        let l = self.solid(l);
-        let (before, align) = self.before_captures(l);
-        let whole = self.pointer(Addr { off: -(before as i32), ..Addr::ptr(captures) });
-        self.free_bytes(whole, before + l.size, align);
-        self.b.ret(&[]);
     }
     fn dispose_fields(&mut self, place: Place, lay: Lay) {
         for k in 0..lay.fields().len() as u32 {

@@ -1,0 +1,58 @@
+trait Weigh { fn weight(self) -> u64 }
+struct Load { left: u64, name: String }
+impl Weigh for Load { fn weight(self) -> u64 { self.left } }
+impl Weigh for str { fn weight(self) -> u64 { self.len as u64 } }
+
+struct Heap<T> { items: Vec<T>, moves: u64 }
+impl<T: Weigh> Heap<T> {
+    fn put(mut self, move item: T)
+        needs Alloc
+    {
+        self.items.push(move item)
+        var at = self.items.len - 1
+        while at > 0 {
+            let up = (at - 1) / 2
+            if self.items[up].weight() >= self.items[at].weight() { break }
+            self.items.swap(up, at)
+            self.moves += 1
+            at = up
+        }
+    }
+}
+
+fn behind_the_last<T>(mut items: Vec<T>, move item: T)
+    needs Alloc
+{
+    let last = items.pop()
+    items.push(move item)
+    if move last is Some(x) { items.push(move x) }
+}
+fn turned<T>(mut items: Vec<T>, move item: T)
+    needs Alloc
+{
+    items.push(move item)
+    let first = items.remove(0)
+    items.push(move first)
+    let second = items.swap_remove(0)
+    items.push(move second)
+    let last = items.pop() else { return }
+    items.push(replace(mut items[0], move last))
+    items.reverse()
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var heap: Heap<Load> = Heap { items: [], moves: 0 }
+    for i in 0..6u64 { heap.put(Load { left: i * 7 % 5, name: "load {i}" }) }
+    for x in heap.items { Out.print("{x.name}:{x.left} ") }
+    Out.println("{heap.moves}")
+    var words: Heap<str> = Heap { items: [], moves: 0 }
+    for w in "a list of several words".split(" ") { words.put(w) }
+    Out.println("{words.items:?}")
+    var all: Vec<String> = ["one".to_string(), "two".to_string()]
+    behind_the_last(mut all, "three".to_string())
+    Out.println("{all:?}")
+    turned(mut all, "four".to_string())
+    Out.println("{all:?}")
+}

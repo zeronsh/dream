@@ -3,6 +3,6 @@ error[E0110]: there is no type `any` in scope
   |
 1 | fn show(x: any) {}
   |            ^^^
-  = every value has a known type: use a type parameter `fn name<T>(x: T)`, or an `enum` for a few kinds
+  = a value of any type that has a trait is written `any Trait`; a function for all types takes a type parameter, `fn name<T>(x: T)`, and an `enum` lists a few kinds
 
 1 error; `dream explain E0110` tells more

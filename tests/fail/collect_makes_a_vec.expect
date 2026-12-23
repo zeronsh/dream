@@ -1,0 +1,17 @@
+error[E0200]: expected `Map<str, usize>`, found `Vec<(str, usize)>`
+ --> tests/fail/collect_makes_a_vec.dream:1:69
+  |
+1 | fn counts(words: [str]) -> Map<str, usize> from words needs Alloc { words.iter().map(|w| (w, w.len)).collect() }
+  |                                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = `.collect()` makes a `Vec`; from an iterator `Map.from_iter` makes this
+  = try: fn counts(words: [str]) -> Map<str, usize> from words needs Alloc { Map.from_iter(words.iter().map(|w| (w, w.len))) }
+
+error[E0200]: expected `String`, found `Vec<char>`
+ --> tests/fail/collect_makes_a_vec.dream:3:21
+  |
+3 |     let s: String = "abc".chars().collect()
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^
+  = `.collect()` makes a `Vec`; from an iterator `String.from_chars` makes this
+  = try: let s: String = String.from_chars("abc".chars())
+
+2 errors; `dream explain E0200` tells more

@@ -2,6 +2,7 @@ use crate::{Class, Mark, Modifiers};
 use dream_ast::token::{Token, TokenKind};
 use dream_ast::TokenKind::*;
 use dream_base::{FxHashSet, Symbol, sym};
+use dream_parse::word;
 use dream_sema::PRIMITIVES;
 
 const LONGEST_CLAUSE: usize = 32;
@@ -76,7 +77,7 @@ fn name(before: &[Token], t: Token, after: &[Token]) -> Mark {
     let kind = |i: usize| after.get(i).map_or(Eof, |t| t.kind);
     let previous = before.last().map_or(Eof, |t| t.kind);
     let guess = shape(t.sym());
-    let is_quoted = matches!((t.sym(), kind(0)), (sym::ONCE | sym::STATIC, KwFn) | (sym::VIEW | sym::BECOME, Ident)) && !after[0].nl;
+    let is_quoted = matches!((t.sym(), kind(0)), (sym::ONCE | sym::STATIC, KwFn) | (sym::VIEW | sym::BECOME | word::ANY | sym::COMES_FROM, Ident)) && !after[0].nl;
     let is_clause = t.sym() == sym::COMES_FROM && kind(0) == LParen && after[0].ws && !after[0].nl;
     if is_quoted || is_clause || is_word_of_c(before, t.sym(), after) {
         return Class::Keyword.into();

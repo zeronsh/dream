@@ -1,0 +1,24 @@
+trait Value { fn n(self) -> i64 }
+struct Number { k: i64 }
+impl Value for Number { fn n(self) -> i64 { self.k } }
+struct Held { parts: Vec<any Value>, one: Number }
+impl Held {
+    fn first(mut self) -> mut any Value from self { self.parts[0] }
+    fn one(mut self) -> Option<mut any Value> from self { Some(mut self.one) }
+}
+
+fn main() needs Out, Alloc {
+    var h = Held { parts: [Number { k: 1 }], one: Number { k: 2 } }
+    let a = mut h.first()
+    h.parts.clear()
+    Out.println("{a.n()}")
+    let b = h.one()
+    h.one = Number { k: 3 }
+    if b is Some(x) { Out.println("{x.n()}") }
+    var kept: Option<mut any Value> = None
+    if h.one.k == 3 {
+        var short = Number { k: 4 }
+        kept = Some(mut short)
+    }
+    if kept is Some(x) { Out.println("{x.n()}") }
+}

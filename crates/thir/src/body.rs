@@ -156,6 +156,10 @@ pub enum Coercion {
     Reveal,
     ToGhost,
     FromGhost,
+    Behind,
+    Boxed,
+    ToMut,
+    Through,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -178,7 +182,7 @@ pub enum ExprKind {
     Logic(LogicOp, ExprId, ExprId),
     Cast(ExprId),
     Coerce(Coercion, ExprId),
-    Is(ExprId, PatId),
+    Is(ExprId, Mode, PatId),
     Field(ExprId, u32),
     Len(ExprId),
     Index(ExprId, ExprId),
@@ -262,9 +266,11 @@ pub struct Closure {
     pub moves: bool,
     pub params: Vec<ClosureParam>,
     pub captures: Vec<Capture>,
+    pub copies: Vec<(PatId, ExprId)>,
     pub body: ExprId,
     pub ret: Ty,
     pub needs: Vec<Ty>,
+    pub given: Vec<(Ty, LocalId)>,
     pub fails: Vec<Ty>,
     pub from: Vec<Origin>,
 }

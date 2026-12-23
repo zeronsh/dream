@@ -6,6 +6,7 @@ use std.intrinsics.{
     zeroed
 }
 use std.mem.Plain
+use std.memory.ready
 use std.num.Int
 use std.option.Option
 use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering, min}
@@ -29,12 +30,24 @@ impl<T> [T] {
         if index < self.len { Some(self[index]) } else { None }
     }
     @inline
+    pub fn at_mut(mut self, index: usize) -> Option<mut T> {
+        if index < self.len { Some(mut self[index]) } else { None }
+    }
+    @inline
     pub fn first(self) -> Option<view T> {
         self.at(0)
     }
     @inline
+    pub fn first_mut(mut self) -> Option<mut T> {
+        self.at_mut(0)
+    }
+    @inline
     pub fn last(self) -> Option<view T> {
         if self.len == 0 { None } else { Some(self[self.len - 1]) }
+    }
+    @inline
+    pub fn last_mut(mut self) -> Option<mut T> {
+        if self.len == 0 { None } else { Some(mut self[self.len - 1]) }
     }
     pub fn split_first(self) -> Option<(view T, [T])> {
         if self.len == 0 { None } else { Some((self[0], self[1..])) }
@@ -44,6 +57,10 @@ impl<T> [T] {
     }
     pub fn iter(self) -> Iter<view T> {
         for x in self { yield x }
+    }
+    @inline
+    pub fn iter_mut(mut self) -> Iter<mut T> {
+        for mut x in mut self { yield x }
     }
     pub fn rev(self) -> Iter<view T> {
         var i = self.len
@@ -81,11 +98,18 @@ impl<T> [T] {
         (self[..index], self[index..])
     }
     @inline
-    pub fn split_change<R>(mut self, index: usize, f: once fn(mut [T], mut [T]) -> R) -> R
+    pub fn split_at_mut(mut self, index: usize) -> (mut [T], mut [T])
         requires index <= self.len
     {
         let p = slice_ptr(self)
-        f(mut mut_slice_from_raw(p, index), mut mut_slice_from_raw(p.add(index), self.len - index))
+        (mut mut_slice_from_raw(p, index), mut mut_slice_from_raw(p.add(index), self.len - index))
+    }
+    @inline
+    pub fn split_change<R>(mut self, index: usize, f: once fn(mut [T], mut [T]) -> R) -> R
+        requires index <= self.len
+    {
+        let (mut low, mut high) = self.split_at_mut(index)
+        f(mut low, mut high)
     }
     pub fn split_by(self, separates: fn(T) -> bool) -> Iter<[T]> {
         var start = 0usize
@@ -216,6 +240,7 @@ impl<T> [T] {
     }
     @inline
     @checked
+    @never_loses("T")
     pub fn swap(mut self, i: usize, j: usize)
         requires i < self.len
         requires j < self.len
@@ -376,6 +401,18 @@ impl<T: Hash> Hash for [T] {
     fn hash(self, mut h: Hasher) {
         h.word(self.len as u64)
         T.hash_all(self, mut h)
+    }
+}
+
+impl<T, const N: usize> [T; N] {
+    @never_loses("T")
+    pub fn into_iter(move self) -> Iter<T> {
+        let p = slice_ptr(self)
+        for i in 0..N
+            invariant ready(p.add(i), N -% i)
+        {
+            yield p.add(i).load()
+        }
     }
 }
 

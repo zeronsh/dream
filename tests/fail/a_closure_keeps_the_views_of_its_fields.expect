@@ -1,0 +1,42 @@
+error[E0504]: the result would point into `text`, which ends here
+  --> tests/fail/a_closure_keeps_the_views_of_its_fields.dream:11:10
+   |
+ 9 |     let text = "abc".to_string()
+   |         ---- local variable
+10 |     let t = Tag { name: text, n: 1, all: [] }
+   |                         ---- borrowed here
+11 |     move || t.name.len
+   |          ^^^^^^^^^^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0502]: `f` points into something that has changed
+  --> tests/fail/a_closure_keeps_the_views_of_its_fields.dream:21:19
+   |
+18 |     let t = Tag { name: text, n: 1, all: [] }
+   |                         ---- `f` points into `text` since here
+19 |     let f = keep(move || t.name.len)
+20 |     text.push_str("more")
+   |     ---- `push_str` may change `text` here
+21 |     Out.println("{f()}")
+   |                   ^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0517]: a `move` closure cannot change `t`, which it captured
+  --> tests/fail/a_closure_keeps_the_views_of_its_fields.dream:25:23
+   |
+24 |     var t = Tag { name: "a", n: 1, all: [] }
+   |         - captured from here
+25 |     let f = move || { t.n += 1; t.n }
+   |                       ^^^^^^^^
+   = stored callbacks may be called through read-only values: start with `var t = t` inside the closure for a fresh copy, or keep the state in a struct that is passed as `mut`
+
+error[E0500]: `t.n` was moved and can no longer be used
+  --> tests/fail/a_closure_keeps_the_views_of_its_fields.dream:26:25
+   |
+25 |     let f = move || { t.n += 1; t.n }
+   |                  -------------------- `t` moved here
+26 |     Out.println("{f()} {t.n}")
+   |                         ^^^
+   = pass `t` without `move` if the callee only reads it, or use `t.clone()` for a second copy
+
+4 errors; `dream explain E0504` tells more

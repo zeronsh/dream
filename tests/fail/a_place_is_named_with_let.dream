@@ -1,0 +1,12 @@
+struct Player { x: i64, y: i64 }
+
+fn step(mut players: Vec<Player>, i: usize)
+    requires i < players.len
+{
+    let mut p = mut players[i]
+    p.x += 1
+    let mut count = 0
+    count += 1
+}
+
+fn main() {}

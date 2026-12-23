@@ -1,0 +1,74 @@
+use std.io.Out
+use std.refs.{Key, Slots}
+struct Node { name: String, parent: Option<Key<Node>>, kids: Vec<Key<Node>>, size: i64 }
+struct Tree { nodes: Slots<Node> = Slots.new() }
+impl Tree {
+    fn add(mut self, name: str, parent: Option<Key<Node>>) -> Key<Node> needs Alloc {
+        let k = self.nodes.insert(Node { name: name.to_string(), parent, kids: [], size: 1 })
+        if parent is Some(p) { self.nodes[p].kids.push(k) }
+        k
+    }
+    fn grow(mut self, from: Key<Node>, by: i64) {
+        var at = Some(from)
+        while at is Some(k) {
+            self.nodes[k].size += by
+            at = self.nodes[k].parent
+        }
+    }
+}
+struct Grid { cells: Vec<i64>, w: usize }
+impl Index<(usize, usize)> for Grid {
+    type Item = i64
+    fn index(self, key: (usize, usize)) -> view i64 { self.cells[key.0 + key.1 * self.w] }
+}
+impl IndexMut<(usize, usize)> for Grid {
+    fn index_mut(mut self, key: (usize, usize)) -> mut i64 { self.cells[key.0 + key.1 * self.w] }
+}
+impl Index<usize> for Grid {
+    type Item = [i64]
+    fn index(self, key: usize) -> view [i64] { self.cells[key * self.w..key * self.w + self.w] }
+}
+struct V2 { x: i64, y: i64 }
+impl Add<V2> for V2 { fn add(self, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } } }
+fn total<M: Index<usize, Item = i64>>(m: M, n: usize) -> i64 { var s = 0; for i in 0..n { s += m[i] }; s }
+struct Line { v: Vec<i64> }
+impl Index<usize> for Line { type Item = i64
+    fn index(self, key: usize) -> view i64 { self.v[key] } }
+impl IndexMut<usize> for Line { 
+    fn index_mut(mut self, key: usize) -> mut i64 { self.v[key] } }
+fn double<M: IndexMut<usize, Item = i64>>(mut m: M, n: usize) { for i in 0..n { m[i] *= 2 } }
+fn main() needs Out, Alloc {
+    var t = Tree {}
+    let root = t.add("root", None)
+    let a = t.add("a", Some(root))
+    let b = t.add("b", Some(a))
+    t.grow(b, 5)
+    t.nodes[b].name.push_str("!")
+    let n = mut t.nodes[a]
+    n.size *= 2
+    n.name = "aa".to_string()
+    Out.println("{t.nodes[root].size} {t.nodes[a].size} {t.nodes[b].name} {t.nodes[a].name} {t.nodes[root].kids.len}")
+    for k in t.nodes[root].kids { Out.println("{t.nodes[k].name}") }
+    if t.nodes.get_mut(b) is Some(mut x) { x.size = 100 }
+    Out.println("{t.nodes[b].size}")
+    var g = Grid { cells: [0, 0, 0, 0, 0, 0], w: 3 }
+    g[(1, 1)] = 5
+    g[(1, 1)] += 2
+    g[(0, 0)] = g[(1, 1)] * 2
+    Out.println("{g.cells:?} {g[(1, 1)]} {g[1]:?}")
+    var l = Line { v: [1, 2, 3] }
+    double(mut l, 3)
+    Out.println("{total(l, 3)}")
+    var m: Map<String, i64> = Map.new()
+    for w in ["a", "b", "a", "c", "a"] { m.get_or_insert(w.to_string(), 0) += 1 }
+    if m.get_mut("b") is Some(mut x) { x += 10 }
+    Out.println("{m.get("a"):?} {m.get("b"):?}")
+    var lists: Map<i64, Vec<i64>> = Map.new()
+    for i in 0..10 { lists.get_or_insert(i % 3, []).push(i) }
+    Out.println("{lists.get(1):?}")
+    var vs = [V2 { x: 1, y: 2 }, V2 { x: 3, y: 4 }]
+    var at = 0usize
+    let next = |mut k: usize| { k += 1; k - 1 }
+    vs[next(mut at)] += V2 { x: 10, y: 10 }
+    Out.println("{vs[0].x} {vs[1].x} {at}")
+}

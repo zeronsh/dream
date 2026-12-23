@@ -1,0 +1,48 @@
+error[E0502]: `first` points into something that has changed
+  --> tests/fail/a_downcast_is_a_view.dream:10:5
+   |
+ 8 |     let Some(first) = all[0].downcast<Named>() else { return 0 }
+   |                       ------ `first` points into `all[0]` since here
+ 9 |     all.clear()
+   |     --- `clear` may change `all[0]` here
+10 |     first.name.len
+   |     ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0507]: `s` cannot be changed
+  --> tests/fail/a_downcast_is_a_view.dream:14:8
+   |
+13 | fn read_only(s: any Shape) {
+   |              - a plain parameter is read-only; declare it `mut s`
+14 |     if s.downcast_mut<Named>() is Some(mut n) { n.name.clear() }
+   |        ^
+
+error[E0502]: `n` points into something that has changed
+  --> tests/fail/a_downcast_is_a_view.dream:19:9
+   |
+18 |     if s.downcast_mut<Named>() is Some(mut n) && s.downcast_mut<Named>() is Some(mut m) {
+   |        -                                         - `downcast_mut` may change `s` here
+   |        |
+   |        `n` borrows `s` exclusively here
+19 |         n.name.clear()
+   |         ^^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0504]: the result would point into `s`, which ends here
+  --> tests/fail/a_downcast_is_a_view.dream:24:44
+   |
+24 | fn out(move s: any Shape) -> view Named? { s.downcast<Named>() }
+   |             -                              ^^^^^^^^^^^^^^^^^^^
+   |             |                              |
+   |             |                              borrowed here
+   |             owned by this function
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0240]: `str` does not implement `Owned`
+  --> tests/fail/a_downcast_is_a_view.dream:25:31
+   |
+25 | fn views<T>(x: T) -> bool { x.downcast<str>() is Some(_) }
+   |                               ^^^^^^^^
+   = `str` is a view; `String` owns its text
+
+5 errors; `dream explain E0502` tells more

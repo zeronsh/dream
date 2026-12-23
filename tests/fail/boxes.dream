@@ -1,0 +1,18 @@
+struct Node { value: i64, name: String, next: Box<Node>? }
+
+fn seen_after_it_is_gone(move b: Box<Node>) -> usize needs Alloc { let v: view Node = b; let n = b.unbox(); v.name.len }
+fn given_back(move b: Box<Node>) -> view Node { b }
+fn of_a_local_box() -> view String needs Alloc { let b: Box<Node> = Node { value: 1, name: "a".to_string(), next: None }; b.name }
+fn replaced_while_changed(mut b: Node) { if b.next is Some(mut n) { b.next = None; n.value = 2 } }
+fn only_lent(b: Node) { if b.next is Some(mut n) { n.value = 2 } }
+fn only_lent_box(b: Box<Node>) { b.value = 2 }
+fn moved_out(b: Box<Node>) -> Node needs Alloc { b.unbox() }
+fn twice(move b: Box<Node>) needs Alloc { let a = b.unbox(); let c = b.unbox() }
+fn swapped_with_its_own_part(mut b: Node) { if b.next is Some(mut n) { swap(mut b, mut n) } }
+fn seen_while_changed(mut b: Node) { let ends = || b.next is None; if b.next is Some(mut n) { n.value = if ends() { 1 } else { 2 } } }
+fn without_memory(v: i64) -> Box<i64> { v }
+fn of_an_arena() -> Box<i64> { provide Alloc = Arena.new(4096); let b: Box<i64> = 5; b }
+
+struct Endless { next: Endless? }
+
+fn main() {}

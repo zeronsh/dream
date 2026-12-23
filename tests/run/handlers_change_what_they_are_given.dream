@@ -1,0 +1,31 @@
+struct Graph { n: i64, words: Vec<String>, later: Vec<move fn(mut Graph)> }
+struct Named { name: str }
+struct Host { calls: Vec<move fn(mut Graph)>, g: Graph }
+impl Host {
+    fn fire(mut self) { for c in self.calls { c(mut self.g) } }
+    fn fire_on(self, mut g: Graph) { for c in self.calls { c(mut g) } }
+}
+fn fire(calls: Vec<move fn(mut Graph)>, mut g: Graph) { for c in calls { c(mut g) } }
+fn shorten(calls: Vec<move fn(mut Named)>, mut g: Named) { for c in calls { c(mut g) } }
+fn only(body: fn(mut g: Named from g), mut g: Named) { body(mut g) }
+fn graph() -> Graph { Graph { n: 1, words: [], later: [] } }
+fn main() needs Out, Alloc {
+    let k = 3
+    var calls: Vec<move fn(mut Graph)> = []
+    calls.push(move |mut g| g.n += k)
+    calls.push(move |mut g| g.words.push("word {g.n}".to_string()))
+    calls.push(move |mut g| g.later.push(move |mut g| g.n *= 10 + k))
+    var g = graph()
+    fire(calls, mut g)
+    fire(calls, mut g)
+    for c in take(mut g.later) { c(mut g) }
+    Out.println("{g.n} {g.words:?} {g.later.len}")
+    var h = Host { calls: move calls, g: graph() }
+    h.fire()
+    h.fire_on(mut g)
+    Out.println("{h.g.n} {g.n}")
+    var name = Named { name: "abcdef" }
+    shorten([move |mut n| n.name = n.name[1..], move |mut n| if n.name.len > 4 { n.name = "four" }], mut name)
+    only(|mut n| n.name = n.name[..2], mut name)
+    Out.println(name.name)
+}

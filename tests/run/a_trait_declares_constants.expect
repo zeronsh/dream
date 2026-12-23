@@ -1,0 +1,5 @@
+6 4 32 64 float number 128 64
+Two { a: 2, b: 6 } 64 512
+q 6 true false 65 15
+i32 f64 none 5
+4

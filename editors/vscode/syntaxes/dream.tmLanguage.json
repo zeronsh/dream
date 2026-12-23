@@ -330,6 +330,7 @@
         },
         { "match": "\\blike\\b(?= +[a-z_])(?! +(?:as|else|implies|in|is)\\b)", "name": "keyword.control.dream" },
         { "match": "\\bview\\b(?=\\s+[\\w(\\[])", "name": "keyword.control.dream" },
+        { "match": "\\bany\\b(?=\\s+[A-Z])", "name": "keyword.control.dream" },
         { "match": "\\bany\\b(?=\\s+[a-z_])(?!\\s+(?:as|in)\\b)", "name": "keyword.other.contract.dream" },
         {
           "match": "\\bforeign\\b(?=\\s+(?:\"|(?:fn|struct|enum|type|let)\\b|union\\s+\\w+\\s*\\{))",

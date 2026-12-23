@@ -16,6 +16,11 @@ const MMAP: i64 = 9;
 const MPROTECT: i64 = 10;
 const MUNMAP: i64 = 11;
 const IOCTL: i64 = 16;
+const FUTEX: i64 = 202;
+const WAIT_OR_WAKE: i64 = 1;
+const WAIT: i64 = 0;
+const CHANGED_BEFORE: i64 = -11;
+const TIME_IS_UP: i64 = -110;
 const PREAD: i64 = 17;
 const PWRITE: i64 = 18;
 const WRITEV: i64 = 20;
@@ -271,6 +276,13 @@ impl Host for Terminal {
             NANOSLEEP => {
                 let time = mem.read(a as u64, SIZE_OF_TIME as u64)?;
                 really(n, &[time.as_ptr() as i64])
+            }
+            FUTEX if b & WAIT_OR_WAKE != WAIT => 0,
+            FUTEX if mem.read(a as u64, 4)? != (c as u32).to_le_bytes() => CHANGED_BEFORE,
+            FUTEX if d != 0 => {
+                let time = mem.read(d as u64, SIZE_OF_TIME as u64)?;
+                really(NANOSLEEP, &[time.as_ptr() as i64]);
+                TIME_IS_UP
             }
             OPENAT => {
                 let name = path(mem, b)?;

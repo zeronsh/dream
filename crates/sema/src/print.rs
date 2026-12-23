@@ -301,13 +301,17 @@ impl Printer<'_> {
                     Coercion::NeverToAny => return self.expr(a),
                     Coercion::Subset => "widen",
                     Coercion::Closure => "own",
+                    Coercion::Behind => "behind",
+                    Coercion::Boxed => "boxed",
+                    Coercion::ToMut => "place",
+                    Coercion::Through => "through",
                     Coercion::Reveal => "iter",
                     Coercion::ToGhost => "ghost",
                     Coercion::FromGhost => return self.expr(a),
                 };
                 self.wrapped(n, a)
             }
-            ExprKind::Is(a, p) => {
+            ExprKind::Is(a, _, p) => {
                 self.o.push('(');
                 self.expr(a);
                 self.o += " is ";
@@ -552,8 +556,17 @@ impl Printer<'_> {
                     let cs: Vec<String> = c.captures.iter().map(|c| format!("{}{}", mode(c.mode), self.name(c.local))).collect();
                     let _ = write!(self.o, "[{}]", cs.join(", "));
                 }
+                for (pat, init) in &c.copies {
+                    self.o += " with ";
+                    self.pat(*pat);
+                    self.o += " = ";
+                    self.expr(*init);
+                }
                 if !c.needs.is_empty() {
                     let _ = write!(self.o, " needs {}", c.needs.iter().map(|t| self.p.ty_str(*t)).collect::<Vec<_>>().join(", "));
+                }
+                if !c.given.is_empty() {
+                    let _ = write!(self.o, " given {}", c.given.iter().map(|g| self.p.ty_str(g.0)).collect::<Vec<_>>().join(", "));
                 }
                 if !c.fails.is_empty() {
                     let _ = write!(self.o, " fails {}", c.fails.iter().map(|t| self.p.ty_str(*t)).collect::<Vec<_>>().join(", "));

@@ -338,7 +338,10 @@ fn rejects_ownership_modes() {
 fn rejects_traits_and_impls() {
     reject(&[
         ("trait T { fn a(self) }\nstruct S {}\nimpl T for S {}", &[("E0236", 3, "`a`")]),
-        ("trait T { const N: u32\n fn a(self) }\nstruct S {}\nimpl T for S { const N: u32 = 1\n fn a(self) {} }", &[("E0225", 1, "cannot declare constants"), ("E0225", 4, "cannot define constants")]),
+        ("trait T { const N: u32\n fn a(self) }\nstruct S {}\nimpl T for S { const N: u32 = 1\n fn a(self) {} }", &[]),
+        ("trait T { fn a(self) }\nstruct S {}\nimpl T for S { const N: u32 = 1\n fn a(self) {} }", &[("E0225", 3, "declares no constants")]),
+        ("trait T { const N: u32\n const M: u32 }\nstruct S {}\nimpl T for S { const N: u8 = 1 }", &[("E0236", 4, "`const M`"), ("E0238", 4, "declared as `u32`")]),
+        ("service C { const N: u32 }", &[("E0225", 1, "only functions")]),
         ("service C { fn now(mut self) -> u64 }\nstruct F {}\nimpl C for F { fn now(mut self) -> u64 { 1 } }", &[("E0229", 1, "take no `self`")]),
         ("struct S {}\nfn f(a: Vec<S>, b: Vec<S>) -> bool { a == b }", &[("E0240", 2, "does not implement `Eq`")]),
         ("trait T { fn a(self) }\nstruct S {}\nimpl T for S { fn a(self) {}\n fn b(self) {} }", &[("E0237", 4, "`b`")]),
@@ -369,7 +372,7 @@ fn rejects_specifications_that_change_things() {
         ("law l { any n: usize\n n == n }\nfn f(n: usize) { var n = n\n assert n == n by l({ n = 3\n n }) }", "assignment"),
         ("fn f(move v: V) { assert eat(move v) }", "a `move`"),
         ("fn f(move v: V) { assert { let w = move v\n w.x.len == 0 } }", "a `move`"),
-        ("fn f(move v: V) needs Alloc { assert (move || v.x.len == 0)() }", "takes ownership"),
+        ("fn f(move v: V) needs Alloc { assert (move || v.x.is_empty())() }", "takes ownership"),
         ("fn f(n: usize) { var n = n\n let c = || { n += 1\n n }\n assert c() == 1 }", "closure that changes"),
         ("fn f(n: usize) { var n = n\n assert (|| { n += 1\n n })() == 1 }", "assignment"),
         ("fn f(xs: [i64]) needs Alloc { var v = xs.to_vec()\n assert v.pop() is None }", "changes its argument"),

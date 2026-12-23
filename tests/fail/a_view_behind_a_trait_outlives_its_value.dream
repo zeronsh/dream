@@ -1,0 +1,26 @@
+trait Shape {
+    fn area(self) -> f64
+}
+
+struct Sq { a: f64 }
+
+impl Shape for Sq {
+    fn area(self) -> f64 { self.a }
+}
+
+fn lent(s: view Sq) -> view any Shape { s }
+
+fn main()
+    needs Out, Alloc
+{
+    var list: Vec<view any Shape> = []
+    {
+        let c = Sq { a: 3.0 }
+        list.push(c)
+    }
+    Out.println("{list.len}")
+    var w = Sq { a: 1.0 }
+    let seen: view any Shape = w
+    w.a = 5.0
+    Out.println("{seen.area()}")
+}

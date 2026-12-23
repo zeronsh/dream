@@ -1,0 +1,101 @@
+use std.io.Out
+use std.types.{Downcast, TypeId}
+
+trait Shape { fn area(self) -> f64 }
+
+@derive(Debug)
+struct Circle { r: f64 }
+
+@derive(Debug)
+struct Named { name: String, w: f64 }
+
+struct Point {}
+impl Shape for Circle { fn area(self) -> f64 { 3.0 * self.r * self.r } }
+impl Shape for Named { fn area(self) -> f64 { self.w } }
+impl Shape for Point { fn area(self) -> f64 { 0.0 } }
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var all: Vec<any Shape> = [Circle { r: 1.0 }, Named { name: "n".to_string(), w: 4.0 }, Point {}]
+    for s in all {
+        Out.println("{s.downcast<Circle>():?} {s.downcast<Named>():?} {s.downcast<Point>() is Some(_)} {s.type_id() == TypeId.of<Circle>()}")
+    }
+    for mut s in mut all {
+        if s.downcast_mut<Named>() is Some(mut n) {
+            n.name.push('!')
+            n.w += 1.0
+        }
+    }
+    let last = all.pop() else { return }
+    expect_point(move last)
+    let named = all.pop() else { return }
+    match (move named).downcast_into<Circle>() {
+        Ok(_) => Out.println("?")
+        Err(other) => match (move other).downcast_into<Named>() {
+            Ok(n) => Out.println("{n:?}")
+            Err(_) => Out.println("?")
+        }
+    }
+    Out.println("{5.downcast<i32>():?} {5.downcast<u32>():?}")
+    let of: Map<TypeId, str> = Map.from_iter(
+        [
+            (TypeId.of<A>(), "a"),
+            (TypeId.of<B>(), "b"),
+            (TypeId.of<Z>(), "z"),
+            (TypeId.of<Y>(), "y")
+        ].into_iter()
+    )
+    Out.println("{of.len} {of.get(TypeId.of<B>()):?} {of.get(TypeId.of<Point>()):?}")
+    kept_whole()
+}
+
+struct A { x: u32 }
+struct B { x: u32 }
+struct Z {}
+struct Y {}
+
+@derive(Debug)
+struct Both { name: String, w: Vec<String> }
+
+trait Numbered { fn n(self) -> u32 }
+impl Numbered for Both { fn n(self) -> u32 { 1 } }
+impl Numbered for A { fn n(self) -> u32 { 2 } }
+
+fn kept_whole()
+    needs Alloc, Out
+{
+    Out.println("{TypeId.of<A>() == TypeId.of<B>()} {TypeId.of<Z>() == TypeId.of<Y>()} {TypeId.of<A>() == TypeId.of<A>()}")
+    var kept: Vec<Both> = []
+    for i in 0..200 {
+        let v: any Numbered = Both { name: "name {i}", w: ["w {i}", "{i} w"] }
+        match (move v).downcast_into<Both>() {
+            Ok(n) => kept.push(move n)
+            Err(_) => Out.println("no")
+        }
+        let own = Both { name: "own {i}", w: ["o {i}"] }
+        match (move own).downcast_into<Both>() {
+            Ok(n) => kept.push(move n)
+            Err(_) => Out.println("no")
+        }
+        let c = A { x: 4 }
+        if (move c).downcast_into<Both>() is Ok(_) { Out.println("??") }
+        let d: any Numbered = Both { name: "d {i}", w: [] }
+        if (move d).downcast_into<A>() is Err(back) { if back.n() != 1 { Out.println("??") } }
+    }
+    for i in 0..200 {
+        let a = kept[2 * i]
+        let b = kept[2 * i + 1]
+        if a.name != "name {i}" || a.w[1] != "{i} w" || b.name != "own {i}" || b.w[0] != "o {i}" {
+            Out.println("broken {i} {a:?} {b:?}")
+        }
+    }
+    Out.println("{kept.len}")
+}
+
+fn expect_point(move s: any Shape)
+    needs Out, Alloc
+{
+    Out.println("{(move s).downcast_into<Point>() is Ok(_)}")
+}

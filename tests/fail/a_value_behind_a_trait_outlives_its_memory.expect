@@ -1,0 +1,73 @@
+warning[W0522]: `hide` does not need `T: Owned`
+  --> tests/fail/a_value_behind_a_trait_outlives_its_memory.dream:10:20
+   |
+10 | fn hide<T: Shape + Owned>(move d: T) -> any Shape
+   |                    ^^^^^
+   = without it `T` may also be a type that borrows, and callers need not copy
+   = try: fn hide<T: Shape>(move d: T) -> any Shape
+
+error[E0502]: `f` points into memory that no longer exists
+  --> tests/fail/a_value_behind_a_trait_outlives_its_memory.dream:39:19
+   |
+35 |         provide Alloc = Arena(1000)
+   |                         ----------- the memory belongs to this `provide` block
+36 |         let q = Sq { a: "a text that is long enough".to_string() }
+37 |         f = hide(move q)
+   |         ---------------- `the block's memory` ends with this block
+38 |     }
+39 |     Out.println("{f.area()}")
+   |                   ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `list` points into memory that no longer exists
+  --> tests/fail/a_value_behind_a_trait_outlives_its_memory.dream:45:19
+   |
+41 |         provide Alloc = Arena(1000)
+   |                         ----------- the memory belongs to this `provide` block
+42 |         let q = Sq { a: "a text that is long enough".to_string() }
+43 |         put(mut list, move q)
+   |         --------------------- `the block's memory` ends with this block
+44 |     }
+45 |     Out.println("{list.len}")
+   |                   ^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `g` points into memory that no longer exists
+  --> tests/fail/a_value_behind_a_trait_outlives_its_memory.dream:50:19
+   |
+48 |         g = hide_all(V { a: text })
+   |         ---------------------------
+   |         |                   |
+   |         |                   `g` points into `text` since here
+   |         `text` ends with this block
+49 |     }
+50 |     Out.println("{g.area()}")
+   |                   ^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+  --> tests/fail/a_value_behind_a_trait_outlives_its_memory.dream:56:19
+   |
+54 |         h = V { a: text }
+   |         -----------------
+   |         |          |
+   |         |          `h` points into `text` since here
+   |         `text` ends with this block
+55 |     }
+56 |     Out.println("{h.area()}")
+   |                   ^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `h` points into memory that no longer exists
+  --> tests/fail/a_value_behind_a_trait_outlives_its_memory.dream:61:19
+   |
+58 |         provide Alloc = Arena(1000)
+   |                         ----------- the memory belongs to this `provide` block
+59 |         h = V { a: "x" }
+   |         ---------------- `the block's memory` ends with this block
+60 |     }
+61 |     Out.println("{h.area()}")
+   |                   ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+5 errors, 1 warning; `dream explain E0502` tells more

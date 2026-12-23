@@ -1,0 +1,9 @@
+error[E0505]: this stores a view from `source` in `out`, which the caller keeps
+  --> tests/fail/what_is_shared_is_given_away_with_from.dream:40:39
+   |
+40 |     if source.take_one() is Some(x) { out.push(move x) }
+   |                                       ^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from source` after the type of `out`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn lent<T: Lender>(source: T, mut out: Vec<Vec<u8>> from source)
+
+1 error; `dream explain E0505` tells more

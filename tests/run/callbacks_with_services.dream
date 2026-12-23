@@ -1,0 +1,48 @@
+use std.io.Out
+
+struct App {
+    log: Vec<String>
+    count: i64
+}
+struct Button {
+    name: str
+    on_click: Vec<move fn(mut App, i64) needs Alloc, Out>
+}
+impl Button {
+    fn on(mut self, move f: move fn(mut App, i64) needs Alloc, Out)
+        needs Alloc
+    {
+        self.on_click.push(move f)
+    }
+    fn click(self, mut app: App, at: i64)
+        needs Alloc, Out
+    {
+        for f in self.on_click { f(mut app, at) }
+    }
+}
+fn shout(mut app: App, at: i64)
+    needs Out
+{
+    app.count += at
+    Out.println("shout {at}")
+}
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var app = App { log: [], count: 0 }
+    var b = Button { name: "ok", on_click: [] }
+    let who: String = "wing".to_string()
+    b.on(move |app, at| {
+        app.log.push("{who} at {at}")
+        app.count += 1
+    })
+    b.on(shout)
+    let log: Vec<i64> = [1, 2, 3]
+    b.on(move |app, at| [1, 2].iter().each(|x| {
+        app.count += x * log[x as usize]
+        Out.println("inner {x} {at}")
+    }))
+    for i in 0..3 { b.click(mut app, i) }
+    Out.println("{app.count} {app.log:?}")
+}

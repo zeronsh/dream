@@ -1,0 +1,82 @@
+error[E0238]: `ZERO` is declared as `i32`, this one is `u8`
+  --> tests/fail/what_the_constants_of_a_trait_cannot_do.dream:10:11
+   |
+ 2 |     const ZERO: Self
+   |           ---- declared here
+...
+10 |     const ZERO: u8 = 0
+   |           ^^^^
+
+error[E0238]: `ZERO` is declared as a constant
+  --> tests/fail/what_the_constants_of_a_trait_cannot_do.dream:16:8
+   |
+ 2 |     const ZERO: Self
+   |           ---- declared here
+...
+16 |     fn ZERO() -> u8 { 0 }
+   |        ^^^^
+
+error[E0238]: `id` is declared as a function
+  --> tests/fail/what_the_constants_of_a_trait_cannot_do.dream:17:11
+   |
+ 4 |     fn id(self) -> u32
+   |        -- declared here
+...
+17 |     const id: u32 = 3
+   |           ^^
+
+error[E0236]: this impl of trait `Num` is missing `const ZERO`
+  --> tests/fail/what_the_constants_of_a_trait_cannot_do.dream:20:6
+   |
+ 1 | trait Num {
+   |       --- declared here
+...
+20 | impl Num for u16 {
+   |      ^^^^^^^^^^^
+
+error[E0237]: `Num` has no constant `WEIGH`
+  --> tests/fail/what_the_constants_of_a_trait_cannot_do.dream:22:11
+   |
+22 |     const WEIGH: u32 = 3
+   |           ^^^^^ did you mean `WEIGHT`?
+   = try: const WEIGHT: u32 = 3
+
+error[E0112]: `WEIGHT` is a constant of the type, not a part of the value: write `T.WEIGHT`
+  --> tests/fail/what_the_constants_of_a_trait_cannot_do.dream:27:40
+   |
+27 | fn of_the_value<T: Num>(x: T) -> u32 { x.WEIGHT }
+   |                                        ^^^^^^^^
+
+error[E0204]: `WEIGHT` cannot be called
+  --> tests/fail/what_the_constants_of_a_trait_cannot_do.dream:28:30
+   |
+28 | fn called<T: Num>() -> u32 { T.WEIGHT(3) }
+   |                              ^^^^^^^^^^^
+
+error[E0112]: `T` has nothing called `WEIGHTS`
+  --> tests/fail/what_the_constants_of_a_trait_cannot_do.dream:29:33
+   |
+29 | fn unknown<T: Num>() -> u32 { T.WEIGHTS }
+   |                                 ^^^^^^^
+   = `dream api T` lists what it has
+
+error[E0241]: `WEIGHT` is ambiguous: `Num` and `Wide` both provide it for `T`
+  --> tests/fail/what_the_constants_of_a_trait_cannot_do.dream:30:39
+   |
+30 | fn of_two<T: Num + Wide>() -> u32 { T.WEIGHT }
+   |                                       ^^^^^^
+
+error[E0111]: a trait has no values; name the type instead
+  --> tests/fail/what_the_constants_of_a_trait_cannot_do.dream:31:26
+   |
+31 | fn of_a_trait() -> u32 { Num.WEIGHT }
+   |                          ^^^^^^^^^^
+
+error[E0240]: `any Num` does not implement `Num`
+  --> tests/fail/what_the_constants_of_a_trait_cannot_do.dream:33:32
+   |
+33 | fn behind(x: any Num) -> u32 { of_all(x) }
+   |                                ^^^^^^
+   = `ZERO` is not known for a value behind the trait: each type has its own value for it, and which type is behind the trait is known only when the program runs
+
+11 errors; `dream explain E0238` tells more

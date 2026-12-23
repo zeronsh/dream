@@ -2,11 +2,11 @@ use dream_base::Text;
 use crate::damage::{Damage, Stage};
 use crate::driver::Project;
 use crate::library::Library;
-use crate::modules::{Loaded, Loader};
+use crate::modules::{Loaded, Loader, package_of};
 use dream_ast::Sheet;
 use dream_base::source::is_made;
 use dream_base::{Diag, FileId, FxHashMap, SourceFile, SourceMap, Span};
-use crate::packages::Access;
+use crate::packages::{Access, root_module};
 use dream_highlight::{Meanings, Piece};
 use dream_index::Index;
 use dream_sema::choices::Choices;
@@ -63,8 +63,9 @@ pub fn program_around<T: Deref<Target = str>>(file: &Path, text: impl FnOnce() -
     if file.ends_with(MAIN) {
         return None;
     }
-    let main = file.parent()?.ancestors().map(|d| d.join(MAIN)).find(|m| m.is_file())?;
-    (!is_program(&text())).then_some(main)
+    let root = |d: &Path| Some(d.join(MAIN)).filter(|m| m.is_file()).or_else(|| root_module(package_of(d)).ok().flatten().filter(|m| m.parent() == Some(d)));
+    let root = file.parent()?.ancestors().find_map(root)?;
+    (root != file && !is_program(&text())).then_some(root)
 }
 
 pub fn module_name(modules_root: &Path, file: &Path) -> String {

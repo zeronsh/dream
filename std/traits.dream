@@ -4,6 +4,20 @@ pub trait Copy {}
 @lang("Owned")
 pub trait Owned {}
 
+@lang("Is")
+pub trait Is<T> {}
+
+@lang("Index")
+pub trait Index<K> {
+    type Item
+    fn index(self, key: K) -> view Self.Item
+}
+
+@lang("IndexMut")
+pub trait IndexMut<K>: Index<K> {
+    fn index_mut(mut self, key: K) -> mut Self.Item
+}
+
 @lang("Ordering")
 pub enum Ordering {
     Less
@@ -152,52 +166,62 @@ pub fn min<T: Ord>(a: T, b: T) -> T {
 
 @lang("Add")
 pub trait Add<R> {
-    fn add(self, other: R) -> Self
+    type Output = Self
+    fn add(self, other: R) -> Self.Output
 }
 
 @lang("Sub")
 pub trait Sub<R> {
-    fn sub(self, other: R) -> Self
+    type Output = Self
+    fn sub(self, other: R) -> Self.Output
 }
 
 @lang("Mul")
 pub trait Mul<R> {
-    fn mul(self, other: R) -> Self
+    type Output = Self
+    fn mul(self, other: R) -> Self.Output
 }
 
 @lang("Div")
 pub trait Div<R> {
-    fn div(self, other: R) -> Self
+    type Output = Self
+    fn div(self, other: R) -> Self.Output
 }
 
 @lang("Rem")
 pub trait Rem<R> {
-    fn rem(self, other: R) -> Self
+    type Output = Self
+    fn rem(self, other: R) -> Self.Output
 }
 
 @lang("BitAnd")
 pub trait BitAnd<R> {
-    fn bit_and(self, other: R) -> Self
+    type Output = Self
+    fn bit_and(self, other: R) -> Self.Output
 }
 
 @lang("BitOr")
 pub trait BitOr<R> {
-    fn bit_or(self, other: R) -> Self
+    type Output = Self
+    fn bit_or(self, other: R) -> Self.Output
 }
 
 @lang("BitXor")
 pub trait BitXor<R> {
-    fn bit_xor(self, other: R) -> Self
+    type Output = Self
+    fn bit_xor(self, other: R) -> Self.Output
 }
 
 @lang("Shl")
 pub trait Shl<R> {
-    fn shl(self, count: R) -> Self
+    type Output = Self
+    fn shl(self, count: R) -> Self.Output
 }
 
 @lang("Shr")
 pub trait Shr<R> {
-    fn shr(self, count: R) -> Self
+    type Output = Self
+    fn shr(self, count: R) -> Self.Output
 }
 
 @lang("AddAssign")
@@ -252,12 +276,14 @@ pub trait ShrAssign<R> {
 
 @lang("Neg")
 pub trait Neg {
-    fn neg(self) -> Self
+    type Output = Self
+    fn neg(self) -> Self.Output
 }
 
 @lang("Not")
 pub trait Not {
-    fn not(self) -> Self
+    type Output = Self
+    fn not(self) -> Self.Output
 }
 
 @lang("From")

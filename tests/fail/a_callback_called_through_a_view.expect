@@ -10,12 +10,11 @@ error[E0519]: `f` and this call would grow or free the same memory with differen
   |     ^
   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
 
-error[E0505]: this stores a view from `rows` in `w`, which the caller keeps
+error[E0519]: `f` and this call would grow or free the same memory with different `Alloc`s: it is from the `Alloc` around the current one
   --> tests/fail/a_callback_called_through_a_view.dream:15:5
    |
 15 |     f(mut w, t)
-   |     ^^^^^^^^^^^
-   = the signature has to say it: `from rows` after the type of `w`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-   = try: fn stays(rows: Vec<Row>, mut w: Vec<str> from rows)
+   |     ^
+   = an `Alloc` can only grow or free what it handed out: let the callback return a value instead of changing one, or use one `Alloc` for both
 
 2 errors; `dream explain E0519` tells more

@@ -416,7 +416,7 @@ fn wait_for_change(d: Door, limit: u64)
     requires parts(state_of(d), ALL, ALL)
     ensures parts(state_of(d), ALL, ALL)
 {
-    if !runs_beside_others() {
+    if limit == FOREVER && !runs_beside_others() {
         panic("no other thread runs that could change what this one waits for")
     }
     let changes = addr_of(d.gate.place().watch.changes)
@@ -431,6 +431,7 @@ fn wait_for_change(d: Door, limit: u64)
 
 @internal
 @inline
+@never_loses("R")
 pub fn during<R, E>(gate: usize, body: once fn() -> R fails E) -> R
     fails E
 {
@@ -480,6 +481,7 @@ pub struct Lock<T: Owned> {
 }
 
 impl<T: Owned> Lock<T> {
+    @never_loses("T")
     pub fn new(move value: T) -> Lock<T>
         needs Alloc
     {
@@ -495,9 +497,15 @@ impl<T: Owned> Lock<T> {
         dispose(self.room.peek().value)
         Alloc.free(self.room.cast<u8>(), size_of<Room<T>>(), align_of<Room<T>>())
     }
+    @never_loses("T")
+    pub fn end(move self) -> T {
+        let Room { value, .. } = self.room.load()
+        move value
+    }
     @inline
     fn door(self) -> Door { Door { gate: addr_of(self.room.place().gate) } }
     @inline
+    @never_loses("T", "R")
     pub fn change<R, E>(self, body: once fn(mut T) -> R fails E) -> R
         fails E
     {
@@ -511,6 +519,7 @@ impl<T: Owned> Lock<T> {
         result?
     }
     @inline
+    @never_loses("T", "R")
     pub fn read<R, E>(self, body: once fn(T) -> R fails E) -> R
         fails E
     {
@@ -523,6 +532,7 @@ impl<T: Owned> Lock<T> {
         leave_after_read(d)
         result?
     }
+    @never_loses("T", "R")
     pub fn try_change<R, E>(self, body: once fn(mut T) -> R fails E) -> Option<R>
         fails E
     {
@@ -547,6 +557,7 @@ impl<T: Owned> Lock<T> {
         let_go(addr_of_mut(mut held))
         answer
     }
+    @never_loses("T", "R")
     pub fn change_when<R, E>(self, ready: fn(T) -> bool, body: once fn(mut T) -> R fails E) -> R
         fails E
     {
@@ -564,6 +575,7 @@ impl<T: Owned> Lock<T> {
         leave_after_change(d)
         result?
     }
+    @never_loses("T", "R")
     pub fn change_within<R, E>(
         self,
         limit: Duration,

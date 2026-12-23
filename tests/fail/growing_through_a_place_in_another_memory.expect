@@ -1,0 +1,135 @@
+error[E0519]: `push` may grow or free the memory of this value, but it is from the `Alloc` around the current one
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:11:9
+   |
+10 |         provide Alloc = Arena {}
+   |                         -------- the current `Alloc`
+11 |         r.at(0).push(1)
+   |         ^^^^^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create this value inside of it, or go on with a copy (`.clone()`)
+
+error[E0519]: `push` may grow or free the memory of `v`, but it is from the `Alloc` around the current one
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:16:9
+   |
+14 |         provide Alloc = Arena {}
+   |                         -------- the current `Alloc`
+15 |         let v = mut r.at(0)
+16 |         v.push(1)
+   |         ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `v` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `r` points into memory that no longer exists
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:18:8
+   |
+14 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+15 |         let v = mut r.at(0)
+   |         ------------------- `the block's memory` ends with this block
+...
+18 |     if r.all.len == 1 {
+   |        ^^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `r` points into memory that no longer exists
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:20:12
+   |
+14 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+15 |         let v = mut r.at(0)
+   |         ------------------- `the block's memory` ends with this block
+...
+20 |         if r.first() is Some(mut v) { v.push(1) }
+   |            ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0519]: `push` may grow or free the memory of `v`, but it is from the `Alloc` around the current one
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:20:39
+   |
+19 |         provide Alloc = Arena {}
+   |                         -------- the current `Alloc`
+20 |         if r.first() is Some(mut v) { v.push(1) }
+   |                                       ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `v` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `r` points into memory that no longer exists
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:22:8
+   |
+14 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+15 |         let v = mut r.at(0)
+   |         ------------------- `the block's memory` ends with this block
+...
+22 |     if r.all.len == 1 {
+   |        ^^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `r` points into memory that no longer exists
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:24:9
+   |
+14 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+15 |         let v = mut r.at(0)
+   |         ------------------- `the block's memory` ends with this block
+...
+24 |         r.at(0) = [1, 2, 3]
+   |         ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `r` points into memory that no longer exists
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:26:8
+   |
+14 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+15 |         let v = mut r.at(0)
+   |         ------------------- `the block's memory` ends with this block
+...
+26 |     if r.all.len == 1 {
+   |        ^^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `r` points into memory that no longer exists
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:28:13
+   |
+14 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+15 |         let v = mut r.at(0)
+   |         ------------------- `the block's memory` ends with this block
+...
+28 |         let v = mut r.one
+   |             ^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `r` points into memory that no longer exists
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:28:21
+   |
+14 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+15 |         let v = mut r.at(0)
+   |         ------------------- `the block's memory` ends with this block
+...
+28 |         let v = mut r.one
+   |                     ^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0519]: `push` may grow or free the memory of `v`, but it is from the `Alloc` around the current one
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:29:9
+   |
+27 |         provide Alloc = Arena {}
+   |                         -------- the current `Alloc`
+28 |         let v = mut r.one
+29 |         v.push(3)
+   |         ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `v` inside of it, or go on with a copy (`.clone()`)
+
+error[E0502]: `r` points into memory that no longer exists
+  --> tests/fail/growing_through_a_place_in_another_memory.dream:31:19
+   |
+14 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+15 |         let v = mut r.at(0)
+   |         ------------------- `the block's memory` ends with this block
+...
+31 |     Out.println("{r.all[0].len}")
+   |                   ^^^^^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+12 errors; `dream explain E0519` tells more

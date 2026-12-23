@@ -378,6 +378,20 @@ fn the_tests_of_packages_run_alone_together_and_as_part_of_a_program() {
 }
 
 #[test]
+fn a_module_below_the_folder_of_a_package_belongs_to_it() {
+    let p = Place::new("below");
+    p.package("two", "0.1.0", "", &[("src/two.dream", "pub fn two() -> i64 { 2 }\n")]);
+    let one = "use two\nuse shop.price\n\npub fn one() -> i64 { two.two() - price.base() }\n\ntest \"one\" {\n    assert one() == 1\n}\n";
+    let files = [("src/shop.dream", "use shop.stock.shelf\n\npub fn three() -> i64 { shelf.one() + 2 }\n"), ("src/shop/price.dream", "pub fn base() -> i64 { 1 }\n"), ("src/shop/stock/shelf.dream", one)];
+    p.package("shop", "0.1.0", "\n[dependencies]\ntwo = { path = \"../two\" }\n", &files);
+    for (folder, file) in [("shop", "src/shop/stock/shelf.dream"), (".", "shop/src/shop/stock/shelf.dream"), ("shop/src/shop/stock", "shelf.dream")] {
+        let told = p.succeeds(folder, &["test", file]);
+        assert!(told.contains("1 passed, 0 failed"), "{file} in {folder}: {told}");
+        p.succeeds(folder, &["check", file]);
+    }
+}
+
+#[test]
 fn the_next_version_follows_from_what_changed_for_users() {
     let p = Place::new("compared");
     let inner = "pub struct Deep { x: i64 }\n\npub fn hidden(n: i64) -> i64 { n }\n";

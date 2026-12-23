@@ -1,0 +1,33 @@
+trait Value { fn n(self) -> i64 }
+struct Number { k: i64 }
+struct Text { said: String }
+impl Value for Number { fn n(self) -> i64 { self.k } }
+impl Value for Text { fn n(self) -> i64 { 1 } }
+struct Pair { a: Number, b: Number }
+
+fn lend(mut i: Number) -> mut any Value from i { i }
+fn put<T>(mut at: T, move v: T) { at = move v }
+fn put_in<T>(mut at: Option<mut T>, move v: T) { if at is Some(mut x) { x = move v } }
+fn local() -> mut any Value {
+    var i = Number { k: 1 }
+    i
+}
+fn made() -> mut any Value { Number { k: 1 } }
+fn two(mut p: Pair) -> (mut any Value, mut any Value) from p { (mut p.a, mut p.a) }
+fn seen(p: Pair) -> mut any Value from p { p.a }
+
+fn main() needs Out, Alloc {
+    var i = Number { k: 1 }
+    let w = mut lend(mut i)
+    w = Text { said: "a" }
+    let boxed: any Value = Text { said: "b" }
+    put(mut lend(mut i), move boxed)
+    swap(mut lend(mut i), mut lend(mut i))
+    var o: Option<mut any Value> = Some(mut i)
+    let other: any Value = Text { said: "c" }
+    put_in(mut o, move other)
+    if o is Some(mut x) { x = Text { said: "d" } }
+    let a = mut lend(mut i)
+    let b = mut lend(mut i)
+    Out.println("{a.n()} {b.n()}")
+}

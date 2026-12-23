@@ -1,0 +1,49 @@
+struct Named { name: str, all: Vec<str> }
+fn broken(s: str) needs Alloc { 
+  var calls: Vec<move fn(mut Named)> = []
+  calls.push(move |mut g| { g.name = s })
+}
+fn broken1(s: str) needs Alloc { 
+  let f = move |mut g: Named| { g.name = s }
+  var calls: Vec<move fn(mut Named)> = [f]
+}
+fn keep<F: move fn(mut Named)>(move f: F) -> F { f }
+fn broken2(s: str) needs Alloc { let f = keep(move |mut g| { g.name = s }) }
+fn only(body: fn(mut g: Named from g), mut g: Named) { body(mut g) }
+fn broken3(s: str, mut g: Named from s) { only(|mut g| g.name = s, mut g) }
+fn hole() -> Named needs Alloc { 
+  var g = Named { name: "a", all: [] }
+  { let t = "abc".to_string()
+    var calls: Vec<move fn(mut Named)> = []
+    let s: str = t
+    calls.push(move |mut g| { g.name = s })
+    for c in calls { c(mut g) } }
+  g }
+fn fire8(calls: Vec<move fn(mut Named)>, mut g: Named) { for c in calls { c(mut g) } }
+fn hole2() -> Named needs Alloc { 
+  var g = Named { name: "a", all: [] }
+  { let t = "abc".to_string()
+    let s: str = t
+    fire8([move |mut g| { g.name = s }], mut g) }
+  g }
+fn main() {}
+fn put(mut g: Named from s, s: str) { g.name = s }
+fn inside(body: fn(mut Named), mut g: Named from body) { body(mut g) }
+fn by_a(s: str) needs Alloc { let f = keep(move |mut g| put(mut g, s)) }
+fn by_b(s: str) needs Alloc { let f = keep(move |mut g| { let n = mut g.name
+  n = s }) }
+fn by_c(s: str) needs Alloc { let f = keep(move |mut g| { let old = replace(mut g, Named { name: s, all: [] }) }) }
+fn by_d(s: str) needs Alloc { let f = keep(move |mut g| inside(|mut h| h.name = s, mut g)) }
+fn by_e(s: str) needs Alloc { let f = keep(move |mut g| { match mut g { Named { name, all } => { name = s } } }) }
+fn by_f(s: str) needs Alloc { let f = keep(move |mut g| g.all.push(s)) }
+fn by_g(s: str) needs Alloc { let f = keep(move |mut g| { let x: Vec<str> = [s]
+   g.all.extend(x) }) }
+fn by_h(move ss: Vec<String>) needs Alloc { let f = keep(move |mut g| { for s in ss { g.all.push(s) } }) }
+fn by_i(s: str) needs Alloc { let k = |mut g: Named| { g.name = s }
+  let f = keep(move |mut g| k(mut g)) }
+fn by_j(s: str) needs Alloc { let f = keep(move |mut g| { let k = |mut h: Named| { h.name = s }
+  k(mut g) }) }
+fn named(s: str, mut g: Named from s) {
+    let b = |mut g: Named| g.name = s
+    only(b, mut g)
+}

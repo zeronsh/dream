@@ -1,0 +1,25 @@
+use std.types.Downcast
+
+trait Shape { fn area(self) -> f64 }
+struct Named { name: String }
+impl Shape for Named { fn area(self) -> f64 { 0.0 } }
+
+fn cleared(mut all: Vec<any Shape>) -> usize {
+    let Some(first) = all[0].downcast<Named>() else { return 0 }
+    all.clear()
+    first.name.len
+}
+
+fn read_only(s: any Shape) {
+    if s.downcast_mut<Named>() is Some(mut n) { n.name.clear() }
+}
+
+fn twice(mut s: any Shape) {
+    if s.downcast_mut<Named>() is Some(mut n) && s.downcast_mut<Named>() is Some(mut m) {
+        n.name.clear()
+        m.name.clear()
+    }
+}
+
+fn out(move s: any Shape) -> view Named? { s.downcast<Named>() }
+fn views<T>(x: T) -> bool { x.downcast<str>() is Some(_) }

@@ -1,0 +1,41 @@
+error[E0506]: `ZERO` is a constant, so its `T` cannot be moved out
+  --> tests/fail/a_constant_of_a_trait_is_not_the_same_for_all.dream:13:27
+   |
+13 | fn taken<T: Num>() -> T { T.ZERO }
+   |                           ^^^^^^
+   = a constant is only read; `.clone()` makes a copy that can be kept and changed
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_constant_of_a_trait_is_not_the_same_for_all.dream:16:13
+   |
+16 |     ensures result == 64
+   |             ^^^^^^^^^^^^
+17 | {
+   | - of the value returned here
+   = missing: `result == 64`
+   = counterexample, as far as is known here: result = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_constant_of_a_trait_is_not_the_same_for_all.dream:22:13
+   |
+22 |     ensures result == 64
+   |             ^^^^^^^^^^^^
+23 | {
+   | - of the value returned here
+   = missing: `result == 64`
+   = it is false whenever this point is reached
+   = counterexample, as far as is known here: result = 32
+
+error[E0700]: cannot prove what `small` requires
+  --> tests/fail/a_constant_of_a_trait_is_not_the_same_for_all.dream:39:38
+   |
+34 |     requires n < T.WEIGHT
+   |              ------------ required here
+...
+39 | fn use_it() -> u32 { small<u8>(63) + small<i32>(32) }
+   |                                      ^^^^^^^^^^^^^^
+   = missing: `32 < WEIGHT`
+   = it is false whenever this point is reached
+   = counterexample, as far as is known here: WEIGHT = 32
+
+4 errors; `dream explain E0506` tells more

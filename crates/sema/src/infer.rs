@@ -243,9 +243,10 @@ impl<'a> Infer<'a> {
             return false;
         }
         match (ka, kb) {
+            (TyKind::MutRef(x), TyKind::MutRef(y)) if self.shallow(x).is_lent_behind() != self.shallow(y).is_lent_behind() => false,
             (TyKind::Slice(x), TyKind::Slice(y)) | (TyKind::MutRef(x), TyKind::MutRef(y)) | (TyKind::Ptr(x), TyKind::Ptr(y)) => self.unify(x, y),
             (TyKind::Array(x, n), TyKind::Array(y, m)) | (TyKind::Simd(x, n), TyKind::Simd(y, m)) => self.unify(x, y) && self.unify(n, m),
-            (TyKind::Tuple(x), TyKind::Tuple(y)) => self.unify_all(x, y),
+            (TyKind::Tuple(x), TyKind::Tuple(y)) | (TyKind::Any(x), TyKind::Any(y)) => self.unify_all(x, y),
             (TyKind::Adt(d, x), TyKind::Adt(e, y)) | (TyKind::Service(d, x), TyKind::Service(e, y)) | (TyKind::Opaque(d, x), TyKind::Opaque(e, y)) => d == e && self.unify_all(x, y),
             (TyKind::Closure(d, i, x), TyKind::Closure(e, j, y)) => d == e && i == j && self.unify_all(x, y),
             (TyKind::Assoc { of, trait_, args, name }, TyKind::Assoc { of: o2, trait_: t2, args: a2, name: n2 }) => trait_ == t2 && name == n2 && self.unify(of, o2) && self.unify_all(args, a2),

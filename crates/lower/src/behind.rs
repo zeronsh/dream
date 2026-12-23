@@ -1,0 +1,312 @@
+use crate::abi::FnAbi;
+use crate::call::Operand;
+use crate::cx::{Cx, InstKey, Part};
+use crate::fx::*;
+use crate::layout::*;
+use crate::ssa::Vals;
+use dream_base::{FxHashMap, Hash128, StableHasher};
+use dream_ir::{Callee as Target, Cc, FuncId, Global, GlobalId, Hint, Inst, Mem, Sym, Term, TrapCode, Value};
+use dream_sema::any;
+use dream_thir::*;
+
+const HEADER: usize = 2;
+const COMPARED: usize = 3;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Content {
+    Value(Ty),
+    Item(DefId, Tys),
+}
+#[derive(Clone, Copy)]
+struct Table {
+    of: Content,
+    handed_as: Option<Ty>,
+    at: GlobalId,
+}
+fn family(key: &InstKey) -> Option<Ty> {
+    Some(key.args[0]).filter(|t| matches!(t.kind(), TyKind::Fn(_)))
+}
+
+#[derive(Default)]
+pub struct Behind {
+    tables: Vec<Table>,
+    calls: Vec<FuncId>,
+    paired: (usize, usize),
+    built: (usize, usize),
+    adapters: FxHashMap<(FuncId, GlobalId), FuncId>,
+}
+impl Behind {
+    pub fn count(&self) -> (usize, usize) {
+        (self.tables.len(), self.calls.len())
+    }
+    pub fn is_empty(&self) -> bool {
+        self.tables.is_empty() && self.calls.is_empty()
+    }
+    pub fn is_table(&self, g: GlobalId) -> bool {
+        self.tables.iter().any(|x| x.at == g)
+    }
+    pub fn reached(&self, called: impl Fn(FuncId) -> bool, taken: impl Fn(GlobalId) -> bool) -> impl Iterator<Item = FuncId> {
+        self.adapters.iter().filter(move |((f, t), _)| called(*f) && taken(*t)).map(|(_, a)| *a)
+    }
+    pub fn is_all_used(&self, called: impl Fn(FuncId) -> bool, taken: impl Fn(GlobalId) -> bool) -> bool {
+        self.tables.iter().all(|x| taken(x.at)) && self.calls.iter().all(|f| called(*f))
+    }
+    pub fn holds(&self, t: Ty) -> bool {
+        self.tables.iter().any(|x| x.of == Content::Value(t))
+    }
+    pub fn made_in(&self, bodies: &[DefId]) -> bool {
+        let is_new = |of: Content| match of {
+            Content::Value(t) => matches!(t.kind(), TyKind::Closure(d, ..) if bodies.contains(&d)),
+            Content::Item(d, _) => bodies.contains(&d),
+        };
+        self.tables.iter().any(|x| is_new(x.of))
+    }
+    pub fn renumber(&mut self, func: impl Fn(FuncId) -> Option<FuncId>, global: impl Fn(GlobalId) -> Option<GlobalId>) {
+        self.tables = std::mem::take(&mut self.tables).into_iter().filter_map(|t| Some(Table { at: global(t.at)?, ..t })).collect();
+        self.calls = std::mem::take(&mut self.calls).into_iter().filter_map(&func).collect();
+        self.adapters = std::mem::take(&mut self.adapters).into_iter().filter_map(|((f, t), a)| Some(((func(f)?, global(t)?), func(a)?))).collect();
+        (self.paired, self.built) = (self.count(), self.count());
+    }
+}
+
+impl Cx<'_> {
+    pub fn dispatches(&self, key: &InstKey) -> bool {
+        key.part == Part::Handed || key.part == Part::Fn && key.def.is_some() && (any::dispatches(self.p, key.def, key.args) || self.disposes(key))
+    }
+    fn disposes(&self, key: &InstKey) -> bool {
+        key.def == self.lang.dispose_apart && matches!(key.args[0].kind(), TyKind::Any(_) | TyKind::Fn(_))
+    }
+    pub fn called_behind(&self, f: FuncId) {
+        self.t.behind.lock().unwrap().calls.push(f);
+    }
+    pub fn table_of(&self, of: Content, handed_as: Option<Ty>) -> GlobalId {
+        let mut b = self.t.behind.lock().unwrap();
+        if let Some(known) = b.tables.iter().find(|x| x.of == of && x.handed_as == handed_as) {
+            return known.at;
+        }
+        let at = self.reserve_global();
+        b.tables.push(Table { of, handed_as, at });
+        at
+    }
+    fn paired_with(&self, table: &Table, key: &InstKey) -> Option<InstKey> {
+        if table.handed_as.is_some_and(|t| t != key.args[0]) {
+            return None;
+        }
+        let of = match table.of {
+            Content::Value(t) => t,
+            Content::Item(def, args) if key.part == Part::Handed => return Some(InstKey { def, part: Part::ItemCode, args }),
+            Content::Item(..) => Ty::UNIT,
+        };
+        let behind = || InstKey { def: key.def, part: Part::Behind, args: intern_tys(&[&[of], key.args].concat()) };
+        match (table.handed_as, key.args[0].kind()) {
+            (None, TyKind::Any(to)) => any::can_be(self.p, of, to).then(behind),
+            (Some(_), _) if key.part == Part::Handed => {
+                let TyKind::Closure(def, id, args) = of.kind() else { unreachable!() };
+                let own = if args.len() == self.generic_count(def) { vec![Ty::UNIT; self.needs(def, args).len()] } else { vec![] };
+                Some(InstKey { def, part: Part::Held { id, given: key.args.len() as u32 - 1 }, args: intern_tys(&[args, &own, &key.args[1..]].concat()) })
+            }
+            (Some(_), _) => Some(behind()),
+            _ => None,
+        }
+    }
+    fn order_of(&self, key: &InstKey) -> (String, Hash128) {
+        let mut h = StableHasher::default();
+        key.args.iter().for_each(|t| t.stable_hash(&mut h, &|d| self.path_hash(d)));
+        (self.name_of(key), h.finish())
+    }
+    pub fn pair_up(&self) -> bool {
+        let (tables, calls, paired) = {
+            let b = self.t.behind.lock().unwrap();
+            (b.tables.clone(), b.calls.clone(), b.paired)
+        };
+        let mut more = false;
+        for (i, table) in tables.iter().enumerate() {
+            for (k, f) in calls.iter().enumerate() {
+                if i < paired.0 && k < paired.1 {
+                    continue;
+                }
+                if let Some(key) = self.paired_with(table, &self.inst_of(*f).key) {
+                    let (adapter, _) = self.inst(key);
+                    self.t.behind.lock().unwrap().adapters.insert((*f, table.at), adapter);
+                    more = true;
+                }
+            }
+        }
+        self.t.behind.lock().unwrap().paired = (tables.len(), calls.len());
+        more
+    }
+    pub fn fill_tables(&self) -> Vec<FuncId> {
+        let mut b = self.t.behind.lock().unwrap();
+        if b.built == b.count() {
+            return vec![];
+        }
+        let mut calls: Vec<((String, Hash128), FuncId)> = b.calls.iter().map(|f| (self.order_of(&self.inst_of(*f).key), *f)).collect();
+        calls.sort();
+        b.calls = calls.into_iter().map(|c| c.1).collect();
+        let order = |t: &Table| match t.of {
+            Content::Value(t) => (self.p.ty_str(t), self.order_of(&InstKey { def: DefId::NONE, part: Part::Fn, args: intern_tys(&[t]) }).1),
+            Content::Item(def, args) => self.order_of(&InstKey { def, part: Part::Fn, args }),
+        };
+        let mut tables: Vec<((String, Hash128), Table)> = b.tables.iter().map(|t| (order(t), *t)).collect();
+        tables.sort_by(|x, y| x.0.cmp(&y.0));
+        b.tables = tables.into_iter().map(|t| t.1).collect();
+        let word = self.word() as usize;
+        for t in &b.tables {
+            let l = self.layout(if let Content::Value(t) = t.of { t } else { Ty::UNIT });
+            let calls: Vec<FuncId> = b.calls.iter().copied().filter(|f| family(&self.inst_of(*f).key) == t.handed_as).collect();
+            let mut data = vec![0; (HEADER + calls.len()) * word];
+            data[..word].copy_from_slice(&l.size.to_le_bytes()[..word]);
+            data[word..2 * word].copy_from_slice(&(l.align as u64).to_le_bytes()[..word]);
+            let relocs = calls.iter().enumerate().filter_map(|(i, f)| Some((((HEADER + i) * word) as u32, Sym::Func(*b.adapters.get(&(*f, t.at))?), 0))).collect();
+            self.fill_global(t.at, Global { data, relocs, align_log2: word.trailing_zeros() as u8, writable: false, ..Global::default() });
+        }
+        b.built = b.count();
+        b.calls.clone()
+    }
+    fn targets(&self, f: FuncId) -> (usize, Vec<(GlobalId, FuncId)>) {
+        let b = self.t.behind.lock().unwrap();
+        let of = family(&self.inst_of(f).key);
+        let slot = b.calls.iter().filter(|c| family(&self.inst_of(**c).key) == of).position(|c| *c == f).expect("a call of a value whose type is hidden");
+        (slot, b.tables.iter().filter(|t| t.handed_as == of).filter_map(|t| Some((t.at, *b.adapters.get(&(f, t.at))?))).collect())
+    }
+}
+
+impl<'a, 'c: 'a> Fx<'a, 'c> {
+    pub fn dispatch(&mut self, key: InstKey) {
+        let abi: &FnAbi = self.abi;
+        let (slot, targets) = self.cx.targets(self.cx.inst(key).0);
+        let args: Vec<Value> = (0..abi.sig.params.len()).map(|i| self.b.param(i)).collect();
+        let table = args[abi.params[0].at as usize + 1];
+        let Some(((_, last), rest)) = targets.split_last() else { return self.b.trap(TrapCode::Unreachable) };
+        if targets.len() > COMPARED {
+            let code = self.b.pointer();
+            let code = self.b.load(code, table, self.b.word_at((HEADER + slot) as i32), Mem { flags: Mem::INVARIANT, ..Mem::natural(code) });
+            let sig = self.local_sig(&abi.sig);
+            return self.tail_to(Target::Indirect(code, sig), &args);
+        }
+        for (g, f) in rest {
+            let here = self.b.ins(Inst::GlobalAddr(*g, 0));
+            let is_it = self.b.cmp(Cc::Eq, table, here);
+            let (yes, no) = (self.b.join(0), self.b.join(0));
+            self.b.branch(is_it, yes, no, Hint::None);
+            self.b.seal(yes);
+            self.tail_to(Target::Func(*f), &args);
+            self.b.seal(no);
+        }
+        self.tail_to(Target::Func(*last), &args);
+    }
+    fn tail_to(&mut self, to: Target, args: &[Value]) {
+        let args = self.b.f.vals.extend(args.iter().copied());
+        self.b.term(Term::TailCall(to, args));
+    }
+
+    pub fn adapter(&mut self, key: InstKey) {
+        let t = key.args[0];
+        let of = intern_tys(&key.args[1..]);
+        let env = self.handler_params();
+        self.bare_frame(self.cx.lang.rt_args);
+        let me = self.fr;
+        self.frames[me].env = env;
+        let n = self.cx.generic_count(key.def);
+        let targs = intern_tys(&[&[t], &of[1..n]].concat());
+        let mut ops: Vec<Operand> = (0..self.abi.params.len()).map(|i| Operand { place: self.incoming(i, false), lay: self.abi.params[i].lay, mode: self.abi.params[i].mode }).collect();
+        let pair = self.read(ops[0].place, ops[0].lay);
+        let l = self.lay(t);
+        let consumes = ops[0].mode == Mode::Move;
+        ops[0] = Operand { place: Place::Mem(Addr::ptr(pair[0])), lay: l, mode: ops[0].mode };
+        let Scope::Body { dst, lay, .. } = self.scopes[0] else { unreachable!() };
+        if key.def == self.cx.lang.dispose_apart {
+            if matches!(of[0].kind(), TyKind::Fn(_)) { self.dispose_captures(ops[0].place, l) } else { self.dispose(ops[0].place, l) }
+            self.free_behind(pair[0], l);
+            return self.return_place(Self::unit());
+        }
+        let gives_itself = matches!(self.cx.p.sig(key.def).ret.kind(), TyKind::Param(0, _));
+        let r = if gives_itself {
+            let made = self.call_behind(key.def, targs, ops, l, None);
+            self.put_away(made, l)
+        } else {
+            self.call_behind(key.def, targs, ops, lay, dst)
+        };
+        let r = if consumes && self.frees_all() && !self.b.dead() {
+            let lay = if gives_itself { self.abi.ret } else { lay };
+            let kept = self.temp(lay);
+            self.put(kept, r, lay);
+            self.free_behind(pair[0], l);
+            Place::Mem(kept)
+        } else {
+            r
+        };
+        self.return_place(r);
+    }
+    fn call_behind(&mut self, method: DefId, targs: Tys, ops: Vec<Operand>, l: Lay, dst: Option<Addr>) -> Place {
+        match self.resolve_trait(method, targs) {
+            Some((d, a)) => self.call_def(d, a, ops, l, dst, 0),
+            None => self.builtin_with(method, targs, ops, l, dst, 0),
+        }
+    }
+
+    fn free_behind(&mut self, ptr: Value, l: Lay) {
+        let l = self.solid(l);
+        if !l.zero() && !self.b.dead() {
+            self.free_bytes(ptr, l.size, l.align);
+        }
+    }
+    fn put_away(&mut self, p: Place, l: Lay) -> Place {
+        if self.b.dead() {
+            return Place::Val(Vals::dead(2));
+        }
+        let ptr = if l.zero() { self.dangling(l) } else { self.allocate(l) };
+        if !l.zero() && !self.b.dead() {
+            self.put(Addr::ptr(ptr), p, l);
+        }
+        self.with_table(ptr, Content::Value(l.ty), None)
+    }
+    pub fn with_table(&mut self, ptr: Value, of: Content, handed_as: Option<Ty>) -> Place {
+        if self.b.dead() {
+            return Place::Val(Vals::dead(2));
+        }
+        let g = self.cx.table_of(of, handed_as);
+        let table = self.b.ins(Inst::GlobalAddr(g, 0));
+        Place::Val(Vals::of(&[ptr, table]))
+    }
+    pub fn boxed_behind(&mut self, a: ExprId, to: Ty, dst: Option<Addr>) -> Place {
+        let l = self.lay_of(a);
+        if any::widens(l.ty, to) {
+            return self.eval(a, dst);
+        }
+        if l.ssa {
+            let p = self.eval(a, None);
+            let v = self.read(p, l);
+            return self.put_away(Place::Val(v), l);
+        }
+        let ptr = self.allocate(l);
+        if self.b.dead() {
+            return Place::Val(Vals::dead(2));
+        }
+        self.eval_into(a, Addr::ptr(ptr));
+        self.with_table(ptr, Content::Value(l.ty), None)
+    }
+    pub fn lent_behind(&mut self, a: ExprId, to: Ty, changes: bool) -> Place {
+        let (p, l) = self.operand(a);
+        if self.b.dead() {
+            return Place::Val(Vals::dead(2));
+        }
+        if any::widens(l.ty, to) {
+            return Place::Val(self.read(p, l));
+        }
+        let ptr = match p {
+            _ if l.zero() => self.dangling(l),
+            Place::Mem(at) if !at.loose => self.pointer(at),
+            _ if changes && self.is_place(a) => {
+                self.unsupported("lending a part of a packed struct behind a trait, to be changed there,");
+                return Place::Val(Vals::dead(2));
+            }
+            _ => {
+                let home = self.temp(l).kept();
+                self.put(home, p, l);
+                self.pointer(home)
+            }
+        };
+        self.with_table(ptr, Content::Value(l.ty), None)
+    }
+}

@@ -39,6 +39,7 @@ pub struct Props {
     round: u32,
     guessed: bool,
     pub linear_param: Option<u32>,
+    pub linear_runs_to_its_end: bool,
     bounds: Vec<Bound>,
 }
 
@@ -55,7 +56,7 @@ fn behind_ptr(content: u32) -> u32 {
 
 impl Props {
     pub fn within(&self, bounds: Vec<Bound>) -> Props {
-        Props { linear_param: self.linear_param, bounds, ..Props::default() }
+        Props { linear_param: self.linear_param, linear_runs_to_its_end: self.linear_runs_to_its_end, bounds, ..Props::default() }
     }
     #[inline]
     pub fn of(&mut self, p: &Program, t: Ty) -> u32 {
@@ -99,6 +100,12 @@ impl Props {
         self.found.insert(t, Found { bits, round: self.round, trusted: false });
         bits
     }
+    pub fn takes_over(&mut self, p: &Program, generator: DefId, args: Tys) -> u32 {
+        let Some(sig) = p.fns.get(&generator) else {
+            return 0;
+        };
+        sig.params.iter().filter(|q| q.mode == Mode::Move).fold(0, |all, q| all | self.of(p, dream_sema::resolve::normalize(p, q.ty.subst(args))))
+    }
     fn shallow(&mut self, p: &Program, t: Ty) -> u32 {
         match t.kind() {
             TyKind::Str => V0,
@@ -107,7 +114,7 @@ impl Props {
                 V0 | behind_view(content) | if content & SHARED != 0 { content & GROWS } else { 0 }
             }
             TyKind::MutRef(x) => {
-                let content = self.of(p, x);
+                let content = self.of(p, if let TyKind::Slice(item) = x.kind() { item } else { x });
                 V0 | EXCLUSIVE | behind_view(content) | content & GROWS
             }
             TyKind::Ptr(x) if is_of_c(p, x) => LENDS,
@@ -127,6 +134,9 @@ impl Props {
                 if r & STORES_LINEAR != 0 && self.returns_letters(p, d, a, args) {
                     r &= !STORES_LINEAR;
                 }
+                if r & STORES_LINEAR != 0 && !dream_sema::resolve::is_copy(p, t) {
+                    r = r & !STORES_LINEAR | LINEAR;
+                }
                 if p.lang.items.get(&sym::REF) == Some(&d) {
                     r = r & !(GROWS | CHANNELS) | REFS;
                     r |= if self.of(p, args[0]) & (REFS | GENERIC) != 0 { LINKS } else { 0 };
@@ -140,11 +150,17 @@ impl Props {
             }
             TyKind::Fn(f) if f.kind == FnKind::Address => 0,
             TyKind::Fn(_) => UNKNOWN_CONTENT | CONFINED,
+            TyKind::Any(_) => {
+                let hidden = if dream_sema::owned::is_owned_in(p, &self.bounds, t) { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND | RAW } else { 0 };
+                let links = if hidden == 0 { REFS | LINKS } else { 0 };
+                let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
+                UNKNOWN_CONTENT & !hidden | links | shared | CONFINED
+            }
             TyKind::Closure(..) => UNKNOWN_CONTENT | EXCLUSIVE,
             TyKind::Opaque(f, args) => {
                 let item = p.opaque.get(&f).map_or(UNKNOWN_CONTENT, |o| self.of(p, dream_sema::resolve::normalize(p, o.item.subst(args))));
                 let unviewed = if item & (V0 | V1) == 0 { V1 } else { 0 } | if item & (O | VIEWS_OWNED) == 0 { VIEWS_OWNED } else { 0 };
-                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS)
+                (UNKNOWN_CONTENT | EXCLUSIVE | ITERATOR | CONFINED) & !unviewed & !(!item & GROWS) | item & LINEAR | self.takes_over(p, f, args) & LINEAR
             }
             TyKind::Assoc { .. } if let known = dream_sema::resolve::normalize_in(p, &self.bounds, t) && known != t => self.of(p, known),
             TyKind::Param(..) | TyKind::Assoc { .. } => {

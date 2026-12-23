@@ -182,8 +182,9 @@ fn bound_in(b: &Body, block: ExprId) -> BitSet {
                 }
             }
             ExprKind::Match { arms, .. } | ExprKind::Catch { arms, .. } | ExprKind::CatchResult { arms, .. } => pats.extend(b.arms[arms].iter().map(|a| a.pat)),
-            ExprKind::For { pat, .. } | ExprKind::Is(_, pat) => pats.push(pat),
+            ExprKind::For { pat, .. } | ExprKind::Is(_, _, pat) => pats.push(pat),
             ExprKind::Closure(c) => {
+                pats.extend(b.closures[c].copies.iter().map(|x| x.0));
                 for p in &b.closures[c].params {
                     found.insert(p.local.0 as usize);
                     pats.push(p.pat);
@@ -249,13 +250,13 @@ impl<'a> Cx<'a> {
             TyKind::Tuple(ts) => nested(self.most(ts, open)),
             TyKind::ErrorSet(ts) => nested(self.most(ts, open)),
             TyKind::Fn(f) if f.kind == FnKind::Owned => Owns::Nested,
-            TyKind::Opaque(..) => Owns::Nested,
+            TyKind::Opaque(..) | TyKind::Any(_) => Owns::Nested,
             TyKind::Adt(d, args) => {
                 let l = &self.lang;
                 if d == l.string {
                     return Owns::Buffers;
                 }
-                if d == l.vec || d == l.map || d == l.deque {
+                if d == l.vec || d == l.map || d == l.deque || d == l.boxed {
                     return if self.most(args, open) == Owns::Nothing { Owns::Buffers } else { Owns::Nested };
                 }
                 if let Some(known) = open.iter().find(|x| x.0 == t) {

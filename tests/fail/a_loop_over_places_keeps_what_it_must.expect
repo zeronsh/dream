@@ -1,0 +1,30 @@
+error[E0710]: cannot prove the `invariant` of the `Pair` changed by the function that ends here
+  --> tests/fail/a_loop_over_places_keeps_what_it_must.dream:10:1
+   |
+ 4 |     invariant names.len == counts.len
+   |               ----------------------- this must hold
+...
+10 | {
+   | ^
+   = missing: `world.all[j].names.len == world.all[j].counts.len` for every `j`
+   = counterexample, as far as is known here: world.all[j].names.len = 1, world.all[j].counts.len = 0, j = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_loop_over_places_keeps_what_it_must.dream:16:13
+   |
+16 |     ensures world.all.len == old(world.all.len)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+17 | {
+   | - of the value returned here
+   = missing: `world.all.len == old(world.all.len)`
+   = counterexample, as far as is known here: world.all.len = 0, old(world.all.len) = 1
+
+error[E0504]: the result holds a view from `other`, which `from` does not list
+  --> tests/fail/a_loop_over_places_keeps_what_it_must.dream:22:40
+   |
+22 |         for mut x in mut other { yield x }
+   |                                        ^
+   = the signature has to say it: `from other` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn leaves(mut world: World, mut other: Vec<usize>) -> Iter<mut usize> from (world, other) {
+
+3 errors; `dream explain E0710` tells more

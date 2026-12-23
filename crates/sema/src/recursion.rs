@@ -21,7 +21,7 @@ impl Cx<'_> {
         for d in self.p.adts.iter_from(first).map(|x| x.0).filter(|d| round.contains(d)) {
             if let Some(through) = way_back(*d, &inside) {
                 let through = if through == *d { String::new() } else { format!(" through `{}`", self.name(through)) };
-                diags.push(Diag::error("E0234", def_span(self, *d), format!("`{}` contains itself{through}, so its size would be infinite", self.name(*d))).note("store an index, or put the recursive part in a `Vec`"));
+                diags.push(Diag::error("E0234", def_span(self, *d), format!("`{}` contains itself{through}, so its size would be infinite", self.name(*d))).note("put a `Box` around the inner one, or keep an index of it"));
             }
         }
         self.check_growth(diags);

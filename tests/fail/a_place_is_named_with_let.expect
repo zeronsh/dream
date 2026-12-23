@@ -1,0 +1,15 @@
+error[E0024]: the `mut` before the place says it: `let p = mut ..`
+ --> tests/fail/a_place_is_named_with_let.dream:6:5
+  |
+6 |     let mut p = mut players[i]
+  |     ^^^^^^^
+  = try: let p = mut players[i]
+
+error[E0024]: a variable that changes is declared with `var count`
+ --> tests/fail/a_place_is_named_with_let.dream:8:5
+  |
+8 |     let mut count = 0
+  |     ^^^^^^^
+  = try: var count = 0
+
+2 errors; `dream explain E0024` tells more

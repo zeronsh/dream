@@ -107,6 +107,7 @@ pub struct Run {
     pub error: Val,
     pub given: Set,
     pub filled: Set,
+    pub begun: Vec<Val>,
     pub body: Flow,
 }
 
@@ -180,7 +181,7 @@ pub struct Checker<'a> {
     pub diags: Vec<Diag>,
     pub moves: Vec<Span>,
     pub stored: Vec<Origin>,
-    pub unannounced: Vec<(usize, u32)>,
+    pub unannounced: Vec<(usize, u32, u32)>,
     pub reported: FxHashSet<(&'static str, Span)>,
     pub region: LocalId,
     pub when: Leaving,
@@ -216,7 +217,7 @@ impl<'a> Checker<'a> {
         let sig = p.fns.get(&def);
         let flow = sig.map(|_| flows.of(p, &mut s.props, def));
         let copied = sig.map_or(vec![], |s| numbers_for_copied(p, &s.generics));
-        let bounds = s.without.as_deref().unwrap_or(sig.map_or(&[][..], |s| &s.generics.bounds));
+        let bounds = s.without.as_deref().unwrap_or(p.bounds_of(def));
         let told = flows.tell_more(p, bounds).then(|| Box::new(s.props.within(bounds.to_vec())));
         Checker {
             p,
@@ -309,7 +310,7 @@ impl<'a> Checker<'a> {
         self.props(t) & props::LINEAR != 0
     }
     pub fn is_copy(&self, t: Ty) -> bool {
-        t.always_copy() || dream_sema::resolve::is_copy_in(self.p, self.sig.map_or(&[], |s| &s.generics.bounds), t)
+        t.always_copy() || dream_sema::resolve::is_copy_in(self.p, self.p.bounds_of(self.def), t)
     }
     pub fn join(&mut self, a: Val, b: Val) -> Val {
         a.join(b, &mut self.s.sets)
@@ -586,7 +587,8 @@ impl<'a> Checker<'a> {
             if known && !self.events[c.poison as usize].in_content || !ends && self.b.locals.raw.get(h as usize).is_some_and(|l| matches!(l.ty.kind(), TyKind::Ptr(_))) {
                 continue;
             }
-            let mut hit = |sets: [Set; 2]| sets.into_iter().find_map(|x| s.tokens.hit_apart_from(&s.sets, x, root, path, death, through));
+            let views_last = death == Death::ScopeEnd && is_filled(h) && b.locals.raw.get(root as usize).is_some_and(|l| l.kind == LocalKind::Param(Mode::Move));
+            let mut hit = |sets: [Set; 2]| sets.into_iter().find_map(|x| s.tokens.hit_apart_from(&s.sets, x, root, path, death, through, views_last));
             let memory = hit([c.place, c.val.owned]);
             if let Some(t) = memory.or_else(|| hit([c.val.top, c.val.deep])).filter(|_| !known || memory.is_some()) {
                 let poison = poison(t, &mut self.events, self.callee, memory.is_none());
@@ -601,7 +603,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let place = op.place.map_or(Set::EMPTY, |p| p.lent);
-            let mut hit = [place, op.val.top, op.val.deep, op.val.owned].into_iter().find_map(|x| s.tokens.hit_apart_from(&s.sets, x, root, path, death, through));
+            let mut hit = [place, op.val.top, op.val.deep, op.val.owned].into_iter().find_map(|x| s.tokens.hit_apart_from(&s.sets, x, root, path, death, through, false));
             if hit.is_none() && k < self.siblings && let Some(p) = op.place && (op.mode != Mode::Mut || p.behind) && p.root == root && p.path.overlaps(path) && death != Death::Read {
                 hit = Some(ITSELF);
             }
@@ -714,6 +716,9 @@ impl<'a> Checker<'a> {
         Val { top: Set::EMPTY, deep, ..v }
     }
     pub fn store_through(&mut self, lent: Set, v: Val, span: Span, seen: &mut Vec<u32>) {
+        for t in self.s.sets.get(lent).to_vec() {
+            self.check_places_of_param(t, v, span);
+        }
         let targets: Vec<u32> = self
             .s
             .sets

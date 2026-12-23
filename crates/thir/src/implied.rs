@@ -47,7 +47,7 @@ pub fn implied(p: &Program, b: &Body, e: ExprId, f: &mut dyn FnMut(Callee)) {
         })
     };
     match b.exprs[e].kind {
-        ExprKind::Is(_, q) => steps(q),
+        ExprKind::Is(_, _, q) => steps(q),
         ExprKind::Match { arms, .. } => b.arms[arms].iter().for_each(|a| steps(a.pat)),
         ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().for_each(|s| {
             if let StmtKind::Let { pat, .. } = s.kind {

@@ -1,0 +1,78 @@
+use std.alloc.Alloc
+use std.fmt.{Debug, Fmt}
+use std.hash.{Hash, Hasher}
+use std.intrinsics.{
+    addr_of, align_of, behind, is_hidden, loose_cast, size_of, table_behind, type_table
+}
+use std.memory.ready
+use std.traits.{Copy, Eq, Ord, Ordering}
+
+@sealed
+pub struct TypeId {
+    number: usize
+}
+
+impl TypeId {
+    @inline
+    pub fn of<T>() -> TypeId { TypeId { number: type_table<T>().address() } }
+}
+
+impl Copy for TypeId {}
+
+impl Eq for TypeId {
+    @inline
+    fn eq(self, other: TypeId) -> bool { self.number == other.number }
+}
+
+impl Ord for TypeId {
+    @inline
+    fn cmp(self, other: TypeId) -> Ordering { self.number.cmp(other.number) }
+}
+
+impl Hash for TypeId {
+    fn hash(self, mut h: Hasher) { self.number.hash(mut h) }
+}
+
+impl Debug for TypeId {
+    fn debug(self, mut out: Fmt) { out.write("TypeId") }
+}
+
+@lang("Downcast")
+pub trait Downcast {
+    fn type_id(self) -> TypeId
+    fn downcast<T: Owned>(self) -> view T?
+    fn downcast_mut<T: Owned>(mut self) -> Option<mut T>
+    fn downcast_into<T: Owned>(move self) -> Result<T, Self>
+        needs Alloc
+}
+
+fn found<S, T>(at: ptr<S>) -> ptr<T>
+    requires ready(at, 1)
+    ensures ready(result, 1)
+{
+    if is_hidden<S>() { behind(at.peek()).cast<T>() } else { loose_cast<S, T>(at) }
+}
+
+impl<S> Downcast for S {
+    @inline
+    fn type_id(self) -> TypeId { TypeId { number: table_behind(self).address() } }
+    @inline
+    fn downcast<T: Owned>(self) -> view T? {
+        if table_behind(self) != type_table<T>() { return None }
+        Some(found<S, T>(addr_of(self)).peek())
+    }
+    @inline
+    fn downcast_mut<T: Owned>(mut self) -> Option<mut T> {
+        if table_behind(self) != type_table<T>() { return None }
+        Some(mut found<S, T>(addr_of(self)).place())
+    }
+    fn downcast_into<T: Owned>(move self) -> Result<T, S>
+        needs Alloc
+    {
+        if table_behind(self) != type_table<T>() { return Err(move self) }
+        let p = found<S, T>(addr_of(self))
+        let value = p.load()
+        if is_hidden<S>() && size_of<T>() != 0 { Alloc.free(p.cast<u8>(), size_of<T>(), align_of<T>()) }
+        Ok(move value)
+    }
+}

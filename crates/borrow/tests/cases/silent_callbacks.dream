@@ -1,0 +1,192 @@
+trait Told<S> {
+    fn of(at: S) -> Self
+    fn named(name: str) -> Self
+}
+trait Keeps { fn of(ask: fn() -> bool) -> Self }
+
+struct In<S, E> { rest: S, n: usize }
+
+impl<S: Copy, E: Told<S>> In<S, E> {
+    fn skip(self, good: fn(usize) -> bool) -> S
+        fails E
+    {
+        if !good(self.n) { fail E.of(self.rest) }
+        self.rest
+    }
+    fn one_of(self, set: str) -> S
+        fails E
+    {
+        self.skip(|n| set.len > n)?
+    }
+    fn said(self, word: fn() -> str) -> S
+        fails E
+    {
+        fail E.named(word())
+    }
+    fn filled(self, word: fn(mut str)) -> S
+        fails E
+    {
+        var s = ""
+        word(mut s)
+        fail E.named(s)
+    }
+    fn failed(self, word: fn() fails str) -> S
+        fails E
+    {
+        word() catch e { fail E.named(e) }
+        self.rest
+    }
+}
+
+fn skipped<E: Told<str>>(i: In<str, E>, set: str) -> str
+    fails E
+{
+    i.skip(|n| set.len > n)?
+}
+
+fn asks<E: Keeps>(ask: fn() -> bool) -> E { E.of(ask) }
+
+fn a_local_is_only_asked<E: Told<str>>(i: In<str, E>, n: i64) -> str
+    needs Alloc
+    fails E
+{
+    let own: String = "{n}"
+    i.skip(|n| own.len > n)?
+}
+
+fn e0504_a_local_is_said<E: Told<str>>(i: In<str, E>, n: i64) -> str
+    needs Alloc
+    fails E
+{
+    let own: String = "{n}"
+    i.said(|| own)?
+}
+
+fn e0504_a_local_is_filled_in<E: Told<str>>(i: In<str, E>, n: i64) -> str
+    needs Alloc
+    fails E
+{
+    let own: String = "{n}"
+    i.filled(|mut s| s = own)?
+}
+
+fn e0504_a_local_is_an_error<E: Told<str>>(i: In<str, E>, n: i64) -> str
+    needs Alloc
+    fails E
+{
+    let own: String = "{n}"
+    i.failed(|| fail own.as_str())?
+}
+
+fn a_local_is_asked_by_another<E: Keeps>(n: i64) -> E
+    needs Alloc
+{
+    let own: String = "{n}"
+    asks(|| own.len > 3)
+}
+
+struct At { text: str }
+
+fn first(text: str) -> u8
+    fails At
+{
+    if text.len == 0 { fail At { text } }
+    text.bytes()[0]
+}
+
+fn a_kept_closure_fails_with_what_it_is_given(text: str) -> u8
+    fails At
+{
+    let f = |t: str| first(t)?
+    f(text)?
+}
+
+fn e0504_its_error_shows_a_local(n: i64) -> u8
+    needs Alloc
+    fails At
+{
+    let own: String = "{n}"
+    let f = |t: str| first(t)?
+    f(own)?
+}
+
+fn asked_with(text: str, ask: fn(str) -> u8 fails At) -> u8
+    fails At
+{
+    ask(text)?
+}
+
+fn a_given_closure_fails_with_what_it_is_given(text: str) -> u8
+    fails At
+{
+    asked_with(text, |t| first(t)?)?
+}
+
+fn e0504_the_error_of_a_given_closure_shows_a_local(n: i64) -> u8
+    needs Alloc
+    fails At
+{
+    let own: String = "{n}"
+    asked_with(own, |t| first(t)?)?
+}
+
+fn asked_twice(ask: fn(str) -> u8) -> u8
+    needs Alloc
+{
+    let own: String = "ab {1 + 2}"
+    ask(own)
+}
+
+fn e0504_an_error_that_is_passed_through_shows_what_the_callee_lent() -> u8
+    needs Alloc
+    fails At
+{
+    asked_twice(|t| first(t)?)?
+}
+
+fn scoped<O>(text: str, parse: fn(i: str) -> O from i) -> O { parse(text) }
+
+fn a_callback_may_return_what_it_is_given(text: str) -> str { scoped(text, |i| i[1..]) }
+
+fn a_kept_one_too(text: str) -> str {
+    let f = |i: str| i[1..]
+    scoped(text, f)
+}
+
+fn e0504_what_it_returns_is_a_view_of_a_local(n: i64) -> str
+    needs Alloc
+{
+    let own: String = "{n}"
+    scoped(own, |i| i[1..])
+}
+
+fn e0504_the_callee_must_not_hand_out_its_own<O>(n: i64, parse: fn(i: str) -> O from i) -> O
+    needs Alloc
+{
+    let own: String = "{n}"
+    parse(own)
+}
+
+fn unsaid<O>(text: str, parse: fn(i: str) -> O) -> O { parse(text) }
+fn e0504_a_callback_returns_it_unsaid(text: str) -> str { unsaid(text, |i| i[1..]) }
+
+fn a_moved_view_is_stored(text: str) -> Vec<str>
+    needs Alloc
+{
+    var all: Vec<str> = []
+    let push = |mut all: Vec<str> from x, move x: str| all.push(x)
+    push(mut all, text)
+    all
+}
+
+fn e0505_a_moved_view_is_stored_unsaid(text: str)
+    needs Alloc
+{
+    let push = |mut all: Vec<str>, move x: str| all.push(x)
+}
+
+fn e0502_a_moved_owner_is_shown(text: String)
+    needs Alloc
+{
+    let push = |mut all: Vec<str> from x, move x: String| all.push(x)
+}

@@ -1,0 +1,32 @@
+use std.macros.{Code, Tokens}
+
+macro places(input: Tokens) -> Code {
+    quote {
+        fn first<T>(of: Vec<T>) -> view T from of { of[0] }
+        fn sign(of: i64) -> str { match of {
+            x if x < 0 => "less"
+            0 => "none"
+            _ => "more"
+        } }
+        fn hold(mut to: Vec<str> from what, what: str)
+            needs Alloc
+        {
+            to.push(what)
+        }
+        fn longer(a: str, b: str, by: fn(a: str, b: str) -> str from a) -> str from (a, b, by) {
+            if a.len > b.len { by(a, b) } else { b }
+        }
+    }
+}
+
+places! {}
+
+fn main()
+    needs Out, Alloc
+{
+    var names: Vec<str> = []
+    let of = "one"
+    hold(mut names, of)
+    hold(mut names, "three")
+    Out.println("{first(names)} {names.len} {longer("four", of, |a, _| a)} {sign(-3)} {sign(0)}")
+}

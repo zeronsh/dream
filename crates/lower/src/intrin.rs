@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 
+use crate::behind::Content;
 use crate::cx::{InstKey, Part};
 use crate::fx::*;
 use crate::lanes::Lanes;
@@ -197,6 +198,25 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     }
                 };
             }
+            I::TypeTable => {
+                let at = self.cx.table_of(Content::Value(targs[0]), None);
+                return one(self.b.ins(Inst::GlobalAddr(at, 0)));
+            }
+            I::TableBehind | I::Behind => {
+                let (p, al) = self.operand(args[0]);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                if !matches!(al.ty.kind(), TyKind::Any(_)) {
+                    if op == I::Behind {
+                        return one(self.dangling(al));
+                    }
+                    let at = self.cx.table_of(Content::Value(al.ty), None);
+                    return one(self.b.ins(Inst::GlobalAddr(at, 0)));
+                }
+                let pair = self.read(p, al);
+                return one(pair[(op == I::TableBehind) as usize]);
+            }
             I::SpentBuffer => {
                 let (p, il) = self.operand(args[0]);
                 if self.b.dead() {
@@ -299,6 +319,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let owns = self.frees_all() && self.cx.owns_in_place(t0);
                 self.b.iconst(Type::B1, owns as i64)
             }
+            I::IsHidden => self.b.iconst(Type::B1, matches!(t0.kind(), TyKind::Any(_)) as i64),
             I::TypeName => return Place::Val(self.str_value(&self.cx.p.ty_str(t0))),
             I::PtrAdd => {
                 let el = self.solid_lay(t0);
@@ -758,7 +779,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::AddrOfMut | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::MayWait | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::AddrOfMut | I::TypeTable | I::TableBehind | I::Behind | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::MayWait | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }
