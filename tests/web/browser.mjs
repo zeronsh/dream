@@ -4,6 +4,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { extname, join, normalize } from "node:path"
 
+const HAS_GROUPS = process.platform !== "win32"
 const FLAGS = [
   "--headless=new", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--no-sandbox", "--no-first-run", "--remote-debugging-port=0", "--hide-scrollbars",
   "--force-device-scale-factor=1", "--force-color-profile=srgb", "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader",
@@ -26,7 +27,7 @@ export async function serve(dir) {
 
 export async function browse(chrome, size, work, is_fixed = true) {
   const profile = mkdtempSync(join(tmpdir(), "dream-chrome-"))
-  const browser = spawn(chrome, [...FLAGS, `--window-size=${size}`, `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] })
+  const browser = spawn(chrome, [...FLAGS, `--window-size=${size}`, `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"], detached: HAS_GROUPS })
   const ended = new Promise(done => browser.once("exit", done))
   try {
     const port = await new Promise((found, failed) => {
@@ -41,7 +42,8 @@ export async function browse(chrome, size, work, is_fixed = true) {
     const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
     return await work(await attach(pages.find(p => p.type === "page").webSocketDebuggerUrl, size, is_fixed))
   } finally {
-    browser.kill("SIGKILL")
+    if (HAS_GROUPS && browser.exitCode === null && browser.signalCode === null) process.kill(-browser.pid, "SIGKILL")
+    else browser.kill("SIGKILL")
     await ended
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
