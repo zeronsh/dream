@@ -567,7 +567,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     image[..start.len()].copy_from_slice(&start);
 
     let mut addresses = Addresses::new(p, base, &plan, base + text_at, homes.map(|h| base + h));
-    addresses.thread_slot = base + data_at;
+    addresses.thread_slot = (start::slot_in_data(p.target) > 0).then_some(base + data_at);
     for (f, _) in live.externs.iter().zip(&imports.slots).filter(|e| e.1.is_none()) {
         addresses.place(*f, base + text_at + start::attach(p.target));
     }

@@ -223,7 +223,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
     }
 
     let mut addresses = Addresses::new(p, 0, plan, at[TEXT], HOMES.map(|h| at[h]));
-    addresses.thread_slot = at[WRITABLE];
+    addresses.thread_slot = Some(at[WRITABLE]);
     externs.keys().for_each(|f| addresses.place(*f, 0));
     from_start.iter().for_each(|f| addresses.place(*f, at[TEXT]));
     let mut image = vec![0u8; (base + at[ZEROED]) as usize];

@@ -1,6 +1,6 @@
 use crate::abi::{Reg, STACK_PAGE, THREAD, TRAP};
 use crate::imm;
-use crate::obj::{Code, Label, Reloc, RelocKind, RelocTarget, Target};
+use crate::obj::{Code, Form, Label, Reloc, RelocKind, RelocTarget, Target};
 use crate::insts::Encode;
 use crate::op::{self, Access, Cond, Extend, Mem, Width};
 use dream_base::Span;
@@ -487,7 +487,7 @@ impl Asm {
     }
     pub fn set_target(&mut self, target: Target) {
         self.asks_for_thread = target.asks_for_thread();
-        self.thread_slot = target.has_libc().then_some(if target.os.is_apple() { Conv::Apple } else { Conv::Aapcs });
+        self.thread_slot = (target.form != Form::Static).then_some(if target.os.is_apple() { Conv::Apple } else { Conv::Aapcs });
     }
     pub fn take_stack(&mut self, top: Reg) {
         self.mov_sp(Reg::X16, Reg::SP);

@@ -434,3 +434,14 @@ fn c_functions_need_stack() {
     c.at(main).callees = vec![FuncId(1)];
     assert!(stack_needs(&c.program(Target::A64_MACOS))[0].unwrap() > 16 << 10);
 }
+
+#[test]
+fn a_place_that_nobody_keeps_is_not_taken_from_a_global() {
+    let mut c = Case::default();
+    c.asm("main", |a| {
+        a.set_target(Target::A64_MACOS.with(Form::Hosted));
+        a.set_thread_ptr(Reg::X28, Reg::X4);
+        a.ret();
+    });
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.link(Options::default()))).is_err());
+}

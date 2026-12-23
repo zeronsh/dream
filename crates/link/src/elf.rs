@@ -289,7 +289,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let homes = [readonly_address, rebased.address, data_address, zeroed_address];
     let mut addresses = Addresses::new(p, 0, &plan, text_address, homes);
     if let Some(tables) = &tables {
-        addresses.thread_slot = if has_own_threads { tables.last_slot(slots.address) } else { data_address };
+        addresses.thread_slot = Some(if has_own_threads { tables.last_slot(slots.address) } else { data_address });
         for (i, (f, slot)) in live.externs.iter().zip(&tables.slots).enumerate() {
             addresses.place(*f, match slot {
                 Some(_) => stubs.address + i as u64 * stub_size,
@@ -349,7 +349,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         trap_table: readonly_address + plan.traps_in_readonly,
         file_names: readonly_address + plan.names_in_readonly,
         imports: if tables.is_some() { slots.address } else { text_address },
-        thread_slot: addresses.thread_slot,
+        thread_slot: addresses.thread_slot.unwrap_or_default(),
         global_pointer: if is_library { 0 } else { global_pointer(data_address) },
         makes_texts,
     };

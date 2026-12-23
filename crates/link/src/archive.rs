@@ -216,7 +216,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
         }
     }
     let mut addresses = Addresses::new(p, 0, plan, text_at, homes);
-    addresses.thread_slot = slot;
+    addresses.thread_slot = Some(slot);
     let mut externs: FxHashMap<FuncId, u32> = FxHashMap::default();
     let mut known: FxHashMap<&str, u32> = FxHashMap::default();
     for f in &plan.live.externs {
