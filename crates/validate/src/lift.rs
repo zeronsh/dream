@@ -67,6 +67,8 @@ struct Phi {
     param: Value,
 }
 
+const TAKES_STACK: [u8; 8] = [0x48, 0x89, 0x66, 0xf8, 0x48, 0x8d, 0x66, 0xf8];
+
 pub struct Lifter<'a> {
     pub t: &'a Target<'a>,
     pub f: Function,
@@ -263,6 +265,9 @@ impl<'a> Lifter<'a> {
     }
 
     fn run(&mut self) -> Res<()> {
+        if self.f.attrs.own_stack && !self.t.code.bytes.starts_with(&TAKES_STACK) {
+            return bad("the function does not change to its own stack");
+        }
         self.entry();
         for &n in &self.flow.order {
             self.node(n)?;
@@ -1435,7 +1440,8 @@ impl<'a> Lifter<'a> {
     }
 
     fn leave(&mut self) -> Res<()> {
-        if self.sp()? != (Frame { aligned: false, off: 0 }) {
+        let restored = if self.f.attrs.own_stack { matches!(self.s.gprs[4][..], [(Piece::Return, 8)]) } else { self.sp()? == Frame { aligned: false, off: 0 } };
+        if !restored {
             return bad(self.describe("the stack pointer is not restored"));
         }
         for r in CALLEE_SAVED.iter() {
@@ -1475,6 +1481,10 @@ impl<'a> Lifter<'a> {
         let mut k = 0;
         while let Some(d) = body.get(k) {
             self.at = d.at;
+            if self.f.attrs.own_stack && (d.at as usize) < TAKES_STACK.len() {
+                k += 1;
+                continue;
+            }
             if let Some((a, b, n)) = exchanged(&body[k..]) {
                 let (x, y) = (self.reg_parts(a, n), self.reg_parts(b, n));
                 self.write_vec(a, y);

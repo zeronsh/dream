@@ -181,27 +181,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     pub fn pattern_locals(&self, p: PatId, out: &mut Vec<LocalId>) {
-        let b = self.body();
-        match b.pats[p].kind {
-            PatKind::Bind { local, sub } => {
-                if !out.contains(&local) {
-                    out.push(local);
-                }
-                if sub.is_some() {
-                    self.pattern_locals(sub, out);
-                }
-            }
-            PatKind::Variant { fields, .. } | PatKind::Struct { fields } => b.field_pats[fields].iter().for_each(|f| self.pattern_locals(f.1, out)),
-            PatKind::Tuple(l) | PatKind::Or(l) | PatKind::IterSeq { items: l, .. } => b.pat_lists[l].iter().for_each(|p| self.pattern_locals(*p, out)),
-            PatKind::ErrorCase { pat, .. } => self.pattern_locals(pat, out),
-            PatKind::Seq { before, rest, has_rest, after } => {
-                b.pat_lists[before].iter().chain(&b.pat_lists[after]).for_each(|p| self.pattern_locals(*p, out));
-                if has_rest && rest.is_some() {
-                    self.pattern_locals(rest, out);
-                }
-            }
-            PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => {}
-        }
+        locals_of(self.body(), p, out)
     }
 
     fn test_items(&mut self, g: &(Vec<Place>, Lay, Value), pat: PatId, yes: JoinId, no: JoinId) {
@@ -1153,5 +1133,28 @@ fn relate(chosen: Test, t: Test) -> Relation {
         (Test::Range(a, b), Test::Int(v)) if v < a || v > b => Relation::Disjoint,
         (Test::Len { min: a, exact: true }, Test::Len { min: b, exact: true }) if a != b => Relation::Disjoint,
         _ => Relation::Unknown,
+    }
+}
+
+pub fn locals_of(b: &Body, p: PatId, out: &mut Vec<LocalId>) {
+    match b.pats[p].kind {
+        PatKind::Bind { local, sub } => {
+            if !out.contains(&local) {
+                out.push(local);
+            }
+            if sub.is_some() {
+                locals_of(b, sub, out);
+            }
+        }
+        PatKind::Variant { fields, .. } | PatKind::Struct { fields } => b.field_pats[fields].iter().for_each(|f| locals_of(b, f.1, out)),
+        PatKind::Tuple(l) | PatKind::Or(l) | PatKind::IterSeq { items: l, .. } => b.pat_lists[l].iter().for_each(|p| locals_of(b, *p, out)),
+        PatKind::ErrorCase { pat, .. } => locals_of(b, pat, out),
+        PatKind::Seq { before, rest, has_rest, after } => {
+            b.pat_lists[before].iter().chain(&b.pat_lists[after]).for_each(|p| locals_of(b, *p, out));
+            if has_rest && rest.is_some() {
+                locals_of(b, rest, out);
+            }
+        }
+        PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => {}
     }
 }

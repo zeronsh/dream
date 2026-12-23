@@ -1,7 +1,7 @@
 type Four = Simd<f64, 4>
 
 const STEPS: usize = 50
-const SIDE: usize = 4
+const SIDE: usize = 2
 const BYTES: usize = SIDE / 2
 
 struct Row {
@@ -41,23 +41,26 @@ fn block(cr: [Four; SIDE], ci: Four) -> [u8; BYTES] {
     bytes
 }
 
-fn draw(mut row: Row, n: usize) {
+fn draw(mut row: Row, left: [[Four; SIDE]], n: usize) {
     let ci: Four = Simd.splat(2.0 * row.y as f64 / n as f64 - 1.0)
     let bytes = row.bits.len
-    var x = 0usize
-    while x < bytes {
-        var cr = [ci; SIDE]
-        for k in 0..SIDE {
-            var lanes = [0.0f64; 4]
-            for i in 0..4usize { lanes[i] = 2.0 * (x * 8 + k * 4 + i) as f64 / n as f64 - 1.5 }
-            cr[k] = Simd.load(lanes)
-        }
+    for (part, cr) in left.iter().enumerate() {
         let done = block(cr, ci)
-        for k in 0..min(BYTES, bytes - x) { row.bits[x + k] = done[k] }
-        x += BYTES
+        let x = part * BYTES
+        for k in 0..BYTES { if x + k < bytes { row.bits[x + k] = done[k] } }
     }
     let extra = bytes * 8 - n
     if bytes > 0 { row.bits[bytes - 1] &= 255u8 <<% extra as u32 }
+}
+
+fn columns(from: usize, n: usize) -> [Four; SIDE] {
+    var cr: [Four; SIDE] = [Simd.splat(0.0); SIDE]
+    for k in 0..SIDE {
+        var lanes = [0.0f64; 4]
+        for i in 0..4usize { lanes[i] = 2.0 * (from * 8 + k * 4 + i) as f64 / n as f64 - 1.5 }
+        cr[k] = Simd.load(lanes)
+    }
+    cr
 }
 
 fn main(args: [str])
@@ -65,7 +68,8 @@ fn main(args: [str])
 {
     let n = args.at(1).map(|a| a.to_usize() else { 200 }) else { 200 }
     var rows: Vec<Row> = (0..n).map(|y| Row { y, bits: [0; n.div_ceil(8)] }).collect()
-    rows.par_change(|mut r| draw(mut r, n))
+    let left: Vec<[Four; SIDE]> = (0..n.div_ceil(8)).step_by(BYTES).map(|x| columns(x, n)).collect()
+    rows.par_change(|mut r| draw(mut r, left, n))
     Out.println("P4\n{n} {n}")
     for r in rows { Out.write(r.bits) }
 }

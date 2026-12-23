@@ -1,0 +1,7 @@
+41: open overflow
+47: E0710 cannot prove the `invariant` of the `Doc` changed by the function that ends here
+54: open overflow
+59: E0710 cannot prove the `invariant` of the `Doc` changed by the function that ends here
+72: open overflow
+77: E0701 cannot prove this `ensures`
+79: open overflow

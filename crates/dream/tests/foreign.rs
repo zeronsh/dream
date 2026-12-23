@@ -145,3 +145,12 @@ fn what_cannot_be_built_says_why() {
     refused("interpreted", "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn getpid() -> i32\n}\n\nfn main()\n    needs Foreign\n{\n    getpid()\n}\n", &["run", "--interp", "--accept-assume", "a.dream"], "getpid");
     refused("no-such-function", "@trusted\n\nuse std.c.Foreign\n\nforeign \"c\" {\n    fn no_such_function_at_all()\n}\n\nfn main()\n    needs Foreign\n{\n    no_such_function_at_all()\n}\n", PROGRAM, "no_such_function_at_all");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn what_does_not_work_beside_c_on_macos_is_no_program() {
+    const PROGRAM: &str = "@trusted\n\nuse std.c.Foreign\n\nforeign \"odd\" {\n    fn twice(x: i32) -> i32\n}\n\nfn main()\n    needs Foreign\n{\n    twice(4)\n}\n";
+    const LIBRARY: &str = "@trusted\n\npub foreign fn one() -> i32 { 1 }\n";
+    refused("a-library", PROGRAM, &["build", "--accept-assume", "a.dream", "-o", "a"], "aarch64-macos that use or are libraries of C are not part of this compiler yet");
+    refused("as-a-library", LIBRARY, &["build", "--accept-assume", "a.dream", "-o", "liba.a"], "libraries are only made for x86_64-linux yet");
+}

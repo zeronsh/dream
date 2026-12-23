@@ -112,8 +112,8 @@ impl Machine<'_> {
     }
 }
 fn run(code: &Code) -> Machine<'_> {
-    let mut m = Machine { code, x: [0; 32], q: [0; 32], flag_zero: true, flag_ge: true, seen: vec![], touched: vec![] };
-    m.x[1] = u64::MAX;
+    let mut m = Machine { code, x: [0x5555_5555_5555; 32], q: [0; 32], flag_zero: true, flag_ge: true, seen: vec![], touched: vec![] };
+    (m.x[0], m.x[1]) = (0, u64::MAX);
     m.run();
     m
 }

@@ -173,6 +173,7 @@ version = "0.1.0"
 dependencies = [
  "dream-ast",
  "dream-base",
+ "dream-borrow",
  "dream-interp",
  "dream-ir",
  "dream-obj",

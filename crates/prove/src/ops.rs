@@ -1,6 +1,6 @@
 use crate::shared::{Shared, Source};
 use crate::smt::Unfold;
-use crate::term::{Arena, K, Op, Sort, T, int_bounds};
+use crate::term::{Arena, K, Kind, Op, Sort, T, int_bounds};
 use dream_base::{FxHashMap, Span, Symbol, sym};
 use dream_sema::resolve;
 use dream_thir::*;
@@ -474,6 +474,30 @@ impl<'p> Ops<'p> {
         }
         v
     }
+    pub fn ranged(&mut self, fr: &Frame<'p>, v: T, p: &Place) -> T {
+        if self.ar.sort(v) != Sort::Int || !self.bound.is_empty() || !p.proj.iter().any(|x| matches!(x, Proj::Index(_))) {
+            return v;
+        }
+        let k = match p.proj.last() {
+            Some(&Proj::Field { k, .. }) => k,
+            Some(Proj::Index(_)) => {
+                let list = self.read(fr, &Place { root: p.root, proj: p.proj[..p.proj.len() - 1].to_vec() });
+                self.ar.elem_kind(list)
+            }
+            _ => return v,
+        };
+        let (Kind { sort, lo, hi, .. }, (l, h)) = (self.ar.kind(k), self.ar.range(v));
+        if sort != Sort::Int || l >= lo && h <= hi {
+            return v;
+        }
+        let x = self.ar.sym(k, sym::EMPTY);
+        let (lo, hi) = (self.ar.int(lo), self.ar.int(hi));
+        let (fits, same) = ([self.ar.le(lo, v), self.ar.le(v, hi)], self.ar.eq(x, v));
+        let fits = self.ar.and(&fits);
+        let f = self.ar.implies(fits, same);
+        self.fact(f);
+        x
+    }
     pub fn write(&mut self, fr: &mut Frame<'p>, p: &Place, new: T) {
         let cur = if p.proj.is_empty() { new } else { fr.env[p.root.0 as usize] };
         let cur = if cur.is_none() { self.fresh(fr.local_ty(p.root), sym::EMPTY) } else { cur };
@@ -535,11 +559,18 @@ impl<'p> Ops<'p> {
             return;
         }
         let path = self.path.clone();
+        let cond = self.beyond(&path, cond);
         let p = self.ar.and(&path);
         let c = self.ar.implies(p, cond);
         if c != Arena::TRUE {
             self.needs.as_mut().unwrap().push((n, c));
         }
+    }
+    fn beyond(&mut self, path: &[T], cond: T) -> T {
+        let known: Vec<T> = path.iter().flat_map(|p| if self.ar.op(*p) == Op::And { self.ar.args(*p) } else { std::slice::from_ref(p) }).copied().collect();
+        let asked = if self.ar.op(cond) == Op::And { self.ar.args(cond).to_vec() } else { vec![cond] };
+        let left: Vec<T> = asked.iter().copied().filter(|c| !known.contains(c)).collect();
+        if left.len() == asked.len() { cond } else { self.ar.and(&left) }
     }
     pub fn gap(&mut self, lack: Lack, cond: T) {
         if self.gaps.is_none() || cond == Arena::TRUE {
@@ -549,6 +580,7 @@ impl<'p> Ops<'p> {
         if let Lack::Result(_) = lack {
             path.push(self.granted);
         }
+        let cond = self.beyond(&path, cond);
         let p = self.ar.and(&path);
         let cond = self.ar.implies(p, cond);
         if cond != Arena::TRUE {

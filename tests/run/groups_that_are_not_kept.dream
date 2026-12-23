@@ -1,0 +1,13 @@
+use std.pattern.Matcher
+
+fn main()
+    needs Out, Alloc
+{
+    let m = Matcher.new(r"(\d+)-(\d+)") else { panic("a right pattern") }
+    var cache = m.cache()
+    var span = [0usize; 2]
+    Out.println("{m.find_groups(mut cache, b"on 2026-12", 0, mut span)} {span:?}")
+    var slots = [0usize; 6]
+    m.find_groups(mut cache, b"on 2026-12", 0, mut slots)
+    Out.println("{slots:?}")
+}

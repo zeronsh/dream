@@ -169,6 +169,8 @@ mod tests {
         }
         assert_eq!(float64(0), None);
         assert_eq!(float64(0.1f64.to_bits()), None);
+        assert_eq!(float64(1.1f64.to_bits()), None);
+        assert_eq!(float32(1.1f32.to_bits()), None);
         assert_eq!(float32(64f32.to_bits()), None);
     }
 }

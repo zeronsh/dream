@@ -360,7 +360,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.apart = apart;
         result
     }
-    fn handler_value(&mut self, node: EnvNode) -> (Place, Lay) {
+    pub fn handler_value(&mut self, node: EnvNode) -> (Place, Lay) {
         let rl = self.lay(node.ty);
         match node.addr {
             Some(a) => self.field(Place::Mem(a), rl, 0),
@@ -583,7 +583,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.cx.p.laws.contains_key(&self.frames[self.fr].def) {
             return self.law_holds();
         }
-        if v.is_none() { Self::unit() } else { self.with_scratch(v, |s| s.eval(v, d)) }
+        if v.is_none() { Self::unit() } else { self.with_scratch(v, |s| s.eval_turn(v, d)) }
     }
     fn finish_splice(&mut self, join: JoinId, r: Place, l: Lay, d: Option<Addr>) -> Place {
         if matches!(r, Place::Known(_)) && !self.b.reached(join) && !self.b.dead() {
@@ -659,7 +659,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.go(frame);
         let c = &self.body().closures[id];
         self.closure_params(c, &ops);
-        let r = self.with_scratch(c.body, |s| s.eval(c.body, d));
+        let r = self.with_scratch(c.body, |s| s.eval_turn(c.body, d));
         let f = &mut self.frames[frame];
         (f.ret, f.fail, f.out, f.env, f.yields, f.visit) = saved;
         self.go(caller);

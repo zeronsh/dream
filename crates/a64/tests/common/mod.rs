@@ -37,12 +37,13 @@ fn object(words: &[u32]) -> Vec<u8> {
 }
 
 pub fn objdump(name: &str, words: &[u32]) -> Option<Vec<String>> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
     let path = std::env::temp_dir().join(format!("dream-a64-{name}-{}.o", std::process::id()));
     std::fs::write(&path, object(words)).unwrap();
-    let out = Command::new("xcrun").args(["objdump", "-d", "--mattr=+all", "--no-show-raw-insn", "--no-leading-addr"]).arg(&path).output();
+    let mut tool = if cfg!(target_os = "macos") { Command::new("xcrun") } else { Command::new("llvm-objdump") };
+    if cfg!(target_os = "macos") {
+        tool.arg("objdump");
+    }
+    let out = tool.args(["-d", "--mattr=+all", "--no-show-raw-insn", "--no-leading-addr"]).arg(&path).output();
     std::fs::remove_file(&path).unwrap();
     let Ok(out) = out else {
         eprintln!("objdump not found, skipping");

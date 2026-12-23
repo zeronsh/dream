@@ -242,11 +242,11 @@ fn programs() {
 }
 
 #[test]
-fn programs_with_contracts_hold_what_was_proven() {
-    let promises = |path: &PathBuf| ["requires ", "ensures ", "invariant ", "\nlaw "].iter().any(|w| std::fs::read_to_string(path).unwrap().contains(w));
+fn programs_hold_what_was_proven_and_never_see_what_died() {
+    let promises = |path: &PathBuf| ["requires ", "ensures ", "invariant ", "\nlaw ", "Alloc"].iter().any(|w| std::fs::read_to_string(path).unwrap().contains(w));
     let all = [cases("tests/run", "dream", true), cases("tests/programs", "dream", true), cases("examples", "dream", true)].concat();
     let all: Vec<PathBuf> = all.into_iter().filter(promises).collect();
-    summarize("programs with contracts", &all, |path| runs_in_every_mode(path, &["build"], &["--release --check-facts"]));
+    summarize("programs with checked facts", &all, |path| runs_in_every_mode(path, &["build"], &["--release --check-facts"]));
 }
 
 fn belongs_to_a_program(path: &Path) -> bool {

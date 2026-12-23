@@ -246,7 +246,7 @@ impl<'p> Ops<'p> {
                     let mut open = std::mem::take(ns);
                     for n in &mut open {
                         if self.mentions(n.1, &[i]) {
-                            n.1 = self.ar.forall(&[i], n.1);
+                            n.1 = self.quantify(&[i], n.1);
                         }
                     }
                     self.needs = Some(open);
@@ -254,7 +254,7 @@ impl<'p> Ops<'p> {
                 if let Some(mut open) = self.gaps.take() {
                     for g in &mut open {
                         if self.mentions(g.cond, &[i]) {
-                            g.cond = self.ar.forall(&[i], g.cond);
+                            g.cond = self.quantify(&[i], g.cond);
                         }
                     }
                     self.gaps = Some(open);
@@ -342,7 +342,25 @@ impl<'p> Ops<'p> {
                 return self.ar.forall(&all, open);
             }
         }
-        self.ar.forall(vars, body)
+        self.joined(vars, body).unwrap_or_else(|| self.ar.forall(vars, body))
+    }
+    fn joined(&mut self, vars: &[T], body: T) -> Option<T> {
+        if self.ar.op(body) != Op::Or || vars.len() != 1 {
+            return None;
+        }
+        let (inner, rest): (Vec<T>, Vec<T>) = self.ar.args(body).iter().partition(|x| self.ar.op(**x) == Op::Forall);
+        let [inner] = inner[..] else { return None };
+        if self.ar.forall_shape(inner).1 >= 3 {
+            return None;
+        }
+        let ks = self.ar.bvar_kinds(inner);
+        let fresh: Vec<T> = ks.iter().map(|k| self.ar.sym(*k, sym::EMPTY)).collect();
+        let open = self.ar.instantiate(inner, &fresh);
+        let whole = self.ar.or(&[rest, vec![open]].concat());
+        let all = [vars, &fresh].concat();
+        let merged = self.ar.forall(&all, whole);
+        let sets = crate::smt::triggers(&self.ar, merged);
+        (!sets.is_empty() && sets.iter().all(|s| s.len() == 1)).then_some(merged)
     }
     pub fn constant(&mut self, d: DefId, targs: Tys, ty: Ty) -> T {
         if let Some(b) = self.sh.p.body(d)

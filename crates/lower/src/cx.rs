@@ -10,6 +10,13 @@ use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
 use dream_thir::*;
 use std::sync::{Arc, Mutex, RwLock};
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Returning {
+    Never,
+    Useful,
+    Everywhere,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
     pub target: Target,
@@ -22,10 +29,11 @@ pub struct Opts {
     pub record: bool,
     pub choices: bool,
     pub watched: bool,
+    pub returning: Returning,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false, watched: false }
+        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false, watched: false, returning: Returning::Useful }
     }
 }
 
@@ -40,7 +48,7 @@ macro_rules! lang_ids {
 }
 lang_ids! {
     option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range_inclusive = "RangeInclusive",
-    alloc = "Alloc", arena = "Arena", shared_arena = "SharedArena", heap = "Heap", release = "Release", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
+    alloc = "Alloc", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", heap = "Heap", release = "Release", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_drop = "Vec.drop", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
@@ -161,6 +169,7 @@ pub struct Cx<'a> {
     pub t: Tables,
     pub queue: Queue<FuncId>,
     pub diags: Mutex<Vec<Diag>>,
+    pub turns: crate::turns::Turns<'a>,
 }
 
 pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
@@ -228,7 +237,7 @@ impl<'a> Cx<'a> {
         Cx::with(p, bodies, sources, opts, LangIds::load(p), Arc::new(shared), Tables::default())
     }
     pub fn child(cx: &Cx<'a>) -> Cx<'a> {
-        let opts = Opts { target: Opts::default().target, ..cx.opts };
+        let opts = Opts { target: Opts::default().target, returning: Returning::Never, ..cx.opts };
         Cx::with(cx.p, cx.bodies, cx.sources, opts, cx.lang, cx.shared.clone(), Tables::default())
     }
     pub(crate) fn with(p: &'a Program, bodies: &'a dyn Bodies, sources: &'a SourceMap, opts: Opts, lang: LangIds, shared: Arc<Shared>, t: Tables) -> Cx<'a> {
@@ -242,6 +251,7 @@ impl<'a> Cx<'a> {
             t,
             queue: Queue::default(),
             diags: Mutex::default(),
+            turns: crate::turns::Turns::new(p, bodies),
         }
     }
     pub fn error(&self, code: &'static str, span: Span, msg: impl Into<String>) {
@@ -787,6 +797,9 @@ impl<'a> Cx<'a> {
     }
     pub fn is_arena(&self, record: Ty) -> bool {
         self.allocator(record).is_some_and(|d| d == self.lang.arena || d == self.lang.shared_arena)
+    }
+    pub fn is_own_arena(&self, record: Ty) -> bool {
+        self.allocator(record) == Some(self.lang.arena)
     }
     pub fn is_heap(&self, record: Ty) -> bool {
         self.allocator(record) == Some(self.lang.heap)

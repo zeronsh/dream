@@ -340,6 +340,7 @@ impl<T> Vec<T> {
     {
         self.len = len
     }
+    @lang("Vec.free")
     pub fn free(move self)
         needs Alloc
     {

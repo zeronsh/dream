@@ -404,6 +404,10 @@ impl Lifter<'_> {
             }
             Op::Pop => {
                 let sp = self.sp()?;
+                if self.f.attrs.own_stack && d.arg(0) == Arg::R(Reg::RSP) && sp == (Frame { aligned: false, off: 0 }) {
+                    self.s.gprs[4] = vec![(Piece::Return, 8)];
+                    return Ok(());
+                }
                 let p = self.load_parts(Ea::Cell(sp), 8, 8)?;
                 self.write_gpr(Reg::RSP, vec![(Piece::Frame(sp.plus(8)), 8)])?;
                 self.write(d, 0, p)

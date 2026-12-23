@@ -1349,7 +1349,15 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 12] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 14] = [(
+    "the method by which a type lends what it holds is gone",
+    "struct Point { x: i32 }\n@lends(point)\nstruct Moving { place: Point }\nimpl Moving {\n    fn point(self) -> view Point { self.place }\n}\nfn start() -> Moving { Moving { place: Point { x: 1 } } }\nfn main() { assert start().x == 1 }\n",
+    "struct Point { x: i32 }\n@lends(point)\nstruct Moving { place: Point }\nfn start() -> Moving { Moving { place: Point { x: 1 } } }\nfn main() { assert start().x == 1 }\n",
+), (
+    "the method by which a type lends what it holds gives something else",
+    "struct Point { x: i32 }\nstruct Other { y: i32 }\n@lends(point)\nstruct Moving { place: Point, other: Other }\nimpl Moving {\n    fn point(self) -> view Point { self.place }\n}\nfn start() -> Moving { Moving { place: Point { x: 1 }, other: Other { y: 2 } } }\nfn main() { assert start().x == 1 }\n",
+    "struct Point { x: i32 }\nstruct Other { y: i32 }\n@lends(point)\nstruct Moving { place: Point, other: Other }\nimpl Moving {\n    fn point(self) -> view Other { self.other }\n}\nfn start() -> Moving { Moving { place: Point { x: 1 }, other: Other { y: 2 } } }\nfn main() { assert start().x == 1 }\n",
+), (
     "a result comes from one more argument, and a caller has changed that one",
     "fn pick(a: str, b: str) -> str from a { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",
     "fn pick(a: str, b: str) -> str from (a, b) { if b.len > 1 { a } else { \"\" } }\n\nfn use_it() -> usize\n    needs Alloc\n{\n    var b = \"b\".to_string()\n    let r = pick(\"a\", b)\n    b.clear()\n    r.len\n}\n\nfn main() {}\n",

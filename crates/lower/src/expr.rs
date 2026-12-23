@@ -1,5 +1,6 @@
 use crate::homes::Mark;
 use crate::fx::*;
+use crate::cx::Returning;
 use crate::layout::*;
 use crate::scan::{self, Until};
 use crate::ssa::*;
@@ -288,7 +289,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.claim_all(&body.expr_lists[invariants]);
                 let cont = self.b.join(0);
                 self.scopes.push(Scope::Loop { frame: self.fr, id, brk: Some(brk), cont: Some(cont), dst: d, lay: l });
-                self.with_scratch(inner, |s| s.eval(inner, None));
+                self.with_scratch(inner, |s| s.eval_turn(inner, None));
                 self.b.goto(cont, &[]);
                 self.scopes.pop();
                 self.b.seal(cont);
@@ -315,7 +316,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.scopes.push(Scope::Loop { frame: self.fr, id, brk: Some(brk), cont: Some(cont), dst: None, lay: l });
                 let depth = self.scopes.len();
                 self.scopes.extend(start.map(|start| Scope::Scratch { start }));
-                self.with_scratch(inner, |s| s.eval(inner, None));
+                self.with_scratch(inner, |s| s.eval_turn(inner, None));
                 self.close_scopes(depth);
                 self.b.goto(cont, &[]);
                 self.scopes.pop();
@@ -962,7 +963,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             match self.scopes.pop().unwrap() {
                 Scope::Defer { frame, env, action, base, exits } => {
                     let after = self.b.join_at(0, &base);
-                    self.run_action(frame, env, action);
+                    if !matches!(action, Action::TakeBack { fails: true, .. }) {
+                        self.run_action(frame, env, action);
+                    }
                     self.b.goto(after, &[]);
                     for (ex, j) in exits {
                         let v = self.b.seal(j);
@@ -996,6 +999,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             Action::Close { ty, addr } => self.close_iterator(ty, addr),
             Action::EndState { frame, size, align } => self.end_state(frame, size, align),
+            Action::TakeBack { from, when, .. } => self.take_back(from, when),
+            Action::EndTurn { at, own, ty } => self.end_turn(at, own, ty),
         }
         self.frames[frame].env = e;
         self.go(fr);
@@ -1007,7 +1012,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.current_alloc().is_some_and(|record| self.cx.is_arena(record))
     }
     fn gives_back_what(&self, is_made_here: bool) -> bool {
-        self.gives_back() || is_made_here && self.current_alloc().is_some_and(|record| self.cx.is_heap(record))
+        self.cx.opts.returning != Returning::Never && (self.gives_back() || is_made_here && self.current_alloc().is_some_and(|record| self.cx.is_heap(record)))
     }
     fn viewer(&self, s: &Stmt) -> Option<LocalId> {
         let StmtKind::Let { pat, .. } = s.kind else { return None };

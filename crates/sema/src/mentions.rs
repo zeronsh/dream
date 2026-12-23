@@ -1,6 +1,6 @@
 use crate::Known;
 use dream_ast::token::TokenKind;
-use dream_ast::{Ast, FnFlavor, ItemId, ItemKind, UseTree};
+use dream_ast::{Ast, ExprId, ExprKind, FnFlavor, ItemId, ItemKind, UseTree};
 use dream_base::{FxHashSet, Symbol, sym};
 use dream_thir::{DefId, DefKind};
 
@@ -34,6 +34,7 @@ pub struct Node {
     pub hides: bool,
     pub computes: bool,
     pub nests: bool,
+    pub lends: Symbol,
 }
 
 #[derive(Default)]
@@ -52,6 +53,12 @@ fn expands(a: &Ast, item: ItemId) -> bool {
     let t = a.items[item].tokens;
     let sites = &a.sites[a.sites.partition_point(|s| *s < t.start)..a.sites.partition_point(|s| *s < t.end)];
     sites.iter().any(|s| a.tokens[*s as usize].kind != TokenKind::At)
+}
+
+fn method_that_lends(a: &Ast, item: ItemId) -> Symbol {
+    let method = |e: ExprId| if let ExprKind::Path(p) = a.exprs[e].kind { a.single_ident(p) } else { None };
+    let named = a.attrs[a.items[item].attrs].iter().find(|x| x.name.sym == sym::LENDS).and_then(|at| method(*a.expr_lists[at.args].first()?));
+    named.map_or(sym::EMPTY, |m| plain(m.sym))
 }
 
 fn is_group(kind: &ItemKind) -> bool {
@@ -89,7 +96,7 @@ impl Mentions {
                 _ => tokens.clone(),
             };
             let computes = a.tokens[head.clone()].iter().any(|t| matches!(t.kind, TokenKind::Eq | TokenKind::Semi));
-            self.nodes.push(Node { ast: index, item: id, def: def(id).unwrap_or(DefId::NONE), outer: outer.unwrap_or(u32::MAX), hides: expands(a, id), computes, nests: false });
+            self.nodes.push(Node { ast: index, item: id, def: def(id).unwrap_or(DefId::NONE), outer: outer.unwrap_or(u32::MAX), hides: expands(a, id), computes, nests: false, lends: method_that_lends(a, id) });
             by[tokens].fill(By::new(at, false));
             by[head].fill(By::new(at, true));
             open.push(at);
@@ -129,8 +136,12 @@ impl Known {
     pub(crate) fn users(&self, d: DefId) -> Option<Vec<DefId>> {
         let m = &self.0.mentions;
         let mut users = FxHashSet::default();
-        for by in m.of(plain(self.0.p.defs[d].name)) {
+        let name = plain(self.0.p.defs[d].name);
+        for by in m.of(name) {
             let n = m.nodes.get(by.node() as usize)?;
+            if n.lends == name {
+                return None;
+            }
             if n.def.is_none() {
                 if n.nests {
                     return None;

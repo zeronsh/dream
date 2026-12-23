@@ -299,6 +299,10 @@ fn judge_main(cx: &mut Cx, main: DefId, owned: &mut Vec<collect::Owned>) {
     owned.extend(diags.drain(..).map(|d| (main, d)));
 }
 
+fn field_defaults(cx: &Cx, d: DefId) -> impl Iterator<Item = DefId> {
+    cx.p.adts[&d].variants.iter().flat_map(|v| &v.fields).filter_map(|f| f.default)
+}
+
 fn start_handlers(cx: &Cx, mut wanted: Vec<Ty>, seen: &mut BitSet, work: &mut Vec<DefId>) {
     let mut roots: Vec<DefId> = vec![];
     while let Some(s) = wanted.pop() {
@@ -307,8 +311,7 @@ fn start_handlers(cx: &Cx, mut wanted: Vec<Ty>, seen: &mut BitSet, work: &mut Ve
         roots.push(r);
         let handler = &cx.p.impls[&r];
         if let TyKind::Adt(d, _) = handler.ty.kind() {
-            let defaults = cx.p.adts[&d].variants.iter().flat_map(|v| &v.fields).filter_map(|f| f.default);
-            work.extend(defaults.filter(|f| seen.insert(f.0 as usize)));
+            work.extend(field_defaults(cx, d).filter(|f| seen.insert(f.0 as usize)));
         }
         for m in handler.methods.values() {
             wanted.extend(&cx.p.fns[m].needs);
@@ -374,6 +377,8 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId
         let mut wanted = cx.p.main.map_or(vec![], |m| cx.p.fns[&m].needs.clone());
         wanted.extend(cx.p.lang.get("Alloc").map(|a| Ty::new(TyKind::Service(a, &[]))));
         start_handlers(cx, wanted, &mut seen, &mut work);
+        let heap = cx.p.lang.get("Heap");
+        work.extend(heap.into_iter().flat_map(|d| field_defaults(cx, d)).filter(|f| seen.insert(f.0 as usize)));
         let releases = cx.p.lang.get("Release").and_then(|t| cx.p.impls_of_trait.get(&t));
         for i in releases.into_iter().flatten() {
             work.extend(cx.p.impls[i].methods.values().filter(|m| seen.insert(m.0 as usize)));

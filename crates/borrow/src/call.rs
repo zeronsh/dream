@@ -211,6 +211,7 @@ impl<'a> Checker<'a> {
                 self.asked.push((e, known));
             }
             let mut made = vec![Val::NONE; given.len()];
+            let mut seen: Vec<Vec<Val>> = vec![vec![]; given.len()];
             loop {
                 let m = self.s.state.mark();
                 let mut handed = vec![];
@@ -219,6 +220,9 @@ impl<'a> Checker<'a> {
                     let e = list[*i].value;
                     let mut now = self.handed_to_closure(&given, &made, k, first, (services, own), &homes);
                     self.told_by_asker(call, *c, &mut now);
+                    for (now, seen) in now.iter_mut().zip(&seen[k]) {
+                        *now = self.join(*now, *seen);
+                    }
                     let (mut v, err) = self.closure(e, *c, cb.clone().map(|cb| (cb, now.clone(), services)), (overlap, entered), Some((callee, *i)));
                     handed.push(now);
                     let hands_errors_on = sig.and_then(|s| flow::callback_type(s.params.get(*i)?.ty, &s.generics)).is_none_or(|ft| !ft.fails.is_empty());
@@ -237,9 +241,8 @@ impl<'a> Checker<'a> {
                 for (k, before) in handed.into_iter().enumerate() {
                     let mut now = self.handed_to_closure(&given, &made, k, first, (services, own), &homes);
                     self.told_by_asker(e, given[k].1, &mut now);
-                    for (now, before) in now.into_iter().zip(before) {
-                        is_known &= self.join(now, before) == before;
-                    }
+                    seen[k] = now.into_iter().zip(&before).map(|(now, before)| self.join(*before, now)).collect();
+                    is_known &= seen[k] == before;
                 }
                 if !is_known {
                     self.s.state.undo(m);

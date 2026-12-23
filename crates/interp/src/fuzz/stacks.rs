@@ -13,6 +13,14 @@ pub(super) struct Worker {
     pub turn: Option<Block>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Away {
+    stack: GlobalId,
+    id: FuncId,
+    ret: Type,
+    cost: u64,
+}
+
 impl Gen<'_> {
     pub(super) fn worker(&mut self) {
         let mut memory = |name: &str, zeroed, align_log2| self.m.globals.push(Global { name: name.into(), data: vec![], zeroed, align_log2, writable: true, relocs: vec![] });
@@ -52,6 +60,36 @@ impl Gen<'_> {
         let to = self.raw(Inst::Load(Type::PTR, to, 0, Mem::natural(Type::PTR)));
         self.writes = true;
         self.ins(Inst::SwitchStack { save, to, arg })
+    }
+    pub(super) fn away(&mut self) {
+        let stack = self.m.globals.push(Global { name: "away".into(), data: vec![], zeroed: STACK, align_log2: 6, writable: true, relocs: vec![] });
+        let sig = Sig { params: vec![Param::new(Type::I64), Param::new(Type::PTR)], rets: vec![self.r.pick(&[Type::I64, Type::I64, Type::F64, Type::I32])], ..Sig::default() };
+        let id = self.m.declare("away", sig.clone(), FuncAttrs::default());
+        self.reset(sig.clone());
+        self.f.attrs.own_stack = true;
+        let first = self.f.blocks[Function::ENTRY].params[0];
+        self.vals.push((Type::I64, first));
+        self.prologue();
+        let n = self.r.range(1, self.c.statements);
+        if self.body(n, 1) {
+            let a = self.args(&sig.rets);
+            self.b().ret(&a);
+        }
+        let cost = self.cost + 4;
+        self.finish(id, false);
+        self.elsewhere = Some(Away { stack, id, ret: sig.rets[0], cost });
+    }
+    pub(super) fn go_away(&mut self) {
+        let Some(a) = self.elsewhere.filter(|_| !self.f.attrs.own_stack) else { return };
+        if a.cost * self.mult + self.cost > self.c.dynamic {
+            return;
+        }
+        self.cost += a.cost * self.mult;
+        self.writes = true;
+        let arg = self.val(Type::I64);
+        let top = self.raw(Inst::GlobalAddr(a.stack, STACK as i32));
+        let v = self.b().call(Callee::Func(a.id), &[a.ret], &[arg, top]);
+        self.vals.push((a.ret, v[0]));
     }
     pub(super) fn prepare_stack(&mut self) {
         let Some(w) = self.stacks else { return };

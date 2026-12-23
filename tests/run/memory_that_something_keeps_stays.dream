@@ -1,0 +1,341 @@
+use std.refs.{Cells, Ref}
+use std.task.{Channel, Task, Cancelled, SendError}
+use std.time.millis
+
+struct Node { key: usize, next: Ref<Node>? = None }
+
+service Log {
+    fn note(text: str)
+    fn sum() -> usize
+}
+
+struct Lines { all: Vec<String> = [], n: usize = 0 }
+
+impl Log for Lines {
+    fn note(mut self, text: str)
+        needs Alloc
+    {
+        self.all.push(text.to_string())
+        self.n += 1
+    }
+    fn sum(self) -> usize {
+        var n = 0
+        for x in self.all { n = n * 31 % 1000003 + x.len + x.bytes()[0] as usize }
+        n
+    }
+}
+
+fn texts(i: usize) -> Vec<String>
+    needs Alloc
+{
+    ["text {i}", "more of it {i * i}", "x"]
+}
+
+fn total(xs: Vec<String>) -> usize {
+    var n = 0
+    for x in xs { for b in x.bytes() { n = (n * 31 + b as usize) % 1000003 } }
+    n
+}
+
+fn through_a_service(n: usize) -> usize
+    needs Alloc
+{
+    provide Log = Lines {}
+    var sum = 0
+    for i in 0..n {
+        let t = texts(i)
+        Log.note(t[1])
+        sum += total(t)
+    }
+    sum + Log.sum()
+}
+
+fn notes(i: usize) -> usize
+    needs Log, Alloc
+{
+    let t = texts(i)
+    Log.note(t[0])
+    total(t)
+}
+
+fn service_from_outside(n: usize) -> usize
+    needs Alloc
+{
+    provide Log = Lines {}
+    var sum = 0
+    for i in 0..n { sum += notes(i) }
+    sum + Log.sum()
+}
+
+fn words(n: usize) -> Iter<String>
+    needs Alloc
+{
+    var seen: Vec<String> = []
+    for i in 0..n {
+        seen.push("seen {i}")
+        yield "{seen[i / 2]} {i}"
+    }
+}
+
+fn a_generator(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0
+    for w in words(n) {
+        let t = texts(w.len)
+        sum += total(t) + w.len
+    }
+    sum
+}
+
+fn a_generator_by_hand(n: usize) -> usize
+    needs Alloc
+{
+    var it = words(n)
+    var sum = 0
+    for i in 0..n {
+        let t = texts(i)
+        if it.next() is Some(w) {
+            sum = (sum * 7 + total(t) + w.bytes()[5] as usize + w.len) % 1000003
+        }
+    }
+    sum
+}
+
+fn chain(n: usize) -> usize
+    needs Alloc
+{
+    var first: Ref<Node>? = None
+    for i in 0..n {
+        let x = Ref.new(Node { key: i * 7, next: first })
+        let t = texts(i)
+        if total(t) % 2 == 0 { first = Some(x) }
+    }
+    var sum = 0
+    var at = first
+    while at is Some(x) {
+        sum = (sum * 31 + x.key) % 1000003
+        at = x.next
+    }
+    sum
+}
+
+fn into_cells(n: usize) -> usize
+    needs Alloc
+{
+    let cells: Cells<Ref<Node>?> = Cells.new(8, None)
+    for i in 0..n {
+        let x = Ref.new(Node { key: i * 7 })
+        cells.at(i % 8).set(Some(x))
+        let t = texts(i)
+        if total(t) == 0 { break }
+    }
+    var sum = 0
+    for i in 0..8usize { if cells.at(i).get() is Some(x) { sum = sum * 3 + x.key } }
+    sum
+}
+
+fn put_in(c: Cells<Ref<Node>?>, i: usize)
+    needs Alloc
+{
+    let t = texts(i)
+    c.at(i % c.len).set(Some(Ref.new(Node { key: total(t) })))
+}
+
+fn into_cells_by_call(n: usize) -> usize
+    needs Alloc
+{
+    let cells: Cells<Ref<Node>?> = Cells.new(8, None)
+    for i in 0..n { put_in(cells, i) }
+    var sum = 0
+    for i in 0..8usize { if cells.at(i).get() is Some(x) { sum = sum * 3 + x.key } }
+    sum
+}
+
+fn boxed(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<move fn(usize) -> usize> = []
+    for i in 0..n {
+        let t = texts(i)
+        let k = total(t)
+        all.push(move |x| x + k + t[0].len)
+    }
+    var sum = 0
+    for f in all { sum = (sum + f(3)) % 1000003 }
+    sum
+}
+
+fn boxed_and_gone(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0
+    for i in 0..n {
+        let t = texts(i)
+        let f: move fn(usize) -> usize = move |x| x + t[0].len
+        sum = (sum + f(3)) % 1000003
+    }
+    sum
+}
+
+fn by_defer(n: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<usize> = []
+    var sum = 0
+    for i in 0..n {
+        let t = texts(i)
+        defer all.push(total(t))
+        if i % 3 == 0 { continue }
+        sum += t[1].len
+    }
+    for x in all { sum = (sum * 5 + x) % 1000003 }
+    sum
+}
+
+fn defer_inside(n: usize) -> usize
+    needs Alloc
+{
+    var sum = 0
+    for i in 0..n {
+        let t = texts(i)
+        defer sum = (sum * 5 + total(t)) % 1000003
+        if i % 3 == 0 { continue }
+        let u = texts(i + 1)
+        sum += u[1].len
+    }
+    sum
+}
+
+fn change(mut to: Vec<String>, i: usize)
+    needs Alloc
+{
+    let t = texts(i)
+    to[i % to.len] = "now {t[1]}"
+}
+
+fn by_mut(n: usize) -> usize
+    needs Alloc
+{
+    var all = texts(1)
+    for i in 0..n { change(mut all, i) }
+    total(all)
+}
+
+fn swapped(n: usize) -> usize
+    needs Alloc
+{
+    var a = texts(1)
+    var b = texts(2)
+    for i in 0..n {
+        var c = texts(i)
+        if i % 4 == 0 { swap(mut a, mut b) }
+        if i == n / 2 { swap(mut a, mut c) }
+        c.push("z")
+    }
+    total(a) + 3 * total(b)
+}
+
+fn view_of(n: usize) -> usize
+    needs Alloc
+{
+    let base = texts(4)
+    var longest: str = ""
+    for i in 0..n {
+        let t = texts(i)
+        if total(t) % 3 == 0 { longest = base[i % 3] }
+    }
+    longest.len
+}
+
+fn other_tasks(n: usize) -> usize
+    needs Alloc, Io, Out
+{
+    let c = Channel<Vec<String>>.new(3)
+    let work = Io.spawn(|| {
+        for i in 0..n {
+            let t = texts(i)
+            c.send(texts(total(t) % 50)) else { return 0 }
+        }
+        c.close()
+        1
+    })
+    var sum = 0
+    for i in 0..n {
+        let mine = texts(i)
+        let got = c.receive() else { None }
+        if got is Some(t) { sum = (sum * 3 + total(t) + total(mine)) % 1000003 }
+        let after = texts(i + 5)
+        sum += after.len
+    }
+    sum + Io.wait(move work)
+}
+
+fn tasks_side_by_side(n: usize) -> usize
+    needs Alloc, Io
+{
+    fn worker(k: usize, n: usize) -> usize
+        needs Alloc, Io
+    {
+        var sum = 0
+        for i in 0..n {
+            let t = texts(i * k)
+            Io.yield() else {}
+            sum = (sum * 3 + total(t)) % 1000003
+        }
+        sum
+    }
+    let (a, b) = Io.both(|| worker(1, n), || worker(2, n))
+    a * 2 + b
+}
+
+fn tasks_in_a_turn(n: usize) -> usize
+    needs Alloc, Io
+{
+    var sum = 0
+    for i in 0..n {
+        let (a, b) = Io.both(|| texts(i), || { Io.yield() else {}; texts(i + 1) })
+        let more = texts(i)
+        sum = (sum * 3 + total(a) + 2 * total(b) + total(more)) % 1000003
+    }
+    sum
+}
+
+fn task_that_stays(n: usize) -> usize
+    needs Alloc, Io
+{
+    let out = Cells.new(4, 0usize)
+    var sum = 0
+    Io.scope(|mut tasks| {
+        for i in 0..n {
+            let t = texts(i)
+            tasks.spawn(move || {
+                var s = 0
+                for k in 0..3usize {
+                    let u = texts(k)
+                    Io.yield() else {}
+                    s += total(u) + total(t)
+                }
+                out.at(i % 4).set((out.at(i % 4).get() * 3 + s) % 1000003)
+            })
+            let u = texts(i + 3)
+            sum += total(u)
+        }
+    })
+    for i in 0..4usize { sum = (sum * 3 + out.at(i).get()) % 1000003 }
+    sum
+}
+
+fn main()
+    needs Out, Alloc, Io
+{
+    let n = 60
+    Out.println("{through_a_service(n)} {service_from_outside(n)}")
+    Out.println("{a_generator(n)} {a_generator_by_hand(n)}")
+    Out.println("{chain(n)} {into_cells(n)} {into_cells_by_call(n)}")
+    Out.println("{boxed(n)} {boxed_and_gone(n)}")
+    Out.println("{by_defer(n)} {defer_inside(n)} {by_mut(n)} {swapped(n)} {view_of(n)}")
+    Out.println("{other_tasks(n)}")
+    Out.println("{tasks_side_by_side(n)} {tasks_in_a_turn(n)}")
+    Out.println("{task_that_stays(20)}")
+}

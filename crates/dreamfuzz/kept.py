@@ -1,0 +1,466 @@
+import collections
+import concurrent.futures
+import os
+import pathlib
+import random
+import re
+import sys
+
+from facts import BATCH, KEEP, REPAIRS, Node, ask, cat, repaired, shown
+
+PRELUDE = """use std.alloc.{Arena, Heap}
+use std.mem.{replace, swap, take}
+use std.refs.Ref
+
+struct Word { name: String, parts: Vec<String>, times: usize }
+enum Shape { Dot, Named(String), Many(Vec<String>), Both(Word, String) }
+struct Odd { k: usize, why: Vec<String> }
+struct Link { word: Word, next: Ref<Link>? = None }
+struct Room { texts: Vec<String>, by: Map<String, Vec<String>>, last: Word, seen: str, some: Option<Vec<String>> }
+
+service Log {
+    fn note(text: str)
+    fn sum() -> usize
+}
+struct Lines { all: Vec<String> = [] }
+impl Log for Lines {
+    fn note(mut self, text: str)
+        needs Alloc
+    {
+        self.all.push(text.to_string())
+    }
+    fn sum(self) -> usize { self.all.sum() }
+}
+
+trait Sum { fn sum(self) -> usize }
+impl Sum for str {
+    fn sum(self) -> usize {
+        var n = self.len
+        for b in self.bytes() { n = n *% 31 +% b as usize }
+        n
+    }
+}
+impl Sum for String { fn sum(self) -> usize { self.as_str().sum() } }
+impl<T: Sum> Sum for Vec<T> { fn sum(self) -> usize { self.iter().map(|x| x.sum()).fold(7, |a, b| a *% 31 +% b) } }
+impl<T: Sum> Sum for Map<String, T> {
+    fn sum(self) -> usize {
+        var n = self.len
+        for (k, v) in self { n = n +% (k.sum() ^ v.sum() *% 5) }
+        n
+    }
+}
+impl Sum for Word { fn sum(self) -> usize { self.name.sum() *% 7 +% self.parts.sum() +% self.times } }
+impl<T: Sum> Sum for T? { fn sum(self) -> usize { if self is Some(x) { x.sum() +% 1 } else { 0 } } }
+impl Sum for Shape {
+    fn sum(self) -> usize {
+        match self {
+            Dot => 1
+            Named(s) => s.sum()
+            Many(v) => v.sum() +% 3
+            Both(w, s) => w.sum() ^ s.sum()
+        }
+    }
+}
+impl Sum for Room { fn sum(self) -> usize { self.texts.sum() +% self.by.sum() *% 3 +% self.last.sum() +% self.seen.sum() +% self.some.sum() } }
+impl Sum for Ref<Link>? {
+    fn sum(self) -> usize {
+        var (n, at) = (0, self)
+        while at is Some(x) {
+            n = n *% 31 +% x.word.sum()
+            at = x.next
+        }
+        n
+    }
+}
+
+fn text(i: usize) -> String
+    needs Alloc
+{
+    "text {i} and {i *% i}"
+}
+fn texts(i: usize) -> Vec<String>
+    needs Alloc
+{
+    ["first {i}", text(i / 2), "x"]
+}
+fn word(i: usize) -> Word
+    needs Alloc
+{
+    Word { name: text(i), parts: texts(i + 1), times: i }
+}
+fn shape(i: usize) -> Shape
+    needs Alloc
+{
+    match i % 4 {
+        0 => Shape.Dot
+        1 => Shape.Named(text(i))
+        2 => Shape.Many(texts(i))
+        _ => Shape.Both(word(i), text(i))
+    }
+}
+fn table(i: usize) -> Map<String, Vec<String>>
+    needs Alloc
+{
+    var out: Map<String, Vec<String>> = Map.new()
+    for k in 0..i % 5 + 1 { out.insert("key {k *% i}", texts(k)) }
+    out
+}
+fn maybe(i: usize) -> Option<Vec<String>>
+    needs Alloc
+{
+    if i % 3 == 0 { None } else { Some(texts(i)) }
+}
+fn attempt(i: usize) -> Vec<String>
+    fails Odd
+    needs Alloc
+{
+    let own = texts(i)
+    if i % 4 == 1 { fail Odd { k: own.len, why: texts(i + 3) } }
+    move own
+}
+fn found<T: Sum>(move x: T, i: usize) -> T
+    fails Odd
+    needs Alloc
+{
+    let why = texts(i)
+    let more: Vec<String> = [why[0].to_string(), "{x.sum()}"]
+    if (x.sum() ^ more.sum()) % 6 == 5 { fail Odd { k: i, move why } }
+    move x
+}
+fn both(i: usize) -> usize
+    fails Odd
+    needs Alloc
+{
+    let a = attempt(i)?
+    let b = attempt(i + 2)?
+    a.sum() +% b.sum()
+}
+fn many(n: usize) -> Iter<String>
+    needs Alloc
+{
+    var before: Vec<String> = []
+    for i in 0..n {
+        before.push("name {i}")
+        let gone = texts(i)
+        yield "{before[i / 2]} and {gone[1]}"
+    }
+}
+fn stash(mut all: Vec<String>, move s: String)
+    needs Alloc
+{
+    all.push(move s)
+}
+fn same<T>(move x: T) -> T { move x }
+fn longest(a: str, b: str) -> str { if a.len > b.len { a } else { b } }
+fn note(i: usize) -> usize
+    needs Alloc, Log
+{
+    let t = texts(i)
+    Log.note(t[1])
+    t.sum()
+}
+fn deep(n: usize) -> usize
+    needs Alloc
+{
+    if n == 0 { return 0 }
+    let mine = word(n)
+    mine.sum() +% deep(n - 1)
+}
+fn deeper(n: usize, mut all: Vec<String>) -> usize
+    needs Alloc
+{
+    let mine = word(n)
+    if n > 0 {
+        let k = deeper(n - 1, mut all)
+        if k % 2 == 0 { all.push("{mine.name} {k}") }
+    }
+    mine.sum()
+}
+fn slow(n: usize) -> usize
+    needs Alloc, Io
+{
+    var all: Vec<String> = []
+    var sum = n
+    for k in 0..n % 7 + 2 {
+        let t = texts(k)
+        if (k + n) % 2 == 0 { Io.yield() else {} }
+        all.push(t[1].to_string())
+        let w = word(k)
+        Io.yield() else {}
+        sum +%= w.sum()
+    }
+    sum +% all.sum()
+}
+fn at_once(i: usize) -> usize
+    needs Alloc, Io
+{
+    let mine = texts(i)
+    let (a, b) = Io.both(|| slow(i), || {
+        var n = 0
+        for k in 0..3usize {
+            let t = word(k)
+            n +%= slow(i + k) +% t.sum()
+        }
+        n
+    })
+    a ^ b +% mine.sum()
+}
+fn run(f: fn(usize) -> usize, i: usize) -> usize { f(i) +% f(i + 1) }
+fn fill<T>(mut t: T, f: fn(mut T)) { f(mut t) }
+"""
+
+KINDS = {
+    "String": "text", "Vec<String>": "texts", "Word": "word", "Shape": "shape", "Map<String, Vec<String>>": "table", "Option<Vec<String>>": "maybe",
+}
+
+
+class Gen:
+    def __init__(self, seed):
+        self.r = random.Random(seed)
+        self.count = 0
+        self.may_fail = True
+
+    def fresh(self, stem):
+        self.count += 1
+        return f"{stem}{self.count}"
+
+    def line(self, *parts):
+        return Node(*parts, "\n", removable=True)
+
+    def number(self):
+        return self.r.choice([*self.numbers, "sum % 9", str(self.r.randrange(9))])
+
+    def of(self, kind, loose=False):
+        known = [v for v, k, level in self.owned if k == kind and (not loose or level >= self.level)]
+        return self.r.choice(known) if known else None
+
+    def text(self):
+        r = self.r
+        k = r.random()
+        if k < 0.35 and self.views:
+            return r.choice(self.views)
+        if k < 0.6 and self.of("String"):
+            return self.of("String") + r.choice(["", ".as_str()"])
+        if k < 0.75 and self.of("Vec<String>"):
+            return f"{self.of('Vec<String>')}.at({self.number()}).map(|s| s.as_str()).unwrap_or(\"\")"
+        if k < 0.85:
+            return f"{self.of('Word') or 'room.last'}.name.as_str()"
+        if k < 0.88:
+            return f"longest({self.text()}, {self.text()})"
+        return '"a literal"'
+
+    def make(self, kind):
+        r = self.r
+        k = r.random()
+        self.nested += 1
+        if self.nested > 12:
+            k = 1
+        if k < 0.25:
+            own = self.of(kind, True)
+            if own:
+                self.owned = [x for x in self.owned if x[0] != own]
+                return f"move {own}"
+        if k < 0.3:
+            return f"same({self.make(kind)})"
+        if k < 0.36:
+            return f"(if {self.number()} % 2 == 0 {{ {KINDS[kind]}({self.number()}) }} else {{ {KINDS[kind]}(3) }})"
+        if k < 0.38 and self.may_fail:
+            return f"found({self.make(kind)}, {self.number()})?"
+        if k < 0.42 and kind == "String":
+            return f'"{{{self.number()}}} {{sum % 7}}"'
+        if k < 0.5 and kind == "String":
+            return f"{self.text()}.to_string()"
+        if k < 0.5 and kind == "Vec<String>":
+            return f"[{self.make('String')}, {self.make('String')}]"
+        if k < 0.5 and kind == "Word":
+            return f"Word {{ name: {self.make('String')}, parts: {self.make('Vec<String>')}, times: {self.number()} }}"
+        if k < 0.5 and kind == "Option<Vec<String>>":
+            return f"Some({self.make('Vec<String>')})"
+        if k < 0.55 and kind == "Vec<String>" and self.may_fail:
+            return f"attempt({self.number()})?"
+        if k < 0.6 and kind == "Vec<String>":
+            return f"(attempt({self.number()}) else |e| {{ {r.choice(['move e.why', 'texts(e.k)', '[]'])} }})"
+        return f"{KINDS[kind]}({self.number()})"
+
+    def scoped(self, head, count, depth, end="}\n", loop=False, first=()):
+        saved = [*self.owned], [*self.views], [*self.numbers], self.level, self.loops
+        self.level += 1
+        self.loops += loop
+        lead = [f(self) for f in first]
+        inside = [self.statement(depth - 1) for _ in range(count)]
+        inside += [self.line(f"sum = sum *% 31 +% {v}.sum()") for v, _, level in self.owned if level == self.level and self.r.random() < 0.5]
+        moved = {v for v, *_ in saved[0]} - {v for v, *_ in self.owned}
+        self.owned, self.views, self.numbers, self.level, self.loops = saved
+        self.owned = [x for x in self.owned if x[0] not in moved]
+        return Node(head, " {\n", *lead, *inside, end, removable=True)
+
+    def turn(self, depth):
+        r = self.r
+        k = self.fresh("k")
+
+        def number(name):
+            def add(gen):
+                gen.numbers.append(name)
+                return ""
+            return add
+
+        def view(name):
+            def add(gen):
+                gen.views.append(name)
+                return ""
+            return add
+
+        kind = r.randrange(6)
+        count = r.randrange(2, 7)
+        if kind < 3:
+            return self.scoped(f"for {k} in 0..{r.randrange(2, 9)}usize", count, depth, loop=True, first=[number(k)])
+        if kind == 3:
+            node = self.scoped(f"while {k} < {r.randrange(2, 9)}", count, depth, loop=True, first=[lambda g: f"{k} += 1\n", number(k)])
+            return Node(f"var {k} = 0\n", node, removable=True)
+        if kind == 4:
+            return self.scoped(f"for {k} in many({self.number()})", count, depth, loop=True, first=[view(k)])
+        node = self.scoped("loop", count, depth, loop=True, first=[lambda g: f"{k} += 1\nif {k} > {r.randrange(1, 7)} {{ break }}\n", number(k)])
+        return Node(f"var {k} = 0\n", node, removable=True)
+
+    def statement(self, depth):
+        r = self.r
+        self.nested = 0
+        self.may_fail = True
+        kind = r.choice(list(KINDS))
+        k = r.random()
+        if depth > 0 and k < 0.2:
+            return self.turn(depth)
+        if depth > 0 and k < 0.27:
+            head = r.choice([f"if {self.number()} % 3 != 1", "if true", "do"])
+            return self.scoped(head if head != "do" else "if sum % 2 == 0", r.randrange(2, 6), depth)
+        if depth > 0 and k < 0.31:
+            self.apart += 1
+            node = self.scoped("if true", r.randrange(2, 6), depth)
+            self.apart -= 1
+            node.parts.insert(2, self.line(f"provide Alloc = {r.choice(['Arena(4.kib)', 'Arena {}', 'Heap {}'])}"))
+            return node
+        if k < 0.45:
+            v = self.fresh("v")
+            node = self.line(f"var {v}: {kind} = {self.make(kind)}")
+            self.owned.append((v, kind, self.level))
+            return node
+        if k < 0.55:
+            into = self.of(kind)
+            if into:
+                return self.line(f"{into} = {self.make(kind)}")
+        if k < 0.62:
+            into = self.of("Vec<String>")
+            if into:
+                return self.line(r.choice([f"{into}.push({self.make('String')})", f"stash(mut {into}, {self.make('String')})", f"if {into}.len > 0 {{ {into}[0] = {self.make('String')} }}", f"if {into}.len > 0 {{ {into}[0].push_str({self.text()}) }}", f"{into}.clear()", f"let _ = {into}.pop()"]))
+        if k < 0.66:
+            into = self.of("Map<String, Vec<String>>")
+            if into:
+                return self.line(r.choice([f"{into}.insert({self.make('String')}, {self.make('Vec<String>')})", f"{into}.remove(\"key {self.r.randrange(4)}\")", f"{into}.insert(\"key {{{self.number()}}}\", {self.make('Vec<String>')})"]))
+        if k < 0.7:
+            v = self.fresh("w")
+            node = self.line(f"var {v} = {self.text()}")
+            self.views.append(v)
+            return node
+        if k < 0.75 and self.views:
+            return self.line(f"{r.choice(self.views)} = {self.text()}")
+        if k < 0.79:
+            what = r.choice([f"room.texts.push({self.make('String')})", f"room.last = {self.make('Word')}", f"room.by.insert({self.make('String')}, {self.make('Vec<String>')})", f"room.seen = {self.text()}", f"room.some = {self.make('Option<Vec<String>>')}", f"swap(mut room.last.parts, mut room.texts)", f"room.texts = take(mut room.last.parts)", f"room.last.name.push_str({self.text()})"])
+            return self.line(what)
+        if k < 0.81:
+            return self.line(f"chain = Some(Ref.new(Link {{ word: {self.make('Word')}, next: chain }}))")
+        if k < 0.85:
+            into = self.of(kind)
+            self.may_fail = False
+            if into:
+                return self.line(r.choice([f"fill(mut {into}, |mut q| {{ q = {self.make(kind)} }})", f"sum +%= replace(mut {into}, {self.make(kind)}).sum()", f"swap(mut {into}, mut {self.of(kind)})"]))
+        if k < 0.88:
+            return self.line(r.choice([f"sum +%= run(|q| word(q).sum() +% {self.text()}.len, {self.number()})", f"sum +%= note({self.number()})", f"Log.note({self.text()})", f"sum +%= deep({self.number()})", f"sum +%= at_once({self.number()})", f"sum +%= slow({self.number()})", f"sum +%= deeper({self.number()}, mut room.texts)", f"sum +%= both({self.number()}) else |e| {{ e.why.sum() }}", 'Out.println("{sum}")']))
+        if k < 0.91 and not self.apart:
+            self.may_fail = False
+            v = self.fresh("f")
+            return self.line(f"let {v}: move fn(usize) -> usize = {{\nlet held = {self.make('Vec<String>')}\nmove |q| q +% held.sum()\n}}\nkeep.push(move {v})")
+        if k < 0.94 and self.loops:
+            return self.line(f"if {self.number()} % 5 == 2 {{ {r.choice(['break', 'continue'])} }}")
+        if k < 0.95:
+            return self.line(f"if sum % 11 == 3 {{ return {self.result()} }}")
+        if k < 0.96:
+            return self.line(f"if {self.number()} % 7 == 3 {{ fail Odd {{ k: sum % 9, why: {self.make('Vec<String>')} }} }}")
+        if k < 0.965:
+            return self.line(f"sum +%= both({self.number()})?")
+        if k < 0.97:
+            return self.line(f"defer {{ sum = sum *% 3 +% {self.text()}.sum() }}")
+        shown_kind = self.of(kind)
+        return self.line(f"sum = sum *% 31 +% {shown_kind or self.text()}.sum()")
+
+    def result(self):
+        own = self.of(self.gives)
+        return f"move {own}" if own and self.r.random() < 0.7 else f"{KINDS[self.gives]}(sum % 9)"
+
+    def function(self, name):
+        r = self.r
+        self.gives = r.choice(list(KINDS))
+        self.owned, self.views, self.numbers, self.level, self.loops, self.apart = [], ["given"], ["at"], 0, 0, 0
+        body = [self.statement(3) for _ in range(r.randrange(7, 18))]
+        ends = [self.line(f"sum = sum *% 31 +% {v}.sum()") for v, _, _ in self.owned] + [self.line(f"sum = sum *% 31 +% {v}.sum()") for v in self.views]
+        last = [self.line(f"if true {{ return {self.result()} }}")]
+        head = f"\nfn {name}(at: usize, given: str, mut room: Room, mut sum: usize) -> {self.gives}\n    fails Odd\n    needs Alloc, Log, Out, Io\n{{\n"
+        head += "var chain: Ref<Link>? = None\nvar keep: Vec<move fn(usize) -> usize> = []\n"
+        tail = "sum = sum *% 31 +% chain.sum()\nfor f in keep { sum = sum *% 31 +% f(3) }\n"
+        return cat(head, *body, tail, *ends, *last, f"{KINDS[self.gives]}(1)\n}}\n")
+
+    def program(self):
+        r = self.r
+        names = [self.fresh("made") for _ in range(2)]
+        made = [self.function(n) for n in names]
+        main = f"\nfn main()\n    needs Alloc, Out, Io\n{{\nprovide Alloc = {r.choice(['Arena {}', 'Arena {}', 'Arena(4.kib)', 'Heap {}'])}\nprovide Log = Lines {{}}\n"
+        main += 'var room = Room { texts: [], by: Map.new(), last: word(1), seen: "", some: None }\nvar sum = 1usize\n'
+        main += f"for i in 0..{r.randrange(3, 7)}usize {{\n"
+        for n in names:
+            main += f'match try {n}(i, "given", mut room, mut sum) {{\nOk(r) => Out.println("{{sum}} {{r.sum()}}")\nErr(e) => Out.println("{{sum}} failed {{e.k}} {{e.why.sum()}}")\n}}\n'
+        main += '}\nOut.println("{sum} {room.sum()} {Log.sum()}")\n}\n'
+        return cat(PRELUDE, *made, main)
+
+
+def judge(seeds):
+    trees = {str(KEEP / f"{seed}.dream"): Gen(seed).program() for seed in seeds}
+    done, open_ = {}, dict(trees)
+    for _ in range(REPAIRS * 2):
+        for path, tree in open_.items():
+            pathlib.Path(path).write_text(shown(tree)[0])
+        said = ask(open_)
+        again = {}
+        for path, tree in open_.items():
+            if said[path].startswith("rejected") and repaired(tree, said[path]):
+                again[path] = tree
+            else:
+                done[path] = said[path]
+        open_ = again
+        if not open_:
+            break
+    done.update({path: "rejected, too often" for path in open_})
+    for path, said in done.items():
+        if said.startswith("agreed"):
+            os.remove(path)
+    return list(done.items())
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit("usage: kept.py FIRST_SEED COUNT [JOBS]")
+    first, count, jobs = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else os.cpu_count()
+    batches = [range(at, min(at + BATCH, first + count)) for at in range(first, first + count, BATCH)]
+    with concurrent.futures.ProcessPoolExecutor(jobs) as pool:
+        results = [x for batch in pool.map(judge, batches) for x in batch]
+    agreed = sum(said.startswith("agreed") for _, said in results)
+    rejected = [x for x in results if x[1].startswith("rejected")]
+    bad = [x for x in results if not x[1].startswith(("agreed", "rejected"))]
+    print(f"{count} programs: {agreed} agreed, {len(rejected)} rejected, {len(bad)} failed")
+    for said, n in collections.Counter(re.sub(r"\d+", "#", " ".join(said.split())[:240]) for _, said in rejected).most_common(8):
+        print(f"{n} times {said}")
+    for path, said in bad[:12]:
+        print(f"{path}: {' '.join(said.split())[:400]}")
+    sys.exit(bool(bad))
+
+
+if __name__ == "__main__":
+    main()

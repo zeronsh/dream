@@ -524,6 +524,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
     }
     fn write(&mut self, p: &Place, v: T, at: Span) {
+        let v = self.o.ranged(&self.fr, v, p);
         self.o.write(&mut self.fr, p, v);
         self.flush();
         if self.guarded {

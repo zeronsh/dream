@@ -38,6 +38,9 @@ pub fn function(m: &Module, f: &Function) -> Result<(), String> {
     if entry != f.sig.params.iter().map(|p| p.ty).collect::<Vec<_>>() {
         return Err("entry block parameters do not match the signature".into());
     }
+    if f.attrs.own_stack && entry != [Type::I64, Type::I64] && entry != [Type::I64, Type::PTR] {
+        return Err("a function that brings its own stack takes an address and the end of the stack".into());
+    }
     if f.sig.params.iter().filter(|p| p.has(Param::CTX)).count() > 1 {
         return Err("more than one ctx parameter".into());
     }
@@ -352,6 +355,7 @@ fn term(m: &Module, f: &Function, b: Block) -> Result<(), String> {
         Term::TailCall(c, a) => {
             call_args(m, f, c, a)?;
             let s = m.callee_sig(c);
+            want(!f.attrs.own_stack, "a function that brings its own stack cannot end with a tail call")?;
             want(s.rets == f.sig.rets && s.errs == f.sig.errs && s.conv == f.sig.conv, "tail callee returns differently")
         }
         Term::Trap(_) | Term::Unreachable => Ok(()),

@@ -1,0 +1,214 @@
+use std.json.{Json, Value, parse}
+
+@derive(Json)
+struct Doc { id: u64, names: Vec<String>, more: Map<String, f64> }
+
+struct Word { text: String, times: usize, before: Vec<String> }
+
+enum Shape { Dot, Named(String), Many(Vec<Shape>) }
+
+@noinline
+fn a_map(i: usize) -> usize
+    needs Alloc
+{
+    var by: Map<String, usize> = Map.new()
+    for k in 0..40usize { by.insert("key {k * i}", k) }
+    by.len
+}
+
+@noinline
+fn a_list(i: usize) -> usize
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for k in 0..40usize { all.push("text {k + i} of {i}") }
+    all[i % 40].len
+}
+
+fn lists_in_lists(i: usize) -> usize
+    needs Alloc
+{
+    let all: Vec<Vec<usize>> = [[i, 1], [i; 5], []]
+    all[0].len + all[1][3]
+}
+
+fn odd_and_aligned(i: usize) -> usize
+    needs Alloc
+{
+    let odd = "{i}123"
+    let aligned: Vec<u64> = [i as u64; 3]
+    let word = Word { text: "w{i}", times: i, before: [odd.to_string(), "x"] }
+    word.text.len + word.before.len + aligned.len
+}
+
+fn shapes(i: usize) -> usize
+    needs Alloc
+{
+    let s = if i % 3 == 0 {
+        Shape.Dot
+    } else if i % 3 == 1 {
+        Shape.Named("it is {i}")
+    } else {
+        Shape.Many([Shape.Named("x{i}"), Shape.Dot])
+    }
+    match s {
+        Dot => 1
+        Named(w) => w.len
+        Many(v) => v.len * 10
+    }
+}
+
+fn boxes(i: usize) -> usize
+    needs Alloc
+{
+    let t = "text {i}"
+    let f: move fn(usize) -> usize = move |x| x + t.len
+    f(3)
+}
+
+fn json(i: usize) -> usize
+    needs Alloc
+{
+    let text = "\{\"id\": {i}, \"names\": [\"a{i}\", \"b\"], \"more\": \{\"x\": 1.5\}\}"
+    let parsed: Doc = parse(text) else { return 0 }
+    let any = Value.parse(text) else { return 0 }
+    let first = if any.get("names") is Some(all) && all.at(0) is Some(x) {
+        x.as_str()
+    } else {
+        None
+    }
+    parsed.names[0].len + (if first is Some(x) { x.len } else { 0 })
+}
+
+struct Tree { name: String, kids: Vec<Tree> }
+
+fn tree(depth: usize, at: usize) -> Tree
+    needs Alloc
+{
+    var kids: Vec<Tree> = []
+    if depth > 0 { for i in 0..3 { kids.push(tree(depth - 1, at * 3 + i)) } }
+    Tree { name: "node {at}", move kids }
+}
+
+fn weight(t: Tree) -> usize { t.name.len + t.kids.iter().map(|k| weight(k)).sum() }
+
+fn recursion(i: usize) -> usize
+    needs Alloc
+{
+    weight(tree(3, i))
+}
+
+fn deep(n: usize) -> usize
+    needs Alloc
+{
+    if n == 0 { return 0 }
+    let mine: Vec<String> = ["{n}", "{n * n}"]
+    mine[1].len + deep(n - 1)
+}
+
+fn in_alternation(i: usize) -> usize
+    needs Alloc
+{
+    var a: Vec<String> = ["", ""]
+    for k in 0..40usize { a[k % 2].push_str("piece {k + i} ") }
+    a[0].len + a[1].len
+}
+
+fn names(n: usize) -> Iter<String>
+    needs Alloc
+{
+    var before: Vec<String> = []
+    for i in 0..n {
+        before.push("name {i}")
+        yield "{before[i / 2]} and {i}"
+    }
+}
+
+fn generators(i: usize) -> usize
+    needs Alloc
+{
+    var n = i
+    for x in names(10) { n += x.len }
+    n
+}
+
+fn tasks(i: usize) -> usize
+    needs Alloc, Io
+{
+    let (a, b) = Io.both(|| lists_in_lists(i), || {
+        Io.yield() else {}
+        let own: Vec<String> = ["{i}", "x"]
+        own[0].len
+    })
+    a + b
+}
+
+struct Odd { k: usize }
+
+fn even(i: usize)
+    fails Odd
+{
+    if i % 2 == 1 { fail Odd { k: i } }
+}
+
+@noinline
+fn half_a_word(i: usize) -> Word
+    needs Alloc
+    fails Odd
+{
+    let text: String = "word {i}"
+    var before: Vec<String> = []
+    for k in 0..20usize { before.push("part {k * i}") }
+    even(i)?
+    before.push("{text.len}")
+    Word { move text, times: i, move before }
+}
+
+@noinline
+fn half_a_text(i: usize) -> String
+    needs Alloc
+    fails Odd
+{
+    let text: String = "a longer text about {i}, and {i}"
+    even(i)?
+    text
+}
+
+fn failing(n: usize) -> usize
+    needs Alloc
+{
+    var counts: Vec<usize> = []
+    for i in 0..n {
+        if counts.len < 10 { counts.push(i) }
+        let which = i * 2 + 1
+        counts[i % 10] += if try half_a_word(which) is Ok(w) { w.before.len } else { 1 }
+        counts[i % 10] += if try half_a_text(which) is Ok(t) { t.len } else { 1 }
+    }
+    counts[3]
+}
+
+fn main(args: [str])
+    needs Out, Alloc, Io
+{
+    let n = (args[2].to_u64() else { 0 }) as usize
+    var sum = if args[1] == "failing" { failing(n) } else { 0 }
+    for i in 0..n {
+        sum += match args[1] {
+            "failing" => 1
+            "map" => a_map(i)
+            "list" => a_list(i)
+            "lists" => lists_in_lists(i)
+            "aligned" => odd_and_aligned(i)
+            "shapes" => shapes(i)
+            "boxes" => boxes(i)
+            "json" => json(i)
+            "recursion" => recursion(i)
+            "deep" => deep(i % 100)
+            "alternation" => in_alternation(i)
+            "generators" => generators(i)
+            "tasks" => tasks(i)
+            _ => panic("there is no such case")
+        }
+    }
+    Out.println("{sum}")
+}

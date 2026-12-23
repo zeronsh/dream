@@ -1,0 +1,36 @@
+struct Row { cells: Vec<i64> }
+
+ghost fn sum_from(v: [i64], i: usize) -> i64 {
+    if i >= v.len { 0 } else { v[i] + sum_from(v, i + 1) }
+}
+
+ghost fn sum_of(r: Row, i: usize) -> i64 {
+    if i >= r.cells.len { 0 } else { r.cells[i] + sum_of(r, i + 1) }
+}
+
+ghost fn even_from(v: [i64], i: usize) -> bool {
+    if i >= v.len { true } else { odd_from(v, i + 1) }
+}
+
+ghost fn odd_from(v: [i64], i: usize) -> bool {
+    if i >= v.len { false } else { even_from(v, i + 1) }
+}
+
+law the_end_adds_nothing {
+    any v: [i64]
+    sum_from(v, v.len) == 0
+}
+
+law one_more {
+    any v: [i64], i: usize
+    i < v.len implies sum_from(v, i) == v[i] + sum_from(v, i + 1)
+}
+
+fn total(r: Row) -> i64
+    requires forall i in 0..r.cells.len: r.cells[i] == 0
+    ensures result == sum_of(r, r.cells.len)
+{
+    0
+}
+
+fn main() {}

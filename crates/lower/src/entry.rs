@@ -149,7 +149,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             .collect();
         self.closure_params(c, &ops);
         let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };
-        let r = self.with_scratch(c.body, |s| s.eval(c.body, dst));
+        let r = self.with_scratch(c.body, |s| s.eval_turn(c.body, dst));
         self.return_place(r);
     }
     fn item_code(&mut self, key: InstKey) {
@@ -191,7 +191,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let addr = self.make_record(service, record, |s, at| s.default_value(h, at));
         self.frames[self.fr].env = self.env_push(self.frames[self.fr].env, service, record, addr);
     }
-    fn default_value(&mut self, h: Ty, at: Option<Addr>) {
+    pub fn default_value(&mut self, h: Ty, at: Option<Addr>) {
         let l = self.lay(h);
         let TyKind::Adt(d, args) = h.kind() else { panic!("a handler must be a struct") };
         let adt = &self.cx.p.adts[&d];

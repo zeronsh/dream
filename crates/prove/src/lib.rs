@@ -187,7 +187,7 @@ impl<'p> Prover<'p> {
         let sh = self.ops.sh;
         if sh.info(def).recursive && !law::terminates(sh, def) {
             let span = sh.p.defs[def].span;
-            out.diags.push(Diag::error("E0705", span, format!("cannot prove that `{}` terminates", sh.p.defs[def].name)).note("some argument must get smaller in every recursive call: an integer that stays at or above 0, a sequence, or a part of a value; functions that call each other are looked at together"));
+            out.diags.push(Diag::error("E0705", span, format!("cannot prove that `{}` terminates", sh.p.defs[def].name)).note("some argument must get smaller in every recursive call: an integer that stays at or above 0, the distance from an index to the end of a list, a sequence, or a part of a value; functions that call each other are looked at together"));
             return;
         }
         let proves = !body.ensures.is_empty() || body.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. }));

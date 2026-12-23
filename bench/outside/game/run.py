@@ -1,8 +1,8 @@
 import argparse, json, pathlib, re, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from build import binary, source_of
-from common import BUILT, HERE, OUTSIDE, Entry, keep, once, race
+from build import binary, dream_jobs, source_of
+from common import BUILT, HERE, OUTSIDE, Entry, build_all, keep, once, race
 
 DATA = OUTSIDE / "data"
 EXPECT = OUTSIDE / "bg/expect"
@@ -55,7 +55,11 @@ def main():
     p.add_argument("--only", default="")
     o = p.parse_args()
     rivals = json.loads((HERE / "game/rivals.json").read_text())
-    for problem in [x for x in rivals if re.search(o.pattern, x)]:
+    chosen = [x for x in rivals if re.search(o.pattern, x)]
+    jobs = dream_jobs(chosen)
+    if len(build_all(jobs)) != len(jobs):
+        sys.exit(1)
+    for problem in chosen:
         entries = [e for e in entries_of(problem, rivals[problem], o.check, o.tags.split(",")) if re.search(o.only, e.name)]
         if o.check:
             wanted = (EXPECT / f"{problem}-output.txt").read_bytes()

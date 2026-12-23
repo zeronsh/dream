@@ -136,6 +136,8 @@ impl Trial<'_> {
         }
         let unstable = || self.expected.is_none() && (0..3).any(|_| checked.run_native(&plain, Engine::Fast, baseline, false, PROCESSOR_TIME_TO_COMPARE).difference(&debug).is_some());
         let differs = |what: String, detail: String| if by_chance(&detail) || unstable() { Verdict::Endless } else { Verdict::Failed(Failure { signature: what, detail }) };
+        let threads = self.expected.is_none() && ["par_", "spawn", "std.thread", "std.crew"].iter().any(|w| text.contains(w));
+        let by_threads = |again: &dyn Fn() -> bool| threads && (0..RUNS_OF_THREADS).any(|_| again());
         let fuel = if self.expected.is_some() { FUEL } else { FUEL_OF_DAMAGED };
         let interpreted = pipeline::run_interpreted(&assumed, fuel);
         match &interpreted.end {
@@ -157,12 +159,19 @@ impl Trial<'_> {
             return Ok(Verdict::Endless);
         }
         if let Some(d) = debug.difference(&facts) {
+            if by_threads(&|| debug.difference(&checked.run_native(&tested, Engine::Fast, baseline, false, PROCESSOR_TIME_TO_COMPARE)).is_none()) {
+                return Ok(Verdict::Endless);
+            }
             return Ok(differs(format!("facts {}", d.what), d.detail));
         }
         for cpu in &self.processors {
             let module = pipeline::optimized(&assumed, cpu);
             let optimized = checked.run_native(&module, Engine::Optimizing, cpu, self.validate, PROCESSOR_TIME_TO_COMPARE);
-            if let Some(d) = debug.without_places().difference(&optimized.without_places()) {
+            let alike = |b: &Behaviour| debug.without_places().difference(&b.without_places());
+            if let Some(d) = alike(&optimized) {
+                if by_threads(&|| alike(&checked.run_native(&module, Engine::Optimizing, cpu, false, PROCESSOR_TIME_TO_COMPARE)).is_none()) {
+                    return Ok(Verdict::Endless);
+                }
                 return Ok(differs(format!("optimized {} {}", cpu.name, d.what), d.detail));
             }
         }
@@ -172,6 +181,7 @@ impl Trial<'_> {
     }
 }
 
+const RUNS_OF_THREADS: usize = 12;
 const DIVIDER: char = '\u{1f}';
 
 impl Verdict {
