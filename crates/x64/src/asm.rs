@@ -1,6 +1,6 @@
 use crate::abi::Reg;
 use crate::obj::{Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT};
-pub use crate::obj::Label;
+pub use crate::obj::{Label, Tail};
 use dream_base::{FxHashMap, Span};
 use dream_ir::{FuncId, Sym, TrapCode, Type};
 
@@ -528,6 +528,7 @@ enum FixKind {
     ShortBack,
     Rel32,
     Align,
+    Cut,
 }
 #[derive(Clone, Copy, Debug)]
 struct Fix {
@@ -536,6 +537,11 @@ struct Fix {
     kind: FixKind,
     extra: i8,
     saved: i8,
+}
+impl Fix {
+    fn less(&self) -> usize {
+        if self.kind == FixKind::Cut { self.label as usize } else { self.saved as usize }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -554,6 +560,7 @@ const SCRAP: usize = 16;
 const BRIEF: usize = 32;
 const PLACES: usize = 4;
 const READ_AT_ONCE: u8 = 12;
+const MOST_KEPT: usize = 8;
 
 fn badly_placed(start: usize, size: usize) -> bool {
     let end = (start % LINE).saturating_add(size);
@@ -604,7 +611,8 @@ pub struct Asm {
     last_align: u32,
     loops: Vec<LoopAlign>,
     starts: Vec<u32>,
-    inside: Option<Label>,
+    after_prefix: u32,
+    pub knows_starts: bool,
 }
 
 const UNBOUND: u32 = u32::MAX;
@@ -695,8 +703,9 @@ impl Asm {
         unsafe {
             let n = c.0.offset_from(self.buf.as_ptr()) as usize;
             debug_assert!(n <= self.buf.capacity());
-            if self.inside.is_some() {
-                self.starts.push(self.buf.len() as u32);
+            if self.knows_starts {
+                let at = self.buf.len() as u32;
+                self.starts.push(at - (at > 0 && at == self.after_prefix) as u32);
             }
             self.buf.set_len(n);
         }
@@ -1004,12 +1013,12 @@ impl Asm {
         self.legacy(op(NP, M0F, 0xc3), sz, ByteRegs::None, src.0, Rm::M(dst), 0, 0);
     }
     pub fn mov_fs(&mut self, dst: Reg, disp: i32) {
-        self.byte(0x64);
+        self.prefix(0x64);
         self.mov(Sz::Q, dst, Mem::abs(disp));
     }
     pub fn thread_ptr(&mut self, dst: Reg) {
         if self.os == Os::Windows {
-            self.byte(0x65);
+            self.prefix(0x65);
             self.mov(Sz::Q, dst, Mem::abs(BLOCKS_OF_THREAD));
             return self.mov(Sz::Q, dst, Mem::base(dst, 0));
         }
@@ -1019,7 +1028,7 @@ impl Asm {
             Form::Library => {
                 self.buf.extend([0x48 | (dst.0 >> 3) << 2, 0x8b, (dst.0 & 7) << 3 | 5, 0, 0, 0, 0]);
                 self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::Pc32, target: RelocTarget::ThreadSlot, addend: -4 });
-                self.byte(0x64);
+                self.prefix(0x64);
                 self.mov(Sz::Q, dst, Mem::base(dst, 0));
             }
         }
@@ -1056,11 +1065,11 @@ impl Asm {
         }
     }
     fn push_gs(&mut self, disp: i32) {
-        self.byte(0x65);
+        self.prefix(0x65);
         self.legacy(0xff, Sz::D, ByteRegs::None, 6, Rm::M(Mem::abs(disp)), 0, 0);
     }
     fn pop_gs(&mut self, disp: i32) {
-        self.byte(0x65);
+        self.prefix(0x65);
         self.legacy(0x8f, Sz::D, ByteRegs::None, 0, Rm::M(Mem::abs(disp)), 0, 0);
     }
     pub fn call_import(&mut self, f: FuncId) {
@@ -1204,7 +1213,7 @@ impl Asm {
 
     #[inline]
     pub fn lock(&mut self) {
-        self.byte(0xf0);
+        self.prefix(0xf0);
     }
     #[inline]
     pub fn cmpxchg(&mut self, sz: Sz, m: impl Into<Rm>, new: Reg) {
@@ -1225,6 +1234,10 @@ impl Asm {
         self.legacy(op(NP, M0F, 0x0d), Sz::D, ByteRegs::None, 1, Rm::M(m), 0, 0);
     }
 
+    fn prefix(&mut self, b: u8) {
+        self.byte(b);
+        self.after_prefix = self.buf.len() as u32;
+    }
     #[inline]
     pub fn byte(&mut self, b: u8) {
         self.buf.push(b);
@@ -1391,9 +1404,6 @@ impl Asm {
     pub fn bind(&mut self, l: Label) {
         debug_assert_eq!(self.labels[l.0 as usize], UNBOUND, "label bound twice");
         self.labels[l.0 as usize] = self.buf.len() as u32;
-        if self.inside == Some(l) {
-            self.inside = None;
-        }
     }
     #[inline]
     pub fn bound(&self, l: Label) -> Option<u32> {
@@ -1425,7 +1435,7 @@ impl Asm {
             }
         }
         self.end(c);
-        if kind == FixKind::Jcc && self.inside.is_some() {
+        if kind == FixKind::Jcc && self.knows_starts {
             self.starts.pop();
         }
         self.fixes.push(Fix { at, label: l.0, kind: if back { FixKind::ShortBack } else { kind }, extra: 0, saved: 0 });
@@ -1445,7 +1455,7 @@ impl Asm {
             let fix = self.fixes.len() - 1;
             self.fixes[fix].saved = LINE as i8 - 1;
             self.loops.push(LoopAlign { fix: fix as u32, end, log2 });
-            self.inside = (log2 != 0).then_some(end);
+            self.knows_starts |= log2 != 0;
         }
     }
     pub fn const_data(&mut self, bytes: &[u8], align: u32) -> u32 {
@@ -1659,9 +1669,76 @@ impl Asm {
         self.last_align = 0;
         self.loops.clear();
         self.starts.clear();
-        self.inside = None;
+        self.knows_starts = false;
+        self.after_prefix = 0;
     }
 
+    fn plain_from(&self, end: u32) -> u32 {
+        let last = |n: usize, at: &dyn Fn(usize) -> u32| if n == 0 { 0 } else { at(n - 1) + 1 };
+        let fix = last(self.fixes.partition_point(|f| f.at < end), &|k| self.fixes[k].at);
+        let reloc = last(self.relocs.partition_point(|r| r.offset < end), &|k| self.relocs[k].offset);
+        let trap = last(self.traps.partition_point(|t| t.0 < end), &|k| self.traps[k].0);
+        fix.max(reloc).max(trap)
+    }
+    fn alike(&self, a: (u32, u32), b: (u32, u32)) -> u32 {
+        let most = (a.1 - a.0).min(b.1 - b.0) as usize;
+        let ending = |x: u32| self.buf[..x as usize].iter().rev().take(most);
+        let same = ending(a.1).zip(ending(b.1)).take_while(|(x, y)| x == y).count() as u32;
+        let starts = |end: u32| &self.starts[self.starts.partition_point(|s| *s < end - same)..self.starts.partition_point(|s| *s < end)];
+        let (x, y) = (starts(a.1), starts(b.1));
+        x.iter().find(|s| y.binary_search(&(*s + b.1 - a.1)).is_ok()).map_or(0, |s| a.1 - s)
+    }
+    pub fn join_tails(&mut self, tails: &mut [Tail]) {
+        tails.sort_by_key(|t| (t.target, t.jumps, t.end));
+        let mut labels: Vec<u32> = self.labels.iter().copied().filter(|l| *l != UNBOUND).collect();
+        labels.sort_unstable();
+        let mut cuts: Vec<(u32, u32)> = vec![];
+        for same in tails.chunk_by(|a, b| a.target == b.target).filter(|s| s.len() > 1) {
+            let mut kept: Vec<(u32, u32, bool)> = vec![];
+            for t in same {
+                let plain = self.plain_from(t.end);
+                if plain >= t.end {
+                    continue;
+                }
+                let jump = self.fixes.partition_point(|f| f.at < t.end);
+                let may_go = t.jumps && self.fixes[jump].kind == FixKind::Jmp;
+                let entered = labels.partition_point(|l| *l <= t.end).checked_sub(1).map_or(0, |k| labels[k]);
+                let own = (plain.max(entered), t.end);
+                let best = kept.iter().filter(|k| may_go && (!k.2 || t.rare)).map(|k| (self.alike(own, (k.0, k.1)), k.1)).max_by_key(|k| (k.0, std::cmp::Reverse(k.1)));
+                match best {
+                    Some((n, end)) if n > 0 => {
+                        cuts.push((t.end - n, n));
+                        let to = self.label();
+                        self.labels[to.0 as usize] = end - n;
+                        self.fixes[jump].label = to.0;
+                    }
+                    _ if kept.len() < MOST_KEPT => kept.push((plain, t.end, t.jumps)),
+                    _ => {}
+                }
+            }
+        }
+        if cuts.is_empty() {
+            return;
+        }
+        cuts.sort_unstable();
+        let within = |p: u32| cuts.partition_point(|c| c.0 <= p).checked_sub(1).map(|k| cuts[k]).filter(|c| p < c.0 + c.1);
+        self.starts.retain(|s| within(*s).is_none());
+        for l in &mut self.lines {
+            if let Some((at, n)) = within(l.0).filter(|c| c.0 != l.0) {
+                l.0 = at + n;
+            }
+        }
+        self.lines.dedup_by(|next, l| next.0 == l.0 && { *l = *next; true });
+        let mut k = 0;
+        for x in &mut self.loops {
+            while k < cuts.len() && cuts[k].0 < self.fixes[x.fix as usize].at {
+                k += 1;
+            }
+            x.fix += k as u32;
+        }
+        self.fixes.extend(cuts.iter().map(|&(at, n)| Fix { at, label: n, kind: FixKind::Cut, extra: 0, saved: 0 }));
+        self.fixes.sort_by_key(|f| f.at);
+    }
     pub fn finish(&mut self, relax: bool) -> Code {
         let bytes = if relax { self.relaxed() } else { self.patched(0) };
         self.package(bytes)
@@ -1715,7 +1792,7 @@ impl Asm {
                 FixKind::Jmp => f.at + 1,
                 FixKind::Jcc => f.at + 2,
                 FixKind::Rel32 => f.at,
-                FixKind::ShortBack | FixKind::Align => continue,
+                FixKind::ShortBack | FixKind::Align | FixKind::Cut => continue,
             };
             let to = self.labels[f.label as usize];
             assert!(to != UNBOUND, "label {} was never bound", f.label);
@@ -1740,7 +1817,7 @@ impl Asm {
             let mut sum = 0;
             for (i, f) in fixes.iter().enumerate() {
                 slack[i] = sum;
-                sum += if f.kind == FixKind::Align { f.label as i32 - f.saved as i32 } else { f.saved as i32 };
+                sum += if f.kind == FixKind::Align { f.label as i32 - f.saved as i32 } else { f.less() as i32 };
             }
             slack[n] = sum;
             let mut changed = false;
@@ -1780,7 +1857,7 @@ impl Asm {
             assert!(end != UNBOUND, "label {} was never bound", x.end.0);
             let within = fixes[x.fix as usize + 1..].iter().take_while(|f| f.at < end);
             let size = match end.checked_sub(f.at + f.label) {
-                Some(size) if within.clone().all(|f| f.kind != FixKind::Align) => size as usize - within.map(|f| f.saved as usize).sum::<usize>(),
+                Some(size) if within.clone().all(|f| f.kind != FixKind::Align) => size as usize - within.map(Fix::less).sum::<usize>(),
                 _ => usize::MAX,
             };
             let mut p = Placement { log2: x.log2, size, waits: [0; PLACES] };
@@ -1798,7 +1875,7 @@ impl Asm {
                         .iter()
                         .map(|s| {
                             while let Some(f) = shorter.next_if(|f| f.at < *s) {
-                                less += f.saved as usize;
+                                less += f.less();
                             }
                             (s - first) as usize - less
                         })
@@ -1844,6 +1921,7 @@ impl Asm {
                     push_nops(&mut out, pad);
                     src = at + f.label as usize;
                 }
+                FixKind::Cut => src = at + f.label as usize,
                 FixKind::ShortBack => {
                     out.extend_from_slice(&buf[at..at + 2]);
                     src = at + 2;
@@ -1868,7 +1946,7 @@ impl Asm {
             t.0 = moved(t.0);
         }
         for (i, f) in fixes.iter().enumerate() {
-            if f.kind == FixKind::Align {
+            if matches!(f.kind, FixKind::Align | FixKind::Cut) {
                 continue;
             }
             let at = (f.at as i32 - shift[i]) as usize;

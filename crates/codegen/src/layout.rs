@@ -36,7 +36,7 @@ pub struct Node {
     pub place: Place,
     pub repeats: u32,
     pub frame: FrameState,
-    freq: f32,
+    pub freq: f32,
 }
 
 pub struct Layout {

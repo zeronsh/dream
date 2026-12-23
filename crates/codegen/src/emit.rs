@@ -6,7 +6,7 @@ use crate::resolve::{Allocation, Loc, Step};
 use dream_base::Span;
 use dream_cpu::Cpu;
 use dream_ir::{FuncId, TrapCode};
-use dream_obj::{Code, Label};
+use dream_obj::{Code, Label, Tail};
 
 pub trait Assembler: 'static {
     fn clear(&mut self);
@@ -20,7 +20,11 @@ pub trait Assembler: 'static {
     fn align_loop(&mut self, log2: u8, end: Label);
     fn mark_prologue(&mut self);
     fn mark_frame(&mut self, framed: bool);
+    fn here(&self) -> u32;
+    fn join_tails(&mut self, tails: &mut Vec<Tail>);
 }
+
+const RARE: f32 = 0.5;
 
 pub struct Emitter<'a, M: Machine> {
     pub f: &'a MFunc<M>,
@@ -41,6 +45,7 @@ pub struct Emitter<'a, M: Machine> {
     pub notes: M::Notes,
     tables: Vec<(MBlock, u32)>,
     rest: std::ops::Range<u32>,
+    tails: Vec<Tail>,
 }
 
 pub trait Emit<M: Machine> {
@@ -87,6 +92,7 @@ where
         notes: M::Notes::default(),
         tables: vec![],
         rest: 0..0,
+        tails: vec![],
     };
     e.begin();
     e.run(&lay);
@@ -147,6 +153,8 @@ where
                 self.asm.bind(end);
             }
         }
+        let mut tails = std::mem::take(&mut self.tails);
+        self.asm.join_tails(&mut tails);
         for k in 0..self.trap_list.len() {
             let (t, framed) = self.trap_list[k];
             let (code, span) = self.f.traps[t as usize];
@@ -215,7 +223,10 @@ where
         match node.term {
             Terminal::None => {}
             Terminal::Jump(t) if next != Some(t) && self.only_returns(&lay.nodes[t as usize]) => self.node(&lay.nodes[t as usize], None, lay),
-            Terminal::Jump(t) => self.jump(t, next),
+            Terminal::Jump(t) => {
+                self.tails.push(Tail { target: t, end: self.asm.here(), jumps: next != Some(t), rare: node.freq <= RARE });
+                self.jump(t, next);
+            }
             Terminal::Branch(t, e) if t == e => self.jump(t, next),
             Terminal::Branch(t, e) => {
                 let ins = last();

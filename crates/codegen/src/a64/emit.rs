@@ -11,7 +11,7 @@ use dream_a64::op::*;
 use dream_a64::{Asm, Encode, imm};
 use dream_base::Span;
 use dream_ir::{Conv, GlobalId, Sym, TrapCode};
-use dream_obj::{Code, Label, RelocTarget};
+use dream_obj::{Code, Label, RelocTarget, Tail};
 
 const LARGEST_FRAMELESS: u32 = 0xfff * 16;
 const FURTHEST_PAIR: u32 = 504;
@@ -68,6 +68,10 @@ impl Assembler for Asm {
     fn align_loop(&mut self, log2: u8, _: Label) {
         self.align(log2);
     }
+    fn here(&self) -> u32 {
+        self.pos()
+    }
+    fn join_tails(&mut self, _: &mut Vec<Tail>) {}
     fn mark_prologue(&mut self) {
         self.prologue = self.pos();
     }

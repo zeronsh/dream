@@ -46,6 +46,13 @@ pub struct Code {
     pub slots: Vec<Option<i32>>,
 }
 
+pub struct Tail {
+    pub target: u32,
+    pub end: u32,
+    pub jumps: bool,
+    pub rare: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct Label(pub u32);
 

@@ -8,7 +8,7 @@ use dream_base::Span;
 use dream_cpu::Feature;
 use dream_ir::{GlobalId, Sym, TrapCode};
 use dream_x64::abi::Reg;
-use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Masking, Mem, Rm, Shift, Sz, Un1, Vop, vop};
+use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Masking, Mem, Rm, Shift, Sz, Tail, Un1, Vop, vop};
 use dream_x64::obj::{Code, RelocTarget};
 
 const ALU: [Alu; 8] = [Alu::Add, Alu::Or, Alu::Adc, Alu::Sbb, Alu::And, Alu::Sub, Alu::Xor, Alu::Cmp];
@@ -66,6 +66,12 @@ impl Assembler for Asm {
     fn align_loop(&mut self, log2: u8, end: Label) {
         self.align_loop(log2, end);
     }
+    fn here(&self) -> u32 {
+        self.pos()
+    }
+    fn join_tails(&mut self, tails: &mut Vec<Tail>) {
+        self.join_tails(tails);
+    }
     fn mark_prologue(&mut self) {
         let l = self.label();
         self.bind(l);
@@ -80,6 +86,7 @@ impl Assembler for Asm {
 
 impl Emit<X64> for Emitter<'_> {
     fn begin(&mut self) {
+        self.asm.knows_starts = true;
         self.asm.rodata.extend_from_slice(&self.f.rodata.bytes);
         self.asm.rodata_align = self.f.rodata.align;
     }
