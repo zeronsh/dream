@@ -2350,7 +2350,7 @@ pub fn open_screen(into: ptr<NewScreen>) -> isize {
     let ours = if on_macos() {
         short(c_call("posix_openpt", 0x2_0002, 0, 0, 0, 0, 0))
     } else {
-        linux(2, slice_ptr(b"/dev/ptmx\0").address(), 0o2000402, 0, 0, 0, 0)
+        linux(257, HERE, slice_ptr(b"/dev/ptmx\0").address(), 0o2000402, 0, 0, 0)
     }
     if ours < 0 { return ours }
     let theirs = open_other_side(ours as usize, name)

@@ -193,3 +193,25 @@ fn what_reaches_the_system_stays_within_its_budget() {
     println!("{}", table.join("\n"));
     assert!(rows.iter().all(|r| !r.1), "more reaches the system than tests/system/budgets allows, or something else\n{}", table.join("\n"));
 }
+
+#[test]
+fn every_call_of_linux_by_number_has_a_number_on_arm() {
+    let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let table = std::fs::read_to_string(std.join("sys.dream")).unwrap();
+    let table = table.split("fn number_on_arm(").nth(1).unwrap().split("\n}\n").next().unwrap();
+    let known: Vec<usize> = table.lines().filter_map(|l| l.split_once("=>")).flat_map(|l| l.0.split('|')).filter_map(|n| n.trim().parse().ok()).collect();
+    let is_common = |n: usize| n >= 424;
+    let (mut found, mut missing) = (0, vec![]);
+    for file in std::fs::read_dir(&std).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|x| x == "dream")) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for call in text.split(|c: char| !(c.is_alphanumeric() || "_(,".contains(c))).filter_map(|w| w.strip_prefix("linux(")) {
+            let Some(number) = call.split(',').next().and_then(|n| n.parse().ok()) else { continue };
+            found += 1;
+            if !known.contains(&number) && !is_common(number) {
+                missing.push(format!("{}: {number}", file.display()));
+            }
+        }
+    }
+    assert!(found > 100 && known.len() > 100, "{found} calls, {} numbers", known.len());
+    assert!(missing.is_empty(), "{missing:#?}");
+}
