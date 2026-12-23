@@ -306,11 +306,12 @@ impl Resolver {
             Named(path) => self.type_path(path)
             Slice(t) | Array(t, _) | Optional(t) | Mut(t) | View(t) => self.type_node(t)
             Tuple(all) => self.types(all)
-            Function { params, result, services, errors, .. } => {
+            Function { params, result, services, errors, like, .. } => {
                 for p in self.tree.fn_type_params.of(params) { self.type_node(p.kind) }
                 self.type_node(result)
                 self.types(services)
                 self.types(errors)
+                if like is Some(path) { let _ = self.value_path(path, false) }
             }
             Infer | MacroCall { .. } => {}
         }

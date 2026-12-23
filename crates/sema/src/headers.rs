@@ -508,7 +508,7 @@ impl Cx<'_> {
                 }
                 let at = (g.params.len() + implicit.len()) as u32;
                 implicit.push(GenericParam { name: p.name.sym, kind: GenericKind::Implicit(ft.ret), at: Written(p.name.span) });
-                ty = Ty::func_from(ft.kind, ft.params, Ty::param(at, p.name.sym), ft.needs, ft.fails, ft.from);
+                ty = Ty::func_like(ft.kind, ft.params, Ty::param(at, p.name.sym), ft.needs, ft.fails, ft.from, ft.like);
             }
             if by_bound {
                 let at = (g.params.len() + implicit.len()) as u32;

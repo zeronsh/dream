@@ -130,12 +130,16 @@ impl<'a> Roles<'a> {
                 }
                 TyKind::MacroCall { path, .. } => self.macro_call(path),
                 TyKind::View(_) => self.word_at(self.at(t.span.lo), &[word::VIEW], Class::Keyword),
-                TyKind::Fn { needs, fails, .. } => {
+                TyKind::Fn { needs, fails, like, .. } => {
                     self.word_at(self.at(t.span.lo), &[word::ONCE, word::STATIC], Class::Keyword);
                     self.word_before(t.span.lo, word::ONCE, Class::Keyword);
                     self.word_before(t.span.lo, word::STATIC, Class::Keyword);
                     self.listed(needs, Class::Effect);
                     self.listed(fails, Class::Error);
+                    if let Some(p) = like {
+                        self.word_before(p.span.lo, word::LIKE, Class::Keyword);
+                        self.path(p, Class::Function);
+                    }
                 }
                 _ => {}
             }

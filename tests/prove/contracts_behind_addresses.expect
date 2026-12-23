@@ -1,0 +1,6 @@
+5: E0701 cannot prove this `ensures`
+37: E0700 cannot prove what `asks_more` requires
+54: E0700 cannot prove what `step` requires
+63: E0700 cannot prove what `step` requires
+67: E0701 cannot prove this `ensures`
+98: E0701 cannot prove this `ensures`

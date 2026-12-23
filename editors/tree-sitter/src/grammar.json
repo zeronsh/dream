@@ -45,6 +45,7 @@
         { "type": "SYMBOL", "name": "static_type" },
         { "type": "SYMBOL", "name": "foreign_type" },
         { "type": "SYMBOL", "name": "jump" },
+        { "type": "SYMBOL", "name": "like_clause" },
         { "type": "SYMBOL", "name": "_failure" },
         { "type": "SYMBOL", "name": "_name" },
         { "type": "SYMBOL", "name": "operator" },
@@ -383,6 +384,7 @@
         { "type": "SYMBOL", "name": "static_type" },
         { "type": "SYMBOL", "name": "foreign_type" },
         { "type": "SYMBOL", "name": "jump" },
+        { "type": "SYMBOL", "name": "like_clause" },
         { "type": "SYMBOL", "name": "_failure" },
         { "type": "SYMBOL", "name": "_name" },
         { "type": "SYMBOL", "name": "operator" },
@@ -532,7 +534,8 @@
               { "type": "SYMBOL", "name": "_from" },
               { "type": "SYMBOL", "name": "_out" },
               { "type": "SYMBOL", "name": "_expect" },
-              { "type": "SYMBOL", "name": "_become" }
+              { "type": "SYMBOL", "name": "_become" },
+              { "type": "SYMBOL", "name": "_like" }
             ]
           },
           "named": true,
@@ -1402,6 +1405,30 @@
             ]
           }
         ]
+      }
+    },
+    "like_clause": {
+      "type": "PREC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "ALIAS",
+            "content": { "type": "SYMBOL", "name": "_like" },
+            "named": false,
+            "value": "like"
+          },
+          { "type": "SYMBOL", "name": "identifier" }
+        ]
+      }
+    },
+    "_like": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 1,
+        "content": { "type": "PATTERN", "value": "like[ \\t]+" }
       }
     },
     "_become": {

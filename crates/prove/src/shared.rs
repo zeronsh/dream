@@ -277,7 +277,8 @@ impl<'p> Shared<'p> {
         b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Assert { .. } | StmtKind::Assume(_) | StmtKind::Ghost(_)))
             || b.exprs.raw.iter().any(|e| match e.kind {
                 ExprKind::Call { callee: Callee::Fn { def: d, .. } | Callee::Trait { method: d, .. } | Callee::Service { method: d, .. }, .. } => self.demands(d) && !self.p.sig(d).checked,
-                ExprKind::FnItem(d, _) => self.demands(d),
+                ExprKind::FnItem(d, _) => self.demands(d) || model_of(e.ty).is_some_and(|m| !self.contracts(m, &[]).is_empty()),
+                ExprKind::Call { callee: Callee::Value(f), .. } => model_of(b.exprs[f].ty).is_some_and(|m| self.demands(m)),
                 ExprKind::Loop { invariants, decreases, .. } | ExprKind::While { invariants, decreases, .. } => !b.expr_lists[invariants].is_empty() || !b.expr_lists[decreases].is_empty(),
                 ExprKind::For { invariants, .. } => !b.expr_lists[invariants].is_empty(),
                 _ => false,
@@ -616,4 +617,8 @@ pub fn simple(b: &Body, e: ExprId, steps: bool) -> bool {
         children(b, e, &mut |c| all = all && simple(b, c, steps));
     }
     all
+}
+
+fn model_of(t: Ty) -> Option<DefId> {
+    if let TyKind::Fn(f) = t.kind() { Some(f.like).filter(|d| d.is_some()) } else { None }
 }

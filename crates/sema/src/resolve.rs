@@ -64,6 +64,7 @@ pub fn match_ty(pat: Ty, t: Ty, binds: &mut [Ty]) -> bool {
         (TyKind::Adt(d, a), TyKind::Adt(e, b)) | (TyKind::Service(d, a), TyKind::Service(e, b)) => d == e && all(a, b, binds),
         (TyKind::Fn(f), TyKind::Fn(g)) => {
             f.kind == g.kind
+                && f.like == g.like
                 && f.params.len() == g.params.len()
                 && f.params.iter().zip(g.params).all(|(x, y)| x.0 == y.0 && match_ty(x.1, y.1, binds))
                 && match_ty(f.ret, g.ret, binds)

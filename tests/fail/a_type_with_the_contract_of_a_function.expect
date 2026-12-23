@@ -1,0 +1,57 @@
+error[E0308]: `step` is not called the way this type says
+ --> tests/fail/a_type_with_the_contract_of_a_function.dream:4:55
+  |
+1 | fn step(at: usize) -> usize { at }
+  |    ---- defined here
+...
+4 | fn a(f: static fn(u32) -> usize like step) -> usize { f(1) }
+  |                                                       ^^^^
+  = a type that ends in `like step` has the parameters, the result and the errors of `step`, which has no type parameters and no `needs`
+
+error[E0308]: `nothing` is not a function
+ --> tests/fail/a_type_with_the_contract_of_a_function.dream:5:40
+  |
+5 | fn b(f: static fn(usize) -> usize like nothing) -> usize { f(1) }
+  |                                        ^^^^^^^
+  = after `like` stands the function whose `requires` and `ensures` hold for every function with an address of this type
+
+error[E0308]: `gen` is not called the way this type says
+ --> tests/fail/a_type_with_the_contract_of_a_function.dream:6:56
+  |
+2 | fn gen<T>(at: T) -> T { at }
+  |    --- defined here
+...
+6 | fn c(f: static fn(usize) -> usize like gen) -> usize { f(1) }
+  |                                                        ^^^^
+  = a type that ends in `like gen` has the parameters, the result and the errors of `gen`, which has no type parameters and no `needs`
+
+error[E0308]: `says` is not called the way this type says
+ --> tests/fail/a_type_with_the_contract_of_a_function.dream:7:57
+  |
+3 | fn says(at: usize) -> usize needs Out { Out.println("x"); at }
+  |    ---- defined here
+...
+7 | fn d(f: static fn(usize) -> usize like says) -> usize { f(1) }
+  |                                                         ^^^^
+  = a type that ends in `like says` has the parameters, the result and the errors of `says`, which has no type parameters and no `needs`
+
+error[E0200]: expected `static fn(usize) -> usize like step`, found `static fn(usize) -> usize`
+ --> tests/fail/a_type_with_the_contract_of_a_function.dream:8:77
+  |
+8 | fn e(f: static fn(usize) -> usize) -> static fn(usize) -> usize like step { f }
+  |                                                                             ^
+
+error[E0010]: expected `,` or `)`, found `like`
+ --> tests/fail/a_type_with_the_contract_of_a_function.dream:9:28
+  |
+9 | fn g(f: fn(usize) -> usize like step) -> usize { f(1) }
+  |                            ^^^^
+
+error[E0308]: `Vec` is not a function
+  --> tests/fail/a_type_with_the_contract_of_a_function.dream:10:42
+   |
+10 | fn h() -> static fn(usize) -> usize like Vec { step }
+   |                                          ^^^
+   = after `like` stands the function whose `requires` and `ensures` hold for every function with an address of this type
+
+7 errors; `dream explain E0308` tells more

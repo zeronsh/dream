@@ -353,7 +353,7 @@ impl Tree {
                 self.expr(count)
             }
             Tuple(list) => for x in self.ast.type_lists.of(list) { self.type_node(x) }
-            Function { params, result, origins, services, errors, .. } => {
+            Function { params, result, origins, services, errors, like, .. } => {
                 for p in self.ast.fn_type_params.of(params) {
                     self.open("param {mode_text(p.mode)}{Names.text(p.name.symbol)}")
                     self.type_node(p.kind)
@@ -364,6 +364,10 @@ impl Tree {
                 self.origins(origins)
                 self.types("needs", services)
                 self.types("fails", errors)
+                if like is Some(path) {
+                    self.open_at(path.span, "like {self.ast.path_text(path)}")
+                    self.close()
+                }
             }
             MacroCall { path, tokens } => self.macro_call(path, tokens)
         }

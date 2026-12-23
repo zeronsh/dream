@@ -1,0 +1,11 @@
+fn step(at: usize) -> usize { at }
+fn gen<T>(at: T) -> T { at }
+fn says(at: usize) -> usize needs Out { Out.println("x"); at }
+fn a(f: static fn(u32) -> usize like step) -> usize { f(1) }
+fn b(f: static fn(usize) -> usize like nothing) -> usize { f(1) }
+fn c(f: static fn(usize) -> usize like gen) -> usize { f(1) }
+fn d(f: static fn(usize) -> usize like says) -> usize { f(1) }
+fn e(f: static fn(usize) -> usize) -> static fn(usize) -> usize like step { f }
+fn g(f: fn(usize) -> usize like step) -> usize { f(1) }
+fn h() -> static fn(usize) -> usize like Vec { step }
+fn main() {}

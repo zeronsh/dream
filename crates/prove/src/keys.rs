@@ -412,6 +412,9 @@ impl Digest<'_, '_> {
                 self.tys(f.needs);
                 self.tys(f.fails);
                 f.from.iter().for_each(|c| self.ids(&[c.into, c.from]));
+                if f.like.is_some() {
+                    self.applied(23, f.like, &[]);
+                }
             }
             TyKind::ConstInt(v) => {
                 self.n(18);

@@ -96,6 +96,27 @@ impl Fcx<'_> {
         matches!(value, Value::Fn(_)).then_some(value)
     }
 
+    pub fn fits_its_model(&mut self, f: &FnTy, span: Span) -> bool {
+        if f.like.is_none() {
+            return true;
+        }
+        let Some(sig) = self.cx.p.fns.get(&f.like) else { return true };
+        let same = sig.generics.params.is_empty()
+            && sig.needs.is_empty()
+            && sig.generator.is_none()
+            && sig.flavor == FnFlavor::Normal
+            && sig.ret == f.ret
+            && sig.params.len() == f.params.len()
+            && sig.params.iter().zip(f.params).all(|(p, q)| p.mode == q.0 && p.ty == q.1)
+            && sig.fails.len() == f.fails.len()
+            && sig.fails.iter().all(|t| f.fails.contains(t));
+        if !same {
+            let name = self.cx.name(f.like);
+            self.diags.push(Diag::error("E0308", span, format!("`{name}` is not called the way this type says")).note(format!("a type that ends in `like {name}` has the parameters, the result and the errors of `{name}`, which has no type parameters and no `needs`")).label(def_span(self.cx, f.like), "defined here"));
+        }
+        same
+    }
+
     pub fn address_of(&mut self, e: ast::ExprId, want: Ty) -> Option<ExprId> {
         let span = self.ast.exprs[e].span;
         let TyKind::Fn(wanted) = want.kind() else { return None };
@@ -148,7 +169,10 @@ impl Fcx<'_> {
         self.require_bounds(sig, &inst, span);
         let ps: Vec<(Mode, Ty)> = sig.params.iter().map(|p| (p.mode, p.ty.subst(&inst))).collect();
         let fails: Vec<Ty> = sig.fails.iter().map(|t| t.subst(&inst)).collect();
-        let made = Ty::func_from(FnKind::Address, &ps, sig.ret.subst(&inst), &[], &fails, if wanted.from.is_empty() { &[] } else { &sig.from });
+        if !self.fits_its_model(wanted, span) {
+            return Some(self.error(span));
+        }
+        let made = Ty::func_like(FnKind::Address, &ps, sig.ret.subst(&inst), &[], &fails, if wanted.from.is_empty() { &[] } else { &sig.from }, wanted.like);
         if !self.s.infer.unify(want, made) {
             self.mismatch(span, want, made);
             return Some(self.error(span));

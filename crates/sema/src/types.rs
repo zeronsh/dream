@@ -104,7 +104,7 @@ impl Cx<'_> {
                 self.lang_adt(self.lang.option, "Option", &[e], span, s.diags)
             }
             A::Mut(e) => Ty::mut_ref(self.inner_ty(a, env, e, s, depth)),
-            A::Fn { kind, params, ret, from, needs, fails } => {
+            A::Fn { kind, params, ret, from, needs, fails, like } => {
                 let ps: Vec<(Mode, Ty)> = a.fn_ty_params[params].iter().map(|p| (mode(p.mode), self.inner_ty(a, env, p.ty, s, depth))).collect();
                 let ret = if ret.is_some() { self.callback_result(a, env, ret, s, depth) } else { Ty::UNIT };
                 if let Some(n) = a.ty_lists[needs].first() {
@@ -127,9 +127,34 @@ impl Cx<'_> {
                 let known = s.diags.len();
                 let from = crate::from::clauses(a, &stated, from, false, s.diags);
                 s.diags[known..].iter_mut().for_each(|d| d.notes.push("in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`".to_string()));
-                Ty::func_from(kind, &ps, ret, &[], &fails, &from)
+                let like = match like {
+                    Some(p) => match self.function_named(a, env, p, s.diags) {
+                        Some(d) => d,
+                        None => return Ty::ERROR,
+                    },
+                    None => DefId::NONE,
+                };
+                Ty::func_like(kind, &ps, ret, &[], &fails, &from, like)
             }
         }
+    }
+    fn function_named(&self, a: &Ast, env: TyEnv, p: ast::Path, diags: &mut Vec<Diag>) -> Option<DefId> {
+        let segs = &a.segs[p.segs];
+        let d = match segs {
+            [one] => {
+                let n = self.lookup(env.scope, one.name.sym, VAL);
+                if n.val.is_some() {
+                    self.note_def(one.name, n.val);
+                }
+                n.val
+            }
+            _ => self.module_path(env.scope, segs, diags)?.0.val,
+        };
+        if d.is_some() && self.p.defs[d].kind == DefKind::Fn && segs.iter().all(|s| s.args.is_empty()) {
+            return Some(d);
+        }
+        diags.push(Diag::error("E0308", p.span, format!("`{}` is not a function", a.path_string(p))).note("after `like` stands the function whose `requires` and `ensures` hold for every function with an address of this type"));
+        None
     }
     fn callback_result(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink, depth: u32) -> Ty {
         let r = self.ty_at(a, env, t, s, depth);

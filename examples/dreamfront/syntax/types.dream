@@ -1,7 +1,7 @@
 use arena.List
 use diag.{Diag, Report}
 use source.Span
-use symbol.{COMES_FROM, EMPTY, FOREIGN, Names, ONCE, PTR, STATIC, UNDERSCORE, VIEW}
+use symbol.{COMES_FROM, EMPTY, FOREIGN, LIKE, Names, ONCE, PTR, STATIC, UNDERSCORE, VIEW}
 use syntax.ast.{
     Calls, FnTypeParam, Function, GenericArg, Name, Path, Segment, TypeId, TypeKind, TypeNode
 }
@@ -131,7 +131,12 @@ impl Parser {
                 break
             }
         }
-        Function { calls, params, result, origins, services, errors }
+        var like: Path? = None
+        if calls == Address && !self.line_break() && self.at_word(LIKE) && self.next_kind() == Ident {
+            self.bump()
+            like = Some(self.path(true)?)
+        }
+        Function { calls, params, result, origins, services, errors, like }
     }
     pub fn origins(mut self) -> List<Name>
         needs Alloc, Names, Report

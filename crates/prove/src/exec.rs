@@ -860,7 +860,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Float(_) | ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::FnItem(..) => {
                 if let ExprKind::FnItem(def, args) = x.kind {
-                    self.any_call(def, args, x.span);
+                    self.any_call(def, args, x.span, model_of(ty));
                 }
                 let v = self.o.eval(&mut self.fr, e);
                 self.flush();
@@ -1655,24 +1655,78 @@ impl<'a, 'p> Exec<'a, 'p> {
             _ => return None,
         })
     }
-    fn any_call(&mut self, def: DefId, targs: Tys, call: Span) {
+    fn any_call(&mut self, def: DefId, targs: Tys, call: Span, like: DefId) {
         let targs: Vec<Ty> = targs.iter().map(|t| self.fr.subst(*t)).collect();
         let targs = intern_tys(&targs);
+        let own = self.o.sh.contracts(def, targs);
+        let model = if like.is_some() && like != def { self.o.sh.contracts(like, &[]) } else { vec![] };
+        if own.iter().all(|s| s.body.requires.is_empty()) && model.iter().all(|s| s.body.ensures.is_empty()) || like == def {
+            return;
+        }
         self.flush();
         let here = std::mem::replace(&mut self.at, ROOT);
-        for s in self.o.sh.contracts(def, targs) {
-            if s.requires && !s.body.requires.is_empty() {
-                let vals: Vec<T> = self.o.sh.p.fns[&def].params.iter().map(|p| self.o.fresh(p.ty.subst(targs), p.name)).collect();
-                for (v, p) in vals.iter().zip(&self.o.sh.p.fns[&def].params) {
-                    self.trust(*v, p.ty.subst(targs));
+        let sig = &self.o.sh.p.fns[&def];
+        let mut vals: Vec<T> = sig.params.iter().map(|p| self.o.fresh(p.ty.subst(targs), p.name)).collect();
+        for (v, p) in vals.iter().zip(&sig.params) {
+            self.trust(*v, p.ty.subst(targs));
+        }
+        for s in model.iter().filter(|s| s.requires) {
+            for (c, _) in self.clauses(s, &vals, &s.body.requires).1 {
+                self.assume(c);
+            }
+        }
+        for s in own.iter().filter(|s| s.requires) {
+            let (from, clauses) = self.clauses(s, &vals, &s.body.requires);
+            for (c, e) in clauses {
+                self.oblige_clause(c, Why::Requires { call, clause: s.body.exprs[e].span, callee: def }, &from, e, Named::Alike);
+                self.assume(c);
+            }
+        }
+        if model.iter().any(|s| !s.body.ensures.is_empty()) {
+            let old = vals.clone();
+            for (v, p) in vals.iter_mut().zip(&sig.params) {
+                if p.mode == Mode::Mut {
+                    let ty = p.ty.subst(targs);
+                    *v = self.changed(*v, ty, self.lent(ty), p.name);
+                    self.trust(*v, ty);
                 }
-                let (from, clauses) = self.clauses(&s, &vals, &s.body.requires);
+            }
+            let ret = sig.ret.subst(targs);
+            let result = self.o.fresh(ret, sym::EMPTY);
+            self.trust(result, ret);
+            if self.trusted(def, targs) {
+                for s in &own {
+                    for (c, _) in self.promises(s, &old, &vals, result).1 {
+                        self.assume(c);
+                    }
+                }
+            }
+            for s in &model {
+                let (from, clauses) = self.promises(s, &old, &vals, result);
                 for (c, e) in clauses {
-                    self.oblige_clause(c, Why::Requires { call, clause: s.body.exprs[e].span, callee: def }, &from, e, Named::Alike);
+                    self.oblige_clause(c, Why::Ensures { at: call, clause: s.body.exprs[e].span, promised: like }, &from, e, Named::Alike);
                 }
             }
         }
+        self.flush();
         self.at = here;
+    }
+    fn promises(&mut self, s: &Source<'p>, old: &[T], now: &[T], result: T) -> (Rc<Frame<'p>>, Vec<(T, ExprId)>) {
+        let mut fr = self.o.frame(s, now);
+        fr.old = vec![T::NONE; s.body.locals.len()];
+        for (l, v) in s.body.params.iter().zip(&old[s.skip..]) {
+            fr.old[l.0 as usize] = *v;
+        }
+        if s.body.result_local.0.is_some() {
+            fr.env[s.body.result_local.0.0 as usize] = result;
+        }
+        let mut values = vec![];
+        for c in &s.body.ensures {
+            let v = self.o.eval(&mut fr, *c);
+            self.flush();
+            values.push((v, *c));
+        }
+        (Rc::new(fr), values)
     }
     pub fn lemma(&mut self, by: ExprId) {
         let b = self.fr.body;
@@ -1866,7 +1920,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.o.memory.passes = false;
             }
         }
-        let sources = target.map_or(vec![], |(d, a)| self.o.sh.contracts(d, a));
+        let model = if let Callee::Value(f) = callee { model_of(self.o.bare(self.fr.ty(f))) } else { DefId::NONE };
+        let promised = target.or(model.is_some().then_some((model, &[][..])));
+        let sources = promised.map_or(vec![], |(d, a)| self.o.sh.contracts(d, a));
         let checked = matches!(callee, Callee::Fn { def, .. } | Callee::Trait { method: def, .. } if p.fns.get(&def).is_some_and(|s| s.checked));
         if checked {
             self.expected.push((e, fact::REQUIREMENTS_MET));
@@ -1947,7 +2003,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.o.takes_over(result, ty, &into);
         self.told_after(&stated, &vals, result);
         self.trust(result, ty);
-        if let Some((def, targs)) = target
+        if let Some((def, targs)) = promised
             && self.trusted(def, targs)
         {
             for s in &sources {
@@ -2648,4 +2704,8 @@ impl<'a, 'p> Exec<'a, 'p> {
         both.push(Exit { cond: Arena::TRUE, at, delta: vec![], value, plain: false });
         self.merge(base, both)
     }
+}
+
+fn model_of(t: Ty) -> DefId {
+    if let TyKind::Fn(f) = t.kind() { f.like } else { DefId::NONE }
 }

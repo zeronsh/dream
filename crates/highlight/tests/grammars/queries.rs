@@ -85,6 +85,7 @@ pub fn rows() -> Vec<Row> {
         row("once", Keyword),
         row("static", Keyword),
         row("become", Keyword),
+        row("like", Keyword),
         row("view", Keyword),
         row("foreign", Keyword),
         row("union", Keyword),

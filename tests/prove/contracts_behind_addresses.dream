@@ -1,0 +1,103 @@
+type Step = static fn(usize, [u8]) -> usize like step
+
+fn step(at: usize, code: [u8]) -> usize
+    requires at < code.len
+    ensures result <= code.len
+{
+    at
+}
+
+fn one(at: usize, code: [u8]) -> usize
+    requires at < code.len
+    ensures result == at + 1
+{
+    at + 1
+}
+
+fn asks_less(at: usize, code: [u8]) -> usize
+    ensures result <= code.len
+{
+    min(at, code.len)
+}
+
+fn asks_more(at: usize, code: [u8]) -> usize
+    requires at + 1 < code.len
+    ensures result <= code.len
+{
+    at + 1
+}
+
+fn promises_less(at: usize, code: [u8]) -> usize
+    requires at < code.len
+{
+    at + 1
+}
+
+const STEPS: [Step; 3] = [step, one, asks_less]
+const MORE: [Step; 1] = [asks_more]
+
+fn less() -> Step { promises_less }
+
+fn runs(code: [u8], which: usize) -> u8 {
+    var at = 0usize
+    while at < code.len
+        invariant at <= code.len
+    {
+        let next = STEPS[which % 3](at, code)
+        assert next <= code.len
+        if next == at { return code[at] }
+        at = next
+    }
+    0
+}
+
+fn runs_too_far(code: [u8], f: Step) -> usize { f(code.len, code) }
+
+fn jumps(at: usize, code: [u8]) -> usize
+    requires at < code.len
+    ensures result <= code.len
+{
+    become STEPS[code[at] as usize % 3](at, code)
+}
+
+fn jumps_too_far(at: usize, code: [u8]) -> usize { become STEPS[0](at, code) }
+
+fn grows(mut xs: Vec<u8>)
+    requires xs.len > 0
+    ensures xs.len == old(xs.len)
+{
+    xs[0] = 1
+}
+
+fn grows_by_one(mut xs: Vec<u8>)
+    needs Alloc
+{
+    xs.push(1)
+}
+
+fn clears(mut xs: Vec<u8>) { xs.clear() }
+
+fn turns(mut xs: Vec<u8>)
+    requires xs.len > 0
+    ensures xs.len == old(xs.len)
+{
+    xs[xs.len - 1] = 0
+}
+
+fn keeps() -> static fn(mut Vec<u8>) like grows { turns }
+fn loses() -> static fn(mut Vec<u8>) like grows { clears }
+
+fn length_stays(mut xs: Vec<u8>, f: static fn(mut Vec<u8>) like grows) -> u8
+    requires xs.len == 3
+{
+    f(mut xs)
+    xs[2]
+}
+
+fn plain(f: static fn(usize, [u8]) -> usize, code: [u8]) -> usize
+    ensures result <= code.len
+{
+    f(0, code)
+}
+
+fn main() {}

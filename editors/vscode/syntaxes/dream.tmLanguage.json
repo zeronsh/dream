@@ -258,6 +258,13 @@
             { "include": "#comments" },
             { "match": "\\b_*[A-Z]\\w*", "name": "entity.name.type.effect.dream" },
             { "match": "\\bwhen\\b(?=\\s+result\\b)", "name": "keyword.control.dream" },
+            {
+              "match": "\\b(like) +([a-z_]\\w*)",
+              "captures": {
+                "1": { "name": "keyword.control.dream" },
+                "2": { "name": "entity.name.function.dream" }
+              }
+            },
             { "match": ",|\\.", "name": "punctuation.dream" },
             { "match": "\\b[a-z_]\\w*", "name": "entity.name.namespace.dream" }
           ]
@@ -272,6 +279,13 @@
             { "include": "#comments" },
             { "match": "\\b_*[A-Z]\\w*", "name": "entity.name.type.error.dream" },
             { "match": "\\bwhen\\b(?=\\s+result\\b)", "name": "keyword.control.dream" },
+            {
+              "match": "\\b(like) +([a-z_]\\w*)",
+              "captures": {
+                "1": { "name": "keyword.control.dream" },
+                "2": { "name": "entity.name.function.dream" }
+              }
+            },
             { "match": ",|\\.", "name": "punctuation.dream" },
             { "match": "\\b[a-z_]\\w*", "name": "entity.name.namespace.dream" }
           ]
@@ -306,6 +320,7 @@
           "match": "\\bbecome\\b(?= +[A-Za-z_])(?! +(?:as|else|implies|in|is)\\b)",
           "name": "keyword.control.dream"
         },
+        { "match": "\\blike\\b(?= +[a-z_])(?! +(?:as|else|implies|in|is)\\b)", "name": "keyword.control.dream" },
         { "match": "\\bview\\b(?=\\s+[\\w(\\[])", "name": "keyword.control.dream" },
         { "match": "\\bany\\b(?=\\s+[a-z_])(?!\\s+(?:as|in)\\b)", "name": "keyword.other.contract.dream" },
         {

@@ -161,7 +161,7 @@ enums! {
     GenericArg {} { Ty(a) Const(a) } {}
     LoopSpec {} { Invariant(a) Decreases(a) } {}
     InterpPart {} { Lit(a) } { Expr { value, spec } }
-    TyKind { Error Infer } { Path(a) Slice(a) Array(a, b) Tuple(a) Option(a) Mut(a) View(a) } { Fn { kind, params, ret, from, needs, fails } MacroCall { path, tokens } }
+    TyKind { Error Infer } { Path(a) Slice(a) Array(a, b) Tuple(a) Option(a) Mut(a) View(a) } { Fn { kind, params, ret, from, needs, fails, like } MacroCall { path, tokens } }
     ItemKind { Error } { Fn(a) Use(a) } {
         Struct { generics, fields, invariants, linear, tuple } Enum { generics, variants } TypeAlias { generics, ty, bounds } Const { ty, value } Trait { generics, supers, items }
         Service { generics, items } Impl { generics, of, ty, items } Foreign { library, alone, items } Law { params, body } Test { params, requires, body } MacroCall { path, tokens }

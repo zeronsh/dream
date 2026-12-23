@@ -691,6 +691,12 @@ impl<'a> Fcx<'a> {
             self.check_args_loosely(args);
             return self.push(ExprKind::Error, ret, span);
         }
+        if let TyKind::Fn(ft) = t.kind()
+            && !self.fits_its_model(ft, span)
+        {
+            self.check_args_loosely(args);
+            return self.push(ExprKind::Error, ret, span);
+        }
         for s in needs {
             self.use_service(s, span, None);
         }
@@ -1155,6 +1161,6 @@ impl<'a> Fcx<'a> {
 }
 
 fn plain_fn() -> &'static FnTy {
-    static PLAIN: FnTy = FnTy { kind: FnKind::Many, params: &[], ret: Ty::UNIT, needs: &[], fails: &[], from: &[] };
+    static PLAIN: FnTy = FnTy { kind: FnKind::Many, params: &[], ret: Ty::UNIT, needs: &[], fails: &[], from: &[], like: DefId::NONE };
     &PLAIN
 }

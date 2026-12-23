@@ -121,7 +121,13 @@ impl Parser<'_> {
                 break;
             }
         }
-        Ok(TyKind::Fn { kind, params, ret, from, needs, fails })
+        let like = if kind == FnTyKind::Address && !self.line_break() && self.at_word(word::LIKE) && self.nth(1).kind == Ident {
+            self.bump();
+            Some(self.path(true)?)
+        } else {
+            None
+        };
+        Ok(TyKind::Fn { kind, params, ret, from, needs, fails, like })
     }
     pub fn from_clause(&mut self) -> R<List<Name>> {
         if !self.at_word(word::COMES_FROM) || !matches!(self.nth(1).kind, Ident | LParen) {

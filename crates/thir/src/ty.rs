@@ -68,6 +68,7 @@ pub struct FnTy {
     pub needs: Tys,
     pub fails: Tys,
     pub from: &'static [Origin],
+    pub like: DefId,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct Origin {
@@ -355,16 +356,19 @@ impl Ty {
         Ty::func_from(kind, params, ret, needs, fails, &[])
     }
     pub fn func_from(kind: FnKind, params: &[(Mode, Ty)], ret: Ty, needs: &[Ty], fails: &[Ty], from: &[Origin]) -> Ty {
+        Ty::func_like(kind, params, ret, needs, fails, from, DefId::NONE)
+    }
+    pub fn func_like(kind: FnKind, params: &[(Mode, Ty)], ret: Ty, needs: &[Ty], fails: &[Ty], from: &[Origin], like: DefId) -> Ty {
         let (needs, fails) = (intern_tys(needs), error_list(fails));
         let mut h = dream_base::hash::FxHasher::default();
-        (kind, params, ret, needs, fails, from).hash(&mut h);
+        (kind, params, ret, needs, fails, from, like).hash(&mut h);
         let mut g = FNS.get().lock().unwrap();
         let bucket = g.entry(h.finish()).or_default();
-        let same = |f: &&&'static FnTy| f.kind == kind && f.params == params && f.ret == ret && f.needs == needs && f.fails == fails && f.from == from;
+        let same = |f: &&&'static FnTy| f.kind == kind && f.params == params && f.ret == ret && f.needs == needs && f.fails == fails && f.from == from && f.like == like;
         let ft: &'static FnTy = match bucket.iter().find(same) {
             Some(f) => f,
             None => {
-                let f: &'static FnTy = Box::leak(Box::new(FnTy { kind, params: Box::leak(params.to_vec().into_boxed_slice()), ret, needs, fails, from: Box::leak(from.to_vec().into_boxed_slice()) }));
+                let f: &'static FnTy = Box::leak(Box::new(FnTy { kind, params: Box::leak(params.to_vec().into_boxed_slice()), ret, needs, fails, from: Box::leak(from.to_vec().into_boxed_slice()), like }));
                 bucket.push(f);
                 f
             }
@@ -432,7 +436,7 @@ impl Ty {
                 if ps[..] == *ft.params && ret == ft.ret && needs == ft.needs && fails == ft.fails {
                     return self;
                 }
-                return Ty::func_from(ft.kind, &ps, ret, needs, fails, ft.from);
+                return Ty::func_like(ft.kind, &ps, ret, needs, fails, ft.from, ft.like);
             }
             _ => return self,
         };
@@ -577,6 +581,9 @@ impl Ty {
                 if !ft.fails.is_empty() {
                     s += &format!(" fails {}", l(ft.fails));
                 }
+                if ft.like.is_some() {
+                    s += &format!(" like {}", name(ft.like));
+                }
                 s
             }
         }
@@ -680,6 +687,9 @@ impl Ty {
                 l(ft.needs, h);
                 l(ft.fails, h);
                 ft.from.iter().for_each(|c| _ = h.u32(c.into).u32(c.from));
+                if ft.like.is_some() {
+                    h.hash(def(ft.like));
+                }
             }
         }
     }

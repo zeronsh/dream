@@ -1,0 +1,73 @@
+enum Bad { Stopped }
+
+struct Code {
+    ops: [u8]
+    names: [str]
+
+    invariant ops.len > 0
+    invariant names.len == ops.len
+}
+
+type Step = static fn(usize, Code, mut u64) -> usize fails Bad like step
+
+fn step(at: usize, c: Code, mut sum: u64) -> usize
+    fails Bad
+    requires at < c.ops.len
+    ensures result < c.ops.len
+{
+    sum += c.names[at].len as u64
+    at
+}
+
+fn forward(at: usize, c: Code, mut sum: u64) -> usize
+    fails Bad
+    requires at < c.ops.len
+    ensures result < c.ops.len
+{
+    sum = sum * 10 + c.ops[at] as u64
+    if at + 1 < c.ops.len { at + 1 } else { fail Stopped }
+}
+
+fn back(at: usize, c: Code, mut sum: u64) -> usize
+    fails Bad
+    ensures result <= at
+{
+    sum += 100
+    if sum > 100000 { fail Stopped }
+    at / 2
+}
+
+const STEPS: [Step; 3] = [step, forward, back]
+
+fn turns(c: Code, count: usize) -> u64 {
+    var at = 0usize
+    var sum = 0u64
+    for i in 0..count
+        invariant at < c.ops.len
+    {
+        at = STEPS[(c.ops[at] as usize + i) % 3](at, c, mut sum) catch { Stopped => return sum }
+    }
+    sum
+}
+
+fn follow(at: usize, c: Code, mut left: u64) -> str
+    requires at < c.ops.len
+{
+    if left == 0 { return c.names[at] }
+    left -= 1
+    let next: static fn(usize, Code, mut u64) -> str like follow = if left % 2 == 0 { follow } else { other }
+    become next(if at + 1 < c.ops.len { at + 1 } else { 0 }, c, mut left)
+}
+
+fn other(at: usize, c: Code, mut left: u64) -> str {
+    become follow(at / 2 % c.ops.len, c, mut left)
+}
+
+fn main()
+    needs Out
+{
+    let c = Code { ops: [1, 2, 0, 1, 1, 7], names: ["a", "bc", "def", "g", "hi", "jkl"] }
+    for n in 0..8 { Out.println("{turns(c, n * 3)}") }
+    var left = 9u64
+    Out.println("{follow(1, c, mut left)}")
+}
