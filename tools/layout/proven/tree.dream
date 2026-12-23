@@ -2478,6 +2478,9 @@ impl Tree {
                         x >= self.store.batches[result].name as usize + count))
         ensures forall m in 0..old(self).store.batches.len: m != result implies
             self.loose[m] == old(self).loose[m]
+        ensures forall x in 0..0x8000_0000: self.store.batches[result].name as usize <= x &&
+            x < self.store.batches[result].name as usize + count implies
+            !old(self).names.used[x] && self.names.used[x]
         ensures self.store.batches[result].gap == gap &&
             self.store.batches[result].row == row &&
             self.store.batches[result].known == known &&

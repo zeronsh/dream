@@ -124,7 +124,22 @@ pub ghost fn comes_before(b: Batch, s: Store, l: u32, r: i64) -> bool {
         b.cell[RANK][seat_in(s.batches[l as usize].owner as i64)] < r
 }
 
+pub ghost fn is_named_in(b: Batch, seat: i64, n: usize, x: usize) -> bool {
+    seat / 64 == n as i64 && is_seat(b, seat_in(seat)) && told(b, NAME, seat_in(seat)) == x as i64
+}
+
 pub ghost fn seat_in(o: i64) -> usize { if 0 <= o { (o % 64) as usize } else { 0 } }
+
+ghost fn it_is_named_in(b: Batch, seat: i64, n: usize, j: usize, x: usize)
+    requires n < BATCHES &&
+        j < 64 &&
+        is_seat(b, j) &&
+        told(b, NAME, j) == x as i64 &&
+        seat == 64 * n as i64 + j as i64
+    ensures is_named_in(b, seat, n, x)
+{
+    an_owner_tells(seat, n, j)
+}
 
 impl Tree {
     pub fn raze(mut self, n: usize, mut pile: Vec<u32>)
@@ -143,6 +158,10 @@ impl Tree {
             self.names.used[x] && self.out[x] == old(self).out[x]
         ensures forall x in 0..0x8000_0000: (self.names.used[x] implies old(self).names.used[x]) &&
             (old(self).out[x] implies self.out[x])
+        ensures forall x in 0..0x8000_0000: old(self).names.used[x] &&
+            !old(self).out[x] &&
+            (!self.names.used[x] || self.out[x]) implies
+            is_named_in(old(self).store.batches[n], old(self).names.seat[x], n, x)
         ensures forall q in 0..64: is_seat_of(old(self).store, n, q) implies
             self.out[told(old(self).store.batches[n], NAME, q) as usize % 0x8000_0000]
         ensures forall m in 0..self.store.batches.len: (old(self).loose[m] implies self.loose[m]) &&
@@ -170,10 +189,10 @@ impl Tree {
                 self.open[0]
             invariant forall x in 0..0x8000_0000: self.names.used[x] implies before.names.used[x]
             invariant forall x in 0..0x8000_0000: before.names.used[x] &&
-                !self.names.used[x] implies before.names.seat[x] / 64 == n as i64
+                !self.names.used[x] implies is_named_in(b, before.names.seat[x], n, x)
             invariant forall x in 0..0x8000_0000: before.out[x] implies self.out[x]
             invariant forall x in 0..0x8000_0000: self.out[x] && !before.out[x] implies
-                before.names.seat[x] / 64 == n as i64
+                is_named_in(b, before.names.seat[x], n, x)
             invariant forall j in 0..64: is_seat_of(before.store, n, j) &&
                 b.cell[RANK][j] >= r as i64 implies
                 self.names.used[told(b, NAME, j) as usize % 0x8000_0000]
@@ -214,6 +233,13 @@ impl Tree {
                 before.names.seat[x],
                 n,
                 j
+            )
+            assert is_named_in(b, before.names.seat[x], n, x) by it_is_named_in(
+                b,
+                before.names.seat[x],
+                n,
+                j,
+                x
             )
             assert forall i in 0..64: is_seat_of(before.store, n, i) &&
                 told(b, NAME, i) == told(b, NAME, j) implies i == j by no_name_twice(

@@ -14,8 +14,8 @@ use sense.{
     it_makes_sense
 }
 use shape.Shape
-use store.{BATCHES, Store, is_seat_of}
-use tree.{Tree, is_begun, is_open}
+use store.{BATCHES, Store, is_seat_of, only_batch}
+use tree.{Tree, is_begun, is_dropped, is_open}
 use worth.{Font, Seen, head, is_free, seen, spot}
 use written.a_link_leads_down
 
@@ -41,8 +41,7 @@ pub ghost fn is_same_ledger(
     u: i64
 ) -> bool {
     (forall v in 0..a.batches.len: v < BATCHES && a.batches[v].count > 0 implies
-            y.pitch[v] == x.pitch[v] &&
-                (v == n || y.owed[v] == x.owed[v]) &&
+            (v == n || y.pitch[v] == x.pitch[v] && y.owed[v] == x.owed[v]) &&
                 (0 <= s.list[v] && s.list[v] < IDS as i64 implies
                     y.held[s.list[v] as usize] == x.held[s.list[v] as usize] &&
                         y.level[s.list[v] as usize] == x.level[s.list[v] as usize] &&
@@ -50,8 +49,7 @@ pub ghost fn is_same_ledger(
                         (s.list[v] != id implies
                             y.askew[s.list[v] as usize] == x.askew[s.list[v] as usize]))) &&
         forall v in 0..0x8000_0000: (v as i64) < z || v as i64 >= u implies
-            y.stale[v] == x.stale[v] &&
-                identical(y.work[v], x.work[v]) &&
+            (y.stale[v] || !x.stale[v] && identical(y.work[v], x.work[v])) &&
                 identical(y.note[v], x.note[v]) &&
                 y.home[v] == x.home[v]
 }
@@ -93,8 +91,7 @@ pub ghost fn another_name(
     requires is_same_ledger(a, s, x, y, n, id, z, u) &&
         v < 0x8000_0000 &&
         (v as i64 < z || v as i64 >= u)
-    ensures y.stale[v] == x.stale[v] &&
-        identical(y.work[v], x.work[v]) &&
+    ensures (y.stale[v] || !x.stale[v] && identical(y.work[v], x.work[v])) &&
         identical(y.note[v], x.note[v]) &&
         y.home[v] == x.home[v]
 {}
@@ -486,3 +483,103 @@ pub ghost fn one_less_in(a: Store, s: Sense, t: Sense, id: usize, at: i64)
     requires id < IDS && 0 <= at && is_shifted_out(s, t, id, at)
     ensures is_same_sense(a, s, t, id as i64) && t.list == s.list
 {}
+
+pub ghost fn is_tilted(x: Ledger, y: Ledger, id: usize) -> bool
+    requires id < IDS
+{
+    y.held == x.held &&
+        y.level == x.level &&
+        y.line == x.line &&
+        y.pitch == x.pitch &&
+        y.home == x.home &&
+        y.stale == x.stale &&
+        y.owed == x.owed &&
+        identical(y.work, x.work) &&
+        identical(y.note, x.note) &&
+        y.askew[id] == (x.askew[id] || x.line[id]) &&
+        forall d in 0..0x4000_0000_0000_0000: d != id implies y.askew[d] == x.askew[d]
+}
+
+pub ghost fn a_tilt_is_a_step(a: Store, s: Sense, t: Sense, x: Ledger, y: Ledger, id: usize)
+    requires id < IDS &&
+        is_tilted(x, y, id) &&
+        a.batches.len <= BATCHES &&
+        is_same_sense(a, s, t, id as i64)
+    ensures is_step(a, a, s, t, x, y, BATCHES, id as i64, 0, 0)
+{}
+
+pub ghost fn is_forgotten(x: Ledger, y: Ledger, n: usize, id: usize, z: usize) -> bool
+    requires n < BATCHES && id < IDS && z < 0x8000_0000
+{
+    y.held == x.held &&
+        y.level == x.level &&
+        y.line == x.line &&
+        y.pitch == x.pitch &&
+        y.stale == x.stale &&
+        identical(y.work, x.work) &&
+        identical(y.note, x.note) &&
+        y.owed[n] &&
+        (forall v in 0..0x01ff_0000: v != n implies y.owed[v] == x.owed[v]) &&
+        y.askew[id] &&
+        (forall d in 0..0x4000_0000_0000_0000: d != id implies y.askew[d] == x.askew[d]) &&
+        y.home[z] == -1 &&
+        forall v in 0..0x8000_0000: v != z implies y.home[v] == x.home[v]
+}
+
+pub ghost fn a_loss_is_a_step(
+    a: Store,
+    b: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: usize,
+    z: usize
+)
+    requires is_dropped(a, b, n) &&
+        a.batches.len <= BATCHES &&
+        n < BATCHES &&
+        id < IDS &&
+        z < 0x8000_0000 &&
+        is_forgotten(x, y, n, id, z) &&
+        is_same_sense(a, s, s, id as i64)
+    ensures is_step(a, b, s, s, x, y, n, id as i64, z as i64, z as i64 + 1)
+{}
+
+pub ghost fn is_remarked_in(x: Ledger, y: Ledger, n: usize, id: usize, pitch: i64) -> bool
+    requires n < BATCHES && id < IDS
+{
+    y.held == x.held &&
+        y.level == x.level &&
+        y.line == x.line &&
+        y.home == x.home &&
+        identical(y.work, x.work) &&
+        identical(y.note, x.note) &&
+        y.owed[n] &&
+        y.pitch[n] == pitch &&
+        (forall v in 0..0x01ff_0000: v != n implies
+            y.owed[v] == x.owed[v] && y.pitch[v] == x.pitch[v]) &&
+        y.askew[id] == (x.askew[id] || x.line[id]) &&
+        forall d in 0..0x4000_0000_0000_0000: d != id implies y.askew[d] == x.askew[d]
+}
+
+pub ghost fn a_new_mark_is_a_step(
+    a: Store,
+    b: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: usize,
+    pitch: i64
+)
+    requires n < BATCHES &&
+        id < IDS &&
+        is_remarked_in(x, y, n, id, pitch) &&
+        (forall v in 0..0x8000_0000: x.stale[v] implies y.stale[v]) &&
+        only_batch(a, b, n) &&
+        a.batches.len <= BATCHES
+    ensures is_step(a, b, s, s, x, y, n, id as i64, 0, 0)
+{
+    nothing_changed(a, s, s, id as i64)
+}

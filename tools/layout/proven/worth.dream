@@ -321,3 +321,44 @@ pub ghost fn it_is_meant(
                 takes(h, held, room_for(s, gr, own_of(s, at, e, wide, w)))
     ensures is_meant(s, at, e, h, held, wide, gr)
 {}
+
+pub ghost fn a_group_is_worth_it_bent(at: Spot, bt: Spot, e: Seen, h: Head)
+    requires is_group_worth(at, e, h) &&
+        bt.row == at.row &&
+        bt.known == at.known &&
+        bt.root == at.root &&
+        bt.bent
+    ensures is_group_worth(bt, e, h)
+{}
+
+pub ghost fn it_is_bent<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    bt: Spot,
+    e: Seen,
+    h: Head,
+    held: i64,
+    gw: [i64; 4096],
+    wide: [i64; 4096],
+    gh: [i64; 4096],
+    tall: [i64; 4096],
+    gr: [i64; 4096]
+)
+    requires is_flagged(s, at, e, h) &&
+        is_broad(font, s, at, e, h, gw, wide) &&
+        is_high(font, s, at, e, h, wide, gh, tall, gr) &&
+        is_meant(s, at, e, h, held, wide, gr) &&
+        bt.row == at.row &&
+        bt.known == at.known &&
+        bt.root == at.root &&
+        bt.bent
+    ensures is_flagged(s, bt, e, h) &&
+        is_broad(font, s, bt, e, h, gw, wide) &&
+        is_high(font, s, bt, e, h, wide, gh, tall, gr) &&
+        is_meant(s, bt, e, h, held, wide, gr)
+{
+    assert needs_arrays(s, bt, e, h) == needs_arrays(s, at, e, h)
+    assert forall w in 0 - FAR..FAR + 1: is_offer(bt, w) == is_offer(at, w) &&
+        own_of(s, bt, e, wide, w) == own_of(s, at, e, wide, w)
+}

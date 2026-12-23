@@ -1,0 +1,612 @@
+use batch.{Batch, FULL, LINK, NAME, SHAPE}
+use change.{is_seat, told}
+use kids.Kids
+use landed.is_in_line
+use ledger.{
+    Ledger, a_run_is_noted, another_pitch_is_right, held_of, home_of, is_entry_right,
+    is_level_right, is_noted, is_paid, it_is_noted, it_is_paid, it_is_right_when_bent, link_of,
+    list_of, name_at, pitch_of, under, what_is_noted, what_is_paid
+}
+use moves.{a_link_is_alike, is_link_alike, is_list_alike, it_stays_level, the_same_is_right}
+use page.Page
+use respace.same_sums
+use sense.{IDS, Sense, is_sensible, it_is_sensible, it_makes_sense}
+use shape.Shape
+use sizes.LARGE
+use steps.{a_link_is_like, a_list_is_like, a_new_mark_is_a_step, is_remarked_in, is_step, it_moves}
+use store.{BATCHES, Store, is_seat_of, only_batch}
+use tree.{Tree, is_open, is_right_name, is_right_seat, same_frame}
+use raze.seat_in
+use values.only_values
+use worth.{Font, head, seen, spot}
+use written.a_link_leads_down
+
+ghost fn is_remarked(a: Store, b: Store, n: usize) -> bool {
+    only_batch(a, b, n) &&
+        a.batches.len <= BATCHES &&
+        n < a.batches.len &&
+        same_sums(a.batches[n], b.batches[n]) &&
+        b.batches[n].cell == a.batches[n].cell &&
+        b.batches[n].count == a.batches[n].count &&
+        b.batches[n].name == a.batches[n].name &&
+        b.batches[n].row == a.batches[n].row
+}
+
+ghost fn it_tells_the_same(a: Store, b: Store, n: usize, m: usize, i: usize)
+    requires is_remarked(a, b, n) && m < a.batches.len && i < 64
+    ensures identical(seen(b.batches[m], i), seen(a.batches[m], i)) &&
+        is_seat_of(b, m, i) == is_seat_of(a, m, i) &&
+        b.batches[m].count == a.batches[m].count &&
+        b.batches[m].name == a.batches[m].name &&
+        b.batches[m].row == a.batches[m].row
+    ensures m != n implies identical(b.batches[m], a.batches[m])
+{}
+
+ghost fn its_level_stays(
+    shapes: [Shape],
+    tr: Tree,
+    b: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: usize,
+    pitch: i64,
+    m: usize,
+    i: usize,
+    l: usize
+)
+    requires m == n &&
+        is_step(tr.store, b, s, s, x, y, n, id as i64, 0, 0) &&
+        is_remarked(tr.store, b, n) &&
+        n < BATCHES &&
+        id < IDS &&
+        is_remarked_in(x, y, n, id, pitch) &&
+        is_sensible(s) &&
+        is_in_line(tr.store, s, x) &&
+        s.list[n] == id as i64 &&
+        is_seat_of(tr.store, m, i)
+    requires l == link_of(tr.store, tr.open, m, i) &&
+        link_of(b, tr.open, m, i) == l &&
+        told(b.batches[m], SHAPE, i) == told(tr.store.batches[m], SHAPE, i) &&
+        is_level_right(shapes, tr.store, tr.open, s, x, m, i)
+    ensures is_level_right(shapes, b, tr.open, s, y, m, i)
+{
+    a_link_leads_down(tr, m, i)
+    if l > 0 {
+        it_tells_the_same(tr.store, b, n, l, 0)
+        assert s.list[l] == id as i64 implies y.askew[id] || !b.batches[l].row
+        a_list_is_like(tr.store, b, s, s, x, y, n, id as i64, 0, 0, l)
+    }
+    it_stays_level(shapes, shapes, tr.store, b, tr.open, tr.open, s, s, x, y, m, i, m, i)
+}
+
+ghost fn it_is_noted_still(
+    a: Store,
+    b: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: usize,
+    pitch: i64,
+    m: usize,
+    i: usize
+)
+    requires is_remarked(a, b, n) &&
+        n < BATCHES &&
+        id < IDS &&
+        is_remarked_in(x, y, n, id, pitch) &&
+        is_seat_of(a, m, i) &&
+        is_noted(a, s, x, m, i)
+    ensures is_noted(b, s, y, m, i)
+{
+    it_tells_the_same(a, b, n, m, i)
+    what_is_noted(a, s, x, m, i)
+    assert name_at(b.batches[m], i) == name_at(a.batches[m], i) by it_has_the_name(
+        a.batches[m],
+        b.batches[m],
+        i
+    )
+    if a.batches[m].count as usize <= FULL {
+        it_is_noted(b, s, y, m, i)
+    } else {
+        a_run_is_noted(b, s, y, m, i)
+    }
+}
+
+ghost fn it_has_the_name(a: Batch, b: Batch, i: usize)
+    requires i < 64 && identical(seen(b, i), seen(a, i))
+    ensures name_at(b, i) == name_at(a, i)
+{
+    assert seen(b, i).name == seen(a, i).name
+}
+
+ghost fn when_it_is_remarked<F: Font>(
+    font: F,
+    shapes: [Shape],
+    tr: Tree,
+    b: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: usize,
+    pitch: i64,
+    bend: bool,
+    m: usize,
+    i: usize
+)
+    requires is_remarked(tr.store, b, n) &&
+        n < BATCHES &&
+        id < IDS &&
+        is_remarked_in(x, y, n, id, pitch) &&
+        y.stale == x.stale &&
+        is_sensible(s) &&
+        is_in_line(tr.store, s, x) &&
+        s.list[n] == id as i64 &&
+        tr.store.batches[n].count > 0 &&
+        b.batches[n].gap as i64 == pitch
+    requires if bend {
+        pitch == x.pitch[n] &&
+            b.batches[n].gap == tr.store.batches[n].gap &&
+            b.batches[n].known == tr.store.batches[n].known &&
+            b.batches[n].bent
+    } else {
+        b.batches[n].known == tr.store.batches[n].known &&
+            b.batches[n].bent == tr.store.batches[n].bent &&
+            tr.level[n] == 0
+    }
+    requires is_seat_of(b, m, i) &&
+        (is_seat_of(tr.store, m, i) implies
+            is_paid(font, shapes, tr.store, tr.open, s, x, m, i) &&
+                is_level_right(shapes, tr.store, tr.open, s, x, m, i) &&
+                is_noted(tr.store, s, x, m, i))
+    ensures is_paid(font, shapes, b, tr.open, s, y, m, i) &&
+        is_level_right(shapes, b, tr.open, s, y, m, i) &&
+        is_noted(b, s, y, m, i)
+{
+    it_tells_the_same(tr.store, b, n, m, i)
+    a_new_mark_is_a_step(tr.store, b, s, x, y, n, id, pitch)
+    if m != n {
+        it_moves(font, shapes, tr, b, s, s, x, y, n, id as i64, 0, 0, m, i, m, i)
+    } else {
+        let l = link_of(tr.store, tr.open, m, i)
+        a_link_leads_down(tr, m, i)
+        assert seen(b.batches[m], i).link == seen(tr.store.batches[m], i).link &&
+            seen(b.batches[m], i).shape == seen(tr.store.batches[m], i).shape &&
+            seen(b.batches[m], i).name == seen(tr.store.batches[m], i).name
+        assert link_of(b, tr.open, m, i) == l &&
+            name_at(b.batches[m], i) == name_at(tr.store.batches[m], i)
+        assert is_right_seat(tr.store, tr.open, tr.level, tr.depth, tr.loose, m, i)
+        if l > 0 { a_link_is_like(tr.store, b, s, s, x, y, n, id as i64, 0, 0, l) }
+        assert is_level_right(shapes, b, tr.open, s, y, m, i) by its_level_stays(
+            shapes,
+            tr,
+            b,
+            s,
+            x,
+            y,
+            n,
+            id,
+            pitch,
+            m,
+            i,
+            l
+        )
+        assert is_noted(b, s, y, m, i) by it_is_noted_still(
+            tr.store,
+            b,
+            s,
+            x,
+            y,
+            n,
+            id,
+            pitch,
+            m,
+            i
+        )
+        let z = name_at(tr.store.batches[m], i)
+        what_is_paid(font, shapes, tr.store, tr.open, s, x, m, i, l, z)
+        if !x.stale[z] && !(l > 0 && y.owed[l]) {
+            let (e, f) = (seen(tr.store.batches[m], i), seen(b.batches[m], i))
+            let (h, k) = (under(tr.store, l), under(b, l))
+            assert identical(h, k) &&
+                pitch_of(y, l) == pitch_of(x, l) &&
+                held_of(s, y, l) == held_of(s, x, l) &&
+                !(l > 0 && x.owed[l])
+            let (at, bt) = (spot(tr.store.batches[m], m), spot(b.batches[m], m))
+            let g = tr.store.batches[m].gap as i64
+            assert is_entry_right(
+                font,
+                shapes,
+                at,
+                e,
+                h,
+                l > 0,
+                x.pitch[m],
+                g,
+                pitch_of(x, l),
+                held_of(s, x, l),
+                x.work[z]
+            )
+            if bend {
+                it_is_right_when_bent(
+                    font,
+                    shapes,
+                    at,
+                    bt,
+                    e,
+                    h,
+                    l > 0,
+                    x.pitch[m],
+                    g,
+                    pitch_of(x, l),
+                    held_of(s, x, l),
+                    x.work[z]
+                )
+                the_same_is_right(
+                    font,
+                    shapes,
+                    bt,
+                    bt,
+                    e,
+                    f,
+                    h,
+                    k,
+                    l > 0,
+                    x.pitch[m],
+                    g,
+                    pitch_of(x, l),
+                    held_of(s, x, l),
+                    x.work[z],
+                    y.work[z]
+                )
+            } else {
+                another_pitch_is_right(
+                    font,
+                    shapes,
+                    at,
+                    e,
+                    h,
+                    l > 0,
+                    x.pitch[m],
+                    g,
+                    pitch_of(x, l),
+                    held_of(s, x, l),
+                    x.work[z],
+                    pitch
+                )
+                the_same_is_right(
+                    font,
+                    shapes,
+                    at,
+                    bt,
+                    e,
+                    f,
+                    h,
+                    k,
+                    l > 0,
+                    pitch,
+                    pitch,
+                    pitch_of(x, l),
+                    held_of(s, x, l),
+                    x.work[z],
+                    y.work[z]
+                )
+            }
+        }
+        it_is_paid(font, shapes, b, tr.open, s, y, m, i, l, z)
+    }
+}
+
+pub ghost fn is_named_here(b: Batch, seat: i64, x: usize) -> bool {
+    is_seat(b, seat_in(seat)) && name_at(b, seat_in(seat)) == x
+}
+
+ghost fn it_is_named_here(tr: Tree, n: usize, q: usize)
+    requires is_seat_of(tr.store, n, q) && tr.store.batches[n].count as usize <= FULL
+    ensures is_named_here(
+        tr.store.batches[n],
+        tr.names.seat[name_at(tr.store.batches[n], q)],
+        name_at(tr.store.batches[n], q)
+    )
+{
+    assert is_right_name(tr.store.batches[n], tr.names, tr.out, n, q)
+    assert (64 * n as i64 + q as i64) % 64 == q as i64
+}
+
+ghost fn when_it_is_known<F: Font>(
+    font: F,
+    shapes: [Shape],
+    tr: Tree,
+    b: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    id: usize,
+    pitch: i64,
+    m: usize,
+    i: usize
+)
+    requires is_remarked(tr.store, b, n) &&
+        n < BATCHES &&
+        id < IDS &&
+        is_remarked_in(x, y, n, id, pitch) &&
+        is_sensible(s) &&
+        is_in_line(tr.store, s, x) &&
+        s.list[n] == id as i64 &&
+        tr.store.batches[n].count > 0 &&
+        forall v in 0..0x8000_0000: x.stale[v] implies y.stale[v]
+    requires pitch == x.pitch[n] &&
+        b.batches[n].gap == tr.store.batches[n].gap &&
+        forall q in 0..64: is_seat_of(tr.store, n, q) implies
+            y.stale[name_at(tr.store.batches[n], q)]
+    requires is_seat_of(b, m, i) &&
+        (is_seat_of(tr.store, m, i) implies
+            is_paid(font, shapes, tr.store, tr.open, s, x, m, i) &&
+                is_level_right(shapes, tr.store, tr.open, s, x, m, i) &&
+                is_noted(tr.store, s, x, m, i))
+    ensures is_paid(font, shapes, b, tr.open, s, y, m, i) &&
+        is_level_right(shapes, b, tr.open, s, y, m, i) &&
+        is_noted(b, s, y, m, i)
+{
+    it_tells_the_same(tr.store, b, n, m, i)
+    a_new_mark_is_a_step(tr.store, b, s, x, y, n, id, pitch)
+    if m != n {
+        it_moves(font, shapes, tr, b, s, s, x, y, n, id as i64, 0, 0, m, i, m, i)
+    } else {
+        let l = link_of(tr.store, tr.open, m, i)
+        a_link_leads_down(tr, m, i)
+        assert seen(b.batches[m], i).link == seen(tr.store.batches[m], i).link &&
+            seen(b.batches[m], i).shape == seen(tr.store.batches[m], i).shape &&
+            seen(b.batches[m], i).name == seen(tr.store.batches[m], i).name
+        assert link_of(b, tr.open, m, i) == l &&
+            name_at(b.batches[m], i) == name_at(tr.store.batches[m], i)
+        assert is_level_right(shapes, b, tr.open, s, y, m, i) by its_level_stays(
+            shapes,
+            tr,
+            b,
+            s,
+            x,
+            y,
+            n,
+            id,
+            pitch,
+            m,
+            i,
+            l
+        )
+        assert is_noted(b, s, y, m, i) by it_is_noted_still(
+            tr.store,
+            b,
+            s,
+            x,
+            y,
+            n,
+            id,
+            pitch,
+            m,
+            i
+        )
+        it_is_paid(font, shapes, b, tr.open, s, y, m, i, l, name_at(tr.store.batches[m], i))
+    }
+}
+
+impl<F: Font> Page<F> {
+    pub fn bend(mut self, n: usize)
+        requires n < self.kids.tree.store.batches.len &&
+            self.kids.tree.store.batches[n].count > 0 &&
+            self.a.pitch[n] == self.kids.tree.store.batches[n].gap as i64
+        ensures only_batch(old(self).kids.tree.store, self.kids.tree.store, n) &&
+            self.kids.tree.out == old(self).kids.tree.out &&
+            self.kids.tree.loose == old(self).kids.tree.loose &&
+            same_frame(old(self).kids.tree, self.kids.tree) &&
+            identical(old(self).kids.tree.names, self.kids.tree.names) &&
+            identical(old(self).kids.count, self.kids.count) &&
+            identical(old(self).kids.gap, self.kids.gap)
+        ensures same_sums(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n]) &&
+            self.kids.tree.store.batches[n].cell == old(self).kids.tree.store.batches[n].cell &&
+            self.kids.tree.store.batches[n].count == old(self).kids.tree.store.batches[n].count &&
+            self.kids.tree.store.batches[n].name == old(self).kids.tree.store.batches[n].name &&
+            self.kids.tree.store.batches[n].owner == old(self).kids.tree.store.batches[n].owner &&
+            self.kids.tree.store.batches[n].row == old(self).kids.tree.store.batches[n].row
+        ensures self.kids.tree.store.batches[n].bent &&
+            self.kids.tree.store.batches[n].known == old(self).kids.tree.store.batches[n].known &&
+            self.kids.tree.store.batches[n].gap == old(self).kids.tree.store.batches[n].gap
+        ensures is_remarked_in(
+            old(self).a,
+            self.a,
+            n,
+            list_of(self.kids.count.s, n),
+            old(self).a.pitch[n]
+        ) && self.a.stale == old(self).a.stale
+    {
+        ghost let before = self
+        ghost let was = before.kids.tree.store
+        ghost let t = self.kids.count.s
+        ghost let id = list_of(t, n)
+        ghost let pitch = self.a.pitch[n]
+        assert is_sensible(t) by it_is_sensible(self.kids.count)
+        self.kids.mark(
+            n,
+            self.kids.tree.store.batches[n].gap,
+            self.kids.tree.store.batches[n].row,
+            self.kids.tree.store.batches[n].known,
+            true
+        )
+        ghost let now = self.kids.tree.store
+        ghost self.a.askew[id] = before.a.askew[id] || before.a.line[id]
+        ghost self.a.owed[n] = true
+        ghost self.a.pitch[n] = pitch
+        assert is_remarked(was, now, n)
+        assert is_remarked_in(before.a, self.a, n, id, pitch)
+        assert forall v in 0..now.batches.len, i in 0..64: is_seat_of(now, v, i) implies
+            is_paid(self.font, self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_level_right(self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_noted(now, t, self.a, v, i) by when_it_is_remarked(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    now,
+                    t,
+                    before.a,
+                    self.a,
+                    n,
+                    id,
+                    pitch,
+                    true,
+                    v,
+                    i
+                )
+    }
+
+    pub fn regap(mut self, n: usize, gap: i32)
+        requires n < self.kids.tree.store.batches.len &&
+            self.kids.tree.store.batches[n].count > 0 &&
+            self.kids.tree.level[n] == 0
+        ensures only_batch(old(self).kids.tree.store, self.kids.tree.store, n) &&
+            self.kids.tree.out == old(self).kids.tree.out &&
+            self.kids.tree.loose == old(self).kids.tree.loose &&
+            same_frame(old(self).kids.tree, self.kids.tree) &&
+            identical(old(self).kids.tree.names, self.kids.tree.names) &&
+            identical(old(self).kids.count, self.kids.count) &&
+            identical(old(self).kids.gap, self.kids.gap)
+        ensures same_sums(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n]) &&
+            self.kids.tree.store.batches[n].cell == old(self).kids.tree.store.batches[n].cell &&
+            self.kids.tree.store.batches[n].count == old(self).kids.tree.store.batches[n].count &&
+            self.kids.tree.store.batches[n].name == old(self).kids.tree.store.batches[n].name &&
+            self.kids.tree.store.batches[n].owner == old(self).kids.tree.store.batches[n].owner &&
+            self.kids.tree.store.batches[n].row == old(self).kids.tree.store.batches[n].row
+        ensures self.kids.tree.store.batches[n].gap == gap &&
+            self.kids.tree.store.batches[n].known == old(self).kids.tree.store.batches[n].known &&
+            self.kids.tree.store.batches[n].bent == old(self).kids.tree.store.batches[n].bent
+        ensures is_remarked_in(old(self).a, self.a, n, list_of(self.kids.count.s, n), gap as i64) &&
+            self.a.stale == old(self).a.stale
+    {
+        ghost let before = self
+        ghost let was = before.kids.tree.store
+        ghost let t = self.kids.count.s
+        ghost let id = list_of(t, n)
+        ghost let pitch = gap as i64
+        assert is_sensible(t) by it_is_sensible(self.kids.count)
+        self.kids.mark(
+            n,
+            gap,
+            self.kids.tree.store.batches[n].row,
+            self.kids.tree.store.batches[n].known,
+            self.kids.tree.store.batches[n].bent
+        )
+        ghost let now = self.kids.tree.store
+        ghost self.a.askew[id] = before.a.askew[id] || before.a.line[id]
+        ghost self.a.owed[n] = true
+        ghost self.a.pitch[n] = pitch
+        assert is_remarked(was, now, n)
+        assert is_remarked_in(before.a, self.a, n, id, pitch)
+        assert forall v in 0..now.batches.len, i in 0..64: is_seat_of(now, v, i) implies
+            is_paid(self.font, self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_level_right(self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_noted(now, t, self.a, v, i) by when_it_is_remarked(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    now,
+                    t,
+                    before.a,
+                    self.a,
+                    n,
+                    id,
+                    pitch,
+                    false,
+                    v,
+                    i
+                )
+    }
+
+    pub fn know(mut self, n: usize)
+        requires n < self.kids.tree.store.batches.len &&
+            self.kids.tree.store.batches[n].count > 0 &&
+            self.kids.tree.store.batches[n].count as usize <= FULL &&
+            self.a.pitch[n] == self.kids.tree.store.batches[n].gap as i64
+        ensures only_batch(old(self).kids.tree.store, self.kids.tree.store, n) &&
+            self.kids.tree.out == old(self).kids.tree.out &&
+            self.kids.tree.loose == old(self).kids.tree.loose &&
+            same_frame(old(self).kids.tree, self.kids.tree) &&
+            identical(old(self).kids.tree.names, self.kids.tree.names) &&
+            identical(old(self).kids.count, self.kids.count) &&
+            identical(old(self).kids.gap, self.kids.gap)
+        ensures same_sums(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n]) &&
+            self.kids.tree.store.batches[n].cell == old(self).kids.tree.store.batches[n].cell &&
+            self.kids.tree.store.batches[n].count == old(self).kids.tree.store.batches[n].count &&
+            self.kids.tree.store.batches[n].name == old(self).kids.tree.store.batches[n].name &&
+            self.kids.tree.store.batches[n].owner == old(self).kids.tree.store.batches[n].owner &&
+            self.kids.tree.store.batches[n].row == old(self).kids.tree.store.batches[n].row
+        ensures self.kids.tree.store.batches[n].known &&
+            self.kids.tree.store.batches[n].bent == old(self).kids.tree.store.batches[n].bent &&
+            self.kids.tree.store.batches[n].gap == old(self).kids.tree.store.batches[n].gap
+        ensures is_remarked_in(
+            old(self).a,
+            self.a,
+            n,
+            list_of(self.kids.count.s, n),
+            old(self).a.pitch[n]
+        )
+        ensures forall x in 0..0x8000_0000: self.a.stale[x] ==
+            (old(self).a.stale[x] ||
+                is_named_here(
+                    old(self).kids.tree.store.batches[n],
+                    self.kids.tree.names.seat[x],
+                    x
+                ))
+    {
+        ghost let before = self
+        ghost let was = before.kids.tree.store
+        ghost let t = self.kids.count.s
+        ghost let id = list_of(t, n)
+        ghost let pitch = self.a.pitch[n]
+        assert is_sensible(t) by it_is_sensible(self.kids.count)
+        self.kids.mark(
+            n,
+            self.kids.tree.store.batches[n].gap,
+            self.kids.tree.store.batches[n].row,
+            true,
+            self.kids.tree.store.batches[n].bent
+        )
+        ghost let now = self.kids.tree.store
+        ghost self.a.askew[id] = before.a.askew[id] || before.a.line[id]
+        ghost self.a.owed[n] = true
+        ghost var stales = before.a.stale
+        for x in 0..0x8000_0000usize
+            invariant forall y in 0..0x8000_0000: stales[y] ==
+                (before.a.stale[y] ||
+                    y < x && is_named_here(was.batches[n], self.kids.tree.names.seat[y], y))
+        {
+            ghost stales[x] =
+                stales[x] || is_named_here(was.batches[n], self.kids.tree.names.seat[x], x)
+        }
+        ghost self.a.stale = stales
+        ghost self.a.pitch[n] = pitch
+        assert is_remarked(was, now, n)
+        assert is_remarked_in(before.a, self.a, n, id, pitch)
+        assert forall q in 0..64: is_seat_of(was, n, q) implies
+            self.a.stale[name_at(was.batches[n], q)] by it_is_named_here(before.kids.tree, n, q)
+        assert forall v in 0..now.batches.len, i in 0..64: is_seat_of(now, v, i) implies
+            is_paid(self.font, self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_level_right(self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_noted(now, t, self.a, v, i) by when_it_is_known(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    now,
+                    t,
+                    before.a,
+                    self.a,
+                    n,
+                    id,
+                    pitch,
+                    v,
+                    i
+                )
+    }
+}

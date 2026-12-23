@@ -137,7 +137,7 @@ pub ghost fn when_one_began<F: Font>(
     }
 }
 
-ghost fn all_in_line(
+pub ghost fn all_in_line(
     a: Store,
     b: Store,
     s: Sense,
@@ -372,7 +372,15 @@ impl<F: Font> Page<F> {
     }
 }
 
-ghost fn so_it_is_begun(x: Ledger, y: Ledger, w: usize, id: usize, z: usize, u: usize, home: i64)
+pub ghost fn so_it_is_begun(
+    x: Ledger,
+    y: Ledger,
+    w: usize,
+    id: usize,
+    z: usize,
+    u: usize,
+    home: i64
+)
     requires w < BATCHES &&
         id < IDS &&
         z <= u &&

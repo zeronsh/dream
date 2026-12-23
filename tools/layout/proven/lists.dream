@@ -8,7 +8,7 @@ use groups.{
 use insert.{Entry, is_sound}
 use kids.{Kids, is_entry}
 use places.{all_hold, all_of_it_holds, all_tells, an_open_link}
-use raze.is_of
+use raze.{is_named_in, is_of}
 use run.MANY
 use sense.{
     ADDED, Gap, IDS, Sense, a_far_run, a_new_run_place, holds, holds_run, is_sensible,
@@ -55,6 +55,46 @@ ghost fn a_place_is_left(
     ensures holds(b, open, s, g, x, q)
 {
     if x != n { the_cells_tell(a, b, open, s, g, x, q) }
+}
+
+impl Kids {
+    @inline
+    pub fn claim(mut self) -> usize
+        needs Alloc
+        ensures result < 16 * self.tree.names.dir.len &&
+            self.tree.names.used[result] &&
+            self.tree.out[result] &&
+            !old(self).tree.names.used[result]
+        ensures same_frame(old(self).tree, self.tree) &&
+            old(self).tree.names.dir.len <= self.tree.names.dir.len &&
+            identical(self.tree.store, old(self).tree.store) &&
+            self.tree.loose == old(self).tree.loose &&
+            identical(self.count, old(self).count) &&
+            identical(self.gap, old(self).gap)
+        ensures forall x in 0..0x8000_0000: x != result implies
+            self.tree.names.used[x] == old(self).tree.names.used[x] &&
+                self.tree.out[x] == old(self).tree.out[x]
+    {
+        self.tree.claim()
+    }
+
+    @inline
+    pub fn release(mut self, x: usize)
+        needs Alloc
+        requires x < 16 * self.tree.names.dir.len && self.tree.names.used[x] && self.tree.out[x]
+        ensures same_frame(old(self).tree, self.tree) &&
+            old(self).tree.names.dir.len <= self.tree.names.dir.len &&
+            identical(self.tree.store, old(self).tree.store) &&
+            self.tree.loose == old(self).tree.loose &&
+            self.tree.out == old(self).tree.out &&
+            !self.tree.names.used[x] &&
+            identical(self.count, old(self).count) &&
+            identical(self.gap, old(self).gap)
+        ensures forall y in 0..0x8000_0000: y != x implies
+            self.tree.names.used[y] == old(self).tree.names.used[y]
+    {
+        self.tree.release(x)
+    }
 }
 
 impl Kids {
@@ -186,6 +226,10 @@ impl Kids {
             self.tree.names.used[x] && self.tree.out[x] == old(self).tree.out[x]
         ensures forall x in 0..0x8000_0000: (self.tree.names.used[x] implies
                 old(self).tree.names.used[x]) && (old(self).tree.out[x] implies self.tree.out[x])
+        ensures forall x in 0..0x8000_0000: old(self).tree.names.used[x] &&
+            !old(self).tree.out[x] &&
+            (!self.tree.names.used[x] || self.tree.out[x]) implies
+            is_named_in(old(self).tree.store.batches[n], old(self).tree.names.seat[x], n, x)
         ensures forall q in 0..64: is_seat_of(old(self).tree.store, n, q) implies
             self.tree.out[told(old(self).tree.store.batches[n], NAME, q) as usize % 0x8000_0000]
         ensures forall m in 0..self.tree.store.batches.len: (old(self).tree.loose[m] implies
@@ -535,6 +579,9 @@ impl Kids {
                         x >= self.tree.store.batches[result].name as usize + count))
         ensures forall x in 0..old(self).tree.store.batches.len: x != result implies
             self.tree.loose[x] == old(self).tree.loose[x]
+        ensures forall x in 0..0x8000_0000: self.tree.store.batches[result].name as usize <= x &&
+            x < self.tree.store.batches[result].name as usize + count implies
+            !old(self).tree.names.used[x] && self.tree.names.used[x]
         ensures self.tree.store.batches[result].gap == gap &&
             self.tree.store.batches[result].row == row &&
             self.tree.store.batches[result].known == known &&

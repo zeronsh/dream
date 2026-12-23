@@ -6,8 +6,8 @@ use shape.Shape
 use store.{BATCHES, Store, is_seat_of}
 use tree.is_open
 use worth.{
-    Font, Head, Seen, Spot, gap_of, head, is_broad, is_flagged, is_free, is_group_worth, is_high,
-    is_meant, is_stretched, lies_along, seen, spot
+    Font, Head, Seen, Spot, a_group_is_worth_it_bent, it_is_bent, gap_of, head, is_broad,
+    is_flagged, is_free, is_group_worth, is_high, is_meant, is_stretched, lies_along, seen, spot
 }
 
 pub struct Work {
@@ -390,4 +390,92 @@ pub ghost fn what_is_noted(store: Store, s: Sense, a: Ledger, m: usize, j: usize
             x < store.batches[m].name as usize + store.batches[m].count as usize implies
             a.home[x] == home_of(store.batches[m], s, m) &&
                 identical(a.note[x], renamed(seen(store.batches[m], j), x as i64))
+{}
+
+pub ghost fn a_name_is_nothing<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    f: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x) &&
+        identical(f, renamed(e, f.name))
+    ensures is_entry_right(font, shapes, at, f, h, opened, pitch, gap, under, held, x)
+{
+    assert identical(bare(e), bare(f))
+}
+
+pub ghost fn it_is_right_when_bent<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    bt: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x) &&
+        bt.row == at.row &&
+        bt.known == at.known &&
+        bt.root == at.root &&
+        bt.bent
+    ensures is_entry_right(font, shapes, bt, e, h, opened, pitch, gap, under, held, x)
+{
+    if e.shape == 0 {
+        a_group_is_worth_it_bent(at, bt, bare(e), h)
+    } else {
+        it_is_worth_it_bent(font, shapes[e.shape as usize], at, bt, bare(e), h, held, x)
+    }
+}
+
+ghost fn it_is_worth_it_bent<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    bt: Spot,
+    e: Seen,
+    h: Head,
+    held: i64,
+    x: Work
+)
+    requires is_worth(font, s, at, e, h, held, x) &&
+        bt.row == at.row &&
+        bt.known == at.known &&
+        bt.root == at.root &&
+        bt.bent
+    ensures is_worth(font, s, bt, e, h, held, x)
+{
+    it_is_bent(font, s, at, bt, e, h, held, x.gw, x.wide, x.gh, x.tall, x.gr)
+}
+
+pub ghost fn another_pitch_is_right<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work,
+    p: i64
+)
+    requires is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x) &&
+        e.shape != 0
+    ensures is_entry_right(font, shapes, at, e, h, opened, p, p, under, held, x)
 {}

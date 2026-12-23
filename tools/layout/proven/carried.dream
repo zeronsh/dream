@@ -80,7 +80,7 @@ pub ghost fn is_carried<F: Font>(
             ))
 }
 
-ghost fn so_it_is_carried<F: Font>(
+pub ghost fn so_it_is_carried<F: Font>(
     font: F,
     shapes: [Shape],
     store: Store,
