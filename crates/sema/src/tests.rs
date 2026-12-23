@@ -61,6 +61,17 @@ fn all_of_std() {
 }
 
 #[test]
+fn lengths_that_are_computed_have_hashes() {
+    let of = |n: &str| {
+        let text = format!("const N: u32 = 3\nstruct A {{ a: [usize; {n}] }}\nfn main() {{}}");
+        let p = run(&[("main", &text)], Options { check_all: true, hashes: true, ..Default::default() }).ok().program;
+        p.defs[p.lengths.iter().find(|l| p.path(l.0).starts_with("main.")).unwrap().0].hash
+    };
+    assert_eq!(of("N as usize"), of("N as usize"));
+    assert_ne!(of("N as usize"), of("(N + 1) as usize"));
+}
+
+#[test]
 fn programs_and_examples() {
     for dir in ["tests/run", "examples"] {
         for (path, text) in programs(dir) {
