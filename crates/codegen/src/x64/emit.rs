@@ -209,7 +209,7 @@ impl Emit<X64> for Emitter<'_> {
                     } else if d != s {
                         self.asm.mov(Sz::Q, d, s);
                     }
-                } else if d == s || i.has(MInst::FLAGS_USED) {
+                } else if d == s && !self.flags_stay() || i.has(MInst::FLAGS_USED) {
                     if d != s {
                         self.asm.mov(sz, d, s);
                     }
@@ -220,10 +220,9 @@ impl Emit<X64> for Emitter<'_> {
             }
             Add => {
                 let (d, x, y) = (self.r(0), self.r(1), self.r(2));
-                if d == x {
-                    self.asm.alu(ALU[0], sz, d, y);
-                } else if d == y {
-                    self.asm.alu(ALU[0], sz, d, x);
+                let adds = d == x || d == y;
+                if adds && (i.has(MInst::FLAGS_USED) || !self.flags_stay()) {
+                    self.asm.alu(ALU[0], sz, d, if d == x { y } else { x });
                 } else if i.has(MInst::FLAGS_USED) {
                     self.asm.mov(sz, d, x);
                     self.asm.alu(ALU[0], sz, d, y);

@@ -86,7 +86,7 @@ fn check_calls(code: &Code) -> Result<(), String> {
         }
     }
     let all = text_of(code);
-    let jumps = |k: usize| all[k] == "br x16" && k > 0 && all[k - 1] == "add x16, x16, x17";
+    let jumps = |k: usize| all[k] == "br x16" && k > 1 && all[k - 1].starts_with("add x16, ") && all[k - 1].ends_with(", x17") && all[k - 2].starts_with("ldrsw x17, [");
     match (0..all.len()).find(|k| all[*k].starts_with("blr ") || all[*k].starts_with("br ") && !jumps(*k)) {
         Some(k) if !code.has_indirect_calls => Err(format!("`{}` is not reported", all[k])),
         _ => Ok(()),

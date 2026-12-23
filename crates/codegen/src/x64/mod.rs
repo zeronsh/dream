@@ -267,6 +267,9 @@ impl Machine for X64 {
             _ => false,
         }
     }
+    fn spoils_flags(i: &MInst) -> bool {
+        Self::writes_flags(i) && (!Self::adds(i) || i.has(MInst::FLAGS_USED))
+    }
     fn is_term(i: &MInst) -> bool {
         matches!(i.op, Op::Jmp | Op::Jcc | Op::Table | Op::Ret | Op::Trap | Op::Unreachable | Op::TailCall | Op::TailCallInd)
     }

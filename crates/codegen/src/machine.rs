@@ -170,6 +170,9 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     }
     fn reads_flags(i: &MInst<Self>) -> bool;
     fn writes_flags(i: &MInst<Self>) -> bool;
+    fn spoils_flags(i: &MInst<Self>) -> bool {
+        Self::writes_flags(i)
+    }
     fn is_term(i: &MInst<Self>) -> bool;
     fn only_compares(i: &MInst<Self>) -> bool;
     fn adds(i: &MInst<Self>) -> bool;

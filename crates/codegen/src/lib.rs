@@ -4,6 +4,7 @@ mod color;
 mod dump;
 mod emit;
 mod expand;
+mod flags;
 mod flow;
 mod frame;
 mod homes;

@@ -45,7 +45,7 @@ pub fn quiet_blocks<M: Machine>(f: &MFunc<M>) -> Option<Vec<bool>> {
     quiet[0].then_some(quiet)
 }
 
-fn writes<M: Machine>(f: &MFunc<M>, a: &Allocation, ins: &MInst<M>) -> RegSet {
+pub fn writes<M: Machine>(f: &MFunc<M>, a: &Allocation, ins: &MInst<M>) -> RegSet {
     let mut w = RegSet::default();
     if ins.op == M::Op::ARGS {
         return w;

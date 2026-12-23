@@ -68,7 +68,7 @@ def counter():
 
 
 def count(path, args=(), hot=None):
-    kept = pathlib.Path(f"{path}.count")
+    kept = pathlib.Path(".".join([str(path), *map(str, args), "count"]))
     kept.unlink(missing_ok=True)
     plugin = f"{FOLDER}/count.so,out={kept}" + (f",hot={hot}" if hot else "")
     done = subprocess.run([str(x) for x in [*QEMU, "-plugin", plugin, path, *args]], capture_output=True, text=True, timeout=600)

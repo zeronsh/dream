@@ -1,9 +1,10 @@
+use crate::flags;
 use crate::flow::Flow;
 use crate::frame::{self, Frame};
 use crate::layout::{FrameState, Layout, NONE, Node, Place, Terminal, layout};
 use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step};
-use dream_base::Span;
+use dream_base::{BitSet, Span};
 use dream_cpu::Cpu;
 use dream_ir::{FuncId, TrapCode};
 use dream_obj::{Code, Label, Tail};
@@ -47,6 +48,7 @@ pub struct Emitter<'a, M: Machine> {
     tables: Vec<(MBlock, u32)>,
     addresses: Vec<(u32, Label)>,
     rest: std::ops::Range<u32>,
+    asked: BitSet,
     tails: Vec<Tail>,
 }
 
@@ -62,10 +64,6 @@ pub trait Emit<M: Machine> {
     fn jump_from(&mut self, x: Reg, table: Reg);
     fn lay_table(&mut self, at: Label, targets: Vec<Label>);
     fn finish(&mut self) -> Code;
-}
-
-fn flags_are_live<M: Machine>(coming: &[MInst<M>]) -> bool {
-    coming.iter().find(|i| i.reads_flags() || i.writes_flags()).is_some_and(|i| i.reads_flags())
 }
 
 pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, asm: &mut M::Asm) -> Code
@@ -98,6 +96,7 @@ where
         tables: vec![],
         addresses: vec![],
         rest: 0..0,
+        asked: flags::repeated(f, fl, a, &lay),
         tails: vec![],
     };
     e.begin();
@@ -182,7 +181,11 @@ where
         }
     }
     pub fn flags_stay(&self) -> bool {
-        flags_are_live(&self.f.insts[self.rest.start as usize..self.rest.end as usize])
+        self.flags_are_live(self.rest.clone())
+    }
+    fn flags_are_live(&self, mut coming: std::ops::Range<u32>) -> bool {
+        let reads = |i: u32| self.f.insts[i as usize].reads_flags() || self.asked.contains(i as usize);
+        coming.find(|i| reads(*i) || M::spoils_flags(&self.f.insts[*i as usize])).is_some_and(reads)
     }
     pub fn label(&self, n: u32) -> Label {
         Label(self.blocks.0 + n)
@@ -214,8 +217,11 @@ where
                 let ins = &f.insts[i as usize];
                 while at < a.before.len() && a.before[at].0 == i {
                     let (_, from, to) = a.before[at];
-                    self.steps(&a.steps[from as usize..to as usize], flags_are_live(&f.insts[i as usize..d.insts.end as usize]));
+                    self.steps(&a.steps[from as usize..to as usize], self.flags_are_live(i..d.insts.end));
                     at += 1;
+                }
+                if self.asked.contains(i as usize) {
+                    continue;
                 }
                 if ins.at != u32::MAX {
                     self.asm.line(f.spans[ins.at as usize]);
