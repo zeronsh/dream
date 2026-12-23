@@ -304,6 +304,18 @@ fn sums_in_order_and_checked_products_have_vectors() {
 }
 
 #[test]
+fn conditions_shifted_into_a_number_are_the_mask_of_a_vector() {
+    let m = parse::parse_module(include_str!("loops/masks.ir")).unwrap();
+    for id in m.bodies.ids() {
+        let name = &m.decls[id].name;
+        let mut f = m.bodies[id].clone().unwrap();
+        dream_opt::loops::optimize(&mut f, &m);
+        let masks = f.insts.iter().filter(|i| matches!(i.op, dream_ir::Inst::Un(dream_ir::UnOp::MoveMask, _))).count();
+        assert_eq!(masks > 0, name != "a_bit_that_is_added_up", "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}
+
+#[test]
 fn members_of_records_are_taken_apart_and_joined_in_vectors() {
     let m = parse::parse_module(include_str!("loops/members.ir")).unwrap();
     for id in m.bodies.ids() {

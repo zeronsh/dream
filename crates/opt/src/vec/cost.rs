@@ -364,7 +364,7 @@ pub fn epilogue(f: &Function, p: &Plan) -> Option<u32> {
     }
     let whole = p.vector.max(WHOLE);
     let vf = if small == 1 { whole / 2 } else { whole / big.max(small) };
-    let simple = p.conflicts.is_empty() && p.flagged.is_empty() && p.start_checks.is_empty() && !p.leave_one && !p.gap;
+    let simple = p.conflicts.is_empty() && p.start_checks.is_empty() && !p.leave_one && !p.gap;
     let left = p.trip.known.map_or(u64::MAX, |k| k % p.vf as u64);
     (simple && vf >= 4 && p.vf >= 2 * vf && left >= vf as u64).then_some(vf)
 }
@@ -390,7 +390,8 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
             }
         }
     }
-    let chain = p.reds.iter().map(|r| r.terms.len()).chain(p.scans.values().map(|s| s.terms.len())).max().unwrap_or(0) as f64;
+    let chain = p.reds.iter().map(|r| if r.bits.is_some_and(|b| b.shifts()) { 2 } else { r.terms.len() });
+    let chain = chain.chain(p.scans.values().map(|s| s.terms.len())).max().unwrap_or(0) as f64;
     let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(added_in_order(cpu, p)).max(1.0) + branches;
     let (small, big) = widths(f, p);
     let most = pl.most_turns(&p.trip);

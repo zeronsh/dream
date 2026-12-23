@@ -1,4 +1,5 @@
 use super::{cost, cuts};
+use crate::fold;
 use crate::loops::alias::*;
 use crate::loops::checks::*;
 use crate::loops::poly::*;
@@ -24,8 +25,21 @@ pub enum CountSrc {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bits {
-    pub at: Value,
+    pub place: Place,
     pub down: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    At(Value),
+    Times(Value),
+    Below,
+    Above,
+}
+impl Bits {
+    pub fn shifts(self) -> bool {
+        matches!(self.place, Place::Below | Place::Above)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,6 +103,7 @@ pub enum Header {
     Red(usize),
     Sum(usize),
     Rec(Value),
+    Doubled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -216,6 +231,8 @@ impl Plan {
     pub fn may_be_masked(&self) -> bool {
         self.masks
             && !(self.leave_one || self.gap)
+            && !self.reds.iter().any(|r| r.bits.is_some_and(|b| !matches!(b.place, Place::At(_))))
+            && !self.headers.iter().any(|h| matches!(h, Header::Doubled))
             && (self.bails.is_empty() && self.conflicts.is_empty() && self.start_checks.is_empty() && self.flagged.is_empty())
             && (self.limits.is_empty() && self.latch_exit.is_some())
             && !self.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(_)))
@@ -605,7 +622,7 @@ impl<'a> Planner<'a, '_> {
                 p.headers.push(Header::Iv(step));
                 continue;
             }
-            if let Some(r) = self.reduction(p, v, next, start, k) {
+            if let Some(r) = self.pushed_bits(v, next, start, k).or_else(|| self.reduction(p, v, next, start, k)) {
                 p.headers.push(Header::Red(p.reds.len()));
                 p.reds.push(r);
                 continue;
@@ -618,13 +635,19 @@ impl<'a> Planner<'a, '_> {
             if !self.inside(next) || next == v {
                 no!("header parameter {v}");
             }
+            if ty.is_int() && self.is_doubled(v, next) {
+                p.headers.push(Header::Doubled);
+                continue;
+            }
             if let Some(s) = self.scan(p, v, next) {
                 p.scans.insert(next, s);
             }
             p.headers.push(Header::Rec(next));
         }
         for k in 0..p.reds.len() {
-            if p.reds[k].bits.is_some_and(|b| !self.replicable(p, b.at)) {
+            if let Some(Bits { place: Place::At(at), .. }) = p.reds[k].bits
+                && !self.replicable(p, at)
+            {
                 (p.reds[k].bits, p.reds[k].count) = (None, None);
             }
         }
@@ -668,6 +691,64 @@ impl<'a> Planner<'a, '_> {
             at = before;
         }
         Some(Scan { param: v, op, terms })
+    }
+
+    fn is_doubled(&self, v: Value, next: Value) -> bool {
+        matches!(self.f().def_inst(next), Some(Inst::Bin(BinOp::Shl, x, k)) if x == v && self.f().as_iconst(k) == Some(1))
+    }
+
+    fn pushed_bits(&self, v: Value, next: Value, start: Value, index: usize) -> Option<Red> {
+        let f = self.f();
+        let ty = f.ty(v);
+        if !ty.is_int() || ty.scalar_bits() < 8 {
+            return None;
+        }
+let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains(self.l, *t));
+        let only = |x: Value, by: &[Value]| self.users.get(&x).into_iter().flatten().all(|u| left(u) || matches!(u, User::Inst(i) if by.contains(&f.insts[*i].first)));
+        let shifted = |x: Value| match f.def_inst(x)? {
+            Inst::Bin(o @ (BinOp::Shl | BinOp::LShr), y, k) if y == v && f.as_iconst(k) == Some(1) => Some(if o == BinOp::Shl { Place::Below } else { Place::Above }),
+            _ => None,
+        };
+        let new_bit = |place: Place| if place == Place::Below { 1 } else { fold::sext(1 << (ty.scalar_bits() - 1), ty.scalar_bits()) };
+        let set = |x: Value, place: Place| f.as_iconst(x) == Some(new_bit(place));
+        let clear = |x: Value| f.as_iconst(x) == Some(0);
+        let with = |x: Value, y: Value| match f.def_inst(x) {
+            Some(Inst::Bin(BinOp::Or | BinOp::Add | BinOp::Xor, a, b)) if a == y => Some(b),
+            Some(Inst::Bin(BinOp::Or | BinOp::Add | BinOp::Xor, a, b)) if b == y => Some(a),
+            _ => None,
+        };
+        let flag = |x: Value, place: Place| match f.def_inst(x)? {
+            Inst::Cast(CastOp::Zext, _, c) if place == Place::Below && f.ty(c) == Type::B1 => Some((c, true)),
+            Inst::Bin(BinOp::Shl, y, k) if place == Place::Above && f.as_iconst(k) == Some(ty.scalar_bits() as i64 - 1) => match f.def_inst(y)? {
+                Inst::Cast(CastOp::Zext, _, c) if f.ty(c) == Type::B1 => Some((c, true)),
+                _ => None,
+            },
+            Inst::Select(c, a, b) if set(a, place) && clear(b) => Some((c, true)),
+            Inst::Select(c, a, b) if clear(a) && set(b, place) => Some((c, false)),
+            _ => None,
+        };
+        let (chain, place, (cond, when)) = match f.def_inst(next)? {
+            Inst::Bin(_, a, b) => {
+                let (moved, place, term) = shifted(a).map(|k| (a, k, b)).or_else(|| Some((b, shifted(b)?, a)))?;
+                let term = with(next, moved).filter(|t| *t == term)?;
+                (vec![v, moved, next], place, flag(term, place)?)
+            }
+            Inst::Select(c, a, b) => {
+                let (moved, more, when) = if shifted(b).is_some() { (b, a, true) } else { (a, b, false) };
+                let place = shifted(moved)?;
+                with(more, moved).filter(|t| set(*t, place))?;
+                (vec![v, moved, more, next], place, (c, when))
+            }
+            _ => return None,
+        };
+        let header = self.s.n.shape[self.l].as_ref().unwrap().header;
+        let latch = |u: &User| left(u) || matches!(u, User::Arg(_, t, k) if *t == header && *k as usize == index);
+        let alone = (0..chain.len() - 1).all(|k| only(chain[k], &chain[k + 1..])) && self.users.get(&next).into_iter().flatten().all(latch);
+        if !alone || !self.inside(cond) {
+            return None;
+        }
+        let bits = Some(Bits { place, down: place == Place::Below });
+        Some(Red { param: v, index, next, start, op: RedOp::Or, signed: false, count: Some(CountSrc::Cond(cond, when)), bits, overflow: Overflow::Impossible, chain, terms: vec![], late: false })
     }
 
     fn reduction(&mut self, p: &mut Plan, v: Value, next: Value, start: Value, index: usize) -> Option<Red> {
@@ -945,6 +1026,12 @@ impl<'a> Planner<'a, '_> {
             Inst::Select(c, a, b) if chain.len() == 3 && (a == v || b == v) => (Some(c), b == v, term),
             _ => return None,
         };
+        if let (Some(c), Def::Param(b, k)) = (cond, f.values[set].def) {
+            let shape = self.s.n.shape[self.l].as_ref().unwrap();
+            let single = |x: Value| f.as_iconst(x).is_some_and(|x| (x as u64 & fold::mask(f.ty(v).scalar_bits())).is_power_of_two());
+            let doubled = b == shape.header && self.is_doubled(set, edge_args(f, shape.latch, b)[k as usize]) && single(edge_args(f, shape.pre, b)[k as usize]);
+            return (doubled && self.inside(c)).then_some((CountSrc::Cond(c, when), Bits { place: Place::Times(set), down: false }));
+        }
         let Inst::Bin(BinOp::Shl, bit, at) = f.def_inst(set)? else { return None };
         let cond = match (cond, f.def_inst(bit)) {
             (Some(c), _) if one(bit) => c,
@@ -962,7 +1049,7 @@ impl<'a> Planner<'a, '_> {
         let poly = self.s.poly(from);
         let (rest, step) = poly.split_iter(self.l)?;
         let step = step.as_const().filter(|s| matches!(s, 1 | -1) && self.s.n.invariant(self.l, &rest))?;
-        Some((CountSrc::Cond(cond, when), Bits { at, down: step < 0 }))
+        Some((CountSrc::Cond(cond, when), Bits { place: Place::At(at), down: step < 0 }))
     }
 
     fn count_source(&self, p: &Plan, v: Value, next: Value, chain: &[Value]) -> Option<CountSrc> {
@@ -1399,6 +1486,9 @@ impl<'a> Planner<'a, '_> {
                             && step.as_const().is_none()
                         {
                             no!("induction variable {v} with a symbolic step used as data");
+                        }
+                        if let Header::Doubled = p.headers[k as usize] {
+                            no!("{v} is doubled in each turn and used as data");
                         }
                         continue;
                     }

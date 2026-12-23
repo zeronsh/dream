@@ -267,6 +267,7 @@ impl Gen<'_> {
                 out
             }
             Header::Sum(_) => unreachable!("a sum in order has no lanes"),
+            Header::Doubled => unreachable!("{v} is used as a place of bits only"),
             Header::Iv(_) => unreachable!("induction variable {v} without a constant step"),
         }
     }
@@ -1116,7 +1117,11 @@ impl Gen<'_> {
     }
     fn count(&mut self, k: usize, _src: CountSrc) {
         let w = self.count_width(k);
-        if w < 4 || self.p.reds[k].bits.is_some() {
+        if self.p.reds[k].bits.is_some_and(|b| b.shifts()) {
+            let r = &self.p.reds[k];
+            let phi = self.phi(self.f.ty(r.param), r.start);
+            self.red_acc[k].scalar = Some((phi, Value::NONE));
+        } else if w < 4 || self.p.reds[k].bits.is_some() {
             let zero = self.hoisted(|g| g.emit(|e| e.iconst(Type::I64, 0)));
             let phi = self.phi(Type::I64, zero);
             self.red_acc[k].scalar = Some((phi, Value::NONE));
@@ -1336,12 +1341,44 @@ impl Gen<'_> {
         }
     }
 
+    fn doubled(&mut self, v: Value) -> Value {
+        if let Some(&x) = self.scalar.get(&v) {
+            return x;
+        }
+        let Def::Param(b, k) = self.f.values[v].def else { unreachable!() };
+        let init = edge_args(self.f, self.p.shape.pre, b)[k as usize];
+        let ty = self.f.ty(v);
+        let phi = self.phi(ty, init);
+        self.scalar.insert(v, phi);
+        let vf = self.p.vf;
+        let next = self.emit(|e| if vf < ty.scalar_bits() { e.bini(BinOp::Shl, phi, vf as i64) } else { e.iconst(ty, 0) });
+        self.set_next(phi, next);
+        phi
+    }
+
+    fn push_bits(&mut self, phi: Value, all: Value, place: Place) -> Value {
+        let ty = self.f.ty(phi);
+        let (vf, w) = (self.p.vf.min(64) as i64, ty.scalar_bits() as i64);
+        self.emit(|e| {
+            let beyond = if place == Place::Above && vf > w { e.bini(BinOp::LShr, all, vf - w) } else { all };
+            let new = if ty == Type::I64 { beyond } else { e.cast(CastOp::Trunc, ty, beyond) };
+            if vf >= w {
+                return new;
+            }
+            let (kept, new) = if place == Place::Below { (e.bini(BinOp::Shl, phi, vf), new) } else { (e.bini(BinOp::LShr, phi, vf), e.bini(BinOp::Shl, new, w - vf)) };
+            e.bin(BinOp::Or, kept, new)
+        })
+    }
+
     fn gather_bits(&mut self, phi: Value, mut m: Parts, bits: Bits) -> Value {
         let lanes = self.f.ty(m[0]).lanes() as i64;
         if bits.down != self.p.mirrored {
             m = m.into_iter().rev().map(|x| self.backwards(x)).collect();
         }
-        let at = self.scalar(bits.at);
+        if !matches!(bits.place, Place::At(_)) && self.p.vf > 64 {
+            let kept = 64 / lanes as usize;
+            m = if bits.place == Place::Above { m.split_off(m.len() - kept) } else { m[..kept].to_vec() };
+        }
         let below = if bits.down { self.p.vf as i64 - 1 } else { 0 };
         let mut all: Option<Value> = None;
         for (j, x) in m.into_iter().enumerate() {
@@ -1352,6 +1389,18 @@ impl Gen<'_> {
                 all.map_or(set, |a| e.bin(BinOp::Or, a, set))
             }));
         }
+        let at = match bits.place {
+            Place::At(at) => self.scalar(at),
+            Place::Times(q) => {
+                let q = self.doubled(q);
+                return self.emit(|e| {
+                    let q = if e.f.ty(q) == Type::I64 { q } else { e.cast(CastOp::Zext, Type::I64, q) };
+                    let set = e.bin(BinOp::Mul, all.unwrap(), q);
+                    e.bin(BinOp::Or, phi, set)
+                });
+            }
+            place => return self.push_bits(phi, all.unwrap(), place),
+        };
         self.emit(|e| {
             let at = if e.f.ty(at) == Type::I64 { at } else { e.cast(CastOp::Zext, Type::I64, at) };
             let at = e.bini(BinOp::Add, at, -below);
@@ -1633,6 +1682,9 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
     }
     g.reductions();
     for (k, hd) in p.headers.iter().enumerate() {
+        if let Header::Doubled = hd {
+            g.doubled(g.f.blocks[h].params[k]);
+        }
         if let Header::Rec(_) = hd {
             let v = g.f.blocks[h].params[k];
             let ty = g.f.ty(v);
@@ -2026,6 +2078,10 @@ fn resume(g: &mut Gen, entry: &[Value], whole: Value, end: bool) -> Vec<Value> {
                 }
             }
             Header::Sum(k) => if end { g.sums[k].1 } else { g.sums[k].0 },
+            Header::Doubled => {
+                let phi = g.doubled(v);
+                if end { g.phis.iter().find(|x| x.param == phi).unwrap().next } else { phi }
+            }
             Header::Red(r) => {
                 let red = &p.reds[r];
                 if red.count.is_some() {
@@ -2037,6 +2093,10 @@ fn resume(g: &mut Gen, entry: &[Value], whole: Value, end: bool) -> Vec<Value> {
                             g.emit(|e| e.cast(CastOp::Zext, Type::I64, x))
                         }
                     };
+                    if red.bits.is_some_and(|b| b.shifts()) {
+                        out.push(total);
+                        continue;
+                    }
                     g.emit(|e| {
                         let t = if ty.scalar_bits() < 64 { e.cast(CastOp::Trunc, ty, total) } else { total };
                         e.bin(if red.bits.is_some() { bin_of(red.op) } else { BinOp::Add }, red.start, t)
