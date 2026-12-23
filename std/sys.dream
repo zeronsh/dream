@@ -1865,7 +1865,15 @@ pub fn size_of_open(fd: usize) -> isize {
 
 @inline
 pub fn size_of_file(stat: [u64; 18]) -> u64 {
-    if on_macos() { stat[12] } else { stat[6] }
+    if on_macos() {
+        const FOLDER: u32 = 4
+        const REGULAR: u32 = 8
+        const LINK: u32 = 10
+        let kind = mode_of(stat) >> 12
+        if kind == REGULAR || kind == FOLDER || kind == LINK { stat[12] } else { 0 }
+    } else {
+        stat[6]
+    }
 }
 
 pub struct Facts {

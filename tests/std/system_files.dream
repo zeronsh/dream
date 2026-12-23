@@ -90,6 +90,17 @@ test "readers of a file that is replaced see the old one or the new one" {
     })?
 }
 
+test "what a child writes later is read too, whatever waits in its pipe" {
+    provide Fs = OsFs {}
+    provide Proc = OsProc {}
+    let script = "printf abc; printf . >&2; sleep 0.2; printf def"
+    let child = Proc.start(["sh", "-c", script], out: Piped, err: Piped)?
+    var dot = [0u8]
+    expect Fs.read(child.err(), mut dot)? == 1
+    expect Fs.read_all(child.out())? == "abcdef"
+    expect Proc.wait(move child)?.is_good()
+}
+
 test "a file that is replaced is there at every moment" {
     provide Fs = OsFs {}
     provide Io = TaskIo.new()

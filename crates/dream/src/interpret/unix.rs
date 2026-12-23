@@ -63,5 +63,6 @@ fn words(m: &Metadata) -> [u64; 18] {
     let mode_and_user = m.mode() as u64 | (m.uid() as u64) << 32;
     let times = [m.atime(), m.atime_nsec(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()].map(|t| t as u64);
     let [a, b, c, d, e, f] = times;
-    [m.dev(), m.ino(), m.nlink(), mode_and_user, m.gid() as u64, m.rdev(), m.size(), m.blksize(), m.blocks(), a, b, c, d, e, f, 0, 0, 0]
+    let size = if m.is_file() || m.is_dir() || m.is_symlink() { m.size() } else { 0 };
+    [m.dev(), m.ino(), m.nlink(), mode_and_user, m.gid() as u64, m.rdev(), size, m.blksize(), m.blocks(), a, b, c, d, e, f, 0, 0, 0]
 }
