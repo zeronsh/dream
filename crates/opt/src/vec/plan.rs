@@ -206,6 +206,7 @@ pub struct Plan {
     pub halves: FxHashSet<Value>,
     pub small: FxHashMap<Value, bool>,
     pub kept: FxHashMap<InstId, Value>,
+    pub held: FxHashMap<Value, u32>,
 }
 
 impl Plan {
@@ -243,6 +244,12 @@ impl Plan {
             && (self.limits.is_empty() && self.latch_exit.is_some())
             && !self.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(_)))
             && !self.mem.values().any(|m| m.shape == Shape::Gather)
+    }
+    pub fn held_for(&self, f: &Function, m: &MemOp) -> Option<u32> {
+        match f.def_inst(m.ptr) {
+            Some(Inst::Addr { index, .. }) if m.shape == Shape::Gather && !m.masked => self.held.get(&index).copied(),
+            _ => None,
+        }
     }
     pub fn converts_directly(&self) -> bool {
         self.masks || self.in_steps
@@ -410,6 +417,7 @@ impl<'a> Planner<'a, '_> {
             halves: FxHashSet::default(),
             small: FxHashMap::default(),
             kept: FxHashMap::default(),
+            held: FxHashMap::default(),
         };
         for &(b, e) in &shape.exits {
             if b == counted {
@@ -1617,6 +1625,9 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                         Some(d) if self.replicable(p, index) => {
                             p.steps.insert(index, d);
                         }
+                        _ if !self.inside(base) && self.replicable(p, index) && let Some(k) = self.held_for(index) => {
+                            p.held.insert(index, k);
+                        }
                         _ => match self.loaded_singly(p, index) {
                             Some(chain) => p.single.extend(chain),
                             None => work.push(index),
@@ -1626,6 +1637,21 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                 Some(())
             }
             _ => no!("irregular pointer {ptr}"),
+        }
+    }
+
+    fn held_for(&mut self, v: Value) -> Option<u32> {
+        let f = self.f();
+        match f.def_inst(v)? {
+            Inst::Bin(BinOp::LShr, x, by) => {
+                let k = f.as_iconst(by).filter(|k| (1..=6).contains(k))? as u32;
+                let (from, step) = self.s.poly(x).split_iter(self.l)?;
+                (step.as_const() == Some(1) && from.as_const()? % (1 << k) == 0).then_some(k)
+            }
+            Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, x) => self.held_for(x),
+            Inst::Bin(BinOp::Add, x, y) if !self.inside(y) => self.held_for(x),
+            Inst::Bin(BinOp::Add, x, y) if !self.inside(x) => self.held_for(y),
+            _ => None,
         }
     }
 

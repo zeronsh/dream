@@ -13,6 +13,7 @@ pub mod poly;
 pub mod records;
 pub mod room;
 pub mod scev;
+pub mod shares;
 pub mod small;
 pub mod unroll;
 pub mod unswitch;
@@ -62,6 +63,7 @@ fn small(f: &mut Function, k: &mut Known, m: &Module) -> bool {
 pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     let mut c = canon::run(f, k);
     c |= room::run(f, k, m);
+    c |= shares::run(f, k);
     c |= small::run(f, k);
     if unroll::slanted_nests(f, k) {
         c = true;

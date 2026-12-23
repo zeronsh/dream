@@ -456,11 +456,46 @@ impl Kernel<'_> {
             let v = self.b.bin(BinOp::And, v, mask);
             let v = self.b.cast(CastOp::Zext, Type::I64, v);
             (self.b.addr(self.ptrs[k], v, ty.bytes(), 0), 0)
+        } else if self.r.chance(10) {
+            (self.shared_by_turns(k), 0)
         } else {
             self.place(k)
         };
         let v = self.b.load(ty, p, off);
         self.vals.push((ty, v));
+    }
+    fn shared_by_turns(&mut self, k: usize) -> Value {
+        let from = if self.r.chance(25) { self.r.pick(&[1i64, 2, 7, 8, 64]) } else { 0 };
+        let from = self.b.i64(from);
+        let turn = if self.r.chance(70) { self.i } else { self.b.bin(BinOp::Add, self.i, from) };
+        let mut at = if self.r.chance(80) {
+            let by = self.r.range(1, 7) as i64;
+            let by = self.b.i64(by);
+            self.b.bin(BinOp::LShr, turn, by)
+        } else {
+            let by = self.r.pick(&[3i64, 5, 7, 10, 24]);
+            let by = self.b.i64(by);
+            self.b.bin(BinOp::UDiv, turn, by)
+        };
+        if self.traps && self.r.chance(70) {
+            let end = if self.r.chance(70) {
+                self.len
+            } else {
+                let few = self.r.range(1, 40) as i64;
+                self.b.i64(few)
+            };
+            let c = match self.r.below(3) {
+                0 => self.b.cmp(Cc::Ugt, end, at),
+                _ => self.b.cmp(Cc::Ult, at, end),
+            };
+            self.b.emit(Inst::Check(c, TrapCode::Bounds));
+        }
+        if self.r.chance(30) {
+            let few = self.r.range(1, 5) as i64;
+            let few = self.b.i64(few);
+            at = self.b.bin(BinOp::Add, at, few);
+        }
+        self.b.addr(self.ptrs[k], at, self.tys[k].bytes(), 0)
     }
     fn look_up(&mut self) {
         let wholes: Vec<usize> = (0..REGIONS).filter(|k| self.tys[*k].is_int() && self.tys[*k] != Type::B1).collect();

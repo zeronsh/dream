@@ -19,6 +19,11 @@ pub fn regroup(e: &mut Emit, parts: Parts, to: u32) -> Parts {
     cur
 }
 
+pub fn repeat(e: &mut Emit, x: Value, lanes: u32) -> Value {
+    let l = e.f.ty(x).lanes();
+    if l == lanes { x } else { regroup(e, vec![x; (lanes / l) as usize], lanes)[0] }
+}
+
 pub fn extend(e: &mut Emit, parts: Parts, to: Type, lanes: u32, signed: bool) -> Parts {
     let op = if signed { CastOp::Sext } else { CastOp::Zext };
     regroup(e, parts, lanes).into_iter().map(|x| e.ins(Inst::Cast(op, to.vec(lanes), x))).collect()

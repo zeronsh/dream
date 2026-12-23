@@ -735,6 +735,7 @@ impl Gen<'_> {
                 (0..count).map(|j| self.gather_member(&raw[(j * factor) as usize..((j + 1) * factor) as usize], factor, member, lanes)).collect()
             }
             Shape::Table => super::cuts::looked_up(self, &self.p.tables[&i]),
+            Shape::Gather if let Some(k) = self.p.held_for(self.f, &m) => self.load_held(&m, k, vty, mem),
             Shape::Gather => {
                 let mut out = vec![];
                 for j in 0..count {
@@ -748,6 +749,41 @@ impl Gen<'_> {
                 out
             }
         }
+    }
+    fn load_held(&mut self, m: &MemOp, k: u32, vty: Type, mem: Mem) -> Parts {
+        let Some(Inst::Addr { scale, .. }) = self.f.def_inst(m.ptr) else { unreachable!() };
+        let (ty, lanes, bytes) = (vty.scalar(), vty.lanes(), vty.scalar_bytes());
+        let each = lanes >> k;
+        let mut made: Vec<(i64, Value)> = vec![];
+        let mut out = vec![];
+        for j in 0..self.p.vf / lanes {
+            let from = if self.p.vf >> k == 0 { 0 } else { (j * lanes >> k) as i64 };
+            if let Some(x) = made.iter().find(|x| x.0 == from) {
+                out.push(x.1);
+                continue;
+            }
+            let at = self.part_addr(m, from * scale as i64);
+            let x = if each <= 1 {
+                let x = self.load(ty, at, mem, None);
+                self.ins(Inst::Splat(vty, x))
+            } else {
+                let quarter = 16 / bytes;
+                let x = if each >= quarter {
+                    let x = self.load(ty.vec(each), at, mem, None);
+                    self.emit(|e| widen::repeat(e, x, lanes))
+                } else {
+                    let whole = Type::int_of_bytes(each * bytes);
+                    let x = self.load(whole, at, mem, None);
+                    let x = self.ins(Inst::Splat(whole.vec(lanes / each), x));
+                    self.ins(Inst::Cast(CastOp::Bitcast, vty, x))
+                };
+                let place = |t: u32| if each > quarter { t >> k } else { t / quarter * quarter + (t >> k) % quarter };
+                self.emit(|e| e.shuffle(x, x, (0..lanes).map(|t| place(t) as u8).collect()))
+            };
+            made.push((from, x));
+            out.push(x);
+        }
+        out
     }
     fn taken_apart(&mut self, raw: &[Value], factor: u32, member: u32, group: u32) -> Option<Parts> {
         if !self.apart.contains_key(&group) {

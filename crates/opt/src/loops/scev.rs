@@ -429,11 +429,19 @@ impl<'a> Scev<'a> {
         self.depth += 1;
         let r = self.range_inner(v, signed, ty).unwrap_or(all);
         self.depth -= 1;
-        let r = (r.0.max(all.0), r.1.min(all.1));
+        let mut r = (r.0.max(all.0), r.1.min(all.1));
+        if let Some(most) = self.most_in_memory(v).filter(|_| ty == Type::I64) {
+            r = (r.0.max(0), r.1.min(most));
+        }
         if self.pending == 0 {
             self.ranges.insert((v, signed), r);
         }
         r
+    }
+    fn most_in_memory(&self, v: Value) -> Option<i128> {
+        let pre = self.n.shape[self.only?].as_ref()?.pre;
+        let sizes = self.n.valid.iter().filter(|x| x.2 == v && self.n.cfg.dominates(x.0, pre)).map(|x| x.3);
+        sizes.max().filter(|size| *size > 0).map(|size| i64::MAX as i128 / size as i128)
     }
     fn range_inner(&mut self, v: Value, signed: bool, ty: Type) -> Option<Range> {
         let all = full(ty, signed);

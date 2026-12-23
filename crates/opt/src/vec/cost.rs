@@ -520,6 +520,10 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                 r.shuffle(blocks * n);
                 r.alu(2.0 * (blocks - 1.0) * n);
             }
+            Shape::Gather if let Some(k) = p.held_for(f, m) => {
+                r.vector(access, ((vf >> k) as f64).clamp(1.0, n));
+                r.shuffle(if vf as f64 / n > (1 << k) as f64 { 2.0 * n } else { 1.0 });
+            }
             Shape::Gather => {
                 r.scalar(if m.store.is_some() { Kind::Store } else { Kind::Load }, vf as f64);
                 let own = 1.0 - m.ty.bytes() as f64 / 16.0;
