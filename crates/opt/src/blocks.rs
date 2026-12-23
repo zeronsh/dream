@@ -63,7 +63,7 @@ fn call_if_long(f: &mut Function, b: Block, k: usize, id: FuncId) {
 }
 
 fn run(body: &mut Body) -> Change {
-    if body.f.attrs.block.is_some() || body.cx.shared.functions().next().is_none() {
+    if body.f.attrs.block.is_some() || body.f.attrs.scalar || body.cx.shared.functions().next().is_none() {
         return Change::None;
     }
     let loops = body.loops();

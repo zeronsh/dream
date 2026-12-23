@@ -28,8 +28,10 @@ fn exported(mut m: Module, entry: dream_ir::FuncId) -> Module {
     m.entry = Some(entry);
     for id in m.bodies.ids() {
         m.decls[id].attrs.export = true;
+        m.decls[id].attrs.scalar = false;
         if let Some(f) = &mut m.bodies[id] {
             f.attrs.export = true;
+            f.attrs.scalar = false;
         }
     }
     m

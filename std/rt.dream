@@ -1,8 +1,9 @@
+use std.bare
 use std.fmt.{Debug, Display}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, int_to_ptr, simd_eq, simd_load,
-    simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_macos, on_wasm, on_web, on_windows,
-    slice_ptr, thread_ptr, trap, watch_table
+    simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_bare, on_macos, on_wasm, on_web,
+    on_windows, slice_ptr, thread_ptr, trap, watch_table
 }
 use std.memory.{aligned_to, mine, ready}
 use std.room.Space
@@ -53,6 +54,7 @@ pub fn write_bytes(fd: i32, bytes: [u8]) -> bool {
 }
 
 pub fn write_err(text: str) {
+    if on_bare() { panic(text) }
     write_all(2, text)
 }
 
@@ -133,6 +135,7 @@ pub fn write_and_exit(code: i32) -> never {
 @noinline
 @lang("rt.report")
 pub fn report(message: str) {
+    if on_bare() { return bare.keep_text(message) }
     let word = thread_ptr().add(PENDING_WORD)
     write_pending(word.load())
     if on_wasm() { wasm.say(message) } else { write_err_after("panic: ", message) }
@@ -178,7 +181,13 @@ fn whole_pages(bytes: usize) -> usize { (bytes +% (LARGE_PAGE - 1)) & ~(LARGE_PA
 fn takes_large_pages(bytes: usize) -> bool { bytes % UNIT == 0 }
 
 fn room_for(bytes: usize) -> usize {
-    if on_windows() || on_macos() || on_wasm() || bytes < LARGE_PAGE || !takes_large_pages(bytes) {
+    if on_windows() ||
+        on_macos() ||
+        on_wasm() ||
+        on_bare() ||
+        bytes < LARGE_PAGE ||
+        !takes_large_pages(bytes)
+    {
         return bytes
     }
     whole_pages(bytes)
@@ -348,6 +357,7 @@ pub fn text_of_system(at: usize) -> str {
 @internal
 @lang("rt.args")
 pub fn args() -> [str] {
+    if on_bare() { return [] }
     if on_wasm() { return wasm.args() }
     if on_windows() {
         let scratch = thread_ptr().add(1)
@@ -370,6 +380,7 @@ pub fn args() -> [str] {
 pub fn entry_is_known() -> bool { thread_ptr().add(ENTRY_STACK_WORD).load() != 0 }
 
 pub fn env_block() -> ptr<usize> {
+    if on_bare() { return bare.empty_environment() }
     if on_wasm() { return wasm.environment() }
     if on_windows() { return windows.environment() }
     let stack = entry_stack()

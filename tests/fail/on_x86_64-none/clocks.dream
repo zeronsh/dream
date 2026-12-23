@@ -1,0 +1,18 @@
+use std.bare
+use std.bare.{Image, Panic}
+
+fn stop(p: Panic) -> never { bare.halt_for_ever() }
+
+const IMAGE: Image = Image { panic: stop }
+
+fn main() {
+    var last = 0u64
+    bare.keep_time(
+        || {
+            last += 1
+            last
+        },
+        |limit| {},
+        || { last = 7 }
+    )
+}

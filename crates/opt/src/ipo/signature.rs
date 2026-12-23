@@ -200,9 +200,12 @@ pub fn open<'l>(m: &Module, order: Option<&Order>, links: impl Fn(FuncId) -> Opt
     let mut open = vec![false; m.decls.len()];
     let mut closed: Vec<u32> = vec![];
     for (f, d) in m.decls.iter_enumerated() {
-        let Some(Links { refs, .. }) = links(f) else { continue };
+        let Some(Links { refs, calls, .. }) = links(f) else { continue };
         open[f.0 as usize] = !d.attrs.export && m.entry != Some(f) && !d.attrs.task_entry && !d.attrs.own_stack && d.attrs.block.is_none() && d.sig.conv == Conv::Dream;
         closed.extend(refs.iter().filter(|r| **r < GLOBAL));
+        if d.sig.conv == Conv::Interrupt {
+            closed.extend(calls);
+        }
     }
     closed.into_iter().for_each(|f| open[f as usize] = false);
     let mut close = |g: &Global| {

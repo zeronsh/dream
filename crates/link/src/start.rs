@@ -6,6 +6,8 @@ static X86_64: &[u8] = include_bytes!("start/x86_64.bin");
 static X86_64_HOSTED: &[u8] = include_bytes!("start/x86_64_hosted.bin");
 static X86_64_LIBRARY: &[u8] = include_bytes!("start/x86_64_library.bin");
 static X86_64_WINDOWS: &[u8] = include_bytes!("start/x86_64_windows.bin");
+static X86_64_BARE: &[u8] = include_bytes!("start/x86_64_bare.bin");
+static AARCH64_BARE: &[u8] = include_bytes!("start/aarch64_bare.bin");
 static AARCH64: &[u8] = include_bytes!("start/aarch64.bin");
 static AARCH64_HOSTED: &[u8] = include_bytes!("start/aarch64_hosted.bin");
 static AARCH64_LIBRARY: &[u8] = include_bytes!("start/aarch64_library.bin");
@@ -94,12 +96,39 @@ pub struct Places {
 
 pub fn code(target: Target) -> &'static [u8] {
     match target.arch {
+        Arch::X64 if target.is_bare() => X86_64_BARE,
+        Arch::A64 if target.is_bare() => AARCH64_BARE,
         Arch::X64 if target.os == Os::Windows => X86_64_WINDOWS,
         Arch::X64 => [X86_64, X86_64_HOSTED, X86_64_LIBRARY][target.form as usize],
         Arch::A64 if target.os == Os::Linux => [AARCH64, AARCH64_LINUX_HOSTED, AARCH64_LINUX_LIBRARY][target.form as usize],
         Arch::A64 => [AARCH64, AARCH64_HOSTED, AARCH64_LIBRARY][target.form as usize],
         Arch::Wasm32 => &[],
     }
+}
+
+pub const LAYOUT_IN_BARE: u64 = 0x2c8;
+pub const LAYOUT_IN_BARE_ON_ARM: u64 = 0x1d8;
+pub const LAYOUT_SIZE: usize = 200;
+const SEGMENTS_SIZE: usize = 24;
+const PLACE_OF_LAYOUT: usize = 1;
+const USUAL_REGISTERS: u64 = 7;
+const WIDE_REGISTERS: u64 = 0xe0;
+
+pub fn registers_of(options: &Options) -> u64 {
+    USUAL_REGISTERS | if options.needs.has(Feature::Avx512f) { WIDE_REGISTERS } else { 0 }
+}
+
+pub fn put_bare(target: Target, text: u64, layout: &[u8], options: &Options, out: &mut [u8]) {
+    out.copy_from_slice(code(target));
+    assert_eq!(layout.len(), LAYOUT_SIZE);
+    if target.arch == Arch::A64 {
+        return out[LAYOUT_IN_BARE_ON_ARM as usize..][..LAYOUT_SIZE].copy_from_slice(layout);
+    }
+    out[LAYOUT_IN_BARE as usize..][..LAYOUT_SIZE].copy_from_slice(layout);
+    out[PLACE_OF_LAYOUT..][..4].copy_from_slice(&((text + LAYOUT_IN_BARE) as u32).to_le_bytes());
+    let needs = needs(target.arch, options);
+    let room = &mut out[LAYOUT_IN_BARE as usize + LAYOUT_SIZE + SEGMENTS_SIZE..];
+    room[..needs.len()].copy_from_slice(&needs);
 }
 
 pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {

@@ -827,7 +827,7 @@ impl Builder<'_, '_> {
     }
 }
 
-pub(crate) const DERIVES_TO_BRING: [(&str, &str); 4] = [("Letter", "std.mail"), ("Pack", "std.pack"), ("Vertex", "std.gpu"), ("Wgsl", "std.gpu")];
+pub(crate) const DERIVES_TO_BRING: [(&str, &str); 6] = [("Letter", "std.mail"), ("Pack", "std.pack"), ("Registers", "std.device"), ("Vertex", "std.gpu"), ("Wgsl", "std.gpu"), ("Word", "std.device")];
 
 fn with_use(ast: &Ast, d: Diag, path: &str) -> Diag {
     let d = d.note(format!("bring it into scope with `use {path}`"));

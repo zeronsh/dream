@@ -2,6 +2,7 @@ std.actor 108
 std.alloc 170
 std.appkit 203
 std.attached 31
+std.bare 54
 std.btree 109
 std.bytes 7
 std.c 18
@@ -14,6 +15,7 @@ std.context 11
 std.cores 209
 std.cpu 2
 std.crew 25
+std.device 14
 std.dice 22
 std.direct 23
 std.fakedisk 22
@@ -42,6 +44,7 @@ std.objc 38
 std.oledrop 39
 std.orders 471
 std.os 27
+std.paging 17
 std.pattern 23
 std.patternliterals 12
 std.patterntracks 7

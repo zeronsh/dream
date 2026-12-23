@@ -373,7 +373,7 @@ impl Vm<'_> {
                         let v = tri!(self.host.syscall(&mut self.mem, &args));
                         reg!(i.a) = v as u64;
                     }
-                    Opc::Machine => stop!(Stop::Ub("an instruction that only a program without an operating system may use".into())),
+                    Opc::Privileged => stop!(Stop::Ub("an instruction that only a program without an operating system may use".into())),
                     Opc::CycleCount => set!(self.limits.fuel - *fuel),
                     Opc::VAdd => vbin!(vector::add),
                     Opc::VSub => vbin!(vector::sub),

@@ -1,0 +1,43 @@
+@trusted
+
+use std.bare
+use std.bare.Panic
+use std.cpu.on_arm
+use std.device.{Window, Writes}
+use std.intrinsics.privileged
+
+pub struct Serial {}
+
+impl Out for Serial {
+    fn print(mut self, text: str) {
+        if on_arm() {
+            let to: Writes<u32> = Window.claim(0x0900_0000, 4096).place(0)
+            for b in text.bytes() { to.write(b as u32) }
+        } else {
+            let to: Writes<u8> = Window.claim_ports(0x3f8, 1).place(0)
+            for b in text.bytes() { to.write(b) }
+        }
+    }
+}
+
+pub fn say(text: str) {
+    provide Out = Serial {}
+    Out.println(text)
+}
+
+pub fn say_panic(p: Panic) -> never {
+    match p.place {
+        Some(at) => say("panic: {p.text} at {at.file}:{at.line}:{at.column}")
+        None => say("panic: {p.text}")
+    }
+    power_off()
+}
+
+pub fn power_off() -> never {
+    if on_arm() {
+        privileged("hvc", 0, 0x8400_0008, 0)
+    } else {
+        Window.claim_ports(0x604, 2).place<Writes<u16>>(0).write(0x2000)
+    }
+    bare.halt_for_ever()
+}

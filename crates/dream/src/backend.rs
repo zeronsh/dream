@@ -32,6 +32,18 @@ pub fn compile(module: &Module, target: Target, engine: Engine, cpu: CpuName, sm
     }
 }
 
+pub fn keep_promises(module: &Module, target: Target, engine: Engine, code: &[Option<Code>]) -> Result<(), String> {
+    if engine != Engine::Optimizing {
+        return Ok(());
+    }
+    let vectors = dream_codegen::vectors_of(target.arch);
+    let broken = module.decls.iter().zip(code).find(|(d, c)| d.attrs.scalar && c.as_ref().is_some_and(|c| c.clobbers & vectors != 0));
+    match broken {
+        Some((d, _)) => Err(format!("`{}` is `@without_vectors`, but it works with floating point numbers or vectors, or calls something that does", d.name)),
+        None => Ok(()),
+    }
+}
+
 pub fn validate(module: &Module, engine: Engine, cpu: &Cpu, code: &[Option<Code>]) -> Result<Report, String> {
     let report = Report::default();
     let cx = dream_codegen::Ctx { cpu, ..Default::default() };

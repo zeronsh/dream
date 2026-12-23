@@ -1,0 +1,20 @@
+use std.intrinsics.on_arm
+
+const SEEN: bool = on_arm()
+const NAME: str = if on_arm() { "ARM" } else { "another" }
+
+struct Room { size: usize = if on_arm() { 64 } else { 16 } }
+
+const ROOM: Room = Room {}
+const ALIKE: Room = Room { size: if on_arm() { 64 } else { 16 } }
+
+fn name() -> str { if on_arm() { "ARM" } else { "another" } }
+
+fn size(factor: usize = if on_arm() { 4 } else { 1 }) -> usize { 16 * factor }
+
+fn main()
+    needs Out
+{
+    Out.println("{SEEN == on_arm()} {NAME == name()} {ROOM.size == size()} {ALIKE.size == size()}")
+    Out.println("{Room {}.size == size()}")
+}

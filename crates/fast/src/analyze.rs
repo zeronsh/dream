@@ -407,7 +407,7 @@ impl<A: Assign> Scan<'_, A> {
                     aux = self.calls as i64;
                 }
                 Syscall(l) => self.list(l),
-                Machine(_, _, a, b) => {
+                Privileged(_, _, a, b) => {
                     self.any(a);
                     self.any(b);
                 }

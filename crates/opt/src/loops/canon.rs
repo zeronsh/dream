@@ -298,7 +298,7 @@ impl Canon<'_> {
             }
             let Term::Jump(entry) = self.f.blocks[pre].term else { continue };
             let live = self.f.blocks[h].insts.iter().filter(|i| self.f.insts[**i].op != Inst::Nop);
-            if live.clone().count() > ROTATE_LIMIT || live.clone().any(|i| matches!(self.f.insts[*i].op, Inst::Call(..) | Inst::SwitchStack { .. } | Inst::Syscall(_) | Inst::Machine(..))) {
+            if live.clone().count() > ROTATE_LIMIT || live.clone().any(|i| matches!(self.f.insts[*i].op, Inst::Call(..) | Inst::SwitchStack { .. } | Inst::Syscall(_) | Inst::Privileged(..))) {
                 continue;
             }
             if self.preds.of(body).len() != 1 {

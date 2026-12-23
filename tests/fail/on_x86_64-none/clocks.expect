@@ -1,0 +1,21 @@
+error[E0503]: this value changes while the expression around it is still being evaluated
+  --> tests/fail/on_x86_64-none/clocks.dream:11:9
+   |
+11 |         || {
+   |         ^^^^ this value points into `last` since here
+...
+16 |         || { last = 7 }
+   |              -------- `last` is overwritten here
+   = compute the arguments first: bind the result of the changing part with `let` on its own line
+
+error[E0513]: this closure cannot change `last`: several runs of it overlap
+  --> tests/fail/on_x86_64-none/clocks.dream:12:13
+   |
+ 9 |     var last = 0u64
+   |         ---- shared by all of them
+...
+12 |             last += 1
+   |             ^^^^^^^^^
+   = return the result from the closure and combine the results afterwards, or use `Atomic` for a counter
+
+2 errors; `dream explain E0503` tells more

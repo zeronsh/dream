@@ -1,0 +1,10 @@
+before any memory: nobody
+enough: true
+small: data
+beside it: nobody
+large: data
+163200 7
+small: nobody
+large: nobody
+again and again
+panic: places for memory begin at 0x4000000000 at ...

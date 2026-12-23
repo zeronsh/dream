@@ -772,10 +772,10 @@ impl Control<X64> for Compiler64<'_> {
         self.bury_args(vals);
         self.define(result, Reg::RAX);
     }
-    fn privileged(&mut self, op: MachineOp, n: u32, args: [Value; 2], result: Value) {
+    fn privileged(&mut self, op: PrivilegedOp, n: u32, args: [Value; 2], result: Value) {
         self.fixed_args(&args, &abi::MACHINE_ARGS, abi::MACHINE_CLOBBERS.bits());
         self.extra_stack = self.extra_stack.max(8);
-        self.a.machine(op, n);
+        self.a.privileged(op, n);
         self.bury_args(&args);
         self.define(result, Reg::RAX);
     }

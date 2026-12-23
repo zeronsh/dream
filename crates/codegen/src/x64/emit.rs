@@ -6,7 +6,7 @@ use crate::x64::timing::{USED, feature};
 use crate::x64::wide::has_masks;
 use dream_base::Span;
 use dream_cpu::Feature;
-use dream_ir::{GlobalId, MachineOp, Sym, TrapCode};
+use dream_ir::{GlobalId, PrivilegedOp, Sym, TrapCode};
 use dream_x64::abi::Reg;
 use dream_x64::asm::{self, Alu, Asm, Bls, Cond, L, Label, Masking, Mem, Rm, Shift, Sz, Tail, Un1, Vop, vop};
 use dream_x64::obj::{Code, RelocTarget};
@@ -439,7 +439,7 @@ impl Emit<X64> for Emitter<'_> {
             }
             Privileged => {
                 self.extra_stack = self.extra_stack.max(8);
-                self.asm.machine(MachineOp::ALL[i.sub as usize], i.imm as u32);
+                self.asm.privileged(PrivilegedOp::ALL[i.sub as usize], i.imm as u32);
             }
             Xchg => {
                 self.tied(i);

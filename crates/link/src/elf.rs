@@ -8,7 +8,7 @@ use dream_obj::{Arch, Form};
 const SMALLEST_PAGE: u64 = 4 << 10;
 const BASE_ADDRESS: u64 = 0x40_0000;
 pub const EHDR_SIZE: u64 = 64;
-const PHDR_SIZE: u64 = 56;
+pub const PHDR_SIZE: u64 = 56;
 pub const SHDR_SIZE: usize = 64;
 pub const SYMBOL_SIZE: usize = 24;
 
@@ -26,37 +26,37 @@ pub struct Section {
     pub entry_size: u64,
 }
 
-struct Segment {
-    kind: u32,
-    flags: u32,
-    offset: u64,
-    address: u64,
-    file_size: u64,
-    memory_size: u64,
-    align: u64,
+pub struct Segment {
+    pub kind: u32,
+    pub flags: u32,
+    pub offset: u64,
+    pub address: u64,
+    pub file_size: u64,
+    pub memory_size: u64,
+    pub align: u64,
 }
 
-const ET_EXEC: u16 = 2;
+pub const ET_EXEC: u16 = 2;
 const ET_DYN: u16 = 3;
-const PT_LOAD: u32 = 1;
+pub const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
 const PT_INTERP: u32 = 3;
 const PT_PHDR: u32 = 6;
 const PT_TLS: u32 = 7;
 const PT_GNU_RELRO: u32 = 0x6474_e552;
 const PT_GNU_STACK: u32 = 0x6474_e551;
-const PF_X: u32 = 1;
-const PF_W: u32 = 2;
-const PF_R: u32 = 4;
-const SHT_PROGBITS: u32 = 1;
-const SHT_SYMTAB: u32 = 2;
-const SHT_STRTAB: u32 = 3;
+pub const PF_X: u32 = 1;
+pub const PF_W: u32 = 2;
+pub const PF_R: u32 = 4;
+pub const SHT_PROGBITS: u32 = 1;
+pub const SHT_SYMTAB: u32 = 2;
+pub const SHT_STRTAB: u32 = 3;
 const SHT_DYNAMIC: u32 = 6;
-const SHT_NOBITS: u32 = 8;
-const SHF_WRITE: u64 = 1;
-const SHF_ALLOC: u64 = 2;
-const SHF_EXEC: u64 = 4;
-const STT_FUNC: u8 = 2;
+pub const SHT_NOBITS: u32 = 8;
+pub const SHF_WRITE: u64 = 1;
+pub const SHF_ALLOC: u64 = 2;
+pub const SHF_EXEC: u64 = 4;
+pub const STT_FUNC: u8 = 2;
 const STATIC_SEGMENTS: usize = 4;
 
 pub fn put_ehdr(out: &mut Vec<u8>, kind: u16, machine: u16, entry: u64, segments: usize, sections: usize, section_table: u64) {
@@ -69,7 +69,7 @@ pub fn put_ehdr(out: &mut Vec<u8>, kind: u16, machine: u16, entry: u64, segments
     out.extend([EHDR_SIZE as u16, PHDR_SIZE as u16, segments as u16, SHDR_SIZE as u16, sections as u16, names as u16].map(u16::to_le_bytes).concat());
 }
 
-fn put_phdr(out: &mut Vec<u8>, s: &Segment) {
+pub fn put_phdr(out: &mut Vec<u8>, s: &Segment) {
     out.extend([s.kind, s.flags].map(u32::to_le_bytes).concat());
     out.extend([s.offset, s.address, s.address, s.file_size, s.memory_size, s.align].map(u64::to_le_bytes).concat());
 }
@@ -89,12 +89,12 @@ pub fn put_symbol(out: &mut [u8], name: u32, kind: u8, section: u16, value: u64,
     out[16..24].copy_from_slice(&size.to_le_bytes());
 }
 
-struct FileLayout {
-    next: u64,
-    sections: Vec<Section>,
+pub struct FileLayout {
+    pub next: u64,
+    pub sections: Vec<Section>,
 }
 impl FileLayout {
-    fn add(&mut self, s: Section) -> u64 {
+    pub fn add(&mut self, s: Section) -> u64 {
         let offset = self.next.next_multiple_of(s.align.max(1));
         if s.kind != SHT_NOBITS {
             self.next = offset + s.size;
@@ -136,7 +136,7 @@ fn next_segment(page: u64, address_end: u64, offset: u64) -> u64 {
 
 const SIZE_OF_THREAD_SLOT: u64 = 8;
 const JUMP_THROUGH_SLOT: [u8; 2] = [0xff, 0x25];
-const DEBUG_SECTIONS: [&str; 4] = [".debug_line", ".debug_frame", ".debug_abbrev", ".debug_info"];
+pub const DEBUG_SECTIONS: [&str; 4] = [".debug_line", ".debug_frame", ".debug_abbrev", ".debug_info"];
 
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     let machine = machine(p.target.arch);

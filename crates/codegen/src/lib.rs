@@ -13,6 +13,7 @@ mod live;
 mod machine;
 mod magic;
 mod mir;
+mod plain;
 mod resolve;
 mod rodata;
 mod sched;
@@ -54,6 +55,13 @@ impl<'a> Ctx<'a> {
     }
     pub fn for_target(target: Target) -> Self {
         Ctx { cpu: target.baseline(), target, ..Ctx::default() }
+    }
+}
+
+pub fn vectors_of(arch: Arch) -> u64 {
+    match arch {
+        Arch::A64 => dream_a64::abi::VECTORS.0,
+        _ => dream_x64::RegSet::VECTORS.0 | dream_x64::RegSet::MASKS.0,
     }
 }
 
@@ -113,6 +121,8 @@ where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
     let wide = M::wide(f, cx.cpu);
+    let in_words = f.attrs.scalar.then(|| plain::in_words(f)).flatten();
+    let f = in_words.as_ref().unwrap_or(f);
     let expanded = M::expand(f, cx.cpu);
     let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), wide, cx);
     M::share(&mut f);

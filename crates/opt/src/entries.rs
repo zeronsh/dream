@@ -38,7 +38,7 @@ fn run(body: &mut Body) -> Change {
             match &f.insts[i].op {
                 Inst::ThreadPtr => threads += 1,
                 Inst::Call(Callee::Func(g), _) if Template::is_name(&decls[*g].name) => {}
-                Inst::Call(..) | Inst::Syscall(_) | Inst::Machine(..) | Inst::SwitchStack { .. } => return Change::None,
+                Inst::Call(..) | Inst::Syscall(_) | Inst::Privileged(..) | Inst::SwitchStack { .. } => return Change::None,
                 op if op.may_trap() && !may_trap => return Change::None,
                 _ => {}
             }

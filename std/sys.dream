@@ -1,9 +1,11 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, int_to_ptr, on_arm, on_ios,
-    on_libc, on_macos, on_wasm, on_web, on_windows, ptr_set, publish, slice_ptr, switch_stack,
-    syscall, thread_ptr
+    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, int_to_ptr, on_arm, on_bare,
+    on_ios, on_libc, on_macos, on_wasm, on_web, on_windows, ptr_set, publish, slice_ptr,
+    switch_stack, syscall, thread_ptr
 }
+use std.bare
 use std.memory.{aligned, aligned_to, inside, lasting, mine, owned, ready}
+use std.paging
 use std.room.Space
 use std.vdso.{core_here, read_clock}
 use std.wasi
@@ -171,6 +173,7 @@ fn number_on_arm(number: usize) -> usize {
 pub fn linux(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize {
     if on_windows() { return NOT_SUPPORTED }
     if on_web() { return wasm.lacks_call() }
+    if on_bare() { return NOT_OFFERED }
     if on_wasm() { return wasi.call(number, a, b, c, d, e, f) }
     if on_arm() {
         syscall(number_on_arm(number), a, b, c, d, e, f)
@@ -240,7 +243,7 @@ pub fn too_long() -> isize {
 pub fn guard_bytes() -> usize {
     if on_windows() { return 4096 }
     if on_wasm() { return 64 }
-    if on_arm() { 65536 } else { 4096 }
+    if on_arm() && !on_bare() { 65536 } else { 4096 }
 }
 
 pub const PATIENCE_WORD: usize = 220
@@ -260,6 +263,7 @@ pub fn cycles() -> u64 {
 
 @inline
 pub fn end_process(code: usize) -> isize {
+    if on_bare() { bare.halt_for_ever() }
     if on_wasm() { return wasm.end_process(code) }
     if on_windows() { return windows.end_process(code) }
     if on_macos() {
@@ -284,6 +288,7 @@ pub fn read(fd: usize, at: usize, len: usize) -> isize {
 
 @inline
 pub fn write(fd: usize, at: usize, len: usize) -> isize {
+    if on_bare() { return len as isize }
     if on_wasm() { return wasm.write(fd, at, len) }
     if on_windows() { return windows.write(fd, at, len) }
     if on_macos() {
@@ -418,7 +423,7 @@ pub fn map_private(bytes: usize) -> isize
             mine(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
 {
-    if on_wasm() { return wasm.map(bytes, true) }
+    if on_wasm() || on_bare() { return wasm.map(bytes, true) }
     if on_windows() { return windows.map_private(bytes) }
     map(bytes, READ_WRITE, 0x22, 0x1002, NO_FILE)
 }
@@ -431,7 +436,7 @@ pub fn map_shared(bytes: usize) -> isize
             mine(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
 {
-    if on_wasm() { return wasm.map(bytes, true) }
+    if on_wasm() || on_bare() { return wasm.map(bytes, true) }
     if on_windows() { return windows.map_private(bytes) }
     map(bytes, READ_WRITE, 0x21, 0x1001, NO_FILE)
 }
@@ -441,7 +446,7 @@ pub fn share_file(bytes: usize, fd: usize) -> isize { map(bytes, READ_WRITE, 1, 
 
 @inline
 pub fn map_reserved(bytes: usize) -> isize {
-    if on_wasm() { return wasm.map(bytes, true) }
+    if on_wasm() || on_bare() { return wasm.map(bytes, true) }
     if on_windows() { return windows.map_reserved(bytes) }
     map(bytes, READ_WRITE, 0x4022, 0x1042, NO_FILE)
 }
@@ -474,7 +479,8 @@ pub fn unmap_file(at: usize, bytes: usize) -> isize
 pub fn unmap(at: usize, bytes: usize) -> isize
     requires mine(int_to_ptr<u8>(at), bytes)
 {
-    if on_wasm() { return wasm.unmap(at, bytes) }
+    if on_bare() { paging.set(at, paging.whole(bytes), Data) }
+    if on_wasm() || on_bare() { return wasm.unmap(at, bytes) }
     if on_windows() { return windows.unmap(at, bytes) }
     if on_macos() {
         short(c_call("munmap", at, bytes, 0, 0, 0, 0))
@@ -542,6 +548,10 @@ code:
 @inline
 pub fn forbid(at: usize, bytes: usize) -> isize {
     if on_wasm() { return 0 }
+    if on_bare() {
+        paging.set(at, bytes, Nothing)
+        return 0
+    }
     if on_windows() { return windows.forbid(at, bytes) }
     if on_macos() {
         short(c_call("mprotect", at, bytes, 0, 0, 0, 0))
@@ -552,7 +562,7 @@ pub fn forbid(at: usize, bytes: usize) -> isize {
 
 @inline
 pub fn forget_pages(at: usize, bytes: usize) {
-    if on_wasm() { return }
+    if on_wasm() || on_bare() { return }
     let (at, bytes) = whole_pages(at, bytes)
     if bytes == 0 { return }
     if on_windows() {
@@ -566,7 +576,7 @@ pub fn forget_pages(at: usize, bytes: usize) {
 
 @inline
 pub fn lend_pages(at: usize, bytes: usize) {
-    if on_wasm() { return }
+    if on_wasm() || on_bare() { return }
     if on_windows() { return }
     let (at, bytes) = whole_pages(at, bytes)
     if bytes == 0 { return }
@@ -579,7 +589,7 @@ pub fn lend_pages(at: usize, bytes: usize) {
 
 @inline
 pub fn choose_pages(at: usize, bytes: usize, large: bool) {
-    if on_wasm() { return }
+    if on_wasm() || on_bare() { return }
     if on_windows() { return }
     if !on_macos() { linux(28, at, bytes, if large { 14 } else { 15 }, 0, 0, 0) }
 }
@@ -593,7 +603,7 @@ pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
             mine(int_to_ptr<u8>(result as usize), new) &&
             ready(int_to_ptr<u8>(result as usize), new)
 {
-    if on_wasm() { return wasm.move_mapping(at, old, new) }
+    if on_wasm() || on_bare() { return wasm.move_mapping(at, old, new) }
     if on_windows() { return windows.move_mapping(at, old, new) }
     if on_macos() { move_by_copying(at, old, new) } else { linux(25, at, old, new, 1, 0, 0) }
 }
@@ -665,7 +675,7 @@ pub fn limit_work(seconds: usize, asleep: usize) {
 }
 
 pub fn processors() -> usize {
-    if on_wasm() { return 1 }
+    if on_wasm() || on_bare() { return 1 }
     if on_windows() { return windows.processors() }
     if on_macos() { return max(short(c_call("sysconf", 58, 0, 0, 0, 0, 0)), 1) as usize }
     var mask = [0u64; 128]
@@ -679,7 +689,7 @@ pub fn processors() -> usize {
 @inline
 pub fn core() -> usize {
     if on_windows() { return windows.core() }
-    if on_wasm() { return 0 }
+    if on_wasm() || on_bare() { return 0 }
     if !on_macos() { return core_here() }
     var number = 0u64
     let into = addr_of_mut(mut number)
@@ -688,6 +698,7 @@ pub fn core() -> usize {
 }
 
 pub fn wait_on(at: usize, expected: u32) {
+    if on_bare() { bare.wait_for_nothing() }
     if on_wasm() { return }
     if on_windows() { return windows.wait_on(at, expected) }
     if on_macos() {
@@ -704,6 +715,7 @@ pub fn wait_on_for(at: usize, expected: u32, nanos: u64) {
 }
 
 pub fn wait_among(at: usize, expected: u32, nanos: u64, processes: bool) {
+    if on_bare() { bare.wait_for_nothing() }
     if on_wasm() { return }
     if on_windows() {
         return if processes {
@@ -738,7 +750,7 @@ pub fn wake(at: usize, count: usize) { wake_among(at, count, false) }
 
 @inline
 pub fn wake_among(at: usize, count: usize, processes: bool) {
-    if on_wasm() { return }
+    if on_wasm() || on_bare() { return }
     if on_windows() { return windows.wake(at, count) }
     if on_macos() {
         let whom = if processes { 1usize } else { 0 }
@@ -784,8 +796,8 @@ fn nanos_on_macos(which: Clocks) -> u64 {
 
 @inline
 pub fn clock(which: Clocks) -> (i64, u32) {
-    if on_wasm() {
-        let now = wasm.nanos(which is Wall | RecentWall)
+    if on_wasm() || on_bare() {
+        let now = if on_bare() { bare.now() } else { wasm.nanos(which is Wall | RecentWall) }
         return ((now / 1_000_000_000) as i64, (now % 1_000_000_000) as u32)
     }
     if on_windows() {
@@ -817,6 +829,7 @@ pub fn clock(which: Clocks) -> (i64, u32) {
 
 @inline
 pub fn nanos(which: Clocks) -> u64 {
+    if on_bare() { return bare.now() }
     if on_wasm() { return wasm.nanos(which is Wall | RecentWall) }
     if on_windows() && which is Steady { return windows.steady_nanos() }
     if on_windows() && which is RecentSteady { return windows.recent_nanos() }
@@ -859,6 +872,7 @@ pub fn end_thread() -> usize {
 pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: usize) -> bool
     requires aligned<usize>(block) && lasting(int_to_ptr<usize>(block), 256)
 {
+    if on_bare() { return false }
     if on_wasm() { return false }
     if on_windows() { return windows.start_thread(bytes, block, code, arg) }
     let starter = thread_ptr().add(13).load()

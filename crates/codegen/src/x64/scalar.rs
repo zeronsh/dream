@@ -104,7 +104,7 @@ impl Isel<'_, X64> {
             Addr { base, index, scale, disp } => self.addr(r, base, index, scale, disp),
             Call(callee, args) => self.call_inst(i, callee, args),
             Syscall(l) => self.syscall(r, l),
-            Machine(op, n, a, b) => self.privileged(op, n, [a, b], r),
+            Privileged(op, n, a, b) => self.privileged(op, n, [a, b], r),
             BlackBox(a) => {
                 for k in 0..self.parts_of(self.ty(a)) {
                     let d = self.part(r, k);
@@ -2039,7 +2039,7 @@ impl Isel<'_, X64> {
         self.checked(o, a, b, d)
     }
 
-    fn privileged(&mut self, op: MachineOp, n: u32, args: [Value; 2], r: Value) {
+    fn privileged(&mut self, op: PrivilegedOp, n: u32, args: [Value; 2], r: Value) {
         let mut uses = vec![];
         for (v, p) in args.into_iter().zip(dream_x64::abi::MACHINE_ARGS).take(op.takes()) {
             let x = self.reg(v);

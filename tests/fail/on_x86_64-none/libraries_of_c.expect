@@ -1,0 +1,8 @@
+error[E0261]: `main` cannot need `Foreign`: without a system there are no libraries of C, `asm fn` holds instructions of the processor
+ --> tests/fail/on_x86_64-none/libraries_of_c.dream:9:4
+  |
+9 | fn main()
+  |    ^^^^
+  = `provide` a handler for `Foreign` inside `main`, or build for another target
+
+1 error; `dream explain E0261` tells more

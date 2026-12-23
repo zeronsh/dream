@@ -13,6 +13,7 @@ pub enum Os {
     Windows,
     Web,
     Wasi,
+    None,
 }
 impl Os {
     pub fn is_apple(self) -> bool {
@@ -43,6 +44,24 @@ const PROC: (&str, &str) = ("Proc", "WebAssembly starts no processes");
 const SIGNALS: (&str, &str) = ("Signals", "WebAssembly has no signals");
 const USERS: (&str, &str) = ("Users", "WebAssembly knows no users");
 const CHANGES: (&str, &str) = ("Changes", "nobody tells WebAssembly about changed files");
+const WITHOUT_SYSTEM: &[(&str, &str)] = &[
+    ("Alloc", "without a system the program gives the memory, `provide Alloc = Heap {}` takes it from what `std.bare.lend_all` finds"),
+    ("Io", "without a system the program provides it, `provide Io = TaskIo.new()` waits with what `std.bare.keep_time` was given"),
+    ("Fs", "without a system there are no files"),
+    ("Net", "without a system there are no connections"),
+    ("In", "without a system there is no standard input"),
+    ("Out", "without a system there is no standard output, the program writes to a device of its own"),
+    ("Err", "without a system there is no standard error, the program writes to a device of its own"),
+    ("Env", "without a system there are no variables of an environment"),
+    ("Clock", "without a system the program reads a clock of its own"),
+    ("Rand", "without a system nobody gives random numbers, the program provides a source of its own"),
+    ("Proc", "without a system there are no processes"),
+    ("Signals", "without a system there are no signals"),
+    ("Users", "without a system there are no users"),
+    ("Foreign", "without a system there are no libraries of C, `asm fn` holds instructions of the processor"),
+    ("Changes", "without a system nobody tells about changed files"),
+    ("screen.Screen", "without a system there are no windows"),
+];
 
 impl Target {
     pub const X64_LINUX: Target = Target { arch: Arch::X64, os: Os::Linux, form: Form::Static, moves_tasks: false };
@@ -53,8 +72,10 @@ impl Target {
     pub const X64_WINDOWS: Target = Target { arch: Arch::X64, os: Os::Windows, form: Form::Static, moves_tasks: false };
     pub const WASM32_WEB: Target = Target { arch: Arch::Wasm32, os: Os::Web, form: Form::Static, moves_tasks: false };
     pub const WASM32_WASI: Target = Target { arch: Arch::Wasm32, os: Os::Wasi, form: Form::Static, moves_tasks: false };
+    pub const X64_NONE: Target = Target { arch: Arch::X64, os: Os::None, form: Form::Static, moves_tasks: false };
+    pub const A64_NONE: Target = Target { arch: Arch::A64, os: Os::None, form: Form::Static, moves_tasks: false };
     pub const MACHINES: [Target; 6] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR];
-    pub const ALL: [Target; 8] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::WASM32_WEB, Target::WASM32_WASI];
+    pub const ALL: [Target; 10] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::WASM32_WEB, Target::WASM32_WASI, Target::X64_NONE, Target::A64_NONE];
 
     pub const fn host() -> Target {
         Target {
@@ -89,6 +110,7 @@ impl Target {
             ],
             Os::Wasi => &[("Net", "WASI preview 1 opens no connections"), PROC, SIGNALS, USERS, CHANGES, ("screen.Screen", "WASI has no windows")],
             Os::Ios => &[("screen.Screen", "std has windows of macOS, Linux and Windows, an app for iOS calls UIKit through `std.objc`")],
+            Os::None => WITHOUT_SYSTEM,
             _ => &[],
         }
     }
@@ -97,6 +119,9 @@ impl Target {
     }
     pub const fn can_move_tasks(self) -> bool {
         matches!((self.arch, self.os), (Arch::X64 | Arch::A64, Os::Linux) | (Arch::A64, Os::MacOs))
+    }
+    pub const fn is_bare(self) -> bool {
+        matches!(self.os, Os::None)
     }
     pub const fn is_wasm(self) -> bool {
         matches!(self.arch, Arch::Wasm32)
@@ -108,7 +133,7 @@ impl Target {
         self.arch == Arch::A64 || self.form != Form::Library
     }
     pub fn has_libc(self) -> bool {
-        !self.is_wasm() && (self.os != Os::Linux || self.form != Form::Static)
+        !self.is_wasm() && !self.is_bare() && (self.os != Os::Linux || self.form != Form::Static)
     }
     pub fn calls_through_slots(self) -> bool {
         self.os == Os::Windows
@@ -137,6 +162,8 @@ impl Target {
             (Arch::A64, Os::Ios) => "aarch64-ios",
             (Arch::A64, Os::IosSimulator) => "aarch64-ios-sim",
             (Arch::A64, Os::Windows) => "aarch64-windows",
+            (Arch::X64, Os::None) => "x86_64-none",
+            (Arch::A64, Os::None) => "aarch64-none",
             (Arch::Wasm32, Os::Wasi) => "wasm32-wasi",
             (Arch::Wasm32, _) => "wasm32-web",
             (_, Os::Web | Os::Wasi) => "unknown",

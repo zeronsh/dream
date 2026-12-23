@@ -1,0 +1,39 @@
+@trusted
+
+use serial.{power_off, say, say_panic}
+use std.bare.Image
+use std.cpu.on_arm
+
+const IMAGE: Image = Image { panic: say_panic }
+
+asm x64 fn product_x64(a: u64 in rax, b: u64) -> (low: u64 in rax, high: u64 in rdx)
+    pure
+{
+    mul b
+}
+
+asm arm64 fn product_arm(a: u64, b: u64) -> (low: u64, high: u64)
+    pure
+{
+    mul low, a, b
+    umulh high, a, b
+}
+
+fn product(a: u64, b: u64) -> (u64, u64) {
+    if on_arm() { product_arm(a, b) } else { product_x64(a, b) }
+}
+
+foreign let count: u64 = 40
+@align(4096)
+foreign let table: [u32; 1024] = [0; 1024]
+
+foreign let names: [str; 2] = ["one", "two"]
+
+fn main() {
+    let (low, high) = product(u64.MAX, 10)
+    say("{low} {high}")
+    count().store(count().load() + 2)
+    table().cast<u32>().add(1023).store(7)
+    say("{count().load()} {table().load()[1023]} {table().address() % 4096} {names().load()[1]}")
+    power_off()
+}

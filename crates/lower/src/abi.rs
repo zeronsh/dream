@@ -242,6 +242,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                 },
                 cold: sig.cold,
                 newer: sig.newer,
+                scalar: sig.scalar,
                 grows: if k.def == cx.lang.vec_grow_for && needs.iter().all(|n| cx.is_arena(n.1)) { cx.layout(k.args[0]).size.min(u32::MAX as u64) as u32 } else { 0 },
                 laws: crate::laws::of(cx, k),
                 export: k.def == cx.lang.rt_trapped,
@@ -256,7 +257,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let locals = &cx.bodies.body(k.def).unwrap().locals;
             let steady = &cx.info(k.def).steady;
             params.extend(c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, k.args), role(locals[p.local].ty, steady.contains(p.local.0 as usize)))));
-            let attrs = FuncAttrs { inline: Inline::Auto, newer: cx.p.fns.get(&k.def).is_some_and(|s| s.newer), ..FuncAttrs::default() };
+            let attrs = FuncAttrs { inline: Inline::Auto, newer: cx.p.fns.get(&k.def).is_some_and(|s| s.newer), scalar: cx.p.fns.get(&k.def).is_some_and(|s| s.scalar), ..FuncAttrs::default() };
             build(cx, Shape { params: &params, ret: cx.mono_in_closure(k.def, id, c.ret, k.args), errs: Ty::error_set(&closure_errors(cx, env)), needs: &[] }, attrs)
         }
         Part::OwnedCode(id) => {
@@ -264,6 +265,12 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let locals = &cx.bodies.body(k.def).unwrap().locals;
             let params: Vec<_> = c.params.iter().map(|p| (p.mode, cx.mono_in_closure(k.def, id, locals[p.local].ty, k.args))).collect();
             owned(cx, &params, cx.mono_in_closure(k.def, id, c.ret, k.args), &flat_errors(cx, &c.fails, k.args))
+        }
+        Part::Interrupt { line, .. } | Part::Interrupted { line, .. } => {
+            let is_entry = matches!(k.part, Part::Interrupt { .. });
+            let params = vec![(Mode::Read, Ty::USIZE, Role::Plain); 1 + (cx.opts.target.arch == dream_obj::Arch::X64 && dream_ir::gets_code_on_x86(line)) as usize];
+            let attrs = FuncAttrs { inline: Inline::Never, export: true, ..FuncAttrs::default() };
+            build_as(cx, Shape { params: &params, ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs, if is_entry { Conv::Interrupt } else { Conv::Dream })
         }
         Part::Disposal(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[cx.heap_record()] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
         Part::ItemCode => {

@@ -1,0 +1,10 @@
+error[E0504]: the closure's result would point into `bytes`, which ends here
+  --> tests/fail/on_x86_64-none/values.dream:12:40
+   |
+12 |     let kept = held.change(|mut bytes| bytes[..])
+   |                                 -----  ^^^^^^^^^
+   |                                 |
+   |                                 local variable
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+1 error; `dream explain E0504` tells more

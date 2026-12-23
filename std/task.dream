@@ -1,9 +1,11 @@
 use std.memory.{lasting, lent}
 use std.intrinsics.{
     addr_of, addr_of_mut, blank, by_cores, call_addr, call_code, crosses_cores, cycle_count,
-    fn_addr, int_to_ptr, pause as hold_on, publish, size_of, slice_ptr, on_arm, on_cores, on_libc,
-    on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere
+    fn_addr, int_to_ptr, pause as hold_on, publish, size_of, slice_ptr, on_arm, on_bare, on_cores,
+    on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr, unlikely,
+    waits_elsewhere
 }
+use std.bare
 use std.cells.close_cells
 use std.dice.{has_order_at, next_number_at, order_at, rank_of, roll_at}
 use std.orders
@@ -196,6 +198,7 @@ struct Group {
 pub struct Loop {
     ready: Queue = Queue { first: 0, last: 0 }
     later: Queue = Queue { first: 0, last: 0 }
+    hearers: Queue = Queue { first: 0, last: 0 }
     streak: u32 = 0
     timers: usize = 0
     watches: usize = 0
@@ -554,6 +557,10 @@ impl Loop {
             if limit != 0 && !self.hear_page() { wasm.rest(limit) }
             return self.hear_page() || self.ready.first != 0
         }
+        if on_bare() {
+            if limit != 0 && !self.hear_bells() { bare.rest(limit) }
+            return self.hear_bells() || self.ready.first != 0
+        }
         if self.watching == 0 {
             if self.inbox == 0 {
                 var never = 0u32
@@ -611,6 +618,11 @@ impl Loop {
             }
             at = next
         }
+        any
+    }
+    fn hear_bells(mut self) -> bool {
+        let any = bare.has_rung()
+        if any { self.wake_all(addr_of_mut(mut self.hearers)) }
         any
     }
     fn hear_page(mut self) -> bool {
@@ -1621,6 +1633,21 @@ fn retire(at: usize)
         if size > LARGEST_KEPT { unmap_memory(f.peek().kept[i], size) }
     }
     work_on(l, |mut s| s.free_stack(f.peek().memory, f.peek().class))
+}
+
+@internal
+pub fn wait_for_ring()
+    needs Io
+    fails Cancelled
+{
+    Io.start()
+    stop_if_cancelled()?
+    let l = active_loop()
+    work_on(l, |mut s| { s.watching += 1 })
+    push_back(addr_of(l.place().hearers), this_task())
+    suspend()
+    work_on(l, |mut s| { s.watching -= 1 })
+    stop_if_cancelled()?
 }
 
 @internal

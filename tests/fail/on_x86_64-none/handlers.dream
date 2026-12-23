@@ -1,0 +1,14 @@
+use std.bare
+use std.bare.{Image, Panic}
+
+fn stop(p: Panic) -> never { bare.halt_for_ever() }
+
+const IMAGE: Image = Image { panic: stop }
+
+fn main() {
+    var count = 0
+    bare.interrupts(|mut lines| {
+        lines.on<32>(|| { count += 1 })
+        count += 1
+    })
+}

@@ -426,7 +426,7 @@ impl Memory<'_> {
             }
             Inst::Call(c, l) => return self.call(c, l),
             Inst::Check(..) | Inst::Ck(..) => Event::Barrier,
-            Inst::Load(..) | Inst::Store(..) | Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..) | Inst::Fence(_) | Inst::Syscall(_) | Inst::Machine(..) | Inst::SwitchStack { .. } => {
+            Inst::Load(..) | Inst::Store(..) | Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..) | Inst::Fence(_) | Inst::Syscall(_) | Inst::Privileged(..) | Inst::SwitchStack { .. } => {
                 let published = matches!(op, Inst::Fence(_));
                 let mut used = vec![];
                 self.f.operands(&op, |v| used.push(v));

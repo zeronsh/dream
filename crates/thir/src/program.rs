@@ -288,6 +288,7 @@ pub struct FnSig {
     pub cold: bool,
     pub folded: bool,
     pub newer: bool,
+    pub scalar: bool,
     pub callbacks: Callbacks,
     pub keeps: bool,
     pub empties: bool,
@@ -558,6 +559,14 @@ impl Program {
     }
     pub fn is_trusted(&self, d: DefId) -> bool {
         self.defs[self.module_of(d)].trusted
+    }
+    pub fn image(&self) -> Option<DefId> {
+        let module = self.defs[self.main?].parent;
+        let is_image = |d: &DefId| {
+            let def = &self.defs[*d];
+            def.parent == module && def.kind == DefKind::Const && matches!(self.consts.get(d).map(|t| t.kind()), Some(TyKind::Adt(t, _)) if self.is_named_in_std(t, "bare.Image"))
+        };
+        self.defs.ids().find(is_image)
     }
     pub fn is_named_in_std(&self, d: DefId, name: &str) -> bool {
         let path = self.path(d);

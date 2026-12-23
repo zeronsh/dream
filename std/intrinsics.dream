@@ -582,6 +582,17 @@ pub fn memory_grow(pages: usize) -> usize
 @intrinsic("memory_size")
 pub fn memory_size() -> usize
 
+@intrinsic("on_bare")
+pub fn on_bare() -> bool
+
+@raw
+@intrinsic("privileged")
+pub fn privileged(name: str, number: u32, a: usize, b: usize) -> usize
+    requires agreed()
+
+@intrinsic("interrupt_addr")
+pub fn interrupt_addr<F>(run: F, line: u32) -> usize
+
 @intrinsic("host_call")
 pub fn host_call<A, R>(name: str, args: A) -> R
     requires agreed()

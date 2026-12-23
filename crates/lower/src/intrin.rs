@@ -208,6 +208,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ForeignEntry => return self.entry_of_c(args[0]),
             I::ForeignClosure => return self.entry_of_closure(args[0], args[1]),
             I::HostCall => return self.call_host(args, l),
+            I::Privileged => return self.privileged(args, l),
+            I::InterruptAddr => return self.entry_of_interrupt(args, l),
             I::MemoryGrow | I::MemorySize => return self.ask_engine(op, args, l),
             I::WindowsCall | I::WindowsCallAt => return self.call_windows(op, args, l),
             I::BlackBox if !l.ssa || l.n() != 1 => {
@@ -535,7 +537,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 const NO_SUCH_CALL_ON_MACOS: i64 = -78;
                 self.b.iconst(ty, NO_SUCH_CALL_ON_MACOS)
             }
-            I::Syscall if self.cx.opts.target.os == Os::Windows => {
+            I::Syscall if matches!(self.cx.opts.target.os, Os::Windows | Os::None) => {
                 const NO_SUCH_CALL: i64 = -38;
                 self.b.iconst(ty, NO_SUCH_CALL)
             }
@@ -559,7 +561,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = self.cx.target_of(self.frames[self.fr].def).form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OnMacos | I::OnIos | I::OnArm | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores => {
+            I::OnMacos | I::OnIos | I::OnArm | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores | I::OnBare => {
                 let target = self.cx.target_of(self.frames[self.fr].def);
                 let is = match op {
                     I::OnMacos => target.os.is_apple(),
@@ -569,6 +571,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     I::OnWeb => target.os == Os::Web,
                     I::OnCores => target.moves_tasks,
                     I::OnX64 => target.arch == Arch::X64 && !target.is_wasm(),
+                    I::OnBare => target.is_bare(),
                     _ => target.arch == Arch::A64,
                 };
                 self.b.iconst(Type::B1, is as i64)
@@ -690,7 +693,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::OrderNumber | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::Machine | I::MachinePure | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }
@@ -871,6 +874,54 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Extern(name, given.len() as u8), args: &[] });
         Place::Val(Vals::of(&self.b.call(dream_ir::Callee::Func(f), &given, &[Type::I64])))
     }
+    fn number_of(&mut self, e: ExprId) -> Option<i128> {
+        match self.kind(e) {
+            ExprKind::Const(d, args) => {
+                let args = self.mono_list(args);
+                self.cx.fold_const(d, args, 0)
+            }
+            _ => self.known_number(e),
+        }
+    }
+    fn privileged(&mut self, args: &[ExprId], l: Lay) -> Place {
+        let ExprKind::Str(name) = self.kind(args[0]) else {
+            self.unsupported("an instruction whose name is not written out");
+            return self.dead_place(l);
+        };
+        let (Some(op), Some(number)) = (dream_ir::PrivilegedOp::from_name(name.as_str()), self.number_of(args[1])) else {
+            self.unsupported("an instruction this compiler does not know");
+            return self.dead_place(l);
+        };
+        let arch = self.cx.opts.target.arch;
+        let is_known_here = if op.is_of_arm() { arch == Arch::A64 } else { arch == Arch::X64 };
+        if !is_known_here {
+            self.b.trap(TrapCode::Unreachable);
+            return self.dead_place(l);
+        }
+        let given: Vec<Value> = args[2..].iter().map(|a| self.value(*a)[0]).collect();
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let r = self.b.ins(Inst::Privileged(op, number as u32, given[0], given[1]));
+        Place::Val(Vals::of(&[r]))
+    }
+    fn entry_of_interrupt(&mut self, args: &[ExprId], l: Lay) -> Place {
+        let Some(line) = self.number_of(args[1]).and_then(|n| u32::try_from(n).ok()) else {
+            self.unsupported("the entry of an interrupt whose number is not written out");
+            return self.dead_place(l);
+        };
+        if !self.cx.opts.target.is_bare() {
+            self.b.trap(TrapCode::Unreachable);
+            return self.dead_place(l);
+        }
+        let Some(InstKey { def, part: Part::OwnedCode(closure), args }) = self.callback(args[0]) else { return self.dead_place(l) };
+        if self.b.dead() {
+            return self.dead_place(l);
+        }
+        let (entry, _) = self.cx.inst(InstKey { def, part: Part::Interrupt { closure, line }, args });
+        let p = self.b.ins(Inst::FuncAddr(entry));
+        Place::Val(Vals::of(&[self.b.number_of(p)]))
+    }
     fn call_host(&mut self, args: &[ExprId], l: Lay) -> Place {
         if self.cx.opts.target.arch != Arch::Wasm32 {
             self.b.trap(TrapCode::Unreachable);
@@ -947,17 +998,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let args = self.mono_list(args);
             return self.address_of(op, self.cx.whole(def, args));
         }
+        match self.callback(f) {
+            Some(key) => self.address_of(op, key),
+            None => self.dead_place(l),
+        }
+    }
+    fn callback(&mut self, f: ExprId) -> Option<InstKey> {
         let ty = self.type_of(f);
         let TyKind::Closure(def, id, args) = ty.kind() else {
             self.unsupported("the address of this kind of function");
-            return self.dead_place(l);
+            return None;
         };
         let body = self.cx.bodies.body(def).unwrap();
         if !body.closures[ClosureId(id)].params.is_empty() {
             self.unsupported("the address of a callback with parameters");
-            return self.dead_place(l);
+            return None;
         }
-        self.address_of(op, InstKey { def, part: Part::OwnedCode(id), args })
+        Some(InstKey { def, part: Part::OwnedCode(id), args })
     }
     fn address_of(&mut self, op: Intrinsic, key: InstKey) -> Place {
         if self.b.dead() {

@@ -1,0 +1,2 @@
+before
+panic: index out of bounds at tests/bare/index.dream:6:39

@@ -21,7 +21,7 @@ pub mod unswitch;
 use crate::pm::{Body, Change, Pass};
 use dream_base::FxHashSet;
 use dream_cpu::Cpu;
-use dream_ir::{Block, Function, Module};
+use dream_ir::{Function, Module};
 use known::Known;
 
 pub const EARLY: Pass = Pass { name: "loops-early", run: |b| with_loops(b, |b, k| early(&mut b.f, k, b.cx.m)) };
@@ -83,14 +83,17 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     c |= forms::run(f, k, m);
     c |= unswitch::run(f, k);
     c |= records::chunk(f, k, m, cpu);
-    if crate::vec::flags::widen(f, k, m, cpu) {
-        c = true;
-        canon::simplify(f, k);
+    let mut done = FxHashSet::default();
+    if !f.attrs.scalar {
+        if crate::vec::flags::widen(f, k, m, cpu) {
+            c = true;
+            canon::simplify(f, k);
+        }
+        c |= crate::vec::open_nests(f, k, m, cpu);
+        let nested = crate::vec::outer::run(f, k, m, cpu);
+        let v = crate::vec::run(f, k, m, cpu);
+        done = v.remainders.into_iter().chain(v.vector_headers).chain(nested.kept).collect();
     }
-    c |= crate::vec::open_nests(f, k, m, cpu);
-    let nested = crate::vec::outer::run(f, k, m, cpu);
-    let v = crate::vec::run(f, k, m, cpu);
-    let mut done: FxHashSet<Block> = v.remainders.into_iter().chain(v.vector_headers).chain(nested.kept).collect();
     c |= !done.is_empty();
     c |= canon::simplify(f, k);
     c |= records::branches(f, k, &done);

@@ -23,7 +23,7 @@ pub fn meaning(line: &str) -> &'static str {
 
 fn is_of_the_system(i: Intrinsic) -> bool {
     use Intrinsic::*;
-    matches!(i, Syscall | CCall | WindowsCall | WindowsCallAt | Foreign | ForeignWaits | ForeignVariadic | HostCall | CallSystem)
+    matches!(i, Syscall | Machine | CCall | WindowsCall | WindowsCallAt | Foreign | ForeignWaits | ForeignVariadic | HostCall | CallSystem)
 }
 
 struct Doors<'a> {

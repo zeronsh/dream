@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, host_call, int_to_ptr, memory_grow, memory_size, on_wasm, on_web, ptr_set,
-    size_of, slice_from_raw, slice_ptr, str_bytes, thread_ptr, trap
+    addr_of, addr_of_mut, host_call, int_to_ptr, memory_grow, memory_size, on_bare, on_wasm, on_web,
+    ptr_set, size_of, slice_from_raw, slice_ptr, str_bytes, thread_ptr, trap
 }
 use std.memory.{aligned_to, mine, ready}
 use std.rt.{c_bytes, is_testing, out_of_memory, panic, refuse, text_of_system, write_pending_output}
@@ -132,6 +132,7 @@ fn give(at: usize, bytes: usize, clean: usize) {
 }
 
 fn enlarge(bytes: usize) -> bool {
+    if on_bare() { return false }
     let here = memory_size()
     let needed = (bytes + PAGE - 1) / PAGE
     if here + needed > MOST_PAGES { return false }
@@ -205,7 +206,8 @@ fn grow_in_place(at: usize, more: usize) -> bool {
         cut_from(link, more, false)
         return true
     }
-    at + has == memory_size() * PAGE &&
+    !on_bare() &&
+        at + has == memory_size() * PAGE &&
         enlarge(more - has) &&
         link.load() == at &&
         run_at(at).peek().bytes >= more &&

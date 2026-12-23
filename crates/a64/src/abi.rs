@@ -81,6 +81,7 @@ pub const SAVED_PAIRS: [(Reg, Reg); 9] = [
     (Reg::v(14), Reg::v(15)),
 ];
 pub const CALLEE_SAVED_INTS: RegSet = RegSet(0x3ff << 19 | 1 << 29);
+pub const VECTORS: RegSet = RegSet(!0 << 32);
 pub const CALLEE_SAVED_LOW_HALVES: RegSet = RegSet(0xff << (32 + 8));
 pub const CALLER_SAVED: RegSet = RegSet(!(CALLEE_SAVED_INTS.0 | 1 << 18 | 1 << 31));
 pub const CHAINED: RegSet = RegSet(0xff << 19 | 1 << 28);

@@ -1,0 +1,12 @@
+use std.bare
+use std.bare.{Image, Panic}
+use std.paging.Mapped
+
+fn stop(p: Panic) -> never { bare.halt_for_ever() }
+
+const IMAGE: Image = Image { panic: stop }
+
+fn main() {
+    let room = Mapped.new(1 << 38, 4096)
+    let _ = room.bytes()[0]
+}

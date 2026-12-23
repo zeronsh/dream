@@ -1,0 +1,16 @@
+@trusted
+
+use serial.{say, say_panic}
+use std.bare.Image
+use std.intrinsics.{int_to_ptr, slice_ptr, volatile_store}
+
+const IMAGE: Image = Image { panic: say_panic }
+
+const TABLE: [u64; 4] = [1, 2, 3, 4]
+
+fn main() {
+    let table = TABLE[..]
+    say("{table[1]}")
+    volatile_store(int_to_ptr<u64>(slice_ptr(table).address()), 5)
+    say("{table[0]}")
+}

@@ -8,7 +8,7 @@ use crate::homes::Record;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{FxHashMap, IndexVec};
-use dream_ir::{BlockOp, FuncDecl, FuncId, Function, Sig, Sym, Type};
+use dream_ir::{BlockOp, FuncDecl, FuncId, Function, Mem, Sig, Sym, Type};
 use dream_obj::{AT_LOAD, AT_UNLOAD, OwnPlace};
 use dream_thir::reads::{Reads, separately};
 use dream_thir::*;
@@ -86,6 +86,8 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::Named => fx.b.trap(dream_ir::TrapCode::Unreachable),
         Part::Closure(id) => fx.closure(key, id, false),
         Part::OwnedCode(id) => fx.closure(key, id, true),
+        Part::Interrupt { closure, line } => fx.interrupt_entry(key, closure, line),
+        Part::Interrupted { closure, line } => fx.interrupted(key, closure, line),
         Part::Disposal(id) => fx.disposal(key, id),
         Part::ItemCode => fx.item_code(key),
         Part::Entry => fx.program_entry(false),
@@ -186,6 +188,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };
         let r = self.with_scratch(c.body, |s| s.eval_closure(c, dst));
         self.return_place(r);
+    }
+    fn interrupt_entry(&mut self, key: InstKey, closure: u32, line: u32) {
+        let (f, _) = self.cx.inst(InstKey { part: Part::Interrupted { closure, line }, ..key });
+        let given: Vec<dream_ir::Value> = (0..self.abi.params.len()).map(|i| self.b.param(i)).collect();
+        self.b.call(dream_ir::Callee::Func(f), &given, &[]);
+        self.b.ret(&[]);
+    }
+    fn interrupted(&mut self, key: InstKey, closure: u32, line: u32) {
+        let block = self.b.ins(dream_ir::Inst::ThreadPtr);
+        let word = Mem::natural(Type::I64);
+        let number = self.b.i64(line as i64);
+        self.b.store(number, block, self.b.word_at(dream_ir::INTERRUPT_WORDS as i32), word);
+        for i in 0..self.abi.params.len() {
+            let given = self.b.param(i);
+            self.b.store(given, block, self.b.word_at((dream_ir::INTERRUPT_WORDS + 1 + i) as i32), word);
+        }
+        let table = self.b.load(Type::PTR, block, self.b.word_at(dream_ir::HANDLERS_WORD as i32), Mem::natural(Type::PTR));
+        let env = self.b.load(Type::PTR, table, line as i32 * 8, Mem::natural(Type::PTR));
+        let (f, _) = self.cx.inst(InstKey { part: Part::OwnedCode(closure), ..key });
+        self.b.call(dream_ir::Callee::Func(f), &[env], &[]);
+        self.b.ret(&[]);
     }
     fn item_code(&mut self, key: InstKey) {
         self.bare_frame(key.def);
@@ -316,6 +339,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let main = self.cx.p.main.unwrap();
         self.bare_frame(main);
+        if self.cx.opts.target.is_bare() {
+            self.begin_without_system(main);
+        }
         let mut ops = vec![];
         let strs = self.lay(Ty::slice(Ty::STR));
         if !self.cx.p.sig(main).params.is_empty() {
@@ -339,6 +365,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         } else {
             self.forget_scopes(depth);
         }
+    }
+    fn begin_without_system(&mut self, main: DefId) {
+        let Some(image) = self.cx.p.image() else {
+            let msg = "a program without a system says how its image looks: `const IMAGE: Image = Image { .. }` stands beside `main`";
+            self.cx.diags.lock().unwrap().push(dream_base::Diag::error("E0910", self.cx.p.defs[main].span, msg).note("`Image` comes from `std.bare`; its field `panic` is the function that ends the program when it fails"));
+            return;
+        };
+        let l = self.lay(self.cx.p.consts[&image]);
+        let place = self.constant(image, &[], l);
+        let (word, unit) = (self.lay(Ty::USIZE), self.lay(Ty::UNIT));
+        let at = self.b.param(0);
+        let at = self.b.number_of(at);
+        let ops = vec![Operand { place: Place::Val(Vals::of(&[at])), lay: word, mode: Mode::Read }, Operand { place, lay: l, mode: Mode::Read }];
+        self.call_def(self.cx.lang.bare_begin, &[], ops, unit, None, 0);
     }
     fn tests_entry(&mut self, never: Lay) {
         self.bare_frame(self.cx.lang.run_tests);

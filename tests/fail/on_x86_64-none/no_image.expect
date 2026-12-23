@@ -1,0 +1,8 @@
+error[E0910]: a program without a system says how its image looks: `const IMAGE: Image = Image { .. }` stands beside `main`
+ --> tests/fail/on_x86_64-none/no_image.dream:1:4
+  |
+1 | fn main() {}
+  |    ^^^^
+  = `Image` comes from `std.bare`; its field `panic` is the function that ends the program when it fails
+
+1 error; `dream explain E0910` tells more

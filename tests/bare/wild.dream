@@ -1,0 +1,13 @@
+@trusted
+
+use serial.{say, say_panic}
+use std.bare.Image
+use std.intrinsics.{int_to_ptr, volatile_load}
+
+const IMAGE: Image = Image { panic: say_panic }
+
+fn main() {
+    say("before")
+    let at = 0x40_0000_0000usize
+    say("{volatile_load(int_to_ptr<u32>(at))}")
+}

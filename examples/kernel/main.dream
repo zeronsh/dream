@@ -1,0 +1,121 @@
+use answers.{Host, answer}
+use board.Board
+use pc
+use std.bare
+use std.bare.{Bell, Held, Image, Panic}
+use std.cpu.on_arm
+use std.paging.{Mapped, look_up}
+use std.task.{Cancelled, TaskIo}
+use std.time.{Duration, millis}
+use virt
+
+struct Serial {}
+
+impl Out for Serial {
+    fn print(mut self, text: str) { if on_arm() { virt.print(text) } else { pc.print(text) } }
+}
+
+fn say_panic(p: Panic) -> never {
+    provide Out = Serial {}
+    Out.println("")
+    match p.place {
+        Some(at) => Out.println("panic: {p.text} at {at.file}:{at.line}:{at.column}")
+        None => Out.println("panic: {p.text} in the code at 0x{p.code_at:x}")
+    }
+    power_off()
+}
+
+fn power_off() -> never { if on_arm() { virt.power_off() } else { pc.power_off() } }
+
+const IMAGE: Image = Image { panic: say_panic }
+
+struct Counts {
+    ticks: u32
+    packets: u32
+}
+
+fn count_slowly(name: str, wait: Duration)
+    needs Io, Out
+    fails Cancelled
+{
+    for i in 1..4 {
+        Io.sleep(wait)?
+        Out.println("{name} {i}")
+    }
+}
+
+fn count_up(mut bytes: [u8]) { for i in 0..bytes.len { bytes[i] = i as u8 } }
+
+fn map_memory()
+    needs Alloc, Out
+{
+    const AT: usize = 1 << 38
+    var memory = Mapped.new(AT, 65536)
+    count_up(mut memory.bytes_mut())
+    let sum = memory.bytes().iter().map(|b| b as u64).sum()
+    Out.println("64 KiB at 0x{AT:x}, sum {sum}, mapped {look_up(AT) is Some(_)}")
+    (move memory).unmap()
+    Out.println("and gone again: {look_up(AT) is None}")
+}
+
+fn serve<B: Board>(board: B, bell: Bell)
+    needs Io, Out
+    fails Cancelled
+{
+    var net = board.find_net() else {
+        Out.println("no network card")
+        return
+    }
+    let host = Host { mac: net.mac, ip: [10, 0, 0, 2] }
+    Out.println("listening")
+    var frame = [0u8; 2048]
+    loop {
+        while net.receive(mut frame) is Some(len) {
+            if answer(mut frame[..len], host) is Some(len) { net.send(frame[..len]) }
+            if frame[..len].ends_with(b"stop") {
+                while net.unsent() > 0 { Io.sleep(millis(1))? }
+                return
+            }
+        }
+        bell.wait()?
+    }
+}
+
+fn main() { if on_arm() { run(virt.Virt.start()) } else { run(pc.Pc.start()) } }
+
+@parallel
+fn run<B: Board>(board: B) {
+    provide Out = Serial {}
+    let given = bare.lend_all()
+    provide Alloc = Heap {}
+    provide Io = TaskIo.new()
+    let counts = Held.new(Counts { ticks: 0, packets: 0 })
+    let bell = Bell.new()
+    Out.println("hello from {if on_arm() { "ARM" } else { "x86" }} with {if given >= 64 << 20 { "enough" } else { "little" }} memory")
+    let tick = || counts.change(|mut c| { c.ticks += 1 })
+    let packet = || {
+        counts.change(|mut c| { c.packets += 1 })
+        bell.ring()
+    }
+    let rest = |limit: u64| {
+        board.wake_after(limit)
+        bare.wait_for_interrupt()
+    }
+    bare.interrupts(|mut lines| {
+        board.answer(mut lines, tick, packet)
+        bare.keep_time(|| board.now(), rest, || {
+            map_memory()
+            let (_, _) = Io.both(
+                || Io.both(
+                    || count_slowly("slow", millis(20))?,
+                    || count_slowly("quick", millis(7))?
+                )?,
+                || serve(board, bell)?
+            ) else { return }
+            while counts.change(|mut c| c.ticks) < 3 { Io.sleep(millis(5)) else { return } }
+        })
+    })
+    let (ticks, packets) = counts.change(|mut c| (c.ticks, c.packets))
+    Out.println("interrupts of the timer: {ticks >= 3}, of the network: {packets > 0}")
+    power_off()
+}

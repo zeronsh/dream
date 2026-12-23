@@ -1,0 +1,208 @@
+@trusted
+
+use board.Board
+use std.bare
+use std.bare.Lines
+use std.device.{Both, Reads, Registers, Row, Window, Word, Writes}
+use std.intrinsics.cycle_count
+use virtio.{Card, Net}
+
+@derive(Word)
+@word(u8)
+struct LineState {
+    @bits(5) has_room: bool
+}
+
+@derive(Registers)
+struct Serial {
+    @at(0) data: Writes<u8>
+    @at(5) state: Reads<LineState>
+}
+
+const SERIAL: u16 = 0x3f8
+
+pub fn print(text: str) {
+    let serial: Serial = Window.claim_ports(SERIAL, 8).place(0)
+    for b in text.bytes() {
+        while !serial.state.read().has_room {}
+        serial.data.write(b)
+    }
+}
+
+@derive(Registers)
+struct Apic {
+    @at(0xb0) done: Writes<u32>
+    @at(0xf0) spurious: Both<u32>
+    @at(0x320) timer: Both<u32>
+    @at(0x380) start: Both<u32>
+    @at(0x390) left: Reads<u32>
+    @at(0x3e0) divide: Both<u32>
+}
+
+@derive(Registers)
+struct OldTimer {
+    @at(2) count: Both<u8>
+    @at(3) command: Writes<u8>
+}
+
+const APIC: usize = 0xfee0_0000
+const TIMER_LINE: u32 = 32
+const NET_LINE: u32 = 33
+const SPURIOUS_LINE: u32 = 255
+const TICKS_OF_OLD_TIMER: u64 = 1_193_182
+const TICKS_TO_MEASURE: u16 = 2386
+
+struct Rates {
+    from: u64
+    cycles: u64
+    apic: u64
+}
+
+impl Copy for Rates {}
+
+pub struct Pc {
+    apic: Apic
+    rates: Rates
+}
+
+fn measure(apic: Apic) -> Rates {
+    let gate: Both<u8> = Window.claim_ports(0x61, 1).place(0)
+    let old: OldTimer = Window.claim_ports(0x40, 4).place(0)
+    apic.divide.write(0b1011)
+    gate.change(|mut g| { g = g & ~2 | 1 })
+    old.command.write(0b1011_0000)
+    old.count.write(TICKS_TO_MEASURE as u8)
+    old.count.write((TICKS_TO_MEASURE >> 8) as u8)
+    apic.start.write(u32.MAX)
+    let from = cycle_count()
+    while gate.read() & 0x20 == 0 {}
+    let cycles = cycle_count() - from
+    let ticks = (u32.MAX - apic.left.read()) as u64
+    apic.start.write(0)
+    let in_a_second = |n: u64| n * TICKS_OF_OLD_TIMER / TICKS_TO_MEASURE as u64
+    Rates { from, cycles: in_a_second(cycles), apic: in_a_second(ticks) }
+}
+
+impl Pc {
+    pub fn start() -> Pc {
+        let masks = [Window.claim_ports(0x21, 1), Window.claim_ports(0xa1, 1)]
+        for mask in masks { mask.place<Writes<u8>>(0).write(0xff) }
+        let apic: Apic = Window.claim(APIC, 4096).place(0)
+        let rates = measure(apic)
+        apic.timer.write(TIMER_LINE)
+        apic.spurious.write(0x100 | SPURIOUS_LINE)
+        Pc { apic, rates }
+    }
+}
+
+impl Board for Pc {
+    fn now(self) -> u64 {
+        scaled(cycle_count() -% self.rates.from, 1_000_000_000, self.rates.cycles)
+    }
+    fn wake_after(self, nanos: u64) {
+        let ticks = scaled(min(nanos, 1_000_000_000), self.rates.apic, 1_000_000_000)
+        self.apic.start.write(ticks.clamp(1, u32.MAX as u64) as u32)
+    }
+    @parallel
+    fn answer(self, mut lines: Lines from (self, tick, packet), tick: fn(), packet: fn()) {
+        lines.on<TIMER_LINE>(|| {
+            tick()
+            self.apic.done.write(0)
+        })
+        lines.on<NET_LINE>(|| {
+            packet()
+            self.apic.done.write(0)
+        })
+        lines.on<SPURIOUS_LINE>(|| {})
+    }
+    fn find_net(self) -> Option<Net> { Some(Net.on_pci(find_card()?)) }
+}
+
+fn scaled(value: u64, by: u64, per: u64) -> u64 {
+    value / per * by + value % per * by / per
+}
+
+pub fn power_off() -> never {
+    Window.claim_ports(0x604, 2).place<Writes<u16>>(0).write(0x2000)
+    bare.halt_for_ever()
+}
+
+@derive(Registers)
+struct Pci {
+    @at(0) address: Writes<u32>
+    @at(4) data: Both<u32>
+}
+
+struct Function {
+    pci: Pci
+    slot: u32
+}
+
+impl Copy for Function {}
+
+impl Function {
+    fn at(self, offset: u32) -> Both<u32> {
+        self.pci.address.write(0x8000_0000 | self.slot << 11 | offset & 0xfc)
+        self.pci.data
+    }
+    fn read(self, offset: u32) -> u32 { self.at(offset).read() }
+    fn byte(self, offset: u32) -> u32 { self.read(offset) >> 8 * (offset & 3) & 0xff }
+    fn bar(self, index: u32) -> usize {
+        let low = self.read(0x10 + 4 * index)
+        let high = if low & 6 == 4 { self.read(0x14 + 4 * index) } else { 0 }
+        (low & ~15) as usize | (high as usize) << 32
+    }
+}
+
+const VIRTIO: u32 = 0x1af4
+const NET_CARD: u32 = 0x1000
+const NET_CARD_OF_VERSION_1: u32 = 0x1041
+const OF_VENDOR: u32 = 9
+const MESSAGES: u32 = 17
+
+fn find_card() -> Option<Card> {
+    let pci: Pci = Window.claim_ports(0xcf8, 8).place(0)
+    for slot in 0u32..32 {
+        let card = Function { pci, slot }
+        let id = card.read(0)
+        if id & 0xffff == VIRTIO && (id >> 16 == NET_CARD || id >> 16 == NET_CARD_OF_VERSION_1) {
+            return Some(open_card(card))
+        }
+    }
+    None
+}
+
+fn open_card(card: Function) -> Card {
+    card.at(4).change(|mut c| { c |= 0x406 })
+    let none = Window.of_memory(0)
+    var found = Card { common: none, notify: none, step: 0, config: none }
+    var at = card.byte(0x34)
+    while at != 0 {
+        if card.byte(at) == OF_VENDOR {
+            let window = || {
+                let from = card.bar(card.byte(at + 4)) + card.read(at + 8) as usize
+                Window.claim(from, card.read(at + 12) as usize)
+            }
+            match card.byte(at + 3) {
+                1 => found.common = window()
+                2 => {
+                    found.notify = window()
+                    found.step = card.read(at + 16) as usize
+                }
+                4 => found.config = window()
+                _ => {}
+            }
+        } else if card.byte(at) == MESSAGES {
+            let table = card.read(at + 4)
+            let place = card.bar(table & 7) + (table & ~7) as usize
+            let entry: Row<Both<u32>, 4> = Window.claim(place, 16).place(0)
+            entry.at(0).write(APIC as u32)
+            entry.at(1).write(0)
+            entry.at(2).write(NET_LINE)
+            entry.at(3).write(0)
+            card.at(at).change(|mut c| { c |= 0x8000_0000 })
+        }
+        at = card.byte(at + 1)
+    }
+    found
+}

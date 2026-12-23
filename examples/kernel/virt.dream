@@ -1,0 +1,128 @@
+@trusted
+
+use board.Board
+use std.bare
+use std.bare.Lines
+use std.device.{Both, Reads, Registers, Row, Window, Word, Writes, settle}
+use std.intrinsics.{cycle_count, privileged}
+use virtio.Net
+
+@derive(Word)
+struct Flags {
+    @bits(5) is_full: bool
+}
+
+@derive(Registers)
+struct Serial {
+    @at(0x00) data: Writes<u32>
+    @at(0x18) flags: Reads<Flags>
+}
+
+pub fn print(text: str) {
+    let serial: Serial = Window.claim(0x0900_0000, 4096).place(0)
+    for b in text.bytes() {
+        while serial.flags.read().is_full {}
+        serial.data.write(b as u32)
+    }
+}
+
+@derive(Registers)
+struct Distributor {
+    @at(0x000) control: Writes<u32>
+    @at(0x100) enable: Row<Writes<u32>, 32>
+    @at(0x400) priority: Row<Writes<u8>, 1020>
+    @at(0x800) target: Row<Writes<u8>, 1020>
+}
+
+@derive(Registers)
+struct Receiver {
+    @at(0x00) control: Writes<u32>
+    @at(0x04) lowest: Writes<u32>
+    @at(0x0c) taken: Reads<u32>
+    @at(0x10) done: Writes<u32>
+}
+
+const TIMER: u32 = 30
+const FIRST_CARD: u32 = 48
+const CARDS: usize = 32
+const TIMER_VALUE: u32 = 0x5f10
+const TIMER_CONTROL: u32 = 0x5f11
+const FREQUENCY: u32 = 0x5f00
+
+pub struct Virt {
+    from: u64
+    rate: u64
+    receiver: Receiver
+}
+
+impl Virt {
+    pub fn start() -> Virt {
+        let sender: Distributor = Window.claim(0x0800_0000, 0x1_0000).place(0)
+        let receiver: Receiver = Window.claim(0x0801_0000, 4096).place(0)
+        for number in [TIMER as usize].iter().chain((FIRST_CARD as usize..80)) {
+            sender.priority.at(number).write(0x80)
+            if number >= 32 { sender.target.at(number).write(1) }
+            sender.enable.at(number / 32).write(1u32 << (number % 32) as u32)
+        }
+        sender.control.write(1)
+        receiver.lowest.write(0xff)
+        receiver.control.write(1)
+        Virt { from: cycle_count(), rate: privileged("mrs", FREQUENCY, 0, 0) as u64, receiver }
+    }
+}
+
+impl Board for Virt {
+    fn now(self) -> u64 { scaled(cycle_count() -% self.from, 1_000_000_000, self.rate) }
+    fn wake_after(self, nanos: u64) {
+        let ticks = scaled(min(nanos, 1_000_000_000), self.rate, 1_000_000_000)
+        privileged("msr", TIMER_VALUE, max(ticks, 1) as usize, 0)
+        privileged("msr", TIMER_CONTROL, 1, 0)
+        privileged("isb", 0, 0, 0)
+    }
+    @parallel
+    fn answer(self, mut lines: Lines from (self, tick, packet), tick: fn(), packet: fn()) {
+        lines.on<1>(|| {
+            let taken = self.receiver.taken.read()
+            let number = taken & 1023
+            if number == TIMER {
+                privileged("msr", TIMER_CONTROL, 0, 0)
+                tick()
+            } else if number >= FIRST_CARD && number < FIRST_CARD + CARDS as u32 {
+                let card = Window.claim(place_of_card((number - FIRST_CARD) as usize), 512)
+                let state: Reads<u32> = card.place(0x60)
+                card.place<Writes<u32>>(0x64).write(state.read())
+                packet()
+            }
+            if number < 1020 {
+                settle()
+                self.receiver.done.write(taken)
+            }
+        })
+    }
+    fn find_net(self) -> Option<Net> { Some(Net.in_memory(find_card()?)) }
+}
+
+fn scaled(value: u64, by: u64, per: u64) -> u64 {
+    value / per * by + value % per * by / per
+}
+
+pub fn power_off() -> never {
+    const SYSTEM_OFF: usize = 0x8400_0008
+    privileged("hvc", 0, SYSTEM_OFF, 0)
+    bare.halt_for_ever()
+}
+
+fn place_of_card(slot: usize) -> usize { 0x0a00_0000 + 512 * slot }
+
+fn find_card() -> Option<Window> {
+    const MAGIC: u32 = 0x7472_6976
+    const NET: u32 = 1
+    for slot in 0..CARDS {
+        let window = Window.claim(place_of_card(slot), 512)
+        let id: Row<Reads<u32>, 3> = window.place(0)
+        if id.at(0).read() == MAGIC && id.at(1).read() == 2 && id.at(2).read() == NET {
+            return Some(window)
+        }
+    }
+    None
+}

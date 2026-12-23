@@ -131,7 +131,7 @@ impl Checked {
         let program = Program { target: dream_obj::Target::host(), module, code: &code, sources: &self.loaded.sources, needs: Default::default() };
         let debug_info = engine == Engine::Fast;
         let pieces = Pieces::new(&program, debug_info);
-        let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu.arch, cpu.features), symbols: true, debug_info };
+        let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu.arch, cpu.features), symbols: true, debug_info, flat: false };
         execute::run(&dream_link::link_pieces(&program, &pieces, options).expect("the program can be linked"), processor_time)
     }
 }

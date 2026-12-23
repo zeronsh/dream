@@ -1,0 +1,11 @@
+use std.bare
+use std.bare.{Image, Panic}
+use std.c.Foreign
+
+fn stop(p: Panic) -> never { bare.halt_for_ever() }
+
+const IMAGE: Image = Image { panic: stop }
+
+fn main()
+    needs Foreign
+{}

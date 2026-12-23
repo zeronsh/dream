@@ -1,0 +1,22 @@
+error[E0502]: `lines` is no longer the only access to what it borrows
+  --> tests/fail/on_x86_64-none/handlers.dream:10:33
+   |
+10 |     bare.interrupts(|mut lines| {
+   |                                 ^
+11 |         lines.on<32>(|| { count += 1 })
+   |                      ----------------- `lines` borrows `count` exclusively here
+12 |         count += 1
+   |         ---------- `count` is used directly here, which ends the exclusive borrow
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0513]: this closure cannot change `count`: it runs on several threads at once
+  --> tests/fail/on_x86_64-none/handlers.dream:11:27
+   |
+ 9 |     var count = 0
+   |         ----- shared by all of them
+10 |     bare.interrupts(|mut lines| {
+11 |         lines.on<32>(|| { count += 1 })
+   |                           ^^^^^^^^^^
+   = return the result from the closure and combine the results afterwards, or use `Atomic` for a counter
+
+2 errors; `dream explain E0502` tells more

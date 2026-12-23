@@ -1,0 +1,9 @@
+use serial.say_panic
+use std.bare.Image
+
+const IMAGE: Image = Image { panic: say_panic }
+
+fn main() {
+    let count = 3
+    panic("there are {count} reasons")
+}

@@ -4,7 +4,7 @@ use crate::obj::{Code, Label, Reloc, RelocKind, RelocTarget, Target};
 use crate::insts::Encode;
 use crate::op::{self, Access, Cond, Extend, Mem, Width};
 use dream_base::Span;
-use dream_ir::{Conv, MachineOp, Sym, TrapCode};
+use dream_ir::{Conv, PrivilegedOp, Sym, TrapCode};
 
 const UNBOUND: u32 = u32::MAX;
 const NEVER: usize = usize::MAX;
@@ -210,8 +210,8 @@ impl Asm {
         self.word(w);
         self.relocs.push(Reloc { offset: self.pos() - 4, kind, target, addend });
     }
-    pub fn machine(&mut self, op: MachineOp, n: u32) {
-        use MachineOp::*;
+    pub fn privileged(&mut self, op: PrivilegedOp, n: u32) {
+        use PrivilegedOp::*;
         self.word(match op {
             ReadSystem => 0xd530_0000 | (n & 0x7fff) << 5,
             WriteSystem => 0xd510_0000 | (n & 0x7fff) << 5,

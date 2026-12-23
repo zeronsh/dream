@@ -1987,6 +1987,7 @@ impl Gen<'_> {
             task_entry: false,
             own_stack,
             newer: self.c.newer && self.r.chance(12),
+            scalar: self.r.chance(12),
             narrow: self.f.attrs.narrow,
             block: None,
             grows: 0,

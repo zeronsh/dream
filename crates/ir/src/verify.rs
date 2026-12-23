@@ -326,7 +326,7 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             same(a, b)
         }
         Syscall(l) => want((1..=7).contains(&l.len()) && f.vals[l].iter().all(|v| t(*v) == Type::I64 || t(*v).is_ptr()), "syscall operands"),
-        Machine(_, _, a, b) => {
+        Privileged(_, _, a, b) => {
             i64_(a)?;
             i64_(b)
         }

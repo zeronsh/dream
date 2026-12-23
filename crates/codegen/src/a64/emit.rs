@@ -10,7 +10,7 @@ use dream_a64::abi::{self, Reg, SAVED_PAIRS, SWITCH_IMAGE, UNWIND_FRAME, UNWIND_
 use dream_a64::op::*;
 use dream_a64::{Asm, Encode, imm};
 use dream_base::Span;
-use dream_ir::{Conv, GlobalId, MachineOp, Sym, TrapCode};
+use dream_ir::{Conv, GlobalId, PrivilegedOp, Sym, TrapCode};
 use dream_obj::{Code, Label, RelocTarget, Tail};
 
 const LARGEST_FRAMELESS: u32 = 0xfff * 16;
@@ -210,7 +210,7 @@ impl Emit<A64> for Emitter<'_> {
                     self.asm.svc(0);
                 }
             }
-            Op::Privileged => self.asm.machine(MachineOp::ALL[i.sub as usize], i.imm as u32),
+            Op::Privileged => self.asm.privileged(PrivilegedOp::ALL[i.sub as usize], i.imm as u32),
             Op::Exclusive => self.exclusive(i),
             Op::FillLines => self.fill_lines(i),
             Op::CopyLines => self.copy_lines(),

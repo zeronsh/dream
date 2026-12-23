@@ -1,0 +1,12 @@
+use serial.{say, say_panic}
+use std.bare.Image
+
+const IMAGE: Image = Image { stack: 16384, panic: say_panic }
+
+@noinline
+fn deep(n: u64) -> u64 { if n == 0 { 0 } else { deep(n - 1) * 3 + n } }
+
+fn main() {
+    say("{deep(10)}")
+    say("{deep(100_000_000)}")
+}

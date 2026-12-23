@@ -186,12 +186,12 @@ fn known(f: &Function, w: &Ways, arg: Value) -> Option<i64> {
 
 fn quick_ways_help(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, at: &Place) -> bool {
     let attrs = &cx.m.decls[g].attrs;
-    cost.head.is_some() && !cx.opts.small && attrs.inline != Inline::Never && (f.attrs.newer || !attrs.newer) && !(cost.recursive || at.cold || attrs.cold || at.full)
+    cost.head.is_some() && !cx.opts.small && attrs.inline != Inline::Never && (f.attrs.newer || !attrs.newer) && (f.attrs.scalar || !attrs.scalar) && !(cost.recursive || at.cold || attrs.cold || at.full)
 }
 
 fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args: dream_base::List<Value>, at: &Place) -> bool {
     let attrs = &cx.m.decls[g].attrs;
-    if attrs.newer && !f.attrs.newer {
+    if attrs.newer && !f.attrs.newer || attrs.scalar && !f.attrs.scalar {
         return false;
     }
     if attrs.inline == Inline::Never || cost.recursive {

@@ -1,0 +1,29 @@
+struct Row {
+    words: [u64; 9]
+    name: str
+}
+
+@without_vectors
+fn work(mut rows: [Row], from: [u8], mut into: [u8]) -> u64 {
+    var total = 0u64
+    for i in 0..rows.len { rows[i].words = [i as u64; 9] }
+    for i in 0..rows.len { rows[i] = rows[rows.len - 1 - i] }
+    for r in rows { for w in r.words { total += w } }
+    for i in 0..from.len { into[i] = from[i] +% 1 }
+    let half = from.len / 2
+    into[half..half * 2].copy_from(from[..half])
+    if from[..half] == into[half..half * 2] { total += 1000 }
+    if from[..half] < into[..half] { total += 5000 }
+    total
+}
+
+fn main()
+    needs Out
+{
+    var rows = [Row { words: [0; 9], name: "row" }; 12]
+    var from = [0u8; 100]
+    var into = [0u8; 100]
+    for i in 0..100usize { from[i] = i as u8 }
+    let total = work(mut rows, from, mut into)
+    Out.println("{total} {into[0]} {into[49]} {into[50]} {into[99]} {rows[3].name}")
+}

@@ -1,0 +1,17 @@
+@trusted
+
+use std.bare
+use std.bare.{Image, Panic}
+
+fn stop(p: Panic) -> never { bare.halt_for_ever() }
+
+const IMAGE: Image = Image { panic: stop }
+
+foreign fn twice(n: i32) -> i32 { n * 2 }
+
+@noinline
+fn keep(f: foreign fn(i32) -> i32) {}
+
+fn main() {
+    keep(twice)
+}

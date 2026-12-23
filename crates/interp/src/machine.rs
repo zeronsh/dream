@@ -944,7 +944,7 @@ impl<'m> Machine<'m> {
                 self.trace.push(Event::Syscall(shown, v));
                 Val::i64(v)
             }
-            Machine(..) => return ub("an instruction that only a program without an operating system may use"),
+            Privileged(..) => return ub("an instruction that only a program without an operating system may use"),
             CycleCount => Val::i64(self.host.cycle_count((self.limits.fuel - self.fuel) as i64)),
             SwitchStack { to, .. } if self.m.narrow && self.small(to).w == 0 => Val::i64(0),
             SwitchStack { save, to, arg, block } => {

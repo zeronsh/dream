@@ -663,9 +663,9 @@ impl Control<A64> for Compiler64<'_> {
         self.bury_args(vals);
         self.define(result, Reg::X0);
     }
-    fn privileged(&mut self, op: MachineOp, n: u32, args: [Value; 2], result: Value) {
+    fn privileged(&mut self, op: PrivilegedOp, n: u32, args: [Value; 2], result: Value) {
         self.fixed_args(&args, &[Reg::X0, Reg::X1], 0xffff);
-        self.a.machine(op, n);
+        self.a.privileged(op, n);
         self.bury_args(&args);
         self.define(result, Reg::X0);
     }

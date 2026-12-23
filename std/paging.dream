@@ -1,0 +1,300 @@
+@trusted
+
+use std.bare.{held_back, spare_tables}
+use std.intrinsics.{int_to_ptr, on_arm, privileged, ptr_set, slice_from_raw, mut_slice_from_raw}
+use std.memory.{lasting, mine, ready}
+use std.rt.{map_memory, panic, unmap_memory}
+
+const PAGE: usize = 4096
+const ENTRIES: usize = 512
+const PLACE: usize = usize.MAX >> 16 & ~(PAGE - 1)
+const LOWEST: u32 = 12
+const FIRST_FOR_PROGRAMS: usize = 1 << 38
+
+const ROOT_ON_ARM: u32 = 0x4100
+const FORGET_ONE_ON_ARM: u32 = 0x41b
+const FORGET_ALL_ON_ARM: u32 = 0x418
+const OTHER_NUMBER_OF_SPACE: usize = 1 << 48
+const WRITES: u32 = 10
+const ALL: u32 = 11
+
+@derive(Eq)
+pub enum Access {
+    Nothing
+    Code
+    Constants
+    Data
+    Device
+}
+
+@internal
+pub fn whole(bytes: usize) -> usize { (bytes + PAGE - 1) & ~(PAGE - 1) }
+
+fn root() -> usize {
+    PLACE &
+        if on_arm() { privileged("mrs", ROOT_ON_ARM, 0, 0) } else { privileged("readcr", 3, 0, 0) }
+}
+
+@inline
+fn highest() -> u32 { if on_arm() { 30 } else { 39 } }
+
+fn end_of_addresses() -> usize { if on_arm() { 1 << 39 } else { 1 << 47 } }
+
+@inline
+fn entry_at(table: usize, at: usize, shift: u32) -> ptr<usize>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<usize>(table).add(at >> shift & (ENTRIES - 1))
+}
+
+@inline
+fn is_present(entry: usize) -> bool { entry & 1 != 0 }
+
+@inline
+fn is_table(entry: usize) -> bool {
+    const BLOCK: usize = 128
+    is_present(entry) && if on_arm() { entry & 2 != 0 } else { entry & BLOCK == 0 }
+}
+
+const MARKS_ON_X86: [usize; 5] = [0, 1, 1 << 63 | 1, 1 << 63 | 3, 1 << 63 | 0x1b]
+
+const MARKS_ON_ARM: [usize; 5] = [
+    0,
+    1 << 54 | 0xf83,
+    3 << 53 | 0xf83,
+    3 << 53 | 0xf03,
+    3 << 53 | 0xc07
+]
+
+@inline
+fn marks(access: Access) -> usize {
+    (if on_arm() { MARKS_ON_ARM } else { MARKS_ON_X86 })[access as usize]
+}
+
+fn access_of(entry: usize) -> Access {
+    if !is_present(entry) { return Nothing }
+    let seen = if on_arm() { entry & (3 << 53 | 0x9c) } else { entry & (1 << 63 | 0x1a) }
+    for access in [Access.Code, Constants, Device] {
+        let marks = marks(access)
+        let wanted = if on_arm() { marks & (3 << 53 | 0x9c) } else { marks & (1 << 63 | 0x1a) }
+        if seen == wanted { return access }
+    }
+    Data
+}
+
+fn forget(at: usize) {
+    if on_arm() {
+        privileged("dsb", WRITES, 0, 0)
+        privileged("sys", FORGET_ONE_ON_ARM, at >> LOWEST, 0)
+        privileged("dsb", ALL, 0, 0)
+        privileged("isb", 0, 0, 0)
+    } else {
+        privileged("invlpg", 0, at, 0)
+    }
+}
+
+fn new_table() -> usize {
+    let spare = spare_tables()
+    let [from, to] = spare.load()
+    if from < to {
+        spare.store([from + PAGE, to])
+        return from
+    }
+    map_memory(PAGE)
+}
+
+fn replace(place: ptr<usize>, entry: usize, at: usize, live: bool) {
+    const RIGHTS_ON_ARM: usize = 3 << 53 | 0xc0
+    let before = place.load()
+    if before == entry { return }
+    let only_rights = (before ^ entry) & ~RIGHTS_ON_ARM == 0
+    if live && on_arm() && is_present(before) && !only_rights {
+        place.store(0)
+        forget(at)
+    }
+    place.store(entry)
+    if !live { return }
+    if is_present(before) && (only_rights || !on_arm()) {
+        forget(at)
+    } else if on_arm() {
+        privileged("dsb", WRITES, 0, 0)
+        privileged("isb", 0, 0, 0)
+    }
+}
+
+fn split(place: ptr<usize>, at: usize, shift: u32, live: bool) -> usize {
+    const TABLE: usize = 3
+    const PAGE_ON_ARM: usize = 2
+    const BLOCK_ON_X86: usize = 128
+    let table = new_table()
+    let block = place.load()
+    let below = shift - 9
+    for i in 0..ENTRIES {
+        let part = if !is_present(block) {
+            0
+        } else if below != LOWEST {
+            block + (i << below)
+        } else if on_arm() {
+            block + (i << below) | PAGE_ON_ARM
+        } else {
+            block + (i << below) & ~BLOCK_ON_X86
+        }
+        int_to_ptr<usize>(table).add(i).store(part)
+    }
+    replace(place, table | TABLE, at, live)
+    table
+}
+
+fn may_be_block(shift: u32, access: Access) -> bool {
+    shift <= if on_arm() { 30 } else { 21 } && (access is Nothing | Device || !on_arm())
+}
+
+fn is_so(entry: usize, at: usize, to: usize, within: usize, access: Access) -> bool {
+    let place = entry & PLACE & ~within | at & within
+    is_present(entry) && place == to && access_of(entry) == access
+}
+
+fn put(
+    root: usize,
+    from: usize,
+    there: usize,
+    bytes: usize,
+    access: Access,
+    live: bool,
+    finely: bool
+) {
+    const BLOCK_ON_X86: usize = 128
+    const PAGE_ON_ARM: usize = 2
+    let marks = marks(access)
+    var done = 0usize
+    while done < bytes {
+        let (at, to) = (from + done, there + done)
+        var (table, shift) = (root, highest())
+        loop {
+            let place = entry_at(table, at, shift)
+            let entry = place.load()
+            let size = 1usize << shift
+            if shift == LOWEST {
+                replace(place, if marks == 0 { 0 } else { marks | to }, at, live)
+                done += size
+                break
+            }
+            if is_table(entry) {
+                table = entry & PLACE
+            } else if !finely && is_so(entry, at, to, size - 1, access) {
+                done += size - (at & (size - 1))
+                break
+            } else if may_be_block(shift, access) &&
+                (at | to) & (size - 1) == 0 &&
+                bytes - done >= size
+            {
+                let block = if marks == 0 {
+                    0
+                } else if on_arm() {
+                    marks & ~PAGE_ON_ARM | to
+                } else {
+                    marks | BLOCK_ON_X86 | to
+                }
+                replace(place, block, at, live)
+                done += size
+                break
+            } else {
+                table = split(place, at, shift, live)
+            }
+            shift -= 9
+        }
+    }
+}
+
+fn check(at: usize, bytes: usize) {
+    if (at | bytes) & (PAGE - 1) != 0 { panic("memory is mapped in whole pages of 4096 bytes") }
+    if bytes > end_of_addresses() || at > end_of_addresses() - bytes {
+        panic("there is no address 0x{at + bytes:x}")
+    }
+}
+
+@internal
+pub fn begin(image: [(usize, usize, Access); 9]) {
+    let live = !on_arm()
+    let table = if live { root() } else { new_table() }
+    if !live { int_to_ptr<u8>(table).copy_from(int_to_ptr<u8>(root()), PAGE) }
+    for (from, to, access) in image {
+        put(table, from, from, whole(to - from), access, live, !live)
+    }
+    if !live {
+        privileged("dsb", WRITES, 0, 0)
+        privileged("msr", ROOT_ON_ARM, table | OTHER_NUMBER_OF_SPACE, 0)
+        privileged("isb", 0, 0, 0)
+        privileged("sys", FORGET_ALL_ON_ARM, 0, 0)
+        privileged("dsb", ALL, 0, 0)
+        privileged("isb", 0, 0, 0)
+    }
+}
+
+@raw
+pub fn map(at: usize, to: usize, bytes: usize, access: Access) {
+    check(at, bytes)
+    check(to, bytes)
+    held_back(|| put(root(), at, to, bytes, access, true, false))
+}
+
+@internal
+pub fn lend(at: usize, bytes: usize) {
+    held_back(|| put(root(), at, at, bytes, Data, true, on_arm()))
+}
+
+@internal
+pub fn set(at: usize, bytes: usize, access: Access) {
+    for page in 0..bytes / PAGE {
+        let place = at + page * PAGE
+        if look_up(place) is Some((to, _)) && to != place { panic("address 0x{place:x} is in use") }
+    }
+    map(at, at, bytes, access)
+}
+
+pub fn look_up(at: usize) -> Option<(usize, Access)> {
+    if at >= end_of_addresses() { return None }
+    var (table, shift) = (root(), highest())
+    loop {
+        let entry = entry_at(table, at, shift).load()
+        if !is_present(entry) { return None }
+        if shift == LOWEST || !is_table(entry) {
+            let within = (1usize << shift) - 1
+            return Some((entry & PLACE & ~within | at & within, access_of(entry)))
+        }
+        table = entry & PLACE
+        shift -= 9
+    }
+}
+
+@sealed
+pub linear struct Mapped {
+    at: usize
+    from: usize
+    len: usize
+}
+
+impl Mapped {
+    pub fn new(at: usize, len: usize) -> Mapped {
+        check(at, len)
+        if at < FIRST_FOR_PROGRAMS { panic("places for memory begin at 0x{FIRST_FOR_PROGRAMS:x}") }
+        if len == 0 { panic("a mapping of no bytes") }
+        for page in 0..len / PAGE {
+            if look_up(at + page * PAGE) is Some(_) {
+                panic("address 0x{at + page * PAGE:x} is in use")
+            }
+        }
+        let from = map_memory(len)
+        map(at, from, len, Data)
+        Mapped { at, from, len }
+    }
+    pub fn bytes(self) -> [u8] { slice_from_raw(int_to_ptr<u8>(self.at), self.len) }
+    pub fn bytes_mut(mut self) -> mut [u8] {
+        mut_slice_from_raw(int_to_ptr<u8>(self.at), self.len)
+    }
+    pub fn unmap(move self) {
+        let Mapped { at, from, len } = move self
+        map(at, at, len, Nothing)
+        unmap_memory(from, len)
+    }
+}

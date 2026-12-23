@@ -90,8 +90,11 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
     if diags.iter().any(|d| d.is_error()) {
         return (Module::default(), None, diags);
     }
-    let Assembled { module, numbering, .. } = assemble(&cx, bodies, root);
-    let kept = (diags.is_empty() && !cx.opts.target.os.is_ios()).then(|| Kept::new(cx, numbering));
+    let Assembled { mut module, numbering, .. } = assemble(&cx, bodies, root);
+    if cx.opts.target.is_bare() {
+        module.image = consts::image_shape(&cx);
+    }
+    let kept = (diags.is_empty() && !cx.opts.target.os.is_ios() && !cx.opts.target.is_bare()).then(|| Kept::new(cx, numbering));
     (module, kept, diags)
 }
 

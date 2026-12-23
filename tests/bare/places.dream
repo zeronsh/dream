@@ -1,0 +1,56 @@
+use serial.{power_off, say, say_panic}
+use std.bare
+use std.bare.Image
+use std.paging.{Access, Mapped, look_up}
+
+const IMAGE: Image = Image { panic: say_panic }
+const FIRST: usize = 1 << 38
+const LARGE: usize = 5 << 20
+
+fn name(access: Access) -> str {
+    match access {
+        Nothing => "nothing"
+        Code => "code"
+        Constants => "constants"
+        Data => "data"
+        Device => "device"
+    }
+}
+
+fn tell(what: str, at: usize) {
+    match look_up(at) {
+        Some((_, access)) => say("{what}: {name(access)}")
+        None => say("{what}: nobody")
+    }
+}
+
+fn main() {
+    tell("before any memory", FIRST)
+    let lent = bare.lend_all()
+    provide Alloc = Heap {}
+    say("enough: {lent > 100 << 20}")
+    var small = Mapped.new(FIRST, 4096)
+    var large = Mapped.new(FIRST + (3 << 21), LARGE)
+    tell("small", FIRST)
+    tell("beside it", FIRST + 4096)
+    tell("large", FIRST + (3 << 21) + LARGE - 1)
+    for i in 0..LARGE / 4096 {
+        let at = i * 4096
+        change(mut large.bytes_mut(), at, i as u8)
+    }
+    change(mut small.bytes_mut(), 0, 7)
+    say("{(0..LARGE / 4096).map(|i| large.bytes()[i * 4096] as usize).sum()} {small.bytes()[0]}")
+    (move small).unmap()
+    tell("small", FIRST)
+    (move large).unmap()
+    tell("large", FIRST + (3 << 21))
+    for _ in 0..20 {
+        let again = Mapped.new(FIRST, LARGE)
+        (move again).unmap()
+    }
+    say("again and again")
+    let of_stack = Mapped.new(4096, 4096)
+    (move of_stack).unmap()
+}
+
+fn change(mut bytes: [u8], at: usize, to: u8) { bytes[at] = to }

@@ -1,0 +1,12 @@
+use serial.{say, say_panic}
+use std.bare.Image
+
+const IMAGE: Image = Image { panic: say_panic }
+
+fn at(list: [u32], i: usize) -> u32 { list[i] }
+
+fn main() {
+    say("before")
+    let list = [1u32, 2, 3]
+    say("{at(list, list.len)}")
+}

@@ -21,6 +21,21 @@ outside std.attached: asm swap_on_arm 54cb11ae
 outside std.attached: attach@
 outside std.attached: getauxval
 outside std.attached: getauxval@c
+outside std.bare: call_code
+outside std.bare: cli
+outside std.bare: daifclr
+outside std.bare: daifset
+outside std.bare: hlt
+outside std.bare: isb
+outside std.bare: lgdt
+outside std.bare: lidt
+outside std.bare: ltr
+outside std.bare: mrs
+outside std.bare: pushf
+outside std.bare: readcr
+outside std.bare: sti
+outside std.bare: stihlt
+outside std.bare: wfi
 outside std.c: __errno_location@c
 outside std.c: __error@c
 outside std.c: _errno@c
@@ -39,6 +54,14 @@ outside std.context: call_code
 outside std.cores: call_addr
 outside std.cores: switch_task
 outside std.cpu: call_addr
+outside std.device: dmb
+outside std.device: dsb
+outside std.device: in16
+outside std.device: in32
+outside std.device: in8
+outside std.device: out16
+outside std.device: out32
+outside std.device: out8
 outside std.direct: CloseHandle@kernel32
 outside std.direct: CreateEventW@kernel32
 outside std.direct: WaitForSingleObject@kernel32
@@ -171,6 +194,13 @@ outside std.page: net_socket@dream
 outside std.page: net_state@dream
 outside std.page: net_take@dream
 outside std.page: net_wait@dream
+outside std.paging: dsb
+outside std.paging: invlpg
+outside std.paging: isb
+outside std.paging: mrs
+outside std.paging: msr
+outside std.paging: readcr
+outside std.paging: sys
 outside std.peer: peer_accept@dream
 outside std.peer: peer_answer@dream
 outside std.peer: peer_drop@dream
@@ -1201,6 +1231,60 @@ std.attached.unmap_block: ready(int_to_ptr(ptr_to_int(block)), 1)
 std.attached.variables: ready(environ(), 1)
 std.attached.variables: ready(ptr_add(start, count), 1)
 std.attached.variables: within(start, count)
+std.bare.Bell: several threads may use it at once
+std.bare.Held: several threads may use it at once
+std.bare.Held<T>.change: alone(self.room, 1)
+std.bare.Lines.keep: apart(ptr_cast(to), int_to_ptr(from), bytes)
+std.bare.Lines.keep: ready(int_to_ptr(from), bytes)
+std.bare.Lines.on: ready(like(given, environment_of_line()), 1)
+std.bare.begin: aligned(at)
+std.bare.begin: inside(other, 1)
+std.bare.begin: inside(ptr_add(other, word), 1)
+std.bare.begin: ready(int_to_ptr(at), 1)
+std.bare.begin: ready(ptr_add(block, word), 1)
+std.bare.begin: within(other, word)
+std.bare.describe: inside(ptr_cast(at), 1)
+std.bare.describe: inside(ptr_cast(ptr_add(at, 2)), 1)
+std.bare.describe: within(at, 2)
+std.bare.end_by_fault: aligned(ptr_load(ptr_add(words, 1)))
+std.bare.end_by_fault: ready(frame, 1)
+std.bare.environment_of_line: aligned(ptr_load(ptr_add(words, HANDLERS_WORD)))
+std.bare.environment_of_line: ready(ptr_add(handlers, ptr_load(ptr_add(words, INTERRUPT_WORD))), 1)
+std.bare.environment_of_line: within(handlers, ptr_load(ptr_add(words, INTERRUPT_WORD)))
+std.bare.find_trap: ready(ptr_cast(at), 1)
+std.bare.find_trap: within(at, 4)
+std.bare.give_texts: inside(ptr_add(block, 1), 1)
+std.bare.give_texts: inside(ptr_add(block, 2), 1)
+std.bare.give_texts: inside(ptr_add(block, 6), 1)
+std.bare.give_texts: inside(ptr_add(block, MIDDLE_WORD), 1)
+std.bare.give_texts: inside(ptr_add(block, SCRATCH_START_WORD), 1)
+std.bare.give_texts: within(block, 1)
+std.bare.give_texts: within(block, SCRATCH_START_WORD)
+std.bare.given_at: aligned(at)
+std.bare.given_at: aligned(ptr_load(ptr_add(thread_ptr(), HANDLERS_WORD)) + COPY_OF_PAGE_0 + at)
+std.bare.layout: aligned(ptr_peek(state()).layout)
+std.bare.layout: ready(int_to_ptr(ptr_peek(state()).layout), 1)
+std.bare.like: aligned(at)
+std.bare.name_of: is_text(slice_from_raw(at, len))
+std.bare.name_of: ready(at, 1)
+std.bare.name_of: ready(at, len)
+std.bare.name_of: ready(ptr_add(at, len), 1)
+std.bare.name_of: within(at, len)
+std.bare.offered_by_tree: ready(int_to_ptr(at), 1)
+std.bare.set_line: aligned(ptr_load(ptr_add(thread_ptr(), HANDLERS_WORD)))
+std.bare.set_line: inside(gate, 1)
+std.bare.set_line: inside(ptr_add(gate, 1), 1)
+std.bare.set_line: inside(ptr_add(handlers, LINES + line as usize), 1)
+std.bare.set_line: inside(ptr_add(handlers, line as usize), 1)
+std.bare.set_line: within(handlers, LINES + line as usize)
+std.bare.set_line: within(handlers, WORDS_OF_BLOCK * 2 + 2 * line as usize)
+std.bare.set_line: within(handlers, line as usize)
+std.bare.starts_with_name: ready(int_to_ptr(at), name.len)
+std.bare.state: aligned(ptr_load(ptr_add(thread_ptr(), HANDLERS_WORD)) + STATE_AT)
+std.bare.state: ensures lasting(result, 1)
+std.bare.varint: ready(at, 1)
+std.bare.wide_at: ready(given_at(at), 1)
+std.bare.word_at: ready(given_at(at), 1)
 std.btree.BTree<K, V>.before: Node keeps `aligned(at) && aligned(at) && aligned(at)` when built
 std.btree.BTree<K, V>.before: Node keeps `at != 0 && standing(int_to_ptr(at), layout().leaf)` when built
 std.btree.BTree<K, V>.before: index <= CAPACITY && aligned(node.at)
@@ -1631,6 +1715,20 @@ std.crew.take_first: ready(c, 1)
 std.crew.take_first: ready(errand_at(at), 1)
 std.crew.take_held: inside(addr_of(ptr_load(slip_at(at)).0), 1)
 std.crew.take_held: ready(slip_at(at), 1)
+std.device.read_at: aligned(at)
+std.device.read_at: aligned(at)
+std.device.read_at: aligned(at)
+std.device.read_at: ready(int_to_ptr(at), 1)
+std.device.read_at: ready(int_to_ptr(at), 1)
+std.device.read_at: ready(int_to_ptr(at), 1)
+std.device.read_at: ready(int_to_ptr(at), 1)
+std.device.write_at: aligned(at)
+std.device.write_at: aligned(at)
+std.device.write_at: aligned(at)
+std.device.write_at: inside(int_to_ptr(at), 1)
+std.device.write_at: inside(int_to_ptr(at), 1)
+std.device.write_at: inside(int_to_ptr(at), 1)
+std.device.write_at: inside(int_to_ptr(at), 1)
 std.dice.chance_at: ready(state_at(at), 1)
 std.dice.has_order_at: ready(state_at(at), 1)
 std.dice.next_at: alone(addr_of(ptr_load(s).0), 1)
@@ -3060,6 +3158,23 @@ std.os.value_of: ready(ptr_add(text, i), 1)
 std.os.value_of: ready(ptr_add(text, i), 1)
 std.os.value_of: within(text, i)
 std.os.value_of: within(text, i)
+std.paging.Mapped.bytes: ready(int_to_ptr(self.at), self.len)
+std.paging.Mapped.bytes_mut: alone(int_to_ptr(self.at), self.len)
+std.paging.Mapped.bytes_mut: ready(int_to_ptr(self.at), self.len)
+std.paging.Mapped.unmap: mine(int_to_ptr(from), len)
+std.paging.begin: apart(int_to_ptr(table), int_to_ptr(root()), PAGE)
+std.paging.begin: inside(int_to_ptr(table), PAGE)
+std.paging.begin: ready(int_to_ptr(root()), PAGE)
+std.paging.entry_at: aligned(table)
+std.paging.entry_at: ensures lasting(result, 1)
+std.paging.entry_at: within(int_to_ptr(table), at >> shift &% ENTRIES - 1)
+std.paging.replace: inside(place, 1)
+std.paging.replace: inside(place, 1)
+std.paging.replace: ready(place, 1)
+std.paging.split: aligned(table)
+std.paging.split: inside(ptr_add(int_to_ptr(table), i), 1)
+std.paging.split: ready(place, 1)
+std.paging.split: within(int_to_ptr(table), i)
 std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when left
 std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed
 std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed

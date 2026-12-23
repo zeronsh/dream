@@ -1,0 +1,112 @@
+@trusted
+
+use serial.{power_off, say, say_panic}
+use std.bare
+use std.bare.{Bell, Held, Image}
+use std.cpu.on_arm
+use std.device.{Both, Reads, Row, Window, Writes}
+use std.intrinsics.privileged
+use std.task.TaskIo
+
+const IMAGE: Image = Image { panic: say_panic }
+
+const EVERY: u32 = 20_000
+
+struct Timer {
+    window: Window
+    other: Window
+}
+
+impl Timer {
+    fn new() -> Timer {
+        if on_arm() {
+            let sender = Window.claim(0x0800_0000, 0x1_0000)
+            let receiver = Window.claim(0x0801_0000, 4096)
+            sender.place<Writes<u8>>(0x41e).write(0x80)
+            sender.place<Writes<u32>>(0x100).write(1 << 30)
+            sender.place<Writes<u32>>(0).write(1)
+            receiver.place<Writes<u32>>(4).write(0xff)
+            receiver.place<Writes<u32>>(0).write(1)
+            return Timer { window: receiver, other: sender }
+        }
+        for port in [0x21u16, 0xa1] { Window.claim_ports(port, 1).place<Writes<u8>>(0).write(0xff) }
+        let apic = Window.claim(0xfee0_0000, 4096)
+        apic.place<Writes<u32>>(0x3e0).write(0b1011)
+        apic.place<Writes<u32>>(0x320).write(40)
+        apic.place<Writes<u32>>(0xf0).write(0x1ff)
+        Timer { window: apic, other: apic }
+    }
+    fn again(self) {
+        if on_arm() {
+            privileged("msr", 0x5f10, EVERY as usize / 16, 0)
+            privileged("msr", 0x5f11, 1, 0)
+        } else {
+            self.window.place<Writes<u32>>(0x380).write(EVERY)
+        }
+    }
+    fn answered(self) {
+        if on_arm() {
+            let taken = self.window.place<Reads<u32>>(0xc).read()
+            self.again()
+            privileged("isb", 0, 0, 0)
+            self.window.place<Writes<u32>>(0x10).write(taken)
+        } else {
+            self.again()
+            self.window.place<Writes<u32>>(0xb0).write(0)
+        }
+    }
+}
+
+@noinline
+fn mixed(seed: u64) -> (u64, f64) {
+    var words = [0u64; 64]
+    var floats = [0.0f64; 64]
+    for i in 0..64usize {
+        words[i] = seed *% (i as u64 *% 0x9e37_79b9_7f4a_7c15 +% 1)
+        floats[i] = (words[i] >> 40) as f64
+    }
+    var total = 0.0f64
+    for _ in 0..200 {
+        for i in 0..64usize {
+            words[i] = (words[i] ^ words[i] >> 7) *% 31 +% i as u64
+            floats[i] = floats[i] * 0.999 + 1.5
+        }
+    }
+    for f in floats { total += f }
+    (words.iter().fold(0u64, |a, b| a *% 7 +% b), total)
+}
+
+fn main() {
+    bare.lend_all()
+    provide Alloc = Heap {}
+    let timer = Timer.new()
+    let seen = Held.new((0u64, 0u64))
+    var wanted: Vec<(u64, f64)> = []
+    for i in 0u64..50 { wanted.push(mixed(i)) }
+    let answer = || {
+        let (words, floats) = mixed(99)
+        seen.change(|mut s| {
+            s.0 += 1
+            s.1 = words +% floats as u64
+        })
+        timer.answered()
+    }
+    var turns = 0u64
+    var wrong = 0u64
+    bare.interrupts(|mut lines| {
+        if on_arm() { lines.on<1>(answer) } else { lines.on<40>(answer) }
+        lines.let_through()
+        timer.again()
+        while turns < 2 || seen.change(|mut s| s.0) < 500 {
+            for i in 0u64..50 {
+                if mixed(i) != wanted[i as usize] { wrong += 1 }
+            }
+            turns += 1
+        }
+    })
+    let count = seen.change(|mut s| s.0)
+    say("{wrong} wrong, enough interrupts: {count >= 500}")
+    let late = seen.change(|mut s| s.0)
+    say("none after the scope: {late == count}")
+    power_off()
+}

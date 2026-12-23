@@ -1,4 +1,5 @@
 mod archive;
+mod bare;
 mod debug;
 mod dylib;
 mod dynamic;
@@ -27,7 +28,7 @@ pub use dream_base::sha256::sha256;
 pub use shared::{Found, SharedLibrary, SymbolKind};
 pub use signature::Seal;
 pub use stack::stack_needs;
-pub use start::{ATTACH_IN_HOSTED, ATTACH_IN_HOSTED_ON_ARM, ATTACH_IN_HOSTED_ON_ARM_LINUX, CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SLOTS_IN_HOSTED_ON_ARM_LINUX, SLOTS_IN_LIBRARY, SLOTS_IN_LIBRARY_ON_ARM_LINUX, SYSTEM_ON_ARM};
+pub use start::{LAYOUT_IN_BARE, LAYOUT_IN_BARE_ON_ARM, ATTACH_IN_HOSTED, ATTACH_IN_HOSTED_ON_ARM, ATTACH_IN_HOSTED_ON_ARM_LINUX, CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SLOTS_IN_HOSTED_ON_ARM_LINUX, SLOTS_IN_LIBRARY, SLOTS_IN_LIBRARY_ON_ARM_LINUX, SYSTEM_ON_ARM};
 
 use dream_cpu::{CpuName, Features};
 use dream_base::SourceMap;
@@ -48,10 +49,11 @@ pub struct Options {
     pub debug_info: bool,
     pub compiled_for: &'static str,
     pub needs: Features,
+    pub flat: bool,
 }
 impl Default for Options {
     fn default() -> Self {
-        Options { symbols: true, debug_info: false, compiled_for: CpuName::BASELINE.as_str(), needs: CpuName::BASELINE.features() }
+        Options { symbols: true, debug_info: false, compiled_for: CpuName::BASELINE.as_str(), needs: CpuName::BASELINE.features(), flat: false }
     }
 }
 
@@ -63,6 +65,7 @@ pub enum LinkError {
     MissingCode { function: String, used_by: String },
     RelocationOutOfRange { function: String },
     TooLarge,
+    Image { why: String },
     UnknownStackNeedTarget { function: String },
     NoSections { section: String },
     NotCalled,
@@ -78,6 +81,7 @@ impl std::fmt::Display for LinkError {
             LinkError::NotCalled => write!(f, "only on Linux are functions called when a library is loaded or unloaded (`@at_load`, `@at_unload`): call one from the program that uses the library"),
             LinkError::NoSections { section } => write!(f, "only a static library for Linux (`-o liba.a`) has sections of its own, and `@section(\"{section}\")` asks for one"),
             LinkError::TooLarge => write!(f, "the program does not fit in 2 GiB of address space"),
+            LinkError::Image { why } => write!(f, "the image cannot be made: {why}"),
             LinkError::UnknownLibrary { library } => write!(f, "the library `{library}` was not given to the linker"),
             LinkError::UnknownSymbol { symbol, library } => write!(f, "the library `{library}` has no function `{symbol}`"),
             LinkError::UnknownStackNeedTarget { function } => write!(f, "stack need requested for unknown function `{function}`"),

@@ -23,6 +23,9 @@ const WORTH: f32 = 1.0;
 const FAR_APART: u32 = 160;
 
 fn run(body: &mut Body) -> Change {
+    if body.f.attrs.scalar {
+        return Change::None;
+    }
     let cfg = body.cfg();
     let widest = body.cx.opts.cpu.vector_bytes();
     let f = &body.f;

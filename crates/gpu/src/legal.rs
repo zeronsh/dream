@@ -377,7 +377,7 @@ impl Legal<'_> {
             Addr { base, index, scale, disp } => self.address(r, Some((base, index, scale)), disp),
             FuncAddr(_) => return self.refuse("takes the address of a function"),
             ThreadPtr => return self.refuse("asks for something that belongs to a thread"),
-            Machine(..) => return self.refuse("asks the processor for something that a program without a system may do"),
+            Privileged(..) => return self.refuse("asks the processor for something that a program without a system may do"),
             Select(c, a, b) if ty.is_ptr() => {
                 let c = self.low(c);
                 let (a, b) = (self.place_as(a, r), self.place_as(b, r));

@@ -501,3 +501,25 @@ sealed std.walk.Entry by std/walk.dream
 sealed std.windows.Lookup by std/windows.dream
 sealed std.windows.Start by std/windows.dream
 sealed std.wire.SharedBytes by std/wire.dream
+address std.bare.Layout.traps by std/bare.dream
+address std.bare.State.layout by std/bare.dream
+address std.paging.Mapped.at by std/paging.dream
+callback std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers_of_a_block.dream
+callback std.bare.answer by std/bare.dream
+callback std.bare.begin by std/bare.dream
+callback std.bare.keep_time by examples/kernel/main.dream, tests/fail/on_x86_64-none/clocks.dream
+hidden_type std.device.Row.N by examples/kernel/virtio.dream
+keeps std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers_of_a_block.dream
+keeps std.bare.answer by std/bare.dream
+keeps std.bare.begin by std/bare.dream
+overlapping std.bare.keep_time by examples/kernel/main.dream, tests/fail/on_x86_64-none/clocks.dream
+parallel std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers.dream
+sealed std.bare.Bell by examples/kernel/main.dream
+sealed std.bare.Held by tests/bare/handlers.dream, tests/fail/on_x86_64-none/values.dream
+sealed std.bare.Lines by examples/kernel/pc.dream
+sealed std.device.Both by examples/kernel/virtio.dream
+sealed std.device.Reads by examples/kernel/virtio.dream
+sealed std.device.Row by examples/kernel/virtio.dream
+sealed std.device.Window by examples/kernel/virtio.dream
+sealed std.device.Writes by examples/kernel/virtio.dream
+sealed std.paging.Mapped by tests/bare/places.dream, tests/fail/on_x86_64-none/mappings.dream

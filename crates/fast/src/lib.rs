@@ -408,7 +408,7 @@ where
             }
             Fence(o) => self.fence(o),
             Syscall(l) => self.syscall(l, v),
-            Machine(op, n, a, b) => self.privileged(op, n, [a, b], v),
+            Privileged(op, n, a, b) => self.privileged(op, n, [a, b], v),
             Prefetch(p) => self.prefetch(p),
             Pause => self.pause(),
             CycleCount => self.cycle_count(v),

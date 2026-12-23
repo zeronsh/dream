@@ -1,0 +1,760 @@
+@trusted
+
+use std.intrinsics.{
+    addr_of, addr_of_mut, align_of, atomic_add, atomic_load, atomic_store, atomic_xchg, call_code,
+    fn_addr, int_to_ptr, interrupt_addr, on_arm, privileged, size_of, slice_from_raw,
+    str_from_bytes, thread_ptr
+}
+use std.memory.{Passes, lasting}
+use std.paging
+use std.paging.Access
+use std.rt.panic
+use std.task.{Cancelled, wait_for_ring}
+use std.wasm
+
+const SCRATCH_START_WORD: usize = 11
+const MIDDLE_WORD: usize = 12
+const CPU_FEATURES_WORD: usize = 16
+const ASK_CPU_WORD: usize = 218
+const PATIENCE_WORD: usize = 220
+const PAGE_WORD: usize = 219
+const BLOCK_OF_INTERRUPTS_WORD: usize = 249
+const INTERRUPT_WORD: usize = 250
+const HANDLERS_WORD: usize = 253
+const GIVEN_WORD: usize = 234
+const WORDS_OF_BLOCK: usize = 256
+const PAGE: usize = 4096
+const LINES: usize = 256
+const END_OF_LENT: usize = 1 << 38
+const STATE_AT: usize = 8192
+const COPY_OF_PAGE_0: usize = 12288
+const TABLES_IN_USE: usize = if on_arm() { 1 } else { 6 }
+const FOREVER: u64 = 0xffff_ffff_ffff_ffff
+
+pub struct Place {
+    pub file: str
+    pub line: u32
+    pub column: u32
+}
+
+pub struct Panic {
+    pub text: str
+    pub place: Option<Place>
+    pub code_at: usize
+}
+
+pub struct Image {
+    pub base: usize = 0
+    pub stack: usize = 65536
+    pub interrupt_stack: usize = 16384
+    pub texts: usize = 65536
+    pub panic: static fn(Panic) -> never
+}
+
+struct Layout {
+    text: [usize; 2]
+    constants: [usize; 2]
+    data: [usize; 2]
+    end: usize
+    block: usize
+    tables: [usize; 2]
+    stack: [usize; 2]
+    stack_of_interrupts: [usize; 2]
+    stack_of_faults: [usize; 2]
+    texts: [usize; 2]
+    entry: usize
+    registers: usize
+    machine: usize
+    traps: usize
+    files: usize
+    texts_of_interrupts: [usize; 2]
+}
+
+struct State {
+    layout: usize
+    panic: static fn(Panic) -> never
+    text: str
+    rung: u32
+    failing: bool
+    has_lent: bool
+    nothing: usize
+    now: [usize; 2]
+    rest: [usize; 2]
+    time: u64
+    segments: [u64; 5]
+    tables: [usize; 2]
+    task: [u32; 26]
+    descriptor: [u64; 2]
+}
+
+fn state() -> ptr<State>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<State>(thread_ptr().add(HANDLERS_WORD).load() + STATE_AT)
+}
+
+@internal
+pub fn spare_tables() -> ptr<[usize; 2]>
+    ensures lasting(result, 1)
+{
+    let s = state()
+    int_to_ptr<[usize; 2]>(addr_of(s.place().tables).address())
+}
+
+fn layout() -> view Layout { int_to_ptr<Layout>(state().peek().layout).peek() }
+
+fn give_texts(block: ptr<usize>, room: [usize; 2]) {
+    let middle = room[0] + (room[1] - room[0]) / 2
+    block.add(1).store(room[0])
+    block.add(SCRATCH_START_WORD).store(room[0])
+    block.add(6).store(middle)
+    block.add(MIDDLE_WORD).store(middle)
+    if room[1] > room[0] {
+        block.add(2).store(room[1] - PAGE)
+        paging.set(middle - PAGE, PAGE, Nothing)
+        paging.set(room[1] - PAGE, PAGE, Nothing)
+    }
+}
+
+@lang("bare.begin")
+@internal
+@keeps
+pub fn begin(at: usize, image: Image) {
+    let block = thread_ptr()
+    let l = int_to_ptr<Layout>(at).peek()
+    block.add(HANDLERS_WORD).store(l.machine)
+    let s = state()
+    addr_of(s.place().layout).store(at)
+    addr_of(s.place().panic).store(image.panic)
+    addr_of(s.place().text).store("")
+    addr_of(s.place().tables).store([l.tables[0] + TABLES_IN_USE * PAGE, l.tables[1]])
+    let guard = |at: usize| (at - PAGE, at, Access.Nothing)
+    paging.begin([
+        (l.text[0], l.text[1], Access.Code),
+        (l.constants[0], l.constants[1], Access.Constants),
+        (l.data[0], l.end, Access.Data),
+        guard(l.stack[0]),
+        guard(l.stack_of_interrupts[0]),
+        guard(l.stack_of_faults[0]),
+        guard(l.texts[0]),
+        guard(l.texts_of_interrupts[0]),
+        guard(l.end)
+    ])
+    if !on_arm() { paging.set(0, PAGE, Nothing) }
+
+    let other = block.add(WORDS_OF_BLOCK)
+    block.add(BLOCK_OF_INTERRUPTS_WORD).store(other.address())
+    for word in [
+        CPU_FEATURES_WORD,
+        ASK_CPU_WORD,
+        PATIENCE_WORD,
+        PAGE_WORD,
+        BLOCK_OF_INTERRUPTS_WORD,
+        HANDLERS_WORD,
+        GIVEN_WORD
+    ] {
+        other.add(word).store(block.add(word).load())
+    }
+    other.store(other.address())
+    give_texts(block, l.texts)
+    give_texts(other, l.texts_of_interrupts)
+    if on_arm() { answer_faults_on_arm() } else { answer_faults_on_x86(l) }
+}
+
+const CODE_SEGMENT: u64 = 0x00af_9b00_0000_ffff
+const DATA_SEGMENT: u64 = 0x00cf_9300_0000_ffff
+const TASK_SEGMENT: u64 = 0x0000_8900_0000_0067
+const SEGMENT_OF_TASK: usize = 24
+
+fn answer_faults_on_x86(l: Layout) {
+    let s = state()
+    let task = addr_of(s.place().task).cast<u32>()
+    let stacks = [l.stack_of_interrupts[1], l.stack_of_faults[1]]
+    for i in 0..2usize {
+        task.add(9 + 2 * i).store(stacks[i] as u32)
+        task.add(10 + 2 * i).store((stacks[i] >> 32) as u32)
+    }
+    task.add(25).store(104 << 16)
+    let at = task.address() as u64
+    let segments = addr_of(s.place().segments).cast<u64>()
+    segments.add(1).store(CODE_SEGMENT)
+    segments.add(2).store(DATA_SEGMENT)
+    segments.add(3).store(TASK_SEGMENT | (at & 0xff_ffff) << 16 | (at >> 24 & 0xff) << 56)
+    segments.add(4).store(at >> 32)
+    let descriptor = addr_of(s.place().descriptor).cast<u8>()
+    describe(descriptor, 39, segments.address())
+    privileged("lgdt", 0, descriptor.address(), 0)
+    privileged("ltr", 0, SEGMENT_OF_TASK, 0)
+    describe(descriptor, 4095, l.machine + PAGE)
+    privileged("lidt", 0, descriptor.address(), 0)
+    answer<2>(|| end_by_fault())
+    answer<6>(|| end_by_fault())
+    answer<8>(|| end_by_fault())
+    answer<11>(|| end_by_fault())
+    answer<12>(|| end_by_fault())
+    answer<13>(|| end_by_fault())
+    answer<14>(|| end_by_fault())
+}
+
+fn describe(at: ptr<u8>, limit: u16, place: usize) {
+    at.cast<[u8; 2]>().store(limit.to_le_bytes())
+    at.add(2).cast<[u8; 8]>().store((place as u64).to_le_bytes())
+}
+
+fn answer_faults_on_arm() {
+    answer<0>(|| end_by_fault())
+    answer<1>(|| end_by_fault())
+    answer<2>(|| end_by_fault())
+    answer<3>(|| end_by_fault())
+}
+
+const GATE_FOR_INTERRUPTS: u64 = 0x8e00
+const FIRST_FREE_LINE: u32 = 32
+
+@inline
+@keeps
+fn answer<const LINE: u32>(run: fn()) {
+    let call = || { run() }
+    set_line(LINE, interrupt_addr(call, LINE), addr_of(call).address())
+}
+
+fn set_line(line: u32, code: usize, env: usize) {
+    let handlers = int_to_ptr<usize>(thread_ptr().add(HANDLERS_WORD).load())
+    handlers.add(line as usize).store(env)
+    handlers.add(LINES + line as usize).store(code)
+    if !on_arm() {
+        let gate = handlers.add(WORDS_OF_BLOCK * 2 + 2 * line as usize)
+        let stack = if line < FIRST_FREE_LINE { 2u64 } else { 1 }
+        let at = code as u64
+        let kind = if code == 0 { 0 } else { GATE_FOR_INTERRUPTS }
+        let low = at & 0xffff | 8 << 16 | stack << 32 | kind << 32 | (at >> 16 & 0xffff) << 48
+        gate.store(low as usize)
+        gate.add(1).store((at >> 32) as usize)
+    }
+}
+
+const REASONS: [str; 11] = [
+    "index out of bounds",
+    "integer overflow",
+    "division by zero",
+    "assertion failed",
+    "entered unreachable code",
+    "shift amount out of range",
+    "value does not fit the target type",
+    "stack overflow",
+    "out of memory",
+    "expected a value",
+    "explicit panic"
+]
+
+fn varint(mut at: ptr<u8>) -> u32 {
+    var value = 0u32
+    var shift = 0u32
+    loop {
+        let b = at.load()
+        at = at.add(1)
+        value |= (b as u32 & 127) << shift
+        if b < 128 { return value }
+        shift += 7
+    }
+}
+
+const SET_FILE: u32 = 15
+
+fn find_trap(l: Layout, code_at: usize) -> Option<(u32, Place)> {
+    let wanted = code_at -% l.text[0]
+    var at = int_to_ptr<u8>(l.traps)
+    loop {
+        let start = u32.from_le_bytes(at.cast<[u8; 4]>().load())
+        at = at.add(4)
+        if start == u32.MAX { return None }
+        var (here, file, line) = (start as usize, 0u32, 0u32)
+        loop {
+            let entry = varint(mut at)
+            let reason = entry & 15
+            if reason == 0 { break }
+            if reason == SET_FILE {
+                file = entry >> 4
+                continue
+            }
+            here += (entry >> 4) as usize
+            let step = varint(mut at)
+            line = line +% (step >> 1 ^ 0 -% (step & 1))
+            let column = varint(mut at)
+            if here == wanted {
+                return Some((reason, Place { file: name_of(l.files, file), line, column }))
+            }
+        }
+    }
+}
+
+fn name_of(files: usize, index: u32) -> str {
+    var at = int_to_ptr<u8>(files)
+    for _ in 0..index {
+        while at.load() != 0 { at = at.add(1) }
+        at = at.add(1)
+    }
+    var len = 0usize
+    while at.add(len).load() != 0 { len += 1 }
+    str_from_bytes(slice_from_raw(at, len))
+}
+
+const NOBODY_ANSWERS: usize = 11
+const PAGE_FAULT: usize = 14
+const FAULT_ADDRESS_ON_ARM: u32 = 0x4300
+const REASON_OF_FAULT_ON_ARM: u32 = 0x4290
+const FAULT_OF_DATA_ON_ARM: usize = 0x25
+
+@noinline
+@cold
+fn end_by_fault() -> never {
+    let s = state()
+    if addr_of(s.place().failing).load() { halt_for_ever() }
+    addr_of(s.place().failing).store(true)
+    let l = layout()
+    let words = thread_ptr().add(INTERRUPT_WORD)
+    let (line, frame, code) = (
+        words.load(),
+        int_to_ptr<usize>(words.add(1).load()),
+        words.add(2).load()
+    )
+    let code_at = frame.load()
+    let end = |text: str, place: Option<Place>| (s.peek().panic)(Panic { text, place, code_at })
+    let touched = if on_arm() {
+        let reason = privileged("mrs", REASON_OF_FAULT_ON_ARM, 0, 0) >> 26
+        if line == 0 && reason == FAULT_OF_DATA_ON_ARM {
+            Some(privileged("mrs", FAULT_ADDRESS_ON_ARM, 0, 0))
+        } else {
+            None
+        }
+    } else if line == PAGE_FAULT {
+        Some(privileged("readcr", 2, 0, 0))
+    } else {
+        None
+    }
+    if touched is Some(at) {
+        let below = |room: [usize; 2]| at < room[0] && at >= room[0] - PAGE
+        if below(l.stack) || below(l.stack_of_interrupts) { end("stack overflow", None) }
+        if l.texts[0] <= at && at < l.end {
+            end("out of memory: a text is longer than the room for texts", None)
+        }
+        end("fault at address 0x{at:x}", None)
+    }
+    if find_trap(l, code_at) is Some((reason, place)) {
+        let text = s.peek().text
+        end(if text.len == 0 { REASONS[reason as usize - 1] } else { text }, Some(place))
+    }
+    if on_arm() && line != 0 { end("nobody answers an interrupt", None) }
+    if !on_arm() && line == NOBODY_ANSWERS { end("nobody answers interrupt {code >> 3}", None) }
+    end("fault {line}, code 0x{code:x}", None)
+}
+
+@internal
+pub fn keep_text(text: str) { addr_of(state().place().text).store(text) }
+
+pub fn halt_for_ever() -> never {
+    loop {
+        hold_back()
+        if on_arm() { privileged("wfi", 0, 0, 0) } else { privileged("hlt", 0, 0, 0) }
+    }
+}
+
+@internal
+pub fn empty_environment() -> ptr<usize> {
+    let s = state()
+    int_to_ptr<usize>(addr_of(s.place().nothing).address())
+}
+
+pub fn given_by_loader() -> usize { thread_ptr().add(GIVEN_WORD).load() }
+
+pub fn end_of_image() -> usize { layout().end }
+
+@raw
+pub fn lend(at: usize, bytes: usize) {
+    let first = paging.whole(at)
+    let end = min(at + bytes, END_OF_LENT) & ~(PAGE - 1)
+    if end <= first { return }
+    var free = first
+    held_back(|| {
+        let spare = spare_tables()
+        let before = spare.load()
+        let tables = PAGE * most_tables_for(first, end)
+        let holds_them =
+            on_arm() && end - first > tables && paging.look_up(first) is Some((_, Data))
+        if holds_them { spare.store([first, first + tables]) }
+        paging.lend(first, end - first)
+        if holds_them {
+            free = spare.load()[0]
+            spare.store(before)
+        }
+    })
+    wasm.unmap(free, end - free)
+}
+
+fn most_tables_for(from: usize, to: usize) -> usize {
+    let parts = |size: u32| ((to - 1) >> size) - (from >> size) + 1
+    parts(21) + parts(30)
+}
+
+const START_OF_PVH: u32 = 0x336e_c578
+const USABLE: u32 = 1
+const START_OF_TREE: u32 = 0xedfe_0dd0
+
+struct Offered {
+    from: usize
+    to: usize
+}
+
+impl Copy for Offered {}
+
+fn given_at<T>(at: usize) -> ptr<T> {
+    if on_arm() || at >= PAGE { return int_to_ptr<T>(at) }
+    int_to_ptr<T>(thread_ptr().add(HANDLERS_WORD).load() + COPY_OF_PAGE_0 + at)
+}
+
+fn word_at(at: usize) -> u32 { u32.from_le_bytes(given_at<[u8; 4]>(at).load()) }
+
+fn wide_at(at: usize) -> usize { u64.from_le_bytes(given_at<[u8; 8]>(at).load()) as usize }
+
+fn big_at(at: usize) -> usize { word_at(at).swap_bytes() as usize }
+
+fn starts_with_name(at: usize, name: str) -> bool {
+    slice_from_raw(int_to_ptr<u8>(at), name.len) == name.bytes()
+}
+
+fn offered_by_pvh(mut into: [Offered]) -> usize {
+    let start = given_by_loader()
+    if start == 0 || word_at(start) != START_OF_PVH || word_at(start + 4) == 0 { return 0 }
+    var lowest = layout().end
+    let modules = wide_at(start + 16)
+    for i in 0..word_at(start + 12) as usize {
+        let module = modules + 32 * i
+        lowest = max(lowest, wide_at(module) + wide_at(module + 8))
+    }
+    let map = wide_at(start + 40)
+    var count = 0usize
+    for i in 0..word_at(start + 48) as usize {
+        let part = map + 24 * i
+        let from = max(wide_at(part), lowest)
+        let to = wide_at(part) + wide_at(part + 8)
+        if word_at(part + 16) == USABLE && to > from && count < into.len {
+            into[count] = Offered { from, to }
+            count += 1
+        }
+    }
+    count
+}
+
+fn offered_by_tree(mut into: [Offered]) -> usize {
+    const BEGINS: usize = 1
+    const ENDS: usize = 2
+    const HOLDS: usize = 3
+    const STANDS_FOR_NOTHING: usize = 4
+    let tree = given_by_loader()
+    if tree == 0 || word_at(tree) != START_OF_TREE { return 0 }
+    let (end, names) = (tree + big_at(tree + 4), tree + big_at(tree + 12))
+    let lowest = layout().end
+    var at = tree + big_at(tree + 8)
+    var (depth, count) = (0u32, 0usize)
+    var is_memory = false
+    var cells = [2usize, 1]
+    loop {
+        let what = big_at(at)
+        at += 4
+        if what == BEGINS {
+            depth += 1
+            is_memory = depth == 2 && starts_with_name(at, "memory")
+            while int_to_ptr<u8>(at).load() != 0 { at += 1 }
+            at = (at + 4) & ~3
+        } else if what == ENDS {
+            depth -= 1
+            is_memory = false
+        } else if what == HOLDS {
+            let (len, name) = (big_at(at), names + big_at(at + 4))
+            at += 8
+            if depth == 1 && starts_with_name(name, "#address-cells\0") { cells[0] = big_at(at) }
+            if depth == 1 && starts_with_name(name, "#size-cells\0") { cells[1] = big_at(at) }
+            if is_memory && starts_with_name(name, "reg\0") {
+                let number = |from: usize, cells: usize| {
+                    if cells == 2 { big_at(from) << 32 | big_at(from + 4) } else { big_at(from) }
+                }
+                let step = 4 * (cells[0] + cells[1])
+                for i in 0..len / step {
+                    let first = number(at + i * step, cells[0])
+                    let to = first + number(at + i * step + 4 * cells[0], cells[1])
+                    let from = max(first, lowest)
+                    let parts = if tree >= from && tree < to {
+                        [Offered { from, to: tree }, Offered { from: end, to }]
+                    } else {
+                        [Offered { from, to }, Offered { from: 0, to: 0 }]
+                    }
+                    for part in parts {
+                        if part.to > part.from && count < into.len {
+                            into[count] = part
+                            count += 1
+                        }
+                    }
+                }
+            }
+            at += (len + 3) & ~3
+        } else if what != STANDS_FOR_NOTHING {
+            return count
+        }
+    }
+}
+
+pub fn lend_all() -> usize {
+    const MOST_PARTS: usize = 32
+    let s = state()
+    if s.peek().has_lent { panic("all memory is lent already") }
+    addr_of(s.place().has_lent).store(true)
+    var parts = [Offered { from: 0, to: 0 }; 32]
+    let count = if on_arm() { offered_by_tree(mut parts) } else { offered_by_pvh(mut parts) }
+    if count == 0 { panic("the loader does not say where memory is") }
+    var bytes = 0usize
+    for part in parts[..count] {
+        lend(part.from, part.to - part.from)
+        bytes += part.to - part.from
+    }
+    bytes
+}
+
+@inline
+fn hold_back() -> bool {
+    if on_arm() {
+        const MASKS: u32 = 0x5a11
+        const IRQ_IS_HELD: usize = 128
+        let before = privileged("mrs", MASKS, 0, 0)
+        privileged("daifset", 2, 0, 0)
+        return before & IRQ_IS_HELD == 0
+    }
+    const INTERRUPTS_COME: usize = 512
+    let before = privileged("pushf", 0, 0, 0)
+    privileged("cli", 0, 0, 0)
+    before & INTERRUPTS_COME != 0
+}
+
+@inline
+fn let_through() {
+    if on_arm() { privileged("daifclr", 2, 0, 0) } else { privileged("sti", 0, 0, 0) }
+}
+
+@inline
+pub fn held_back<T, E>(work: once fn() -> T fails E) -> T
+    fails E
+{
+    let came = hold_back()
+    let result = try work()
+    if came { let_through() }
+    result?
+}
+
+pub fn wait_for_interrupt() {
+    let came = hold_back()
+    if on_arm() {
+        privileged("wfi", 0, 0, 0)
+        let_through()
+        privileged("isb", 0, 0, 0)
+    } else {
+        privileged("stihlt", 0, 0, 0)
+    }
+    if !came { hold_back() }
+}
+
+const MOST_LINES: usize = 32
+const ROOM_FOR_HANDLERS: usize = 256
+
+@sealed
+pub struct Lines {
+    at: usize
+    count: usize
+    used: usize
+    lines: [u32; 32]
+    room: [usize; 256]
+    borrows: [move fn(); 0]
+}
+
+fn environment_of_line() -> usize {
+    let words = thread_ptr()
+    let handlers = int_to_ptr<usize>(words.add(HANDLERS_WORD).load())
+    handlers.add(words.add(INTERRUPT_WORD).load()).load()
+}
+
+fn size_at<T>(at: ptr<T>) -> usize { size_of<T>() }
+
+fn like<T>(given: ptr<T>, at: usize) -> ptr<T> { int_to_ptr<T>(at) }
+
+impl Lines {
+    @parallel
+    @keeps
+    pub fn on<const LINE: u32>(mut self, handler: fn()) {
+        if self.at != addr_of(self).address() {
+            panic("the interrupts of a scope cannot be moved to another scope")
+        }
+        let is_free = if on_arm() {
+            LINE == 1 || LINE == 2
+        } else {
+            LINE >= FIRST_FREE_LINE && LINE < 256
+        }
+        if !is_free { panic("no device can use line {LINE}") }
+        for line in self.lines[..self.count] {
+            if line == LINE { panic("line {LINE} has two handlers") }
+        }
+        let given = addr_of(handler)
+        let call = || { like(given, environment_of_line()).load()() }
+        let environment = self.keep(given.address(), size_at(given))
+        self.lines[self.count] = LINE
+        self.count += 1
+        held_back(|| set_line(LINE, interrupt_addr(call, LINE), environment))
+    }
+    fn keep(mut self, from: usize, bytes: usize) -> usize {
+        let words = (bytes + 7) / 8
+        if self.count == MOST_LINES || self.used + words > ROOM_FOR_HANDLERS {
+            panic("there is no room for more handlers of interrupts")
+        }
+        let to = addr_of_mut(mut self.room).cast<usize>().add(self.used)
+        to.cast<u8>().copy_from(int_to_ptr<u8>(from), bytes)
+        self.used += words
+        to.address()
+    }
+    pub fn let_through(self) { let_through() }
+}
+
+pub fn interrupts<T, E>(body: once fn(mut Lines) -> T fails E) -> T
+    fails E
+{
+    let came = hold_back()
+    var lines = Lines {
+        at: 0,
+        count: 0,
+        used: 0,
+        lines: [0; 32],
+        room: [0; 256],
+        borrows: []
+    }
+    lines.at = addr_of(lines).address()
+    let outcome = try body(mut lines)
+    hold_back()
+    for line in lines.lines[..lines.count] { set_line(line, 0, 0) }
+    if on_arm() { answer_faults_on_arm() }
+    if came { let_through() }
+    outcome?
+}
+
+@overlapping
+pub fn keep_time<T, E>(now: fn() -> u64, rest: fn(u64), body: once fn() -> T fails E) -> T
+    fails E
+{
+    let s = state()
+    let tell = || { addr_of(s.place().time).store(now()) }
+    let wait = || { rest(s.peek().time) }
+    let before = (s.peek().now, s.peek().rest)
+    addr_of(s.place().now).store([fn_addr(tell), addr_of(tell).address()])
+    addr_of(s.place().rest).store([fn_addr(wait), addr_of(wait).address()])
+    let outcome = try body()
+    addr_of(s.place().now).store(before.0)
+    addr_of(s.place().rest).store(before.1)
+    outcome?
+}
+
+@internal
+pub fn now() -> u64 {
+    let s = state()
+    let [code, environment] = s.peek().now
+    if code == 0 { panic("without a system `bare.keep_time` gives the program its clock") }
+    call_code(code, environment)
+    addr_of(s.place().time).load()
+}
+
+@internal
+pub fn rest(limit: u64) {
+    held_back(|| {
+        let s = state()
+        if atomic_load(addr_of(s.place().rung)) != 0 { return }
+        let [code, environment] = s.peek().rest
+        if code != 0 {
+            addr_of(s.place().time).store(limit)
+            call_code(code, environment)
+        } else if limit == FOREVER {
+            wait_for_interrupt()
+        } else {
+            panic("without a system `bare.keep_time` gives the program its clock")
+        }
+    })
+}
+
+@internal
+@cold
+pub fn wait_for_nothing() -> never {
+    panic("a thread waits, but without a system there is no other one that could wake it")
+}
+
+@internal
+pub fn has_rung() -> bool { atomic_xchg(addr_of(state().place().rung), 0u32) != 0 }
+
+@sealed
+@shared
+pub struct Bell {
+    rings: ptr<u32>
+    invariant lasting(rings, 1)
+}
+
+impl Bell {
+    pub fn new() -> Bell
+        needs Alloc
+    {
+        let rings = Alloc.alloc(8, 8).cast<u32>()
+        rings.store(0)
+        Bell { rings }
+    }
+    pub fn ring(self) {
+        atomic_add(self.rings, 1u32)
+        atomic_store(addr_of(state().place().rung), 1u32)
+    }
+    pub fn take(self) -> u32 { atomic_xchg(self.rings, 0u32) }
+    pub fn wait(self) -> u32
+        needs Io
+        fails Cancelled
+    {
+        loop {
+            let rings = self.take()
+            if rings != 0 { return rings }
+            wait_for_ring()?
+        }
+    }
+}
+
+struct Room<T> {
+    busy: bool
+    value: T
+}
+
+@sealed
+@shared
+pub struct Held<T: Owned> {
+    room: ptr<Room<T>>
+    value: Passes<T> = Passes {}
+    invariant lasting(room, 1)
+}
+
+impl<T: Owned> Held<T> {
+    pub fn new(move value: T) -> Held<T>
+        needs Alloc
+    {
+        let room = Alloc.alloc(size_of<Room<T>>(), align_of<Room<T>>()).cast<Room<T>>()
+        room.store(Room { busy: false, value: move value })
+        Held { room }
+    }
+    pub fn change<R, E>(self, body: once fn(mut T) -> R fails E) -> R
+        fails E
+    {
+        held_back(|| {
+            let busy = addr_of(self.room.place().busy)
+            if busy.load() { panic("a value is changed while it is being changed") }
+            busy.store(true)
+            let result = try body(mut self.room.place().value)
+            busy.store(false)
+            result?
+        })?
+    }
+}

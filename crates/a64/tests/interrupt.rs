@@ -1,7 +1,7 @@
 mod common;
 use common::objdump;
 use dream_a64::{Asm, Reg, RegSet, interrupt};
-use dream_ir::{FuncId, MachineOp};
+use dream_ir::{FuncId, PrivilegedOp};
 
 fn text(words: &[u32]) -> Option<Vec<String>> {
     let name = format!("interrupt-{:?}", std::thread::current().id());
@@ -9,8 +9,8 @@ fn text(words: &[u32]) -> Option<Vec<String>> {
 }
 #[test]
 fn instructions_of_the_machine() {
-    use MachineOp::*;
-    let cases: [(MachineOp, u32, &str); 13] = [
+    use PrivilegedOp::*;
+    let cases: [(PrivilegedOp, u32, &str); 13] = [
         (ReadSystem, 0x4212, "mrs x0, currentel"),
         (WriteSystem, 0x4208, "msr sp_el0, x0"),
         (System, 0x1bd1, "dc cvac, x0"),
@@ -27,7 +27,7 @@ fn instructions_of_the_machine() {
     ];
     for (op, n, want) in cases {
         let mut a = Asm::new();
-        a.machine(op, n);
+        a.privileged(op, n);
         let Some(got) = text(&a.buf) else { return };
         assert_eq!(got.join(";").to_lowercase(), want, "{op} {n:#x}");
     }

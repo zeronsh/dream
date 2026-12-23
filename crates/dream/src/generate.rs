@@ -80,6 +80,7 @@ pub fn optimize(o: &Options, module: &mut Module, timings: &mut Timings, keep: b
 pub fn executable(o: &Options, module: &Module, sources: &SourceMap, store: Option<&Store>, output: &Path, timings: &mut Timings) -> Result<(Stamp, Vec<Option<Code>>, Pieces), String> {
     let linked = Linked::of(o, module, output)?;
     let code = timings.phase("codegen", || backend::compile(module, o.target, o.engine, o.cpu, o.small, store.filter(|_| !o.validate)))?;
+    backend::keep_promises(module, o.target, o.engine, &code)?;
     timings.measured(|| code.iter().flatten().map(|c| c.bytes.len()).sum(), "bytes");
     if o.validate {
         let report = timings.phase("validate", || backend::validate(module, o.engine, o.cpu.get(), &code))?;
@@ -118,7 +119,7 @@ fn has_debug_info(o: &Options) -> bool {
 
 pub fn link(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, timings: &mut Timings) -> Result<Stamp, String> {
     let cpu = if o.engine == Engine::Optimizing { o.cpu } else { o.target.baseline_name() };
-    let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o) };
+    let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o), flat: o.target.is_bare() && output.extension().is_some_and(|e| e == "bin") };
     let image = timings.phase("link", || if is_archive(output) { dream_link::link_archive(program, pieces, options) } else { dream_link::link_pieces(program, pieces, options) }).map_err(|e| e.to_string())?;
     timings.work(image.len(), "bytes");
     let stamp = write_image(output, &image, timings)?;

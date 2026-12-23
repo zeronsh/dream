@@ -230,9 +230,9 @@ fn the_second_half_of_an_access_at_the_last_offset_stays_in_place() {
 const HANDLER: &str = r#"
 func @tick(v0: i64) {
 b0:
-  v1 = machine.in8 0, v0, v0
-  v2 = machine.stihlt 0, v1, v1
-  v3 = machine.mrs 16912, v2, v2
+  v1 = privileged.in8 0, v0, v0
+  v2 = privileged.stihlt 0, v1, v1
+  v3 = privileged.mrs 16912, v2, v2
   ret
 }
 

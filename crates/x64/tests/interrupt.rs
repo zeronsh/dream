@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use dream_ir::{FuncId, MachineOp};
+use dream_ir::{FuncId, PrivilegedOp};
 use dream_x64::{Asm, Reg, RegSet, interrupt};
 use std::process::Command;
 
@@ -19,8 +19,8 @@ fn disassemble(name: &str, bytes: &[u8]) -> Option<Vec<String>> {
 
 #[test]
 fn instructions_of_the_machine() {
-    use MachineOp::*;
-    let cases: [(MachineOp, u32, &str); 20] = [
+    use PrivilegedOp::*;
+    let cases: [(PrivilegedOp, u32, &str); 20] = [
         (In8, 0, "in al,dx;movzx eax,al"),
         (In16, 0, "in ax,dx;movzx eax,ax"),
         (In32, 0, "in eax,dx"),
@@ -44,7 +44,7 @@ fn instructions_of_the_machine() {
     ];
     for (op, n, want) in cases {
         let mut a = Asm::new();
-        a.machine(op, n);
+        a.privileged(op, n);
         let Some(got) = disassemble(&op.to_string(), &a.buf) else { return };
         assert_eq!(got.join(";"), want, "{op}");
     }
@@ -54,7 +54,7 @@ fn instructions_of_the_machine() {
 fn an_entry_restores_what_the_function_it_calls_changes() {
     let kept = |clobbers: &[Reg], gets_code, wide| disassemble("entry", &interrupt::entry(FuncId(0), RegSet::of(clobbers).bits(), gets_code, wide).bytes);
     let Some(small) = kept(&[Reg::RCX], false, false) else { return };
-    let block = "mov rax,QWORD PTR [rax+0x748]";
+    let block = "mov rax,QWORD PTR [rax+0x7c8]";
     assert_eq!(
         small,
         [

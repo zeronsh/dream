@@ -1,7 +1,7 @@
 @trusted
 
-use std.intrinsics.{call_addr, cpu_features, on_arm, on_wasm, thread_ptr}
-pub use std.intrinsics.{likely, pause, unlikely}
+use std.intrinsics.{call_addr, cpu_features, on_wasm, thread_ptr}
+pub use std.intrinsics.{likely, on_arm, pause, unlikely}
 
 const CPU_FEATURES_WORD: usize = 16
 const ASK_CPU_WORD: usize = 218

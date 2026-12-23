@@ -7,7 +7,7 @@ use crate::summary::{Summaries, Summary};
 use dream_base::{FxHashMap, FxHashSet, par};
 use dream_cpu::Cpu;
 use dream_ir::cfg::{Cfg, Loops};
-use dream_ir::{Block, FuncId, Function, Global, GlobalId, Module, print, verify};
+use dream_ir::{Block, Conv, FuncId, Function, Global, GlobalId, Module, print, verify};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Mutex;
@@ -163,6 +163,9 @@ impl<'a> Body<'a> {
 
     pub fn run(&mut self, p: Pass) -> bool {
         let opts = self.cx.opts;
+        if self.f.sig.conv == Conv::Interrupt {
+            return false;
+        }
         if !self.f.attrs.narrow && crate::words::ONLY_NARROW.contains(&p.name) {
             return false;
         }

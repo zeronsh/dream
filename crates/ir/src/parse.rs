@@ -353,6 +353,8 @@ impl P {
                 a.own_stack = true
             } else if self.eat_id("newer") {
                 a.newer = true
+            } else if self.eat_id("scalar") {
+                a.scalar = true
             } else if self.eat_id("export") {
                 a.export = true
             } else if self.eat_id("block") {
@@ -794,10 +796,10 @@ impl P {
             "cmpxchg" => CmpXchg(v!(), v!(,), v!(,), ord!()),
             "fence" => Fence(ord!()),
             "syscall" => Syscall(self.val_list(f, fix)?),
-            "machine" => {
-                let op = sub!(MachineOp);
+            "privileged" => {
+                let op = sub!(PrivilegedOp);
                 let n = self.int()?;
-                Machine(op, n as u32, v!(,), v!(,))
+                Privileged(op, n as u32, v!(,), v!(,))
             }
             "prefetch" => Prefetch(v!()),
             "cyclecount" => CycleCount,

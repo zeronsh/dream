@@ -715,6 +715,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
             let again = timings.phase("optimize", || optimized.redo(module, &generate::opt_options(o), functions, &order));
             let changed = timings.phase("codegen", || backend::optimized_again(module, optimized, &again, code, o.target, o.cpu.get(), o.small));
             timings.work(changed.len(), "functions");
+            backend::keep_promises(module, o.target, o.engine, code)?;
             changed
         }
         _ => {

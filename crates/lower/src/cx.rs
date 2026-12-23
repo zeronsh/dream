@@ -59,7 +59,7 @@ lang_ids! {
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_check_room = "fmt.check_room", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
-    rt_args = "rt.args", rt_trapped = "rt.trapped", attach = "c.attach", detach = "c.detach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", cut_inside = "str.cut_inside", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
+    rt_args = "rt.args", bare_begin = "bare.begin", rt_trapped = "rt.trapped", attach = "c.attach", detach = "c.detach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", cut_inside = "str.cut_inside", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     host_ticket = "task.host_ticket", wait_for_ticket = "task.wait_for_ticket", has_thrown = "c.has_thrown",
     page_told_display = "c.page_told_display", page_told_debug = "c.page_told_debug", page_told_name = "c.page_told_name", c_region = "c.region",
     run_tests = "rt.run_tests", refuse_test = "rt.refuse_test", tests_place = "rt.tests_place", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
@@ -74,6 +74,8 @@ pub enum Part {
     Named,
     Closure(u32),
     OwnedCode(u32),
+    Interrupt { closure: u32, line: u32 },
+    Interrupted { closure: u32, line: u32 },
     Disposal(u32),
     ItemCode,
     Next,
@@ -440,7 +442,10 @@ impl<'a> Cx<'a> {
         infos.get_or_init(d.0 as usize, || separately(|| crate::scan::scan(self.p, self.bodies, self.target_of(d), d)).0)
     }
     fn runs_while_compiling(&self, d: DefId) -> bool {
-        self.is_child && (d.is_none() || self.p.is_std(d) && self.p.defs[d].kind != DefKind::Const)
+        self.is_child && (d.is_none() || self.p.is_std(d) && self.p.fns.contains_key(&d) && !self.is_default(d))
+    }
+    fn is_default(&self, d: DefId) -> bool {
+        matches!(self.p.defs[self.p.defs[d].parent].kind, DefKind::Struct | DefKind::Enum | DefKind::Fn)
     }
     pub fn target_of(&self, d: DefId) -> Target {
         if self.runs_while_compiling(d) { self.opts.target } else { self.built_for }
@@ -994,6 +999,8 @@ impl<'a> Cx<'a> {
             Part::Named => s += ".named",
             Part::Closure(i) => s += &format!(".closure{i}"),
             Part::OwnedCode(i) => s += &format!(".callback{i}"),
+            Part::Interrupt { closure, line } => s += &format!(".callback{closure}.entry{line}"),
+            Part::Interrupted { closure, line } => s += &format!(".callback{closure}.interrupt{line}"),
             Part::Disposal(i) => s += &format!(".callback{i}.disposed"),
             Part::ItemCode => s += ".callback",
             Part::Next => s += ".next",

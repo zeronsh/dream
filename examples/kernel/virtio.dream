@@ -1,0 +1,232 @@
+use std.device.{Both, Reads, Registers, Row, Window, Writes, order}
+
+@derive(Registers)
+struct Common {
+    @at(0) which_offered: Writes<u32>
+    @at(4) offered: Reads<u32>
+    @at(8) which_taken: Writes<u32>
+    @at(12) taken: Writes<u32>
+    @at(20) status: Both<u8>
+    @at(22) queue: Writes<u16>
+    @at(24) size: Both<u16>
+    @at(26) message: Writes<u16>
+    @at(28) enable: Writes<u16>
+    @at(30) notify_at: Reads<u16>
+    @at(32) places: Row<Writes<u64>, 3>
+}
+
+@derive(Registers)
+struct Slot {
+    @at(0x10) offered: Reads<u32>
+    @at(0x14) which_offered: Writes<u32>
+    @at(0x20) taken: Writes<u32>
+    @at(0x24) which_taken: Writes<u32>
+    @at(0x30) queue: Writes<u32>
+    @at(0x38) size: Writes<u32>
+    @at(0x44) enable: Writes<u32>
+    @at(0x50) notify: Writes<u32>
+    @at(0x70) status: Both<u32>
+    @at(0x80) places: Row<Row<Writes<u32>, 4>, 3>
+}
+
+pub struct Card {
+    pub common: Window
+    pub notify: Window
+    pub step: usize
+    pub config: Window
+}
+
+enum Device {
+    OnPci(Common, Card)
+    InMemory(Slot)
+}
+
+impl Device {
+    fn tell_status(self, status: u32) {
+        match self {
+            OnPci(c, _) => c.status.write(status as u8)
+            InMemory(s) => s.status.write(status)
+        }
+    }
+    fn agree(self) {
+        const NAMES_ITSELF: u32 = 1 << 5
+        const VERSION_1: u32 = 1
+        for (i, wanted) in [NAMES_ITSELF, VERSION_1].iter().enumerate() {
+            match self {
+                OnPci(c, _) => {
+                    c.which_offered.write(i as u32)
+                    c.which_taken.write(i as u32)
+                    c.taken.write(c.offered.read() & wanted)
+                }
+                InMemory(s) => {
+                    s.which_offered.write(i as u32)
+                    s.which_taken.write(i as u32)
+                    s.taken.write(s.offered.read() & wanted)
+                }
+            }
+        }
+    }
+    fn add_queue(self, number: u32, places: [usize; 3]) -> Writes<u16> {
+        match self {
+            OnPci(c, card) => {
+                c.queue.write(number as u16)
+                c.size.write(ENTRIES as u16)
+                c.message.write(0)
+                for i in 0..3usize { c.places.at(i).write(places[i] as u64) }
+                c.enable.write(1)
+                card.notify.place(c.notify_at.read() as usize * card.step)
+            }
+            InMemory(s) => {
+                s.queue.write(number)
+                s.size.write(ENTRIES as u32)
+                for i in 0..3usize {
+                    s.places.at(i).at(0).write(places[i] as u32)
+                    s.places.at(i).at(1).write((places[i] >> 32) as u32)
+                }
+                s.enable.write(1)
+                Window.of_memory(2).place(0)
+            }
+        }
+    }
+}
+
+const ENTRIES: usize = 16
+const BUFFER: usize = 2048
+const HEADER: usize = 12
+const DEVICE_WRITES: u16 = 2
+
+@derive(Registers)
+struct Descriptor {
+    @at(0) place: Writes<u64>
+    @at(8) len: Writes<u32>
+    @at(12) flags: Writes<u16>
+    @at(14) next: Writes<u16>
+}
+
+@derive(Registers)
+struct Used {
+    @at(0) id: Reads<u32>
+    @at(4) len: Reads<u32>
+}
+
+@derive(Registers)
+struct Rings {
+    @at(0) descriptors: Row<Descriptor, 16>
+    @at(0x402) given_count: Writes<u16>
+    @at(0x404) given: Row<Writes<u16>, 16>
+    @at(0x802) used_count: Reads<u16>
+    @at(0x804) used: Row<Used, 16>
+}
+
+struct Queue {
+    number: u32
+    rings: Rings
+    buffers: Window
+    notify: Writes<u16>
+    given: u16
+    seen: u16
+}
+
+impl Queue {
+    fn new(device: Device, number: u32) -> Queue {
+        let memory = Window.of_memory(4096)
+        let at = memory.address()
+        Queue {
+            number,
+            rings: memory.place(0),
+            buffers: Window.of_memory(ENTRIES * BUFFER),
+            notify: device.add_queue(number, [at, at + 0x400, at + 0x800]),
+            given: 0,
+            seen: 0
+        }
+    }
+    fn buffer(self, id: usize) -> Window { self.buffers.part(id * BUFFER, BUFFER) }
+    fn give(mut self, id: usize, len: usize, flags: u16) {
+        let d = self.rings.descriptors.at(id)
+        d.place.write(self.buffer(id).address() as u64)
+        d.len.write(len as u32)
+        d.flags.write(flags)
+        self.rings.given.at(self.given as usize % ENTRIES).write(id as u16)
+        order()
+        self.given = self.given +% 1
+        self.rings.given_count.write(self.given)
+        order()
+    }
+    fn take(mut self) -> Option<(usize, usize)> {
+        if self.rings.used_count.read() == self.seen { return None }
+        order()
+        let used = self.rings.used.at(self.seen as usize % ENTRIES)
+        self.seen = self.seen +% 1
+        Some((used.id.read() as usize % ENTRIES, used.len.read() as usize))
+    }
+}
+
+pub struct Net {
+    pub mac: [u8; 6]
+    device: Device
+    incoming: Queue
+    outgoing: Queue
+    sent: usize
+}
+
+impl Net {
+    pub fn on_pci(card: Card) -> Net {
+        Net.new(OnPci(card.common.place(0), card), card.config)
+    }
+    pub fn in_memory(window: Window) -> Net {
+        Net.new(InMemory(window.place(0)), window.part(0x100, 256))
+    }
+    fn new(device: Device, config: Window) -> Net {
+        const SEEN: u32 = 1
+        const KNOWN: u32 = 2
+        const READY: u32 = 4
+        const AGREED: u32 = 8
+        device.tell_status(0)
+        device.tell_status(SEEN | KNOWN)
+        device.agree()
+        device.tell_status(SEEN | KNOWN | AGREED)
+        var net = Net {
+            mac: [0; 6],
+            device,
+            incoming: Queue.new(device, 0),
+            outgoing: Queue.new(device, 1),
+            sent: 0
+        }
+        config.copy_to(mut net.mac)
+        device.tell_status(SEEN | KNOWN | AGREED | READY)
+        for id in 0..ENTRIES { net.incoming.give(id, BUFFER, DEVICE_WRITES) }
+        net.notify(0)
+        net
+    }
+    fn notify(self, queue: u32) {
+        match self.device {
+            OnPci(..) => {
+                let q = if queue == 0 { self.incoming.notify } else { self.outgoing.notify }
+                q.write(queue as u16)
+            }
+            InMemory(s) => s.notify.write(queue)
+        }
+    }
+    pub fn receive(mut self, mut into: [u8; 2048]) -> Option<usize> {
+        let Some((id, len)) = self.incoming.take() else { return None }
+        let frame = min(len -| HEADER, BUFFER - HEADER)
+        self.incoming.buffer(id).part(HEADER, frame).copy_to(mut into[..frame])
+        self.incoming.give(id, BUFFER, DEVICE_WRITES)
+        self.notify(0)
+        Some(frame)
+    }
+    pub fn unsent(mut self) -> usize {
+        while self.outgoing.take() is Some(_) { self.sent -= 1 }
+        self.sent
+    }
+    pub fn send(mut self, frame: [u8]) -> bool {
+        if self.unsent() == ENTRIES || frame.len > BUFFER - HEADER { return false }
+        let id = self.outgoing.given as usize % ENTRIES
+        self.outgoing.buffer(id).copy_from([0; 12])
+        self.outgoing.buffer(id).part(HEADER, frame.len).copy_from(frame)
+        self.outgoing.give(id, HEADER + frame.len, 0)
+        self.sent += 1
+        self.notify(1)
+        true
+    }
+}

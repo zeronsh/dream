@@ -275,7 +275,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
 
+    fn has_no_c(&mut self) -> bool {
+        let is_bare = self.cx.opts.target.is_bare();
+        if is_bare {
+            let what = "a program without a system has no libraries of C, and nobody who would call it as C does";
+            self.refuse_foreign("E0907", self.b.span, what.into(), Some("`asm fn` holds instructions of the processor, `foreign let` a variable of the program; both stay"));
+        }
+        is_bare
+    }
     pub fn entry_of_c(&mut self, f: ExprId) -> Place {
+        if self.has_no_c() {
+            return Place::Val(Vals::dead(1));
+        }
         let ExprKind::FnItem(def, args) = self.kind(f) else {
             self.unsupported("the address of this function");
             return Place::Val(Vals::dead(1));
@@ -288,6 +299,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.address_of_c(InstKey { def, part: Part::Called, args })
     }
     pub fn entry_of_closure(&mut self, f: ExprId, user: ExprId) -> Place {
+        if self.has_no_c() {
+            return Place::Val(Vals::dead(1));
+        }
         let sig = self.cx.p.sig(self.frames[self.fr].def);
         let of = match self.body().exprs[f].ty.kind() {
             TyKind::Param(i, _) => match sig.generics.params[i as usize].kind {
@@ -312,6 +326,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn called_from_c(&mut self, key: InstKey) {
+        if self.cx.opts.target.is_bare() {
+            self.b.span = self.cx.p.defs[key.def].span;
+            self.has_no_c();
+            return;
+        }
         let c = called(self.cx, key);
         let (lays, ret) = (c.lays(self.cx), self.cx.layout(c.ret));
         let owner = if key.def.is_some() { key.def } else { self.cx.lang.attach };
@@ -636,6 +655,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.call_c_with(Some(f), dream_base::sym::EMPTY, &args[1..], Manner::Plain, l, dst)
     }
     fn call_c_with(&mut self, pointer: Option<Value>, name: Symbol, args: &[ExprId], manner: Manner, l: Lay, dst: Option<Addr>) -> Place {
+        if self.has_no_c() {
+            return self.dead_place(l);
+        }
         let variadic = manner == Manner::Variadic;
         let mut given = vec![];
         self.given(args[0], &mut given);
@@ -842,6 +864,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let is_seen = !is_pub.is_empty() && self.cx.opts.target.form == Form::Library;
         let problem = if is_seen && of_thread {
             Some(("C cannot see a variable of a thread of Dream".to_string(), Some("write a `pub foreign fn` that gives its value or its address")))
+        } else if of_thread && self.cx.opts.target.is_bare() {
+            Some(("a program without a system has no threads, so no variable of a thread".to_string(), Some("leave out `@thread`")))
         } else if !section.is_empty() && !is_seen {
             Some(("only a variable that a library shows to C can stand in a section of its own".to_string(), Some("write `pub foreign let` and build a static library")))
         } else if value.zero() {
@@ -909,6 +933,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.place_of_import(name)
     }
     fn place_of_import(&mut self, name: Symbol) -> Place {
+        if self.has_no_c() {
+            return Place::Val(Vals::dead(1));
+        }
         let sig = Sig { conv: conv_of(self.cx.opts.target), ..Sig::default() };
         let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, kept(sig)), args: &[] });
         if self.cx.opts.target.os == Os::Windows {

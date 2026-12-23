@@ -1,0 +1,15 @@
+error[E0907]: a program without a system has no libraries of C, and nobody who would call it as C does
+  --> tests/fail/on_x86_64-none/called_by_c.dream:10:12
+   |
+10 | foreign fn twice(n: i32) -> i32 { n * 2 }
+   |            ^^^^^
+   = `asm fn` holds instructions of the processor, `foreign let` a variable of the program; both stay
+
+error[E0907]: a program without a system has no libraries of C, and nobody who would call it as C does
+  --> tests/fail/on_x86_64-none/called_by_c.dream:16:10
+   |
+16 |     keep(twice)
+   |          ^^^^^
+   = `asm fn` holds instructions of the processor, `foreign let` a variable of the program; both stay
+
+2 errors; `dream explain E0907` tells more

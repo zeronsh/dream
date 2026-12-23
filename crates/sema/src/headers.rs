@@ -606,6 +606,7 @@ impl Cx<'_> {
                 sym::COLD => sig.cold = true,
                 sym::FOLDED => sig.folded = true,
                 sym::NEWER_CPU => sig.newer = true,
+                sym::WITHOUT_VECTORS => sig.scalar = true,
                 sym::CHECKED => sig.checked = true,
                 sym::FOREIGN if at.applied => {
                     let is_weak = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::WEAK);
@@ -1312,6 +1313,7 @@ pub fn plain_sig() -> FnSig {
         cold: false,
         folded: false,
         newer: false,
+        scalar: false,
         callbacks: Callbacks::InTurn,
         keeps: false,
         empties: false,

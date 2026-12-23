@@ -1,0 +1,8 @@
+error[E0909]: a program without a system has no threads, so no variable of a thread
+  --> tests/fail/on_x86_64-none/variable_of_a_thread.dream:11:13
+   |
+11 | foreign let count: u64 = 0
+   |             ^^^^^
+   = leave out `@thread`
+
+1 error; `dream explain E0909` tells more

@@ -2,7 +2,7 @@ use crate::abi::Reg;
 use crate::obj::{Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT};
 pub use crate::obj::{Label, Tail};
 use dream_base::{FxHashMap, Span};
-use dream_ir::{FuncId, MachineOp, Sym, TrapCode, Type};
+use dream_ir::{FuncId, PrivilegedOp, Sym, TrapCode, Type};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -1327,8 +1327,8 @@ impl Asm {
     pub fn pause(&mut self) {
         self.bytes(&[0xf3, 0x90]);
     }
-    pub fn machine(&mut self, op: MachineOp, n: u32) {
-        use MachineOp::*;
+    pub fn privileged(&mut self, op: PrivilegedOp, n: u32) {
+        use PrivilegedOp::*;
         let code: &[u8] = match op {
             In8 => &[0xec, 0x0f, 0xb6, 0xc0],
             In16 => &[0x66, 0xed, 0x0f, 0xb7, 0xc0],

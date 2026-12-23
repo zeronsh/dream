@@ -1,0 +1,25 @@
+error[E0502]: `lines` points into memory that no longer exists
+  --> tests/fail/on_x86_64-none/handlers_of_a_block.dream:11:33
+   |
+11 |     bare.interrupts(|mut lines| {
+   |                                 ^
+...
+15 |             lines.on<33>(|| {
+   |             ----------------- `lines` points into `near` since here
+   |             |
+   |             `near` ends with this block
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `lines` points into memory that no longer exists
+  --> tests/fail/on_x86_64-none/handlers_of_a_block.dream:24:9
+   |
+15 |             lines.on<33>(|| {
+   |             ----------------- `lines` points into `near` since here
+   |             |
+   |             `near` ends with this block
+...
+24 |         lines.let_through()
+   |         ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+2 errors; `dream explain E0502` tells more

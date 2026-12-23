@@ -790,7 +790,7 @@ impl Select<'_> {
                 self.op(Op::GetHidden(num, 0));
             }
             Inst::Syscall(_) => self.refuse("a WebAssembly module makes no system calls"),
-            Inst::Machine(..) => self.refuse("a WebAssembly module has no instructions for the machine below it"),
+            Inst::Privileged(..) => self.refuse("a WebAssembly module has no instructions for the machine below it"),
             Inst::CycleCount => self.refuse("a WebAssembly module cannot count cycles"),
             Inst::SwitchStack { .. } => self.refuse("a WebAssembly module cannot switch stacks"),
             _ => self.refuse(format!("no code for {op:?}")),

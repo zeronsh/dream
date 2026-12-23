@@ -1,0 +1,117 @@
+pub struct Host {
+    pub mac: [u8; 6]
+    pub ip: [u8; 4]
+}
+
+const ARP: u16 = 0x806
+const IPV4: u16 = 0x800
+const ETHERNET: usize = 14
+
+fn sum_of(bytes: [u8], start: u32) -> u16 {
+    var sum = start
+    for i in 0..bytes.len {
+        sum += if i % 2 == 0 { bytes[i] as u32 << 8 } else { bytes[i] as u32 }
+        sum = (sum & 0xffff) + (sum >> 16)
+    }
+    sum as u16
+}
+
+fn put_sum(mut bytes: [u8], at: usize, sum: u16) {
+    let whole = if sum == 0xffff { sum } else { ~sum }
+    bytes[at] = (whole >> 8) as u8
+    bytes[at + 1] = whole as u8
+}
+
+fn swap_parts(mut bytes: [u8], a: usize, b: usize, len: usize) {
+    for i in 0..len {
+        let kept = bytes[a + i]
+        bytes[a + i] = bytes[b + i]
+        bytes[b + i] = kept
+    }
+}
+
+pub fn answer(mut frame: [u8], host: Host) -> Option<usize> {
+    if frame.len < ETHERNET { return None }
+    let len = match frame.read_be<u16>(12) {
+        ARP => answer_arp(mut frame[ETHERNET..], host)?
+        IPV4 => answer_ip(mut frame[ETHERNET..], host)?
+        _ => return None
+    }
+    swap_parts(mut frame, 0, 6, 6)
+    for i in 0..6usize { frame[6 + i] = host.mac[i] }
+    Some(ETHERNET + len)
+}
+
+fn answer_arp(mut p: [u8], host: Host) -> Option<usize> {
+    const QUESTION: u16 = 1
+    if p.len < 28 || p.read_be<u16>(6) != QUESTION || p[24..28] != host.ip { return None }
+    p[7] = 2
+    swap_parts(mut p, 8, 18, 10)
+    for i in 0..6usize { p[8 + i] = host.mac[i] }
+    Some(28)
+}
+
+fn answer_ip(mut p: [u8], host: Host) -> Option<usize> {
+    const PING: u8 = 1
+    const UDP: u8 = 17
+    if p.len < 20 || p[0] != 0x45 || p[16..20] != host.ip { return None }
+    let len = p.read_be<u16>(2) as usize
+    if len < 28 || len > p.len || sum_of(p[..20], 0) != 0xffff { return None }
+    match p[9] {
+        PING => {
+            if p[20] != 8 { return None }
+            p[20] = 0
+            p[22] = 0
+            p[23] = 0
+            let sum = sum_of(p[20..len], 0)
+            put_sum(mut p, 22, sum)
+        }
+        UDP => {
+            swap_parts(mut p, 20, 22, 2)
+            p[26] = 0
+            p[27] = 0
+        }
+        _ => return None
+    }
+    swap_parts(mut p, 12, 16, 4)
+    Some(len)
+}
+
+const HOST: Host = Host { mac: [2, 0, 0, 0, 0, 1], ip: [10, 0, 0, 2] }
+
+test "a question for the address is answered" {
+    var frame = [
+        255u8, 255, 255, 255, 255, 255, 2, 0, 0, 0, 0, 9, 8, 6, 0, 1, 8, 0, 6, 4, 0, 1, 2, 0, 0, 0,
+        0, 9, 10, 0, 0, 1, 0, 0, 0, 0, 0, 0, 10, 0, 0, 2
+    ]
+    let len = answer(mut frame, HOST)
+    assert len == Some(42)
+    assert frame[..6] == [2, 0, 0, 0, 0, 9]
+    assert frame[20..32] == [0, 2, 2, 0, 0, 0, 0, 1, 10, 0, 0, 2]
+    assert frame[32..42] == [2, 0, 0, 0, 0, 9, 10, 0, 0, 1]
+}
+
+test "a ping comes back with a sum that is right" {
+    var frame = [
+        2u8, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 9, 8, 0, 69, 0, 0, 30, 0, 1, 0, 0, 64, 1, 0, 0, 10, 0, 0,
+        1, 10, 0, 0, 2, 8, 0, 0, 0, 0, 7, 0, 1, 104, 105
+    ]
+    let sum = sum_of(frame[14..34], 0)
+    put_sum(mut frame, 24, sum)
+    let len = answer(mut frame, HOST)
+    assert len == Some(44)
+    assert frame[34] == 0
+    assert sum_of(frame[34..], 0) == 0xffff
+    assert sum_of(frame[14..34], 0) == 0xffff
+    assert frame[26..34] == [10, 0, 0, 2, 10, 0, 0, 1]
+}
+
+test "what is cut off or for somebody else gets no answer" {
+    var short = [1u8; 13]
+    let len_of_short = answer(mut short, HOST)
+    assert len_of_short is None
+    var other = [0u8; 60]
+    other[12] = 8
+    let len_of_other = answer(mut other, HOST)
+    assert len_of_other is None
+}

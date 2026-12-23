@@ -1,0 +1,8 @@
+error[E0261]: `main` cannot need `Alloc`: without a system the program gives the memory, `provide Alloc = Heap {}` takes it from what `std.bare.lend_all` finds
+ --> tests/fail/on_x86_64-none/no_memory.dream:8:4
+  |
+8 | fn main()
+  |    ^^^^
+  = `provide` a handler for `Alloc` inside `main`, or build for another target
+
+1 error; `dream explain E0261` tells more

@@ -1,0 +1,360 @@
+@trusted
+
+use std.intrinsics.{
+    addr_of_mut, atomic_xchg, int_to_ptr, on_arm, privileged, size_of, volatile_load, volatile_store
+}
+use std.macros.{Attr, Code, Field, MacroError, Type}
+use std.memory.agreed
+use std.paging
+use std.rt.{map_memory, panic}
+
+const PAGE: usize = 4096
+const IS_PORT: usize = 1 << 63
+
+pub trait Word {
+    fn of_bits(bits: u64) -> Self
+    fn bits(self) -> u64
+    fn named() -> u64
+    fn bytes() -> usize
+}
+
+impl Word for u8 {
+    @inline
+    fn of_bits(bits: u64) -> u8 { bits as u8 }
+    @inline
+    fn bits(self) -> u64 { self as u64 }
+    fn named() -> u64 { u64.MAX }
+    fn bytes() -> usize { 1 }
+}
+
+impl Word for u16 {
+    @inline
+    fn of_bits(bits: u64) -> u16 { bits as u16 }
+    @inline
+    fn bits(self) -> u64 { self as u64 }
+    fn named() -> u64 { u64.MAX }
+    fn bytes() -> usize { 2 }
+}
+
+impl Word for u32 {
+    @inline
+    fn of_bits(bits: u64) -> u32 { bits as u32 }
+    @inline
+    fn bits(self) -> u64 { self as u64 }
+    fn named() -> u64 { u64.MAX }
+    fn bytes() -> usize { 4 }
+}
+
+impl Word for u64 {
+    @inline
+    fn of_bits(bits: u64) -> u64 { bits }
+    @inline
+    fn bits(self) -> u64 { self }
+    fn named() -> u64 { u64.MAX }
+    fn bytes() -> usize { 8 }
+}
+
+@inline
+fn read_at(at: usize, bytes: usize) -> u64 {
+    if !on_arm() && at & IS_PORT != 0 {
+        let port = at & 0xffff
+        return match bytes {
+            1 => privileged("in8", 0, port, 0) as u64
+            2 => privileged("in16", 0, port, 0) as u64
+            _ => privileged("in32", 0, port, 0) as u64
+        }
+    }
+    match bytes {
+        1 => volatile_load(int_to_ptr<u8>(at)) as u64
+        2 => volatile_load(int_to_ptr<u16>(at)) as u64
+        4 => volatile_load(int_to_ptr<u32>(at)) as u64
+        _ => volatile_load(int_to_ptr<u64>(at))
+    }
+}
+
+@inline
+fn write_at(at: usize, bytes: usize, bits: u64) {
+    if !on_arm() && at & IS_PORT != 0 {
+        let port = at & 0xffff
+        match bytes {
+            1 => { privileged("out8", 0, port, bits as u8 as usize) }
+            2 => { privileged("out16", 0, port, bits as u16 as usize) }
+            _ => { privileged("out32", 0, port, bits as u32 as usize) }
+        }
+        return
+    }
+    match bytes {
+        1 => volatile_store(int_to_ptr<u8>(at), bits as u8)
+        2 => volatile_store(int_to_ptr<u16>(at), bits as u16)
+        4 => volatile_store(int_to_ptr<u32>(at), bits as u32)
+        _ => volatile_store(int_to_ptr<u64>(at), bits)
+    }
+}
+
+@sealed
+pub struct Window {
+    at: usize
+    len: usize
+}
+
+impl Copy for Window {}
+
+impl Window {
+    @raw
+    pub fn claim(at: usize, bytes: usize) -> Window
+        requires agreed()
+    {
+        let first = at & ~(PAGE - 1)
+        paging.set(first, paging.whole(at + bytes - first), Device)
+        Window { at, len: bytes }
+    }
+    @raw
+    pub fn claim_ports(first: u16, count: usize) -> Window
+        requires agreed()
+    {
+        if on_arm() { panic("a machine of ARM has no ports") }
+        if count > 0x10000 - first as usize { panic("there are 65536 ports") }
+        Window { at: IS_PORT | first as usize, len: count }
+    }
+    pub fn of_memory(bytes: usize) -> Window {
+        Window { at: map_memory(paging.whole(bytes)), len: bytes }
+    }
+    pub fn len(self) -> usize { self.len }
+    pub fn address(self) -> usize {
+        if self.at & IS_PORT != 0 { return self.at & 0xffff }
+        let Some((place, _)) = paging.look_up(self.at) else { panic("a window is gone") }
+        place
+    }
+    @inline
+    pub fn part(self, from: usize, bytes: usize) -> Window {
+        if from > self.len || bytes > self.len - from { outside(from, bytes, self.len) }
+        Window { at: self.at + from, len: bytes }
+    }
+    @inline
+    pub fn place<P: Registers>(self, from: usize) -> P { P.placed(self.part(from, P.bytes())) }
+    pub fn copy_from(self, bytes: [u8]) {
+        let into = self.part(0, bytes.len)
+        for i in 0..bytes.len { write_at(into.at + i, 1, bytes[i] as u64) }
+    }
+    pub fn copy_to(self, mut bytes: [u8]) {
+        let from = self.part(0, bytes.len)
+        for i in 0..bytes.len { bytes[i] = read_at(from.at + i, 1) as u8 }
+    }
+}
+
+@cold
+@noinline
+fn outside(from: usize, bytes: usize, len: usize) -> never {
+    panic("{bytes} bytes at {from} are outside of a window of {len}")
+}
+
+@inline
+fn register_in<T: Word>(window: Window) -> usize {
+    let bytes = T.bytes()
+    if window.len < bytes { outside(0, bytes, window.len) }
+    if window.at & IS_PORT == 0 && window.at % bytes != 0 { unaligned(window.at, bytes) }
+    window.at
+}
+
+@cold
+@noinline
+fn unaligned(at: usize, bytes: usize) -> never {
+    panic("a register of {bytes} bytes cannot lie at 0x{at:x}")
+}
+
+pub trait Registers {
+    fn placed(window: Window) -> Self
+    fn bytes() -> usize
+}
+
+@sealed
+pub struct Reads<T: Word> {
+    at: usize
+    kind: [T; 0] = []
+}
+
+@sealed
+pub struct Writes<T: Word> {
+    at: usize
+    kind: [T; 0] = []
+}
+
+@sealed
+pub struct Both<T: Word> {
+    at: usize
+    kind: [T; 0] = []
+}
+
+impl<T: Word> Copy for Reads<T> {}
+
+impl<T: Word> Copy for Writes<T> {}
+
+impl<T: Word> Copy for Both<T> {}
+
+impl<T: Word> Registers for Reads<T> {
+    @inline
+    fn placed(window: Window) -> Reads<T> { Reads { at: register_in<T>(window) } }
+    fn bytes() -> usize { T.bytes() }
+}
+
+impl<T: Word> Registers for Writes<T> {
+    @inline
+    fn placed(window: Window) -> Writes<T> { Writes { at: register_in<T>(window) } }
+    fn bytes() -> usize { T.bytes() }
+}
+
+impl<T: Word> Registers for Both<T> {
+    @inline
+    fn placed(window: Window) -> Both<T> { Both { at: register_in<T>(window) } }
+    fn bytes() -> usize { T.bytes() }
+}
+
+impl<T: Word> Reads<T> {
+    @inline
+    pub fn read(self) -> T { T.of_bits(read_at(self.at, T.bytes())) }
+}
+
+impl<T: Word> Writes<T> {
+    @inline
+    pub fn write(self, value: T) { write_at(self.at, T.bytes(), value.bits()) }
+}
+
+impl<T: Word> Both<T> {
+    @inline
+    pub fn read(self) -> T { T.of_bits(read_at(self.at, T.bytes())) }
+    @inline
+    pub fn write(self, value: T) { write_at(self.at, T.bytes(), value.bits()) }
+    @inline
+    pub fn change(self, work: once fn(mut T)) {
+        let before = read_at(self.at, T.bytes())
+        var value = T.of_bits(before)
+        work(mut value)
+        write_at(self.at, T.bytes(), before & ~T.named() | value.bits())
+    }
+}
+
+@sealed
+pub struct Row<P: Registers, const N: usize> {
+    window: Window
+    kind: [P; 0] = []
+}
+
+impl<P: Registers, const N: usize> Copy for Row<P, N> {}
+
+impl<P: Registers, const N: usize> Registers for Row<P, N> {
+    @inline
+    fn placed(window: Window) -> Row<P, N> { Row { window: window.part(0, N * P.bytes()) } }
+    fn bytes() -> usize { N * P.bytes() }
+}
+
+impl<P: Registers, const N: usize> Row<P, N> {
+    @inline
+    pub fn at(self, index: usize) -> P {
+        if index >= N { panic("register {index} of {N}") }
+        self.window.place(index * P.bytes())
+    }
+}
+
+@inline
+pub fn order() {
+    if on_arm() {
+        privileged("dmb", EVERYTHING, 0, 0)
+    } else {
+        var here = 0u32
+        atomic_xchg(addr_of_mut(mut here), 1u32)
+    }
+}
+
+const EVERYTHING: u32 = 15
+
+@inline
+pub fn settle() { if on_arm() { privileged("dsb", EVERYTHING, 0, 0) } else { order() } }
+
+pub comptime fn derive_registers(t: Type) -> Code
+    fails MacroError
+{
+    var places: Vec<Code> = []
+    for f in t.fields {
+        let Some(at) = f.attr("at") else {
+            fail MacroError { msg: "`{f.name}` needs its place: `@at(0x18)`", span: f.span }
+        }
+        places.push(at.args.code())
+    }
+    quote {
+        impl Registers for $t {
+            fn placed(window: Window) -> $t {
+                $t { $(t.fields.iter().map(|f| quote { $(Code.ident(f.name)): window.place($(places[f.index])) }).collect().join(",")) }
+            }
+            fn bytes() -> usize {
+                var end = 0usize
+                $for f in t.fields { end = max(end, $(places[f.index]) + $(f.ty).bytes()) }
+                end
+            }
+        }
+    }
+}
+
+struct Bits {
+    name: Code
+    ty: Type
+    shift: Code
+    mask: Code
+}
+
+comptime fn bits_of(f: Field) -> Bits
+    fails MacroError
+{
+    let Some(bits) = f.attr("bits") else {
+        fail MacroError {
+            msg: "`{f.name}` needs its bits: `@bits(3)` or `@bits(4..8)`",
+            span: f.span
+        }
+    }
+    let ends = bits.args.parts("..")
+    let from = ends[0].code()
+    Bits {
+        name: Code.ident(f.name)
+        ty: f.ty
+        shift: from
+        mask: if ends.len == 1 {
+            quote { 1u64 }
+        } else {
+            quote { u64.MAX >> (64 - ($(ends[1].code()) - $from)) }
+        }
+    }
+}
+
+pub comptime fn derive_word(t: Type) -> Code
+    fails MacroError
+{
+    let whole = if t.attrs.iter().find(|a| a.name == "word") is Some(a) {
+        a.args.code()
+    } else {
+        quote { u32 }
+    }
+    var fields: Vec<Bits> = []
+    for f in t.fields { fields.push(bits_of(f)?) }
+    quote {
+        impl Word for $t {
+            @inline
+            fn of_bits(bits: u64) -> $t {
+                $t { $(fields.iter().map(|b| quote { $(b.name): $(if b.ty.name == "bool" { quote { bits >> $(b.shift) & 1 == 1 } } else { quote { (bits >> $(b.shift) & ($(b.mask))) as $(b.ty) } }) }).collect().join(",")) }
+            }
+            @inline
+            fn bits(self) -> u64 {
+                var bits = 0u64
+                $for b in fields {
+                    $if b.ty.name != "bool" { assert self.$(b.name) as u64 <= ($(b.mask)) }
+                    bits |= (self.$(b.name) as u64) << $(b.shift)
+                }
+                bits
+            }
+            fn named() -> u64 {
+                var bits = 0u64
+                $for b in fields { bits |= ($(b.mask)) << $(b.shift) }
+                bits
+            }
+            fn bytes() -> usize { $whole.bytes() }
+        }
+    }
+}

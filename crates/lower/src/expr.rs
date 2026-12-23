@@ -22,6 +22,7 @@ pub fn on_target(op: Intrinsic, target: Target) -> Option<bool> {
         Intrinsic::OnWasm => Some(target.arch == Arch::Wasm32),
         Intrinsic::OnWeb => Some(target.os == Os::Web),
         Intrinsic::OnCores => Some(target.moves_tasks),
+        Intrinsic::OnBare => Some(target.is_bare()),
         _ => None,
     }
 }
@@ -885,7 +886,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         Place::Val(self.b.seal(end))
     }
-    fn known_number(&mut self, e: ExprId) -> Option<i128> {
+    pub fn known_number(&mut self, e: ExprId) -> Option<i128> {
         match self.kind(e) {
             ExprKind::Int(n) => Some(n as i128),
             ExprKind::ConstParam(p) => self.mono(p).as_const().map(|n| n as i128),

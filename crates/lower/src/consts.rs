@@ -307,6 +307,23 @@ pub fn bytes_of(cx: &Cx, key: (DefId, Tys, u32), ty: Ty) -> Result<Vec<u8>, Fail
     let image = dream_base::crash::catch(|| evaluate(cx, key, ty)).map_err(Failure::plain)??;
     image.first().filter(|b| b.links.is_empty()).map(|b| b.data.clone()).ok_or_else(|| Failure::plain("this constant holds pointers".to_string()))
 }
+const USUAL_BASE: u64 = 0x10_0000;
+const USUAL_BASE_ON_ARM: u64 = 0x4020_0000;
+
+pub fn image_shape(cx: &Cx) -> Option<dream_ir::ImageShape> {
+    let d = cx.p.image()?;
+    let ty = cx.p.consts[&d];
+    let TyKind::Adt(def, _) = ty.kind() else { return None };
+    let image = evaluate(cx, (d, &[], WHOLE), ty).ok()?;
+    let l = cx.layout(ty);
+    let number = |name: &str| {
+        let i = cx.p.adts[&def].variants[0].fields.iter().position(|f| f.name.as_str() == name)?;
+        let at = l.fields()[i].off as usize;
+        Some(u64::from_le_bytes(image.first()?.data.get(at..at + 8)?.try_into().ok()?))
+    };
+    let usual = if cx.opts.target.arch == dream_obj::Arch::A64 { USUAL_BASE_ON_ARM } else { USUAL_BASE };
+    Some(dream_ir::ImageShape { base: number("base").map(|b| if b == 0 { usual } else { b })?, stack: number("stack")?, interrupt_stack: number("interrupt_stack")?, texts: number("texts")? })
+}
 fn import(cx: &Cx, image: &ConstImage) -> dream_ir::GlobalId {
     let mut ids: Vec<Option<dream_ir::GlobalId>> = vec![None; image.len()];
     fn place(cx: &Cx, image: &ConstImage, ids: &mut Vec<Option<dream_ir::GlobalId>>, open: &mut Vec<usize>, k: usize) -> dream_ir::GlobalId {

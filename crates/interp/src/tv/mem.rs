@@ -48,7 +48,7 @@ impl Eff {
         match self {
             Eff::Call(..) | Eff::CallPtr(_) | Eff::Syscall | Eff::Atomic(_) | Eff::Masked(_) => true,
             Eff::VolatileLoad(_) | Eff::VolatileStore => false,
-            Eff::Opaque(i) => matches!(i, Inst::SwitchStack { .. } | Inst::Machine(..)),
+            Eff::Opaque(i) => matches!(i, Inst::SwitchStack { .. } | Inst::Privileged(..)),
         }
     }
 }

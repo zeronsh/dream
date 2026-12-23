@@ -58,7 +58,7 @@ fn vector_store(f: &Function, i: InstId) -> Option<Type> {
 
 fn run(body: &mut Body) -> Change {
     let widest = body.cx.opts.cpu.vector_bytes();
-    if widest < 32 {
+    if widest < 32 || body.f.attrs.scalar {
         return Change::None;
     }
     let cfg = body.cfg();

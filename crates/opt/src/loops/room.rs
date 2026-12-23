@@ -166,7 +166,7 @@ fn growth(s: &mut Scev, l: LoopId, p: &Push) -> Option<Growth> {
     if step.as_const() != Some(1) || !s.n.invariant(l, &len) {
         return None;
     }
-    let may_leave = |i: &InstId| *i != p.grows && matches!(f.insts[*i].op, Inst::Check(..) | Inst::Ck(..) | Inst::Call(..) | Inst::Syscall(_) | Inst::Machine(..) | Inst::SwitchStack { .. });
+    let may_leave = |i: &InstId| *i != p.grows && matches!(f.insts[*i].op, Inst::Check(..) | Inst::Ck(..) | Inst::Call(..) | Inst::Syscall(_) | Inst::Privileged(..) | Inst::SwitchStack { .. });
     let ends_early = s.n.loops.loops[l].blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Invoke { .. }) || f.blocks[*b].insts.iter().any(may_leave));
     let addressed = Some(u32::MAX as u64).filter(|_| f.attrs.narrow);
     let most = ends_early.then_some(MOST_BYTES_ON_TRUST / p.size as u64).or(addressed).filter(|most| turns.known.is_none_or(|n| n > *most));

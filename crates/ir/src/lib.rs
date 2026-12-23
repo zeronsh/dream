@@ -272,9 +272,14 @@ impl Default for Conv {
         Conv::Dream
     }
 }
-pub const BLOCK_OF_INTERRUPTS_WORD: usize = 233;
+pub const BLOCK_OF_INTERRUPTS_WORD: usize = 249;
+pub const INTERRUPT_WORDS: usize = 250;
+pub const HANDLERS_WORD: usize = 253;
+pub fn gets_code_on_x86(line: u32) -> bool {
+    matches!(line, 8 | 10..=14 | 17 | 21 | 29 | 30)
+}
 ops! {
-    pub enum MachineOp {
+    pub enum PrivilegedOp {
         In8 = "in8", In16 = "in16", In32 = "in32", Out8 = "out8", Out16 = "out16", Out32 = "out32",
         ReadControl = "readcr", WriteControl = "writecr", ReadSpecific = "rdmsr", WriteSpecific = "wrmsr",
         LoadInterrupts = "lidt", LoadSegments = "lgdt", LoadTask = "ltr", ForgetPage = "invlpg", CpuId = "cpuid",
@@ -283,12 +288,12 @@ ops! {
         Wait = "wfi", SyncData = "dsb", OrderData = "dmb", SyncInstructions = "isb", CallHypervisor = "hvc", CallMonitor = "smc",
     }
 }
-impl MachineOp {
+impl PrivilegedOp {
     pub fn is_of_arm(self) -> bool {
-        self >= MachineOp::ReadSystem
+        self >= PrivilegedOp::ReadSystem
     }
     pub fn takes(self) -> usize {
-        use MachineOp::*;
+        use PrivilegedOp::*;
         match self {
             Out8 | Out16 | Out32 | WriteSpecific | CpuId | CallHypervisor | CallMonitor => 2,
             In8 | In16 | In32 | WriteControl | ReadSpecific | LoadInterrupts | LoadSegments | LoadTask | ForgetPage | WriteSystem | System => 1,
@@ -296,7 +301,7 @@ impl MachineOp {
         }
     }
     pub fn gives(self) -> bool {
-        use MachineOp::*;
+        use PrivilegedOp::*;
         matches!(self, In8 | In16 | In32 | ReadControl | ReadSpecific | CpuId | ReadFlags | ReadSystem | CallHypervisor | CallMonitor)
     }
 }
@@ -391,7 +396,7 @@ pub enum Inst {
     CmpXchg(Value, Value, Value, Order),
     Fence(Order),
     Syscall(List<Value>),
-    Machine(MachineOp, u32, Value, Value),
+    Privileged(PrivilegedOp, u32, Value, Value),
     Prefetch(Value),
     Pause,
     CycleCount,
@@ -513,6 +518,7 @@ pub struct FuncAttrs {
     pub task_entry: bool,
     pub own_stack: bool,
     pub newer: bool,
+    pub scalar: bool,
     pub export: bool,
     pub narrow: bool,
     pub grows: u32,
@@ -601,6 +607,15 @@ pub struct Module {
     pub entry: Option<FuncId>,
     pub narrow: bool,
     pub homes: Vec<FuncId>,
+    pub image: Option<ImageShape>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ImageShape {
+    pub base: u64,
+    pub stack: u64,
+    pub interrupt_stack: u64,
+    pub texts: u64,
 }
 
 pub const fn pointer(narrow: bool) -> Type {
@@ -642,7 +657,7 @@ impl Inst {
         use Inst::*;
         match self {
             Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..)
-            | AtomicRmw(..) | CmpXchg(..) | Fence(_) | Syscall(_) | Machine(..) | Prefetch(_) | Pause | BlackBox(_) | SwitchStack { .. }
+            | AtomicRmw(..) | CmpXchg(..) | Fence(_) | Syscall(_) | Privileged(..) | Prefetch(_) | Pause | BlackBox(_) | SwitchStack { .. }
             | Check(..) | Ck(..) | Assume(_) | Valid(..) | CycleCount => true,
             Load(_, _, _, m) => m.has(Mem::VOLATILE),
             _ => false,
@@ -660,11 +675,11 @@ impl Inst {
     }
     pub fn reads_mem(&self) -> bool {
         use Inst::*;
-        matches!(self, Load(..) | MaskLoad(..) | MemCopy(..) | MemMove(..) | MemEq(..) | MemCmp(..) | Call(..) | AtomicLoad(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | Machine(..) | SwitchStack { .. } | Fence(_))
+        matches!(self, Load(..) | MaskLoad(..) | MemCopy(..) | MemMove(..) | MemEq(..) | MemCmp(..) | Call(..) | AtomicLoad(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | Privileged(..) | SwitchStack { .. } | Fence(_))
     }
     pub fn writes_mem(&self) -> bool {
         use Inst::*;
-        matches!(self, Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | Machine(..) | SwitchStack { .. } | Fence(_))
+        matches!(self, Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | Call(..) | AtomicLoad(..) | AtomicStore(..) | AtomicRmw(..) | CmpXchg(..) | Syscall(_) | Privileged(..) | SwitchStack { .. } | Fence(_))
     }
 }
 
@@ -787,7 +802,7 @@ impl Function {
             Shuffle(a, _, m) => ResultTys::one(t(a).scalar().vec(self.consts[m].len() as u32)),
             AtomicRmw(_, _, v, _) => ResultTys::one(t(v)),
             CmpXchg(_, e, ..) => ResultTys::two(t(e), Type::B1),
-            Syscall(_) | Machine(..) | CycleCount | SwitchStack { .. } => ResultTys::one(Type::I64),
+            Syscall(_) | Privileged(..) | CycleCount | SwitchStack { .. } => ResultTys::one(Type::I64),
             Check(..) | Assume(_) | Valid(..) | Store(..) | MaskStore(..) | MemCopy(..) | MemMove(..) | MemSet(..) | AtomicStore(..) | Fence(_) | Prefetch(_) | Pause | Nop => ResultTys::none(),
             Call(..) => return None,
         })
@@ -899,7 +914,7 @@ pub fn visit_direct(op: &mut Inst, mut f: impl FnMut(&mut Value)) -> Option<List
     match op {
         Iconst(..) | Fconst(..) | Vconst(..) | GlobalAddr(..) | FuncAddr(_) | SlotAddr(..) | ThreadPtr | Fence(_) | CycleCount | Pause | Nop => {}
         Bin(_, a, b) | Cmp(_, a, b) | Fcmp(_, a, b) | Ck(_, a, b) | Ovf(_, a, b) | MulWide(_, a, b) | Store(a, b, ..) | MaskLoad(_, a, b, ..)
-        | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | Digest(_, a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) | Valid(a, b, _) | Machine(_, _, a, b) => {
+        | Insert(a, b, _) | Shuffle(a, b, _) | ShuffleBytes(a, b) | Digest(_, a, b) | AtomicStore(a, b, _) | AtomicRmw(_, a, b, _) | Valid(a, b, _) | Privileged(_, _, a, b) => {
             f(a);
             f(b);
         }

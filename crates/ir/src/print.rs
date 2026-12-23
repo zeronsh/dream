@@ -113,7 +113,7 @@ impl FnCtx<'_> {
             CmpXchg(p, e, n, o) => format!("cmpxchg {p}, {e}, {n} {o}"),
             Fence(o) => format!("fence {o}"),
             Syscall(a) => format!("syscall({})", self.vals(a)),
-            Machine(o, n, a, b) => format!("machine.{o} {n}, {a}, {b}"),
+            Privileged(o, n, a, b) => format!("privileged.{o} {n}, {a}, {b}"),
             Prefetch(a) => format!("prefetch {a}"),
             CycleCount => "cyclecount".into(),
             Pause => "pause".into(),
@@ -187,7 +187,7 @@ fn attrs(a: &FuncAttrs) -> String {
         Inline::Always => " inline",
         Inline::Never => " noinline",
     };
-    for (b, n) in [(a.pure_, " pure"), (a.cold, " cold"), (a.task_entry, " task"), (a.own_stack, " ownstack"), (a.newer, " newer"), (a.export, " export")] {
+    for (b, n) in [(a.pure_, " pure"), (a.cold, " cold"), (a.task_entry, " task"), (a.own_stack, " ownstack"), (a.newer, " newer"), (a.scalar, " scalar"), (a.export, " export")] {
         if b {
             s += n;
         }

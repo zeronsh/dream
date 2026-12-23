@@ -1,0 +1,13 @@
+use std.bare
+use std.bare.{Held, Image, Panic}
+
+fn stop(p: Panic) -> never { bare.halt_for_ever() }
+
+const IMAGE: Image = Image { panic: stop }
+
+fn main() {
+    let lent = bare.lend_all()
+    provide Alloc = Heap {}
+    let held = Held.new([0u8; 4])
+    let kept = held.change(|mut bytes| bytes[..])
+}
