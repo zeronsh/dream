@@ -220,6 +220,7 @@ impl Cx<'_> {
                 Head::Const(self.lower_ty(a, env, ty, &mut Sink { diags, infer: None }))
             }
             ItemKind::Law { params, .. } => {
+                find_twice(&a.params[params], diags);
                 let env = TyEnv { scope: src.scope, generics: &EMPTY, self_ty: None, assoc: &[] };
                 let ps = a.params[params].iter().map(|p| Param { name: p.name.sym, mode: Mode::Read, ty: self.lower_ty(a, env, p.ty, &mut Sink { diags, infer: None }), default: None }).collect();
                 let sampled = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::SAMPLED);
@@ -472,6 +473,7 @@ impl Cx<'_> {
         let mut params: Vec<Param> = Vec::with_capacity(f.params.len());
         let mut has_self = false;
         let mut implicit = vec![];
+        find_twice(&a.params[f.params], diags);
         for (i, p) in a.params[f.params].iter().enumerate() {
             let env = TyEnv { scope: src.scope, generics: &g, self_ty, assoc: self.own_assoc(d) };
             let mut ty = if p.name.sym == sym::SELF_VALUE && p.ty.is_none() {
@@ -487,11 +489,6 @@ impl Cx<'_> {
             } else {
                 self.lower_top_ty(a, env, p.ty, &mut Sink { diags, infer: None })
             };
-            if params.len() < 32
-                && let Some(_) = params.iter().find(|q| q.name == p.name.sym && p.name.sym != sym::UNDERSCORE)
-            {
-                diags.push(Diag::error("E0100", p.name.span, format!("parameter `{}` is declared twice", p.name.sym)));
-            }
             let by_bound = match ty.kind() {
                 TyKind::Fn(ft) => ft.kind != FnKind::Owned,
                 TyKind::Adt(x, _) => x == self.lang.iter && x.is_some(),
@@ -1197,6 +1194,16 @@ fn sorted(m: &FxHashMap<Symbol, DefId>) -> Vec<(Symbol, DefId)> {
     let mut v: Vec<_> = m.iter().map(|(s, d)| (*s, *d)).collect();
     v.sort_by_key(|x| x.1);
     v
+}
+fn find_twice(params: &[ast::Param], diags: &mut Vec<Diag>) {
+    const FEW: usize = 32;
+    let mut seen = FxHashSet::default();
+    for (i, p) in params.iter().enumerate().filter(|(_, p)| p.name.sym != sym::UNDERSCORE) {
+        let is_known = if params.len() <= FEW { params[..i].iter().any(|q| q.name.sym == p.name.sym) } else { !seen.insert(p.name.sym) };
+        if is_known {
+            diags.push(Diag::error("E0100", p.name.span, format!("parameter `{}` is declared twice", p.name.sym)));
+        }
+    }
 }
 fn names_self(a: &Ast, t: ast::TyId) -> bool {
     match a.tys[t].kind {

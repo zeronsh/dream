@@ -1,0 +1,19 @@
+error[E0100]: parameter `a` is declared twice
+ --> tests/fail/a_parameter_twice.dream:1:26
+  |
+1 | fn plain(a: u32, b: u32, a: u32) -> u32 { b }
+  |                          ^
+
+error[E0100]: parameter `p3` is declared twice
+ --> tests/fail/a_parameter_twice.dream:3:329
+  |
+3 | ...p29: u32, p30: u32, p31: u32, p32: u32, p3: u32) -> u32 { p1 }
+  |                                            ^^
+
+error[E0100]: parameter `c` is declared twice
+ --> tests/fail/a_parameter_twice.dream:5:25
+  |
+5 |     any c: u32, b: u32, c: u32
+  |                         ^
+
+3 errors; `dream explain E0100` tells more
