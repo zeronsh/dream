@@ -1,5 +1,5 @@
 use reservation.Reservation
-use std.actor.{Actors, Failure, StartError, actor}
+use std.actor.{Actors, Failure, StartError, actor, Options}
 use std.os.MemFs
 use std.pack.Pack
 use std.sim
@@ -82,6 +82,7 @@ test "what was answered survives when the power fails" {
         let disk = world.disk()
         provide Fs = disk.files()
         let (asked, answered) = (Atomic.new(0u64), Atomic.new(0u64))
+        let small = || Options { smallest_part: 1 << 12 + world.roll(2), largest_part: 1 << 14 }
         let deposit_forever = |bank: Actors<Account>| {
             loop {
                 let by = world.roll(100) + 1
@@ -94,10 +95,14 @@ test "what was answered survives when the power fails" {
         }
         for _ in 0..3 {
             let ended = try sim.until_power_fails(disk, millis(20), || {
-                Account.host("bank", |bank| Io.each(0..3, 3, |_| deposit_forever(bank)?)?)?
+                Account.host(
+                    "bank",
+                    |bank| Io.each(0..3, 3, |_| deposit_forever(bank)?)?,
+                    options: small()
+                )?
             })
             expect ended is Ok(None)
-            let kept = try Account.host("bank", |bank| bank.of("ann").balance()?)
+            let kept = try Account.host("bank", |bank| bank.of("ann").balance()?, options: small())
             expect kept is Ok(balance) && balance >= answered.load() && balance <= asked.load()
         }
     })
