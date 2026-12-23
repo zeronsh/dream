@@ -121,7 +121,7 @@ impl Gen<'_> {
         self.hoisted(|g| g.ins(Inst::Splat(ty, v)))
     }
     pub(super) fn splat_const(&mut self, ty: Type, lanes: u32, c: i64) -> Value {
-        self.hoisted(|g| g.emit(|e| e.vconst(ty.vec(lanes), widen::splat_bytes(ty, lanes, c))))
+        self.hoisted(|g| g.emit(|e| if lanes == 1 { e.iconst(ty, c) } else { e.vconst(ty.vec(lanes), widen::splat_bytes(ty, lanes, c)) }))
     }
 
     fn scalar(&mut self, v: Value) -> Value {

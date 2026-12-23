@@ -276,6 +276,7 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             want(t(b) == Type::I8, "memset byte is not i8")?;
             i64_(n)
         }
+        Vconst(ty, c) => want(ty.is_vector() && f.consts[c].len() == ty.bytes() as usize, "vector constant shape"),
         Splat(ty, a) => want(ty.is_vector() && ty.scalar() == t(a), "splat type"),
         Extract(a, l) => want(t(a).is_vector() && (l as u32) < t(a).lanes(), "lane out of range"),
         Insert(a, x, l) => want(t(a).is_vector() && (l as u32) < t(a).lanes() && t(x) == t(a).scalar(), "insert shape"),
