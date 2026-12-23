@@ -62,7 +62,7 @@ impl Form {
     #[inline]
     fn plus(&self, scale: i64, by: i64, o: &Form, most: usize) -> Option<Form> {
         let k = weighed(self.k, scale)?.checked_add(weighed(o.k, by)?)?;
-        if k.abs() > K_LIMIT {
+        if k.unsigned_abs() > K_LIMIT.unsigned_abs() {
             return None;
         }
         let mut r = Form::konst(k);

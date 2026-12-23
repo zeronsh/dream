@@ -38,6 +38,7 @@ fn number_on_arm(number: usize) -> usize {
         9 => 222
         10 => 226
         11 => 215
+        13 => 134
         14 => 135
         16 => 29
         17 => 67
@@ -2100,6 +2101,8 @@ fn run_first(programs: usize, words: usize, environment: usize) -> isize {
     }
 }
 
+const SENT_BY_SCREENS: [usize; 4] = [1, 2, 3, 20]
+
 fn prepare_child(launch: ptr<Launch>) -> isize {
     let plan = launch.peek()
     let joined = join_group(plan.group)
@@ -2109,6 +2112,10 @@ fn prepare_child(launch: ptr<Launch>) -> isize {
     if plan.screen != 0 {
         let taken = linux(16, 0, 0x540e, 0, 0, 0, 0)
         if taken < 0 { return taken }
+        let as_usual = [0usize; 4]
+        for signal in SENT_BY_SCREENS {
+            linux(13, signal, slice_ptr(as_usual).address(), 0, 8, 0, 0)
+        }
     }
     if plan.count > 0 {
         let given = set_up_files(int_to_ptr<usize>(plan.files), plan.count)

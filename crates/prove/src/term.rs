@@ -6,7 +6,8 @@ newtype_index!(pub struct T, "t");
 
 pub const INF: i128 = i128::MAX;
 pub const NEG_INF: i128 = i128::MIN;
-const COEF_LIMIT: i128 = 1 << 100;
+const LARGEST_COEF: u128 = 1 << 100;
+const LARGEST_CONSTANT: u128 = LARGEST_COEF << 20;
 const MOST_TERMS: usize = 64;
 const MOST_UNWRAPPED: usize = 64;
 
@@ -166,13 +167,13 @@ impl Lin {
                 (self.v[i - 1].0, self.v[i - 1].1.checked_add(o.v[j - 1].1.checked_mul(c)?)?)
             };
             if n != 0 {
-                if n.abs() > COEF_LIMIT {
+                if n.unsigned_abs() > LARGEST_COEF {
                     return None;
                 }
                 r.v.push((t, n));
             }
         }
-        (r.k.abs() <= COEF_LIMIT << 20).then_some(r)
+        (r.k.unsigned_abs() <= LARGEST_CONSTANT).then_some(r)
     }
     fn sum(k: i128, mut terms: Vec<(T, i128)>) -> Option<Lin> {
         terms.sort_unstable_by_key(|x| x.0);
@@ -184,7 +185,7 @@ impl Lin {
             }
         }
         v.retain(|x| x.1 != 0);
-        (k.abs() <= COEF_LIMIT << 20 && v.iter().all(|x| x.1.abs() <= COEF_LIMIT)).then_some(Lin { k, v })
+        (k.unsigned_abs() <= LARGEST_CONSTANT && v.iter().all(|x| x.1.unsigned_abs() <= LARGEST_COEF)).then_some(Lin { k, v })
     }
     pub fn coef(&self, t: T) -> i128 {
         self.v.iter().find(|x| x.0 == t).map_or(0, |x| x.1)
@@ -1732,5 +1733,21 @@ impl Arena {
                 self.intern(n.op, n.k, n.payload, a, lo, hi)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_product_of_exactly_the_least_number() {
+        let mut ar = Arena::new();
+        let (x, y) = (ar.sym(K::MATH, Symbol::intern("x")), ar.sym(K::MATH, Symbol::intern("y")));
+        let (a, b) = (ar.add_k(x, -(1 << 63)), ar.add_k(y, 1 << 64));
+        let product = ar.mul(a, b);
+        assert_eq!(ar.op(product), Op::Mul);
+        assert_eq!(Lin::sum(i128::MIN, vec![]), None);
+        assert_eq!(Lin::sum(0, vec![(x, i128::MIN)]), None);
+        assert_eq!(Lin::konst(i128::MIN).add_scaled(1, &Lin::konst(0)), None);
     }
 }
