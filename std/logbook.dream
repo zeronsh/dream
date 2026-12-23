@@ -87,6 +87,7 @@ pub struct Logbook {
     last: usize = 0
     writer: usize = 0
     is_ending: bool = false
+    is_in_doubt: bool = false
     begins: bool = false
     wants_title: bool = false
     titler: usize = 0
@@ -211,8 +212,9 @@ fn call_all(b: ptr<Logbook>, error: IoError) {
 pub fn wait_until_settled(b: ptr<Logbook>, upto: u64)
     fails IoError
 {
-    if b.peek().settled >= upto { return }
+    if b.peek().settled >= upto && !b.peek().is_in_doubt { return }
     if is_cancelled() { fail Cancelled }
+    if b.peek().is_in_doubt && b.peek().writer != 0 { call_back(b.peek().writer) }
     var caller = Caller { task: task_here(), upto }
     let c = addr_of_mut(mut caller)
     line_up(b, c.address())
@@ -504,9 +506,8 @@ fn write_batch(b: ptr<Logbook>, folder: str)
             return write_and_sync(s.fd, used as u64, [bytes])?
         }
     }
-    if count > 0 && segment_at(b, count - 1).peek().start == place {
-        addr_of(segment_at(b, count - 1).place().version).store(b.peek().version)
-    } else {
+    let last = segment_at(b, count -| 1)
+    if count == 0 || last.peek().start != place || last.peek().version != b.peek().version {
         begin_segment(b, folder, place)?
     }
     write_title(b, bytes)?
@@ -524,6 +525,34 @@ fn each_unsettled(b: ptr<Logbook>, undo: fn(u64, u64, IoError), error: IoError) 
     }
 }
 
+fn clear_the_way(b: ptr<Logbook>)
+    needs Fs
+    fails IoError
+{
+    let count = b.peek().count
+    if count == 0 { return }
+    let s = segment_at(b, count - 1).peek()
+    let at = PAGE + (b.peek().settled - s.start) as usize
+    blank_out(s.fd, at as u64, min(size_of_file(s.fd)? -| at, HEAD))?
+}
+
+fn blank_out(fd: i32, position: u64, len: usize)
+    needs Fs
+    fails IoError
+{
+    if len > 0 { write_and_sync(fd, position, [[0u8; 32][..len]])? }
+}
+
+fn give_up(b: ptr<Logbook>, undo: fn(u64, u64, IoError), error: IoError) {
+    each_unsettled(b, undo, error)
+    addr_of(b.place().begins).store(true)
+    addr_of(b.place().is_in_doubt).store(true)
+    shrink(addr_of(b.place().leaving))
+    shrink(addr_of(b.place().collecting))
+    addr_of(b.place().end).store(b.peek().settled)
+    call_all(b, error)
+}
+
 @internal
 pub fn write_for_all(b: ptr<Logbook>, folder: str, undo: fn(u64, u64, IoError))
     needs Fs, Alloc, Io
@@ -531,6 +560,17 @@ pub fn write_for_all(b: ptr<Logbook>, folder: str, undo: fn(u64, u64, IoError))
     let me = task_here()
     addr_of(b.place().writer).store(me)
     loop {
+        if b.peek().is_in_doubt {
+            let outcome = try clear_the_way(b)
+            if outcome is Err(e) {
+                give_up(b, undo, e)
+                if b.peek().is_ending || is_cancelled() { break }
+                rest()
+                continue
+            }
+            addr_of(b.place().is_in_doubt).store(false)
+            call_settled(b)
+        }
         if b.peek().wants_title { renew_title(b) }
         if b.peek().collecting.len == 0 {
             if b.peek().is_ending || is_cancelled() { break }
@@ -549,14 +589,7 @@ pub fn write_for_all(b: ptr<Logbook>, folder: str, undo: fn(u64, u64, IoError))
                 call_settled(b)
                 if b.peek().stocker != 0 { call_back(b.peek().stocker) }
             }
-            Err(e) => {
-                each_unsettled(b, undo, e)
-                addr_of(b.place().begins).store(true)
-                shrink(addr_of(b.place().leaving))
-                shrink(addr_of(b.place().collecting))
-                addr_of(b.place().end).store(b.peek().settled)
-                call_all(b, e)
-            }
+            Err(e) => give_up(b, undo, e)
         }
     }
     addr_of(b.place().writer).store(0)
@@ -766,12 +799,12 @@ fn read_segment(b: ptr<Logbook>, i: usize, each: fn(u64, usize))
     let upto = (scanned.end - s.start) as usize
     let page = title_of(b, s)
     write_and_sync(s.fd, 0, [page])?
-    if upto > from {
-        write_and_sync(s.fd, (PAGE + from) as u64, [bytes_at(
-            memory.at + PAGE + from,
-            upto - from
-        )])?
-    }
+    let blank = [0u8; 32]
+    let batch = bytes_at(memory.at + PAGE + from, upto - from)
+    write_and_sync(s.fd, (PAGE + from) as u64, [
+        batch,
+        blank[..min(memory.len -| (PAGE + upto), HEAD)]
+    ])?
     addr_of(b.place().settled).store(scanned.end)
     addr_of(b.place().end).store(scanned.end)
 }
@@ -801,20 +834,25 @@ fn blank(secret: u64, version: u32, smallest: usize, largest: usize, segments: u
 @internal
 pub fn unopened() -> Logbook { blank(0, 0, 0, 0, 0) }
 
-fn holds_batches(b: ptr<Logbook>, segment: Segment) -> bool
+fn blank_the_lost(b: ptr<Logbook>, segment: Segment)
     needs Fs
-    fails IoError
+    fails LogProblem
 {
-    let (place, room) = (b.peek().settled, segment.size -| PAGE)
     var head = [0u64; 4]
     let at = addr_of_mut(mut head).address()
-    if read_at(segment.fd, PAGE as u64, at, HEAD)? < HEAD || head_at(at).peek().kind != BATCH {
-        return false
+    let got = read_at(segment.fd, PAGE as u64, at, HEAD)?
+    if segment.turn == 0 && got == HEAD && head_at(at).peek().kind == BATCH {
+        let memory = load_segment(segment)?
+        defer unmap_memory(memory.at, memory.room)
+        let (place, room) = (b.peek().settled, memory.len -| PAGE)
+        let first = batch_at(b, place, memory.at + PAGE, room)
+        if first > 0 &&
+            later_batch(b, place + first as u64, memory.at + PAGE + first, room - first)
+        {
+            fail Damaged { part: segment.name, at: 0 }
+        }
     }
-    let memory = load_segment(segment)?
-    defer unmap_memory(memory.at, memory.room)
-    let first = batch_at(b, place, memory.at + PAGE, room)
-    first > 0 && later_batch(b, place + first as u64, memory.at + PAGE + first, room - first)
+    blank_out(segment.fd, PAGE as u64, got)?
 }
 
 @internal
@@ -842,9 +880,7 @@ pub fn open_logbook(
     others.sort_by(|a, b| a.turn.cmp(b.turn))
     if others.last() is Some(last) && last.turn > 0 { find_segments(b, mut others)? }
     for i in 0..b.peek().count { read_segment(b, i, each)? }
-    for s in others {
-        if s.turn == 0 && holds_batches(b, s)? { fail Damaged { part: s.name, at: 0 } }
-    }
+    for s in others { blank_the_lost(b, s)? }
     while others.pop() is Some(s) { put_away(b, folder, s) }
     Fs.sync_folder(folder)?
     let count = b.peek().count

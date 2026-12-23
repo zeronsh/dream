@@ -103,6 +103,7 @@ struct Model {
     fates: Atomics<u32>
     seen: Atomics<u32>
     most: Atomics<u32>
+    lost: Atomics<u32>
     next: Atomic<u32>
     armed: Atomics<u32>
     answered: Atomic<u32>
@@ -115,14 +116,24 @@ fn new_model() -> Model
         fates: Atomics.new(MOST, 0),
         seen: Atomics.new(MOST * NAMES.len, 0),
         most: Atomics.new(NAMES.len, 0),
+        lost: Atomics.new(NAMES.len, 0),
         next: Atomic.new(1),
         armed: Atomics.new(NAMES.len, 0),
         answered: Atomic.new(0)
     }
 }
 
-fn compare(m: Model, who: usize, least: u32, ids: [u32]) {
-    expect ids.len >= least as usize
+struct Before { least: u32, lost: u32 }
+
+fn before(m: Model, who: usize) -> Before {
+    Before { least: m.most.at(who).load(), lost: m.lost.at(who).load() }
+}
+
+fn compare(m: Model, who: usize, known: Before, ids: [u32]) {
+    expect ids.len >= known.least as usize
+    if known.lost != 0 && !ids.contains(known.lost) {
+        m.fates.at(known.lost as usize).store(NEVER)
+    }
     for (i, id) in ids.iter().enumerate() {
         let before = m.seen.at(who * MOST + i)
         expect before.load() == 0 || before.load() == id
@@ -141,15 +152,20 @@ fn ask_one(world: World, m: Model, one: One<Diary>, who: usize)
     needs Io, Alloc, Clock
     fails Failure
 {
-    let least = m.most.at(who).load()
+    let known = before(m, who)
     match world.roll(10) {
         0 | 1 | 2 | 3 => {
             let id = m.next.add(2)
             m.fates.at(id as usize).store(ASKED)
-            let ids = one.write(id)?
+            let ids = one.write(id) catch {
+                e => {
+                    m.lost.at(who).store(id)
+                    fail e
+                }
+            }
             expect ids.contains(id)
             m.fates.at(id as usize).store(KEPT)
-            compare(m, who, least, ids)
+            compare(m, who, known, ids)
         }
         4 | 5 => {
             let id = m.next.add(2)
@@ -160,13 +176,16 @@ fn ask_one(world: World, m: Model, one: One<Diary>, who: usize)
                     m.fates.at(id as usize).store(NEVER)
                     return
                 }
-                e => fail e
+                e => {
+                    m.lost.at(who).store(id)
+                    fail e
+                }
             }
             expect !refuses
             let at = ids.iter().position(|x| x == id)
             expect at is Some(i) && i + 1 < ids.len && ids[i + 1] == id + 1
             m.fates.at(id as usize).store(KEPT)
-            compare(m, who, least, ids)
+            compare(m, who, known, ids)
         }
         6 => {
             m.armed.at(who).store(1)
@@ -174,7 +193,7 @@ fn ask_one(world: World, m: Model, one: One<Diary>, who: usize)
         }
         _ => {
             let (ids, note) = one.read()?
-            compare(m, who, least, ids)
+            compare(m, who, known, ids)
             let right = match ids.last() {
                 None => note == ""
                 Some(id) if m.fates.at(id as usize).load() == 0 => note == note_for(id)
@@ -247,8 +266,9 @@ fn look_at_all(world: World, m: Model, disk: FakeDisk)
         "bank",
         |bank| {
             for who in 0..NAMES.len {
+                let known = before(m, who)
                 let (ids, _) = bank.of(NAMES[who]).read()?
-                compare(m, who, m.most.at(who).load(), ids)
+                compare(m, who, known, ids)
             }
             Io.sleep(millis(3000))?
             for who in 0..NAMES.len {
@@ -293,6 +313,31 @@ test "what an actor answered survives every power failure" {
     sim.each_seed(300, |world| {
         provide Alloc = Arena(65536)
         try_a_world(world, Wear {}, false)
+    })
+}
+
+test "what was not there after a start never comes back" {
+    sim.each_seed(300, |world| {
+        provide Alloc = Arena(65536)
+        provide Io = world.tasks()
+        provide Clock = world.clock()
+        let disk = world.disk(Wear { failing_syncs: if world.chance(0.5) { 0.1 } else { 0.0 } })
+        provide Fs = disk.files()
+        let m = new_model()
+        for _ in 0..30 {
+            let until = min(m.next.load() + 2 + world.roll(12) as u32, MOST as u32 - 100)
+            let ended = if world.chance(0.3) {
+                try Io.within(micros(world.roll(20_000) as i64), || live(world, m, until)?)
+            } else {
+                match try sim.until_power_fails(disk, micros(world.roll(20_000) as i64), || {
+                    live(world, m, until)?
+                }) {
+                    Ok(_) => Ok(None)
+                    Err(e) => Err(move e)
+                }
+            }
+            expect !(ended is Err(StartError.Damaged { .. }) || ended is Err(Unfit { .. }))
+        }
     })
 }
 

@@ -154,6 +154,34 @@ const MISTAKES: &[Mistake] = &[
         changes: &[("    Fs.write_synced(file, parts, Some(position))?", "    var at = position\n    for part in parts {\n        write_at(fd, at, part)?\n        at += part.len as u64\n    }")],
     },
     Mistake {
+        name: "actor: what a failed sync left on the disk comes back",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream comes",
+        seeds: 20_000,
+        changes: &[("    addr_of(b.place().is_in_doubt).store(true)\n", "")],
+    },
+    Mistake {
+        name: "actor: what a start did not find comes back",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream comes",
+        seeds: 50_000,
+        changes: &[("blank[..min(memory.len -| (PAGE + upto), HEAD)]", "blank[..0]")],
+    },
+    Mistake {
+        name: "actor: a lost part of the log is used again with what is in it",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors.dream comes",
+        seeds: 100_000,
+        changes: &[("    blank_out(segment.fd, PAGE as u64, got)?\n", "")],
+    },
+    Mistake {
+        name: "actor: a part of the log changes its version",
+        file: "std/logbook.dream",
+        tests: "tests/std/actors_change.dream older",
+        seeds: 200_000,
+        changes: &[("last.peek().start != place || last.peek().version != b.peek().version", "last.peek().start != place"), ("    write_title(b, bytes)?\n    addr_of(b.place().begins)", "    addr_of(segment_at(b, b.peek().count - 1).place().version).store(b.peek().version)\n    write_title(b, bytes)?\n    addr_of(b.place().begins)")],
+    },
+    Mistake {
         name: "actor: the folder is not synced when a part of the log begins",
         file: "std/logbook.dream",
         tests: "tests/std/actors.dream",
@@ -179,21 +207,21 @@ const MISTAKES: &[Mistake] = &[
         file: "std/logbook.dream",
         tests: "tests/std/actors.dream",
         seeds: 5000,
-        changes: &[("                addr_of(b.place().begins).store(true)\n                shrink(", "                shrink(")],
+        changes: &[("    addr_of(b.place().begins).store(true)\n    addr_of(b.place().is_in", "    addr_of(b.place().is_in")],
     },
     Mistake {
         name: "actor: askers of a failed write hear that all is well",
         file: "std/logbook.dream",
         tests: "tests/std/actors.dream",
         seeds: 5000,
-        changes: &[("                call_all(b, e)\n", "                while b.peek().first != 0 { call(b, b.peek().first) }\n")],
+        changes: &[("    call_all(b, error)\n", "    while b.peek().first != 0 { call(b, b.peek().first) }\n")],
     },
     Mistake {
         name: "actor: what a failed write held stays in memory",
         file: "std/logbook.dream",
         tests: "tests/std/actors.dream",
         seeds: 5000,
-        changes: &[("                each_unsettled(b, undo, e)\n", "")],
+        changes: &[("    each_unsettled(b, undo, error)\n", "")],
     },
     Mistake {
         name: "actor: only the batch that was written is undone, not the next",
@@ -207,14 +235,14 @@ const MISTAKES: &[Mistake] = &[
         file: "std/logbook.dream",
         tests: "tests/std/actors.dream",
         seeds: 5000,
-        changes: &[("                addr_of(b.place().end).store(b.peek().settled)\n", "")],
+        changes: &[("    addr_of(b.place().end).store(b.peek().settled)\n", "")],
     },
     Mistake {
         name: "actor: what a stopped program wrote is read but not synced",
         file: "std/logbook.dream",
         tests: "tests/std/actors.dream",
         seeds: 100000,
-        changes: &[("    write_and_sync(s.fd, 0, [page])?\n    if upto > from {\n", "    if false {\n")],
+        changes: &[("    write_and_sync(s.fd, 0, [page])?\n", ""), ("(PAGE + from) as u64, [\n        batch,", "(PAGE + upto) as u64, [")],
     },
     Mistake {
         name: "actor: parts of the log are removed before the pictures that replace them are on the disk",
@@ -420,13 +448,14 @@ fn seeds_until_found(mistake: &Mistake, folder: &Path) -> Result<u32, String> {
 
 fn try_seeds(mistake: &Mistake, folder: &Path, count: u32) -> Result<u32, String> {
     let mut test = Command::new(env!("CARGO_BIN_EXE_dream"));
+    let (file, only) = mistake.tests.split_once(' ').map_or((mistake.tests, None), |(file, word)| (file, Some(word)));
     let tests = if mistake.file.starts_with("std/") {
         test.env("DREAM_STD", folder);
-        repository().join(mistake.tests)
+        repository().join(file)
     } else {
-        folder.join(Path::new(mistake.tests).file_name().unwrap())
+        folder.join(Path::new(file).file_name().unwrap())
     };
-    let ran = test.args(["test", "--seeds", &count.to_string(), tests.to_str().unwrap(), "-o", folder.join("tests").to_str().unwrap()]).output().unwrap();
+    let ran = test.args(["test", "--seeds", &count.to_string(), tests.to_str().unwrap(), "-o", folder.join("tests").to_str().unwrap()]).args(only).output().unwrap();
     let said = String::from_utf8_lossy(&[ran.stdout, ran.stderr].concat()).into_owned();
     let seeds = said.lines().filter_map(|l| l.strip_prefix("seed ")?.split_once(" of ")?.0.parse::<u32>().ok());
     let without_seed = said.lines().any(|l| l.starts_with("FAILED")).then_some(0);
