@@ -1,7 +1,7 @@
 std.actor 163
 std.alloc 190
 std.big 2
-std.btree 193
+std.btree 125
 std.bytes 7
 std.c 41
 std.cells 17

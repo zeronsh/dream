@@ -1119,6 +1119,17 @@ impl<'p> Ops<'p> {
         {
             return v;
         }
+        if self.memory.on && !p.states_of_memory(def) {
+            if let Some(v) = self.follow(def, targs, args, 4) {
+                return v;
+            }
+            let info = self.sh.info(def);
+            if info.inline && info.deterministic && !info.recursive && !info.heavy {
+                let (v, ok) = self.open(def, targs, args);
+                self.fact(ok);
+                return v;
+            }
+        }
         if self.sh.info(def).varies {
             let r = self.fresh(ret, sym::EMPTY);
             self.takes_over(r, ret, args);
@@ -1126,10 +1137,6 @@ impl<'p> Ops<'p> {
         }
         if sig.flavor == FnFlavor::Ghost && !sig.has_body && p.states_of_memory(def) {
             return self.state(def, targs, args);
-        }
-        let ids = &self.sh.ids;
-        if def == ids.identical {
-            return self.ar.eq(args[0], args[1]);
         }
         let ids = &self.sh.ids;
         if def == ids.identical {

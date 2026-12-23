@@ -17,11 +17,12 @@ pub enum State {
     Ready,
     Owned,
     Lasting,
+    Standing,
     Lent,
 }
 impl State {
     fn endures(self) -> bool {
-        matches!(self, State::Lasting | State::Lent)
+        matches!(self, State::Lasting | State::Standing | State::Lent)
     }
     fn name(self) -> &'static str {
         match self {
@@ -30,6 +31,7 @@ impl State {
             State::Ready => "ready",
             State::Owned => "owned",
             State::Lasting => "lasting",
+            State::Standing => "standing",
             State::Lent => "lent",
         }
     }
@@ -824,6 +826,7 @@ impl<'p> Ops<'p> {
             "inside" => self.known_or_asked(State::Inside, targs[0], a[0], one),
             "ready" => self.known_or_asked(State::Ready, targs[0], a[0], one),
             "lasting" => self.lasting(targs[0], a[0], one),
+            "standing" => self.standing(targs[0], a[0], one),
             "lent" => self.lent(targs[0], a[0], one),
             "room" => self.room(targs[0], a[0], one),
             "mine" => self.mine(targs[0], a[0], one),
@@ -1137,6 +1140,28 @@ impl<'p> Ops<'p> {
         self.memory.provided = before;
         self.ar.or(&[known, r])
     }
+    fn standing(&mut self, of: Ty, p: T, count: T) -> T {
+        let known = self.known_or_asked(State::Standing, of, p, count);
+        if self.memory.assuming || known == Arena::TRUE || self.memory.marks.iter().any(|x| matches!(x.state, State::Standing | State::Lasting) && x.known == known) {
+            return known;
+        }
+        let before = self.memory.provided;
+        let not = self.ar.not(known);
+        self.memory.provided = self.ar.and(&[before, not]);
+        let inside = self.known_or_asked(State::Inside, of, p, count);
+        self.memory.covering = true;
+        let owned = self.known_or_asked(State::Owned, of, p, count);
+        self.memory.covering = false;
+        let handed = self.ar.and(&[inside, owned]);
+        let r = if handed == Arena::FALSE {
+            self.mine(of, p, count)
+        } else {
+            self.memory.now = self.given(self.memory.now, p, count);
+            handed
+        };
+        self.memory.provided = before;
+        self.ar.or(&[known, r])
+    }
     fn lent(&mut self, of: Ty, p: T, count: T) -> T {
         let [ready, inside] = [State::Ready, State::Inside].map(|s| self.known_or_asked(s, of, p, count));
         if self.memory.assuming {
@@ -1157,7 +1182,7 @@ impl<'p> Ops<'p> {
         let stays = self.stays(of);
         self.memory.lent.push((from, stays));
         let beside = self.beside_the_others(of, p, count, false);
-        let mut ways = [State::Lasting, State::Lent].map(|s| self.known_or_asked(s, of, p, count)).to_vec();
+        let mut ways = [State::Lasting, State::Standing, State::Lent].map(|s| self.known_or_asked(s, of, p, count)).to_vec();
         if (self.is_owned(from) || self.is_held(from)) && !self.is_beside(from) {
             ways.push(inside);
         }
@@ -1213,7 +1238,7 @@ impl<'p> Ops<'p> {
         self.ar.and(&all)
     }
     fn keeps_to_its_range(&self, origin: T) -> bool {
-        let mut about = self.memory.marks.iter().filter(|x| !x.told && self.root(x.base) == origin && matches!(x.state, State::Inside | State::Owned | State::Lasting | State::Lent));
+        let mut about = self.memory.marks.iter().filter(|x| !x.told && self.root(x.base) == origin && matches!(x.state, State::Inside | State::Owned | State::Lasting | State::Standing | State::Lent));
         let Some(first) = about.clone().find(|x| x.state == State::Lent) else { return false };
         about.all(|x| (x.base, x.from, x.count) == (first.base, first.from, first.count))
     }
@@ -1600,7 +1625,8 @@ impl<'p> Ops<'p> {
         let gives = |x: &Mark| match (state, x.state) {
             (State::Within, _) => true,
             (State::Ready, State::Lasting | State::Lent) => x.stays,
-            (State::Inside, State::Owned | State::Lasting | State::Lent) => plain || !x.shown,
+            (State::Inside, State::Owned | State::Lasting | State::Standing | State::Lent) => plain || !x.shown,
+            (State::Standing, State::Lasting) => true,
             (a, b) => a == b && (plain || !x.shown || b.endures()),
         };
         let only_bits = state == State::Ready && self.memory.only_bits;
@@ -1892,8 +1918,12 @@ impl<'p> Ops<'p> {
     }
     pub fn follow(&mut self, def: DefId, targs: Tys, args: &[T], depth: u32) -> Option<T> {
         let body = self.sh.p.body(def)?;
-        if depth == 0 || body.value.0.is_none() || !self.points(body.ty(body.value.0).subst(targs)) {
+        if depth == 0 || body.value.0.is_none() {
             return None;
+        }
+        if !self.points(body.ty(body.value.0).subst(targs)) {
+            let info = self.sh.info(def);
+            return (depth < 4 && info.inline && info.deterministic && !info.recursive).then(|| self.open(def, targs, args).0);
         }
         self.followed(body, targs, args, body.value.0, depth)
     }
@@ -2365,7 +2395,7 @@ impl<'p> Exec<'_, 'p> {
         let Some(b) = self.o.sh.p.contract(def) else { return vec![] };
         let (mut open, mut lent) = (b.raw_requires.iter().map(|c| (*c, false)).collect::<Vec<_>>(), vec![]);
         while let Some((x, within)) = open.pop() {
-            let within = within || matches!(b.exprs[x].kind, ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if self.o.sh.p.states_of_memory(def) && matches!(self.o.sh.p.defs[def].name.as_str(), "lent" | "lasting"));
+            let within = within || matches!(b.exprs[x].kind, ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if self.o.sh.p.states_of_memory(def) && matches!(self.o.sh.p.defs[def].name.as_str(), "lent" | "lasting" | "standing"));
             if let ExprKind::Local(l) = b.exprs[x].kind
                 && within
                 && let Some(i) = b.params.iter().position(|p| *p == l)

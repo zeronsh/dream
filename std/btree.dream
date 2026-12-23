@@ -1,7 +1,8 @@
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{align_of, int_to_ptr, ptr_cast, size_of}
+use std.memory.{aligned, inside, lent, ready, room, standing}
 use std.option.Option
-use std.traits.{Clone, Default, Eq, Ord, Ordering}
+use std.traits.{Clone, Copy, Default, Eq, Ord, Ordering}
 
 const CAPACITY: usize = 15
 const LEAST: usize = 7
@@ -22,14 +23,92 @@ pub struct BTree<K, V> {
     len: usize = 0
 }
 
+struct Node<K, V> {
+    at: usize
+    invariant aligned<K>(at) && aligned<V>(at) && aligned<usize>(at)
+    invariant at != 0 && standing(int_to_ptr<u8>(at), layout<K, V>().leaf)
+}
+
+impl<K, V> Copy for Node<K, V> {}
+
+impl<K, V> Node<K, V> {
+    fn new(leaf: bool) -> Node<K, V>
+        needs Alloc
+        ensures inside(result.keys(), CAPACITY) && inside(result.values(), CAPACITY)
+        ensures !leaf implies inside(result.children(), CAPACITY + 1)
+    {
+        let shape = layout<K, V>()
+        let at = Alloc.alloc(
+            if leaf { shape.leaf } else { shape.branch },
+            max(max(align_of<K>(), align_of<V>()), 8)
+        ).address()
+        let node = Node { at }
+        node.set_count(0)
+        node
+    }
+    fn free(self, leaf: bool)
+        needs Alloc
+    {
+        let shape = layout<K, V>()
+        Alloc.free(
+            int_to_ptr<u8>(self.at),
+            if leaf { shape.leaf } else { shape.branch },
+            max(max(align_of<K>(), align_of<V>()), 8)
+        )
+    }
+    @inline
+    fn keys(self) -> ptr<K>
+        ensures inside(result, CAPACITY)
+    {
+        int_to_ptr<K>(self.at)
+    }
+    @inline
+    fn values(self) -> ptr<V>
+        ensures inside(result, CAPACITY)
+    {
+        int_to_ptr<u8>(self.at).add(layout<K, V>().values).cast<V>()
+    }
+    @inline
+    fn count_at(self) -> ptr<usize>
+        ensures inside(result, 1)
+    {
+        int_to_ptr<u8>(self.at).add(layout<K, V>().count).cast<usize>()
+    }
+    @inline
+    fn children(self) -> ptr<Node<K, V>>
+        ensures inside(result, CAPACITY + 1)
+    {
+        int_to_ptr<u8>(self.at).add(layout<K, V>().children).cast<Node<K, V>>()
+    }
+    @inline
+    fn count(self) -> usize
+        ensures result <= CAPACITY && ready(self.keys(), result) && ready(self.values(), result)
+    {
+        self.count_at().load()
+    }
+    @inline
+    fn set_count(self, count: usize)
+        requires count <= CAPACITY && aligned<usize>(self.at)
+        requires ready(self.keys(), count) && ready(self.values(), count)
+    {
+        self.count_at().store(count)
+    }
+    @inline
+    fn child(self, index: usize) -> Node<K, V>
+        requires index <= CAPACITY && aligned<usize>(self.at)
+    {
+        self.children().add(index).load()
+    }
+}
+
 struct Split<K, V> {
     key: K
     value: V
-    right: usize
+    right: Node<K, V>
 }
 
 struct Step {
-    node: usize
+    at: usize
     index: usize
 }
 
@@ -46,60 +125,25 @@ impl<K, V> BTree<K, V> {
         self.len == 0
     }
     @inline
-    fn root(self) -> usize { self.entries.address() }
+    fn has_root(self) -> bool { self.entries.address() != 0 }
     @inline
-    fn set_root(mut self, node: usize) { self.entries = int_to_ptr<(K, V)>(node) }
+    fn root(self) -> Node<K, V> { Node { at: self.entries.address() } }
     @inline
-    fn keys_at(node: usize) -> ptr<K> {
-        int_to_ptr<K>(node)
-    }
-    @inline
-    fn values_at(node: usize) -> ptr<V> {
-        int_to_ptr<u8>(node).add(layout<K, V>().values).cast<V>()
-    }
-    @inline
-    fn count_at(node: usize) -> ptr<usize> {
-        int_to_ptr<u8>(node).add(layout<K, V>().count).cast<usize>()
-    }
-    @inline
-    fn children_at(node: usize) -> ptr<usize> {
-        int_to_ptr<u8>(node).add(layout<K, V>().children).cast<usize>()
-    }
-    fn new_node(leaf: bool) -> usize
-        needs Alloc
-    {
-        let shape = layout<K, V>()
-        let node = Alloc.alloc(
-            if leaf { shape.leaf } else { shape.branch },
-            max(max(align_of<K>(), align_of<V>()), 8)
-        ).address()
-        Self.count_at(node).store(0)
-        node
-    }
-    fn free_node(node: usize, leaf: bool)
-        needs Alloc
-    {
-        let shape = layout<K, V>()
-        Alloc.free(
-            int_to_ptr<u8>(node),
-            if leaf { shape.leaf } else { shape.branch },
-            max(max(align_of<K>(), align_of<V>()), 8)
-        )
-    }
-    fn descend_first(self, mut path: Path, start: usize, depth: usize) {
+    fn set_root(mut self, at: usize) { self.entries = int_to_ptr<(K, V)>(at) }
+    fn descend_first(self, mut path: Path, start: Node<K, V>, depth: usize) {
         var node = start
         for d in depth..self.height + 1 {
-            path.steps[d] = Step { node, index: 0 }
-            if d < self.height { node = Self.children_at(node).load() }
+            path.steps[d] = Step { at: node.at, index: 0 }
+            if d < self.height { node = node.child(0) }
         }
         path.depth = self.height + 1
     }
-    fn descend_last(self, mut path: Path, start: usize, depth: usize) {
+    fn descend_last(self, mut path: Path, start: Node<K, V>, depth: usize) {
         var node = start
         for d in depth..self.height + 1 {
-            let index = Self.count_at(node).load()
-            path.steps[d] = Step { node, index }
-            if d < self.height { node = Self.children_at(node).add(index).load() }
+            let index = node.count()
+            path.steps[d] = Step { at: node.at, index }
+            if d < self.height { node = node.child(index) }
         }
         path.depth = self.height + 1
     }
@@ -111,21 +155,15 @@ impl<K, V> BTree<K, V> {
         while path.depth > 0 {
             let d = path.depth - 1
             let step = path.steps[d]
-            if step.index >= Self.count_at(step.node).load() {
+            let node = Node<K, V> { at: step.at }
+            if step.index >= node.count() {
                 path.depth = d
                 continue
             }
-            yield (
-                Self.keys_at(step.node).add(step.index),
-                Self.values_at(step.node).add(step.index)
-            )
+            yield (node.keys().add(step.index), node.values().add(step.index))
             path.steps[d].index += 1
             if d < self.height {
-                self.descend_first(
-                    mut path,
-                    Self.children_at(step.node).add(step.index + 1).load(),
-                    d + 1
-                )
+                self.descend_first(mut path, node.child(step.index + 1), d + 1)
             }
         }
     }
@@ -133,32 +171,30 @@ impl<K, V> BTree<K, V> {
         var path = from
         while path.depth > 0 {
             let d = path.depth - 1
-            let Step { node, index } = path.steps[d]
+            let Step { at, index } = path.steps[d]
+            let node = Node<K, V> { at }
             if index == 0 {
                 path.depth = d
                 continue
             }
-            yield (
-                Self.keys_at(node).add(index - 1).peek(),
-                Self.values_at(node).add(index - 1).peek()
-            )
+            yield (node.keys().add(index - 1).peek(), node.values().add(index - 1).peek())
             path.steps[d].index = index - 1
             if d < self.height {
-                self.descend_last(mut path, Self.children_at(node).add(index - 1).load(), d + 1)
+                self.descend_last(mut path, node.child(index - 1), d + 1)
             }
         }
     }
     fn start(self) -> Path {
-        var path = Path { steps: [Step { node: 0, index: 0 }; 24], depth: 0 }
-        if self.root() != 0 { self.descend_first(mut path, self.root(), 0) }
+        var path = Path { steps: [Step { at: 0, index: 0 }; 24], depth: 0 }
+        if self.has_root() { self.descend_first(mut path, self.root(), 0) }
         path
     }
     pub fn iter(self) -> Iter<(view K, view V)> {
         for pair in self.walk(self.start()) { yield pair }
     }
     pub fn rev(self) -> Iter<(view K, view V)> {
-        if self.root() == 0 { return }
-        var path = Path { steps: [Step { node: 0, index: 0 }; 24], depth: 0 }
+        if !self.has_root() { return }
+        var path = Path { steps: [Step { at: 0, index: 0 }; 24], depth: 0 }
         self.descend_last(mut path, self.root(), 0)
         for pair in self.walk_back(path) { yield pair }
     }
@@ -181,28 +217,28 @@ impl<K, V> BTree<K, V> {
         if self.len == 0 { return None }
         var node = self.root()
         for _ in 0..self.height {
-            node = Self.children_at(node).add(Self.count_at(node).load()).load()
+            node = node.child(node.count())
         }
-        let i = Self.count_at(node).load() - 1
-        Some((Self.keys_at(node).add(i).peek(), Self.values_at(node).add(i).peek()))
+        let i = node.count() - 1
+        Some((node.keys().add(i).peek(), node.values().add(i).peek()))
     }
     pub fn clear(mut self)
         needs Alloc
     {
-        if self.root() != 0 { Self.free_below(self.root(), self.height) }
+        if self.has_root() { Self.free_below(self.root(), self.height) }
         self.set_root(0)
         self.height = 0
         self.len = 0
     }
-    fn free_below(node: usize, height: usize)
+    fn free_below(node: Node<K, V>, height: usize)
         needs Alloc
     {
         if height > 0 {
-            for i in 0..Self.count_at(node).load() + 1 {
-                Self.free_below(Self.children_at(node).add(i).load(), height - 1)
+            for i in 0..node.count() + 1 {
+                Self.free_below(node.child(i), height - 1)
             }
         }
-        Self.free_node(node, height == 0)
+        node.free(height == 0)
     }
 }
 
@@ -224,12 +260,18 @@ fn round_up(size: usize, align: usize) -> usize {
     (size + align - 1) & ~(align - 1)
 }
 
-fn open_gap<T>(items: ptr<T>, index: usize, count: usize, move value: T) {
+fn open_gap<T>(items: ptr<T>, index: usize, count: usize, move value: T)
+    requires index <= count && inside(items, count + 1) && ready(items, count)
+    ensures ready(items, count + 1)
+{
     items.add(index + 1).move_from(items.add(index), count - index)
     items.add(index).store(move value)
 }
 
-fn close_gap<T>(items: ptr<T>, index: usize, count: usize) -> T {
+fn close_gap<T>(items: ptr<T>, index: usize, count: usize) -> T
+    requires index < count && inside(items, count) && ready(items, count)
+    ensures ready(items, count - 1)
+{
     let taken = items.add(index).load()
     items.add(index).move_from(items.add(index + 1), count - index - 1)
     taken
@@ -237,9 +279,15 @@ fn close_gap<T>(items: ptr<T>, index: usize, count: usize) -> T {
 
 impl<K: Ord, V> BTree<K, V> {
     @inline
-    fn search(node: usize, key: view K) -> (usize, bool) {
-        let keys = Self.keys_at(node)
-        let n = Self.count_at(node).load()
+    fn search(node: Node<K, V>, key: view K) -> (usize, bool)
+        ensures result.0 <= CAPACITY &&
+            ready(node.keys(), result.0) &&
+            ready(node.values(), result.0)
+        ensures result.1 implies
+            ready(node.keys(), result.0 + 1) && ready(node.values(), result.0 + 1)
+    {
+        let keys = node.keys()
+        let n = node.count()
         var i = 0usize
         if K.key_bits() != 0 {
             for at in 0..n { i +%= (keys.add(at).peek() < key) as usize }
@@ -255,14 +303,14 @@ impl<K: Ord, V> BTree<K, V> {
         (i, false)
     }
     fn find(self, key: view K) -> Option<ptr<V>> {
-        if self.root() == 0 { return None }
+        if !self.has_root() { return None }
         var node = self.root()
         var height = self.height
         loop {
             let (i, found) = Self.search(node, key)
-            if found { return Some(Self.values_at(node).add(i)) }
+            if found { return Some(node.values().add(i)) }
             if height == 0 { return None }
-            node = Self.children_at(node).add(i).load()
+            node = node.child(i)
             height -= 1
         }
     }
@@ -281,7 +329,7 @@ impl<K: Ord, V> BTree<K, V> {
     pub fn insert(mut self, move key: K, move value: V) -> Option<V>
         needs Alloc
     {
-        if self.root() == 0 { self.set_root(Self.new_node(true)) }
+        if !self.has_root() { self.set_root(Node<K, V>.new(true).at) }
         var old: Option<V> = None
         if Self.insert_below(
             self.root(),
@@ -291,20 +339,20 @@ impl<K: Ord, V> BTree<K, V> {
             mut old
         ) is Some(split) {
             let Split { key: middle, value: held, right } = move split
-            let top = Self.new_node(false)
-            Self.keys_at(top).store(move middle)
-            Self.values_at(top).store(move held)
-            Self.children_at(top).store(self.root())
-            Self.children_at(top).add(1).store(right)
-            Self.count_at(top).store(1)
-            self.set_root(top)
+            let top = Node.new(false)
+            top.keys().store(move middle)
+            top.values().store(move held)
+            top.children().store(self.root())
+            top.children().add(1).store(right)
+            top.set_count(1)
+            self.set_root(top.at)
             self.height += 1
         }
         if old.is_none() { self.len += 1 }
         old
     }
     fn insert_below(
-        node: usize,
+        node: Node<K, V>,
         height: usize,
         move key: K,
         move value: V,
@@ -314,24 +362,18 @@ impl<K: Ord, V> BTree<K, V> {
     {
         let (i, found) = Self.search(node, key)
         if found {
-            let p = Self.values_at(node).add(i)
+            let p = node.values().add(i)
             old = Some(p.load())
             p.store(move value)
             return None
         }
         if height == 0 { return Self.insert_here(node, true, i, move key, move value, 0) }
-        let below = Self.insert_below(
-            Self.children_at(node).add(i).load(),
-            height - 1,
-            move key,
-            move value,
-            mut old
-        )?
+        let below = Self.insert_below(node.child(i), height - 1, move key, move value, mut old)?
         let Split { key: middle, value: held, right } = move below
-        Self.insert_here(node, false, i, move middle, move held, right)
+        Self.insert_here(node, false, i, move middle, move held, right.at)
     }
     fn insert_here(
-        node: usize,
+        node: Node<K, V>,
         leaf: bool,
         at: usize,
         move key: K,
@@ -340,24 +382,24 @@ impl<K: Ord, V> BTree<K, V> {
     ) -> Option<Split<K, V>>
         needs Alloc
     {
-        let n = Self.count_at(node).load()
+        let n = node.count()
         if n < CAPACITY {
             Self.place(node, leaf, at, n, move key, move value, child)
             return None
         }
-        let right = Self.new_node(leaf)
+        let right = Node.new(leaf)
         let middle = if at == CAPACITY { CAPACITY - 1 } else { CAPACITY / 2 }
         let moved = CAPACITY - middle - 1
-        Self.keys_at(right).copy_from(Self.keys_at(node).add(middle + 1), moved)
-        Self.values_at(right).copy_from(Self.values_at(node).add(middle + 1), moved)
+        right.keys().copy_from(node.keys().add(middle + 1), moved)
+        right.values().copy_from(node.values().add(middle + 1), moved)
         if !leaf {
-            Self.children_at(right).copy_from(Self.children_at(node).add(middle + 1), moved + 1)
+            right.children().copy_from(node.children().add(middle + 1), moved + 1)
         }
-        Self.count_at(node).store(middle)
-        Self.count_at(right).store(moved)
+        node.set_count(middle)
+        right.set_count(moved)
         let split = Split {
-            key: Self.keys_at(node).add(middle).load(),
-            value: Self.values_at(node).add(middle).load(),
+            key: node.keys().add(middle).load(),
+            value: node.values().add(middle).load(),
             right
         }
         if at <= middle {
@@ -368,23 +410,27 @@ impl<K: Ord, V> BTree<K, V> {
         Some(move split)
     }
     fn place(
-        node: usize,
+        node: Node<K, V>,
         leaf: bool,
         at: usize,
         count: usize,
         move key: K,
         move value: V,
         child: usize
-    ) {
-        open_gap(Self.keys_at(node), at, count, move key)
-        open_gap(Self.values_at(node), at, count, move value)
-        if !leaf { open_gap(Self.children_at(node), at + 1, count + 1, child) }
-        Self.count_at(node).store(count + 1)
+    )
+        requires at <= count && count < CAPACITY && aligned<usize>(node.at)
+        requires ready(node.keys(), count) && ready(node.values(), count)
+        requires leaf || ready(node.children(), count + 1)
+    {
+        open_gap(node.keys(), at, count, move key)
+        open_gap(node.values(), at, count, move value)
+        if !leaf { open_gap(node.children().cast<usize>(), at + 1, count + 1, child) }
+        node.set_count(count + 1)
     }
     pub fn remove(mut self, key: view K) -> Option<V>
         needs Alloc
     {
-        if self.root() == 0 { return None }
+        if !self.has_root() { return None }
         var taken: Option<(K, V)> = None
         if !Self.remove_below(self.root(), self.height, key, mut taken) { return None }
         self.shrink()
@@ -395,10 +441,10 @@ impl<K: Ord, V> BTree<K, V> {
         needs Alloc
     {
         self.len -= 1
-        if Self.count_at(self.root()).load() == 0 {
+        if self.root().count() == 0 {
             let old = self.root()
-            self.set_root(if self.height == 0 { 0 } else { Self.children_at(old).load() })
-            Self.free_node(old, self.height == 0)
+            self.set_root(if self.height == 0 { 0 } else { old.child(0).at })
+            old.free(self.height == 0)
             if self.height > 0 { self.height -= 1 }
         }
     }
@@ -436,7 +482,7 @@ impl<K: Ord, V> BTree<K, V> {
         for (k, v) in move items { tree.insert(move k, move v) }
         tree
     }
-    fn remove_below(node: usize, height: usize, key: view K, mut taken: Option<(K, V)>) -> bool
+    fn remove_below(node: Node<K, V>, height: usize, key: view K, mut taken: Option<(K, V)>) -> bool
         needs Alloc
     {
         let (i, found) = Self.search(node, key)
@@ -444,119 +490,113 @@ impl<K: Ord, V> BTree<K, V> {
             if found { taken = Some(Self.take_at(node, i)) }
             return found
         }
-        let child = Self.children_at(node).add(i).load()
+        let child = node.child(i)
         if !found {
             if !Self.remove_below(child, height - 1, key, mut taken) { return false }
             Self.refill(node, i, height)
             return true
         }
         let (k, v) = Self.remove_last(child, height - 1)
-        taken = Some((Self.keys_at(node).add(i).load(), Self.values_at(node).add(i).load()))
-        Self.keys_at(node).add(i).store(move k)
-        Self.values_at(node).add(i).store(move v)
+        taken = Some((node.keys().add(i).load(), node.values().add(i).load()))
+        node.keys().add(i).store(move k)
+        node.values().add(i).store(move v)
         Self.refill(node, i, height)
         true
     }
-    fn take_at(node: usize, i: usize) -> (K, V) {
-        let n = Self.count_at(node).load()
-        Self.count_at(node).store(n - 1)
-        (close_gap(Self.keys_at(node), i, n), close_gap(Self.values_at(node), i, n))
+    fn take_at(move node: Node<K, V>, i: usize) -> (K, V) {
+        let n = node.count()
+        node.set_count(n - 1)
+        (close_gap(node.keys(), i, n), close_gap(node.values(), i, n))
     }
-    fn remove_first(node: usize, height: usize) -> (K, V)
+    fn remove_first(move node: Node<K, V>, height: usize) -> (K, V)
         needs Alloc
     {
         if height == 0 { return Self.take_at(node, 0) }
-        let taken = Self.remove_first(Self.children_at(node).load(), height - 1)
+        let taken = Self.remove_first(node.child(0), height - 1)
         Self.refill(node, 0, height)
         taken
     }
-    fn remove_last(node: usize, height: usize) -> (K, V)
+    fn remove_last(move node: Node<K, V>, height: usize) -> (K, V)
         needs Alloc
     {
-        let n = Self.count_at(node).load()
+        let n = node.count()
         if height == 0 { return Self.take_at(node, n - 1) }
-        let taken = Self.remove_last(Self.children_at(node).add(n).load(), height - 1)
+        let taken = Self.remove_last(node.child(n), height - 1)
         Self.refill(node, n, height)
         taken
     }
-    fn refill(node: usize, i: usize, height: usize)
+    fn refill(node: Node<K, V>, i: usize, height: usize)
         needs Alloc
     {
-        let children = Self.children_at(node)
-        let child = children.add(i).load()
-        let n = Self.count_at(child).load()
+        let children = node.children()
+        let child = node.child(i)
+        let n = child.count()
         if n >= LEAST { return }
         let leaf = height == 1
-        let count = Self.count_at(node).load()
+        let count = node.count()
         if i > 0 {
-            let left = children.add(i - 1).load()
-            let m = Self.count_at(left).load()
+            let left = node.child(i - 1)
+            let m = left.count()
             if m > LEAST {
-                let moved = if leaf { 0 } else { Self.children_at(left).add(m).load() }
-                open_gap(Self.keys_at(child), 0, n, Self.keys_at(node).add(i - 1).load())
-                open_gap(Self.values_at(child), 0, n, Self.values_at(node).add(i - 1).load())
-                if !leaf { open_gap(Self.children_at(child), 0, n + 1, moved) }
-                Self.keys_at(node).add(i - 1).copy_from(Self.keys_at(left).add(m - 1), 1)
-                Self.values_at(node).add(i - 1).copy_from(Self.values_at(left).add(m - 1), 1)
-                Self.count_at(left).store(m - 1)
-                Self.count_at(child).store(n + 1)
+                let moved = if leaf { 0 } else { left.child(m).at }
+                open_gap(child.keys(), 0, n, node.keys().add(i - 1).load())
+                open_gap(child.values(), 0, n, node.values().add(i - 1).load())
+                if !leaf { open_gap(child.children().cast<usize>(), 0, n + 1, moved) }
+                node.keys().add(i - 1).copy_from(left.keys().add(m - 1), 1)
+                node.values().add(i - 1).copy_from(left.values().add(m - 1), 1)
+                left.set_count(m - 1)
+                child.set_count(n + 1)
                 return
             }
         }
         if i < count {
-            let right = children.add(i + 1).load()
-            let m = Self.count_at(right).load()
+            let right = node.child(i + 1)
+            let m = right.count()
             if m > LEAST {
-                Self.keys_at(child).add(n).copy_from(Self.keys_at(node).add(i), 1)
-                Self.values_at(child).add(n).copy_from(Self.values_at(node).add(i), 1)
-                Self.keys_at(node).add(i).store(close_gap(Self.keys_at(right), 0, m))
-                Self.values_at(node).add(i).store(close_gap(Self.values_at(right), 0, m))
+                child.keys().add(n).copy_from(node.keys().add(i), 1)
+                child.values().add(n).copy_from(node.values().add(i), 1)
+                node.keys().add(i).store(close_gap(right.keys(), 0, m))
+                node.values().add(i).store(close_gap(right.values(), 0, m))
                 if !leaf {
-                    Self.children_at(child)
-                        .add(n + 1)
-                        .store(close_gap(Self.children_at(right), 0, m + 1))
+                    child.children().add(n + 1).store(close_gap(right.children(), 0, m + 1))
                 }
-                Self.count_at(right).store(m - 1)
-                Self.count_at(child).store(n + 1)
+                right.set_count(m - 1)
+                child.set_count(n + 1)
                 return
             }
         }
         let at = if i > 0 { i - 1 } else { i }
-        let left = children.add(at).load()
-        let right = children.add(at + 1).load()
-        let (a, b) = (Self.count_at(left).load(), Self.count_at(right).load())
-        Self.keys_at(left).add(a).store(close_gap(Self.keys_at(node), at, count))
-        Self.values_at(left).add(a).store(close_gap(Self.values_at(node), at, count))
+        let left = node.child(at)
+        let right = node.child(at + 1)
+        let (a, b) = (left.count(), right.count())
+        left.keys().add(a).store(close_gap(node.keys(), at, count))
+        left.values().add(a).store(close_gap(node.values(), at, count))
         close_gap(children, at + 1, count + 1)
-        Self.keys_at(left).add(a + 1).copy_from(Self.keys_at(right), b)
-        Self.values_at(left).add(a + 1).copy_from(Self.values_at(right), b)
-        if !leaf { Self.children_at(left).add(a + 1).copy_from(Self.children_at(right), b + 1) }
-        Self.count_at(left).store(a + b + 1)
-        Self.count_at(node).store(count - 1)
-        Self.free_node(right, leaf)
+        left.keys().add(a + 1).copy_from(right.keys(), b)
+        left.values().add(a + 1).copy_from(right.values(), b)
+        if !leaf { left.children().add(a + 1).copy_from(right.children(), b + 1) }
+        left.set_count(a + b + 1)
+        node.set_count(count - 1)
+        right.free(leaf)
     }
     fn seek(self, key: view K, after: bool) -> Path {
-        var path = Path { steps: [Step { node: 0, index: 0 }; 24], depth: 0 }
-        if self.root() == 0 { return path }
+        var path = Path { steps: [Step { at: 0, index: 0 }; 24], depth: 0 }
+        if !self.has_root() { return path }
         var node = self.root()
         for d in 0..self.height + 1 {
             let (i, found) = Self.search(node, key)
-            path.steps[d] = Step { node, index: i }
+            path.steps[d] = Step { at: node.at, index: i }
             path.depth = d + 1
             if found {
                 if after {
                     path.steps[d].index = i + 1
                     if d < self.height {
-                        self.descend_first(
-                            mut path,
-                            Self.children_at(node).add(i + 1).load(),
-                            d + 1
-                        )
+                        self.descend_first(mut path, node.child(i + 1), d + 1)
                     }
                 }
                 break
             }
-            if d < self.height { node = Self.children_at(node).add(i).load() }
+            if d < self.height { node = node.child(i) }
         }
         path
     }
@@ -569,9 +609,10 @@ impl<K: Ord, V> BTree<K, V> {
     pub fn before(self, key: view K) -> Iter<(view K, view V)> from self {
         var path = self.seek(key, false)
         if path.depth == 0 { return }
-        let Step { node, index } = path.steps[path.depth - 1]
+        let Step { at, index } = path.steps[path.depth - 1]
+        let node = Node<K, V> { at }
         if path.depth <= self.height {
-            self.descend_last(mut path, Self.children_at(node).add(index).load(), path.depth)
+            self.descend_last(mut path, node.child(index), path.depth)
         }
         for pair in self.walk_back(path) { yield pair }
     }
@@ -590,23 +631,21 @@ impl<K, V> Default for BTree<K, V> {
 }
 
 impl<K: Clone, V: Clone> BTree<K, V> {
-    fn clone_below(node: usize, height: usize) -> usize
+    fn clone_below(node: Node<K, V>, height: usize) -> Node<K, V>
         needs Alloc
     {
-        let copy = Self.new_node(height == 0)
-        let n = Self.count_at(node).load()
+        let copy = Node.new(height == 0)
+        let n = node.count()
         for i in 0..n {
-            Self.keys_at(copy).add(i).store(Self.keys_at(node).add(i).peek().clone())
-            Self.values_at(copy).add(i).store(Self.values_at(node).add(i).peek().clone())
+            copy.keys().add(i).store(node.keys().add(i).peek().clone())
+            copy.values().add(i).store(node.values().add(i).peek().clone())
         }
         if height > 0 {
             for i in 0..n + 1 {
-                Self.children_at(copy)
-                    .add(i)
-                    .store(Self.clone_below(Self.children_at(node).add(i).load(), height - 1))
+                copy.children().add(i).store(Self.clone_below(node.child(i), height - 1))
             }
         }
-        Self.count_at(copy).store(n)
+        copy.set_count(n)
         copy
     }
 }
@@ -615,9 +654,9 @@ impl<K: Clone, V: Clone> Clone for BTree<K, V> {
     fn clone(self) -> BTree<K, V>
         needs Alloc
     {
-        if self.root() == 0 { return BTree {} }
+        if !self.has_root() { return BTree {} }
         BTree {
-            entries: int_to_ptr<(K, V)>(Self.clone_below(self.root(), self.height)),
+            entries: int_to_ptr<(K, V)>(Self.clone_below(self.root(), self.height).at),
             height: self.height,
             len: self.len
         }

@@ -11,6 +11,7 @@ address std.alloc.Linked.chunk by std/alloc.dream
 address std.alloc.Linked.link by std/alloc.dream
 address std.alloc.Slot.pos by std/alloc.dream
 address std.alloc.Spare.at by std/alloc.dream
+address std.btree.Node.at by std/btree.dream
 address std.c.CStr.place by tests/foreign/zlib.dream
 address std.c.Function.place by tests/foreign/conventions.dream
 address std.c.Library.place by tests/foreign/loaded_at_run_time.dream
@@ -37,6 +38,7 @@ address std.io.OsOut.used by std/io.dream
 address std.journal.Batch.at by std/journal.dream
 address std.journal.Batch.len by std/journal.dream
 address std.journal.Desk.leaving by std/journal.dream
+address std.lock.Innermost.at by std/lock.dream
 address std.logbook.Buffer.at by std/logbook.dream
 address std.logbook.Buffer.len by std/logbook.dream
 address std.logbook.Logbook.segments by std/logbook.dream
