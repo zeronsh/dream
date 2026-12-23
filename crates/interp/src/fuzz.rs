@@ -2002,6 +2002,7 @@ impl Gen<'_> {
             own_stack,
             newer: self.c.newer && self.r.chance(12),
             scalar: self.r.chance(12),
+            small: self.r.chance(15),
             narrow: self.f.attrs.narrow,
             block: None,
             grows: 0,

@@ -65,6 +65,7 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
     let mut target: Vec<u32> = f.succs.raw.iter().map(|s| s.block.0).collect();
     for (b, d) in f.blocks.iter_enumerated() {
         let single = d.succs.len() == 1;
+        let own = nodes.len();
         for s in d.succs.range() {
             if a.edge(s as u32).is_empty() {
                 continue;
@@ -75,8 +76,13 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
             } else if fl.preds(t).len() == 1 {
                 nodes[t.0 as usize].enter = Some(s as u32);
             } else {
-                target[s] = nodes.len() as u32;
-                nodes.push(Node { block: None, enter: None, leave: Some(s as u32), term: Terminal::Jump(t.0), place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Built, freq: d.freq * f.succs.raw[s].prob });
+                let freq = d.freq * f.succs.raw[s].prob;
+                let same = nodes[own..].iter().position(|n| n.term == Terminal::Jump(t.0) && a.edge(n.leave.unwrap()) == a.edge(s as u32));
+                target[s] = (own + same.unwrap_or(nodes.len() - own)) as u32;
+                match same {
+                    Some(k) => nodes[own + k].freq += freq,
+                    None => nodes.push(Node { block: None, enter: None, leave: Some(s as u32), term: Terminal::Jump(t.0), place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Built, freq }),
+                }
             }
         }
     }

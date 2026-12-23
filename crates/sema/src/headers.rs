@@ -630,6 +630,7 @@ impl Cx<'_> {
                 sym::NEWER_CPU => sig.newer = true,
                 sym::WITHOUT_VECTORS => sig.scalar = true,
                 sym::CHECKED => sig.checked = true,
+                sym::ONLY_WITH => sig.only_with = self.companions(a, src.scope, it, f, at, diags),
                 sym::FOREIGN if at.applied => {
                     let is_weak = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::WEAK);
                     let symbol = given().unwrap_or(it.name.sym);
@@ -690,6 +691,23 @@ impl Cx<'_> {
             self.imply_copies(&mut sig, opaque.map(|o| o.item));
         }
         (sig, opaque)
+    }
+
+    fn companions(&self, a: &Ast, scope: ScopeId, it: &ast::Item, f: ast::FnDecl, at: &ast::Attr, diags: &mut Vec<Diag>) -> Box<[DefId]> {
+        let has_body = f.body.is_some() || !f.body_tokens.is_empty();
+        let says_nothing = f.ret.is_none() && f.fails.is_empty() && f.ensures.is_empty() && has_body && f.flavor == ast::FnFlavor::Normal;
+        if !says_nothing || a.params[f.params].iter().any(|p| p.mode == ast::Mode::Move) || a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::FOREIGN) {
+            diags.push(Diag::error("E0104", at.span, "only a function that gives and promises nothing can be `@only_with` others").note("a program that cannot reach the others leaves the call out: the function has no result, `fails`, `ensures` or `move` parameters"));
+            return Box::default();
+        }
+        let named = |e: &ast::ExprId| if let ExprKind::Path(p) = a.exprs[*e].kind { Some(p) } else { None };
+        let paths: Vec<Option<ast::Path>> = a.expr_lists[at.args].iter().map(named).collect();
+        if paths.is_empty() || paths.contains(&None) {
+            diags.push(Diag::error("E0104", at.span, "`@only_with` takes the names of functions, as in `@only_with(pop_up, ask)`"));
+            return Box::default();
+        }
+        let env = TyEnv { scope, generics: &EMPTY, self_ty: None, assoc: &[] };
+        paths.into_iter().flatten().filter_map(|p| self.function_named(a, env, p, "`@only_with` takes the names of functions that stand in modules", diags)).collect()
     }
 
     fn imply_copies(&self, sig: &mut FnSig, item: Option<Ty>) {
@@ -1348,6 +1366,7 @@ pub fn plain_sig() -> FnSig {
         has_body: true,
         has_contracts: false,
         checked: false,
+        only_with: Box::default(),
         c: None,
         place: None,
     }

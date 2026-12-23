@@ -1,0 +1,7 @@
+@trusted @small
+fn a(){}
+----
+@trusted
+@small
+
+fn a() {}

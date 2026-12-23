@@ -20,7 +20,7 @@ impl Loc {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Step {
     pub swap: bool,
     pub dst: Loc,

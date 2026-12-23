@@ -79,6 +79,7 @@ impl<'a> Collector<'a> {
             if ast.trusted.is_some() && !proof {
                 self.cx.known.p.trust(m, true);
             }
+            self.cx.known.p.defs[m].small |= ast.small.is_some() && !proof;
             self.cx.known.p.defs[m].raw |= self.cx.in_std(m) && ast.root.first().is_some_and(|x| is_marked_raw(ast, &ast.items[*x]));
             if proof {
                 self.only_proofs(ast, &ast.root);
@@ -209,7 +210,7 @@ impl<'a> Collector<'a> {
     fn def(&mut self, kind: DefKind, name: Symbol, parent: DefId, span: Span, is_pub: bool, src: Src) -> DefId {
         self.cx.src.push(src);
         let raw = kind != DefKind::Module && parent.is_some() && self.cx.p.defs[self.cx.module_of(parent)].raw;
-        self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, internal: raw, sealed: false, trusted: false, raw, shared: false, exclusive: false, hash: Hash128::default() })
+        self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, internal: raw, sealed: false, trusted: false, small: false, raw, shared: false, exclusive: false, hash: Hash128::default() })
     }
 
     pub(crate) fn bind(&mut self, scope: ScopeId, name: ast::Ident, d: DefId, ns: u8, exported: bool) {
@@ -288,8 +289,8 @@ impl<'a> Collector<'a> {
                 self.cx.p.defs[d].raw |= name == sym::RAW;
                 self.cx.p.defs[d].shared |= name == sym::SHARED;
                 self.cx.p.defs[d].exclusive |= name == sym::EXCLUSIVE;
-            } else if name == sym::TRUSTED {
-                self.complain(d, Diag::error("E0104", at.name.span, "`@trusted` marks a whole module").note("write it on a line of its own at the very beginning of the file"));
+            } else if name == sym::TRUSTED || name == sym::SMALL {
+                self.complain(d, Diag::error("E0104", at.name.span, format!("`@{name}` marks a whole module")).note("write it on a line of its own at the very beginning of the file"));
             } else if !derives && !at.applied && !ast::attribute::FOR_ALL.contains(&name) {
                 self.unknown_attributes.push((d, scope, at.name));
             }

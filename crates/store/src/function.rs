@@ -142,11 +142,11 @@ impl<F: Fn(FuncId) -> u64> Describe<'_, F> {
 impl FunctionKey {
     pub fn new(module: &Module, f: &Function, configuration: u64, callee_facts: impl Fn(FuncId) -> u64) -> FunctionKey {
         let Function { sig, attrs, blocks, insts, spans, values, vals, cases, consts, slots, alias } = f;
-        let FuncAttrs { inline, pure_, cold, task_entry, own_stack, newer, scalar, export, narrow, grows: _, block: _, laws: _ } = *attrs;
+        let FuncAttrs { inline, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, grows: _, block: _, laws: _ } = *attrs;
         let mut d = Describe { module, callee_facts, out: Words(StableHasher::default()), spans: Numbering::new(), symbols: Numbering::new() };
         d.out.write_u64(configuration);
         sig.hash(&mut d.out);
-        d.out.write_u64((inline as u64) << 8 | pure_ as u64 | (cold as u64) << 1 | (task_entry as u64) << 2 | (export as u64) << 3 | (own_stack as u64) << 4 | (narrow as u64) << 5 | (newer as u64) << 6 | (scalar as u64) << 7);
+        d.out.write_u64((inline as u64) << 8 | pure_ as u64 | (cold as u64) << 1 | (task_entry as u64) << 2 | (export as u64) << 3 | (own_stack as u64) << 4 | (narrow as u64) << 5 | (newer as u64) << 6 | (scalar as u64) << 7 | (small as u64) << 10);
         for n in [blocks.len(), insts.len(), values.len(), cases.raw.len(), consts.len(), slots.len()] {
             d.out.write_usize(n);
         }

@@ -186,7 +186,7 @@ compact_fields! {
     Param { ty, flags, align_log2, deref }
     SlotData { size, align_log2 }
     AliasClass { domain, class, depth, parent, owned }
-    FuncAttrs { inline, pure_, cold, task_entry, own_stack, newer, scalar, export, narrow, grows, block, laws }
+    FuncAttrs { inline, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, grows, block, laws }
     Laws { hold, defined_alike, identity, name, undoes }
 }
 impl Compact for Sig {

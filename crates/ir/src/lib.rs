@@ -530,6 +530,7 @@ pub struct FuncAttrs {
     pub own_stack: bool,
     pub newer: bool,
     pub scalar: bool,
+    pub small: bool,
     pub export: bool,
     pub narrow: bool,
     pub grows: u32,

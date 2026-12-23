@@ -52,10 +52,11 @@ pub struct Options {
     pub needs: Features,
     pub flat: bool,
     pub relax: bool,
+    pub few_pages: bool,
 }
 impl Default for Options {
     fn default() -> Self {
-        Options { symbols: true, debug_info: false, compiled_for: CpuName::BASELINE.as_str(), needs: CpuName::BASELINE.features(), flat: false, relax: true }
+        Options { symbols: true, debug_info: false, compiled_for: CpuName::BASELINE.as_str(), needs: CpuName::BASELINE.features(), flat: false, relax: true, few_pages: false }
     }
 }
 

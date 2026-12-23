@@ -128,7 +128,7 @@ impl Cx<'_> {
                 let from = crate::from::clauses(a, &stated, from, false, s.diags);
                 s.diags[known..].iter_mut().for_each(|d| d.notes.push("in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`".to_string()));
                 let like = match like {
-                    Some(p) => match self.function_named(a, env, p, s.diags) {
+                    Some(p) => match self.function_named(a, env, p, "after `like` stands the function whose `requires` and `ensures` hold for every function with an address of this type", s.diags) {
                         Some(d) => d,
                         None => return Ty::ERROR,
                     },
@@ -138,7 +138,7 @@ impl Cx<'_> {
             }
         }
     }
-    fn function_named(&self, a: &Ast, env: TyEnv, p: ast::Path, diags: &mut Vec<Diag>) -> Option<DefId> {
+    pub fn function_named(&self, a: &Ast, env: TyEnv, p: ast::Path, why: &str, diags: &mut Vec<Diag>) -> Option<DefId> {
         let segs = &a.segs[p.segs];
         let d = match segs {
             [one] => {
@@ -153,7 +153,7 @@ impl Cx<'_> {
         if d.is_some() && self.p.defs[d].kind == DefKind::Fn && segs.iter().all(|s| s.args.is_empty()) {
             return Some(d);
         }
-        diags.push(Diag::error("E0308", p.span, format!("`{}` is not a function", a.path_string(p))).note("after `like` stands the function whose `requires` and `ensures` hold for every function with an address of this type"));
+        diags.push(Diag::error("E0308", p.span, format!("`{}` is not a function", a.path_string(p))).note(why));
         None
     }
     fn callback_result(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink, depth: u32) -> Ty {

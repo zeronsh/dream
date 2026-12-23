@@ -132,7 +132,7 @@ fn run(body: &mut Body, only_heads: bool) -> Change {
 fn unfold(body: &mut Body) -> Change {
     let d = &body.cx.m.decls[body.id];
     let slots: u64 = body.f.slots.iter().map(|s| s.size as u64).sum();
-    if body.cx.opts.small || body.f.live_insts() > UNFOLDED || d.sig.conv != Conv::Dream || d.attrs.own_stack || d.attrs.cold || d.attrs.inline == Inline::Never || slots > 0 {
+    if body.cx.opts.small || body.f.attrs.small || body.f.live_insts() > UNFOLDED || d.sig.conv != Conv::Dream || d.attrs.own_stack || d.attrs.cold || d.attrs.inline == Inline::Never || slots > 0 {
         return Change::None;
     }
     let own = Callee::Func(body.id);
@@ -187,7 +187,7 @@ fn known(f: &Function, w: &Ways, arg: Value) -> Option<i64> {
 
 fn quick_ways_help(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, at: &Place) -> bool {
     let attrs = &cx.m.decls[g].attrs;
-    cost.head.is_some() && !cx.opts.small && attrs.inline != Inline::Never && (f.attrs.newer || !attrs.newer) && (f.attrs.scalar || !attrs.scalar) && !(cost.recursive || at.cold || attrs.cold || at.full)
+    cost.head.is_some() && !cx.opts.small && !f.attrs.small && attrs.inline != Inline::Never && (f.attrs.newer || !attrs.newer) && (f.attrs.scalar || !attrs.scalar) && !(cost.recursive || at.cold || attrs.cold || at.full)
 }
 
 fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args: dream_base::List<Value>, at: &Place) -> bool {
@@ -222,7 +222,7 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
         return true;
     }
     let copies = copies_of(cx, g);
-    if cx.opts.small {
+    if cx.opts.small || f.attrs.small {
         let is_only_site = copies == 1 && cost.slot_bytes <= MAX_SLOT_BYTES && !at.full;
         let saved = if takes_one_way { cost.size as i64 / copies.max(1) } else { 0 };
         return size <= if is_only_site { ONLY_SITE } else { CALL_IF_SMALL + saved };

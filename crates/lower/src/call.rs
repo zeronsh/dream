@@ -20,6 +20,7 @@ pub struct Operand {
 const MAX_DEPTH: usize = 24;
 const MAX_SPLICES: u32 = 3000;
 const NESTED_SPLICES: u32 = 12;
+const NESTED_SPLICES_IN_SMALL: u32 = 1;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn call(&mut self, e: ExprId, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
@@ -497,6 +498,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || sig.newer && !self.abi.attrs.newer || sig.scalar || self.splices > MAX_SPLICES {
             return false;
         }
+        if !sig.only_with.is_empty() || self.cx.shared.companions.contains(def.0 as usize) {
+            return false;
+        }
         if self.cx.shared.laws.lawful(def) || self.cx.opts.ordered && self.is_of_the_system(def) {
             return false;
         }
@@ -524,8 +528,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return false;
         }
         let in_registers = |o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..));
-        let forced = sig.inline == InlineHint::Always && face.size <= if ops.iter().any(in_registers) { Size::Forced } else { Size::ForcedFromMemory };
-        forced || face.size == Size::Tiny && !face.loops && (self.small_depth == 0 || self.small_splices < NESTED_SPLICES)
+        let small = self.abi.attrs.small;
+        let forced = sig.inline == InlineHint::Always && face.size <= if ops.iter().any(in_registers) && !small { Size::Forced } else { Size::ForcedFromMemory };
+        let nested = if small { NESTED_SPLICES_IN_SMALL } else { NESTED_SPLICES };
+        forced || face.size == Size::Tiny && !face.loops && (self.small_depth == 0 || self.small_splices < nested)
     }
 
     fn is_of_the_system(&self, def: DefId) -> bool {

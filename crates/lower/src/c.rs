@@ -219,13 +219,10 @@ pub struct Called {
     is_wasm: bool,
 }
 
-pub fn entered(k: InstKey) -> InstKey {
-    let part = match k.part {
-        Part::Attaches(None) => Part::Called,
-        Part::Attaches(Some((user, by_address))) => Part::Served { user, by_address },
-        part => part,
-    };
-    InstKey { part, ..k }
+pub fn attaching(sig: &Sig) -> Sig {
+    let mut sig = sig.clone();
+    sig.params.push(Param::new(Type::PTR));
+    sig
 }
 
 pub fn called(cx: &Cx, k: InstKey) -> Called {
@@ -495,29 +492,37 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let is_unknown = self.b.cmp(Cc::Eq, block, none);
         self.b.branch(is_unknown, unknown, known, Hint::Unlikely);
         self.b.seal(unknown);
-        let part = Part::Attaches(if let Part::Served { user, by_address } = key.part { Some((user, by_address)) } else { None });
-        let (first, _) = self.cx.inst(InstKey { part, ..key });
-        let r = self.b.call(Callee::Func(first), given, rets);
+        let sig = kept(self.abi.sig.clone());
+        let part = Part::Attaches(self.cx.p.is_called_by_the_system(key.def), sig);
+        let (first, _) = self.cx.inst(InstKey { def: DefId::NONE, part, args: &[] });
+        let (again, _) = self.cx.inst(key);
+        let again = self.b.ins(Inst::FuncAddr(again));
+        let given: Vec<Value> = given.iter().copied().chain([again]).collect();
+        let r = self.b.call(Callee::Func(first), &given, rets);
         self.b.ret(&r);
         self.b.seal(known);
     }
-    pub fn attaches(&mut self, key: InstKey) {
-        let given: Vec<Value> = (0..self.abi.sig.params.len()).map(|i| self.b.param(i)).collect();
+    pub fn attaches(&mut self, for_this_call: bool) {
+        let mut given: Vec<Value> = (0..self.abi.sig.params.len()).map(|i| self.b.param(i)).collect();
+        let again = given.pop().unwrap();
         let rets = self.abi.sig.rets.clone();
+        let mut sig = self.abi.sig.clone();
+        sig.params.pop();
+        self.sigs.push(sig);
+        let again = Callee::Indirect(again, dream_ir::SigId(self.sigs.len() as u32 - 1));
         let (unit, truth) = (self.lay(Ty::UNIT), self.lay(Ty::BOOL));
-        let for_this_call = self.b.iconst(Type::B1, self.cx.p.is_called_by_the_system(key.def) as i64);
+        let for_this_call = self.b.iconst(Type::B1, for_this_call as i64);
         let for_this_call = Operand { place: Place::Val(Vals::of(&[for_this_call])), lay: truth, mode: Mode::Read };
         let is_short = self.call_def(self.cx.lang.attach, &[], vec![for_this_call], truth, None, 0);
         let is_short = self.read(is_short, truth)[0];
-        let (again, _) = self.cx.inst(entered(key));
         let (short, lasting) = (self.b.join(0), self.b.join(0));
         self.b.set_cold(short);
         self.b.branch(is_short, short, lasting, Hint::Unlikely);
         self.b.seal(lasting);
-        let r = self.b.call(Callee::Func(again), &given, &rets);
+        let r = self.b.call(again, &given, &rets);
         self.b.ret(&r);
         self.b.seal(short);
-        let r = self.b.call(Callee::Func(again), &given, &rets);
+        let r = self.b.call(again, &given, &rets);
         self.call_def(self.cx.lang.detach, &[], vec![], unit, None, 0);
         self.b.ret(&r);
     }
@@ -760,6 +765,21 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if way.is_none() || self.cx.opts.target.form == Form::Static || name.as_str().ends_with('@') {
             return self.call_c_here(pointer, name, sig, v);
         }
+        if manner != Manner::Waits && (self.cx.opts.small || self.cx.p.defs[self.cx.p.module_of(self.frames[self.fr].def)].small) {
+            let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Through(name, sig), args: &[] });
+            let given: Vec<Value> = pointer.iter().chain(v).copied().collect();
+            return self.b.call(Callee::Func(f), &given, &sig.rets);
+        }
+        self.call_c_from_any_stack(pointer, name, sig, v, manner, lent)
+    }
+    pub fn call_through(&mut self, name: Symbol, sig: &'static Sig) {
+        let first = (name == dream_base::sym::EMPTY) as usize;
+        let given: Vec<Value> = (0..first + sig.params.len()).map(|k| self.b.param(k)).collect();
+        let r = self.call_c_from_any_stack((first == 1).then(|| given[0]), name, sig, &given[first..], Manner::Plain, Lent::default());
+        self.b.ret(&r);
+    }
+    fn call_c_from_any_stack(&mut self, pointer: Option<Value>, name: Symbol, sig: &'static Sig, v: &[Value], manner: Manner, lent: Lent) -> Vals {
+        let way = if manner == Manner::Waits { self.cx.lang.beside } else { self.cx.lang.through };
         let (here, away, after) = (self.b.join(0), self.b.join(0), self.b.join(sig.rets.len()));
         self.b.set_cold(away);
         let block = self.b.ins(Inst::ThreadPtr);

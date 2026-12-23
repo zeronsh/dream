@@ -100,10 +100,11 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::TestEntry => fx.program_entry(true),
         Part::TestTable => fx.test_table(),
         Part::TestsPlace => fx.tests_place(),
-        Part::Attaches(_) => fx.attaches(key),
+        Part::Attaches(for_this_call, _) => fx.attaches(for_this_call),
         Part::Called | Part::Served { .. } => fx.called_from_c(key),
         Part::Exports => fx.b.ret(&[]),
         Part::Away(name, sig) | Part::AwayOnStack(name, sig) => fx.call_away(name, sig),
+        Part::Through(name, sig) => fx.call_through(name, sig),
         Part::ConstEval(k) => fx.const_eval(key, k),
         Part::Next => fx.boxed_next(key),
         Part::State | Part::Extern(..) | Part::Import(..) | Part::Block(_) => unreachable!(),
@@ -149,6 +150,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         env
     }
     fn function(&mut self, key: InstKey) {
+        let left_out = self.cx.leaves_out(&key);
         let env = self.handler_params();
         if self.cx.bodies.body(key.def).is_none() {
             return self.unsupported(&format!("calling `{}`, which has no checked body,", self.cx.p.path(key.def)));
@@ -166,6 +168,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.assume_mapped(ptr, n, el);
             }
             self.marked(Mark::Enters, |s| s.declare(*l, place, p.lay, p.mode == Mode::Move));
+        }
+        if left_out {
+            return self.return_place(Self::unit());
         }
         self.claim_all(&body.requires);
         let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };

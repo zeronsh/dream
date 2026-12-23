@@ -33,6 +33,7 @@ pub struct Def {
     pub internal: bool,
     pub sealed: bool,
     pub trusted: bool,
+    pub small: bool,
     pub raw: bool,
     pub shared: bool,
     pub exclusive: bool,
@@ -305,6 +306,7 @@ pub struct FnSig {
     pub has_body: bool,
     pub has_contracts: bool,
     pub checked: bool,
+    pub only_with: Box<[DefId]>,
     pub c: Option<CFn>,
     pub place: Option<Box<(Symbol, u64)>>,
 }

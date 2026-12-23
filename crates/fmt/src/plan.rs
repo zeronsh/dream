@@ -56,6 +56,7 @@ const LONGEST_FILLED: u32 = 20;
 const SHORTEST_BROKEN: usize = 4;
 
 pub struct Plan {
+    pub marks: usize,
     pub flags: Vec<u16>,
     pub owner: Vec<u32>,
     pub first: Vec<u32>,
@@ -103,15 +104,17 @@ pub fn plan(ast: &Ast, text: &str, base: u32, raw: &[Region]) -> Plan {
         base,
         toks: Tokens::new(&ast.tokens),
         roles: Roles::of(ast),
-        plan: Plan { flags: vec![0; n], owner: vec![NONE; n], first: vec![NONE; n], groups: Vec::with_capacity(ast.exprs.len() / 2 + 2) },
+        plan: Plan { marks: 0, flags: vec![0; n], owner: vec![NONE; n], first: vec![NONE; n], groups: Vec::with_capacity(ast.exprs.len() / 2 + 2) },
         given: vec![NONE; ast.exprs.len()],
         links: vec![],
     };
     p.plan.groups.extend([nowhere; 2]);
     let spans: Vec<Span> = raw.iter().map(|r| Span::new(ast.tokens[r.start].lo, ast.tokens[r.end].lo)).collect();
     let sound = |s: Span| spans.is_empty() || !spans.iter().any(|r| r.lo <= s.lo && s.lo < r.hi);
-    if ast.trusted.is_some() {
-        p.plan.owner[0] = ROOT;
+    for at in [ast.trusted, ast.small].into_iter().flatten() {
+        let first = ast.tokens.partition_point(|t| t.lo < at.lo);
+        p.plan.owner[first] = ROOT;
+        p.plan.marks += 1;
     }
     for item in &ast.root {
         let at = ast.items[*item].tokens.start as usize;

@@ -252,8 +252,8 @@ fn edit_body(r: &mut Rng, text: &str) -> String {
     [&lines[..i], &[&line], &lines[i + 1..]].concat().join("\n")
 }
 
-const WITHOUT_MACROS: usize = 28;
-const NEW_ITEMS: [&str; 39] = [
+const WITHOUT_MACROS: usize = 29;
+const NEW_ITEMS: [&str; 40] = [
     "foreign \"c\" {\n    @flags\n    enum Kind#: i32 { FIRST = #, SECOND }\n    struct Pair# { a: i32, b: Kind# }\n    union Either# { a: i32, b: f32 }\n    fn labs(a: i64) -> i64\n}",
     "foreign \"c\" {\n    enum Kind#: i64 { FIRST = 1, THIRD = # }\n    fn labs(a: i64) -> i64\n        needs ()\n}",
     "foreign struct Pair# { a: i64, b: i32 }",
@@ -282,6 +282,7 @@ const NEW_ITEMS: [&str; 39] = [
     "struct Room# { a: [u8; size_#() * 2] }",
     "fn room_#() -> u8 {\n    let all = [7u8; size_#() + 1]\n    all[0]\n}",
     "@derive(Debug, Eq)\nstruct Holds# { a: New#, b: Vec<u32> }",
+    "@only_with(new_#)\nfn beside_#(mut n: u32) { n = n +% # }\nfn calls_#(n: u32) -> u32 {\n    var m = n\n    beside_#(mut m)\n    m\n}",
     "comptime fn derive_new#(t: Type) -> Code { quote { impl $t { fn derived_#(self) -> u32 { # } } } }",
     "@derive(New#)\nstruct Derives# { a: u32 }",
     "macro made_#(input: Tokens) -> Code { quote { ($input) + # } }",
@@ -982,6 +983,30 @@ fn a_type_that_becomes_and_ceases_to_be_unlawful_is_built_as_in_a_clean_build() 
                 let is_broken = eq == odd && (i != 1 || inner == "Odd");
                 assert_eq!(ran.status.success(), !is_broken, "{how:?} of {body} with {eq} and {inner}: {}", String::from_utf8_lossy(&ran.stderr));
             }
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
+fn what_stands_only_with_a_function_comes_and_goes_with_it_as_in_a_clean_build() {
+    let dir = fresh("edits-only-with");
+    let main = |mark: &str, asks: &str, calls: &str| {
+        format!("{mark}fn asks() -> u32 {{ {asks} }}\nfn between() -> u32 {{ asks() }}\n\n@only_with(asks)\nfn answers(mut n: u32) {{ n = n * 2 % 100 + shown() }}\n\n@only_with(answers)\nfn itself(mut n: u32) {{ n += 40 }}\n\n@only_with(shown)\nfn with_answers(mut n: u32) {{ n = n % 100 + 500 }}\nfn shown() -> u32 {{ 7 }}\n\nfn main()\n    needs Out\n{{\n    var n = 1u32\n    {calls}\n    answers(mut n)\n    itself(mut n)\n    with_answers(mut n)\n    Out.println(\"{{n}}\")\n}}\n")
+    };
+    let texts = [main("", "3", ""), main("", "3", "n += asks()"), main("", "3", "n += between()"), main("", "4", "n += between()"), main("", "4", "n += 2"), main("@small\n\n", "4", "n += 2"), main("@small\n\n", "4", "n += asks()")];
+    let steps = [0, 1, 0, 2, 3, 4, 2, 0, 5, 6, 1, 5, 0];
+    for how in &MODES[..2] {
+        let cache = format!("--cache=store{}", how.len());
+        let clean = texts.each_ref().map(|text| {
+            save(&dir, &vec![("main.dream".into(), text.clone())]);
+            build(&dir, how, "--no-cache", "clean")
+        });
+        assert!(clean[0] != clean[1] && clean.iter().all(|c| c.diagnostics.is_empty()), "{}", clean[0].describe());
+        for step in steps {
+            save(&dir, &vec![("main.dream".into(), texts[step].clone())]);
+            let reused = build(&dir, how, &cache, "program");
+            assert!(reused == clean[step], "{how:?} of {}\nincremental: {}\nclean: {}", texts[step], reused.describe(), clean[step].describe());
         }
     }
     remove(&dir);

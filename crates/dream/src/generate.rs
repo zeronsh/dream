@@ -169,7 +169,7 @@ pub fn link(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, 
 
 fn image(o: &Options, program: &Program<'_>, pieces: &Pieces, output: &Path, timings: &mut Timings) -> Result<Vec<u8>, String> {
     let cpu = if o.engine == Engine::Optimizing { o.cpu } else { o.target.baseline_name() };
-    let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o), flat: o.target.is_bare() && output.extension().is_some_and(|e| e == "bin"), relax: o.engine == Engine::Optimizing };
+    let options = dream_link::Options { compiled_for: cpu.as_str(), needs: dream_codegen::features_used(o.target.arch, cpu.features()), symbols: !o.strip, debug_info: has_debug_info(o), flat: o.target.is_bare() && output.extension().is_some_and(|e| e == "bin"), relax: o.engine == Engine::Optimizing, few_pages: o.small };
     let image = timings.phase("link", || if is_archive(output) { dream_link::link_archive(program, pieces, options) } else { dream_link::link_pieces(program, pieces, options) }).map_err(|e| e.to_string())?;
     timings.work(image.len(), "bytes");
     Ok(image)

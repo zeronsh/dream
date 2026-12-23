@@ -1,0 +1,8 @@
+error[E0104]: `@small` marks a whole module
+ --> tests/fail/attributes/marks.dream:3:2
+  |
+3 | @small
+  |  ^^^^^
+  = write it on a line of its own at the very beginning of the file
+
+1 error; `dream explain E0104` tells more

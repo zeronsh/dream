@@ -1,0 +1,22 @@
+@noinline
+fn width(code: [u8], other: usize) -> usize {
+    var sum = 0usize
+    for op in code {
+        let bytes = match op {
+            0 | 5 | 10 | 15 | 20 | 25 => 2
+            1 | 6 | 11 | 16 | 21 => op as usize *% sum
+            2 | 7 | 12 | 17 | 22 => 5 +% (sum ^ 9)
+            3 | 8 | 13 | 18 | 23 => sum >> 2
+            _ => other
+        }
+        sum = (sum +% bytes) ^ op as usize
+    }
+    sum
+}
+
+fn main(args: [str])
+    needs Out
+{
+    let code = [0u8, 1, 2, 3, 4, 200, 9, 12, 21, 31, 25]
+    Out.println("{width(code[args.len..], args.len)} {width(code[args.len + 3..], 7)}")
+}

@@ -60,7 +60,8 @@ pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: O
 }
 
 pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: Opts) -> (Module, Option<Kept>, Vec<Diag>) {
-    let cx = Cx::new(p, bodies, sources, opts);
+    let mut cx = Cx::new(p, bodies, sources, opts);
+    (cx.omits.is_on, cx.omits.parks) = (true, true);
     let (part, def) = match p.main {
         _ if opts.tests => (Part::TestEntry, DefId::NONE),
         _ if opts.target.form == Form::Library => {
@@ -85,7 +86,7 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
         }
         cx.exports().for_each(|(def, _)| _ = cx.inst(InstKey { def, part: Part::Called, args: &[] }));
     }
-    let bodies = run_queue(&cx);
+    let bodies = run_to_the_end(&mut cx, root);
     forbidden::check(&cx, &bodies, sources);
     check_lengths(&cx, p, sources);
     let diags = found(&cx);
@@ -146,11 +147,12 @@ fn wrong_exports(cx: &Cx, p: &Program) -> Option<Diag> {
 }
 
 pub fn lower_recorded<'a>(p: &'a Program, sources: &'a SourceMap, opts: Opts) -> Option<Recorded<'a>> {
-    let cx = Cx::new(p, p, sources, Opts { record: true, ..opts });
+    let mut cx = Cx::new(p, p, sources, Opts { record: true, ..opts });
+    (cx.omits.is_on, cx.omits.parks) = (true, true);
     let part = if opts.tests { Part::TestEntry } else { Part::Entry };
     let def = if opts.tests { DefId::NONE } else { p.main? };
     let (root, _) = cx.inst(InstKey { def, part, args: &[] });
-    let mut bodies = run_queue(&cx);
+    let mut bodies = run_to_the_end(&mut cx, root);
     let mut made: FxHashMap<FuncId, Option<Box<Record>>> = bodies.iter_mut().map(|(id, c)| (*id, c.record.take())).collect();
     let Assembled { module, order, .. } = assemble(&cx, bodies, root);
     let records = order.iter().map(|f| made.remove(f).flatten().filter(|_| matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Chained | Part::Closure(_) | Part::OwnedCode(_)))).collect();
@@ -258,6 +260,26 @@ pub(crate) fn run_queue(cx: &Cx) -> Lowered {
         }
     });
     done.into_iter().flat_map(|(out, _)| out).collect()
+}
+
+fn run_to_the_end(cx: &mut Cx, root: FuncId) -> Lowered {
+    let mut bodies = run_queue(cx);
+    while !cx.omits.parked.get_mut().unwrap().is_empty() {
+        let mut uses: Vec<&[Sym]> = vec![&[]; cx.inst_count()];
+        bodies.iter().for_each(|(f, c)| uses[f.0 as usize] = &c.uses);
+        let (order, _) = order(root, uses.len(), &cx.t.globals.lock().unwrap().list, &cx.t.stack_needs.lock().unwrap(), |f, work| work.extend_from_slice(uses[f.0 as usize]));
+        let companions = &cx.shared.companions;
+        let reached: Vec<DefId> = order.iter().map(|f| cx.inst_of(*f).key.def).filter(|d| d.is_some() && companions.contains(d.0 as usize)).collect();
+        let known = cx.omits.reached.len();
+        cx.omits.reached.extend(reached);
+        let is_last = cx.omits.reached.len() == known;
+        for f in std::mem::take(cx.omits.parked.get_mut().unwrap()) {
+            let stays = !is_last && cx.leaves_out(&cx.inst_of(f).key);
+            if stays { cx.omits.parked.get_mut().unwrap().push(f) } else { cx.queue.push(f) }
+        }
+        bodies.extend(run_queue(cx));
+    }
+    bodies
 }
 
 pub(crate) fn callees(f: &mut Function, mut each: impl FnMut(&mut Callee)) {

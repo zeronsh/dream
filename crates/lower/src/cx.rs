@@ -2,7 +2,7 @@ use crate::abi::{self, FnAbi};
 use crate::layout::*;
 use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
-use dream_base::{BitSet, Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
+use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Hash128, SourceMap, Span, Symbol, sym};
 use dream_ir::{FuncId, Global, GlobalId, Sym, Type};
 use dream_obj::{EXPORT_PREFIX, EXTERN_PREFIX, Form, Os, Target};
 use dream_sema::resolve;
@@ -19,6 +19,7 @@ pub enum Returning {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
+    pub small: bool,
     pub target: Target,
     pub tests: bool,
     pub inline: bool,
@@ -41,7 +42,7 @@ pub struct Opts {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, exports_of_std: &[] }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, exports_of_std: &[] }
     }
 }
 
@@ -93,9 +94,10 @@ pub enum Part {
     Import(Symbol, &'static dream_ir::Sig),
     Called,
     Served { user: u32, by_address: u32 },
-    Attaches(Option<(u32, u32)>),
+    Attaches(bool, &'static dream_ir::Sig),
     Away(Symbol, &'static dream_ir::Sig),
     AwayOnStack(Symbol, &'static dream_ir::Sig),
+    Through(Symbol, &'static dream_ir::Sig),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -126,6 +128,7 @@ pub struct Shared {
     pub(crate) layouts: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     lazy: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     handlers: BitSet,
+    pub(crate) companions: BitSet,
     pub(crate) laws: crate::laws::Known,
     pub(crate) infos: dream_base::Slots<crate::scan::Info>,
     pub(crate) infos_while_compiling: dream_base::Slots<crate::scan::Info>,
@@ -196,6 +199,7 @@ pub struct Cx<'a> {
     pub built_for: Target,
     pub(crate) cards: Mutex<FxHashMap<DefId, Option<Arc<crate::card::Card>>>>,
     pub(crate) said_on_card: Mutex<FxHashMap<dream_base::Span, String>>,
+    pub(crate) omits: Omits,
 }
 
 pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
@@ -221,9 +225,23 @@ impl Globals {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Omits {
+    pub is_on: bool,
+    pub parks: bool,
+    pub reached: FxHashSet<DefId>,
+    pub parked: Mutex<Vec<FuncId>>,
+}
+
 pub enum Word {
     Bytes(u64),
     Symbol(Sym, i64),
+}
+
+fn companions(p: &Program) -> BitSet {
+    let mut named = BitSet::default();
+    p.fns.values().flat_map(|s| &s.only_with).for_each(|d| _ = named.insert(d.0 as usize));
+    named
 }
 
 fn handlers(p: &Program) -> BitSet {
@@ -239,6 +257,7 @@ fn handlers(p: &Program) -> BitSet {
 impl Shared {
     pub(crate) fn take_in(&mut self, p: &Program, sources: &SourceMap, opts: Opts) -> Vec<DefId> {
         self.handlers = handlers(p);
+        self.companions = companions(p);
         self.infos.grow(p.defs.len());
         self.infos_while_compiling.grow(p.defs.len());
         if !opts.laws {
@@ -279,6 +298,7 @@ impl<'a> Cx<'a> {
             layouts: Default::default(),
             lazy: Default::default(),
             handlers: handlers(p),
+            companions: companions(p),
             laws: if opts.laws { crate::laws::Known::new(p, sources) } else { Default::default() },
             infos: dream_base::Slots::new(p.defs.len()),
             infos_while_compiling: dream_base::Slots::new(p.defs.len()),
@@ -311,6 +331,7 @@ impl<'a> Cx<'a> {
             built_for: opts.target,
             cards: Mutex::default(),
             said_on_card: Mutex::default(),
+            omits: Omits::default(),
         }
     }
     pub fn pointer(&self) -> Type {
@@ -401,7 +422,8 @@ impl<'a> Cx<'a> {
             replay(&inst.reads);
             return (id, inst.abi);
         }
-        let (abi, reads) = tracked(|| abi::of(self, key));
+        let (mut abi, reads) = tracked(|| abi::of(self, key));
+        abi.attrs.small = self.opts.small || key.def.is_some() && self.p.defs[self.p.module_of(key.def)].small;
         let abi: &'static FnAbi = Box::leak(Box::new(abi));
         let mut s = shard.lock().unwrap();
         if let Some(id) = s.get(&key) {
@@ -422,7 +444,7 @@ impl<'a> Cx<'a> {
             return (id, abi);
         }
         if !matches!(key.part, Part::Extern(..) | Part::Import(..)) {
-            self.queue.push(id);
+            if self.omits.parks && self.leaves_out(&key) { self.omits.parked.lock().unwrap().push(id) } else { self.queue.push(id) }
         }
         (id, abi)
     }
@@ -431,6 +453,9 @@ impl<'a> Cx<'a> {
     }
     pub fn inst_count(&self) -> usize {
         self.t.table.read().unwrap().len()
+    }
+    pub(crate) fn leaves_out(&self, key: &InstKey) -> bool {
+        self.omits.is_on && matches!(key.part, Part::Fn | Part::Chained) && self.p.fns.get(&key.def).is_some_and(|s| !s.only_with.is_empty() && !s.only_with.iter().any(|d| self.omits.reached.contains(d)))
     }
     pub fn whole(&self, def: DefId, args: Tys) -> InstKey {
         InstKey { def, part: if self.face(def).jumps { Part::Chained } else { Part::Fn }, args }
@@ -1062,8 +1087,8 @@ impl<'a> Cx<'a> {
             },
             Part::Away(name, _) => s = format!("{name}.away"),
             Part::AwayOnStack(name, _) => s = format!("{name}.on_stack"),
-            Part::Attaches(None) => s += ".called.first",
-            Part::Attaches(Some((user, by_address))) => s = format!("{}.served{user}.{by_address}.first", self.p.ty_str(k.args[0])),
+            Part::Through(name, _) => s = format!("{name}.through"),
+            Part::Attaches(..) => s = "called.first".into(),
             Part::Served { user, by_address } => s = format!("{}.served{user}.{by_address}", self.p.ty_str(k.args[0])),
             Part::Import(name, _) if dream_asm::Template::is_name(name.as_str()) => s = name.to_string(),
             Part::Import(name, _) if self.opts.card => s = name.to_string(),

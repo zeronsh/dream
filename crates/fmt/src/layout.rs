@@ -350,8 +350,8 @@ impl<'a> Layout<'a> {
             let flags = self.plan.flags[i];
             let at_root = self.plan.owner[i] == ROOT;
             self.settle(i);
-            let follows_mark = i == 2 && self.toks[0].kind == At;
-            let apart = at_root && i > 0 && (follows_mark || self.parts(i, item_line, ends.last_is_import));
+            let marks = 2 * self.plan.marks;
+            let apart = at_root && i > 0 && if i <= marks { i == marks } else { self.parts(i, item_line, ends.last_is_import) };
             if last || self.breaks(i) || flags & flag::COMMENT != 0 {
                 self.gap(i, last, apart, &mut found);
             } else if flags & flag::SPACE != 0 {

@@ -377,8 +377,8 @@ const DEBUG_SECTIONS: [&str; 4] = ["__debug_line", "__debug_frame", "__debug_abb
 const SECTIONS_IN_MEMORY: usize = 8;
 const SECTIONS_OF_SELECTORS: usize = 4;
 
-fn size_of_commands(is_library: bool, has_selectors: bool, debug_sections: usize, texts: usize) -> usize {
-    let segments = 4 + !is_library as usize + (debug_sections > 0) as usize;
+fn size_of_commands(is_library: bool, few_pages: bool, has_selectors: bool, debug_sections: usize, texts: usize) -> usize {
+    let segments = 3 + !few_pages as usize + !is_library as usize + (debug_sections > 0) as usize;
     let fixups_symbols_uuid_version_signature = 16 + 24 + 80 + 24 + 24 + 16;
     let main_or_exports = if is_library { 16 } else { 24 };
     segments * SEGMENT_SIZE + (SECTIONS_IN_MEMORY + if has_selectors { SECTIONS_OF_SELECTORS } else { 0 } + debug_sections) * SECTION_SIZE + fixups_symbols_uuid_version_signature + main_or_exports + texts
@@ -426,7 +426,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
 
     let (selector_names, starts_of_names) = plan.globals.names_of_selectors(p);
     let has_selectors = !starts_of_names.is_empty();
-    let commands_size = size_of_commands(is_library, has_selectors, if options.debug_info { DEBUG_SECTIONS.len() } else { 0 }, named.len() + libraries.len());
+    let commands_size = size_of_commands(is_library, options.few_pages, has_selectors, if options.debug_info { DEBUG_SECTIONS.len() } else { 0 }, named.len() + libraries.len());
     let mut file = Layout { next: (HEADER_SIZE + commands_size) as u64 };
     let text_align = text_alignment(live, pieces);
     let text_at = file.place(text.size, 1 << text_align);
@@ -442,7 +442,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let rebased_at = file.place(rebased_size, alignment);
     let about_size = if has_selectors { size_of_val(&ABOUT_OBJECTIVE_C) as u64 } else { 0 };
     let about_at = file.place(about_size, 4);
-    let data_at = file.place(0, PAGE);
+    let data_at = file.place(0, if options.few_pages { alignment } else { PAGE });
     let writable_size = plan.globals.size(Home::Writable);
     file.place(writable_size, 1);
     let zeroed_at = file.next.next_multiple_of(alignment);
@@ -451,10 +451,15 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     if address >= ADDRESS_LIMIT {
         return Err(LinkError::TooLarge);
     }
-    let chains = [
-        Chain { segment: 1 + !is_library as usize, pointers: (0..imports.all.len() as u64).map(|i| i * POINTER_SIZE).chain(chain_of(p, &plan, Home::Rebased, rebased_at - constants_at)).collect() },
-        Chain { segment: 2 + !is_library as usize, pointers: plan.globals.selectors().iter().map(|s| s.2).chain(chain_of(p, &plan, Home::Writable, 0)).collect() },
-    ];
+    let first = 1 + !is_library as usize;
+    let constant = (0..imports.all.len() as u64).map(|i| i * POINTER_SIZE).chain(chain_of(p, &plan, Home::Rebased, rebased_at - constants_at));
+    let from = if options.few_pages { data_at - constants_at } else { 0 };
+    let written = plan.globals.selectors().iter().map(|s| from + s.2).chain(chain_of(p, &plan, Home::Writable, from));
+    let chains = if options.few_pages {
+        vec![Chain { segment: first, pointers: constant.chain(written).collect() }]
+    } else {
+        vec![Chain { segment: first, pointers: constant.collect() }, Chain { segment: first + 1, pointers: written.collect() }]
+    };
     if chains.iter().any(|c| c.pages() >= NO_POINTERS_IN_PAGE as usize) {
         return Err(LinkError::TooLarge);
     }
@@ -480,11 +485,15 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     code_and_constants.push(section("__unwind_info", unwind_at, unwind.size() as u64, 4, REGULAR));
     data.push(Section { offset: 0, ..section("__bss", zeroed_at, zeroed_size, alignment, ZERO_FILL) });
     let mut segments = Vec::from_iter((!is_library).then_some(nothing_at_zero));
-    segments.extend([
-        segment("__TEXT", 0, constants_at, READ | EXECUTABLE, code_and_constants),
-        Segment { flags: READ_ONLY_AFTER_FIXUPS, ..segment("__DATA_CONST", constants_at, data_at, READ | WRITE, constants) },
-        Segment { file_size: writable_size.next_multiple_of(PAGE), ..segment("__DATA", data_at, address, READ | WRITE, data) },
-    ]);
+    segments.push(segment("__TEXT", 0, constants_at, READ | EXECUTABLE, code_and_constants));
+    let written_at = if options.few_pages {
+        data.splice(..0, constants);
+        constants_at
+    } else {
+        segments.push(Segment { flags: READ_ONLY_AFTER_FIXUPS, ..segment("__DATA_CONST", constants_at, data_at, READ | WRITE, constants) });
+        data_at
+    };
+    segments.push(Segment { file_size: (data_at + writable_size - written_at).next_multiple_of(PAGE), ..segment("__DATA", written_at, address, READ | WRITE, data) });
     address = address.next_multiple_of(PAGE);
     let mut debug_at = vec![];
     if !debug_blobs.is_empty() {

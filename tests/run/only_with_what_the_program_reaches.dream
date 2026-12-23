@@ -1,0 +1,77 @@
+fn opens(mut said: Vec<str>)
+    needs Alloc
+{
+    said.push("opens")
+    shows(mut said)
+}
+
+fn closes(mut said: Vec<str>)
+    needs Alloc
+{
+    said.push("closes")
+}
+
+fn asks(mut said: Vec<str>)
+    needs Alloc
+{
+    said.push("asks")
+}
+
+fn nobody_calls(mut said: Vec<str>)
+    needs Alloc
+{
+    closes(mut said)
+}
+
+@only_with(opens)
+fn with_opens(mut said: Vec<str>)
+    needs Alloc
+{
+    said.push("with opens")
+    asks(mut said)
+}
+
+@only_with(closes, nobody_calls)
+fn with_closes(mut said: Vec<str>)
+    needs Alloc
+{
+    said.push("with closes")
+}
+
+@only_with(asks)
+fn with_asks(mut said: Vec<str>)
+    needs Alloc
+{
+    said.push("with asks")
+}
+
+@only_with(circles)
+fn circles(mut said: Vec<str>)
+    needs Alloc
+{
+    said.push("circles")
+}
+
+@only_with(asks)
+fn count<T>(xs: [T], mut into: usize) { into += xs.len }
+
+fn shows(mut said: Vec<str>)
+    needs Alloc
+{
+    with_opens(mut said)
+    with_closes(mut said)
+    with_asks(mut said)
+    circles(mut said)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var said: Vec<str> = []
+    opens(mut said)
+    Out.println("{said:?}")
+    var n = 0usize
+    count([1u8, 2, 3], mut n)
+    count(["a"], mut n)
+    Out.println("{n}")
+}
