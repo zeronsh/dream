@@ -300,6 +300,14 @@ fn latency(f: &Function, i: InstId, cpu: &Cpu) -> usize {
     cpu.latency(k, Width::B16) as usize
 }
 
+fn counts(f: &Function, p: Value, next: Value) -> bool {
+    match f.def_inst(next) {
+        Some(Inst::Bin(BinOp::Add | BinOp::Sub, a, k) | Inst::Ck(CkOp::SAdd | CkOp::UAdd | CkOp::SSub | CkOp::USub, a, k)) => a == p && f.as_iconst(k).is_some(),
+        Some(Inst::Addr { base, index: Value::NONE, .. }) => base == p,
+        _ => false,
+    }
+}
+
 fn growth_per_turn(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu, least: usize) -> usize {
     let shape = n.shape[l].as_ref().unwrap();
     let next = edge_args(f, shape.latch, shape.header);
@@ -324,7 +332,7 @@ fn growth_per_turn(f: &Function, n: &Nest, l: LoopId, cpu: &Cpu, least: usize) -
                 }
             });
         }
-        next.iter().map(|v| depth.get(v).copied().unwrap_or(0)).collect()
+        next.iter().zip(&f.blocks[shape.header].params).map(|(v, p)| if counts(f, *p, *v) { 0 } else { depth.get(v).copied().unwrap_or(0) }).collect()
     };
     let one = turn(&vec![0; next.len()]);
     if one.iter().all(|d| *d < least) {

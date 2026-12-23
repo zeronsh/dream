@@ -446,3 +446,35 @@ fn a_condition_that_is_collected_is_a_vector_of_masks() {
         assert!(most_lanes(&m, name) >= Some(4), "@{name}:\n{}", print::function(Some(&m), name, &optimized(&m, name)));
     }
 }
+
+#[test]
+fn a_counter_does_not_keep_a_loop_from_being_unrolled() {
+    let text = "func @highest(v0: ptr, v1: i64, v2: f32) -> f32 {
+b0:
+  v3 = iconst.i64 0
+  jump b1(v3, v2)
+b1(v4: i64, v5: f32):
+  v6 = addr v0 + v4 * 4 + 0
+  v7 = load.f32 v6 + 0 align 4
+  v8 = fcmp.olt v5, v7
+  br v8, b2, b3(v5)
+b2:
+  jump b3(v7)
+b3(v9: f32):
+  v10 = iconst.i64 1
+  v11 = add v4, v10
+  v12 = cmp.ult v11, v1
+  br v12, b1(v11, v9), b4
+b4:
+  ret v9
+}
+";
+    let m = parse::parse_module(text).unwrap_or_else(|e| panic!("{e}"));
+    for cpu in ["x86-64-v3", "znver5"] {
+        let mut f = m.bodies[m.find("highest").unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named(cpu).unwrap());
+        f.compact();
+        let single = f.insts.iter().filter(|i| matches!(i.op, dream_ir::Inst::Load(Type::F32, ..))).count();
+        assert!(single >= 4, "{cpu}: {single} loads\n{}", print::function(Some(&m), "highest", &f));
+    }
+}
