@@ -154,7 +154,8 @@ test "chunks in pieces are chunks"(bytes: [u8], room: u8, step: u8)
 test "addresses of the web"(text: str) {
     if try Url.parse(text) is Ok(u) {
         expect u.host.len > 0
-        let made = "{if u.secure { "https" } else { "http" }}://{u.host}:{u.port}{u.target}"
+        let host = if u.host.contains(':') { "[{u.host}]" } else { u.host.to_string() }
+        let made = "{if u.secure { "https" } else { "http" }}://{host}:{u.port}{u.target}"
         let again = try Url.parse(made) else { panic("not read again") }
         expect again.host == u.host && again.port == u.port && again.target == u.target
     }

@@ -414,7 +414,8 @@ test "addresses and escapes" {
     for bad in [
         "", "a", "https:/a", "http://", "http:///x", "http://a:b", "http://a:", "http://a:0/",
         "http://u@a/", "http://a/#x", "http://a/ b", "http://a:1:2/", "http://a\r\nb/",
-        "http://a:99999/"
+        "http://a:99999/", "http://[", "http://[]", "http://[::1", "http://[::1]x", "http://a]",
+        "http://a[", "http://[a.b]:80/", "http://[1.2.3.4]/"
     ] { expect try Url.parse(bad) is Err(BadAddress) }
     expect decode_text("a%20b+c%C3%BC", true) == Some("a b cü".to_string()) &&
         decode_text("+", false) == Some("+".to_string())

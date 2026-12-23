@@ -1,4 +1,4 @@
-use std.address.{Address, split_port}
+use std.address.{Address, Ip, split_port}
 use std.alloc.{Heap, give_bytes, take_bytes}
 use std.hall
 use std.hall.{Guest, Hall}
@@ -1400,20 +1400,15 @@ impl Url {
         }
         let whole = rest[..end]
         let (host, port) = split_port(whole).or((
-            whole.strip_prefix("[").or(whole).strip_suffix("]").or(whole),
+            whole.strip_prefix("[").and_then(|x| x.strip_suffix("]")).or(whole),
             if secure { 443 } else { 80 }
         ))
-        if host.len == 0 ||
-            !is_host(whole) ||
-            rest.contains("#") ||
-            host.contains("]") ||
-            port == 0
-        {
-            fail BadAddress
+        let is_right = if whole.starts_with("[") {
+            Ip.parse(host) is Some(V6(_))
+        } else {
+            host.len > 0 && host.bytes().iter().all(|b| b != b':' && b != b'[' && b != b']')
         }
-        if !whole.starts_with("[") && whole.count(':') != (whole.len > host.len) as usize {
-            fail BadAddress
-        }
+        if !is_right || !is_host(whole) || rest.contains("#") || port == 0 { fail BadAddress }
         let target = if end == rest.len { "/" } else { rest[end..] }
         if !is_target(target) { fail BadAddress }
         Url { host, port, target, secure }
