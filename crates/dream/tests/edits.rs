@@ -604,6 +604,7 @@ fn campaign(name: &str, cases: usize, steps: usize, modes: &[&[&str]], edit: imp
             }
             last = now;
         }
+        wait_for_new_states(&dir);
         remove(&dir);
     };
     par_for(cases, 1, |case| {
@@ -636,7 +637,9 @@ fn wait_for_new_states(dir: &Path) {
     let files = ["store", ".dream/store"].iter().flat_map(|d| std::fs::read_dir(dir.join(d))).flatten().flatten().map(|e| e.path());
     files.filter(|p| p.extension().is_some_and(|x| x == "next")).for_each(|p| {
         if !cfg!(windows) {
-            let _ = std::fs::File::open(&p).and_then(|f| f.lock());
+            let Ok(file) = std::fs::File::open(&p) else { return };
+            let is_free = (0..3000).any(|_| file.try_lock().is_ok() || { std::thread::sleep(Duration::from_millis(20)); false });
+            assert!(is_free, "{} is still written", p.display());
             return;
         }
         const ROUNDS_WITHOUT_A_WRITER: usize = 400;
