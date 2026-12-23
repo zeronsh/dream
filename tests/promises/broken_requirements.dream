@@ -4,6 +4,7 @@ use std.refs.Cells
 use std.room.Room
 use std.sync.Atomics
 use std.transform
+use std.wide.Wide
 
 fn broken(which: usize, one: usize)
     needs Out, Alloc
@@ -84,6 +85,18 @@ fn broken(which: usize, one: usize)
         59 => { let _ = limbs.Divisor.of(one as u64 - 1) }
         60 => { let (mut a, d) = (u, u); limbs.divide(mut w[..3], mut a[..big + 1], d[..2]) }
         61 => transform.multiply(mut w[..big], u[..3], u[..big])
+        62 => { let _ = limbs.carry_on(mut w[..3], big, true) }
+        63 => { let _ = limbs.borrow_on(mut w[..3], big, true) }
+        64 => { let _ = Wide<0>.of(one as u64) }
+        65 => {
+            let (a, b): (Wide<0>, Wide<0>) = (Wide.from_limbs([]), Wide.from_limbs([]));
+            let _ = a.mul_full(b)
+        }
+        66 => { let (a, b) = (Wide<65>.of(one as u64), Wide<65>.of(3)); let _ = a.divide(b) }
+        67 => {
+            let (a, b) = (Wide<65>.of(one as u64), Wide<65>.of(3));
+            let _ = a.times_modulo(a, b)
+        }
         _ => { Out.println("none left"); return }
     }
     Out.println("it went on")
