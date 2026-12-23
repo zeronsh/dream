@@ -435,7 +435,7 @@ impl Fact {
             return Fact::top(to);
         }
         let (fw, tw) = (from.scalar_bits(), to.scalar_bits());
-        match op {
+        match if tw < fw { CastOp::Trunc } else { op } {
             CastOp::Zext | CastOp::PtrToInt | CastOp::IntToPtr => Fact { zeros: a.zeros, ones: a.ones, umin: a.umin, umax: a.umax, ..Fact::top(to) }.tighten(to),
             CastOp::Bitcast if to.is_gpr() => *a,
             CastOp::Sext if fw == 1 => match a.as_const() {
@@ -501,15 +501,15 @@ pub fn transfer(f: &Function, op: &Inst, ty: Type, at: impl Fn(Value) -> Fact) -
         Inst::Digest(DigestOp::ExtractBits, _, m) => Fact::unsigned(ty, 0, mask(at(m).possible().count_ones())),
         Inst::Digest(DigestOp::DepositBits, _, m) => Fact::bits(ty, !at(m).possible() & mask(ty.scalar_bits()), 0),
         Inst::GlobalAddr(..) | Inst::FuncAddr(_) => Fact { umin: 1, ..Fact::top(ty) }.tighten(ty),
-        Inst::SlotAddr(s, o) => address(1 << f.slots[s].align_log2, o),
+        Inst::SlotAddr(s, o) => address(ty, 1 << f.slots[s].align_log2, o),
         _ => Fact::top(ty),
     }
 }
 
-fn address(align: u64, offset: i32) -> Fact {
+fn address(ty: Type, align: u64, offset: i32) -> Fact {
     let low = align - 1;
     let o = offset as i64 as u64 & low;
-    Fact { umin: 1, ..Fact::bits(Type::PTR, !o & low, o) }.tighten(Type::PTR)
+    Fact { umin: 1, ..Fact::bits(ty, !o & low, o) }.tighten(ty)
 }
 
 #[cfg(test)]

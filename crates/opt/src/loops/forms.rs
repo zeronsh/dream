@@ -249,7 +249,12 @@ fn replace(f: &mut Function, n: &Nest, x: &Form) {
                 let a = emit_poly(&mut e, a);
                 if e.f.ty(a).is_ptr() {
                     let p = e.ins(Inst::Addr { base: a, index: far, scale: 1, disp: 0 });
-                    if ty.is_ptr() { p } else { e.cast(CastOp::PtrToInt, *ty, p) }
+                    if ty.is_ptr() {
+                        p
+                    } else {
+                        let p = e.cast(CastOp::PtrToInt, Type::I64, p);
+                        fitted(&mut e, p, *ty)
+                    }
                 } else {
                     let r = e.bin(BinOp::Add, a, far);
                     fitted(&mut e, r, *ty)

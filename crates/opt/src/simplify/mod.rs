@@ -689,19 +689,23 @@ impl<'a> Simplifier<'a> {
         if global.writable || at < 0 || at as u64 + n > global.data.len() as u64 + global.zeroed {
             return None;
         }
-        let at = at as u64;
+        let (at, word) = (at as u64, self.f.pointer().bytes() as u64);
         for &(r, sym, add) in &global.relocs {
             let r = r as u64;
-            if r < at + n && at < r + 8 {
-                if r != at || n != 8 || ty.is_vector() || ty.is_float() {
+            if r < at + n && at < r + word {
+                if r != at || n != word || ty.is_vector() || ty.is_float() {
                     return None;
                 }
                 let v = match sym {
-                    Sym::Func(f) if add == 0 => self.build(Inst::FuncAddr(f), Type::PTR, None),
-                    Sym::Global(g) if i32::try_from(add).is_ok() => self.build(Inst::GlobalAddr(g, add as i32), Type::PTR, None),
+                    Sym::Func(f) if add == 0 => self.build(Inst::FuncAddr(f), self.f.pointer(), None),
+                    Sym::Global(g) if i32::try_from(add).is_ok() => self.build(Inst::GlobalAddr(g, add as i32), self.f.pointer(), None),
                     _ => return None,
                 };
-                return Some(if ty.is_ptr() { v } else { self.cast(CastOp::PtrToInt, Type::I64, v) });
+                if ty.is_ptr() {
+                    return Some(v);
+                }
+                let v = self.cast(CastOp::PtrToInt, Type::I64, v);
+                return Some(if ty == Type::I64 { v } else { self.cast(CastOp::Trunc, ty, v) });
             }
         }
         let bytes: Vec<u8> = (at..at + n).map(|i| global.data.get(i as usize).copied().unwrap_or(0)).collect();

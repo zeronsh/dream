@@ -168,7 +168,8 @@ fn growth(s: &mut Scev, l: LoopId, p: &Push) -> Option<Growth> {
     }
     let may_leave = |i: &InstId| *i != p.grows && matches!(f.insts[*i].op, Inst::Check(..) | Inst::Ck(..) | Inst::Call(..) | Inst::Syscall(_) | Inst::SwitchStack { .. });
     let ends_early = s.n.loops.loops[l].blocks.iter().any(|b| matches!(f.blocks[*b].term, Term::Invoke { .. }) || f.blocks[*b].insts.iter().any(may_leave));
-    let most = ends_early.then_some(MOST_BYTES_ON_TRUST / p.size as u64).filter(|most| turns.known.is_none_or(|n| n > *most));
+    let addressed = Some(u32::MAX as u64).filter(|_| f.attrs.narrow);
+    let most = ends_early.then_some(MOST_BYTES_ON_TRUST / p.size as u64).or(addressed).filter(|most| turns.known.is_none_or(|n| n > *most));
     Some(Growth { turns, len, ptr, cap, ptrs, caps, most })
 }
 
@@ -188,13 +189,16 @@ fn reserve(f: &mut Function, n: &Nest, l: LoopId, p: &Push, g: &Growth) {
     twin.region(f, &n.loops.loops[l].blocks);
     let stays = twin.target(f, p.stays);
     never_grows(f, twin.block(p.at), twin.block(p.growing), stays);
+    let word = f.ty(g.cap);
     let (grow, ready) = (f.add_block(), f.add_block());
-    let (ptr, cap) = (f.add_param(ready, Type::PTR), f.add_param(ready, Type::I64));
+    let (ptr, cap) = (f.add_param(ready, f.pointer()), f.add_param(ready, word));
 
     let mut e = Emit::new(f, span);
     let turns = emit_trip(&mut e, &g.turns);
     let len = emit_int(&mut e, &g.len);
+    let len = e.cast(CastOp::Trunc, word, len);
     let room = e.bin(BinOp::Sub, g.cap, len);
+    let room = e.cast(CastOp::Zext, Type::I64, room);
     let short = e.cmp(Cc::Ult, room, turns);
     let mut to_grow = e.target(grow, &[]);
     let to_ready = e.target(ready, &[g.ptr, g.cap]);
@@ -212,8 +216,11 @@ fn reserve(f: &mut Function, n: &Nest, l: LoopId, p: &Push, g: &Growth) {
     e.append_to(shape.pre);
     f.blocks[shape.pre].term = Term::Br { cond: short, then: to_grow, els: to_ready, hint: Hint::None };
 
+    let mut e = Emit::new(f, span);
+    let turns = e.cast(CastOp::Trunc, word, turns);
+    e.append_to(grow);
     let args = f.vals.extend([context, g.ptr, len, g.cap, turns]);
-    let call = f.make_inst(Inst::Call(callee, args), &[Type::PTR, Type::I64, Type::I64], span);
+    let call = f.make_inst(Inst::Call(callee, args), &[f.pointer(), word, word], span);
     let made: Vec<Value> = f.insts[call].results().collect();
     f.blocks[grow].insts.push(call);
     let grown = f.vals.extend([made[0], made[2]]);

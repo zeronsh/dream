@@ -95,13 +95,22 @@ impl<'a> Emitter<'a> {
         }
         if from.is_ptr() {
             let v = self.cast(CastOp::PtrToInt, Type::I64, v);
+            let v = self.resize(v, Type::int_of_bytes(from.bytes()));
             return self.coerce(v, to);
         }
         if to.is_ptr() {
-            let v = self.coerce(v, Type::I64);
+            let v = self.coerce(v, Type::int_of_bytes(to.bytes()));
+            let v = self.resize(v, Type::I64);
             return self.cast(CastOp::IntToPtr, to, v);
         }
         self.cast(CastOp::Bitcast, to, v)
+    }
+    fn resize(&mut self, v: Value, to: Type) -> Value {
+        match self.f.ty(v).bytes().cmp(&to.bytes()) {
+            std::cmp::Ordering::Less => self.cast(CastOp::Zext, to, v),
+            std::cmp::Ordering::Equal => v,
+            std::cmp::Ordering::Greater => self.cast(CastOp::Trunc, to, v),
+        }
     }
     pub fn extract_bytes(&mut self, v: Value, at: u32, ty: Type) -> Value {
         let from = self.f.ty(v);

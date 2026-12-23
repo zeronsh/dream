@@ -92,7 +92,7 @@ fn combined(f: &Function, b: Block) -> Option<Site> {
     };
     let r = call.first;
     let other = if x == r { y } else { x };
-    let mut uses_result = other == r || call.count != 1 || (x != r && y != r) || !f.ty(r).is_gpr() || f.ty(r) == Type::PTR;
+    let mut uses_result = other == r || call.count != 1 || (x != r && y != r) || !f.ty(r).is_gpr() || f.ty(r).is_ptr();
     for i in &before[at + 1..] {
         let op = &f.insts[*i].op;
         uses_result |= !op.is_pure() || op.may_ub();

@@ -1355,7 +1355,11 @@ impl Simplifier<'_> {
                 _ => None,
             },
             PtrToInt => match inner {
-                Inst::Cast(IntToPtr, _, x) => Some(x),
+                Inst::Cast(IntToPtr, _, x) if from == Type::PTR => Some(x),
+                Inst::Cast(IntToPtr, _, x) => {
+                    let address = self.konst(Type::I64, mask(from.scalar_bits()));
+                    Some(self.bin(BinOp::And, x, address))
+                }
                 _ => None,
             },
             IntToPtr => match inner {
@@ -1919,7 +1923,10 @@ impl Simplifier<'_> {
     fn addr(&mut self, base: Value, index: Value, scale: u32, disp: i32) -> Option<Value> {
         let make = |s: &mut Self, base, index: Value, scale, disp| {
             let scale = if index.is_none() { 1 } else { scale };
-            s.build(Inst::Addr { base, index, scale, disp }, Type::PTR, None)
+            {
+                let ty = s.f.pointer();
+                s.build(Inst::Addr { base, index, scale, disp }, ty, None)
+            }
         };
         if index.is_none() {
             if disp == 0 {
@@ -1942,13 +1949,13 @@ impl Simplifier<'_> {
             }
             Inst::GlobalAddr(g, d) if index.is_none() || d != 0 => {
                 if let Some(d) = disp.checked_add(d) {
-                    let b = self.build(Inst::GlobalAddr(g, if index.is_none() { d } else { 0 }), Type::PTR, None);
+                    let b = self.build(Inst::GlobalAddr(g, if index.is_none() { d } else { 0 }), self.f.pointer(), None);
                     return Some(if index.is_none() { b } else { make(self, b, index, scale, d) });
                 }
             }
             Inst::SlotAddr(g, d) if index.is_none() || d != 0 => {
                 if let Some(d) = disp.checked_add(d) {
-                    let b = self.build(Inst::SlotAddr(g, if index.is_none() { d } else { 0 }), Type::PTR, None);
+                    let b = self.build(Inst::SlotAddr(g, if index.is_none() { d } else { 0 }), self.f.pointer(), None);
                     return Some(if index.is_none() { b } else { make(self, b, index, scale, d) });
                 }
             }
@@ -1996,18 +2003,18 @@ impl Simplifier<'_> {
         match self.def(p) {
             Inst::Addr { base, index, scale, disp } if disp != 0 => {
                 if let Some(o) = off.checked_add(disp) {
-                    let b = self.build(Inst::Addr { base, index, scale, disp: 0 }, Type::PTR, None);
+                    let b = self.build(Inst::Addr { base, index, scale, disp: 0 }, self.f.pointer(), None);
                     return (b, o);
                 }
             }
             Inst::GlobalAddr(g, d) if d != 0 => {
                 if let Some(o) = off.checked_add(d) {
-                    return (self.build(Inst::GlobalAddr(g, 0), Type::PTR, None), o);
+                    return (self.build(Inst::GlobalAddr(g, 0), self.f.pointer(), None), o);
                 }
             }
             Inst::SlotAddr(s, d) if d != 0 => {
                 if let Some(o) = off.checked_add(d) {
-                    return (self.build(Inst::SlotAddr(s, 0), Type::PTR, None), o);
+                    return (self.build(Inst::SlotAddr(s, 0), self.f.pointer(), None), o);
                 }
             }
             _ => {}

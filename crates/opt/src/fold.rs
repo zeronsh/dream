@@ -148,9 +148,9 @@ pub fn cast(op: CastOp, from: Type, to: Type, a: u64) -> Option<u64> {
     let (fw, tw) = (from.scalar_bits(), to.scalar_bits());
     let wide = |a: u64| if from == Type::F32 { f32s(a) as f64 } else { f64s(a) };
     Some(match op {
-        Zext | PtrToInt | IntToPtr | Bitcast => a,
+        Zext | PtrToInt | Bitcast => a,
         Sext => sext(a, fw) as u64 & mask(tw),
-        Trunc => a & mask(tw),
+        Trunc | IntToPtr => a & mask(tw),
         FpToSi => {
             let (lo, hi) = (sext(1 << (tw - 1), tw), (mask(tw) >> 1) as i64);
             (wide(a) as i64).clamp(lo, hi) as u64 & mask(tw)

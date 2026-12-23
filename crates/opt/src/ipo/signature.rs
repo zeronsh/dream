@@ -350,7 +350,7 @@ impl Edit<'_> {
     fn leaf(&mut self, op: Inst) -> Value {
         let ty = match op {
             Inst::Iconst(ty, _) | Inst::Fconst(ty, _) => ty,
-            _ => Type::PTR,
+            _ => self.f.pointer(),
         };
         let i = self.f.make_inst(op, &[ty], Span::NONE);
         self.front.push(i);
@@ -365,9 +365,9 @@ impl Edit<'_> {
         }
         match ty {
             Type::F32 | Type::F64 => self.leaf(Inst::Fconst(ty, 0)),
-            Type::PTR => {
+            Type::PTR | Type::PTR32 => {
                 let zero = self.leaf(Inst::Iconst(Type::I64, 0));
-                let i = self.f.make_inst(Inst::Cast(CastOp::IntToPtr, Type::PTR, zero), &[ty], Span::NONE);
+                let i = self.f.make_inst(Inst::Cast(CastOp::IntToPtr, ty, zero), &[ty], Span::NONE);
                 self.front.push(i);
                 self.f.insts[i].first
             }
@@ -458,7 +458,7 @@ impl Edit<'_> {
             let span = self.f.blocks[b].term_span;
             let mut out = std::mem::take(&mut self.f.blocks[b].insts);
             for (k, cell) in &c.outs {
-                let at = self.one(Inst::SlotAddr(slots[*k].unwrap(), 0), Type::PTR, span, &mut out);
+                let at = self.one(Inst::SlotAddr(slots[*k].unwrap(), 0), self.f.pointer(), span, &mut out);
                 vals.push(self.one(Inst::Load(cell.ty, at, cell.off, Self::mem(cell)), cell.ty, span, &mut out));
             }
             let l = self.f.vals.extend(vals);

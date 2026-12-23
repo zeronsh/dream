@@ -1006,7 +1006,7 @@ fn materialize(e: &mut Emitter, s: Source, ty: Type) -> Value {
                 return e.constant(ty, b as u64);
             }
             if ty.is_ptr() {
-                let v = e.constant(Type::I64, b as u64 * 0x0101_0101_0101_0101);
+                let v = e.constant(Type::int_of_bytes(ty.bytes()), b as u64 * 0x0101_0101_0101_0101);
                 return e.coerce(v, ty);
             }
             e.constant(ty, b as u64 * 0x0101_0101_0101_0101)

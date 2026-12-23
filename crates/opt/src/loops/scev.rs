@@ -329,7 +329,7 @@ impl<'a> Scev<'a> {
             Inst::SlotAddr(s, d) => Some(Poly::atom(FacKind::Slot(s)).plus(d as i64)),
             Inst::GlobalAddr(g, d) => Some(Poly::atom(FacKind::Global(g)).plus(d as i64)),
             Inst::Cast(CastOp::PtrToInt, _, a) => Some(self.poly(a)),
-            Inst::Cast(CastOp::IntToPtr, _, a) => {
+            Inst::Cast(CastOp::IntToPtr, Type::PTR, a) => {
                 let p = self.poly(a);
                 p.all_factors(|x| !x.is_ptr(self.f)).then_some(p)
             }
@@ -1481,9 +1481,12 @@ pub fn zext(ty: Type, c: i64) -> u64 {
 }
 
 pub fn emit_poly(e: &mut Emit, p: &Poly) -> Value {
+    emit_terms(e, p, true)
+}
+fn emit_terms(e: &mut Emit, p: &Poly, as_address: bool) -> Value {
     let mut base = None;
     let mut acc: Option<Value> = None;
-    let alone = p.terms().iter().filter(|m| m.a.is_ptr(e.f) || m.b.is_ptr(e.f)).count() == 1;
+    let alone = as_address && p.terms().iter().filter(|m| m.a.is_ptr(e.f) || m.b.is_ptr(e.f)).count() == 1;
     for m in p.terms() {
         if alone && m.b == Fac::ONE && m.k == 1 && m.a.is_ptr(e.f) {
             base = Some(emit_fac(e, m.a));
@@ -1529,12 +1532,12 @@ pub fn emit_poly(e: &mut Emit, p: &Poly) -> Value {
     }
 }
 pub fn emit_int(e: &mut Emit, p: &Poly) -> Value {
-    let v = emit_poly(e, p);
+    let v = emit_terms(e, p, !e.f.attrs.narrow);
     e.cast(CastOp::PtrToInt, Type::I64, v)
 }
 pub fn emit_ptr(e: &mut Emit, p: &Poly) -> Value {
     let v = emit_poly(e, p);
-    e.cast(CastOp::IntToPtr, Type::PTR, v)
+    e.cast(CastOp::IntToPtr, e.f.pointer(), v)
 }
 fn emit_fac(e: &mut Emit, x: Fac) -> Value {
     match x.kind() {

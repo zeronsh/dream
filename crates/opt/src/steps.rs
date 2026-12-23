@@ -145,7 +145,7 @@ fn go_on_from_the_next(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
                 f.insts[i].op = moved;
                 continue;
             }
-            let a = f.make_inst(moved, &[Type::PTR], Span::NONE);
+            let a = f.make_inst(moved, &[f.pointer()], Span::NONE);
             let v = f.insts[a].first;
             match &mut f.insts[i].op {
                 Inst::Load(_, p, ..) | Inst::Store(_, p, ..) => *p = v,
