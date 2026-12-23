@@ -65,8 +65,8 @@ std.string 3
 std.sync 5
 std.sys 203
 std.tape 23
-std.task 219
-std.thread 89
+std.task 217
+std.thread 79
 std.tickets 10
 std.tls 32
 std.users 3
