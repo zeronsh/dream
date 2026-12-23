@@ -68,9 +68,15 @@ error[E0103]: only std can build `Spec` from its fields
 error[E0103]: only std can build `Reader` from its fields
   --> tests/fail/std_intrinsics.dream:26:18
    |
-26 |     var reader = Reader { file: Fs.open("a")?, block: [], at: 0, filled: 65536 }
+26 |     var reader = Reader { file: Fs.open("a")?, block: [], filled: 65536 }
    |                  ^^^^^^
    = use one of its functions, such as `new`
+
+error[E0202]: missing field `place` of `Reader`
+  --> tests/fail/std_intrinsics.dream:26:18
+   |
+26 |     var reader = Reader { file: Fs.open("a")?, block: [], filled: 65536 }
+   |                  ^^^^^^
 
 error[E0103]: only std can change the fields of a `Reader`
   --> tests/fail/std_intrinsics.dream:27:5
@@ -79,4 +85,4 @@ error[E0103]: only std can change the fields of a `Reader`
    |     ^^^^^^^^^^^^^
    = use one of its methods
 
-13 errors; `dream explain E0103` tells more
+14 errors; `dream explain E0103` tells more
