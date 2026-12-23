@@ -32,6 +32,7 @@ struct Place {
     depth: u32,
     full: bool,
     calls: i64,
+    hands_on: bool,
 }
 
 struct Site {
@@ -66,6 +67,7 @@ fn run(body: &mut Body, only_heads: bool) -> Change {
     let mut quick_ways = false;
     let mut size = body.f.live_insts();
     let limit = (size * 4).max(MAX_GROWTH);
+    let hands_on = body.f.blocks.iter().any(|b| matches!(b.term, Term::TailCall(..)));
     let limit_in_circles = (size + size / 4).max(MAX_IN_CIRCLES);
     for &b in &cfg.rpo {
         let bd = &body.f.blocks[b];
@@ -88,7 +90,7 @@ fn run(body: &mut Body, only_heads: bool) -> Change {
             if cost.recursive && size + n > limit_in_circles {
                 return;
             }
-            let place = Place { cold: bd.cold, depth, full: size + n > limit, calls: times.get(&g).copied().unwrap_or(1) };
+            let place = Place { cold: bd.cold, depth, full: size + n > limit, calls: times.get(&g).copied().unwrap_or(1), hands_on };
             let chosen = if only_heads { quick_ways_help(&body.f, cx, g, cost, &place) } else { worthwhile(&body.f, cx, g, cost, args, &place) };
             if chosen {
                 size += n;
@@ -221,7 +223,7 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
     }
     let grows = size.saturating_mul(copies - 1);
     if attrs.inline == Inline::Always {
-        return size <= if at.cold { AS_A_CALL } else if grows > MANY_COPIES { most } else { i64::MAX };
+        return size <= if at.cold { AS_A_CALL } else if grows > MANY_COPIES && !at.hands_on { most } else { i64::MAX };
     }
     if at.cold || attrs.cold || at.full || cost.slot_bytes > MAX_SLOT_BYTES {
         return false;

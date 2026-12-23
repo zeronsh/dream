@@ -1,0 +1,421 @@
+sig 0 (i64, i64) chain -> i64
+
+func @part(v0: i64, v1: i64) -> i64 inline {
+b0:
+  v2 = sub v0, v1
+  v3 = xor v1, v2
+  v4 = mul v1, v3
+  v5 = sub v4, v0
+  v6 = add v1, v5
+  v7 = xor v1, v6
+  v8 = mul v0, v7
+  v9 = xor v0, v8
+  v10 = mul v1, v9
+  v11 = sub v10, v1
+  v12 = add v0, v11
+  v13 = xor v1, v12
+  v14 = mul v1, v13
+  v15 = sub v14, v0
+  v16 = add v1, v15
+  v17 = xor v1, v16
+  v18 = mul v0, v17
+  v19 = xor v0, v18
+  v20 = mul v1, v19
+  v21 = sub v20, v1
+  v22 = add v0, v21
+  v23 = xor v1, v22
+  v24 = mul v1, v23
+  v25 = sub v24, v0
+  v26 = add v1, v25
+  v27 = xor v1, v26
+  v28 = mul v0, v27
+  v29 = xor v0, v28
+  v30 = mul v1, v29
+  v31 = sub v30, v1
+  v32 = add v0, v31
+  v33 = xor v1, v32
+  v34 = mul v1, v33
+  v35 = sub v34, v0
+  v36 = add v1, v35
+  v37 = xor v1, v36
+  v38 = mul v0, v37
+  v39 = xor v0, v38
+  v40 = mul v1, v39
+  v41 = sub v40, v1
+  v42 = add v0, v41
+  v43 = xor v1, v42
+  v44 = mul v1, v43
+  v45 = sub v44, v0
+  v46 = add v1, v45
+  v47 = xor v1, v46
+  v48 = mul v0, v47
+  v49 = xor v0, v48
+  v50 = mul v1, v49
+  v51 = sub v50, v1
+  v52 = add v0, v51
+  v53 = xor v1, v52
+  v54 = mul v1, v53
+  v55 = sub v54, v0
+  v56 = add v1, v55
+  v57 = xor v1, v56
+  v58 = mul v0, v57
+  v59 = xor v0, v58
+  v60 = mul v1, v59
+  v61 = sub v60, v1
+  v62 = add v0, v61
+  v63 = xor v1, v62
+  v64 = mul v1, v63
+  v65 = sub v64, v0
+  v66 = add v1, v65
+  v67 = xor v1, v66
+  v68 = mul v0, v67
+  ret v68
+}
+
+func @handler0(v0: i64, v1: i64) chain -> i64 export {
+b0:
+  v2 = iconst.i64 3
+  v3 = iconst.i64 -3
+  v4 = iconst.i64 16
+  v5 = add v1, v2
+  v6 = xor v5, v3
+  v7 = mul v5, v6
+  v8 = sub v7, v1
+  v9 = add v5, v8
+  v10 = xor v5, v9
+  v11 = mul v1, v10
+  v12 = xor v1, v11
+  v13 = mul v5, v12
+  v14 = sub v13, v5
+  v15 = add v1, v14
+  v16 = xor v5, v15
+  v17 = mul v5, v16
+  v18 = sub v17, v1
+  v19 = add v5, v18
+  v20 = xor v5, v19
+  v21 = mul v1, v20
+  v22 = xor v1, v21
+  v23 = mul v5, v22
+  v24 = sub v23, v5
+  v25 = add v1, v24
+  v26 = xor v5, v25
+  v27 = mul v5, v26
+  v28 = sub v27, v1
+  v29 = add v5, v28
+  v30 = xor v5, v29
+  v31 = mul v1, v30
+  v32 = xor v1, v31
+  v33 = mul v5, v32
+  v34 = sub v33, v5
+  v35 = add v1, v34
+  v36 = xor v5, v35
+  v37 = mul v5, v36
+  v38 = sub v37, v1
+  v39 = add v5, v38
+  v40 = xor v5, v39
+  v41 = mul v1, v40
+  v42 = xor v1, v41
+  v43 = mul v5, v42
+  v44 = sub v43, v5
+  v45 = add v1, v44
+  v46 = xor v5, v45
+  v47 = mul v5, v46
+  v48 = sub v47, v1
+  v49 = add v5, v48
+  v50 = xor v5, v49
+  v51 = mul v1, v50
+  v52 = xor v1, v51
+  v53 = mul v5, v52
+  v54 = sub v53, v5
+  v55 = add v1, v54
+  v56 = xor v5, v55
+  v57 = mul v5, v56
+  v58 = sub v57, v1
+  v59 = add v5, v58
+  v60 = xor v5, v59
+  v61 = mul v1, v60
+  v62 = xor v1, v61
+  v63 = mul v5, v62
+  v64 = sub v63, v5
+  v65 = add v1, v64
+  v66 = xor v5, v65
+  v67 = mul v5, v66
+  v68 = sub v67, v1
+  v69 = add v5, v68
+  v70 = xor v5, v69
+  v71 = mul v1, v70
+  v72 = add v0, v4
+  v73 = inttoptr.ptr v0
+  v74 = load.ptr v73 + 16 align 8
+  tailcall v74:sig0(v72, v71)
+}
+
+func @other0(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 9
+  v3 = add v1, v2
+  v4 = call @part(v0, v3)
+  v5 = xor v4, v2
+  ret v5
+}
+
+func @handler1(v0: i64, v1: i64) chain -> i64 export {
+b0:
+  v2 = iconst.i64 4
+  v3 = iconst.i64 -4
+  v4 = iconst.i64 16
+  v5 = add v1, v2
+  v6 = xor v5, v3
+  v7 = mul v5, v6
+  v8 = sub v7, v1
+  v9 = add v5, v8
+  v10 = xor v5, v9
+  v11 = mul v1, v10
+  v12 = xor v1, v11
+  v13 = mul v5, v12
+  v14 = sub v13, v5
+  v15 = add v1, v14
+  v16 = xor v5, v15
+  v17 = mul v5, v16
+  v18 = sub v17, v1
+  v19 = add v5, v18
+  v20 = xor v5, v19
+  v21 = mul v1, v20
+  v22 = xor v1, v21
+  v23 = mul v5, v22
+  v24 = sub v23, v5
+  v25 = add v1, v24
+  v26 = xor v5, v25
+  v27 = mul v5, v26
+  v28 = sub v27, v1
+  v29 = add v5, v28
+  v30 = xor v5, v29
+  v31 = mul v1, v30
+  v32 = xor v1, v31
+  v33 = mul v5, v32
+  v34 = sub v33, v5
+  v35 = add v1, v34
+  v36 = xor v5, v35
+  v37 = mul v5, v36
+  v38 = sub v37, v1
+  v39 = add v5, v38
+  v40 = xor v5, v39
+  v41 = mul v1, v40
+  v42 = xor v1, v41
+  v43 = mul v5, v42
+  v44 = sub v43, v5
+  v45 = add v1, v44
+  v46 = xor v5, v45
+  v47 = mul v5, v46
+  v48 = sub v47, v1
+  v49 = add v5, v48
+  v50 = xor v5, v49
+  v51 = mul v1, v50
+  v52 = xor v1, v51
+  v53 = mul v5, v52
+  v54 = sub v53, v5
+  v55 = add v1, v54
+  v56 = xor v5, v55
+  v57 = mul v5, v56
+  v58 = sub v57, v1
+  v59 = add v5, v58
+  v60 = xor v5, v59
+  v61 = mul v1, v60
+  v62 = xor v1, v61
+  v63 = mul v5, v62
+  v64 = sub v63, v5
+  v65 = add v1, v64
+  v66 = xor v5, v65
+  v67 = mul v5, v66
+  v68 = sub v67, v1
+  v69 = add v5, v68
+  v70 = xor v5, v69
+  v71 = mul v1, v70
+  v72 = add v0, v4
+  v73 = inttoptr.ptr v0
+  v74 = load.ptr v73 + 16 align 8
+  tailcall v74:sig0(v72, v71)
+}
+
+func @other1(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 10
+  v3 = add v1, v2
+  v4 = call @part(v0, v3)
+  v5 = xor v4, v2
+  ret v5
+}
+
+func @handler2(v0: i64, v1: i64) chain -> i64 export {
+b0:
+  v2 = iconst.i64 5
+  v3 = iconst.i64 -5
+  v4 = iconst.i64 16
+  v5 = add v1, v2
+  v6 = xor v5, v3
+  v7 = mul v5, v6
+  v8 = sub v7, v1
+  v9 = add v5, v8
+  v10 = xor v5, v9
+  v11 = mul v1, v10
+  v12 = xor v1, v11
+  v13 = mul v5, v12
+  v14 = sub v13, v5
+  v15 = add v1, v14
+  v16 = xor v5, v15
+  v17 = mul v5, v16
+  v18 = sub v17, v1
+  v19 = add v5, v18
+  v20 = xor v5, v19
+  v21 = mul v1, v20
+  v22 = xor v1, v21
+  v23 = mul v5, v22
+  v24 = sub v23, v5
+  v25 = add v1, v24
+  v26 = xor v5, v25
+  v27 = mul v5, v26
+  v28 = sub v27, v1
+  v29 = add v5, v28
+  v30 = xor v5, v29
+  v31 = mul v1, v30
+  v32 = xor v1, v31
+  v33 = mul v5, v32
+  v34 = sub v33, v5
+  v35 = add v1, v34
+  v36 = xor v5, v35
+  v37 = mul v5, v36
+  v38 = sub v37, v1
+  v39 = add v5, v38
+  v40 = xor v5, v39
+  v41 = mul v1, v40
+  v42 = xor v1, v41
+  v43 = mul v5, v42
+  v44 = sub v43, v5
+  v45 = add v1, v44
+  v46 = xor v5, v45
+  v47 = mul v5, v46
+  v48 = sub v47, v1
+  v49 = add v5, v48
+  v50 = xor v5, v49
+  v51 = mul v1, v50
+  v52 = xor v1, v51
+  v53 = mul v5, v52
+  v54 = sub v53, v5
+  v55 = add v1, v54
+  v56 = xor v5, v55
+  v57 = mul v5, v56
+  v58 = sub v57, v1
+  v59 = add v5, v58
+  v60 = xor v5, v59
+  v61 = mul v1, v60
+  v62 = xor v1, v61
+  v63 = mul v5, v62
+  v64 = sub v63, v5
+  v65 = add v1, v64
+  v66 = xor v5, v65
+  v67 = mul v5, v66
+  v68 = sub v67, v1
+  v69 = add v5, v68
+  v70 = xor v5, v69
+  v71 = mul v1, v70
+  v72 = add v0, v4
+  v73 = inttoptr.ptr v0
+  v74 = load.ptr v73 + 16 align 8
+  tailcall v74:sig0(v72, v71)
+}
+
+func @other2(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 11
+  v3 = add v1, v2
+  v4 = call @part(v0, v3)
+  v5 = xor v4, v2
+  ret v5
+}
+
+func @handler3(v0: i64, v1: i64) chain -> i64 export {
+b0:
+  v2 = iconst.i64 6
+  v3 = iconst.i64 -6
+  v4 = iconst.i64 16
+  v5 = add v1, v2
+  v6 = xor v5, v3
+  v7 = mul v5, v6
+  v8 = sub v7, v1
+  v9 = add v5, v8
+  v10 = xor v5, v9
+  v11 = mul v1, v10
+  v12 = xor v1, v11
+  v13 = mul v5, v12
+  v14 = sub v13, v5
+  v15 = add v1, v14
+  v16 = xor v5, v15
+  v17 = mul v5, v16
+  v18 = sub v17, v1
+  v19 = add v5, v18
+  v20 = xor v5, v19
+  v21 = mul v1, v20
+  v22 = xor v1, v21
+  v23 = mul v5, v22
+  v24 = sub v23, v5
+  v25 = add v1, v24
+  v26 = xor v5, v25
+  v27 = mul v5, v26
+  v28 = sub v27, v1
+  v29 = add v5, v28
+  v30 = xor v5, v29
+  v31 = mul v1, v30
+  v32 = xor v1, v31
+  v33 = mul v5, v32
+  v34 = sub v33, v5
+  v35 = add v1, v34
+  v36 = xor v5, v35
+  v37 = mul v5, v36
+  v38 = sub v37, v1
+  v39 = add v5, v38
+  v40 = xor v5, v39
+  v41 = mul v1, v40
+  v42 = xor v1, v41
+  v43 = mul v5, v42
+  v44 = sub v43, v5
+  v45 = add v1, v44
+  v46 = xor v5, v45
+  v47 = mul v5, v46
+  v48 = sub v47, v1
+  v49 = add v5, v48
+  v50 = xor v5, v49
+  v51 = mul v1, v50
+  v52 = xor v1, v51
+  v53 = mul v5, v52
+  v54 = sub v53, v5
+  v55 = add v1, v54
+  v56 = xor v5, v55
+  v57 = mul v5, v56
+  v58 = sub v57, v1
+  v59 = add v5, v58
+  v60 = xor v5, v59
+  v61 = mul v1, v60
+  v62 = xor v1, v61
+  v63 = mul v5, v62
+  v64 = sub v63, v5
+  v65 = add v1, v64
+  v66 = xor v5, v65
+  v67 = mul v5, v66
+  v68 = sub v67, v1
+  v69 = add v5, v68
+  v70 = xor v5, v69
+  v71 = mul v1, v70
+  v72 = add v0, v4
+  v73 = inttoptr.ptr v0
+  v74 = load.ptr v73 + 16 align 8
+  tailcall v74:sig0(v72, v71)
+}
+
+func @other3(v0: i64, v1: i64) -> i64 export {
+b0:
+  v2 = iconst.i64 12
+  v3 = add v1, v2
+  v4 = call @part(v0, v3)
+  v5 = xor v4, v2
+  ret v5
+}
