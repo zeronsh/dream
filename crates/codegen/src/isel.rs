@@ -110,6 +110,18 @@ pub struct Isel<'a, M: Machine> {
     cfg: Cfg,
 }
 
+fn needs_thread(m: &Module, f: &Function) -> bool {
+    let is_own = |c: Callee| m.callee_sig(c).conv == Conv::Dream;
+    f.blocks.iter().any(|b| {
+        let ends = matches!(b.term, Term::Invoke { callee, .. } | Term::TailCall(callee, _) if is_own(callee));
+        ends || b.insts.iter().any(|i| match f.insts[*i].op {
+            Inst::ThreadPtr | Inst::SwitchStack { .. } => true,
+            Inst::Call(c, _) => is_own(c),
+            _ => false,
+        })
+    })
+}
+
 pub fn select<M: Machine>(m: &Module, f: &Function, wide: bool, cx: &Ctx) -> MFunc<M>
 where
     for<'a> Isel<'a, M>: Select<M>,
@@ -123,7 +135,7 @@ where
         m,
         f,
         cx,
-        out: MFunc { fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: M::also_saved(f.sig.conv), returns_to_c: f.sig.conv != Conv::Dream && f.sig.rets.iter().all(|t| t.bytes() <= 16), wide, alias: f.alias.clone(), ..Default::default() },
+        out: MFunc { fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: if f.sig.conv == Conv::Dream || needs_thread(m, f) { M::also_saved(f.sig.conv) } else { M::also_saved(f.sig.conv).minus(M::SET_ON_ENTRY) }, returns_to_c: f.sig.conv != Conv::Dream && f.sig.rets.iter().all(|t| t.bytes() <= 16), wide, alias: f.alias.clone(), ..Default::default() },
         vmap: vec![VReg::NONE; nv],
         kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
         masks: if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) },
