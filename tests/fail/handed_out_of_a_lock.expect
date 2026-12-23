@@ -1,0 +1,66 @@
+error[E0519]: this hands out memory of the handler, which may be from another `Alloc` than the caller's
+  --> tests/fail/handed_out_of_a_lock.dream:17:5
+   |
+17 |     {
+   |     ^
+   = the method declares `needs Alloc`, so callers grow and free what it hands out with their own `Alloc`: hand out a copy (`.clone()`), or leave `needs Alloc` out of the service's method
+
+error[E0504]: the result takes a view from `self` that the signature does not announce
+  --> tests/fail/handed_out_of_a_lock.dream:18:9
+   |
+18 |         self.all.change |mut all| { take(mut all) }
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = callers rely on the signature: views in a type parameter only come from arguments of that same type
+
+error[E0504]: the result takes a view from `self` that the signature does not announce
+  --> tests/fail/handed_out_of_a_lock.dream:23:9
+   |
+23 |         self.all.change |mut all| {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = callers rely on the signature: views in a type parameter only come from arguments of that same type
+
+error[E0505]: this stores memory of a service in `self`, which the caller keeps
+  --> tests/fail/handed_out_of_a_lock.dream:23:9
+   |
+23 |         self.all.change |mut all| {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0519]: `push` may grow or free the memory of `all`, but it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own
+  --> tests/fail/handed_out_of_a_lock.dream:24:13
+   |
+24 |             all.push(1)
+   |             ^^^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `all` inside of it, or go on with a copy (`.clone()`)
+
+error[E0504]: the closure's result would keep a view of `all`, which only lives during this call of the closure
+  --> tests/fail/handed_out_of_a_lock.dream:31:22
+   |
+31 |     all.read |all| { all[..1] }
+   |                      ^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the closure's result would keep a view of `all`, which only lives during this call of the closure
+  --> tests/fail/handed_out_of_a_lock.dream:35:22
+   |
+35 |     all.read |all| { all[0].as_str() }
+   |                      ^^^^^^^^^^^^^^^
+   = return an owned copy (`.clone()`, `.to_string()`)
+
+error[E0505]: this stores a view into `local` in `p`, which the caller keeps
+  --> tests/fail/handed_out_of_a_lock.dream:47:5
+   |
+47 |     p.door.send(local) else {}
+   |     ^^^^^^^^^^^^^^^^^^
+   = the caller cannot see from the signature that the two are connected
+   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+
+error[E0505]: this stores a view from `text` in `p`, which the caller keeps
+  --> tests/fail/handed_out_of_a_lock.dream:53:5
+   |
+53 |     p.door.send(text) else {}
+   |     ^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from text` after the type of `p`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+9 errors; `dream explain E0519` tells more

@@ -1,0 +1,56 @@
+use std.lock.Lock
+
+pub service Kinds {
+    fn taken() -> Vec<u32>
+        needs Alloc
+    fn all() -> Vec<u32>
+        needs Alloc
+}
+
+struct Interner {
+    all: Lock<Vec<u32>>
+}
+
+impl Kinds for Interner {
+    fn taken(self) -> Vec<u32>
+        needs Alloc
+    {
+        self.all.change |mut all| { take(mut all) }
+    }
+    fn all(self) -> Vec<u32>
+        needs Alloc
+    {
+        self.all.change |mut all| {
+            all.push(1)
+            all.clone()
+        }
+    }
+}
+
+fn first(all: Lock<Vec<u32>>) -> [u32] {
+    all.read |all| { all[..1] }
+}
+
+fn first_text(all: Lock<Vec<String>>) -> str {
+    all.read |all| { all[0].as_str() }
+}
+
+struct Program {
+    names: Vec<u32>
+    door: Channel<str>
+}
+
+fn sends(p: Program)
+    needs Io, Alloc
+{
+    let local = "a{p.names.len}".to_string()
+    p.door.send(local) else {}
+}
+
+fn send_all(p: Program, move text: String)
+    needs Io
+{
+    p.door.send(text) else {}
+}
+
+fn main() {}

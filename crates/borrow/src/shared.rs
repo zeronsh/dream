@@ -252,8 +252,16 @@ impl<'a> Checker<'a> {
             self.check_outlives_sharing(&found.locals, op.ty, v, span);
         }
     }
+    fn props_in_cells(&mut self, t: Ty) -> u32 {
+        let kept = storable(self.p, self.props_for(t), t);
+        if kept == content(t) {
+            return self.props(t);
+        }
+        let k = self.props(kept);
+        k | if k & (props::V0 | props::V1) != 0 { props::V1 } else { 0 }
+    }
     fn accepted(&mut self, v: Val, t: Ty) -> Val {
-        let k = self.props(t);
+        let k = self.props_in_cells(t);
         let views = v.views(&mut self.s.sets);
         let keep = |s: Set, bits: u32| if k & bits != 0 { s } else { Set::EMPTY };
         let deep = keep(views, props::V1);
@@ -340,7 +348,7 @@ fn gather_content(p: &Program, props: &mut Props, t: Ty, depth: u32, parts: &mut
     match t.kind() {
         TyKind::View(x) | TyKind::Slice(x) | TyKind::MutRef(x) | TyKind::Array(x, _) => gather_content(p, props, x, depth, parts),
         TyKind::Tuple(ts) => ts.iter().all(|x| gather_content(p, props, *x, depth, parts)),
-        TyKind::Adt(d, args) if p.defs[d].sealed && !args.is_empty() => {
+        TyKind::Adt(d, args) if p.defs[d].sealed && !args.is_empty() && props.of(p, Ty::adt(d, &vec![Ty::UNIT; args.len()])) & (props::V1 | props::VIEWS_OWNED) == 0 => {
             parts.extend_from_slice(args);
             args.iter().all(|x| gather_content(p, props, *x, depth, parts))
         }

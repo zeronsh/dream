@@ -183,6 +183,18 @@ impl<'a> Checker<'a> {
         homes
     }
 
+    pub fn callbacks_that_make_the_result(&self, callee: Callee, sig: Option<&FnSig>, first: usize) -> Option<Vec<Operand>> {
+        let sig = sig.filter(|_| matches!(callee, Callee::Fn { .. }))?;
+        let TyKind::Param(i, _) = sig.ret.kind() else { return None };
+        let mentions = |t: Ty| t.any(&mut |t| t == sig.ret);
+        let is_free = matches!(sig.generics.params.get(i as usize)?.kind, GenericKind::Type) && !sig.generics.bounds.iter().any(|b| mentions(b.ty));
+        let is_callback = |q: &Param| flow::callback_type(q.ty, &sig.generics).is_some();
+        if !is_free || sig.params.iter().any(|q| !is_callback(q) && mentions(q.ty)) {
+            return None;
+        }
+        Some(sig.params.iter().zip(&self.pending[first..]).filter(|(q, _)| is_callback(q)).map(|(_, op)| *op).collect())
+    }
+
     pub fn check_homes(&mut self, callee: Callee, sig: Option<&FnSig>, list: &[Arg], first: usize) {
         if !self.reach {
             return;

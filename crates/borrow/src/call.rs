@@ -807,6 +807,12 @@ impl<'a> Checker<'a> {
                 ok.deep = each.all(&mut self.s.sets);
             }
         }
+        let makers = self.callbacks_that_make_the_result(callee, sig, first);
+        if k & props::O != 0
+            && let Some(all) = makers.as_ref().filter(|all| all.iter().all(|op| self.closure_in(op.expr).is_some()))
+        {
+            ok.owned = all.iter().fold(Set::EMPTY, |a, op| self.union(a, op.val.owned));
+        }
         let lends = self.callee_lends(callee, sig);
         if lends {
             let builder = Builder { p: self.p, props: &mut self.s.props };
@@ -862,7 +868,8 @@ impl<'a> Checker<'a> {
             ok = self.join(ok, known);
         }
         if k & props::GROWS != 0 {
-            ok.home = self.union(ok.home, homes);
+            let of_result = makers.as_ref().map_or(homes, |all| all.iter().fold(Set::EMPTY, |a, op| self.union(a, op.val.home)));
+            ok.home = self.union(ok.home, of_result);
         }
         if fails_with_views && self.props(fails) & props::GROWS != 0 {
             err.home = self.union(err.home, homes);

@@ -1,0 +1,102 @@
+use std.lock.{Lock, Once}
+
+@derive(Clone, Eq)
+pub enum Kind {
+    Int
+    Func(Vec<u32>, u32)
+}
+
+pub service Kinds {
+    fn make(kind: Kind) -> u32
+    fn kind(id: u32) -> Kind
+        needs Alloc
+}
+
+struct Interner {
+    all: Lock<Vec<Kind>>
+}
+
+impl Kinds for Interner {
+    fn make(self, kind: Kind) -> u32
+        needs Alloc
+    {
+        self.all.change |mut all| {
+            if all.iter().position(|k| k == kind) is Some(known) { return known as u32 }
+            all.push(kind.clone())
+            (all.len - 1) as u32
+        }
+    }
+    fn kind(self, id: u32) -> Kind
+        needs Alloc
+    {
+        self.all.read |all| { all[id as usize].clone() }
+    }
+}
+
+pub service Reads {
+    fn note(def: u32)
+}
+
+struct Recorder {
+    into: mut Vec<u32>
+}
+
+impl Reads for Recorder {
+    fn note(mut self, def: u32)
+        needs Alloc
+    {
+        self.into.push(def)
+    }
+}
+
+struct Program {
+    names: Vec<str>
+    signatures: Vec<Once<u32>>
+}
+
+struct Checker {
+    program: view Program
+    found: Vec<u32>
+}
+
+impl Checker {
+    fn look(mut self, def: u32)
+        needs Alloc, Kinds, Reads
+    {
+        Reads.note(def)
+        let kind = Kinds.make(Func([def, def + 1], 7))
+        self.found.push(self.program.signatures[def as usize].get(|| kind))
+    }
+}
+
+fn check(program: Program, def: u32) -> (Vec<u32>, Vec<u32>)
+    needs Alloc, Kinds
+{
+    var reads: Vec<u32> = []
+    var c = Checker { program, found: [] }
+    {
+        provide Reads = Recorder { into: mut reads }
+        c.look(def)
+        c.look((def + 1) % program.names.len as u32)
+    }
+    let Checker { found, .. } = move c
+    (move found, move reads)
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = SharedArena.new()
+    provide Kinds = Interner { all: Lock.new([Kind.Int]) }
+    let program = Program {
+        names: ["one", "two", "three"]
+        signatures: [Once.new(), Once.new(), Once.new()]
+    }
+    let defs = [0u32, 1, 2]
+    let all = defs.par_map(|d| check(program, d))
+    for (found, reads) in all {
+        let kinds: Vec<Kind> = found.iter().map(|f| Kinds.kind(f)).collect()
+        for k in kinds { if k is Func(parts, last) { Out.print("{parts:?} {last} ") } }
+        Out.println("{reads:?}")
+    }
+}
