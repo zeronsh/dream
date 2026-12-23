@@ -173,6 +173,7 @@ pub struct Plan {
     pub vector: u32,
     pub in_steps: bool,
     pub converts: bool,
+    pub grouped: bool,
     pub headers: Vec<Header>,
     pub reds: Vec<Red>,
     pub scans: FxHashMap<Value, Scan>,
@@ -270,6 +271,12 @@ impl Plan {
         };
         let used: FxHashSet<u32> = self.mem.values().filter_map(member).collect();
         group != u32::MAX && self.weaves(factor) && (factor % 2 == 1 || used.len() as u32 * 2 > factor)
+    }
+    pub fn reads_whole_records(&self, factor: u32, group: u32, size: u32, vf: u32) -> bool {
+        self.grouped && self.narrows(factor, size, vf) && self.ends_sharp.get(&group).is_none_or(|n| *n == 0)
+    }
+    pub fn narrows(&self, factor: u32, size: u32, vf: u32) -> bool {
+        self.grouped && matches!(factor, 2 | 4) && factor * size <= 8 && vf * factor * size <= super::cost::MOST_GROUPED
     }
     pub fn weaves(&self, factor: u32) -> bool {
         factor % 2 == 0 || !self.in_steps
@@ -386,6 +393,7 @@ impl<'a> Planner<'a, '_> {
             vector: self.cpu.vector_width().bytes(),
             in_steps: self.cpu.arch == dream_cpu::Arch::A64,
             converts: cost::converts_long(self.cpu),
+            grouped: cost::groups_registers(self.cpu),
             headers: vec![],
             reds: vec![],
             scans: FxHashMap::default(),

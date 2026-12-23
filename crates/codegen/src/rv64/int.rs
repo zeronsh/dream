@@ -753,6 +753,7 @@ impl Isel<'_, Rv64> {
             let m = c as u64 & low_mask(bits);
             if m & m.wrapping_add(1) == 0
                 && !fits12(m as i64)
+                && m != low_mask(bits)
                 && let Some(Inst::Bin(BinOp::LShr | BinOp::AShr, x, k)) = self.takes(a)
                 && let Some(k) = self.iconst(k)
                 && k as u32 & (bits - 1) == k as u32

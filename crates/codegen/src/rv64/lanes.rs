@@ -99,6 +99,7 @@ fn covers(kind: u8, lanes: i32) -> u32 {
 const fn width_of(kind: u8) -> u32 {
     [0, 5, 6, 7][(kind >> 3 & 3) as usize] << 12
 }
+pub const STEPPING: u32 = 2 << 26;
 pub fn load_lanes(s: Shape) -> V {
     V(VLE8_V.0 | width_of(s.kind))
 }

@@ -3039,3 +3039,84 @@ let ends: String = (1..live).map(|k| format!("  v{} = add v{}, v{}\n", 300 + k, 
         }
     }
 }
+
+#[test]
+fn a_mask_of_every_bit_keeps_the_sign() {
+    agrees(
+        "func @main(v0: ptr) -> i64 {
+b0:
+  v1 = load.i32 v0 + 16 align 4
+  v2 = iconst.i32 0
+  v3 = lshr v1, v2
+  v4 = iconst.i32 -1
+  v5 = and v3, v4
+  v6 = sext.i64 v5
+  v7 = load.i32 v0 + 20 align 4
+  v8 = iconst.i32 4
+  v9 = ashr v7, v8
+  v10 = and v9, v4
+  v11 = sext.i64 v10
+  v12 = iconst.i32 268435455
+  v13 = lshr v7, v8
+  v14 = and v13, v12
+  v15 = sext.i64 v14
+  v16 = add v6, v11
+  v17 = xor v16, v15
+  ret v17
+}
+",
+    );
+}
+
+#[test]
+fn lanes_loaded_at_equal_distances() {
+    let lists: [(&str, u32, Vec<i32>); 12] = [
+        ("i8x16", 1, (0..16).map(|k| 3 * k).collect()),
+        ("i8x16", 1, (0..16).map(|k| 60 - 3 * k).collect()),
+        ("i16x8", 2, (0..8).map(|k| 10 * k).collect()),
+        ("i32x4", 4, vec![0, 12, 24, 36]),
+        ("i32x4", 4, vec![0, 12, 24, 40]),
+        ("i32x4", 4, vec![8, 12, 24, 36]),
+        ("i32x4", 4, vec![16, 16, 16, 16]),
+        ("i32x8", 4, (0..8).map(|k| 20 * k).collect()),
+        ("f32x16", 4, (0..16).map(|k| 8 * k).collect()),
+        ("i64x2", 8, vec![0, 24]),
+        ("f64x4", 8, vec![64, 40, 16, -8]),
+        ("i64x8", 8, (0..8).map(|k| 40 * k).collect()),
+    ];
+    for (ty, size, places) in lists {
+        for changed in [false, true] {
+            let lane = ty.split_once('x').unwrap().0;
+            let mut body = format!("  v1 = addr v0 + 128\n  v2 = load.{lane} v1 + {} align 1\n  v3 = splat.{ty} v2\n", places[0]);
+            let mut v = 4;
+            let mut all = 3;
+            for (k, at) in places.iter().enumerate().skip(1) {
+                if changed && k == places.len() / 2 {
+                    body += &format!("  v{v} = iconst.i32 {}\n  store v{v}, v1 + {} align 1\n", 7 * size, places[k]);
+                    v += 1;
+                }
+                body += &format!("  v{v} = addr v1 + {at}\n  v{} = load.{lane} v{v} + 0 align 1\n  v{} = insert v{all}, v{}, {k}\n", v + 1, v + 2, v + 1);
+                all = v + 2;
+                v += 3;
+            }
+            agrees(&format!("func @main(v0: ptr) -> i64 {{\nb0:\n{body}  store v{all}, v0 + 640 align 1\n  v{v} = iconst.i64 0\n  ret v{v}\n}}\n"));
+        }
+    }
+}
+
+#[test]
+fn members_of_records_in_one_wide_vector() {
+    for (ty, lanes) in [("i8", 64), ("i16", 32), ("i32", 16), ("i64", 8), ("i8", 32), ("i16", 16), ("i32", 8)] {
+        for factor in [2, 4] {
+            let n = lanes / factor;
+            for from in 0..factor {
+                let picks: Vec<String> = (0..n).map(|t| format!("{:02x}", from + t * factor)).collect();
+                let woven: Vec<String> = (0..2 * n).map(|t| format!("{:02x}", t / 2 + t % 2 * n)).collect();
+                let (picks, woven) = (picks.concat(), woven.concat());
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = load.{ty}x{lanes} v0 + 0 align 1\n  v2 = load.{ty}x{lanes} v0 + 100 align 1\n  v3 = shuffle v1, v1, x{picks}\n  v4 = shuffle v2, v2, x{picks}\n  v5 = sub v3, v4\n  store v5, v0 + 512 align 1\n  v6 = shuffle v3, v4, x{woven}\n  store v6, v0 + 640 align 1\n  v7 = iconst.i64 0\n  ret v7\n}}\n"
+                ));
+            }
+        }
+    }
+}

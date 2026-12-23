@@ -1,5 +1,5 @@
 use super::address::{load_form, store_form};
-use super::lanes::{shape, vector_scratch, whole_bytes};
+use super::lanes::{STEPPING, shape, vector_scratch, whole_bytes};
 use super::memory::{SWAPS, SWAPS_PART, exclusive};
 use super::{ALWAYS, F31, FAR, FREE, MInst, Op, Rv64};
 use crate::emit::{Assembler, Emit};
@@ -447,7 +447,8 @@ impl Emitter<'_> {
             }
         };
         let form = whole_bytes(i.sub, i.imm).map_or(i.vop.0, |n| i.vop.0 & !0x7000 | self.whole(n));
-        self.asm.word(form | t.enc() << 7 | base.enc() << 15);
+        let step = if form & STEPPING != 0 { self.r(1).enc() << 20 } else { 0 };
+        self.asm.word(form | t.enc() << 7 | base.enc() << 15 | step);
     }
     fn at(&mut self, base: Reg, off: i64) -> Reg {
         if off == 0 {

@@ -154,8 +154,9 @@ impl Isel<'_, Rv64> {
     fn lanes_const(&mut self, data: &[u8]) -> VReg {
         self.vector_rodata(data)
     }
-    fn mask_const(&mut self, bits: u64) -> VReg {
-        self.lanes_const(&bits.to_le_bytes())
+    fn mask_const(&mut self, bits: u64, lanes: u32) -> VReg {
+        let whole = (0..64 / lanes.next_power_of_two()).fold(0, |m, k| m | bits << (k * lanes.next_power_of_two()));
+        self.lanes_const(&(whole as u128 | (whole as u128) << 64).to_le_bytes())
     }
     fn zeros(&mut self) -> VReg {
         self.lanes_const(&[0; 64][..self.chunk as usize])
@@ -519,7 +520,7 @@ impl Isel<'_, Rv64> {
         let ty = self.ty(r);
         let n = ty.lanes();
         let s = shape(ty);
-        if lane == n - 1 && self.built_of_scalars(r, a, b) {
+        if lane == n - 1 && (self.loaded_in_steps(r, a, b) || self.built_of_scalars(r, a, b)) {
             return;
         }
         let (d, under, x) = (self.reg(r), self.reg(a), self.reg(b));
@@ -530,6 +531,50 @@ impl Isel<'_, Rv64> {
         self.put_first(s.any_count(), Opnd::reg(t), None, x);
         let to = s.of(lane + 1).exactly();
         self.slide_up(if lane + 1 == n { to } else { to.keeping_tail() }, d, under, t, lane);
+    }
+    fn loaded_in_steps(&mut self, r: Value, a: Value, b: Value) -> bool {
+        let ty = self.ty(r);
+        let source = |s: &Self, x: Value| {
+            let (i, p, off) = s.load_source(x)?;
+            if s.memory_of(i).has(Mem::VOLATILE) || !matches!(s.f.insts[i].op, Inst::Load(..)) {
+                return None;
+            }
+            Some(match s.def(p) {
+                Some(Inst::Addr { base, index, disp, .. }) if index.is_none() => (i, base, disp as i64 + off as i64),
+                _ => (i, p, off as i64),
+            })
+        };
+        let Some(last) = source(self, b) else { return false };
+        let mut each = vec![last];
+        let mut from = a;
+        for lane in (0..ty.lanes() - 1).rev() {
+            let x = match self.takes(from) {
+                Some(Inst::Insert(under, x, k)) if k as u32 == lane => {
+                    from = under;
+                    x
+                }
+                Some(Inst::Splat(_, x)) if lane == 0 => x,
+                _ => return false,
+            };
+            let Some(x) = source(self, x) else { return false };
+            let step = each[each.len() - 1].2 - x.2;
+            if x.1 != last.1 || step == 0 || each.len() > 1 && step != each[0].2 - each[1].2 {
+                return false;
+            }
+            each.push(x);
+        }
+        let (first, step) = (each[each.len() - 1], each[0].2 - each[1].2);
+        let Ok(off) = i32::try_from(first.2) else { return false };
+        for x in &each {
+            self.mark_done(x.0);
+        }
+        let s = shape(ty);
+        let d = self.reg(r);
+        let am = self.amode(first.1, off, 1);
+        let step = self.int(step);
+        let i = MInst { vop: Code(load_lanes(s).0 | STEPPING), flags: MInst::READS, sub: s.kind, imm: s.exactly().lanes, ..MInst::new(Op::VLoad, 16) };
+        self.push_mem(i, &[Opnd::reg(d)], &[Opnd::reg(step)], am);
+        true
     }
     fn built_of_scalars(&mut self, r: Value, a: Value, b: Value) -> bool {
         let ty = self.ty(r);
@@ -604,6 +649,12 @@ impl Isel<'_, Rv64> {
                     return self.vv(VREV8_V, whole, d, x);
                 }
             }
+            if from.bytes() == 4 * ty.bytes() && size < 4 && at < 4 && picks.iter().enumerate().all(|(k, p)| p.1 == 4 * k as u32 + at) {
+                let t = self.vector();
+                let wide = |bytes: u32| shape(Type::int_of_bytes(bytes).vec(n)).narrowed();
+                self.narrowed(wide(4 * size), t, x, at / 2 * size * 16);
+                return self.narrowed(wide(2 * size), d, t, at % 2 * size * 8);
+            }
             if from.bytes() > ty.bytes() && size < 8 && at < 2 && picks.iter().enumerate().all(|(k, p)| p.1 == 2 * k as u32 + at) {
                 return self.narrowed(across.half(), d, x, at * size * 8);
             }
@@ -639,7 +690,7 @@ impl Isel<'_, Rv64> {
         let mut taken = [None; 64];
         let apart = picks.iter().all(|p| *taken[p.1 as usize].get_or_insert(p.0) == p.0);
         if apart && lanes == n {
-            let k = self.mask_const((0..lanes).filter(|k| taken[*k as usize] == Some(true)).fold(0, |m, k| m | 1 << k));
+            let k = self.mask_const((0..lanes).filter(|k| taken[*k as usize] == Some(true)).fold(0, |m, k| m | 1 << k), lanes);
             let in_place = picks.iter().enumerate().all(|(k, p)| p.1 == k as u32);
             let t = if in_place { d } else { self.vector() };
             self.merge(s, t, k, y, x);
@@ -652,7 +703,7 @@ impl Isel<'_, Rv64> {
         let table = self.table(ty, picks.iter().map(|p| if p.0 { 0 } else { p.1 }));
         let t = self.vector();
         self.vector_op(VRGATHER_VV, across, FIRST_SECOND, Opnd::reg(t), &[Opnd::reg(x).late(), Opnd::reg(table).late()]);
-        let k = self.mask_const(chosen(&|k| picks[k].0));
+        let k = self.mask_const(chosen(&|k| picks[k].0), n);
         let table = self.table(ty, picks.iter().map(|p| if p.0 { p.1 } else { 0 }));
         self.where_set(VRGATHER_VV, across, ONTO_MASKED, d, t, k, &[Opnd::reg(y), Opnd::reg(table)]);
     }
@@ -692,7 +743,7 @@ impl Isel<'_, Rv64> {
             let t = if zeroed == 0 { d } else { self.vector() };
             self.vector_op(VRGATHER_VV, s, FIRST_SECOND, Opnd::reg(t), &[Opnd::reg(x).late(), Opnd::reg(table).late()]);
             if zeroed != 0 {
-                let k = self.mask_const(zeroed);
+                let k = self.mask_const(zeroed, n);
                 self.merge_number(s, d, k, 0, t);
             }
             return;

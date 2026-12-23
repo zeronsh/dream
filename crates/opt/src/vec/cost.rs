@@ -48,8 +48,10 @@ pub fn widths_of(cpu: &Cpu) -> impl Iterator<Item = u32> {
     [cpu.vector_width().bytes(), grouped, 64].into_iter().filter(move |w| (1..=widest).contains(w))
 }
 
-fn groups_registers(cpu: &Cpu) -> bool {
-    cpu.arch == Arch::Rv64
+pub(super) const MOST_GROUPED: u32 = 64;
+
+pub fn groups_registers(cpu: &Cpu) -> bool {
+    cpu.arch == Arch::Rv64 && cpu.has_vectors()
 }
 
 pub fn has_masks(cpu: &Cpu) -> bool {
@@ -494,7 +496,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
                 cycles += rest / whole as f64;
             }
             let per = cycles / vf as f64;
-            if best.is_none_or(|b| per < b.0 * 0.97) {
+            if best.is_none_or(|b| if groups_registers(cpu) { per <= b.0 } else { per < b.0 * 0.97 }) {
                 best = Some((per, vf, bytes));
             }
         }
@@ -575,6 +577,19 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                 r.vector(access, 1.0);
                 r.shuffle(1.0);
             }
+            Shape::Strided { factor, group, .. } if p.grouped && m.store.is_none() => {
+                if p.reads_whole_records(factor, group, m.ty.bytes(), vf) {
+                    r.vector(access, 0.7 * r.split(vf, factor * m.ty.bytes()));
+                    r.vector(Kind::VTrunc, factor.trailing_zeros() as f64 * r.split(vf, 2 * m.ty.bytes()));
+                } else {
+                    r.scalar(Kind::Load, vf as f64);
+                }
+            }
+            Shape::Strided { factor, .. } if p.narrows(factor, m.ty.bytes(), vf) => {
+                r.vector(access, n);
+                r.alu(2.0 * factor.trailing_zeros() as f64 * n);
+            }
+            Shape::Gather if p.grouped && m.store.is_none() && m.stride != 0 => r.scalar(Kind::Load, vf as f64),
             Shape::Strided { factor, group, .. } => {
                 r.vector(access, n * if m.store.is_some() { 1.0 } else { 0.7 * factor as f64 });
                 let stages = super::weave::stages(factor, m.ty.bytes(), (vf * m.ty.bytes()).min(bytes), m.store.is_none()).filter(|_| if m.store.is_some() { p.weaves(factor) } else { p.woven(group, factor) });
