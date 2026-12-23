@@ -1,0 +1,7 @@
+49: E0701 cannot prove this `ensures`
+56: E0701 cannot prove this `ensures`
+63: E0701 cannot prove this `ensures`
+65: open overflow
+69: E0701 cannot prove this `ensures`
+69: E0713 this speaks about a shift that may be too wide
+76: E0701 cannot prove this `ensures`

@@ -1,4 +1,4 @@
-use super::rules::Rule;
+use super::rules::{Rule, bit_of, bit_parts};
 use super::sat::{Origin, Solver, Task};
 use crate::rat::Rat;
 use crate::term::{Arena, Op, Sort, T};
@@ -172,6 +172,15 @@ impl Solver {
                         out.push(Lemma::Rule(Rule::Observe(ot, ut), self.node_gen[o as usize]));
                     }
                 }
+            }
+        }
+        for &o in &self.eg.by_op[Op::Div as usize] {
+            let t = self.eg.nodes[o as usize].t;
+            let Some((w, _)) = bit_of(ar, t) else { continue };
+            let Some(&n) = self.eg.of.get(&w) else { continue };
+            for u in self.eg.members(n) {
+                let ut = self.eg.nodes[u as usize].t;
+                out.extend((0..bit_parts(ar, ut)).map(|k| Lemma::Rule(Rule::Bit(t, ut, k), self.node_gen[o as usize])));
             }
         }
         let mut seen: FxHashMap<u32, u32> = FxHashMap::default();

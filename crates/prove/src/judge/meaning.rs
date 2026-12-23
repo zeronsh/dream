@@ -276,7 +276,7 @@ impl<'a> Model<'a> {
                 (x, n) => V::Int(x.checked_mul(1i128.checked_shl(u32::try_from(n).ok()?).filter(|p| *p > 0)?)?),
             },
             Op::Shr => match (int(0)?, int(1)?) {
-                (x, n) if n < 0 => return self.anything(K::MATH, (op as u8, x, n)),
+                (x, n) if n < 0 => V::Int(x),
                 (x, n) => V::Int(x >> n.min(127)),
             },
             Op::Big => V::Int(int(0)?.checked_add(int(1)?.checked_mul(int(2)?)?)?),

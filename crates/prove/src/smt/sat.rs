@@ -571,6 +571,9 @@ impl Solver {
             }
             Op::Wrap => {
                 self.later(Rule::WrapExact(t), g);
+                if rules::one_shifted(ar, first) {
+                    self.later(Rule::OneFits(t), g);
+                }
                 if self.limits.is_some_and(|l| l.large) || ar.lin(first).v.iter().all(|x| x.1.abs() < HUGE_FACTOR) {
                     self.later(Rule::WrapDef(t), g);
                 } else {
@@ -586,6 +589,12 @@ impl Solver {
             Op::BitAnd => {
                 self.later(Rule::AndBelow(t, false), g);
                 self.later(Rule::AndBelow(t, true), g);
+                for second in [false, true] {
+                    if rules::masks_one(ar, ar.arg(t, second as usize)) {
+                        self.later(Rule::Masked(t, second, false), g);
+                        self.later(Rule::Masked(t, second, true), g);
+                    }
+                }
             }
             Op::BitOr => {
                 self.later(Rule::OrAbove(t, false), g);

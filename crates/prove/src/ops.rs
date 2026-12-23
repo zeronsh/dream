@@ -1048,6 +1048,9 @@ impl<'p> Ops<'p> {
                     let (none, within) = (self.ar.eq(a[0], zero), self.ar.lt(r, top));
                     let f = self.ar.or(&[none, within]);
                     self.fact(f);
+                    if int.is_some_and(|i| !i.signed()) {
+                        self.first_bit(op, a[0], r, top);
+                    }
                 }
                 r
             }
@@ -1065,6 +1068,28 @@ impl<'p> Ops<'p> {
             }
             _ => return None,
         })
+    }
+
+    fn first_bit(&mut self, op: Intrinsic, w: T, r: T, top: T) {
+        let (zero, one, two) = (self.ar.int(0), self.ar.int(1), self.ar.int(2));
+        let last = self.ar.sub(top, one);
+        let at = if op == Intrinsic::Ctz { r } else { self.ar.sub(last, r) };
+        let j = self.ar.sym(K::MATH, sym::EMPTY);
+        let mut bit = |i: T| {
+            let v = self.ar.bit(Op::Shr, w, i);
+            self.ar.rem(v, two)
+        };
+        let (here, there) = (bit(at), bit(j));
+        let (none, set) = (self.ar.eq(w, zero), self.ar.eq(here, one));
+        let f = self.ar.or(&[none, set]);
+        self.fact(f);
+        let (low, high) = if op == Intrinsic::Ctz { (zero, self.ar.sub(at, one)) } else { (self.ar.add(at, one), last) };
+        let range = [self.ar.le(low, j), self.ar.le(j, high)];
+        let range = self.ar.and(&range);
+        let clear = self.ar.eq(there, zero);
+        let f = self.ar.implies(range, clear);
+        let f = self.ar.forall(&[j], f);
+        self.fact(f);
     }
 
     pub fn call(&mut self, def: DefId, targs: Tys, args: &[T], ret: Ty) -> T {
