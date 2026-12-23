@@ -419,6 +419,15 @@ impl Proof {
 const GROUP: usize = 16;
 const LARGE: usize = 400;
 
+fn expected_work(p: &Program, def: DefId) -> usize {
+    let Some(b) = p.body(def) else { return 0 };
+    let promised = |e: &Expr| match e.kind {
+        ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => p.body(def).and_then(|c| c.requires.iter().chain(&c.ensures).max()).map_or(0, |last| last.0 as usize + 1),
+        _ => 0,
+    };
+    b.exprs.len() + b.exprs.raw.iter().map(promised).sum::<usize>()
+}
+
 fn large_first(sizes: &[usize]) -> Vec<Vec<usize>> {
     let mut order: Vec<usize> = (0..sizes.len()).collect();
     order.sort_by_key(|i| std::cmp::Reverse(sizes[*i]));
@@ -440,7 +449,7 @@ pub fn prove_each<'p>(sh: &'p Shared<'p>, defs: &[DefId], options: Options, cach
     let work: Vec<DefId> = defs.iter().zip(owed).filter(|(_, owed)| *owed).map(|(d, _)| *d).collect();
     let cache = cache.filter(|_| !options.check_proofs && !work.is_empty());
     let (keys, closures) = cache.map_or_else(Default::default, |_| separately(|| keys::keys(sh, &work, options.optimize as u64)).0);
-    let groups = large_first(&work.iter().map(|d| sh.p.body(*d).map_or(0, |b| b.exprs.len())).collect::<Vec<_>>());
+    let groups = large_first(&work.iter().map(|d| expected_work(sh.p, *d)).collect::<Vec<_>>());
     let known = |prover: &mut Prover<'p>, i: usize| {
         let d = work[i];
         if keys::rests_on_what_is_left_out(sh, d) {
