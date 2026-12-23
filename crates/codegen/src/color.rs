@@ -3,6 +3,7 @@ use crate::frame::quiet_blocks;
 use crate::machine::Bits;
 use crate::mir::*;
 use crate::spill::{Frag, MEM, Plan, SELDOM};
+use crate::turns;
 use std::ops::Range;
 
 const SHARES: [f32; 4] = [SELDOM / 64.0, SELDOM / 16.0, SELDOM / 4.0, SELDOM];
@@ -26,7 +27,7 @@ pub struct Coloring {
 pub const SPLIT: u8 = 0xff;
 const MUCH_HOTTER: f32 = 16.0;
 const RENT: f32 = 0.5;
-const UNSET: u8 = 0xfe;
+pub const UNSET: u8 = 0xfe;
 
 impl Coloring {
     pub fn at(&self, frag: u32, point: u32) -> Reg {
@@ -42,12 +43,12 @@ impl Coloring {
 }
 
 #[derive(Clone, Copy)]
-struct FixedUse {
-    frag: u32,
-    point: u32,
-    points: u8,
-    reg: u8,
-    weight: f32,
+pub struct FixedUse {
+    pub frag: u32,
+    pub point: u32,
+    pub points: u8,
+    pub reg: u8,
+    pub weight: f32,
 }
 
 struct Affinity {
@@ -77,12 +78,12 @@ fn members<'a>(lists: &'a [Vec<u32>], root: &'a u32) -> &'a [u32] {
 }
 
 #[derive(Default)]
-struct Groups<T> {
+pub struct Groups<T> {
     start: Vec<u32>,
     list: Vec<T>,
 }
 impl<T: Copy + Default> Groups<T> {
-    fn new(n: usize, all: impl Iterator<Item = (u32, T)> + Clone) -> Self {
+    pub fn new(n: usize, all: impl Iterator<Item = (u32, T)> + Clone) -> Self {
         let mut start = vec![0u32; n + 2];
         all.clone().for_each(|(i, _)| start[i as usize + 2] += 1);
         for i in 2..n + 2 {
@@ -96,7 +97,7 @@ impl<T: Copy + Default> Groups<T> {
         }
         Groups { start, list }
     }
-    fn at(&self, i: u32) -> &[T] {
+    pub fn at(&self, i: u32) -> &[T] {
         &self.list[self.start[i as usize] as usize..self.start[i as usize + 1] as usize]
     }
 }
@@ -200,6 +201,7 @@ pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan) -> Option<Coloring> 
         c.mend()?;
     }
     c.out.pieces.sort_by_key(|p| (p.frag, p.start));
+    turns::fewer(f, p, &mut c.out, &c.links, &c.fixed, &c.halves_lost);
     Some(c.out)
 }
 

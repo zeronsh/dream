@@ -60,6 +60,14 @@ fn deeply_nested_loops() {
 }
 
 #[test]
+fn a_loop_that_goes_on_from_ten_thousand_places() {
+    let mut steps = String::new();
+    (0..10_000).for_each(|k| writeln!(steps, "        x = x *% {} ^ y\n        if x == {k} {{\n            (y, z) = (z, y)\n            continue\n        }}\n        y = y +% (x >> {}) *% z", 2 * k + 3, k % 31 + 1).unwrap());
+    let before = format!("fn walk(n: u32) -> u32 {{\n    var x = n\n    var (y, z) = (1u32, n +% 5)\n    for i in 0..n {{\n        x = x +% i\n{steps}    }}\n    x ^ y ^ z\n}}\n");
+    compiles_in_time("places", &before, "    Out.println(\"{walk(seed)}\")\n");
+}
+
+#[test]
 fn long_sums_of_values_that_are_all_live() {
     let mut body = String::new();
     (0..2000).for_each(|k| writeln!(body, "    let a{k} = seed *% {} ^ {k}", k * 2 + 3).unwrap());

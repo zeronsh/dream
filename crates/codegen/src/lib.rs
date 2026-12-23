@@ -22,6 +22,7 @@ mod sched;
 mod texts;
 mod spill;
 mod timing;
+mod turns;
 mod walks;
 mod words;
 mod x64;

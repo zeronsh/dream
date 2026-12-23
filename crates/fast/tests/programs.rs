@@ -1938,7 +1938,9 @@ fn functions_beyond_the_reach_of_short_branches() {
         n += 20;
     }
     text += &format!("b{after}(v10: i64):\n  v11 = iconst.i64 40\n  v12 = cmp.ult v6, v11\n  br v12, b1(v6, v10), b{}\nb{}:\n  store v10, v0 + 8 align 8\n  ret v10\n}}\n", after + 1, after + 1);
+    let start = std::time::Instant::now();
     agrees(&text);
+    assert!(start.elapsed() < std::time::Duration::from_secs(400), "{:?}", start.elapsed());
 }
 
 #[test]
