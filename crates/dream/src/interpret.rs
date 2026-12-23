@@ -26,6 +26,7 @@ const NANOSLEEP: i64 = 35;
 const GETPID: i64 = 39;
 const SENDFILE: i64 = 40;
 const FORK: i64 = 57;
+const SET_TIMER: i64 = 38;
 const EXIT: i64 = 60;
 const WAIT_FOR_CHILD: i64 = 61;
 const FCNTL: i64 = 72;
@@ -306,7 +307,7 @@ impl Host for Terminal {
             LIMITS => NOT_OFFERED,
             IOCTL => NOT_A_TERMINAL,
             WAIT_FOR_CHILD => NO_CHILDREN,
-            FORK | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE => NOT_OFFERED,
+            FORK | SET_TIMER | MEMFD_CREATE | RING_SETUP | COPY_FILE_RANGE => NOT_OFFERED,
             EXIT | EXIT_GROUP => {
                 self.exit.set(Some(a as u8));
                 return Err(Stop::Unsupported("exit".into()));

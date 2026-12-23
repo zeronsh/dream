@@ -8,7 +8,9 @@ use std.intrinsics.{
 }
 use std.macros.{Code, MacroError, Module, Parser, Tokens}
 use std.rand.{Random, system_seed}
-use std.rt.{wants_json, write_json, cpu_count, env_block, exit, text_of_system, write_all, write_err}
+use std.rt.{
+    wants_json, write_json, cpu_count, env_block, exit, text_of_system, write_all, write_err
+}
 use std.sample.{Sample, write_text}
 use std.sys
 use std.tape.{Tape, Taken, head_of_bytes, is_bytes, is_signed, tape_address, use_tape, words_of}
@@ -163,7 +165,9 @@ fn setting(name: str) -> Option<str> {
     let block = env_block()
     var i = 0usize
     while block.add(i).load() != 0 {
-        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(value) { return Some(value) }
+        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(value) {
+            return Some(value)
+        }
         i += 1
     }
     None
@@ -463,7 +467,8 @@ impl Worker {
     }
     fn set(mut self, words: usize, len: usize, fresh: bool) {
         let t = self.shared.slot(self.me)
-        ptr_copy(int_to_ptr<u64>(self.shared.words(self.me)), int_to_ptr<u64>(words), len)
+        let own = self.shared.words(self.me)
+        if own != words { ptr_copy(int_to_ptr<u64>(own), int_to_ptr<u64>(words), len) }
         addr_of(t.place().len).store(len)
         addr_of(t.place().is_fresh).store(fresh)
         if fresh { addr_of(t.place().random).store(Random.new(self.random.next())) }
@@ -1285,7 +1290,7 @@ fn hunt(shared: Shared, me: usize, enter: Entered, seed: u64, until: u64) -> nev
     }
 }
 
-fn try_some(shared: Shared, enter: Entered, seed: u64) -> never {
+fn try_some(shared: Shared, enter: Entered, seed: u64) {
     var w = new_worker(shared, 0, enter, seed)
     let board = shared.board()
     sys.alarm(LONGEST_CASE)
@@ -1306,7 +1311,6 @@ fn try_some(shared: Shared, enter: Entered, seed: u64) -> never {
         sys.alarm(LONGEST_CASE)
     }
     addr_of(board.place().left_out[0]).store(good)
-    exit(0)
 }
 
 struct Outcome {
@@ -1852,12 +1856,20 @@ pub fn run(module: str, name: str, cases: usize, enter: fn())
     load_corpus(shared, folder)
     let seed = if setting("DREAM_SEED=") is Some(s) { s.to_u64().or(0) } else { 0 }
     let Some(seconds) = setting("DREAM_FUZZ=") else {
-        let child = run_child(|| {
+        let child = sys.fork()
+        if child == 0 {
             silence()
             try_some(shared, entered, seed)
-        })
-        let code = wait_for(child as usize)
-        if code != 0 { return report(shared, entered, 0, code, name, folder, false) }
+            exit(0)
+        }
+        if child > 0 {
+            let code = wait_for(child as usize)
+            if code != 0 { return report(shared, entered, 0, code, name, folder, false) }
+        } else {
+            try_some(shared, entered, seed)
+            thread_ptr().add(TEST_WORD).store(test)
+            use_tape(0)
+        }
         let (good, all) = (board.peek().left_out[0], cases_done(shared))
         if good * 100 < all {
             fail_test("  only {good} of {all} random cases meet the `requires` of the test\n")
