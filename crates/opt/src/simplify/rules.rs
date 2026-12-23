@@ -1754,6 +1754,9 @@ impl Simplifier<'_> {
 
     fn changed_where(&mut self, c: Value, a: Value, b: Value, ty: Type) -> Option<Value> {
         use BinOp::*;
+        if let Some(v) = self.distance(c, a, b, ty) {
+            return Some(v);
+        }
         if self.f.ty(c) != ty {
             return None;
         }
@@ -1769,6 +1772,28 @@ impl Simplifier<'_> {
             }
         }
         None
+    }
+
+    fn distance(&mut self, c: Value, a: Value, b: Value, ty: Type) -> Option<Value> {
+        use BinOp::*;
+        let Inst::Cmp(cc, x, y) = self.def(c) else { return None };
+        if !ty.is_int() || ty.scalar_bits() > 32 || self.f.ty(x) != ty {
+            return None;
+        }
+        let (Inst::Bin(Sub, p, q), Inst::Bin(Sub, r, s)) = (self.def(a), self.def(b)) else { return None };
+        let larger_first = match cc {
+            Cc::Sgt | Cc::Sge | Cc::Ugt | Cc::Uge => true,
+            Cc::Slt | Cc::Sle | Cc::Ult | Cc::Ule => false,
+            _ => return None,
+        };
+        let (large, small) = if larger_first { (x, y) } else { (y, x) };
+        if (p, q, r, s) != (large, small, small, large) {
+            return None;
+        }
+        let signed = matches!(cc, Cc::Sgt | Cc::Sge | Cc::Slt | Cc::Sle);
+        let max = self.bin(if signed { SMax } else { UMax }, x, y);
+        let min = self.bin(if signed { SMin } else { UMin }, x, y);
+        Some(self.bin(Sub, max, min))
     }
 
     fn converted_between(&mut self, o: BinOp, a: Value, b: Value, ty: Type) -> Option<Value> {

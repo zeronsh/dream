@@ -383,7 +383,7 @@ impl<M: Machine> Expander<'_, M> {
             self.b.br(c, forward, &[], backward, &[]);
             self.b.switch_to(backward);
             let (top, body, last) = (self.b.block(), self.b.block(), self.b.block());
-            self.b.jump(top, &[limit]);
+            self.in_fours(limit, limit, top, BinOp::Sub, &mut |e, at| e.copy_all(d, s, at));
             self.b.switch_to(top);
             let i = self.b.f.add_param(top, Type::I64);
             let c = self.b.cmp(Cc::Sgt, i, zero);
@@ -392,7 +392,7 @@ impl<M: Machine> Expander<'_, M> {
             let step = self.b.i64(32);
             let below = self.b.bin(BinOp::Sub, i, step);
             let below = self.b.bin(BinOp::SMax, below, zero);
-            self.copy_both(d, s, [i, below]);
+            self.copy_all(d, s, &[(i, 0), (below, 0)]);
             let step = self.b.i64(64);
             let i = self.b.bin(BinOp::Sub, i, step);
             self.b.jump(top, &[i]);
@@ -403,33 +403,53 @@ impl<M: Machine> Expander<'_, M> {
             self.b.jump(forward, &[]);
         }
         self.b.switch_to(forward);
-        self.in_pairs(limit, &mut |e, at| e.copy_both(d, s, at));
+        self.up_to(limit, &mut |e, at| e.copy_all(d, s, at));
         self.put(tail, dt);
         self.b.jump(done, &[]);
         self.b.switch_to(done);
         Inst::Nop
     }
-    fn copy_both(&mut self, d: Value, s: Value, at: [Value; 2]) {
-        let read = at.map(|i| {
-            let p = self.b.addr(s, i, 1, 0);
-            self.get(BYTES32, p)
-        });
-        for (v, i) in read.into_iter().zip(at) {
-            let q = self.b.addr(d, i, 1, 0);
+    fn copy_all(&mut self, d: Value, s: Value, at: &[(Value, i32)]) {
+        let read: Vec<Value> = at
+            .iter()
+            .map(|&(i, k)| {
+                let p = self.b.addr(s, i, 1, k);
+                self.get(BYTES32, p)
+            })
+            .collect();
+        for (v, &(i, k)) in read.into_iter().zip(at) {
+            let q = self.b.addr(d, i, 1, k);
             self.put(v, q);
         }
     }
-    fn in_pairs(&mut self, limit: Value, f: &mut dyn FnMut(&mut Self, [Value; 2])) {
-        let (body, out) = (self.b.block(), self.b.block());
+    fn in_fours(&mut self, start: Value, room: Value, rest: Block, on: BinOp, f: &mut dyn FnMut(&mut Self, &[(Value, i32)])) {
+        let body = self.b.block();
+        let turn = self.b.i64(128);
+        let last = if on == BinOp::Sub { turn } else { self.b.bin(BinOp::Sub, room, turn) };
+        let c = self.b.cmp(Cc::Uge, room, turn);
+        self.b.br(c, body, &[start], rest, &[start]);
+        self.b.switch_to(body);
+        let i = self.b.f.add_param(body, Type::I64);
+        let back = if on == BinOp::Sub { -1 } else { 1 };
+        f(self, &[0, 32, 64, 96].map(|k| (i, back * k)));
+        let next = self.b.bin(on, i, turn);
+        let c = self.b.cmp(if on == BinOp::Sub { Cc::Uge } else { Cc::Ule }, next, last);
+        self.b.br(c, body, &[next], rest, &[next]);
+    }
+    fn up_to(&mut self, limit: Value, f: &mut dyn FnMut(&mut Self, &[(Value, i32)])) {
+        let (rest, body, out) = (self.b.block(), self.b.block(), self.b.block());
         let zero = self.b.i64(0);
-        let c = self.b.cmp(Cc::Ne, limit, zero);
-        self.b.br(c, body, &[zero], out, &[]);
+        self.in_fours(zero, limit, rest, BinOp::Add, f);
+        self.b.switch_to(rest);
+        let first = self.b.f.add_param(rest, Type::I64);
+        let c = self.b.cmp(Cc::Ult, first, limit);
+        self.b.br(c, body, &[first], out, &[]);
         self.b.switch_to(body);
         let i = self.b.f.add_param(body, Type::I64);
         let half = self.b.i64(32);
         let above = self.b.bin(BinOp::Add, i, half);
         let above = self.b.bin(BinOp::UMin, above, limit);
-        f(self, [i, above]);
+        f(self, &[(i, 0), (above, 0)]);
         let step = self.b.i64(64);
         let next = self.b.bin(BinOp::Add, i, step);
         let c = self.b.cmp(Cc::Ult, next, limit);
@@ -474,9 +494,9 @@ impl<M: Machine> Expander<'_, M> {
         let dt = self.at(d, n, 32);
         let back = self.b.i64(32);
         let limit = self.b.bin(BinOp::Sub, n, back);
-        self.in_pairs(limit, &mut |e, at| {
-            for i in at {
-                let q = e.b.addr(d, i, 1, 0);
+        self.up_to(limit, &mut |e, at| {
+            for &(i, k) in at {
+                let q = e.b.addr(d, i, 1, k);
                 e.put(v, q);
             }
         });

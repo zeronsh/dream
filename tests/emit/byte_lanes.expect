@@ -14,3 +14,7 @@ lacks vpminsw
 lacks vpminsd
 == release asm byte_lanes.lower_mean
 lacks vpavgb
+== release asm byte_lanes.distance
+has vpmaxub
+has vpminub
+lacks vpblendvb

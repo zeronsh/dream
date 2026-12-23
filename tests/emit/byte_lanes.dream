@@ -33,6 +33,13 @@ fn lower_mean(mut out: [u8], other: [u8]) {
     }
 }
 
+@noinline
+fn distance(mut out: [u8], other: [u8]) {
+    for i in 0..min(out.len, other.len) {
+        out[i] = if out[i] > other[i] { out[i] - other[i] } else { other[i] - out[i] }
+    }
+}
+
 fn main()
     needs Out
 {
@@ -47,7 +54,9 @@ fn main()
     darker(mut b, a)
     contrast(mut a, b)
     lower_mean(mut a, b)
+    distance(mut b, a)
     var sum = 0u64
     for x in a { sum = sum * 31 % 1000003 + x as u64 }
+    for x in b { sum = sum * 31 % 1000003 + x as u64 }
     Out.println("{sum}")
 }

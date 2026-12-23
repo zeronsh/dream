@@ -2502,3 +2502,37 @@ b4:
         });
     }
 }
+
+#[test]
+fn copies_and_fills_of_every_size_over_themselves() {
+    for body in ["  memcopy v20, v21, v11 align 1", "  memmove v22, v21, v11 align 1", "  memset v22, v13, v11 align 1"] {
+        agrees(&format!(
+            "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 480
+  v4 = iconst.i64 37
+  v5 = iconst.i64 41
+  jump b1(v1, v1)
+b1(v11: i64, v12: i64):
+  v13 = trunc.i8 v11
+  v14 = mul v11, v4
+  v15 = urem v14, v5
+  v20 = addr v0 + v15 * 1 + 500
+  v21 = addr v0 + v2 * 1 + 19
+  v22 = addr v0 + v15 * 1 + 0
+{body}
+  v23 = load.i64 v22 + 400 align 1
+  v24 = xor v12, v23
+  v25 = mul v24, v4
+  v26 = add v11, v2
+  v27 = cmp.ult v26, v3
+  br v27, b1(v26, v25), b2
+b2:
+  ret v25
+}}
+"
+        ));
+    }
+}
