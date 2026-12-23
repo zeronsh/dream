@@ -251,16 +251,22 @@ impl Grow {
                 let s = self.text();
                 std(Std::ToText, ty, vec![read(node(&Ty::Str, Kind::Str(s)))])
             }
-            Ty::Tuple(ts) => node(ty, Kind::Tuple(ts.iter().map(|t| self.leaf(t, demand)).collect())),
+            Ty::Tuple(ts) => node(ty, Kind::Tuple(self.leaves(ts.iter(), demand))),
             Ty::Option(t) if demand && self.d.chance(70) => node(ty, Kind::Some(Box::new(self.leaf(t, true)))),
             Ty::Vec(t) if demand => {
                 let n = self.d.below(4);
-                node(ty, Kind::List((0..n).map(|_| self.leaf(t, true)).collect()))
+                node(ty, Kind::List(self.leaves((0..n).map(|_| &**t), true)))
             }
-            Ty::Array(t, n) if self.d.chance(60) => node(ty, Kind::List((0..*n).map(|_| self.leaf(t, demand)).collect())),
+            Ty::Array(t, n) if self.d.chance(60) => node(ty, Kind::List(self.leaves((0..*n).map(|_| &**t), demand))),
             Ty::Named(id, args) if args.is_empty() || demand => self.built(*id, args, ty, demand, 0),
             _ => self.simplest(ty, demand),
         }
+    }
+
+    fn leaves<'a>(&mut self, tys: impl Iterator<Item = &'a Ty>, demand: bool) -> Vec<Expr> {
+        let mut all: Vec<Expr> = tys.map(|t| self.leaf(t, demand)).collect();
+        self.in_order(&mut all, demand, true);
+        all
     }
 
     pub fn float_ty(&mut self) -> Ty {
