@@ -4,6 +4,7 @@ use std.intrinsics.{
     slice_from_raw, str_bytes, str_from_bytes, on_macos, on_windows, slice_ptr, thread_ptr, trap,
     watch_table
 }
+use std.room.Space
 use std.sys
 use std.windows
 use std.watch.forget
@@ -109,14 +110,42 @@ pub fn write_and_exit(code: i32) -> never {
 pub fn report(message: str) {
     let word = thread_ptr().add(PENDING_WORD)
     write_pending(word.load())
-    write_err("panic: {message}")
+    write_err_after("panic: ", message)
     word.store(1)
 }
 
 @cold
 @noinline
 pub fn out_of_memory(size: usize) -> never {
-    panic("out of memory: cannot allocate {size} bytes")
+    let (first, last) = ("out of memory: cannot allocate ", " bytes")
+    var digits = [b'0'; 20]
+    var (left, at) = (size, digits.len)
+    while at > 0 && (left > 0 || at == digits.len) {
+        at -= 1
+        digits[at] = b'0' + (left % 10) as u8
+        left /= 10
+    }
+    var room: Space<u8, 80> = Space.new()
+    let start = room.start()
+    let count = digits.len - at
+    start.copy_from(slice_ptr(str_bytes(first)), first.len)
+    start.add(first.len).copy_from(slice_ptr(digits).add(at), count)
+    start.add(first.len + count).copy_from(slice_ptr(str_bytes(last)), last.len)
+    panic(str_from_bytes(room.filled(first.len + count + last.len)))
+}
+
+fn write_err_after(first: str, text: str) {
+    const AT_ONCE: usize = 1024
+    var room: Space<u8, AT_ONCE> = Space.new()
+    var all = text
+    if text.len > AT_ONCE - 16 || first.len > 16 {
+        write_err(first)
+    } else {
+        room.start().copy_from(slice_ptr(str_bytes(first)), first.len)
+        room.start().add(first.len).copy_from(slice_ptr(str_bytes(text)), text.len)
+        all = str_from_bytes(room.filled(first.len + text.len))
+    }
+    write_err(all)
 }
 
 fn advise(at: usize, bytes: usize) {
@@ -164,8 +193,7 @@ pub fn text_of_system(at: usize) -> str {
     let none: Simd<u8, 32> = Simd.splat(0)
     let into = at % LANES
     var block = at -% into
-    var ends =
-        simd_mask(simd_eq(simd_load<u8, 32>(int_to_ptr<u8>(block)), none)) >> into as u32
+    var ends = simd_mask(simd_eq(simd_load<u8, 32>(int_to_ptr<u8>(block)), none)) >> into as u32
     var before = 0usize
     while ends == 0 {
         block +%= LANES

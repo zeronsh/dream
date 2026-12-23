@@ -16,6 +16,7 @@ mod mir;
 mod resolve;
 mod rodata;
 mod sched;
+mod texts;
 mod spill;
 mod timing;
 mod x64;
@@ -80,7 +81,7 @@ where
     let allocation = allocate(&mf, &fl, &live, &pressure, wanted, cx).unwrap_or_else(|e| panic!("register allocation of @{} failed: {e}", m.decls[id].name));
     M::idle().with_borrow_mut(|asm| {
         M::set_target(asm, cx.target);
-        emit::emit(&mf, &fl, &allocation, cx.cpu, asm)
+        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, asm) }
     })
 }
 

@@ -159,6 +159,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
         file_names: homes[0] + plan.names_in_readonly,
         imports: 0,
         thread_slot: slot,
+        makes_texts: true,
     };
     start::put(p.target, &places, &options, &mut image[text_at as usize..][..start_size as usize]);
     let position = |at: u64| Position { offset: at, address: at };

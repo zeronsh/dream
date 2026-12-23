@@ -194,6 +194,8 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         file.add(Section { name: ".data", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_WRITE, address: data_address, size: writable_size, align: data_align, ..Default::default() });
     }
     let zeroed_address = (data_address + writable_size).next_multiple_of(alignment);
+    let first_touched = start::thread_block_size(p.target).min(PAGE);
+    let zeroed_address = if zeroed_address % PAGE + first_touched > PAGE { zeroed_address.next_multiple_of(PAGE) } else { zeroed_address };
     file.sections.push(Section { name: ".bss", kind: SHT_NOBITS, flags: SHF_ALLOC | SHF_WRITE, address: zeroed_address, offset: file.next, size: zeroed_size, align: alignment, ..Default::default() });
     let zeroed_end = zeroed_address + zeroed_size;
     if zeroed_end >= ADDRESS_LIMIT {
@@ -271,6 +273,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     image[section_names_offset as usize..][..section_names.len()].copy_from_slice(&section_names);
 
     let start_size = start::code(p.target).len();
+    let makes_texts = live.functions.iter().any(|f| p.code[f.0 as usize].as_ref().is_some_and(|c| !c.makes_no_texts));
     let places = start::Places {
         text: text_address,
         text_size: text.size,
@@ -280,6 +283,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         file_names: readonly_address + plan.names_in_readonly,
         imports: if tables.is_some() { slots.address } else { text_address },
         thread_slot: addresses.thread_slot,
+        makes_texts,
     };
     start::put(p.target, &places, &options, &mut image[text_offset as usize..][..start_size]);
     if let Some(tables) = &tables {

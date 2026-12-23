@@ -194,11 +194,11 @@ fn put_relocs(out: &mut Vec<u8>, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>
 }
 
 pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
-    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, callees, has_indirect_calls, asks_system, clobbers, slots: _ } = code;
+    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, callees, has_indirect_calls, asks_system, makes_no_texts, clobbers, slots: _ } = code;
     let spans = &key.spans.index;
     let symbols = &key.symbols.index;
     let mut out = Vec::with_capacity(bytes.len() + rodata.len() + relocs.len() * 20 + traps.len() * 12 + lines.len() * 8 + 64);
-    for v in [bytes.len() as u32, rodata.len() as u32, *rodata_align, *align_log2 as u32, *frame_size, *prologue, *has_indirect_calls as u32 | (*asks_system as u32) << 1, *clobbers as u32, (*clobbers >> 32) as u32, *unwind] {
+    for v in [bytes.len() as u32, rodata.len() as u32, *rodata_align, *align_log2 as u32, *frame_size, *prologue, *has_indirect_calls as u32 | (*asks_system as u32) << 1 | (*makes_no_texts as u32) << 2, *clobbers as u32, (*clobbers >> 32) as u32, *unwind] {
         put(&mut out, v);
     }
     out.extend(bytes);
@@ -267,7 +267,7 @@ pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
     let mut r = Reader(data);
     let sizes = [r.u32()?, r.u32()?].map(|n| n as usize);
     let (rodata_align, align_log2, frame_size, prologue, calls, clobbers) = (r.u32()?, r.u32()? as u8, r.u32()?, r.u32()?, r.u32()?, r.u32()? as u64 | (r.u32()? as u64) << 32);
-    let (has_indirect_calls, asks_system) = (calls & 1 != 0, calls & 2 != 0);
+    let (has_indirect_calls, asks_system, makes_no_texts) = (calls & 1 != 0, calls & 2 != 0, calls & 4 != 0);
     let unwind = r.u32()?;
     let bytes = r.take(sizes[0])?.to_vec();
     let rodata = r.take(sizes[1])?.to_vec();
@@ -280,7 +280,7 @@ pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
         Sym::Func(f) => Some(*f),
         Sym::Global(_) => None,
     })?;
-    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, callees, has_indirect_calls, asks_system, clobbers, slots: vec![] })
+    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, callees, has_indirect_calls, asks_system, makes_no_texts, clobbers, slots: vec![] })
 }
 
 #[cfg(test)]
@@ -358,6 +358,7 @@ entry @main
             callees: vec![m.find("callee").unwrap()],
             has_indirect_calls: true,
             asks_system: true,
+            makes_no_texts: true,
             clobbers: 0x1_0000_1234,
             slots: vec![],
         };

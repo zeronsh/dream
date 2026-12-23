@@ -45,6 +45,35 @@ fn a_cpu_without_what_the_program_needs_is_named_at_the_start() {
     }
 }
 
+#[test]
+fn a_cpu_that_lacks_what_every_program_needs_is_noticed() {
+    let mut c = Case::default();
+    c.function("main", &[&mov_edi(42), &EXIT]);
+    let add_vectors = ([0xc5, 0xfd, 0xfe, 0xc0], [0x0f, 0x0b, 0x90, 0x90]);
+    let count_zeros = ([0xf3, 0x0f, 0xbd, 0xc0], [0x90, 0x0f, 0xbd, 0xc0]);
+    for (all_have, old) in [add_vectors, count_zeros] {
+        for needs in [Features::V3, Features::V3.union(Features::of(&[Feature::Aes]))] {
+            let result = c.run_changed(Options { needs, ..Options::default() }, |image| {
+                let places: Vec<usize> = image.windows(4).enumerate().filter(|w| *w.1 == all_have).map(|w| w.0).collect();
+                assert_eq!(places.len(), 1);
+                image[places[0]..][..4].copy_from_slice(&old);
+            });
+            assert_eq!(result, (132, "".into(), "fatal: illegal instruction (this program needs a CPU with AVX2, BMI2 and FMA)\n".into()));
+        }
+    }
+}
+
+#[test]
+fn a_program_that_makes_no_texts_has_no_room_for_them() {
+    let first_room = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x31, 0xff, 0x48, 0x83, 0x78, 0x08, 0x00, 0x40, 0x0f, 0x95, 0xc7];
+    for (makes_no_texts, has_room) in [(true, 0), (false, 1)] {
+        let mut c = Case::default();
+        let main = c.function("main", &[&first_room, &EXIT]);
+        c.at(main).makes_no_texts = makes_no_texts;
+        assert_eq!(c.run(), (has_room, "".into(), "".into()));
+    }
+}
+
 fn hello(kind: RelocKind) -> Case {
     let mut c = Case::default();
     let lea: &[u8] = if kind == RelocKind::Pc32 { &[0x48, 0x8d, 0x35, 0, 0, 0, 0] } else { &[0xbe, 0, 0, 0, 0, 0x66, 0x90] };
@@ -169,11 +198,11 @@ fn thread_block_and_scratch_stack() {
 #[test]
 fn the_thread_block_names_the_features_of_the_cpu() {
     let mut c = Case::default();
-    let load_word = [0x64, 0x48, 0x8b, 0x04, 0x25, 128, 0, 0, 0];
+    let ask = [0x64, 0x48, 0x8b, 0x04, 0x25, 0xd0, 0x06, 0, 0, 0xff, 0xd0];
     let told = |f: Features| f.start_word().to_le_bytes();
     let (every, have) = (told(Features::TOLD_AT_THE_START), told(Features::of_this_machine()));
     let compare = [0x48, 0x21, 0xc8, 0x48, 0x39, 0xd0, 0x40, 0x0f, 0x95, 0xc7, 0x40, 0x0f, 0xb6, 0xff];
-    c.function("main", &[&load_word, &[0x48, 0xb9], &every, &[0x48, 0xba], &have, &compare, &EXIT]);
+    c.function("main", &[&ask, &[0x48, 0xb9], &every, &[0x48, 0xba], &have, &compare, &EXIT]);
     assert_eq!(c.run().0, 0);
 }
 

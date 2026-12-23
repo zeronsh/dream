@@ -47,40 +47,71 @@ const BUFFER_SIZE: usize = 65536
 const ROOM: usize = 65520
 const PENDING_WORD: usize = 7
 
+const FIRST_BUFFER_WORD: usize = 217
+const FIRST_ROOM: usize = 1008
+
 @sealed
 pub struct OsOut {
     buffer: usize = 0
     used: usize = 0
+    room: usize = 0
 }
 
 impl OsOut {
+    fn link(self) -> ptr<usize> {
+        let base = self.buffer - 16
+        var link = thread_ptr().add(PENDING_WORD)
+        while link.load() > 1 && link.load() != base { link = int_to_ptr<usize>(link.load()) }
+        link
+    }
+    fn begin(mut self, len: usize) {
+        let word = thread_ptr().add(PENDING_WORD)
+        let first = thread_ptr().add(FIRST_BUFFER_WORD)
+        let is_enough = first.load() != 0 && len <= FIRST_ROOM
+        let base = if is_enough { first.load() } else { map_memory(BUFFER_SIZE) }
+        if is_enough { first.store(0) }
+        let link = int_to_ptr<usize>(base)
+        link.store(word.load())
+        link.add(1).store(addr_of_mut(mut self).address())
+        self.buffer = base + 16
+        self.room = if is_enough { FIRST_ROOM } else { ROOM }
+        word.store(base)
+    }
+    fn move_on(mut self) {
+        let (base, larger) = (self.buffer - 16, map_memory(BUFFER_SIZE))
+        let link = self.link()
+        int_to_ptr<u8>(larger).copy_from(int_to_ptr<u8>(base), 16 + self.used)
+        self.buffer = larger + 16
+        self.room = ROOM
+        if link.load() > 1 { link.store(larger) }
+        thread_ptr().add(FIRST_BUFFER_WORD).store(base)
+    }
     @noinline
     fn spill(mut self, text: str) {
-        self.flush()
         if self.buffer == 0 {
-            let base = map_memory(BUFFER_SIZE)
-            let link = int_to_ptr<usize>(base)
-            let word = thread_ptr().add(PENDING_WORD)
-            self.buffer = base + 16
-            link.store(word.load())
-            link.add(1).store(addr_of_mut(mut self).address())
-            word.store(base)
+            self.begin(text.len)
+        } else if self.room == FIRST_ROOM {
+            self.move_on()
         }
+        if text.len > self.room -% self.used { self.flush() }
         if text.len >= ROOM {
             if !write_all(1, text) { exit(1) }
             return
         }
-        int_to_ptr<u8>(self.buffer).copy_from(slice_ptr(text.bytes()), text.len)
-        self.used = text.len
+        int_to_ptr<u8>(self.buffer +% self.used).copy_from(slice_ptr(text.bytes()), text.len)
+        self.used +%= text.len
         publish()
     }
     @noinline
     fn leave(self) {
         let base = self.buffer - 16
-        var link = thread_ptr().add(PENDING_WORD)
-        while link.load() > 1 && link.load() != base { link = int_to_ptr<usize>(link.load()) }
+        let link = self.link()
         if link.load() > 1 { link.store(int_to_ptr<usize>(base).load()) }
-        unmap_memory(base, BUFFER_SIZE)
+        if self.room == FIRST_ROOM {
+            thread_ptr().add(FIRST_BUFFER_WORD).store(base)
+        } else {
+            unmap_memory(base, BUFFER_SIZE)
+        }
     }
 }
 
@@ -88,7 +119,7 @@ impl OsOut {
 impl Out for OsOut {
     @inline
     fn print(mut self, text: str) {
-        if self.buffer == 0 || text.len > ROOM -% self.used {
+        if self.buffer == 0 || text.len > self.room -% self.used {
             self.spill(text)
             return
         }

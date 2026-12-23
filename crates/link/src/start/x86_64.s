@@ -34,6 +34,7 @@ dream_start_begin:
     test r15, r15
     jz .Lset_slot
 .endif
+.if FORM != 0
     mov r12, rsp
     READ_CPU_AND_NEEDS
     sub rdx, rsi
@@ -47,6 +48,7 @@ dream_start_begin:
 .Lcpu_is_sufficient:
     FEATURES_IN_R13
     mov rsp, r12
+.endif
 .if FORM == 2
 .Lset_slot:
 .globl dream_start_slot
@@ -108,7 +110,14 @@ dream_start_slot:
 
     mov ebp, dword ptr [rip + .Lthread_block]
     mov qword ptr [rbp], rbp
+.if FORM == 0
+    lea rax, [rbp + 2048]
+    mov qword ptr [rbp + 1736], rax
+    lea rax, [rip + .Lfeatures]
+    mov qword ptr [rbp + 1744], rax
+.else
     mov qword ptr [rbp + 128], r13
+.endif
 .if FORM == 1
     mov qword ptr fs:[-8], rbp
 .else
@@ -136,6 +145,10 @@ dream_start_slot:
     mov eax, 0x10000
     cmp r13, rax
     cmovb r13, rax
+.if FORM == 0
+    cmp qword ptr [rip + .Lscratch_size], 0
+    je .Lno_texts
+.endif
     mov rsi, rsp
     mov edi, 9
     mov eax, 97
@@ -177,9 +190,6 @@ dream_start_slot:
     add rdi, rax
     mov qword ptr [rbp + 48], rdi
     mov qword ptr [rbp + 96], rdi
-    lea rdi, [rip + .Lstart_thread]
-    mov qword ptr [rbp + 104], rdi
-    mov qword ptr [rbp + 80], rbx
     mov rdi, qword ptr [rbp + 96]
     sub rdi, 4096
     mov esi, 4096
@@ -191,6 +201,11 @@ dream_start_slot:
     mov qword ptr [rbp + 16], rdi
     mov eax, 10
     syscall
+
+.Lno_texts:
+    lea rdi, [rip + .Lstart_thread]
+    mov qword ptr [rbp + 104], rdi
+    mov qword ptr [rbp + 80], rbx
 
     push 0x10000
     push 0
@@ -216,6 +231,31 @@ dream_start_slot:
     syscall
     shr r13d, 8
     jnz .Lnext_signal
+
+.if FORM == 0
+.Lprobe:
+    mov eax, 1
+    lzcnt eax, eax
+    cmp eax, 31
+    jne .Lprobe_fails
+    xor ecx, ecx
+    tzcnt eax, ecx
+    cmp eax, 32
+    jne .Lprobe_fails
+    popcnt eax, eax
+    movbe ecx, dword ptr [rsp]
+    andn eax, eax, ecx
+    rorx eax, eax, 7
+    vpaddd ymm0, ymm0, ymm0
+    vfmadd231ps ymm0, ymm0, ymm0
+    vcvtph2ps ymm0, xmm0
+    vzeroall
+.Lprobe_end:
+    xor r14d, r14d
+    cmp dword ptr [rip + .Lneeds_more], r14d
+    jne .Lread_cpu
+.Lprobed:
+.endif
 
 .if FORM == 1
     mov rsp, r15
@@ -286,7 +326,66 @@ dream_start_other_slot:
     ud2
 .endif
 
+.if FORM == 0
+.Lfeatures:
+    push rbx
+    mov eax, 1
+    xor ecx, ecx
+    cpuid
+    mov esi, ecx
+    mov eax, 7
+    xor ecx, ecx
+    cpuid
+    and ebx, 0x20000000
+    and ecx, 0xdfffffff
+    or ebx, ecx
+    shl rbx, 32
+    mov eax, esi
+    or rax, rbx
+    pop rbx
+    ret
+.Lprobe_fails:
+    mov r14d, 1
+.Lread_cpu:
+    mov r12, rsp
+    mov r15, rbx
+    READ_CPU_AND_NEEDS
+.Lsay_what_is_missing:
+    sub rdx, rsi
+    mov edi, 2
+    mov eax, 1
+    syscall
+    mov edi, 132
+    mov eax, 231
+    syscall
+    ud2
+.Lcpu_is_sufficient:
+    mov rsp, r12
+    mov rbx, r15
+    test r14d, r14d
+    jz .Lprobed
+    sub rsp, 0x100
+    mov rdi, rsp
+    lea rsi, [rip + .Lold_cpu]
+    call .Lput_text
+    mov al, 10
+    stosb
+    mov rsi, rsp
+    mov rdx, rdi
+    jmp .Lsay_what_is_missing
+.endif
+
 .Lon_signal:
+.if FORM == 0
+    mov rcx, qword ptr [rdx + 168]
+    lea rax, [rip + .Lprobe]
+    cmp rcx, rax
+    jb .Lnot_probing
+    lea rax, [rip + .Lprobe_end]
+    cmp rcx, rax
+    jb .Lprobe_fails
+.Lnot_probing:
+.endif
 .if FORM == 2
     push rdi
     push rsi
@@ -534,6 +633,10 @@ dream_start_params:
 .if FORM == 1
 .Limports:
     .quad 0
+.else
+.Lneeds_more:
+    .long 0
+    .long 0
 .endif
 .endif
 .Lneeds:

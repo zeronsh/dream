@@ -42,8 +42,12 @@ impl Case {
         self.run_with(Options::default())
     }
     fn run_with(&self, options: Options) -> (i32, String, String) {
+        self.run_changed(options, |_| {})
+    }
+    fn run_changed(&self, options: Options, change: impl FnOnce(&mut Vec<u8>)) -> (i32, String, String) {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let image = self.link(options).unwrap();
+        let mut image = self.link(options).unwrap();
+        change(&mut image);
         let path = std::env::temp_dir().join(format!("dream-link-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         write_executable(&path, &image).unwrap();
         let mut result = Command::new(&path).output();

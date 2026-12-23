@@ -41,6 +41,7 @@ pub struct Code {
     pub callees: Vec<FuncId>,
     pub has_indirect_calls: bool,
     pub asks_system: bool,
+    pub makes_no_texts: bool,
     pub clobbers: u64,
     pub slots: Vec<Option<i32>>,
 }

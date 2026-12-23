@@ -1,5 +1,10 @@
-use std.intrinsics.cpu_features
+@trusted
+
+use std.intrinsics.{call_addr, cpu_features, on_arm, thread_ptr}
 pub use std.intrinsics.{likely, pause, unlikely}
+
+const CPU_FEATURES_WORD: usize = 16
+const ASK_CPU_WORD: usize = 218
 
 const CARRYLESS: u64 = 1 << 1
 const CRC32C: u64 = 1 << 20
@@ -7,9 +12,22 @@ const AES: u64 = 1 << 25
 const CARRYLESS_PAIRS: u64 = 1 << 42
 const SHA256: u64 = 1 << 61
 
+@cold
+@noinline
+fn asked() -> u64 {
+    let word = thread_ptr().add(CPU_FEATURES_WORD)
+    if word.load() == 0 {
+        let ask = thread_ptr().add(ASK_CPU_WORD).load()
+        if ask != 0 { word.store(call_addr(ask, 0)) }
+    }
+    word.load() as u64
+}
+
 @inline
 fn all(wanted: u64) -> bool {
-    cpu_features() & wanted == wanted
+    let known = cpu_features()
+    let has = if known == 0 && !on_arm() { asked() } else { known }
+    has & wanted == wanted
 }
 
 @inline

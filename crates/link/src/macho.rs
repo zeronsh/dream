@@ -559,6 +559,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         file_names: readonly_at + plan.names_in_readonly,
         imports: constants_at,
         thread_slot: data_at,
+        makes_texts: true,
     };
     start::put(p.target, &places, &options, &mut image[text_at as usize..][..start_size]);
     unwind.put(text_at as u32, (text_at + text.size) as u32, &mut image[unwind_at as usize..][..unwind.size()]);

@@ -1,5 +1,5 @@
 use crate::Options;
-use dream_cpu::{Feature, Leaf};
+use dream_cpu::{Feature, Features, Leaf};
 use dream_obj::{Arch, Form, Os, Target};
 
 static X86_64: &[u8] = include_bytes!("start/x86_64.bin");
@@ -13,6 +13,7 @@ static AARCH64_LIBRARY: &[u8] = include_bytes!("start/aarch64_library.bin");
 const SCRATCH_SIZE: u64 = 64 << 30;
 pub const THREAD_BLOCK_SIZE: u64 = dream_ir::THREAD_BLOCK_WORDS as u64 * 8;
 pub const HOSTED_THREAD_BLOCK_SIZE: u64 = 256;
+pub const FIRST_OUTPUT_SIZE: u64 = 1024;
 pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
 pub const IMPORTS_ON_WINDOWS: [&str; 7] = ["VirtualAlloc", "VirtualQuery", "AddVectoredExceptionHandler", "SetThreadStackGuarantee", "GetStdHandle", "WriteFile", "TerminateProcess"];
 pub const IMPORTS: [&str; 7] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit"];
@@ -20,8 +21,7 @@ const IMPORTS_BESIDE_C: [&str; 11] = ["mmap", "mprotect", "getrlimit", "sigaltst
 pub const SLOT_ALWAYS_EMPTY: u64 = 48;
 
 const NEEDS_SIZE: usize = 384;
-const X86_64_PARAMS: usize = 32 + NEEDS_SIZE;
-const X86_64_HOSTED_PARAMS: usize = X86_64_PARAMS + 8;
+const X86_64_PARAMS: usize = 40 + NEEDS_SIZE;
 pub const X86_64_LIBRARY_PARAMS: usize = 24 + NEEDS_SIZE;
 const X86_64_WINDOWS_PARAMS: usize = 32 + NEEDS_SIZE;
 const AARCH64_PARAMS: usize = 40 + 96;
@@ -40,7 +40,11 @@ pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 696;
 pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x153, 0x1f7, 0x36f];
 
 pub fn thread_block_size(target: Target) -> u64 {
-    if target.form == Form::Hosted { HOSTED_THREAD_BLOCK_SIZE } else { THREAD_BLOCK_SIZE }
+    match target {
+        Target { form: Form::Hosted, .. } => HOSTED_THREAD_BLOCK_SIZE,
+        Target::X64_LINUX => THREAD_BLOCK_SIZE + FIRST_OUTPUT_SIZE,
+        _ => THREAD_BLOCK_SIZE,
+    }
 }
 
 pub fn attach(target: Target) -> u64 {
@@ -71,6 +75,7 @@ pub struct Places {
     pub file_names: u64,
     pub imports: u64,
     pub thread_slot: u64,
+    pub makes_texts: bool,
 }
 
 pub fn code(target: Target) -> &'static [u8] {
@@ -107,15 +112,14 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             params
         }
         Arch::X64 => {
-            let size = if target.form == Form::Hosted { X86_64_HOSTED_PARAMS } else { X86_64_PARAMS };
-            let mut params = SCRATCH_SIZE.to_le_bytes().to_vec();
+            let scratch = if p.makes_texts || target.form == Form::Hosted { SCRATCH_SIZE } else { 0 };
+            let mut params = scratch.to_le_bytes().to_vec();
             params.extend([p.thread_block, signal_stack, p.entry, p.text, p.trap_table, p.file_names].map(|v| (v as u32).to_le_bytes()).concat());
-            if target.form == Form::Hosted {
-                params.extend(p.imports.to_le_bytes());
-            }
+            let needs_more = options.needs.minus(Features::V3) != Features::NONE;
+            params.extend(if target.form == Form::Hosted { p.imports } else { needs_more as u64 }.to_le_bytes());
             params.extend(needs(target.arch, options));
-            assert!(params.len() <= size);
-            params.resize(size, 0);
+            assert!(params.len() <= X86_64_PARAMS);
+            params.resize(X86_64_PARAMS, 0);
             params
         }
         Arch::A64 => {

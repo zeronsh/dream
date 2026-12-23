@@ -471,7 +471,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             I::CpuFeatures => {
                 let t = self.b.ins(Inst::ThreadPtr);
-                self.b.load(ty, t, CPU_FEATURES_WORD * 8, Mem::natural(ty).with(Mem::INVARIANT | Mem::DEREF))
+                self.b.load(ty, t, CPU_FEATURES_WORD * 8, Mem::natural(ty).with(Mem::DEREF))
             }
             I::CarrylessLow | I::CarrylessHigh | I::Crc32cWord | I::ShaMessageFirst | I::ShaMessageSecond | I::ShaRounds | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound
                 if self.cx.opts.target.arch == Arch::A64

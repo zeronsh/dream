@@ -1,0 +1,37 @@
+use std.io.OsOut
+
+fn letters(count: usize) -> String
+    needs Alloc
+{
+    var all = String.new()
+    for i in 0..count { all.push((b'a' + (i % 26) as u8) as char) }
+    all
+}
+
+fn beside(text: str)
+    needs Out
+{
+    Out.print("[")
+    {
+        provide Out = OsOut {}
+        Out.print(text)
+    }
+    Out.println("]")
+}
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let sizes = [0usize, 1, 500, 507, 0, 1, 2, 990, 17, 1008, 1009, 3, 5]
+    Out.print("")
+    for n in sizes {
+        Out.print(letters(n))
+        Out.println(" {n}")
+    }
+    beside("the second one has the large room")
+    Out.flush()
+    beside("twice")
+    let places = [1, 2, 3]
+    Out.print("pending when it ends")
+    Out.println(" {places[args.len + 9]}")
+}
