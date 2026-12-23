@@ -235,7 +235,7 @@ pub fn few_turns(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Blo
         return None;
     }
     let turns: Vec<(Block, usize)> = shape.exits.iter().filter_map(|e| Some((e.0, s.most_turns(l, e.0, MOST_TURNS)? as usize))).collect();
-    let in_a_slot = s.most_turns_in_a_slot(l).filter(|k| *k <= MOST_TURNS && shape.exits.iter().any(|e| e.0 == shape.latch)).map(|k| (shape.latch, k as usize));
+    let in_a_slot = s.turns_that_end_with_a_slot(l).filter(|k| *k <= MOST_TURNS && shape.exits.iter().any(|e| e.0 == shape.latch)).map(|k| (shape.latch, k as usize));
     turns.into_iter().chain(in_a_slot).min_by_key(|t| t.1).filter(|(_, k)| (2..=MOST_TURNS as usize).contains(k) && size * *k <= MOST_TURNS_SIZE)
 }
 

@@ -643,13 +643,19 @@ impl<'a> Scev<'a> {
         d.as_const().filter(|_| self.n.invariant(l, &rest))
     }
     pub fn most_turns_in_a_slot(&mut self, l: LoopId) -> Option<u64> {
+        self.turns_in_slots(l, |_, _, _| true)
+    }
+    pub fn turns_that_end_with_a_slot(&mut self, l: LoopId) -> Option<u64> {
+        self.turns_in_slots(l, |n, b, i| is_always_reached(n, l, b, i))
+    }
+    fn turns_in_slots(&mut self, l: LoopId, counts: impl Fn(&Self, Block, usize) -> bool) -> Option<u64> {
         let (f, n) = (self.f, self.n);
         let shape = n.shape[l].as_ref()?;
         let always = n.loops.loops[l].blocks.iter().filter(|b| n.loops.of[**b] == l && n.cfg.dominates(**b, shape.latch));
         always
-            .flat_map(|b| &f.blocks[*b].insts)
-            .filter_map(|i| {
-                let (ty, p, m) = match f.insts[*i].op {
+            .flat_map(|b| f.blocks[*b].insts.iter().enumerate().map(move |(at, i)| (*b, at, *i)))
+            .filter_map(|(b, at, i)| {
+                let (ty, p, m) = match f.insts[i].op {
                     Inst::Load(ty, p, _, m) => (ty, p, m),
                     Inst::Store(v, p, _, m) => (f.ty(v), p, m),
                     _ => return None,
@@ -659,7 +665,7 @@ impl<'a> Scev<'a> {
                 let mut objects = start.terms().iter().filter(|t| t.a.is_ptr(f) || t.b.is_ptr(f));
                 let object = objects.next().filter(|t| t.k == 1 && t.b == Fac::ONE)?;
                 let FacKind::Slot(slot) = object.a.kind() else { return None };
-                if objects.next().is_some() {
+                if objects.next().is_some() || !counts(self, b, at) {
                     return None;
                 }
                 let size = f.slots[slot].size as u64;
@@ -1655,4 +1661,16 @@ pub fn emit_trip(e: &mut Emit, t: &Trip) -> Value {
 }
 pub fn iconst_of(ty: Type, c: i64) -> Inst {
     Inst::Iconst(ty, wrap(ty, c))
+}
+
+fn is_always_reached(s: &Scev, l: LoopId, block: Block, at: usize) -> bool {
+    let (f, n) = (s.f, s.n);
+    let goes_on = |i: &InstId| match f.insts[*i].op {
+        Inst::Load(.., m) | Inst::Store(.., m) => !m.has(Mem::VOLATILE),
+        Inst::Assume(_) | Inst::Valid(..) | Inst::Nop => true,
+        op => op.is_pure() && !op.may_trap(),
+    };
+    let before = n.loops.loops[l].blocks.iter().filter(|b| !n.cfg.dominates(block, **b));
+    let stays = |b: &Block| n.loops.of[*b] == l && matches!(f.blocks[*b].term, Term::Jump(_) | Term::Br { .. }) && f.blocks[*b].insts.iter().all(goes_on);
+    before.clone().all(stays) && f.blocks[block].insts[..at].iter().all(goes_on) && n.shape[l].as_ref().is_some_and(|x| x.exits.iter().all(|e| n.cfg.dominates(block, e.0)))
 }
