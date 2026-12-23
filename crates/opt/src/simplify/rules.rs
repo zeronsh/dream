@@ -1115,6 +1115,15 @@ impl Simplifier<'_> {
             s -= 1;
         }
         let (m, bits) = (hi, n + s);
+        if self.f.attrs.narrow && n <= 32 && 128 - m.leading_zeros() + n > 64 {
+            let x = if w < 64 { self.cast(CastOp::Zext, Type::I64, a) } else { a };
+            let shift = n + 63 - d.leading_zeros();
+            let below = ((1u128 << shift) / d as u128) as u64;
+            let p = self.bin_k(Mul, x, below);
+            let next = self.bin_k(Add, p, below);
+            let q = self.bin_k(LShr, next, shift as u64);
+            return if w < 64 { self.cast(CastOp::Trunc, ty, q) } else { q };
+        }
         if w < 64 {
             let x = self.cast(CastOp::Zext, Type::I64, a);
             let q = if 128 - m.leading_zeros() + n <= 64 {
