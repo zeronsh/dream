@@ -501,6 +501,17 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = crate::laws::associative(self.cx, tys[0]);
                 self.b.iconst(Type::B1, is as i64)
             }
+            I::OrdersNumbers => {
+                let is = crate::laws::order_of_numbers(self.cx, tys[0]).is_some();
+                self.b.iconst(Type::B1, is as i64)
+            }
+            I::OrderNumber => match crate::laws::order_of_numbers(self.cx, tys[1]) {
+                Some(order) => self.place_in_order(v[0], order),
+                None => {
+                    self.b.trap(TrapCode::Unreachable);
+                    return self.dead_place(l);
+                }
+            },
             I::OnLibc => {
                 let is = self.cx.opts.target.form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
@@ -617,6 +628,33 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::Zeroed | I::Blank | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CCall | I::WindowsCall | I::WindowsCallAt | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
+    }
+
+    fn place_in_order(&mut self, x: Value, order: crate::laws::NumberOrder) -> Value {
+        let ty = self.b.f.ty(x);
+        let (bits, whole) = match ty {
+            Type::F32 => (Type::I32, true),
+            Type::F64 => (Type::I64, true),
+            _ => (ty, false),
+        };
+        let mut x = if whole { self.b.cast(CastOp::Bitcast, bits, x) } else { x };
+        if order.signed {
+            let last = bits.scalar_bits() as i64 - 1;
+            if whole {
+                let by = self.b.iconst(bits, last);
+                let negative = self.b.bin(dream_ir::BinOp::AShr, x, by);
+                let by = self.b.iconst(bits, 1);
+                let turned = self.b.bin(dream_ir::BinOp::LShr, negative, by);
+                x = self.b.bin(dream_ir::BinOp::Xor, x, turned);
+            }
+            let sign = self.b.iconst(bits, i64::MIN >> (63 - last));
+            x = self.b.bin(dream_ir::BinOp::Xor, x, sign);
+        }
+        if order.down {
+            let all = self.b.iconst(bits, -1);
+            x = self.b.bin(dream_ir::BinOp::Xor, x, all);
+        }
+        if bits == Type::I64 { x } else { self.b.cast(CastOp::Zext, Type::I64, x) }
     }
 
     fn spent_buffer(&mut self, mut p: Place, mut il: Lay, item: Lay) -> Option<(Value, Value)> {

@@ -1,4 +1,6 @@
-use std.intrinsics.{align_of, int_to_ptr, is_copy, slice_ptr, size_of, thread_ptr}
+use std.intrinsics.{
+    align_of, int_to_ptr, is_copy, order_number, orders_numbers, slice_ptr, size_of, thread_ptr
+}
 use std.memory.{aligned, inside, lent, mine, ready, room}
 use std.option.Option
 use std.rt.{map_memory, unmap_memory}
@@ -300,9 +302,9 @@ fn sort_few<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T, T) ->
         let part = space.add(n)
         var start = 0usize
         while start <= middle
-            invariant start == 0 || start == middle && ready(space, 8) || start == 2 * middle &&
-                ready(space, 8) &&
-                ready(space.add(middle), 8)
+            invariant start == 0 ||
+                start == middle && ready(space, 8) ||
+                start == 2 * middle && ready(space, 8) && ready(space.add(middle), 8)
         {
             sort_four(p.add(start), part, less)
             sort_four(p.add(start +% 4), part.add(4), less)
@@ -590,13 +592,13 @@ fn digit(key: u64, shift: u32, mask: u64) -> usize
     (key >> shift & mask) as usize
 }
 
-fn differing_bits<T: Ord>(p: ptr<Held<T>>, n: usize) -> u64
+fn differing_bits<T>(p: ptr<Held<T>>, n: usize, order: fn(T, T) -> Ordering) -> u64
     requires n > 0
     requires lent(p, n)
 {
-    let first = p.peek().it.sort_key()
+    let first = order_number(p.peek().it, order)
     var differs = 0u64
-    for i in 1..n { differs |= p.add(i).peek().it.sort_key() ^ first }
+    for i in 1..n { differs |= order_number(p.add(i).peek().it, order) ^ first }
     differs
 }
 
@@ -618,32 +620,33 @@ fn starts_of_digits(counts: ptr<u32>, n: usize)
     }
 }
 
-fn scatter<T: Ord>(
+fn scatter<T>(
     from: ptr<Held<T>>,
     n: usize,
     to: ptr<Held<T>>,
     starts: ptr<u32>,
     shift: u32,
-    mask: u64
+    mask: u64,
+    order: fn(T, T) -> Ordering
 )
     requires lent(from, n)
     requires room(to, n)
     requires lent(starts, mask as usize + 1)
 {
     for i in 0..n {
-        let slot = starts.add(digit(from.add(i).peek().it.sort_key(), shift, mask))
+        let slot = starts.add(digit(order_number(from.add(i).peek().it, order), shift, mask))
         let at = slot.load()
         slot.store(at +% 1)
         to.add(at as usize).copy_from(from.add(i), 1)
     }
 }
 
-fn sort_piece<T: Ord>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>)
+fn sort_piece<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: fn(T, T) -> Ordering)
     requires n <= i64.MAX as usize
     requires n > 0
     requires lent(p, n)
 {
-    let differs = differing_bits(p, n)
+    let differs = differing_bits(p, n, order)
     let width = width_of(differs)
     if width == 0 { return }
     let bits = if width <= 22 { max((width + 1) / 2, 4) } else if n > 1200 { 9u32 } else { 8 }
@@ -657,7 +660,7 @@ fn sort_piece<T: Ord>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>)
     let room = int_to_ptr<Held<T>>(space.address() + 2 * size * size_of<u32>())
     for i in 0..2 * size { first.add(i).store(0) }
     for i in 0..n {
-        let x = p.add(i).peek().it.sort_key()
+        let x = order_number(p.add(i).peek().it, order)
         let a = first.add(digit(x, low, mask))
         a.store(a.load() +% 1)
         let b = second.add(digit(x, high, mask))
@@ -665,47 +668,60 @@ fn sort_piece<T: Ord>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>)
     }
     starts_of_digits(first, size)
     starts_of_digits(second, size)
-    scatter(p, n, room, first, low, mask)
-    scatter(room, n, p, second, high, mask)
+    scatter(p, n, room, first, low, mask, order)
+    scatter(room, n, p, second, high, mask, order)
     if low == 0 { return }
     var i = 1usize
     while i < n
         invariant 1 <= i
     {
-        let same = p.add(i).peek().it.sort_key() >> low
-        if same != p.add(i -% 1).peek().it.sort_key() >> low {
+        let same = order_number(p.add(i).peek().it, order) >> low
+        if same != order_number(p.add(i -% 1).peek().it, order) >> low {
             i +%= 1
             continue
         }
         let start = i -% 1
         i +%= 1
-        while i < n && p.add(i).peek().it.sort_key() >> low == same
+        while i < n && order_number(p.add(i).peek().it, order) >> low == same
             invariant start < i && i <= n
         {
             i +%= 1
         }
         if i -% start < 40 {
-            insert_tail(p.add(start), 1, i -% start, |a, b| a < b)
+            insert_tail(
+                p.add(start),
+                1,
+                i -% start,
+                |a, b| order_number(a, order) < order_number(b, order)
+            )
         } else {
-            sort_piece(p.add(start), i -% start, space)
+            sort_piece(p.add(start), i -% start, space, order)
         }
         i +%= 1
     }
 }
 
-fn sort_digits<T: Ord>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>)
+fn sort_digits<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: fn(T, T) -> Ordering)
     requires n <= i64.MAX as usize
     requires lent(p, n)
 {
     if n <= PIECE {
         if n < RADIX_SMALLEST {
-            if n > 1 { unstable_quicksort(p, n, space, depth_for(n), |a, b| a < b) }
+            if n > 1 {
+                unstable_quicksort(
+                    p,
+                    n,
+                    space,
+                    depth_for(n),
+                    |a, b| order_number(a, order) < order_number(b, order)
+                )
+            }
         } else {
-            sort_piece(p, n, space)
+            sort_piece(p, n, space, order)
         }
         return
     }
-    let width = width_of(differing_bits(p, n))
+    let width = width_of(differing_bits(p, n, order))
     if width == 0 { return }
     let shift = if width > 8 { width - 8 } else { 0 }
     let mask = 255u64
@@ -713,7 +729,7 @@ fn sort_digits<T: Ord>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>)
     var heads = [0u32; 256]
     var ends = [0u32; 256]
     for i in 0..n {
-        let d = digit(p.add(i).peek().it.sort_key(), shift, mask)
+        let d = digit(order_number(p.add(i).peek().it, order), shift, mask)
         ends[d & 255] +%= 1
     }
     var sum = 0u32
@@ -731,7 +747,7 @@ fn sort_digits<T: Ord>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>)
             open = true
             for i in from..to {
                 let at = p.add(i)
-                let e = digit(at.peek().it.sort_key(), shift, mask) & 255
+                let e = digit(order_number(at.peek().it, order), shift, mask) & 255
                 let home = p.add(heads[e] as usize)
                 heads[e] +%= 1
                 let held = at.load()
@@ -745,12 +761,12 @@ fn sort_digits<T: Ord>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>)
     for d in 0..size {
         let next = ends[d & 255] as usize
         if next - start > PIECE || end - start > 1000 {
-            if end > start { sort_digits(p.add(start), end - start, space) }
+            if end > start { sort_digits(p.add(start), end - start, space, order) }
             start = end
         }
         end = next
     }
-    sort_digits(p.add(start), end - start, space)
+    sort_digits(p.add(start), end - start, space, order)
 }
 
 @inline
@@ -992,17 +1008,17 @@ fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T,
     finished = true
 }
 
-fn sort_numbers<T: Ord>(p: ptr<Held<T>>, n: usize)
+fn sort_numbers<T>(p: ptr<Held<T>>, n: usize, order: fn(T, T) -> Ordering)
     requires n <= i64.MAX as usize
     requires lent(p, n)
 {
     if n < RADIX_SMALLEST || n >= u32.MAX as usize {
-        sort_unstable_with(p, n, false, |a, b| a < b)
-    } else if run_length(p, n, |a, b| a < b) < n {
+        sort_unstable_with(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
+    } else if run_length(p, n, |a, b| order_number(a, order) < order_number(b, order)) < n {
         let space = borrow_space(p, n, MOST_COUNTS * size_of<u32>() / size_of<T>() + PIECE, false)
         var finished = false
         defer { space.end(p, finished) }
-        sort_digits(p, n, space.at.add(space.kept))
+        sort_digits(p, n, space.at.add(space.kept), order)
         finished = true
     }
 }
@@ -1014,7 +1030,7 @@ impl<T> [T] {
         ensures permutation(old(self), self)
     {
         if T.key_bits() != 0 {
-            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len)
+            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, |a, b| a.cmp(b))
         } else if T.equal_is_same() {
             sort_with<T, InPlace>(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
         } else {
@@ -1026,12 +1042,16 @@ impl<T> [T] {
     pub fn sort_by(mut self, order: fn(T, T) -> Ordering)
         ensures permutation(old(self), self)
     {
-        sort_with<T, Stable>(
-            slice_ptr(self).cast<Held<T>>(),
-            self.len,
-            true,
-            |a, b| order(a, b) is Less
-        )
+        if orders_numbers(order) {
+            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, order)
+        } else {
+            sort_with<T, Stable>(
+                slice_ptr(self).cast<Held<T>>(),
+                self.len,
+                true,
+                |a, b| order(a, b) is Less
+            )
+        }
         assume permutation(old(self), self)
     }
     pub fn sort_by_key<K: Ord>(mut self, key: fn(T) -> K)
@@ -1048,12 +1068,16 @@ impl<T> [T] {
     pub fn sort_unstable_by(mut self, order: fn(T, T) -> Ordering)
         ensures permutation(old(self), self)
     {
-        sort_unstable_with(
-            slice_ptr(self).cast<Held<T>>(),
-            self.len,
-            true,
-            |a, b| order(a, b) is Less
-        )
+        if orders_numbers(order) {
+            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, order)
+        } else {
+            sort_unstable_with(
+                slice_ptr(self).cast<Held<T>>(),
+                self.len,
+                true,
+                |a, b| order(a, b) is Less
+            )
+        }
         assume permutation(old(self), self)
     }
     pub fn sort_unstable(mut self)
@@ -1061,7 +1085,7 @@ impl<T> [T] {
         ensures permutation(old(self), self)
     {
         if T.key_bits() != 0 {
-            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len)
+            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, |a, b| a.cmp(b))
         } else {
             sort_unstable_with(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
         }
@@ -1161,6 +1185,77 @@ test "sorting integers" {
             check(mut v, |k| k)
             v.reverse()
             check(mut v, |k| k)
+        }
+    }
+}
+
+fn follows(kind: u32, up: fn(usize, usize) -> bool, n: usize) -> bool {
+    for i in 1..n {
+        let (a, b) = if kind % 2 == 0 { (i, i - 1) } else { (i - 1, i) }
+        if up(a, b) { return false }
+    }
+    true
+}
+
+test "the order of numbers as a closure says it" {
+    var x = 88172645463325252u64
+    for n in [0usize, 1, 2, 7, 21, 100, 900, 9000] {
+        for kind in 0..4u32 {
+            var whole: Vec<i32> = []
+            var short: Vec<u16> = []
+            var broken: Vec<f64> = []
+            var small: Vec<f32> = []
+            var sum = 0u64
+            for _ in 0..n {
+                x ^= x << 13
+                x ^= x >> 7
+                x ^= x << 17
+                let odd = x % 7 == 0
+                whole.push(if odd { i32.MIN } else { x as i32 })
+                short.push(x as u16)
+                broken.push(if odd { -0.0 } else { f64.from_bits(x) })
+                small.push(if odd { 0.0 } else { f32.from_bits(x as u32) })
+            }
+            for i in 0..n {
+                sum +%= whole[i] as u64 *% 3 +% short[i] as u64 *% 5
+                sum +%= broken[i].to_bits() *% 7 +% small[i].to_bits() as u64 *% 9
+            }
+            match kind {
+                0 => {
+                    whole.sort_by(|a, b| a.cmp(b))
+                    short.sort_unstable_by(|a, b| a.cmp(b))
+                    broken.sort_by(|a, b| a.total_cmp(b))
+                    small.sort_unstable_by(|a, b| a.total_cmp(b))
+                }
+                1 => {
+                    whole.sort_unstable_by(|a, b| b.cmp(a))
+                    short.sort_by(|a, b| b.cmp(a))
+                    broken.sort_unstable_by(|a, b| b.total_cmp(a))
+                    small.sort_by(|a, b| b.total_cmp(a))
+                }
+                2 => {
+                    whole.sort_by(|a, b| a.cmp(b).then(Equal))
+                    short.sort_by(|a, b| a.cmp(b).then(Equal))
+                    broken.sort_by(|a, b| a.total_cmp(b).then(Equal))
+                    small.sort_by(|a, b| a.total_cmp(b).then(Equal))
+                }
+                _ => {
+                    whole.sort_by(|a, b| b.cmp(a).then(Equal))
+                    short.sort_by(|a, b| b.cmp(a).then(Equal))
+                    broken.sort_by(|a, b| b.total_cmp(a).then(Equal))
+                    small.sort_by(|a, b| b.total_cmp(a).then(Equal))
+                }
+            }
+            expect follows(kind, |i, j| whole[i] < whole[j], n)
+            expect follows(kind, |i, j| short[i] < short[j], n)
+            expect follows(kind, |i, j| broken[i].total_cmp(broken[j]) is Less, n)
+            expect follows(kind, |i, j| small[i].total_cmp(small[j]) is Less, n)
+            var after = 0u64
+            for i in 0..n {
+                after +%= whole[i] as u64 *% 3 +% short[i] as u64 *% 5
+                after +%= broken[i].to_bits() *% 7 +% small[i].to_bits() as u64 *% 9
+            }
+            expect after == sum
         }
     }
 }

@@ -3,6 +3,7 @@ use crate::cx::*;
 use crate::layout::*;
 use dream_base::{FxHashMap, SourceMap};
 use dream_ir::{Laws, Type};
+use dream_sema::resolve;
 use dream_thir::*;
 
 #[derive(Default)]
@@ -96,22 +97,8 @@ pub fn associative(cx: &Cx, callback: Ty) -> bool {
     if cx.opts.check_facts || !cx.opts.laws {
         return false;
     }
-    let Some(body) = cx.bodies.body(def) else { return false };
-    let c = &body.closures[ClosureId(id)];
-    let [a, b] = c.params[..] else { return false };
-    let given = |e: ExprId, p: &ClosureParam| {
-        let ExprKind::Local(v) = body.exprs[e].kind else { return false };
-        let named = p.pat.is_some() && matches!(body.pats[p.pat].kind, PatKind::Bind { local, sub } if sub.is_none() && v == local);
-        p.mode != Mode::Mut && (named || v == p.local)
-    };
-    let both = |x: ExprId, y: ExprId| given(x, &a) && given(y, &b) || given(x, &b) && given(y, &a);
-    let mut e = c.body;
-    while let ExprKind::Block { stmts, tail } = body.exprs[e].kind {
-        if !stmts.is_empty() || tail.is_none() {
-            return false;
-        }
-        e = tail;
-    }
+    let Some((body, a, b, e)) = answer_of_two(cx, def, id) else { return false };
+    let both = |x: ExprId, y: ExprId| is_given(body, x, &a) && is_given(body, y, &b) || is_given(body, x, &b) && is_given(body, y, &a);
     match body.exprs[e].kind {
         ExprKind::Call { callee: Callee::Fn { def, args: &[] }, args, .. } => {
             let [x, y] = body.args[args] else { return false };
@@ -131,6 +118,60 @@ pub fn associative(cx: &Cx, callback: Ty) -> bool {
         }
         _ => false,
     }
+}
+
+fn answer_of_two<'a>(cx: &Cx<'a>, def: DefId, id: u32) -> Option<(&'a Body, ClosureParam, ClosureParam, ExprId)> {
+    let body = cx.bodies.body(def)?;
+    let c = &body.closures[ClosureId(id)];
+    let [a, b] = c.params[..] else { return None };
+    let mut e = c.body;
+    while let ExprKind::Block { stmts, tail } = body.exprs[e].kind {
+        if !stmts.is_empty() || tail.is_none() {
+            return None;
+        }
+        e = tail;
+    }
+    Some((body, a, b, e))
+}
+
+fn is_given(body: &Body, e: ExprId, p: &ClosureParam) -> bool {
+    let ExprKind::Local(v) = body.exprs[e].kind else { return false };
+    let named = p.pat.is_some() && matches!(body.pats[p.pat].kind, PatKind::Bind { local, sub } if sub.is_none() && v == local);
+    p.mode != Mode::Mut && (named || v == p.local)
+}
+
+#[derive(Clone, Copy)]
+pub struct NumberOrder {
+    pub signed: bool,
+    pub down: bool,
+}
+
+pub fn order_of_numbers(cx: &Cx, callback: Ty) -> Option<NumberOrder> {
+    let TyKind::Closure(def, id, outer) = callback.kind() else { return None };
+    let (body, a, b, e) = answer_of_two(cx, def, id)?;
+    let ExprKind::Call { callee, args, .. } = body.exprs[e].kind else { return None };
+    let [x, y] = body.args[args] else { return None };
+    let (method, on) = match callee {
+        Callee::Fn { def, .. } => (def, body.exprs[x.value].ty.subst(outer)),
+        Callee::Trait { method, self_ty, args } => {
+            let on = self_ty.subst(outer);
+            let all = std::iter::once(on).chain(args.iter().map(|t| t.subst(outer))).collect::<Vec<_>>();
+            (resolve::resolve_method(cx.p, method, intern_tys(&all))?.0, on)
+        }
+        _ => return None,
+    };
+    let of = cx.p.impls.get(&cx.p.defs[method].parent)?;
+    if of.ty != on {
+        return None;
+    }
+    let name = cx.p.defs[method].name;
+    let signed = match (on.kind(), of.of) {
+        (TyKind::Int(i), ImplOf::Trait(t)) if t.def == cx.lang.ord && name.as_str() == "cmp" && i.bits() <= 64 => i.signed(),
+        (TyKind::Float(_), ImplOf::Inherent) if name.as_str() == "total_cmp" => true,
+        _ => return None,
+    };
+    let down = is_given(body, x.value, &b) && is_given(body, y.value, &a);
+    (down || is_given(body, x.value, &a) && is_given(body, y.value, &b)).then_some(NumberOrder { signed, down })
 }
 
 fn exact(l: Lay) -> bool {

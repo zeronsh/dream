@@ -893,6 +893,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let of = self.type_of(first?);
                 Some(crate::laws::associative(self.cx, of))
             }
+            Intrinsic::OrdersNumbers => {
+                let of = self.type_of(first?);
+                Some(crate::laws::order_of_numbers(self.cx, of).is_some())
+            }
             _ => None,
         }
     }

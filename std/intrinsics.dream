@@ -591,6 +591,12 @@ pub fn service_data<S>() -> usize
 @intrinsic("is_associative")
 pub fn is_associative<F>(f: F) -> bool
 
+@intrinsic("orders_numbers")
+pub fn orders_numbers<F>(order: F) -> bool
+
+@intrinsic("order_number")
+pub fn order_number<T, F>(x: T, order: F) -> u64
+
 @intrinsic("spent_buffer")
 pub fn spent_buffer<T, I>(items: I) -> Vec<T>
 
