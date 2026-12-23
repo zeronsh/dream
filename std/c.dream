@@ -391,7 +391,7 @@ pub fn page_told_name(name: str) { tell_page(name) }
 @noinline
 pub fn attach() {
     if on_windows() { return attach_on_windows() }
-    var size = SCRATCH_BYTES
+    var size = min(SCRATCH_BYTES, sys.most_addresses() / 64)
     var scratch = sys.map_reserved(size)
     while sys.failed(scratch) && size > LEAST_SCRATCH_BYTES {
         size /= 2

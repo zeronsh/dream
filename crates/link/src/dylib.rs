@@ -7,6 +7,7 @@ const CPU_ARM64: u32 = 0x0100_000c;
 const DYLIB: u32 = 6;
 const LC_ID_DYLIB: u32 = 0xd;
 const LC_REEXPORT_DYLIB: u32 = 0x8000_001f;
+const LC_BUILD_VERSION: u32 = 0x32;
 const LC_DYLD_INFO: u32 = 0x22;
 const LC_DYLD_INFO_ONLY: u32 = 0x8000_0022;
 const LC_DYLD_EXPORTS_TRIE: u32 = 0x8000_0033;
@@ -91,6 +92,7 @@ pub fn read(name: &str, file: &str, bytes: &[u8]) -> Option<SharedLibrary> {
                 l.file = text(whole)?;
                 l.current = [u32_at(whole, 16)?, u32_at(whole, 20)?];
             }
+            LC_BUILD_VERSION => l.platform = l.platform.or(Some(u32_at(whole, 8)?)),
             LC_REEXPORT_DYLIB => l.reexported.push(text(whole)?),
             LC_DYLD_EXPORTS_TRIE if !part(8)?.is_empty() => l.symbols = Symbols::Table(exports(part(8)?)?),
             LC_DYLD_INFO | LC_DYLD_INFO_ONLY if !part(40)?.is_empty() => l.symbols = Symbols::Table(exports(part(40)?)?),

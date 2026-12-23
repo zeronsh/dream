@@ -99,7 +99,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let exports = exported(p, &plan);
     let names: Vec<&str> = exports.iter().map(|e| &*e.0).collect();
     Ok(match p.target.os {
-        Os::MacOs => macho::archive(&names, &macho::object(p, pieces, options, &plan)?),
+        Os::MacOs | Os::Ios | Os::IosSimulator => macho::archive(&names, &macho::object(p, pieces, options, &plan)?),
         _ => archive(&names, &object(p, pieces, options, &plan, &exports)?),
     })
 }

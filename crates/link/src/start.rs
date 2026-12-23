@@ -13,6 +13,7 @@ static AARCH64_LINUX_HOSTED: &[u8] = include_bytes!("start/aarch64_linux_hosted.
 static AARCH64_LINUX_LIBRARY: &[u8] = include_bytes!("start/aarch64_linux_library.bin");
 
 const SCRATCH_SIZE: u64 = 64 << 30;
+const SCRATCH_SIZE_ON_IOS: u64 = 256 << 20;
 pub const THREAD_BLOCK_SIZE: u64 = dream_ir::THREAD_BLOCK_WORDS as u64 * 8;
 pub const FIRST_OUTPUT_SIZE: u64 = 1024;
 pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
@@ -75,7 +76,7 @@ pub fn imports(target: Target) -> &'static [&'static str] {
     if target.form == Form::Static { &IMPORTS } else { &IMPORTS_BESIDE_C }
 }
 pub fn slot_in_data(target: Target) -> u64 {
-    if target.os == Os::MacOs && target.form != Form::Static { 8 } else { 0 }
+    if target.os.is_apple() && target.form != Form::Static { 8 } else { 0 }
 }
 
 pub struct Places {
@@ -142,10 +143,10 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
                 assert!(fits, "the place of the thread is near the code");
             }
             let from_text = |v: u64| v.wrapping_sub(p.text) as i32;
-            let is_macos = (target.os == Os::MacOs) as i32;
+            let is_macos = (target.os.is_apple()) as i32;
             let words = [is_macos, from_text(p.thread_block), from_text(signal_stack), from_text(p.entry), p.text_size as i32, from_text(p.trap_table), from_text(p.file_names), from_text(p.imports)];
             let mut params = words.map(i32::to_le_bytes).concat();
-            params.extend(SCRATCH_SIZE.to_le_bytes());
+            params.extend((if target.os.is_ios() { SCRATCH_SIZE_ON_IOS } else { SCRATCH_SIZE }).to_le_bytes());
             params.extend(needs(target.arch, options));
             assert!(params.len() <= AARCH64_PARAMS);
             params.resize(AARCH64_PARAMS, 0);

@@ -879,7 +879,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         match op {
             Intrinsic::OnWindows => Some(self.cx.opts.target.os == Os::Windows),
-            Intrinsic::OnMacos => Some(self.cx.opts.target.os == Os::MacOs),
+            Intrinsic::OnMacos => Some(self.cx.opts.target.os.is_apple()),
+            Intrinsic::OnIos => Some(self.cx.opts.target.os.is_ios()),
             Intrinsic::OnArm => Some(self.cx.opts.target.arch == Arch::A64),
             Intrinsic::IsAssociative => {
                 let of = self.type_of(first?);

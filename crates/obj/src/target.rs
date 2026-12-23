@@ -8,9 +8,19 @@ pub enum Os {
     #[default]
     Linux,
     MacOs,
+    Ios,
+    IosSimulator,
     Windows,
     Web,
     Wasi,
+}
+impl Os {
+    pub fn is_apple(self) -> bool {
+        matches!(self, Os::MacOs | Os::Ios | Os::IosSimulator)
+    }
+    pub fn is_ios(self) -> bool {
+        matches!(self, Os::Ios | Os::IosSimulator)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -32,11 +42,13 @@ impl Target {
     pub const X64_LINUX: Target = Target { arch: Arch::X64, os: Os::Linux, form: Form::Static };
     pub const A64_LINUX: Target = Target { arch: Arch::A64, os: Os::Linux, form: Form::Static };
     pub const A64_MACOS: Target = Target { arch: Arch::A64, os: Os::MacOs, form: Form::Static };
+    pub const A64_IOS: Target = Target { arch: Arch::A64, os: Os::Ios, form: Form::Static };
+    pub const A64_IOS_SIMULATOR: Target = Target { arch: Arch::A64, os: Os::IosSimulator, form: Form::Static };
     pub const X64_WINDOWS: Target = Target { arch: Arch::X64, os: Os::Windows, form: Form::Static };
     pub const WASM32_WEB: Target = Target { arch: Arch::Wasm32, os: Os::Web, form: Form::Static };
     pub const WASM32_WASI: Target = Target { arch: Arch::Wasm32, os: Os::Wasi, form: Form::Static };
-    pub const MACHINES: [Target; 4] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS];
-    pub const ALL: [Target; 6] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::WASM32_WEB, Target::WASM32_WASI];
+    pub const MACHINES: [Target; 6] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR];
+    pub const ALL: [Target; 8] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::WASM32_WEB, Target::WASM32_WASI];
 
     pub const fn host() -> Target {
         Target {
@@ -77,6 +89,7 @@ impl Target {
             (Arch::X64, _) => CpuName::BASELINE,
             (Arch::Wasm32, _) => CpuName::WASM,
             (Arch::A64, Os::MacOs) => CpuName::APPLE_M1,
+            (Arch::A64, Os::Ios | Os::IosSimulator) => CpuName::APPLE_A12,
             (Arch::A64, _) => CpuName::ARMV8,
         }
     }
@@ -84,9 +97,13 @@ impl Target {
         match (self.arch, self.os) {
             (Arch::X64, Os::Linux) => "x86_64-linux",
             (Arch::X64, Os::MacOs) => "x86_64-macos",
+            (Arch::X64, Os::Ios) => "x86_64-ios",
+            (Arch::X64, Os::IosSimulator) => "x86_64-ios-sim",
             (Arch::X64, Os::Windows) => "x86_64-windows",
             (Arch::A64, Os::Linux) => "aarch64-linux",
             (Arch::A64, Os::MacOs) => "aarch64-macos",
+            (Arch::A64, Os::Ios) => "aarch64-ios",
+            (Arch::A64, Os::IosSimulator) => "aarch64-ios-sim",
             (Arch::A64, Os::Windows) => "aarch64-windows",
             (Arch::Wasm32, Os::Wasi) => "wasm32-wasi",
             (Arch::Wasm32, _) => "wasm32-web",

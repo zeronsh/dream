@@ -489,6 +489,9 @@ pub fn on_windows() -> bool
 @intrinsic("on_macos")
 pub fn on_macos() -> bool
 
+@intrinsic("on_ios")
+pub fn on_ios() -> bool
+
 @intrinsic("on_arm")
 pub fn on_arm() -> bool
 

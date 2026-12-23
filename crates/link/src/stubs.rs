@@ -1,7 +1,7 @@
+use dream_obj::Os;
 use std::cmp::Ordering;
 use std::ops::Range;
 
-const TARGETS: [&str; 2] = ["arm64-macos", "arm64e-macos"];
 const KINDS: [(&str, Kind); 6] = [
     ("symbols", Kind::Symbols),
     ("weak-symbols", Kind::Symbols),
@@ -39,8 +39,19 @@ pub fn version(text: &str) -> Option<u32> {
     Some(next(0xffff)? << 16 | next(0xff)? << 8 | next(0xff)?)
 }
 
+const OF_MACOS: [&str; 2] = ["arm64-macos", "arm64e-macos"];
+
+fn targets(os: Os) -> [&'static str; 2] {
+    match os {
+        Os::Ios => ["arm64-ios", "arm64e-ios"],
+        Os::IosSimulator => ["arm64-ios-simulator", "arm64e-ios-simulator"],
+        _ => OF_MACOS,
+    }
+}
+
 impl Stubs {
-    pub fn read(text: String) -> Option<Stubs> {
+    pub fn read(text: String, os: Os) -> Option<Stubs> {
+        let targets = targets(os);
         if !text.starts_with("--- !tapi-tbd") {
             return None;
         }
@@ -71,7 +82,12 @@ impl Stubs {
             let list = open + 1..close;
             at = close + 1;
             if key == "targets" {
-                applies = text[list].split(',').any(|t| TARGETS.contains(&bare(t)));
+                let names = |of: [&str; 2]| text[list.clone()].split(',').any(|t| of.contains(&bare(t)));
+                let is_part_of_the_host = os == Os::IosSimulator && !s.install_name.is_empty();
+                applies = names(targets) || is_part_of_the_host && names(OF_MACOS);
+                if s.install_name.is_empty() && !applies {
+                    return None;
+                }
             } else if !applies {
                 continue;
             } else if key == "libraries" && section == "reexported-libraries" {
@@ -151,7 +167,7 @@ exports:
 
     #[test]
     fn the_text_that_stands_for_a_library_is_searched() {
-        let s = Stubs::read(TEXT.into()).unwrap();
+        let s = Stubs::read(TEXT.into(), Os::MacOs).unwrap();
         assert_eq!((&*s.install_name, s.versions), ("/usr/lib/libz.1.dylib", [0x1_020c, 0x1_0100]));
         assert_eq!(s.reexported, ["/usr/lib/libobjc.A.dylib"]);
         for name in ["a$x", "adler32", "b", "crc32", "zlibVersion", "other", "OBJC_CLASS_$_NSData", "OBJC_METACLASS_$_NSString"] {
@@ -161,6 +177,6 @@ exports:
             assert!(!s.has(name), "{name}");
         }
         assert_eq!(s.functions().count(), 6);
-        assert!(Stubs::read("{}".into()).is_none());
+        assert!(Stubs::read("{}".into(), Os::MacOs).is_none());
     }
 }

@@ -2,7 +2,7 @@ use crate::dylib;
 use crate::elf::machine;
 use crate::stubs::Stubs;
 use dream_base::FxHashMap;
-use dream_obj::Arch;
+use dream_obj::{Arch, Os, Target};
 
 const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
@@ -50,6 +50,7 @@ pub struct SharedLibrary {
     pub(crate) symbols: Symbols,
     pub(crate) versions: Vec<(u16, String)>,
     pub(crate) current: [u32; 2],
+    pub(crate) platform: Option<u32>,
     pub reexported: Vec<String>,
     pub also: Vec<SharedLibrary>,
 }
@@ -116,8 +117,8 @@ impl SharedLibrary {
     pub fn asked(name: &str, file: &str, handle: usize, has: fn(usize, &str) -> bool) -> SharedLibrary {
         SharedLibrary { symbols: Symbols::Asked(handle, has), ..SharedLibrary::unchecked(name, file) }
     }
-    pub fn of_stubs(name: &str, text: String) -> Option<SharedLibrary> {
-        let s = Stubs::read(text)?;
+    pub fn of_stubs(name: &str, text: String, os: Os) -> Option<SharedLibrary> {
+        let s = Stubs::read(text, os)?;
         Some(SharedLibrary { file: s.install_name.clone(), current: s.versions, reexported: s.reexported.clone(), symbols: Symbols::Stubs(s), ..SharedLibrary::unchecked(name, "") })
     }
 
@@ -232,6 +233,9 @@ impl SharedLibrary {
         Some(SharedLibrary { name: name.into(), file: file.into(), symbols: Symbols::Table(known), ..Default::default() })
     }
 
+    pub fn runs_on(&self, target: Target) -> bool {
+        self.platform.is_none_or(|p| p == crate::macho::platform(target)[0])
+    }
     pub fn is_checked(&self) -> bool {
         !matches!(self.symbols, Symbols::Unknown)
     }

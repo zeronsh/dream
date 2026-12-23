@@ -1,7 +1,7 @@
 use super::{Folders, Wanted};
 use crate::cli::Options;
 use dream_link::{LIBC, SharedLibrary};
-use dream_obj::{Arch, Os, Target};
+use dream_obj::{Os, Target};
 use std::path::{Path, PathBuf};
 
 const UCRT: &str = "ucrtbase.dll";
@@ -32,13 +32,13 @@ fn unseen(name: &str) -> SharedLibrary {
     if file == UCRT { SharedLibrary::with_functions(name, &file, FUNCTIONS_OF_UCRT.lines()) } else { SharedLibrary::unchecked(name, &file) }
 }
 
-pub fn find(folders: Folders<'_>, name: &str, _: Arch) -> Option<PathBuf> {
+pub fn find(folders: Folders<'_>, name: &str, _: Target) -> Option<PathBuf> {
     let file = file_of(name);
     folders.iter().cloned().chain(dream_base::system::folder_of_libraries()).map(|d| d.join(&file)).find(|p| is_program(p))
 }
 
 pub fn library(folders: Folders<'_>, name: &str, target: Target) -> Result<SharedLibrary, String> {
-    if let Some(path) = find(folders, name, target.arch) {
+    if let Some(path) = find(folders, name, target) {
         let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let file = path.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
         return SharedLibrary::read_of_windows(name, file, &bytes).ok_or_else(|| format!("{} is no shared library for this target", path.display()));

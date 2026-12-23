@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, fn_addr, int_to_ptr, on_arm, on_libc, on_macos,
-    on_windows, ptr_set, publish, slice_ptr, switch_stack, syscall, thread_ptr
+    addr_of_mut, atomic_load, c_call, call_addr, fn_addr, int_to_ptr, on_arm, on_ios, on_libc,
+    on_macos, on_windows, ptr_set, publish, slice_ptr, switch_stack, syscall, thread_ptr
 }
 use std.room.Space
 use std.vdso.{core_here, read_clock}
@@ -791,10 +791,22 @@ pub fn load_and_memory(into: usize) -> isize {
 pub fn own_memory() -> u64 {
     if on_windows() { return windows.own_memory() }
     if !on_macos() { return 0 }
+    if on_ios() { return memory_of_this_app() }
     var facts = [0u64; 12]
     let at = addr_of_mut(mut facts).address()
     c_call("proc_pid_rusage", c_call("getpid", 0, 0, 0, 0, 0, 0) as usize, 0, at, 0, 0, 0)
     facts[8]
+}
+
+fn memory_of_this_app() -> u64 {
+    const MEMORY_OF_A_TASK: usize = 22
+    const WORDS_UP_TO_THE_FOOTPRINT: u32 = 38
+    var facts = [0u64; 19]
+    let count = [WORDS_UP_TO_THE_FOOTPRINT]
+    let me = c_call("mach_task_self", 0, 0, 0, 0, 0, 0) as usize
+    let into = addr_of_mut(mut facts).address()
+    c_call("task_info", me, MEMORY_OF_A_TASK, into, slice_ptr(count).address(), 0, 0)
+    facts[18]
 }
 
 pub fn own_usage(into: usize) -> isize {
@@ -1191,9 +1203,20 @@ pub fn end_of(fd: usize) -> isize {
 }
 
 fn hidden_file() -> isize {
-    var name = [0u8; 18]
-    for i in 0..17 { name[i] = b"/tmp/dream-XXXXXX"[i] }
+    const OWN_TEMPORARY_FOLDER: usize = 65537
+    const LONGEST: usize = 1024
+    var name = [0u8; LONGEST + 18]
     let at = slice_ptr(name).address()
+    var start = 0usize
+    if on_ios() {
+        let bytes = c_call("confstr", OWN_TEMPORARY_FOLDER, at, LONGEST, 0, 0, 0) as usize
+        if bytes > 1 && bytes <= LONGEST { start = bytes - 1 }
+    }
+    if start == 0 {
+        for i in 0..5 { name[i] = b"/tmp/"[i] }
+        start = 5
+    }
+    for i in 0..13 { name[start + i] = b"dream-XXXXXX\0"[i] }
     let file = short(c_call("mkostemp", at, 0x100_0008, 0, 0, 0, 0))
     if file >= 0 { c_call("unlink", at, 0, 0, 0, 0, 0) }
     file
@@ -1317,6 +1340,7 @@ fn seen_from(folder: usize) -> usize {
 @inline
 pub fn read_folder(fd: usize, into: usize, len: usize) -> isize {
     if on_windows() { return windows.read_folder(fd, into, len) }
+    if on_ios() { return read_folder_fully(fd, into, len) }
     if on_macos() {
         var place = [0u64]
         long(c_call("__getdirentries64", fd, into, len, addr_of_mut(mut place).address(), 0, 0))
@@ -1330,7 +1354,7 @@ pub fn was_the_end(into: usize, len: usize, filled: usize, last: usize) -> bool 
     const LONGEST_ENTRY: usize = 280
     const PAST_ALL: u64 = 0x7fff_ffff_ffff_ffff
     const PAST_ALL_IN_32_BITS: u64 = 0x7fff_ffff
-    if on_macos() { return int_to_ptr<u32>(into + len - 4).load() & 1 != 0 }
+    if on_macos() { return !on_ios() && int_to_ptr<u32>(into + len - 4).load() & 1 != 0 }
     if on_windows() || filled == 0 { return false }
     let next = int_to_ptr<u64>(last + 8).load()
     next == PAST_ALL || next == PAST_ALL_IN_32_BITS && filled + LONGEST_ENTRY <= len
@@ -1649,7 +1673,10 @@ pub fn most_open_files() -> usize {
     min(limit_of(if on_macos() { 8 } else { 7 }, 256), 1 << 20) as usize
 }
 
+const WHAT_AN_APP_MAY_RESERVE: usize = 1 << 32
+
 pub fn most_addresses() -> usize {
+    if on_ios() { return WHAT_AN_APP_MAY_RESERVE }
     if on_windows() { return UNLIMITED }
     min(limit_of(if on_macos() { 5 } else { 9 }, UNLIMITED as u64), UNLIMITED as u64) as usize
 }

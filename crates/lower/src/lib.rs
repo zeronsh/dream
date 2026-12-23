@@ -11,6 +11,7 @@ mod dispose;
 mod entry;
 mod expr;
 mod finish;
+mod forbidden;
 mod fx;
 mod homes;
 mod intrin;
@@ -73,13 +74,14 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
         cx.exports().for_each(|(def, _)| _ = cx.inst(InstKey { def, part: Part::Called, args: &[] }));
     }
     let bodies = run_queue(&cx);
+    forbidden::check(&cx, &bodies, sources);
     check_lengths(&cx, p, sources);
     let diags = found(&cx);
     if diags.iter().any(|d| d.is_error()) {
         return (Module::default(), None, diags);
     }
     let Assembled { module, numbering, .. } = assemble(&cx, bodies, root);
-    let kept = diags.is_empty().then(|| Kept::new(cx, numbering));
+    let kept = (diags.is_empty() && !cx.opts.target.os.is_ios()).then(|| Kept::new(cx, numbering));
     (module, kept, diags)
 }
 
@@ -147,9 +149,11 @@ pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target) -> (Vec<
     check_constants(&cx, p, sources, p.defs.ids(), &[]);
     check_lengths(&cx, p, sources);
     check_instances(&cx, p, sources, p.fns.keys().copied());
-    let units = run_queue(&cx).into_iter().map(|(f, c)| (f, c.reads)).collect();
+    let bodies = run_queue(&cx);
+    forbidden::check(&cx, &bodies, sources);
+    let units = bodies.into_iter().map(|(f, c)| (f, c.reads)).collect();
     let diags = found(&cx);
-    let kept = diags.is_empty().then(|| Checked::new(cx, units));
+    let kept = (diags.is_empty() && !target.os.is_ios()).then(|| Checked::new(cx, units));
     (diags, kept)
 }
 

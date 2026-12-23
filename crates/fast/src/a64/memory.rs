@@ -309,7 +309,7 @@ fn chunks(n: i64) -> impl Iterator<Item = i64> {
 
 impl Compiler64<'_> {
     fn newer(&self) -> bool {
-        self.own.os == Os::MacOs
+        self.own.os.is_apple()
     }
     pub fn address_parts(&mut self, mut base: Value, index: Value, scale: u32, mut disp: i64) -> Parts {
         let mut by = None;

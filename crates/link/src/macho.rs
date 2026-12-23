@@ -5,7 +5,7 @@ use crate::unwind::{Ranges, of_function};
 use crate::{LinkError, Options, Program, signature, start};
 use dream_base::{FxHashMap, FxHashSet};
 use dream_ir::{FuncId, Sym};
-use dream_obj::{Form, extern_of, may_be_missing};
+use dream_obj::{Form, Os, Target, extern_of, may_be_missing};
 
 const BASE_OF_PROGRAMS: u64 = 1 << 32;
 const PAGE: u64 = 16 << 10;
@@ -54,9 +54,9 @@ pub const TEXTS: u32 = 2;
 pub const SELECTOR_REFERENCES: u32 = 0x1000_0005;
 pub const ABOUT_OBJECTIVE_C: [u32; 2] = [0, 64];
 
-pub const PLATFORM_MACOS: u32 = 1;
-const OLDEST_SYSTEM: u32 = 14 << 16 | 4 << 8;
-pub const BUILT_FOR: u32 = 14 << 16;
+const MACOS: [u32; 3] = [1, 14 << 16 | 4 << 8, 14 << 16];
+const IOS: [u32; 3] = [2, 17 << 16 | 4 << 8, 26 << 16];
+const IOS_SIMULATOR: [u32; 3] = [7, 17 << 16 | 4 << 8, 26 << 16];
 const ANY_VERSION: u32 = 1 << 16;
 const SYSTEM_LIBRARY: &str = "/usr/lib/libSystem.B.dylib";
 const LOADER: &str = "/usr/lib/dyld";
@@ -80,6 +80,14 @@ const NEXT_SHIFT: u32 = 51;
 const IS_IMPORT: u64 = 1 << 63;
 const MOST_LIBRARIES: usize = 253;
 const LARGEST_ADDEND: i64 = 0xff;
+
+pub fn platform(target: Target) -> [u32; 3] {
+    match target.os {
+        Os::Ios => IOS,
+        Os::IosSimulator => IOS_SIMULATOR,
+        _ => MACOS,
+    }
+}
 
 struct Section {
     name: &'static str,
@@ -522,7 +530,8 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     header.extend(named);
     let uuid_at = HEADER_SIZE + header.len() + 8;
     words(&mut header, &[LC_UUID, 24, 0, 0, 0, 0]);
-    words(&mut header, &[LC_BUILD_VERSION, 24, PLATFORM_MACOS, OLDEST_SYSTEM, BUILT_FOR, 0]);
+    let [system, oldest, built_for] = platform(p.target);
+    words(&mut header, &[LC_BUILD_VERSION, 24, system, oldest, built_for, 0]);
     if is_library {
         words(&mut header, &[LC_DYLD_EXPORTS_TRIE, 16, trie_at as u32, trie.len() as u32]);
     } else {
