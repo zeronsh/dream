@@ -1,0 +1,336 @@
+use carrying.{open_list, pack_next, others_stay}
+use grafting.lived
+use living.is_inside
+use luggage.{Luggage, Moved}
+use order.Order
+use page.{Font, Page, is_untouched}
+use rules.PLACES
+use trip.{
+    Trip, a_kid_can_be_copied, a_kid_has_come, a_list_begins, a_list_ends, a_trip_begins, can_leave,
+    it_can_begin, it_can_leave_later, what_leaves, everything_is_as_before, goes_on, has_come_to,
+    is_half_done, is_leaving, is_the_same_trip, is_to_come, it_can_leave, it_is_itself,
+    it_is_leaving, it_takes_as_long, one_is_unloaded, one_is_where_it_was, the_root_is_put,
+    it_is_the_same_trip_twice, no_place_is_lost, nobody_is_there_yet, the_next_list_is_there,
+    the_root_can_leave, there_is_no_room, walks, what_a_trip_keeps
+}
+use unloading.{
+    an_old_one_is_where_it_was, is_moved, is_put, is_taken_out, is_unchanged, is_where_it_was
+}
+use walk.{copy_on, first_kid, is_copied_on, is_same, next_kid, take_out, what_a_same_page_is}
+use under_way.can_be_copied
+
+pub ghost fn is_brought<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    s: usize,
+    p: usize,
+    left: usize,
+    all: [Moved]
+) -> bool {
+    1 <= all.len &&
+        s != 0 &&
+        all[0].was == s &&
+        is_put(now.layout.boxes.order, was.layout.boxes.order, p, left, all[0].now) &&
+        (forall e in 0..all.len: is_moved(was, now, s, all, all[e])) &&
+        forall i in 0..was.text.len: was.layout.has(i) implies
+            now.layout.has(i) == !is_inside(was.layout.boxes.order.parent, i, s) &&
+                (now.layout.has(i) implies is_where_it_was(was, now, s, p, all[0].now, i))
+}
+
+ghost fn that_is_all<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    s: usize,
+    p: usize,
+    left: usize,
+    all: [Moved]
+)
+    requires 1 <= all.len && s != 0 && all[0].was == s
+    requires is_put(now.layout.boxes.order, was.layout.boxes.order, p, left, all[0].now)
+    requires forall e in 0..all.len: is_moved(was, now, s, all, all[e])
+    requires forall i in 0..was.text.len: was.layout.has(i) implies
+        now.layout.has(i) == !is_inside(was.layout.boxes.order.parent, i, s) &&
+            (now.layout.has(i) implies is_where_it_was(was, now, s, p, all[0].now, i))
+    ensures is_brought(was, now, s, p, left, all)
+{}
+
+pub ghost fn is_all_unchanged<F: Font>(was: Page<F>, now: Page<F>) -> bool {
+    was.text.len <= now.text.len &&
+        forall i in 0..now.text.len: now.layout.has(i) == was.layout.has(i) &&
+            (was.layout.has(i) implies is_unchanged(was, now, i))
+}
+
+ghost fn the_same_is_unchanged<F: Font>(was: Page<F>, now: Page<F>)
+    requires is_same(was, now)
+    ensures is_all_unchanged(was, now)
+{
+    what_a_same_page_is(was, now)
+    assert forall i in 0..now.text.len: now.layout.has(i) == was.layout.has(i) &&
+        (was.layout.has(i) implies is_unchanged(was, now, i))
+}
+
+fn bring_kid<F: Font>(
+    mut page: Page<F>,
+    mut trip: Trip<F>,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize
+) -> Option<(usize, usize)>
+    needs Alloc
+    requires c != 0 && walks(trip, page, k, up, place, c, last)
+    ensures is_the_same_trip(old(trip), trip)
+    ensures match result {
+        None => is_half_done(trip, page)
+        Some(on) => walks(trip, page, k, up, place, on.0, on.1) &&
+            has_come_to(page, place) == has_come_to(old(page), place) + 1
+    }
+{
+    ghost let mid = page
+    ghost let less = trip
+    assert k < trip.bag.all.len && can_be_copied(page, c, place, last) by a_kid_can_be_copied(
+        trip,
+        page,
+        k,
+        up,
+        place,
+        c,
+        last
+    )
+    let Some(t) = copy_on(mut page, c, place, last) else {
+        assert is_half_done(trip, page) by there_is_no_room(trip, mid, page, k, up, place, c, last)
+        assert is_the_same_trip(trip, trip) by it_is_itself(trip)
+        return None
+    }
+    assert c < PLACES &&
+        t < PLACES &&
+        page.layout.has(c) &&
+        (forall e in 0..trip.bag.all.len: trip.bag.all[e].was != c &&
+            trip.bag.all[e].now != t) by nobody_is_there_yet(
+                trip,
+                mid,
+                page,
+                k,
+                up,
+                place,
+                c,
+                last,
+                t
+            )
+    let next = next_kid(page, c)
+    pack_next(mut trip.bag, c, t, k)
+    assert walks(trip, page, k, up, place, next, t) &&
+        is_the_same_trip(less, trip) &&
+        has_come_to(page, place) == has_come_to(mid, place) + 1 by a_kid_has_come(
+            less,
+            trip,
+            mid,
+            page,
+            k,
+            up,
+            place,
+            c,
+            last,
+            t,
+            next
+        )
+    Some((next, t))
+}
+
+fn bring_list<F: Font>(mut page: Page<F>, mut trip: Trip<F>, k: usize) -> bool
+    needs Alloc
+    requires k < trip.bag.all.len && goes_on(trip, page, k)
+    ensures is_the_same_trip(old(trip), trip)
+    ensures if result {
+        goes_on(trip, page, k + 1) && k < trip.bag.all.len
+    } else {
+        is_half_done(trip, page)
+    }
+{
+    ghost let first = trip
+    let up = trip.bag.all[k].was
+    let place = trip.bag.all[k].now
+    assert page.layout.has(up) by the_next_list_is_there(trip, page, k)
+    var c = first_kid(page, up)
+    open_list(mut trip.bag, k)
+    assert walks(trip, page, k, up, place, c, 0) && is_the_same_trip(first, trip) by a_list_begins(
+        first,
+        trip,
+        page,
+        k,
+        c
+    )
+    var last = 0
+    assert is_to_come(trip, up) == is_to_come(first, up) by it_takes_as_long(first, trip, up)
+    assert has_come_to(page, place) <= is_to_come(trip, up) by a_kid_can_be_copied(
+        trip,
+        page,
+        k,
+        up,
+        place,
+        c,
+        0
+    )
+    while c != 0
+        invariant walks(trip, page, k, up, place, c, last) &&
+            is_the_same_trip(first, trip) &&
+            has_come_to(page, place) <= is_to_come(first, up)
+        decreases is_to_come(first, up) - has_come_to(page, place)
+    {
+        assert has_come_to(page, place) < is_to_come(trip, up) by a_kid_can_be_copied(
+            trip,
+            page,
+            k,
+            up,
+            place,
+            c,
+            last
+        )
+        assert is_to_come(trip, up) == is_to_come(first, up) by it_takes_as_long(first, trip, up)
+        ghost let before = trip
+        ghost let come = has_come_to(page, place)
+        assert come < is_to_come(first, up)
+        let on = bring_kid(mut page, mut trip, k, up, place, c, last)
+        assert is_the_same_trip(first, trip) by it_is_the_same_trip_twice(first, before, trip)
+        let Some((next, t)) = on else { return false }
+        assert has_come_to(page, place) == come + 1
+        c = next
+        last = t
+    }
+    assert goes_on(trip, page, k + 1) && k < trip.bag.all.len by a_list_ends(
+        trip,
+        page,
+        k,
+        up,
+        place,
+        last
+    )
+    true
+}
+
+fn give_back<F: Font>(mut page: Page<F>, trip: Trip<F>)
+    requires 1 <= trip.bag.all.len && is_half_done(trip, page)
+    ensures is_all_unchanged(trip.was, page)
+{
+    ghost let mid = page
+    let root = trip.bag.all[0].now
+    assert root != 0 &&
+        page.layout.has(root) &&
+        page.layout.boxes.order.parent[root] == trip.p by the_root_can_leave(trip, page)
+    take_out(mut page, root)
+    assert is_taken_out(mid, page, trip.p, root)
+    assert trip.was.text.len <= page.text.len by no_place_is_lost(trip, mid, page)
+    assert forall i in 0..page.text.len: page.layout.has(i) == trip.was.layout.has(i) &&
+        (trip.was.layout.has(i) implies is_unchanged(trip.was, page, i)) by everything_is_as_before(
+            trip,
+            mid,
+            page,
+            i
+        )
+}
+
+fn finish<F: Font>(mut page: Page<F>, trip: Trip<F>, s: usize)
+    requires s == trip.s && can_leave(trip) && goes_on(trip, page, trip.bag.all.len)
+    ensures is_brought(trip.was, page, s, trip.p, trip.left, trip.bag.all)
+{
+    ghost let mid = page
+    assert s != 0 &&
+        1 <= trip.bag.all.len &&
+        trip.was.layout.has(s) &&
+        trip.was.layout.boxes.order.parent[s] != trip.p by what_leaves(trip)
+    assert page.layout.has(s) &&
+        page.layout.boxes.order.parent[s] == trip.was.layout.boxes.order.parent[s] by it_can_leave(
+            trip,
+            page,
+            trip.bag.all.len
+        )
+    take_out(mut page, s)
+    assert is_leaving(trip, mid, page) by it_is_leaving(trip, mid, page)
+    assert is_put(
+        page.layout.boxes.order,
+        trip.was.layout.boxes.order,
+        trip.p,
+        trip.left,
+        trip.bag.all[0].now
+    ) by the_root_is_put(trip, mid, page)
+    assert forall e in 0..trip.bag.all.len: is_moved(
+        trip.was,
+        page,
+        s,
+        trip.bag.all,
+        trip.bag.all[e]
+    ) && trip.bag.all[0].was == s by one_is_unloaded(trip, mid, page, e)
+    assert trip.bag.all[0].was == s by one_is_unloaded(trip, mid, page, 0)
+    assert forall i in 0..trip.was.text.len: trip.was.layout.has(i) implies
+        page.layout.has(i) == !is_inside(trip.was.layout.boxes.order.parent, i, s) &&
+            (page.layout.has(i) implies
+                is_where_it_was(
+                    trip.was,
+                    page,
+                    s,
+                    trip.p,
+                    trip.bag.all[0].now,
+                    i
+                )) by one_is_where_it_was(trip, mid, page, i)
+    assert is_brought(trip.was, page, s, trip.p, trip.left, trip.bag.all) by that_is_all(
+        trip.was,
+        page,
+        s,
+        trip.p,
+        trip.left,
+        trip.bag.all
+    )
+}
+
+pub fn bring<F: Font>(mut page: Page<F>, s: usize, p: usize, left: usize) -> Option<Vec<Moved>>
+    needs Alloc
+    requires s != 0 && page.layout.has(s) && page.layout.has(p)
+    requires left == 0 || page.layout.has(left) && page.layout.boxes.order.parent[left] == p
+    requires page.layout.boxes.order.parent[s] != p &&
+        !is_inside(page.layout.boxes.order.parent, p, s)
+    ensures match result {
+        None => is_all_unchanged(old(page), page)
+        Some(all) => is_brought(old(page), page, s, p, left, all)
+    }
+{
+    ghost let was = page
+    let Some(root) = copy_on(mut page, s, p, left) else {
+        assert is_all_unchanged(was, page) by the_same_is_unchanged(was, page)
+        return None
+    }
+    assert root < PLACES
+    var trip = Trip { bag: Luggage.new(s, root), was: was, s: s, p: p, left: left }
+    ghost let first = trip
+    assert can_leave(trip) by it_can_begin(trip)
+    assert goes_on(trip, page, 0) by a_trip_begins(trip, page, root)
+    assert is_the_same_trip(first, trip) by it_is_itself(trip)
+    var k = 0
+    while k < trip.bag.all.len
+        invariant goes_on(trip, page, k) && is_the_same_trip(first, trip) && k <= trip.bag.all.len
+        decreases PLACES - k
+    {
+        assert k < PLACES by trip.bag.all_fit()
+        ghost let before = trip
+        let done = bring_list(mut page, mut trip, k)
+        assert is_the_same_trip(first, trip) by it_is_the_same_trip_twice(first, before, trip)
+        if !done {
+            assert trip.bag.all.len >= 1 by what_a_trip_keeps(first, trip)
+            give_back(mut page, trip)
+            assert identical(trip.was, was) by what_a_trip_keeps(first, trip)
+            return None
+        }
+        k += 1
+    }
+    assert identical(trip.was, was) &&
+        trip.s == s &&
+        trip.p == p &&
+        trip.left == left &&
+        1 <= trip.bag.all.len by what_a_trip_keeps(first, trip)
+    assert can_leave(trip) by it_can_leave_later(first, trip)
+    assert trip.bag.all.len == k
+    finish(mut page, trip, s)
+    Some(move trip.bag.all)
+}
+
+fn main() {}

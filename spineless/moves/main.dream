@@ -1,0 +1,176 @@
+use layout.Layout
+use one_page.{is_done, is_the_same_page, the_same_page_looks_the_same}
+use page.{Page, all_live_on}
+use print.Print
+use random.play
+use rules.{ANY, FILL, Kids, NOTHING, Place, Span, Style, fixed}
+
+fn show(page: Page<Print>, name: str, s: usize)
+    needs Out
+    requires s != 0 && page.layout.has(s)
+{
+    let (w, h) = page.layout.size(s)
+    let (x, y) = page.layout.position(s)
+    Out.println("{name} {w} x {h} at {x}, {y}")
+}
+
+const PAGE: Style = Style {
+    width: Span { least: 400, most: 400, pull: 0 },
+    height: ANY,
+    words: NOTHING,
+    margin: 0,
+    padding: 10,
+    gap: 5,
+    kids: Column,
+    along: Start,
+    across: Start
+}
+
+const HEAD: Style = Style {
+    width: FILL,
+    height: ANY,
+    words: NOTHING,
+    margin: 2,
+    padding: 4,
+    gap: 6,
+    kids: Row,
+    along: End,
+    across: Center
+}
+
+const TEXT: Style = Style {
+    width: FILL,
+    height: ANY,
+    words: NOTHING,
+    margin: 0,
+    padding: 0,
+    gap: 0,
+    kids: Row,
+    along: Start,
+    across: Start
+}
+
+fn icon(size: i32) -> Style
+    requires 0 <= size && size <= 1000
+{
+    Style {
+        width: fixed(size),
+        height: fixed(size),
+        words: NOTHING,
+        margin: 0,
+        padding: 0,
+        gap: 0,
+        kids: Row,
+        along: Start,
+        across: Start
+    }
+}
+
+fn a_print() -> Print
+    needs Alloc
+{
+    Print {
+        words: [[60, 80], [30, 55, 20, 70, 45, 90, 15, 60, 35, 50, 80, 25]],
+        space: 5,
+        line: 16
+    }
+}
+
+struct Parts { head: usize, logo: usize, title: usize, body: usize }
+
+ghost fn holds(layout: Layout, parts: Parts) -> bool {
+    layout.has(parts.head) &&
+        layout.has(parts.logo) &&
+        layout.has(parts.title) &&
+        layout.has(parts.body) &&
+        parts.head != 0 &&
+        parts.logo != 0 &&
+        parts.title != 0 &&
+        parts.body != 0
+}
+
+ghost fn they_live_on(was: Layout, now: Layout, parts: Parts)
+    requires holds(was, parts) && all_live_on(was, now)
+    ensures holds(now, parts)
+{}
+
+fn show_all(mut page: Page<Print>, parts: Parts)
+    needs Out
+    requires holds(page.layout, parts)
+    ensures holds(page.layout, parts)
+{
+    page.relayout()
+    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
+    show(page, "head", parts.head)
+    show(page, "title", parts.title)
+    show(page, "body", parts.body)
+}
+
+fn narrow(mut page: Page<Print>, parts: Parts)
+    needs Out
+    requires holds(page.layout, parts)
+    ensures holds(page.layout, parts)
+{
+    Out.println("a narrow window")
+    page.resize(200, 1000)
+    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
+    show_all(mut page, parts)
+}
+
+fn with_a_larger_logo(mut page: Page<Print>, parts: Parts)
+    needs Out
+    requires holds(page.layout, parts)
+    ensures holds(page.layout, parts)
+{
+    Out.println("a larger logo")
+    page.style(parts.logo, icon(100))
+    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
+    show_all(mut page, parts)
+}
+
+fn with_the_logo_last(mut page: Page<Print>, parts: Parts)
+    needs Out, Alloc
+    requires holds(page.layout, parts)
+{
+    let (logo, title) = (parts.logo, parts.title)
+    if page.layout.parent(logo) != page.layout.parent(title) || logo == title { return }
+    Out.println("the logo last")
+    page.shift(logo, title)
+    assert holds(page.layout, parts) by they_live_on(old(page).layout, page.layout, parts)
+    show_all(mut page, parts)
+}
+
+ghost fn how_it_was_edited_leaves_no_trace(a: Page<Print>, b: Page<Print>, s: usize)
+    requires is_the_same_page(a, b) && is_done(a) && is_done(b) && a.layout.has(s)
+    ensures b.layout.has(s) &&
+        a.layout.width(s) == b.layout.width(s) &&
+        a.layout.height(s) == b.layout.height(s) &&
+        (s != 0 implies a.layout.left(s) == b.layout.left(s) && a.layout.top(s) == b.layout.top(s))
+{
+    the_same_page_looks_the_same(a, b, s)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var page = Page.new(a_print(), PAGE)
+    let Some(head) = page.add(0, 0, HEAD) else { return }
+    let Some(logo) = page.add(head, 0, icon(16)) else { return }
+    let Some(title) = page.add(head, logo, TEXT) else { return }
+    assert page.layout.has(head) && page.layout.has(logo) && page.layout.has(title)
+    let Some(body) = page.add(0, head, TEXT) else { return }
+    let parts = Parts { head: head, logo: logo, title: title, body: body }
+    assert holds(page.layout, parts)
+    page.write(title, 0)
+    assert holds(page.layout, parts)
+    page.write(body, 1)
+    assert holds(page.layout, parts)
+    show_all(mut page, parts)
+    narrow(mut page, parts)
+    with_a_larger_logo(mut page, parts)
+    with_the_logo_last(mut page, parts)
+}
+
+test "a relayout gives what a layout from scratch gives" {
+    play()
+}

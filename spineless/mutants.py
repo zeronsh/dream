@@ -28,6 +28,10 @@ def run(k):
     open(p,"w").write(s.replace(old,new,1))
     r=check(d)
     if r[0]!="refused": r=check(d,"--no-cache")
+    if r[0]=="ACCEPTED":
+        o=subprocess.run([dream,"check","-O","-j","2","--no-cache","--emit=checks","main.dream"],cwd=d,capture_output=True,text=True)
+        left=[l for l in (o.stdout+o.stderr).splitlines() if ".dream:" in l and "random.dream" not in l]
+        if left: r=("LEFT",left[0][:110])
     shutil.rmtree(d); return (name,)+r
 with c.ThreadPoolExecutor(int(os.environ.get("JOBS","4"))) as e: rs=list(e.map(run,cases(listing)))
 shutil.rmtree(warm)

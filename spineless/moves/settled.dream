@@ -1,0 +1,61 @@
+use blocks.{Rule, held, line}
+use level.all_fit
+use marks.Marks
+use rules.{BLOCKS, LIMIT}
+use side.{Side, is_sized, ready}
+use tree.Tree
+
+@folded
+pub ghost fn is_settled<S: Marks>(a: Side<S>, t: Tree) -> bool {
+    ready(a, t) && all_fit(a.size, a.rules) && forall b in 0..a.late.end(): !a.late.has(b)
+}
+
+@folded
+pub ghost fn is_all(t: Tree, rules: [Rule], size: [i32], p: usize, all: i64) -> bool {
+    size.len == 8 * t.owner.len &&
+        p < rules.len &&
+        all_fit(size, rules) &&
+        (rules[p].along implies
+            0 <= all &&
+                all <= 8 * BLOCKS as i64 * LIMIT as i64 &&
+                all == line(t.owner, size, p, t.owner.len))
+}
+
+ghost fn what_is_held_fits(content: i64, rule: Rule)
+    ensures rule.least <= held(content, rule) && held(content, rule) <= rule.most
+{}
+
+ghost fn it_fits<S: Marks>(a: Side<S>, t: Tree, s: usize)
+    requires ready(a, t) && s < t.first.len && forall b in 0..a.late.end(): !a.late.has(b)
+    ensures a.rules[s].least <= a.size[s] && a.size[s] <= a.rules[s].most
+{
+    assert is_sized(a.rules, t.first, a.size, a.up, s)
+    what_is_held_fits(
+        a.rules[s].own + if t.first[s] == 0 { 0 } else { a.up[t.first[s]] },
+        a.rules[s]
+    )
+}
+
+pub ghost fn it_is_settled<S: Marks>(a: Side<S>, t: Tree)
+    requires ready(a, t) && forall b in 0..a.late.end(): !a.late.has(b)
+    ensures is_settled(a, t)
+{
+    assert forall s in 0..t.first.len: a.rules[s].least <= a.size[s] &&
+        a.size[s] <= a.rules[s].most by it_fits(a, t, s)
+}
+
+pub ghost fn the_first_has_it_all<S: Marks>(a: Side<S>, t: Tree, p: usize)
+    requires is_settled(a, t) && p < t.first.len && t.first[p] != 0
+    ensures t.first[p] < a.up.len && is_all(t, a.rules, a.size, p, a.up[t.first[p]])
+{}
+
+pub ghost fn that_is_all(t: Tree, rules: [Rule], size: [i32], p: usize, all: i64)
+    requires is_all(t, rules, size, p, all)
+    ensures all_fit(size, rules) &&
+        size.len == 8 * t.owner.len &&
+        p < rules.len &&
+        (rules[p].along implies
+            0 <= all &&
+                all <= 8 * BLOCKS as i64 * LIMIT as i64 &&
+                all == line(t.owner, size, p, t.owner.len))
+{}

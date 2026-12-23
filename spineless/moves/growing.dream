@@ -1,0 +1,617 @@
+use bunches.{
+    Bunches, carried, chained, stands, fit, is_begun, is_bunch_of, is_crowned, is_member, is_over,
+    is_sound, is_split, stays_in_line, stays_so, where_it_ends, where_the_boxes_end,
+    who_holds_it_is_the_one
+}
+use order.{Order, was_kid}
+use rules.{LIMIT, PLACES}
+use sums.{
+    a_total_is_small, all_small, all_total, between, is_known, is_total, it_has_one_above,
+    it_reaches_further, reach
+}
+
+fn sum_boxes(b: Bunches, o: Order, told: [i32], n: usize, y: usize) -> i64
+    requires fit(b, o) &&
+        told.len == o.count.len &&
+        all_small(told) &&
+        1 <= n &&
+        n < b.up.len &&
+        b.list[n] != usize.MAX &&
+        is_member(b, o, n, y) &&
+        o.index[y] == b.from[n]
+    ensures result == between(b, o, told, n)
+{
+    ghost let p = b.list[n]
+    ghost let first = b.from[n]
+    assert y < o.count.len && is_over(b, o, y)
+    assert b.over[y] == n && b.list[b.over[y]] == o.parent[y]
+    assert first < o.count[p] && o.count[p] < PLACES by o.who_has_a_place_is_there(y)
+    var sum: i64 = 0
+    var at = y
+    while true
+        invariant is_member(b, o, n, at) &&
+            o.parent[at] == p &&
+            first <= o.index[at] &&
+            o.index[at] < o.count[p]
+        invariant sum == reach(o.kid[p], told, o.index[at]) - reach(o.kid[p], told, first)
+        decreases o.count[p] - o.index[at]
+    {
+        assert at < o.count.len && is_over(b, o, at)
+        assert o.kid[p][o.index[at]] == at by o.who_has_a_place_is_there(at)
+        assert 0 <= sum && sum <= PLACES as i64 * LIMIT as i64 by it_reaches_further(
+            o.kid[p],
+            told,
+            first,
+            o.index[at]
+        )
+        sum += told[at] as i64
+        assert sum == reach(o.kid[p], told, o.index[at] + 1) - reach(o.kid[p], told, first)
+        let next = o.after[at]
+        assert next != 0 implies
+            next < o.count.len &&
+                o.holds(next) &&
+                o.index[next] == o.index[at] + 1 &&
+                o.parent[next] == p by who_is_next(o, at)
+        if next == 0 || b.over[next] != n {
+            assert o.index[at] + 1 == b.from[n] + b.many[n] by where_the_boxes_end(b, o, n, at)
+            return sum
+        }
+        assert next < o.count.len && is_over(b, o, next)
+        assert o.index[next] < o.count[p] by o.who_has_a_place_is_there(next)
+        at = next
+    }
+    0
+}
+
+ghost fn who_is_next(o: Order, s: usize)
+    requires s != 0 && o.holds(s)
+    ensures o.after[s] != 0 implies
+        o.after[s] < o.count.len &&
+            o.holds(o.after[s]) &&
+            o.index[o.after[s]] == o.index[s] + 1 &&
+            o.parent[o.after[s]] == o.parent[s]
+{
+    o.who_has_a_place_is_there(s)
+    assert o.index[s] + 1 < o.count[o.parent[s]] implies was_kid(o, o.parent[s], o.index[s] + 1)
+}
+
+fn sum_bunches(b: Bunches, o: Order, told: [i32], total: [i64], n: usize, y: usize) -> i64
+    requires fit(b, o) &&
+        told.len == o.count.len &&
+        all_small(told) &&
+        1 <= n &&
+        n < b.up.len &&
+        b.list[n] != usize.MAX &&
+        is_bunch_of(b, n, y) &&
+        b.from[y] == b.from[n]
+    requires total.len == b.up.len &&
+        forall k in 1..b.up.len: b.list[k] != usize.MAX && k != n && b.up[k] == n implies
+            is_total(b, o, told, total, k)
+    ensures result == between(b, o, told, n)
+{
+    ghost let p = b.list[n]
+    ghost let first = b.from[n]
+    assert carried(b.list, b.level, b.from, b.height, b.many, b.before, b.after, b.up, y)
+    var sum: i64 = 0
+    var at = y
+    while true
+        invariant is_bunch_of(b, n, at) && b.list[at] == p && first <= b.from[at]
+        invariant sum == reach(o.kid[p], told, b.from[at]) - reach(o.kid[p], told, first)
+        decreases PLACES - b.from[at]
+    {
+        assert stands(b.list, b.level, b.from, b.height, b.many, at) &&
+            carried(b.list, b.level, b.from, b.height, b.many, b.before, b.after, b.up, at) &&
+            chained(b.list, b.length, b.level, b.from, b.many, b.before, b.after, at)
+        assert is_total(b, o, told, total, at)
+        assert 0 <= sum && sum <= PLACES as i64 * LIMIT as i64 by it_reaches_further(
+            o.kid[p],
+            told,
+            first,
+            b.from[at]
+        )
+        assert 0 <= total[at] && total[at] <= PLACES as i64 * LIMIT as i64 by it_reaches_further(
+            o.kid[p],
+            told,
+            b.from[at],
+            b.from[at] + b.many[at]
+        )
+        sum += total[at]
+        assert sum == reach(o.kid[p], told, b.from[at] + b.many[at]) - reach(o.kid[p], told, first)
+        let next = b.after[at]
+        if next == 0 || b.up[next] != n {
+            assert b.from[at] + b.many[at] == b.from[n] + b.many[n] by where_it_ends(b, n, at)
+            return sum
+        }
+        assert b.list[next] == p && b.from[next] == b.from[at] + b.many[at] by who_comes_next(b, at)
+        at = next
+    }
+    0
+}
+
+ghost fn who_comes_next(b: Bunches, k: usize)
+    requires is_sound(b) && 1 <= k && k < b.up.len && b.list[k] != usize.MAX && b.after[k] != 0
+    ensures b.after[k] < b.up.len &&
+        b.list[b.after[k]] == b.list[k] &&
+        b.from[b.after[k]] == b.from[k] + b.many[k]
+{
+    assert chained(b.list, b.length, b.level, b.from, b.many, b.before, b.after, k)
+    assert chained(b.list, b.length, b.level, b.from, b.many, b.before, b.after, b.after[k])
+}
+
+ghost fn keeps_its_sum(was: Bunches, now: Bunches, total: [i64], more: [i64], k: usize) -> bool {
+    k < was.up.len &&
+        k < now.up.len &&
+        k < was.many.len &&
+        k < now.many.len &&
+        k < total.len &&
+        k < more.len &&
+        k < PLACES &&
+        now.list[k] == was.list[k] &&
+        now.from[k] == was.from[k] &&
+        now.many[k] == was.many[k] &&
+        more[k] == total[k]
+}
+
+ghost fn totals_stay(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    told: [i32],
+    total: [i64],
+    more: [i64],
+    n: usize
+)
+    requires all_total(was, o, told, total) && more.len == now.up.len
+    requires forall k in 1..now.up.len: now.list[k] != usize.MAX && k != n implies
+        keeps_its_sum(was, now, total, more, k)
+    requires 1 <= n && n < now.up.len && now.list[n] != usize.MAX implies
+        is_total(now, o, told, more, n)
+    ensures all_total(now, o, told, more)
+{
+    assert forall k in 1..now.up.len: now.list[k] != usize.MAX && k != n implies
+        keeps_its_sum(was, now, total, more, k) &&
+            is_total(was, o, told, total, k) &&
+            is_total(now, o, told, more, k)
+}
+
+ghost fn a_spare_one_changes_nothing(was: Bunches, now: Bunches, o: Order, n: usize)
+    requires fit(was, o) &&
+        is_sound(now) &&
+        was.up.len <= now.up.len &&
+        identical(now.over, was.over) &&
+        identical(now.list, was.list) &&
+        identical(now.from, was.from) &&
+        identical(now.height, was.height) &&
+        identical(now.length, was.length) &&
+        (n != 0 implies n < now.up.len && now.list[n] == usize.MAX)
+    requires forall k in 0..was.up.len: k != n implies
+        now.many[k] == was.many[k] && now.level[k] == was.level[k]
+    ensures fit(now, o)
+    ensures forall k in 1..now.up.len: now.list[k] != usize.MAX implies
+        k < was.up.len && k != n && now.many[k] == was.many[k]
+{
+    assert forall k in 1..now.up.len: now.list[k] != usize.MAX implies k < was.up.len
+    assert forall s in 0..o.count.len: is_over(now, o, s) by a_box_fits_beside_a_spare(
+        was,
+        now,
+        o,
+        n,
+        s
+    )
+}
+
+ghost fn a_box_fits_beside_a_spare(was: Bunches, now: Bunches, o: Order, n: usize, s: usize)
+    requires fit(was, o) &&
+        was.up.len <= now.up.len &&
+        identical(now.over, was.over) &&
+        identical(now.list, was.list) &&
+        identical(now.from, was.from) &&
+        identical(now.height, was.height) &&
+        (n != 0 implies n < now.up.len && now.list[n] == usize.MAX) &&
+        s < o.count.len
+    requires forall k in 0..was.up.len: k != n implies
+        now.many[k] == was.many[k] && now.level[k] == was.level[k]
+    ensures is_over(now, o, s)
+{
+    assert is_over(was, o, s)
+}
+
+fn one_more(
+    mut b: Bunches,
+    mut wide: Vec<i64>,
+    mut tall: Vec<i64>,
+    o: Order,
+    x: [i32],
+    y: [i32]
+) -> usize
+    needs Alloc
+    requires is_known(b, o, x, wide) && is_known(b, o, y, tall)
+    ensures is_known(b, o, x, wide) && is_known(b, o, y, tall)
+    ensures result < b.up.len && (result != 0 implies b.list[result] == usize.MAX)
+    ensures old(b).up.len <= b.up.len &&
+        identical(b.over, old(b).over) &&
+        identical(b.list, old(b).list) &&
+        identical(b.height, old(b).height)
+    ensures forall k in 0..old(b).up.len: k != result implies
+        b.up[k] == old(b).up[k] && b.level[k] == old(b).level[k]
+{
+    let n = b.fresh()
+    if wide.len < b.up.len {
+        wide.push(0)
+        tall.push(0)
+    }
+    assert fit(b, o) &&
+        forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+            k < old(b).up.len &&
+                k != n &&
+                b.many[k] == old(b).many[k] by a_spare_one_changes_nothing(old(b), b, o, n)
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+        keeps_its_sum(old(b), b, old(wide), wide, k) && keeps_its_sum(old(b), b, old(tall), tall, k)
+    assert all_total(b, o, x, wide) by totals_stay(old(b), b, o, x, old(wide), wide, 0)
+    assert all_total(b, o, y, tall) by totals_stay(old(b), b, o, y, old(tall), tall, 0)
+    n
+}
+
+fn begin_with(
+    mut b: Bunches,
+    mut wide: Vec<i64>,
+    mut tall: Vec<i64>,
+    o: Order,
+    x: [i32],
+    y: [i32],
+    p: usize,
+    n: usize
+)
+    requires is_known(b, o, x, wide) && is_known(b, o, y, tall)
+    requires p < o.count.len &&
+        b.height[p] == 0 &&
+        1 <= o.count[p] &&
+        1 <= n &&
+        n < b.up.len &&
+        b.list[n] == usize.MAX
+    ensures is_known(b, o, x, wide) &&
+        is_known(b, o, y, tall) &&
+        is_begun(old(b), b, p, n, o.count[p])
+{
+    b.begin(o, p, n)
+    let first = o.head[p]
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX && k != n implies stays_so(old(b), b, k)
+    assert is_member(b, o, n, first) && o.index[first] == 0 by who_starts_a_list(b, o, p, n)
+    wide[n] = sum_boxes(b, o, x, n, first)
+    tall[n] = sum_boxes(b, o, y, n, first)
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX && k != n implies
+        keeps_its_sum(old(b), b, old(wide), wide, k) && keeps_its_sum(old(b), b, old(tall), tall, k)
+    assert all_total(b, o, x, wide) by totals_stay(old(b), b, o, x, old(wide), wide, n)
+    assert all_total(b, o, y, tall) by totals_stay(old(b), b, o, y, old(tall), tall, n)
+}
+
+ghost fn who_starts_a_list(b: Bunches, o: Order, p: usize, n: usize)
+    requires fit(b, o) &&
+        p < o.count.len &&
+        1 <= o.count[p] &&
+        1 <= n &&
+        n < b.up.len &&
+        b.list[n] == p &&
+        b.level[n] == 1 &&
+        b.from[n] == 0 &&
+        b.many[n] == o.count[p] &&
+        b.height[p] == 1
+    ensures is_member(b, o, n, o.head[p]) && o.index[o.head[p]] == 0
+{
+    o.first_is_a_kid(p)
+    assert was_kid(o, p, 0)
+    let s = o.head[p]
+    assert is_over(b, o, s)
+    who_holds_it_is_the_one(b, n, b.over[s], 0)
+}
+
+fn crown_with(
+    mut b: Bunches,
+    mut wide: Vec<i64>,
+    mut tall: Vec<i64>,
+    o: Order,
+    x: [i32],
+    y: [i32],
+    g: usize,
+    n: usize
+)
+    requires is_known(b, o, x, wide) && is_known(b, o, y, tall)
+    requires 1 <= g &&
+        g < b.up.len &&
+        b.list[g] != usize.MAX &&
+        b.up[g] == 0 &&
+        b.level[g] < 64 &&
+        1 <= n &&
+        n < b.up.len &&
+        b.list[n] == usize.MAX
+    ensures is_known(b, o, x, wide) &&
+        is_known(b, o, y, tall) &&
+        is_crowned(old(b), b, g, n) &&
+        identical(b.over, old(b).over)
+{
+    b.crown(g, n)
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX && k != n implies stays_so(old(b), b, k)
+    assert fit(b, o) by it_fits_under_the_crown(old(b), b, o, g, n)
+    assert g < wide.len && g < tall.len
+    wide[n] = wide[g]
+    tall[n] = tall[g]
+    assert is_total(old(b), o, x, old(wide), g) && is_total(old(b), o, y, old(tall), g)
+    assert is_total(b, o, x, wide, n) && is_total(b, o, y, tall, n)
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX && k != n implies
+        keeps_its_sum(old(b), b, old(wide), wide, k) && keeps_its_sum(old(b), b, old(tall), tall, k)
+    assert all_total(b, o, x, wide) by totals_stay(old(b), b, o, x, old(wide), wide, n)
+    assert all_total(b, o, y, tall) by totals_stay(old(b), b, o, y, old(tall), tall, n)
+}
+
+ghost fn it_fits_under_the_crown(was: Bunches, now: Bunches, o: Order, g: usize, n: usize)
+    requires fit(was, o) &&
+        is_sound(now) &&
+        is_crowned(was, now, g, n) &&
+        identical(now.over, was.over)
+    ensures fit(now, o)
+{
+    assert forall s in 0..o.count.len: is_over(now, o, s) by a_box_fits_under_the_crown(
+        was,
+        now,
+        o,
+        g,
+        n,
+        s
+    )
+    assert forall k in 1..now.up.len: now.list[k] != usize.MAX && k != n implies
+        stays_so(was, now, k)
+}
+
+ghost fn a_box_fits_under_the_crown(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    g: usize,
+    n: usize,
+    s: usize
+)
+    requires fit(was, o) &&
+        is_crowned(was, now, g, n) &&
+        identical(now.over, was.over) &&
+        s < o.count.len
+    ensures is_over(now, o, s)
+{
+    assert is_over(was, o, s)
+    let k = was.over[s]
+    if k != n { assert stays_so(was, now, k) }
+    if o.holds(s) && k == 0 && o.parent[s] == was.list[g] {
+        assert stands(was.list, was.level, was.from, was.height, was.many, g)
+    }
+}
+
+fn split_with(
+    mut b: Bunches,
+    mut wide: Vec<i64>,
+    mut tall: Vec<i64>,
+    o: Order,
+    x: [i32],
+    y: [i32],
+    g: usize,
+    at: usize,
+    n: usize
+) -> bool
+    requires is_known(b, o, x, wide) && is_known(b, o, y, tall)
+    requires 1 <= g &&
+        g < b.up.len &&
+        b.list[g] != usize.MAX &&
+        b.up[g] != 0 &&
+        1 <= n &&
+        n < b.up.len &&
+        b.list[n] == usize.MAX
+    requires if b.level[g] == 1 { is_member(b, o, g, at) } else { is_bunch_of(b, g, at) }
+    ensures is_known(b, o, x, wide) && is_known(b, o, y, tall)
+    ensures result implies
+        b.up.len == old(b).up.len &&
+            b.list[g] == old(b).list[g] &&
+            b.up[g] == old(b).up[g] &&
+            b.level[g] == old(b).level[g] &&
+            b.up[g] < b.up.len
+{
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+        is_total(b, o, x, wide, k) && is_total(b, o, y, tall, k)
+    assert forall s in 1..o.count.len: is_member(b, o, g, s) implies
+        o.parent[s] == b.list[g] by who_is_a_member(b, o, g, s)
+    let first = b.split(o, g, at, n)
+    if first == 0 { return false }
+    ghost let cut = b.from[n]
+    assert is_split(old(b), b, g, n, cut)
+    assert carried(
+        old(b).list,
+        old(b).level,
+        old(b).from,
+        old(b).height,
+        old(b).many,
+        old(b).before,
+        old(b).after,
+        old(b).up,
+        g
+    )
+    assert old(b).up[g] != n && old(b).up[g] != g
+    assert stays_in_line(old(b), b, g, n, cut, g)
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX && k != n && k != g implies
+        stays_in_line(old(b), b, g, n, cut, k) &&
+            keeps_its_sum(old(b), b, old(wide), wide, k) &&
+            keeps_its_sum(old(b), b, old(tall), tall, k)
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX && k != n && k != g implies
+        is_total(b, o, x, wide, k) && is_total(b, o, y, tall, k) by two_totals_stay(
+            old(b),
+            b,
+            o,
+            x,
+            y,
+            wide,
+            tall,
+            k
+        )
+    assert b.up[g] != n
+    assert between(old(b), o, x, g) == between(b, o, x, g) + between(b, o, x, n)
+    assert between(old(b), o, y, g) == between(b, o, y, g) + between(b, o, y, n)
+    assert is_total(old(b), o, x, old(wide), g) && is_total(old(b), o, y, old(tall), g)
+    assert b.level[g] == 1 implies is_member(old(b), o, g, first) && o.parent[first] == b.list[n]
+    let (across, down) = if b.level[n] == 1 {
+        assert is_member(b, o, n, first) by who_is_cut_off(b, o, n, first)
+        (sum_boxes(b, o, x, n, first), sum_boxes(b, o, y, n, first))
+    } else {
+        assert stays_in_line(old(b), b, g, n, cut, first) && is_bunch_of(b, n, first)
+        (sum_bunches(b, o, x, wide, n, first), sum_bunches(b, o, y, tall, n, first))
+    }
+    assert 0 <= between(b, o, x, g) &&
+        0 <= between(b, o, x, n) &&
+        0 <= between(b, o, y, g) &&
+        0 <= between(b, o, y, n) by parts_are_no_less(b, o, x, y, g, n)
+    wide[n] = across
+    tall[n] = down
+    assert g != n &&
+        wide[g] == between(b, o, x, g) + across &&
+        tall[g] == between(b, o, y, g) + down
+    wide[g] -= across
+    tall[g] -= down
+    assert is_total(b, o, x, wide, n) && is_total(b, o, x, wide, g)
+    assert is_total(b, o, y, tall, n) && is_total(b, o, y, tall, g)
+    assert forall k in 1..b.up.len: b.list[k] != usize.MAX implies
+        is_total(b, o, x, wide, k) && is_total(b, o, y, tall, k)
+    true
+}
+
+ghost fn parts_are_no_less(b: Bunches, o: Order, x: [i32], y: [i32], g: usize, n: usize)
+    requires fit(b, o) &&
+        all_small(x) &&
+        all_small(y) &&
+        1 <= g &&
+        g < b.up.len &&
+        1 <= n &&
+        n < b.up.len &&
+        b.list[g] != usize.MAX &&
+        b.list[n] != usize.MAX
+    ensures 0 <= between(b, o, x, g) &&
+        0 <= between(b, o, x, n) &&
+        0 <= between(b, o, y, g) &&
+        0 <= between(b, o, y, n)
+{
+    assert stands(b.list, b.level, b.from, b.height, b.many, g) &&
+        stands(b.list, b.level, b.from, b.height, b.many, n)
+    a_total_is_small(b, o, x, g)
+    a_total_is_small(b, o, x, n)
+    a_total_is_small(b, o, y, g)
+    a_total_is_small(b, o, y, n)
+}
+
+ghost fn who_is_a_member(b: Bunches, o: Order, g: usize, s: usize)
+    requires fit(b, o) && g != 0 && is_member(b, o, g, s)
+    ensures o.parent[s] == b.list[g]
+{
+    assert s < o.count.len && is_over(b, o, s)
+}
+
+ghost fn two_totals_stay(
+    was: Bunches,
+    now: Bunches,
+    o: Order,
+    x: [i32],
+    y: [i32],
+    wide: [i64],
+    tall: [i64],
+    k: usize
+)
+    requires keeps_its_sum(was, now, wide, wide, k) &&
+        keeps_its_sum(was, now, tall, tall, k) &&
+        is_total(was, o, x, wide, k) &&
+        is_total(was, o, y, tall, k)
+    ensures is_total(now, o, x, wide, k) && is_total(now, o, y, tall, k)
+{}
+
+ghost fn who_is_cut_off(b: Bunches, o: Order, n: usize, s: usize)
+    requires fit(b, o) &&
+        1 <= n &&
+        n < b.up.len &&
+        b.list[n] != usize.MAX &&
+        b.level[n] == 1 &&
+        s != 0 &&
+        o.holds(s) &&
+        o.parent[s] == b.list[n] &&
+        o.index[s] == b.from[n]
+    ensures is_member(b, o, n, s)
+{
+    assert is_over(b, o, s)
+    assert stands(b.list, b.level, b.from, b.height, b.many, n)
+    who_holds_it_is_the_one(b, n, b.over[s], o.index[s])
+}
+
+fn has_one_above(
+    mut b: Bunches,
+    mut wide: Vec<i64>,
+    mut tall: Vec<i64>,
+    o: Order,
+    x: [i32],
+    y: [i32],
+    g: usize,
+    at: usize
+) -> bool
+    needs Alloc
+    requires is_known(b, o, x, wide) && is_known(b, o, y, tall)
+    requires 1 <= g && g < b.up.len && b.list[g] != usize.MAX && b.level[g] < 64
+    requires if b.level[g] == 1 { is_member(b, o, g, at) } else { is_bunch_of(b, g, at) }
+    ensures is_known(b, o, x, wide) && is_known(b, o, y, tall)
+    ensures g < b.up.len && b.list[g] == old(b).list[g] && b.level[g] == old(b).level[g]
+    ensures if b.level[g] == 1 { is_member(b, o, g, at) } else { is_bunch_of(b, g, at) }
+    ensures result implies b.up[g] != 0
+{
+    if b.up[g] != 0 { return true }
+    let top = one_more(mut b, mut wide, mut tall, o, x, y)
+    if top == 0 { return false }
+    assert g != top && b.list[g] != usize.MAX && b.up[g] == 0 && b.level[g] == old(b).level[g]
+    ghost let mid = b
+    crown_with(mut b, mut wide, mut tall, o, x, y, g, top)
+    assert stays_so(mid, b, g) && b.up[g] == top
+    assert b.level[g] != 1 implies at != top && at != g && stays_so(mid, b, at) && b.up[at] == g
+    true
+}
+
+pub fn make_room(
+    mut b: Bunches,
+    mut wide: Vec<i64>,
+    mut tall: Vec<i64>,
+    o: Order,
+    x: [i32],
+    y: [i32],
+    p: usize,
+    s: usize
+)
+    needs Alloc
+    requires is_known(b, o, x, wide) && is_known(b, o, y, tall)
+    requires s != 0 && o.holds(s) && o.parent[s] == p
+    ensures is_known(b, o, x, wide) && is_known(b, o, y, tall)
+{
+    assert is_over(b, o, s) && 1 <= o.count[p] by o.who_has_a_place_is_there(s)
+    if b.over[s] == 0 {
+        if o.count[p] <= 8 { return }
+        let n = one_more(mut b, mut wide, mut tall, o, x, y)
+        if n == 0 { return }
+        begin_with(mut b, mut wide, mut tall, o, x, y, p, n)
+    }
+    assert is_over(b, o, s)
+    var g = b.over[s]
+    var at = s
+    for level in 1..64
+        invariant is_known(b, o, x, wide) && is_known(b, o, y, tall)
+        invariant 1 <= g && g < b.up.len && b.list[g] == p && b.level[g] == level
+        invariant if level == 1 { is_member(b, o, g, at) } else { is_bunch_of(b, g, at) }
+    {
+        if b.members[g] <= 8 { return }
+        if !has_one_above(mut b, mut wide, mut tall, o, x, y, g, at) { return }
+        let n = one_more(mut b, mut wide, mut tall, o, x, y)
+        assert b.up[g] != 0 &&
+            b.list[g] == p &&
+            b.level[g] == level &&
+            if level == 1 { is_member(b, o, g, at) } else { is_bunch_of(b, g, at) }
+        if n == 0 || !split_with(mut b, mut wide, mut tall, o, x, y, g, at, n) { return }
+        assert b.list[b.up[g]] == p && b.level[b.up[g]] == b.level[g] + 1 by it_has_one_above(b, g)
+        at = g
+        g = b.up[g]
+    }
+}

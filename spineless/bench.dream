@@ -15,7 +15,7 @@ fn block(w: i32, h: i32) -> Style
 }
 
 const LABEL: Style = Style { width: FILL, height: Span { least: 20, most: 20, pull: 0 }, words: NOTHING, margin: 0, padding: 0, gap: 0, kids: Row, along: Start, across: Start }
-struct Tree { layout: Layout, list: usize, leaf: usize, all: Vec<usize> }
+struct Tree { last: usize, layout: Layout, list: usize, leaf: usize, all: Vec<usize> }
 
 fn wide(n: usize, kid: Style, holder: Style) -> Option<Tree>
     needs Alloc
@@ -33,7 +33,7 @@ fn wide(n: usize, kid: Style, holder: Style) -> Option<Tree>
         all.push(next)
         if all.len == n / 2 + 1 { leaf = next }
     }
-    Some(Tree { layout: move l, list: list, leaf: leaf, all: move all })
+    Some(Tree { last: all[all.len - 1], layout: move l, list: list, leaf: leaf, all: move all })
 }
 
 fn deep(n: usize) -> Option<Tree>
@@ -49,7 +49,7 @@ fn deep(n: usize) -> Option<Tree>
         at = l.add(at, 0, ROW)?
     }
     let leaf = l.add(at, 0, block(10, 10))?
-    Some(Tree { layout: move l, list: at, leaf: leaf, all: [leaf] })
+    Some(Tree { last: 0, layout: move l, list: at, leaf: leaf, all: [leaf] })
 }
 
 fn bushy(n: usize) -> Option<Tree>
@@ -85,7 +85,7 @@ fn bushy(n: usize) -> Option<Tree>
         leaves.push(all[i])
     }
     let up = l.parent(leaf)
-    Some(Tree { layout: move l, list: up, leaf: leaf, all: move leaves })
+    Some(Tree { last: 0, layout: move l, list: up, leaf: leaf, all: move leaves })
 }
 
 fn page(n: usize) -> Option<Tree>
@@ -113,7 +113,7 @@ fn page(n: usize) -> Option<Tree>
         assume l.has(0)
     }
     if all.len == 0 { return None }
-    Some(Tree { layout: move l, list: 0, leaf: all[all.len / 2], all: move all })
+    Some(Tree { last: 0, layout: move l, list: 0, leaf: all[all.len / 2], all: move all })
 }
 
 fn number(args: [str], k: usize) -> usize {
@@ -164,6 +164,12 @@ fn steps(op: str, mut t: Tree, times: usize) -> i64
                 t.layout.relayout()
                 assume s != 0 && t.layout.has(s)
                 t.layout.remove(s)
+                t.layout.relayout()
+            }
+            "shift" => {
+                let front = i % 2 == 0
+                assume t.last != leaf && t.layout.has(t.last) && t.layout.boxes.order.parent[t.last] == t.layout.boxes.order.parent[leaf]
+                t.layout.shift(leaf, if front { t.last } else { 0 })
                 t.layout.relayout()
             }
             "insert" => {

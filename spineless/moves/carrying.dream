@@ -1,0 +1,847 @@
+use grafting.{
+    a_kid_is_inside_too, is_grafted, is_new, it_stays_grafted, lived, who_is_new_hangs_on_a_new_one,
+    who_lived_lives, who_was_there_is_there
+}
+use living.{came_in, is_inside, kept_in}
+use luggage.{Luggage, Moved}
+use order.Order
+use page.{Font, Page, is_a_copy, is_untouched}
+use rules.{PLACES, lives}
+
+pub ghost fn is_kid_of(was: Order, now: Order, up: Moved, kid: Moved, i: usize) -> bool {
+    kid.was != 0 &&
+        kid.now != 0 &&
+        lived(was, kid.was) &&
+        lived(now, kid.now) &&
+        was.parent[kid.was] == up.was &&
+        now.parent[kid.now] == up.now &&
+        was.index[kid.was] == i &&
+        now.index[kid.now] == i
+}
+
+pub ghost fn first_kids(was: Order, now: Order, all: [Moved], up: Moved, many: usize) -> bool {
+    up.kids + many <= all.len && forall i in 0..many: is_kid_of(was, now, up, all[up.kids + i], i)
+}
+
+pub ghost fn has_its_kids(was: Order, now: Order, all: [Moved], up: Moved) -> bool {
+    lived(was, up.was) &&
+        lived(now, up.now) &&
+        now.count[up.now] == was.count[up.was] &&
+        first_kids(was, now, all, up, was.count[up.was])
+}
+
+pub ghost fn stands<F: Font>(was: Page<F>, now: Page<F>, s: usize, m: Moved) -> bool {
+    m.was != 0 &&
+        m.now != 0 &&
+        lived(was.layout.boxes.order, m.was) &&
+        is_inside(was.layout.boxes.order.parent, m.was, s) &&
+        is_new(now.layout.boxes.order, was.layout.boxes.order, m.now) &&
+        is_a_copy(was, now, m.was, m.now)
+}
+
+ghost fn hangs_below(was: Order, bag: Luggage, e: usize, k: usize, j: usize) -> bool {
+    e < min(bag.all.len, PLACES) && lived(was, bag.all[e].was) && {
+        let u = bag.under[e]
+        u <= k &&
+            u < bag.all.len &&
+            was.parent[bag.all[e].was] == bag.all[u].was &&
+            (u == k implies was.index[bag.all[e].was] < j)
+    }
+}
+
+ghost fn has_so_many(now: Order, m: Moved, many: usize) -> bool {
+    lived(now, m.now) && now.count[m.now] == many
+}
+
+@folded
+pub ghost fn others_stay<F: Font>(was: Page<F>, now: Page<F>) -> bool {
+    forall i in 0..was.text.len: was.layout.has(i) implies is_untouched(was, now, i)
+}
+
+@folded
+pub ghost fn all_stand<F: Font>(was: Page<F>, now: Page<F>, s: usize, all: [Moved]) -> bool {
+    forall e in 0..all.len: stands(was, now, s, all[e])
+}
+
+@folded
+pub ghost fn all_full(was: Order, now: Order, all: [Moved], k: usize) -> bool {
+    k <= all.len && forall e in 0..k: has_its_kids(was, now, all, all[e])
+}
+
+@folded
+pub ghost fn all_counted(now: Order, all: [Moved], k: usize, j: usize) -> bool {
+    forall e in k..all.len: has_so_many(now, all[e], if e == k { j } else { 0 })
+}
+
+@folded
+pub ghost fn all_hang(was: Order, bag: Luggage, s: usize, k: usize, j: usize) -> bool {
+    1 <= bag.all.len &&
+        bag.all[0].was == s &&
+        forall e in 1..bag.all.len: hangs_below(was, bag, e, k, j)
+}
+
+@folded
+pub ghost fn is_filling(was: Order, now: Order, all: [Moved], k: usize, j: usize) -> bool {
+    k < all.len && all[k].kids + j == all.len && first_kids(was, now, all, all[k], j)
+}
+
+@folded
+pub ghost fn has_come(now: Order, mid: Order, up: usize, left: usize, t: usize) -> bool {
+    came_in(now, mid, up, left, t) && !lived(mid, t) && lived(now, t)
+}
+
+@folded
+pub ghost fn is_one_more(less: Luggage, bag: Luggage, c: usize, t: usize, k: usize) -> bool {
+    bag.all.len == less.all.len + 1 &&
+        less.all.len < PLACES &&
+        bag.all[less.all.len].was == c &&
+        bag.all[less.all.len].now == t &&
+        bag.under[less.all.len] == k &&
+        forall e in 0..less.all.len: identical(bag.all[e], less.all[e]) &&
+            bag.under[e] == less.under[e]
+}
+
+pub fn open_list(mut bag: Luggage, k: usize)
+    requires k < bag.all.len
+    ensures is_opened(old(bag), bag, k)
+{
+    bag.open(k)
+}
+
+pub fn pack_next(mut bag: Luggage, c: usize, t: usize, k: usize)
+    needs Alloc
+    requires c < PLACES && t < PLACES
+    requires forall e in 0..bag.all.len: bag.all[e].was != c && bag.all[e].now != t
+    ensures is_one_more(old(bag), bag, c, t, k)
+{
+    bag.pack(c, t, k)
+    assert bag.all.len <= PLACES by bag.all_fit()
+}
+
+pub ghost fn all_others_stay<F: Font>(was: Page<F>, now: Page<F>)
+    requires forall i in 0..was.text.len: was.layout.has(i) implies is_untouched(was, now, i)
+    ensures others_stay(was, now)
+{}
+
+pub ghost fn it_has_come(now: Order, mid: Order, up: usize, left: usize, t: usize)
+    requires came_in(now, mid, up, left, t) && !lived(mid, t) && lived(now, t)
+    ensures has_come(now, mid, up, left, t)
+{}
+
+pub ghost fn it_was_there(now: Order, mid: Order, up: usize, left: usize, t: usize, i: usize)
+    requires has_come(now, mid, up, left, t) && lived(mid, i)
+    ensures lived(now, i) && kept_in(now, mid, up, t, i)
+{
+    who_was_there_is_there(now, mid, up, left, t, i)
+}
+
+pub ghost fn nobody_is_packed_twice(
+    was: Order,
+    bag: Luggage,
+    s: usize,
+    k: usize,
+    j: usize,
+    c: usize
+)
+    requires all_hang(was, bag, s, k, j) &&
+        k < bag.all.len &&
+        lived(was, bag.all[k].was) &&
+        is_inside(was.parent, bag.all[k].was, s) &&
+        lived(was, c) &&
+        c != 0 &&
+        was.parent[c] == bag.all[k].was &&
+        was.index[c] == j
+    ensures forall e in 0..bag.all.len: bag.all[e].was != c
+{
+    assert c != s by a_kid_is_inside_too(was, c, s)
+    bag.all_fit()
+    assert forall u in 0..k: bag.all[u].was != bag.all[k].was by bag.is_no_other(u, k)
+    assert forall e in 1..bag.all.len: bag.all[e].was == c implies
+        hangs_below(was, bag, e, k, j) && bag.under[e] != k
+}
+
+pub ghost fn it_is_there<F: Font>(page: Page<F>, i: usize)
+    ensures lived(page.layout.boxes.order, i) == page.layout.has(i)
+    ensures page.layout.has(i) implies i < page.text.len
+{}
+
+pub ghost fn it_stays<F: Font>(was: Page<F>, now: Page<F>, i: usize)
+    requires others_stay(was, now) && lived(was.layout.boxes.order, i)
+    ensures is_untouched(was, now, i)
+{
+    it_is_there(was, i)
+    assert was.layout.has(i) && i < was.text.len
+}
+
+ghost fn one_stays_untouched<F: Font>(was: Page<F>, mid: Page<F>, now: Page<F>, i: usize)
+    requires is_untouched(was, mid, i) && lived(mid.layout.boxes.order, i) && others_stay(mid, now)
+    ensures is_untouched(was, now, i)
+{
+    it_stays(mid, now, i)
+}
+
+pub ghost fn others_stay_on<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    p: usize,
+    left: usize,
+    root: usize
+)
+    requires others_stay(was, mid) &&
+        others_stay(mid, now) &&
+        is_grafted(mid.layout.boxes.order, was.layout.boxes.order, p, left, root)
+    ensures others_stay(was, now)
+{
+    assert forall i in 0..was.text.len: was.layout.has(i) implies
+        lived(mid.layout.boxes.order, i) by who_lived_lives(
+            mid.layout.boxes.order,
+            was.layout.boxes.order,
+            p,
+            left,
+            root,
+            i
+        )
+    assert forall i in 0..was.text.len: was.layout.has(i) implies
+        is_untouched(was, now, i) by one_stays_untouched(was, mid, now, i)
+}
+
+ghost fn one_stands_on<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    s: usize,
+    m: Moved,
+    up: usize,
+    left: usize,
+    t: usize
+)
+    requires stands(was, mid, s, m) &&
+        others_stay(mid, now) &&
+        has_come(now.layout.boxes.order, mid.layout.boxes.order, up, left, t)
+    ensures stands(was, now, s, m)
+{
+    it_was_there(now.layout.boxes.order, mid.layout.boxes.order, up, left, t, m.now)
+    it_stays(mid, now, m.now)
+}
+
+ghost fn a_copy_stands<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    s: usize,
+    p: usize,
+    left: usize,
+    root: usize,
+    m: Moved
+)
+    requires others_stay(was, mid) &&
+        is_grafted(mid.layout.boxes.order, was.layout.boxes.order, p, left, root) &&
+        m.was != 0 &&
+        was.layout.has(m.was) &&
+        is_inside(was.layout.boxes.order.parent, was.layout.boxes.order.parent[m.was], s) &&
+        !lived(mid.layout.boxes.order, m.now) &&
+        lived(now.layout.boxes.order, m.now) &&
+        is_a_copy(mid, now, m.was, m.now)
+    ensures stands(was, now, s, m)
+{
+    a_kid_is_inside_too(was.layout.boxes.order, m.was, s)
+    assert lived(mid.layout.boxes.order, 0) by who_lived_lives(
+        mid.layout.boxes.order,
+        was.layout.boxes.order,
+        p,
+        left,
+        root,
+        0
+    )
+    assert is_untouched(was, mid, m.was) by it_stays(was, mid, m.was)
+    assert lived(was.layout.boxes.order, m.now) implies
+        lived(mid.layout.boxes.order, m.now) by who_lived_lives(
+            mid.layout.boxes.order,
+            was.layout.boxes.order,
+            p,
+            left,
+            root,
+            m.now
+        )
+}
+
+pub ghost fn all_stand_on<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    less: Luggage,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    root: usize,
+    k: usize,
+    c: usize,
+    last: usize,
+    t: usize
+)
+    requires all_stand(was, mid, s, less.all) &&
+        others_stay(was, mid) &&
+        others_stay(mid, now) &&
+        is_grafted(mid.layout.boxes.order, was.layout.boxes.order, p, left, root) &&
+        is_one_more(less, bag, c, t, k) &&
+        k < less.all.len &&
+        has_come(now.layout.boxes.order, mid.layout.boxes.order, less.all[k].now, last, t)
+    requires c != 0 &&
+        was.layout.has(c) &&
+        was.layout.boxes.order.parent[c] == less.all[k].was &&
+        is_a_copy(mid, now, c, t)
+    ensures all_stand(was, now, s, bag.all)
+{
+    assert stands(was, mid, s, less.all[k])
+    assert stands(was, now, s, bag.all[less.all.len]) by a_copy_stands(
+        was,
+        mid,
+        now,
+        s,
+        p,
+        left,
+        root,
+        bag.all[less.all.len]
+    )
+    assert forall e in 0..less.all.len: identical(bag.all[e], less.all[e])
+    assert forall e in 0..less.all.len: stands(was, now, s, less.all[e]) by one_stands_on(
+        was,
+        mid,
+        now,
+        s,
+        less.all[e],
+        less.all[k].now,
+        last,
+        t
+    )
+}
+
+ghost fn one_is_kid_still(
+    was: Order,
+    mid: Order,
+    now: Order,
+    up: Moved,
+    kid: Moved,
+    i: usize,
+    p: usize,
+    left: usize,
+    t: usize
+)
+    requires is_kid_of(was, mid, up, kid, i) &&
+        has_come(now, mid, p, left, t) &&
+        (up.now == p implies i < now.index[t])
+    ensures is_kid_of(was, now, up, kid, i)
+{
+    it_was_there(now, mid, p, left, t, kid.now)
+}
+
+ghost fn one_is_full_still(
+    was: Order,
+    mid: Order,
+    now: Order,
+    all: [Moved],
+    more: [Moved],
+    up: Moved,
+    p: usize,
+    left: usize,
+    t: usize
+)
+    requires has_its_kids(was, mid, all, up) &&
+        has_come(now, mid, p, left, t) &&
+        up.now != p &&
+        all.len <= more.len &&
+        forall i in 0..all.len: identical(more[i], all[i])
+    ensures has_its_kids(was, now, more, up)
+{
+    it_was_there(now, mid, p, left, t, up.now)
+    assert forall i in 0..was.count[up.was]: is_kid_of(
+        was,
+        now,
+        up,
+        more[up.kids + i],
+        i
+    ) by one_is_kid_still(was, mid, now, up, all[up.kids + i], i, p, left, t)
+}
+
+pub ghost fn all_full_still(
+    was: Order,
+    mid: Order,
+    now: Order,
+    less: Luggage,
+    bag: Luggage,
+    k: usize,
+    c: usize,
+    last: usize,
+    t: usize
+)
+    requires all_full(was, mid, less.all, k) &&
+        k < less.all.len &&
+        has_come(now, mid, less.all[k].now, last, t) &&
+        is_one_more(less, bag, c, t, k)
+    ensures all_full(was, now, bag.all, k)
+{
+    assert forall e in 0..k: less.all[e].now != less.all[k].now by less.is_no_other(e, k)
+    assert forall e in 0..k: has_its_kids(was, now, bag.all, bag.all[e]) by one_is_full_still(
+        was,
+        mid,
+        now,
+        less.all,
+        bag.all,
+        less.all[e],
+        less.all[k].now,
+        last,
+        t
+    )
+}
+
+ghost fn one_is_counted_still(
+    mid: Order,
+    now: Order,
+    bag: Luggage,
+    k: usize,
+    j: usize,
+    left: usize,
+    t: usize,
+    e: usize
+)
+    requires k < bag.all.len &&
+        k <= e &&
+        e < bag.all.len &&
+        has_so_many(mid, bag.all[e], if e == k { j } else { 0 }) &&
+        has_come(now, mid, bag.all[k].now, left, t)
+    ensures has_so_many(now, bag.all[e], if e == k { j + 1 } else { 0 })
+{
+    it_was_there(now, mid, bag.all[k].now, left, t, bag.all[e].now)
+    if e != k { bag.is_no_other(e, k) }
+}
+
+pub ghost fn all_counted_still(
+    mid: Order,
+    now: Order,
+    less: Luggage,
+    bag: Luggage,
+    k: usize,
+    j: usize,
+    c: usize,
+    last: usize,
+    t: usize
+)
+    requires all_counted(mid, less.all, k, j) &&
+        k < less.all.len &&
+        has_come(now, mid, less.all[k].now, last, t) &&
+        is_one_more(less, bag, c, t, k)
+    ensures all_counted(now, bag.all, k, j + 1)
+{
+    assert has_so_many(now, bag.all[less.all.len], 0)
+    assert forall e in k..less.all.len: has_so_many(
+        now,
+        less.all[e],
+        if e == k { j + 1 } else { 0 }
+    ) by one_is_counted_still(mid, now, less, k, j, last, t, e)
+    assert forall e in k..less.all.len: identical(bag.all[e], less.all[e])
+}
+
+ghost fn one_hangs_still(
+    was: Order,
+    less: Luggage,
+    bag: Luggage,
+    k: usize,
+    j: usize,
+    c: usize,
+    t: usize,
+    e: usize
+)
+    requires e < less.all.len &&
+        j < PLACES &&
+        hangs_below(was, less, e, k, j) &&
+        is_one_more(less, bag, c, t, k)
+    ensures hangs_below(was, bag, e, k, j + 1)
+{
+    assert identical(bag.all[e], less.all[e]) &&
+        identical(bag.all[less.under[e]], less.all[less.under[e]])
+}
+
+pub ghost fn all_hang_still(
+    was: Order,
+    less: Luggage,
+    bag: Luggage,
+    s: usize,
+    k: usize,
+    j: usize,
+    c: usize,
+    t: usize
+)
+    requires all_hang(was, less, s, k, j) &&
+        j < PLACES &&
+        k < less.all.len &&
+        is_one_more(less, bag, c, t, k) &&
+        lived(was, c) &&
+        was.parent[c] == less.all[k].was &&
+        was.index[c] == j
+    ensures all_hang(was, bag, s, k, j + 1)
+{
+    assert identical(bag.all[k], less.all[k]) && identical(bag.all[0], less.all[0])
+    assert hangs_below(was, bag, less.all.len, k, j + 1)
+    assert forall e in 1..less.all.len: hangs_below(was, bag, e, k, j + 1) by one_hangs_still(
+        was,
+        less,
+        bag,
+        k,
+        j,
+        c,
+        t,
+        e
+    )
+}
+
+pub ghost fn it_is_filled_further(
+    was: Order,
+    mid: Order,
+    now: Order,
+    less: Luggage,
+    bag: Luggage,
+    k: usize,
+    j: usize,
+    c: usize,
+    last: usize,
+    t: usize
+)
+    requires is_filling(was, mid, less.all, k, j) &&
+        k < less.all.len &&
+        has_come(now, mid, less.all[k].now, last, t) &&
+        is_one_more(less, bag, c, t, k)
+    requires c != 0 &&
+        t != 0 &&
+        lived(was, c) &&
+        was.parent[c] == less.all[k].was &&
+        was.index[c] == j &&
+        now.index[t] == j
+    ensures is_filling(was, now, bag.all, k, j + 1)
+{
+    let up = less.all[k]
+    assert identical(bag.all[k], up)
+    assert is_kid_of(was, now, up, bag.all[up.kids + j], j)
+    assert forall i in 0..j: is_kid_of(was, now, up, less.all[up.kids + i], i) by one_is_kid_still(
+        was,
+        mid,
+        now,
+        up,
+        less.all[up.kids + i],
+        i,
+        up.now,
+        last,
+        t
+    )
+    assert forall i in 0..j: identical(bag.all[up.kids + i], less.all[up.kids + i])
+}
+
+pub ghost fn who_stands_is_new<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    s: usize,
+    all: [Moved],
+    k: usize
+)
+    requires all_stand(was, now, s, all) && k < all.len
+    ensures stands(was, now, s, all[k])
+{}
+
+pub ghost fn the_first_stays(less: Luggage, bag: Luggage, c: usize, t: usize, k: usize)
+    requires is_one_more(less, bag, c, t, k) && 1 <= less.all.len && k < less.all.len
+    ensures bag.all.len == less.all.len + 1 &&
+        identical(bag.all[0], less.all[0]) &&
+        identical(bag.all[k], less.all[k])
+{}
+
+pub ghost fn it_is_grafted_further(
+    was: Order,
+    mid: Order,
+    now: Order,
+    p: usize,
+    left: usize,
+    root: usize,
+    up: usize,
+    last: usize,
+    t: usize
+)
+    requires is_grafted(mid, was, p, left, root) &&
+        has_come(now, mid, up, last, t) &&
+        is_new(mid, was, up)
+    ensures is_grafted(now, was, p, left, root)
+{
+    it_stays_grafted(now, mid, was, p, left, root, up, last, t)
+}
+
+pub ghost fn the_first_stands<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    root: usize
+)
+    requires s != 0 &&
+        root != 0 &&
+        was.layout.has(s) &&
+        bag.all.len == 1 &&
+        bag.all[0].was == s &&
+        bag.all[0].now == root &&
+        has_come(now.layout.boxes.order, was.layout.boxes.order, p, left, root) &&
+        is_a_copy(was, now, s, root)
+    ensures all_stand(was, now, s, bag.all) &&
+        all_full(was.layout.boxes.order, now.layout.boxes.order, bag.all, 0) &&
+        all_counted(now.layout.boxes.order, bag.all, 0, 0) &&
+        all_hang(was.layout.boxes.order, bag, s, 0, 0)
+{
+    it_is_there(was, s)
+    assert is_inside(was.layout.boxes.order.parent, s, s)
+    assert stands(was, now, s, bag.all[0])
+    assert has_so_many(now.layout.boxes.order, bag.all[0], 0)
+}
+
+@folded
+pub ghost fn is_opened(less: Luggage, bag: Luggage, k: usize) -> bool {
+    k < less.all.len &&
+        bag.all.len == less.all.len &&
+        bag.all[k].kids == bag.all.len &&
+        identical(bag.under, less.under) &&
+        forall e in 0..bag.all.len: bag.all[e].was == less.all[e].was &&
+            bag.all[e].now == less.all[e].now &&
+            (e != k implies identical(bag.all[e], less.all[e]))
+}
+
+pub ghost fn who_was_opened_stays(less: Luggage, bag: Luggage, k: usize)
+    requires is_opened(less, bag, k) && 1 <= less.all.len
+    ensures bag.all.len == less.all.len &&
+        k < bag.all.len &&
+        bag.all[0].now == less.all[0].now &&
+        bag.all[0].was == less.all[0].was &&
+        bag.all[k].was == less.all[k].was &&
+        bag.all[k].now == less.all[k].now
+{}
+
+ghost fn one_is_full_when_opened(
+    was: Order,
+    now: Order,
+    less: Luggage,
+    bag: Luggage,
+    k: usize,
+    e: usize
+)
+    requires is_opened(less, bag, k) && e < k && has_its_kids(was, now, less.all, less.all[e])
+    ensures has_its_kids(was, now, bag.all, bag.all[e])
+{
+    let up = less.all[e]
+    assert identical(bag.all[e], up)
+    assert forall i in 0..was.count[up.was]: is_kid_of(was, now, up, less.all[up.kids + i], i) &&
+        is_kid_of(was, now, up, bag.all[up.kids + i], i)
+}
+
+ghost fn one_hangs_when_opened(was: Order, less: Luggage, bag: Luggage, k: usize, e: usize)
+    requires is_opened(less, bag, k) && e < less.all.len && hangs_below(was, less, e, k, 0)
+    ensures hangs_below(was, bag, e, k, 0)
+{
+    let u = less.under[e]
+    assert bag.all[e].was == less.all[e].was && bag.all[u].was == less.all[u].was
+}
+
+pub ghost fn all_stays_when_opened<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    less: Luggage,
+    bag: Luggage,
+    s: usize,
+    k: usize
+)
+    requires is_opened(less, bag, k) &&
+        all_stand(was, now, s, less.all) &&
+        all_full(was.layout.boxes.order, now.layout.boxes.order, less.all, k) &&
+        all_counted(now.layout.boxes.order, less.all, k, 0) &&
+        all_hang(was.layout.boxes.order, less, s, k, 0)
+    ensures all_stand(was, now, s, bag.all) &&
+        all_full(was.layout.boxes.order, now.layout.boxes.order, bag.all, k) &&
+        all_counted(now.layout.boxes.order, bag.all, k, 0) &&
+        all_hang(was.layout.boxes.order, bag, s, k, 0) &&
+        is_filling(was.layout.boxes.order, now.layout.boxes.order, bag.all, k, 0)
+{
+    let old = was.layout.boxes.order
+    let new = now.layout.boxes.order
+    assert forall e in 0..bag.all.len: stands(was, now, s, less.all[e]) &&
+        bag.all[e].was == less.all[e].was &&
+        bag.all[e].now == less.all[e].now &&
+        stands(was, now, s, bag.all[e])
+    assert forall e in 0..k: has_its_kids(old, new, less.all, less.all[e])
+    assert forall e in 0..k: has_its_kids(old, new, bag.all, bag.all[e]) by one_is_full_when_opened(
+        old,
+        new,
+        less,
+        bag,
+        k,
+        e
+    )
+    assert forall e in k..bag.all.len: has_so_many(new, less.all[e], 0) &&
+        has_so_many(new, bag.all[e], 0)
+    assert forall e in 1..bag.all.len: hangs_below(old, bag, e, k, 0) by one_hangs_when_opened(
+        old,
+        less,
+        bag,
+        k,
+        e
+    )
+}
+
+pub ghost fn all_is_filled(was: Order, now: Order, bag: Luggage, s: usize, k: usize, j: usize)
+    requires is_filling(was, now, bag.all, k, j) &&
+        k < bag.all.len &&
+        lived(was, bag.all[k].was) &&
+        j == was.count[bag.all[k].was] &&
+        all_full(was, now, bag.all, k) &&
+        all_counted(now, bag.all, k, j) &&
+        all_hang(was, bag, s, k, j)
+    ensures all_full(was, now, bag.all, k + 1) &&
+        all_counted(now, bag.all, k + 1, 0) &&
+        all_hang(was, bag, s, k + 1, 0)
+{
+    assert has_so_many(now, bag.all[k], j)
+    assert has_its_kids(was, now, bag.all, bag.all[k])
+    assert forall e in k + 1..bag.all.len: has_so_many(now, bag.all[e], 0)
+    assert forall e in 1..bag.all.len: hangs_below(was, bag, e, k, j) &&
+        hangs_below(was, bag, e, k + 1, 0)
+}
+
+pub ghost fn who_is_full_has_its_kids(was: Order, now: Order, all: [Moved], k: usize, e: usize)
+    requires all_full(was, now, all, k) && e < k && k <= all.len
+    ensures has_its_kids(was, now, all, all[e])
+{}
+
+@folded
+pub ghost fn is_next(was: Order, now: Order, up: usize, c: usize, j: usize) -> bool {
+    lived(was, up) && lived(now, up) && j <= was.count[up] && if c == 0 {
+        j == was.count[up]
+    } else {
+        lived(was, c) &&
+            lived(now, c) &&
+            was.parent[c] == up &&
+            was.index[c] == j &&
+            j < was.count[up]
+    }
+}
+
+pub ghost fn who_is_next_was_there(was: Order, now: Order, up: usize, c: usize, j: usize)
+    requires is_next(was, now, up, c, j)
+    ensures lived(was, up) && j <= was.count[up] && if c == 0 {
+        j == was.count[up]
+    } else {
+        lived(was, c) &&
+            lived(now, c) &&
+            was.parent[c] == up &&
+            was.index[c] == j &&
+            j < was.count[up]
+    }
+{}
+
+pub ghost fn a_kid_is_next(
+    was: Order,
+    now: Order,
+    p: usize,
+    left: usize,
+    root: usize,
+    up: usize,
+    c: usize,
+    j: usize
+)
+    requires is_grafted(now, was, p, left, root) &&
+        lived(was, up) &&
+        up != p &&
+        up < now.count.len &&
+        j <= now.count[up]
+    requires if c == 0 {
+        j == now.count[up]
+    } else {
+        lived(now, c) && now.parent[c] == up && now.index[c] == j && j < now.count[up]
+    }
+    ensures is_next(was, now, up, c, j)
+{
+    who_lived_lives(now, was, p, left, root, up)
+    assert kept_in(now, was, p, root, up) && now.count[up] == was.count[up]
+    if c != 0 {
+        assert is_new(now, was, c) implies
+            now.parent[c] == p || is_new(now, was, up) by who_is_new_hangs_on_a_new_one(
+                now,
+                was,
+                p,
+                left,
+                root,
+                c
+            )
+        who_lived_lives(now, was, p, left, root, c)
+        assert kept_in(now, was, p, root, c)
+    }
+}
+
+pub ghost fn who_is_counted(now: Order, all: [Moved], k: usize, j: usize)
+    requires all_counted(now, all, k, j) && k < all.len
+    ensures lived(now, all[k].now) && now.count[all[k].now] == j
+{
+    assert has_so_many(now, all[k], j)
+}
+
+ghost fn one_stands_the_same<F: Font>(was: Page<F>, mid: Page<F>, now: Page<F>, s: usize, m: Moved)
+    requires stands(was, mid, s, m) &&
+        identical(now.layout, mid.layout) &&
+        identical(now.text, mid.text)
+    ensures stands(was, now, s, m)
+{}
+
+pub ghost fn the_same_page_stays<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    s: usize,
+    all: [Moved]
+)
+    requires others_stay(was, mid) &&
+        all_stand(was, mid, s, all) &&
+        identical(now.layout, mid.layout) &&
+        identical(now.text, mid.text)
+    ensures others_stay(was, now) && all_stand(was, now, s, all)
+{
+    assert forall i in 0..was.text.len: was.layout.has(i) implies
+        is_untouched(was, mid, i) && is_untouched(was, now, i)
+    assert forall e in 0..all.len: stands(was, now, s, all[e]) by one_stands_the_same(
+        was,
+        mid,
+        now,
+        s,
+        all[e]
+    )
+}
+
+ghost fn one_stands_elsewhere<F: Font>(was: Page<F>, now: Page<F>, s: usize, m: Moved, t: usize)
+    requires stands(was, now, s, m) && !now.layout.has(t)
+    ensures m.now != t
+{
+    it_is_there(now, t)
+}
+
+pub ghost fn nobody_stands_there<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    s: usize,
+    all: [Moved],
+    t: usize
+)
+    requires all_stand(was, now, s, all) && !now.layout.has(t)
+    ensures forall e in 0..all.len: all[e].now != t
+{
+    assert forall e in 0..all.len: stands(was, now, s, all[e]) &&
+        all[e].now != t by one_stands_elsewhere(was, now, s, all[e], t)
+}
+
+pub ghost fn the_first_is_the_root(was: Order, bag: Luggage, s: usize, k: usize, j: usize)
+    requires all_hang(was, bag, s, k, j)
+    ensures 1 <= bag.all.len && bag.all[0].was == s
+{}

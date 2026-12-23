@@ -1,0 +1,476 @@
+use bringing.bring
+use history.{all_came, all_new, all_there, is_under, the_rest_is_there, who_stays}
+use luggage.Moved
+use page.Page
+use print.Print
+use rules.{Kids, LIMIT, NOTHING, Place, Span, Style, WIDEST, is_line, shift, span}
+use print.all_fit
+
+struct Dice { state: u64 }
+
+impl Dice {
+    fn below(mut self, n: usize) -> usize
+        requires 0 < n
+        ensures result < n
+    {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as usize % n
+    }
+
+    fn size(mut self, n: usize) -> i32
+        requires n <= 1000
+        ensures 0 <= result && result <= 1000
+    {
+        self.below(n + 1) as i32
+    }
+
+    fn span(mut self) -> Span
+        ensures result.most <= WIDEST
+    {
+        let a = self.size(100)
+        let pull = if self.below(2) == 0 { 0 } else { self.size(3) }
+        match self.below(4) {
+            0 => Span { least: a, most: a, pull: pull }
+            1 => Span { least: a, most: WIDEST, pull: pull }
+            2 => Span { least: a, most: a + 200, pull: pull }
+            _ => Span { least: 0, most: WIDEST, pull: pull }
+        }
+    }
+
+    fn place(mut self) -> Place {
+        match self.below(4) {
+            0 => Center
+            1 => End
+            _ => Start
+        }
+    }
+
+    fn style(mut self) -> Style {
+        let width = self.span()
+        let height = self.span()
+        let margin = if self.below(2) == 0 { 0 } else { self.size(7) }
+        let along = self.place()
+        let across = self.place()
+        let padding = self.size(12)
+        let gap = self.size(9)
+        Style {
+            width: width,
+            height: height,
+            words: NOTHING,
+            margin: margin,
+            padding: padding,
+            gap: gap,
+            kids: if self.below(2) == 0 { Row } else { Column },
+            along: along,
+            across: across
+        }
+    }
+}
+
+const TEXTS: usize = 6
+
+struct Plain {
+    line: Vec<usize>
+    parent: Vec<usize>
+    styles: Vec<Style>
+    text: Vec<usize>
+    crowd: usize
+}
+
+impl Plain {
+    fn put(mut self, s: usize, up: usize, style: Style, text: usize)
+        needs Alloc
+        ensures identical(self.line, old(self).line)
+    {
+        while self.parent.len <= s
+            invariant identical(self.line, old(self).line)
+        {
+            self.parent.push(0)
+            self.styles.push(style)
+            self.text.push(TEXTS)
+        }
+        self.text[s] = text
+        self.parent[s] = up
+        self.styles[s] = style
+    }
+}
+
+fn a_print(mut d: Dice) -> Print
+    needs Alloc
+{
+    var words: Vec<Vec<i32>> = []
+    for t in 0..TEXTS
+        invariant forall i in 0..words.len: all_fit(words[i])
+    {
+        var one: Vec<i32> = []
+        for _ in 0..3 * t
+            invariant all_fit(one)
+        {
+            one.push(d.size(40))
+        }
+        words.push(move one)
+    }
+    Print { words: move words, space: d.size(6), line: 1 + d.size(15) }
+}
+
+fn in_a_line(print: Print, text: usize) -> i64 {
+    if text >= print.words.len { return 0 }
+    var all: i64 = 0
+    for w in print.words[text] { all += w as i64 + print.space as i64 }
+    max(all - print.space as i64, 0)
+}
+
+fn in_lines(print: Print, text: usize, room: i64) -> i64 {
+    if text >= print.words.len { return 0 }
+    var lines: i64 = 0
+    var left: i64 = -1
+    for w in print.words[text] {
+        left -= print.space as i64 + w as i64
+        if left < 0 {
+            lines += 1
+            left = room - w as i64
+        }
+    }
+    lines * print.line as i64
+}
+
+struct Look { w: Vec<i64>, h: Vec<i64>, x: Vec<i64>, y: Vec<i64> }
+
+fn numbers(n: usize, v: i64) -> Vec<i64>
+    needs Alloc
+{
+    var all: Vec<i64> = []
+    for _ in 0..n { all.push(v) }
+    all
+}
+
+fn fitted(size: i64, span: Span) -> i64 { max(span.least as i64, min(size, span.most as i64)) }
+
+fn joined(all: i64, one: i64, gap: i32, along: bool) -> i64 {
+    if !along { max(all, one) } else if all < 0 { one } else { all + gap as i64 + one }
+}
+
+fn stretched(size: i64, span: Span, level: i64) -> i64 {
+    fitted(size + span.pull as i64 * level, span)
+}
+
+fn handed(p: Plain, size: Vec<i64>, wide: bool, up: usize, level: i64) -> i64 {
+    var all: i64 = 0
+    for s in p.line {
+        if s != 0 && p.parent[s] == up { all += stretched(size[s], span(p.styles[s], wide), level) }
+    }
+    all
+}
+
+fn highest(p: Plain, size: Vec<i64>, wide: bool, up: usize, room: i64) -> i64 {
+    var low = -(LIMIT as i64)
+    var high = LIMIT as i64 + 1
+    while low + 1 < high
+        decreases high - low
+    {
+        let mid = low + (high - low) / 2
+        if handed(p, size, wide, up, mid) <= room { low = mid } else { high = mid }
+    }
+    low
+}
+
+fn natural(p: Plain, words: Vec<i64>, wide: bool) -> Vec<i64>
+    needs Alloc
+{
+    let n = p.parent.len
+    var size = numbers(n, -1)
+    for back in 0..n {
+        let s = n - 1 - back
+        if !p.line.contains(s) { continue }
+        let style = p.styles[s]
+        let edge = 2 * (style.padding + style.margin) as i64 + words[s]
+        size[s] = fitted(max(size[s], 0) + edge, span(style, wide))
+        if s != 0 {
+            let up = p.parent[s]
+            size[up] = joined(size[up], size[s], p.styles[up].gap, is_line(p.styles[up], wide))
+        }
+    }
+    size
+}
+
+fn grown(p: Plain, natural: Vec<i64>, words: Vec<i64>, wide: bool) -> Vec<i64>
+    needs Alloc
+{
+    var size: Vec<i64> = []
+    for v in natural { size.push(v) }
+    for up in 0..p.parent.len {
+        if !p.line.contains(up) { continue }
+        let style = p.styles[up]
+        var kids: i64 = 0
+        for s in p.line { if s != 0 && p.parent[s] == up { kids += 1 } }
+        let along = is_line(style, wide)
+        let room = size[up] -
+            words[up] -
+            2 * (style.padding + style.margin) as i64 -
+            if along { max(kids - 1, 0) * style.gap as i64 } else { 0 }
+        let level = if along { highest(p, natural, wide, up, room) } else { 0 }
+        for s in p.line {
+            if s == 0 || p.parent[s] != up || span(p.styles[s], wide).pull == 0 { continue }
+            size[s] = if along {
+                stretched(natural[s], span(p.styles[s], wide), level)
+            } else {
+                fitted(room, span(p.styles[s], wide))
+            }
+        }
+    }
+    size
+}
+
+fn placed(p: Plain, wide: Vec<i64>, tall: Vec<i64>, mut l: Look)
+    needs Alloc
+{
+    for up in p.line {
+        let style = p.styles[up]
+        let row = style.kids == Row
+        let edge = 2 * (style.padding + style.margin) as i64
+        let room = (l.w[up] - edge - wide[up], l.h[up] - edge - tall[up])
+        var all: i64 = -(style.gap as i64)
+        for s in p.line {
+            if s != 0 && p.parent[s] == up {
+                all += style.gap as i64 + if row { l.w[s] } else { l.h[s] }
+            }
+        }
+        var at = shift(style.along, (if row { room.0 } else { room.1 }) - all)
+        for s in p.line {
+            if s == 0 || p.parent[s] != up { continue }
+            let near = style.padding as i64 + p.styles[s].margin as i64
+            if row {
+                l.x[s] = near + at
+                l.y[s] = near + shift(style.across, room.1 - l.h[s])
+                at += l.w[s] + style.gap as i64
+            } else {
+                l.x[s] = near + shift(style.across, room.0 - l.w[s])
+                l.y[s] = near + at
+                at += l.h[s] + style.gap as i64
+            }
+        }
+    }
+}
+
+fn from_scratch(p: Plain, print: Print) -> Look
+    needs Alloc
+{
+    let n = p.parent.len
+    var l = Look { w: numbers(n, -1), h: numbers(n, -1), x: numbers(n, 0), y: numbers(n, 0) }
+    var wide = numbers(n, 0)
+    var tall = numbers(n, 0)
+    for s in p.line { wide[s] = in_a_line(print, p.text[s]) }
+    l.w = grown(p, natural(p, wide, true), wide, true)
+    for s in p.line {
+        let style = p.styles[s]
+        let room = max(l.w[s] - 2 * (style.padding + style.margin) as i64, 0)
+        tall[s] = in_lines(print, p.text[s], room)
+    }
+    l.h = grown(p, natural(p, tall, false), tall, false)
+    placed(p, wide, tall, mut l)
+    l
+}
+
+fn add(mut page: Page<Print>, mut p: Plain, mut d: Dice)
+    needs Alloc
+    requires all_there(page, p.line)
+    ensures all_there(page, p.line)
+{
+    let k = d.below(if p.crowd == 0 { p.line.len } else { min(p.crowd, p.line.len) })
+    let near = p.line[k]
+    var up = near
+    var left = 0
+    if near != 0 && d.below(3) != 0 {
+        up = page.layout.parent(near)
+        left = near
+    }
+    let style = d.style()
+    let Some(s) = page.add(up, left, style) else { return }
+    assert all_there(page, p.line)
+    p.put(s, up, style, TEXTS)
+    assert all_there(page, p.line)
+    p.line.insert(if left == 0 { 1 } else { k + 1 }, s)
+}
+
+fn remove(mut page: Page<Print>, mut p: Plain, mut d: Dice)
+    needs Alloc
+    requires all_there(page, p.line)
+    ensures all_there(page, p.line)
+{
+    let gone = p.line[d.below(p.line.len)]
+    if gone == 0 { return }
+    let rest = who_stays(page, p.line, gone)
+    page.remove(gone)
+    p.line = move rest
+}
+
+fn change(mut page: Page<Print>, mut p: Plain, mut d: Dice)
+    requires all_there(page, p.line)
+    ensures all_there(page, p.line)
+{
+    let s = p.line[d.below(p.line.len)]
+    let style = d.style()
+    page.style(s, style)
+    p.styles[s] = style
+}
+
+fn write(mut page: Page<Print>, mut p: Plain, mut d: Dice)
+    requires all_there(page, p.line)
+    ensures all_there(page, p.line)
+{
+    let s = p.line[d.below(p.line.len)]
+    let text = d.below(TEXTS)
+    page.write(s, text)
+    p.text[s] = text
+}
+
+fn compare(page: Page<Print>, p: Plain)
+    needs Alloc
+    requires all_there(page, p.line)
+{
+    let l = from_scratch(p, page.font)
+    for k in 0..p.line.len {
+        let s = p.line[k]
+        let (w, h) = page.layout.size(s)
+        let edge = 2 * p.styles[s].margin as i64
+        assert w as i64 == l.w[s] - edge && h as i64 == l.h[s] - edge
+        if s != 0 {
+            let (x, y) = page.layout.position(s)
+            assert x == l.x[s] && y == l.y[s]
+        }
+    }
+}
+
+fn with(line: [usize], s: usize, left: usize, page: Page<Print>) -> Vec<usize>
+    needs Alloc
+    requires all_there(page, line) && page.layout.has(s)
+    ensures all_there(page, result)
+{
+    var out: Vec<usize> = [0]
+    if left == 0 { out.push(s) }
+    for k in 1..line.len
+        invariant all_there(page, out)
+    {
+        if line[k] != s { out.push(line[k]) }
+        if left != 0 && line[k] == left { out.push(s) }
+    }
+    out
+}
+
+fn shift_one(mut page: Page<Print>, mut p: Plain, mut d: Dice)
+    needs Alloc
+    requires all_there(page, p.line)
+    ensures all_there(page, p.line)
+{
+    let s = p.line[d.below(p.line.len)]
+    let near = p.line[d.below(p.line.len)]
+    if s == 0 || near == s { return }
+    let beside = near != 0 && page.layout.parent(near) == page.layout.parent(s)
+    let left = if beside { near } else { 0 }
+    page.shift(s, left)
+    p.line = with(p.line, s, left, page)
+}
+
+fn note(mut p: Plain, all: [Moved], up: usize, page: Page<Print>)
+    needs Alloc
+    requires all_there(page, p.line) && all_new(page, all)
+    ensures all_there(page, p.line)
+{
+    var goes: Vec<usize> = []
+    for _ in 0..p.parent.len { goes.push(0) }
+    for e in 0..all.len
+        invariant all_there(page, p.line)
+    {
+        let m = all[e]
+        goes[m.was] = m.now
+        p.put(
+            m.now,
+            if e == 0 { up } else { goes[p.parent[m.was]] },
+            p.styles[m.was],
+            p.text[m.was]
+        )
+        if e != 0 { p.line.push(m.now) }
+    }
+}
+
+fn bring_one(mut page: Page<Print>, mut p: Plain, mut d: Dice)
+    needs Alloc
+    requires all_there(page, p.line)
+    ensures all_there(page, p.line)
+{
+    let s = p.line[d.below(p.line.len)]
+    let near = p.line[d.below(p.line.len)]
+    if s == 0 { return }
+    var up = near
+    var left = 0
+    if near != 0 && d.below(3) != 0 {
+        up = page.layout.parent(near)
+        left = near
+    }
+    if is_under(page, up, s) || page.layout.parent(s) == up { return }
+    let rest = who_stays(page, p.line, s)
+    ghost let was = page
+    let brought = bring(mut page, s, up, left)
+    assert brought.is_some()
+    let Some(all) = brought else { return }
+    assert all_new(page, all) by all_came(was, page, s, up, left, all)
+    assert all_there(page, rest) by the_rest_is_there(was, page, s, up, left, all, rest)
+    p.line = with(rest, all[0].now, left, page)
+    note(mut p, all, up, page)
+}
+
+fn edit(mut page: Page<Print>, mut p: Plain, mut d: Dice)
+    needs Alloc
+    requires all_there(page, p.line)
+    ensures all_there(page, p.line)
+{
+    match d.below(15) {
+        0 => remove(mut page, mut p, mut d)
+        1 | 2 | 3 => change(mut page, mut p, mut d)
+        4 | 5 => write(mut page, mut p, mut d)
+        6 | 7 => shift_one(mut page, mut p, mut d)
+        8 => bring_one(mut page, mut p, mut d)
+        _ => add(mut page, mut p, mut d)
+    }
+}
+
+fn some_edits(mut page: Page<Print>, mut p: Plain, mut d: Dice)
+    needs Alloc
+    requires all_there(page, p.line)
+    ensures all_there(page, p.line)
+{
+    for _ in 0..1 + d.below(8)
+        invariant all_there(page, p.line)
+    {
+        edit(mut page, mut p, mut d)
+    }
+}
+
+fn one_tree(seed: u64)
+    needs Alloc
+{
+    var d = Dice { state: seed *% 7919 }
+    let first = d.style()
+    let print = a_print(mut d)
+    var page = Page.new(move print, first)
+    var p = Plain {
+        line: [0],
+        parent: [0],
+        styles: [first],
+        text: [TEXTS],
+        crowd: if seed % 3 == 0 { 1 + d.below(4) } else { 0 }
+    }
+    for _ in 0..60
+        invariant all_there(page, p.line)
+    {
+        some_edits(mut page, mut p, mut d)
+        page.relayout()
+        compare(page, p)
+    }
+}
+
+pub fn play()
+    needs Alloc
+{
+    for seed in 1..40u64 { one_tree(seed) }
+}

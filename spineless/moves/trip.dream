@@ -1,0 +1,602 @@
+use grafting.{is_grafted, lived, no_fewer_places, the_root_is_there, who_lived_has_a_parent}
+use living.is_inside
+use luggage.Luggage
+use page.{Font, Page}
+use rules.PLACES
+use carrying.{is_one_more, is_opened, it_is_there, others_stay}
+use unloading.{
+    as_many_places, an_old_one_is_where_it_was, is_moved, is_put, is_taken_out, is_unchanged,
+    is_where_it_was, nothing_has_changed, one_has_moved, the_root_stays_put
+}
+use walk.{
+    a_walk_begins, a_walk_ends, how_far_it_is, is_after, is_copied_on, is_first, is_same,
+    is_walking, it_is_begun, it_is_not_there_yet, it_stands_still, it_walks_on,
+    who_walks_goes_elsewhere, who_walks_has_come_so_far
+}
+use under_way.{
+    can_be_copied, is_under_way, it_can_go, it_is_still_there, the_root_can_go,
+    who_is_under_way_has_a_first, who_is_under_way_is_grafted, who_is_under_way_stands
+}
+
+pub struct Trip<F: Font> {
+    bag: Luggage
+    ghost was: Page<F>
+    ghost s: usize
+    ghost p: usize
+    ghost left: usize
+
+    invariant 0 <= s && s < PLACES && 0 <= p && p < PLACES && 0 <= left && left < PLACES
+}
+
+@folded
+pub ghost fn is_the_same_trip<F: Font>(a: Trip<F>, b: Trip<F>) -> bool {
+    identical(b.was, a.was) &&
+        b.s == a.s &&
+        b.p == a.p &&
+        b.left == a.left &&
+        1 <= a.bag.all.len &&
+        1 <= b.bag.all.len &&
+        b.bag.all[0].now == a.bag.all[0].now
+}
+
+@folded
+pub ghost fn goes_on<F: Font>(trip: Trip<F>, page: Page<F>, k: usize) -> bool {
+    !is_inside(trip.was.layout.boxes.order.parent, trip.p, trip.s) &&
+        is_under_way(trip.was, page, trip.bag, trip.s, trip.p, trip.left, k, 0)
+}
+
+@folded
+pub ghost fn is_half_done<F: Font>(trip: Trip<F>, page: Page<F>) -> bool {
+    1 <= trip.bag.all.len &&
+        is_grafted(
+            page.layout.boxes.order,
+            trip.was.layout.boxes.order,
+            trip.p,
+            trip.left,
+            trip.bag.all[0].now
+        ) &&
+        others_stay(trip.was, page)
+}
+
+pub ghost fn has_come_to<F: Font>(page: Page<F>, place: usize) -> usize {
+    if place < page.layout.boxes.order.count.len { page.layout.boxes.order.count[place] } else { 0 }
+}
+
+pub ghost fn is_to_come<F: Font>(trip: Trip<F>, up: usize) -> usize {
+    if up < trip.was.layout.boxes.order.count.len {
+        trip.was.layout.boxes.order.count[up]
+    } else {
+        0
+    }
+}
+
+@folded
+pub ghost fn walks<F: Font>(
+    trip: Trip<F>,
+    page: Page<F>,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize
+) -> bool {
+    is_walking(
+        trip.was,
+        page,
+        trip.bag,
+        trip.s,
+        trip.p,
+        trip.left,
+        k,
+        up,
+        place,
+        c,
+        last,
+        has_come_to(page, place)
+    )
+}
+
+pub ghost fn a_trip_begins<F: Font>(trip: Trip<F>, page: Page<F>, root: usize)
+    requires trip.s != 0 &&
+        trip.was.layout.has(trip.s) &&
+        trip.was.layout.has(trip.p) &&
+        (trip.left == 0 || trip.was.layout.has(trip.left)) &&
+        !is_inside(trip.was.layout.boxes.order.parent, trip.p, trip.s) &&
+        trip.bag.all.len == 1 &&
+        trip.bag.all[0].was == trip.s &&
+        trip.bag.all[0].now == root &&
+        is_copied_on(trip.was, page, trip.s, trip.p, trip.left, root)
+    ensures goes_on(trip, page, 0)
+{
+    it_is_begun(trip.was, page, trip.bag, trip.s, trip.p, trip.left, root)
+}
+
+pub ghost fn the_next_list_is_there<F: Font>(trip: Trip<F>, page: Page<F>, k: usize)
+    requires goes_on(trip, page, k) && k < trip.bag.all.len
+    ensures page.layout.has(trip.bag.all[k].was)
+{
+    it_is_still_there(trip.was, page, trip.bag, trip.s, trip.p, trip.left, k)
+}
+
+pub ghost fn a_list_begins<F: Font>(less: Trip<F>, trip: Trip<F>, page: Page<F>, k: usize, c: usize)
+    requires goes_on(less, page, k) &&
+        k < less.bag.all.len &&
+        identical(trip.was, less.was) &&
+        trip.s == less.s &&
+        trip.p == less.p &&
+        trip.left == less.left &&
+        is_opened(less.bag, trip.bag, k) &&
+        is_first(page.layout.boxes.order, less.bag.all[k].was, c)
+    ensures walks(trip, page, k, less.bag.all[k].was, less.bag.all[k].now, c, 0) &&
+        is_the_same_trip(less, trip) &&
+        trip.bag.all.len == less.bag.all.len
+{
+    a_walk_begins(less.was, page, less.bag, trip.bag, less.s, less.p, less.left, k, c)
+    nobody_has_come(
+        less.was,
+        page,
+        trip.bag,
+        less.s,
+        less.p,
+        less.left,
+        k,
+        less.bag.all[k].was,
+        less.bag.all[k].now,
+        c,
+        0,
+        0
+    )
+}
+
+ghost fn nobody_has_come<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize,
+    j: usize
+)
+    requires is_walking(was, now, bag, s, p, left, k, up, place, c, last, j)
+    ensures has_come_to(now, place) == j
+{
+    who_walks_has_come_so_far(was, now, bag, s, p, left, k, up, place, c, last, j)
+}
+
+pub ghost fn a_kid_can_be_copied<F: Font>(
+    trip: Trip<F>,
+    page: Page<F>,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize
+)
+    requires walks(trip, page, k, up, place, c, last)
+    ensures has_come_to(page, place) <= is_to_come(trip, up)
+    ensures k < trip.bag.all.len &&
+        (c != 0 implies
+            can_be_copied(page, c, place, last) && has_come_to(page, place) < is_to_come(trip, up))
+{
+    how_far_it_is(
+        trip.was,
+        page,
+        trip.bag,
+        trip.s,
+        trip.p,
+        trip.left,
+        k,
+        up,
+        place,
+        c,
+        last,
+        has_come_to(page, place)
+    )
+}
+
+pub ghost fn there_is_no_room<F: Font>(
+    trip: Trip<F>,
+    mid: Page<F>,
+    page: Page<F>,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize
+)
+    requires walks(trip, mid, k, up, place, c, last) && is_same(mid, page)
+    ensures is_half_done(trip, page)
+{
+    let j = has_come_to(mid, place)
+    it_stands_still(
+        trip.was,
+        mid,
+        page,
+        trip.bag,
+        trip.s,
+        trip.p,
+        trip.left,
+        k,
+        up,
+        place,
+        c,
+        last,
+        j
+    )
+    who_is_under_way_is_grafted(trip.was, page, trip.bag, trip.s, trip.p, trip.left, k, j)
+}
+
+pub ghost fn nobody_is_there_yet<F: Font>(
+    trip: Trip<F>,
+    mid: Page<F>,
+    page: Page<F>,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize,
+    t: usize
+)
+    requires walks(trip, mid, k, up, place, c, last) &&
+        c != 0 &&
+        is_copied_on(mid, page, c, place, last, t)
+    ensures c < PLACES && t < PLACES && page.layout.has(c)
+    ensures forall e in 0..trip.bag.all.len: trip.bag.all[e].was != c && trip.bag.all[e].now != t
+{
+    it_is_not_there_yet(
+        trip.was,
+        mid,
+        page,
+        trip.bag,
+        trip.s,
+        trip.p,
+        trip.left,
+        k,
+        up,
+        place,
+        c,
+        last,
+        has_come_to(mid, place),
+        t
+    )
+}
+
+pub ghost fn a_kid_has_come<F: Font>(
+    less: Trip<F>,
+    trip: Trip<F>,
+    mid: Page<F>,
+    page: Page<F>,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize,
+    t: usize,
+    n: usize
+)
+    requires walks(less, mid, k, up, place, c, last) &&
+        c != 0 &&
+        identical(trip.was, less.was) &&
+        trip.s == less.s &&
+        trip.p == less.p &&
+        trip.left == less.left &&
+        is_copied_on(mid, page, c, place, last, t) &&
+        is_one_more(less.bag, trip.bag, c, t, k) &&
+        is_after(page.layout.boxes.order, c, n)
+    ensures walks(trip, page, k, up, place, n, t) &&
+        is_the_same_trip(less, trip) &&
+        has_come_to(page, place) == has_come_to(mid, place) + 1
+{
+    let j = has_come_to(mid, place)
+    it_walks_on(
+        less.was,
+        mid,
+        page,
+        less.bag,
+        trip.bag,
+        less.s,
+        less.p,
+        less.left,
+        k,
+        up,
+        place,
+        c,
+        last,
+        j,
+        t,
+        n
+    )
+    nobody_has_come(less.was, page, trip.bag, less.s, less.p, less.left, k, up, place, n, t, j + 1)
+    assert has_come_to(page, place) == j + 1
+    assert is_walking(
+        trip.was,
+        page,
+        trip.bag,
+        trip.s,
+        trip.p,
+        trip.left,
+        k,
+        up,
+        place,
+        n,
+        t,
+        has_come_to(page, place)
+    )
+}
+
+pub ghost fn a_list_ends<F: Font>(
+    trip: Trip<F>,
+    page: Page<F>,
+    k: usize,
+    up: usize,
+    place: usize,
+    last: usize
+)
+    requires walks(trip, page, k, up, place, 0, last)
+    ensures goes_on(trip, page, k + 1) && k < trip.bag.all.len
+{
+    a_walk_ends(
+        trip.was,
+        page,
+        trip.bag,
+        trip.s,
+        trip.p,
+        trip.left,
+        k,
+        up,
+        place,
+        last,
+        has_come_to(page, place)
+    )
+    who_walks_goes_elsewhere(
+        trip.was,
+        page,
+        trip.bag,
+        trip.s,
+        trip.p,
+        trip.left,
+        k,
+        up,
+        place,
+        0,
+        last,
+        has_come_to(page, place)
+    )
+}
+
+pub ghost fn it_is_the_same_trip_twice<F: Font>(a: Trip<F>, b: Trip<F>, c: Trip<F>)
+    requires is_the_same_trip(a, b) && is_the_same_trip(b, c)
+    ensures is_the_same_trip(a, c)
+{}
+
+pub ghost fn what_a_trip_keeps<F: Font>(a: Trip<F>, b: Trip<F>)
+    requires is_the_same_trip(a, b)
+    ensures identical(b.was, a.was) &&
+        b.s == a.s &&
+        b.p == a.p &&
+        b.left == a.left &&
+        1 <= a.bag.all.len &&
+        1 <= b.bag.all.len &&
+        b.bag.all[0].now == a.bag.all[0].now
+{}
+
+pub ghost fn the_root_can_leave<F: Font>(trip: Trip<F>, page: Page<F>)
+    requires is_half_done(trip, page)
+    ensures 1 <= trip.bag.all.len &&
+        trip.bag.all[0].now != 0 &&
+        page.layout.has(trip.bag.all[0].now) &&
+        page.layout.boxes.order.parent[trip.bag.all[0].now] == trip.p
+{
+    the_root_is_there(
+        page.layout.boxes.order,
+        trip.was.layout.boxes.order,
+        trip.p,
+        trip.left,
+        trip.bag.all[0].now
+    )
+    it_is_there(page, trip.bag.all[0].now)
+}
+
+pub ghost fn everything_is_as_before<F: Font>(trip: Trip<F>, mid: Page<F>, page: Page<F>, i: usize)
+    requires is_half_done(trip, mid) &&
+        1 <= trip.bag.all.len &&
+        is_taken_out(mid, page, trip.p, trip.bag.all[0].now) &&
+        i < page.text.len
+    ensures page.layout.has(i) == trip.was.layout.has(i) &&
+        (trip.was.layout.has(i) implies is_unchanged(trip.was, page, i))
+{
+    nothing_has_changed(trip.was, mid, page, trip.p, trip.left, trip.bag.all[0].now, i)
+}
+
+pub ghost fn it_can_leave<F: Font>(trip: Trip<F>, page: Page<F>, k: usize)
+    requires goes_on(trip, page, k) && trip.was.layout.has(trip.s)
+    ensures page.layout.has(trip.s) &&
+        trip.s < page.layout.boxes.order.count.len &&
+        page.layout.boxes.order.parent[trip.s] == trip.was.layout.boxes.order.parent[trip.s]
+{
+    it_can_go(trip.was, page, trip.bag, trip.s, trip.p, trip.left, k)
+    it_is_there(page, trip.s)
+}
+
+pub ghost fn it_is_itself<F: Font>(trip: Trip<F>)
+    requires 1 <= trip.bag.all.len
+    ensures is_the_same_trip(trip, trip)
+{}
+
+@folded
+pub ghost fn is_leaving<F: Font>(trip: Trip<F>, mid: Page<F>, page: Page<F>) -> bool {
+    trip.s != 0 &&
+        1 <= trip.bag.all.len &&
+        trip.was.layout.has(trip.s) &&
+        lived(trip.was.layout.boxes.order, trip.s) &&
+        lived(trip.was.layout.boxes.order, trip.was.layout.boxes.order.parent[trip.s]) &&
+        trip.was.layout.boxes.order.parent[trip.s] != trip.p &&
+        goes_on(trip, mid, trip.bag.all.len) &&
+        is_taken_out(mid, page, trip.was.layout.boxes.order.parent[trip.s], trip.s)
+}
+
+pub ghost fn one_is_unloaded<F: Font>(trip: Trip<F>, mid: Page<F>, page: Page<F>, e: usize)
+    requires is_leaving(trip, mid, page) && e < trip.bag.all.len
+    ensures is_moved(trip.was, page, trip.s, trip.bag.all, trip.bag.all[e]) &&
+        trip.bag.all[0].was == trip.s
+{
+    who_is_under_way_is_grafted(
+        trip.was,
+        mid,
+        trip.bag,
+        trip.s,
+        trip.p,
+        trip.left,
+        trip.bag.all.len,
+        0
+    )
+    who_is_under_way_stands(trip.was, mid, trip.bag, trip.s, trip.p, trip.left, e)
+    one_has_moved(
+        trip.was,
+        mid,
+        page,
+        trip.s,
+        trip.was.layout.boxes.order.parent[trip.s],
+        trip.p,
+        trip.left,
+        trip.bag.all[0].now,
+        trip.bag.all,
+        trip.bag.all[e]
+    )
+}
+
+pub ghost fn the_root_is_put<F: Font>(trip: Trip<F>, mid: Page<F>, page: Page<F>)
+    requires is_leaving(trip, mid, page)
+    ensures is_put(
+        page.layout.boxes.order,
+        trip.was.layout.boxes.order,
+        trip.p,
+        trip.left,
+        trip.bag.all[0].now
+    )
+{
+    let root = trip.bag.all[0].now
+    who_is_under_way_is_grafted(
+        trip.was,
+        mid,
+        trip.bag,
+        trip.s,
+        trip.p,
+        trip.left,
+        trip.bag.all.len,
+        0
+    )
+    the_root_stays_put(
+        trip.was,
+        mid,
+        page,
+        trip.s,
+        trip.was.layout.boxes.order.parent[trip.s],
+        trip.p,
+        trip.left,
+        root
+    )
+}
+
+pub ghost fn one_is_where_it_was<F: Font>(trip: Trip<F>, mid: Page<F>, page: Page<F>, i: usize)
+    requires is_leaving(trip, mid, page) && trip.was.layout.has(i)
+    ensures page.layout.has(i) == !is_inside(trip.was.layout.boxes.order.parent, i, trip.s)
+    ensures page.layout.has(i) implies
+        is_where_it_was(trip.was, page, trip.s, trip.p, trip.bag.all[0].now, i)
+{
+    let root = trip.bag.all[0].now
+    who_is_under_way_is_grafted(
+        trip.was,
+        mid,
+        trip.bag,
+        trip.s,
+        trip.p,
+        trip.left,
+        trip.bag.all.len,
+        0
+    )
+    the_root_stays_put(
+        trip.was,
+        mid,
+        page,
+        trip.s,
+        trip.was.layout.boxes.order.parent[trip.s],
+        trip.p,
+        trip.left,
+        root
+    )
+    it_is_there(trip.was, i)
+    an_old_one_is_where_it_was(trip.was, mid, page, trip.s, trip.p, trip.left, root, i)
+}
+
+pub ghost fn it_is_leaving<F: Font>(trip: Trip<F>, mid: Page<F>, page: Page<F>)
+    requires trip.s != 0 &&
+        1 <= trip.bag.all.len &&
+        trip.was.layout.has(trip.s) &&
+        trip.was.layout.boxes.order.parent[trip.s] != trip.p &&
+        goes_on(trip, mid, trip.bag.all.len) &&
+        is_taken_out(mid, page, trip.was.layout.boxes.order.parent[trip.s], trip.s)
+    ensures is_leaving(trip, mid, page)
+{
+    it_is_there(trip.was, trip.s)
+    who_lived_has_a_parent(trip.was.layout.boxes.order, trip.s)
+}
+
+@folded
+pub ghost fn can_leave<F: Font>(trip: Trip<F>) -> bool {
+    trip.s != 0 &&
+        1 <= trip.bag.all.len &&
+        trip.was.layout.has(trip.s) &&
+        trip.was.layout.boxes.order.parent[trip.s] != trip.p
+}
+
+pub ghost fn it_can_begin<F: Font>(trip: Trip<F>)
+    requires trip.s != 0 &&
+        1 <= trip.bag.all.len &&
+        trip.was.layout.has(trip.s) &&
+        trip.was.layout.boxes.order.parent[trip.s] != trip.p
+    ensures can_leave(trip)
+{}
+
+pub ghost fn it_can_leave_later<F: Font>(a: Trip<F>, b: Trip<F>)
+    requires can_leave(a) && is_the_same_trip(a, b)
+    ensures can_leave(b)
+{
+    assert identical(b.was, a.was) && b.s == a.s && b.p == a.p
+}
+
+pub ghost fn what_leaves<F: Font>(trip: Trip<F>)
+    requires can_leave(trip)
+    ensures trip.s != 0 &&
+        1 <= trip.bag.all.len &&
+        trip.was.layout.has(trip.s) &&
+        trip.was.layout.boxes.order.parent[trip.s] != trip.p
+{}
+
+pub ghost fn it_takes_as_long<F: Font>(a: Trip<F>, b: Trip<F>, up: usize)
+    requires is_the_same_trip(a, b)
+    ensures is_to_come(b, up) == is_to_come(a, up)
+{
+    assert identical(b.was, a.was)
+}
+
+pub ghost fn no_place_is_lost<F: Font>(trip: Trip<F>, mid: Page<F>, page: Page<F>)
+    requires is_half_done(trip, mid) &&
+        1 <= trip.bag.all.len &&
+        is_taken_out(mid, page, trip.p, trip.bag.all[0].now)
+    ensures trip.was.text.len <= page.text.len
+{
+    as_many_places(mid, page, trip.p, trip.bag.all[0].now)
+    no_fewer_places(
+        mid.layout.boxes.order,
+        trip.was.layout.boxes.order,
+        trip.p,
+        trip.left,
+        trip.bag.all[0].now
+    )
+}

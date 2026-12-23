@@ -1,0 +1,369 @@
+use carrying.{
+    all_others_stay, is_filling, is_next, is_one_more, is_opened, it_has_come, it_is_there,
+    it_was_there, others_stay, the_first_stays, who_is_next_was_there, who_was_opened_stays
+}
+use grafting.lived
+use living.{came_in, is_inside}
+use luggage.Luggage
+use order.Order
+use page.{Font, Page, is_a_copy, is_untouched}
+use rules.{PLACES, lives}
+use unloading.{is_taken_out, it_is_taken_out}
+use under_way.{
+    a_kid_is_brought, a_list_is_closed, a_list_is_opened, can_be_copied, is_last, is_ready,
+    is_under_way, it_begins, it_can_be_copied, it_is_as_far, it_is_not_packed, it_is_ready,
+    it_was_a_kid, none_is_last, the_first_is_next, the_new_one_is_last, the_next_is_next,
+    who_is_last_has_come_so_far, who_is_under_way_has_a_first
+}
+
+@folded
+pub ghost fn is_first(o: Order, up: usize, c: usize) -> bool {
+    up < o.count.len && if o.count[up] == 0 {
+        c == 0
+    } else {
+        c != 0 && o.holds(c) && o.parent[c] == up && o.index[c] == 0
+    }
+}
+
+@folded
+pub ghost fn is_after(o: Order, c: usize, n: usize) -> bool {
+    c != 0 && c < PLACES && o.holds(c) && o.parent[c] < o.count.len && if o.index[c] + 1 ==
+        o.count[o.parent[c]]
+    {
+        n == 0
+    } else {
+        n != 0 && o.holds(n) && o.parent[n] == o.parent[c] && o.index[n] == o.index[c] + 1
+    }
+}
+
+pub fn first_kid<F: Font>(page: Page<F>, up: usize) -> usize
+    requires page.layout.has(up)
+    ensures is_first(page.layout.boxes.order, up, result)
+{
+    page.layout.boxes.order.first(up)
+}
+
+pub fn next_kid<F: Font>(page: Page<F>, c: usize) -> usize
+    requires c != 0 && page.layout.has(c)
+    ensures is_after(page.layout.boxes.order, c, result)
+{
+    page.layout.boxes.order.next(c)
+}
+
+@folded
+pub ghost fn is_copied_on<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    c: usize,
+    place: usize,
+    last: usize,
+    t: usize
+) -> bool {
+    came_in(now.layout.boxes.order, was.layout.boxes.order, place, last, t) &&
+        !was.layout.has(t) &&
+        now.layout.has(t) &&
+        is_a_copy(was, now, c, t) &&
+        others_stay(was, now)
+}
+
+@folded
+pub ghost fn is_same<F: Font>(was: Page<F>, now: Page<F>) -> bool {
+    identical(now.layout, was.layout) && identical(now.text, was.text)
+}
+
+pub fn copy_on<F: Font>(mut page: Page<F>, c: usize, place: usize, last: usize) -> Option<usize>
+    needs Alloc
+    requires can_be_copied(page, c, place, last)
+    ensures match result {
+        None => is_same(old(page), page)
+        Some(t) => is_copied_on(old(page), page, c, place, last, t) && t < PLACES
+    }
+{
+    let t = page.copy(c, place, last)?
+    assert others_stay(old(page), page) by all_others_stay(old(page), page)
+    Some(t)
+}
+
+pub fn take_out<F: Font>(mut page: Page<F>, s: usize)
+    requires s != 0 && page.layout.has(s)
+    ensures is_taken_out(old(page), page, old(page).layout.boxes.order.parent[s], s)
+{
+    page.remove(s)
+    assert is_taken_out(
+        old(page),
+        page,
+        old(page).layout.boxes.order.parent[s],
+        s
+    ) by it_is_taken_out(old(page), page, s)
+}
+
+@folded
+pub ghost fn is_walking<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize,
+    j: usize
+) -> bool {
+    k < bag.all.len &&
+        bag.all[k].was == up &&
+        bag.all[k].now == place &&
+        !is_inside(was.layout.boxes.order.parent, p, s) &&
+        is_under_way(was, now, bag, s, p, left, k, j) &&
+        is_filling(was.layout.boxes.order, now.layout.boxes.order, bag.all, k, j) &&
+        is_ready(was, now, s, up, place) &&
+        is_next(was.layout.boxes.order, now.layout.boxes.order, up, c, j) &&
+        is_last(now, place, last, j)
+}
+
+pub ghost fn a_walk_begins<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    less: Luggage,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    k: usize,
+    c: usize
+)
+    requires is_under_way(was, now, less, s, p, left, k, 0) &&
+        k < less.all.len &&
+        is_opened(less, bag, k) &&
+        is_first(now.layout.boxes.order, less.all[k].was, c) &&
+        !is_inside(was.layout.boxes.order.parent, p, s)
+    ensures is_walking(was, now, bag, s, p, left, k, less.all[k].was, less.all[k].now, c, 0, 0) &&
+        bag.all.len == less.all.len &&
+        1 <= bag.all.len &&
+        bag.all[0].now == less.all[0].now
+{
+    who_is_under_way_has_a_first(was, now, less, s, p, left, k, 0)
+    who_was_opened_stays(less, bag, k)
+    a_list_is_opened(was, now, less, bag, s, p, left, k)
+    it_is_ready(was, now, bag, s, p, left, k, 0)
+    the_first_is_next(was, now, bag, s, p, left, k, c)
+    none_is_last(was, now, bag, s, p, left, k)
+}
+
+pub ghost fn how_far_it_is<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize,
+    j: usize
+)
+    requires is_walking(was, now, bag, s, p, left, k, up, place, c, last, j)
+    ensures up < was.layout.boxes.order.count.len &&
+        k < bag.all.len &&
+        j <= was.layout.boxes.order.count[up] &&
+        (c != 0 implies j < was.layout.boxes.order.count[up] && can_be_copied(now, c, place, last))
+{
+    who_is_next_was_there(was.layout.boxes.order, now.layout.boxes.order, up, c, j)
+    if c != 0 { it_can_be_copied(was, now, s, up, place, c, last, j) }
+}
+
+pub ghost fn it_is_not_there_yet<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize,
+    j: usize,
+    t: usize
+)
+    requires is_walking(was, mid, bag, s, p, left, k, up, place, c, last, j) &&
+        c != 0 &&
+        is_copied_on(mid, now, c, place, last, t)
+    ensures c < PLACES && t < PLACES && now.layout.has(c)
+    ensures forall e in 0..bag.all.len: bag.all[e].was != c && bag.all[e].now != t
+{
+    it_was_a_kid(was, mid, up, c, j)
+    it_is_not_packed(was, mid, bag, s, p, left, k, j, c, t)
+    it_can_be_copied(was, mid, s, up, place, c, last, j)
+    it_is_there(mid, c)
+    it_is_there(mid, t)
+    it_is_there(now, t)
+    it_has_come(now.layout.boxes.order, mid.layout.boxes.order, place, last, t)
+    it_was_there(now.layout.boxes.order, mid.layout.boxes.order, place, last, t, c)
+    it_is_there(now, c)
+}
+
+pub ghost fn it_walks_on<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    less: Luggage,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize,
+    j: usize,
+    t: usize,
+    n: usize
+)
+    requires is_walking(was, mid, less, s, p, left, k, up, place, c, last, j) &&
+        c != 0 &&
+        is_copied_on(mid, now, c, place, last, t) &&
+        is_one_more(less, bag, c, t, k) &&
+        is_after(now.layout.boxes.order, c, n)
+    ensures is_walking(was, now, bag, s, p, left, k, up, place, n, t, j + 1) &&
+        k < bag.all.len &&
+        1 <= less.all.len &&
+        bag.all[0].now == less.all[0].now
+{
+    it_was_a_kid(was, mid, up, c, j)
+    how_far_it_is(was, mid, less, s, p, left, k, up, place, c, last, j)
+    who_is_under_way_has_a_first(was, mid, less, s, p, left, k, j)
+    the_first_stays(less, bag, c, t, k)
+    a_kid_is_brought(was, mid, now, less, bag, s, p, left, k, j, c, last, t)
+    it_is_ready(was, now, bag, s, p, left, k, j + 1)
+    the_new_one_is_last(mid, now, place, last, j, t)
+    it_is_there(was, c)
+    the_next_is_next(was, now, bag, s, p, left, k, c, j, n)
+}
+
+pub ghost fn a_walk_ends<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    k: usize,
+    up: usize,
+    place: usize,
+    last: usize,
+    j: usize
+)
+    requires is_walking(was, now, bag, s, p, left, k, up, place, 0, last, j)
+    ensures k < bag.all.len && is_under_way(was, now, bag, s, p, left, k + 1, 0)
+{
+    who_is_next_was_there(was.layout.boxes.order, now.layout.boxes.order, up, 0, j)
+    a_list_is_closed(was, now, bag, s, p, left, k, j)
+}
+
+pub ghost fn it_stands_still<F: Font>(
+    was: Page<F>,
+    mid: Page<F>,
+    now: Page<F>,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize,
+    j: usize
+)
+    requires is_walking(was, mid, bag, s, p, left, k, up, place, c, last, j) && is_same(mid, now)
+    ensures is_under_way(was, now, bag, s, p, left, k, j)
+{
+    it_is_as_far(was, mid, now, bag, s, p, left, k, j)
+}
+
+pub ghost fn it_is_begun<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    root: usize
+)
+    requires s != 0 &&
+        was.layout.has(s) &&
+        was.layout.has(p) &&
+        (left == 0 || was.layout.has(left)) &&
+        bag.all.len == 1 &&
+        bag.all[0].was == s &&
+        bag.all[0].now == root &&
+        is_copied_on(was, now, s, p, left, root)
+    ensures is_under_way(was, now, bag, s, p, left, 0, 0)
+{
+    it_begins(was, now, bag, s, p, left, root)
+}
+
+pub ghost fn a_new_one_is_small<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    c: usize,
+    place: usize,
+    last: usize,
+    t: usize
+)
+    requires is_copied_on(was, now, c, place, last, t)
+    ensures t < PLACES
+{
+    it_is_there(now, t)
+}
+
+pub ghost fn who_walks_goes_elsewhere<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize,
+    j: usize
+)
+    requires is_walking(was, now, bag, s, p, left, k, up, place, c, last, j)
+    ensures !is_inside(was.layout.boxes.order.parent, p, s)
+{}
+
+pub ghost fn who_walks_has_come_so_far<F: Font>(
+    was: Page<F>,
+    now: Page<F>,
+    bag: Luggage,
+    s: usize,
+    p: usize,
+    left: usize,
+    k: usize,
+    up: usize,
+    place: usize,
+    c: usize,
+    last: usize,
+    j: usize
+)
+    requires is_walking(was, now, bag, s, p, left, k, up, place, c, last, j)
+    ensures place < now.layout.boxes.order.count.len && now.layout.boxes.order.count[place] == j
+{
+    who_is_last_has_come_so_far(now, place, last, j)
+}
+
+pub ghost fn what_a_same_page_is<F: Font>(was: Page<F>, now: Page<F>)
+    requires is_same(was, now)
+    ensures identical(now.layout, was.layout) && identical(now.text, was.text)
+{}

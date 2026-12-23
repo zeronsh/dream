@@ -1,0 +1,63 @@
+use bringing.bring
+use living.is_inside
+use page.Page
+use print.Print
+use rules.{ANY, FILL, Kids, NOTHING, Place, Span, Style, fixed}
+
+const ROOT: Style = Style { width: Span { least: 1000, most: 1000, pull: 0 }, height: Span { least: 1000, most: 1000, pull: 0 }, words: NOTHING,
+    margin: 0, padding: 0, gap: 0, kids: Column, along: Start, across: Start }
+const ROW: Style = Style { width: ANY, height: ANY, words: NOTHING, margin: 0, padding: 0, gap: 1, kids: Row, along: Start, across: Start }
+
+fn block(w: i32, h: i32) -> Style
+    requires 0 <= w && w <= 1000 && 0 <= h && h <= 1000
+{
+    Style { width: fixed(w), height: fixed(h), words: NOTHING, margin: 0, padding: 0, gap: 0, kids: Row, along: Start, across: Start }
+}
+
+fn number(args: [str], k: usize) -> usize {
+    if k < args.len { args[k].to_u64().or(0) as usize } else { 0 }
+}
+
+fn run(n: usize, kids: usize, times: usize) -> Option<(i64, i64)>
+    needs Alloc, Clock
+{
+    var p = Page.new(Print { words: [], space: 5, line: 16 }, ROOT)
+    let a = p.add(0, 0, ROW)?
+    let b = p.add(0, a, ROW)?
+    for _ in 0..n
+        invariant p.layout.has(a) && p.layout.has(b)
+    {
+        p.add(a, 0, block(16, 10))?
+        assume p.layout.has(b)
+        p.add(b, 0, block(16, 10))?
+        assume p.layout.has(a) && p.layout.has(b)
+    }
+    var s = p.add(a, 0, ROW)?
+    for _ in 0..kids
+        invariant p.layout.has(a) && p.layout.has(b) && p.layout.has(s)
+    {
+        p.add(s, 0, block(3, 3))?
+        assume p.layout.has(a) && p.layout.has(b) && p.layout.has(s)
+    }
+    p.relayout()
+    let from = Clock.now()
+    for i in 0..times {
+        let to = if i % 2 == 0 { b } else { a }
+        assume s != 0 && p.layout.has(s) && p.layout.has(to) && p.layout.boxes.order.parent[s] != to && !is_inside(p.layout.boxes.order.parent, to, s)
+        let all = bring(mut p, s, to, 0)?
+        assume all.len > 0
+        s = all[0].now
+        p.relayout()
+    }
+    let spent = Clock.now().since(from).as_nanos()
+    assume p.layout.has(s)
+    Some((spent, p.layout.size(s).0 as i64))
+}
+
+fn main(args: [str])
+    needs Out, Clock, Alloc
+{
+    let times = number(args, 4)
+    let Some((spent, w)) = run(number(args, 3), number(args, 2), times) else { return }
+    Out.println("{if times == 0 { 0.0 } else { spent as f64 / times as f64 }} {w}")
+}
