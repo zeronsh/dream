@@ -1,0 +1,14 @@
+host.add: alone(user, 1)
+host.add: ready(user, 1)
+host.ask: C passes what the parameters say
+host.called: agreed()
+host.loaded: agreed()
+host.loaded: agreed()
+host.loaded: agreed()
+host.main: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+host.main: Vec keeps `owned(ptr, cap)` when passed
+host.main: Vec keeps `ready(ptr, len)` when passed
+host.strlen: agreed()
+plugin.asks: ready(h, 1)
+plugin.plugin_start: ready(h, 1)
+plugin.scale: ready(state, 1)

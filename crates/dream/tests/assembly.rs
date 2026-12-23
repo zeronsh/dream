@@ -67,3 +67,13 @@ fn what_would_break_the_code_around_is_refused() {
         assert!(!o.status.success() && said.contains("E0908") && said.contains(wanted.trim()), "{name}: {said}");
     });
 }
+
+#[test]
+fn programs_that_only_people_of_c_wrote_are_accepted() {
+    let bench = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench");
+    let all = ["expert/coroutines_raw/main", "expert/machine_code_raw/main", "expert/stealing", "malloc/malloc", "plugins/host", "plugins/plugin"];
+    par_map(all.len(), 1, |i| {
+        let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["check", "--no-cache"]).arg(bench.join(all[i]).with_extension("dream")).output().unwrap();
+        good(o, all[i]);
+    });
+}

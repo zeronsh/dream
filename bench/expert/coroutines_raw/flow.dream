@@ -74,7 +74,7 @@ impl Rooms {
         let room = self.take()?
         var one = Flow<T>.new(room, fn_addr(run), addr_of(run).address(), 0)
         let result = use_it(mut one)
-        self.free.push(room)
+        self.free.push(move room)
         result
     }
     pub fn flows<T, R>(
@@ -95,11 +95,11 @@ impl Rooms {
         var flows: Vec<Flow<T>> = []
         for index in 0..count {
             let room = self.take()?
-            rooms.push(room)
             flows.push(Flow.new(room, fn_addr(run), addr_of(run).address(), index))
+            rooms.push(move room)
         }
         let result = use_them(mut flows)
-        self.free.extend(rooms)
+        for room in move rooms { self.free.push(move room) }
         result
     }
 }
