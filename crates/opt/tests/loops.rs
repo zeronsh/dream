@@ -292,6 +292,18 @@ fn rows_of_a_nest_are_computed_side_by_side() {
 }
 
 #[test]
+fn sums_in_order_and_checked_products_have_vectors() {
+    let m = parse::parse_module(include_str!("loops/in-order.ir")).unwrap();
+    for id in m.bodies.ids() {
+        let name = &m.decls[id].name;
+        let mut f = m.bodies[id].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named("znver5").unwrap());
+        f.compact();
+        assert_eq!(f.values.iter().any(|v| v.ty.is_vector()), name != "seen_from_outside", "@{name}:\n{}", print::function(Some(&m), name, &f));
+    }
+}
+
+#[test]
 fn members_of_records_are_taken_apart_and_joined_in_vectors() {
     let m = parse::parse_module(include_str!("loops/members.ir")).unwrap();
     for id in m.bodies.ids() {

@@ -60,9 +60,34 @@ pub struct Scan {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub enum Gate {
+    Cond(Value, bool),
+    Edge(Block, u32, Value),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Step {
+    pub term: Value,
+    pub neg: bool,
+    pub gate: Option<Gate>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Sum {
+    pub param: Value,
+    pub index: usize,
+    pub next: Value,
+    pub start: Value,
+    pub op: BinOp,
+    pub steps: Vec<Step>,
+    pub chain: Vec<Value>,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub enum Header {
     Iv(Poly),
     Red(usize),
+    Sum(usize),
     Rec(Value),
 }
 
@@ -128,6 +153,7 @@ pub struct Plan {
     pub headers: Vec<Header>,
     pub reds: Vec<Red>,
     pub scans: FxHashMap<Value, Scan>,
+    pub sums: Vec<Sum>,
     pub mem: FxHashMap<InstId, MemOp>,
     pub stores: Vec<InstId>,
     pub limits: Vec<Trip>,
@@ -160,6 +186,9 @@ pub struct Plan {
     pub mirrored: bool,
     pub cuts: FxHashMap<Value, super::cuts::Cut>,
     pub tables: FxHashMap<InstId, super::cuts::Table>,
+    pub halves: FxHashSet<Value>,
+    pub small: FxHashMap<Value, bool>,
+    pub kept: FxHashMap<InstId, Value>,
 }
 
 impl Plan {
@@ -180,7 +209,7 @@ impl Plan {
     fn runs_down(&self) -> bool {
         self.mem.values().any(|m| m.shape == Shape::Reverse)
             && self.mem.values().all(|m| m.shape == Shape::Reverse || m.shape == Shape::Uniform && m.store.is_none() || m.shape == Shape::Table)
-            && !self.headers.iter().any(|h| matches!(h, Header::Rec(_)))
+            && !self.headers.iter().any(|h| matches!(h, Header::Rec(_) | Header::Sum(_)))
             && !self.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(_)))
             && self.single.is_empty()
     }
@@ -191,6 +220,9 @@ impl Plan {
             && (self.limits.is_empty() && self.latch_exit.is_some())
             && !self.live_out.iter().any(|x| matches!(x.1, LiveOut::Last(_)))
             && !self.mem.values().any(|m| m.shape == Shape::Gather)
+    }
+    pub fn converts_directly(&self) -> bool {
+        self.masks || self.in_steps
     }
     pub fn woven(&self, group: u32, factor: u32) -> bool {
         let member = |m: &MemOp| match m.shape {
@@ -209,6 +241,7 @@ impl Plan {
 pub enum LiveOut {
     Invariant(Value),
     Reduced(usize),
+    Summed(usize),
     Affine(Poly, i64, Type),
     Last(Value),
 }
@@ -316,6 +349,7 @@ impl<'a> Planner<'a, '_> {
             headers: vec![],
             reds: vec![],
             scans: FxHashMap::default(),
+            sums: vec![],
             mem: FxHashMap::default(),
             stores: vec![],
             limits: vec![],
@@ -348,6 +382,9 @@ impl<'a> Planner<'a, '_> {
             mirrored: false,
             cuts: FxHashMap::default(),
             tables: FxHashMap::default(),
+            halves: FxHashSet::default(),
+            small: FxHashMap::default(),
+            kept: FxHashMap::default(),
         };
         for &(b, e) in &shape.exits {
             if b == counted {
@@ -573,6 +610,11 @@ impl<'a> Planner<'a, '_> {
                 p.reds.push(r);
                 continue;
             }
+            if let Some(s) = self.in_order(p, v, next, start, k) {
+                p.headers.push(Header::Sum(p.sums.len()));
+                p.sums.push(s);
+                continue;
+            }
             if !self.inside(next) || next == v {
                 no!("header parameter {v}");
             }
@@ -763,6 +805,81 @@ impl<'a> Planner<'a, '_> {
             }
         }
         Some(r)
+    }
+
+    fn in_order(&self, p: &Plan, v: Value, next: Value, start: Value, index: usize) -> Option<Sum> {
+        let f = self.f();
+        if !f.ty(v).is_float() || next == v {
+            return None;
+        }
+        let mut after: FxHashMap<Value, usize> = FxHashMap::default();
+        after.insert(v, 0);
+        let mut kind: Option<BinOp> = None;
+        let mut steps: Vec<Step> = vec![];
+        let mut chain = vec![v];
+        let gated = |steps: &mut Vec<Step>, from: usize, gate: Gate| {
+            let fresh = steps[from..].iter().all(|s| s.gate.is_none());
+            steps[from..].iter_mut().for_each(|s| s.gate = Some(gate));
+            fresh
+        };
+        for &b in &p.blocks {
+            if b != p.shape.header {
+                for (k, &q) in f.blocks[b].params.iter().enumerate() {
+                    let args: Vec<Value> = self.s.n.cfg.preds[b].iter().map(|x| edge_args(f, *x, b)[k]).collect();
+                    if !args.iter().any(|a| after.contains_key(a)) {
+                        continue;
+                    }
+                    let counts: Vec<usize> = args.iter().map(|a| after.get(a).copied()).collect::<Option<_>>()?;
+                    let (least, most) = (*counts.iter().min()?, *counts.iter().max()?);
+                    if least < most {
+                        let before = args[counts.iter().position(|c| *c == least)?];
+                        let two = args.iter().zip(&counts).all(|(a, c)| *a == before || *c == most);
+                        if most != steps.len() || !two || !gated(&mut steps, least, Gate::Edge(b, k as u32, before)) {
+                            return None;
+                        }
+                    }
+                    after.insert(q, most);
+                    chain.push(q);
+                }
+            }
+            for &i in &f.blocks[b].insts {
+                let op = f.insts[i].op;
+                let mut hit = 0;
+                f.operands(&op, |x| hit += after.contains_key(&x) as u32);
+                if hit == 0 {
+                    continue;
+                }
+                let r = f.insts[i].first;
+                match op {
+                    Inst::Bin(o @ (BinOp::FAdd | BinOp::FSub | BinOp::FMul), a, x) if hit == 1 => {
+                        let (acc, term) = if after.contains_key(&a) { (a, x) } else { (x, a) };
+                        let whole = if o == BinOp::FSub { BinOp::FAdd } else { o };
+                        if o == BinOp::FSub && acc != a || after[&acc] != steps.len() || *kind.get_or_insert(whole) != whole {
+                            return None;
+                        }
+                        steps.push(Step { term, neg: o == BinOp::FSub, gate: None });
+                        after.insert(r, steps.len());
+                    }
+                    Inst::Select(c, x, y) if hit == 2 => {
+                        let (x, y) = (after.get(&x).copied()?, after.get(&y).copied()?);
+                        if x == y || x.max(y) != steps.len() || !self.inside(c) || !gated(&mut steps, x.min(y), Gate::Cond(c, x > y)) {
+                            return None;
+                        }
+                        after.insert(r, steps.len());
+                    }
+                    _ => return None,
+                }
+                chain.push(r);
+            }
+        }
+        if after.get(&next) != Some(&steps.len()) || steps.is_empty() {
+            return None;
+        }
+        let leaks = |u: &User| matches!(u, User::Arg(b, t, k) if *t == p.shape.header && (*b, *k as usize) != (p.shape.latch, index));
+        if chain.iter().any(|x| self.users.get(x).into_iter().flatten().any(leaks)) {
+            return None;
+        }
+        Some(Sum { param: v, index, next, start, op: kind?, steps, chain })
     }
 
     fn reduction_overflow(&mut self, p: &mut Plan, r: &Red, c: CkOp) -> Option<Overflow> {
@@ -994,6 +1111,14 @@ impl<'a> Planner<'a, '_> {
             } else if p.masks && m.shape == Shape::Consecutive {
                 p.mem.get_mut(&m.inst).unwrap().masked = true;
             } else {
+                if matches!(m.shape, Shape::Strided { .. }) {
+                    let member = p.stores.iter().map(|i| &p.mem[i]).filter(|o| o.base == m.base && o.stride == m.stride && o.ty.bytes() == m.ty.bytes()).map(|o| o.block).collect();
+                    let owned = |o: &&MemOp| o.base == m.base && o.stride == m.stride && self.owns(p, o);
+                    if !self.all_pass(p, &member) && !(self.held(p, m).is_some() && all.iter().filter(owned).any(|o| o.store.is_none() && !o.mem.has(Mem::AHEAD) && self.unconditional(p, o.block))) {
+                        no!("conditional store {} to a record", m.inst);
+                    }
+                    continue;
+                }
                 let witness = all.iter().filter(same).any(|o| !o.mem.has(Mem::AHEAD) && self.owns(p, o));
                 let kept = |s: &Self, r: Root| s.alias.exclusive(f, r) || matches!(r, Root::Slot(_)) && !s.alias.is_captured(r);
                 if !(witness || self.covers(p, m).is_some_and(|r| r == m.loc.root && kept(self, r))) || m.shape != Shape::Consecutive {
@@ -1004,6 +1129,32 @@ impl<'a> Planner<'a, '_> {
         Some(())
     }
 
+    fn all_pass(&self, p: &Plan, through: &Vec<Block>) -> bool {
+        let f = self.f();
+        let mut seen = vec![p.shape.header];
+        let mut work = vec![p.shape.header];
+        while let Some(b) = work.pop() {
+            if through.contains(&b) {
+                continue;
+            }
+            if b == p.shape.latch {
+                return false;
+            }
+            f.successors(b, |t| {
+                if self.s.n.loops.contains(self.l, t.block) && !seen.contains(&t.block) {
+                    seen.push(t.block);
+                    work.push(t.block);
+                }
+            });
+        }
+        true
+    }
+    fn held(&self, p: &Plan, m: &MemOp) -> Option<Value> {
+        let first = p.stores.iter().map(|i| &p.mem[i]).filter(|o| o.base == m.base && o.stride == m.stride).map(|o| o.order).min().unwrap_or(m.order);
+        let same = |o: &&MemOp| o.store.is_none() && o.base == m.base && o.stride == m.stride && o.ty == m.ty && o.order < first && self.unconditional(p, o.block);
+        p.mem.values().filter(same).min_by_key(|o| o.order).map(|o| self.f().insts[o.inst].first)
+    }
+
     fn group_strided(&mut self, p: &mut Plan) -> Option<()> {
         let mut ids: Vec<InstId> = p.mem.values().filter(|m| matches!(m.shape, Shape::Strided { .. })).map(|m| m.inst).collect();
         ids.sort_by_key(|i| p.mem[i].order);
@@ -1012,11 +1163,11 @@ impl<'a> Planner<'a, '_> {
             let m = p.mem[&i];
             let hit = groups.iter_mut().find(|(g, list)| {
                 let o = &p.mem[g];
-                let same = o.stride == m.stride && o.ty.bytes() == m.ty.bytes() && o.store.is_some() == m.store.is_some() && o.block == m.block;
+                let same = o.stride == m.stride && o.ty.bytes() == m.ty.bytes() && o.store.is_some() == m.store.is_some() && (o.block == m.block || o.store.is_some());
                 same && m.base.sub(&o.base).and_then(|d| d.as_const()).is_some_and(|d| {
                     let lo = list.iter().map(|x| x.0).min().unwrap().min(d);
                     let hi = list.iter().map(|x| x.0).max().unwrap().max(d);
-                    d % m.ty.bytes() as i64 == 0 && hi - lo < m.stride && (m.store.is_none() || !list.iter().any(|x| x.0 == d))
+                    d % m.ty.bytes() as i64 == 0 && hi - lo < m.stride
                 })
             });
             match hit {
@@ -1033,7 +1184,8 @@ impl<'a> Planner<'a, '_> {
             let m = p.mem[&list[0].1];
             let size = m.ty.bytes() as i64;
             let factor = (m.stride / size) as u32;
-            if m.store.is_some() && list.len() as u32 != factor {
+            let members: FxHashSet<i64> = list.iter().map(|x| x.0).collect();
+            if m.store.is_some() && members.len() as u32 != factor {
                 no!("incomplete interleaved store");
             }
             if m.store.is_none() && hi - lo + size < m.stride {
@@ -1041,6 +1193,13 @@ impl<'a> Planner<'a, '_> {
                 p.gap = true;
             }
             for &(d, i) in list {
+                let m = p.mem[&i];
+                if m.store.is_some() {
+                    let blocks = p.stores.iter().map(|i| &p.mem[i]).filter(|o| o.base == m.base && o.stride == m.stride).map(|o| o.block).collect();
+                    if !self.all_pass(p, &blocks) {
+                        p.kept.insert(i, self.held(p, &m)?);
+                    }
+                }
                 p.mem.get_mut(&i).unwrap().shape = Shape::Strided { factor, member: ((d - lo) / size) as u32, group: g as u32 };
             }
         }
@@ -1071,9 +1230,6 @@ impl<'a> Planner<'a, '_> {
                             Some(t) => p.limits.push(t),
                             None if matches!(safe, Safe::Always) => {}
                             None => {
-                                if op.wrapping() == BinOp::Mul {
-                                    no!("checked multiplication {r}");
-                                }
                                 p.flagged.push(i);
                             }
                         }
@@ -1112,6 +1268,10 @@ impl<'a> Planner<'a, '_> {
                 p.live_out.push((k, LiveOut::Reduced(r)));
                 continue;
             }
+            if let Some(r) = p.sums.iter().position(|r| r.next == v) {
+                p.live_out.push((k, LiveOut::Summed(r)));
+                continue;
+            }
             let poly = self.s.poly(v);
             if let Some((rest, step)) = poly.split_iter(self.l)
                 && self.s.n.invariant(self.l, &rest)
@@ -1121,7 +1281,7 @@ impl<'a> Planner<'a, '_> {
                 p.live_out.push((k, LiveOut::Affine(rest, d, f.ty(v))));
                 continue;
             }
-            if p.reds.iter().any(|r| r.chain.contains(&v)) || f.ty(v) == Type::B1 || matches!(f.values[v].def, Def::Param(b, _) if b == p.shape.header) {
+            if p.reds.iter().any(|r| r.chain.contains(&v)) || p.sums.iter().any(|r| r.chain.contains(&v)) || f.ty(v) == Type::B1 || matches!(f.values[v].def, Def::Param(b, _) if b == p.shape.header) {
                 p.leave_one = true;
                 p.live_out.clear();
                 return;
@@ -1136,6 +1296,7 @@ impl<'a> Planner<'a, '_> {
         for &i in &p.stores {
             work.push(p.mem[&i].store.unwrap());
         }
+        work.extend(p.kept.values());
         for b in &p.bails {
             work.push(b.bound.map_or(b.cond, |x| x.index));
         }
@@ -1150,6 +1311,19 @@ impl<'a> Planner<'a, '_> {
                     work.push(r.next);
                     work.extend(r.terms.iter().map(|t| t.0));
                 }
+            }
+        }
+        for x in p.sums.iter().flat_map(|s| &s.steps) {
+            work.push(x.term);
+            match x.gate {
+                Some(Gate::Cond(c, _)) => work.push(c),
+                Some(Gate::Edge(b, ..)) => {
+                    for &q in &self.s.n.cfg.preds[b] {
+                        self.edge_cond(q, &mut work);
+                        self.mask_conds(p, q, &mut work);
+                    }
+                }
+                None => {}
             }
         }
         for h in &p.headers {
@@ -1248,6 +1422,7 @@ impl<'a> Planner<'a, '_> {
                     if !cost::supported(f, &op) {
                         no!("{op:?} has no vector form");
                     }
+                    self.narrow_operands(p, v, &op);
                     match op {
                         Inst::Cast(CastOp::Trunc, Type::I8, x) => self.low_byte(p, x, &mut work),
                         _ => f.operands(&op, |x| work.push(x)),
@@ -1257,6 +1432,27 @@ impl<'a> Planner<'a, '_> {
             }
         }
         Some(())
+    }
+    fn narrow_operands(&mut self, p: &mut Plan, v: Value, op: &Inst) {
+        let f = self.f();
+        match *op {
+            Inst::Bin(BinOp::Mul, x, y) | Inst::Ck(CkOp::UMul | CkOp::SMul, x, y) if f.ty(v) == Type::I64 => {
+                let flagged = p.flagged.iter().any(|i| f.insts[*i].first == v);
+                if !flagged && [x, y].iter().all(|o| self.s.range(*o, false).1 < 1 << 32) {
+                    p.halves.insert(v);
+                }
+            }
+            Inst::Cast(o @ (CastOp::UiToFp | CastOp::SiToFp), _, x) if f.ty(x) == Type::I64 => {
+                let signed = o == CastOp::SiToFp;
+                let r = self.s.range(x, signed);
+                if r.0 >= 0 && r.1 < 1 << 52 {
+                    p.small.insert(v, false);
+                } else if signed && r.0 >= -(1 << 51) && r.1 < 1 << 51 {
+                    p.small.insert(v, true);
+                }
+            }
+            _ => {}
+        }
     }
     fn low_byte(&self, p: &mut Plan, v: Value, work: &mut Vec<Value>) {
         match cuts::low_byte(self.f(), &|x| self.inside(x), v) {

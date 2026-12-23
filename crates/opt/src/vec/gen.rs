@@ -35,6 +35,7 @@ pub(super) struct Gen<'a> {
     group_loads: FxHashMap<(u32, u32), Value>,
     ivs: FxHashMap<(Value, Type), Parts>,
     red_acc: Vec<Acc>,
+    sums: Vec<(Value, Value)>,
     rec_phi: FxHashMap<Value, Value>,
     overflow: FxHashMap<u32, Parts>,
     lanes: FxHashMap<(Value, u32), Value>,
@@ -265,6 +266,7 @@ impl Gen<'_> {
                 }
                 out
             }
+            Header::Sum(_) => unreachable!("a sum in order has no lanes"),
             Header::Iv(_) => unreachable!("induction variable {v} without a constant step"),
         }
     }
@@ -844,6 +846,13 @@ impl Gen<'_> {
                 let d = self.f.as_iconst(b).expect("only constant divisors have a vector form");
                 self.lanewise(&[a], |g, x| super::divide::by_constant(g, o, x[0], d))
             }
+            Inst::Bin(BinOp::Mul, a, b) | Inst::Ck(CkOp::UMul | CkOp::SMul, a, b) if self.p.halves.contains(&self.f.insts[i].first) => {
+                let low = self.splat_const(ty, lanes, u32::MAX as i64);
+                self.lanewise(&[a, b], |g, x| {
+                    let (x, y) = (g.ins(Inst::Bin(BinOp::And, x[0], low)), g.ins(Inst::Bin(BinOp::And, x[1], low)));
+                    g.ins(Inst::Bin(BinOp::Mul, x, y))
+                })
+            }
             Inst::Bin(o, a, b) => self.lanewise(&[a, b], |g, x| g.ins(Inst::Bin(o, x[0], x[1]))),
             Inst::Ck(o, a, b) => {
                 let r = self.lanewise(&[a, b], |g, x| g.ins(Inst::Bin(o.wrapping(), x[0], x[1])));
@@ -885,6 +894,10 @@ impl Gen<'_> {
                 }
                 let x = self.vec(a);
                 match o {
+                    _ if self.p.small.contains_key(&self.f.insts[i].first) && !self.p.converts_directly() => {
+                        let signed = self.p.small[&self.f.insts[i].first];
+                        x.into_iter().map(|x| self.emit(|e| super::jam::small_to_float(e, x, signed))).collect()
+                    }
                     CastOp::Zext | CastOp::Sext | CastOp::Trunc => self.resize_int(x, to, o == CastOp::Sext),
                     CastOp::Bitcast => x.into_iter().map(|x| self.ins(Inst::Cast(o, to.vec(lanes), x))).collect(),
                     CastOp::FpToSi | CastOp::FpToUi if to.scalar_bytes() < 4 => {
@@ -909,7 +922,21 @@ impl Gen<'_> {
         let (_, lanes) = self.split(w);
         let zero = self.splat_const(ty, lanes, 0);
         let mut bad: Parts = vec![];
-        for j in 0..r.len() {
+        if o.wrapping() == BinOp::Mul {
+            let (known, x) = match (self.f.insts[i].op, a, b) {
+                (Inst::Ck(_, x, y), a, b) => match (self.f.as_iconst(x), self.f.as_iconst(y)) {
+                    (_, Some(k)) => (Some(k), a),
+                    (Some(k), _) => (Some(k), b),
+                    _ => (None, a),
+                },
+                _ => unreachable!(),
+            };
+            bad = match known {
+                Some(k) => self.beyond_factor(ty, signed_ck(o), k, x),
+                None => self.beyond_product(ty, signed_ck(o), a, b, r),
+            };
+        }
+        for j in bad.len()..r.len() {
             let x = match o {
                 CkOp::SAdd | CkOp::SSub => {
                     let l = self.ins(Inst::Bin(BinOp::Xor, a[j], r[j]));
@@ -934,6 +961,48 @@ impl Gen<'_> {
             bad = bad.into_iter().zip(m).map(|(x, m)| self.ins(Inst::Bin(BinOp::And, x, m))).collect();
         }
         self.collect_bad(w, bad);
+    }
+    fn beyond_factor(&mut self, ty: Type, signed: bool, k: i64, x: &Parts) -> Parts {
+        let (bits, (_, lanes)) = (ty.scalar_bits(), self.split(ty.scalar_bytes()));
+        let (least, most) = if signed { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) };
+        let k = if signed { k as i128 } else { k as i128 & most };
+        let (low, high) = match k {
+            0 => (least, most),
+            _ if k > 0 => (-(-least / k), most / k),
+            _ => (-(most / -k), if k == -1 { most } else { least / k }),
+        };
+        let span = self.splat_const(ty, lanes, (high - low) as i64);
+        let low = self.splat_const(ty, lanes, low as i64);
+        x.iter()
+            .map(|x| {
+                let up = if signed { self.ins(Inst::Bin(BinOp::Sub, *x, low)) } else { *x };
+                self.ins(Inst::Cmp(Cc::Ugt, up, span))
+            })
+            .collect()
+    }
+    fn beyond_product(&mut self, ty: Type, signed: bool, a: &Parts, b: &Parts, r: &Parts) -> Parts {
+        let (bits, (_, lanes)) = (ty.scalar_bits(), self.split(ty.scalar_bytes()));
+        let zero = self.splat_const(ty, lanes, 0);
+        if bits == 64 {
+            let half = self.splat_const(ty, lanes, 1 << 31);
+            let by = self.splat_const(ty, lanes, 32);
+            return (0..r.len())
+                .map(|j| {
+                    let [x, y] = [a[j], b[j]].map(|x| if signed { self.ins(Inst::Bin(BinOp::Add, x, half)) } else { x });
+                    let both = self.ins(Inst::Bin(BinOp::Or, x, y));
+                    let high = self.ins(Inst::Bin(BinOp::LShr, both, by));
+                    self.ins(Inst::Cmp(Cc::Ne, high, zero))
+                })
+                .collect();
+        }
+        let top = self.splat_const(ty, lanes, bits as i64 - 1);
+        (0..r.len())
+            .map(|j| {
+                let high = self.ins(Inst::Bin(if signed { BinOp::SMulHi } else { BinOp::UMulHi }, a[j], b[j]));
+                let sign = if signed { self.ins(Inst::Bin(BinOp::AShr, r[j], top)) } else { zero };
+                self.ins(Inst::Cmp(Cc::Ne, high, sign))
+            })
+            .collect()
     }
     fn collect_bad(&mut self, w: u32, bad: Parts) {
         let e = self.overflow.remove(&w);
@@ -1016,6 +1085,10 @@ impl Gen<'_> {
     }
 
     fn reductions(&mut self) {
+        for s in &self.p.sums {
+            let phi = self.phi(self.f.ty(s.param), s.start);
+            self.sums.push((phi, Value::NONE));
+        }
         for k in 0..self.p.reds.len() {
             let r = &self.p.reds[k];
             let ty = self.f.ty(r.param);
@@ -1110,6 +1183,50 @@ impl Gen<'_> {
         });
         let c = self.vec(b.index).into_iter().map(|x| self.ins(Inst::Cmp(b.cc, x, limit))).collect();
         (ty.scalar_bytes(), c)
+    }
+
+    fn add_in_order(&mut self) {
+        for (k, s) in self.p.sums.iter().enumerate() {
+            let ty = self.f.ty(s.param);
+            let bytes = ty.scalar_bytes();
+            let (_, lanes) = self.split(bytes);
+            let nothing = |neg: bool| match (s.op, ty) {
+                (BinOp::FMul, Type::F32) => 1f32.to_bits() as i64,
+                (BinOp::FMul, _) => 1f64.to_bits() as i64,
+                _ if neg => 0,
+                (_, Type::F32) => (-0f32).to_bits() as i64,
+                _ => (-0f64).to_bits() as i64,
+            };
+            let mut terms: Vec<Parts> = vec![];
+            for x in &s.steps {
+                let gate = match x.gate {
+                    Some(Gate::Cond(c, when)) => self.count_mask(CountSrc::Cond(c, when), s.param, bytes),
+                    Some(Gate::Edge(b, k, before)) => self.count_mask(CountSrc::Edge(b, k), before, bytes),
+                    None => None,
+                };
+                let same = self.splat_const(ty, lanes, nothing(x.neg));
+                let term = self.vec(x.term);
+                terms.push(
+                    (0..term.len())
+                        .map(|j| {
+                            let left = self.left_mask(Lanes { bytes, count: lanes, from: j as u32 * lanes, factor: 1, down: false });
+                            let own = gate.as_ref().map(|g| g[j]);
+                            self.both(left, own).map_or(term[j], |m| self.ins(Inst::Select(m, term[j], same)))
+                        })
+                        .collect(),
+                );
+            }
+            let (phi, _) = self.sums[k];
+            let mut acc = phi;
+            for at in 0..self.p.vf {
+                for (x, parts) in s.steps.iter().zip(&terms) {
+                    let v = self.ins(Inst::Extract(parts[(at / lanes) as usize], (at % lanes) as u8));
+                    acc = self.ins(Inst::Bin(if x.neg { BinOp::FSub } else { s.op }, acc, v));
+                }
+            }
+            self.set_next(phi, acc);
+            self.sums[k] = (phi, acc);
+        }
     }
 
     fn finish_reductions(&mut self, late: bool) {
@@ -1298,28 +1415,38 @@ impl Gen<'_> {
         self.body.push(i);
     }
     fn store_group(&mut self, stores: &[InstId], group: u32, factor: u32) {
-        let mut members: Vec<Option<MemOp>> = vec![None; factor as usize];
+        let mut members: Vec<Vec<MemOp>> = vec![vec![]; factor as usize];
         for i in stores {
             let m = self.p.mem[i];
             if let Shape::Strided { group: g, member, .. } = m.shape
                 && g == group
             {
-                members[member as usize] = Some(m);
+                members[member as usize].push(m);
             }
         }
-        let members: Vec<MemOp> = members.into_iter().map(|m| m.unwrap()).collect();
-        let size = members[0].ty.bytes();
+        let first = members[0][0];
+        let size = first.ty.bytes();
         let ity = Type::int_of_bytes(size);
         let vals: Vec<Parts> = members
             .iter()
             .map(|m| {
-                let p = self.stored(m.store.unwrap());
+                let mut p = match self.p.kept.get(&m[0].inst) {
+                    Some(old) => self.vec(*old),
+                    None => self.stored(m[0].store.unwrap()),
+                };
+                for x in &m[!self.p.kept.contains_key(&m[0].inst) as usize..] {
+                    let new = self.stored(x.store.unwrap());
+                    p = match self.block_mask(x.block, size) {
+                        Some(k) => (0..p.len()).map(|j| self.ins(Inst::Select(k[j], new[j], p[j]))).collect(),
+                        None => new,
+                    };
+                }
                 let l = self.f.ty(p[0]).lanes();
                 p.into_iter().map(|x| self.recast(x, ity.vec(l))).collect()
             })
             .collect();
         let lanes = self.f.ty(vals[0][0]).lanes();
-        let mem = self.mem_flags(&members[0]);
+        let mem = self.mem_flags(&first);
         for j in 0..vals[0].len() {
             let row: Parts = vals.iter().map(|v| v[j]).collect();
             if self.p.weaves(factor)
@@ -1328,7 +1455,7 @@ impl Gen<'_> {
                 for (out, x) in joined.into_iter().enumerate() {
                     let from = (j as u32 * factor + out as u32) * lanes;
                     let mask = self.left_mask(Lanes { bytes: size, count: lanes, from, factor, down: false });
-                    let (p, o) = self.part_addr(&members[0], (from * size) as i64);
+                    let (p, o) = self.part_addr(&first, (from * size) as i64);
                     self.ins_store(x, p, o, mem, mask);
                 }
                 continue;
@@ -1355,7 +1482,7 @@ impl Gen<'_> {
                 }
                 let from = (j as u32 * factor + out) * lanes;
                 let mask = self.left_mask(Lanes { bytes: size, count: lanes, from, factor, down: false });
-                let (p, o) = self.part_addr(&members[0], (from * size) as i64);
+                let (p, o) = self.part_addr(&first, (from * size) as i64);
                 self.ins_store(acc, p, o, mem, mask);
             }
         }
@@ -1484,6 +1611,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         group_loads: FxHashMap::default(),
         ivs: FxHashMap::default(),
         red_acc: vec![Acc::default(); p.reds.len()],
+        sums: vec![],
         rec_phi: FxHashMap::default(),
         overflow: FxHashMap::default(),
         lanes: FxHashMap::default(),
@@ -1543,6 +1671,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
         let v = g.f.insts[i].first;
         g.vec(v);
     }
+    g.add_in_order();
     g.finish_reductions(false);
     for (k, hd) in p.headers.iter().enumerate() {
         if let Header::Rec(next) = hd {
@@ -1744,6 +1873,7 @@ pub fn build(f: &mut Function, n: &Nest, p: &Plan, follows: Option<Block>) -> Do
             let v = match o {
                 LiveOut::Invariant(v) => *v,
                 LiveOut::Reduced(r) => vals[p.reds[*r].index],
+                LiveOut::Summed(r) => vals[p.sums[*r].index],
                 LiveOut::Last(v) => {
                     let x = lasts[v];
                     let l = g.f.ty(x).lanes();
@@ -1895,6 +2025,7 @@ fn resume(g: &mut Gen, entry: &[Value], whole: Value, end: bool) -> Vec<Value> {
                     })
                 }
             }
+            Header::Sum(k) => if end { g.sums[k].1 } else { g.sums[k].0 },
             Header::Red(r) => {
                 let red = &p.reds[r];
                 if red.count.is_some() {

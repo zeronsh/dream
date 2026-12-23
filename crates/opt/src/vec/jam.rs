@@ -372,8 +372,9 @@ impl<'a> Jam<'a> {
                 _ => None,
             };
         }
-        if matches!(o, CastOp::UiToFp | CastOp::SiToFp) && from == Type::I64 {
-            let signed = *self.x.small.get(&v)?;
+        if from == Type::I64
+            && let Some(&signed) = self.x.small.get(&v)
+        {
             let x = self.vec(a)?;
             return (to == Type::F64).then(|| self.emit(at, |e| x.into_iter().map(|x| small_to_float(e, x, signed)).collect()));
         }
@@ -719,7 +720,7 @@ fn moved(e: &mut Emit, s: Value, d: i64) -> Value {
 const TWO_52: u64 = 0x4330_0000_0000_0000;
 const TWO_52_AND_51: u64 = 0x4338_0000_0000_0000;
 
-fn small_to_float(e: &mut Emit, x: Value, signed: bool) -> Value {
+pub(super) fn small_to_float(e: &mut Emit, x: Value, signed: bool) -> Value {
     let ty = e.f.ty(x);
     let lanes = ty.lanes();
     let to = Type::F64.vec(lanes);

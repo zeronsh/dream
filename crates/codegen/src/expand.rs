@@ -269,6 +269,18 @@ impl<M: Machine> Expander<'_, M> {
                 let hi = self.b.bin(BinOp::FMul, hi, k);
                 return Inst::Bin(BinOp::FAdd, hi, lo);
             }
+            CastOp::SiToFp | CastOp::UiToFp if s == Type::I64 && t == Type::F64 => {
+                const LOW: i64 = 0x4330_0000_0000_0000;
+                let (high, both) = if signed { (0x4530_0000_8000_0000i64, 0x4530_0000_8010_0000i64) } else { (0x4530_0000_0000_0000, 0x4530_0000_0010_0000) };
+                let [mask, low, high, both, half] = [u32::MAX as i64, LOW, high, both, 32].map(|k| self.splat(from, k));
+                let lo = self.b.bin(BinOp::And, x, mask);
+                let lo = self.b.bin(BinOp::Or, lo, low);
+                let hi = self.b.bin(BinOp::LShr, x, half);
+                let hi = self.b.bin(BinOp::Xor, hi, high);
+                let [lo, hi, both] = [lo, hi, both].map(|v| self.b.cast(CastOp::Bitcast, to, v));
+                let hi = self.b.bin(BinOp::FSub, hi, both);
+                return Inst::Bin(BinOp::FAdd, hi, lo);
+            }
             CastOp::FpToSi | CastOp::FpToUi if matches!(t, Type::I8 | Type::I16) => {
                 let w = self.b.cast(CastOp::FpToSi, ints, x);
                 let bits = t.scalar_bits();

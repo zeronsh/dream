@@ -62,7 +62,7 @@ pub fn supported(f: &Function, op: &Inst) -> bool {
                 _ => true,
             }
         }
-        Inst::Ck(o, a, _) => o.wrapping() != BinOp::Mul && ty(a) != Type::B1,
+        Inst::Ck(_, a, _) => ty(a) != Type::B1,
         Inst::Un(o, a) => {
             if ty(a) == Type::B1 {
                 return o == UnOp::Not;
@@ -76,7 +76,7 @@ pub fn supported(f: &Function, op: &Inst) -> bool {
             match o {
                 CastOp::Zext | CastOp::Sext => !to.is_ptr(),
                 CastOp::Trunc => true,
-                CastOp::SiToFp | CastOp::UiToFp => from != Type::B1 && from.scalar_bits() <= 32,
+                CastOp::SiToFp | CastOp::UiToFp => from != Type::B1 && (from.scalar_bits() <= 32 || to == Type::F64),
                 CastOp::FpToSi => matches!(to, Type::I8 | Type::I16 | Type::I32),
                 CastOp::FpToUi => matches!(to, Type::I8 | Type::I16) || to == Type::I32 && from == Type::F32,
                 CastOp::FpExt | CastOp::FpTrunc => true,
@@ -204,6 +204,14 @@ fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
                 _ => r.alu(n),
             }
         }
+        Inst::Ck(o, a, b) if o.wrapping() == BinOp::Mul => {
+            vector_op(r, f, &Inst::Bin(BinOp::Mul, a, b), ty, vf);
+            if sb < 8 && [a, b].iter().all(|x| f.as_iconst(*x).is_none()) {
+                r.vector(if sb == 4 { Kind::VMulWide } else { Kind::VMul16 }, 2.0 * n);
+                r.shuffle(n);
+            }
+            r.alu(4.0 * n);
+        }
         Inst::Ck(o, ..) => r.alu(if signed_ck(o) { 5.0 } else { 3.0 } * n),
         Inst::Un(o, x) => match o {
             UnOp::FSqrt => r.vector(if sb == 8 { Kind::FSqrt64 } else { Kind::FSqrt32 }, n),
@@ -259,6 +267,10 @@ fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
                 CastOp::Bitcast => {}
                 CastOp::FpExt => r.vector(Kind::FConvertWiden, wide),
                 CastOp::FpTrunc => r.vector(Kind::FConvertNarrow, wide),
+                CastOp::SiToFp | CastOp::UiToFp if s == 8 && !wide_integers && r.cpu.arch != Arch::A64 => {
+                    r.alu(4.0 * wide);
+                    r.vector(Kind::FAdd, 2.0 * wide);
+                }
                 CastOp::SiToFp if t == 8 => r.vector(Kind::FConvertWiden, wide),
                 CastOp::FpToSi | CastOp::FpToUi if t < 4 => {
                     r.vector(Kind::FConvert, wide);
@@ -331,6 +343,9 @@ fn widths(f: &Function, p: &Plan) -> (u32, u32) {
             note(m.ty);
         }
     }
+    for s in &p.sums {
+        note(f.ty(s.param));
+    }
     for r in &p.reds {
         if r.count.is_none() {
             note(f.ty(r.param));
@@ -376,7 +391,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
         }
     }
     let chain = p.reds.iter().map(|r| r.terms.len()).chain(p.scans.values().map(|s| s.terms.len())).max().unwrap_or(0) as f64;
-    let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(1.0) + branches;
+    let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(added_in_order(cpu, p)).max(1.0) + branches;
     let (small, big) = widths(f, p);
     let most = pl.most_turns(&p.trip);
     let search = p.trip.known.is_none() && pl.searches(p);
@@ -412,7 +427,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
         let r = vector_cost(cpu, f, p, vf, bytes);
         let regs: f64 = p.reds.iter().map(|x| r.split(vf, f.ty(x.param).scalar_bytes())).sum::<f64>();
         if regs <= cpu.registers_of_a_loop().1 as f64 * 0.8 {
-            let mut cycles = if p.disappears_at(vf) { r.cycles() } else { r.cycles().max(slowest(cpu, p, r.width)) + LOOP_OVERHEAD };
+            let mut cycles = if p.disappears_at(vf) { r.cycles() } else { r.cycles().max(slowest(cpu, p, r.width)).max(added_in_order(cpu, p) * vf as f64) + LOOP_OVERHEAD };
             if let Some(k) = p.trip.known {
                 let whole = k / vf as u64;
                 let left = k - whole * vf as u64;
@@ -436,6 +451,11 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
         return None;
     }
     Some((per, vf, bytes))
+}
+
+fn added_in_order(cpu: &Cpu, p: &Plan) -> f64 {
+    let each = |s: &Sum| s.steps.len() as f64 * cpu.latency(if s.op == BinOp::FMul { Kind::FMul } else { Kind::FAdd }, Width::B16) as f64;
+    p.sums.iter().map(each).fold(0.0, f64::max)
 }
 
 fn slowest(cpu: &Cpu, p: &Plan, width: Width) -> f64 {
@@ -538,9 +558,14 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                         r.shuffle(n);
                         r.vector(Kind::VPermQ, n);
                     }
+                } else if p.halves.contains(&v) {
+                    r.vector(Kind::VMulWide, r.split(vf, 8));
+                } else if p.small.contains_key(&v) && !p.converts_directly() {
+                    r.alu(r.split(vf, 8));
+                    r.vector(Kind::FAdd, r.split(vf, 8));
                 } else if !matches!(op, Inst::Load(..)) {
                     let ck_free = matches!(op, Inst::Ck(..)) && !p.flagged.contains(&i);
-                    if ck_free { r.alu(r.split(vf, ty.scalar_bytes())) } else { vector_op(&mut r, f, &op, ty, vf) }
+                    if ck_free { vector_op(&mut r, f, &unchecked(&op), ty, vf) } else { vector_op(&mut r, f, &op, ty, vf) }
                 }
             }
             Def::Param(b, _) if b != p.shape.header => r.alu(r.split(vf, ty.scalar_bytes().max(4))),
@@ -563,6 +588,13 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
         {
             r.shuffle(2.0 * r.split(vf, f.ty(*v).scalar_bytes()));
         }
+    }
+    for s in &p.sums {
+        let steps = (s.steps.len() as u32 * vf) as f64;
+        r.scalar(if s.op == BinOp::FMul { Kind::FMul } else { Kind::FAdd }, steps);
+        r.scalar(Kind::VShufB, steps * 0.75);
+        let gates = s.steps.iter().filter(|x| x.gate.is_some()).count() as f64;
+        r.vector(Kind::VBlendVar, gates * r.split(vf, f.ty(s.param).scalar_bytes()));
     }
     for x in &p.reds {
         let n = r.split(vf, f.ty(x.param).scalar_bytes());
@@ -588,6 +620,13 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
         r.alu(p.bails.iter().filter_map(|b| b.bound).map(|b| r.split(vf, f.ty(b.index).scalar_bytes())).sum());
     }
     r
+}
+
+fn unchecked(op: &Inst) -> Inst {
+    match *op {
+        Inst::Ck(o, a, b) => Inst::Bin(o.wrapping(), a, b),
+        op => op,
+    }
 }
 
 fn compared(f: &Function, c: Value) -> u32 {
