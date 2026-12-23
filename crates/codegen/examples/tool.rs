@@ -62,7 +62,7 @@ fn disassembled(code: &[u8]) -> String {
 }
 
 fn options() -> dream_opt::Opts<'static> {
-    dream_opt::Opts { cpu: Target::host().baseline(), ..dream_opt::Opts::default() }
+    dream_opt::Opts { cpu: Target::host().baseline(), ..dream_opt::Opts::from_env() }
 }
 
 fn main() {

@@ -1,0 +1,35 @@
+func @f(v0: ptr, v1: i64) -> i32 noinline {
+b0:
+  v2 = load.i32x4 v0 + 0 align 4
+  v3 = load.i32x4 v0 + 16 align 4
+  v4 = iconst.i64 -1
+  v5 = iconst.i64 0
+  v6 = iconst.i64 3
+  jump b1(v6, v2, v5, v4)
+b1(v7: i64, v8: i32x4, v9: i64, v10: i64):
+  v11 = add v7, v4
+  v12 = cmp.sgt v11, v5
+  br v12, b1(v11, v3, v10, v9), b2
+b2:
+  switch v1 [0: b6(v9, v8), else b3]
+b3:
+  jump b4(v1, v9, v8)
+b4(v13: i64, v14: i64, v15: i32x4):
+  v16 = add v13, v4
+  v17 = cmp.sgt v16, v5
+  br v17, b5, b6(v14, v15)
+b5:
+  jump b4(v16, v14, v15)
+b6(v18: i64, v19: i32x4):
+  v20 = reduce.add v19
+  v21 = trunc.i32 v18
+  v22 = add v20, v21
+  ret v22
+}
+func @main(v0: ptr) -> i32 export {
+b0:
+  v1 = iconst.i64 9
+  v2 = blackbox v1
+  v3 = call @f(v0, v2)
+  ret v3
+}
