@@ -385,3 +385,14 @@ pub fn drop_buffer(at: usize, buffer: u32) {
 
 @internal
 pub fn surface(at: usize) -> ptr<u8> { int_to_ptr<u8>(at) }
+
+@internal
+pub fn has_layout(at: usize, format: u32, layout: u64) -> bool {
+    link_of(sheet_at(at).peek().desk).has_layout(format, layout)
+}
+
+@internal
+pub fn gpu_buffer(at: usize, planes: [(i32, u32, u32)], width: u32, height: u32, format: u32, layout: u64) -> u32 {
+    provide Alloc = in_heap(home_of(at))
+    change(at, |mut w, n| w.gpu_buffer(planes, width, height, format, layout))
+}

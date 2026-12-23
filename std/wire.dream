@@ -179,6 +179,13 @@ impl SharedBytes {
     pub fn change<R>(mut self, f: once fn(mut [u8]) -> R) -> R { f(mut mut_slice_from_raw(self.start(), self.len)) }
     @raw
     pub fn start(self) -> ptr<u8> { int_to_ptr<u8>(self.at) }
+    @raw
+    pub fn give_up(move self) -> (i32, usize, usize) {
+        let SharedBytes { fd, at, len } = move self
+        (fd, at, len)
+    }
+    @raw
+    pub fn again(fd: i32, at: usize, len: usize) -> SharedBytes { SharedBytes { fd, at, len } }
     pub fn close(move self) {
         let SharedBytes { fd, at, len } = move self
         sys.unmap(at, len)

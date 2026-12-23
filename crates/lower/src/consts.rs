@@ -149,6 +149,11 @@ impl Shapes<'_, '_> {
                 let p = elements(self, args[0], f[1].off as i64 - f[0].off as i64);
                 out.push((at + f[0].off as u64, p));
             }
+            (TyKind::Adt(d, _), _) if self.cx.p.lang.items.get(&dream_base::sym::CSTR) == Some(&d) => {
+                let to = self.of(Ty::U8);
+                out.push((at, Field::Ptr { to, count: Count::ToZero }));
+            }
+            (TyKind::Adt(d, _), _) if self.cx.p.lang.items.get(&dream_base::sym::C_FUNCTION) == Some(&d) => out.push((at, Field::Func)),
             (_, Kind::Struct(fs)) => fs.iter().for_each(|f| self.fields(f.lay, at + f.off as u64, out)),
             (_, Kind::Array { elem, count }) => {
                 let of = self.of(elem.ty);
@@ -330,7 +335,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let e = b.value.0;
             match b.exprs[e].kind {
                 ExprKind::Float(f) => return Place::Val(Vals::of(&[self.b.fconst(l.comps[0].ty, crate::pat::float_bits(l.comps[0].ty, f64::from_bits(f)))])),
-                ExprKind::Str(s) => return Place::Val(self.str_value(s.as_str())),
+                ExprKind::Str(s) if l.ty == Ty::STR => return Place::Val(self.str_value(s.as_str())),
                 _ => {}
             }
         }
