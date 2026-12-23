@@ -425,6 +425,7 @@ impl Base {
         self.hot().place().links = block + size
         block
     }
+    @inline
     fn track(self, source: u32) {
         let core = self.hot()
         let me = core.peek().observer
@@ -522,10 +523,28 @@ impl Base {
         if after != 0 { self.at<Comp>(after).place().wait = before } else { self.hot().place().last[level] = before }
         if before == 0 && after == 0 { self.hot().place().levels[level / 64] &= ~(1u64 << (level % 64)) }
     }
+    fn has_waiting(self) -> bool {
+        let levels = self.hot().peek().levels
+        levels[0] | levels[1] | levels[2] | levels[3] != 0
+    }
+    @inline
     fn next_effect(self) -> u32 {
         for i in 0..4 {
             let levels = self.hot().peek().levels[i]
-            if levels != 0 { return self.hot().peek().first[i * 64 + levels.trailing_zeros() as usize] }
+            if levels == 0 { continue }
+            let level = i * 64 + levels.trailing_zeros() as usize
+            let me = self.hot().peek().first[level]
+            let comp = self.at<Comp>(me)
+            let after = comp.peek().subs
+            comp.place().flags &= ~QUEUED
+            self.hot().place().first[level] = after
+            if after != 0 {
+                self.at<Comp>(after).place().wait = 0
+            } else {
+                self.hot().place().last[level] = 0
+                self.hot().place().levels[i] = levels & (levels - 1)
+            }
+            return me
         }
         0
     }
@@ -1261,15 +1280,28 @@ impl<W> Graph<W> {
         let base = self.base
         let flags = base.at<Comp>(me).peek().flags
         if flags & (DIRTY | RUNNING) == DIRTY { return (base.at<static fn(Graph<W>, u32)>(me +% STEP).load())(self, me) }
-        self.refresh(me)
+        self.check(me)
+    }
+    @inline
+    fn check(self, me: u32) {
+        let base = self.base
+        let flags = base.at<Comp>(me).peek().flags
+        if flags & RUNNING != 0 { return self.refresh(me, 0) }
+        var link = base.at<Comp>(me).peek().deps
+        while link != 0 {
+            let source = base.at<Link>(link).peek().source
+            if source & MEMO != 0 && base.at<Comp>(source & ~MEMO).peek().flags & (STATE | RUNNING) != 0 { return self.refresh(me, link) }
+            link = base.at<Link>(link).peek().after
+        }
+        base.at<Comp>(me).place().flags = flags & ~STATE
     }
     @noinline
-    fn refresh(self, top: u32) {
+    fn refresh(self, top: u32, stale: u32) {
         let base = self.base
         var me = top
-        var link = base.at<Comp>(me).peek().deps
+        var link = stale
         loop {
-                let flags = base.at<Comp>(me).peek().flags
+            let flags = base.at<Comp>(me).peek().flags
             if flags & RUNNING != 0 { turns() }
             if flags & DIRTY == 0 {
                 var below = 0u32
@@ -1363,7 +1395,7 @@ impl<W> Graph<W> {
         needs Alloc
     {
         let base = self.base
-        if base.next_effect() != 0 { self.run_waiting() }
+        if base.has_waiting() { self.run_waiting() }
         if base.hot().peek().bound_len != 0 { self.put_bound() }
         if base.hot().peek().grave != 0 { self.empty_grave() }
     }
@@ -1380,8 +1412,7 @@ impl<W> Graph<W> {
         loop {
             let me = base.next_effect()
             if me == 0 { break }
-            base.no_wait(me)
-            if base.at<Comp>(me).peek().flags & DIRTY == 0 { self.refresh(me) }
+            if base.at<Comp>(me).peek().flags & DIRTY == 0 { self.check(me) }
             if base.at<Comp>(me).peek().flags & DIRTY != 0 { self.run_one(me) }
             if base.hot().peek().grave != 0 && base.hot().peek().running == 1 { self.empty_grave() }
         }
@@ -1395,7 +1426,7 @@ impl<W> Graph<W> {
     fn renewed(self, me: u32) -> bool {
         let base = self.base
         let state = base.at<Comp>(me).peek().flags & (STATE | RUNNING)
-        if state == DIRTY { (base.at<static fn(Graph<W>, u32)>(me +% STEP).load())(self, me) } else if state != 0 { self.refresh(me) }
+        if state & (DIRTY | RUNNING) == DIRTY { (base.at<static fn(Graph<W>, u32)>(me +% STEP).load())(self, me) } else if state != 0 { self.check(me) }
         let flags = base.at<Comp>(me).peek().flags
         base.at<Comp>(me).place().flags = flags & ~CHANGED
         if flags & CHANGED == 0 { base.word(me).store(base.word(me).load() & ~HELD) }
