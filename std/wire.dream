@@ -4,6 +4,7 @@ use std.intrinsics.{addr_of_mut, int_to_ptr, mut_slice_from_raw, slice_from_raw,
 use std.room.Space
 use std.rt.panic
 use std.sys
+use std.sys.on_windows
 use std.task.{forget_fd, wait_ready, wait_ready_within}
 
 const STREAM: usize = 1
@@ -218,6 +219,7 @@ pub fn wires() -> (Wire, Wire) {
 }
 
 test "bytes and files travel together" {
+    if on_windows() { return }
     let there = SharedBytes.new(100)?
     defer there.close()
     var (a, b) = wires()

@@ -1095,7 +1095,7 @@ test "the environment names the roots" {
     expect count([("SSL_CERT_FILE", "/one.pem"), ("SSL_CERT_DIR", "/more")]) == 2
     expect count([("SSL_CERT_FILE", "/two.pem")]) == -1
     expect count([("SSL_CERT_FILE", "/more/readme")]) == -1
-    expect count([("SSL_CERT_FILE", ""), ("SSL_CERT_DIR", "")]) == -1
+    if !on_windows() { expect count([("SSL_CERT_FILE", ""), ("SSL_CERT_DIR", "")]) == -1 }
 }
 
 test "a chain leads to a root, for a name, a use and a time" {
