@@ -2177,6 +2177,9 @@ impl Simplifier<'_> {
         if ty == src && idx.iter().enumerate().all(|(k, i)| *i as usize == k + n) {
             return Some(b);
         }
+        if let Some(whole) = self.put_together(a, b, &idx, ty) {
+            return Some(whole);
+        }
         if let (Some((_, x)), Some((_, y))) = (self.vector_constant(a), self.vector_constant(b)) {
             let (x, y) = (fold::lanes(src, &self.f.consts[x]), fold::lanes(src, &self.f.consts[y]));
             let r: Vec<u64> = idx.iter().map(|i| if (*i as usize) < n { x[*i as usize] } else { y[*i as usize - n] }).collect();
@@ -2188,6 +2191,27 @@ impl Simplifier<'_> {
             }
         }
         self.composed(a, b, &idx, ty)
+    }
+
+    fn put_together(&self, a: Value, b: Value, places: &[u8], ty: Type) -> Option<Value> {
+        let lanes = self.f.ty(a).lanes() as u8;
+        let mut from = None;
+        for (k, &place) in places.iter().enumerate() {
+            let mut at = if place < lanes { (a, place) } else { (b, place - lanes) };
+            for _ in 0..SHUFFLES {
+                if self.f.ty(at.0) == ty && at.1 as usize == k && from.is_none_or(|v| v == at.0) {
+                    break;
+                }
+                let Inst::Shuffle(a, b, c) = self.def(at.0) else { break };
+                let (from, n) = (self.f.consts[c][at.1 as usize], self.f.ty(a).lanes() as u8);
+                at = if from < n { (a, from) } else { (b, from - n) };
+            }
+            if self.f.ty(at.0) != ty || at.1 as usize != k || from.is_some_and(|v| v != at.0) {
+                return None;
+            }
+            from = Some(at.0);
+        }
+        from
     }
 
     fn composed(&mut self, a: Value, b: Value, places: &[u8], ty: Type) -> Option<Value> {

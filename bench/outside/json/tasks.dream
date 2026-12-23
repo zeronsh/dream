@@ -1,4 +1,4 @@
-use std.json.{Value, parse_bytes}
+use std.json.{Json, JsonError, Reader, Value, Writer, parse_bytes, pick_bytes, read_as}
 
 @derive(Json, Eq)
 struct User {
@@ -92,13 +92,13 @@ fn measure(name: str, bytes: [u8], work: fn([u8]) -> usize)
 
 fn partial_tweets(bytes: [u8]) -> usize {
     provide Alloc = Arena(1.mib)
-    let line = parse_bytes<Timeline<Tweet>>(bytes) else { return 0 }
+    let line = pick_bytes<Timeline<Tweet>>(bytes) else { return 0 }
     line.statuses.len
 }
 
 fn distinct_user_id(bytes: [u8]) -> usize {
     provide Alloc = Arena(64.kib)
-    let line = parse_bytes<Timeline<Authored>>(bytes) else { return 0 }
+    let line = pick_bytes<Timeline<Authored>>(bytes) else { return 0 }
     var ids: Vec<u64> = Vec.with_capacity(line.statuses.len * 2)
     for t in line.statuses {
         ids.push(t.user.id)
@@ -107,16 +107,45 @@ fn distinct_user_id(bytes: [u8]) -> usize {
     ids.len
 }
 
+const WANTED: u64 = 505874901689851904
+
+struct Found { len: usize }
+
+impl Json for Found {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        self.len.write(mut out)
+    }
+    fn read(mut from: Reader) -> Found
+        needs Alloc
+        fails JsonError
+    {
+        from.begin_object()?
+        while from.next_key()? is Some(key) {
+            if key != "statuses" {
+                from.skip_value()?
+                continue
+            }
+            from.begin_list()?
+            while from.next_item()? {
+                let t: Text = read_as(mut from)?
+                if t.id == WANTED { return Found { len: t.text.len } }
+            }
+        }
+        Found { len: 0 }
+    }
+}
+
 fn find_tweet(bytes: [u8]) -> usize {
     provide Alloc = Arena(64.kib)
-    let line = parse_bytes<Timeline<Text>>(bytes) else { return 0 }
-    let found = line.statuses.iter().find(|t| t.id == 505874901689851904) else { return 0 }
-    found.text.len
+    let found = pick_bytes<Found>(bytes) else { return 0 }
+    found.len
 }
 
 fn top_tweet(bytes: [u8]) -> usize {
     provide Alloc = Arena(64.kib)
-    let line = parse_bytes<Timeline<Popular>>(bytes) else { return 0 }
+    let line = pick_bytes<Timeline<Popular>>(bytes) else { return 0 }
     var (best, at) = (-1i64, 0usize)
     for (i, t) in line.statuses.iter().enumerate() {
         if t.retweet_count <= 60 && t.retweet_count >= best {
@@ -129,13 +158,13 @@ fn top_tweet(bytes: [u8]) -> usize {
 
 fn kostya(bytes: [u8]) -> usize {
     provide Alloc = Arena(1.mib)
-    let all = parse_bytes<Points>(bytes) else { return 0 }
+    let all = pick_bytes<Points>(bytes) else { return 0 }
     all.coordinates.len
 }
 
 fn large_random(bytes: [u8]) -> usize {
     provide Alloc = Arena(1.mib)
-    let all = parse_bytes<Vec<Point>>(bytes) else { return 0 }
+    let all = pick_bytes<Vec<Point>>(bytes) else { return 0 }
     all.len
 }
 

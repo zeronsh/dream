@@ -1,6 +1,6 @@
 use std.calendar.{Moment, Zone, seconds_of}
 use std.glob.{Glob, GlobOptions}
-use std.json.{Value, parse, parse_bytes}
+use std.json.{Value, parse, parse_bytes, pick, pick_bytes}
 use std.pattern.{Cache, Matcher}
 use std.patternsyntax.Options
 use std.time.{Date, Duration, Time, civil_from_days, day_of_days, days_from_civil, days_of}
@@ -848,5 +848,106 @@ test "many small trees in one text are read one after the other" {
     expect all.len == 3000
     for (i, x) in all.iter().enumerate() {
         assert x.to_json() == "\{\"a\":[{i},\"\\n\"],\"b\":\{\"c\":[]\}\}"
+    }
+}
+
+test "what is picked is what is parsed" {
+    var d = Dice { state: 3 }
+    for _ in 0..400 {
+        provide Alloc = Arena(64.kib)
+        var made = Made { text: String.new(), plain: String.new() }
+        made.records(mut d)
+        let whole = parse<Records>(made.text)?
+        expect pick<Records>(made.text)? == whole
+        expect pick_bytes<Records>(made.text.bytes())? == whole
+    }
+}
+
+test "what is picked from a damaged document is what is parsed where it can be" {
+    var d = Dice { state: 13 }
+    let changes = b"\"\\\{\}[],:0-.e tnx\n\x01\xc3"
+    var (right, missed, refused) = (0usize, 0usize, 0usize)
+    for _ in 0..3000 {
+        provide Alloc = Arena(64.kib)
+        var made = Made { text: String.new(), plain: String.new() }
+        made.records(mut d)
+        var bytes = made.text.bytes().to_vec()
+        for _ in 0..d.roll(2) + 1 {
+            let at = d.roll(bytes.len)
+            match d.roll(4) {
+                0 => bytes[at] = changes[d.roll(changes.len)]
+                1 if bytes.len > 1 => { bytes.remove(at) }
+                2 if at > 0 => bytes.truncate(at)
+                _ => bytes.insert(at, changes[d.roll(changes.len)])
+            }
+        }
+        let whole = try parse_bytes<Records>(bytes)
+        let picked = try pick_bytes<Records>(bytes)
+        match (whole, picked) {
+            (Ok(a), Ok(b)) => {
+                assert a == b
+                right += 1
+            }
+            (Ok(_), Err(e)) => panic("{e}: {str.from_utf8(bytes):?}")
+            (Err(_), Ok(_)) => missed += 1
+            _ => refused += 1
+        }
+    }
+    expect right > 100 && missed > 100 && refused > 100
+}
+
+test "a mistake in what is picked is found" {
+    for wrong in [
+        "\{\"flag\" true\}",
+        "\{\"flag\": tru\}",
+        "\{\"flag\": truex\}",
+        "\{\"flag\":: true\}",
+        "\{flag: true\}",
+        "\{\"flag\": true",
+        "\{,\"flag\": true\}",
+        "\{\"a\": 1,, \"flag\": true\}",
+        "\{\"a\" \"flag\": true\}",
+        "\{\"flag\": true, \"whole\": [1 2]\}",
+        "\{\"whole\": [1, 01], \"flag\": true\}",
+        "\{\"whole\": [1, \{\"a\"\}], \"flag\": true\}",
+        "\{\"whole\": \"\\x\", \"flag\": true\}"
+    ] {
+        expect try pick<Inner>(wrong) is Err(_)
+        let padded = "{wrong}{" ".repeat(20000)}"
+        expect try pick<Inner>(padded) is Err(_)
+    }
+    for wrong in [
+        "01", "-", "1.", "1.x", "1.5.", "1e", "1.25x", "00.5", "- 1", "+1", ".5", "1 2", "1.5-",
+        "\"1\""
+    ] {
+        for text in ["[{wrong}]", "[{wrong}, 2.5]", "[2.5, {wrong},{" ":50}0.5]"] {
+            expect try pick<Vec<f64>>(text) is Err(_)
+        }
+    }
+    for wrong in ["01", "-", "1.5", "1e3", "12x", "-01", "9223372036854775808", "1 2"] {
+        for text in ["[{wrong}]", "[{wrong}, 2]"] { expect try pick<Vec<i64>>(text) is Err(_) }
+    }
+    for wrong in ["\"\\q\"", "\"a\nb\"", "\"a", "\"\\ud800\"", "a", "\"a\"\"b\""] {
+        expect try pick<Vec<str>>("[{wrong}]") is Err(_)
+    }
+    expect try pick_bytes<Vec<str>>(b"[\"a\", \"\xff\"]") is Err(_)
+    expect try pick_bytes<Vec<str>>(b"[\"\xc3\xa9\"]") is Ok([e]) && e == "é"
+    expect pick<Vec<i64>>(" [1, -2 ,3]\n ")? == [1, -2, 3]
+}
+
+test "a byte that is no text is found at each place of what is picked" {
+    for size in [3usize, 40, 90, 600, 1500, 4200, 9000] {
+        provide Alloc = Arena(64.kib)
+        var bytes = "[\"\", \"{"x".repeat(size)}\", \"\"]".bytes().to_vec()
+        let right = try pick_bytes<Vec<str>>(bytes)
+        assert right is Ok(all) && all.len == 3 && all[1].len == size
+        for at in 0..size {
+            if size > 1000 && at % 61 > 1 && at + 70 < size { continue }
+            for wrong in [0u8, 1, 10, 31, 128, 0xbf, 0xc3, 0xe2, 0xf0, 0xff] {
+                bytes[6 + at] = wrong
+                assert try pick_bytes<Vec<str>>(bytes) is Err(_)
+            }
+            bytes[6 + at] = b'x'
+        }
     }
 }

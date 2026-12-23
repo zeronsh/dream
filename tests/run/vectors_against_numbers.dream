@@ -247,10 +247,74 @@ fn products(seed: u64)
     }
 }
 
+fn square_turned(x: u64) -> u64 {
+    var y = 0u64
+    for i in 0..64u32 { y |= (x >> i & 1) << (i % 8 * 8 + i / 8) }
+    y
+}
+
+@noinline
+fn turned<const N: usize>(x: Simd<u64, N>) -> Simd<u64, N> {
+    var t = (x ^ x >> 7) & Simd.splat(0x00aa_00aa_00aa_00aa)
+    var y = x ^ (t ^ t << 7)
+    t = (y ^ y >> 14) & Simd.splat(0x0000_cccc_0000_cccc)
+    y ^= t ^ t << 14
+    t = (y ^ y >> 28) & Simd.splat(0xf0f0_f0f0)
+    y ^ (t ^ t << 28)
+}
+
+@noinline
+fn turned_otherwise<const N: usize>(x: Simd<u64, N>) -> (Simd<u64, N>, Simd<u64, N>) {
+    var t = (x >> 28 ^ x) & Simd.splat(0xf0f0_f0f0)
+    var y = t ^ x ^ t << 28
+    let half = y
+    t = (y ^ y >> 7) & Simd.splat(0x00aa_00aa_00aa_00aa)
+    y ^= t ^ t << 7
+    t = (y ^ y >> 14) & Simd.splat(0x0000_cccc_0000_cccc)
+    (y ^ (t << 14 ^ t), half)
+}
+
+@noinline
+fn nearly_turned<const N: usize>(x: Simd<u64, N>) -> Simd<u64, N> {
+    var t = (x ^ x >> 7) & Simd.splat(0x00aa_00aa_00aa_00aa)
+    var y = x ^ (t ^ t << 7)
+    t = (y ^ y >> 14) & Simd.splat(0x0000_cccc_0000_cccc)
+    y ^= t ^ t << 14
+    t = (y ^ y >> 28) & Simd.splat(0xf0f0_f0f1)
+    y ^ (t ^ t << 28)
+}
+
+fn nearly(x: u64) -> u64 {
+    let y = square_turned(x)
+    let before = y ^ ((y ^ y >> 28) & 0xf0f0_f0f0) *% 0x1000_0001
+    before ^ ((before ^ before >> 28) & 0xf0f0_f0f1) ^ ((before ^ before >> 28) & 0xf0f0_f0f1) << 28
+}
+
+fn squares<const N: usize>(seed: u64)
+    needs Out
+    requires N >= 2 && N <= 8
+{
+    var dice = Dice { x: seed }
+    for _ in 0..500 {
+        let a: Simd<u64, N> = dice.vector()
+        same("turned", turned(a), |i| square_turned(nth(a, i)))
+        let (whole, half) = turned_otherwise(a)
+        same("turned otherwise", whole, |i| square_turned(nth(a, i)))
+        same("half turned", half, |i| {
+            let x = nth(a, i)
+            x ^ ((x ^ x >> 28) & 0xf0f0_f0f0) *% 0x1000_0001
+        })
+        same("nearly turned", nearly_turned(a), |i| nearly(nth(a, i)))
+    }
+}
+
 fn main()
     needs Out
 {
     products(50)
+    squares<2>(51)
+    squares<4>(52)
+    squares<8>(53)
     compare<u8, 32>(1)
     compare<i8, 32>(2)
     compare<u8, 16>(3)

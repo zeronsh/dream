@@ -88,6 +88,21 @@ pub fn parse_bytes<T: Json>(bytes: [u8]) -> T
     value
 }
 
+pub fn pick<T: Json>(text: str) -> T
+    needs Alloc
+    fails JsonError
+{
+    pick_bytes(text.bytes())?
+}
+
+pub fn pick_bytes<T: Json>(bytes: [u8]) -> T
+    needs Alloc
+    fails JsonError
+{
+    var from = Reader { text: bytes, index: Index { is_loose: true } }
+    T.read(mut from)?
+}
+
 pub struct Documents {
     held: Vec<u8> = []
     from: usize = 0
@@ -556,6 +571,7 @@ impl Reader {
     {
         let (at, b) = self.next()?
         if b != bracket { fail Unexpected { at, wanted: name } }
+        if self.index.is_loose && self.depth >= DEEPEST { fail TooDeep { at } }
         self.pass()
         self.depth +%= 1
     }
@@ -640,6 +656,9 @@ impl Reader {
         needs Alloc
         fails JsonError
     {
+        if self.index.is_loose && (str.from_utf8(part) == None || part.iter().any(|b| b < 32)) {
+            fail self.mistake()
+        }
         var from = part.find(b'\\') else { return str_from_bytes(part) }
         var text = String.with_capacity(part.len)
         text.push_str(str_from_bytes(part[..from]))
@@ -656,8 +675,21 @@ impl Reader {
     {
         let at = self.here()?
         if at > self.text.len || !self.text[at..].starts_with(word.bytes()) { return false }
+        self.check_end(at, at + word.len)?
         self.pass()
         true
+    }
+    @inline
+    fn check_end(self, at: usize, end: usize)
+        fails JsonError
+    {
+        if self.index.is_loose && !ends_leaf(self.text, end) { fail BadNumber { at } }
+    }
+    @inline
+    fn check_number(self, at: usize, end: usize)
+        fails JsonError
+    {
+        if self.index.is_loose && !is_number(self.text, at, end) { fail BadNumber { at } }
     }
     @inline
     fn start_of_number(mut self) -> usize
@@ -700,6 +732,7 @@ impl Reader {
             parse_int<T>(self.text[at..end])
         }
         let x = found else { fail BadNumber { at } }
+        self.check_number(at, end)?
         self.pass()
         x
     }
@@ -714,6 +747,7 @@ impl Reader {
     {
         let at = self.start_of_number()?
         if at < self.text.len && short_f64(self.text, at) is Some((x, end)) {
+            self.check_number(at, end)?
             self.pass()
             return x
         }
@@ -731,6 +765,7 @@ impl Reader {
         fails JsonError
     {
         let x = float_of(self.text, n)?
+        self.check_end(n.start, n.end)?
         self.pass_number(n)
         x
     }
@@ -767,6 +802,7 @@ impl Reader {
         fails JsonError
     {
         self.depth -%= 1
+        if self.index.is_loose { return self.skip_group(1)? }
         if opened.window == self.index.from {
             let rank = self.index.rank(opened.block, opened.left & 0u64 -% opened.left)
             if rank >= LINKS { return self.walk_over(1)? }
@@ -775,10 +811,24 @@ impl Reader {
             self.skip_to(self.index.end_of_level(self.depth))?
         }
     }
+    fn skip_group(mut self, from: usize)
+        fails JsonError
+    {
+        var (depth, block) = (from, self.block)
+        var since = u64.MAX << ctz(self.left)
+        loop {
+            let place = self.index.end_of_group(block, since, mut depth)
+            if place != 0 { return self.skip_to(place)? }
+            if self.index.ended { fail UnexpectedEnd { at: self.text.len } }
+            self.fill()?
+            (block, since) = (0, u64.MAX)
+        }
+    }
     @noinline
     fn skip_nested(mut self)
         fails JsonError
     {
+        if self.index.is_loose { return self.skip_group(0)? }
         let bit = self.left & 0u64 -% self.left
         let rank = self.index.rank(self.block, bit)
         if rank >= LINKS { return self.walk_over(0)? }
@@ -1225,8 +1275,14 @@ impl Reader {
         needs Alloc
         fails JsonError
     {
-        if self.index.next == 0 { self.index.for_tree = true }
+        if self.index.next == 0 && !self.index.is_loose { self.index.for_tree = true }
         let (at, b) = self.next()?
+        if self.index.is_loose && b | 32 == b'\{' {
+            self.skip_nested()?
+            let end = self.place()
+            if at > end || end > self.text.len { fail self.mistake() }
+            return whole_tree(self.text[at..end]) else { fail self.mistake() }
+        }
         if b == b'"' { return Cell.text(self.string_at(at, b)?, false) }
         if b | 32 != b'\{' {
             let leaf = self.leaf(at, b)?
@@ -1326,6 +1382,17 @@ impl Reader {
     }
 }
 
+@noinline
+fn whole_tree(text: [u8]) -> Cell
+    needs Alloc
+    fails JsonError
+{
+    var from = Reader { text, checked: 0 }
+    let tree = from.tree()?
+    from.finish()?
+    tree
+}
+
 struct Growing {
     shelf: Shelf
     top: usize = 0
@@ -1421,6 +1488,14 @@ impl Growing {
 
 @inline
 fn plain(found: [u8]) -> str { str_from_bytes(found) }
+
+@inline
+fn is_number(b: [u8], at: usize, end: usize) -> bool {
+    let first = at +% (at < b.len && b[at] == b'-') as usize
+    first < end &&
+        ends_leaf(b, end) &&
+        (first +% 1 >= end || end > b.len || b[first] != b'0' || !b[first + 1].is_digit())
+}
 
 fn ends_leaf(b: [u8], at: usize) -> bool {
     at >= b.len || is_blank(b[at]) || b[at] == b',' || b[at] | 32 == b'\}'
