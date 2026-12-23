@@ -41,6 +41,19 @@ impl<T> Vec<T> {
         let p = Alloc.alloc(cap * size_of<T>(), align_of<T>()).cast<T>()
         Vec { ptr: p, len: 0, cap }
     }
+    @never_loses("T")
+    pub fn from_fn(count: usize, make: fn(usize) -> T) -> Vec<T>
+        needs Alloc
+        ensures result.len == count
+    {
+        var made: Vec<T> = Vec.with_capacity(count)
+        for i in 0..count
+            invariant made.len == i
+        {
+            made.push(make(i))
+        }
+        made
+    }
     pub fn capacity(self) -> usize {
         self.cap
     }
