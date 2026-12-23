@@ -389,6 +389,9 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) 
     if growth > 0 && (size > SMALL_TURN || growth * issue * 5 > (size + LOOP_WEIGHT) * 4) {
         return turns_until_new(f, shape, size);
     }
+    if size * PARTIAL_FACTOR * 2 <= cpu.loop_ops as usize {
+        return PARTIAL_FACTOR * 2;
+    }
     let mut u = PARTIAL_FACTOR;
     while u > 1 && u * size > cpu.loop_ops as usize * 3 / 4 {
         u /= 2;
