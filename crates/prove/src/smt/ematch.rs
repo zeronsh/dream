@@ -98,6 +98,25 @@ pub fn triggers(ar: &Arena, f: T) -> Vec<Vec<T>> {
     if have == all { vec![multi] } else { vec![] }
 }
 
+fn grows(ar: &Arena, pat: T, t: T, base: u32) -> bool {
+    if ar.op(pat) == Op::BVar {
+        return !matches!(ar.op(t), Op::BVar | Op::Lin) && has_vars(ar, t, base);
+    }
+    ar.op(pat) != Op::Lin && ar.args(pat).iter().zip(ar.args(t)).any(|(p, a)| grows(ar, *p, *a, base))
+}
+fn covers(ar: &Arena, pat: T, t: T, base: u32) -> bool {
+    let (p, q) = (ar.node(pat), ar.node(t));
+    p.op == Op::BVar
+        || pat == t
+        || p.op != Op::Lin && p.op == q.op && p.payload == q.payload && ar.args(pat).len() == ar.args(t).len() && ar.args(pat).iter().zip(ar.args(t)).all(|(x, y)| covers(ar, *x, *y, base))
+}
+fn feeds_itself(ar: &Arena, f: T, pat: T) -> bool {
+    fn walk(ar: &Arena, t: T, pat: T, base: u32) -> bool {
+        has_vars(ar, t, base) && (t != pat && ar.sort(t) == ar.sort(pat) && covers(ar, pat, t, base) && grows(ar, pat, t, base) || ar.args(t).iter().any(|a| walk(ar, *a, pat, base)))
+    }
+    walk(ar, ar.arg(f, 0), pat, ar.forall_shape(f).0)
+}
+
 pub fn ground_parts(ar: &Arena, f: T) -> Vec<T> {
     fn walk(ar: &Arena, t: T, base: u32, out: &mut Vec<T>) {
         if !has_vars(ar, t, base) {
@@ -243,6 +262,7 @@ impl Solver {
         for set in sets {
             let mut envs: Vec<(Binding, u8)> = vec![(vec![None; n as usize], 0)];
             for pat in set {
+                let depth = if feeds_itself(ar, f, pat) { 1 } else { depth };
                 let mut next = vec![];
                 for (env, g) in envs {
                     for &c in &self.eg.by_op[ar.op(pat) as usize] {

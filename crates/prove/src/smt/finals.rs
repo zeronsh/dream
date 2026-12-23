@@ -2,7 +2,7 @@ use super::rules::{Rule, bit_of, bit_parts};
 use super::sat::{Origin, Solver, Task};
 use crate::rat::Rat;
 use crate::term::{Arena, Op, Sort, T};
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, FxHashSet};
 use std::hash::Hasher;
 
 pub(super) enum Lemma {
@@ -15,6 +15,7 @@ pub(super) enum Lemma {
 const NONLINEAR_PER_ROUND: usize = 6;
 const INSTANCES_PER_ROUND: usize = 48;
 const ALIKE_AT_MOST: usize = 40;
+const SPLITS_AT_FIRST: u32 = 8;
 
 fn is_builder(op: Op) -> bool {
     matches!(op, Op::Mk | Op::Upd | Op::Store | Op::Sub | Op::Cat | Op::Rep | Op::Lit | Op::Str)
@@ -22,8 +23,8 @@ fn is_builder(op: Op) -> bool {
 
 impl Solver {
     pub(super) fn final_check(&mut self, ar: &mut Arena) -> Option<bool> {
-        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 9] =
-            [Solver::integrality, Solver::equalities, Solver::observers, Solver::parts, Solver::sequences, Solver::factors, Solver::scaled, Solver::quantifiers, Solver::nonlinear];
+        let stages: [fn(&mut Solver, &mut Arena) -> Option<Vec<Lemma>>; 10] =
+            [|s, ar| s.integrality(ar, SPLITS_AT_FIRST), Solver::equalities, Solver::observers, Solver::parts, Solver::sequences, Solver::factors, Solver::scaled, Solver::quantifiers, Solver::nonlinear, |s, ar| s.integrality(ar, u32::MAX)];
         for stage in stages {
             let mut ls = stage(self, ar)?;
             ls.retain(|l| if let Lemma::Rule(r, _) = l { !self.done.contains(&Task::Rule(*r)) } else { true });
@@ -64,14 +65,15 @@ impl Solver {
         Some(false)
     }
 
-    fn integrality(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+    fn integrality(&mut self, ar: &mut Arena, at_most: u32) -> Option<Vec<Lemma>> {
         for v in 0..self.aterm.len() {
             let t = self.aterm[v];
             if ar.op(t) == Op::Lin {
                 continue;
             }
             let x = self.sx.value(v as u32);
-            if !x.is_int() {
+            if !x.is_int() && self.splits.get(&t).is_none_or(|n| *n < at_most) {
+                *self.splits.entry(t).or_default() += 1;
                 let k = ar.int(x.floor()?);
                 return Some(vec![Lemma::Split(ar.le(t, k), true)]);
             }
@@ -574,13 +576,15 @@ impl Solver {
 
     fn quantifiers(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
         let mut out = vec![];
+        let place = |s: &Solver, args: &[T]| args.iter().map(|a| s.eg.root_of(*a).ok_or(*a)).collect::<Vec<_>>();
+        let mut alike: FxHashSet<(T, Vec<Result<u32, T>>)> = self.instances.iter().map(|(f, args)| (*f, place(self, args))).collect();
         for i in 0..self.foralls.len() {
             let f = self.foralls[i].0;
             if self.val[self.var_of[&f] as usize] <= 0 {
                 continue;
             }
             let (found, tried) = self.matches(ar, f);
-            self.sx.work += 8 * tried;
+            self.sx.work += tried;
             for (args, g) in found {
                 if out.len() >= INSTANCES_PER_ROUND {
                     break;
@@ -590,6 +594,9 @@ impl Solver {
                 }
                 let body = ar.instantiate(f, &args);
                 if self.holds(ar, body, 0) == Some(true) {
+                    continue;
+                }
+                if !alike.insert((f, place(self, &args))) {
                     continue;
                 }
                 self.instances.insert((f, args.clone()));
