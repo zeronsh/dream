@@ -63,6 +63,15 @@ impl Grow {
         self.p.functions.push(main);
     }
 
+    pub fn loops(&mut self) {
+        for _ in 0..self.d.between(4, 9) {
+            let strides = known() + 3 * MADE + self.d.below(MADE);
+            self.p.helpers.push(strides);
+        }
+        let main = self.main_function();
+        self.p.functions.push(main);
+    }
+
     fn field_ty(&mut self, generics: usize) -> Ty {
         if generics > 0 && self.d.chance(50) {
             return Ty::Param(self.d.below(generics));

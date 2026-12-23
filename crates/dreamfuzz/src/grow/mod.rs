@@ -22,6 +22,8 @@ pub struct Grow {
     pub binding: Binding,
 }
 
+const OF_LOOPS: u64 = 7;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Binding {
     #[default]
@@ -32,13 +34,16 @@ pub enum Binding {
 
 pub fn unrepaired(seed: u64) -> Grow {
     let mut g = Grow { d: Dice::new(seed), p: Program::default(), f: Frame::default(), handler_effects: vec![], errors: vec![], labels: 0, binding: Binding::Views };
-    g.items();
+    if is_of_loops(seed) { g.loops() } else { g.items() }
     g
+}
+fn is_of_loops(seed: u64) -> bool {
+    seed % OF_LOOPS == 1 || std::env::var_os("DREAMFUZZ_LOOPS").is_some()
 }
 
 pub fn program(seed: u64) -> Program {
     let mut g = unrepaired(seed);
-    let keep_traps = g.d.chance(15);
+    let keep_traps = is_of_loops(seed) || g.d.chance(15);
     if !keep_traps {
         repair::without_traps(&mut g.p, &mut g.d);
     }

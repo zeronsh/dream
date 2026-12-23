@@ -18,6 +18,7 @@ mod model;
 mod pipeline;
 mod records;
 mod reduce;
+mod strides;
 mod system;
 mod vectors;
 mod grids;
