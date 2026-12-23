@@ -1,0 +1,56 @@
+sig 0 (i64, ptr readonly nonnull align 8, i32, i8) -> i16, i64
+global $t0 align 32 x00000000000000000000000000000000
+global $t1 align 8 writable x0000000000000000000000000000000000000000000000000000000000000000
+
+func @f0(v0: i64) {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 3
+  v3 = iconst.i64 1
+  v4 = iconst.i64 -1
+  v5 = iconst.i64 -2
+  v6 = and v0, v2
+  v7 = umin v0, v2
+  v8 = cmp.ne v6, v1
+  br v8, b1, b8
+b1:
+  v9 = add v6, v4
+  v10 = cmp.eq v9, v1
+  v11 = cmp.ne v9, v1
+  br v11, b2, b5
+b2:
+  v12 = add v6, v5
+  v13 = cmp.ne v12, v1
+  br v13, b3, b5
+b3:
+  v14 = cmp.ugt v12, v3
+  jump b4
+b4:
+  br v14, b4, b5
+b5:
+  br v10, b8, b6
+b6:
+  v15 = cmp.ugt v9, v3
+  jump b7
+b7:
+  br v15, b7, b8
+b8:
+  v16 = cmp.ne v7, v1
+  br v16, b9, b11
+b9:
+  v17 = cmp.ugt v7, v3
+  jump b10
+b10:
+  br v17, b10, b11
+b11:
+  ret
+}
+
+declare @f1(i64) -> i8, i32, i64 noinline
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  call @f0(v1)
+  ret v1
+}

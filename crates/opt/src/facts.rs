@@ -165,6 +165,9 @@ impl Fact {
     pub fn refine(&self, cc: Cc, b: &Fact, ty: Type) -> Fact {
         let mut r = *self;
         let empty = Fact::EMPTY;
+        if self.is_empty() {
+            return empty;
+        }
         match cc {
             Cc::Eq => return self.meet(b, ty),
             Cc::Ne => {
@@ -180,6 +183,9 @@ impl Fact {
                         r.umax -= 1;
                     }
                     if r.smin == s {
+                        if r.smax == s {
+                            return empty;
+                        }
                         r.smin += 1;
                     }
                     if r.smax == s {

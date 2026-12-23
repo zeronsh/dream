@@ -1,0 +1,83 @@
+sig 0 (i64, ptr readonly nonnull align 8, i32, i8) -> i16, i64
+global $t0 align 32 x00000000000000000000000000000000
+global $t1 align 8 writable x0000000000000000000000000000000000000000000000000000000000000000
+
+func @f0(v0: i64, v1: ptr, v2: i32, v3: i8) -> i16, i64 {
+b0:
+  v4 = iconst.i64 3
+  v5 = and v0, v4
+  v6 = iconst.ptr 0
+  v7 = iconst.ptr 0
+  v8 = iconst.ptr 0
+  v9 = iconst.i64 0
+  v10 = cmp.eq v0, v9
+  v11 = iconst.ptr 0
+  v12 = iconst.i16 0
+  v13 = iconst.ptr 0
+  v14 = iconst.ptr 0
+  v15 = iconst.i32 0
+  v16 = iconst.i64 3
+  v17 = umin v0, v16
+  v18 = iconst.i64 0
+  v19 = iconst.b1 0
+  v20 = iconst.ptr 0
+  v21 = iconst.i64 0
+  v22 = cmp.ne v5, v21
+  br v22, b1, b2
+b1:
+  v23 = iconst.i64 1
+  v24 = sub v5, v23
+  v25, v26 = call @f0(v24, v1, v15, v3)
+  jump b2
+b2:
+  v27 = iconst.i32 0
+  v28 = iconst.i32 0
+  v29 = iconst.i32 0
+  br v10, b3, b4
+b3:
+  jump b5
+b4:
+  v30 = iconst.ptr 0
+  v31 = iconst.i64 0
+  jump b5
+b5:
+  v32 = iconst.i64 0
+  v33 = iconst.i64 0
+  jump b6(v33)
+b6(v34: i64):
+  v35 = iconst.i32 0
+  v36 = cmp.ult v34, v17
+  br v36, b7, b8
+b7:
+  v37 = iconst.ptr 0
+  v38 = iconst.i32 0
+  v39 = iconst.i32 0
+  v40 = iconst.i32 0
+  v41 = iconst.i32 0
+  v42 = iconst.i32 0
+  v43 = iconst.i64 1
+  jump b6(v43)
+b8:
+  v44 = iconst.i32 0
+  v45 = iconst.i64 0
+  v46 = iconst.i64 0
+  v47 = iconst.b1 0
+  v48 = iconst.i64 0
+  v49 = iconst.b1 0
+  v50 = iconst.i64 0
+  ret v12, v50
+}
+
+declare @f1(i64) -> i8, i32, i64 noinline
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i8 0
+  v2 = iconst.i64 0
+  v3 = iconst.ptr 0
+  v4 = iconst.i32 0
+  v5, v6 = call @f0(v2, v3, v4, v1)
+  v7 = iconst.i64 0
+  ret v7
+}
+

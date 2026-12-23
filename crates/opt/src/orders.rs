@@ -306,7 +306,7 @@ impl Maker<'_, '_> {
     }
     fn value(&mut self, c: &Choice, signs: &FxHashMap<Pair, Option<bool>>) -> Value {
         match c {
-            Choice::Is(w) => self.e.emit(Inst::Iconst(Type::B1, -((*w == Way::Yes) as i64))),
+            Choice::Is(w) => self.e.emit(Inst::Iconst(Type::B1, (*w == Way::Yes) as i64)),
             Choice::Flag(v, w) => {
                 let v = self.place(*v);
                 if *w == Way::Yes { v } else { self.e.emit(Inst::Un(UnOp::Not, v)) }
