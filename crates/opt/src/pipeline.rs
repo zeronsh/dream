@@ -111,6 +111,7 @@ const LATE: &[Pass] = &[
 ];
 
 const LAST: &[Pass] = &[
+    chosen::CHOOSE_LOADED,
     simplify::SIMPLIFY,
     balance::RESIDUES,
     simplify::SIMPLIFY_LATE,
