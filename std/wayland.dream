@@ -1,7 +1,7 @@
 use std.cursors.{picture_of, size_of_cursors}
 use std.bar.{Look, TALL, Zone, cells_in, paint, parts_of, zone_at}
 use std.clips.{best_of, bytes_of, kind_at, kinds_in}
-use std.pane.Pane
+use std.pane.{Pane, Rank}
 use std.shelf.Shelf
 use std.screen.{Area, Board, Button, Clip, Cursor, Event, Phase, Place, Size, State, Wish}
 use std.task.now_nanos
@@ -27,6 +27,7 @@ enum Kind {
     Base
     Shell(u32)
     Top(u32)
+    PopUp(u32)
     Bar(u32)
     Scale(u32)
     Buffer
@@ -217,6 +218,9 @@ pub struct Wayland {
     words_count: u32 = 0
     words_into: u32? = None
     composing: Composing? = None
+    list: u32? = None
+    is_dismissing: bool = false
+    struck: u32 = 0
     committed: String = String.new()
     erases: (u32, u32) = (0, 0)
     was_composing: bool = false
@@ -455,6 +459,11 @@ impl Wayland {
             Surface(n) => self.hear_surface(n, op, mut args)
             Shell(n) => self.hear_shell(n, args.u())
             Top(n) => self.hear_top(n, op, mut args)
+            PopUp(n) => if op == 0 {
+                self.change_in(n, |mut s| s.next.is_visible = true)
+            } else if op == 1 {
+                self.tell(n, Closing)
+            }
             Bar(n) => {
                 let is_ours = args.u() == 1
                 self.change_in(n, |mut s| s.has_bar = is_ours && s.pane.has_bar)
@@ -752,6 +761,7 @@ impl Wayland {
             s.serial = serial
             s.owes_answer = true
             let is_first = !s.pane.is_ready
+            s.next.is_dark = before.is_dark
             s.pane.is_ready = true
             s.pane.change(s.next)
             if is_first && s.pane.wants_frame && s.pane.waiting.frame is None {
@@ -768,7 +778,7 @@ impl Wayland {
         }
     }
 
-    pub fn open_window(mut self, wish: Wish, id: str) -> u32
+    pub fn open_window(mut self, wish: Wish, id: str, rank: Rank) -> u32
         needs Alloc
     {
         let number = (0..self.shown.len).find(|i| self.shown[i] is None) else {
@@ -781,8 +791,14 @@ impl Wayland {
         self.send(g.compositor, 0, [surface])
         let shell = self.make(Shell(n))
         self.send(g.base, 2, [shell, surface])
-        let top = self.make(Top(n))
-        self.send(shell, 1, [top])
+        let is_list = rank is Offers(..)
+        let top = self.make(if is_list { PopUp(n) } else { Top(n) })
+        if rank is Offers(owner, at) {
+            self.place_list(owner, at, wish.size, shell, top)
+            self.list = Some(n)
+        } else {
+            self.send(shell, 1, [top])
+        }
         var s = Shown {
             pane: Pane.new(wish),
             surface,
@@ -791,18 +807,11 @@ impl Wayland {
             asked: wish.size,
             title: wish.title.to_string()
         }
-        s.has_bar = g.bars == 0 && g.nested != 0 && !(wish.border is None)
+        s.has_bar = g.bars == 0 && g.nested != 0 && !(wish.border is None) && !is_list
         let more = if s.has_bar { TALL as u32 } else { 0 }
         s.next = s.pane.state()
-        self.send_text(top, 2, [], wish.title)
-        self.send_text(top, 3, [], id)
-        self.send(top, 8, [wish.least.width as u32, wish.least.height as u32 + more])
-        if !wish.is_resizable {
-            for op in 7..9u32 {
-                self.send(top, op, [wish.size.width as u32, wish.size.height as u32 + more])
-            }
-        }
-        if g.bars != 0 {
+        if !is_list { self.name_window(top, n, wish, id, rank, more) }
+        if g.bars != 0 && !is_list {
             s.bar = self.make(Bar(n))
             self.send(g.bars, 1, [s.bar, top])
             self.send(s.bar, 1, [if wish.border is None { 1 } else { 2 }])
@@ -820,6 +829,39 @@ impl Wayland {
         n
     }
 
+    fn name_window(mut self, top: u32, n: u32, wish: Wish, id: str, rank: Rank, more: u32)
+        needs Alloc
+    {
+        self.send_text(top, 2, [], wish.title)
+        self.send_text(top, 3, [], id)
+        self.send(top, 8, [wish.least.width as u32, wish.least.height as u32 + more])
+        if !wish.is_resizable {
+            for op in 7..9u32 {
+                self.send(top, op, [wish.size.width as u32, wish.size.height as u32 + more])
+            }
+        }
+        if rank is Asks(owner) && self.shown[owner as usize] is Some(o) {
+            self.send(top, 1, [o.top])
+        }
+    }
+
+    fn place_list(mut self, owner: u32, at: Place, size: Size, shell: u32, top: u32)
+        needs Alloc
+    {
+        let Some(o) = self.shown[owner as usize] else { return }
+        let (parent, above) = (o.shell, if o.has_bar { TALL } else { 0.0 })
+        let spot = self.make(Quiet)
+        self.send(self.globals.base, 1, [spot])
+        self.send(spot, 1, [size.width as u32, size.height as u32])
+        self.send(spot, 2, [at.x as i32 as u32, (at.y + above) as i32 as u32, 1, 1])
+        self.send(spot, 3, [5])
+        self.send(spot, 4, [8])
+        self.send(spot, 5, [1 | 8 | 2])
+        self.send(shell, 2, [top, parent, spot])
+        self.send(top, 1, [self.globals.seat, self.struck])
+        self.drop(spot, 0)
+    }
+
     pub fn windows(self) -> usize { self.shown.len }
     pub fn has_window(self, number: usize) -> bool { self.shown[number] is Some(_) }
 
@@ -835,6 +877,7 @@ impl Wayland {
             self.typist.stop_repeating()
         }
         if self.words_into == Some(number) { self.words_into = None }
+        if self.list == Some(number) { self.list = None }
         if self.drop_over == Some(number) { self.drop_over = None }
         self.fingers.retain(|f| f.pane != number)
         if s.frame is Some(f) {
@@ -1284,7 +1327,10 @@ impl Wayland {
                     args.u() == 1
                 )
                 self.serial = serial
-                if is_down { self.pressed = serial }
+                if is_down {
+                    self.pressed = serial
+                    self.struck = serial
+                }
                 if self.over is Some(n) {
                     self.tell_button(n, self.at, button, is_down)
                 } else {
@@ -1361,6 +1407,14 @@ impl Wayland {
         needs Alloc
     {
         let held = self.typist.held()
+        if self.list is Some(l) && l != number {
+            if is_down {
+                self.tell(l, Closing)
+                self.is_dismissing = true
+            }
+            return
+        }
+        if replace(mut self.is_dismissing, false) && !is_down { return }
         if is_down {
             let clicks = self.change_pane(number, |mut p| p.count_click(button, at, now_nanos()))
             self.tell(number, Pushed { at, button, clicks, held })
@@ -1485,6 +1539,7 @@ impl Wayland {
                 self.serial = args.u()
                 args.u()
                 let (code, is_down) = (args.u(), args.u() == 1)
+                if is_down { self.struck = self.serial }
                 let n = self.typed_into else { return }
                 self.typist.takes_text = self.pane(n).takes_text
                 self.strike(n, if is_down { Press(code) } else { Release(code) })

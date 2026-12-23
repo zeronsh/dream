@@ -7,11 +7,11 @@ use std.intrinsics.{
 }
 use std.crew.{Slip, drop_in}
 use std.oledrop
-use std.pane.Pane
+use std.pane.{Pane, Shortcut, hint_of, shortcuts_in, way_out_of}
 use std.roster.in_heap
 use std.rt.{map_memory, panic}
 use std.screen.{
-    Area, Board, Button, Choice, Clip, Cursor, Edit, Event, Held, Key, Phase, Pick, Place, Press,
+    Area, Board, Button, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Phase, Pick, Place, Press,
     ScreenError, Size, State, Wish, take
 }
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
@@ -313,6 +313,7 @@ struct Desk {
     flushed_at: u64 = 0
     sheets: Vec<ptr<Sheet>> = []
     chosen: Clip = Clip {}
+    shortcuts: Vec<Shortcut> = []
 }
 
 @internal
@@ -654,7 +655,10 @@ fn open_there(at: usize) -> usize {
     })
     {
         provide Alloc = in_heap(addr_of(desk(d).heap).address())
-        locked(d, |mut d| d.sheets.push(s))
+        locked(d, |mut d| {
+            s.change(|mut s| s.pane.shortcuts = d.shortcuts.clone())
+            d.sheets.push(s)
+        })
     }
     if !wish.is_hidden {
         ShowWindow(window, 1)
@@ -1432,7 +1436,8 @@ fn pop_up_there(at: usize) -> usize {
         } else {
             if c.is_on { 8u32 } else { 0 } | if c.is_enabled { 0u32 } else { 1 }
         }
-        let title = to_wide(c.title.replace("&", "&&"))
+        let (name, hint) = (c.title.replace("&", "&&"), hint_of(c.shortcut))
+        let title = to_wide(if hint == "" { name } else { "{name}\t{hint}" })
         AppendMenuW(menu, flags, c.id as usize, slice_ptr(title).address())
     }
     var place = Point { x: pixels(p.at.x, scale), y: pixels(p.at.y, scale) }
@@ -1443,6 +1448,16 @@ fn pop_up_there(at: usize) -> usize {
     set(s, |mut s| s.pressed = 0)
     if chosen != 0 { tell(p.sheet, Chosen(chosen as u32)) }
     0
+}
+
+@internal
+pub fn set_menus(at: usize, menus: [Menu]) {
+    let d = desk_at(at)
+    provide Alloc = in_heap(addr_of(desk(d).heap).address())
+    locked(d, |mut d| {
+        d.shortcuts = shortcuts_in(menus)
+        for s in d.sheets { s.change(|mut s| s.pane.shortcuts = d.shortcuts.clone()) }
+    })
 }
 
 @internal
@@ -1484,8 +1499,8 @@ pub fn ask(at: usize, question: str, about: str, answers: [str]) -> usize
     var q = Question { sheet: at, text: slice_ptr(places).address(), kind: answers.len as u32 }
     let own = addr_of_mut(mut q)
     run_there(sheet(sheet_at(at)).desk, fn_addr(ask_there), own)
-    if own.peek().result < 0 { fail Cancelled }
-    own.peek().result as usize
+    if is_cancelled() { fail Cancelled }
+    if own.peek().result < 0 { way_out_of(answers) } else { own.peek().result as usize }
 }
 
 struct Picking {
@@ -1552,8 +1567,8 @@ fn pick(at: usize, title: str, filter: [u16], name: str, kind: u32) -> Vec<u16>
     }
     let own = addr_of_mut(mut p)
     run_there(sheet(sheet_at(at)).desk, fn_addr(pick_there), own)
-    if !own.peek().is_good { fail Cancelled }
-    room
+    if is_cancelled() { fail Cancelled }
+    if own.peek().is_good { room } else { [] }
 }
 
 @internal
@@ -1601,7 +1616,7 @@ pub fn pick_place(at: usize, name: str) -> String?
     fails Cancelled
 {
     let units = pick(at, "", [], name, 3)?
-    let len = units.find(0) else { units.len }
+    let len = units.find(0) else { return None }
     Some(from_wide(units[..len]))
 }
 

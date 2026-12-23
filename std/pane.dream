@@ -1,13 +1,24 @@
-use std.screen.{Area, Button, Cursor, Event, Frame, Place, Size, State, Waiting, Wish}
+use std.intrinsics.on_windows
+use std.screen.{Area, Button, Choice, Cursor, Event, Frame, Held, Key, Menu, Place, Press, Size, State, Waiting, Wish}
 use std.task.now_nanos
 use std.time.{Duration, Instant}
 
 const DOUBLE: u64 = 400_000_000
 const NEAR: f64 = 5.0
 
+@derive(Eq, Debug)
+pub enum Rank {
+    Main
+    Asks(u32)
+    Offers(u32, Place)
+}
+
 pub struct Pane {
     waiting: Waiting = Waiting {}
     is_open: bool = true
+    is_blocked: bool = false
+    shortcuts: Vec<Shortcut> = []
+    has_chosen: bool = false
     is_hidden: bool = false
     is_resizable: bool = true
     has_bar: bool = true
@@ -28,6 +39,57 @@ pub struct Pane {
     clicks: u32 = 0
 }
 
+fn comes_from_a_person(event: Event) -> bool {
+    !(event is Frame(_) | Changed(_) | Chosen(_) | PointerLeft | DragLeft | TouchLost)
+}
+
+pub fn hint_of(press: Press?) -> String
+    needs Alloc
+{
+    let p = press else { return String.new() }
+    var out = String.new()
+    for (is_held, name) in [
+        (p.held.control, "Ctrl+"),
+        (p.held.option, "Alt+"),
+        (p.held.shift, "Shift+"),
+        (p.held.command, if on_windows() { "Win+" } else { "Super+" })
+    ] { if is_held { out.push_str(name) } }
+    match p.key {
+        Char(c) => out.push(c.to_ascii_upper())
+        F(n) => out.push_str("F{n}")
+        key => out.push_str("{key:?}")
+    }
+    out
+}
+
+pub fn way_out_of(answers: [str]) -> usize {
+    match answers.iter().position(|a| a == "Cancel") {
+        Some(i) => i
+        None => answers.len -| 1
+    }
+}
+
+@derive(Eq, Clone, Debug)
+pub struct Shortcut {
+    id: u32
+    key: Key
+    held: Held
+}
+
+pub fn shortcuts_in(menus: [Menu]) -> Vec<Shortcut>
+    needs Alloc
+{
+    var all: Vec<Shortcut> = []
+    for m in menus {
+        for c in m.choices {
+            if c.shortcut is Some(p) && c.is_enabled {
+                all.push(Shortcut { id: c.id, key: p.key, held: p.held })
+            }
+        }
+    }
+    all
+}
+
 impl Pane {
     pub fn new(wish: Wish) -> Pane {
         Pane {
@@ -45,7 +107,21 @@ impl Pane {
     pub fn tell(mut self, move event: Event)
         needs Alloc
     {
-        if self.is_open { self.waiting.add(move event) }
+        if !self.is_open || self.is_blocked && comes_from_a_person(event) { return }
+        match event {
+            Down(p) => {
+                self.has_chosen = false
+                for s in self.shortcuts {
+                    if s.key == p.key && s.held == p.held {
+                        self.has_chosen = true
+                        return self.waiting.add(Chosen(s.id))
+                    }
+                }
+            }
+            Edit { .. } | Text(_) => if self.has_chosen { return }
+            _ => {}
+        }
+        self.waiting.add(move event)
     }
 
     pub fn change(mut self, now: State)
@@ -127,4 +203,19 @@ test "clicks are counted while they are near and quick" {
     expect p.count_click(Main, Place { x: 12.0, y: 10.0 }, 1_200_000_000) == 2
     expect p.count_click(Second, at, 1_300_000_000) == 1
     expect p.count_click(Second, at, 2_000_000_000) == 1
+}
+
+test "the shortcuts of menus choose instead of typing" {
+    var p = Pane.new(Wish {})
+    let (key, held) = (Key.Char('c'), Held { control: true })
+    let menu = Menu {
+        title: "Edit",
+        choices: [Choice { id: 5, title: "Copy", shortcut: Some(Press { key, held }) }]
+    }
+    p.shortcuts = shortcuts_in([menu])
+    p.tell(Down(Press { key, held }))
+    p.tell(Edit { what: Copy, selects: false })
+    p.tell(Down(Press { key }))
+    p.tell(Text("c"))
+    expect p.waiting.events == [Chosen(5), Down(Press { key }), Text("c")]
 }

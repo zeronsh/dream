@@ -1,26 +1,33 @@
 @trusted
 
 use std.alloc.{Arena, Heap}
+use std.cards.{Card, Heed}
 use std.clips.{PNG, FILES, has_kind, kinds_in, put_into, text_kind}
+use std.desktop.{Desktop, Request, Stroke, Told}
 use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, size_of, slice_ptr}
 use std.link.Link
 use std.os.OsEnv
-use std.pane.Pane
+use std.pane.{Pane, Rank, Shortcut, shortcuts_in}
 use std.roster.in_heap
 use std.rt.{args, map_memory, panic}
-use std.screen.{Area, Board, Clip, Cursor, Event, ScreenError, Size, State, Waiting, Wish, take}
+use std.screen.{
+    Area, Board, Choice, Clip, Cursor, Event, Menu, ScreenError, Size, Pick, Place, State, Waiting, Wish,
+    take
+}
+use std.shelf.Shelf
 use std.sys
 use std.task.{
     call_back, cancel_run, enter_scope, forget_fd, is_cancelled, leave_scope, now_nanos, pause,
     rest, this_run, wait_for_any, wait_ready_within
 }
 use std.wayland.Wayland
-use std.wire.close_file
+use std.wire.{SharedBytes, close_file}
 use std.x11.X11
 
 const PATIENCE: u64 = 5_000_000_000
 const PIPE: usize = 4096
 const SILENCE: u64 = 2_000_000_000
+const NOBODY: u32 = 0xffff_ffff
 const NEVER: u64 = 0xffff_ffff_ffff_ffff
 
 struct Desk {
@@ -31,6 +38,18 @@ struct Desk {
     pumped: u32 = 0
     is_told: bool = false
     is_over: bool = false
+    desktop: Desktop? = None
+    both: i32 = -1
+    is_dark: bool = false
+    list: ShownCard? = None
+    shortcuts: Vec<Shortcut> = []
+}
+
+struct ShownCard {
+    sheet: usize
+    owner: u32
+    card: Card
+    buffer: u32 = 0
 }
 
 @internal
@@ -84,9 +103,105 @@ fn set_waiter(d: usize, number: u32, waiter: usize) {
 fn nudge(d: usize) {
     let pumper = desk(d).pumper
     if pumper == 0 || pumper == this_run() || desk(d).is_told { return }
-    if waiting(waiting_in(d, desk(d).pumped)).is_empty() { return }
+    if desk(d).pumped == NOBODY || waiting(waiting_in(d, desk(d).pumped)).is_empty() { return }
     set(d, |mut d| d.is_told = true)
     cancel_run(pumper, desk(d).depth)
+}
+
+fn desktop(d: usize) -> view Desktop {
+    match desk(d).desktop {
+        Some(one) => one
+        None => panic("there is no session")
+    }
+}
+
+fn with_desktop<R>(d: usize, act: once fn(mut Desktop) -> R) -> R {
+    set(d, |mut d| match mut d.desktop {
+        Some(mut one) => act(mut one)
+        None => panic("there is no session")
+    })
+}
+
+fn find_desktop(d: usize)
+    needs Alloc
+{
+    if desk(d).both >= 0 || desk(d).desktop is Some(_) { return }
+    let Some(found) = Desktop.open(!asked(d, |w| w.tells_by_itself())) else { return }
+    let both = sys.create_events()
+    if both < 0 { return }
+    sys.watch_file(both as usize, asked(d, |w| w.file()) as usize)
+    sys.watch_file(both as usize, found.file() as usize)
+    set(d, |mut d| {
+        d.desktop = Some(move found)
+        d.both = both as i32
+    })
+    with_desktop(d, |mut one| one.flush())
+}
+
+fn hear_desktop(d: usize)
+    needs Alloc
+{
+    if desk(d).desktop is None { return }
+    tell_spot(d)
+    for s in with_link(d, |mut w| w.take_strokes().clone()) {
+        if with_desktop(d, |mut one| one.strike(s).clone()) is Some(back) { heed(d, back) }
+    }
+    let had = desktop(d).has_methods()
+    for t in with_desktop(d, |mut one| one.listen().clone()) { heed(d, t) }
+    let has = desktop(d).has_methods()
+    if has != had { with_link(d, |mut w| w.use_methods(has)) }
+    tell_spot(d)
+    with_desktop(d, |mut one| one.flush())
+    if desktop(d).is_gone() {
+        forget_fd(desk(d).both)
+        close_file(desk(d).both)
+        set(d, |mut d| {
+            match mut d.desktop {
+                Some(mut one) => one.close()
+                None => {}
+            }
+            d.both = -1
+        })
+    }
+}
+
+fn tell_spot(d: usize)
+    needs Alloc
+{
+    let spot = asked(d, |w| w.spot())
+    with_desktop(d, |mut one| one.look_at(spot))
+}
+
+fn heed(d: usize, told: Told)
+    needs Alloc
+{
+    match told {
+        Dark(is_dark) => {
+            set(d, |mut d| d.is_dark = is_dark)
+            for n in 0..asked(d, |w| w.windows()) {
+                if asked(d, |w| w.has_window(n)) {
+                    with_link(
+                        d,
+                        |mut w| w.change_pane(n as u32, |mut p| {
+                            p.change(State { is_dark, ..p.state() })
+                        })
+                    )
+                }
+            }
+        }
+        Unused(stroke) => with_link(d, |mut w| w.strike_unused(stroke))
+        Used => {}
+        Text(text) => tell_typed(d, Text(text.clone()))
+        Composing { text, from } => tell_typed(d, Composing { text: text.clone(), from, to: from })
+    }
+}
+
+fn tell_typed(d: usize, event: Event)
+    needs Alloc
+{
+    if asked(d, |w| w.spot()) is Some(s) {
+        with_link(d, |mut w| w.change_pane(s.window, |mut p| p.tell(event.clone())))
+    }
 }
 
 fn wayland() -> Link?
@@ -140,6 +255,7 @@ fn settle(desk: usize, move link: Link) -> bool
         d.is_over = false
     })
     if !await_link(d, |w| w.is_settled()) { return false }
+    find_desktop(d)
     with_link(d, |mut w| w.sync())
     await_link(d, |w| w.is_settled()) && asked(d, |w| w.is_usable())
 }
@@ -150,21 +266,33 @@ pub fn open(desk: usize, wish: Wish) -> usize
     fails ScreenError
 {
     Io.start()
-    let d = desk
-    if !connect(d) { fail NoScreen }
+    if !connect(desk) { fail NoScreen }
+    open_as(desk, wish, Main) else { fail Refused }
+}
+
+fn open_as(d: usize, wish: Wish, rank: Rank) -> usize? {
     provide Alloc = in_heap(heap_of(d))
     let program = args()[0]
     let name = if program.rfind("/") is Some(i) { program[i + 1..] } else { program }
-    let number = with_link(d, |mut w| w.open_window(wish, name))
-    if !await_link(d, |w| w.is_met(number)) { fail Refused }
+    let number = with_link(d, |mut w| w.open_window(wish, name, rank))
+    let is_dark = desk(d).is_dark
+    let shortcuts = if rank is Main { desk(d).shortcuts.clone() } else { [] }
+    with_link(d, |mut w| w.change_pane(number, |mut p| {
+        p.waiting.state.is_dark = is_dark
+        p.shortcuts = move shortcuts
+    }))
+    if !await_link(d, |w| w.is_met(number)) { return None }
+    hear_desktop(d)
     let at = Alloc.alloc(size_of<Sheet>(), 16).cast<Sheet>()
     at.store(Sheet { desk: d, number })
-    at.address()
+    Some(at.address())
 }
 
 @internal
 pub fn close(at: usize) {
     provide Alloc = in_heap(home_of(at))
+    let s = sheet(at)
+    if desk(s.desk).list is Some(l) && l.owner == s.number { close_list(s.desk) }
     change(at, |mut w, n| w.close_window(n))
 }
 
@@ -205,7 +333,9 @@ fn pump(d: usize, number: u32) {
     let outcome = try wait(d)
     leave_scope(depth)
     with_link(d, |mut w| w.listen())
+    hear_desktop(d)
     receive_drops(d)
+    hear_list(d)
     set(d, |mut d| d.pumper = 0)
     if asked(d, |w| w.is_gone()) || outcome is Err(e) && !(e is Cancelled) {
         set(d, |mut d| d.is_over = true)
@@ -215,6 +345,11 @@ fn pump(d: usize, number: u32) {
             }
         }
     }
+    let waits = set(d, |mut d| match mut d.desktop {
+        Some(mut one) => one.take_waiter()
+        None => 0
+    })
+    if waits != 0 { return call_back(waits) }
     for n in 0..asked(d, |w| w.windows()) {
         if n as u32 == number || !asked(d, |w| w.has_window(n)) { continue }
         let waiter = waiting(waiting_in(d, n as u32)).waiter
@@ -225,11 +360,22 @@ fn pump(d: usize, number: u32) {
     }
 }
 
+fn view_of_both(d: usize) -> (i32, u64)? {
+    match desk(d).desktop {
+        Some(one) => if desk(d).both >= 0 { Some((desk(d).both, one.wakes_at())) } else { None }
+        None => None
+    }
+}
+
 fn wait(desk: usize)
     needs Alloc
     fails IoError
 {
-    let (file, wakes_at) = asked(desk, |w| (w.file(), w.wakes_at()))
+    var (file, wakes_at) = asked(desk, |w| (w.file(), w.wakes_at()))
+    if view_of_both(desk) is Some((both, at)) {
+        file = both
+        wakes_at = min(wakes_at, at)
+    }
     let limit = if wakes_at == NEVER { NEVER } else { max(wakes_at -| now_nanos(), 1) }
     if asked(desk, |w| w.gifts().len) == 0 {
         wait_ready_within(file, false, limit)?
@@ -366,6 +512,10 @@ pub fn set_cursor(at: usize, cursor: Cursor) {
 pub fn take_text(at: usize, caret: Area?) {
     provide Alloc = in_heap(home_of(at))
     change(at, |mut w, n| w.take_text(n, caret))
+    if desk(sheet(at).desk).desktop is Some(_) {
+        tell_spot(sheet(at).desk)
+        with_desktop(sheet(at).desk, |mut one| one.flush())
+    }
 }
 
 @internal
@@ -447,4 +597,191 @@ pub fn gpu_buffer(
 ) -> u32 {
     provide Alloc = in_heap(home_of(at))
     change(at, |mut w, n| w.gpu_buffer(planes, width, height, format, layout))
+}
+
+@internal
+pub fn pick(at: usize, wish: Pick, saves: str?) -> Vec<String>
+    needs Alloc
+    fails Cancelled
+{
+    let d = sheet(at).desk
+    let parent = asked(d, |w| w.name_for_others(sheet(at).number))
+    let number = {
+        provide Alloc = in_heap(heap_of(d))
+        if desk(d).desktop is None || desk(d).both < 0 { return [] }
+        with_desktop(d, |mut one| {
+            let number = one.pick(parent, wish, saves)
+            one.flush()
+            number
+        })
+    }
+    let outcome = try await_choice(d, number)
+    let files = desktop(d).request(number).files.clone()
+    {
+        provide Alloc = in_heap(heap_of(d))
+        with_desktop(d, |mut one| {
+            one.end(number)
+            one.flush()
+        })
+    }
+    outcome?
+    files
+}
+
+fn await_choice(d: usize, number: u32)
+    fails Cancelled
+{
+    loop {
+        if is_cancelled() { fail Cancelled }
+        if desk(d).is_over || desktop(d).request(number).is_over { return }
+        if desk(d).pumper == 0 {
+            pump(d, NOBODY)
+        } else {
+            with_desktop(d, |mut one| one.set_waiter(number, this_run()))
+            rest()
+            with_desktop(d, |mut one| one.set_waiter(number, 0))
+        }
+    }
+}
+
+fn wish_for(card: Card, title: str) -> Wish {
+    Wish { title, size: card.size, least: card.size, is_resizable: false }
+}
+
+fn paint_card(at: usize, card: Card, before: u32) -> u32 {
+    let s = sheet(at)
+    provide Alloc = in_heap(heap_of(s.desk))
+    let state = asked(s.desk, |w| w.pane(s.number).state())
+    let width = max((state.size.width * state.scale).round() as u32, 1)
+    let height = max((state.size.height * state.scale).round() as u32, 1)
+    let count = width as usize * height as usize
+    var colors: Vec<u32> = [0; count]
+    {
+        provide Alloc = Arena {}
+        var shelf = Shelf {}
+        card.paint(mut colors, width as usize, state.scale, state.is_dark, mut shelf)
+        shelf.close()
+    }
+    var bytes = SharedBytes.new(count * 4) else { return before }
+    bytes.change(|mut b| b[..count * 4].copy_from(colors[..].as_bytes()))
+    let buffer = plain_buffer(at, bytes.file(), count * 4, 0, width, height, width * 4)
+    show(at, buffer, width, height)
+    if before != 0 { drop_buffer(at, before) }
+    bytes.close()
+    buffer
+}
+
+fn block(at: usize, is_blocked: bool) {
+    change(at, |mut w, n| w.change_pane(n, |mut p| p.is_blocked = is_blocked))
+}
+
+@internal
+pub fn ask(at: usize, question: str, about: str, answers: [str]) -> usize
+    fails Cancelled
+{
+    provide Alloc = Arena {}
+    let d = sheet(at).desk
+    var shelf = Shelf {}
+    var card = Card.question(mut shelf, question, about, answers)
+    shelf.close()
+    let own = open_as(d, wish_for(card, question), Asks(sheet(at).number)) else { return 0 }
+    block(at, true)
+    var buffer = paint_card(own, card, 0)
+    var outcome = Ok(0)
+    loop {
+        let event = match try next(own) {
+            Ok(event) => event.clone()
+            Err(e) => {
+                outcome = Err(e)
+                break
+            }
+        }
+        match card.hear(event) {
+            Paint => buffer = paint_card(own, card, buffer)
+            Done(answer) => {
+                outcome = Ok(answer.or(0))
+                break
+            }
+            Nothing => {}
+        }
+    }
+    if buffer != 0 { drop_buffer(own, buffer) }
+    close(own)
+    if asked(d, |w| w.has_window(sheet(at).number as usize)) { block(at, false) }
+    outcome? as usize
+}
+
+@internal
+pub fn pop_up(at: usize, place: Place, choices: [Choice]) {
+    let (d, owner) = (sheet(at).desk, sheet(at).number)
+    provide Alloc = in_heap(heap_of(d))
+    if desk(d).list is Some(_) { close_list(d) }
+    if choices.len == 0 { return }
+    let card = {
+        var shelf = Shelf {}
+        let card = Card.list(mut shelf, choices)
+        shelf.close()
+        card
+    }
+    with_link(d, |mut w| {
+        w.locate(owner)
+        w.sync()
+    })
+    if !await_link(d, |w| w.is_settled()) { return }
+    let own = open_as(d, wish_for(card, ""), Offers(owner, place)) else { return }
+    let buffer = paint_card(own, card, 0)
+    set(d, |mut d| d.list = Some(ShownCard { sheet: own, owner, move card, buffer }))
+    hear_list(d)
+}
+
+fn close_list(d: usize)
+    needs Alloc
+{
+    let (own, buffer) = if desk(d).list is Some(l) { (l.sheet, l.buffer) } else { return }
+    set(d, |mut d| d.list = None)
+    if buffer != 0 { drop_buffer(own, buffer) }
+    close(own)
+}
+
+fn hear_list(d: usize)
+    needs Alloc
+{
+    loop {
+        let (own, owner) = if desk(d).list is Some(l) { (l.sheet, l.owner) } else { return }
+        let place = waiting_in(d, sheet(own).number)
+        let Some(event) = take(int_to_ptr<Waiting>(place), heap_of(d)) else { return }
+        let heed = set(d, |mut d| match mut d.list {
+            Some(mut l) => l.card.hear(event)
+            None => Nothing
+        })
+        match heed {
+            Nothing => {}
+            Paint => if desk(d).list is Some(l) {
+                let buffer = paint_card(own, l.card, l.buffer)
+                set(d, |mut d| match mut d.list {
+                    Some(mut l) => l.buffer = buffer
+                    None => {}
+                })
+            }
+            Done(chosen) => {
+                close_list(d)
+                if chosen is Some(id) {
+                    with_link(d, |mut w| w.change_pane(owner, |mut p| p.tell(Chosen(id))))
+                }
+            }
+        }
+    }
+}
+
+@internal
+pub fn set_menus(d: usize, menus: [Menu]) {
+    provide Alloc = in_heap(heap_of(d))
+    let all = shortcuts_in(menus)
+    set(d, |mut d| d.shortcuts = all.clone())
+    if desk(d).link is None { return }
+    for n in 0..asked(d, |w| w.windows()) {
+        if asked(d, |w| w.has_window(n)) {
+            with_link(d, |mut w| w.change_pane(n as u32, |mut p| p.shortcuts = all.clone()))
+        }
+    }
 }

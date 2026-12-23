@@ -171,6 +171,14 @@ impl Typist {
         self.group = group
     }
 
+    pub fn holds(self) -> (u32, u32) { (self.held, self.group) }
+
+    pub fn meaning(mut self, code: u32) -> u32
+        needs Alloc
+    {
+        self.symbol(code, self.held, self.group)
+    }
+
     fn press_of(mut self, code: u32, repeats: bool) -> Press
         needs Alloc
     {

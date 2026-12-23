@@ -1,5 +1,5 @@
 use std.screen.Place
-use std.shelf.Shelf
+use std.shelf.{Shelf, Stain}
 
 pub const TALL: f64 = 34.0
 const EDGE: f64 = 10.0
@@ -189,35 +189,15 @@ pub fn paint(mut out: [u32], look: Look, parts: [Part; 4], mut shelf: Shelf)
     let (rise, fall, _) = shelf.metrics(cut)
     let base = ((-top.y - TALL + (TALL + rise - fall.abs()) / 2.0) * k).round() as isize
     let ink = if look.is_dark { 238.0 } else { 40.0 }
-    for g in glyphs {
-        if g.x > room { break }
-        let x = (from + g.x) * k
-        let shape = shelf.draw(g.cut, g.id, k, x - x.floor())
-        for row in 0..shape.height {
-            for col in 0..shape.width {
-                let (px, py) = (
-                    x.floor() as isize + shape.left as isize + col as isize,
-                    base - shape.top as isize + row as isize
-                )
-                if px < 0 || py < 0 || px as usize >= top.wide || py as usize >= top.tall {
-                    continue
-                }
-                if shape.bytes.len != shape.width * shape.height { continue }
-                let much = shape.bytes[row * shape.width + col] as f64 /
-                    255.0 *
-                    if look.is_focused { 0.95 } else { 0.55 }
-                let at = top.from + py as usize * top.wide + px as usize
-                let c = out[at]
-                let under = [
-                    (c >> 16 & 255) as f64,
-                    (c >> 8 & 255) as f64,
-                    (c & 255) as f64,
-                    (c >> 24) as f64
-                ]
-                out[at] = packed(mixed(under, ink, much))
-            }
-        }
-    }
+    let much = if look.is_focused { 0.95 } else { 0.55 }
+    let color = (ink as u32) * 0x1_0101
+    shelf.write(
+        mut out[top.from..top.from + top.wide * top.tall],
+        top.wide,
+        glyphs,
+        Stain { x: from * k, base, room: room * k, color, much },
+        k
+    )
 }
 
 fn sample() -> Look

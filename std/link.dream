@@ -1,4 +1,5 @@
-use std.pane.Pane
+use std.desktop.{Spot, Stroke}
+use std.pane.{Pane, Rank}
 use std.screen.{Area, Board, Clip, Cursor, Place, Size, Wish}
 use std.wayland.Wayland
 use std.wire.Gift
@@ -10,7 +11,8 @@ pub enum Link {
 }
 
 impl Link {
-    pub fn is_gone(self) -> bool {
+    pub fn is_gone(self) -> bool
+    {
         match self {
             Wayland(w) => w.is_gone()
             X11(x) => x.is_gone()
@@ -26,28 +28,32 @@ impl Link {
         }
     }
 
-    pub fn is_settled(self) -> bool {
+    pub fn is_settled(self) -> bool
+    {
         match self {
             Wayland(w) => w.is_settled()
             X11(x) => x.is_settled()
         }
     }
 
-    pub fn is_usable(self) -> bool {
+    pub fn is_usable(self) -> bool
+    {
         match self {
             Wayland(w) => w.is_usable()
             X11(x) => x.is_usable()
         }
     }
 
-    pub fn file(self) -> i32 {
+    pub fn file(self) -> i32
+    {
         match self {
             Wayland(w) => w.file()
             X11(x) => x.file()
         }
     }
 
-    pub fn flush(mut self) {
+    pub fn flush(mut self)
+    {
         match mut self {
             Wayland(mut w) => w.flush()
             X11(mut x) => x.flush()
@@ -63,54 +69,60 @@ impl Link {
         }
     }
 
-    pub fn wakes_at(self) -> u64 {
+    pub fn wakes_at(self) -> u64
+    {
         match self {
             Wayland(w) => w.wakes_at()
             X11(x) => x.wakes_at()
         }
     }
 
-    pub fn pane(self, number: u32) -> view Pane {
+    pub fn pane(self, number: u32) -> view Pane
+    {
         match self {
             Wayland(w) => w.pane(number)
             X11(x) => x.pane(number)
         }
     }
 
-    pub fn change_pane<R>(mut self, number: u32, act: once fn(mut Pane) -> R) -> R {
+    pub fn change_pane<R>(mut self, number: u32, act: once fn(mut Pane) -> R) -> R
+    {
         match mut self {
             Wayland(mut w) => w.change_pane(number, act)
             X11(mut x) => x.change_pane(number, act)
         }
     }
 
-    pub fn windows(self) -> usize {
+    pub fn windows(self) -> usize
+    {
         match self {
             Wayland(w) => w.windows()
             X11(x) => x.windows()
         }
     }
 
-    pub fn has_window(self, number: usize) -> bool {
+    pub fn has_window(self, number: usize) -> bool
+    {
         match self {
             Wayland(w) => w.has_window(number)
             X11(x) => x.has_window(number)
         }
     }
 
-    pub fn is_met(self, number: u32) -> bool {
+    pub fn is_met(self, number: u32) -> bool
+    {
         match self {
             Wayland(w) => w.is_met(number)
             X11(x) => x.is_met(number)
         }
     }
 
-    pub fn open_window(mut self, wish: Wish, id: str) -> u32
+    pub fn open_window(mut self, wish: Wish, id: str, rank: Rank) -> u32
         needs Alloc
     {
         match mut self {
-            Wayland(mut w) => w.open_window(wish, id)
-            X11(mut x) => x.open_window(wish, id)
+            Wayland(mut w) => w.open_window(wish, id, rank)
+            X11(mut x) => x.open_window(wish, id, rank)
         }
     }
 
@@ -141,7 +153,8 @@ impl Link {
         }
     }
 
-    pub fn is_busy(self, buffer: u32) -> bool {
+    pub fn is_busy(self, buffer: u32) -> bool
+    {
         match self {
             Wayland(w) => w.is_busy(buffer)
             X11(x) => x.is_busy(buffer)
@@ -181,7 +194,8 @@ impl Link {
         }
     }
 
-    pub fn has_layout(self, format: u32, layout: u64) -> bool {
+    pub fn has_layout(self, format: u32, layout: u64) -> bool
+    {
         match self {
             Wayland(w) => w.has_layout(format, layout)
             X11(x) => x.has_layout(format, layout)
@@ -323,7 +337,8 @@ impl Link {
         }
     }
 
-    pub fn give(mut self, write: fn(i32, [u8]) -> isize) {
+    pub fn give(mut self, write: fn(i32, [u8]) -> isize)
+    {
         match mut self {
             Wayland(mut w) => w.give(write)
             X11(mut x) => x.give(write)
@@ -338,6 +353,48 @@ impl Link {
     }
 
     pub fn tells_by_itself(self) -> bool { self is Wayland(_) }
+
+    pub fn locate(mut self, number: u32)
+        needs Alloc
+    {
+        match mut self {
+            X11(mut x) => x.locate(number)
+            Wayland(_) => {}
+        }
+    }
+
+    pub fn use_methods(mut self, has: bool)
+        needs Alloc
+    {
+        match mut self {
+            X11(mut x) => x.use_methods(has)
+            Wayland(_) => {}
+        }
+    }
+
+    pub fn take_strokes(mut self) -> Vec<Stroke> {
+        match mut self {
+            X11(mut x) => x.take_strokes()
+            Wayland(_) => []
+        }
+    }
+
+    pub fn strike_unused(mut self, stroke: Stroke)
+        needs Alloc
+    {
+        match mut self {
+            X11(mut x) => x.strike_unused(stroke)
+            Wayland(_) => {}
+        }
+    }
+
+    pub fn spot(self) -> Spot? { if self is X11(x) { x.spot() } else { None } }
+
+    pub fn name_for_others(self, number: u32) -> String
+        needs Alloc
+    {
+        if self is X11(x) { x.name_for_others(number) } else { String.new() }
+    }
 
     pub fn progress(self) -> u32 { if self is X11(x) { x.progress() } else { 0 } }
 

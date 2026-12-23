@@ -1329,18 +1329,26 @@ pub fn wait_for_any(watched: usize, count: usize, limit: u64) -> usize
             within_limit(left, || wait_for_handles(watched, count)?)?
             continue
         }
-        let queue = sys.create_events()
+        let queue = queue_of(watched, count)
         if queue < 0 { fail IoError.from_errno(-queue as i32) }
         defer close_queue(queue as usize)
-        for i in 0..count {
-            let entry = int_to_ptr<u64>(watched).add(i).load()
-            if entry as i32 >= 0 { sys.watch_file(queue as usize, entry as u32 as usize) }
-        }
         let left = if end == FOREVER { FOREVER } else { end -| now_nanos() }
         if left == 0 || !wait_ready_within(queue as i32, false, left)? {
             return max(sys.wait_for_files(watched, count, 0), 0) as usize
         }
     }
+}
+
+fn queue_of(watched: usize, count: usize) -> isize {
+    let queue = sys.create_events()
+    if queue < 0 { return queue }
+    for i in 0..count {
+        let entry = int_to_ptr<u64>(watched).add(i).load()
+        if entry as i32 >= 0 {
+            sys.watch_sides(queue as usize, entry as u32 as usize, (entry >> 32) as u32)
+        }
+    }
+    queue
 }
 
 fn close_queue(queue: usize) {
@@ -2890,4 +2898,21 @@ test "the turns of a task that nobody interrupts are not counted" {
     let one = Channel<bool>.new(1)
     Io.both(|| for _ in 0..100 { one.send(true)? }, || for _ in 0..100 { one.receive()? })?
     Io.both(|| Io.yield()?, || for _ in 0..100 { Io.yield()? })?
+}
+
+test "a set of files is ready as long as a side that was asked for is" {
+    if on_windows() { return }
+    var pair = [0i32; 2]
+    expect sys.socket_pair(addr_of_mut(mut pair).address()) == 0
+    defer sys.close(pair[0] as usize)
+    defer sys.close(pair[1] as usize)
+    let watched = [pair[0] as u32 as u64 | 1 << 32]
+    let queue = queue_of(slice_ptr(watched).address(), 1)
+    expect queue >= 0
+    defer sys.close(queue as usize)
+    let own = [queue as u32 as u64 | 1 << 32]
+    let is_ready = || sys.wait_for_files(slice_ptr(own).address(), 1, 0) != 0
+    expect !is_ready()
+    expect sys.write(pair[1] as usize, slice_ptr(b"a").address(), 1) == 1
+    expect is_ready() && is_ready()
 }

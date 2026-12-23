@@ -70,6 +70,24 @@ pub struct Shape {
     bytes: Vec<u8> = []
 }
 
+pub struct Stain {
+    x: f64
+    base: isize
+    room: f64 = 1.0e9
+    color: u32 = 0
+    much: f64 = 1.0
+}
+
+pub fn over(under: u32, color: u32, much: f64) -> u32 {
+    var out = 0u32
+    let left = 255.0 - (color >> 24) as f64 * much
+    for n in 0..4u32 {
+        let (a, b) = ((under >> n * 8 & 255) as f64, (color >> n * 8 & 255) as f64)
+        out |= (a * left / 255.0 + b * much + 0.5).clamp(0.0, 255.0) as u32 << n * 8
+    }
+    out
+}
+
 pub struct Placed {
     cut: u32
     id: u16
@@ -324,6 +342,40 @@ impl Shelf {
             before_face = face
         }
         (move out, x)
+    }
+
+    @cold
+    pub fn write(self, mut out: [u32], wide: usize, glyphs: [Placed], how: Stain, scale: f64)
+        needs Alloc
+    {
+        let tall = if wide == 0 { 0 } else { out.len / wide }
+        for g in glyphs {
+            if g.x * scale > how.room { break }
+            let x = how.x + g.x * scale
+            let shape = self.draw(g.cut, g.id, scale, x - x.floor())
+            let is_colored = shape.bytes.len == shape.width * shape.height * 4
+            if !is_colored && shape.bytes.len != shape.width * shape.height { continue }
+            for row in 0..shape.height {
+                for col in 0..shape.width {
+                    let px = x.floor() as isize + shape.left as isize + col as isize
+                    let py = how.base - shape.top as isize + row as isize
+                    if px < 0 || py < 0 || px as usize >= wide || py as usize >= tall { continue }
+                    let i = row * shape.width + col
+                    let at = py as usize * wide + px as usize
+                    out[at] = if is_colored {
+                        over(out[at], shape.bytes[..].read<u32>(i * 4), how.much)
+                    } else {
+                        let cover = shape.bytes[i] as u32
+                        if cover == 0 { continue }
+                        var shade = cover << 24
+                        for n in 0..3u32 {
+                            shade |= ((how.color >> n * 8 & 255) * cover + 127) / 255 << n * 8
+                        }
+                        over(out[at], shade, how.much)
+                    }
+                }
+            }
+        }
     }
 
     @cold
