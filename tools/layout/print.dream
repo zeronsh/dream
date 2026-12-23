@@ -3,13 +3,13 @@ use look.{FAR, Font, Lines}
 pub struct Print { words: Vec<Vec<i32>>, space: i64, line: i64 }
 
 impl Font for Print {
-    fn wide(self, text: u32) -> i64 {
+    fn wide(self, text: u32, hole: usize) -> i64 {
         var all = 0i64
-        for w in self.words[text as usize] { all += w as i64 + self.space }
+        for w in self.words[(text as usize + hole) % self.words.len] { all += w as i64 + self.space }
         max(0, all - self.space)
     }
-    fn tall(self, text: u32, room: i64) -> Lines {
-        let words = self.words[text as usize]
+    fn tall(self, text: u32, hole: usize, room: i64) -> Lines {
+        let words = self.words[(text as usize + hole) % self.words.len]
         if words.len == 0 { return Lines { tall: 0, low: -FAR, high: FAR } }
         var (used, tall, low, high) = (words[0] as i64, self.line, -FAR, FAR)
         for k in 1..words.len {

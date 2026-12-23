@@ -1,0 +1,620 @@
+use names.Names
+
+pub const SHAPE: usize = 0
+pub const NAME: usize = 1
+pub const LINK: usize = 2
+pub const DEEP: usize = 3
+pub const LOW: usize = 4
+pub const HIGH: usize = 5
+pub const ORDER: usize = 6
+pub const LONG: usize = 7
+pub const MOST: u32 = 0xffff_ffff
+pub const FULL: usize = 64
+pub const TOP: u32 = 0xffff_ffff
+pub const NONE: u32 = 0
+pub const GROUP: u32 = 0
+
+@derive(Clone, Eq)
+pub struct Entry { shape: u32, name: u32, link: u32, deep: u32, low: u32, high: u32, long: i64 }
+
+@derive(Clone)
+pub struct Batch {
+    sum: i64
+    plan: u64
+    owner: u32
+    count: u32
+    peak: u32
+    gap: i32
+    cells: u32
+    low: u32
+    high: u32
+    shape: u32
+    name: u32
+    link: u32
+    long: u32
+    room: u8
+    row: bool
+    known: bool
+    bent: bool
+}
+
+pub struct Store {
+    batches: Vec<Batch>
+    words: Vec<u32>
+    heads: Vec<u32>
+    free: Vec<u32>
+    names: Names
+}
+
+pub fn roomy(n: usize) -> usize {
+    if n <= 4 { 4 } else if n <= 8 { 8 } else if n <= 12 { 12 } else if n <= 16 { 16 } else if n <= 24 { 24 } else if n <= 32 { 32 } else if n <= 48 { 48 } else { 64 }
+}
+
+@inline
+fn kind(plan: u64, c: usize) -> u32 { (plan >> (8 * c) as u32) as u32 & 7 }
+
+@inline
+fn mask(k: u32) -> u32 { MOST >> (32 - (4u32 << k)) }
+
+@inline
+fn need(v: u32) -> u32 { if v < 0x100 { 1 } else if v < 0x1_0000 { 2 } else { 3 } }
+
+@inline
+pub fn sealed(high: u32) -> u32 { high +% 1 }
+
+fn planned(kinds: [u32; 8]) -> u64 {
+    var (plan, before) = (0u64, 0u64)
+    for c in 0..8usize {
+        plan |= (kinds[c] as u64 | before << 3) << (8 * c) as u32
+        before += 1u64 << kinds[c] >> 1
+    }
+    plan
+}
+
+fn kinds_of(plan: u64) -> [u32; 8] {
+    var out = [0u32; 8]
+    for c in 0..8usize { out[c] = kind(plan, c) }
+    out
+}
+
+fn words_of(plan: u64, room: usize) -> usize {
+    let last = (plan >> 56) as usize
+    ((last >> 3) + (1usize << (last & 7) as u32 >> 1)) * room / 4
+}
+
+@inline
+fn even(b: Batch, c: usize, j: usize) -> u32 {
+    match c {
+        0 => b.shape
+        1 => b.name +% j as u32
+        2 => b.link
+        3 => b.peak
+        4 => b.low
+        5 => sealed(b.high)
+        6 => j as u32
+        _ => b.long
+    }
+}
+
+fn cell(e: Entry, c: usize) -> u32 {
+    match c {
+        0 => e.shape
+        1 => e.name
+        2 => e.link
+        3 => e.deep
+        4 => e.low
+        5 => sealed(e.high)
+        _ => e.long as u32
+    }
+}
+
+@inline
+fn start(b: Batch, c: usize) -> usize {
+    let p = (b.plan >> (8 * c) as u32) as u32
+    b.cells as usize + ((p >> 3 & 31) * b.room as u32 >> 2) as usize
+}
+
+impl Store {
+    pub fn new() -> Store
+        needs Alloc
+    {
+        Store { batches: Vec.new(), words: Vec.new(), heads: [0; 512], free: Vec.new(), names: Names.new() }
+    }
+
+    @inline
+    fn lane(self, b: Batch, c: usize, j: usize) -> u32 {
+        let k = kind(b.plan, c)
+        let bit = (j as u32) << (k + 2)
+        self.words[start(b, c) + (bit >> 5) as usize] >> (bit & 31) & mask(k)
+    }
+
+    @inline
+    fn write(mut self, b: Batch, c: usize, j: usize, v: u32) {
+        let k = kind(b.plan, c)
+        let bit = (j as u32) << (k + 2)
+        let at = start(b, c) + (bit >> 5) as usize
+        self.words[at] = self.words[at] & ~(mask(k) << (bit & 31)) | v << (bit & 31)
+    }
+
+    @inline
+    pub fn at(self, n: usize, c: usize, j: usize) -> u32 {
+        let b = self.batches[n]
+        if kind(b.plan, c) == 0 { even(b, c, j) } else { self.lane(b, c, j) }
+    }
+
+    @inline
+    pub fn high(self, n: usize, j: usize) -> u32 { self.at(n, HIGH, j) -% 1 }
+
+    @inline
+    pub fn long(self, n: usize, j: usize) -> i64 {
+        let b = self.batches[n]
+        let k = kind(b.plan, LONG)
+        if k == 0 { return b.long as i64 }
+        if k < 4 { return self.lane(b, LONG, j) as i64 }
+        let s = start(b, LONG)
+        self.words[s + 2 * j] as i64 | (self.words[s + 2 * j + 1] as i64) << 32
+    }
+
+    @inline
+    fn write_long(mut self, b: Batch, j: usize, v: i64) {
+        if kind(b.plan, LONG) < 4 { self.write(b, LONG, j, v as u32); return }
+        let s = start(b, LONG)
+        self.words[s + 2 * j] = v as u32
+        self.words[s + 2 * j + 1] = (v >> 32) as u32
+    }
+
+    fn take(mut self, size: usize) -> usize
+        needs Alloc
+    {
+        if size == 0 { return 0 }
+        let h = self.heads[size]
+        if h != 0 {
+            let at = h as usize - 1
+            self.heads[size] = self.words[at]
+            for i in at..at + size { self.words[i] = 0 }
+            return at
+        }
+        let at = self.words.len
+        self.words.resize(at + size, 0)
+        at
+    }
+
+    fn give(mut self, at: usize, size: usize) {
+        if size == 0 { return }
+        self.words[at] = self.heads[size]
+        self.heads[size] = at as u32 + 1
+    }
+
+    @noinline
+    fn respace(mut self, n: usize, room: usize, kinds: [u32; 8])
+        needs Alloc
+    {
+        let b = self.batches[n]
+        var t = b
+        t.plan = planned(kinds)
+        t.room = room as u8
+        t.cells = self.take(words_of(t.plan, room)) as u32
+        let c = b.count as usize
+        for q in 0..6usize {
+            if kinds[q] == 0 { continue }
+            for r in 0..c {
+                let j = self.slot(n, r)
+                self.write(t, q, j, self.at(n, q, j))
+            }
+        }
+        if kinds[LONG] != 0 {
+            for r in 0..c {
+                let j = self.slot(n, r)
+                self.write_long(t, j, self.long(n, j))
+            }
+        }
+        if kinds[ORDER] != 0 {
+            for j in 0..room { self.write(t, ORDER, j, if j < b.room as usize { self.at(n, ORDER, j) } else { j as u32 }) }
+        }
+        self.give(b.cells as usize, words_of(b.plan, b.room as usize))
+        self.batches[n] = t
+    }
+
+    @inline
+    pub fn slot(self, n: usize, r: usize) -> usize { self.at(n, ORDER, r) as usize }
+
+    @inline
+    pub fn rank(self, n: usize, j: usize) -> usize { if kind(self.batches[n].plan, ORDER) == 0 { j } else { self.rank_mixed(n, j) } }
+
+    fn rank_mixed(self, n: usize, j: usize) -> usize {
+        let b = self.batches[n]
+        let s = start(b, ORDER)
+        for i in 0..b.room as usize / 4 {
+            let w = self.words[s + i]
+            for k in 0..4usize { if w >> (8 * k) as u32 & 255 == j as u32 { return 4 * i + k } }
+        }
+        0
+    }
+
+    @inline
+    pub fn put(mut self, n: usize, c: usize, j: usize, v: u32)
+        needs Alloc
+    {
+        let b = self.batches[n]
+        let k = kind(b.plan, c)
+        if k != 0 && v <= mask(k) { self.write(b, c, j, v) } else { self.put_wider(n, c, j, v) }
+    }
+
+    @noinline
+    fn put_wider(mut self, n: usize, c: usize, j: usize, v: u32)
+        needs Alloc
+    {
+        let b = self.batches[n]
+        let k = kind(b.plan, c)
+        if k == 0 {
+            if even(b, c, j) == v { return }
+            if b.count == 1 {
+                match c {
+                    0 => { self.batches[n].shape = v }
+                    1 => { self.batches[n].name = v -% j as u32 }
+                    2 => { self.batches[n].link = v }
+                    3 => { self.batches[n].peak = v }
+                    4 => { self.batches[n].low = v }
+                    5 => { self.batches[n].high = v -% 1 }
+                    _ => { self.batches[n].long = v }
+                }
+                return
+            }
+        }
+        var kinds = kinds_of(b.plan)
+        kinds[c] = max(need(v), if k == 0 { need(even(b, c, if c == NAME { 63 } else { 0 })) } else { k })
+        self.respace(n, b.room as usize, kinds)
+        self.write(self.batches[n], c, j, v)
+    }
+
+    @inline
+    pub fn set_long(mut self, n: usize, j: usize, v: i64) -> bool
+        needs Alloc
+    {
+        let b = self.batches[n]
+        if b.count == 1 && b.plan == 0 && v >> 32 == 0 {
+            if b.long as i64 == v { return false }
+            self.batches[n].long = v as u32
+            self.batches[n].sum = v
+            return true
+        }
+        let k = kind(b.plan, LONG)
+        if k != 0 && k < 4 && v >> 32 == 0 && v as u32 <= mask(k) {
+            let bit = (j as u32) << (k + 2)
+            let at = start(b, LONG) + (bit >> 5) as usize
+            let word = self.words[at]
+            let had = word >> (bit & 31) & mask(k)
+            if had == v as u32 { return false }
+            self.words[at] = word ^ (had ^ v as u32) << (bit & 31)
+            self.batches[n].sum = b.sum + v - had as i64
+            return true
+        }
+        self.set_long_wider(n, j, v)
+    }
+
+    @noinline
+    fn set_long_wider(mut self, n: usize, j: usize, v: i64) -> bool
+        needs Alloc
+    {
+        let was = self.long(n, j)
+        if was == v { return false }
+        if v >> 32 == 0 && kind(self.batches[n].plan, LONG) < 4 { self.put(n, LONG, j, v as u32) } else { self.set_far(n, j, v) }
+        self.batches[n].sum += v - was
+        true
+    }
+
+    @noinline
+    fn set_far(mut self, n: usize, j: usize, v: i64)
+        needs Alloc
+    {
+        if kind(self.batches[n].plan, LONG) != 4 {
+            var kinds = kinds_of(self.batches[n].plan)
+            kinds[LONG] = 4
+            self.respace(n, self.batches[n].room as usize, kinds)
+        }
+        self.write_long(self.batches[n], j, v)
+    }
+
+    pub fn set_deep(mut self, n: usize, j: usize, v: u32) -> bool
+        needs Alloc
+    {
+        let was = self.at(n, DEEP, j)
+        if was == v { return false }
+        let peak = self.batches[n].peak
+        self.put(n, DEEP, j, v)
+        if v >= peak { self.batches[n].peak = v } else if was == peak { self.batches[n].peak = self.top(n, DEEP) }
+        self.batches[n].peak != peak
+    }
+
+    @inline
+    pub fn set_reach(mut self, n: usize, j: usize, low: u32, high: u32) -> bool
+        needs Alloc
+    {
+        if low == 0 && high == MOST && self.batches[n].low == 0 && self.batches[n].high == MOST { return false }
+        self.set_reach_anew(n, j, low, high)
+    }
+
+    @noinline
+    fn set_reach_anew(mut self, n: usize, j: usize, low: u32, high: u32) -> bool
+        needs Alloc
+    {
+        let (a, b) = (self.at(n, LOW, j), self.high(n, j))
+        if a == low && b == high { return false }
+        let (x, y) = (self.batches[n].low, self.batches[n].high)
+        if a != low {
+            self.put(n, LOW, j, low)
+            if low >= x { self.batches[n].low = low } else if a == x { self.batches[n].low = self.top(n, LOW) }
+        }
+        if b != high {
+            self.put(n, HIGH, j, sealed(high))
+            if high <= y { self.batches[n].high = high } else if b == y { self.batches[n].high = self.lowest(n) }
+        }
+        self.batches[n].low != x || self.batches[n].high != y
+    }
+
+    fn top(self, n: usize, c: usize) -> u32 {
+        let b = self.batches[n]
+        let k = kind(b.plan, c)
+        if k == 0 { return even(b, c, 0) }
+        let s = start(b, c)
+        var most = 0u32
+        if k == 1 {
+            for w in self.words[s..s + b.room as usize / 4] {
+                most = max(max(max(most, w & 255), max(w >> 8 & 255, w >> 16 & 255)), w >> 24)
+            }
+        } else if k == 2 {
+            for w in self.words[s..s + b.room as usize / 2] { most = max(max(most, w & 0xffff), w >> 16) }
+        } else {
+            for w in self.words[s..s + b.room as usize] { most = max(most, w) }
+        }
+        most
+    }
+
+    fn lowest(self, n: usize) -> u32 {
+        let b = self.batches[n]
+        if kind(b.plan, HIGH) == 0 { return b.high }
+        var least = MOST
+        for j in 0..b.room as usize { least = min(least, self.lane(b, HIGH, j) -% 1) }
+        least
+    }
+
+    @inline
+    fn byte(self, s: usize, j: u32) -> u32 { self.words[s + (j >> 2) as usize] >> (8 * (j & 3)) & 255 }
+
+    pub fn before(self, n: usize, r: usize) -> i64 {
+        let b = self.batches[n]
+        let k = kind(b.plan, LONG)
+        if k == 0 { return b.long as i64 * r as i64 }
+        if r == b.count as usize { return b.sum }
+        var all = 0i64
+        if kind(b.plan, ORDER) != 0 || k == 4 {
+            if k > 1 {
+                for i in 0..r { all += self.long(n, self.slot(n, i)) }
+                return all
+            }
+            let (o, s) = (start(b, ORDER), start(b, LONG))
+            var some = 0u32
+            for i in 0..r / 4 {
+                let w = self.words[o + i]
+                some += self.byte(s, w & 255) + self.byte(s, w >> 8 & 255) + self.byte(s, w >> 16 & 255) + self.byte(s, w >> 24)
+            }
+            for i in r & ~3..r { some += self.byte(s, self.words[o + i / 4] >> (8 * (i & 3)) as u32 & 255) }
+            return some as i64
+        }
+        let s = start(b, LONG)
+        if k == 3 {
+            for w in self.words[s..s + r] { all += w as i64 }
+        } else if k == 2 {
+            var some = 0u32
+            for w in self.words[s..s + r / 2] { some += (w & 0xffff) + (w >> 16) }
+            if r & 1 != 0 { some += self.words[s + r / 2] & 0xffff }
+            all = some as i64
+        } else {
+            var some = 0u32
+            for w in self.words[s..s + r / 4] { some += (w & 0xff00ff) + (w >> 8 & 0xff00ff) }
+            if r & 3 != 0 {
+                let w = self.words[s + r / 4] & MOST >> (32 - 8 * (r & 3) as u32)
+                some += (w & 0xff00ff) + (w >> 8 & 0xff00ff)
+            }
+            all = ((some & 0xffff) + (some >> 16)) as i64
+        }
+        all
+    }
+
+    pub fn unpack(self, n: usize, c: usize, count: usize, mut out: [u32; 64]) {
+        let b = self.batches[n]
+        let k = kind(b.plan, c)
+        if k == 0 {
+            for r in 0..min(count, 64) { out[r] = even(b, c, 0) }
+            if c == NAME || c == ORDER { for r in 0..min(count, 64) { out[r] += r as u32 } }
+            return
+        }
+        let s = start(b, c)
+        if k == 1 {
+            for i in 0..min(count + 3 >> 2, 16) {
+                let w = self.words[s + i]
+                out[4 * i] = w & 255
+                out[4 * i + 1] = w >> 8 & 255
+                out[4 * i + 2] = w >> 16 & 255
+                out[4 * i + 3] = w >> 24
+            }
+        } else if k == 2 {
+            for i in 0..min(count + 1 >> 1, 32) {
+                let w = self.words[s + i]
+                out[2 * i] = w & 0xffff
+                out[2 * i + 1] = w >> 16
+            }
+        } else {
+            for i in 0..min(count, 64) { out[i] = self.words[s + i] }
+        }
+    }
+
+    @inline
+    pub fn plain(self, n: usize) -> bool { self.batches[n].link == NONE && kind(self.batches[n].plan, LINK) == 0 && kind(self.batches[n].plan, LONG) < 4 }
+
+    pub fn entry(self, n: usize, j: usize) -> Entry {
+        Entry { shape: self.at(n, SHAPE, j), name: self.at(n, NAME, j), link: self.at(n, LINK, j), deep: self.at(n, DEEP, j), low: self.at(n, LOW, j), high: self.high(n, j), long: self.long(n, j) }
+    }
+
+    pub fn fresh(mut self, e: Entry, count: usize, owner: u32, gap: i32, row: bool, known: bool, bent: bool) -> usize
+        needs Alloc
+    {
+        let far = e.long >> 32 != 0
+        let b = Batch {
+            sum: e.long * count as i64,
+            plan: 0,
+            owner: owner,
+            count: count as u32,
+            peak: e.deep,
+            gap: gap,
+            cells: 0,
+            low: e.low,
+            high: e.high,
+            shape: e.shape,
+            name: e.name,
+            link: e.link,
+            long: if far { 0 } else { e.long as u32 },
+            room: roomy(min(count, FULL)) as u8,
+            row: row,
+            known: known,
+            bent: bent
+        }
+        let n = if self.free.pop() is Some(at) {
+            self.batches[at as usize] = b
+            at as usize
+        } else {
+            self.batches.push(b)
+            self.batches.len - 1
+        }
+        if far { self.set_far(n, 0, e.long) }
+        n
+    }
+
+    pub fn drop_batch(mut self, n: usize)
+        needs Alloc
+    {
+        let b = self.batches[n]
+        self.give(b.cells as usize, words_of(b.plan, b.room as usize))
+        self.batches[n].plan = 0
+        self.batches[n].count = 0
+        self.free.push(n as u32)
+    }
+
+    fn order_in(mut self, s: usize, r: usize, last: usize, j: u32) {
+        var carry = j
+        for i in r / 4..last / 4 + 1 {
+            let old = self.words[s + i]
+            let low = if i == r / 4 { 8 * (r & 3) as u32 } else { 0 }
+            let part = (MOST << low) & (if i == last / 4 { MOST >> (24 - 8 * (last & 3) as u32) } else { MOST })
+            let moved = (old & MOST << low) << 8 | carry << low
+            carry = old >> 24
+            self.words[s + i] = old & ~part | moved & part
+        }
+    }
+
+    fn order_out(mut self, s: usize, r: usize, last: usize, j: u32) {
+        for i in r / 4..last / 4 + 1 {
+            let old = self.words[s + i]
+            let low = if i == r / 4 { 8 * (r & 3) as u32 } else { 0 }
+            let high = 8 * (last & 3) as u32
+            let moved = if i < last / 4 { old >> 8 | self.words[s + i + 1] << 24 } else { old >> 8 & ~(255u32 << high) | j << high }
+            let part = (MOST << low) & (if i == last / 4 { MOST >> (24 - high) } else { MOST })
+            self.words[s + i] = old & ~part | moved & part
+        }
+    }
+
+    pub fn insert(mut self, n: usize, r: usize, e: Entry) -> usize
+        needs Alloc
+    {
+        let b = self.batches[n]
+        let c = b.count as usize
+        var kinds = kinds_of(b.plan)
+        let mixed = kinds[ORDER] != 0
+        let next = if mixed && c < b.room as usize { self.slot(n, c) } else { c }
+        var other = c == b.room as usize && b.plan != 0
+        for q in 0..6usize {
+            let v = cell(e, q)
+            let k = kinds[q]
+            if k == 0 {
+                let own = even(b, q, next)
+                if own != v { kinds[q] = max(need(v), need(if q == NAME { max(own, b.name +% 63) } else { own })); other = true }
+            } else if v > mask(k) { kinds[q] = need(v); other = true }
+        }
+        if e.long >> 32 != 0 { if kinds[LONG] != 4 { kinds[LONG] = 4; other = true } } else if kinds[LONG] == 0 {
+            if b.long != e.long as u32 { kinds[LONG] = max(need(e.long as u32), need(b.long)); other = true }
+        } else if kinds[LONG] < 4 && e.long as u32 > mask(kinds[LONG]) { kinds[LONG] = need(e.long as u32); other = true }
+        if r < c && !mixed { kinds[ORDER] = 1; other = true }
+        let room = max(b.room as usize, roomy(c + 1))
+        if other { self.respace(n, room, kinds) } else { self.batches[n].room = room as u8 }
+        let t = self.batches[n]
+        let j = if kinds[ORDER] != 0 { self.slot(n, c) } else { c }
+        if kinds[ORDER] != 0 { self.order_in(start(t, ORDER), r, c, j as u32) }
+        for q in 0..6usize { if kinds[q] != 0 { self.write(t, q, j, cell(e, q)) } }
+        if kinds[LONG] != 0 { self.write_long(t, j, e.long) }
+        self.batches[n].count = (c + 1) as u32
+        self.batches[n].sum += e.long
+        self.batches[n].peak = max(b.peak, e.deep)
+        self.batches[n].low = max(b.low, e.low)
+        self.batches[n].high = min(b.high, e.high)
+        j
+    }
+
+    pub fn remove(mut self, n: usize, r: usize)
+        needs Alloc
+    {
+        let c = self.batches[n].count as usize
+        if r + 1 < c && kind(self.batches[n].plan, ORDER) == 0 {
+            var kinds = kinds_of(self.batches[n].plan)
+            kinds[ORDER] = 1
+            self.respace(n, self.batches[n].room as usize, kinds)
+        }
+        let j = self.slot(n, r)
+        let b = self.batches[n]
+        if r + 1 < c { self.order_out(start(b, ORDER), r, c - 1, j as u32) }
+        self.empty(n, j)
+        self.batches[n].count = c as u32 - 1
+    }
+
+    fn empty(mut self, n: usize, j: usize) {
+        let b = self.batches[n]
+        self.batches[n].sum -= self.long(n, j)
+        let (deep, low, high) = (self.at(n, DEEP, j), self.at(n, LOW, j), self.high(n, j))
+        if kind(b.plan, LONG) != 0 { self.write_long(b, j, 0) }
+        if kind(b.plan, DEEP) != 0 {
+            self.write(b, DEEP, j, 0)
+            if deep == b.peak { self.batches[n].peak = self.top(n, DEEP) }
+        }
+        if kind(b.plan, LOW) != 0 {
+            self.write(b, LOW, j, 0)
+            if low == b.low { self.batches[n].low = self.top(n, LOW) }
+        }
+        if kind(b.plan, HIGH) != 0 {
+            self.write(b, HIGH, j, 0)
+            if high == b.high { self.batches[n].high = self.lowest(n) }
+        }
+    }
+
+    pub fn split(mut self, n: usize, r: usize) -> usize
+        needs Alloc
+    {
+        let b = self.batches[n]
+        let c = b.count as usize
+        let first = self.entry(n, self.slot(n, r))
+        let m = self.fresh(first, 1, 0, b.gap, b.row, b.known, b.bent)
+        if c > FULL {
+            self.batches[m].count = (c - r) as u32
+            self.batches[m].room = roomy(min(c - r, FULL)) as u8
+            self.batches[m].sum = b.long as i64 * (c - r) as i64
+            self.batches[n].count = r as u32
+            self.batches[n].room = roomy(min(r, FULL)) as u8
+            self.batches[n].sum = b.long as i64 * r as i64
+            return m
+        }
+        for i in r + 1..c { self.insert(m, i - r, self.entry(n, self.slot(n, i))) }
+        for i in r..c { self.empty(n, self.slot(n, i)) }
+        self.batches[n].count = r as u32
+        m
+    }
+
+    pub fn bytes(self) -> (usize, usize, usize) { (self.batches.len * 64, self.words.len * 4, self.names.bytes()) }
+}

@@ -1,7 +1,38 @@
-use layout.{FIRST, LAST, Layout, NONE, Rect}
-use look.{ANY, FILL, Holds, Kids, Look, Part, Span, fixed}
-use print.Print
+use layout.{FIRST, LAST, Layout, Rect}
+use look.{ANY, FAR, FILL, Font, Holds, Kids, Lines, Look, Part, Span, fixed}
+use read.Paint
+use solve.Frames
 use std.time.Instant
+use store.NONE
+
+pub struct Ink { words: Vec<Vec<i32>> }
+
+impl Font for Ink {
+    fn wide(self, text: u32, hole: usize) -> i64 {
+        if hole == 2 { return 300 }
+        var all = 0i64
+        for w in self.words[(text as usize + hole) % self.words.len] { all += w as i64 + 4 }
+        max(0, all - 4)
+    }
+    fn tall(self, text: u32, hole: usize, room: i64) -> Lines {
+        if hole == 2 { return Lines { tall: 200, low: -FAR, high: FAR } }
+        let words = self.words[(text as usize + hole) % self.words.len]
+        if words.len == 0 { return Lines { tall: 0, low: -FAR, high: FAR } }
+        var (used, tall, low, high) = (words[0] as i64, 18i64, -FAR, FAR)
+        for k in 1..words.len {
+            let next = used + 4 + words[k] as i64
+            if next <= room {
+                used = next
+                low = max(low, next)
+            } else {
+                used = words[k] as i64
+                tall += 18
+                high = min(high, next - 1)
+            }
+        }
+        Lines { tall: tall, low: low, high: high }
+    }
+}
 
 fn a_look(width: Span, height: Span, kids: Kids, edge: i32) -> Look {
     Look { width: width, height: height, margin: 0, padding: edge, gap: edge, kids: kids, along: Start, across: Start }
@@ -11,30 +42,45 @@ pub fn ns(from: Instant, turns: usize) -> f64
     needs Clock
 { Clock.now().since(from).nanos as f64 / turns as f64 }
 
-pub struct World { layout: Layout<Print>, leaves: Vec<usize>, part: usize, looks: [u32; 8] }
+pub struct World { layout: Layout<Ink>, leaves: Vec<usize>, part: usize, looks: [u32; 8], boxes: usize, mid: usize, spare: u32 }
 
 fn list(l: Look) -> [Part; 1] { [Part { look: l, up: 0, end: 1, holds: List }] }
+fn one(l: Look) -> [Part; 1] { [Part { look: l, up: 0, end: 1, holds: Nothing }] }
 
-pub fn build(what: str, n: usize) -> World
+pub fn build(what: str, n: usize, keep: bool) -> World
     needs Alloc
 {
-    var it = Layout.new(Print { words: [], space: 0, line: 0 }, list(a_look(fixed(1000), ANY, Column, 0)), 1000, 800)
+    var it = Layout.new(Ink { words: ink(what) }, list(a_look(fixed(1000), ANY, Column, 0)), 1000, 800)
     var looks = [0u32; 8]
-    var leaves: Vec<usize> = Vec.with_capacity(n)
+    var leaves: Vec<usize> = Vec.new()
     var part = 0
+    var boxes = 1usize
+    var mid = 0usize
     if what == "wide" {
         for i in 0..8 { looks[i] = it.look(a_look(FILL, fixed(10 + i as i32), Row, 0)) }
-        let row = it.shape([Part { look: it.looks[looks[0] as usize], up: 0, end: 1, holds: Nothing }])
+        let row = it.shape(one(it.looks[looks[0] as usize]))
         let first = it.add(0, LAST, row, n, NONE)
-        for i in 0..n { leaves.push(first + i) }
-    } else if what == "deep" {
-        let box = it.shape(list(a_look(FILL, ANY, Column, 0)))
+        if keep { for i in 0..n { leaves.push(first + i) } }
+        boxes += n
+    } else if what == "deep" || what == "nest" {
         for i in 0..8 { looks[i] = it.look(a_look(FILL, fixed(10 + i as i32), Row, 0)) }
-        let leaf = it.shape([Part { look: it.looks[looks[0] as usize], up: 0, end: 1, holds: Nothing }])
-        var at = 0usize
-        for _ in 0..n { at = it.add(at, LAST, box, 1, NONE) }
-        leaves.push(it.add(at, LAST, leaf, 1, NONE))
-    } else {
+        let leaf = it.looks[looks[0] as usize]
+        boxes += n + 1
+        if what == "nest" {
+            var parts: Vec<Part> = []
+            for i in 0..n { parts.push(Part { look: a_look(FILL, ANY, Column, 0), up: max(i, 1) as u32 - 1, end: n as u32 + 1, holds: Nothing }) }
+            parts.push(Part { look: leaf, up: n as u32 - 1, end: n as u32 + 1, holds: Nothing })
+            leaves.push(it.add(0, LAST, it.shape(parts), 1, NONE))
+            part = n
+        } else {
+            let box = it.shape(list(a_look(FILL, ANY, Column, 0)))
+            let inner = it.shape(one(leaf))
+            var at = 0usize
+            for _ in 0..n { at = it.add(at, LAST, box, 1, NONE) }
+            mid = at
+            leaves.push(it.add(at, LAST, inner, 1, NONE))
+        }
+    } else if what == "page" {
         for i in 0..8 { looks[i] = it.look(a_look(fixed(16 + i as i32), fixed(16), Row, 0)) }
         let section = it.shape(list(a_look(FILL, ANY, Column, 8)))
         let row = it.shape([
@@ -47,10 +93,113 @@ pub fn build(what: str, n: usize) -> World
         for _ in 0..n / 81 {
             let s = it.add(0, LAST, section, 1, NONE)
             let first = it.add(s, LAST, row, 20, NONE)
-            for r in 0..20usize { leaves.push(first + r) }
+            if keep { for r in 0..20usize { leaves.push(first + r) } }
+            boxes += 81
+            mid = s
+        }
+    } else if what == "mixed" {
+        for i in 0..8 { looks[i] = it.look(a_look(fixed(16 + i as i32), fixed(16 + i as i32), Row, 0)) }
+        var section: Vec<u32> = []
+        var row: Vec<u32> = []
+        var leaf: Vec<u32> = []
+        for i in 0..16 { section.push(it.shape(list(a_look(FILL, ANY, Column, 1 + i as i32)))) }
+        for i in 0..64 { row.push(it.shape(list(a_look(FILL, ANY, Row, 1 + i as i32 % 9)))) }
+        for i in 0..512 { leaf.push(it.shape(one(a_look(if i % 7 == 0 { FILL } else { fixed(8 + i as i32 % 61) }, fixed(8 + i as i32 % 37), Row, 0)))) }
+        var state = 7u64
+        while boxes < n {
+            state = state *% 6364136223846793005 +% 1442695040888963407
+            let s = it.add(0, LAST, section[(state >> 40) as usize % 16], 1, NONE)
+            mid = s
+            boxes += 1
+            for _ in 0..12 + (state >> 50) as usize % 16 {
+                state = state *% 6364136223846793005 +% 1442695040888963407
+                let r = it.add(s, LAST, row[(state >> 40) as usize % 64], 1, NONE)
+                boxes += 1
+                for _ in 0..2 + (state >> 50) as usize % 4 {
+                    state = state *% 6364136223846793005 +% 1442695040888963407
+                    let one = it.add(r, LAST, leaf[(state >> 40) as usize % 512], 1, NONE)
+                    if keep { leaves.push(one) }
+                    boxes += 1
+                }
+            }
+        }
+    } else {
+        for i in 0..8 { looks[i] = it.look(a_look(fixed(40), fixed(40 + 40 * i as i32), Row, 0)) }
+        let post = a_look(FILL, ANY, Row, 8)
+        let avatar = it.looks[looks[0] as usize]
+        let body = a_look(FILL, ANY, Column, 4)
+        let text = a_look(FILL, ANY, Row, 0)
+        let plain = it.shape([
+            Part { look: post, up: 0, end: 5, holds: Nothing },
+            Part { look: avatar, up: 0, end: 2, holds: Nothing },
+            Part { look: body, up: 0, end: 5, holds: Nothing },
+            Part { look: a_look(FILL, fixed(18), Row, 0), up: 2, end: 4, holds: Nothing },
+            Part { look: text, up: 2, end: 5, holds: Words }
+        ])
+        let picture = it.shape([
+            Part { look: post, up: 0, end: 6, holds: Nothing },
+            Part { look: avatar, up: 0, end: 2, holds: Nothing },
+            Part { look: body, up: 0, end: 6, holds: Nothing },
+            Part { look: a_look(FILL, fixed(18), Row, 0), up: 2, end: 4, holds: Nothing },
+            Part { look: text, up: 2, end: 5, holds: Words },
+            Part { look: a_look(FILL, fixed(200), Row, 0), up: 2, end: 6, holds: Nothing }
+        ])
+        part = 1
+        var i = 0u32
+        while boxes < n {
+            let tenth = i % 10 == 3
+            leaves.push(it.add(0, LAST, if tenth { picture } else { plain }, 1, 1 + i % 1000))
+            boxes += if tenth { 6 } else { 5 }
+            i += 1
         }
     }
-    World { layout: move it, leaves: move leaves, part: part, looks: looks }
+    World { spare: it.shape(one(it.looks[looks[0] as usize])), layout: move it, leaves: move leaves, part: part, looks: looks, boxes: boxes, mid: mid }
+}
+
+fn ink(what: str) -> Vec<Vec<i32>>
+    needs Alloc
+{
+    var out: Vec<Vec<i32>> = []
+    if what != "feed" { return out }
+    var state = 99u64
+    for i in 0..1001usize {
+        var one: Vec<i32> = []
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        for _ in 0..3 + (state >> 40) as usize % (if i % 5 == 0 { 120 } else { 30 }) {
+            state = state *% 6364136223846793005 +% 1442695040888963407
+            one.push(14 + (state >> 40) as i32 % 60)
+        }
+        out.push(move one)
+    }
+    out
+}
+
+struct Screen { sum: i64, boxes: usize, runs: usize, out: Vec<[i32; 4]> }
+
+impl Paint for Screen {
+    fn run(mut self, name: usize, count: usize, r: Rect, dx: i64, dy: i64, shape: usize, frames: Frames, parts: usize)
+        needs Alloc
+    {
+        self.runs += 1
+        var at = self.boxes
+        self.boxes += count * parts
+        for i in 0..count {
+            let (x, y) = (r.x + dx * i as i64, r.y + dy * i as i64)
+            self.out[at] = [x as i32, y as i32, r.w as i32, r.h as i32]
+            at += 1
+            for p in 1..parts {
+                self.out[at] = [(x + frames.x[p]) as i32, (y + frames.y[p]) as i32, frames.w[p] as i32, frames.h[p] as i32]
+                at += 1
+            }
+        }
+    }
+}
+
+fn hear(mut w: World) -> usize {
+    var all = 0usize
+    for c in w.layout.told { all = all +% c.name as usize +% c.what as usize }
+    w.layout.heard()
+    all
 }
 
 fn main(args: [str])
@@ -59,54 +208,117 @@ fn main(args: [str])
     let what = args.at(1) else { "wide" }
     let n = (args.at(2) else { "1000" }).to_usize() else { 1000 }
     var first = 1.0e18
-    for _ in 0..(if n < 100000 { 20 } else { 2 }) {
+    for _ in 0..(if n < 100000 { 20 } else { 3 }) {
         let t = Clock.now()
-        let w = build(what, n)
+        let w = build(what, n, false)
         first = min(first, ns(t, 1))
     }
-    var w = build(what, n)
-    let ((a, b, c), d) = (w.layout.bytes(), 0)
-    Out.println("first {first} bytes a box {(a + b + c + d) as f64 / n as f64}: nodes {a} cells {b} names {c} forks {d}")
-    let turns = min(200000usize, max(200, 20000000 / (if what == "deep" { n } else { 100 })))
-    let hop = if w.leaves.len > 1 { 7919usize } else { 0 }
+    var w = build(what, n, true)
+    let boxes = w.boxes
+    let (a, b, c) = w.layout.store.bytes()
+    let bytes = (a + b + c) as f64 / boxes as f64
+    var turns = 100000usize
+    if what == "deep" { turns = 1 + 20000000 / (n * 5) }
+    let leaves = w.leaves.len
+    let hop = 7919usize % leaves
     var at = 0usize
-    var (one, resize, percent, place, again) = (1.0e18, 1.0e18, 1.0e18, 1.0e18, 1.0e18)
+    var (count, pass) = (0usize, 0usize)
+    var (one, nothing, resize, percent, place, again, hit, screen, all) = (1.0e18, 1.0e18, 1.0e18, 1.0e18, 1.0e18, 1.0e18, 1.0e18, 1.0e18, 1.0e18)
+    var eye = Screen { sum: 0, boxes: 0, runs: 0, out: [[0; 4]; boxes + 64] }
+    var seen = 0i64
+    var (runs, shown, runs_all) = (0usize, 0usize, 0usize)
+    let only = args.at(3) else { "" }
+    if only != "" { turns *= 20 }
     for k in 0..9usize {
+        if only == "" || only == "one" {
         let t = Clock.now()
-        for i in 0..turns {
-            at = at +% hop
-            w.layout.style(w.leaves[at % w.leaves.len], w.part, w.looks[1 + ((k * turns + i) / w.leaves.len +% i) % 5])
+        for _ in 0..turns {
+            at += hop
+            if at >= leaves { at -= leaves }
+            count += 1
+            if count == leaves {
+                count = 0
+                pass = if pass == 4 { 0 } else { pass + 1 }
+            }
+            w.layout.style(w.leaves[at], w.part, w.looks[1 + (pass + (at & 1))])
+            seen +%= hear(mut w) as i64
         }
         one = min(one, ns(t, turns))
-        w.layout.told.clear()
+        }
+        let few_widths = max(2usize, min(turns, if what == "feed" { 2000000 / n } else { turns }))
+        if only == "" || only == "resize" {
         let t = Clock.now()
-        for i in 0..turns { w.layout.resize(if i & 1 == 0 { 900 } else { 1000 }, 800) }
-        resize = min(resize, ns(t, turns))
-        let part = max(1, w.leaves.len / 100)
-        let few = max(5usize, 2000000 / n)
+        for i in 0..few_widths { w.layout.resize(if i & 1 == 0 { 900 } else { 1000 }, 800); seen +%= hear(mut w) as i64 }
+        resize = min(resize, ns(t, few_widths))
+        }
+        if only == "" || only == "nothing" {
         let t = Clock.now()
-        for r in 0..few { for i in 0..part { w.layout.style(w.leaves[i * 7919 % w.leaves.len], w.part, w.looks[1 + (k * few + r) % 5]) } }
+        for _ in 0..turns { w.layout.resize(1000, 800) }
+        nothing = min(nothing, ns(t, turns))
+        }
+        let part = max(1, leaves / 100)
+        let few = max(3usize, 1000000 / n)
+        if only == "" || only == "percent" {
+        let t = Clock.now()
+        for r in 0..few { for i in 0..part { w.layout.style(w.leaves[i * 7919 % leaves], w.part, w.looks[1 + (k * few + r) % 5]) }; seen +%= hear(mut w) as i64 }
         percent = min(percent, ns(t, few))
-        w.layout.told.clear()
+        }
+        if only == "" || only == "place" {
         let t = Clock.now()
-        var seen = 0i64
-        for i in 0..turns {
-            at = at +% hop
-            seen = seen +% w.layout.place(w.leaves[at % w.leaves.len]).y
+        for _ in 0..turns {
+            at += hop
+            if at >= leaves { at -= leaves }
+            seen = seen +% w.layout.place(w.leaves[at]).y
         }
         place = min(place, ns(t, turns))
-        let look = w.layout.shape([Part { look: w.layout.looks[w.looks[0] as usize], up: 0, end: 1, holds: Nothing }])
-        if what == "wide" {
-            let t = Clock.now()
-            for i in 0..turns {
-                at = at +% hop
-                let new = w.layout.add(0, w.leaves[at % w.leaves.len], look, 1, NONE)
-                w.layout.remove(new)
-            }
-            again = min(again, ns(t, turns))
         }
-        if seen == 1 { Out.println("odd") }
+        let bottom = w.layout.store.batches[0].sum
+        if only == "" || only == "hit" {
+        let t = Clock.now()
+        for i in 0..turns {
+            if w.layout.hit(i as i64 *% 12345 & 1023, i as i64 *% 104729 & 1023) is Some((a, b)) { seen = seen +% a as i64 }
+        }
+        hit = min(hit, ns(t, turns))
+        }
+        let looks = max(3usize, min(2000, if what == "deep" { 200 } else { 2000 }))
+        if only == "" || only == "screen" {
+        let t = Clock.now()
+        for i in 0..looks {
+            eye.boxes = 0
+            eye.runs = 0
+            let from = (i as i64 *% 104729) % max(1, bottom - 800)
+            w.layout.paint(from, from + 800, mut eye)
+        }
+        screen = min(screen, ns(t, looks))
+        }
+        runs = eye.runs
+        shown = eye.boxes
+        let full = max(1usize, 300000 / n) * (if only == "all" { 40 } else { 1 })
+        if only == "" || only == "all" {
+        let t = Clock.now()
+        for i in 0..full {
+            eye.boxes = 0
+            eye.runs = 0
+            w.layout.paint(-FAR, FAR, mut eye)
+        }
+        all = min(all, ns(t, full))
+        }
+        runs_all = eye.runs
+        if (only == "" || only == "all") && eye.boxes != boxes { Out.println("boxes {eye.boxes} {boxes}") }
+        if eye.boxes > 0 { seen +%= eye.out[eye.boxes - 1][1] as i64 }
+        if only == "" || only == "again" {
+        let t = Clock.now()
+        for i in 0..turns {
+            at += hop
+            if at >= leaves { at -= leaves }
+            let new = if w.part == 0 && what != "deep" && what != "mixed" { w.layout.add(0, w.leaves[at], w.spare, 1, NONE) } else { w.layout.add(w.mid, FIRST, w.spare, 1, NONE) }
+            seen +%= hear(mut w) as i64
+            w.layout.remove(new)
+            seen +%= hear(mut w) as i64
+        }
+        again = min(again, ns(t, turns))
+        }
     }
-    let ((a, b, c), d) = (w.layout.bytes(), 0)
-    Out.println("one {one:.2} insertremove {again:.2} percent {percent:.0} resize {resize:.2} place {place:.2} bytes {(a + b + c + d) as f64 / n as f64}")
+    let (a, b, c) = w.layout.store.bytes()
+    Out.println("{what} {n}: first {first / 1000.0:.1} us, one {one:.1}, add+remove {again:.1}, 1% {percent / 1000.0:.2} us, width {resize:.1}, screen {screen:.0} ({shown} boxes, {runs} runs), all {all / 1000.0:.1} us ({runs_all} runs), place {place:.1}, hit {hit:.1}, nothing {nothing:.2}, bytes {bytes:.2} then {(a + b + c) as f64 / boxes as f64:.2} = {a as f64 / boxes as f64:.2} {b as f64 / boxes as f64:.2} {c as f64 / boxes as f64:.2}, shapes {w.layout.shapes.len}, {seen & 1}")
 }

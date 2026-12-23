@@ -59,8 +59,8 @@ pub fn shift(place: Place, spare: i64) -> i64 {
 }
 
 pub trait Font {
-    fn wide(self, text: u32) -> i64
-    fn tall(self, text: u32, room: i64) -> Lines
+    fn wide(self, text: u32, hole: usize) -> i64
+    fn tall(self, text: u32, hole: usize, room: i64) -> Lines
 }
 
 @derive(Clone)

@@ -1,64 +1,85 @@
 use look.{FAR as ALL, Font, Holds, LIMIT, Line, Look, Part, Place, Span, always, frame as edges, shift, span, within}
-use names.Names
-use shape.{Brief, Kind, NO_PART, Shape, a_group, a_shape, brief}
-use solve.{Frames, grown, natural, no_frames, placed, pulled}
-use strip.{DEEP, Entry, FAR, FULL, HIGH, LINK, LONG, LOW, MOST, NAME, SHAPE, Strip, roomy}
+use shape.{Brief, FIRM, Kind, NO_PART, OPEN, Quick, SINGLE, START, quick, Shape, a_group, a_shape, brief}
+use solve.{Frames, aim, grown, natural, no_frames, placed, pulled}
+use store.{Batch, roomy, DEEP, Entry, FULL, GROUP, HIGH, LINK, LONG, LOW, MOST, NAME, NONE, ORDER, SHAPE, Store, TOP}
 
-pub const NONE: u32 = 0
-pub const TOP: u32 = 0xffff_ffff
 pub const LAST: usize = 0xffff_ffff
 pub const FIRST: usize = 0xffff_fffe
-const GROUP: u32 = 0
 
-pub struct Batch {
-    sum: i64
-    owner: u32
-    count: u32
-    peak: u32
-    gap: i32
-    row: bool
-    known: bool
-    bent: bool
-    more: bool
-    strip: Strip
-}
-
-struct Size { natural: i64, tall: i64, low: u32, high: u32 }
+pub const SELF: u32 = 0
+pub const AFTER: u32 = 1
+pub const LIST: u32 = 2
+pub const INSIDE: u32 = 3
+const TOLD: usize = 1 << 16
 
 @derive(Clone)
+pub struct Change { name: u32, what: u32 }
+
+@derive(Clone)
+pub struct Size { natural: i64, tall: i64, low: u32, high: u32 }
+
+@derive(Clone, Eq, Debug)
 pub struct Rect { x: i64, y: i64, w: i64, h: i64 }
 
 @derive(Eq, Hash, Clone)
-struct Edit { shape: u32, what: u32, part: u32, look: u32 }
+struct Edit { shape: u32, part: u32, look: u32 }
 
-pub trait Paint {
-    fn run(mut self, name: usize, count: usize, x: i64, y: i64, dx: i64, dy: i64, w: i64, h: i64, frames: Frames, parts: usize)
-}
+@derive(Clone)
+struct Recent { edit: Edit, to: u32, tall: i64, wide: i64, way: u32 }
+
+const ALIKE: u32 = 1
+const TALLER: u32 = 2
+const WIDER: u32 = 4
+
+@derive(Clone)
+struct Offer { batch: u32, rank: u32, room: i64, level: i64, given: i64 }
+
+@derive(Clone)
+pub struct Step { batch: u32, slot: u32, top: u32, up: u32, at: u32, before: i64 }
+
+@derive(Clone)
+struct Known { top: u32, stamp: u64, room: i64, level: i64, all: i64 }
+
+@derive(Clone)
+pub struct Walk { batch: u32, rank: u32, at: i64, level: i64, x: i64, y: i64, deep: i64, across: Place, group: bool }
+
+pub struct Page { shape: [u32; 64], name: [u32; 64], long: [u32; 64], deep: [u32; 64], order: [u32; 64] }
 
 pub struct Layout<F> {
+    quicks: Vec<Quick>
     briefs: Vec<Brief>
-    batches: Vec<Batch>
-    names: Names
-    recent: Vec<(Edit, u32)>
-    told: Vec<u32>
+    store: Store
+    recent: Vec<Recent>
+    told: Vec<Change>
+    lost: bool = false
+    dirty: bool = false
     width: i64
     height: i64
+    stamp: u64 = 1
     font: F
     looks: Vec<Look>
     shapes: Vec<Shape>
     known_shapes: Map<Vec<Part>, u32>
+    known_looks: Map<Look, u32>
     edits: Map<Edit, u32>
-    free: Vec<u32>
     frames: Frames
+    dig: Vec<(u32, u32)>
+    offers: Vec<Offer>
+    steps: Vec<Step>
+    walks: Vec<Walk>
+    page: Page
+    levels: Vec<Known>
 }
 
 fn low_of(v: i64) -> u32 { max(0, min(v, MOST as i64)) as u32 }
 
 fn high_of(v: i64) -> u32 { if v >= MOST as i64 { MOST } else { max(0, v) as u32 } }
 
+@inline
 fn holds(low: u32, high: u32, v: i64) -> bool { (low == 0 || low as i64 <= v) && (high == MOST || v <= high as i64) }
 
-fn along(b: Brief, row: bool) -> Span { if row { b.w } else { b.h } }
+@inline
+pub fn along(b: Brief, row: bool) -> Span { if row { b.w } else { b.h } }
 
 impl<F: Font> Layout<F> {
     pub fn new(move font: F, root: [Part], width: i64, height: i64) -> Layout<F>
@@ -70,27 +91,34 @@ impl<F: Font> Layout<F> {
             height: height,
             looks: Vec.new(),
             shapes: Vec.new(),
+            quicks: Vec.new(),
             briefs: Vec.new(),
             known_shapes: Map.new(),
+            known_looks: Map.new(),
             edits: Map.new(),
             recent: Vec.new(),
-            batches: Vec.new(),
-            free: Vec.new(),
-            names: Names.new(),
+            store: Store.new(),
             frames: no_frames(),
-            told: Vec.new()
+            told: Vec.new(),
+            dig: Vec.new(),
+            offers: Vec.new(),
+            steps: Vec.new(),
+            walks: Vec.new(),
+            page: Page { shape: [0; 64], name: [0; 64], long: [0; 64], deep: [0; 64], order: [0; 64] },
+            levels: Vec.new()
         }
-        let empty = Edit { shape: MOST, what: 0, part: 0, look: 0 }
-        for _ in 0..1024 { it.recent.push((empty, 0)) }
+        let empty = Edit { shape: MOST, part: 0, look: 0 }
+        for _ in 0..1024 { it.recent.push(Recent { edit: empty, to: 0, tall: 0, wide: 0, way: 0 }) }
+        for _ in 0..16 { it.levels.push(Known { top: 0, stamp: 0, room: 0, level: 0, all: 0 }) }
         it.briefs.push(a_group())
+        it.quicks.push(quick(a_group()))
         it.shapes.push(a_shape(root.to_vec()))
         let s = it.shape(root)
-        let name = it.names.one()
-        let z = Entry { shape: s, name: 0, link: NONE, long: 0, deep: 0, low: 0, high: MOST }
-        it.batches.push(Batch { owner: TOP, count: 1, sum: 0, peak: 0, gap: 0, row: false, known: false, bent: false, more: false, strip: Strip.new(z, 1) })
-        it.names.set(name, 0)
+        let name = it.store.names.one()
+        let z = it.store.fresh(Entry { shape: s, name: 0, link: NONE, long: 0, deep: 0, low: 0, high: MOST }, 1, TOP, 0, false, false, false)
+        it.store.names.set(name, 0)
         let e = it.rise(s as usize, NONE, true, width, false)
-        it.put(0, 0, e)
+        it.settle(z, 0, e)
         it
     }
 
@@ -101,7 +129,9 @@ impl<F: Font> Layout<F> {
         if self.known_shapes.get(key) is Some(s) { return s }
         let s = self.shapes.len as u32
         self.shapes.push(a_shape(parts.to_vec()))
-        self.briefs.push(brief(self.shapes[s as usize]))
+        let b = brief(self.shapes[s as usize])
+        self.briefs.push(b)
+        self.quicks.push(quick(b))
         self.known_shapes.insert(move key, s)
         s
     }
@@ -109,112 +139,132 @@ impl<F: Font> Layout<F> {
     pub fn look(mut self, l: Look) -> u32
         needs Alloc
     {
-        for i in 0..self.looks.len { if self.looks[i] == l { return i as u32 } }
+        if self.known_looks.get(l) is Some(i) { return i }
         self.looks.push(l)
-        self.looks.len as u32 - 1
-    }
-
-    @inline
-    fn changed(mut self, shape: u32, part: u32, look: u32) -> u32
-        needs Alloc
-    {
-        let at = ((shape *% 7 +% part) *% 31 +% look) as usize & 1023
-        let (had, to) = self.recent[at]
-        if had.shape == shape && had.part == part && had.look == look { return to }
-        self.changed_anew(shape, part, look)
+        let i = self.looks.len as u32 - 1
+        self.known_looks.insert(l, i)
+        i
     }
 
     @noinline
-    fn changed_anew(mut self, shape: u32, part: u32, look: u32) -> u32
+    fn learn(mut self, e: Edit, at: usize)
         needs Alloc
     {
-        let at = ((shape *% 7 +% part) *% 31 +% look) as usize & 1023
-        let e = Edit { shape: shape, what: 0, part: part, look: look }
         let to = if self.edits.get(e) is Some(t) { t } else {
-            var parts = self.shapes[shape as usize].parts.clone()
-            parts[part as usize].look = self.looks[look as usize]
+            var parts = self.shapes[e.shape as usize].parts.clone()
+            parts[e.part as usize].look = self.looks[e.look as usize]
             let t = self.shape(parts)
             self.edits.insert(e, t)
             t
         }
-        self.recent[at] = (e, to)
-        to
+        let (a, b) = (self.briefs[e.shape as usize], self.briefs[to as usize])
+        var way = 0u32
+        if a.kind == Rigid && b.kind == Rigid && a.w == b.w && a.h == b.h && a.natural.least == b.natural.least && a.tall.least == b.tall.least {
+            way = ALIKE
+        } else if a.kind == Rigid && b.kind == Rigid {
+            if a.h.pull == 0 && b.h.pull == 0 { way |= TALLER }
+            if a.w.pull == 0 && b.w.pull == 0 { way |= WIDER }
+        }
+        self.recent[at] = Recent { edit: e, to: to, tall: b.tall.least, wide: b.natural.least, way: way }
+    }
+
+    fn tell(mut self, name: u32, what: u32)
+        needs Alloc
+    {
+        if self.told.len < TOLD { self.told.push(Change { name: name, what: what }) } else { self.lost = true }
+    }
+
+    pub fn heard(mut self) {
+        self.told.clear()
+        self.lost = false
     }
 
     @inline
     pub fn locate(self, name: usize) -> (usize, usize) {
-        let n = self.names.at(name)
-        (n, self.batches[n].strip.find(self.batches[n].count as usize, name as u32))
+        let seat = self.store.names.at(name)
+        let n = (seat >> 6) as usize
+        let b = self.store.batches[n]
+        (n, if b.count as usize > FULL { name - b.name as usize } else { (seat & 63) as usize })
     }
 
     @inline
-    fn extent(self, n: usize) -> i64 { self.batches[n].sum + self.batches[n].gap as i64 * self.batches[n].count as i64 }
+    pub fn extent(self, n: usize) -> i64 { self.store.batches[n].sum + self.store.batches[n].gap as i64 * self.store.batches[n].count as i64 }
 
+    @inline
     fn content(self, link: u32, gap: i32) -> (i64, i64) {
         if link == NONE { return (0, 0) }
-        let n = link as usize
-        let all = self.extent(n) - gap as i64
-        if self.batches[n].row { (all, self.batches[n].peak as i64) } else { (self.batches[n].peak as i64, all) }
+        let b = self.store.batches[link as usize]
+        let all = b.sum + b.gap as i64 * b.count as i64 - gap as i64
+        if b.row { (all, b.peak as i64) } else { (b.peak as i64, all) }
     }
+
+    @inline
+    pub fn is_loose(self, link: u32) -> bool { link != NONE && (self.store.batches[link as usize].low != 0 || self.store.batches[link as usize].high != MOST) }
 
     fn interval(self, link: u32, room: i64) -> (i64, i64) {
-        if link == NONE || !self.batches[link as usize].more { return (-ALL, ALL) }
-        let n = link as usize
-        let (low, high) = self.batches[n].strip.reach(self.batches[n].count as usize)
-        if low == 0 && high == MOST { return (-ALL, ALL) }
-        if self.batches[n].row { return if self.batches[n].bent { (room, room) } else { (-ALL, ALL) } }
-        (if low == 0 { -ALL } else { low as i64 }, if high == MOST { ALL } else { high as i64 })
+        if !self.is_loose(link) { return (-ALL, ALL) }
+        let b = self.store.batches[link as usize]
+        if b.row { return (room, room) }
+        (if b.low == 0 { -ALL } else { b.low as i64 }, if b.high == MOST { ALL } else { b.high as i64 })
     }
 
-    fn rise(mut self, s: usize, link: u32, exact: bool, offered: i64, needs_natural: bool) -> Size
+    pub fn rise(mut self, s: usize, link: u32, exact: bool, offered: i64, needs_natural: bool) -> Size
         needs Alloc
     {
         let b = self.briefs[s]
-        let kind = b.kind
-        if kind == Rigid { return Size { natural: b.natural.least, tall: b.tall.least, low: 0, high: MOST } }
-        if kind == Soft { return self.rise_softly(s, link, exact, offered) }
-        if kind == Group {
-            let n = link as usize
-            let row = self.batches[n].row
-            let all = self.extent(n)
-            let peak = self.batches[n].peak as i64
-            let (low, high) = self.interval(link, offered)
-            return Size { natural: if row { all } else { peak }, tall: if row { peak } else { all }, low: low_of(low), high: high_of(high) }
+        if b.kind == Rigid { return Size { natural: b.natural.least, tall: b.tall.least, low: 0, high: MOST } }
+        if b.kind == Group {
+            let g = self.store.batches[link as usize]
+            let all = self.extent(link as usize)
+            return Size { natural: if g.row { all } else { g.peak as i64 }, tall: if g.row { g.peak as i64 } else { all }, low: g.low, high: g.high }
         }
-        let (w, line, inner, tall) = (b.w, b.natural, b.inner, b.tall)
-        var natural = 0i64
-        if needs_natural || w.pull == 0 {
-            if kind == Open && line.least != line.most { self.know(link) }
-            natural = line.of(if line.least == line.most { 0 } else if kind == Open { self.content(link, self.briefs[s].gap).0 } else { self.font.wide(link) })
-        }
-        if kind == Open && (link == NONE || !self.batches[link as usize].more) {
-            return Size { natural: natural, tall: tall.of(self.content(link, self.briefs[s].gap).1), low: 0, high: MOST }
-        }
-        let own = if exact { Line { add: 0, least: -ALL, most: ALL } } else if w.pull == 0 { always(natural) } else { Line { add: 0, least: w.least as i64, most: w.most as i64 } }
-        let inside = own.then(inner)
-        if kind == Open {
+        if b.kind == Soft { return self.rise_softly(s, link, exact, offered) }
+        let broad = if needs_natural || b.w.pull == 0 { self.natural_of(s, link) } else { 0 }
+        let own = if exact { Line { add: 0, least: -ALL, most: ALL } } else if b.w.pull == 0 { always(broad) } else { Line { add: 0, least: b.w.least as i64, most: b.w.most as i64 } }
+        if b.kind == Open {
+            let tall = b.tall.of(self.content(link, b.gap).1)
+            if !self.is_loose(link) { return Size { natural: broad, tall: tall, low: 0, high: MOST } }
+            let inside = own.then(b.inner)
             let (low, high) = self.interval(link, inside.of(offered))
-            let (a, b) = inside.back(low, high)
-            return Size { natural: natural, tall: tall.of(self.content(link, self.briefs[s].gap).1), low: low_of(a), high: high_of(b) }
+            let (x, y) = inside.back(low, high)
+            return Size { natural: broad, tall: tall, low: low_of(x), high: high_of(y) }
         }
-        let lines = self.font.tall(link, inside.of(offered))
-        let (a, b) = inside.back(lines.low, lines.high)
-        Size { natural: natural, tall: tall.of(lines.tall), low: low_of(a), high: high_of(b) }
+        if self.shapes[s].texts == 1 {
+            let inside = own.then(b.inner)
+            let lines = self.font.tall(link, 0, inside.of(offered))
+            let (x, y) = inside.back(lines.low, lines.high)
+            return Size { natural: broad, tall: b.tall.of(lines.tall), low: low_of(x), high: high_of(y) }
+        }
+        let k = self.shapes[s].parts.len
+        self.frames.fit(k)
+        for p in 0..k { self.frames.tall[p] = 0 }
+        var (low, high) = (-ALL, ALL)
+        for i in 0..self.shapes[s].holes.len {
+            let hole = self.shapes[s].holes[i]
+            let inside = own.then(hole.inner)
+            let lines = self.font.tall(link, i, inside.of(offered))
+            self.frames.tall[hole.part as usize] = lines.tall
+            let (x, y) = inside.back(lines.low, lines.high)
+            low = max(low, x)
+            high = min(high, y)
+        }
+        natural(self.shapes[s].parts, false, mut self.frames.tall)
+        Size { natural: broad, tall: self.frames.tall[0], low: low_of(low), high: high_of(high) }
     }
 
-    fn rise_softly(mut self, s: usize, link: u32, row: bool, offered: i64) -> Size
+    fn rise_softly(mut self, s: usize, link: u32, exact: bool, offered: i64) -> Size
         needs Alloc
     {
         if self.shapes[s].open != NO_PART { self.know(link) }
-        let w = self.shapes[s].w
+        let w = self.briefs[s].w
         self.widths(s, link)
         let natural_width = self.frames.wide[0]
-        let own = if row { offered } else if w.pull == 0 { natural_width } else { within(w.least as i64, w.most as i64, offered) }
+        let own = if exact { offered } else if w.pull == 0 { natural_width } else { within(w.least as i64, w.most as i64, offered) }
         self.heights(s, link, own)
         Size { natural: natural_width, tall: self.frames.tall[0], low: low_of(offered), high: high_of(max(0, offered)) }
     }
 
-    fn widths(mut self, s: usize, link: u32)
+    pub fn widths(mut self, s: usize, link: u32)
         needs Alloc
     {
         let n = self.shapes[s].parts.len
@@ -222,19 +272,19 @@ impl<F: Font> Layout<F> {
         for p in 0..n { self.frames.wide[p] = 0; self.frames.tall[p] = 0 }
         for i in 0..self.shapes[s].holes.len {
             let p = self.shapes[s].holes[i].part as usize
-            self.frames.wide[p] = if p == self.shapes[s].open { self.content(link, self.briefs[s].gap).0 } else { self.font.wide(link) }
+            self.frames.wide[p] = if p == self.shapes[s].open { self.content(link, self.briefs[s].gap).0 } else { self.font.wide(link, i) }
         }
         natural(self.shapes[s].parts, true, mut self.frames.wide)
     }
 
-    fn heights(mut self, s: usize, link: u32, own: i64)
+    pub fn heights(mut self, s: usize, link: u32, own: i64)
         needs Alloc
     {
         grown(self.shapes[s].parts, true, self.frames.wide, own, mut self.frames.w)
         for i in 0..self.shapes[s].holes.len {
             let p = self.shapes[s].holes[i].part as usize
             self.frames.tall[p] = if p == self.shapes[s].open { self.content(link, self.briefs[s].gap).1 } else {
-                self.font.tall(link, max(0, self.frames.w[p] - edges(self.shapes[s].parts[p].look))).tall
+                self.font.tall(link, i, max(0, self.frames.w[p] - edges(self.shapes[s].parts[p].look))).tall
             }
         }
         natural(self.shapes[s].parts, false, mut self.frames.tall)
@@ -251,199 +301,277 @@ impl<F: Font> Layout<F> {
         self.frames.w[p] - edges(self.shapes[s].parts[p].look)
     }
 
-    fn know(mut self, link: u32)
-        needs Alloc
-    {
-        if link == NONE { return }
-        let n = link as usize
-        if self.batches[n].known { return }
-        self.batches[n].known = true
-        let (c, more) = (min(self.batches[n].count as usize, if self.batches[n].count as usize > FULL { 1 } else { FULL }), self.batches[n].more)
-        var peak = 0i64
-        for j in 0..c {
-            let v = self.natural_of(self.batches[n].strip.at(SHAPE, j) as usize, self.batches[n].strip.at(LINK, j))
-            self.batches[n].strip.set(DEEP, j, c, more, v as u32)
-            peak = max(peak, v)
-        }
-        self.batches[n].peak = peak as u32
+    fn unknown(self, s: usize, link: u32) -> bool {
+        link != NONE && (s == GROUP as usize || !self.briefs[s].steady && self.shapes[s].open != NO_PART) && !self.store.batches[link as usize].known
     }
 
-    fn natural_of(mut self, s: usize, link: u32) -> i64
+    pub fn know(mut self, link: u32)
         needs Alloc
     {
-        let kind = self.briefs[s].kind
-        if kind == Rigid || kind != Group && self.briefs[s].natural.least == self.briefs[s].natural.most { return self.briefs[s].natural.least }
-        if kind == Group {
-            self.know(link)
-            return if self.batches[link as usize].row { self.extent(link as usize) } else { self.batches[link as usize].peak as i64 }
+        if link == NONE || self.store.batches[link as usize].known { return }
+        let ground = self.dig.len
+        self.dig.push((link, 0))
+        while self.dig.len > ground {
+            let (n, from) = self.dig[self.dig.len - 1]
+            let n = n as usize
+            let c = if self.store.batches[n].count as usize > FULL { 1 } else { self.store.batches[n].count as usize }
+            var r = from as usize
+            var deeper = false
+            while r < c && !deeper {
+                let j = self.store.slot(n, r)
+                let s = self.store.at(n, SHAPE, j) as usize
+                let l = self.store.at(n, LINK, j)
+                if self.unknown(s, l) {
+                    let last = self.dig.len - 1
+                    self.dig[last].1 = r as u32
+                    self.dig.push((l, 0))
+                    deeper = true
+                } else {
+                    let v = self.natural_known(s, l) as u32
+                    if self.store.batches[n].count as usize > FULL { self.store.batches[n].peak = v } else { self.store.set_deep(n, j, v) }
+                    r += 1
+                }
+            }
+            if !deeper {
+                self.store.batches[n].known = true
+                self.dig.pop()
+            }
         }
-        if kind == Words { return self.briefs[s].natural.of(self.font.wide(link)) }
-        if self.shapes[s].open != NO_PART { self.know(link) }
-        if kind == Open { return self.briefs[s].natural.of(self.content(link, self.briefs[s].gap).0) }
+    }
+
+    pub fn natural_of(mut self, s: usize, link: u32) -> i64
+        needs Alloc
+    {
+        if self.unknown(s, link) { self.know(link) }
+        self.natural_known(s, link)
+    }
+
+    fn natural_known(mut self, s: usize, link: u32) -> i64
+        needs Alloc
+    {
+        let b = self.briefs[s]
+        if b.steady { return b.natural.least }
+        if b.kind == Group { return if self.store.batches[link as usize].row { self.extent(link as usize) } else { self.store.batches[link as usize].peak as i64 } }
+        if b.kind == Open { return b.natural.of(self.content(link, b.gap).0) }
+        if b.kind == Words && self.shapes[s].texts == 1 { return b.natural.of(self.font.wide(link, 0)) }
         self.widths(s, link)
         self.frames.wide[0]
     }
 
-    fn put(mut self, n: usize, j: usize, e: Size) -> bool
+    @inline
+    fn settle(mut self, n: usize, j: usize, e: Size) -> bool
         needs Alloc
     {
-        let c = self.batches[n].count as usize
-        let row = self.batches[n].row
-        let deep = if row { e.tall } else if self.batches[n].known { e.natural } else { 0 }
-        let long = if row { e.natural } else { e.tall }
-        if !self.batches[n].more && (e.low != 0 || e.high != MOST || long >> 32 != 0) {
-            self.batches[n].more = true
-            self.batches[n].strip.give_more(c)
-        }
-        let more = self.batches[n].more
-        var news = false
-        if more {
-            if self.batches[n].strip.at(LOW, j) != e.low || self.batches[n].strip.at(HIGH, j) != e.high {
-                self.batches[n].strip.set(LOW, j, c, true, e.low)
-                self.batches[n].strip.set(HIGH, j, c, true, e.high)
-                news = true
-            }
-        }
-        let was = self.batches[n].strip.long(more, j)
-        if was != long {
-            self.batches[n].strip.set(LONG, j, c, more, long as u32)
-            if more { self.batches[n].strip.set(FAR, j, c, more, (long >> 32) as u32) }
-            self.batches[n].sum += long - was
-            news = true
-        }
-        let had = self.batches[n].strip.at(DEEP, j) as i64
-        if had != deep {
-            self.batches[n].strip.set(DEEP, j, c, more, deep as u32)
-            let peak = self.batches[n].peak as i64
-            if deep >= peak { self.batches[n].peak = deep as u32 } else if had == peak { self.batches[n].peak = self.batches[n].strip.peak(c) as u32 }
-            news = news || self.batches[n].peak as i64 != peak
-        }
+        let b = self.store.batches[n]
+        if b.count as usize > FULL { return self.settle_run(n, e) }
+        let deep = if b.row { e.tall } else if b.known { e.natural } else { 0 }
+        let sturdy = b.row && self.store.at(n, SHAPE, j) != GROUP && self.briefs[self.store.at(n, SHAPE, j) as usize].w.pull == 0
+        var news = self.store.set_long(n, j, if b.row { e.natural } else { e.tall })
+        if self.store.set_deep(n, j, deep as u32) { news = true }
+        if self.store.set_reach(n, j, if sturdy { 0 } else { e.low }, if sturdy { MOST } else { e.high }) { news = true }
         news
     }
 
-    fn room_of(mut self, n: usize) -> i64
+    fn settle_run(mut self, n: usize, e: Size) -> bool {
+        let b = self.store.batches[n]
+        self.store.batches[n].long = (if b.row { e.natural } else { e.tall }) as u32
+        self.store.batches[n].sum = self.store.batches[n].long as i64 * b.count as i64
+        self.store.batches[n].peak = (if b.row { e.tall } else if b.known { e.natural } else { 0 }) as u32
+        true
+    }
+
+    pub fn room_of(mut self, n: usize) -> i64
         needs Alloc
     {
-        let x = self.batches[n].owner
-        if x == TOP { return self.width }
-        let (m, j) = self.locate(x as usize)
-        let s = self.batches[m].strip.at(SHAPE, j) as usize
-        if s == GROUP as usize { return self.room_of(m) }
-        let own = self.own_width(m, j)
-        self.inner_of(s, self.batches[m].strip.at(LINK, j), own)
+        let ground = self.dig.len
+        var at = n
+        while at != 0 {
+            let x = self.store.batches[at].owner
+            let (m, j) = ((x >> 6) as usize, (x & 63) as usize)
+            let s = self.store.at(m, SHAPE, j) as usize
+            if s != GROUP as usize {
+                self.dig.push((m as u32, j as u32))
+                if m != 0 && self.briefs[s].w.pull == 0 { break }
+            }
+            at = m
+        }
+        var room = self.width
+        while self.dig.len > ground {
+            let (m, j) = self.dig.pop() else { (0, 0) }
+            let own = self.own_width(m as usize, j as usize, room)
+            room = self.inner_of(self.store.at(m as usize, SHAPE, j as usize) as usize, self.store.at(m as usize, LINK, j as usize), own)
+        }
+        room
+    }
+
+    pub fn own_width(mut self, m: usize, j: usize, room: i64) -> i64
+        needs Alloc
+    {
+        if m == 0 { return self.width }
+        let s = self.store.at(m, SHAPE, j) as usize
+        let w = self.briefs[s].w
+        if self.store.batches[m].row {
+            let natural = self.store.long(m, j)
+            if w.pull == 0 { return natural }
+            return pulled(natural, w, self.level(self.top_of(m), room, true).0)
+        }
+        if w.pull == 0 { return self.natural_of(s, self.store.at(m, LINK, j)) }
+        within(w.least as i64, w.most as i64, room)
     }
 
     fn top_of(self, n: usize) -> usize {
         var at = n
         loop {
-            let x = self.batches[at].owner
+            let x = self.store.batches[at].owner
             if x == TOP { return at }
-            let (m, j) = self.locate(x as usize)
-            if self.batches[m].strip.at(SHAPE, j) != GROUP { return at }
-            at = m
+            if self.store.at((x >> 6) as usize, SHAPE, (x & 63) as usize) != GROUP { return at }
+            at = (x >> 6) as usize
         }
     }
 
-    fn own_width(mut self, m: usize, j: usize) -> i64
-        needs Alloc
-    {
-        if m == 0 { return self.width }
-        let s = self.batches[m].strip.at(SHAPE, j) as usize
-        let w = self.briefs[s].w
-        if self.batches[m].row {
-            let natural = self.batches[m].strip.long(self.batches[m].more, j)
-            if w.pull == 0 { return natural }
-            let top = self.top_of(m)
-            let room = self.room_of(top)
-            return pulled(natural, w, self.level(top, room, true))
-        }
-        if w.pull == 0 { return self.natural_of(s, self.batches[m].strip.at(LINK, j)) }
-        within(w.least as i64, w.most as i64, self.room_of(m))
-    }
-
-    fn handed(self, n: usize, level: i64, row: bool) -> i64 {
-        var sum = 0i64
-        for j in 0..self.batches[n].count as usize {
-            let s = self.batches[n].strip.at(SHAPE, j)
-            sum += if s == GROUP { self.handed(self.batches[n].strip.at(LINK, j) as usize, level, row) } else {
-                self.batches[n].gap as i64 + pulled(self.batches[n].strip.long(self.batches[n].more, j), along(self.briefs[s as usize], row), level)
+    pub fn handed(self, n: usize, level: i64) -> (i64, i64, i64) {
+        let b = self.store.batches[n]
+        if !b.bent { return (self.extent(n), 0, 0) }
+        var (sum, slope, pulls) = (0i64, 0i64, 0i64)
+        let c = b.count as usize
+        for r in 0..(if c > FULL { 1 } else { c }) {
+            let j = self.store.slot(n, r)
+            let s = self.store.at(n, SHAPE, j)
+            if s == GROUP {
+                let (a, d, p) = self.handed(self.store.at(n, LINK, j) as usize, level)
+                sum += a
+                slope += d
+                pulls += p
+            } else {
+                let own = if b.row { self.quicks[s as usize].w } else { self.quicks[s as usize].h }
+                let natural = self.store.long(n, j)
+                if own.pull == 0 { sum += b.gap as i64 + within(own.least as i64, own.most as i64, natural); continue }
+                let v = pulled(natural, own, level)
+                sum += b.gap as i64 + v
+                pulls += own.pull as i64
+                if v == natural + own.pull as i64 * level { slope += own.pull as i64 }
             }
         }
-        sum
+        if c > FULL { (sum * c as i64, slope * c as i64, pulls * c as i64) } else { (sum, slope, pulls) }
     }
 
-    fn leaf_gap(self, n: usize) -> i32 {
+    pub fn leaf_gap(self, n: usize) -> i32 {
         var at = n
-        while self.batches[at].strip.at(SHAPE, 0) == GROUP { at = self.batches[at].strip.at(LINK, 0) as usize }
-        self.batches[at].gap
+        while self.store.at(at, SHAPE, self.store.slot(at, 0)) == GROUP { at = self.store.at(at, LINK, self.store.slot(at, 0)) as usize }
+        self.store.batches[at].gap
     }
 
-    fn level(self, top: usize, room: i64, row: bool) -> i64 {
+    pub fn level(mut self, top: usize, room: i64, row: bool) -> (i64, i64) {
+        let slot = top & 15
+        let k = self.levels[slot]
+        if k.stamp == self.stamp && k.top == top as u32 && k.room == room { return (k.level, k.all) }
         let gap = self.leaf_gap(top) as i64
-        var (low, high) = (-LIMIT, LIMIT + 1)
+        var (low, high, all) = (-LIMIT, LIMIT + 1, 0i64)
+        var next = 0i64
+        var turns = 0usize
         while low + 1 < high {
-            let mid = low + (high - low) / 2
-            if self.handed(top, mid, row) - gap <= room { low = mid } else { high = mid }
+            let (sum, slope, pulls) = self.handed(top, next)
+            if pulls == 0 {
+                (low, all) = (0, sum - gap)
+                break
+            }
+            if sum - gap <= room { low = next; all = sum - gap } else { high = next }
+            turns += 1
+            next = aim(low, high, next, room - (sum - gap), slope, turns)
         }
-        low
+        if low == -LIMIT { all = self.handed(top, low).0 - gap }
+        self.levels[slot] = Known { top: top as u32, stamp: self.stamp, room: room, level: low, all: all }
+        (low, all)
+    }
+
+    fn offer_frame(mut self, n: usize, room: i64) -> Offer {
+        let b = self.store.batches[n]
+        Offer { batch: n as u32, rank: 0, room: room, level: if b.row && b.bent { self.level(self.top_of(n), room, true).0 } else { 0 }, given: 0 }
     }
 
     fn offer(mut self, top: u32, room: i64)
         needs Alloc
     {
-        if top == NONE || !self.batches[top as usize].more { return }
-        let n = top as usize
-        let level = if self.batches[n].row && self.batches[n].bent { self.level(n, room, true) } else { 0 }
-        self.offer_at(n, room, level)
-    }
-
-    fn offer_at(mut self, n: usize, room: i64, level: i64)
-        needs Alloc
-    {
-        if !self.batches[n].more { return }
-        let row = self.batches[n].row
-        for j in 0..self.batches[n].count as usize {
-            let (low, high) = (self.batches[n].strip.at(LOW, j), self.batches[n].strip.at(HIGH, j))
-            if low == 0 && high == MOST { continue }
-            let s = self.batches[n].strip.at(SHAPE, j) as usize
-            if s == GROUP as usize {
-                if !row && holds(low, high, room) { continue }
-                self.offer_at(self.batches[n].strip.at(LINK, j) as usize, room, level)
-                let e = self.rise(s, self.batches[n].strip.at(LINK, j), row, room, row || self.batches[n].known)
-                self.put(n, j, e)
+        if !self.is_loose(top) { return }
+        let ground = self.offers.len
+        self.offers.push(self.offer_frame(top as usize, room))
+        while self.offers.len > ground {
+            let last = self.offers.len - 1
+            let f = self.offers[last]
+            let n = f.batch as usize
+            let b = self.store.batches[n]
+            let c = if b.count as usize > FULL { 1 } else { b.count as usize }
+            var r = f.rank as usize
+            var given = 0i64
+            var found = false
+            while r < c && !found {
+                let j = self.store.slot(n, r)
+                let (low, high) = (self.store.at(n, LOW, j), self.store.high(n, j))
+                if low != 0 || high != MOST {
+                    given = f.room
+                    if b.row {
+                        let s = self.store.at(n, SHAPE, j) as usize
+                        if s == GROUP as usize { found = true } else {
+                            given = pulled(self.store.long(n, j), self.briefs[s].w, f.level)
+                            found = !holds(low, high, given)
+                        }
+                    } else { found = !holds(low, high, given) }
+                }
+                if !found { r += 1 }
+            }
+            if !found {
+                self.offers.pop()
+                if self.offers.len > ground {
+                    let g = self.offers[last - 1]
+                    let j = self.store.slot(g.batch as usize, g.rank as usize)
+                    self.again(g.batch as usize, j, g.given)
+                    self.offers[last - 1].rank = g.rank + 1
+                }
                 continue
             }
-            var own = room
-            if row {
-                let w = self.briefs[s].w
-                let natural = self.batches[n].strip.long(true, j)
-                own = if w.pull == 0 { natural } else { pulled(natural, w, level) }
+            let j = self.store.slot(n, r)
+            let s = self.store.at(n, SHAPE, j) as usize
+            let link = self.store.at(n, LINK, j)
+            self.offers[last].rank = r as u32
+            self.offers[last].given = given
+            if s == GROUP as usize {
+                self.offers.push(Offer { batch: link, rank: 0, room: f.room, level: f.level, given: 0 })
+            } else if self.shapes[s].open != NO_PART && self.is_loose(link) {
+                let inner = self.inner_offered(n, s, link, given)
+                self.offers.push(self.offer_frame(link as usize, inner))
+            } else {
+                self.again(n, j, given)
+                self.offers[last].rank = r as u32 + 1
             }
-            if holds(low, high, own) { continue }
-            self.refresh(n, j, own)
         }
     }
 
-    fn refresh(mut self, n: usize, j: usize, offered: i64) -> bool
+    fn inner_offered(mut self, n: usize, s: usize, link: u32, given: i64) -> i64
         needs Alloc
     {
-        let s = self.batches[n].strip.at(SHAPE, j) as usize
-        let link = self.batches[n].strip.at(LINK, j)
-        let row = self.batches[n].row
-        if self.shapes[s].open != NO_PART && link != NONE && self.batches[link as usize].more {
-            let w = self.briefs[s].w
-            let own = if row || n == 0 { offered } else if w.pull == 0 { self.natural_of(s, link) } else { within(w.least as i64, w.most as i64, offered) }
-            let inner = self.inner_of(s, link, own)
-            self.offer(link, inner)
-        }
-        let e = self.rise(s, link, row || n == 0, offered, row || self.batches[n].known)
-        self.put(n, j, e)
+        let w = self.briefs[s].w
+        let own = if self.store.batches[n].row || n == 0 { given } else if w.pull == 0 { self.natural_of(s, link) } else { within(w.least as i64, w.most as i64, given) }
+        self.inner_of(s, link, own)
     }
 
-    fn is_loose(self, link: u32) -> bool {
-        if link == NONE || !self.batches[link as usize].more { return false }
-        let (low, high) = self.batches[link as usize].strip.reach(self.batches[link as usize].count as usize)
-        low != 0 || high != MOST
+    fn again(mut self, n: usize, j: usize, given: i64) -> bool
+        needs Alloc
+    {
+        let exact = self.store.batches[n].row || n == 0
+        let e = self.rise(self.store.at(n, SHAPE, j) as usize, self.store.at(n, LINK, j), exact, given, self.store.batches[n].row || self.store.batches[n].known)
+        self.settle(n, j, e)
+    }
+
+    fn refresh(mut self, n: usize, j: usize, given: i64) -> bool
+        needs Alloc
+    {
+        let s = self.store.at(n, SHAPE, j) as usize
+        let link = self.store.at(n, LINK, j)
+        if self.shapes[s].open != NO_PART && self.is_loose(link) {
+            let inner = self.inner_offered(n, s, link, given)
+            self.offer(link, inner)
+        }
+        self.again(n, j, given)
     }
 
     fn climb(mut self, from: usize)
@@ -451,18 +579,74 @@ impl<F: Font> Layout<F> {
     {
         var n = from
         loop {
-            let x = self.batches[n].owner
-            if x == TOP { return }
-            let (m, j) = self.locate(x as usize)
-            let pulls = self.batches[n].row && self.batches[n].bent
-            if self.batches[m].strip.at(SHAPE, j) == GROUP {
-                if !self.renew(m, j) && !pulls { return }
-            } else {
-                if pulls && self.is_loose(n as u32) {
-                    let room = self.room_of(n)
-                    self.offer(n as u32, room)
-                }
-                if !self.renew(m, j) { return }
+            let owner = self.store.batches[n].owner
+            if owner == TOP { return }
+            let (m, j) = ((owner >> 6) as usize, (owner & 63) as usize)
+            let s = self.store.at(m, SHAPE, j) as usize
+            let marks = self.quicks[s].marks
+            if marks & OPEN == 0 || self.store.batches[n].low != 0 || self.store.batches[n].high != MOST || self.store.batches[m].row || self.store.batches[m].known {
+                if !self.climb_slowly(n, m, j, s) { return }
+                n = m
+                continue
+            }
+            let name = self.store.at(m, NAME, j)
+            let row = self.store.batches[n].row
+            let bent = self.store.batches[n].bent
+            let inside = if row { self.store.batches[n].peak as i64 } else { self.store.batches[n].sum + self.store.batches[n].gap as i64 * self.store.batches[n].count as i64 - self.quicks[s].gap as i64 }
+            let tall = max(self.quicks[s].least, min(self.quicks[s].most, inside + self.quicks[s].add))
+            var news = self.store.set_long(m, j, tall)
+            if self.store.set_reach(m, j, 0, MOST) { news = true }
+            if row || bent || marks & START == 0 || marks & FIRM == 0 {
+                self.tell(name, INSIDE)
+                if marks & FIRM == 0 && !news { self.widen(m) }
+            }
+            if !news {
+                if marks & SINGLE == 0 { self.tell(name, SELF) }
+                return
+            }
+            self.tell(name, AFTER)
+            n = m
+        }
+    }
+
+    @noinline
+    fn climb_slowly(mut self, n: usize, m: usize, j: usize, s: usize) -> bool
+        needs Alloc
+    {
+        let b = self.store.batches[n]
+        let pulls = b.row && b.bent
+        if s == GROUP as usize {
+            let up = self.store.batches[m]
+            var news = self.store.set_long(m, j, b.sum + b.gap as i64 * b.count as i64)
+            if (up.row || up.known) && self.store.set_deep(m, j, b.peak) { news = true }
+            if self.store.set_reach(m, j, b.low, b.high) { news = true }
+            if !news && !pulls { self.widen(m); return false }
+            return true
+        }
+        let name = self.store.at(m, NAME, j)
+        self.tell(name, INSIDE)
+        if pulls && self.is_loose(n as u32) {
+            self.stamp += 1
+            let room = self.room_of(n)
+            self.offer(n as u32, room)
+        }
+        if !self.renew(m, j) { self.widen(m); return false }
+        self.tell(name, AFTER)
+        true
+    }
+
+    fn widen(mut self, from: usize)
+        needs Alloc
+    {
+        var n = from
+        loop {
+            let b = self.store.batches[n]
+            if b.owner == TOP || b.known || b.row { return }
+            let (m, j) = ((b.owner >> 6) as usize, (b.owner & 63) as usize)
+            let s = self.store.at(m, SHAPE, j) as usize
+            if s != GROUP as usize {
+                if self.briefs[s].steady || self.briefs[s].w.pull != 0 { return }
+                self.tell(self.store.at(m, NAME, j), INSIDE)
             }
             n = m
         }
@@ -471,291 +655,198 @@ impl<F: Font> Layout<F> {
     fn renew(mut self, m: usize, j: usize) -> bool
         needs Alloc
     {
-        let s = self.batches[m].strip.at(SHAPE, j) as usize
-        let link = self.batches[m].strip.at(LINK, j)
-        let (row, c) = (self.batches[m].row, self.batches[m].count as usize)
+        let s = self.store.at(m, SHAPE, j) as usize
+        let link = self.store.at(m, LINK, j)
+        let row = self.store.batches[m].row
+        let kind = self.briefs[s].kind
+        if kind == Rigid || kind == Group || kind == Open && !self.is_loose(link) { return self.again(m, j, 0) }
         var news = false
         if row {
             let v = self.natural_of(s, link)
-            let was = self.batches[m].strip.long(self.batches[m].more, j)
-            if v != was {
-                if !self.batches[m].more && v >> 32 != 0 { self.batches[m].more = true; self.batches[m].strip.give_more(c) }
-                let more = self.batches[m].more
-                self.batches[m].sum += v - was
-                self.batches[m].strip.set(LONG, j, c, more, v as u32)
-                if more { self.batches[m].strip.set(FAR, j, c, more, (v >> 32) as u32) }
-                news = true
-            }
+            if self.store.set_long(m, j, v) { news = true }
         }
-        let kind = self.briefs[s].kind
-        if kind == Rigid || (kind == Open || kind == Group) && !self.is_loose(link) {
-            return self.put(m, j, self.rise(s, link, row, 0, row || self.batches[m].known)) || news
-        }
-        if kind == Group {
-            let room = self.room_of(m)
-            return self.put(m, j, self.rise(s, link, row, room, row || self.batches[m].known)) || news
-        }
-        let offered = if row { self.own_width(m, j) } else { self.room_of(m) }
-        self.refresh(m, j, offered) || news
-    }
-
-    fn a_batch(mut self, move b: Batch) -> usize
-        needs Alloc
-    {
-        if self.free.pop() is Some(at) {
-            let old = replace(mut self.batches[at as usize], move b)
-            let Batch { strip, .. } = move old
-            let Strip { cells, .. } = move strip
-            cells.free()
-            return at as usize
-        }
-        self.batches.push(move b)
-        self.batches.len - 1
+        self.stamp += 1
+        let room = if row && self.briefs[s].w.pull == 0 { 0 } else { self.room_of(m) }
+        let given = if row { self.own_width(m, j, room) } else { room }
+        self.refresh(m, j, given) || news
     }
 
     fn move_in(mut self, n: usize)
         needs Alloc
     {
-        let c = self.batches[n].count as usize
-        if self.batches[n].strip.is_even(NAME) {
-            self.names.fill(self.batches[n].strip.at(NAME, 0) as usize, c, n)
-        } else {
-            for j in 0..c { self.names.set(self.batches[n].strip.at(NAME, j) as usize, n) }
-        }
-    }
-
-    fn cut(mut self, n: usize, at: usize) -> usize
-        needs Alloc
-    {
-        let c = self.batches[n].count as usize
-        let more = self.batches[n].more
-        let strip = self.batches[n].strip.part(at, c, more)
-        let (sum, peak) = (strip.sum(c - at, more), strip.peak(c - at))
-        let right = self.a_batch(Batch {
-            owner: 0,
-            count: (c - at) as u32,
-            sum: sum,
-            peak: peak as u32,
-            gap: self.batches[n].gap,
-            row: self.batches[n].row,
-            known: self.batches[n].known,
-            bent: self.batches[n].bent,
-            more: more,
-            strip: move strip
-        })
-        self.move_in(right)
-        self.batches[n].count = at as u32
-        if at <= FULL && (self.batches[n].strip.room as usize) < at { self.batches[n].strip.room = roomy(at) as u32 }
-        self.batches[n].sum -= sum
-        self.batches[n].peak = self.batches[n].strip.peak(at) as u32
-        self.graft(n, right)
-        right
-    }
-
-    fn proxy(mut self, n: usize, name: usize, room: i64) -> Entry
-        needs Alloc
-    {
-        let row = self.batches[n].row
-        let e = self.rise(0, n as u32, row, room, true)
-        Entry { shape: GROUP, name: name as u32, link: n as u32, long: if row { e.natural } else { e.tall }, deep: self.batches[n].peak as i64, low: e.low, high: e.high }
-    }
-
-    fn graft(mut self, left: usize, right: usize)
-        needs Alloc
-    {
-        let x = self.batches[left].owner as usize
-        let (m, j) = self.locate(x)
-        let room = if self.is_loose(left as u32) || self.is_loose(right as u32) { self.room_of(left) } else { 0 }
-        if self.batches[m].strip.at(SHAPE, j) != GROUP {
-            let a = self.names.one()
-            let e = self.proxy(left, a, room)
-            let c = self.batches[m].count as usize
-            let more = e.low != 0 || e.high != MOST || e.long >> 32 != 0
-            let g = self.a_batch(Batch { owner: x as u32, count: 1, sum: e.long, peak: e.deep as u32, gap: 0, row: self.batches[left].row, known: self.batches[left].known, bent: self.batches[left].bent, more: more, strip: Strip.new(e, 1) })
-            self.batches[left].owner = a as u32
-            self.names.set(a, g)
-            let more = self.batches[m].more
-            self.batches[m].strip.set(LINK, j, c, more, g as u32)
-            self.graft(left, right)
+        let b = self.store.batches[n]
+        let c = b.count as usize
+        if c > FULL { self.store.names.fill(b.name as usize, c, (n as u32) << 6, 0, false); return }
+        if b.plan == 0 {
+            self.store.names.fill(b.name as usize, c, (n as u32) << 6, 1, false)
+            self.adopt(n, 0)
             return
         }
-        let e = self.proxy(left, x, room)
-        self.put_again(m, j, e)
-        let name = self.names.one()
-        self.batches[right].owner = name as u32
-        let e = self.proxy(right, name, room)
-        let k = self.insert(m, j + 1, e, 1)
+        for r in 0..c {
+            let j = self.store.slot(n, r)
+            self.store.names.set(self.store.at(n, NAME, j) as usize, ((n as u32) << 6) + j as u32)
+            self.adopt(n, j)
+        }
+    }
+
+    @inline
+    fn adopt(mut self, n: usize, j: usize) {
+        let link = self.store.at(n, LINK, j)
+        if link == NONE { return }
+        let s = self.store.at(n, SHAPE, j) as usize
+        if s == GROUP as usize || self.shapes[s].open != NO_PART { self.store.batches[link as usize].owner = ((n as u32) << 6) + j as u32 }
+    }
+
+    fn proxy(self, n: usize, name: usize) -> Entry {
+        let b = self.store.batches[n]
+        Entry { shape: GROUP, name: name as u32, link: n as u32, long: self.extent(n), deep: b.peak, low: b.low, high: b.high }
+    }
+
+    fn graft(mut self, left: usize, right: usize, first: bool)
+        needs Alloc
+    {
+        let x = self.store.batches[left].owner
+        let (m, j) = ((x >> 6) as usize, (x & 63) as usize)
+        if self.store.at(m, SHAPE, j) != GROUP {
+            let a = self.store.names.one()
+            let e = self.proxy(left, a)
+            let b = self.store.batches[left]
+            let g = self.store.fresh(e, 1, x, 0, b.row, b.known, b.bent)
+            self.store.batches[left].owner = (g as u32) << 6
+            self.store.names.set(a, (g as u32) << 6)
+            self.store.put(m, LINK, j, g as u32)
+            self.graft(left, right, first)
+            return
+        }
+        self.climb(left)
+        let name = self.store.names.one()
+        let e = self.proxy(right, name)
+        let r = self.store.rank(m, j)
+        let k = self.insert(m, if first { r } else { r + 1 }, e, 1)
         self.climb(k)
     }
 
-    fn put_again(mut self, m: usize, j: usize, e: Entry)
+    fn insert(mut self, n: usize, r: usize, e: Entry, count: usize) -> usize
         needs Alloc
     {
-        let row = self.batches[m].row
-        self.put(m, j, Size { natural: if row { e.long } else { e.deep }, tall: if row { e.deep } else { e.long }, low: e.low, high: e.high })
-    }
-
-    fn insert(mut self, n: usize, at: usize, e: Entry, count: usize) -> usize
-        needs Alloc
-    {
-        let c = self.batches[n].count as usize
-        let first = e.name as usize
-        let bent = along(self.briefs[e.shape as usize], self.batches[n].row).pull != 0 && e.shape != GROUP || e.shape == GROUP && self.batches[e.link as usize].bent
-        if bent && !self.batches[n].bent { self.batches[n].bent = true }
-        if at == c && self.batches[n].strip.plan == 0 && (count > 1 || e.link == NONE) {
-            let last = self.batches[n].strip.entry(c, self.batches[n].more)
-            if last.shape == e.shape && last.name == e.name && last.link == e.link && last.long == e.long && last.deep == e.deep && last.low == e.low && last.high == e.high && (c + count <= FULL || e.link == NONE) {
-                self.batches[n].count = (c + count) as u32
-                self.batches[n].sum += e.long * count as i64
-                self.batches[n].strip.room = if c + count <= FULL { roomy(c + count) as u32 } else { 1 }
-                self.names.fill(first, count, n)
-                return n
-            }
-        }
-        if c + count <= FULL {
-            if !self.batches[n].more && (e.low != 0 || e.high != MOST || e.long >> 32 != 0) {
-                self.batches[n].more = true
-                self.batches[n].strip.give_more(c)
-            }
-            let more = self.batches[n].more
-            for i in 0..count {
-                self.batches[n].strip.insert(at + i, c + i, more, Entry { shape: e.shape, name: e.name + i as u32, link: e.link, long: e.long, deep: e.deep, low: e.low, high: e.high })
-                self.names.set(first + i, n)
-            }
-            self.batches[n].count = (c + count) as u32
-            self.batches[n].sum += e.long * count as i64
-            self.batches[n].peak = max(self.batches[n].peak, e.deep as u32)
+        let b = self.store.batches[n]
+        let c = b.count as usize
+        if e.shape == GROUP { if self.store.batches[e.link as usize].bent { self.store.batches[n].bent = true } } else if along(self.briefs[e.shape as usize], b.row).pull != 0 { self.store.batches[n].bent = true }
+        if r == c && b.plan == 0 && e.link == NONE && b.link == NONE && b.shape == e.shape && b.name + b.count == e.name && b.long as i64 == e.long && b.peak == e.deep && b.low == e.low && b.high == e.high {
+            self.store.batches[n].count = (c + count) as u32
+            self.store.batches[n].sum += e.long * count as i64
+            self.store.batches[n].room = (if c + count > FULL { 64 } else { roomy(c + count) }) as u8
+            if c + count > FULL { self.store.names.fill(b.name as usize, c + count, (n as u32) << 6, 0, false) } else { self.store.names.fill(e.name as usize, count, ((n as u32) << 6) + c as u32, 1, false) }
             return n
         }
-        if at > 0 && at < c {
-            let right = self.cut(n, at)
-            return if at <= c - at || c - at + count > FULL { self.insert(n, at, e, count) } else { self.insert(right, 0, e, count) }
+        if c + count <= FULL {
+            for i in 0..count {
+                let j = self.store.insert(n, r + i, Entry { shape: e.shape, name: e.name + i as u32, link: e.link, long: e.long, deep: e.deep, low: e.low, high: e.high })
+                self.store.names.set(e.name as usize + i, ((n as u32) << 6) + j as u32)
+                self.adopt(n, j)
+            }
+            return n
         }
-        let new = self.a_batch(Batch {
-            owner: 0,
-            count: count as u32,
-            sum: e.long * count as i64,
-            peak: e.deep as u32,
-            gap: self.batches[n].gap,
-            row: self.batches[n].row,
-            known: self.batches[n].known,
-            bent: self.batches[n].bent,
-            more: e.low != 0 || e.high != MOST || e.long >> 32 != 0,
-            strip: Strip.new(e, count)
-        })
-        self.names.fill(first, count, new)
-        if e.shape == GROUP { self.batches[e.link as usize].owner = first as u32 }
-        if at == 0 { self.graft_before(n, new) } else { self.graft(n, new) }
-        let (m, _) = self.locate(self.batches[new].owner as usize)
-        self.climb(m)
+        if r > 0 && r < c {
+            let h = if count == 1 { c / 2 } else { r }
+            let right = self.cut(n, h)
+            return if r <= h { self.insert(n, r, e, count) } else { self.insert(right, r - h, e, count) }
+        }
+        let new = self.store.fresh(e, count, 0, b.gap, b.row, b.known, e.shape == GROUP && self.store.batches[e.link as usize].bent || e.shape != GROUP && along(self.briefs[e.shape as usize], b.row).pull != 0)
+        self.store.names.fill(e.name as usize, count, (new as u32) << 6, if count > FULL { 0 } else { 1 }, count > 1)
+        if count <= FULL { self.adopt(new, 0) }
+        self.graft(n, new, r == 0)
         new
     }
 
-    fn graft_before(mut self, n: usize, new: usize)
+    fn cut(mut self, n: usize, r: usize) -> usize
         needs Alloc
     {
-        self.graft(n, new)
-        let (a, b) = (self.batches[n].owner as usize, self.batches[new].owner as usize)
-        let (m, i) = self.locate(a)
-        let (k, j) = self.locate(b)
-        self.trade(m, i, k, j)
-        self.batches[n].owner = b as u32
-        self.batches[new].owner = a as u32
-    }
-
-    fn trade(mut self, m: usize, i: usize, k: usize, j: usize)
-        needs Alloc
-    {
-        let p = self.batches[m].strip.entry(i, self.batches[m].more)
-        let q = self.batches[k].strip.entry(j, self.batches[k].more)
-        self.lay_in(m, i, q)
-        self.lay_in(k, j, p)
-    }
-
-    fn lay_in(mut self, m: usize, i: usize, e: Entry)
-        needs Alloc
-    {
-        let (c, more) = (self.batches[m].count as usize, self.batches[m].more)
-        self.batches[m].strip.set(LINK, i, c, more, e.link)
-        self.put_again(m, i, e)
+        let c = self.store.batches[n].count as usize
+        let right = self.store.split(n, r)
+        self.move_in(right)
+        if c > FULL && r <= FULL { self.store.names.fill(self.store.batches[n].name as usize, r, (n as u32) << 6, 1, false) }
+        self.graft(n, right, false)
+        right
     }
 
     fn loosen(mut self, n: usize, j: usize) -> (usize, usize)
         needs Alloc
     {
-        let c = self.batches[n].count as usize
+        let c = self.store.batches[n].count as usize
         if c <= FULL { return (n, j) }
         let from = j & ~63
         let to = min(from + 64, c)
         if to < c { self.cut(n, to) }
-        if from > 0 {
-            return (self.cut(n, from), j - from)
-        }
+        if from > 0 { return (self.cut(n, from), j - from) }
         (n, j)
     }
 
     fn end_of(self, link: u32, last: bool) -> usize {
         var at = link as usize
         loop {
-            let j = if last { self.batches[at].count as usize - 1 } else { 0 }
-            if self.batches[at].strip.at(SHAPE, j) != GROUP { return at }
-            at = self.batches[at].strip.at(LINK, j) as usize
+            let j = self.store.slot(at, if last && self.store.batches[at].count as usize <= FULL { self.store.batches[at].count as usize - 1 } else { 0 })
+            if self.store.at(at, SHAPE, j) != GROUP { return at }
+            at = self.store.at(at, LINK, j) as usize
         }
     }
 
     pub fn add(mut self, parent: usize, after: usize, shape: u32, count: usize, link: u32) -> usize
         needs Alloc
     {
-        let first = if count == 1 { self.names.one() } else { self.names.many(count) }
+        self.stamp += 1
+        self.dirty = true
+        let first = if count == 1 { self.store.names.one() } else { self.store.names.many(count) }
         let (m, j) = self.locate(parent)
-        let p = self.batches[m].strip.at(SHAPE, j) as usize
-        let list = self.batches[m].strip.at(LINK, j)
-        let (row, gap) = (self.briefs[p].row, self.briefs[p].gap)
-        let known = row || list != NONE && self.batches[list as usize].known
+        let p = self.briefs[self.store.at(m, SHAPE, j) as usize]
+        let list = self.store.at(m, LINK, j)
+        let row = p.row
+        let known = row || list != NONE && self.store.batches[list as usize].known
         let s = shape as usize
-        let kind = self.briefs[s].kind
-        var offered = 0i64
-        if kind == Words || kind == Soft {
-            offered = if row { self.natural_of(s, link) } else if list == NONE {
-                let own = self.own_width(m, j)
-                self.inner_of(p, NONE, own)
-            } else { self.room_of(list as usize) }
+        let b = self.briefs[s]
+        var given = 0i64
+        if b.kind == Words || b.kind == Soft {
+            given = if row { self.natural_of(s, link) } else if list != NONE { self.room_of(list as usize) } else {
+                let room = if m == 0 { self.width } else if p.w.pull == 0 && !self.store.batches[m].row { 0 } else { self.room_of(m) }
+                let own = self.own_width(m, j, room)
+                self.inner_of(self.store.at(m, SHAPE, j) as usize, NONE, own)
+            }
         }
-        let e = self.rise(s, link, row, offered, known)
-        let v = Entry { shape: shape, name: first as u32, link: link, long: if row { e.natural } else { e.tall }, deep: if row { e.tall } else if known { e.natural } else { 0 }, low: e.low, high: e.high }
-        let bent = along(self.briefs[s], row).pull != 0
+        let e = self.rise(s, link, row, given, known)
+        let sturdy = row && b.w.pull == 0
+        let v = Entry { shape: shape, name: first as u32, link: link, long: if row { e.natural } else { e.tall }, deep: (if row { e.tall } else if known { e.natural } else { 0 }) as u32, low: if sturdy { 0 } else { e.low }, high: if sturdy { MOST } else { e.high } }
+        let bent = along(b, row).pull != 0
         if list == NONE {
-            let n = self.a_batch(Batch { owner: parent as u32, count: count as u32, sum: v.long * count as i64, peak: v.deep as u32, gap: gap, row: row, known: row, bent: bent, more: v.low != 0 || v.high != MOST, strip: Strip.new(v, count) })
-            self.names.fill(first, count, n)
             let (m, j) = self.loosen(m, j)
-            let (c, more) = (self.batches[m].count as usize, self.batches[m].more)
-            self.batches[m].strip.set(LINK, j, c, more, n as u32)
+            let n = self.store.fresh(v, count, ((m as u32) << 6) + j as u32, p.gap, row, row, bent)
+            self.store.names.fill(first, count, (n as u32) << 6, if count > FULL { 0 } else { 1 }, count > 1)
+            self.store.put(m, LINK, j, n as u32)
             self.climb(n)
             return first
         }
-        let (n, at) = if after == LAST {
+        let (n, r) = if after == LAST {
             let n = self.end_of(list, true)
-            (n, self.batches[n].count as usize)
+            (n, self.store.batches[n].count as usize)
         } else if after == FIRST { (self.end_of(list, false), 0usize) } else {
             let (n, i) = self.locate(after)
-            (n, i + 1)
+            (n, self.store.rank(n, i) + 1)
         }
-        let n = self.insert(n, at, v, count)
+        let n = self.insert(n, r, v, count)
         if bent { self.bend(n) }
+        self.tell((first + count - 1) as u32, AFTER)
         self.climb(n)
         first
     }
 
     fn bend(mut self, from: usize) {
         var n = from
-        self.batches[n].bent = true
+        self.store.batches[n].bent = true
         loop {
-            let x = self.batches[n].owner
+            let x = self.store.batches[n].owner
             if x == TOP { return }
-            let (m, j) = self.locate(x as usize)
-            if self.batches[m].strip.at(SHAPE, j) != GROUP { return }
-            self.batches[m].bent = true
-            n = m
+            if self.store.at((x >> 6) as usize, SHAPE, (x & 63) as usize) != GROUP { return }
+            n = (x >> 6) as usize
+            self.store.batches[n].bent = true
         }
     }
 
@@ -763,426 +854,228 @@ impl<F: Font> Layout<F> {
         needs Alloc
     {
         if link == NONE { return }
-        let n = link as usize
-        for j in 0..self.batches[n].count as usize {
-            let s = self.batches[n].strip.at(SHAPE, j) as usize
-            if s == GROUP as usize || self.shapes[s].open != NO_PART { self.unmake(self.batches[n].strip.at(LINK, j)) }
-            self.names.give(self.batches[n].strip.at(NAME, j) as usize)
-        }
-        self.batches[n].count = 0
-        self.free.push(link)
-    }
-
-    pub fn chain(self, name: usize)
-        needs Out
-    {
-        var x = name
-        loop {
-            let (m, j) = self.locate(x)
-            let b = self.batches[m]
-            Out.println("{x}: batch {m} entry {j} of {b.count}, row {b.row} known {b.known} bent {b.bent} sum {b.sum} peak {b.peak} gap {b.gap} long {b.strip.long(b.more, j)} deep {b.strip.at(DEEP, j)} shape {b.strip.at(SHAPE, j)} {self.briefs[b.strip.at(SHAPE, j) as usize].kind:?} least {self.briefs[b.strip.at(SHAPE, j) as usize].natural.least}")
-            if b.owner == TOP { return }
-            x = b.owner as usize
+        let ground = self.dig.len
+        self.dig.push((link, 0))
+        while self.dig.len > ground {
+            let (n, _) = self.dig.pop() else { (0, 0) }
+            let n = n as usize
+            let c = self.store.batches[n].count as usize
+            if c > FULL { for i in 0..c { self.store.names.give(self.store.batches[n].name as usize + i) } } else {
+                for r in 0..c {
+                    let j = self.store.slot(n, r)
+                    let s = self.store.at(n, SHAPE, j) as usize
+                    let l = self.store.at(n, LINK, j)
+                    if l != NONE && (s == GROUP as usize || self.shapes[s].open != NO_PART) { self.dig.push((l, 0)) }
+                    self.store.names.give(self.store.at(n, NAME, j) as usize)
+                }
+            }
+            self.store.drop_batch(n)
         }
     }
 
     pub fn remove(mut self, name: usize)
         needs Alloc
     {
+        self.stamp += 1
+        self.dirty = true
         let (m, j) = self.locate(name)
         let (m, j) = self.loosen(m, j)
-        let s = self.batches[m].strip.at(SHAPE, j) as usize
-        if self.shapes[s].open != NO_PART { self.unmake(self.batches[m].strip.at(LINK, j)) }
-        self.take_out(m, j)
+        let s = self.store.at(m, SHAPE, j) as usize
+        if self.shapes[s].open != NO_PART { self.unmake(self.store.at(m, LINK, j)) }
+        let r = self.store.rank(m, j)
+        if r > 0 { self.tell(self.store.at(m, NAME, self.store.slot(m, r - 1)), AFTER) } else { self.tell(self.owner_name(m), LIST) }
+        self.take_out(m, r)
     }
 
-    fn take_out(mut self, m: usize, j: usize)
+    fn owner_name(self, n: usize) -> u32 {
+        let x = self.store.batches[self.top_of(n)].owner
+        if x == TOP { 0 } else { self.store.at((x >> 6) as usize, NAME, (x & 63) as usize) }
+    }
+
+    fn take_out(mut self, m: usize, r: usize)
         needs Alloc
     {
-        let (c, more) = (self.batches[m].count as usize, self.batches[m].more)
-        let x = self.batches[m].owner as usize
-        self.names.give(self.batches[m].strip.at(NAME, j) as usize)
-        if c == 1 {
-            self.free.push(m as u32)
-            let (k, i) = self.locate(x)
-            if self.batches[k].strip.at(SHAPE, i) == GROUP { self.take_out(k, i); return }
-            let (k, i) = self.loosen(k, i)
-            let (c, more) = (self.batches[k].count as usize, self.batches[k].more)
-            self.batches[k].strip.set(LINK, i, c, more, NONE)
-            if self.renew(k, i) { self.climb(k) }
+        let b = self.store.batches[m]
+        let j = self.store.slot(m, r)
+        self.store.names.give(self.store.at(m, NAME, j) as usize)
+        if b.count == 1 {
+            self.store.drop_batch(m)
+            let (k, i) = ((b.owner >> 6) as usize, (b.owner & 63) as usize)
+            if self.store.at(k, SHAPE, i) == GROUP { self.take_out(k, self.store.rank(k, i)); return }
+            self.store.put(k, LINK, i, NONE)
+            self.tell(self.store.at(k, NAME, i), INSIDE)
+            if self.renew(k, i) {
+                self.tell(self.store.at(k, NAME, i), AFTER)
+                self.climb(k)
+            }
             return
         }
-        let (long, deep) = (self.batches[m].strip.long(more, j), self.batches[m].strip.at(DEEP, j))
-        self.batches[m].strip.remove(j, c, more)
-        self.batches[m].count = c as u32 - 1
-        self.batches[m].sum -= long
-        if deep == self.batches[m].peak { self.batches[m].peak = self.batches[m].strip.peak(c - 1) as u32 }
+        self.store.remove(m, r)
+        if b.count <= 17 && self.merge(m) { return }
         self.climb(m)
     }
 
+    fn merge(mut self, n: usize) -> bool
+        needs Alloc
+    {
+        let b = self.store.batches[n]
+        if b.owner == TOP { return false }
+        let (m, j) = ((b.owner >> 6) as usize, (b.owner & 63) as usize)
+        if self.store.at(m, SHAPE, j) != GROUP { return false }
+        let c = self.store.batches[m].count as usize
+        if c == 1 { return false }
+        let r = self.store.rank(m, j)
+        let (left, right) = if r + 1 < c { (n, self.store.at(m, LINK, self.store.slot(m, r + 1)) as usize) } else { (self.store.at(m, LINK, self.store.slot(m, r - 1)) as usize, n) }
+        let (a, d) = (self.store.batches[left].count as usize, self.store.batches[right].count as usize)
+        if a + d > 48 { return false }
+        for i in 0..d {
+            let q = self.store.slot(right, i)
+            let k = self.store.insert(left, a + i, self.store.entry(right, q))
+            self.store.names.set(self.store.at(left, NAME, k) as usize, ((left as u32) << 6) + k as u32)
+            self.adopt(left, k)
+        }
+        if self.store.batches[right].bent { self.store.batches[left].bent = true }
+        let gone = self.store.batches[right].owner
+        self.store.drop_batch(right)
+        self.climb(left)
+        self.take_out((gone >> 6) as usize, self.store.rank((gone >> 6) as usize, (gone & 63) as usize))
+        true
+    }
+
+    @inline
     pub fn style(mut self, name: usize, part: usize, look: u32)
         needs Alloc
     {
         let (n, j) = self.locate(name)
-        let was = self.batches[n].strip.at(SHAPE, j)
-        let now = self.changed(was, part as u32, look)
-        if now == was { return }
-        self.told.push(name as u32)
-        let c = self.batches[n].count as usize
-        if c <= FULL && self.looks_alike(was as usize, now as usize, self.batches[n].row || self.batches[n].known) {
-            let more = self.batches[n].more
-            self.batches[n].strip.set(SHAPE, j, c, more, now)
-            return
+        let was = self.store.at(n, SHAPE, j)
+        let at = ((was *% 7 +% part as u32) *% 31 +% look) as usize & 1023
+        let e = Edit { shape: was, part: part as u32, look: look }
+        if self.recent[at].edit != e { self.learn(e, at) }
+        let t = self.recent[at]
+        if t.to == was { return }
+        if t.way != 0 && self.store.batches[n].count as usize <= FULL {
+            if t.way == ALIKE {
+                self.tell(name as u32, AFTER)
+                self.store.put(n, SHAPE, j, t.to)
+                return
+            }
+            if self.store.batches[n].row {
+                if t.way & WIDER != 0 {
+                    self.tell(name as u32, AFTER)
+                    self.store.put(n, SHAPE, j, t.to)
+                    self.dirty = true
+                    let news = self.store.set_long(n, j, t.wide)
+                    if self.store.set_deep(n, j, t.tall as u32) || news { self.climb(n) }
+                    return
+                }
+            } else if t.way & TALLER != 0 && !self.store.batches[n].known {
+                self.tell(name as u32, AFTER)
+                self.store.put(n, SHAPE, j, t.to)
+                self.dirty = true
+                if self.store.set_long(n, j, t.tall) { self.climb(n) } else { self.widen(n) }
+                return
+            }
         }
-        self.wear(n, j, now)
+        self.wear(n, j, t.to)
     }
 
-    @inline
-    fn looks_alike(self, a: usize, b: usize, wide: bool) -> bool {
-        self.briefs[a].kind == Rigid &&
-            self.briefs[b].kind == Rigid &&
-            (!wide || self.briefs[a].natural.least == self.briefs[b].natural.least) &&
-            self.briefs[a].tall.least == self.briefs[b].tall.least &&
-            self.briefs[a].w == self.briefs[b].w &&
-            self.briefs[a].h == self.briefs[b].h
+    pub fn dress(mut self, name: usize, shape: u32)
+        needs Alloc
+    {
+        let (n, j) = self.locate(name)
+        if self.store.at(n, SHAPE, j) != shape { self.wear(n, j, shape) }
     }
 
     @noinline
     fn wear(mut self, n: usize, j: usize, now: u32)
         needs Alloc
     {
+        self.stamp += 1
+        self.dirty = true
         let (n, j) = self.loosen(n, j)
-        let (c, more) = (self.batches[n].count as usize, self.batches[n].more)
-        let link = self.batches[n].strip.at(LINK, j)
-        self.batches[n].strip.set(SHAPE, j, c, more, now)
+        let link = self.store.at(n, LINK, j)
+        self.store.put(n, SHAPE, j, now)
         let s = now as usize
-        let row = self.batches[n].row
-        if self.shapes[s].open != NO_PART && link != NONE { self.reform(s, link, n, j) }
+        let row = self.store.batches[n].row
+        if self.shapes[s].open != NO_PART && link != NONE { self.reform(s, link) }
         if along(self.briefs[s], row).pull != 0 { self.bend(n) }
-        var news = self.renew(n, j)
-        if row && self.batches[n].bent { news = true }
-        if news { self.climb(n) }
+        let name = self.store.at(n, NAME, j)
+        self.tell(name, INSIDE)
+        self.tell(name, AFTER)
+        if self.store.batches[n].bent { self.tell(self.owner_name(n), INSIDE) }
+        let news = self.renew(n, j)
+        if news || row && self.store.batches[n].bent { self.climb(n) } else { self.widen(n) }
     }
 
-    fn reform(mut self, s: usize, link: u32, n: usize, j: usize)
+    fn reform(mut self, s: usize, link: u32)
         needs Alloc
     {
         let top = link as usize
-        let row = self.briefs[s].row
-        if self.batches[top].row == row {
-            if self.leaf_gap(top) != self.briefs[s].gap { self.regap(top, self.briefs[s].gap) }
-            return
-        }
-        self.turn(top, row, self.briefs[s].gap)
+        let (row, gap) = (self.briefs[s].row, self.briefs[s].gap)
+        if self.store.batches[top].row != row { self.turn(top, row, gap) } else if self.leaf_gap(top) != gap { self.regap(top, gap) }
     }
 
     fn regap(mut self, n: usize, gap: i32)
         needs Alloc
     {
-        if self.batches[n].strip.at(SHAPE, 0) != GROUP { self.batches[n].gap = gap; return }
-        let row = self.batches[n].row
-        for j in 0..self.batches[n].count as usize {
-            let kid = self.batches[n].strip.at(LINK, j) as usize
+        if self.store.at(n, SHAPE, self.store.slot(n, 0)) != GROUP { self.store.batches[n].gap = gap; return }
+        for r in 0..self.store.batches[n].count as usize {
+            let j = self.store.slot(n, r)
+            let kid = self.store.at(n, LINK, j) as usize
             self.regap(kid, gap)
-            let all = self.extent(kid)
-            let e = self.batches[n].strip.entry(j, self.batches[n].more)
-            self.put_again(n, j, Entry { shape: GROUP, name: e.name, link: e.link, long: all, deep: e.deep, low: e.low, high: e.high })
+            self.store.set_long(n, j, self.extent(kid))
         }
     }
 
     fn turn(mut self, n: usize, row: bool, gap: i32)
         needs Alloc
     {
-        let c = self.batches[n].count as usize
-        let many = if c > FULL { 1 } else { c }
-        let group = self.batches[n].strip.at(SHAPE, 0) == GROUP
-        self.batches[n].row = row
-        self.batches[n].known = row
-        self.batches[n].bent = false
-        self.batches[n].gap = if group { 0 } else { gap }
-        for j in 0..many {
-            let s = self.batches[n].strip.at(SHAPE, j) as usize
-            let link = self.batches[n].strip.at(LINK, j)
+        let c = self.store.batches[n].count as usize
+        let group = self.store.at(n, SHAPE, self.store.slot(n, 0)) == GROUP
+        self.store.batches[n].row = row
+        self.store.batches[n].known = row
+        self.store.batches[n].bent = false
+        self.store.batches[n].gap = if group { 0 } else { gap }
+        if c > FULL {
+            let s = self.store.batches[n].shape as usize
+            self.store.batches[n].bent = along(self.briefs[s], row).pull != 0
+            self.settle_run(n, self.rise(s, NONE, row, 0, row))
+            return
+        }
+        for r in 0..c {
+            let j = self.store.slot(n, r)
+            let s = self.store.at(n, SHAPE, j) as usize
+            let link = self.store.at(n, LINK, j)
             if group {
                 self.turn(link as usize, row, gap)
-                if self.batches[link as usize].bent { self.batches[n].bent = true }
-            } else if along(self.briefs[s], row).pull != 0 { self.batches[n].bent = true }
-            let e = self.rise_anywhere(s, link, row)
-            let long = if row { e.natural } else { e.tall }
-            if !self.batches[n].more && (e.low != 0 || e.high != MOST || long >> 32 != 0) {
-                self.batches[n].more = true
-                self.batches[n].strip.give_more(c)
-            }
-            let more = self.batches[n].more
-            self.batches[n].strip.set(LONG, j, many, more, long as u32)
-            self.batches[n].strip.set(DEEP, j, many, more, (if row { e.tall } else { 0 }) as u32)
-            if more {
-                self.batches[n].strip.set(FAR, j, many, more, (long >> 32) as u32)
-                self.batches[n].strip.set(LOW, j, many, more, e.low)
-                self.batches[n].strip.set(HIGH, j, many, more, e.high)
-            }
+                if self.store.batches[link as usize].bent { self.store.batches[n].bent = true }
+            } else if along(self.briefs[s], row).pull != 0 { self.store.batches[n].bent = true }
+            self.settle(n, j, self.rise_anywhere(s, link, row))
         }
-        let more = self.batches[n].more
-        self.batches[n].sum = self.batches[n].strip.sum(c, more)
-        self.batches[n].peak = self.batches[n].strip.peak(c) as u32
     }
 
     fn rise_anywhere(mut self, s: usize, link: u32, row: bool) -> Size
         needs Alloc
     {
-        if self.briefs[s].kind == Rigid { return self.rise(s, link, row, 0, row) }
-        if self.briefs[s].kind == Group {
-            let e = self.rise(s, link, row, 0, row)
-            return if self.is_loose(link) { Size { natural: e.natural, tall: e.tall, low: MOST, high: 0 } } else { e }
+        let b = self.briefs[s]
+        if b.kind == Rigid || b.kind == Group || b.kind == Open && !self.is_loose(link) { return self.rise(s, link, row, 0, row) }
+        if row && b.w.pull == 0 {
+            let v = self.natural_of(s, link)
+            if self.shapes[s].open != NO_PART { self.offer(link, self.inner_of(s, link, v)) }
+            return self.rise(s, link, true, v, true)
         }
-        if self.briefs[s].kind == Open && !self.is_loose(link) { return self.rise(s, link, row, 0, row) }
         Size { natural: if row { self.natural_of(s, link) } else { 0 }, tall: 0, low: MOST, high: 0 }
     }
 
     pub fn resize(mut self, width: i64, height: i64)
         needs Alloc
     {
+        self.stamp += 1
+        self.dirty = true
         self.height = height
         self.width = width
-        if !self.batches[0].more || holds(self.batches[0].strip.at(LOW, 0), self.batches[0].strip.at(HIGH, 0), width) { return }
+        self.tell(0, INSIDE)
+        if holds(self.store.batches[0].low, self.store.batches[0].high, width) { return }
         self.refresh(0, 0, width)
-    }
-
-    fn solve(mut self, s: usize, link: u32, w: i64, h: i64)
-        needs Alloc
-    {
-        if self.shapes[s].solved_w == w && self.shapes[s].solved_h == h { return }
-        if self.shapes[s].open != NO_PART { self.know(link) }
-        let rigid = self.briefs[s].kind == Rigid
-        self.widths(s, link)
-        self.heights(s, link, w)
-        grown(self.shapes[s].parts, false, self.frames.tall, h, mut self.frames.h)
-        placed(self.shapes[s].parts, self.frames.w, self.frames.h, mut self.frames.x, mut self.frames.y)
-        let k = self.shapes[s].parts.len
-        self.shapes[s].frames.fit(k)
-        for p in 0..k {
-            self.shapes[s].frames.x[p] = self.frames.x[p]
-            self.shapes[s].frames.y[p] = self.frames.y[p]
-            self.shapes[s].frames.w[p] = self.frames.w[p]
-            self.shapes[s].frames.h[p] = self.frames.h[p]
-        }
-        if rigid {
-            self.shapes[s].solved_w = w
-            self.shapes[s].solved_h = h
-        }
-    }
-
-    fn hole_of(mut self, s: usize, link: u32, r: Rect) -> Rect
-        needs Alloc
-    {
-        if self.briefs[s].single { return r }
-        self.solve(s, link, r.w, r.h)
-        let q = self.shapes[s].open
-        Rect { x: r.x + self.shapes[s].frames.x[q], y: r.y + self.shapes[s].frames.y[q], w: self.shapes[s].frames.w[q], h: self.shapes[s].frames.h[q] }
-    }
-
-    pub fn place(mut self, name: usize) -> Rect
-        needs Alloc
-    {
-        let (n, j) = self.locate(name)
-        if n == 0 { return Rect { x: 0, y: 0, w: self.width, h: self.height } }
-        var before = self.batches[n].strip.sum(j, self.batches[n].more) + self.batches[n].gap as i64 * j as i64
-        var top = n
-        var (m, i, owner) = (0usize, 0usize, 0usize)
-        loop {
-            owner = self.batches[top].owner as usize
-            (m, i) = self.locate(owner)
-            if self.batches[m].strip.at(SHAPE, i) != GROUP { break }
-            before += self.batches[m].strip.sum(i, self.batches[m].more)
-            top = m
-        }
-        let r = self.place(owner)
-        let p = self.batches[m].strip.at(SHAPE, i) as usize
-        let o = self.hole_of(p, self.batches[m].strip.at(LINK, i), r)
-        let near = self.briefs[p].near as i64
-        let (rw, rh) = (o.w - 2 * near, o.h - 2 * near)
-        let row = self.batches[n].row
-        let s = self.batches[n].strip.at(SHAPE, j) as usize
-        let (own, sideways) = if row { (self.briefs[s].w, self.briefs[s].h) } else { (self.briefs[s].h, self.briefs[s].w) }
-        let (long_room, deep_room) = if row { (rw, rh) } else { (rh, rw) }
-        var long = self.batches[n].strip.long(self.batches[n].more, j)
-        let gap = self.briefs[p].gap as i64
-        var all = self.extent(top) - gap
-        if self.batches[top].bent {
-            let level = self.level(top, long_room, row)
-            before = self.handed_before(top, n, j, level, row).0
-            if own.pull != 0 { long = pulled(long, own, level) }
-            all = self.handed(top, level, row) - gap
-        }
-        let deep = if sideways.pull != 0 { within(sideways.least as i64, sideways.most as i64, deep_room) } else if row { self.batches[n].strip.at(DEEP, j) as i64 } else { self.natural_of(s, self.batches[n].strip.at(LINK, j)) }
-        let l = self.look_of_hole(p)
-        let a = near + before + shift(l.along, long_room - all)
-        let b = near + shift(l.across, deep_room - deep)
-        if row { Rect { x: o.x + a, y: o.y + b, w: long, h: deep } } else { Rect { x: o.x + b, y: o.y + a, w: deep, h: long } }
-    }
-
-    fn look_of_hole(self, s: usize) -> Look { self.shapes[s].parts[self.shapes[s].open].look }
-
-    fn handed_before(self, m: usize, n: usize, j: usize, level: i64, row: bool) -> (i64, bool) {
-        var sum = 0i64
-        for i in 0..self.batches[m].count as usize {
-            if m == n && i == j { return (sum, true) }
-            let s = self.batches[m].strip.at(SHAPE, i)
-            if s == GROUP {
-                let (a, found) = self.handed_before(self.batches[m].strip.at(LINK, i) as usize, n, j, level, row)
-                sum += a
-                if found { return (sum, true) }
-            } else {
-                sum += self.batches[m].gap as i64 + pulled(self.batches[m].strip.long(self.batches[m].more, i), along(self.briefs[s as usize], row), level)
-            }
-        }
-        (sum, false)
-    }
-
-    pub fn frame(mut self, name: usize, part: usize) -> Rect
-        needs Alloc
-    {
-        let r = self.place(name)
-        if part == 0 { return r }
-        let (n, j) = self.locate(name)
-        let s = self.batches[n].strip.at(SHAPE, j) as usize
-        self.solve(s, self.batches[n].strip.at(LINK, j), r.w, r.h)
-        let f = self.shapes[s].frames
-        Rect { x: r.x + f.x[part], y: r.y + f.y[part], w: f.w[part], h: f.h[part] }
-    }
-
-    pub fn paint<P: Paint>(mut self, from: i64, to: i64, mut out: P)
-        needs Alloc
-    {
-        let r = Rect { x: 0, y: 0, w: self.width, h: self.height }
-        self.paint_one(0, 0, 1, r, 0, 0, from, to, mut out)
-    }
-
-    fn paint_one<P: Paint>(mut self, n: usize, j: usize, count: usize, r: Rect, dx: i64, dy: i64, from: i64, to: i64, mut out: P)
-        needs Alloc
-    {
-        let s = self.batches[n].strip.at(SHAPE, j) as usize
-        let link = self.batches[n].strip.at(LINK, j)
-        if !self.briefs[s].single { self.solve(s, link, r.w, r.h) }
-        out.run(self.batches[n].strip.at(NAME, j) as usize, count, r.x, r.y, dx, dy, r.w, r.h, self.shapes[s].frames, self.shapes[s].parts.len)
-        if self.shapes[s].open == NO_PART || link == NONE { return }
-        let o = self.hole_of(s, link, r)
-        let near = self.briefs[s].near as i64
-        let l = self.look_of_hole(s)
-        let top = link as usize
-        let row = self.batches[top].row
-        let (rw, rh) = (o.w - 2 * near, o.h - 2 * near)
-        let (long_room, deep_room) = if row { (rw, rh) } else { (rh, rw) }
-        let gap = self.briefs[s].gap as i64
-        var all = self.extent(top) - gap
-        var level = 0i64
-        if self.batches[top].bent {
-            level = self.level(top, long_room, row)
-            all = self.handed(top, level, row) - gap
-        }
-        let start = shift(l.along, long_room - all)
-        let c = Rect { x: o.x + near, y: o.y + near, w: rw, h: rh }
-        self.paint_list(top, c, start, level, deep_room, l.across, from, to, mut out)
-    }
-
-    fn paint_list<P: Paint>(mut self, n: usize, c: Rect, start: i64, level: i64, deep_room: i64, across: Place, from: i64, to: i64, mut out: P) -> i64
-        needs Alloc
-    {
-        let row = self.batches[n].row
-        let bent = self.batches[n].bent
-        let count = self.batches[n].count as usize
-        let more = self.batches[n].more
-        let gap = self.batches[n].gap as i64
-        var at = start
-        var j = 0usize
-        if self.batches[n].strip.plan == 0 && self.batches[n].strip.at(SHAPE, 0) != GROUP && self.batches[n].strip.at(LINK, 0) == NONE && !bent {
-            let s = self.batches[n].strip.at(SHAPE, 0) as usize
-            let long = self.batches[n].strip.long(more, 0)
-            let side = if row { self.briefs[s].h } else { self.briefs[s].w }
-            let deep = if side.pull != 0 { within(side.least as i64, side.most as i64, deep_room) } else if row { self.batches[n].strip.at(DEEP, 0) as i64 } else { self.natural_of(s, NONE) }
-            let step = long + gap
-            let b = shift(across, deep_room - deep)
-            if row {
-                self.paint_one(n, 0, count, Rect { x: c.x + at, y: c.y + b, w: long, h: deep }, step, 0, from, to, mut out)
-            } else {
-                var first = 0i64
-                var last = count as i64
-                if step > 0 {
-                    first = max(0, min(last, (from - c.y - at) / step))
-                    last = max(first, min(last, (to - c.y - at + step - 1) / step))
-                }
-                if last > first {
-                    self.paint_one(n, first as usize, (last - first) as usize, Rect { x: c.x + b, y: c.y + at + first * step, w: deep, h: long }, 0, step, from, to, mut out)
-                }
-            }
-            return at + step * count as i64
-        }
-        while j < count {
-            let s = self.batches[n].strip.at(SHAPE, j) as usize
-            let link = self.batches[n].strip.at(LINK, j)
-            var long = self.batches[n].strip.long(more, j)
-            if s == GROUP as usize {
-                if row || bent || c.y + at + long > from && c.y + at < to {
-                    let end = self.paint_list(link as usize, c, at, level, deep_room, across, from, to, mut out)
-                    if bent { long = end - at }
-                }
-                at += long
-                j += 1
-                continue
-            }
-            let (own, side) = if row { (self.briefs[s].w, self.briefs[s].h) } else { (self.briefs[s].h, self.briefs[s].w) }
-            if bent && own.pull != 0 { long = pulled(long, own, level) }
-            if !row && c.y + at >= to && !bent { break }
-            if row || c.y + at + long > from && c.y + at < to {
-                let deep = if side.pull != 0 { within(side.least as i64, side.most as i64, deep_room) } else if row { self.batches[n].strip.at(DEEP, j) as i64 } else { self.natural_of(s, link) }
-                let b = shift(across, deep_room - deep)
-                let r = if row { Rect { x: c.x + at, y: c.y + b, w: long, h: deep } } else { Rect { x: c.x + b, y: c.y + at, w: deep, h: long } }
-                self.paint_one(n, j, 1, r, 0, 0, from, to, mut out)
-            }
-            at += long + gap
-            j += 1
-        }
-        at
-    }
-
-    pub fn verify(mut self, n: usize)
-        needs Alloc
-    {
-        let c = self.batches[n].count as usize
-        let more = self.batches[n].more
-        if c == 0 { panic("empty {n}") }
-        if self.batches[n].sum != self.batches[n].strip.sum(c, more) { panic("sum of {n}") }
-        if (self.batches[n].row || self.batches[n].known) && self.batches[n].peak as i64 != self.batches[n].strip.peak(c) { panic("peak of {n}: {self.batches[n].peak} {self.batches[n].strip.peak(c)}") }
-        for j in 0..min(c, FULL) {
-            let e = self.batches[n].strip.entry(j, more)
-            let (a, b) = self.locate(e.name as usize)
-            if a != n || b != j { panic("name {e.name} of {n} {j} is at {a} {b}") }
-            let s = e.shape as usize
-            let row = self.batches[n].row
-            if s == 0 || self.shapes[s].open != NO_PART && e.link != NONE {
-                let l = e.link as usize
-                if self.batches[l].owner != e.name { panic("owner of {l}") }
-                if s == 0 {
-                    if self.batches[l].row != row || self.batches[n].gap != 0 || self.batches[l].known != self.batches[n].known { panic("group {l} in {n}") }
-                    if self.batches[l].bent && !self.batches[n].bent { panic("bent {l} in {n}") }
-                } else if self.batches[l].row != self.briefs[s].row || self.leaf_gap(l) != self.briefs[s].gap { panic("list {l}") }
-                self.verify(l)
-            }
-            if n != 0 && s != 0 && along(self.briefs[s], row).pull != 0 && !self.batches[n].bent { panic("not bent {n}") }
-            if row {
-                let v = self.natural_of(s, e.link)
-                if v != e.long { panic("natural of {e.name}, entry {j} of {n}, shape {s}: {e.long}, now {v}") }
-            }
-            let offered = if row { self.own_width(n, j) } else { self.room_of(n) }
-            if s != 0 && !holds(e.low, e.high, offered) { panic("{e.name} is offered {offered}, not in {e.low} to {e.high}") }
-            let r = self.rise(s, e.link, row || n == 0, offered, row || self.batches[n].known)
-            if (if row { r.tall } else { r.tall }) != (if row { e.deep } else { e.long }) { panic("height of {e.name}, entry {j} of {n}, shape {s}: {e.long} {e.deep}, now {r.tall}") }
-        }
-    }
-
-    pub fn bytes(self) -> (usize, usize, usize) {
-        var cells = 0
-        for b in self.batches { cells += b.strip.cells.capacity() * 4 }
-        (self.batches.len * 64, cells, self.names.bytes())
     }
 }

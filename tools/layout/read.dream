@@ -1,0 +1,477 @@
+use layout.{Layout, Rect, Step, Walk, along}
+use look.{Font, Look, Place, frame as edges, shift, span, within}
+use shape.{Kind, LEAF, NEAR, NO_PART, ROW, SINGLE, START, STEADY}
+use solve.{Frames, grown, natural, placed, pulled}
+use store.{DEEP, FULL, GROUP, LINK, LONG, MOST, NAME, NONE, ORDER, SHAPE}
+
+pub trait Paint {
+    fn run(mut self, name: usize, count: usize, r: Rect, dx: i64, dy: i64, shape: usize, frames: Frames, parts: usize)
+        needs Alloc
+}
+
+impl<F: Font> Layout<F> {
+    fn begin(mut self) {
+        if self.dirty {
+            self.stamp += 1
+            self.dirty = false
+        }
+    }
+
+    @inline
+    fn tall_of(self, n: usize, j: usize) -> i64 { if self.store.batches[n].row { self.store.at(n, DEEP, j) as i64 } else { self.store.long(n, j) } }
+
+    fn told_tall(mut self, s: usize, link: u32, w: i64, tall: i64) -> bool
+        needs Alloc
+    {
+        let k = self.shapes[s].parts.len
+        self.frames.fit(k)
+        for p in 0..k { self.frames.wide[p] = 0; self.frames.tall[p] = 0 }
+        natural(self.shapes[s].parts, true, mut self.frames.wide)
+        grown(self.shapes[s].parts, true, self.frames.wide, w, mut self.frames.w)
+        let q = self.quicks[s]
+        for i in 0..self.shapes[s].holes.len {
+            let p = self.shapes[s].holes[i].part as usize
+            self.frames.tall[p] = if self.shapes[s].holes.len == 1 && tall > q.least && tall < q.most { tall - q.add } else {
+                self.font.tall(link, i, max(0, self.frames.w[p] - edges(self.shapes[s].parts[p].look))).tall
+            }
+        }
+        natural(self.shapes[s].parts, false, mut self.frames.tall)
+        true
+    }
+
+    fn solve(mut self, s: usize, link: u32, w: i64, h: i64, tall: i64)
+        needs Alloc
+    {
+        if self.shapes[s].solved_w == w && self.shapes[s].solved_h == h { return }
+        if self.shapes[s].open != NO_PART { self.know(link) }
+        let kind = self.briefs[s].kind
+        if kind == Words && self.told_tall(s, link, w, tall) {} else {
+            self.widths(s, link)
+            self.heights(s, link, w)
+        }
+        grown(self.shapes[s].parts, false, self.frames.tall, h, mut self.frames.h)
+        let k = self.shapes[s].parts.len
+        self.shapes[s].frames.fit(k)
+        for p in 0..k {
+            self.shapes[s].frames.w[p] = self.frames.w[p]
+            self.shapes[s].frames.h[p] = self.frames.h[p]
+        }
+        placed(self.shapes[s].parts, self.frames.w, self.frames.h, mut self.shapes[s].frames.x, mut self.shapes[s].frames.y)
+        self.shapes[s].solved_w = if self.briefs[s].kind == Rigid { w } else { -1 }
+        self.shapes[s].solved_h = h
+    }
+
+    @inline
+    fn hole_of(mut self, s: usize, link: u32, r: Rect) -> Rect
+        needs Alloc
+    {
+        if self.briefs[s].single { return r }
+        self.solve(s, link, r.w, r.h, 0)
+        let q = self.shapes[s].open
+        let f = self.shapes[s].frames
+        Rect { x: r.x + f.x[q], y: r.y + f.y[q], w: f.w[q], h: f.h[q] }
+    }
+
+    fn look_of(self, s: usize) -> Look { self.shapes[s].parts[self.shapes[s].open].look }
+
+    pub fn place(mut self, name: usize) -> Rect
+        needs Alloc
+    {
+        self.begin()
+        var (n, j) = self.locate(name)
+        self.steps.clear()
+        while n != 0 {
+            var top = n
+            let r = if self.store.batches[n].count as usize > FULL { j } else { self.store.rank(n, j) }
+            var before = if r == 0 { 0 } else { self.store.before(n, r) + self.store.batches[n].gap as i64 * r as i64 }
+            var x = self.store.batches[n].owner
+            while self.store.at((x >> 6) as usize, SHAPE, (x & 63) as usize) == GROUP {
+                top = (x >> 6) as usize
+                before += self.store.before(top, self.store.rank(top, (x & 63) as usize))
+                x = self.store.batches[top].owner
+            }
+            self.steps.push(Step { batch: n as u32, slot: j as u32, top: top as u32, up: x >> 6, at: x & 63, before: before })
+            n = (x >> 6) as usize
+            j = (x & 63) as usize
+        }
+        var r = Rect { x: 0, y: 0, w: self.width, h: self.height }
+        var left = self.steps.len
+        while left > 0 {
+            left -= 1
+            let (n, slot, m, i) = (self.steps[left].batch as usize, self.steps[left].slot as usize, self.steps[left].up as usize, self.steps[left].at as usize)
+            let p = self.store.at(m, SHAPE, i) as usize
+            let j = if self.store.batches[n].count as usize > FULL { 0 } else { slot }
+            let s = self.store.at(n, SHAPE, j) as usize
+            let whole = SINGLE | START | NEAR
+            if self.quicks[p].marks & (whole | ROW) == whole && !self.store.batches[self.steps[left].top as usize].bent && (self.quicks[s].w.pull != 0 || self.quicks[s].marks & STEADY != 0) {
+                let near = self.quicks[p].near as i64
+                let w = self.quicks[s].w
+                let wide = if w.pull != 0 { within(w.least as i64, w.most as i64, r.w - 2 * near) } else { self.quicks[s].natural }
+                r = Rect { x: r.x + near, y: r.y + near + self.steps[left].before, w: wide, h: self.store.long(n, j) }
+            } else { r = self.step(self.steps[left], r) }
+        }
+        r
+    }
+
+    fn step(mut self, t: Step, r: Rect) -> Rect
+        needs Alloc
+    {
+        let n = t.batch as usize
+        let j = if self.store.batches[n].count as usize > FULL { 0 } else { t.slot as usize }
+        let (m, i, top) = (t.up as usize, t.at as usize, t.top as usize)
+        let p = self.store.at(m, SHAPE, i) as usize
+        let q = self.briefs[p]
+        let o = self.hole_of(p, self.store.at(m, LINK, i), r)
+        let near = q.near as i64
+        let (rw, rh) = (o.w - 2 * near, o.h - 2 * near)
+        let row = q.row
+        let s = self.store.at(n, SHAPE, j) as usize
+        let b = self.briefs[s]
+        let side = along(b, !row)
+        let (long_room, deep_room) = if row { (rw, rh) } else { (rh, rw) }
+        var long = self.store.long(n, j)
+        var before = t.before
+        let bent = self.store.batches[top].bent
+        let own = along(b, row)
+        var level = 0i64
+        var all = 0i64
+        if bent {
+            let l = self.level(top, long_room, row)
+            level = l.0
+            all = l.1
+            before = self.handed_before(top, n, t.slot as usize, level).0
+            if own.pull != 0 { long = pulled(long, own, level) }
+        } else if !q.start { all = self.extent(top) - q.gap as i64 }
+        let deep = if side.pull != 0 { within(side.least as i64, side.most as i64, deep_room) } else if row { self.store.at(n, DEEP, j) as i64 } else { self.natural_of(s, self.store.at(n, LINK, j)) }
+        var (a, c) = (near + before, near)
+        if !q.start { a += shift(q.along, long_room - all) }
+        if q.across != Start { c += shift(q.across, deep_room - deep) }
+        if row { Rect { x: o.x + a, y: o.y + c, w: long, h: deep } } else { Rect { x: o.x + c, y: o.y + a, w: deep, h: long } }
+    }
+
+    fn handed_before(self, m: usize, n: usize, j: usize, level: i64) -> (i64, bool) {
+        var sum = 0i64
+        let b = self.store.batches[m]
+        let c = b.count as usize
+        if c > FULL {
+            let one = b.gap as i64 + pulled(b.long as i64, along(self.briefs[b.shape as usize], b.row), level)
+            return if m == n { (one * j as i64, true) } else { (one * c as i64, false) }
+        }
+        for r in 0..c {
+            let i = self.store.slot(m, r)
+            if m == n && i == j { return (sum, true) }
+            let s = self.store.at(m, SHAPE, i)
+            if s == GROUP {
+                let (a, found) = self.handed_before(self.store.at(m, LINK, i) as usize, n, j, level)
+                sum += a
+                if found { return (sum, true) }
+            } else { sum += b.gap as i64 + pulled(self.store.long(m, i), along(self.briefs[s as usize], b.row), level) }
+        }
+        (sum, false)
+    }
+
+    pub fn frame(mut self, name: usize, part: usize) -> Rect
+        needs Alloc
+    {
+        let r = self.place(name)
+        if part == 0 { return r }
+        let (n, j) = self.locate(name)
+        let s = self.store.at(n, SHAPE, if self.store.batches[n].count as usize > FULL { 0 } else { j }) as usize
+        self.solve(s, self.store.at(n, LINK, if self.store.batches[n].count as usize > FULL { 0 } else { j }), r.w, r.h, self.tall_of(n, if self.store.batches[n].count as usize > FULL { 0 } else { j }))
+        let f = self.shapes[s].frames
+        Rect { x: r.x + f.x[part], y: r.y + f.y[part], w: f.w[part], h: f.h[part] }
+    }
+
+    pub fn paint<P: Paint>(mut self, from: i64, to: i64, mut out: P)
+        needs Alloc
+    {
+        self.begin()
+        self.walks.clear()
+        self.paint_one(0, 0, 0, 1, Rect { x: 0, y: 0, w: self.width, h: self.height }, 0, 0, from, to, mut out)
+        while self.walks.len > 0 {
+            let last = self.walks.len - 1
+            let w = self.walks[last]
+            let n = w.batch as usize
+            let b = self.store.batches[n]
+            let c = b.count as usize
+            let r = w.rank as usize
+            if r >= c || !b.row && !b.bent && w.y + w.at >= to {
+                self.walks.pop()
+                if w.group && b.bent { self.walks[last - 1].at = w.at }
+                continue
+            }
+            if b.plan == 0 && b.link == NONE && b.shape != GROUP && r == 0 {
+                self.walks[last].rank = c as u32
+                self.walks[last].at = self.paint_run(w, from, to, mut out)
+                continue
+            }
+            if r == 0 && self.store.plain(n) {
+                self.walks[last].rank = c as u32
+                self.walks[last].at = self.paint_flat(w, from, to, mut out)
+                continue
+            }
+            let j = self.store.slot(n, r)
+            let s = self.store.at(n, SHAPE, j)
+            let link = self.store.at(n, LINK, j)
+            var long = self.store.long(n, j)
+            self.walks[last].rank += 1
+            let seen = b.row || w.y + w.at + long > from && w.y + w.at < to
+            if s == GROUP {
+                if seen || b.bent { self.walks.push(Walk { batch: link, rank: 0, at: w.at, level: w.level, x: w.x, y: w.y, deep: w.deep, across: w.across, group: true }) }
+                self.walks[last].at += long
+                continue
+            }
+            let q = self.briefs[s as usize]
+            let own = along(q, b.row)
+            if b.bent && own.pull != 0 { long = pulled(long, own, w.level) }
+            self.walks[last].at += long + b.gap as i64
+            if b.row || w.y + w.at + long > from && w.y + w.at < to {
+                let side = along(q, !b.row)
+                let deep = if side.pull != 0 { within(side.least as i64, side.most as i64, w.deep) } else if b.row { self.store.at(n, DEEP, j) as i64 } else { self.natural_of(s as usize, link) }
+                let a = shift(w.across, w.deep - deep)
+                let rect = if b.row { Rect { x: w.x + w.at, y: w.y + a, w: long, h: deep } } else { Rect { x: w.x + a, y: w.y + w.at, w: deep, h: long } }
+                if !b.row || rect.y + deep > from && rect.y < to { self.paint_one(n, j, self.store.at(n, NAME, j) as usize, 1, rect, 0, 0, from, to, mut out) }
+            }
+        }
+    }
+
+    fn paint_flat<P: Paint>(mut self, w: Walk, from: i64, to: i64, mut out: P) -> i64
+        needs Alloc
+    {
+        let n = w.batch as usize
+        let c = self.store.batches[n].count as usize
+        let (row, gap) = (self.store.batches[n].row, self.store.batches[n].gap as i64)
+        let room = self.store.batches[n].room as usize
+        self.store.unpack(n, ORDER, c, mut self.page.order)
+        self.store.unpack(n, SHAPE, room, mut self.page.shape)
+        self.store.unpack(n, NAME, room, mut self.page.name)
+        self.store.unpack(n, LONG, room, mut self.page.long)
+        if row { self.store.unpack(n, DEEP, room, mut self.page.deep) }
+        var at = w.at
+        for r in 0..c {
+            let j = self.page.order[r] as usize & 63
+            let s = self.page.shape[j] as usize
+            var long = self.page.long[j] as i64
+            let (own, side) = if row { (self.quicks[s].w, self.quicks[s].h) } else { (self.quicks[s].h, self.quicks[s].w) }
+            if own.pull != 0 { long = pulled(long, own, w.level) }
+            let here = at
+            at += long + gap
+            let deep = if side.pull != 0 { within(side.least as i64, side.most as i64, w.deep) } else if row { self.page.deep[j] as i64 } else if self.quicks[s].marks & STEADY != 0 { self.quicks[s].natural } else { self.natural_of(s, NONE) }
+            let a = if w.across == Start { 0 } else { shift(w.across, w.deep - deep) }
+            let rect = if row { Rect { x: w.x + here, y: w.y + a, w: long, h: deep } } else { Rect { x: w.x + a, y: w.y + here, w: deep, h: long } }
+            if rect.y + rect.h <= from || rect.y >= to { continue }
+            let single = self.quicks[s].marks & SINGLE != 0
+            if !single { self.solve(s, NONE, rect.w, rect.h, 0) }
+            out.run(self.page.name[j] as usize, 1, rect, 0, 0, s, self.shapes[s].frames, if single { 1 } else { self.shapes[s].parts.len })
+        }
+        at
+    }
+
+    fn paint_run<P: Paint>(mut self, w: Walk, from: i64, to: i64, mut out: P) -> i64
+        needs Alloc
+    {
+        let n = w.batch as usize
+        let b = self.store.batches[n]
+        let q = self.briefs[b.shape as usize]
+        let own = along(q, b.row)
+        let side = along(q, !b.row)
+        let long = if b.bent && own.pull != 0 { pulled(b.long as i64, own, w.level) } else { b.long as i64 }
+        let deep = if side.pull != 0 { within(side.least as i64, side.most as i64, w.deep) } else if b.row { b.peak as i64 } else { self.natural_of(b.shape as usize, NONE) }
+        let step = long + b.gap as i64
+        let a = shift(w.across, w.deep - deep)
+        let count = b.count as i64
+        if b.row { if w.y + a + deep > from && w.y + a < to { self.paint_one(n, 0, b.name as usize, count as usize, Rect { x: w.x + w.at, y: w.y + a, w: long, h: deep }, step, 0, from, to, mut out) } } else {
+            let (f, t) = (from - w.y - w.at, to - w.y - w.at)
+            var (first, last) = (0i64, if long > f && 0 < t { count } else { 0 })
+            if step > 0 {
+                first = max(0, min(count, (f - long).div_floor(step) + 1))
+                last = max(first, min(count, (t + step - 1).div_floor(step)))
+            }
+            if last > first {
+                self.paint_one(n, 0, b.name as usize + first as usize, (last - first) as usize, Rect { x: w.x + a, y: w.y + w.at + first * step, w: deep, h: long }, 0, step, from, to, mut out)
+            }
+        }
+        w.at + step * count
+    }
+
+    fn paint_one<P: Paint>(mut self, n: usize, j: usize, name: usize, count: usize, r: Rect, dx: i64, dy: i64, from: i64, to: i64, mut out: P)
+        needs Alloc
+    {
+        let s = self.store.at(n, SHAPE, j) as usize
+        let link = self.store.at(n, LINK, j)
+        let q = self.briefs[s]
+        if !q.single { self.solve(s, link, r.w, r.h, self.tall_of(n, j)) }
+        out.run(name, count, r, dx, dy, s, self.shapes[s].frames, if q.single { 1 } else { self.shapes[s].parts.len })
+        if link == NONE || self.shapes[s].open == NO_PART { return }
+        let o = self.hole_of(s, link, r)
+        let l = self.look_of(s)
+        let near = q.near as i64
+        let (rw, rh) = (o.w - 2 * near, o.h - 2 * near)
+        let (long_room, deep_room) = if q.row { (rw, rh) } else { (rh, rw) }
+        let top = link as usize
+        var (level, all) = (0i64, 0i64)
+        if self.store.batches[top].bent {
+            let k = self.level(top, long_room, q.row)
+            level = k.0
+            all = k.1
+        } else if !q.start { all = self.extent(top) - q.gap as i64 }
+        self.walks.push(Walk { batch: link, rank: 0, at: shift(l.along, long_room - all), level: level, x: o.x + near, y: o.y + near, deep: deep_room, across: l.across, group: false })
+    }
+
+    pub fn hit(mut self, x: i64, y: i64) -> Option<(usize, usize)>
+        needs Alloc
+    {
+        self.begin()
+        if x < 0 || y < 0 || x >= self.width || y >= self.height { return None }
+        var (n, j, name) = (0usize, 0usize, 0usize)
+        var r = Rect { x: 0, y: 0, w: self.width, h: self.height }
+        loop {
+            let s = self.store.at(n, SHAPE, j) as usize
+            let link = self.store.at(n, LINK, j)
+            var part = 0usize
+            if !self.briefs[s].single {
+                self.solve(s, link, r.w, r.h, self.tall_of(n, j))
+                let f = self.shapes[s].frames
+                let parts = self.shapes[s].parts
+                var p = 1usize
+                while p < parts[part].end as usize {
+                    let (a, b) = (x - r.x - f.x[p], y - r.y - f.y[p])
+                    if a >= 0 && b >= 0 && a < f.w[p] && b < f.h[p] {
+                        part = p
+                        p += 1
+                    } else { p = parts[p].end as usize }
+                }
+            }
+            if link == NONE || self.shapes[s].open != part { return Some((name, part)) }
+            let o = self.hole_of(s, link, r)
+            let l = self.look_of(s)
+            let q = self.briefs[s]
+            let near = q.near as i64
+            let (rw, rh) = (o.w - 2 * near, o.h - 2 * near)
+            let (long_room, deep_room) = if q.row { (rw, rh) } else { (rh, rw) }
+            let top = link as usize
+            let bent = self.store.batches[top].bent
+            var (level, all) = (0i64, 0i64)
+            if bent {
+                let k = self.level(top, long_room, q.row)
+                level = k.0
+                all = k.1
+            } else if !q.start { all = self.extent(top) - q.gap as i64 }
+            var seek = (if q.row { x - o.x } else { y - o.y }) - near - shift(l.along, long_room - all)
+            if seek < 0 { return Some((name, part)) }
+            n = top
+            j = 0
+            loop {
+                let b = self.store.batches[n]
+                let c = b.count as usize
+                if c > FULL {
+                    let own = along(self.briefs[b.shape as usize], b.row)
+                    let step = (if bent && own.pull != 0 { pulled(b.long as i64, own, level) } else { b.long as i64 }) + b.gap as i64
+                    let i = if step > 0 { min(seek / step, c as i64 - 1) } else { c as i64 - 1 }
+                    seek -= i * step
+                    j = i as usize
+                    break
+                }
+                var i = 0usize
+                loop {
+                    j = self.store.slot(n, i)
+                    let long = if bent { self.stretched(n, j, level) } else { self.store.long(n, j) + b.gap as i64 }
+                    if i + 1 >= c || seek < long { break }
+                    seek -= long
+                    i += 1
+                }
+                if self.store.at(n, SHAPE, j) != GROUP { break }
+                n = self.store.at(n, LINK, j) as usize
+                j = 0
+            }
+            let b = self.store.batches[n]
+            let run = b.count as usize > FULL
+            let i = if run { 0 } else { j }
+            let k = self.store.at(n, SHAPE, i) as usize
+            let own = along(self.briefs[k], q.row)
+            let side = along(self.briefs[k], !q.row)
+            let long = if bent && own.pull != 0 { pulled(self.store.long(n, i), own, level) } else { self.store.long(n, i) }
+            let deep = if side.pull != 0 { within(side.least as i64, side.most as i64, deep_room) } else if q.row { self.store.at(n, DEEP, i) as i64 } else { self.natural_of(k, self.store.at(n, LINK, i)) }
+            let c = shift(l.across, deep_room - deep) + near
+            if seek >= long { return Some((name, part)) }
+            r = if q.row { Rect { x: x - seek, y: o.y + c, w: long, h: deep } } else { Rect { x: o.x + c, y: y - seek, w: deep, h: long } }
+            if x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h { return Some((name, part)) }
+            name = if run { b.name as usize + j } else { self.store.at(n, NAME, j) as usize }
+            j = i
+        }
+    }
+
+    fn stretched(self, n: usize, j: usize, level: i64) -> i64 {
+        let s = self.store.at(n, SHAPE, j)
+        if s == GROUP { return self.handed(self.store.at(n, LINK, j) as usize, level).0 }
+        self.store.batches[n].gap as i64 + pulled(self.store.long(n, j), along(self.briefs[s as usize], self.store.batches[n].row), level)
+    }
+
+    pub fn chain(self, name: usize)
+        needs Out
+    {
+        var (m, j) = self.locate(name)
+        loop {
+            let b = self.store.batches[m]
+            let e = self.store.entry(m, j)
+            Out.println("  name {e.name} batch {m} slot {j} of {b.count}, row {b.row} known {b.known} bent {b.bent} sum {b.sum} peak {b.peak} gap {b.gap} reach {b.low} {b.high} entry long {e.long} deep {e.deep} low {e.low} high {e.high} shape {e.shape} {self.briefs[e.shape as usize].kind:?} steady {self.briefs[e.shape as usize].steady}")
+            if b.owner == 0xffff_ffff { return }
+            m = (b.owner >> 6) as usize
+            j = (b.owner & 63) as usize
+        }
+    }
+
+    pub fn verify(mut self, n: usize)
+        needs Alloc
+    {
+        self.begin()
+        let b = self.store.batches[n]
+        let c = b.count as usize
+        if c == 0 { panic("empty {n}") }
+        if c > FULL {
+            if b.plan != 0 || b.link != NONE || b.sum != b.long as i64 * c as i64 { panic("run {n}") }
+            for i in 0..c { let (a, k) = self.locate(b.name as usize + i); if a != n || k != i { panic("name of run {n}") } }
+            return
+        }
+        var (sum, peak, low, high) = (0i64, 0u32, 0u32, MOST)
+        for r in 0..c {
+            let j = self.store.slot(n, r)
+            if self.store.rank(n, j) != r { panic("rank {n} {r}") }
+            let e = self.store.entry(n, j)
+            sum += e.long
+            peak = max(peak, e.deep)
+            low = max(low, e.low)
+            high = min(high, e.high)
+            let (a, k) = self.locate(e.name as usize)
+            if a != n || k != j { panic("name {e.name} of {n} {j} is at {a} {k}") }
+            if self.store.before(n, r) != sum - e.long { panic("before {n} {r}") }
+            let s = e.shape as usize
+            if s == 0 || self.shapes[s].open != NO_PART && e.link != NONE {
+                let l = e.link as usize
+                if self.store.batches[l].owner != ((n as u32) << 6) + j as u32 { panic("owner of {l}") }
+                if s == 0 {
+                    if self.store.batches[l].row != b.row || b.gap != 0 || self.store.batches[l].known != b.known { panic("group {l} in {n}") }
+                    if self.store.batches[l].bent && !b.bent { panic("bent {l} in {n}") }
+                } else if self.store.batches[l].row != self.briefs[s].row || self.leaf_gap(l) != self.briefs[s].gap { panic("list {l}") }
+                self.verify(l)
+            }
+            if n != 0 && s != 0 && along(self.briefs[s], b.row).pull != 0 && !b.bent { panic("not bent {n}") }
+            if b.row && self.natural_of(s, e.link) != e.long { panic("natural of {e.name}, entry {j} of {n}, shape {s}: {e.long}") }
+            if !b.row && b.known && self.natural_of(s, e.link) != e.deep as i64 { panic("natural of {e.name}, entry {j} of {n}, shape {s}: {e.deep}") }
+            if s == 0 {
+                let l = self.store.batches[e.link as usize]
+                if e.long != self.extent(e.link as usize) || (b.row || b.known) && e.deep != l.peak || e.low != l.low || e.high != l.high { panic("group {e.link} is not told in {n}") }
+                continue
+            }
+            let room = self.room_of(n)
+            let given = self.own_width(n, j, room)
+            let own = if b.row || n == 0 { given } else { room }
+            if !holds(e.low, e.high, own) { panic("{e.name} is offered {own}, not in {e.low} to {e.high}") }
+            let v = self.rise(s, e.link, b.row || n == 0, own, b.row || b.known)
+            if v.tall != (if b.row { e.deep as i64 } else { e.long }) { panic("height of {e.name}, entry {j} of {n}, shape {s}: {e.long} {e.deep}, now {v.tall}") }
+        }
+        if sum != b.sum || (b.row || b.known) && peak != b.peak || low != b.low || high != b.high { panic("totals of {n}: {sum} {b.sum}, {peak} {b.peak}, {low} {b.low}, {high} {b.high}") }
+    }
+}
+
+fn holds(low: u32, high: u32, v: i64) -> bool { (low == 0 || low as i64 <= v) && (high == MOST || v <= high as i64) }

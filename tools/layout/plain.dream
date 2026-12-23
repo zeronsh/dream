@@ -1,7 +1,7 @@
 use look.{Font, LIMIT, Look, Span, frame, is_line, shift, span, within}
 use solve.pulled
 
-pub struct Box { look: Look, kids: Vec<usize>, text: Option<u32>, up: usize, name: usize, part: usize }
+pub struct Box { look: Look, kids: Vec<usize>, text: Option<u32>, hole: usize, up: usize, name: usize, part: usize }
 
 pub struct Plain { all: Vec<Box>, w: Vec<i64>, h: Vec<i64>, x: Vec<i64>, y: Vec<i64>, nw: Vec<i64>, nh: Vec<i64> }
 
@@ -22,7 +22,7 @@ fn natural(mut p: Plain, b: usize, wide: bool, inside: i64) -> i64 {
 fn up<F: Font>(mut p: Plain, f: F, b: usize, wide: bool) {
     for i in 0..p.all[b].kids.len { up(mut p, f, p.all[b].kids[i], wide) }
     var inside = 0i64
-    if p.all[b].text is Some(t) { inside = if wide { f.wide(t) } else { f.tall(t, max(0, p.w[b] - frame(p.all[b].look))).tall } }
+    if p.all[b].text is Some(t) { inside = if wide { f.wide(t, p.all[b].hole) } else { f.tall(t, p.all[b].hole, max(0, p.w[b] - frame(p.all[b].look))).tall } }
     let v = natural(mut p, b, wide, inside)
     if wide { p.nw[b] = v } else { p.nh[b] = v }
 }

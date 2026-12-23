@@ -52,14 +52,34 @@ pub fn pulled(size: i64, s: Span, level: i64) -> i64 {
     within(s.least as i64, s.most as i64, size + s.pull as i64 * level)
 }
 
-fn handed(parts: [Part], wide: bool, natural: [i64], p: usize, level: i64) -> i64 {
-    var sum = 0i64
+fn handed(parts: [Part], wide: bool, natural: [i64], p: usize, level: i64) -> (i64, i64) {
+    var (sum, slope) = (0i64, 0i64)
     var q = p + 1
     while q < parts[p].end as usize {
-        sum += pulled(natural[q], span(parts[q].look, wide), level)
+        let s = span(parts[q].look, wide)
+        let v = pulled(natural[q], s, level)
+        sum += v
+        if v == natural[q] + s.pull as i64 * level { slope += s.pull as i64 }
         q = parts[q].end as usize
     }
-    sum
+    (sum, slope)
+}
+
+@inline
+pub fn aim(low: i64, high: i64, at: i64, spare: i64, slope: i64, turns: usize) -> i64 {
+    if slope <= 0 || turns > 8 { return low + (high - low) / 2 }
+    max(low + 1, min(high - 1, at + spare.div_floor(slope) + if low == at { 1 } else { 0 }))
+}
+
+fn leveled(parts: [Part], wide: bool, natural: [i64], p: usize, room: i64) -> i64 {
+    var (low, high, at, turns) = (-LIMIT, LIMIT + 1, 0i64, 0usize)
+    while low + 1 < high {
+        let (sum, slope) = handed(parts, wide, natural, p, at)
+        if sum <= room { low = at } else { high = at }
+        turns += 1
+        at = aim(low, high, at, room - sum, slope, turns)
+    }
+    low
 }
 
 pub fn grown(parts: [Part], wide: bool, natural: [i64], own: i64, mut size: [i64]) {
@@ -78,12 +98,7 @@ pub fn grown(parts: [Part], wide: bool, natural: [i64], own: i64, mut size: [i64
                 q = parts[q].end as usize
             }
             room -= (kids - 1) * l.gap as i64
-            var (low, high) = (-LIMIT, LIMIT + 1)
-            if pulls == 0 { high = low + 1 }
-            while low + 1 < high {
-                let mid = low + (high - low) / 2
-                if handed(parts, wide, natural, p, mid) <= room { low = mid } else { high = mid }
-            }
+            let low = if pulls == 0 { 0 } else { leveled(parts, wide, natural, p, room) }
             q = p + 1
             while q < end {
                 let s = span(parts[q].look, wide)

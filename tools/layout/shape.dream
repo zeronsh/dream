@@ -1,16 +1,21 @@
 use solve.{Frames, no_frames}
-use look.{FAR, Holds, Line, Look, Part, Span, always, frame, is_line, span, within}
+use look.{FAR, Holds, Line, Look, Part, Place, Span, always, frame, is_line, span, within}
 
 @derive(Clone)
-pub struct Hole { part: u32, own: Line, exact: bool }
+pub struct Hole { part: u32, own: Line, inner: Line, exact: bool }
 
 @derive(Eq, Clone, Debug)
 pub enum Kind { Rigid, Open, Words, Soft, Group }
 
+@derive(Clone)
 pub struct Brief {
     kind: Kind
     row: bool
     single: bool
+    start: bool
+    along: Place
+    across: Place
+    steady: bool
     gap: i32
     near: i32
     w: Span
@@ -29,6 +34,7 @@ pub struct Shape {
     open: usize
     texts: usize
     stiff: bool
+    steady: bool
     w: Span
     h: Span
     natural: Line
@@ -111,7 +117,7 @@ fn downward(parts: [Part], natural: [Line], fixed: [bool], hole: usize) -> Hole 
         }
         p = next
     }
-    Hole { part: hole as u32, own: own, exact: exact }
+    Hole { part: hole as u32, own: own, inner: own.then(Line { add: -frame(parts[hole].look), least: 0, most: FAR }), exact: exact }
 }
 
 pub fn a_shape(move parts: Vec<Part>) -> Shape
@@ -127,15 +133,21 @@ pub fn a_shape(move parts: Vec<Part>) -> Shape
             if first == NO_PART { first = p }
         }
     }
-    let count = texts + if open != NO_PART { 1 } else { 0 }
+    if open != NO_PART && texts != 0 { panic("a shape holds one list or texts") }
     let wide = upward(parts, true, first)
     let tall = upward(parts, false, first)
-    var fixed: Vec<bool> = []
-    for p in 0..parts.len {
+    var fixed: Vec<bool> = [false; parts.len]
+    var p = parts.len
+    while p > 0 {
+        p -= 1
         let s = span(parts[p].look, true)
-        var hollow = false
-        for q in p..parts[p].end as usize { if parts[q].holds != Nothing { hollow = true } }
-        fixed.push(!hollow || s.least == s.most)
+        var still = parts[p].holds == Nothing
+        var q = p + 1
+        while q < parts[p].end as usize {
+            if !fixed[q] { still = false }
+            q = parts[q].end as usize
+        }
+        fixed[p] = still || s.least == s.most
     }
     for p in 0..parts.len {
         if parts[p].holds != Nothing {
@@ -158,6 +170,7 @@ pub fn a_shape(move parts: Vec<Part>) -> Shape
         open: open,
         texts: texts,
         stiff: stiff,
+        steady: fixed[0] || texts <= 1 && wide[0].least == wide[0].most,
         w: span(l, true),
         h: span(l, false),
         natural: wide[0].clone(),
@@ -171,29 +184,53 @@ pub fn a_shape(move parts: Vec<Part>) -> Shape
 
 
 pub fn brief(s: Shape) -> Brief {
-    let kind = if s.texts == 0 && s.open == NO_PART { Kind.Rigid } else if !s.stiff || s.texts > 1 || s.texts == 1 && s.open != NO_PART { Soft } else if s.texts == 1 { Words } else { Open }
-    var inner = s.inner
-    if kind == Words {
-        let p = s.holes[0].part as usize
-        inner = s.holes[0].own.then(Line { add: -frame(s.parts[p].look), least: 0, most: FAR })
-    }
+    let kind = if s.texts == 0 && s.open == NO_PART { Kind.Rigid } else if !s.stiff { Soft } else if s.texts != 0 { Words } else { Open }
     let o = if s.open == NO_PART { s.parts[0].look } else { s.parts[s.open].look }
     Brief {
         kind: kind,
         row: s.row,
         single: s.parts.len == 1,
+        start: o.along == Start,
+        along: o.along,
+        across: o.across,
+        steady: s.steady,
         gap: s.gap as i32,
         near: o.margin + o.padding,
         w: s.w,
         h: s.h,
         natural: s.natural,
-        inner: inner,
+        inner: if kind == Words { s.holes[0].inner } else { s.inner },
         tall: s.tall
     }
 }
 
+pub const ROW: u32 = 1
+pub const START: u32 = 2
+pub const SINGLE: u32 = 4
+pub const OPEN: u32 = 8
+pub const FIRM: u32 = 16
+pub const NEAR: u32 = 32
+pub const LEAF: u32 = 64
+pub const STEADY: u32 = 128
+
+@derive(Clone)
+pub struct Quick { add: i64, least: i64, most: i64, natural: i64, gap: i32, near: i32, w: Span, h: Span, marks: u32 }
+
+pub fn quick(b: Brief) -> Quick {
+    var marks = 0u32
+    if b.row { marks |= ROW }
+    if b.start { marks |= START }
+    if b.single { marks |= SINGLE }
+    if b.kind == Open { marks |= OPEN }
+    if b.steady || b.w.pull != 0 { marks |= FIRM }
+    if b.across == Start { marks |= NEAR }
+    if b.kind == Rigid && b.single { marks |= LEAF }
+    if b.steady { marks |= STEADY }
+    Quick { add: b.tall.add, least: b.tall.least, most: b.tall.most, natural: b.natural.least, gap: b.gap, near: b.near, w: b.w, h: b.h, marks: marks }
+}
+
 pub fn a_group() -> Brief {
-    let any = Span { least: 0, most: 0x7fff_ffff, pull: 1 }
+    let any = Span { least: 0, most: 0x7fff_ffff, pull: 0 }
     let same = Line { add: 0, least: -FAR, most: FAR }
-    Brief { kind: Group, row: false, single: true, gap: 0, near: 0, w: any, h: Span { least: 0, most: 0x7fff_ffff, pull: 0 }, natural: same, inner: same, tall: same }
+    Brief { kind: Group, row: false, single: true, start: true, along: Start, across: Start, steady: false, gap: 0, near: 0, w: any, h: any, natural: same, inner: same, tall: same }
 }

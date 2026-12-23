@@ -1,4 +1,7 @@
-use layout.{FIRST, LAST, Layout, NONE}
+use layout.{AFTER, FIRST, INSIDE, LAST, LIST, Layout, Rect, SELF}
+use solve.Frames
+use store.NONE
+use read.Paint
 use look.{Holds, Look, Part, Place, Span}
 use plain.{Box, Plain, lay}
 use print.Print
@@ -56,7 +59,7 @@ fn parts(mut d: Dice, mut looks: Vec<Look>) -> Vec<Part>
     needs Alloc, Out
 {
     var out: Vec<Part> = []
-    let kind = d.below(6)
+    let kind = d.below(7)
     let l = looks[d.below(looks.len)]
     if kind <= 2 { out.push(Part { look: l, up: 0, end: 1, holds: List }) }
     if kind == 3 { out.push(Part { look: l, up: 0, end: 1, holds: Words }) }
@@ -68,10 +71,18 @@ fn parts(mut d: Dice, mut looks: Vec<Look>) -> Vec<Part>
         out.push(Part { look: looks[d.below(looks.len)], up: 0, end: 4, holds: Nothing })
         out.push(Part { look: looks[d.below(looks.len)], up: 2, end: 4, holds: if hole == 1 { Words } else if hole == 2 { List } else { Nothing } })
     }
+    if kind == 6 {
+        out.push(Part { look: l, up: 0, end: 6, holds: Nothing })
+        out.push(Part { look: looks[d.below(looks.len)], up: 0, end: 2, holds: Words })
+        out.push(Part { look: looks[d.below(looks.len)], up: 0, end: 5, holds: Nothing })
+        out.push(Part { look: looks[d.below(looks.len)], up: 2, end: 4, holds: Words })
+        out.push(Part { look: looks[d.below(looks.len)], up: 2, end: 5, holds: if d.below(2) == 0 { Words } else { Nothing } })
+        out.push(Part { look: looks[d.below(looks.len)], up: 0, end: 6, holds: Nothing })
+    }
     out
 }
 
-struct World { loud: bool,  layout: Layout<Print>, plain: Plain, open: Vec<usize>, looks: Vec<Look> }
+struct World { loud: bool, probe: usize, layout: Layout<Print>, plain: Plain, open: Vec<usize>, looks: Vec<Look> }
 
 fn alive(w: World) -> Vec<usize>
     needs Alloc, Out
@@ -110,10 +121,12 @@ fn add(mut w: World, mut d: Dice)
     let first = w.layout.add(w.plain.all[b].name, after, s, many, if has_text { text } else { NONE })
     for i in 0..many {
         let base = w.plain.all.len
+        var hole = 0usize
         for q in 0..ps.len {
             var kids: Vec<usize> = []
             for r in q + 1..ps.len { if ps[r].up as usize == q { kids.push(base + r) } }
-            w.plain.all.push(Box { look: ps[q].look, kids: move kids, text: if ps[q].holds == Words { Some(text) } else { None }, up: if q == 0 { b } else { base + ps[q].up as usize }, name: first + i, part: q })
+            w.plain.all.push(Box { look: ps[q].look, kids: move kids, text: if ps[q].holds == Words { Some(text) } else { None }, hole: hole, up: if q == 0 { b } else { base + ps[q].up as usize }, name: first + i, part: q })
+            if ps[q].holds == Words { hole += 1 }
             w.open.push(if ps[q].holds == List { 1 } else { 0 })
         }
         w.plain.all[b].kids.insert(at + i, base)
@@ -127,7 +140,6 @@ fn remove(mut w: World, mut d: Dice)
     let b = all[d.below(all.len)]
     if b == 0 || w.plain.all[b].part != 0 { return }
     if w.loud { Out.println("remove {b}") }
-    if w.loud { w.layout.chain(w.plain.all[b].name) }
     w.layout.remove(w.plain.all[b].name)
     let up = w.plain.all[b].up
     w.plain.all[up].kids.retain(|k| k != b)
@@ -140,17 +152,51 @@ fn style(mut w: World, mut d: Dice)
     let b = all[d.below(all.len)]
     let l = w.looks[d.below(w.looks.len)]
     let id = w.layout.look(l)
+    if w.loud { w.layout.chain(w.plain.all[b].name) }
     if w.loud { Out.println("style {b} part {w.plain.all[b].part} {l:?}") }
     w.layout.style(w.plain.all[b].name, w.plain.all[b].part, id)
     w.plain.all[b].look = l
 }
 
-fn compare(mut w: World, seed: u64, turn: usize)
+struct Seen { all: Map<(usize, usize), Rect>, twice: bool }
+
+impl Paint for Seen {
+    fn run(mut self, name: usize, count: usize, r: Rect, dx: i64, dy: i64, shape: usize, frames: Frames, parts: usize)
+        needs Alloc
+    {
+        for i in 0..count {
+            let (x, y) = (r.x + dx * i as i64, r.y + dy * i as i64)
+            for p in 0..parts {
+                let one = if p == 0 { Rect { x: x, y: y, w: r.w, h: r.h } } else { Rect { x: x + frames.x[p], y: y + frames.y[p], w: frames.w[p], h: frames.h[p] } }
+                if self.all.insert((name + i, p), one) is Some(_) { self.twice = true }
+            }
+        }
+    }
+}
+
+fn overlaps(p: Plain, b: usize, from: i64, to: i64) -> bool { p.y[b] + p.h[b] > from && p.y[b] < to }
+
+fn under(p: Plain, x: i64, y: i64) -> usize {
+    var b = 0usize
+    loop {
+        var next = b
+        for k in p.all[b].kids {
+            if next == b && x >= p.x[k] && y >= p.y[k] && x < p.x[k] + p.w[k] && y < p.y[k] + p.h[k] { next = k }
+        }
+        if next == b { return b }
+        b = next
+    }
+}
+
+fn compare(mut w: World, mut d: Dice, seed: u64, turn: usize)
     needs Alloc, Out
 {
     let (width, height) = (w.layout.width, w.layout.height)
+    let old = w.plain.all.len.min(w.plain.x.len)
+    let (x, y, wide, tall) = (w.plain.x.clone(), w.plain.y.clone(), w.plain.w.clone(), w.plain.h.clone())
     lay(mut w.plain, w.layout.font, width, height)
-    for b in alive(w) {
+    let all = alive(w)
+    for b in all {
         let (name, part) = (w.plain.all[b].name, w.plain.all[b].part)
         let r = w.layout.frame(name, part)
         let p = w.plain
@@ -158,9 +204,91 @@ fn compare(mut w: World, seed: u64, turn: usize)
             panic("seed {seed} turn {turn} box {b} name {name}.{part}: {r.x} {r.y} {r.w} {r.h}, plain {p.x[b]} {p.y[b]} {p.w[b]} {p.h[b]}")
         }
     }
+    let (from, to) = if turn & 1 == 0 { (-1000000000000, 1000000000000) } else { let f = d.below(400) as i64; (f, f + d.below(300) as i64) }
+    var seen = Seen { all: Map.new(), twice: false }
+    w.layout.paint(from, to, mut seen)
+    if seen.twice { panic("painted twice") }
+    var hidden: Vec<bool> = [false; w.plain.all.len]
+    var count = 0usize
+    for b in all {
+        let q = w.plain.all[b]
+        if b != 0 && (hidden[q.up] || q.part == 0 && !overlaps(w.plain, b, from, to)) { hidden[b] = true; continue }
+        let p = w.plain
+        count += 1
+        let got = seen.all.get((q.name, q.part)) else { panic("box {b} name {q.name}.{q.part} is not painted from {from} to {to}: {p.y[b]} {p.h[b]}") }
+        if got.x != p.x[b] || got.y != p.y[b] || got.w != p.w[b] || got.h != p.h[b] { panic("painted {b} name {q.name}.{q.part} at {got.x} {got.y} {got.w} {got.h}, plain {p.x[b]} {p.y[b]} {p.w[b]} {p.h[b]}") }
+    }
+    if count != seen.all.len { panic("painted {seen.all.len}, seen {count}") }
+    for _ in 0..20 {
+        let b = all[d.below(all.len)]
+        let (hx, hy) = (w.plain.x[b] + d.below(20) as i64, w.plain.y[b] + d.below(20) as i64)
+        let found = w.layout.hit(hx, hy)
+        let inside = hx >= 0 && hy >= 0 && hx < width && hy < height
+        if found is Some((name, part)) {
+            let k = under(w.plain, hx, hy)
+            if !inside || w.plain.all[k].name != name || w.plain.all[k].part != part { panic("under {hx} {hy} is {name}.{part}, plain {w.plain.all[k].name}.{w.plain.all[k].part}") }
+        } else if inside { panic("nothing under {hx} {hy}") }
+    }
+    if !w.layout.lost && turn > 0 { heard(w, all, old, x, y, wide, tall) }
 }
 
-fn play(seed: u64, turns: usize, loud: bool)
+fn heard(w: World, all: [usize], old: usize, x: [i64], y: [i64], wide: [i64], tall: [i64])
+    needs Alloc
+{
+    let p = w.plain
+    var told: Vec<u32> = [0; p.all.len]
+    var at: Map<usize, usize> = Map.new()
+    for b in all { if p.all[b].part == 0 { at.insert(p.all[b].name, b) } }
+    for c in w.layout.told { if at.get(c.name as usize) is Some(b) { told[b] |= 1 << c.what } }
+    var below: Vec<bool> = [false; p.all.len]
+    var self_told: Vec<bool> = [false; p.all.len]
+    for b in all {
+        let q = p.all[b]
+        if q.part == 0 {
+            self_told[b] = told[b] != 0
+            below[b] = told[b] >> INSIDE & 1 != 0 || b != 0 && below[q.up]
+        } else {
+            below[b] = below[q.up]
+            self_told[b] = self_told[q.up]
+        }
+    }
+    for b in all {
+        var after = false
+        for k in p.all[b].kids {
+            if p.all[k].part != 0 { continue }
+            var e = b
+            while p.all[e].part != 0 { e = p.all[e].up }
+            let covered = after || below[k] || self_told[k] || told[e] >> LIST & 1 != 0
+            if told[k] >> AFTER & 1 != 0 { after = true }
+            if k < old && !covered && (p.x[k] - p.x[b] != x[k] - x[b] || p.y[k] - p.y[b] != y[k] - y[b] || p.w[k] != wide[k] || p.h[k] != tall[k]) {
+                panic("nobody told of {k} name {p.all[k].name} in {b} name {p.all[b].name}: was {x[k] - x[b]} {y[k] - y[b]} {wide[k]} {tall[k]}, is {p.x[k] - p.x[b]} {p.y[k] - p.y[b]} {p.w[k]} {p.h[k]}")
+            }
+        }
+        if p.all[b].part != 0 && b < old {
+            var e = b
+            while p.all[e].part != 0 { e = p.all[e].up }
+            if !below[b] && !self_told[b] && (p.x[b] - p.x[e] != x[b] - x[e] || p.y[b] - p.y[e] != y[b] - y[e] || p.w[b] != wide[b] || p.h[b] != tall[b]) { panic("nobody told of part {b} name {p.all[b].name}.{p.all[b].part}") }
+        }
+    }
+}
+
+fn thin_out(mut w: World, mut d: Dice)
+    needs Alloc, Out
+{
+    let all = alive(w)
+    var b = all[d.below(all.len)]
+    for k in all { if w.plain.all[k].kids.len > w.plain.all[b].kids.len { b = k } }
+    let part = 1 + d.below(5)
+    let kids = w.plain.all[b].kids.clone()
+    if w.loud { Out.println("thin out {b} by {part} of 6") }
+    for k in kids {
+        if w.plain.all[k].part != 0 || d.below(6) >= part { continue }
+        w.layout.remove(w.plain.all[k].name)
+        w.plain.all[b].kids.retain(|q| q != k)
+    }
+}
+
+fn play(seed: u64, turns: usize, loud: bool, probe: usize)
     needs Alloc, Out
 {
     var d = Dice { state: seed }
@@ -170,21 +298,25 @@ fn play(seed: u64, turns: usize, loud: bool)
     let root = [Part { look: looks[0], up: 0, end: 1, holds: List }]
     var w = World {
         loud: loud,
+        probe: probe,
         layout: Layout.new(move print, root, 400, 300),
-        plain: Plain { all: [Box { look: looks[0], kids: [], text: None, up: 0, name: 0, part: 0 }], w: [], h: [], x: [], y: [], nw: [], nh: [] },
+        plain: Plain { all: [Box { look: looks[0], kids: [], text: None, hole: 0, up: 0, name: 0, part: 0 }], w: [], h: [], x: [], y: [], nw: [], nh: [] },
         open: [1],
         looks: move looks
     }
     for turn in 0..turns {
-        match d.below(10) {
+        match d.below(11) {
             0 | 1 | 2 | 3 => add(mut w, mut d)
             4 | 5 => remove(mut w, mut d)
             6 | 7 | 8 => style(mut w, mut d)
+            9 => thin_out(mut w, mut d)
             _ => { let (a, b) = (d.size(1000) as i64, d.size(1000) as i64); if loud { Out.println("resize {a} {b}") }; w.layout.resize(a, b) }
         }
         if loud { Out.println("turn {turn}") }
+        if loud && w.probe != 0 && w.probe >> 4 < w.layout.store.names.dir.len { w.layout.chain(w.probe) }
         w.layout.verify(0)
-        compare(mut w, seed, turn)
+        compare(mut w, mut d, seed, turn)
+        w.layout.heard()
     }
 }
 
@@ -194,6 +326,6 @@ fn main(args: [str])
     let from = (args.at(1) else { "1" }).to_u64() else { 1 }
     let to = (args.at(2) else { "50" }).to_u64() else { 50 }
     let turns = (args.at(3) else { "30" }).to_usize() else { 30 }
-    for seed in from..to { Out.println("s{seed}"); play(seed, turns, args.at(4) is Some(_)) }
+    for seed in from..to { Out.println("s{seed}"); play(seed, turns, args.at(4) is Some(_), (args.at(5) else { "0" }).to_usize() else { 0 }) }
     Out.println("right")
 }
