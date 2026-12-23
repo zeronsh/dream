@@ -10,7 +10,7 @@ use std.vec.Vec
 
 const WINDOW: usize = 32768
 const ROOM: usize = 131072
-const SLACK: usize = 320
+const SLACK: usize = 576
 const TURN: usize = 32
 const USUAL_RATIO: usize = 32
 const LITERAL_BITS: u32 = 11
@@ -141,15 +141,15 @@ fn shape_of(symbol: usize, far: bool) -> u32 {
     (LENGTH_BASE[symbol - 257] as u32) << 16 | LENGTH_EXTRA[symbol - 257] as u32
 }
 
-fn shapes() -> [u32; 352] {
-    var all = [0u32; 352]
+fn shapes() -> [u32; 512] {
+    var all = [0u32; 512]
     for i in 0..288usize { all[i] = shape_of(i, false) }
     for i in 0..32usize { all[288 + i] = shape_of(i, true) }
     for i in 0..32usize { all[320 + i] = (i as u32) << 16 }
     all
 }
 
-const SHAPES: [u32; 352] = comptime shapes()
+const SHAPES: [u32; 512] = comptime shapes()
 const LITERALS: usize = 0
 const DISTANCES: usize = 288
 const LENGTHS: usize = 320
@@ -185,15 +185,15 @@ fn build(lengths: [u8], mut table: [u32], first: u32, kind: usize)
         if kind == LENGTHS || used > 1 || used != counts[1] as u32 { fail BadCode }
         table[..size].fill(SPECIAL)
         if lengths.find(1) is Some(symbol) {
-            let entry = entry_of(SHAPES[(kind + symbol) % 352], 1)
+            let entry = entry_of(SHAPES[(kind + symbol) & 511], 1)
             for i in 0..size / 2 { table[2 * i] = entry }
         }
         return
     }
-    var sorted = [0u16; 288]
+    var sorted = [0u16; 512]
     for (symbol, len) in lengths.iter().enumerate() {
         let slot = (len & 15) as usize
-        sorted[next[slot] as usize % 288] = symbol as u16
+        sorted[next[slot] as usize & 511] = symbol as u16
         next[slot] +%= 1
     }
     var place = counts[0] as usize
@@ -207,7 +207,7 @@ fn build(lengths: [u8], mut table: [u32], first: u32, kind: usize)
             filled *= 2
         }
         for _ in 0..counts[(len & 15) as usize] {
-            let shape = SHAPES[(kind + sorted[place % 288] as usize) % 352]
+            let shape = SHAPES[(kind + sorted[place & 511] as usize) & 511]
             let entry = entry_of(shape, len)
             table[code as usize & (size - 1)] = entry
             if entry & LITERAL != 0 && singles < 256 {
@@ -237,7 +237,7 @@ fn build(lengths: [u8], mut table: [u32], first: u32, kind: usize)
                 if free > table.len { fail BadCode }
                 table[root as usize] = (start as u32) << 16 | extra << 8 | SPECIAL | LONGER
             }
-            let entry = entry_of(SHAPES[(kind + sorted[place % 288] as usize) % 352], len)
+            let entry = entry_of(SHAPES[(kind + sorted[place & 511] as usize) & 511], len)
             var at = start + (code >> first) as usize
             while at < free {
                 table[at] = entry
@@ -413,10 +413,10 @@ fn swiftly(mut out: [u8], mut end: usize, data: [u8], mut bits: Bits, tables: [u
                     to += (entry >> 8 & 3) as usize
                     held >>= entry & 63
                     count -%= entry
+                    entry = tables[(held & 2047) as usize]
                     held |= data.read<u64>(at) << (count & 63)
                     at += 7 - (count >> 3 & 7) as usize
                     count |= 56
-                    entry = tables[(held & 2047) as usize]
                     continue
                 }
             }
@@ -430,10 +430,10 @@ fn swiftly(mut out: [u8], mut end: usize, data: [u8], mut bits: Bits, tables: [u
                     to += 1
                     held >>= entry & 63
                     count -%= entry
+                    entry = tables[(held & 2047) as usize]
                     held |= data.read<u64>(at) << (count & 63)
                     at += 7 - (count >> 3 & 7) as usize
                     count |= 56
-                    entry = tables[(held & 2047) as usize]
                     continue
                 }
             }
@@ -442,7 +442,7 @@ fn swiftly(mut out: [u8], mut end: usize, data: [u8], mut bits: Bits, tables: [u
         let len = (entry >> 16) as usize + ((held & low_bits(entry)) >> (entry >> 8 & 63)) as usize
         held >>= entry & 63
         count -%= entry
-        if count & 63 < 28 {
+        if (count as u8) < 32 {
             held |= data.read<u64>(at) << (count & 63)
             at += 7 - (count >> 3 & 7) as usize
             count |= 56
@@ -450,6 +450,11 @@ fn swiftly(mut out: [u8], mut end: usize, data: [u8], mut bits: Bits, tables: [u
         var place = tables[LITERAL_SLOTS + (held & 255) as usize]
         if place & (LONGER | SPECIAL) != 0 {
             if place & LONGER != 0 {
+                if (count as u8) < 39 {
+                    held |= data.read<u64>(at) << (count & 63)
+                    at += 7 - (count >> 3 & 7) as usize
+                    count |= 56
+                }
                 let more = held >> 8 & low_bits(place >> 8 & 15)
                 place = tables[LITERAL_SLOTS +
                     (((place >> 16) as usize + more as usize) & (DISTANCE_SLOTS - 1))]
@@ -463,16 +468,16 @@ fn swiftly(mut out: [u8], mut end: usize, data: [u8], mut bits: Bits, tables: [u
             (place >> 16) as usize + ((held & low_bits(place)) >> (place >> 8 & 63)) as usize
         held >>= place & 63
         count -%= place
+        entry = tables[(held & 2047) as usize]
         held |= data.read<u64>(at) << (count & 63)
         at += 7 - (count >> 3 & 7) as usize
         count |= 56
-        entry = tables[(held & 2047) as usize]
-        if distance -% 1 >= to {
+        if distance == 0 || distance > to {
             end = to
             fail BadDistance
         }
-        copy_back(mut out, to, distance, min(len, 258))
-        to += min(len, 258)
+        copy_back(mut out, to, distance, len & 511)
+        to += len & 511
     }
     bits = Bits { at, held: held & low_bits(count), count: count & 63 }
     end = to
