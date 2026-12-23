@@ -162,7 +162,7 @@ impl State {
         let Results { checked, found, left_out, borrows, proofs, lowered } = results;
         let (more, missed) = checked.looked_into();
         let macros = Macros { looked_into: [&expanded.looked_into[..], more].concat(), missed: expanded.missed || missed, read: expanded.looked_up, ..Macros::default() };
-        loaded.sources.package.forget_contents();
+        loaded.sources.packages.forget_contents();
         let took = now().saturating_sub(began);
         let is_broken = matches!(lowered, Lowered::Nothing);
         State { loaded, checked, first_file, names, macros, outlines: vec![], found, left_out, unfinished: vec![], borrows, proofs, lowered, began, took, edited: Edited::default(), is_broken, ranks: vec![], roots, given, read }

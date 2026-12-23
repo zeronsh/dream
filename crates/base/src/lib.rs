@@ -14,6 +14,7 @@ pub mod kept;
 mod lock;
 pub mod map;
 pub mod package;
+pub mod packages;
 pub mod packed;
 pub mod par;
 pub mod sha256;

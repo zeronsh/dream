@@ -1,6 +1,9 @@
 use dream_ast::{Ast, ItemId, ItemKind, UseTree};
 use crate::analysis::Texts;
 use crate::library::cache_directory;
+use crate::packages::{self, Access};
+use dream_base::content::Kept;
+use dream_base::packages::{Member, Packages, Place, Reach};
 use dream_base::source::MADE;
 use dream_base::par::{par_map, par_map_large};
 use dream_base::{Diag, FileId, FxHashSet, List, SourceMap, StableHasher};
@@ -62,6 +65,8 @@ pub struct Loader {
     prebuilt: bool,
     requested: FxHashSet<String>,
     texts: Texts,
+    access: Option<Access>,
+    pub whole_packages: bool,
 }
 
 pub struct Found {
@@ -109,7 +114,14 @@ pub fn package_of(modules_root: &Path) -> &Path {
 
 impl Loader {
     pub fn new(root: &Path, std_override: Option<PathBuf>, loaded: Loaded) -> Loader {
-        Loader { root: root.into(), std_override, prebuilt: !loaded.asts.is_empty(), requested: Default::default(), texts: Texts::default(), loaded }
+        Loader { root: root.into(), std_override, prebuilt: !loaded.asts.is_empty(), requested: Default::default(), texts: Texts::default(), access: None, whole_packages: false, loaded }
+    }
+    pub fn with_packages(self, access: Access) -> Loader {
+        Loader { access: Some(access), ..self }
+    }
+    pub fn with_opened(mut self, packages: Arc<Packages>) -> Loader {
+        self.loaded.sources.packages = packages;
+        self
     }
     pub fn with_texts(self, texts: Texts) -> Loader {
         Loader { texts, ..self }
@@ -130,13 +142,21 @@ impl Loader {
 
     pub fn load_texts(&mut self, files: Vec<(PathBuf, String, Arc<str>)>, modules: &[String]) -> Result<(), String> {
         let texts = self.texts.iter().map(|(p, t)| (p.clone(), t.clone()));
-        self.loaded.sources.package = Arc::new(Package::new(package_of(&self.root), texts));
+        let folder = package_of(&self.root);
+        let own = Package::new(folder, texts);
+        self.loaded.sources.packages = Arc::new(match self.access {
+            Some(access) => packages::open(folder, &self.root, own, access)?.with_tests(self.whole_packages),
+            None => Packages::new(own, String::new(), vec![], vec![], vec![]),
+        });
         let mut found = vec![];
         for (path, module, text) in files {
             self.requested.insert(module.clone());
             found.push((module, Found { path, text }));
         }
         let mut wanted: Vec<Vec<String>> = modules.iter().map(|m| split(m)).collect();
+        if self.whole_packages {
+            wanted.extend(self.loaded.sources.packages.members.iter().flat_map(Member::modules).map(|m| split(&m)));
+        }
         if !self.prebuilt {
             wanted.push(split(PRELUDE));
         }
@@ -162,6 +182,13 @@ impl Loader {
         let mut proofs = vec![];
         for (module, f) in found.iter() {
             let embedded = self.std_override.is_none() && module.starts_with("std.");
+            if let Some(kept) = self.loaded.sources.packages.member_of(module).and_then(|m| m.kept()) {
+                let within = f.path.strip_prefix(kept.path("")).ok().and_then(|p| p.to_str()).and_then(|p| p.strip_suffix(".dream")).filter(|n| !n.contains(".proof"));
+                if let Some(proof) = within.map(|n| format!("{n}{}", dream_sema::PROOF_FILE)).filter(|p| kept.listing.0.contains_key(p)) {
+                    proofs.push((format!("{module}{}", dream_sema::PROOF), Found { path: kept.path(&proof), text: text_of(kept, &proof)? }));
+                }
+                continue;
+            }
             let Some(name) = f.path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".dream")).filter(|n| !embedded && !n.contains(".proof")) else { continue };
             let path = f.path.with_file_name(format!("{name}{}", dream_sema::PROOF_FILE));
             let state = FileState::of(&path);
@@ -178,27 +205,38 @@ impl Loader {
     fn find(&mut self, wanted: &[Vec<String>]) -> Result<Vec<(String, Found)>, String> {
         let (root, prebuilt, texts) = (&self.root, self.prebuilt, &self.texts);
         let std_override = self.std_override.as_deref();
+        let packages = &self.loaded.sources.packages;
         let results = par_map(wanted.len(), 4, |i| {
             let mut stamps = vec![];
             let mut segments = &wanted[i][..];
             while !segments.is_empty() {
-                let is_std = segments[0] == "std";
+                let module = segments.join(".");
+                let (is_std, shorter) = (segments[0] == "std", &segments[..segments.len() - 1]);
                 if is_std && prebuilt {
                     break;
                 }
-                let module = segments.join(".");
-                let path = match (is_std, std_override) {
-                    (true, None) => match embedded(&module) {
-                        Some(m) => return (stamps, Lookup::Module(module, Found { path: m.path.into(), text: m.text.into() })),
-                        None => {
-                            segments = &segments[..segments.len() - 1];
-                            continue;
+                let member = if is_std { None } else { packages.member_of(&segments[0]) };
+                let path = match (member.map(|m| m.place_of(&module)), std_override) {
+                    (Some(Place::Loose(path)), _) => path,
+                    (Some(Place::Kept(path, within)), _) => {
+                        let kept = member.and_then(Member::kept).filter(|k| k.listing.0.contains_key(&within));
+                        if let Some(kept) = kept {
+                            let lookup = text_of(kept, &within).map_or_else(Lookup::Failed, |text| Lookup::Module(module, Found { path, text }));
+                            return (stamps, lookup);
                         }
-                    },
-                    (true, Some(dir)) => dir.join(segments[1..].join("/")),
-                    (false, _) => root.join(segments.join("/")),
+                        segments = shorter;
+                        continue;
+                    }
+                    (None, None) if is_std => {
+                        if let Some(m) = embedded(&module) {
+                            return (stamps, Lookup::Module(module, Found { path: m.path.into(), text: m.text.into() }));
+                        }
+                        segments = shorter;
+                        continue;
+                    }
+                    (None, Some(place)) if is_std => place.join(segments[1..].join("/")).with_added_extension("dream"),
+                    (None, _) => root.join(segments.join("/")).with_added_extension("dream"),
                 };
-                let path = path.with_added_extension("dream");
                 let stamp = Stamp::of(&path);
                 let is_file = stamp.is_file();
                 stamps.push(stamp);
@@ -209,7 +247,7 @@ impl Loader {
                     };
                     return (stamps, lookup);
                 }
-                segments = &segments[..segments.len() - 1];
+                segments = shorter;
             }
             (stamps, Lookup::Absent)
         });
@@ -237,7 +275,7 @@ impl Loader {
             let (mut ast, diags) = dream_parse::parse_file(id, file);
             let paths = imports(&ast, &ast.root);
             ast.speaks_c &= !file.module.starts_with("std.");
-            (ast, diags, paths)
+            (ast, diags, reached(&sources.packages, &file.module, paths))
         });
         let mut all = vec![];
         for (ast, diags, paths) in parsed {
@@ -248,10 +286,9 @@ impl Loader {
         self.missing(all)
     }
 
-    fn missing(&self, paths: Vec<Vec<&'static str>>) -> Vec<Vec<String>> {
+    fn missing(&self, paths: Vec<Vec<String>>) -> Vec<Vec<String>> {
         let mut seen = FxHashSet::default();
-        let all = paths.into_iter().map(|path| path.into_iter().map(str::to_owned).collect::<Vec<String>>());
-        all.filter(|path| seen.insert(path.clone()) && !self.requested.contains(&path.join("."))).collect()
+        paths.into_iter().filter(|path| seen.insert(path.clone()) && !self.requested.contains(&path.join("."))).collect()
     }
 
     pub fn follow_again(&mut self, files: Vec<(String, Found)>, mut imports_of: impl FnMut(&str, &Found) -> Option<Vec<Vec<&'static str>>>) -> Option<Vec<(String, Found)>> {
@@ -260,7 +297,7 @@ impl Loader {
         let (mut found, mut all) = (files, vec![]);
         self.add_proofs(&mut found).ok()?;
         while !found.is_empty() {
-            let paths: Option<Vec<_>> = found.iter().map(|(module, f)| imports_of(module, f)).collect();
+            let paths: Option<Vec<_>> = found.iter().map(|(module, f)| Some(reached(&self.loaded.sources.packages, module, imports_of(module, f)?))).collect();
             all.append(&mut found);
             let wanted = self.missing(paths?.concat());
             found = self.find(&wanted).ok()?;
@@ -268,6 +305,19 @@ impl Loader {
         }
         Some(all)
     }
+}
+
+fn text_of(kept: &Kept, within: &str) -> Result<Arc<str>, String> {
+    let bytes = kept.read(within)?.unwrap_or_default();
+    String::from_utf8(bytes).map(Into::into).map_err(|_| format!("cannot read {}: it is not UTF-8", kept.path(within).display()))
+}
+
+fn reached(packages: &Packages, from: &str, paths: Vec<Vec<&'static str>>) -> Vec<Vec<String>> {
+    let to = |path: Vec<&'static str>| match packages.reach(from, path[0]) {
+        Reach::Module(first) => Some(std::iter::once(first).chain(path[1..].iter().copied()).map(str::to_owned).collect()),
+        _ => None,
+    };
+    paths.into_iter().filter_map(to).collect()
 }
 
 pub fn imports(ast: &Ast, items: &[ItemId]) -> Vec<Vec<&'static str>> {

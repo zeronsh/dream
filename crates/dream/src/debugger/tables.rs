@@ -83,7 +83,7 @@ impl Tables {
         let store = project.cache_directory(o).zip(dream_store::compiler_identity()).map(|(d, id)| Store::open(d.join("store"), id));
         let library = if project.reads_std(o) { Library::default() } else { Library::std().ok()? };
         let names = Box::leak(Box::new(library.names));
-        let mut loader = Loader::new(&project.modules_root, project.std.clone(), library.loaded);
+        let mut loader = Loader::new(&project.modules_root, project.std.clone(), library.loaded).with_packages(o.access());
         loader.load(&files, &[]).ok()?;
         let loaded = Box::leak(Box::new(loader.loaded));
         dream_expand::expand_with(&mut loaded.asts, &mut loaded.sources, names, Default::default());

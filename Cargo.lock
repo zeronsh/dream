@@ -22,6 +22,7 @@ dependencies = [
  "dream-lower",
  "dream-obj",
  "dream-opt",
+ "dream-package",
  "dream-parse",
  "dream-prove",
  "dream-sema",

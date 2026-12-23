@@ -215,6 +215,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return Self::unit();
         }
         let mut ops = self.arguments(args);
+        if self.reads_a_package(def) {
+            let is_written = matches!(self.kind(args[0].value), ExprKind::Str(_));
+            let at = if is_written { self.body().exprs[args[0].value].span } else { self.b.span };
+            let ends = [at.lo, at.hi].map(|end| self.b.iconst(dream_ir::Type::I32, end as i64));
+            ops[1].place = Place::Val(Vals::of(&ends));
+        }
         let aside = self.frames[self.fr].states;
         if aside {
             self.runs_code(true);
@@ -231,6 +237,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.runs_code(false);
         }
         r
+    }
+    fn reads_a_package(&self, def: DefId) -> bool {
+        self.cx.p.is_std(def) && self.cx.p.sig(def).flavor == FnFlavor::Comptime && self.cx.p.path(def).starts_with("std.package.Package.")
     }
     pub fn hook(&mut self, def: DefId, ops: Vec<Operand>) {
         let unit = self.lay(Ty::UNIT);

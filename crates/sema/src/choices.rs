@@ -2,6 +2,7 @@ use crate::cx::{Cx, MODULE, Names, ScopeId, TY, VAL, VARIANT};
 use crate::types::TyEnv;
 use crate::uses::{Meaning, Uses};
 use dream_ast::Ident;
+use dream_base::packages::Reach;
 use dream_base::{FxHashSet, Symbol};
 use dream_thir::DefId;
 use std::sync::Mutex;
@@ -98,8 +99,12 @@ impl Cx<'_> {
         let visible = |n: &Names| if home == module { *n } else { n.only_exported() };
         names.iter().filter_map(|(k, n)| self.choice(home, *k, visible(n), ns, HERE)).collect()
     }
-    pub fn root_modules(&self) -> Vec<Choice> {
-        self.modules.iter().filter(|(n, _)| !n.as_str().contains('.')).map(|(n, d)| Choice::of(*n, Meaning::Def(*d), HERE)).collect()
+    pub fn root_modules(&self, home: DefId) -> Vec<Choice> {
+        let known = |n: Symbol| match self.reach(home, n) {
+            Reach::Module(global) => self.modules.get(&Symbol::intern(global)),
+            _ => None,
+        };
+        self.first_names(home).into_iter().filter_map(|n| Some(Choice::of(n, Meaning::Def(*known(n)?), HERE))).collect()
     }
 
     pub fn offer_types(&self, env: TyEnv) {

@@ -1,3 +1,4 @@
+use crate::packages::Access;
 use dream_cpu::{Cpu, CpuName};
 use dream_obj::{Os, Target};
 use dream_base::Symbol;
@@ -40,10 +41,30 @@ With `--search` it finds what matches the words best. Example: `dream api --sear
     Query "query" "definition, type, uses, callers and why a function needs or fails" "NAME.. | FILE:LINE[:COLUMN].. [FILE]"
 "NAME is a function, type, `Type.method` or variable of the program. Lists are cut at 20 lines unless `--all` is given.
 `--json` gives the same as JSON.",
-    Trust "trust" "count what trusted code states about memory and what of it is proven" "[MODULE..] [FILE]"
+    New "new" "start a program or a package" "[--package] NAME"
+"Creates the folder NAME with a small program, or with `--package` a package that programs can share: its description
+`dream.toml` (name, version, the packages it uses) and its first module `src/NAME.dream`.",
+    Add "add" "use a package in this program" "NAME | FOLDER | ADDRESS [--commit=TAG] [--folder=DIR] [--accept]"
+"Writes the package into `dream.toml`, fetches it and shows what it may do. NAME is a package that comes with the compiler,
+FOLDER one on this machine, ADDRESS a git repository: `dream add https://example.com/json`. It takes the newest version,
+or the one that `--commit` names (a tag, a branch or a commit). `--folder` is for a package inside of a repository.
+A package that has trusted modules, calls C, assumes something or needs services of the system is built only after you
+accepted that: with `--accept`, or later with `dream trust --accept NAME`. `dream.lock` holds the exact content.",
+    Remove "remove" "no longer use a package" "NAME.."
+"Takes the packages out of `dream.toml` and `dream.lock`.",
+    Update "update" "take newer versions of packages" "[NAME..] [--commit=TAG] [--accept]"
+"Without NAME it is about all packages. It takes the newest version that does not break programs: 1.4.0 after 1.2.0, but
+not 2.0.0, which `--commit=v2.0.0` takes. What a new version may do beyond the old one is shown and has to be accepted.",
+    Compare "compare" "say what a new version of a package breaks, and its number" "[OLD [NEW]]"
+"OLD and NEW are folders, or tags and commits of the repository around the package. Without NEW it is the folder here,
+without OLD the newest tag that is a version. It compares what other code can use: names, types, contracts, services,
+errors, traits. The exit code is 1 while the number in `dream.toml` promises more than the changes keep.",
+    Trust "trust" "count what trusted code states about memory and what of it is proven" "[MODULE.. | PACKAGE..] [--accept] [FILE]"
 "Code in `@trusted` modules works with addresses. What it needs of them is stated and most of it is proven.
 `open` is what nobody proved and somebody has to read; `outside` counts the functions of the system or of C whose
-promises are believed. With MODULE it lists both. Without a program it is about std.",
+promises are believed. With MODULE it lists both. Without a program it is about std.
+For a program with packages it shows what each of them may do. With `--accept` that is written into `dream.lock`;
+a package that wants more than was accepted is not built.",
     Guide "guide" "learn the language: a short reference of all of it, or one topic" "[TOPIC | all]"
 "Everything it shows is compiled by the tests of this compiler. `dream guide` lists the topics.",
     Explain "explain" "tell more about an error code" "[CODE]"
@@ -173,6 +194,11 @@ pub struct Options {
     pub validate: bool,
     pub accept_assume: bool,
     pub no_assume: Option<Vec<String>>,
+    pub locked: bool,
+    pub accept: bool,
+    pub of_packages: bool,
+    pub commit: Option<String>,
+    pub folder: Option<String>,
     pub check_only: bool,
     pub words: Vec<String>,
     pub search: bool,
@@ -240,6 +266,7 @@ const MORE_OPTIONS: &str = "more options:
   --all             for `check`: also report errors in unused parts of std
   --accept-assume   record every `assume` of the program in `dream.assume`
   --no-assume[=MODULE,..]   refuse what is assumed and not proven, in the whole program or in these modules and folders
+  --locked          for packages: `dream.lock` must fit to `dream.toml` as it is, nothing is fetched and nothing written
   --check-proofs    let a second, independent checker verify every proof
   --check-facts     test at run time everything that was proven (with -O: before optimizing)
   --count-checks    for `run`: count how often each remaining check runs
@@ -286,6 +313,9 @@ fn take_trace(rest: &[OsString], o: &mut Options) -> Result<usize, String> {
 }
 
 impl Options {
+    pub fn access(&self) -> Access {
+        if self.locked { Access::Locked } else { Access::Build }
+    }
     fn set_trace(&mut self, name: &str, value: &str) -> Result<(), String> {
         if name == "--trace" {
             self.trace.extend(value.split(',').map(String::from));
@@ -390,6 +420,11 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         validate: false,
         accept_assume: false,
         no_assume: None,
+        locked: false,
+        accept: false,
+        of_packages: false,
+        commit: None,
+        folder: None,
         check_only: false,
         words: vec![],
         search: false,
@@ -416,8 +451,16 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
                 o.inputs.push(file.into());
                 continue;
             }
+            if matches!(command, Command::Add | Command::Remove | Command::Update | Command::Compare) {
+                o.words.push(text);
+                continue;
+            }
             if matches!(command, Command::Api | Command::Query | Command::Trust) && !std::path::Path::new(&arg).exists() {
                 o.words.push(text);
+                continue;
+            }
+            if matches!(command, Command::Test | Command::Check) && o.inputs.iter().chain([&(&arg).into()]).all(|f| crate::driver::is_package(f)) {
+                o.inputs.push(arg.into());
                 continue;
             }
             if command == Command::Test && (!o.inputs.is_empty() || !text.ends_with(".dream") && !std::path::Path::new(&arg).exists()) {
@@ -438,7 +481,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             None if text.starts_with("-j") && text.len() > 2 => ("-j", Some(text[2..].to_owned())),
             None => (&text[..], None),
         };
-        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume" | "--seed" | "--seeds" | "--library-path" | "--rpath" | "--fuzz" | "--corpus" | "--replay" | "--orders");
+        let takes_value = matches!(name, "-o" | "--output" | "--cpu" | "--target" | "-j" | "--jobs" | "--emit" | "--cache" | "--diagnostics" | "--color" | "--range" | "--format" | "--trace" | "--limit" | "--says" | "--no-assume" | "--seed" | "--seeds" | "--library-path" | "--rpath" | "--fuzz" | "--corpus" | "--replay" | "--orders" | "--commit" | "--folder");
         if inline.is_some() && !takes_value {
             return Err(format!("`{name}` does not take a value"));
         }
@@ -542,6 +585,12 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             "--check-facts" => o.check_facts = true,
             "--count-checks" if command == Command::Run => o.count_checks = true,
             "--validate" => o.validate = true,
+            "--locked" => o.locked = true,
+            "--accept" if matches!(command, Command::Trust | Command::Add | Command::Update) => o.accept = true,
+            "--package" if command == Command::New => o.of_packages = true,
+            "--packages" if command == Command::Test => o.of_packages = true,
+            "--commit" if matches!(command, Command::Add | Command::Update) => o.commit = Some(value()?.to_string_lossy().into_owned()),
+            "--folder" if command == Command::Add => o.folder = Some(value()?.to_string_lossy().into_owned()),
             "--accept-assume" => o.accept_assume = true,
             "--no-assume" => o.no_assume = Some(inline.iter().flat_map(|all| all.split(',')).map(str::to_owned).collect()),
             _ => return Err(format!("unknown option `{name}`")),

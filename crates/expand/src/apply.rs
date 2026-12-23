@@ -271,6 +271,7 @@ impl Evaluator<'_> {
         self.to_code(&v)
     }
     fn run_macro(&mut self, r: ItemRef, input: Value) -> R<Code> {
+        self.maker = self.world.item(r).name.span.lo;
         let f = self.function(r);
         let v = self.call(&f, vec![input])?;
         self.result_code(v)
@@ -280,6 +281,8 @@ impl Evaluator<'_> {
         let mut now = self.item_value(item, self.world.impl_of(item));
         let mut added = vec![];
         let mut replaced = false;
+        let is_shared = |s: &&Step| self.world.sm.packages.number_of(&self.world.module_of(s.with).name).is_some();
+        self.maker = steps.iter().find(is_shared).or(steps.last()).map_or(0, |s| self.world.item(s.with).name.span.lo);
         for step in steps {
             let attribute = ast.attrs[ast.items[item.item].attrs][step.attribute];
             let name = base_name(attribute.name.sym);
@@ -457,7 +460,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                             }
                             let n = tokens.len();
                             token::link_brackets(&mut tokens, 0..n);
-                            made.push(Made { replaces, site, piece: Fragment { start: 0, site: span, by, tokens }, marks: std::mem::take(&mut ev.marks) });
+                            made.push(Made { replaces, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens }, marks: std::mem::take(&mut ev.marks) });
                         }
                         Err(Stopped::Later) => waiting.push(site),
                         Err(Stopped::Unknown(d)) => unknown.push((site, Some(d))),
@@ -497,7 +500,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
         };
         ev.subject = None;
         match run {
-            Ok(code) => made.push(Made { replaces: None, site, piece: Fragment { start: 0, site: span, by, tokens: ev.flatten(&code) }, marks: std::mem::take(&mut ev.marks) }),
+            Ok(code) => made.push(Made { replaces: None, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens: ev.flatten(&code) }, marks: std::mem::take(&mut ev.marks) }),
             Err(Ctl::Later) => waiting.push(site),
             Err(Ctl::Unknown) => unknown.push((site, Some(ev.problem(Ctl::Unknown, &what, span)))),
             Err(c) => {

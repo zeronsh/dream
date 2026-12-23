@@ -11,7 +11,6 @@ use crate::Assembled;
 use dream_thir::reads::{replay, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -50,25 +49,24 @@ impl Failure {
 }
 struct Sandbox<'a> {
     sources: &'a SourceMap,
-    source: &'a Path,
     refused: Rc<RefCell<Option<Failure>>>,
 }
 impl Sandbox<'_> {
     fn read_package(&mut self, mem: &mut dyn HostMem, a: &[i64]) -> Result<i64, Stop> {
         let name = mem.read(a[2] as u64, a[3] as u64)?;
         let name = String::from_utf8_lossy(&name);
-        let package = &self.sources.package;
+        let (package, source) = self.sources.files_for(self.sources.writer(a[5] as u32));
         let answer = match a[1] {
-            0 => package.text(self.source, &name).and_then(|t| place(mem, &t)),
-            1 => package.bytes(self.source, &name).and_then(|t| place(mem, &t)),
-            2 => package.list(self.source, &name).and_then(|names| {
+            0 => package.text(source, &name).and_then(|t| place(mem, &t)),
+            1 => package.bytes(source, &name).and_then(|t| place(mem, &t)),
+            2 => package.list(source, &name).and_then(|names| {
                 let mut table = vec![];
                 for n in names.iter() {
                     table.extend(words(place(mem, n.as_bytes())?));
                 }
                 Ok([place(mem, &table)?[0], names.len() as u64])
             }),
-            _ => package.has(self.source, &name).map(|found| [found as u64, 0]),
+            _ => package.has(source, &name).map(|found| [found as u64, 0]),
         };
         match answer {
             Ok(answer) => {
@@ -230,8 +228,7 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, call
     }
     let limits = Limits { fuel: FUEL, ..Limits::default() };
     let refused = Rc::new(RefCell::new(None));
-    let source = cx.sources.file_of(cx.p.defs[key.0].span.lo).map_or(Path::new(""), |f| &cx.sources.file(f).path);
-    let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, source, refused: refused.clone() }));
+    let mut vm = Vm::with(&module, limits, Box::new(Sandbox { sources: cx.sources, refused: refused.clone() }));
     let image = comptime::evaluate(&mut vm, module.entry.unwrap(), comptime::Returns::Pointer, &shapes.list, shape);
     *called = image.is_err() && order.iter().any(|f| child.inst_of(*f).key.part == Part::Named);
     let image = image.map_err(|e| refused.take().unwrap_or_else(|| Failure::plain(e.to_string())))?;

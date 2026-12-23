@@ -1,3 +1,4 @@
+use crate::content::Kept;
 use crate::hash::{Hash128, StableHasher};
 use std::collections::BTreeMap;
 use crate::system::{Facts, open_plain};
@@ -99,14 +100,28 @@ struct Seen {
 #[derive(Default)]
 pub struct Package {
     root: Option<PathBuf>,
+    folder: PathBuf,
+    kept: Option<Arc<Kept>>,
     open_texts: BTreeMap<PathBuf, Arc<str>>,
     seen: Mutex<BTreeMap<(PathBuf, bool), Seen>>,
 }
 
 impl Package {
     pub fn new(root: &Path, open_texts: impl Iterator<Item = (PathBuf, Arc<str>)>) -> Package {
+        let folder = root.to_owned();
         let root = Path::new(".").join(root);
-        Package { root: crate::system::whole(&root).ok(), open_texts: open_texts.filter_map(|(p, t)| Some((crate::system::whole(&p).ok()?, t))).collect(), seen: Mutex::default() }
+        Package { folder, kept: None, root: crate::system::whole(&root).ok(), open_texts: open_texts.filter_map(|(p, t)| Some((crate::system::whole(&p).ok()?, t))).collect(), seen: Mutex::default() }
+    }
+
+    pub fn of_kept(kept: Arc<Kept>) -> Package {
+        let root = kept.path("");
+        Package { folder: root.clone(), root: Some(root), kept: Some(kept), ..Package::default() }
+    }
+    pub fn kept(&self) -> Option<&Arc<Kept>> {
+        self.kept.as_ref()
+    }
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     fn place(&self, source: &Path, path: &str) -> Result<PathBuf, String> {
@@ -120,7 +135,8 @@ impl Package {
         let mut at = root.to_owned();
         if path == "." || path == ".." || path.starts_with("./") || path.starts_with("../") {
             let folder = source.parent().unwrap_or(Path::new(""));
-            at = crate::system::whole(&Path::new(".").join(folder)).ok().filter(|f| f.starts_with(root)).ok_or("this source file is not in the package")?;
+            let of_kept = || Some(folder.to_owned()).filter(|f| self.kept.is_some() && f.starts_with(root));
+            at = of_kept().or_else(|| crate::system::whole(&Path::new(".").join(folder)).ok().filter(|f| f.starts_with(root))).ok_or("this source file is not in the package")?;
         }
         for part in Path::new(path).components() {
             match part {
@@ -137,6 +153,27 @@ impl Package {
         let mut stamp = Stamp::of(at);
         let content = self.content(path, at, as_folder, &mut stamp);
         (stamp, content)
+    }
+    fn within(&self, at: &Path) -> String {
+        at.strip_prefix(&self.folder).unwrap_or(at).iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("/")
+    }
+    fn content_of_kept(&self, kept: &Kept, path: &str, at: &Path, as_folder: bool) -> Result<Content, String> {
+        let within = self.within(at);
+        if as_folder {
+            return match kept.listing.below(&within) {
+                Some(names) => Ok(Content::Names(names.into())),
+                None if kept.listing.0.contains_key(&within) => Err(format!("`{path}` is not a folder")),
+                None => Err(format!("there is no folder `{path}` in the package")),
+            };
+        }
+        if kept.listing.0.get(&within).is_some_and(|f| f.1 > LARGEST_FILE) {
+            return Err(format!("`{path}` is larger than {LARGEST_FILE} bytes, the most that can be read while compiling"));
+        }
+        match kept.read(&within)? {
+            Some(bytes) => Ok(Content::Bytes(bytes.into())),
+            None if kept.listing.below(&within).is_some() => Err(format!("`{path}` is a folder")),
+            None => Err(format!("there is no file `{path}` in the package")),
+        }
     }
     fn content(&self, path: &str, at: &Path, as_folder: bool, stamp: &mut Stamp) -> Result<Content, String> {
         let root = self.root.as_deref().unwrap();
@@ -193,6 +230,9 @@ impl Package {
 
     fn look(&self, source: &Path, path: &str, as_folder: bool) -> Result<Content, String> {
         let at = self.place(source, path)?;
+        if let Some(kept) = &self.kept {
+            return self.content_of_kept(kept, path, &at, as_folder);
+        }
         let key = (at, as_folder);
         let mut seen = self.seen.lock().unwrap();
         if let Some(Seen { content: Some(content), .. }) = seen.get(&key) {
@@ -223,6 +263,10 @@ impl Package {
     }
     pub fn has(&self, source: &Path, path: &str) -> Result<bool, String> {
         let at = self.place(source, path)?;
+        if let Some(kept) = &self.kept {
+            let within = self.within(&at);
+            return Ok(kept.listing.0.contains_key(&within) || kept.listing.below(&within).is_some());
+        }
         let stamp = Stamp::of(&at);
         let is_inside = crate::system::whole(&at).is_ok_and(|real| real.starts_with(self.root.as_deref().unwrap()));
         let found = is_inside && matches!(stamp.state, Some(FileState::File { .. } | FileState::Folder(_)));

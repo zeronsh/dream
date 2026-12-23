@@ -1,3 +1,4 @@
+use dream_base::packages::Reach;
 use dream_ast::{Ast, ExprId, ItemId, TyId};
 pub use dream_base::similar::Closest;
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap, Span, Symbol, newtype_index, sym};
@@ -7,6 +8,7 @@ use std::sync::Mutex;
 
 newtype_index!(pub struct ScopeId, "scope");
 
+const INSIDE_OF_STD: [&str; 2] = ["hall", "http2"];
 const MODULES_OF_SYSTEM_CALLS: [&str; 5] = ["sys", "windows", "vdso", "wasm", "wasi"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,6 +225,49 @@ impl<'a> Cx<'a> {
         }
         d
     }
+    pub fn add_test(&mut self, d: DefId) {
+        if self.sm.packages.tested || self.sm.packages.number_of(self.module_name_of(d)).is_none() {
+            self.p.tests.push(d);
+        }
+    }
+    fn module_name_of(&self, d: DefId) -> &str {
+        self.name(self.package_of(d)).as_str()
+    }
+    pub fn reach<'s>(&'s self, home: DefId, first: Symbol) -> Reach<'s> {
+        if self.sm.packages.is_alone() { Reach::Module(first.as_str()) } else { self.sm.packages.reach(self.module_name_of(home), first.as_str()) }
+    }
+    pub fn first_names(&self, home: DefId) -> Vec<Symbol> {
+        let packages = &self.sm.packages;
+        let member = packages.member_of(self.module_name_of(home));
+        let listed = member.map_or(&packages.uses, |m| &m.uses).iter().map(|u| Symbol::intern(&u.0));
+        let own: Vec<Symbol> = match member {
+            Some(m) => vec![Symbol::intern(&m.name), sym::STD],
+            None => self.modules.keys().copied().filter(|m| !m.as_str().contains('.') && packages.number_of(m.as_str()).is_none()).collect(),
+        };
+        own.into_iter().chain(listed).collect()
+    }
+    pub fn about_packages(&self, d: Diag, home: DefId, first: Symbol) -> Diag {
+        let packages = &self.sm.packages;
+        match packages.member_of(self.module_name_of(home)) {
+            Some(m) if self.modules.contains_key(&first) => d.note(format!("the package `{}` sees only itself, std and the packages below `[dependencies]` in its `dream.toml`", m.name)),
+            _ if packages.official.iter().any(|o| o == first.as_str()) => d.note(format!("it is a package that comes with the compiler: `dream add {first}`")),
+            _ => d,
+        }
+    }
+    pub fn hidden_module(&self, home: DefId, module: DefId, name: dream_ast::Ident) -> Option<Diag> {
+        let packages = &self.sm.packages;
+        if packages.is_alone() {
+            return None;
+        }
+        let path = self.p.path(module);
+        let member = packages.member_of(&path)?;
+        if packages.sees(&self.p.path(self.module_of(home)), &path) || member.global == self.module_name_of(home) {
+            return None;
+        }
+        let shown = packages.called_from("", &path);
+        let public = member.public.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ");
+        Some(Diag::error("E0103", name.span, format!("the module `{shown}` is private to the package `{}`", member.name)).note(format!("its public modules are {public}")))
+    }
     pub fn in_std(&self, d: DefId) -> bool {
         self.name(self.package_of(d)) == sym::STD
     }
@@ -258,6 +303,9 @@ impl<'a> Cx<'a> {
     pub fn internal_name(&self, n: Names, from: DefId, name: dream_ast::Ident) -> Option<Diag> {
         let hidden = [n.ty, n.val].into_iter().find(|d| d.is_some() && !self.may_use(*d, from));
         hidden.filter(|_| !Cx::written_in_std(name.sym)).map(|d| self.internal(d, name))
+    }
+    pub fn is_inside_of_std(&self, module: DefId) -> bool {
+        INSIDE_OF_STD.contains(&self.p.defs[module].name.as_str()) && self.in_std(module)
     }
     pub fn makes_system_calls(&self, module: DefId) -> bool {
         MODULES_OF_SYSTEM_CALLS.contains(&self.p.defs[module].name.as_str()) && self.in_std(module)

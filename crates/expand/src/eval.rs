@@ -71,6 +71,8 @@ pub struct Evaluator<'w> {
     bytes: [(Weak<String>, Rc<Vec<Value>>); 4],
     next_bytes: usize,
     pub here: ModId,
+    pub running: Option<ModId>,
+    pub maker: u32,
     pub site: Span,
 }
 
@@ -141,6 +143,8 @@ impl<'w> Evaluator<'w> {
             bytes: Default::default(),
             next_bytes: 0,
             here: ModId(0),
+            running: None,
+            maker: 0,
             site: Span::NONE,
         }
     }
@@ -359,7 +363,9 @@ impl<'w> Evaluator<'w> {
         self.serial += 1;
         self.frames.push(Frame { base, parent, serial: self.serial });
         let saved = self.where_;
+        let caller = self.running.replace(func.module);
         let r = self.run(func, base, given);
+        self.running = caller;
         self.frames.pop();
         if self.trap.is_none() {
             self.where_ = saved;

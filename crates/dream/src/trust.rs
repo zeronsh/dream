@@ -1,9 +1,12 @@
 use crate::cli::Options;
 use crate::frontend::Checked;
+use crate::manage::Whole;
+use dream_package::DESCRIPTION;
 use dream_base::{FxHashMap, similar::Closest};
 use dream_thir::Assumption;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::path::Path;
 use std::process::ExitCode;
 
 #[derive(Default)]
@@ -20,7 +23,23 @@ fn row(out: &mut String, name: &str, width: usize, numbers: [&dyn std::fmt::Disp
 }
 
 pub fn run(o: &Options) -> Result<ExitCode, String> {
-    let checked = Checked::program_or_std(o)?;
+    let is_about_std = o.inputs.is_empty() && !["src/main.dream", "main.dream", DESCRIPTION].iter().any(|p| Path::new(p).is_file());
+    let whole = if is_about_std { None } else { Some(Whole::of(o)?) };
+    let of_packages = whole.as_ref().filter(|w| !w.members().is_empty() && (o.accept || o.words.iter().any(|n| w.members().iter().any(|m| m.name == *n))));
+    if let Some(whole) = of_packages {
+        if let Some(odd) = o.words.iter().find(|n| !whole.members().iter().any(|m| m.name == **n)) {
+            return Err(format!("this program uses no package `{odd}`"));
+        }
+        whole.show(&o.words, o.accept)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if o.accept {
+        return Err("this program uses no packages, so there is nothing to accept".into());
+    }
+    let checked = match &whole {
+        Some(whole) => &whole.checked,
+        None => &Checked::std()?,
+    };
     let index = checked.index();
     let p = index.program;
     let own = checked.has_a_program();
@@ -38,8 +57,12 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
             None => m.open.push(a),
         }
     }
-    if modules.is_empty() {
+    if modules.is_empty() && (o.words.is_empty() || whole.as_ref().is_none_or(|w| w.members().is_empty())) {
         println!("nothing in this program is `@trusted`: all of it is checked");
+        if let Some(whole) = whole.filter(|w| !w.members().is_empty()) {
+            println!();
+            whole.show(&[], false)?;
+        }
         return Ok(ExitCode::SUCCESS);
     }
     let mut out = String::new();
@@ -80,5 +103,9 @@ pub fn run(o: &Options) -> Result<ExitCode, String> {
         row(&mut out, "all", width, [&sum(&|m| m.stated), &sum(&|m| m.proven), &sum(&|m| m.open.len()), &outside.len()]);
     }
     print!("{out}");
+    if let Some(whole) = whole.filter(|w| o.words.is_empty() && !w.members().is_empty()) {
+        println!();
+        whole.show(&[], false)?;
+    }
     Ok(ExitCode::SUCCESS)
 }

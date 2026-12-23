@@ -1,0 +1,240 @@
+use crate::cli::Options;
+use crate::format::write_whole;
+use crate::frontend::Checked;
+use crate::packages::{self, Access};
+use crate::rights::{self, Rights};
+use dream_base::packages::Member;
+use dream_package::git::Address;
+use dream_package::manifest::{plain_folder, with_dependency, without_dependency};
+use dream_package::{Content, DESCRIPTION, Dependency, Lock, Manifest, Source, name};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const HERE: &str = "";
+const PROGRAM: &str = "fn greeting(name: str) -> String needs Alloc { \"Hello, {name}!\" }\n\nfn main() needs Out, Alloc {\n    Out.println(greeting(\"world\"))\n}\n\ntest \"a greeting has the name\" {\n    assert greeting(\"you\") == \"Hello, you!\"\n}\n";
+
+fn write_new(file: &Path, text: &str) -> Result<(), String> {
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| format!("cannot create {}: {e}", folder.display()))?;
+    }
+    write_whole(file, text)
+}
+
+pub fn new(o: &Options) -> Result<ExitCode, String> {
+    let [folder] = &o.inputs[..] else { return Err("`dream new` takes one name: `dream new hello`, or `dream new --package json` for code that programs share".into()) };
+    if std::fs::read_dir(folder).is_ok_and(|mut f| f.next().is_some()) || folder.is_file() {
+        return Err(format!("{} exists already and is not empty", folder.display()));
+    }
+    let ignored = folder.join(".gitignore");
+    if !o.of_packages {
+        write_new(&folder.join("src/main.dream"), PROGRAM)?;
+        write_new(&ignored, "/.dream/\n")?;
+        println!("{} is a program: `cd {}` and `dream run`, `dream test`", folder.display(), folder.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    let name = folder.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    name::check(name)?;
+    let module = format!("pub fn double(n: i64) -> i64\n    requires n < 1 << 62 && n > -(1 << 62)\n    ensures result == 2 * n\n{{\n    n + n\n}}\n\ntest \"double\" {{\n    assert double(21) == 42\n}}\n");
+    write_new(&folder.join(DESCRIPTION), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"))?;
+    write_new(&folder.join("src").join(format!("{name}.dream")), &module)?;
+    write_new(&ignored, "/.dream/\n")?;
+    println!("{} is a package: `dream test {}`; a program next to it uses it after `dream add ../{name}`", folder.display(), folder.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn description() -> Result<(String, Manifest), String> {
+    let file = Path::new(HERE).join(DESCRIPTION);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("cannot read {DESCRIPTION}: {e}")),
+    };
+    let manifest = Manifest::parse(&text).map_err(|m| m.within(&file))?;
+    Ok((text, manifest))
+}
+
+fn put(before: &str, after: &str) -> Result<Vec<(String, String)>, String> {
+    let write = |text: &str| if text.is_empty() { std::fs::remove_file(DESCRIPTION).map_err(|e| format!("cannot delete {DESCRIPTION}: {e}")) } else { write_whole(Path::new(DESCRIPTION), text) };
+    let old = Lock::read(Path::new(HERE))?;
+    write(after)?;
+    let resolved = Manifest::parse(after).map_err(|m| m.to_string()).and_then(|m| packages::resolve(Path::new(HERE), &m, Access::Build));
+    match resolved {
+        Ok((_, new)) => {
+            let version = |l: &Lock, name: &str| l.packages.iter().filter(|p| p.name == name).map(|p| p.version.to_string()).collect::<Vec<_>>().join(" and ");
+            let mut names: Vec<&String> = old.packages.iter().chain(&new.packages).map(|p| &p.name).collect();
+            names.sort();
+            names.dedup();
+            let changed = |name: &&String| {
+                let of = |l: &Lock| l.packages.iter().filter(|p| &p.name == *name).map(|p| (p.version, p.source.clone())).collect::<Vec<_>>();
+                of(&old) != of(&new)
+            };
+            Ok(names.into_iter().filter(changed).map(|n| (n.clone(), format!("{} -> {}", some(version(&old, n)), some(version(&new, n))))).collect())
+        }
+        Err(e) => {
+            write(before)?;
+            Err(e)
+        }
+    }
+}
+fn some(version: String) -> String {
+    if version.is_empty() { "none".into() } else { version }
+}
+
+pub fn add(o: &Options) -> Result<ExitCode, String> {
+    let [what] = &o.words[..] else { return Err("`dream add` takes one package: its name if it comes with the compiler, its folder (`../json`) or its address (`https://..`)".into()) };
+    let fetcher = packages::fetcher(o.access());
+    let is_plain = name::check(what).is_ok();
+    let folder = plain_folder(o.folder.as_deref().unwrap_or("")).ok_or("`--folder` is a folder inside of the repository")?;
+    let (name, source) = if is_plain && !Path::new(what).join(DESCRIPTION).is_file() {
+        (what.clone(), Source::Official(fetcher.official(what)?.version()))
+    } else if Path::new(what).is_dir() {
+        let source = Source::Path(what.trim_end_matches('/').to_owned());
+        (name_of(&Content::Folder(PathBuf::from(what)), what)?, source)
+    } else {
+        let address = Address::parse(what)?;
+        let commit = match &o.commit {
+            Some(name) => fetcher.named(&address, name)?,
+            None => {
+                let named = Path::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or(address.last_name()).to_owned();
+                fetcher.newest(&named, &address, None)?.commit
+            }
+        };
+        let shown = Path::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or(address.last_name()).to_owned();
+        let source = Source::Git { address, commit, folder };
+        (name_of(&fetcher.content(&shown, &source, Path::new(HERE), None)?, what)?, source)
+    };
+    let (text, manifest) = description()?;
+    let new = with_dependency(&text, &Dependency { name: name.clone(), source: source.clone(), line: 0 }).map_err(|m| m.to_string())?;
+    let changed = put(&text, &new)?;
+    println!("{DESCRIPTION} lists `{name}`, from {source}{}", if manifest.dependencies.iter().any(|d| d.name == name) { ", in place of what was there" } else { "" });
+    tell(o, &changed)
+}
+
+fn name_of(content: &Content, place: &str) -> Result<String, String> {
+    let manifest = content.manifest()?.ok_or_else(|| format!("there is no {DESCRIPTION} in {place}, so it is no package; one in a folder of a repository is named with `--folder=DIR`"))?;
+    manifest.name.ok_or_else(|| format!("{DESCRIPTION} in {place} has no `[package]` with a `name`, so it is a program and no package"))
+}
+
+pub fn remove(o: &Options) -> Result<ExitCode, String> {
+    let (text, _) = description()?;
+    let mut new = text.clone();
+    for name in &o.words {
+        new = without_dependency(&new, name).map_err(|m| m.to_string())?.ok_or_else(|| format!("{DESCRIPTION} does not list `{name}`"))?;
+    }
+    put(&text, &new)?;
+    println!("{DESCRIPTION} no longer lists {}", o.words.join(", "));
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn update(o: &Options) -> Result<ExitCode, String> {
+    let (text, manifest) = description()?;
+    if let Some(odd) = o.words.iter().find(|w| !manifest.dependencies.iter().any(|d| d.name == **w)) {
+        let near = name::near(odd, manifest.dependencies.iter().map(|d| &d.name[..])).map_or(String::new(), |n| format!("; did you mean `{n}`?"));
+        return Err(format!("{DESCRIPTION} does not list `{odd}`{near}"));
+    }
+    if o.commit.is_some() && o.words.len() != 1 {
+        return Err("`--commit` is for one package: `dream update json --commit=v2.0.0`".into());
+    }
+    let fetcher = packages::fetcher(o.access());
+    let lock = Lock::read(Path::new(HERE))?;
+    let mut new = text.clone();
+    for d in manifest.dependencies.iter().filter(|d| o.words.is_empty() || o.words.contains(&d.name)) {
+        let source = match &d.source {
+            Source::Path(_) => continue,
+            Source::Official(v) => {
+                let has = fetcher.official(&d.name)?.version();
+                if has.line() != v.line() && o.words.is_empty() {
+                    println!("`{}` stays at {v}: this compiler has {has}, whose changes can break programs; `dream update {}` takes it", d.name, d.name);
+                    continue;
+                }
+                Source::Official(has)
+            }
+            Source::Git { address, folder, commit } => {
+                let line = lock.held(&d.name, &d.source).map(|l| l.version.line());
+                let commit = match &o.commit {
+                    Some(name) => fetcher.named(address, name)?,
+                    None => fetcher.newest(&d.name, address, line)?.within(commit),
+                };
+                Source::Git { address: address.clone(), commit, folder: folder.clone() }
+            }
+        };
+        new = with_dependency(&new, &Dependency { source, ..d.clone() }).map_err(|m| m.to_string())?;
+    }
+    let changed = put(&text, &new)?;
+    if changed.is_empty() {
+        println!("nothing is newer");
+        return Ok(ExitCode::SUCCESS);
+    }
+    tell(o, &changed)
+}
+
+fn tell(o: &Options, changed: &[(String, String)]) -> Result<ExitCode, String> {
+    changed.iter().for_each(|(name, versions)| println!("  {name}: {versions}"));
+    let whole = Whole::of(o)?;
+    let names: Vec<String> = changed.iter().map(|c| c.0.clone()).collect();
+    let is_open = whole.show(&names, o.accept)?;
+    if is_open {
+        println!("the program does not build before that is accepted: `dream trust --accept{}`", if let [one] = &names[..] { format!(" {one}") } else { String::new() });
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub struct Whole {
+    pub checked: Checked,
+    rights: Vec<Rights>,
+}
+
+impl Whole {
+    pub fn of(o: &Options) -> Result<Whole, String> {
+        let checked = Checked::with_whole_packages(o)?;
+        let rights = checked.rights();
+        Ok(Whole { checked, rights })
+    }
+    pub fn members(&self) -> &[Member] {
+        &self.checked.sources().packages.members
+    }
+    pub fn rights_of(&self, member: usize) -> &Rights {
+        &self.rights[member]
+    }
+    pub fn show(&self, names: &[String], accept: bool) -> Result<bool, String> {
+        if accept && self.checked.errors > 0 {
+            return Err("nothing is accepted while the program has errors, since what its packages ask for is not known yet: `dream check` shows the errors".into());
+        }
+        let mut is_open = false;
+        let mut accepted: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+        for (m, rights) in self.members().iter().zip(&self.rights).filter(|(m, _)| names.is_empty() || names.contains(&m.name)) {
+            println!("{} from {}", m.title(), m.from);
+            for (line, at) in rights {
+                let state = match m.accepted.contains(line) {
+                    true => "accepted",
+                    false if accept => "accepted now",
+                    false if line.starts_with(rights::OF_TESTS) => "for tests",
+                    false => "NEW",
+                };
+                is_open |= state == "NEW";
+                let sources = self.checked.sources();
+                let place = sources.loc(sources.called(*at).lo).map_or(String::new(), |l| format!(", {}:{}", l.file.path.display(), l.line));
+                println!("  {state:<12}  {line}   ({}{place})", rights::meaning(line));
+            }
+            for line in m.accepted.iter().filter(|a| !rights.contains_key(*a)) {
+                println!("  no longer     {line}");
+            }
+            if rights.is_empty() {
+                println!("  it asks for nothing: no trusted module, no C, no service of the system");
+            }
+            accepted.insert((m.name.clone(), m.version.clone()), rights.keys().cloned().collect());
+        }
+        if accept {
+            let folder = &self.checked.folder;
+            let mut lock = Lock::read(folder)?;
+            for p in &mut lock.packages {
+                if let Some(lines) = accepted.remove(&(p.name.clone(), p.version.to_string())) {
+                    p.accepted = lines.into_iter().collect();
+                }
+            }
+            packages::write_lock(folder, &lock)?;
+        }
+        Ok(is_open)
+    }
+}

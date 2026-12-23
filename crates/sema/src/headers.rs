@@ -47,6 +47,10 @@ impl Starts {
 impl Cx<'_> {
     pub fn build_headers(&mut self, found: &mut Vec<Owned>, again: bool) {
         self.pass(found, |k| matches!(k, DefKind::Struct | DefKind::Enum | DefKind::Trait | DefKind::Service | DefKind::Impl), false);
+        let packages = self.sm.packages.clone();
+        if !packages.is_alone() || !packages.name.is_empty() {
+            found.extend(self.p.impls.iter_from(self.old.impls).filter(|(_, i)| i.ty != Ty::ERROR).filter_map(|(d, i)| Some((*d, self.outside_of_its_package(*d, i)?))));
+        }
         self.index_impls(found);
         self.pass(found, |k| matches!(k, DefKind::Fn | DefKind::Const | DefKind::Law | DefKind::Test | DefKind::Alias), false);
         self.pass(found, |k| k == DefKind::Fn, true);
@@ -717,6 +721,26 @@ impl Cx<'_> {
             self.p.own_clone.extend(own);
             self.p.impl_cache.forget_copyable();
         }
+    }
+    fn outside_of_its_package(&self, d: DefId, i: &Impl) -> Option<Diag> {
+        let home = self.package_of(d);
+        let package = self.sm.packages.package_of(self.name(home).as_str())?;
+        let is_own = |d: DefId| self.package_of(d) == home;
+        let has_own = |t: Ty| t.any(&mut |t| matches!(t.kind(), TyKind::Adt(d, _) | TyKind::Service(d, _) if is_own(d)));
+        let (what, note) = match i.of {
+            ImplOf::Inherent if i.ty.as_adt().is_some_and(|(a, _)| is_own(a)) => return None,
+            ImplOf::Inherent => (format!("the package `{package}` cannot add methods to `{}`, which is not its own", self.show(i.ty)), "declare a trait with these methods in the package and implement that, or write functions"),
+            ImplOf::Service(s, _) if !is_own(s) && self.p.services[&s].root_handler == Some(d) => {
+                (format!("the package `{package}` cannot be the system behind `{}`, which is not its own service", self.name(s)), "without `@root` it is a handler like any other, and who wants it writes `provide`")
+            }
+            ImplOf::Trait(TraitRef { def, args, .. }) | ImplOf::Service(def, args) => {
+                if is_own(def) || has_own(i.ty) || args.iter().any(|t| has_own(*t)) {
+                    return None;
+                }
+                (format!("the package `{package}` cannot implement `{}` for `{}`: neither is its own", self.name(def), self.show(i.ty)), "two packages could do the same, and a program that uses both would have two meanings: implement it for a type of the package that holds the value")
+            }
+        };
+        Some(Diag::error("E0724", self.impl_span(d), what).note(note))
     }
     fn index_impls(&mut self, diags: &mut Vec<Owned>) {
         let State { p, old, .. } = &mut self.known;

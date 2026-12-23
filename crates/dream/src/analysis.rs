@@ -3,6 +3,7 @@ use crate::driver::Project;
 use crate::library::Library;
 use crate::modules::{Loaded, Loader};
 use dream_base::{Diag, FileId, FxHashMap, SourceMap, Span};
+use crate::packages::Access;
 use dream_highlight::{Meanings, Piece};
 use dream_index::Index;
 use dream_sema::choices::Choices;
@@ -92,7 +93,7 @@ impl Analysis {
         let in_std = project.std.is_some();
         let library = if in_std { Library::default() } else { ManuallyDrop::into_inner(std) };
         let names = ManuallyDrop::new(library.names);
-        let mut loader = Loader::new(&project.modules_root, project.std, library.loaded).with_texts(texts);
+        let mut loader = Loader::new(&project.modules_root, project.std, library.loaded).with_packages(Access::Look).with_texts(texts);
         let main = loader.loaded.asts.len();
         loader.load(&files, &[])?;
         let mut loaded = ManuallyDrop::new(loader.loaded);

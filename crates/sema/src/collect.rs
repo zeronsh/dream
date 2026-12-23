@@ -2,6 +2,7 @@ use crate::choices::{Choice, NEAR, Place};
 use crate::cx::*;
 use crate::uses::{Meaning, Uses};
 use dream_ast as ast;
+use dream_base::packages::Reach;
 use dream_ast::{Ast, ExprKind, ItemId, ItemKind, StmtKind};
 use dream_base::{Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
 use dream_thir::{Def, DefId, DefKind};
@@ -257,6 +258,7 @@ impl<'a> Collector<'a> {
             self.cx.p.defs[d].internal = true;
             self.cx.p.defs[d].raw = true;
         }
+        self.cx.p.defs[d].internal |= in_std && self.cx.p.defs[parent].kind == DefKind::Module && self.cx.is_inside_of_std(parent);
         let of_c = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.applied && x.name.sym == s);
         if of_c(sym::FOREIGN) {
             self.foreign(a, it, parent);
@@ -331,7 +333,7 @@ impl<'a> Collector<'a> {
                 self.own_variants(parent, d, &a.variants[variants]);
                 a.variants[variants].iter().for_each(|v| self.field_thunks(src, d, v.fields));
             }
-            ItemKind::Test { .. } => self.cx.p.tests.push(d),
+            ItemKind::Test { .. } => self.cx.add_test(d),
             _ => {}
         }
         d
@@ -466,10 +468,17 @@ impl<'a> Collector<'a> {
         let home = cx.scopes[u.scope].module;
         let first = u.prefix[0];
         if cx.asks(first) {
-            cx.offer(Place::Import, cx.root_modules());
+            cx.offer(Place::Import, cx.root_modules(home));
         }
+        let is_made = u.tree.alias.sym.as_str().contains('#');
+        let reach = if is_made { Reach::Module(first.sym.as_str()) } else { cx.reach(home, first.sym) };
+        let known = match reach {
+            Reach::Module(global) => cx.modules.get(&Symbol::intern(global)),
+            Reach::Unlisted(m) => return Err(Some(Diag::error("E0101", first.span, format!("this program does not list the package `{}`", m.name)).note(format!("it is only in the program since another package uses it: `dream add {}` lists it too", m.name)))),
+            Reach::Outside => None,
+        };
         let mut ask = |scope: ScopeId, name: Symbol| asked.as_mut().map(|a| a.push((scope, name))).is_some();
-        let mut cur = match self.cx.modules.get(&first.sym) {
+        let mut cur = match known {
             Some(m) => *m,
             None => {
                 let sibling = cx.p.defs[home].parent;
@@ -492,8 +501,9 @@ impl<'a> Collector<'a> {
                     return Err(None);
                 } else {
                     let mut c = Closest::new(first.sym.as_str());
-                    self.cx.modules.keys().filter(|m| !m.as_str().contains('.')).for_each(|m| c.offer(*m));
-                    return Err(Some(did_you_mean(Diag::error("E0101", first.span, format!("there is no module `{}`", first.sym)), c.get())));
+                    cx.first_names(home).into_iter().for_each(|m| c.offer(m));
+                    let d = Diag::error("E0101", first.span, format!("there is no module `{}`", first.sym));
+                    return Err(Some(cx.about_packages(did_you_mean(d, c.get()), home, first.sym)));
                 }
             }
         };
@@ -508,7 +518,14 @@ impl<'a> Collector<'a> {
             }
             let early = ask(scope, seg.sym);
             let all = cx.scopes[scope].names.get(&seg.sym).copied().unwrap_or(Names::NONE);
-            let n = if cur == home || u.tree.alias.sym.as_str().contains('#') { all } else { all.only_exported() };
+            let n = if cur == home || is_made { all } else { all.only_exported() };
+            if n.module.is_some()
+                && !is_made
+                && let Some(d) = cx.hidden_module(home, n.module, *seg)
+                && (i + 1 < u.prefix.len() || !n.has(TY | VAL))
+            {
+                return Err(Some(d));
+            }
             if i + 1 == u.prefix.len() {
                 if !Cx::written_in_std(u.tree.alias.sym)
                     && let Some(d) = cx.internal_name(n, home, *seg)

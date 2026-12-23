@@ -98,7 +98,7 @@ impl Check<'_> {
         let succeeded = !matches!(built, Built::Nothing);
         let sources = &state.loaded.sources;
         let diags = diagnostics::take_held().map_or(vec![], |h| h.0);
-        let real = SourceMap { files: sources.files.clone(), package: sources.package.clone(), ..SourceMap::default() };
+        let real = SourceMap { files: sources.files.clone(), packages: sources.packages.clone(), ..SourceMap::default() };
         self.reports.found(diags, &real, state.first_file, true);
         if let Some(read) = &state.read {
             self.color(state.checked.program(), state.checked.program().changeable.first, sources, read, |path| before.iter().find(|b| b.0 == path).map(|b| b.1.clone()));
@@ -126,7 +126,7 @@ impl Check<'_> {
         let stamps: Vec<Stamp> = origin.files.iter().map(|f| Stamp::of(&f.0)).collect();
         image::begin();
         let names = ManuallyDrop::new(library.names);
-        let mut loader = Loader::new(&origin.project.modules_root, origin.project.std.clone(), library.loaded).with_texts(texts.iter().map(|(path, text)| (path.clone(), Arc::from(&**text))).collect());
+        let mut loader = Loader::new(&origin.project.modules_root, origin.project.std.clone(), library.loaded).with_packages(crate::packages::Access::Look).with_texts(texts.iter().map(|(path, text)| (path.clone(), Arc::from(&**text))).collect());
         let first_file = loader.loaded.asts.len();
         loader.load(&origin.files, &[])?;
         let mut loaded = ManuallyDrop::new(loader.loaded);

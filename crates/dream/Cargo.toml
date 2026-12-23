@@ -26,6 +26,7 @@ dream-fast.workspace = true
 dream-codegen.workspace = true
 dream-link.workspace = true
 dream-store.workspace = true
+dream-package.workspace = true
 dream-validate.workspace = true
 dream-wasm.workspace = true
 [lints]

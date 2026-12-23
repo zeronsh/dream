@@ -45,7 +45,7 @@ struct Changed {
 
 fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Changed> {
     let mut out = Changed { others_changed: state.roots != job.files, ..Changed::default() };
-    let read = state.loaded.sources.package.stamps();
+    let read = state.loaded.sources.packages.stamps();
     let is_given = |s: &Stamp| state.given.contains(&s.path) || job.texts.contains_key(&s.path);
     if read.iter().any(|s| state.may_have_changed(s) || is_given(s)) {
         return None;
@@ -286,7 +286,7 @@ fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamp
     let texts: Texts = files.iter().enumerate().filter(|(i, _)| !vanished.contains(&(state.first_file + i))).map(|(_, f)| (f.path.clone(), f.text.clone())).chain(job.texts.iter().map(|(path, text)| (path.clone(), text.clone()))).collect();
     let text_of = |path: &Path| texts.get(path).cloned().or_else(|| read_text(path));
     let root = job.files.iter().map(|(path, module)| Some((module.clone(), Found { text: text_of(path)?, path: path.clone() }))).collect::<Option<_>>()?;
-    let mut loader = Loader::new(&job.project.modules_root, None, Loaded::default()).with_texts(texts);
+    let mut loader = Loader::new(&job.project.modules_root, None, Loaded::default()).with_opened(state.loaded.sources.packages.clone()).with_texts(texts);
     let asts = &state.loaded.asts;
     let (mut fresh, mut parsed, mut next) = (vec![], vec![], taken.next);
     let imports_of = |module: &str, f: &Found| {
@@ -605,7 +605,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     );
     let Some(Judged { failed, .. }) = judged else { return Ok(None) };
     let timings = timings.into_inner();
-    let unassumed = keep_ledger(ledger, program, &found.assumptions, o)?;
+    let unassumed = keep_ledger(ledger, program, (&loaded.asts, sources), &found.assumptions, o)?;
     if failed || judge.hold(unassumed) {
         return Ok(Some(Built::Nothing));
     }

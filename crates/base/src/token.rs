@@ -18,6 +18,9 @@ impl Token {
     pub fn is_made(self) -> bool {
         self.lo & QUOTED != 0 || self.hi == 0
     }
+    pub fn is_unwritten(self) -> bool {
+        self.hi & !QUOTED == 0
+    }
     pub fn sym(self) -> Symbol {
         debug_assert!(!self.kind.is_open());
         Symbol(self.val)

@@ -37,7 +37,10 @@ struct Held {
 }
 static HELD: Mutex<Vec<Option<Held>>> = Mutex::new(vec![]);
 
-pub fn hold(diags: Vec<Diag>, sources: &SourceMap) -> bool {
+pub fn hold(mut diags: Vec<Diag>, sources: &SourceMap) -> bool {
+    if !sources.packages.is_alone() {
+        diags.retain(|d| d.is_error() || sources.packages.number_of(sources.module_at(d.span.lo)).is_none());
+    }
     let failed = diags.iter().any(Diag::is_error);
     if !diags.is_empty() {
         let mut all = held();

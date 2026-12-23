@@ -49,6 +49,11 @@ impl fmt::Display for Version {
         write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
     }
 }
+impl Line {
+    pub fn in_name(self, name: &str) -> String {
+        format!("{name}@{}", self.to_string().replace('.', "_"))
+    }
+}
 impl fmt::Display for Line {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.0 == 0 { write!(f, "0.{}", self.1) } else { write!(f, "{}", self.0) }

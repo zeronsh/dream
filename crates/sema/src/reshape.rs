@@ -626,7 +626,7 @@ impl<'a> Collector<'a> {
         }
         match it.kind {
             ItemKind::Enum { variants, .. } => self.own_variants(module, d, &a.variants[variants]),
-            ItemKind::Test { .. } => self.cx.known.p.tests.push(d),
+            ItemKind::Test { .. } => self.cx.add_test(d),
             _ => {}
         }
     }

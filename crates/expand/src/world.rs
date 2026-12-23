@@ -1,4 +1,5 @@
 use crate::value::AdtId;
+use dream_base::packages::Reach;
 use dream_ast::*;
 use dream_base::{FxHashMap, List, SourceMap, Symbol, sym};
 use std::sync::Mutex;
@@ -261,6 +262,9 @@ impl<'a> World<'a> {
             }
             self.add_adt(id, r, name.starts_with("std."));
         }
+        if !self.sm.packages.is_alone() {
+            m.uses.iter_mut().filter(|(alias, _)| !alias.as_str().contains('#')).for_each(|(_, path)| path[0] = self.reached(&name, path[0]));
+        }
         if self.module_named(&name).is_none() {
             self.new.by_name.insert(name, id);
         }
@@ -370,8 +374,27 @@ impl<'a> World<'a> {
         {
             return Some(d);
         }
-        let first = self.module_named(name.as_str());
+        let first = self.module_named(self.reached(&self.module(m).name, name).as_str());
         first.map(Def::Module)
+    }
+    fn reached(&self, from: &str, first: Symbol) -> Symbol {
+        match self.sm.packages.reach(from, first.as_str()) {
+            Reach::Module(global) => Symbol::intern(global),
+            Reach::Unlisted(_) | Reach::Outside => sym::EMPTY,
+        }
+    }
+    fn absolute_from(&self, m: ModId, path: &[Symbol]) -> Option<Def> {
+        if self.sm.packages.is_alone() {
+            return self.absolute(path, 0);
+        }
+        let global: Vec<Symbol> = std::iter::once(self.reached(&self.module(m).name, *path.first()?)).chain(path[1..].iter().copied()).collect();
+        self.absolute(&global, 0)
+    }
+    pub fn seen_from(&self, m: ModId, path: &[Symbol]) -> Option<ModId> {
+        match self.resolve_path(m, path).filter(|d| matches!(d, Def::Module(_))).or_else(|| self.absolute_from(m, path)) {
+            Some(Def::Module(found)) if self.sm.packages.sees(&self.module(m).name, &self.module(found).name) => Some(found),
+            _ => None,
+        }
     }
     pub fn absolute(&self, path: &[Symbol], depth: u32) -> Option<Def> {
         let mut name = String::new();
@@ -407,7 +430,7 @@ impl<'a> World<'a> {
     pub fn resolve_path(&self, m: ModId, path: &[Symbol]) -> Option<Def> {
         match self.lookup(m, *path.first()?) {
             Some(d) => self.descend(d, &path[1..], 0),
-            None => self.absolute(path, 0),
+            None => self.absolute_from(m, path),
         }
     }
     pub fn find_macro(&self, m: ModId, name: Symbol) -> Option<ItemRef> {

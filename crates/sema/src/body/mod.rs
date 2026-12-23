@@ -609,6 +609,26 @@ impl<'a> Fcx<'a> {
             return;
         }
         let mut d = Diag::error("E0200", span, format!("expected {}, found {}", self.quoted(w), self.quoted(g)));
+        if self.quoted(w) == self.quoted(g) {
+            let (p, packages) = (&self.cx.p, &self.cx.sm.packages);
+            let whole = |t: Ty| t.display(&|d| if d.is_none() { "start".into() } else { p.path(d) });
+            d.msg = format!("expected `{}`, found `{}`", whole(w), whole(g));
+            let mut from = |t: Ty| {
+                let mut found = vec![];
+                t.any(&mut |t| {
+                    found.extend(t.as_adt().and_then(|(a, _)| packages.member_of(&p.path(a))).map(|m| (m.global.clone(), m.title())));
+                    false
+                });
+                found
+            };
+            let mut found: Vec<(String, String)> = from(w).into_iter().chain(from(g)).collect();
+            found.sort();
+            found.dedup();
+            if found.len() > 1 {
+                let shown: Vec<String> = found.into_iter().map(|(global, title)| format!("`{global}` is {title}")).collect();
+                d = d.note(format!("{}: types of two packages are two types, also where the packages have the same name", shown.join(", ")));
+            }
+        }
         let lang = &self.cx.lang;
         match (w.kind(), g.kind()) {
             (TyKind::Bool, _) => {

@@ -5,7 +5,7 @@ use dream_base::generated::quoted;
 use dream_base::written::{base_name, render, token_text};
 use crate::reflect::{Scan, unit};
 use crate::value::*;
-use crate::world::{Def, ItemRef, ModId};
+use crate::world::{ItemRef, ModId};
 use dream_ast::token::{TokenKind, TokenRange, link_brackets};
 use dream_ast::Token;
 use dream_base::{Span, Symbol, sym};
@@ -745,10 +745,7 @@ impl Evaluator<'_> {
         let Some(name) = name else { return Some(Value::Module(self.here)) };
         self.world.miss();
         let path: Vec<Symbol> = name.split('.').map(Symbol::intern).collect();
-        match self.world.resolve_path(self.here, &path).filter(|d| matches!(d, Def::Module(_))).or_else(|| self.world.absolute(&path, 0)) {
-            Some(Def::Module(m)) => Some(Value::Module(m)),
-            _ => None,
-        }
+        self.world.seen_from(self.here, &path).map(Value::Module)
     }
 
     pub fn item_from(&mut self, v: &Value, module: ModId) -> R<Value> {

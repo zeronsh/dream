@@ -2,11 +2,11 @@ use crate::compile::TyLite;
 use crate::eval::{Ctl, Evaluator, R};
 use crate::iter::{IterState, shared};
 use crate::value::*;
-use crate::world::{Head, ItemRef, World};
+use crate::world::{Head, ItemRef, ModId, World};
 use dream_ast::BinOp;
-use dream_base::{Diag, FxHashMap, Span, Symbol, sym};
+use dream_base::generated::QUOTED;
+use dream_base::{Diag, FileId, FxHashMap, Span, Symbol, sym};
 use std::cmp::Ordering;
-use std::path::Path;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -1303,6 +1303,20 @@ impl Evaluator<'_> {
         self.native(n, &v, a)
     }
 
+    fn reader(&self, at: Span, path: &str) -> Option<FileId> {
+        let sources = self.world.sm;
+        let module = |f: FileId| &sources.file(f).module[..];
+        let file_of = |m: ModId| Some(self.world.asts[m.0 as usize].file.0).filter(|f| (f.0 as usize) < sources.files.len());
+        let running = self.running.and_then(file_of).filter(|f| !module(*f).starts_with("std."));
+        let place = Span::new(at.lo & !QUOTED, at.hi & !QUOTED);
+        let written = if at.is_none() { None } else { sources.writer(place.lo) };
+        let is_literal = || running.is_none() || sources.written(place).strip_prefix('"').and_then(|t| t.strip_suffix('"')) == Some(path);
+        match running {
+            Some(own) if written.is_some_and(|w| sources.packages.number_of(module(w)) != sources.packages.number_of(module(own))) && !is_literal() => running,
+            Some(own) if written.is_none() => Some(own),
+            _ => written.or_else(|| file_of(self.here)),
+        }
+    }
     fn package(&mut self, n: Nat, a: &[Value]) -> R<Option<Value>> {
         let Some(Value::Str(path)) = a.first() else { return Ok(None) };
         let span = match a.get(1) {
@@ -1310,8 +1324,7 @@ impl Evaluator<'_> {
             _ => Span::NONE,
         };
         let sources = self.world.sm;
-        let source = sources.files.get(self.world.asts[self.here.0 as usize].file.0.0 as usize).map_or(Path::new(""), |f| &f.path);
-        let package = &sources.package;
+        let (package, source) = sources.files_for(self.reader(span, path.as_str()));
         let answer = match n {
             Nat::text => package.text(source, path.as_str()).map(|t| Value::str(std::str::from_utf8(&t[..]).expect("text was checked"))),
             Nat::bytes => package.bytes(source, path.as_str()).map(|b| Value::list(b.iter().map(|b| Value::typed(*b as i128, IntTy::U8)).collect())),

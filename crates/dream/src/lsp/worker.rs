@@ -109,7 +109,7 @@ impl Reports for Answer<'_> {
         let mut places = Places { sources, units: self.units, lines: Default::default() };
         let found: Vec<Json> = diagnostics::arrange(&diags, sources).iter().map(|d| diagnostic(&mut places, d, self.main)).collect();
         let files: Vec<Json> = sources.files[first_file..].iter().map(|f| (*f.path.to_string_lossy()).into()).collect();
-        let read: Vec<Json> = sources.package.stamps().iter().map(|s| (*s.path.to_string_lossy()).into()).collect();
+        let read: Vec<Json> = sources.packages.stamps().iter().map(|s| (*s.path.to_string_lossy()).into()).collect();
         send(&Json::object([("diagnostics", found.into()), ("files", files.into()), ("read", read.into()), ("done", done.into())]).to_string());
     }
     fn colored(&self, file: &SourceFile, pieces: &[Piece]) {

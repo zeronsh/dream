@@ -24,6 +24,12 @@ pub fn version_in(tag: &str, name: &str) -> Option<Version> {
     Version::parse(rest.strip_prefix('v').unwrap_or(rest))
 }
 
+impl Newest {
+    pub fn within(self, now: &Commit) -> Commit {
+        if self.tag.is_none() && self.commit == *now { now.clone() } else { self.commit }
+    }
+}
+
 impl Fetcher {
     pub fn store(&self) -> Store {
         Store::at(self.place.join("packages"))
@@ -41,7 +47,7 @@ impl Fetcher {
 
     pub fn content(&self, name: &str, source: &Source, root: &Path, held: Option<Digest>) -> Result<Content, String> {
         if let Source::Path(p) = source {
-            return Ok(Content::Folder(root.join(p)));
+            return Ok(Content::Folder(if root == Path::new(".") { p.into() } else { root.join(p) }));
         }
         if let Some(digest) = held
             && let Some(kept) = self.store().open(digest)?

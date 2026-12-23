@@ -43,7 +43,7 @@ const SAME: &[&[&str]] = &[
     &["execute", "run", "command", "process"],
 ];
 
-fn leaves(ast: &Ast, tree: &UseTree, before: &str, out: &mut Vec<(String, String)>) {
+pub fn leaves(ast: &Ast, tree: &UseTree, before: &str, out: &mut Vec<(String, String)>) {
     let path = ast.idents[tree.path].iter().fold(before.to_owned(), |path, i| if path.is_empty() { i.sym.to_string() } else { format!("{path}.{}", i.sym) });
     if tree.braced {
         return ast.uses[tree.children].iter().for_each(|t| leaves(ast, t, &path, out));

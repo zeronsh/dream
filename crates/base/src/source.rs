@@ -1,6 +1,8 @@
 
 use crate::package::Package;
+use crate::packages::Packages;
 use crate::symbol::Symbol;
+use crate::generated::QUOTED;
 use crate::token::Token;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,6 +54,7 @@ pub struct Fragment {
     pub start: u32,
     pub site: Span,
     pub by: Symbol,
+    pub maker: u32,
     pub tokens: Vec<Token>,
 }
 impl std::fmt::Debug for Span {
@@ -72,7 +75,7 @@ pub struct SourceFile {
 pub struct SourceMap {
     pub files: Vec<SourceFile>,
     pub moves: Vec<Move>,
-    pub package: Arc<Package>,
+    pub packages: Arc<Packages>,
     pub made: Arc<Vec<Fragment>>,
 }
 
@@ -99,6 +102,26 @@ impl SourceMap {
         let base = self.end();
         self.files.push(SourceFile { path: crate::system::shown(path.as_ref()).into(), module: module.into(), text: text.into(), base });
         FileId(self.files.len() as u32 - 1)
+    }
+    pub fn writer(&self, position: u32) -> Option<FileId> {
+        let mut at = position;
+        while let Some(f) = self.fragment_of(at) {
+            let t = f.tokens.get((at - f.start) as usize)?;
+            at = match t.lo {
+                _ if t.is_unwritten() => f.maker,
+                lo => lo & !QUOTED,
+            };
+        }
+        self.file_of(at)
+    }
+    pub fn module_at(&self, position: u32) -> &str {
+        self.file_of(position).map_or("", |f| &self.file(f).module)
+    }
+    pub fn files_for(&self, writer: Option<FileId>) -> (&Package, &Path) {
+        match writer {
+            Some(f) => (self.packages.files_of(&self.file(f).module), &self.file(f).path),
+            None => (&self.packages.own, Path::new("")),
+        }
     }
     pub fn file(&self, id: FileId) -> &SourceFile {
         &self.files[id.0 as usize]
