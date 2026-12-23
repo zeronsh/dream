@@ -1,0 +1,531 @@
+use std.alloc.SharedArena
+use std.cores.{Cores, Order, Ready, ReadyHeap, ReadyList, core_here, rank_here, set_rank}
+use std.intrinsics.pause
+use std.lock.Lock
+use std.mail.{Answer, Letter, Mailbox, Unanswered, ask}
+use std.os.{Fs, IoError, OsFs}
+use std.sync.Atomic
+use std.task.{Cancelled, Channel, TaskIo}
+use std.thread.outside
+use std.time.{Duration, millis, nanos, seconds}
+
+enum TestError { Broken }
+
+fn broken()
+    fails TestError
+{
+    fail Broken
+}
+
+test "sleeping tasks run in order of their deadlines" {
+    provide Io = Cores.with_fake_time(4)
+    let order = Channel<u32>.new(200)
+    let start = Io.now()
+    Io.each((0..100u32).iter(), 100, |i| {
+        let wait = (i * 37 % 100 + 1) as i64
+        Io.sleep(Duration { nanos: wait * 1_000_000_000 })?
+        order.send(wait as u32)?
+    })?
+    expect Io.now().since(start).as_secs() == 100
+    for want in 1..101u32 { expect order.receive()? == Some(want) }
+}
+
+test "a limit bounds how many run at once" {
+    provide Io = Cores.with_fake_time(4)
+    let running = Channel<bool>.new(100)
+    let results = Io.map((0..50usize).iter().collect(), 7, |i| {
+        running.send(true)?
+        expect running.len <= 7
+        Io.sleep(Duration { nanos: 1000 + i as i64 })?
+        running.receive()?
+        i * i
+    })?
+    expect results == (0..50usize).iter().map(|i| i * i).collect()
+}
+
+test "failures cancel the other side" {
+    provide Io = Cores.with_fake_time(4)
+    let start = Io.now()
+    let outcome = try Io.both(|| Io.sleep(Duration { nanos: 60_000_000_000 })?, || broken()?)
+    expect outcome is Err(_) && Io.now().since(start).as_secs() == 0
+    let late = Io.within(Duration { nanos: 5_000_000_000 }, || {
+        Io.sleep(Duration { nanos: 60_000_000_000 })?
+        1
+    })?
+    expect late == None && Io.now().since(start).as_secs() == 5
+    expect Io.within(Duration { nanos: 5_000_000_000 }, || {
+        Io.sleep(Duration { nanos: 1_000_000_000 })?
+        1
+    })? == Some(1)
+}
+
+test "the first failure is reported, not the cancellation it causes" {
+    provide Io = Cores.with_fake_time(4)
+    var seen = 0
+    Io.both(|| Io.sleep(seconds(60))?, || { Io.sleep(seconds(1))?; broken()? }) catch {
+        Cancelled => seen = 1
+        _ => seen = 2
+    }
+    expect seen == 2
+    Io.both(|| { Io.sleep(seconds(1))?; broken()? }, || Io.sleep(seconds(60))?) catch {
+        Cancelled => seen = 3
+        _ => seen = 4
+    }
+    expect seen == 4
+}
+
+test "the first to end wins and the others are over before it is told" {
+    provide Io = Cores.with_fake_time(4)
+    let start = Io.now()
+    let ends = Channel<str>.new(8)
+    let slow = || {
+        defer ends.send("slow") else {}
+        Io.sleep(seconds(60))?
+        1
+    }
+    let fast = || {
+        defer ends.send("fast") else {}
+        Io.sleep(seconds(1))?
+        2
+    }
+    expect Io.race(|| slow()?, || fast()?)? == 2 && ends.len == 2
+    expect Io.race(|| fast()?, || slow()?)? == 2 && ends.len == 4
+    expect Io.now().since(start).as_secs() == 2
+    expect Io.race(|| 5, || slow()?)? == 5
+    expect Io.race(|| slow()?, || 6)? == 6
+    expect Io.now().since(start).as_secs() == 2
+}
+
+test "an error that comes first ends a race too" {
+    provide Io = Cores.with_fake_time(4)
+    var seen = 0
+    Io.race(|| { Io.sleep(seconds(9))?; 1 }, || { broken()?; 2 }) catch {
+        Broken => { seen = 1; 0 }
+        Cancelled => { seen = 2; 0 }
+    }
+    expect seen == 1
+    let late = Io.within(
+        seconds(3),
+        || Io.race(|| { Io.sleep(seconds(9))?; 1 }, || { Io.sleep(seconds(8))?; 2 })?
+    )?
+    expect late == None
+    Io.yield()?
+}
+
+test "a race of many" {
+    provide Io = Cores.with_fake_time(4)
+    let start = Io.now()
+    let waits = [9, 4, 7, 2, 8]
+    expect Io.race_each(waits, |s| { Io.sleep(seconds(s))?; s * 10 })? == 20
+    expect Io.now().since(start).as_secs() == 2
+    expect Io.race_each(waits, |s| s)? == 9
+    let outcome = try Io.race_each(waits, |s| {
+        Io.sleep(seconds(s))?
+        if s == 2 { broken()? }
+        s
+    })
+    expect outcome is Err(Broken) && Io.now().since(start).as_secs() == 4
+}
+
+test "a full channel makes its sender wait" {
+    provide Io = Cores.with_fake_time(4)
+    let numbers = Channel<u64>.new(4)
+    var total = 0u64
+    Io.both(
+        || {
+            for i in 0..1000u64 { numbers.send(i)? }
+            numbers.close()
+        },
+        || {
+            while numbers.receive()? is Some(n) { total += n }
+        }
+    )?
+    expect total == 499500
+}
+
+test "a spawned task runs beside its parent and hands over its result" {
+    provide Io = Cores.with_fake_time(4)
+    var count = 0u32
+    let name: String = "dream"
+    let task = Io.spawn(|| {
+        for _ in 0..3 {
+            Io.sleep(Duration { nanos: 1000 })?
+            count += 1
+        }
+        "{name} {count}"
+    })
+    expect name == "dream"
+    let text = Io.wait(move task)?
+    expect text == "dream 3" && count == 3
+}
+
+test "tasks can be waited for in any order, finished or not" {
+    provide Io = Cores.with_fake_time(4)
+    let slow = Io.spawn(|| { Io.sleep(Duration { nanos: 5000 })?; [1u64; 40] })
+    let quick = Io.spawn(|| 2u8)
+    let nested = Io.spawn(|| {
+        let inner = Io.spawn(|| { Io.yield()?; 7 })
+        Io.wait(move inner)? + 1
+    })
+    expect Io.wait(move nested)? == 8
+    expect Io.wait(move slow)?[39] == 1
+    expect Io.wait(move quick) == 2
+}
+
+test "a cancelled task runs its defers and reports it" {
+    provide Io = Cores.with_fake_time(4)
+    let log = Channel<str>.new(4)
+    let start = Io.now()
+    let task = Io.spawn(|| {
+        defer log.send("closed") else {}
+        Io.sleep(Duration { nanos: 60_000_000_000 })?
+        log.send("late")?
+    })
+    Io.cancel(task)
+    expect try Io.wait(move task) is Err(_)
+    expect log.receive()? == Some("closed") &&
+        log.len() == 0 &&
+        Io.now().since(start).as_secs() == 0
+}
+
+test "a scope waits for its tasks" {
+    provide Io = Cores.with_fake_time(4)
+    let start = Io.now()
+    let done = Channel<u32>.new(64)
+    var last = 0u32
+    let given = Io.scope(|mut tasks| {
+        for i in 0..50u32 {
+            tasks.spawn(|| { Io.sleep(Duration { nanos: 1_000_000_000 })?; done.send(1)? })
+        }
+        tasks.spawn(|| { Io.yield()?; last = 9 })
+        5
+    })?
+    expect given == 5 && last == 9 && done.len() == 50 && Io.now().since(start).as_secs() == 1
+}
+
+test "a failing task cancels its scope" {
+    provide Io = Cores.with_fake_time(4)
+    let start = Io.now()
+    let outcome = try Io.scope(|mut tasks| {
+        tasks.spawn(|| { Io.yield() else {}; broken()? })
+        Io.sleep(Duration { nanos: 60_000_000_000 }) else { return 1 }
+        2
+    })
+    expect outcome is Err(_) && Io.now().since(start).as_secs() == 0
+    Io.sleep(Duration { nanos: 1 })?
+}
+
+test "an inner scope does not swallow the end of an outer one" {
+    provide Io = Cores.with_fake_time(4)
+    let start = Io.now()
+    let outcome = try Io.both(|| { Io.yield() else {}; broken()? }, || {
+        Io.both(|| { Io.sleep(Duration { nanos: 60_000_000_000 }) else {} }, || {})
+        Io.sleep(Duration { nanos: 60_000_000_000 }) else { return 1 }
+        2
+    })
+    expect outcome is Err(_) && Io.now().since(start).as_secs() == 0
+}
+
+test "schedulers nest" {
+    provide Io = Cores.with_fake_time(4)
+    let task = Io.spawn(|| {
+        Io.yield()?
+        let inner = nested_scheduler()
+        Io.yield()?
+        inner + 1
+    })
+    Io.yield()?
+    expect Io.wait(move task)? == 42
+}
+
+fn nested_scheduler() -> u32 {
+    provide Io = Cores.with_fake_time(4)
+    let task = Io.spawn(|| { Io.sleep(Duration { nanos: 5 }) else {}; 41u32 })
+    Io.wait(move task)
+}
+
+test "many tasks reuse stacks" {
+    provide Io = Cores.with_fake_time(4)
+    var sum = 0u64
+    for round in 0..200u64 {
+        let a = Io.spawn(|| { Io.yield()?; round })
+        let b = Io.spawn(|| { Io.sleep(Duration { nanos: round as i64 + 1 })?; [round; 100] })
+        sum += Io.wait(move b)?[99] + Io.wait(move a)?
+    }
+    expect sum == 39800
+}
+
+test "a scope reports the failure of its body, not the cancellation it causes" {
+    provide Io = Cores.with_fake_time(4)
+    var seen = 0
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| Io.sleep(seconds(60))?)
+        broken()?
+    }) catch {
+        Cancelled => seen = 1
+        _ => seen = 2
+    }
+    expect seen == 2
+}
+
+fn work(n: u64) -> u64 {
+    var x = n
+    for _ in 0..n { x = x *% 6364136223846793005 +% 1442695040888963407 }
+    x
+}
+
+test "every task runs once, wherever it runs" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    let runs: Vec<Atomic<u32>> = (0..20_000usize).iter().map(|_| Atomic.new(0u32)).collect()
+    Io.each((0..20_000usize).iter(), 500, |i| {
+        if i % 3 == 0 { Io.yield()? }
+        if i % 500 == 0 { Io.sleep(millis(1))? }
+        if work((i % 700) as u64) != 1 { runs[i].add(1) }
+    })?
+    expect runs.iter().all(|r| r.load() == 1)
+    let squares =
+        Io.map((0..3000usize).iter().collect(), 64, |i| { if i % 7 == 0 { Io.yield()? }; i * i })?
+    expect squares == (0..3000usize).iter().map(|i| i * i).collect()
+}
+
+test "tasks that wait for each other without a pause run at once" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    let begun = Atomic.new(0u32)
+    Io.scope(|mut tasks| {
+        for _ in 0..4 { tasks.spawn(|| { begun.add(1); while begun.load() < 4 { pause() } }) }
+    })
+    expect begun.load() == 4
+}
+
+test "a task that computes does not hold up those behind it" {
+    provide Io = Cores.new(1)
+    provide Alloc = SharedArena.new()
+    let ended = Atomic.new(0u32)
+    Io.both(|| { while ended.load() == 0 { pause() } }, || {
+        Io.sleep(millis(2)) else {};
+        ended.store(1)
+    })
+    let later = Atomic.new(0u32)
+    Io.scope(|mut tasks| {
+        for _ in 0..3u32 { tasks.spawn(|| { while later.load() < 1 { pause() } }) }
+        tasks.spawn(|| later.add(1))
+    })
+    expect later.load() == 1
+}
+
+test "a channel between cores loses nothing and keeps the order" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    let numbers = Channel<u64>.new(4)
+    var next = 0u64
+    Io.both(|| { for i in 0..50_000u64 { numbers.send(i)? }; numbers.close() }, || {
+        while numbers.receive()? is Some(n) {
+            expect n == next
+            next += 1
+        }
+    })?
+    expect next == 50_000
+    let many = Channel<u64>.new(3)
+    let (sum, open) = (Atomic.new(0u64), Atomic.new(8u32))
+    Io.scope(|mut tasks| {
+        for k in 0..8u64 {
+            tasks.spawn(|| {
+                for i in 0..2000u64 { many.send(k * 2000 + i)? }
+                if open.sub(1) == 1 { many.close() }
+            })
+        }
+        for _ in 0..5 { tasks.spawn(|| { while try many.receive() is Ok(Some(n)) { sum.add(n) } }) }
+    })?
+    expect sum.load() == 127_992_000
+}
+
+@derive(Letter)
+enum Question {
+    Double(u64, Answer<u64>)
+    Ignore(Answer<u64>)
+}
+
+fn clerk(box: Mailbox<Question>)
+    needs Io
+    fails Cancelled
+{
+    while box.receive()? is Some(question) {
+        match move question {
+            Double(n, answer) => answer.give(n * 2)
+            Ignore(answer) => { answer.decline(); true }
+        }
+    }
+}
+
+test "questions and answers between cores and threads" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    let box: Mailbox<Question> = Mailbox.new(8)
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| clerk(box)?)
+        tasks.spawn(|| clerk(box)?)
+        let all = try Io.scope(|mut askers| {
+            for k in 0..8u64 {
+                askers.spawn(|| {
+                    for i in 0..1000u64 {
+                        expect ask(|a| box.send(Double(i * k, move a))?)? == i * k * 2
+                        if i % 100 == 0 {
+                            expect try ask(|a| box.send(Ignore(move a))?) is Err(Declined)
+                        }
+                        if i % 50 == 0 {
+                            Io.within(
+                                nanos(1000 * k as i64),
+                                || ask(|a| box.send(Double(i, move a))?)?
+                            )?
+                        }
+                    }
+                })
+            }
+        })
+        box.close()
+        all?
+    })?
+    let beyond: Mailbox<Question> = Mailbox.new(8)
+    Io.scope(|mut tasks| {
+        for _ in 0..2 {
+            tasks.spawn(
+                || outside(|| {
+                    provide Io = TaskIo.new()
+                    clerk(beyond)?
+                })?
+            )
+        }
+        Io.each((0..2000u64).iter(), 16, |i| {
+            expect ask(|a| beyond.send(Double(i, move a))?)? == i * 2
+        })?
+        beyond.close()
+    })?
+}
+
+test "text that is made before a pause is there after it" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    Io.each((0..2000u32).iter(), 100, |i| {
+        let long = "{i} {i + 1} {i + 2}"
+        let kept: String = "<{long}{waited(i)?}{long}>"
+        expect kept == "<{i} {i + 1} {i + 2}{i}{i} {i + 1} {i + 2}>"
+    })?
+    let given = 7
+    Io.both(|| shows("{given + 1}", "8")?, || shows("{given + 2}", "9")?)?
+}
+
+fn shows(text: str, wanted: str)
+    needs Io, Alloc
+    fails Cancelled
+{
+    for _ in 0..20 {
+        Io.yield()?
+        let other: String = "{wanted}{text}"
+        expect text == wanted && other.len == 2
+    }
+}
+
+fn waited(i: u32) -> u32
+    needs Io, Alloc
+    fails Cancelled
+{
+    Io.sleep(nanos(1000))?
+    let _: String = "{i}{i}{i}{i}{i}"
+    Io.yield()?
+    i
+}
+
+fn pattern(seed: usize, len: usize) -> Vec<u8>
+    needs Alloc
+{
+    (0..len).iter().map(|i| (i * 7 + i / 251 + seed) as u8).collect()
+}
+
+test "files of tasks that move" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|folder| {
+        Io.each((0..200usize).iter(), 32, |i| {
+            let name = "{folder}/{i}"
+            let bytes = pattern(i, i * 131)
+            Fs.save(name, bytes)?
+            expect Fs.load(name)? == bytes
+        })?
+    })?
+}
+
+struct ByRank { heap: Lock<ReadyHeap> }
+
+impl Order for ByRank {
+    fn put(self, move task: Ready, core: usize) {
+        let due = task.rank()
+        self.heap.change(|mut h| h.push(move task, due))
+    }
+    fn take(self, core: usize) -> Option<Ready> { self.heap.change(|mut h| h.pop()) }
+}
+
+test "a scheduler of a library: the earliest deadline runs first" {
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.with_fake_time(1).ordered_by(ByRank { heap: Lock.new(ReadyHeap.new()) })
+    let ended: Channel<u64> = Channel.new(100)
+    Io.scope(|mut tasks| {
+        for i in 0..50u64 {
+            tasks.spawn(|| { set_rank(i * 37 % 50); Io.yield()?; ended.send(rank_here())? })
+        }
+    })?
+    for want in 0..50u64 { expect ended.receive()? == Some(want) }
+}
+
+test "a scheduler of a library on many cores" {
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(4).ordered_by(ByRank { heap: Lock.new(ReadyHeap.new()) })
+    let sum = Atomic.new(0u64)
+    Io.each((0..10_000u64).iter(), 200, |i| {
+        set_rank(i % 10)
+        if i % 3 == 0 { Io.yield()? }
+        if i % 1000 == 0 { Io.sleep(millis(1))? }
+        sum.add(i)
+    })?
+    expect sum.load() == 49_995_000
+}
+
+struct ByCore { lists: Lock<[ReadyList; 4]> }
+
+impl Order for ByCore {
+    fn put(self, move task: Ready, core: usize) {
+        let home = task.rank() as usize % 4
+        self.lists.change(|mut l| l[home].push(move task))
+    }
+    fn take(self, core: usize) -> Option<Ready> { self.lists.change(|mut l| l[core].pop()) }
+}
+
+test "a scheduler of a library may keep tasks for one core" {
+    provide Alloc = SharedArena.new()
+    let lists = [ReadyList.new(), ReadyList.new(), ReadyList.new(), ReadyList.new()]
+    provide Io = Cores.new(4).ordered_by(ByCore { lists: Lock.new(move lists) })
+    let sum = Atomic.new(0u64)
+    Io.each((0..5_000u64).iter(), 100, |i| {
+        set_rank(i)
+        for _ in 0..3 {
+            Io.yield()?
+            expect core_here() == (i % 4) as usize
+        }
+        if i % 100 == 0 { Io.sleep(nanos(50_000))? }
+        sum.add(i)
+    })?
+    expect sum.load() == 12_497_500
+}
+
+test "schedulers of both kinds within each other" {
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(3)
+    let inner = Io.map((0..20u64).iter().collect(), 5, |i| {
+        provide Io = TaskIo.new()
+        let (a, b) = Io.both(|| { Io.yield() else {}; i }, || { Io.sleep(nanos(1000)) else {}; i })
+        a + b
+    })?
+    expect inner.iter().sum() == 380
+}

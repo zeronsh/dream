@@ -188,6 +188,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return Self::unit();
             }
             I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
+            I::WaitsElsewhere => {
+                let is = crate::crossing::waits_elsewhere(self.cx, self.type_of(args[0]));
+                return one(self.b.iconst(Type::B1, is as i64));
+            }
+            I::CrossesCores => {
+                let ty = self.type_of(args[0]);
+                crate::crossing::check(self.cx, ty, self.io_here(), self.body().exprs[args[0]].span);
+                return Self::unit();
+            }
             I::CCall => return self.call_c(args, l),
             I::Foreign | I::ForeignWaits | I::ForeignVariadic => return self.call_foreign(op, args, l, dst),
             I::ForeignPointer => return self.call_c_pointer(args, l, dst),
@@ -534,11 +543,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = crate::laws::order_of_numbers(self.cx, tys[0]).is_some_and(|o| o.path.is_empty() || op == I::OrdersByNumber);
                 self.b.iconst(Type::B1, is as i64)
             }
+            I::ByCores => {
+                let is = self.is_by_cores();
+                self.b.iconst(Type::B1, is as i64)
+            }
             I::OnLibc => {
                 let is = self.cx.opts.target.form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OnMacos | I::OnIos | I::OnArm | I::OnWindows | I::OnWasm | I::OnWeb => {
+            I::OnMacos | I::OnIos | I::OnArm | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores => {
                 let target = self.cx.opts.target;
                 let is = match op {
                     I::OnMacos => target.os.is_apple(),
@@ -546,6 +559,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     I::OnWindows => target.os == Os::Windows,
                     I::OnWasm => target.arch == Arch::Wasm32,
                     I::OnWeb => target.os == Os::Web,
+                    I::OnCores => target.moves_tasks,
                     _ => target.arch == Arch::A64,
                 };
                 self.b.iconst(Type::B1, is as i64)
@@ -665,7 +679,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::OrderNumber | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }

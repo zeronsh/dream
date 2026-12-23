@@ -35,9 +35,9 @@ error[E0235]: `Actor` asks `type Event: Pack`, which `Told` does not implement
     |
  39 |     fn apply(mut self, event: Told) { self.total += 1 }
     |                               ^^^^
-   --> std/actor.dream:132:11
+   --> std/actor.dream:138:11
     |
-132 | pub trait Actor: Pack + Owned {
+138 | pub trait Actor: Pack + Owned {
     |           ----- declared here
 
 error[E0311]: two messages are called `total`: each needs a name of its own

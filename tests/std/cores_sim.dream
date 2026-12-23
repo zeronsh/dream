@@ -1,0 +1,179 @@
+use std.alloc.SharedArena
+use std.cores.{Cores, FakeCores}
+use std.fakenet.Weather
+use std.net.{Net, Socket}
+use std.address.Address
+use std.os.IoError
+use std.sim.each_seed
+use std.sync.Atomic
+use std.task.{Cancelled, Channel, TaskIo}
+use std.time.{nanos, seconds}
+
+enum Odd { Number(u64) }
+
+fn mix(a: u64, b: u64) -> u64 {
+    let x = (a ^ b.rotate_left(23)) *% 0x9e37_79b9_7f4a_7c15
+    x ^ x >> 29
+}
+
+fn give_way(times: u64)
+    needs Io
+    fails Cancelled
+{
+    for i in 0..times { if i % 3 == 2 { Io.sleep(nanos(1 + i as i64 * 700))? } else { Io.yield()? } }
+}
+
+fn fails_or_not(seed: u64, depth: u32) -> u64
+    needs Io, Alloc
+    fails Odd, Cancelled
+{
+    let x = value_of(seed, depth)?
+    if x % 2 == 1 { fail Number(x) }
+    x
+}
+
+fn forever(seed: u64) -> u64
+    needs Io, Alloc
+    fails Cancelled
+{
+    let never: Channel<u64> = Channel.new(1)
+    match seed % 3 {
+        0 => { Io.sleep(seconds(3600))?; 0 }
+        1 => never.receive()?.or(0)
+        _ => Io.both(|| Io.sleep(seconds(3600))?, || never.receive()?.or(1))?.1
+    }
+}
+
+@noinline
+fn value_of(seed: u64, depth: u32) -> u64
+    needs Io, Alloc
+    fails Cancelled
+{
+    let own = mix(seed, 77)
+    let (a, b, few) = (mix(seed, 1), mix(seed, 2), own >> 8 & 7)
+    if depth == 0 {
+        give_way(few)?
+        return own
+    }
+    let under = depth - 1
+    match own % 11 {
+        0 => {
+            let (x, y) = Io.both(|| value_of(a, under)?, || value_of(b, under)?)?
+            mix(x, y)
+        }
+        1 => {
+            let items: Vec<u64> = (0..few * 3 + 1).iter().map(|i| mix(seed, i + 9)).collect()
+            let all = Io.map(items, few as usize + 1, |i| value_of(i, under)?)?
+            all.iter().fold(own, |x, y| mix(x, y))
+        }
+        2 => {
+            let sum = Atomic.new(0u64)
+            let given = Io.scope(|mut tasks| {
+                for i in 0..few + 1 { tasks.spawn(|| { sum.add(value_of(mix(a, i), under)? >> 8) }) }
+                value_of(b, under)?
+            })?
+            mix(given, sum.load())
+        }
+        3 => {
+            let pipe: Channel<u64> = Channel.new(few as usize % 3 + 1)
+            let (_, seen) = Io.both(|| {
+                for i in 0..few * 5 { pipe.send(mix(a, i)) else { break }; if i % 4 == 1 { Io.yield()? } }
+                pipe.close()
+            }, || {
+                var x = own
+                while pipe.receive()? is Some(y) { x = mix(x, y) }
+                x
+            })?
+            mix(seen, value_of(b, under)?)
+        }
+        4 => Io.race(|| forever(a)?, || value_of(b, under)?)?
+        5 => Io.race(|| value_of(a, under)?, || forever(b)?)?
+        6 => match Io.within(nanos(1000 * few as i64 + 1), || forever(a)?)? { Some(x) => x, None => mix(own, 5) }
+        7 => match Io.within(seconds(3000), || value_of(a, under)?)? { Some(x) => x, None => 6 }
+        8 => {
+            let task = Io.spawn(|| value_of(a, under)?)
+            let lost = Io.spawn(|| forever(b)?)
+            let mine = try value_of(b, under)
+            Io.cancel(lost)
+            let is_lost = try Io.wait(move lost) is Err(_)
+            let other = try Io.wait(move task)
+            mix(mine?, other?) ^ is_lost as u64
+        }
+        9 => {
+            let outcome = try Io.both(|| fails_or_not(a, under)?, || give_way(few)?)
+            match outcome { Ok((x, _)) => x, Err(Number(x)) => mix(x, 3), Err(Cancelled) => fail Cancelled }
+        }
+        _ => {
+            let outcome = try Io.scope(|mut tasks| {
+                tasks.spawn(|| { fails_or_not(a, under)? })
+                give_way(few) else {}
+                1u64
+            })
+            match outcome { Ok(x) => mix(own, x), Err(Number(x)) => mix(own, x), Err(Cancelled) => fail Cancelled }
+        }
+    }
+}
+
+fn whole(seed: u64) -> u64
+    needs Io, Alloc
+{
+    value_of(mix(seed, 1234), 5) else { 0 }
+}
+
+test "random programs end the same on one thread and on many cores" {
+    provide Alloc = SharedArena.new()
+    for seed in 0..100u64 {
+        let expected = { provide Io = TaskIo.with_fake_time(); whole(seed) }
+        expect expected != 0
+        let cores = [1usize, 2, 3, 8][seed as usize % 4]
+        { provide Io = Cores.new(cores); expect whole(seed) == expected }
+        { provide Io = Cores.with_fake_time(cores); expect whole(seed) == expected }
+    }
+}
+
+test "random programs end the same in every order of simulated cores" {
+    each_seed(400, |world| {
+        let seed = world.seed() % 1000
+        let expected = { provide Io = TaskIo.with_fake_time(); whole(seed) }
+        provide Io = FakeCores.by_chance(1 + world.roll(5) as usize, world.dice())
+        expect whole(seed) == expected
+    })
+}
+
+fn echo(move socket: Socket)
+    needs Net
+    fails IoError
+{
+    defer Net.close(move socket)
+    var block = [0u8; 100]
+    loop {
+        let n = Net.read(socket, mut block)?
+        if n == 0 { break }
+        Net.write_all(socket, block[..n])?
+    }
+    Net.finish(socket)?
+}
+
+test "a server on simulated cores over a made up network" {
+    each_seed(100, |world| {
+        provide Io = FakeCores.by_chance(3, world.dice())
+        let net = world.net(Weather { loss: 0.0, ..Weather.ROUGH })
+        provide Net = net.handler()
+        let at = Address.local(80)
+        let listener = Net.listen(at)?
+        defer Net.unlisten(move listener)
+        Io.both(
+            || Io.each((0..5).iter(), 3, |_| { let s = Net.accept(listener)?; echo(move s)? })?,
+            || Io.each((0..5u8).iter(), 5, |i| {
+                let socket = Net.connect(at)?
+                defer Net.close(move socket)
+                let sent = [i; 333]
+                Io.both(|| { Net.write_all(socket, sent)?; Net.finish(socket)? }, || {
+                    var all: Vec<u8> = []
+                    Net.read_to_end(socket, mut all, 1000)?
+                    expect all == sent
+                })?
+            })?
+        )?
+    })
+}

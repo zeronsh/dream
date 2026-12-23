@@ -1,0 +1,141 @@
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.sync.Atomic
+use std.task.{Cancelled, Channel, SendError}
+use std.time.{Instant, micros, millis}
+
+const CROWDS: usize = 500
+const CROWD: usize = 1000
+const TURNS: usize = 200_000
+const TRIPS: usize = 200_000
+const MIXED: usize = 40_000
+
+fn report(name: str, count: usize, nanos: i64)
+    needs Out
+{
+    Out.println("{name:<28}{nanos as f64 / count as f64:>10.1} ns")
+}
+
+fn compute(rounds: u64) -> u64 {
+    var x = rounds | 1
+    for _ in 0..rounds { x = x *% 6364136223846793005 +% 1442695040888963407 }
+    x
+}
+
+fn rounds_of_a_micro() -> u64
+    needs Clock
+{
+    var least = i64.MAX
+    for _ in 0..20 {
+        let start = Clock.now()
+        assert(compute(1_000_000) != 0)
+        least = min(least, Clock.now().since(start).nanos)
+    }
+    (1_000_000_000 / least) as u64
+}
+
+fn tree(depth: u32) -> u64
+    needs Io
+{
+    if depth == 0 { return 1 }
+    let (a, b) = Io.both(|| tree(depth - 1), || tree(depth - 1))
+    a + b
+}
+
+fn spawning(cores: usize)
+    needs Out, Clock, Io
+    fails Cancelled
+{
+    let start = Clock.now()
+    for _ in 0..CROWDS { Io.scope(|mut tasks| { for _ in 0..CROWD { tasks.spawn(|| {}) } }) }
+    report("spawn from one task", CROWDS * CROWD, Clock.now().since(start).nanos)
+    let start = Clock.now()
+    assert(tree(20) == 1 << 20)
+    report("spawn as a tree", 1 << 20, Clock.now().since(start).nanos)
+}
+
+fn switching(cores: usize)
+    needs Out, Clock, Io
+    fails Cancelled
+{
+    let start = Clock.now()
+    Io.scope(|mut tasks| {
+        for _ in 0..4 * cores { tasks.spawn(|| { for _ in 0..TURNS { Io.yield()? } }) }
+    })?
+    report("switch, times cores", 4 * TURNS, Clock.now().since(start).nanos)
+}
+
+fn waking()
+    needs Out, Clock, Io, Alloc
+    fails Cancelled, SendError
+{
+    let (there, back) = (Channel<u64>.new(1), Channel<u64>.new(1))
+    let start = Clock.now()
+    Io.both(|| {
+        for i in 0..TRIPS as u64 { there.send(i)?; back.receive()? }
+        there.close()
+    }, || { while there.receive()? is Some(x) { back.send(x)? } })?
+    report("round trip of two tasks", TRIPS, Clock.now().since(start).nanos)
+}
+
+fn uneven(micro: u64)
+    needs Out, Clock, Io, Alloc
+    fails Cancelled
+{
+    let taken: Vec<Atomic<i64>> = (0..MIXED).iter().map(|_| Atomic.new(0i64)).collect()
+    let start = Clock.now()
+    Io.each((0..MIXED).iter(), 1000, |i| {
+        let begun = Clock.now()
+        assert(compute(if i % 100 == 0 { 2000 * micro } else { 5 * micro }) != 0)
+        taken[i].store(Clock.now().since(begun).nanos)
+    })?
+    let whole = Clock.now().since(start).nanos
+    report("few long and many short", 1000, whole)
+}
+
+fn late(micro: u64, cores: usize)
+    needs Out, Clock, Io, Alloc
+    fails Cancelled
+{
+    let waited: Vec<Atomic<i64>> = (0..5000usize).iter().map(|_| Atomic.new(0i64)).collect()
+    let over = Atomic.new(0u32)
+    Io.scope(|mut tasks| {
+        for _ in 0..2 * cores {
+            tasks.spawn(|| {
+                while over.load() == 0 { assert(compute(3000 * micro) != 0); Io.yield()? }
+            })
+        }
+        for i in 0..waited.len {
+            Io.sleep(micros(200))?
+            let begun = Clock.now()
+            tasks.spawn(|| waited[i].store(Clock.now().since(begun).nanos))
+        }
+        over.store(1)
+    })?
+    let all: Vec<i64> = waited.iter().map(|w| w.load()).collect()
+    percentiles("begins beside long ones", move all)
+}
+
+fn percentiles(name: str, move all: Vec<i64>)
+    needs Out
+{
+    var all = move all
+    all.sort()
+    let at = |part: f64| all[(all.len as f64 * part) as usize] as f64 / 1000.0
+    Out.println("{name:<28}p50 {at(0.5):.1}  p99 {at(0.99):.1}  p99.9 {at(0.999):.1} us")
+}
+
+fn main(args: [str])
+    needs Out, Clock
+    fails Cancelled, SendError
+{
+    let cores = if args.len > 1 { args[1].to_u32().or(4) as usize } else { 4 }
+    let micro = rounds_of_a_micro()
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(max(cores, 1))
+    spawning(cores)?
+    switching(cores)?
+    waking()?
+    uneven(micro)?
+    late(micro, cores)?
+}

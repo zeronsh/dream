@@ -1,0 +1,11 @@
+use std.cores.Cores
+use std.refs.Ref
+
+fn main()
+    needs Out, Alloc
+{
+    provide Io = Cores.all()
+    let seen = Ref.new(0)
+    let (a, b) = Io.both(|| seen.get(), || 2)
+    Out.println("{a + b}")
+}

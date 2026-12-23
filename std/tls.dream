@@ -10,7 +10,8 @@ use std.curve25519.{x25519, x25519_public}
 use std.digest.{Digest, HashKind, Hasher, hkdf_expand, hkdf_extract, hmac}
 use std.dns.{Record, RecordKind}
 use std.fmt.Fmt
-use std.intrinsics.{fn_addr, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw}
+use std.intrinsics.{fn_addr, int_to_ptr, mut_slice_from_raw, on_cores, size_of, slice_from_raw}
+use std.mem.replace
 use std.net.{
     Handle, Interface, Letters, Listener, Net, OsNet, Peer, Post, Security, Setting, Socket,
     read_part
@@ -21,6 +22,7 @@ use std.rand.{Random, system_random}
 use std.room.Space
 use std.rt.keep_blame
 use std.seal.{Cipher, SealKey, is_equal_in_constant_time}
+use std.sync.{end_turn, take_turn}
 use std.task.{Cancelled, Io}
 use std.time.{Date, Duration, millis, seconds}
 
@@ -342,13 +344,15 @@ struct Session {
 
 const NOWHERE: i32 = 1048575
 const SOCKET: usize = 4096 - 64
+const TURN: usize = SOCKET - 64
 const WHOLE: usize = 4096 + IN_ROOM + OUT_ROOM
 
 fn begin(move socket: Socket, serves: bool, host: str) -> Socket {
-    assert size_of<Session>() <= SOCKET && size_of<Socket>() <= 64
+    assert size_of<Session>() <= TURN && size_of<Socket>() <= 64
     let at = take_bytes(WHOLE)
     let (host_at, host_len) = keep(host.bytes())
     int_to_ptr<Session>(at).store(Session { serves, host_at, host_len })
+    int_to_ptr<u32>(at + TURN).store(0)
     int_to_ptr<Socket>(at + SOCKET).store(move socket)
     Socket { fd: NOWHERE, session: at }
 }
@@ -383,14 +387,18 @@ fn host_of(at: usize) -> [u8] {
 fn drop_kept(at: usize, len: usize) { if at != 0 { give_bytes(at, len) } }
 
 @inline
-fn ask<R>(at: usize, f: once fn(Session) -> R) -> R {
-    int_to_ptr<Session>(at).change(|mut s| f(s))
-}
+fn ask<R>(at: usize, f: once fn(Session) -> R) -> R { change(at, |mut s| f(s)) }
 
 const FILE_PART: usize = 32768
 
 @inline
-fn change<R>(at: usize, f: once fn(mut Session) -> R) -> R { int_to_ptr<Session>(at).change(f) }
+fn change<R>(at: usize, f: once fn(mut Session) -> R) -> R {
+    if !on_cores() { return int_to_ptr<Session>(at).change(f) }
+    let turn = int_to_ptr<u32>(at + TURN)
+    take_turn(turn)
+    defer end_turn(turn)
+    int_to_ptr<Session>(at).change(f)
+}
 
 @inline
 fn incoming(at: usize) -> mut [u8]
@@ -1463,10 +1471,19 @@ impl Tls {
         needs Net, Io, Clock
         fails IoError
     {
-        while ask(at, |s| s.stage) == Shaking { Io.sleep(millis(1))? }
-        if ask(at, |s| s.stage) == Broken { fail BrokenPipe }
-        if ask(at, |s| s.stage) == Open { return }
-        change(at, |mut s| s.stage = Shaking)
+        loop {
+            let before = change(at, |mut s| {
+                let before = s.stage
+                if before == Fresh { s.stage = Shaking }
+                before
+            })
+            match before {
+                Fresh => break
+                Shaking => Io.sleep(millis(1))?
+                Broken => fail BrokenPipe
+                Open => return
+            }
+        }
         let done = try Io.within(self.limit, || self.shake_once(at)?)
         if done is Ok(Some(_)) {
             change(at, |mut s| s.stage = Open)
@@ -1647,9 +1664,12 @@ impl Tls {
     fn finish_session(self, at: usize)
         needs Net
     {
-        if ask(at, |s| s.stage != Open || s.finished || s.writing) { return }
-        change(at, |mut s| s.finished = true)
-        send_alert(at, 1, CLOSED)
+        let is_last = change(at, |mut s| {
+            let is_last = s.stage == Open && !s.finished && !s.writing
+            if is_last { s.finished = true }
+            is_last
+        })
+        if is_last { send_alert(at, 1, CLOSED) }
     }
 }
 
@@ -1909,8 +1929,7 @@ impl Net for Tls {
         if at == 0 { return Net.read(socket, mut into)? }
         if into.len == 0 { return 0 }
         if ask(at, |s| s.stage) != Open { self.shake(at)? }
-        if ask(at, |s| s.reading) { fail Busy }
-        change(at, |mut s| s.reading = true)
+        if change(at, |mut s| replace(mut s.reading, true)) { fail Busy }
         defer change(at, |mut s| s.reading = false)
         self.read_some(at, mut into)?
     }
@@ -1922,10 +1941,9 @@ impl Net for Tls {
         if at == 0 { return Net.write(socket, bytes)? }
         if bytes.len == 0 { return 0 }
         if ask(at, |s| s.stage) != Open { self.shake(at)? }
-        if ask(at, |s| s.writing) { fail Busy }
-        if ask(at, |s| s.finished) { fail BrokenPipe }
-        change(at, |mut s| s.writing = true)
+        if change(at, |mut s| replace(mut s.writing, true)) { fail Busy }
         defer change(at, |mut s| s.writing = false)
+        if ask(at, |s| s.finished) { fail BrokenPipe }
         self.write_some(at, bytes)?
     }
     fn exchange(self, socket: Socket, bytes: [u8], mut sent: usize, mut into: [u8]) -> usize
@@ -1935,10 +1953,15 @@ impl Net for Tls {
         let at = socket.session
         if at == 0 { return Net.exchange(socket, bytes, mut sent, mut into)? }
         if ask(at, |s| s.stage) != Open { self.shake(at)? }
-        if ask(at, |s| s.reading || s.writing) { fail Busy }
-        if ask(at, |s| s.finished) { fail BrokenPipe }
-        change(at, |mut s| { s.reading = true; s.writing = true })
+        let is_busy = change(at, |mut s| {
+            if s.reading || s.writing { return true }
+            s.reading = true
+            s.writing = true
+            false
+        })
+        if is_busy { fail Busy }
         defer change(at, |mut s| { s.reading = false; s.writing = false })
+        if ask(at, |s| s.finished) { fail BrokenPipe }
         self.exchange_some(at, bytes, mut sent, mut into)?
     }
     fn send_file(self, socket: Socket, file: File, from: u64, len: u64) -> u64

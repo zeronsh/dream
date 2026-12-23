@@ -1,6 +1,7 @@
 @trusted
 
-use std.cells.{Cell, block_of, cell_at, give_up, put_back, take_cell}
+use std.cells.{Cell, block_of, cell_at, give_up, leave_cell, put_back_from, take_cell}
+use std.cores.moves
 use std.crew.{Slip, drop_in}
 use std.derive.{variant_ignored, variant_pattern}
 use std.intrinsics.{
@@ -18,7 +19,8 @@ use std.orders
 use std.thread.{runs_beside_others, threads}
 use std.time.millis
 use std.task.{
-    Cancelled, SendError, TaskIo, call_back, cells_of_loop, fiber_at, inbox_of_loop, is_cancelled, loop_here, rest, task_here, has_others_ready
+    Cancelled, SendError, TaskIo, call_back, cells_of_loop, fiber_at, has_others_ready,
+    home_of_cells, inbox_of_loop, is_cancelled, loop_here, rest, task_here
 }
 
 const OPEN: u32 = 0
@@ -76,10 +78,13 @@ impl<T: Owned> Answer<T> {
     }
 }
 
+@inline
+fn is_of_this_loop(home: usize) -> bool { !moves() && home == loop_here() }
+
 fn settle(cell: usize, fill: once fn(usize)) -> bool {
     let c = cell_at(cell)
     let state = addr_of(c.place().state)
-    if block_of(cell).peek().home == loop_here() && atomic_load(state) == OPEN {
+    if is_of_this_loop(block_of(cell).peek().home) && atomic_load(state) == OPEN {
         fill(c.peek().place)
         addr_of(c.place().state).store(SETTLED)
         call_back(c.peek().asker)
@@ -111,7 +116,7 @@ pub fn ask<T: Owned, E>(send: once fn(move Answer<T>) fails E) -> T
     Io.start()
     var value: Option<T> = None
     let place = addr_of_mut(mut value)
-    let cell = take_cell(cells_of_loop(), loop_here(), inbox_of_loop())
+    let cell = take_cell(cells_of_loop(), home_of_cells(), inbox_of_loop())
     let c = cell_at(cell)
     let asker = task_here()
     c.store(Cell {
@@ -125,11 +130,10 @@ pub fn ask<T: Owned, E>(send: once fn(move Answer<T>) fails E) -> T
     while sent is Ok(_) && !is_cancelled() && !is_settled(c) { rest() }
     let is_left = !is_settled(c) && atomic_cas(addr_of(c.place().state), OPEN, LEFT).1
     if is_left {
-        let block = block_of(cell)
-        addr_of(block.place().left).store(block.peek().left + 1)
+        leave_cell(cell)
     } else {
         wait_until_settled(c)
-        put_back(cell)
+        put_back_from(cell, home_of_cells())
     }
     match move sent {
         Err(e) => fail e
@@ -170,7 +174,9 @@ pub comptime fn derive_letter(t: Type) -> Code {
     }
 }
 
-struct Line {
+@internal
+@sealed
+pub struct Line {
     first: usize = 0
     last: usize = 0
 }
@@ -241,6 +247,29 @@ fn step_out(at: usize) {
     addr_of(w.place().line).store(0)
 }
 
+@internal
+pub fn first_in(line: ptr<Line>) -> usize
+    requires lent(line, 1)
+{
+    let at = line.peek().first
+    if at != 0 { step_out(at) }
+    at
+}
+
+@internal
+pub fn all_in(line: ptr<Line>) -> usize
+    requires lent(line, 1)
+{
+    let first = line.peek().first
+    var at = first
+    while at != 0 {
+        addr_of(waiter_at(at).place().line).store(0)
+        at = waiter_at(at).peek().next
+    }
+    line.store(Line {})
+    first
+}
+
 fn first_out(side: ptr<Side>) -> usize
     requires lasting(side, 1)
 {
@@ -251,7 +280,8 @@ fn first_out(side: ptr<Side>) -> usize
     at
 }
 
-fn call(at: usize) {
+@internal
+pub fn call(at: usize) {
     if at == 0 { return }
     let w = waiter_at(at)
     if w.peek().home == loop_here() {
@@ -278,7 +308,8 @@ fn all_out(side: ptr<Side>) -> usize
     first
 }
 
-fn call_all(first: usize) {
+@internal
+pub fn call_all(first: usize) {
     var at = first
     while at != 0 {
         let next = waiter_at(at).peek().next
@@ -353,6 +384,119 @@ fn comes_soon(happened: fn() -> bool) -> bool {
 pub struct Mailbox<M: Letter> {
     office: ptr<Office<M>>
     invariant lasting(office, 1)
+}
+
+@internal
+pub fn hold_turn(turn: ptr<u32>)
+    requires lent(turn, 1)
+{
+    if runs_beside_others() { take_turn(turn) }
+}
+
+@internal
+pub fn pass_turn(turn: ptr<u32>)
+    requires lent(turn, 1)
+{
+    if runs_beside_others() { end_turn(turn) }
+}
+
+@internal
+pub fn wait_in_line(line: ptr<Line>, turn: ptr<u32>) -> bool
+    needs Io
+    requires lasting(turn, 1)
+{
+    var waiter = Waiter {
+        slip: Slip { owner: task_here() +% 1 },
+        home: loop_here(),
+        inbox: inbox_of_loop()
+    }
+    let w = addr_of_mut(mut waiter)
+    line_up(line, w.address())
+    pass_turn(turn)
+    while !is_called(w) && !is_cancelled() { rest() }
+    if !is_cancelled() { return true }
+    hold_turn(turn)
+    let was_called = w.peek().line == 0
+    if !was_called { step_out(w.address()) }
+    let next = if was_called { first_in(line) } else { 0 }
+    pass_turn(turn)
+    call(next)
+    while was_called && !is_called(w) { rest() }
+    false
+}
+
+@internal
+@sealed
+pub struct Bell {
+    slip: Slip
+    task: usize
+    home: usize
+    inbox: usize
+    is_rung: bool = false
+    invariant task != 0 && lasting(fiber_at(task), 1)
+}
+
+@internal
+@inline
+pub fn bell_at(at: usize) -> ptr<Bell> { int_to_ptr<Bell>(at) }
+
+@internal
+@inline
+pub fn at_bell(mut bell: Bell) -> usize
+    ensures result != 0 && lasting(bell_at(result), 1)
+{
+    addr_of_mut(mut bell).address()
+}
+
+@internal
+@inline
+pub fn new_bell() -> Bell {
+    let task = task_here()
+    Bell { slip: Slip { owner: task | 1 }, task, home: loop_here(), inbox: inbox_of_loop() }
+}
+
+@internal
+pub fn ring_bell(at: usize)
+    requires at != 0 && lasting(bell_at(at), 1)
+{
+    let b = bell_at(at)
+    if b.peek().home == loop_here() { return call_back(b.peek().task) }
+    if b.peek().is_rung { return }
+    addr_of(b.place().is_rung).store(true)
+    drop_in(b.peek().inbox, addr_of(b.place().slip).address())
+}
+
+@internal
+pub fn rest_on(at: usize, turn: ptr<u32>)
+    requires lent(turn, 1) && at != 0 && lasting(bell_at(at), 1)
+{
+    if bell_at(at).peek().is_rung { return quiet_bell(at, turn) }
+    pass_turn(turn)
+    rest()
+    hold_turn(turn)
+    quiet_bell(at, turn)
+}
+
+@internal
+@inline
+pub fn quiet_bell(at: usize, turn: ptr<u32>)
+    requires lent(turn, 1) && at != 0 && lasting(bell_at(at), 1)
+{
+    if bell_at(at).peek().is_rung { wait_for_the_slip(at, turn) }
+}
+
+@cold
+@noinline
+fn wait_for_the_slip(at: usize, turn: ptr<u32>)
+    requires lent(turn, 1) && at != 0 && lasting(bell_at(at), 1)
+{
+    let b = bell_at(at)
+    let owner = addr_of(b.place().slip.owner)
+    pass_turn(turn)
+    while atomic_load(owner) != 0 { rest() }
+    hold_turn(turn)
+    owner.store(b.peek().task | 1)
+    addr_of(b.place().is_rung).store(false)
 }
 
 impl<M: Letter> Mailbox<M> {

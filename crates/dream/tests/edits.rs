@@ -895,6 +895,27 @@ fn a_program_that_no_longer_speaks_c_is_linked_as_a_clean_one() {
 }
 
 #[test]
+fn a_program_that_begins_and_ends_to_move_tasks_is_built_as_a_clean_one() {
+    let dir = fresh("edits-cores");
+    let main = |uses: &str, io: &str| {
+        format!("{uses}fn main()\n    needs Out, Alloc\n{{\n    provide Io = {io}\n    let got = Io.map([3u32, 1, 2], 3, |n| {{ Io.yield()?; n * 2 }}) catch {{ _ => return }}\n    Out.println(\"{{got:?}}\")\n}}\n")
+    };
+    let plain = main("use std.task.TaskIo\n", "TaskIo.new()");
+    let moves = main("use std.alloc.SharedArena\nuse std.cores.Cores\n", "Cores.new(2)").replace("needs Out, Alloc\n{\n", "needs Out\n{\n    provide Alloc = SharedArena.new()\n");
+    let names = format!("use std.cores\n{plain}");
+    for how in &MODES[..2] {
+        let cache = format!("--cache=store{}", how.len());
+        for text in [&plain, &moves, &plain, &names, &moves, &names, &plain] {
+            save(&dir, &vec![("main.dream".into(), text.clone())]);
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, &cache, "program"));
+            assert!(reused == clean, "{how:?} of {text}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            assert!(clean.diagnostics.is_empty(), "{}", clean.describe());
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn code_made_by_a_macro_inside_of_a_macro_names_the_place_where_it_is_written() {
     let dir = fresh("edits-made-twice");
     let macros = "macro inner(input: Tokens) -> Code {\n    quote { quote { let kept = 4\n        P { size: kept + LIMIT }.size } }\n}\n\nmacro outer(input: Tokens) -> Code { inner! {} }\nstruct P { size: u32 }\n";

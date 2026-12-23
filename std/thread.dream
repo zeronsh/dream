@@ -151,6 +151,12 @@ pub fn start_helper(code: usize, arg: usize) -> usize {
 }
 
 @internal
+pub fn start_worker(code: usize, arg: usize) -> usize {
+    let stack = if on_libc() { STACK_BYTES } else { HELPER_STACK_BYTES }
+    prepare_thread(code, arg, stack, HELPER_SCRATCH_BYTES)
+}
+
+@internal
 pub fn end_of_thread(block: usize) {
     if block == 0 { return }
     let room = Room { at: block }

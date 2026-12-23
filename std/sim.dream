@@ -1,7 +1,7 @@
 @trusted
 
 use std.memory.{lasting, lent}
-use std.dice.{MOST_STEPS, Step, chance_at, put_dice, roll_at, taken_at}
+use std.dice.{Dice, MOST_STEPS, Step, chance_at, put_dice, roll_at, taken_at}
 use std.address.Ip
 use std.fakedisk.{FakeDisk, FakeFiles, Wear}
 use std.fakenet.{FakeNet, FakeNetHandler, Weather}
@@ -54,6 +54,7 @@ impl World {
         roll_at(self.dice, sides)
     }
     pub fn chance(self, p: f64) -> bool { chance_at(self.dice, p) }
+    pub fn dice(self) -> Dice { Dice { at: self.dice } }
     pub fn tasks(self) -> TaskIo { TaskIo.by_chance(self.dice) }
     pub fn clock(self) -> FakeTime { FakeTime {} }
     pub fn random(self) -> Random { Random.new(self.seed ^ 0x5bd1_e995_9e37_79b9) }

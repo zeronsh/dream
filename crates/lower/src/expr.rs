@@ -20,6 +20,7 @@ pub fn on_target(op: Intrinsic, target: Target) -> Option<bool> {
         Intrinsic::OnArm => Some(target.arch == Arch::A64),
         Intrinsic::OnWasm => Some(target.arch == Arch::Wasm32),
         Intrinsic::OnWeb => Some(target.os == Os::Web),
+        Intrinsic::OnCores => Some(target.moves_tasks),
         _ => None,
     }
 }
@@ -890,8 +891,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ => None,
         }
     }
+    pub fn io_here(&self) -> Option<Ty> {
+        let io = *self.cx.p.lang.items.get(&dream_base::Symbol::intern("Io"))?;
+        self.env_type(Ty::new(TyKind::Service(io, &[])))
+    }
+    pub fn is_by_cores(&self) -> bool {
+        self.io_here().is_some_and(|r| crate::crossing::is_of_cores(self.cx, r))
+    }
     fn known(&mut self, e: ExprId) -> Option<bool> {
-        let of_types = |op: Intrinsic| matches!(op, Intrinsic::IsAssociative | Intrinsic::OrdersNumbers | Intrinsic::OrdersByNumber);
+        if !self.cx.opts.target.moves_tasks && crate::scan::asks_for_cores(self.cx.p, self.body(), e) {
+            return Some(false);
+        }
+        let of_types = |op: Intrinsic| matches!(op, Intrinsic::ByCores | Intrinsic::WaitsElsewhere | Intrinsic::IsAssociative | Intrinsic::OrdersNumbers | Intrinsic::OrdersByNumber);
         let (op, first) = match self.kind(e) {
             ExprKind::Binary(op, _, a, b) => {
                 let (a, b) = (self.known_number(a)?, self.known_number(b)?);
@@ -910,7 +921,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Unary(UnOp::Not, _, a) => return Some(!self.known(a)?),
             _ => return self.cx.settled(self.body(), e, 4),
         };
+        if op == Intrinsic::ByCores {
+            return Some(self.is_by_cores());
+        }
         let of = self.type_of(first?);
+        if op == Intrinsic::WaitsElsewhere {
+            return Some(crate::crossing::waits_elsewhere(self.cx, of));
+        }
         if op == Intrinsic::IsAssociative {
             return Some(crate::laws::associative(self.cx, of));
         }

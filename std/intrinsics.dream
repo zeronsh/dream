@@ -515,6 +515,18 @@ pub fn on_macos() -> bool
 @intrinsic("on_ios")
 pub fn on_ios() -> bool
 
+@intrinsic("on_cores")
+pub fn on_cores() -> bool
+
+@intrinsic("by_cores")
+pub fn by_cores() -> bool
+
+@intrinsic("crosses_cores")
+pub fn crosses_cores<T>(value: T)
+
+@intrinsic("waits_elsewhere")
+pub fn waits_elsewhere<T>(value: T) -> bool
+
 @intrinsic("on_arm")
 pub fn on_arm() -> bool
 

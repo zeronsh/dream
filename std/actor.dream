@@ -5,12 +5,15 @@ use std.alloc.Heap
 use std.intrinsics.{
     addr_of, addr_of_mut, int_to_ptr, size_of, slice_from_raw, slice_ptr, str_from_bytes
 }
+use std.cores.count_here
 use std.logbook.{
-    EVENTS, HAS_ALARM, HEAD, LONGEST_RECORD, LogProblem, Logbook, NAMED, STATE, add, close_logbook,
-    count_of, drop_segments, end_of_segment, end_writing, head_at, held, is_far_ahead, is_whole,
-    length_at, open_logbook, place_of, prepare_segments, read_at, start_writing, unopened,
-    versions_held, wait_for_the_writer, wait_until_settled, write_for_all
+    EVENTS, HAS_ALARM, HEAD, LONGEST_RECORD, LogProblem, Logbook, NAMED, STATE, add, aside,
+    close_logbook, count_of, drop_segments, end_bell, end_of_segment, end_writing, head_at, held,
+    hold, is_far_ahead, is_whole, length_at, let_go, open_logbook, place_of, prepare_segments,
+    read_at, rest_beside, start_writing, unopened, versions_held, wait_for_the_writer,
+    wait_until_settled, write_for_all
 }
+use std.mail.{Bell, at_bell, bell_at, new_bell, ring_bell}
 use std.macros.{Code, Item, MacroError, Span, Tokens, Type}
 use std.map.{Map, Set}
 use std.os.{File, IoError}
@@ -20,17 +23,14 @@ use std.pack.{
 }
 use std.path.parent
 use std.rand.system_random
+use std.rt.{map_memory, unmap_memory}
 use std.roster.{
     Alarms, Den, Roster, Rooms, drop_rooms, give_back_rooms, give_room, take_room, asleep_at,
     card_of, drop_alarms, drop_roster, empty_den, hash_name, in_den, in_heap, new_roster,
     next_alarm, put_alarm, put_asleep, put_awake, slot, strike, take_alarm
 }
 use std.str.is_utf8
-use std.sync.Confined
-use std.task.{
-    Cancelled, call_back, fiber_at, is_alone_in_real_time, is_cancelled, let_others_first, rest,
-    task_here
-}
+use std.task.{Cancelled, fiber_at, is_alone_in_real_time, is_cancelled, let_others_first, task_here}
 use std.time.{Duration, Time, millis, seconds}
 
 const HOLLOW: u32 = 1
@@ -51,6 +51,7 @@ const CLEANED_AT_ONCE: usize = 256
 const LONGEST_PAUSE: i64 = 60_000_000_000
 const MOST_RINGING: usize = 64
 const LONGEST_INSIDE: usize = 64
+const MOST_SHARDS: usize = 64
 
 pub enum Failure {
     Disk(IoError)
@@ -129,6 +130,11 @@ pub struct Shapes {
 @derive(Pack)
 struct Origin { secret: u64, written: Vec<Shapes> }
 
+@derive(Pack)
+struct OriginOfMany { secret: u64, written: Vec<Shapes>, shards: u32 }
+
+struct Found { secret: u64, written: Vec<Shapes>, shards: usize, is_new: bool }
+
 pub trait Actor: Pack + Owned {
     type Event: Pack + Owned
     fn new(name: str) -> Self
@@ -164,6 +170,7 @@ pub struct Options {
     waits_for_disk: bool = true
     smallest_part: usize = 4194304
     largest_part: usize = 67108864
+    shards: usize = 0
 }
 
 struct Card {
@@ -193,6 +200,7 @@ struct Card {
 }
 
 struct Asker {
+    bell: Bell
     task: usize
     next: usize = 0
     previous: usize = 0
@@ -222,11 +230,13 @@ pub struct Shard {
     keeper_is_due: u64 = 0
     cleaned: u64 = 0
     has_alarm: bool
+    index: usize
+    shards: usize
     is_closing: bool = false
     is_cleaning: bool = false
     bell: usize = 0
     trouble: IoError = Cancelled
-    invariant keeper == 0 || lasting(fiber_at(keeper), 1)
+    invariant keeper == 0 || lasting(bell_at(keeper), 1)
 }
 
 @inline
@@ -237,6 +247,20 @@ fn card_at(at: usize) -> ptr<Card> { int_to_ptr<Card>(at) }
 
 @inline
 fn state_of<A>(c: usize) -> ptr<A> { int_to_ptr<A>(c + (size_of<Card>() + 15 & ~15)) }
+
+@inline
+fn enter(s: usize) { hold(book_of(s)) }
+
+@inline
+fn leave(s: usize) { let_go(book_of(s)) }
+
+fn call_bell(at: usize)
+    requires at == 0 || lasting(bell_at(at), 1)
+{
+    if at != 0 { ring_bell(at) }
+}
+
+fn stride() -> usize { size_of<Shard>() + 255 & ~127 }
 
 fn asker_at(at: usize) -> ptr<Asker> { int_to_ptr<Asker>(at) }
 
@@ -335,9 +359,7 @@ fn new_card<A: Actor>(s: usize, hash: u64, name_len: usize) -> usize
     put_awake(roster_of(s), hash, at)
     link(s, at)
     addr_of(shard_at(s).place().awake).store(shard_at(s).peek().awake + 1)
-    if shard_at(s).peek().keeper_is_due == u64.MAX && shard_at(s).peek().keeper != 0 {
-        call_back(shard_at(s).peek().keeper)
-    }
+    if shard_at(s).peek().keeper_is_due == u64.MAX { call_bell(shard_at(s).peek().keeper) }
     at
 }
 
@@ -423,8 +445,12 @@ fn call_first(s: usize, c: usize, failed: Option<Failure>)
     step_out(s, c, at)
     if failed is None { addr_of(card_at(c).place().holder).store(asker_at(at).peek().task) }
     addr_of(asker_at(at).place().failed).store(failed)
+    call_asker(at)
+}
+
+fn call_asker(at: usize) {
     addr_of(asker_at(at).place().called).store(true)
-    call_back(asker_at(at).peek().task)
+    ring_bell(addr_of(asker_at(at).place().bell).address())
 }
 
 fn decline_all(s: usize, c: usize, why: Failure)
@@ -445,8 +471,9 @@ fn wait_in_line(s: usize, c: usize, refuses: bool)
         fail Full
     }
     if is_cancelled() { fail Cancelled }
-    var asker = Asker { task: me, previous: card_at(c).peek().last }
+    var asker = Asker { bell: new_bell(), task: me, previous: card_at(c).peek().last }
     let a = addr_of_mut(mut asker)
+    let bell = addr_of(a.place().bell).address()
     if card_at(c).peek().last == 0 {
         addr_of(card_at(c).place().first).store(a.address())
     } else {
@@ -455,7 +482,8 @@ fn wait_in_line(s: usize, c: usize, refuses: bool)
     addr_of(card_at(c).place().last).store(a.address())
     addr_of(card_at(c).place().waiting).store(card_at(c).peek().waiting + 1)
     addr_of(shard_at(s).place().in_line).store(shard_at(s).peek().in_line + 1)
-    while !a.peek().called && !is_cancelled() { rest() }
+    while !a.peek().called && !is_cancelled() { rest_beside(book_of(s), bell) }
+    end_bell(book_of(s), bell)
     if !a.peek().called {
         step_out(s, c, a.address())
         fail Cancelled
@@ -477,7 +505,7 @@ fn queue_to_wake(s: usize, c: usize) {
         addr_of(card_at(last).place().next_to_wake).store(c)
     }
     addr_of(shard_at(s).place().last_to_wake).store(c)
-    if shard_at(s).peek().waker != 0 { call_back(shard_at(s).peek().waker) }
+    call_bell(shard_at(s).peek().waker)
 }
 
 fn next_to_wake(s: usize) -> usize
@@ -605,7 +633,7 @@ fn note_alarm<A: Actor>(s: usize, c: usize)
 fn ring_at(s: usize, time: u64, hash: u64) {
     let is_next = time < next_alarm(addr_of(shard_at(s).place().alarms))
     put_alarm(addr_of(shard_at(s).place().alarms), time, hash)
-    if is_next && shard_at(s).peek().bell != 0 { call_back(shard_at(s).peek().bell) }
+    if is_next { call_bell(shard_at(s).peek().bell) }
 }
 
 fn take_picture<A: Actor>(s: usize, c: usize) -> bool
@@ -742,12 +770,12 @@ fn read_record(s: usize, place: u64) -> Old
     }
     var room = FIRST_READ
     var at = Alloc.alloc(room, 16).address()
-    var got = read_at(fd, position, at, room)?
+    var got = read_at(book_of(s), fd, position, at, room)?
     if got >= HEAD && length_at(at) > room {
         let wanted = length_at(at)
         if wanted > LONGEST_RECORD + HEAD + 8 { fail Damaged { part, at: position } }
         at = Alloc.grow(int_to_ptr<u8>(at), room, wanted, 16).address()
-        got += read_at(fd, position + got as u64, at + got, wanted - got)?
+        got += read_at(book_of(s), fd, position + got as u64, at + got, wanted - got)?
         room = wanted
     }
     if !is_whole(book_of(s), place, at, got) { fail Damaged { part, at: position } }
@@ -877,23 +905,35 @@ fn wake<A: Actor>(s: usize, at: usize)
 fn wake_all<A: Actor>(s: usize)
     needs Fs, Io
 {
-    addr_of(shard_at(s).place().waker).store(task_here())
+    var bell = new_bell()
+    let me = at_bell(mut bell)
     Io.scope(|mut tasks| {
+        enter(s)
+        defer {
+            addr_of(shard_at(s).place().waker).store(0)
+            end_bell(book_of(s), me)
+            leave(s)
+        }
+        addr_of(shard_at(s).place().waker).store(me)
         while !is_cancelled() {
             if shard_at(s).peek().first_to_wake == 0 || shard_at(s).peek().wakers >= MOST_WAKERS {
-                rest()
+                rest_beside(book_of(s), me)
                 continue
             }
             addr_of(shard_at(s).place().wakers).store(shard_at(s).peek().wakers + 1)
-            tasks.spawn(|| {
-                loop {
-                    let at = next_to_wake(s)
-                    if at == 0 { break }
-                    wake<A>(s, at)
-                }
-                addr_of(shard_at(s).place().wakers).store(shard_at(s).peek().wakers - 1)
+            aside(book_of(s), || {
+                tasks.spawn(|| {
+                    enter(s)
+                    defer leave(s)
+                    loop {
+                        let at = next_to_wake(s)
+                        if at == 0 { break }
+                        wake<A>(s, at)
+                    }
+                    addr_of(shard_at(s).place().wakers).store(shard_at(s).peek().wakers - 1)
+                })
+                let_others_first()
             })
-            let_others_first()
         }
     })
 }
@@ -912,6 +952,8 @@ impl<A: Actor> Turn<A> {
     pub fn name(self) -> str { name_of(self.card) }
     pub fn apply(mut self, event: A.Event) {
         let (s, c) = (self.shard, self.card)
+        enter(s)
+        defer leave(s)
         {
             provide Alloc = in_heap(heap_of(s))
             var out = Packer { bytes: take_pending(s, c) }
@@ -939,9 +981,26 @@ fn take_pending(s: usize, c: usize) -> Vec<u8>
 
 @sealed
 pub struct Door {
-    shard: usize
+    first: usize
+    shards: usize
     secret: u64
-    thread: Confined
+}
+
+impl Door {
+    @inline
+    fn shard_of(self, hash: u64) -> usize {
+        self.first + ((hash >> 32) * self.shards as u64 >> 32) as usize * stride()
+    }
+    fn sum(self, of: fn(usize) -> u64) -> u64 {
+        var all = 0u64
+        for i in 0..self.shards {
+            let s = self.first + i * stride()
+            enter(s)
+            all += of(s)
+            leave(s)
+        }
+        all
+    }
 }
 
 @sealed
@@ -966,9 +1025,10 @@ impl<A: Actor> Actors<A> {
     pub fn of(self, name: str) -> One<A> {
         One { door: self.door, name, hash: hash_name(self.door.secret, name) }
     }
-    pub fn awake(self) -> usize { shard_at(self.door.shard).peek().awake }
-    pub fn count(self) -> usize { roster_of(self.door.shard).peek().len }
-    pub fn bytes_on_disk(self) -> u64 { held(book_of(self.door.shard)) }
+    pub fn awake(self) -> usize { self.door.sum(|s| shard_at(s).peek().awake as u64) as usize }
+    pub fn count(self) -> usize { self.door.sum(|s| roster_of(s).peek().len as u64) as usize }
+    pub fn bytes_on_disk(self) -> u64 { self.door.sum(|s| held(book_of(s))) }
+    pub fn shards(self) -> usize { self.door.shards }
 }
 
 impl<A: Actor> One<A> {
@@ -980,11 +1040,16 @@ impl<A: Actor> One<A> {
         needs Io
         fails E, Failure
     {
-        let s = self.door.shard
-        let card = take_turn<A>(s, self.hash, Some(self.name), self.refuses)?
+        let s = self.door.shard_of(self.hash)
+        enter(s)
+        let taken = try take_turn<A>(s, self.hash, Some(self.name), self.refuses)
+        leave(s)
+        let card = taken?
         var turn: Turn<A> = Turn { shard: s, card }
         let outcome = try work(mut turn)
         if turn.card != card { panic("the turns of two actors cannot be swapped") }
+        enter(s)
+        defer leave(s)
         let upto = end_turn<A>(s, card, outcome is Ok(_))?
         if shard_at(s).peek().options.waits_for_disk {
             wait_until_settled(book_of(s), upto)?
@@ -1002,15 +1067,28 @@ fn due_alarms(s: usize, now: fn() -> u64) -> Iter<(u64, u64)>
     needs Io
     requires lent(shard_at(s), 1)
 {
+    var bell = new_bell()
+    let me = at_bell(mut bell)
+    enter(s)
+    addr_of(shard_at(s).place().bell).store(me)
+    leave(s)
+    defer {
+        enter(s)
+        addr_of(shard_at(s).place().bell).store(0)
+        end_bell(book_of(s), me)
+        leave(s)
+    }
     while !is_cancelled() {
+        enter(s)
         let alarms = addr_of(shard_at(s).place().alarms)
         let (time, next) = (now(), next_alarm(alarms))
-        if next <= time && take_alarm(alarms) is Some(hash) {
-            yield (hash, time)
-            continue
+        let due = if next <= time { take_alarm(alarms) } else { None }
+        if due is None {
+            let pause = min(next -| time, LONGEST_PAUSE as u64) as i64
+            Io.within(Duration { nanos: pause }, || rest_beside(book_of(s), me)) else { None }
         }
-        let pause = min(next -| time, LONGEST_PAUSE as u64) as i64
-        Io.within(Duration { nanos: pause }, || rest()) else { None }
+        leave(s)
+        if due is Some(hash) { yield (hash, time) }
     }
 }
 
@@ -1020,11 +1098,14 @@ fn ring_all<A: Actor>(s: usize, now: fn() -> u64, ring: fn(mut Turn<A>))
     fails Cancelled
     requires lent(shard_at(s), 1)
 {
-    addr_of(shard_at(s).place().bell).store(task_here())
     Io.each(due_alarms(s, now), MOST_RINGING, |due| {
         let (hash, time) = due
         let rung = try ring_one<A>(s, hash, time, ring)
-        if rung is Err(_) { ring_at(s, time + RING_AGAIN, hash) }
+        if rung is Err(_) {
+            enter(s)
+            ring_at(s, time + RING_AGAIN, hash)
+            leave(s)
+        }
     })?
 }
 
@@ -1032,6 +1113,8 @@ fn ring_one<A: Actor>(s: usize, hash: u64, time: u64, ring: fn(mut Turn<A>))
     needs Io
     fails Failure
 {
+    enter(s)
+    defer leave(s)
     if !is_known(s, hash) { return }
     let card = take_turn<A>(s, hash, None, false)?
     let alarm = card_at(card).peek().alarm
@@ -1040,7 +1123,7 @@ fn ring_one<A: Actor>(s: usize, hash: u64, time: u64, ring: fn(mut Turn<A>))
         return
     }
     var turn: Turn<A> = Turn { shard: s, card }
-    ring(mut turn)
+    aside(book_of(s), || ring(mut turn))
     if turn.card != card { panic("the turns of two actors cannot be swapped") }
     let is_right = !is_cancelled()
     if card_at(card).peek().applied == 0 { ring_at(s, time + RING_AGAIN, hash) }
@@ -1057,7 +1140,7 @@ fn look_around<A: Actor>(s: usize)
         let at = shard_at(s).peek().first
         if at == 0 { return }
         left -= 1
-        if left % 256 == 0 { let_others_first() }
+        if left % 256 == 0 { aside(book_of(s), || let_others_first()) }
         let at = shard_at(s).peek().first
         if at == 0 { return }
         if has(at, TOUCHED) {
@@ -1079,30 +1162,43 @@ fn look_around<A: Actor>(s: usize)
 fn break_deadlocks(s: usize)
     requires lent(shard_at(s), 1)
 {
+    let (index, shards) = (shard_at(s).peek().index, shard_at(s).peek().shards)
+    let first = s - index * stride()
+    leave(s)
+    for i in 0..shards { enter(first + i * stride()) }
+    break_circles(first, shards)
+    for i in 0..shards { if i != index { leave(first + i * stride()) } }
+}
+
+struct Wait { shard: usize, card: usize, asker: usize }
+
+fn break_circles(first: usize, shards: usize) {
     provide Alloc = Arena(65536)
-    var waits: Map<usize, (usize, usize)> = Map.new()
-    var at = shard_at(s).peek().first
-    while at != 0 {
-        var asker = card_at(at).peek().first
-        while asker != 0 {
-            waits.insert(asker_at(asker).peek().task, (at, asker))
-            asker = asker_at(asker).peek().next
+    var waits: Map<usize, Wait> = Map.new()
+    for i in 0..shards {
+        let shard = first + i * stride()
+        var card = shard_at(shard).peek().first
+        while card != 0 {
+            var asker = card_at(card).peek().first
+            while asker != 0 {
+                waits.insert(asker_at(asker).peek().task, Wait { shard, card, asker })
+                asker = asker_at(asker).peek().next
+            }
+            card = card_at(card).peek().next
         }
-        at = card_at(at).peek().next
     }
     var seen: Set<usize> = Set.new()
     for (task, _) in waits {
         var here: Set<usize> = Set.new()
         var next = task
-        while waits.get(next) is Some((card, asker)) && seen.insert(next) {
+        while waits.get(next) is Some(Wait { card, .. }) && seen.insert(next) {
             here.insert(next)
             next = card_at(card).peek().holder
             if here.contains(next) {
-                let Some((card, asker)) = waits.get(next) else { break }
-                step_out(s, card, asker)
+                let Some(Wait { shard, card, asker }) = waits.get(next) else { break }
+                step_out(shard, card, asker)
                 addr_of(asker_at(asker).place().failed).store(Some(Deadlock))
-                addr_of(asker_at(asker).place().called).store(true)
-                call_back(asker_at(asker).peek().task)
+                call_asker(asker)
                 break
             }
         }
@@ -1122,6 +1218,8 @@ fn refresh<A: Actor>(s: usize, hash: u64, mark: u64)
     needs Io
     fails Failure
 {
+    enter(s)
+    defer leave(s)
     if !is_known(s, hash) { return }
     let card = take_turn<A>(s, hash, None, false)?
     if card_at(card).peek().end != 0 && card_at(card).peek().base < mark {
@@ -1152,7 +1250,7 @@ fn clean<A: Actor>(s: usize, folder: str)
         }
         if old.len == 0 { break }
         from = (from + looked) & (room - 1)
-        Io.each(old.iter(), 64, |one| refresh<A>(s, one.0, mark)?)?
+        aside(book, || Io.each(old.iter(), 64, |one| refresh<A>(s, one.0, mark)?)?)?
         wait_until_settled(book, book.peek().end)?
         for (hash, was_asleep) in old {
             let card = card_of(roster_of(s), hash)
@@ -1164,12 +1262,20 @@ fn clean<A: Actor>(s: usize, folder: str)
 }
 
 fn keep_house<A: Actor>(s: usize, folder: str)
-    needs Fs, Alloc, Io
+    needs Fs, Io
 {
     let options = addr_of(shard_at(s).place().options)
     let tick = min(max(options.peek().idle.nanos / TICKS_TO_SLEEP as i64, 1_000_000), 1_000_000_000)
-    addr_of(shard_at(s).place().keeper).store(task_here())
+    var bell = new_bell()
+    let me = at_bell(mut bell)
     Io.scope(|mut tasks| {
+        enter(s)
+        defer {
+            addr_of(shard_at(s).place().keeper).store(0)
+            end_bell(book_of(s), me)
+            leave(s)
+        }
+        addr_of(shard_at(s).place().keeper).store(me)
         var ticked = Io.now()
         while !is_cancelled() {
             if Io.now().since(ticked).nanos >= tick {
@@ -1181,19 +1287,25 @@ fn keep_house<A: Actor>(s: usize, folder: str)
                     max(options.peek().smallest_part as u64 * 4, shard_at(s).peek().cleaned * 2)
                 if !shard_at(s).peek().is_cleaning && held(book_of(s)) >= limit {
                     addr_of(shard_at(s).place().is_cleaning).store(true)
-                    tasks.spawn(|| {
-                        if try clean<A>(s, folder) is Ok(_) {
-                            addr_of(shard_at(s).place().cleaned).store(held(book_of(s)))
-                        }
-                        addr_of(shard_at(s).place().is_cleaning).store(false)
-                    })
+                    aside(
+                        book_of(s),
+                        || tasks.spawn(|| {
+                            provide Alloc = Heap {}
+                            enter(s)
+                            defer leave(s)
+                            if try clean<A>(s, folder) is Ok(_) {
+                                addr_of(shard_at(s).place().cleaned).store(held(book_of(s)))
+                            }
+                            addr_of(shard_at(s).place().is_cleaning).store(false)
+                        })
+                    )
                 }
             }
             let pause = if shard_at(s).peek().awake == 0 { LONGEST_PAUSE } else { tick }
             addr_of(shard_at(s).place().keeper_is_due).store(
                 if shard_at(s).peek().awake == 0 { u64.MAX } else { 0 }
             )
-            Io.within(Duration { nanos: pause }, || rest()) else { None }
+            Io.within(Duration { nanos: pause }, || rest_beside(book_of(s), me)) else { None }
             addr_of(shard_at(s).place().keeper_is_due).store(0)
         }
     })
@@ -1207,33 +1319,50 @@ fn new_secret() -> u64
     bytes.read<u64>(0) ^ Io.now().nanos as u64 *% 0x9e37_79b9_7f4a_7c15 | 1
 }
 
-fn read_origin(folder: str) -> Origin
+fn read_origin(folder: str, wanted: usize) -> Found
     needs Fs, Alloc, Io
     fails StartError
 {
     let path: String = "{folder}/origin"
     let bytes = Fs.load(path) catch {
-        NotFound => return Origin { secret: new_secret(), written: [] }
+        NotFound => {
+            let shards = min(if wanted == 0 { count_here() } else { wanted }, MOST_SHARDS)
+            return Found { secret: new_secret(), written: [], shards, is_new: true }
+        }
         e => fail StartError.from(e)
     }
     if bytes.len >= 4 && bytes[..].read<u32>(0) == crc32c(bytes[4..]) {
-        if try from_bytes<Origin>(bytes[4..]) is Ok(origin) { return move origin }
+        if try from_bytes<Origin>(bytes[4..]) is Ok(Origin { secret, written }) {
+            return Found { secret, written: move written, shards: 1, is_new: false }
+        }
+        if try from_bytes<OriginOfMany>(bytes[4..]) is Ok(OriginOfMany {
+            secret,
+            written,
+            shards
+        }) && shards > 1 && shards as usize <= MOST_SHARDS {
+            return Found { secret, written: move written, shards: shards as usize, is_new: false }
+        }
     }
     fail Unfit { why: "`{path}`, which says how the actors are written, is damaged" }
 }
 
-fn write_origin(folder: str, origin: Origin)
+fn write_origin(folder: str, move found: Found)
     needs Fs, Alloc
     fails IoError
 {
-    let packed = to_bytes(origin)
+    let Found { secret, written, shards, .. } = move found
+    let packed = if shards == 1 {
+        to_bytes(Origin { secret, written: move written })
+    } else {
+        to_bytes(OriginOfMany { secret, written: move written, shards: shards as u32 })
+    }
     var bytes: Vec<u8> = []
     bytes.extend([crc32c(packed)].as_bytes())
     bytes.extend(packed)
     Fs.replace("{folder}/origin", bytes)?
 }
 
-fn check_shapes<A: Actor>(mut origin: Origin, held: [u32]) -> bool
+fn check_shapes<A: Actor>(mut origin: Found, held: [u32]) -> bool
     needs Alloc
     fails StartError
 {
@@ -1332,34 +1461,80 @@ fn take_folder(folder: str) -> File
     move file
 }
 
-fn open_shard<A: Actor>(s: usize, folder: str)
+fn folder_of(folder: str, shards: usize, i: usize) -> String
+    needs Alloc
+{
+    if shards == 1 { folder.to_string() } else { "{folder}/{i:02}" }
+}
+
+fn read_shard(s: usize, folder: str, secret: u64, version: u32)
+    needs Fs
+    fails LogProblem
+{
+    provide Alloc = Heap {}
+    enter(s)
+    defer leave(s)
+    let own = secret ^ shard_at(s).peek().index as u64 *% 0x9e37_79b9_7f4a_7c15
+    read_log(s, folder, own, version)?
+}
+
+fn open_shards<A: Actor>(door: Door, folder: str, folders: [String], move found: Found)
     needs Fs, Alloc, Io
     fails StartError
 {
-    var origin = read_origin(folder)?
-    let book = book_of(s)
-    read_log(s, folder, origin.secret, A.version())?
-    let held: Vec<u32> = versions_held(book).iter().map(|v| v.0).collect()
-    if check_shapes<A>(mut origin, held)? { write_origin(folder, origin)? }
-    let roster = roster_of(s)
-    for i in 0..roster.peek().room {
-        let (hash, _, base) = slot(roster, i)
-        if hash != 0 && base == 0 { fail Damaged { part: 0, at: 0 } }
+    for i in 0..door.shards {
+        if door.shards == 1 { break }
+        if !found.is_new && !Fs.is_dir(folders[i]) {
+            fail Unfit { why: "`{folders[i]}`, which holds a part of the actors, is missing" }
+        }
+        make_folder(folders[i])?
     }
-    start_writing(book, folder)
+    var found = move found
+    let version = A.version()
+    if door.shards == 1 {
+        read_shard(door.first, folder, door.secret, version)?
+    } else {
+        Io.each((0..door.shards).iter(), max(door.shards, 1), |i| {
+            read_shard(door.first + i * stride(), folders[i], door.secret, version)?
+        }) catch {
+            e @ LogProblem => fail StartError.from(e)
+            Cancelled.Cancelled => fail Disk(IoError.Cancelled)
+        }
+    }
+    var held: Vec<u32> = []
+    for i in 0..door.shards {
+        let s = door.first + i * stride()
+        for v in versions_held(book_of(s)) { held.push(v.0) }
+        let roster = roster_of(s)
+        for i in 0..roster.peek().room {
+            let (hash, _, base) = slot(roster, i)
+            if hash != 0 && base == 0 { fail Damaged { part: 0, at: 0 } }
+        }
+    }
+    if check_shapes<A>(mut found, held)? { write_origin(folder, move found)? }
+    for i in 0..door.shards {
+        let s = door.first + i * stride()
+        enter(s)
+        start_writing(book_of(s), folders[i])
+        leave(s)
+    }
 }
 
 fn close_shard(s: usize)
     needs Fs
 {
+    enter(s)
     close_logbook(book_of(s))
     drop_roster(roster_of(s))
     drop_alarms(addr_of(shard_at(s).place().alarms))
     drop_rooms(rooms_of(s))
     heap_at(s).place().release()
+    leave(s)
 }
 
 fn shut(s: usize) {
+    enter(s)
+    defer leave(s)
     addr_of(shard_at(s).place().is_closing).store(true)
     var at = shard_at(s).peek().first
     while at != 0 {
@@ -1380,40 +1555,65 @@ pub fn host_actors<A: Actor, T, F>(
     fails F, StartError
 {
     Io.start()
-    var shard = Shard {
-        book: unopened(),
-        roster: new_roster(),
-        alarms: Alarms {},
-        heap: Heap {},
-        rooms: Rooms {},
-        options,
-        spare: [],
-        has_alarm: A.has_alarm()
-    }
-    let s = addr_of_mut(mut shard).address()
-    defer close_shard(s)
     let held = take_folder(folder)?
     defer Fs.close(move held)
-    open_shard<A>(s, folder)?
-    let door = Door { shard: s, secret: book_of(s).peek().secret, thread: Confined {} }
+    let found = read_origin(folder, options.shards)?
+    let shards = found.shards
+    let memory = map_memory(shards * stride())
+    defer unmap_memory(memory, shards * stride())
+    let door = Door { first: memory, shards, secret: found.secret }
+    var folders: Vec<String> = []
+    for i in 0..shards {
+        folders.push(folder_of(folder, shards, i))
+        shard_at(memory + i * stride()).store(Shard {
+            book: unopened(),
+            roster: new_roster(),
+            alarms: Alarms {},
+            heap: Heap {},
+            rooms: Rooms {},
+            options: Options { most_awake: max(options.most_awake / shards, 1), ..options }
+            spare: [],
+            has_alarm: A.has_alarm(),
+            index: i,
+            shards
+        })
+    }
+    defer { for i in 0..shards { close_shard(memory + i * stride()) } }
+    open_shards<A>(door, folder, folders, move found)?
     var outcome: Option<Result<T, F>> = None
     Io.scope(|mut tasks| {
-        tasks.spawn(|| {
-            write_for_all(book_of(s), folder, |hash, previous, e| undo(s, hash, previous, e))
-        })
-        tasks.spawn(|| prepare_segments(book_of(s), folder))
+        for i in 0..shards {
+            let s = memory + i * stride()
+            tasks.spawn(|| {
+                provide Alloc = Heap {}
+                let undoing = |hash: u64, previous: u64, e: IoError| undo(s, hash, previous, e)
+                write_for_all(book_of(s), folders[i], undoing)
+            })
+            tasks.spawn(|| {
+                provide Alloc = Heap {}
+                prepare_segments(book_of(s), folders[i])
+            })
+        }
         let house = Io.spawn(|| {
             Io.scope(|mut helpers| {
-                helpers.spawn(|| wake_all<A>(s))
-                helpers.spawn(|| keep_house<A>(s, folder))
-                if A.has_alarm() { helpers.spawn(|| try ring_all<A>(s, now, ring)) }
+                for i in 0..shards {
+                    let s = memory + i * stride()
+                    helpers.spawn(|| wake_all<A>(s))
+                    helpers.spawn(|| keep_house<A>(s, folders[i]))
+                    if A.has_alarm() { helpers.spawn(|| try ring_all<A>(s, now, ring)) }
+                }
             })
         })
         outcome = Some(try body(Actors { door }))
-        shut(s)
+        for i in 0..shards { shut(memory + i * stride()) }
         Io.cancel(house)
         Io.wait(move house)
-        end_writing(book_of(s))
+        for i in 0..shards {
+            let s = memory + i * stride()
+            enter(s)
+            end_writing(book_of(s))
+            leave(s)
+        }
     })
     match move outcome {
         Some(Ok(value)) => move value

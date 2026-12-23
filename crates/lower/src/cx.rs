@@ -306,6 +306,12 @@ impl<'a> Cx<'a> {
     pub fn warn(&self, d: Diag) {
         self.diags.lock().unwrap().push(d);
     }
+    pub fn warn_once(&self, d: Diag) {
+        let mut all = self.diags.lock().unwrap();
+        if !all.iter().any(|x| x.span == d.span && x.msg == d.msg) {
+            all.push(d);
+        }
+    }
     pub fn error(&self, code: &'static str, span: Span, msg: impl Into<String>) {
         self.diags.lock().unwrap().push(Diag::error(code, span, msg));
     }

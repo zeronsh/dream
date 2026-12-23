@@ -1,0 +1,28 @@
+use std.alloc.SharedArena
+use std.cores.{Cores, Order, Ready}
+
+struct ByList { ranks: [u64] }
+
+impl Order for ByList {
+    fn put(self, move ready: Ready, core: usize) { panic("no") }
+    fn take(self, core: usize) -> Ready? { None }
+}
+
+fn of_a_local() -> Cores
+    needs Alloc
+{
+    let ranks = [3u64, 1, 2]
+    Cores.new(2).ordered_by(ByList { ranks })
+}
+
+fn of_a_region() -> Cores {
+    provide Alloc = SharedArena.new()
+    Cores.new(2).ordered_by(ByList { ranks: [] })
+}
+
+fn main()
+    needs Alloc
+{
+    provide Io = of_a_local()
+    provide Io = of_a_region()
+}

@@ -20,6 +20,7 @@ pub struct Ids {
     pub clone: DefId,
     pub alloc: DefId,
     pub confined: DefId,
+    pub of_tasks: DefId,
     pub sorted: DefId,
     pub is_boundary: DefId,
     pub permutation: DefId,
@@ -118,6 +119,7 @@ impl<'p> Shared<'p> {
             clone: id(Symbol::intern("Clone")),
             alloc: id(sym::ALLOC),
             confined: id(Symbol::intern("Confined")),
+            of_tasks: id(Symbol::intern("OfTasks")),
             sorted: id(sym::SORTED),
             is_boundary: id(Symbol::intern("str.is_boundary")),
             permutation: id(sym::PERMUTATION),
@@ -191,7 +193,7 @@ impl<'p> Shared<'p> {
     fn is_shared(&self, t: Ty) -> bool {
         fn holds(sh: &Shared, t: Ty, seen: &mut Vec<Ty>) -> bool {
             t.any(&mut |x| match x.kind() {
-                TyKind::Adt(d, _) if d == sh.ids.confined || sh.p.is_handle(d) => true,
+                TyKind::Adt(d, _) if d == sh.ids.confined || d == sh.ids.of_tasks || sh.p.is_handle(d) => true,
                 TyKind::Adt(d, args) if !seen.contains(&x) => {
                     seen.push(x);
                     seen.len() > 200 || sh.p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| holds(sh, f.ty.subst(args), seen)))

@@ -1,0 +1,270 @@
+use std.address.Address
+use std.alloc.SharedArena
+use std.certificates.{Identity, Roots}
+use std.cores.{Cores, FakeCores}
+use std.fakenet.Weather
+use std.hpack.{Keep, Table, write_field}
+use std.http.{Call, Connection, HttpError, Reply, Request, Settings, serve}
+use std.net.{Net, OsNet, Socket}
+use std.os.{IoError, OsClock}
+use std.sim.each_seed
+use std.sync.Atomic
+use std.task.{Cancelled, Task}
+use std.time.{Duration, millis, seconds}
+use std.tls.Tls
+
+const ROOT: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBSDCB76ADAgECAhRIVCzrlSVkNSnt3GvFgMPQ3m+TojAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5yb290IG9mIGEgdGVzdDAgFw0yMDAxMDEwMDAwMDBaGA8yMTIwMDEwMTAwMDAwMFowGTEXMBUGA1UEAwwOcm9vdCBvZiBhIHRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASbPmV5z8jjxndzb6oeioNJ9OHMpwmXSi2ckYu+18gBURK67FcD4EotsNFf77rwxurpYbTBnbtHmewBVdUfmQp7oxMwETAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQDQAADIATQ5lTmr8gVQNJHEejdKS2JZsR88gHYbjl/QCAIgPgoIePaicAnbuvvq61fW93Wekec/2O8UXVbnbKpT9/Q=\n-----END CERTIFICATE-----\n"
+
+const HOST: str =
+    "\n-----BEGIN CERTIFICATE-----\nMIIBVzCB/qADAgECAhRcF6RpFBVlNe6CR6y3RjohZDpnPDAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5yb290IG9mIGEgdGVzdDAeFw0yMDAxMDEwMDAwMDBaFw0zMDAxMDEwMDAwMDBaMBExDzANBgNVBAMMBmEgaG9zdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJkGSXCEs20kY4ID0LsJuHSNxubNR9V7Cu5fKmW3gwx67PzKMsPIGoaUwy8+p+Avz5jTeQBCtK8xuQtf8jmeMPajLDAqMAwGA1UdEwEB/wQCMAAwGgYDVR0RBBMwEYIJbG9jYWxob3N0hwR/AAABMAoGCCqGSM49BAMCA0gAMEUCIEbRBfx4Cy0K7SU6yuiZYDe4aWYXa8QtsIoNEN1tjp4qAiEA16Bz46tw7eSywghV62yGJ6JFey7YatWmNRE+tRVAgug=\n-----END CERTIFICATE-----\n"
+
+const HOST_KEY: str =
+    "\n-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgIWICVn3Ize2GpxJCKjpMDatAuqNWZMXDRwyMj9dEHQ+hRANCAASZBklwhLNtJGOCA9C7Cbh0jcbmzUfVewruXyplt4MMeuz8yjLDyBqGlMMvPqfgL8+Y03kAQrSvMbkLX/I5njD2\n-----END PRIVATE KEY-----\n"
+
+struct Silent {}
+
+impl Err for Silent {
+    fn print(self, text: str) {}
+}
+
+fn servant() -> Tls
+    needs Alloc
+{
+    Tls { identities: [Identity.from_pem(HOST, HOST_KEY) catch { e => panic("{e}") }] }
+}
+
+fn client() -> Tls
+    needs Alloc
+{
+    Tls { roots: Roots.from_pem(ROOT) catch { e => panic("{e}") } }
+}
+
+fn pattern(seed: usize, len: usize) -> Vec<u8>
+    needs Alloc
+{
+    (0..len).iter().map(|i| (i * 7 + i / 251 + seed) as u8).collect()
+}
+
+fn echo(move socket: Socket)
+    needs Net, Alloc
+    fails IoError
+{
+    defer Net.close(move socket)
+    var block = [0u8; 4096]
+    loop {
+        let n = Net.read(socket, mut block)?
+        if n == 0 { break }
+        Net.write_all(socket, block[..n])?
+    }
+    Net.finish(socket)?
+}
+
+test "secured sockets that are read on one core and written on another" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    provide Clock = OsClock {}
+    provide Net = OsNet {}
+    let ready: Channel<Address> = Channel.new(1)
+    let seen = Atomic.new(0usize)
+    Io.both(
+        || {
+            provide Net = servant()
+            let listener = Net.listen_secure(Address.local(0))?
+            defer Net.unlisten(move listener)
+            ready.send(Net.listens_at(listener)?) else {}
+            Io.each((0..30usize).iter(), 16, |_| { let s = Net.accept(listener)?; echo(move s)? })?
+        },
+        || {
+            provide Net = client()
+            let to = ready.receive()?.unwrap()
+            Io.each((0..30usize).iter(), 16, |i| {
+                let socket = Net.secure(Net.connect(to)?, Some("localhost"))?
+                defer Net.close(move socket)
+                let sent = pattern(i, i * i * 397 % 90000 + 1)
+                let (_, back) = Io.both(
+                    || { Net.write_all(socket, sent)?; Net.finish(socket)? },
+                    || {
+                        var all: Vec<u8> = []
+                        Net.read_to_end(socket, mut all, 1_000_000)?
+                        all
+                    }
+                )?
+                expect back == sent
+                seen.add(1)
+            })?
+        }
+    )?
+    expect seen.load() == 30
+}
+
+test "a server of http on many cores" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    provide Clock = OsClock {}
+    provide Net = OsNet {}
+    provide Err = Silent {}
+    let listener = Net.listen(Address.local(0))?
+    let to = Net.listens_at(listener)?
+    let answered = Atomic.new(0usize)
+    let outcome = try Io.race(
+        || serve(listener, Settings {}, |request, mut reply| {
+            Io.yield() else {}
+            reply.text("you asked for {request.path}")?
+        })?,
+        || Io.each((0..40usize).iter(), 20, |i| {
+            var connection = Connection.open("127.0.0.1", to.port)?
+            defer connection.close()
+            for j in 0..10 {
+                let answer = connection.exchange(Call { target: "/{i}/{j}" })?
+                let wanted: String = "you asked for /{i}/{j}"
+                expect answer.body == wanted.bytes()
+                answered.add(1)
+            }
+        })?
+    )
+    expect outcome is Ok(_)
+    expect answered.load() == 400
+    Net.unlisten(move listener)
+}
+
+fn answer(request: Request, mut reply: Reply)
+    needs Io, Clock, Net
+    fails IoError, HttpError
+{
+    if request.path == "/slow" { Io.sleep(millis(30))? }
+    if request.path == "/lines" {
+        for i in 0..200 {
+            reply.write(request.body)?
+            if i % 16 == 0 { Io.yield()? }
+        }
+        return
+    }
+    reply.send("a/b", request.body)?
+}
+
+fn frame(kind: u8, flags: u8, id: u32, body: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    out.extend([(body.len >> 16) as u8, (body.len >> 8) as u8, body.len as u8, kind, flags])
+    out.extend(id.to_be_bytes())
+    out.extend(body)
+    out
+}
+
+fn asked(id: u32, path: str, body: [u8]) -> Vec<u8>
+    needs Alloc
+{
+    var (block, table) = (Vec<u8>.new(), Table {})
+    for (name, value) in [
+        (":method", "POST"),
+        (":scheme", "http"),
+        (":path", path),
+        (":authority", "a")
+    ] {
+        write_field(mut block, mut table, name.bytes(), value.bytes(), Passing)
+    }
+    var out = frame(1, 4, id, block)
+    out.extend(frame(0, 1, id, body))
+    out
+}
+
+const STREAMS: usize = 24
+const PATHS: [str; 3] = ["/", "/slow", "/lines"]
+
+fn talk(to: Address, seed: usize) -> usize
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let socket = Net.connect(to)?
+    defer Net.close(move socket)
+    var all = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec()
+    all.extend(frame(4, 0, 0, [0, 4, 0, 16, 0, 0]))
+    all.extend(frame(8, 0, 0, [63, 0, 0, 0]))
+    for i in 0..STREAMS {
+        all.extend(asked(i as u32 * 2 + 1, PATHS[i % 3], pattern(seed + i, i * 31 + 1)))
+    }
+    let (_, whole) = Io.both(|| Net.write_all(socket, all)?, || {
+        var (bytes, at, ended) = (Vec<u8>.new(), 0usize, 0usize)
+        var got: Vec<Vec<u8>> = []
+        for _ in 0..STREAMS { got.push([]) }
+        var block = [0u8; 4096]
+        while ended < STREAMS {
+            let n = Net.read(socket, mut block)?
+            if n == 0 { break }
+            bytes.extend(block[..n])
+            while bytes.len - at >= 9 {
+                let len = (bytes.read_be<u32>(at) >> 8) as usize
+                if bytes.len - at < 9 + len { break }
+                let (kind, flags, id) = (bytes[at + 3], bytes[at + 4], bytes.read_be<u32>(at + 5))
+                if kind == 0 { got[id as usize / 2].extend(bytes[at + 9..at + 9 + len]) }
+                if kind <= 1 && flags & 1 != 0 { ended += 1 }
+                at += 9 + len
+            }
+        }
+        var whole = 0usize
+        for i in 0..STREAMS {
+            let sent = pattern(seed + i, i * 31 + 1)
+            let times = if i % 3 == 2 { 200usize } else { 1 }
+            let same = got[i].len == sent.len * times && got[i].chunks(sent.len).all(|c| c == sent)
+            if same { whole += 1 }
+        }
+        whole
+    })?
+    whole
+}
+
+fn served(connections: usize, stops_after: Option<Duration>) -> (usize, bool)
+    needs Net, Io, Alloc, Clock
+    fails IoError, Cancelled
+{
+    provide Err = Silent {}
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let to = Net.listens_at(listener)?
+    let whole = Atomic.new(0usize)
+    let server: Task<(), _> = Io.spawn(|| serve(listener, Settings {}, answer)?)
+    let clients: Task<(), _> = Io.spawn(|| Io.each((0..connections).iter(), 8, |i| {
+        whole.add(try talk(to, i * 100) catch { _ => 0 })
+    })?)
+    let waits = stops_after is None
+    if stops_after is Some(wait) { try Io.sleep(wait) }
+    if waits { while whole.load() < connections * STREAMS { try Io.sleep(millis(1)) } }
+    Io.cancel(server)
+    let is_stopped = try Io.wait(move server) is Err(Cancelled.Cancelled)
+    Io.cancel(clients)
+    try Io.wait(move clients)
+    (whole.load(), is_stopped)
+}
+
+test "many requests on the streams of one connection" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    provide Clock = OsClock {}
+    provide Net = OsNet {}
+    expect served(8, None)? == (8 * STREAMS, true)
+}
+
+test "a server on many cores that is stopped at any time ends" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    provide Clock = OsClock {}
+    provide Net = OsNet {}
+    for i in 0..12 { expect served(4, Some(millis(i)))?.1 }
+}
+
+test "servers in every order of simulated cores" {
+    each_seed(60, |world| {
+        let stops = world.roll(2) == 0
+        let wait = millis(world.roll(60) as i64)
+        provide Io = FakeCores.by_chance(1 + world.roll(4) as usize, world.dice())
+        provide Alloc = SharedArena.new()
+        provide Clock = world.clock()
+        let net = world.net(Weather {})
+        provide Net = net.handler()
+        let (whole, is_stopped) = served(3, if stops { Some(wait) } else { None })?
+        expect is_stopped
+        if !stops { expect whole == 3 * STREAMS }
+    })
+}

@@ -36,6 +36,7 @@ pub struct Target {
     pub arch: Arch,
     pub os: Os,
     pub form: Form,
+    pub moves_tasks: bool,
 }
 
 const PROC: (&str, &str) = ("Proc", "WebAssembly starts no processes");
@@ -44,14 +45,14 @@ const USERS: (&str, &str) = ("Users", "WebAssembly knows no users");
 const CHANGES: (&str, &str) = ("Changes", "nobody tells WebAssembly about changed files");
 
 impl Target {
-    pub const X64_LINUX: Target = Target { arch: Arch::X64, os: Os::Linux, form: Form::Static };
-    pub const A64_LINUX: Target = Target { arch: Arch::A64, os: Os::Linux, form: Form::Static };
-    pub const A64_MACOS: Target = Target { arch: Arch::A64, os: Os::MacOs, form: Form::Static };
-    pub const A64_IOS: Target = Target { arch: Arch::A64, os: Os::Ios, form: Form::Static };
-    pub const A64_IOS_SIMULATOR: Target = Target { arch: Arch::A64, os: Os::IosSimulator, form: Form::Static };
-    pub const X64_WINDOWS: Target = Target { arch: Arch::X64, os: Os::Windows, form: Form::Static };
-    pub const WASM32_WEB: Target = Target { arch: Arch::Wasm32, os: Os::Web, form: Form::Static };
-    pub const WASM32_WASI: Target = Target { arch: Arch::Wasm32, os: Os::Wasi, form: Form::Static };
+    pub const X64_LINUX: Target = Target { arch: Arch::X64, os: Os::Linux, form: Form::Static, moves_tasks: false };
+    pub const A64_LINUX: Target = Target { arch: Arch::A64, os: Os::Linux, form: Form::Static, moves_tasks: false };
+    pub const A64_MACOS: Target = Target { arch: Arch::A64, os: Os::MacOs, form: Form::Static, moves_tasks: false };
+    pub const A64_IOS: Target = Target { arch: Arch::A64, os: Os::Ios, form: Form::Static, moves_tasks: false };
+    pub const A64_IOS_SIMULATOR: Target = Target { arch: Arch::A64, os: Os::IosSimulator, form: Form::Static, moves_tasks: false };
+    pub const X64_WINDOWS: Target = Target { arch: Arch::X64, os: Os::Windows, form: Form::Static, moves_tasks: false };
+    pub const WASM32_WEB: Target = Target { arch: Arch::Wasm32, os: Os::Web, form: Form::Static, moves_tasks: false };
+    pub const WASM32_WASI: Target = Target { arch: Arch::Wasm32, os: Os::Wasi, form: Form::Static, moves_tasks: false };
     pub const MACHINES: [Target; 6] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR];
     pub const ALL: [Target; 8] = [Target::X64_LINUX, Target::A64_MACOS, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::WASM32_WEB, Target::WASM32_WASI];
 
@@ -66,6 +67,7 @@ impl Target {
                 Os::Linux
             },
             form: Form::Static,
+            moves_tasks: false,
         }
     }
     pub const fn for_comptime(narrow: bool) -> Target {
@@ -89,6 +91,12 @@ impl Target {
             Os::Ios => &[("screen.Screen", "std has windows of macOS, Linux and Windows, an app for iOS calls UIKit through `std.objc`")],
             _ => &[],
         }
+    }
+    pub const fn plain(self) -> Target {
+        Target { form: Form::Static, moves_tasks: false, ..self }
+    }
+    pub const fn can_move_tasks(self) -> bool {
+        matches!((self.arch, self.os), (Arch::X64 | Arch::A64, Os::Linux) | (Arch::A64, Os::MacOs))
     }
     pub const fn is_wasm(self) -> bool {
         matches!(self.arch, Arch::Wasm32)

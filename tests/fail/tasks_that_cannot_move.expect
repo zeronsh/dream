@@ -1,0 +1,54 @@
+error[E0525]: `kept` cannot move to another core with this task
+  --> tests/fail/tasks_that_cannot_move.dream:14:16
+   |
+11 | fn shown(kept: Kept) -> i64
+   |          ---- held from here
+...
+14 |     Io.both(|| kept.seen.get(), || 1).0
+   |                ^^^^^^^^^^^^^^^
+   = `Kept` holds a `Ref<i64>`, which only the thread that made it may use, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
+
+error[E0525]: `r` cannot move to another core with this task
+  --> tests/fail/tasks_that_cannot_move.dream:20:34
+   |
+20 |     Io.each(value.iter(), 4, |r| { r.set(2) }) else {}
+   |                               -  ^^^^^^^^^^^^
+   |                               |
+   |                               held from here
+   = only the thread that made a `Ref<i64>` may use it, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
+
+error[E0525]: `shared` cannot move to another core with this task
+  --> tests/fail/tasks_that_cannot_move.dream:38:16
+   |
+26 |     let shared = Ref.new(5)
+   |         ------ held from here
+...
+38 |     Io.both(|| shared.get(), || 2)
+   |                ^^^^^^^^^^^^
+   = only the thread that made a `Ref<i64>` may use it, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
+
+error[E0525]: `Out` cannot be used by a task that may move to another core
+  --> tests/fail/tasks_that_cannot_move.dream:40:24
+   |
+40 |         tasks.spawn(|| { Out.println("hello") })
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^
+   = its handler `OsOut` belongs to one thread, and the tasks of `Cores` run on several: write `provide Out = SharedOut.new()` around the tasks
+
+error[E0525]: `words` cannot move to another core with this task
+  --> tests/fail/tasks_that_cannot_move.dream:41:24
+   |
+27 |     let words: Vec<move fn() -> i32> = Vec.new()
+   |         ----- held from here
+...
+41 |         tasks.spawn(|| { words.len })
+   |                        ^^^^^^^^^^^^^
+   = `Vec<move fn() -> i32>` holds a `move fn() -> i32`, which only the thread that made it may use, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
+
+error[E0525]: `Alloc` cannot be used by a task that may move to another core
+  --> tests/fail/tasks_that_cannot_move.dream:44:25
+   |
+44 |     let t = Io.spawn(|| { let w: String = "{v}!"; w.len })
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = its handler `Arena` belongs to one thread, and the tasks of `Cores` run on several: write `provide Alloc = SharedArena.new()` around the tasks, or `provide Alloc = Arena.new(4096)` inside of the task
+
+6 errors; `dream explain E0525` tells more

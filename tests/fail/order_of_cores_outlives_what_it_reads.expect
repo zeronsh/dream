@@ -1,0 +1,21 @@
+error[E0504]: the result would point into `ranks`, which ends here
+  --> tests/fail/order_of_cores_outlives_what_it_reads.dream:15:5
+   |
+14 |     let ranks = [3u64, 1, 2]
+   |         ----- local variable
+15 |     Cores.new(2).ordered_by(ByList { ranks })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                      |
+   |                                      borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/order_of_cores_outlives_what_it_reads.dream:20:5
+   |
+19 |     provide Alloc = SharedArena.new()
+   |                     ----------------- the block's memory comes from here
+20 |     Cores.new(2).ordered_by(ByList { ranks: [] })
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+2 errors; `dream explain E0504` tells more

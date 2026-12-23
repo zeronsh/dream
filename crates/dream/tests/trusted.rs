@@ -365,3 +365,23 @@ fn a_module_whose_conditions_are_all_proven_never_stops() {
     println!("{proven} proven with {uses} uses of memory, {stopped} stopped");
     assert!(proven * 2 >= rounds && stopped * 4 >= rounds, "{proven} proven, {stopped} stopped of {rounds}");
 }
+
+#[test]
+fn every_word_of_the_block_of_a_thread_has_one_name() {
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let mut names = std::collections::BTreeMap::<usize, std::collections::BTreeSet<String>>::new();
+    for file in std::fs::read_dir(std).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "dream")) {
+        for l in std::fs::read_to_string(file).unwrap().lines() {
+            let l = l.strip_prefix("pub ").unwrap_or(l);
+            if let Some((name, at)) = l.strip_prefix("const ").and_then(|l| l.split_once(": usize = "))
+                && name.ends_with("_WORD")
+                && let Ok(at) = at.parse()
+            {
+                names.entry(at).or_default().insert(name.to_owned());
+            }
+        }
+    }
+    assert!(names.len() > 30);
+    names.retain(|_, n| n.len() > 1);
+    assert!(names.is_empty(), "{names:?}");
+}

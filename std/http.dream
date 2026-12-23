@@ -8,7 +8,9 @@ use std.httpwire.{
     Body, Field, Framing, Head, Kind, Limits, Refused, is_host, is_target, is_token, is_value,
     reason, same_word, checked_text_of
 }
-use std.intrinsics.{addr_of_mut, int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr}
+use std.intrinsics.{
+    addr_of_mut, by_cores, int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr
+}
 use std.json.{Json, JsonError, parse}
 use std.net.{Listener, Net, Socket, read_part}
 use std.os.{File, Fs, IoError}
@@ -1062,14 +1064,26 @@ fn converse_on_streams(
         body: settings.body_time
     }
     let limit = settings.write_time
-    Io.both(
-        || http2.write_out(line, socket, limit)?,
-        || Io.each(
-            requests(line, socket, mut from, times),
-            max(settings.streams_at_once, 1) + 1,
-            |place| answer_stream(line, place, socket, settings, handler)
+    let most = max(settings.streams_at_once, 1) + 1
+    if by_cores() {
+        Io.both(|| http2.write_out(line, socket, limit)?, || {
+            provide Alloc = Heap {}
+            var rest = Intake { bytes: from.bytes.clone(), start: from.start, end: from.end }
+            Io.each(requests(line, socket, mut rest, times), most, |place| {
+                provide Alloc = Heap {}
+                answer_stream(line, place, socket, settings, handler)
+            })?
+        })?
+    } else {
+        Io.both(
+            || http2.write_out(line, socket, limit)?,
+            || Io.each(
+                requests(line, socket, mut from, times),
+                most,
+                |place| answer_stream(line, place, socket, settings, handler)
+            )?
         )?
-    )?
+    }
     try Net.finish(socket)
     Io.within(millis(500), || {
         var left = 65536usize
@@ -1331,14 +1345,21 @@ pub fn serve(
     needs Net, Io, Clock, Err
     fails IoError, Cancelled
 {
-    provide Alloc = Heap {}
     var room = Hall {}
     let place = addr_of_mut(mut room).address()
     let work = Io.spawn(|| {
         defer hall.end(place)
+        let most = max(settings.connections, 1)
+        if by_cores() {
+            return Io.each(arrivals(listener, place)?, most, |move socket| {
+                provide Alloc = Heap {}
+                converse(move socket, place, settings, handler)
+            })?
+        }
+        provide Alloc = Heap {}
         Io.each(
             arrivals(listener, place)?,
-            max(settings.connections, 1),
+            most,
             |move socket| converse(move socket, place, settings, handler)
         )?
     })

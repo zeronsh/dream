@@ -1,0 +1,170 @@
+use std.alloc.SharedArena
+use std.cores.{Cores, FakeCores}
+use std.sim.each_seed
+use std.task.{Channel, Task}
+use std.time.millis
+
+struct Dice {
+    state: u64
+}
+
+impl Dice {
+    fn roll(mut self, sides: usize) -> usize {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as usize % sides
+    }
+}
+
+linear struct Token {
+    id: usize
+    text: String
+}
+
+linear struct Trouble {
+    id: usize
+}
+
+struct Book {
+    seen: Channel<usize>
+}
+
+fn made(id: usize) -> Token
+    needs Alloc
+{
+    Token { id, text: "token {id}" }
+}
+
+fn finish(book: Book, move t: Token)
+    needs Io, Alloc
+{
+    let Token { id, text } = move t
+    assert text == "token {id}"
+    book.seen.send(id) else {}
+}
+
+fn settle(book: Book, move t: Trouble)
+    needs Io
+{
+    let Trouble { id } = move t
+    book.seen.send(id) else {}
+}
+
+fn pause(turns: usize)
+    needs Io
+{
+    for _ in 0..turns { Io.sleep(millis(1)) else {} }
+}
+
+fn tokens(from: usize, n: usize) -> Iter<Token>
+    needs Alloc
+{
+    for i in 0..n { yield made(from + i) }
+}
+
+struct Tired {}
+
+fn moved(mut d: Dice, book: Book, next: usize) -> usize
+    needs Io, Alloc
+{
+    var (a, b) = (made(next), made(next + 1))
+    for _ in 0..d.roll(5) { swap(mut a, mut b) }
+    let old = replace(mut a, made(next + 2))
+    finish(book, move b)
+    finish(book, move a)
+    finish(book, move old)
+    3
+}
+
+fn spawned(mut d: Dice, book: Book, next: usize) -> usize
+    needs Io, Alloc
+{
+    let (turns, other, cut, broken) = (d.roll(4), d.roll(4), d.roll(3), d.roll(2) == 0)
+    let given = made(next)
+    let first = Io.spawn(move || {
+        pause(turns)
+        let mine = move given
+        mine
+    })
+    let second: Task<Token, Trouble> = Io.spawn(|| {
+        pause(other)
+        if broken { fail Trouble { id: next + 1 } }
+        made(next + 1)
+    })
+    if cut == 0 { Io.cancel(first) }
+    if cut == 1 { Io.cancel(second) }
+    pause(d.roll(3))
+    match try Io.wait(move second) {
+        Ok(t) => finish(book, move t)
+        Err(e) => settle(book, move e)
+    }
+    finish(book, Io.wait(move first))
+    2
+}
+
+fn limited(mut d: Dice, book: Book, next: usize) -> usize
+    needs Io, Alloc
+{
+    let (turns, limit) = (d.roll(4), 1 + d.roll(4))
+    match try Io.within(millis(limit as i64), || { pause(turns); made(next) }) {
+        Ok(Some(t)) => finish(book, move t)
+        Ok(None) | Err(_) => { assert false }
+    }
+    1
+}
+
+fn many(mut d: Dice, book: Book, next: usize) -> usize
+    needs Io, Alloc
+{
+    let (n, limit, bad) = (d.roll(9), 1 + d.roll(4), d.roll(12))
+    let before = book.seen.len()
+    let done = try Io.each(tokens(next, n), limit, |move t| {
+        let id = t.id - next
+        pause(id * 7 % 3)
+        finish(book, move t)
+        if id == bad { fail Tired {} }
+    })
+    let gone = book.seen.len() - before
+    match done {
+        Ok(_) => { assert gone == n }
+        Err(_) => { assert bad < gone && gone <= n }
+    }
+    gone
+}
+
+fn play(seed: u64, rounds: usize, book: Book)
+    needs Io, Alloc
+{
+    var d = Dice { state: seed }
+    var next = 0usize
+    for _ in 0..rounds {
+        let from = next
+        next += match d.roll(4) {
+            0 => moved(mut d, book, next)
+            1 => spawned(mut d, book, next)
+            2 => limited(mut d, book, next)
+            _ => many(mut d, book, next)
+        }
+        var seen = [0; 16]
+        while book.seen.len() > 0 {
+            let id = (book.seen.receive() else { None }).unwrap()
+            assert from <= id && id < from + 16
+            seen[id - from] += 1
+        }
+        for i in 0..16usize { assert seen[i] == (i < next - from) as i32 }
+    }
+}
+
+test "linear values of tasks that move come out once" {
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(4)
+    let book = Book { seen: Channel.new(64) }
+    for seed in 1..5u64 { play(seed * 7919, 15, book) }
+}
+
+test "linear values come out once in many orders of the cores" {
+    each_seed(100, |world| {
+        provide Alloc = SharedArena.new()
+        provide Io = FakeCores.by_chance(1 + world.roll(4) as usize, world.dice())
+        play(world.seed() + 1, 60, Book { seen: Channel.new(64) })
+    })
+}

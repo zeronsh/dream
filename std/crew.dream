@@ -1,6 +1,7 @@
+use std.cores.deliver
 use std.intrinsics.{
     addr_of, addr_of_mut, size_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store,
-    atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_libc, on_wasm, on_windows, pause, slice_ptr,
+    atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm, on_windows, pause, slice_ptr,
     str_bytes
 }
 use std.memory.lasting
@@ -35,12 +36,20 @@ fn inbox_at(at: usize) -> ptr<Inbox>
 }
 
 @internal
-pub fn new_inbox() -> usize {
+pub fn new_inbox() -> usize { inbox_with(NO_BELL) }
+
+fn inbox_with(bell_in: u32) -> usize {
     let at = map_memory(OFFICE_BYTES)
-    inbox_at(at).store(Inbox {})
+    inbox_at(at).store(Inbox { bell_in })
     crew_at(at).store(Crew {})
     at
 }
+
+@internal
+pub fn new_inbox_of_cores() -> usize { inbox_with(HAS_CORES) }
+
+const CORES: usize = 1
+const HAS_CORES: u32 = 0xffff_fffe
 
 @internal
 pub fn has_bell(at: usize, port: usize) -> bool {
@@ -121,8 +130,13 @@ pub fn errand_at(at: usize) -> ptr<Errand> { int_to_ptr<Errand>(at) }
 @internal
 pub fn slip_at(at: usize) -> ptr<Slip> { int_to_ptr<Slip>(at) }
 
+fn is_of_cores(inbox: usize) -> bool {
+    inbox == CORES || inbox_at(inbox).peek().bell_in == HAS_CORES
+}
+
 @internal
 pub fn drop_in(inbox: usize, at: usize) {
+    if on_cores() && is_of_cores(inbox) { return deliver(addr_of(slip_at(at).place().owner)) }
     let inbox = inbox_at(inbox)
     let first = addr_of(inbox.place().first)
     let visitors = addr_of(inbox.place().visitors)

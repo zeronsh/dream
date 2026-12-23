@@ -109,6 +109,10 @@ fn replaced<T: Int>(cell: ptr<T>, expected: T, value: T, order: Order) -> (T, bo
 @sealed
 pub struct Confined {}
 
+@lang("OfTasks")
+@sealed
+pub struct OfTasks {}
+
 @sealed
 pub struct Atomic<T> {
     cell: ptr<T>

@@ -1,0 +1,10 @@
+error[E0525]: `seen` cannot move to another core with this task
+ --> tests/fail/codes/E0525.dream:9:29
+  |
+8 |     let seen = Ref.new(0)
+  |         ---- held from here
+9 |     let (a, b) = Io.both(|| seen.get(), || 2)
+  |                             ^^^^^^^^^^
+  = only the thread that made a `Ref<i64>` may use it, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`
+
+1 error; `dream explain E0525` tells more

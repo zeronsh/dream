@@ -343,7 +343,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     if o.command == Command::Expand {
         return Ok(if judge.damage.is_empty() { Built::Printed } else { Built::Nothing });
     }
-    let o = &foreign::formed(o, &asts[main..])?;
+    let o = &foreign::formed(o, &asts[main..], sources)?;
     let place = place.filter(|_| o.target.form != Form::Library);
     let read = Stamp::of(&ledger);
     let mut results = None;

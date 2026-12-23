@@ -1,0 +1,12 @@
+use actors.try_beside
+use std.cores.FakeCores
+use std.fakedisk.Wear
+use std.sim
+
+test "what an actor answered survives every power failure of simulated cores" {
+    sim.each_seed(150, |world| {
+        provide Alloc = Arena(65536)
+        provide Io = FakeCores.by_chance(1 + world.roll(4) as usize, world.dice())
+        try_beside(world, Wear {}, false)
+    })
+}

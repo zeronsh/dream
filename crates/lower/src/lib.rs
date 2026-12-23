@@ -6,6 +6,7 @@ mod choose;
 mod claims;
 mod compare;
 mod consts;
+mod crossing;
 mod cx;
 mod dispose;
 mod entry;

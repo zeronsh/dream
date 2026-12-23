@@ -1,0 +1,48 @@
+use std.cores.Cores
+use std.refs.Ref
+use std.sync.Atomic
+use std.task.TaskIo
+
+struct Kept {
+    names: Vec<String>
+    seen: Ref<i64>
+}
+
+fn shown(kept: Kept) -> i64
+    needs Io
+{
+    Io.both(|| kept.seen.get(), || 1).0
+}
+
+fn is_checked_where_it_is_known(value: Vec<Ref<i64>>)
+    needs Io
+{
+    Io.each(value.iter(), 4, |r| { r.set(2) }) else {}
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let shared = Ref.new(5)
+    let words: Vec<move fn() -> i32> = Vec.new()
+    let count = Atomic.new(0)
+    {
+        provide Io = TaskIo.new()
+        Io.both(|| shared.get(), || Out.println("one thread"))
+        Io.scope(|mut tasks| {
+            tasks.spawn(|| { Io.yield()?; Out.println("{shared.get()}") })
+        }) else {}
+    }
+    provide Io = Cores.new(4)
+    Io.both(|| count.add(1), || count.add(2))
+    Io.both(|| shared.get(), || 2)
+    Io.scope(|mut tasks| {
+        tasks.spawn(|| { Out.println("hello") })
+        tasks.spawn(|| { words.len })
+    })
+    let v: String = "abc"
+    let t = Io.spawn(|| { let w: String = "{v}!"; w.len })
+    Io.wait(move t)
+    Out.println("{shown(Kept { names: [], seen: Ref.new(3) })}")
+    is_checked_where_it_is_known([Ref.new(1)])
+}

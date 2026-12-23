@@ -1,6 +1,7 @@
 use std.alloc.{Alloc, Arena}
 use std.fmt.{Debug, Display, Fmt}
 use std.alloc.empty_cache
+use std.cores.moves
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, atomic_store, c_call, call_addr, fn_addr,
     foreign_closure, foreign_pointer, int_to_ptr, on_arm, on_macos, on_windows, ptr_cast,
@@ -534,6 +535,10 @@ pub fn beside(code: usize, env: usize, pointers: usize, deeper: usize) -> bool {
     if deeper == TOO_DEEP && uses_scratch() {
         if stands_on_own_stack() { return false }
         on_own_stack(code, env)
+        return true
+    }
+    if moves() {
+        call_beside(code, env)
         return true
     }
     let apart = put_scratch_apart(env, pointers, deeper)

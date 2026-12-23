@@ -468,6 +468,13 @@ pub fn unmap(at: usize, bytes: usize) -> isize
     }
 }
 
+pub fn guard(at: usize, bytes: usize) {
+    const INSTALLS_A_GUARD: usize = 102
+    if on_macos() || on_windows() || linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) < 0 {
+        forbid(at, bytes)
+    }
+}
+
 @inline
 pub fn forbid(at: usize, bytes: usize) -> isize {
     if on_wasm() { return 0 }

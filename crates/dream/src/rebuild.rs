@@ -285,6 +285,14 @@ fn speaks_c(state: &State, texts: &Changed, shape: &Shape, first_piece: usize) -
     })
 }
 
+fn still_moves_tasks(state: &State, shape: &Shape, vanished: &[usize]) -> bool {
+    let Loaded { asts, sources, .. } = &*state.loaded;
+    shape.iter().enumerate().any(|(i, units)| !vanished.contains(&(state.first_file + i)) && match units {
+        Some(units) => units.iter().any(|u| foreign::names_cores(&asts[u.ast], u.item, sources)),
+        None => asts.get(state.first_file + i).is_some_and(|a| a.root.iter().any(|item| foreign::names_cores(a, *item, sources))),
+    })
+}
+
 struct Listed {
     files: Vec<(String, Found)>,
     fresh: Vec<(Ast, u32)>,
@@ -534,7 +542,8 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     if form == Form::Library {
         return Ok(None);
     }
-    let o = &Options { target: job.o.target.with(form), ..job.o.clone() };
+    let moves_tasks = foreign::moves_tasks(&state.loaded.asts[state.first_file..], &state.loaded.sources);
+    let o = &foreign::with_form(job.o, form, moves_tasks);
     if !(texts.changed.is_empty() && texts.vanished.is_empty() && !texts.others_changed) && state.found.expanded.iter().any(Diag::is_error) {
         return Ok(None);
     }
@@ -544,6 +553,9 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let (had_main, defs_before, had_tests) = (state.checked.program().main, state.checked.program().defs.len(), state.checked.program().tests.clone());
     let Some((Remade { mut changed, reads_names: headers, around, is_reshaped }, Taken { edits, numbers, shape, .. })) = front(job, state, stamps, &texts, timings) else { return Ok(None) };
     if foreign::form(job.o, &state.loaded.asts[state.first_file..]) != form || form == Form::Hosted && !speaks_c(state, &texts, &shape, first_piece) {
+        return Ok(None);
+    }
+    if still_moves_tasks(state, &shape, &texts.vanished) != moves_tasks {
         return Ok(None);
     }
     let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, read, left_out: left_out_before, .. } = state;

@@ -6,12 +6,13 @@ use std.httpwire.{
     Field, Head, Limits, is_host_run, is_lower_token, is_target_run, is_token_run, is_value,
     read_length, same_word
 }
-use std.intrinsics.{addr_of, int_to_ptr, size_of, slice_from_raw, slice_ptr}
-use std.mem.swap
+use std.intrinsics.{addr_of, int_to_ptr, on_cores, size_of, slice_from_raw, slice_ptr}
+use std.mem.{replace, swap}
 use std.net.{Net, Socket}
 use std.os.IoError
 use std.roster.{InHeap, in_heap}
 use std.str.find_byte
+use std.sync.{end_turn, take_turn}
 use std.task.{Cancelled, call_back, cancel_run, is_cancelled, rest, task_here}
 use std.time.Duration
 
@@ -81,6 +82,7 @@ pub struct Stream {
     cut: bool = false
     running: bool = false
     waits: bool = false
+    missed: bool = false
     too_large: bool = false
     head_only: bool = false
     refused: u16 = 0
@@ -142,6 +144,7 @@ pub struct Line {
     now: u64 = 0
     second: i64 = -1
     date: [u8; 29] = [0; 29]
+    turn: u32 = 0
 }
 
 fn put_head(mut out: Vec<u8>, len: usize, kind: u8, flags: u8, id: u32)
@@ -279,6 +282,7 @@ impl Line {
         self.on[at].cut = false
         self.on[at].running = false
         self.on[at].waits = false
+        if on_cores() { self.on[at].missed = false }
         self.on[at].too_large = false
         self.on[at].head_only = false
         self.on[at].refused = 0
@@ -1151,10 +1155,38 @@ pub fn heap_of(at: usize) -> InHeap { in_heap(at) }
 fn line_at(at: usize) -> ptr<Line> { int_to_ptr<Line>(at + HEAP_ROOM) }
 
 @inline
-pub fn ask<R>(at: usize, f: once fn(Line) -> R) -> R { line_at(at).change(|mut l| f(l)) }
+fn in_turn<R>(at: usize, f: once fn() -> R) -> R {
+    if !on_cores() { return f() }
+    let turn = addr_of(line_at(at).place().turn)
+    take_turn(turn)
+    defer end_turn(turn)
+    f()
+}
 
 @inline
-pub fn change<R>(at: usize, f: once fn(mut Line) -> R) -> R { line_at(at).change(f) }
+fn on_line<R>(at: usize, f: once fn(mut Line) -> R) -> R { line_at(at).change(f) }
+
+@inline
+pub fn ask<R>(at: usize, f: once fn(Line) -> R) -> R { change(at, |mut l| f(l)) }
+
+@inline
+pub fn change<R>(at: usize, f: once fn(mut Line) -> R) -> R { in_turn(at, || on_line(at, f)) }
+
+@inline
+fn call_one(at: usize, choose: once fn(mut Line) -> usize) {
+    in_turn(at, || {
+        let task = on_line(at, choose)
+        if task != 0 { call_back(task) }
+    })
+}
+
+@inline
+fn cancel_one(at: usize, choose: once fn(mut Line) -> usize) {
+    in_turn(at, || {
+        let task = on_line(at, choose)
+        if task != 0 { cancel_run(task, 0) }
+    })
+}
 
 pub fn place_at(at: usize, place: usize) -> view Stream {
     let place = line_at(at).peek().on[place]
@@ -1166,13 +1198,15 @@ fn call(task: usize) { if task != 0 { call_back(task) } }
 fn stop(task: usize) { if task != 0 { cancel_run(task, 0) } }
 
 pub fn stir(at: usize) {
-    let writer = ask(at, |l| if l.out.len > 0 || l.is_done() { l.writer } else { 0 })
-    call(writer)
+    call_one(at, |mut l| if l.out.len > 0 || l.is_done() { l.writer } else { 0 })
 }
 
 fn wake(at: usize, place: usize) {
-    let task = ask(at, |l| if l.on[place].waits { l.on[place].task } else { 0 })
-    call(task)
+    call_one(at, |mut l| {
+        if l.on[place].waits { return l.on[place].task }
+        if on_cores() { l.on[place].missed = true }
+        0
+    })
 }
 
 fn wake_all(at: usize) {
@@ -1185,12 +1219,19 @@ fn wait_here(at: usize, place: usize)
     fails IoError
 {
     if is_cancelled() { fail IoError.Cancelled }
-    change(at, |mut l| {
+    var before = 0usize
+    let was_missed = change(at, |mut l| {
+        if on_cores() && replace(mut l.on[place].missed, false) { return true }
         l.on[place].waits = true
-        l.on[place].task = task_here()
+        before = replace(mut l.on[place].task, task_here())
+        false
     })
+    if was_missed { return }
     rest()
-    change(at, |mut l| l.on[place].waits = false)
+    change(at, |mut l| {
+        l.on[place].waits = false
+        l.on[place].task = before
+    })
     if is_cancelled() { fail IoError.Cancelled }
 }
 
@@ -1215,8 +1256,7 @@ pub fn write_out(at: usize, socket: Socket, limit: Duration)
         }
         if sent is None { fail IoError.TimedOut }
         wake_all(at)
-        let reader = ask(at, |l| l.reader)
-        call(reader)
+        call_one(at, |mut l| l.reader)
     }
 }
 
@@ -1339,10 +1379,7 @@ pub enum Got {
 fn act(at: usize, event: Event) {
     match event {
         Moved(i) => wake(at, i)
-        Cut(i) => {
-            let task = ask(at, |l| l.on[i].task)
-            stop(task)
-        }
+        Cut(i) => cancel_one(at, |mut l| l.on[i].task)
         Opened => wake_all(at)
         _ => {}
     }
@@ -1381,10 +1418,13 @@ pub fn next(at: usize, socket: Socket, mut from: Intake, times: Times) -> Got
             ask(at, |l| (l.open, l.awaiting, l.out.len, l.block_id != 0 || !l.settled, l.leaves))
         if open == 0 && leaves { return Over }
         if waiting > MOST_ANSWERS_WAITING {
-            change(at, |mut l| l.reader = task_here())
+            let is_full = change(at, |mut l| {
+                l.reader = task_here()
+                !on_cores() || l.out.len > MOST_ANSWERS_WAITING
+            })
             defer change(at, |mut l| l.reader = 0)
             if is_cancelled() { fail IoError.Cancelled }
-            rest()
+            if is_full { rest() }
             continue
         }
         if from.start > 0 {
@@ -1463,14 +1503,16 @@ pub fn finish(at: usize, stops: bool) {
     change(at, |mut l| l.is_over = true)
     let count = ask(at, |l| l.on.len)
     for i in 0..count {
-        let (id, running, task) = ask(at, |l| (l.on[i].id, l.on[i].running, l.on[i].task))
-        if id == 0 { continue }
-        if !running {
-            change(at, |mut l| l.release(i))
-        } else if stops && task != 0 {
-            change(at, |mut l| l.on[i].cut = true)
-            stop(task)
-        }
+        cancel_one(at, |mut l| {
+            if l.on[i].id == 0 { return 0 }
+            if !l.on[i].running {
+                l.release(i)
+                return 0
+            }
+            if !stops { return 0 }
+            l.on[i].cut = true
+            l.on[i].task
+        })
     }
     stir(at)
 }

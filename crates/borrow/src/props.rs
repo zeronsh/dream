@@ -116,7 +116,7 @@ impl Props {
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().fold(0, |a, x| a | self.of(p, *x)),
             TyKind::Adt(d, args) => {
                 let Some(a) = p.adts.get(&d) else { return UNKNOWN_CONTENT };
-                let confined = p.lang.items.get(&Symbol::intern("Confined")) == Some(&d);
+                let confined = ["Confined", "OfTasks"].iter().any(|n| p.lang.items.get(&Symbol::intern(n)) == Some(&d));
                 let handle = p.is_handle(d);
                 let bound = if confined || handle && !p.defs[d].shared { CONFINED } else { 0 };
                 let mut r = if a.linear { LINEAR } else { 0 } | bound | if confined || handle { SHARED | CHANNELS } else { 0 };

@@ -238,7 +238,8 @@ fn some_options(world: World) -> Options {
         most_awake: 1 + world.roll(6) as usize,
         most_waiting: 1 + world.roll(3) as usize,
         smallest_part: 1 << 13 + world.roll(3),
-        largest_part: 1 << 14 + world.roll(4)
+        largest_part: 1 << 14 + world.roll(4),
+        shards: if world.chance(0.3) { 1 + world.roll(4) as usize } else { 1 }
     }
 }
 
@@ -285,6 +286,12 @@ fn try_a_world(world: World, wear: Wear, is_small: bool)
     needs Alloc
 {
     provide Io = world.tasks()
+    try_beside(world, wear, is_small)
+}
+
+pub fn try_beside(world: World, wear: Wear, is_small: bool)
+    needs Io, Alloc
+{
     provide Clock = world.clock()
     let disk = world.disk(wear)
     provide Fs = disk.files()
@@ -494,7 +501,7 @@ test "a part of the log that is missing is an error at the start" {
         }
         expect parts.len > 3
         parts.sort_by(|a, b| a.0.cmp(b.0))
-        let lost = parts[world.roll(parts.len as u64 - 1) as usize].1
+        let lost = parts[world.roll(parts.len as u64) as usize].1
         Fs.rename("bank/{lost}", "kept")?
         expect try Diary.host("bank", |bank| bank.count(), options) is Err(StartError.Damaged {
             ..
@@ -503,4 +510,47 @@ test "a part of the log that is missing is an error at the start" {
         let (ids, _) = Diary.host("bank", |bank| bank.of("ann").read()?, options)?
         expect ids.len == 60
     })
+}
+
+test "a log that is gone as a whole is an error at the start" {
+    provide Io = TaskIo.with_fake_time()
+    provide Clock = sim.FakeTime {}
+    provide Fs = MemFs {}
+    Diary.host("bank", |bank| bank.count())?
+    Diary.host("bank", |bank| bank.of("ann").write(1)?)?
+    for entry in Fs.entries("bank")? {
+        if entry.name.ends_with(".log") { Fs.remove("bank/{entry.name}")? }
+    }
+    expect try Diary.host("bank", |bank| bank.count()) is Err(StartError.Damaged { .. })
+}
+
+test "the number of shards is what the disk says, and none of them can be missing" {
+    provide Io = TaskIo.with_fake_time()
+    provide Clock = sim.FakeTime {}
+    provide Fs = MemFs {}
+    let names = ["ann", "bob", "cid", "dan", "eve", "fay", "gus", "hal"]
+    let shards = Diary.host(
+        "bank",
+        |bank| {
+            for name in names { bank.of(name).write(1)? }
+            bank.shards()
+        },
+        Options { shards: 3 }
+    )?
+    expect shards == 3
+    for wanted in [0usize, 1, 7] {
+        let held = Diary.host(
+            "bank",
+            |bank| {
+                for name in names { expect bank.of(name).read()?.0.len > 0 }
+                (bank.shards(), bank.count())
+            },
+            Options { shards: wanted }
+        )?
+        expect held == (3, names.len)
+    }
+    Fs.rename("bank/01", "kept")?
+    expect try Diary.host("bank", |bank| bank.count()) is Err(StartError.Unfit { .. })
+    Fs.rename("kept", "bank/01")?
+    expect Diary.host("bank", |bank| bank.count())? == names.len
 }

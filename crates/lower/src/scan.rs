@@ -240,6 +240,15 @@ struct Scan<'a> {
     info: Info,
 }
 
+pub fn asks_for_cores(p: &Program, b: &Body, e: ExprId) -> bool {
+    match b.exprs[e].kind {
+        ExprKind::Intrinsic { op: Intrinsic::OnCores | Intrinsic::ByCores, .. } => true,
+        ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => p.fns.get(&def).is_some_and(|s| matches!(s.intrinsic, Some(Intrinsic::OnCores | Intrinsic::ByCores))) || p.lang.get("moves") == Some(def),
+        ExprKind::Logic(LogicOp::And, first, _) => asks_for_cores(p, b, first),
+        _ => false,
+    }
+}
+
 pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, d: DefId) -> Info {
     let Some(b) = bodies.body(d) else { return Info::default() };
     let needs = p.fns.get(&d).map_or(&[][..], |s| &s.needs);
@@ -307,10 +316,18 @@ impl Scan<'_> {
         }
         b.closures.iter().for_each(|c| self.leave(c.body));
     }
+    fn is_left_out(&self, cond: ExprId) -> bool {
+        !self.target.moves_tasks && asks_for_cores(self.program, self.b, cond)
+    }
     fn leave(&mut self, e: ExprId) {
         match self.b.exprs[e].kind {
             ExprKind::Local(_) => _ = self.left.insert(e.0 as usize),
             ExprKind::Block { tail, .. } if tail.is_some() => self.leave(tail),
+            ExprKind::If { cond, els, .. } if self.is_left_out(cond) => {
+                if els.is_some() {
+                    self.leave(els);
+                }
+            }
             ExprKind::If { then, els, .. } if els.is_some() => {
                 self.leave(then);
                 self.leave(els);
@@ -675,6 +692,11 @@ impl Scan<'_> {
         }
     }
     fn expr(&mut self, e: ExprId) -> bool {
+        if let ExprKind::If { cond, els, .. } = self.b.exprs[e].kind
+            && self.is_left_out(cond)
+        {
+            return els.is_some() && self.expr(els);
+        }
         let size = self.info.size;
         let text = self.visit(e);
         if self.unused.contains(e.0 as usize) {

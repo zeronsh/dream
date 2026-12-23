@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_macos, on_windows,
-    ptr_set, slice_ptr, thread_ptr, watch_table
+    addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_cores, on_macos,
+    on_windows, ptr_set, slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory}
 use std.memory.{
@@ -56,6 +56,7 @@ const SMALLEST_HOLE: usize = 16
 const SPOILED: u8 = 0xa5
 const MOST_PASSED: usize = 4
 const CACHED_CLASSES: usize = 11
+const WORKER_WORD: usize = 236
 const CACHE_WORD: usize = 8
 const CACHE_BYTES: usize = 4096
 const USED_MARK: usize = 7
@@ -841,7 +842,8 @@ impl SharedArena {
     fn slot(self) -> ptr<Slot>
         ensures lasting(result, 1)
     {
-        let me = thread_ptr().address()
+        let worker = if on_cores() { thread_ptr().add(WORKER_WORD).load() } else { 0 }
+        let me = if worker != 0 { worker } else { thread_ptr().address() }
         var i = (((me >> 12) as u64 *% 0x9e37_79b9_7f4a_7c15) >> 55) as usize
         for _ in 0..SHARED_SLOTS {
             if i >= SHARED_SLOTS { i = 0 }

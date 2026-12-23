@@ -104,6 +104,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("thread", 4),
         ("walk", 1),
         ("task", 3),
+        ("cores", 10),
     ] {
         let (said, passed) = orders(&format!("std/{file}.dream"), &["--orders=60"]);
         assert!(passed && said.contains(" 0 failed"), "{file}\n{said}");
@@ -111,7 +112,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     }
 }
 
-const MISTAKES: [(&str, &str, &str, &str); 9] = [
+const MISTAKES: [(&str, &str, &str, &str); 14] = [
     (
         "sync",
         "if atomic_xchg(at, 0u32) == 2 {",
@@ -165,6 +166,36 @@ const MISTAKES: [(&str, &str, &str, &str); 9] = [
         "    unlock(q)\n    item\n}\n\nfn take_first",
         "    item\n}\n\nfn take_first",
         "all threads wait",
+    ),
+    (
+        "cores",
+        "    take_turn(turn)\n    let (next, previous) = (m.peek().fiber.group_next, m.peek().fiber.group_previous)\n",
+        "    let (next, previous) = (m.peek().fiber.group_next, m.peek().fiber.group_previous)\n    take_turn(turn)\n",
+        "nothing orders the two",
+    ),
+    (
+        "cores",
+        "while atomic_load(bell) == NAPS && !has_reason(w, f) { futex_wait(bell, NAPS) }",
+        "while atomic_load(bell) == NAPS { futex_wait(bell, NAPS) }",
+        "all threads wait",
+    ),
+    (
+        "cores",
+        "    if was_searching { atomic_sub",
+        "    addr_of(w.place().is_searching).store(false)\n    if was_searching { atomic_sub",
+        "nothing orders the two",
+    ),
+    (
+        "cores",
+        "    atomic_add(visitors, 1u32)\n    atomic_store(owner, 0usize)\n",
+        "    atomic_store(owner, 0usize)\n    atomic_add(visitors, 1u32)\n",
+        "memory is used after it was given back",
+    ),
+    (
+        "cores",
+        "(before +% ONE_EDGE) | marks",
+        "before | marks",
+        "",
     ),
 ];
 

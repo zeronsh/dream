@@ -1,16 +1,21 @@
 use std.memory.{lasting, lent}
 use std.intrinsics.{
-    addr_of, addr_of_mut, blank, call_addr, call_code, fn_addr, int_to_ptr, publish, size_of,
-    slice_ptr, on_arm, on_libc, on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr,
-    unlikely, cycle_count, pause as hold_on
+    addr_of, addr_of_mut, blank, by_cores, call_addr, call_code, crosses_cores, cycle_count,
+    fn_addr, int_to_ptr, pause as hold_on, publish, size_of, slice_ptr, on_arm, on_cores, on_libc,
+    on_macos, on_wasm, on_windows, stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere
 }
 use std.cells.close_cells
 use std.dice.{has_order_at, next_number_at, order_at, rank_of, roll_at}
 use std.orders
 use std.os.IoError
+use std.cores
+use std.cores.moves
 use std.crew.{
     Errand, HEARS_BELL, Slip, bell_of, break_off, close_inbox, errand_at, falls_asleep, has_bell,
     has_visitors, nap, new_inbox, send_errand, slip_at, take_all, take_back, wakes_up
+}
+use std.mail.{
+    Line, all_in, call, call_all, first_in, hold_turn, pass_turn, wait_in_line
 }
 use std.port
 use std.port.Operation
@@ -20,8 +25,7 @@ use std.ring.{
 }
 use std.memory.{inside, ready, within as inside_room}
 use std.rt.{c_bytes, env_block, map_memory, patience, refuse, unmap_memory}
-use std.sync.Confined
-use std.sync.Atomic
+use std.sync.{Atomic, Confined, OfTasks, end_turn, take_turn}
 use std.sys
 use std.thread.runs_beside_others
 use std.time.{Duration, Instant, seconds}
@@ -37,8 +41,8 @@ const LIMIT_WORD: usize = 5
 const UNKNOWN_STACK: usize = if usize.BITS == 32 { 262144 } else { 1048576 }
 const STACKS_AT_ONCE: usize = 32
 const HIGHEST_FD: usize = 1048576
-const READ_READY: u32 = sys.READABLE
-const WRITE_READY: u32 = sys.WRITABLE
+pub const READ_READY: u32 = sys.READABLE
+pub const WRITE_READY: u32 = sys.WRITABLE
 const REGISTERED: u32 = 4
 const ENDED: u32 = sys.FINISHED
 const NEVER_BLOCKS: u32 = 16
@@ -49,6 +53,8 @@ const POOL_WORD: usize = 14
 const HELD_WORD: usize = 28
 const DESK_BYTES: usize = 65536
 const BELL: usize = 2
+const WORKER_WORD: usize = 236
+const CORES: usize = 1
 const CALLED: usize = 1
 const SURELY_FITS: usize = 4096
 
@@ -64,7 +70,9 @@ impl From<Cancelled> for IoError {
     fn from(move value: Cancelled) -> IoError { IoError.Cancelled }
 }
 
-struct Queue {
+@internal
+@sealed
+pub struct Queue {
     first: usize
     last: usize
     invariant (first == 0 || lasting(fiber_at(first), 1)) &&
@@ -109,13 +117,52 @@ pub struct Fiber {
     invariant lasting(int_to_ptr<Loop>(home), 1)
 }
 
-const NOT_CUT: u32 = 0xffff_ffff
+impl Fiber {
+    @internal
+    pub fn is_mover(self) -> bool { self.class & OF_CORES != 0 }
+    @internal
+    pub fn at_rest(home: usize) -> Fiber {
+        Fiber {
+            home,
+            stack_at: 0,
+            next: 0,
+            previous: 0,
+            queue: 0,
+            phase: 0,
+            result: 0,
+            group_next: 0,
+            group_previous: 0,
+            cut: NOT_CUT,
+            depth: 0,
+            asked: 0,
+            synced: 0,
+            stopping: false,
+            resting: false,
+            class: OF_CORES,
+            finished: 0,
+            waiter: 0,
+            outcome: 0,
+            memory: 0,
+            scratch: [0, 0],
+            scratch_start: [0, 0],
+            kept: [0, 0],
+            kept_size: [0, 0],
+            kept_class: [0, 0],
+            floor: 0
+        }
+    }
+}
+
+pub const NOT_CUT: u32 = 0xffff_ffff
+pub const OF_CORES: u32 = 256
 const UNDER_WAY: u32 = 1
 const COMPLETE: u32 = 2
 const LEFT_ITS_STACK: u32 = 3
 const UNTOUCHED: usize = 0x5ac3
 
-struct Timer {
+@internal
+@sealed
+pub struct Timer {
     deadline: u64
     left: usize = 0
     right: usize = 0
@@ -192,7 +239,8 @@ pub fn fiber_at(at: usize) -> ptr<Fiber> {
     int_to_ptr<Fiber>(at)
 }
 
-fn push_back(q: ptr<Queue>, at: usize)
+@internal
+pub fn push_back(q: ptr<Queue>, at: usize)
     requires lasting(q, 1) && lasting(fiber_at(at), 1) && at != 0
 {
     let f = fiber_at(at)
@@ -224,7 +272,8 @@ fn push_front(q: ptr<Queue>, at: usize)
     addr_of(q.place().first).store(at)
 }
 
-fn take_first(q: ptr<Queue>) -> usize
+@internal
+pub fn take_first(q: ptr<Queue>) -> usize
     requires lent(q, 1) && ready(q, 1) && q.peek().first != 0
     ensures lasting(fiber_at(result), 1) && result != 0
 {
@@ -262,8 +311,9 @@ fn unlink(at: usize)
     addr_of(f.place().queue).store(0)
 }
 
+@internal
 @inline
-fn timer_at(at: usize) -> ptr<Timer> {
+pub fn timer_at(at: usize) -> ptr<Timer> {
     int_to_ptr<Timer>(at)
 }
 
@@ -273,7 +323,8 @@ fn until_it_rings(mut timer: Timer) -> usize
     addr_of_mut(mut timer).address()
 }
 
-fn meld(a: usize, b: usize) -> usize
+@internal
+pub fn meld(a: usize, b: usize) -> usize
     requires (a == 0 || lasting(timer_at(a), 1)) && (b == 0 || lasting(timer_at(b), 1))
     ensures result == 0 || lasting(timer_at(result), 1)
 {
@@ -315,7 +366,8 @@ fn stacks(bytes: usize) -> usize {
     if on_windows() { map_memory(bytes) } else { reserve(bytes) }
 }
 
-fn reserve(bytes: usize) -> usize {
+@internal
+pub fn reserve(bytes: usize) -> usize {
     let at = sys.map_reserved(bytes)
     if sys.failed(at) { panic("cannot reserve memory for a task") }
     at as usize
@@ -819,14 +871,16 @@ impl Fiber {
     }
 }
 
+@internal
 @inline
-fn room_beyond_need() -> usize {
+pub fn room_beyond_need() -> usize {
     const FOR_REPORTS_OF_FAULTS: usize = 12288
     if on_windows() { FOR_REPORTS_OF_FAULTS } else if on_arm() { 1024 } else { 512 }
 }
 
+@internal
 @inline
-fn current() -> usize {
+pub fn current() -> usize {
     thread_ptr().add(CURRENT_WORD).load()
 }
 
@@ -848,6 +902,7 @@ fn loop_or_none() -> ptr<Loop>
 fn active_loop() -> ptr<Loop>
     ensures lasting(result, 1)
 {
+    if moves() { panic("a task of `Cores` has no loop of its own") }
     int_to_ptr<Loop>(thread_ptr().add(LOOP_WORD).load())
 }
 
@@ -1028,6 +1083,9 @@ fn switch_with_scratch(me: usize, next: usize) {
 @internal
 @inline
 pub fn works_alone() -> bool {
+    if moves() {
+        return on_libc() && is_below_c() || is_in_loop_of_pool() || holds_lock()
+    }
     let l = loop_or_none()
     if l.address() == 0 || on_libc() && is_below_c() { return true }
     l.peek().is_quiet() && !is_cancelled() || is_in_loop_of_pool() || holds_lock()
@@ -1035,10 +1093,11 @@ pub fn works_alone() -> bool {
 
 @internal
 @inline
-pub fn has_company() -> bool { of_loop_here(false, |l| l.others != 0) }
+pub fn has_company() -> bool { moves() || of_loop_here(false, |l| l.others != 0) }
 
 @inline
 fn of_loop_here<R>(move without: R, look: once fn(Loop) -> R) -> R {
+    if moves() { return without }
     let l = loop_or_none()
     if l.address() == 0 { without } else { look(l.peek()) }
 }
@@ -1052,17 +1111,20 @@ fn scratch_here() -> [usize; 2] { fiber_at(this_task()).peek().scratch_start }
 @inline
 fn is_in_loop_of_pool() -> bool { thread_ptr().add(POOL_WORD).load() == 1 }
 
+@internal
 @inline
-fn holds_lock() -> bool { thread_ptr().add(HELD_WORD).load() != 0 }
+pub fn holds_lock() -> bool { thread_ptr().add(HELD_WORD).load() != 0 }
 
+@internal
 @cold
 @noinline
-fn paused_with_lock() -> never {
+pub fn paused_with_lock() -> never {
     panic("a task cannot wait while it holds a lock: the whole thread would stop")
 }
 
 @internal
 pub fn is_alone_in_real_time() -> bool {
+    if moves() { return false }
     let l = loop_or_none()
     if l.address() == 0 { return true }
     works_alone() && l.peek().is_alone_in_real_time() && !is_cancelled()
@@ -1071,6 +1133,7 @@ pub fn is_alone_in_real_time() -> bool {
 @internal
 @noinline
 pub fn wait_for(request: Request) -> isize {
+    if moves() { return cores.wait_for(request) }
     var errand = Errand { slip: Slip { owner: 0 }, request: request.again() }
     let given = addr_of_mut(mut errand)
     let me = current()
@@ -1127,7 +1190,8 @@ fn kept_place(f: ptr<Fiber>, at: usize) -> usize
     at
 }
 
-fn has_an_end(request: Request) -> bool {
+@internal
+pub fn has_an_end(request: Request) -> bool {
     if request.fd < 0 { return request.code != OPEN && !(on_libc() && request.code == CALL) }
     var stat = [0u64; 18]
     let into = addr_of_mut(mut stat)
@@ -1272,6 +1336,7 @@ pub fn wait_for_page(begin: fn(ticket: u32)) -> i32
 
 @internal
 pub fn let_others_first() {
+    if moves() { return cores.yield_now() }
     push_back(addr_of(active_loop().place().ready), this_task())
     suspend()
 }
@@ -1443,11 +1508,16 @@ pub fn task_here() -> usize
 
 @internal
 pub fn cells_of_loop() -> ptr<usize> {
+    if moves() { return cores.cells() }
     int_to_ptr<usize>(addr_of(active_loop().place().cells).address())
 }
 
 @internal
+pub fn home_of_cells() -> usize { if moves() { cores.cells().address() } else { loop_here() } }
+
+@internal
 pub fn inbox_of_loop() -> usize {
+    if moves() { return CORES }
     let l = active_loop()
     if l.peek().inbox == 0 { addr_of(l.place().inbox).store(new_inbox()) }
     l.peek().inbox
@@ -1457,16 +1527,19 @@ pub fn inbox_of_loop() -> usize {
 pub fn call_back(at: usize)
     requires at != 0 && lasting(fiber_at(at), 1)
 {
+    if on_cores() && fiber_at(at).peek().is_mover() { return cores.unpark(at) }
     work_on(active_loop(), |mut l| l.call_back(at))
 }
 
 @internal
 pub fn has_others_ready() -> bool {
+    if moves() { return cores.has_company_here() }
     of_loop_here(false, |l| l.ready.first != 0 || l.later.first != 0)
 }
 
 @internal
 pub fn rest() {
+    if moves() { return cores.rest() }
     let (l, f) = (active_loop(), fiber_at(this_task()))
     addr_of(f.place().resting).store(true)
     addr_of(l.place().resting).store(l.peek().resting + 1)
@@ -1493,6 +1566,7 @@ pub fn this_run() -> usize
 pub fn cancel_run(run: usize, depth: u32)
     requires run != 0 && lasting(fiber_at(run), 1)
 {
+    if moves() { return cores.cancel(run, depth) }
     work_on(active_loop(), |mut s| s.cancel(run, depth))
 }
 
@@ -1506,6 +1580,7 @@ pub fn enter_scope() -> u32 {
 
 @internal
 pub fn leave_scope(depth: u32) -> bool {
+    if moves() { return cores.leave_scope(depth) }
     let f = fiber_at(this_task())
     note(current(), true)
     let cut = f.peek().cut
@@ -1546,7 +1621,8 @@ fn retire(at: usize)
     work_on(l, |mut s| s.free_stack(f.peek().memory, f.peek().class))
 }
 
-fn stop_if_cancelled()
+@internal
+pub fn stop_if_cancelled()
     fails Cancelled
 {
     if is_cancelled() { fail Cancelled }
@@ -1587,6 +1663,11 @@ pub fn wait_ready(fd: i32, writing: bool)
         return
     }
     stop_if_cancelled()?
+    if moves() {
+        let result = cores.wait_ready(fd, writing)
+        if result < 0 { fail IoError.from_errno(-result as i32) }
+        return
+    }
     work_on(l, |mut s| s.start_driver())
     if on_windows() {
         let watched = [fd as u32 as u64 | 1 << 32]
@@ -1623,8 +1704,16 @@ pub fn wait_ready_within(fd: i32, writing: bool, limit: u64) -> bool
 fn within_limit(limit: u64, wait: once fn() fails IoError) -> bool
     fails IoError
 {
-    let l = active_loop()
     stop_if_cancelled()?
+    if moves() {
+        var outcome: Result<(), IoError> = Ok(())
+        let late = cores.with_limit(limit, || { outcome = try wait() })
+        if outcome is Ok(_) { return true }
+        stop_if_cancelled()?
+        if !late { outcome? }
+        return false
+    }
+    let l = active_loop()
     let depth = enter_scope()
     let deadline = l.peek().now() +| max(limit, 1)
     var timer = Timer { deadline, fiber: this_task(), depth }
@@ -1704,6 +1793,10 @@ pub fn pause(wait: u64)
         return
     }
     stop_if_cancelled()?
+    if moves() {
+        cores.sleep_for(wait)
+        return stop_if_cancelled()?
+    }
     var timer = Timer { deadline: l.peek().now() +| max(wait, 1), fiber: this_task() }
     let at = until_it_rings(mut timer)
     work_on(l, |mut s| s.add_timer(at))
@@ -1724,6 +1817,7 @@ pub fn close_file(fd: i32) {
 
 @internal
 pub fn hold_cancelling() -> u32 {
+    if moves() { return cores.hold_cancelling() }
     let at = current()
     if loop_here() == 0 { return NOT_CUT }
     note(at, true)
@@ -1734,6 +1828,7 @@ pub fn hold_cancelling() -> u32 {
 
 @internal
 pub fn resume_cancelling(cut: u32) {
+    if moves() { return cores.resume_cancelling(cut) }
     if cut == NOT_CUT { return }
     note(current(), true)
     let now = addr_of(fiber_at(this_task()).place().cut)
@@ -1742,6 +1837,7 @@ pub fn resume_cancelling(cut: u32) {
 
 @internal
 pub fn perform(request: Request) -> isize {
+    if moves() { return cores.perform(request) }
     let result = attempt_alone(request)
     if result != sys.again() && result != sys.in_progress() { return result }
     perform_beside_others(request, None).0
@@ -1749,6 +1845,7 @@ pub fn perform(request: Request) -> isize {
 
 @internal
 pub fn perform_both(first: Request, move second: Request) -> (isize, isize) {
+    if moves() { return (cores.perform(first), sys.again()) }
     let result = attempt_alone(first)
     if result != sys.again() && result != sys.in_progress() { return (result, sys.again()) }
     perform_beside_others(first, Some(move second))
@@ -1792,6 +1889,7 @@ pub fn rest_after_long_work()
     fails IoError
 {
     stop_if_cancelled()?
+    if moves() { return cores.give_way_after_long_work() }
     let l = active_loop()
     if !on_windows() && l.peek().others == 0 && l.peek().timers == 0 { return }
     work_on(l, |mut s| s.start_driver())
@@ -1971,7 +2069,8 @@ fn by_readiness(l: ptr<Loop>, request: Request) -> isize
     }
 }
 
-fn ready_marks(writing: bool) -> u32 {
+@internal
+pub fn ready_marks(writing: bool) -> u32 {
     if writing { WRITE_READY } else { READ_READY | ENDED }
 }
 
@@ -2011,8 +2110,10 @@ fn wait_for_edge(l: ptr<Loop>, fd: i32, writing: bool) -> isize {
 
 @internal
 pub fn forget_fd(fd: i32) {
+    if moves() { return cores.forget(fd) }
     var l = loop_or_none()
     while l.address() != 0 {
+        if on_cores() && l.address() % 2 != 0 { return cores.forget_in(l.address() - 1, fd) }
         if l.peek().watches != 0 { addr_of(l.peek().watch_of(fd as usize).place().state).store(0) }
         l = int_to_ptr<Loop>(l.peek().outer)
     }
@@ -2028,6 +2129,7 @@ pub service Io {
         fails Cancelled
     {
         Io.start()
+        if by_cores() { return cores.take_turns()? }
         stop_if_cancelled()?
         push_back(addr_of(active_loop().place().later), this_task())
         suspend()
@@ -2037,6 +2139,7 @@ pub service Io {
         fails Cancelled
     {
         Io.start()
+        if by_cores() { return cores.share()? }
         stop_if_cancelled()?
         if work_on(active_loop(), |mut s| s.has_run_for_long()) { Io.yield()? }
     }
@@ -2044,14 +2147,17 @@ pub service Io {
         fails Cancelled
     {
         Io.start()
+        if by_cores() { return cores.sleep_a_while(wait)? }
         pause(max(wait.nanos, 1) as u64)?
     }
     fn now() -> Instant {
         Io.start()
+        if by_cores() { return Instant { nanos: cores.clock() } }
         Instant { nanos: active_loop().peek().now() }
     }
     fn roughly_now() -> Instant {
         Io.start()
+        if by_cores() { return Instant { nanos: cores.rough_clock() } }
         Instant { nanos: work_on(active_loop(), |mut s| s.soon()) }
     }
     @overlapping
@@ -2059,6 +2165,10 @@ pub service Io {
         fails E, F
     {
         Io.start()
+        if by_cores() {
+            crosses_cores(a)
+            return cores.both(a, b)?
+        }
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
         let g = until_it_ends(mut group)
         let me = this_task()
@@ -2090,6 +2200,10 @@ pub service Io {
         fails E, F
     {
         Io.start()
+        if by_cores() {
+            crosses_cores(a)
+            return cores.race(a, b)?
+        }
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
         let g = until_it_ends(mut group)
         let me = this_task()
@@ -2123,6 +2237,10 @@ pub service Io {
         fails E, Cancelled
     {
         Io.start()
+        if by_cores() {
+            crosses_cores(body)
+            return cores.race_each(items, body)?
+        }
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
         let g = until_it_ends(mut group)
         var first: Option<Result<U, E>> = None
@@ -2152,6 +2270,10 @@ pub service Io {
     @never_loses("T", "E")
     fn spawn<T, E>(body: once fn() -> T fails E) -> Task<T, E> {
         Io.start()
+        if by_cores() {
+            crosses_cores(body)
+            return cores.spawn(body)
+        }
         let given = addr_of(body)
         let run = || {
             let mine = own_copy(given).load()
@@ -2171,12 +2293,14 @@ pub service Io {
         Task { fiber, borrows: [] }
     }
     fn cancel<T, E>(task: Task<T, E>) {
+        if by_cores() { return cores.cancel(task.fiber, 0) }
         work_on(active_loop(), |mut s| s.cancel(task.fiber, 0))
     }
     @never_loses("T", "E")
     fn wait<T, E>(move task: Task<T, E>) -> T
         fails E
     {
+        if by_cores() { return cores.wait(move task)? }
         let Task { fiber: at, borrows } = move task
         let f = fiber_at(at)
         var passed_on = false
@@ -2200,6 +2324,7 @@ pub service Io {
         fails E, F
     {
         Io.start()
+        if by_cores() { return cores.scope(body)? }
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
         let g = until_it_ends(mut group)
         var problem: Option<E> = None
@@ -2230,6 +2355,7 @@ pub service Io {
         fails E, Cancelled
     {
         Io.start()
+        if by_cores() { return cores.within(limit, body)? }
         let l = active_loop()
         let depth = enter_scope()
         let start = if limit.nanos < 100_000_000 {
@@ -2263,6 +2389,10 @@ pub service Io {
         fails E, Cancelled
     {
         Io.start()
+        if by_cores() {
+            crosses_cores(body)
+            return cores.each(move items, limit, body)?
+        }
         var group = Group { first: 0, live: 0, waiting: Queue { first: 0, last: 0 } }
         let g = until_it_ends(mut group)
         var problem: Option<E> = None
@@ -2323,6 +2453,17 @@ pub struct Tasks<E> {
 }
 
 impl<E> Tasks<E> {
+    @internal
+    pub fn of_party(group: usize, problem: usize, owner: usize, depth: u32) -> Tasks<E> {
+        Tasks {
+            at: 0,
+            group: int_to_ptr<Group>(group),
+            problem: int_to_ptr<Option<E>>(problem),
+            owner,
+            depth,
+            borrows: []
+        }
+    }
     @overlapping
     @keeps
     pub fn spawn(mut self, body: once fn() fails E) {
@@ -2330,6 +2471,30 @@ impl<E> Tasks<E> {
             panic("the tasks of a scope cannot be moved to another scope")
         }
         let given = addr_of(body)
+        if on_cores() {
+            if waits_elsewhere(body) {
+                if moves() {
+                    panic("a task cannot run on several cores and wait with a handler of `Io` that has one")
+                }
+            } else {
+                crosses_cores(body)
+            }
+        }
+        if moves() {
+            let run = || {
+                let shared = int_to_ptr<Tasks<E>>(cores.extra_here())
+                let outcome = try own_copy(given).load()()
+                let party = shared.peek().group.address()
+                if outcome.err() is Some(e) && cores.is_first_in(party) {
+                    shared.peek().problem.store(Some(move e))
+                    cores.cancel_in(party)
+                    cores.cancel(shared.peek().owner, shared.peek().depth)
+                }
+            }
+            let group = self.group.address()
+            cores.spawn_in(group, addr_of(run), fn_addr(run), stack_need(run), given, self.at)
+            return
+        }
         let run = || {
             let mine = own_copy(given).load()
             let shared = int_to_ptr<Tasks<E>>(int_to_ptr<usize>(outcome_here()).add(3).load())
@@ -2416,7 +2581,7 @@ impl TaskIo {
         }
         s.store(Scheduler {
             tasks: Loop {
-                outer: before[0],
+                outer: if moves() { before[0] + 1 } else { before[0] },
                 prefers_epoll: self.manner is OnEpoll,
                 is_virtual: self.manner is WithFakeTime,
                 dice: self.dice,
@@ -2453,6 +2618,10 @@ impl TaskIo {
             }
             before
         })
+        if on_cores() {
+            int_to_ptr<usize>(block).store(thread_ptr().add(WORKER_WORD).load())
+            thread_ptr().add(WORKER_WORD).store(0)
+        }
         thread_ptr().add(LOOP_WORD).store(addr_of(s.place().tasks).address())
         thread_ptr().add(CURRENT_WORD).store(start_on_stack(addr_of(s.place().root), before[1]))
         publish()
@@ -2470,9 +2639,13 @@ impl Release for TaskIo {
         thread_ptr()
             .add(CURRENT_WORD)
             .store(end_on_stack(s.peek().root.outcome, s.peek().before[1]))
+        let size = (size_of<Scheduler>() + 63) & ~63
+        if on_cores() {
+            let kept = int_to_ptr<usize>(self.at + size - DESK_BYTES).load()
+            thread_ptr().add(WORKER_WORD).store(kept)
+        }
         publish()
         addr_of(s.place().tasks).change(|mut l| l.release())
-        let size = (size_of<Scheduler>() + 63) & ~63
         unmap_memory(self.at + size - DESK_BYTES, DESK_BYTES)
         self.at = NOT_STARTED
     }
@@ -2483,7 +2656,8 @@ struct ChannelState<T> {
     capacity: usize
     head: usize
     len: usize
-    closed: bool
+    closed: u32
+    turn: u32
     receivers: Queue
     senders: Queue
     invariant inside(items, capacity)
@@ -2493,7 +2667,7 @@ struct ChannelState<T> {
 @sealed
 pub struct Channel<T> {
     state: ptr<ChannelState<T>>
-    thread: Confined = Confined {}
+    thread: OfTasks = OfTasks {}
     invariant lasting(state, 1)
 }
 
@@ -2519,7 +2693,8 @@ impl<T> Channel<T> {
             capacity,
             head: 0,
             len: 0,
-            closed: false,
+            closed: 0,
+            turn: 0,
             receivers: Queue { first: 0, last: 0 },
             senders: Queue { first: 0, last: 0 }
         })
@@ -2534,12 +2709,23 @@ impl<T> Channel<T> {
     {
         Io.start()
         let s = self.state
-        while s.peek().len == s.peek().capacity && !s.peek().closed {
+        if on_cores() {
+            self.enter_for(true)?
+            if s.peek().closed != 0 {
+                pass_turn(addr_of(s.place().turn))
+                fail Closed
+            }
+            self.put_last(move value)
+            let next = first_in(line_of(addr_of(s.place().receivers)))
+            pass_turn(addr_of(s.place().turn))
+            return call(next)
+        }
+        while s.peek().len == s.peek().capacity && s.peek().closed == 0 {
             stop_if_cancelled()?
             push_back(addr_of(s.place().senders), this_task())
             suspend()
         }
-        if s.peek().closed { fail Closed }
+        if s.peek().closed != 0 { fail Closed }
         s.peek().items.add((s.peek().head + s.peek().len) % s.peek().capacity).store(move value)
         addr_of(s.place().len).store(s.peek().len + 1)
         wake_one(addr_of(s.place().receivers))
@@ -2551,31 +2737,86 @@ impl<T> Channel<T> {
     {
         Io.start()
         let s = self.state
-        while s.peek().len == 0 && !s.peek().closed {
+        if on_cores() {
+            self.enter_for(false)?
+            if s.peek().len == 0 {
+                pass_turn(addr_of(s.place().turn))
+                return None
+            }
+            let value = self.take_one()
+            let next = first_in(line_of(addr_of(s.place().senders)))
+            pass_turn(addr_of(s.place().turn))
+            call(next)
+            return Some(move value)
+        }
+        while s.peek().len == 0 && s.peek().closed == 0 {
             stop_if_cancelled()?
             push_back(addr_of(s.place().receivers), this_task())
             suspend()
         }
         if s.peek().len == 0 { return None }
+        let value = self.take_one()
+        wake_one(addr_of(s.place().senders))
+        Some(move value)
+    }
+    @inline
+    fn put_last(self, move value: T) {
+        let s = self.state
+        s.peek().items.add((s.peek().head + s.peek().len) % s.peek().capacity).store(move value)
+        addr_of(s.place().len).store(s.peek().len + 1)
+    }
+    @inline
+    @moves
+    fn take_one(self) -> T {
+        let s = self.state
         let head = s.peek().head
         let value = s.peek().items.add(head).load()
         addr_of(s.place().head).store(if head + 1 == s.peek().capacity { 0 } else { head + 1 })
         addr_of(s.place().len).store(s.peek().len - 1)
-        wake_one(addr_of(s.place().senders))
-        Some(move value)
+        move value
+    }
+    fn enter_for(self, sending: bool)
+        needs Io
+        fails Cancelled
+    {
+        let s = self.state
+        let turn = addr_of(s.place().turn)
+        let (senders, receivers) = (addr_of(s.place().senders), addr_of(s.place().receivers))
+        let line = line_of(if sending { senders } else { receivers })
+        loop {
+            hold_turn(turn)
+            if s.peek().closed != 0 ||
+                s.peek().len != (if sending { s.peek().capacity } else { 0 })
+            {
+                return
+            }
+            if !wait_in_line(line, turn) { fail Cancelled }
+        }
     }
     pub fn close(self)
         needs Io
     {
         Io.start()
         let s = self.state
-        addr_of(s.place().closed).store(true)
+        if on_cores() {
+            let turn = addr_of(s.place().turn)
+            hold_turn(turn)
+            addr_of(s.place().closed).store(1)
+            let receivers = all_in(line_of(addr_of(s.place().receivers)))
+            let senders = all_in(line_of(addr_of(s.place().senders)))
+            pass_turn(turn)
+            call_all(receivers)
+            return call_all(senders)
+        }
+        addr_of(s.place().closed).store(1)
         work_on(active_loop(), |mut l| {
             l.wake_all(addr_of(s.place().receivers))
             l.wake_all(addr_of(s.place().senders))
         })
     }
 }
+
+fn line_of(q: ptr<Queue>) -> ptr<Line> { int_to_ptr<Line>(q.address()) }
 
 fn wake_one(q: ptr<Queue>) {
     let first = q.peek().first
@@ -3003,8 +3244,9 @@ fn end_on_stack(owner: usize, before: usize) -> usize {
     before
 }
 
+@internal
 @inline
-fn pausing(me: usize) -> ptr<Fiber> {
+pub fn pausing(me: usize) -> ptr<Fiber> {
     if on_libc() {
         if is_below_c() {
             panic("a function that C calls cannot wait for other tasks: C stands on the stack between")
@@ -3024,7 +3266,7 @@ pub fn hold_still() -> usize {
     let at = thread_ptr().add(STILL_WORD)
     let before = at.load()
     let me = current()
-    let is_task = me != 0 && (has_own_stack(me) || has_guest())
+    let is_task = me != 0 && (moves() || has_own_stack(me) || has_guest())
     if is_task { at.store(HOLDS) } else if before == 0 { at.store(HOLDS_ALONE) }
     before
 }
@@ -3083,6 +3325,7 @@ pub struct Apart {
 
 @internal
 pub fn uses_scratch() -> bool {
+    if moves() { return false }
     let start = scratch_here()
     thread_ptr().add(1).load() > start[0] || thread_ptr().add(6).load() > start[1]
 }
@@ -3178,6 +3421,7 @@ pub fn call_on_helper(job: usize) {
 pub fn is_alone() -> bool {
     let me = current()
     if me == 0 { return true }
+    if moves() { return is_below_c() }
     let l = active_loop().peek()
     let others = l.ready.first | l.later.first | l.timers | l.watching | l.resting
     me == owner_of_stack() && (others == 0 || is_below_c())

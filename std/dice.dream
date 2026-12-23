@@ -12,6 +12,11 @@ pub struct Step {
     until: u64 = u64.MAX
 }
 
+@sealed
+pub struct Dice {
+    at: usize
+}
+
 struct State {
     random: Random
     taken: u64 = 0

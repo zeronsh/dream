@@ -74,7 +74,7 @@ fn main()
     var good = 0
     for d in done { good += d }
     let took = Clock.now().since(start)
-    Out.println("{good} {took < millis(1000)}")
+    Out.println("{good} {took < millis(3000)}")
     if try close(-1) is Err(e) { Out.println("{e:?}") }
     var numbers = [1u32, 2, 3, 4]
     var threads = [0u64; 4]

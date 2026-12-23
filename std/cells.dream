@@ -3,7 +3,8 @@
 use std.memory.lent
 use std.crew.Slip
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_xchg, int_to_ptr
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_xchg, int_to_ptr,
+    on_cores
 }
 use std.orders
 use std.rt.{map_memory, unmap_memory}
@@ -62,13 +63,19 @@ fn new_block(next: usize, home: usize, inbox: usize) -> usize {
     at
 }
 
+@inline
+fn count_left(block: ptr<Block>, change: isize) {
+    let left = addr_of(block.place().left)
+    if on_cores() { atomic_add(left, change) } else { left.store(left.load() + change) }
+}
+
 fn reclaim(block: ptr<Block>) {
     if atomic_peek(addr_of(block.place().returned)) == 0 { return }
     var at = atomic_xchg(addr_of(block.place().returned), 0usize)
     while at != 0 {
         let next = cell_at(at).peek().next
         put_back(at)
-        addr_of(block.place().left).store(block.peek().left - 1)
+        count_left(block, -1)
         atomic_add(addr_of(block.place().debt), 1isize)
         at = next
     }
@@ -79,6 +86,19 @@ pub fn put_back(cell: usize) {
     let block = block_of(cell)
     addr_of(cell_at(cell).place().next).store(block.peek().free)
     addr_of(block.place().free).store(cell)
+}
+
+@internal
+pub fn leave_cell(cell: usize) { count_left(block_of(cell), 1) }
+
+@internal
+pub fn put_back_from(cell: usize, home: usize) {
+    if on_cores() && block_of(cell).peek().home != home {
+        leave_cell(cell)
+        give_up(cell)
+    } else {
+        put_back(cell)
+    }
 }
 
 @internal
@@ -137,8 +157,7 @@ test "a cell that was left is used again once the other side gives it up" {
     expect a != b && block_of(a).address() == block_of(b).address()
     put_back(a)
     expect take_cell(list, 0, 0) == a
-    let block: ptr<Block> = block_of(a)
-    addr_of(block.place().left).store(block.peek().left + 1)
+    leave_cell(a)
     give_up(a)
     var seen = false
     for _ in 0..BLOCK_BYTES / CELL_BYTES { if take_cell(list, 0, 0) == a { seen = true } }

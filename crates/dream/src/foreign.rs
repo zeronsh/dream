@@ -4,10 +4,10 @@ mod windows;
 
 use crate::bundle;
 use crate::cli::Options;
-use crate::modules::Stamp;
-use dream_ast::{Ast, ItemKind};
+use crate::modules::{Stamp, imports};
+use dream_ast::{Ast, ItemId, ItemKind};
 use dream_base::similar::Closest;
-use dream_base::{FxHashSet, Symbol};
+use dream_base::{FxHashSet, SourceMap, Symbol};
 use dream_ir::Module;
 use dream_link::{ATTACH, LIBC, Needs, Seal, SharedLibrary};
 use dream_obj::{Form, Os, Target, extern_of, may_be_missing};
@@ -34,15 +34,32 @@ pub fn form(o: &Options, asts: &[Ast]) -> Form {
     if !o.target.is_wasm() && asts.iter().any(|a| a.speaks_c) { Form::Hosted } else { Form::Static }
 }
 
-pub fn formed(o: &Options, asts: &[Ast]) -> Result<Options, String> {
+pub fn formed(o: &Options, asts: &[Ast], sources: &SourceMap) -> Result<Options, String> {
     let form = form(o, asts);
-    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR].contains(&o.target.with(Form::Static)) {
+    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR].contains(&o.target.plain()) {
         return Err(format!("programs for {} that use or are libraries of C are not part of this compiler yet", o.target));
     }
     if form == Form::Library && o.target.os == Os::Windows {
         return Err(format!("libraries for {} cannot be made yet, only programs that use them", o.target));
     }
-    Ok(Options { target: o.target.with(form), ..o.clone() })
+    let moves_tasks = moves_tasks(asts, sources);
+    if moves_tasks && !o.target.can_move_tasks() {
+        return Err(format!("tasks cannot move between the cores of {} yet: leave `std.cores` out and use `TaskIo`", o.target));
+    }
+    Ok(with_form(o, form, moves_tasks))
+}
+
+pub fn with_form(o: &Options, form: Form, moves_tasks: bool) -> Options {
+    Options { target: Target { form, moves_tasks, ..o.target }, ..o.clone() }
+}
+
+pub fn moves_tasks(asts: &[Ast], sources: &SourceMap) -> bool {
+    asts.iter().any(|a| a.root.iter().any(|item| names_cores(a, *item, sources)))
+}
+
+pub fn names_cores(ast: &Ast, item: ItemId, sources: &SourceMap) -> bool {
+    let is_of_std = sources.files.get(ast.file.0.0 as usize).is_some_and(|f| f.module.starts_with("std."));
+    !is_of_std && imports(ast, &[item]).iter().any(|path| path.starts_with(&["std", "cores"]))
 }
 
 pub fn libraries(asts: &[Ast]) -> Vec<Symbol> {
@@ -55,7 +72,7 @@ pub fn libraries(asts: &[Ast]) -> Vec<Symbol> {
 
 pub fn stamps(o: &Options, asts: &[Ast]) -> Vec<Stamp> {
     let of_bundle = bundle::stamps(o);
-    if form(o, asts) == Form::Static || o.target.with(Form::Static) != Target::host() && !o.target.os.is_ios() {
+    if form(o, asts) == Form::Static || o.target.plain() != Target::host() && !o.target.os.is_ios() {
         return of_bundle;
     }
     let find = match o.target.os {
@@ -97,7 +114,7 @@ impl Linked {
         names.dedup();
         let mut libraries = vec![];
         for name in names {
-            libraries.push(library(&o.library_path, name, o.target.with(Form::Static))?);
+            libraries.push(library(&o.library_path, name, o.target.plain())?);
         }
         if is_macos {
             macos::check_places(&libraries, o)?;

@@ -4,7 +4,7 @@ use std.intrinsics.{addr_of, addr_of_mut, int_to_ptr, on_macos, on_web, on_windo
 use std.os.{File, Fs, IoError, OsEnv, blame}
 use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MESSAGE}
 use std.room.Space
-use std.sync.Confined
+use std.sync.OfTasks
 use std.sys
 use std.task.{
     forget_fd, is_alone_in_real_time, perform, perform_both, rest_after_long_work, wait_for_any,
@@ -24,7 +24,7 @@ const MOST_AT_ONCE: usize = 65536
 pub linear struct Socket {
     fd: i32
     session: usize = 0
-    thread: Confined = Confined {}
+    thread: OfTasks = OfTasks {}
 }
 
 @internal
@@ -46,13 +46,13 @@ pub linear struct Listener {
     fd: i32
     local: bool = false
     secure: bool = false
-    thread: Confined = Confined {}
+    thread: OfTasks = OfTasks {}
 }
 
 @sealed
 pub linear struct Post {
     fd: i32
-    thread: Confined = Confined {}
+    thread: OfTasks = OfTasks {}
 }
 
 @sealed

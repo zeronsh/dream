@@ -1,0 +1,55 @@
+use std.address.Address
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.net.{Net, OsNet, Socket}
+use std.os.IoError
+
+fn echo(move socket: Socket)
+    needs Net
+    fails IoError
+{
+    defer Net.close(move socket)
+    var block = [0u8; 4096]
+    loop {
+        let n = Net.read(socket, mut block)?
+        if n == 0 { break }
+        Net.write_all(socket, block[..n])?
+    }
+    Net.finish(socket)?
+}
+
+fn pattern(seed: usize, len: usize) -> Vec<u8>
+    needs Alloc
+{
+    (0..len).iter().map(|i| (i * 7 + i / 251 + seed) as u8).collect()
+}
+
+fn exercise(clients: usize)
+    needs Net, Io, Alloc
+    fails IoError
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let to = Net.listens_at(listener)?
+    Io.both(
+        || Io.each((0..clients).iter(), 64, |_| { let s = Net.accept(listener)?; echo(move s)? })?,
+        || Io.each((0..clients).iter(), 32, |i| {
+            let socket = Net.connect(to)?
+            defer Net.close(move socket)
+            let sent = pattern(i, i * i * 97 % 40000 + 1)
+            let (_, back) = Io.both(|| { Net.write_all(socket, sent)?; Net.finish(socket)? }, || {
+                var all: Vec<u8> = []
+                Net.read_to_end(socket, mut all, 1_000_000)?
+                all
+            })?
+            expect back == sent
+        })?
+    )?
+}
+
+test "sockets that are read on one core and written on another" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    provide Net = OsNet {}
+    exercise(100)?
+}

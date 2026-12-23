@@ -17,7 +17,7 @@ pub fn check_target(o: &Options) -> Result<(), String> {
     let target = o.target;
     let runs = matches!(o.command, Command::Run | Command::Test | Command::Bench) && !o.no_run || o.run;
     if let Some(file) = o.output.as_deref().filter(|f| is_library(f)) {
-        let known: &[&str] = match target.with(Form::Static) {
+        let known: &[&str] = match target.plain() {
             Target::X64_LINUX | Target::A64_LINUX => &["so", "a"],
             Target::A64_MACOS => &["dylib", "so", "a"],
             _ => &[],
@@ -45,7 +45,7 @@ pub fn check_target(o: &Options) -> Result<(), String> {
         }
         return if o.command == Command::Run && target.os == Os::Web { Ok(()) } else { engine::find(target.os == Os::Web).map_err(Into::into) };
     }
-    if runs && target.with(Form::Static) != Target::host() {
+    if runs && target.plain() != Target::host() {
         return Err(format!("programs for {target} do not run on this machine ({}); `dream build --target={target}` writes one", Target::host()));
     }
     Ok(())

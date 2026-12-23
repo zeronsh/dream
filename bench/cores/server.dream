@@ -1,0 +1,46 @@
+use std.address.Address
+use std.alloc.SharedArena
+use std.cores.Cores
+use std.net.{Net, OsNet, Socket}
+use std.os.IoError
+
+fn compute(rounds: u32) -> u64 {
+    var x = rounds as u64 | 1
+    for _ in 0..rounds { x = (x ^ x >> 29) *% 6364136223846793005 +% 1442695040888963407 }
+    x
+}
+
+fn answer(move socket: Socket)
+    needs Net
+    fails IoError
+{
+    defer Net.close(move socket)
+    var block = [0u8; 8]
+    loop {
+        var got = 0usize
+        while got < 8 {
+            let n = Net.read(socket, mut block[got..])?
+            if n == 0 { return }
+            got += n
+        }
+        assert(compute(block[..].read<u32>(0)) != 0)
+        Net.write_all(socket, block)?
+    }
+}
+
+fn main(args: [str])
+    fails IoError
+{
+    let cores = if args.len > 1 { args[1].to_u32().or(4) as usize } else { 4 }
+    provide Alloc = SharedArena.new()
+    provide Io = Cores.new(max(cores, 1))
+    provide Net = OsNet {}
+    let listener = Net.listen(Address.local(4710))?
+    defer Net.unlisten(move listener)
+    Io.scope(|mut tasks| {
+        loop {
+            let socket = Net.accept(listener)?
+            tasks.spawn(move || try answer(move socket))
+        }
+    })?
+}

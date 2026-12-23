@@ -1,0 +1,182 @@
+use crate::cx::Cx;
+use dream_base::{Diag, FxHashSet, Span, Symbol, sym};
+use dream_thir::*;
+
+const CODE: &str = "E0525";
+
+#[derive(Clone, Copy)]
+struct Place {
+    body: DefId,
+    local: LocalId,
+    closure: ExprId,
+}
+
+struct Walk<'a, 'p> {
+    cx: &'a Cx<'p>,
+    seen: FxHashSet<Ty>,
+    closure: Option<(DefId, ExprId)>,
+}
+
+struct Stays {
+    what: Ty,
+    whole: Ty,
+    place: Option<Place>,
+}
+
+enum Problem {
+    Value(Stays),
+    Service { service: Ty, handler: Ty, inner: Option<(Ty, Ty)> },
+}
+
+fn is_lang(cx: &Cx<'_>, record: Ty, name: &str) -> bool {
+    let wanted = cx.p.lang.items.get(&Symbol::intern(name));
+    matches!(record.kind(), TyKind::Closure(_, _, [handler, ..]) if handler.as_adt().is_some_and(|(d, _)| wanted == Some(&d)))
+}
+
+fn is_simulated(cx: &Cx<'_>, record: Ty) -> bool {
+    is_lang(cx, record, "FakeCores")
+}
+
+pub fn is_of_cores(cx: &Cx<'_>, record: Ty) -> bool {
+    is_lang(cx, record, "Cores") || is_simulated(cx, record)
+}
+
+fn io_of(cx: &Cx<'_>, closure: Ty) -> Option<Ty> {
+    let io = cx.p.lang.items.get(&Symbol::intern("Io"));
+    let TyKind::Closure(d, id, args) = closure.kind() else { return None };
+    let services = cx.info(d).closure_env[id as usize].iter().map(|e| cx.mono(e.0, args));
+    services.zip(cx.closure_handlers(d, id, args)).find(|(s, _)| matches!(s.kind(), TyKind::Service(d, _) if Some(&d) == io)).map(|(_, r)| r)
+}
+
+pub fn waits_elsewhere(cx: &Cx<'_>, ty: Ty) -> bool {
+    io_of(cx, ty).is_some_and(|r| !is_of_cores(cx, r))
+}
+
+pub fn check(cx: &Cx<'_>, ty: Ty, io: Option<Ty>, span: Span) {
+    if io.or_else(|| io_of(cx, ty)).is_some_and(|r| is_simulated(cx, r)) {
+        return;
+    }
+    let mut walk = Walk { cx, seen: FxHashSet::default(), closure: None };
+    let Some(problem) = walk.problem(ty, ty, None).or_else(|| walk.given(ty)) else { return };
+    let at = walk.closure.map(|(d, e)| cx.bodies.body(d).unwrap().exprs[e].span).filter(|s| !s.is_none()).unwrap_or(span);
+    let p = cx.p;
+    let d = match problem {
+        Problem::Value(Stays { what, whole, place }) => {
+            let inner = p.ty_str(what);
+            let (name, held) = match place {
+                Some(q) => {
+                    let local = &cx.bodies.body(q.body).unwrap().locals[q.local];
+                    let span = cx.bodies.body(q.body).unwrap().exprs[q.closure].span;
+                    (format!("`{}`", local.name), Some((span, local.span)))
+                }
+                None => (format!("a value of type `{}`", p.ty_str(whole)), None),
+            };
+            let d = Diag::error(CODE, held.map_or(at, |h| h.0), format!("{name} cannot move to another core with this task"));
+            let d = match held {
+                Some((_, made)) if !made.is_none() => d.label(made, "held from here"),
+                _ => d,
+            };
+            let why = if what == whole { format!("only the thread that made a `{inner}` may use it") } else { format!("`{}` holds a `{inner}`, which only the thread that made it may use", p.ty_str(whole)) };
+            d.note(format!("{why}, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`"))
+        }
+        Problem::Service { service, handler, inner } => {
+            let (name, by) = (p.ty_str(service), p.ty_str(handler));
+            let why = match inner {
+                Some((s, h)) => format!("its handler `{by}` was made where `{}` is `{}`, which belongs to one thread", p.ty_str(s), p.ty_str(h)),
+                None => format!("its handler `{by}` belongs to one thread"),
+            };
+            let way = match &*name {
+                _ if inner.is_some() => format!("write `provide {name} = {by} {{ .. }}` after `provide Io = ..`"),
+                "Alloc" => "write `provide Alloc = SharedArena.new()` around the tasks, or `provide Alloc = Arena.new(4096)` inside of the task".into(),
+                "Out" => "write `provide Out = SharedOut.new()` around the tasks".into(),
+                _ => format!("write `provide {name} = ..` inside of the task, or take a handler whose methods all take plain `self`"),
+            };
+            Diag::error(CODE, at, format!("`{name}` cannot be used by a task that may move to another core")).note(format!("{why}, and the tasks of `Cores` run on several: {way}"))
+        }
+    };
+    cx.warn_once(d);
+}
+
+impl Walk<'_, '_> {
+    fn is_lang(&self, d: DefId, name: &str) -> bool {
+        self.cx.p.lang.items.get(&Symbol::intern(name)) == Some(&d)
+    }
+    fn problem(&mut self, t: Ty, whole: Ty, place: Option<Place>) -> Option<Problem> {
+        if !self.seen.insert(t) {
+            return None;
+        }
+        let stays = Some(Problem::Value(Stays { what: t, whole, place }));
+        match t.kind() {
+            TyKind::Fn(_) | TyKind::Opaque(..) => stays,
+            TyKind::Closure(d, id, args) if d.is_some() => self.closure(d, id, args),
+            TyKind::Ptr(x) | TyKind::View(x) | TyKind::MutRef(x) | TyKind::Slice(x) | TyKind::Array(x, _) => self.problem(x, whole, place),
+            TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().find_map(|x| self.problem(*x, whole, place)),
+            TyKind::Adt(d, args) => {
+                if self.is_lang(d, "OfTasks") {
+                    return None;
+                }
+                let p = self.cx.p;
+                if self.is_lang(d, "Confined") || p.is_handle(d) && !p.defs[d].shared {
+                    return stays;
+                }
+                if p.lang.items.get(&sym::PASSES_TYPE) == Some(&d) || p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d) {
+                    return self.problem(args[0], whole, place);
+                }
+                let fields: Vec<Ty> = p.adts.get(&d)?.variants.iter().flat_map(|v| &v.fields).map(|f| self.cx.mono(f.ty, args)).collect();
+                fields.into_iter().find_map(|f| match self.problem(f, whole, place) {
+                    Some(Problem::Value(s)) if s.what == f && f.as_adt().is_some_and(|(d, _)| self.is_lang(d, "Confined")) => Some(Problem::Value(Stays { what: t, ..s })),
+                    found => found,
+                })
+            }
+            _ => None,
+        }
+    }
+    fn closure(&mut self, d: DefId, id: u32, args: Tys) -> Option<Problem> {
+        let body = self.cx.bodies.body(d)?;
+        let c = &body.closures[ClosureId(id)];
+        let before = self.closure;
+        if before.is_none() || !self.cx.p.is_std(d) {
+            self.closure = Some((d, c.body));
+        }
+        let found = c.captures.iter().find_map(|q| {
+            let local = &body.locals[q.local];
+            let ty = self.cx.mono_in_closure(d, id, local.ty, args);
+            self.problem(ty, ty, Some(Place { body: d, local: q.local, closure: c.body }))
+        });
+        let found = found.or_else(|| {
+            let services: Vec<Ty> = self.cx.info(d).closure_env[id as usize].iter().map(|e| self.cx.mono(e.0, args)).collect();
+            let records = self.cx.closure_handlers(d, id, args);
+            services.into_iter().zip(records).find_map(|(s, r)| self.service(s, r))
+        });
+        if found.is_none() {
+            self.closure = before;
+        }
+        found
+    }
+    fn given(&mut self, ty: Ty) -> Option<Problem> {
+        let TyKind::Closure(d, id, args) = ty.kind() else { return None };
+        let body = self.cx.bodies.body(d)?;
+        let c = &body.closures[ClosureId(id)];
+        self.closure = Some((d, c.body));
+        c.params.iter().find_map(|q| {
+            let local = &body.locals[q.local];
+            let ty = self.cx.mono_in_closure(d, id, local.ty, args);
+            let place = (local.name != Symbol::intern("")).then_some(Place { body: d, local: q.local, closure: c.body });
+            self.problem(ty, ty, place)
+        })
+    }
+    fn service(&mut self, service: Ty, record: Ty) -> Option<Problem> {
+        let TyKind::Closure(_, _, [handler, needed @ ..]) = record.kind() else { return None };
+        if is_of_cores(self.cx, record) {
+            return None;
+        }
+        if self.cx.handler_changes(service, record) || self.problem(*handler, *handler, None).is_some() {
+            return Some(Problem::Service { service, handler: *handler, inner: None });
+        }
+        let services = self.cx.handler_needs(service, *handler);
+        services.into_iter().zip(needed).find_map(|(s, r)| self.service(s, *r)).map(|found| match found {
+            Problem::Service { service: s, handler: h, inner } => Problem::Service { service, handler: *handler, inner: inner.or(Some((s, h))) },
+            other => other,
+        })
+    }
+}

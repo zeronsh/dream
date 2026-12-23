@@ -5,9 +5,10 @@ use std.checksum.crc32c_more
 use std.intrinsics.{
     addr_of, addr_of_mut, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr
 }
+use std.mail.{Bell, at_bell, bell_at, hold_turn, new_bell, pass_turn, quiet_bell, rest_on, ring_bell}
 use std.os.{File, IoError, Mode}
 use std.rt.{map_memory, unmap_memory}
-use std.task.{call_back, fiber_at, is_cancelled, let_others_first, rest, task_here}
+use std.task.{is_cancelled, let_others_first}
 
 pub const EVENTS: u32 = 1
 pub const STATE: u32 = 2
@@ -23,6 +24,9 @@ const MOST_COLLECTED: usize = 8388608
 const LARGEST_KEPT: usize = 16777216
 const FILL: usize = 1048576
 const MAGIC: u64 = 0x3130_6b6f_6f62_676f
+const GOES_ON: u64 = 0x3130_6e6f_7365_6f67
+const NOTE: usize = 1024
+const NOTE_BYTES: usize = 512
 const MOST_SEGMENTS: usize = 65536
 const MOST_SPARES: usize = 4
 const QUICK: i64 = 250_000_000
@@ -56,16 +60,17 @@ struct Segment {
     size: usize
     fd: i32
     version: u32 = 0
+    next: u64 = 0
+    next_name: u64 = 0
 }
 
 struct Caller {
-    task: usize
+    bell: Bell
     upto: u64
     next: usize = 0
     previous: usize = 0
     called: bool = false
     failed: Option<IoError> = None
-    invariant task != 0 && lasting(fiber_at(task), 1)
 }
 
 pub enum LogProblem {
@@ -79,6 +84,7 @@ impl From<IoError> for LogProblem {
 
 @sealed
 pub struct Logbook {
+    turn: u32 = 0
     secret: u64
     version: u32
     settled: u64
@@ -91,6 +97,7 @@ pub struct Logbook {
     is_ending: bool = false
     is_in_doubt: bool = false
     begins: bool = false
+    has_begun: bool = false
     wants_title: bool = false
     titler: usize = 0
     segments: usize
@@ -105,9 +112,9 @@ pub struct Logbook {
     wanted: usize = 0
     stocker: usize = 0
     writes: u64 = 0
-    invariant writer == 0 || lasting(fiber_at(writer), 1)
-    invariant titler == 0 || lasting(fiber_at(titler), 1)
-    invariant stocker == 0 || lasting(fiber_at(stocker), 1)
+    invariant writer == 0 || lasting(bell_at(writer), 1)
+    invariant titler == 0 || lasting(bell_at(titler), 1)
+    invariant stocker == 0 || lasting(bell_at(stocker), 1)
 }
 
 @internal
@@ -120,6 +127,53 @@ pub fn book_at(at: usize) -> ptr<Logbook>
     requires aligned<Logbook>(at)
 {
     int_to_ptr<Logbook>(at)
+}
+
+@internal
+@inline
+pub fn hold(b: ptr<Logbook>)
+    requires lent(b, 1)
+{
+    hold_turn(addr_of(b.place().turn))
+}
+
+@internal
+@inline
+pub fn let_go(b: ptr<Logbook>)
+    requires lent(b, 1)
+{
+    pass_turn(addr_of(b.place().turn))
+}
+
+@internal
+@inline
+pub fn aside<T, E>(b: ptr<Logbook>, work: once fn() -> T fails E) -> T
+    fails E
+    requires lent(b, 1)
+{
+    let_go(b)
+    defer hold(b)
+    work()?
+}
+
+@internal
+pub fn rest_beside(b: ptr<Logbook>, bell: usize)
+    requires lent(b, 1) && bell != 0 && lasting(bell_at(bell), 1)
+{
+    rest_on(bell, addr_of(b.place().turn))
+}
+
+@internal
+pub fn end_bell(b: ptr<Logbook>, bell: usize)
+    requires lent(b, 1) && bell != 0 && lasting(bell_at(bell), 1)
+{
+    quiet_bell(bell, addr_of(b.place().turn))
+}
+
+fn call_bell(at: usize)
+    requires at == 0 || lasting(bell_at(at), 1)
+{
+    if at != 0 { ring_bell(at) }
 }
 
 fn caller_at(at: usize) -> ptr<Caller> { int_to_ptr<Caller>(at) }
@@ -215,7 +269,7 @@ fn call(b: ptr<Logbook>, at: usize)
 {
     step_out(b, at)
     addr_of(caller_at(at).place().called).store(true)
-    call_back(caller_at(at).peek().task)
+    ring_bell(addr_of(caller_at(at).place().bell).address())
 }
 
 fn call_settled(b: ptr<Logbook>)
@@ -238,14 +292,17 @@ fn call_all(b: ptr<Logbook>, error: IoError)
 @internal
 pub fn wait_until_settled(b: ptr<Logbook>, upto: u64)
     fails IoError
+    requires lent(b, 1)
 {
     if b.peek().settled >= upto && !b.peek().is_in_doubt { return }
     if is_cancelled() { fail Cancelled }
-    if b.peek().is_in_doubt && b.peek().writer != 0 { call_back(b.peek().writer) }
-    var caller = Caller { task: task_here(), upto }
+    if b.peek().is_in_doubt { call_bell(b.peek().writer) }
+    var caller = Caller { bell: new_bell(), upto }
     let c = addr_of_mut(mut caller)
+    let bell = addr_of(c.place().bell).address()
     line_up(b, c.address())
-    while !c.peek().called && !is_cancelled() { rest() }
+    while !c.peek().called && !is_cancelled() { rest_beside(b, bell) }
+    end_bell(b, bell)
     if !c.peek().called {
         step_out(b, c.address())
         fail Cancelled
@@ -270,7 +327,9 @@ pub fn wait_for_the_writer(b: ptr<Logbook>)
 }
 
 @internal
-pub fn add(b: ptr<Logbook>, kind: u32, count: u32, hash: u64, previous: u64, record: [u8]) -> u64 {
+pub fn add(b: ptr<Logbook>, kind: u32, count: u32, hash: u64, previous: u64, record: [u8]) -> u64
+    requires lent(b, 1)
+{
     let into = addr_of(b.place().collecting)
     let is_first = into.peek().len == 0
     let size = whole(record.len)
@@ -289,7 +348,7 @@ pub fn add(b: ptr<Logbook>, kind: u32, count: u32, hash: u64, previous: u64, rec
     addr_of(into.place().digest).store(mixed(into.peek().digest, sum))
     addr_of(into.place().len).store(into.peek().len + size)
     addr_of(b.place().end).store(place + size as u64)
-    if b.peek().writer != 0 { call_back(b.peek().writer) }
+    call_bell(b.peek().writer)
     place
 }
 
@@ -299,12 +358,15 @@ fn segment_path(folder: str, name: u64) -> String
     "{folder}/{name:016x}.log"
 }
 
-fn write_at(fd: i32, position: u64, bytes: [u8])
+fn write_at(b: ptr<Logbook>, fd: i32, position: u64, bytes: [u8])
     needs Fs
     fails IoError
+    requires lent(b, 1)
 {
     let file = File { fd }
     defer { let File { .. } = move file }
+    let_go(b)
+    defer hold(b)
     var at = 0usize
     while at < bytes.len {
         let n = Fs.write_to(file, position + at as u64, bytes[at..])?
@@ -313,45 +375,61 @@ fn write_at(fd: i32, position: u64, bytes: [u8])
     }
 }
 
-fn sync_file(fd: i32)
+fn sync_file(b: ptr<Logbook>, fd: i32)
     needs Fs
     fails IoError
+    requires lent(b, 1)
 {
     let file = File { fd }
     defer { let File { .. } = move file }
-    Fs.sync(file)?
+    aside(b, || Fs.sync(file)?)?
 }
 
-fn write_and_sync(fd: i32, position: u64, parts: [[u8]])
+fn write_and_sync(b: ptr<Logbook>, fd: i32, position: u64, parts: [[u8]])
     needs Fs
     fails IoError
+    requires lent(b, 1)
 {
     let file = File { fd }
     defer { let File { .. } = move file }
-    Fs.write_synced(file, parts, Some(position))?
+    aside(b, || Fs.write_synced(file, parts, Some(position))?)?
 }
 
-fn close(fd: i32)
+fn close(b: ptr<Logbook>, fd: i32)
     needs Fs
+    requires lent(b, 1)
 {
-    Fs.close(File { fd })
+    aside(b, || Fs.close(File { fd }))
 }
 
-fn open(path: str, mode: Mode) -> i32
+fn sync_folder(b: ptr<Logbook>, folder: str)
     needs Fs
     fails IoError
+    requires lent(b, 1)
 {
-    let File { fd } = Fs.open(path, mode)?
-    fd
+    aside(b, || Fs.sync_folder(folder)?)?
+}
+
+fn open(b: ptr<Logbook>, path: str, mode: Mode) -> i32
+    needs Fs
+    fails IoError
+    requires lent(b, 1)
+{
+    aside(b, || {
+        let File { fd } = Fs.open(path, mode)?
+        fd
+    })?
 }
 
 @internal
-pub fn read_at(fd: i32, position: u64, at: usize, len: usize) -> usize
+pub fn read_at(b: ptr<Logbook>, fd: i32, position: u64, at: usize, len: usize) -> usize
     needs Fs
     fails IoError
 {
     let file = File { fd }
     defer { let File { .. } = move file }
+    let_go(b)
+    defer hold(b)
     var done = 0usize
     while done < len {
         var into = mut_slice_from_raw(int_to_ptr<u8>(at + done), len - done)
@@ -389,6 +467,40 @@ fn read_title(b: ptr<Logbook>, page: [u8], mut into: Segment)
         into.first = page.read<u64>(at + 40)
         return
     }
+}
+
+fn read_note(b: ptr<Logbook>, page: [u8], mut into: Segment)
+    requires lent(b, 1)
+{
+    if page.len < PAGE { return }
+    let sum = crc32c_more((b.peek().secret >> 32) as u32, page[NOTE + 4..NOTE + 40])
+    if page.read<u32>(NOTE) != sum || page.read<u64>(NOTE + 8) != GOES_ON { return }
+    if page.read<u64>(NOTE + 16) != into.turn { return }
+    into.next = page.read<u64>(NOTE + 24)
+    into.next_name = page.read<u64>(NOTE + 32)
+}
+
+fn note_in_the_part_before(b: ptr<Logbook>, folder: str)
+    needs Fs, Alloc
+    fails IoError
+    requires lent(b, 1)
+{
+    let count = b.peek().count
+    if count < 2 {
+        if b.peek().has_begun { return }
+        close(b, open(b, "{folder}/begun", Write)?)
+        sync_folder(b, folder)?
+        addr_of(b.place().has_begun).store(true)
+        return
+    }
+    let (before, last) = (segment_at(b, count - 2), segment_at(b, count - 1).peek())
+    if before.peek().next == last.turn { return }
+    var note = [0u8; NOTE_BYTES]
+    note.write(8, GOES_ON)
+    note.write(16, [before.peek().turn, last.turn, last.name])
+    note.write(0, crc32c_more((b.peek().secret >> 32) as u32, note[4..40]))
+    write_and_sync(b, before.peek().fd, NOTE as u64, [note])?
+    addr_of(before.place().next).store(last.turn)
 }
 
 fn new_name(b: ptr<Logbook>) -> u64
@@ -429,11 +541,11 @@ fn fill(b: ptr<Logbook>, folder: str, size: usize, is_paced: bool)
 {
     let name = new_name(b)
     let path = segment_path(folder, name)
-    let fd = open(path, Mode.CreateNew)?
+    let fd = open(b, path, Mode.CreateNew)?
     fill_with_zeros(b, fd, folder, size, is_paced) catch {
         e => {
-            close(fd)
-            Fs.remove(path) else {}
+            close(b, fd)
+            aside(b, || Fs.remove(path) else {})
             fail e
         }
     }
@@ -451,15 +563,15 @@ fn fill_with_zeros(b: ptr<Logbook>, fd: i32, folder: str, size: usize, is_paced:
     while at < size {
         while is_paced && at > 4 * FILL + 2 * used_in_last(b) && !b.peek().is_ending {
             if is_cancelled() { fail Cancelled }
-            rest()
+            rest_beside(b, b.peek().stocker)
         }
         if is_paced && b.peek().is_ending { fail Cancelled }
         let part = min(size - at, FILL)
-        write_at(fd, at as u64, bytes_at(block, part))?
-        sync_file(fd)?
+        write_at(b, fd, at as u64, bytes_at(block, part))?
+        sync_file(b, fd)?
         at += part
     }
-    Fs.sync_folder(folder)?
+    sync_folder(b, folder)?
 }
 
 fn choose_size(b: ptr<Logbook>, was_quick: bool)
@@ -503,10 +615,10 @@ fn begin_segment(b: ptr<Logbook>, folder: str, start: u64)
         segment = take_spare(b)
     } else {
         segment.name = new_name(b)
-        segment.fd = open(segment_path(folder, segment.name), Mode.CreateNew)?
-        Fs.sync_folder(folder) catch {
+        segment.fd = open(b, segment_path(folder, segment.name), Mode.CreateNew)?
+        sync_folder(b, folder) catch {
             e => {
-                close(segment.fd)
+                close(b, segment.fd)
                 fail e
             }
         }
@@ -520,7 +632,7 @@ fn begin_segment(b: ptr<Logbook>, folder: str, start: u64)
     segment.after = if count == 0 { 0 } else { segment_at(b, count - 1).peek().turn }
     segment.version = b.peek().version
     push_segment(b, segment)
-    if b.peek().stocker != 0 { call_back(b.peek().stocker) }
+    call_bell(b.peek().stocker)
 }
 
 fn push_segment(b: ptr<Logbook>, segment: Segment)
@@ -540,7 +652,7 @@ fn write_title(b: ptr<Logbook>, bytes: [u8])
     var s = segment_at(b, b.peek().count - 1).peek()
     s.first = b.peek().first_turn
     let page = title_of(b, s)
-    write_and_sync(s.fd, 0, [page, bytes])?
+    write_and_sync(b, s.fd, 0, [page, bytes])?
 }
 
 fn write_batch(b: ptr<Logbook>, folder: str)
@@ -566,7 +678,7 @@ fn write_batch(b: ptr<Logbook>, folder: str)
         let s = segment_at(b, count - 1).peek()
         let used = PAGE + (place - s.start) as usize
         if used + batch.len <= max(s.size, b.peek().smallest) {
-            return write_and_sync(s.fd, used as u64, [bytes])?
+            return write_and_sync(b, s.fd, used as u64, [bytes])?
         }
     }
     let last = segment_at(b, count -| 1)
@@ -574,6 +686,7 @@ fn write_batch(b: ptr<Logbook>, folder: str)
         begin_segment(b, folder, place)?
     }
     write_title(b, bytes)?
+    note_in_the_part_before(b, folder)?
     addr_of(b.place().begins).store(false)
 }
 
@@ -599,14 +712,15 @@ fn clear_the_way(b: ptr<Logbook>)
     if count == 0 { return }
     let s = segment_at(b, count - 1).peek()
     let at = PAGE + (b.peek().settled - s.start) as usize
-    blank_out(s.fd, at as u64, min(size_of_file(s.fd)? -| at, HEAD))?
+    blank_out(b, s.fd, at as u64, min(size_of_file(b, s.fd)? -| at, HEAD))?
 }
 
-fn blank_out(fd: i32, position: u64, len: usize)
+fn blank_out(b: ptr<Logbook>, fd: i32, position: u64, len: usize)
     needs Fs
     fails IoError
+    requires lent(b, 1)
 {
-    if len > 0 { write_and_sync(fd, position, [[0u8; 32][..len]])? }
+    if len > 0 { write_and_sync(b, fd, position, [[0u8; 32][..len]])? }
 }
 
 fn give_up(b: ptr<Logbook>, undo: fn(u64, u64, IoError), error: IoError)
@@ -626,7 +740,10 @@ pub fn write_for_all(b: ptr<Logbook>, folder: str, undo: fn(u64, u64, IoError))
     needs Fs, Alloc, Io
     requires lent(b, 1)
 {
-    let me = task_here()
+    var bell = new_bell()
+    let me = at_bell(mut bell)
+    hold(b)
+    defer let_go(b)
     addr_of(b.place().writer).store(me)
     loop {
         if b.peek().is_in_doubt {
@@ -634,7 +751,7 @@ pub fn write_for_all(b: ptr<Logbook>, folder: str, undo: fn(u64, u64, IoError))
             if outcome is Err(e) {
                 give_up(b, undo, e)
                 if b.peek().is_ending || is_cancelled() { break }
-                rest()
+                rest_beside(b, me)
                 continue
             }
             addr_of(b.place().is_in_doubt).store(false)
@@ -643,10 +760,10 @@ pub fn write_for_all(b: ptr<Logbook>, folder: str, undo: fn(u64, u64, IoError))
         if b.peek().wants_title { renew_title(b) }
         if b.peek().collecting.len == 0 {
             if b.peek().is_ending || is_cancelled() { break }
-            rest()
+            rest_beside(b, me)
             continue
         }
-        let_others_first()
+        aside(b, || let_others_first())
         let filled = addr_of(b.place().collecting).load()
         addr_of(b.place().collecting).store(addr_of(b.place().leaving).load())
         addr_of(b.place().leaving).store(move filled)
@@ -656,12 +773,13 @@ pub fn write_for_all(b: ptr<Logbook>, folder: str, undo: fn(u64, u64, IoError))
                 addr_of(b.place().settled).store(b.peek().settled + b.peek().leaving.len as u64)
                 shrink(addr_of(b.place().leaving))
                 call_settled(b)
-                if b.peek().stocker != 0 { call_back(b.peek().stocker) }
+                call_bell(b.peek().stocker)
             }
             Err(e) => give_up(b, undo, e)
         }
     }
     addr_of(b.place().writer).store(0)
+    end_bell(b, me)
     call_all(b, Cancelled)
 }
 
@@ -670,7 +788,11 @@ pub fn prepare_segments(b: ptr<Logbook>, folder: str)
     needs Fs, Alloc, Io
     requires lent(b, 1)
 {
-    addr_of(b.place().stocker).store(task_here())
+    var bell = new_bell()
+    let me = at_bell(mut bell)
+    hold(b)
+    defer let_go(b)
+    addr_of(b.place().stocker).store(me)
     var (turns, since) = (0u64, Io.now())
     while !b.peek().is_ending && !is_cancelled() {
         if turns != b.peek().turns {
@@ -680,10 +802,11 @@ pub fn prepare_segments(b: ptr<Logbook>, folder: str)
             since = now
             if b.peek().spare == 0 { fill(b, folder, b.peek().wanted, true) else {} }
         } else {
-            rest()
+            rest_beside(b, me)
         }
     }
     addr_of(b.place().stocker).store(0)
+    end_bell(b, me)
 }
 
 @internal
@@ -691,8 +814,8 @@ pub fn end_writing(b: ptr<Logbook>)
     requires lent(b, 1)
 {
     addr_of(b.place().is_ending).store(true)
-    if b.peek().writer != 0 { call_back(b.peek().writer) }
-    if b.peek().stocker != 0 { call_back(b.peek().stocker) }
+    call_bell(b.peek().writer)
+    call_bell(b.peek().stocker)
 }
 
 @internal
@@ -719,11 +842,14 @@ fn wait_for_title(b: ptr<Logbook>)
     requires lent(b, 1)
 {
     if b.peek().writer == 0 || is_cancelled() { fail Cancelled }
-    addr_of(b.place().titler).store(task_here())
+    var bell = new_bell()
+    let me = at_bell(mut bell)
+    addr_of(b.place().titler).store(me)
     addr_of(b.place().wants_title).store(true)
-    call_back(b.peek().writer)
-    while b.peek().wants_title && !is_cancelled() { rest() }
+    call_bell(b.peek().writer)
+    while b.peek().wants_title && !is_cancelled() { rest_beside(b, me) }
     addr_of(b.place().titler).store(0)
+    end_bell(b, me)
     if b.peek().wants_title || b.peek().begins { fail Cancelled }
 }
 
@@ -735,7 +861,7 @@ fn renew_title(b: ptr<Logbook>)
         addr_of(b.place().begins).store(true)
     }
     addr_of(b.place().wants_title).store(false)
-    if b.peek().titler != 0 { call_back(b.peek().titler) }
+    call_bell(b.peek().titler)
 }
 
 fn put_away(b: ptr<Logbook>, folder: str, segment: Segment)
@@ -746,8 +872,9 @@ fn put_away(b: ptr<Logbook>, folder: str, segment: Segment)
     if segment.size >= wanted && b.peek().spare < MOST_SPARES {
         return put_spare(b, segment)
     }
-    close(segment.fd)
-    Fs.remove(segment_path(folder, segment.name)) else {}
+    close(b, segment.fd)
+    let path = segment_path(folder, segment.name)
+    aside(b, || Fs.remove(path) else {})
 }
 
 @internal
@@ -755,8 +882,8 @@ pub fn close_logbook(b: ptr<Logbook>)
     needs Fs
     requires lent(b, 1)
 {
-    for i in 0..b.peek().count { close(segment_at(b, i).peek().fd) }
-    for i in 0..b.peek().spare { close(b.peek().spares[i].fd) }
+    for i in 0..b.peek().count { close(b, segment_at(b, i).peek().fd) }
+    for i in 0..b.peek().spare { close(b, b.peek().spares[i].fd) }
     drop_room(addr_of(b.place().collecting))
     drop_room(addr_of(b.place().leaving))
     if b.peek().segments != 0 {
@@ -854,13 +981,14 @@ fn scan(b: ptr<Logbook>, i: usize, at: usize, len: usize, each: fn(u64, usize)) 
     Scanned { end: place, batch }
 }
 
-fn load_segment(s: Segment) -> Buffer
+fn load_segment(b: ptr<Logbook>, s: Segment) -> Buffer
     needs Fs
     fails IoError
+    requires lent(b, 1)
 {
     let room = s.size + PAGE
     let memory = Buffer { at: map_memory(room), room, len: s.size }
-    let got = read_at(s.fd, 0, memory.at, s.size) catch {
+    let got = read_at(b, s.fd, 0, memory.at, s.size) catch {
         e => {
             unmap_memory(memory.at, room)
             fail e
@@ -875,17 +1003,17 @@ fn read_segment(b: ptr<Logbook>, i: usize, each: fn(u64, usize))
     requires lent(b, 1)
 {
     let s = segment_at(b, i).peek()
-    let memory = load_segment(s)?
+    let memory = load_segment(b, s)?
     defer unmap_memory(memory.at, memory.room)
     let scanned = scan(b, i, memory.at + PAGE, memory.len -| PAGE, each)?
     if i + 1 < b.peek().count { return }
     let from = (scanned.batch - s.start) as usize
     let upto = (scanned.end - s.start) as usize
     let page = title_of(b, s)
-    write_and_sync(s.fd, 0, [page])?
+    write_and_sync(b, s.fd, 0, [page])?
     let blank = [0u8; 32]
     let batch = bytes_at(memory.at + PAGE + from, upto - from)
-    write_and_sync(s.fd, (PAGE + from) as u64, [
+    write_and_sync(b, s.fd, (PAGE + from) as u64, [
         batch,
         blank[..min(memory.len -| (PAGE + upto), HEAD)]
     ])?
@@ -925,9 +1053,9 @@ fn blank_the_lost(b: ptr<Logbook>, segment: Segment)
 {
     var head = [0u64; 4]
     let at = addr_of_mut(mut head).address()
-    let got = read_at(segment.fd, PAGE as u64, at, HEAD)?
+    let got = read_at(b, segment.fd, PAGE as u64, at, HEAD)?
     if segment.turn == 0 && got == HEAD && head_at(at).peek().kind == BATCH {
-        let memory = load_segment(segment)?
+        let memory = load_segment(b, segment)?
         defer unmap_memory(memory.at, memory.room)
         let (place, room) = (b.peek().settled, memory.len -| PAGE)
         let first = batch_at(b, place, memory.at + PAGE, room)
@@ -937,7 +1065,7 @@ fn blank_the_lost(b: ptr<Logbook>, segment: Segment)
             fail Damaged { part: segment.name, at: 0 }
         }
     }
-    blank_out(segment.fd, PAGE as u64, got)?
+    blank_out(b, segment.fd, PAGE as u64, got)?
 }
 
 @internal
@@ -957,18 +1085,23 @@ pub fn open_logbook(
     let segments = map_memory(MOST_SEGMENTS * size_of<Segment>())
     b.store(blank(secret, version, smallest, largest, segments))
     var others: Vec<Segment> = []
-    defer { for s in others { close(s.fd) } }
+    defer { for s in others { close(b, s.fd) } }
     for entry in Fs.entries(folder)? {
+        if entry.name == "begun" { addr_of(b.place().has_begun).store(true) }
         let Some(name) = number_of(entry.name) else { continue }
         addr_of(b.place().names).store(max(b.peek().names, name + 1))
         others.push(open_segment(b, folder, name)?)
     }
     others.sort_by(|a, b| a.turn.cmp(b.turn))
-    if others.last() is Some(last) && last.turn > 0 { find_segments(b, mut others)? }
+    if others.last() is Some(last) && last.turn > 0 {
+        find_segments(b, mut others)?
+    } else if b.peek().has_begun {
+        fail Damaged { part: 0, at: 0 }
+    }
     for i in 0..b.peek().count { read_segment(b, i, each)? }
     for s in others { blank_the_lost(b, s)? }
     while others.pop() is Some(s) { put_away(b, folder, s) }
-    Fs.sync_folder(folder)?
+    sync_folder(b, folder)?
     let count = b.peek().count
     let is_old = count > 0 && segment_at(b, count - 1).peek().version != version
     addr_of(b.place().begins).store(count == 0 || is_old)
@@ -980,6 +1113,7 @@ fn find_segments(b: ptr<Logbook>, mut others: Vec<Segment>)
     requires lent(b, 1)
 {
     let last = others[others.len - 1]
+    if last.next != 0 { fail Damaged { part: last.next_name, at: 0 } }
     addr_of(b.place().turns).store(last.turn + 1)
     addr_of(b.place().first_turn).store(last.first)
     var (wanted, before) = (last.turn, last)
@@ -1002,10 +1136,10 @@ fn open_segment(b: ptr<Logbook>, folder: str, name: u64) -> Segment
     fails IoError
     requires lent(b, 1)
 {
-    let fd = open(segment_path(folder, name), Mode.ReadWrite)?
+    let fd = open(b, segment_path(folder, name), Mode.ReadWrite)?
     look_at_title(b, fd, name) catch {
         e => {
-            close(fd)
+            close(b, fd)
             fail e
         }
     }
@@ -1016,21 +1150,23 @@ fn look_at_title(b: ptr<Logbook>, fd: i32, name: u64) -> Segment
     fails IoError
     requires lent(b, 1)
 {
-    let size = size_of_file(fd)?
+    let size = size_of_file(b, fd)?
     var page = [0u8; 4096]
-    let got = read_at(fd, 0, addr_of_mut(mut page).address(), PAGE)?
+    let got = read_at(b, fd, 0, addr_of_mut(mut page).address(), PAGE)?
     var segment = Segment { name, size, fd }
     read_title(b, page[..got], mut segment)
+    read_note(b, page[..got], mut segment)
     segment
 }
 
-fn size_of_file(fd: i32) -> usize
+fn size_of_file(b: ptr<Logbook>, fd: i32) -> usize
     needs Fs
     fails IoError
+    requires lent(b, 1)
 {
     let file = File { fd }
     defer { let File { .. } = move file }
-    Fs.size(file)? as usize
+    aside(b, || Fs.size(file)?)? as usize
 }
 
 @internal

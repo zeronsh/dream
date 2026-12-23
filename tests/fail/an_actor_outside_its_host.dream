@@ -33,12 +33,6 @@ fn hand_out() -> One<Account>
     Account.host("bank", |bank| bank.of("ann"))?
 }
 
-fn ask_from_threads(bank: Actors<Account>)
-    needs Alloc
-{
-    [1, 2, 3].par_each(|_| { let _ = bank.count() })
-}
-
 fn look_inside(bank: Actors<Account>) -> Vec<String>
     needs Alloc, Io
     fails Failure
