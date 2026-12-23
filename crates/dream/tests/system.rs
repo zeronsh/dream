@@ -31,9 +31,9 @@ struct Ran {
     calls: BTreeMap<i64, usize>,
 }
 
-fn run(program: &Path, args: &[&str], stepping: bool) -> Ran {
+fn run(program: &Path, args: &[&str], folder: &Path, stepping: bool) -> Ran {
     let mut command = Command::new(program);
-    command.args(args).env_clear().env("PATH", "/usr/bin:/bin").stdin(Stdio::null()).stdout(Stdio::null());
+    command.args(args).current_dir(folder).env_clear().env("PATH", "/usr/bin:/bin").stdin(Stdio::null()).stdout(Stdio::null());
     unsafe {
         command.pre_exec(|| if ptrace(TRACE_ME, 0, 0, 0) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
     }
@@ -46,7 +46,7 @@ fn run(program: &Path, args: &[&str], stepping: bool) -> Ran {
         assert_eq!(unsafe { waitpid(pid, &mut raw, 0) }, pid);
         let status = std::process::ExitStatus::from_raw(raw);
         let Some(stopped) = status.stopped_signal() else {
-            let there = args.last().map(|f| std::fs::read_dir(f).map(|d| d.count()));
+            let there = args.last().map(|f| std::fs::read_dir(folder.join(f)).map(|d| d.count()));
             assert!(status.success(), "{} {args:?}: {status}, stepping {stepping}, files there: {there:?}", program.display());
             return ran;
         };
@@ -162,17 +162,17 @@ fn what_reaches_the_system_stays_within_its_budget() {
             return (String::new(), false);
         }
         let wanted = words.collect::<Vec<_>>().join(" ");
-        let place = folder.join(format!("for-{name}"));
+        let place = format!("home/someone/projects/program/target/{name}");
         let stepped = (STEPPED / most).clamp(2, 64);
         let mut least = [usize::MAX; 2];
         let mut row = (String::new(), true);
         for _ in 0..ATTEMPTS {
             let (instructions, calls) = if name == "hello" {
-                let ran = run(&hello, &[], true);
+                let ran = run(&hello, &[], &folder, true);
                 (ran.instructions, ran.calls)
             } else {
-                prepare(&place);
-                let run = |n: usize, stepping| run(&operations, &[name, &n.to_string(), place.to_str().unwrap()], stepping);
+                prepare(&folder.join(&place));
+                let run = |n: usize, stepping| run(&operations, &[name, &n.to_string(), &place], &folder, stepping);
                 let [few, many] = [1, REPEATS + 1].map(|n| run(n, false));
                 let calls = many.calls.iter().map(|(n, times)| (*n, (times - few.calls.get(n).unwrap_or(&0).min(times)) / REPEATS)).collect();
                 for (least, n) in least.iter_mut().zip([1, stepped + 1]) {

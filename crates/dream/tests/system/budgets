@@ -10,7 +10,7 @@ cat 678 close fstat openat read write
 copy_small 400 close*2 copy_file_range fstat*2 openat*2
 create_remove 180 close openat unlink
 rename 265 rename*2
-folder 150 mkdir rmdir
+folder 157 mkdir rmdir
 list 20600 close getdents openat
 walk 7300 close*4 getdents*4 openat*4
 now 200
