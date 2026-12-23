@@ -1262,7 +1262,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
     remove(&root);
 }
 
-const FOUND_BY_FUZZING: [(&str, &str, &str); 7] = [(
+const FOUND_BY_FUZZING: [(&str, &str, &str); 9] = [(
     "a second global variable is written before the first one",
     "fn a() {}\n\nlet y = 1\n\nfn main() {}\n",
     "let x = 1\n\nfn a() {}\n\nlet y = 1\n\nfn main() {}\n",
@@ -1362,6 +1362,62 @@ ghost fn leapfrog(a: i64, b: i64)
         assert 1 == 2 by leapfrog(b + 1, a)
     }
 }
+",
+), (
+    "the type of a function of C changed",
+    "@trusted
+
+foreign \"c\" {
+    fn div(a: i32, b: i32) -> i32
+        needs ()
+}
+
+fn half(n: i32) -> i32 { div(n, 2) }
+
+fn main() {}
+",
+    "@trusted
+
+foreign \"c\" {
+    fn div(a: i64, b: i32) -> i32
+        needs ()
+}
+
+fn half(n: i32) -> i32 { div(n, 2) }
+
+fn main() {}
+",
+), (
+    "what C has stayed beside a new function",
+    "@trusted
+
+foreign \"c\" {
+    struct Pair { a: i32, b: i32 }
+    fn abs(n: i32) -> i32
+        needs ()
+}
+
+fn sum(p: Pair) -> i32 { abs(p.a) + p.b }
+
+fn three() -> i32 { sum(Pair { a: 1, b: 2 }) }
+
+fn main() {}
+",
+    "@trusted
+
+foreign \"c\" {
+    struct Pair { a: i32, b: i32 }
+    fn abs(n: i32) -> i32
+        needs ()
+}
+
+fn sum(p: Pair) -> i32 { abs(p.a) + p.b }
+
+fn drei() -> i32 { sum(Pair { a: 1, b: 2 }) }
+
+fn more() -> i32 { sum(Pair { a: 5, b: 6 }) + abs(1) }
+
+fn main() {}
 ",
 )];
 

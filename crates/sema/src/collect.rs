@@ -307,7 +307,7 @@ impl<'a> Collector<'a> {
         }
         d
     }
-    fn foreign(&mut self, a: &Ast, it: ast::Item, parent: DefId) {
+    pub(crate) fn foreign(&mut self, a: &Ast, it: ast::Item, parent: DefId) {
         if !self.cx.trusts(parent) && !self.cx.in_std(parent) {
             let at = a.tokens.get(it.tokens.range()).unwrap_or_default().iter().find(|t| t.kind == ast::TokenKind::Ident && t.sym() == sym::FOREIGN).map_or(it.span, |t| t.span());
             let d = Diag::error("E0716", at, "only a module that begins with the line `@trusted` may declare what C has");

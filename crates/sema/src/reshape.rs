@@ -99,6 +99,7 @@ impl<'a> Spread<'a> {
         let it = &a.items[item];
         match it.kind {
             ItemKind::Struct { .. } | ItemKind::Enum { .. } | ItemKind::TypeAlias { .. } => _ = self.types.insert(plain(it.name.sym)),
+            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|m| self.introduce(a, *m)),
             ItemKind::Trait { items, .. } | ItemKind::Service { items, .. } => {
                 let methods = a.item_lists[items].iter().map(|m| plain(a.items[*m].name.sym));
                 self.traits.entry(plain(it.name.sym)).or_default().extend(methods);
@@ -145,6 +146,7 @@ impl<'a> Spread<'a> {
             }
             ItemKind::Test { .. } | ItemKind::Error => {}
             ItemKind::MacroCall { .. } => self.failed = true,
+            ItemKind::Foreign { items, .. } => a.item_lists[items].iter().for_each(|m| self.declare(a, *m, false)),
             _ => self.name(it.name.sym),
         }
     }
@@ -528,6 +530,16 @@ impl<'a> Collector<'a> {
                 Fate::Kept => {
                     if let Some(d) = self.cx.item_defs[ast].get(&old).copied() {
                         return self.keep(ast, old, d, m, scope);
+                    }
+                    let a = &self.cx.asts[ast];
+                    if let ItemKind::Foreign { items, .. } = a.items[old].kind {
+                        self.foreign(a, a.items[old], m);
+                        for i in &a.item_lists[items] {
+                            if let Some(d) = self.cx.item_defs[ast].get(i).copied() {
+                                self.keep(ast, *i, d, m, scope);
+                            }
+                        }
+                        return;
                     }
                     self.item(ast as u32, old, m, scope);
                     return;
