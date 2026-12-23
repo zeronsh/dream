@@ -24,9 +24,9 @@ impl<'a> Fcx<'a> {
         self.lend_choices();
         self.check_given();
         self.check_repeated();
-        for v in std::mem::take(&mut self.given_to_c) {
+        for (v, changed) in std::mem::take(&mut self.given_to_c) {
             let e = self.body.exprs[v];
-            self.cx.check_given_to_c(self.s.infer.zonk(e.ty), e.span, &mut self.diags);
+            self.cx.check_given_to_c(self.s.infer.zonk(e.ty), changed, e.span, &mut self.diags);
         }
         self.captures();
         self.cover();

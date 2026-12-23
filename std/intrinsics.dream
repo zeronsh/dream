@@ -73,7 +73,8 @@ pub fn ptr_cmp_bytes(a: ptr<u8>, b: ptr<u8>, count: usize) -> i32
 @raw
 pub fn addr_of<T>(place: T) -> ptr<T>
 
-@intrinsic("addr_of")
+@lang("c.changed")
+@intrinsic("addr_of_mut")
 @raw
 pub fn addr_of_mut<T>(mut place: T) -> ptr<T>
 

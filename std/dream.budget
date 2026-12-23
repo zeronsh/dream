@@ -74,3 +74,4 @@ std.watch 31
 std.windows 566
 std.winscreen 65
 std.wire 7
+std.win32 1

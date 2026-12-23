@@ -281,7 +281,7 @@ impl Parser<'_> {
                     if self.at(LParen) && !self.line_break() {
                         let args = self.call_args()?;
                         e = self.mk(ExprKind::Method { recv: e, name, targs, args }, s);
-                    } else if self.at(LBrace) && !self.cx.head && !self.line_break() && is_type_name(name.sym) {
+                    } else if self.at(LBrace) && !self.cx.head && !self.line_break() && (is_type_name(name.sym) || self.fields_ahead()) {
                         let path = self.expr_to_path(e, name, targs)?;
                         e = self.struct_lit(path, s)?;
                     } else if self.trailing_ahead() {
@@ -355,6 +355,9 @@ impl Parser<'_> {
         Ok(Path { segs: self.ast.segs.extend(segs), span })
     }
 
+    fn fields_ahead(&self) -> bool {
+        self.nth(1).kind == Ident && self.nth(2).kind == Colon
+    }
     #[inline]
     fn trailing_ahead(&self) -> bool {
         matches!(self.peek(), LBrace | Pipe | PipePipe) && self.trailing_block_ahead()
@@ -450,7 +453,7 @@ impl Parser<'_> {
                     ExprKind::MacroCall { path, tokens: self.token_block()? }
                 } else {
                     let p = self.path(false)?;
-                    if self.at(LBrace) && !self.cx.head && !self.line_break() && is_type_name(t.sym()) {
+                    if self.at(LBrace) && !self.cx.head && !self.line_break() && (is_type_name(t.sym()) || self.fields_ahead()) {
                         return self.struct_lit(p, s);
                     }
                     ExprKind::Path(p)

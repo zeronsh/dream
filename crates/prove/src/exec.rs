@@ -869,7 +869,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.runs_closure(e);
                 self.o.local(&self.fr, l)
             }
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Float(_) | ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::FnItem(..) => {
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Wide(_) | ExprKind::Float(_) | ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::FnItem(..) => {
                 if let ExprKind::FnItem(def, args) = x.kind {
                     self.any_call(def, args, x.span, model_of(ty));
                 }
@@ -1097,7 +1097,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             ExprKind::Call { callee, args, fails, .. } => self.call(e, callee, &b.args[args], fails, ty),
             ExprKind::Intrinsic { op, targs, args } => {
                 if self.o.memory.on
-                    && op == Intrinsic::AddrOf
+                    && op.is_address()
                     && let Some(p) = self.address_in_memory(b.expr_lists[args][0])
                 {
                     return if self.dead { JUNK } else { p };

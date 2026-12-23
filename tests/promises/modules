@@ -126,10 +126,12 @@ raw std.android
 raw std.appkit
 raw std.cells
 raw std.crew
+raw std.darwin
 raw std.freebsd
 raw std.keccak
 raw std.landing
 raw std.line
+raw std.linux
 raw std.linuxscreen
 raw std.memory
 raw std.modular
@@ -143,5 +145,6 @@ raw std.variables
 raw std.vdso
 raw std.wasi
 raw std.wasm
+raw std.win32
 raw std.windows
 raw std.winscreen

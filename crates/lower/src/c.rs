@@ -197,7 +197,7 @@ fn pointers_within(cx: &Cx, ty: Ty, most: u32) -> u32 {
         TyKind::Str => 1,
         TyKind::Array(t, _) => pointers_within(cx, t, most),
         TyKind::Tuple(tys) => deepest(&mut tys.iter().copied()),
-        TyKind::Adt(d, _) if cx.p.lang.items.get(&dream_base::sym::CSTR) == Some(&d) => 1,
+        TyKind::Adt(d, _) if cx.p.unit_of_c_text(d).is_some() => 1,
         TyKind::Adt(d, _) if cx.p.lang.items.get(&dream_base::sym::C_FUNCTION) == Some(&d) || cx.p.adts[&d].c == Some(CKind::Opaque) => 0,
         TyKind::Adt(_, args) => match &cx.layout(ty).kind {
             Kind::Struct(fields) => deepest(&mut fields.iter().map(|f| f.lay.ty)),

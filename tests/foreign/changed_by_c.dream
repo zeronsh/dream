@@ -1,0 +1,51 @@
+@trusted
+
+use std.c.{CStr, Foreign, WStr}
+use std.utf16
+
+foreign "c" {
+    struct Pair { a: i32 = 0, b: i32 = 0 }
+
+    fn sscanf(text: CStr, format: CStr, ...) -> i32
+}
+
+const TITLE: WStr = "Grüße 🎨"
+const NAMES: [WStr; 2] = ["one", ""]
+
+struct Named {
+    name: WStr
+    more: WStr? = None
+}
+
+fn length(text: WStr) -> usize { text.len() }
+
+@noinline
+fn picked(list: [i32]) -> i32?
+    needs Foreign
+{
+    var at = 0i32
+    var pair = Pair {}
+    sscanf("2 1", "%d %d", mut at, mut pair.b)
+    if at == 0 || pair.b == 0 { return None }
+    if (at + pair.b) as usize < list.len { Some(list[(at + pair.b) as usize]) } else { None }
+}
+
+fn main()
+    needs Out, Foreign, Alloc
+{
+    var a = 0i32
+    var b = 0.0f64
+    var word = [0u8; 16]
+    let n = sscanf("12 2.5 dream", "%d %lf %15s", mut a, mut b, mut word)
+    Out.println("{n} {a} {b} {str.from_utf8(word[..5]).unwrap()}")
+    var many: Vec<i32> = [0, 0, 0]
+    let two = sscanf("7 8", "%d %d", mut many[1], mut many[2])
+    Out.println("{two} {many:?}")
+    let one = sscanf("9", "%d", mut many)
+    Out.println("{one} {many:?} {picked(many):?} {picked([1, 2, 3, 4]):?}")
+    Out.println("{TITLE.len()} {TITLE.to_string()} {NAMES[0].to_string()} {NAMES[1].len()}")
+    let named = Named { name: "in a struct", more: Some("behind") }
+    Out.println("{named.name.to_string()} {named.more.unwrap().to_string()} {length("given")}")
+    let wide = utf16.to_wide("made {a}")
+    Out.println("{WStr.ended(wide).to_string()} {WStr.ended([65u16, 0]).len()}")
+}

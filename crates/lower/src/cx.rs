@@ -586,7 +586,7 @@ impl<'a> Cx<'a> {
                 }
                 let a = &self.p.adts[&d];
                 let vs: Vec<Vec<Lay>> = a.variants.iter().map(|v| v.fields.iter().map(|f| self.layout(self.mono(f.ty, args))).collect()).collect();
-                let is_address = [sym::CSTR, sym::C_FUNCTION].iter().any(|s| self.p.lang.items.get(s) == Some(&d));
+                let is_address = [sym::CSTR, sym::WSTR, sym::C_FUNCTION].iter().any(|s| self.p.lang.items.get(s) == Some(&d));
                 match a.is_enum {
                     false if is_address => Layout { niche: NONNULL.map(|(first, step, count)| Niche { ty: Type::int_of_bytes(self.word() as u32), off: 0, first, step, count }), ..structure(ty, &vs[0]) },
                     true => enumeration(ty, &vs, Tagging::Any),

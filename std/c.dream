@@ -5,9 +5,9 @@ use std.cores.moves
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, atomic_store, c_call, call_addr, fn_addr,
     foreign_closure, foreign_pointer, int_to_ptr, on_android, on_arm, on_bsd, on_windows, ptr_cast,
-    slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, zeroed
+    size_of, slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, zeroed
 }
-use std.memory.agreed
+use std.memory.{agreed, aligned}
 use std.option.Option
 use std.rt.panic
 use std.string.String
@@ -19,6 +19,7 @@ use std.task.{
 }
 use std.thread.start_thread
 use std.traits.Eq
+use std.utf16.from_wide
 use std.windows
 
 pub use std.landing.landing
@@ -97,15 +98,8 @@ impl CStr {
     }
     @inline
     pub fn address(self) -> usize { self.place }
-    pub fn len(self) -> usize {
-        let start = int_to_ptr<u8>(self.place)
-        var n = 0usize
-        while start.add(n).load() != 0 { n +%= 1 }
-        n
-    }
-    pub fn as_bytes(self) -> [u8] {
-        slice_from_raw(int_to_ptr<u8>(self.place), self.len())
-    }
+    pub fn len(self) -> usize { self.as_bytes().len }
+    pub fn as_bytes(self) -> [u8] { until_zero(self.place, 0) }
     pub fn text(self) -> Option<str> { str.from_utf8(self.as_bytes()) }
     pub fn to_string(self) -> String
         needs Alloc
@@ -138,8 +132,71 @@ impl CStr {
     }
 }
 
+fn until_zero<T: Eq + Copy>(place: usize, zero: T) -> [T]
+    requires aligned<T>(place)
+{
+    var end = place
+    while int_to_ptr<T>(end).load() != zero
+        invariant aligned<T>(end)
+    {
+        end +%= size_of<T>()
+    }
+    slice_from_raw(int_to_ptr<T>(place), (end -% place) / size_of<T>())
+}
+
+@lang("WStr")
+@sealed
+pub struct WStr {
+    place: usize
+    units: [[u16]; 0]
+}
+
+impl WStr {
+    @raw
+    @inline
+    pub fn at(start: ptr<u16>) -> WStr
+        requires agreed()
+    {
+        WStr { place: start.address(), units: [] }
+    }
+    @inline
+    pub fn address(self) -> usize { self.place }
+    pub fn len(self) -> usize { self.as_units().len }
+    pub fn as_units(self) -> [u16] { until_zero(self.place, 0) }
+    pub fn to_string(self) -> String
+        needs Alloc
+    {
+        from_wide(self.as_units())
+    }
+    @raw
+    pub fn ended(units: [u16]) -> WStr {
+        if units.len == 0 || units[units.len - 1] != 0 {
+            panic("a wide text for C ends with a zero, as `utf16.to_wide` makes it")
+        }
+        WStr { place: slice_ptr(units).address(), units: [] }
+    }
+    @internal
+    @lang("c.wide")
+    @inline
+    pub fn literal(units: [u16]) -> WStr {
+        WStr { place: slice_ptr(units).address(), units: [] }
+    }
+}
+
 pub struct Errno {
     code: i32
+}
+
+impl Errno {
+    pub fn of(code: i32) -> Errno { Errno { code } }
+    @inline
+    pub fn last() -> Errno
+        needs Foreign
+    {
+        last_errno()
+    }
+    @inline
+    pub fn code(self) -> i32 { self.code }
 }
 
 impl Eq for Errno {
@@ -168,6 +225,11 @@ pub fn change_member<U, T>(mut u: U, move value: T) {
 @internal
 @inline
 pub fn empty_union<U>() -> U { zeroed() }
+
+@internal
+@lang("c.all_changed")
+@inline
+pub fn all_changed<T>(mut list: [T]) -> ptr<T> { slice_ptr(list) }
 
 @internal
 pub fn shown_number(mut out: Fmt, code: i64, name: str, all: [(str, i64)]) {
@@ -287,7 +349,7 @@ fn opened_on_windows(place: usize) -> Library
     if place != 0 { return Library { place } }
     var words = [0u8; 1600]
     let (code, len) = windows.reason(addr_of_mut(mut words).address())
-    let text = str.from_utf8_prefix(slice_from_raw(addr_of(words).cast<u8>(), len)).trim()
+    let text = str.from_utf8_prefix(words[..len.min(words.len)]).trim()
     fail NotLoaded {
         reason: if text.len == 0 { "error {code} of Windows".to_string() } else { text.to_string() }
     }
@@ -345,6 +407,18 @@ pub fn last_thrown() -> Thrown {
 
 pub struct WinError {
     code: u32
+}
+
+impl WinError {
+    pub fn of(code: u32) -> WinError { WinError { code } }
+    @inline
+    pub fn last() -> WinError
+        needs Foreign
+    {
+        last_win_error()
+    }
+    @inline
+    pub fn code(self) -> u32 { self.code }
 }
 
 impl Eq for WinError {

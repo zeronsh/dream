@@ -427,7 +427,7 @@ fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &
         smallest.is_some_and(|(lo, hi)| (line_of(lo)..=line_of(hi)).contains(&line))
     };
     let shown: Vec<_> = match o.line {
-        None => expansions.iter().filter(|e| !sources.file(e.file).module.starts_with("std")).collect(),
+        None => expansions.iter().filter(|e| sources.packages.member_of(&sources.file(e.file).module).is_none() && !sources.file(e.file).module.starts_with("std")).collect(),
         Some(line) if expansions.iter().filter(here).any(|e| on(e, line)) => expansions.iter().filter(here).filter(|e| on(e, line)).collect(),
         Some(line) => expansions.iter().filter(here).filter(|e| around(e, line)).collect(),
     };

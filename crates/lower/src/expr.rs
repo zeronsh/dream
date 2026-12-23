@@ -154,6 +154,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Char(c) => one(self.b.iconst(Type::I32, c as i64)),
             ExprKind::Str(s) => Place::Val(self.str_value(s.as_str())),
             ExprKind::Bytes(s) => Place::Val(self.bytes_value(&latin(s.as_str()))),
+            ExprKind::Wide(s) => Place::Val(self.wide_value(s.as_str())),
             ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. } => {
                 let p = self.place(e);
                 match p {
@@ -841,6 +842,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.ins(dream_ir::Inst::GlobalAddr(g, 0))
         };
         let n = self.b.size(b.len() as i64);
+        self.pair(ptr, n)
+    }
+    fn wide_value(&mut self, s: &str) -> Vals {
+        let data: Vec<u8> = s.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let n = self.b.size(data.len() as i64 / 2);
+        let g = self.cx.global(dream_ir::Global { align_log2: 1, data, ..Default::default() });
+        let ptr = self.b.ins(dream_ir::Inst::GlobalAddr(g, 0));
         self.pair(ptr, n)
     }
     pub fn str_value(&mut self, s: &str) -> Vals {

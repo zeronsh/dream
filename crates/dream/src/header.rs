@@ -111,6 +111,7 @@ impl Header<'_> {
             }
             TyKind::Adt(d, args) if self.is(d, sym::OPTION) => self.declared(args[0], inner),
             TyKind::Adt(d, _) if self.is(d, sym::CSTR) => joined("const char", &format!("*{inner}")),
+            TyKind::Adt(d, _) if self.is(d, sym::WSTR) => joined("const uint16_t", &format!("*{inner}")),
             TyKind::Adt(d, args) if self.is(d, sym::C_FUNCTION) => {
                 let TyKind::Tuple(params) = args[0].kind() else { return joined("void", inner) };
                 let params = params.iter().map(|t| self.declared(*t, "")).collect::<Vec<_>>();

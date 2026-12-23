@@ -231,6 +231,9 @@ impl Printer<'_> {
             ExprKind::Str(s) => {
                 let _ = write!(self.o, "{:?}", s.as_str());
             }
+            ExprKind::Wide(s) => {
+                let _ = write!(self.o, "L{:?}", s.as_str());
+            }
             ExprKind::Bytes(s) => {
                 let _ = write!(self.o, "b{:?}", s.as_str());
             }

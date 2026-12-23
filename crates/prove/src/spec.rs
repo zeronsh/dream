@@ -19,6 +19,10 @@ impl<'p> Ops<'p> {
                 self.sequence(&bytes, ty)
             }
             ExprKind::Str(s) | ExprKind::Bytes(s) => self.ar.str_lit(s),
+            ExprKind::Wide(s) => {
+                let units: Vec<T> = s.as_str().encode_utf16().map(|u| self.ar.int(u as i128)).collect();
+                self.sequence(&units, ty)
+            }
             ExprKind::Float(bits) => {
                 let n = Ty::const_int(bits as i128);
                 self.app(Key::Prim("float", n), &[], K::VAL)
@@ -169,7 +173,7 @@ impl<'p> Ops<'p> {
                     None if op == Intrinsic::RefPlace => self.fresh(ty, sym::EMPTY),
                     None => {
                         let k = self.kind(ty);
-                        self.app(Key::Prim(op.name(), Ty::tuple(targs)), &v, k)
+                        self.app(Key::Prim(op.stated(), Ty::tuple(targs)), &v, k)
                     }
                 }
             }

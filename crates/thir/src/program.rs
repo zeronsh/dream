@@ -597,6 +597,9 @@ impl Program {
         let path = self.path(d);
         path.strip_prefix("std.").is_some_and(|own| own == name || own.rsplit('.').next() == Some(name))
     }
+    pub fn unit_of_c_text(&self, d: DefId) -> Option<Ty> {
+        [(sym::CSTR, Ty::U8), (sym::WSTR, Ty::U16)].into_iter().find(|(name, _)| self.lang.items.get(name) == Some(&d)).map(|x| x.1)
+    }
     pub fn is_std(&self, d: DefId) -> bool {
         let mut at = d;
         while self.defs[at].parent.is_some() {

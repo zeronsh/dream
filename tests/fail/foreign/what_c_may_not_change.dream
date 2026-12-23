@@ -1,0 +1,31 @@
+@trusted
+
+use std.c.{CStr, Foreign}
+use std.intrinsics.addr_of_mut
+
+foreign "c" {
+    fn sscanf(text: CStr, format: CStr, ...) -> i32
+}
+
+fn given(x: i32)
+    needs Foreign
+{
+    sscanf("1", "%d", mut x)
+}
+
+fn raw() -> i32 {
+    let kept = 1
+    addr_of_mut(mut kept).store(2)
+    kept
+}
+
+fn main()
+    needs Foreign
+{
+    let fixed = 1
+    sscanf("1", "%d", mut fixed)
+    var list: Vec<i32> = [1, 2]
+    let kept = list[..1]
+    sscanf("1", "%d", mut list)
+    given(kept[0] + fixed + raw())
+}

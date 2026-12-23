@@ -631,6 +631,10 @@ impl Digest<'_, '_> {
                 self.n(6);
                 self.sym(s);
             }
+            ExprKind::Wide(s) => {
+                self.n(57);
+                self.sym(s);
+            }
             ExprKind::Local(l) => self.ids(&[7, l.0]),
             ExprKind::Const(d, ts) => self.applied(8, d, ts),
             ExprKind::ConstParam(t) => self.one(9, t),

@@ -353,7 +353,7 @@ fn copyable(p: &Program, env: &[Bound], t: Ty, depth: u32) -> bool {
                 return true;
             }
             let declared = copy.is_some_and(|c| p.impl_index.contains_key(&(c, head_key(t).unwrap())));
-            if a.linear || depth > NESTED || t.size() > LARGEST || !declared && p.defs[d].sealed && ![sym::LOOSE, sym::CSTR].iter().any(|s| p.lang.items.get(s) == Some(&d)) || p.own_clone.contains(&d) {
+            if a.linear || depth > NESTED || t.size() > LARGEST || !declared && p.defs[d].sealed && ![sym::LOOSE, sym::CSTR, sym::WSTR].iter().any(|s| p.lang.items.get(s) == Some(&d)) || p.own_clone.contains(&d) {
                 return false;
             }
             let r = declared || a.variants.iter().flat_map(|v| &v.fields).all(|f| !matches!(f.ty.kind(), TyKind::Ptr(_)) && copyable(p, env, f.ty.subst(args), depth + 1));

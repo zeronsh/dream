@@ -165,8 +165,8 @@ impl Shapes<'_, '_> {
                 let p = elements(self, args[0], f[1].off as i64 - f[0].off as i64);
                 out.push((at + f[0].off as u64, p));
             }
-            (TyKind::Adt(d, _), _) if self.cx.p.lang.items.get(&dream_base::sym::CSTR) == Some(&d) => {
-                let to = self.of(Ty::U8);
+            (TyKind::Adt(d, _), _) if let Some(unit) = self.cx.p.unit_of_c_text(d) => {
+                let to = self.of(unit);
                 out.push((at, Field::Ptr { to, count: Count::ToZero }));
             }
             (TyKind::Adt(d, _), _) if self.cx.p.lang.items.get(&dream_base::sym::C_FUNCTION) == Some(&d) => out.push((at, Field::Func)),

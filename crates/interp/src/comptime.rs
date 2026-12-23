@@ -155,7 +155,8 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
                         Count::ToZero if p == 0 => 0,
                         Count::ToZero => {
                             let mut n = 1;
-                            while vm.mem.slice(p + n - 1, 1).map_err(stopped)?[0] != 0 {
+                            let size = shapes[*to].size;
+                            while vm.mem.slice(p + (n - 1) * size, size).map_err(stopped)?.iter().any(|b| *b != 0) {
                                 n += 1;
                             }
                             n

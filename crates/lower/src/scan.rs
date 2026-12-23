@@ -101,7 +101,7 @@ pub fn children(b: &Body, e: ExprId, f: &mut dyn FnMut(ExprId)) {
     };
     use ExprKind::*;
     match b.exprs[e].kind {
-        Error | Int(_) | Float(_) | Bool(_) | Char(_) | Str(_) | Bytes(_) | Local(_) | Const(..) | ConstParam(_) | FnItem(..) | Continue { .. } => {}
+        Error | Int(_) | Float(_) | Bool(_) | Char(_) | Str(_) | Bytes(_) | Wide(_) | Local(_) | Const(..) | ConstParam(_) | FnItem(..) | Continue { .. } => {}
         Interp { parts, .. } => {
             for p in &b.interp[parts] {
                 if let InterpPart::Expr { value, .. } = p {
@@ -907,7 +907,7 @@ impl Scan<'_> {
             ExprKind::Assign { place, .. } => self.replace(place),
             ExprKind::Match { scrut, mode: Mode::Mut, .. } => self.replace(scrut),
             ExprKind::Yield(_) => self.info.yields += 1,
-            ExprKind::Intrinsic { op: Intrinsic::AddrOf, args, .. } => b.expr_lists[args].iter().for_each(|a| self.pin(*a)),
+            ExprKind::Intrinsic { op: Intrinsic::AddrOf | Intrinsic::AddrOfMut, args, .. } => b.expr_lists[args].iter().for_each(|a| self.pin(*a)),
             ExprKind::Call { callee, args, jumps, .. } => {
                 self.info.calls += 1;
                 self.info.jumps += jumps as u32;
@@ -917,7 +917,7 @@ impl Scan<'_> {
                 b.args[args].iter().for_each(|a| self.lend(a.value));
                 if let Callee::Fn { def, .. } = callee {
                     let sig = self.program.fns.get(&def);
-                    if sig.is_some_and(|s| s.intrinsic == Some(Intrinsic::AddrOf)) {
+                    if sig.is_some_and(|s| s.intrinsic.is_some_and(Intrinsic::is_address)) {
                         b.args[args].iter().for_each(|a| self.pin(a.value));
                     }
                     if let Some(&Arg { value, mode: Mode::Move }) = b.args[args].first()

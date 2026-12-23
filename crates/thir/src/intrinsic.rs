@@ -14,7 +14,7 @@ macro_rules! intrinsics {
 intrinsics! {
     SizeOf = "size_of", AlignOf = "align_of", TypeName = "type_name", IsCopy = "is_copy",
     PtrLoad = "ptr_load", PtrPeek = "ptr_peek", PtrStore = "ptr_store", PtrAdd = "ptr_add", PtrCast = "ptr_cast", LooseCast = "loose_cast", PtrToInt = "ptr_to_int", IntToPtr = "int_to_ptr",
-    PtrCopy = "ptr_copy", PtrMove = "ptr_move", PtrSet = "ptr_set", PtrEqBytes = "ptr_eq_bytes", PtrCmpBytes = "ptr_cmp_bytes", AddrOf = "addr_of",
+    PtrCopy = "ptr_copy", PtrMove = "ptr_move", PtrSet = "ptr_set", PtrEqBytes = "ptr_eq_bytes", PtrCmpBytes = "ptr_cmp_bytes", AddrOf = "addr_of", AddrOfMut = "addr_of_mut",
     RefPlace = "ref_place", RefLoad = "ref_load", SliceFromRaw = "slice_from_raw", SlicePtr = "slice_ptr", StrFromBytes = "str_from_bytes", StrBytes = "str_bytes", MutSliceFromRaw = "mut_slice_from_raw",
     Clz = "clz", Ctz = "ctz", Popcnt = "popcnt", Bswap = "bswap", Bitrev = "bitrev", Rotl = "rotl", Rotr = "rotr", ExtractBits = "extract_bits", DepositBits = "deposit_bits",
     MulWide = "mul_wide", AddOverflow = "add_overflow", SubOverflow = "sub_overflow", MulOverflow = "mul_overflow", AddCarry = "add_carry", SubBorrow = "sub_borrow",
@@ -34,4 +34,9 @@ intrinsics! {
     Trap = "trap", Unreachable = "unreachable", Likely = "likely", Unlikely = "unlikely", Prefetch = "prefetch", Pause = "pause", CycleCount = "cycle_count", BlackBox = "black_box",
     ServiceData = "service_data", SpentBuffer = "spent_buffer", Dispose = "dispose", OwnsMemory = "owns_memory", IsAssociative = "is_associative", OrdersNumbers = "orders_numbers", OrdersByNumber = "orders_by_number", OrderNumber = "order_number", OrdersByText = "orders_by_text", OrderText = "order_text", Zeroed = "zeroed", Blank = "blank",
     TypeInfo = "type_info", TokenOp = "token_op", CodeOp = "code_op",
+}
+
+impl Intrinsic {
+    pub fn is_address(self) -> bool { matches!(self, Intrinsic::AddrOf | Intrinsic::AddrOfMut) }
+    pub fn stated(self) -> &'static str { if self.is_address() { Intrinsic::AddrOf.name() } else { self.name() } }
 }

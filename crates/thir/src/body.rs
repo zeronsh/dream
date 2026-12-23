@@ -166,6 +166,7 @@ pub enum ExprKind {
     Char(u32),
     Str(Symbol),
     Bytes(Symbol),
+    Wide(Symbol),
     Local(LocalId),
     Const(DefId, Tys),
     ConstParam(Ty),

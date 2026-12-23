@@ -1483,9 +1483,12 @@ impl<'a> Checker<'a> {
         let list = &self.b.expr_lists[args];
         let base = self.pending.len();
         match op {
-            AddrOf => {
+            AddrOf | AddrOfMut => {
                 self.addressed = self.addressed_through_a_pointer(list[0]);
                 let mut pl = self.place_or_temp(list[0]);
+                if op == AddrOfMut {
+                    self.require_mutable(&pl, list[0]);
+                }
                 self.access(&pl, Access::Borrow, self.span(list[0]));
                 if pl.reach == Reach::Shared && pl.lent == Set::EMPTY && pl.root != NOWHERE && is_scalar(content_of(self.ty(list[0]))) {
                     pl.reach = Reach::Owned;

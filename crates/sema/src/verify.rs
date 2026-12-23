@@ -251,7 +251,7 @@ impl Verifier<'_> {
                 }
             }
             ExprKind::Bool(_) | ExprKind::Is(..) | ExprKind::Quant { .. } | ExprKind::Logic(..) if t != Ty::BOOL => self.bad(x.span, "a condition that is no `bool`"),
-            ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) => {}
+            ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Wide(_) => {}
             ExprKind::Local(l) => self.exact(t, self.b.locals[l].ty, x.span, "a use of a local"),
             ExprKind::Const(d, _) => match self.p.consts.get(&d) {
                 Some(c) => self.exact(t, *c, x.span, "a use of a constant"),

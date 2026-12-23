@@ -149,7 +149,7 @@ pub struct Fcx<'a> {
     given: Vec<(ExprId, Span)>,
     places: places::Places,
     repeated: Vec<ExprId>,
-    given_to_c: Vec<ExprId>,
+    given_to_c: Vec<(ExprId, bool)>,
     lends: bool,
     views_in_arms: Vec<ExprId>,
     handlers: Vec<DefId>,
@@ -650,6 +650,9 @@ impl<'a> Fcx<'a> {
             }
             (TyKind::Adt(c, _), TyKind::Str | TyKind::Adt(..)) if self.cx.p.lang.items.get(&sym::CSTR) == Some(&c) && (g == Ty::STR || g.as_adt().is_some_and(|(s, _)| s == lang.string)) => {
                 d = d.note("C looks for a zero at the end of a text: `\"{text}\"` with the text inside has one, and needs no `Alloc`");
+            }
+            (TyKind::Adt(c, _), TyKind::Str | TyKind::Adt(..)) if self.cx.p.lang.items.get(&sym::WSTR) == Some(&c) && (g == Ty::STR || g.as_adt().is_some_and(|(s, _)| s == lang.string)) => {
+                d = d.note("only a literal becomes UTF-16 by itself: `let wide = utf16.to_wide(text)` makes a text at run time, and `WStr.ended(wide)` passes it");
             }
             _ if w.is_numeric() && g.is_numeric() => {
                 d = d.note(format!("convert it explicitly with `as {}`", self.show(w)));

@@ -288,8 +288,7 @@ impl<'p> Prover<'p> {
 
 fn believes_c(p: &Program, d: DefId) -> bool {
     let sig = &p.fns[&d];
-    let cstr = p.lang.items.get(&dream_base::sym::CSTR);
-    let says = |q: &Param| q.mode == Mode::Mut || matches!(q.ty.kind(), TyKind::View(_)) || q.ty.as_adt().is_some_and(|(a, _)| Some(&a) == cstr);
+    let says = |q: &Param| q.mode == Mode::Mut || matches!(q.ty.kind(), TyKind::View(_)) || q.ty.as_adt().is_some_and(|(a, _)| p.unit_of_c_text(a).is_some());
     let asks = || p.body(d).is_some_and(|b| !b.requires.is_empty() || !b.raw_requires.is_empty());
     matches!(sig.c, Some(CFn::Called { .. })) && (sig.params.iter().any(says) || asks())
 }

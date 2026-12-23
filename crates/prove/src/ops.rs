@@ -554,7 +554,7 @@ impl<'p> Ops<'p> {
         let b = fr.body;
         let mut out: Vec<(Place, Ty)> = vec![];
         for x in &b.exprs.raw {
-            if let ExprKind::Intrinsic { op: Intrinsic::AddrOf, args, .. } = x.kind
+            if let ExprKind::Intrinsic { op: Intrinsic::AddrOf | Intrinsic::AddrOfMut, args, .. } = x.kind
                 && let Some((p, t, _)) = self.lent_place(fr, b.expr_lists[args][0])
                 && !out.iter().any(|o| o.0 == p)
             {
@@ -1059,7 +1059,7 @@ impl<'p> Ops<'p> {
             }
             (Intrinsic::Clz | Intrinsic::Ctz | Intrinsic::Popcnt, _) => {
                 let k = self.kind(ret);
-                let r = self.app(Key::Prim(op.name(), targs[0]), a, k);
+                let r = self.app(Key::Prim(op.stated(), targs[0]), a, k);
                 let top = self.ar.int(int.map_or(64, |i| i.bits()) as i128);
                 let f = self.ar.le(r, top);
                 self.fact(f);
@@ -1084,7 +1084,7 @@ impl<'p> Ops<'p> {
             (Intrinsic::AlignOf, _) => self.align_of(targs[0]),
             (Intrinsic::IsCopy | Intrinsic::OwnsMemory | Intrinsic::TypeName, _) => {
                 let k = self.kind(ret);
-                self.app(Key::Prim(op.name(), targs.first().copied().unwrap_or(Ty::UNIT)), &[], k)
+                self.app(Key::Prim(op.stated(), targs.first().copied().unwrap_or(Ty::UNIT)), &[], k)
             }
             _ => return None,
         })

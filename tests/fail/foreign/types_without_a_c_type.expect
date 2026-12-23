@@ -52,7 +52,7 @@ error[E0718]: C has no type like `Option<i32>`
    |
 22 |     fn takes_maybe(number: i32?)
    |                            ^^^^
-   = `None` is the null pointer, so only `ptr<T>?`, `CStr?` and `foreign fn(..)?` have it; a number that may be missing is an `out` parameter or a number of its own in C
+   = `None` is the null pointer, so only `ptr<T>?`, `CStr?`, `WStr?` and `foreign fn(..)?` have it; a number that may be missing is an `out` parameter or a number of its own in C
 
 error[E0718]: C has no type like `str`
   --> tests/fail/foreign/types_without_a_c_type.dream:23:24

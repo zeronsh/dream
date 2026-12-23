@@ -216,6 +216,6 @@ compact_cases! {
         34 Loop { id invariants decreases body } 35 While { id cond invariants decreases body } 36 For { id pat iter source mode invariants body }
         37 Break { id value } 38 Continue { id } 39 Return(e) 40 Fail { value set } 41 Yield(e) 42 Propagate { call map } 43 PropagateOption(e) 44 PropagateResult { value map }
         45 ToResult(e) 46 Catch { value arms } 47 CatchResult { value arms } 48 ElseFail { value block } 49 ElseOption { value block } 50 ElseResult { value block }
-        51 Closure(c) 52 Assign { place value } 53 AssignOp { op ov place value } 54 Comptime(e) 55 Quant { forall var lo hi body } 56 Old(e)
+        51 Closure(c) 52 Assign { place value } 53 AssignOp { op ov place value } 54 Comptime(e) 55 Quant { forall var lo hi body } 56 Old(e) 57 Wide(s)
     }
 }

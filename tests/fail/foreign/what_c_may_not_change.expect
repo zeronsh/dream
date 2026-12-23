@@ -1,0 +1,29 @@
+error[E0507]: `x` cannot be changed
+  --> tests/fail/foreign/what_c_may_not_change.dream:13:27
+   |
+10 | fn given(x: i32)
+   |          - a plain parameter is read-only; declare it `mut x`
+...
+13 |     sscanf("1", "%d", mut x)
+   |                           ^
+
+error[E0507]: `kept` cannot be changed
+  --> tests/fail/foreign/what_c_may_not_change.dream:18:21
+   |
+17 |     let kept = 1
+   |         ---- declared with `let`; write `var kept` to make it mutable
+18 |     addr_of_mut(mut kept).store(2)
+   |                     ^^^^
+   = try: var kept = 1
+
+error[E0300]: a `Vec` with elements allocates, which needs the service `Alloc`
+  --> tests/fail/foreign/what_c_may_not_change.dream:27:26
+   |
+22 | fn main()
+   |    ---- add `needs Alloc` to this function, or `provide Alloc = ..` before the call
+...
+27 |     var list: Vec<i32> = [1, 2]
+   |                          ^^^^^^
+   = try: needs Foreign, Alloc
+
+3 errors; `dream explain E0507` tells more

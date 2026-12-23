@@ -20,7 +20,7 @@ impl Cx<'_> {
         match t.kind() {
             TyKind::Ptr(_) | TyKind::Error => true,
             TyKind::View(t) => self.is_opaque(t),
-            TyKind::Adt(d, _) => self.is_item(d, sym::CSTR) || self.is_item(d, sym::C_FUNCTION) || self.is_around_address(d),
+            TyKind::Adt(d, _) => self.p.unit_of_c_text(d).is_some() || self.is_item(d, sym::C_FUNCTION) || self.is_around_address(d),
             _ => false,
         }
     }
@@ -67,7 +67,7 @@ impl Cx<'_> {
                 if args.iter().all(|t| self.is_address(*t)) {
                     return None;
                 }
-                "`None` is the null pointer, so only `ptr<T>?`, `CStr?` and `foreign fn(..)?` have it; a number that may be missing is an `out` parameter or a number of its own in C".into()
+                "`None` is the null pointer, so only `ptr<T>?`, `CStr?`, `WStr?` and `foreign fn(..)?` have it; a number that may be missing is an `out` parameter or a number of its own in C".into()
             }
             TyKind::Adt(..) if self.is_address(t) => return None,
             TyKind::Adt(d, _) => match self.p.adts.get(&d).map(|a| (a.c, a.is_enum)) {
@@ -80,8 +80,11 @@ impl Cx<'_> {
             _ => "C has no such type".into(),
         })
     }
-    pub fn check_given_to_c(&self, t: Ty, span: Span, diags: &mut Vec<Diag>) {
-        self.crosses(t, At::Given, span, diags);
+    pub fn check_given_to_c(&self, t: Ty, changed: bool, span: Span, diags: &mut Vec<Diag>) {
+        match t.kind() {
+            TyKind::Ptr(to) if changed => self.crosses(to, At::Element, span, diags),
+            _ => self.crosses(t, At::Given, span, diags),
+        };
     }
     fn crosses(&self, t: Ty, at: At, span: Span, diags: &mut Vec<Diag>) {
         if let Some(advice) = self.advice(t, at) {

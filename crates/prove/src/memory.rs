@@ -324,7 +324,7 @@ fn leads_there(b: &Body, e: ExprId) -> bool {
 }
 
 fn addresses(b: &Body, e: ExprId, out: &mut Vec<ExprId>) {
-    if let ExprKind::Intrinsic { op: Intrinsic::AddrOf, args, .. } = b.exprs[e].kind {
+    if let ExprKind::Intrinsic { op: Intrinsic::AddrOf | Intrinsic::AddrOfMut, args, .. } = b.exprs[e].kind {
         out.push(b.expr_lists[args][0]);
     }
     children(b, e, &mut |c| addresses(b, c, out));
@@ -2739,7 +2739,7 @@ impl<'p> Exec<'_, 'p> {
     fn shown_within(&mut self, e: ExprId) {
         let b = self.fr.body;
         let mut all = vec![];
-        any_within(b, e, &|x| matches!(b.exprs[x].kind, ExprKind::Intrinsic { op: Intrinsic::AddrOf, .. })).then(|| addresses(b, e, &mut all));
+        any_within(b, e, &|x| matches!(b.exprs[x].kind, ExprKind::Intrinsic { op: Intrinsic::AddrOf | Intrinsic::AddrOfMut, .. })).then(|| addresses(b, e, &mut all));
         for x in all {
             if self.o.lent_place(&self.fr, x).is_some_and(|p| self.fr.env[self.whole_place(p.0).root.0 as usize].is_some()) {
                 self.is_shown_at(x, None);
@@ -2819,7 +2819,7 @@ impl<'p> Exec<'_, 'p> {
         let is_a_number = |e: ExprId| matches!(b.exprs[e].ty.kind(), TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Ptr(_) | TyKind::Simd(..));
         for e in &b.exprs.raw {
             match e.kind {
-                ExprKind::Intrinsic { op, args, .. } => b.expr_lists[args].iter().filter(|a| op == Intrinsic::AddrOf || !is_a_number(**a)).for_each(|a| note(*a)),
+                ExprKind::Intrinsic { op, args, .. } => b.expr_lists[args].iter().filter(|a| op.is_address() || !is_a_number(**a)).for_each(|a| note(*a)),
                 ExprKind::Call { args, .. } => b.args[args].iter().filter(|a| a.mode == Mode::Mut || !is_a_number(a.value)).for_each(|a| note(a.value)),
                 ExprKind::Slice { base, .. } | ExprKind::Coerce(_, base) if !is_a_number(base) => note(base),
                 _ => {}
@@ -2956,7 +2956,7 @@ impl<'p> Exec<'_, 'p> {
                     (Some(Intrinsic::Machine | Intrinsic::MachinePure), Some((_, ExprKind::Str(text)))) => format!("asm {} {:08x}", self.o.sh.p.defs[self.fr.def].name, dream_base::hash::hash_bytes(text.as_str().as_bytes()) as u32),
                     (Some(_), Some((_, ExprKind::Str(name)))) => name.as_str().to_owned(),
                     (Some(Intrinsic::Syscall), Some((number, _))) => format!("syscall {number}"),
-                    (Some(op), _) => op.name().to_owned(),
+                    (Some(op), _) => op.stated().to_owned(),
                     _ => self.o.sh.p.path(s.def),
                 });
             }
@@ -3951,7 +3951,7 @@ impl<'p> Exec<'_, 'p> {
                 let shown = !self.may_change(args[0]);
                 self.o.pointer_to_slice(v[0], shown)
             }
-            AddrOf => {
+            AddrOf | AddrOfMut => {
                 let r = self.address_of_place(args[0], v[0]);
                 self.is_shown_at(args[0], Some(r));
                 r

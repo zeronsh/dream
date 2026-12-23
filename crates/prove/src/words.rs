@@ -133,6 +133,7 @@ impl Words<'_> {
             ExprKind::Char(c) => tight(format!("{:?}", char::from_u32(c).unwrap_or('?'))),
             ExprKind::Str(s) => tight(format!("{:?}", s.as_str())),
             ExprKind::Bytes(s) => tight(format!("b{:?}", s.as_str())),
+            ExprKind::Wide(s) => tight(format!("L{:?}", s.as_str())),
             ExprKind::Local(l) => self.named(l),
             ExprKind::Const(d, _) | ExprKind::FnItem(d, _) => tight(name(d)),
             ExprKind::ConstParam(t) => tight(self.p.ty_str(t)),
@@ -200,7 +201,7 @@ impl Words<'_> {
                     _ => tight(format!("{f}({})", self.list(args.iter().map(|a| a.value)))),
                 }
             }
-            ExprKind::Intrinsic { op, args, .. } => tight(format!("{}({})", op.name(), self.list(b.expr_lists[args].iter().copied()))),
+            ExprKind::Intrinsic { op, args, .. } => tight(format!("{}({})", op.stated(), self.list(b.expr_lists[args].iter().copied()))),
             ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_some() => self.expr(tail),
             ExprKind::If { cond, then, els } if els.is_some() => (format!("if {} {{ {} }} else {{ {} }}", self.at(cond, LOOSE), self.at(then, LOOSE), self.at(els, LOOSE)), LOOSE),
             ExprKind::Match { scrut, arms, .. } => {

@@ -1,0 +1,1029 @@
+@raw
+@trusted
+use std.c.{CStr, Errno, Foreign}
+
+use std.intrinsics.size_of
+
+foreign "c" {
+    pub struct timespec {
+        tv_sec: i64 = 0
+        tv_nsec: i64 = 0
+    }
+
+    pub struct timeval {
+        tv_sec: i64 = 0
+        tv_usec: i32 = 0
+    }
+
+    pub struct iovec {
+        iov_base: ptr<u8>? = None
+        iov_len: usize = 0
+    }
+
+    pub struct pollfd {
+        fd: i32 = 0
+        events: i16 = 0
+        revents: i16 = 0
+    }
+
+    pub struct winsize {
+        ws_row: u16 = 0
+        ws_col: u16 = 0
+        ws_xpixel: u16 = 0
+        ws_ypixel: u16 = 0
+    }
+
+    pub struct termios {
+        c_iflag: u64 = 0
+        c_oflag: u64 = 0
+        c_cflag: u64 = 0
+        c_lflag: u64 = 0
+        c_cc: [u8; 20] = [0; 20]
+        c_ispeed: u64 = 0
+        c_ospeed: u64 = 0
+    }
+
+    pub struct rlimit {
+        rlim_cur: u64 = 0
+        rlim_max: u64 = 0
+    }
+
+    pub struct kevent {
+        ident: usize = 0
+        filter: i16 = 0
+        flags: u16 = 0
+        fflags: u32 = 0
+        data: isize = 0
+        udata: usize = 0
+    }
+
+    pub struct stat {
+        st_dev: i32 = 0
+        st_mode: u16 = 0
+        st_nlink: u16 = 0
+        st_ino: u64 = 0
+        st_uid: u32 = 0
+        st_gid: u32 = 0
+        st_rdev: i32 = 0
+        st_atimespec: timespec = timespec {}
+        st_mtimespec: timespec = timespec {}
+        st_ctimespec: timespec = timespec {}
+        st_birthtimespec: timespec = timespec {}
+        st_size: i64 = 0
+        st_blocks: i64 = 0
+        st_blksize: i32 = 0
+        st_flags: u32 = 0
+        st_gen: u32 = 0
+        st_lspare: i32 = 0
+        st_qspare: [i64; 2] = [0; 2]
+    }
+
+    pub struct sockaddr_in {
+        sin_len: u8 = 0
+        sin_family: u8 = 0
+        sin_port: u16 = 0
+        sin_addr: [u8; 4] = [0; 4]
+        sin_zero: [u8; 8] = [0; 8]
+    }
+
+    pub struct sockaddr_in6 {
+        sin6_len: u8 = 0
+        sin6_family: u8 = 0
+        sin6_port: u16 = 0
+        sin6_flowinfo: u32 = 0
+        sin6_addr: [u8; 16] = [0; 16]
+        sin6_scope_id: u32 = 0
+    }
+
+    pub struct sockaddr_un {
+        sun_len: u8 = 0
+        sun_family: u8 = 0
+        sun_path: [u8; 104] = [0; 104]
+    }
+
+    pub struct msghdr {
+        msg_name: ptr<u8>? = None
+        msg_namelen: u32 = 0
+        msg_iov: ptr<iovec>? = None
+        msg_iovlen: i32 = 0
+        msg_control: ptr<u8>? = None
+        msg_controllen: u32 = 0
+        msg_flags: i32 = 0
+    }
+
+    pub struct cmsghdr {
+        cmsg_len: u32 = 0
+        cmsg_level: i32 = 0
+        cmsg_type: i32 = 0
+    }
+
+    pub struct flock {
+        l_start: i64 = 0
+        l_len: i64 = 0
+        l_pid: i32 = 0
+        l_type: i16 = 0
+        l_whence: i16 = 0
+    }
+
+    pub struct rusage {
+        ru_utime: timeval = timeval {}
+        ru_stime: timeval = timeval {}
+        ru_maxrss: i64 = 0
+        ru_ixrss: i64 = 0
+        ru_idrss: i64 = 0
+        ru_isrss: i64 = 0
+        ru_minflt: i64 = 0
+        ru_majflt: i64 = 0
+        ru_nswap: i64 = 0
+        ru_inblock: i64 = 0
+        ru_oublock: i64 = 0
+        ru_msgsnd: i64 = 0
+        ru_msgrcv: i64 = 0
+        ru_nsignals: i64 = 0
+        ru_nvcsw: i64 = 0
+        ru_nivcsw: i64 = 0
+    }
+
+    pub fn open(path: CStr, flags: i32, ...) -> i32
+        fails Errno when result == -1
+    pub fn close(fd: i32) -> i32
+        fails Errno when result == -1
+    pub fn read(fd: i32, into: ptr<u8>, len: usize) -> isize
+        fails Errno when result == -1
+    pub fn write(fd: i32, from: ptr<u8>, len: usize) -> isize
+        fails Errno when result == -1
+    pub fn pread(fd: i32, into: ptr<u8>, len: usize, at: i64) -> isize
+        fails Errno when result == -1
+    pub fn pwrite(fd: i32, from: ptr<u8>, len: usize, at: i64) -> isize
+        fails Errno when result == -1
+    pub fn lseek(fd: i32, offset: i64, whence: i32) -> i64
+        fails Errno when result == -1
+    pub fn fcntl(fd: i32, command: i32, ...) -> i32
+        fails Errno when result == -1
+    pub fn ioctl(fd: i32, request: u64, ...) -> i32
+        fails Errno when result == -1
+    pub fn mmap(at: ptr<u8>?, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> isize
+        fails Errno when result == -1
+    pub fn munmap(at: ptr<u8>, len: usize) -> i32
+        fails Errno when result == -1
+    pub fn mprotect(at: ptr<u8>, len: usize, prot: i32) -> i32
+        fails Errno when result == -1
+    pub fn socket(domain: i32, kind: i32, protocol: i32) -> i32
+        fails Errno when result == -1
+    pub fn setsockopt(fd: i32, level: i32, name: i32, value: ptr<u8>, len: u32) -> i32
+        fails Errno when result == -1
+    pub fn getsockopt(fd: i32, level: i32, name: i32, value: ptr<u8>, mut len: u32) -> i32
+        fails Errno when result == -1
+    pub fn sendmsg(fd: i32, message: view msghdr, flags: i32) -> isize
+        fails Errno when result == -1
+    pub fn recvmsg(fd: i32, mut message: msghdr, flags: i32) -> isize
+        fails Errno when result == -1
+    pub fn poll(mut list: [pollfd], count: u32, millis: i32) -> i32
+        fails Errno when result == -1
+    pub fn kqueue() -> i32
+        fails Errno when result == -1
+    @symbol("kevent")
+    pub fn wait_for_kevents(
+        queue: i32,
+        changes: ptr<kevent>?,
+        count: i32,
+        events: ptr<kevent>?,
+        room: i32,
+        limit: ptr<timespec>?
+    ) -> i32
+        fails Errno when result == -1
+    pub fn sysctlbyname(
+        name: CStr,
+        old: ptr<u8>?,
+        old_len: ptr<usize>?,
+        new: ptr<u8>?,
+        new_len: usize
+    ) -> i32
+        fails Errno when result == -1
+    pub fn clonefile(from: CStr, to: CStr, flags: u32) -> i32
+        fails Errno when result == -1
+    pub fn getrusage(who: i32, mut into: rusage) -> i32
+        fails Errno when result == -1
+    pub fn getrlimit(which: i32, mut into: rlimit) -> i32
+        fails Errno when result == -1
+    pub fn setrlimit(which: i32, limit: view rlimit) -> i32
+        fails Errno when result == -1
+    pub fn tcgetattr(fd: i32, mut into: termios) -> i32
+        fails Errno when result == -1
+    pub fn tcsetattr(fd: i32, when_: i32, from: view termios) -> i32
+        fails Errno when result == -1
+    pub fn fork() -> i32
+        fails Errno when result == -1
+    pub fn waitpid(child: i32, status: ptr<i32>?, options: i32) -> i32
+        fails Errno when result == -1
+    pub fn kill(process: i32, signal: i32) -> i32
+        fails Errno when result == -1
+    pub fn getpid() -> i32
+    pub fn mach_absolute_time() -> u64
+}
+
+pub const AF_INET: u8 = 2
+pub const AF_INET6: u8 = 30
+pub const AF_ROUTE: u8 = 17
+pub const AF_SYSTEM: u8 = 32
+pub const AF_UNIX: u8 = 1
+pub const AT_EACCESS: i32 = 16
+pub const AT_FDCWD: i32 = -2
+pub const AT_FDONLY: i32 = 1024
+pub const AT_REALDEV: i32 = 512
+pub const AT_REMOVEDIR: i32 = 128
+pub const AT_SYMLINK_FOLLOW: i32 = 64
+pub const AT_SYMLINK_NOFOLLOW: i32 = 32
+pub const AT_SYMLINK_NOFOLLOW_ANY: i32 = 2048
+pub const BRKINT: u64 = 2
+pub const CLONE_ACL: u32 = 4
+pub const CLONE_NOFOLLOW: u32 = 1
+pub const CLONE_NOFOLLOW_ANY: u32 = 8
+pub const CLONE_NOOWNERCOPY: u32 = 2
+pub const CS8: u64 = 768
+pub const CTL_DEBUG: i32 = 5
+pub const CTL_HW: i32 = 6
+pub const CTL_KERN: i32 = 1
+pub const CTL_MACHDEP: i32 = 7
+pub const CTL_MAXNAME: i32 = 12
+pub const CTL_NET: i32 = 4
+pub const CTL_UNSPEC: i32 = 0
+pub const CTL_USER: i32 = 8
+pub const CTL_VFS: i32 = 3
+pub const CTL_VM: i32 = 2
+pub const E2BIG: i32 = 7
+pub const EACCES: i32 = 13
+pub const EADDRINUSE: i32 = 48
+pub const EADDRNOTAVAIL: i32 = 49
+pub const EAFNOSUPPORT: i32 = 47
+pub const EAGAIN: i32 = 35
+pub const EALREADY: i32 = 37
+pub const EAUTH: i32 = 80
+pub const EBADARCH: i32 = 86
+pub const EBADEXEC: i32 = 85
+pub const EBADF: i32 = 9
+pub const EBADMACHO: i32 = 88
+pub const EBADMSG: i32 = 94
+pub const EBADRPC: i32 = 72
+pub const EBUSY: i32 = 16
+pub const ECANCELED: i32 = 89
+pub const ECHILD: i32 = 10
+pub const ECHO: u64 = 8
+pub const ECHOCTL: u64 = 64
+pub const ECHOE: u64 = 2
+pub const ECHOK: u64 = 4
+pub const ECHOKE: u64 = 1
+pub const ECHONL: u64 = 16
+pub const ECHOPRT: u64 = 32
+pub const ECONNABORTED: i32 = 53
+pub const ECONNREFUSED: i32 = 61
+pub const ECONNRESET: i32 = 54
+pub const EDEADLK: i32 = 11
+pub const EDESTADDRREQ: i32 = 39
+pub const EDEVERR: i32 = 83
+pub const EDOM: i32 = 33
+pub const EDQUOT: i32 = 69
+pub const EEXIST: i32 = 17
+pub const EFAULT: i32 = 14
+pub const EFBIG: i32 = 27
+pub const EFTYPE: i32 = 79
+pub const EHOSTDOWN: i32 = 64
+pub const EHOSTUNREACH: i32 = 65
+pub const EIDRM: i32 = 90
+pub const EILSEQ: i32 = 92
+pub const EINPROGRESS: i32 = 36
+pub const EINTR: i32 = 4
+pub const EINVAL: i32 = 22
+pub const EIO: i32 = 5
+pub const EISCONN: i32 = 56
+pub const EISDIR: i32 = 21
+pub const ELOOP: i32 = 62
+pub const EMFILE: i32 = 24
+pub const EMLINK: i32 = 31
+pub const EMSGSIZE: i32 = 40
+pub const EMULTIHOP: i32 = 95
+pub const ENAMETOOLONG: i32 = 63
+pub const ENEEDAUTH: i32 = 81
+pub const ENETDOWN: i32 = 50
+pub const ENETRESET: i32 = 52
+pub const ENETUNREACH: i32 = 51
+pub const ENFILE: i32 = 23
+pub const ENOATTR: i32 = 93
+pub const ENOBUFS: i32 = 55
+pub const ENODATA: i32 = 96
+pub const ENODEV: i32 = 19
+pub const ENOENT: i32 = 2
+pub const ENOEXEC: i32 = 8
+pub const ENOLCK: i32 = 77
+pub const ENOLINK: i32 = 97
+pub const ENOMEM: i32 = 12
+pub const ENOMSG: i32 = 91
+pub const ENOPOLICY: i32 = 103
+pub const ENOPROTOOPT: i32 = 42
+pub const ENOSPC: i32 = 28
+pub const ENOSR: i32 = 98
+pub const ENOSTR: i32 = 99
+pub const ENOSYS: i32 = 78
+pub const ENOTBLK: i32 = 15
+pub const ENOTCONN: i32 = 57
+pub const ENOTDIR: i32 = 20
+pub const ENOTEMPTY: i32 = 66
+pub const ENOTRECOVERABLE: i32 = 104
+pub const ENOTSOCK: i32 = 38
+pub const ENOTSUP: i32 = 45
+pub const ENOTTY: i32 = 25
+pub const ENXIO: i32 = 6
+pub const EOPNOTSUPP: i32 = 102
+pub const EOVERFLOW: i32 = 84
+pub const EOWNERDEAD: i32 = 105
+pub const EPERM: i32 = 1
+pub const EPFNOSUPPORT: i32 = 46
+pub const EPIPE: i32 = 32
+pub const EPROCLIM: i32 = 67
+pub const EPROCUNAVAIL: i32 = 76
+pub const EPROGMISMATCH: i32 = 75
+pub const EPROGUNAVAIL: i32 = 74
+pub const EPROTO: i32 = 100
+pub const EPROTONOSUPPORT: i32 = 43
+pub const EPROTOTYPE: i32 = 41
+pub const EPWROFF: i32 = 82
+pub const EQFULL: i32 = 106
+pub const ERANGE: i32 = 34
+pub const EREMOTE: i32 = 71
+pub const EROFS: i32 = 30
+pub const ERPCMISMATCH: i32 = 73
+pub const ESHLIBVERS: i32 = 87
+pub const ESHUTDOWN: i32 = 58
+pub const ESOCKTNOSUPPORT: i32 = 44
+pub const ESPIPE: i32 = 29
+pub const ESRCH: i32 = 3
+pub const ESTALE: i32 = 70
+pub const ETIME: i32 = 101
+pub const ETIMEDOUT: i32 = 60
+pub const ETOOMANYREFS: i32 = 59
+pub const ETXTBSY: i32 = 26
+pub const EUSERS: i32 = 68
+pub const EVFILT_AIO: i16 = -3
+pub const EVFILT_EXCEPT: i16 = -15
+pub const EVFILT_FS: i16 = -9
+pub const EVFILT_MACHPORT: i16 = -8
+pub const EVFILT_PROC: i16 = -5
+pub const EVFILT_READ: i16 = -1
+pub const EVFILT_SIGNAL: i16 = -6
+pub const EVFILT_SYSCOUNT: i16 = 18
+pub const EVFILT_THREADMARKER: i16 = 18
+pub const EVFILT_TIMER: i16 = -7
+pub const EVFILT_USER: i16 = -10
+pub const EVFILT_VM: i16 = -12
+pub const EVFILT_VNODE: i16 = -4
+pub const EVFILT_WRITE: i16 = -2
+pub const EV_ADD: u16 = 1
+pub const EV_CLEAR: u16 = 32
+pub const EV_DELETE: u16 = 2
+pub const EV_DISABLE: u16 = 8
+pub const EV_DISPATCH: u16 = 128
+pub const EV_DISPATCH2: u16 = 384
+pub const EV_ENABLE: u16 = 4
+pub const EV_EOF: u16 = 0x8000
+pub const EV_ERROR: u16 = 0x4000
+pub const EV_FLAG0: u16 = 0x1000
+pub const EV_FLAG1: u16 = 0x2000
+pub const EV_ONESHOT: u16 = 16
+pub const EV_OOBAND: u16 = 0x2000
+pub const EV_POLL: u16 = 0x1000
+pub const EV_RECEIPT: u16 = 64
+pub const EV_SYSFLAGS: u16 = 0xf000
+pub const EV_UDATA_SPECIFIC: u16 = 256
+pub const EV_VANISHED: u16 = 512
+pub const EWOULDBLOCK: i32 = 35
+pub const EXDEV: i32 = 18
+pub const EXTA: i32 = 0x4b00
+pub const EXTB: i32 = 0x9600
+pub const EXTPROC: i32 = 2048
+pub const FD_CLOEXEC: i32 = 1
+pub const FIOASYNC: u64 = 0x8004667d
+pub const FIOCLEX: u64 = 0x20006601
+pub const FIODTYPE: u64 = 0x4004667a
+pub const FIOGETOWN: u64 = 0x4004667b
+pub const FIONBIO: u64 = 0x8004667e
+pub const FIONCLEX: u64 = 0x20006602
+pub const FIONREAD: u64 = 0x4004667f
+pub const FIOSETOWN: u64 = 0x8004667c
+pub const F_ADDFILESIGS: i32 = 61
+pub const F_ADDFILESIGS_FOR_DYLD_SIM: i32 = 83
+pub const F_ADDFILESIGS_INFO: i32 = 103
+pub const F_ADDFILESIGS_RETURN: i32 = 97
+pub const F_ADDFILESUPPL: i32 = 104
+pub const F_ADDSIGS: i32 = 59
+pub const F_ADDSIGS_MAIN_BINARY: i32 = 113
+pub const F_ALLOCATEALL: i32 = 4
+pub const F_ALLOCATECONTIG: i32 = 2
+pub const F_ALLOCATEPERSIST: i32 = 8
+pub const F_ATTRIBUTION_TAG: i32 = 111
+pub const F_BARRIERFSYNC: i32 = 85
+pub const F_CHECK_LV: i32 = 98
+pub const F_CHKCLEAN: i32 = 41
+pub const F_CREATE_TAG: i32 = 1
+pub const F_DELETE_TAG: i32 = 2
+pub const F_DUPFD: i32 = 0
+pub const F_DUPFD_CLOEXEC: i32 = 67
+pub const F_FINDSIGS: i32 = 78
+pub const F_FLUSH_DATA: i32 = 40
+pub const F_FREEZE_FS: i32 = 53
+pub const F_FULLFSYNC: i32 = 51
+pub const F_GETCODEDIR: i32 = 72
+pub const F_GETFD: i32 = 1
+pub const F_GETFL: i32 = 3
+pub const F_GETLEASE: i32 = 107
+pub const F_GETLK: i32 = 7
+pub const F_GETNOSIGPIPE: i32 = 74
+pub const F_GETOWN: i32 = 5
+pub const F_GETPATH: i32 = 50
+pub const F_GETPATH_MTMINFO: i32 = 71
+pub const F_GETPATH_NOFIRMLINK: i32 = 102
+pub const F_GETPROTECTIONCLASS: i32 = 63
+pub const F_GETPROTECTIONLEVEL: i32 = 77
+pub const F_GETSIGSINFO: i32 = 105
+pub const F_GLOBAL_NOCACHE: i32 = 55
+pub const F_LOG2PHYS: i32 = 49
+pub const F_LOG2PHYS_EXT: i32 = 65
+pub const F_NOCACHE: i32 = 48
+pub const F_NODIRECT: i32 = 62
+pub const F_OFD_GETLK: i32 = 92
+pub const F_OFD_SETLK: i32 = 90
+pub const F_OFD_SETLKW: i32 = 91
+pub const F_OFD_SETLKWTIMEOUT: i32 = 93
+pub const F_OK: i32 = 0
+pub const F_PATHPKG_CHECK: i32 = 52
+pub const F_PEOFPOSMODE: i32 = 3
+pub const F_PREALLOCATE: i32 = 42
+pub const F_PUNCHHOLE: i32 = 99
+pub const F_QUERY_TAG: i32 = 4
+pub const F_RDADVISE: i32 = 44
+pub const F_RDAHEAD: i32 = 45
+pub const F_RDLCK: i32 = 1
+pub const F_SETBACKINGSTORE: i32 = 70
+pub const F_SETFD: i32 = 2
+pub const F_SETFL: i32 = 4
+pub const F_SETLEASE: i32 = 106
+pub const F_SETLK: i32 = 8
+pub const F_SETLKW: i32 = 9
+pub const F_SETLKWTIMEOUT: i32 = 10
+pub const F_SETNOSIGPIPE: i32 = 73
+pub const F_SETOWN: i32 = 6
+pub const F_SETPROTECTIONCLASS: i32 = 64
+pub const F_SETSIZE: i32 = 43
+pub const F_SINGLE_WRITER: i32 = 76
+pub const F_SPECULATIVE_READ: i32 = 101
+pub const F_THAW_FS: i32 = 54
+pub const F_TRANSCODEKEY: i32 = 75
+pub const F_TRANSFEREXTENTS: i32 = 110
+pub const F_TRIM_ACTIVE_FILE: i32 = 100
+pub const F_UNLCK: i32 = 2
+pub const F_VOLPOSMODE: i32 = 4
+pub const F_WRLCK: i32 = 3
+pub const HW_AVAILCPU: i32 = 25
+pub const HW_BYTEORDER: i32 = 4
+pub const HW_CACHELINE: i32 = 16
+pub const HW_DISKNAMES: i32 = 8
+pub const HW_DISKSTATS: i32 = 9
+pub const HW_EPOCH: i32 = 10
+pub const HW_FLOATINGPT: i32 = 11
+pub const HW_MACHINE: i32 = 1
+pub const HW_MEMSIZE: i32 = 24
+pub const HW_MODEL: i32 = 2
+pub const HW_NCPU: i32 = 3
+pub const HW_PAGESIZE: i32 = 7
+pub const HW_PHYSMEM: i32 = 5
+pub const HW_PRODUCT: i32 = 27
+pub const HW_TARGET: i32 = 26
+pub const HW_USERMEM: i32 = 6
+pub const HW_VECTORUNIT: i32 = 13
+pub const ICANON: u64 = 256
+pub const ICRNL: u64 = 256
+pub const IEXTEN: u64 = 1024
+pub const INPCK: u64 = 16
+pub const IPPROTO_ICMP: i32 = 1
+pub const IPPROTO_IP: i32 = 0
+pub const IPPROTO_IPV6: i32 = 41
+pub const IPPROTO_TCP: i32 = 6
+pub const IPPROTO_UDP: i32 = 17
+pub const ISIG: u64 = 128
+pub const ISTRIP: u64 = 32
+pub const IXON: u64 = 512
+pub const KERN_AFFINITY: i32 = 43
+pub const KERN_AIOMAX: i32 = 46
+pub const KERN_AIOPROCMAX: i32 = 47
+pub const KERN_AIOTHREADS: i32 = 48
+pub const KERN_ARGMAX: i32 = 8
+pub const KERN_BOOTFILE: i32 = 28
+pub const KERN_BOOTTIME: i32 = 21
+pub const KERN_CHECKOPENEVT: i32 = 70
+pub const KERN_CLASSIC: i32 = 44
+pub const KERN_CLASSICHANDLER: i32 = 45
+pub const KERN_CLOCKRATE: i32 = 12
+pub const KERN_COREDUMP: i32 = 51
+pub const KERN_COREFILE: i32 = 50
+pub const KERN_DOMAINNAME: i32 = 22
+pub const KERN_DUMMY: i32 = 33
+pub const KERN_DUMPDEV: i32 = 31
+pub const KERN_EXEC: i32 = 45
+pub const KERN_FILE: i32 = 15
+pub const KERN_HOSTID: i32 = 11
+pub const KERN_HOSTNAME: i32 = 10
+pub const KERN_IPC: i32 = 32
+pub const KERN_KDBUFWAIT: i32 = 23
+pub const KERN_KDCPUMAP: i32 = 24
+pub const KERN_KDDFLAGS: i32 = 2
+pub const KERN_KDEBUG: i32 = 24
+pub const KERN_KDEFLAGS: i32 = 1
+pub const KERN_KDENABLE: i32 = 3
+pub const KERN_KDGETBUF: i32 = 5
+pub const KERN_KDGETENTROPY: i32 = 16
+pub const KERN_KDGETREG: i32 = 9
+pub const KERN_KDPIDEX: i32 = 14
+pub const KERN_KDPIDTR: i32 = 11
+pub const KERN_KDREADCURTHRMAP: i32 = 21
+pub const KERN_KDREADTR: i32 = 10
+pub const KERN_KDREMOVE: i32 = 7
+pub const KERN_KDSETBUF: i32 = 4
+pub const KERN_KDSETREG: i32 = 8
+pub const KERN_KDSETRTCDEC: i32 = 15
+pub const KERN_KDSETUP: i32 = 6
+pub const KERN_KDTEST: i32 = 19
+pub const KERN_KDTHRMAP: i32 = 12
+pub const KERN_KDWRITEMAP: i32 = 18
+pub const KERN_KDWRITETR: i32 = 17
+pub const KERN_LOGSIGEXIT: i32 = 36
+pub const KERN_MAXFILES: i32 = 7
+pub const KERN_MAXFILESPERPROC: i32 = 29
+pub const KERN_MAXPARTITIONS: i32 = 23
+pub const KERN_MAXPROC: i32 = 6
+pub const KERN_MAXPROCPERUID: i32 = 30
+pub const KERN_MAXVNODES: i32 = 5
+pub const KERN_NETBOOT: i32 = 40
+pub const KERN_NGROUPS: i32 = 18
+pub const KERN_NISDOMAINNAME: i32 = 22
+pub const KERN_OSRELDATE: i32 = 26
+pub const KERN_OSRELEASE: i32 = 2
+pub const KERN_OSREV: i32 = 3
+pub const KERN_OSTYPE: i32 = 1
+pub const KERN_OSVERSION: i32 = 65
+pub const KERN_POSIX: i32 = 58
+pub const KERN_PROC: i32 = 14
+pub const KERN_PROCARGS: i32 = 38
+pub const KERN_PROCDELAYTERM: i32 = 53
+pub const KERN_PROCNAME: i32 = 62
+pub const KERN_PROF: i32 = 16
+pub const KERN_RAGEVNODE: i32 = 68
+pub const KERN_SAFEBOOT: i32 = 66
+pub const KERN_SECURELVL: i32 = 9
+pub const KERN_SYMFILE: i32 = 37
+pub const KERN_SYSV: i32 = 42
+pub const KERN_TFP: i32 = 61
+pub const KERN_THALTSTACK: i32 = 63
+pub const KERN_THREADNAME: i32 = 71
+pub const KERN_TRANSLATE: i32 = 44
+pub const KERN_TTY: i32 = 69
+pub const KERN_UPDATEINTERVAL: i32 = 25
+pub const KERN_USRSTACK: i32 = 59
+pub const KERN_VERSION: i32 = 4
+pub const KERN_VNODE: i32 = 13
+pub const LOCAL_PEERCRED: i32 = 1
+pub const LOCAL_PEEREPID: i32 = 3
+pub const LOCAL_PEEREUUID: i32 = 5
+pub const LOCAL_PEERPID: i32 = 2
+pub const LOCAL_PEERTOKEN: i32 = 6
+pub const LOCAL_PEERUUID: i32 = 4
+pub const LOCK_EX: i32 = 2
+pub const LOCK_NB: i32 = 4
+pub const LOCK_SH: i32 = 1
+pub const LOCK_UN: i32 = 8
+pub const MADV_CAN_REUSE: i32 = 9
+pub const MADV_DONTNEED: i32 = 4
+pub const MADV_FREE: i32 = 5
+pub const MADV_FREE_REUSABLE: i32 = 7
+pub const MADV_FREE_REUSE: i32 = 8
+pub const MADV_NORMAL: i32 = 0
+pub const MADV_PAGEOUT: i32 = 10
+pub const MADV_RANDOM: i32 = 1
+pub const MADV_SEQUENTIAL: i32 = 2
+pub const MADV_WILLNEED: i32 = 3
+pub const MADV_ZERO: i32 = 11
+pub const MADV_ZERO_WIRED_PAGES: i32 = 6
+pub const MAP_ANON: i32 = 0x1000
+pub const MAP_ANONYMOUS: i32 = 0x1000
+pub const MAP_COPY: i32 = 2
+pub const MAP_FILE: i32 = 0
+pub const MAP_FIXED: i32 = 16
+pub const MAP_HASSEMAPHORE: i32 = 512
+pub const MAP_JIT: i32 = 2048
+pub const MAP_NOCACHE: i32 = 1024
+pub const MAP_NOEXTEND: i32 = 256
+pub const MAP_NORESERVE: i32 = 64
+pub const MAP_PRIVATE: i32 = 2
+pub const MAP_RENAME: i32 = 32
+pub const MAP_RESERVED0080: i32 = 128
+pub const MAP_RESILIENT_CODESIGN: i32 = 0x2000
+pub const MAP_RESILIENT_MEDIA: i32 = 0x4000
+pub const MAP_SHARED: i32 = 1
+pub const MAP_TPRO: i32 = 0x80000
+pub const MAP_TRANSLATED_ALLOW_EXECUTE: i32 = 0x20000
+pub const MAP_UNIX03: i32 = 0x40000
+pub const MNT_LOCAL: u32 = 0x1000
+pub const MNT_NOWAIT: u32 = 2
+pub const MNT_RDONLY: u32 = 1
+pub const MNT_WAIT: u32 = 1
+pub const MSG_CTRUNC: i32 = 32
+pub const MSG_DONTROUTE: i32 = 4
+pub const MSG_DONTWAIT: i32 = 128
+pub const MSG_EOF: i32 = 256
+pub const MSG_EOR: i32 = 8
+pub const MSG_FLUSH: i32 = 1024
+pub const MSG_HAVEMORE: i32 = 0x2000
+pub const MSG_HOLD: i32 = 2048
+pub const MSG_NEEDSA: i32 = 0x10000
+pub const MSG_NOSIGNAL: i32 = 0x80000
+pub const MSG_OOB: i32 = 1
+pub const MSG_PEEK: i32 = 2
+pub const MSG_RCVMORE: i32 = 0x4000
+pub const MSG_SEND: i32 = 0x1000
+pub const MSG_TRUNC: i32 = 16
+pub const MSG_WAITALL: i32 = 64
+pub const MSG_WAITSTREAM: i32 = 512
+pub const NOTE_ABSOLUTE: u32 = 8
+pub const NOTE_ATTRIB: u32 = 8
+pub const NOTE_BACKGROUND: u32 = 64
+pub const NOTE_CHILD: u32 = 4
+pub const NOTE_CRITICAL: u32 = 32
+pub const NOTE_DELETE: u32 = 1
+pub const NOTE_EXEC: u32 = 0x20000000
+pub const NOTE_EXIT: u32 = 0x80000000
+pub const NOTE_EXITSTATUS: u32 = 0x4000000
+pub const NOTE_EXIT_CSERROR: u32 = 0x40000
+pub const NOTE_EXIT_DECRYPTFAIL: u32 = 0x10000
+pub const NOTE_EXIT_DETAIL: u32 = 0x2000000
+pub const NOTE_EXIT_DETAIL_MASK: u32 = 0x70000
+pub const NOTE_EXIT_MEMORY: u32 = 0x20000
+pub const NOTE_EXIT_REPARENTED: u32 = 0x80000
+pub const NOTE_EXTEND: u32 = 4
+pub const NOTE_FFAND: u32 = 0x40000000
+pub const NOTE_FFCOPY: u32 = 0xc0000000
+pub const NOTE_FFCTRLMASK: u32 = 0xc0000000
+pub const NOTE_FFLAGSMASK: u32 = 0xffffff
+pub const NOTE_FFNOP: u32 = 0
+pub const NOTE_FFOR: u32 = 0x80000000
+pub const NOTE_FORK: u32 = 0x40000000
+pub const NOTE_FUNLOCK: u32 = 256
+pub const NOTE_LEASE_DOWNGRADE: u32 = 512
+pub const NOTE_LEASE_RELEASE: u32 = 1024
+pub const NOTE_LEEWAY: u32 = 16
+pub const NOTE_LINK: u32 = 16
+pub const NOTE_LOWAT: u32 = 1
+pub const NOTE_MACHTIME: u32 = 256
+pub const NOTE_MACH_CONTINUOUS_TIME: u32 = 128
+pub const NOTE_NONE: u32 = 128
+pub const NOTE_NSECONDS: u32 = 4
+pub const NOTE_OOB: u32 = 2
+pub const NOTE_PCTRLMASK: u32 = 0xfff00000
+pub const NOTE_PDATAMASK: u32 = 0xfffff
+pub const NOTE_REAP: u32 = 0x10000000
+pub const NOTE_RENAME: u32 = 32
+pub const NOTE_REVOKE: u32 = 64
+pub const NOTE_SECONDS: u32 = 1
+pub const NOTE_SIGNAL: u32 = 0x8000000
+pub const NOTE_TRACK: u32 = 1
+pub const NOTE_TRACKERR: u32 = 2
+pub const NOTE_TRIGGER: u32 = 0x1000000
+pub const NOTE_USECONDS: u32 = 2
+pub const NOTE_VM_ERROR: u32 = 0x10000000
+pub const NOTE_VM_PRESSURE: u32 = 0x80000000
+pub const NOTE_VM_PRESSURE_SUDDEN_TERMINATE: u32 = 0x20000000
+pub const NOTE_VM_PRESSURE_TERMINATE: u32 = 0x40000000
+pub const NOTE_WRITE: u32 = 2
+pub const OPOST: u64 = 1
+pub const O_ACCMODE: i32 = 3
+pub const O_ALERT: i32 = 0x20000000
+pub const O_APPEND: i32 = 8
+pub const O_ASYNC: i32 = 64
+pub const O_CLOEXEC: i32 = 0x1000000
+pub const O_CREAT: i32 = 512
+pub const O_DIRECTORY: i32 = 0x100000
+pub const O_DP_AUTHENTICATE: i32 = 4
+pub const O_DP_GETRAWENCRYPTED: i32 = 1
+pub const O_DP_GETRAWUNENCRYPTED: i32 = 2
+pub const O_DSYNC: i32 = 0x400000
+pub const O_EVTONLY: i32 = 0x8000
+pub const O_EXCL: i32 = 2048
+pub const O_EXEC: i32 = 0x40000000
+pub const O_EXLOCK: i32 = 32
+pub const O_FSYNC: i32 = 128
+pub const O_NDELAY: i32 = 4
+pub const O_NOCTTY: i32 = 0x20000
+pub const O_NOFOLLOW: i32 = 256
+pub const O_NOFOLLOW_ANY: i32 = 0x20000000
+pub const O_NONBLOCK: i32 = 4
+pub const O_POPUP: i32 = -2147483648
+pub const O_RDONLY: i32 = 0
+pub const O_RDWR: i32 = 2
+pub const O_RESOLVE_BENEATH: i32 = 0x1000
+pub const O_SEARCH: i32 = 0x40100000
+pub const O_SHLOCK: i32 = 16
+pub const O_SYMLINK: i32 = 0x200000
+pub const O_SYNC: i32 = 128
+pub const O_TRUNC: i32 = 1024
+pub const O_WRONLY: i32 = 1
+pub const POLLATTRIB: i16 = 1024
+pub const POLLERR: i16 = 8
+pub const POLLEXTEND: i16 = 512
+pub const POLLHUP: i16 = 16
+pub const POLLIN: i16 = 1
+pub const POLLNLINK: i16 = 2048
+pub const POLLNVAL: i16 = 32
+pub const POLLOUT: i16 = 4
+pub const POLLPRI: i16 = 2
+pub const POLLRDBAND: i16 = 128
+pub const POLLRDNORM: i16 = 64
+pub const POLLWRBAND: i16 = 256
+pub const POLLWRITE: i16 = 0x1000
+pub const POLLWRNORM: i16 = 4
+pub const POSIX_SPAWN_CLOEXEC_DEFAULT: i32 = 0x4000
+pub const POSIX_SPAWN_PANIC_ON_CRASH: i32 = 1
+pub const POSIX_SPAWN_PANIC_ON_EXIT: i32 = 4
+pub const POSIX_SPAWN_PANIC_ON_NON_ZERO_EXIT: i32 = 2
+pub const POSIX_SPAWN_PANIC_ON_SPAWN_FAIL: i32 = 8
+pub const POSIX_SPAWN_PCONTROL_KILL: i32 = 3
+pub const POSIX_SPAWN_PCONTROL_NONE: i32 = 0
+pub const POSIX_SPAWN_PCONTROL_SUSPEND: i32 = 2
+pub const POSIX_SPAWN_PCONTROL_THROTTLE: i32 = 1
+pub const POSIX_SPAWN_RESETIDS: i32 = 1
+pub const POSIX_SPAWN_SETEXEC: i32 = 64
+pub const POSIX_SPAWN_SETPGROUP: i32 = 2
+pub const POSIX_SPAWN_SETSID: i32 = 1024
+pub const POSIX_SPAWN_SETSIGDEF: i32 = 4
+pub const POSIX_SPAWN_SETSIGMASK: i32 = 8
+pub const POSIX_SPAWN_START_SUSPENDED: i32 = 128
+pub const PROT_EXEC: i32 = 4
+pub const PROT_NONE: i32 = 0
+pub const PROT_READ: i32 = 1
+pub const PROT_WRITE: i32 = 2
+pub const RLIMIT_AS: i32 = 5
+pub const RLIMIT_CORE: i32 = 4
+pub const RLIMIT_CPU: i32 = 0
+pub const RLIMIT_CPU_USAGE_MONITOR: i32 = 2
+pub const RLIMIT_DATA: i32 = 2
+pub const RLIMIT_FOOTPRINT_INTERVAL: i32 = 4
+pub const RLIMIT_FSIZE: i32 = 1
+pub const RLIMIT_MEMLOCK: i32 = 6
+pub const RLIMIT_NOFILE: i32 = 8
+pub const RLIMIT_NPROC: i32 = 7
+pub const RLIMIT_RSS: i32 = 5
+pub const RLIMIT_STACK: i32 = 3
+pub const RLIMIT_THREAD_CPULIMITS: i32 = 3
+pub const RLIMIT_WAKEUPS_MONITOR: i32 = 1
+pub const RLIM_INFINITY: u64 = 0x7fffffffffffffff
+pub const RUSAGE_CHILDREN: i32 = -1
+pub const RUSAGE_INFO_CURRENT: i32 = 6
+pub const RUSAGE_INFO_V0: i32 = 0
+pub const RUSAGE_INFO_V1: i32 = 1
+pub const RUSAGE_INFO_V2: i32 = 2
+pub const RUSAGE_INFO_V3: i32 = 3
+pub const RUSAGE_INFO_V4: i32 = 4
+pub const RUSAGE_INFO_V5: i32 = 5
+pub const RUSAGE_INFO_V6: i32 = 6
+pub const RUSAGE_SELF: i32 = 0
+pub const SA_64REGSET: i32 = 512
+pub const SA_NOCLDSTOP: i32 = 8
+pub const SA_NOCLDWAIT: i32 = 32
+pub const SA_NODEFER: i32 = 16
+pub const SA_ONSTACK: i32 = 1
+pub const SA_RESETHAND: i32 = 4
+pub const SA_RESTART: i32 = 2
+pub const SA_SIGINFO: i32 = 64
+pub const SA_USERSPACE_MASK: i32 = 127
+pub const SA_USERTRAMP: i32 = 256
+pub const SEEK_CUR: i32 = 1
+pub const SEEK_DATA: i32 = 4
+pub const SEEK_END: i32 = 2
+pub const SEEK_HOLE: i32 = 3
+pub const SEEK_SET: i32 = 0
+pub const SHUT_RD: i32 = 0
+pub const SHUT_RDWR: i32 = 2
+pub const SHUT_WR: i32 = 1
+pub const SIGABRT: i32 = 6
+pub const SIGALRM: i32 = 14
+pub const SIGBUS: i32 = 10
+pub const SIGCHLD: i32 = 20
+pub const SIGCONT: i32 = 19
+pub const SIGEMT: i32 = 7
+pub const SIGFPE: i32 = 8
+pub const SIGHUP: i32 = 1
+pub const SIGILL: i32 = 4
+pub const SIGINFO: i32 = 29
+pub const SIGINT: i32 = 2
+pub const SIGIO: i32 = 23
+pub const SIGIOT: i32 = 6
+pub const SIGKILL: i32 = 9
+pub const SIGPIPE: i32 = 13
+pub const SIGPROF: i32 = 27
+pub const SIGQUIT: i32 = 3
+pub const SIGSEGV: i32 = 11
+pub const SIGSTOP: i32 = 17
+pub const SIGSYS: i32 = 12
+pub const SIGTERM: i32 = 15
+pub const SIGTRAP: i32 = 5
+pub const SIGTSTP: i32 = 18
+pub const SIGTTIN: i32 = 21
+pub const SIGTTOU: i32 = 22
+pub const SIGURG: i32 = 16
+pub const SIGUSR1: i32 = 30
+pub const SIGUSR2: i32 = 31
+pub const SIGVTALRM: i32 = 26
+pub const SIGWINCH: i32 = 28
+pub const SIGXCPU: i32 = 24
+pub const SIGXFSZ: i32 = 25
+pub const SOCK_DGRAM: i32 = 2
+pub const SOCK_MAXADDRLEN: i32 = 255
+pub const SOCK_RAW: i32 = 3
+pub const SOCK_RDM: i32 = 4
+pub const SOCK_SEQPACKET: i32 = 5
+pub const SOCK_STREAM: i32 = 1
+pub const SOL_LOCAL: i32 = 0
+pub const SOL_SOCKET: i32 = 0xffff
+pub const SO_ACCEPTCONN: i32 = 2
+pub const SO_BINDTODEVICE: i32 = 0x1134
+pub const SO_BROADCAST: i32 = 32
+pub const SO_DEBUG: i32 = 1
+pub const SO_DONTROUTE: i32 = 16
+pub const SO_DONTTRUNC: i32 = 0x2000
+pub const SO_ERROR: i32 = 0x1007
+pub const SO_KEEPALIVE: i32 = 8
+pub const SO_LABEL: i32 = 0x1010
+pub const SO_LINGER: i32 = 128
+pub const SO_LINGER_SEC: i32 = 0x1080
+pub const SO_NETSVC_MARKING_LEVEL: i32 = 0x1119
+pub const SO_NET_SERVICE_TYPE: i32 = 0x1116
+pub const SO_NKE: i32 = 0x1021
+pub const SO_NOADDRERR: i32 = 0x1023
+pub const SO_NOSIGPIPE: i32 = 0x1022
+pub const SO_NOTIFYCONFLICT: i32 = 0x1026
+pub const SO_NP_EXTENSIONS: i32 = 0x1083
+pub const SO_NREAD: i32 = 0x1020
+pub const SO_NUMRCVPKT: i32 = 0x1112
+pub const SO_NWRITE: i32 = 0x1024
+pub const SO_OOBINLINE: i32 = 256
+pub const SO_PEERLABEL: i32 = 0x1011
+pub const SO_RANDOMPORT: i32 = 0x1082
+pub const SO_RCVBUF: i32 = 0x1002
+pub const SO_RCVLOWAT: i32 = 0x1004
+pub const SO_RCVTIMEO: i32 = 0x1006
+pub const SO_RESOLVER_SIGNATURE: i32 = 0x1131
+pub const SO_REUSEADDR: i32 = 4
+pub const SO_REUSEPORT: i32 = 512
+pub const SO_REUSESHAREUID: i32 = 0x1025
+pub const SO_SNDBUF: i32 = 0x1001
+pub const SO_SNDLOWAT: i32 = 0x1003
+pub const SO_SNDTIMEO: i32 = 0x1005
+pub const SO_TIMESTAMP: i32 = 1024
+pub const SO_TIMESTAMP_MONOTONIC: i32 = 2048
+pub const SO_TYPE: i32 = 0x1008
+pub const SO_UPCALLCLOSEWAIT: i32 = 0x1027
+pub const SO_USELOOPBACK: i32 = 64
+pub const SO_WANTMORE: i32 = 0x4000
+pub const SO_WANTOOBFLAG: i32 = 0x8000
+pub const S_IEXEC: u16 = 64
+pub const S_IFBLK: u16 = 0x6000
+pub const S_IFCHR: u16 = 0x2000
+pub const S_IFDIR: u16 = 0x4000
+pub const S_IFIFO: u16 = 0x1000
+pub const S_IFLNK: u16 = 0xa000
+pub const S_IFMT: u16 = 0xf000
+pub const S_IFREG: u16 = 0x8000
+pub const S_IFSOCK: u16 = 0xc000
+pub const S_IFWHT: u16 = 0xe000
+pub const S_IREAD: u16 = 256
+pub const S_IRGRP: u16 = 32
+pub const S_IROTH: u16 = 4
+pub const S_IRUSR: u16 = 256
+pub const S_IRWXG: u16 = 56
+pub const S_IRWXO: u16 = 7
+pub const S_IRWXU: u16 = 448
+pub const S_ISGID: u16 = 1024
+pub const S_ISTXT: u16 = 512
+pub const S_ISUID: u16 = 2048
+pub const S_ISVTX: u16 = 512
+pub const S_IWGRP: u16 = 16
+pub const S_IWOTH: u16 = 2
+pub const S_IWRITE: u16 = 128
+pub const S_IWUSR: u16 = 128
+pub const S_IXGRP: u16 = 8
+pub const S_IXOTH: u16 = 1
+pub const S_IXUSR: u16 = 64
+pub const TCP_CONNECTIONTIMEOUT: i32 = 32
+pub const TCP_FASTOPEN: i32 = 261
+pub const TCP_KEEPALIVE: i32 = 16
+pub const TCP_KEEPCNT: i32 = 258
+pub const TCP_KEEPINTVL: i32 = 257
+pub const TCP_MAXSEG: i32 = 2
+pub const TCP_NODELAY: i32 = 1
+pub const TCP_NOPUSH: i32 = 4
+pub const TCSADRAIN: i32 = 1
+pub const TCSAFLUSH: i32 = 2
+pub const TCSANOW: i32 = 0
+pub const TCSASOFT: i32 = 16
+pub const TIOCCBRK: u64 = 0x2000747a
+pub const TIOCCDTR: u64 = 0x20007478
+pub const TIOCCONS: u64 = 0x80047462
+pub const TIOCDCDTIMESTAMP: u64 = 0x40107458
+pub const TIOCDRAIN: u64 = 0x2000745e
+pub const TIOCDSIMICROCODE: u64 = 0x20007455
+pub const TIOCEXCL: u64 = 0x2000740d
+pub const TIOCEXT: u64 = 0x80047460
+pub const TIOCFLUSH: u64 = 0x80047410
+pub const TIOCGDRAINWAIT: u64 = 0x40047456
+pub const TIOCGETA: u64 = 0x40487413
+pub const TIOCGETD: u64 = 0x4004741a
+pub const TIOCGPGRP: u64 = 0x40047477
+pub const TIOCGSIZE: u64 = 0x40087468
+pub const TIOCGWINSZ: u64 = 0x40087468
+pub const TIOCIXOFF: u64 = 0x20007480
+pub const TIOCIXON: u64 = 0x20007481
+pub const TIOCMBIC: u64 = 0x8004746b
+pub const TIOCMBIS: u64 = 0x8004746c
+pub const TIOCMGDTRWAIT: u64 = 0x4004745a
+pub const TIOCMGET: u64 = 0x4004746a
+pub const TIOCMODG: u64 = 0x40047403
+pub const TIOCMODS: u64 = 0x80047404
+pub const TIOCMSDTRWAIT: u64 = 0x8004745b
+pub const TIOCMSET: u64 = 0x8004746d
+pub const TIOCM_CAR: u64 = 64
+pub const TIOCM_CD: u64 = 64
+pub const TIOCM_CTS: u64 = 32
+pub const TIOCM_DSR: u64 = 256
+pub const TIOCM_DTR: u64 = 2
+pub const TIOCM_LE: u64 = 1
+pub const TIOCM_RI: u64 = 128
+pub const TIOCM_RNG: u64 = 128
+pub const TIOCM_RTS: u64 = 4
+pub const TIOCM_SR: u64 = 16
+pub const TIOCM_ST: u64 = 8
+pub const TIOCNOTTY: u64 = 0x20007471
+pub const TIOCNXCL: u64 = 0x2000740e
+pub const TIOCOUTQ: u64 = 0x40047473
+pub const TIOCPKT: u64 = 0x80047470
+pub const TIOCPKT_DATA: u64 = 0
+pub const TIOCPKT_DOSTOP: u64 = 32
+pub const TIOCPKT_FLUSHREAD: u64 = 1
+pub const TIOCPKT_FLUSHWRITE: u64 = 2
+pub const TIOCPKT_IOCTL: u64 = 64
+pub const TIOCPKT_NOSTOP: u64 = 16
+pub const TIOCPKT_START: u64 = 8
+pub const TIOCPKT_STOP: u64 = 4
+pub const TIOCPTYGNAME: u64 = 0x40807453
+pub const TIOCPTYGRANT: u64 = 0x20007454
+pub const TIOCPTYUNLK: u64 = 0x20007452
+pub const TIOCSBRK: u64 = 0x2000747b
+pub const TIOCSCONS: u64 = 0x20007463
+pub const TIOCSCTTY: u64 = 0x20007461
+pub const TIOCSDRAINWAIT: u64 = 0x80047457
+pub const TIOCSDTR: u64 = 0x20007479
+pub const TIOCSETA: u64 = 0x80487414
+pub const TIOCSETAF: u64 = 0x80487416
+pub const TIOCSETAW: u64 = 0x80487415
+pub const TIOCSETD: u64 = 0x8004741b
+pub const TIOCSIG: u64 = 0x2000745f
+pub const TIOCSPGRP: u64 = 0x80047476
+pub const TIOCSSIZE: u64 = 0x80087467
+pub const TIOCSTART: u64 = 0x2000746e
+pub const TIOCSTAT: u64 = 0x20007465
+pub const TIOCSTI: u64 = 0x80017472
+pub const TIOCSTOP: u64 = 0x2000746f
+pub const TIOCSWINSZ: u64 = 0x80087467
+pub const TIOCTIMESTAMP: u64 = 0x40107459
+pub const TIOCUCNTL: u64 = 0x80047466
+pub const UF_APPEND: u32 = 4
+pub const UF_HIDDEN: u32 = 0x8000
+pub const UF_IMMUTABLE: u32 = 2
+pub const VMIN: i32 = 16
+pub const VTIME: i32 = 17
+pub const WNOHANG: i32 = 1
+pub const WUNTRACED: i32 = 2
+
+test "sizes are those of the headers" {
+    assert size_of<timespec>() == 16
+    assert size_of<timeval>() == 16
+    assert size_of<iovec>() == 16
+    assert size_of<pollfd>() == 8
+    assert size_of<winsize>() == 8
+    assert size_of<termios>() == 72
+    assert size_of<rlimit>() == 16
+    assert size_of<kevent>() == 32
+    assert size_of<stat>() == 144
+    assert size_of<sockaddr_in>() == 16
+    assert size_of<sockaddr_in6>() == 28
+    assert size_of<sockaddr_un>() == 106
+    assert size_of<msghdr>() == 48
+    assert size_of<cmsghdr>() == 12
+    assert size_of<flock>() == 24
+    assert size_of<rusage>() == 144
+}

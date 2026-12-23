@@ -15,7 +15,7 @@ impl<> Pack for Account {
     fn shape(mut out: Shape)
     needs Alloc
     {
-        if !out.enter("actor.Account") { return }
+        if !out.enter("an_actor.Account") { return }
         out.write("\{")
         out.write("balance:")
         shape_as<u64>(mut out)
@@ -41,7 +41,7 @@ impl<> Pack for Paid {
     fn shape(mut out: Shape)
     needs Alloc
     {
-        if !out.enter("actor.Paid") { return }
+        if !out.enter("an_actor.Paid") { return }
         out.write("\{")
         out.write("amount:")
         shape_as<u64>(mut out)
