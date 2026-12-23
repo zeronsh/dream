@@ -223,13 +223,14 @@ impl<'a> Checker<'a> {
                     for (now, seen) in now.iter_mut().zip(&seen[k]) {
                         *now = self.join(*now, *seen);
                     }
+                    self.keeps_alloc = owned.then_some(*c);
                     let (mut v, err) = self.closure(e, *c, cb.clone().map(|cb| (cb, now.clone(), services)), (overlap, entered), Some((callee, *i)));
                     handed.push(now);
                     let hands_errors_on = sig.and_then(|s| flow::callback_type(s.params.get(*i)?.ty, &s.generics)).is_none_or(|ft| !ft.fails.is_empty());
                     if hands_errors_on {
                         v = self.with_errors(v, err);
                     }
-                    if *owned && !(v.is_none() && self.b.closures[*c].captures.is_empty()) {
+                    if *owned && !(v.is_none() && self.takes_no_memory(*c)) {
                         let region = self.allocate(self.span(e));
                         v.owned = self.union(v.owned, region);
                     }
@@ -433,6 +434,9 @@ impl<'a> Checker<'a> {
         })
     }
 
+    pub fn takes_no_memory(&self, c: ClosureId) -> bool {
+        self.b.closures[c].captures.is_empty() && self.b.closures[c].needs.is_empty()
+    }
     pub fn closure_in(&self, e: ExprId) -> Option<(ClosureId, bool)> {
         match self.b.exprs[e].kind {
             ExprKind::Closure(c) => Some((c, false)),
@@ -1054,6 +1058,7 @@ impl<'a> Checker<'a> {
     }
     pub fn closure(&mut self, e: ExprId, c: ClosureId, given: Option<(Callback, Vec<Val>, Set)>, (overlap, entered): (Callbacks, Option<Entered>), passed: Option<(Callee, usize)>) -> (Val, Val) {
         let closure = &self.b.closures[c];
+        let keeps_alloc = std::mem::take(&mut self.keeps_alloc) == Some(c);
         let owned = closure.moves;
         let mut captured = Val::NONE;
         let mut saved = vec![];
@@ -1189,7 +1194,7 @@ impl<'a> Checker<'a> {
         let error = self.outside_closure(error, c);
         for k in 0..self.served.len() {
             let (user, service) = self.served[k];
-            if user == c {
+            if user == c && !(keeps_alloc && matches!(service.kind(), TyKind::Service(d, _) if self.p.lang.items.get(&sym::ALLOC) == Some(&d))) {
                 let used = self.service_views(service);
                 captured.top = self.union(captured.top, used);
             }

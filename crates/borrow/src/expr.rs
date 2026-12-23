@@ -344,12 +344,13 @@ impl<'a> Checker<'a> {
                 Val::NONE
             }
             Coercion::Closure => {
+                self.keeps_alloc = self.closure_in(a).map(|(c, _)| c);
                 let v = if self.runs_once(self.ty(a)) { self.callee_value(a) } else { self.expr(a) };
                 if let TyKind::Fn(ft) = self.ty(e).kind() {
                     self.check_reuse(a, ft.kind);
                     self.check_owned_origins(a, ft);
                 }
-                if v.is_none() && self.closure_in(a).is_none_or(|(c, _)| self.b.closures[c].captures.is_empty()) {
+                if v.is_none() && self.closure_in(a).is_none_or(|(c, _)| self.takes_no_memory(c)) {
                     return v;
                 }
                 let region = self.allocate(self.span(e));

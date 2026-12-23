@@ -1133,14 +1133,15 @@ impl<'a> Fcx<'a> {
         if matches!(self.body.exprs[e].kind, ExprKind::Closure(_)) && self.body.closures[id].from.is_empty() {
             self.body.closures[id].from = f.from.to_vec();
         }
-        if self.body.closures[id].kind != FnKind::Owned && self.body.closures[id].needs.is_empty() {
+        let alloc = Ty::new(TyKind::Service(self.cx.lang.alloc, &[]));
+        if self.body.closures[id].kind != FnKind::Owned && self.body.closures[id].needs.iter().all(|s| *s == alloc) {
             self.diags.push(Diag::error("E0206", span, "an owned callback must capture by move: write `move` before it"));
         }
         let extra: Vec<Ty> = self.body.closures[id].fails.iter().copied().filter(|t| !f.fails.contains(t)).collect();
         if let Some(t) = extra.first() {
             self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which its type `{}` does not allow", self.show(*t), self.show(to))));
         }
-        if let Some(s) = self.body.closures[id].needs.first() {
+        if let Some(s) = self.body.closures[id].needs.iter().find(|s| **s != alloc) {
             self.diags.push(Diag::error("E0300", span, format!("an owned callback cannot capture the service `{}`", self.show(*s))).note("it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in"));
         }
         self.push(ExprKind::Coerce(Coercion::Closure, e), to, span)
