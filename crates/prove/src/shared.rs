@@ -313,7 +313,9 @@ impl<'p> Shared<'p> {
         }
         note(Read::around(trait_));
         let name = self.p.defs[method].name;
-        let mut all: Vec<DefId> = self.p.impls_of_trait.get(&trait_).into_iter().flatten().filter_map(|i| self.p.impls[i].methods.get(&name).copied()).collect();
+        let any = !matches!(args[0].kind(), TyKind::Param(..) | TyKind::Assoc { .. });
+        let runs = |i: &&DefId| any || dream_sema::resolve::asks_more(self.p, **i).is_none();
+        let mut all: Vec<DefId> = self.p.impls_of_trait.get(&trait_).into_iter().flatten().filter(runs).filter_map(|i| self.p.impls[i].methods.get(&name).copied()).collect();
         all.extend(self.p.fns.get(&method).filter(|s| s.has_body).map(|_| method));
         all
     }

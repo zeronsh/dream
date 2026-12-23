@@ -573,6 +573,8 @@ impl Solver {
                 self.later(Rule::WrapExact(t), g);
                 if self.limits.is_some_and(|l| l.large) || ar.lin(first).v.iter().all(|x| x.1.abs() < HUGE_FACTOR) {
                     self.later(Rule::WrapDef(t), g);
+                } else {
+                    self.stopped_early.set(true);
                 }
             }
             Op::Shl => self.later(Rule::ShlGrows(t), g),
