@@ -408,6 +408,10 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 let shown = base_name(name);
                 let Some(r) = found else {
                     let d = Diag::error("E0314", path.span, format!("there is no macro `{shown}` in scope")).note(format!("macros are declared with `macro {shown}(input: Tokens) -> Code` and imported with `use`"));
+                    let d = match dream_base::packages::MACROS_OF_PACKAGES.iter().find(|m| m.0 == shown).and_then(|m| Some((m.1, m.1.split_once('.')?.0))) {
+                        Some((path, name)) => world.sm.with_use(d.note(format!("the package `{name}` has one: `dream add {name}` and `use {path}`")), path),
+                        None => d,
+                    };
                     unknown.push((site, Some(d)));
                     continue;
                 };

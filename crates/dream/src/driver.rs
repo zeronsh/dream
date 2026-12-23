@@ -194,7 +194,7 @@ fn compile(o: &Options) -> Result<ExitCode, String> {
     let mut timings = Timings::start(o.time);
     let result = compile_timed(o, &mut timings);
     if o.command == Command::Fix {
-        fix::apply()?;
+        fix::apply(&Project::locate(o).map(|p| package_of(&p.modules_root).to_owned()).unwrap_or_default())?;
     }
     diagnostics::release();
     if o.time {
@@ -593,7 +593,7 @@ impl Whole<'_> {
             print!("{}", checks::unproven(program, sources, o.check_all));
         }
         let settled = |diags: Vec<Diag>| -> Vec<Diag> { diags.into_iter().map(|d| d.settled(sources)).collect() };
-        let real = SourceMap { files: sources.files.clone(), ..SourceMap::default() };
+        let real = sources.as_written();
         if matches!(o.command, Command::Check | Command::Fix) {
             let (diags, kept) = timings.phase("lower", || dream_lower::check_and_keep(program, sources, o.target));
             let built = if diagnostics::hold(settled(diags), &real) { Built::Nothing } else { Built::Printed };

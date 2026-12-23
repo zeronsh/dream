@@ -42,6 +42,20 @@ fn several_modules() -> Sources {
     modules_in("tests/edit")
 }
 
+fn a_program_with_packages() -> Sources {
+    let (main, modules): (Sources, Sources) = several_modules().into_iter().partition(|s| s.0 == "main.dream");
+    let mut sources = main;
+    let mut listed = "[dependencies]\n".to_owned();
+    for (file, text) in modules {
+        let name = file.trim_end_matches(".dream");
+        listed += &format!("{name} = {{ path = \"{name}\" }}\n");
+        sources.push((format!("{name}/src/{file}"), text));
+        sources.push((format!("{name}/dream.toml"), format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n")));
+    }
+    sources.push(("dream.toml".into(), listed + "html = \"0.1.0\"\n"));
+    sources
+}
+
 fn corpus_files() -> Vec<PathBuf> {
     ["tests/prove", "tests/run", "examples", "tests/run/macros", "tests/run/attributes", "tests/foreign"].into_iter().flat_map(files_in).collect()
 }
@@ -718,6 +732,19 @@ fn builds_after_edits_of_several_modules_equal_clean_builds() {
 }
 
 #[test]
+fn builds_after_edits_of_packages_equal_clean_builds() {
+    campaign("edits-packages", 24, 12, &MODES, in_a_file(edit), |_| a_program_with_packages());
+    let in_modules = |r: &mut Rng, sources: &mut Sources| {
+        let (mut modules, others): (Sources, Sources) = std::mem::take(sources).into_iter().partition(|s| s.0.ends_with(".dream"));
+        edit_items(r, &mut modules);
+        modules.extend(others);
+        *sources = modules;
+    };
+    let quick = campaign("edits-packages-items", 24, 12, &ITEM_MODES, in_modules, |_| a_program_with_packages());
+    assert!(quick > 0.5, "{quick}");
+}
+
+#[test]
 fn builds_after_edits_of_the_corpus_equal_clean_builds() {
     let corpus = corpus_files();
     campaign("edits-corpus", corpus.len(), 8, &MODES, in_a_file(edit), |i| alone(&corpus[i % corpus.len()]));
@@ -1328,7 +1355,7 @@ const ITEM_EDITS: [(&str, bool, &str, &str, &str); 17] = [
     ("a function that is used", true, "fn scale(x: i64) -> i64 {\n    x *% 3\n}\n", "", "@"),
     ("the end of a function with a promise", true, "    n + 1\n}\n\nfn caller", "    n + (1\n}\n\nfn caller", "@"),
     ("a brace that is never closed", false, "    bounded(7)", "    { bounded(7)", "@"),
-    ("an import that a macro shares with the file", false, "use std.html.Html\n", "", "@"),
+    ("an import that a macro shares with the file", false, "use html.{Html, html}\n", "", "@"),
     ("a type whose derived code is used by another", true, "@derive(Display)\nstruct Metres { value: f64 }\n\n", "", "@"),
     ("a test", true, "test \"first\" { assert scale(1) == 3 }\n", "", "@"),
     ("the name of a test", true, "\"first\"", "\"second\"", "@"),
@@ -1338,7 +1365,7 @@ const ITEM_EDITS: [(&str, bool, &str, &str, &str); 17] = [
     ("a function that an attribute replaces", true, "@weighed\nfn weigh(n: u32) -> u32 { n }\n", "", "@"),
 ];
 
-const ITEMS: &str = "use std.html.Html
+const ITEMS: &str = "use html.{Html, html}
 enum Fault { None, Far(Place), Bad(Metres) }
 
 @derive(Display)
@@ -1422,7 +1449,7 @@ fn edits_of_items_take_over_the_last_build_and_equal_clean_builds() {
         let edited = if add == "@" { ITEMS.replacen(before, after, 1) } else { ITEMS.replacen(before, &format!("{add}{before}"), 1) };
         for (order, texts) in [[ITEMS, &edited, ITEMS], [&edited, ITEMS, &edited]].into_iter().enumerate() {
             for (step, text) in texts.into_iter().enumerate() {
-                save(&dir, &vec![("main.dream".into(), text.to_owned())]);
+                save(&dir, &vec![("main.dream".into(), text.to_owned()), ("dream.toml".into(), "[dependencies]\nhtml = \"0.1.0\"\n".into())]);
                 let clean = build(&dir, how, "--no-cache", "clean");
                 assert!(text != ITEMS || clean.code == Some(0), "{what}: {}", clean.describe());
                 let reused = build(&dir, how, "--cache=store", "program");

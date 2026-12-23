@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub const MOVED: &[(&str, &str)] = &[("std.html", "html"), ("std.sql", "sql")];
+pub const MACROS_OF_PACKAGES: &[(&str, &str)] = &[("html", "html.html"), ("sql", "sql.sql")];
+
 #[derive(Default)]
 pub struct Packages {
     pub own: Package,

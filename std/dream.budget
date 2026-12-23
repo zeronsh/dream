@@ -17,7 +17,6 @@ std.fmt 24
 std.fonts 13
 std.fuzz 350
 std.hall 6
-std.html 1
 std.http 14
 std.http2 15
 std.httpwire 1

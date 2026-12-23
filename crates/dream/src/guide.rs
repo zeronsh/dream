@@ -304,6 +304,24 @@ On macOS `std.metal` draws: `gpu.begin().draw_picture(..)` gives a pass, and com
         ("provide Screen = fake.handler()", "without this line it is a real window"),
         ("Closing => return count", "`defer` closes the window"),
     ]),
+    Topic {
+        name: "packages",
+        title: "code shared between programs, versions, what a package may do",
+        text: "\
+A package is a folder with `dream.toml` (`[package]` with `name` and `version`) and `src/NAME.dream`; `dream new --package NAME` writes one. A program lists what it uses in a
+`dream.toml` of its own, below `[dependencies]`; `dream add` does it and never needs an account or a registry:
+  dream add html                       a package that comes with the compiler: `html`, `sql`
+  dream add ../numbers                 a folder, edited together with the program
+  dream add https://host/json          a git repository, held at one commit; `dream update` takes the newest version of the same line
+Then `use json` or `use json.{parse, Value}`. Other modules of a package (`src/json/raw.dream`) are private unless `public = [\"json\", \"json.raw\"]` stands below `[package]`.
+A package sees std, itself and what it lists, never the program. `dream.lock` holds the hash of every file and belongs into the repository.
+What a package does that its signatures do not show, or that reaches the system, is accepted once: `dream trust` lists it, `dream trust --accept json` writes it into `dream.lock`. A
+version that wants more does not build until that is accepted too (E0723): read what it names before you accept it.
+`dream test --packages` runs the tests of all packages. `dream compare` in the folder of a package says which changes since its last version tag break its users, and the number that follows.",
+        program: include_str!("../../../tests/run/packages/a_list_of_names.dream"),
+        notes: &[("use html.{html, Html}", "after `dream add html`: `{name}` is written so that it stays text"), ("Out.println(page", "")],
+        session: "",
+    },
     topic!("macros", "derive, JSON, compile-time code, macros", "\
 `comptime f(x)` and `const` run ordinary functions while compiling. A macro gets the tokens between its braces and returns code; `quote` builds it and `$name` or `$(expr)`
 fills in; `$$name` is left to a `quote` inside the `quote`. A macro with `args: Tokens, item: Item` is an attribute, `@name(args)` above a function, type, `impl`,

@@ -1,0 +1,14 @@
+use html.{html, Html}
+
+fn entry(name: str, points: i64) -> Html
+    needs Alloc
+{
+    html! { <li class={if points > 9 { "good" } else { "new" }}>{name}: {points}</li> }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let page = html! { <ul>{entry("Ada", 12)}{entry("<b>", 3)}</ul> }
+    Out.println(page.as_str())
+}

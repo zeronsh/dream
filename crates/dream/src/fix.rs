@@ -2,6 +2,7 @@ use crate::format::write_whole;
 use crate::{diagnostics, process};
 use dream_base::{Diag, SourceMap, Span};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 const ROUND: &str = "DREAM_FIX_ROUND";
 const MOST_ROUNDS: usize = 30;
@@ -34,7 +35,12 @@ fn shown(path: &str, text: &str, at: usize, edit: &Edit) -> String {
     format!("{path}:{line}: {} {}\n", edit.code, written.join(" "))
 }
 
-pub fn apply() -> Result<(), String> {
+fn official_in(text: &str) -> Option<&'static str> {
+    let first = text.strip_prefix("use ").unwrap_or(text).split(['.', '\n']).next()?;
+    crate::packages::OFFICIAL.iter().map(|o| o.name).find(|n| *n == first)
+}
+
+pub fn apply(folder: &Path) -> Result<(), String> {
     let round: usize = std::env::var(ROUND).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
     let Some((diags, sources)) = diagnostics::take_held() else { return Ok(()) };
     let edits = if round < MOST_ROUNDS { chosen(&diagnostics::arrange(&diags, &sources), &sources) } else { vec![] };
@@ -42,6 +48,9 @@ pub fn apply() -> Result<(), String> {
         diagnostics::hold(diags, &sources);
         return Ok(());
     }
+    let mut names: Vec<&str> = edits.iter().filter_map(|e| official_in(&e.text)).collect();
+    names.sort();
+    names.dedup();
     let mut by_file: BTreeMap<u32, Vec<Edit>> = BTreeMap::new();
     for e in edits {
         by_file.entry(sources.file_of(e.span.lo).expect("a place in a file").0).or_default().push(e);
@@ -61,6 +70,9 @@ pub fn apply() -> Result<(), String> {
         let mut lines: Vec<String> = edits.iter().zip(places).map(|(e, at)| shown(&path, &text, at, e)).collect();
         lines.dedup();
         print!("{}", lines.concat());
+    }
+    for line in crate::manage::list_official(folder, &names)? {
+        println!("{line}");
     }
     Err(process::start_over_as(ROUND, &(round + 1).to_string()))
 }

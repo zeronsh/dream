@@ -527,7 +527,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     if !(texts.changed.is_empty() && texts.vanished.is_empty() && !texts.others_changed) && state.found.expanded.iter().any(Diag::is_error) {
         return Ok(None);
     }
-    let mut old = SourceMap { files: state.loaded.sources.files.clone(), ..SourceMap::default() };
+    let mut old = state.loaded.sources.as_written();
     let first_piece = state.loaded.asts.len();
     dream_thir::ty::rank_from(state.checked.program().changeable.first, state.ranks.clone());
     let (had_main, defs_before, had_tests) = (state.checked.program().main, state.checked.program().defs.len(), state.checked.program().tests.clone());
@@ -538,7 +538,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
     let State { loaded, checked, found, borrows, proofs, lowered, first_file, unfinished, read, left_out: left_out_before, .. } = state;
     let (asts, sources) = (&loaded.asts, &loaded.sources);
     old.made = sources.made.clone();
-    let real = SourceMap { files: sources.files.clone(), ..SourceMap::default() };
+    let real = sources.as_written();
     let first = checked.program().changeable.first.0 as usize;
     let mut judge = Judge { asts: &asts[*first_file..], sources, real: Some(&real), first, damage: Damage::default() };
     judge.text(found);

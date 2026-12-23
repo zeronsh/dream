@@ -26,7 +26,9 @@ fn dream_files() -> Vec<String> {
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let path = entry.path();
-            if path.is_dir() {
+            if path.is_dir() && path.join("dream.toml").is_file() {
+                continue;
+            } else if path.is_dir() {
                 pending.push(path);
             } else if path.extension().is_some_and(|e| e == "dream") {
                 found.push(path.strip_prefix(&root).unwrap().to_str().unwrap().replace('\\', "/"));

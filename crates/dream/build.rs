@@ -14,6 +14,40 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn all_below(folder: &Path, out: &mut Vec<PathBuf>) {
+    println!("cargo::rerun-if-changed={}", folder.display());
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()).collect();
+    entries.sort();
+    for path in entries.into_iter().filter(|p| !p.file_name().unwrap().to_string_lossy().starts_with('.') && !p.ends_with("dream.lock")) {
+        if path.is_dir() {
+            all_below(&path, out);
+        } else {
+            println!("cargo::rerun-if-changed={}", path.display());
+            out.push(path);
+        }
+    }
+}
+
+fn official(packages: &Path) -> String {
+    println!("cargo::rerun-if-changed={}", packages.display());
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(packages).unwrap().map(|e| e.unwrap().path()).filter(|p| p.join("dream.toml").is_file()).collect();
+    folders.sort();
+    let mut table = String::from("pub static OFFICIAL: &[Official] = &[\n");
+    for folder in folders {
+        let description = std::fs::read_to_string(folder.join("dream.toml")).unwrap();
+        let of = |key: &str| description.lines().find_map(|l| l.strip_prefix(key)?.trim().strip_prefix('=')?.trim().strip_prefix('"')?.strip_suffix('"').map(str::to_owned)).unwrap_or_else(|| panic!("{} has no {key}", folder.display()));
+        writeln!(table, "Official {{ name: {:?}, version: {:?}, files: &[", of("name"), of("version")).unwrap();
+        let mut files = vec![];
+        all_below(&folder, &mut files);
+        for file in files {
+            let relative = file.strip_prefix(&folder).unwrap().to_str().unwrap().replace('\\', "/");
+            writeln!(table, "({relative:?}, include_bytes!({file:?})),").unwrap();
+        }
+        table += "] },\n";
+    }
+    table + "];\n"
+}
+
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") {
@@ -45,4 +79,5 @@ fn main() {
     table += "];\n";
     let directory = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     std::fs::write(directory.join("std_modules.rs"), table).unwrap();
+    std::fs::write(directory.join("official.rs"), official(&root.join("packages"))).unwrap();
 }

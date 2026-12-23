@@ -230,7 +230,7 @@ impl<'a> Cx<'a> {
             self.p.tests.push(d);
         }
     }
-    fn module_name_of(&self, d: DefId) -> &str {
+    pub fn module_name_of(&self, d: DefId) -> &str {
         self.name(self.package_of(d)).as_str()
     }
     pub fn reach<'s>(&'s self, home: DefId, first: Symbol) -> Reach<'s> {
@@ -253,6 +253,9 @@ impl<'a> Cx<'a> {
             _ if packages.official.iter().any(|o| o == first.as_str()) => d.note(format!("it is a package that comes with the compiler: `dream add {first}`")),
             _ => d,
         }
+    }
+    pub fn writer(&self, home: DefId, first: Symbol) -> DefId {
+        first.as_str().split_once('#').and_then(|(_, module)| self.modules.get(&Symbol::intern(module))).copied().unwrap_or(home)
     }
     pub fn hidden_module(&self, home: DefId, module: DefId, name: dream_ast::Ident) -> Option<Diag> {
         let packages = &self.sm.packages;
@@ -355,7 +358,7 @@ impl<'a> Cx<'a> {
             let Some(n) = self.scopes[s].names.get(&name) else { continue };
             let n = n.only_exported();
             let d = if ns & TY != 0 && n.ty.is_some() { n.ty } else if ns & VAL != 0 { n.val } else { DefId::NONE };
-            if d.is_some() && m != home && self.module_of(d) == m && (!self.p.defs[d].internal || self.p.defs[d].raw && self.p.defs[home].trusted) {
+            if d.is_some() && m != home && self.sm.packages.sees(self.module_name_of(home), &self.p.path(m)) && self.module_of(d) == m && (!self.p.defs[d].internal || self.p.defs[d].raw && self.p.defs[home].trusted) {
                 paths.push(format!("{}.{name}", self.p.path(m)));
             }
         }
@@ -371,19 +374,7 @@ impl<'a> Cx<'a> {
         Ok(self.with_use(d.note(format!("bring it into scope with `use {path}`")), path))
     }
     pub fn with_use(&self, d: Diag, path: &str) -> Diag {
-        let Some(file) = self.sm.file_of(d.span.lo).filter(|_| !d.span.is_made()).map(|f| self.sm.file(f)) else { return d };
-        let mut rest = file.text.trim_start();
-        while let Some(comment) = rest.strip_prefix("//") {
-            rest = comment.split_once('\n').map_or("", |c| c.1).trim_start();
-        }
-        if let Some((mark, below)) = rest.split_once('\n')
-            && mark.trim_end() == "@trusted"
-        {
-            rest = below.trim_start();
-        }
-        let at = self.sm.unsettled(file.base + (file.text.len() - rest.len()) as u32);
-        let is_use = rest.starts_with("use ") || rest.starts_with("pub use ");
-        d.insert_before(Span::new(at, at + 1), format!("use {path}\n{}", if is_use { "" } else { "\n" }))
+        self.sm.with_use(d, path)
     }
     pub fn with_word_before(&self, s: Span, word: &str) -> Span {
         let Some(file) = self.sm.file_of(s.lo).filter(|_| !s.is_made()).map(|f| self.sm.file(f)) else { return s };

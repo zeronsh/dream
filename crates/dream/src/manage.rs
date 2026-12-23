@@ -43,15 +43,29 @@ pub fn new(o: &Options) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn description() -> Result<(String, Manifest), String> {
-    let file = Path::new(HERE).join(DESCRIPTION);
+fn description(folder: &Path) -> Result<(String, Manifest), String> {
+    let file = folder.join(DESCRIPTION);
     let text = match std::fs::read_to_string(&file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("cannot read {DESCRIPTION}: {e}")),
+        Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
     };
     let manifest = Manifest::parse(&text).map_err(|m| m.within(&file))?;
     Ok((text, manifest))
+}
+
+pub fn list_official(folder: &Path, names: &[&str]) -> Result<Vec<String>, String> {
+    let (text, manifest) = description(folder)?;
+    let (mut new, mut told) = (text.clone(), vec![]);
+    for name in names.iter().filter(|n| !manifest.dependencies.iter().any(|d| d.name == **n)) {
+        let source = Source::Official(packages::fetcher(Access::Look).official(name)?.version());
+        new = with_dependency(&new, &Dependency { name: name.to_string(), source, line: 0 }).map_err(|m| m.to_string())?;
+        told.push(format!("{}: `{name}` is listed", folder.join(DESCRIPTION).display()));
+    }
+    if new != text {
+        write_whole(&folder.join(DESCRIPTION), &new)?;
+    }
+    Ok(told)
 }
 
 fn put(before: &str, after: &str) -> Result<Vec<(String, String)>, String> {
@@ -104,7 +118,7 @@ pub fn add(o: &Options) -> Result<ExitCode, String> {
         let source = Source::Git { address, commit, folder };
         (name_of(&fetcher.content(&shown, &source, Path::new(HERE), None)?, what)?, source)
     };
-    let (text, manifest) = description()?;
+    let (text, manifest) = description(Path::new(HERE))?;
     let new = with_dependency(&text, &Dependency { name: name.clone(), source: source.clone(), line: 0 }).map_err(|m| m.to_string())?;
     let changed = put(&text, &new)?;
     println!("{DESCRIPTION} lists `{name}`, from {source}{}", if manifest.dependencies.iter().any(|d| d.name == name) { ", in place of what was there" } else { "" });
@@ -117,7 +131,7 @@ fn name_of(content: &Content, place: &str) -> Result<String, String> {
 }
 
 pub fn remove(o: &Options) -> Result<ExitCode, String> {
-    let (text, _) = description()?;
+    let (text, _) = description(Path::new(HERE))?;
     let mut new = text.clone();
     for name in &o.words {
         new = without_dependency(&new, name).map_err(|m| m.to_string())?.ok_or_else(|| format!("{DESCRIPTION} does not list `{name}`"))?;
@@ -128,7 +142,7 @@ pub fn remove(o: &Options) -> Result<ExitCode, String> {
 }
 
 pub fn update(o: &Options) -> Result<ExitCode, String> {
-    let (text, manifest) = description()?;
+    let (text, manifest) = description(Path::new(HERE))?;
     if let Some(odd) = o.words.iter().find(|w| !manifest.dependencies.iter().any(|d| d.name == **w)) {
         let near = name::near(odd, manifest.dependencies.iter().map(|d| &d.name[..])).map_or(String::new(), |n| format!("; did you mean `{n}`?"));
         return Err(format!("{DESCRIPTION} does not list `{odd}`{near}"));

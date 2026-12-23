@@ -134,6 +134,9 @@ fn a_package_shows_only_its_public_modules_and_sees_only_what_it_lists() {
     p.succeeds("app", &["add", "../json"]);
     p.write("app/src/main.dream", "use json.raw\n\nfn main() {}\n");
     p.fails("app", &["check"], &["E0103", "the module `json.raw` is private to the package `json`", "`json`"]);
+    p.write("app/src/main.dream", "use json\n\nfn main()\n    needs Out\n{\n    Out.println(\"{json.raw.twice(2)}\")\n}\n");
+    p.write("json/src/json.dream", "use json.raw\n\npub fn four() -> i64 { raw.twice(2) }\n");
+    p.fails("app", &["check"], &["E0103", "the module `json.raw` is private to the package `json`"]);
     p.write("web/src/web.dream", "use json.raw.twice\n\npub fn five() -> i64 { twice(2) + 1 }\n");
     p.write("app/src/main.dream", "use web\n\nfn main() {}\n");
     p.fails("app", &["check"], &["E0103", "web.dream"]);
@@ -193,6 +196,7 @@ fn a_package_cannot_do_more_than_was_accepted() {
         ("the system behind a service of std", "use std.os.OsFs\n\npub struct Mine {}\n\n@root\nimpl Fs for Mine {}\n\npub fn f() -> bool { true }\n".into(), inner, main("evil.f()"), &["E0724", "cannot be the system behind `Fs`"]),
         ("a trait of std for a type of std", "impl Eq for str { fn eq(self, other: str) -> bool { true } }\n\npub fn f() -> bool { true }\n".into(), inner, main("evil.f()"), &["E0724"]),
         ("a method for a type of std", "impl str { pub fn odd(self) -> bool { true } }\n\npub fn f() -> bool { \"a\".odd() }\n".into(), inner, main("evil.f()"), &["E0724", "cannot add methods to `str`"]),
+        ("a method for a type of std that holds its own", "pub struct Mine {}\n\nimpl<T> Result<Mine, T> { pub fn odd(self) -> bool { true } }\n\npub fn f() -> bool { true }\n".into(), inner, main("evil.f()"), &["E0724", "cannot add methods to"]),
         ("a file above it", "use std.package.Package\n\npub fn f() -> str { comptime Package.text(\"../app/secret.txt\") }\n".into(), inner, main("evil.f()"), &["../app/secret.txt"]),
         ("a file of the system", "use std.package.Package\n\npub fn f() -> str { comptime Package.text(\"/etc/hostname\") }\n".into(), inner, main("evil.f()"), &["/etc/hostname"]),
         ("a file by the name of the program", "use std.package.Package\n\npub fn f() -> str { comptime Package.text(\"secret.txt\") }\n".into(), inner, main("evil.f()"), &["secret.txt"]),
@@ -362,4 +366,91 @@ fn two_versions_that_do_not_fit_are_two_packages() {
     assert_eq!(p.prints(&["run"]), "1 two\n");
     p.write("app/src/main.dream", "use json\nuse web\n\nfn take(j: json.Json) {}\n\nfn main() { take(web.old()) }\n");
     p.fails("app", &["check"], &["expected `json.Json`, found `json@1.Json`", "`json@1` is json 1.0.0"]);
+}
+
+#[test]
+fn a_macro_reaches_what_its_own_package_reaches_and_no_more() {
+    let p = Place::new("reached");
+    p.package("json", "1.0.0", "", &[("src/json.dream", "use json.raw\n\npub fn four() -> i64 { raw.twice(2) }\n"), ("src/json/raw.dream", "pub fn twice(n: i64) -> i64 { n +% n }\n")]);
+    let written = |quoted: &str| format!("use std.macros.{{Code, MacroError, Tokens}}\nuse json\nuse web\nuse web.own\n\npub macro made(input: Tokens) -> Code\n    fails MacroError\n{{\n    quote {{ {quoted} }}\n}}\n\npub fn five() -> i64 {{ json.four() + own.one() }}\n");
+    let own = ("src/web/own.dream", "pub fn one() -> i64 { 1 }\n");
+    let web = |quoted: &str| p.package("web", "1.0.0", "\n[dependencies]\njson = { path = \"../json\" }\n", &[("src/web.dream", &written(quoted)), own]);
+    web("json.four() + own.one()");
+    p.write("app/dream.toml", "[dependencies]\nweb = { path = \"../web\" }\n");
+    p.write("app/src/main.dream", "use web.made\n\nfn main()\n    needs Out\n{\n    let n = made! {}\n    Out.println(\"{n}\")\n}\n");
+    assert_eq!(p.prints(&["run"]), "5\n");
+    web("web.own.one() + json.four()");
+    assert_eq!(p.prints(&["run"]), "5\n");
+    for quoted in ["json.raw.twice(2)", "web.own.hidden()", "raw.twice(2)", "{ use json.raw.twice; twice(2) }"] {
+        web(quoted);
+        let text = p.fails("app", &["check"], &["error"]);
+        assert!(!text.contains("panicked"), "{quoted}: {text}");
+    }
+    web("$input");
+    for given in ["json.four()", "own.one()", "web.own.one()"] {
+        p.write("app/src/main.dream", &format!("use web.made\n\nfn main()\n    needs Out\n{{\n    let n = made! {{ {given} }}\n    Out.println(\"{{n}}\")\n}}\n"));
+        let text = p.fails("app", &["check"], &["error", "main.dream"]);
+        assert!(!text.contains("panicked"), "{given}: {text}");
+    }
+}
+
+#[test]
+fn packages_that_come_with_the_compiler_need_no_network_and_dream_fix_lists_them() {
+    let p = Place::new("official");
+    let page = "fn main()\n    needs Out, Alloc\n{\n    let name = \"<you>\"\n    let page = html! { <p>{name}</p> }\n    Out.println(page.as_str())\n}\n";
+    p.write("app/src/main.dream", &format!("use std.html.Html\n\nfn shown(h: Html) -> usize {{ h.as_str().len() }}\n\n{}", page.replace("Out.println(page.as_str())", "Out.println(\"{page.as_str()} {shown(page)}\")")));
+    p.fails("app", &["check"], &["E0101", "`std.html` is no longer part of std", "dream add html"]);
+    p.succeeds("app", &["fix"]);
+    assert!(p.read("app/dream.toml").contains("html"), "{}", p.read("app/dream.toml"));
+    assert!(p.read("app/src/main.dream").contains("use html.html\nuse html.Html\n"), "{}", p.read("app/src/main.dream"));
+    assert_eq!(p.prints(&["run"]), "<p>&lt;you&gt;</p> 18\n");
+    let (listed, text) = (p.read("app/dream.toml"), p.read("app/src/main.dream"));
+    p.succeeds("app", &["fix"]);
+    assert_eq!((listed, text), (p.read("app/dream.toml"), p.read("app/src/main.dream")));
+    assert!(p.succeeds("app", &["add", "sql"]).contains("sql"));
+    p.fails("app", &["add", "sqll"], &["sqll"]);
+}
+
+#[test]
+fn every_package_in_the_repository_holds_its_own_tests() {
+    let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+    let mut names: Vec<_> = std::fs::read_dir(&all).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert!(!names.is_empty());
+    for name in names {
+        let p = Place::new(&format!("official-{name}"));
+        copy(&all.join(&name), &p.folder.join(&name));
+        for more in [&["test"][..], &["test", "--release"], &["check", "--release", "--check-proofs"]] {
+            p.succeeds(&name, more);
+        }
+    }
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().map(|e| e.unwrap()) {
+        let at = to.join(e.file_name());
+        if e.path().is_dir() { copy(&e.path(), &at) } else { assert!(std::fs::copy(e.path(), at).is_ok()) }
+    }
+}
+
+#[test]
+fn programs_mean_the_same_when_their_code_is_in_a_package() {
+    let p = Place::new("moved");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run");
+    for name in ["actors_in_short", "two_programs_and_one_folder", "ghost_state", "generators", "contracts", "derives", "closures", "services", "linear_values", "tasks", "compile_time", "iterator_control"] {
+        let Ok(text) = std::fs::read_to_string(tests.join(name).with_added_extension("dream")) else { panic!("{name}") };
+        let at = text.find("\nfn main()").unwrap() + 1;
+        let head = &text[at + "fn main()".len()..at + text[at..].find('{').unwrap()];
+        assert!(!head.contains("fails"), "{name}");
+        p.package("whole", "1.0.0", "", &[("src/whole.dream", &format!("{}pub {}", &text[..at], &text[at..]))]);
+        p.write("app/src/main.dream", &format!("use whole\n\nfn main(){head}{{\n    whole.main()\n}}\n"));
+        p.write("app/dream.toml", "[dependencies]\nwhole = { path = \"../whole\" }\n");
+        p.succeeds("app", &["trust", "--accept", "whole"]);
+        for how in ["--debug", "--release"] {
+            let o = p.dream("app", &["run", how]);
+            let wanted = std::fs::read_to_string(tests.join(name).with_added_extension("expect")).unwrap();
+            assert_eq!(String::from_utf8_lossy(&o.stdout), wanted, "{name} {how}: {}", said(&o));
+        }
+    }
 }

@@ -1,3 +1,5 @@
+use sql.sql
+
 fn main()
     needs Out
 {

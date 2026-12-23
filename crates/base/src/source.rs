@@ -1,4 +1,5 @@
 
+use crate::Diag;
 use crate::package::Package;
 use crate::packages::Packages;
 use crate::symbol::Symbol;
@@ -103,6 +104,21 @@ impl SourceMap {
         self.files.push(SourceFile { path: crate::system::shown(path.as_ref()).into(), module: module.into(), text: text.into(), base });
         FileId(self.files.len() as u32 - 1)
     }
+    pub fn with_use(&self, d: Diag, path: &str) -> Diag {
+        let Some(file) = self.file_of(d.span.lo).filter(|_| !d.span.is_made()).map(|f| self.file(f)) else { return d };
+        let mut rest = file.text.trim_start();
+        while let Some(comment) = rest.strip_prefix("//") {
+            rest = comment.split_once('\n').map_or("", |c| c.1).trim_start();
+        }
+        if let Some((mark, below)) = rest.split_once('\n')
+            && mark.trim_end() == "@trusted"
+        {
+            rest = below.trim_start();
+        }
+        let at = self.unsettled(file.base + (file.text.len() - rest.len()) as u32);
+        let is_use = rest.starts_with("use ") || rest.starts_with("pub use ");
+        d.insert_before(Span::new(at, at + 1), format!("use {path}\n{}", if is_use { "" } else { "\n" }))
+    }
     pub fn writer(&self, position: u32) -> Option<FileId> {
         let mut at = position;
         while let Some(f) = self.fragment_of(at) {
@@ -113,6 +129,9 @@ impl SourceMap {
             };
         }
         self.file_of(at)
+    }
+    pub fn as_written(&self) -> SourceMap {
+        SourceMap { files: self.files.clone(), packages: self.packages.clone(), ..SourceMap::default() }
     }
     pub fn module_at(&self, position: u32) -> &str {
         self.file_of(position).map_or("", |f| &self.file(f).module)

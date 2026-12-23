@@ -1,0 +1,9 @@
+[[package]]
+name = "html"
+version = "0.1.0"
+from = { path = "../../../packages/html" }
+
+[[package]]
+name = "sql"
+version = "0.1.0"
+from = { path = "../../../packages/sql" }

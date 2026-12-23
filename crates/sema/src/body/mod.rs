@@ -613,7 +613,7 @@ impl<'a> Fcx<'a> {
             let (p, packages) = (&self.cx.p, &self.cx.sm.packages);
             let whole = |t: Ty| t.display(&|d| if d.is_none() { "start".into() } else { p.path(d) });
             d.msg = format!("expected `{}`, found `{}`", whole(w), whole(g));
-            let mut from = |t: Ty| {
+            let from = |t: Ty| {
                 let mut found = vec![];
                 t.any(&mut |t| {
                     found.extend(t.as_adt().and_then(|(a, _)| packages.member_of(&p.path(a))).map(|m| (m.global.clone(), m.title())));

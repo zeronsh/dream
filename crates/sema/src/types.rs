@@ -277,9 +277,10 @@ impl Cx<'_> {
         }
         self.note_def(first, n.module);
         let home = self.scopes[scope].module;
+        let writer = self.writer(home, first.sym);
         let mut cur = n.module;
         for (i, s) in segs.iter().enumerate().skip(1) {
-            let n = self.member(home, cur, s.name, diags)?;
+            let n = self.member(home, writer, cur, s.name, diags)?;
             if i + 1 == segs.len() || n.module.is_none() {
                 return Some((n, i));
             }
@@ -287,13 +288,22 @@ impl Cx<'_> {
         }
         None
     }
-    pub fn member(&self, home: DefId, module: DefId, name: ast::Ident, diags: &mut Vec<Diag>) -> Option<Names> {
+    pub fn member(&self, home: DefId, writer: DefId, module: DefId, name: ast::Ident, diags: &mut Vec<Diag>) -> Option<Names> {
         if self.asks(name) {
             self.offer(Place::Member, self.names_of(home, module, TY | VAL | MODULE | VARIANT));
         }
         let sc = &self.scopes[self.module_scope[&module]];
         let all = sc.names.get(&name.sym).copied().unwrap_or(Names::NONE);
-        let n = if home == module { all } else { all.only_exported() };
+        let mut n = if home == module { all } else { all.only_exported() };
+        if n.module.is_some()
+            && let Some(d) = self.hidden_module(writer, n.module, name)
+        {
+            n.module = DefId::NONE;
+            if n.is_empty() {
+                diags.push(d);
+                return None;
+            }
+        }
         if let Some(d) = self.internal_name(n, home, name) {
             diags.push(d);
             return None;

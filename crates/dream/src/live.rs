@@ -98,7 +98,7 @@ impl Check<'_> {
         let succeeded = !matches!(built, Built::Nothing);
         let sources = &state.loaded.sources;
         let diags = diagnostics::take_held().map_or(vec![], |h| h.0);
-        let real = SourceMap { files: sources.files.clone(), packages: sources.packages.clone(), ..SourceMap::default() };
+        let real = sources.as_written();
         self.reports.found(diags, &real, state.first_file, true);
         if let Some(read) = &state.read {
             self.color(state.checked.program(), state.checked.program().changeable.first, sources, read, |path| before.iter().find(|b| b.0 == path).map(|b| b.1.clone()));

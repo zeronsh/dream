@@ -727,8 +727,9 @@ impl Cx<'_> {
         let package = self.sm.packages.package_of(self.name(home).as_str())?;
         let is_own = |d: DefId| self.package_of(d) == home;
         let has_own = |t: Ty| t.any(&mut |t| matches!(t.kind(), TyKind::Adt(d, _) | TyKind::Service(d, _) if is_own(d)));
+        let owns = |t: Ty| t.as_adt().is_some_and(|(a, _)| is_own(a));
         let (what, note) = match i.of {
-            ImplOf::Inherent if i.ty.as_adt().is_some_and(|(a, _)| is_own(a)) => return None,
+            ImplOf::Inherent if owns(i.ty) || i.ty.as_adt().is_some_and(|(_, args)| !args.is_empty() && args.iter().all(|t| owns(*t))) => return None,
             ImplOf::Inherent => (format!("the package `{package}` cannot add methods to `{}`, which is not its own", self.show(i.ty)), "declare a trait with these methods in the package and implement that, or write functions"),
             ImplOf::Service(s, _) if !is_own(s) && self.p.services[&s].root_handler == Some(d) => {
                 (format!("the package `{package}` cannot be the system behind `{}`, which is not its own service", self.name(s)), "without `@root` it is a handler like any other, and who wants it writes `provide`")

@@ -1,11 +1,12 @@
+use html.html
+
 struct Point { x: u32 }
 
 fn main()
     needs Alloc
 {
     let p = Point { x: 1 }
-    let a = sql! {
-        SELECT a FROM b
-        WHERE c = {p}
+    let a = html! {
+        <p>{p}</p>
     }
 }

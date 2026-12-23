@@ -97,7 +97,8 @@ impl Cx<'_> {
     pub fn names_of(&self, home: DefId, module: DefId, ns: u8) -> Vec<Choice> {
         let names = &self.scopes[self.module_scope[&module]].names;
         let visible = |n: &Names| if home == module { *n } else { n.only_exported() };
-        names.iter().filter_map(|(k, n)| self.choice(home, *k, visible(n), ns, HERE)).collect()
+        let open = |n: Names| if n.module.is_some() && !self.sm.packages.sees(self.module_name_of(home), &self.p.path(n.module)) { Names { module: DefId::NONE, ..n } } else { n };
+        names.iter().filter_map(|(k, n)| self.choice(home, *k, open(visible(n)), ns, HERE)).collect()
     }
     pub fn root_modules(&self, home: DefId) -> Vec<Choice> {
         let known = |n: Symbol| match self.reach(home, n) {

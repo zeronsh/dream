@@ -1,0 +1,3 @@
+[dependencies]
+html = { path = "../../../packages/html" }
+sql = { path = "../../../packages/sql" }

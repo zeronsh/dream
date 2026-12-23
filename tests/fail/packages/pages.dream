@@ -1,3 +1,5 @@
+use html.html
+
 fn main()
     needs Alloc
 {

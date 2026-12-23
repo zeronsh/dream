@@ -552,6 +552,14 @@ impl<'a> Collector<'a> {
                 let at = if all.ty.is_some() { all.ty } else { all.val };
                 return Err(Some(if at.is_some() { d.label(cx.p.defs[at].span, "add `pub` here to use it from other modules") } else { d }));
             }
+            if path == "std"
+                && let Some((old, new)) = dream_base::packages::MOVED.iter().find(|m| m.0[4..] == *seg.sym.as_str())
+            {
+                let name = new.split('.').next().unwrap_or(new);
+                let whole = u.prefix[i - 1].span.to(seg.span);
+                let d = Diag::error("E0101", whole, format!("`{old}` is no longer part of std: it is the package `{name}`, which comes with the compiler")).note(format!("`dream add {name}` puts it into `dream.toml`, and its name is `{new}`"));
+                return Err(Some(if cx.sm.text(whole) == *old { d.replace(whole, *new) } else { d }));
+            }
             let mut c = Closest::new(seg.sym.as_str());
             cx.scopes[scope].names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));
             let d = Diag::error("E0101", seg.span, format!("module `{path}` has no `{}`", seg.sym));

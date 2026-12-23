@@ -7,7 +7,7 @@ use dream_package::resolve::Resolver;
 use dream_package::{Chosen, Content, DESCRIPTION, Graph, LOCK, Lock, Manifest};
 use std::path::{Path, PathBuf};
 
-pub static OFFICIAL: &[Official] = &[];
+include!(concat!(env!("OUT_DIR"), "/official.rs"));
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Access {

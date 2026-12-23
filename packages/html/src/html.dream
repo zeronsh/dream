@@ -1,5 +1,4 @@
 use std.fmt.{Debug, Display, Fmt}
-use std.intrinsics.{str_bytes, str_from_bytes}
 use std.macros.{Code, MacroError, Parser, Span, TokenKind, Tokens}
 use std.simd.scan
 
@@ -52,11 +51,11 @@ impl Html {
     pub fn escape(mut self, text: str)
         needs Alloc
     {
-        let bytes = str_bytes(text)
+        let bytes = text.bytes()
         var from = 0usize
         loop {
             let end = next_special(bytes, from)
-            self.text.push_str(str_from_bytes(bytes[from..end]))
+            self.text.push_str(text[from..end])
             if end == bytes.len { return }
             self.text.push_str(match bytes[end] {
                 b'&' => "&amp;"

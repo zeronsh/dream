@@ -242,7 +242,8 @@ fn macro_calls(n: usize) -> Files {
     main_of(before, &("    var x = seed\n".to_string() + &many(n, |i| format!("    x = double! {{ x +% {i} }}\n")) + "    Out.println(\"{x}\")\n"))
 }
 fn one_large_macro_call(n: usize) -> Files {
-    main_of("use std.html.html\n", &format!("    provide Alloc = Arena(1.mib)\n    let page = html! {{ <ul> {} </ul> }}\n    Out.println(page.text)\n", many(n, |i| format!("<li>{{seed}} {i}</li> "))))
+    let main = main_of("use html.html\n", &format!("    provide Alloc = Arena(1.mib)\n    let page = html! {{ <ul> {} </ul> }}\n    Out.println(page.text)\n", many(n, |i| format!("<li>{{seed}} {i}</li> "))));
+    [main, vec![("dream.toml".into(), "[dependencies]\nhtml = \"0.1.0\"\n".into())]].concat()
 }
 fn tests(n: usize) -> Files {
     main_of(&many(n, |i| format!("test \"case {i}\" {{ expect {i} + 1 == {} }}\n", i + 1)), "    Out.println(\"{seed}\")\n")

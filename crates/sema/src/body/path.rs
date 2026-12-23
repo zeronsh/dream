@@ -61,12 +61,22 @@ impl<'a> Fcx<'a> {
             ast::ExprKind::Field(b, name) => match self.static_base(b)? {
                 Base::Module(m) => {
                     let home = self.cx.scopes[self.scope].module;
-                    let n = self.cx.member(home, m, name, &mut vec![])?;
+                    let n = self.cx.member(home, self.writer(b), m, name, &mut vec![])?;
                     if n.module.is_some() && n.ty.is_none() && n.val.is_none() { Some(Base::Module(n.module)) } else if n.ty.is_some() { Some(self.def_base(n.ty, &[], self.ast.exprs[e].span)) } else { None }
                 }
                 _ => None,
             },
             _ => None,
+        }
+    }
+    fn writer(&self, mut e: ast::ExprId) -> DefId {
+        let home = self.cx.scopes[self.scope].module;
+        loop {
+            match self.ast.exprs[e].kind {
+                ast::ExprKind::Field(b, _) => e = b,
+                ast::ExprKind::Path(p) => return self.ast.segs[p.segs].first().map_or(home, |s| self.cx.writer(home, s.name.sym)),
+                _ => return home,
+            }
         }
     }
     fn service_path(&mut self, env: TyEnv, p: ast::Path) -> Ty {
@@ -195,7 +205,7 @@ impl<'a> Fcx<'a> {
     }
     pub fn module_value(&mut self, m: DefId, name: ast::Ident) -> Value {
         let home = self.cx.scopes[self.scope].module;
-        match self.cx.member(home, m, name, &mut self.diags) {
+        match self.cx.member(home, home, m, name, &mut self.diags) {
             Some(n) => match self.names_value(n) {
                 Some(v) => v,
                 None => {

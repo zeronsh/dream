@@ -1,8 +1,0 @@
-error[E0240]: `Point` does not implement `Markup`
- --> tests/fail/html_values.dream:8:13
-  |
-8 |         <p>{p}</p>
-  |             ^
-  = write `impl Markup for Point`
-
-1 error; `dream explain E0240` tells more
