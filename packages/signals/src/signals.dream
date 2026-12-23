@@ -451,6 +451,8 @@ impl Base {
             let known = self.at<Link>(first).peek()
             if known.target == me && known.stamp == stamp { return }
         }
+        let (from, to) = (self.scope_of(slot), self.scope_of(me))
+        if self.at<Scope>(to).peek().flags & ENDED != 0 { return }
         var link = core.peek().links
         if link != 0 { core.place().links = self.word(link).load() } else { link = self.more_links() }
         self.at<Link>(link).store(Link { next: first, before: slot, source, target: me, after: next, stamp })
@@ -458,7 +460,6 @@ impl Base {
         self.word(slot).store(link | head & HELD)
         if last != 0 { self.at<Link>(last).place().after = link } else { comp.place().deps = link }
         comp.place().last = link
-        let (from, to) = (self.scope_of(slot), self.scope_of(me))
         if from != to { self.at<Scope>(from).place().outside += 1 }
     }
     @inline
@@ -1509,13 +1510,12 @@ impl<W> Graph<W> {
         var me = base.at<Scope>(scope).peek().comps
         while me != 0 {
             let comp = base.at<Comp>(me)
-            if comp.peek().flags & EFFECT != 0 {
-                base.no_wait(me)
-                let deps = comp.peek().deps
-                comp.place().deps = 0
-                comp.place().last = 0
-                base.cut(me, deps)
-            }
+            let flags = comp.peek().flags
+            if flags & EFFECT != 0 { base.no_wait(me) } else if flags & EMPTY == 0 { comp.place().flags = flags & ~STATE }
+            let deps = comp.peek().deps
+            comp.place().deps = 0
+            comp.place().last = 0
+            base.cut(me, deps)
             me = comp.peek().next
         }
         var bound = base.at<Scope>(scope).peek().bindings
@@ -1561,4 +1561,242 @@ impl<W> Graph<W> {
         }
         base.give(scope, first)
     }
+}
+
+struct Shown { reads: Vec<Read<i64>> = [], signals: Vec<Signal<i64>> = [], sum: i64 = 0 }
+struct Showing
+impl Port<Shown, i64> for Showing {
+    fn put(mut world: Shown, _target: u32, value: i64) { world.sum +%= value }
+}
+
+fn follows(base: Base, head: u32, tagged: u32) -> bool {
+    var at = base.word(head).load() & ~HELD
+    while at != 0 {
+        if at == tagged { return true }
+        at = base.word(at & ~KIND).load()
+    }
+    false
+}
+fn found(mut scopes: Vec<u32>, at: u32)
+    needs Alloc
+{
+    if !scopes.contains(at) { scopes.push(at) }
+}
+fn read_from(mut outside: Vec<u32>, mut scopes: Vec<u32>, base: Base, source: u32, by: u32)
+    needs Alloc
+{
+    let from = base.scope_of(source)
+    if from == by { return }
+    outside.push(from)
+    found(mut scopes, from)
+}
+fn height(mut heights: Vec<(u32, usize)>, base: Base, node: u32) -> usize
+    needs Alloc
+{
+    if heights.iter().find(|x| x.0 == node) is Some(known) {
+        expect known.1 != 0
+        return known.1
+    }
+    let at = heights.len
+    heights.push((node, 0))
+    var most = 0usize
+    var link = base.at<Comp>(node).peek().deps
+    while link != 0 {
+        let source = base.at<Link>(link).peek().source
+        if source & MEMO != 0 { most = max(most, height(mut heights, base, source & ~MEMO)) }
+        link = base.at<Link>(link).peek().after
+    }
+    heights[at].1 = most + 1
+    most + 1
+}
+fn node_agrees(mut heights: Vec<(u32, usize)>, mut outside: Vec<u32>, mut scopes: Vec<u32>, base: Base, me: u32, scope: u32) -> usize
+    needs Alloc
+{
+    let comp = base.at<Comp>(me).load()
+    expect base.scope_of(me) == scope
+    expect comp.flags & (RUNNING | QUEUED) == 0
+    if comp.flags & EFFECT != 0 { expect comp.flags & STATE == 0 || has_ended(base, scope) }
+    expect comp.deps == 0 || !has_ended(base, scope)
+    let _ = height(mut heights, base, me)
+    var (link, links) = (comp.deps, 0usize)
+    while link != 0 {
+        let edge = base.at<Link>(link).load()
+        let source = edge.source & ~MEMO
+        expect edge.target == me
+        expect base.word(edge.before).load() & ~HELD == link
+        expect follows(base, source, link)
+        if edge.source & MEMO != 0 && comp.flags & STATE == 0 { expect base.at<Comp>(source).peek().flags & STATE == 0 }
+        readers_agree(base, source)
+        read_from(mut outside, mut scopes, base, source, scope)
+        links += 1
+        link = edge.after
+    }
+    if comp.flags & EFFECT == 0 { readers_agree(base, me) }
+    links
+}
+fn readers_agree(base: Base, source: u32) {
+    var (at, before) = (base.word(source).load() & ~HELD, source)
+    while at != 0 {
+        match at & KIND {
+            LINK => {
+                let edge = base.at<Link>(at).peek()
+                expect edge.source & ~MEMO == source
+                expect edge.before == before
+                var own = base.at<Comp>(edge.target).peek().deps
+                while own != at && own != 0 { own = base.at<Link>(own).peek().after }
+                expect own == at
+            }
+            FAR => {
+                let binding = base.at<FarBinding>(at & ~KIND).peek()
+                expect binding.source == source
+                expect binding.before == before
+                expect base.at<Scope>(base.scope_of(at & ~KIND)).peek().flags & ENDED == 0
+            }
+            _ => {}
+        }
+        before = at & ~KIND
+        at = base.word(before).load()
+    }
+}
+fn children_agree(mut scopes: Vec<u32>, base: Base, at: u32)
+    needs Alloc
+{
+    var (child, before) = (base.at<Scope>(at).peek().child, 0u32)
+    while child != 0 {
+        let inner = base.at<Scope>(child).load()
+        expect inner.parent == at && inner.before == before && inner.flags & ENDED == 0
+        found(mut scopes, child)
+        (child, before) = (inner.after, child)
+    }
+}
+fn bindings_agree(mut outside: Vec<u32>, mut scopes: Vec<u32>, base: Base, at: u32)
+    needs Alloc
+{
+    var bound = base.at<Scope>(at).peek().bindings
+    while bound != 0 {
+        let binding = base.at<FarBinding>(bound).load()
+        expect follows(base, binding.source, bound | FAR)
+        readers_agree(base, binding.source)
+        read_from(mut outside, mut scopes, base, binding.source, at)
+        bound = binding.after
+    }
+}
+fn nodes_agree(mut heights: Vec<(u32, usize)>, mut outside: Vec<u32>, mut scopes: Vec<u32>, base: Base, at: u32) -> usize
+    needs Alloc
+{
+    var (me, links) = (base.at<Scope>(at).peek().comps, 0usize)
+    while me != 0 {
+        links += node_agrees(mut heights, mut outside, mut scopes, base, me, at)
+        me = base.at<Comp>(me).peek().next
+    }
+    links
+}
+fn lives_or_is_read(base: Base, at: u32) {
+    let scope = base.at<Scope>(at).load()
+    expect base.scope_of(at) == at
+    expect scope.flags & BURIED == 0
+    expect scope.flags & ENDED == 0 || scope.outside > 0 && scope.child == 0 && scope.bindings == 0
+}
+fn outside_of(base: Base, scope: u32) -> u32 { base.at<Scope>(scope).peek().outside }
+fn has_ended(base: Base, scope: u32) -> bool { base.at<Scope>(scope).peek().flags & ENDED != 0 }
+fn all_agrees(base: Base) -> (usize, usize)
+    needs Alloc
+{
+    let root = base.hot().peek().root
+    expect base.hot().peek().grave == 0 && base.hot().peek().bound_len == 0 && base.hot().peek().running == 0
+    var (heights, outside, scopes): (Vec<(u32, usize)>, Vec<u32>, Vec<u32>) = ([], [], [root])
+    var (links, i) = (0usize, 0usize)
+    while i < scopes.len {
+        let at = scopes[i]
+        lives_or_is_read(base, at)
+        children_agree(mut scopes, base, at)
+        links += nodes_agree(mut heights, mut outside, mut scopes, base, at)
+        bindings_agree(mut outside, mut scopes, base, at)
+        i += 1
+    }
+    for at in scopes { expect outside_of(base, at) == outside.iter().filter(|x| x == at).count() as u32 }
+    (links, scopes.iter().filter(|at| has_ended(base, at)).count())
+}
+
+fn next_of(mut seed: u64, n: usize) -> usize {
+    seed = seed *% 6364136223846793005 +% 1442695040888963407
+    ((seed >> 33) % max(n, 1) as u64) as usize
+}
+fn sketch(mut g: Graph<Shown>, seed: u64, depth: usize, above: [Read<i64>])
+    needs Alloc
+{
+    var seed = seed
+    var known = above.to_vec()
+    for _ in 0..1 + next_of(mut seed, 7) {
+        let (a, b) = (known[next_of(mut seed, known.len)], known[next_of(mut seed, known.len)])
+        match next_of(mut seed, 7) {
+            0 => {
+                let s = g.signal(next_of(mut seed, 5) as i64)
+                g.world.signals.push(s)
+                known.push(s.read())
+            }
+            1 | 2 => {
+                let m = g.memo(move |g| if g.get(a) % 2 == 0 { g.get(b) + 1 } else { g.get(a) / 2 }).read()
+                g.world.reads.push(m)
+                known.push(m)
+            }
+            3 => {
+                let text = g.memo(move |g| "{g.get(a)} and {g.get(b)}".to_string())
+                known.push(g.memo(move |g| g.get(text).len as i64).read())
+            }
+            4 => g.bind(Showing {}, a, 0)
+            5 => {
+                let start = seed as usize
+                g.effect(move |mut g| {
+                    let turn = g.get(a) as usize
+                    if g.world.reads.len == 0 { return }
+                    let other = g.world.reads[(start +% turn) % g.world.reads.len]
+                    if g.holds(other) { let _ = g.get(other) }
+                })
+            }
+            _ => if depth > 0 {
+                let start = seed
+                let inner = known.clone()
+                g.effect(move |mut g| {
+                    let turn = g.get(a) as u64
+                    sketch(mut g, start +% turn *% 7919, depth - 1, inner)
+                })
+            }
+        }
+    }
+}
+
+test "the edges of a graph agree at both ends, count their readers, lead to nothing dead and never in a circle" {
+    var (links, left) = (0usize, 0usize)
+    for start in 1..300 {
+        provide Alloc = Heap {}
+        var seed = start as u64
+        var g = Graph.with_room(Shown {}, 1.mib)
+        let roots = [g.signal(1i64), g.signal(2i64), g.signal(3i64)]
+        let reads = roots.iter().map(|s| s.read()).collect()
+        var areas: Vec<Area> = []
+        for _ in 0..40 {
+            match next_of(mut seed, 4) {
+                0 => {
+                    let own = seed
+                    let (area, _) = g.scope(|mut g| sketch(mut g, own, 3, reads))
+                    areas.push(area)
+                }
+                1 => if areas.len > 0 { g.dispose(areas.swap_remove(next_of(mut seed, areas.len))) }
+                _ => {
+                    for _ in 0..1 + next_of(mut seed, 3) {
+                        let value = next_of(mut seed, 5) as i64
+                        let i = next_of(mut seed, g.world.signals.len + 3)
+                        if i < 3 { g.set(roots[i], value) } else if g.holds(g.world.signals[i - 3]) { g.set(g.world.signals[i - 3], value) }
+                    }
+                }
+            }
+            g.settle()
+            let (more, dead) = all_agrees(g.base)
+            links += more
+            left += dead
+        }
+        for area in areas { g.dispose(area) }
+    }
+    expect links > 100000 && left > 100
 }

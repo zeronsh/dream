@@ -127,7 +127,7 @@ test "a value of a closed scope goes with its last reader" {
             g.set(turn, step)
             g.settle()
         }
-        expect said(mut g) == ["0 true 2 1 held", "1 true 4 2 held", "2 true 4 2 held", "3 true 4 2 held", "4 true 4 2 held"]
+        expect said(mut g) == ["0 true 2 1 held", "1 true 2 2 held", "2 true 2 2 held", "3 true 2 2 held", "4 true 2 2 held"]
         g.dispose(page)
         expect g.granules_in_use() == empty
         g.set(turn, 0)
@@ -277,4 +277,35 @@ test "a gate does what a memo and an effect do" {
         expect a == b
     }
     expect built > 10000
+}
+
+test "what is computed ends with its scope, and whoever read it is not told again" {
+    provide Alloc = Heap {}
+    var g = Graph.new(Log {})
+    let (on, turn) = (g.signal(true), g.signal(0u32))
+    let (outer, (early, late)) = g.scope(|mut g| {
+        let b = g.signal(5i64)
+        let (_, both) = g.scope(|mut g| (
+            g.memo(move |g| if g.get(on) { 1i64 } else { g.get(b) }),
+            g.memo(move |g| if g.get(on) { 2i64 } else { 3i64 })
+        ))
+        both
+    })
+    g.effect(move |mut g| {
+        let line = "{g.get(turn)} {g.get(early)}".to_string()
+        g.world.lines.push(move line)
+    })
+    g.settle()
+    g.dispose(outer)
+    expect !g.holds(early) && g.get(late) == 2
+    g.effect(move |mut g| {
+        let line = "late {g.get(late)}".to_string()
+        g.world.lines.push(move line)
+    })
+    g.set(on, false)
+    g.settle()
+    expect said(mut g) == ["0 1", "late 2"]
+    g.set(turn, 1)
+    g.settle()
+    expect said(mut g) == ["1 1"]
 }

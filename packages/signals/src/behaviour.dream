@@ -188,7 +188,7 @@ test "a binding of a scope that ended puts nothing" {
     expect !g.lives(area) && g.get(s) == 2
     g.set(s, 3)
     g.settle()
-    expect g.world.nodes == [2, 20, 30]
+    expect g.world.nodes == [2, 20, 20]
 }
 
 struct Counted
