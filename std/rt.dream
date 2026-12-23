@@ -648,6 +648,7 @@ test "bytes of the system become text" {
             for n in 1..=4usize {
                 let text = whole_text(near[..n]).bytes()
                 assert text.is_utf8() && (text == near[..n]) == near[..n].is_utf8()
+                if !near[..n].is_utf8() { unmap_memory(slice_ptr(text).address(), n * 3) }
             }
         }
     }
