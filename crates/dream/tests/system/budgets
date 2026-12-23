@@ -1,16 +1,16 @@
 hello 290 arch_prctl exit_group getrlimit sigaction*4 sigaltstack write
-open_close 138 close openat
-stat 238 newfstatat
-stat_missing 47 newfstatat
+open_close 113 close openat
+stat 210 newfstatat
+stat_missing 45 faccessat2
 stat_open 53 fstat
 read_at_64 51 pread
-load_small 532 close fstat openat read
-save_small 184 close openat write
+load_small 510 close fstat openat read
+save_small 163 close openat write
 cat 678 close fstat openat read write
-copy_small 560 close*2 copy_file_range fstat*2 openat*2
-create_remove 224 close openat unlink
-rename 352 rename*2
-folder 196 mkdir rmdir
+copy_small 400 close*2 copy_file_range fstat*2 openat*2
+create_remove 180 close openat unlink
+rename 265 rename*2
+folder 150 mkdir rmdir
 list 20600 close getdents openat
 walk 7300 close*4 getdents*4 openat*4
 now 200

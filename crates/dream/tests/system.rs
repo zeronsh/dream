@@ -112,6 +112,7 @@ const NAMES: &[(i64, &str)] = &[
     (318, "getrandom"),
     (326, "copy_file_range"),
     (332, "statx"),
+    (439, "faccessat2"),
     (425, "ring_setup"),
     (426, "ring_enter"),
 ];

@@ -1,4 +1,4 @@
-use std.os.OsFs
+use std.os.{File, IoError, OsFs}
 use std.process.OsProc
 use std.task.TaskIo
 use std.time.{millis, seconds}
@@ -218,6 +218,97 @@ test "copies are whole, keep the mode and never empty their source" {
             expect Fs.load(to)? == Fs.load("/proc/version")?
         }
     })?
+}
+
+test "what is left of a file goes into another" {
+    provide Fs = OsFs {}
+    Fs.with_temporary_dir(|root| {
+        let (from, to) = ("{root}/from", "{root}/to")
+        let bytes = bytes_of(300001)
+        Fs.save(from, bytes)?
+        let source = Fs.open(from)?
+        defer Fs.close(move source)
+        let target = Fs.open(to, Write)?
+        defer Fs.close(move target)
+        expect Fs.pour(source, target, 0)? == 0
+        expect Fs.pour(source, target, 1000)? == 1000
+        expect Fs.load(to)? == bytes[..1000].to_vec()
+        Fs.seek(source, 100000)?
+        expect Fs.pour(source, target)? == 200001 && Fs.pour(source, target)? == 0
+        let all = Fs.load(to)?
+        expect all.len == 201001 && all[1000..] == bytes[100000..]
+        let end = Fs.open(to, Append)?
+        defer Fs.close(move end)
+        Fs.seek(source, 300000)?
+        expect Fs.pour(source, end)? == 1
+        expect Fs.load(to)?.len == 201002
+        let reader = Fs.open(to)?
+        defer Fs.close(move reader)
+        expect try Fs.pour(source, reader, 0) is Ok(0)
+        Fs.seek(source, 0)?
+        expect try Fs.pour(source, reader) is Err(_)
+        if Fs.exists("/proc/version") {
+            let source = Fs.open("/proc/version")?
+            defer Fs.close(move source)
+            let before = Fs.load(to)?.len
+            let n = Fs.pour(source, end)?
+            expect n > 0 && Fs.load(to)?[before..] == Fs.load("/proc/version")?
+        }
+    })?
+}
+
+fn pour_through(from: File, to: File, children: u32) -> u64
+    needs Alloc, Fs, Proc, Io
+    fails IoError
+{
+    var child = Proc.start(["cat"], input: Piped, out: Piped)?
+    let out = child.take_out()
+    defer Fs.close(move out)
+    let done = try Io.both(
+        || {
+            let input = child.take_input()
+            let n = try Fs.pour(from, input)
+            Fs.close(move input)
+            n?
+        },
+        || if children > 1 {
+            pour_through(out, to, children - 1)?
+        } else {
+            Fs.pour(out, to)?
+        }
+    )
+    Proc.wait(move child)?
+    let (given, taken) = done?
+    expect given == taken
+    taken
+}
+
+fn pour_through_children()
+    needs Alloc, Fs, Proc, Io
+    fails IoError
+{
+    let bytes = bytes_of(300001)
+    Fs.with_temporary_dir(|root| {
+        Fs.save("{root}/from", bytes)?
+        let source = Fs.open("{root}/from")?
+        defer Fs.close(move source)
+        let target = Fs.open("{root}/to", Write)?
+        defer Fs.close(move target)
+        expect pour_through(source, target, 3)? == 300001
+        expect Fs.load("{root}/to")? == bytes
+    })?
+}
+
+test "files are poured through children" {
+    if on_windows() { return }
+    provide Fs = OsFs {}
+    provide Proc = OsProc {}
+    {
+        provide Io = TaskIo.new()
+        pour_through_children()?
+    }
+    provide Io = TaskIo.on_epoll()
+    pour_through_children()?
 }
 
 test "attributes of files" {

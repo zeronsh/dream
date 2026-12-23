@@ -64,6 +64,9 @@ pub const REMOVE_INSIDE: u32 = 86
 pub const OPEN_FOLDER_INSIDE: u32 = 87
 pub const CALL: u32 = 88
 
+pub const AMONG_FILES: u32 = 0
+pub const OUT_OF_A_FILE: u32 = 1
+
 pub const HERE: i32 = -100
 pub const HERE_AS_LENGTH: usize = 0xffff_ff9c
 pub const AT_ITS_PLACE: usize = 0xffff_ffff_ffff_ffff
@@ -328,7 +331,7 @@ impl Request {
             TARGET_OF_LINK => return sys.target_of_link(self.at, self.extra, self.len)
             MAKE_LINK => return sys.make_link(self.at, self.extra)
             MAKE_NAME => return sys.make_name(self.at, self.extra)
-            COPY => return sys.copy_between(fd, self.extra, self.len)
+            COPY => return sys.copy_between(fd, self.extra, self.len, self.hint)
             _ => panic("an operation without a system call")
         }
         if !self.then_sync || written < 0 { return written }

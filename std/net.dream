@@ -297,6 +297,7 @@ fn send_by_reading(socket: Socket, file: File, from: u64, len: u64) -> u64
     ensures result <= len
 {
     var block: Space<u8, 65536> = Space.new()
+    if !Fs.only_fills() { block.spare().fill(0) }
     var sent = 0u64
     while sent < len
         invariant sent <= len

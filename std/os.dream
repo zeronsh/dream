@@ -9,10 +9,10 @@ use std.path.{file_name, join, parent}
 use std.rand.Random
 use std.ring.{
     ALLOCATE, AT_ITS_PLACE, A_FOLDER, CREATE_FOLDER, CUT, DESCRIBE, DESCRIBE_LINK, HERE, CLONE,
-    COPY, HERE_AS_LENGTH, LIST, LIST_ATTRIBUTES, LONGEST, MAKE_HOLE, MAKE_LINK, MAKE_NAME,
-    MOVE_TO_FREE, ONLY_DATA, OPEN, OPEN_FOLDER_INSIDE, OPEN_NAMELESS, READ, READ_ATTRIBUTE,
-    REAL_PATH, REMOVE, REMOVE_ATTRIBUTE, REMOVE_INSIDE, RENAME, Request, SET_MODE, SET_OWNER,
-    SET_TIMES, SPACE, SYNC, TARGET_OF_LINK, WRITE, WRITE_ATTRIBUTE, WRITE_PARTS
+    AMONG_FILES, COPY, HERE_AS_LENGTH, OUT_OF_A_FILE, LIST, LIST_ATTRIBUTES, LONGEST, MAKE_HOLE,
+    MAKE_LINK, MAKE_NAME, MOVE_TO_FREE, ONLY_DATA, OPEN, OPEN_FOLDER_INSIDE, OPEN_NAMELESS, READ,
+    READ_ATTRIBUTE, REAL_PATH, REMOVE, REMOVE_ATTRIBUTE, REMOVE_INSIDE, RENAME, Request, SET_MODE,
+    SET_OWNER, SET_TIMES, SPACE, SYNC, TARGET_OF_LINK, WRITE, WRITE_ATTRIBUTE, WRITE_PARTS
 }
 use std.process.{OsProc, no_shell}
 use std.rt.{blamed, c_str, env_block, keep_blame, map_memory, text_of_system, unmap_memory}
@@ -801,12 +801,12 @@ pub service Fs {
         defer Fs.close(move source)
         let target = Fs.open(to, Write)?
         defer Fs.close(move target)
-        var block: Blank<u8, 65536> = Blank.new()
-        loop {
-            let n = Fs.read(source, mut block.spare())?
-            if n == 0 { break }
-            Fs.write_all(target, block.filled(n))?
-        }
+        Fs.pour(source, target)?
+    }
+    fn pour(from: File, to: File, most: u64 = u64.MAX) -> u64
+        fails IoError
+    {
+        pour_in_blocks(from, to, most)?
     }
     fn create_dirs(path: str)
         fails IoError
@@ -1364,35 +1364,74 @@ fn pour_in_large_blocks(source: File, target: File) -> u64
     }
 }
 
-fn pour(source: File, target: File, size: u64) -> u64
+fn read_at_most(source: File, most: u64, mut room: [u8]) -> usize
+    needs Fs
     fails IoError
 {
-    const AT_ONCE: usize = 0x4000_0000
-    provide Fs = OsFs {}
+    Fs.read(source, mut room[..min(most, room.len as u64) as usize])?
+}
+
+fn pour_in_blocks(source: File, target: File, most: u64) -> u64
+    needs Fs
+    fails IoError
+{
+    var block: Blank<u8, 65536> = Blank.new()
+    if !Fs.only_fills() { block.spare().fill(0) }
     var copied = 0u64
-    loop {
+    while copied < most {
+        let n = read_at_most(source, most - copied, mut block.spare())?
+        if n == 0 { break }
+        Fs.write_all(target, block.filled(n))?
+        copied += n as u64
+    }
+    copied
+}
+
+fn is_regular(file: File) -> bool {
+    provide Fs = OsFs {}
+    match try Fs.info_of(file) {
+        Ok(info) => info.kind is Regular
+        Err(_) => false
+    }
+}
+
+fn way_after(way: u32, source: File, target: File) -> Option<u32> {
+    if on_macos() || on_windows() || way == OUT_OF_A_FILE { return None }
+    if works_alone() || is_regular(source) && is_regular(target) {
+        Some(OUT_OF_A_FILE)
+    } else {
+        None
+    }
+}
+
+fn pour(source: File, target: File, most: u64, is_whole: bool) -> u64
+    fails IoError
+{
+    const AT_ONCE: u64 = 0x4000_0000
+    var way = if on_macos() && !is_whole { None } else { Some(AMONG_FILES) }
+    var copied = 0u64
+    while way is Some(hint) {
+        if copied == most { return copied }
         let done = attempt(Request {
             code: COPY,
             fd: source.fd,
             extra: target.fd as usize,
-            len: AT_ONCE
+            len: min(most - copied, AT_ONCE) as usize,
+            hint
         })
         if done == 0 && (copied > 0 || on_macos()) { return copied }
-        if done <= 0 {
+        if done > 0 {
+            copied += done as u64
+        } else {
             if done < 0 && !sys.cannot_copy_between(done) { check(done)? }
-            break
+            way = way_after(hint, source, target)
         }
-        copied += done as u64
-        if copied == size { return copied }
     }
-    if on_windows() && size > LARGE { return copied + pour_in_large_blocks(source, target)? }
-    var block: Blank<u8, 65536> = Blank.new()
-    loop {
-        let n = Fs.read(source, mut block.spare())?
-        if n == 0 { return copied }
-        Fs.write_all(target, block.filled(n))?
-        copied += n as u64
+    if on_windows() && is_whole && most > LARGE {
+        return copied + pour_in_large_blocks(source, target)?
     }
+    provide Fs = OsFs {}
+    copied + pour_in_blocks(source, target, most - copied)?
 }
 
 @root
@@ -1678,7 +1717,8 @@ impl Fs for OsFs {
         if before.is_same_file(about) { return }
         let had = if before.kind is Regular { before.size } else { 0 }
         if on_macos() && had > 0 { self.cut(target, 0)? }
-        let copied = match try pour(source, target, about.size) {
+        let most = if about.size == 0 { u64.MAX } else { about.size }
+        let copied = match try pour(source, target, most, true) {
             Ok(n) => n
             Err(e) => {
                 if had > 0 { let _ = try self.cut(target, 0) }
@@ -1686,6 +1726,11 @@ impl Fs for OsFs {
             }
         }
         if !on_macos() && had > copied { self.cut(target, copied)? }
+    }
+    fn pour(self, from: File, to: File, most: u64) -> u64
+        fails IoError
+    {
+        pour(from, to, most, false)?
     }
     fn remove_all_raw(self, path: [u8])
         needs Alloc
@@ -1761,6 +1806,9 @@ impl Fs for OsFs {
     }
     fn exists(self, path: str) -> bool {
         let buffer = SystemPath.of(path.bytes()) else { return false }
+        if works_alone() {
+            if sys.is_there(buffer.address()) is Some(answer) { return answer }
+        }
         var stat: Blank<u64, 18> = Blank.new()
         attempt(Request {
             code: DESCRIBE,

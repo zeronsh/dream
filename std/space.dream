@@ -11,6 +11,30 @@ pub struct SystemPath {
     space: Space<u8, LONGEST_PATH>
 }
 
+const LOW: u64 = 0x0101_0101_0101_0101
+const HIGH: u64 = 0x8080_8080_8080_8080
+
+@inline
+fn has_zero(text: [u8]) -> bool {
+    let n = text.len
+    if n >= 32 {
+        let none: Simd<u8, 32> = Simd.splat(0)
+        var found = Simd.load(text[n - 32..]).lanes_eq(none)
+        for at in (0..n - 32).step_by(32) { found = found | Simd.load(text[at..]).lanes_eq(none) }
+        return found.any()
+    }
+    if n >= 16 {
+        let none: Simd<u8, 16> = Simd.splat(0)
+        return (Simd.load(text).lanes_eq(none) | Simd.load(text[n - 16..]).lanes_eq(none)).any()
+    }
+    if n >= 8 {
+        let (first, last) = (text.read<u64>(0), text.read<u64>(n - 8))
+        return ((first -% LOW) & ~first | (last -% LOW) & ~last) & HIGH != 0
+    }
+    for b in text { if b == 0 { return true } }
+    false
+}
+
 @cold
 @noinline
 fn refused(path: [u8]) -> IoError {
@@ -24,7 +48,7 @@ impl SystemPath {
     pub fn of(path: [u8]) -> SystemPath
         fails IoError
     {
-        if path.len >= LONGEST_PATH || path.contains(0) { fail refused(path) }
+        if path.len >= LONGEST_PATH || has_zero(path) { fail refused(path) }
         var p = SystemPath { space: Space.new() }
         let start = p.space.start()
         start.copy_from(slice_ptr(path), path.len)
@@ -43,7 +67,7 @@ impl SystemPath {
     {
         if first.len >= LONGEST_PATH || between.len >= LONGEST_PATH - first.len { fail BadPath }
         let len = first.len + between.len
-        if last.len >= LONGEST_PATH - len || first.contains(0) || last.contains(0) { fail BadPath }
+        if last.len >= LONGEST_PATH - len || has_zero(first) || has_zero(last) { fail BadPath }
         var p = SystemPath { space: Space.new() }
         let start = p.space.start()
         start.copy_from(slice_ptr(first), first.len)
@@ -80,4 +104,18 @@ test "a path has to leave room for its end" {
     expect try SystemPath.inside(long[1..], b"b") is Err(BadPath)
     long.push(b'a')
     expect try SystemPath.of(long) is Err(BadPath)
+}
+
+test "a zero is found wherever it stands in a path" {
+    var path: Vec<u8> = []
+    for len in 1..100usize {
+        path.push(b'a')
+        expect try SystemPath.of(path) is Ok(_)
+        for at in 0..len {
+            path[at] = 0
+            expect try SystemPath.of(path) is Err(BadPath)
+            expect try SystemPath.joined(path[..at], path[at..]) is Err(BadPath)
+            path[at] = b'a'
+        }
+    }
 }

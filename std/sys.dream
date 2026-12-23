@@ -1247,6 +1247,16 @@ pub fn describe_path(path: usize, into: usize) -> isize {
     }
 }
 
+@inline
+pub fn is_there(path: usize) -> Option<bool> {
+    if on_windows() || on_macos() { return None }
+    match linux(439, HERE, path, 0, 0x200, 0, 0) {
+        0 => Some(true)
+        -2 | -20 => Some(false)
+        _ => None
+    }
+}
+
 fn is_folder(path: usize) -> bool {
     var stat = [0u64; 18]
     let into = addr_of_mut(mut stat)
@@ -1932,17 +1942,23 @@ pub fn next_stretch(fd: usize, from: usize, of_data: bool) -> isize {
 
 pub fn is_past_the_last(result: isize) -> bool { result == -6 }
 
-pub fn copy_between(from: usize, to: usize, len: usize) -> isize {
+pub fn copy_between(from: usize, to: usize, len: usize, way: u32) -> isize {
     if on_macos() {
         const ONLY_DATA: usize = 8
         let result = short(c_call("fcopyfile", from, to, 0, ONLY_DATA, 0, 0))
         return if result < 0 { result } else { 0 }
     }
-    linux(326, from, 0, to, 0, len, 0)
+    if way == 0 {
+        linux(326, from, 0, to, 0, len, 0)
+    } else {
+        linux(40, to, from, 0, len, 0, 0)
+    }
 }
 
 pub fn cannot_copy_between(result: isize) -> bool {
-    result == -18 ||
+    result == again() ||
+        result == -9 ||
+        result == -18 ||
         result == -22 ||
         result == -95 ||
         result == -38 ||

@@ -64,35 +64,31 @@ impl OsOut {
         while link.load() > 1 && link.load() != base { link = int_to_ptr<usize>(link.load()) }
         link
     }
-    fn begin(mut self, len: usize) {
-        let word = thread_ptr().add(PENDING_WORD)
+    fn widen(mut self, len: usize) {
         let first = thread_ptr().add(FIRST_BUFFER_WORD)
-        let is_enough = first.load() != 0 && len <= FIRST_ROOM
+        let is_new = self.buffer == 0
+        let is_enough = is_new && first.load() != 0 && len <= FIRST_ROOM
         let base = if is_enough { first.load() } else { map_memory(BUFFER_SIZE) }
-        if is_enough { first.store(0) }
-        let link = int_to_ptr<usize>(base)
-        link.store(word.load())
-        link.add(1).store(addr_of_mut(mut self).address())
+        if is_new {
+            let word = thread_ptr().add(PENDING_WORD)
+            if is_enough { first.store(0) }
+            let link = int_to_ptr<usize>(base)
+            link.store(word.load())
+            link.add(1).store(addr_of_mut(mut self).address())
+            word.store(base)
+        } else {
+            let before = self.buffer - 16
+            let link = self.link()
+            int_to_ptr<u8>(base).copy_from(int_to_ptr<u8>(before), 16 + self.used)
+            if link.load() > 1 { link.store(base) }
+            first.store(before)
+        }
         self.buffer = base + 16
         self.room = if is_enough { FIRST_ROOM } else { ROOM }
-        word.store(base)
-    }
-    fn move_on(mut self) {
-        let (base, larger) = (self.buffer - 16, map_memory(BUFFER_SIZE))
-        let link = self.link()
-        int_to_ptr<u8>(larger).copy_from(int_to_ptr<u8>(base), 16 + self.used)
-        self.buffer = larger + 16
-        self.room = ROOM
-        if link.load() > 1 { link.store(larger) }
-        thread_ptr().add(FIRST_BUFFER_WORD).store(base)
     }
     @noinline
     fn spill(mut self, text: str) {
-        if self.buffer == 0 {
-            self.begin(text.len)
-        } else if self.room == FIRST_ROOM {
-            self.move_on()
-        }
+        if self.room != ROOM { self.widen(text.len) }
         if text.len > self.room -% self.used { self.flush() }
         if text.len >= ROOM {
             if !write_all(1, text) { exit(1) }

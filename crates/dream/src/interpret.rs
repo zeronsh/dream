@@ -23,6 +23,7 @@ const MREMAP: i64 = 25;
 const MADVISE: i64 = 28;
 const NANOSLEEP: i64 = 35;
 const GETPID: i64 = 39;
+const SENDFILE: i64 = 40;
 const FORK: i64 = 57;
 const EXIT: i64 = 60;
 const WAIT_FOR_CHILD: i64 = 61;
@@ -60,6 +61,7 @@ const GETRANDOM: i64 = 318;
 const MEMFD_CREATE: i64 = 319;
 const COPY_FILE_RANGE: i64 = 326;
 const RING_SETUP: i64 = 425;
+const FACCESSAT2: i64 = 439;
 const SIZE_OF_STAT: i64 = 144;
 const SIZE_OF_SPACE: i64 = 120;
 const SIZE_OF_TIME: i64 = 16;
@@ -235,6 +237,11 @@ impl Host for Terminal {
                 let (from, to) = (path(mem, b)?, path(mem, d)?);
                 really(n, &[a, from.as_ptr() as i64, c, to.as_ptr() as i64, e])
             }
+            FACCESSAT2 => {
+                let name = path(mem, b)?;
+                really(n, &[a, name.as_ptr() as i64, c, d])
+            }
+            SENDFILE if c == 0 => really(n, &[a, b, c, d]),
             COPY_FILE_RANGE if b == 0 && d == 0 => really(n, &[a, b, c, d, e, f]),
             FCHMODAT => {
                 let name = path(mem, b)?;
