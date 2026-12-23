@@ -34,6 +34,37 @@ const examples = {
       await frames(page, 40)
     },
   },
+  views: {
+    size: "920,600",
+    async play(page) {
+      const press = async (x, y) => {
+        await page.mouse("mousePressed", x, y, { button: "left", clickCount: 1 })
+        await page.mouse("mouseReleased", x, y, { button: "left", clickCount: 1 })
+      }
+      const key = async name => {
+        const text = name === "Enter" ? "\r" : name
+        await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name, text })
+        await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: name })
+      }
+      const type = async text => {
+        for (const c of text) await key(c)
+      }
+      await frames(page, 4)
+      await press(100, 60)
+      await type("hi there")
+      await key("Enter")
+      await press(31, 159)
+      await press(560, 124)
+      await press(560, 124)
+      await press(400, 60)
+      await type("Ada")
+      await press(700, 80)
+      await type("Emil")
+      await press(700, 156)
+      await type("emil")
+      await frames(page, (await page.value("frames_drawn")) + 6)
+    },
+  },
   stars: {
     size: "360,300",
     async play(page) {

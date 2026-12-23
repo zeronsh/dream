@@ -1,0 +1,77 @@
+use page.{ACCENT, INK, PALE, Page, WRONG, button, entry, label}
+use signals.{Graph, Memo, Signal}
+
+pub struct Field {
+    pub value: Signal<String>
+    pub problem: Memo<String>
+}
+
+pub struct Form {
+    pub name: Field
+    pub mail: Field
+    pub secret: Field
+    pub again: Field
+    pub is_right: Memo<bool>
+    pub sent: Signal<u32>
+    pub is_asked: Signal<bool>
+}
+
+fn field(mut g: Graph<Page>, x: f32, y: f32, title: str, is_secret: bool, is_asked: Signal<bool>, move check: move fn(Graph<Page>, str) -> str) -> Field
+    needs Alloc
+{
+    let value = g.signal(String.new())
+    let problem = g.memo(move |g| check(g, g.get(value)).to_string())
+    let _ = label(mut g, x, y, 240.0, title)
+    let _ = entry(mut g, x, y + 24.0, 240.0, value, is_secret, move |_| {})
+    let shown = g.memo(move |g| if g.get(is_asked) || g.get(value).len > 0 { g.get(problem).clone() } else { String.new() })
+    let ink = g.memo(move |_| WRONG)
+    let _ = label(mut g, x, y + 50.0, 240.0, "").words(mut g, shown.read()).ink(mut g, ink)
+    Field { value, problem }
+}
+
+pub fn form(mut g: Graph<Page>, x: f32) -> Form
+    needs Alloc
+{
+    let is_asked = g.signal(false)
+    let sent = g.signal(0u32)
+    let _ = label(mut g, x, 16.0, 240.0, "Sign up")
+    let name = field(mut g, x, 42.0, "Name", false, is_asked, move |_, name| if name.trim().len == 0 { "a name is needed" } else { "" })
+    let mail = field(mut g, x, 118.0, "Mail", false, is_asked, move |_, mail| {
+        if mail.split_once("@") is Some((who, place)) && who.len > 0 && place.contains(".") { "" } else { "this is no address" }
+    })
+    let secret = field(mut g, x, 194.0, "Password", true, is_asked, move |g, secret| {
+        if secret.len < 8 { "at least 8 letters" } else if g.get(name.value).len > 0 && secret.contains(g.get(name.value).as_str()) { "your name is in it" } else { "" }
+    })
+    let again = field(mut g, x, 270.0, "Password again", true, is_asked, move |g, again| if again == g.get(secret.value) { "" } else { "not the same" })
+    let is_right = g.memo(move |g| [name, mail, secret, again].iter().all(|field| g.get(field.problem).len == 0))
+    let ink = g.memo(move |g| if g.get(is_right) { ACCENT } else { PALE })
+    let _ = button(mut g, x, 350.0, 100.0, "Send", move |mut g| {
+        g.set(is_asked, true)
+        if g.get(is_right) { g.change(sent, |mut n| n += 1) }
+    }).ink(mut g, ink)
+    let said = g.memo(move |g| if g.get(sent) == 0 { String.new() } else { "sent".to_string() })
+    let _ = label(mut g, x + 108.0, 350.0, 100.0, "").words(mut g, said.read())
+    Form { name, mail, secret, again, is_right, sent, is_asked }
+}
+
+test "checks between fields follow both" {
+    provide Alloc = Heap {}
+    var g = Graph.new(Page {})
+    let view = form(mut g, 0.0)
+    g.settle()
+    expect !g.world.texts().contains("a name is needed") && !g.get(view.is_right)
+    g.set(view.is_asked, true)
+    g.settle()
+    expect g.world.texts().contains("a name is needed")
+    g.set(view.name.value, "Emil".to_string())
+    g.set(view.mail.value, "emil@example.com".to_string())
+    g.set(view.secret.value, "correct horse".to_string())
+    g.settle()
+    expect g.world.texts().contains("not the same") && !g.get(view.is_right)
+    g.set(view.again.value, "correct horse".to_string())
+    g.settle()
+    expect g.get(view.is_right) && !g.world.texts().contains("not the same")
+    g.set(view.name.value, "horse".to_string())
+    g.settle()
+    expect !g.get(view.is_right) && g.world.texts().contains("your name is in it")
+}

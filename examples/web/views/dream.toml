@@ -1,0 +1,2 @@
+[dependencies]
+signals = { path = "../../../packages/signals" }

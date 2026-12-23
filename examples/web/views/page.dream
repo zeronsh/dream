@@ -1,0 +1,217 @@
+use signals.{Choice, Graph, Handler, Memo, Port, Read, Signal}
+use std.web.{Canvas, Color, Event, Frame}
+
+pub const SURFACE: Color = Color.hex(0xffffff)
+pub const GROUND: Color = Color.hex(0xeef0f4)
+pub const INK: Color = Color.hex(0x1d2330)
+pub const PALE: Color = Color.hex(0x7a8296)
+pub const LINE: Color = Color.hex(0xd9dde6)
+pub const ACCENT: Color = Color.hex(0x3557d6)
+pub const WRONG: Color = Color.hex(0xc2352b)
+pub const CLEAR: Color = Color { bits: 0 }
+
+pub struct Part {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    width: f32 = 0.0
+    height: f32 = 0.0
+    fill: Color = CLEAR
+    edge: Color = CLEAR
+    ink: Color = INK
+    size: f32 = 13.0
+    text: String
+    is_used: bool = true
+    press: Handler<()>? = None
+}
+
+@derive(Eq, Debug)
+pub enum Stroke {
+    Letter(char)
+    Back
+    Enter
+}
+
+pub struct Page {
+    parts: Vec<Part> = []
+    free: Vec<u32> = []
+    keys: Handler<Stroke>? = None
+    focus: Choice<u32>? = None
+    pub wheel: Handler<f32>? = None
+    pub is_stale: bool = true
+}
+
+pub struct Shape { id: u32 }
+
+struct Top
+struct Ink
+struct Fill
+struct Edge
+
+impl Port<Page, f32> for Top {
+    fn put(mut world: Page, target: u32, value: f32) {
+        world.is_stale = true
+        world.parts[target as usize].y = value
+    }
+}
+impl Port<Page, Color> for Ink {
+    fn put(mut world: Page, target: u32, value: Color) {
+        world.is_stale = true
+        world.parts[target as usize].ink = value
+    }
+}
+impl Port<Page, Color> for Fill {
+    fn put(mut world: Page, target: u32, value: Color) {
+        world.is_stale = true
+        world.parts[target as usize].fill = value
+    }
+}
+impl Port<Page, Color> for Edge {
+    fn put(mut world: Page, target: u32, value: Color) {
+        world.is_stale = true
+        world.parts[target as usize].edge = value
+    }
+}
+
+impl Page {
+    fn drop(mut self, id: u32)
+        needs Alloc
+    {
+        self.is_stale = true
+        self.parts[id as usize] = Part { text: String.new(), is_used: false }
+        self.free.push(id)
+    }
+    fn hit(self, x: f32, y: f32) -> Handler<()>? {
+        for i in (0..self.parts.len).rev() {
+            let part: view Part = self.parts[i]
+            if part.press is Some(press) && x >= part.x && y >= part.y && x < part.x + part.width && y < part.y + part.height { return Some(press) }
+        }
+        None
+    }
+    pub fn draw(self, ratio: f32)
+        needs Canvas
+    {
+        Canvas.clear(GROUND)
+        for i in 0..self.parts.len {
+            let part: view Part = self.parts[i]
+            if !part.is_used { continue }
+            let (x, y, width, height) = (part.x * ratio, part.y * ratio, part.width * ratio, part.height * ratio)
+            if part.edge != CLEAR { Canvas.round_rect(x, y, width, height, 5.0 * ratio, part.edge) }
+            if part.fill != CLEAR { Canvas.round_rect(x + ratio, y + ratio, width - 2.0 * ratio, height - 2.0 * ratio, 4.0 * ratio, part.fill) }
+            if part.text.len > 0 { Canvas.text(part.text, x + 8.0 * ratio, y + (part.height / 2.0 + part.size * 0.35) * ratio, part.size * ratio, part.ink) }
+        }
+    }
+    pub fn texts(self) -> Vec<str>
+        needs Alloc
+    {
+        self.parts.iter().filter(|part| part.is_used && part.text.len > 0).map(|part| part.text.as_str()).collect()
+    }
+}
+
+pub fn part(mut g: Graph<Page>, move new: Part) -> Shape
+    needs Alloc
+{
+    g.world.is_stale = true
+    let id = if g.world.free.pop() is Some(id) {
+        g.world.parts[id as usize] = move new
+        id
+    } else {
+        g.world.parts.push(move new)
+        g.world.parts.len as u32 - 1
+    }
+    g.cleanup(move |mut g| g.world.drop(id))
+    Shape { id }
+}
+
+pub fn label(mut g: Graph<Page>, x: f32, y: f32, width: f32, text: str) -> Shape
+    needs Alloc
+{
+    part(mut g, Part { x, y, width, height: 26.0, text: text.to_string() })
+}
+
+pub fn button(mut g: Graph<Page>, x: f32, y: f32, width: f32, text: str, move press: move fn(mut Graph<Page>)) -> Shape
+    needs Alloc
+{
+    let shape = part(mut g, Part { x, y, width, height: 26.0, text: text.to_string(), fill: SURFACE, edge: LINE })
+    shape.on_press(mut g, move press)
+}
+
+pub fn entry(mut g: Graph<Page>, x: f32, y: f32, width: f32, value: Signal<String>, is_secret: bool, move enter: move fn(mut Graph<Page>)) -> Shape
+    needs Alloc
+{
+    let focus = if g.world.focus is Some(focus) { focus } else { g.choice(u32.MAX) }
+    g.world.focus = Some(focus)
+    let shape = part(mut g, Part { x, y, width, height: 28.0, text: String.new(), fill: SURFACE, edge: LINE })
+    let shown = g.memo(move |g| {
+        let text = g.get(value)
+        let caret = if g.is_chosen(focus, shape.id) { "|" } else { "" }
+        if is_secret { "{"•".repeat(text.chars().count())}{caret}".to_string() } else { "{text}{caret}".to_string() }
+    })
+    shape.words(mut g, shown.read())
+    let edge = g.memo(move |g| if g.is_chosen(focus, shape.id) { ACCENT } else { LINE })
+    shape.edge(mut g, edge)
+    let keys = g.handler(move |mut g, stroke: Stroke| match stroke {
+        Letter(c) => g.change(value, |mut text| text.push(c))
+        Back => if g.get(value).len > 0 { g.change(value, |mut text| { let _ = text.pop() }) }
+        Enter => enter(mut g)
+    })
+    shape.on_press(mut g, move |mut g| {
+        g.world.keys = Some(keys)
+        g.choose(focus, shape.id)
+    })
+}
+
+impl Shape {
+    pub fn on_press(self, mut g: Graph<Page>, move press: move fn(mut Graph<Page>)) -> Shape
+        needs Alloc
+    {
+        let press = g.handler(move |mut g, _: ()| press(mut g))
+        g.world.parts[self.id as usize].press = Some(press)
+        self
+    }
+    pub fn words(self, mut g: Graph<Page>, text: Read<String>) -> Shape
+        needs Alloc
+    {
+        g.effect(move |mut g| {
+            let now = g.get(text).clone()
+            g.world.parts[self.id as usize].text = move now
+            g.world.is_stale = true
+        })
+        self
+    }
+    pub fn top(self, mut g: Graph<Page>, y: Memo<f32>) -> Shape {
+        g.bind(Top, y, self.id)
+        self
+    }
+    pub fn ink(self, mut g: Graph<Page>, color: Memo<Color>) -> Shape {
+        g.bind(Ink, color, self.id)
+        self
+    }
+    pub fn fill(self, mut g: Graph<Page>, color: Memo<Color>) -> Shape {
+        g.bind(Fill, color, self.id)
+        self
+    }
+    pub fn edge(self, mut g: Graph<Page>, color: Memo<Color>) -> Shape {
+        g.bind(Edge, color, self.id)
+        self
+    }
+}
+
+pub fn hear(mut g: Graph<Page>, event: Event, ratio: f32)
+    needs Alloc
+{
+    match event {
+        Pressed(at, _) => if g.world.hit(at.x / ratio, at.y / ratio) is Some(press) { let _ = g.call(press, ()) }
+        Scrolled { y, .. } => if g.world.wheel is Some(wheel) { let _ = g.call(wheel, y / ratio) }
+        Typed(c) => stroke(mut g, Letter(c))
+        KeyDown(Backspace) | KeyRepeated(Backspace) => stroke(mut g, Back)
+        KeyDown(Enter) => stroke(mut g, Enter)
+        _ => {}
+    }
+    g.settle()
+}
+
+fn stroke(mut g: Graph<Page>, stroke: Stroke)
+    needs Alloc
+{
+    if g.world.keys is Some(keys) { let _ = g.call(keys, stroke) }
+}
