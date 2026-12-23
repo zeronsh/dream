@@ -4,6 +4,7 @@ use crate::fold::{self, mask, sext};
 use dream_ir::*;
 
 type Placed = Option<(Value, u8)>;
+const SHUFFLES: u32 = 6;
 const JOINED: u32 = 2;
 
 impl Simplifier<'_> {
@@ -1982,7 +1983,33 @@ impl Simplifier<'_> {
                 return Some(self.build(Inst::Splat(ty, x), ty, None));
             }
         }
-        None
+        self.composed(a, b, &idx, ty)
+    }
+
+    fn composed(&mut self, a: Value, b: Value, places: &[u8], ty: Type) -> Option<Value> {
+        let whole = |s: &Self, v: Value| matches!(s.def(v), Inst::Shuffle(x, ..) if s.f.ty(x) == ty);
+        if self.f.ty(a) != ty || !whole(self, a) && !whole(self, b) {
+            return None;
+        }
+        let lanes = ty.lanes() as u8;
+        let traced: Vec<(Value, u8)> = places
+            .iter()
+            .map(|&k| {
+                let mut at = if k < lanes { (a, k) } else { (b, k - lanes) };
+                for _ in 0..SHUFFLES {
+                    at = self.origin(at.0, at.1);
+                }
+                at
+            })
+            .collect();
+        let from = traced[0].0;
+        let block = (16 / ty.scalar_bytes()) as u8;
+        let near = ty.scalar_bytes() >= 4 || traced.iter().enumerate().all(|(k, t)| t.1 / block == k as u8 / block);
+        let sources: Vec<Value> = if a == b { vec![a] } else { vec![a, b] };
+        if !near || traced.iter().any(|t| t.0 != from) || sources == [from] {
+            return None;
+        }
+        Some(self.shuffled(from, from, traced.iter().map(|t| t.1).collect(), ty))
     }
 
     fn reduce(&mut self, o: RedOp, a: Value, ty: Type) -> Option<Value> {
