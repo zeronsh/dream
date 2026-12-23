@@ -404,6 +404,29 @@ fn clerk(box: Mailbox<Question>)
     }
 }
 
+test "what is taken from a channel without waiting is taken once" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    let line = Channel<usize>.new(8)
+    let taken: Vec<Atomic<u32>> = (0..20_000usize).iter().map(|_| Atomic.new(0u32)).collect()
+    let count = Atomic.new(0u32)
+    Io.scope(|mut tasks| {
+        for _ in 0..4 {
+            tasks.spawn(|| {
+                while count.load() < 20_000 {
+                    while line.receive_now() is Some(i) {
+                        taken[i].add(1)
+                        count.add(1)
+                    }
+                    Io.yield()?
+                }
+            })
+        }
+        for i in 0..taken.len { line.send(i)? }
+    })?
+    expect taken.iter().all(|t| t.load() == 1)
+}
+
 test "questions and answers between cores and threads" {
     provide Io = Cores.new(4)
     provide Alloc = SharedArena.new()

@@ -1419,7 +1419,7 @@ std.cores.close: what a turn of this loop gives away is its own again in the nex
 std.cores.close: what a turn of this loop gives away is its own again in the next
 std.cores.copy_like: aligned(current() - (size_of() + 15 &% ~15))
 std.cores.count_of: ensures lasting(result, 1)
-std.cores.count_of: within(int_to_ptr(ptr_to_int(addr_of(ptr_load(w).25))), kind)
+std.cores.count_of: within(int_to_ptr(ptr_to_int(addr_of(ptr_load(w).26))), kind)
 std.cores.deliver: task != 0 && lasting(mover_at(task), 1)
 std.cores.dismiss: ready(worker_at(at), 1)
 std.cores.dismiss: ready(worker_at(at), 1)
@@ -1449,7 +1449,7 @@ std.cores.floor_at: aligned(at)
 std.cores.floor_of: ensures lasting(result, 1)
 std.cores.forget_in: within(f, 1)
 std.cores.free_of: ensures lasting(result, 1)
-std.cores.free_of: within(int_to_ptr(ptr_to_int(addr_of(ptr_load(w).24))), kind)
+std.cores.free_of: within(int_to_ptr(ptr_to_int(addr_of(ptr_load(w).25))), kind)
 std.cores.fresh_of: ensures lasting(result, 1)
 std.cores.fresh_of: within(int_to_ptr(ptr_to_int(addr_of(ptr_load(f).36))), kind)
 std.cores.give_slot: Fiber keeps `(next == 0 || lasting(fiber_at(next), 1)) && (previous == 0 || lasting(fiber_at(previous), 1))` when a field is written
@@ -1477,7 +1477,7 @@ std.cores.lay_on: lasting(addr_of(ptr_load(s).3), 1) && lasting(fiber_at(at), 1)
 std.cores.lay_on: lasting(addr_of(ptr_load(s).4), 1) && lasting(fiber_at(at), 1) && at != 0
 std.cores.leave: within(f, 1)
 std.cores.link: Fiber keeps `(next == 0 || lasting(fiber_at(next), 1)) && (previous == 0 || lasting(fiber_at(previous), 1))` when a field is written
-std.cores.look_after: inside(addr_of(ptr_load(n).1), 1)
+std.cores.look_after: inside(addr_of(ptr_load(n).2), 1)
 std.cores.look_after: ready(n, 1)
 std.cores.look_after: within(n, 1)
 std.cores.look_after: within(n, 1)
@@ -1533,12 +1533,12 @@ std.cores.sleep_for: ready(deadline, 1)
 std.cores.spawn: lent(nobody, 1)
 std.cores.spawn: ready(copy_like(given), 1)
 std.cores.spawn_in: lent(p, 1)
+std.cores.steal: lasting(list, 1) && lasting(fiber_at(ptr_peek(s).chosen), 1) && ptr_peek(s).chosen != 0
 std.cores.steal: lasting(list, 1) && lasting(fiber_at(take_first(queue)), 1) && take_first(queue) != 0
 std.cores.steal: lent(list, 1) && ready(list, 1) && ptr_peek(list).first != 0
 std.cores.steal: lent(queue, 1) && ready(queue, 1) && ptr_peek(queue).first != 0
 std.cores.steal: take_first(list) != 0 && lasting(mover_at(take_first(list)), 1)
-std.cores.steal: what a turn of this loop gives away is its own again in the next
-std.cores.step_off: inside(addr_of(ptr_load(before).13), 1)
+std.cores.step_off: inside(addr_of(ptr_load(before).14), 1)
 std.cores.step_off: ready(before, 1)
 std.cores.step_out: inside(addr_of(ptr_load(before).1), 1)
 std.cores.step_out: ready(before, 1)
@@ -3845,6 +3845,7 @@ std.task.Channel<T>.close: lent(line_of(addr_of(ptr_load(s).7)), 1)
 std.task.Channel<T>.new: ChannelState keeps `inside(items, capacity)` when built
 std.task.Channel<T>.put_last: ChannelState keeps `head < capacity && len <= capacity` when a field is written
 std.task.Channel<T>.receive: lent(line_of(addr_of(ptr_load(s).7)), 1)
+std.task.Channel<T>.receive_now: lent(line_of(addr_of(ptr_load(s).7)), 1)
 std.task.Channel<T>.send: ChannelState keeps `head < capacity && len <= capacity` when a field is written
 std.task.Channel<T>.send: lent(line_of(addr_of(ptr_load(s).6)), 1)
 std.task.Channel<T>.take_one: ChannelState keeps `head < capacity && len <= capacity` when a field is written

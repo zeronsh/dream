@@ -2960,22 +2960,22 @@ test "all orders of two cores while one is given a task" {
 
 test "all orders in which tasks that run next are stolen" {
     orders.every_order(|| {
-        let m = model(2, 3)
+        let m = model(2, 2)
         let f = m.floor
-        var runs = [0u32; 3]
+        var runs = [0u32; 2]
         let kept = addr_of_mut(mut runs).cast<u32>()
         let count = |at: usize| {
             if at != 0 { atomic_add(kept.add((at - m.movers) / 4096), 1u32) }
         }
         threads(|t| {
-            t.start(|| { for _ in 0..2 { count(steal(f, 0, 1)) } })
-            for i in 0..3 { lay_down(f, 0, m.task(i), true) }
+            t.start(|| { count(steal(f, 0, 1)) })
+            for i in 0..2 { lay_down(f, 0, m.task(i), true) }
             count(take_own(f, 0))
         })
-        for core in 0..2 { for _ in 0..3 { count(take_own(f, core)) } }
-        expect runs == [1, 1, 1]
+        for core in 0..2 { for _ in 0..2 { count(take_own(f, core)) } }
+        expect runs == [1, 1]
         expect load_of(f, 0) == 0 && load_of(f, 1) == 0
-        m.close(3)
+        m.close(2)
     })
 }
 

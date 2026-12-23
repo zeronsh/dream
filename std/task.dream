@@ -2766,6 +2766,19 @@ impl<T> Channel<T> {
     {
         Io.start()
         let s = self.state
+        if on_cores() {
+            let turn = addr_of(s.place().turn)
+            hold_turn(turn)
+            if s.peek().len == 0 {
+                pass_turn(turn)
+                return None
+            }
+            let value = self.take_one()
+            let next = first_in(line_of(addr_of(s.place().senders)))
+            pass_turn(turn)
+            call(next)
+            return Some(move value)
+        }
         if s.peek().len == 0 { return None }
         let value = self.take_one()
         wake_one(addr_of(s.place().senders))
