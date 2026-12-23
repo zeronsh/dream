@@ -1421,6 +1421,9 @@ impl<'a> Scev<'a> {
             }
             _ => return None,
         };
+        if num.as_const().is_some_and(|c| (c as u64).checked_add(step).is_none()) {
+            return None;
+        }
         let prior = t0.plus(-d);
         let r = self.poly_range(&t0, signed);
         let back_ok = if d > 0 { r.0 - d as i128 >= all.0 } else { r.1 - d as i128 <= all.1 };
