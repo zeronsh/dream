@@ -1,7 +1,7 @@
 use std.checksum.from_base64
 use std.alloc.Alloc
 use std.bytes.{copy_back}
-use std.checksum.crc32_more
+use std.checksum.{adler32, crc32_more}
 use std.fmt.{Display, Fmt}
 use std.option.Option
 use std.os.{File, IoError}
@@ -299,6 +299,7 @@ struct Inflater {
     part: Part = Member
     last: bool = false
     padded: bool = false
+    is_zlib: bool = false
     left: usize = 0
     checksum: u32 = 0
     size: u32 = 0
@@ -489,7 +490,7 @@ impl Inflater {
         fails GzipError
     {
         let start = self.to
-        if data.len >= 18 {
+        if data.len >= 18 && !self.is_zlib {
             let said = data.read<u32>(data.len - 4) as usize
             self.out.reserve(
                 min(said / USUAL_RATIO, data.len) * USUAL_RATIO + WINDOW + ROOM + SLACK
@@ -602,6 +603,7 @@ impl Inflater {
                 if self.coded(data, safe)? { self.part = if self.last { Trailer } else { Block } }
                 return self.part != Coded || self.bits.at <= safe
             }
+            Trailer if self.is_zlib => self.part = Done
             Trailer => {
                 self.sum()
                 let at = self.bits.to_byte()
@@ -859,6 +861,29 @@ pub fn gunzip_into(data: [u8], mut into: Vec<u8>)
     done?
 }
 
+@internal
+pub fn unzlib(data: [u8]) -> Vec<u8>
+    needs Alloc
+    fails GzipError
+{
+    if data.len < 6 { fail Truncated }
+    if data[0] & 15 != 8 || data[1] & 32 != 0 || (data[0] as u32 * 256 + data[1] as u32) % 31 != 0 {
+        fail NotGzip
+    }
+    var core = Inflater {
+        tables: [0; LITERAL_SLOTS + DISTANCE_SLOTS],
+        bits: Bits { at: 2 },
+        part: Block,
+        is_zlib: true
+    }
+    core.whole(data)?
+    core.out.truncate(core.to)
+    let at = core.bits.to_byte()
+    if data.len - min(at, data.len) < 4 { fail Truncated }
+    if data.read_be<u32>(at) != adler32(core.out) { fail BadChecksum }
+    move core.out
+}
+
 fn sample() -> Vec<u8>
     needs Alloc
 {
@@ -898,6 +923,17 @@ test "gzip data of every kind of block" {
         whole.extend(piece[..n])
     }
     expect whole == sample()
+}
+
+test "data of zlib" {
+    let packed = from_base64("eNrLSM3JyVfIQJAAOi4GfQ==").or([])
+    expect (try unzlib(packed)) is Ok(text) && text == b"hello hello hello"
+    for n in 0..packed.len { expect (try unzlib(packed[..n])) is Err(_) }
+    for bit in 0..packed.len * 8 {
+        var other = packed.clone()
+        other[bit / 8] ^= 1 << (bit % 8) as u32
+        if (try unzlib(other)) is Ok(text) { expect text == b"hello hello hello" }
+    }
 }
 
 test "gzip data is appended" {
