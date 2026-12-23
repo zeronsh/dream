@@ -61,6 +61,7 @@ impl<'a> Fcx<'a> {
                     }
                     b.arms[arms].iter().for_each(|a| consume(a.body, &mut marks));
                 }
+                ExprKind::Is(a, p) if b.steps(p) => self.mark(a, Mode::Mut, &mut marks),
                 ExprKind::Catch { arms, .. } => b.arms[arms].iter().for_each(|a| consume(a.body, &mut marks)),
                 ExprKind::For { iter, mode, source, .. } => {
                     let m = if matches!(source, IterSource::Generator | IterSource::Next { .. }) { Mode::Move } else { mode };

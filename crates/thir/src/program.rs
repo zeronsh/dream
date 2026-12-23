@@ -637,8 +637,19 @@ impl Program {
         })
     }
     pub fn promises_something(&self, trait_: DefId) -> bool {
+        let has_contracts = |t: &Trait| t.methods.iter().any(|m| self.fns.get(&m.1).is_some_and(|s| s.has_contracts));
+        self.promises(trait_, &has_contracts, &mut vec![])
+    }
+    pub fn promises_order(&self, trait_: DefId) -> bool {
+        self.promises(trait_, &|_| false, &mut vec![])
+    }
+    fn promises(&self, trait_: DefId, itself: &dyn Fn(&Trait) -> bool, seen: &mut Vec<DefId>) -> bool {
+        if seen.contains(&trait_) {
+            return false;
+        }
+        seen.push(trait_);
         let of_order = [dream_base::sym::EQ, dream_base::sym::ORD].iter().any(|s| self.lang.items.get(s) == Some(&trait_));
-        of_order || self.traits.get(&trait_).is_some_and(|t| t.methods.iter().any(|m| self.fns.get(&m.1).is_some_and(|s| s.has_contracts)) || t.supers.iter().any(|s| self.promises_something(s.def)))
+        of_order || self.traits.get(&trait_).is_some_and(|t| itself(t) || t.supers.iter().chain(t.promises.iter().map(|p| &p.1)).any(|s| self.promises(s.def, itself, seen)))
     }
     pub fn trait_method(&self, trait_: DefId, name: Symbol) -> Option<DefId> {
         self.traits.get(&trait_)?.methods.iter().find(|m| m.0 == name).map(|m| m.1)

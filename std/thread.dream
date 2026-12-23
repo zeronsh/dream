@@ -886,11 +886,7 @@ impl<T> [T] {
     pub fn par_change(mut self, f: fn(mut T)) {
         let p = slice_ptr(self)
         par_ranges(self.len, 1, |start, end| {
-            for i in start..end {
-                var x = p.add(i).load()
-                f(mut x)
-                p.add(i).store(move x)
-            }
+            for i in start..end { f(mut p.add(i).place()) }
         })
     }
     @parallel

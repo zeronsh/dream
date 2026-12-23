@@ -1589,11 +1589,13 @@ impl<T> [T] {
         ensures permutation(old(self), self)
     {
         let (p, n) = (slice_ptr(self).cast<Held<T>>(), self.len)
-        let space = borrow_space(p, n, few<T>(), false)
-        var finished = false
-        defer { space.end(p, finished) }
-        select_with(p, n, index, space.at.add(space.kept), |a, b| a < b)
-        finished = true
+        {
+            let space = borrow_space(p, n, few<T>(), false)
+            var finished = false
+            defer { space.end(p, finished) }
+            select_with(p, n, index, space.at.add(space.kept), |a, b| a < b)
+            finished = true
+        }
         assume permutation(old(self), self)
     }
     pub fn partition(mut self, goes_left: fn(T) -> bool) -> usize

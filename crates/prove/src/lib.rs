@@ -23,7 +23,7 @@ mod unseen;
 #[cfg(test)]
 mod testing;
 mod valid;
-mod visit;
+pub mod visit;
 mod words;
 
 use ctx::Why;
@@ -44,6 +44,7 @@ pub struct Options {
     pub check_proofs: bool,
     pub optimize: bool,
     pub first: usize,
+    pub asks: bool,
 }
 
 #[derive(Debug, Default)]
@@ -104,6 +105,7 @@ impl<'p> Prover<'p> {
         let mut engine = Engine::default();
         engine.certify = options.check_proofs;
         engine.thorough = options.optimize;
+        engine.asks = options.asks;
         let mut ops = Ops::new(sh);
         ops.ar.made = options.check_proofs.then(FxHashSet::default);
         Prover { ops, engine }

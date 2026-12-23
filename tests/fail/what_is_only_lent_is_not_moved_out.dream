@@ -1,0 +1,111 @@
+@trusted
+
+use std.memory.{inside, owned, ready}
+use std.intrinsics.{addr_of, align_of, size_of, slice_ptr}
+
+struct Cell {
+    p: ptr<String>
+
+    invariant owned(p, 1) && inside(p, 1) && ready(p, 1)
+}
+
+struct Room {
+    c: Cell
+    n: usize
+}
+
+enum Kind {
+    Full(Cell)
+    Empty
+}
+
+struct Buf<T> {
+    p: ptr<T>
+    len: usize
+
+    invariant len <= 1000
+    invariant owned(p, len) && inside(p, len) && ready(p, len)
+}
+
+@noinline
+fn held(p: ptr<String>) -> String
+    requires ready(p, 1)
+{
+    p.load()
+}
+
+@noinline
+fn calls(f: fn() -> String) -> String { f() }
+
+@noinline
+fn calls_with(c: Cell, f: fn(Cell) -> String) -> String { f(c) }
+
+fn at_once(c: Cell) -> String { c.p.load() }
+fn by_a_call(c: Cell) -> String { held(c.p) }
+fn of_an_element(cs: Vec<Cell>) -> String { if cs.len > 0 { cs[0].p.load() } else { String.new() } }
+fn of_a_slice(cs: [Cell]) -> String { if cs.len > 0 { cs[0].p.load() } else { String.new() } }
+fn of_a_part(r: Room) -> String { r.c.p.load() }
+fn of_a_variant(k: Kind) -> String { match k { Full(c) => c.p.load(), Empty => String.new() } }
+
+fn in_a_loop(cs: [Cell]) -> String {
+    for c in cs { return c.p.load() }
+    String.new()
+}
+
+fn in_a_callback(c: Cell) -> String { calls(|| c.p.load()) }
+fn given_to_a_callback(c: Cell) -> String { calls_with(c, |x| x.p.load()) }
+
+fn by_a_copy(c: Cell, to: ptr<String>)
+    requires inside(to, 1)
+{
+    to.copy_from(c.p, 1)
+}
+
+fn after_is(k: Option<Cell>) -> String { if k is Some(c) { c.p.load() } else { String.new() } }
+fn of_an_array(cs: [Cell; 2]) -> String { cs[1].p.load() }
+fn of_a_pair(c: (Cell, usize)) -> String { c.0.p.load() }
+
+fn behind_an_index(b: Buf<String>, i: usize) -> String {
+    if i < b.len { b.p.add(i).load() } else { String.new() }
+}
+
+fn from_a_slice(ss: [String]) -> String {
+    if ss.len > 0 { slice_ptr(ss).load() } else { String.new() }
+}
+
+fn of_what_may_change(mut c: Cell) -> String { c.p.load() }
+fn of_a_pattern(cs: [Cell]) -> String { if cs is [c, ..] { c.p.load() } else { String.new() } }
+
+fn on_one_way(c: Cell) -> String {
+    let s = c.p.load()
+    if s.len == 7 { return s }
+    c.p.store(move s)
+    String.new()
+}
+
+fn good1(c: Cell) -> usize { c.p.peek().len }
+
+fn good2(move c: Cell) -> String
+    needs Alloc
+{
+    let s = c.p.load()
+    Alloc.free(c.p.cast(), size_of<String>(), align_of<String>())
+    s
+}
+
+fn good3(mut c: Cell, move s: String) -> String {
+    let was = c.p.load()
+    c.p.store(move s)
+    was
+}
+
+fn good4(b: Buf<usize>) -> usize { if b.len > 0 { b.p.load() } else { 0 } }
+
+fn as_bytes(to: ptr<String>, c: Cell)
+    requires inside(to, 1)
+    ensures ready(to, 1)
+{
+    to.cast<u8>().copy_from(c.p.cast<u8>(), size_of<String>())
+}
+
+fn main() {}

@@ -1,0 +1,29 @@
+struct Ranked { a: i64, b: i64 }
+impl Ord for Ranked { fn cmp(self, o: Ranked) -> Ordering { self.a.cmp(o.a) } }
+impl Eq for Ranked { fn eq(self, o: Ranked) -> bool { self.a == o.a && self.b == o.b } }
+
+trait Keyed {
+    type Key: Ord
+    fn key(self) -> Self.Key
+}
+
+struct Item { n: i64 }
+
+impl Keyed for Item {
+    type Key = Ranked
+    fn key(self) -> Ranked { Ranked { a: 1, b: self.n } }
+}
+
+@noinline
+fn found<T: Keyed>(table: [i64; 3], x: T, y: T) -> i64 {
+    let (p, q) = (x.key(), y.key())
+    let at = if p < q { 0usize } else if q < p { 1 } else if p == q { 2 } else { 4000000000 }
+    table[at]
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{found([1, 2, 3], Item { n: 1 }, Item { n: 1 })}")
+    Out.println("{found([1, 2, 3], Item { n: 1 }, Item { n: 2 })}")
+}

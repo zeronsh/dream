@@ -1,0 +1,130 @@
+error[E0714]: `what_is_moved_out_is_put_back.by_a_call` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:32:37
+   |
+32 | fn by_a_call(mut c: Cell) -> String { held(c.p) }
+   |                                     ^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.twice` needs `ready(p, 1)`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:38:13
+   |
+38 |     let b = held(p)
+   |             ^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.in_a_loop` needs `ready(p, 1)`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:44:29
+   |
+44 |     for i in 0..2 { let a = held(p) }
+   |                             ^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.loaded_in_a_loop` needs `ready(p, 1)`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:50:29
+   |
+50 |     for i in 0..2 { let a = p.load() }
+   |                             ^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.and_promised` needs `ensures ready(p, 1)`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:56:1
+   |
+56 | {
+   | ^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.of_a_slice` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:60:41
+   |
+60 | fn of_a_slice(mut cs: [Cell]) -> String { if cs.len > 0 { cs[0].p.load() } else { String.new() } }
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.of_a_vec` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:61:42
+   |
+61 | fn of_a_vec(mut cs: Vec<Cell>) -> String { if cs.len > 0 { cs[0].p.load() } else { String.new() } }
+   |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.of_each` needs `Vec keeps `ready(ptr, len)` when left`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:63:31
+   |
+63 | fn of_each(mut cs: Vec<Cell>) {
+   |                               ^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.of_each` needs `ready(c.p, 1)`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:64:35
+   |
+64 |     for mut c in mut cs { let s = c.p.load() }
+   |                                   ^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.of_a_variant` needs `Cell keeps `owned(p, 1) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:67:48
+   |
+67 | fn of_a_variant(mut k: Option<Cell>) -> String {
+   |                                                ^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.of_any_type` needs `Buf keeps `owned(p, len) && inside(p, len) && ready(p, len)` when left`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:71:47
+   |
+71 | fn of_any_type<T>(mut b: Buf<T>) -> Option<T> { if b.len > 0 { Some(b.p.load()) } else { None } }
+   |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.from_a_slice` needs `the elements of a slice are `ready` again when left`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:73:45
+   |
+73 | fn from_a_slice(mut ss: [String]) -> String {
+   |                                             ^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.of_a_place` needs `Vec keeps `inside(ptr, cap) && len <= cap` when left`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:77:40
+   |
+77 | fn of_a_place(mut s: String) -> String { addr_of(s).load() }
+   |                                        ^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.of_a_place` needs `Vec keeps `owned(ptr, cap)` when left`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:77:40
+   |
+77 | fn of_a_place(mut s: String) -> String { addr_of(s).load() }
+   |                                        ^^^^^^^^^^^^^^^^^^^^^
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_is_moved_out_is_put_back.of_a_place` needs `Vec keeps `ready(ptr, len)` when left`, which is not proven
+  --> tests/fail/what_is_moved_out_is_put_back.dream:77:40
+   |
+77 | fn of_a_place(mut s: String) -> String { addr_of(s).load() }
+   |                                        ^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+15 errors; `dream explain E0714` tells more

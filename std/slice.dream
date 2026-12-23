@@ -225,6 +225,7 @@ impl<T> [T] {
         let held = p.add(i).load()
         p.add(i).store(p.add(j).load())
         p.add(j).store(move held)
+        assume permutation(old(self), self)
     }
     pub fn reverse(mut self) {
         let n = self.len

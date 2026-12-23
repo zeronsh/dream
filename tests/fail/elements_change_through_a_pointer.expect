@@ -1,0 +1,71 @@
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/elements_change_through_a_pointer.dream:9:13
+   |
+ 9 |     ensures t.rows.len > 0 implies t.rows[0] == old(t.rows[0])
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+10 | {
+   | - of the value returned here
+   = missing: `t.rows[0] == old(t.rows[0])` when `t.rows.len > 0`
+   = counterexample, as far as is known here: t.rows[0] = 2, old(t.rows[0]) = 1
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/elements_change_through_a_pointer.dream:15:13
+   |
+15 |     ensures forall i in 0..xs.len: xs[i] == old(xs[i])
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+16 | {
+   | - of the value returned here
+   = missing: `xs[j] == old(xs[j])` for every `j` in `0..xs.len`
+   = counterexample, as far as is known here: xs[j] = 1, old(xs[j]) = 0, j = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/elements_change_through_a_pointer.dream:22:13
+   |
+22 |     ensures forall i in 0..xs.len: xs[i] == old(xs[i])
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+23 | {
+   | - of the value returned here
+   = missing: `xs[i] == old(xs[i])` for every `i` in `0..xs.len`
+   = counterexample, as far as is known here: xs[i] = 1, old(xs[i]) = 0, i = 0
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/elements_change_through_a_pointer.dream:31:13
+   |
+31 |     ensures xs.len > 2 implies result == old(xs[0])
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+32 | {
+   | - of the value returned here
+   = missing: `result == old(xs[0])` when `xs.len > 2`
+   = counterexample, as far as is known here: result = 0, old(xs[0]) = 1
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/elements_change_through_a_pointer.dream:47:13
+   |
+47 |     ensures xs.len > 0 implies xs[0] == old(xs[0])
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this part is not known to hold
+48 | {
+   | - of the value returned here
+   = missing: `xs[0] == old(xs[0])` when `xs.len > 0`
+   = counterexample, as far as is known here: xs[0] = 2, old(xs[0]) = 1
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/elements_change_through_a_pointer.dream:53:13
+   |
+53 |     ensures permutation(old(xs), xs)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^
+54 | {
+   | - of the value returned here
+   = missing: `permutation(old(xs), xs)`
+   = counterexample, as far as is known here: permutation(old(xs), xs) = false
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/elements_change_through_a_pointer.dream:60:13
+   |
+60 |     ensures sorted(xs)
+   |             ^^^^^^^^^^
+61 | {
+   | - of the value returned here
+   = missing: `sorted(xs)`
+   = counterexample, as far as is known here: sorted(xs) = false
+
+7 errors; `dream explain E0701` tells more

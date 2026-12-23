@@ -1,5 +1,5 @@
 use crate::keys::Settled;
-use crate::visit::children;
+use crate::visit::{children, pat_nodes};
 use dream_base::{FxHashMap, FxHashSet, Hash128, Slots, StableHasher, Symbol, sym};
 use dream_thir::reads::{Read, Reads, note, replay, separately};
 use dream_thir::*;
@@ -24,6 +24,7 @@ pub struct Ids {
     pub sorted: DefId,
     pub is_boundary: DefId,
     pub permutation: DefId,
+    text: DefId,
     pub identical: DefId,
     pub system_memory: [DefId; 2],
 }
@@ -124,6 +125,7 @@ impl<'p> Shared<'p> {
             sorted: id(sym::SORTED),
             is_boundary: id(Symbol::intern("str.is_boundary")),
             permutation: id(sym::PERMUTATION),
+            text: id(Symbol::intern("Fmt")),
             identical: id(Symbol::intern("identical")),
             system_memory: ["rt.map_memory", "rt.unmap_memory"].map(|n| id(Symbol::intern(n))),
         };
@@ -174,7 +176,7 @@ impl<'p> Shared<'p> {
             && sig.params.iter().all(|p| p.mode != Mode::Mut && !p.ty.any(&mut |t| matches!(t.kind(), TyKind::Fn(_) | TyKind::MutRef(_) | TyKind::Closure(..) | TyKind::Opaque(..))))
             && !sig.generics.params.iter().any(|g| matches!(g.kind, GenericKind::Implicit(_)));
         let deterministic = shape && !doing.unsteady;
-        let inline = deterministic && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0, sig.flavor == FnFlavor::Ghost);
+        let inline = deterministic && !self.p.laws.contains_key(&d) && b.value.0.is_some() && (sig.flavor == FnFlavor::Ghost || b.exprs.len() <= INLINE_LIMIT) && sig.fails.is_empty() && simple(b, b.value.0, sig.flavor == FnFlavor::Ghost) && !(!self.is_std(d) && self.compares(d) && self.compares_without_end(d));
         let cost = if inline && !reach.recursive { self.cost(b) } else { 0 };
         let folded = sig.folded && sig.flavor == FnFlavor::Ghost;
         let heavy = !folded && cost > HEAVY && self.comparison_impl(d).is_none();
@@ -189,6 +191,10 @@ impl<'p> Shared<'p> {
         b.exprs.len() + b.exprs.iter().map(called).sum::<usize>()
     }
 
+    fn writes_text(&self, d: DefId) -> bool {
+        let of_text = self.p.impls.get(&self.p.defs[d].parent).is_some_and(|i| matches!(i.of, ImplOf::Inherent) && i.ty.as_adt().is_some_and(|(t, _)| t == self.ids.text));
+        of_text && self.p.fns.get(&d).is_some_and(|s| s.generics.params.is_empty())
+    }
     fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if d == self.ids.alloc)
     }
@@ -245,6 +251,9 @@ impl<'p> Shared<'p> {
             ExprKind::Intrinsic { op, .. } => out.note(e, touch(op) == Touch::Acts, touch(op) == Touch::Varies),
             _ => {}
         }
+        implied(self.p, b, e, &mut |callee| {
+            out.note(e, false, self.run_by(callee).into_iter().any(|d| self.info(d).varies));
+        });
         children(b, e, &mut |c| self.effects(b, c, out));
     }
     fn effects_of_running(&self, b: &Body, f: ExprId, out: &mut Effect) {
@@ -309,6 +318,15 @@ impl<'p> Shared<'p> {
         }
         out
     }
+    pub fn compares_steadily(&self, t: Ty) -> bool {
+        let mut steady = true;
+        compared(self.p, t, &[BY_EQ, BY_ORD], &mut |callee| {
+            if let Callee::Trait { method, args, .. } = callee {
+                steady = steady && self.may_run(method, args).into_iter().all(|d| self.info(d).deterministic);
+            }
+        });
+        steady
+    }
     pub fn comparison_impl(&self, def: DefId) -> Option<(DefId, &'p Impl)> {
         let im = self.p.impls.get(&self.p.defs[def].parent)?;
         let named = self.is_std(def) || matches!(self.p.defs[def].name.as_str(), "eq" | "cmp");
@@ -335,18 +353,57 @@ impl<'p> Shared<'p> {
         all.extend(self.p.fns.get(&method).filter(|s| s.has_body).map(|_| method));
         all
     }
+    fn run_by(&self, callee: Callee) -> Vec<DefId> {
+        match callee {
+            Callee::Fn { def, .. } => vec![def],
+            Callee::Trait { method, args, .. } => self.may_run(method, args),
+            _ => vec![],
+        }
+    }
+    fn called_at(&self, b: &Body, e: ExprId) -> Vec<DefId> {
+        let mut out = if let ExprKind::Call { callee, .. } = b.exprs[e].kind { self.run_by(callee) } else { vec![] };
+        implied(self.p, b, e, &mut |callee| out.extend(self.run_by(callee)));
+        out
+    }
     fn called(&self, d: DefId) -> Vec<DefId> {
-        let mut out = vec![];
-        for e in self.p.body(d).iter().flat_map(|b| &b.exprs.raw) {
-            if let ExprKind::Call { callee, .. } = e.kind {
-                match callee {
-                    Callee::Fn { def, .. } => out.push(def),
-                    Callee::Trait { method, args, .. } => out.extend(self.may_run(method, args)),
-                    _ => {}
-                }
+        let Some(b) = self.p.body(d) else { return vec![] };
+        b.exprs.ids().flat_map(|e| self.called_at(b, e)).collect()
+    }
+    fn compares_without_end(&self, d: DefId) -> bool {
+        let mut calls: FxHashMap<DefId, Vec<(ExprId, Vec<DefId>)>> = FxHashMap::default();
+        let mut todo = vec![d];
+        while let Some(x) = todo.pop() {
+            if self.is_std(x) || calls.contains_key(&x) {
+                continue;
+            }
+            let Some(b) = self.p.body(x) else { continue };
+            let made: Vec<(ExprId, Vec<DefId>)> = b.exprs.ids().map(|e| (e, self.called_at(b, e))).filter(|c| !c.1.is_empty()).collect();
+            todo.extend(made.iter().flat_map(|c| &c.1));
+            calls.insert(x, made);
+        }
+        let mut around = FxHashSet::default();
+        around.insert(d);
+        loop {
+            let before = around.len();
+            let more: Vec<DefId> = calls.iter().filter(|(_, made)| made.iter().any(|c| c.1.iter().any(|x| around.contains(x)))).map(|c| *c.0).collect();
+            around.extend(more);
+            if around.len() == before {
+                break;
             }
         }
-        out
+        calls.iter().filter(|(x, _)| around.contains(x)).any(|(x, made)| {
+            let b = self.p.body(*x).expect("it calls something");
+            let of_parts = |e: ExprId| match b.exprs[e].kind {
+                ExprKind::Binary(_, _, l, r) => is_part(b, l) && is_part(b, r),
+                ExprKind::Call { callee: Callee::Fn { def, .. } | Callee::Trait { method: def, .. }, args, .. } => self.compares(def) && b.args[args].iter().all(|a| is_part(b, a.value)),
+                _ => false,
+            };
+            made.iter().any(|(e, to)| to.iter().any(|x| around.contains(x)) && !of_parts(*e))
+        })
+    }
+    fn compares(&self, def: DefId) -> bool {
+        let parent = self.p.defs[def].parent;
+        self.ids.eq == parent || self.ids.ord == parent || self.comparison_impl(def).is_some_and(|(t, _)| [self.ids.eq, self.ids.ord].contains(&t))
     }
     pub fn family(&self, d: DefId) -> Vec<DefId> {
         let mut calls: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
@@ -390,6 +447,96 @@ impl<'p> Shared<'p> {
     }
 }
 
+fn is_part(b: &Body, e: ExprId) -> bool {
+    let whole = |mut e: ExprId| {
+        while let ExprKind::Coerce(_, x) = b.exprs[e].kind {
+            e = x;
+        }
+        matches!(b.exprs[e].kind, ExprKind::Local(l) if b.params.contains(&l))
+    };
+    let given = |e: ExprId| whole(e) || is_part(b, e);
+    match b.exprs[e].kind {
+        ExprKind::Coerce(_, x) => is_part(b, x),
+        ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Slice { base: x, .. } => given(x),
+        ExprKind::Local(l) => b.exprs.iter().any(|m| {
+            let ExprKind::Match { scrut, arms, .. } = m.kind else { return false };
+            let from = if let ExprKind::Tuple(l) = b.exprs[scrut].kind { b.expr_lists[l].to_vec() } else { vec![] };
+            b.arms[arms].iter().any(|a| match b.pats[a.pat].kind {
+                PatKind::Tuple(ps) if ps.len() == from.len() => b.pat_lists[ps].iter().zip(&from).any(|(q, e)| binds_part(b, *q, l) && given(*e)),
+                _ => binds_part(b, a.pat, l) && given(scrut),
+            })
+        }),
+        _ => false,
+    }
+}
+fn binds_part(b: &Body, q: PatId, l: LocalId) -> bool {
+    let binds = |q: PatId| {
+        let mut found = false;
+        pat_nodes(b, q, &mut |q| found |= matches!(b.pats[q].kind, PatKind::Bind { local, .. } if local == l));
+        found
+    };
+    match b.pats[q].kind {
+        PatKind::Variant { fields, .. } | PatKind::Struct { fields } => b.field_pats[fields].iter().any(|f| binds(f.1)),
+        PatKind::Tuple(all) => b.pat_lists[all].iter().any(|q| binds(*q)),
+        PatKind::Or(all) => b.pat_lists[all].iter().all(|q| binds_part(b, *q, l)),
+        _ => false,
+    }
+}
+fn compared(p: &Program, t: Ty, names: &[(Symbol, &str)], f: &mut dyn FnMut(Callee)) {
+    if !matches!(t.erase_views().kind(), TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Slice(_) | TyKind::Array(..)) {
+        return;
+    }
+    t.any(&mut |x| {
+        if let TyKind::Adt(d, _) = x.kind()
+            && !p.is_std(d)
+            && !x.has(flags::PARAM | flags::ASSOC)
+        {
+            for (item, name) in names {
+                let method = p.lang.items.get(item).and_then(|t| p.trait_method(*t, Symbol::intern(name)));
+                method.into_iter().for_each(|method| f(Callee::Trait { method, self_ty: x, args: intern_tys(&[x]) }));
+            }
+        }
+        false
+    });
+}
+const BY_EQ: (Symbol, &str) = (sym::EQ, "eq");
+const BY_ORD: (Symbol, &str) = (sym::ORD, "cmp");
+
+fn implied(p: &Program, b: &Body, e: ExprId, f: &mut dyn FnMut(Callee)) {
+    let named = |def: DefId, args: Tys| if p.traits.contains_key(&p.defs[def].parent) { Callee::Trait { method: def, self_ty: args[0], args } } else { Callee::Fn { def, args } };
+    match b.exprs[e].kind {
+        ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), _, l, _) => compared(p, b.ty(l), &[if matches!(op, BinOp::Eq | BinOp::Ne) { BY_EQ } else { BY_ORD }], f),
+        ExprKind::Call { callee: Callee::Fn { def, args }, .. } | ExprKind::FnItem(def, args) if !args.is_empty() && p.fns.get(&def).is_some_and(|s| s.generics.bounds.iter().any(|b| p.promises_order(b.trait_.def))) => {
+            args.iter().for_each(|t| compared(p, *t, &[BY_EQ, BY_ORD], f));
+        }
+        ExprKind::For { source: IterSource::Next { method, args }, .. } => f(named(method, args)),
+        ExprKind::Propagate { map: ErrorMap::From { def, args }, .. } | ExprKind::PropagateResult { map: ErrorMap::From { def, args }, .. } => f(named(def, args)),
+        ExprKind::Interp { parts, .. } => b.interp[parts].iter().for_each(|x| {
+            if let InterpPart::Expr { method, .. } = x {
+                f(*method)
+            }
+        }),
+        _ => {}
+    }
+    let mut steps = |q: PatId| {
+        pat_nodes(b, q, &mut |q| {
+            if let PatKind::IterSeq { next, .. } = b.pats[q].kind {
+                f(next)
+            }
+        })
+    };
+    match b.exprs[e].kind {
+        ExprKind::Is(_, q) => steps(q),
+        ExprKind::Match { arms, .. } => b.arms[arms].iter().for_each(|a| steps(a.pat)),
+        ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().for_each(|s| {
+            if let StmtKind::Let { pat, .. } = s.kind {
+                steps(pat)
+            }
+        }),
+        _ => {}
+    }
+}
+
 fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
@@ -422,6 +569,33 @@ fn touch(op: Intrinsic) -> Touch {
     }
 }
 
+pub fn reads_contents(op: Intrinsic) -> bool {
+    matches!(touch(op), Touch::Reads | Touch::Varies)
+}
+
+pub fn shows_contents(p: &Program, t: Ty, seen: &mut FxHashSet<Ty>) -> bool {
+    seen.insert(t)
+        && match t.kind() {
+            TyKind::Never | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::Bool | TyKind::Char => false,
+            TyKind::Array(x, _) => shows_contents(p, x, seen),
+            TyKind::Tuple(ts) => ts.iter().any(|x| shows_contents(p, *x, seen)),
+            TyKind::Adt(d, args) if p.adts.contains_key(&d) => p.adts[&d].variants.iter().flat_map(|v| &v.fields).any(|f| shows_contents(p, f.ty.subst(args), seen)),
+            _ => true,
+        }
+}
+pub fn holds_elements(p: &Program, t: Ty) -> bool {
+    fn within(p: &Program, t: Ty, seen: &mut FxHashSet<Ty>) -> bool {
+        seen.insert(t)
+            && match t.kind() {
+                TyKind::Slice(_) | TyKind::Str | TyKind::Array(..) => true,
+                TyKind::View(x) | TyKind::MutRef(x) => within(p, x, seen),
+                TyKind::Tuple(ts) => ts.iter().any(|x| within(p, *x, seen)),
+                TyKind::Adt(d, args) => p.lang.items.get(&sym::VEC) == Some(&d) || p.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| within(p, f.ty.subst(args), seen))),
+                _ => false,
+            }
+    }
+    within(p, t, &mut FxHashSet::default())
+}
 pub fn frees_unseen(p: &Program, t: Ty) -> bool {
     !dream_sema::resolve::is_copy_in(p, &[], t) && owns(p, t, &mut FxHashSet::default())
 }
@@ -503,6 +677,7 @@ enum Next {
     Goes(DefId),
     Ends(DefId),
     OneOf(DefId, Tys),
+    Implied(Callee),
 }
 struct Own {
     doing: Doing,
@@ -512,6 +687,7 @@ impl Own {
     fn of(sh: &Shared, sig: Option<&FnSig>, b: &Body) -> Own {
         let mut doing = Doing { shared: sig.is_some_and(|s| s.params.iter().any(|p| sh.is_shared(p.ty))), ..Doing::default() };
         let (mut next, mut seen, mut asked) = (vec![], FxHashSet::default(), FxHashSet::default());
+        let mut implicit = FxHashSet::default();
         for (i, e) in b.exprs.raw.iter().enumerate() {
             doing.stirs = doing.stirs || stirs_alone(sh.p, b, ExprId(i as u32));
             match e.kind {
@@ -532,6 +708,10 @@ impl Own {
                 ExprKind::Intrinsic { op, .. } => doing.touch(op),
                 _ => {}
             }
+            implied(sh.p, b, ExprId(i as u32), &mut |callee| match callee {
+                Callee::Fn { def, args } | Callee::Trait { method: def, args, .. } if implicit.insert((def, args)) => next.push(Next::Implied(callee)),
+                _ => {}
+            });
         }
         Own { doing, next }
     }
@@ -551,6 +731,10 @@ impl Reach<'_, '_> {
         }
         if self.sh.ids.system_memory.contains(&d) {
             self.doing.unsteady = true;
+            return;
+        }
+        if self.sh.writes_text(d) {
+            self.doing.also(Doing { unsteady: true, stirs: true, writes: true, ..Doing::default() });
             return;
         }
         if self.seen.len() > 200 {
@@ -575,6 +759,16 @@ impl Reach<'_, '_> {
                 Next::Goes(def) => {
                     self.recursive |= def == self.target;
                     self.visit(def);
+                }
+                Next::Implied(callee) => {
+                    let recursive = self.recursive;
+                    let acts = self.doing.acts;
+                    let all = sh.run_by(callee);
+                    all.iter().for_each(|def| self.visit(*def));
+                    if all.len() > 1 && self.doing.acts && !acts {
+                        (self.doing.acts, self.doing.varies) = (false, true);
+                    }
+                    self.recursive = recursive;
                 }
                 Next::Ends(def) => self.recursive |= def == self.target,
                 Next::OneOf(method, args) => {
@@ -611,6 +805,14 @@ pub fn deeds(p: &Program, b: &Body) -> Hash128 {
             ExprKind::Intrinsic { op, .. } => _ = h.u32(7).u32(steady(op) as u32).u32(touch(op) as u32),
             _ => {}
         }
+    }
+    for i in 0..b.exprs.len() {
+        implied(p, b, ExprId(i as u32), &mut |callee| {
+            if let Callee::Fn { def: d, args } | Callee::Trait { method: d, args, .. } = callee {
+                h.u32(8).u32(d.0).u32(args.len() as u32);
+                args.iter().for_each(|t| _ = h.u32(t.0));
+            }
+        });
     }
     h.finish()
 }

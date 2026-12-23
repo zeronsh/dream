@@ -90,7 +90,9 @@ pub struct Exec<'a, 'p> {
     targets: Vec<Target>,
     deferred: Vec<Deferred>,
     sources: Vec<Source<'p>>,
-    closures: Vec<ClosureId>,
+    closures: Vec<(ClosureId, T)>,
+    pub lent_out: Vec<(T, T, Ty)>,
+    pub taken: Vec<(T, Ty)>,
     reasons: bool,
     fail_at: Option<Failing>,
     leaving: Span,
@@ -145,6 +147,8 @@ impl<'a, 'p> Exec<'a, 'p> {
             deferred: vec![],
             sources: vec![],
             closures: vec![],
+            lent_out: vec![],
+            taken: vec![],
             reasons: false,
             fail_at: None,
             leaving: Span::NONE,
@@ -450,6 +454,14 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.sync_memory();
         last.value
     }
+    fn stepped(&mut self, place: &Place, v: T, t: Ty, span: Span) -> T {
+        self.owe(v, t, span, When::Passed, sym::EMPTY);
+        let n = self.o.fresh(t, sym::EMPTY);
+        self.o.takes_over(n, t, &[v]);
+        self.write(place, n, span);
+        self.trust(n, t);
+        n
+    }
     fn unreachable(&mut self, e: ExprId) {
         self.obligations.push(Obligation { node: self.at, goal: Arena::FALSE, why: Why::Unreachable(e), scene: u32::MAX, runs_with: ExprId::NONE });
     }
@@ -473,7 +485,7 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     pub fn changed(&mut self, cur: T, t: Ty, c: Change, name: Symbol) -> T {
         if let Some(x) = self.o.sh.ghost(t) {
-            return if c == Change::Elements { self.changed(cur, x, c, name) } else { self.o.fresh(t, name) };
+            return if matches!(c, Change::Elements | Change::Contents) { self.changed(cur, x, c, name) } else { self.o.fresh(t, name) };
         }
         match c {
             Change::Whole => self.like(cur, t, name),
@@ -484,14 +496,27 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let new = self.like(old, ft, self.o.field_name(t, i));
                 self.o.put(cur, &[p], new)
             }
-            Change::Elements if self.o.is_vec(t) => {
+            Change::Elements | Change::Contents if self.o.is_vec(t) => {
                 let k = self.o.vec_kind(t);
                 let old = self.o.get(cur, Proj::VecSeq(k));
                 let new = self.same_length(old);
                 self.o.put(cur, &[Proj::VecSeq(k)], new)
             }
-            Change::Elements if self.o.ar.is_seq(cur) => self.same_length(cur),
-            Change::Elements => self.o.fresh(t, name),
+            Change::Elements | Change::Contents if self.o.ar.is_seq(cur) => self.same_length(cur),
+            Change::Contents if self.o.is_one_shape(t) => {
+                let mut cur = cur;
+                for i in 0..self.o.field_count(t, 0) {
+                    let ft = self.o.field_ty(t, 0, i);
+                    if crate::shared::holds_elements(self.o.sh.p, ft) {
+                        let p = self.o.field_proj(t, 0, i);
+                        let old = self.o.get(cur, p);
+                        let new = self.changed(old, ft, c, self.o.field_name(t, i));
+                        cur = self.o.put(cur, &[p], new);
+                    }
+                }
+                cur
+            }
+            Change::Elements | Change::Contents => self.o.fresh(t, name),
         }
     }
     fn like(&mut self, cur: T, t: Ty, name: Symbol) -> T {
@@ -524,7 +549,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
         }
     }
-    fn plainly<R>(&mut self, plain: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+    pub fn plainly<R>(&mut self, plain: bool, f: impl FnOnce(&mut Self) -> R) -> R {
         let was = std::mem::replace(&mut self.o.memory.plain, plain);
         let r = f(self);
         self.o.memory.plain = was;
@@ -536,6 +561,9 @@ impl<'a, 'p> Exec<'a, 'p> {
             let v = self.o.local(&self.fr, l);
             let plain = matches!(self.fr.body.locals[l].kind, LocalKind::Param(Mode::Read) | LocalKind::Borrow);
             self.plainly(plain, |x| x.trust(v, t));
+            if plain {
+                self.only_lent(v, t);
+            }
         }
     }
     pub fn owe(&mut self, v: T, t: Ty, at: Span, when: When, path: Symbol) {
@@ -658,7 +686,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         let at = self.leaving;
         self.run_deferred(0);
         let changed: Vec<LocalId> = match self.closures.last() {
-            Some(c) => {
+            Some((c, _)) => {
                 let c = &b.closures[*c];
                 let params = c.params.iter().filter(|p| p.mode == Mode::Mut).map(|p| p.local);
                 params.chain(c.captures.iter().filter(|x| x.mode == Mode::Mut).map(|x| x.local)).collect()
@@ -668,6 +696,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         for l in changed {
             self.giving(true, |x| x.owe_local(l, at, how));
         }
+        self.owe_what_was_taken(at, how);
     }
     fn fail_out(&mut self) {
         if !self.guarded {
@@ -705,11 +734,14 @@ impl<'a, 'p> Exec<'a, 'p> {
 
     fn leave(&mut self, value: T) {
         let b = self.fr.body;
-        if let Some(c) = self.closures.last() {
-            let ret = self.fr.subst(b.closures[*c].ret);
+        if let Some(&(c, first)) = self.closures.last() {
+            let ret = self.fr.subst(b.closures[c].ret);
             if self.guarded {
                 self.leave_values(When::Left);
                 self.giving(true, |x| x.owe(value, ret, x.leaving, When::Returned, sym::EMPTY));
+            }
+            if self.o.memory.on && b.closures[c].kind != FnKind::Once {
+                self.gives_again(first, self.leaving, "run of this closure");
             }
             self.dead = true;
             return;
@@ -969,7 +1001,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 r
             }
             ExprKind::Is(a, p) => {
-                let place = if matches!(b.pats[p].kind, PatKind::IterSeq { .. }) { self.place(a) } else { None };
+                let place = if b.steps(p) { self.place(a) } else { None };
                 if self.dead {
                     return JUNK;
                 }
@@ -979,12 +1011,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 };
                 let c = self.o.pattern(&mut self.fr, p, v, None);
                 if let Some(pl) = place {
-                    let t = self.fr.ty(a);
-                    self.owe(v, t, x.span, When::Passed, sym::EMPTY);
-                    let n = self.o.fresh(t, sym::EMPTY);
-                    self.o.takes_over(n, t, &[v]);
-                    self.write(&pl, n, x.span);
-                    self.trust(n, t);
+                    self.stepped(&pl, v, self.fr.ty(a), x.span);
                 }
                 self.flush();
                 c
@@ -1008,6 +1035,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let r = self.o.element(v, i);
                 if self.o.memory.on {
                     self.plainly(true, |x| x.trust_pointers(r, ty));
+                    self.only_lent(r, ty);
                 }
                 r
             }
@@ -1155,6 +1183,10 @@ impl<'a, 'p> Exec<'a, 'p> {
                 let v = match &place {
                     Some(p) => self.o.read(&self.fr, p),
                     None => ev!(self, scrut),
+                };
+                let (v, place) = match place {
+                    Some(p) if b.arms[arms].iter().any(|a| b.steps(a.pat)) => (self.stepped(&p, v, self.fr.ty(scrut), x.span), None),
+                    place => (v, place),
                 };
                 self.flush();
                 let base = self.at;
@@ -1429,8 +1461,8 @@ impl<'a, 'p> Exec<'a, 'p> {
     fn arms(&mut self, base: u32, arms: &[Arm], v: T, place: Option<&Place>, exhaustive: bool, exits: &mut Vec<Exit>) {
         let mut at = base;
         let mut stale = vec![];
-        for (i, a) in arms.iter().enumerate() {
-            let last = exhaustive && i + 1 == arms.len() && a.guard.is_none();
+        for (a, way) in crate::spec::ways(self.fr.body, arms) {
+            let last = exhaustive && a.guard.is_none() && std::ptr::eq(a, arms.last().unwrap());
             let mark = self.fr.log.len();
             self.goes_on_at(at);
             let from = self.values_of(&stale);
@@ -1441,17 +1473,22 @@ impl<'a, 'p> Exec<'a, 'p> {
                 Some(p) if !stale.is_empty() => self.o.read(&self.fr, p),
                 _ => v,
             };
-            let c = self.o.pattern(&mut self.fr, a.pat, v, place);
+            let again = way == crate::spec::Way::Unknown;
+            let c = self.o.way(&mut self.fr, a.pat, v, place, way);
             self.assume(c);
             let mut cond = c;
             let start = self.at;
             if a.guard.is_some() {
-                for (l, c) in Changes::within(self.fr.body, a.guard) {
+                for (l, c) in Changes::within(self.fr.body, a.guard).into_iter().chain(self.stirred_by(a.guard)) {
                     match self.fr.alias.get(&l) {
                         Some(p) => stale.push((p.root, Change::Whole)),
                         None if self.fr.env[l.0 as usize].is_some() => stale.push((l, c)),
                         None => {}
                     }
+                }
+                if again {
+                    let from = self.values_of(&stale);
+                    stale.iter().for_each(|&(l, c)| self.havoc(l, c, &from));
                 }
                 let g = self.ex(a.guard);
                 cond = self.o.ar.and(&[c, g]);
@@ -1540,7 +1577,8 @@ impl<'a, 'p> Exec<'a, 'p> {
             }
             StmtKind::Defer(e) if self.o.memory.on => self.deferred.push(Deferred { does: e, changes: vec![], relies_on: vec![], at: s.span }),
             StmtKind::Defer(e) => {
-                let changed = Changes::within(b, e);
+                let mut changed = Changes::within(b, e);
+                changed.extend(self.stirred_by(e));
                 let (base, mark) = (self.at, self.fr.log.len());
                 let live: Vec<LocalId> = (0..b.locals.len()).filter(|i| self.fr.env[*i].is_some() && b.locals.raw[*i].mutable).map(|i| LocalId(i as u32)).collect();
                 let relies_on: Vec<LocalId> = if self.guarded { self.relied_on(e, &live) } else { vec![] };
@@ -1548,6 +1586,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                 for l in live {
                     self.havoc(l, Change::Whole, &from);
                 }
+                self.contents_go();
                 for l in &relies_on {
                     self.trust_local(*l);
                 }
@@ -1772,6 +1811,9 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.oblige_clause(c, Why::Requires { call: span, clause: s.body.exprs[e].span, callee: def }, &from, e, given);
                 self.assume(c);
             }
+            if !self.trusted(def, targs) {
+                continue;
+            }
             let fits = self.o.fits(s.body, targs, &vals);
             for (c, _) in self.clauses(&s, &vals, &s.body.ensures).1 {
                 let c = self.o.ar.implies(fits, c);
@@ -1836,6 +1878,12 @@ impl<'a, 'p> Exec<'a, 'p> {
             self.trust_local(l);
         }
         self.memory_elsewhere();
+        self.contents_go();
+        let first = T(self.o.ar.len() as u32);
+        if self.o.memory.on && cl.kind != FnKind::Once {
+            self.memory_in_a_loop(cl.body);
+            cl.captures.iter().filter(|x| x.mode == Mode::Mut).for_each(|x| self.trust_local(x.local));
+        }
         for p in &cl.params {
             let v = self.o.fresh(self.fr.local_ty(p.local), self.fr.body.locals[p.local].name);
             self.fr.set(p.local, v);
@@ -1846,7 +1894,8 @@ impl<'a, 'p> Exec<'a, 'p> {
                 self.assume(c);
             }
         }
-        self.closures.push(c);
+        let taken = self.taken.len();
+        self.closures.push((c, first));
         let leaving = self.leaving;
         let targets = std::mem::take(&mut self.targets);
         let deferred = std::mem::take(&mut self.deferred);
@@ -1861,6 +1910,7 @@ impl<'a, 'p> Exec<'a, 'p> {
         self.targets = targets;
         self.deferred = deferred;
         self.closures.pop();
+        self.taken.truncate(taken);
         self.dead = false;
         self.undo(mark);
         self.goes_on_at(base);
@@ -1894,7 +1944,18 @@ impl<'a, 'p> Exec<'a, 'p> {
         if ty == Ty::NEVER {
             self.dead = true;
         }
+        if crate::shared::changes_contents(op) {
+            self.contents_go();
+        }
         r
+    }
+    fn contents_go(&mut self) {
+        for (l, c) in self.stirrable() {
+            self.havoc(l, c, &[]);
+        }
+    }
+    fn stirred_by(&mut self, e: ExprId) -> Vec<(LocalId, Change)> {
+        if self.o.raw && !self.o.memory.on && e.is_some() && self.stirs_within(e) { self.stirrable() } else { vec![] }
     }
 
     fn call(&mut self, e: ExprId, callee: Callee, args: &[Arg], fails: Ty, ty: Ty) -> T {
@@ -1978,6 +2039,9 @@ impl<'a, 'p> Exec<'a, 'p> {
             passed.retain(|x| self.o.reaches(x.1));
             into.extend(passed.iter().map(|x| x.0));
             kept.extend(passed.iter().filter(|x| !self.o.is_only_shown(x.1, x.2)).map(|x| x.0));
+        }
+        if self.o.raw && !target.is_some_and(|(d, targs)| self.is_still(d, targs)) {
+            self.contents_go();
         }
         let model = target.and_then(|(d, a)| self.model(d, a, &vals));
         for (i, pl, t) in &outs {
@@ -2183,10 +2247,7 @@ impl<'a, 'p> Exec<'a, 'p> {
     }
     fn trusted(&mut self, def: DefId, targs: Tys) -> bool {
         let Some(sig) = self.o.sh.p.fns.get(&def) else { return true };
-        sig.generics.bounds.iter().all(|b| {
-            let total = b.trait_.def == self.o.sh.ids.ord;
-            !(total || b.trait_.def == self.o.sh.ids.eq) || self.o.order(b.ty.subst(targs), total).is_some()
-        })
+        self.o.orders_are_kept(&sig.generics.bounds, targs)
     }
     fn dispatch(&mut self, method: DefId, args: Tys) -> (DefId, Tys) {
         let p = self.o.sh.p;
@@ -2416,7 +2477,7 @@ impl<'a, 'p> Exec<'a, 'p> {
             for c in &cells {
                 self.passing(|x| x.owe_local(c.local, at, When::Passed));
             }
-            self.gives_in_a_loop(self.loops[self.targets[i].index].first, at);
+            self.gives_again(self.loops[self.targets[i].index].first, at, "turn of this loop");
         }
         let mut vals: Vec<T> = cells.iter().map(|c| self.cell(*c)).collect();
         vals.extend(next);
@@ -2456,8 +2517,9 @@ impl<'a, 'p> Exec<'a, 'p> {
             Some(c) => c,
             None => Changes::collect(b, b.value.0),
         };
-        let changed: Vec<(LocalId, Change)> = changes.of(e).into_iter().map(|(l, c)| self.fr.alias.get(&l).map_or((l, c), |p| (p.root, Change::Whole))).collect();
+        let mut changed: Vec<(LocalId, Change)> = changes.of(e).into_iter().map(|(l, c)| self.fr.alias.get(&l).map_or((l, c), |p| (p.root, Change::Whole))).collect();
         self.changes = Some(changes);
+        changed.extend(self.stirred_by(e));
         let mut spec;
         let mut iter = None;
         match b.exprs[e].kind {

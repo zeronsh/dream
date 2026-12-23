@@ -63,7 +63,10 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Coerce(c, a) => self.coerce(e, c, a),
             ExprKind::Is(a, pat) => {
-                self.scrutinee(a, Mode::Read, |c, pl, owned| {
+                self.scrutinee(a, if self.b.steps(pat) { Mode::Mut } else { Mode::Read }, |c, pl, owned| {
+                    if c.b.steps(pat) && !owned {
+                        c.access(&pl, Access::Write, c.span(a));
+                    }
                     c.bind(pat, pl, owned);
                     if owned && !must_hold && c.reach && c.is_linear(c.ty(a)) && !c.is_irrefutable(pat) && !c.rejects_only_plain(pat) {
                         c.report_dropped(a);
@@ -127,7 +130,13 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Match { scrut, mode, arms } => {
                 let mut out = Val::NONE;
-                self.scrutinee(scrut, mode, |c, pl, owned| out = c.arms(arms, pl, owned));
+                let steps = mode == Mode::Mut && self.b.arms[arms].iter().any(|a| self.b.steps(a.pat));
+                self.scrutinee(scrut, mode, |c, pl, owned| {
+                    if steps && !owned {
+                        c.access(&pl, Access::Write, c.span(scrut));
+                    }
+                    out = c.arms(arms, pl, owned)
+                });
                 out
             }
             ExprKind::Loop { id, body, .. } => self.run_loop(id, self.pending.len(), |c, _| {

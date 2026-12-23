@@ -161,6 +161,7 @@ pub fn pat_nodes(b: &Body, p: PatId, f: &mut dyn FnMut(PatId)) {
 pub enum Change {
     Whole,
     Elements,
+    Contents,
     Field(u32),
 }
 #[derive(Default)]
@@ -202,6 +203,7 @@ pub fn distinct(changes: impl IntoIterator<Item = (LocalId, Change)>) -> Vec<(Lo
         match v.iter().position(|x| x.0 == l) {
             None => v.push((l, c)),
             Some(_) if v.iter().any(|x| x.0 == l && (x.1 == c || x.1 == Change::Whole)) => {}
+            Some(i) if matches!((v[i].1, c), (Change::Contents, Change::Elements) | (Change::Elements, Change::Contents)) => v[i].1 = Change::Contents,
             Some(_) if matches!(c, Change::Field(_)) && v.iter().filter(|x| x.0 == l).all(|x| matches!(x.1, Change::Field(_))) => v.push((l, c)),
             Some(_) => {
                 v.retain(|x| x.0 != l);
@@ -299,7 +301,11 @@ impl Changes {
                     self.captured(b, c, &mut vec![]);
                 }
             }
+            ExprKind::Is(place, p) if b.steps(p) => self.note(b, place, false),
             ExprKind::Match { scrut, mode: Mode::Mut, arms } => {
+                if b.arms[arms].iter().any(|a| b.steps(a.pat)) {
+                    self.note(b, scrut, false);
+                }
                 for a in &b.arms[arms] {
                     self.borrow(b, a.pat, scrut, false);
                 }

@@ -711,7 +711,21 @@ impl<'a> Cx<'a> {
     pub fn facts_hold(&self, d: DefId, args: Tys) -> bool {
         let Some(sig) = self.p.fns.get(&d) else { return true };
         let mut promising = sig.generics.bounds.iter().filter(|b| self.p.promises_something(b.trait_.def)).peekable();
-        promising.peek().is_none() || args.iter().all(|t| self.p.is_lawful(*t)) && promising.all(|b| !b.ty.has(flags::ASSOC) || self.p.is_lawful(self.mono_inside(d, b.ty, args)))
+        promising.peek().is_none() || args.iter().all(|t| self.p.is_lawful(*t)) && promising.all(|b| self.parts_are_lawful(d, args, b.ty, b.trait_, 0))
+    }
+    fn parts_are_lawful(&self, d: DefId, args: Tys, t: Ty, of: TraitRef, depth: usize) -> bool {
+        const DEEPEST: usize = 8;
+        if t.has(flags::ASSOC) && !self.p.is_lawful(self.mono_inside(d, t, args)) {
+            return false;
+        }
+        let Some(tr) = self.p.traits.get(&of.def).filter(|_| self.p.promises_something(of.def)) else { return true };
+        let given = intern_tys(&[&[t], of.args].concat());
+        depth < DEEPEST
+            && tr.supers.iter().all(|s| self.parts_are_lawful(d, args, t, TraitRef { def: s.def, args: subst_tys(s.args, given) }, depth + 1))
+            && tr.promises.iter().all(|(name, promised)| {
+                let part = Ty::new(TyKind::Assoc { of: t, trait_: of.def, args: of.args, name: *name });
+                self.parts_are_lawful(d, args, part, TraitRef { def: promised.def, args: subst_tys(promised.args, given) }, depth + 1)
+            })
     }
     pub fn mono_inside(&self, d: DefId, t: Ty, args: Tys) -> Ty {
         self.mono_with(t, args, &|i, a| self.held_handlers(d, args, i, a))

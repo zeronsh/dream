@@ -57,8 +57,10 @@ pub struct Engine {
     pub judge: Judge,
     certain: FxHashMap<T, Vec<u32>>,
     pub thorough: bool,
+    pub asks: bool,
     pub budget: Limits,
     pub testable: FxHashSet<ExprId>,
+    alive: Vec<ExprId>,
     settles: usize,
     helped: Option<Limits>,
     hasty: bool,
@@ -123,9 +125,11 @@ impl Engine {
             let (tries, misses) = (&mut tries[assertion as usize], &mut misses[assertion as usize]);
             let dead = self.goto(o, tree, loops, ob.node);
             if let Why::Unreachable(e) = ob.why {
-                if dead {
+                if dead || self.asks && matches!(self.prove(o, tree, loops, ob.node, ob.goal, Limits::SHORT), Verdict::Unsat) {
                     facts[e.0 as usize] |= fact::UNREACHABLE;
                     self.claim(ob.node, ob.goal);
+                } else {
+                    self.alive.push(e);
                 }
                 continue;
             }
@@ -175,6 +179,7 @@ impl Engine {
                 }
             }
         }
+        self.alive.drain(..).for_each(|e| facts[e.0 as usize] &= !fact::UNREACHABLE);
         self.recheck(o, tree, loops);
         failures
     }
@@ -265,8 +270,8 @@ impl Engine {
         }
         self.hasty = false;
         self.rewind(0);
-        if open.iter().all(|i| matches!(obligations[*i].why, Why::Unreachable(_))) {
-            open.clear();
+        if !self.asks && open.iter().all(|i| matches!(obligations[*i].why, Why::Unreachable(_))) {
+            open.drain(..).for_each(|i| self.deny(obligations[i].why, facts));
         }
         open
     }
@@ -308,12 +313,13 @@ impl Engine {
     fn must_hold(&self, why: Why) -> bool {
         matches!(why, Why::Raw(_)) || why.is_contract() && !matches!(why, Why::Assert(e) | Why::Exists { within: e, .. } if self.testable.contains(&e))
     }
-    fn deny(&self, why: Why, facts: &mut [u8]) {
+    fn deny(&mut self, why: Why, facts: &mut [u8]) {
         match why {
             Why::Check(e, n) => facts[e.0 as usize] &= !bit(n),
             Why::Exact(e) => facts[e.0 as usize] &= !fact::CAST_EXACT,
             Why::Assert(e) | Why::Exists { within: e, .. } if e.is_some() => facts[e.0 as usize] &= !fact::HOLDS,
             Why::Checked(e) => facts[e.0 as usize] &= !fact::REQUIREMENTS_MET,
+            Why::Unreachable(e) => self.alive.push(e),
             _ => {}
         }
     }

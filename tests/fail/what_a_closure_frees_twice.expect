@@ -1,0 +1,89 @@
+error[E0714]: `what_a_closure_frees_twice.handed_over` needs `inside(p, 1) && owned(p, 1)`, which is not proven
+  --> tests/fail/what_a_closure_frees_twice.dream:23:14
+   |
+23 |     twice(|| drops(p))
+   |              ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_a_closure_frees_twice.handed_over` needs `what a run of this closure gives away is owned again in the next`, which is not proven
+  --> tests/fail/what_a_closure_frees_twice.dream:23:14
+   |
+23 |     twice(|| drops(p))
+   |              ^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_a_closure_frees_twice.called_twice` needs `inside(p, 1) && owned(p, 1)`, which is not proven
+  --> tests/fail/what_a_closure_frees_twice.dream:30:16
+   |
+30 |     let f = || drops(p)
+   |                ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_a_closure_frees_twice.called_twice` needs `what a run of this closure gives away is owned again in the next`, which is not proven
+  --> tests/fail/what_a_closure_frees_twice.dream:30:16
+   |
+30 |     let f = || drops(p)
+   |                ^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_a_closure_frees_twice.on_one_way` needs `inside(p, 1) && owned(p, 1)`, which is not proven
+  --> tests/fail/what_a_closure_frees_twice.dream:41:13
+   |
+41 |             drops(p)
+   |             ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_a_closure_frees_twice.on_one_way` needs `what a run of this closure gives away is owned again in the next`, which is not proven
+  --> tests/fail/what_a_closure_frees_twice.dream:42:13
+   |
+42 |             return
+   |             ^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_a_closure_frees_twice.within_another` needs `inside(p, 1) && owned(p, 1)`, which is not proven
+  --> tests/fail/what_a_closure_frees_twice.dream:52:23
+   |
+52 |     twice(|| twice(|| drops(p)))
+   |                       ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_a_closure_frees_twice.within_another` needs `what a run of this closure gives away is owned again in the next`, which is not proven
+  --> tests/fail/what_a_closure_frees_twice.dream:52:23
+   |
+52 |     twice(|| twice(|| drops(p)))
+   |                       ^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_a_closure_frees_twice.when_it_ends` needs `what a run of this closure gives away is owned again in the next`, which is not proven
+  --> tests/fail/what_a_closure_frees_twice.dream:59:14
+   |
+59 |     twice(|| {
+   |              ^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_a_closure_frees_twice.when_it_ends` needs `inside(p, 1) && owned(p, 1)`, which is not proven
+  --> tests/fail/what_a_closure_frees_twice.dream:60:17
+   |
+60 |         defer { drops(p) }
+   |                 ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_a_closure_frees_twice.when_it_ends` needs `inside(p, 1)`, which is not proven
+  --> tests/fail/what_a_closure_frees_twice.dream:61:9
+   |
+61 |         p.store(1)
+   |         ^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+11 errors; `dream explain E0714` tells more

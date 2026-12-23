@@ -1,0 +1,65 @@
+@trusted
+
+use std.intrinsics.slice_ptr
+use std.memory.inside
+
+struct Table { rows: Vec<i64>, n: i64 }
+
+fn wipes(mut t: Table)
+    ensures t.rows.len > 0 implies t.rows[0] == old(t.rows[0])
+{
+    if t.rows.len > 0 { slice_ptr(t.rows.as_slice()).store(5) }
+}
+
+fn wipes_in_a_loop(mut xs: [i64])
+    ensures forall i in 0..xs.len: xs[i] == old(xs[i])
+{
+    let p = slice_ptr(xs)
+    for i in 0..xs.len { p.add(i).store(5) }
+}
+
+fn wipes_by_a_callback(mut xs: [i64])
+    ensures forall i in 0..xs.len: xs[i] == old(xs[i])
+{
+    let p = slice_ptr(xs)
+    calls(|| p.store(5))
+}
+
+fn calls(f: fn()) { f() }
+
+fn wipes_a_part(mut xs: [i64]) -> i64
+    ensures xs.len > 2 implies result == old(xs[0])
+{
+    if xs.len <= 2 { return 0 }
+    let ys = xs[0..2]
+    assert ys[0] == xs[0]
+    slice_ptr(xs).store(5)
+    ys[0]
+}
+
+fn puts(p: ptr<i64>)
+    requires inside(p, 1)
+{
+    p.store(5)
+}
+
+fn wipes_by_a_call(mut xs: [i64])
+    ensures xs.len > 0 implies xs[0] == old(xs[0])
+{
+    if xs.len > 0 { puts(slice_ptr(xs)) }
+}
+
+fn mixes(mut xs: [usize])
+    ensures permutation(old(xs), xs)
+{
+    if xs.len > 0 { slice_ptr(xs).store(4000000000) }
+}
+
+fn sorts(mut xs: [usize])
+    requires sorted(xs)
+    ensures sorted(xs)
+{
+    if xs.len > 0 { slice_ptr(xs).store(4000000000) }
+}
+
+fn main() {}

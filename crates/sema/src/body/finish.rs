@@ -54,6 +54,7 @@ impl<'a> Fcx<'a> {
                 ExprKind::Adt { fields, .. } => changed.extend(self.body.field_inits[fields].iter().filter(|f| f.mode == Mode::Mut).map(|f| f.value)),
                 ExprKind::For { iter, mode: Mode::Mut, .. } => changed.push(iter),
                 ExprKind::Match { scrut, mode: Mode::Mut, .. } => changed.push(scrut),
+                ExprKind::Is(place, p) if self.body.steps(p) && self.is_place(place) => changed.push(place),
                 _ => {}
             }
         }
