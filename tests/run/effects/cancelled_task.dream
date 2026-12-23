@@ -29,7 +29,7 @@ fn hurry(ms: i64)
 fn main()
     needs Io, Out
 {
-    let r = Io.both(|| nap("a", 20)?, || hurry(30)?) catch {
+    let r = Io.both(|| nap("a", 80)?, || hurry(120)?) catch {
         Late => {
             Out.println("cancelled a")
             return
