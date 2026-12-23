@@ -82,13 +82,13 @@ pub ghost fn is_offered(at: Spot, offered: i64) -> bool {
 }
 
 @inline
-fn free() -> (u32, u32)
+pub fn free() -> (u32, u32)
     ensures result.0 == 0 && sealed(result.1 as i64) == 0
 {
     (0, MOST)
 }
 
-fn line_for(s: Shape, at: Spot) -> Line
+pub fn line_for(s: Shape, at: Spot) -> Line
     requires s.stiff && s.holes.len == 1 && (at.root || s.w.pull != 0)
     ensures forall w in 0 - FAR..FAR + 1: on_line(result, w) ==
         on_line(s.holes[0].inner, own_width(s, at, 0, w))
@@ -117,7 +117,7 @@ ghost fn its_room(
         on_line(s.holes[0].inner, own_width(s, at, natural, w))
 {}
 
-ghost fn it_does_not_matter(s: Shape, at: Spot, natural: i64, w: i64)
+pub ghost fn it_does_not_matter(s: Shape, at: Spot, natural: i64, w: i64)
     ensures at.root || s.w.pull != 0 implies own_width(s, at, natural, w) == own_width(s, at, 0, w)
     ensures !at.root && s.w.pull == 0 implies own_width(s, at, natural, w) == natural
 {}
@@ -165,7 +165,7 @@ impl Book {
         )
     }
 
-    fn rigid<F: Font>(mut self, font: F, s: Shape, at: Spot, link: u32, h: Batch) -> Size
+    pub fn rigid<F: Font>(mut self, font: F, s: Shape, at: Spot, link: u32, h: Batch) -> Size
         requires s.holes.len == 0
         ensures is_risen(
             font,
@@ -237,7 +237,7 @@ impl Book {
         z
     }
 
-    fn open<F: Font>(
+    pub fn open<F: Font>(
         mut self,
         font: F,
         s: Shape,

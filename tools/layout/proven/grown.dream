@@ -738,3 +738,40 @@ pub ghost fn it_is_in_range(parts: [Part], wide: bool, y: [i64], own: i64, size:
         assert (parts[q].up as usize) < parts.len && size[q] == grown_at(parts, wide, y, size, q)
     }
 }
+
+pub ghost fn it_is_a_copy(parts: [Part], wide: bool, natural: [i64], own: i64, a: [i64], b: [i64])
+    requires is_grown(parts, wide, natural, own, a) &&
+        parts.len <= b.len &&
+        forall i in 0..parts.len: a[i] == b[i]
+    ensures is_grown(parts, wide, natural, own, b)
+{
+    assert forall q in 0..parts.len: q > 0 implies
+        b[q] == grown_at(parts, wide, natural, b, q) by one_is_a_copy(
+            parts,
+            wide,
+            natural,
+            own,
+            a,
+            b,
+            q
+        )
+}
+
+ghost fn one_is_a_copy(
+    parts: [Part],
+    wide: bool,
+    natural: [i64],
+    own: i64,
+    a: [i64],
+    b: [i64],
+    q: usize
+)
+    requires is_grown(parts, wide, natural, own, a) &&
+        parts.len <= b.len &&
+        forall i in 0..parts.len: a[i] == b[i]
+    ensures 0 < q && q < parts.len implies b[q] == grown_at(parts, wide, natural, b, q)
+{
+    if 0 < q && q < parts.len {
+        assert (parts[q].up as usize) < parts.len && a[q] == grown_at(parts, wide, natural, a, q)
+    }
+}

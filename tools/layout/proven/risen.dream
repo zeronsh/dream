@@ -1,0 +1,98 @@
+use batch.{Batch, MOST, sealed}
+use lines.{FAR, on_line}
+use look.{LIMIT, within}
+use parts.MUCH
+use rise.{Book, Size, as_seen, is_measured, is_modest, is_offered, is_risen, its_extent, own_width}
+use several
+use shape.{NO_PART, Shape}
+use soft
+use words
+use worth.{Font, Head, Spot, allows, content, gap_of, head, is_free, takes}
+
+pub ghost fn needs_known(s: Shape, at: Spot, h: Head) -> bool {
+    !s.stiff || !s.steady && (at.row || at.known || !at.root && s.w.pull == 0 && !is_free(h))
+}
+
+pub ghost fn is_ready(s: Shape, at: Spot, link: u32, h: Batch, held: i64, room: i64) -> bool {
+    s.open != NO_PART && link != 0 implies
+        is_modest(h) &&
+            is_measured(head(h), gap_of(s)) &&
+            (needs_known(s, at, head(h)) implies h.row || h.known) &&
+            (!is_free(head(h)) implies takes(head(h), held, room))
+}
+
+fn room_in(s: Shape, at: Spot, h: Batch, offered: i64) -> i64
+    requires s.open != NO_PART &&
+        s.stiff &&
+        is_offered(at, offered) &&
+        is_modest(h) &&
+        is_measured(head(h), gap_of(s))
+    ensures result ==
+        on_line(
+            s.holes[0].inner,
+            own_width(
+                s,
+                at,
+                if s.steady {
+                    s.natural.least
+                } else {
+                    s.natural.of(content(head(h), gap_of(s), true))
+                },
+                offered
+            )
+        )
+{
+    let gap = s.parts[s.open].look.gap as i64
+    ghost let extent = its_extent(h)
+    assert -(1 << 61) <= h.sum + h.gap as i64 * h.count as i64 &&
+        h.sum + h.gap as i64 * h.count as i64 <= 1 << 62
+    let cw = if h.row { max(0, h.sum + h.gap as i64 * h.count as i64 - gap) } else { h.peak as i64 }
+    assert cw == content(head(h), gap_of(s), true)
+    let natural = if s.steady { s.natural.least } else { s.natural.of(cw) }
+    let own = if at.root {
+        offered
+    } else if s.w.pull == 0 {
+        natural
+    } else if at.row {
+        offered
+    } else {
+        within(s.w.least as i64, s.w.most as i64, offered)
+    }
+    s.holes[0].inner.of(own)
+}
+
+impl Book {
+    @inline
+    pub fn rise<F: Font>(
+        mut self,
+        font: F,
+        s: Shape,
+        at: Spot,
+        link: u32,
+        h: Batch,
+        offered: i64,
+        room: i64
+    ) -> Option<Size>
+        needs Alloc
+        requires is_offered(at, offered) && is_ready(s, at, link, h, self.held, room)
+        ensures self.held == old(self).held
+        ensures result is Some(z) implies
+            is_risen(font, s, at, as_seen(z, at, link as i64, 0, 0), head(h), self.held, self) &&
+                0 <= z.natural &&
+                z.natural <= LIMIT &&
+                0 <= z.tall &&
+                z.tall <= LIMIT &&
+                allows(z.low as i64, sealed(z.high as i64), offered)
+    {
+        if s.holes.len == 0 { return Some(self.rigid(font, s, at, link, h)) }
+        if !s.stiff { return self.soft(font, s, at, link, h, offered, room) }
+        if s.open != NO_PART {
+            if link != 0 && !(h.low == 0 && h.high == MOST) && room_in(s, at, h, offered) != room {
+                return None
+            }
+            return Some(self.open(font, s, at, link, h, offered))
+        }
+        if s.holes.len == 1 { return Some(self.word(font, s, at, link, h, offered)) }
+        Some(self.words(font, s, at, link, h, offered))
+    }
+}
