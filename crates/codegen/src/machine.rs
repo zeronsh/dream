@@ -145,6 +145,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const CASES_OF_A_TABLE: usize = 4;
     const TABLES_HAVE_ADDRESSES: bool = false;
     const SET_ON_ENTRY: RegSet = RegSet(0);
+    const LOST_ENTERING_C: RegSet = RegSet(0);
     fn of_machine(r: dream_asm::Reg) -> Reg;
     const FAILED: Option<Reg> = None;
     const SIGNED_WORDS: bool = false;

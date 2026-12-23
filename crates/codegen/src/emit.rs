@@ -46,6 +46,7 @@ pub struct Emitter<'a, M: Machine> {
     pub indirect: bool,
     pub asks_system: bool,
     pub extra_stack: u32,
+    pub also_changed: RegSet,
     pub notes: M::Notes,
     tables: Vec<(MBlock, u32)>,
     addresses: Vec<(u32, Label)>,
@@ -99,6 +100,7 @@ where
         indirect: false,
         asks_system: false,
         extra_stack: 0,
+        also_changed: RegSet::default(),
         notes: M::Notes::default(),
         tables: vec![],
         addresses: vec![],
@@ -117,7 +119,7 @@ where
     c.callees.dedup();
     c.has_indirect_calls = e.indirect;
     c.asks_system = e.asks_system;
-    c.clobbers = if e.f.chained() { M::told(M::clobbered_by(dream_ir::Conv::Chain)) } else { M::told(written.union(halves_lost).inter(M::CALLER_SAVED)) };
+    c.clobbers = if e.f.chained() { M::told(M::clobbered_by(dream_ir::Conv::Chain)) } else { M::told(written.union(halves_lost).union(e.also_changed).inter(M::clobbered_by(dream_ir::Conv::Dream))) };
     c
 }
 
@@ -137,6 +139,7 @@ where
             Tie::Exchange(k) => {
                 let (d, from) = (at(self, 0), at(self, nd + k));
                 let t = free(d);
+                self.also_changed.add(t);
                 mov(self, t, d);
                 mov(self, d, from);
                 let held = self.loc[0];

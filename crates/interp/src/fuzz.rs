@@ -1880,6 +1880,9 @@ impl Gen<'_> {
                 sig.errs = p.sig.errs.clone();
             }
         }
+        if self.c.long_signatures && self.r.chance(35) && of_c(&sig) {
+            sig.conv = self.r.pick(&[Conv::SysV, Conv::SysV, Conv::SysV, Conv::Win64]);
+        }
         let id = self.m.declare(format!("f{}", self.protos.len()), sig.clone(), FuncAttrs::default());
         self.reset(sig.clone());
         let me = Proto { id, sig, regions, cost: 0, recursive, writes: false };
@@ -2122,4 +2125,10 @@ pub fn mutate(seed: u64, m: &mut Module) {
             }
         }
     }
+}
+
+fn of_c(sig: &Sig) -> bool {
+    let words = sig.rets.iter().filter(|t| t.is_gpr()).count();
+    let fits = words <= 2 && sig.rets.len() - words <= 2;
+    cfg!(target_arch = "x86_64") && sig.conv == Conv::Dream && sig.errs.is_none() && fits && !sig.params.iter().any(|p| p.has(Param::CTX))
 }

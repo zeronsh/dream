@@ -513,7 +513,7 @@ impl Emit<X64> for Emitter<'_> {
             }
             Ret => {
                 if self.f.upper_halves == UpperHalves::Cleared || self.f.upper_halves == UpperHalves::ClearedAfterCalls && self.framed {
-                    self.asm.vzeroupper();
+                    self.clear_upper_halves();
                 }
                 let cleared = self.epilogue(i.sub == 3);
                 if self.f.own_stack {
@@ -603,9 +603,13 @@ impl Emitter<'_> {
         n > 0 && !keep_flags
     }
     fn leave_dream(&mut self, i: &MInst) {
-        if self.f.calls[i.imm as usize].enters_c {
-            self.asm.vzeroupper();
+        if self.f.calls[i.imm as usize].enters_c && self.f.upper_halves != UpperHalves::NeverUsed {
+            self.clear_upper_halves();
         }
+    }
+    fn clear_upper_halves(&mut self) {
+        self.asm.vzeroupper();
+        self.also_changed = self.also_changed.union(X64::LOST_ENTERING_C);
     }
     fn incoming(&self, off: u32) -> i32 {
         let below = if self.framed { self.frame.size + 8 * self.frame.saved.len() as u32 } else { 0 };

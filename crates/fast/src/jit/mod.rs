@@ -69,6 +69,7 @@ pub struct Jit {
     functions: Vec<u32>,
     names: Vec<String>,
     traps: Vec<(u32, TrapCode)>,
+    clobbers: Vec<u64>,
 }
 unsafe impl Send for Jit {}
 unsafe impl Sync for Jit {}
@@ -203,7 +204,7 @@ impl Jit {
         traps.sort_unstable_by_key(|t| t.0);
         let functions = functions.iter().map(|f| *f as u32).collect();
         let base = mapping.address(0);
-        Jit { mapping: Some(mapping), base, size, functions, names: m.decls.iter().map(|d| d.name.clone()).collect(), traps }
+        Jit { mapping: Some(mapping), base, size, functions, names: m.decls.iter().map(|d| d.name.clone()).collect(), traps, clobbers: code.iter().map(|c| c.as_ref().map_or(0, |c| c.clobbers)).collect() }
     }
 
     pub fn address(&self, f: FuncId) -> u64 {
@@ -240,6 +241,9 @@ impl Jit {
                     return Exit::Trapped(self.traps[k].1);
                 }
                 return Exit::Crashed(format!("signal {number} at {}", self.locate(at)));
+            }
+            Stop::Done { .. } if frame.changed() & !self.clobbers[f.0 as usize] != 0 => {
+                return Exit::Crashed(format!("registers {:#x} were changed, and the code does not say so", frame.changed() & !self.clobbers[f.0 as usize]));
             }
             Stop::Done { failed } => {
                 let mut results = |tys: &[Type]| {

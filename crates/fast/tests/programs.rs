@@ -1029,6 +1029,34 @@ b0:
 }
 
 #[test]
+fn vectors_live_across_functions_of_c() {
+    let c = if cfg!(target_arch = "x86_64") { "sysv" } else { "aapcs" };
+    let clears = "  v3 = load.i64x4 v1 + 0 align 1\n  v4 = add v3, v3\n  store v4, v1 + 64 align 1\n  v2 = load.i64 v1 + 0 align 1\n";
+    for (name, inside) in [("leaf", ""), ("calls", ""), ("clears", clears), ("through", "  v2 = call @calls(v0, v1)\n")] {
+        let own = |n: &str, conv: &str, body: &str| format!("func @{n}(v0: i64, v1: ptr) {conv} -> i64 noinline {{\nb0:\n{body}  ret v2\n}}\n");
+        let leaf = own("leaf", c, "  v2 = add v0, v0\n");
+        let calls = own("calls", c, "  v2 = call @leaf(v0, v1)\n");
+        let called = if inside.is_empty() { String::new() } else { own(name, if name == "through" { "" } else { c }, inside) };
+        agrees(&format!(
+            "{leaf}{calls}{called}func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64x4 v0 + 0 align 1
+  v2 = load.i64x4 v0 + 32 align 1
+  v3 = load.i64 v0 + 8 align 1
+  v4 = call @{name}(v3, v0)
+  v5 = splat.i64x4 v4
+  v6 = add v1, v5
+  v7 = xor v6, v2
+  store v7, v0 + 128 align 1
+  v8 = load.i64 v0 + 152 align 1
+  ret v8
+}}
+"
+        ));
+    }
+}
+
+#[test]
 fn every_trap() {
     for &code in TrapCode::ALL {
         let text = format!(

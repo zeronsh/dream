@@ -1,7 +1,7 @@
 use dream_ir::Type;
 use super::{Shape, Stop, Word};
 pub use dream_x64::abi::Assigner;
-use dream_x64::abi::{INT_ARGS, INT_RETS, Reg};
+use dream_x64::abi::{CALLER_SAVED, INT_ARGS, INT_RETS, Reg};
 use std::arch::{asm, naked_asm};
 use std::cell::Cell;
 use std::sync::Once;
@@ -104,7 +104,7 @@ unsafe extern "C" fn discard_prefetched_code() {
     )
 }
 
-#[repr(C, align(32))]
+#[repr(C, align(64))]
 pub struct Frame {
     vecs: [Word; 8],
     ints: [u64; 8],
@@ -117,7 +117,18 @@ pub struct Frame {
     damage: u64,
     signal: u64,
     fault: u64,
+    wide: u64,
+    r11: u64,
     finished: bool,
+    whole: Whole,
+    masks: [u64; 8],
+    changed: u64,
+}
+#[repr(align(64))]
+struct Whole([[u64; 8]; 32]);
+
+fn mark(k: usize) -> u64 {
+    0x9e37_79b9_7f4a_7c15u64.wrapping_mul(k as u64 + 1)
 }
 
 thread_local!(static ACTIVE: Cell<*mut Frame> = const { Cell::new(std::ptr::null_mut()) });
@@ -143,18 +154,56 @@ unsafe extern "C" fn enter(frame: *mut Frame) {
         "sub rsp, rcx",
         "mov rdi, rsp",
         "rep movsb",
-        "vmovups ymm0, [r14]", "vmovups ymm1, [r14 + 32]", "vmovups ymm2, [r14 + 64]", "vmovups ymm3, [r14 + 96]",
-        "vmovups ymm4, [r14 + 128]", "vmovups ymm5, [r14 + 160]", "vmovups ymm6, [r14 + 192]", "vmovups ymm7, [r14 + 224]",
+        "lea rax, [r14 + 448]",
+        "cmp qword ptr [r14 + 392], 0", "jne 2f",
+        "vmovups ymm0, [rax]", "vmovups ymm1, [rax + 64]", "vmovups ymm2, [rax + 128]", "vmovups ymm3, [rax + 192]",
+        "vmovups ymm4, [rax + 256]", "vmovups ymm5, [rax + 320]", "vmovups ymm6, [rax + 384]", "vmovups ymm7, [rax + 448]",
+        "vmovups ymm8, [rax + 512]", "vmovups ymm9, [rax + 576]", "vmovups ymm10, [rax + 640]", "vmovups ymm11, [rax + 704]",
+        "vmovups ymm12, [rax + 768]", "vmovups ymm13, [rax + 832]", "vmovups ymm14, [rax + 896]", "vmovups ymm15, [rax + 960]",
+        "jmp 3f",
+        "2:",
+        "vmovups zmm0, [rax]", "vmovups zmm1, [rax + 64]", "vmovups zmm2, [rax + 128]", "vmovups zmm3, [rax + 192]",
+        "vmovups zmm4, [rax + 256]", "vmovups zmm5, [rax + 320]", "vmovups zmm6, [rax + 384]", "vmovups zmm7, [rax + 448]",
+        "vmovups zmm8, [rax + 512]", "vmovups zmm9, [rax + 576]", "vmovups zmm10, [rax + 640]", "vmovups zmm11, [rax + 704]",
+        "vmovups zmm12, [rax + 768]", "vmovups zmm13, [rax + 832]", "vmovups zmm14, [rax + 896]", "vmovups zmm15, [rax + 960]",
+        "vmovups zmm16, [rax + 1024]", "vmovups zmm17, [rax + 1088]", "vmovups zmm18, [rax + 1152]", "vmovups zmm19, [rax + 1216]",
+        "vmovups zmm20, [rax + 1280]", "vmovups zmm21, [rax + 1344]", "vmovups zmm22, [rax + 1408]", "vmovups zmm23, [rax + 1472]",
+        "vmovups zmm24, [rax + 1536]", "vmovups zmm25, [rax + 1600]", "vmovups zmm26, [rax + 1664]", "vmovups zmm27, [rax + 1728]",
+        "vmovups zmm28, [rax + 1792]", "vmovups zmm29, [rax + 1856]", "vmovups zmm30, [rax + 1920]", "vmovups zmm31, [rax + 1984]",
+        "kmovq k0, [rax + 2048]", "kmovq k1, [rax + 2056]", "kmovq k2, [rax + 2064]", "kmovq k3, [rax + 2072]",
+        "kmovq k4, [rax + 2080]", "kmovq k5, [rax + 2088]", "kmovq k6, [rax + 2096]", "kmovq k7, [rax + 2104]",
+        "3:",
         "mov rdi, [r14 + 256]", "mov rsi, [r14 + 264]", "mov rdx, [r14 + 272]", "mov rcx, [r14 + 280]",
         "mov r8, [r14 + 288]", "mov r9, [r14 + 296]", "mov r10, [r14 + 304]", "mov r11, [r14 + 312]",
         "mov r15, [r14 + 320]",
+        "mov eax, 0",
         "mov ebx, 0x1111", "mov ebp, 0x2222", "mov r12d, 0x4444", "mov r13d, 0x8888",
         "call [r14 + 328]",
-        "mov [r14 + 256], rax", "mov [r14 + 264], rdx", "mov [r14 + 272], rcx", "mov [r14 + 280], rsi",
-        "mov [r14 + 288], rdi", "mov [r14 + 296], r8", "mov [r14 + 304], r9", "mov [r14 + 312], r10",
+        "mov [r14 + 256], rax", "mov [r14 + 264], rdi", "mov [r14 + 272], rsi", "mov [r14 + 280], rdx",
+        "mov [r14 + 288], rcx", "mov [r14 + 296], r8", "mov [r14 + 304], r9", "mov [r14 + 312], r10",
         "setc al", "movzx eax, al", "mov [r14 + 360], rax",
         "vmovups [r14], ymm0", "vmovups [r14 + 32], ymm1", "vmovups [r14 + 64], ymm2", "vmovups [r14 + 96], ymm3",
         "vmovups [r14 + 128], ymm4", "vmovups [r14 + 160], ymm5", "vmovups [r14 + 192], ymm6", "vmovups [r14 + 224], ymm7",
+        "mov [r14 + 400], r11",
+        "lea rax, [r14 + 448]",
+        "cmp qword ptr [r14 + 392], 0", "jne 2f",
+        "vmovups [rax], ymm0", "vmovups [rax + 64], ymm1", "vmovups [rax + 128], ymm2", "vmovups [rax + 192], ymm3",
+        "vmovups [rax + 256], ymm4", "vmovups [rax + 320], ymm5", "vmovups [rax + 384], ymm6", "vmovups [rax + 448], ymm7",
+        "vmovups [rax + 512], ymm8", "vmovups [rax + 576], ymm9", "vmovups [rax + 640], ymm10", "vmovups [rax + 704], ymm11",
+        "vmovups [rax + 768], ymm12", "vmovups [rax + 832], ymm13", "vmovups [rax + 896], ymm14", "vmovups [rax + 960], ymm15",
+        "jmp 3f",
+        "2:",
+        "vmovups [rax], zmm0", "vmovups [rax + 64], zmm1", "vmovups [rax + 128], zmm2", "vmovups [rax + 192], zmm3",
+        "vmovups [rax + 256], zmm4", "vmovups [rax + 320], zmm5", "vmovups [rax + 384], zmm6", "vmovups [rax + 448], zmm7",
+        "vmovups [rax + 512], zmm8", "vmovups [rax + 576], zmm9", "vmovups [rax + 640], zmm10", "vmovups [rax + 704], zmm11",
+        "vmovups [rax + 768], zmm12", "vmovups [rax + 832], zmm13", "vmovups [rax + 896], zmm14", "vmovups [rax + 960], zmm15",
+        "vmovups [rax + 1024], zmm16", "vmovups [rax + 1088], zmm17", "vmovups [rax + 1152], zmm18", "vmovups [rax + 1216], zmm19",
+        "vmovups [rax + 1280], zmm20", "vmovups [rax + 1344], zmm21", "vmovups [rax + 1408], zmm22", "vmovups [rax + 1472], zmm23",
+        "vmovups [rax + 1536], zmm24", "vmovups [rax + 1600], zmm25", "vmovups [rax + 1664], zmm26", "vmovups [rax + 1728], zmm27",
+        "vmovups [rax + 1792], zmm28", "vmovups [rax + 1856], zmm29", "vmovups [rax + 1920], zmm30", "vmovups [rax + 1984], zmm31",
+        "kmovq [rax + 2048], k0", "kmovq [rax + 2056], k1", "kmovq [rax + 2064], k2", "kmovq [rax + 2072], k3",
+        "kmovq [rax + 2080], k4", "kmovq [rax + 2088], k5", "kmovq [rax + 2096], k6", "kmovq [rax + 2104], k7",
+        "3:",
         "xor rbx, 0x1111", "xor rbp, 0x2222", "xor r12, 0x4444", "xor r13, 0x8888",
         "xor r15, [r14 + 320]",
         "or rbx, rbp", "or rbx, r12", "or rbx, r13", "or rbx, r15",
@@ -280,7 +329,12 @@ impl Frame {
             damage: 0,
             signal: 0,
             fault: 0,
+            wide: std::arch::is_x86_feature_detected!("avx512bw") as u64,
+            r11: 0,
             finished: false,
+            whole: Whole(std::array::from_fn(|r| std::array::from_fn(|k| mark(8 * r + k)))),
+            masks: std::array::from_fn(|k| mark(1000 + k)),
+            changed: 0,
         }
     }
     pub fn word(&mut self, r: Reg, k: usize) -> &mut u64 {
@@ -291,9 +345,22 @@ impl Frame {
             _ => &mut self.ints[if self.finished { within(&INT_RETS) } else { within(&INT_ARGS) }.unwrap()],
         }
     }
+    fn changed_since(&self, (vectors, masks, ints): ([[u64; 8]; 32], [u64; 8], [u64; 8])) -> u64 {
+        let ints = INT_ARGS.iter().zip(ints).map(|(r, old)| (*r, INT_RETS.iter().position(|x| x == r).map_or(self.r11, |k| self.ints[k]) != old));
+        let vectors = (0..32).map(|k| (Reg::v(k), self.whole.0[k as usize] != vectors[k as usize]));
+        let masks = (0..8).map(|k| (Reg::k(k), self.masks[k as usize] != masks[k as usize]));
+        ints.chain(vectors).chain(masks).filter(|c| c.1).fold(0, |all, (r, _)| all | 1 << r.0)
+    }
+    pub fn changed(&self) -> u64 {
+        self.changed & CALLER_SAVED.bits()
+    }
     pub unsafe fn run(&mut self, stack: &[u8], limit: Option<Duration>) -> Stop {
         self.stack = stack.as_ptr();
         self.stack_bytes = stack.len() as u64;
+        for (all, given) in self.whole.0.iter_mut().zip(&self.vecs) {
+            all[..4].copy_from_slice(given);
+        }
+        let before = (self.whole.0, self.masks, self.ints);
         let timer = Timer::start(limit);
         let outer = ACTIVE.replace(self);
         unsafe {
@@ -304,6 +371,7 @@ impl Frame {
         drop(timer);
         let (signal, at) = unsafe { (std::ptr::read_volatile(&raw const self.signal), std::ptr::read_volatile(&raw const self.fault)) };
         self.finished = true;
+        self.changed = self.changed_since(before);
         match signal {
             LEFT => Stop::Left(at as i64),
             0 if self.damage != 0 => Stop::Damaged,

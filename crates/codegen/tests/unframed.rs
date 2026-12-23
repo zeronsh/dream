@@ -117,3 +117,42 @@ b0:
     let clears = |name: &str| code[m.find(name).unwrap().0 as usize].as_ref().unwrap().bytes.windows(3).filter(|w| *w == [0xc5, 0xf8, 0x77]).count();
     assert_eq!(["short", "calls_on_one_path", "has_vectors"].map(clears), [0, 1, 1]);
 }
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn what_clears_vectors_says_so_and_a_function_without_vectors_clears_none() {
+    let text = |how: &str| {
+        format!(
+            "func @leaf(v0: i64) sysv -> i64 noinline{how} {{
+b0:
+  v1 = add v0, v0
+  ret v1
+}}
+
+func @calls(v0: i64) sysv -> i64 noinline{how} {{
+b0:
+  v1 = call @leaf(v0)
+  v2 = add v1, v0
+  ret v2
+}}
+
+func @enters(v0: i64) -> i64 noinline{how} {{
+b0:
+  v1 = call @leaf(v0)
+  v2 = add v1, v0
+  ret v2
+}}
+"
+        )
+    };
+    let low = 0xffffu64 << 16;
+    for (how, clears) in [("", true), (" scalar", false)] {
+        let m = parse_module(&text(how)).unwrap();
+        for (d, c) in m.decls.iter().zip(compile_all(&m, Target::host().baseline(), 0)) {
+            let c = c.unwrap();
+            let clears = clears && d.name != "leaf";
+            assert_eq!(c.bytes.windows(3).any(|w| w == [0xc5, 0xf8, 0x77]), clears, "@{}{how}", d.name);
+            assert_eq!(c.clobbers & low, if clears { low } else { 0 }, "@{}{how}", d.name);
+        }
+    }
+}

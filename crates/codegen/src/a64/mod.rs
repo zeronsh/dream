@@ -254,7 +254,9 @@ impl Machine for A64 {
         Assignment { places, stack: 0 }
     }
     fn clobbered_by(conv: Conv) -> RegSet {
-        RegSet(abi::clobbers(conv).0 as u128 & !SCRATCH.0)
+        let mut all = RegSet(abi::clobbers(conv).0 as u128 & !SCRATCH.0);
+        all.add(Self::COPY_TEMP);
+        all
     }
     fn also_saved(conv: Conv) -> RegSet {
         RegSet((abi::is_entered_by_c(conv) as u128) << abi::THREAD.0)
@@ -293,7 +295,7 @@ impl Machine for A64 {
     fn clobbers(i: &MInst) -> RegSet {
         match i.op {
             Op::Syscall | Op::Privileged => RegSet(0xffff).minus(RegSet(1)),
-            Op::SwitchStack => Self::CALLER_SAVED,
+            Op::SwitchStack => Self::clobbered_by(Conv::Dream),
             _ => RegSet::default(),
         }
     }

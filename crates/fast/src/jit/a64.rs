@@ -1,6 +1,6 @@
 use super::{Shape, Stop};
 pub use dream_a64::abi::Assigner;
-use dream_a64::abi::{CTX, Reg};
+use dream_a64::abi::{CALLER_SAVED, CTX, Reg};
 use dream_ir::Type;
 use std::arch::{asm, naked_asm};
 use std::cell::Cell;
@@ -94,6 +94,14 @@ pub struct Frame {
     signal: u64,
     fault: u64,
     block: [u64; FEATURES_WORD + 1],
+    others: [u64; 8],
+    changed: u64,
+}
+const KEPT_HALVES: [u64; 8] = [0x2020, 0x2121, 0x2222, 0x2323, 0x2424, 0x2525, 0x2626, 0x2020];
+const OTHERS: [u64; 8] = [0x808, 0x909, 0xa0a, 0xb0b, 0xc0c, 0xd0d, 0xe0e, 0xf0f];
+
+fn mark(k: usize) -> u64 {
+    0x9e37_79b9_7f4a_7c15u64.wrapping_mul(k as u64 + 1)
 }
 
 thread_local!(static ACTIVE: Cell<*mut Frame> = const { Cell::new(std::ptr::null_mut()) });
@@ -117,15 +125,20 @@ unsafe extern "C" fn enter(frame: *mut Frame) {
         "ldp q0, q1, [x19]", "ldp q2, q3, [x19, #32]", "ldp q4, q5, [x19, #64]", "ldp q6, q7, [x19, #96]",
         "ldp q16, q17, [x19, #256]", "ldp q18, q19, [x19, #288]", "ldp q20, q21, [x19, #320]", "ldp q22, q23, [x19, #352]",
         "mov x20, #0x2020", "mov x21, #0x2121", "mov x22, #0x2222", "mov x23, #0x2323", "mov x24, #0x2424", "mov x25, #0x2525", "mov x26, #0x2626",
-        "fmov d8, x20", "fmov d9, x21", "fmov d10, x22", "fmov d11, x23", "fmov d12, x24", "fmov d13, x25", "fmov d14, x26", "fmov d15, x20",
+        "ldp q8, q9, [x19, #128]", "ldp q10, q11, [x19, #160]", "ldp q12, q13, [x19, #192]", "ldp q14, q15, [x19, #224]",
+        "ldp q24, q25, [x19, #384]", "ldp q26, q27, [x19, #416]", "ldp q28, q29, [x19, #448]", "ldp q30, q31, [x19, #480]",
         "add x9, x19, #512",
         "ldp x0, x1, [x9]", "ldp x2, x3, [x9, #16]", "ldp x4, x5, [x9, #32]", "ldp x6, x7, [x9, #48]",
         "ldp x28, x27, [x9, #64]",
         "ldr x16, [x9, #80]",
         "add x29, sp, #8, lsl #12",
-        "mov x8, #0x808", "mov x10, #0xa0a", "mov x11, #0xb0b", "mov x12, #0xc0c", "mov x13, #0xd0d", "mov x14, #0xe0e", "mov x15, #0xf0f",
+        "mov x8, #0x808", "mov x9, #0x909", "mov x10, #0xa0a", "mov x11, #0xb0b", "mov x12, #0xc0c", "mov x13, #0xd0d", "mov x14, #0xe0e", "mov x15, #0xf0f",
         "isb",
         "blr x16",
+        "add x16, x19, #792",
+        "stp x8, x9, [x16]", "stp x10, x11, [x16, #16]", "stp x12, x13, [x16, #32]", "stp x14, x15, [x16, #48]",
+        "stp q8, q9, [x19, #128]", "stp q10, q11, [x19, #160]", "stp q12, q13, [x19, #192]", "stp q14, q15, [x19, #224]",
+        "stp q24, q25, [x19, #384]", "stp q26, q27, [x19, #416]", "stp q28, q29, [x19, #448]", "stp q30, q31, [x19, #480]",
         "add x9, x19, #512",
         "stp x0, x1, [x9]", "stp x2, x3, [x9, #16]", "stp x4, x5, [x9, #32]", "stp x6, x7, [x9, #48]",
         "cset x10, hs", "str x10, [x19, #624]",
@@ -215,6 +228,8 @@ impl Frame {
             signal: 0,
             fault: 0,
             block: [0; FEATURES_WORD + 1],
+            others: [0; 8],
+            changed: 0,
         }
     }
     pub fn word(&mut self, r: Reg, k: usize) -> &mut u64 {
@@ -224,18 +239,32 @@ impl Frame {
             r => &mut self.ints[r.enc() as usize],
         }
     }
+    fn changed_since(&self, (vectors, ints): ([[u64; 2]; 32], [u64; 8])) -> u64 {
+        let ints = ints.iter().zip(&self.ints).chain(OTHERS.iter().zip(&self.others)).enumerate().map(|(k, (old, new))| (Reg(k as u8), old != new));
+        let vectors = (0..32).map(|k| (Reg::v(k), self.vecs[k as usize] != vectors[k as usize]));
+        ints.chain(vectors).filter(|c| c.1).fold(0, |all, (r, _)| all | 1 << r.0)
+    }
+    pub fn changed(&self) -> u64 {
+        self.changed & CALLER_SAVED.0
+    }
     pub unsafe fn run(&mut self, stack: &[u8], limit: Option<Duration>) -> Stop {
         self.stack = stack.as_ptr();
         self.thread = &raw const self.block as u64;
         self.block[0] = self.thread;
         self.block[FEATURES_WORD] = if std::arch::is_aarch64_feature_detected!("lse") { HAS_LSE } else { 0 };
         self.stack_bytes = stack.len() as u64;
+        for k in 8..16 {
+            self.vecs[k] = [KEPT_HALVES[k - 8], mark(k)];
+            self.vecs[k + 16] = [mark(k + 16), mark(k + 32)];
+        }
+        let before = (self.vecs, self.ints);
         let timer = Timer::start(limit);
         let outer = ACTIVE.replace(self);
         unsafe { enter(self) };
         ACTIVE.set(outer);
         drop(timer);
         let (signal, at) = unsafe { (std::ptr::read_volatile(&raw const self.signal), std::ptr::read_volatile(&raw const self.fault)) };
+        self.changed = self.changed_since(before);
         match signal {
             LEFT => Stop::Left(at as i64),
             0 if self.damage != 0 => Stop::Damaged,

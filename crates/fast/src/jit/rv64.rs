@@ -1,7 +1,7 @@
 use super::{Shape, Stop};
 use dream_ir::Type;
 pub use dream_rv64::abi::Assigner;
-use dream_rv64::abi::{CTX, FAILED, Reg, THREAD};
+use dream_rv64::abi::{CALLER_SAVED, CTX, FAILED, Reg, THREAD};
 use std::arch::{asm, naked_asm};
 use std::cell::Cell;
 use std::sync::Once;
@@ -72,6 +72,7 @@ pub struct Frame {
     signal: u64,
     fault: u64,
     block: [u64; 2],
+    changed: u64,
 }
 
 thread_local!(static ACTIVE: Cell<*mut Frame> = const { Cell::new(std::ptr::null_mut()) });
@@ -191,24 +192,30 @@ pub fn prepare() {
 impl Frame {
     pub fn new(target: u64) -> Frame {
         let mut frame =
-            Frame { floats: [0; 32], ints: [0; 32], target, stack: std::ptr::null(), stack_bytes: 0, saved_sp: 0, damage: 0, signal: 0, fault: 0, block: [0; 2] };
+            Frame { floats: [0; 32], ints: [0; 32], target, stack: std::ptr::null(), stack_bytes: 0, saved_sp: 0, damage: 0, signal: 0, fault: 0, block: [0; 2], changed: 0 };
         *frame.word(CTX, 0) = 0x5a5a_5a5a;
         frame
     }
     pub fn word(&mut self, r: Reg, _: usize) -> &mut u64 {
         if r.is_float() { &mut self.floats[r.enc() as usize] } else { &mut self.ints[r.enc() as usize] }
     }
+    pub fn changed(&self) -> u64 {
+        self.changed & CALLER_SAVED.0
+    }
     pub unsafe fn run(&mut self, stack: &[u8], limit: Option<Duration>) -> Stop {
         self.stack = stack.as_ptr();
         self.block[0] = &raw const self.block as u64;
         *self.word(THREAD, 0) = self.block[0];
         self.stack_bytes = stack.len() as u64;
+        let before = (self.floats, self.ints);
         let timer = Timer::start(limit);
         let outer = ACTIVE.replace(self);
         unsafe { enter(self) };
         ACTIVE.set(outer);
         drop(timer);
         let (signal, at) = unsafe { (std::ptr::read_volatile(&raw const self.signal), std::ptr::read_volatile(&raw const self.fault)) };
+        let ints = (10..18).filter(|k| self.ints[*k] != before.1[*k]).fold(0, |all, k| all | 1 << k);
+        self.changed = (0..32).filter(|k| self.floats[*k] != before.0[*k]).fold(ints, |all, k| all | 1 << (32 + k));
         match signal {
             LEFT => Stop::Left(at as i64),
             0 if self.damage != 0 => Stop::Damaged,

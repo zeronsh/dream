@@ -132,7 +132,9 @@ fn needs_thread(m: &Module, f: &Function) -> bool {
 
 fn upper_halves(f: &Function) -> UpperHalves {
     let has = |what: fn(&Inst) -> bool| f.blocks.iter().any(|b| b.insts.iter().any(|i| what(&f.insts[*i].op)));
-    if f.sig.conv.is_own() || f.sig.rets.iter().any(|t| t.bytes() > 16) {
+    if f.attrs.scalar {
+        UpperHalves::NeverUsed
+    } else if f.sig.conv.is_own() || f.sig.rets.iter().any(|t| t.bytes() > 16) {
         UpperHalves::Kept
     } else if f.values.iter().any(|v| v.ty.bytes() > 16) || has(|op| matches!(op, Inst::MemCopy(..) | Inst::MemMove(..) | Inst::MemSet(..) | Inst::MemEq(..) | Inst::MemCmp(..) | Inst::SwitchStack { .. })) {
         UpperHalves::Cleared
@@ -1186,11 +1188,12 @@ where
                 Place::Stack(o) => stack.push((x, o, (sig.conv == Conv::Apple).then(|| self.ty(v)))),
             }
         }
+        let enters_c = !(sig.conv.is_own() || sig.conv == Conv::System) && sig.params.iter().all(|p| p.ty.bytes() <= 16);
         let clobbers = match callee {
             Callee::Func(id) => (self.cx.clobbers)(id).map_or(M::clobbered_by(sig.conv), M::heard),
             Callee::Indirect(..) => M::clobbered_by(sig.conv),
         };
-        self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers, asks_system: sig.conv == Conv::System, enters_c: !(sig.conv.is_own() || sig.conv == Conv::System) && sig.params.iter().all(|p| p.ty.bytes() <= 16), through_slot: matches!(callee, Callee::Func(id) if self.is_import(id)) });
+        self.out.calls.push(CallInfo { target: if let Callee::Func(id) = callee { Some(id) } else { None }, clobbers: if enters_c && self.out.upper_halves != UpperHalves::NeverUsed { clobbers.union(M::LOST_ENTERING_C) } else { clobbers }, asks_system: sig.conv == Conv::System, enters_c, through_slot: matches!(callee, Callee::Func(id) if self.is_import(id)) });
         let imm = self.out.calls.len() as i32 - 1;
         let i = MInst { imm, flags: MInst::<M>::EFFECT | MInst::<M>::READS | MInst::<M>::WRITES, ..MInst::new(M::Op::CALL, 8) };
         let ind = match callee {

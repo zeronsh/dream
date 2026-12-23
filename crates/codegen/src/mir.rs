@@ -233,6 +233,7 @@ pub struct Machined {
 pub enum UpperHalves {
     #[default]
     Kept,
+    NeverUsed,
     ClearedAfterCalls,
     Cleared,
 }

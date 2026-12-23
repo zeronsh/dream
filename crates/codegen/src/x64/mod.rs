@@ -172,6 +172,7 @@ impl Machine for X64 {
     const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.bits() as u128);
     const CALLEE_SAVED: RegSet = RegSet(abi::CALLEE_SAVED.bits() as u128);
     const HALF_SAVED: RegSet = RegSet(0);
+    const LOST_ENTERING_C: RegSet = Self::VECS.minus(Self::HIGH_VECS);
     const CHAINED: RegSet = Self::CALLEE_SAVED;
     const CALLEE_ORDER: &'static [Reg] = &regs([R::RBX, R::RBP, R::R14, R::R12, R::R13, R::R15]);
     const SAVE_ORDER: &'static [Reg] = &regs([R::RBX, R::RBP, R::R12, R::R13, R::R14, R::R15]);

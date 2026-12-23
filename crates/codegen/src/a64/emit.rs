@@ -139,8 +139,10 @@ impl Emit<A64> for Emitter<'_> {
                 (m, Loc::Reg(a)) => self.spill(m, Reg(a.0), s.bytes),
                 (m, Loc::Remat(k)) => self.materialize_in_memory(m, k, s.class, s.bytes),
                 (d, a) => {
-                    self.fill(V31, a, s.bytes.max(8));
-                    self.spill(d, V31, s.bytes.max(8));
+                    let near = s.bytes <= 8 && STR_X.reaches(self.stack_place(d) as i64);
+                    let t = if near { FAR } else { self.vector() };
+                    self.fill(t, a, s.bytes.max(8));
+                    self.spill(d, t, s.bytes.max(8));
                 }
             }
         }
@@ -186,8 +188,9 @@ impl Emit<A64> for Emitter<'_> {
             }
             Op::TailCall | Op::TailCallInd => {
                 for at in (0..i.disp).step_by(16) {
-                    self.sp_access(LDR_Q, V31, at as u32);
-                    self.sp_access(STR_Q, V31, self.incoming(at as u32));
+                    let t = self.vector();
+                    self.sp_access(LDR_Q, t, at as u32);
+                    self.sp_access(STR_Q, t, self.incoming(at as u32));
                 }
                 self.epilogue();
                 match self.f.calls[i.imm as usize].target {
@@ -490,6 +493,10 @@ impl Emitter<'_> {
         }
         None
     }
+    fn vector(&mut self) -> Reg {
+        self.also_changed.add(V31.into());
+        V31
+    }
     fn sp_access(&mut self, form: Access, t: Reg, at: u32) {
         self.reach(form, t, Reg::SP, at as i64);
     }
@@ -524,7 +531,7 @@ impl Emitter<'_> {
             if holds[first] as usize == first {
                 continue;
             }
-            let free = if Reg(first as u8).is_vec() { V31 } else { FAR };
+            let free = if Reg(first as u8).is_vec() { self.vector() } else { FAR };
             self.mov(free, Reg(first as u8));
             let mut to = first;
             loop {
@@ -605,15 +612,17 @@ impl Emitter<'_> {
             return self.sp_access(STR_X, Reg::ZR, at);
         }
         if class == Class::Vec {
-            self.materialize(V31, k, bytes);
-            return self.spill(m, V31, bytes.max(8));
+            let t = self.vector();
+            self.materialize(t, k, bytes);
+            return self.spill(m, t, bytes.max(8));
         }
         self.materialize(FAR, k, 8);
         if STR_X.reaches(self.stack_place(m) as i64) {
             return self.spill(m, FAR, 8);
         }
-        self.mov(V31, FAR);
-        self.spill(m, V31, 8);
+        let t = self.vector();
+        self.mov(t, FAR);
+        self.spill(m, t, 8);
     }
     fn add_far(&mut self, d: Reg, base: Reg, off: i64) {
         let (op, n) = if off < 0 { (SUB, off.unsigned_abs()) } else { (ADD, off as u64) };
@@ -735,7 +744,7 @@ impl Emitter<'_> {
         self.lines(STP_Q, [v; 4], FAR);
     }
     fn copy_lines(&mut self) {
-        let held = [self.r(0), self.r(1), self.r(2), V31];
+        let held = [self.r(0), self.r(1), self.r(2), self.vector()];
         let (from, d, s, n) = (self.r(3), self.r(4), self.r(5), self.r(6));
         let last = self.asm.label();
         self.lines(LDP_Q, held, s);
