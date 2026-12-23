@@ -1,0 +1,44 @@
+comptime fn states() -> [[u8; 128]; 8] {
+    var next = [[0u8; 128]; 8]
+    for s in 0..8usize {
+        for c in 0..128usize { next[s][c] = ((s * 5 + c) % 8) as u8 }
+    }
+    next
+}
+
+comptime fn places(most: usize) -> [u16; 256] {
+    var table = [0u16; 256]
+    for i in 0..256usize { table[i] = (i * 7 % most) as u16 }
+    table
+}
+
+const NEXT: [[u8; 128]; 8] = comptime states()
+const NEAR: [u16; 256] = comptime places(300)
+const FAR: [u16; 256] = comptime places(301)
+
+@noinline
+fn walked(text: [u8]) -> u8 {
+    var state = 0u8
+    for c in text { state = NEXT[state as usize][(c & 127) as usize] }
+    state
+}
+
+@noinline
+fn counted(text: [u8], mut seen: [u8; 300]) {
+    for c in text { seen[NEAR[c as usize] as usize] = c }
+}
+
+@noinline
+fn beyond(text: [u8], mut seen: [u8; 300]) {
+    for c in text { seen[FAR[c as usize] as usize] = c }
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var seen = [0u8; 300]
+    let text = if args.len > 1 { args[1].bytes() } else { b"seven" }
+    counted(text, mut seen)
+    beyond(text, mut seen)
+    Out.println("{walked(text)} {seen[b'e' as usize * 7 % 300]}")
+}

@@ -36,6 +36,7 @@ pub mod ssa;
 pub mod states;
 pub mod steps;
 pub mod summary;
+pub mod tables;
 pub mod vec;
 pub mod versions;
 

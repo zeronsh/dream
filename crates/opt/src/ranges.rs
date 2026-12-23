@@ -2,8 +2,9 @@ use crate::edit::rename;
 use crate::facts::{Fact, transfer};
 use crate::fan::Fans;
 use crate::fold;
-use crate::pm::{Body, Change, Pass};
+use crate::pm::{Body, Change, ModCx, Pass};
 use crate::simplify::is_leaf;
+use crate::tables;
 use dream_base::{BitSet, FxHashMap, Span};
 use dream_ir::cfg::{Cfg, Loops};
 use dream_ir::*;
@@ -64,6 +65,8 @@ fn run(body: &mut Body) -> Change {
         params += bd.params.len() as u32;
     }
     let mut r = Ranges {
+        cx: body.cx,
+        tables: Default::default(),
         fans: Fans::of(&body.f, &sequence),
         f: &mut body.f,
         cfg: &cfg,
@@ -133,6 +136,8 @@ struct Bound {
 }
 
 struct Ranges<'a> {
+    cx: &'a ModCx<'a>,
+    tables: tables::Known,
     f: &'a mut Function,
     cfg: &'a Cfg,
     fans: Fans,
@@ -509,7 +514,12 @@ impl Ranges<'_> {
         for (k, r) in node.results().enumerate() {
             let ty = self.f.ty(r);
             if Fact::tracks(ty) {
-                let fact = if k == 1 && !matches!(op, Inst::Ovf(..)) { Fact::top(ty) } else { transfer(self.f, &op, ty, |v| self.at[v.0 as usize]) };
+                let held = tables::held(self.cx, self.f, &op, &mut self.tables, |v| tables::lasting(self.f, v));
+                let fact = match held {
+                    Some(fact) => fact,
+                    None if k == 1 && !matches!(op, Inst::Ovf(..)) => Fact::top(ty),
+                    None => transfer(self.f, &op, ty, |v| self.at[v.0 as usize]),
+                };
                 self.at[r.0 as usize] = if fact.is_empty() { Fact::top(ty) } else { fact };
             }
         }

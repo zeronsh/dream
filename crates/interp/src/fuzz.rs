@@ -275,7 +275,8 @@ impl Gen<'_> {
         for k in 0..self.r.below(3) {
             let odd = self.c.edges && self.r.chance(30);
             let size = (16 << self.r.below(4)) + if odd { self.r.below(16) as u32 } else { 0 };
-            let data = (0..size).map(|_| self.r.next() as u8).collect();
+            let (wide, most) = (self.r.pick(&[1, 2, 4, 8]), self.r.pick(&[255, 255, 255, 1, 7, 30]));
+            let data = (0..size).map(|at| if most == 255 || at % wide == 0 { self.r.next() as u8 & most } else { 0 }).collect();
             let writable = k == 1;
             let align = 1u32 << if odd { self.r.below(3) } else { self.r.range(3, 5) };
             let id = self.m.globals.push(Global { name: format!("t{k}"), data, zeroed: 0, align_log2: align.trailing_zeros() as u8, writable, relocs: vec![] });

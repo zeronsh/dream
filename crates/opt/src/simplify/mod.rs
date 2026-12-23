@@ -5,6 +5,7 @@ use crate::facts::{Fact, transfer};
 use crate::fan::Fans;
 use crate::fold;
 use crate::pm::{Body, Change, ModCx, Pass};
+use crate::tables;
 use dream_base::{BitSet, FxHashMap, List, Span};
 use dream_ir::cfg::Cfg;
 use dream_ir::*;
@@ -41,6 +42,7 @@ pub struct Simplifier<'a> {
     table: Table,
     const_ids: FxHashMap<Box<[u8]>, ConstId>,
     divided: Option<FxHashMap<(Value, u64), u32>>,
+    tables: tables::Known,
     truths: FxHashMap<Value, (bool, Block)>,
     relations: FxHashMap<(Value, Value), [(bool, Block); 5]>,
     equals: FxHashMap<Value, (Value, Block)>,
@@ -111,6 +113,7 @@ impl<'a> Simplifier<'a> {
             table: Table::new(live),
             const_ids: FxHashMap::default(),
             divided: None,
+            tables: Default::default(),
             truths: FxHashMap::default(),
             relations: FxHashMap::default(),
             equals: FxHashMap::default(),
@@ -891,7 +894,8 @@ impl<'a> Simplifier<'a> {
         for r in self.f.insts[i].results() {
             let ty = self.f.ty(r);
             if Fact::tracks(ty) {
-                let fact = transfer(self.f, &op, ty, |v| self.facts[v.0 as usize]);
+                let held = tables::held(self.cx, self.f, &op, &mut self.tables, |v| self.facts[v.0 as usize]);
+                let fact = held.unwrap_or_else(|| transfer(self.f, &op, ty, |v| self.facts[v.0 as usize]));
                 self.facts[r.0 as usize] = if fact.is_empty() { Fact::top(ty) } else { fact };
             }
         }

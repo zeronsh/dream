@@ -1,0 +1,8 @@
+== release ir known_tables.walked
+lacks check
+lacks trap
+== release ir known_tables.counted
+lacks check
+lacks trap
+== release ir known_tables.beyond
+has check.bounds

@@ -1,0 +1,23 @@
+global $t0 align 16 xcec4d168576d33c6013ba471f90eaac9c71c2d42afba5f46bdabb0be2c5f98c06f2cc96f092835e54294c6bca8e27e72d19ddbf875dfeaf05d500acc7fab9b65
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = global $t0+0
+  v2 = iconst.i64 2
+  v3 = iconst.i64 0
+  v4 = iconst.i16 0
+  v5 = iconst.i64 1
+  jump b1(v3, v4)
+b1(v6: i64, v7: i16):
+  v8 = cmp.ult v6, v2
+  br v8, b2, b3(v7)
+b2:
+  v9 = addr v1 + v6 * 2 + 0
+  v10 = load.i16 v9 + 0 align 2
+  v11 = smax v7, v10
+  v12 = add v6, v5
+  jump b1(v12, v11)
+b3(v13: i16):
+  v14 = sext.i64 v13
+  ret v14
+}
