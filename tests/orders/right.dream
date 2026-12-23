@@ -1,0 +1,106 @@
+use std.lock.Lock
+use std.orders.every_order
+use std.sync.Atomic
+use std.task.TaskIo
+use std.thread.threads
+
+test "two that add" {
+    every_order(|| {
+        let sum = Atomic.new(0)
+        threads(|t| { for _ in 0..2 { t.start(|| { sum.add(1) }) } })
+        expect sum.load() == 2
+    })
+}
+
+test "four that add" {
+    every_order(|| {
+        let sum = Atomic.new(0)
+        threads(|t| { for _ in 0..4 { t.start(|| { sum.add(1) }) } })
+        expect sum.load() == 4
+    })
+}
+
+test "one of both came first" {
+    every_order(|| {
+        let (a, b) = (Atomic.new(0), Atomic.new(0))
+        let (x, y) = (Atomic.new(0), Atomic.new(0))
+        threads(|t| {
+            t.start(|| {
+                a.store(1)
+                x.put(b.load())
+            })
+            t.start(|| {
+                b.store(1)
+                y.put(a.load())
+            })
+        })
+        expect x.load() + y.load() > 0
+    })
+}
+
+test "a sign that is seen after what it stands for" {
+    every_order(|| {
+        let (text, sign) = (Atomic.new(0), Atomic.new(0))
+        threads(|t| {
+            t.start(|| {
+                text.put(7)
+                sign.publish(1)
+            })
+            if sign.observe() == 1 { expect text.peek() == 7 }
+        })
+    })
+}
+
+test "two that change a value under a lock" {
+    every_order(|| {
+        let sum = Lock.new(0)
+        threads(|t| { for _ in 0..2 { t.start(|| sum.change(|mut x| x += 1)) } })
+        expect sum.read(|x| x) == 2
+    })
+}
+
+test "a test without orders is left out" {
+    expect true
+}
+
+test "two tasks that touch different things" {
+    every_order(|| {
+        provide Io = TaskIo.new()
+        var (a, b) = (0, 0)
+        Io.scope(|mut t| {
+            t.spawn(|| {
+                Io.yield()?
+                a += 1
+                Io.yield()?
+                a += 1
+            })
+            t.spawn(|| {
+                Io.yield()?
+                b += 1
+                Io.yield()?
+                b += 1
+            })
+        })?
+        expect a + b == 4
+    })
+}
+
+test "read again and again" {
+    every_order(|| {
+        let (a, b) = (Atomic.new(0u64), Atomic.new(0u64))
+        threads(|mut t| {
+            t.start(|| { b.load(); a.store(1) })
+            t.start(|| { a.load(); a.load(); a.load(); b.replace(0, 2) })
+        })
+    })
+}
+
+test "read by one step of a loop" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| a.store(1))
+            t.start(|| { for _ in 0..3 { a.load() } })
+        })
+    })
+}

@@ -5,7 +5,8 @@ use std.intrinsics.{
 }
 use std.alloc.empty_cache
 use std.option.Option
-use std.rt.{cpu_count, map_memory, unmap_memory, write_pending_output}
+use std.orders
+use std.rt.{cpu_count, map_memory, patience, unmap_memory, write_pending_output}
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.crew.{Slip, drop_in}
 use std.os.{IoError, check}
@@ -493,7 +494,7 @@ fn work(arg: usize) -> usize {
         var spins = 0u32
         while atomic_load(round) == seen {
             spins += 1
-            if spins > SPINS {
+            if spins > patience(SPINS) {
                 atomic_add(sleeping, 1u32)
                 futex_wait(round, seen)
                 atomic_sub(sleeping, 1u32)
@@ -527,7 +528,7 @@ fn run_everywhere(p: ptr<Pool>, code: usize, job: usize) {
         let n = atomic_load(left)
         if n == 0 { break }
         spins += 1
-        if spins > SPINS { futex_wait(left, n) }
+        if spins > patience(SPINS) { futex_wait(left, n) }
     }
     word.store(before)
     if thread_ptr().add(BESIDE_WORD).load() != 0 { atomic_store(addr_of(p.place().busy), 0u32) }
@@ -859,4 +860,58 @@ fn exercise_mailbox(rounds: usize) {
 
 test "what one thread writes before it hands over is what the other one reads" {
     exercise_mailbox(3000)
+}
+
+test "all orders of a round of the pool" {
+    orders.every_order(|| {
+        var seen = [0u32; 2]
+        let at = addr_of_mut(mut seen).cast<u32>()
+        par_workers(2, |i| at.add(i).store(at.add(i).load() + 1))
+        expect seen == [1, 1]
+    })
+}
+
+test "all orders of two rounds of the pool" {
+    orders.every_order(|| {
+        var seen = [0u32; 2]
+        let at = addr_of_mut(mut seen).cast<u32>()
+        for _ in 0..2 { par_workers(2, |i| at.add(i).store(at.add(i).load() + 1)) }
+        expect seen == [2, 2]
+    })
+}
+
+test "all orders of turns" {
+    orders.every_order(|| {
+        var place = [0u32; 32]
+        let at = addr_of_mut(mut place).cast<u32>()
+        let count = at.add(16)
+        threads(|t| {
+            for _ in 0..2 {
+                t.start(|| {
+                    take_turn(at)
+                    count.store(count.load() + 1)
+                    end_turn(at)
+                })
+            }
+        })
+        expect count.load() == 2 && at.load() == 0
+    })
+}
+
+test "all orders of turns of three" {
+    orders.every_order(|| {
+        var place = [0u32; 32]
+        let at = addr_of_mut(mut place).cast<u32>()
+        let count = at.add(16)
+        threads(|t| {
+            for _ in 0..3 {
+                t.start(|| {
+                    take_turn(at)
+                    count.store(count.load() + 1)
+                    end_turn(at)
+                })
+            }
+        })
+        expect count.load() == 3 && at.load() == 0
+    })
 }

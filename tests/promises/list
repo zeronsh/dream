@@ -44,6 +44,15 @@ address std.logbook.Buffer.len by std/logbook.dream
 address std.logbook.Logbook.segments by std/logbook.dream
 address std.mail.Waiter.line by std/mail.dream
 address std.net.Post.fd by std/net.dream
+address std.orders.Engine.bottom by std/orders.dream
+address std.orders.Engine.exchange by std/orders.dream
+address std.orders.Engine.own_block by std/orders.dream
+address std.orders.Engine.region by std/orders.dream
+address std.orders.Engine.top by std/orders.dream
+address std.orders.Said.at by std/orders.dream
+address std.orders.Said.len by std/orders.dream
+address std.orders.Shown.copy by std/orders.dream
+address std.orders.Shown.from by std/orders.dream
 address std.os.OsIn.buffer by std/os.dream
 address std.ring.Request.at by std/ring.dream
 address std.ring.Ring.completion_mask by std/ring.dream
@@ -98,6 +107,7 @@ address std.windows.Place.attributes by std/windows.dream
 address std.windows.Start.programs by std/windows.dream
 callback std.c.Callback<T>.lend by tests/foreign/expat.dream
 callback std.fuzz.run by std/fuzz.dream
+callback std.orders.every_order by tests/orders/right.dream
 callback std.sim.until_the_end by std/sim.dream
 callback std.task.Io.both by std/task.dream
 callback std.task.Io.each by tests/run/promises/linear_values_come_out_once.dream
@@ -243,6 +253,7 @@ open std.alloc.Fixed.used by std/alloc.dream
 overlapping std.actor.host_actors by std/actor.dream
 overlapping std.actor.ring_all by std/actor.dream
 overlapping std.http.serve by tests/std/http.dream
+overlapping std.orders.every_order by tests/orders/right.dream
 overlapping std.task.Io.both by std/task.dream
 overlapping std.task.Io.each by tests/run/promises/linear_values_come_out_once.dream
 overlapping std.task.Io.map by std/task.dream

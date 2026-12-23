@@ -9,6 +9,7 @@ use dream_thir::*;
 const TABLE_BYTES: u64 = 65536 * 16 + 16;
 pub const COVER_TABLE: &str = "std.fuzz.table";
 pub const COVER_BYTES: u64 = 64;
+pub const ORDER_TABLE: &str = "std.orders.table";
 const LAST_CHAR: i64 = 0x10_ffff;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -30,6 +31,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.b.cast(CastOp::IntToPtr, Type::PTR, none);
         }
         let g = self.cx.global(Global { name: COVER_TABLE.into(), zeroed: COVER_BYTES, align_log2: 6, writable: true, ..Global::default() });
+        self.b.ins(Inst::GlobalAddr(g, 0))
+    }
+
+    pub fn order_table(&mut self) -> Value {
+        if !self.cx.opts.ordered {
+            let none = self.b.i64(0);
+            return self.b.cast(CastOp::IntToPtr, Type::PTR, none);
+        }
+        let g = self.cx.global(Global { name: ORDER_TABLE.into(), zeroed: COVER_BYTES, align_log2: 6, writable: true, ..Global::default() });
         self.b.ins(Inst::GlobalAddr(g, 0))
     }
 

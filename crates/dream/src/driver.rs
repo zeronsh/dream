@@ -108,7 +108,7 @@ impl Project {
         };
         match (&o.output, self.cache_directory(o)) {
             (Some(out), _) => bundle::program_in(o, out.clone()),
-            (None, Some(cache)) if o.command != Command::Build => cache.join(if o.fuzz { "fuzzing" } else { o.command.name() }).join(&self.name).with_added_extension(suffix),
+            (None, Some(cache)) if o.command != Command::Build => cache.join(if o.fuzz { "fuzzing" } else if o.orders { "orders" } else { o.command.name() }).join(&self.name).with_added_extension(suffix),
             (None, None) if o.command != Command::Build => process::passing_place(&self.name).with_added_extension(suffix),
             (None, _) => PathBuf::from(&self.name).with_added_extension(suffix),
         }
@@ -219,7 +219,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let files = project.files(o)?;
     let texts = Texts::default();
     let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::std)? };
-    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
+    let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.orders && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let ledger = project.modules_root.join("dream.assume");
     let next = refresh.as_ref().map(|_| process::input_as_file());
     let (output, ledger_kept) = match &next {
@@ -456,7 +456,7 @@ pub fn returning(o: &Options) -> dream_lower::Returning {
 pub fn lower_options(o: &Options, program: &dream_thir::Program) -> dream_lower::Opts {
     let target = if o.engine == Engine::Interpreter { Target::X64_LINUX } else { o.target };
     let trusts = program.trusts() || o.command == Command::Test && o.inputs.iter().any(|f| f.parent().is_some_and(is_std));
-    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, covered: o.fuzz, inline: o.engine != Engine::Interpreter, ..Default::default() }
+    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, covered: o.fuzz, ordered: o.orders, inline: o.engine != Engine::Interpreter, ..Default::default() }
 }
 
 pub struct Whole<'a> {
@@ -553,6 +553,10 @@ impl Whole<'_> {
         self.show();
         verify(|| dream_ir::verify::module(&module))?;
         let apart = if keep { Zone::Scratch } else { image::current() };
+        if o.orders {
+            timings.phase("orders", || crate::orders::insert(&mut module, sources))?;
+            verify(|| dream_ir::verify::module(&module))?;
+        }
         let words = if o.fuzz { crate::cover::words(&module) } else { vec![] };
         let optimized = image::within(apart, || generate::optimize(o, &mut module, timings, keep));
         if o.fuzz {

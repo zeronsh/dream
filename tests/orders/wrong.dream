@@ -1,0 +1,114 @@
+@trusted
+
+use std.intrinsics.addr_of_mut
+use std.lock.Lock
+use std.orders.every_order
+use std.sync.{Atomic, futex_wait, futex_wake}
+use std.task.{Cancelled, TaskIo}
+use std.thread.threads
+
+test "both think that they came first" {
+    every_order(|| {
+        let (a, b) = (Atomic.new(0), Atomic.new(0))
+        let (x, y) = (Atomic.new(0), Atomic.new(0))
+        threads(|t| {
+            t.start(|| {
+                a.put(1)
+                x.put(b.peek())
+            })
+            t.start(|| {
+                b.put(1)
+                y.put(a.peek())
+            })
+        })
+        expect x.load() + y.load() > 0
+    })
+}
+
+test "a sign that is seen before what it stands for" {
+    every_order(|| {
+        let (text, sign) = (Atomic.new(0), Atomic.new(0))
+        threads(|t| {
+            t.start(|| {
+                text.put(7)
+                sign.put(1)
+            })
+            if sign.observe() == 1 { expect text.peek() == 7 }
+        })
+    })
+}
+
+test "an addition in two steps" {
+    every_order(|| {
+        let sum = Atomic.new(0)
+        threads(|t| { for _ in 0..2 { t.start(|| sum.store(sum.load() + 1)) } })
+        expect sum.load() == 2
+    })
+}
+
+test "two locks in two orders" {
+    every_order(|| {
+        let (a, b) = (Lock.new(0), Lock.new(0))
+        threads(|t| {
+            t.start(|| a.change(|mut x| b.change(|mut y| x += y)))
+            t.start(|| b.change(|mut x| a.change(|mut y| x += y)))
+        })
+    })
+}
+
+test "a call that nobody hears" {
+    every_order(|| {
+        var place = 0u32
+        let bell = addr_of_mut(mut place)
+        let is_done = Atomic.new(0)
+        threads(|t| {
+            t.start(|| { if is_done.load() == 0 { futex_wait(bell, 0) } })
+            is_done.store(1)
+            futex_wake(bell, 1)
+        })
+    })
+}
+
+test "a place that nothing guards" {
+    every_order(|| {
+        var place = 0
+        let at = addr_of_mut(mut place)
+        threads(|t| {
+            t.start(|| at.store(1))
+            at.store(2)
+        })
+    })
+}
+
+test "an addition across a wait" {
+    every_order(|| {
+        provide Io = TaskIo.new()
+        let sum = Atomic.new(0)
+        Io.scope(|mut t| {
+            for _ in 0..2 {
+                t.spawn(|| {
+                    let old = sum.load()
+                    Io.yield()?
+                    sum.store(old + 1)
+                })
+            }
+        })?
+        expect sum.load() == 2
+    })
+}
+
+fn after_a_while(x: i32) -> i32
+    needs Io
+    fails Cancelled
+{
+    Io.yield()?
+    x
+}
+
+test "the first of two" {
+    every_order(|| {
+        provide Io = TaskIo.new()
+        let got = Io.race(|| after_a_while(1)?, || after_a_while(2)?)?
+        expect got == 1
+    })
+}

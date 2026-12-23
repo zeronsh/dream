@@ -1,0 +1,696 @@
+use std.orders.every_order
+use std.sync.Atomic
+use std.thread.threads
+
+test "program 0 has 12 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.add(1); a.observe(); a.replace(2, 3); a.put(4) })
+            t.start(|| { a.swap(1); a.replace(2, 2) })
+        })
+    })
+}
+
+test "program 1 has 4 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.observe(); a.replace(0, 1) })
+            t.start(|| { b.add(1) })
+            t.start(|| { b.peek() })
+        })
+    })
+}
+
+test "program 2 has 35 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.peek(); a.peek(); a.tally(1) })
+            t.start(|| { a.put(1); a.put(2); a.swap(3); a.swap(4) })
+        })
+    })
+}
+
+test "program 3 has 12 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.tally(1); a.put(3); a.put(4) })
+            t.start(|| { b.swap(1) })
+            t.start(|| { b.tally(1); b.swap(2) })
+        })
+    })
+}
+
+test "program 4 has 4 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.store(1) })
+            t.start(|| { a.store(2); a.peek(); a.put(3) })
+        })
+    })
+}
+
+test "program 5 has 12 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.tally(1) })
+            t.start(|| { a.load() })
+            t.start(|| { a.store(1); b.tally(1); a.add(1) })
+        })
+    })
+}
+
+test "program 6 has 2 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { c.observe(); c.publish(2) })
+            t.start(|| { c.load(); b.put(1) })
+        })
+    })
+}
+
+test "program 7 has 30 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { c.tally(1); c.swap(3) })
+            t.start(|| { c.replace(1, 1); c.add(1) })
+            t.start(|| { c.publish(2) })
+        })
+    })
+}
+
+test "program 8 has 2 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.replace(1, 1); a.replace(2, 4) })
+            t.start(|| { b.swap(2); a.observe() })
+            t.start(|| { b.publish(3); a.replace(1, 5) })
+        })
+    })
+}
+
+test "program 9 has 18 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.replace(1, 1); b.swap(4) })
+            t.start(|| { b.publish(2); c.publish(5) })
+            t.start(|| { b.observe(); c.publish(3); a.swap(6) })
+        })
+    })
+}
+
+test "program 10 has 18 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.replace(0, 1); a.put(3); b.publish(4); b.put(5) })
+            t.start(|| { b.put(2); b.peek(); a.swap(6) })
+        })
+    })
+}
+
+test "program 11 has 6 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.load(); b.replace(2, 2) })
+            t.start(|| { b.swap(1); b.store(3) })
+            t.start(|| { a.load() })
+        })
+    })
+}
+
+test "program 12 has 9 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.load(); b.store(2); b.load() })
+            t.start(|| { a.tally(1); a.store(1); b.replace(2, 3) })
+        })
+    })
+}
+
+test "program 13 has 4 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.publish(1); a.peek(); a.add(1) })
+            t.start(|| { b.swap(2); b.replace(0, 3); b.put(4) })
+        })
+    })
+}
+
+test "program 14 has 10 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.replace(2, 1); a.peek() })
+            t.start(|| { b.swap(2); a.peek(); b.tally(1) })
+            t.start(|| { b.observe() })
+        })
+    })
+}
+
+test "program 15 has 2 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.load(); b.swap(1) })
+            t.start(|| { b.load() })
+            t.start(|| { a.add(1) })
+        })
+    })
+}
+
+test "program 16 has 4 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.store(1) })
+            t.start(|| { b.store(2) })
+            t.start(|| { b.load(); a.store(3) })
+        })
+    })
+}
+
+test "program 17 has 22 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.tally(1) })
+            t.start(|| { a.peek(); a.store(1) })
+            t.start(|| { a.peek(); a.store(2) })
+        })
+    })
+}
+
+test "program 18 has 76 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.peek() })
+            t.start(|| { a.swap(1); a.add(1) })
+            t.start(|| { a.observe(); a.store(2); a.put(3); a.replace(2, 4) })
+        })
+    })
+}
+
+test "program 19 has 10 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.put(1); a.put(4); a.swap(5) })
+            t.start(|| { a.swap(2); a.swap(3) })
+        })
+    })
+}
+
+test "program 20 has 2 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.put(1) })
+            t.start(|| { a.swap(2); a.tally(1); b.publish(3) })
+        })
+    })
+}
+
+test "program 21 has 4 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.store(1); b.replace(2, 4); c.replace(2, 5) })
+            t.start(|| { c.store(2); a.load(); b.swap(3) })
+        })
+    })
+}
+
+test "program 22 has 12 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.put(1); a.load() })
+            t.start(|| { b.publish(2) })
+            t.start(|| { b.swap(3); a.tally(1) })
+        })
+    })
+}
+
+test "program 23 has 2 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.replace(2, 1); a.peek() })
+            t.start(|| { a.tally(1) })
+            t.start(|| { b.replace(2, 2) })
+        })
+    })
+}
+
+test "program 24 has 10 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.load(); a.replace(2, 2); a.store(4); a.load() })
+            t.start(|| { a.replace(2, 1); a.swap(3); a.load() })
+        })
+    })
+}
+
+test "program 25 has 5 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.store(1) })
+            t.start(|| { a.load(); a.store(2); b.store(3); a.replace(2, 4); a.replace(0, 5) })
+        })
+    })
+}
+
+test "program 26 has 5 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.swap(1); b.observe(); a.replace(1, 3) })
+            t.start(|| { a.tally(1); a.replace(0, 2) })
+        })
+    })
+}
+
+test "program 27 has 9 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.load() })
+            t.start(|| { a.put(1); a.replace(0, 2) })
+            t.start(|| { a.add(1) })
+        })
+    })
+}
+
+test "program 28 has 3 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { c.swap(1); c.store(4) })
+            t.start(|| { b.load(); b.load() })
+            t.start(|| { b.swap(2); a.replace(2, 3); a.replace(0, 5) })
+        })
+    })
+}
+
+test "program 29 has 45 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.swap(1) })
+            t.start(|| { a.put(2); b.observe(); a.publish(3) })
+            t.start(|| { a.peek(); a.tally(1); b.put(4) })
+        })
+    })
+}
+
+test "program 30 has 3 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.store(1); b.add(1) })
+            t.start(|| { b.load() })
+            t.start(|| { a.add(1) })
+        })
+    })
+}
+
+test "program 31 has 24 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.observe(); a.put(1); a.swap(4) })
+            t.start(|| { a.observe(); a.replace(0, 2); a.store(3); a.load() })
+        })
+    })
+}
+
+test "program 32 has 4 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.tally(1); a.peek() })
+            t.start(|| { a.swap(1) })
+            t.start(|| { b.replace(0, 2) })
+        })
+    })
+}
+
+test "program 33 has 5 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.store(1); a.load(); b.tally(1) })
+            t.start(|| { a.store(2); c.store(3); b.load(); c.load() })
+        })
+    })
+}
+
+test "program 34 has 3 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.peek(); a.put(1); a.observe(); a.peek() })
+            t.start(|| { a.observe(); b.tally(1) })
+        })
+    })
+}
+
+test "program 35 has 9 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.swap(1); a.load() })
+            t.start(|| { a.replace(0, 2); b.load(); b.add(1); a.store(3); a.store(4) })
+        })
+    })
+}
+
+test "program 36 has 6 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { c.publish(1); b.replace(0, 2); a.tally(1); a.observe() })
+            t.start(|| { c.peek(); a.add(1) })
+        })
+    })
+}
+
+test "program 37 has 8 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.publish(1); a.peek(); a.swap(4) })
+            t.start(|| { a.swap(2); a.replace(0, 3) })
+        })
+    })
+}
+
+test "program 38 has 20 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.replace(1, 1) })
+            t.start(|| { a.put(2); b.put(4); b.replace(1, 5); a.publish(6) })
+            t.start(|| { a.swap(3); b.peek() })
+        })
+    })
+}
+
+test "program 39 has 18 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.put(1) })
+            t.start(|| { b.observe(); a.replace(1, 2); b.publish(3); a.peek() })
+            t.start(|| { a.add(1); a.swap(4) })
+        })
+    })
+}
+
+test "program 40 has 6 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.swap(1); b.swap(3) })
+            t.start(|| { a.add(1); b.replace(1, 2); a.peek(); a.swap(4) })
+        })
+    })
+}
+
+test "program 41 has 6 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.swap(1); a.store(5) })
+            t.start(|| { a.replace(2, 2) })
+            t.start(|| { b.replace(0, 3); b.swap(4) })
+        })
+    })
+}
+
+test "program 42 has 9 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.swap(1); a.load() })
+            t.start(|| { a.store(2) })
+            t.start(|| { a.load() })
+        })
+    })
+}
+
+test "program 43 has 1 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.peek() })
+            t.start(|| { b.store(1); b.replace(2, 2); b.publish(3); b.put(4) })
+        })
+    })
+}
+
+test "program 44 has 1 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.swap(1); b.observe() })
+            t.start(|| { a.peek(); a.peek() })
+        })
+    })
+}
+
+test "program 45 has 4 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.add(1) })
+            t.start(|| { b.load(); a.replace(1, 2) })
+            t.start(|| { a.store(1); c.store(3) })
+        })
+    })
+}
+
+test "program 46 has 24 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.tally(1) })
+            t.start(|| { b.swap(1); a.store(3) })
+            t.start(|| { b.replace(0, 2); b.peek(); a.peek(); b.observe() })
+        })
+    })
+}
+
+test "program 47 has 30 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.swap(1) })
+            t.start(|| { a.tally(1); a.publish(3) })
+            t.start(|| { a.load(); a.swap(2) })
+        })
+    })
+}
+
+test "program 48 has 3 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.store(1); a.add(1) })
+            t.start(|| { b.load() })
+            t.start(|| { a.replace(0, 2); b.load() })
+        })
+    })
+}
+
+test "program 49 has 12 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.swap(1); a.swap(3) })
+            t.start(|| { a.peek() })
+            t.start(|| { a.publish(2) })
+        })
+    })
+}
+
+test "program 50 has 10 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.tally(1); a.publish(1) })
+            t.start(|| { a.tally(1); b.replace(1, 2); b.add(1); a.put(3); a.put(4) })
+        })
+    })
+}
+
+test "program 51 has 12 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.store(1) })
+            t.start(|| { a.add(1); a.swap(2) })
+            t.start(|| { a.load() })
+        })
+    })
+}
+
+test "program 52 has 6 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.replace(0, 1) })
+            t.start(|| { a.put(2) })
+            t.start(|| { a.store(3); b.swap(4) })
+        })
+    })
+}
+
+test "program 53 has 4 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.replace(0, 1); b.put(3) })
+            t.start(|| { c.peek(); b.add(1) })
+            t.start(|| { a.replace(0, 2) })
+        })
+    })
+}
+
+test "program 54 has 15 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.publish(1); a.swap(2); a.swap(3); a.put(4) })
+            t.start(|| { a.peek(); a.tally(1) })
+        })
+    })
+}
+
+test "program 55 has 6 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.observe(); a.observe(); a.replace(2, 2); b.load() })
+            t.start(|| { b.swap(1); b.store(3) })
+        })
+    })
+}
+
+test "program 56 has 1 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.replace(1, 1); b.load(); b.replace(0, 2) })
+            t.start(|| { a.load() })
+        })
+    })
+}
+
+test "program 57 has 9 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { a.load(); b.load() })
+            t.start(|| { b.load() })
+            t.start(|| { b.put(1); b.publish(2); a.peek(); a.peek() })
+        })
+    })
+}
+
+test "program 58 has 60 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.store(1); b.store(5) })
+            t.start(|| { b.store(2); b.store(4); b.swap(6) })
+            t.start(|| { a.load(); b.store(3) })
+        })
+    })
+}
+
+test "program 59 has 2 orders" {
+    every_order(|| {
+        let a = Atomic.new(0u64)
+        let b = Atomic.new(0u64)
+        let c = Atomic.new(0u64)
+        threads(|mut t| {
+            t.start(|| { b.tally(1); c.publish(2); b.load() })
+            t.start(|| { a.peek() })
+            t.start(|| { c.store(1) })
+        })
+    })
+}

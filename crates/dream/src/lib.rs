@@ -6,6 +6,7 @@ mod bundle;
 mod checks;
 pub mod cli;
 mod cover;
+mod orders;
 mod damage;
 mod debugger;
 pub mod diagnostics;

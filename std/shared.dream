@@ -7,6 +7,7 @@ use std.intrinsics.{
 use std.lock.{during, holds, refuse_second_time}
 use std.mem.Plain
 use std.os.{File, Fs, IoError, OsFs, check, retrying}
+use std.rt.patience
 use std.sys
 use std.task.{close_file, now_nanos}
 use std.thread.threads
@@ -143,7 +144,7 @@ impl<T: Plain> Shared<T> {
                 if atomic_cas(state, now, now & ABANDONED | mine).1 { return now & ABANDONED == 0 }
                 continue
             }
-            if spins < SPINS {
+            if spins < patience(SPINS) {
                 spins += 1
                 pause()
                 continue

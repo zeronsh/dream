@@ -472,7 +472,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || sig.newer || self.splices > MAX_SPLICES {
             return false;
         }
-        if self.cx.shared.laws.lawful(def) {
+        if self.cx.shared.laws.lawful(def) || self.cx.opts.ordered && self.is_of_the_system(def) {
             return false;
         }
         if self.active.len() >= MAX_DEPTH || self.active.iter().filter(|d| **d == def).count() > 1 {
@@ -498,6 +498,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let forced = sig.inline == InlineHint::Always && info.size <= FORCED;
         forced || info.size <= TINY && info.loops == 0 && (self.small_depth == 0 || self.small_splices < NESTED_SPLICES)
+    }
+
+    fn is_of_the_system(&self, def: DefId) -> bool {
+        let path = self.cx.p.path(def);
+        path.starts_with("std.sys.")
+            || path.starts_with("std.rt.")
+            || path == "std.task.next_ready"
+            || path == "std.task.note"
     }
 
     fn changes_homeless(&self, p: Place) -> bool {

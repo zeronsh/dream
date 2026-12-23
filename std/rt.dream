@@ -409,6 +409,10 @@ pub fn write_json(name: str, text: str) {
     write_all(1, "\"")
 }
 
+@internal
+@inline
+pub fn patience(turns: u32) -> u32 { turns }
+
 pub fn cpu_count() -> usize {
     if on_macos() || on_windows() {
         let wanted = wanted_processors()
@@ -424,7 +428,8 @@ const TEST_PASSED: u8 = 2
 const TEST_FAILED: u8 = 3
 const TEST_LEFT_OUT: u8 = 4
 const MOST_TEST_WORKERS: usize = 64
-const MOST_TEST_OUTPUT: usize = 4096
+const MOST_TEST_OUTPUT: usize = 16384
+const NAME_WORD: usize = 222
 
 fn end_of_file(file: usize) -> usize {
     let at = sys.end_of(file)
@@ -456,6 +461,12 @@ fn is_chosen(name: str, wanted: [str]) -> bool {
     if wanted.len < 2 { return true }
     for w in wanted[1..] { if name.contains(w) { return true } }
     false
+}
+
+@internal
+pub fn test_name() -> str {
+    let at = thread_ptr().add(NAME_WORD).load()
+    if at == 0 { "" } else { int_to_ptr<str>(at).load() }
 }
 
 struct Tests {
@@ -503,6 +514,7 @@ fn run_waiting_tests(all: Tests, run: fn(usize), log: usize) {
         place.store(log)
         place.add(1).store(end_of_file(log))
         thread_ptr().add(TEST_WORD).store(status.address())
+        thread_ptr().add(NAME_WORD).store(slice_ptr(all.names).add(i).address())
         status.store(TEST_RUNNING)
         if on_windows() { windows.note_test(i, all.names.len) }
         run(i)
@@ -526,7 +538,7 @@ pub fn run_tests(names: [str], run: fn(usize)) -> never {
         (sys.map_shared(bytes), 0)
     }
     let all = tests_at(shared as usize, names)
-    let most = if is_set("DREAM_FUZZ=") { 1 } else { MOST_TEST_WORKERS }
+    let most = if is_set("DREAM_FUZZ=") || is_set("DREAM_ORDERS=") { 1 } else { MOST_TEST_WORKERS }
     let workers = min(min(cpu_count(), names.len), most)
     var children = [0isize; MOST_TEST_WORKERS]
     var logs = [2usize; MOST_TEST_WORKERS]

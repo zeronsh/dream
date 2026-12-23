@@ -9,12 +9,13 @@ use std.option.Option
 use std.os.{File, Fs, Info, IoError, MemFs, OsFs, RawEntry, no_links, place_for_test}
 use std.path
 use std.process.{OsProc, no_shell}
-use std.rt.{cpu_count, map_memory, unmap_memory}
+use std.orders
+use std.rt.{cpu_count, map_memory, patience, unmap_memory}
 use std.space.SystemPath
 use std.string.String
 use std.sync.{futex_wait, futex_wake}
 use std.sys
-use std.thread.{most_workers, par_workers}
+use std.thread.{most_workers, par_workers, threads}
 use std.time.Time
 use std.vec.Vec
 
@@ -24,7 +25,7 @@ const LONGEST_PLACE: usize = 4096
 const ALONE: usize = 48
 const ALONE_NANOS: i64 = 100_000
 const WORTH_SHARING: usize = 512
-const SPINS: usize = 400
+const SPINS: u32 = 400
 const EVERYONE: usize = 1 << 20
 const NO_FOLDER: isize = -1
 const OPEN_AT_ONCE: usize = 4096
@@ -589,8 +590,7 @@ fn unlock(q: ptr<Queue>) {
 }
 
 fn queue_word(q: ptr<Queue>, i: usize) -> ptr<usize> {
-    let queue = q.peek()
-    int_to_ptr<usize>(queue.buffer).add(i & queue.room -% 1)
+    int_to_ptr<usize>(q.peek().buffer).add(i & q.peek().room -% 1)
 }
 
 fn put(q: ptr<Queue>, item: usize) -> usize {
@@ -681,7 +681,7 @@ fn has_work(s: ptr<Shared>) -> bool {
 
 fn wait_for_work(s: ptr<Shared>) -> bool {
     let pending = addr_of(s.place().pending)
-    for _ in 0..SPINS {
+    for _ in 0..patience(SPINS) {
         if atomic_load(pending) == 0 { return false }
         if has_work(s) { return true }
     }
@@ -2103,6 +2103,25 @@ fn exercise_rules(root: str, threads: usize)
         root,
         "a/ a/b/ a/b/c/ a/one.o in/ in/w.o q/ q/x.o"
     )
+}
+
+test "all orders of a queue that others take from" {
+    orders.every_order(|| {
+        let room = map_memory(4096)
+        let q = int_to_ptr<Queue>(room)
+        for item in 1..=2usize { put(q, item) }
+        var got = [0usize; 8]
+        let at = addr_of_mut(mut got).cast<usize>()
+        threads(|t| {
+            t.start(|| at.store(take_first(q)))
+            put(q, 3)
+            at.add(2).store(take_last(q))
+        })
+        for i in 4..8 { at.add(i).store(take_first(q)) }
+        got.sort()
+        expect got == [0, 0, 0, 0, 0, 1, 2, 3]
+        unmap_memory(room, 4096)
+    })
 }
 
 test "rules in memory" {

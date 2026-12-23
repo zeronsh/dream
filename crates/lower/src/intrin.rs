@@ -482,6 +482,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
             I::WatchTable => self.watch_table(),
             I::CoverTable => self.cover_table(),
+            I::OrderTable => self.order_table(),
             I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 && self.cx.opts.target.os.is_apple() => self.b.iconst(ty, EVERY_APPLE_PROCESSOR),
             I::CpuFeatures => {
                 let t = self.b.ins(Inst::ThreadPtr);

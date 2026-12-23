@@ -502,6 +502,9 @@ pub fn thread_ptr() -> ptr<usize>
 @intrinsic("watch_table")
 pub fn watch_table() -> ptr<usize>
 
+@intrinsic("order_table")
+pub fn order_table() -> ptr<usize>
+
 @intrinsic("cover_table")
 pub fn cover_table() -> ptr<usize>
 

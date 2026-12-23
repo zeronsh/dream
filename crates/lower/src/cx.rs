@@ -30,11 +30,12 @@ pub struct Opts {
     pub choices: bool,
     pub watched: bool,
     pub covered: bool,
+    pub ordered: bool,
     pub returning: Returning,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false, watched: false, covered: false, returning: Returning::Useful }
+        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, contracts: false, homes: false, record: false, choices: false, watched: false, covered: false, ordered: false, returning: Returning::Useful }
     }
 }
 
@@ -410,10 +411,15 @@ impl<'a> Cx<'a> {
     }
     pub fn tests(&self) -> Vec<DefId> {
         note(Read::tests());
-        self.p.tests.iter().copied().filter(|t| self.bodies.body(*t).is_some_and(|b| !self.opts.covered || self.is_fuzzed(b))).collect()
+        self.p.tests.iter().copied().filter(|t| self.bodies.body(*t).is_some_and(|b| self.is_wanted(b))).collect()
     }
-    fn is_fuzzed(&self, b: &Body) -> bool {
-        b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if matches!(self.p.path(def).as_str(), "std.fuzz.run" | "std.sim.each_seed")))
+    fn is_wanted(&self, b: &Body) -> bool {
+        let wanted: &[&str] = match self.opts {
+            Opts { covered: true, .. } => &["std.fuzz.run", "std.sim.each_seed"],
+            Opts { ordered: true, .. } => &["std.orders.every_order"],
+            _ => return true,
+        };
+        b.exprs.iter().any(|e| matches!(e.kind, ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if wanted.contains(&self.p.path(def).as_str())))
     }
     pub fn placed(&self, span: Span) -> Span {
         if self.opts.record { span } else { self.sources.called(span) }

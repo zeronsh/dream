@@ -383,7 +383,7 @@ fn steady(op: Intrinsic) -> bool {
     use Intrinsic::*;
     !matches!(
         op,
-        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Fence | Syscall | CCall | WindowsCall | WindowsCallAt | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | ThreadPtr | WatchTable | CoverTable | SwitchStack | SwitchTask | CallAddr | CallSystem | StackNeed | EntryStack | CycleCount | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
+        AtomicLoad | AtomicPeek | AtomicObserve | AtomicStore | AtomicPut | AtomicPublish | AtomicTally | AtomicAdd | AtomicSub | AtomicAnd | AtomicOr | AtomicXchg | AtomicCas | Fence | Syscall | CCall | WindowsCall | WindowsCallAt | Foreign | ForeignWaits | ForeignVariadic | ForeignPointer | ThreadPtr | WatchTable | CoverTable | OrderTable | SwitchStack | SwitchTask | CallAddr | CallSystem | StackNeed | EntryStack | CycleCount | Pause | BlackBox | ServiceData | SpentBuffer | Dispose | IsAssociative | PtrLoad | PtrPeek | PtrStore | PtrCopy | PtrMove | PtrSet | RefPlace
     )
 }
 

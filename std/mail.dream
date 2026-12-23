@@ -12,7 +12,8 @@ use std.memory.Passes
 use std.os.IoError
 use std.rt.cpu_count
 use std.sync.{Atomic, end_turn, take_turn}
-use std.thread.runs_beside_others
+use std.orders
+use std.thread.{runs_beside_others, threads}
 use std.time.millis
 use std.task.{
     Cancelled, SendError, TaskIo, call_back, cells_of_loop, inbox_of_loop, is_cancelled, loop_here,
@@ -536,4 +537,46 @@ test "questions between threads" {
         sum
     })
     expect total == [0, 3998000, 3998000, 3998000]
+}
+
+fn answer_one(box: Mailbox<Errand>) -> bool {
+    provide Io = TaskIo.new()
+    let errand = box.receive() catch { _ => panic("cancelled") }
+    match move errand {
+        Some(Double(n, answer)) => answer.give(n * 2)
+        Some(other) => {
+            other.undelivered()
+            false
+        }
+        None => false
+    }
+}
+
+test "all orders of a question to another thread" {
+    orders.every_order(|| {
+        provide Io = TaskIo.new()
+        provide Alloc = SharedArena.new()
+        let box: Mailbox<Errand> = Mailbox.new(1)
+        threads(|t| {
+            t.start(|| { expect answer_one(box) })
+            expect ask(|a| box.send(Double(21, move a))?)? == 42
+        })?
+    })
+}
+
+test "all orders of an answer to an asker that may have gone" {
+    orders.every_order(|| {
+        provide Io = TaskIo.new()
+        provide Alloc = SharedArena.new()
+        let box: Mailbox<Errand> = Mailbox.new(1)
+        let (taken, arrived) = (Atomic.new(0u32), Atomic.new(0u32))
+        threads(|t| {
+            t.start(|| taken.store(answer_one(box) as u32))
+            let got = Io.within(millis(1), || ask(|a| box.send(Double(21, move a))?)?)?
+            arrived.store(got.is_some() as u32)
+            expect got is None || got == Some(42)
+            box.close()
+        })?
+        expect taken.load() == arrived.load()
+    })
 }

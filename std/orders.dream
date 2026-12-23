@@ -1,0 +1,2518 @@
+@trusted
+
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_sub, atomic_load, atomic_store, black_box,
+    call_addr, cycle_count, fence, fn_addr, int_to_ptr, on_macos, on_windows, order_table, pause,
+    ptr_copy, ptr_set, slice_from_raw, slice_ptr, str_from_bytes, switch_stack, thread_ptr
+}
+use std.rt.{
+    cpu_count, env_block, exit, forget_memory, map_plain, map_memory, remap_memory, text_of_system,
+    unmap_memory, wants_json, write_all, write_err, write_json, test_name
+}
+use std.sys
+use std.task.{Loop, go_first, next_ready, number_of_task, ready_tasks, take_ready}
+use std.sys.Clocks
+
+const MOST_THREADS: usize = 8
+const MOST_EVENTS: usize = 4000
+const MOST_PLACES: usize = 1000
+const MOST_CELLS: usize = 1 << 16
+const MOST_STEPS: usize = 20000
+const SHARE_BYTES: usize = 1 << 32
+const STACK_BYTES: usize = 1 << 20
+const BLOCK_BYTES: usize = 65536
+const SCRATCH_BYTES: usize = 1 << 26
+const WAITING_BYTES: usize = 1 << 34
+const NONE: u32 = u32.MAX
+const START: u32 = u32.MAX - 1
+const QUEUE: usize = 1 << 62
+const SECONDS: u64 = 10
+const MOST_EARLY: u32 = 1
+const MOST_STALE: u32 = 2
+const LIMIT_OF_READS: u32 = 1
+const LIMIT_OF_TIMES: u32 = 2
+const INTERRUPTED: isize = -4
+const TEST_WORD: usize = 9
+const TEST_FAILED: u8 = 3
+const FOUND: i32 = 3
+const ENTRY_STACK_WORD: usize = 10
+
+const READ: u8 = 1
+const WRITE: u8 = 2
+const FENCE: u8 = 3
+const SPAWN: u8 = 4
+const BEGIN: u8 = 5
+const END: u8 = 6
+const JOIN: u8 = 7
+const WOKEN: u8 = 8
+const CHOICE: u8 = 9
+
+const RELAXED: u8 = 0
+const ACQUIRE: u8 = 1
+const RELEASE: u8 = 2
+const BOTH: u8 = 3
+const STRICT: u8 = 7
+
+const ADD: u64 = 0
+const SUB: u64 = 1
+const AND: u64 = 2
+const OR: u64 = 3
+const XOR: u64 = 4
+const SWAP: u64 = 5
+
+const ABLE: u8 = 1
+const FINISHED: u8 = 2
+const JOINING: u8 = 3
+const ASLEEP: u8 = 4
+const TURNING: u8 = 5
+
+type Clock = [u16; 8]
+
+const NEVER: Clock = [0; 8]
+
+struct Event {
+    kind: u8
+    order: u8
+    thread: u8
+    size: u8
+    is_joined: bool = false
+    is_retry: bool = false
+    index: u16
+    place: u16 = 0
+    from: u32 = NONE
+    rank: u32 = 0
+    site: u32 = 0
+    value: u64 = 0
+    hb: Clock = NEVER
+    causes: Clock = NEVER
+    sent: Clock = NEVER
+}
+
+struct Place {
+    at: usize
+    era: u32
+    size: u32
+    first: u64
+}
+
+struct Graph {
+    count: u32 = 0
+    places: u32 = 0
+    has_fences: bool = false
+    events: ptr<Event>
+    all_places: ptr<Place>
+}
+
+struct Thread {
+    block: usize = 0
+    saved: usize = 0
+    state: u8 = 0
+    is_midway: bool = false
+    is_late: bool = false
+    has_limit: bool = false
+    target: u32 = 0
+    asleep_since: u32 = 0
+    done: u32 = 0
+    total: u32 = 0
+    last: u32 = NONE
+    children: u32 = 0
+    reads_since: u32 = 0
+    code: usize = 0
+    arg: usize = 0
+    next_byte: usize = 0
+    late_by: u64 = 0
+    early: u32 = 0
+    hb: Clock = NEVER
+    causes: Clock = NEVER
+    pending: Clock = NEVER
+    fence: Clock = NEVER
+}
+
+struct Mark {
+    written: u16
+    read: u16
+    written_bytes: u8
+    read_bytes: u8
+}
+
+struct Cell {
+    at: usize
+    run: u32
+    place: u16
+    era: u16
+    gone: bool
+    writer_site: u32
+    reader_site: u32
+    marks: [Mark; 8]
+}
+
+struct Known {
+    written: Clock
+    read: Clock
+    holds: u32
+    site: u32
+}
+
+type TaskClock = [u16; 32]
+
+struct Task {
+    name: u64
+    children: u32
+    done: u16
+    is_ready: bool
+    clock: TaskClock
+}
+
+struct TaskCell {
+    at: usize
+    run: u32
+    writer: u16
+    readers: [u16; 32]
+}
+
+struct Tasks {
+    count: u32 = 0
+    current: u32 = 0
+    step: u32 = 0
+    choice: u32 = NONE
+    is_fixed: bool = false
+    trace: u64 = 0
+    now: TaskClock = [0; 32]
+}
+
+struct Engine {
+    saved: usize = 0
+    current: u32 = NONE
+    run: u32 = 0
+    outcome: u8 = 0
+    top: usize = 0
+    bottom: usize = 0
+    waiting: usize = 0
+    region: usize = 0
+    keys: [u32; 8] = [NONE; 8]
+    own_block: usize = 0
+    exchange: usize = 0
+    steps: u32 = 0
+    until: u64 = 0
+    orders: u64 = 0
+    runs: u64 = 0
+    stuck: u64 = 0
+    cut: u64 = 0
+    loose: u32 = 0
+    limits: u32 = 0
+    is_whole: bool = false
+    is_failing: u8 = 0
+    message_len: usize = 0
+    message: [u8; 400] = [0; 400]
+    graph: Graph
+    tasks: Tasks = Tasks {}
+    fixed: bool = false
+    threads: [Thread; 8] = [Thread {}; 8]
+}
+
+const RUNNING: u8 = 0
+const COMPLETE: u8 = 1
+const STUCK: u8 = 2
+const CONFLICT: u8 = 3
+const TOO_LONG: u8 = 4
+const KNOWN: u8 = 5
+
+const EVENTS_AT: usize = 65536
+const PLACES_AT: usize = EVENTS_AT + (MOST_EVENTS + 8) * 128
+const KNOWN_AT: usize = PLACES_AT + (MOST_PLACES + 8) * 32
+const IDS_AT: usize = KNOWN_AT + (MOST_PLACES + 8) * 64
+const STEPS_AT: usize = IDS_AT + MOST_THREADS * (MOST_EVENTS + 8) * 4
+const CELLS_AT: usize = STEPS_AT + (MOST_STEPS + 8) * 4
+const MAP_AT: usize = CELLS_AT + MOST_CELLS * 96
+const LOOKED_AT: usize = MAP_AT + (MOST_EVENTS + 8) * 4
+const TASKS_AT: usize = LOOKED_AT + MOST_EVENTS + 8
+const CLOCKS_AT: usize = TASKS_AT + MOST_TASKS * 128
+const TASK_CELLS_AT: usize = CLOCKS_AT + (MOST_EVENTS + 8) * 64
+const ENGINE_BYTES: usize = TASK_CELLS_AT + MOST_CELLS * 96
+const MOST_TASKS: usize = 32
+const MOST_TRACES: usize = 1 << 22
+
+fn engine() -> ptr<Engine> { int_to_ptr<Engine>(order_table().add(1).load()) }
+
+@inline
+fn is_active() -> bool { order_table().load() != 0 }
+
+fn known(e: ptr<Engine>, place: usize) -> ptr<Known> {
+    int_to_ptr<Known>(e.address() + KNOWN_AT).add(place)
+}
+
+fn ids(e: ptr<Engine>, thread: usize) -> ptr<u32> {
+    int_to_ptr<u32>(e.address() + IDS_AT).add(thread * (MOST_EVENTS + 8))
+}
+
+fn steps(e: ptr<Engine>) -> ptr<u32> { int_to_ptr<u32>(e.address() + STEPS_AT) }
+
+fn thread(e: ptr<Engine>, i: usize) -> ptr<Thread> {
+    int_to_ptr<Thread>(addr_of(e.place().threads).address()).add(i)
+}
+
+@inline
+fn join(into: ptr<Clock>, other: ptr<Clock>) {
+    let (a, b) = (into.cast<u16>(), other.cast<u16>())
+    for i in 0..MOST_THREADS { a.add(i).store(max(a.add(i).load(), b.add(i).load())) }
+}
+
+@inline
+fn at(c: ptr<Clock>, i: usize) -> ptr<u16> { c.cast<u16>().add(i) }
+
+@inline
+fn is_before(a: ptr<Event>, b: ptr<Event>) -> bool {
+    a.peek().index < at(addr_of(b.place().hb), a.peek().thread as usize).load()
+}
+
+@inline
+fn is_cause(a: ptr<Event>, b: ptr<Event>) -> bool {
+    a.peek().index < at(addr_of(b.place().causes), a.peek().thread as usize).load()
+}
+
+fn rank_of(g: ptr<Graph>, id: u32) -> u32 {
+    if id == START { 0 } else { g.peek().events.add(id as usize).peek().rank }
+}
+
+fn seen_rank(g: ptr<Graph>, x: ptr<Event>) -> u32 {
+    if x.peek().kind == WRITE { x.peek().rank } else { rank_of(g, x.peek().from) }
+}
+
+fn touches(x: ptr<Event>, place: u16) -> bool {
+    x.peek().place == place && (x.peek().kind == READ || x.peek().kind == WRITE)
+}
+
+fn before_in_thread(g: ptr<Graph>, x: ptr<Event>) -> u32 {
+    if x.peek().index == 0 { return NONE }
+    let (thread, index) = (x.peek().thread, x.peek().index - 1)
+    let events = g.peek().events
+    var i = g.peek().count
+    while i > 0 {
+        i -= 1
+        let y = events.add(i as usize)
+        if y.peek().index == index && y.peek().thread == thread { return i }
+    }
+    NONE
+}
+
+fn least_rank(g: ptr<Graph>, x: ptr<Event>) -> u32 {
+    let events = g.peek().events
+    let place = x.peek().place
+    var least = 0u32
+    for i in 0..g.peek().count as usize {
+        let y = events.add(i)
+        if y.address() != x.address() && touches(y, place) && is_before(y, x) {
+            least = max(least, seen_rank(g, y))
+        }
+    }
+    least
+}
+
+fn last_write(g: ptr<Graph>, place: u16, besides: u32) -> u32 {
+    let events = g.peek().events
+    var (best, rank) = (START, 0u32)
+    for i in 0..g.peek().count {
+        let y = events.add(i as usize)
+        if i != besides &&
+            y.peek().kind == WRITE &&
+            y.peek().place == place &&
+            y.peek().rank > rank
+        {
+            (best, rank) = (i, y.peek().rank)
+        }
+    }
+    best
+}
+
+fn next_write(g: ptr<Graph>, place: u16, rank: u32, besides: u32) -> u32 {
+    let events = g.peek().events
+    var (best, least) = (NONE, u32.MAX)
+    for i in 0..g.peek().count {
+        let y = events.add(i as usize)
+        if i != besides &&
+            y.peek().kind == WRITE &&
+            y.peek().place == place &&
+            y.peek().rank > rank &&
+            y.peek().rank < least
+        {
+            (best, least) = (i, y.peek().rank)
+        }
+    }
+    best
+}
+
+fn follows_closely(g: ptr<Graph>, id: u32) -> bool {
+    id != NONE && g.peek().events.add(id as usize).peek().is_joined
+}
+
+fn put_after(g: ptr<Graph>, id: u32, rank: u32) {
+    let events = g.peek().events
+    let place = events.add(id as usize).peek().place
+    for i in 0..g.peek().count {
+        let y = events.add(i as usize)
+        if i != id && y.peek().kind == WRITE && y.peek().place == place && y.peek().rank > rank {
+            y.place().rank = y.peek().rank + 1
+        }
+    }
+    events.add(id as usize).place().rank = rank + 1
+}
+
+fn value_of(g: ptr<Graph>, place: u16, id: u32) -> u64 {
+    if id == START {
+        g.peek().all_places.add(place as usize).peek().first
+    } else {
+        g.peek().events.add(id as usize).peek().value
+    }
+}
+
+fn read_from(g: ptr<Graph>, id: u32, from: u32) {
+    let events = g.peek().events
+    let r = events.add(id as usize)
+    r.place().from = from
+    let previous = before_in_thread(g, r)
+    let (thread, index) = (r.peek().thread as usize, r.peek().index + 1)
+    var (hb, causes) = (NEVER, NEVER)
+    if previous != NONE {
+        let p = events.add(previous as usize)
+        hb = p.peek().hb
+        causes = p.peek().causes
+    }
+    let (hb_at, causes_at) = (addr_of_mut(mut hb), addr_of_mut(mut causes))
+    if from != START {
+        let w = events.add(from as usize)
+        join(causes_at, addr_of(w.place().causes))
+        if r.peek().order & ACQUIRE != 0 { join(hb_at, addr_of(w.place().sent)) }
+    }
+    at(hb_at, thread).store(index)
+    at(causes_at, thread).store(index)
+    r.place().hb = hb
+    r.place().causes = causes
+}
+
+fn is_strict(x: ptr<Event>) -> bool { x.peek().order == STRICT }
+
+fn comes_before(g: ptr<Graph>, a: ptr<Event>, b: ptr<Event>) -> bool {
+    if a.peek().thread == b.peek().thread { return a.peek().index < b.peek().index }
+    if a.peek().kind <= WRITE && b.peek().kind <= WRITE && a.peek().place == b.peek().place {
+        return is_before(a, b) || b.peek().kind == WRITE && seen_rank(g, a) < b.peek().rank
+    }
+    is_before(a, b) && leaves_and_arrives(g, a, b)
+}
+
+fn elsewhere(x: ptr<Event>, y: ptr<Event>) -> bool {
+    y.peek().kind > WRITE || x.peek().kind > WRITE || x.peek().place != y.peek().place
+}
+
+fn leaves_and_arrives(g: ptr<Graph>, a: ptr<Event>, b: ptr<Event>) -> bool {
+    let events = g.peek().events
+    var (first, last) = (0usize, 0usize)
+    for i in 0..g.peek().count as usize {
+        let y = events.add(i)
+        if y.peek().thread == a.peek().thread &&
+            y.peek().index > a.peek().index &&
+            elsewhere(a, y) &&
+            (first == 0 || y.peek().index < int_to_ptr<Event>(first).peek().index)
+        {
+            first = y.address()
+        }
+        if y.peek().thread == b.peek().thread &&
+            y.peek().index < b.peek().index &&
+            elsewhere(b, y) &&
+            (last == 0 || y.peek().index > int_to_ptr<Event>(last).peek().index)
+        {
+            last = y.address()
+        }
+    }
+    first != 0 && last != 0 && is_before(int_to_ptr<Event>(first), int_to_ptr<Event>(last))
+}
+
+fn sees_later(g: ptr<Graph>, a: ptr<Event>, b: ptr<Event>) -> bool {
+    if a.peek().kind > WRITE || b.peek().kind > WRITE || a.peek().place != b.peek().place {
+        return false
+    }
+    let (x, y) = (seen_rank(g, a), seen_rank(g, b))
+    x < y || x == y && a.peek().kind == WRITE && b.peek().kind == READ
+}
+
+fn with_fences(g: ptr<Graph>, a: ptr<Event>, b: ptr<Event>) -> bool {
+    let (from_fence, to_fence) = (a.peek().kind == FENCE, b.peek().kind == FENCE)
+    if !from_fence && !to_fence { return comes_before(g, a, b) }
+    if from_fence && to_fence && is_before(a, b) { return true }
+    let events = g.peek().events
+    let count = g.peek().count as usize
+    for i in 0..count {
+        let x = events.add(i)
+        if x.address() != a.address() && !(from_fence && is_before(a, x)) { continue }
+        for k in 0..count {
+            let y = events.add(k)
+            if i == k || y.address() != b.address() && !(to_fence && is_before(y, b)) { continue }
+            if comes_before(g, x, y) || from_fence && to_fence && sees_later(g, x, y) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn is_consistent(e: ptr<Engine>, g: ptr<Graph>, one: u32, two: u32) -> bool {
+    let events = g.peek().events
+    if g.peek().has_fences {
+        for i in 0..g.peek().count {
+            let x = events.add(i as usize)
+            if x.peek().kind == FENCE && is_strict(x) && !returns_never(e, g, x) { return false }
+        }
+    }
+    for i in [one, two] {
+        let x = events.add(i as usize)
+        if is_strict(x) && !returns_never(e, g, x) { return false }
+    }
+    true
+}
+
+fn returns_never(e: ptr<Engine>, g: ptr<Graph>, origin: ptr<Event>) -> bool {
+    let events = g.peek().events
+    let count = g.peek().count as usize
+    let has_fences = g.peek().has_fences
+    let looked = int_to_ptr<u8>(e.address() + LOOKED_AT)
+    ptr_set(looked, 0, count)
+    var reached = [u16.MAX; 8]
+    let home = origin.peek().thread as usize
+    reached[home] = origin.peek().index + 1
+    var a = origin
+    loop {
+        let mine = a.peek().thread as usize
+        for i in 0..count {
+            let b = events.add(i)
+            let t = b.peek().thread as usize
+            if t == mine || !is_strict(b) || b.peek().index >= reached[t] { continue }
+            if if has_fences { with_fences(g, a, b) } else { comes_before(g, a, b) } {
+                reached[t] = b.peek().index
+                if t == home && reached[t] <= origin.peek().index { return false }
+            }
+        }
+        var found = count
+        for i in 0..count {
+            let b = events.add(i)
+            if looked.add(i).load() == 0 &&
+                is_strict(b) &&
+                b.peek().index >= reached[b.peek().thread as usize]
+            {
+                found = i
+                break
+            }
+        }
+        if found == count { return true }
+        looked.add(found).store(1)
+        a = events.add(found)
+    }
+}
+
+fn copy_of(e: ptr<Engine>, count: u32) -> Graph {
+    let g = addr_of(e.place().graph)
+    if e.peek().top + (MOST_EVENTS + 8) * 160 > e.peek().waiting + WAITING_BYTES {
+        refuse(e, "there are too many orders waiting to be looked at")
+    }
+    let events = int_to_ptr<Event>(e.peek().top + 64)
+    let places = int_to_ptr<Place>(events.add(count as usize).address())
+    ptr_copy(places, g.peek().all_places, g.peek().places as usize)
+    Graph {
+        count: count,
+        places: g.peek().places,
+        has_fences: g.peek().has_fences,
+        events,
+        all_places: places
+    }
+}
+
+fn copy_all(e: ptr<Engine>) -> Graph {
+    let g = addr_of(e.place().graph)
+    let copy = copy_of(e, g.peek().count)
+    ptr_copy(copy.events, g.peek().events, copy.count as usize)
+    copy
+}
+
+fn keep(e: ptr<Engine>, g: Graph) {
+    let start = e.peek().top
+    let head = int_to_ptr<u32>(start)
+    head.store(g.count)
+    head.add(1).store(g.places)
+    head.add(2).store(if g.has_fences { 1 } else { 0 })
+    let end = g.all_places.add(g.places as usize).address()
+    int_to_ptr<usize>(end).store(start)
+    e.place().top = end + 64
+}
+
+fn take_waiting(e: ptr<Engine>) -> bool {
+    if e.peek().top == e.peek().bottom { return false }
+    let start = int_to_ptr<usize>(e.peek().top - 64).load()
+    load_graph(e, start)
+    e.place().top = start
+    if start == e.peek().bottom {
+        e.place().top = e.peek().waiting
+        e.place().bottom = e.peek().waiting
+    }
+    true
+}
+
+fn load_graph(e: ptr<Engine>, start: usize) {
+    let head = int_to_ptr<u32>(start)
+    let g = addr_of(e.place().graph)
+    let count = head.load()
+    let places = head.add(1).load()
+    let events = int_to_ptr<Event>(start + 64)
+    ptr_copy(g.peek().events, events, count as usize)
+    ptr_copy(
+        g.peek().all_places,
+        int_to_ptr<Place>(events.add(count as usize).address()),
+        places as usize
+    )
+    g.place().count = count
+    g.place().places = places
+    g.place().has_fences = head.add(2).load() != 0
+}
+
+struct Exchange {
+    turn: u32 = 0
+    idle: u32 = 0
+    workers: u32 = 1
+    stopped: u32 = 0
+    failed: u32 = 0
+    count: u32 = 0
+}
+
+const MOST_OFFERED: usize = 32
+const OFFER_BYTES: usize = 64 + (MOST_EVENTS + 8) * 128 + (MOST_PLACES + 8) * 32
+const MOST_WORKERS: usize = 8
+const ALONE: u64 = 1000
+const EXCHANGE_AT: usize = MOST_WORKERS * ENGINE_BYTES
+const OFFERS_AT: usize = EXCHANGE_AT + 4096
+const TRACES_AT: usize = OFFERS_AT + MOST_OFFERED * OFFER_BYTES
+const SHARED_BYTES: usize = TRACES_AT + MOST_TRACES * 8
+
+fn exchange(e: ptr<Engine>) -> ptr<Exchange> { int_to_ptr<Exchange>(e.peek().exchange) }
+
+fn offer(x: ptr<Exchange>, i: usize) -> usize { x.address() + 4096 + i * OFFER_BYTES }
+
+fn enter_exchange(x: ptr<Exchange>) {
+    while !atomic_cas(addr_of(x.place().turn), 0u32, 1u32).1 { sys.give_way() }
+}
+
+fn leave_exchange(x: ptr<Exchange>) { atomic_store(addr_of(x.place().turn), 0u32) }
+
+fn end_of_offer(start: usize) -> usize {
+    let head = int_to_ptr<u32>(start)
+    let events = int_to_ptr<Event>(start + 64).add(head.load() as usize)
+    int_to_ptr<Place>(events.address()).add(head.add(1).load() as usize).address()
+}
+
+fn share_work(e: ptr<Engine>) {
+    let x = exchange(e)
+    if atomic_load(addr_of(x.place().idle)) <= atomic_load(addr_of(x.place().count)) { return }
+    let start = e.peek().bottom
+    let end = end_of_offer(start)
+    if end + 64 >= e.peek().top { return }
+    enter_exchange(x)
+    let count = x.peek().count as usize
+    if count < MOST_OFFERED {
+        ptr_copy(int_to_ptr<u8>(offer(x, count)), int_to_ptr<u8>(start), end - start)
+        atomic_store(addr_of(x.place().count), count as u32 + 1)
+        e.place().bottom = end + 64
+    }
+    leave_exchange(x)
+}
+
+fn take_from_others(e: ptr<Engine>) -> bool {
+    let x = exchange(e)
+    let idle = addr_of(x.place().idle)
+    atomic_add(idle, 1u32)
+    loop {
+        if atomic_load(addr_of(x.place().stopped)) != 0 { return false }
+        if atomic_load(addr_of(x.place().count)) != 0 {
+            enter_exchange(x)
+            let count = x.peek().count as usize
+            if count != 0 {
+                load_graph(e, offer(x, count - 1))
+                atomic_store(addr_of(x.place().count), count as u32 - 1)
+                atomic_sub(idle, 1u32)
+                leave_exchange(x)
+                return true
+            }
+            leave_exchange(x)
+        } else if atomic_load(idle) == x.peek().workers {
+            return false
+        }
+        sys.give_way()
+    }
+}
+
+fn new_event(e: ptr<Engine>, slot: usize, kind: u8, order: u8, site: u32) -> u32 {
+    let g = addr_of(e.place().graph)
+    let t = thread(e, slot)
+    let id = g.peek().count
+    if id as usize >= MOST_EVENTS { give_up(e, slot, TOO_LONG) }
+    let x = g.peek().events.add(id as usize)
+    let index = t.peek().total as u16
+    x.store(Event {
+        kind,
+        order,
+        thread: slot as u8,
+        size: 0,
+        index,
+        site,
+        hb: t.peek().hb,
+        causes: t.peek().causes
+    })
+    at(addr_of(x.place().hb), slot).store(index + 1)
+    at(addr_of(x.place().causes), slot).store(index + 1)
+    ids(e, slot).add(index as usize).store(id)
+    g.place().count = id + 1
+    t.place().total = index as u32 + 1
+    id
+}
+
+fn event(e: ptr<Engine>, id: u32) -> ptr<Event> { e.peek().graph.events.add(id as usize) }
+
+fn next_known(e: ptr<Engine>, slot: usize) -> u32 {
+    let t = thread(e, slot)
+    if t.peek().done == t.peek().total { return NONE }
+    ids(e, slot).add(t.peek().done as usize).load()
+}
+
+fn pass(e: ptr<Engine>, slot: usize, id: u32) {
+    let t = thread(e, slot)
+    let x = event(e, id)
+    t.place().done = t.peek().done + 1
+    t.place().last = id
+    t.place().hb = x.peek().hb
+    t.place().causes = x.peek().causes
+    if x.peek().kind == READ && x.peek().from != START {
+        join(addr_of(t.place().pending), addr_of(event(e, x.peek().from).place().sent))
+    }
+    if x.peek().kind == FENCE && x.peek().order & RELEASE != 0 { t.place().fence = x.peek().hb }
+    if x.peek().kind == READ {
+        t.place().reads_since = t.peek().reads_since + 1
+    } else {
+        t.place().reads_since = 0
+    }
+    if (e.peek().steps as usize) < MOST_STEPS {
+        steps(e).add(e.peek().steps as usize).store(id)
+        e.place().steps = e.peek().steps + 1
+    }
+}
+
+fn is_done(e: ptr<Engine>, id: u32) -> bool {
+    if id == NONE || id == START { return true }
+    let x = event(e, id)
+    x.peek().index as u32 < thread(e, x.peek().thread as usize).peek().done
+}
+
+fn is_awake(e: ptr<Engine>, slot: usize) -> bool {
+    let t = thread(e, slot)
+    match t.peek().state {
+        ABLE => true
+        JOINING => thread(e, t.peek().target as usize).peek().state == FINISHED
+        ASLEEP => t.peek().is_late || waker_of(e, slot) != NONE
+        _ => false
+    }
+}
+
+fn is_behind(e: ptr<Engine>, slot: usize) -> bool {
+    thread(e, slot).peek().done < thread(e, slot).peek().total
+}
+
+fn can_go(e: ptr<Engine>, slot: usize) -> bool {
+    if is_behind(e, slot) { return is_done(e, event(e, next_known(e, slot)).peek().from) }
+    for i in 0..MOST_THREADS { if is_behind(e, i) { return false } }
+    if thread(e, slot).peek().is_midway { return true }
+    for i in 0..MOST_THREADS { if thread(e, i).peek().is_midway { return false } }
+    for i in 0..slot { if is_awake(e, i) { return false } }
+    is_awake(e, slot)
+}
+
+fn turn(e: ptr<Engine>, slot: usize) { while !can_go(e, slot) { park(e, slot) } }
+
+fn park(e: ptr<Engine>, slot: usize) {
+    switch_stack(addr_of(thread(e, slot).place().saved), e.peek().saved, 0)
+}
+
+fn give_up(e: ptr<Engine>, slot: usize, why: u8) -> never {
+    e.place().outcome = why
+    loop { park(e, slot) }
+}
+
+fn resume(e: ptr<Engine>, slot: usize) {
+    e.place().current = slot as u32
+    order_table().store(thread(e, slot).peek().block)
+    switch_stack(addr_of(e.place().saved), thread(e, slot).peek().saved, slot)
+    order_table().store(0)
+}
+
+fn pick(e: ptr<Engine>) -> u32 {
+    for i in 0..MOST_THREADS { if can_go(e, i) { return i as u32 } }
+    for i in 0..MOST_THREADS {
+        let t = thread(e, i)
+        if t.peek().state == ASLEEP && t.peek().has_limit && !t.peek().is_late {
+            t.place().is_late = true
+            return i as u32
+        }
+    }
+    NONE
+}
+
+fn is_same(e: ptr<Engine>, id: u32, kind: u8, place: u16) {
+    let x = event(e, id)
+    if x.peek().kind != kind || kind <= WRITE && x.peek().place != place {
+        refuse(
+            e,
+            "the same start led to other steps: something outside of the test decides, such as the clock or a random number"
+        )
+    }
+}
+
+fn read_event(
+    e: ptr<Engine>,
+    slot: usize,
+    place: u16,
+    order: u8,
+    is_joined: bool,
+    site: u32
+) -> u32 {
+    let known = next_known(e, slot)
+    if known != NONE {
+        is_same(e, known, READ, place)
+        pass(e, slot, known)
+        return known
+    }
+    let g = addr_of(e.place().graph)
+    let id = new_event(e, slot, READ, order, site)
+    let x = event(e, id)
+    x.place().place = place
+    x.place().is_joined = is_joined
+    let least = least_rank(g, x)
+    let newest = last_write(g, place, NONE)
+    let top = rank_of(g, newest)
+    if least == 0 && top != 0 { offer_outdated(e, id, START) }
+    for i in 0..id {
+        let w = event(e, i)
+        if is_write_to(w, place) && w.peek().rank >= least && i != newest {
+            offer_outdated(e, id, i)
+        }
+    }
+    read_from(g, id, newest)
+    x.place().value = value_of(g, place, newest)
+    pass(e, slot, id)
+    id
+}
+
+fn is_stale_again(e: ptr<Engine>, x: ptr<Event>, from: u32) -> bool {
+    let slot = x.peek().thread as usize
+    var (left, i) = (MOST_STALE, x.peek().index as usize)
+    while i > 0 {
+        i -= 1
+        let y = event(e, ids(e, slot).add(i).load())
+        if y.peek().kind != READ ||
+            y.peek().place != x.peek().place ||
+            y.peek().site != x.peek().site
+        {
+            continue
+        }
+        if y.peek().from != from { return false }
+        left -= 1
+        if left == 0 { return true }
+    }
+    false
+}
+
+fn is_write_to(x: ptr<Event>, place: u16) -> bool {
+    x.peek().kind == WRITE && x.peek().place == place
+}
+
+fn offer_outdated(e: ptr<Engine>, id: u32, from: u32) {
+    if !is_stale_again(e, event(e, id), from) {
+        offer_read(e, id, from)
+    } else if e.peek().limits & LIMIT_OF_READS == 0 {
+        var copy = copy_all(e)
+        let g = addr_of_mut(mut copy)
+        read_from(g, id, from)
+        if is_consistent(e, g, id, id) { e.place().limits = e.peek().limits | LIMIT_OF_READS }
+    }
+}
+
+fn offer_read(e: ptr<Engine>, id: u32, from: u32) {
+    var copy = copy_all(e)
+    let g = addr_of_mut(mut copy)
+    read_from(g, id, from)
+    copy.events.add(id as usize).place().value =
+        value_of(g, copy.events.add(id as usize).peek().place, from)
+    if is_consistent(e, g, id, id) { keep(e, copy) }
+}
+
+fn write_event(
+    e: ptr<Engine>,
+    slot: usize,
+    place: u16,
+    order: u8,
+    value: u64,
+    read: u32,
+    site: u32
+) -> u32 {
+    let known = next_known(e, slot)
+    if known != NONE {
+        is_same(e, known, WRITE, place)
+        pass(e, slot, known)
+        return known
+    }
+    let g = addr_of(e.place().graph)
+    let id = new_event(e, slot, WRITE, order, site)
+    let w = event(e, id)
+    w.place().place = place
+    w.place().value = value
+    w.place().is_joined = read != NONE
+    if order & RELEASE != 0 {
+        w.place().sent = w.peek().hb
+    } else {
+        w.place().sent = thread(e, slot).peek().fence
+    }
+    if read != NONE {
+        let from = event(e, read).peek().from
+        if from != START { join(addr_of(w.place().sent), addr_of(event(e, from).place().sent)) }
+    }
+    for r in 0..id {
+        let x = event(e, r)
+        if x.peek().kind == READ && x.peek().place == place && r != read {
+            if !is_cause(x, w) {
+                if may_revisit(g, r, id) { revisit(e, r, id, read) }
+            } else if !is_before(x, w) && !is_held(e, g, r, id) {
+                e.place().loose = x.peek().site
+            }
+        }
+    }
+    if read != NONE {
+        let from = event(e, read).peek().from
+        let rank = rank_of(g, from)
+        let next = next_write(g, place, rank, id)
+        if follows_closely(g, next) { give_up(e, slot, CONFLICT) }
+        put_after(g, id, rank)
+        if next != NONE && !is_consistent(e, g, id, id) { give_up(e, slot, CONFLICT) }
+    } else {
+        let least = least_rank(g, w)
+        let newest = last_write(g, place, id)
+        let top = rank_of(g, newest)
+        if least == 0 && top != 0 && !follows_closely(g, next_write(g, place, 0, id)) {
+            offer_write(e, id, 0)
+        }
+        for i in 0..id {
+            let x = event(e, i)
+            if !is_write_to(x, place) || x.peek().rank < least || x.peek().rank == top { continue }
+            if follows_closely(g, next_write(g, place, x.peek().rank, id)) { continue }
+            offer_write(e, id, x.peek().rank)
+        }
+        put_after(g, id, top)
+    }
+    pass(e, slot, id)
+    id
+}
+
+fn offer_write(e: ptr<Engine>, id: u32, rank: u32) {
+    var copy = copy_all(e)
+    let g = addr_of_mut(mut copy)
+    put_after(g, id, rank)
+    if is_consistent(e, g, id, id) { keep(e, copy) }
+}
+
+fn is_kept(g: ptr<Graph>, x: ptr<Event>, i: u32, r: u32, w: u32) -> bool {
+    i <= r || i == w || is_cause(x, g.peek().events.add(w as usize))
+}
+
+fn may_revisit(g: ptr<Graph>, r: u32, w: u32) -> bool {
+    let events = g.peek().events
+    for i in r..w {
+        let x = events.add(i as usize)
+        if i > r && is_cause(x, events.add(w as usize)) { continue }
+        if !is_newest(g, i, w) { return false }
+    }
+    true
+}
+
+fn is_newest(g: ptr<Graph>, id: u32, w: u32) -> bool {
+    let events = g.peek().events
+    let x = events.add(id as usize)
+    let kind = x.peek().kind
+    if kind == CHOICE { return x.peek().value == 0 }
+    if kind > WRITE { return true }
+    let shown = if kind == READ { x.peek().from } else { id }
+    let last = events.add(w as usize)
+    if kind == READ && shown != START && shown > id && !is_cause(events.add(shown as usize), last) {
+        return false
+    }
+    let rank = rank_of(g, shown)
+    for i in 0..w {
+        let y = events.add(i as usize)
+        if i > id && !is_cause(y, last) { continue }
+        if kind == WRITE && y.peek().kind == READ && y.peek().from == id { return false }
+        if is_write_to(y, x.peek().place) && y.peek().rank > rank { return false }
+    }
+    true
+}
+
+fn revisit(e: ptr<Engine>, r: u32, w: u32, joined: u32) {
+    let g = addr_of(e.place().graph)
+    let events = g.peek().events
+    let map = int_to_ptr<u32>(e.address() + MAP_AT)
+    var count = 0u32
+    for i in 0..=w {
+        let is_here = is_kept(g, events.add(i as usize), i, r, w)
+        map.add(i as usize).store(if is_here { count } else { NONE })
+        if is_here { count += 1 }
+    }
+    let place = event(e, w).peek().place
+    var tries = 0u32
+    loop {
+        var copy = copy_of(e, count)
+        for i in 0..=w {
+            let to = map.add(i as usize).load()
+            if to == NONE { continue }
+            let y = copy.events.add(to as usize)
+            y.store(events.add(i as usize).peek())
+            let from = y.peek().from
+            if from != NONE && from != START && i != r {
+                y.place().from = map.add(from as usize).load()
+            }
+        }
+        let c = addr_of_mut(mut copy)
+        let (new_r, new_w) = (map.add(r as usize).load(), count - 1)
+        let x = copy.events.add(new_w as usize)
+        read_from(c, new_r, START)
+        var is_right = true
+        var is_last = true
+        if joined != NONE {
+            let rank =
+                rank_of(c, copy.events.add(map.add(joined as usize).load() as usize).peek().from)
+            is_right = !follows_closely(c, next_write(c, place, rank, new_w))
+            put_after(c, new_w, rank)
+        } else {
+            let least = least_rank(c, x)
+            var rank = rank_of(c, last_write(c, place, new_w))
+            for _ in 0..tries { rank = rank_below(c, place, rank, new_w) }
+            is_last = rank <= least
+            is_right = !follows_closely(c, next_write(c, place, rank, new_w))
+            put_after(c, new_w, rank)
+        }
+        if is_right && least_rank(c, copy.events.add(new_r as usize)) <= x.peek().rank {
+            read_from(c, new_r, new_w)
+            copy.events.add(new_r as usize).place().value = x.peek().value
+            if is_consistent(e, c, new_r, new_w) { keep(e, copy) }
+        }
+        if is_last { return }
+        tries += 1
+    }
+}
+
+fn rank_below(g: ptr<Graph>, place: u16, rank: u32, besides: u32) -> u32 {
+    var best = 0u32
+    for i in 0..g.peek().count {
+        let y = g.peek().events.add(i as usize)
+        if i != besides && is_write_to(y, place) && y.peek().rank < rank {
+            best = max(best, y.peek().rank)
+        }
+    }
+    best
+}
+
+fn holds_back(a: ptr<Event>, b: ptr<Event>) -> bool {
+    if a.peek().index >= b.peek().index { return false }
+    a.peek().kind != WRITE && a.peek().order & ACQUIRE != 0 ||
+        b.peek().kind == WRITE && b.peek().order & RELEASE != 0 ||
+        a.peek().kind > WRITE ||
+        b.peek().kind > WRITE ||
+        b.peek().is_joined && b.peek().kind == WRITE && b.peek().index == a.peek().index + 1
+}
+
+fn is_held(e: ptr<Engine>, g: ptr<Graph>, r: u32, w: u32) -> bool {
+    let events = g.peek().events
+    let looked = int_to_ptr<u8>(e.address() + LOOKED_AT)
+    ptr_set(looked, 0, w as usize + 1)
+    looked.add(r as usize).store(1)
+    loop {
+        var grows = false
+        for i in 0..=w as usize {
+            if looked.add(i).load() != 1 { continue }
+            looked.add(i).store(2)
+            grows = true
+            let a = events.add(i)
+            for k in 0..=w as usize {
+                let b = events.add(k)
+                if looked.add(k).load() != 0 { continue }
+                let is_next = if b.peek().thread == a.peek().thread {
+                    holds_back(a, b)
+                } else {
+                    b.peek().from == i as u32
+                }
+                if is_next { looked.add(k).store(1) }
+            }
+        }
+        if looked.add(w as usize).load() != 0 { return true }
+        if !grows { return false }
+    }
+}
+
+fn refuse(e: ptr<Engine>, text: str) -> never {
+    let n = min(text.len, 400)
+    ptr_copy(addr_of(e.place().message).cast<u8>(), slice_ptr(text.bytes()), n)
+    e.place().message_len = n
+    exit(FOUND)
+}
+
+fn cell(e: ptr<Engine>, at: usize) -> ptr<Cell> {
+    let key = at >> 2
+    let cells = int_to_ptr<Cell>(e.address() + CELLS_AT)
+    let run = e.peek().run
+    var i = (key *% 0x9e37_79b9_7f4a_7c15 >> 40) % MOST_CELLS
+    for _ in 0..MOST_CELLS {
+        let c = cells.add(i)
+        if c.peek().run != run {
+            c.store(Cell {
+                at: key,
+                run,
+                place: 0,
+                era: 0,
+                gone: false,
+                writer_site: 0,
+                reader_site: 0,
+                marks: [Mark { written: 0, read: 0, written_bytes: 0, read_bytes: 0 }; 8]
+            })
+            return c
+        }
+        if c.peek().at == key { return c }
+        i = (i + 1) % MOST_CELLS
+    }
+    refuse(e, "one order touches more memory than can be watched")
+}
+
+fn mark(c: ptr<Cell>, i: usize) -> ptr<Mark> {
+    int_to_ptr<Mark>(addr_of(c.place().marks).address()).add(i)
+}
+
+fn slot_of(e: ptr<Engine>) -> usize { e.peek().current as usize }
+
+fn clash(e: ptr<Engine>, slot: usize, other: usize, site: u32, writes: bool, before: u32) -> never {
+    var said = Said { at: addr_of(e.place().message).address(), len: 0 }
+    said.text("thread ")
+    said.number(slot as u64)
+    said.text(if writes { " writes" } else { " reads" })
+    said.text(" what thread ")
+    said.number(other as u64)
+    said.text(" uses, and nothing orders the two:\n  ")
+    said.text(site_text(site))
+    said.text("\n  ")
+    said.text(site_text(before))
+    e.place().message_len = said.len
+    exit(FOUND)
+}
+
+struct Said {
+    at: usize
+    len: usize
+}
+
+impl Said {
+    fn text(mut self, text: str) {
+        let n = min(text.len, 400 - self.len)
+        ptr_copy(int_to_ptr<u8>(self.at + self.len), slice_ptr(text.bytes()), n)
+        self.len += n
+    }
+    fn number(mut self, n: u64) {
+        if n >= 10 { self.number(n / 10) }
+        let digit = [b'0' + (n % 10) as u8]
+        if self.len < 400 {
+            int_to_ptr<u8>(self.at + self.len).store(digit[0])
+            self.len += 1
+        }
+    }
+}
+
+fn check_plain(e: ptr<Engine>, slot: usize, c: ptr<Cell>, bytes: u8, writes: bool, site: u32) {
+    let t = thread(e, slot)
+    if c.peek().gone { refuse_gone(e, site) }
+    for u in 0..MOST_THREADS {
+        if u == slot { continue }
+        let m = mark(c, u).peek()
+        let seen = at(addr_of(t.place().hb), u).load()
+        if m.written > seen && m.written_bytes & bytes != 0 {
+            clash(e, slot, u, site, writes, c.peek().writer_site)
+        }
+        if writes && m.read > seen && m.read_bytes & bytes != 0 {
+            clash(e, slot, u, site, writes, c.peek().reader_site)
+        }
+    }
+}
+
+fn refuse_gone(e: ptr<Engine>, site: u32) -> never {
+    var said = Said { at: addr_of(e.place().message).address(), len: 0 }
+    said.text("memory is used after it was given back:\n  ")
+    said.text(site_text(site))
+    e.place().message_len = said.len
+    exit(FOUND)
+}
+
+fn touch(at_byte: usize, bytes: usize, writes: bool, site: u32) {
+    let e = engine()
+    note_step(e, at_byte, bytes, writes)
+    note_site(e, site)
+    let slot = slot_of(e)
+    let t = thread(e, slot)
+    let now = t.peek().done as u16 + 1
+    let end = at_byte + bytes
+    var here = at_byte & ~3
+    while here < end {
+        let from = if here < at_byte { at_byte - here } else { 0 }
+        let to = min(end - here, 4)
+        let mask = (15u32 << from & (1u32 << to) - 1) as u8
+        let c = cell(e, here)
+        check_plain(e, slot, c, mask, writes, site)
+        let m = mark(c, slot)
+        if c.peek().place != 0 {
+            let k = known(e, c.peek().place as usize - 1)
+            for u in 0..MOST_THREADS {
+                if u == slot { continue }
+                let seen = at(addr_of(t.place().hb), u).load()
+                if at(addr_of(k.place().written), u).load() > seen ||
+                    writes && at(addr_of(k.place().read), u).load() > seen
+                {
+                    clash(e, slot, u, site, writes, k.peek().site)
+                }
+            }
+        }
+        if writes {
+            if m.peek().written == now {
+                m.place().written_bytes = m.peek().written_bytes | mask
+            } else {
+                m.place().written = now
+                m.place().written_bytes = mask
+            }
+            c.place().writer_site = site
+            if c.peek().place != 0 {
+                c.place().place = 0
+                c.place().era = c.peek().era + 1
+            }
+        } else {
+            if m.peek().read == now {
+                m.place().read_bytes = m.peek().read_bytes | mask
+            } else {
+                m.place().read = now
+                m.place().read_bytes = mask
+            }
+            c.place().reader_site = site
+        }
+        here += 4
+    }
+}
+
+fn task(e: ptr<Engine>, i: usize) -> ptr<Task> {
+    int_to_ptr<Task>(e.address() + TASKS_AT).add(i)
+}
+
+fn step_clock(e: ptr<Engine>, i: usize) -> ptr<u16> {
+    int_to_ptr<u16>(e.address() + CLOCKS_AT).add(i * MOST_TASKS)
+}
+
+fn now_of_tasks(e: ptr<Engine>) -> ptr<u16> {
+    int_to_ptr<u16>(addr_of(e.place().tasks.now).address())
+}
+
+fn join_tasks(into: ptr<u16>, other: ptr<u16>) {
+    for i in 0..MOST_TASKS {
+        into.add(i).store(max(into.add(i).load(), other.add(i).load()))
+    }
+}
+
+fn task_cell(e: ptr<Engine>, key: usize) -> ptr<TaskCell> {
+    let cells = int_to_ptr<TaskCell>(e.address() + TASK_CELLS_AT)
+    let run = e.peek().run
+    var i = (key *% 0x9e37_79b9_7f4a_7c15 >> 40) % MOST_CELLS
+    for _ in 0..MOST_CELLS {
+        let c = cells.add(i)
+        if c.peek().run != run {
+            c.store(TaskCell { at: key, run, writer: 0, readers: [0; 32] })
+            return c
+        }
+        if c.peek().at == key { return c }
+        i = (i + 1) % MOST_CELLS
+    }
+    refuse(e, "one order touches more memory than can be watched")
+}
+
+fn note_site(e: ptr<Engine>, site: u32) {
+    let choice = e.peek().tasks.choice
+    if choice == NONE || site == 0 { return }
+    let x = event(e, choice)
+    if x.peek().site == 0 { x.place().site = site }
+}
+
+fn note_step(e: ptr<Engine>, from: usize, bytes: usize, writes: bool) {
+    let t = addr_of(e.place().tasks)
+    if t.peek().count == 0 || t.peek().is_fixed { return }
+    let step = t.peek().step as u16 + 1
+    let now = now_of_tasks(e)
+    for key in from >> 2..(from + bytes + 3) >> 2 {
+        let c = task_cell(e, key)
+        let readers = addr_of(c.place().readers).cast<u16>()
+        let writer = c.peek().writer
+        if writer != 0 && writer != step { join_tasks(now, step_clock(e, writer as usize)) }
+        if !writes {
+            readers.add(t.peek().current as usize).store(step)
+            continue
+        }
+        if writer == step { continue }
+        for i in 0..t.peek().count as usize {
+            let reader = readers.add(i).load()
+            if reader == 0 { continue }
+            if reader != step { join_tasks(now, step_clock(e, reader as usize)) }
+            readers.add(i).store(0)
+        }
+        c.place().writer = step
+    }
+}
+
+fn mixed(x: u64) -> u64 {
+    let y = (x ^ x >> 32) *% 0xd6e8_feb8_6659_fd93
+    let z = (y ^ y >> 32) *% 0xd6e8_feb8_6659_fd93
+    z ^ z >> 32
+}
+
+fn end_step(e: ptr<Engine>) {
+    let t = addr_of(e.place().tasks)
+    let me = task(e, t.peek().current as usize)
+    let now = now_of_tasks(e)
+    ptr_copy(step_clock(e, t.peek().step as usize + 1), now, MOST_TASKS)
+    ptr_copy(addr_of(me.place().clock).cast<u16>(), now, MOST_TASKS)
+    var seen = mixed(me.peek().name +% me.peek().done as u64)
+    for i in 0..t.peek().count as usize {
+        let k = now.add(i).load()
+        if k != 0 { seen = seen +% mixed(task(e, i).peek().name ^ mixed(k as u64 +% 77)) }
+    }
+    t.place().trace = t.peek().trace +% mixed(seen)
+}
+
+fn begin_step(e: ptr<Engine>, i: usize) {
+    let t = addr_of(e.place().tasks)
+    let me = task(e, i)
+    let now = now_of_tasks(e)
+    t.place().current = i as u32
+    t.place().step = t.peek().step + 1
+    me.place().done = me.peek().done + 1
+    me.place().is_ready = false
+    ptr_copy(now, addr_of(me.place().clock).cast<u16>(), MOST_TASKS)
+    now.add(i).store(me.peek().done)
+}
+
+fn new_task(e: ptr<Engine>, name: u64, clock: ptr<u16>) -> usize {
+    let t = addr_of(e.place().tasks)
+    let i = t.peek().count as usize
+    if i >= MOST_TASKS { return MOST_TASKS }
+    t.place().count = i as u32 + 1
+    task(e, i).store(Task { name, children: 0, done: 0, is_ready: false, clock: [0; 32] })
+    ptr_copy(addr_of(task(e, i).place().clock).cast<u16>(), clock, MOST_TASKS)
+    i
+}
+
+fn join_every_step(e: ptr<Engine>) {
+    let now = now_of_tasks(e)
+    for i in 0..e.peek().tasks.count as usize {
+        join_tasks(now, addr_of(task(e, i).place().clock).cast<u16>())
+    }
+}
+
+fn is_new_trace(e: ptr<Engine>, trace: u64) -> bool {
+    let all = int_to_ptr<u64>(e.peek().exchange - EXCHANGE_AT + TRACES_AT)
+    let trace = trace | 1
+    var i = (trace >> 20) as usize % MOST_TRACES
+    for _ in 0..64 {
+        let at = all.add(i)
+        let there = atomic_load(at)
+        if there == trace { return false }
+        if there == 0 {
+            let (seen, is_mine) = atomic_cas(at, 0u64, trace)
+            if is_mine { return true }
+            if seen == trace { return false }
+        }
+        i = (i + 1) % MOST_TRACES
+    }
+    true
+}
+
+fn meet_tasks(e: ptr<Engine>, list: ptr<usize>, count: usize) -> bool {
+    let t = addr_of(e.place().tasks)
+    let now = now_of_tasks(e)
+    for k in 0..count {
+        let number = number_of_task(list.add(k).load())
+        if number.load() == 0 {
+            let me = task(e, t.peek().current as usize)
+            me.place().children = me.peek().children + 1
+            let i = new_task(e, mixed(me.peek().name ^ me.peek().children as u64), now)
+            if i == MOST_TASKS { return false }
+            number.store(i as i32 + 1)
+        }
+        let x = task(e, number.load() as usize - 1)
+        if !x.peek().is_ready {
+            join_tasks(addr_of(x.place().clock).cast<u16>(), now)
+            x.place().is_ready = true
+        }
+    }
+    true
+}
+
+fn is_only_thread(e: ptr<Engine>) -> bool {
+    for i in 1..MOST_THREADS { if thread(e, i).peek().state != 0 { return false } }
+    true
+}
+
+@internal
+pub fn task_note(at: usize, writes: bool) {
+    if is_active() { note_step(engine(), at, 4, writes) }
+}
+
+@internal
+pub fn task_next_ready(l: ptr<Loop>) -> usize {
+    if !is_active() { return next_ready(l) }
+    let e = engine()
+    let t = addr_of(e.place().tasks)
+    if !is_only_thread(e) { t.place().is_fixed = true }
+    if t.peek().is_fixed {
+        let next = next_ready(l)
+        if ready_tasks(l, int_to_ptr<usize>(0), 0) > 0 { e.place().fixed = true }
+        return next
+    }
+    let slot = slot_of(e)
+    var list = [0usize; 32]
+    let ready = addr_of_mut(mut list).cast<usize>()
+    if t.peek().count == 0 {
+        new_task(e, 1, ready.cast<u16>())
+        begin_step(e, 0)
+    }
+    let waits = ready_tasks(l, ready, MOST_TASKS) == 0
+    let first = next_ready(l)
+    go_first(l, first)
+    if waits { join_every_step(e) }
+    end_step(e)
+    let count = ready_tasks(l, ready, MOST_TASKS)
+    if count > MOST_TASKS || !is_only_thread(e) || !meet_tasks(e, ready, count) {
+        t.place().is_fixed = true
+        e.place().fixed = true
+        take_ready(first)
+        return first
+    }
+    turn(e, slot)
+    if next_known(e, slot) == NONE && !is_new_trace(e, t.peek().trace) { give_up(e, slot, KNOWN) }
+    let chosen = ready.add(choose(e, slot, count as u64) as usize).load()
+    let i = number_of_task(chosen).load() as usize - 1
+    t.place().choice = thread(e, slot).peek().last
+    event(e, t.peek().choice).place().size = i as u8
+    begin_step(e, i)
+    take_ready(chosen)
+    chosen
+}
+
+@internal
+pub fn reads(at: usize, bytes: usize, site: usize) {
+    if is_active() { touch(at, bytes, false, site as u32) }
+}
+
+@internal
+pub fn writes(at: usize, bytes: usize, site: usize) {
+    if is_active() {
+        let e = engine()
+        thread(e, slot_of(e)).place().reads_since = 0
+        touch(at, bytes, true, site as u32)
+    }
+}
+
+fn give_back(e: ptr<Engine>, from: usize, bytes: usize, site: u32) {
+    let end = from + bytes
+    if bytes <= 256 {
+        touch(from, bytes, true, site)
+        var here = from & ~3
+        while here < end {
+            cell(e, here).place().gone = true
+            here += 4
+        }
+        return
+    }
+    let cells = int_to_ptr<Cell>(e.address() + CELLS_AT)
+    for i in 0..MOST_CELLS {
+        let c = cells.add(i)
+        if c.peek().run != e.peek().run { continue }
+        let here = c.peek().at << 2
+        if here >= from && here < end {
+            touch(here, 4, true, site)
+            c.place().gone = true
+        }
+    }
+}
+
+fn place_of(
+    e: ptr<Engine>,
+    slot: usize,
+    address: usize,
+    size: usize,
+    reads: bool,
+    writes: bool,
+    site: u32
+) -> u16 {
+    note_step(e, address, size, writes)
+    note_site(e, site)
+    let first = cell(e, address)
+    let is_queue = address & QUEUE != 0
+    var era = first.peek().era as u32
+    check_plain(e, slot, first, 15 >> (4 - min(size, 4)) << (address & 3), writes, site)
+    if size == 8 {
+        let second = cell(e, address + 4)
+        check_plain(e, slot, second, 15, writes, site)
+        era += second.peek().era as u32
+        if second.peek().place != first.peek().place { first.place().place = 0 }
+    }
+    if first.peek().place == 0 {
+        let p = place_in_graph(e, address, era, size, is_queue)
+        first.place().place = p + 1
+        if size == 8 { cell(e, address + 4).place().place = p + 1 }
+        known(e, p as usize).store(Known { written: NEVER, read: NEVER, holds: START, site })
+    }
+    let p = first.peek().place - 1
+    if e.peek().graph.all_places.add(p as usize).peek().size != size as u32 {
+        refuse(e, "one place is used by atomic operations of two sizes")
+    }
+    let k = known(e, p as usize)
+    let now = thread(e, slot).peek().done as u16 + 1
+    if reads { at(addr_of(k.place().read), slot).store(now) }
+    if writes { at(addr_of(k.place().written), slot).store(now) }
+    k.place().site = site
+    p
+}
+
+fn place_in_graph(e: ptr<Engine>, at: usize, era: u32, size: usize, is_queue: bool) -> u16 {
+    let g = addr_of(e.place().graph)
+    let places = g.peek().all_places
+    for i in 0..g.peek().places as usize {
+        if places.add(i).peek().at == at && places.add(i).peek().era == era { return i as u16 }
+    }
+    let i = g.peek().places as usize
+    if i >= MOST_PLACES { refuse(e, "one order uses more than 1000 places with atomic operations") }
+    places.add(i).store(Place {
+        at,
+        era,
+        size: size as u32,
+        first: if is_queue { 0 } else { raw_load(at, size) }
+    })
+    g.place().places = i as u32 + 1
+    i as u16
+}
+
+fn raw_load(at: usize, size: usize) -> u64 {
+    match size {
+        1 => atomic_load(int_to_ptr<u8>(at)) as u64
+        2 => atomic_load(int_to_ptr<u16>(at)) as u64
+        4 => atomic_load(int_to_ptr<u32>(at)) as u64
+        _ => atomic_load(int_to_ptr<u64>(at))
+    }
+}
+
+fn raw_store(at: usize, size: usize, value: u64) {
+    match size {
+        1 => atomic_store(int_to_ptr<u8>(at), value as u8)
+        2 => atomic_store(int_to_ptr<u16>(at), value as u16)
+        4 => atomic_store(int_to_ptr<u32>(at), value as u32)
+        _ => atomic_store(int_to_ptr<u64>(at), value)
+    }
+}
+
+fn settle(e: ptr<Engine>, id: u32) {
+    let x = event(e, id)
+    let place = x.peek().place as usize
+    let k = known(e, place)
+    let g = addr_of(e.place().graph)
+    if k.peek().holds != START && rank_of(g, k.peek().holds) > x.peek().rank { return }
+    k.place().holds = id
+    let p = g.peek().all_places.add(place).peek()
+    if p.at & QUEUE == 0 { raw_store(p.at, p.size as usize, x.peek().value) }
+}
+
+fn cut_to(value: u64, size: usize) -> u64 {
+    if size == 8 { value } else { value & (1u64 << (size as u32 * 8)) - 1 }
+}
+
+fn combined(op: u64, a: u64, b: u64) -> u64 {
+    match op {
+        ADD => a +% b
+        SUB => a -% b
+        AND => a & b
+        OR => a | b
+        XOR => a ^ b
+        _ => b
+    }
+}
+
+struct How {
+    size: usize
+    order: u8
+    op: u64
+    site: u32
+}
+
+@inline
+fn how_of(how: u64) -> How {
+    How {
+        size: (how & 15) as usize,
+        order: (how >> 4 & 15) as u8,
+        op: how >> 8 & 15,
+        site: (how >> 16) as u32
+    }
+}
+
+@internal
+pub fn load(at: usize, how: u64) -> u64 {
+    let h = how_of(how)
+    if !is_active() { return raw_load(at, h.size) }
+    let e = engine()
+    let slot = slot_of(e)
+    turn(e, slot)
+    let place = place_of(e, slot, at, h.size, true, false, h.site)
+    event(e, read_event(e, slot, place, h.order, false, h.site)).peek().value
+}
+
+@internal
+pub fn store(at: usize, value: u64, how: u64) {
+    let h = how_of(how)
+    if !is_active() { return raw_store(at, h.size, value) }
+    let e = engine()
+    let slot = slot_of(e)
+    turn(e, slot)
+    let place = place_of(e, slot, at, h.size, false, true, h.site)
+    settle(e, write_event(e, slot, place, h.order, cut_to(value, h.size), NONE, h.site))
+}
+
+fn read_to_write(e: ptr<Engine>, slot: usize, place: u16, h: How) -> u32 {
+    let order = if h.order == STRICT { STRICT } else { h.order & ACQUIRE }
+    read_event(e, slot, place, order, true, h.site)
+}
+
+fn write_after(e: ptr<Engine>, slot: usize, at: usize, place: u16, read: u32, value: u64, h: How) {
+    let t = thread(e, slot)
+    t.place().is_midway = true
+    turn(e, slot)
+    place_of(e, slot, at, h.size, false, true, h.site)
+    let order = if h.order == STRICT { STRICT } else { h.order & RELEASE }
+    let id = write_event(e, slot, place, order, value, read, h.site)
+    t.place().is_midway = false
+    settle(e, id)
+}
+
+@internal
+pub fn change(at: usize, value: u64, how: u64) -> u64 {
+    let h = how_of(how)
+    if !is_active() { return raw_change(at, value, h) }
+    let e = engine()
+    let slot = slot_of(e)
+    turn(e, slot)
+    let place = place_of(e, slot, at, h.size, true, false, h.site)
+    let read = read_to_write(e, slot, place, h)
+    let old = event(e, read).peek().value
+    write_after(e, slot, at, place, read, cut_to(combined(h.op, old, value), h.size), h)
+    old
+}
+
+@internal
+pub fn replace(at: usize, expected: u64, value: u64, how: u64) -> u64 {
+    let h = how_of(how)
+    let expected = cut_to(expected, h.size)
+    if !is_active() { return raw_replace(at, expected, value, h.size) }
+    let e = engine()
+    let slot = slot_of(e)
+    turn(e, slot)
+    let place = place_of(e, slot, at, h.size, true, false, h.site)
+    let read = read_to_write(e, slot, place, h)
+    let old = event(e, read).peek().value
+    if old == expected { write_after(e, slot, at, place, read, cut_to(value, h.size), h) }
+    old
+}
+
+fn raw_change(at: usize, value: u64, h: How) -> u64 {
+    loop {
+        let old = raw_load(at, h.size)
+        let new = cut_to(combined(h.op, old, value), h.size)
+        if raw_replace(at, old, new, h.size) == old { return old }
+    }
+}
+
+fn raw_replace(at: usize, expected: u64, value: u64, size: usize) -> u64 {
+    match size {
+        1 => atomic_cas(int_to_ptr<u8>(at), expected as u8, value as u8).0 as u64
+        2 => atomic_cas(int_to_ptr<u16>(at), expected as u16, value as u16).0 as u64
+        4 => atomic_cas(int_to_ptr<u32>(at), expected as u32, value as u32).0 as u64
+        _ => atomic_cas(int_to_ptr<u64>(at), expected, value).0
+    }
+}
+
+@internal
+pub fn order_all(how: u64) {
+    if !is_active() { return fence() }
+    let h = how_of(how)
+    let e = engine()
+    let slot = slot_of(e)
+    turn(e, slot)
+    var id = next_known(e, slot)
+    if id == NONE {
+        id = new_event(e, slot, FENCE, h.order, h.site)
+        if h.order & ACQUIRE != 0 {
+            join(addr_of(event(e, id).place().hb), addr_of(thread(e, slot).place().pending))
+        }
+        if h.order == STRICT { e.place().graph.has_fences = true }
+    }
+    is_same(e, id, FENCE, 0)
+    pass(e, slot, id)
+}
+
+@internal
+pub fn wait_a_little(counts: u64) {
+    if !is_active() { return pause() }
+    let e = engine()
+    let slot = slot_of(e)
+    let t = thread(e, slot)
+    if counts != 0 || is_behind(e, slot) || t.peek().reads_since == 0 { return }
+    t.place().state = TURNING
+    loop { park(e, slot) }
+}
+
+fn simple_event(e: ptr<Engine>, slot: usize, kind: u8, from: u32, value: u64) -> u32 {
+    turn(e, slot)
+    var id = next_known(e, slot)
+    if id == NONE {
+        id = new_event(e, slot, kind, 0, 0)
+        let x = event(e, id)
+        x.place().value = value
+        x.place().from = from
+        if from != NONE {
+            join(addr_of(x.place().hb), addr_of(event(e, from).place().hb))
+            join(addr_of(x.place().causes), addr_of(event(e, from).place().causes))
+        }
+    }
+    is_same(e, id, kind, 0)
+    pass(e, slot, id)
+    id
+}
+
+fn choose(e: ptr<Engine>, slot: usize, count: u64) -> u64 {
+    turn(e, slot)
+    var id = next_known(e, slot)
+    if id == NONE {
+        id = new_event(e, slot, CHOICE, 0, 0)
+        for i in 1..count {
+            let other = copy_all(e)
+            other.events.add(id as usize).place().value = i
+            keep(e, other)
+        }
+    }
+    is_same(e, id, CHOICE, 0)
+    pass(e, slot, id)
+    event(e, id).peek().value
+}
+
+fn waker_of(e: ptr<Engine>, slot: usize) -> u32 {
+    let t = thread(e, slot)
+    let since = event(e, t.peek().asleep_since)
+    let g = addr_of(e.place().graph)
+    var next = next_write(g, since.peek().place, since.peek().rank, NONE)
+    while next != NONE {
+        let x = event(e, next)
+        if !has_waiter(x.peek().value, slot) { return next }
+        next = next_write(g, since.peek().place, x.peek().rank, NONE)
+    }
+    NONE
+}
+
+fn has_waiter(queue: u64, slot: usize) -> bool {
+    var rest = queue
+    while rest != 0 {
+        if rest & 15 == slot as u64 + 1 { return true }
+        rest = rest >> 4
+    }
+    false
+}
+
+fn with_waiter(queue: u64, slot: usize) -> u64 {
+    var shift = 0u32
+    while queue >> shift != 0 { shift += 4 }
+    queue | (slot as u64 + 1) << shift
+}
+
+fn without_waiter(queue: u64, slot: usize) -> u64 {
+    var (rest, kept, shift) = (queue, 0u64, 0u32)
+    while rest != 0 {
+        if rest & 15 != slot as u64 + 1 {
+            kept |= (rest & 15) << shift
+            shift += 4
+        }
+        rest = rest >> 4
+    }
+    kept
+}
+
+const ON_QUEUE: How = How { size: 8, order: BOTH, op: 0, site: 0 }
+
+fn sleep_on(at: usize, expected: u32, limit: u64) {
+    let e = engine()
+    let slot = slot_of(e)
+    let t = thread(e, slot)
+    turn(e, slot)
+    let queue = place_of(e, slot, at | QUEUE, 8, true, false, 0)
+    let read = read_event(e, slot, queue, ACQUIRE, true, 0)
+    t.place().is_midway = true
+    turn(e, slot)
+    let place = place_of(e, slot, at, 4, true, false, 0)
+    let now = event(e, read_event(e, slot, place, STRICT, false, 0)).peek().value
+    if now != expected as u64 {
+        t.place().is_midway = false
+        return
+    }
+    write_after(
+        e,
+        slot,
+        at | QUEUE,
+        queue,
+        read,
+        with_waiter(event(e, read).peek().value, slot),
+        ON_QUEUE
+    )
+    let asleep_since = t.peek().last
+    if limit != u64.MAX && t.peek().early >= MOST_EARLY {
+        e.place().limits = e.peek().limits | LIMIT_OF_TIMES
+    } else if limit != u64.MAX && choose(e, slot, 2) == 1 {
+        t.place().early = t.peek().early + 1
+        stop_waiting(e, slot, at, queue, limit)
+        return
+    }
+    t.place().asleep_since = asleep_since
+    t.place().has_limit = limit != u64.MAX
+    t.place().is_late = false
+    t.place().state = ASLEEP
+    turn(e, slot)
+    let next = next_known(e, slot)
+    let waker = waker_of(e, slot)
+    if if next == NONE { waker != NONE } else { event(e, next).peek().kind == WOKEN } {
+        t.place().state = ABLE
+        simple_event(e, slot, WOKEN, waker, 0)
+        return
+    }
+    t.place().state = ABLE
+    stop_waiting(e, slot, at, queue, limit)
+}
+
+fn stop_waiting(e: ptr<Engine>, slot: usize, at: usize, queue: u16, limit: u64) {
+    let t = thread(e, slot)
+    t.place().late_by = t.peek().late_by + limit
+    turn(e, slot)
+    let read = read_to_write(e, slot, queue, ON_QUEUE)
+    let left = without_waiter(event(e, read).peek().value, slot)
+    write_after(e, slot, at | QUEUE, queue, read, left, ON_QUEUE)
+}
+
+fn call_waiters(at: usize, count: usize) {
+    let e = engine()
+    let slot = slot_of(e)
+    turn(e, slot)
+    let queue = place_of(e, slot, at | QUEUE, 8, true, false, 0)
+    let read = read_to_write(e, slot, queue, ON_QUEUE)
+    var rest = event(e, read).peek().value
+    var left = count
+    while rest != 0 && left > 0 {
+        rest = rest >> 4
+        left -= 1
+    }
+    write_after(e, slot, at | QUEUE, queue, read, rest, ON_QUEUE)
+}
+
+@internal
+pub fn sys_wait_on(at: usize, expected: u32) {
+    if is_active() { sleep_on(at, expected, u64.MAX) } else { sys.wait_on(at, expected) }
+}
+
+@internal
+pub fn sys_wait_on_for(at: usize, expected: u32, nanos: u64) {
+    if is_active() { sleep_on(at, expected, nanos) } else { sys.wait_on_for(at, expected, nanos) }
+}
+
+@internal
+pub fn sys_wait_among(at: usize, expected: u32, nanos: u64, processes: bool) {
+    if is_active() {
+        sleep_on(at, expected, nanos)
+    } else {
+        sys.wait_among(at, expected, nanos, processes)
+    }
+}
+
+@internal
+pub fn sys_wake(at: usize, count: usize) {
+    if is_active() { call_waiters(at, count) } else { sys.wake(at, count) }
+}
+
+@internal
+pub fn sys_wake_among(at: usize, count: usize, processes: bool) {
+    if is_active() { call_waiters(at, count) } else { sys.wake_among(at, count, processes) }
+}
+
+@internal
+pub fn sys_give_way() { if is_active() { wait_a_little(0) } else { sys.give_way() } }
+
+fn new_slot(e: ptr<Engine>, parent: usize) -> usize {
+    let t = thread(e, parent)
+    let key = (parent as u32) << 16 | t.peek().children
+    t.place().children = t.peek().children + 1
+    for i in 1..MOST_THREADS {
+        let k = addr_of(e.place().keys).cast<u32>().add(i)
+        if k.load() == NONE { k.store(key) }
+        if k.load() == key { return i }
+    }
+    refuse(e, "more than 8 threads are too many to look at all their orders")
+}
+
+@internal
+pub fn sys_start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: usize) -> bool {
+    if !is_active() { return sys.start_thread(stack, bytes, block, code, arg) }
+    let e = engine()
+    let slot = slot_of(e)
+    let child = new_slot(e, slot)
+    let id = simple_event(e, slot, SPAWN, NONE, child as u64)
+    make_thread(e, child, block - 256, stack, block, code, arg)
+    thread(e, child).place().target = id
+    true
+}
+
+fn make_thread(
+    e: ptr<Engine>,
+    slot: usize,
+    top: usize,
+    stack: usize,
+    block: usize,
+    code: usize,
+    arg: usize
+) {
+    let t = thread(e, slot)
+    t.place().block = block
+    t.place().code = code
+    t.place().arg = arg
+    t.place().state = ABLE
+    t.place().saved = sys.prepare_stack(top, stack, top, fn_addr(enter))
+}
+
+fn enter(slot: usize) -> usize {
+    let e = engine()
+    let t = thread(e, slot)
+    simple_event(e, slot, BEGIN, if slot == 0 { NONE } else { t.peek().target }, 0)
+    call_addr(t.peek().code, t.peek().arg)
+    end_here(e, slot)
+}
+
+fn end_here(e: ptr<Engine>, slot: usize) -> never {
+    simple_event(e, slot, END, NONE, 0)
+    let t = thread(e, slot)
+    t.place().state = FINISHED
+    t.place().asleep_since = t.peek().last
+    loop { park(e, slot) }
+}
+
+@internal
+pub fn sys_end_thread() -> usize {
+    if !is_active() { return sys.end_thread() }
+    let e = engine()
+    end_here(e, slot_of(e))
+}
+
+@internal
+pub fn sys_wait_for_thread(block: usize) {
+    if !is_active() { return sys.wait_for_thread(block) }
+    let e = engine()
+    let slot = slot_of(e)
+    var other = NONE
+    for i in 0..MOST_THREADS {
+        if thread(e, i).peek().state != 0 && thread(e, i).peek().block == block { other = i as u32 }
+    }
+    if other == NONE { refuse(e, "a thread is waited for that never started") }
+    let t = thread(e, slot)
+    t.place().target = other
+    t.place().state = JOINING
+    turn(e, slot)
+    t.place().state = ABLE
+    let last = if is_behind(e, slot) {
+        NONE
+    } else {
+        thread(e, other as usize).peek().last
+    }
+    simple_event(e, slot, JOIN, last, other as u64)
+}
+
+@internal
+pub fn sys_never_wait_for_thread(block: usize) {
+    if !is_active() { sys.never_wait_for_thread(block) }
+}
+
+@internal
+pub fn sys_set_signal_stack(at: usize, bytes: usize) {
+    if !is_active() { sys.set_signal_stack(at, bytes) }
+}
+
+@internal
+pub fn sys_name_thread(name: usize) { if !is_active() { sys.name_thread(name) } }
+
+@internal
+pub fn sys_stay_on(cores: usize, bytes: usize) -> isize {
+    if is_active() { 0 } else { sys.stay_on(cores, bytes) }
+}
+
+@internal
+pub fn sys_forbid(at: usize, bytes: usize) -> isize {
+    if is_active() { 0 } else { sys.forbid(at, bytes) }
+}
+
+@internal
+pub fn sys_forget_pages(at: usize, bytes: usize) {
+    if !is_active() { sys.forget_pages(at, bytes) }
+}
+
+@internal
+pub fn sys_choose_pages(at: usize, bytes: usize, large: bool) {
+    if !is_active() { sys.choose_pages(at, bytes, large) }
+}
+
+fn some_memory(bytes: usize) -> usize {
+    let e = engine()
+    let slot = slot_of(e)
+    let t = thread(e, slot)
+    let at = t.peek().next_byte
+    let size = (bytes + 4095) & ~4095
+    if at + size > SHARE_BYTES { refuse(e, "one thread asks for more than 4 GB of memory") }
+    t.place().next_byte = at + size
+    e.peek().region + slot * SHARE_BYTES + at
+}
+
+@internal
+pub fn sys_map_reserved(bytes: usize) -> isize {
+    if is_active() { some_memory(bytes) as isize } else { sys.map_reserved(bytes) }
+}
+
+@internal
+pub fn sys_map_private(bytes: usize) -> isize {
+    if is_active() { some_memory(bytes) as isize } else { sys.map_private(bytes) }
+}
+
+@internal
+pub fn sys_unmap(at: usize, bytes: usize) -> isize {
+    if !is_active() { return sys.unmap(at, bytes) }
+    give_back(engine(), at, bytes, 0)
+    0
+}
+
+@internal
+pub fn rt_map_memory(bytes: usize) -> usize {
+    if is_active() { some_memory(bytes) } else { map_memory(bytes) }
+}
+
+@internal
+pub fn rt_map_plain(bytes: usize) -> usize {
+    if is_active() { some_memory(bytes) } else { map_plain(bytes) }
+}
+
+@internal
+pub fn rt_forget_memory(from: usize, to: usize) -> usize {
+    if is_active() { from } else { forget_memory(from, to) }
+}
+
+@internal
+pub fn rt_unmap_memory(at: usize, bytes: usize) {
+    if is_active() { give_back(engine(), at, bytes, 0) } else { unmap_memory(at, bytes) }
+}
+
+@internal
+pub fn rt_remap_memory(at: usize, old: usize, new: usize) -> usize {
+    if !is_active() { return remap_memory(at, old, new) }
+    let to = some_memory(new)
+    ptr_copy(int_to_ptr<u8>(to), int_to_ptr<u8>(at), min(old, new))
+    to
+}
+
+@internal
+pub fn rt_cpu_count() -> usize { if is_active() { 2 } else { cpu_count() } }
+
+@internal
+pub fn sys_processors() -> usize { if is_active() { 2 } else { sys.processors() } }
+
+@internal
+pub fn sys_most_addresses() -> usize {
+    if is_active() { 1 << 24 } else { sys.most_addresses() }
+}
+
+fn fake_nanos() -> u64 {
+    let e = engine()
+    1_000_000_000_000 + thread(e, slot_of(e)).peek().late_by
+}
+
+@internal
+pub fn sys_nanos(which: Clocks) -> u64 { if is_active() { fake_nanos() } else { sys.nanos(which) } }
+
+@internal
+pub fn sys_clock(which: Clocks) -> (i64, u32) {
+    if !is_active() { return sys.clock(which) }
+    let now = fake_nanos()
+    ((now / 1_000_000_000) as i64, (now % 1_000_000_000) as u32)
+}
+
+@internal
+pub fn rt_patience(turns: u32) -> u32 { if is_active() { 0 } else { turns } }
+
+@internal
+pub fn cycles() -> u64 { if is_active() { fake_nanos() } else { cycle_count() } }
+
+fn prepare(e: ptr<Engine>, code: usize, arg: usize) {
+    let region = e.peek().region
+    for i in 0..MOST_THREADS {
+        let used = thread(e, i).peek().next_byte
+        if used > 0 { sys.forget_pages(region + i * SHARE_BYTES, used) }
+        thread(e, i).store(Thread {})
+    }
+    e.place().run = e.peek().run + 1
+    e.place().steps = 0
+    e.place().outcome = RUNNING
+    e.place().tasks = Tasks {}
+    let g = addr_of(e.place().graph)
+    for i in 0..g.peek().count {
+        let x = event(e, i)
+        let t = thread(e, x.peek().thread as usize)
+        ids(e, x.peek().thread as usize).add(x.peek().index as usize).store(i)
+        t.place().total = max(t.peek().total, x.peek().index as u32 + 1)
+    }
+    let block = region + STACK_BYTES
+    let scratch = block + BLOCK_BYTES
+    let words = int_to_ptr<usize>(block)
+    let own = int_to_ptr<usize>(e.peek().own_block)
+    words.store(block)
+    words.add(1).store(scratch)
+    words.add(2).store(scratch + SCRATCH_BYTES)
+    words.add(5).store(region + 65536)
+    words.add(6).store(scratch + SCRATCH_BYTES / 2)
+    words.add(11).store(scratch)
+    words.add(12).store(scratch + SCRATCH_BYTES / 2)
+    for i in [10usize, 13, 16, 18] { words.add(i).store(own.add(i).load()) }
+    thread(e, 0).place().next_byte = STACK_BYTES + BLOCK_BYTES + SCRATCH_BYTES
+    make_thread(e, 0, block - 4096, region, block, code, arg)
+}
+
+fn is_hopeless(e: ptr<Engine>, slot: usize) -> bool {
+    let t = thread(e, slot)
+    if t.peek().state != TURNING { return true }
+    let g = addr_of(e.place().graph)
+    for i in 0..t.peek().reads_since {
+        let x = event(e, ids(e, slot).add((t.peek().done - 1 - i) as usize).load())
+        if x.peek().from != last_write(g, x.peek().place, NONE) { return false }
+    }
+    true
+}
+
+fn run_once(e: ptr<Engine>, code: usize, arg: usize) {
+    prepare(e, code, arg)
+    let stopped = addr_of(exchange(e).place().stopped)
+    var turns = 0u32
+    while e.peek().outcome == RUNNING {
+        turns += 1
+        if turns % 256 == 0 && (atomic_load(stopped) != 0 || sys.nanos(Steady) > e.peek().until) {
+            e.place().outcome = TOO_LONG
+            return
+        }
+        let next = pick(e)
+        if next == NONE { break }
+        resume(e, next as usize)
+    }
+    if e.peek().outcome != RUNNING { return }
+    for i in 0..MOST_THREADS {
+        if is_behind(e, i) { refuse(e, "the same start led to fewer steps than before") }
+    }
+    if thread(e, 0).peek().state == FINISHED {
+        let t = addr_of(e.place().tasks)
+        let has_tasks = t.peek().count > 0 && !t.peek().is_fixed
+        if has_tasks { end_step(e) }
+        let is_known = has_tasks && !is_new_trace(e, mixed(t.peek().trace))
+        e.place().outcome = if is_known { KNOWN } else { COMPLETE }
+        return
+    }
+    e.place().outcome = STUCK
+    for i in 0..MOST_THREADS {
+        let state = thread(e, i).peek().state
+        if state != 0 && state != FINISHED && !is_hopeless(e, i) { return }
+    }
+    refuse(e, "all threads wait and none of them can go on")
+}
+
+const HOOKS: usize = 44
+
+fn hooks() -> [usize; 46] {
+    [
+        fn_addr(load),
+        fn_addr(store),
+        fn_addr(change),
+        fn_addr(replace),
+        fn_addr(order_all),
+        fn_addr(wait_a_little),
+        fn_addr(reads),
+        fn_addr(writes),
+        fn_addr(cycles),
+        fn_addr(sys_wait_on),
+        fn_addr(sys_wait_on_for),
+        fn_addr(sys_wait_among),
+        fn_addr(sys_wake),
+        fn_addr(sys_wake_among),
+        fn_addr(sys_give_way),
+        fn_addr(sys_start_thread),
+        fn_addr(sys_end_thread),
+        fn_addr(sys_wait_for_thread),
+        fn_addr(sys_never_wait_for_thread),
+        fn_addr(sys_set_signal_stack),
+        fn_addr(sys_name_thread),
+        fn_addr(sys_stay_on),
+        fn_addr(sys_forbid),
+        fn_addr(sys_forget_pages),
+        fn_addr(sys_choose_pages),
+        fn_addr(sys_map_reserved),
+        fn_addr(sys_map_private),
+        fn_addr(sys_unmap),
+        fn_addr(rt_map_memory),
+        fn_addr(rt_map_plain),
+        fn_addr(rt_forget_memory),
+        fn_addr(rt_unmap_memory),
+        fn_addr(rt_remap_memory),
+        fn_addr(rt_cpu_count),
+        fn_addr(sys_processors),
+        fn_addr(sys_most_addresses),
+        fn_addr(sys_nanos),
+        fn_addr(sys_clock),
+        fn_addr(rt_patience),
+        fn_addr(task_next_ready),
+        fn_addr(task_note),
+        0,
+        0,
+        0,
+        0,
+        0
+    ]
+}
+
+struct Shown {
+    from: usize
+    len: usize
+    copy: usize
+}
+
+fn explore(e: ptr<Engine>, code: usize, arg: usize, shown: Shown) {
+    let x = exchange(e)
+    loop {
+        ptr_copy(int_to_ptr<u8>(shown.from), int_to_ptr<u8>(shown.copy), shown.len)
+        run_once(e, code, arg)
+        e.place().runs = e.peek().runs + 1
+        match e.peek().outcome {
+            COMPLETE => e.place().orders = e.peek().orders + 1
+            TOO_LONG => e.place().cut = e.peek().cut + 1
+            _ => e.place().stuck = e.peek().stuck + 1
+        }
+        if e.peek().is_failing != 0 { exit(FOUND) }
+        if atomic_load(addr_of(x.place().stopped)) != 0 { return }
+        let is_shared = x.peek().workers > 1
+        if !take_waiting(e) && !(is_shared && take_from_others(e)) {
+            e.place().is_whole = atomic_load(addr_of(x.place().stopped)) == 0
+            return
+        }
+        if is_shared {
+            share_work(e)
+        } else if e.peek().runs == ALONE {
+            return
+        }
+        if e.peek().runs % 64 == 0 && sys.nanos(Steady) > e.peek().until {
+            atomic_store(addr_of(x.place().stopped), 1u32)
+            return
+        }
+    }
+}
+
+fn engine_of(first: ptr<Engine>, i: usize) -> ptr<Engine> {
+    int_to_ptr<Engine>(first.address() + i * ENGINE_BYTES)
+}
+
+fn copy_engine(from: ptr<Engine>, to: ptr<Engine>) {
+    ptr_copy(to, from, 1)
+    to.place().graph = Graph {
+        events: int_to_ptr<Event>(to.address() + EVENTS_AT)
+        all_places: int_to_ptr<Place>(to.address() + PLACES_AT)
+    }
+    to.place().orders = 0
+    to.place().runs = 0
+    to.place().stuck = 0
+    to.place().cut = 0
+    to.place().top = to.peek().waiting
+    to.place().bottom = to.peek().waiting
+}
+
+fn explore_together(e: ptr<Engine>, code: usize, arg: usize, shown: Shown) {
+    let x = exchange(e)
+    let workers = max(min(cpu_count(), MOST_WORKERS), 1)
+    x.place().workers = workers as u32
+    for i in 1..workers { copy_engine(e, engine_of(e, i)) }
+    var children = [0isize; 8]
+    for i in 0..workers {
+        let child = sys.fork()
+        if child == 0 && i == 0 {
+            explore(e, code, arg, shown)
+            exit(0)
+        }
+        if child == 0 {
+            let mine = engine_of(e, i)
+            thread_ptr().add(TEST_WORD).store(addr_of(mine.place().is_failing).address())
+            order_table().add(1).store(mine.address())
+            if take_from_others(mine) {
+                explore(mine, code, arg, shown)
+            } else {
+                mine.place().is_whole = atomic_load(addr_of(x.place().stopped)) == 0
+            }
+            exit(0)
+        }
+        children[i] = child
+        if child < 0 {
+            if i == 0 { refuse(e, "the system starts no more processes") }
+            atomic_sub(addr_of(x.place().workers), 1u32)
+            engine_of(e, i).place().is_whole = true
+        }
+    }
+    loop {
+        var status = 0i32
+        let place = addr_of_mut(mut status)
+        let child = sys.wait_for_child(0xffff_ffff_ffff_ffff, place.address())
+        if child == INTERRUPTED { continue }
+        if child < 0 { break }
+        if place.load() == 0 { continue }
+        atomic_store(addr_of(x.place().stopped), 1u32)
+        for i in 0..workers {
+            if children[i] == child && x.peek().failed == 0 { x.place().failed = i as u32 + 1 }
+        }
+    }
+    if x.peek().failed != 0 { exit(FOUND) }
+}
+
+fn site_text(site: u32) -> str {
+    let texts = order_table().add(2).load()
+    if site == 0 || texts == 0 { return "" }
+    let place = int_to_ptr<u32>(texts).add(site as usize * 2)
+    let (from, len) = (place.load(), place.add(1).load())
+    str_from_bytes(slice_from_raw(int_to_ptr<u8>(texts + from as usize), len as usize))
+}
+
+fn setting(name: str) -> Option<u64> {
+    let block = env_block()
+    var i = 0usize
+    while block.add(i).load() != 0 {
+        if text_of_system(block.add(i).load()).strip_prefix(name) is Some(value) {
+            return value.to_u64()
+        }
+        i += 1
+    }
+    None
+}
+
+fn name_of_place(place: u16) -> char { (b'a' + (place % 26) as u8) as char }
+
+fn is_shared_place(e: ptr<Engine>, place: u16) -> bool {
+    var first = MOST_THREADS as u8
+    for i in 0..e.peek().steps as usize {
+        let x = event(e, steps(e).add(i).load()).peek()
+        if x.kind > WRITE || x.place != place { continue }
+        if first == MOST_THREADS as u8 { first = x.thread }
+        if x.thread != first { return true }
+    }
+    false
+}
+
+fn show_place(site: u32) {
+    let place = site_text(site)
+    if place != "" {
+        write_err("   ")
+        write_err(place)
+    }
+    write_err("\n")
+}
+
+fn show_steps(e: ptr<Engine>) {
+    let count = e.peek().steps as usize
+    let has_tasks = e.peek().tasks.count > 0
+    var i = 0usize
+    while i < count {
+        let x = event(e, steps(e).add(i).load()).peek()
+        i += 1
+        if x.kind == FENCE && site_text(x.site).ends_with("  publish()") { continue }
+        if x.kind == BEGIN ||
+            x.kind == CHOICE && x.value == 0 && !has_tasks ||
+            x.kind <= WRITE && !is_shared_place(e, x.place)
+        {
+            continue
+        }
+        let after = if i < count { event(e, steps(e).add(i).load()).address() } else { 0 }
+        let is_change = x.kind == READ &&
+            x.is_joined &&
+            after != 0 &&
+            int_to_ptr<Event>(after).peek().kind == WRITE &&
+            int_to_ptr<Event>(after).peek().is_joined &&
+            int_to_ptr<Event>(after).peek().thread == x.thread
+        if x.kind <= WRITE &&
+            e.peek().graph.all_places.add(x.place as usize).peek().at & QUEUE != 0
+        {
+            if x.kind == WRITE && has_waiter(x.value, x.thread as usize) {
+                write_err("  thread {x.thread}  sleeps\n")
+            }
+            continue
+        }
+        let name = name_of_place(x.place)
+        write_err("  thread {x.thread}  ")
+        match x.kind {
+            READ if is_change => {
+                let new = int_to_ptr<Event>(after).peek().value
+                write_err("changes {name} from {x.value} to {new}")
+                i += 1
+            }
+            READ => write_err("reads {x.value} from {name}")
+            WRITE => write_err("writes {x.value} to {name}")
+            FENCE => write_err("orders all it did before against all that follows")
+            SPAWN => write_err("starts thread {x.value}")
+            END => write_err("ends")
+            JOIN => write_err("has waited for thread {x.value}")
+            WOKEN => write_err("is woken")
+            _ if has_tasks => write_err("goes on with task {x.size}")
+            _ => write_err("has slept until its time was over")
+        }
+        show_place(x.site)
+    }
+}
+
+fn wait_for(child: isize) -> i32 {
+    var code = 0i32
+    let place = addr_of_mut(mut code).address()
+    while sys.wait_for_child(child as usize, place) == INTERRUPTED {}
+    code
+}
+
+fn fail_test() {
+    let status = thread_ptr().add(TEST_WORD).load()
+    if status == 0 { exit(1) }
+    int_to_ptr<u8>(status).store(TEST_FAILED)
+}
+
+fn report(e: ptr<Engine>, code: i32, took: u64) {
+    let x = exchange(e).peek()
+    var (orders, runs, is_whole, loose, limits, fixed) = (0u64, 0u64, true, 0u32, 0u32, false)
+    for i in 0..MOST_WORKERS {
+        let w = engine_of(e, i).peek()
+        orders += w.orders
+        runs += w.runs
+        is_whole = is_whole && w.cut == 0 && (w.is_whole || w.exchange == 0)
+        if w.loose != 0 { loose = w.loose }
+        limits |= w.limits
+        fixed = fixed || w.fixed
+    }
+    let e =
+        int_to_ptr<Engine>(e.address() + max(x.failed, 1) as usize * ENGINE_BYTES - ENGINE_BYTES)
+    if code == 0 && wants_json() {
+        write_all(1, "\{")
+        write_json("test", test_name())
+        write_all(1, ",\"orders\":{orders},\"all\":{is_whole},\"runs\":{runs},\"millis\":{took}")
+        if limits & LIMIT_OF_READS != 0 { write_all(1, ",\"most_outdated_reads\":{MOST_STALE}") }
+        if limits & LIMIT_OF_TIMES != 0 { write_all(1, ",\"most_early_ends\":{MOST_EARLY}") }
+        write_all(1, "\}\n")
+    } else if code == 0 {
+        let what = if is_whole { "all" } else { "the first" }
+        let more = if is_whole { "" } else { ", there are more" }
+        write_all(1, test_name())
+        let within = match limits {
+            0 => ""
+            LIMIT_OF_READS => " that read an outdated value at most twice in a row"
+            LIMIT_OF_TIMES => " in which a thread waits too long at most once"
+            _ =>
+                " that read an outdated value at most twice in a row and in which a thread waits too long at most once"
+        }
+        write_all(1, ": {what} {orders} orders{within} are right{more} ({took} ms)\n")
+    }
+    if loose != 0 {
+        write_err("some processors let this read see a write that comes after it, and such orders are not looked at: ")
+        write_err(site_text(loose))
+        write_err("\n")
+    }
+    if fixed {
+        write_err("tasks beside other threads, or more than 32 tasks, ran in the order in which they became ready, not in all orders\n")
+    }
+    if code == 0 { return }
+    write_err("an order of the steps fails, the {runs + 1}. that was tried")
+    if e.peek().message_len > 0 {
+        write_err(": ")
+        write_err(str_from_bytes(slice_from_raw(
+            addr_of(e.place().message).cast<u8>(),
+            e.peek().message_len
+        )))
+    }
+    write_err("\n")
+    show_steps(e)
+    fail_test()
+}
+
+@noinline
+fn look_at_all(e: ptr<Engine>, code: usize, arg: usize) -> never {
+    var here = 0usize
+    let from = addr_of_mut(mut here).address()
+    let own = thread_ptr()
+    let table = order_table()
+    e.place().own_block = own.address()
+    e.place().region = sys.map_reserved(MOST_THREADS * SHARE_BYTES) as usize
+    e.place().waiting = sys.map_reserved(WAITING_BYTES) as usize
+    e.place().top = e.peek().waiting
+    e.place().bottom = e.peek().waiting
+    own.add(TEST_WORD).store(addr_of(e.place().is_failing).address())
+    table.add(1).store(e.address())
+    let len = own.add(ENTRY_STACK_WORD).load() - from
+    let copy = sys.map_private(len) as usize
+    ptr_copy(int_to_ptr<u8>(copy), int_to_ptr<u8>(from), len)
+    let shown = Shown { from, len, copy }
+    explore(e, code, arg, shown)
+    if !e.peek().is_whole && atomic_load(addr_of(exchange(e).place().stopped)) == 0 {
+        explore_together(e, code, arg, shown)
+    }
+    exit(0)
+}
+
+@overlapping
+pub fn every_order<E>(body: fn() fails E) {
+    let run = || {
+        if try body() is Err(_) { panic("the test ended with an error that nobody handled") }
+    }
+    if order_table().address() == 0 || on_windows() || on_macos() { return run() }
+    black_box(hooks())
+    let shared = sys.map_shared(SHARED_BYTES)
+    if sys.failed(shared) { panic("there is no memory to look at all orders") }
+    let e = int_to_ptr<Engine>(shared as usize)
+    let start = sys.nanos(Steady)
+    let seconds = setting("DREAM_ORDERS=").or(SECONDS)
+    let at = e.address()
+    e.store(Engine {
+        until: if seconds == 0 { u64.MAX } else { start + seconds * 1_000_000_000 },
+        exchange: at + EXCHANGE_AT,
+        graph: Graph {
+            events: int_to_ptr<Event>(at + EVENTS_AT)
+            all_places: int_to_ptr<Place>(at + PLACES_AT)
+        }
+    })
+    exchange(e).store(Exchange {})
+    let child = sys.fork()
+    if child == 0 { look_at_all(e, fn_addr(run), addr_of(run).address()) }
+    if child < 0 { return run() }
+    let code = wait_for(child)
+    report(e, code, (sys.nanos(Steady) - start) / 1_000_000)
+    sys.unmap(at, SHARED_BYTES)
+}

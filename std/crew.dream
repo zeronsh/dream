@@ -1,12 +1,13 @@
 use std.intrinsics.{
-    addr_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store, atomic_sub,
-    atomic_xchg, fn_addr, int_to_ptr, on_libc, on_windows, pause, slice_ptr, str_bytes
+    addr_of, addr_of_mut, size_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store,
+    atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_libc, on_windows, pause, slice_ptr, str_bytes
 }
+use std.orders
 use std.ring.{CALL, READ, Request}
 use std.rt.{args, map_memory, unmap_memory}
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.sys
-use std.thread.{end_of_thread, start_helper}
+use std.thread.{end_of_thread, start_helper, threads}
 use std.windows
 
 pub const MOST_HELPERS: usize = 16
@@ -320,4 +321,25 @@ test "helpers run errands and are gone afterwards" {
         if round == 0 { expect total == 19900 }
         unmap_memory(memory, 65536)
     }
+}
+
+test "all orders of two that drop in" {
+    orders.every_order(|| {
+        var slips = [Slip { owner: 1 }, Slip { owner: 2 }]
+        let first = addr_of_mut(mut slips).address()
+        let inbox = new_inbox()
+        threads(|t| {
+            for i in 0..2 { t.start(move || drop_in(inbox, first + i * size_of<Slip>())) }
+            var seen = 0
+            while seen < 2 {
+                var at = take_all(inbox)
+                if at == 0 { nap(inbox, u64.MAX) }
+                while at != 0 {
+                    seen += 1
+                    at = slip_at(at).peek().next
+                }
+            }
+            close_inbox(inbox)
+        })
+    })
 }

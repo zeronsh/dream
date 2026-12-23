@@ -4,6 +4,7 @@ use std.intrinsics.{
 }
 use std.cells.close_cells
 use std.dice.{has_order_at, next_number_at, order_at, rank_of, roll_at}
+use std.orders
 use std.os.IoError
 use std.crew.{
     Errand, HEARS_BELL, Slip, bell_of, break_off, close_inbox, errand_at, falls_asleep, has_bell,
@@ -17,6 +18,7 @@ use std.ring.{
 }
 use std.rt.{c_bytes, env_block, map_memory, unmap_memory}
 use std.sync.Confined
+use std.sync.Atomic
 use std.sys
 use std.thread.runs_beside_others
 use std.time.{Duration, Instant, seconds}
@@ -117,6 +119,7 @@ struct Watch {
 struct Group {
     first: usize
     live: usize
+    enough: usize = 0
     waiting: Queue
 }
 
@@ -319,6 +322,7 @@ impl Loop {
     }
     fn cut(mut self, at: usize, depth: u32) {
         let f = fiber_at(at)
+        note(at, true)
         addr_of(f.place().cut).store(min(f.peek().cut, depth))
     }
     fn cancel(mut self, at: usize, depth: u32) {
@@ -758,7 +762,40 @@ fn restore_scratch(at: usize) {
     }
 }
 
-fn next_ready(l: ptr<Loop>) -> usize {
+@internal
+@inline
+pub fn note(at: usize, writes: bool) {}
+
+@internal
+pub fn ready_tasks(l: ptr<Loop>, into: ptr<usize>, most: usize) -> usize {
+    var count = 0usize
+    for q in [l.peek().ready.first, l.peek().later.first] {
+        var at = q
+        while at != 0 {
+            if count < most { into.add(count).store(at) }
+            count += 1
+            at = fiber_at(at).peek().next
+        }
+    }
+    count
+}
+
+@internal
+pub fn go_first(l: ptr<Loop>, at: usize) {
+    unlink(at)
+    push_front(addr_of(l.place().ready), at)
+}
+
+@internal
+pub fn take_ready(at: usize) { unlink(at) }
+
+@internal
+pub fn number_of_task(at: usize) -> ptr<i32> {
+    int_to_ptr<i32>(addr_of(fiber_at(at).place().synced).address())
+}
+
+@internal
+pub fn next_ready(l: ptr<Loop>) -> usize {
     l.change(|mut me| {
         if me.watching != 0 || me.timers != 0 || me.dice != 0 {
             me.glance()
@@ -1078,7 +1115,10 @@ fn enter_task(at: usize) -> usize {
         }
         if next != 0 { addr_of(fiber_at(next).place().group_previous).store(previous) }
         addr_of(group.place().live).store(group.peek().live - 1)
-        l.change(|mut s| s.wake_all(addr_of(group.place().waiting)))
+        note(group.address(), false)
+        if group.peek().live <= group.peek().enough {
+            l.change(|mut s| s.wake_all(addr_of(group.place().waiting)))
+        }
     }
     unlink(at)
     addr_of(l.place().others).store(l.peek().others - 1)
@@ -1100,6 +1140,7 @@ fn finish_group(group: ptr<Group>) {
         push_back(addr_of(group.place().waiting), current())
         suspend()
     }
+    note(group.address(), true)
 }
 
 fn end_group(group: ptr<Group>, whole: ptr<bool>) {
@@ -1149,6 +1190,7 @@ pub fn rest() {
 @internal
 @inline
 pub fn is_cancelled() -> bool {
+    note(current(), false)
     fiber_at(current()).peek().cut != NOT_CUT
 }
 
@@ -1169,6 +1211,7 @@ pub fn enter_scope() -> u32 {
 @internal
 pub fn leave_scope(depth: u32) -> bool {
     let f = fiber_at(current())
+    note(current(), true)
     let cut = f.peek().cut
     addr_of(f.place().depth).store(depth - 1)
     if cut == depth { addr_of(f.place().cut).store(NOT_CUT) }
@@ -1185,6 +1228,7 @@ fn own_copy<T>(like: ptr<T>) -> ptr<T> {
 
 fn hand_over(outcome: usize) {
     let f = fiber_at(current())
+    note(current() + 4, true)
     addr_of(f.place().outcome).store(outcome)
     addr_of(f.place().finished).store(1)
     if f.peek().waiter != 0 { active_loop().change(|mut s| s.wake(f.peek().waiter)) }
@@ -1211,10 +1255,13 @@ fn stop_if_cancelled()
 }
 
 fn wait_for_room(group: ptr<Group>, limit: usize) {
+    addr_of(group.place().enough).store(limit - 1)
     while group.peek().live >= limit && !is_cancelled() {
         push_back(addr_of(group.place().waiting), current())
         suspend()
     }
+    note(group.address(), true)
+    addr_of(group.place().enough).store(0)
 }
 
 @noinline
@@ -1371,6 +1418,7 @@ pub fn close_file(fd: i32) {
 pub fn hold_cancelling() -> u32 {
     let at = current()
     if active_loop().address() == 0 { return NOT_CUT }
+    note(at, true)
     let cut = fiber_at(at).peek().cut
     addr_of(fiber_at(at).place().cut).store(NOT_CUT)
     cut
@@ -1379,6 +1427,7 @@ pub fn hold_cancelling() -> u32 {
 @internal
 pub fn resume_cancelling(cut: u32) {
     if cut == NOT_CUT { return }
+    note(current(), true)
     let now = addr_of(fiber_at(current()).place().cut)
     now.store(min(now.load(), cut))
 }
@@ -1707,6 +1756,7 @@ pub service Io {
         let ended = addr_of_mut(mut over)
         let run = || {
             let outcome = try a()
+            note(ended.address(), true)
             if ended.load() { return }
             ended.store(true)
             slot.store(Some(move outcome))
@@ -1714,6 +1764,7 @@ pub service Io {
         }
         begin(g, fn_addr(run), addr_of(run).address(), stack_need(run))
         let second = try b()
+        note(ended.address(), true)
         let is_second = !ended.load()
         ended.store(true)
         if is_second { cancel_group(g) }
@@ -1738,6 +1789,7 @@ pub service Io {
         for i in 0..items.len {
             let run = || {
                 let outcome = try body(items[i])
+                note(slot.address(), true)
                 if slot.peek() is None {
                     slot.store(Some(move outcome))
                     cancel_group(g)
@@ -1792,6 +1844,7 @@ pub service Io {
             }
             suspend()
         }
+        note(at + 4, true)
         let outcome = int_to_ptr<Result<T, E>>(f.peek().outcome).load()
         retire(at)
         match move outcome {
@@ -1874,6 +1927,7 @@ pub service Io {
             let run = || {
                 let mine = given.load()
                 let outcome = try body(move mine)
+                if outcome is Err(_) { note(slot.address(), true) }
                 if outcome is Err(_) && slot.peek() is None {
                     slot.store(outcome.err())
                     cancel_group(g)
@@ -1932,6 +1986,7 @@ impl<E> Tasks<E> {
                 int_to_ptr<usize>(fiber_at(current()).peek().outcome).add(3).load()
             )
             let outcome = try mine()
+            if outcome is Err(_) { note(shared.peek().problem.address(), true) }
             if outcome.err() is Some(e) && shared.peek().problem.peek() is None {
                 shared.peek().problem.store(Some(move e))
                 cancel_group(shared.peek().group)
@@ -2744,4 +2799,74 @@ test "the turns of a task that nobody interrupts are not counted" {
     let one = Channel<bool>.new(1)
     Io.both(|| for _ in 0..100 { one.send(true)? }, || for _ in 0..100 { one.receive()? })?
     Io.both(|| Io.yield()?, || for _ in 0..100 { Io.yield()? })?
+}
+
+test "all orders of two that send and two that receive" {
+    orders.every_order(|| {
+        provide Io = TaskIo.new()
+        let c = Channel<i32>.new(1)
+        let sum = Atomic.new(0)
+        Io.scope(|mut t| {
+            for i in 1..=2 {
+                t.spawn(|| {
+                    Io.yield()?
+                    c.send(i)?
+                })
+            }
+            for _ in 0..2 {
+                t.spawn(|| {
+                    Io.yield()?
+                    if c.receive()? is Some(x) { sum.add(x) }
+                })
+            }
+        })?
+        expect sum.load() == 3
+    })
+}
+
+test "all orders of a channel that closes loses nothing" {
+    orders.every_order(|| {
+        provide Io = TaskIo.new()
+        let c = Channel<i32>.new(1)
+        let sent = Atomic.new(0)
+        let got = Atomic.new(0)
+        Io.scope(|mut t| {
+            t.spawn(|| {
+                Io.yield()?
+                for _ in 0..2 { if try c.send(1) is Ok(_) { sent.add(1) } }
+            })
+            t.spawn(|| {
+                Io.yield()?
+                while c.receive()? is Some(x) { got.add(x) }
+            })
+            Io.yield()?
+            c.close()
+        })?
+        expect sent.load() == got.load()
+    })
+}
+
+test "all orders of a sender that is cancelled" {
+    orders.every_order(|| {
+        provide Io = TaskIo.new()
+        let c = Channel<i32>.new(1)
+        let sent = Atomic.new(0)
+        let got = Atomic.new(0)
+        Io.scope(|mut t| {
+            t.spawn(|| {
+                Io.race(
+                    || {
+                        for _ in 0..3 { if try c.send(1) is Ok(_) { sent.add(1) } }
+                    },
+                    || { Io.yield()? }
+                )?
+                c.close()
+            })
+            t.spawn(|| {
+                Io.yield()?
+                while c.receive()? is Some(x) { got.add(x) }
+            })
+        })?
+        expect sent.load() == got.load()
+    })
 }

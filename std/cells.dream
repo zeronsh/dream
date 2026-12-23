@@ -4,7 +4,9 @@ use std.crew.Slip
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_xchg, int_to_ptr
 }
+use std.orders
 use std.rt.{map_memory, unmap_memory}
+use std.thread.threads
 
 const BLOCK_BYTES: usize = 4096
 const CELL_BYTES: usize = 64
@@ -139,4 +141,20 @@ test "a cell that was left is used again once the other side gives it up" {
     for _ in 0..BLOCK_BYTES / CELL_BYTES { if take_cell(list, 0, 0) == a { seen = true } }
     expect seen && cell_at(a).address() == a
     close_cells(first)
+}
+
+test "all orders in which a loop ends and others give up what it left" {
+    orders.every_order(|| {
+        var first = 0usize
+        let list = addr_of_mut(mut first)
+        let (a, b) = (take_cell(list, 0, 0), take_cell(list, 0, 0))
+        let block = block_of(a)
+        addr_of(block.place().left).store(2)
+        threads(|t| {
+            t.start(|| give_up(a))
+            t.start(|| give_up(b))
+            for _ in 0..BLOCK_BYTES / CELL_BYTES - 2 { take_cell(list, 0, 0) }
+            close_cells(first)
+        })
+    })
 }
