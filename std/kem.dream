@@ -1,0 +1,451 @@
+use std.keccak.{permute, sha3_256, sha3_512, shake128, shake256, word_from}
+use std.modular.mask_of
+use std.option.Option
+use std.seal.is_equal_in_constant_time
+
+const Q: i32 = 3329
+const Q_INVERSE: i32 = -3327
+const N: usize = 256
+const K: usize = 3
+const POLY: usize = 384
+const VECTOR: usize = K * POLY
+
+@internal
+pub const PUBLIC: usize = VECTOR + 32
+
+@internal
+pub const SEALED: usize = K * 320 + 128
+
+type Poly = [i16; 256]
+type PolyVec = [Poly; 3]
+type Sixteen = Simd<i16, 16>
+
+const ZETAS: [i16; 128] = roots()
+
+fn roots() -> [i16; 128] {
+    var all = [0i16; 128]
+    for i in 0..128u32 {
+        let power = (i as u8).reverse_bits() >> 1
+        var x = 65536 % Q
+        for _ in 0..power { x = x * 17 % Q }
+        all[i as usize] = if x > Q / 2 { (x - Q) as i16 } else { x as i16 }
+    }
+    all
+}
+
+@inline
+fn reduced(a: i32) -> i16 {
+    let t = (a *% Q_INVERSE) as i16 as i32
+    ((a - t * Q) >> 16) as i16
+}
+
+@inline
+fn product(a: i16, b: i16) -> i16 { reduced(a as i32 * b as i32) }
+
+@inline
+fn near(a: i16) -> i16 {
+    let t = (20159 * a as i32 + (1 << 25)) >> 26
+    (a as i32 - t * Q) as i16
+}
+
+@inline
+fn products(a: Sixteen, b: Sixteen) -> Sixteen {
+    let low = a * b * Sixteen.splat(Q_INVERSE as i16)
+    a.mul_high(b) - low.mul_high(Sixteen.splat(Q as i16))
+}
+
+@inline
+fn nears(a: Sixteen) -> Sixteen {
+    let t = (a.mul_high(Sixteen.splat(20159)) + Sixteen.splat(1 << 9)) >> 10
+    a - t * Sixteen.splat(Q as i16)
+}
+
+fn tidy(mut p: Poly) {
+    for i in 0..N / 16 {
+        let from = i * 16
+        nears(Sixteen.load(p[from..from + 16])).store(mut p[from..from + 16])
+    }
+}
+
+@noinline
+fn forward(mut p: Poly) {
+    var (k, len) = (1usize, 128usize)
+    while len >= 16 {
+        for block in 0..128 / len {
+            let start = block * 2 * len
+            let zeta = Sixteen.splat(ZETAS[k])
+            k += 1
+            for i in 0..len / 16 {
+                let (x, y) = (start + i * 16, start + len + i * 16)
+                let (a, b) = (Sixteen.load(p[x..x + 16]), Sixteen.load(p[y..y + 16]))
+                let t = products(zeta, b)
+                (a - t).store(mut p[y..y + 16])
+                (a + t).store(mut p[x..x + 16])
+            }
+        }
+        len /= 2
+    }
+    while len >= 2 {
+        for block in 0..128 / len {
+            let start = block * 2 * len
+            let zeta = ZETAS[k]
+            k += 1
+            for j in start..start + len {
+                let t = product(zeta, p[j + len])
+                p[j + len] = p[j] - t
+                p[j] += t
+            }
+        }
+        len /= 2
+    }
+    tidy(mut p)
+}
+
+@noinline
+fn back(mut p: Poly) {
+    var (k, len) = (127usize, 2usize)
+    while len < 16 {
+        for block in 0..128 / len {
+            let start = block * 2 * len
+            let zeta = ZETAS[k]
+            k -= 1
+            for j in start..start + len {
+                let t = p[j]
+                p[j] = near(t + p[j + len])
+                p[j + len] = product(zeta, p[j + len] - t)
+            }
+        }
+        len *= 2
+    }
+    while len <= 128 {
+        for block in 0..128 / len {
+            let start = block * 2 * len
+            let zeta = Sixteen.splat(ZETAS[k])
+            k -= 1
+            for i in 0..len / 16 {
+                let (x, y) = (start + i * 16, start + len + i * 16)
+                let (a, b) = (Sixteen.load(p[x..x + 16]), Sixteen.load(p[y..y + 16]))
+                nears(a + b).store(mut p[x..x + 16])
+                products(zeta, b - a).store(mut p[y..y + 16])
+            }
+        }
+        len *= 2
+    }
+    for i in 0..N / 16 {
+        let from = i * 16
+        products(Sixteen.load(p[from..from + 16]), Sixteen.splat(1441))
+            .store(mut p[from..from + 16])
+    }
+}
+
+@noinline
+fn add_product(mut sum: Poly, a: Poly, b: Poly) {
+    for i in 0..64usize {
+        let zeta = ZETAS[64 + i]
+        for half in 0..2usize {
+            let at = i * 4 + half * 2
+            let (a0, a1, b0, b1) = (a[at], a[at + 1], b[at], b[at + 1])
+            let turned = product(product(a1, b1), if half == 0 { zeta } else { -zeta })
+            sum[at] += turned + product(a0, b0)
+            sum[at + 1] += product(a0, b1) + product(a1, b0)
+        }
+    }
+}
+
+fn sum_of_products(a: PolyVec, b: PolyVec) -> Poly {
+    var sum: Poly = [0; N]
+    for i in 0..K { add_product(mut sum, a[i], b[i]) }
+    tidy(mut sum)
+    sum
+}
+
+fn add(mut a: Poly, b: Poly) { for i in 0..N { a[i] += b[i] } }
+
+fn positive(x: i16) -> u32 { (x as i32 + (x as i32 >> 15 & Q)) as u32 }
+
+fn put_poly(p: Poly, mut into: [u8])
+    requires into.len == POLY
+{
+    for i in 0..N / 2 {
+        let (a, b) = (positive(p[i * 2]), positive(p[i * 2 + 1]))
+        into[i * 3] = a as u8
+        into[i * 3 + 1] = (a >> 8 | b << 4) as u8
+        into[i * 3 + 2] = (b >> 4) as u8
+    }
+}
+
+fn poly_from(bytes: [u8]) -> Poly
+    requires bytes.len == POLY
+{
+    var p: Poly = [0; N]
+    for i in 0..N / 2 {
+        let (x, y, z) = (bytes[i * 3] as i16, bytes[i * 3 + 1] as i16, bytes[i * 3 + 2] as i16)
+        p[i * 2] = x | (y & 15) << 8
+        p[i * 2 + 1] = y >> 4 | z << 4
+    }
+    p
+}
+
+fn small_from(bytes: [u8; 128]) -> Poly {
+    var p: Poly = [0; N]
+    for i in 0..128usize {
+        let pairs = (bytes[i] & 0x55) + (bytes[i] >> 1 & 0x55)
+        p[i * 2] = (pairs & 3) as i16 - (pairs >> 2 & 3) as i16
+        p[i * 2 + 1] = (pairs >> 4 & 3) as i16 - (pairs >> 6) as i16
+    }
+    p
+}
+
+type Four = Simd<u64, 4>
+
+fn four_sponges(seed: [u8; 32], marks: [u64; 4], rate: usize) -> [Four; 25]
+    requires rate <= 168 && rate >= 48
+{
+    var state = [Four.splat(0); 25]
+    for i in 0..4usize { state[i] = Four.splat(word_from(seed[i * 8..i * 8 + 8])) }
+    state[4] = Four.load(marks)
+    state[rate / 8 - 1] = Four.splat(1 << 63)
+    state
+}
+
+@noinline
+fn four_small(seed: [u8; 32], first: u8) -> [Poly; 4] {
+    var marks = [0u64; 4]
+    for i in 0..4usize { marks[i] = first as u64 + i as u64 | 0x1f << 8 }
+    var state = four_sponges(seed, marks, 136)
+    permute(mut state)
+    var all = [[0i16; 256]; 4]
+    for i in 0..4usize {
+        var bytes = [0u8; 128]
+        for k in 0..16usize { bytes[k * 8..k * 8 + 8].copy_from(state[k].lane(i).to_le_bytes()) }
+        all[i] = small_from(bytes)
+    }
+    all
+}
+
+fn accept(bytes: [u8], mut p: Poly, mut have: usize) {
+    for triple in bytes.chunks(3) {
+        if triple.len < 3 { return }
+        let first = triple[0] as i16 | (triple[1] as i16 & 15) << 8
+        let second = triple[1] as i16 >> 4 | (triple[2] as i16) << 4
+        if have < N && first < Q as i16 {
+            p[have] = first
+            have += 1
+        }
+        if have < N && second < Q as i16 {
+            p[have] = second
+            have += 1
+        }
+    }
+}
+
+const FOUR_AT_ONCE: usize = 4
+
+@noinline
+fn four_random(seed: [u8; 32], places: [[u8; 2]; 4]) -> [Poly; 4] {
+    var marks = [0u64; 4]
+    for i in 0..4usize { marks[i] = places[i][0] as u64 | (places[i][1] as u64) << 8 | 0x1f << 16 }
+    var state = four_sponges(seed, marks, 168)
+    var all = [[0i16; 256]; 4]
+    var have = [0usize; 4]
+    loop {
+        permute(mut state)
+        for i in 0..4usize {
+            var bytes = [0u8; 168]
+            for k in 0..21usize {
+                bytes[k * 8..k * 8 + 8].copy_from(state[k].lane(i).to_le_bytes())
+            }
+            accept(bytes, mut all[i], mut have[i])
+        }
+        if have[0] == N && have[1] == N && have[2] == N && have[3] == N { return all }
+    }
+}
+
+fn one_random(seed: [u8; 32], place: [u8; 2]) -> Poly {
+    var sponge = shake128([seed, place])
+    var p: Poly = [0; N]
+    var have = 0usize
+    while have < N {
+        var bytes = [0u8; 168]
+        sponge.take(mut bytes)
+        accept(bytes, mut p, mut have)
+    }
+    p
+}
+
+fn matrix(seed: [u8; 32], turned: bool) -> [PolyVec; 3] {
+    var all = [[[0i16; 256]; 3]; 3]
+    let place = |i: usize| {
+        let (row, column) = ((i / 3) as u8, (i % 3) as u8)
+        if turned { [row, column] } else { [column, row] }
+    }
+    for half in 0..2usize {
+        let from = half * FOUR_AT_ONCE
+        let made =
+            four_random(seed, [place(from), place(from + 1), place(from + 2), place(from + 3)])
+        for i in 0..FOUR_AT_ONCE { all[(from + i) / 3][(from + i) % 3] = made[i] }
+    }
+    all[2][2] = one_random(seed, place(8))
+    all
+}
+
+@internal
+pub struct KemSecret {
+    seed: [u8; 64]
+    secret: PolyVec
+    public: [u8; 1184]
+}
+
+fn second_half(whole: [u8; 64]) -> [u8; 32] {
+    var half = [0u8; 32]
+    half.copy_from(whole[32..])
+    half
+}
+
+fn hash_of(public: [u8]) -> [u8; 32] { sha3_256([public]) }
+
+impl KemSecret {
+    @internal
+    pub fn new(seed: [u8; 64]) -> KemSecret {
+        let whole = sha3_512([seed[..32], [K as u8]])
+        var rho = [0u8; 32]
+        rho.copy_from(whole[..32])
+        let sigma = second_half(whole)
+        let a = matrix(rho, false)
+        var made = KemSecret { seed, secret: [[0; N]; K], public: [0; PUBLIC] }
+        let (low, high) = (four_small(sigma, 0), four_small(sigma, 4))
+        for i in 0..K {
+            made.secret[i] = low[i]
+            forward(mut made.secret[i])
+        }
+        for i in 0..K {
+            var t = sum_of_products(a[i], made.secret)
+            for k in 0..N { t[k] = product(t[k], 1353) }
+            var error = if i == 0 { low[3] } else { high[i - 1] }
+            forward(mut error)
+            add(mut t, error)
+            tidy(mut t)
+            put_poly(t, mut made.public[i * POLY..(i + 1) * POLY])
+        }
+        made.public[VECTOR..].copy_from(rho)
+        made
+    }
+    @internal
+    pub fn open(self, sealed: [u8]) -> Option<[u8; 32]> {
+        if sealed.len != SEALED { return None }
+        var u: PolyVec = [[0; N]; K]
+        for i in 0..K {
+            for k in 0..N / 4 {
+                let from = i * 320 + k * 5
+                let b = sealed[from..from + 5]
+                let word = b[0] as u64 |
+                    (b[1] as u64) << 8 |
+                    (b[2] as u64) << 16 |
+                    (b[3] as u64) << 24 |
+                    (b[4] as u64) << 32
+                for j in 0..4usize {
+                    let x = (word >> (j * 10) as u32 & 1023) as i32
+                    u[i][k * 4 + j] = ((x * Q + 512) >> 10) as i16
+                }
+            }
+            forward(mut u[i])
+        }
+        var held = sum_of_products(self.secret, u)
+        back(mut held)
+        var message = [0u8; 32]
+        for i in 0..N {
+            let half = sealed[K * 320 + i / 2] >> (i % 2 * 4) as u32 & 15
+            let x = near((((half as i32 * Q + 8) >> 4) - held[i] as i32) as i16)
+            let bit = (((positive(x) << 1) + 1665) *% 80635) >> 28 & 1
+            message[i / 8] |= (bit << (i % 8) as u32) as u8
+        }
+        let whole = sha3_512([message, hash_of(self.public)])
+        var again = [0u8; SEALED]
+        encrypt(self.public, message, second_half(whole), mut again)
+        var other = [0u8; 32]
+        shake256([self.seed[32..], sealed], mut other)
+        let keep = mask_of(is_equal_in_constant_time(again, sealed) as u64) as u8
+        var key = [0u8; 32]
+        for i in 0..32usize { key[i] = other[i] ^ keep & (other[i] ^ whole[i]) }
+        Some(key)
+    }
+}
+
+fn encrypt(public: [u8; 1184], message: [u8; 32], coins: [u8; 32], mut into: [u8; 1088]) {
+    var rho = [0u8; 32]
+    rho.copy_from(public[VECTOR..])
+    let a = matrix(rho, true)
+    let (low, high) = (four_small(coins, 0), four_small(coins, 4))
+    var y: PolyVec = [[0; N]; K]
+    for i in 0..K {
+        y[i] = low[i]
+        forward(mut y[i])
+    }
+    for i in 0..K {
+        var u = sum_of_products(a[i], y)
+        back(mut u)
+        add(mut u, if i == 0 { low[3] } else { high[i - 1] })
+        tidy(mut u)
+        for k in 0..N / 4 {
+            var word = 0u64
+            for j in 0..4usize {
+                let x = (positive(u[k * 4 + j]) as u64) << 10
+                word |= (((x + 1665) * 1290167) >> 32 & 1023) << (j * 10) as u32
+            }
+            for j in 0..5usize { into[i * 320 + k * 5 + j] = (word >> (j * 8) as u32) as u8 }
+        }
+    }
+    var t: PolyVec = [[0; N]; K]
+    for i in 0..K { t[i] = poly_from(public[i * POLY..(i + 1) * POLY]) }
+    var v = sum_of_products(t, y)
+    back(mut v)
+    add(mut v, high[2])
+    for i in 0..N {
+        let bit = mask_of((message[i / 8] >> (i % 8) as u32 & 1) as u64) as i16
+        v[i] += bit & 1665
+    }
+    tidy(mut v)
+    for i in 0..N / 2 {
+        var pair = 0u32
+        for j in 0..2usize {
+            let x = (((positive(v[i * 2 + j]) << 4) + 1665) *% 80635) >> 28 & 15
+            pair |= x << (j * 4) as u32
+        }
+        into[K * 320 + i] = pair as u8
+    }
+}
+
+@internal
+pub fn seal_with(public: [u8], coins: [u8; 32]) -> Option<([u8; 1088], [u8; 32])> {
+    if public.len != PUBLIC { return None }
+    var held = [0u8; PUBLIC]
+    held.copy_from(public)
+    for i in 0..K {
+        for x in poly_from(held[i * POLY..(i + 1) * POLY]) { if x >= Q as i16 { return None } }
+    }
+    let whole = sha3_512([coins, hash_of(held)])
+    var (sealed, key) = ([0u8; SEALED], [0u8; 32])
+    encrypt(held, coins, second_half(whole), mut sealed)
+    key.copy_from(whole[..32])
+    Some((sealed, key))
+}
+
+test "both sides find the same key" {
+    for round in 0..20u8 {
+        var (seed, coins) = ([round; 64], [round *% 77 +% 1; 32])
+        shake256([[round]], mut seed)
+        let secret = KemSecret.new(seed)
+        let (sealed, key) = seal_with(secret.public, coins).unwrap()
+        expect secret.open(sealed) == Some(key)
+        var other = sealed
+        other[round as usize * 50] ^= 1
+        let wrong = secret.open(other).unwrap()
+        expect wrong != key && secret.open(other) == Some(wrong)
+    }
+    let secret = KemSecret.new([1; 64])
+    expect secret.open([1u8, 2]) is None && seal_with([], [0; 32]) is None
+    var public = secret.public
+    public[0] = 0xff
+    public[1] |= 0x0f
+    expect seal_with(public, [0; 32]) is None
+}

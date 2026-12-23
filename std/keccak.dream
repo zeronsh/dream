@@ -1,0 +1,260 @@
+use std.checksum.to_hex
+
+@internal
+pub trait Lane: Copy {
+    fn both(self, other: Self) -> Self
+    fn mixed(self, next: Self, last: Self) -> Self
+    fn turned(self, by: u32) -> Self
+    fn with(self, bits: u64) -> Self
+}
+
+impl Lane for u64 {
+    @inline
+    fn both(self, other: u64) -> u64 { self ^ other }
+    @inline
+    fn mixed(self, next: u64, last: u64) -> u64 { self ^ ~next & last }
+    @inline
+    fn turned(self, by: u32) -> u64 { self.rotate_left(by) }
+    @inline
+    fn with(self, bits: u64) -> u64 { self ^ bits }
+}
+
+impl Lane for Simd<u64, 4> {
+    @inline
+    fn both(self, other: Simd<u64, 4>) -> Simd<u64, 4> { self ^ other }
+    @inline
+    fn mixed(self, next: Simd<u64, 4>, last: Simd<u64, 4>) -> Simd<u64, 4> {
+        self ^ last.and_not(next)
+    }
+    @inline
+    fn turned(self, by: u32) -> Simd<u64, 4> { self << by | self >> 64 - by }
+    @inline
+    fn with(self, bits: u64) -> Simd<u64, 4> { self ^ Simd.splat(bits) }
+}
+
+const ROUNDS: [u64; 24] = round_constants()
+
+fn round_constants() -> [u64; 24] {
+    var (all, bits) = ([0u64; 24], 1u32)
+    for i in 0..24usize {
+        for j in 0..7u32 {
+            if bits & 1 == 1 { all[i] ^= 1 << (1u32 << j) - 1 }
+            bits = if bits & 0x80 != 0 { bits << 1 ^ 0x171 } else { bits << 1 }
+        }
+    }
+    all
+}
+
+@internal
+pub fn permute<T: Lane>(mut s: [T; 25]) {
+    var [a0, a1, a2, a3, a4, b0, b1, b2, b3, b4, c0, c1, c2, c3, c4, d0, d1, d2, d3, d4, e0, e1, e2, e3, e4] =
+        s
+    for constant in ROUNDS {
+        let x0 = a0.both(b0).both(c0).both(d0).both(e0)
+        let x1 = a1.both(b1).both(c1).both(d1).both(e1)
+        let x2 = a2.both(b2).both(c2).both(d2).both(e2)
+        let x3 = a3.both(b3).both(c3).both(d3).both(e3)
+        let x4 = a4.both(b4).both(c4).both(d4).both(e4)
+        let y0 = x4.both(x1.turned(1))
+        let y1 = x0.both(x2.turned(1))
+        let y2 = x1.both(x3.turned(1))
+        let y3 = x2.both(x4.turned(1))
+        let y4 = x3.both(x0.turned(1))
+        let (p0, p1, p2, p3, p4) = (
+            a0.both(y0),
+            b1.both(y1).turned(44),
+            c2.both(y2).turned(43),
+            d3.both(y3).turned(21),
+            e4.both(y4).turned(14)
+        )
+        let (q0, q1, q2, q3, q4) = (
+            a3.both(y3).turned(28),
+            b4.both(y4).turned(20),
+            c0.both(y0).turned(3),
+            d1.both(y1).turned(45),
+            e2.both(y2).turned(61)
+        )
+        let (r0, r1, r2, r3, r4) = (
+            a1.both(y1).turned(1),
+            b2.both(y2).turned(6),
+            c3.both(y3).turned(25),
+            d4.both(y4).turned(8),
+            e0.both(y0).turned(18)
+        )
+        let (t0, t1, t2, t3, t4) = (
+            a4.both(y4).turned(27),
+            b0.both(y0).turned(36),
+            c1.both(y1).turned(10),
+            d2.both(y2).turned(15),
+            e3.both(y3).turned(56)
+        )
+        let (u0, u1, u2, u3, u4) = (
+            a2.both(y2).turned(62),
+            b3.both(y3).turned(55),
+            c4.both(y4).turned(39),
+            d0.both(y0).turned(41),
+            e1.both(y1).turned(2)
+        )
+        a0 = p0.mixed(p1, p2).with(constant)
+        a1 = p1.mixed(p2, p3)
+        a2 = p2.mixed(p3, p4)
+        a3 = p3.mixed(p4, p0)
+        a4 = p4.mixed(p0, p1)
+        b0 = q0.mixed(q1, q2)
+        b1 = q1.mixed(q2, q3)
+        b2 = q2.mixed(q3, q4)
+        b3 = q3.mixed(q4, q0)
+        b4 = q4.mixed(q0, q1)
+        c0 = r0.mixed(r1, r2)
+        c1 = r1.mixed(r2, r3)
+        c2 = r2.mixed(r3, r4)
+        c3 = r3.mixed(r4, r0)
+        c4 = r4.mixed(r0, r1)
+        d0 = t0.mixed(t1, t2)
+        d1 = t1.mixed(t2, t3)
+        d2 = t2.mixed(t3, t4)
+        d3 = t3.mixed(t4, t0)
+        d4 = t4.mixed(t0, t1)
+        e0 = u0.mixed(u1, u2)
+        e1 = u1.mixed(u2, u3)
+        e2 = u2.mixed(u3, u4)
+        e3 = u3.mixed(u4, u0)
+        e4 = u4.mixed(u0, u1)
+    }
+    s = [
+        a0, a1, a2, a3, a4, b0, b1, b2, b3, b4, c0, c1, c2, c3, c4, d0, d1, d2, d3, d4, e0, e1, e2,
+        e3, e4
+    ]
+}
+
+@internal
+@inline
+pub fn word_from(bytes: [u8]) -> u64
+    requires bytes.len >= 8
+{
+    var word = [0u8; 8]
+    word.copy_from(bytes[..8])
+    u64.from_le_bytes(word)
+}
+
+@internal
+pub struct Sponge {
+    state: [u64; 25]
+    rate: usize
+    at: usize
+    invariant rate <= 168 && at <= rate && rate >= 8 && rate % 8 == 0
+}
+
+const SHA3: u8 = 0x06
+const SHAKE: u8 = 0x1f
+
+impl Sponge {
+    fn new(rate: usize) -> Sponge
+        requires rate <= 168 && rate >= 8 && rate % 8 == 0
+    {
+        Sponge { state: [0; 25], rate, at: 0 }
+    }
+    pub fn add(mut self, bytes: [u8]) {
+        var done = 0usize
+        while self.at % 8 == 0 && bytes.len - done >= 8 {
+            if self.at == self.rate {
+                permute(mut self.state)
+                self.at = 0
+            }
+            self.state[self.at / 8] ^= word_from(bytes[done..done + 8])
+            self.at += 8
+            done += 8
+        }
+        for byte in bytes[done..] {
+            if self.at == self.rate {
+                permute(mut self.state)
+                self.at = 0
+            }
+            self.state[self.at / 8] ^= (byte as u64) << (self.at % 8 * 8) as u32
+            self.at += 1
+        }
+    }
+    fn end(mut self, mark: u8) {
+        if self.at == self.rate {
+            permute(mut self.state)
+            self.at = 0
+        }
+        self.state[self.at / 8] ^= (mark as u64) << (self.at % 8 * 8) as u32
+        self.state[(self.rate - 1) / 8] ^= 0x80 << ((self.rate - 1) % 8 * 8) as u32
+        self.at = self.rate
+    }
+    pub fn take(mut self, mut into: [u8]) {
+        var done = 0usize
+        while self.at % 8 == 0 && into.len - done >= 8 {
+            if self.at == self.rate {
+                permute(mut self.state)
+                self.at = 0
+            }
+            into[done..done + 8].copy_from(self.state[self.at / 8].to_le_bytes())
+            self.at += 8
+            done += 8
+        }
+        for i in done..into.len {
+            if self.at == self.rate {
+                permute(mut self.state)
+                self.at = 0
+            }
+            into[i] = (self.state[self.at / 8] >> (self.at % 8 * 8) as u32) as u8
+            self.at += 1
+        }
+    }
+}
+
+fn digest(rate: usize, mark: u8, parts: [[u8]], mut into: [u8])
+    requires rate <= 168 && rate >= 8 && rate % 8 == 0
+{
+    var sponge = Sponge.new(rate)
+    for part in parts { sponge.add(part) }
+    sponge.end(mark)
+    sponge.take(mut into)
+}
+
+@internal
+pub fn sha3_256(parts: [[u8]]) -> [u8; 32] {
+    var out = [0u8; 32]
+    digest(136, SHA3, parts, mut out)
+    out
+}
+
+@internal
+pub fn sha3_512(parts: [[u8]]) -> [u8; 64] {
+    var out = [0u8; 64]
+    digest(72, SHA3, parts, mut out)
+    out
+}
+
+@internal
+pub fn shake256(parts: [[u8]], mut into: [u8]) { digest(136, SHAKE, parts, mut into) }
+
+@internal
+pub fn shake128(parts: [[u8]]) -> Sponge {
+    var sponge = Sponge.new(168)
+    for part in parts { sponge.add(part) }
+    sponge.end(SHAKE)
+    sponge
+}
+
+test "published digests" {
+    let long = [0xa3u8; 200]
+    expect to_hex(sha3_256([])) ==
+        "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
+    expect to_hex(sha3_512([b"ab", b"c"])) ==
+        "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0"
+    expect to_hex(sha3_256([long])) ==
+        "79f38adec5c20307a98ef76e8324afbfd46cfd81b22e3973c65fa1bd9de31787"
+    for size in [135usize, 136, 137] {
+        expect sha3_256([long[..size]]) == sha3_256([long[..7], long[7..size]])
+    }
+    var out = [0u8; 300]
+    shake256([long], mut out)
+    expect to_hex(out[268..]) == "a5e4fa0514ae974d8c2648513b5db494cea847156d277ad0e141c24c7839064c"
+    var sponge = shake128([long[..168]])
+    sponge.take(mut out[..100])
+    sponge.take(mut out[100..])
+    expect to_hex(out[268..]) == "4a70d69ea978592c6bd003e3a4175021d95c5935e91367679c76921f6fa4d8d1"
+}
