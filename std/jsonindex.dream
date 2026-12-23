@@ -1,0 +1,687 @@
+use std.intrinsics.{ctz, popcnt, simd_shuffle_bytes}
+use std.room.Space
+
+type Half = Simd<u8, 32>
+type Words = Simd<u64, 4>
+
+pub const DEEPEST: usize = 512
+pub const BLOCKS: usize = 64
+const LANES: usize = 4
+pub const LINKS: usize = 1024
+const ODD: u64 = 0xaaaa_aaaa_aaaa_aaaa
+
+const CONTROL: u8 = 128
+const OPEN: u8 = 64
+const CLOSE: u8 = 32
+const COMMA: u8 = 16
+const COLON: u8 = 8
+const DIGIT: u8 = 4
+const ZERO: u8 = 2
+
+comptime fn kinds_by_low() -> [u8; 32] {
+    var t = [CONTROL; 32]
+    for k in [0usize, 16] {
+        t[k + 0xb] |= OPEN
+        t[k + 0xd] |= CLOSE
+        t[k + 0xc] |= COMMA
+        t[k + 0xa] |= COLON
+        t[k] |= ZERO
+        for d in 0..10usize { t[k + d] |= DIGIT }
+    }
+    t
+}
+
+comptime fn kinds_by_high() -> [u8; 32] {
+    var t = [0u8; 32]
+    for k in [0usize, 16] {
+        t[k] = CONTROL
+        t[k + 1] = CONTROL
+        t[k + 2] = COMMA
+        t[k + 3] = COLON | DIGIT | ZERO
+        t[k + 5] = OPEN | CLOSE
+        t[k + 7] = OPEN | CLOSE
+    }
+    t
+}
+
+comptime fn blank_by_low() -> [u8; 32] {
+    var t = [0u8; 32]
+    for k in [0usize, 16] {
+        for i in 0..16usize { t[k + i] = 0xff }
+        for b in " \t\n\r".bytes() { t[k + (b & 15) as usize] = b }
+    }
+    t
+}
+
+comptime fn escapes_by_low() -> [u8; 32] {
+    var t = [0u8; 32]
+    for b in "\"/\\bfnrtu".bytes() {
+        for k in [0usize, 16] { t[k + (b & 15) as usize] |= 1 << (b >> 4) }
+    }
+    t
+}
+
+comptime fn escapes_by_high() -> [u8; 32] {
+    var t = [0u8; 32]
+    for k in [0usize, 16] {
+        for i in 0..8usize { t[k + i] = 1 << i as u8 }
+    }
+    t
+}
+
+const KINDS_BY_LOW: [u8; 32] = comptime kinds_by_low()
+const KINDS_BY_HIGH: [u8; 32] = comptime kinds_by_high()
+const BLANK_BY_LOW: [u8; 32] = comptime blank_by_low()
+const ESCAPES_BY_LOW: [u8; 32] = comptime escapes_by_low()
+const ESCAPES_BY_HIGH: [u8; 32] = comptime escapes_by_high()
+const BIT_OF_LANE: [u64; 4] = [1, 2, 4, 8]
+
+struct Table<T, const N: usize> { held: Space<T, N> }
+
+impl<T: Copy, const N: usize> Table<T, N> {
+    @inline
+    fn new() -> Table<T, N> { Table { held: Space.new() } }
+    @inline
+    fn get(self, i: usize) -> T
+        requires i < N
+    {
+        self.held.filled(N)[i]
+    }
+    @inline
+    fn set(mut self, i: usize, x: T)
+        requires i < N
+    {
+        change(mut self.held.spare(), i, x)
+    }
+}
+
+@inline
+fn change<T: Copy>(mut all: [T], i: usize, x: T)
+    requires i < all.len
+{
+    all[i] = x
+}
+
+@inline
+fn lay(mut all: [u64], at: usize, x: Words)
+    requires at <= all.len && all.len - at >= LANES
+{
+    x.store(mut all[at..at + LANES])
+}
+
+type Row = Table<u64, BLOCKS>
+
+struct Masks {
+    quotes: Row = Table.new()
+    blank: Row = Table.new()
+    control: Row = Table.new()
+    open: Row = Table.new()
+    close: Row = Table.new()
+    comma: Row = Table.new()
+    colon: Row = Table.new()
+    digit: Row = Table.new()
+    zero: Row = Table.new()
+    inside: Row = Table.new()
+    begun: Row = Table.new()
+    plain: Row = Table.new()
+    expected: Row = Table.new()
+    objects: Row = Table.new()
+}
+
+pub struct Index {
+    tokens: Row = Table.new()
+    slashes: Row = Table.new()
+    brackets: Row = Table.new()
+    ranks: Table<u16, BLOCKS> = Table.new()
+    links: Table<u16, LINKS> = Table.new()
+    fallen: Table<u16, DEEPEST> = Table.new()
+    stack: Table<u16, DEEPEST> = Table.new()
+    pub from: usize = 0
+    pub next: usize = 0
+    pub blocks: usize = 0
+    pub ended: bool = false
+    pub wrong: bool = false
+    depth: usize = 0
+    floor: usize = 0
+    entered: usize = 0
+    done: bool = false
+    escape: u64 = 0
+    unicode: u64 = 0
+    low_half: usize = usize.MAX
+    word: u64 = 0
+    word_ended: u64 = 0
+    digit: u64 = 0
+    pending: u64 = 0
+    inside: u64 = 0
+    expected: u64 = 0
+    named: u64 = 0
+    last_plain: u64 = 0
+    last_source: u64 = 1 << 63
+    last_name: u64 = 0
+    last_zero: u64 = 0
+}
+
+@inline
+fn both(a: Half, b: Half) -> u64 { a.mask() as u64 | (b.mask() as u64) << 32 }
+
+@inline
+fn words(row: Row, at: usize) -> Words
+    requires at <= BLOCKS - LANES
+{
+    Simd.load(row.held.filled(BLOCKS)[at..at + LANES])
+}
+
+@inline
+fn keep(mut row: Row, at: usize, x: Words)
+    requires at <= BLOCKS - LANES
+{
+    lay(mut row.held.spare(), at, x)
+}
+
+@inline
+fn put(mut row: Row, k: usize, a: Half, b: Half)
+    requires k < BLOCKS
+{
+    row.set(k, both(a, b))
+}
+
+@inline
+fn spread(bits: u64) -> Words {
+    let one: Words = Simd.load(BIT_OF_LANE)
+    let all: Words = Simd.splat(bits)
+    (all & one).lanes_eq(one)
+}
+
+@inline
+fn moved(last: Words, x: Words) -> Words { x << 1 | last.slide(x, LANES - 1) >> 63 }
+
+@inline
+fn top(x: Words) -> u64 { x.view_as<f64, LANES>().mask() as u64 }
+
+@inline
+fn after(from: Words, passed: Words, mut carry: u64) -> Words {
+    let sum = from + passed
+    let over = top(passed & ~sum)
+    let full = top(sum.lanes_eq(Simd.splat(u64.MAX)))
+    let all = (over << 1 | carry) + full
+    carry = all >> LANES & 1
+    (sum - spread(all ^ full)) & ~passed
+}
+
+@inline
+fn some(x: Words) -> bool { top(x.lanes_eq(Simd.splat(0))) != (1 << LANES) - 1 }
+
+@inline
+fn last_lane(x: u64) -> Words { Simd.splat(x) }
+
+impl Index {
+    @noinline
+    pub fn fill(mut self, b: [u8]) {
+        let from = min(self.next, b.len)
+        let full = min(BLOCKS, (b.len - from) / 64)
+        let end = from + full * 64
+        self.from = from
+        self.next = end
+        var m = Masks {}
+        var tail = [b' '; 64]
+        var slashes = self.classify(mut m, b[from..end], 0)
+        var blocks = full
+        if full < BLOCKS && b.len - end < 64 {
+            tail[..b.len - end].copy_from(b[end..])
+            slashes |= self.classify(mut m, tail, full)
+            blocks += 1
+            self.next = b.len
+            self.ended = true
+        }
+        self.blocks = blocks
+        blocks = min(BLOCKS, (blocks + LANES - 1) & ~(LANES - 1))
+        for k in self.blocks..blocks { clear(mut m, k) }
+        self.wrong = !self.judge(mut m, b, tail, full, blocks, slashes)
+    }
+
+    @inline
+    fn judge(
+        mut self,
+        mut m: Masks,
+        b: [u8],
+        tail: [u8; 64],
+        full: usize,
+        blocks: usize,
+        slashes: u64
+    ) -> bool {
+        if slashes | self.escape | self.unicode != 0 && !self.escapes(mut m, b, tail, full) {
+            return false
+        }
+        self.structure(mut m, blocks)
+        if !self.nest(mut m, b) { return false }
+        let (right, other) = self.order(m, blocks)
+        if !right { return false }
+        if (other || self.word | self.pending != 0) && !self.scalars(m, b, tail, full) {
+            return false
+        }
+        !self.ended || self.inside | self.expected | self.depth as u64 == 0
+    }
+
+    @inline
+    fn classify(mut self, mut m: Masks, b: [u8], first: usize) -> u64 {
+        let mark: Half = Simd.splat(b'"')
+        let slash: Half = Simd.splat(b'\\')
+        let blank: Half = Simd.load(BLANK_BY_LOW)
+        let (low, high): (Half, Half) = (Simd.load(KINDS_BY_LOW), Simd.load(KINDS_BY_HIGH))
+        var any = 0u64
+        for k in first..min(BLOCKS, first + b.len / 64) {
+            let part = b[64 * (k - first)..][..64]
+            let (v, w): (Half, Half) = (Simd.load(part), Simd.load(part[32..]))
+            let slashes = both(v.lanes_eq(slash), w.lanes_eq(slash))
+            any |= slashes
+            self.slashes.set(k, slashes)
+            put(mut m.quotes, k, v.lanes_eq(mark), w.lanes_eq(mark))
+            put(
+                mut m.blank,
+                k,
+                v.lanes_eq(simd_shuffle_bytes(blank, v)),
+                w.lanes_eq(simd_shuffle_bytes(blank, w))
+            )
+            let x = simd_shuffle_bytes(low, v) & simd_shuffle_bytes(high, v >> 4)
+            let y = simd_shuffle_bytes(low, w) & simd_shuffle_bytes(high, w >> 4)
+            put(mut m.control, k, x, y)
+            put(mut m.open, k, x << 1, y << 1)
+            put(mut m.close, k, x << 2, y << 2)
+            put(mut m.comma, k, x << 3, y << 3)
+            put(mut m.colon, k, x << 4, y << 4)
+            put(mut m.digit, k, x << 5, y << 5)
+            put(mut m.zero, k, x << 6, y << 6)
+        }
+        any
+    }
+
+    @noinline
+    fn escapes(mut self, mut m: Masks, b: [u8], tail: [u8; 64], full: usize) -> bool {
+        var wrong = 0u64
+        let (low, high): (Half, Half) = (Simd.load(ESCAPES_BY_LOW), Simd.load(ESCAPES_BY_HIGH))
+        for k in 0..min(BLOCKS, self.blocks) {
+            let slashes = self.slashes.get(k)
+            if slashes | self.escape | self.unicode == 0 { continue }
+            let starts = slashes & ~self.escape
+            let ends = ((starts << 1 | ODD) -% starts) ^ ODD
+            let escaped = ends ^ (slashes | self.escape)
+            self.escape = (ends & slashes) >> 63
+            m.quotes.set(k, m.quotes.get(k) & ~escaped)
+            let at = self.from + 64 * k
+            let part = if k < full && b.len - 64 >= at { b[at..][..64] } else { tail[..] }
+            let (v, w): (Half, Half) = (Simd.load(part), Simd.load(part[32..]))
+            let none: Half = Simd.splat(0)
+            let x = simd_shuffle_bytes(low, v) & simd_shuffle_bytes(high, v >> 4)
+            let y = simd_shuffle_bytes(low, w) & simd_shuffle_bytes(high, w >> 4)
+            wrong |= both(x.lanes_eq(none), y.lanes_eq(none)) & escaped
+            let u: Half = Simd.splat(b'u')
+            let unicode = both(v.lanes_eq(u), w.lanes_eq(u)) & escaped
+            if unicode | self.unicode != 0 {
+                let hex = both(hex_digits(v), hex_digits(w))
+                let wanted =
+                    unicode << 1 | unicode << 2 | unicode << 3 | unicode << 4 | self.unicode
+                self.unicode = unicode >> 63 | unicode >> 62 | unicode >> 61 | unicode >> 60
+                wrong |= wanted & ~hex
+                let d: Half = Simd.splat(b'd')
+                let small: Half = Simd.splat(32)
+                let halves = both((v | small).lanes_eq(d), (w | small).lanes_eq(d))
+                var rest = unicode & (halves >> 1 | 1 << 63)
+                while rest != 0 {
+                    if !self.halves(b, at + ctz(rest) as usize) { wrong = 1 }
+                    rest &= rest -% 1
+                }
+            }
+        }
+        wrong == 0
+    }
+
+    fn halves(mut self, b: [u8], at: usize) -> bool {
+        let x = hex(b, at) else { return false }
+        if x < 0xd800 || x > 0xdfff { return true }
+        if x >= 0xdc00 { return self.low_half == at }
+        self.low_half = at + 6
+        if at + 6 >= b.len || b[at + 5] != b'\\' || b[at + 6] != b'u' { return false }
+        let y = hex(b, at + 6) else { return false }
+        y >= 0xdc00 && y <= 0xdfff
+    }
+
+    @inline
+    fn structure(mut self, mut m: Masks, blocks: usize) {
+        var expected_over = self.expected
+        var was_inside = self.inside
+        var (last_plain, last_source) = (last_lane(self.last_plain), last_lane(self.last_source))
+        var at = 0usize
+        while at < blocks && at <= BLOCKS - LANES {
+            let quotes = words(m.quotes, at)
+            var inside = quotes ^ quotes << 1
+            inside ^= inside << 2
+            inside ^= inside << 4
+            inside ^= inside << 8
+            inside ^= inside << 16
+            inside ^= inside << 32
+            var odd = top(inside)
+            odd ^= odd << 1
+            odd = odd ^ odd << 2 ^ 0u64 -% was_inside
+            let before = odd << 1 ^ was_inside
+            was_inside = odd >> LANES - 1 & 1
+            inside ^= spread(before)
+            let blank = words(m.blank, at) & ~inside
+            let (open, close) = (words(m.open, at) & ~inside, words(m.close, at) & ~inside)
+            let (comma, colon) = (words(m.comma, at) & ~inside, words(m.colon, at) & ~inside)
+            let brackets = open | close
+            let marks = brackets | comma | colon
+            let plain = ~(inside | blank | marks | quotes)
+            let starts = plain & ~moved(last_plain, plain)
+            last_plain = plain
+            keep(mut self.tokens, at, quotes | brackets | starts)
+            keep(mut self.brackets, at, brackets)
+            let source = marks & ~close
+            let expected = after(moved(last_source, source), blank, mut expected_over)
+            last_source = source
+            keep(mut m.begun, at, quotes & inside | starts | open)
+            keep(mut m.blank, at, blank | inside | quotes)
+            keep(mut m.inside, at, inside)
+            keep(mut m.expected, at, expected)
+            keep(mut m.plain, at, plain)
+            at += LANES
+        }
+        self.expected = expected_over | last_source.lane(LANES - 1) >> 63
+        self.inside = was_inside
+        self.last_plain = last_plain.lane(LANES - 1)
+        self.last_source = last_source.lane(LANES - 1)
+        self.expected = expected_over
+    }
+
+    @inline
+    fn nest(mut self, mut m: Masks, b: [u8]) -> bool {
+        self.entered = self.depth
+        var depth = self.depth
+        var floor = depth
+        var now = 0u64
+        var outer = 0usize
+        if depth > 0 {
+            now = 0u64 -% (self.stack.get((depth - 1) % DEEPEST) >> 15) as u64
+        } else if !self.done {
+            outer = 64 * BLOCKS
+            for k in 0..min(BLOCKS, self.blocks) {
+                let brackets = self.brackets.get(k)
+                let comma = m.comma.get(k) & ~m.inside.get(k)
+                if comma & (brackets & 0u64 -% brackets) -% 1 != 0 { return false }
+                if brackets != 0 { break }
+            }
+        }
+        var (mixed, count) = (0u16, 0usize)
+        for k in 0..min(BLOCKS, self.blocks) {
+            var objects = now
+            var rest = self.brackets.get(k)
+            let (expected, open) = (m.expected.get(k), m.open.get(k))
+            self.ranks.set(k, count as u16)
+            while rest != 0 {
+                let bit = rest & 0u64 -% rest
+                let place = 64 * k + ctz(rest) as usize
+                rest &= rest -% 1
+                let at = self.from + place
+                if at >= b.len { return false }
+                let kind = (b[at] >> 5 & 1) as u16
+                var next = 0u64
+                if open & bit != 0 {
+                    if depth >= DEEPEST { return false }
+                    if count < LINKS { self.links.set(count, 0) }
+                    self.stack.set(depth, count as u16 | kind << 15)
+                    depth += 1
+                    next = 0u64 -% kind as u64
+                } else {
+                    if depth == 0 || depth > DEEPEST { return false }
+                    depth -= 1
+                    let opened = self.stack.get(depth)
+                    mixed |= opened >> 15 ^ kind
+                    if expected & bit != 0 &&
+                        at > 0 &&
+                        b[at - 1] | 32 != b'\{' &&
+                        !is_empty(b, at)
+                    {
+                        return false
+                    }
+                    if depth < floor {
+                        self.fallen.set((self.entered -% floor) % DEEPEST, place as u16 + 1)
+                        floor = depth
+                    } else {
+                        let opened = (opened & 0x7fff) as usize
+                        if opened < LINKS { self.links.set(opened, place as u16 + 1) }
+                    }
+                    if depth > 0 {
+                        next = 0u64 -% (self.stack.get(depth - 1) >> 15) as u64
+                    } else {
+                        self.done = true
+                        outer = place
+                    }
+                }
+                count += 1
+                objects ^= (now ^ next) & 0u64 -% bit
+                now = next
+            }
+            m.objects.set(k, objects)
+        }
+        self.depth = depth
+        self.floor = floor
+        mixed == 0 && (!self.done || self.no_comma(m, outer))
+    }
+
+    fn no_comma(self, m: Masks, from: usize) -> bool {
+        for k in from / 64..min(BLOCKS, self.blocks) {
+            var comma = m.comma.get(k) & ~m.inside.get(k)
+            if k == from / 64 { comma = comma >> (from % 64) as u32 }
+            if comma != 0 { return false }
+        }
+        true
+    }
+
+    @inline
+    fn order(mut self, m: Masks, blocks: usize) -> (bool, bool) {
+        var named_over = self.named
+        var (last_zero, last_name) = (last_lane(self.last_zero), last_lane(self.last_name))
+        var wrong: Words = Simd.splat(0)
+        var others: Words = Simd.splat(0)
+        var at = 0usize
+        while at < blocks && at <= BLOCKS - LANES {
+            let (begun, expected) = (words(m.begun, at), words(m.expected, at))
+            let (plain, inside) = (words(m.plain, at), words(m.inside, at))
+            let close = words(m.close, at)
+            let colon = words(m.colon, at) & ~inside
+            let name = (words(m.open, at) | words(m.comma, at)) & ~inside & words(m.objects, at)
+            let named = after(moved(last_name, name), words(m.blank, at), mut named_over)
+            last_name = name
+            let digit = words(m.digit, at)
+            let zero = plain & begun & words(m.zero, at)
+            wrong |= words(m.control, at) & inside
+            wrong |= (expected ^ begun) & ~close
+            wrong |= (named ^ colon) & ~(close & expected)
+            wrong |= moved(last_zero, zero) & digit & plain
+            last_zero = zero
+            others |= plain & ~digit
+            at += LANES
+        }
+        self.named = named_over
+        self.last_name = last_name.lane(LANES - 1)
+        self.last_zero = last_zero.lane(LANES - 1)
+        (!some(wrong), some(others))
+    }
+
+    @noinline
+    fn scalars(mut self, m: Masks, b: [u8], tail: [u8; 64], full: usize) -> bool {
+        var wrong = 0u64
+        for k in 0..min(BLOCKS, self.blocks) {
+            let plain = m.plain.get(k)
+            let digit = m.digit.get(k) & plain
+            let other = plain & ~digit
+            let before = digit << 1 | self.digit
+            self.digit = digit >> 63
+            if other | self.word | self.word_ended | self.pending == 0 { continue }
+            let starts = other & m.begun.get(k)
+            let at = self.from + 64 * k
+            let (words, over) = literals(b, at, starts)
+            let words = words | self.word
+            let beside = words << 1 | self.word_ended
+            self.word = over
+            self.word_ended = words >> 63
+            let number = plain & ~words
+            wrong |= beside & number
+            if number & ~digit | self.pending == 0 { continue }
+            let part = if k < full && b.len - 64 >= at { b[at..][..64] } else { tail[..] }
+            wrong |= self.numbers(part, number, starts, digit, m.zero.get(k), before)
+        }
+        wrong == 0
+    }
+
+    @inline
+    fn numbers(
+        mut self,
+        part: [u8],
+        number: u64,
+        starts: u64,
+        digit: u64,
+        zero: u64,
+        before: u64
+    ) -> u64
+        requires part.len == 64
+    {
+        let (v, w): (Half, Half) = (Simd.load(part), Simd.load(part[32..]))
+        let small: Half = Simd.splat(32)
+        let point: Half = Simd.splat(b'.')
+        let e: Half = Simd.splat(b'e')
+        let (dash, cross): (Half, Half) = (Simd.splat(b'-'), Simd.splat(b'+'))
+        let dot = both(v.lanes_eq(point), w.lanes_eq(point)) & number
+        let power = both((v | small).lanes_eq(e), (w | small).lanes_eq(e)) & number
+        let minus = both(v.lanes_eq(dash), w.lanes_eq(dash)) & number
+        let plus = both(v.lanes_eq(cross), w.lanes_eq(cross)) & number
+        let lead = minus & starts
+        let sign = (minus | plus) & ~lead
+        let pending = self.pending
+        let after_lead = lead << 1 | pending & 1
+        let after_dot = dot << 1 | pending >> 1 & 1
+        let after_power = power << 1 | pending >> 2 & 1
+        let after_sign = sign << 1 | pending >> 3 & 1
+        let zeros = after_lead & zero
+        let after_zero = zeros << 1 | pending >> 6 & 1
+        let (fraction, longer) = (after_dot | pending >> 4 & 1).overflowing_add(digit)
+        let (powers, further) =
+            (after_power & digit | after_sign | pending >> 5 & 1).overflowing_add(digit)
+        self.pending = lead >> 63 |
+            dot >> 63 << 1 |
+            power >> 63 << 2 |
+            sign >> 63 << 3 |
+            (longer as u64) << 4 |
+            (further as u64) << 5 |
+            zeros >> 63 << 6
+        let missing = (after_lead | after_dot | after_sign) & ~digit | after_power & ~(digit | sign)
+        let order =
+            fraction & ~digit & dot | powers & ~digit & (dot | power) | (dot | power) & ~before
+        missing |
+            order |
+            sign & ~after_power |
+            after_zero & digit |
+            number & ~(digit | dot | power | minus | plus)
+    }
+
+    @inline
+    pub fn tokens_of(self, block: usize) -> u64 { self.tokens.get(block % BLOCKS) }
+
+    @inline
+    pub fn has_slash(self, from: usize, to: usize) -> bool {
+        if from < self.from { return true }
+        let (from, to) = (from - self.from, to -% self.from)
+        let (first, last) = (from / 64, to / 64)
+        let before = (1u64 << (to % 64) as u32) - 1
+        let since = u64.MAX << (from % 64) as u32
+        if first == last { return self.slashes.get(last % BLOCKS) & before & since != 0 }
+        var any =
+            self.slashes.get(last % BLOCKS) & before | self.slashes.get(first % BLOCKS) & since
+        for k in first + 1..min(last, BLOCKS) { any |= self.slashes.get(k) }
+        any != 0
+    }
+
+    @inline
+    pub fn rank(self, block: usize, bit: u64) -> usize {
+        let k = block % BLOCKS
+        self.ranks.get(k) as usize +% popcnt(self.brackets.get(k) & bit -% 1) as usize
+    }
+
+    @inline
+    pub fn partner(self, rank: usize) -> usize
+        requires rank < LINKS
+    {
+        self.links.get(rank) as usize
+    }
+
+    pub fn end_of_level(self, level: usize) -> usize {
+        if self.floor > level || self.entered <= level { return 0 }
+        self.fallen.get((self.entered - level - 1) % DEEPEST) as usize
+    }
+}
+
+fn clear(mut m: Masks, k: usize)
+    requires k < BLOCKS
+{
+    m.quotes.set(k, 0)
+    m.blank.set(k, u64.MAX)
+    m.control.set(k, 0)
+    m.open.set(k, 0)
+    m.close.set(k, 0)
+    m.comma.set(k, 0)
+    m.colon.set(k, 0)
+    m.digit.set(k, 0)
+    m.zero.set(k, 0)
+    m.objects.set(k, 0)
+}
+
+@inline
+fn hex_digits(v: Half) -> Half {
+    let small: Half = Simd.splat(32)
+    let digits = (v - Simd.splat(b'0')).min(Simd.splat(9)).lanes_eq(v - Simd.splat(b'0'))
+    let letters = (v | small) - Simd.splat(b'a')
+    digits | letters.min(Simd.splat(5)).lanes_eq(letters)
+}
+
+fn hex(b: [u8], u: usize) -> Option<u32> {
+    if u >= b.len || b.len - u < 5 { return None }
+    var x = 0u32
+    for d in b[u + 1..][..4] { x = x << 4 | (d as char).digit(16)? }
+    Some(x)
+}
+
+@cold
+@noinline
+fn is_empty(b: [u8], at: usize) -> bool {
+    var i = at
+    while i > 0 && i <= b.len {
+        i -= 1
+        if b[i] > 32 { return b[i] | 32 == b'\{' }
+    }
+    false
+}
+
+@inline
+fn literals(b: [u8], at: usize, starts: u64) -> (u64, u64) {
+    var (words, over) = (0u64, 0u64)
+    var rest = starts
+    while rest != 0 {
+        let k = ctz(rest)
+        rest &= rest -% 1
+        let x = eight(b, at + k as usize)
+        let long = x & 0xff_ffff_ffff == 0x65_736c_6166
+        if long || x as u32 == 0x6c6c_756e || x as u32 == 0x6575_7274 {
+            let word = 15u64 | (long as u64) << 4
+            words |= word << k
+            if k > 59 { over = word >> 64 - k }
+        }
+    }
+    (words, over)
+}
+
+@inline
+fn eight(b: [u8], at: usize) -> u64 {
+    if at < b.len && b.len - at >= 8 { return b.read<u64>(at) }
+    var x = 0u64
+    for i in at..b.len { x |= (b[i] as u64) << (8 * (i - at) & 63) as u32 }
+    x
+}

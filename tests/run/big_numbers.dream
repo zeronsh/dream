@@ -1,0 +1,79 @@
+use std.big.{Integer, Natural}
+
+fn factorial(n: u64) -> Natural
+    needs Alloc
+{
+    var r = Natural.of(1)
+    for k in 2..n + 1 { r *= k }
+    r
+}
+
+fn fibonacci(n: u32) -> Natural
+    needs Alloc
+{
+    var (a, b) = (Natural.of(0), Natural.of(1))
+    for _ in 0..n {
+        a += b
+        swap(mut a, mut b)
+    }
+    a
+}
+
+fn harmonic(n: u64) -> (Integer, Natural)
+    needs Alloc
+{
+    var (top, bottom) = (Integer.of(0), Natural.of(1))
+    for k in 1..n + 1 {
+        let sign = if k & 1 == 0 { -1 } else { 1i64 }
+        top = top * k as i64 + Integer.from(bottom.clone()) * sign
+        bottom *= k
+        let g = top.magnitude().gcd(bottom)
+        top = top / Integer.from(g.clone())
+        bottom = bottom / g
+    }
+    (move top, move bottom)
+}
+
+fn is_prime(n: Natural) -> bool
+    needs Alloc
+{
+    let less = n - 1
+    let zeros = less.trailing_zeros()
+    let odd = less >> zeros as u32
+    'next: for base in [2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37] {
+        var x = Natural.of(base).pow_modulo(odd, n)
+        if x == Natural.of(1) || x == less { continue }
+        for _ in 1..zeros {
+            x = x.square() % n
+            if x == less { continue 'next }
+        }
+        return false
+    }
+    true
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena(1.mib)
+    let f = factorial(60)
+    Out.println("{f}")
+    Out.println("{fibonacci(300)}")
+    Out.println("{f:x} {f:#b}".len.to_string())
+    let (top, bottom) = harmonic(40)
+    Out.println("{top}/{bottom}")
+    let big = factorial(3000)
+    let text = big.to_text()
+    Out.println("{text.len} {text[..20]} {big.trailing_zeros()} {big.bit_length()}")
+    let huge = Natural.of(3).pow(40000)
+    let again = Natural.parse(huge.to_text(7), 7) else { panic("no number") }
+    Out.println("{again == huge} {huge % 1000000007} {huge.sqrt() == Natural.of(3).pow(20000)}")
+    let two = Natural.of(2)
+    Out.println("{is_prime(two.pow(521) - 1)} {is_prime(two.pow(523) - 1)} {is_prime(two.pow(255) - 19)}")
+    let a = -Integer.from(two.pow(70)) + 5
+    Out.println("{a} {a / 1000} {a % 1000} {a >> 60} {a:x}")
+    var counts: Map<Natural, u32> = Map.new()
+    for k in 0..40u64 { _ = counts.insert(two.pow(k % 7 * 30), k as u32) }
+    Out.println("{counts.len} {counts.get(two.pow(180)).unwrap()}")
+    Out.println("{Natural.from_f64(1e30).unwrap()} {two.pow(200).to_f64()} [{Natural.of(42):>6}] [{two.pow(66):<24}]")
+}

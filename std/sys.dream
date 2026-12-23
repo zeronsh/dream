@@ -898,11 +898,6 @@ pub fn drop_watched_events(watch: usize) {
 
 pub fn end_by_signal_after(nanos: u64, signal: usize) -> usize {
     let after = [0, 0, nanos / 1_000_000_000, nanos % 1_000_000_000]
-    if on_macos() {
-        let after = [0, 0, nanos / 1_000_000_000, nanos % 1_000_000_000 / 1000]
-        c_call("setitimer", 0, slice_ptr(after).address(), 0, 0, 0, 0)
-        return 0
-    }
     let how = [0, signal, 0, 0, 0, 0, 0, 0]
     var timer = [0u64]
     let into = addr_of_mut(mut timer).address()
@@ -912,12 +907,7 @@ pub fn end_by_signal_after(nanos: u64, signal: usize) -> usize {
 }
 
 pub fn stop_waiting_for_end(timer: usize) {
-    if on_macos() {
-        let never = [0usize; 4]
-        c_call("setitimer", 0, slice_ptr(never).address(), 0, 0, 0, 0)
-    } else if timer != NO_FILE {
-        linux(226, timer, 0, 0, 0, 0, 0)
-    }
+    if timer != NO_FILE { linux(226, timer, 0, 0, 0, 0, 0) }
 }
 
 pub fn never_wait_for_thread(block: usize) {

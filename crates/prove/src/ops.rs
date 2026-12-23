@@ -1006,12 +1006,27 @@ impl<'p> Ops<'p> {
                 let part = if op == Intrinsic::AddCarry { self.ar.add(a[0], a[1]) } else { self.ar.sub(a[0], a[1]) };
                 let r = if op == Intrinsic::AddCarry { self.ar.add(part, carried) } else { self.ar.sub(part, carried) };
                 let ok = self.in_range(i, r);
-                let (w, over) = (self.ar.wrap(i, r), self.ar.not(ok));
+                let over = self.ar.not(ok);
+                if i.signed() {
+                    let w = self.ar.wrap(i, r);
+                    return Some(self.ar.mk(0, 1, &[w, over]));
+                }
+                let all = 1i128 << i.bits();
+                let turns = self.ar.ite(over, one, zero);
+                let turned = self.ar.scale(if op == Intrinsic::AddCarry { all } else { -all }, turns);
+                let w = self.fresh(targs[0], sym::EMPTY);
+                let whole = self.ar.add(w, turned);
+                let same = self.ar.eq(whole, r);
+                self.fact(same);
                 self.ar.mk(0, 1, &[w, over])
             }
             (Intrinsic::MulWide, Some(i)) if !i.signed() => {
                 let low = self.fresh(targs[0], sym::EMPTY);
                 let high = self.fresh(targs[0], sym::EMPTY);
+                let (product, above) = (self.ar.mul(a[0], a[1]), self.ar.scale(1i128 << i.bits(), high));
+                let whole = self.ar.add(low, above);
+                let same = self.ar.eq(whole, product);
+                self.fact(same);
                 let zero = self.ar.int(0);
                 for f in a {
                     let below = self.ar.lt(high, *f);

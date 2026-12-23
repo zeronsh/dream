@@ -1,13 +1,13 @@
 use std.derive.{rebuild, variant_pattern}
 use std.float.{digits, f64_from_decimal, more_digits, parse_f64_prefix}
 use std.fmt.{Debug, Display, Fmt}
-use std.intrinsics.str_from_bytes
+use std.intrinsics.{ctz, str_from_bytes}
+use std.jsonindex.{DEEPEST, Index, LINKS}
 use std.map.Map
+use std.rand.Random
 use std.os.{File, IoError, place_for_test}
 use std.simd.scan
 use std.str.{fit_int, parse_int}
-
-const DEEPEST: u32 = 512
 
 pub enum JsonError {
     UnexpectedEnd { at: usize }
@@ -67,10 +67,9 @@ pub fn parse<T: Json>(text: str) -> T
     needs Alloc
     fails JsonError
 {
-    var from = Reader { text }
+    var from = Reader { text: text.bytes() }
     let value = T.read(mut from)?
-    from.skip_space()
-    if from.at < from.text.len { fail TrailingData { at: from.at } }
+    from.finish()?
     value
 }
 
@@ -78,8 +77,10 @@ pub fn parse_bytes<T: Json>(bytes: [u8]) -> T
     needs Alloc
     fails JsonError
 {
-    let text = str.from_utf8(bytes) else { fail BadText { at: str.from_utf8_prefix(bytes).len } }
-    parse<T>(text)?
+    var from = Reader { text: bytes, checked: 0 }
+    let value = T.read(mut from)?
+    from.finish()?
+    value
 }
 
 pub struct Documents {
@@ -407,345 +408,573 @@ struct Number {
     negative: bool
     whole: bool
     exact: bool
+    start: usize
     end: usize
 }
 
-@inline
-fn is_space(b: u8) -> bool {
-    b == b' ' || b == b'\n' || b == b'\r' || b == b'\t'
+pub struct Opened {
+    window: usize
+    block: usize
+    left: u64
 }
 
 pub struct Reader {
-    text: str
+    text: [u8]
+    index: Index = Index {}
+    left: u64 = 0
+    block: usize = 0
+    start: usize = 0
     at: usize = 0
-    depth: u32 = 0
-    fresh: bool = false
-    invariant at <= text.len
+    depth: usize = 0
+    checked: usize = usize.MAX
 }
 
 impl Reader {
-    @inline
-    pub fn skip_space(mut self) {
-        if self.at < self.text.len && self.text.bytes()[self.at] <= 32 { self.skip_run() }
-    }
-    @noinline
-    fn skip_run(mut self)
-        requires self.at < self.text.len
-        ensures self.at <= self.text.len
+    fn finish(mut self)
+        fails JsonError
     {
-        let start = self.at + is_space(self.text.bytes()[self.at]) as usize
-        if start == self.at { return }
-        if start < self.text.len && self.text.bytes()[start] > 32 {
-            self.at = start
-            return
+        loop {
+            if self.left != 0 { fail self.mistake() }
+            self.block += 1
+            if self.block >= self.index.blocks {
+                if self.index.ended && self.index.blocks > 0 { break }
+                self.fill()?
+            } else {
+                self.left = self.index.tokens_of(self.block)
+            }
         }
-        self.at = scan(
-            self.text.bytes(),
-            start,
-            |v| {
-                let blank = v.lanes_eq(Simd.splat(b' ')) | v.lanes_eq(Simd.splat(b'\n'))
-                let other = v.lanes_eq(Simd.splat(b'\r')) | v.lanes_eq(Simd.splat(b'\t'))
-                (blank | other).lanes_eq(Simd.splat(0))
-            },
-            |x| !is_space(x)
-        )
+        if self.depth != 0 { fail self.mistake() }
+    }
+    fn fill(mut self)
+        fails JsonError
+    {
+        self.index.fill(self.text)
+        if self.checked != usize.MAX { self.check_text()? }
+        if self.index.wrong { fail self.mistake() }
+        self.block = 0
+        self.start = self.index.from
+        self.left = self.index.tokens_of(0)
+    }
+    fn check_text(mut self)
+        fails JsonError
+    {
+        let part = self.text[self.checked..max(self.checked, self.index.next)]
+        let right = str.from_utf8_prefix(part).len
+        self.checked += right
+        if right < part.len && (part.len - right > 3 || self.index.ended) { fail self.mistake() }
+    }
+    @cold
+    @noinline
+    fn mistake(self) -> JsonError { first_mistake(self.text) }
+    @noinline
+    fn more(mut self)
+        fails JsonError
+    {
+        while self.left == 0 {
+            self.block += 1
+            if self.block < self.index.blocks {
+                self.start = self.index.from + 64 * self.block
+                self.left = self.index.tokens_of(self.block)
+            } else {
+                if self.index.ended { fail UnexpectedEnd { at: self.text.len } }
+                self.fill()?
+            }
+        }
+    }
+    @inline
+    fn here(mut self) -> usize
+        fails JsonError
+    {
+        if self.left == 0 { self.more()? }
+        self.start +% ctz(self.left) as usize
+    }
+    @inline
+    fn pass(mut self) { self.left &= self.left -% 1 }
+    @inline
+    fn next(mut self) -> (usize, u8)
+        fails JsonError
+    {
+        let at = self.here()?
+        if at >= self.text.len { fail UnexpectedEnd { at } }
+        (at, self.text[at])
     }
     @inline
     pub fn peek(mut self) -> u8
         fails JsonError
-        ensures self.at < self.text.len
     {
-        self.skip_space()
-        if self.at >= self.text.len { fail UnexpectedEnd { at: self.at } }
-        self.text.bytes()[self.at]
+        self.next()?.1
     }
     @inline
-    fn expect_byte(mut self, wanted: u8, name: str)
-        fails JsonError
-        ensures self.at <= self.text.len
-    {
-        if self.peek()? != wanted { fail Unexpected { at: self.at, wanted: name } }
-        self.at += 1
-    }
     fn enter(mut self, bracket: u8, name: str)
         fails JsonError
     {
-        self.expect_byte(bracket, name)?
-        self.depth += 1
-        self.fresh = true
-        if self.depth > DEEPEST { fail TooDeep { at: self.at } }
+        let (at, b) = self.next()?
+        if b != bracket { fail Unexpected { at, wanted: name } }
+        self.pass()
+        self.depth +%= 1
     }
+    @inline
+    fn leave(mut self, at: usize) {
+        self.pass()
+        self.depth -%= 1
+        self.at = at +% 1
+    }
+    @inline
     pub fn begin_object(mut self)
         fails JsonError
     {
         self.enter(b'\{', "an object")?
     }
+    @inline
     pub fn begin_list(mut self)
         fails JsonError
     {
         self.enter(b'[', "a list")?
     }
+    @inline
     pub fn next_item(mut self) -> bool
         fails JsonError
     {
-        let b = self.peek()?
-        if b == b']' {
-            self.at += 1
-            self.depth -= 1
-            self.fresh = false
-            return false
-        }
-        self.separate(b)?
-        true
+        let (at, b) = self.next()?
+        if b != b']' { return true }
+        self.leave(at)
+        false
     }
     @inline
-    fn separate(mut self, b: u8)
-        requires self.at < self.text.len
-        fails JsonError
-    {
-        if self.fresh {
-            self.fresh = false
-        } else {
-            if b != b',' { fail Unexpected { at: self.at, wanted: "`,`" } }
-            self.at += 1
-        }
-    }
     pub fn next_key(mut self) -> Option<str>
         needs Alloc
         fails JsonError
     {
-        let b = self.peek()?
+        let (at, b) = self.next()?
         if b == b'\}' {
-            self.at += 1
-            self.depth -= 1
-            self.fresh = false
+            self.leave(at)
             return None
         }
-        self.separate(b)?
-        let name = self.string()?
-        self.expect_byte(b':', "`:`")?
-        Some(name)
+        Some(self.string_at(at, b)?)
     }
-    @noinline
+    @inline
     pub fn string(mut self) -> str
         needs Alloc
         fails JsonError
     {
-        self.expect_byte(b'"', "a string")?
-        let start = self.at
-        let end = plain_end(self.text.bytes(), start)
-        if end == self.text.len { fail UnexpectedEnd { at: end } }
-        if self.text.bytes()[end] == b'"' {
-            self.at = end + 1
-            return str_from_bytes(self.text.bytes()[start..end])
-        }
-        self.escaped(start, end)?
+        let (at, b) = self.next()?
+        self.string_at(at, b)?
     }
-    @cold
-    fn escaped(mut self, start: usize, first: usize) -> str
-        requires start <= first && first <= self.text.len
+    @inline
+    fn string_at(mut self, at: usize, b: u8) -> str
         needs Alloc
         fails JsonError
     {
-        var text = String.new()
-        var from = start
-        var end = first
-        loop
-            invariant from <= end && end <= self.text.len
-        {
-            text.push_str(str_from_bytes(self.text.bytes()[from..end]))
-            self.at = end
-            if end == self.text.len { fail UnexpectedEnd { at: end } }
-            let b = self.text.bytes()[end]
-            self.at += 1
-            if b == b'"' { return text.leak() }
-            if b != b'\\' { fail BadText { at: end } }
-            text.push(self.escape()?)
-            from = self.at
-            end = plain_end(self.text.bytes(), from)
-        }
+        if b != b'"' { fail Unexpected { at, wanted: "a string" } }
+        self.pass()
+        let end = self.here()?
+        self.pass()
+        self.at = end +% 1
+        let from = at +% 1
+        if from > end || end > self.text.len { fail BadText { at } }
+        let found = self.text[from..end]
+        if self.index.has_slash(from, end) { return self.unescaped(found)? }
+        str_from_bytes(found)
     }
-    fn escape(mut self) -> char
+    @noinline
+    fn unescaped(self, part: [u8]) -> str
+        needs Alloc
         fails JsonError
-        ensures self.at <= self.text.len
     {
-        if self.at == self.text.len { fail UnexpectedEnd { at: self.at } }
-        let b = self.text.bytes()[self.at]
-        self.at += 1
-        match b {
-            b'"' => '"'
-            b'\\' => '\\'
-            b'/' => '/'
-            b'b' => '\u{8}'
-            b'f' => '\u{c}'
-            b'n' => '\n'
-            b'r' => '\r'
-            b't' => '\t'
-            b'u' => {
-                let first = self.hex()?
-                if first < 0xd800 || first >= 0xe000 {
-                    return char.from_u32(first) else { fail BadText { at: self.at } }
-                }
-                if first >= 0xdc00 || !self.text.bytes()[self.at..].starts_with(b"\\u") {
-                    fail BadText { at: self.at }
-                }
-                self.at += 2
-                let second = self.hex()?
-                if second < 0xdc00 || second >= 0xe000 { fail BadText { at: self.at } }
-                char.from_u32(0x10000 + (first - 0xd800 << 10) + second - 0xdc00) else {
-                    fail BadText { at: self.at }
-                }
-            }
-            _ => fail BadText { at: self.at - 1 }
+        var from = part.find(b'\\') else { return str_from_bytes(part) }
+        var text = String.with_capacity(part.len)
+        text.push_str(str_from_bytes(part[..from]))
+        while from < part.len {
+            let (c, end) = escape(part, from + 1)?
+            text.push(c)
+            from = min(plain_end(part, end), part.len)
+            text.push_str(str_from_bytes(part[min(end, from)..from]))
         }
+        text.leak()
     }
-    fn hex(mut self) -> u32
+    pub fn literal(mut self, word: str) -> bool
         fails JsonError
-        ensures self.at <= self.text.len
     {
-        if self.text.len - self.at < 4 { fail UnexpectedEnd { at: self.text.len } }
-        var x = 0u32
-        for b in self.text.bytes()[self.at..self.at + 4] {
-            let digit = (b as char).digit(16) else { fail BadText { at: self.at } }
-            x = x << 4 | digit
-        }
-        self.at += 4
-        x
-    }
-    pub fn literal(mut self, word: str) -> bool {
-        self.skip_space()
-        if !self.text.bytes()[self.at..].starts_with(word.bytes()) { return false }
-        self.at += word.len
+        let at = self.here()?
+        if at > self.text.len || !self.text[at..].starts_with(word.bytes()) { return false }
+        self.pass()
+        self.at = at + word.len
         true
     }
-    fn number(self) -> Number
+    @inline
+    fn start_of_number(mut self) -> usize
         fails JsonError
-        requires self.at < self.text.len
-        ensures self.at < result.end && result.end <= self.text.len
+        ensures result < self.text.len
     {
-        let b = self.text.bytes()
-        let negative = b[self.at] == b'-'
-        let first = self.at + negative as usize
-        let (whole, end) = digits(b, first, 0)
-        if end == first || (end > first + 1 && b[first] == b'0') { fail BadNumber { at: self.at } }
-        var n = Number {
-            digits: whole,
-            exponent: 0,
-            negative,
-            whole: true,
-            exact: end - first <= 19,
-            end
-        }
-        if n.end < b.len && b[n.end] == b'.' {
-            let point = n.end + 1
-            let (all, end) = more_digits(b, point, whole)
-            if end == point { fail BadNumber { at: self.at } }
-            n = Number {
-                digits: all,
-                exponent: -((end - point) as i64),
-                negative,
-                whole: false,
-                exact: end - first <= 20,
-                end
-            }
-        }
-        if n.end < b.len && b[n.end] | 32 == b'e' {
-            var i = n.end + 1
-            let minus = i < b.len && b[i] == b'-'
-            if i < b.len && (b[i] == b'+' || b[i] == b'-') { i += 1 }
-            let (e, end) = digits(b, i, 0)
-            if end == i { fail BadNumber { at: self.at } }
-            n.exponent += if minus { -(e as i64) } else { e as i64 }
-            n.exact = n.exact && end - i <= 9
-            n.whole = false
-            n.end = end
-        }
-        n
+        let at = self.here()?
+        if at >= self.text.len { fail UnexpectedEnd { at } }
+        let b = self.text[at]
+        if !b.is_digit() && b != b'-' { fail Unexpected { at, wanted: "a number" } }
+        at
     }
     @inline
-    fn start_of_number(mut self)
+    fn number(mut self) -> Number
         fails JsonError
-        ensures self.at < self.text.len
     {
-        let b = self.peek()?
-        if !b.is_digit() && b != b'-' { fail Unexpected { at: self.at, wanted: "a number" } }
+        let at = self.start_of_number()?
+        if at >= self.text.len { fail UnexpectedEnd { at } }
+        number_at(self.text, at)?
     }
+    @inline
+    fn pass_number(mut self, n: Number) {
+        self.pass()
+        self.at = n.end
+    }
+    @noinline
     pub fn int<T: Int>(mut self) -> T
         fails JsonError
     {
-        self.start_of_number()?
-        let n = self.number()?
-        if !n.whole { fail Unexpected { at: self.at, wanted: "a whole number" } }
-        let x = self.as_int<T>(n) else { fail BadNumber { at: self.at } }
-        self.at = n.end
+        let at = self.start_of_number()?
+        if at >= self.text.len { fail UnexpectedEnd { at } }
+        let negative = self.text[at] == b'-'
+        let first = at + negative as usize
+        let (digits, end) = more_digits(self.text, first, 0)
+        if end < self.text.len && (self.text[end] == b'.' || self.text[end] | 32 == b'e') {
+            fail Unexpected { at, wanted: "a whole number" }
+        }
+        let found = if end - first <= 19 {
+            fit_int<T>(digits, negative)
+        } else {
+            parse_int<T>(self.text[at..end])
+        }
+        let x = found else { fail BadNumber { at } }
+        self.pass()
+        self.at = end
         x
     }
     @inline
-    fn as_int<T: Int>(self, n: Number) -> Option<T>
-        requires n.end <= self.text.len && self.at <= n.end
-    {
-        if !n.exact { return parse_int<T>(self.text.bytes()[self.at..n.end]) }
+    fn as_int<T: Int>(self, n: Number) -> Option<T> {
+        if !n.exact { return parse_int<T>(self.text[n.start..n.end]) }
         fit_int<T>(n.digits, n.negative)
     }
+    @noinline
     pub fn float(mut self) -> f64
         fails JsonError
     {
-        self.start_of_number()?
         let n = self.number()?
         self.finish_float(n)?
     }
     @inline
     fn finish_float(mut self, n: Number) -> f64
         fails JsonError
-        requires n.end <= self.text.len && self.at <= n.end
     {
-        let x = if n.exact {
-            f64_from_decimal(n.digits, n.exponent, n.negative)
-        } else if parse_f64_prefix(self.text.bytes()[..n.end], self.at) is Some((x, _)) {
-            x
-        } else {
-            f64.NAN
-        }
-        if !x.is_finite() { fail BadNumber { at: self.at } }
-        self.at = n.end
+        let x = float_of(self.text, n)?
+        self.pass_number(n)
         x
     }
+    @inline
     pub fn skip_value(mut self)
-        needs Alloc
         fails JsonError
     {
-        match self.peek()? {
-            b'"' => {
-                let end = plain_end(self.text.bytes(), self.at + 1)
-                if end < self.text.len && self.text.bytes()[end] == b'"' {
-                    self.at = end + 1
-                } else {
-                    self.string()?
-                }
-            }
-            b'\{' => {
-                self.begin_object()?
-                while self.next_key()? is Some(_) { self.skip_value()? }
-            }
-            b'[' => {
-                self.begin_list()?
-                while self.next_item()? { self.skip_value()? }
+        let (at, b) = self.next()?
+        if b | 32 == b'\{' { return self.skip_nested()? }
+        self.pass()
+        if b == b'"' {
+            self.here()?
+            self.pass()
+        }
+        self.at = at + 1
+    }
+    @inline
+    pub fn open_object(mut self) -> Opened
+        fails JsonError
+    {
+        if self.left == 0 { self.more()? }
+        let opened = Opened { window: self.index.from, block: self.block, left: self.left }
+        self.begin_object()?
+        opened
+    }
+    @inline
+    pub fn skip_rest(mut self, opened: Opened)
+        fails JsonError
+    {
+        let (at, b) = self.next()?
+        if b == b'\}' { self.leave(at) } else { self.skip_far(opened)? }
+    }
+    @noinline
+    fn skip_far(mut self, opened: Opened)
+        fails JsonError
+    {
+        self.depth -%= 1
+        if opened.window == self.index.from {
+            let rank = self.index.rank(opened.block, opened.left & 0u64 -% opened.left)
+            if rank >= LINKS { return self.walk_over(1)? }
+            self.skip_to(self.index.partner(rank))?
+        } else {
+            self.skip_to(self.index.end_of_level(self.depth))?
+        }
+    }
+    @noinline
+    fn skip_nested(mut self)
+        fails JsonError
+    {
+        let bit = self.left & 0u64 -% self.left
+        let rank = self.index.rank(self.block, bit)
+        if rank >= LINKS { return self.walk_over(0)? }
+        self.skip_to(self.index.partner(rank))?
+    }
+    @inline
+    fn skip_to(mut self, known: usize)
+        fails JsonError
+    {
+        var place = known
+        while place == 0 {
+            if self.index.ended { fail UnexpectedEnd { at: self.text.len } }
+            self.fill()?
+            place = self.index.end_of_level(self.depth)
+        }
+        place -= 1
+        self.block = place / 64
+        self.start = self.index.from + 64 * self.block
+        self.left = self.index.tokens_of(self.block) & (u64.MAX - 1) << (place % 64) as u32
+        self.at = self.index.from + place + 1
+    }
+    @cold
+    fn walk_over(mut self, from: usize)
+        fails JsonError
+    {
+        var depth = from
+        loop {
+            let (at, b) = self.next()?
+            self.pass()
+            if b | 32 == b'\{' { depth += 1 } else if b | 32 == b'\}' { depth -= 1 }
+            self.at = at + 1
+            if depth == 0 { return }
+        }
+    }
+}
+
+@inline
+fn first_digits(b: [u8], at: usize) -> (u64, usize)
+    requires at <= b.len
+    ensures at <= result.1 && result.1 <= b.len
+{
+    if b.len - at >= 2 && b[at].is_digit() && !b[at + 1].is_digit() {
+        return ((b[at] - b'0') as u64, at + 1)
+    }
+    more_digits(b, at, 0)
+}
+
+@inline
+fn number_at(b: [u8], at: usize) -> Number
+    fails JsonError
+    requires at < b.len
+    ensures at < result.end && result.end <= b.len
+{
+    let negative = b[at] == b'-'
+    let first = at + negative as usize
+    let (whole, end) = first_digits(b, first)
+    if end == first || (end > first + 1 && b[first] == b'0') { fail BadNumber { at } }
+    var n = Number {
+        digits: whole,
+        exponent: 0,
+        negative,
+        start: at,
+        whole: true,
+        exact: end - first <= 19,
+        end
+    }
+    if n.end < b.len && b[n.end] == b'.' {
+        let point = n.end + 1
+        let (all, end) = more_digits(b, point, whole)
+        if end == point { fail BadNumber { at } }
+        n = Number {
+            digits: all,
+            exponent: -((end - point) as i64),
+            negative,
+            start: at,
+            whole: false,
+            exact: end - first <= 20,
+            end
+        }
+    }
+    if n.end < b.len && b[n.end] | 32 == b'e' {
+        var i = n.end + 1
+        let minus = i < b.len && b[i] == b'-'
+        if i < b.len && (b[i] == b'+' || b[i] == b'-') { i += 1 }
+        let (e, end) = digits(b, i, 0)
+        if end == i { fail BadNumber { at } }
+        n.exponent += if minus { -(e as i64) } else { e as i64 }
+        n.exact = n.exact && end - i <= 9
+        n.whole = false
+        n.end = end
+    }
+    n
+}
+
+@inline
+fn float_of(text: [u8], n: Number) -> f64
+    fails JsonError
+{
+    let x = if n.exact {
+        f64_from_decimal(n.digits, n.exponent, n.negative)
+    } else if n.start <= n.end &&
+        n.end <= text.len &&
+        parse_f64_prefix(text[..n.end], n.start) is Some((x, _))
+    {
+        x
+    } else {
+        f64.NAN
+    }
+    if !x.is_finite() { fail BadNumber { at: n.start } }
+    x
+}
+
+fn escape(b: [u8], at: usize) -> (char, usize)
+    fails JsonError
+    ensures result.1 <= b.len
+{
+    if at >= b.len { fail UnexpectedEnd { at: b.len } }
+    let c = match b[at] {
+        b'"' => '"'
+        b'\\' => '\\'
+        b'/' => '/'
+        b'b' => '\u{8}'
+        b'f' => '\u{c}'
+        b'n' => '\n'
+        b'r' => '\r'
+        b't' => '\t'
+        b'u' => return escaped_code(b, at + 1)?
+        _ => fail BadText { at }
+    }
+    (c, at + 1)
+}
+
+fn escaped_code(b: [u8], at: usize) -> (char, usize)
+    fails JsonError
+    ensures result.1 <= b.len
+{
+    let first = hex(b, at)?
+    let end = at + 4
+    if first < 0xd800 || first >= 0xe000 {
+        let c = char.from_u32(first) else { fail BadText { at: end } }
+        return (c, end)
+    }
+    if first >= 0xdc00 || !b[end..].starts_with(b"\\u") { fail BadText { at: end } }
+    let second = hex(b, end + 2)?
+    if second < 0xdc00 || second >= 0xe000 { fail BadText { at: end + 6 } }
+    let c = char.from_u32(0x10000 + (first - 0xd800 << 10) + second - 0xdc00) else {
+        fail BadText { at: end + 6 }
+    }
+    (c, end + 6)
+}
+
+fn hex(b: [u8], at: usize) -> u32
+    fails JsonError
+    ensures at <= b.len && b.len - at >= 4
+{
+    if at > b.len || b.len - at < 4 { fail UnexpectedEnd { at: b.len } }
+    var x = 0u32
+    for c in b[at..at + 4] {
+        let digit = (c as char).digit(16) else { fail BadText { at } }
+        x = x << 4 | digit
+    }
+    x
+}
+
+fn first_mistake(text: [u8]) -> JsonError {
+    let right = str.from_utf8_prefix(text).len
+    if right < text.len { return BadText { at: right } }
+    var walk = Walk { text }
+    match try walk.document() {
+        Ok(_) => Unexpected { at: 0, wanted: "JSON" }
+        Err(e) => e
+    }
+}
+
+struct Walk {
+    text: [u8]
+    at: usize = 0
+    depth: usize = 0
+    invariant at <= text.len
+}
+
+impl Walk {
+    fn document(mut self)
+        fails JsonError
+    {
+        self.value()?
+        self.pass_blanks()
+        if self.at < self.text.len { fail TrailingData { at: self.at } }
+    }
+    fn pass_blanks(mut self) {
+        while self.at < self.text.len && is_blank(self.text[self.at]) { self.at += 1 }
+    }
+    fn next(mut self) -> u8
+        fails JsonError
+        ensures self.at < self.text.len
+    {
+        self.pass_blanks()
+        if self.at >= self.text.len { fail UnexpectedEnd { at: self.at } }
+        self.text[self.at]
+    }
+    fn expect_byte(mut self, wanted: u8, name: str)
+        fails JsonError
+        ensures self.at <= self.text.len
+    {
+        if self.next()? != wanted { fail Unexpected { at: self.at, wanted: name } }
+        self.at += 1
+    }
+    fn string(mut self)
+        fails JsonError
+    {
+        self.expect_byte(b'"', "a string")?
+        loop {
+            self.at = plain_end(self.text, self.at)
+            if self.at == self.text.len { fail UnexpectedEnd { at: self.at } }
+            let b = self.text[self.at]
+            if b < 32 { fail BadText { at: self.at } }
+            if b == b'"' { break }
+            self.at = escape(self.text, self.at + 1)?.1
+        }
+        self.at += 1
+    }
+    fn value(mut self)
+        fails JsonError
+    {
+        let b = self.next()?
+        match b {
+            b'"' => self.string()?
+            b'\{' | b'[' => {
+                self.at += 1
+                self.depth += 1
+                if self.depth > DEEPEST { fail TooDeep { at: self.at } }
+                self.items(b + 2)?
+                self.depth -= 1
             }
             b't' | b'f' | b'n' => {
-                if !self.literal("true") && !self.literal("false") && !self.literal("null") {
+                let rest = self.text[self.at..]
+                let word = if b == b't' { "true" } else if b == b'f' { "false" } else { "null" }
+                if !rest.starts_with(word.bytes()) {
                     fail Unexpected { at: self.at, wanted: "a value" }
                 }
+                self.at += word.len
             }
             _ => {
-                self.start_of_number()?
-                let n = self.number()?
-                if n.exact && n.exponent <= 0 && n.exponent >= -20 {
-                    self.at = n.end
-                } else {
-                    self.finish_float(n)?
-                }
+                if !b.is_digit() && b != b'-' { fail Unexpected { at: self.at, wanted: "a value" } }
+                self.at = number_at(self.text, self.at)?.end
             }
         }
+    }
+    fn items(mut self, close: u8)
+        fails JsonError
+    {
+        var fresh = true
+        while self.next()? != close {
+            if !fresh { self.expect_byte(b',', "`,`")? }
+            fresh = false
+            if close == b'\}' {
+                self.string()?
+                self.expect_byte(b':', "`:`")?
+            }
+            self.value()?
+        }
+        self.at += 1
     }
 }
 
@@ -864,14 +1093,13 @@ impl Json for Value {
             b'[' => List(read_as(mut from)?)
             b't' | b'f' => Bool(bool.read(mut from)?)
             b'n' => {
-                if !from.literal("null") { fail Unexpected { at: from.at, wanted: "a value" } }
+                if !from.literal("null")? { fail Unexpected { at: from.at, wanted: "a value" } }
                 Null
             }
             _ => {
-                from.start_of_number()?
                 let n = from.number()?
                 if n.whole && from.as_int<i64>(n) is Some(x) {
-                    from.at = n.end
+                    from.pass_number(n)
                     return Int(x)
                 }
                 Number(from.finish_float(n)?)
@@ -904,8 +1132,8 @@ impl Json for bool {
         needs Alloc
         fails JsonError
     {
-        if from.literal("true") { return true }
-        if from.literal("false") { return false }
+        if from.literal("true")? { return true }
+        if from.literal("false")? { return false }
         fail Unexpected { at: from.at, wanted: "`true` or `false`" }
     }
 }
@@ -934,9 +1162,8 @@ impl Json for f32 {
         needs Alloc
         fails JsonError
     {
-        let at = from.at
         let x = from.float()? as f32
-        if !x.is_finite() { fail BadNumber { at } }
+        if !x.is_finite() { fail BadNumber { at: from.at } }
         x
     }
 }
@@ -1122,7 +1349,7 @@ impl<T: Json> Json for Option<T> {
         needs Alloc
         fails JsonError
     {
-        if from.literal("null") { None } else { Some(T.read(mut from)?) }
+        if from.literal("null")? { None } else { Some(T.read(mut from)?) }
     }
     fn absent() -> Option<Option<T>> {
         Some(None)
@@ -1225,13 +1452,21 @@ comptime fn read_fields(fields: [Field], build: fn(Vec<Code>) -> Code) -> Code {
         .collect()
     quote {
         $for f in fields { var $(slots[f.index]): Option<$(f.ty)> = None }
-        from.begin_object()?
-        while from.next_key()? is Some(key) {
+        let opened = from.open_object()?
+        var missing = $(fields.len)
+        while missing > 0 {
+            let key = from.next_key()? else { break }
             match key {
-                $for f in fields { $(f.name) => $(slots[f.index]) = Some(read_as<$(f.ty)>(mut from)?) }
+                $for f in fields {
+                    $(f.name) if $(slots[f.index]) is None => {
+                        $(slots[f.index]) = Some(read_as<$(f.ty)>(mut from)?)
+                        missing -= 1
+                    }
+                }
                 _ => from.skip_value()?
             }
         }
+        if missing == 0 { from.skip_rest(opened)? }
         $(build(values))
     }
 }
@@ -1483,4 +1718,149 @@ test "documents of a file" {
     expect some.next<i64>(file)? == Some(7) && try some.next<bool>(file) is Err(Unexpected { .. })
     expect some.next<String>(file)? == Some("last".to_string()) && some.next<String>(file)? == None
     Fs.remove(path)?
+}
+
+struct Ignored {}
+
+impl Json for Ignored {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        out.raw("null")
+    }
+    fn read(mut from: Reader) -> Ignored
+        needs Alloc
+        fails JsonError
+    {
+        from.skip_value()?
+        Ignored {}
+    }
+}
+
+fn put_blanks(mut out: String)
+    needs Alloc, Rand
+{
+    if Rand.below(3) > 0 { return }
+    let most = if Rand.below(8) == 0 { 140u64 } else { 3 }
+    for _ in 0..Rand.below(most) { out.push([' ', '\n', '\t', '\r'][Rand.below(4) as usize]) }
+}
+
+fn put_text(mut out: String)
+    needs Alloc, Rand
+{
+    out.push('"')
+    for _ in 0..Rand.below(if Rand.below(6) == 0 { 90 } else { 6 }) {
+        out.push_str(
+            [
+                "a", "0", "[", "\}", ",", ":", "\\\"", "\\\\", "\\n", "\\u00e9", "\\ud83d\\ude00",
+                "é", "😀"
+            ][Rand.below(13) as usize]
+        )
+    }
+    out.push('"')
+}
+
+fn put_value(mut out: String, depth: u32)
+    needs Alloc, Rand
+{
+    let kind = Rand.below(if depth == 0 { 7 } else { 11 })
+    match kind {
+        0..=2 => put_text(mut out)
+        3..=5 => out.push_str(
+            ["0", "-1", "12.5", "1e5", "-0.25E-3", "1234567890123", "7.0e+2"][Rand.below(
+                7
+            ) as usize]
+        )
+        6 => out.push_str(["true", "false", "null"][Rand.below(3) as usize])
+        _ => {
+            let object = kind > 8
+            out.push(if object { '\{' } else { '[' })
+            put_blanks(mut out)
+            for i in 0..Rand.below(6) {
+                if i > 0 { out.push(',') }
+                put_blanks(mut out)
+                if object {
+                    put_text(mut out)
+                    put_blanks(mut out)
+                    out.push(':')
+                    put_blanks(mut out)
+                }
+                put_value(mut out, depth - 1)
+                put_blanks(mut out)
+            }
+            out.push(if object { '\}' } else { ']' })
+        }
+    }
+}
+
+fn some_byte() -> u8
+    needs Rand
+{
+    b"\"\\,:[]\{\} 01.e-+tn\n\x01\x80\xc3u"[Rand.below(22) as usize]
+}
+
+fn damage(mut text: Vec<u8>)
+    needs Alloc, Rand
+{
+    let at = Rand.below(max(text.len as u64, 1)) as usize
+    match Rand.below(3) {
+        0 => text[at] = some_byte()
+        1 => {
+            text.remove(at)
+        }
+        _ => text.insert(at, some_byte())
+    }
+}
+
+test "the index judges as a careful walk does" {
+    provide Rand = Random.new(7)
+    var right = 0u32
+    for round in 0..3000 {
+        provide Alloc = Arena(64.kib)
+        var out = String.new()
+        put_blanks(mut out)
+        if round % 20 == 0 {
+            out.push_str("[")
+            while out.len < 9000 {
+                put_value(mut out, 4)
+                out.push(',')
+            }
+            out.push_str("\{\}]")
+        } else {
+            put_value(mut out, 5)
+        }
+        var text = out.bytes().to_vec()
+        if Rand.below(3) > 0 { damage(mut text) }
+        var walk = Walk { text }
+        let whole = str.from_utf8(text) is Some(_) && try walk.document() is Ok(_)
+        let judged = try parse_bytes<Ignored>(text) is Ok(_)
+        expect judged == whole
+        match try parse_bytes<Value>(text) {
+            Ok(v) => expect whole && Value.parse(v.to_json())? == v
+            Err(e) => expect !whole || e is BadNumber { .. }
+        }
+        right += whole as u32
+    }
+    expect right > 1000 && right < 2500
+}
+
+@derive(Eq, Json, Debug)
+struct Pick {
+    id: u32
+    name: String
+}
+
+test "what is skipped may be longer than a window" {
+    for n in [0usize, 1, 50, 700, 1100, 3000] {
+        for part in ["[],", "\{\"id\":[7]\},", "\"]\\\"\",", "12, "] {
+            let long = "[{part.repeat(n)}0]"
+            let all = parse<Vec<Pick>>("[\{\"x\":{long},\"id\":1,\"y\":\{\"id\":{long}\},\"name\":\"a\",\"id\":2,\"z\":{long}\},\{\"name\":\"b\",\"id\":3\}]")?
+            expect all == [Pick { id: 1, name: "a" }, Pick { id: 3, name: "b" }]
+            expect try parse<Vec<Pick>>("[\{\"id\":1,\"name\":\"a\",\"z\":{long}]") is Err(Unexpected {
+                ..
+            })
+        }
+    }
+    let deep = "{"[".repeat(400)}{"]".repeat(400)}"
+    expect parse<Pick>("\{\"x\":{deep},\"id\":1,\"name\":\"a\",\"y\":{deep}\}")?.id == 1
 }

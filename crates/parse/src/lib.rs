@@ -19,6 +19,7 @@ use dream_base::{Diag, FileId, List, SourceFile, Span, Symbol, sym};
 use token::TokenKind::{self, *};
 
 pub use expr::binding_strength;
+pub use item::is_of_c;
 
 pub fn parse_file(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
     match pieces::parse(id, &file.text, file.base, pieces::worth_making(file.text.len())) {

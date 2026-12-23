@@ -57,6 +57,7 @@ pub enum Rule {
     MulPos(T, T),
     MulZero(T, T),
     Factor(T, T, T),
+    Scaled(T, T),
     SubSub(T),
     SubWhole(T),
     SubStore(T, bool),
@@ -510,6 +511,11 @@ pub fn clause(ar: &mut Arena, r: Rule) -> Vec<T> {
             let product = rest.iter().fold(t, |x, y| b.ar.mul(x, *y));
             let c = b.ar.eq(s, t);
             b.unless(c).eq(m, product);
+        }
+        Rule::Scaled(e, q) => {
+            let (x, y) = (b.ar.arg(e, 0), b.ar.arg(e, 1));
+            let (left, right) = (b.ar.mul(x, q), b.ar.mul(y, q));
+            b.unless(e).eq(left, right);
         }
         Rule::SubSub(t) => {
             let (inner, lo, hi) = (b.ar.arg(t, 0), b.ar.arg(t, 1), b.ar.arg(t, 2));

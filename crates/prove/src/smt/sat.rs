@@ -288,7 +288,7 @@ impl Solver {
     fn model(&self, ar: &Arena) -> Model {
         let mut m = Model::default();
         for (&t, &v) in &self.avar {
-            m.ints.insert(t, self.sx.value(v).floor());
+            m.ints.insert(t, self.sx.value(v).floor().unwrap_or(i128::MAX));
         }
         for (i, &t) in self.atoms.iter().enumerate() {
             if self.val[i] != 0 && !matches!(ar.op(t), Op::True) {
@@ -573,6 +573,8 @@ impl Solver {
                 self.later(Rule::WrapExact(t), g);
                 if self.limits.is_some_and(|l| l.large) || ar.lin(first).v.iter().all(|x| x.1.abs() < HUGE_FACTOR) {
                     self.later(Rule::WrapDef(t), g);
+                } else {
+                    self.stopped_early.set(true);
                 }
             }
             Op::Shl => self.later(Rule::ShlGrows(t), g),
