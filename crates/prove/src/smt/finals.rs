@@ -73,12 +73,31 @@ impl Solver {
             }
             let x = self.sx.value(v as u32);
             if !x.is_int() && self.splits.get(&t).is_none_or(|n| *n < at_most) {
+                let apart = self.whole_numbers_apart(ar)?;
+                if !apart.is_empty() {
+                    return Some(apart);
+                }
                 *self.splits.entry(t).or_default() += 1;
                 let k = ar.int(x.floor()?);
                 return Some(vec![Lemma::Split(ar.le(t, k), true)]);
             }
         }
         Some(vec![])
+    }
+
+    fn whole_numbers_apart(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {
+        let mut out = vec![];
+        for v in 0..self.atoms.len() {
+            let t = self.atoms[v];
+            if self.val[v] < 0 && ar.op(t) == Op::Eq && ar.sort(ar.arg(t, 0)) == Sort::Int {
+                let (a, b) = (ar.arg(t, 0), ar.arg(t, 1));
+                let between = self.arith_value(ar, a)?.sub(self.arith_value(ar, b)?).ok()?;
+                if !between.is_int() && matches!(between.floor()?, -1 | 0) && !self.done.contains(&Task::Rule(Rule::Trichotomy(a, b))) {
+                    out.push(Lemma::Rule(Rule::Trichotomy(a, b), 0));
+                }
+            }
+        }
+        Some(out)
     }
 
     fn equalities(&mut self, ar: &mut Arena) -> Option<Vec<Lemma>> {

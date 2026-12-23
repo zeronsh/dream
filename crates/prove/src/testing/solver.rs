@@ -327,3 +327,27 @@ fn a_remainder_that_moved_on_is_divided() {
     let g = q.ar.le(zero, e);
     assert!(q.proves(g));
 }
+
+#[test]
+fn half_of_twice() {
+    for (exact, ty) in [(false, IntTy::Usize), (true, IntTy::Usize), (false, IntTy::I64), (true, IntTy::I64)] {
+        let mut q = Q::new();
+        let (own, p) = (q.var(K::int(ty), "own"), q.var(K::int(ty), "p"));
+        let (zero, two) = (q.ar.int(0), q.ar.int(2));
+        let twice = q.ar.scale(2, p);
+        let next = q.ar.add_k(twice, 1);
+        let positive = q.ar.le(zero, p);
+        q.given(positive);
+        if exact {
+            let e = q.ar.eq(own, twice);
+            q.given(e);
+        } else {
+            let (a, b) = (q.ar.le(twice, own), q.ar.le(own, next));
+            q.given(a);
+            q.given(b);
+        }
+        let h = q.ar.div(own, two);
+        let g = q.ar.eq(p, h);
+        assert!(q.proves(g), "{exact} {ty:?}");
+    }
+}
