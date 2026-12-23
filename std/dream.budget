@@ -22,6 +22,7 @@ std.fakenet 57
 std.float 30
 std.fmt 18
 std.fonts 7
+std.freebsd 17
 std.fuzz 345
 std.io 26
 std.journal 23
@@ -62,7 +63,7 @@ std.states 31
 std.str 16
 std.string 3
 std.sync 5
-std.sys 203
+std.sys 192
 std.tape 23
 std.task 196
 std.thread 79

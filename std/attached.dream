@@ -3,8 +3,8 @@
 use std.alloc.empty_cache
 use std.c.dismiss_helpers
 use std.intrinsics.{
-    atomic_cas, atomic_load, atomic_store, atomic_xchg, c_call, int_to_ptr, on_arm, on_macos,
-    on_windows, on_x64, ptr_set, thread_ptr, trap
+    addr_of_mut, atomic_cas, atomic_load, atomic_store, atomic_xchg, c_call, int_to_ptr, on_arm,
+    on_bsd, on_freebsd, on_macos, on_windows, on_x64, ptr_set, thread_ptr, trap
 }
 use std.memory.lent
 use std.sys
@@ -17,6 +17,8 @@ const LEAST_SCRATCH_BYTES: usize = 1048576
 const FIRST_FREE_WORD: usize = 256
 const CPU_FEATURES_WORD: usize = 16
 const KERNEL_LIBRARY: usize = 33
+const TIME_KEPT_BY_KERNEL: usize = 22
+const PAGE_SIZE: usize = 6
 const BLOCKS_AT_REST: usize = 4
 const KEPT_AT_REST: usize = 65536
 
@@ -36,6 +38,7 @@ foreign "c"
 {
     let environ: ptr<ptr<usize>>?
     fn getauxval(kind: usize) -> usize
+    fn elf_aux_info(kind: i32, at: ptr<usize>, bytes: i32) -> i32
     fn __cxa_thread_atexit_impl(
         release: foreign fn(ptr<usize>),
         value: ptr<usize>,
@@ -216,18 +219,34 @@ fn attach_on_windows() {
     block.store(block.address())
 }
 
+fn told_by_libc(kind: usize) -> usize {
+    if !on_freebsd() { return c_call("getauxval", kind, 0, 0, 0, 0, 0) as usize }
+    var found = 0usize
+    let into = addr_of_mut(mut found).address()
+    let bytes = if kind == PAGE_SIZE { 4 } else { 8 }
+    c_call("elf_aux_info", kind, into, bytes, 0, 0, 0)
+    found
+}
+
 fn describe_the_system(block: ptr<usize>) {
-    let told = |kind: usize| c_call("getauxval", kind, 0, 0, 0, 0, 0) as usize
-    block.add(CPU_FEATURES_WORD).store(told(16) | told(26) << 32)
-    block.add(sys.PAGE_WORD).store(told(6))
+    let features = if on_freebsd() { 25 } else { 16 }
+    block.add(CPU_FEATURES_WORD).store(told_by_libc(features) | told_by_libc(26) << 32)
+    block.add(sys.PAGE_WORD).store(told_by_libc(PAGE_SIZE))
 }
 
 @noinline
 fn tell_where_the_clock_is(at: ptr<usize>)
     requires lent(at, 1)
 {
-    at.add(1).store(getauxval(KERNEL_LIBRARY))
-    at.store(KERNEL_LIBRARY)
+    var (kind, place) = (KERNEL_LIBRARY, 0usize)
+    if on_bsd() {
+        kind = TIME_KEPT_BY_KERNEL
+        elf_aux_info(kind as i32, addr_of_mut(mut place), 8)
+    } else {
+        place = getauxval(kind)
+    }
+    at.store(kind)
+    at.add(1).store(place)
 }
 
 @noinline

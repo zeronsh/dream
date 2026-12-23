@@ -5,7 +5,10 @@ use std.c.{CStr, Foreign, Library}
 fn main()
     needs Out, Foreign, Alloc
 {
-    let math = try Library.open("libm.so.6") else { panic("no libm") }
+    let is_freebsd = (try Library.open("libm.so.5")) is Ok(_)
+    let math = try Library.open(if is_freebsd { "libm.so.5" } else { "libm.so.6" }) else {
+        panic("no libm")
+    }
     let cosine: foreign fn(f64) -> f64 = math.function("cos") else { panic("no cos") }
     Out.println("{cosine(0.0)} {cosine(3.141592653589793)} {math.find("nothing_{1}").is_none()}")
     match try Library.open("libnothing.so.9") {

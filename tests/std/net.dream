@@ -173,6 +173,8 @@ fn refused(at: Address, limit: Duration = seconds(30)) -> IoError
     IoError.AlreadyExists
 }
 
+fn ends_without_reset() -> bool { OsFs {}.exists("/boot/kernel") }
+
 fn exercise_errors()
     needs Net, Io, Alloc
     fails IoError, Cancelled
@@ -193,7 +195,10 @@ fn exercise_errors()
     Net.close(move far)
     Io.sleep(millis(5))?
     var b = [0u8; 8]
-    expect try Net.read(near, mut b) is Err(ConnectionReset)
+    match try Net.read(near, mut b) {
+        Ok(n) => expect n == 0 && ends_without_reset()
+        Err(e) => expect e is ConnectionReset
+    }
     expect try Net.write_all(near, [1; 100000]) is Err(_)
 }
 

@@ -608,6 +608,12 @@ pub fn waits_elsewhere<T>(value: T) -> bool
 @intrinsic("on_android")
 pub fn on_android() -> bool
 
+@intrinsic("on_freebsd")
+pub fn on_freebsd() -> bool
+
+@intrinsic("on_bsd")
+pub fn on_bsd() -> bool
+
 @intrinsic("on_arm")
 pub fn on_arm() -> bool
 

@@ -1,6 +1,6 @@
 @raw
 use std.intrinsics.{
-    addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_android, on_macos, on_wasm, on_windows,
+    addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_android, on_bsd, on_wasm, on_windows,
     ptr_set, slice_ptr, syscall
 }
 
@@ -135,7 +135,7 @@ fn map_queue(fd: usize, size: usize, offset: usize) -> usize {
 
 impl Ring {
     pub fn open(mut self) -> bool {
-        if on_wasm() || on_android() { return false }
+        if on_wasm() || on_bsd() || on_android() { return false }
         var parameters = [0u32; 30]
         parameters[1] = COMPLETIONS
         parameters[2] = SETUP_FLAGS
@@ -192,7 +192,7 @@ impl Ring {
         self.is_kept = BY_ITS_PLACE
     }
     pub fn close(mut self) {
-        if on_wasm() { return }
+        if on_wasm() || on_bsd() { return }
         if self.is_kept != 0 {
             let place = [self.place as u64, 0]
             syscall(SYS_RING_REGISTER, self.fd, FORGET_RING, slice_ptr(place).address(), 1, 0, 0)
@@ -280,7 +280,7 @@ impl Ring {
         }
     }
     fn enter(mut self, wanted: usize, limit: u64) {
-        if on_wasm() { return }
+        if on_wasm() || on_bsd() { return }
         let timeout = [limit / 1_000_000_000, limit % 1_000_000_000]
         let bounded = wanted > 0 && limit != FOREVER
         let argument = [0u64, 0, if bounded { slice_ptr(timeout).address() as u64 } else { 0 }]
@@ -454,7 +454,7 @@ impl Request {
 
 test "operations come back with their owner and their result" {
     var ring = Ring {}
-    if on_macos() || !ring.open() { return }
+    if !ring.open() { return }
     var ends = [0i32; 2]
     sys.socket_pair(addr_of_mut(mut ends).address())
     var into = [0u8; 8]
@@ -490,7 +490,7 @@ test "operations come back with their owner and their result" {
 
 test "where many operations are under way they leave in shares" {
     var ring = Ring {}
-    if on_macos() || !ring.open() { return }
+    if on_bsd() || !ring.open() { return }
     var ends = [0i32; 2]
     sys.socket_pair(addr_of_mut(mut ends).address())
     var into = [0u8; 256]

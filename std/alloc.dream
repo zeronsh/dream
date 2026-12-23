@@ -1,5 +1,5 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_cores, on_macos,
+    addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bsd, on_cores,
     on_windows, ptr_set, slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory}
@@ -692,7 +692,7 @@ fn wake_rest(bytes: usize) -> usize
     let rest = place.load()
     if rest.at == 0 { return 0 }
     place.store(Rest { at: 0, bytes: 0 })
-    if rest.bytes != bytes && on_macos() {
+    if rest.bytes != bytes && on_bsd() {
         unmap_memory(rest.at, rest.bytes)
         return 0
     }

@@ -2,9 +2,9 @@ use std.android
 use std.bare
 use std.fmt.{Debug, Display}
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, int_to_ptr, simd_eq, simd_load,
-    simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_android, on_bare, on_macos, on_wasm,
-    on_web, on_windows, slice_ptr, thread_ptr, trap, watch_table
+    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, int_to_ptr, on_android,
+    on_bare, on_bsd, on_macos, on_wasm, on_web, on_windows, simd_eq, simd_load, simd_mask,
+    slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, watch_table
 }
 use std.memory.{aligned_to, mine, ready}
 use std.room.Space
@@ -184,7 +184,7 @@ fn takes_large_pages(bytes: usize) -> bool { bytes % UNIT == 0 }
 
 fn room_for(bytes: usize) -> usize {
     if on_windows() ||
-        on_macos() ||
+        on_bsd() ||
         on_wasm() ||
         on_bare() ||
         bytes < LARGE_PAGE ||

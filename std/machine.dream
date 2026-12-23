@@ -1,4 +1,4 @@
-use std.intrinsics.{addr_of_mut, int_to_ptr, on_macos, on_wasm, on_web, on_windows}
+use std.intrinsics.{addr_of_mut, int_to_ptr, on_bsd, on_wasm, on_web, on_windows}
 use std.os.OsFs
 use std.room.Space
 use std.rt.{cpu_count, text_of_system}
@@ -67,7 +67,7 @@ impl Machine for OsMachine {
             let (total, taken) = wasm.memory()
             return Memory { total, available: total - taken, swap: 0, free_swap: 0 }
         }
-        if on_macos() || on_windows() {
+        if on_bsd() || on_windows() {
             let f = facts()
             return Memory { total: f[4], available: f[5], swap: f[8], free_swap: f[9] }
         }

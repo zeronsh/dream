@@ -1,7 +1,8 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_android, on_macos,
-    on_windows, ptr_set, simd_load, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr
+    addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_android, on_bsd,
+    on_freebsd, on_macos, on_windows, ptr_set, simd_load, slice_from_raw, slice_ptr, str_from_bytes,
+    thread_ptr
 }
 use std.map.Map
 use std.option.Option
@@ -90,7 +91,7 @@ impl Reason {
 
 impl IoError {
     pub fn from_errno(code: i32) -> IoError {
-        if on_macos() { from_macos(code) } else { from_linux(code) }
+        if on_bsd() { from_bsd(code) } else { from_linux(code) }
     }
 }
 
@@ -124,8 +125,10 @@ fn from_linux(code: i32) -> IoError {
     }
 }
 
-fn from_macos(code: i32) -> IoError {
+fn from_bsd(code: i32) -> IoError {
     match code {
+        85 if on_freebsd() => Cancelled
+        93 | 94 if on_freebsd() => PermissionDenied
         2 => NotFound
         1 | 13 | 30 => PermissionDenied
         17 => AlreadyExists
@@ -1280,7 +1283,7 @@ fn parse_info(stat: [u64; 18]) -> Info {
 fn open_file(path: [u8], mode: Mode, direct: bool, permissions: u32 = 0o666) -> File
     fails IoError
 {
-    let (linux, macos) = match mode {
+    let (linux, bsd) = match mode {
         Read => (0usize, 0usize)
         Write => (0o1101, 0x601)
         Append => (0o2101, 0x209)
@@ -1288,7 +1291,7 @@ fn open_file(path: [u8], mode: Mode, direct: bool, permissions: u32 = 0o666) -> 
         CreateNew => (0o302, 0xa02)
     }
     let buffer = SystemPath.of(path)?
-    let flags = if on_macos() { macos | 0x100_0000 } else { linux | 0o2000000 }
+    let flags = if on_bsd() { bsd | 0x100_0000 } else { linux | 0o2000000 }
     let fd = run_on(Request {
         code: OPEN,
         fd: HERE,
@@ -1376,7 +1379,7 @@ fn name_of_attribute(name: str) -> SystemPath
     fails IoError
 {
     let known = ["user.", "trusted.", "security.", "system."]
-    if on_macos() || known.iter().any(|k| name.starts_with(k)) {
+    if on_bsd() || known.iter().any(|k| name.starts_with(k)) {
         return SystemPath.of(name.bytes())?
     }
     SystemPath.joined(OF_USERS.bytes(), name.bytes())?
@@ -1449,7 +1452,7 @@ fn is_regular(file: File) -> bool {
 }
 
 fn way_after(way: u32, source: File, target: File) -> Option<u32> {
-    if on_macos() || on_windows() || way == OUT_OF_A_FILE { return None }
+    if on_bsd() || on_windows() || way == OUT_OF_A_FILE { return None }
     if works_alone() || is_regular(source) && is_regular(target) {
         Some(OUT_OF_A_FILE)
     } else {
@@ -1711,7 +1714,7 @@ impl Fs for OsFs {
         for name in names.split(0) {
             if name.len == 0 { continue }
             let text = String.from_utf8_lossy(name.to_vec())
-            found.push(if on_macos() {
+            found.push(if on_bsd() {
                 move text
             } else {
                 text.strip_prefix(OF_USERS).or(text).to_string()
@@ -1760,14 +1763,14 @@ impl Fs for OsFs {
             fail IsADirectory
         }
         if on_macos() && self.clone(from, to) { return }
-        let (linux, macos) = (0o2000101u32, 0x100_0201u32)
+        let (linux, bsd) = (0o2000101u32, 0x100_0201u32)
         let place = SystemPath.of(to.bytes())?
         let fd = run_on(Request {
             code: OPEN,
             fd: HERE,
             at: place.address(),
             len: (about.mode & 0o777) as usize,
-            flags: if on_macos() { macos } else { linux }
+            flags: if on_bsd() { bsd } else { linux }
         })?
         let target = File { fd: fd as i32 }
         defer self.close(move target)
@@ -3125,6 +3128,19 @@ fn exercise_database(folder: str)
     }
     expect again.bytes()[..12288] == pages.bytes()
     Fs.remove_all(folder)?
+}
+
+test "a pipe has no size, whatever waits in it" {
+    if on_windows() { return }
+    provide Fs = OsFs {}
+    var ends = [0i32; 2]
+    expect sys.open_pipe(addr_of_mut(mut ends).cast<i32>()) == 0
+    let (from, into) = (File { fd: ends[0] }, File { fd: ends[1] })
+    Fs.write_all(into, b"one")?
+    expect Fs.size(from)? == 0 && Fs.info_of(from)?.size == 0
+    Fs.close(move into)
+    expect Fs.read_all(from)? == "one"
+    Fs.close(move from)
 }
 
 test "what a database needs of files" {

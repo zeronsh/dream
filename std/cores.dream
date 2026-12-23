@@ -1693,12 +1693,19 @@ pub fn perform(request: Request) -> isize {
 }
 
 fn finish_connecting(fd: i32) -> isize {
-    let waited = wait_for_edge(fd, true)
-    if waited < 0 { return waited }
-    var problem = [0u32; 2]
-    problem[1] = 4
-    let result = sys.problem_of_socket(fd as usize, addr_of_mut(mut problem).address())
-    if result < 0 { result } else { -(problem[0] as isize) }
+    let state = addr_of(watch_of(floor(), fd as usize).place().state)
+    loop {
+        let waited = wait_for_edge(fd, true)
+        if waited < 0 { return waited }
+        let seen = atomic_load(state)
+        var problem = [0u32; 2]
+        problem[1] = 4
+        let result = sys.problem_of_socket(fd as usize, addr_of_mut(mut problem).address())
+        if result < 0 { return result }
+        if problem[0] != 0 { return -(problem[0] as isize) }
+        if sys.is_ready(fd as usize, true) { return 0 }
+        clear_marks(state, seen, ready_marks(true))
+    }
 }
 
 @internal

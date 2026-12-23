@@ -396,7 +396,7 @@ impl Changes for OsChanges {
         }
         watching.fd = fd as i32
         let folder = watching.folder.clone()
-        let begun = if on_macos() {
+        let begun = if !sys.hears_names() {
             try watching.compare(false)
         } else {
             try watching.enter(folder, false)
@@ -412,7 +412,7 @@ impl Changes for OsChanges {
         fails IoError
     {
         loop {
-            if on_macos() {
+            if !on_windows() && !sys.hears_names() {
                 sys.drop_watched_events(watching.fd as usize)
                 watching.compare(true)?
             } else if on_windows() {
@@ -422,7 +422,7 @@ impl Changes for OsChanges {
             }
             let any = !watching.waiting.is_empty()
             if any && quiet.nanos <= 0 { return watching.take() }
-            let is_gone = if on_macos() {
+            let is_gone = if !on_windows() && !sys.hears_names() {
                 watching.only is None && watching.seen.is_empty()
             } else if on_windows() {
                 watching.work == 0

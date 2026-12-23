@@ -1,4 +1,6 @@
-use std.intrinsics.{addr_of_mut, int_to_ptr, on_android, on_macos, slice_ptr, on_windows}
+use std.intrinsics.{
+    addr_of_mut, int_to_ptr, on_android, on_freebsd, on_macos, on_windows, slice_ptr
+}
 use std.os.{IoError, OsEnv, OsFs, check}
 use std.process.OsProc
 use std.rt.text_of_system
@@ -59,6 +61,7 @@ impl Users for OsUsers {
         var found: Vec<u32> = [0; count]
         let n = check(sys.own_groups(slice_ptr(found).address(), count))?
         found.truncate(n)
+        if on_freebsd() && n > 1 && found[1..].contains(found[0]) { found.remove(0) }
         if !found.contains(sys.own_group()) { found.push(sys.own_group()) }
         found
     }
