@@ -743,7 +743,12 @@ impl Store {
             (e.long > MOST as i64 implies count == 1)
         ensures result < self.batches.len &&
             old(self).batches.len <= self.batches.len &&
-            (result < old(self).batches.len implies old(self).batches[result].count == 0)
+            (result < old(self).batches.len implies old(self).batches[result].count == 0) &&
+            (if result < old(self).batches.len {
+                self.batches.len == old(self).batches.len
+            } else {
+                result == old(self).batches.len && self.batches.len == result + 1
+            })
         ensures forall m in 0..old(self).batches.len: m != result implies
             identical(self.batches[m], old(self).batches[m])
         ensures is_new_run(self.batches[result], e, count) &&

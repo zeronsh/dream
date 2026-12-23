@@ -257,7 +257,8 @@ impl Names {
 
     pub fn fill(mut self, first: usize, n: usize, seat: u32, run: bool, whole: bool) -> bool
         needs Alloc
-        requires first + n <= 16 * self.dir.len && seat as usize + n + 16 < SEATS
+        requires first + n <= 16 * self.dir.len &&
+            seat as usize + (if run { 32 } else { n + 16 }) < SEATS
         requires whole implies first % 16 == 0
         requires whole implies forall m in first + n..(first + n + 15) / 16 * 16: !self.used[m]
         requires forall m in first..first + n: self.used[m] || whole && !self.used[m]

@@ -1,0 +1,515 @@
+use pool.FAR
+use batch.{
+    is_batch, is_in_range, Batch, DEEP, FULL, HIGH, LINK, LONG, LOW, NAME, ORDER, SHAPE, sealed
+}
+use gaps.{
+    it_is_after, when_it_took_on, a_run_sees_it, is_after, when_it_let_go, it_is_whole, is_whole,
+    there_is_room
+}
+use store.is_seat_of
+use change.told
+use insert.{Entry, is_sound}
+use places.{
+    an_open_link, is_its_group, an_old_place_holds_with_less, an_old_run_holds_with_less, all_hold,
+    all_of_it_holds, an_old_place_holds, an_old_run_holds, what_a_leaf_holds
+}
+use sense.{
+    fits, leads_to, is_resized, it_is_within, weight, Gap, no_gap, a_leaf_shrinks, is_shifted_out,
+    IDS, is_sensible, it_is_sensible, it_makes_sense, a_leaf_grows, ADDED, Count, holds, holds_run,
+    is_placed, is_shifted_in, nth
+}
+use store.BATCHES
+use tree.{is_right_name, GROUP, NONE, Tree, is_attached, is_detached, same_frame, same_names}
+
+pub struct Kids {
+    tree: Tree
+    count: Count
+    ghost gap: Gap
+
+    invariant count.clock <= tree.clock as i64
+    invariant forall m in 0..tree.store.batches.len, r in 0..64: holds(
+        tree.store,
+        tree.open,
+        count.s,
+        gap,
+        m,
+        r
+    )
+    invariant forall m in 0..tree.store.batches.len: holds_run(tree.store, count.s, m)
+}
+
+pub ghost fn is_entry(e: Entry, b: Batch, r: usize) -> bool
+    requires r < 64
+{
+    e.shape as i64 == nth(b, SHAPE, r) &&
+        e.name as i64 == nth(b, NAME, r) &&
+        e.link as i64 == nth(b, LINK, r) &&
+        e.deep as i64 == nth(b, DEEP, r) &&
+        e.low as i64 == nth(b, LOW, r) &&
+        sealed(e.high as i64) == nth(b, HIGH, r) &&
+        e.long == nth(b, LONG, r)
+}
+
+ghost fn a_long_is_short(b: Batch, cells: [u8], j: usize)
+    requires is_batch(b, cells) && b.count as usize <= FULL && j < 64
+    ensures 0 <= told(b, LONG, j) && told(b, LONG, j) < FAR
+{
+    assert is_in_range(b)
+}
+
+impl Kids {
+    pub fn add_in(mut self, n: usize, r: usize, e: Entry) -> usize
+        needs Alloc
+        requires n < self.tree.store.batches.len &&
+            1 <= self.tree.store.batches[n].count &&
+            self.tree.store.batches[n].count < 64 &&
+            r <= self.tree.store.batches[n].count as usize &&
+            self.tree.level[n] == 0 &&
+            self.count.s.list[n] >= 0 &&
+            identical(self.gap, no_gap())
+        requires is_sound(e) &&
+            (e.shape as usize) < self.tree.open.len &&
+            e.shape != GROUP &&
+            (!self.tree.open[e.shape as usize] || e.link == NONE)
+        requires (e.name as usize) < 16 * self.tree.names.dir.len &&
+            self.tree.names.used[e.name as usize] &&
+            self.tree.out[e.name as usize]
+        ensures is_attached(old(self).tree.store, self.tree.store, n, r, e, result, false) &&
+            same_frame(old(self).tree, self.tree) &&
+            same_names(old(self).tree.names, self.tree.names) &&
+            identical(self.gap, no_gap())
+        ensures is_shifted_in(
+            old(self).count.s,
+            self.count.s,
+            old(self).count.s.list[n] as usize,
+            old(self).count.s.base[n] + (if r == 0 { 0 } else { r as i64 - 1 }),
+            old(self).count.s.base[n] + r as i64,
+            1,
+            e.name as i64
+        )
+        ensures forall x in 0..0x8000_0000: self.tree.out[x] ==
+            (old(self).tree.out[x] && x != e.name as usize)
+    {
+        ghost let before = self
+        ghost let s = self.count.s
+        assert is_sensible(s) by it_is_sensible(self.count)
+        assert s.list[n] < IDS as i64 &&
+            0 <= s.base[n] &&
+            0 <= s.size[n] &&
+            s.base[n] + s.size[n] <= ADDED as i64 by it_makes_sense(s, n)
+        assert all_hold(self.tree, s, no_gap()) by all_of_it_holds(self.tree, s, no_gap())
+        if self.count.added >= ADDED {
+            panic("a layout lives for at most 288,230,376,151,711,744 boxes")
+        }
+        ghost let p = if r == 0 { 0 } else { r - 1 }
+        assert s.size[n] == self.tree.store.batches[n].count as i64 &&
+            nth(self.tree.store.batches[n], SHAPE, p) != 0 by what_a_leaf_holds(self.tree, s, n, p)
+        ghost self.count.id = s.list[n] as usize
+        ghost self.count.by = s.base[n] + p as i64
+        ghost self.count.at = s.base[n] + r as i64
+        ghost self.count.first = e.name as i64
+        self.count.shift_in(1)
+        let j = self.tree.attach(n, r, e)
+        assert is_shifted_in(
+            s,
+            self.count.s,
+            s.list[n] as usize,
+            s.base[n] + p as i64,
+            s.base[n] + r as i64,
+            1,
+            e.name as i64
+        )
+        assert forall m in 0..self.tree.store.batches.len, q in 0..64: m != n implies
+            holds(
+                self.tree.store,
+                self.tree.open,
+                self.count.s,
+                no_gap(),
+                m,
+                q
+            ) by an_old_place_holds(
+                before.tree,
+                self.tree.store,
+                s,
+                self.count.s,
+                n,
+                p,
+                m,
+                q,
+                s.base[n] + r as i64,
+                1,
+                e.name as i64
+            )
+        assert forall m in 0..self.tree.store.batches.len: m != n implies
+            holds_run(self.tree.store, self.count.s, m) by an_old_run_holds(
+                before.tree,
+                self.tree.store,
+                s,
+                self.count.s,
+                n,
+                p,
+                m,
+                s.base[n] + r as i64,
+                1,
+                e.name as i64
+            )
+        assert forall i in 0..64: i < before.tree.store.batches[n].count as usize implies
+            nth(before.tree.store.batches[n], SHAPE, i) != 0 &&
+                is_placed(
+                    before.tree.store,
+                    before.tree.open,
+                    s,
+                    no_gap(),
+                    n,
+                    i
+                ) by what_a_leaf_holds(before.tree, s, n, i)
+        assert forall q in 0..64: holds(
+            self.tree.store,
+            self.tree.open,
+            self.count.s,
+            no_gap(),
+            n,
+            q
+        ) by a_leaf_grows(
+            before.tree.store,
+            self.tree.store,
+            self.tree.open,
+            s,
+            self.count.s,
+            n,
+            r,
+            e,
+            j,
+            q
+        )
+        j
+    }
+
+    pub fn take_in(mut self, n: usize, r: usize) -> usize
+        needs Alloc
+        requires n < self.tree.store.batches.len &&
+            2 <= self.tree.store.batches[n].count &&
+            self.tree.store.batches[n].count <= 64 &&
+            r < self.tree.store.batches[n].count as usize &&
+            self.tree.level[n] == 0 &&
+            self.count.s.list[n] >= 0 &&
+            identical(self.gap, no_gap())
+        ensures is_detached(old(self).tree.store, self.tree.store, n, r, result) &&
+            result as i64 == old(self).tree.store.batches[n].cell[ORDER][r] &&
+            same_frame(old(self).tree, self.tree)
+        ensures is_shifted_out(
+            old(self).count.s,
+            self.count.s,
+            old(self).count.s.list[n] as usize,
+            old(self).count.s.base[n] + r as i64
+        ) && identical(self.gap, no_gap())
+        ensures identical(self.tree.names, old(self).tree.names) &&
+            forall x in 0..0x8000_0000: self.tree.out[x] ==
+                (old(self).tree.out[x] ||
+                    x as i64 == told(old(self).tree.store.batches[n], NAME, result))
+    {
+        ghost let before = self
+        ghost let s = self.count.s
+        assert is_sensible(s) by it_is_sensible(self.count)
+        assert s.list[n] < IDS as i64 &&
+            0 <= s.base[n] &&
+            0 <= s.size[n] &&
+            s.base[n] + s.size[n] <= ADDED as i64 by it_makes_sense(s, n)
+        assert all_hold(self.tree, s, no_gap()) by all_of_it_holds(self.tree, s, no_gap())
+        assert s.size[n] == self.tree.store.batches[n].count as i64 by what_a_leaf_holds(
+            self.tree,
+            s,
+            n,
+            r
+        )
+        ghost self.count.id = s.list[n] as usize
+        ghost self.count.at = s.base[n] + r as i64
+        self.count.shift_out()
+        let j = self.tree.detach(n, r)
+        assert forall m in 0..self.tree.store.batches.len, q in 0..64: m != n implies
+            holds(
+                self.tree.store,
+                self.tree.open,
+                self.count.s,
+                no_gap(),
+                m,
+                q
+            ) by an_old_place_holds_with_less(
+                before.tree,
+                self.tree.store,
+                s,
+                self.count.s,
+                n,
+                r,
+                m,
+                q
+            )
+        assert forall m in 0..self.tree.store.batches.len: m != n implies
+            holds_run(self.tree.store, self.count.s, m) by an_old_run_holds_with_less(
+                before.tree,
+                self.tree.store,
+                s,
+                self.count.s,
+                n,
+                r,
+                m
+            )
+        assert forall i in 0..64: i < before.tree.store.batches[n].count as usize implies
+            nth(before.tree.store.batches[n], SHAPE, i) != 0 &&
+                is_placed(
+                    before.tree.store,
+                    before.tree.open,
+                    s,
+                    no_gap(),
+                    n,
+                    i
+                ) by what_a_leaf_holds(before.tree, s, n, i)
+        assert forall q in 0..64: holds(
+            self.tree.store,
+            self.tree.open,
+            self.count.s,
+            no_gap(),
+            n,
+            q
+        ) by a_leaf_shrinks(
+            before.tree.store,
+            self.tree.store,
+            self.tree.open,
+            s,
+            self.count.s,
+            n,
+            r,
+            j,
+            q
+        )
+        j
+    }
+
+    pub fn entry(self, n: usize, r: usize) -> Entry
+        requires n < self.tree.store.batches.len &&
+            self.tree.store.batches[n].count as usize <= FULL &&
+            r < self.tree.store.batches[n].count as usize
+        ensures is_entry(result, self.tree.store.batches[n], r) && is_sound(result)
+    {
+        let j = self.tree.store.slot(n, r)
+        assert is_seat_of(self.tree.store, n, j)
+        assert is_right_name(self.tree.store.batches[n], self.tree.names, self.tree.out, n, j)
+        assert is_batch(self.tree.store.batches[n], self.tree.store.pool)
+        assert 0 <= told(self.tree.store.batches[n], LONG, j) &&
+            told(self.tree.store.batches[n], LONG, j) < FAR by a_long_is_short(
+                self.tree.store.batches[n],
+                self.tree.store.pool,
+                j
+            )
+        Entry {
+            shape: self.tree.store.shape(n, j),
+            name: self.tree.store.name(n, j),
+            link: self.tree.store.link(n, j),
+            deep: self.tree.store.deep(n, j),
+            low: self.tree.store.low(n, j),
+            high: self.tree.store.high(n, j),
+            long: self.tree.store.long(n, j)
+        }
+    }
+
+    pub fn let_go(mut self, m: usize, r: usize, n: usize, front: bool) -> Entry
+        needs Alloc
+        requires is_its_group(self.tree, m, r, n) &&
+            self.count.s.list[n] >= 0 &&
+            2 <= self.tree.store.batches[n].count &&
+            self.tree.store.batches[n].count as usize <= FULL &&
+            identical(self.gap, no_gap())
+        ensures is_sound(result) && is_entry(
+            result,
+            old(self).tree.store.batches[n],
+            if front { 0 } else { old(self).tree.store.batches[n].count as usize - 1 }
+        )
+        ensures identical(self.gap, Gap {
+            m: m as i64,
+            r: r as i64 + (if front { 0 } else { 1 }),
+            k: weight(old(self).count.s, result.shape as i64, result.link as i64)
+        })
+    {
+        ghost let before = self
+        ghost let s = self.count.s
+        let at = if front { 0 } else { self.tree.store.batches[n].count as usize - 1 }
+        let e = self.entry(n, at)
+        ghost let k = weight(s, e.shape as i64, e.link as i64)
+        assert is_sensible(s) by it_is_sensible(self.count)
+        assert all_hold(self.tree, s, no_gap()) by all_of_it_holds(self.tree, s, no_gap())
+        assert is_whole(self.tree, s, n) by it_is_whole(self.tree, s, no_gap(), m, r, n)
+        assert 0 <= k && k <= s.size[n] by there_is_room(self.tree, s, n, at)
+        assert 0 <= s.base[n] &&
+            s.base[n] + s.size[n] <= ADDED as i64 &&
+            s.base[n] + s.size[n] <= self.count.added as i64 by it_is_within(self.count, n)
+        let j = self.tree.detach(n, at)
+        ghost self.count.id = n
+        ghost self.count.at = s.base[n] + if at == 0 { k } else { 0 }
+        ghost self.count.by = s.size[n] - k
+        self.count.resize()
+        assert is_resized(
+            s,
+            self.count.s,
+            n,
+            s.base[n] + (if at == 0 { k } else { 0 }),
+            s.size[n] - k
+        )
+        ghost self.gap = Gap { m: m as i64, r: r as i64 + (if front { 0 } else { 1 }), k: k }
+        assert is_after(before.tree, self.tree.store, n)
+        assert forall x in 0..self.tree.store.batches.len, q in 0..64: holds(
+            self.tree.store,
+            self.tree.open,
+            self.count.s,
+            self.gap,
+            x,
+            q
+        ) by when_it_let_go(
+            before.tree,
+            self.tree.store,
+            s,
+            self.count.s,
+            self.gap,
+            m,
+            r,
+            n,
+            at,
+            j,
+            k,
+            x,
+            q
+        )
+        assert forall x in 0..self.tree.store.batches.len: x != n implies
+            holds_run(self.tree.store, self.count.s, x) by a_run_sees_it(
+                before.tree,
+                self.tree.store,
+                s,
+                self.count.s,
+                no_gap(),
+                n,
+                s.base[n] + (if at == 0 { k } else { 0 }),
+                s.size[n] - k,
+                x
+            )
+        e
+    }
+
+    pub fn take_on(mut self, m: usize, r: usize, n: usize, front: bool, e: Entry) -> usize
+        needs Alloc
+        requires is_its_group(self.tree, m, r, n) &&
+            self.count.s.list[n] >= 0 &&
+            self.tree.store.batches[n].count < 64 &&
+            is_sound(e) &&
+            (e.shape as usize) < self.tree.open.len &&
+            (e.shape == GROUP) == (self.tree.level[n] > 0)
+        requires (e.name as usize) < 16 * self.tree.names.dir.len &&
+            self.tree.names.used[e.name as usize] &&
+            self.tree.out[e.name as usize]
+        requires self.tree.open[e.shape as usize] && e.link != NONE implies
+            (e.link as usize) < self.tree.store.batches.len &&
+                self.tree.store.batches[e.link as usize].count > 0 &&
+                self.tree.loose[e.link as usize] &&
+                if e.shape == GROUP {
+                    self.tree.level[n] > self.tree.level[e.link as usize] &&
+                        self.tree.depth[n] == self.tree.depth[e.link as usize]
+                } else {
+                    self.tree.depth[e.link as usize] > self.tree.depth[n]
+                }
+        requires e.shape == GROUP implies e.link != NONE
+        requires self.gap.m == m as i64 &&
+            self.gap.r == r as i64 + (if front { 0 } else { 1 }) &&
+            0 <= self.gap.k &&
+            self.gap.k <= ADDED as i64 &&
+            (front implies self.gap.k <= self.count.s.base[n]) &&
+            (!front implies
+                self.count.s.base[n] + self.count.s.size[n] + self.gap.k <=
+                    self.count.added as i64) &&
+            (self.tree.level[n] <= 0 implies self.gap.k == 1)
+        requires fits(
+            self.tree.open,
+            self.count.s,
+            e.shape as i64,
+            e.link as i64,
+            e.name as i64,
+            self.count.s.list[n],
+            if front {
+                self.count.s.base[n] - self.gap.k
+            } else {
+                self.count.s.base[n] + self.count.s.size[n]
+            },
+            self.gap.k
+        )
+        ensures identical(self.gap, no_gap())
+    {
+        ghost let before = self
+        ghost let s = self.count.s
+        ghost let g = self.gap
+        ghost let k = g.k
+        assert is_sensible(s) by it_is_sensible(self.count)
+        assert all_hold(self.tree, s, g) by all_of_it_holds(self.tree, s, g)
+        assert is_whole(self.tree, s, n) by it_is_whole(self.tree, s, g, m, r, n)
+        assert !self.tree.loose[n] by an_open_link(self.tree, s, g, m, r)
+        assert 0 <= s.base[n] &&
+            s.base[n] + s.size[n] <= ADDED as i64 &&
+            s.base[n] + s.size[n] <= self.count.added as i64 by it_is_within(self.count, n)
+        let at = if front { 0 } else { self.tree.store.batches[n].count as usize }
+        ghost let held = self.tree.open[e.shape as usize] && e.link != NONE
+        let j = self.tree.attach(n, at, e)
+        ghost self.count.id = n
+        ghost self.count.at = s.base[n] - if at == 0 { k } else { 0 }
+        ghost self.count.by = s.size[n] + k
+        self.count.resize()
+        assert is_resized(
+            s,
+            self.count.s,
+            n,
+            s.base[n] - (if at == 0 { k } else { 0 }),
+            s.size[n] + k
+        )
+        ghost self.gap = no_gap()
+        assert is_after(before.tree, self.tree.store, n) by it_is_after(
+            before.tree,
+            self.tree.store,
+            n,
+            at,
+            e,
+            j,
+            held
+        )
+        assert forall x in 0..self.tree.store.batches.len, q in 0..64: holds(
+            self.tree.store,
+            self.tree.open,
+            self.count.s,
+            self.gap,
+            x,
+            q
+        ) by when_it_took_on(
+            before.tree,
+            self.tree.store,
+            s,
+            self.count.s,
+            g,
+            m,
+            r,
+            n,
+            at,
+            e,
+            j,
+            k,
+            x,
+            q
+        )
+        assert forall x in 0..self.tree.store.batches.len: x != n implies
+            holds_run(self.tree.store, self.count.s, x) by a_run_sees_it(
+                before.tree,
+                self.tree.store,
+                s,
+                self.count.s,
+                g,
+                n,
+                s.base[n] - (if at == 0 { k } else { 0 }),
+                s.size[n] + k,
+                x
+            )
+        j
+    }
+}
