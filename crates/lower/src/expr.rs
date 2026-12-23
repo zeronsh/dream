@@ -583,7 +583,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let r = self.fit(p, fl, want);
                 self.give_back_loose(e, loose, r, want, None)
             }
-            ExprKind::Index(..) => {
+            ExprKind::Index(of, _) => {
                 let loose = self.loose.len();
                 let ((p, l), [i64_, _]) = self.indexed(e);
                 if self.b.dead() {
@@ -591,9 +591,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     return self.dead_place(want);
                 }
                 let (ptr, n, el) = self.elements(p, l);
-                if let Some(code) = self.guard(e, fact::IN_BOUNDS, TrapCode::Bounds) {
+                let guard = self.guard(e, fact::IN_BOUNDS, TrapCode::Bounds);
+                let has_neighbours = matches!(self.kind(of), ExprKind::Field(..)) && self.b.as_const(n).is_some();
+                if guard.is_some() || has_neighbours && self.b.as_const(i64_).is_none() {
                     let c = self.b.cmp(Cc::Ult, i64_, n);
-                    self.b.check(c, code);
+                    match guard {
+                        Some(code) => self.b.check(c, code),
+                        None => self.claimed(c),
+                    }
                 }
                 let a = self.elem_addr(ptr, i64_, el);
                 let r = self.fit(Place::Mem(a), el, want);
