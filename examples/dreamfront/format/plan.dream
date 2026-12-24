@@ -898,7 +898,7 @@ impl Planner {
                 if newlines > 1 { flags |= BLANK }
             }
             end = (t.hi - self.base) as usize
-            if i > 0 && spaced(self.tokens, self.roles, i) { flags |= SPACE }
+            if i > 0 && t.kind != Eof && spaced(self.tokens, self.roles, i) { flags |= SPACE }
             if flags & QUOTED != 0 && t.first_on_line { flags |= HARD }
             let owner = self.plan.owned_by(i)
             if owner != NONE && !t.kind.is_close() && i > 0 {
