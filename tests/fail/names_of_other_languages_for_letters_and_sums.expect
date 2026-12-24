@@ -1,0 +1,57 @@
+error[E0112]: service `In` has no method `read_to_end`
+ --> tests/fail/names_of_other_languages_for_letters_and_sums.dream:6:8
+  |
+6 |     In.read_to_end(mut bytes)?
+  |        ^^^^^^^^^^^
+  = `In.read_all()?` gives the whole input as text; bytes are collected with `while In.read_more(mut bytes)? > 0 {}`
+
+error[E0112]: `char` has no field or method `to_lower`
+ --> tests/fail/names_of_other_languages_for_letters_and_sums.dream:9:21
+  |
+9 |     Out.println("{c.to_lower()} {c.is_upper()} {c.is_alpha()} {c.is_alnum()}")
+  |                     ^^^^^^^^ write `to_ascii_lower`
+  = try: Out.println("{c.to_ascii_lower()} {c.is_upper()} {c.is_alpha()} {c.is_alnum()}")
+
+error[E0112]: `char` has no field or method `is_upper`
+ --> tests/fail/names_of_other_languages_for_letters_and_sums.dream:9:36
+  |
+9 |     Out.println("{c.to_lower()} {c.is_upper()} {c.is_alpha()} {c.is_alnum()}")
+  |                                    ^^^^^^^^ write `is_ascii_upper`
+  = try: Out.println("{c.to_lower()} {c.is_ascii_upper()} {c.is_alpha()} {c.is_alnum()}")
+
+error[E0112]: `char` has no field or method `is_alpha`
+ --> tests/fail/names_of_other_languages_for_letters_and_sums.dream:9:51
+  |
+9 |     Out.println("{c.to_lower()} {c.is_upper()} {c.is_alpha()} {c.is_alnum()}")
+  |                                                   ^^^^^^^^ write `is_ascii_alpha`
+  = try: Out.println("{c.to_lower()} {c.is_upper()} {c.is_ascii_alpha()} {c.is_alnum()}")
+
+error[E0112]: `char` has no field or method `is_alnum`
+ --> tests/fail/names_of_other_languages_for_letters_and_sums.dream:9:66
+  |
+9 |     Out.println("{c.to_lower()} {c.is_upper()} {c.is_alpha()} {c.is_alnum()}")
+  |                                                                  ^^^^^^^^ write `is_ascii_alnum`
+  = try: Out.println("{c.to_lower()} {c.is_upper()} {c.is_alpha()} {c.is_ascii_alnum()}")
+
+error[E0112]: `u32` has no field or method `wrapping_add`
+  --> tests/fail/names_of_other_languages_for_letters_and_sums.dream:10:21
+   |
+10 |     Out.println("{n.wrapping_add(1)} {n.saturating_sub(9)} {n.wrapping_mul(3)}")
+   |                     ^^^^^^^^^^^^
+   = operators that wrap are `a +% b`, `a -% b` and `a *% b`
+
+error[E0112]: `u32` has no field or method `saturating_sub`
+  --> tests/fail/names_of_other_languages_for_letters_and_sums.dream:10:41
+   |
+10 |     Out.println("{n.wrapping_add(1)} {n.saturating_sub(9)} {n.wrapping_mul(3)}")
+   |                                         ^^^^^^^^^^^^^^
+   = operators that stop at the ends of the type are `a +| b` and `a -| b`
+
+error[E0112]: `u32` has no field or method `wrapping_mul`
+  --> tests/fail/names_of_other_languages_for_letters_and_sums.dream:10:63
+   |
+10 |     Out.println("{n.wrapping_add(1)} {n.saturating_sub(9)} {n.wrapping_mul(3)}")
+   |                                                               ^^^^^^^^^^^^
+   = operators that wrap are `a +% b`, `a -% b` and `a *% b`
+
+8 errors; `dream explain E0112` tells more

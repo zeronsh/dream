@@ -1,0 +1,11 @@
+fn main()
+    needs Alloc, Out, In
+    fails IoError
+{
+    var bytes: Vec<u8> = []
+    In.read_to_end(mut bytes)?
+    let c = 'x'
+    let n = 5u32
+    Out.println("{c.to_lower()} {c.is_upper()} {c.is_alpha()} {c.is_alnum()}")
+    Out.println("{n.wrapping_add(1)} {n.saturating_sub(9)} {n.wrapping_mul(3)}")
+}

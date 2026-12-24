@@ -608,13 +608,14 @@ impl Parser<'_> {
                     self.bump();
                     ensures.push(self.in_head(|p| p.expr())?);
                 }
+                KwDecreases | KwInvariant => self.clause_of_a_loop()?,
                 KwWhere => self.wheres(&mut generics)?,
                 Ident if ret.is_some() && !self.cur.nl && self.foreign_clause() => {
                     let l = self.ty_seq()?;
                     fails = self.join(fails, l);
                 }
                 Arrow if ret.is_none() => ret = self.late_return_type(parameters)?,
-                GroupOpen if matches!(self.nth(1).kind, KwNeeds | KwFails | KwRequires | KwEnsures | KwWhere | GroupOpen) => {
+                GroupOpen if matches!(self.nth(1).kind, KwNeeds | KwFails | KwRequires | KwEnsures | KwDecreases | KwInvariant | KwWhere | GroupOpen) => {
                     self.bump();
                     groups += 1;
                 }

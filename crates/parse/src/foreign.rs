@@ -300,6 +300,20 @@ impl Parser<'_> {
         self.mention(if mode == Mode::Read { d.insert_before(name.span, "mut ") } else { d });
     }
     #[cold]
+    pub(crate) fn clause_of_a_loop(&mut self) -> R<()> {
+        let ends = self.at(KwDecreases);
+        let at = self.bump().span();
+        let stated = self.in_head(|p| p.expr())?;
+        let whole = Span::new(at.lo, self.ast.exprs[stated].span.hi);
+        let d = if ends {
+            Diag::error("E0010", whole, "`decreases` belongs to a loop, not to a function").note("that a `ghost fn` ends is seen where it calls itself: a number, a list or a part of a value is smaller there")
+        } else {
+            Diag::error("E0010", whole, "`invariant` belongs to a loop or a struct, not to a function").note("what holds before a call is a `requires`, what holds after it an `ensures`")
+        };
+        self.mention(d);
+        Ok(())
+    }
+    #[cold]
     pub(crate) fn reference_type(&mut self, parameter: Option<(Name, Mode)>) -> R<TyId> {
         let star = self.at(Star);
         let s = self.bump().span();

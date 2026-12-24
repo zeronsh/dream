@@ -25,11 +25,12 @@ error[E0245]: a quantifier cannot go over `str`
    |                             ^^^^
    = it goes over a range, the elements of a `Vec`, an array or a slice, or an enum whose variants carry nothing
 
-error[E0200]: a quantifier needs a range `a..b` with both ends
+error[E0200]: a quantifier goes over a range without its end: `a..b + 1` instead of `a..=b`
   --> tests/fail/quantifiers_over_anything.dream:18:26
    |
 18 |     requires forall i in 0..=text.len: true
    |                          ^^^^^^^^^^^^
+   = try: requires forall i in 0..text.len + 1: true
 
 error[E0111]: there is no `nowhere` in scope
   --> tests/fail/quantifiers_over_anything.dream:19:26

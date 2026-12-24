@@ -1,0 +1,25 @@
+ghost fn gcd_of(a: u32, b: u32) -> u32
+    decreases b
+{
+    if b == 0 { a } else { gcd_of(b, a % b) }
+}
+
+fn count(n: u32) -> u32
+    requires n < 9
+    invariant n < 10
+    ensures result == n
+{
+    n
+}
+
+fn first(xs: [i32], n: usize) -> bool
+    requires n < xs.len
+    ensures result implies forall i in 0..=n: xs[i] > 0
+    ensures result implies forall i in 0 ..= n - 1: xs[i] > 0
+{
+    false
+}
+
+fn main() {
+    let _ = first([count(3) as i32], 0)
+}

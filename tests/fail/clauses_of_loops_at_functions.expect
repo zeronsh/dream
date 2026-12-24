@@ -1,0 +1,29 @@
+error[E0010]: `decreases` belongs to a loop, not to a function
+ --> tests/fail/clauses_of_loops_at_functions.dream:2:5
+  |
+2 |     decreases b
+  |     ^^^^^^^^^^^
+  = that a `ghost fn` ends is seen where it calls itself: a number, a list or a part of a value is smaller there
+
+error[E0010]: `invariant` belongs to a loop or a struct, not to a function
+ --> tests/fail/clauses_of_loops_at_functions.dream:9:5
+  |
+9 |     invariant n < 10
+  |     ^^^^^^^^^^^^^^^^
+  = what holds before a call is a `requires`, what holds after it an `ensures`
+
+error[E0200]: a quantifier goes over a range without its end: `a..b + 1` instead of `a..=b`
+  --> tests/fail/clauses_of_loops_at_functions.dream:17:40
+   |
+17 |     ensures result implies forall i in 0..=n: xs[i] > 0
+   |                                        ^^^^^
+   = try: ensures result implies forall i in 0..n + 1: xs[i] > 0
+
+error[E0200]: a quantifier goes over a range without its end: `a..b + 1` instead of `a..=b`
+  --> tests/fail/clauses_of_loops_at_functions.dream:18:40
+   |
+18 |     ensures result implies forall i in 0 ..= n - 1: xs[i] > 0
+   |                                        ^^^^^^^^^^^
+   = try: ensures result implies forall i in 0..n - 1 + 1: xs[i] > 0
+
+4 errors; `dream explain E0010` tells more

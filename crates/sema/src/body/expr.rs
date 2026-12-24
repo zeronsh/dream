@@ -289,8 +289,14 @@ impl<'a> Fcx<'a> {
         match self.ast.exprs[range].kind {
             E::Range { lo, hi, inclusive } => {
                 let known = self.diags.len();
+                let (start, end) = (lo, hi);
                 let (lo, hi, t) = self.range_ends(lo, hi, NO, span);
-                if lo.is_none() || hi.is_none() || inclusive {
+                if inclusive && hi.is_some() {
+                    let d = Diag::error("E0200", at, "a quantifier goes over a range without its end: `a..b + 1` instead of `a..=b`");
+                    let after = |e: ast::ExprId| self.ast.exprs[e].span;
+                    let d = if start.is_some() { d.replace(Span::new(after(start).hi, after(end).lo), "..").replace(Span::new(after(end).hi, after(end).hi), " + 1") } else { d };
+                    self.diags.push(d);
+                } else if lo.is_none() || hi.is_none() {
                     self.diags.push(Diag::error("E0200", at, "a quantifier needs a range `a..b` with both ends"));
                 }
                 self.same_range(range, known);
