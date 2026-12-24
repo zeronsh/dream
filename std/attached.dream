@@ -1,6 +1,6 @@
 @trusted
 
-use std.alloc.empty_cache
+use std.alloc.empty_cache_of
 use std.c.dismiss_helpers
 use std.host.give_up_seats
 use std.intrinsics.{
@@ -174,15 +174,17 @@ fn prepare_block(block: ptr<usize>, start: usize, middle: usize, end: usize, byt
     })
 }
 
+fn head_of(block: ptr<usize>) -> Head { int_to_ptr<Head>(block.address()).peek() }
+
 fn unmap_block(block: ptr<usize>) {
-    let head = int_to_ptr<Head>(block.address()).peek()
+    let head = head_of(block)
     drop_places(block)
     sys.unmap(head.start, (head.middle -% head.start) *% 2)
     sys.unmap(head.own, head.bytes)
 }
 
 fn forget_scratch(block: ptr<usize>) {
-    let head = int_to_ptr<Head>(block.address()).peek()
+    let head = head_of(block)
     let unused = head.middle -% head.start -% sys.guard_bytes() -% KEPT_AT_REST
     if unused as isize <= 0 { return }
     sys.forget_pages(head.start +% KEPT_AT_REST, unused)
@@ -270,7 +272,7 @@ fn variables() -> (usize, usize) {
 }
 
 foreign fn detach(block: ptr<usize>) {
-    empty_cache()
+    empty_cache_of(block)
     if on_windows() {
         drop_places(block)
         return windows.forget_thread_of_c(block)

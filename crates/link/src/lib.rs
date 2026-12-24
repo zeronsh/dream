@@ -6,6 +6,7 @@ mod dynamic;
 mod elf;
 mod endings;
 mod image;
+mod import_library;
 mod lines;
 mod macho;
 mod output;
@@ -20,6 +21,7 @@ mod stubs;
 mod unwind;
 
 pub use image::{link, link_archive, link_pieces};
+pub use import_library::import_library;
 pub use dynamic::{ATTACH, LIBC, Needs};
 pub use output::{write_executable, write_library};
 pub use pe::{BASE_OF_WINDOWS_PROGRAMS, functions_of_windows_program};

@@ -135,21 +135,6 @@ fn a_type_of_a_library_lives_between_the_calls_of_others() {
     if !has("cc") {
         return;
     }
-    const REFUSED: [&str; 13] = [
-        "`t` of `tally_forget` was given back before",
-        "`t` of `tally_free` was given back before",
-        "`t` of `tally_count` was given back before",
-        "`t` of `tally_count` is null",
-        "`t` of `tally_word` is something else than the function takes",
-        "`t` of `tally_count` is in use by a call that has not ended",
-        "`t` of `tally_forget` is in use by a call that has not ended",
-        "`t` of `tally_forget` is in use by a call that has not ended",
-        "`from` of `tally_take_over` is in use by a call that has not ended",
-        "`between` of `tally_joined` is not UTF-8",
-        "`t` of `tally_count` is null",
-        "index out of bounds",
-        "`t` of `tally_count` was given up when a call with it panicked",
-    ];
     let from = repository().join("tests/foreign/library");
     let (rust, python) = (has("rustc"), has("python3"));
     par_map(4, 1, |i| {
@@ -162,7 +147,7 @@ fn a_type_of_a_library_lives_between_the_calls_of_others() {
         good(dream(&dir, &args), library);
         good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "tally.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
         assert_eq!(good(run("./in_c", &[], &dir), "the program in C"), "ok\n");
-        for (at, wanted) in REFUSED.iter().enumerate() {
+        for (at, wanted) in REFUSED_BY_TALLY.iter().enumerate() {
             let o = run("./in_c", &[&(at + 1).to_string()], &dir);
             let said = String::from_utf8_lossy(&o.stderr);
             assert!(!o.status.success() && said.contains(&format!("panic: {wanted}")), "{at}: {said}");
@@ -500,7 +485,7 @@ fn what_cannot_be_built_says_why() {
 #[test]
 fn a_library_is_made_for_every_system_that_has_them() {
     const LIBRARY: &str = "@trusted\n\npub foreign fn one() -> i32 { 1 }\n";
-    const SYSTEMS: [(&str, &[&str]); 8] = [("x86_64-linux", &["so", "a"]), ("aarch64-linux", &["so", "a"]), ("riscv64-linux", &["so", "a"]), ("x86_64-freebsd", &["so", "a"]), ("aarch64-freebsd", &["so", "a"]), ("x86_64-android", &["so"]), ("aarch64-android", &["so"]), ("aarch64-macos", &["dylib", "a"])];
+    const SYSTEMS: [(&str, &[&str]); 9] = [("x86_64-linux", &["so", "a"]), ("aarch64-linux", &["so", "a"]), ("riscv64-linux", &["so", "a"]), ("x86_64-freebsd", &["so", "a"]), ("aarch64-freebsd", &["so", "a"]), ("x86_64-android", &["so"]), ("aarch64-android", &["so"]), ("aarch64-macos", &["dylib", "a"]), ("x86_64-windows", &["dll"])];
     par_map(SYSTEMS.len(), 1, |i| {
         let (system, kinds) = SYSTEMS[i];
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign").join(format!("made-{system}"));

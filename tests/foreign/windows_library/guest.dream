@@ -1,0 +1,55 @@
+@trusted
+
+use std.alloc.Alloc
+use std.c.Foreign
+
+foreign let calls: i64 = 0
+
+@thread
+foreign let visits: i64 = 100
+
+pub foreign let shown: i32 = 5
+
+pub foreign fn count_a_call() -> i64 {
+    calls().store(calls().load() + 1)
+    calls().load()
+}
+
+pub foreign fn visit() -> i64 {
+    visits().store(visits().load() + 1)
+    visits().load()
+}
+
+pub foreign fn show(value: i32) -> i32 {
+    let before = shown().load()
+    shown().store(value)
+    before
+}
+
+pub foreign fn sum_of_a_long_text(bytes: usize) -> usize
+    needs Alloc
+{
+    var text = ""
+    while text.len < bytes { text = "{text}{text}0123456789" }
+    var sum = 0usize
+    for b in text.bytes() { sum += b as usize }
+    sum
+}
+
+pub foreign fn poke(at: ptr<u8>) { at.store(7) }
+
+pub foreign fn divided(a: i32, b: i32) -> i32 { a / b }
+
+pub foreign fn call(f: foreign fn())
+    needs Foreign
+{
+    f()
+}
+
+fn depth(n: i64, seen: [i64]) -> i64 {
+    let more = [n, seen.len as i64, n ^ 3, n + 1]
+    if n == 0 { return more[seen.len % 4] }
+    depth(n - 1, more) + more[(n % 4) as usize]
+}
+
+pub foreign fn deep(levels: i64) -> i64 { depth(levels, []) }

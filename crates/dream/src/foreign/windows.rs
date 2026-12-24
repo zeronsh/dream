@@ -1,5 +1,6 @@
 use super::{Folders, Wanted};
 use crate::cli::Options;
+use crate::modules::Stamp;
 use dream_link::{LIBC, SharedLibrary};
 use dream_obj::{Os, Target};
 use std::path::{Path, PathBuf};
@@ -21,6 +22,22 @@ fn is_program(path: &Path) -> bool {
     use std::io::Read;
     let mut head = [0; 2];
     std::fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut head).is_ok() && head == *b"MZ")
+}
+
+pub fn is_library(output: &Path) -> bool {
+    output.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll"))
+}
+
+pub fn written_beside(o: &Options, output: &Path) -> Result<Option<Stamp>, String> {
+    if o.target.os != Os::Windows {
+        return Ok(None);
+    }
+    let path = output.with_extension("lib");
+    let file = output.file_name().and_then(|f| f.to_str()).ok_or("the file of a library needs a name in UTF-8")?;
+    let library = std::fs::read(output).map_err(|e| format!("cannot read {}: {e}", output.display()))?;
+    let imports = dream_link::import_library(file, &library).ok_or_else(|| format!("{} is no library", output.display()))?;
+    std::fs::write(&path, imports).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(Some(Stamp::of(&path)))
 }
 
 fn is_only_a_name(name: &str) -> bool {

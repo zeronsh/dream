@@ -329,7 +329,7 @@ class Batch:
     def __init__(self, seed):
         self.r = r = random.Random(seed)
         self.wide = r.random() < 0.15
-        self.library = r.random() < 0.4 and not WINDOWS
+        self.library = r.random() < 0.4 and not WITH_CL
         self.optimized = r.random() < 0.6
         self.compiler = r.choice(COMPILERS)
         self.c_level = r.choice(["-O0", "-O2", "-O2"])
@@ -645,6 +645,7 @@ void probe(void);
 extern void *target;
 static uint64_t shadow[""" + str(KEPT_ON_WINDOWS // 8) + """ * 1000];
 uint64_t *top = shadow;
+void aim(void *at) { target = at; }
 void changed(void) { wrong(-1, 0, 0); }
 void askew(void) { wrong(-2, 0, 0); }
 """
@@ -691,22 +692,23 @@ def assembled_on_windows():
     return "\n".join(head + out) + "\n"
 
 
-def exported_on_windows():
-    names = ["wrong", "failures", "pointer"] + [f"{k}{i}" for i in range(SIGNATURES) for k in ("f", "drive")]
+def exported_on_windows(b):
+    names = ["wrong", "failures", "pointer", "aim", "probe"] + [f"{k}{i}" for i in range(SIGNATURES) for k in ["f"] + ["drive"] * (not b.library)]
     return "LIBRARY fuzzed\nEXPORTS\n" + "".join(f"    {n}\n" for n in names)
 
 
 def steps_on_windows(b, folder):
     (folder / "probe.asm").write_text(assembled_on_windows())
     (folder / "probe.s").write_text(assembled_on_windows())
-    (folder / "fuzzed.def").write_text(exported_on_windows())
-    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--target=x86_64-windows", "--library-path=.", "-o", "run.exe"] + [SMALLER] * b.optimized + ["--cpu=x86-64-v3"] * b.wide
+    (folder / "fuzzed.def").write_text(exported_on_windows(b))
+    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--target=x86_64-windows", "--library-path=.", "-o", "made.dll" if b.library else "run.exe"] + [SMALLER] * b.optimized + ["--cpu=x86-64-v3"] * b.wide
     if WITH_CL:
         level = "/Od" if b.c_level == "-O0" else "/O2"
         made_by_c = [["ml64", "/nologo", "/c", "probe.asm"], ["cl", "/nologo", "/w", "/std:c11", level, "/LD", *["/arch:AVX2"] * b.wide, "fuzzed.c", "probe.obj", "/link", "/DEF:fuzzed.def"]]
     else:
         made_by_c = [[*b.compiler.split(), "-w", b.c_level, "-Wno-psabi", *["-mavx2"] * b.wide, "-shared", "fuzzed.c", "probe.s", "fuzzed.def", "-o", "fuzzed.dll"]]
-    return [*made_by_c, made, [str(folder / "run.exe")] if ON_WINDOWS else ["wine", "run.exe"]]
+    by_main = [[*b.r.choice(COMPILERS).split(), "-w", b.c_level, "-Wno-psabi", *["-mavx2"] * b.wide, "main.c", "made.lib", "fuzzed.dll", "-pthread", "-static", "-o", "run.exe"]] * b.library
+    return [*made_by_c, made, *by_main, [str(folder / "run.exe")] if ON_WINDOWS else ["wine", "run.exe"]]
 
 
 def attempt(folder, command, limit=120):
@@ -727,11 +729,12 @@ def judge(seed):
     (folder / "made.dream").write_text(dream)
     flags = ["-w", b.c_level, "-Wno-psabi"] + ["-mavx2"] * (b.wide and X86)
     made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", f"--rpath={HERE}", *FOR_OTHER] + [SMALLER] * (b.optimized and not os.environ.get("DREAM_FUZZ_DEBUG")) + ["--cpu=x86-64-v3"] * (b.wide and X86)
+    if b.library:
+        (folder / "main.c").write_text(main)
     steps = [[*b.compiler.split(), *flags, "-shared", "-fPIC", "fuzzed.c", "-o", f"libfuzzed.{SHARED}"]]
     if WINDOWS:
         steps = steps_on_windows(b, folder)
     elif b.library:
-        (folder / "main.c").write_text(main)
         static = b.r.random() < 0.5
         name = "libmade.a" if static else f"libmade.{SHARED}"
         steps += [[*made, "-o", name], [*b.r.choice(COMPILERS).split(), *flags, "main.c", name, f"libfuzzed.{SHARED}", f"-Wl,-rpath,{HERE}", "-pthread", "-o", "run"]]

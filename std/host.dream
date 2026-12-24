@@ -6,8 +6,8 @@ use std.c.{CStr, Foreign, Function, Outside}
 use std.cpu.pause
 use std.intrinsics.{
     addr_of, align_of, atomic_add, atomic_load, atomic_peek, atomic_put, atomic_store, atomic_sub,
-    atomic_xchg, in_library, int_to_ptr, ptr_set, size_of, slice_from_raw, slice_ptr, str_bytes,
-    thread_ptr, trap
+    atomic_xchg, in_library, int_to_ptr, on_windows, ptr_set, size_of, slice_from_raw, slice_ptr,
+    str_bytes, thread_ptr, trap
 }
 use std.memory.{aligned_to, mine, ready}
 use std.rt.{
@@ -15,6 +15,7 @@ use std.rt.{
 }
 use std.string.String
 use std.traits.Release
+use std.windows
 use std.vec.Vec
 
 const CHANGING: u64 = 1 << 32
@@ -110,6 +111,10 @@ fn sit(state: u64, home: usize) -> usize {
             blocks().store(block)
             place = block +% size_of<Seat>()
             unused_end().store(block +% SEATS_AT_ONCE)
+            if on_windows() {
+                let go: foreign fn() = seats_go
+                windows.when_unloaded(go.address())
+            }
         }
         unused().store(place +% size_of<Seat>())
     }
@@ -131,6 +136,8 @@ fn leave_empty(place: usize) {
     empty().store(empty().load() + 1)
     end_turn()
 }
+
+foreign fn seats_go() { give_up_seats() }
 
 @internal
 pub fn give_up_seats() {
@@ -298,6 +305,7 @@ pub struct Guard {
     loop_of_tasks: usize
     entered: usize
     status: i64
+    pool: usize
 }
 
 @ordered
@@ -345,7 +353,8 @@ pub fn rescue(run: usize, with: usize) -> i32 {
         pending: block.add(PENDING_WORD).load(),
         loop_of_tasks: block.add(LOOP_WORD).load(),
         entered: 0,
-        status: 0
+        status: 0,
+        pool: block.add(POOL_WORD).load()
     })
     block.add(GUARD_WORD).store(with)
     let begin: Function<(usize, usize), usize> =
@@ -385,11 +394,12 @@ fn give_up(guard: ptr<Guard>) -> i32 {
 fn one_that_goes_on() -> usize {
     let block = thread_ptr()
     let at = block.add(GUARD_WORD).load()
-    if at == 0 ||
-        block.add(CURRENT_WORD).load() != 0 ||
-        block.add(POOL_WORD).load() == 1 ||
-        block.add(BESIDE_WORD).load() != 0 ||
-        addr_of(int_to_ptr<Guard>(at).place().loop_of_tasks).load() != block.add(LOOP_WORD).load()
+    if at == 0 || block.add(CURRENT_WORD).load() != 0 || block.add(BESIDE_WORD).load() != 0 {
+        return 0
+    }
+    let known = int_to_ptr<Guard>(at).load()
+    if known.loop_of_tasks != block.add(LOOP_WORD).load() ||
+        block.add(POOL_WORD).load() == 1 && known.pool != 1
     {
         return 0
     }

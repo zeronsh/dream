@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#define setenv(name,value,anew) _putenv_s(name,value)
+#endif
 static int32_t twice(int32_t v){ return add(v, v); }
 static void* visitor(void* a){ visit(); visit(); *(int64_t*)a=visit(); return 0; }
 static void* work(void* a){

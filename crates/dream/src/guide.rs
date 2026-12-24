@@ -303,7 +303,7 @@ address of a variable, as `mut x` among the arguments of `...` does, `x: view T`
 `@optional` goes before a function that only newer systems have: `if newer() is Some(f) { f(1) }`.
 A callback is a `foreign fn`, or a closure where C passes a pointer back: declare `f: fn(i32, user)` and `user` where that pointer is given. What a callback allocates ends with its call.
 `pub foreign fn` is for C to call: `dream guide library`; `std.c.Library` loads one at run time.
-Declared already, with the names of their headers: `std.linux` (every call of the kernel: `ioctl(fd, TIOCGWINSZ, mut size)?`), `std.darwin` (libSystem of macOS), `std.win32`.
+Declared already, named as in their headers: `std.linux` (every call of the kernel: `ioctl(fd, TIOCGWINSZ, mut size)?`), `std.darwin` (libSystem of macOS), `std.win32`.
 `--library-path=DIR` says where a library lies, `--rpath='$ORIGIN'` that it comes with the program.
 Objective-C on macOS: `objc!` of `std.objc` declares classes:
 `objc! { from \"Foundation.framework\" class NSFileManager { fn defaultManager() -> Own<NSFileManager>  @selector(\"removeItemAtPath:error:\") fn remove(self, path: view NSString) fails Problem } }`.
@@ -321,7 +321,7 @@ A method without `self` belongs to the class; without `@selector` the name and t
         ("pub foreign fn downwards", "has the convention of C"),
     ]),
     topic!("library", "libraries for programs in other languages", "\
-`dream build -O words.dream -o libwords.so` (`.a`, `.dylib` on macOS, `.wasm` with `--target=wasm32-web`) makes a library of every `pub foreign fn` and the header `words.h`, which any language that can call C can use. Nothing has to be started or ended.
+`dream build -O words.dream -o libwords.so` (`.a`, `.dylib` on macOS, `.dll` with its `.lib` for Windows, `.wasm` with `--target=wasm32-web`) makes a library of every `pub foreign fn` and the header `words.h`, which any language that can call C can use. Nothing has to be started or ended.
 `foreign type Words { .. }` lives between the calls. C gets a pointer it cannot look into, `Words *`; each value has its own memory, which is the `Alloc` of the calls that change it, and all of it ends with the function that takes `move w: Words`. So nothing is allocated or freed by hand. Its fields own what they hold: `String`, not `str`.
 A pointer that is null, was given back, belongs to another type or is in use by another call ends the program with the name of the function and of the parameter. Two calls with `w: view Words` may run at the same time.
 `str` and `[T]` are a pointer and a length, as parameters and as results; a text is checked to be UTF-8. A result `String` or `Vec` stays with the value that is changed until the next call that gives one. What such a function allocates without a `foreign type` ends with its call.

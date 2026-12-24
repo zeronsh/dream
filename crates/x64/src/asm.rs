@@ -1030,18 +1030,32 @@ impl Asm {
         self.prefix(0x64);
         self.mov(Sz::Q, dst, Mem::abs(disp));
     }
+    fn load_thread_slot(&mut self, dst: Reg) {
+        self.buf.extend([0x48 | (dst.0 >> 3) << 2, 0x8b, (dst.0 & 7) << 3 | 5, 0, 0, 0, 0]);
+        self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::Pc32, target: RelocTarget::ThreadSlot, addend: -4 });
+    }
+    fn place_among_blocks_of_thread(&mut self, dst: Reg) {
+        let is_library = self.form == Form::Library;
+        if is_library {
+            self.load_thread_slot(dst);
+        }
+        self.prefix(0x65);
+        if is_library {
+            self.alu(Alu::Add, Sz::Q, dst, Mem::abs(BLOCKS_OF_THREAD));
+        } else {
+            self.mov(Sz::Q, dst, Mem::abs(BLOCKS_OF_THREAD));
+        }
+    }
     pub fn thread_ptr(&mut self, dst: Reg) {
         if self.os == Os::Windows {
-            self.prefix(0x65);
-            self.mov(Sz::Q, dst, Mem::abs(BLOCKS_OF_THREAD));
+            self.place_among_blocks_of_thread(dst);
             return self.mov(Sz::Q, dst, Mem::base(dst, 0));
         }
         match self.form {
             Form::Static => self.mov_fs(dst, 0),
             Form::Hosted => self.mov_fs(dst, THREAD_SLOT),
             Form::Library => {
-                self.buf.extend([0x48 | (dst.0 >> 3) << 2, 0x8b, (dst.0 & 7) << 3 | 5, 0, 0, 0, 0]);
-                self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::Pc32, target: RelocTarget::ThreadSlot, addend: -4 });
+                self.load_thread_slot(dst);
                 self.prefix(0x64);
                 self.mov(Sz::Q, dst, Mem::base(dst, 0));
             }
@@ -1049,16 +1063,14 @@ impl Asm {
     }
     pub fn set_thread_ptr(&mut self, block: Reg, free: Reg) {
         if self.os == Os::Windows {
-            self.byte(0x65);
-            self.mov(Sz::Q, free, Mem::abs(BLOCKS_OF_THREAD));
+            self.place_among_blocks_of_thread(free);
             return self.mov_store(Sz::Q, Mem::base(free, 0), block);
         }
         let place = match self.form {
             Form::Static => Mem::abs(0),
             Form::Hosted => Mem::abs(THREAD_SLOT),
             Form::Library => {
-                self.buf.extend([0x48 | (free.0 >> 3) << 2, 0x8b, (free.0 & 7) << 3 | 5, 0, 0, 0, 0]);
-                self.relocs.push(Reloc { offset: self.pos() - 4, kind: RelocKind::Pc32, target: RelocTarget::ThreadSlot, addend: -4 });
+                self.load_thread_slot(free);
                 Mem::base(free, 0)
             }
         };

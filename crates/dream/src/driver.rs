@@ -242,7 +242,7 @@ pub fn given_stamps(files: &[(PathBuf, String)]) -> Vec<Stamp> {
 
 pub enum Built {
     Program(Stamp),
-    Library([Stamp; 2]),
+    Library(Vec<Stamp>),
     Printed,
     Counted(ExitCode),
     Nothing,
@@ -408,7 +408,7 @@ fn finish(o: &Options, built: Built, store: Store, key: Option<Hash128>, mut sta
     }
     let result = match &built {
         Built::Program(program) => Some((vec![program.clone()], false)),
-        Built::Library(files) => Some((files.to_vec(), false)),
+        Built::Library(files) => Some((files.clone(), false)),
         Built::Printed => Some((vec![], false)),
         Built::Nothing => Some((vec![], true)),
         Built::Counted(_) => None,
@@ -680,12 +680,13 @@ impl Whole<'_> {
         }
         let (made, code, pieces) = image::within(apart, || generate::executable(o, &module, sources, store, output, timings))?;
         let lowered = match lowered {
-            _ if apk::is_app(o) => return Ok((Built::Library([made.clone(), made]), Lowered::Nothing)),
+            _ if apk::is_app(o) => return Ok((Built::Library(vec![made]), Lowered::Nothing)),
             _ if o.target.form == Form::Library => {
                 let path = header::path(output);
                 let text = header::write(program, sources, o.target, &path);
                 std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-                return Ok((Built::Library([made, Stamp::of(&path)]), Lowered::Nothing));
+                let beside = foreign::written_beside(o, output)?;
+                return Ok((Built::Library([made, Stamp::of(&path)].into_iter().chain(beside).collect()), Lowered::Nothing));
             }
             Some(lowered) if keep => Lowered::Program(Box::new(Generated { module, code, pieces, lowered, optimized })),
             lowered => {

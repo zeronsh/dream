@@ -3,7 +3,7 @@ use crate::magic;
 use crate::mir::*;
 use super::{MInst, Op, X64};
 use dream_ir::*;
-use dream_obj::Os;
+use dream_obj::{Form, Os};
 use dream_x64::abi::Reg;
 use dream_x64::asm::{Alu, Cond, Shift, Un1, vop};
 
@@ -59,7 +59,8 @@ impl Isel<'_, X64> {
             }
             ThreadPtr => {
                 let d = self.reg(r);
-                self.push(MInst::new(Op::ThreadPtr, 8), &[Opnd::reg(d)], &[]);
+                let adds = self.cx.target.os == Os::Windows && self.cx.target.form == Form::Library;
+                self.push(MInst { sub: adds as u8, ..MInst::new(Op::ThreadPtr, 8) }, &[Opnd::reg(d)], &[]);
             }
             Check(v, code) => {
                 let k = self.cond(v);

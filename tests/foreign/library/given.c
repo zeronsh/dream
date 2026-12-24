@@ -7,6 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef _WIN32
+#define posix_memalign(at, to, bytes) ((*(at) = _aligned_malloc(bytes, to)) ? 0 : 1)
+#define free _aligned_free
+#endif
 
 static atomic_size_t held, given, limit = SIZE_MAX;
 static char heard[1 << 20], warned[4096], panicked[4096];
@@ -29,7 +33,7 @@ static void take_back(uint8_t *at, size_t bytes) {
 }
 
 static uint8_t *give_near(size_t bytes) {
-    static _Alignas(65536) uint8_t room[1 << 25];
+    static _Alignas(4096) uint8_t room[1 << 25];
     size_t now = atomic_fetch_add(&held, bytes) + bytes;
     return now > sizeof room ? NULL : room + sizeof room - now;
 }

@@ -6,6 +6,7 @@ const PROGRAMS: [&str; 15] = [
     "apps/dawk/main", "apps/ddu/main", "apps/dfd/main", "apps/dgrep/main", "apps/djq/main", "examples/actors/main", "examples/archive/main", "examples/chess/main", "examples/get", "examples/kv/main", "examples/library/main", "examples/quorum/main", "examples/search/main", "bench/actors/actors", "bench/cores/cores",
 ];
 const BASE: u64 = 0x40_0000;
+const BASE_OF_LIBRARIES: u64 = 0x1_8000_0000;
 
 struct Image {
     bytes: Vec<u8>,
@@ -65,10 +66,18 @@ impl Image {
         found
     }
 
+    fn exports(&self) -> Vec<(&str, usize)> {
+        let at = self.place(self.directory(0).0);
+        let [count, places, names, order] = [24, 28, 32, 36].map(|i| self.word(at + i));
+        let place = |i: usize| self.word(self.place(places) + self.half(self.place(order) + i * 2) * 4);
+        (0..count).map(|i| (self.text(self.word(self.place(names) + i * 4)), place(i))).collect()
+    }
+
     fn check_relocations(&self) {
         let (address, size) = self.directory(5);
         let (start, end) = (self.place(address), self.place(address) + size);
         let highest = self.sections.iter().map(|s| s.1 + s.2.max(1 << 24)).max().unwrap() as u64;
+        let base = u64::from_le_bytes(self.bytes[0x70..0x78].try_into().unwrap());
         let (mut at, mut last) = (start, 0);
         while at < end {
             let (page, len) = (self.word(at), self.word(at + 4));
@@ -76,11 +85,11 @@ impl Image {
             for entry in (at + 8..at + len).step_by(2).map(|e| self.half(e)).filter(|e| *e != 0) {
                 let there = self.place(page + (entry & 4095));
                 let value = match entry >> 12 {
-                    3 => self.word(there) as u64,
+                    3 if base == BASE => self.word(there) as u64,
                     10 => u64::from_le_bytes(self.bytes[there..there + 8].try_into().unwrap()),
                     kind => panic!("a relocation of kind {kind}"),
                 };
-                assert!((BASE..BASE + highest).contains(&value), "{value:#x} at {:#x}", page + (entry & 4095));
+                assert!((base..base + highest).contains(&value), "{value:#x} at {:#x}", page + (entry & 4095));
             }
             (at, last) = (at + len, page);
         }
@@ -143,5 +152,31 @@ fn programs_for_windows_are_what_its_loader_expects() {
         }
         image.check_relocations();
         image.check_unwinding();
+    });
+}
+
+#[test]
+fn a_library_for_windows_may_lie_anywhere() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("library-for-windows");
+    let source = dir.join("shapes.dream");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root().join("tests/foreign/library/shapes.dream"), &source).unwrap();
+    par_for(3, 1, |i| {
+        let mode = ["--debug", "--release", "--small"][i];
+        let out = dir.join(format!("shapes{mode}.dll"));
+        let done = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--accept-assume", mode, "--target=x86_64-windows"]).arg(&source).arg("-o").arg(&out).output().unwrap();
+        assert!(done.status.success(), "{mode}\n{}", String::from_utf8_lossy(&done.stderr));
+        let image = Image::read(std::fs::read(&out).unwrap());
+        let (is_library, may_move_far) = (0x2000, 0x60);
+        assert!(image.half(0x56) & is_library != 0 && image.half(0x9e) & may_move_far == may_move_far);
+        assert_eq!(u64::from_le_bytes(image.bytes[0x70..0x78].try_into().unwrap()), BASE_OF_LIBRARIES);
+        let exports = image.exports();
+        let code = image.section(".text");
+        let is_code = |name: &str| exports.iter().find(|e| e.0 == name).map(|e| (code.1..code.1 + code.2).contains(&e.1));
+        assert!(exports.is_sorted_by_key(|e| e.0), "{exports:?}");
+        assert_eq!(["add", "visit", "moves", "last_row", "visits"].map(is_code), [Some(true), Some(true), Some(false), Some(false), None]);
+        image.check_relocations();
+        image.check_unwinding();
+        assert!(std::fs::read(out.with_extension("lib")).unwrap().starts_with(b"!<arch>\n"));
     });
 }

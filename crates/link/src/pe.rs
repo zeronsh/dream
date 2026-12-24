@@ -1,13 +1,15 @@
+use crate::dynamic::{Exported, exported};
 use crate::debug::{PrologueStep, prologue_step};
 use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, largest_alignment, no_sections, plan, text_alignment};
 use crate::pieces::{Pieces, code_of};
-use crate::start::{self, IMPORTS_ON_WINDOWS};
+use crate::start;
 use crate::{LinkError, Options, Program};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{Code, RelocKind, extern_of};
+use dream_obj::{Code, Form, RelocKind, extern_of};
 
 pub const BASE_OF_WINDOWS_PROGRAMS: u64 = 0x40_0000;
+const BASE_OF_LIBRARIES: u64 = 0x1_8000_0000;
 
 const SYMBOL_SIZE: usize = 18;
 const SECTION_SIZE: usize = 40;
@@ -18,8 +20,12 @@ const STACK_AT_ONCE: u64 = 64 << 10;
 const OWN_LIBRARY: &str = "kernel32";
 const SIZE_OF_THREAD_BLOCKS: u64 = 2048;
 const FIRST_THREAD_BLOCK: u64 = 256;
+const PLACE_OF_THREAD_BLOCK: u64 = 8;
+const WORD_OF_PROCESS: usize = 10;
+const FILLED_IN_THREAD_BLOCK: u64 = WORD_OF_PROCESS as u64 * 8 + 8;
 const DIRECTORY_OF_THREAD_BLOCKS: u64 = 40;
 const DESCRIPTOR: usize = 20;
+const EXPORT_DIRECTORY: usize = 40;
 const ALIGNED_TO_64: u64 = 64;
 const ALIGNED_TO_16: u32 = 0x50_0000;
 
@@ -33,6 +39,8 @@ const HEADERS: usize = 0x40 + 24 + 240;
 const MACHINE: u16 = 0x8664;
 const LARGE_ADDRESSES: u16 = 0x20;
 const EXECUTABLE: u16 = 2;
+const IS_LIBRARY: u16 = 0x2000;
+const LIES_ANYWHERE: u16 = 0x20;
 const MOVABLE: u16 = 0x40;
 const NO_CODE_IN_DATA: u16 = 0x100;
 const KNOWS_TERMINAL_SERVERS: u16 = 0x8000;
@@ -40,6 +48,7 @@ const CONSOLE: u16 = 3;
 const LEAST_VERSION: u16 = 6;
 const LINKER: u8 = 14;
 
+const EXPORTS: usize = 0;
 const IMPORTS: usize = 1;
 const FUNCTIONS: usize = 3;
 const RELOCATIONS: usize = 5;
@@ -89,7 +98,7 @@ struct Imports<'a> {
 }
 impl<'a> Imports<'a> {
     fn new(p: &Program<'a>, externs: &[FuncId]) -> Result<Imports<'a>, LinkError> {
-        let mut i = Imports { libraries: vec![(OWN_LIBRARY, IMPORTS_ON_WINDOWS.to_vec())], places: vec![] };
+        let mut i = Imports { libraries: vec![(OWN_LIBRARY, start::imports_on_windows(p.target).to_vec())], places: vec![] };
         for &f in externs {
             let (symbol, library) = extern_of(&p.module.decls[f].name).expect("imports have the prefix");
             let library = library.ok_or_else(|| LinkError::UnknownSymbol { symbol: symbol.into(), library: "?".into() })?;
@@ -157,13 +166,47 @@ fn saved_vector(code: &[u8]) -> Option<(usize, u8, u32)> {
     }
 }
 
+struct ExportTable {
+    exports: Vec<Exported>,
+    name: String,
+}
+impl ExportTable {
+    fn new(p: &Program<'_>, plan: &Plan<'_>) -> ExportTable {
+        let exports = if p.target.form == Form::Library { exported(p, plan) } else { vec![] };
+        ExportTable { exports, name: p.needs.name.unwrap_or_default().into() }
+    }
+    fn size(&self) -> u64 {
+        if self.exports.is_empty() {
+            return 0;
+        }
+        let texts: usize = self.exports.iter().map(|e| e.name.len() + 1).sum();
+        (EXPORT_DIRECTORY + self.exports.len() * (4 + 4 + 2) + texts + self.name.len() + 1) as u64
+    }
+    fn put(&self, address: u32, place: impl Fn(Sym) -> u32) -> Vec<u8> {
+        const FIRST_NUMBER: u32 = 1;
+        let count = self.exports.len();
+        let [functions, names, numbers, texts] = [0, 4, 8, 10].map(|bytes| address + (EXPORT_DIRECTORY + count * bytes) as u32);
+        let name = texts + self.exports.iter().map(|e| e.name.len() as u32 + 1).sum::<u32>();
+        let mut out = [0, 0, 0, name, FIRST_NUMBER, count as u32, count as u32, functions, names, numbers].map(u32::to_le_bytes).concat();
+        out.extend(self.exports.iter().flat_map(|e| place(e.is).to_le_bytes()));
+        let mut at = texts;
+        for e in &self.exports {
+            out.extend(at.to_le_bytes());
+            at += e.name.len() as u32 + 1;
+        }
+        out.extend((0..count as u16).flat_map(u16::to_le_bytes));
+        out.extend(self.exports.iter().map(|e| &e.name).chain([&self.name]).flat_map(|n| n.bytes().chain([0])));
+        out
+    }
+}
+
 struct Unwinding {
     functions: Vec<u32>,
     shapes: Vec<u8>,
     known: FxHashMap<Vec<u8>, u32>,
 }
 impl Unwinding {
-    fn shape(&mut self, code: &Code, with_prologue: bool) -> u32 {
+    fn shape(&mut self, code: &[u8], with_prologue: bool) -> u32 {
         const HEADER: u8 = 1;
         const PUSH: u8 = 0;
         const MANY: u8 = 1;
@@ -172,7 +215,7 @@ impl Unwinding {
         const SAVED_VECTOR: u8 = 8;
         const RBP: u8 = 5;
         let (mut at, mut base, mut codes) = (0, 0, vec![]);
-        while let Some((len, step)) = prologue_step(&code.bytes[code.prologue as usize + at..]) {
+        while let Some((len, step)) = prologue_step(&code[at..]) {
             at += len;
             let place = at.min(255) as u8;
             let mut put = |kind: u8, info: u8, rest: &[u8]| codes.push([&[place, kind | info << 4], rest].concat());
@@ -192,7 +235,7 @@ impl Unwinding {
                 break;
             }
         }
-        while let Some((len, r, offset)) = saved_vector(&code.bytes[code.prologue as usize + at..]) {
+        while let Some((len, r, offset)) = saved_vector(&code[at..]) {
             at += len;
             codes.push([&[at.min(255) as u8, SAVED_VECTOR | r << 4][..], &((offset / 16) as u16).to_le_bytes()].concat());
         }
@@ -210,12 +253,17 @@ impl Unwinding {
             at
         })
     }
+    fn rescue(&mut self, text: u32) {
+        let (start, code) = start::rescue_on_windows();
+        let shape = self.shape(code, true);
+        self.functions.extend([text + start, text + start + code.len() as u32, shape]);
+    }
     fn function(&mut self, start: u32, code: &Code) {
         let end = code.bytes.len() as u32;
         let mut from = 0;
         for &(bare, until) in code.unframed.iter().chain(&[(end, end)]) {
             if from < bare {
-                let shape = self.shape(code, from == code.prologue);
+                let shape = self.shape(&code.bytes[code.prologue as usize..], from == code.prologue);
                 self.functions.extend([start + from, start + bare, shape]);
             }
             from = until;
@@ -242,23 +290,24 @@ fn relocations(mut places: Vec<(u32, u16)>) -> Vec<u8> {
     out
 }
 
-fn put_headers(out: &mut Vec<u8>, sections: &[Section], entry: u64, directories: &[(u64, u64); 16], symbols: (u64, usize), size: u64, movable: bool) {
+fn put_headers(out: &mut Vec<u8>, sections: &[Section], entry: u64, directories: &[(u64, u64); 16], symbols: (u64, usize), size: u64, form: Form) {
+    let is_library = form == Form::Library;
     out.extend(b"MZ");
     out.resize(0x3c, 0);
     out.extend(0x40u32.to_le_bytes());
     out.extend(b"PE\0\0");
     out.extend([MACHINE, sections.len() as u16].map(u16::to_le_bytes).concat());
     out.extend([0, symbols.0 as u32, symbols.1 as u32].map(u32::to_le_bytes).concat());
-    out.extend([240, EXECUTABLE | LARGE_ADDRESSES].map(u16::to_le_bytes).concat());
+    out.extend([240, EXECUTABLE | LARGE_ADDRESSES | if is_library { IS_LIBRARY } else { 0 }].map(u16::to_le_bytes).concat());
     let sum = |flags: u32| sections.iter().filter(|s| s.flags & 0xe0 == flags).map(|s| if flags == 0x80 { s.size } else { s.in_file }).sum::<u64>() as u32;
     out.extend(0x20bu16.to_le_bytes());
     out.extend([LINKER, 0]);
     out.extend([sum(0x20), sum(0x40), sum(0x80), entry as u32, PAGE as u32].map(u32::to_le_bytes).concat());
-    out.extend(BASE_OF_WINDOWS_PROGRAMS.to_le_bytes());
+    out.extend(base(form).to_le_bytes());
     out.extend([PAGE as u32, SECTOR as u32].map(u32::to_le_bytes).concat());
     out.extend([LEAST_VERSION, 0, 0, 0, LEAST_VERSION, 0].map(u16::to_le_bytes).concat());
     out.extend([0, size as u32, size_of_headers(sections.len()) as u32, 0].map(u32::to_le_bytes).concat());
-    let characteristics = NO_CODE_IN_DATA | KNOWS_TERMINAL_SERVERS | if movable { MOVABLE } else { 0 };
+    let characteristics = NO_CODE_IN_DATA | MOVABLE | if is_library { LIES_ANYWHERE } else { KNOWS_TERMINAL_SERVERS };
     out.extend([CONSOLE, characteristics].map(u16::to_le_bytes).concat());
     out.extend([STACK_RESERVED, STACK_AT_ONCE, 1 << 20, PAGE].map(u64::to_le_bytes).concat());
     out.extend([0, 16].map(u32::to_le_bytes).concat());
@@ -283,12 +332,18 @@ fn put_symbol(out: &mut [u8], name: u32, value: u32) {
     out[16] = LOCAL;
 }
 
+fn base(form: Form) -> u64 {
+    if form == Form::Library { BASE_OF_LIBRARIES } else { BASE_OF_WINDOWS_PROGRAMS }
+}
+
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
-    const BASE: u64 = BASE_OF_WINDOWS_PROGRAMS;
+    let base = base(p.target.form);
+    let is_library = p.target.form == Form::Library;
     let plan = plan(p, pieces, &options, |_| Home::Readonly)?;
     no_sections(p, &plan)?;
     let Plan { live, ref text, readonly_size, .. } = plan;
     let imports = Imports::new(p, &live.externs)?;
+    let exports = ExportTable::new(p, &plan);
     let (writable_size, zeroed_size) = (plan.globals.size(Home::Writable), plan.globals.size(Home::Zeroed));
     assert!(1 << text_alignment(live, pieces) <= PAGE && largest_alignment(p, live) <= PAGE);
     let count_of_sections = 6 + if options.debug_info { DEBUG_SECTIONS.len() } else { 0 };
@@ -300,14 +355,20 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let at_imports = blocks + DIRECTORY_OF_THREAD_BLOCKS;
     let readonly_address = layout.address;
     let (import_table, slots) = imports.put((readonly_address + at_imports) as u32);
-    let all_readonly = at_imports + import_table.len() as u64;
+    let at_exports = (at_imports + import_table.len() as u64).next_multiple_of(4);
+    let all_readonly = at_exports + exports.size();
     let readonly = layout.add(short_name(".rdata"), READONLY, all_readonly, all_readonly);
-    let writable = layout.add(short_name(".data"), WRITABLE, writable_size.max(1), writable_size);
+    let own_template = writable_size.next_multiple_of(16);
+    let (all_writable, writable_in_file) = if is_library { (own_template + SIZE_OF_THREAD_BLOCKS, own_template + FILLED_IN_THREAD_BLOCK) } else { (writable_size.max(1), writable_size) };
+    let writable = layout.add(short_name(".data"), WRITABLE, all_writable, writable_in_file);
     let zeroed = layout.add(short_name(".bss"), ONLY_ZEROS, zeroed_size, 0);
     if zeroed.address + zeroed_size >= ADDRESS_LIMIT - (16 << 20) {
         return Err(LinkError::TooLarge);
     }
     let mut unwinding = Unwinding { functions: vec![], shapes: vec![], known: FxHashMap::default() };
+    if is_library {
+        unwinding.rescue(at_text.address as u32);
+    }
     for f in &text.functions {
         unwinding.function(at_text.address as u32 + f.offset, code_of(p, f.function));
     }
@@ -315,16 +376,24 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let functions = layout.add(short_name(".pdata"), READONLY, unwind_table.len() as u64, unwind_table.len() as u64);
 
     let homes = [readonly, Position { address: 0, offset: 0 }, writable, zeroed];
-    let mut addresses = Addresses::new(p, 0, &plan, BASE + at_text.address, homes.map(|h| BASE + h.address));
+    let index_of_blocks = base + zeroed.address;
+    let mut addresses = Addresses::new(p, base, &plan, base + at_text.address, homes.map(|h| base + h.address));
     for &(f, library, symbol) in &imports.places {
-        addresses.place(f, BASE + slots as u64 + 8 * (imports.slots_before(library) + symbol) as u64);
+        addresses.place(f, base + slots as u64 + 8 * (imports.slots_before(library) + symbol) as u64);
     }
+    addresses.thread_slot = is_library.then_some(index_of_blocks + PLACE_OF_THREAD_BLOCK);
     let directory = readonly.address + blocks;
     let mut places: Vec<(u32, u16)> = (0..3).map(|k| (directory as u32 + k * 8, POINTER)).collect();
+    if is_library {
+        places.push(((writable.address + own_template) as u32 + WORD_OF_PROCESS as u32 * 8, POINTER));
+    }
     let mut note = |start: u64, relocs: &[dream_obj::Reloc]| {
         for r in relocs {
             let kind = match r.kind {
-                RelocKind::Abs32 => HALF_POINTER,
+                RelocKind::Abs32 => {
+                    assert!(!is_library, "the code of a library reaches everything from where it is");
+                    HALF_POINTER
+                }
                 RelocKind::Abs64 => POINTER,
                 _ => continue,
             };
@@ -349,7 +418,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let mut debug_blobs: Vec<(usize, Vec<u8>)> = vec![];
     let mut long_names = vec![];
     if options.debug_info {
-        for (name, start, rest) in blobs_of_debug_info(p, &plan, BASE + at_text.address) {
+        for (name, start, rest) in blobs_of_debug_info(p, &plan, base + at_text.address) {
             let mut field = [0; 8];
             let place = format!("/{}", 4 + text.names_size as usize + long_names.len());
             field[..place.len()].copy_from_slice(place.as_bytes());
@@ -366,6 +435,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let file_size = if has_symbols { names_offset + text.names_size as usize + long_names.len() } else { symbols_offset };
 
     let mut directories = [(0, 0); 16];
+    directories[EXPORTS] = (if exports.size() == 0 { 0 } else { readonly.address + at_exports }, exports.size());
     directories[IMPORTS] = (readonly.address + at_imports, ((imports.libraries.len() + 1) * DESCRIPTOR) as u64);
     directories[FUNCTIONS] = (if size_of_functions == 0 { 0 } else { functions.address }, size_of_functions);
     directories[RELOCATIONS] = (relocs.address, relocation_table.len() as u64);
@@ -373,17 +443,21 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     directories[SLOTS] = (slots as u64, imports.slots_before(imports.libraries.len()) as u64 * 8);
     let mut header = vec![];
     let symbols = if has_symbols { (symbols_offset as u64, count_of_symbols) } else { (0, 0) };
-    put_headers(&mut header, &layout.sections, at_text.address, &directories, symbols, layout.address, true);
+    put_headers(&mut header, &layout.sections, at_text.address, &directories, symbols, layout.address, p.target.form);
 
     let mut image = vec![0u8; file_size];
     let mut put = |at: usize, bytes: &[u8]| image[at..][..bytes.len()].copy_from_slice(bytes);
     put(0, &header);
     put((readonly.offset + at_imports) as usize, &import_table);
+    put((readonly.offset + at_exports) as usize, &if is_library { exports.put((readonly.address + at_exports) as u32, |s| (addresses.of(s) - base) as u32) } else { vec![] });
     put(functions.offset as usize, &unwind_table);
     put(relocs.offset as usize, &relocation_table);
     debug_blobs.iter().for_each(|(at, blob)| put(*at, blob));
-    let index_of_blocks = BASE + zeroed.address;
-    let template = index_of_blocks + FIRST_THREAD_BLOCK;
+    let words_of_process = index_of_blocks + ALIGNED_TO_64;
+    let template = if is_library { base + writable.address + own_template } else { index_of_blocks + FIRST_THREAD_BLOCK };
+    if is_library {
+        put((writable.offset + own_template) as usize + WORD_OF_PROCESS * 8, &words_of_process.to_le_bytes());
+    }
     put((directory - readonly.address + readonly.offset) as usize, &[template, template + SIZE_OF_THREAD_BLOCKS, index_of_blocks, 0, (ALIGNED_TO_16 as u64) << 32].map(u64::to_le_bytes).concat());
     if has_symbols {
         put(names_offset - 4, &((file_size - names_offset + 4) as u32).to_le_bytes());
@@ -394,13 +468,13 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
 
     let start_size = start::size(p.target, &options);
     let start_places = start::Places {
-        text: BASE + at_text.address,
+        text: base + at_text.address,
         text_size: text.size,
-        thread_block: index_of_blocks + ALIGNED_TO_64,
+        thread_block: words_of_process,
         entry: plan.entry.map_or(0, |entry| addresses.of(Sym::Func(entry))),
-        trap_table: BASE + readonly.address + plan.traps_in_readonly,
-        file_names: BASE + readonly.address + plan.names_in_readonly,
-        imports: BASE + slots as u64,
+        trap_table: base + readonly.address + plan.traps_in_readonly,
+        file_names: base + readonly.address + plan.names_in_readonly,
+        imports: base + slots as u64,
         thread_slot: 0,
         global_pointer: 0,
         makes_texts: true,
@@ -413,8 +487,8 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         unsafe { image.slice(names_offset + f.name as usize, name.len()) }.copy_from_slice(name);
     };
     let places = Places {
-        text: Position { offset: at_text.offset, address: BASE + at_text.address },
-        readonly: Position { offset: readonly.offset, address: BASE + readonly.address },
+        text: Position { offset: at_text.offset, address: base + at_text.address },
+        readonly: Position { offset: readonly.offset, address: base + readonly.address },
         lines: after_start(0),
         frames: after_start(1),
         symbol: has_symbols.then_some(&symbol),
@@ -437,6 +511,7 @@ pub fn functions_of_windows_program(image: &[u8]) -> Option<Vec<(String, u64, u6
     let (table, count) = (number(image, header + 12, 4)?, number(image, header + 16, 4)?);
     let sections = header + 24 + number(image, header + 20, 2)?;
     let names = table + count * SYMBOL_SIZE;
+    let base = number(image, header + 48, 8)? as u64;
     let mut found = vec![];
     let mut i = 0;
     while i < count {
@@ -452,7 +527,7 @@ pub fn functions_of_windows_program(image: &[u8]) -> Option<Vec<(String, u64, u6
         };
         let section = sections + (section - 1) * SECTION_SIZE;
         let (size, start) = (number(image, section + 8, 4)?, number(image, section + 12, 4)?);
-        let address = BASE_OF_WINDOWS_PROGRAMS + start as u64;
+        let address = base + start as u64;
         found.push((String::from_utf8_lossy(name).into_owned(), address + number(image, at + 8, 4)? as u64, address + size as u64));
     }
     found.sort_by_key(|f| f.1);

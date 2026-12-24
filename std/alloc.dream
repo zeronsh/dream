@@ -639,7 +639,14 @@ impl Cache {
 }
 
 @inline
-fn cache_here() -> Cache { Cache { at: thread_ptr().add(CACHE_WORD).load() } }
+fn cache_here() -> Cache { cache_of(thread_ptr()) }
+
+@inline
+fn cache_of(block: ptr<usize>) -> Cache
+    requires lasting(block, 256)
+{
+    Cache { at: block.add(CACHE_WORD).load() }
+}
 
 fn cache_or_new() -> Cache
     ensures result.at != 0 && within(int_to_ptr<u8>(result.at), 0)
@@ -790,8 +797,13 @@ fn give_chunk(chunk: usize, bytes: usize)
 }
 
 @internal
-pub fn empty_cache() {
-    let cache = cache_here()
+pub fn empty_cache() { empty_cache_of(thread_ptr()) }
+
+@internal
+pub fn empty_cache_of(block: ptr<usize>)
+    requires lasting(block, 256)
+{
+    let cache = cache_of(block)
     let table = cache.at
     if table == 0 { return }
     for class in 0..CACHED_CLASSES {
@@ -805,7 +817,7 @@ pub fn empty_cache() {
     let rest = cache.rest().load()
     if rest.at != 0 { unmap_memory(rest.at, rest.bytes) }
     unmap_memory(table, CACHE_BYTES)
-    thread_ptr().add(CACHE_WORD).store(0)
+    block.add(CACHE_WORD).store(0)
 }
 
 @raw

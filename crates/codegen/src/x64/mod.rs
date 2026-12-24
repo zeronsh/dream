@@ -267,6 +267,7 @@ impl Machine for X64 {
             Alu | Carry | MAlu | MAluImm | AddImm | Add | Cmp | CmpImm | MCmp | Test | TestImm | Imul | ImulImm | Mul1 | Div1 | ShiftImm | ShiftCl | Neg | Popcnt | Lzcnt | Tzcnt | BtImm | Bt | Bls | VCmp => true,
             Call | CallInd | Syscall | Privileged | Xadd | CmpXchg | LockAlu | LockAluImm | RmwLoop | RepMovs | RepStos | SwitchStack | Mfence | Machine | MachineOnStack => true,
             Bmi3 => i.vop == vop::ANDN,
+            ThreadPtr => i.sub == 1,
             BmiShift => matches!(i.vop, vop::BZHI | vop::BEXTR),
             _ => false,
         }

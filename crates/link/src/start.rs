@@ -9,6 +9,7 @@ static X86_64_FREEBSD: &[u8] = include_bytes!("start/x86_64_freebsd.bin");
 static X86_64_FREEBSD_HOSTED: &[u8] = include_bytes!("start/x86_64_freebsd_hosted.bin");
 static X86_64_FREEBSD_LIBRARY: &[u8] = include_bytes!("start/x86_64_freebsd_library.bin");
 static X86_64_WINDOWS: &[u8] = include_bytes!("start/x86_64_windows.bin");
+static X86_64_WINDOWS_LIBRARY: &[u8] = include_bytes!("start/x86_64_windows_library.bin");
 static X86_64_BARE: &[u8] = include_bytes!("start/x86_64_bare.bin");
 static AARCH64_BARE: &[u8] = include_bytes!("start/aarch64_bare.bin");
 static X86_64_ANDROID_HOSTED: &[u8] = include_bytes!("start/x86_64_android_hosted.bin");
@@ -34,7 +35,8 @@ const SCRATCH_SIZE_ON_RISCV: u64 = 16 << 30;
 pub const THREAD_BLOCK_SIZE: u64 = dream_ir::THREAD_BLOCK_WORDS as u64 * 8;
 pub const FIRST_OUTPUT_SIZE: u64 = 1024;
 pub const SIGNAL_STACK_SIZE: u64 = 0x10000;
-pub const IMPORTS_ON_WINDOWS: [&str; 7] = ["VirtualAlloc", "VirtualQuery", "AddVectoredExceptionHandler", "SetThreadStackGuarantee", "GetStdHandle", "WriteFile", "TerminateProcess"];
+const IMPORTS_ON_WINDOWS: [&str; 7] = ["VirtualAlloc", "VirtualQuery", "AddVectoredExceptionHandler", "SetThreadStackGuarantee", "GetStdHandle", "WriteFile", "TerminateProcess"];
+const IMPORTS_OF_LIBRARIES_ON_WINDOWS: [&str; 8] = ["VirtualAlloc", "VirtualQuery", "AddVectoredExceptionHandler", "RemoveVectoredExceptionHandler", "GetStdHandle", "WriteFile", "TerminateProcess", "FlsFree"];
 pub const IMPORTS: [&str; 7] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit"];
 const IMPORTS_BESIDE_C: [&str; 11] = ["mmap", "mprotect", "getrlimit", "sigaltstack", "sigaction", "write", "_exit", "pthread_key_create", "pthread_setspecific", "pthread_key_delete", "abort"];
 pub const SIZE_OF_THREAD_PLACE: u64 = 16;
@@ -48,6 +50,11 @@ const X86_64_PARAMS: usize = 40;
 const X86_64_LIBRARY_PARAMS: usize = 24;
 const X86_64_ANDROID_PARAMS: [usize; 3] = [0, 56, 40];
 const X86_64_WINDOWS_PARAMS: usize = 32;
+const RESCUE_ON_WINDOWS: std::ops::Range<usize> = 777..978;
+const _: () = assert!(X86_64_WINDOWS_LIBRARY[RESCUE_ON_WINDOWS.start] == 0x53 && X86_64_WINDOWS_LIBRARY[RESCUE_ON_WINDOWS.end - 1] == 0xc3);
+const WORDS_OF_LIBRARY_ON_WINDOWS: u64 = 2240 + 8 * 8160;
+const PLACE_OF_WORDS_ON_WINDOWS: u64 = 64;
+const _: () = assert!(PLACE_OF_WORDS_ON_WINDOWS + WORDS_OF_LIBRARY_ON_WINDOWS <= THREAD_BLOCK_SIZE + SIGNAL_STACK_SIZE);
 const EXPLAINS: usize = 0x740;
 const EXPLAINS_ON_FREEBSD: usize = 0x7b0;
 const ROOM_FOR_NEEDS: usize = 96;
@@ -146,6 +153,7 @@ pub fn place_of_traps(target: Target) -> u64 {
     }
     let params = match target.arch {
         Arch::X64 if target.os == Os::Android => X86_64_ANDROID_PARAMS[target.form as usize],
+        Arch::X64 if target.os == Os::Windows => X86_64_WINDOWS_PARAMS,
         Arch::X64 => X86_64_LIBRARY_PARAMS,
         arch => params_of_library(arch),
     };
@@ -154,6 +162,12 @@ pub fn place_of_traps(target: Target) -> u64 {
 
 pub fn imports(target: Target) -> &'static [&'static str] {
     if target.form == Form::Static { &IMPORTS } else { &IMPORTS_BESIDE_C }
+}
+pub fn imports_on_windows(target: Target) -> &'static [&'static str] {
+    if target.form == Form::Library { &IMPORTS_OF_LIBRARIES_ON_WINDOWS } else { &IMPORTS_ON_WINDOWS }
+}
+pub fn rescue_on_windows() -> (u32, &'static [u8]) {
+    (RESCUE_ON_WINDOWS.start as u32, &X86_64_WINDOWS_LIBRARY[RESCUE_ON_WINDOWS])
 }
 pub fn slot_in_data(target: Target) -> u64 {
     match target.form {
@@ -180,7 +194,7 @@ pub fn code(target: Target) -> &'static [u8] {
     match target.arch {
         Arch::X64 if target.is_bare() => X86_64_BARE,
         Arch::A64 if target.is_bare() => AARCH64_BARE,
-        Arch::X64 if target.os == Os::Windows => X86_64_WINDOWS,
+        Arch::X64 if target.os == Os::Windows => if target.form == Form::Library { X86_64_WINDOWS_LIBRARY } else { X86_64_WINDOWS },
         Arch::X64 if target.os == Os::Android => [&[], X86_64_ANDROID_HOSTED, X86_64_ANDROID_LIBRARY][target.form as usize],
         Arch::A64 if target.os == Os::Android => [&[], AARCH64_ANDROID_HOSTED, AARCH64_ANDROID_LIBRARY][target.form as usize],
         Arch::X64 if target.os == Os::FreeBsd => [X86_64_FREEBSD, X86_64_FREEBSD_HOSTED, X86_64_FREEBSD_LIBRARY][target.form as usize],

@@ -277,6 +277,10 @@ impl SharedLibrary {
         };
         is_there.then_some(Found { kind: SymbolKind::Function, version: None })
     }
+    pub(crate) fn known(&self) -> impl Iterator<Item = (&str, SymbolKind)> {
+        let table = if let Symbols::Table(t) = &self.symbols { Some(t) } else { None };
+        table.into_iter().flatten().map(|s| (&**s.0, s.1.0))
+    }
     pub fn functions(&self) -> impl Iterator<Item = &str> {
         let (table, stubs) = match &self.symbols {
             Symbols::Table(t) => (Some(t), None),

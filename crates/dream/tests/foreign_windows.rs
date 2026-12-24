@@ -5,7 +5,8 @@ mod shared;
 
 use dream_base::par::par_map;
 use shared::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 const MODES: [&[&str]; 3] = [&[], &["-O"], &["--small"]];
 
@@ -34,6 +35,84 @@ fn programs_use_libraries_of_windows() {
     });
 }
 
+const C: &str = "x86_64-w64-mingw32-gcc";
+
+fn on_windows(program: &str, words: &[&str], dir: &Path) -> Output {
+    let mut c = if cfg!(windows) { Command::new(dir.join(program)) } else { Command::new("wine") };
+    if !cfg!(windows) {
+        let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign/wine");
+        c.arg(program).env("WINEPREFIX", place).env("WINEDEBUG", "-all").env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+    }
+    c.args(words).current_dir(dir).output().unwrap()
+}
+
+#[test]
+fn programs_of_c_use_libraries_for_windows() {
+    let has = |c: &str| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
+    if !has(C) {
+        return skipped("libraries for Windows", "this system has no C compiler of MinGW");
+    }
+    let is_run = cfg!(windows) || has("wine");
+    if !is_run {
+        skipped("runs of libraries for Windows", "this system has no wine");
+    } else if !cfg!(windows) {
+        good(on_windows("cmd", &["/c", "exit"], &repository()), "wine");
+    }
+    const LIBRARIES: [(&str, &str); 5] = [("tests/foreign/library", "shapes"), ("tests/foreign/windows_library", "guest"), ("tests/foreign/library", "tally"), ("tests/foreign/library", "given"), ("examples/quill", "quill")];
+    par_map(MODES.len() * LIBRARIES.len(), 1, |i| {
+        let (mode, (from, name)) = (MODES[i / LIBRARIES.len()], LIBRARIES[i % LIBRARIES.len()]);
+        let dir = folder(&format!("{name}-on-windows-{}", i / LIBRARIES.len()), &repository().join(from));
+        let (source, file) = (&*format!("{name}.dream"), &*format!("{name}.dll"));
+        good(dream(&dir, &[&["build", "--accept-assume", "--target=x86_64-windows"], mode, &[source, "-o", file]].concat()), source);
+        let c = |words: &[&str]| good(run(C, &[&["-O1", "-Wall", "-Wextra", "-Werror", "-Wno-pointer-to-int-cast", "-Wno-int-to-pointer-cast", "-pthread", "-static"], words].concat(), &dir), C);
+        let runs: &[(&str, &[&str])] = match name {
+            "shapes" => {
+                c(&["use.c", "shapes.lib", "-o", "use.exe"]);
+                c(&["use.c", "shapes.dll", "-o", "straight.exe"]);
+                &[("use.exe", &[]), ("straight.exe", &[])]
+            }
+            "tally" => {
+                c(&["tally.c", "tally.lib", "-o", "tally.exe"]);
+                &[("tally.exe", &[])]
+            }
+            "given" => {
+                c(&["given.c", "given.lib", "-o", "given.exe"]);
+                &[("given.exe", &[]), ("given.exe", &["near"])]
+            }
+            "quill" => {
+                for host in ["host.c", "script.quill"] {
+                    std::fs::copy(repository().join(from).join("hosts").join(host), dir.join(host)).unwrap();
+                }
+                c(&["-I.", "host.c", "quill.lib", "-o", "quill.exe"]);
+                &[("quill.exe", &["script.quill"])]
+            }
+            _ => {
+                c(&["host.c", "-o", "host.exe"]);
+                &[("host.exe", if mode.is_empty() { &["watched"] } else { &[] })]
+            }
+        };
+        if !is_run {
+            return;
+        }
+        for (program, words) in runs {
+            let o = on_windows(program, words, &dir);
+            assert!(o.status.success() && (words == &["near"] || String::from_utf8_lossy(&o.stdout).contains("ok")), "{program} {words:?} {mode:?}: {o:?}");
+        }
+        for (at, wanted) in REFUSED_BY_TALLY.iter().enumerate().filter(|_| name == "tally") {
+            let o = on_windows("tally.exe", &[&(at + 1).to_string()], &dir);
+            let works_alone = *wanted == IN_PARALLEL_WORK;
+            assert!(o.status.code() == Some(if works_alone { 0 } else { 101 }) && String::from_utf8_lossy(&o.stderr).contains(&format!("panic: {wanted}")), "{at} {mode:?}: {o:?}");
+        }
+        if name == "guest" {
+            let o = on_windows("host.exe", &["divides"], &dir);
+            assert!(o.status.code() == Some(101) && String::from_utf8_lossy(&o.stderr).contains("panic: division by zero"), "{mode:?}: {o:?}");
+            for how in ["pokes", "deep"] {
+                assert!(!on_windows("host.exe", &[how], &dir).status.success(), "{how} {mode:?}");
+            }
+        }
+    });
+}
+
 #[test]
 fn what_windows_cannot_do_says_why() {
     const PROGRAM: &[&str] = &["build", "--accept-assume", "--target=x86_64-windows", "a.dream", "-o", "a.exe"];
@@ -45,7 +124,9 @@ fn what_windows_cannot_do_says_why() {
     refuses("optional", &optional, &[], "cannot be `@optional`");
     let right = calls("kernel32", "GetTickCount64() -> u64", "GetTickCount64()");
     refuses("rpath", &right, &["--rpath=/a"], "`--rpath` cannot add a folder");
-    refuses("library", &right, &["-o", "a.dll"], "libraries for x86_64-windows cannot be made yet");
+    refuses("library", &right.replace("fn main()", "pub foreign fn one()"), &["-o", "a.lib"], "static ones cannot be made yet");
+    refuses("run", &right, &["--run", "-o", "a.dll"], "is a library, and only `dream build` makes one");
+    refuses("other-system", &right, &["--target=x86_64-linux", "-o", "a.dll"], "does not make such a library for x86_64-linux");
     let packed = calls("fuzzed", "take(x: Packed)\n    struct Inner { a: Simd<f32, 4> }\n    @packed\n    struct Packed { a: u8, b: Inner }", "take(Packed { a: 1, b: Inner { a: Simd.splat(1.0f32) } })");
     refuses("packed", &packed, &[], "do not agree on where the parts of such a packed record lie");
     if cfg!(windows) {

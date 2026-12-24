@@ -1,5 +1,5 @@
 use dream_base::{FxHashMap, FxHashSet, SourceMap, Symbol, sym};
-use dream_obj::Target;
+use dream_obj::{Os, Target};
 use dream_thir::{CFn, CKind, DefId, FloatTy, IntTy, Mode, Program, Ty, TyKind};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -226,8 +226,9 @@ pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> S
             h.definition(d, &mut out);
         }
     }
+    let how = if target.os == Os::Windows { "__declspec(dllimport) " } else { "" };
     for (name, ty) in &places {
-        _ = writeln!(out, "extern {};", h.declared(*ty, name.as_str()));
+        _ = writeln!(out, "extern {how}{};", h.declared(*ty, name.as_str()));
     }
     for (d, name) in &exports {
         let sig = p.sig(*d);

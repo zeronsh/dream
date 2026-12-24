@@ -21,9 +21,10 @@ pub fn check_target(o: &Options) -> Result<(), String> {
             Target::X64_LINUX | Target::A64_LINUX | Target::RV64_LINUX | Target::X64_FREEBSD | Target::A64_FREEBSD => &["so", "a"],
             Target::A64_ANDROID | Target::X64_ANDROID => &["so"],
             Target::A64_MACOS => &["dylib", "so", "a"],
+            Target::X64_WINDOWS => &["dll"],
             _ => &[],
         };
-        if !file.extension().is_some_and(|e| known.iter().any(|k| e == *k)) {
+        if !file.extension().is_some_and(|e| known.iter().any(|k| e.eq_ignore_ascii_case(k))) {
             return Err(format!("this compiler does not make such a library for {target}: {}", file.display()));
         }
         if o.engine == Engine::Interpreter || runs {

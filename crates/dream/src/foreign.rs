@@ -22,14 +22,14 @@ type Folders<'a> = &'a [PathBuf];
 pub fn is_archive(output: &Path) -> bool {
     output.extension().is_some_and(|e| e == "a")
 }
-pub use windows::add_folders_of_libraries;
+pub use windows::{add_folders_of_libraries, written_beside};
 
 pub fn is_library(output: &Path) -> bool {
-    output.extension().is_some_and(|e| e == "so" || e == "a" || e == "dylib")
+    windows::is_library(output) || output.extension().is_some_and(|e| e == "so" || e == "a" || e == "dylib")
 }
 
 pub fn form(o: &Options, asts: &[Sheet]) -> Form {
-    let of_windows = |f: &Path| o.target.os == Os::Windows && f.extension().is_some_and(|e| e == "dll" || e == "lib");
+    let of_windows = |f: &Path| o.target.os == Os::Windows && f.extension().is_some_and(|e| e == "lib");
     if apk::is_app(o) || o.output.as_deref().is_some_and(|f| is_library(f) || of_windows(f)) {
         return Form::Library;
     }
@@ -41,8 +41,8 @@ pub fn formed(o: &Options, asts: &[Sheet], sources: &SourceMap) -> Result<Option
     if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::RV64_LINUX, Target::X64_FREEBSD, Target::A64_FREEBSD, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::A64_ANDROID, Target::X64_ANDROID].contains(&o.target.plain()) {
         return Err(format!("programs for {} that use or are libraries of C are not part of this compiler yet", o.target));
     }
-    if form == Form::Library && o.target.os == Os::Windows {
-        return Err(format!("libraries for {} cannot be made yet, only programs that use them", o.target));
+    if form == Form::Library && o.target.os == Os::Windows && !o.output.as_deref().is_some_and(windows::is_library) {
+        return Err(format!("a library for {} is a `.dll`, static ones cannot be made yet; the `.lib` that a program is linked with is written beside it", o.target));
     }
     let moves_tasks = moves_tasks(asts, sources);
     if moves_tasks && !o.target.can_move_tasks() {

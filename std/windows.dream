@@ -1,6 +1,7 @@
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, blank, call_addr,
-    int_to_ptr, slice_from_raw, slice_ptr, thread_ptr, trap, windows_call, windows_call_at
+    in_library, int_to_ptr, slice_from_raw, slice_ptr, thread_ptr, trap, windows_call,
+    windows_call_at
 }
 use std.rt.whole_text
 use std.memory.{aligned, aligned_to, lasting, lent, mine, owned, ready}
@@ -16,6 +17,7 @@ const HANDLE_WORD: usize = 21
 const NOT_FOUND: isize = -2
 const NOT_PERMITTED: isize = -1
 const NOT_A_FILE: isize = -9
+const NO_ROOM: isize = -12
 const DENIED: isize = -13
 const UNREACHABLE_MEMORY: isize = -14
 const EXISTS: isize = -17
@@ -154,6 +156,59 @@ const ENDS_OF_THREADS_OF_C: usize = 20
 const HEARINGS: usize = 21
 const RECENT_GAP: usize = 22
 const JOB_OF_WORKERS: usize = 23
+const FIRST_BLOCK: usize = 24
+const START_OF_THREADS: usize = 13
+const CPU_FEATURES: usize = 16
+const LIBRARY_WORD: usize = 163
+const RESCUE_WORD: usize = 164
+const UNLOADER: usize = 177
+const RESERVATIONS: usize = 280
+const MOST_RESERVATIONS: usize = 8159
+
+@inline
+fn first_block() -> ptr<usize>
+    ensures lasting(result, 256)
+{
+    word_of_process(FIRST_BLOCK)
+}
+
+@inline
+fn reservations() -> ptr<usize>
+    ensures lasting(result, MOST_RESERVATIONS + 1)
+{
+    word_of_process(RESERVATIONS)
+}
+
+@cold
+@noinline
+fn keep_reservation(at: usize) -> bool {
+    let used = reservations()
+    for i in 1..=MOST_RESERVATIONS {
+        if atomic_load(used.add(i)) != 0 || !atomic_cas(used.add(i), 0usize, at).1 { continue }
+        var most = atomic_load(used)
+        while most < i {
+            let (before, is_done) = atomic_cas(used, most, i)
+            if is_done { break }
+            most = before
+        }
+        return true
+    }
+    false
+}
+
+@cold
+@noinline
+fn forget_reservation(at: usize) {
+    let used = reservations()
+    for i in 1..=min(atomic_load(used), MOST_RESERVATIONS) {
+        if atomic_load(used.add(i)) != at { continue }
+        atomic_store(used.add(i), 0usize)
+        return
+    }
+}
+
+@internal
+pub fn when_unloaded(run: usize) { first_block().add(UNLOADER).store(run) }
 
 @cold
 @noinline
@@ -226,13 +281,18 @@ pub fn map_private(bytes: usize) -> isize
 
 @inline
 pub fn map_reserved(bytes: usize) -> isize {
-    address_or_error(windows_call("VirtualAlloc@kernel32", [0, bytes, RESERVE, READ_WRITE]))
+    let at =
+        address_or_error(windows_call("VirtualAlloc@kernel32", [0, bytes, RESERVE, READ_WRITE]))
+    if !in_library() || at < 0 || keep_reservation(at as usize) { return at }
+    windows_call("VirtualFree@kernel32", [at as usize, 0, RELEASE])
+    NO_ROOM
 }
 
 @inline
 pub fn unmap(at: usize, bytes: usize) -> isize
     requires mine(int_to_ptr<u8>(at), bytes)
 {
+    if in_library() { forget_reservation(at) }
     done(windows_call("VirtualFree@kernel32", [at, 0, RELEASE]))
 }
 
@@ -494,7 +554,7 @@ pub fn process_id() -> u32 {
 
 @internal
 pub fn prepare_thread_of_c(block: ptr<usize>, release: usize) -> bool
-    requires lasting(block, 1)
+    requires lasting(block, 256)
 {
     const SCRATCH_BYTES: usize = 0x4000_0000
     const LEAST_SCRATCH_BYTES: usize = 0x10_0000
@@ -523,8 +583,17 @@ pub fn prepare_thread_of_c(block: ptr<usize>, release: usize) -> bool
     var limits = [0usize; 2]
     let at = addr_of_mut(mut limits)
     windows_call("GetCurrentThreadStackLimits@kernel32", [at.address(), at.address() + 8])
-    var kept = [KEPT_FOR_HANDLER]
-    windows_call("SetThreadStackGuarantee@kernel32", [addr_of_mut(mut kept).address()])
+    if !in_library() {
+        var kept = [KEPT_FOR_HANDLER]
+        windows_call("SetThreadStackGuarantee@kernel32", [addr_of_mut(mut kept).address()])
+    }
+    let first = first_block()
+    block.add(START_OF_THREADS).store(first.add(START_OF_THREADS).load())
+    block.add(CPU_FEATURES).store(first.add(CPU_FEATURES).load())
+    if in_library() {
+        block.add(LIBRARY_WORD).store(first.add(LIBRARY_WORD).load())
+        block.add(RESCUE_WORD).store(first.add(RESCUE_WORD).load())
+    }
     block.add(1).store(start)
     block.add(2).store(start + size - PAGE)
     block.add(5).store(at.load()[0] + 0x1_0000)

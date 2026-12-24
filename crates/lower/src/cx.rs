@@ -1077,7 +1077,7 @@ impl<'a> Cx<'a> {
         self.p.export(d).filter(|_| is_wanted).filter(|_| self.opts.target.form == Form::Library || self.opts.target.is_wasm() && !self.opts.tests)
     }
     pub fn rescues(&self) -> bool {
-        self.opts.target.form == Form::Library && self.opts.target.os != Os::Windows && self.exports().any(|(d, _)| !self.p.sig(d).fails.is_empty())
+        self.opts.target.form == Form::Library && self.exports().any(|(d, _)| !self.p.sig(d).fails.is_empty())
     }
     pub fn exports(&self) -> impl Iterator<Item = (DefId, Symbol)> {
         self.p.of_c().filter_map(|(d, _)| Some((d, self.exported(d)?)))

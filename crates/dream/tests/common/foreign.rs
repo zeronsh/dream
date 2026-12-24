@@ -50,3 +50,20 @@ pub fn refused(name: &str, text: &str, args: &[&str], wanted: &str) {
     let said = String::from_utf8_lossy(&o.stderr);
     assert!(!o.status.success() && said.contains(wanted), "{name}: {said}");
 }
+
+pub const IN_PARALLEL_WORK: &str = "index out of bounds";
+pub const REFUSED_BY_TALLY: [&str; 13] = [
+    "`t` of `tally_forget` was given back before",
+    "`t` of `tally_free` was given back before",
+    "`t` of `tally_count` was given back before",
+    "`t` of `tally_count` is null",
+    "`t` of `tally_word` is something else than the function takes",
+    "`t` of `tally_count` is in use by a call that has not ended",
+    "`t` of `tally_forget` is in use by a call that has not ended",
+    "`t` of `tally_forget` is in use by a call that has not ended",
+    "`from` of `tally_take_over` is in use by a call that has not ended",
+    "`between` of `tally_joined` is not UTF-8",
+    "`t` of `tally_count` is null",
+    IN_PARALLEL_WORK,
+    "`t` of `tally_count` was given up when a call with it panicked",
+];
