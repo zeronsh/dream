@@ -1,0 +1,13 @@
+use std.address.{Address, Ip}
+use std.time.{nanos, seconds}
+
+fn main()
+    needs Out, Net, Clock
+{
+    let start = Clock.now()
+    match try Net.connect(Address { ip: V4([192, 0, 2, 1]), port: 9 }, nanos(999_999_999)) {
+        Ok(socket) => Net.close(move socket)
+        Err(_) => {}
+    }
+    Out.println("{Clock.now() - start < seconds(20)}")
+}
