@@ -101,6 +101,12 @@ struct State {
     descriptor: [u64; 2]
 }
 
+fn handlers() -> ptr<usize>
+    ensures lasting(result, WORDS_OF_BLOCK * 4)
+{
+    int_to_ptr<usize>(thread_ptr().add(HANDLERS_WORD).load())
+}
+
 fn state() -> ptr<State>
     ensures lasting(result, 1)
 {
@@ -248,16 +254,16 @@ const GATE_FOR_INTERRUPTS: u64 = 0x8e00
 const FIRST_FREE_LINE: u32 = 32
 
 fn line_now(line: usize) -> (usize, usize) {
-    let handlers = int_to_ptr<usize>(thread_ptr().add(HANDLERS_WORD).load())
-    (handlers.add(LINES + line).load(), handlers.add(line).load())
+    let (handlers, at) = (handlers(), line % LINES)
+    (handlers.add(LINES + at).load(), handlers.add(at).load())
 }
 
 fn set_line(line: u32, code: usize, env: usize) {
-    let handlers = int_to_ptr<usize>(thread_ptr().add(HANDLERS_WORD).load())
-    handlers.add(line as usize).store(env)
-    handlers.add(LINES + line as usize).store(code)
+    let (handlers, place) = (handlers(), line as usize % LINES)
+    handlers.add(place).store(env)
+    handlers.add(LINES + place).store(code)
     if !on_arm() {
-        let gate = handlers.add(WORDS_OF_BLOCK * 2 + 2 * line as usize)
+        let gate = handlers.add(WORDS_OF_BLOCK * 2 + 2 * place)
         let stack = if line < FIRST_FREE_LINE { 2u64 } else { 1 }
         let at = code as u64
         let kind = if code == 0 { 0 } else { GATE_FOR_INTERRUPTS }
@@ -633,9 +639,7 @@ pub struct Lines {
 }
 
 fn environment_of_line() -> usize {
-    let words = thread_ptr()
-    let handlers = int_to_ptr<usize>(words.add(HANDLERS_WORD).load())
-    handlers.add(words.add(INTERRUPT_WORD).load()).load()
+    handlers().add(thread_ptr().add(INTERRUPT_WORD).load() % LINES).load()
 }
 
 fn size_at<T>(at: ptr<T>) -> usize { size_of<T>() }

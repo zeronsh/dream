@@ -3563,7 +3563,9 @@ fn dismiss(f: ptr<Floor>)
     let all = f.peek().all
     end_turn(addr_of(f.place().turn))
     var at = all
-    while at != 0 {
+    while at != 0
+        invariant at == 0 || lasting(worker_at(at), 1)
+    {
         if at != first {
             ring(f, at)
             end_of_thread(worker_at(at).peek().thread)
@@ -3832,7 +3834,9 @@ fn dismiss_in_model(f: ptr<Floor>)
     requires lasting(f, 1)
 {
     var at = f.peek().all
-    while at != 0 {
+    while at != 0
+        invariant at == 0 || lasting(worker_at(at), 1)
+    {
         ring(f, at)
         at = worker_at(at).peek().all
     }

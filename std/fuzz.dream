@@ -3,9 +3,9 @@
 use std.memory.{lasting, lent}
 use std.alloc.Arena
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_load, atomic_or, atomic_publish, atomic_store,
-    call_code, cover_table, fn_addr, int_to_ptr, mul_wide, on_wasm, on_windows, ptr_copy,
-    ptr_eq_bytes, ptr_move, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_or, atomic_publish,
+    atomic_store, call_code, cover_table, fn_addr, int_to_ptr, mul_wide, on_wasm, on_windows,
+    ptr_copy, ptr_eq_bytes, ptr_move, ptr_set, slice_from_raw, slice_ptr, str_bytes, str_from_bytes,
     thread_ptr, trap
 }
 use std.os.OsFs
@@ -80,7 +80,7 @@ struct Entry {
 struct Job {
     kind: usize = 0
     seed: u64 = 0
-    until: u64 = 0
+    nanos: u64 = 0
     len: usize = 0
     is_logged: bool = false
 }
@@ -98,6 +98,7 @@ struct Board {
     entries: usize = 0
     log: usize = 0
     stop: usize = 0
+    ends: u64 = 0
     next: usize = 0
     loaded: usize = 0
     failing: usize = NONE
@@ -1352,14 +1353,23 @@ fn new_worker(shared: Shared, me: usize, enter: Entered, seed: u64) -> Worker {
     }
 }
 
-fn hunt(shared: Shared, me: usize, enter: Entered, seed: u64, until: u64) -> never {
+fn end_of_hunt(board: ptr<Board>, nanos: u64) -> u64
+    requires lasting(board, 1)
+{
+    let wanted = now() +| nanos
+    let (known, is_first) = atomic_cas(addr_of(board.place().ends), 0u64, wanted)
+    if is_first { wanted } else { known }
+}
+
+fn hunt(shared: Shared, me: usize, enter: Entered, seed: u64, nanos: u64) -> never {
     var w = new_worker(shared, me, enter, seed)
     let list = int_to_ptr<Told>(sys.map_private(4 * 1024 * 1024) as usize)
     let start = now()
-    w.until = until
     w.looked = start
     w.read_words()
     let board = shared.board()
+    let until = end_of_hunt(board, nanos)
+    w.until = until
     sys.limit_work(LONGEST_CASE, LONGEST_WAIT)
     let loaded = board.peek().loaded
     loop {
@@ -1518,7 +1528,7 @@ fn work(shared: Shared, who: usize, enter: Entered) -> never {
     let job = addr_of(shared.board().place().jobs[who]).load()
     if job.is_logged { sys.become(2, 1) }
     if job.kind != PLAYS { silence() }
-    if job.kind == HUNTS { hunt(shared, who, enter, job.seed, job.until) }
+    if job.kind == HUNTS { hunt(shared, who, enter, job.seed, job.nanos) }
     if job.kind == TRIES { try_some(shared, enter, job.seed) }
     if job.kind == DISTILLS { distill(shared, enter) }
     if job.kind == PLAYS {
@@ -2111,14 +2121,14 @@ fn run_cases(module: str, name: str, cases: usize, entered: Entered, shared: Sha
     }
     let seconds = seconds.to_u64().or(10)
     let start = now()
-    let until = if seconds == 0 { u64.MAX } else { start + seconds * 1_000_000_000 }
+    let nanos = if seconds == 0 { u64.MAX } else { seconds * 1_000_000_000 }
     let workers = min(max(cpu_count(), 1), MOST_WORKERS)
     var children = [0isize; 64]
     var turn = if setting("DREAM_SEED=") is Some(_) { seed } else { system_seed() }
     let begin = |w: usize, seed: u64| started(start_job(
         shared,
         w,
-        Job { kind: HUNTS, seed, until },
+        Job { kind: HUNTS, seed, nanos },
         entered,
         NONE
     ))
