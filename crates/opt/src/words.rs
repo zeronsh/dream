@@ -2,7 +2,7 @@ use crate::dce::drop_facts;
 use crate::edit::rename_all;
 use crate::loops::edit::{append, for_targets};
 use crate::loops::poly::{Fac, Poly};
-use crate::loops::scev::{Nest, Scev};
+use crate::loops::scev::{Fact, Nest, Scev};
 use crate::pm::{Body, Change, Pass};
 use crate::ranges;
 use dream_base::{BitSet, FxHashMap, Span};
@@ -384,10 +384,21 @@ fn below_a_word(f: &Function, n: &Nest, highest: &[u64]) -> BitSet {
     let mut below = BitSet::new(f.values.len());
     let mut s = Scev::new(f, n);
     for &b in &n.cfg.rpo {
-        let results = f.blocks[b].insts.iter().filter(|i| f.insts[**i].count == 1).map(|i| f.insts[*i].first);
-        for v in f.blocks[b].params.iter().copied().chain(results) {
-            if f.ty(v) == Type::I64 && (highest.get(v.0 as usize).is_some_and(|h| (*h as i128) < WORD) || s.range(v, false).1 < WORD || stays_below(&mut s, b, &below, v)) {
+        let mut known: Option<Vec<Fact>> = None;
+        let mut look = |s: &mut Scev, v: Value, known: &mut Option<Vec<Fact>>| {
+            if f.ty(v) == Type::I64 && (highest.get(v.0 as usize).is_some_and(|h| (*h as i128) < WORD) || s.range(v, false).1 < WORD || stays_below(s, b, known, &below, v)) {
                 below.insert(v.0 as usize);
+            }
+        };
+        f.blocks[b].params.iter().for_each(|p| look(&mut s, *p, &mut known));
+        for i in &f.blocks[b].insts {
+            let node = &f.insts[*i];
+            if node.count == 1 {
+                look(&mut s, node.first, &mut known);
+            }
+            if let Inst::Check(c, _) | Inst::Assume(c) = node.op {
+                let known = known.get_or_insert_with(|| s.known_where_starts(b));
+                s.learn(c, true, known, 0);
             }
         }
     }
@@ -399,13 +410,13 @@ fn below_a_word(f: &Function, n: &Nest, highest: &[u64]) -> BitSet {
     below
 }
 
-fn stays_below(s: &mut Scev, b: Block, below: &BitSet, v: Value) -> bool {
+fn stays_below(s: &mut Scev, b: Block, known: &mut Option<Vec<Fact>>, below: &BitSet, v: Value) -> bool {
     let below = |v: Value| below.contains(v.0 as usize);
     match s.f.def_inst(v) {
         Some(Inst::Bin(BinOp::And | BinOp::UMin, x, y)) => below(x) || below(y),
         Some(Inst::Bin(BinOp::LShr | BinOp::UDiv | BinOp::URem, x, _)) => below(x),
         Some(Inst::Bin(BinOp::Sub, x, y)) => {
-            below(x) && s.known_at(b).iter().any(|k| matches!(k.cc, Cc::Ult | Cc::Ule | Cc::Eq) && (k.a, k.b) == (y, x) || matches!(k.cc, Cc::Ugt | Cc::Uge) && (k.a, k.b) == (x, y))
+            below(x) && known.get_or_insert_with(|| s.known_where_starts(b)).iter().any(|k| matches!(k.cc, Cc::Ult | Cc::Ule | Cc::Eq) && (k.a, k.b) == (y, x) || matches!(k.cc, Cc::Ugt | Cc::Uge) && (k.a, k.b) == (x, y))
         }
         _ => false,
     }

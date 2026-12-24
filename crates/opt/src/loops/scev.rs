@@ -859,7 +859,15 @@ impl<'a> Scev<'a> {
         self.n.entry.borrow_mut().insert(l, r.clone());
         r
     }
+    pub fn known_where_starts(&self, b: Block) -> Vec<Fact> {
+        let mut out = vec![];
+        self.facts_with(b, false, &mut out);
+        out
+    }
     pub fn facts_at(&self, at: Block, out: &mut Vec<Fact>) {
+        self.facts_with(at, true, out);
+    }
+    fn facts_with(&self, at: Block, own: bool, out: &mut Vec<Fact>) {
         let cfg = &self.n.cfg;
         let mut x = at;
         for _ in 0..48 {
@@ -877,7 +885,7 @@ impl<'a> Scev<'a> {
             x = d;
         }
         for &(b, c) in self.n.facts.iter().rev().take(256) {
-            if cfg.dominates(b, at) {
+            if cfg.dominates(b, at) && (own || b != at) {
                 self.learn(c, true, out, 0);
             }
         }

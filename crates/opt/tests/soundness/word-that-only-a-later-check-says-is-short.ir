@@ -1,0 +1,25 @@
+narrow
+
+func @main(v0: ptr32) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v3 = zext.i64 v1
+  v2 = load.i32 v0 + 4 align 4
+  v4 = zext.i64 v2
+  v20 = iconst.i64 1
+  v21 = shl v4, v20
+  v22 = or v21, v20
+  v23 = shl v22, v20
+  v5 = iconst.i64 4294967295
+  v6 = mul v23, v5
+  v7 = sub v3, v6
+  v8 = iconst.i64 4000000000
+  v30 = load.i64 v0 + 8 align 8
+  v31 = umin v30, v8
+  v9 = cmp.uge v7, v31
+  check.overflow v9
+  v10 = cmp.ule v6, v3
+  check.bounds v10
+  v11 = add v3, v3
+  ret v11
+}
