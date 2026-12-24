@@ -233,7 +233,7 @@ fn direct(body: &Body, cfg: &Rc<Cfg>, loops: &Rc<Loops>, l: LoopId) -> Option<(F
         return None;
     }
     let plan = plan(&trial, &after, &inside, same, Way::Direct, &given)?;
-    let nest = Rc::new(Nest::with(f, cfg.clone(), loops.clone()));
+    let nest = Rc::new(Nest::with(f, cfg.clone(), loops.clone(), Rc::default()));
     let wide = !f.attrs.scalar && Costs::new(f, nest, body.cx.m).cycles(body.cpu(), loops.loops[l].header).is_some();
     if wide {
         return None;

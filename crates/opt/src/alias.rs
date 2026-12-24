@@ -211,6 +211,7 @@ struct Info {
 
 pub struct Pointers<'a> {
     pub cx: &'a ModCx<'a>,
+    own: Option<(FuncId, u64)>,
     info: Vec<Info>,
     captured_slots: BitSet,
     captured_params: BitSet,
@@ -222,9 +223,27 @@ pub struct Pointers<'a> {
 
 impl<'a> Pointers<'a> {
     pub fn compute(f: &Function, cfg: &Cfg, cx: &'a ModCx<'a>) -> Pointers<'a> {
+        Pointers::with(f, cfg, cx, None)
+    }
+    pub fn of_recursive(f: &Function, cfg: &Cfg, cx: &'a ModCx<'a>, id: FuncId) -> Pointers<'a> {
+        let mut kept = 0;
+        loop {
+            let p = Pointers::with(f, cfg, cx, Some((id, kept)));
+            let now = p.captures(f);
+            if now == kept {
+                return p;
+            }
+            kept = now;
+        }
+    }
+    pub fn captures(&self, f: &Function) -> u64 {
+        (0..f.sig.params.len().min(64) as u32).filter(|k| self.is_captured(Root::Param(*k))).fold(0, |m, k| m | 1 << k)
+    }
+    fn with(f: &Function, cfg: &Cfg, cx: &'a ModCx<'a>, own: Option<(FuncId, u64)>) -> Pointers<'a> {
         let flag = |bit: u8| f.sig.params.iter().take(64).enumerate().fold(0u64, |m, (k, p)| m | (p.has(bit) as u64) << k);
         let mut p = Pointers {
             cx,
+            own,
             info: vec![Info { root: Root::Unknown, off: None }; f.values.len()],
             captured_slots: BitSet::new(f.slots.len()),
             captured_params: BitSet::new(f.sig.params.len()),
@@ -299,7 +318,7 @@ impl<'a> Pointers<'a> {
     }
     fn capture_args(&mut self, f: &Function, c: Callee, l: List<Value>) {
         let mask = match c {
-            Callee::Func(g) => self.cx.summary(g).captures,
+            Callee::Func(g) => self.own.filter(|o| o.0 == g).map_or_else(|| self.cx.summary(g).captures, |o| o.1),
             Callee::Indirect(..) => u64::MAX,
         };
         for (k, v) in f.vals[l].iter().enumerate() {

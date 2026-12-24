@@ -34,12 +34,13 @@ pub fn finish(body: &mut Body) -> (Summary, Cost) {
     body.invalidate(crate::pm::Change::Cfg);
     let cfg = body.cfg();
     let loops = body.loops();
-    let ptrs = Pointers::compute(&body.f, &cfg, body.cx);
+    let recursive = calls_itself(body);
+    let ptrs = if recursive { Pointers::of_recursive(&body.f, &cfg, body.cx, body.id) } else { Pointers::compute(&body.f, &cfg, body.cx) };
     let has_loops = !loops.loops.is_empty();
     let endless = cfg.has_loops_with_several_entries();
     let mut own = Summary { io: false, reads: Touch::Nothing, writes: Touch::Nothing, fails: Codes::default(), ..Summary::UNKNOWN };
     let mut summary = summarize(body, &cfg, &ptrs, has_loops || endless, &own);
-    while calls_itself(body) && own != summary {
+    while recursive && own != summary {
         own = summary;
         summary = summarize(body, &cfg, &ptrs, has_loops || endless, &own);
     }
@@ -95,8 +96,7 @@ fn soon_over(f: &Function) -> bool {
 
 fn summarize(body: &Body, cfg: &Cfg, ptrs: &Pointers, diverges: bool, own: &Summary) -> Summary {
     let (f, cx) = (&body.f, body.cx);
-    let captures = (0..f.sig.params.len() as u32).fold(0u64, |m, k| if ptrs.is_captured(Root::Param(k)) { m | 1u64.checked_shl(k).unwrap_or(0) } else { m });
-    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures, io: false, fails: Codes::default(), diverges, hints: false, returns: false, removable: false, harmless: true };
+    let mut s = Summary { reads: Touch::Nothing, writes: Touch::Nothing, captures: ptrs.captures(f), io: false, fails: Codes::default(), diverges, hints: false, returns: false, removable: false, harmless: true };
     let call = |s: &mut Summary, c: Callee, args: dream_base::List<Value>| {
         let Callee::Func(g) = c else {
             let returns = s.returns;

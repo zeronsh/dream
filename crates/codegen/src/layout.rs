@@ -54,6 +54,8 @@ const BACK_EDGE_BONUS: f32 = 1.5;
 const FEWEST_HANDLERS: usize = 4;
 const LONGEST_DISPATCH: usize = 32;
 const MOST_REPEATED: usize = 4096;
+const LONGEST_SHARED: usize = 6;
+const MOST_SHARING: usize = 16;
 const LONGEST_TEST: usize = 6;
 const LONGEST_TESTS: usize = 12;
 const SMALL_CHANCE: f32 = 0.2;
@@ -280,16 +282,14 @@ fn repeat_dispatch<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, t
         if nodes.iter().filter(|n| n.term == Terminal::Jump(head.0)).count() < FEWEST_HANDLERS {
             continue;
         }
-        let reached = reachable(nodes, f, target);
         let same = |s: FrameState| (s == FrameState::None) == (state == FrameState::None);
-        let from: Vec<usize> = (0..nodes.len()).filter(|i| reached[*i] && nodes[*i].term == Terminal::Jump(head.0) && same(nodes[*i].frame)).collect();
-        if from.len() < FEWEST_HANDLERS || from.len() * size > MOST_REPEATED {
+        let ways = own_ways(f, nodes, target, head.0, |s| same(s));
+        if ways.len() < FEWEST_HANDLERS || ways.len() * size > MOST_REPEATED {
             continue;
         }
-        for &i in &from[1..] {
-            let freq = nodes[i].freq;
+        for &(i, second, freq) in &ways[1..] {
             let first = nodes.len() as u32;
-            nodes[i].term = Terminal::Jump(first);
+            aim(&mut nodes[i as usize], second, first);
             nodes.push(Node { freq, ..nodes[head.0 as usize].clone() });
             if above.is_some() {
                 let to = |t: u32| if t == table.0 { first + 1 } else { t };
@@ -300,6 +300,52 @@ fn repeat_dispatch<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, t
             }
         }
     }
+}
+
+fn aim(n: &mut Node, second: bool, to: u32) {
+    n.term = match n.term {
+        Terminal::Branch(_, e) if !second => Terminal::Branch(to, e),
+        Terminal::Branch(t, _) => Terminal::Branch(t, to),
+        _ => Terminal::Jump(to),
+    };
+}
+
+fn ways_into<M: Machine>(f: &MFunc<M>, nodes: &[Node], reached: &[bool], to: u32, same: impl Fn(FrameState) -> bool) -> Vec<(u32, bool, f32)> {
+    let mut out = vec![];
+    for (i, n) in nodes.iter().enumerate().take(reached.len()).filter(|(i, n)| reached[*i] && same(n.frame)) {
+        match (n.term, n.block) {
+            (Terminal::Jump(t), _) if t == to => out.push((i as u32, false, n.freq)),
+            (Terminal::Branch(t, e), Some(b)) if t != e => {
+                let s = f.blocks[b].succs.range().start;
+                out.extend([(t, false), (e, true)].iter().filter(|x| x.0 == to).map(|x| (i as u32, x.1, n.freq * f.succs.raw[s + x.1 as usize].prob)));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn own_ways<M: Machine>(f: &MFunc<M>, nodes: &mut Vec<Node>, target: &[u32], head: u32, same: impl Fn(FrameState) -> bool) -> Vec<(u32, bool, f32)> {
+    let short = |n: &Node| n.enter.is_none() && n.frame != FrameState::Starts && n.block.is_some_and(|b| b.0 != 0 && f.blocks[b].insts.len() <= LONGEST_SHARED);
+    let reached = reachable(nodes, f, target);
+    for (i, _, _) in ways_into(f, nodes, &reached, head, &same) {
+        if i == head || nodes[i as usize].term != Terminal::Jump(head) || !short(&nodes[i as usize]) {
+            continue;
+        }
+        let into = ways_into(f, nodes, &reached, i, &same);
+        if into.len() > MOST_SHARING {
+            continue;
+        }
+        let from_table = f.blocks.iter_enumerated().any(|(b, d)| nodes[b.0 as usize].term == Terminal::Table && target[d.succs.range()].contains(&i));
+        for &(from, second, freq) in into.iter().skip(!from_table as usize) {
+            let copy = nodes.len() as u32;
+            aim(&mut nodes[from as usize], second, copy);
+            nodes.push(Node { freq, ..nodes[i as usize].clone() });
+            nodes[i as usize].freq = (nodes[i as usize].freq - freq).max(0.0);
+        }
+    }
+    let reached = reachable(nodes, f, target);
+    ways_into(f, nodes, &reached, head, same)
 }
 
 fn repeat_tests<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, target: &[u32]) {

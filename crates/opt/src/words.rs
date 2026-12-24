@@ -375,7 +375,7 @@ fn shorten(body: &mut Body) -> Change {
     let (tidied, highest) = ranges::run_and_tell_highest(body);
     body.invalidate(tidied);
     let (cfg, loops) = (body.cfg(), body.loops());
-    let below = below_a_word(&body.f, &Nest::with(&body.f, cfg, loops), &highest);
+    let below = below_a_word(&body.f, &Nest::with(&body.f, cfg, loops, Default::default()), &highest);
     let without_facts = drop_facts(body);
     narrow(body, &below).max(without_facts).max(tidied)
 }

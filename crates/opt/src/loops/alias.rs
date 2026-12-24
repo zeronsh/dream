@@ -1,7 +1,10 @@
+use super::known::Callees;
 use super::poly::*;
 use super::scev::*;
+use crate::summary::{Summary, Touch};
 use dream_base::{BitSet, IndexVec};
 use dream_ir::*;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Root {
@@ -42,6 +45,7 @@ pub struct Alias<'a> {
     captured_slots: BitSet,
     handed: BitSet,
     params: usize,
+    callees: Rc<Callees>,
 }
 
 pub enum Effect {
@@ -77,6 +81,7 @@ impl<'a> Alias<'a> {
             captured_slots: BitSet::new(f.slots.len()),
             handed: BitSet::new(f.slots.len() + f.sig.params.len()),
             params: f.sig.params.len(),
+            callees: n.callees.clone(),
         };
         a.find_roots(f, n);
         for &b in &n.cfg.rpo {
@@ -187,16 +192,21 @@ impl<'a> Alias<'a> {
             _ => {}
         }
     }
+    fn callee(&self, c: Callee) -> Option<&Summary> {
+        let Callee::Func(g) = c else { return None };
+        self.callees.get(&g)
+    }
     fn capture_args(&mut self, f: &Function, c: Callee, l: dream_base::List<Value>) {
         let sig = self.m.callee_sig(c);
         let returns = sig.rets.iter().chain(sig.errs.iter().flatten()).any(|t| t.is_ptr());
         let keepers = sig.params.iter().filter(|p| p.ty.is_ptr() && !p.has(Param::CTX) && !p.has(Param::READONLY)).count();
+        let kept = self.callee(c).map_or(u64::MAX, |s| s.captures);
         for (k, &v) in f.vals[l].iter().enumerate() {
             if let Some(h) = self.hand(self.root[v]) {
                 self.handed.insert(h);
             }
             let own = sig.params[k].ty.is_ptr() && !sig.params[k].has(Param::CTX) && !sig.params[k].has(Param::READONLY);
-            if returns || keepers > own as usize {
+            if (k >= 64 || kept >> k & 1 != 0) && (returns || keepers > own as usize) {
                 self.capture(v);
             }
         }
@@ -328,7 +338,18 @@ impl<'a> Alias<'a> {
         {
             writes = false;
         }
+        if let Some(s) = self.callee(c) {
+            reads = reads && self.touches(f, s.reads, args, l);
+            writes = writes && self.touches(f, s.writes, args, l);
+        }
         (reads, writes && !l.frozen)
+    }
+    fn touches(&self, f: &Function, t: Touch, args: dream_base::List<Value>, l: &Loc) -> bool {
+        match t {
+            Touch::Nothing => false,
+            Touch::Params(m) => f.vals[args].iter().enumerate().any(|(k, v)| (k >= 64 || m >> k & 1 != 0) && f.ty(*v).is_ptr() && !self.roots_disjoint(f, self.root[*v], l.root)),
+            Touch::Anything => true,
+        }
     }
     pub fn dereferenceable(&self, f: &Function, l: &Loc) -> bool {
         let Some(size) = l.size else { return false };

@@ -1,4 +1,5 @@
 use super::edit::{Emit, wrap};
+use super::known::Callees;
 use super::poly::*;
 use dream_base::{BitSet, FxHashMap, FxHashSet, IndexVec};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
@@ -23,6 +24,7 @@ pub struct Nest {
     pub facts: Vec<(Block, Value)>,
     pub valid: Vec<(Block, Value, Value, u32)>,
     pub cold: BitSet,
+    pub callees: Rc<Callees>,
     trips: RefCell<FxHashMap<(LoopId, Block), Option<Trip>>>,
     entry: RefCell<FxHashMap<LoopId, Rc<Vec<Fact>>>>,
 }
@@ -31,9 +33,9 @@ impl Nest {
     pub fn compute(f: &Function) -> Nest {
         let cfg = Rc::new(Cfg::compute(f));
         let loops = Rc::new(Loops::compute(f, &cfg));
-        Nest::with(f, cfg, loops)
+        Nest::with(f, cfg, loops, Rc::default())
     }
-    pub fn with(f: &Function, cfg: Rc<Cfg>, loops: Rc<Loops>) -> Nest {
+    pub fn with(f: &Function, cfg: Rc<Cfg>, loops: Rc<Loops>, callees: Rc<Callees>) -> Nest {
         let mut home = IndexVec::from_elem(Block::NONE, f.values.len());
         let mut facts = vec![];
         let mut valid = vec![];
@@ -73,7 +75,7 @@ impl Nest {
             }
         }
         let cold = cold_blocks(f, &cfg);
-        Nest { cfg, loops, shape, home, facts, valid, cold, trips: RefCell::default(), entry: RefCell::default() }
+        Nest { cfg, loops, shape, home, facts, valid, cold, callees, trips: RefCell::default(), entry: RefCell::default() }
     }
     fn shape_of(f: &Function, cfg: &Cfg, loops: &Loops, id: LoopId, header: Block) -> Option<LoopShape> {
         let ps = &cfg.preds[header];

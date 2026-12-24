@@ -10,6 +10,7 @@ pub mod ivs;
 pub mod known;
 pub mod licm;
 pub mod limits;
+pub mod part;
 pub mod poly;
 pub mod records;
 pub mod room;
@@ -26,6 +27,7 @@ use dream_ir::{Function, Module};
 use known::Known;
 
 pub const EARLY: Pass = Pass { name: "loops-early", run: |b| with_loops(b, |b, k| early(&mut b.f, k, b.cx.m)) };
+pub const PART: Pass = Pass { name: "part-loops", run: |b| with_loops(b, |b, k| !b.cx.opts.small && part::run(&mut b.f, k, b.cx.m)) };
 pub const MAIN: Pass = Pass { name: "loops", run: |b| with_loops(b, |b, k| {
         if b.cx.opts.small || b.f.attrs.small {
             return small(&mut b.f, k, b.cx.m);
@@ -57,11 +59,10 @@ fn write_out(f: &mut Function, k: &mut Known, m: &Module) -> bool {
 }
 
 fn with_loops(b: &mut Body, run: impl Fn(&mut Body, &mut Known) -> bool) -> Change {
-    let loops = b.loops();
-    if loops.loops.is_empty() {
+    if b.loops().loops.is_empty() {
         return Change::None;
     }
-    let mut k = Known::with(b.cfg(), loops);
+    let mut k = Known::of(b);
     Change::cfg(run(b, &mut k))
 }
 

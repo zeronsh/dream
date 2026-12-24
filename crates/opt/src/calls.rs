@@ -217,7 +217,7 @@ fn hoist(b: &mut Body) -> Change {
     if !b.f.blocks.ids().any(|x| in_loop(x) && b.f.blocks[x].insts.iter().any(|i| callee(b.cx, &b.f, *i).is_some())) {
         return Change::None;
     }
-    let mut k = Known::with(b.cfg(), loops);
+    let mut k = Known::of(b);
     let mut changed = canon::run(&mut b.f, &mut k);
     let mut n = k.take(&b.f);
     let ptrs = Pointers::compute(&b.f, &n.cfg, b.cx);
