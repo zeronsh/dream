@@ -480,6 +480,10 @@ pub service Fs {
         Fs.seek(file, position)?
         Fs.read(file, mut into)?
     }
+    @raw
+    fn read_held(file: File, position: u64, mut into: [u8]) -> Option<usize> {
+        None
+    }
     fn write(file: File, bytes: [u8]) -> usize
         fails IoError
     fn write_to(file: File, position: u64, bytes: [u8]) -> usize
@@ -1848,6 +1852,14 @@ impl Fs for OsFs {
         })?
         assert n <= into.len
         n
+    }
+    fn read_held(self, file: File, position: u64, mut into: [u8]) -> Option<usize> {
+        let extra = try as_word(position)
+        let Ok(extra) = extra else { return None }
+        let (at, len) = (slice_ptr(into).address(), min(into.len, LONGEST))
+        let n = Request { code: READ, fd: file.fd, at, len, extra }.from_memory()? as usize
+        assert n <= into.len
+        Some(n)
     }
     fn write(self, file: File, bytes: [u8]) -> usize
         fails IoError
@@ -3542,6 +3554,22 @@ test "buffered files" {
 test "buffered files in memory" {
     provide Fs = MemFs {}
     exercise_buffers("big.txt")?
+}
+
+test "what memory holds of a file is read at once or not at all" {
+    provide Fs = OsFs {}
+    let folder = place_for_test("std-held")
+    Fs.create_dir(folder)?
+    defer Fs.remove_all(folder) else {}
+    Fs.write_text("{folder}/words", "one two three")?
+    let file = Fs.open("{folder}/words")?
+    defer Fs.close(move file)
+    var (few, many) = ([0u8; 3], [0u8; 64])
+    let n = Fs.read_held(file, 4, mut few)
+    expect n is None || n == Some(3) && few == b"two"
+    expect Fs.read_held(file, 0, mut many) is None
+    expect Fs.read_held(file, 1 << 40, mut few) is None
+    expect Fs.read_held(file, u64.MAX, mut few) is None
 }
 
 test "links, modes and times" {

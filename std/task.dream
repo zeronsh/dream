@@ -2,8 +2,8 @@ use std.memory.{lasting, lent}
 use std.intrinsics.{
     addr_of, addr_of_mut, blank, by_cores, call_addr, call_code, crosses_cores, cycle_count,
     fn_addr, int_to_ptr, on_bare, on_bsd, on_cores, on_libc, on_macos, on_wasm, on_windows, on_x64,
-    pause as hold_on, publish, size_of, slice_ptr, stack_need, switch_stack, thread_ptr, unlikely,
-    waits_elsewhere
+    pause as hold_on, prefetch, publish, size_of, slice_ptr, stack_need, switch_stack, thread_ptr,
+    unlikely, waits_elsewhere
 }
 use std.bare
 use std.cells.close_cells
@@ -235,7 +235,7 @@ pub struct Loop {
     invariant timers == 0 || lasting(timer_at(timers), 1)
 }
 
-@internal
+@raw
 @inline
 pub fn fiber_at(at: usize) -> ptr<Fiber> {
     int_to_ptr<Fiber>(at)
@@ -288,8 +288,18 @@ pub fn take_first(q: ptr<Queue>) -> usize
         addr_of(q.place().last).store(0)
     } else {
         addr_of(fiber_at(next).place().previous).store(0)
+        fetch_ahead(next)
     }
     at
+}
+
+@inline
+fn fetch_ahead(next: usize)
+    requires lasting(fiber_at(next), 1)
+{
+    let (after, stack) = (fiber_at(next).peek().next, fiber_at(next).peek().stack_at)
+    prefetch(fiber_at(after))
+    for i in 0..4usize { prefetch(int_to_ptr<u8>(stack +% i * 128 -% 128)) }
 }
 
 fn unlink(at: usize)
@@ -1261,6 +1271,7 @@ impl Loop {
         self.start_driver()
         addr_of(errand.place().slip.owner).store(me)
         self.use_kept_text(f, errand)
+        if errand.peek().request.from_memory() is Some(n) { return self.complete(me, n) }
         if self.driver is Completion && request.fits_ring() {
             return self.ring.submit(errand.peek().request, me)
         }

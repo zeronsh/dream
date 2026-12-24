@@ -14,6 +14,7 @@ const SYS_RING_REGISTER: usize = 427
 const ENTRIES: u32 = 1024
 const COMPLETIONS: u32 = 8192
 const MANY: usize = 128
+const LONGEST_AT_ONCE: usize = 65536
 const SHARE: u32 = 32
 const NO_SHARES: u32 = 4294967295
 const SETUP_FLAGS: u32 = 0x3208
@@ -335,6 +336,9 @@ impl Request {
     }
     @inline
     @internal
+    pub fn syncs(self) -> bool { self.then_sync || self.code == SYNC }
+    @inline
+    @internal
     pub fn names_a_path(self) -> bool {
         self.code >= SET_OWNER && self.code < MAKE_HOLE || self.code == CLONE
     }
@@ -423,6 +427,15 @@ impl Request {
             }
             if result != sys.INTERRUPTED { return result }
         }
+    }
+    @internal
+    pub fn from_memory(self) -> Option<isize> {
+        if self.code != READ || self.extra == AT_ITS_PLACE || self.len > LONGEST_AT_ONCE {
+            return None
+        }
+        if !sys.reads_what_is_held() { return None }
+        let n = sys.read_held(self.fd as usize, self.at, self.len, self.extra)
+        if n == self.len as isize { Some(n) } else { None }
     }
     @internal
     pub fn at_length(self) -> isize {

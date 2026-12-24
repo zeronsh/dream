@@ -104,7 +104,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("std/thread", 4),
         ("packages/walk/src/walk", 1),
         ("std/task", 3),
-        ("std/cores", 15),
+        ("std/cores", 16),
     ] {
         let (said, passed) = orders(&format!("{file}.dream"), &["--orders=60"]);
         assert!(passed && said.contains(" 0 failed"), "{file}\n{said}");
@@ -112,7 +112,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     }
 }
 
-const MISTAKES: [(&str, &str, &str, &str); 17] = [
+const MISTAKES: [(&str, &str, &str, &str); 18] = [
     (
         "std/sync",
         "if atomic_xchg(at, 0u32) == 2 {",
@@ -214,6 +214,12 @@ const MISTAKES: [(&str, &str, &str, &str); 17] = [
         "(before +% ONE_EDGE) | marks",
         "before | marks",
         "",
+    ),
+    (
+        "std/cores",
+        "    if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }\n}\n\nfn call_worker(",
+        "}\n\nfn call_worker(",
+        "all threads wait",
     ),
 ];
 

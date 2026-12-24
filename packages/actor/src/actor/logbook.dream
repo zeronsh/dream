@@ -1,15 +1,20 @@
 @trusted
 
-use std.memory.{aligned, lasting, lent}
+use std.memory.{aligned, lasting, lent, mine, ready}
 use std.checksum.crc32c_more
+use std.cores.{clock, has_company_here, let_in, moves}
+use std.crew.{Slip, drop_in}
 use std.intrinsics.{
-    addr_of, addr_of_mut, int_to_ptr, mut_slice_from_raw, size_of, slice_from_raw, slice_ptr
+    addr_of, addr_of_mut, atomic_load, int_to_ptr, mut_slice_from_raw, prefetch, size_of,
+    slice_from_raw, slice_ptr
 }
 use std.line.{hold_turn, pass_turn}
 use actor.mail.{Bell, at_bell, bell_at, new_bell, quiet_bell, rest_on, ring_bell}
 use std.os.{File, IoError, Mode}
 use std.rt.{map_memory, map_plain, unmap_memory}
-use std.task.{is_cancelled, let_others_first}
+use std.task.{
+    call_back, fiber_at, inbox_of_loop, is_cancelled, let_others_first, loop_here, rest, task_here
+}
 
 pub const EVENTS: u32 = 1
 pub const STATE: u32 = 2
@@ -20,6 +25,11 @@ pub const NAMED: u32 = 16
 
 pub const HEAD: usize = 32
 const PAGE: usize = 4096
+const FIRST_CALLERS: usize = 512
+const WORTH_A_WRITE: usize = 32
+const LONGEST_COLLECTING: u64 = 25_000
+const FAR: usize = 12
+const NEAR: usize = 6
 const FIRST_ROOM: usize = 65536
 const MOST_COLLECTED: usize = 8388608
 const LARGEST_KEPT: usize = 16777216
@@ -66,14 +76,26 @@ struct Segment {
 }
 
 struct Caller {
-    bell: Bell
-    upto: u64
-    next: usize = 0
-    previous: usize = 0
+    slip: Slip
+    task: usize
+    home: usize
+    inbox: usize
+    index: usize
+    round: u64
     called: bool = false
     failed: Option<IoError> = None
-    invariant next == 0 || lasting(caller_at(next), 1)
-    invariant previous == 0 || lasting(caller_at(previous), 1)
+    invariant task != 0 && lasting(fiber_at(task), 1)
+}
+
+@sealed
+struct Callers {
+    at: usize = 0
+    room: usize = 0
+    len: usize = 0
+    round: u64 = 0
+    invariant aligned<usize>(at) &&
+        len <= room &&
+        (room == 0 || ready(int_to_ptr<usize>(at), room) && mine(int_to_ptr<usize>(at), room))
 }
 
 pub enum LogProblem {
@@ -94,8 +116,9 @@ pub struct Logbook {
     end: u64
     collecting: Buffer
     leaving: Buffer
-    first: usize = 0
-    last: usize = 0
+    waiting: Callers = Callers { round: 1 }
+    leaving_too: Callers = Callers { round: 2 }
+    rounds: u64 = 2
     writer: usize = 0
     is_ending: bool = false
     is_in_doubt: bool = false
@@ -116,8 +139,6 @@ pub struct Logbook {
     stocker: usize = 0
     writes: u64 = 0
     invariant count < MOST_SEGMENTS
-    invariant first == 0 || lasting(caller_at(first), 1)
-    invariant last == 0 || lasting(caller_at(last), 1)
     invariant writer == 0 || lasting(bell_at(writer), 1)
     invariant titler == 0 || lasting(bell_at(titler), 1)
     invariant stocker == 0 || lasting(bell_at(stocker), 1)
@@ -195,13 +216,6 @@ fn at_caller(mut caller: Caller) -> usize
     addr_of_mut(mut caller).address()
 }
 
-fn bell_of(at: usize) -> usize
-    requires at != 0 && lasting(caller_at(at), 1)
-    ensures result != 0 && lasting(bell_at(result), 1)
-{
-    addr_of(caller_at(at).place().bell).address()
-}
-
 fn segment_at(b: ptr<Logbook>, i: usize) -> ptr<Segment>
     requires lent(b, 1)
     ensures i >= MOST_SEGMENTS || lasting(result, 1)
@@ -260,58 +274,111 @@ fn shrink(b: ptr<Buffer>)
     }
 }
 
-fn line_up(b: ptr<Logbook>, at: usize)
-    requires lent(b, 1) && at != 0 && lasting(caller_at(at), 1)
+fn stand_in(c: ptr<Callers>, at: usize)
+    requires lent(c, 1)
 {
-    let last = b.peek().last
-    addr_of(caller_at(at).place().previous).store(last)
-    if last == 0 {
-        addr_of(b.place().first).store(at)
-    } else {
-        addr_of(caller_at(last).place().next).store(at)
+    let Callers { at: old, room, len, round } = c.peek()
+    if len < room {
+        int_to_ptr<usize>(old).add(len).store(at)
+        return addr_of(c.place().len).store(len + 1)
     }
-    addr_of(b.place().last).store(at)
+    let wanted = max(room * 2, FIRST_CALLERS)
+    let fresh = map_memory(wanted * 8)
+    int_to_ptr<usize>(fresh).add(len).store(at)
+    if room > 0 {
+        int_to_ptr<usize>(fresh).copy_from(int_to_ptr<usize>(old), len)
+        unmap_memory(old, room * 8)
+    }
+    c.store(Callers { at: fresh, room: wanted, len: len + 1, round })
 }
 
-fn step_out(b: ptr<Logbook>, at: usize)
-    requires lent(b, 1) && at != 0 && lasting(caller_at(at), 1)
+fn drop_callers(c: ptr<Callers>)
+    requires lent(c, 1)
 {
-    let (next, previous) = (caller_at(at).peek().next, caller_at(at).peek().previous)
-    if previous == 0 {
-        addr_of(b.place().first).store(next)
-    } else {
-        addr_of(caller_at(previous).place().next).store(next)
-    }
-    if next == 0 {
-        addr_of(b.place().last).store(previous)
-    } else {
-        addr_of(caller_at(next).place().previous).store(previous)
-    }
+    if c.peek().room > 0 { unmap_memory(c.peek().at, c.peek().room * 8) }
+    c.store(Callers { round: c.peek().round })
 }
 
-fn call(b: ptr<Logbook>, at: usize)
+fn step_out(b: ptr<Logbook>, at: usize) -> bool
     requires lent(b, 1) && at != 0 && lasting(caller_at(at), 1)
 {
-    step_out(b, at)
-    addr_of(caller_at(at).place().called).store(true)
-    ring_bell(bell_of(at))
+    let (index, round) = (caller_at(at).peek().index, caller_at(at).peek().round)
+    for i in 0..2 {
+        let line = if i == 0 { addr_of(b.place().waiting) } else { addr_of(b.place().leaving_too) }
+        if line.peek().round != round || index >= line.peek().len { continue }
+        int_to_ptr<usize>(line.peek().at).add(index).store(0)
+        return true
+    }
+    false
+}
+
+fn next_round(b: ptr<Logbook>) -> u64
+    requires lent(b, 1)
+{
+    let round = b.peek().rounds + 1
+    addr_of(b.place().rounds).store(round)
+    round
+}
+
+@inline
+fn caller_in(at: usize) -> ptr<Caller>
+    ensures lent(result, 1)
+{
+    caller_at(at)
+}
+
+@inline
+fn call(at: usize, failed: Option<IoError>, together: bool) {
+    let c = caller_in(at)
+    if failed is Some(_) { addr_of(c.place().failed).store(failed) }
+    if !moves() && c.peek().home == loop_here() {
+        addr_of(c.place().called).store(true)
+        return call_back(c.peek().task)
+    }
+    drop_in(c.peek().inbox, addr_of(c.place().slip).address(), together)
+}
+
+fn call_every(line: Callers, failed: Option<IoError>) {
+    let callers = slice_from_raw(int_to_ptr<usize>(line.at), line.len)
+    let together = moves()
+    for i in 0..callers.len {
+        if i + FAR < callers.len { prefetch(caller_at(callers[i + FAR])) }
+        if i + NEAR < callers.len && callers[i + NEAR] != 0 {
+            prefetch(fiber_at(caller_in(callers[i + NEAR]).peek().task))
+        }
+        if callers[i] != 0 { call(callers[i], failed, together) }
+    }
+    if together { let_in() }
 }
 
 fn call_settled(b: ptr<Logbook>)
     requires lent(b, 1)
 {
-    while b.peek().first != 0 && caller_at(b.peek().first).peek().upto <= b.peek().settled {
-        call(b, b.peek().first)
-    }
+    let line = addr_of(b.place().leaving_too)
+    if line.peek().len == 0 { return }
+    addr_of(line.place().round).store(0)
+    aside(b, || call_every(line.peek(), None))
+    addr_of(line.place().len).store(0)
+    addr_of(line.place().round).store(next_round(b))
 }
 
 fn call_all(b: ptr<Logbook>, error: IoError)
     requires lent(b, 1)
 {
-    while b.peek().first != 0 {
-        addr_of(caller_at(b.peek().first).place().failed).store(Some(error))
-        call(b, b.peek().first)
+    for i in 0..2 {
+        let line = if i == 0 { addr_of(b.place().leaving_too) } else { addr_of(b.place().waiting) }
+        addr_of(line.place().round).store(0)
+        call_every(line.peek(), Some(error))
+        addr_of(line.place().len).store(0)
+        addr_of(line.place().round).store(next_round(b))
     }
+}
+
+@inline
+fn is_called(c: ptr<Caller>) -> bool
+    requires lent(c, 1)
+{
+    c.peek().called || atomic_load(addr_of(c.place().slip.owner)) == 0
 }
 
 @internal
@@ -319,18 +386,43 @@ pub fn wait_until_settled(b: ptr<Logbook>, upto: u64)
     fails IoError
     requires lent(b, 1)
 {
-    if b.peek().settled >= upto && !b.peek().is_in_doubt { return }
-    if is_cancelled() { fail Cancelled }
-    if b.peek().is_in_doubt { call_bell(b.peek().writer) }
-    var caller = Caller { bell: new_bell(), upto }
-    let me = at_caller(mut caller)
-    let (c, bell) = (caller_at(me), bell_of(me))
-    line_up(b, me)
-    while !c.peek().called && !is_cancelled() { rest_beside(b, bell) }
-    end_bell(b, bell)
-    if !c.peek().called {
-        step_out(b, me)
+    defer hold(b)
+    let_go_when_settled(b, upto)?
+}
+
+@internal
+pub fn let_go_when_settled(b: ptr<Logbook>, upto: u64)
+    fails IoError
+    requires lent(b, 1)
+{
+    if b.peek().settled >= upto && !b.peek().is_in_doubt { return let_go(b) }
+    if is_cancelled() {
+        let_go(b)
         fail Cancelled
+    }
+    if b.peek().is_in_doubt { call_bell(b.peek().writer) }
+    let is_leaving = upto <= b.peek().end - b.peek().collecting.len as u64
+    let line = if is_leaving { addr_of(b.place().leaving_too) } else { addr_of(b.place().waiting) }
+    let task = task_here()
+    var caller = Caller {
+        slip: Slip.of(task | 1),
+        task,
+        home: loop_here(),
+        inbox: inbox_of_loop(),
+        index: line.peek().len,
+        round: line.peek().round
+    }
+    let me = at_caller(mut caller)
+    let c = caller_at(me)
+    stand_in(line, me)
+    let_go(b)
+    while !is_called(c) && !is_cancelled() { rest() }
+    if !is_called(c) {
+        hold(b)
+        let is_out = step_out(b, me)
+        let_go(b)
+        if is_out { fail Cancelled }
+        while !is_called(c) { rest() }
     }
     if c.peek().failed is Some(e) { fail e }
 }
@@ -344,11 +436,11 @@ pub fn is_far_ahead(b: ptr<Logbook>) -> bool
 }
 
 @internal
-pub fn wait_for_the_writer(b: ptr<Logbook>)
+pub fn let_go_when_written(b: ptr<Logbook>)
     fails IoError
     requires lent(b, 1)
 {
-    wait_until_settled(b, b.peek().end - b.peek().collecting.len as u64 + 1)?
+    let_go_when_settled(b, b.peek().end - b.peek().collecting.len as u64 + 1)?
 }
 
 @internal
@@ -447,18 +539,26 @@ fn open(b: ptr<Logbook>, path: str, mode: Mode) -> i32
 }
 
 @internal
-pub fn read_at(b: ptr<Logbook>, fd: i32, position: u64, at: usize, len: usize) -> usize
+pub fn read_at(
+    b: ptr<Logbook>,
+    fd: i32,
+    position: u64,
+    at: usize,
+    len: usize,
+    at_once: bool = false
+) -> usize
     needs Fs
     fails IoError
     requires lent(b, 1)
 {
     let file = File.of_number(fd)
     defer { let _ = file.into_number() }
-    let_go(b)
-    defer hold(b)
+    if !at_once { let_go(b) }
+    defer if !at_once { hold(b) }
     var done = 0usize
     while done < len {
         var into = mut_slice_from_raw(int_to_ptr<u8>(at + done), len - done)
+        if at_once { return Fs.read_held(file, position, mut into).or(0) }
         let n = Fs.read_from(file, position + done as u64, mut into)?
         if n == 0 { break }
         done += n
@@ -761,6 +861,18 @@ fn give_up(b: ptr<Logbook>, undo: fn(u64, u64, IoError), error: IoError)
     call_all(b, error)
 }
 
+fn collect_more(b: ptr<Logbook>)
+    requires lent(b, 1)
+{
+    if !moves() { return }
+    let start = clock()
+    for _ in 0..WORTH_A_WRITE {
+        if b.peek().waiting.len >= WORTH_A_WRITE || !has_company_here() { return }
+        if clock() -| start > LONGEST_COLLECTING { return }
+        aside(b, || let_others_first())
+    }
+}
+
 @internal
 pub fn write_for_all(b: ptr<Logbook>, folder: str, undo: fn(u64, u64, IoError))
     needs Fs, Alloc, Io
@@ -790,9 +902,13 @@ pub fn write_for_all(b: ptr<Logbook>, folder: str, undo: fn(u64, u64, IoError))
             continue
         }
         aside(b, || let_others_first())
+        collect_more(b)
         let filled = addr_of(b.place().collecting).load()
         addr_of(b.place().collecting).store(addr_of(b.place().leaving).load())
         addr_of(b.place().leaving).store(move filled)
+        let callers = addr_of(b.place().waiting).load()
+        addr_of(b.place().waiting).store(addr_of(b.place().leaving_too).load())
+        addr_of(b.place().leaving_too).store(move callers)
         let outcome = try write_batch(b, folder)
         match outcome {
             Ok(_) => {
@@ -912,6 +1028,8 @@ pub fn close_logbook(b: ptr<Logbook>)
     for i in 0..b.peek().spare { close(b, b.peek().spares[i].fd) }
     drop_room(addr_of(b.place().collecting))
     drop_room(addr_of(b.place().leaving))
+    drop_callers(addr_of(b.place().waiting))
+    drop_callers(addr_of(b.place().leaving_too))
     if b.peek().segments != 0 {
         unmap_memory(b.peek().segments, MOST_SEGMENTS * size_of<Segment>())
     }

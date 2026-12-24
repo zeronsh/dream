@@ -186,3 +186,63 @@ test "actors that other threads ask" {
     )?
     Fs.remove_all(at)?
 }
+
+test "askers that give up in the line of one actor keep nobody else waiting" {
+    for round in 0..3 {
+        provide Io = Cores.new(4)
+        provide Alloc = SharedArena.new()
+        provide Fs = OsFs {}
+        let at = folder("line-{round}")
+        try Fs.remove_all(at)
+        let (tried, answered) = (Atomic.new(0u64), Atomic.new(0u64))
+        Account.host(
+            at,
+            |bank| {
+                Io.each((0..64usize).iter(), 64, |i| {
+                    let one = bank.of(if i % 8 == 7 { "second" } else { "first" })
+                    for k in 0..100usize {
+                        tried.add(1)
+                        if (i + k) % 3 == 0 {
+                            let limit = Duration { nanos: ((i * 7 + k * 13) % 90) as i64 * 1000 }
+                            let done = Io.within(limit, || one.note("a line")?)?
+                            if done is Some(_) { tried.sub(1) }
+                        } else {
+                            one.deposit(1)?
+                            answered.add(1)
+                        }
+                    }
+                })?
+                let (first, second) = (bank.of("first").owns()?.0, bank.of("second").owns()?.0)
+                expect first + second == answered.load()
+                expect answered.load() <= tried.load()
+            },
+            Options { idle: millis(5), waits_for_disk: round != 1 }
+        )?
+        Fs.remove_all(at)?
+    }
+}
+
+test "a place in line that is given up goes to the last one who waits" {
+    provide Io = Cores.new(4)
+    provide Alloc = SharedArena.new()
+    provide Fs = OsFs {}
+    let at = folder("given-up")
+    try Fs.remove_all(at)
+    Account.host(
+        at,
+        |bank| {
+            let one = bank.of("one")
+            for round in 0..4000usize {
+                let limit = Duration { nanos: (round * 37 % 4000) as i64 }
+                Io.each((0..3usize).iter(), 3, |i| match i {
+                    0 => { one.note("abc")? }
+                    1 => { Io.within(limit, || one.deposit(1)?)? }
+                    _ => { one.deposit(1)? }
+                })?
+            }
+            expect one.owns()?.0 >= 4000
+        },
+        Options { waits_for_disk: false }
+    )?
+    Fs.remove_all(at)?
+}

@@ -119,6 +119,7 @@ impl Slip {
 pub struct Errand {
     slip: Slip
     request: Request
+    took: u64 = 0
 }
 
 struct Crew {
@@ -155,8 +156,10 @@ fn is_of_cores(inbox: usize) -> bool {
 }
 
 @raw
-pub fn drop_in(inbox: usize, at: usize) {
-    if on_cores() && is_of_cores(inbox) { return deliver(addr_of(slip_at(at).place().owner)) }
+pub fn drop_in(inbox: usize, at: usize, together: bool = false) {
+    if on_cores() && is_of_cores(inbox) {
+        return deliver(addr_of(slip_at(at).place().owner), together)
+    }
     let inbox = inbox_at(inbox)
     let first = addr_of(inbox.place().first)
     let visitors = addr_of(inbox.place().visitors)
@@ -327,12 +330,14 @@ fn help(place: usize) -> usize {
         if at != 0 {
             let errand = errand_at(at)
             let request = errand.peek().request
+            let start = sys.cycles()
             let result = if on_libc() && on_windows() && request.code == CALL {
                 windows.call_c(request.at)
             } else {
                 request.act()
             }
             addr_of(errand.place().slip.result).store(result)
+            addr_of(errand.place().took).store(sys.cycles() -% start)
             if on_windows() { is_over(doing_of(c, helper), at) }
             drop_in(crew, addr_of(errand.place().slip).address())
             continue

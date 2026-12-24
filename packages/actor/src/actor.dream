@@ -5,13 +5,13 @@ use std.alloc.{Heap, in_heap}
 use std.intrinsics.{
     addr_of, addr_of_mut, int_to_ptr, size_of, slice_from_raw, slice_ptr, str_from_bytes
 }
-use std.cores.count_here
+use std.cores.{clock, count_here, moves}
 use actor.logbook.{
     EVENTS, HAS_ALARM, HEAD, LONGEST_RECORD, LogProblem, Logbook, NAMED, STATE, add, aside,
     close_logbook, count_of, drop_segments, end_bell, end_of_segment, end_writing, head_at, held,
     hold, is_far_ahead, is_whole, length_at, let_go, open_logbook, place_of, prepare_segments,
-    read_at, rest_beside, start_writing, unopened, versions_held, wait_for_the_writer,
-    wait_until_settled, write_for_all
+    read_at, rest_beside, start_writing, unopened, versions_held, let_go_when_written,
+    let_go_when_settled, wait_until_settled, write_for_all
 }
 use actor.mail.{Bell, at_bell, bell_at, new_bell, ring_bell}
 use std.macros.{Code, Item, MacroError, Span, Tokens, Type}
@@ -41,6 +41,7 @@ const RECHECK: u32 = 16
 const WAKING: usize = 1
 const KIND: u32 = 7
 const FIRST_READ: usize = 512
+const WOKEN_IN_A_ROW: u32 = 32
 const MOST_WAKERS: usize = 64
 const NO_NAME: u32 = u32.MAX
 const FEW_EVENTS: u32 = 4
@@ -50,6 +51,7 @@ const TICKS_TO_SLEEP: u32 = 4
 const CLEANED_AT_ONCE: usize = 256
 const LONGEST_PAUSE: i64 = 60_000_000_000
 const MOST_RINGING: usize = 64
+const LONGEST_PASSING: u64 = 1_000_000
 const LONGEST_INSIDE: usize = 64
 const MOST_SHARDS: usize = 64
 
@@ -205,6 +207,8 @@ struct Asker {
     next: usize = 0
     previous: usize = 0
     called: bool = false
+    is_free: bool = false
+    first_since: u64 = 0
     failed: Option<Failure> = None
     invariant task != 0 && lasting(fiber_at(task), 1)
 }
@@ -432,10 +436,10 @@ fn make_room_for_one<A: Actor>(s: usize)
     }
 }
 
-fn step_out(s: usize, c: usize, at: usize)
-    requires lent(asker_at(at), 1)
+fn step_out(s: usize, c: usize, a: ptr<Asker>)
+    requires lent(a, 1)
 {
-    let (next, previous) = (asker_at(at).peek().next, asker_at(at).peek().previous)
+    let (next, previous) = (a.peek().next, a.peek().previous)
     if previous == 0 {
         addr_of(card_at(c).place().first).store(next)
     } else {
@@ -450,20 +454,25 @@ fn step_out(s: usize, c: usize, at: usize)
     addr_of(shard_at(s).place().in_line).store(shard_at(s).peek().in_line - 1)
 }
 
+fn first_of(c: usize) -> ptr<Asker>
+    requires lent(card_at(c), 1)
+    ensures lasting(result, 1) && lent(result, 1)
+{
+    asker_at(card_at(c).peek().first)
+}
+
 fn call_first(s: usize, c: usize, failed: Option<Failure>)
     requires lent(card_at(c), 1)
 {
-    let at = card_at(c).peek().first
-    step_out(s, c, at)
-    if failed is None { addr_of(card_at(c).place().holder).store(asker_at(at).peek().task) }
-    addr_of(asker_at(at).place().failed).store(failed)
-    call_asker(at)
+    let a = first_of(c)
+    if failed is None { addr_of(card_at(c).place().holder).store(a.peek().task) }
+    addr_of(a.place().failed).store(failed)
+    addr_of(a.place().called).store(true)
+    step_out(s, c, a)
+    ring_asker(a)
 }
 
-fn call_asker(at: usize) {
-    addr_of(asker_at(at).place().called).store(true)
-    ring_bell(addr_of(asker_at(at).place().bell).address())
-}
+fn ring_asker(a: ptr<Asker>) { ring_bell(addr_of(a.place().bell).address()) }
 
 fn decline_all(s: usize, c: usize, why: Failure)
     requires lent(card_at(c), 1)
@@ -494,10 +503,16 @@ fn wait_in_line(s: usize, c: usize, refuses: bool)
     addr_of(card_at(c).place().last).store(a.address())
     addr_of(card_at(c).place().waiting).store(card_at(c).peek().waiting + 1)
     addr_of(shard_at(s).place().in_line).store(shard_at(s).peek().in_line + 1)
-    while !a.peek().called && !is_cancelled() { rest_beside(book_of(s), bell) }
+    while !a.peek().called && !is_cancelled() {
+        rest_beside(book_of(s), bell)
+        if a.peek().is_free && !a.peek().called { try_to_enter(s, c) }
+    }
     end_bell(book_of(s), bell)
     if !a.peek().called {
-        step_out(s, c, a.address())
+        step_out(s, c, a)
+        if card_at(c).peek().holder == 0 && card_at(c).peek().first != 0 {
+            tell_first(c)
+        }
         fail Cancelled
     }
     if a.peek().failed is Some(why) { fail why }
@@ -550,9 +565,42 @@ fn hand_to_next(s: usize, c: usize)
         addr_of(card_at(c).place().holder).store(0)
     } else if has(c, HOLLOW) {
         queue_to_wake(s, c)
-    } else {
+    } else if !moves() || !lets_others_pass(c) {
         call_first(s, c, None)
     }
+}
+
+fn lets_others_pass(c: usize) -> bool
+    requires lent(card_at(c), 1)
+{
+    let (a, now) = (first_of(c), clock())
+    let since = a.peek().first_since
+    if since == 0 { addr_of(a.place().first_since).store(now | 1) }
+    if since != 0 && now -| since > LONGEST_PASSING { return false }
+    addr_of(card_at(c).place().holder).store(0)
+    tell_first(c)
+    true
+}
+
+fn tell_first(c: usize)
+    requires lent(card_at(c), 1)
+{
+    let a = first_of(c)
+    if a.peek().is_free { return }
+    addr_of(a.place().is_free).store(true)
+    ring_asker(a)
+}
+
+fn try_to_enter(s: usize, c: usize)
+    requires lent(card_at(c), 1)
+{
+    let a = first_of(c)
+    addr_of(a.place().is_free).store(false)
+    if card_at(c).peek().holder != 0 { return }
+    if has(c, HOLLOW) { return queue_to_wake(s, c) }
+    step_out(s, c, a)
+    addr_of(card_at(c).place().holder).store(a.peek().task)
+    addr_of(a.place().called).store(true)
 }
 
 fn begin<A: Actor>(s: usize, c: usize, name: str) {
@@ -773,7 +821,7 @@ struct Old {
     version: u32
 }
 
-fn read_record(s: usize, place: u64) -> Old
+fn read_record(s: usize, place: u64, at_once: bool) -> Option<Old>
     needs Fs, Alloc
     fails Failure
 {
@@ -782,8 +830,10 @@ fn read_record(s: usize, place: u64) -> Old
     }
     var room = FIRST_READ
     var at = Alloc.alloc(room, 16).address()
-    var got = read_at(book_of(s), fd, position, at, room)?
+    var got = read_at(book_of(s), fd, position, at, room, at_once)?
+    if at_once && got == 0 { return None }
     if got >= HEAD && length_at(at) > room {
+        if at_once { return None }
         let wanted = length_at(at)
         if wanted > LONGEST_RECORD + HEAD + 8 { fail Damaged { part, at: position } }
         at = Alloc.grow(int_to_ptr<u8>(at), room, wanted, 16).address()
@@ -791,7 +841,7 @@ fn read_record(s: usize, place: u64) -> Old
         room = wanted
     }
     if !is_whole(book_of(s), place, at, got) { fail Damaged { part, at: position } }
-    Old { at, part, position, version }
+    Some(Old { at, part, position, version })
 }
 
 fn damaged(old: Old) -> Failure { Damaged { part: old.part, at: old.position } }
@@ -856,19 +906,20 @@ fn name_of(c: usize) -> str
     str_from_bytes(text_at(card_at(c).peek().name, card_at(c).peek().name_len as usize))
 }
 
-fn remember<A: Actor>(s: usize, c: usize)
+fn remember<A: Actor>(s: usize, c: usize, at_once: bool) -> bool
     needs Fs, Io
     fails Failure
     requires lent(card_at(c), 1)
 {
     while card_at(c).peek().end != 0 && book_of(s).peek().settled <= card_at(c).peek().end {
+        if at_once { return false }
         wait_until_settled(book_of(s), card_at(c).peek().end + 1)?
     }
     if card_at(c).peek().end == 0 {
         provide Alloc = in_den(addr_of(card_at(c).place().den).address(), rooms_of(s))
         state_of<A>(c).store(A.new(name_of(c)))
         addr_of(card_at(c).place().alarm).store(0)
-        return
+        return true
     }
     var scratch = Den {}
     let d = addr_of_mut(mut scratch).address()
@@ -877,7 +928,7 @@ fn remember<A: Actor>(s: usize, c: usize)
     var found: Vec<Old> = []
     var place = card_at(c).peek().end
     loop {
-        let old = read_record(s, place)?
+        let Some(old) = read_record(s, place, at_once)? else { return false }
         found.push(old)
         let head = head_at(old.at).peek()
         if head.hash != card_at(c).peek().hash { fail damaged(old) }
@@ -890,18 +941,20 @@ fn remember<A: Actor>(s: usize, c: usize)
     addr_of(card_at(c).place().since).store(0)
     addr_of(card_at(c).place().packed).store(0)
     for i in (0..found.len).rev() { replay<A>(s, c, found[i], i + 1 == found.len)? }
+    true
 }
 
-fn wake<A: Actor>(s: usize, at: usize)
+fn wake<A: Actor>(s: usize, at: usize, at_once: bool) -> bool
     needs Fs, Io
 {
     let c = at
-    let outcome = try remember<A>(s, c)
+    let outcome = try remember<A>(s, c, at_once)
+    if outcome is Ok(false) { return false }
     if outcome is Err(why) {
         throw_away(s, c)
         addr_of(card_at(c).place().holder).store(0)
         decline_all(s, c, why)
-        return
+        return true
     }
     addr_of(card_at(c).place().limit).store(card_at(c).peek().den.total * 2 + 1024)
     flag(c, 0, HOLLOW)
@@ -912,6 +965,7 @@ fn wake<A: Actor>(s: usize, at: usize)
         if alarm != 0 { ring_at(s, alarm, card_at(c).peek().hash) }
     }
     hand_on(s, c)
+    true
 }
 
 fn wake_all<A: Actor>(s: usize)
@@ -927,9 +981,16 @@ fn wake_all<A: Actor>(s: usize)
             leave(s)
         }
         addr_of(shard_at(s).place().waker).store(me)
+        var woken = 0u32
         while !is_cancelled() {
             if shard_at(s).peek().first_to_wake == 0 || shard_at(s).peek().wakers >= MOST_WAKERS {
                 rest_beside(book_of(s), me)
+                continue
+            }
+            let first = next_to_wake(s)
+            if wake<A>(s, first, true) {
+                woken +%= 1
+                if woken % WOKEN_IN_A_ROW == 0 { aside(book_of(s), || let_others_first()) }
                 continue
             }
             addr_of(shard_at(s).place().wakers).store(shard_at(s).peek().wakers + 1)
@@ -937,10 +998,10 @@ fn wake_all<A: Actor>(s: usize)
                 tasks.spawn(|| {
                     enter(s)
                     defer leave(s)
-                    loop {
-                        let at = next_to_wake(s)
-                        if at == 0 { break }
-                        wake<A>(s, at)
+                    var at = first
+                    while at != 0 {
+                        wake<A>(s, at, false)
+                        at = next_to_wake(s)
                     }
                     addr_of(shard_at(s).place().wakers).store(shard_at(s).peek().wakers - 1)
                 })
@@ -1061,13 +1122,15 @@ impl<A: Actor> One<A> {
         let outcome = try work(mut turn)
         if turn.card != card { panic("the turns of two actors cannot be swapped") }
         enter(s)
-        defer leave(s)
-        let upto = end_turn<A>(s, card, outcome is Ok(_))?
-        if shard_at(s).peek().options.waits_for_disk {
-            wait_until_settled(book_of(s), upto)?
-        } else if is_far_ahead(book_of(s)) {
-            wait_for_the_writer(book_of(s))?
+        let ended = try end_turn<A>(s, card, outcome is Ok(_))
+        if ended is Ok(upto) && shard_at(s).peek().options.waits_for_disk {
+            let_go_when_settled(book_of(s), upto)?
+        } else if ended is Ok(_) && is_far_ahead(book_of(s)) {
+            let_go_when_written(book_of(s))?
+        } else {
+            leave(s)
         }
+        ended?
         match move outcome {
             Ok(value) => move value
             Err(e) => fail e
@@ -1208,9 +1271,10 @@ fn break_circles(first: usize, shards: usize) {
             next = card_at(card).peek().holder
             if here.contains(next) {
                 let Some(Wait { shard, card, asker }) = waits.get(next) else { break }
-                step_out(shard, card, asker)
+                step_out(shard, card, asker_at(asker))
                 addr_of(asker_at(asker).place().failed).store(Some(Deadlock))
-                call_asker(asker)
+                addr_of(asker_at(asker).place().called).store(true)
+                ring_asker(asker_at(asker))
                 break
             }
         }

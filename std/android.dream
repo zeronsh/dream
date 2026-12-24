@@ -40,9 +40,9 @@ pub fn level() -> usize {
 pub fn refuses(number: usize) -> bool {
     if !on_android() { return false }
     match number {
-        425 | 426 | 427 | 439 | 441 => true
+        425 | 426 | 427 | 439 | 440 | 441 => true
         332 | 434 => level() < 30
-        436 => level() < 33
+        327 | 436 => level() < 33
         _ => false
     }
 }

@@ -30,6 +30,7 @@ pub const UNLIMITED: usize = 1 << usize.BITS - 2
 const NO_FILE: usize = usize.MAX
 const READ_WRITE: usize = 3
 const NOT_PERMITTED: isize = -1
+const AT_ONCE_OR_NOT: usize = 8
 const SET_FLAGS: usize = 4
 const APPENDING: usize = 1024
 const IS_A_FOLDER: isize = -21
@@ -168,6 +169,7 @@ fn common_number(number: usize) -> usize {
         318 => 278
         319 => 279
         326 => 285
+        327 => 286
         332 => 291
         _ => if number >= FIRST_COMMON_NUMBER { number } else { NO_SUCH_CALL }
     }
@@ -1565,6 +1567,13 @@ pub fn read_from(fd: usize, at: usize, len: usize, position: usize) -> isize {
     } else {
         linux(17, fd, at, len, position, 0, 0)
     }
+}
+
+pub fn reads_what_is_held() -> bool { !on_windows() && !on_macos() && !on_wasm() && !on_bare() }
+
+pub fn read_held(fd: usize, at: usize, len: usize, position: usize) -> isize {
+    let part = [at, len]
+    linux(327, fd, slice_ptr(part).address(), 1, position, 0, AT_ONCE_OR_NOT)
 }
 
 @inline

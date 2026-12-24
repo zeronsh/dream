@@ -284,7 +284,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor.dream",
         tests: "tests/packages/actors.dream",
         seeds: 1000,
-        changes: &[("        if shard_at(s).peek().options.waits_for_disk {\n", "        if false {\n")],
+        changes: &[("        if ended is Ok(upto) && shard_at(s).peek().options.waits_for_disk {\n", "        if ended is Ok(upto) && upto == u64.MAX {\n")],
     },
     Mistake {
         name: "actor: a reader sees what may still be lost",
@@ -347,7 +347,14 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor.dream",
         tests: "tests/packages/actors.dream",
         seeds: 1000,
-        changes: &[("    if !a.peek().called {\n        step_out(s, c, a.address())", "    if !a.peek().called {")],
+        changes: &[("    if !a.peek().called {\n        step_out(s, c, a)", "    if !a.peek().called {")],
+    },
+    Mistake {
+        name: "actor: an asker that was given the actor takes it once more",
+        file: "std/actor.dream",
+        tests: "tests/std/actors_on_simulated_cores.dream",
+        seeds: 1000,
+        changes: &[("        if a.peek().is_free && !a.peek().called {", "        if a.peek().is_free {")],
     },
     Mistake {
         name: "actor: a cancelled asker keeps the actor",
