@@ -638,13 +638,17 @@ pub fn wait_for_interrupt() {
 const MOST_LINES: usize = 32
 const ROOM_FOR_HANDLERS: usize = 256
 
+struct Handlers {
+    count: usize = 0
+    used: usize = 0
+    lines: [u32; 32] = [0; 32]
+    room: [usize; 256] = [0; 256]
+}
+
 @sealed
 pub struct Lines {
     at: usize
-    count: usize
-    used: usize
-    lines: [u32; 32]
-    room: [usize; 256]
+    handlers: usize
     borrows: [move fn(); 0]
 }
 
@@ -657,6 +661,11 @@ fn size_at<T>(at: ptr<T>) -> usize { size_of<T>() }
 fn like<T>(given: ptr<T>, at: usize) -> ptr<T> { int_to_ptr<T>(at) }
 
 impl Lines {
+    fn held(self) -> ptr<Handlers>
+        ensures lasting(result, 1)
+    {
+        int_to_ptr<Handlers>(self.handlers)
+    }
     @parallel
     @keeps
     pub fn on<const LINE: u32>(mut self, handler: fn()) {
@@ -669,24 +678,26 @@ impl Lines {
             LINE >= FIRST_FREE_LINE && LINE < 256
         }
         if !is_free { panic("no device can use line {LINE}") }
-        for line in self.lines[..self.count] {
+        let count = self.held().peek().count
+        for line in self.held().peek().lines[..count] {
             if line == LINE { panic("line {LINE} has two handlers") }
         }
         let given = addr_of(handler)
         let call = || { like(given, environment_of_line()).load()() }
         let environment = self.keep(given.address(), size_at(given))
-        self.lines[self.count] = LINE
-        self.count += 1
+        self.held().place().lines[count] = LINE
+        self.held().place().count = count + 1
         held_back(|| set_line(LINE, interrupt_addr(call, LINE), environment))
     }
-    fn keep(mut self, from: usize, bytes: usize) -> usize {
+    fn keep(self, from: usize, bytes: usize) -> usize {
         let words = (bytes + 7) / 8
-        if self.count == MOST_LINES || self.used + words > ROOM_FOR_HANDLERS {
+        let used = self.held().peek().used
+        if self.held().peek().count == MOST_LINES || used + words > ROOM_FOR_HANDLERS {
             panic("there is no room for more handlers of interrupts")
         }
-        let to = addr_of_mut(mut self.room).cast<usize>().add(self.used)
+        let to = addr_of(self.held().place().room).cast<usize>().add(used)
         to.cast<u8>().copy_from(int_to_ptr<u8>(from), bytes)
-        self.used += words
+        self.held().place().used = used + words
         to.address()
     }
     pub fn let_through(self) { let_through() }
@@ -696,19 +707,14 @@ pub fn interrupts<T, E>(body: once fn(mut Lines) -> T fails E) -> T
     fails E
 {
     let came = hold_back()
-    var lines = Lines {
-        at: 0,
-        count: 0,
-        used: 0,
-        lines: [0; 32],
-        room: [0; 256],
-        borrows: []
-    }
+    var handlers = Handlers {}
+    let held = addr_of_mut(mut handlers)
+    var lines = Lines { at: 0, handlers: held.address(), borrows: [] }
     lines.at = addr_of(lines).address()
     let before = [line_now(1), line_now(2)]
     let outcome = try body(mut lines)
     hold_back()
-    for line in lines.lines[..lines.count] {
+    for line in held.peek().lines[..held.peek().count] {
         let (code, env) = if on_arm() { before[line as usize - 1] } else { (0, 0) }
         set_line(line, code, env)
     }
