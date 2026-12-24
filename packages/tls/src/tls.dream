@@ -2333,6 +2333,12 @@ impl Net for Tls {
     {
         Net.is_of_page()
     }
+    fn glance(self, socket: Socket, mut into: [u8]) -> Option<Option<usize>>
+        needs Net
+        fails IoError
+    {
+        if is_plain(socket) { Net.glance(socket, mut into)? } else { None }
+    }
     fn speaks(self, socket: Socket) -> Option<str>
         needs Net, Io, Clock
         fails IoError

@@ -529,6 +529,38 @@ test "a chunk is never larger than its size can be written" {
     })?
 }
 
+test "what comes after an answer is not the answer to the next question" {
+    for late in ["", "x", "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nevil"] {
+        provide Io = TaskIo.with_fake_time()
+        provide Net = FakeNet.new().handler()
+        let listener = Net.listen(Address.local(0))?
+        defer Net.unlisten(move listener)
+        let at = Net.listens_at(listener)?
+        Io.both(
+            || {
+                let socket = Net.accept(listener)?
+                defer Net.close(move socket)
+                var block = [0u8; 1000]
+                Net.read(socket, mut block)?
+                Net.write_all(socket, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")?
+                Io.sleep(seconds(1))?
+                if late == "" { return }
+                Net.write_all(socket, late.bytes())?
+                Io.sleep(seconds(5))?
+            },
+            || {
+                var c = Connection.open("127.0.0.1", at.port)?
+                defer c.close()
+                expect c.exchange(Call {})?.body == b"ok" && c.can_be_used()
+                Io.sleep(seconds(2))?
+                let next = try c.exchange(Call {})
+                expect if late == "" { next is Err(Ended) } else { next is Err(Malformed) }
+                expect !c.can_be_used()
+            }
+        )?
+    }
+}
+
 test "who asks twice has the first answer before the body of the second is awaited" {
     for buffer in [0usize, 8192] {
         provide Io = TaskIo.with_fake_time()

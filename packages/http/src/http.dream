@@ -18,7 +18,7 @@ use std.net.{Listener, Net, Socket, forget_socket, read_part}
 use std.os.{File, Fs, IoError}
 use http.page
 use std.task.{Cancelled, Channel, hold_cancelling, resume_cancelling, task_here}
-use std.time.{Duration, Weekday, millis, seconds}
+use std.time.{Duration, Weekday, millis, nanos, seconds}
 use http.websocket.{Inbox, Outbox, SocketSettings, accept_key, converse as converse_by_frames}
 
 const FILE_PART: u64 = 1 << 23
@@ -1669,6 +1669,7 @@ impl Connection {
         if self.line != 0 { return self.start_on_stream(call)? }
         var out = String.with_capacity(256)
         self.write_head(call, Some(call.body.len as u64), mut out)?
+        if self.used { self.expect_silence()? }
         self.reusable = false
         self.used = true
         let joined = call.body.len <= 16384
@@ -1680,6 +1681,24 @@ impl Connection {
         let response = self.receive_head(call.method == "HEAD")?
         if sent is Err(_) { self.reusable = false }
         response
+    }
+    fn expect_silence(mut self)
+        needs Net, Io
+        fails IoError, HttpError
+    {
+        let came = match try Net.glance(self.socket, mut self.raw.space()) {
+            Ok(Some(seen)) => Ok(seen)
+            Ok(None) => try Io.within(nanos(1), || Net.read(self.socket, mut self.raw.space())?)
+            Err(e) => Err(e)
+        }
+        if came is Ok(None) { return }
+        self.reusable = false
+        match came {
+            Ok(Some(0)) => fail Ended
+            Ok(_) => fail Malformed
+            Err(Cancelled.Cancelled) => fail IoError.Cancelled
+            Err(e @ IoError) => fail e
+        }
     }
     fn start_on_stream(mut self, call: Call) -> Response
         needs Net, Io, Alloc
