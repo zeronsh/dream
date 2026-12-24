@@ -182,7 +182,7 @@ impl Machine for X64 {
     const CTX: Reg = Reg(abi::CTX.0);
     const STACK: Reg = Reg(R::RSP.0);
     const COPY_TEMP: Reg = Reg(R::v(15).0);
-    const TAIL_TARGET: Reg = Reg(R::RAX.0);
+    const TAIL_TARGET: Option<Reg> = Some(Reg(R::RAX.0));
     const PRESSURE: [u32; CLASSES] = [14, 16, 7];
     const WIDE_PRESSURE: [u32; CLASSES] = [14, 32, 7];
     const RETURN_ADDRESS: u32 = 8;

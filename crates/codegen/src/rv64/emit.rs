@@ -160,6 +160,13 @@ impl Emit<Rv64> for Emitter<'_> {
                 self.asm.call_reg(r);
             }
             Op::TailCall | Op::TailCallInd => {
+                let through = (i.op == Op::TailCallInd).then(|| {
+                    let skipped = self.load_tail(i);
+                    let to = self.loc[i.n() - 1 - skipped];
+                    let r = reg(to).filter(|r| !self.framed || self.kept().all(|k| k != *r)).unwrap_or(FREE);
+                    self.bring(r, to, 8);
+                    r
+                });
                 for at in (0..i.disp).step_by(8) {
                     self.reach_load(FLD, F31, Reg::SP, at as i64);
                     self.reach_store(FSD, F31, Reg::SP, self.incoming(at as u32) as i64);
@@ -172,7 +179,7 @@ impl Emit<Rv64> for Emitter<'_> {
                     }
                     None => {
                         self.leave_program(i.imm);
-                        self.asm.jr(FREE);
+                        self.asm.jr(through.unwrap());
                     }
                 }
             }

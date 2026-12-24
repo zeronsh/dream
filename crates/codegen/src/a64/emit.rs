@@ -210,6 +210,7 @@ impl Emit<A64> for Emitter<'_> {
                 }
             }
             Op::TailCall | Op::TailCallInd => {
+                let through = (i.op == Op::TailCallInd).then(|| self.target_past_the_frame(i));
                 for at in (0..i.disp).step_by(16) {
                     let t = self.vector();
                     self.sp_access(LDR_Q, t, at as u32);
@@ -223,7 +224,7 @@ impl Emit<A64> for Emitter<'_> {
                     }
                     None => {
                         self.leave_program(i.imm);
-                        self.asm.br(Reg(A64::TAIL_TARGET.0));
+                        self.asm.br(through.unwrap());
                     }
                 }
             }
@@ -716,6 +717,16 @@ impl Emitter<'_> {
             self.asm.mov_imm(FAR, by as u64);
             self.asm.alu_extend(op, Width::X, Reg::SP, Reg::SP, FAR, Extend::Uxtx, 0);
         }
+    }
+    fn target_past_the_frame(&mut self, i: &MInst) -> Reg {
+        let skipped = self.load_tail(i);
+        match self.loc[i.n() - 1 - skipped] {
+            Loc::Reg(r) if !self.framed || !pairs(&self.frame).any(|k| [SAVED_PAIRS[k].0, SAVED_PAIRS[k].1].contains(&Reg(r.0))) => return Reg(r.0),
+            Loc::Reg(r) => self.mov(Reg::X16, Reg(r.0)),
+            Loc::Remat(k) => self.materialize(Reg::X16, k, 8),
+            m => self.fill(Reg::X16, m, 8),
+        }
+        Reg::X16
     }
     fn epilogue(&mut self) {
         if !self.framed {

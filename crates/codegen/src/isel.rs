@@ -1335,7 +1335,7 @@ where
                 }
                 Src::I(_) => unreachable!(),
             };
-            uses.push(Opnd::fixed(r, M::TAIL_TARGET));
+            uses.push(M::TAIL_TARGET.map_or(Opnd::mem_ok(r), |t| Opnd::fixed(r, t)));
         }
         self.push(i, &[], &uses);
     }

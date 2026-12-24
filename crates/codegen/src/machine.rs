@@ -128,7 +128,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const CTX: Reg;
     const STACK: Reg;
     const COPY_TEMP: Reg;
-    const TAIL_TARGET: Reg;
+    const TAIL_TARGET: Option<Reg> = None;
     const HIGH_VECS: RegSet;
     const MASK_REGS: RegSet;
     const MASK_TEMP: RegSet;
