@@ -242,11 +242,18 @@ fn sat_mul(a: i128, b: i128) -> i128 {
     }
     a.checked_mul(b).unwrap_or(if neg { NEG_INF } else { INF })
 }
+fn most(x: i128) -> i128 {
+    x.max(NEG_INF + 1)
+}
+fn times((lo, hi): (i128, i128), c: i128) -> (i128, i128) {
+    let (a, b) = if c > 0 { (lo, hi) } else { (hi, lo) };
+    (sat_mul(a, c), most(sat_mul(b, c)))
+}
 const MOST_FACTORS: usize = 12;
 
 pub fn mul_range(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
     let c = [sat_mul(a.0, b.0), sat_mul(a.0, b.1), sat_mul(a.1, b.0), sat_mul(a.1, b.1)];
-    (*c.iter().min().unwrap(), *c.iter().max().unwrap())
+    (*c.iter().min().unwrap(), most(*c.iter().max().unwrap()))
 }
 
 pub fn wrap_const(t: IntTy, v: i128) -> i128 {
@@ -570,8 +577,7 @@ impl Arena {
         }
         let (mut lo, mut hi) = (l.k, l.k);
         for &(t, c) in &l.v {
-            let (a, b) = self.range(t);
-            let (a, b) = if c > 0 { (sat_mul(a, c), sat_mul(b, c)) } else { (sat_mul(b, c), sat_mul(a, c)) };
+            let (a, b) = times(self.range(t), c);
             lo = add_least(lo, a);
             hi = if hi == INF || b == INF { INF } else { hi.saturating_add(b) };
         }
@@ -593,8 +599,7 @@ impl Arena {
     }
     fn combine_of(&mut self, a: T, c: i128, b: T) -> T {
         debug_assert!(self.sort(a) == Sort::Int && self.sort(b) == Sort::Int);
-        let ((lo, hi), (x, y)) = (self.range(a), self.range(b));
-        let (x, y) = if c > 0 { (sat_mul(x, c), sat_mul(y, c)) } else { (sat_mul(y, c), sat_mul(x, c)) };
+        let ((lo, hi), (x, y)) = (self.range(a), times(self.range(b), c));
         let (least, most) = (add_least(lo, x), if hi == INF || y == INF { INF } else { hi.saturating_add(y) });
         match self.lin(a).add_scaled(c, &self.lin(b)) {
             Some(l) if l.v.len() <= MOST_TERMS => {
@@ -1774,6 +1779,24 @@ mod tests {
         let product = ar.mul(a, minus);
         let part = ar.div(product, by);
         assert!(ar.range(part).1 >= -(1 << 108) && ar.range(part).0 == NEG_INF, "{:?}", ar.range(part));
+    }
+    #[test]
+    fn less_than_the_largest_number_by_nothing() {
+        let mut ar = Arena::new();
+        let mut from = |ar: &mut Arena| {
+            let x = ar.sym(K::NAT, Symbol::intern("x"));
+            ar.add_k(x, 1 << 63)
+        };
+        let [a, b, c, d] = [0; 4].map(|_| from(&mut ar));
+        let (p, q) = (ar.mul(a, b), ar.mul(c, d));
+        let sum = ar.add(p, q);
+        let sum = ar.add_k(sum, -1);
+        assert_eq!(ar.range(sum).0, INF);
+        let minus = ar.neg(sum);
+        assert!(ar.range(minus).1 > NEG_INF, "{:?}", ar.range(minus));
+        let by = ar.int(1 << 10);
+        let part = ar.div(minus, by);
+        assert!(ar.range(part).1 >= 1 - (1 << 117), "{:?}", ar.range(part));
     }
     #[test]
     fn a_product_of_exactly_the_least_number() {
