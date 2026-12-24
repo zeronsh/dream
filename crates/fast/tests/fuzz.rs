@@ -133,6 +133,32 @@ mod proofs {
     }
 
     #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn a_function_of_windows_keeps_what_it_saves() {
+        let text = "func @f(v0: i32, v1: i32, v2: i32, v3: i32, v4: i32) win64 -> i32 noinline {
+b0:
+  v5 = add v0, v4
+  ret v5
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = load.i32 v0 + 4 align 4
+  v3 = call @f(v1, v2, v1, v2, v1)
+  v4 = call @f(v2, v1, v3, v2, v2)
+  v5 = add v4, v1
+  v6 = add v5, v2
+  v7 = zext.i64 v6
+  ret v7
+}
+";
+        let m = dream_ir::parse::parse_module(text).unwrap();
+        let report = Report::default();
+        validate(&m, &report).unwrap();
+        assert_eq!(report.counts(BACKEND).proven, 2, "{report}");
+    }
+
+    #[test]
     fn a_volatile_store_that_never_runs_is_no_other_store() {
         let text = "func @f(v0: ptr nonnull deref 64 align 8, v1: b1) -> i64 {
 b0:
