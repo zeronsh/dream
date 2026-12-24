@@ -36,6 +36,13 @@ impl fmt::Display for Commit {
 }
 
 impl Address {
+    pub fn of_folder(whole: &str) -> Result<Address, String> {
+        let mut text = String::from(if whole.starts_with('/') { "file://" } else { "file:///" });
+        for b in whole.bytes() {
+            if b.is_ascii_alphanumeric() || b"/:.-_~".contains(&b) { text.push(b as char) } else { text += &format!("%{b:02X}") }
+        }
+        Address::parse(&text)
+    }
     pub fn parse(text: &str) -> Result<Address, String> {
         let shown = text.escape_debug();
         let no = |why: &str| Err(format!("`{shown}` is no address of a repository: {why}"));
@@ -297,6 +304,9 @@ mod tests {
         }
         assert_eq!(Address::parse("https://a.b/c/").unwrap().as_str(), "https://a.b/c");
         assert_eq!(Address::parse("git@example.com:me/json.git").unwrap().last_name(), "json");
+        for (folder, address) in [("/tmp/json", "file:///tmp/json"), ("C:/Users/A B/ü%", "file:///C:/Users/A%20B/%C3%BC%25")] {
+            assert_eq!(Address::of_folder(folder).unwrap().as_str(), address);
+        }
         for wrong in [
             "", "--upload-pack=touch /tmp/x", "--upload-pack=x", "-uhttps://a.b/c", "ext::sh -c touch% /tmp/x", "ext::sh", "fd::17/foo", "http://a.b/c", "git://a.b/c", "ftp://a.b/c", "ssh://-oProxyCommand=x/y", "ssh://git@-oProxyCommand=x/y", "-oProxyCommand=x:y", "git@-oProxyCommand=x:y",
             "ssh://-x@host/y", "git@host:-x", "https://user:secret@a.b/c", "https://token@a.b/c", "ssh://u:p@h/x", "https://a.b", "https:///c", "https://a b/c", "https://a.b/c\nd", "https://a.b/c\"", "file://relative", "file://host/x", "../json", "/tmp/json", "json", "C:\\x", "https://a.b/c?x", "https://a.b:x/c", "transport::https://a.b/c",

@@ -395,7 +395,7 @@ fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn earlier(fetcher: &Fetcher, folder: &Path, name: &str, version: Option<&str>) -> Result<Option<(String, PathBuf)>, String> {
-    let address = Address::parse(&format!("file://{}", git(folder, &["rev-parse", "--show-toplevel"])?))?;
+    let address = Address::of_folder(&git(folder, &["rev-parse", "--show-toplevel"])?)?;
     let within = git(folder, &["rev-parse", "--show-prefix"])?;
     let (shown, commit) = match version {
         Some(v) => (v.to_owned(), fetcher.named(&address, v)?),

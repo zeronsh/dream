@@ -60,7 +60,7 @@ pub fn new(o: &Options) -> Result<ExitCode, String> {
         name::check(name)?;
     }
     std::fs::create_dir_all(folder).map_err(|e| format!("cannot create {}: {e}", folder.display()))?;
-    let above = root_above(folder)?.map(|(root, m, within)| (m.workspace.is_some_and(|w| w.holds(&within)), root.join(DESCRIPTION), within));
+    let above = root_above(folder)?.map(|(root, m, within)| (m.workspace.is_some_and(|w| w.holds(&within)), dream_base::system::shown(&root.join(DESCRIPTION)).to_owned(), within));
     if above.as_ref().is_none_or(|a| !a.0) {
         write_new(&folder.join(".gitignore"), "/.dream/\n")?;
     }

@@ -221,7 +221,7 @@ impl Workspace {
         if part.folder.is_empty() { self.root.clone() } else { self.root.join(&part.folder) }
     }
     fn judge(&self) -> Result<(), String> {
-        let shown = |p: &Part| self.place(p).join(DESCRIPTION);
+        let shown = |p: &Part| dream_base::system::shown(&self.place(p).join(DESCRIPTION)).to_owned();
         let mut names: BTreeMap<&str, &Part> = BTreeMap::new();
         for p in self.packages() {
             if let Some(other) = names.insert(&p.name, p) {
@@ -240,8 +240,8 @@ impl Workspace {
                 let is_listed = self.manifest.dependencies.iter().any(|r| r.name == d.name);
                 let hint = match (&d.source, is_listed) {
                     (_, true) => format!("the root lists it already, so this line can go: `use {}` is enough", d.name),
-                    (Source::Path(_), _) => format!("there is no package `{}` in the workspace; one from outside of it is listed in {}", d.name, self.root.join(DESCRIPTION).display()),
-                    _ => format!("move the line to {}, where all packages and programs of the workspace find it", self.root.join(DESCRIPTION).display()),
+                    (Source::Path(_), _) => format!("there is no package `{}` in the workspace; one from outside of it is listed in {}", d.name, dream_base::system::shown(&self.root.join(DESCRIPTION)).display()),
+                    _ => format!("move the line to {}, where all packages and programs of the workspace find it", dream_base::system::shown(&self.root.join(DESCRIPTION)).display()),
                 };
                 return Err(format!("{}:{}: what comes from outside of a workspace is listed once, at its root: {hint}", shown(p).display(), d.line));
             }
