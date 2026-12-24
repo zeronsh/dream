@@ -2,6 +2,8 @@
 
 #[path = "common/foreign.rs"]
 mod shared;
+#[path = "common/workers.rs"]
+mod workers;
 
 use dream_base::par::par_map;
 use shared::*;
@@ -148,10 +150,14 @@ fn a_type_of_a_library_lives_between_the_calls_of_others() {
         good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "tally.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
         assert_eq!(good(run("./in_c", &[], &dir), "the program in C"), "ok\n");
         for (at, wanted) in REFUSED_BY_TALLY.iter().enumerate() {
-            for workers in ["1", "2"] {
-                let o = Command::new("./in_c").arg((at + 1).to_string()).current_dir(&dir).env("DREAM_CPUS", workers).output().unwrap();
+            for workers in [1, 2] {
+                let mut program = Command::new("./in_c");
+                if !workers::with_workers(program.arg((at + 1).to_string()).current_dir(&dir), workers) {
+                    continue;
+                }
+                let o = program.output().unwrap();
                 let said = String::from_utf8_lossy(&o.stderr);
-                let works_alone = *wanted == IN_PARALLEL_WORK && workers == "1";
+                let works_alone = *wanted == IN_PARALLEL_WORK && workers == 1;
                 assert!(o.status.success() == works_alone && said.contains(&format!("panic: {wanted}")), "{at} with {workers}: {said}");
             }
         }
