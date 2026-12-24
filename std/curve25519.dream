@@ -1,6 +1,6 @@
 use std.checksum.from_hex
 use std.digest.{HashKind, Hasher}
-use std.intrinsics.{add_overflow, mul_wide}
+use std.intrinsics.{add_overflow, mul_wide, on_arm}
 use std.modular.{Modulus, is_same, mask_of, modulus}
 
 const LOW: u64 = (1 << 51) - 1
@@ -33,6 +33,17 @@ fn carried(
     r3: (u64, u64),
     r4: (u64, u64)
 ) -> Field {
+    if on_arm() {
+        return Field {
+            limbs: [
+                (r0.0 & LOW) +% upper(r4) *% 19,
+                (r1.0 & LOW) +% upper(r0),
+                (r2.0 & LOW) +% upper(r1),
+                (r3.0 & LOW) +% upper(r2),
+                (r4.0 & LOW) +% upper(r3)
+            ]
+        }.settled_at_once()
+    }
     let s1 = more(r1, upper(r0))
     let s2 = more(r2, upper(s1))
     let s3 = more(r3, upper(s2))
@@ -56,6 +67,20 @@ impl Field {
                 (w(1) >> 38 | w(2) << 26) & LOW,
                 (w(2) >> 25 | w(3) << 39) & LOW,
                 w(3) >> 12 & LOW
+            ]
+        }
+    }
+
+    @inline
+    fn settled_at_once(self) -> Field {
+        let [a, b, c, d, e] = self.limbs
+        Field {
+            limbs: [
+                (a & LOW) +% (e >> 51) *% 19,
+                (b & LOW) +% (a >> 51),
+                (c & LOW) +% (b >> 51),
+                (d & LOW) +% (c >> 51),
+                (e & LOW) +% (d >> 51)
             ]
         }
     }
@@ -110,7 +135,23 @@ impl Field {
                 a[3] +% OTHERS -% b[3],
                 a[4] +% OTHERS -% b[4]
             ]
-        }.settled()
+        }.settled_at_once()
+    }
+
+    @inline
+    fn less(self, settled: Field) -> Field {
+        const FIRST: u64 = ((1 << 51) - 19) * 2
+        const OTHERS: u64 = ((1 << 51) - 1) * 2
+        let (a, b) = (self.limbs, settled.limbs)
+        Field {
+            limbs: [
+                a[0] +% FIRST -% b[0],
+                a[1] +% OTHERS -% b[1],
+                a[2] +% OTHERS -% b[2],
+                a[3] +% OTHERS -% b[3],
+                a[4] +% OTHERS -% b[4]
+            ]
+        }
     }
 
     @inline
@@ -205,14 +246,14 @@ pub fn x25519(secret: [u8; 32], point: [u8; 32]) -> [u8; 32] {
         swap_if(mask, mut x2, mut x3)
         swap_if(mask, mut z2, mut z3)
         let a = x2.add(z2)
-        let b = x2.sub(z2)
+        let b = x2.less(z2)
         let aa = a.squared()
         let bb = b.squared()
-        let da = x3.sub(z3).times(a)
+        let da = x3.less(z3).times(a)
         let cb = x3.add(z3).times(b)
-        let e = aa.sub(bb)
+        let e = aa.less(bb)
         x3 = da.add(cb).squared()
-        z3 = x1.times(da.sub(cb).squared())
+        z3 = x1.times(da.less(cb).squared())
         x2 = aa.times(bb)
         z2 = e.times(aa.add(e.times_small(121665)))
     }
@@ -530,4 +571,16 @@ test "published signatures" {
         expect !ed25519_verify(public, message, made)
     }
     expect !ed25519_verify([255u8; 32], [], [0u8; 64])
+}
+
+test "the largest numbers a product takes" {
+    let most = Field { limbs: [(1 << 54) - 1; 5] }
+    let settled = most.settled().settled()
+    expect most.times(most).to_bytes() == settled.times(settled).to_bytes()
+    expect most.squared().to_bytes() == settled.times(settled).to_bytes()
+    expect most.times_small(121665).to_bytes() == settled.times(Field.of(121665)).to_bytes()
+    let product = most.times(most)
+    expect Field.of(3).less(product).to_bytes() == Field.of(3).sub(product).to_bytes()
+    expect Field.of(3).less(product).add(product).to_bytes() == Field.of(3).to_bytes()
+    expect Field.of(3).sub(most.settled()).add(most).to_bytes() == Field.of(3).to_bytes()
 }
