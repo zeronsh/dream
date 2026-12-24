@@ -828,9 +828,14 @@ fn works_if_asked(seed: u64, law: fn())
     exit(0)
 }
 
-pub fn run(name: str, law: fn())
+pub fn run<E>(name: str, case: fn() fails E)
     needs Alloc
 {
+    let law = || {
+        if try case() is Err(_) && !stops() {
+            panic("the law `{name}` ends with an error that nobody handles")
+        }
+    }
     var seed = 0u64
     for b in name.bytes() { seed = seed *% 31 +% b as u64 }
     if on_windows() { works_if_asked(seed, law) }

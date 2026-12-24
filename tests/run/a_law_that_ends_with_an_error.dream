@@ -1,0 +1,13 @@
+use std.sample
+use std.sample.drawn
+
+struct TooLarge {}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("once")
+    Out.flush()
+    sample.run("small", || if drawn<u32>() > 1000 { fail TooLarge {} })
+    Out.println("behind the law")
+}

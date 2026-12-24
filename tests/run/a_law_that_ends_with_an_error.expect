@@ -1,0 +1,5 @@
+== exit 101
+== stderr the law `small` fails for random case
+== stderr panic: the law `small` ends with an error that nobody handles
+== stdout
+once
