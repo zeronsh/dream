@@ -132,6 +132,9 @@ pub fn collect(ix: &Index) -> Vec<Use> {
             let Some(def) = types.find(file, seg.name.sym) else { continue };
             let at = seg.name.span;
             let by = owners.iter().find(|(s, _)| s.lo <= at.lo && at.hi <= s.hi).map_or(DefId::NONE, |o| o.1);
+            if by.is_none() && !ix.gone.is_empty() {
+                continue;
+            }
             out.push(Use { def, by, span: at, how: How::Named, on: None });
         }
     }

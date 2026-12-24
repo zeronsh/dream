@@ -163,7 +163,7 @@ impl Check<'_> {
             None => None,
         };
         let names = names_now(program, program.changeable.first, sources, read, before.unwrap_or(0..u32::MAX), inside);
-        Some(Seen { known: &state.checked, asts: &state.loaded.asts, sources, first_file: state.first_file, names, choices })
+        Some(Seen { known: &state.checked, asts: &state.loaded.asts, sources, first_file: state.first_file, gone: &read.renewed.gone, names, choices })
     }
 
     fn again(&self, state: &mut State, asked: &str, always: bool, reports: &dyn Reports) -> Result<bool, String> {

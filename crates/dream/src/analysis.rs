@@ -42,12 +42,13 @@ pub struct Seen<'a> {
     pub asts: &'a [Sheet],
     pub sources: &'a SourceMap,
     pub first_file: usize,
+    pub gone: &'a [DefId],
     pub names: Vec<(u32, Meaning)>,
     pub choices: Option<Choices>,
 }
 impl<'a> Seen<'a> {
     pub fn index(&self) -> Index<'a> {
-        Index::new(self.known, self.asts, self.sources, self.first_file)
+        Index::new(self.known, self.asts, self.sources, self.first_file).without(self.gone)
     }
     pub fn file(&self, path: &Path) -> Option<&'a SourceFile> {
         self.sources.files[self.first_file..].iter().rfind(|f| f.path == path)
@@ -184,7 +185,7 @@ impl Analysis {
         let a: &'static mut Analysis = Box::leak(Box::new(self));
         let (mut names, choices) = (std::mem::take(&mut a.names), a.choices.take());
         names.retain(|n| !is_made(n.0));
-        Seen { known: &a.checked, asts: &a.loaded.asts, sources: &a.loaded.sources, first_file: a.main, names, choices }
+        Seen { known: &a.checked, asts: &a.loaded.asts, sources: &a.loaded.sources, first_file: a.main, gone: &[], names, choices }
     }
     pub fn names(&self) -> &[(u32, Meaning)] {
         &self.names

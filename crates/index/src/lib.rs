@@ -17,6 +17,7 @@ pub struct Index<'a> {
     pub sources: &'a SourceMap,
     pub first_user_file: usize,
     known: &'a Known,
+    gone: &'a [DefId],
     items: OnceLock<FxHashMap<DefId, (usize, ItemId)>>,
     uses: OnceLock<Vec<Use>>,
 }
@@ -51,11 +52,17 @@ pub fn members(kind: ItemKind) -> dream_base::List<ItemId> {
 
 impl<'a> Index<'a> {
     pub fn new(known: &'a Known, asts: &'a [Sheet], sources: &'a SourceMap, first_user_file: usize) -> Index<'a> {
-        Index { program: known.program(), asts, sources, first_user_file, known, items: OnceLock::new(), uses: OnceLock::new() }
+        Index { program: known.program(), asts, sources, first_user_file, known, gone: &[], items: OnceLock::new(), uses: OnceLock::new() }
+    }
+    pub fn without(self, gone: &'a [DefId]) -> Index<'a> {
+        Index { gone, ..self }
+    }
+    fn is_gone(&self, d: DefId) -> bool {
+        self.gone.binary_search(&d).is_ok()
     }
 
     fn place_of(&self, d: DefId) -> Option<(usize, ItemId)> {
-        self.known.written_as(d).filter(|(file, item)| self.known.def_of(*file, *item) == Some(d))
+        self.known.written_as(d).filter(|(file, item)| self.known.def_of(*file, *item) == Some(d) && !self.is_gone(d))
     }
 
     fn items(&self) -> &FxHashMap<DefId, (usize, ItemId)> {
@@ -74,7 +81,7 @@ impl<'a> Index<'a> {
         let file = self.sources.file_of(position);
         let here = move |a: &Sheet| Some(a.file()) == file && a.written_tokens().first().zip(a.written_tokens().last()).is_some_and(|(first, last)| first.lo <= position && position <= last.hi);
         let asts = self.asts.iter().enumerate().filter(move |(_, a)| here(a));
-        asts.flat_map(move |(i, a)| a.items.ids().filter_map(move |item| Some((self.known.def_of(i, item)?, &**a, item))))
+        asts.flat_map(move |(i, a)| a.items.ids().filter_map(move |item| Some((self.known.def_of(i, item).filter(|d| !self.is_gone(*d))?, &**a, item))))
     }
 
     pub fn uses(&self) -> &[Use] {

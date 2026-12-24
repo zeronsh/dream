@@ -1962,6 +1962,33 @@ fn edits_that_once_differed_equal_clean_builds() {
 }
 
 #[test]
+fn what_is_gone_answers_no_question_of_the_editor() {
+    let dir = fresh("edits-gone-names");
+    let before = "struct Line {\n    of: i64\n}\n\nfn main()\n    needs Out\n{\n    let l = Line { of: 2 }\n    Out.println(\"{l.of}\")\n}\n";
+    let after = "trait Shape {\n    fn area(self) -> i64\n}\nstruct Square { a: i64 }\nimpl Shape for Square {\n    fn area(self) -> i64 { self.a * self.a }\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{Square { a: 2 }.area()}\")\n}\n";
+    let path = dir.join("main.dream");
+    let ask = |task: &str, text: &str, at: usize, is_kept: bool| {
+        let shown = Json::object([("path", (*path.to_string_lossy()).into()), ("text", text.into())]);
+        let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+        let position = Json::object([("line", (text[..at].matches('\n').count() as u32).into()), ("character", ((at - start) as u32).into())]);
+        let job = Json::object([("task", task.into()), ("units", "utf-8".into()), ("documents", Json::List(vec![shown])), ("others", Json::List(vec![])), ("cache", is_kept.into()), ("position", position)]);
+        String::from_utf8(ask_the_worker(command(&COMPILER, &dir, &[]), &job).stdout).unwrap()
+    };
+    std::fs::write(&path, before).unwrap();
+    ask("analyze", before, 0, true);
+    wait_for_new_states(&dir);
+    std::fs::write(&path, after).unwrap();
+    let words = words(after);
+    par_for(words.len(), 1, |i| {
+        for task in ["hover", "definition", "references", "highlight"] {
+            let at = words[i].1;
+            assert_eq!(ask(task, after, at, true), ask(task, after, at, false), "{task} behind `{}`", &after[..at]);
+        }
+    });
+    remove(&dir);
+}
+
+#[test]
 fn edits_of_files_that_once_differed_equal_clean_builds() {
     let root = fresh("edits-found-files");
     let made = "macro also(args: Tokens, item: Item) -> Code {\n    let given = item.arguments\n    let receiver = quote { self.$(Code.ident(item.name)) }\n    let copy = item.with_name(args[0].text).without_attr(\"also\").with_body(quote { $receiver($given) })\n    quote { $copy }\n}\nstruct Point { x: i64 }\nimpl Point {\n    @also(right_of)\n    fn moved(self, by: i64) -> i64 { self.x +% by }\n}\nfn main() {}\n";
