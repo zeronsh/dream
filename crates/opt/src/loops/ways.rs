@@ -9,7 +9,7 @@ use dream_ir::*;
 
 const MOST_INSTS: usize = 40;
 const MOST_BLOCKS: usize = 8;
-const TURNS: i64 = 64;
+const TURNS: i64 = 8;
 const DEEPEST: usize = 12;
 
 #[derive(Clone, Copy)]
@@ -134,14 +134,43 @@ fn split(f: &mut Function, n: &Nest, l: LoopId, c: &Choice) {
     let ty = f.ty(x);
     let next = edge_args(f, latch, header).to_vec();
     let entry = edge_args(f, shape.pre, header)[c.param];
-    let twins: Vec<Cloner> = (0..2)
+    let aside = |t: Block| n.loops.contains(l, t) && t != header && !n.cfg.dominates(t, c.at);
+    let before = || blocks.iter().copied().filter(|b| *b != c.at && n.cfg.dominates(*b, c.at));
+    let mut apart = vec![];
+    for b in before() {
+        f.successors(b, |t| apart.extend(aside(t.block).then_some(b)));
+    }
+    let meets = matches!(apart[..], [b] if matches!(f.blocks[b].term, Term::Br { .. }));
+    let twins: Vec<Cloner> = (0..2 + meets as usize)
         .map(|_| {
             let mut twin = Cloner::default();
             twin.region(f, blocks);
             twin
         })
         .collect();
-    for (way, twin) in twins.iter().enumerate() {
+    if let Some(twin) = twins.get(2) {
+        let cloned: Vec<Block> = blocks.iter().map(|b| twin.block(*b)).collect();
+        forget_local(f, &cloned, n.loops.loops[l].depth);
+        let at = apart[0];
+        let mut onward = at;
+        f.successors(at, |t| onward = if aside(t.block) { onward } else { t.block });
+        for b in blocks.iter().filter(|b| n.cfg.dominates(onward, **b)) {
+            f.blocks[twin.block(*b)].insts.clear();
+            f.blocks[twin.block(*b)].term = Term::Unreachable;
+        }
+        let mut b = Emit::new(f, span);
+        let turns = b.iconst(Type::I32, TURNS);
+        let start = twin.block(header);
+        b.append_to(start);
+        let mut state = f.blocks[start].params.to_vec();
+        state.extend([turns, state[c.param]]);
+        for_targets(f, twin.block(at), |t, vals| {
+            if t.block == twin.block(onward) {
+                *t = Target { block: header, args: vals.extend(state.iter().copied()) };
+            }
+        });
+    }
+    for (way, twin) in twins[..2].iter().enumerate() {
         let cloned: Vec<Block> = blocks.iter().map(|b| twin.block(*b)).collect();
         forget_local(f, &cloned, n.loops.loops[l].depth);
         let (at, rest) = (twin.block(c.at), f.add_block());
@@ -161,13 +190,13 @@ fn split(f: &mut Function, n: &Nest, l: LoopId, c: &Choice) {
         state.extend([turns, state[c.param]]);
         let back = Target { block: header, args: f.vals.extend(state.iter().copied()) };
         let on = Target { block: rest, args: List::EMPTY };
-        let aside = |t: Block| n.loops.contains(l, t) && t != header && !n.cfg.dominates(t, c.at);
-        for b in blocks.iter().filter(|b| **b != c.at && n.cfg.dominates(**b, c.at)) {
+        let (to, given) = twins.get(2).map_or((header, &state[..]), |t| (t.block(header), &state[..state.len() - 2]));
+        for b in before() {
             let mut away = vec![];
-            f.successors(*b, |t| away.extend(aside(t.block).then(|| twin.block(t.block))));
-            for_targets(f, twin.block(*b), |t, vals| {
+            f.successors(b, |t| away.extend(aside(t.block).then(|| twin.block(t.block))));
+            for_targets(f, twin.block(b), |t, vals| {
                 if away.contains(&t.block) {
-                    *t = Target { block: header, args: vals.extend(state.iter().copied()) };
+                    *t = Target { block: to, args: vals.extend(given.iter().copied()) };
                 }
             });
         }
