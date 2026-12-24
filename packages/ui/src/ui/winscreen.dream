@@ -7,7 +7,7 @@ use std.c.{Foreign, Outside}
 use std.intrinsics.{
     addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, size_of, slice_from_raw, slice_ptr
 }
-use std.crew.{Slip, drop_in}
+use std.crew.{Slip, drop_in, is_let_go}
 use ui.oledrop
 use ui.pane.{Pane, Shortcut, hint_of, shortcuts_in, way_out_of}
 use std.alloc.in_heap
@@ -600,7 +600,7 @@ fn run_there<T>(d: ptr<Desk>, run: usize, given: ptr<T>) {
         provide Foreign = Outside {}
         PostMessageW(desk(d).hub, RUN, own.address(), 0)
     }
-    while own.peek().slip.owner != 0 { rest() }
+    while !is_let_go(addr_of(own.place().slip)) { rest() }
 }
 
 struct Opening {

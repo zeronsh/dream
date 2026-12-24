@@ -1,8 +1,8 @@
 use std.cores.deliver
 use std.intrinsics.{
-    addr_of, addr_of_mut, size_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_store,
-    atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm, on_windows, pause,
-    slice_ptr, str_bytes
+    addr_of, addr_of_mut, size_of, atomic_add, atomic_cas, atomic_load, atomic_observe, atomic_peek,
+    atomic_store, atomic_sub, atomic_xchg, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm,
+    on_windows, pause, slice_ptr, str_bytes
 }
 use std.memory.{aligned, guards, lasting, lent, parted, parts}
 use std.orders
@@ -117,6 +117,14 @@ impl Slip {
     @raw
     @inline
     pub fn of(owner: usize) -> Slip { Slip { owner } }
+}
+
+@internal
+@inline
+pub fn is_let_go(slip: ptr<Slip>) -> bool
+    requires lent(slip, 1)
+{
+    atomic_observe(addr_of(slip.place().owner)) == 0
 }
 
 @raw
