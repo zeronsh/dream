@@ -1,0 +1,157 @@
+use std.pack.{from_bytes, Pack, to_bytes}
+
+const COUNT: usize = 20000
+const EVENTS: usize = 600
+
+@derive(Pack, Eq, Clone)
+struct Place { x: f32, y: f32, z: f32 }
+
+@derive(Pack, Eq, Clone)
+struct Item { kind: u16, count: u32 }
+
+@derive(Pack, Eq, Clone)
+enum Mood {
+    Idle
+    Hunting { prey: u32 }
+    Fleeing { from: u32, until: u64 }
+}
+
+@derive(Pack, Eq, Clone)
+struct Entity {
+    id: u32
+    place: Place
+    speed: Place
+    name: String
+    health: u16
+    is_alive: bool
+    mood: Mood
+    leader: u32?
+    items: Vec<Item>
+}
+
+@derive(Pack, Eq, Clone)
+struct World { frame: u32, dice: Dice, entities: Vec<Entity> }
+
+@derive(Pack, Eq, Clone)
+struct Dice { state: u64 }
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state >> 16
+    }
+    fn spread(mut self, reach: f32) -> f32 {
+        ((self.next() & 0xffff) as i32 - 32768) as f32 * (reach / 32768.0)
+    }
+    fn place(mut self, reach: f32) -> Place {
+        let (x, y) = (self.spread(reach), self.spread(reach))
+        Place { x, y, z: self.spread(reach) }
+    }
+    fn mood(mut self) -> Mood {
+        let r = self.next()
+        let other = ((r >> 8) % COUNT as u64) as u32
+        match r % 4 {
+            0 | 1 => Idle
+            2 => Hunting { prey: other }
+            _ => Fleeing { from: other, until: r >> 24 }
+        }
+    }
+}
+
+fn made(id: usize, mut dice: Dice) -> Entity
+    needs Alloc
+{
+    let r = dice.next()
+    var name: String = ""
+    var letters = dice.next()
+    for _ in 0..3 + r % 10 {
+        name.push((b'a' + (letters % 16) as u8) as char)
+        letters >>= 4
+    }
+    var items: Vec<Item> = Vec.with_capacity((r >> 8 & 3) as usize)
+    for k in 0..r >> 8 & 3 {
+        items.push(Item { kind: (r >> 10 + k * 6 & 63) as u16, count: 1 + k as u32 })
+    }
+    Entity {
+        id: id as u32,
+        place: dice.place(1000.0),
+        speed: dice.place(60.0),
+        name: move name,
+        health: 1000,
+        is_alive: true,
+        mood: dice.mood(),
+        leader: if r >> 30 & 3 == 0 { Some(((r >> 32) % COUNT as u64) as u32) } else { None },
+        items: move items
+    }
+}
+
+fn step(mut world: World) {
+    world.frame += 1
+    for mut e in mut world.entities {
+        e.place.x += e.speed.x * 0.015625
+        e.place.y += e.speed.y * 0.015625
+        e.place.z += e.speed.z * 0.015625
+    }
+    for _ in 0..EVENTS {
+        let r = world.dice.next()
+        let mood = world.dice.mood()
+        let e = mut world.entities[(r % COUNT as u64) as usize]
+        e.mood = mood
+        e.health = ((r >> 20) % 1001) as u16
+        e.is_alive = e.health > 0
+        for mut item in mut e.items { item.count += 1 }
+    }
+}
+
+fn mixed(sum: u64, value: u64) -> u64 { (sum ^ value) *% 0x9e37_79b9_7f4a_7c15 ^ sum >> 29 }
+
+fn hashed(bytes: [u8]) -> u64 {
+    var sum = bytes.len as u64
+    for part in bytes.chunks(8) { sum = mixed(sum, part.read_padded(0)) }
+    sum
+}
+
+fn main(args: [str])
+    needs Out, Err, Alloc, Clock
+{
+    let frames = if args.len > 1 { args[1].to_usize() else { 0 } } else { 12 }
+    var dice = Dice { state: 11 }
+    var entities: Vec<Entity> = Vec.with_capacity(COUNT)
+    for id in 0..COUNT { entities.push(made(id, mut dice)) }
+    var world = World { frame: 0, dice, entities: move entities }
+    var (saved, sum) = (0usize, 0u64)
+    var (spent, worst, counted) = (0u64, 0u64, 0u64)
+    for f in 0..frames {
+        let start = Clock.now()
+        step(mut world)
+        {
+            provide Alloc = Arena.new(8.mib)
+            let bytes = to_bytes(world)
+            let again: World = from_bytes(bytes) else { panic("refused") }
+            if again != world { panic("something else came back") }
+            saved += bytes.len
+            sum = mixed(sum, bytes.read_padded(bytes.len / 2))
+        }
+        let nanos = Clock.now().since(start).nanos as u64
+        if f > 0 || frames == 1 {
+            spent += nanos
+            worst = max(worst, nanos)
+            counted += 1
+        }
+    }
+    let bytes = to_bytes(world)
+    Out.println("saved {saved} {sum:016x} {hashed(bytes):016x}")
+    var (refused, others) = (0, 0u64)
+    for turn in 0..32usize {
+        provide Alloc = Arena.new(8.mib)
+        var broken = bytes.clone()
+        let at = (dice.next() % bytes.len as u64) as usize
+        if turn % 4 == 0 { broken.truncate(at) } else { broken[at] ^= 1 << (dice.next() % 8) as u8 }
+        match try from_bytes<World>(broken) {
+            Ok(again) => others = mixed(others, hashed(to_bytes(again)))
+            Err(_) => refused += 1
+        }
+    }
+    Out.println("refused {refused} {others:016x}")
+    if args.len > 2 { Err.println("frames {frames} mean {spent / max(counted, 1)} worst {worst}") }
+}
