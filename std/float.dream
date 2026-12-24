@@ -1,12 +1,13 @@
 use std.fmt.{
-    Align, Debug, Display, Fmt, Spec, digit_count, eight_places, put_digits, ten_to_the, write_u64,
-    zero_fill
+    Align, Debug, Display, Fmt, Spec, digit_count, eight_places, put_digits, PAIRS, ten_to_the,
+    write_u64, zero_fill
 }
 use std.intrinsics.{
     for_size, int_to_ptr, loose_cast, mul_wide, ptr_set, simd_load, simd_shuffle_bytes, simd_store,
     slice_ptr
 }
 use std.mem.Loose
+use std.memory.inside
 use std.option.Option
 use std.pow10.{HIGHEST, LOWEST, POWERS_OF_FIVE}
 
@@ -40,9 +41,6 @@ const SINGLE: Format = Format {
     tie_high: 10
 }
 
-const LEAST_EXPONENT: i32 = 1023 - 9
-const MOST_EXPONENT: i32 = 1023 + 25
-const FARTHEST_OFF: f64 = 0.01
 const ZEROS: u64 = 0x3030303030303030
 
 struct Decimal {
@@ -52,12 +50,12 @@ struct Decimal {
 
 @inline
 fn power_low(k: i32) -> u64 {
-    slice_ptr(POWERS_OF_FIVE).add((k - LOWEST) as usize * 2).load()
+    slice_ptr(POWERS_OF_FIVE).add(((k -% LOWEST) as u32 *% 2) as usize).load()
 }
 
 @inline
 fn power_high(k: i32) -> u64 {
-    slice_ptr(POWERS_OF_FIVE).add((k - LOWEST) as usize * 2 + 1).load()
+    slice_ptr(POWERS_OF_FIVE).add(((k -% LOWEST) as u32 *% 2 +% 1) as usize).load()
 }
 
 const STEP_WORDS: usize = 6
@@ -112,7 +110,75 @@ fn round_to_odd(low: u64, high: u64, factor: u64) -> u64 {
     (y1 +% carry as u64) | (middle > 1) as u64
 }
 
+struct Parted {
+    whole: u64
+    rest: u64
+    half: u64
+    ten: i32
+}
+
+@inline
+fn part_double(c: u64, q: i32) -> Parted {
+    let ten = (q * 1262611 >> 22) + 1
+    let up = (q + (-ten * 1741647 >> 19) + 12) as u32
+    let (_, under) = mul_wide(power_low(-ten), c << up)
+    let (low, high) = mul_wide(power_high(-ten), c << up)
+    let (middle, carry) = low.overflowing_add(under)
+    let top = high +% carry as u64
+    Parted {
+        whole: top >> 11
+        rest: top << 53 | middle >> 11
+        half: power_high(-ten) >> (12 -% up)
+        ten
+    }
+}
+
+@inline
+fn part_single(c: u64, q: i32) -> Parted {
+    let ten = (q * 1262611 >> 22) + 1
+    let up = (q + (-ten * 1741647 >> 19) + 41) as u32
+    let (_, top) = mul_wide(power_high(-ten), c << up)
+    Parted { whole: top >> 40, rest: top << 24, half: power_high(-ten) >> (41 -% up), ten }
+}
+
+struct Digits {
+    whole: u64
+    last: u64
+    ten: i32
+}
+
+const UNSURE_DOUBLE: u64 = 4
+const UNSURE_SINGLE: u64 = 4 << 24
+
+@inline
+fn digits_of(p: Parted, regular: bool, unsure: u64) -> Option<Digits> {
+    let below = p.half >> !regular as u32
+    let (tenths, last) = mul_wide(p.rest, 10)
+    let is_near = p.rest -% below +% unsure <= 2 * unsure ||
+        p.rest +% p.half +% unsure <= 2 * unsure ||
+        tenths -% (1 << 63) +% 16 * unsure <= 32 * unsure
+    let (_, up) = p.rest.overflowing_add(p.half)
+    let is_shorter = (p.rest < below) | up
+    if is_near || !regular && !is_shorter { return None }
+    let kept = is_shorter as u64 -% 1
+    Some(Digits { whole: p.whole +% up as u64, last: (last +% (tenths >> 63)) & kept, ten: p.ten })
+}
+
 fn shortest(fraction: u64, exponent: i32, format: Format) -> Decimal {
+    if !for_size() && exponent != 0 {
+        let c = fraction | 1 << format.mantissa_bits
+        let q = exponent - format.bias
+        let found = if format.mantissa_bits == DOUBLE.mantissa_bits {
+            digits_of(part_double(c, q), fraction != 0, UNSURE_DOUBLE)
+        } else {
+            digits_of(part_single(c, q), fraction != 0, UNSURE_SINGLE)
+        }
+        if found is Some(d) { return strip_zeros(d.whole *% 10 +% d.last, d.ten - 1) }
+    }
+    shortest_slowly(fraction, exponent, format)
+}
+
+fn shortest_slowly(fraction: u64, exponent: i32, format: Format) -> Decimal {
     let hidden = 1u64 << format.mantissa_bits
     let c = if exponent != 0 { hidden | fraction } else { fraction }
     let q = if exponent != 0 { exponent - format.bias } else { 1 - format.bias }
@@ -171,6 +237,90 @@ fn strip_zeros(digits: u64, exponent: i32) -> Decimal {
     Decimal { digits: d, exponent: e }
 }
 
+const BACKWARDS: [u8; 16] = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+
+@inline
+fn sixteen_places(high: u64, low: u64) -> Simd<u8, 16> {
+    let eights: Simd<u64, 2> = Simd.splat(low).with_lane(1, high)
+    let upper = (eights & Simd.splat(0xffff_ffff)) * Simd.splat(109951163) >> 40
+    let fours: Simd<u32, 4> = (eights + upper * Simd.splat((1 << 32) - 10000)).view_as()
+    let halves: Simd<u16, 8> = fours.view_as()
+    let hundreds: Simd<u32, 4> = halves.mul_high(Simd.splat(5243)).view_as()
+    let twos: Simd<u16, 8> = (fours + (hundreds >> 3) * Simd.splat((1 << 16) - 100)).view_as()
+    let ones = twos + twos.mul_high(Simd.splat(6554)) * Simd.splat((1 << 8) - 10)
+    simd_shuffle_bytes(ones.view_as(), Simd.load(BACKWARDS))
+}
+
+comptime fn places_around_a_point() -> [[u8; 16]; 17] {
+    var t = [[0u8; 16]; 17]
+    for point in 0..17usize {
+        for i in 0..16usize { t[point][i] = if i > point { i as u8 - 1 } else { i as u8 } }
+    }
+    t
+}
+
+const AROUND_A_POINT: [[u8; 16]; 17] = comptime places_around_a_point()
+
+@inline
+fn write_places(
+    mut out: Fmt,
+    negative: bool,
+    places: Simd<u8, 16>,
+    last: u64,
+    point: i32,
+    whole: bool
+) {
+    let start = out.tail()
+    start.store(b'-')
+    let to = start.add(negative as usize)
+    let zeros = places.lanes_eq(Simd.splat(0)).mask()
+    let n = 32 - (zeros ^ 0xffff | ((last != 0) as u32) << 16).leading_zeros() as usize
+    let text = places | Simd.splat(b'0')
+    if point <= 0 && point >= -4 {
+        loose_cast<u8, u64>(to).store(ZEROS -% (2 << 8))
+        let first = to.add(2 + -point as u32 as usize)
+        simd_store(first, text)
+        first.add(16).store(b'0' +% last as u8)
+        out.advance_to(first.add(n))
+        return
+    }
+    let is_plain = (point -% 1) as u32 < 16
+    let before = if is_plain { point as u32 as usize } else { 1 }
+    simd_store(to.add(1), text)
+    to.add(17).store(b'0' +% last as u8)
+    simd_store(to, simd_shuffle_bytes(text, Simd.load(AROUND_A_POINT[min(before, 16)])))
+    to.add(before).store(b'.')
+    if is_plain {
+        out.advance_to(to.add(if n > before { n + 1 } else { before + whole as usize * 2 }))
+        return
+    }
+    if point == 17 {
+        simd_store(to, text)
+        to.add(16).store(b'0' +% last as u8)
+        loose_cast<u8, u16>(to.add(17)).store(0x302e)
+        out.advance_to(to.add(17 + whole as usize * 2))
+        return
+    }
+    let end = to.add(n + (n > 1) as usize)
+    out.advance_to(end.add(put_exponent(end, point - 1)))
+}
+
+@inline
+fn put_exponent(to: ptr<u8>, exponent: i32) -> usize
+    requires inside(to, 8)
+    ensures result <= 5
+{
+    loose_cast<u8, u16>(to).store(0x2d65)
+    let start = 1 + (exponent < 0) as usize
+    let e = exponent.magnitude()
+    let hundreds = e *% 41 >> 12
+    let pair = loose_cast<u8, u16>(slice_ptr(PAIRS).add(min(e -% hundreds *% 100, 99) as usize * 2))
+    let text = 48 +% hundreds as u32 | (pair.load() as u32) << 8
+    let absent = (e < 100) as u32 + (e < 10) as u32
+    loose_cast<u8, u32>(to.add(start)).store(text >> absent * 8)
+    start + 3 - absent as usize
+}
+
 fn write_shortest(mut out: Fmt, d: Decimal, whole: bool) {
     let n = digit_count(d.digits) as i32
     let point = n + d.exponent
@@ -198,25 +348,6 @@ fn write_shortest(mut out: Fmt, d: Decimal, whole: bool) {
     simd_store(to.add(point as usize + 1), places)
     to.add(point as usize).store(b'.')
     out.advance_to(to.add(n as usize + 1))
-}
-
-@inline
-fn write_few_places(mut out: Fmt, x: f64) -> bool {
-    let exact = x * 1000000.0
-    let millionths = (exact + 0.5) as u64
-    if (exact - millionths as f64).abs() > FARTHEST_OFF { return false }
-    if millionths as f64 / 1000000.0 != x { return false }
-    let whole = millionths / 1000000
-    let places = eight_places((millionths -% whole *% 1000000) * 100)
-    if places == 0 { return false }
-    let to = out.tail()
-    let count = digit_count(whole)
-    let from_first = eight_places(whole) >> (64 - count as u32 * 8)
-    loose_cast<u8, Loose<u64>>(to).store(Loose.of(from_first +% ZEROS))
-    to.add(count).store(b'.')
-    loose_cast<u8, Loose<u64>>(to.add(count + 1)).store(Loose.of(places +% ZEROS))
-    out.advance_to(to.add(count + 9 - (places.leading_zeros() / 8) as usize))
-    true
 }
 
 fn write_scientific(mut out: Fmt, d: Decimal, n: i32) {
@@ -577,15 +708,48 @@ fn write_float(
         out.write(if whole { "0.0" } else { "0" })
         return
     }
-    if format.mantissa_bits == DOUBLE.mantissa_bits &&
-        exponent >= LEAST_EXPONENT &&
-        exponent <= MOST_EXPONENT &&
-        fraction << (exponent - 1023 & 63) as u32 << 12 != 0 &&
-        write_few_places(mut out, f64.from_bits((exponent as u64) << 52 | fraction))
-    {
-        return
-    }
     write_shortest(mut out, shortest(fraction, exponent, format), whole)
+}
+
+@noinline
+fn write_double(mut out: Fmt, b: u64, whole: bool) {
+    let (fraction, exponent) = (b & 0xf_ffff_ffff_ffff, (b >> 52 & 2047) as i32)
+    let negative = b >> 63 == 1
+    if !for_size() && (exponent -% 1) as u32 < 2046 {
+        let parted = part_double(fraction | 1 << 52, exponent - DOUBLE.bias)
+        if digits_of(parted, fraction != 0, UNSURE_DOUBLE) is Some(d) {
+            let is_short = (d.whole < 1_000_000_000_000_000) as u64
+            let grown = 0 -% is_short
+            let first = d.whole +% ((d.whole *% 9 +% d.last) & grown)
+            let high = first / 100_000_000
+            let places = sixteen_places(high, first -% high *% 100_000_000)
+            let point = d.ten + 16 - is_short as i32
+            write_places(mut out, negative, places, d.last & ~grown, point, whole)
+            return
+        }
+    }
+    write_float(mut out, negative, fraction, exponent, DOUBLE, whole)
+}
+
+@noinline
+fn write_single(mut out: Fmt, b: u32, whole: bool) {
+    let (fraction, exponent) = ((b & 0x7f_ffff) as u64, (b >> 23 & 255) as i32)
+    let negative = b >> 31 == 1
+    if !for_size() && (exponent -% 1) as u32 < 254 {
+        let parted = part_single(fraction | 1 << 23, exponent - SINGLE.bias)
+        if digits_of(parted, fraction != 0, UNSURE_SINGLE) is Some(d) {
+            let is_short = (d.whole < 10_000_000) as u64
+            let grown = 0 -% is_short
+            let nine = d.whole +% ((d.whole *% 9 +% d.last) & grown)
+            let is_shorter = (nine < 10_000_000) as u64
+            let first = nine +% (nine *% 9 & 0 -% is_shorter)
+            let places = sixteen_places(first, (d.last & ~grown) *% 10_000_000)
+            let point = d.ten + 8 - (is_short + is_shorter) as i32
+            write_places(mut out, negative, places, 0, point, whole)
+            return
+        }
+    }
+    write_float(mut out, negative, fraction, exponent, SINGLE, whole)
 }
 
 fn write_float_with(
@@ -602,7 +766,14 @@ fn write_float_with(
         out.byte(b'+')
     }
     if exponent == format.infinite || spec.precision().is_none && !scientific {
-        write_float(mut out, negative, fraction, exponent, format, spec.kind() == b'?')
+        let whole = spec.kind() == b'?'
+        if format.mantissa_bits == DOUBLE.mantissa_bits {
+            let b = (negative as u64) << 63 | (exponent as u64) << 52 | fraction
+            write_double(mut out, b, whole)
+        } else {
+            let b = (negative as u64) << 31 | (exponent as u64) << 23 | fraction
+            write_single(mut out, b as u32, whole)
+        }
     } else {
         if negative { out.byte(b'-') }
         let c = if exponent == 0 { fraction } else { fraction | 1 << format.mantissa_bits }
@@ -632,17 +803,7 @@ fn write_float_with(
 }
 
 impl Display for f64 {
-    fn fmt(self, mut out: Fmt) {
-        let b = self.to_bits()
-        write_float(
-            mut out,
-            b >> 63 == 1,
-            b & 0xf_ffff_ffff_ffff,
-            (b >> 52 & 2047) as i32,
-            DOUBLE,
-            false
-        )
-    }
+    fn fmt(self, mut out: Fmt) { write_double(mut out, self.to_bits(), false) }
     fn fmt_with(self, mut out: Fmt, spec: Spec) {
         let b = self.to_bits()
         write_float_with(
@@ -703,31 +864,11 @@ impl Display for Scientific {
 }
 
 impl Debug for f64 {
-    fn debug(self, mut out: Fmt) {
-        let b = self.to_bits()
-        write_float(
-            mut out,
-            b >> 63 == 1,
-            b & 0xf_ffff_ffff_ffff,
-            (b >> 52 & 2047) as i32,
-            DOUBLE,
-            true
-        )
-    }
+    fn debug(self, mut out: Fmt) { write_double(mut out, self.to_bits(), true) }
 }
 
 impl Display for f32 {
-    fn fmt(self, mut out: Fmt) {
-        let b = self.to_bits()
-        write_float(
-            mut out,
-            b >> 31 == 1,
-            (b & 0x7f_ffff) as u64,
-            (b >> 23 & 255) as i32,
-            SINGLE,
-            false
-        )
-    }
+    fn fmt(self, mut out: Fmt) { write_single(mut out, self.to_bits(), false) }
     fn fmt_with(self, mut out: Fmt, spec: Spec) {
         let b = self.to_bits()
         write_float_with(
@@ -742,17 +883,7 @@ impl Display for f32 {
 }
 
 impl Debug for f32 {
-    fn debug(self, mut out: Fmt) {
-        let b = self.to_bits()
-        write_float(
-            mut out,
-            b >> 31 == 1,
-            (b & 0x7f_ffff) as u64,
-            (b >> 23 & 255) as i32,
-            SINGLE,
-            true
-        )
-    }
+    fn debug(self, mut out: Fmt) { write_single(mut out, self.to_bits(), true) }
 }
 
 struct Binary {
@@ -1355,6 +1486,40 @@ test "floats with a width" {
     expect "[{1.5:8.2}] [{1.005:.1}]" == "[    1.50] [1.0]"
     expect "[{f64.NAN:+}] [{-f64.NAN:+06.1}] [{f64.INFINITY:+}] [{-0.0:+05.1}]" ==
         "[nan] [   nan] [+inf] [-00.0]"
+}
+
+test "the quick way to the shortest digits agrees with the slow one" {
+    var seed = 0x9e37_79b9_7f4a_7c15u64
+    for i in 0..30000 {
+        seed ^= seed <<% 13
+        seed ^= seed >>% 7
+        seed ^= seed <<% 17
+        let x = match i % 5 {
+            0 => f64.from_bits(seed)
+            1 => (seed >> 40) as f64 / 1000.0
+            2 => (seed >> 11 | 1 << 52) as f64 * (1u64 << (seed & 31)) as f64
+            3 => f64.from_bits(((seed >> 5) % 2046 + 1) << 52)
+            _ => (seed >> 12) as f64 / 64.0
+        }
+        let (b, s) = (x.abs().to_bits(), x as f32)
+        let (fraction, exponent) = (b & 0xf_ffff_ffff_ffff, (b >> 52) as i32)
+        if exponent != 0 && exponent != 2047 {
+            let (d, slow) = (
+                shortest(fraction, exponent, DOUBLE),
+                shortest_slowly(fraction, exponent, DOUBLE)
+            )
+            let same = strip_zeros(slow.digits, slow.exponent)
+            expect d.digits == same.digits && d.exponent == same.exponent
+        }
+        let (f, e) = ((s.to_bits() & 0x7f_ffff) as u64, (s.to_bits() >> 23 & 255) as i32)
+        if e != 0 && e != 255 {
+            let (d, slow) = (shortest(f, e, SINGLE), shortest_slowly(f, e, SINGLE))
+            let same = strip_zeros(slow.digits, slow.exponent)
+            expect d.digits == same.digits && d.exponent == same.exponent
+        }
+    }
+    expect "{1e16:?} {99999999999999990.0} {99999999999999990.0:?} {0.00001:?} {0.000001} {5e-5}" ==
+        "10000000000000000.0 99999999999999980 99999999999999980.0 0.00001 1e-6 0.00005"
 }
 
 test "the shortest digits of a number" {
