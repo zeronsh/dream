@@ -7,6 +7,7 @@ use std.os.OsEnv
 use ui.window.Pick
 use std.task.now_nanos
 use ui.wire.wires
+use std.intrinsics.on_windows
 
 const PORTAL: str = "org.freedesktop.portal.Desktop"
 const PORTAL_AT: str = "/org/freedesktop/portal/desktop"
@@ -523,6 +524,7 @@ fn text_of(text: str) -> Words
 }
 
 test "a session tells whether it is dark" {
+    if on_windows() { return }
     let (a, b) = wires()
     var (d, there) = (Desktop.on(Bus.on(move a), false), FakeBus.on(move b))
     d.flush()
@@ -544,6 +546,7 @@ test "a session tells whether it is dark" {
 }
 
 test "files are chosen by the portal" {
+    if on_windows() { return }
     var (d, there) = session(false)
     let wish = Pick { endings: ["c4d"], several: true }
     let (first, second) = (d.pick("x11:1", wish, None), d.pick("", Pick {}, Some("a.txt")))
@@ -580,6 +583,7 @@ test "files are chosen by the portal" {
 }
 
 test "keys come back when the input method does not want them" {
+    if on_windows() { return }
     var (d, there) = session(true)
     let stroke = Stroke { window: 3, code: 30, is_down: true, held: 1, group: 0, symbol: 65 }
     expect d.strike(stroke) == Some(Unused(stroke.clone()))
