@@ -1,0 +1,159 @@
+service Names {
+    fn each(f: fn(str))
+    fn add(move name: String)
+    fn swap()
+    fn fill(mut from: Iter<i64>)
+}
+service Source {
+    fn next() -> i64
+}
+trait Step {
+    fn step(mut self)
+}
+struct Kept {
+    all: Vec<String>
+}
+struct Steps<I: Iter<i64>> {
+    of: I
+}
+
+impl Names for Kept {
+    fn each(mut self, f: fn(str)) { for name in self.all { f(name) } }
+    fn add(mut self, move name: String) needs Alloc { self.all.push(move name) }
+    fn swap(mut self) { self.all.swap(0, 1) }
+    fn fill(mut self, mut from: Iter<i64>) needs Out {
+        let first = self.all[0].as_str()
+        _ = from.next()
+        Out.println(first)
+    }
+}
+impl<I: Iter<i64>> Step for Steps<I> {
+    fn step(mut self) { _ = self.of.next() }
+}
+impl<I: Iter<i64>> Source for Steps<I> {
+    fn next(mut self) -> i64 { self.of.next().unwrap() }
+}
+
+fn swapping() -> Iter<i64>
+    needs Names
+{
+    for i in 0..8 {
+        Names.swap()
+        yield i
+    }
+}
+fn twice(f: fn()) {
+    f()
+    f()
+}
+fn step<I: Iter<i64>>(mut of: I) { _ = of.next() }
+
+fn given_an_iterator(mut of: Iter<i64>)
+    needs Names, Out
+{
+    Names.each(|name| {
+        _ = of.next()
+        Out.println(name)
+    })
+}
+fn given_what_steps<S: Step>(mut of: S)
+    needs Names, Out
+{
+    Names.each(|name| {
+        of.step()
+        Out.println(name)
+    })
+}
+fn given_something_hidden(mut of: any Step)
+    needs Names, Out
+{
+    Names.each(|name| {
+        of.step()
+        Out.println(name)
+    })
+}
+fn given_a_callback(f: fn())
+    needs Names, Out
+{
+    Names.each(|name| {
+        twice(f)
+        Out.println(name)
+    })
+}
+fn given_a_callback_within_another(f: fn())
+    needs Names, Out
+{
+    let g = || f()
+    Names.each(|name| {
+        g()
+        Out.println(name)
+    })
+    Names.each(|name| {
+        twice(g)
+        Out.println(name)
+    })
+}
+fn given_a_callback_for_items(f: fn(move i64) -> i64)
+    needs Names, Out
+{
+    var of = (0..8i64).iter().map(f)
+    Names.each(|name| {
+        _ = of.next()
+        Out.println(name)
+    })
+}
+fn given_a_source()
+    needs Names, Source, Out
+{
+    Names.each(|name| {
+        _ = Source.next()
+        Out.println(name)
+    })
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Names = Kept { all: ["one".to_string(), "two".to_string()] }
+    let swap = || Names.swap()
+    Names.each(|name| {
+        twice(swap)
+        Out.println(name)
+    })
+    var plain = swapping()
+    Names.each(|name| {
+        _ = plain.next()
+        Out.println(name)
+    })
+    var mapped = (0..8i64).iter().map(|i| {
+        Names.swap()
+        i
+    })
+    Names.each(|name| {
+        step(mut mapped)
+        Out.println(name)
+    })
+    var held = Steps { of: swapping() }
+    Names.each(|name| {
+        held.step()
+        Out.println(name)
+    })
+    let named = mut held
+    Names.each(|name| {
+        named.step()
+        Out.println(name)
+    })
+    var hidden: any Step = Steps { of: swapping() }
+    Names.each(|name| {
+        hidden.step()
+        Out.println(name)
+    })
+    var inside = swapping()
+    let next = || inside.next()
+    Names.each(|name| {
+        _ = next()
+        Out.println(name)
+    })
+    var given = swapping()
+    Names.fill(mut given)
+}

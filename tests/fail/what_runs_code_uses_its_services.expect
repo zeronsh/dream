@@ -1,0 +1,113 @@
+error[E0515]: `of` may use `Names`, one of whose methods is still running
+  --> tests/fail/what_runs_code_uses_its_services.dream:55:13
+   |
+55 |         _ = of.next()
+   |             ^^
+   = collect the results of `Names` first, and call `of` after that
+
+error[E0515]: `of` may use `Names`, one of whose methods is still running
+  --> tests/fail/what_runs_code_uses_its_services.dream:63:9
+   |
+63 |         of.step()
+   |         ^^
+   = collect the results of `Names` first, and call `of` after that
+
+error[E0515]: `of` may use `Names`, one of whose methods is still running
+  --> tests/fail/what_runs_code_uses_its_services.dream:71:9
+   |
+71 |         of.step()
+   |         ^^
+   = collect the results of `Names` first, and call `of` after that
+
+error[E0515]: `f` may use `Names`, one of whose methods is still running
+  --> tests/fail/what_runs_code_uses_its_services.dream:79:15
+   |
+79 |         twice(f)
+   |               ^
+   = collect the results of `Names` first, and call `f` after that
+
+error[E0515]: `g` may use `Names`, one of whose methods is still running
+  --> tests/fail/what_runs_code_uses_its_services.dream:88:9
+   |
+88 |         g()
+   |         ^
+   = collect the results of `Names` first, and call `g` after that
+
+error[E0515]: `g` may use `Names`, one of whose methods is still running
+  --> tests/fail/what_runs_code_uses_its_services.dream:92:15
+   |
+92 |         twice(g)
+   |               ^
+   = collect the results of `Names` first, and call `g` after that
+
+error[E0515]: `of` may use `Names`, one of whose methods is still running
+   --> tests/fail/what_runs_code_uses_its_services.dream:101:13
+    |
+101 |         _ = of.next()
+    |             ^^
+    = collect the results of `Names` first, and call `of` after that
+
+error[E0515]: `Source` may use `Names`, one of whose methods is still running
+   --> tests/fail/what_runs_code_uses_its_services.dream:109:13
+    |
+109 |         _ = Source.next()
+    |             ^^^^^^^^^^^^^
+    = the handler of `Names` could change under the running method: collect what is needed first, and use `Source` after the call
+
+error[E0515]: `Names` is used again while one of its own methods is still running
+   --> tests/fail/what_runs_code_uses_its_services.dream:120:15
+    |
+120 |         twice(swap)
+    |               ^^^^
+    = the handler of `Names` could change under the running method: collect what is needed first, and use `Names` after the call
+
+error[E0515]: `Names` is used again while one of its own methods is still running
+   --> tests/fail/what_runs_code_uses_its_services.dream:125:13
+    |
+125 |         _ = plain.next()
+    |             ^^^^^
+    = the handler of `Names` could change under the running method: collect what is needed first, and use `Names` after the call
+
+error[E0515]: `Names` is used again while one of its own methods is still running
+   --> tests/fail/what_runs_code_uses_its_services.dream:133:18
+    |
+133 |         step(mut mapped)
+    |                  ^^^^^^
+    = the handler of `Names` could change under the running method: collect what is needed first, and use `Names` after the call
+
+error[E0515]: `Names` is used again while one of its own methods is still running
+   --> tests/fail/what_runs_code_uses_its_services.dream:138:9
+    |
+138 |         held.step()
+    |         ^^^^
+    = the handler of `Names` could change under the running method: collect what is needed first, and use `Names` after the call
+
+error[E0515]: `Names` is used again while one of its own methods is still running
+   --> tests/fail/what_runs_code_uses_its_services.dream:143:9
+    |
+143 |         named.step()
+    |         ^^^^^
+    = the handler of `Names` could change under the running method: collect what is needed first, and use `Names` after the call
+
+error[E0515]: `Names` is used again while one of its own methods is still running
+   --> tests/fail/what_runs_code_uses_its_services.dream:148:9
+    |
+148 |         hidden.step()
+    |         ^^^^^^
+    = the handler of `Names` could change under the running method: collect what is needed first, and use `Names` after the call
+
+error[E0515]: `Names` is used again while one of its own methods is still running
+   --> tests/fail/what_runs_code_uses_its_services.dream:154:13
+    |
+154 |         _ = next()
+    |             ^^^^
+    = the handler of `Names` could change under the running method: collect what is needed first, and use `Names` after the call
+
+error[E0515]: `Names` is used again while one of its own methods is still running
+   --> tests/fail/what_runs_code_uses_its_services.dream:158:20
+    |
+158 |     Names.fill(mut given)
+    |                    ^^^^^
+    = the handler of `Names` could change under the running method: collect what is needed first, and use `Names` after the call
+
+16 errors; `dream explain E0515` tells more

@@ -678,6 +678,9 @@ impl<'a> Checker<'a> {
         self.access(pl, Access::Move, span);
         self.moves.push(span);
         let i = pl.root as usize;
+        if self.runs.last().is_some_and(|r| self.s.state.born[i] <= r.born) {
+            self.runs_within(val, ty, pl.expr);
+        }
         let mut c = self.s.state.cells[i];
         if c.started && self.reach && self.holds_iterator(ty) && !self.can_move_running(ty) {
             self.report_started(pl, span);
