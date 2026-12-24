@@ -189,31 +189,52 @@ impl Gen<'_> {
         r
     }
 
+    fn steps(&mut self, step: &Poly, ty: Type, lanes: u32, turns: i64) -> Value {
+        if let Some(d) = step.as_const() {
+            return self.splat_const(ty, lanes, d.wrapping_mul(turns));
+        }
+        let by = self.hoisted(|g| {
+            g.emit(|e| {
+                let by = emit_int(e, step);
+                let by = e.bini(BinOp::Mul, by, turns);
+                e.cast(CastOp::Trunc, ty, by)
+            })
+        });
+        self.splat(by, lanes)
+    }
+
     pub(super) fn vector_iv(&mut self, v: Value, ty: Type) -> Parts {
         if let Some(p) = self.ivs.get(&(v, ty)) {
             return p.clone();
         }
         let (_, step) = self.p.polys[&v];
-        let step = step.as_const().unwrap();
         let (count, lanes) = self.split(ty.scalar_bytes());
-        let (first, each) = if self.p.mirrored { (step.wrapping_mul(self.p.vf as i64 - 1), step.wrapping_neg()) } else { (0, step) };
+        let whole = self.p.vf as i64;
+        let (first, each): (i64, i64) = if self.p.mirrored { (whole - 1, -1) } else { (0, 1) };
         let Def::Param(b, k) = self.f.values[v].def else { unreachable!() };
         let init = edge_args(self.f, self.p.shape.pre, b)[k as usize];
         let start = self.hoisted(|g| {
             let init = if g.f.ty(init) == ty { init } else { g.ins(Inst::Cast(CastOp::Trunc, ty, init)) };
             let s = g.splat(init, lanes);
-            let c = g.emit(|e| e.vconst(ty.vec(lanes), widen::steps_bytes(ty, lanes, first, each)));
+            let c = match step.as_const() {
+                Some(d) => g.emit(|e| e.vconst(ty.vec(lanes), widen::steps_bytes(ty, lanes, first.wrapping_mul(d), each.wrapping_mul(d)))),
+                None => {
+                    let by = g.steps(&step, ty, lanes, 1);
+                    let turns = g.emit(|e| e.vconst(ty.vec(lanes), widen::steps_bytes(ty, lanes, first, each)));
+                    g.ins(Inst::Bin(BinOp::Mul, by, turns))
+                }
+            };
             g.ins(Inst::Bin(BinOp::Add, s, c))
         });
         let phi = self.phi(ty.vec(lanes), start);
         let mut parts = vec![phi];
         let was = std::mem::replace(&mut self.in_pre, false);
         for j in 1..count {
-            let c = self.splat_const(ty, lanes, each.wrapping_mul((j * lanes) as i64));
+            let c = self.steps(&step, ty, lanes, each * (j * lanes) as i64);
             let x = self.ins(Inst::Bin(BinOp::Add, phi, c));
             parts.push(x);
         }
-        let c = self.splat_const(ty, lanes, step.wrapping_mul(self.p.vf as i64));
+        let c = self.steps(&step, ty, lanes, whole);
         let next = self.ins(Inst::Bin(BinOp::Add, phi, c));
         self.in_pre = was;
         self.set_next(phi, next);

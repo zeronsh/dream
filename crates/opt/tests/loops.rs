@@ -639,3 +639,22 @@ b2:
         assert_eq!(words, whole, "{readable} bytes are readable:\n{}", print::function(Some(&m), "f", &f));
     }
 }
+
+#[test]
+fn a_place_that_moves_by_a_rate_is_checked_once_before_the_loop() {
+    use dream_ir::{Inst, Term};
+    let m = parse::parse_module(include_str!("loops/fixed.ir")).unwrap();
+    for cpu in ["x86-64-v3", "znver5"] {
+        for id in m.bodies.ids() {
+            let name = &m.decls[id].name;
+            let mut f = m.bodies[id].clone().unwrap();
+            dream_opt::loops::optimize_for(&mut f, &m, Cpu::named(cpu).unwrap());
+            f.compact();
+            let shown = || print::function(Some(&m), name, &f);
+            let vectors = f.insts.iter().any(|i| matches!(i.op, Inst::Store(..)) && f.values.iter().any(|v| v.ty.is_vector()));
+            let quick = f.blocks.iter().filter(|b| !b.cold && matches!(b.term, Term::Br { .. })).any(|b| b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Load(..))) && !b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Check(..))));
+            assert!(quick, "@{name} for {cpu}:\n{}", shown());
+            assert!(vectors || cpu == "x86-64-v3", "@{name} for {cpu}:\n{}", shown());
+        }
+    }
+}

@@ -4,6 +4,7 @@ pub mod canon;
 pub mod carry;
 pub mod checks;
 pub mod edit;
+mod fixed;
 pub mod fits;
 pub mod forms;
 pub mod ivs;
@@ -132,6 +133,7 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
         }
     }
     c |= forms::run(f, k, m);
+    c |= fixed::run(f, k);
     c |= unswitch::run(f, k);
     if cpu.has_vectors() {
         c |= records::chunk(f, k, m, cpu);

@@ -1580,7 +1580,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                 let poly = self.s.poly(v);
                 if let Some((rest, step)) = poly.split_iter(self.l)
                     && self.s.n.invariant(self.l, &rest)
-                    && step.as_const().is_some()
+                    && (step.as_const().is_some() || ty == Type::I64 && self.s.n.invariant(self.l, &step))
                 {
                     if matches!(f.values[v].def, Def::Param(b, _) if b == p.shape.header) {
                         p.polys.insert(v, (rest, step));
