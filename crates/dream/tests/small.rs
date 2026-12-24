@@ -68,8 +68,12 @@ fn a_released_program_does_not_say_where_it_was_made() {
     assert!(tested.exit != 0 && said.contains("shown.dream:10") && !said.contains("the-folder-of-a-person"), "{said}");
 }
 
+fn word(program: &[u8], at: u64, n: usize) -> u64 {
+    program[at as usize..][..n].iter().rev().fold(0, |v, b| v << 8 | *b as u64)
+}
+
 fn code_and_padding(program: &[u8]) -> (u64, u64) {
-    let word = |at: u64, n: usize| program[at as usize..][..n].iter().rev().fold(0, |v, b| v << 8 | *b as u64);
+    let word = |at, n| word(program, at, n);
     let sections: Vec<[u64; 4]> = (0..word(60, 2)).map(|i| word(40, 8) + 64 * i).map(|s| [word(s + 4, 4), word(s + 8, 8), word(s + 24, 8), word(s + 32, 8)]).collect();
     let code = sections.iter().filter(|s| s[0] == 1 && s[1] & 4 != 0).map(|s| s[3]).sum();
     let symbols = sections.iter().find(|s| s[0] == 2).expect("the program has names");
@@ -90,6 +94,34 @@ fn nothing_lies_between_the_functions_of_a_program_made_for_size() {
         };
         let ((fast, _), (small, padding)) = (built("-O"), built("--small"));
         assert!(small < fast && padding * 200 < small, "{target}: {padding} of {small} bytes are padding");
+    }
+}
+
+fn code_of(program: &[u8], function: &str) -> Vec<u8> {
+    let word = |at, n| word(program, at, n);
+    let section = |i: u64| word(40, 8) + 64 * i;
+    let symbols = (0..word(60, 2)).map(section).find(|s| word(s + 4, 4) == 2).expect("the program has names");
+    let names = word(section(word(symbols + 40, 4)) + 24, 8);
+    let is_it = |s: &u64| program[(names + word(*s, 4)) as usize..].strip_prefix(function.as_bytes()).is_some_and(|rest| rest[0] == 0 || rest[0] == b'.');
+    let found = (0..word(symbols + 32, 8) / 24).map(|i| word(symbols + 24, 8) + 24 * i).find(is_it).unwrap_or_else(|| panic!("the program has {function}"));
+    let within = section(word(found + 6, 2));
+    let start = word(found + 8, 8) - word(within + 16, 8) + word(within + 24, 8);
+    program[start as usize..][..word(found + 16, 8) as usize].to_vec()
+}
+
+#[test]
+fn every_way_of_a_handler_has_its_own_jump_to_the_next() {
+    for how in ["-O", "--small"] {
+        let output = scratch().join(format!("two-ways{how}"));
+        let built = compiler(&["build", how, "--no-cache", "--target=x86_64-linux", "tests/run/handlers_with_two_ways.dream", "-o", output.to_str().unwrap()]);
+        assert_eq!(built.exit, 0, "{}", built.stderr);
+        let program = std::fs::read(&output).unwrap();
+        _ = std::fs::remove_file(&output);
+        for handler in ["add", "sub", "mul", "least"] {
+            let code = code_of(&program, &format!("handlers_with_two_ways.{handler}"));
+            let jumps = code.windows(2).filter(|w| w[0] == 0xff && w[1] >> 3 & 7 == 4).count();
+            assert_eq!(jumps, 2, "{how}: {handler} goes on by {jumps} jumps of its own\n{code:02x?}");
+        }
     }
 }
 

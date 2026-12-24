@@ -1,0 +1,102 @@
+use std.cpu.likely
+
+struct Word { bits: u64, kind: u8 }
+
+struct Vm { code: [u8; 64], regs: [Word; 8], slow: u32 }
+
+type Op = static fn(mut Vm, usize, Word) -> Word like halt
+
+const WHOLE: u8 = 0
+const REAL: u8 = 1
+const OPS: [Op; 8] = [halt, add, sub, mul, least, add, sub, mul]
+
+fn halt(mut _vm: Vm, _at: usize, acc: Word) -> Word { acc }
+
+fn whole(x: i64) -> Word { Word { bits: x as u64, kind: WHOLE } }
+
+fn real(x: f64) -> Word { Word { bits: x.to_bits(), kind: REAL } }
+
+fn next_of(vm: Vm, at: usize) -> Op { OPS[(vm.code[(at +% 1) & 63] & 7) as usize] }
+
+@noinline
+fn mixed(mut vm: Vm, at: usize, acc: Word) -> Word {
+    vm.slow +%= 1
+    let x = if acc.kind == REAL { f64.from_bits(acc.bits) } else { acc.bits as i64 as f64 }
+    become next_of(vm, at)(mut vm, at +% 1, real(x + 0.5))
+}
+
+fn add(mut vm: Vm, at: usize, acc: Word) -> Word {
+    let by = vm.regs[at & 7]
+    let kinds = acc.kind << 4 | by.kind
+    if likely(kinds == 0) {
+        let (x, y) = (acc.bits as i64, by.bits as i64)
+        let made = whole(x +% y)
+        become next_of(vm, at)(mut vm, at +% 1, made)
+    }
+    if likely(kinds == 0x11) {
+        let (x, y) = (f64.from_bits(acc.bits), f64.from_bits(by.bits))
+        let made = real(x + y)
+        become next_of(vm, at)(mut vm, at +% 1, made)
+    }
+    become mixed(mut vm, at, acc)
+}
+
+fn sub(mut vm: Vm, at: usize, acc: Word) -> Word {
+    let by = vm.regs[at & 7]
+    let kinds = acc.kind << 4 | by.kind
+    if likely(kinds == 0) {
+        let (x, y) = (acc.bits as i64, by.bits as i64)
+        let made = whole(x -% y)
+        become next_of(vm, at)(mut vm, at +% 1, made)
+    }
+    if likely(kinds == 0x11) {
+        let (x, y) = (f64.from_bits(acc.bits), f64.from_bits(by.bits))
+        let made = real(x - y)
+        become next_of(vm, at)(mut vm, at +% 1, made)
+    }
+    become mixed(mut vm, at, acc)
+}
+
+fn mul(mut vm: Vm, at: usize, acc: Word) -> Word {
+    let by = vm.regs[at & 7]
+    let kinds = acc.kind << 4 | by.kind
+    if likely(kinds == 0) {
+        let (x, y) = (acc.bits as i64, by.bits as i64)
+        let made = whole(x *% y)
+        become next_of(vm, at)(mut vm, at +% 1, made)
+    }
+    if likely(kinds == 0x11) {
+        let (x, y) = (f64.from_bits(acc.bits), f64.from_bits(by.bits))
+        let made = real(x * y)
+        become next_of(vm, at)(mut vm, at +% 1, made)
+    }
+    become mixed(mut vm, at, acc)
+}
+
+fn least(mut vm: Vm, at: usize, acc: Word) -> Word {
+    let by = vm.regs[at & 7]
+    let kinds = acc.kind << 4 | by.kind
+    if likely(kinds == 0) {
+        let (x, y) = (acc.bits as i64, by.bits as i64)
+        let made = whole(if x < y { x } else { y })
+        become next_of(vm, at)(mut vm, at +% 1, made)
+    }
+    if likely(kinds == 0x11) {
+        let (x, y) = (f64.from_bits(acc.bits), f64.from_bits(by.bits))
+        let made = real(if x < y { x } else { y })
+        become next_of(vm, at)(mut vm, at +% 1, made)
+    }
+    become mixed(mut vm, at, acc)
+}
+
+fn main(args: [str])
+    needs Out
+{
+    var vm = Vm { code: [1; 64], regs: [real(1.5); 8], slow: 0 }
+    for i in 0..64 { vm.code[i] = (1 + (i * 5 + args.len) % 7) as u8 }
+    vm.code[40] = 0
+    let floats = add(mut vm, 0, real(2.0))
+    vm.regs = [whole(3); 8]
+    let ints = add(mut vm, 0, whole(4))
+    Out.println("{f64.from_bits(floats.bits)} {ints.bits as i64} {vm.slow}")
+}

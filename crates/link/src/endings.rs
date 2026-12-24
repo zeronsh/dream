@@ -4,7 +4,7 @@ use crate::{LinkError, Program};
 use dream_base::par::par_map;
 use dream_base::{FxHashMap, Hash128, Span, StableHasher};
 use dream_ir::{FuncId, Sym};
-use dream_obj::{Code, End, Endings, Reloc, RelocKind, RelocTarget};
+use dream_obj::{Code, End, Endings, Jump, Reloc, RelocKind, RelocTarget};
 
 const NEAR: u32 = 2;
 const FAR: u32 = 5;
@@ -12,7 +12,7 @@ const GAIN: u32 = 2;
 const REACH: u32 = 120;
 const AT_ONCE: usize = 64;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Place {
     function: u32,
     end: u32,
@@ -85,6 +85,11 @@ fn relocs_within(code: &Code, start: u32, end: u32) -> &[Reloc] {
     &code.relocs[first..first + code.relocs[first..].partition_point(|r| r.offset < end)]
 }
 
+fn is_entered(endings: &Endings, at: u32) -> bool {
+    let first = endings.jumps.partition_point(|j| j.target < at);
+    endings.jumps[first..].iter().take_while(|j| j.target == at).any(|j| !j.is_wide)
+}
+
 fn joined_within(function: u32, code: &Code, endings: &Endings, order: &Order) -> (Vec<Ending>, Vec<Cut>) {
     let mut kept: Vec<Ending> = vec![];
     let mut cuts = vec![];
@@ -98,7 +103,7 @@ fn joined_within(function: u32, code: &Code, endings: &Endings, order: &Order) -
         };
         let best = kept.iter().enumerate().map(|(i, k)| (shared(k), std::cmp::Reverse(i))).max();
         match best {
-            Some(((gain, n, size), std::cmp::Reverse(i))) if gain >= GAIN => {
+            Some(((gain, n, size), std::cmp::Reverse(i))) if gain >= GAIN && !is_entered(endings, e.at - bytes_of(&steps, n)) => {
                 cuts.push(Cut { start: e.at - bytes_of(&steps, n), end: e.at, size, to: kept[i].place });
                 kept[i].steps.truncate(n);
             }
@@ -161,9 +166,16 @@ fn without(code: &Code, cuts: &[Cut], entry: impl Fn(&Cut) -> u32) -> Code {
         from = c.end;
     }
     bytes.extend(&code.bytes[from as usize..]);
-    relocs.sort_by_key(|r| r.offset);
+    let goes_on = |j: &Jump| j.is_wide && (code.bytes[j.field as usize - 1] == 0xe9 || code.bytes[j.field as usize - 2] == 0x0f && code.bytes[j.field as usize - 1] & 0xf0 == 0x80);
     for j in &endings.jumps {
         let (old, new) = (j.field as usize, moved(j.field) as usize);
+        if let Ok(k) = cuts.binary_search_by_key(&j.target, |c| c.start)
+            && goes_on(j)
+        {
+            bytes[new..new + 4].fill(0);
+            relocs.push(Reloc { offset: new as u32, kind: RelocKind::Pc32, target: RelocTarget::Sym(Sym::Func(FuncId(cuts[k].to.function))), addend: entry(&cuts[k]) as i64 - 4 });
+            continue;
+        }
         let by = (moved(j.target) as i32 - j.target as i32) - (new as i32 - old as i32);
         if j.is_wide {
             let v = i32::from_le_bytes(code.bytes[old..old + 4].try_into().unwrap());
@@ -172,6 +184,7 @@ fn without(code: &Code, cuts: &[Cut], entry: impl Fn(&Cut) -> u32) -> Code {
             bytes[new] = i8::try_from(code.bytes[old] as i8 as i32 + by).expect("jumps only become shorter") as u8;
         }
     }
+    relocs.sort_by_key(|r| r.offset);
     let mut lines: Vec<(u32, Span)> = Vec::with_capacity(code.lines.len());
     for &(p, span) in &code.lines {
         let inside = cuts[..cuts.partition_point(|c| c.start < p)].last().filter(|c| p < c.end);
@@ -214,9 +227,23 @@ pub(crate) fn shared(p: &Program<'_>, pieces: &Pieces, across: bool) -> Result<O
         }
     }
     if across {
-        for (from, bytes, to) in joined_across(kept, &order) {
+        let stays = |f: u32, start: u32| code_of(f).and_then(|c| c.endings.as_deref()).is_some_and(|e| is_entered(e, start));
+        let mut joined = joined_across(kept, &order);
+        joined.retain(|&(from, bytes, _)| !stays(from.function, end_of(from) - bytes));
+        let next: FxHashMap<Place, (u32, Place)> = joined.iter().map(|&(from, bytes, to)| (from, (bytes, to))).collect();
+        let straight = |f: u32, c: Cut| {
+            let (mut bytes, mut to) = (c.end - c.start, c.to);
+            while let Some(&(fewer, beyond)) = next.get(&to).filter(|n| n.0 + FAR + GAIN > bytes) {
+                (bytes, to) = (bytes.min(fewer), beyond);
+            }
+            if to == c.to || stays(f, c.end - bytes) { c } else { Cut { start: c.end - bytes, end: c.end, size: FAR, to } }
+        };
+        for (f, own) in &mut cuts {
+            own.iter_mut().for_each(|c| *c = straight(*f, *c));
+        }
+        for (from, bytes, to) in joined {
             let end = end_of(from);
-            cuts.entry(from.function).or_default().push(Cut { start: end - bytes, end, size: FAR, to });
+            cuts.entry(from.function).or_default().push(straight(from.function, Cut { start: end - bytes, end, size: FAR, to }));
         }
     }
     if cuts.is_empty() {

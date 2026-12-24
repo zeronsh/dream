@@ -1795,7 +1795,9 @@ impl Asm {
             starts.iter().rev().scan(at, |end, start| Some((std::mem::replace(end, *start) - start) as u8)).collect()
         };
         let ends = self.ends.iter().map(|l| self.labels[l.0 as usize]).map(|at| End { at, steps: steps(at) }).collect();
-        Some(Box::new(Endings { jumps: self.jumps.clone(), ends }))
+        let mut jumps = self.jumps.clone();
+        jumps.sort_unstable_by_key(|j| (j.target, j.field));
+        Some(Box::new(Endings { jumps, ends }))
     }
 
     fn plain_from(&self, end: u32) -> u32 {

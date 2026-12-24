@@ -38,6 +38,7 @@ pub struct Emitter<'a, M: Machine> {
     pub at: MBlock,
     pub cpu: &'a Cpu,
     pub small: bool,
+    cold: bool,
     pub spreads: bool,
     pub half: bool,
     pub asm: &'a mut M::Asm,
@@ -78,7 +79,7 @@ pub trait Emit<M: Machine> {
     fn leave(&mut self, _: u32, _: &Node, _: &Layout) {}
 }
 
-pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, asm: &mut M::Asm) -> Code
+pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, cold: bool, asm: &mut M::Asm) -> Code
 where
     for<'a> Emitter<'a, M>: Emit<M>,
 {
@@ -94,6 +95,7 @@ where
         at: MBlock(0),
         cpu,
         small,
+        cold,
         spreads: cpu.spreads_forwards && !small && (f.chained() || lay.nodes.iter().any(|n| matches!(n.term, Terminal::Table) && n.block.is_some_and(|b| fl.depth(b) > 0))),
         half: false,
         asm,
@@ -287,7 +289,7 @@ where
                 self.rest = i + 1..d.insts.end;
                 self.inst(ins);
                 if ins.op.leaves() {
-                    if self.small && ins.op == M::Op::RET || node.freq <= RARE {
+                    if self.cold || ins.op == M::Op::RET && (self.small || node.freq <= RARE) {
                         self.asm.ends_here();
                     }
                 } else if ins.op.is_call() {

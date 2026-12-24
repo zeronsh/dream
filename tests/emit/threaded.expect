@@ -9,7 +9,7 @@ count 2 jmp qword ptr [rbx]
 lacks mov rdx,rdi
 == release asm threaded.less.link
 count 1 sub rsp
-count 1 jmp qword ptr [rbx]
+count 2 jmp qword ptr [rbx]
 count 2 jmp qword ptr [r13
 lacks mov rdx,rdi
 lacks mov r8,rsi

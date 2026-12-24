@@ -117,6 +117,8 @@ fn programs_that_share_their_endings_do_the_same() {
         for across in [false, true] {
             let Some(shared) = crate::endings::shared(&c.program(Target::host()), &pieces, across).unwrap() else { continue };
             saved += size(&c.code) - size(&shared);
+            let begins_with_jump = |r: &Reloc| matches!(r.target, RelocTarget::Sym(Sym::Func(f)) if r.addend > -4 && matches!(shared[f.0 as usize].as_ref().unwrap().bytes[(r.addend + 4) as usize], 0xe9 | 0xeb));
+            assert!(!shared.iter().flatten().flat_map(|c| &c.relocs).any(begins_with_jump), "seed {seed}");
             for (old, new) in c.code.iter().flatten().zip(shared.iter().flatten()) {
                 assert_eq!(old.traps.len(), new.traps.len());
                 assert!(new.traps.iter().all(|t| new.bytes[t.0 as usize..].starts_with(&[0x0f, 0x0b])));
