@@ -78,6 +78,7 @@ impl OsOut {
         while link.load() > 1 && link.load() != base { link = int_to_ptr<usize>(link.load()) }
         link
     }
+    @inline
     fn begin(mut self, base: usize, room: usize) {
         let word = thread_ptr().add(PENDING_WORD)
         write_head(base, word.load(), 0)
@@ -93,12 +94,14 @@ impl OsOut {
         }
         let first = thread_ptr().add(FIRST_BUFFER_WORD)
         if self.buffer == 0 {
-            if first.load() == 0 || len > FIRST_ROOM {
-                return self.begin(map_memory(BUFFER_SIZE), ROOM)
+            let kept = first.load()
+            if kept == 0 || len > FIRST_ROOM {
+                self.begin(map_memory(BUFFER_SIZE), ROOM)
+            } else {
+                first.store(0)
+                self.begin(kept, FIRST_ROOM)
             }
-            let base = first.load()
-            first.store(0)
-            return self.begin(base, FIRST_ROOM)
+            return
         }
         let base = map_memory(BUFFER_SIZE)
         let before = self.buffer - HEAD
