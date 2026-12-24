@@ -71,6 +71,13 @@ impl Settler<'_, '_> {
                 local.insert(i);
             }
         }
+        let mut members: FxHashSet<ItemId> = Default::default();
+        for it in &ast.items.raw[from.items..] {
+            if let ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } = it.kind {
+                members.extend(&ast.item_lists[items]);
+            }
+        }
+        let mut made: FxHashSet<Symbol> = Default::default();
         let mut plain: FxHashSet<Symbol> = Default::default();
         let mut quotes = false;
         for p in &ast.pats.raw[from.pats..] {
@@ -103,6 +110,9 @@ impl Settler<'_, '_> {
                 self.bind(it.name.sym);
             } else {
                 plain.insert(it.name.sym);
+                if matches!(it.kind, ItemKind::Fn(_)) && !members.contains(&ItemId(i as u32)) {
+                    made.insert(it.name.sym);
+                }
             }
         }
         plain.extend(ast.generic_params.raw[from.generic_params..].iter().map(|g| g.name.sym));
@@ -120,7 +130,11 @@ impl Settler<'_, '_> {
                 continue;
             }
             if self.names.bound.contains(&name.sym) {
-                self.outside(name.sym);
+                if made.contains(&name.sym) {
+                    self.made_here(name.sym);
+                } else {
+                    self.outside(name.sym);
+                }
                 continue;
             }
             let settled = if plain.contains(&name.sym) {
@@ -143,12 +157,6 @@ impl Settler<'_, '_> {
             self.settle_quotes(ast, from);
         }
 
-        let mut members: FxHashSet<ItemId> = Default::default();
-        for it in &ast.items.raw[from.items..] {
-            if let ItemKind::Impl { items, .. } | ItemKind::Trait { items, .. } = it.kind {
-                members.extend(&ast.item_lists[items]);
-            }
-        }
         let marks = self.marks;
         let bound = &self.names.bound;
         let bare = |n: &mut Ident| {
@@ -162,7 +170,9 @@ impl Settler<'_, '_> {
             }
         };
         ast.items.raw.iter_mut().enumerate().skip(from.items).for_each(|(i, x)| {
-            if members.contains(&ItemId(i as u32)) { bare(&mut x.name) } else { kept(&mut x.name) }
+            let id = ItemId(i as u32);
+            let is_seen = members.contains(&id) || matches!(x.kind, ItemKind::Fn(_)) && !local.contains(&id);
+            if is_seen { bare(&mut x.name) } else { kept(&mut x.name) }
             if let ItemKind::Use(u) = &mut x.kind {
                 bare(&mut u.alias);
             }
@@ -211,6 +221,13 @@ impl Settler<'_, '_> {
     fn bind(&mut self, s: Symbol) {
         if self.marks.has(s) {
             self.names.bound.insert(s);
+        }
+    }
+    fn made_here(&mut self, name: Symbol) {
+        if self.names.asked.insert(name) {
+            let own = Symbol::intern(base_name(name));
+            let path = self.world.module(self.call).path.iter().copied().chain([own]).collect();
+            self.names.imports.insert(name, path);
         }
     }
     fn outside(&mut self, name: Symbol) {

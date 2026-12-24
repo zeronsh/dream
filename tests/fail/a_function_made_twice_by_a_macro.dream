@@ -1,0 +1,20 @@
+fn size() -> i64 { 7 }
+
+macro parts(input: Tokens) -> Code {
+    quote {
+        fn size() -> i64 { 1 }
+        fn d() -> i64 {
+            let size = 5
+            size
+        }
+        fn e() -> i64 { size() + d() }
+    }
+}
+
+parts! {}
+
+fn main()
+    needs Out
+{
+    Out.println("{e()} {size()}")
+}

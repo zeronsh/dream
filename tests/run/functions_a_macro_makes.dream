@@ -1,0 +1,44 @@
+macro parts(input: Tokens) -> Code {
+    quote {
+        struct Pair { a: i64 }
+        impl Pair {
+            fn made(self) -> i64 {
+                let made = self.a
+                made + 1
+            }
+        }
+        fn many(count: i64) -> i64 {
+            fn made(x: i64) -> i64 { x * 100 }
+            let many = made(count)
+            many
+        }
+        fn both() -> i64 { many(2) + Pair { a: 1 }.made() }
+        pub fn made() -> i64 {
+            let f = made_of
+            f(1)
+        }
+        fn made_of(made_of: i64) -> i64 { made_of + 40 }
+    }
+}
+
+parts! {}
+
+macro sizes(input: Tokens) -> Code {
+    quote {
+        fn size() -> i64 { 1 }
+        fn five() -> i64 {
+            let size = 5
+            size
+        }
+        fn six() -> i64 { size() + five() }
+    }
+}
+
+sizes! {}
+
+fn main()
+    needs Out
+{
+    Out.println("{both()} {many(3)} {made()} {made_of(2)} {Pair { a: 6 }.made()}")
+    Out.println("{size()} {five()} {six()}")
+}

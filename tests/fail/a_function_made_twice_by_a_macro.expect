@@ -1,0 +1,13 @@
+error[E0100]: `size` is defined twice in this module
+  --> tests/fail/a_function_made_twice_by_a_macro.dream:14:1
+   |
+ 1 | fn size() -> i64 { 7 }
+   |    ---- first defined here
+...
+14 | parts! {}
+   | ^^^^^^^^^
+   = in the code made by `parts!` (tests/fail/a_function_made_twice_by_a_macro.dream:5:12):
+   |     fn size() -> i64 { 1 }
+   |        ^^^^
+
+1 error; `dream explain E0100` tells more
