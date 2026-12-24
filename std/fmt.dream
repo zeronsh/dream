@@ -456,8 +456,11 @@ fn hex_pair(x: u64, step: u16) -> u16 {
 }
 
 @inline
-fn write_hex(mut out: Fmt, x: u64, least: usize, step: u16) {
+fn write_hex(mut out: Fmt, x: u64, least: usize, step: u16)
+    requires least <= 65535
+{
     let count = max(least, (67 - (x | 1).leading_zeros() as usize) / 4)
+    if count > STEP { out.reach(count) }
     let to = out.tail()
     if count == 2 {
         loose_cast<u8, u16>(to).store(hex_pair(x, step))
