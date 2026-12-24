@@ -323,6 +323,14 @@ pub fn write(fd: usize, at: usize, len: usize) -> isize {
     }
 }
 
+pub fn read_what_is_there(fd: usize, at: usize, len: usize) -> Option<isize> {
+    const NEVER_WAITS: usize = 8
+    if on_bsd() || on_windows() || on_wasm() { return None }
+    let place = [at, len]
+    let n = linux(327, fd, slice_ptr(place).address(), 1, NO_FILE, NO_FILE, NEVER_WAITS)
+    if n == UNKNOWN_CALL || n == NOT_SUPPORTED { None } else { Some(n) }
+}
+
 pub fn write_quietly(fd: usize, at: usize, len: usize) -> isize {
     quietly(|| write(fd, at, len))
 }

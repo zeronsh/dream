@@ -714,18 +714,6 @@ impl Held {
     }
 }
 
-fn drain(fd: usize, mut into: Vec<u8>) -> bool
-    needs Alloc
-{
-    into.reserve(4096)
-    let n = sys.read(fd, into.spare().address(), into.capacity() - into.len)
-    if n > 0 {
-        assert n as usize <= into.capacity() - into.len
-        into.set_len(into.len + n as usize)
-    }
-    n > 0 || n == sys.INTERRUPTED || n == sys.again()
-}
-
 fn close_ends(held: Held) {
     for fd in held.ends { close_file(fd) }
     if held.screen != 0 {
@@ -746,39 +734,87 @@ impl Exchange {
         fails IoError
     {
         if on_windows() { return self.run_on_windows(input, mut out, mut err)? }
-        for fd in [self.input, self.out, self.err] { sys.never_block(fd, 0) }
+        const ALWAYS_FITS: usize = 4096
+        const NOBODY: u64 = 0xffff_ffff
         var writing = true
         defer if writing { sys.close(self.input) }
+        if input.len > ALWAYS_FITS { sys.never_block(self.input, 0) }
         var written = 0usize
+        var takes_more = true
+        var ears = Ears {}
         var open = [true, true]
         loop {
+            if writing && takes_more { written += self.send(input[written..])? }
             if writing && written == input.len {
                 sys.close(self.input)
                 writing = false
             }
             if !writing && !open[0] && !open[1] { return true }
-            let none = 0xffff_ffffu64
+            let is_last = !writing && open[0] != open[1] && self.end == NO_LIMIT && !has_tasks()
+            if is_last && ears.can_wait {
+                if open[0] {
+                    open[0] = ears.hear(self.out, mut out, true)?
+                } else {
+                    open[1] = ears.hear(self.err, mut err, true)?
+                }
+                continue
+            }
             let watched = [
-                if open[0] { self.out as u64 | 1 << 32 } else { none },
-                if open[1] { self.err as u64 | 1 << 32 } else { none },
-                if writing { self.input as u64 | 4 << 32 } else { none }
+                if open[0] { self.out as u64 | 1 << 32 } else { NOBODY },
+                if open[1] { self.err as u64 | 1 << 32 } else { NOBODY },
+                if writing { self.input as u64 | 4 << 32 } else { NOBODY }
             ]
             let left = if self.end == NO_LIMIT { NO_LIMIT } else { self.end -| now() }
             let at = addr_of(watched)
             if wait_for_any(at.address(), 3, left)? == 0 { return false }
             let seen = at.load()
-            if seen[0] >> 48 != 0 { open[0] = drain(self.out, mut out) }
-            if seen[1] >> 48 != 0 { open[1] = drain(self.err, mut err) }
-            if seen[2] >> 48 != 0 {
-                let rest = input[written..]
-                let n = sys.write_quietly(self.input, slice_ptr(rest).address(), rest.len)
-                if n > 0 {
-                    written += n as usize
-                } else if n != sys.INTERRUPTED && n != sys.again() {
-                    written = input.len
+            if seen[0] >> 48 != 0 { open[0] = ears.hear(self.out, mut out, false)? }
+            if seen[1] >> 48 != 0 { open[1] = ears.hear(self.err, mut err, false)? }
+            takes_more = seen[2] >> 48 != 0
+        }
+    }
+    fn send(self, rest: [u8]) -> usize
+        fails IoError
+    {
+        if rest.len == 0 { return 0 }
+        let n = sys.write_quietly(self.input, slice_ptr(rest).address(), rest.len)
+        if n == sys.INTERRUPTED || n == sys.again() { return 0 }
+        if n == BROKEN { return rest.len }
+        min(check(n)?, rest.len)
+    }
+}
+
+struct Ears {
+    can_wait: bool = true
+}
+
+impl Ears {
+    fn hear(mut self, fd: usize, mut into: Vec<u8>, waits: bool) -> bool
+        needs Alloc
+        fails IoError
+    {
+        into.reserve(4096)
+        let (at, room) = (into.spare().address(), into.capacity() - into.len)
+        let at_once = if self.can_wait && !waits {
+            sys.read_what_is_there(fd, at, room)
+        } else {
+            None
+        }
+        let n = match at_once {
+            Some(n) => n
+            None => {
+                if !waits {
+                    sys.never_block(fd, 0)
+                    self.can_wait = false
                 }
+                sys.read(fd, at, room)
             }
         }
+        if n == sys.INTERRUPTED || n == sys.again() { return true }
+        let size = check(n)?
+        assert size <= into.capacity() - into.len
+        into.set_len(into.len + size)
+        size > 0
     }
 }
 
@@ -957,12 +993,20 @@ fn begin_child(
         Of(leader) => sys.GROUP_OF | leader.held.number
     }
     let first = Ends.of(input, 0, is_exchanged)?
-    let second = Ends.of(out, 1, is_exchanged) catch { e => { first.close(); fail e } }
-    let third = Ends.of(err, 2, is_exchanged) catch {
-        e => {
-            first.close()
-            second.close()
-            fail e
+    let second = if input is Nothing && out is Nothing {
+        Ends { theirs: first.theirs }
+    } else {
+        Ends.of(out, 1, is_exchanged) catch { e => { first.close(); fail e } }
+    }
+    let third = if out is Nothing && err is Nothing {
+        Ends { theirs: second.theirs }
+    } else {
+        Ends.of(err, 2, is_exchanged) catch {
+            e => {
+                first.close()
+                second.close()
+                fail e
+            }
         }
     }
     plan.streams = [
@@ -1164,6 +1208,7 @@ impl Proc for OsProc {
         let done = match outcome {
             Ok(true) => {
                 let left = if end == NO_LIMIT { NO_LIMIT } else { end -| now() }
+                if left != NO_LIMIT || has_tasks() { held.watch = watch_child(held.number) as i32 }
                 try await_child(held.number, mut held.watch, left)
             }
             Ok(false) => Ok(None)
@@ -1443,6 +1488,24 @@ test "children with screens beside tasks" {
         }
     )?
     expect ticks == 5
+}
+
+test "an exchange that the system breaks off is told and gives no part" {
+    if on_windows() { return }
+    provide Fs = OsFs {}
+    let folder = Fs.open("/")?
+    defer Fs.close(move folder)
+    let place = folder.fd as usize
+    let broken = open_pipe()?
+    defer sys.close(broken.from)
+    var (out, err): (Vec<u8>, Vec<u8>) = ([], [])
+    let reads = Exchange { input: broken.to, out: place, err: place, end: NO_LIMIT }
+    expect try reads.run([], mut out, mut err) is Err(IsADirectory)
+    let quiet = open_pipe()?
+    defer quiet.close()
+    let (from, copy) = (quiet.from, sys.duplicate_above(quiet.from, 3) as usize)
+    let writes = Exchange { input: copy, out: from, err: from, end: NO_LIMIT }
+    expect try writes.run(b"text", mut out, mut err) is Err(Other(9))
 }
 
 test "a command that does not read its input" {
