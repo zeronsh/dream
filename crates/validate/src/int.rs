@@ -219,7 +219,7 @@ impl Lifter<'_> {
                 && !r.is_vec()
                 && r != Reg::RSP
                 && let [(Piece::Frame(f), 8)] = self.s.gprs[r.0 as usize][..]
-                && self.in_slot(f)
+                && self.slot_near(f).is_some()
             {
                 let p = self.slot_address(f)?;
                 let whole = self.as_ty(p, Type::I64);

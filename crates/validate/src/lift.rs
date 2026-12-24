@@ -1618,7 +1618,7 @@ impl<'a> Lifter<'a> {
                 } else {
                     if let (Loc::Gpr(r), true) = (loc, n < 8)
                         && let [(Piece::Frame(f), 8)] = self.s.gprs[r as usize][..]
-                        && self.in_slot(f)
+                        && self.slot_near(f).is_some()
                     {
                         let v = self.slot_address(f)?;
                         let v = self.as_ty(v, Type::I64);

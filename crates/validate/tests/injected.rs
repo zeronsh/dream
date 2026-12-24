@@ -672,6 +672,15 @@ fn a_shift_without_flags_keeps_them_whatever_stands_above_its_number() {
 }
 
 #[test]
+fn half_of_the_address_where_a_slot_ends_is_known() {
+    let text = "func @f() -> i64 {\n  slot s0 32 align 8\nb0:\n  v0 = slotaddr s0+0\n  v1 = addr v0 + 32\n  v2 = ptrtoint.i64 v1\n  v3 = iconst.i64 63\n  v4 = and v2, v3\n  ret v4\n}\n";
+    let under = |mask: u8| Code { slots: vec![Some(-40)], frame_size: 48, ..leaf(&[0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x44, 0x24, 0x20, 0x83, 0xe0, mask, 0x48, 0x83, 0xc4, 0x28, 0xc3]) };
+    assert_eq!(judged(text, &under(63)), Verdict::Proven);
+    let wrong = judged(text, &under(31));
+    assert!(matches!(wrong, Verdict::Failed(_)), "{wrong:?}");
+}
+
+#[test]
 fn a_division_needs_the_sign_of_its_own_number() {
     let text = "func @f(v0: i64, v1: i64) -> i64 {\nb0:\n  v2 = sdiv v0, v1\n  ret v2\n}\n";
     let right = [0x48, 0x89, 0xf8, 0x48, 0x99, 0x48, 0xf7, 0xfe, 0xc3];
