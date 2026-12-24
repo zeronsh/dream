@@ -22,6 +22,7 @@ address std.alloc.Hole.from by std/alloc.dream
 address std.alloc.Large.at by std/alloc.dream
 address std.alloc.Linked.chunk by std/alloc.dream
 address std.alloc.Linked.link by std/alloc.dream
+address std.alloc.Rest.at by std/alloc.dream
 address std.alloc.Slot.pos by std/alloc.dream
 address std.alloc.Spare.at by std/alloc.dream
 address std.androidscreen.Activity.inside by std/androidscreen.dream
