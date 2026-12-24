@@ -2821,14 +2821,6 @@ pub fn never_block(fd: usize, others: usize) -> isize {
     }
 }
 
-pub fn block_again(fd: usize) -> isize {
-    if on_bsd() {
-        short(c_call("fcntl", fd, 4, 0, 0, 0, 0))
-    } else {
-        linux(72, fd, 4, 2, 0, 0, 0)
-    }
-}
-
 pub fn take_inherited(fd: usize) -> isize {
     const NOT_OPEN: isize = -9
     let flags = if on_bsd() {
