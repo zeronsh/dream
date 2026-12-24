@@ -1,6 +1,7 @@
 use crate::value::AdtId;
 use dream_base::packages::Reach;
 use dream_base::written::ONLY_NAMED;
+use dream_base::par::par_map;
 use dream_ast::*;
 use dream_base::{FxHashMap, FxHashSet, List, SourceMap, Symbol, sym};
 use std::sync::Mutex;
@@ -83,6 +84,12 @@ impl Layer {
     }
 }
 
+struct ImplIn {
+    head: Head,
+    item: ItemRef,
+    members: Vec<(Symbol, ItemRef)>,
+}
+
 pub struct World<'a> {
     pub asts: &'a [Sheet],
     pub sm: &'a SourceMap,
@@ -136,11 +143,19 @@ impl<'a> World<'a> {
         if w.adt_count() == 0 {
             w.add_builtin_adts();
         }
-        let files = old.files() as u32..asts.len() as u32;
-        files.clone().for_each(|f| w.add_module(f));
+        let files: Vec<u32> = (old.files() as u32..asts.len() as u32).collect();
+        let found = par_map(files.len(), 8, |i| w.module_in(files[i], &w.root_of(files[i])));
+        w.new.modules.reserve(found.len());
+        w.new.by_name.reserve(found.len());
+        w.new.adt_of.reserve(found.iter().map(|f| f.1.len()).sum());
+        files.iter().zip(found).for_each(|(f, found)| w.add_module(*f, found));
         w.new.prelude = w.module_named("std.prelude");
-        w.new.heads = if files.start == 0 { Heads::new(&w) } else { old.heads };
-        files.for_each(|f| w.add_impls(f));
+        w.new.heads = if old.files() == 0 { Heads::new(&w) } else { old.heads };
+        let found = par_map(files.len(), 8, |i| w.impls_in(&w.root_of(files[i])));
+        let members = found.iter().flatten().map(|i| i.members.len()).sum();
+        w.new.impl_of.reserve(members);
+        w.new.methods.reserve(members / 2);
+        found.into_iter().for_each(|f| w.add_impls(f));
         w
     }
     pub fn of_pieces(asts: &'a [Sheet], sm: &'a SourceMap, old: &'a Layer, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> World<'a> {
@@ -148,7 +163,8 @@ impl<'a> World<'a> {
         let first = old.files() as u32;
         let refs = |root: &[(u32, ItemId)]| -> Vec<ItemRef> { root.iter().map(|(file, item)| ItemRef { file: *file, item: *item }).collect() };
         for (i, root) in roots.iter().enumerate() {
-            w.add_module_of(first + i as u32, &refs(root));
+            let found = w.module_in(first + i as u32, &refs(root));
+            w.add_module(first + i as u32, found);
         }
         for of in pieces {
             let same = w.new.modules[*of].clone();
@@ -157,7 +173,8 @@ impl<'a> World<'a> {
         w.new.prelude = w.module_named("std.prelude");
         w.new.heads = old.heads;
         for root in roots {
-            w.add_impls_of(&refs(root));
+            let found = w.impls_in(&refs(root));
+            w.add_impls(found);
         }
         w
     }
@@ -270,13 +287,20 @@ impl<'a> World<'a> {
         self.new.prelude
     }
 
-    fn add_module(&mut self, file: u32) {
-        let root: Vec<ItemRef> = self.asts[file as usize].root.iter().map(|i| ItemRef { file, item: *i }).collect();
-        self.add_module_of(file, &root);
+    fn root_of(&self, file: u32) -> Vec<ItemRef> {
+        self.asts[file as usize].root.iter().map(|i| ItemRef { file, item: *i }).collect()
     }
-    fn add_module_of(&mut self, file: u32, root: &[ItemRef]) {
+    fn add_module(&mut self, file: u32, (module, adts): (Module, Vec<(ItemRef, Adt)>)) {
+        let in_std = module.name.starts_with("std.");
+        adts.into_iter().for_each(|(r, adt)| self.add_adt(r, adt, in_std));
+        if self.module_named(&module.name).is_none() {
+            self.new.by_name.insert(module.name.clone(), ModId(file));
+        }
+        self.new.modules.push(module);
+    }
+    fn module_in(&self, file: u32, root: &[ItemRef]) -> (Module, Vec<(ItemRef, Adt)>) {
         let ast = &self.asts[file as usize];
-        let id = ModId(file);
+        let mut adts = vec![];
         let name = match ast.file.0 {
             f if (f.0 as usize) < self.sm.files.len() => self.sm.file(f).module.clone(),
             _ => format!("module{file}"),
@@ -302,17 +326,14 @@ impl<'a> World<'a> {
                     m.items.entry(it.name.sym).or_insert(r);
                 }
             }
-            self.add_adt(id, r, name.starts_with("std."));
+            adts.extend(self.adt_in(ModId(file), r).map(|a| (r, a)));
         }
         if !self.sm.packages.is_alone() {
             m.uses.iter_mut().filter(|(alias, _)| !alias.as_str().contains('#')).for_each(|(_, path)| path[0] = self.reached(&name, path[0]));
         }
-        if self.module_named(&name).is_none() {
-            self.new.by_name.insert(name, id);
-        }
-        self.new.modules.push(m);
+        (m, adts)
     }
-    fn add_adt(&mut self, module: ModId, r: ItemRef, in_std: bool) {
+    fn adt_in(&self, module: ModId, r: ItemRef) -> Option<Adt> {
         let ast = self.ast(r);
         let it = self.item(r);
         let names = |fs: List<FieldDecl>| ast.fields[fs].iter().map(|f| f.name.sym).collect();
@@ -322,9 +343,11 @@ impl<'a> World<'a> {
                 (false, vec![VariantShapeInfo { name: it.name.sym, fields, names: names(fields), shape }])
             }
             ItemKind::Enum { variants, .. } => (true, ast.variants[variants].iter().map(|v| VariantShapeInfo { name: v.name.sym, fields: v.fields, names: names(v.fields), shape: v.shape }).collect()),
-            _ => return,
+            _ => return None,
         };
-        let adt = Adt { name: it.name.sym, module, item: Some(r), is_enum, variants };
+        Some(Adt { name: it.name.sym, module, item: Some(r), is_enum, variants })
+    }
+    fn add_adt(&mut self, r: ItemRef, adt: Adt, in_std: bool) {
         let name = adt.name;
         let known = if in_std && self.old.adts.is_empty() { self.new.adts[..BUILTIN_ADTS.len()].iter().position(|a| a.name == name) } else { None };
         let id = match known {
@@ -343,24 +366,25 @@ impl<'a> World<'a> {
         }
     }
 
-    fn add_impls(&mut self, file: u32) {
-        let root: Vec<ItemRef> = self.asts[file as usize].root.iter().map(|i| ItemRef { file, item: *i }).collect();
-        self.add_impls_of(&root);
-    }
-    fn add_impls_of(&mut self, root: &[ItemRef]) {
-        for &r in root {
-            let (ast, m, file) = (&self.asts[r.file as usize], ModId(r.file), r.file);
-            let ItemKind::Impl { generics, ty, items, .. } = ast.items[r.item].kind else { continue };
-            let Some(head) = self.head(ast, m, &generics, ty) else { continue };
-            let old = self.old;
-            self.new.impls.entry(head).or_insert_with(|| old.impls.get(&head).cloned().unwrap_or_default()).push(r);
-            for &f in &ast.item_lists[items] {
-                let fr = ItemRef { file, item: f };
-                let key = (head, ast.items[f].name.sym);
-                self.new.methods.entry(key).or_insert_with(|| old.methods.get(&key).cloned().unwrap_or_default()).push(fr);
-                self.new.impl_of.insert(fr, r);
+    fn add_impls(&mut self, found: Vec<ImplIn>) {
+        let old = self.old;
+        for ImplIn { head, item, members } in found {
+            self.new.impls.entry(head).or_insert_with(|| old.impls.get(&head).cloned().unwrap_or_default()).push(item);
+            for (name, member) in members {
+                let key = (head, name);
+                self.new.methods.entry(key).or_insert_with(|| old.methods.get(&key).cloned().unwrap_or_default()).push(member);
+                self.new.impl_of.insert(member, item);
             }
         }
+    }
+    fn impls_in(&self, root: &[ItemRef]) -> Vec<ImplIn> {
+        let found = |r: &ItemRef| {
+            let ast = &self.asts[r.file as usize];
+            let ItemKind::Impl { generics, ty, items, .. } = ast.items[r.item].kind else { return None };
+            let head = self.head(ast, ModId(r.file), &generics, ty)?;
+            Some(ImplIn { head, item: *r, members: ast.item_lists[items].iter().map(|f| (ast.items[*f].name.sym, ItemRef { file: r.file, item: *f })).collect() })
+        };
+        root.iter().filter_map(found).collect()
     }
     pub fn head(&self, ast: &Ast, m: ModId, generics: &Generics, ty: TyId) -> Option<Head> {
         Some(match ast.tys[ty].kind {

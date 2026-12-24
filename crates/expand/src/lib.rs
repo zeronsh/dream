@@ -15,10 +15,10 @@ mod value;
 mod world;
 
 pub use apply::{called, snake};
-use apply::{Batch, FileState, Outcome};
+use apply::{Batch, FileState, Outcome, Prepared};
 use dream_ast::{ItemId, Sheet, Token};
 use dream_base::source::MADE;
-use dream_base::par::par_map_large;
+use dream_base::par::{par_convert, par_map, par_map_large};
 use dream_base::{Diag, FileId, FxHashSet, SourceMap, Span, Symbol};
 use eval::Evaluator;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -80,7 +80,7 @@ impl Known {
 
 pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Options) -> Expanded {
     let mut out = Expanded::default();
-    let mut work: Vec<FileState> = (known.0.files()..asts.len()).filter(|i| !asts[*i].sites.is_empty()).map(|i| FileState::first(i as u32, &asts[i])).filter(|s| !s.sites.is_empty()).collect();
+    let mut work: Vec<FileState> = first_states(asts, known.0.files());
     let mut asleep: Vec<FileState> = vec![];
     let mut may_be_made = false;
     let mut depth = 0;
@@ -112,19 +112,19 @@ pub fn expand_with(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, o: Opt
             world.is_settled = settled;
             work.iter_mut().for_each(|s| s.prepare(&world));
             asleep.extend(work.extract_if(.., |s| s.sites.is_empty()));
-            let results = on_workers(&world, work, depth, &o);
+            let results = on_workers(&world, work, &o);
             out.missed.extend(world.missed());
             out.looked_into.extend(world.looked_into().into_iter().map(|r| (r.file, r.item)));
             results
         };
         work = vec![];
+        let results = results.map(|prepared| attach_all(asts, prepared, depth, &o));
         let Some(results) = results else {
             out.diags.push(Diag::error("E0313", at, format!("macros make more than {MAX_TOKENS} tokens of code")).note("each expansion makes more macro calls, or the code of one is very large"));
             break;
         };
         let mut made_macros = false;
-        for Outcome { ast, made, made_macros: more, lost_items, is_special, state, diags, expansions } in results {
-            asts[state.file as usize] = ast.into();
+        for Outcome { made, made_macros: more, lost_items, is_special, state, diags, expansions, .. } in results {
             out.looked_up.extend(&state.names.looked_up);
             made_macros |= more;
             out.missed.extend(Some(state.file).filter(|_| is_special));
@@ -173,7 +173,7 @@ fn wake(asleep: &mut Vec<FileState>, work: &mut Vec<FileState>, sites: impl Fn(&
 
 pub fn expand_pieces(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, roots: &[Vec<(u32, ItemId)>], pieces: &[usize]) -> Option<Expanded> {
     let first = known.0.files() + roots.len();
-    let mut work: Vec<FileState> = (first..asts.len()).filter(|i| !asts[*i].sites.is_empty()).map(|i| FileState::first(i as u32, &asts[i])).filter(|s| !s.sites.is_empty()).collect();
+    let mut work: Vec<FileState> = first_states(asts, first);
     let mut out = Expanded { count: work.iter().map(|w| w.sites.len()).sum(), ..Expanded::default() };
     if work.is_empty() {
         return Some(out);
@@ -182,15 +182,13 @@ pub fn expand_pieces(asts: &mut [Sheet], sm: &mut SourceMap, known: &Known, root
         let world = World::of_pieces(asts, sm, &known.0, roots, pieces);
         work.iter_mut().for_each(|s| s.prepare(&world));
         work.retain(|s| !s.sites.is_empty());
-        on_workers(&world, work, 1, &Options::default())?
+        on_workers(&world, work, &Options::default())?
     };
-    for Outcome { ast, made, state, diags, is_special, .. } in results {
-        let from = &asts[state.file as usize];
+    for Outcome { made, state, diags, is_special, takes_from_afar, .. } in attach_all(asts, results, 1, &Options::default()) {
         let is_open = !state.sites.is_empty() || !state.waiting.is_empty() || state.unknown.iter().any(|u| u.1.is_some());
-        if is_special || is_open || ast.items.raw[from.items.len()..].iter().any(|i| i.name.sym.as_str().contains('#')) {
+        if is_special || is_open || takes_from_afar {
             return None;
         }
-        asts[state.file as usize] = ast.into();
         if !made.is_empty() {
             Arc::make_mut(&mut sm.made).extend(made);
         }
@@ -206,7 +204,25 @@ struct FileWork {
     batches: Vec<Mutex<Batch>>,
 }
 
-fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> Option<Vec<Outcome>> {
+fn first_states(asts: &[Sheet], first: usize) -> Vec<FileState> {
+    let of: Vec<usize> = (first..asts.len()).filter(|i| !asts[*i].sites.is_empty()).collect();
+    let all = par_map(of.len(), 1, |i| FileState::first(of[i] as u32, &asts[of[i]]));
+    all.into_iter().filter(|s| !s.sites.is_empty()).collect()
+}
+
+fn attach_all(asts: &mut [Sheet], prepared: Vec<Prepared>, depth: u32, o: &Options) -> Vec<Outcome> {
+    let mut left = asts;
+    let mut first = 0;
+    let work: Vec<(&mut Sheet, Prepared)> = prepared.into_iter().map(|p| {
+        let at = p.state.file as usize;
+        let (sheet, rest) = std::mem::take(&mut left)[at - first..].split_first_mut().expect("the files are in order");
+        (left, first) = (rest, at + 1);
+        (sheet, p)
+    }).collect();
+    par_convert(work, 1, |_, (sheet, p)| apply::attach(sheet, p, depth, o))
+}
+
+fn on_workers(world: &World, work: Vec<FileState>, o: &Options) -> Option<Vec<Prepared>> {
     let files: Vec<FileWork> = work
         .into_iter()
         .map(|s| {
@@ -257,6 +273,6 @@ fn on_workers(world: &World, work: Vec<FileState>, depth: u32, o: &Options) -> O
         .collect();
     Some(par_map_large(evaluated.len(), |i| {
         let (state, batches, first) = evaluated[i].lock().unwrap().take().unwrap();
-        apply::rebuild(world, state, batches, first, depth, o)
+        apply::prepare(world, state, batches, first)
     }))
 }

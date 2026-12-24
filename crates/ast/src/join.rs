@@ -7,11 +7,29 @@ use dream_base::par::{Gather, par_map_large};
 macro_rules! joined {
     ($($arena:ident: $t:ty),* $(,)?) => {
         #[derive(Clone, Copy, Default)]
-        struct Offsets { tokens: u32, $($arena: u32),* }
+        pub struct Offsets { tokens: u32, $($arena: u32),* }
 
         impl Offsets {
             fn after(self, a: &Ast) -> Offsets {
                 Offsets { tokens: self.tokens + a.tokens.len() as u32 - 1, $($arena: self.$arena + a.$arena.raw.len() as u32),* }
+            }
+        }
+
+        impl Ast {
+            pub fn beside(&self) -> Ast {
+                Ast { file: self.file, written: 1, tokens: self.tokens[self.tokens.len() - 1..].to_vec(), ..Ast::default() }
+            }
+            pub fn append(&mut self, made: Ast) -> Offsets {
+                let by = Offsets::default().after(self);
+                let tokens = &made.tokens[1..];
+                make_room(&mut self.tokens, tokens.len());
+                self.tokens.extend(tokens.iter().map(|t| moved_token(t, &by)));
+                $(
+                    make_room(&mut self.$arena.raw, made.$arena.raw.len());
+                    self.$arena.raw.extend(made.$arena.raw.iter().map(|x| x.moved(&by)));
+                )*
+                self.speaks_c |= made.speaks_c;
+                by
             }
         }
 
@@ -23,7 +41,7 @@ macro_rules! joined {
             }
             fn put(&self, a: &Ast, by: &Offsets, is_last: bool) {
                 let tokens = &a.tokens[..a.tokens.len() - !is_last as usize];
-                self.tokens.put(by.tokens as usize, tokens.iter().map(|t| if t.kind.is_open() { Token { val: t.val + by.tokens, ..*t } } else { *t }));
+                self.tokens.put(by.tokens as usize, tokens.iter().map(|t| moved_token(t, by)));
                 $(self.$arena.put(by.$arena as usize, a.$arena.raw.iter().map(|x| x.moved(by)));)*
             }
             fn finish(self, file: FileIdOpt, trusted: Option<Span>, small: Option<Span>, speaks_c: bool, sites: Vec<u32>, root: Vec<ItemId>) -> Ast {
@@ -32,6 +50,15 @@ macro_rules! joined {
             }
         }
     };
+}
+
+fn moved_token(t: &Token, by: &Offsets) -> Token {
+    if t.kind.is_open() { Token { val: t.val + by.tokens, ..*t } } else { *t }
+}
+fn make_room<T>(of: &mut Vec<T>, more: usize) {
+    if of.capacity() - of.len() < more {
+        of.reserve_exact(more.max(of.len() / 8));
+    }
 }
 
 trait Arena<T> {
@@ -94,7 +121,7 @@ pub(crate) use arenas;
 arenas!(joined);
 arenas!(emptied);
 
-trait Moved {
+pub trait Moved {
     fn moved(self, by: &Offsets) -> Self;
 }
 

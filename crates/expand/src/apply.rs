@@ -191,11 +191,11 @@ fn has_own_attributes(ast: &Ast, item: ItemId) -> bool {
 }
 
 pub struct Outcome {
-    pub ast: Ast,
     pub made: Vec<Fragment>,
     pub made_macros: bool,
     pub lost_items: bool,
     pub is_special: bool,
+    pub takes_from_afar: bool,
     pub state: FileState,
     pub diags: Vec<Diag>,
     pub expansions: Vec<Expansion>,
@@ -558,7 +558,38 @@ pub fn without_later(batch: Batch, sites: &[Site], first: usize, runaway: &Runaw
 
 const SAMPLE: usize = 64;
 
-pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_position: u32, depth: u32, o: &Options) -> Outcome {
+enum Parsed {
+    Statements(Range<Stmt>, ExprId),
+    Expr(ExprId),
+    Pat(PatId),
+    Ty(TyId),
+    Items(Vec<ItemId>, TokenRange),
+    Nothing,
+}
+impl Parsed {
+    fn moved(self, by: &Offsets) -> Parsed {
+        match self {
+            Parsed::Statements(all, tail) => Parsed::Statements(all.moved(by), tail.moved(by)),
+            Parsed::Expr(e) => Parsed::Expr(e.moved(by)),
+            Parsed::Pat(p) => Parsed::Pat(p.moved(by)),
+            Parsed::Ty(t) => Parsed::Ty(t.moved(by)),
+            Parsed::Items(all, piece) => Parsed::Items(all.into_iter().map(|i| i.moved(by)).collect(), piece.moved(by)),
+            Parsed::Nothing => Parsed::Nothing,
+        }
+    }
+}
+
+pub struct Prepared {
+    pub state: FileState,
+    made: Vec<Made>,
+    parsed: Vec<Parsed>,
+    ast: Ast,
+    failed: Vec<Site>,
+    diags: Vec<Diag>,
+    said: Vec<(usize, Diag)>,
+}
+
+pub fn prepare(world: &World, mut state: FileState, batches: Vec<Batch>, first_position: u32) -> Prepared {
     let old = &world.asts[state.file as usize];
     let mut diags = vec![];
     let mut made = Vec::with_capacity(state.sites.len());
@@ -578,8 +609,29 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
     state.mark += state.sites.len() as u32;
     state.sites = vec![];
 
-    let mut ast = Ast::clone(old);
-    let from = Sizes::of(&ast);
+    let in_statement: FxHashSet<ExprId> = if made.iter().any(|m| matches!(m.site, Site::Expr(_))) {
+        old.stmts.raw.iter().filter_map(|s| if let StmtKind::Expr(e) = s.kind { Some(e) } else { None }).collect()
+    } else {
+        Default::default()
+    };
+    let mut p = Pieces { ast: old.beside(), world, state: &mut state, before: &diags, said: vec![], at: 0 };
+    let from = Sizes::of(&p.ast);
+    let mut parsed = Vec::with_capacity(made.len());
+    for (i, m) in made.iter().enumerate() {
+        if i == SAMPLE {
+            from.reserve(&mut p.ast, made[i..].iter().map(|m| m.piece.tokens.len()).sum());
+        }
+        p.at = i;
+        let found = p.read(m, matches!(m.site, Site::Expr(e) if in_statement.contains(&e)));
+        parsed.push(found.unwrap_or(Parsed::Nothing));
+    }
+    let Pieces { ast, said, .. } = p;
+    Prepared { state, made, parsed, ast, failed, diags, said }
+}
+
+pub fn attach(ast: &mut Ast, p: Prepared, depth: u32, o: &Options) -> Outcome {
+    let Prepared { mut state, made, parsed, ast: pieces, failed, mut diags, said } = p;
+    let from = Sizes::of(ast);
     for (item, steps) in std::mem::take(&mut state.steps) {
         if state.waiting.contains(&Site::Attributes(item)) {
             continue;
@@ -587,34 +639,33 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
         let start = ast.items[item].attrs.start as usize;
         steps.iter().for_each(|s| ast.attrs.raw[start + s.attribute].applied = true);
     }
-    failed.iter().for_each(|s| silence(&mut ast, *s));
+    failed.iter().for_each(|s| silence(ast, *s));
     let mut lost_items = failed.iter().any(|s| s.may_make_macros());
-    let mut b = Builder { ast: &mut ast, world, state: &mut state, diags: &mut diags, stmts: Default::default(), items: Default::default(), again: vec![], derived: Default::default(), grown_members: false };
-    let in_statement: FxHashSet<ExprId> = if made.iter().any(|m| matches!(m.site, Site::Expr(_))) {
-        b.ast.stmts.raw.iter().filter_map(|s| if let StmtKind::Expr(e) = s.kind { Some(e) } else { None }).collect()
-    } else {
-        Default::default()
-    };
-    for (i, m) in made.iter().enumerate() {
-        if i == SAMPLE {
-            from.reserve(b.ast, made[i..].iter().map(|m| m.piece.tokens.len()).sum());
-        }
+    let by = ast.append(pieces);
+    let mut said = said.into_iter().peekable();
+    let mut b = Builder { ast, diags: &mut diags, stmts: Default::default(), items: Default::default(), again: vec![], derived: Default::default(), grown_members: false };
+    for (i, (m, parsed)) in made.iter().zip(parsed).enumerate() {
         let before = b.diags.len();
-        b.place(m, matches!(m.site, Site::Expr(e) if in_statement.contains(&e)));
+        while let Some((_, d)) = said.next_if(|s| s.0 == i) {
+            b.diags.push(d);
+        }
+        b.place(m, parsed.moved(&by));
         lost_items |= b.diags.len() > before && m.site.may_make_macros();
     }
     b.finish();
     let again = std::mem::take(&mut b.again);
-    import_items(&mut ast, &state.names, &mut state.imported);
+    import_items(ast, &state.names, &mut state.imported);
     state.sites = again;
-    state.sites.extend(find_sites(&ast, &from));
+    state.sites.extend(find_sites(ast, &from));
     if !state.is_done() {
         state.marks.extend(made.iter().flat_map(|m| &m.marks).map(|(s, origin)| (*s, *origin)));
     }
     let made: Vec<Fragment> = made.into_iter().map(|m| m.piece).filter(|p| !p.tokens.is_empty()).collect();
-    let expansions = if o.record { made.iter().map(|p| Expansion { name: Symbol::intern(base_name(p.by)), file: old.file.0, site: p.site, depth, tokens: p.tokens.to_vec() }).collect() } else { vec![] };
-    let made_macros = ast.items.raw[from.items..].iter().any(|i| matches!(i.kind, ItemKind::Fn(f) if matches!(f.flavor, FnFlavor::Macro | FnFlavor::Comptime)));
-    Outcome { ast, made, made_macros, lost_items, is_special: made_macros, state, diags, expansions }
+    let expansions = if o.record { made.iter().map(|p| Expansion { name: Symbol::intern(base_name(p.by)), file: ast.file.0, site: p.site, depth, tokens: p.tokens.to_vec() }).collect() } else { vec![] };
+    let new = &ast.items.raw[from.items..];
+    let made_macros = new.iter().any(|i| matches!(i.kind, ItemKind::Fn(f) if matches!(f.flavor, FnFlavor::Macro | FnFlavor::Comptime)));
+    let takes_from_afar = new.iter().any(|i| i.name.sym.as_str().contains('#'));
+    Outcome { made, made_macros, lost_items, is_special: made_macros, takes_from_afar, state, diags, expansions }
 }
 
 fn find_derive(world: &World, here: ModId, segs: &[Symbol], name: Symbol) -> Option<ItemRef> {
@@ -629,23 +680,36 @@ fn find_derive(world: &World, here: ModId, segs: &[Symbol], name: Symbol) -> Opt
     })
 }
 
-struct Builder<'b, 'w> {
-    ast: &'b mut Ast,
+struct Pieces<'b, 'w> {
+    ast: Ast,
     world: &'b World<'w>,
     state: &'b mut FileState,
-    diags: &'b mut Vec<Diag>,
-    stmts: FxHashMap<ExprId, Vec<Stmt>>,
-    items: FxHashMap<ItemId, Vec<ItemId>>,
-    derived: FxHashMap<ItemId, Vec<ItemId>>,
-    again: Vec<Site>,
-    grown_members: bool,
+    before: &'b [Diag],
+    said: Vec<(usize, Diag)>,
+    at: usize,
 }
 
-impl Builder<'_, '_> {
+impl Pieces<'_, '_> {
+    fn read(&mut self, m: &Made, in_statement: bool) -> Option<Parsed> {
+        let start = self.ast.tokens.len() as u32;
+        Some(match m.site {
+            Site::Expr(_) if in_statement => {
+                let (list, tail) = self.parse(m, |p| p.stmts_until(TokenKind::Eof))?;
+                Parsed::Statements(list, tail)
+            }
+            Site::Expr(_) => Parsed::Expr(self.parse(m, |p| p.block_contents())?),
+            Site::Pat(_) => Parsed::Pat(self.parse(m, |p| p.pattern())?.ok()?),
+            Site::Ty(_) => Parsed::Ty(self.parse(m, |p| p.ty())?.ok()?),
+            _ => Parsed::Items(self.parse(m, |p| p.root_items())?, TokenRange { start, end: start + m.piece.tokens.len() as u32 }),
+        })
+    }
+    fn say(&mut self, d: Diag) {
+        self.said.push((self.at, d));
+    }
     fn parse<T>(&mut self, m: &Made, f: impl FnOnce(&mut dream_parse::Parser) -> T) -> Option<T> {
-        let from = Sizes::of(self.ast);
+        let from = Sizes::of(&self.ast);
         let first = self.ast.tokens.len();
-        let (r, problems) = dream_parse::parse_fragment(self.ast, &m.piece.tokens, Some(m.piece.start), |p| {
+        let (r, problems) = dream_parse::parse_fragment(&mut self.ast, &m.piece.tokens, Some(m.piece.start), |p| {
             let r = f(p);
             (r, p.at_end(), p.position())
         });
@@ -654,8 +718,7 @@ impl Builder<'_, '_> {
             let at = if d.span.is_none() { m.piece.site } else { d.span };
             let mut out = Diag::error("E0315", at, format!("the code made by {what} does not parse: {}", d.msg));
             out.notes = d.notes;
-            self.diags.push(out);
-            silence(self.ast, m.site);
+            self.say(out);
             return None;
         }
         if !r.1 {
@@ -666,69 +729,73 @@ impl Builder<'_, '_> {
                 _ => "items",
             };
             let at = self.ast.tokens.get(r.2.max(first)).map_or(m.piece.site, |t| t.span());
-            self.diags.push(Diag::error("E0315", at, format!("the code made by {what} is not {place}")));
-            silence(self.ast, m.site);
+            self.say(Diag::error("E0315", at, format!("the code made by {what} is not {place}")));
             return None;
         }
         let mut s = Settler { world: self.world, marks: Marks { here: &m.marks, before: &self.state.marks }, names: &mut self.state.names, call: ModId(self.state.file), site: m.piece.site, diags: vec![] };
-        s.run(self.ast, &from);
+        s.run(&mut self.ast, &from);
         for d in std::mem::take(&mut s.diags) {
-            if !self.diags.iter().any(|x| x.msg == d.msg && x.span == d.span) {
-                self.diags.push(d);
+            if !self.before.iter().chain(self.said.iter().map(|s| &s.1)).any(|x| x.msg == d.msg && x.span == d.span) {
+                self.say(d);
             }
         }
         Some(r.0)
     }
-    fn place(&mut self, m: &Made, in_statement: bool) {
-        match m.site {
-            Site::Expr(e) if in_statement => {
-                let Some((list, tail)) = self.parse(m, |p| p.stmts_until(TokenKind::Eof)) else { return };
+}
+
+struct Builder<'b> {
+    ast: &'b mut Ast,
+    diags: &'b mut Vec<Diag>,
+    stmts: FxHashMap<ExprId, Vec<Stmt>>,
+    items: FxHashMap<ItemId, Vec<ItemId>>,
+    derived: FxHashMap<ItemId, Vec<ItemId>>,
+    again: Vec<Site>,
+    grown_members: bool,
+}
+
+impl Builder<'_> {
+    fn place(&mut self, m: &Made, parsed: Parsed) {
+        match (m.site, parsed) {
+            (site, Parsed::Nothing) => silence(self.ast, site),
+            (Site::Expr(e), Parsed::Statements(list, tail)) => {
                 let mut stmts = self.ast.stmts[list].to_vec();
                 if tail.is_some() {
                     stmts.push(Stmt { kind: StmtKind::Expr(tail), span: self.ast.exprs[tail].span });
                 }
                 self.stmts.insert(e, stmts);
             }
-            Site::Expr(e) => {
-                let Some(root) = self.parse(m, |p| p.block_contents()) else { return };
+            (Site::Expr(e), Parsed::Expr(root)) => {
                 self.ast.exprs[e] = self.ast.exprs[root];
                 self.ast.exprs[root].kind = ExprKind::Error;
                 if matches!(self.ast.exprs[e].kind, ExprKind::MacroCall { .. }) {
                     self.again.push(m.site);
                 }
             }
-            Site::Pat(id) => {
-                let Some(Ok(root)) = self.parse(m, |p| p.pattern()) else { return };
+            (Site::Pat(id), Parsed::Pat(root)) => {
                 self.ast.pats[id] = self.ast.pats[root];
                 self.ast.pats[root].kind = PatKind::Error;
                 if matches!(self.ast.pats[id].kind, PatKind::MacroCall { .. }) {
                     self.again.push(m.site);
                 }
             }
-            Site::Ty(id) => {
-                let Some(Ok(root)) = self.parse(m, |p| p.ty()) else { return };
+            (Site::Ty(id), Parsed::Ty(root)) => {
                 self.ast.tys[id] = self.ast.tys[root];
                 self.ast.tys[root].kind = TyKind::Error;
                 if matches!(self.ast.tys[id].kind, TyKind::MacroCall { .. }) {
                     self.again.push(m.site);
                 }
             }
-            Site::Item(i) | Site::Fuzzed(i) => {
-                let Some(items) = self.parse(m, |p| p.root_items()) else { return };
-                self.items.insert(i, items);
-            }
-            Site::Derive(i, _) | Site::Sampled(i, _) => {
-                let Some(items) = self.parse(m, |p| p.root_items()) else { return };
+            (Site::Item(i) | Site::Fuzzed(i), Parsed::Items(items, _)) => _ = self.items.insert(i, items),
+            (Site::Derive(i, _) | Site::Sampled(i, _), Parsed::Items(items, _)) => {
                 for n in &items {
                     self.generalize(*n, i);
                 }
                 self.derived.entry(i).or_default().extend(items);
             }
-            Site::Attributes(i) => {
-                let start = self.ast.tokens.len();
-                let Some(mut items) = self.parse(m, |p| p.root_items()) else { return };
+            (Site::Attributes(i), Parsed::Items(mut items, piece)) => {
                 if let Some(len) = m.replaces {
-                    let whole = items.first().is_some_and(|n| self.ast.items[*n].tokens.end as usize <= start + len) && items.get(1).is_none_or(|n| self.ast.items[*n].tokens.start as usize >= start + len);
+                    let end = piece.start + len as u32;
+                    let whole = items.first().is_some_and(|n| self.ast.items[*n].tokens.end <= end) && items.get(1).is_none_or(|n| self.ast.items[*n].tokens.start >= end);
                     if !whole {
                         self.diags.push(Diag::error("E0315", m.piece.site, format!("the item made by {} is not one item", m.piece.maker())));
                         return;
@@ -741,6 +808,7 @@ impl Builder<'_, '_> {
                     self.derived.entry(i).or_default().extend(items);
                 }
             }
+            _ => unreachable!("each site is read as what stands there"),
         }
     }
     fn replace_item(&mut self, old: ItemId, new: ItemId) {

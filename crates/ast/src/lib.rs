@@ -1,6 +1,7 @@
 pub mod attribute;
 mod compact;
 mod join;
+pub use join::{Moved, Offsets};
 mod nest;
 mod sheet;
 pub use join::leave_images;
