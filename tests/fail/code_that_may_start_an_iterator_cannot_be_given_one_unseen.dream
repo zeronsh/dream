@@ -57,17 +57,17 @@ impl<I: Iter<u64>> Trade for (I, u64) {
     fn step(mut self) -> u64 { self.0.next() else { 0 } }
 }
 
-trait Turner<G> { fn go(self, move a: G, move b: G) -> (G, G) }
-struct By<G> { f: move fn(mut G) }
+trait Turner<G> { fn go(self, move a: G, move b: G) -> (G, G) needs Alloc }
+struct By<G> { f: move fn(mut G) needs Alloc }
 impl<G> Turner<G> for By<G> {
-    fn go(self, move a: G, move b: G) -> (G, G) {
+    fn go(self, move a: G, move b: G) -> (G, G) needs Alloc {
         var (x, y) = (move a, move b)
         (self.f)(mut x)
         (self.f)(mut y)
         (move y, move x)
     }
 }
-fn via<G>(r: any Turner<G>, move a: G, move b: G) -> (G, G) { r.go(move a, move b) }
+fn via<G>(r: any Turner<G>, move a: G, move b: G) -> (G, G) needs Alloc { r.go(move a, move b) }
 
 service Runner<G> { fn go(move a: G, move b: G) -> (G, G) from (a, b) }
 struct Keeps<G> { f: move fn(mut G) }

@@ -11,6 +11,13 @@ impl Maker for Holder {
     fn make(self) -> String { (self.f)() }
 }
 
+trait Fills {
+    fn fill(self, mut out: Vec<String>)
+}
+impl Fills for Sink {
+    fn fill(self, mut out: Vec<String>) { (self.f)(mut out) }
+}
+
 fn grows(h: Holder) -> usize
     needs Alloc
 {

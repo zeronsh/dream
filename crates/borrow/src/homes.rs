@@ -107,20 +107,20 @@ impl<'a> Checker<'a> {
         let in_current = match is_handler {
             true if self.takes_over() => declared || self.needs_alloc(self.sig),
             true => declared != self.is_handler_self(l),
-            false => declared && (mode != Mode::Read || self.callers_know(contract, l)) || is_callback,
+            false => declared && (mode != Mode::Read || self.callers_know(contract, l, props::SHARED | props::HANDS)) || is_callback,
         };
         let in_current = in_current && !(self.homes.is_some() && !is_callback && self.is_taken_unasked(if is_handler { contract } else { self.def }, l));
         self.token(if in_current { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } })
     }
 
-    fn callers_know(&mut self, contract: DefId, l: LocalId) -> bool {
+    fn callers_know(&mut self, contract: DefId, l: LocalId, bits: u32) -> bool {
         let (Some(sig), Some(at)) = (self.p.fns.get(&contract), self.param_index(l)) else { return true };
         if contract == self.def {
             return true;
         }
         let Some(declared) = sig.params.get(at) else { return true };
         let mut told = self.s.props.within(sig.generics.bounds.clone());
-        told.of(self.p, declared.ty) & (props::SHARED | props::HANDS) != 0
+        told.of(self.p, declared.ty) & bits != 0
     }
 
     fn is_taken_unasked(&mut self, asked: DefId, l: LocalId) -> bool {
@@ -267,6 +267,7 @@ impl<'a> Checker<'a> {
             }
             let from_caller = self.is_callback(op.ty) || self.fills(op.ty);
             let (own, made_here) = if from_caller { self.kept_by_handler() } else { (None, false) };
+            let is_told = !from_caller || self.is_told_of_filling(op.val.home);
             let (sets, tokens) = (&self.s.sets, &self.s.tokens);
             let known = sets.get(op.val.home);
             if known.is_empty() && self.p.is_trusted(self.def) {
@@ -274,7 +275,7 @@ impl<'a> Checker<'a> {
             }
             let foreign = sets.get(handed).iter().copied().find(|t| {
                 let is_announced = match tokens.all[*t as usize] {
-                    Token::Param { local, .. } => from_caller && own != Some(local),
+                    Token::Param { local, .. } => from_caller && is_told && own != Some(local),
                     Token::Caller { alloc: true } => made_here,
                     _ => false,
                 };
@@ -284,6 +285,14 @@ impl<'a> Checker<'a> {
                 return self.report_foreign_memory(&op, t, true);
             }
         }
+    }
+    fn is_told_of_filling(&mut self, home: Set) -> bool {
+        let (contract, is_handler) = Flows::contract(self.p, self.def);
+        if is_handler || contract == self.def {
+            return true;
+        }
+        let from: Vec<LocalId> = self.s.sets.get(home).iter().filter_map(|t| if let Token::Param { local, .. } = self.s.tokens.all[*t as usize] { Some(local) } else { None }).collect();
+        from.into_iter().all(|l| self.is_callback(self.b.locals[l].ty) || self.callers_know(contract, l, props::FILLS))
     }
     fn kept_by_handler(&mut self) -> (Option<LocalId>, bool) {
         let (contract, is_handler) = Flows::contract(self.p, self.def);

@@ -193,7 +193,7 @@ impl Props {
         let Some(tr) = p.traits.get(&d) else { return 0 };
         let mut bits = 0;
         for sig in tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).filter(|sig| sig.has_self && sig.params.first().is_some_and(|q| q.mode == Mode::Read)) {
-            bits |= self.hands_its_own(p, intern_tys(&sig.needs), sig.ret, intern_tys(&sig.fails), sig.params[1..].iter().map(|q| (q.mode, q.ty)));
+            bits |= self.hands_its_own(p, intern_tys(&sig.needs), sig.ret, intern_tys(&sig.fails), std::iter::empty());
         }
         if depth == 8 { bits } else { tr.supers.iter().fold(bits, |all, s| all | self.trait_hands_its_own(p, s.def, depth + 1)) }
     }
