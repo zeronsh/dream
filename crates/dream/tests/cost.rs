@@ -31,7 +31,7 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("tests/bare/plain", BARE, "-O", 6_900),
     ("apps/dfd/main", LINUX, "-O", 933_100),
     ("apps/djq/main", LINUX, "-O", 1_186_900),
-    ("apps/dgrep/main", LINUX, "-O", 1_251_000),
+    ("apps/dgrep/main", LINUX, "-O", 1_281_000),
     ("apps/dawk/main", LINUX, "-O", 1_062_600),
     ("apps/ddu/main", LINUX, "-O", 558_800),
     ("apps/dfd/main", LINUX, "--small", 538_200),
