@@ -533,6 +533,7 @@ fn block_at_work() -> ptr<usize>
 pub fn drawn<T: Sample>() -> T
     needs Alloc
 {
+    if !draws() { panic("`drawn` gives a value to a law only while the law is tried") }
     let block = block_at_work()
     provide Rand = Choices { block }
     T.sample(block.add(SIZE).load())
@@ -550,6 +551,11 @@ fn leave_out() -> never {
 fn state() -> usize {
     let at = thread_ptr().add(TEST_WORD).load()
     if at == 0 { 0 } else { block_at_work().load() }
+}
+
+fn draws() -> bool {
+    let now = state()
+    now >= RUNNING && now <= CRASHED
 }
 
 fn mark(state: usize) { block_at_work().store(state) }
