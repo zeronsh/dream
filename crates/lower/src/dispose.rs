@@ -340,12 +340,38 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn eval_owning(&mut self, params: &[LocalId], e: ExprId, dst: Option<Addr>) -> Place {
         self.tell_kept_locals(params);
         let owned = if self.frees_here() { params.iter().copied().filter(|l| self.dies(*l)).collect() } else { vec![] };
+        self.eval_with(owned, e, dst)
+    }
+    fn eval_with(&mut self, owned: Vec<LocalId>, e: ExprId, dst: Option<Addr>) -> Place {
         let l = self.lay_of(e);
         self.while_owned(owned, l, dst, |s, d| s.eval_turn(e, d))
     }
     pub fn eval_closure(&mut self, c: &Closure, dst: Option<Addr>) -> Place {
         let params: Vec<LocalId> = c.params.iter().map(|p| p.local).collect();
-        self.eval_owning(&params, c.body, dst)
+        self.tell_kept_locals(&params);
+        let mut owned = vec![];
+        for p in &c.params {
+            if !self.dies(p.local) {
+                continue;
+            }
+            if p.pat.is_none() || !self.takes_out(p.pat) {
+                owned.push(p.local);
+                continue;
+            }
+            let whole = self.bind_of(p.local);
+            self.drop_unbound(true, p.pat, whole.place, whole.lay, &[]);
+            owned.extend(self.dying(p.pat));
+        }
+        self.eval_with(owned, c.body, dst)
+    }
+    fn takes_out(&mut self, pat: PatId) -> bool {
+        let mut found = vec![];
+        self.pattern_locals(pat, &mut found);
+        found.into_iter().any(|l| {
+            let (kind, ty) = (self.body().locals[l].kind, self.body().locals[l].ty);
+            let ty = self.mono(ty);
+            kind == LocalKind::Var && self.cx.owns(ty) != Owns::Nothing
+        })
     }
     pub fn held_by_condition(&mut self, cond: ExprId) -> Vec<LocalId> {
         match self.kind(cond) {
