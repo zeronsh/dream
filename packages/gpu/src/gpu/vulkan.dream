@@ -10,6 +10,7 @@ use std.mem.Plain
 use std.memory.agreed
 use std.alloc.in_heap
 use std.rt.{map_memory, panic}
+use std.shader.{Blend, Shape}
 use std.shader.{
     Colors, Held, Kept, Place, Points, Run, Shader, Shown, bytes_at, trouble_of, word_at
 }
@@ -20,12 +21,13 @@ use gpu.vk.{
     VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID, VK_ACCESS_2_HOST_READ_BIT,
     VK_ACCESS_2_MEMORY_READ_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_API_VERSION_1_3,
     VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE,
-    VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
-    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-    VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_SCISSOR,
-    VK_DYNAMIC_STATE_VIEWPORT, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+    VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_SRC_ALPHA,
+    VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+    VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+    VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+    VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_VIEWPORT,
+    VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
     VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
     VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
     VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
@@ -166,7 +168,7 @@ struct Made {
     first: usize
     second: usize
     format: Format
-    blends: bool
+    blend: Blend
     at: VkPipeline
 }
 
@@ -364,7 +366,7 @@ pub struct Plan {
     vertex: CStr = "main"
     fragment: CStr = "main"
     format: Format = Color
-    blends: bool = true
+    blend: Blend = Premultiplied
 }
 
 fn calls_of(c: usize) -> view Calls { look(c).calls }
@@ -1231,7 +1233,31 @@ impl Gpu {
         is_made(c)
         Layer { core: self.core, number: look(c).fronts.len - 1 }
     }
-    pub fn begin(self) -> Commands from self
+    pub fn run<G>(self, what: Run<G>)
+        needs Foreign
+    {
+        var work = self.begin().compute()
+        work.run(what)
+        work.end().send()
+    }
+    pub fn draw<S, G, F>(
+        self,
+        into: Texture,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        vertices: usize,
+        copies: usize = 1,
+        shape: Shape = Triangles,
+        blend: Blend = Replace,
+        clear: [f64; 4]? = Some([0.0, 0.0, 0.0, 1.0])
+    )
+        needs Foreign
+    {
+        var pass = self.begin().draw(into, clear)
+        pass.paint(points, colors, vertices, copies, shape, blend)
+        pass.end().send()
+    }
+    pub fn begin(self) -> Commands
         needs Foreign
     {
         let c = self.core
@@ -1324,12 +1350,20 @@ fn pipeline_from(
     let samples = VkPipelineMultisampleStateCreateInfo {
         rasterizationSamples: VK_SAMPLE_COUNT_1_BIT
     }
+    let from = match plan.blend {
+        Over | Blend.Add => VK_BLEND_FACTOR_SRC_ALPHA
+        Replace | Premultiplied => VK_BLEND_FACTOR_ONE
+    }
+    let to = match plan.blend {
+        Replace | Blend.Add => VK_BLEND_FACTOR_ONE
+        Over | Premultiplied => VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
+    }
     let blend = VkPipelineColorBlendAttachmentState {
-        blendEnable: if plan.blends { 1 } else { 0 },
-        srcColorBlendFactor: VK_BLEND_FACTOR_ONE,
-        dstColorBlendFactor: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        blendEnable: if plan.blend == Replace { 0 } else { 1 },
+        srcColorBlendFactor: from,
+        dstColorBlendFactor: to,
         srcAlphaBlendFactor: VK_BLEND_FACTOR_ONE,
-        dstAlphaBlendFactor: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        dstAlphaBlendFactor: to,
         colorWriteMask: 15
     }
     let blends = VkPipelineColorBlendStateCreateInfo {
@@ -2355,9 +2389,9 @@ fn push(core: usize, list: VkCommandBuffer, pushed: [u8])
     ))
 }
 
-fn known(core: usize, first: usize, second: usize, format: Format, blends: bool) -> VkPipeline? {
+fn known(core: usize, first: usize, second: usize, format: Format, blend: Blend) -> VkPipeline? {
     for m in look(core).made {
-        if m.first == first && m.second == second && m.format == format && m.blends == blends {
+        if m.first == first && m.second == second && m.format == format && m.blend == blend {
             return Some(m.at)
         }
     }
@@ -2383,12 +2417,12 @@ fn kernel_of(core: usize, shader: Shader) -> VkPipeline
     needs Foreign
 {
     let first = shader.key()
-    if known(core, first, 0, Color, false) is Some(at) { return at }
+    if known(core, first, 0, Color, Replace) is Some(at) { return at }
     let module_ = made_for(core, shader)
     let made = try kernel_from(core, module_, "main")
     look(core).calls.vkDestroyShaderModule.call((look(core).device, module_, 0usize))
     let Ok(at) = made else { refused() }
-    keep(core, Made { first, second: 0, format: Color, blends: false, at })
+    keep(core, Made { first, second: 0, format: Color, blend: Replace, at })
     at
 }
 
@@ -2397,18 +2431,18 @@ fn pipeline_of(
     points: Shader,
     colors: Shader,
     format: Format,
-    blends: bool
+    blend: Blend
 ) -> VkPipeline
     needs Foreign
 {
     let (first, second) = (points.key(), colors.key())
-    if known(core, first, second, format, blends) is Some(at) { return at }
+    if known(core, first, second, format, blend) is Some(at) { return at }
     let (vertex, fragment) = (made_for(core, points), made_for(core, colors))
-    let made = try pipeline_from(core, vertex, fragment, Plan { format, blends })
+    let made = try pipeline_from(core, vertex, fragment, Plan { format, blend })
     look(core).calls.vkDestroyShaderModule.call((look(core).device, vertex, 0usize))
     look(core).calls.vkDestroyShaderModule.call((look(core).device, fragment, 0usize))
     let Ok(at) = made else { refused() }
-    keep(core, Made { first, second, format, blends, at })
+    keep(core, Made { first, second, format, blend, at })
     at
 }
 
@@ -2519,7 +2553,7 @@ impl Pass {
         colors: Colors<S, F>,
         vertices: usize,
         copies: usize,
-        blends: bool
+        blend: Blend
     )
         needs Foreign
     {
@@ -2528,7 +2562,7 @@ impl Pass {
         self.given.is_changed = true
         let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         let calls = calls_of(c)
-        let pipeline = pipeline_of(c, points.shader, colors.shader, self.format, blends)
+        let pipeline = pipeline_of(c, points.shader, colors.shader, self.format, blend)
         calls.vkCmdBindPipeline.call((list, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline))
         var given = Given {}
         var pushed = [0u8; PUSHED]
@@ -2546,23 +2580,17 @@ impl Pass {
         colors: Colors<S, F>,
         vertices: usize,
         copies: usize = 1,
-        blends: bool = true
+        shape: Shape = Triangles,
+        blend: Blend = Replace
     )
         needs Foreign
     {
-        self.show(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, points, colors, vertices, copies, blends)
-    }
-    pub fn paint_strip<S, G, F>(
-        mut self,
-        points: Points<S, G>,
-        colors: Colors<S, F>,
-        vertices: usize,
-        copies: usize = 1,
-        blends: bool = true
-    )
-        needs Foreign
-    {
-        self.show(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, points, colors, vertices, copies, blends)
+        let shape = match shape {
+            Triangles => VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+            Strip => VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
+            Lines | Shape.Points => panic("`gpu.vulkan` paints triangles and strips of them")
+        }
+        self.show(shape, points, colors, vertices, copies, blend)
     }
     pub fn triangles(mut self, vertices: usize, copies: usize = 1)
         needs Foreign

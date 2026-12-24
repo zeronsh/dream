@@ -1,5 +1,6 @@
 use std.alloc.Alloc
 use std.hash.{Hash, Hasher}
+use std.intrinsics.{card_call, on_card}
 use std.simd.{scan, scan_back}
 use std.str.{byte_positions, count_byte}
 use std.traits.{
@@ -631,6 +632,18 @@ impl Ord for f32 {
     fn gt(self, other: f32) -> bool { self > other }
     @inline
     fn ge(self, other: f32) -> bool { self >= other }
+    @inline
+    @internal
+    fn larger(a: f32, b: f32) -> f32 {
+        if on_card() { return card_call<(f32, f32), f32>("gpu.max", (a, b)) }
+        if a > b { a } else { b }
+    }
+    @inline
+    @internal
+    fn smaller(a: f32, b: f32) -> f32 {
+        if on_card() { return card_call<(f32, f32), f32>("gpu.min", (a, b)) }
+        if a < b { a } else { b }
+    }
 }
 
 impl Add for f32 { @inline fn add(self, other: f32) -> f32 { self + other } }
@@ -682,6 +695,16 @@ impl Ord for f64 {
     fn gt(self, other: f64) -> bool { self > other }
     @inline
     fn ge(self, other: f64) -> bool { self >= other }
+    @inline
+    @internal
+    fn larger(a: f64, b: f64) -> f64 {
+        if a > b { a } else { b }
+    }
+    @inline
+    @internal
+    fn smaller(a: f64, b: f64) -> f64 {
+        if a < b { a } else { b }
+    }
 }
 
 impl Add for f64 { @inline fn add(self, other: f64) -> f64 { self + other } }

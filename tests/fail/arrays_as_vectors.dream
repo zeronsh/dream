@@ -1,0 +1,25 @@
+fn sum<const N: usize>(a: [f32; N], b: [f32; N]) -> [f32; N] { a + b }
+
+fn main() {
+    let p = [1.0f32, 2.0, 3.0]
+    let lengths = p + [1.0f32, 2.0]
+    let kinds = p * [1, 2, 3]
+    let texts = ["a", "b"] + ["c", "d"]
+    let far = p.xw
+    let mixed = p.xg
+    var q = p
+    q.xx = [1.0, 2.0]
+    let i = 1i32
+    let signed = p[i]
+    let some: Vec<i64> = [1, 2]
+    let spread = [..some, 3]
+    let short: [f32; 2] = p * 2.0
+}
+
+fn how_many(words: [str; 3], numbers: [i32; 2], sizes: [f32; 2])
+    needs Out
+{
+    for i in 0..words.length { Out.println(words[i]) }
+    let n: usize = sizes.length
+    Out.println("{numbers.length()} {n}")
+}

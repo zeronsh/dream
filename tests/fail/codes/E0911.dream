@@ -9,5 +9,5 @@ fn halves(at: At, mut here: f32, exact: [f64]) {
 fn main()
     needs Out
 {
-    Out.println("{Halves.code().code.len}")
+    Out.println("{halves.code().code.len}")
 }

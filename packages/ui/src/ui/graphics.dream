@@ -261,7 +261,7 @@ fn metal_pipeline(g: metal.Gpu, program: Program) -> metal.Pipeline
         vertex: program.vertex_name,
         fragment: program.fragment_name,
         format: if program.format == Color { metal.Format.Color } else { metal.Format.Coverage },
-        blends: program.blends
+        blend: if program.blends { Premultiplied } else { Replace }
     })?
 }
 
@@ -275,7 +275,7 @@ fn vulkan_pipeline(g: vulkan.Gpu, program: Program) -> vulkan.Pipeline
     defer fragment.close()
     g.pipeline(vertex, fragment, vulkan.Plan {
         format: if program.format == Color { vulkan.Format.Color } else { vulkan.Format.Coverage },
-        blends: program.blends
+        blend: if program.blends { Premultiplied } else { Replace }
     })?
 }
 

@@ -9,6 +9,7 @@ use std.memory.agreed
 use std.objc.{NSString, Object, Own, Problem, Selector, keep, objc, seen_as}
 use std.rt.panic
 use gpu.Surface
+use std.shader.{Blend, Shape}
 use std.shader.{
     Colors, Held, Kept, Place, Points, Run, Shader, Shown, bytes_at, put_word, trouble_of, word_at
 }
@@ -202,7 +203,7 @@ struct Made {
     first: usize
     second: usize
     format: Format
-    blends: bool
+    blend: Blend
     state: usize
     next: ptr<Made>?
 }
@@ -304,7 +305,7 @@ pub struct Plan {
     vertex: str
     fragment: str
     format: Format = Color
-    blends: bool = true
+    blend: Blend = Premultiplied
 }
 
 foreign "c"
@@ -461,17 +462,15 @@ impl Gpu {
         defer vertex.release()
         let fragment = shaders.function(plan.fragment)
         defer fragment.release()
-        let state = self.drawn_by(vertex, fragment, plan.format, plan.blends)?
-        is_made(self.ring)
-        Pipeline { state: move state, core: self.ring }
+        self.drawn_by(vertex, fragment, plan.format, plan.blend)?
     }
     fn drawn_by(
         self,
         vertex: Own<MTLFunction>,
         fragment: Own<MTLFunction>,
         format: Format,
-        blends: bool
-    ) -> Own<MTLRenderPipelineState>
+        blend: Blend
+    ) -> Pipeline
         needs Foreign, Alloc
         fails Problem
     {
@@ -481,12 +480,18 @@ impl Gpu {
         description.setFragmentFunction(fragment.get())
         let color = description.colorAttachments().objectAtIndexedSubscript(0)
         color.setPixelFormat(format.number())
-        if blends {
+        if blend != Replace {
+            let (from, to) = match blend {
+                Replace => (1usize, 0usize)
+                Over => (4, 5)
+                Blend.Add => (4, 1)
+                Premultiplied => (1, 5)
+            }
             color.setBlendingEnabled(true)
-            color.setSourceRGBBlendFactor(1)
+            color.setSourceRGBBlendFactor(from)
             color.setSourceAlphaBlendFactor(1)
-            color.setDestinationRGBBlendFactor(5)
-            color.setDestinationAlphaBlendFactor(5)
+            color.setDestinationRGBBlendFactor(to)
+            color.setDestinationAlphaBlendFactor(to)
         }
         self.device.newRenderPipelineStateWithDescriptor(description.get())?
     }
@@ -577,7 +582,31 @@ impl Gpu {
         is_made(self.ring)
         Layer { own: move own, view: keep(v), core: self.ring, surface, seen: seen.address() }
     }
-    pub fn begin(self) -> Commands from self
+    pub fn run<G>(self, what: Run<G>)
+        needs Foreign, Alloc
+    {
+        var work = self.begin().compute()
+        work.run(what)
+        work.end().send()
+    }
+    pub fn draw<S, G, F>(
+        self,
+        into: Texture,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        vertices: usize,
+        copies: usize = 1,
+        shape: Shape = Triangles,
+        blend: Blend = Replace,
+        clear: [f64; 4]? = Some([0.0, 0.0, 0.0, 1.0])
+    )
+        needs Foreign, Alloc
+    {
+        var pass = self.begin().draw(into, clear)
+        pass.paint(points, colors, vertices, copies, shape, blend)
+        pass.end().send()
+    }
+    pub fn begin(self) -> Commands
         needs Foreign
     {
         if look(self.ring).slots.iter().all(|s| s.is_open) {
@@ -846,11 +875,11 @@ impl Commands {
 
 fn made_at(at: ptr<Made>) -> Made { at.load() }
 
-fn known(ring: usize, first: usize, second: usize, format: Format, blends: bool) -> usize? {
+fn known(ring: usize, first: usize, second: usize, format: Format, blend: Blend) -> usize? {
     var next = look(ring).made
     while next is Some(at) {
         let m = made_at(at)
-        if m.first == first && m.second == second && m.format == format && m.blends == blends {
+        if m.first == first && m.second == second && m.format == format && m.blend == blend {
             return Some(m.state)
         }
         next = m.next
@@ -899,7 +928,7 @@ fn kernel_of(gpu: Gpu, shader: Shader) -> view MTLComputePipelineState from gpu
     needs Foreign
 {
     let first = shader.key()
-    if known(gpu.ring, first, 0, Color, false) is Some(state) {
+    if known(gpu.ring, first, 0, Color, Replace) is Some(state) {
         return object<MTLComputePipelineState>(state)
     }
     let function = function_of(gpu, shader)
@@ -914,7 +943,7 @@ fn kernel_of(gpu: Gpu, shader: Shader) -> view MTLComputePipelineState from gpu
         first,
         second: 0,
         format: Color,
-        blends: false,
+        blend: Replace,
         state,
         next
     })
@@ -926,25 +955,24 @@ fn pipeline_of(
     points: Shader,
     colors: Shader,
     format: Format,
-    blends: bool
+    blend: Blend
 ) -> view MTLRenderPipelineState from gpu
     needs Foreign
 {
     let (first, second) = (points.key(), colors.key())
-    if known(gpu.ring, first, second, format, blends) is Some(state) {
+    if known(gpu.ring, first, second, format, blend) is Some(state) {
         return object<MTLRenderPipelineState>(state)
     }
     let vertex = function_of(gpu, points)
     defer vertex.release()
     let fragment = function_of(gpu, colors)
     defer fragment.release()
-    provide Alloc = in_heap(heap_of(gpu.ring))
-    let state = gpu.drawn_by(vertex, fragment, format, blends) catch {
+    let Pipeline { state } = gpu.drawn_by(vertex, fragment, format, blend) catch {
         why => panic("this graphics card refuses a function made for it: {why}")
     }
     let state = state.give_up().address()
     let next = look(gpu.ring).made
-    remember(gpu.ring, Made { first, second, format, blends, state, next })
+    remember(gpu.ring, Made { first, second, format, blend, state, next })
     object<MTLRenderPipelineState>(state)
 }
 
@@ -1085,13 +1113,12 @@ impl Pass {
         colors: Colors<S, F>,
         vertices: usize,
         copies: usize,
-        blends: bool
+        blend: Blend
     )
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
-        let state =
-            pipeline_of(self.commands.gpu, points.shader, colors.shader, self.format, blends)
+        let state = pipeline_of(self.commands.gpu, points.shader, colors.shader, self.format, blend)
         self.encoder.setRenderPipelineState(state)
         self.give_all(points.shader, points.places, points.given, 0)
         self.give_all(colors.shader, colors.places, colors.given, 1)
@@ -1103,23 +1130,17 @@ impl Pass {
         colors: Colors<S, F>,
         vertices: usize,
         copies: usize = 1,
-        blends: bool = true
+        shape: Shape = Triangles,
+        blend: Blend = Replace
     )
         needs Foreign
     {
-        self.show(TRIANGLES, points, colors, vertices, copies, blends)
-    }
-    pub fn paint_strip<S, G, F>(
-        mut self,
-        points: Points<S, G>,
-        colors: Colors<S, F>,
-        vertices: usize,
-        copies: usize = 1,
-        blends: bool = true
-    )
-        needs Foreign
-    {
-        self.show(STRIP, points, colors, vertices, copies, blends)
+        let shape = match shape {
+            Triangles => TRIANGLES
+            Strip => STRIP
+            Lines | Shape.Points => panic("`gpu.metal` paints triangles and strips of them")
+        }
+        self.show(shape, points, colors, vertices, copies, blend)
     }
     pub fn triangles(mut self, vertices: usize, copies: usize = 1)
         needs Foreign

@@ -67,9 +67,9 @@ error[E0238]: `release` needs a shared `Alloc`, which its declaration does not a
     |
  89 |     fn release(mut self)
     |        ^^^^^^^
-   --> std/traits.dream:334:8
+   --> std/traits.dream:335:8
     |
-334 |     fn release(mut self)
+335 |     fn release(mut self)
     |        ------- declared here
 
 error[E0213]: a function that runs in the compiler cannot ask for a shared `Alloc`

@@ -10,6 +10,13 @@ pub struct Found {
 }
 
 impl<'a> Fcx<'a> {
+    fn name_for_api(&self, t: Ty) -> String {
+        match t.kind() {
+            TyKind::Slice(..) => "[T]".into(),
+            TyKind::Array(..) => "\"[T; N]\"".into(),
+            _ => self.show(t).split('<').next().unwrap_or("").replace("Iter from", "Iter").split(' ').next().unwrap_or("").to_string(),
+        }
+    }
     pub fn inherent(&mut self, t: Ty, name: Symbol) -> Option<Target> {
         let found = self.member_of(&self.cx.inherent, 0, t, name);
         if found.is_none()
@@ -325,6 +332,11 @@ impl<'a> Fcx<'a> {
                     return self.error(span);
                 }
             }
+            TyKind::Array(..) => {
+                if let Some(r) = self.named_parts(b, t, name, span) {
+                    return r;
+                }
+            }
             _ => {}
         }
         if self.lends(t).is_some()
@@ -339,7 +351,8 @@ impl<'a> Fcx<'a> {
                 return self.push(ExprKind::Len(v), Ty::USIZE, span);
             }
         }
-        if let Some(f) = self.find_method(b, name.sym, Some(0), name.span) {
+        let found = if self.asks_how_many(t, name.sym, want) { None } else { self.find_method(b, name.sym, Some(0), name.span) };
+        if let Some(f) = found {
             self.cx.note_def(name, f.target.def);
             self.check_visible(f.target.def, name);
             if let Some(sig) = self.cx.p.fns.get(&f.target.def)
@@ -359,6 +372,12 @@ impl<'a> Fcx<'a> {
         }
         self.no_member(t, name, false, None);
         self.error(span)
+    }
+    fn asks_how_many(&self, t: Ty, name: Symbol, want: Ty) -> bool {
+        let TyKind::Array(x, _) = t.kind() else { return false };
+        let x = self.s.infer.shallow(x);
+        let has_length = x.is_float() || matches!(x.kind(), TyKind::Param(..)) || self.s.infer.kind(x) == Some(crate::infer::Kind::Float);
+        name.as_str() == "length" && (want != NO && want.is_int() || !has_length)
     }
     pub fn part(&self, t: Ty, viewed: bool) -> Ty {
         if viewed && !matches!(t.kind(), TyKind::MutRef(_)) { self.s.infer.view(self.s.infer.shallow(t)) } else { t }
@@ -515,7 +534,7 @@ impl<'a> Fcx<'a> {
             None => match best.get().inspect(|b| if given.is_some() && !self.cx.inherent.keys().any(|k| k.1 == *b) { self.cx.sm.unread.looked_for_everywhere() }) {
                 Some(b) if given.is_none_or(|n| self.accepts(&heads, b, n)) => did_you_mean(d, Some(b)),
                 Some(b) => d.label(name.span, format!("did you mean `{b}`?")),
-                None if t.as_adt().is_none_or(|a| self.cx.in_std(a.0)) && !matches!(t.kind(), TyKind::Tuple(..) | TyKind::Closure(..)) => d.note(format!("`dream api {}` lists what it has", if matches!(t.kind(), TyKind::Slice(..) | TyKind::Array(..)) { "[T]".into() } else { self.show(t) }.split('<').next().unwrap_or("").replace("Iter from", "Iter").split(' ').next().unwrap_or(""))),
+                None if t.as_adt().is_none_or(|a| self.cx.in_std(a.0)) && !matches!(t.kind(), TyKind::Fn(_) | TyKind::Tuple(..) | TyKind::Closure(..)) => d.note(format!("`dream api {}` lists what it has", self.name_for_api(t))),
                 None => d,
             },
         });
@@ -586,7 +605,8 @@ impl<'a> Fcx<'a> {
             self.check_args_loosely(args);
             return self.error(span);
         }
-        if let Some(f) = self.find_method(r, name.sym, Some(args.len()), name.span) {
+        let found = if self.asks_how_many(t, name.sym, want) { None } else { self.find_method(r, name.sym, Some(args.len()), name.span) };
+        if let Some(f) = found {
             let def = f.target.def;
             self.cx.note_def(name, def);
             self.check_visible(def, name);

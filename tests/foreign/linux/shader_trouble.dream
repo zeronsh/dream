@@ -23,7 +23,7 @@ fn main()
     defer some.close()
     for by in [[1u32, 2, 3, 4, 5], [1, 2, 9, 4, 5]] {
         var work = gpu.begin().compute()
-        work.run(Divided.with(5, mut some, by))
+        work.run(divided.with(mut some, by))
         work.end().send()
         var last = [0u32; 5]
         gpu.read(some, mut last)

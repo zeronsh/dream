@@ -1,6 +1,6 @@
 use std.c.Foreign
 use std.shader
-use std.shader.{At, Atomics, Picture, Pixel, Placed}
+use std.shader.{At, Atomics, Corner, Picture, Pixel, Placed}
 use gpu.vulkan.Gpu
 
 @ordered
@@ -13,11 +13,10 @@ struct Wide { rows: [[f32; 4]; 12], shift: i64 }
 @shader.kernel(64)
 fn step(at: At, mut star: Star, all: [Star], pull: f32) {
     let next = all[(at.index + 1) as usize % all.len]
-    let far = [next.at[0] - star.at[0], next.at[1] - star.at[1]]
-    star.speed = [star.speed[0] + far[0] * pull, star.speed[1] + far[1] * pull]
-    star.at = [star.at[0] + star.speed[0], star.at[1] + star.speed[1]]
+    star.speed += (next.at - star.at) * pull
+    star.at += star.speed
     star.age += 1
-    star.flags[at.index as usize % 3] = star.kind +% 200
+    star.flags[at.index % 3] = star.kind +% 200
 }
 
 @shader.kernel(8)
@@ -25,13 +24,13 @@ fn row_sums(at: At, mut row: [i32], from: [i16], wide: Wide) {
     var sum = 0i32
     for i in 0..row.len {
         sum += from[at.index as usize * row.len + i] as i32
-        row[i] = sum + (wide.shift >> 32) as i32 + wide.rows[i % 12][at.index as usize % 4] as i32
+        row[i] = sum + (wide.shift >> 32) as i32 + wide.rows[i % 12][at.index % 4] as i32
     }
 }
 
 @shader.kernel(32)
 fn tally(at: At, letters: [u8], counts: Atomics<u32>) {
-    counts.at(letters[at.index as usize] as usize % counts.len).add(1)
+    counts.at(letters[at.index] as usize % counts.len).add(1)
 }
 
 @shader.kernel(16)
@@ -42,26 +41,25 @@ fn shrunk(at: At, mut here: [f32; 4], from: Picture, wide: u32) {
 struct Seen { color: [f32; 4], uv: [f32; 2], number: u32 }
 
 @shader.vertex
-fn corner(c: shader.Corner, places: [[f32; 2]], shift: [f32; 2]) -> Placed<Seen> {
-    let at = places[c.vertex as usize]
+fn corner(c: Corner, places: [[f32; 2]], shift: [f32; 2]) -> Placed<Seen> {
+    let at = places[c.vertex]
     let color = if c.instance == 0 { [1.0f32, 0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0, 1.0] }
-    let x = at[0] * 0.5 + shift[0] + c.instance as f32
-    let uv = [(at[0] + 1.0) / 2.0, (at[1] + 1.0) / 2.0]
-    Placed { at: [x, at[1] + shift[1], 0.0, 1.0], seen: Seen { color, uv, number: c.instance } }
+    let place = at * [0.5, 1.0] + shift + [c.instance as f32, 0.0]
+    Placed {
+        at: [..place, 0.0, 1.0]
+        seen: Seen { color, uv: (at + 1.0) / 2.0, number: c.instance }
+    }
 }
 
 @shader.fragment
 fn shade(seen: Seen, pixel: Pixel, dark: f32) -> [f32; 4]? {
     if pixel.x < 1.0 && pixel.y < 1.0 { return None }
-    let c = seen.color
-    let more = if seen.number == 1 { 1.0f32 } else { 0.0 }
-    Some([c[0] * dark, c[1] * dark, more, 1.0])
+    Some([..seen.color.rg * dark, if seen.number == 1 { 1.0 } else { 0.0 }, 1.0])
 }
 
 @shader.fragment
 fn painted(at: [f32; 2], picture: Picture) -> [f32; 4] {
-    let c = picture.sample_nearest(at)
-    [c[2], c[1], c[0], 1.0]
+    [..picture.sample_nearest(at).bgr, 1.0]
 }
 
 @shader.fragment
@@ -70,9 +68,9 @@ fn chosen(at: [f32; 2], colors: [[f32; 4]; 12], first: u32) -> [f32; 4] {
 }
 
 @shader.vertex
-fn whole(c: shader.Corner) -> Placed<[f32; 2]> {
-    let (x, y) = ((c.vertex & 1) as f32 * 2.0, (c.vertex >> 1) as f32 * 2.0)
-    Placed { at: [x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0], seen: [x, y] }
+fn whole(c: Corner) -> Placed<[f32; 2]> {
+    let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0
+    Placed { at: [at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0], seen: at }
 }
 
 fn main()
@@ -100,7 +98,7 @@ fn main()
     let before = gpu.buffer(stars)
     defer before.close()
     var work = gpu.begin().compute()
-    work.run(Step.with(stars.len, mut here, before, 0.125))
+    work.run(step.with(mut here, before, 0.125))
     work.end().send()
     var back = stars.clone()
     gpu.read(here, mut back)
@@ -117,7 +115,7 @@ fn main()
     var sums = gpu.buffer([0i32; 60])
     defer sums.close()
     var work = gpu.begin().compute()
-    work.run(RowSums.with(4, mut sums, numbers, wide))
+    work.run(row_sums.times(4, mut sums, numbers, wide))
     work.end().send()
     var got = [0i32; 60]
     gpu.read(sums, mut got)
@@ -131,7 +129,7 @@ fn main()
     var counts = gpu.buffer([0u32; 8])
     defer counts.close()
     var work = gpu.begin().compute()
-    for _ in 0..3 { work.run(Tally.with(text.len, text.bytes(), mut counts)) }
+    for _ in 0..3 { work.run(tally.times(text.len, text.bytes(), mut counts)) }
     work.end().send()
     var many = [0u32; 8]
     gpu.read(counts, mut many)
@@ -141,21 +139,21 @@ fn main()
     defer picture.close()
     let left = [[-1.0f32, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]]
     var pass = gpu.begin().draw(picture, Some([0.0, 0.0, 0.0, 0.0]))
-    pass.paint_strip(Corner.with(left, [-0.5, 0.0]), Shade.with(1.0), 4, 2)
+    pass.paint(corner.with(left, [-0.5, 0.0]), shade.with(1.0), 4, 2, Strip)
     pass.end().send()
     Out.println("{gpu.read_texture(picture):?}")
 
     let second = gpu.texture(4, 2)
     defer second.close()
     var pass = gpu.begin().draw(second, Some([0.0, 0.0, 0.0, 0.0]))
-    pass.paint(Whole.with(), Painted.with(picture), 3)
+    pass.paint(whole.with(), painted.with(picture), 3)
     pass.end().send()
     Out.println("{gpu.read_texture(second):?}")
 
     var small = gpu.buffer([[0.0f32; 4]; 2])
     defer small.close()
     var work = gpu.begin().compute()
-    work.run(Shrunk.with(2, mut small, picture, 2))
+    work.run(shrunk.with(mut small, picture, 2))
     work.end().send()
     var colors = [[0.0f32; 4]; 2]
     gpu.read(small, mut colors)

@@ -1,0 +1,58 @@
+@derive(Eq, Debug, Clone, Default)
+@ordered
+pub struct Matrix<T, const N: usize> { columns: [[T; N]; N] }
+
+pub type Matrix2 = Matrix<f32, 2>
+pub type Matrix3 = Matrix<f32, 3>
+pub type Matrix4 = Matrix<f32, 4>
+
+impl<T: Float, const N: usize> Matrix<T, N> {
+    @inline
+    pub fn scaling(by: [T; N]) -> Matrix<T, N> {
+        var m = Matrix { columns: [[T.from_int(0); N]; N] }
+        for i in 0..N { m.columns[i][i] = by[i] }
+        m
+    }
+    @inline
+    pub fn identity() -> Matrix<T, N> { Matrix.scaling([T.from_int(1); N]) }
+    @inline
+    pub fn of_rows(rows: [[T; N]; N]) -> Matrix<T, N> { Matrix { columns: rows }.transposed() }
+    @inline
+    pub fn transposed(self) -> Matrix<T, N> {
+        var m = self
+        for i in 0..N {
+            for k in 0..N { m.columns[i][k] = self.columns[k][i] }
+        }
+        m
+    }
+}
+
+impl<T: Float, const N: usize> Mul<[T; N]> for Matrix<T, N> {
+    type Output = [T; N]
+    @inline
+    fn mul(self, v: [T; N]) -> [T; N] {
+        var out = [T.from_int(0); N]
+        for i in 0..N {
+            var sum = self.columns[0][i] * v[0]
+            for k in 1..N { sum = sum + self.columns[k][i] * v[k] }
+            out[i] = sum
+        }
+        out
+    }
+}
+
+impl<T: Float, const N: usize> Mul for Matrix<T, N> {
+    @inline
+    fn mul(self, other: Matrix<T, N>) -> Matrix<T, N> {
+        var out = other
+        for i in 0..N { out.columns[i] = self * other.columns[i] }
+        out
+    }
+}
+
+test "a matrix" {
+    let m: Matrix2 = Matrix.of_rows([[1.0, 2.0], [3.0, 4.0]])
+    expect m * [1.0, 10.0] == [21.0, 43.0]
+    expect m * Matrix.identity() == m
+    expect (m * m) * [1.0, 0.0] == m * (m * [1.0, 0.0])
+}

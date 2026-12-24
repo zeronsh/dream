@@ -48,3 +48,4 @@ pub use std.traits.{
 }
 pub use std.traits.Ordering.{Equal, Greater, Less}
 pub use std.vec.Vec
+pub use std.vector

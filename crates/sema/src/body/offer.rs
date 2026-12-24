@@ -66,6 +66,11 @@ impl<'a> Fcx<'a> {
         if self.trying(|f| matches!(t.kind(), TyKind::Slice(_) | TyKind::Str | TyKind::Array(..)) || f.as_view(recv, t).is_some()) {
             all.push(Choice { name: sym::LEN, meaning: None, ty: Some("usize".to_owned()), distance: NEAR });
         }
+        if let Some(n) = self.part_names(t) {
+            let el = self.list_of(t).unwrap().0;
+            let ty = Some(self.show(self.s.infer.zonk(el)));
+            all.extend(["x", "y", "z", "w"][..n].iter().chain(&["r", "g", "b", "a"][..n]).map(|part| Choice { name: Symbol::intern(part), meaning: None, ty: ty.clone(), distance: NEAR }));
+        }
         for name in self.member_names() {
             let found = self.trying(|f| f.find_method(recv, name, None, Span::NONE).map(|m| m.target.def));
             if let Some(d) = found.filter(|d| self.may_use(*d) && self.cx.p.fns.get(d).is_some_and(|s| s.has_self)) {

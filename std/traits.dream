@@ -126,19 +126,33 @@ pub trait Ord: Eq {
     fn max(self, other: Self) -> Self
         where Self: Copy
     {
-        if self.lt(other) { other } else { self }
+        Self.larger(self, other)
     }
     @inline
     fn min(self, other: Self) -> Self
         where Self: Copy
     {
-        if other.lt(self) { other } else { self }
+        Self.smaller(self, other)
     }
     @inline
     fn clamp(self, low: Self, high: Self) -> Self
         where Self: Copy
     {
         self.max(low).min(high)
+    }
+    @inline
+    @internal
+    fn larger(a: Self, b: Self) -> Self
+        where Self: Copy
+    {
+        if a < b { b } else { a }
+    }
+    @inline
+    @internal
+    fn smaller(a: Self, b: Self) -> Self
+        where Self: Copy
+    {
+        if b < a { b } else { a }
     }
     @inline
     @internal
@@ -168,13 +182,13 @@ pub trait Ord: Eq {
 }
 
 @inline
-pub fn max<T: Ord>(a: T, b: T) -> T {
-    if a < b { b } else { a }
+pub fn max<T: Ord + Copy>(a: T, b: T) -> T {
+    T.larger(a, b)
 }
 
 @inline
-pub fn min<T: Ord>(a: T, b: T) -> T {
-    if b < a { b } else { a }
+pub fn min<T: Ord + Copy>(a: T, b: T) -> T {
+    T.smaller(a, b)
 }
 
 @lang("Add")

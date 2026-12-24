@@ -10,9 +10,9 @@ use std::process::ExitCode;
 
 const MOST_FOUND: usize = 25;
 const WITHIN_THE_COMPILER: &[&str] = &["std.intrinsics", "std.rt", "std.sys", "std.prim", "std.ptr", "std.prelude", "std.pow10"];
-const PRIMITIVES: &[&str] = &["str", "char", "[T]", "u8", "u32", "u64", "usize", "i32", "i64", "f32", "f64", "bool", "ptr<T>", "Simd<T, N>"];
+const PRIMITIVES: &[&str] = &["str", "char", "[T]", "[T; N]", "u8", "u32", "u64", "usize", "i32", "i64", "f32", "f64", "bool", "ptr<T>", "Simd<T, N>"];
 const LENDERS: &[(&str, &str)] = &[("Vec", "[T]"), ("String", "str")];
-const ALIASES: &[(&str, &str)] = &[("slice", "[T]"), ("[]", "[T]"), ("ptr", "ptr<T>"), ("Simd", "Simd<T, N>"), ("List", "Vec"), ("HashMap", "Map"), ("BTreeMap", "Map"), ("Dict", "Map"), ("dict", "Map"), ("HashSet", "Set"), ("string", "String"), ("int", "i64"), ("float", "f64"), ("Iterator", "Iter"), ("list", "Vec")];
+const ALIASES: &[(&str, &str)] = &[("slice", "[T]"), ("[]", "[T]"), ("array", "[T; N]"), ("vector", "[T; N]"), ("ptr", "ptr<T>"), ("Simd", "Simd<T, N>"), ("List", "Vec"), ("HashMap", "Map"), ("BTreeMap", "Map"), ("Dict", "Map"), ("dict", "Map"), ("HashSet", "Set"), ("string", "String"), ("int", "i64"), ("float", "f64"), ("Iterator", "Iter"), ("list", "Vec")];
 
 const SAME: &[&[&str]] = &[
     &["print", "stdout", "output", "write", "println"],
@@ -203,6 +203,9 @@ impl<'a> Api<'a> {
     fn describe_primitive(&self, name: &str) -> String {
         let mut out = format!("{name}  [built in]\n");
         self.method_lines(&self.primitive_methods(name), &mut out);
+        if name == "[T; N]" {
+            out += &format!("  and everything [T] has: {}\n", self.primitive_names("[T]").join(" "));
+        }
         let interfaces = self.ix.impls_on_primitive(name).into_iter().filter_map(|i| match self.ix.program.impls[&i].of {
             ImplOf::Trait(t) => Some(self.ix.program.defs[t.def].name.to_string()),
             _ => None,
@@ -329,6 +332,7 @@ impl<'a> Api<'a> {
     }
 
     fn look_up(&self, name: &str) -> Option<String> {
+        let name = if name.starts_with('[') && name.contains(';') && name.ends_with(']') { "[T; N]" } else { name };
         let name = ALIASES.iter().find(|a| a.0 == name && self.ix.named(name).iter().all(|d| !self.ix.is_user(*d))).map_or(name, |a| a.1);
         if PRIMITIVES.contains(&name) {
             return Some(self.describe_primitive(name));

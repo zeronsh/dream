@@ -1,7 +1,7 @@
-use gpu.web.{Buffer, FakeGpu, Gpu, GpuError, Target}
-use gpu.web.{compute, render}
+use gpu.web as gpu
+use gpu.web.{Buffer, FakeGpu, Gpu, GpuError}
 use std.shader
-use std.shader.At
+use std.shader.{At, Corner, Placed}
 use std.task.TaskIo
 use web.{Color, Event, FakeScreen, Pointer, Screen}
 
@@ -10,10 +10,7 @@ const FEWEST: usize = 64
 const TURN: f32 = 6.2831855
 
 @ordered
-struct Star {
-    place: [f32; 2]
-    speed: [f32; 2]
-}
+struct Star { place: [f32; 2], speed: [f32; 2] }
 
 @ordered
 struct Settings {
@@ -30,95 +27,69 @@ const WINDING: f32 = 4.6
 const SPIN: f32 = 0.16
 const REACH: f32 = 0.52
 
-fn fraction(x: f32) -> f32 { x - x.floor() }
-
-fn mixed(a: [f32; 3], b: [f32; 3], part: f32) -> [f32; 3] {
-    [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part, a[2] + (b[2] - a[2]) * part]
-}
-
-fn length(x: f32, y: f32) -> f32 { (x * x + y * y).sqrt() }
-
-fn eased(from: f32, to: f32, x: f32) -> f32 {
-    let t = ((x - from) / (to - from)).clamp(0.0, 1.0)
-    t * t * (3.0 - 2.0 * t)
-}
+const CORE: [f32; 3] = [1.0, 0.78, 0.50]
+const MIDDLE: [f32; 3] = [0.86, 0.34, 0.66]
+const EDGE: [f32; 3] = [0.22, 0.42, 1.0]
+const HOT: [f32; 3] = [1.0, 0.95, 0.86]
 
 fn stirred(v: [u32; 4]) -> [u32; 4] {
-    let x = v[0] +% v[1] *% v[3]
-    let y = v[1] +% v[2] *% x
-    let z = v[2] +% x *% y
-    [x, y, z, v[3] +% y *% z]
+    let x = v.x +% v.y *% v.w
+    let y = v.y +% v.z *% x
+    let z = v.z +% x *% y
+    [x, y, z, v.w +% y *% z]
 }
 
 fn random(star: u32, t: f32) -> [f32; 4] {
-    var v = [star, t.to_bits(), star ^ 0x9e3779b9, 7]
-    for i in 0..4 { v[i] = v[i] *% 1664525 +% 1013904223 }
-    v = stirred(v)
-    for i in 0..4 { v[i] ^= v[i] >> 16 }
-    v = stirred(v)
-    var out = [0.0f32; 4]
-    for i in 0..4 { out[i] = (v[i] >> 8) as f32 / 16777216.0 }
-    out
+    let v = stirred([star, t.to_bits(), star ^ 0x9e3779b9, 7] *% 1664525 +% 1013904223)
+    stirred(v ^ v >> 16).map(|x| (x >> 8) as f32 / 16777216.0)
 }
 
 fn born(chance: [f32; 4], time: f32) -> [f32; 2] {
-    let far = chance[0].pow(0.7)
-    let arm = (chance[1] * ARMS as f32).floor() * (TURN / ARMS as f32)
-    let wide = (fraction(chance[1] * 97.0) + chance[2] - 1.0) * (1.5 - far)
+    let far = chance.x.pow(0.7)
+    let arm = (chance.y * ARMS as f32).floor() * (TURN / ARMS as f32)
+    let wide = ((chance.y * 97.0).fract() + chance.z - 1.0) * (1.5 - far)
     let turn = arm + far * WINDING + wide + time * SPIN
-    [turn.cos() * far, turn.sin() * far]
+    [turn.cos(), turn.sin()] * far
 }
+
+fn across(v: [f32; 2]) -> [f32; 2] { [-v.y, v.x] }
 
 @shader.kernel(64)
 fn moved(at: At, mut star: Star, s: Settings) {
-    let whole = [s.size[0] * REACH, s.size[1] * REACH]
-    let x = (star.place[0] - s.size[0] * 0.5) / whole[0]
-    let y = (star.place[1] - s.size[1] * 0.5) / whole[1]
-    let away = [s.mouse[0] - star.place[0], s.mouse[1] - star.place[1]]
-    let far = away[0] * away[0] + away[1] * away[1]
-    let near = s.pull / (far / (s.ratio * s.ratio) + 900.0)
-    let across = [-away[1], away[0]]
-    let orbit = [-y * whole[0] * SPIN, x * whole[1] * SPIN]
-    for (i, spot) in [x, y].iter().enumerate() {
-        let push = (orbit[i] - star.speed[i]) * 1.6 - spot * whole[i] * SPIN * SPIN
-        star.speed[i] += (push + (away[i] * 5200.0 + across[i] * 7800.0) * near) * s.step
-        star.place[i] += star.speed[i] * s.step
-    }
-    if random(at.index, s.time)[3] < s.step * 0.12 {
+    let whole = s.size * REACH
+    let spot = (star.place - s.size * 0.5) / whole
+    let away = s.mouse - star.place
+    let near = s.pull / (away.dot(away) / (s.ratio * s.ratio) + 900.0)
+    let orbit = across(spot) * whole * SPIN
+    let push = (orbit - star.speed) * 1.6 - spot * whole * SPIN * SPIN
+    star.speed += (push + (away * 5200.0 + across(away) * 7800.0) * near) * s.step
+    star.place += star.speed * s.step
+    if random(at.index, s.time).w < s.step * 0.12 {
         let place = born(random(at.index, s.time + 1.0), s.time)
-        star.place = [s.size[0] * 0.5 + place[0] * whole[0], s.size[1] * 0.5 + place[1] * whole[1]]
-        star.speed = [-place[1] * whole[0] * SPIN, place[0] * whole[1] * SPIN]
+        star.place = s.size * 0.5 + place * whole
+        star.speed = across(place) * whole * SPIN
     }
 }
 
 struct Seen { corner: [f32; 2], color: [f32; 3] }
 
 @shader.vertex
-fn drawn(c: shader.Corner, stars: [Star], s: Settings) -> shader.Placed<Seen> {
-    let star = stars[c.instance as usize]
-    let corner = [(c.vertex & 1) as f32 * 2.0 - 1.0, (c.vertex >> 1) as f32 * 2.0 - 1.0]
-    let speed = length(star.speed[0], star.speed[1])
-    let fast = (speed / (150.0 * s.ratio) - 0.35).clamp(0.0, 1.0)
-    let x = (star.place[0] - s.size[0] * 0.5) / (s.size[0] * REACH)
-    let far = length(x, (star.place[1] - s.size[1] * 0.5) / (s.size[1] * REACH))
-    let kind = fraction(c.instance as f32 * 0.61803)
-    let (core, middle, edge) = ([1.0, 0.78, 0.50], [0.86, 0.34, 0.66], [0.22, 0.42, 1.0])
-    let inner = mixed(core, middle, eased(0.02, 0.38, far))
-    let slow = mixed(inner, edge, eased(0.28, 0.78, far + kind * 0.18))
-    let radius = (0.8 + 0.9 * fast + 1.3 * eased(0.985, 1.0, kind)) * s.ratio
-    let at = [
-        (star.place[0] + corner[0] * radius) / s.size[0] * 2.0 - 1.0,
-        1.0 - (star.place[1] + corner[1] * radius) / s.size[1] * 2.0,
-        0.0,
-        1.0
-    ]
-    shader.Placed { at, seen: Seen { corner, color: mixed(slow, [1.0, 0.95, 0.86], fast) } }
+fn drawn(c: Corner, stars: [Star], s: Settings) -> Placed<Seen> {
+    let star = stars[c.instance]
+    let corner = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0 - 1.0
+    let fast = (star.speed.length() / (150.0 * s.ratio) - 0.35).clamp(0.0, 1.0)
+    let far = ((star.place - s.size * 0.5) / (s.size * REACH)).length()
+    let kind = (c.instance as f32 * 0.61803).fract()
+    let inner = CORE.mix(MIDDLE, far.smoothstep(0.02, 0.38))
+    let slow = inner.mix(EDGE, (far + kind * 0.18).smoothstep(0.28, 0.78))
+    let radius = (0.8 + 0.9 * fast + 1.3 * kind.smoothstep(0.985, 1.0)) * s.ratio
+    let at = (star.place + corner * radius) / s.size * 2.0 - 1.0
+    Placed { at: [at.x, -at.y, 0.0, 1.0], seen: Seen { corner, color: slow.mix(HOT, fast) } }
 }
 
 @shader.fragment
 fn glowing(seen: Seen) -> [f32; 4] {
-    let far = seen.corner[0] * seen.corner[0] + seen.corner[1] * seen.corner[1]
-    [seen.color[0], seen.color[1], seen.color[2], max(0.0, 1.0 - far) * 0.5]
+    [..seen.color, max(0.0, 1.0 - seen.corner.dot(seen.corner)) * 0.5]
 }
 
 fn count_for(width: f32, height: f32) -> usize {
@@ -180,10 +151,16 @@ fn play()
         settings.step = min(frame.step, 0.033)
         settings.time = frame.time as f32
         settings.ratio = frame.ratio
-        compute(|mut pass| pass.run(Moved.with(count, mut stars, settings)))
-        render(Target { clear: Color.hex(0x04050b) }, |mut pass| {
-            pass.paint(Drawn.with(stars, settings), Glowing.with(), 4, count, Strip, Add)
-        })
+        gpu.run(moved.with(mut stars, settings))
+        gpu.draw(
+            drawn.with(stars, settings),
+            glowing.with(),
+            4,
+            copies: count,
+            shape: Strip,
+            blend: Add,
+            clear: Color.hex(0x04050b)
+        )
         frame = Screen.next_frame() else { return }
     }
 }

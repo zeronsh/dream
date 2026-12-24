@@ -1,0 +1,119 @@
+use std.num.{Float, Num}
+
+impl<T: Copy, const N: usize> [T; N] {
+    @inline
+    pub fn map<U: Copy>(self, change: fn(T) -> U) -> [U; N]
+        requires N > 0
+    {
+        var out = [change(self[0]); N]
+        for i in 1..N { out[i] = change(self[i]) }
+        out
+    }
+    @inline
+    pub fn zip_with<U: Copy, V: Copy>(self, other: [U; N], join: fn(T, U) -> V) -> [V; N]
+        requires N > 0
+    {
+        var out = [join(self[0], other[0]); N]
+        for i in 1..N { out[i] = join(self[i], other[i]) }
+        out
+    }
+}
+
+impl<T: Num, const N: usize> [T; N] {
+    @inline
+    pub fn dot(self, other: [T; N]) -> T
+        requires N > 0
+    {
+        var sum = self[0] * other[0]
+        for i in 1..N { sum = sum + self[i] * other[i] }
+        sum
+    }
+    @inline
+    pub fn at_least(self, low: T) -> [T; N]
+        requires N > 0
+    {
+        self.map(|x| x.max(low))
+    }
+    @inline
+    pub fn at_most(self, high: T) -> [T; N]
+        requires N > 0
+    {
+        self.map(|x| x.min(high))
+    }
+}
+
+impl<T: Float, const N: usize> [T; N] {
+    @inline
+    pub fn length(self) -> T
+        requires N > 0
+    {
+        self.dot(self).sqrt()
+    }
+    @inline
+    pub fn distance(self, other: [T; N]) -> T
+        requires N > 0
+    {
+        self.zip_with(other, |a, b| a - b).length()
+    }
+    @inline
+    pub fn normalized(self) -> [T; N]
+        requires N > 0
+    {
+        let by = T.from_int(1) / self.length()
+        self.map(|x| x * by)
+    }
+    @inline
+    pub fn mix(self, other: [T; N], part: T) -> [T; N]
+        requires N > 0
+    {
+        self.zip_with(other, |a, b| a.mix(b, part))
+    }
+    @inline
+    pub fn reflected(self, normal: [T; N]) -> [T; N]
+        requires N > 0
+    {
+        let twice = T.from_int(2) * self.dot(normal)
+        self.zip_with(normal, |a, n| a - n * twice)
+    }
+    @inline
+    pub fn abs(self) -> [T; N]
+        requires N > 0
+    {
+        self.map(|x| x.abs())
+    }
+    @inline
+    pub fn floor(self) -> [T; N]
+        requires N > 0
+    {
+        self.map(|x| x.floor())
+    }
+    @inline
+    pub fn fract(self) -> [T; N]
+        requires N > 0
+    {
+        self.map(|x| x.fract())
+    }
+}
+
+impl<T: Float> [T; 3] {
+    @inline
+    pub fn cross(self, other: [T; 3]) -> [T; 3] {
+        [
+            self[1] * other[2] - self[2] * other[1],
+            self[2] * other[0] - self[0] * other[2],
+            self[0] * other[1] - self[1] * other[0]
+        ]
+    }
+}
+
+test "arrays as vectors" {
+    let (x, y) = ([1.0f32, 0.0, 0.0], [0.0f32, 1.0, 0.0])
+    expect x.cross(y) == [0.0, 0.0, 1.0] && x.dot(y) == 0.0
+    expect [3.0f32, 4.0].length() == 5.0 && [6.0f64, 8.0].normalized() == [0.6000000000000001, 0.8]
+    expect [1.0f32, 1.0].distance([4.0, 5.0]) == 5.0
+    expect x.mix(y, 0.25) == [0.75, 0.25, 0.0]
+    expect [1.0f32, -1.0].reflected([0.0, 1.0]) == [1.0, 1.0]
+    expect [-1.5f32, 2.5].abs() == [1.5, 2.5] && [-1.5f32, 2.5].floor() == [-2.0, 2.0]
+    expect [1, 5, 9].at_least(3).at_most(7) == [3, 5, 7]
+    expect [1, 2].map(|n| n == 2) == [false, true]
+}

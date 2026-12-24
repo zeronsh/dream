@@ -1,0 +1,59 @@
+use std.gpu
+use std.gpu.{Buffer, FakeGpu, Gpu}
+use std.shader
+use std.shader.{At, Corner, Placed}
+use std.web.Color
+
+@ordered
+struct Star { place: [f32; 2], speed: [f32; 2] }
+
+@shader.kernel(64)
+fn moved(mut star: Star, middle: [f32; 2], step: f32) {
+    let away = middle - star.place
+    star.speed += away / max(away.dot(away), 0.01) * step
+    star.place += star.speed * step
+}
+
+@shader.vertex
+fn drawn(c: Corner, stars: [Star], size: [f32; 2]) -> Placed<[f32; 2]> {
+    let corner = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0 - 1.0
+    let at = (stars[c.instance].place + corner * 3.0) / size * 2.0 - 1.0
+    Placed { at: [..at, 0.0, 1.0], seen: corner }
+}
+
+@shader.fragment
+fn glowing(corner: [f32; 2]) -> [f32; 4] {
+    [1.0, 0.8, 0.5, corner.length().smoothstep(1.0, 0.0)]
+}
+
+@shader.kernel(64)
+fn counted(at: At, values: [u32], counts: shader.Atomics<u32>) {
+    counts.at((values[at.index] >> 24) as usize).add(1)
+}
+
+fn frame(mut stars: Buffer<Star>, step: f32)
+    needs Gpu
+{
+    gpu.run(moved.with(mut stars, [400.0, 300.0], step))
+    gpu.draw(
+        drawn.with(stars, [800.0, 600.0]),
+        glowing.with(),
+        4,
+        copies: 100,
+        shape: Strip,
+        blend: Add,
+        clear: Color.BLACK
+    )
+}
+
+fn main()
+    needs Out, Alloc
+    fails gpu.GpuError
+{
+    provide Gpu = FakeGpu {}
+    let star = Star { place: [1.0, 2.0], speed: [0.0, 0.0] }
+    var stars = Buffer.storage([star; 100], "stars")
+    defer stars.destroy()
+    frame(mut stars, 0.016)
+    Out.println(counted.code().troubles)
+}

@@ -489,6 +489,9 @@ impl<'a> Fcx<'a> {
                 (UnOp::Neg, Overflow::Trap)
             }
             ast::UnOp::Neg => {
+                if let Some(r) = self.turned(UnOp::Neg, v, span) {
+                    return r;
+                }
                 let tr = self.cx.lang.neg;
                 if tr.is_some()
                     && let Some(r) = self.operator_call(tr, None, vec![v], span)
@@ -506,6 +509,9 @@ impl<'a> Fcx<'a> {
                 return self.error(span);
             }
             ast::UnOp::BitNot => {
+                if let Some(r) = self.turned(UnOp::BitNot, v, span) {
+                    return r;
+                }
                 let tr = self.cx.lang.not;
                 if tr.is_some()
                     && let Some(r) = self.operator_call(tr, None, vec![v], span)
@@ -562,7 +568,7 @@ impl<'a> Fcx<'a> {
             };
             return self.push(ExprKind::Logic(op, a, b), Ty::BOOL, span);
         }
-        let hint = if op.is_compare() || want == NO || !want.is_numeric() { NO } else { want };
+        let hint = if op.is_compare() || want == NO { NO } else { self.hint_of_operand(l, want) };
         let a = self.expr(l, hint);
         let a = self.opened(a, Mode::Read);
         let mut ta = self.see_through(self.shallow_ty(a));
@@ -587,9 +593,20 @@ impl<'a> Fcx<'a> {
             return self.operator(op, a, b, span);
         }
         let (bop, _) = overflow(op);
-        let hint = if ta.is_numeric() && !is_shift(bop) { ta } else { NO };
+        let hint = if is_shift(bop) { NO } else { self.hint_of_operand(r, ta) };
         let b = self.expr(r, hint);
         self.operator(op, a, b, span)
+    }
+    fn hint_of_operand(&self, e: ast::ExprId, other: Ty) -> Ty {
+        if other.is_numeric() {
+            return other;
+        }
+        let Some((el, _)) = self.list_of(other) else { return NO };
+        match self.ast.exprs[e].kind {
+            E::Int { .. } | E::Float { .. } if el.is_numeric() => el,
+            E::Array(_) | E::Repeat(..) => other,
+            _ => NO,
+        }
     }
     fn scalar_view(&self, t: Ty) -> bool {
         match t.kind() {
@@ -664,6 +681,9 @@ impl<'a> Fcx<'a> {
             }
             return self.push(ExprKind::Binary(bop, ov, a, b), if op.is_compare() { Ty::BOOL } else { t }, span);
         }
+        if !op.is_compare() && self.is_joined(ta, tb) {
+            return self.joined(op, a, b, span);
+        }
         if op.is_compare() {
             if self.scalar_view(ta) && self.scalar_view(tb) {
                 if !self.s.infer.unify(ta, tb) {
@@ -713,7 +733,7 @@ impl<'a> Fcx<'a> {
         };
         if assigns { assigning } else { plain }
     }
-    fn bad_operands(&mut self, op: ast::BinOp, left: ExprId, right: ExprId, span: Span) -> ExprId {
+    pub(super) fn bad_operands(&mut self, op: ast::BinOp, left: ExprId, right: ExprId, span: Span) -> ExprId {
         let (a, b) = (self.see_through(self.shallow_ty(left)), self.see_through(self.shallow_ty(right)));
         let (a, b) = (self.zonk(a), self.zonk(b));
         let (at, bt) = (self.span_of(left), self.span_of(right));
@@ -846,7 +866,7 @@ impl<'a> Fcx<'a> {
         }
     }
 
-    fn repeatable(&self, e: ExprId) -> bool {
+    pub(super) fn repeatable(&self, e: ExprId) -> bool {
         match self.body.exprs[e].kind {
             ExprKind::Local(_) | ExprKind::Int(_) | ExprKind::Const(..) | ExprKind::ConstParam(_) => true,
             ExprKind::Field(b, _) | ExprKind::Coerce(_, b) | ExprKind::Len(b) => self.repeatable(b),
@@ -938,6 +958,9 @@ impl<'a> Fcx<'a> {
         {
             return self.undeclared(name, value, span);
         }
+        if let Some(r) = self.assign_named_parts(op, place, value, span) {
+            return r;
+        }
         let p = self.expr(place, NO);
         let p = self.read_from(p).unwrap_or(p);
         let p = self.to_change(p);
@@ -961,7 +984,7 @@ impl<'a> Fcx<'a> {
             return self.push(ExprKind::Assign { place: p, value: v }, Ty::UNIT, span);
         };
         let (bop, ov) = overflow(op);
-        let hint = if t.is_numeric() && !is_shift(bop) { t } else { NO };
+        let hint = if is_shift(bop) { NO } else { self.hint_of_operand(value, t) };
         let v = self.expr(value, hint);
         let tv = self.shallow_ty(v);
         if t == Ty::ERROR || tv == Ty::ERROR {
@@ -993,6 +1016,9 @@ impl<'a> Fcx<'a> {
             let body = self.push(ExprKind::Assign { place, value: r }, Ty::UNIT, span);
             let arms = self.body.arms.extend([Arm { pat, guard: ExprId::NONE, body }]);
             return self.push(ExprKind::Match { scrut: p, mode: Mode::Mut, arms }, Ty::UNIT, span);
+        }
+        if self.is_joined(t, tv) {
+            return self.assign_joined(op, place, p, v, span);
         }
         let again = self.expr(place, NO);
         let r = self.operator(op, again, v, span);
@@ -1250,7 +1276,12 @@ impl<'a> Fcx<'a> {
             _ => vec.unwrap_or(NO),
         };
         let mut ids = self.take_ids();
-        for x in &self.ast.expr_lists[es] {
+        let mut stmts = vec![];
+        let spreads = self.spreads(es);
+        if spreads {
+            el = self.spread_out(es, el, &mut stmts, &mut ids);
+        }
+        for x in if spreads { &[][..] } else { &self.ast.expr_lists[es] } {
             if let E::Place(place) = self.ast.exprs[*x].kind {
                 if el == NO {
                     el = self.s.infer.fresh(Kind::Any, span);
@@ -1281,9 +1312,11 @@ impl<'a> Fcx<'a> {
                 self.need_alloc(span, "a `Vec` with elements");
             }
             let ty = Ty::adt(self.cx.lang.vec, &[el]);
-            return self.push(ExprKind::VecLit(l), ty, span);
+            let list = self.push(ExprKind::VecLit(l), ty, span);
+            return self.with_before(stmts, list, span);
         }
-        self.push(ExprKind::Array(l), Ty::array(el, n), span)
+        let list = self.push(ExprKind::Array(l), Ty::array(el, n), span);
+        self.with_before(stmts, list, span)
     }
     fn empty_string(&mut self, span: Span) -> ExprId {
         let value = self.push(ExprKind::VecLit(List::EMPTY), Ty::adt(self.cx.lang.vec, &[Ty::U8]), span);

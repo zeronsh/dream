@@ -1,0 +1,56 @@
+use std.matrix.{Matrix, Matrix2}
+
+@ordered
+struct Ball { place: [f32; 3], speed: [f32; 3] }
+
+struct Money { cents: i64 }
+
+impl Mul<i64> for Money {
+    fn mul(self, times: i64) -> Money { Money { cents: self.cents * times } }
+}
+
+impl Div for Money {
+    type Output = f64
+    fn div(self, other: Money) -> f64 { self.cents as f64 / other.cents as f64 }
+}
+
+fn told(what: str, x: [i32; 2]) -> [i32; 2]
+    needs Out
+{
+    Out.println("asked for {what}")
+    x
+}
+
+fn both<T: Add<Output = T> + Copy>(a: [T; 2], b: [T; 2]) -> [T; 2] { [a[0] + b[0], a[1] + b[1]] }
+
+fn main()
+    needs Out
+{
+    var ball = Ball { place: [1.0, 2.0, 3.0], speed: [0.5, 0.0, -1.0] }
+    ball.place += ball.speed * 2.0
+    Out.println("{ball.place:?} {ball.place.xz:?} {ball.place.bgr:?} {ball.place.y}")
+    ball.place.xy = ball.place.yx
+    ball.place.yz *= 10.0
+    ball.speed.z -= 1.0
+    Out.println("{ball.place:?} {ball.speed:?} {-ball.place:?}")
+    Out.println("{told("the left", [1, 2]) + told("the right", [10, 20]):?}")
+    var all = [[1, 2], [3, 4]]
+    all[1] += all[0]
+    all[0] = 2 * all[1] - 1
+    Out.println("{all:?} {[7, 9] / 2:?} {[7, 9] % 4:?} {all[0] & 3:?} {all[1] << 1:?} {~[0, 1]:?}")
+    let bytes = [250u8, 5]
+    Out.println("{bytes +% 10:?} {bytes +| 10:?} {bytes -| [1, 200]:?}")
+    let (head, tail) = ([1, 2], [5, 6, 7])
+    Out.println("{[..head, 3, 4, ..tail]:?} {[..tail.xy, ..head].len}")
+    let (a, b, c) = (1u8, 2u16, 1u32)
+    var named = ["zero", "one", "two"]
+    named[c] = "uno"
+    Out.println("{named[a]} {named[b]} {named[c]} {tail[a..].len}")
+    let turned: Matrix2 = Matrix.of_rows([[0.0, -1.0], [1.0, 0.0]])
+    Out.println("{turned * [3.0, 4.0]:?} {(turned * turned * [1.0, 0.0]).x}")
+    Out.println("{(Money { cents: 250 } * 3).cents} {Money { cents: 300 } / Money { cents: 200 }} {both([1, 2], [3, 4]):?}")
+    let none = 0.0f32 / 0.0
+    Out.println("{none.max(1.0)} {none.min(1.0)} {none.clamp(0.0, 1.0)} {max(none, 2.0)} {max(2.0, none).is_nan()}")
+    let wide = 0.0f64 / 0.0
+    Out.println("{wide.max(1.0)} {wide.min(1.0)} {wide.clamp(0.0, 1.0)} {min(3.0, 4.0f64)}")
+}

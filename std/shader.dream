@@ -103,6 +103,22 @@ pub fn own_corner(vertex: u32, instance: u32) -> Corner { Corner { vertex, insta
 @inline
 pub fn own_pixel(x: f32, y: f32, is_front: bool) -> Pixel { Pixel { x, y, is_front } }
 
+@derive(Eq)
+pub enum Shape {
+    Triangles
+    Strip
+    Lines
+    Points
+}
+
+@derive(Eq)
+pub enum Blend {
+    Replace
+    Over
+    Add
+    Premultiplied
+}
+
 pub trait Color {
     @internal
     fn paint(self, to: Room<[f32; 4]>) -> bool
@@ -116,6 +132,14 @@ impl Color for [f32; 4] {
     @inline
     fn paint(self, to: Room<[f32; 4]>) -> bool {
         put(to, self)
+        true
+    }
+}
+
+impl Color for [f32; 3] {
+    @inline
+    fn paint(self, to: Room<[f32; 4]>) -> bool {
+        put(to, [..self, 1.0])
         true
     }
 }
@@ -292,20 +316,6 @@ pub fn only_plain<T: Plain>(value: T) -> T { value }
 
 comptime fn wrong(msg: str, span: Span) -> MacroError { MacroError { msg, span } }
 
-comptime fn upper(name: str) -> String {
-    var out: String = ""
-    var next = true
-    for c in name.chars() {
-        if c == '_' {
-            next = true
-        } else {
-            if next { out.push(c.to_ascii_upper()) } else { out.push(c) }
-            next = false
-        }
-    }
-    out
-}
-
 struct Part {
     room: Code
     passed: Code
@@ -313,6 +323,7 @@ struct Part {
     value: Code
     generic: Code
     param: Code
+    again: Code
     place: Code
     is_picture: bool
     from: Code
@@ -336,7 +347,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
     fails MacroError
 {
     let ty = p.ty.unwrap()
-    let name = Code.ident(p.name)
+    let name = if p.name == "_" { Code.ident("unnamed{number}") } else { Code.ident(p.name) }
     let nothing = Code.empty()
     let len = Code.ident("n{number}")
     let holds = Code.ident("H{number}")
@@ -350,6 +361,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             value: nothing,
             generic: quote { $holds: Shown },
             param: quote { $name: $holds, },
+            again: name,
             place: quote { picture_in<$holds>($name) },
             is_picture: true,
             from: name,
@@ -376,6 +388,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             value: quote { $len: length(count_in<$of, $holds>($name)), },
             generic: quote { $holds: Kept<$of> },
             param: quote { mut $name: $holds, },
+            again: quote { mut $name },
             place: quote { changed_by<$of, $holds>(mut $name) },
             is_picture: false,
             from: name,
@@ -395,6 +408,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
                 value: quote { $len: share_of(count_in<$of, $holds>($name), count), },
                 generic: quote { $holds: Kept<$of> },
                 param: quote { mut $name: $holds, },
+                again: quote { mut $name },
                 place: quote { changed_by<$of, $holds>(mut $name) },
                 is_picture: false,
                 from: name,
@@ -408,6 +422,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             value: quote { $len: length(count_in<$of, $holds>($name)), },
             generic: quote { $holds: Held<$of> },
             param: quote { $name: $holds, },
+            again: name,
             place: quote { held_by<$of, $holds>($name) },
             is_picture: false,
             from: name,
@@ -422,6 +437,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
             value: nothing,
             generic: quote { $holds: Kept<$ty> },
             param: quote { mut $name: $holds, },
+            again: quote { mut $name },
             place: quote { changed_by<$ty, $holds>(mut $name) },
             is_picture: false,
             from: name,
@@ -435,6 +451,7 @@ comptime fn part_of(p: Param, number: usize, is_kernel: bool) -> Part
         value: quote { $len: only_plain($name), },
         generic: nothing,
         param: quote { $name: $ty, },
+        again: name,
         place: nothing,
         is_picture: false,
         from: nothing,
@@ -466,6 +483,11 @@ comptime fn check_function(item: Item, what: str)
             item.errors[0].span
         )
     }
+}
+
+comptime fn names(item: Item) -> (Code, Code, Code) {
+    let name = item.name
+    (Code.ident(name), Code.ident("{name}_given"), Code.ident("{name}_on_card"))
 }
 
 comptime fn places(parts: [Part]) -> Code {
@@ -516,9 +538,7 @@ pub macro kernel(args: Tokens, item: Item) -> Item
     if item.result is Some(r) {
         fail wrong("a kernel returns nothing: it changes what it takes as `mut`", r.span)
     }
-    let name = upper(item.name)
-    let (thing, given) = (Code.ident(name), Code.ident("{name}Given"))
-    let glue = Code.ident("{item.name}_on_card")
+    let (thing, given, glue) = names(item)
     var parts: Vec<Part> = []
     var passed: Vec<Code> = []
     for (i, p) in item.params.iter().enumerate() {
@@ -529,6 +549,18 @@ pub macro kernel(args: Tokens, item: Item) -> Item
         let part = part_of(p, i, true)?
         passed.push(part.passed)
         parts.push(part)
+    }
+    let counted = parts.iter().find(|p| !p.has.is_empty())
+    let all: Vec<Code> = parts.iter().map(|p| p.again).collect()
+    let whole = if counted is Some(c) {
+        quote {
+            pub fn with$(generics(parts))($(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
+                let count = $(c.has)
+                $thing.times(count, $(all.join(", ")))
+            }
+        }
+    } else {
+        Code.empty()
     }
     let beside = quote {
         @ordered
@@ -541,7 +573,8 @@ pub macro kernel(args: Tokens, item: Item) -> Item
         pub struct $thing {}
         impl $thing {
             pub fn code() -> OwnShader { $(made(item, glue, "kernel", group as i64)) }
-            pub fn with$(generics(parts))(count: usize, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
+            $whole
+            pub fn times$(generics(parts))(count: usize, $(joined(parts, |p| p.param))) -> OwnRun<$given> $(borrowed(parts)) {
                 $for p in parts { $if !p.has.is_empty() { enough($(p.has), count) } }
                 OwnRun {
                     shader: $thing.code(),
@@ -563,9 +596,7 @@ pub macro vertex(args: Tokens, item: Item) -> Item
     let Some(result) = item.result else { fail wrong(how, item.span) }
     if !is_ours(result, "Placed") || result.args.len != 1 { fail wrong(how, result.span) }
     let seen = result.args[0]
-    let name = upper(item.name)
-    let (thing, given) = (Code.ident(name), Code.ident("{name}Given"))
-    let glue = Code.ident("{item.name}_on_card")
+    let (thing, given, glue) = names(item)
     var parts: Vec<Part> = []
     var passed: Vec<Code> = []
     for (i, p) in item.params.iter().enumerate() {
@@ -604,7 +635,7 @@ pub macro fragment(args: Tokens, item: Item) -> Item
 {
     check_function(item, "fragment")?
     let how =
-        "a fragment returns its color, `-> [f32; 4]`, or `-> [f32; 4]?` where `None` leaves the pixel as it is"
+        "a fragment returns its color, `-> [f32; 4]` or `-> [f32; 3]`, or `-> [f32; 4]?` where `None` leaves the pixel as it is"
     if item.result is None { fail wrong(how, item.span) }
     let first = "the first parameter of a fragment is what its vertex passed on"
     if item.params.len == 0 { fail wrong(first, item.span) }
@@ -612,9 +643,7 @@ pub macro fragment(args: Tokens, item: Item) -> Item
     if !(item.params[0].mode is Read) || seen.module == "std.shader" {
         fail wrong(first, item.params[0].span)
     }
-    let name = upper(item.name)
-    let (thing, given) = (Code.ident(name), Code.ident("{name}Given"))
-    let glue = Code.ident("{item.name}_on_card")
+    let (thing, given, glue) = names(item)
     var parts: Vec<Part> = []
     var passed: Vec<Code> = [quote { whole(seen) }]
     for (i, p) in item.params.iter().enumerate() {

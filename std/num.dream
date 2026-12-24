@@ -239,6 +239,15 @@ pub trait Float: Num + Neg {
         self - prim_trunc(self)
     }
     @inline
+    fn mix(self, other: Self, part: Self) -> Self {
+        self + (other - self) * part
+    }
+    @inline
+    fn smoothstep(self, from: Self, to: Self) -> Self {
+        let t = ((self - from) / (to - from)).clamp(Self.from_int(0), Self.from_int(1))
+        t * t * (Self.from_int(3) - Self.from_int(2) * t)
+    }
+    @inline
     fn div_euclid(self, other: Self) -> Self {
         let q = prim_trunc(self / other)
         let rest = if q == Self.from_int(0) { self } else { prim_fma(-q, other, self) }

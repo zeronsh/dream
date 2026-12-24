@@ -4,6 +4,7 @@ use std.intrinsics.{addr_of, size_of, slice_ptr, str_bytes}
 use std.macros.{Code, Field, MacroError, Type}
 use std.mem.Plain
 use std.shader.{Colors, Held, Holder, Kept, Place, Points, Run, Shader, Shown}
+pub use std.shader.{Blend, Shape}
 use std.rt.panic
 use std.task.wait_for_page
 use web.{Color, open_screen}
@@ -607,22 +608,6 @@ impl Slot {
     }
 }
 
-@derive(Eq)
-pub enum Shape {
-    Triangles
-    Strip
-    Lines
-    Points
-}
-
-@derive(Eq)
-pub enum Blend {
-    Replace
-    Over
-    Add
-    Premultiplied
-}
-
 pub struct Drawing {
     shader: str
     vertex: str = "vertex"
@@ -883,4 +868,26 @@ pub fn compute<E>(body: once fn(mut ComputePass) fails E)
     defer Gpu.end()
     var pass = ComputePass { has_pipeline: false }
     body(mut pass)?
+}
+
+pub fn run<G>(what: Run<G>)
+    needs Gpu
+{
+    compute(|mut pass| pass.run(what))
+}
+
+pub fn draw<S, G, F>(
+    points: Points<S, G>,
+    colors: Colors<S, F>,
+    vertices: usize,
+    copies: usize = 1,
+    shape: Shape = Triangles,
+    blend: Blend = Replace,
+    clear: Color = Color.BLACK
+)
+    needs Gpu
+{
+    render(Target { clear }, |mut pass| {
+        pass.paint(points, colors, vertices, copies, shape, blend)
+    })
 }

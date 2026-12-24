@@ -48,6 +48,7 @@ open std.lock
 open std.machine
 open std.macros
 open std.map
+open std.matrix
 open std.mem
 open std.net
 open std.num

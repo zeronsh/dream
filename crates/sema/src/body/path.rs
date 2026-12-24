@@ -39,7 +39,10 @@ impl<'a> Fcx<'a> {
                         if let Some(t) = primitive(first.sym) {
                             return Some(Base::Ty(t));
                         }
-                        let n = self.cx.lookup(self.scope, first.sym, MODULE | VAL);
+                        let n = self.cx.lookup(self.scope, first.sym, MODULE | VAL | TY);
+                        if n.val.is_some() && n.ty.is_some() && self.cx.p.defs[n.val].kind == DefKind::Fn && self.cx.p.defs[n.ty].kind == DefKind::Struct {
+                            return Some(self.type_base(p));
+                        }
                         if n.val.is_none() {
                             self.cx.note_def(first, n.module);
                         }

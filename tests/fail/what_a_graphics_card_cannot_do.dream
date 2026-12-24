@@ -47,6 +47,6 @@ fn odd(c: shader.Corner) -> shader.Placed<Passed> {
 fn main()
     needs Out
 {
-    Out.println("{Recursive.code().code.len + Chosen.code().code.len}")
-    Out.println("{Crowded.code().code.len + Odd.code().code.len}")
+    Out.println("{recursive.code().code.len + chosen.code().code.len}")
+    Out.println("{crowded.code().code.len + odd.code().code.len}")
 }
