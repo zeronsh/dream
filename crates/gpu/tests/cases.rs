@@ -9,7 +9,7 @@ fn agrees(text: &str) {
     let mut module = parse_module(text).unwrap();
     elements_fill_words(&mut module, FuncId(0), true);
     let case = Case { module, entry: FuncId(0), mem: (0..256u32).map(|k| (k * 37 + 11) as u8).collect() };
-    for which in [Engine::Vulkan, Engine::Chrome, Engine::Metal] {
+    for which in [Engine::Strict, Engine::Vulkan, Engine::Chrome, Engine::Metal] {
         if !has_card(which) {
             _ = run_on(which, &case.module, case.entry, &mut case.mem.clone(), Way::Optimized);
             continue;

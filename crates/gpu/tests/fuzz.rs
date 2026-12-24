@@ -91,6 +91,27 @@ fn edge_cases() {
 fn native_programs() {
     optimized(Campaign::native(first(), count(300)));
 }
+fn strictly(campaign: Campaign) {
+    on(Engine::Strict, campaign.clone(), Way::Plain);
+    on(Engine::Strict, campaign, Way::Optimized);
+}
+#[test]
+fn programs_leave_nothing_open() {
+    strictly(Campaign::new(first(), count(300)));
+}
+#[test]
+fn kernels_leave_nothing_open() {
+    strictly(Campaign::kernels(first(), count(300)));
+}
+#[test]
+fn edges_leave_nothing_open() {
+    strictly(Campaign::edges(first(), count(300)));
+}
+#[test]
+fn natives_leave_nothing_open() {
+    strictly(Campaign::native(first(), count(300)));
+}
+
 #[test]
 fn programs_in_chrome() {
     in_chrome(Campaign::new(first(), count(80)), Way::Optimized);

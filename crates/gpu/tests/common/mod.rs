@@ -62,7 +62,7 @@ pub fn singled(m: &mut Module) {
 
 pub fn tamed(m: &mut Module, which: Engine) {
     numbers_at_the_border(m);
-    if which != Engine::Vulkan {
+    if !matches!(which, Engine::Vulkan | Engine::Strict) {
         finite(m);
     }
 }
@@ -418,7 +418,7 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
         given.clear();
     }
     let to = match which {
-        Engine::Vulkan => Target::Vulkan(Vulkan { exact: true, keeps_nan: true, ..Vulkan::default() }),
+        Engine::Vulkan | Engine::Strict => Target::Vulkan(Vulkan { exact: true, keeps_nan: true, ..Vulkan::default() }),
         Engine::Chrome => Target::Text(Tongue::Wgsl),
         Engine::Metal => Target::Text(Tongue::Metal),
         Engine::Direct => Target::Direct,
@@ -499,7 +499,7 @@ pub fn by_direct(code: &[u8], given: usize) -> Result<Vec<u32>, String> {
 
 fn kept(which: Engine, name: &str) -> String {
     let kind = match which {
-        Engine::Vulkan => "spv",
+        Engine::Vulkan | Engine::Strict => "spv",
         Engine::Chrome => "wgsl",
         Engine::Metal => "metal",
         Engine::Direct => "direct.spv",
@@ -535,7 +535,7 @@ impl Drop for Card {
 impl Card {
     fn open(which: Engine) -> Card {
         let mut start = match which {
-            Engine::Vulkan => Command::new(&*SERVER),
+            Engine::Vulkan | Engine::Strict => Command::new(&*SERVER),
             Engine::Direct => {
                 let mut c = Command::new(&*SERVER);
                 c.arg("newer");
@@ -589,6 +589,7 @@ pub enum Engine {
     Chrome,
     Metal,
     Direct,
+    Strict,
 }
 
 const CHROMES: usize = 3;
@@ -604,6 +605,7 @@ fn with_card<T>(which: Engine, f: impl FnOnce(&mut Option<Card>) -> T) -> T {
         c.get_or_insert_with(|| Card::open(which));
     };
     match which {
+        Engine::Strict => unreachable!("the strict machine is no card"),
         Engine::Vulkan | Engine::Metal | Engine::Direct => CARDS.with(|c| {
             let mut c = c[which as usize].borrow_mut();
             filled(&mut c);
@@ -621,10 +623,16 @@ pub fn has_card(which: Engine) -> bool {
     if which == Engine::Direct && (std::env::var_os("DREAM_DXV").is_none() || std::env::var_os("DREAM_DXIL_SPIRV").is_none()) {
         return false;
     }
-    with_card(which, |c| c.as_ref().unwrap().works)
+    which == Engine::Strict || with_card(which, |c| c.as_ref().unwrap().works)
 }
 
 pub fn on_card(which: Engine, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>; 3]) -> Result<(), String> {
+    if which == Engine::Strict {
+        let mut all: Vec<strict::Buffer> = buffers.iter().enumerate().map(|(n, b)| strict::Buffer { place: n as u32, bytes: b.clone() }).collect();
+        let done = strict::run(code, given, &mut all, [groups[0], groups[1]]);
+        buffers.iter_mut().zip(all).for_each(|(to, from)| *to = from.bytes);
+        return done;
+    }
     with_card(which, |c| {
         for _ in 0..if which == Engine::Metal { 2 } else { 1 } {
             let card = c.get_or_insert_with(|| Card::open(which));
