@@ -214,3 +214,52 @@ b2:
         }
     }
 }
+
+#[test]
+fn a_number_below_a_sum_that_wraps_is_not_known_to_be_small() {
+    use common::slices::{Use, kernel};
+    let (own, all) = ([0u8; 32], [5u8; 48]);
+    for cc in ["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"] {
+        for (from, to) in [("v13", "v15"), ("v15", "v13")] {
+            let text = format!(
+                "func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4) {{
+b0:
+  v4 = load.i32 v1 + 0 align 4
+  v5 = cmp.ult v0, v4
+  br v5, b1, b2
+b1:
+  v6 = load.i32 v1 + 8 align 4
+  v7 = zext.i64 v6
+  v8 = load.i32 v1 + 12 align 4
+  v9 = load.i32 v1 + 16 align 4
+  v10 = iconst.i32 3
+  v11 = iconst.i32 7
+  v12 = and v0, v10
+  v13 = add v12, v8
+  v14 = and v0, v11
+  v15 = add v14, v9
+  v16 = cmp.{cc} {from}, {to}
+  br v16, b3, b2
+b2:
+  ret
+b3:
+  v17 = zext.i64 v13
+  v18 = cmp.ult v17, v7
+  check.bounds v18
+  v19 = addr v3 + v17 * 4 + 0
+  v20 = load.i32 v19 + 0 align 4
+  v21 = zext.i64 v0
+  v22 = addr v2 + v21 * 4 + 0
+  store v20, v22 + 0 align 4
+  jump b2
+}}
+"
+            );
+            for x in [0, 1, 8, 9, 12, 100, u32::MAX - 1, 1 << 31, (1 << 31) - 2] {
+                for y in [0, 2, 5, 9, 200, u32::MAX, u32::MAX - 2, u32::MAX - 6, 1 << 31, (1 << 31) - 3] {
+                    stays_inside(kernel(&text, 8, 4, &[(Use::Own, 4, &own), (Use::Read, 4, &all)], &[x, y]));
+                }
+            }
+        }
+    }
+}

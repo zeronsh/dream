@@ -1,0 +1,37 @@
+error[E0911]: this function runs on the graphics card, but shares values of a group that are no whole words; `u32` instead of `u8` or `bool` can be shared
+ --> tests/fail/what_a_group_cannot_share.dream:6:15
+  |
+4 | @shader.kernel(64)
+  | ------------------ the function for the graphics card
+5 | fn bits(group: Group<64>, values: [u32], out: Scatter<u32>) {
+6 |     let all = group.share(|k| values[k.index] as u8)
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but shares 16640 bytes in a group; it can share 16384
+  --> tests/fail/what_a_group_cannot_share.dream:12:15
+   |
+10 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+11 | fn much(group: Group<64>, values: [u32], out: Scatter<u32>) {
+12 |     let all = group.share(|k| [values[k.index]; 65])
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but keeps what a group shared in one round of a loop beside that of the next; share both in front of the loop and change them
+  --> tests/fail/what_a_group_cannot_share.dream:20:19
+   |
+16 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+...
+20 |         let now = group.share(|k| old.at(63 - k.index) + i)
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0911]: this function runs on the graphics card, but keeps what a group shared in one round of a loop beside that of the next; share both in front of the loop and change them
+  --> tests/fail/what_a_group_cannot_share.dream:30:19
+   |
+26 | @shader.kernel(64)
+   | ------------------ the function for the graphics card
+...
+30 |         let now = group.share(|k| old.at(63 - k.index) + i)
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+4 errors; `dream explain E0911` tells more

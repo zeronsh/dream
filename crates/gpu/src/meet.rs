@@ -418,7 +418,7 @@ impl Mender<'_> {
 struct Touch {
     room: u32,
     writes: bool,
-    own: bool,
+    own: Option<u32>,
     at: (Block, usize),
 }
 
@@ -578,30 +578,33 @@ impl Look<'_> {
         let mut all = vec![];
         for &b in &self.cfg.rpo {
             for (k, i) in f.blocks[b].insts.iter().enumerate() {
-                let (p, writes) = match f.insts[*i].op {
-                    Inst::Load(_, p, ..) | Inst::AtomicLoad(_, p, _) => (p, false),
-                    Inst::Store(_, p, ..) | Inst::AtomicStore(_, p, _) | Inst::AtomicRmw(_, p, ..) | Inst::CmpXchg(p, ..) => (p, true),
+                let (p, off, ty, writes) = match f.insts[*i].op {
+                    Inst::Load(ty, p, off, _) => (p, off, ty, false),
+                    Inst::AtomicLoad(ty, p, _) => (p, 0, ty, false),
+                    Inst::Store(v, p, off, _) => (p, off, f.ty(v), true),
+                    Inst::AtomicStore(v, p, _) | Inst::AtomicRmw(_, p, v, _) | Inst::CmpXchg(p, v, ..) => (p, 0, f.ty(v), true),
                     _ => continue,
                 };
                 if let Some(room) = self.shared(p) {
-                    all.push(Touch { room, writes, own: self.is_own(p), at: (b, k) });
+                    all.push(Touch { room, writes, own: self.own_part(p, off as i64, ty.bytes() as i64), at: (b, k) });
                 }
             }
         }
         all
     }
-    fn is_own(&self, p: Value) -> bool {
+    fn own_part(&self, p: Value, off: i64, bytes: i64) -> Option<u32> {
         let f = self.f;
-        let Some(Inst::Addr { base, index, scale, disp }) = f.def_inst(p) else { return false };
+        let Some(Inst::Addr { base, index, scale, disp }) = f.def_inst(p) else { return None };
         if index.is_none() {
-            return false;
+            return None;
         }
         let index = match f.def_inst(index) {
             Some(Inst::Cast(_, _, word)) => word,
             _ => index,
         };
         let is_lane = matches!(f.values[index].def, Def::Param(Function::ENTRY, k) if self.inputs[k as usize] == Input::Lane);
-        f.def_inst(base).is_none() && is_lane && (0..scale as i64).contains(&(disp as i64))
+        let first = disp as i64 + off;
+        (f.def_inst(base).is_none() && is_lane && first >= 0 && first + bytes <= scale as i64).then_some(scale as u32)
     }
     fn is_needed(&self, touches: &[Touch], gone: &FxHashSet<(Block, usize)>) -> bool {
         touches.iter().any(|a| {
@@ -618,7 +621,7 @@ impl Look<'_> {
                         }
                         has_met = true;
                     }
-                    if has_met && touches.iter().any(|t| t.at == (b, k) && t.room == a.room && (t.writes || a.writes) && !(t.own && a.own)) {
+                    if has_met && touches.iter().any(|t| t.at == (b, k) && t.room == a.room && (t.writes || a.writes) && !(t.own.is_some() && t.own == a.own)) {
                         return true;
                     }
                 }

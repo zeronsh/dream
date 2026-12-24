@@ -1,0 +1,41 @@
+use std.shader
+use std.shader.{Group, Scatter}
+
+@shader.kernel(64)
+fn bits(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let all = group.share(|k| values[k.index] as u8)
+    group.run(|k| out.put(k.run, all.at(63 - k.index) as u32))
+}
+
+@shader.kernel(64)
+fn much(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let all = group.share(|k| [values[k.index]; 65])
+    group.run(|k| out.put(k.run, all.at(63 - k.index)[k.index]))
+}
+
+@shader.kernel(64)
+fn twice(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    var old = group.share(|k| values[k.index])
+    for i in 1..4 {
+        let now = group.share(|k| old.at(63 - k.index) + i)
+        old = move now
+    }
+    group.run(|k| out.put(k.run, old.at(k.index)))
+}
+
+@shader.kernel(64)
+fn chosen(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    var old = group.share(|k| values[k.index])
+    for i in 1..4 {
+        let now = group.share(|k| old.at(63 - k.index) + i)
+        if values[i] > 7 { old = move now }
+    }
+    group.run(|k| out.put(k.run, old.at(k.index)))
+}
+
+fn main()
+    needs Out
+{
+    let all = [bits.code().code.len, much.code().code.len, twice.code().code.len, chosen.code().code.len]
+    for one in all { Out.println("{one}") }
+}
