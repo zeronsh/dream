@@ -1,6 +1,6 @@
 std.alloc 169
 std.android 2
-std.attached 31
+std.attached 37
 std.bare 47
 std.box 1
 std.btree 94
@@ -13,6 +13,7 @@ std.context 9
 std.cores 174
 std.cpu 2
 std.crew 12
+std.crowd 23
 std.dice 13
 std.fakedisk 3
 std.fakenet 43
@@ -20,14 +21,14 @@ std.float 30
 std.fmt 18
 std.freebsd 17
 std.fuzz 307
-std.host 55
+std.host 59
 std.io 26
 std.jni 49
 std.json 5
 std.jsonindex 9
 std.leaks 27
 std.line 1
-std.lock 32
+std.lock 52
 std.map 19
 std.mem 3
 std.memory 1
@@ -46,7 +47,7 @@ std.runloop 8
 std.sample 7
 std.seal 2
 std.shader 17
-std.shared 15
+std.shared 17
 std.sim 15
 std.simd 4
 std.slice 10
@@ -58,7 +59,7 @@ std.sync 7
 std.sys 175
 std.tape 22
 std.task 194
-std.thread 78
+std.thread 91
 std.types 5
 std.users 3
 std.variables 15

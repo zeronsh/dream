@@ -1,10 +1,12 @@
 use std.memory.{aligned_to, lasting, lent}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
-    call_addr, call_code, fn_addr, int_to_ptr, is_associative, on_libc, on_macos, on_wasm,
-    on_windows, pause, publish, size_of, slice_ptr, thread_ptr
+    call_addr, call_code, fn_addr, in_library, int_to_ptr, is_associative, on_libc, on_macos,
+    on_wasm, on_windows, pause, publish, size_of, slice_ptr, thread_ptr
 }
 use std.alloc.empty_cache
+use std.crowd
+use std.crowd.Crowd
 use std.option.Option
 use std.orders
 use std.rt.{cpu_count, map_memory, patience, refuse, unmap_memory, write_pending_output}
@@ -34,6 +36,8 @@ const TELLER_WORD: usize = 222
 const PIECE_WORD: usize = 15
 const GIVEN_WORD: usize = 24
 const BESIDE_WORD: usize = 27
+const LIBRARY_WORD: usize = 163
+const RESCUE_WORD: usize = 164
 const FIRST_WORD: usize = 29
 const SHARED_POOL_WORD: usize = 31
 const MAPPED_WORD: usize = 200
@@ -96,6 +100,14 @@ fn stack_for(room: usize) -> usize {
     min(room / 32 & ~65535, STACK_BYTES)
 }
 
+@internal
+@inline
+pub fn tell_its_library(block: ptr<usize>, from: ptr<usize>) {
+    if in_library() {
+        for i in [LIBRARY_WORD, RESCUE_WORD] { block.add(i).store(from.add(i).load()) }
+    }
+}
+
 fn enter_thread(arg: usize) -> usize
     requires lasting(int_to_ptr<usize>(arg), 2)
 {
@@ -105,6 +117,7 @@ fn enter_thread(arg: usize) -> usize
         for i in [GIVEN_WORD + 1, BESIDE_WORD, FIRST_WORD] {
             block.add(i).store(prepared.add(i).load())
         }
+        tell_its_library(block, prepared)
     }
     sys.set_signal_stack(block.address() + 4096, SIGNAL_BYTES)
     let start = int_to_ptr<usize>(arg)
@@ -334,8 +347,9 @@ fn give_room(room: Room)
 }
 
 @internal
-pub fn give_up_rooms() {
-    let first = thread_ptr()
+pub fn give_up_threads() {
+    let first = first_block()
+    if in_library() { give_up_pool(first) }
     let rooms = room_kept_at(first.add(ROOMS_WORD))
     var next = rooms.load()
     rooms.store(Room {})
@@ -368,6 +382,7 @@ fn furnish(room: Room, stack_bytes: usize, scratch_bytes: usize)
     block.add(SCRATCH_START_WORD).store(scratch)
     block.add(MIDDLE_WORD).store(scratch + scratch_bytes / 2)
     for word in INHERITED { block.add(word).store(thread_ptr().add(word).load()) }
+    tell_its_library(block, thread_ptr())
     block.add(FIRST_WORD).store(first_block().address())
     block.add(MAPPED_WORD).store(base)
     block.add(STACK_SIZE_WORD).store(stack_bytes)
@@ -394,11 +409,15 @@ struct Start {
     group: usize
     body: usize
     bytes: usize
+    crowd: usize
+    number: usize
 }
 
 struct Group<E> {
     turn: u32
     problem: Option<E>
+    crowd: usize
+    count: usize
 }
 
 fn start_at(room: Room) -> ptr<Start>
@@ -412,7 +431,7 @@ fn like<T>(given: ptr<T>, at: usize) -> ptr<T> { int_to_ptr<T>(at) }
 
 fn size_at<T>(at: ptr<T>) -> usize { size_of<T>() }
 
-fn launch<F>(given: ptr<F>, code: usize, group: usize) -> Room
+fn launch<F>(given: ptr<F>, code: usize, group: usize, all: usize, number: usize) -> Room
     ensures result.at != 0
 {
     let room = take_room()
@@ -421,12 +440,16 @@ fn launch<F>(given: ptr<F>, code: usize, group: usize) -> Room
     let near = size_of<Start>() + bytes <= KEPT_BYTES
     let body = if near { start.address() + size_of<Start>() } else { map_memory(bytes) }
     int_to_ptr<u8>(body).copy_from(given.cast<u8>(), bytes)
-    start.store(Start { group, body, bytes: if near { 0 } else { bytes } })
+    start.store(Start { group, body, bytes: if near { 0 } else { bytes }, crowd: all, number })
     let word = block.add(POOL_WORD)
     if word.load() != 1 { word.store(0) }
     block.add(BESIDE_WORD).store(1)
     publish()
-    if !begin(room, code, start.address()) { refuse_thread() }
+    if in_library() && all != 0 { crowd.expect_one_more(all) }
+    if !begin(room, code, start.address()) {
+        if in_library() && all != 0 { crowd.one_is_done(all) }
+        refuse_thread()
+    }
     room
 }
 
@@ -468,7 +491,7 @@ impl<E> Threads<E> {
             panic("the threads of a scope cannot be moved to another scope")
         }
         let given = addr_of(body)
-        let run = || {
+        let work = || {
             let start = mine()
             let outcome = try like(given, start.peek().body).load()()
             if outcome.err() is Some(e) {
@@ -477,18 +500,48 @@ impl<E> Threads<E> {
                 if group.peek().problem is None { group.place().problem = Some(move e) }
                 end_turn(addr_of(group.place().turn))
             }
+        }
+        let run = || {
+            let known = mine().peek()
+            if in_library() && known.crowd != 0 {
+                let same = work
+                crowd.be_one_of(known.crowd, known.number, fn_addr(same), addr_of(same).address())
+            } else {
+                work()
+            }
             empty_cache()
         }
-        let room = launch(given, fn_addr(run), self.group.address())
+        let group = self.group
+        let number = group.peek().count
+        addr_of(group.place().count).store(number + 1)
+        let room = launch(given, fn_addr(run), group.address(), group.peek().crowd, number)
         room.next().store(self.last)
         self.last = room
     }
 }
 
+fn run_as_part<T, E, F>(
+    all: usize,
+    body: once fn(mut Threads<E>) -> T fails F,
+    mut started: Threads<E> from body
+) -> Option<Result<T, F>> {
+    crowd.begin(all, false)
+    var kept: Option<Result<T, F>> = None
+    let (into, given) = (addr_of_mut(mut kept), addr_of(body))
+    let own = addr_of_mut(mut started)
+    let run = || into.store(Some(try given.load()(mut own.place())))
+    crowd.take_part(all, crowd.BODY, fn_addr(run), addr_of(run).address())
+    crowd.wait_for_the_others(all)
+    into.load()
+}
+
 pub fn threads<T, E, F>(body: once fn(mut Threads<E>) -> T fails F) -> T
     fails E, F
 {
-    var group: Group<E> = Group { turn: 0, problem: None }
+    let is_carried = in_library() && crowd.is_carried()
+    var crowd_of_all = Crowd {}
+    let all = if in_library() && is_carried { addr_of_mut(mut crowd_of_all).address() } else { 0 }
+    var group: Group<E> = Group { turn: 0, problem: None, crowd: all, count: 0 }
     let g = addr_of_mut(mut group)
     var started = Threads {
         at: 0,
@@ -499,7 +552,11 @@ pub fn threads<T, E, F>(body: once fn(mut Threads<E>) -> T fails F) -> T
     started.at = addr_of(started).address()
     let beside = thread_ptr().add(BESIDE_WORD)
     beside.store(beside.load() + 1)
-    let outcome = try body(mut started)
+    let outcome = if in_library() {
+        if is_carried { run_as_part(all, body, mut started) } else { Some(try body(mut started)) }
+    } else {
+        Some(try body(mut started))
+    }
     loop {
         let room = started.last
         if room.at == 0 { break }
@@ -507,7 +564,8 @@ pub fn threads<T, E, F>(body: once fn(mut Threads<E>) -> T fails F) -> T
         join_thread(room)
     }
     beside.store(beside.load() - 1)
-    let value = outcome?
+    if in_library() && is_carried { crowd.end(all) }
+    let value = outcome.unwrap()?
     if g.place().problem.take() is Some(e) { fail e }
     value
 }
@@ -533,7 +591,7 @@ pub fn outside<T, E>(body: once fn() -> T fails E) -> T
     }
     let beside = thread_ptr().add(BESIDE_WORD)
     beside.store(beside.load() + 1)
-    let room = launch(given, fn_addr(run), addr_of_mut(mut places).address())
+    let room = launch(given, fn_addr(run), addr_of_mut(mut places).address(), 0, 0)
     while ended.peek().owner != 0 { rest() }
     beside.store(beside.load() - 1)
     join_thread(room)
@@ -572,6 +630,9 @@ struct Pool {
     everyone: bool
     gate: u32
     number: u32
+    crowd: usize
+    is_ending: u32
+    first: Room
     invariant workers <= MOST_WORKERS
 }
 
@@ -618,13 +679,46 @@ fn new_pool() -> usize {
         busy: 0,
         everyone: false,
         gate: 0,
-        number: 0
+        number: 0,
+        crowd: 0,
+        is_ending: 0,
+        first: Room {}
     })
     for i in 1..wanted {
-        if !start_thread(fn_addr(work), p.address() | i << INDEX_SHIFT) { break }
+        if !start_for_pool(p, i) { break }
         addr_of(p.place().workers).store(i + 1)
     }
     p.address()
+}
+
+fn start_for_pool(p: ptr<Pool>, i: usize) -> bool
+    requires lasting(p, 1)
+{
+    let arg = p.address() | i << INDEX_SHIFT
+    if !in_library() { return start_thread(fn_addr(work), arg) }
+    let room = room_within_limits()
+    if room.at == 0 || !begin_or_end(room, fn_addr(work), arg) { return false }
+    room.next().store(p.peek().first)
+    addr_of(p.place().first).store(room)
+    true
+}
+
+fn give_up_pool(first: ptr<usize>) {
+    let word = first.add(SHARED_POOL_WORD)
+    if word.load() == 0 { return }
+    let p = pool_at(word.load())
+    word.store(0)
+    let round = addr_of(p.place().round)
+    atomic_store(addr_of(p.place().is_ending), 1u32)
+    atomic_add(round, 1u32)
+    futex_wake(round, MOST_WORKERS)
+    var next = p.peek().first
+    while next.at != 0 {
+        let room = next
+        next = room.next().load()
+        end_of_thread(room.at)
+    }
+    unmap_memory(p.address(), 4096)
 }
 
 fn is_free(p: ptr<Pool>) -> bool
@@ -659,8 +753,16 @@ fn work(arg: usize) -> usize {
             spins = 0
         }
         seen = atomic_load(round)
+        if in_library() && atomic_load(addr_of(p.place().is_ending)) != 0 { return 0 }
         if !enter(p, seen) { continue }
-        call_addr(p.peek().code, p.peek().job + index * 64)
+        if in_library() && p.peek().crowd != 0 {
+            let (code, job, all) = (p.peek().code, p.peek().job + index * 64, p.peek().crowd)
+            let run = || { call_addr(code, job) }
+            crowd.expect_one_more(all)
+            crowd.be_one_of(all, index, fn_addr(run), addr_of(run).address())
+        } else {
+            call_addr(p.peek().code, p.peek().job + index * 64)
+        }
         if p.peek().everyone && atomic_sub(left, 1u32) == 1 { futex_wake(left, 1) }
         leave(p)
     }
@@ -706,6 +808,29 @@ fn wait_until_none(word: ptr<u32>, counted: u32)
     }
 }
 
+@inline
+fn run_own_share(p: ptr<Pool>, code: usize, job: usize, everyone: bool)
+    requires lasting(p, 1)
+{
+    let (left, gate) = (addr_of(p.place().left), addr_of(p.place().gate))
+    call_addr(code, job)
+    if everyone { wait_until_none(left, u32.MAX) }
+    atomic_sub(gate, OPEN)
+    wait_until_none(gate, INSIDE)
+}
+
+@noinline
+fn run_beside_parts(p: ptr<Pool>, code: usize, job: usize, everyone: bool)
+    requires lasting(p, 1)
+{
+    let (all, left, gate) = (p.peek().crowd, addr_of(p.place().left), addr_of(p.place().gate))
+    let run = || { call_addr(code, job) }
+    crowd.take_part(all, 0, fn_addr(run), addr_of(run).address())
+    if everyone { crowd.wait_for_those_in(all, left, u32.MAX) }
+    atomic_sub(gate, OPEN)
+    crowd.wait_for_those_in(all, gate, INSIDE)
+}
+
 fn run_everywhere(p: ptr<Pool>, code: usize, job: usize, everyone: bool)
     requires lasting(p, 1)
 {
@@ -713,6 +838,11 @@ fn run_everywhere(p: ptr<Pool>, code: usize, job: usize, everyone: bool)
     let before = word.load()
     word.store(1)
     publish()
+    let is_carried = in_library() && crowd.is_carried()
+    var crowd_of_all = Crowd {}
+    let all = if in_library() && is_carried { addr_of_mut(mut crowd_of_all).address() } else { 0 }
+    if in_library() && is_carried { crowd.begin(all, !everyone) }
+    if in_library() { addr_of(p.place().crowd).store(all) }
     let (round, sleeping, left, gate) = (
         addr_of(p.place().round),
         addr_of(p.place().sleeping),
@@ -728,12 +858,18 @@ fn run_everywhere(p: ptr<Pool>, code: usize, job: usize, everyone: bool)
     atomic_store(gate, next << ROUND | OPEN)
     atomic_store(round, next)
     if atomic_load(sleeping) > 0 { futex_wake(round, WOKEN_BY_ONE) }
-    call_addr(code, job)
-    if everyone { wait_until_none(left, u32.MAX) }
-    atomic_sub(gate, OPEN)
-    wait_until_none(gate, INSIDE)
+    if in_library() {
+        if is_carried {
+            run_beside_parts(p, code, job, everyone)
+        } else {
+            run_own_share(p, code, job, everyone)
+        }
+    } else {
+        run_own_share(p, code, job, everyone)
+    }
     word.store(before)
     if thread_ptr().add(BESIDE_WORD).load() != 0 { atomic_store(addr_of(p.place().busy), 0u32) }
+    if in_library() && is_carried { crowd.end(all) }
 }
 
 struct Share {
@@ -792,6 +928,7 @@ fn run_share(at: usize) -> usize
     let body = int_to_ptr<usize>(me.peek().held)
     loop {
         while take_front(addr_of(me.place().range), me.peek().grain) is Some((start, end)) {
+            if in_library() && crowd.is_passed_over(start) { continue }
             let piece = [start, end]
             thread_ptr().add(PIECE_WORD).store(slice_ptr(piece).address())
             call_code(body.load(), body.add(1).load())
@@ -849,6 +986,7 @@ fn run_post(at: usize) -> usize
     let index = (at - me.peek().base) / 64
     if index >= me.peek().limit { return 0 }
     let body = int_to_ptr<usize>(me.peek().body)
+    if in_library() { _ = crowd.is_passed_over(index) }
     let piece = [index, 0]
     thread_ptr().add(PIECE_WORD).store(slice_ptr(piece).address())
     call_code(body.load(), body.add(1).load())

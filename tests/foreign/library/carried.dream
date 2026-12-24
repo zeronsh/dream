@@ -1,0 +1,365 @@
+@trusted
+
+use back.call_back
+use std.c.{CStr, Foreign, Outside}
+use std.cores.Cores
+use std.host.{on_output, on_panic}
+use std.lock.{Lock, Once}
+use std.sync.Atomic
+use std.task.TaskIo
+use std.thread.{Threads, most_workers, par_workers, threads}
+
+pub foreign type Desk {
+    met: Atomic<u32>
+    ended: Atomic<u32>
+    sum: Lock<i64>
+    other: Lock<i64>
+    once: Once<i64>
+}
+
+enum Trouble { Plain }
+
+const PATIENCE: usize = 100
+
+pub foreign fn desk_new() -> Desk
+    needs Alloc
+{
+    Desk {
+        met: Atomic.new(0u32),
+        ended: Atomic.new(0u32),
+        sum: Lock.new(0i64),
+        other: Lock.new(0i64),
+        once: Once.new()
+    }
+}
+
+pub foreign fn desk_free(move d: Desk) {}
+
+pub foreign fn desk_on_panic(tell: foreign fn(CStr)?) { on_panic(tell) }
+
+pub foreign fn desk_on_output(tell: foreign fn(i32, [u8], usize)?) { on_output(tell) }
+
+pub foreign fn desk_says(d: view Desk) -> i64
+    needs Out
+    fails Trouble
+{
+    Out.print("half a line")
+    if d.ended.load() == 0 { panic("after half a line") }
+    0
+}
+
+pub foreign fn desk_ended(d: view Desk) -> u32 { d.ended.load() }
+
+pub foreign fn desk_add(d: view Desk) -> i64
+    fails Trouble
+{
+    d.sum.change(|mut s| {
+        s += 1
+        s
+    })
+}
+
+pub foreign fn desk_read(d: view Desk) -> i64
+    fails Trouble
+{
+    d.sum.read(|s| s)
+}
+
+pub foreign fn desk_once(d: view Desk) -> i64
+    fails Trouble
+{
+    d.once.get(|| 5i64)
+}
+
+pub foreign fn desk_plain(d: view Desk, at: usize) -> i64
+    fails Trouble
+{
+    if at > 3 { panic("called back") }
+    d.sum.read(|s| s)
+}
+
+struct Hands {
+    d: view Desk
+    nap: foreign fn()
+}
+
+impl Hands {
+    fn rest(self) {
+        provide Foreign = Outside {}
+        call_back(self.nap)
+    }
+    fn wait_until(self, n: u32) {
+        while self.d.met.load() < n { self.rest() }
+        for _ in 0..5 { self.rest() }
+    }
+    fn wait_a_while_for(self, n: u32) {
+        for _ in 0..PATIENCE {
+            if self.d.met.load() >= n { break }
+            self.rest()
+        }
+        for _ in 0..5 { self.rest() }
+    }
+    fn come_and_panic(self, why: str) {
+        self.d.met.add(1)
+        panic(why)
+    }
+}
+
+struct Loud { is_quiet: bool }
+
+impl Release for Loud {
+    fn release(mut self) { if !self.is_quiet { panic("released") } }
+}
+
+const ITEMS: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7]
+
+pub foreign fn desk_items(d: view Desk, way: i32, nap: foreign fn(), call: foreign fn()) -> i64
+    needs Alloc
+    fails Trouble
+{
+    let hands = Hands { d, nap }
+    match way {
+        1 => ITEMS.par_each(|n| {
+            if n == 0 { hands.come_and_panic("item {n}") }
+            hands.wait_a_while_for(1)
+        })
+        2 => ITEMS.par_each(|n| { if n == 7 { panic("item {n}") } else { hands.rest() } })
+        3 => ITEMS.par_each(|n| panic("item {n}"))
+        4 => ITEMS.par_each(|n| {
+            if n == 2 {
+                hands.wait_a_while_for(1)
+                panic("item {n}")
+            }
+            if n == 6 { hands.come_and_panic("item {n}") }
+        })
+        5 => {
+            let lengths = ITEMS.par_map(|n| if n > 4 { panic("item {n}") } else { n })
+            return lengths.len as i64
+        }
+        6 => {
+            let sum = ITEMS.par_reduce(|n| if n > 2 { panic("item {n}") } else { n }, |a, b| a + b)
+            return sum.or(0) as i64
+        }
+        7 => {
+            var items = ITEMS
+            items.par_change(|mut n| {
+                if n > 3 { panic("item {n}") }
+                n += 1
+            })
+        }
+        8 => ITEMS.par_each(|n| ITEMS.par_each(|k| if n * 8 + k >= 26 { panic("item {n} {k}") }))
+        9 => ITEMS.par_each(|n| {
+            threads(|t| {
+                for k in 0..2usize { t.start(move || if n + k > 5 { panic("item {n} {k}") }) }
+            })
+        })
+        10 => ITEMS.par_each(|n| {
+            _ = d.once.get(|| if d.met.add(1) < 8 { panic("not made") } else { 5i64 })
+            hands.rest()
+        })
+        11 => ITEMS.par_each(|n| {
+            var loud = Loud { is_quiet: n < 3 }
+            defer loud.release()
+            hands.rest()
+        })
+        12 => ITEMS.par_each(|n| if n == 1 {
+            provide Foreign = Outside {}
+            call_back(call)
+        })
+        13 => d.sum.change(|mut s| {
+            s += 1
+            ITEMS.par_each(|n| if n > 0 { panic("item {n}") })
+        })
+        14 => ITEMS.par_each(
+            |n| d.sum.change(|mut s| {
+                s += 1
+                if n > 1 { panic("item") }
+            })
+        )
+        15 => ITEMS.par_each(|n| d.sum.read(|_| if n > 1 { panic("item {n}") }))
+        _ => {}
+    }
+    8
+}
+
+pub foreign fn desk_workers(d: view Desk, way: i32, nap: foreign fn()) -> i64
+    fails Trouble
+{
+    let hands = Hands { d, nap }
+    let last = most_workers() - 1
+    match way {
+        1 => par_workers(last + 1, |i| {
+            if i == 0 { hands.come_and_panic("the caller") }
+            hands.wait_until(1)
+            d.ended.add(1)
+        })
+        2 => par_workers(last + 1, |i| {
+            if i == last { hands.come_and_panic("the last") }
+            hands.wait_until(1)
+            d.ended.add(1)
+        })
+        3 => par_workers(last + 1, |i| {
+            if i != 0 { hands.come_and_panic("not the caller") }
+            hands.wait_until(last as u32)
+            panic("the caller")
+        })
+        4 => par_workers(last + 1, |i| {
+            if i == 0 {
+                d.sum.change(|mut s| {
+                    s += 1
+                    hands.come_and_panic("the holder")
+                })
+            }
+            hands.wait_until(1)
+            d.sum.change(|mut s| s += 1)
+        })
+        5 => par_workers(last + 1, |i| {
+            if i == last { hands.come_and_panic("the giver") }
+            d.sum.change_when(|s| s == 77, |mut s| s += 1)
+        })
+        _ => {}
+    }
+    8
+}
+
+fn start_three(mut t: Threads<Trouble> from hands, hands: Hands, first: usize, then: usize) {
+    for i in 0..3usize {
+        t.start(move || {
+            if i == first { hands.come_and_panic("thread {i}") }
+            hands.wait_until(1)
+            if i == then { hands.come_and_panic("thread {i}") }
+            hands.d.ended.add(1)
+        })
+    }
+}
+
+fn take_both(hands: Hands, one: Lock<i64>, two: Lock<i64>) {
+    one.change(|mut a| {
+        a += 1
+        hands.d.met.add(1)
+        hands.wait_until(2)
+        two.change(|mut b| b += 1)
+    })
+}
+
+pub foreign fn desk_threads(d: view Desk, way: i32, nap: foreign fn()) -> i64
+    fails Trouble
+{
+    let hands = Hands { d, nap }
+    match way {
+        1 => threads(|t| start_three(mut t, hands, 1, 9))?
+        2 => threads(|t| start_three(mut t, hands, 2, 0))?
+        3 => threads(|t| {
+            start_three(mut t, hands, 9, 1)
+            hands.come_and_panic("the body")
+        })?
+        4 => threads(|t| {
+            start_three(mut t, hands, 9, 9)
+            hands.come_and_panic("the body")
+        })?
+        5 => threads(|t| {
+            start_three(mut t, hands, 0, 9)
+            hands.wait_until(1)
+            fail Plain
+        })?
+        6 => threads(|t| {
+            t.start(
+                || d.sum.change(|mut s| {
+                    s += 1
+                    hands.come_and_panic("the holder")
+                })
+            )
+            for _ in 0..3 {
+                t.start(|| {
+                    hands.wait_until(1)
+                    d.sum.change(|mut s| s += 1)
+                })
+            }
+        })
+        7 => threads(|t| {
+            t.start(|| d.sum.read(|_| hands.come_and_panic("a reader")))
+            t.start(|| {
+                hands.wait_until(1)
+                d.sum.change(|mut s| s += 1)
+            })
+        })
+        8 => threads(|t| {
+            t.start(|| hands.come_and_panic("the giver"))
+            for _ in 0..3 { t.start(|| d.sum.change_when(|s| s == 1, |mut s| s += 1)) }
+            d.sum.change_when(|s| s == 1, |mut s| s += 1)
+        })
+        9 => threads(|t| {
+            t.start(|| hands.come_and_panic("the giver"))
+            t.start(
+                || d.other.change(|mut o| {
+                    o += 1
+                    d.met.add(1)
+                    d.sum.change_when(|s| s == 1, |mut s| s += 1)
+                })
+            )
+            t.start(|| {
+                hands.wait_until(2)
+                d.other.change(|mut o| o += 1)
+            })
+        })
+        10 => threads(|t| {
+            t.start(|| take_both(hands, d.sum, d.other))
+            t.start(|| take_both(hands, d.other, d.sum))
+        })
+        11 => threads(|t| {
+            t.start(|| {
+                _ = d.once.get(|| {
+                    hands.come_and_panic("not made")
+                    1i64
+                })
+            })
+            t.start(|| {
+                hands.wait_until(1)
+                d.ended.add(d.once.get(|| 2i64) as u32)
+            })
+        })
+        12 => threads(|t| {
+            for i in 0..40usize {
+                t.start(move || {
+                    hands.wait_until(0)
+                    panic("thread {i}")
+                })
+            }
+        })
+        13 => threads(|t| {
+            t.start(|| ITEMS.par_each(|n| if n > 2 { panic("item {n}") }))
+            t.start(|| threads(|u| u.start(|| panic("too late"))))
+        })
+        _ => {}
+    }
+    8
+}
+
+pub foreign fn desk_refused(d: view Desk, way: i32) -> usize {
+    match way {
+        1 => ITEMS.par_each(|n| if n > 2 { panic("nothing goes on") })
+        _ => threads(|t| t.start(|| panic("nothing goes on")))
+    }
+    8
+}
+
+pub foreign fn desk_tasks(d: view Desk, way: i32) -> i64
+    needs Alloc
+    fails Trouble
+{
+    if way < 3 {
+        provide Io = TaskIo {}
+        Io.scope |mut tasks| {
+            tasks.spawn || {
+                if way == 1 { panic("in a task") }
+                ITEMS.par_each(|n| if n > 2 { panic("in a task") })
+            }
+        }
+    } else {
+        provide Io = Cores.new(4)
+        Io.scope |mut tasks| {
+            for i in 0..8usize { tasks.spawn || { if i == 5 { panic("in a task") } } }
+        }
+    }
+    8
+}

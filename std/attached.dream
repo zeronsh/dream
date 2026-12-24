@@ -4,12 +4,12 @@ use std.alloc.empty_cache_of
 use std.c.dismiss_helpers
 use std.host.give_up_seats
 use std.intrinsics.{
-    addr_of_mut, atomic_cas, atomic_load, atomic_store, atomic_xchg, c_call, int_to_ptr, on_arm,
-    on_bsd, on_freebsd, on_macos, on_windows, on_x64, ptr_set, thread_ptr, trap
+    addr_of_mut, atomic_cas, atomic_load, atomic_store, atomic_xchg, c_call, in_library, int_to_ptr,
+    on_arm, on_bsd, on_freebsd, on_macos, on_windows, on_x64, ptr_set, thread_ptr, trap
 }
 use std.memory.lent
 use std.sys
-use std.thread.give_up_rooms
+use std.thread.give_up_threads
 use std.variables.{OWN_PLACES_WORD, drop_places, fill_places, make_places}
 use std.windows
 
@@ -20,6 +20,9 @@ const CPU_FEATURES_WORD: usize = 16
 const KERNEL_LIBRARY: usize = 33
 const TIME_KEPT_BY_KERNEL: usize = 22
 const PAGE_SIZE: usize = 6
+const BESIDE_WORD: usize = 27
+const FIRST_WORD: usize = 29
+const LIBRARY_WORD: usize = 163
 const BLOCKS_AT_REST: usize = 4
 const KEPT_AT_REST: usize = 65536
 
@@ -64,6 +67,8 @@ pub fn attach(for_this_call: bool) -> bool {
     }
     if !on_x64() && !on_macos() { describe_the_system(block) }
     let is_short = set_block(Some(block)) & 2 != 0 || for_this_call
+    block.add(BESIDE_WORD).store(1)
+    if in_library() { block.add(FIRST_WORD).store(block.add(LIBRARY_WORD).load()) }
     if !is_short { detach_at_end(block) }
     if !on_macos() { tell_where_the_clock_is(block.add(FIRST_FREE_WORD + 3 + count)) }
     is_short
@@ -205,6 +210,7 @@ foreign fn end_the_rest() {
         let found = take_seat(i)
         if found != 0 { unmap_block(int_to_ptr(found)) }
     }
+    give_up_threads()
     give_up_seats()
 }
 
@@ -278,7 +284,7 @@ foreign fn detach(block: ptr<usize>) {
         return windows.forget_thread_of_c(block)
     }
     dismiss_helpers()
-    give_up_rooms()
+    if !in_library() { give_up_threads() }
     forget_scratch(block)
     set_block(None)
     let_rest(block)

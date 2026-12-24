@@ -36,4 +36,11 @@ assert add(t, b"one", 3, byref(n)) == 0 and risky(t, 0, byref(n)) == 0 and n.val
 assert risky(t, 5, byref(n)) == -1 and heard[0].startswith("panic: index out of bounds") and "tally.dream:" in heard[0]
 assert add(t, b"two", 3, byref(n)) == -1 and "was given up" in heard[1]
 free(t)
+together = declared("tally_together", c_int32, c_void_p, c_size_t, POINTER(c_size_t))
+t = new()
+assert add(t, b"one", 3, byref(n)) == 0
+for i in range(200):
+    assert together(t, 0, byref(size)) == -1 and len(heard) == 3 + i and heard[-1].startswith("panic: index out of bounds")
+assert count(t) == 1
+free(t)
 print("ok")

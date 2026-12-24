@@ -1,6 +1,7 @@
 @trusted
 
 use std.alloc.{Alloc, Heap}
+use std.crowd.{drop_text, note_fall, number_of, text_of, what_is_raised}
 use std.attached.attach
 use std.c.{CStr, Foreign, Function, Outside}
 use std.cpu.pause
@@ -9,6 +10,7 @@ use std.intrinsics.{
     atomic_xchg, in_library, int_to_ptr, on_windows, ptr_set, size_of, slice_from_raw, slice_ptr,
     str_bytes, thread_ptr, trap
 }
+use std.lock.leave_behind
 use std.memory.{aligned_to, mine, ready}
 use std.rt.{
     map_memory, out_of_memory, panic, report, unmap_memory, write_bytes, write_pending_output
@@ -28,12 +30,13 @@ const OTHER_WORD: usize = 6
 const PENDING_WORD: usize = 7
 const CURRENT_WORD: usize = 3
 const POOL_WORD: usize = 14
-const BESIDE_WORD: usize = 27
 const GUARD_WORD: usize = 165
 const RESCUE_WORD: usize = 164
 const LONGEST_MESSAGE: usize = 2048
 const LIBRARY_WORD: usize = 163
 const MESSAGE_WORD: usize = 166
+const CROWD_WORD: usize = 168
+const TELLING_WORD: usize = 170
 const TELLER_IN_LIBRARY: usize = 16
 const SEATS_AT_ONCE: usize = 65536
 const EMPTY_BEFORE_REUSE: usize = 1024
@@ -306,6 +309,32 @@ pub struct Guard {
     entered: usize
     status: i64
     pool: usize
+    current: usize
+    crowd: usize
+    number: usize
+}
+
+impl Guard {
+    @internal
+    @inline
+    pub fn fresh(crowd: usize, number: usize) -> Guard {
+        let block = thread_ptr()
+        Guard {
+            code: 0,
+            stack: 0,
+            before: block.add(GUARD_WORD).load(),
+            first_texts: block.add(WRITE_WORD).load(),
+            other_texts: block.add(OTHER_WORD).load(),
+            pending: block.add(PENDING_WORD).load(),
+            loop_of_tasks: block.add(LOOP_WORD).load(),
+            entered: 0,
+            status: 0,
+            pool: block.add(POOL_WORD).load(),
+            current: block.add(CURRENT_WORD).load(),
+            crowd,
+            number
+        }
+    }
 }
 
 @ordered
@@ -321,6 +350,7 @@ const CHANGED: usize = 0
 const LOOKED_AT: usize = 1
 const TAKEN: usize = 2
 const MADE: usize = 3
+const SEEN: usize = 4
 
 @internal
 @inline
@@ -342,26 +372,25 @@ pub fn open(before: usize) { thread_ptr().add(GUARD_WORD).store(before) }
 @lang("host.rescue")
 pub fn rescue(run: usize, with: usize) -> i32 {
     let block = thread_ptr()
+    int_to_ptr<Guard>(with).store(Guard.fresh(0, 0))
+    let crowd = block.add(CROWD_WORD).load()
+    if crowd != 0 { block.add(CROWD_WORD).store(0) }
+    let status = begin_guarded(run, with)
+    if crowd != 0 { block.add(CROWD_WORD).store(crowd) }
+    status
+}
+
+@internal
+@inline
+pub fn begin_guarded(run: usize, with: usize) -> i32 {
+    let block = thread_ptr()
     let guard = int_to_ptr<Guard>(with)
-    let before = block.add(GUARD_WORD).load()
-    guard.store(Guard {
-        code: 0,
-        stack: 0,
-        before,
-        first_texts: block.add(WRITE_WORD).load(),
-        other_texts: block.add(OTHER_WORD).load(),
-        pending: block.add(PENDING_WORD).load(),
-        loop_of_tasks: block.add(LOOP_WORD).load(),
-        entered: 0,
-        status: 0,
-        pool: block.add(POOL_WORD).load()
-    })
     block.add(GUARD_WORD).store(with)
     let begin: Function<(usize, usize), usize> =
         Function.at(int_to_ptr(block.add(RESCUE_WORD).load()))
     provide Foreign = Outside {}
     if begin.call((with, run)) != 0 { return give_up(guard) }
-    block.add(GUARD_WORD).store(before)
+    block.add(GUARD_WORD).store(addr_of(guard.place().before).load())
     addr_of(guard.place().status).load() as i32
 }
 
@@ -394,11 +423,10 @@ fn give_up(guard: ptr<Guard>) -> i32 {
 fn one_that_goes_on() -> usize {
     let block = thread_ptr()
     let at = block.add(GUARD_WORD).load()
-    if at == 0 || block.add(CURRENT_WORD).load() != 0 || block.add(BESIDE_WORD).load() != 0 {
-        return 0
-    }
+    if at == 0 { return 0 }
     let known = int_to_ptr<Guard>(at).load()
-    if known.loop_of_tasks != block.add(LOOP_WORD).load() ||
+    if known.current != block.add(CURRENT_WORD).load() ||
+        known.loop_of_tasks != block.add(LOOP_WORD).load() ||
         block.add(POOL_WORD).load() == 1 && known.pool != 1
     {
         return 0
@@ -438,14 +466,44 @@ pub fn is_told_by_the_host(message: str) -> bool {
 
 foreign fn panicked(text: ptr<u8>, len: usize) -> usize {
     let block = thread_ptr()
+    let telling = block.add(TELLING_WORD)
+    let (before, now) = (telling.load(), block.add(GUARD_WORD).load() | 1)
+    let raised = what_is_raised()
+    if before == now {
+        write_bytes(2, str_bytes("panic: a second one while the first is told to the host\n"))
+        return 0
+    }
+    telling.store(now)
     var line = Line { bytes: [0; LONGEST_MESSAGE], len: 0 }
     write_pending_output()
-    if block.add(PENDING_WORD).load() == 1 {
-        let (start, count) = (block.add(MESSAGE_WORD).load(), block.add(MESSAGE_WORD + 1).load())
-        line.add(str_bytes("panic: "))
-        line.add(slice_from_raw(int_to_ptr<u8>(start), min(count, 1300)))
+    if raised is Below(fall) {
+        line.add(text_of(fall))
+        drop_text(fall)
+        if line.len == 0 { line.add(str_bytes("panic: a part of parallel work panicked")) }
+    } else {
+        if block.add(PENDING_WORD).load() == 1 {
+            let start = block.add(MESSAGE_WORD).load()
+            let count = block.add(MESSAGE_WORD + 1).load()
+            line.add(str_bytes("panic: "))
+            line.add(slice_from_raw(int_to_ptr<u8>(start), min(count, 1300)))
+        }
+        line.add(slice_from_raw(text, min(len, 512)))
     }
-    line.add(slice_from_raw(text, min(len, 512)))
+    let at = one_that_goes_on()
+    if at != 0 { leave_behind(at) }
+    let crowd = if at == 0 { 0 } else { int_to_ptr<Guard>(at).peek().crowd }
+    if crowd == 0 {
+        tell_the_host(line)
+    } else {
+        let number = number_of(raised, int_to_ptr<Guard>(at).peek().number)
+        note_fall(crowd, number, line.bytes[..line.len])
+    }
+    telling.store(before)
+    at
+}
+
+fn tell_the_host(line: Line) {
+    var line = line
     let tell = teller().load()
     if tell == 0 {
         line.add(str_bytes("\n"))
@@ -455,7 +513,6 @@ foreign fn panicked(text: ptr<u8>, len: usize) -> usize {
         let told: Function<(CStr,), ()> = Function.at(int_to_ptr(tell))
         told.call((CStr.at(slice_ptr(line.bytes[..])),))
     }
-    one_that_goes_on()
 }
 
 @noinline

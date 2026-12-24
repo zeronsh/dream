@@ -1,0 +1,336 @@
+@trusted
+
+use std.host.{Guard, begin_guarded}
+use std.intrinsics.{
+    addr_of, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, call_code, in_library,
+    int_to_ptr, slice_from_raw, slice_ptr, thread_ptr, trap
+}
+use std.memory.lasting
+use std.rt.{panic, unmap_memory}
+use std.sync.{end_turn, take_turn}
+use std.sys
+
+const GUARD_WORD: usize = 165
+const CROWD_WORD: usize = 168
+const RAISED_WORD: usize = 169
+const NOBODY: usize = usize.MAX
+const LATER: usize = 1 << (usize.BITS as usize - 2)
+const AFTER_ANOTHER: usize = 1
+@internal
+pub const BODY: usize = LATER - 1
+
+const POLL_NANOS: u64 = 10_000_000
+const ALL: usize = 0x7fff_ffff
+const TEXT_BYTES: usize = 4096
+
+@internal
+pub struct Fall {
+    turn: u32 = 0
+    lowest: usize = NOBODY
+    text: usize = 0
+    len: usize = 0
+}
+
+struct Root {
+    turn: u32 = 0
+    stopped: u32 = 0
+    has_fallen: bool = false
+    running: usize = 0
+    blocked: usize = 0
+    sure: usize = 0
+    changes: u64 = 1
+}
+
+@internal
+pub struct Crowd {
+    fall: Fall = Fall {}
+    own_root: Root = Root {}
+    is_shared_out: bool = false
+    root: usize = 0
+    before: usize = 0
+    left: u32 = 0
+}
+
+@ordered
+struct Part {
+    guard: Guard
+    code: usize
+    env: usize
+}
+
+fn crowd_at(at: usize) -> ptr<Crowd>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Crowd>(at)
+}
+
+fn root_at(at: usize) -> ptr<Root>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Root>(at)
+}
+
+@internal
+@inline
+pub fn is_carried() -> bool { in_library() && thread_ptr().add(GUARD_WORD).load() != 0 }
+
+@internal
+@noinline
+pub fn begin(at: usize, is_shared_out: bool) {
+    let c = crowd_at(at)
+    let word = thread_ptr().add(CROWD_WORD)
+    let before = word.load()
+    c.store(Crowd { before, is_shared_out })
+    let root = if before != 0 { before } else { addr_of(c.place().own_root).address() }
+    addr_of(c.place().root).store(root)
+    if before == 0 { addr_of(root_at(root).place().running).store(1) }
+    word.store(root)
+}
+
+fn change(root: usize, running: isize, blocked: isize) {
+    let r = root_at(root)
+    let turn = addr_of(r.place().turn)
+    take_turn(turn)
+    let (run, wait) = (addr_of(r.place().running), addr_of(r.place().blocked))
+    run.store(run.load() +% running as usize)
+    wait.store(wait.load() +% blocked as usize)
+    addr_of(r.place().sure).store(0)
+    addr_of(r.place().changes).store(r.peek().changes + 1)
+    end_turn(turn)
+}
+
+@internal
+pub fn expect_one_more(at: usize) {
+    atomic_add(addr_of(crowd_at(at).place().left), 1u32)
+    change(crowd_at(at).peek().root, 1, 0)
+}
+
+@internal
+pub fn one_is_done(at: usize) {
+    let c = crowd_at(at)
+    let left = addr_of(c.place().left)
+    let root = c.peek().root
+    if atomic_sub(left, 1u32) == 1 { sys.wake(left.address(), ALL) }
+    change(root, -1, 0)
+}
+
+foreign fn run_part(with: usize) -> usize {
+    let part = int_to_ptr<Part>(with).peek()
+    call_code(part.code, part.env)
+    0
+}
+
+@internal
+@noinline
+pub fn take_part(at: usize, number: usize, code: usize, env: usize) {
+    let run: foreign fn(usize) -> usize = run_part
+    var part = Part { guard: Guard.fresh(at, number), code, env }
+    let with = addr_of(part).address()
+    let word = thread_ptr().add(CROWD_WORD)
+    let root = word.load()
+    while begin_guarded(run.address(), with) != 0 {
+        word.store(root)
+        if !crowd_at(at).peek().is_shared_out { break }
+        addr_of(part.guard).store(Guard.fresh(at, number))
+    }
+}
+
+@internal
+@noinline
+pub fn be_one_of(at: usize, number: usize, code: usize, env: usize) {
+    let word = thread_ptr().add(CROWD_WORD)
+    let before = word.load()
+    word.store(crowd_at(at).peek().root)
+    take_part(at, number, code, env)
+    word.store(before)
+    one_is_done(at)
+}
+
+@internal
+@inline
+pub fn is_passed_over(number: usize) -> bool {
+    if !in_library() { return false }
+    let guard = thread_ptr().add(GUARD_WORD).load()
+    guard != 0 && comes_too_late(int_to_ptr<Guard>(guard), number)
+}
+
+fn comes_too_late(guard: ptr<Guard>, number: usize) -> bool {
+    let crowd = guard.peek().crowd
+    if crowd == 0 { return false }
+    addr_of(guard.place().number).store(number)
+    atomic_load(addr_of(crowd_at(crowd).place().fall.lowest)) <= number
+}
+
+@internal
+@noinline
+pub fn note_fall(at: usize, number: usize, text: [u8]) {
+    let c = crowd_at(at)
+    let fall = addr_of(c.place().fall)
+    let turn = addr_of(fall.place().turn)
+    take_turn(turn)
+    if number < fall.peek().lowest {
+        atomic_store(addr_of(fall.place().lowest), number)
+        if fall.peek().text == 0 {
+            let room = sys.map_private(TEXT_BYTES)
+            if !sys.failed(room) { addr_of(fall.place().text).store(room as usize) }
+        }
+        if fall.peek().text != 0 {
+            let len = min(text.len, TEXT_BYTES)
+            int_to_ptr<u8>(fall.peek().text).copy_from(slice_ptr(text), len)
+            addr_of(fall.place().len).store(len)
+        }
+    }
+    end_turn(turn)
+    let root = root_at(c.peek().root)
+    let turn_of_root = addr_of(root.place().turn)
+    take_turn(turn_of_root)
+    addr_of(root.place().has_fallen).store(true)
+    end_turn(turn_of_root)
+}
+
+@internal
+pub struct Waiting {
+    root: usize = 0
+    seen: u64 = 0
+    is_sure: bool = false
+    polls: u32 = 0
+}
+
+@internal
+@inline
+pub fn is_in_one() -> bool { in_library() && thread_ptr().add(CROWD_WORD).load() != 0 }
+
+impl Waiting {
+    fn begin(mut self) {
+        self.root = thread_ptr().add(CROWD_WORD).load()
+        if self.root != 0 { change(self.root, -1, 1) }
+    }
+    @internal
+    @inline
+    pub fn end(mut self) {
+        if in_library() && self.root != 0 { self.go_on() }
+    }
+    @noinline
+    fn go_on(mut self) {
+        change(self.root, 1, -1)
+        self.root = 0
+    }
+    fn is_for_ever(mut self) -> bool {
+        let r = root_at(self.root)
+        let turn = addr_of(r.place().turn)
+        take_turn(turn)
+        let now = r.peek()
+        if now.changes != self.seen {
+            self.seen = now.changes
+            self.is_sure = false
+        } else if now.has_fallen && now.running == 0 && !self.is_sure {
+            self.is_sure = true
+            addr_of(r.place().sure).store(now.sure + 1)
+            if now.sure + 1 == now.blocked { atomic_store(addr_of(r.place().stopped), 1u32) }
+        }
+        end_turn(turn)
+        atomic_load(addr_of(r.place().stopped)) != 0
+    }
+    @internal
+    @noinline
+    pub fn wait_on(mut self, at: usize, seen: u32) -> bool {
+        if self.root == 0 { self.begin() }
+        self.polls +%= 1
+        sys.wait_on_for(at, seen, POLL_NANOS)
+        atomic_load(int_to_ptr<u32>(at)) == seen && self.is_for_ever()
+    }
+    @internal
+    pub fn is_long(self) -> bool { self.polls % 10 == 0 }
+}
+
+@internal
+@cold
+@noinline
+pub fn fall_after_another(why: str) -> never {
+    thread_ptr().add(RAISED_WORD).store(AFTER_ANOTHER)
+    panic(why)
+}
+
+@internal
+@cold
+@noinline
+pub fn stop() -> never { fall_after_another("this thread waits for one that panicked") }
+
+fn wait_for_all(at: usize, still_out: fn() -> u32, word: ptr<u32>) {
+    let c = crowd_at(at)
+    var waiting = Waiting {}
+    waiting.begin()
+    loop {
+        let seen = atomic_load(word)
+        let out = still_out()
+        if out == 0 { break }
+        sys.wait_on_for(word.address(), seen, POLL_NANOS)
+        if atomic_load(word) == seen && out == atomic_load(addr_of(c.place().left)) {
+            waiting.is_for_ever()
+        }
+    }
+    waiting.end()
+}
+
+@internal
+@noinline
+pub fn wait_for_the_others(at: usize) {
+    let left = addr_of(crowd_at(at).place().left)
+    wait_for_all(at, || atomic_load(left), left)
+}
+
+@internal
+@noinline
+pub fn wait_for_those_in(at: usize, word: ptr<u32>, counted: u32) {
+    wait_for_all(at, || atomic_load(word) & counted, word)
+}
+
+@internal
+@noinline
+pub fn end(at: usize) {
+    let c = crowd_at(at)
+    thread_ptr().add(CROWD_WORD).store(c.peek().before)
+    if c.peek().fall.lowest == NOBODY { return }
+    atomic_store(thread_ptr().add(RAISED_WORD), addr_of(c.place().fall).address())
+    trap()
+}
+
+@internal
+pub enum Raised {
+    Here
+    AfterAnother
+    Below(ptr<Fall>)
+}
+
+@internal
+pub fn what_is_raised() -> Raised {
+    let word = thread_ptr().add(RAISED_WORD)
+    let what = word.load()
+    word.store(0)
+    if what == 0 { return Here }
+    if what == AFTER_ANOTHER { return AfterAnother }
+    Below(int_to_ptr<Fall>(what))
+}
+
+@internal
+pub fn number_of(raised: Raised, number: usize) -> usize {
+    match raised {
+        Here => number,
+        AfterAnother => number | LATER,
+        Below(fall) => number | fall.peek().lowest & LATER
+    }
+}
+
+@internal
+pub fn text_of(fall: ptr<Fall>) -> [u8] {
+    let known = fall.peek()
+    if known.text == 0 { return [] }
+    slice_from_raw(int_to_ptr<u8>(known.text), known.len)
+}
+
+@internal
+pub fn drop_text(fall: ptr<Fall>) {
+    let at = fall.peek().text
+    addr_of(fall.place().text).store(0)
+    if at != 0 { unmap_memory(at, TEXT_BYTES) }
+}

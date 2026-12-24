@@ -6,7 +6,7 @@ use crate::points::Event;
 use crate::scan::{self, Until};
 use crate::ssa::*;
 use dream_ir::{BinOp as B, CastOp, Cc, CkOp, Fcc, Hint, Inst, TrapCode, Type, UnOp as U, Value};
-use dream_obj::{Arch, Os, Target};
+use dream_obj::{Arch, Form, Os, Target};
 use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
@@ -29,6 +29,7 @@ pub fn on_target(op: Intrinsic, target: Target, card: bool) -> Option<bool> {
         Intrinsic::OnWeb => Some(target.os == Os::Web),
         Intrinsic::OnCores => Some(target.moves_tasks),
         Intrinsic::OnBare => Some(target.is_bare()),
+        Intrinsic::InLibrary => Some(target.form == Form::Library),
         _ => None,
     }
 }

@@ -1,15 +1,17 @@
 @trusted
 
+use std.crowd.{Waiting, fall_after_another, is_in_one, stop}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_change, atomic_load, atomic_peek,
-    atomic_put, atomic_replace, atomic_store, atomic_xchg, dispose, int_to_ptr, pause, size_of,
-    thread_ptr, unlikely
+    atomic_put, atomic_replace, atomic_store, atomic_sub, atomic_xchg, dispose, in_library,
+    int_to_ptr, pause, size_of, thread_ptr, unlikely
 }
 use std.memory.{
     Passes, aligned, fixed, guarded, guards, held, inside, lasting, lent, mine, parted, parts, ready
 }
 use std.rt.patience
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
+use std.shared.abandon
 use std.sys
 use std.task.now_nanos
 use std.orders
@@ -24,13 +26,18 @@ const HOLDERS: u32 = 0x3fff_ffff
 const ALL: usize = 0x3fff_ffff
 const READERS_WAIT: u32 = 0x4000_0000
 const CHANGERS_WAIT: u32 = 0x8000_0000
-const MOST_READERS: u32 = 0x3fff_fffe
+const BROKEN: u32 = 0x3fff_fffe
+const MOST_READERS: u32 = 0x3fff_fffd
+const KIND: usize = 3
+const CHANGED_SHARED: usize = 1
 const SPINS: u32 = 5
 const LOOKS: u32 = 20
 const SUSPICIOUS_AFTER: u64 = 100_000_000
 const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 const EVERYONE: usize = 0x7fff_ffff
 const HELD_WORD: usize = 28
+const LOOP_WORD: usize = 4
+const MAKING_WORD: usize = 171
 const WAITERS_WORD: usize = 204
 const WAITERS_TURN_WORD: usize = 205
 
@@ -170,7 +177,10 @@ fn grow_suspicious(p: ptr<Patience>)
     }
     let ring = is_in_ring(first.load(), stuck.peek().gate)
     end_turn(turn)
-    if ring && p.peek().suspected { refuse_ring() }
+    if ring && p.peek().suspected {
+        calm_down(p)
+        refuse_ring()
+    }
     addr_of(p.place().suspected).store(ring)
 }
 
@@ -195,6 +205,29 @@ fn wait_patiently(p: ptr<Patience>, at: ptr<u32>, seen: u32)
 {
     sys.wait_on_for(at.address(), seen, SUSPICIOUS_AFTER)
     if atomic_load(at) == seen { grow_suspicious(p) }
+}
+
+@cold
+@noinline
+fn wait_beside_parts(p: ptr<Patience>, mut w: Waiting, at: ptr<u32>, seen: u32)
+    requires lent(p, 1)
+    requires guards(at, |v| guarded(at, v))
+{
+    if w.wait_on(at.address(), seen) {
+        calm_down(p)
+        w.end()
+        stop()
+    }
+    if w.is_long() && atomic_load(at) == seen { grow_suspicious(p) }
+}
+
+@inline
+fn is_broken(state: u32) -> bool { in_library() && state & HOLDERS == BROKEN }
+
+@cold
+@noinline
+fn refuse_broken() -> never {
+    fall_after_another("code that held this lock to change what it guards panicked")
 }
 
 @inline
@@ -241,11 +274,17 @@ fn wait_to_change(d: Door)
     var patience = Patience { stuck: Stuck { thread: 0, gate: d.gate.address(), next: 0 } }
     let p = addr_of_mut(mut patience)
     var (others, looks) = (0u32, 0u32)
+    var waiting = Waiting {}
     loop {
         let now = atomic_load(state)
         if is_free(now) {
             if atomic_cas(state, now, now | CHANGED_BY_ONE | others).1 { break }
             continue
+        }
+        if is_broken(now) {
+            calm_down(p)
+            waiting.end()
+            refuse_broken()
         }
         if now & CHANGERS_WAIT == 0 {
             if may_look_again(looks) {
@@ -258,10 +297,15 @@ fn wait_to_change(d: Door)
         let call = atomic_load(called)
         let last = atomic_load(state)
         if is_free(last) || last & CHANGERS_WAIT == 0 { continue }
-        wait_patiently(p, called, call)
+        if is_in_one() {
+            wait_beside_parts(p, mut waiting, called, call)
+        } else {
+            wait_patiently(p, called, call)
+        }
         looks = 0
     }
     calm_down(p)
+    waiting.end()
 }
 
 @cold
@@ -274,11 +318,17 @@ fn wait_to_read(d: Door)
     var patience = Patience { stuck: Stuck { thread: 0, gate: d.gate.address(), next: 0 } }
     let p = addr_of_mut(mut patience)
     var looks = 0u32
+    var waiting = Waiting {}
     loop {
         let now = atomic_load(state)
         if admits_reader(now) {
             if atomic_cas(state, now, now + 1).1 { break }
             continue
+        }
+        if is_broken(now) {
+            calm_down(p)
+            waiting.end()
+            refuse_broken()
         }
         if now & HOLDERS == MOST_READERS { panic("too many readers of one lock") }
         if now & (READERS_WAIT | CHANGERS_WAIT) == 0 && may_look_again(looks) {
@@ -286,10 +336,15 @@ fn wait_to_read(d: Door)
             continue
         }
         if now & READERS_WAIT == 0 && !atomic_cas(state, now, now | READERS_WAIT).1 { continue }
-        wait_patiently(p, state, now | READERS_WAIT)
+        if is_in_one() {
+            wait_beside_parts(p, mut waiting, state, now | READERS_WAIT)
+        } else {
+            wait_patiently(p, state, now | READERS_WAIT)
+        }
         looks = 0
     }
     calm_down(p)
+    waiting.end()
 }
 
 fn call_changer(d: Door) {
@@ -424,9 +479,87 @@ fn wait_for_change(d: Door, limit: u64)
     let seen = changes.load()
     watchers.store(watchers.load() + 1)
     leave_unchanged(d)
-    sys.wait_on_for(changes.address(), seen, limit)
+    let is_over = if in_library() {
+        wait_beside_changers(changes, seen, limit)
+    } else {
+        sys.wait_on_for(changes.address(), seen, limit)
+        false
+    }
     enter_to_change(d)
     watchers.store(watchers.load() - 1)
+    if in_library() && is_over { leave_for_ever(d) }
+}
+
+@cold
+@noinline
+fn leave_for_ever(d: Door) -> never
+    requires parts(state_of(d), ALL, ALL)
+{
+    open_after_change(d)
+    stop()
+}
+
+@noinline
+fn wait_beside_changers(changes: ptr<u32>, seen: u32, limit: u64) -> bool
+    requires guards(changes, |v| guarded(changes, v))
+{
+    if limit != FOREVER || !is_in_one() {
+        sys.wait_on_for(changes.address(), seen, limit)
+        return false
+    }
+    var waiting = Waiting {}
+    var is_over = false
+    while !is_over && atomic_load(changes) == seen
+        invariant guards(changes, |v| guarded(changes, v))
+    {
+        is_over = waiting.wait_on(changes.address(), seen)
+    }
+    waiting.end()
+    is_over
+}
+
+@internal
+@cold
+@noinline
+pub fn leave_behind(guard: usize) {
+    var made = innermost_made().load().at
+    var here = 0usize
+    let end = addr_of_mut(mut here).address()
+    while made > end && made < guard {
+        let one = int_to_ptr<Held>(made).peek()
+        made = one.before
+        innermost_made().store(Innermost { at: made })
+        leave_unmade(one.gate)
+    }
+    var at = innermost().load().at
+    while at > end && at < guard {
+        let held = int_to_ptr<Held>(at).peek()
+        at = held.before
+        innermost().store(Innermost { at })
+        match held.gate & KIND {
+            0 => { leave_broken(held.gate) }
+            kind => { abandon(held.gate - kind, kind == CHANGED_SHARED) }
+        }
+    }
+}
+
+fn leave_broken(at: usize) {
+    let gate = int_to_ptr<Gate>(at)
+    let state = addr_of(gate.place().state)
+    if atomic_load(state) & HOLDERS != CHANGED_BY_ONE { return leave_after_read(Door { gate }) }
+    atomic_xchg(state, BROKEN)
+    for word in [addr_of(gate.place().called), addr_of(gate.place().watch.changes)] {
+        atomic_add(word, 1u32)
+        futex_wake(word, EVERYONE)
+    }
+    futex_wake(state, EVERYONE)
+}
+
+fn leave_unmade(at: usize) {
+    let cradle = int_to_ptr<Cradle>(at)
+    atomic_store(addr_of(cradle.place().maker), 0usize)
+    let state = addr_of(cradle.place().state)
+    if atomic_xchg(state, EMPTY) == AWAITED { futex_wake(state, EVERYONE) }
 }
 
 @internal
@@ -494,13 +627,14 @@ impl<T: Owned> Lock<T> {
     fn give_back(move self)
         needs Alloc
     {
-        dispose(self.room.peek().value)
+        if !is_broken(self.room.peek().gate.state) { dispose(self.room.peek().value) }
         Alloc.free(self.room.cast<u8>(), size_of<Room<T>>(), align_of<Room<T>>())
     }
     @never_loses("T")
     pub fn end(move self) -> T
         needs Alloc
     {
+        if is_broken(self.room.peek().gate.state) { refuse_broken() }
         let Room { value, .. } = self.room.load()
         Alloc.free(self.room.cast<u8>(), size_of<Room<T>>(), align_of<Room<T>>())
         move value
@@ -540,7 +674,11 @@ impl<T: Owned> Lock<T> {
         fails E
     {
         let d = self.door()
-        if !atomic_cas(state_of(d), 0u32, CHANGED_BY_ONE).1 { return None }
+        let (now, is_mine) = atomic_cas(state_of(d), 0u32, CHANGED_BY_ONE)
+        if !is_mine {
+            if is_broken(now) { refuse_broken() }
+            return None
+        }
         var held = entered(d)
         hold(addr_of_mut(mut held))
         let result = try body(mut self.room.place().value)
@@ -665,7 +803,9 @@ impl<T: Owned> Once<T> {
         if unlikely(atomic_load(state) != MADE) &&
             must_make(state, addr_of(self.cradle.place().maker))
         {
-            match try make() {
+            let cradle = self.cradle.address()
+            let made = if in_library() { try make_or_leave(cradle, make) } else { try make() }
+            match move made {
                 Ok(value) => {
                     self.place.store(move value)
                     settle(state, MADE)
@@ -679,6 +819,28 @@ impl<T: Owned> Once<T> {
         }
         self.place.peek()
     }
+}
+
+@inline
+@never_loses("T")
+fn make_or_leave<T, E>(cradle: usize, make: once fn() -> T fails E) -> T
+    fails E
+{
+    let word = innermost_made()
+    let before = word.load()
+    let is_noted = thread_ptr().add(LOOP_WORD).load() == 0
+    var made = Held { gate: cradle, before: before.at }
+    if is_noted { word.store(Innermost { at: addr_of_mut(mut made).address() }) }
+    let result = try make()
+    if is_noted { word.store(before) }
+    result?
+}
+
+@inline
+fn innermost_made() -> ptr<Innermost>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Innermost>(me() +% MAKING_WORD *% size_of<usize>())
 }
 
 fn settle(state: ptr<u32>, end: u32)
@@ -695,11 +857,16 @@ fn must_make(state: ptr<u32>, maker: ptr<usize>) -> bool
     requires guards(maker, |_| true)
     ensures (!result || guarded(state, EMPTY)) && (result || held(state, MADE))
 {
+    var waiting = Waiting {}
     loop {
         match atomic_load(state) {
-            MADE => { return false }
+            MADE => {
+                waiting.end()
+                return false
+            }
             EMPTY => {
                 if atomic_cas(state, EMPTY, BEING_MADE).1 {
+                    waiting.end()
                     atomic_store(maker, me())
                     return true
                 }
@@ -709,7 +876,12 @@ fn must_make(state: ptr<u32>, maker: ptr<usize>) -> bool
                     panic("this value is asked for by the code that makes it")
                 }
                 if now == AWAITED || atomic_cas(state, BEING_MADE, AWAITED).1 {
-                    futex_wait(state, AWAITED)
+                    if !is_in_one() {
+                        futex_wait(state, AWAITED)
+                    } else if waiting.wait_on(state.address(), AWAITED) {
+                        waiting.end()
+                        stop()
+                    }
                 }
             }
         }

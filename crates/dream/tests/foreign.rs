@@ -150,15 +150,15 @@ fn a_type_of_a_library_lives_between_the_calls_of_others() {
         good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "tally.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
         assert_eq!(good(run("./in_c", &[], &dir), "the program in C"), "ok\n");
         for (at, wanted) in REFUSED_BY_TALLY.iter().enumerate() {
-            for workers in [1, 2] {
+            for workers in [1, 2, 8] {
                 let mut program = Command::new("./in_c");
                 if !workers::with_workers(program.arg((at + 1).to_string()).current_dir(&dir), workers) {
                     continue;
                 }
                 let o = program.output().unwrap();
                 let said = String::from_utf8_lossy(&o.stderr);
-                let works_alone = *wanted == IN_PARALLEL_WORK && workers == 1;
-                assert!(o.status.success() == works_alone && said.contains(&format!("panic: {wanted}")), "{at} with {workers}: {said}");
+                let goes_on = *wanted == IN_PARALLEL_WORK;
+                assert!(o.status.success() == goes_on && said.contains(&format!("panic: {wanted}")), "{at} with {workers}: {said}");
             }
         }
         if rust {
@@ -167,6 +167,37 @@ fn a_type_of_a_library_lives_between_the_calls_of_others() {
         }
         if python && i < 2 {
             assert_eq!(good(run("python3", &["tally.py", &format!("./{library}")], &dir), "the program in Python"), "ok\n");
+        }
+    });
+}
+
+#[test]
+fn a_panic_in_parallel_work_of_a_library_reaches_the_call_that_waits() {
+    if !has("cc") {
+        return;
+    }
+    let from = repository().join("tests/foreign/library");
+    par_map(4, 1, |i| {
+        let dir = folder(&format!("carried-{i}"), &from);
+        let library = format!("libcarried.{}", [SHARED, "a"][i / 2]);
+        let library = library.as_str();
+        let mut args = vec!["build", "--accept-assume"];
+        args.extend(MODES[i % 2]);
+        args.extend(["carried.dream", "-o", library]);
+        good(dream(&dir, &args), library);
+        good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "carried.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
+        for count in [1, 2, 8] {
+            let on = |words: &[&str]| {
+                let mut program = Command::new("./in_c");
+                workers::with_workers(program.args(words).current_dir(&dir), count).then(|| program.output().unwrap())
+            };
+            let Some(o) = on(&[&count.to_string()]) else { continue };
+            assert_eq!(good(o, "the host"), "ok\n", "{count} workers");
+            for (words, wanted) in REFUSED_BY_CARRIED {
+                let o = on(words).unwrap();
+                let said = String::from_utf8_lossy(&o.stderr);
+                assert!(!o.status.success() && o.stdout.is_empty() && said.contains(&format!("panic: {wanted} at ")), "{words:?} with {count}: {said}");
+            }
         }
     });
 }
