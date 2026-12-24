@@ -36,22 +36,23 @@ impl Timer {
         apic.place<Writes<u32>>(0xf0).write(0x1ff)
         Timer { window: apic, other: apic }
     }
-    fn again(self) {
+    fn again(self, answered: u64) {
+        let ticks = EVERY + EVERY / 16 * answered.min(1000) as u32
         if on_arm() {
-            privileged("msr", 0x5f10, EVERY as usize / 16, 0)
+            privileged("msr", 0x5f10, ticks as usize / 16, 0)
             privileged("msr", 0x5f11, 1, 0)
         } else {
-            self.window.place<Writes<u32>>(0x380).write(EVERY)
+            self.window.place<Writes<u32>>(0x380).write(ticks)
         }
     }
-    fn answered(self) {
+    fn answered(self, count: u64) {
         if on_arm() {
             let taken = self.window.place<Reads<u32>>(0xc).read()
-            self.again()
+            self.again(count)
             privileged("isb", 0, 0, 0)
             self.window.place<Writes<u32>>(0x10).write(taken)
         } else {
-            self.again()
+            self.again(count)
             self.window.place<Writes<u32>>(0xb0).write(0)
         }
     }
@@ -85,18 +86,19 @@ fn main() {
     for i in 0u64..50 { wanted.push(mixed(i)) }
     let answer = || {
         let (words, floats) = mixed(99)
-        seen.change(|mut s| {
+        let count = seen.change(|mut s| {
             s.0 += 1
             s.1 = words +% floats as u64
+            s.0
         })
-        timer.answered()
+        timer.answered(count)
     }
     var turns = 0u64
     var wrong = 0u64
     bare.interrupts(|mut lines| {
         if on_arm() { lines.on<1>(answer) } else { lines.on<40>(answer) }
         lines.let_through()
-        timer.again()
+        timer.again(0)
         while turns < 2 || seen.change(|mut s| s.0) < 500 {
             for i in 0u64..50 {
                 if mixed(i) != wanted[i as usize] { wrong += 1 }
