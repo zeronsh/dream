@@ -1,0 +1,27 @@
+struct A { n: i64 }
+struct B { n: i64 }
+
+fn risky(n: i64) -> i64
+    fails A
+{
+    if n > 2 { fail A { n } }
+    n
+}
+fn one(f: move fn(i64) -> i64 fails A) -> i64 { f(5) catch { A { n } => n } }
+fn two(f: move fn(i64) -> i64 fails A, B) -> i64 { f(5) catch { A { n } => n, B { n } => n + 100 } }
+fn plain(f: move fn(i64) -> String) -> usize { f(1).len }
+fn handed(f: move fn(i64) -> String needs Alloc) -> usize
+    needs Alloc
+{ f(1).len }
+
+fn main(args: [str])
+    needs Out, Alloc
+{
+    let m = args.len as i64
+    let g = move |k: i64| risky(k)? + m
+    Out.println("{if args.len == 0 { one(g) } else { two(g) }}")
+    let same = move |k: i64| risky(k)? + m
+    Out.println("{if args.len == 0 { two(same) } else { two(same) }}")
+    let text = move |k: i64| -> String { "{k}{m}" }
+    Out.println("{if args.len == 0 { handed(text) } else { plain(text) }}")
+}

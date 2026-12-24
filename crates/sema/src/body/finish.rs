@@ -402,6 +402,7 @@ impl<'a> Fcx<'a> {
             };
             self.body.pats[p] = Pat { kind, ty, span: q.span };
         }
+        self.check_kept_as_one_type();
         for i in 0..self.body.closures.len() {
             let c = ClosureId(i as u32);
             let (ret, needs, given, fails) = {
