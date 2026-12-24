@@ -1,0 +1,45 @@
+@trusted
+
+use std.code.{Code, CodeError}
+use std.c.{Foreign, Outside}
+use std.intrinsics.{on_arm, on_riscv}
+
+@derive(Debug)
+struct TooLong {}
+
+fn returns(number: u8) -> [u8; 8] {
+    if on_arm() {
+        let word = 0x5280_0000u32 | (number as u32) << 5
+        let [a, b, c, d] = word.to_le_bytes()
+        return [a, b, c, d, 0xc0, 0x03, 0x5f, 0xd6]
+    }
+    if on_riscv() {
+        let [a, b, c, d] = (0x513u32 | (number as u32) << 20).to_le_bytes()
+        return [a, b, c, d, 0x67, 0x80, 0, 0]
+    }
+    [0xb8, number, 0, 0, 0, 0xc3, 0xcc, 0xcc]
+}
+
+fn put(mut code: Code, bytes: [u8])
+    needs Foreign
+    fails CodeError, TooLong
+{
+    code.change(|mut to| {
+        if bytes.len > 8 { fail TooLong {} }
+        to[..bytes.len].copy_from(bytes)
+    })?
+}
+
+fn main()
+    needs Out
+    fails CodeError
+{
+    provide Foreign = Outside {}
+    var code = Code.from(returns(7))?
+    let long = [0u8; 9]
+    Out.println("{try put(mut code, long) is Err(_)}")
+    Out.println("{code.entry<(), i32>().call(())}")
+    let is_put = try put(mut code, returns(9)) is Ok(_)
+    Out.println("{is_put} {code.entry<(), i32>().call(())}")
+    code.free()
+}

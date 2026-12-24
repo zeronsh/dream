@@ -2,8 +2,7 @@
 
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{
-    foreign_pointer, int_to_ptr, mut_slice_from_raw, on_arm, on_wasm, on_x64,
-    slice_from_raw
+    foreign_pointer, int_to_ptr, mut_slice_from_raw, on_arm, on_wasm, on_x64, slice_from_raw
 }
 use std.memory.agreed
 use std.rt.panic
@@ -68,14 +67,14 @@ impl Code {
     }
     pub fn len(self) -> usize { self.room }
     pub fn bytes(self) -> [u8] { slice_from_raw(int_to_ptr<u8>(self.place), self.room) }
-    pub fn change<R>(mut self, f: fn(mut [u8]) -> R) -> R
+    pub fn change<R, E>(mut self, f: fn(mut [u8]) -> R fails E) -> R
         needs Foreign
-        fails CodeError
+        fails CodeError, E
     {
         if sys.failed(sys.make_changeable(self.place, self.room)) { fail Forbidden }
-        let result = f(mut mut_slice_from_raw(int_to_ptr<u8>(self.place), self.room))
+        let result = try f(mut mut_slice_from_raw(int_to_ptr<u8>(self.place), self.room))
         if !self.seal() { fail Forbidden }
-        result
+        result?
     }
     fn seal(self) -> bool { !sys.failed(sys.make_executable(self.place, self.room)) }
     @raw
