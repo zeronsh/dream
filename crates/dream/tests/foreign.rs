@@ -169,6 +169,18 @@ fn functions_run_when_a_library_is_loaded_and_unloaded() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_library_is_made_from_the_text_of_std() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign/from-text");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.dream"), "@trusted\n\npub foreign fn twice(n: i32) -> i32 { n + n }\n").unwrap();
+    for file in ["liba.a".to_owned(), format!("liba.{SHARED}")] {
+        let made = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--no-cache", "a.dream", "-o", &file]).current_dir(&dir).env("DREAM_STD", repository().join("std")).output().unwrap();
+        good(made, &file);
+    }
+}
+
+#[test]
 fn a_library_leaves_nothing_behind_when_it_is_unloaded() {
     if !has("cc") {
         return;
