@@ -67,6 +67,7 @@ web tests/run/a_task_of_cores_uses_values_behind_a_trait.dream: tasks that move 
 web tests/run/a_thread_beside_a_callback_that_fails.dream: threads
 web tests/run/a_thread_reads_a_text_while_an_earlier_task_is_waited_for.dream: threads
 web tests/run/an_arena_of_tasks_with_files_nobody_announces.dream: what a page cannot do
+web tests/run/checks_side_by_side.dream: Proc
 web tests/run/child_after_closed_input.dream: Fs, Proc
 web tests/run/children_and_kept_files.dream: Fs, Proc
 web tests/run/children_that_do_not_start.dream: Proc

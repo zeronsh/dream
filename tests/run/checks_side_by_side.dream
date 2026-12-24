@@ -1,0 +1,83 @@
+use std.os.IoError
+
+const WAYS: [str; 6] = ["four", "stored", "parts", "two", "before", "huge"]
+
+@noinline
+fn four(xs: [i32], k: u32) -> i32 {
+    let k = k as usize
+    let a = xs[k]
+    let b = xs[k + 1]
+    let c = xs[k + 2]
+    let d = xs[k + 3]
+    a +% b *% c +% d
+}
+
+@noinline
+fn stored(mut xs: [i32], k: u32) -> i32 {
+    let k = k as usize
+    xs[k + 1] = 7
+    xs[k] = 8
+    xs[k + 2] = 9
+    xs[k + 1]
+}
+
+@noinline
+fn parts(xs: [i32], k: u32) -> i32 {
+    let k = k as usize
+    let part = xs[k..k + 2]
+    part[1] +% xs[k + 2]
+}
+
+@noinline
+fn two(xs: [i32], ys: [i32], k: u32) -> i32 {
+    let k = k as usize
+    let a = xs[k] +% ys[k]
+    let b = xs[k + 1] +% ys[k + 1]
+    a *% b
+}
+
+@noinline
+fn before(xs: [i32], k: u32) -> i32 {
+    let k = k as usize
+    let a = xs[k - 1]
+    let b = xs[k - 2]
+    a +% b *% xs[k]
+}
+
+@noinline
+fn huge(xs: [i32], k: u64) -> i32 {
+    let a = xs[k]
+    let b = xs[k + 1]
+    a +% b *% xs[k + 2]
+}
+
+fn find(way: str, k: u32) -> i32 {
+    var xs = [1, 2, 3, 4, 5, 6]
+    let ys = [3, 4, 5, 6, 7]
+    match way {
+        "four" => four(xs, k)
+        "stored" => stored(mut xs, k)
+        "parts" => parts(xs, k)
+        "two" => two(xs, ys, k)
+        "before" => before(xs, k)
+        _ => huge(xs, if k > 6 { 0xffff_ffff_ffff_ffff - (k - 7) as u64 } else { k as u64 })
+    }
+}
+
+fn main(args: [str])
+    needs Alloc, Out, Proc
+    fails IoError
+{
+    if args.len == 3 {
+        Out.println("{find(args[1], args[2].to_u32() else { 0 })}")
+        return
+    }
+    for way in WAYS {
+        for k in 0..9u32 {
+            let end = Proc.run([args[0], way, "{k}"])?
+            let said = if end.out.len > 0 { end.out.as_str() } else { end.err.as_str() }
+            let line = said.lines().next() else { "" }
+            Out.println("{way} {k}: {line.split(".dream:").last() else { "" }}")
+        }
+    }
+}

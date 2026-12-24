@@ -98,8 +98,19 @@ fn sites(f: &Function) -> Vec<Site> {
         }
         if let Term::Br { then, els, .. } = data.term {
             for t in [then, els] {
-                if let BlockData { term: Term::Trap(code), term_span, .. } = &f.blocks[t.block] {
-                    add(*code, *term_span, None);
+                match &f.blocks[t.block] {
+                    BlockData { term: Term::Trap(code), term_span, .. } => add(*code, *term_span, None),
+                    BlockData { term: Term::Unreachable, term_span, insts, cold: true, .. } => {
+                        let checked = insts.iter().find_map(|i| match f.insts[*i].op {
+                            Inst::Check(_, code) => Some(code),
+                            Inst::Ck(..) => Some(TrapCode::Overflow),
+                            _ => None,
+                        });
+                        if let Some(code) = checked {
+                            add(code, *term_span, None);
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
