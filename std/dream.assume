@@ -2110,7 +2110,6 @@ std.map.Map<K, V>.slot: ensures inside(result, 1)
 std.map.Map<K, V>.taken: aligned(ptr_to_int(self.side((last + last / GROUP + 18 &% ~1) + at / GROUP * 2, 2)))
 std.map.Map<K, V>.value_at: alone(p, 1)
 std.map.Map<K, V>.whole: ensures owned(ptr_cast(self.slots), result) && inside(ptr_cast(self.slots), result) && ready(ptr_cast(self.slots), result) && within(ptr_cast(self.slots), 0) && aligned_to(ptr_to_int(self.slots), align_for())
-std.map.lane_of: lane < GROUP
 std.map.put_beside: inside(loose_cast(addr_of(ptr_load(slot).1)), 1)
 std.map.word_beside: ready(loose_cast(addr_of(slot.beside)), 1)
 std.mem.Loose<T>.get: ready(loose_cast(addr_of(self)), 1)

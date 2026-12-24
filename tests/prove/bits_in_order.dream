@@ -1,0 +1,92 @@
+fn lane(m: u32) -> u32
+    requires m != 0 && m < 65536
+    ensures result < 16
+{
+    m.trailing_zeros()
+}
+
+fn highest(m: u32) -> u32
+    requires m != 0 && m < 256
+    ensures result < 8
+{
+    31 - m.leading_zeros()
+}
+
+fn next(m: u64) -> u64
+    ensures result != 0 implies m.trailing_zeros() < result.trailing_zeros()
+{
+    m & (m -% 1)
+}
+
+fn before(starts: u32, ends: u32) -> u32
+    requires starts & ~ends & (ends -% 1) != 0
+    ensures result < ends.trailing_zeros()
+{
+    31 - (starts & ~ends & (ends -% 1)).leading_zeros()
+}
+
+fn positions(m: u32) -> u32
+    requires m < 65536
+{
+    var rest = m
+    var from = 0u32
+    while rest != 0
+        invariant rest < 65536 && from <= 16
+        invariant rest == 0 || from <= rest.trailing_zeros()
+    {
+        let at = rest.trailing_zeros()
+        assert from <= at && at < 16
+        from = at + 1
+        rest = rest & (rest -% 1)
+    }
+    from
+}
+
+fn of_none(m: u32) -> u32
+    requires m < 65536
+    ensures result < 16
+{
+    m.trailing_zeros()
+}
+
+fn too_wide(m: u32) -> u32
+    requires m != 0 && m <= 65536
+    ensures result < 16
+{
+    m.trailing_zeros()
+}
+
+fn too_narrow(m: u32) -> u32
+    requires m != 0 && m < 65536
+    ensures result < 15
+{
+    m.trailing_zeros()
+}
+
+fn of_the_last(m: u64) -> u64
+    ensures m.trailing_zeros() < result.trailing_zeros()
+{
+    m & (m -% 1)
+}
+
+fn two_further(m: u64) -> u64
+    ensures result != 0 implies m.trailing_zeros() + 1 < result.trailing_zeros()
+{
+    m & (m -% 1)
+}
+
+fn from_the_lowest(starts: u32, ends: u32) -> u32
+    requires starts & (ends -% 1) != 0
+    ensures result < ends.trailing_zeros()
+{
+    31 - (starts & (ends -% 1)).leading_zeros()
+}
+
+fn signed(m: i32) -> u32
+    requires m != 0 && m < 65536
+    ensures result < 16
+{
+    m.trailing_zeros()
+}
+
+fn main() {}

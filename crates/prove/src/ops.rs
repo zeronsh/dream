@@ -156,6 +156,7 @@ pub const INLINE_DEPTH: u32 = 6;
 const MOST_STEPS_WITHIN: u32 = 3;
 const PLAIN_DEPTH: u32 = 3;
 const PLAIN_FIELDS: usize = 12;
+const MOST_CONJUNCTS: usize = 8;
 
 impl<'p> Ops<'p> {
     pub fn new(sh: &'p Shared<'p>) -> Ops<'p> {
@@ -1193,7 +1194,18 @@ impl<'p> Ops<'p> {
                     self.fact_if_they_fit(i, a, f);
                     if !i.signed() {
                         self.first_bit(op, i, a[0], r, top);
+                        self.bits_in_order(op, i, targs[0], a[0], (r, k));
                     }
+                }
+                r
+            }
+            (Intrinsic::SimdMask | Intrinsic::SimdMaskWide, _) => {
+                let k = self.kind(ret);
+                let r = self.app(Key::Prim(op.stated(), Ty::tuple(targs)), a, k);
+                if let Some(lanes @ 0..64) = targs.get(1).and_then(|n| n.as_const()) {
+                    let most = self.ar.int(1 << lanes);
+                    let f = self.ar.lt(r, most);
+                    self.fact(f);
                 }
                 r
             }
@@ -1219,6 +1231,48 @@ impl<'p> Ops<'p> {
         let f = self.ar.implies(fit, f);
         self.fact(f);
     }
+
+    fn conjuncts(&self, w: T) -> Vec<T> {
+        let (mut open, mut out) = (vec![w], vec![]);
+        while let Some(t) = open.pop() {
+            if self.ar.op(t) == Op::BitAnd && out.len() + open.len() < MOST_CONJUNCTS {
+                open.extend([0, 1].map(|i| self.ar.arg(t, i)));
+            } else {
+                out.push(t);
+            }
+        }
+        out
+    }
+
+    fn bits_in_order(&mut self, op: Intrinsic, i: IntTy, ty: Ty, w: T, (r, kind): (T, K)) {
+        let (zero, one, last) = (self.ar.int(0), self.ar.int(1), self.ar.int(i.bits() as i128 - 1));
+        let none = self.ar.eq(w, zero);
+        let at = if op == Intrinsic::Ctz { r } else { self.ar.sub(last, r) };
+        for k in [8, 16, 32].into_iter().filter(|k| *k < i.bits()) {
+            let (wide, place) = (self.ar.int(1 << k), self.ar.int(k as i128));
+            let (above, below) = (self.ar.le(wide, w), self.ar.lt(at, place));
+            let f = self.ar.or(&[none, above, below]);
+            self.fact_if_they_fit(i, &[w], f);
+        }
+        let all = self.conjuncts(w);
+        if all.len() < 2 {
+            return;
+        }
+        let ones = self.ar.int(int_bounds(i).1);
+        for c in &all {
+            let x = if op == Intrinsic::Ctz { *c } else { self.ar.sub(ones, *c) };
+            let before = self.ar.sub(x, one);
+            let before = self.ar.wrap(i, before);
+            if !all.contains(&before) {
+                continue;
+            }
+            let lowest = self.app(Key::Prim(Intrinsic::Ctz.stated(), ty), &[x], kind);
+            let f = if op == Intrinsic::Ctz { self.ar.lt(lowest, r) } else { self.ar.lt(at, lowest) };
+            let f = self.ar.or(&[none, f]);
+            self.fact_if_they_fit(i, &[w, *c], f);
+        }
+    }
+
     fn first_bit(&mut self, op: Intrinsic, i: IntTy, w: T, r: T, top: T) {
         let (zero, one, two) = (self.ar.int(0), self.ar.int(1), self.ar.int(2));
         let last = self.ar.sub(top, one);

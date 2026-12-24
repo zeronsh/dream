@@ -1,0 +1,103 @@
+struct Dice { state: u64 }
+
+impl Dice {
+    fn roll(mut self, sides: u64) -> u64
+        requires sides > 0
+    {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) % sides
+    }
+}
+
+const LETTERS: [str; 8] = ["a", " ", ",", "\n", "\r", "é", "\t", "bc"]
+
+fn some_text(mut dice: Dice, parts: u64, kinds: u64) -> String
+    needs Alloc
+{
+    var text = String.new()
+    for _ in 0..parts { text.push_str(LETTERS[(dice.roll(kinds + 1) % 8) as usize]) }
+    text
+}
+
+fn cut(text: str, by: str, limit: usize) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    var last = String.new()
+    var i = 0usize
+    while i < text.len {
+        if all.len + 1 < limit && text.bytes()[i..].starts_with(by.bytes()) {
+            all.push(move last)
+            last = String.new()
+            i += by.len
+        } else {
+            let next = i + text[i..].first_chars(1).len
+            last.push_str(text[i..next])
+            i = next
+        }
+    }
+    all.push(move last)
+    all
+}
+
+fn is_blank(c: char) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+fn words(text: str) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    var last = String.new()
+    for c in text.chars() {
+        if !is_blank(c) {
+            last.push(c)
+        } else if last.len > 0 {
+            all.push(move last)
+            last = String.new()
+        }
+    }
+    if last.len > 0 { all.push(move last) }
+    all
+}
+
+fn lines(text: str) -> Vec<String>
+    needs Alloc
+{
+    var all = cut(text, "\n", usize.MAX)
+    if all.last() is Some(last) && last.len == 0 { all.pop() }
+    all.iter()
+        .map(|line| {
+            if line.ends_with('\r') { line[..line.len - 1].to_string() } else { line.to_string() }
+        })
+        .collect()
+}
+
+fn same(a: Vec<str>, b: Vec<String>, what: str, text: str) {
+    if a.len != b.len { panic("{what}: {a.len} and {b.len} pieces of {text:?}") }
+    for i in 0..a.len {
+        if a[i] != b[i] { panic("{what}: {a[i]:?} is not {b[i]:?} in {text:?}") }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var dice = Dice { state: 7 }
+    var pieces = 0usize
+    for round in 0..3000u64 {
+        let text = some_text(mut dice, dice.roll(110), 1 + round % 8)
+        let limit = dice.roll(6) as usize
+        same(text.split(' ').collect(), cut(text, " ", usize.MAX), "blank", text)
+        same(text.split(' ', limit).collect(), cut(text, " ", limit), "few", text)
+        same(text.split('é').collect(), cut(text, "é", usize.MAX), "wide", text)
+        same(text.split("a ").collect(), cut(text, "a ", usize.MAX), "two", text)
+        same(text.split("bc", limit).collect(), cut(text, "bc", limit), "few of two", text)
+        same(text.lines().collect(), lines(text), "lines", text)
+        same(text.words().collect(), words(text), "words", text)
+        assert text.replace(' ', "--") == cut(text, " ", usize.MAX).join("--")
+        assert text.replace("a ", "é") == cut(text, "a ", usize.MAX).join("é")
+        pieces += text.words().count() + text.split(',').count()
+    }
+    assert "ab".split("").count() == 1
+    assert "".split(' ').count() == 1 && "".lines().count() == 0 && "".words().count() == 0
+    Out.println("{pieces} pieces")
+}

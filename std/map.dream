@@ -119,17 +119,17 @@ fn lane_from(free: u32, first: u32) -> usize
 @inline
 fn lanes_with(group: ptr<u8>, tag: u8) -> u32
     requires ready(group, GROUP)
+    ensures result < 1 << GROUP
 {
     simd_mask(simd_eq(simd_load<u8, 16>(group), simd_splat<u8, 16>(tag)))
 }
 
 @inline
 fn lane_of(lanes: u32) -> usize
+    requires lanes != 0 && lanes < 1 << GROUP
     ensures result < GROUP
 {
-    let lane = ctz(lanes) as usize
-    assume lane < GROUP
-    lane
+    ctz(lanes) as usize
 }
 
 @inline
@@ -157,9 +157,10 @@ fn shift_for(mask: usize) -> u64 { (mask + GROUP).leading_zeros() as u64 + 1 }
 
 @inline
 fn highest_of(lanes: u32) -> usize
+    requires lanes != 0 && lanes < 1 << GROUP
     ensures result < GROUP
 {
-    (31 -% lanes.leading_zeros() as usize) % GROUP
+    31 - lanes.leading_zeros() as usize
 }
 
 struct Shape {
@@ -320,6 +321,7 @@ impl<K, V> Map<K, V> {
     @inline
     fn lanes_taken(self, at: usize) -> u32
         requires at <= self.mask
+        ensures result < 1 << GROUP
     {
         simd_mask(simd_gt(simd_load<u8, 16>(self.group(at)), simd_splat<u8, 16>(0)))
     }
@@ -357,12 +359,14 @@ impl<K, V> Map<K, V> {
     fn fetch(self, at: usize, hash: u64)
         requires at <= self.mask
     {
+        let _ = self.last()
         if unlikely(self.is_far()) { prefetch(self.slots.add(at + (hash >> 8 & 15) as usize)) }
     }
     @inline
     fn seats(self) -> Iter<usize> {
+        let last = self.last()
         var at = 0usize
-        while at <= self.mask {
+        while at <= last {
             let many = !for_size() && self.mask - at >= 3 * GROUP
             var lanes = self.lanes_taken(at) as u64
             if many {
@@ -496,12 +500,13 @@ impl<K: Hash + Eq, V> Map<K, V> {
     }
     @inline
     fn take(mut self, at: usize, free: u32, hash: u64) -> usize
-        requires at <= self.mask
+        requires at <= self.mask && free != 0 && free < 1 << GROUP
         ensures result < self.mask + GROUP
         ensures self.mask == old(self.mask) &&
             self.room == old(self.room) &&
             self.len == old(self.len)
     {
+        let _ = self.last()
         let lane = if self.is_far() {
             lane_from(free, first_lane<Slot<K, V>>(hash))
         } else {
@@ -587,11 +592,14 @@ impl<K: Hash + Eq, V> Map<K, V> {
             var lanes = self.lanes_taken(at)
             simd_store(self.group(at), simd_splat<u8, 16>(0))
             var stay = 0u32
-            while lanes != 0 {
+            while lanes != 0
+                invariant lanes < 1 << GROUP
+            {
                 let lane = highest_of(lanes)
+                let _ = self.last()
                 let from = at + lane
                 let bit = 1u32 << lane as u32
-                lanes ^= bit
+                lanes &= ~bit
                 let (hash, word) = self.hash_again(self.slot_view(from), old)
                 if old != seed { put_beside(self.entry(from), word) }
                 let home = self.home(hash)
