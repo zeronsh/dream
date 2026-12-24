@@ -6,4 +6,5 @@ fn main() {
     let c = regex! { (?=x) }
     let d = regex! { *a }
     let e = regex! { "(.{0,1}[a-z]?){0,900}x" }
+    let f = regex! { "\\01" }
 }

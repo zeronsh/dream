@@ -578,7 +578,7 @@ impl Reader {
             't' => just(9)
             'f' => just(12)
             'v' => just(11)
-            '0' => just(0)
+            '0' if !self.peek().is_digit() => just(0)
             'x' | 'u' => just(self.number_escape(c, from)?)
             _ => {
                 if c.is_ascii_alnum() { fail self.error("this escape is not known", from) }

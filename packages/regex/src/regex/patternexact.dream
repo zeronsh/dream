@@ -28,6 +28,7 @@ enum Act {
     Run(u32)
     Look { look: Look, unicode: bool, next: u32 }
     Mark { slot: u32, next: u32 }
+    Close { entered: u32, opens: u32, closes: u32, next: u32 }
     Moved { slot: u32, again: u32, out: u32 }
     Keep { next: u32 }
     Back { group: u32, fold: bool, unicode: bool, back: bool, next: u32 }
@@ -125,6 +126,7 @@ struct Maker {
     runs: Vec<Run>
     slots: usize
     back: bool
+    named: Vec<u32>
 }
 
 pub fn exact_of(move tree: Tree, line_end: u8) -> Exact
@@ -134,7 +136,14 @@ pub fn exact_of(move tree: Tree, line_end: u8) -> Exact
     let count = tree.names.len * 2
     let line_by_line = tree.line_end is Some(_)
     let root = tree.root
-    var maker = Maker { tree: move tree, acts: [Accept], runs: [], slots: count, back: false }
+    var maker = Maker {
+        tree: move tree,
+        acts: [Accept],
+        runs: [],
+        slots: count,
+        back: false,
+        named: []
+    }
     let start = maker.part(root, 0)?
     var wide = false
     var remembers = true
@@ -245,8 +254,15 @@ impl Maker {
                     (index * 2, index * 2 + 1)
                 }
                 let end = self.add(Mark { slot: closes, next })?
+                let known = self.named.len
                 let body = self.part(inner, end)?
-                self.add(Mark { slot: opens, next: body })?
+                if !self.named[known..].contains(index) {
+                    return self.add(Mark { slot: opens, next: body })?
+                }
+                let entered = self.slots as u32
+                self.slots += 1
+                self.acts[end] = Close { entered, opens, closes, next }
+                self.add(Mark { slot: entered, next: body })?
             }
             Around { inner, ahead, negated } => {
                 self.back = !ahead
@@ -260,7 +276,10 @@ impl Maker {
                 let start = self.part(inner, end)?
                 self.add(Atomic { start, next })?
             }
-            Back { group, fold, unicode } => self.add(Back { group, fold, unicode, back, next })?
+            Back { group, fold, unicode } => {
+                self.named.push(group)
+                self.add(Back { group, fold, unicode, back, next })?
+            }
             Keep => self.add(Keep { next })?
         }
     }
@@ -270,27 +289,28 @@ impl Maker {
         fails PatternError
     {
         var to = next
+        var ahead = least
         if most == FOREVER {
             let hub = self.add(Never)?
-            if self.can_be_empty(inner) {
+            let enter = if self.can_be_empty(inner) {
                 let slot = self.slots as u32
                 self.slots += 1
                 let check = self.add(Moved { slot, again: hub, out: next })?
                 let body = self.part(inner, check)?
-                let enter = self.add(Mark { slot, next: body })?
-                self.acts[hub] = split(enter, next, lazy)
+                self.add(Mark { slot, next: body })?
             } else {
-                let body = self.part(inner, hub)?
-                self.acts[hub] = split(body, next, lazy)
+                self.part(inner, hub)?
             }
-            to = hub
+            self.acts[hub] = split(enter, next, lazy)
+            to = if least > 0 { enter } else { hub }
+            ahead = least -| 1
         } else {
             for _ in least..most {
                 let body = self.part(inner, to)?
                 to = self.add(split(body, next, lazy))?
             }
         }
-        for _ in 0..least { to = self.part(inner, to)? }
+        for _ in 0..ahead { to = self.part(inner, to)? }
         if lazy || self.back || most < 2 { return to }
         let (set, wide) = match self.tree.parts[inner] {
             Bytes(set) => (set, false)
@@ -350,8 +370,10 @@ impl Maker {
                 self.begins(second, bit, mut table, mut left)
             Moved { again, out, .. } => self.begins(again, bit, mut table, mut left) &&
                 self.begins(out, bit, mut table, mut left)
-            Look { next, .. } | Mark { next, .. } | Keep { next } | Around { next, .. } =>
-                self.begins(next, bit, mut table, mut left)
+            Look { next, .. } | Mark { next, .. } | Close { next, .. } | Keep { next } | Around {
+                next,
+                ..
+            } => self.begins(next, bit, mut table, mut left)
             _ => false
         }
     }
@@ -632,6 +654,11 @@ impl Trail {
                     self.set_slot(slot, at)
                     next = to
                 }
+                Close { entered, opens, closes, next: to } => {
+                    self.set_slot(opens, self.slots[entered])
+                    self.set_slot(closes, at)
+                    next = to
+                }
                 Moved { slot, again, out } => {
                     next = if self.slots[slot] == at { out } else { again }
                 }
@@ -839,7 +866,14 @@ test "what a pattern of Perl finds" {
         (r"(?:(a)|b)\1", "ba bb aa", "aa,a"),
         (r"(?#note)a\x41\101\o{101}", "aAAA", "aAAA"),
         (r"\R\h", "a\r\n b", "\r\n "),
-        (r"((a)|(b))+", "ab", "ab,b,a,b")
+        (r"((a)|(b))+", "ab", "ab,b,a,b"),
+        (r"^(a\1?){4}$", "aaaaaa", "aaaaaa,aa"),
+        (r"(?=a)(a?)+b", "aab", "aab,"),
+        (r"(a|b\1){2,}", "xabab", "aba,ba"),
+        (r"(?:(a|b\1)c?)+", "acbabba", "acbabba,bba"),
+        (r"(?<=(a|b\1))x", "bax", "x,a"),
+        (r"^(a(?#note){2}|(?#b)b)(?#c)+$", "aabaa", "aabaa,aa"),
+        (r"(?x)a (?#note) {2} [b c]+ d{ 1 , 2 }", "aa b cddd", "aa b cdd")
     ] {
         let got = found(pattern, text) else { panic("{pattern} is refused") }
         expect got.join(",") == wanted

@@ -498,17 +498,28 @@ impl Reader {
     }
 
     fn skip_space(mut self, flags: Flags) {
-        if !flags.spaced { return }
         while !self.done() {
             let c = self.peek()
-            if c == '#' as u32 {
+            if flags.spaced && c == '#' as u32 {
                 while !self.done() && self.peek() != 10 { self.at += 1 }
-            } else if is_blank(c) {
+            } else if flags.spaced && is_blank(c) {
                 self.at += 1
-            } else {
+            } else if !self.skip_note() {
                 return
             }
         }
+    }
+
+    fn skip_note(mut self) -> bool {
+        let from = self.at
+        if !self.perl || !self.eat_all("(?#") { return false }
+        while !self.done() { if self.eat(')') { return true } else { self.at += 1 } }
+        self.at = from
+        false
+    }
+
+    fn skip_space_of_class(mut self, flags: Flags) {
+        if !self.perl { self.skip_space(flags) }
     }
 
     fn saw(mut self, c: u32) {
@@ -655,6 +666,7 @@ impl Reader {
     {
         let start = self.at
         self.at += 1
+        let flags = Flags { spaced: flags.spaced || self.perl, ..flags }
         self.skip_space(flags)
         if self.done() { fail self.trouble(UnclosedRepeat, start) }
         let least = if self.peek() == ',' as u32 { 0u32 } else { self.decimal(start)? }
@@ -1113,11 +1125,7 @@ impl Reader {
     {
         if self.peek() == '*' as u32 { fail self.trouble(NotOffered, from) }
         if self.peek() != '?' as u32 { return None }
-        if self.eat_all("?#") {
-            while !self.done() && self.peek() != ')' as u32 { self.at += 1 }
-            if !self.eat(')') { fail self.trouble(UnclosedGroup, from) }
-            return Some(None)
-        }
+        if self.eat_all("?#") { fail self.trouble(UnclosedGroup, from) }
         if self.eat_all("?P=") { return Some(Some(self.back_named(')', flags, from)?)) }
         let next = self.after(1)
         if next == '|' as u32 ||
@@ -1196,21 +1204,21 @@ impl Reader {
         self.depth += 1
         if self.depth > MOST_NESTED { fail self.trouble(TooDeep, from) }
         let last = if flags.unicode { 0x10ffffu32 } else { 255 }
-        self.skip_space(flags)
+        self.skip_space_of_class(flags)
         let negated = self.eat('^')
         var left: Vec<(u32, u32)> = []
         var operator = 0u32
         var ranges: Vec<(u32, u32)> = []
         var as_written: Vec<(u32, u32)> = []
-        self.skip_space(flags)
+        self.skip_space_of_class(flags)
         while self.peek() == '-' as u32 && !self.done() {
             ranges.push((45, 45))
             self.at += 1
-            self.skip_space(flags)
+            self.skip_space_of_class(flags)
         }
         if ranges.len == 0 && self.eat(']') { ranges.push((93, 93)) }
         loop {
-            self.skip_space(flags)
+            self.skip_space_of_class(flags)
             if self.done() {
                 self.at = from + 1
                 fail self.trouble(UnclosedClass, from)
@@ -1243,7 +1251,7 @@ impl Reader {
             }
             let start = self.at
             let low = self.class_member(flags, mut ranges)? else { continue }
-            self.skip_space(flags)
+            self.skip_space_of_class(flags)
             let goes_on = self.peek() == '-' as u32 &&
                 self.at + 1 < self.chars.len &&
                 self.after(1) != ']' as u32 &&
@@ -1253,7 +1261,7 @@ impl Reader {
                 continue
             }
             self.at += 1
-            self.skip_space(flags)
+            self.skip_space_of_class(flags)
             var others: Vec<(u32, u32)> = []
             let high = self.class_member(flags, mut others)? else {
                 fail self.trouble(BadRange, start)
