@@ -8,6 +8,7 @@ use std.str.count_byte
 
 pub const FULL: usize = 32768
 const HELD: usize = 1 << 16
+const MOST: usize = 1 << 17
 const CLOSED: str = "\x1b]8;;\x1b\\"
 
 pub struct Styles {
@@ -303,7 +304,7 @@ impl Printer {
     pub fn end_file(mut self, look: Look)
         needs Alloc, Out
     {
-        if look.alone || look.by_line || self.piece is Some(_) || self.out.len >= HELD {
+        if look.alone || look.by_line || self.piece is Some(_) || self.out.len >= MOST {
             if self.out.len >= FULL || look.by_line || !look.alone { self.flush(look) }
         } else if self.out.len >= FULL && !self.holds {
             self.piece = look.pieces.begin_now()
@@ -316,8 +317,9 @@ impl Printer {
     {
         if look.alone && !self.holds {
             if self.out.len < FULL && !look.by_line { return }
-        } else if self.out.len < HELD || self.holds && self.piece is None {
-            return
+        } else {
+            let most = if self.holds { HELD } else if self.piece is None { MOST } else { FULL }
+            if self.out.len < most || self.holds && self.piece is None { return }
         }
         self.separate(look)
         self.sent += self.out.len - self.mark
