@@ -46,7 +46,11 @@ fn promise(m: &mut Module, id: FuncId, r: &mut Rng) -> bool {
         return false;
     }
     let p = &mut sig.params[r.pick(&places)];
-    match r.below(5) {
+    let kind = r.below(5);
+    if kind < 2 && m.bodies[id].as_ref().unwrap().insts.iter().any(|n| matches!(n.op, Inst::Cast(CastOp::IntToPtr, ..))) {
+        return false;
+    }
+    match kind {
         0 => p.flags ^= Param::NOALIAS,
         1 => p.flags ^= Param::READONLY,
         2 => p.flags ^= Param::NONNULL,

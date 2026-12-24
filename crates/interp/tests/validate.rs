@@ -678,8 +678,16 @@ b0:
   ret
 }";
     proven(f, f);
-    refuted(f, &altered(f, "store v4, v3 + 8", "store v2, v3 + 8"));
-    refuted(f, &altered(f, "  store v4, v3 + 8 align 8\n", ""));
+    let called = altered(f, "  memcopy v0", "  v5 = call @h(v0)\n  memcopy v0");
+    let moved = altered(&called, "memcopy v0", "memmove v0");
+    let told = altered(&called, "v5 = call @h(v0)\n  memcopy v0, v3, v1 align 8", "memcopy v0, v3, v1 align 8\n  v5 = call @h(v0)");
+    for f in [f, &called, &moved, &told] {
+        proven(f, f);
+        refuted(f, &altered(f, "store v4, v3 + 8", "store v2, v3 + 8"));
+        refuted(f, &altered(f, "  store v4, v3 + 8 align 8\n", ""));
+    }
+    let unread = altered(&called, "slot s0 64 align 8", "slot s0 64 align 8\n  slot s1 8 align 8").replace("  store v4, v3 + 0", "  v6 = slotaddr s1+0\n  store v4, v6 + 0 align 8\n  store v4, v3 + 0");
+    proven(&unread, &altered(&unread, "store v4, v6", "store v2, v6"));
 }
 
 #[test]

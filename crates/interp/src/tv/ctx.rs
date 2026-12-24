@@ -643,6 +643,7 @@ impl Engine {
 
     fn pruned(&mut self, m: T, skip: &dyn Fn(&Terms, &Write) -> bool) -> T {
         let (list, base) = self.t.writes(m);
+        let below = list.last().map_or(m, |w| self.t.arg(w.node, 0));
         let mut read: Vec<(T, Option<u64>)> = vec![];
         let mut kept: Vec<T> = vec![];
         for w in list {
@@ -655,6 +656,9 @@ impl Engine {
             kept.push(w.node);
         }
         let mut r = base;
+        if read.iter().any(|r| self.t.maybe_private(r.0)) {
+            r = self.t.strip(below, &read);
+        }
         for k in kept.into_iter().rev() {
             let mut args = self.t.args(k).to_vec();
             args[0] = r;
