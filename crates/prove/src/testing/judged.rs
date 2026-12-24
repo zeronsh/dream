@@ -20,7 +20,7 @@ fn judged(name: &str, text: &str, of_std: bool) -> (Vec<String>, Tally) {
         for (d, raw) in work[i * 8..work.len().min(i * 8 + 8)].iter().flat_map(|d| [(d, false), (d, true)]) {
             if !raw {
                 prover.reason(*d);
-            } else if of_std && p.fns.get(d).is_some_and(|s| s.flavor == FnFlavor::Normal) && sh.touches_memory(p.body(*d).unwrap()) {
+            } else if of_std && p.fns.get(d).is_some_and(|s| s.flavor == FnFlavor::Normal) && p.body(*d).is_some_and(|b| b.value.0.is_some()) && sh.touches_memory(*d, p.body(*d).unwrap()) {
                 prover.conditions(*d, p.body(*d).unwrap(), &mut Conditions::default());
             } else {
                 continue;
