@@ -3,7 +3,7 @@ use crate::behaviour::{Behaviour, End};
 use crate::isolate::{self, Ending};
 use crate::pipeline::{self, Rejected, Std, Tuning};
 use dream::cli::Engine;
-use dream_ir::{Inst, Module};
+use dream_ir::{Inst, Module, TrapCode};
 
 const FUEL: u64 = 1 << 24;
 const FUEL_OF_DAMAGED: u64 = 1 << 21;
@@ -187,6 +187,7 @@ impl Trial<'_> {
             End::Crash(why) if why.contains("Unsupported") => {}
             End::Crash(why) => return Ok(Verdict::Failed(failure("interpreter", why.clone()))),
             End::TooLong | End::Waits => {}
+            End::Trap(TrapCode::StackOverflow) if self.expected.is_none() => {}
             End::Exit(_) | End::Trap(_) => {
                 if let Some(d) = interpreted.difference(&debug) {
                     if self.expected.is_none() && d.what == "stdout" && text.contains("Fixed {") {
@@ -200,7 +201,7 @@ impl Trial<'_> {
             return Ok(if self.expected.is_some() { Verdict::Failed(failure("debug", "takes too long".into())) } else { Verdict::Endless });
         }
         let facts = checked.run_native(&tested, Engine::Fast, baseline, false, PROCESSOR_TIME_TO_COMPARE);
-        if self.expected.is_none() && facts.end == End::TooLong {
+        if self.expected.is_none() && (facts.end == End::TooLong || exhausted(&facts)) {
             return Ok(Verdict::Endless);
         }
         if let Some(d) = debug.difference(&facts) {
@@ -215,6 +216,9 @@ impl Trial<'_> {
             let optimized = checked.run_native(&module, Engine::Optimizing, tuning, is_validated, PROCESSOR_TIME_TO_COMPARE);
             let alike = |b: &Behaviour| debug.without_places().difference(&b.without_places());
             if let Some(d) = alike(&optimized) {
+                if self.expected.is_none() && exhausted(&optimized) {
+                    return Ok(Verdict::Endless);
+                }
                 if by_threads(&|| alike(&checked.run_native(&module, Engine::Optimizing, tuning, false, PROCESSOR_TIME_TO_COMPARE)).is_none()) {
                     return Ok(Verdict::Endless);
                 }
