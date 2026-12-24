@@ -225,6 +225,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = crate::crossing::waits_elsewhere(self.cx, self.type_of(args[0]));
                 return one(self.b.iconst(Type::B1, is as i64));
             }
+            I::MayWait => {
+                let may = crate::crossing::may_wait(self.cx, self.type_of(args[0]));
+                return one(self.b.iconst(Type::B1, may as i64));
+            }
             I::CrossesCores => {
                 let ty = self.type_of(args[0]);
                 crate::crossing::check(self.cx, ty, self.io_here(), self.body().exprs[args[0]].span);
@@ -754,7 +758,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::AddrOfMut | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::AddrOfMut | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::MayWait | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }

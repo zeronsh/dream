@@ -1,7 +1,7 @@
 use actor.{Actors, Failure, One, Options, StartError, actor}
 use std.cores.Cores
 use std.pack.Pack
-use std.sync.Atomics
+use std.sync.{Atomic, Atomics}
 use std.task.TaskIo
 use std.time.{Duration, millis}
 
@@ -77,8 +77,13 @@ fn commits(bank: Actors<Account>, names: [String], clients: usize, count: usize)
     fails Failure
 {
     let took: Atomics<u32> = Atomics.new(count, 0)
-    let start = Io.now()
+    let (begun, start) = (Atomic.new(0usize), Atomic.new(0i64))
+    let zero = Io.now()
     Io.each(0..clients, max(clients, 1), |client| {
+        let mine = names[client % names.len]
+        bank.of(mine).deposit(1)?
+        if begun.add(1) + 1 == clients { start.store(Io.now().since(zero).nanos) }
+        while begun.load() < clients { bank.of(mine).deposit(1)? }
         var since = Io.now()
         for i in (client..count).step_by(clients) {
             bank.of(names[i *% 7919 % names.len]).deposit(1)?
@@ -87,7 +92,7 @@ fn commits(bank: Actors<Account>, names: [String], clients: usize, count: usize)
             since = now
         }
     })?
-    let elapsed = Io.now().since(start)
+    let elapsed = Duration { nanos: Io.now().since(zero).nanos - start.load() }
     var all: Vec<u32> = []
     for i in 0..count { all.push(took.at(i).peek()) }
     report(mut all, elapsed)

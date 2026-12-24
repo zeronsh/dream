@@ -960,7 +960,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.cx.opts.target.moves_tasks && crate::scan::asks_for_cores(self.cx.p, self.body(), e) {
             return Some(false);
         }
-        let of_types = |op: Intrinsic| matches!(op, Intrinsic::ByCores | Intrinsic::WaitsElsewhere | Intrinsic::IsAssociative | Intrinsic::OrdersNumbers | Intrinsic::OrdersByNumber | Intrinsic::OrdersFloats | Intrinsic::OrdersByText);
+        let of_types = |op: Intrinsic| matches!(op, Intrinsic::ByCores | Intrinsic::WaitsElsewhere | Intrinsic::MayWait | Intrinsic::IsAssociative | Intrinsic::OrdersNumbers | Intrinsic::OrdersByNumber | Intrinsic::OrdersFloats | Intrinsic::OrdersByText);
         let (op, first) = match self.kind(e) {
             ExprKind::Binary(op, _, a, b) => {
                 let (a, b) = (self.known_number(a)?, self.known_number(b)?);
@@ -985,6 +985,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let of = self.type_of(first?);
         if op == Intrinsic::WaitsElsewhere {
             return Some(crate::crossing::waits_elsewhere(self.cx, of));
+        }
+        if op == Intrinsic::MayWait {
+            return Some(crate::crossing::may_wait(self.cx, of));
         }
         if op == Intrinsic::IsAssociative {
             return Some(crate::laws::associative(self.cx, of));

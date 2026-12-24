@@ -52,6 +52,45 @@ pub fn waits_elsewhere(cx: &Cx<'_>, ty: Ty) -> bool {
     io_of(cx, ty).is_some_and(|r| !is_of_cores(cx, r))
 }
 
+pub fn may_wait(cx: &Cx<'_>, ty: Ty) -> bool {
+    can_wait(cx, ty, &mut FxHashSet::default())
+}
+
+fn can_wait(cx: &Cx<'_>, ty: Ty, seen: &mut FxHashSet<Ty>) -> bool {
+    if !seen.insert(ty) {
+        return false;
+    }
+    match ty.kind() {
+        TyKind::Fn(_) | TyKind::Opaque(..) => true,
+        TyKind::Closure(d, id, args) if d.is_some() => {
+            let Some(body) = cx.bodies.body(d) else { return true };
+            let services: Vec<Ty> = cx.info(d).closure_env[id as usize].iter().map(|e| cx.mono(e.0, args)).collect();
+            services.into_iter().zip(cx.closure_handlers(d, id, args)).any(|(s, r)| !only_gives_memory(cx, s, r))
+                || body.closures[ClosureId(id)].captures.iter().any(|q| can_wait(cx, cx.mono_in_closure(d, id, body.locals[q.local].ty, args), seen))
+        }
+        TyKind::View(x) if x.as_adt().is_some_and(|(d, _)| cx.p.defs[d].sealed) => true,
+        TyKind::Ptr(x) | TyKind::View(x) | TyKind::MutRef(x) | TyKind::Slice(x) | TyKind::Array(x, _) => can_wait(cx, x, seen),
+        TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().any(|x| can_wait(cx, *x, seen)),
+        TyKind::Adt(d, args) => {
+            let p = cx.p;
+            if p.defs[d].shared {
+                return true;
+            }
+            if p.lang.items.get(&sym::PASSES_TYPE) == Some(&d) || p.lang.items.get(&sym::KEEPS_TYPE) == Some(&d) {
+                return can_wait(cx, args[0], seen);
+            }
+            p.adts.get(&d).is_none_or(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| can_wait(cx, cx.mono(f.ty, args), seen)))
+        }
+        _ => false,
+    }
+}
+
+fn only_gives_memory(cx: &Cx<'_>, service: Ty, record: Ty) -> bool {
+    let TyKind::Service(d, _) = service.kind() else { return false };
+    let TyKind::Closure(_, _, [handler, needed @ ..]) = record.kind() else { return false };
+    cx.p.lang.items.get(&Symbol::intern("Alloc")) == Some(&d) && cx.handler_needs(service, *handler).into_iter().zip(needed).all(|(s, r)| only_gives_memory(cx, s, *r))
+}
+
 pub fn check(cx: &Cx<'_>, ty: Ty, io: Option<Ty>, span: Span) {
     if io.or_else(|| io_of(cx, ty)).is_some_and(|r| is_simulated(cx, r)) {
         return;

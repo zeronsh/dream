@@ -27,7 +27,7 @@ mod valid;
 pub mod visit;
 mod words;
 
-use ctx::Why;
+use ctx::{Obligation, Why};
 use discharge::{Engine, Ground};
 pub use discharge::Stats;
 pub use keys::{ProofCache, rest_on};
@@ -276,18 +276,17 @@ impl<'p> Prover<'p> {
         }
         let mut x = Exec::new(&mut self.ops, frame);
         x.run();
-        let Exec { tree, mut loops, mut obligations, expected, .. } = x;
+        let Exec { tree, mut loops, obligations, expected, .. } = x;
         if self.ops.partly_lawless {
             return true;
         }
-        obligations.retain(|o| match o.why {
+        let matters = |o: &Obligation| match o.why {
             Why::Valid { .. } | Why::Entry(_) | Why::Preserved(_) | Why::Unsupported(..) | Why::Handled { .. } => true,
             Why::Assert(e) => !report::checkable(sh, body, e),
             _ => false,
-        });
-        self.engine.one_is_enough = true;
+        };
+        self.engine.until_one_fails = Some(obligations.iter().map(matters).collect());
         let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut vec![0; body.exprs.len()]);
-        self.engine.one_is_enough = false;
         if self.engine.certify {
             self.decide(def, &mut Proof::default());
         }

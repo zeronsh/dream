@@ -1916,6 +1916,7 @@ std.cores.each: ready(copy_like(given), 1)
 std.cores.each: ready(slot, 1)
 std.cores.enter_party: Fiber keeps `(group_next == 0 || lasting(fiber_at(group_next), 1)) && (group_previous == 0 || lasting(fiber_at(group_previous), 1))` when a field is written
 std.cores.enter_party: inside(addr_of(ptr_load(fiber_at(head)).8), 1)
+std.cores.fetch_stack_of: ready(mover_at(at), 1)
 std.cores.fiber_in: ensures lasting(result, 1)
 std.cores.finish: ready(done, 1) && inside(done, 1)
 std.cores.finish: ready(p, 1)
@@ -2010,6 +2011,7 @@ std.cores.take_fresh: Mover keeps `(over == 0 || lasting(mover_at(over), 1)) && 
 std.cores.take_fresh: Shelf keeps `(newest == 0 || lasting(mover_at(newest), 1)) && (oldest == 0 || lasting(mover_at(oldest), 1))` when a field is written
 std.cores.take_fresh: Shelf keeps `(newest == 0 || lasting(mover_at(newest), 1)) && (oldest == 0 || lasting(mover_at(oldest), 1))` when a field is written
 std.cores.take_from: (if newest == oldest || !is_time_for_the_oldest(f, i) { newest } else { oldest }) != 0 && lasting(mover_at(if newest == oldest || !is_time_for_the_oldest(f, i) { newest } else { oldest }), 1)
+std.cores.take_from: ptr_peek(paused).first == 0 || lasting(mover_at(ptr_peek(paused).first), 1)
 std.cores.take_in: aligned(ptr_peek(o).slot)
 std.cores.take_in: ready(slot, 1) && inside(slot, 1)
 std.cores.take_record: ensures result != 0 && lasting(mover_at(result), 1)
