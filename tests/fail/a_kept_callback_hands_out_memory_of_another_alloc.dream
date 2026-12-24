@@ -1,0 +1,104 @@
+struct Holder { f: move fn() -> String }
+struct Handed { f: move fn() -> String needs Alloc }
+struct Sink { f: move fn(mut Vec<String>) }
+struct Miss { text: String }
+struct Failing { f: move fn() fails Miss }
+
+trait Maker {
+    fn make(self) -> String
+}
+impl Maker for Holder {
+    fn make(self) -> String { (self.f)() }
+}
+
+fn grows(h: Holder) -> usize
+    needs Alloc
+{
+    var s = (h.f)()
+    s.push('b')
+    s.len
+}
+fn grows_one_of(all: Vec<Holder>) -> usize
+    needs Alloc
+{
+    var s = (all[0].f)()
+    s.push('b')
+    s.len
+}
+fn grows_a_view(all: [Holder]) -> usize
+    needs Alloc
+{
+    var s = (all[0].f)()
+    s.push('b')
+    s.len
+}
+fn grows_what_comes(h: Sink) -> usize
+    needs Alloc
+{
+    var all: Vec<String> = []
+    (h.f)(mut all)
+    all[0].push('b')
+    all.len
+}
+fn lets_it_grow(h: Sink, mut all: Vec<String>) { (h.f)(mut all) }
+fn grows_an_error(h: Failing) -> usize
+    needs Alloc
+{
+    (h.f)() catch { Miss { text } => { var s = move text; s.push('b'); return s.len } }
+    0
+}
+fn grows_through<M: Maker>(m: M) -> usize
+    needs Alloc
+{
+    var s = m.make()
+    s.push('b')
+    s.len
+}
+fn grows_hidden(m: any Maker) -> usize
+    needs Alloc
+{
+    var s = m.make()
+    s.push('b')
+    s.len
+}
+fn grows_inside<M: Maker>(m: M, h: Holder) {
+    provide Alloc = Heap {}
+    var s = m.make()
+    s.push('b')
+    var t = (h.f)()
+    t.push('b')
+}
+
+fn wraps() -> (move fn() -> String needs Alloc)
+    needs Alloc
+{
+    let own: move fn() -> String = move || "made here".to_string()
+    move || own()
+}
+fn fills() -> (move fn(mut Vec<String>) needs Alloc)
+    needs Alloc
+{
+    let own: move fn() -> String = move || "made here".to_string()
+    move |mut out| out.push(own())
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Alloc = Arena {}
+    let h = Holder { f: move || "made here".to_string() }
+    let list = [Holder { f: move || "made here".to_string() }]
+    let sink = Sink { f: move |mut out| out.push("made here") }
+    let failing = Failing { f: move || fail Miss { text: "made here".to_string() } }
+    Out.println("{grows(h)}")
+    provide Alloc = Heap {}
+    let _ = grows(h)
+    let _ = grows_one_of(list)
+    let _ = grows_a_view(list)
+    let _ = grows_what_comes(sink)
+    var mine: Vec<String> = ["mine".to_string()]
+    lets_it_grow(sink, mut mine)
+    let _ = grows_an_error(failing)
+    let _ = grows_through(h)
+    let _ = grows_hidden(h)
+}

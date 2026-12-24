@@ -429,7 +429,7 @@ impl<'a> Checker<'a> {
     pub fn as_view(&mut self, pl: &Place, content: Ty, exclusive: bool) -> Val {
         let top = self.borrow(pl, exclusive);
         let deep = self.kept_behind(pl.val, content);
-        Val { owned: Set::EMPTY, top, deep, home: if exclusive { pl.val.home } else { Set::EMPTY } }
+        Val { owned: Set::EMPTY, top, deep, home: if exclusive || self.props(content) & props::HANDS != 0 { pl.val.home } else { Set::EMPTY } }
     }
     pub fn kept_behind(&mut self, v: Val, content: Ty) -> Set {
         if self.props(content) & props::O != 0 { v.all(&mut self.s.sets) } else { v.views(&mut self.s.sets) }

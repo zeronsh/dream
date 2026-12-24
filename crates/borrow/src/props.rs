@@ -22,6 +22,7 @@ pub const LINKS: u32 = 1 << 16;
 pub const VIEWS_BEHIND: u32 = 1 << 17;
 pub const PASSES: u32 = 1 << 18;
 pub const HANDS: u32 = 1 << 19;
+pub const FILLS: u32 = 1 << 20;
 pub const COPIED_OWNERS: u32 = RAW | REFS | GENERIC;
 pub const SHARED_OWNERS: u32 = RAW | REFS;
 const KNOWN: u32 = 1 << 31;
@@ -47,12 +48,12 @@ pub struct Props {
 fn behind_view(content: u32) -> u32 {
     let kept = if content & SLOTS != 0 { V1 } else { 0 } | if content & (V0 | V1) != 0 { VIEWS_BEHIND } else { 0 };
     let owned = if content & O != 0 { VIEWS_OWNED } else { 0 };
-    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HANDS)
+    kept | owned | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HANDS | FILLS)
 }
 fn behind_ptr(content: u32) -> u32 {
     let views = if content & (V0 | V1) != 0 { V1 | VIEWS_BEHIND } else { 0 };
     let linear = if content & LINEAR != 0 { STORES_LINEAR } else { 0 };
-    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HANDS)
+    views | linear | content & (EXCLUSIVE | STORES_LINEAR | VIEWS_OWNED | CONFINED | GENERIC | SHARED | CHANNELS | REFS | LINKS | HANDS | FILLS)
 }
 
 impl Props {
@@ -151,12 +152,12 @@ impl Props {
                 r
             }
             TyKind::Fn(f) if f.kind == FnKind::Address => 0,
-            TyKind::Fn(f) => UNKNOWN_CONTENT | CONFINED | if self.hands_its_own(p, f.needs, f.ret, f.fails, f.params.iter().copied()) { HANDS } else { 0 },
+            TyKind::Fn(f) => UNKNOWN_CONTENT | CONFINED | self.hands_its_own(p, f.needs, f.ret, f.fails, f.params.iter().copied()),
             TyKind::Any(_) => {
                 let hidden = if dream_sema::owned::is_owned_in(p, &self.bounds, t) { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND | RAW } else { 0 };
                 let links = if hidden == 0 { REFS | LINKS } else { 0 };
                 let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
-                let hands = if dream_sema::any::parts(match t.kind() { TyKind::Any(any) => any, _ => &[] }).any(|(d, _)| self.trait_hands_its_own(p, d, 0)) { HANDS } else { 0 };
+                let hands = dream_sema::any::parts(match t.kind() { TyKind::Any(any) => any, _ => &[] }).fold(0, |all, (d, _)| all | self.trait_hands_its_own(p, d, 0));
                 UNKNOWN_CONTENT & !hidden | links | shared | hands | CONFINED
             }
             TyKind::Closure(..) => UNKNOWN_CONTENT | EXCLUSIVE,
@@ -173,21 +174,28 @@ impl Props {
                 let linear = self.linear_param.is_some_and(|i| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if j == i)));
                 let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
                 let traits: Vec<DefId> = self.bounds.iter().filter(|b| b.ty == t).map(|b| b.trait_.def).chain(dream_sema::resolve::promised(p, t).map(|b| b.def)).collect();
-                let hands = if traits.into_iter().any(|d| self.trait_hands_its_own(p, d, 0)) { HANDS } else { 0 };
+                let hands = traits.into_iter().fold(0, |all, d| all | self.trait_hands_its_own(p, d, 0));
                 UNKNOWN_CONTENT & !views | GENERIC | shared | hands | if linear { LINEAR } else { 0 }
             }
             TyKind::Error | TyKind::Never | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::ConstInt(_) | TyKind::Service(..) | TyKind::Infer(_) => 0,
         }
     }
-    fn hands_its_own(&mut self, p: &Program, needs: Tys, ret: Ty, fails: Tys, mut params: impl Iterator<Item = (Mode, Ty)>) -> bool {
+    fn hands_its_own(&mut self, p: &Program, needs: Tys, ret: Ty, fails: Tys, params: impl Iterator<Item = (Mode, Ty)>) -> u32 {
         let alloc = p.lang.items.get(&sym::ALLOC).copied();
-        let is_handed = needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc));
-        !is_handed && (self.of(p, ret) & GROWS != 0 || fails.iter().any(|t| self.of(p, *t) & GROWS != 0) || params.any(|q| q.0 == Mode::Mut && self.of(p, q.1) & GROWS != 0))
+        if needs.iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)) {
+            return 0;
+        }
+        let fills = params.fold(false, |all, q| all | (self.of(p, q.1) & GROWS != 0 && (q.0 == Mode::Mut || self.of(p, q.1) & SHARED != 0)));
+        let gives = self.of(p, ret) & GROWS != 0 || fails.iter().any(|t| self.of(p, *t) & GROWS != 0);
+        if fills { HANDS | FILLS } else if gives { HANDS } else { 0 }
     }
-    pub fn trait_hands_its_own(&mut self, p: &Program, d: DefId, depth: u32) -> bool {
-        let Some(tr) = p.traits.get(&d) else { return false };
-        let mut hands = |sig: &FnSig| sig.has_self && sig.params.first().is_some_and(|q| q.mode == Mode::Read) && self.hands_its_own(p, intern_tys(&sig.needs), sig.ret, intern_tys(&sig.fails), sig.params.iter().map(|q| (q.mode, q.ty)));
-        tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).any(&mut hands) || depth < 8 && tr.supers.iter().any(|s| self.trait_hands_its_own(p, s.def, depth + 1))
+    pub fn trait_hands_its_own(&mut self, p: &Program, d: DefId, depth: u32) -> u32 {
+        let Some(tr) = p.traits.get(&d) else { return 0 };
+        let mut bits = 0;
+        for sig in tr.methods.iter().filter_map(|m| p.fns.get(&m.1)).filter(|sig| sig.has_self && sig.params.first().is_some_and(|q| q.mode == Mode::Read)) {
+            bits |= self.hands_its_own(p, intern_tys(&sig.needs), sig.ret, intern_tys(&sig.fails), sig.params[1..].iter().map(|q| (q.mode, q.ty)));
+        }
+        if depth == 8 { bits } else { tr.supers.iter().fold(bits, |all, s| all | self.trait_hands_its_own(p, s.def, depth + 1)) }
     }
     fn field(&mut self, p: &Program, written: Ty, args: Tys, handle: bool) -> u32 {
         match written.kind() {
