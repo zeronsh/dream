@@ -1339,7 +1339,7 @@ fn look_around<A: Actor>(s: usize)
             flag(at, 0, TOUCHED)
             addr_of(card_at(at).place().idle).store(0)
         } else {
-            addr_of(card_at(at).place().idle).store(card_at(at).peek().idle + 1)
+            addr_of(card_at(at).place().idle).store(card_at(at).peek().idle +| 1)
         }
         if card_at(at).peek().idle >= TICKS_TO_SLEEP && may_sleep<A>(s, at) {
             put_to_sleep<A>(s, at)
