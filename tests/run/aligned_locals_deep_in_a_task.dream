@@ -1,0 +1,58 @@
+use std.time.millis
+
+@align(4096)
+struct Page { words: [u64; 512] }
+
+@noinline
+fn touch(mut p: Page, at: usize) -> u64 {
+    p.words[at % 512] += at as u64;
+    p.words[(at + 1) % 512] + p.words[at % 512]
+}
+
+@noinline
+fn bump(mut n: [u64; 3]) { n[0] += 1; n[2] ^= n[0] }
+
+@noinline
+fn third(at: usize) -> u64 {
+    var p = Page { words: [3; 512] }
+    touch(mut p, at)
+}
+
+@noinline
+fn between_two(at: usize) -> u64 {
+    var n = [at as u64, 1, 2]
+    bump(mut n)
+    third(at + 1) + n[2]
+}
+
+@noinline
+fn second(at: usize) -> u64 {
+    var p = Page { words: [2; 512] }
+    let below = between_two(at)
+    touch(mut p, at) + below
+}
+
+@noinline
+fn between(at: usize) -> u64 {
+    var n = [at as u64, 1, 2]
+    bump(mut n)
+    second(at + 1) + n[2]
+}
+
+@noinline
+fn first(at: usize) -> u64 {
+    var p = Page { words: [1; 512] }
+    let below = between(at)
+    touch(mut p, at) + below
+}
+
+fn main()
+    needs Out, Alloc, Io
+{
+    Out.println("{first(5)}")
+    let a = Io.spawn(|| { Io.sleep(millis(1)) else {}; first(5) })
+    let b = Io.spawn(|| first(6))
+    let x = Io.wait(move a)
+    let y = Io.wait(move b)
+    Out.println("{x} {y}")
+}
