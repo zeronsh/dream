@@ -355,6 +355,7 @@ pub fn scan(p: &Program, bodies: &dyn Bodies, target: Target, card: bool, d: Def
     if b.value.0.is_some() {
         s.expr(b.value.0);
     }
+    s.pin_what_holds_pinned_parts();
     s.info.plain = s.info.yields == 0 && !is_by_hand(b);
     if !s.info.plain {
         s.info.released = BitSet::default();
@@ -405,6 +406,38 @@ impl Scan<'_> {
     fn pin(&mut self, e: ExprId) {
         if let Some(l) = root_local(self.b, e) {
             self.info.pinned.insert(l.0 as usize);
+        }
+    }
+    fn pin_what_holds_pinned_parts(&mut self) {
+        let b = self.b;
+        if !b.locals.raw.iter().zip(0..).any(|(l, i)| l.kind == LocalKind::MutBorrow && self.info.pinned.contains(i)) {
+            return;
+        }
+        let mut parts: Vec<(LocalId, LocalId)> = vec![];
+        let mut hold = |whole: ExprId, pat: PatId| {
+            let Some(whole) = root_local(b, whole) else { return };
+            pat_nodes(b, pat, &mut |p| {
+                if let PatKind::Bind { local, .. } = b.pats[p].kind
+                    && b.locals[local].kind == LocalKind::MutBorrow
+                {
+                    parts.push((whole, local));
+                }
+            });
+        };
+        for x in &b.exprs.raw {
+            match x.kind {
+                ExprKind::Match { scrut, arms, .. } => b.arms[arms].iter().for_each(|a| hold(scrut, a.pat)),
+                ExprKind::Is(x, _, pat) | ExprKind::For { iter: x, pat, .. } => hold(x, pat),
+                ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().for_each(|s| {
+                    if let StmtKind::Let { pat, init, .. } = s.kind {
+                        hold(init, pat);
+                    }
+                }),
+                _ => {}
+            }
+        }
+        while let Some(i) = parts.iter().position(|(whole, part)| self.info.pinned.contains(part.0 as usize) && !self.info.pinned.contains(whole.0 as usize)) {
+            self.info.pinned.insert(parts.swap_remove(i).0.0 as usize);
         }
     }
     fn replace(&mut self, e: ExprId) {

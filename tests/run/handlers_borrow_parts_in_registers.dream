@@ -1,0 +1,29 @@
+service Step { fn step() -> u32 }
+struct Up { by: u32, n: mut u32 }
+
+impl Step for Up {
+    fn step(mut self) -> u32 { self.n += self.by; self.n }
+}
+
+fn main()
+    needs Out
+{
+    var a: Option<u32> = Some(3)
+    match mut a {
+        Some(mut x) => {
+            {
+                provide Step = Up { by: 2, n: mut x }
+                Out.println("{Step.step()} {Step.step()}")
+            }
+            x += 1
+        }
+        None => {}
+    }
+    var b = (1u32, 2u32)
+    let (mut c, _) = mut b
+    {
+        provide Step = Up { by: 2, n: mut c }
+        Out.println("{Step.step()}")
+    }
+    Out.println("{a:?} {b:?}")
+}

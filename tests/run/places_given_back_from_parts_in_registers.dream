@@ -1,0 +1,28 @@
+fn itself(mut n: u32) -> mut u32 { n }
+
+fn main()
+    needs Out
+{
+    var a: Option<u32> = Some(3)
+    match mut a {
+        Some(mut x) => {
+            let y = mut itself(mut x)
+            y += 1
+            x += 1
+        }
+        None => {}
+    }
+    var c: Option<u32> = Some(3)
+    if c is Some(mut x) {
+        itself(mut x) += 5
+    }
+    var d = (1u32, 2u32)
+    let (mut e, _) = mut d
+    itself(mut e) += 5
+    var f = 4u32
+    let g = mut f
+    itself(mut g) += 5
+    var h = [1u32, 2]
+    for mut i in mut h { itself(mut i) += 5 }
+    Out.println("{a:?} {c:?} {d:?} {f} {h:?}")
+}
