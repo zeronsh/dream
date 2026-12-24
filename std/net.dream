@@ -9,8 +9,8 @@ use std.room.Space
 use std.sync.OfTasks
 use std.sys
 use std.task.{
-    forget_fd, is_alone_in_real_time, perform, perform_both, rest_after_long_work, wait_for_any,
-    wait_ready, works_alone
+    forget_fd, is_alone_in_real_time, is_scratch, perform, perform_both, rest_after_long_work,
+    wait_for_any, wait_ready, works_alone
 }
 use std.time.{Duration, seconds}
 use std.windows
@@ -946,7 +946,7 @@ impl Net for OsNet {
                 fd: socket.fd,
                 at: slice_ptr(message).address(),
                 len: 1,
-                payload: parts[0],
+                payload: if is_scratch(parts[2]) { parts[2] } else { parts[0] },
                 flags: NO_SIGNAL
             }))?
         }
@@ -1123,6 +1123,7 @@ impl Net for OsNet {
             fd: socket.fd,
             at: slice_ptr(message).address(),
             len: 1,
+            payload: part[0],
             flags: NO_SIGNAL
         }))?
         if n < note.len {
@@ -1146,6 +1147,7 @@ impl Net for OsNet {
             fd: socket.fd,
             at: at.address(),
             len: 1,
+            payload: part[0],
             flags: sys.PASSES_CLOSED_ON_EXEC
         }))?
         let fd = sys.read_passed_file(at, held)
