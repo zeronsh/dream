@@ -232,7 +232,7 @@ fn promotable(cx: &ModCx, f: &Function) -> Vec<(usize, Vec<Cell>)> {
                     continue;
                 }
             };
-            let ty = if ty == Type::B1 { Type::I8 } else { ty };
+            let ty = if ty.scalar() == Type::B1 { Type::I8.vec(ty.lanes()) } else { ty };
             let Root::Param(k) = ptrs.root(p) else { continue };
             let k = k as usize;
             let at = ptrs.offset(p).map(|o| o + off as i64);
@@ -501,6 +501,19 @@ impl Edit<'_> {
         }
     }
 
+    fn aligned_in_slot(&self, mut p: Value, off: i32) -> Option<u8> {
+        let mut holds = off.trailing_zeros();
+        while let Some(Inst::Addr { base, index, scale, disp }) = self.f.def_inst(p) {
+            holds = holds.min(disp.trailing_zeros());
+            if index.is_some() {
+                holds = holds.min(scale.trailing_zeros());
+            }
+            p = base;
+        }
+        let Some(Inst::SlotAddr(slot, _)) = self.f.def_inst(*self.repl.get(&p)?) else { return None };
+        Some(holds.min(self.f.slots[slot].align_log2 as u32) as u8)
+    }
+
     fn own(&mut self, c: &Change) {
         let entry = Function::ENTRY;
         let old = std::mem::take(&mut self.f.blocks[entry].params);
@@ -532,12 +545,21 @@ impl Edit<'_> {
         }
         if slots.iter().any(|s| s.is_some()) {
             for k in self.f.insts.ids() {
-                let Inst::Load(_, mut p, ..) = self.f.insts[k].op else { continue };
-                while let Some(Inst::Addr { base, .. }) = self.f.def_inst(p) {
-                    p = base;
-                }
-                if let (true, Inst::Load(.., m)) = (self.repl.contains_key(&p), &mut self.f.insts[k].op) {
-                    m.flags &= !Mem::INVARIANT;
+                let (places, off) = match self.f.insts[k].op {
+                    Inst::Load(_, p, off, _) | Inst::Store(_, p, off, _) => ([p, p], off),
+                    Inst::MemCopy(d, s, ..) | Inst::MemMove(d, s, ..) => ([d, s], 0),
+                    Inst::MemSet(d, ..) => ([d, d], 0),
+                    _ => continue,
+                };
+                let holds = places.into_iter().filter_map(|p| self.aligned_in_slot(p, off)).min();
+                let Some(holds) = holds else { continue };
+                match &mut self.f.insts[k].op {
+                    Inst::Load(.., m) => {
+                        m.flags &= !Mem::INVARIANT;
+                        m.align_log2 = m.align_log2.min(holds);
+                    }
+                    Inst::Store(.., Mem { align_log2, .. }) | Inst::MemCopy(.., align_log2) | Inst::MemMove(.., align_log2) | Inst::MemSet(.., align_log2) => *align_log2 = (*align_log2).min(holds),
+                    _ => unreachable!(),
                 }
             }
         }
