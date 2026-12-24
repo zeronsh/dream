@@ -77,3 +77,26 @@ fn a_handler_goes_on_in_a_straight_line_where_nothing_overflows() {
     let large = at(&[0xe9]).unwrap_or_else(|| panic!("{:02x?}", code.bytes));
     assert!(next < large, "{:02x?}", code.bytes);
 }
+
+#[test]
+fn loads_of_a_handler_start_in_both_halves_of_what_forwards_stores() {
+    let loads = (0..8).map(|k| format!("  v{} = addr v0 + v{}*8\n  v{} = load.i64 v{} + 0 align 8\n", 10 + 2 * k, if k == 0 { 1 } else { 9 + 2 * k }, 11 + 2 * k, 10 + 2 * k)).collect::<String>();
+    let text = format!("func @step(v0: ptr, v1: i64) chain -> i64 {{\nb0:\n{loads}  ret v25\n}}\nfunc @main(v0: ptr) -> i64 {{\nb0:\n  v1 = iconst.i64 3\n  v2 = call @step(v0, v1)\n  ret v2\n}}\n");
+    let m = parse_module(&text).unwrap();
+    valid(&m);
+    agree(m.clone(), m.find("main").unwrap(), (0..1024).map(|k| if k % 8 == 0 { (k / 8 * 7 % 128) as u8 } else { 0 }).collect()).unwrap();
+    for (name, spreads) in [("znver5", true), ("skylake", false)] {
+        let code = compile_all(&m, Cpu::named(name).unwrap(), 0)[m.find("step").unwrap().0 as usize].clone().unwrap();
+        let (mut at, mut halves, mut padded) = (0, [0, 0], 0);
+        while at < code.bytes.len() as u32 {
+            let d = dream_x64::decode::decode(&code.bytes, at).unwrap();
+            if d.to_string().contains("*8]") {
+                halves[((at ^ at >> 1) & 1) as usize] += 1;
+            }
+            padded += (code.bytes[at as usize] == 0x3e) as usize;
+            at = d.end();
+        }
+        assert_eq!(halves[0] + halves[1], 8, "{:02x?}", code.bytes);
+        assert!(if spreads { halves == [4, 4] } else { padded == 0 }, "{name}: {halves:?} {:02x?}", code.bytes);
+    }
+}

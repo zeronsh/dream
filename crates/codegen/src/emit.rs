@@ -23,6 +23,7 @@ pub trait Assembler: 'static {
     fn mark_prologue(&mut self);
     fn mark_frame(&mut self, framed: bool);
     fn here(&self) -> u32;
+    fn hold(&mut self) {}
     fn join_tails(&mut self, tails: &mut Vec<Tail>);
 }
 
@@ -36,6 +37,8 @@ pub struct Emitter<'a, M: Machine> {
     pub cpu: &'a Cpu,
     small: bool,
     pub is_packed: bool,
+    pub spreads: bool,
+    pub half: bool,
     pub asm: &'a mut M::Asm,
     pub frame: Frame,
     blocks: Label,
@@ -91,6 +94,8 @@ where
         cpu,
         small,
         is_packed,
+        spreads: cpu.spreads_forwards && !small && (f.chained() || lay.nodes.iter().any(|n| matches!(n.term, Terminal::Table) && n.block.is_some_and(|b| fl.depth(b) > 0))),
+        half: false,
         asm,
         frame,
         blocks,
@@ -256,6 +261,7 @@ where
         }
         if let Some(b) = node.block {
             self.at = b;
+            self.asm.hold();
             let d = &f.blocks[b];
             let mut at = a.before.partition_point(|x| x.0 < d.insts.start);
             for i in d.insts.clone() {

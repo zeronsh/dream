@@ -615,11 +615,15 @@ pub struct Asm {
     loops: Vec<LoopAlign>,
     starts: Vec<u32>,
     after_prefix: u32,
+    fixed: u32,
     pub knows_starts: bool,
 }
 
 const UNBOUND: u32 = u32::MAX;
 const MAX_INST: usize = 32;
+const LONGEST: u32 = 15;
+const DS: u8 = 0x3e;
+const SEGMENTS_AND_SIZES: [u8; 11] = [0x26, 0x2e, 0x36, DS, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3];
 const CONST_WINDOW: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1450,6 +1454,26 @@ impl Asm {
     pub fn bind(&mut self, l: Label) {
         debug_assert_eq!(self.labels[l.0 as usize], UNBOUND, "label bound twice");
         self.labels[l.0 as usize] = self.buf.len() as u32;
+        self.hold();
+    }
+    #[inline]
+    pub fn hold(&mut self) {
+        self.fixed = self.buf.len() as u32;
+    }
+    pub fn starts_in_half(&mut self, odd: bool) -> bool {
+        let at = self.pos();
+        if (at ^ at >> 1) & 1 == odd as u32 {
+            return true;
+        }
+        let more = 1 + (at & 1);
+        let Some(before) = self.starts.last().copied().filter(|s| *s >= self.fixed && at - s + more <= LONGEST) else { return false };
+        let names_it = [self.fixes.last().map(|f| f.at), self.relocs.last().map(|r| r.offset), self.traps.last().map(|t| t.0)].into_iter().flatten().any(|x| x >= before);
+        if names_it || SEGMENTS_AND_SIZES.contains(&self.buf[before as usize]) {
+            return false;
+        }
+        self.buf.splice(before as usize..before as usize, std::iter::repeat_n(DS, more as usize));
+        self.lines.iter_mut().rev().take_while(|l| l.0 > before).for_each(|l| l.0 += more);
+        true
     }
     #[inline]
     pub fn bound(&self, l: Label) -> Option<u32> {
@@ -1721,6 +1745,7 @@ impl Asm {
         self.starts.clear();
         self.knows_starts = false;
         self.after_prefix = 0;
+        self.fixed = 0;
     }
 
     fn plain_from(&self, end: u32) -> u32 {

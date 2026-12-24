@@ -17,6 +17,7 @@ mispredict 13
 load_gpr 5
 load_vector 7 8 8
 store_forward 5 7
+spreads_forwards
 cache 32 512
 bank alu 012345
 bank agu 0123
