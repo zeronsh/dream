@@ -235,7 +235,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor/logbook.dream",
         tests: "tests/packages/actors.dream",
         seeds: 5000,
-        changes: &[("    call_all(b, error)\n", "    while b.peek().first != 0 { call(b, b.peek().first) }\n")],
+        changes: &[("        call_every(line.peek(), Some(error))\n", "        call_every(line.peek(), None)\n")],
     },
     Mistake {
         name: "actor: what a failed write held stays in memory",
