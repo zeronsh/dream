@@ -409,6 +409,7 @@ parallel std.thread.outside by tests/std/threads_and_locks.dream
 parallel std.thread.par_ranges by std/thread.dream
 parallel std.thread.par_workers by packages/walk/src/walk.dream
 parallel walk.Walk.run by packages/walk/src/walk.dream
+parallel walk.work_apart by packages/walk/src/walk.dream
 sealed actor.Actors by tests/packages/actors.dream
 sealed actor.Door by packages/actor/src/actor.dream
 sealed actor.One by tests/packages/actors.dream
