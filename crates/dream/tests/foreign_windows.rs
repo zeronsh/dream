@@ -62,7 +62,7 @@ fn programs_of_c_use_libraries_for_windows() {
     } else if !cfg!(windows) {
         good(on_windows("cmd", &["/c", "exit"], &repository()), "wine");
     }
-    const LIBRARIES: [(&str, &str); 5] = [("tests/foreign/library", "shapes"), ("tests/foreign/windows_library", "guest"), ("tests/foreign/library", "tally"), ("tests/foreign/library", "given"), ("examples/quill", "quill")];
+    const LIBRARIES: [(&str, &str); 6] = [("tests/foreign/library", "carried"), ("tests/foreign/library", "shapes"), ("tests/foreign/windows_library", "guest"), ("tests/foreign/library", "tally"), ("tests/foreign/library", "given"), ("examples/quill", "quill")];
     par_map(MODES.len() * LIBRARIES.len(), 1, |i| {
         let (mode, (from, name)) = (MODES[i / LIBRARIES.len()], LIBRARIES[i % LIBRARIES.len()]);
         let dir = folder(&format!("{name}-on-windows-{}", i / LIBRARIES.len()), &repository().join(from));
@@ -74,6 +74,10 @@ fn programs_of_c_use_libraries_for_windows() {
                 c(&["use.c", "shapes.lib", "-o", "use.exe"]);
                 c(&["use.c", "shapes.dll", "-o", "straight.exe"]);
                 &[("use.exe", &[]), ("straight.exe", &[])]
+            }
+            "carried" => {
+                c(&["carried.c", "carried.lib", "-o", "carried.exe"]);
+                &[("carried.exe", &["1"])]
             }
             "tally" => {
                 c(&["tally.c", "tally.lib", "-o", "tally.exe"]);
@@ -106,6 +110,10 @@ fn programs_of_c_use_libraries_for_windows() {
             let o = on_windows("tally.exe", &[&(at + 1).to_string()], &dir);
             let works_alone = *wanted == IN_PARALLEL_WORK;
             assert!(o.status.code() == Some(if works_alone { 0 } else { 101 }) && String::from_utf8_lossy(&o.stderr).contains(&format!("panic: {wanted}")), "{at} {mode:?}: {o:?}");
+        }
+        for (words, wanted) in REFUSED_BY_CARRIED.iter().filter(|_| name == "carried") {
+            let o = on_windows("carried.exe", words, &dir);
+            assert!(o.status.code() == Some(101) && o.stdout.is_empty() && String::from_utf8_lossy(&o.stderr).contains(&format!("panic: {wanted} at ")), "{words:?} {mode:?}: {o:?}");
         }
         if name == "guest" {
             let o = on_windows("host.exe", &["divides"], &dir);

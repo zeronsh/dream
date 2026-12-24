@@ -15,6 +15,8 @@ use std.thread.threads
 use std.time.{Duration, millis}
 
 const MARK: u64 = 0x3172_6168_536d_6144
+const CHANGED: usize = 1
+const READ: usize = 3
 const SEATS: u32 = 0x1fff_ffff
 const FIRST_SEAT: u32 = 0
 const ABANDONED: u32 = 0x2000_0000
@@ -41,6 +43,15 @@ struct Head {
 pub enum SharedError {
     Abandoned
     OtherShape
+}
+
+@internal
+@noinline
+pub fn abandon(head: usize, was_changed: bool) {
+    let state = addr_of(int_to_ptr<Head>(head).place().state)
+    if atomic_xchg(state, if was_changed { ABANDONED } else { 0 }) & AWAITED != 0 {
+        sys.wake_among(state.address(), 1, true)
+    }
 }
 
 @sealed
@@ -148,7 +159,8 @@ impl<T: Plain> Shared<T> {
     @cold
     @noinline
     fn wait_to_enter(self) -> bool {
-        if holds(self.head.address()) { refuse_second_time() }
+        let at = self.head.address()
+        if holds(at | READ) || holds(at | CHANGED) { refuse_second_time() }
         let state = self.state()
         var (mine, spins) = (self.seat, 0u32)
         loop {
@@ -215,7 +227,7 @@ impl<T: Plain> Shared<T> {
     fn is_ready(self, own: T, ready: fn(T) -> bool) -> bool {
         var answered = false
         defer { if !answered { self.leave(0) } }
-        let answer = during(self.head.address(), || ready(own))
+        let answer = during(self.head.address() | READ, || ready(own))
         answered = true
         answer
     }
@@ -247,7 +259,7 @@ impl<T: Plain> Shared<T> {
         fails E
     {
         var own = given
-        let result = try during(self.head.address(), || body(mut own)?)
+        let result = try during(self.head.address() | CHANGED, || body(mut own)?)
         self.value.store(own)
         self.leave_after_change()
         result?
@@ -259,7 +271,7 @@ impl<T: Plain> Shared<T> {
         requires nobody_changes(self)
     {
         self.enter_whole()?
-        let result = try during(self.head.address(), || body(mut self.value.place())?)
+        let result = try during(self.head.address() | CHANGED, || body(mut self.value.place())?)
         self.leave_after_change()
         result?
     }
@@ -270,7 +282,7 @@ impl<T: Plain> Shared<T> {
         requires nobody_changes(self)
     {
         self.enter_whole()?
-        let result = try during(self.head.address(), || body(self.value.place())?)
+        let result = try during(self.head.address() | READ, || body(self.value.place())?)
         self.leave(0)
         result?
     }
@@ -287,7 +299,7 @@ impl<T: Plain> Shared<T> {
     {
         self.enter_whole()?
         let own = self.copied()
-        let result = try during(self.head.address(), || body(own)?)
+        let result = try during(self.head.address() | READ, || body(own)?)
         self.leave(0)
         result?
     }
@@ -314,7 +326,7 @@ impl<T: Plain> Shared<T> {
     {
         let whole = self.enter()
         var own = self.copied()
-        let result = try during(self.head.address(), || body(mut own)?)
+        let result = try during(self.head.address() | CHANGED, || body(mut own)?)
         self.value.store(own)
         if !whole && result is Err(_) { self.leave(ABANDONED) } else { self.leave_after_change() }
         result?

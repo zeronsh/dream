@@ -24,7 +24,7 @@ use std.task.{
     manner_of_coming, meld, now_nanos, paused_with_lock, pausing, push_back, ready_marks,
     registered_for, reserve, room_beyond_need, stop_if_cancelled, take_first, timer_at
 }
-use std.thread.{end_of_thread, first_block, start_helper, start_worker, threads}
+use std.thread.{end_of_thread, first_block, start_helper, start_worker, tell_its_library, threads}
 use std.time.{Duration, Instant}
 use std.windows
 use std.windows.{
@@ -2578,6 +2578,7 @@ fn prepare_block(f: ptr<Floor>, block: ptr<usize>, scratch: usize)
 {
     let (mine, half) = (thread_ptr(), f.peek().scratch)
     for i in COPIED_WORDS { block.add(i).store(mine.add(i).load()) }
+    tell_its_library(block, mine)
     let middle = scratch + half + sys.guard_bytes()
     block.store(block.address())
     block.add(FIRST_WORD).store(first_block().address())
@@ -3524,6 +3525,7 @@ fn prepare_desk(w: ptr<Worker>)
     let top = start + page + bytes
     let block = block_at(top + DESK_SCRATCH)
     for i in COPIED_WORDS { block.add(i).store(thread_ptr().add(i).load()) }
+    tell_its_library(block, thread_ptr())
     block.store(block.address())
     block.add(FIRST_WORD).store(first_block().address())
     block.add(WORKER_WORD).store(w.address())

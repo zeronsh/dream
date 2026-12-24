@@ -51,8 +51,15 @@ pub fn refused(name: &str, text: &str, args: &[&str], wanted: &str) {
     assert!(!o.status.success() && said.contains(wanted), "{name}: {said}");
 }
 
+pub const REFUSED_BY_CARRIED: [(&[&str], &str); 5] = [
+    (&["refused", "1"], "nothing goes on"),
+    (&["refused", "2"], "nothing goes on"),
+    (&["tasks", "1"], "in a task"),
+    (&["tasks", "2"], "in a task"),
+    (&["tasks", "3"], "in a task"),
+];
 pub const IN_PARALLEL_WORK: &str = "index out of bounds";
-pub const REFUSED_BY_TALLY: [&str; 16] = [
+pub const REFUSED_BY_TALLY: [&str; 13] = [
     "`t` of `tally_forget` was given back before",
     "`t` of `tally_free` was given back before",
     "`t` of `tally_count` was given back before",
@@ -66,7 +73,4 @@ pub const REFUSED_BY_TALLY: [&str; 16] = [
     "`t` of `tally_count` is null",
     IN_PARALLEL_WORK,
     "`t` of `tally_count` was given up when a call with it panicked",
-    "index out of bounds at ",
-    "index out of bounds at ",
-    "division by zero at ",
 ];

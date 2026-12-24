@@ -130,8 +130,8 @@ fn write_pending(base: usize) {
         if last == 0 { return }
         let pending = int_to_ptr<[usize; 2]>(asked)
         let [text, len] = pending.load()
-        write_bytes(1, slice_from_raw(int_to_ptr<u8>(text), len))
         pending.store([text, 0])
+        if len > 0 { write_bytes(1, slice_from_raw(int_to_ptr<u8>(text), len)) }
         written = last
     }
 }
