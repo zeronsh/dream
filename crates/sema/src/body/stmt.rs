@@ -11,7 +11,7 @@ impl<'a> Fcx<'a> {
         if t == Ty::UNIT || t == Ty::NEVER || t == Ty::ERROR {
             return v;
         }
-        if t.has(flags::INFER) {
+        if t.has(flags::INFER) && !matches!(t.kind(), TyKind::Fn(_)) {
             self.dropped.push(t);
         }
         let span = self.span_of(v);

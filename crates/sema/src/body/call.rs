@@ -728,6 +728,15 @@ impl<'a> Fcx<'a> {
             }
         }
     }
+    pub fn require_of_a_value(&mut self, sig: &'a FnSig, inst: &[Ty], span: Span) {
+        self.require_bounds(sig, inst, span);
+        for (slot, bound) in sig.params.iter().filter_map(|p| self.implicit_bound(sig, p.ty)).collect::<Vec<_>>() {
+            match bound.kind() {
+                TyKind::Adt(_, item) => self.require(inst[slot], TraitRef { def: self.cx.lang.iter, args: subst_tys(item, inst) }, span),
+                _ => self.fits_callback(inst[slot], bound.subst(inst), span),
+            }
+        }
+    }
     pub fn check_ghost(&mut self, def: DefId, sig: &FnSig, span: Span) {
         if self.cx.p.laws.get(&def).is_some_and(|l| l.sampled) {
             let name = self.cx.name(def);

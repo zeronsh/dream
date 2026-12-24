@@ -396,7 +396,7 @@ impl<'a> Fcx<'a> {
         }
         let mut inst = self.fresh_args(&sig.generics);
         self.explicit_args(d, sig, &mut inst, targs, span);
-        self.require_bounds(sig, &inst, span);
+        self.require_of_a_value(sig, &inst, span);
         self.check_ghost(d, sig, span);
         let ps: Vec<(Mode, Ty)> = sig.params.iter().map(|p| (p.mode, p.ty.subst(&inst))).collect();
         if !sig.needs.is_empty() {

@@ -1,0 +1,19 @@
+fn total(move it: Iter<u32>) -> u32 {
+    var n = 0
+    for x in it { n += x }
+    n
+}
+
+fn call<F: move fn(str) -> usize>(move g: F) -> usize { g("abc") }
+
+fn on<T>(move x: T, f: fn(move T) -> u32) -> u32 { f(move x) }
+
+fn main()
+    needs Out, Alloc
+{
+    let range: fn(move Range<u32>) -> u32 = total
+    let width: fn(move (move fn(str) -> usize)) -> usize = call
+    let more = 4usize
+    Out.println("{range(1..4)} {width(move |x| x.len + more)}")
+    Out.println("{on(1u32..5, total)} {on([4u32, 5].iter(), total)}")
+}

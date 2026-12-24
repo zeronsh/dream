@@ -1,0 +1,35 @@
+error[E0240]: `Range<u8>` does not implement `Iter<u32>`
+  --> tests/fail/functions_kept_as_values_of_another_type.dream:20:44
+   |
+20 |     let bytes: fn(move Range<u8>) -> u32 = total
+   |                                            ^^^^^
+   = write `impl Iter<u32> for Range`
+
+error[E0240]: `[u32; 3]` does not implement `Iter<u32>`
+  --> tests/fail/functions_kept_as_values_of_another_type.dream:21:43
+   |
+21 |     let array: fn(move [u32; 3]) -> u32 = total
+   |                                           ^^^^^
+
+error[E0240]: `Range<u64>` does not implement `Iter<str>`
+  --> tests/fail/functions_kept_as_values_of_another_type.dream:22:47
+   |
+22 |     let texts: fn(move Range<u64>) -> usize = widths
+   |                                               ^^^^^^
+   = write `impl Iter<str> for Range`
+
+error[E0200]: expected `move fn(str) -> usize`, found `move fn(u64) -> usize`
+  --> tests/fail/functions_kept_as_values_of_another_type.dream:23:61
+   |
+23 |     let number: fn(move (move fn(u64) -> usize)) -> usize = call
+   |                                                             ^^^^
+
+error[E0200]: expected `u32`, found `u8`
+  --> tests/fail/functions_kept_as_values_of_another_type.dream:24:107
+   |
+24 |     Out.println("{bytes(1..4)} {array([1, 2, 3])} {texts(1..4)} {number(move |x: u64| x as usize)} {taken(total)}")
+   |                                                                                                           ^^^^^
+   = convert it explicitly with `as u32`
+   = try: Out.println("{bytes(1..4)} {array([1, 2, 3])} {texts(1..4)} {number(move |x: u64| x as usize)} {taken(total as u32)}")
+
+5 errors; `dream explain E0240` tells more

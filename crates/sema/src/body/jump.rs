@@ -166,7 +166,7 @@ impl Fcx<'_> {
         {
             self.explicit_args(d, sig, &mut inst, last.args, span);
         }
-        self.require_bounds(sig, &inst, span);
+        self.require_of_a_value(sig, &inst, span);
         let ps: Vec<(Mode, Ty)> = sig.params.iter().map(|p| (p.mode, p.ty.subst(&inst))).collect();
         let fails: Vec<Ty> = sig.fails.iter().map(|t| t.subst(&inst)).collect();
         if !self.fits_its_model(wanted, span) {

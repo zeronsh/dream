@@ -1335,7 +1335,7 @@ impl<'a> Fcx<'a> {
             }
         };
         let inst = self.fresh_args(&sig.generics);
-        self.require_bounds(sig, &inst, span);
+        self.require_of_a_value(sig, &inst, span);
         let given: Vec<Ty> = sig.params.iter().enumerate().map(|(i, p)| {
             let t = p.ty.subst(&inst);
             match t.kind() {

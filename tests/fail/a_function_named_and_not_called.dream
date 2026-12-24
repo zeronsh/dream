@@ -1,0 +1,9 @@
+fn total(move it: Iter<u32>) -> u32 {
+    var n = 0
+    for x in it { n += x }
+    n
+}
+
+fn main() {
+    for _ in 0..2 { { total } }
+}

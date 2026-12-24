@@ -1,0 +1,8 @@
+error[E0201]: the type of this expression cannot be determined
+ --> tests/fail/a_function_named_and_not_called.dream:8:23
+  |
+8 |     for _ in 0..2 { { total } }
+  |                       ^^^^^
+  = add a type annotation or type arguments
+
+1 error; `dream explain E0201` tells more

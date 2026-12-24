@@ -1,0 +1,25 @@
+fn total(move it: Iter<u32>) -> u32 {
+    var n = 0
+    for x in it { n += x }
+    n
+}
+
+fn widths<I: Iter<str>>(move it: I) -> usize {
+    var n = 0
+    for x in it { n += x.len }
+    n
+}
+
+fn call<F: move fn(str) -> usize>(move g: F) -> usize { g("abc") }
+
+fn taken(f: fn(move Range<u8>) -> u32) -> u32 { f(1..4) }
+
+fn main()
+    needs Out
+{
+    let bytes: fn(move Range<u8>) -> u32 = total
+    let array: fn(move [u32; 3]) -> u32 = total
+    let texts: fn(move Range<u64>) -> usize = widths
+    let number: fn(move (move fn(u64) -> usize)) -> usize = call
+    Out.println("{bytes(1..4)} {array([1, 2, 3])} {texts(1..4)} {number(move |x: u64| x as usize)} {taken(total)}")
+}
