@@ -209,7 +209,7 @@ impl<'a> Alias<'a> {
                 Root::Global(g) => !self.m.globals[g].writable,
                 _ => false,
             };
-        Loc { addr: s.poly(a.ptr).plus(a.off as i64), size: a.size, root, alias: a.alias, frozen, apart: a.apart, kind: a.kind }
+        Loc { addr: s.poly(a.ptr).plus(a.off as i64).wrapped(s.f.pointer().scalar_bits()), size: a.size, root, alias: a.alias, frozen, apart: a.apart, kind: a.kind }
     }
     fn noalias(&self, f: &Function, r: Root) -> bool {
         matches!(r, Root::Param(k) if f.sig.params[k as usize].has(Param::NOALIAS))
@@ -269,7 +269,7 @@ impl<'a> Alias<'a> {
         if self.never_overlap(f, a, b) {
             return true;
         }
-        let Some(d) = b.addr.sub(&a.addr).and_then(|d| d.as_const()) else { return false };
+        let Some(d) = b.addr.distance_from(&a.addr, f.pointer().scalar_bits()) else { return false };
         match (a.size, b.size) {
             (Some(x), Some(_)) if d >= 0 => d as u64 >= x,
             (Some(_), Some(y)) if d < 0 => d.unsigned_abs() >= y,

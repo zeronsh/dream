@@ -1,0 +1,52 @@
+narrow
+
+func @g(v0: ptr32, v2: i64) noinline {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v5 = iconst.i32 7
+  v21 = addr v0 + 2147483647
+  v22 = addr v21 + 2147483645
+  jump b1(v3)
+b1(v6: i64):
+  v7 = addr v22 + v6 * 4
+  v8 = load.i32 v7 + 0 align 4
+  v9 = addr v0 + v6 * 4
+  store v8, v9 + 0 align 4
+  v40 = add v6, v4
+  v41 = cmp.ult v40, v2
+  br v41, b1(v40), b2
+b2:
+  ret
+}
+func @main(v0: ptr32) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 120
+  v20 = iconst.i64 70
+  jump b1(v1)
+b1(v4: i64):
+  v5 = addr v0 + v4 * 4
+  v6 = trunc.i32 v4
+  store v6, v5 + 0 align 4
+  v7 = add v4, v2
+  v8 = cmp.ult v7, v3
+  br v8, b1(v7), b2
+b2:
+  v9 = addr v0 + 64
+  call @g(v9, v20)
+  jump b3(v1, v1)
+b3(v10: i64, v11: i64):
+  v12 = addr v0 + v10 * 4
+  v13 = load.i32 v12 + 0 align 4
+  v14 = zext.i64 v13
+  v15 = add v11, v14
+  v21 = iconst.i64 31
+  v16 = mul v15, v21
+  v17 = add v10, v2
+  v18 = cmp.ult v17, v3
+  br v18, b3(v17, v16), b4
+b4:
+  ret v16
+}

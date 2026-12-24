@@ -126,7 +126,7 @@ fn fields_of_words(s: &mut Scev, alias: &Alias, l: LoopId) -> Vec<Field> {
             continue;
         }
         let fits = |word: Type| stride % word.bytes() as i64 == 0 && stride / word.bytes() as i64 <= MOST_FIELDS;
-        let beside = seen.iter().filter(|o| o.5 == stride && fits(o.2) && o.2.bytes() >= 4).find_map(|o| Some((o.2, loc.addr.sub(&o.4.addr)?.as_const()?)));
+        let beside = seen.iter().filter(|o| o.5 == stride && fits(o.2) && o.2.bytes() >= 4).find_map(|o| Some((o.2, loc.addr.distance_from(&o.4.addr, f.pointer().scalar_bits())?)));
         let Some((word, within)) = beside.or_else(|| Some((WORDS.into_iter().find(|w| fits(*w))?, off as i64))) else { continue };
         let within = within.rem_euclid(word.bytes() as i64);
         if within + size > word.bytes() as i64 {

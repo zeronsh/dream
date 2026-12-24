@@ -194,6 +194,9 @@ impl Poly {
         }
         r
     }
+    pub fn distance_from(&self, other: &Poly, bits: u32) -> Option<i64> {
+        self.sub(other)?.wrapped(bits).as_const()
+    }
     pub fn split_iter(&self, l: LoopId) -> Option<(Poly, Poly)> {
         let it = Fac::new(FacKind::Iter(l));
         let (mut rest, mut step) = (Poly::konst(self.c), Poly::konst(0));

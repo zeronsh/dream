@@ -1296,6 +1296,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
     }
 
     fn group_strided(&mut self, p: &mut Plan) -> Option<()> {
+        let bits = self.f().pointer().scalar_bits();
         let mut ids: Vec<InstId> = p.mem.values().filter(|m| matches!(m.shape, Shape::Strided { .. })).map(|m| m.inst).collect();
         ids.sort_by_key(|i| p.mem[i].order);
         let mut groups: Vec<(InstId, Vec<(i64, InstId)>)> = vec![];
@@ -1304,7 +1305,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             let hit = groups.iter_mut().find(|(g, list)| {
                 let o = &p.mem[g];
                 let same = o.stride == m.stride && o.ty.bytes() == m.ty.bytes() && o.store.is_some() == m.store.is_some() && (o.block == m.block || o.store.is_some());
-                same && m.base.sub(&o.base).and_then(|d| d.as_const()).is_some_and(|d| {
+                same && m.base.distance_from(&o.base, bits).is_some_and(|d| {
                     let lo = list.iter().map(|x| x.0).min().unwrap().min(d);
                     let hi = list.iter().map(|x| x.0).max().unwrap().max(d);
                     d % m.ty.bytes() as i64 == 0 && hi - lo < m.stride
@@ -1312,7 +1313,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             });
             match hit {
                 Some((g, list)) => {
-                    let d = m.base.sub(&p.mem[g].base).unwrap().as_const().unwrap();
+                    let d = m.base.distance_from(&p.mem[g].base, bits).unwrap();
                     list.push((d, i));
                 }
                 None => groups.push((i, vec![(0, i)])),
@@ -1759,6 +1760,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
 
     fn dependences(&mut self, p: &mut Plan) -> Option<u32> {
         let f = self.f();
+        let bits = f.pointer().scalar_bits();
         let mut max = MOST_LANES as u32;
         let mut reused: Vec<(u32, u32)> = vec![];
         let mut ops: Vec<MemOp> = p.mem.values().copied().collect();
@@ -1770,7 +1772,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             let size = m.ty.bytes() as i64;
             for (k, s) in spans.iter_mut().enumerate() {
                 if s.stride == m.stride
-                    && let Some(d) = m.base.sub(&s.base).and_then(|d| d.as_const())
+                    && let Some(d) = m.base.distance_from(&s.base, bits)
                     && d.unsigned_abs() < 1 << 20
                 {
                     s.lo = s.lo.min(d);
@@ -1797,7 +1799,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                 if !regular(a) || !regular(b) {
                     no!("irregular access may overlap a store");
                 }
-                let d = a.base.sub(&b.base).and_then(|d| d.as_const());
+                let d = a.base.distance_from(&b.base, bits);
                 if let (Some(d), true) = (d, a.stride == b.stride) {
                     let (sa, sb) = (a.ty.bytes() as i64, b.ty.bytes() as i64);
                     if a.stride == 0 {

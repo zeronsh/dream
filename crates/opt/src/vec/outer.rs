@@ -600,12 +600,12 @@ fn reach(s: &Scev, l: LoopId, b: Block, trip: &Trip, inner: &[(LoopId, Trip)], a
     n.invariant(l, &base).then_some(Reach { base, lo: 0, hi: size, steps })
 }
 
-fn kept_apart(conflicts: &mut Vec<(Reach, Reach)>, a: Reach, b: Reach) -> bool {
+fn kept_apart(conflicts: &mut Vec<(Reach, Reach)>, a: Reach, b: Reach, bits: u32) -> bool {
     let near = |x: &Reach, y: &Reach| {
         let same = x.steps.len() == y.steps.len() && x.steps.iter().zip(&y.steps).all(|(p, q)| p.0 == q.0 && p.1 == q.1);
-        y.base.sub(&x.base).and_then(|d| d.as_const()).filter(|d| same && d.unsigned_abs() < NEAR as u64)
+        y.base.distance_from(&x.base, bits).filter(|d| same && d.unsigned_abs() < NEAR as u64)
     };
-    if a.base.sub(&b.base).and_then(|d| d.as_const()).is_some_and(|d| d.unsigned_abs() < NEAR as u64) {
+    if a.base.distance_from(&b.base, bits).is_some_and(|d| d.unsigned_abs() < NEAR as u64) {
         return false;
     }
     for (x, y) in conflicts.iter_mut() {
@@ -678,7 +678,7 @@ fn separate(s: &mut Scev, alias: &Alias, l: LoopId, blocks: &[Block], trip: &Tri
             if !summed && !(a.3 && b.3 && a.0.addr == b.0.addr && a.1 == b.1) {
                 let ends = |x: &(Loc, i64, bool, bool, InstId, Block)| reach(s, l, x.5, trip, inner, &x.0.addr, x.1);
                 if let (Some(x), Some(y)) = (ends(a), ends(b))
-                    && kept_apart(&mut conflicts, x, y)
+                    && kept_apart(&mut conflicts, x, y, f.pointer().scalar_bits())
                 {
                     continue;
                 }
