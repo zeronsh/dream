@@ -1504,6 +1504,87 @@ fn add_tiles<const R: usize>(mut r: [u64], a: [u64], b: [u64])
     _ = add_block_to<R>(mut r[a.len..], high)
 }
 
+@inline
+@checked
+fn factor_tile(mut r: [u64], m: [u64], inverse: u64, mut q: [u64; 8], mut high: [u64; 8])
+    requires r.len == 15 && m.len == 8
+{
+    for j in 0..8 {
+        let f = r[j] *% inverse
+        q[j] = f
+        var x = [0u64; 8]
+        var up = 0u64
+        var c = false
+        for i in 0..8 {
+            let (y, u, d) = step(m[i], f, up, c)
+            x[i] = y
+            up = u
+            c = d
+        }
+        up = up +% c as u64
+        c = false
+        for i in 0..8 {
+            let (y, d) = add_carry(r[i + j], x[i], c)
+            r[i + j] = y
+            c = d
+        }
+        high[j] = up +% c as u64
+    }
+}
+
+@inline
+@checked
+fn end_of_tiles<const W: usize>(mut r: [u64], m: [u64], q: [u64; 8], high: [u64; 8]) -> bool
+    requires r.len == W + 8 && m.len == W && W > 0 && W < 8
+{
+    var c = add_block_to<8>(mut r[..8], high)
+    c = carry_on(mut r, 8, c)
+    var last = [0u64; W]
+    add_tile<W>(mut r[..W + 7], q, m, mut last)
+    c | add_block_to<W>(mut r[8..], last)
+}
+
+@internal
+@checked
+pub fn without_lowest_half(mut t: [u64], m: [u64], inverse: u64) -> bool
+    requires t.len == 2 * m.len && m.len > 0
+{
+    let n = m.len
+    let rows = n & ~7
+    let w = n & 7
+    var over = false
+    var i = 0
+    while i < rows {
+        var q = [0u64; 8]
+        var high = [0u64; 8]
+        factor_tile(mut t[i..i + 15], m[..8], inverse, mut q, mut high)
+        var k = 8
+        while k + 8 <= n {
+            add_tile<8>(mut t[i + k..i + k + 15], m[k..k + 8], q, mut high)
+            k += 8
+        }
+        let last = m[rows..]
+        let c = match w {
+            1 => end_of_tiles<1>(mut t[i + rows..i + rows + 9], last, q, high)
+            2 => end_of_tiles<2>(mut t[i + rows..i + rows + 10], last, q, high)
+            3 => end_of_tiles<3>(mut t[i + rows..i + rows + 11], last, q, high)
+            4 => end_of_tiles<4>(mut t[i + rows..i + rows + 12], last, q, high)
+            5 => end_of_tiles<5>(mut t[i + rows..i + rows + 13], last, q, high)
+            6 => end_of_tiles<6>(mut t[i + rows..i + rows + 14], last, q, high)
+            7 => end_of_tiles<7>(mut t[i + rows..i + rows + 15], last, q, high)
+            _ => add_block_to<8>(mut t[i + n..i + n + 8], high)
+        }
+        i += 8
+        over |= carry_on(mut t[i + n..], 0, c)
+    }
+    while i < n {
+        let c = add_times(mut t[i..i + n], m, t[i] *% inverse)
+        over |= add_to(mut t[i + n..], [c])
+        i += 1
+    }
+    over
+}
+
 @checked
 fn square_short(mut r: [u64], a: [u64])
     requires r.len == 2 * a.len && a.len > 0

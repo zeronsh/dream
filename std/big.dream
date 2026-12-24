@@ -258,12 +258,21 @@ impl Natural {
             let high = if by == 0 { v[1] } else { v[1] << by | v[0] >> 64 - by }
             return Natural.of(root_of_two(high, v[0] << by).0 >> by / 2)
         }
-        let bits = self.bit_length()
-        let by = (bits + 127) / 128 * 128 - bits & ~1
-        if by == 0 { return root_and_rest(self.limbs(), false).0 }
-        let whole = self << by as u32
-        let r = root_and_rest(whole.limbs(), false).0
-        r >> (by / 2) as u32
+        let n = v.len + 1 & ~1
+        let shift = v[v.len - 1].leading_zeros() & ~1
+        let skipped = n - v.len
+        var rest: Vec<u64> = [0; n]
+        if shift == 0 {
+            rest[skipped..].copy_from(v)
+        } else {
+            _ = limbs.shift_up(mut rest[skipped..], v, shift)
+        }
+        var root: Vec<u64> = [0; n / 2]
+        var spare: Vec<u64> = [0; n / 4]
+        _ = root_and_rest(mut root, mut rest, mut spare, false)
+        let by = shift / 2 + 32 * skipped as u32
+        if by > 0 { limbs.shift_down_here(mut root, by) }
+        Natural.from_limbs(move root)
     }
 
     pub fn root(self, degree: u32) -> Natural
@@ -400,28 +409,52 @@ fn root_of_two(high: u64, low: u64) -> (u64, u64, u64) {
     }
 }
 
-fn root_and_rest(v: [u64], wants_rest: bool) -> (Natural, Natural)
+fn root_and_rest(mut root: [u64], mut v: [u64], mut spare: [u64], wants_rest: bool) -> bool
     needs Alloc
 {
-    if v.len == 2 {
+    let n = root.len
+    if n == 1 {
         let (r, low, high) = root_of_two(v[1], v[0])
-        return (Natural.of(r), Natural.from_limbs([low, high]))
+        root[0] = r
+        v[0] = low
+        return high != 0
     }
-    let l = v.len / 4
-    let by = l * 64
-    let (s, r) = root_and_rest(v[2 * l..], true)
-    let (q, u) = (r.raised(by) + Natural.copied(v[l..2 * l])).divide(s << 1)
-    var root = s.raised(by) + q
-    if !wants_rest && u >= q { return (move root, Natural.of(0)) }
-    var rest = u.raised(by) + Natural.copied(v[..l])
-    let square = q.square()
-    if rest < square {
-        rest += root
-        root -= 1
-        rest += root
+    let l = n / 2
+    let h = n - l
+    var above = root_and_rest(mut root[l..], mut v[2 * l..], mut spare, true)
+    var top = 0u64
+    while above || limbs.compare(v[2 * l..2 * l + h], root[l..]) != Less {
+        if limbs.sub_from(mut v[2 * l..2 * l + h], root[l..]) { above = false }
+        top += 1
     }
-    rest -= square
-    (move root, move rest)
+    if h == 1 {
+        let (q, r) = limbs.divide_two(v[2], v[1], root[1], limbs.reciprocal(root[1]))
+        spare[0] = q
+        v[1] = r
+    } else {
+        limbs.divide(mut spare[..l], mut v[l..l + n], root[l..])
+    }
+    let odd = spare[0] & 1 == 1
+    if l == 1 { root[0] = spare[0] >> 1 } else { _ = limbs.shift_down(mut root[..l], spare[..l], 1) }
+    root[l - 1] |= top << 63
+    let whole = top >> 1 == 1
+    let over = odd && limbs.add_to(mut v[l..l + h], root[l..])
+    if !wants_rest && !whole {
+        if over || h > l && v[2 * l] != 0 || limbs.compare(v[l..2 * l], root[..l]) != Less { return false }
+    }
+    limbs.square(mut v[n..n + 2 * l], root[..l])
+    var rest = over as i64
+    v.split_change(n, |mut low, high| { rest -= limbs.sub_from(mut low, high[..2 * l]) as i64 })
+    var beyond = 0i64
+    if whole {
+        if h == l { rest -= 1 } else { rest -= limbs.borrow_on(mut v[2 * l..n], 0, true) as i64 }
+        beyond = limbs.carry_on(mut root[l..], 0, true) as i64
+    }
+    if rest >= 0 { return rest > 0 }
+    rest += beyond + limbs.add_to(mut v[..n], root) as i64
+    _ = limbs.borrow_on(mut root, 0, true)
+    rest += limbs.add_to(mut v[..n], root) as i64
+    rest > 0
 }
 
 impl Clone for Natural {
@@ -1385,6 +1418,69 @@ fn turn_of_one(top: (u64, u64, u64, u64)) -> Turn {
     Turn { a, b, c, d, odd }
 }
 
+fn turn_to_end(first: u64, second: u64) -> (u64, Turn)
+    requires second > 0
+{
+    var (x, y) = (first, second)
+    var (a, b, c, d) = (1u64, 0u64, 0u64, 1u64)
+    var odd = false
+    while y != 0 {
+        var (r, e, f) = (x, a, b)
+        var left = 4
+        while left > 0 && r >= y {
+            r -= y
+            e +%= c
+            f +%= d
+            left -= 1
+        }
+        if r >= y {
+            let q = r / y
+            r -%= q *% y
+            e +%= q *% c
+            f +%= q *% d
+        }
+        x = y
+        y = r
+        a = c
+        b = d
+        c = e
+        d = f
+        odd = !odd
+    }
+    (x, Turn { a, b, c, d, odd })
+}
+
+fn gcd_of_two(first: [u64], second: [u64]) -> (u64, u64)
+    requires first.len == 2 && second.len == 2
+{
+    var (u0, u1, v0, v1) = (first[0], first[1], second[0], second[1])
+    let zeros = if u0 | v0 != 0 { (u0 | v0).trailing_zeros() } else { 64 + (u1 | v1).trailing_zeros() }
+    (u0, u1) = without_zeros(u0, u1)
+    (v0, v1) = without_zeros(v0, v1)
+    while u1 | v1 != 0 {
+        let (d0, c0) = u0.borrowing_sub(v0, false)
+        let (d1, less) = u1.borrowing_sub(v1, c0)
+        if d0 | d1 == 0 { break }
+        let mask = 0 -% less as u64
+        v0 ^= (u0 ^ v0) & mask
+        v1 ^= (u1 ^ v1) & mask
+        let (e0, c1) = (d0 ^ mask).borrowing_sub(mask, false)
+        let (e1, _) = (d1 ^ mask).borrowing_sub(mask, c1)
+        (u0, u1) = without_zeros(e0, e1)
+    }
+    if u1 | v1 == 0 { (u0, u1) = (gcd_of_words(u0, v0), 0) }
+    if zeros == 0 { return (u0, u1) }
+    if zeros >= 64 { return (0, u0 << zeros - 64) }
+    (u0 << zeros, u1 << zeros | u0 >> 64 - zeros)
+}
+
+@inline
+fn without_zeros(low: u64, high: u64) -> (u64, u64) {
+    if low == 0 { return if high == 0 { (0, 0) } else { (high >> high.trailing_zeros(), 0) } }
+    let by = low.trailing_zeros()
+    (low >> by | high <<% 1 <<% 63 - by, high >> by)
+}
+
 fn turn_for(n: usize, top: (u64, u64, u64, u64)) -> Turn { if n >= WIDE_TURN { turn_of(top) } else { turn_of_one(top) } }
 
 fn turn_of(top: (u64, u64, u64, u64)) -> Turn {
@@ -1666,6 +1762,10 @@ impl Natural {
         var t: Vec<u64> = [0; u.limbs().len + 1]
         while v.far.len > 0 {
             let n = u.far.len
+            if n == 2 && v.far.len == 2 {
+                let (low, high) = gcd_of_two(u.far, v.far)
+                return Natural.from_limbs([low, high])
+            }
             let w = turn_for(n, tops(u.far, v.limbs()))
             if w.b == 0 {
                 let r = u % v
@@ -1713,6 +1813,13 @@ impl Natural {
         needs Alloc
     {
         if m.is_zero() { return None }
+        if m.is_small() {
+            let (by, x) = (m.near[0], (self % m.near[0]).near[0])
+            if x == 0 { return if by == 1 { Some(Natural.of(0)) } else { None } }
+            let (g, w) = turn_to_end(by, x)
+            if g != 1 { return None }
+            return Some(Natural.of(if w.odd { w.b } else { by - w.b }))
+        }
         let (g, s, negative) = extended(self % m, m)
         if g != Natural.of(1) { return None }
         let r = s % m
@@ -1726,17 +1833,116 @@ impl Natural {
         if m == Natural.of(1) { return Natural.of(0) }
         let bits = exponent.bit_length()
         if bits == 0 { return Natural.of(1) }
-        let base = self % m
-        if m.is_odd() { return power_of_odd(base, exponent, m) }
-        var r = base.clone()
-        var i = bits - 1
+        if m.is_small() { return Natural.of(power_of_word(limbs.remainder_one(self.limbs(), Divisor.of(m.near[0])), exponent, m.near[0])) }
+        if m.is_odd() { return power_of_odd(self % m, exponent, m) }
+        let zeros = m.trailing_zeros()
+        let low = low_power(self, exponent, zeros)
+        let odd = m.lowered(zeros)
+        if odd == Natural.of(1) { return low }
+        let high = self.pow_modulo(exponent, odd)
+        let apart = (Natural.power_of_two(zeros) + low - high.lowest(zeros)).lowest(zeros)
+        high + odd * (apart * odd.inverse_of_lowest(zeros)).lowest(zeros)
+    }
+
+    fn lowest(self, bits: usize) -> Natural
+        needs Alloc
+    {
+        let v = self.limbs()
+        if v.len * 64 <= bits { return self.clone() }
+        let n = (bits + 63) / 64
+        if n == 0 { return Natural.of(0) }
+        let kept = if bits % 64 == 0 { u64.MAX } else { (1 << (bits % 64) as u32) - 1 }
+        if n == 1 { return Natural.of(v[0] & kept) }
+        var r = v[..n].to_vec()
+        r[n - 1] &= kept
+        Natural.from_limbs(move r)
+    }
+
+    fn inverse_of_lowest(self, bits: usize) -> Natural
+        needs Alloc
+    {
+        var x = Natural.of(0 -% negated_inverse(self.wrapped()))
+        var have = 64
+        while have < bits {
+            have = min(have * 2, bits)
+            let wrong = (self.lowest(have) * x).lowest(have)
+            x = (x * (Natural.power_of_two(have) + 2 - wrong)).lowest(have)
+        }
+        x.lowest(bits)
+    }
+}
+
+fn power_of_word(base: u64, exponent: Natural, m: u64) -> u64
+    requires m > 0
+{
+    let by = Divisor.of(m)
+    let (d, v, s) = (by.d, by.v, by.shift)
+    let times = |x: u64, y: u64| {
+        let (low, high) = mul_wide(x, y >>% s)
+        limbs.divide_two(high, low, d, v).1
+    }
+    let one = base <<% s
+    let square = times(one, one)
+    let three = times(one, square)
+    let five = times(three, square)
+    let odds = [one, three, five, times(five, square)]
+    var i = exponent.bit_length()
+    var r = 0u64
+    var started = false
+    while i > 0 {
+        if !exponent.bit(i - 1) {
+            r = times(r, r)
+            i -= 1
+            continue
+        }
+        var low = if i > 3 { i - 3 } else { 0 }
+        while !exponent.bit(low) { low += 1 }
+        var digit = 0usize
+        while i > low {
+            i -= 1
+            digit = digit * 2 + exponent.bit(i) as usize
+            if started { r = times(r, r) }
+        }
+        r = if started { times(r, odds[digit / 2 & 3]) } else { odds[digit / 2 & 3] }
+        started = true
+    }
+    r >>% s
+}
+
+fn low_power(base: Natural, exponent: Natural, bits: usize) -> Natural
+    needs Alloc
+{
+    if base.is_zero() { return Natural.of(0) }
+    if base.is_even() && exponent >= Natural.of(bits as u64) { return Natural.of(0) }
+    let by = if base.is_even() { exponent.clone() } else { exponent.lowest(bits) }
+    var i = by.bit_length()
+    if bits <= 64 {
+        var r = 1u64
         while i > 0 {
             i -= 1
-            r = r.square() % m
-            if exponent.bit(i) { r = r * base % m }
+            r = r *% r
+            if by.bit(i) { r = r *% base.wrapped() }
         }
-        r
+        return Natural.of(r).lowest(bits)
     }
+    let n = (bits + 63) / 64
+    var one: Vec<u64> = [0; n]
+    let v = base.limbs()
+    let k = min(v.len, n)
+    one[..k].copy_from(v[..k])
+    var r: Vec<u64> = [0; n]
+    r[0] = 1
+    var t: Vec<u64> = [0; 2 * n]
+    while i > 0 {
+        i -= 1
+        limbs.square(mut t, r)
+        r.copy_from(t[..n])
+        if by.bit(i) {
+            limbs.multiply(mut t, r, one)
+            r.copy_from(t[..n])
+        }
+    }
+    Natural.from_limbs(move r).lowest(bits)
 }
 
 struct Factors {
@@ -1794,6 +2000,16 @@ impl Factors {
         self.len = max(k, 1)
         if m.odd { self.negative = !self.negative }
     }
+    fn ended(mut self, w: Turn)
+        needs Alloc
+    {
+        self.room(self.len + 2)
+        let n = self.len
+        self.x[n] = limbs.times(mut self.x[..n], self.su[..n], w.a) + limbs.add_times(mut self.x[..n], self.sv[..n], w.b)
+        self.len = n + 1
+        swap(mut self.su, mut self.x)
+        if w.odd { self.negative = !self.negative }
+    }
     fn turned(mut self, w: Turn)
         needs Alloc
     {
@@ -1850,7 +2066,12 @@ fn extended(a: Natural, b: Natural) -> (Natural, Natural, bool)
         f.turned(w)
         if f.u < f.v { f.exchange() }
     }
-    while !f.v.is_zero() { f.divided() }
+    if !f.v.is_zero() && !f.u.is_small() { f.divided() }
+    if f.v.near[0] > 0 {
+        let (g, w) = turn_to_end(f.u.near[0], f.v.near[0])
+        f.ended(w)
+        f.u.near[0] = g
+    }
     let s = Natural.copied(f.su[..f.len])
     (move f.u, move s, f.negative)
 }
@@ -1865,12 +2086,89 @@ fn reduced(mut r: [u64], mut t: [u64], m: [u64], inverse: u64)
     requires r.len == m.len && t.len == 2 * m.len && m.len > 0
 {
     let n = m.len
-    for i in 0..n {
-        let c = limbs.add_times(mut t[i..i + n], m, t[i] *% inverse)
-        t[i] = c
-    }
-    let over = limbs.add(mut r, t[n..], t[..n])
+    let over = limbs.without_lowest_half(mut t, m, inverse)
+    r.copy_from(t[n..])
     if over || limbs.compare(r, m) != Less { _ = limbs.sub_from(mut r, m) }
+}
+
+@inline
+fn rows_of<const N: usize>(mut t: [u64; 16], a: [u64], b: [u64], m: [u64], inverse: u64) -> u64
+    requires a.len == N && b.len == N && m.len == N && N > 0 && N < 8
+{
+    var top = 0u64
+    for i in 0..N {
+        let up = limbs.add_times_block<N>(mut t[i..i + N], b, 0, a[i], 0)
+        let over = limbs.add_times_block<N>(mut t[i..i + N], m, 0, t[i] *% inverse, 0)
+        let (y, c) = up.overflowing_add(over)
+        let (z, d) = y.overflowing_add(top)
+        t[i + N] = z
+        top = c as u64 +% d as u64
+    }
+    top
+}
+
+@inline
+fn settled<const N: usize>(mut r: [u64], t: [u64; 16], top: u64, m: [u64])
+    requires r.len == N && m.len == N && N < 8
+{
+    var less = [0u64; N]
+    var borrow = false
+    for i in 0..N { (less[i], borrow) = t[i + N].borrowing_sub(m[i], borrow) }
+    let back = if borrow { top -% 1 } else { 0 }
+    var carry = false
+    for i in 0..N { (r[i], carry) = less[i].carrying_add(m[i] & back, carry) }
+}
+
+fn times_of<const N: usize>(mut r: [u64], a: [u64], m: [u64], inverse: u64)
+    requires r.len == N && a.len == N && m.len == N && N > 0 && N < 8
+{
+    var t = [0u64; 16]
+    let top = rows_of<N>(mut t, r, a, m, inverse)
+    settled<N>(mut r, t, top, m)
+}
+
+fn square_of<const N: usize>(mut r: [u64], m: [u64], inverse: u64)
+    requires r.len == N && m.len == N && N > 0 && N < 8
+{
+    var t = [0u64; 16]
+    let top = rows_of<N>(mut t, r, r, m, inverse)
+    settled<N>(mut r, t, top, m)
+}
+
+fn times_odd(mut r: [u64], mut t: [u64], a: [u64], m: [u64], inverse: u64)
+    needs Alloc
+    requires r.len == m.len && a.len == m.len && t.len == 2 * m.len && m.len > 0
+{
+    match m.len {
+        2 => times_of<2>(mut r, a, m, inverse)
+        3 => times_of<3>(mut r, a, m, inverse)
+        4 => times_of<4>(mut r, a, m, inverse)
+        5 => times_of<5>(mut r, a, m, inverse)
+        6 => times_of<6>(mut r, a, m, inverse)
+        7 => times_of<7>(mut r, a, m, inverse)
+        _ => {
+            limbs.multiply(mut t, r, a)
+            reduced(mut r, mut t, m, inverse)
+        }
+    }
+}
+
+fn square_odd(mut r: [u64], mut t: [u64], m: [u64], inverse: u64)
+    needs Alloc
+    requires r.len == m.len && t.len == 2 * m.len && m.len > 0
+{
+    match m.len {
+        2 => square_of<2>(mut r, m, inverse)
+        3 => square_of<3>(mut r, m, inverse)
+        4 => square_of<4>(mut r, m, inverse)
+        5 => square_of<5>(mut r, m, inverse)
+        6 => square_of<6>(mut r, m, inverse)
+        7 => square_of<7>(mut r, m, inverse)
+        _ => {
+            limbs.square(mut t, r)
+            reduced(mut r, mut t, m, inverse)
+        }
+    }
 }
 
 fn power_of_odd(base: Natural, exponent: Natural, m: Natural) -> Natural
@@ -1878,6 +2176,7 @@ fn power_of_odd(base: Natural, exponent: Natural, m: Natural) -> Natural
 {
     let v = m.limbs()
     let n = v.len
+    if n == 0 { by_zero() }
     let inverse = negated_inverse(v[0])
     let bits = exponent.bit_length()
     let window = if bits < 24 { 1 } else if bits < 80 { 3 } else if bits < 240 { 4 } else if bits < 700 { 5 } else { 6usize }
@@ -1886,12 +2185,11 @@ fn power_of_odd(base: Natural, exponent: Natural, m: Natural) -> Natural
     var powers: Vec<u64> = [0; n << (window - 1) as u32]
     powers[..first.limbs().len].copy_from(first.limbs())
     var twice: Vec<u64> = [0; n]
-    limbs.square(mut t, powers[..n])
-    reduced(mut twice, mut t, v, inverse)
-    var one: Vec<u64> = [0; n]
+    twice.copy_from(powers[..n])
+    square_odd(mut twice, mut t, v, inverse)
+    var one = powers[..n].to_vec()
     for i in 1..1 << (window - 1) as u32 {
-        limbs.multiply(mut t, powers[(i - 1) * n..i * n], twice)
-        reduced(mut one, mut t, v, inverse)
+        times_odd(mut one, mut t, twice, v, inverse)
         powers[i * n..(i + 1) * n].copy_from(one)
     }
     var r: Vec<u64> = [0; n]
@@ -1900,8 +2198,7 @@ fn power_of_odd(base: Natural, exponent: Natural, m: Natural) -> Natural
     while i > 0 {
         if !exponent.bit(i - 1) {
             i -= 1
-            limbs.square(mut t, r)
-            reduced(mut r, mut t, v, inverse)
+            square_odd(mut r, mut t, v, inverse)
             continue
         }
         var low = if i > window { i - window } else { 0 }
@@ -1911,15 +2208,11 @@ fn power_of_odd(base: Natural, exponent: Natural, m: Natural) -> Natural
         while k > low {
             k -= 1
             digit = digit * 2 + exponent.bit(k) as usize
-            if started {
-                limbs.square(mut t, r)
-                reduced(mut r, mut t, v, inverse)
-            }
+            if started { square_odd(mut r, mut t, v, inverse) }
         }
         let p = powers[digit / 2 * n..(digit / 2 + 1) * n]
         if started {
-            limbs.multiply(mut t, r, p)
-            reduced(mut r, mut t, v, inverse)
+            times_odd(mut r, mut t, p, v, inverse)
         } else {
             r.copy_from(p)
             started = true
@@ -1998,6 +2291,32 @@ test "roots, powers and common factors" {
                 None => expect g != Natural.of(1)
             }
             expect a.pow_modulo(Natural.of(k as u64), b) == a.pow(k as u64) % b
+            let even = b << k * 23
+            expect a.pow_modulo(Natural.of(k as u64), even) == a.pow(k as u64) % even
+        }
+    }
+}
+
+test "roots next to squares" {
+    provide Alloc = Arena(1.mib)
+    for n in 1..40usize {
+        for x in [Natural.power_of_two(32 * n), Natural.power_of_two(32 * n) - 1, Natural.power_of_two(32 * n) + 1, Natural.power_of_two(64 * n) - Natural.power_of_two(24 * n)] {
+            let square = x.square()
+            expect square.sqrt() == x && (square - 1).sqrt() == x - 1
+            expect (square + x * 2).sqrt() == x && (square + x * 2 + 1).sqrt() == x + 1
+        }
+    }
+}
+
+test "factors that fill their words" {
+    provide Alloc = Arena(1.mib)
+    for n in 1..30usize {
+        for k in [1usize, 63, 64, 65, 97, 128] {
+            let (a, b) = (Natural.power_of_two(64 * n + k) - 1, Natural.power_of_two(64 * n) + 1)
+            let (g, x, y) = a.gcd_with_factors(b)
+            expect x * Integer.from(a.clone()) + y * Integer.from(b.clone()) == Integer.from(g.clone()) && g == a.gcd(b)
+            let (h, z, w) = b.gcd_with_factors(a)
+            expect z * Integer.from(b.clone()) + w * Integer.from(a.clone()) == Integer.from(h.clone()) && h == g
         }
     }
 }
