@@ -200,6 +200,7 @@ struct Group {
     first: usize
     live: usize
     enough: usize = 0
+    is_cut: bool = false
     waiting: Queue
     invariant first == 0 || lasting(fiber_at(first), 1)
 }
@@ -1515,6 +1516,8 @@ fn begin_with(
     let (word, other) = (thread_ptr().add(1).load(), thread_ptr().add(6).load())
     let (lent, ends) = (scratch_here(), ends_of_texts())
     let head = if group.address() == 0 { 0 } else { group.peek().first }
+    if group.address() != 0 { note(addr_of(group.place().is_cut).address(), false) }
+    let is_cut = group.address() != 0 && group.peek().is_cut
     f.store(Fiber {
         home: l.address()
         stack_at: first
@@ -1525,7 +1528,7 @@ fn begin_with(
         result: 0
         group_next: head
         group_previous: 0
-        cut: NOT_CUT
+        cut: if is_cut { 0 } else { NOT_CUT }
         depth: 0
         asked: 0
         synced: 0
@@ -1632,6 +1635,9 @@ fn end_group(group: ptr<Group>, whole: ptr<bool>)
 fn cancel_group(group: ptr<Group>)
     requires lasting(group, 1)
 {
+    let is_cut = addr_of(group.place().is_cut)
+    note(is_cut.address(), true)
+    is_cut.store(true)
     var at = group.peek().first
     while at != 0
         invariant at == 0 || lasting(fiber_at(at), 1)
@@ -3207,6 +3213,17 @@ test "an error that comes first ends a race too" {
     )?
     expect late == None
     Io.yield()?
+}
+
+test "what begins after a failure is cancelled from its start" {
+    provide Io = TaskIo.with_fake_time()
+    let start = Io.now()
+    let items = (0..3).iter().map(|i| { Io.sleep(seconds(2)) else {}; i })
+    let outcome = try Io.each(items, 3, |i| {
+        Io.sleep(seconds(if i == 0 { 1 } else { 60 }))?
+        if i == 0 { broken()? }
+    })
+    expect outcome is Err(Broken) && Io.now().since(start).as_secs() == 4
 }
 
 test "a race of many" {

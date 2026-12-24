@@ -674,9 +674,8 @@ fn accept(w: ptr<Worker>, f: ptr<Floor>, offered: usize) -> usize
     var m = new_mover(f, w.peek().index, o.peek().rank, code, env, p.address(), 0, need)
     m.family = p.peek().owner
     m.kind = kind_of_record(0) as u32
-    take_turn(turn)
-    if p.peek().is_cut { m.fiber.cut = 0 }
     mover_at(at).store(move m)
+    take_turn(turn)
     enter_party(p, at)
     end_turn(turn)
     at
@@ -2292,6 +2291,7 @@ fn enter_party(p: ptr<Party>, at: usize)
     requires at != 0 && lasting(mover_at(at), 1)
 {
     let head = p.peek().first
+    if p.peek().is_cut { addr_of(fiber_in(at).place().cut).store(0) }
     addr_of(fiber_in(at).place().group_next).store(head)
     if head != 0 { addr_of(fiber_at(head).place().group_previous).store(at) }
     addr_of(p.place().first).store(at)
@@ -4209,5 +4209,27 @@ test "all orders of a late ring that reaches a worker who waits for a core" {
             ring(f, spare.address())
         })
         m.close(1)
+    })
+}
+
+test "all orders of a task that begins while its group is cancelled" {
+    orders.every_order(|| {
+        let m = model(2, 2)
+        let f = m.floor
+        addr_of(f.place().minder).store(1)
+        addr_of(f.place().hoard).cast<usize>().add(kind_of_record(0)).store(m.task(0))
+        var party = Party { owner: m.task(1) }
+        let p = place_until_called(mut party)
+        let words = [WORKER_WORD, LOOP_WORD, CURRENT_WORD]
+        var before = [0usize; 3]
+        for i in 0..3 { before[i] = thread_ptr().add(words[i]).load() }
+        threads(|t| {
+            t.start(|| cancel_party(p))
+            stand_in_model(m, m.worker(0), m.task(1))
+            begin(p, 0, 0, 0, 0, 0, 0, 0, 0)
+        })
+        for i in 0..3 { thread_ptr().add(words[i]).store(before[i]) }
+        expect atomic_load(addr_of(fiber_at(m.task(0)).place().cut)) == 0
+        m.close(2)
     })
 }
