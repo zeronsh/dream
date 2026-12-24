@@ -52,7 +52,7 @@ fn pair(f: &Function, n: &Nest, l: LoopId, before: Block) -> Option<Pair> {
     })?;
     let inside = on.block;
     let Term::Br { cond, then, els, .. } = f.blocks[inside].term else { return None };
-    let harmless = |i: &InstId| f.insts[*i].op.is_pure() && !f.insts[*i].op.may_trap();
+    let harmless = |i: &InstId| f.insts[*i].op.is_pure() && !f.insts[*i].op.may_trap() && !f.insts[*i].op.may_ub();
     if n.loops.of[inside] != l || !f.blocks[inside].insts.iter().all(harmless) {
         return None;
     }

@@ -1,0 +1,126 @@
+func @g(v0: i64, v1: i64, v2: ptr) -> i64 noinline {
+b0:
+  v3 = iconst.i64 0
+  v4 = iconst.i64 1
+  v20 = iconst.i64 9
+  v21 = iconst.i64 7
+  v5 = cmp.ne v0, v3
+  jump b1(v3, v3)
+b1(v6: i64, v7: i64):
+  br v5, b2, b4(v7)
+b2:
+  v8 = udiv v7, v0
+  v9 = cmp.ult v6, v1
+  br v9, b3, b4(v7)
+b3:
+  v10 = add v7, v8
+  store v10, v2 + 0 align 8
+  jump b4(v10)
+b4(v11: i64):
+  v100 = xor v11, v1
+  v101 = add v100, v6
+  v102 = mul v101, v21
+  v103 = xor v102, v1
+  v104 = add v103, v6
+  v105 = mul v104, v21
+  v106 = xor v105, v1
+  v107 = add v106, v6
+  v108 = mul v107, v21
+  v109 = xor v108, v1
+  v110 = add v109, v6
+  v111 = mul v110, v21
+  v112 = xor v111, v1
+  v113 = add v112, v6
+  v114 = mul v113, v21
+  v115 = xor v114, v1
+  v116 = add v115, v6
+  v117 = mul v116, v21
+  v118 = xor v117, v1
+  v119 = add v118, v6
+  v120 = mul v119, v21
+  v121 = xor v120, v1
+  v122 = add v121, v6
+  v123 = mul v122, v21
+  v124 = xor v123, v1
+  v125 = add v124, v6
+  v126 = mul v125, v21
+  v127 = xor v126, v1
+  v128 = add v127, v6
+  v129 = mul v128, v21
+  v130 = xor v129, v1
+  v131 = add v130, v6
+  v132 = mul v131, v21
+  v133 = xor v132, v1
+  v134 = add v133, v6
+  v135 = mul v134, v21
+  v136 = xor v135, v1
+  v137 = add v136, v6
+  v138 = mul v137, v21
+  v139 = xor v138, v1
+  v140 = add v139, v6
+  v141 = mul v140, v21
+  v142 = xor v141, v1
+  v143 = add v142, v6
+  v144 = mul v143, v21
+  v145 = xor v144, v1
+  v146 = add v145, v6
+  v147 = mul v146, v21
+  v148 = xor v147, v1
+  v149 = add v148, v6
+  v150 = mul v149, v21
+  v151 = xor v150, v1
+  v152 = add v151, v6
+  v153 = mul v152, v21
+  v154 = xor v153, v1
+  v155 = add v154, v6
+  v156 = mul v155, v21
+  v157 = xor v156, v1
+  v158 = add v157, v6
+  v159 = mul v158, v21
+  v160 = xor v159, v1
+  v161 = add v160, v6
+  v162 = mul v161, v21
+  v163 = xor v162, v1
+  v164 = add v163, v6
+  v165 = mul v164, v21
+  v166 = xor v165, v1
+  v167 = add v166, v6
+  v168 = mul v167, v21
+  v169 = xor v168, v1
+  v170 = add v169, v6
+  v171 = mul v170, v21
+  v172 = xor v171, v1
+  v173 = add v172, v6
+  v174 = mul v173, v21
+  v175 = xor v174, v1
+  v176 = add v175, v6
+  v177 = mul v176, v21
+  v178 = xor v177, v1
+  v179 = add v178, v6
+  v180 = mul v179, v21
+  v181 = xor v180, v1
+  v182 = add v181, v6
+  v183 = mul v182, v21
+  v184 = xor v183, v1
+  v185 = add v184, v6
+  v186 = mul v185, v21
+  v187 = xor v186, v1
+  v188 = add v187, v6
+  v189 = mul v188, v21
+  store v189, v2 + 8 align 8
+  v14 = add v6, v4
+  v15 = cmp.ult v14, v20
+  br v15, b1(v14, v189), b5
+b5:
+  ret v189
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 5
+  v3 = call @g(v1, v2, v0)
+  v5 = iconst.i64 3
+  v4 = call @g(v5, v2, v0)
+  v6 = add v3, v4
+  ret v6
+}
