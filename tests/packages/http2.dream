@@ -362,3 +362,47 @@ test "who asks and gives up, asks too much or says nothing is sent away" {
         expect talk(at, post(1, "/echo", [], ["abcdefghij"]))?.starts_with("1[200 ")
     })?
 }
+
+test "a long upload goes on though every piece ends inside of a frame" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    with_server(Settings { head_time: seconds(3), body_time: seconds(60) }, |at| {
+        let parts = ["x"].repeat(200)
+        let whole = post(1, "/echo", [], parts)
+        let start = post(1, "/echo", [], [""]).len - 9
+        let socket = Net.connect(at)?
+        defer Net.close(move socket)
+        Net.write_all(socket, PREFACE)?
+        Net.write_all(socket, frame(SETTINGS, 0, 0, []))?
+        Net.write_all(socket, whole[..start + 5])?
+        for i in 0..199usize {
+            Io.sleep(millis(100))?
+            Net.write_all(socket, whole[start + 5 + i * 10..start + 15 + i * 10])?
+        }
+        Net.write_all(socket, whole[start + 5 + 1990..])?
+        var all: Vec<u8> = []
+        try Io.within(seconds(1), || Net.read_to_end(socket, mut all, 100_000)?)
+        expect describe(all).contains("content-length:200") && !describe(all).contains("leave")
+    })?
+}
+
+test "a body that never comes ends its stream whatever others do" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    let limits = Limits { body: 10 }
+    with_server(Settings { limits, body_time: seconds(5) }, |at| {
+        let narrow = frame(SETTINGS, 0, 0, [0, 4, 0, 0, 0, 0])
+        let quiet = frame(HEADERS, 4, 1, asking("POST", "/echo"))
+        let large = post(3, "/echo", [], ["0123456789abc", ""])
+        let trailed =
+            joined([large[..large.len - 9].to_vec(), frame(HEADERS, 5, 3, fields([("x", "y")]))])
+        let refused = post(3, "/echo", [("expect", "x")], ["a"])
+        for other in [move trailed, move refused] {
+            let heard =
+                talk(at, joined([narrow.clone(), quiet.clone(), other.clone()]), seconds(20))?
+            if !heard.contains("reset 1:8 ") { panic("{heard}") }
+        }
+    })?
+}

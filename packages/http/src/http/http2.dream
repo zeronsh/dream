@@ -509,10 +509,10 @@ impl Line {
         }
         Moved(at)
     }
+    fn is_inside_a_head(self) -> bool { self.block_id != 0 || !self.settled }
     fn make_ready(mut self, at: usize) -> Event {
+        if !self.serves || self.on[at].running { return Moved(at) }
         self.awaiting = self.awaiting -| 1
-        if !self.serves { return Moved(at) }
-        if self.on[at].running { return Moved(at) }
         self.on[at].running = true
         Ready(at)
     }
@@ -1440,6 +1440,9 @@ pub fn next(at: usize, socket: Socket, mut from: Intake, times: Times) -> Got
                 Ok(More) => break
                 Ok(event) => {
                     from.start += used
+                    if from.began is Some(_) && !ask(at, |l| l.is_inside_a_head()) {
+                        from.began = None
+                    }
                     if event is Ready(i) { return Stream(i) }
                     act(at, event)
                 }
@@ -1448,7 +1451,7 @@ pub fn next(at: usize, socket: Socket, mut from: Intake, times: Times) -> Got
         if hall.is_closing(guest) { change(at, |mut l| l.leave(FINE)) }
         stir(at)
         let (open, awaiting, waiting, partial, leaves) =
-            ask(at, |l| (l.open, l.awaiting, l.out.len, l.block_id != 0 || !l.settled, l.leaves))
+            ask(at, |l| (l.open, l.awaiting, l.out.len, l.is_inside_a_head(), l.leaves))
         if open == 0 && leaves { return Over }
         if waiting > MOST_ANSWERS_WAITING {
             let is_full = change(at, |mut l| {
