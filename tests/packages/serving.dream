@@ -502,9 +502,9 @@ test "a body that is read as it comes" {
         expect talk(
             at,
             "POST /ignored {H}Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\nGET / {H}\r\n"
-        )? == "HTTP/1.1 200 OK/T/Content-Length: 8//not read"
+        )? == "HTTP/1.1 200 OK/T/Content-Length: 8/Connection: close//not read"
         expect talk(at, "POST /ignored {H}Expect: 100-continue\r\nContent-Length: 3\r\n\r\n")? ==
-            "HTTP/1.1 200 OK/T/Content-Length: 8//not read"
+            "HTTP/1.1 200 OK/T/Content-Length: 8/Connection: close//not read"
         expect talk(at, "POST /upload {H}Transfer-Encoding: chunked\r\n\r\n3\r\nabcd")?
             .starts_with("HTTP/1.1 400 ")
         expect talk(at, "POST /early {H}Expect: 100-continue\r\nContent-Length: 2\r\n\r\n")? ==
