@@ -1,0 +1,25 @@
+fn changed(mut xs: [i64], n: i64) {
+    var x = 1
+    x = 5
+    assert old(x) == x
+    var ys = [1, 2]
+    ys[0] = 4
+    assert old(ys[0]) == 1
+    let set = |mut y: i64| {
+        y = 5
+        assert old(y) == y
+    }
+    var z = 3
+    set(mut z)
+    let p = mut xs[0]
+    p = 6
+    assert old(p) == p
+    var i = 0
+    while i < xs.len
+        invariant i <= xs.len && xs.len == old(xs).len
+    {
+        assert i == 0 || old(n) == n
+        i += 1
+    }
+}
+fn main() {}

@@ -1,0 +1,29 @@
+error[E0305]: `old(x)` is the value that a parameter of the function had when the function was called
+ --> tests/fail/old_of_what_had_no_value_on_entry.dream:4:12
+  |
+4 |     assert old(x) == x
+  |            ^^^^^^
+  = `x` has no value there: keep it in a `let` before it changes, and state something about that
+
+error[E0305]: `old(x)` is the value that a parameter of the function had when the function was called
+ --> tests/fail/old_of_what_had_no_value_on_entry.dream:7:12
+  |
+7 |     assert old(ys[0]) == 1
+  |            ^^^^^^^^^^
+  = `ys` has no value there: keep it in a `let` before it changes, and state something about that
+
+error[E0305]: `old(x)` is the value that a parameter of the function had when the function was called
+  --> tests/fail/old_of_what_had_no_value_on_entry.dream:10:16
+   |
+10 |         assert old(y) == y
+   |                ^^^^^^
+   = `y` has no value there: keep it in a `let` before it changes, and state something about that
+
+error[E0305]: `old(x)` is the value that a parameter of the function had when the function was called
+  --> tests/fail/old_of_what_had_no_value_on_entry.dream:16:12
+   |
+16 |     assert old(p) == p
+   |            ^^^^^^
+   = `p` has no value there: keep it in a `let` before it changes, and state something about that
+
+4 errors; `dream explain E0305` tells more

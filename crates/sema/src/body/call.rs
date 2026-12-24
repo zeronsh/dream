@@ -1410,8 +1410,22 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0305", span, "`old` can only be used in `ensures`, `assert`, `assume` and loop invariants"));
         }
         let v = self.expr(a.value, want);
+        if let Some(l) = self.without_value_on_entry(v) {
+            let name = self.body.locals[l].name;
+            let told = format!("`{name}` has no value there: keep it in a `let` before it changes, and state something about that");
+            self.diags.push(Diag::error("E0305", span, "`old(x)` is the value that a parameter of the function had when the function was called").note(told));
+        }
         let t = self.body.exprs[v].ty;
         self.push(ExprKind::Old(v), t, span)
+    }
+    fn without_value_on_entry(&self, mut e: ExprId) -> Option<LocalId> {
+        loop {
+            match self.body.exprs[e].kind {
+                ExprKind::Field(a, _) | ExprKind::Index(a, _) | ExprKind::Slice { base: a, .. } | ExprKind::Coerce(_, a) | ExprKind::Len(a) => e = a,
+                ExprKind::Local(l) => return (self.body.locals[l].may_change() && !self.body.params.contains(&l)).then_some(l),
+                _ => return None,
+            }
+        }
     }
 }
 
