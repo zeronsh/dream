@@ -8,6 +8,7 @@ const PATIENCE: usize = 12;
 const ROUNDS: usize = 2;
 const EFFORT: usize = 256;
 const SHARE: f32 = 1e-3;
+const TO_SAVE: f32 = 2.0;
 const CLOSED: u32 = u32::MAX;
 const LINKS: usize = 96;
 
@@ -62,12 +63,12 @@ struct Turn {
 pub fn fewer<M: Machine>(f: &MFunc<M>, p: &Plan, out: &mut Coloring, links: &Groups<(u32, f32)>, fixed: &[FixedUse], halves_lost: &[(u32, u128)], cpu: &Cpu) {
     let n = p.frags.len();
     let mut again = vec![true; n];
-    let mut wishing = wishes(p, &out.reg, links, &again);
+    let fixed_of = Groups::new(n, fixed.iter().enumerate().filter(|(_, x)| x.frag != MEM).map(|(k, x)| (x.frag, k as u32)));
+    let mut wishing = wishes(p, &out.reg, links, (fixed, &fixed_of), &again);
     let chains = if M::COPIES_WAIT { chains(f, p, cpu) } else { vec![] };
     if wishing.is_empty() && chains.is_empty() {
         return;
     }
-    let fixed_of = Groups::new(n, fixed.iter().enumerate().filter(|(_, x)| x.frag != MEM).map(|(k, x)| (x.frag, k as u32)));
     let mut t = Turner { f, p, out, links, fixed, fixed_of, halves_lost, rooms: vec![], room_of: vec![CLOSED; f.blocks.len()], turned: vec![false; n], changed: vec![], left: EFFORT * n, trail: vec![], pulled: vec![] };
     for _ in 0..ROUNDS {
         wishing.iter().for_each(|(_, i)| t.improve(*i));
@@ -76,7 +77,7 @@ pub fn fewer<M: Machine>(f: &MFunc<M>, p: &Plan, out: &mut Coloring, links: &Gro
             again[i as usize] = true;
             links.at(i).iter().for_each(|(j, _)| again[*j as usize] = true);
         }
-        wishing = wishes(p, &t.out.reg, links, &again);
+        wishing = wishes(p, &t.out.reg, links, (fixed, &t.fixed_of), &again);
     }
     t.left = LINKS * chains.len() * EFFORT;
     chains.into_iter().for_each(|(i, x, d)| t.go_on(i, x, d));
@@ -115,10 +116,11 @@ fn meet(p: &Plan, i: u32, j: u32) -> bool {
     x.start < y.end && y.start < x.end
 }
 
-fn wishes(p: &Plan, reg: &[u8], links: &Groups<(u32, f32)>, among: &[bool]) -> Vec<(u32, u32)> {
+fn wishes(p: &Plan, reg: &[u8], links: &Groups<(u32, f32)>, (fixed, fixed_of): (&[FixedUse], &Groups<u32>), among: &[bool]) -> Vec<(u32, u32)> {
     let apart = |i: u32| -> f32 {
         let r = reg[i as usize];
-        links.at(i).iter().filter(|(j, _)| reg[*j as usize] != r && reg[*j as usize] < UNSET && !meet(p, i, *j)).map(|x| x.1).sum()
+        let of_links: f32 = links.at(i).iter().filter(|(j, _)| reg[*j as usize] != r && reg[*j as usize] < UNSET && !meet(p, i, *j)).map(|x| x.1).sum();
+        of_links + fixed_of.at(i).iter().map(|k| &fixed[*k as usize]).filter(|x| x.reg != r).map(|x| x.weight).sum::<f32>()
     };
     let some = (0..p.frags.len() as u32).filter(|i| among[*i as usize] && reg[*i as usize] < UNSET);
     let mut all: Vec<(u32, u32)> = some.map(|i| (apart(i), i)).filter(|x| x.0 > 0.0).map(|(w, i)| (!w.to_bits(), i)).collect();
@@ -234,6 +236,9 @@ impl<M: Machine> Turner<'_, M> {
             for x in self.fixed_of.at(t.frag).iter().map(|k| &self.fixed[*k as usize]) {
                 gain += if x.reg == to { x.weight } else if x.reg == from { -x.weight } else { 0.0 };
             }
+            if self.f.kept().has(Reg(to)) && !self.out.used.has(Reg(to)) && !self.f.arrives_in(self.frag(t.frag).v, Reg(to)) {
+                gain -= TO_SAVE;
+            }
             self.out.reg[t.frag as usize] = to;
             self.turned[t.frag as usize] = true;
         }
@@ -253,6 +258,12 @@ impl<M: Machine> Turner<'_, M> {
                     Some(x) => x.0 += w,
                     None => wanted.push((w, r)),
                 }
+            }
+        }
+        for x in self.fixed_of.at(i).iter().map(|k| &self.fixed[*k as usize]).filter(|x| x.reg != self.out.reg[i as usize]) {
+            match wanted.iter_mut().find(|y| y.1 == x.reg) {
+                Some(y) => y.0 += x.weight,
+                None => wanted.push((x.weight, x.reg)),
             }
         }
         wanted.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -277,7 +288,7 @@ impl<M: Machine> Turner<'_, M> {
                 break;
             }
             self.left = self.left.saturating_sub(2 * pulled.len());
-            let (mut strongest, mut kept): (Option<(usize, f32)>, usize) = (None, 0);
+            let (mut strongest, mut kept, mut hope): (Option<(usize, f32)>, usize, f32) = (None, 0, 0.0);
             pulled.retain(|&(w, j, from)| {
                 let stays = !self.turned[j as usize] && self.reg(j) == from;
                 if stays {
@@ -285,9 +296,13 @@ impl<M: Machine> Turner<'_, M> {
                         strongest = Some((kept, w));
                     }
                     kept += 1;
+                    hope += w;
                 }
                 stays
             });
+            if gain + hope <= best.0 {
+                break;
+            }
             next = strongest.map(|s| pulled.remove(s.0)).filter(|x| self.movable(x.1)).map(|x| x.1);
         }
         for t in &trail {
