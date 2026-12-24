@@ -401,6 +401,106 @@ fn dgrep_answers_as_recorded() {
     answers_as_recorded("dgrep");
 }
 
+#[cfg(unix)]
+const PACKS: &str = r#"use std.gzip.{gunzip, gzip}
+
+fn main(args: [str])
+    needs Fs, Out, Alloc
+    fails IoError
+{
+    for path in args.iter().skip(1) {
+        let text = read(path)?
+        for level in 0..10u32 {
+            Fs.save("{path}.{level}.gz", gzip(text, level))?
+            if level == 0 { continue }
+            let back = gunzip(read("{path}.{level}.z")?) catch { _ => panic("{path} {level} is not read") }
+            if back != text { panic("{path} {level}") }
+        }
+    }
+}
+
+fn read(path: str) -> Vec<u8>
+    needs Fs, Alloc
+    fails IoError
+{
+    let file = Fs.open(path)?
+    defer Fs.close(move file)
+    Fs.read_bytes(file)?
+}
+"#;
+
+#[cfg(unix)]
+#[test]
+fn gzip_of_every_level_is_read_by_another_program_and_the_other_way() {
+    let place = scratch().join("gzip");
+    std::fs::create_dir_all(&place).unwrap();
+    let source = place.join("packs.dream");
+    std::fs::write(&source, PACKS).unwrap();
+    let words = std::fs::read(repository().join("std/deflate.dream")).unwrap();
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = |most: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 20) as usize % most
+    };
+    let files: Vec<PathBuf> = (0..40)
+        .map(|i| {
+            let mut text = Vec::new();
+            for _ in 0..i % 8 {
+                let n = 1 << next(17);
+                let end = text.len() + n + next(n);
+                match next(6) {
+                    0 => text.resize_with(end, || next(256) as u8),
+                    1 => text.resize(end, next(256) as u8),
+                    2 => text.resize_with(end, || b"acgt"[next(4)]),
+                    3 => text.resize_with(end, || (next(16) * next(17)) as u8),
+                    4 if !text.is_empty() => {
+                        let back = 1 + next(text.len().min(33_000));
+                        while text.len() < end {
+                            text.push(text[text.len() - back]);
+                        }
+                    }
+                    _ => {
+                        let from = next(words.len());
+                        text.extend(words[from..].iter().take(end - text.len()));
+                    }
+                }
+            }
+            let file = place.join(format!("text{i}"));
+            std::fs::write(&file, text).unwrap();
+            file
+        })
+        .collect();
+    let named = |file: &Path, end: String| PathBuf::from(format!("{}.{end}", file.display()));
+    par_for(files.len(), 1, |i| {
+        for level in 1..10 {
+            let o = Command::new("gzip").arg(format!("-{level}")).arg("-c").arg(&files[i]).output().unwrap();
+            assert!(o.status.success());
+            std::fs::write(named(&files[i], format!("{level}.z")), o.stdout).unwrap();
+        }
+    });
+    let modes = modes(&["--release --cpu=native", "--release", "--debug"]);
+    par_for(modes.len(), 1, |m| {
+        let program = place.join(format!("packs{m}"));
+        let mut args = vec!["build"];
+        args.extend(modes[m].split(' '));
+        args.extend([source.to_str().unwrap(), "-o", program.to_str().unwrap()]);
+        dream(&args);
+    });
+    for m in 0..modes.len() {
+        let o = Command::new(place.join(format!("packs{m}"))).args(&files).output().unwrap();
+        assert!(o.status.success(), "{}: {}", modes[m], String::from_utf8_lossy(&o.stderr));
+        par_for(files.len(), 1, |i| {
+            for level in 0..10 {
+                let packed = named(&files[i], format!("{level}.gz"));
+                let o = Command::new("gzip").arg("-dc").stdin(std::fs::File::open(&packed).unwrap()).output().unwrap();
+                assert!(o.status.success() && o.stdout == std::fs::read(&files[i]).unwrap(), "{} {}", modes[m], packed.display());
+            }
+        });
+    }
+}
+
 #[test]
 fn dgrep_shares_a_large_file_among_threads() {
     let place = scratch();

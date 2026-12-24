@@ -851,19 +851,19 @@ impl Inflater {
     }
 }
 
-pub fn gzip(data: [u8]) -> Vec<u8>
+pub fn gzip(data: [u8], level: u32 = 6) -> Vec<u8>
     needs Alloc
 {
     var out: Vec<u8> = []
-    gzip_into(data, mut out)
+    gzip_into(data, mut out, level)
     out
 }
 
-pub fn gzip_into(data: [u8], mut into: Vec<u8>)
+pub fn gzip_into(data: [u8], mut into: Vec<u8>, level: u32 = 6)
     needs Alloc
 {
     into.extend([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255])
-    deflate_into(data, mut into)
+    deflate_into(data, mut into, level)
     for word in [crc32_more(0, data), data.len as u32] {
         for i in 0..4u32 { into.push((word >> i * 8) as u8) }
     }
