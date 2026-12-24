@@ -248,7 +248,7 @@ impl Memory<'_> {
             let known = &mut self.locs[l as usize];
             known.loaded |= load;
             known.header &= load && mem.has(Mem::HEADER);
-            if known.ty == Type::B1 {
+            if known.ty.scalar() == Type::B1 && ty.scalar() != Type::B1 {
                 known.ty = ty;
             }
             known.place.widen(&place);

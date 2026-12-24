@@ -374,7 +374,7 @@ impl Promoter<'_> {
                 v.3 = if v.3 != 0 && v.3 != part || (a.lo - lo) % a.ty.bytes() != 0 || a.ty.scalar() == Type::B1 { u32::MAX } else { part };
             } else if v.1 == 0 {
                 (v.0, v.1) = (a.ty, 1);
-            } else if v.0 == Type::B1 && a.ty == Type::I8 {
+            } else if v.0.scalar() == Type::B1 && a.ty.scalar() != Type::B1 {
                 v.0 = a.ty;
             }
         }

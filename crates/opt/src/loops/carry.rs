@@ -101,7 +101,7 @@ fn carried(s: &mut Scev, alias: &Alias, l: LoopId, shape: &LoopShape) -> Vec<Car
     let mut out: Vec<Carried> = vec![];
     let mut params = 0;
     for load in touches.iter().filter(|t| !t.write) {
-        let Some((ty, ..)) = load.whole.filter(|w| w.0 != Type::B1 && !w.3.has(Mem::NONTEMPORAL)) else { continue };
+        let Some((ty, ..)) = load.whole.filter(|w| w.0.scalar() != Type::B1 && !w.3.has(Mem::NONTEMPORAL)) else { continue };
         let Some((start, step)) = load.loc.addr.split_iter(l) else { continue };
         let Some(step) = step.as_const().filter(|k| *k != 0) else { continue };
         let size = ty.bytes() as i64;
