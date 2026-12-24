@@ -12,7 +12,7 @@ use std.memory.{lasting, lent, ready}
 use std.orders
 use std.port
 use std.port.Operation
-use std.ptr.place_until_called
+use std.ptr.{offset_of, place_until_called}
 use std.ring.{FOREVER, OPEN, READ, Request, WRITE, WRITE_PARTS}
 use std.rt.{cpu_count, map_memory, refuse, unmap_memory}
 use std.sync.{Atomic, end_turn, futex_wait, futex_wake, take_turn}
@@ -91,6 +91,7 @@ const LONGEST_TICK: u64 = 5_000_000
 const SURELY_FITS: usize = 4096
 
 const ANY_CORE: u32 = u32.MAX
+const ONE_CORE: str = "a program for WebAssembly has one core for its tasks: use `TaskIo`"
 
 const RUNNING: u32 = 0
 const PARKED: u32 = 1
@@ -113,7 +114,6 @@ const ENDED: u32 = sys.FINISHED
 const NEVER_BLOCKS: u32 = 16
 const ONE_EDGE: u32 = 256
 
-@ordered
 struct Mover {
     fiber: Fiber
     rank: u64
@@ -3428,7 +3428,7 @@ impl Cores {
             panic("tasks of one `Io` handler cannot be used while another one is running")
         }
         if on_wasm() {
-            refuse("a program for WebAssembly has one core for its tasks: use `TaskIo`")
+            refuse(ONE_CORE)
         }
         if !on_cores() { panic("only programs that name `std.cores` can move tasks") }
         let at = map_memory(FLOOR_BYTES + 2 * MOST_CORES * 128)
@@ -3630,6 +3630,7 @@ struct Model {
 }
 
 fn model(count: usize, tasks: usize) -> Model {
+    if on_wasm() { refuse(ONE_CORE) }
     let at = map_memory(FLOOR_BYTES + 2 * MOST_CORES * 128)
     let f = floor_at(at)
     f.store(Floor {
@@ -3730,6 +3731,11 @@ test "all orders of a task that is woken while it lies down" {
         expect (kept.load() == m.task(0)) != (take_own(m.worker(0), f, 0) == m.task(0))
         m.close(1)
     })
+}
+
+test "a task lies where its fiber does" {
+    if on_wasm() { refuse(ONE_CORE) }
+    expect offset_of<Mover, Fiber>(|m| addr_of(m.place().fiber)) == 0
 }
 
 test "a task that prefers a core is laid down there, wherever it ran and whoever calls it" {

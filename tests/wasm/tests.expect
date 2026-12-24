@@ -1,5 +1,6 @@
 wasi examples/actors/main.dream: tasks that move between cores
 wasi examples/web/stars.dream: a graphics card
+wasi packages/actor/src/actor/desk.dream: tasks that move between cores
 wasi packages/actor/src/actor/mail.dream: tasks that move between cores
 wasi packages/systemlog/src/systemlog.dream: it asks the system for something WebAssembly has no way to do
 wasi packages/terminal/src/terminal.dream: it asks the system for something WebAssembly has no way to do
@@ -19,7 +20,7 @@ wasi packages/ui/src/ui/xkbmap.dream: it asks the system for something WebAssemb
 wasi packages/walk/src/walk.dream: a program for WebAssembly has one thread: use tasks; it asks the system for something WebAssembly has no way to do
 wasi packages/watch/src/watch.dream: it asks the system for something WebAssembly has no way to do
 wasi std/cells.dream: a program for WebAssembly has one thread: use tasks
-wasi std/cores.dream: a program for WebAssembly has one thread: use tasks
+wasi std/cores.dream: a program for WebAssembly has one core for its tasks: use `TaskIo`
 wasi std/crew.dream: a program for WebAssembly has no threads that help; a program for WebAssembly has one thread: use tasks
 wasi std/desktop.dream: it asks the system for something WebAssembly has no way to do
 wasi std/lock.dream: a program for WebAssembly has one thread: use tasks
@@ -56,6 +57,7 @@ wasi tests/std/net_of_systems.dream: it asks the system for something WebAssembl
 wasi tests/std/system_files.dream: it asks the system for something WebAssembly has no way to do
 wasi tests/std/threads_and_locks.dream: a program for WebAssembly has one thread: use tasks
 web examples/actors/main.dream: tasks that move between cores
+web packages/actor/src/actor/desk.dream: tasks that move between cores
 web packages/actor/src/actor/mail.dream: tasks that move between cores
 web packages/systemlog/src/systemlog.dream: it asks the system for something WebAssembly has no way to do
 web packages/terminal/src/terminal.dream: it asks the system for something WebAssembly has no way to do
@@ -76,7 +78,7 @@ web packages/walk/src/walk.dream: a program for WebAssembly has one thread: use 
 web packages/watch/src/watch.dream: it asks the system for something WebAssembly has no way to do
 web std/cards.dream: it asks the system for something WebAssembly has no way to do
 web std/cells.dream: a program for WebAssembly has one thread: use tasks
-web std/cores.dream: a program for WebAssembly has one thread: use tasks
+web std/cores.dream: a program for WebAssembly has one core for its tasks: use `TaskIo`
 web std/crew.dream: a program for WebAssembly has no threads that help; a program for WebAssembly has one thread: use tasks
 web std/desktop.dream: it asks the system for something WebAssembly has no way to do
 web std/json.dream: it needs `Fs`: a page has no files
