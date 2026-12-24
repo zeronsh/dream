@@ -1092,8 +1092,8 @@ fn converse_on_streams(
     needs Net, Io, Alloc, Clock, Err
     fails IoError, HttpError, Cancelled
 {
-    var from = Intake { bytes: Vec.with_capacity(INTAKE) }
-    from.bytes.resize(INTAKE, 0)
+    var from = Intake { bytes: Vec.with_capacity(max(INTAKE, early.len)) }
+    from.bytes.resize(max(INTAKE, early.len), 0)
     from.bytes[..early.len].copy_from(early)
     from.end = early.len
     let is_known = Io.within(settings.head_time, || {
@@ -1246,12 +1246,13 @@ fn exchange(
     var gathered = Block.new(0)
     defer gathered.free()
     var gathered_len = 0usize
+    var is_first = true
     loop {
         head.begin(Request)
         var began: Option<u64> = None
         loop {
             let whole = try head.read(input[start..end], settings.limits)
-            if whole is Err(e) && e.status == 505 && settings.http2 && reply.filled == 0 {
+            if whole is Err(e) && e.status == 505 && settings.http2 && is_first {
                 let early = input[start..end]
                 if early.starts_with(b"PRI ") {
                     converse_on_streams(reply.socket, reply.guest, early, settings, handler)?
@@ -1309,6 +1310,7 @@ fn exchange(
                 }
             }
         }
+        is_first = false
         let head_end = start + head.at
         reply.begin(head, input[start..].starts_with(b"HEAD "))
         reply.has_more = end > head_end
