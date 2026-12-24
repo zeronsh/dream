@@ -48,6 +48,8 @@ pub const WRITE_READY: u32 = sys.WRITABLE
 const REGISTERED: u32 = 4
 const ENDED: u32 = sys.FINISHED
 const NEVER_BLOCKS: u32 = 16
+const ROOM: u32 = 4
+const ROOM_OR_END: isize = 0x1c
 pub const COMES_IN_PIECES: u32 = sys.COMES_IN_PIECES
 pub const COMES_WHOLE: u32 = 64
 const LONGEST_STREAK: u32 = 32
@@ -2176,7 +2178,22 @@ fn on_ring(l: ptr<Loop>, request: Request) -> isize
 fn wait_on_ring(l: ptr<Loop>, fd: i32, writing: bool) -> isize
     requires lasting(l, 1)
 {
-    min(complete(l, Request { code: POLL, fd, flags: if writing { 4 } else { 1 } }).0, 0)
+    let seen = complete(l, Request { code: POLL, fd, flags: if writing { ROOM } else { 1 } }).0
+    if writing && seen > 0 && seen & ROOM_OR_END == 0 { return await_room(l, fd) }
+    min(seen, 0)
+}
+
+@cold
+@noinline
+fn await_room(l: ptr<Loop>, fd: i32) -> isize
+    requires lasting(l, 1)
+{
+    let events = sys.create_events()
+    if events < 0 { return events }
+    defer sys.close(events as usize)
+    let result = sys.watch_sides(events as usize, fd as usize, ROOM)
+    if result < 0 { return result }
+    min(complete(l, Request { code: POLL, fd: events as i32, flags: 1 }).0, 0)
 }
 
 fn complete(l: ptr<Loop>, request: Request, after: Option<Request> = None) -> (isize, isize)

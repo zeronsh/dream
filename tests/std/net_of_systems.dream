@@ -440,3 +440,24 @@ test "a write that waits for a peer that has finished ends at its deadline" {
         }
     }
 }
+
+test "a file for a peer that has ended its side and reads nothing waits quietly" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    provide Fs = OsFs {}
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    let bytes: Vec<u8> = [1; 8_000_000]
+    Fs.write_all(file, bytes)?
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let far = Net.connect(Net.listens_at(listener)?)?
+    defer Net.close(move far)
+    let near = Net.accept(listener)?
+    defer Net.close(move near)
+    Net.finish(far)?
+    let before = Proc.usage()
+    expect Io.within(millis(200), || Net.send_file(near, file, 0, 8_000_000)?)? is None
+    let after = Proc.usage()
+    expect after.user + after.system - before.user - before.system < millis(100)
+}
