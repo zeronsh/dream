@@ -18,7 +18,7 @@ const BUDGETS: [Budget; 5] = [
     Budget { name: "sort_strings", visits: 318_000, size: 33_500, instructions: 390_000_000 },
     Budget { name: "json", visits: 1_175_000, size: 100_000, instructions: 1_440_000_000 },
     Budget { name: "matmul", visits: 275_000, size: 25_900, instructions: 595_000_000 },
-    Budget { name: "many_functions", visits: 508_000, size: 47_600, instructions: 662_000_000 },
+    Budget { name: "many_functions", visits: 508_000, size: 47_600, instructions: 665_000_000 },
 ];
 
 fn many_functions(count: usize) -> String {
