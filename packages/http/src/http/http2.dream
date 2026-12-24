@@ -59,7 +59,7 @@ const MOST_WAITING: usize = 1 << 17
 const MOST_CONTINUATIONS: u32 = 32
 const MOST_RESETS: u32 = 200
 const MOST_IDLE: u32 = 10_000
-const REMEMBERED: usize = 32
+const REMEMBERED: usize = 128
 const MOST_ASKED: usize = 256
 const LAST_ID: u32 = 0x7fff_fffd
 
@@ -447,7 +447,9 @@ impl Line {
         if self.given < 0 { fail Fault { code: WRONG_FLOW } }
         let Some(at) = self.place_of(id) else {
             self.give_back(body.len)
-            return self.refuse(id, STREAM_ENDED)?
+            if !self.own_resets.contains(id) { return self.refuse(id, STREAM_ENDED)? }
+            if part.len == 0 { self.count_idle()? }
+            return Nothing
         }
         let stream = mut self.on[at]
         if stream.cut {
