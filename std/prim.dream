@@ -636,13 +636,13 @@ impl Ord for f32 {
     @internal
     fn larger(a: f32, b: f32) -> f32 {
         if on_card() { return card_call<(f32, f32), f32>("gpu.max", (a, b)) }
-        if a > b { a } else { b }
+        if a < b { b } else { a }
     }
     @inline
     @internal
     fn smaller(a: f32, b: f32) -> f32 {
         if on_card() { return card_call<(f32, f32), f32>("gpu.min", (a, b)) }
-        if a < b { a } else { b }
+        if b < a { b } else { a }
     }
 }
 
@@ -695,16 +695,6 @@ impl Ord for f64 {
     fn gt(self, other: f64) -> bool { self > other }
     @inline
     fn ge(self, other: f64) -> bool { self >= other }
-    @inline
-    @internal
-    fn larger(a: f64, b: f64) -> f64 {
-        if a > b { a } else { b }
-    }
-    @inline
-    @internal
-    fn smaller(a: f64, b: f64) -> f64 {
-        if a < b { a } else { b }
-    }
 }
 
 impl Add for f64 { @inline fn add(self, other: f64) -> f64 { self + other } }

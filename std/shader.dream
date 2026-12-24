@@ -70,7 +70,7 @@ pub fn mine<T>(room: Room<T>, index: u32) -> mut T from room {
 @internal
 @inline
 pub fn my_share<T>(room: Room<T>, index: u32, len: u32) -> mut [T] from room {
-    mut_slice_from_raw(room.first.add(index as usize * len as usize), len as usize)
+    mut_slice_from_raw(room.first.add(index as usize *% len as usize), len as usize)
 }
 
 @internal

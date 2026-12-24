@@ -196,3 +196,34 @@ b0:
 ",
     );
 }
+
+#[test]
+fn a_long_search_that_ends_early_stays_a_loop() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 42
+  v4 = iconst.i64 114
+  jump b1(v1)
+b1(v14: i64):
+  v15 = addr v0 + v14 * 1 + 0
+  v16 = load.i8 v15 + 2 align 1
+  v17 = iconst.i8 201
+  v18 = cmp.eq v16, v17
+  br v18, b4(v14), b2
+b2:
+  v19 = iconst.i8 203
+  v20 = cmp.eq v16, v19
+  br v20, b4(v4), b3
+b3:
+  v21 = add v14, v2
+  v22 = cmp.ult v21, v3
+  br v22, b1(v21), b4(v2)
+b4(v23: i64):
+  ret v23
+}
+",
+    );
+}
