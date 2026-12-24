@@ -274,6 +274,9 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
     if o.command == Command::Fix && refresh_asked().1.is_none() {
         fix::apply(&home)?;
     }
+    if matches!(result, Ok(Built::Apart)) {
+        return space::again();
+    }
     diagnostics::release();
     if o.time {
         eprint!("{}", timings.table());
@@ -297,8 +300,7 @@ pub fn compile(o: &Options, merged: Option<Merged>) -> Result<ExitCode, String> 
             debugger::run(o, &program.path)
         }
         (Built::Counted(status), _) => Ok(status),
-        (Built::Apart, _) => space::again(),
-        (Built::Nothing, _) => Ok(ExitCode::from(if diagnostics::found_internal_error() { EXIT_INTERNAL } else { EXIT_FAILURE })),
+        (Built::Nothing | Built::Apart, _) => Ok(ExitCode::from(if diagnostics::found_internal_error() { EXIT_INTERNAL } else { EXIT_FAILURE })),
         _ => Ok(ExitCode::SUCCESS),
     }
 }

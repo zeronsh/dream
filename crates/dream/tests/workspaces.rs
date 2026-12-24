@@ -206,6 +206,13 @@ fn members_that_would_disturb_each_other_are_worked_on_alone() {
     p.write("apps/desk/main.dream", &DESK.replace("half(8)", "half(6)"));
     p.succeeds("", &["build", "."]);
     assert_eq!((p.runs("shop"), p.runs("desk")), ("shop 3\n".into(), "desk 3 two\n".into()));
+    p.write("apps/desk/main.dream", &shows("desk {self.n}"));
+    p.write("apps/third/main.dream", "fn main( {}\n");
+    std::fs::remove_dir_all(p.folder.join(".dream")).unwrap();
+    for _ in 0..2 {
+        let text = p.fails("", &["check", "."], &["apps/third/main.dream:1:"]);
+        assert_eq!(text.matches("1 error").count(), 1, "{text}");
+    }
 }
 
 #[test]
