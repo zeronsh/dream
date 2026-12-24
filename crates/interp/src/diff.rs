@@ -2,7 +2,7 @@ use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate};
 use crate::{corners, edges, kernels, lawful};
 use crate::machine::{Event, Host, Machine, NoHost};
-use crate::memory::HostMem;
+use crate::memory::{HostMem, INPUT_BASE, Kind};
 use crate::mutate::mutate;
 use crate::narrow::narrowed;
 use crate::reduce::reduce;
@@ -40,16 +40,21 @@ impl Host for NoCalls {
 }
 
 pub fn run(m: &Module, f: FuncId, mem: &[u8], limits: Limits) -> Run {
-    run_after(m, f, mem, limits, [0, 0])
+    run_with(m, f, mem, limits, false)
 }
-fn run_after(m: &Module, f: FuncId, mem: &[u8], limits: Limits, others: [u32; 2]) -> Run {
+fn run_with(m: &Module, f: FuncId, mem: &[u8], limits: Limits, input_is_last: bool) -> Run {
     let mut k = match Machine::with(m, limits, Box::new(NoCalls)) {
         Ok(k) => k,
         Err(_) => return Run { outcome: Outcome::OutOfMemory, mem: vec![], undef: vec![], trace: vec![], at: String::new(), steps: 0, loaded_undefined: false, split_nan: false },
     };
-    k.mem.leave_out(others[0]);
-    let p = k.buffer(mem, MEM_ALIGN).unwrap();
-    k.mem.leave_out(others[1]);
+    let p = if input_is_last {
+        k.mem.leave_out(1_000_003);
+        let p = k.mem.allocate_as(INPUT_BASE - 1, Kind::Host, mem.len() as u64, MEM_ALIGN.trailing_zeros() as u8, true).unwrap();
+        k.mem.poke(p.w[0], mem).unwrap();
+        p
+    } else {
+        k.buffer(mem, MEM_ALIGN).unwrap()
+    };
     let (outcome, at) = k.call_located(f, &[p]);
     let (mem, undef) = k.read(p, mem.len() as u64).unwrap();
     Run { outcome, mem, undef, trace: std::mem::take(&mut k.trace), at, steps: limits.fuel - k.fuel, loaded_undefined: k.mem.loaded_undefined, split_nan: k.mem.split_nan }
@@ -271,7 +276,7 @@ impl Source {
                     }
                 }
             }
-            let moved = run_after(&m, c.entry, &c.mem, FUZZ_LIMITS, [1_000_003, 77]);
+            let moved = run_with(&m, c.entry, &c.mem, FUZZ_LIMITS, true);
             if moved.outcome != r.outcome || moved.mem != r.mem {
                 return Err("the result depends on where the memory lies".into());
             }
