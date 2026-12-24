@@ -1,0 +1,50 @@
+service Keep {
+    fn note(v: i64)
+}
+
+struct Kept {
+    text: mut String
+}
+
+impl Keep for Kept {
+    fn note(mut self, v: i64)
+        needs Alloc
+    {
+        self.text.push_str("noted a rather long line of text, ")
+        self.text.push_str("{v}; ")
+    }
+}
+
+service Named {
+    fn name() -> i64
+}
+
+struct Next {
+    name: String
+}
+
+impl Named for Next {
+    fn name(mut self) -> i64
+        needs Keep, Alloc
+    {
+        self.name.push_str(" and more that lies in the inner arena")
+        Keep.note(self.name.len as i64)
+        self.name.len as i64
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var text: String = "t".to_string()
+    for i in 0..3 {
+        provide Keep = Kept { text: mut text }
+        {
+            provide Alloc = Arena {}
+            provide Named = Next { name: "a{i}".to_string() }
+            Out.println("{Named.name()} {Named.name()}")
+        }
+        Keep.note(i)
+    }
+    Out.println("{text}")
+}

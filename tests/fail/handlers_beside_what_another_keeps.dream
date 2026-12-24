@@ -1,0 +1,76 @@
+service Keep {
+    fn put(move v: String)
+}
+
+struct Kept {
+    all: mut Vec<String>
+}
+
+impl Keep for Kept {
+    fn put(mut self, move v: String)
+        needs Alloc
+    {
+        self.all.push(move v)
+    }
+}
+
+service Named {
+    fn name() -> i64
+}
+
+struct Next {
+    name: String
+}
+
+impl Named for Next {
+    fn name(mut self) -> i64
+        needs Keep, Alloc
+    {
+        Keep.put(self.name.clone())
+        4
+    }
+}
+
+struct Own {
+    text: mut String
+}
+
+impl Named for Own {
+    fn name(mut self) -> i64
+        needs Alloc
+    {
+        self.text.push_str("more")
+        5
+    }
+}
+
+fn through_another()
+    needs Out, Alloc
+{
+    var all: Vec<String> = []
+    provide Keep = Kept { all: mut all }
+    {
+        provide Alloc = Arena {}
+        provide Named = Next { name: "a".to_string() }
+        Out.println("{Named.name()}")
+    }
+}
+
+fn itself()
+    needs Out, Alloc
+{
+    var text = "text".to_string()
+    {
+        provide Alloc = Arena {}
+        provide Named = Own { text: mut text }
+        Out.println("{Named.name()}")
+    }
+    Out.println("{text}")
+}
+
+fn main()
+    needs Out, Alloc
+{
+    through_another()
+    itself()
+}

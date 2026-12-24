@@ -1,0 +1,35 @@
+error[E0519]: the handler of `Keep` may keep memory from here, but it was provided under another `Alloc`
+  --> tests/fail/handlers_beside_what_another_keeps.dream:54:25
+   |
+51 |     provide Keep = Kept { all: mut all }
+   |                    --------------------- the handler is provided here
+52 |     {
+53 |         provide Alloc = Arena {}
+   |                         -------- the current `Alloc`
+54 |         provide Named = Next { name: "a".to_string() }
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = what is moved into a method of `Keep` belongs to its handler, which grows and frees it with its own `Alloc`: call this under that one, or go on with a copy
+
+error[E0519]: this handler of `Named` would grow or free its memory with the current `Alloc`, but it is from the `Alloc` around the current one
+  --> tests/fail/handlers_beside_what_another_keeps.dream:65:25
+   |
+64 |         provide Alloc = Arena {}
+   |                         -------- the current `Alloc`
+65 |         provide Named = Own { text: mut text }
+   |                         ^^^^^^^^^^^^^^^^^^^^^^
+   = an `Alloc` can only grow or free what it handed out: create the handler's value next to its `provide`, under the same `Alloc`
+
+error[E0502]: `text` points into memory that no longer exists
+  --> tests/fail/handlers_beside_what_another_keeps.dream:68:19
+   |
+64 |         provide Alloc = Arena {}
+   |                         -------- the memory belongs to this `provide` block
+65 |         provide Named = Own { text: mut text }
+66 |         Out.println("{Named.name()}")
+   |         ----------------------------- `the block's memory` ends with this block
+67 |     }
+68 |     Out.println("{text}")
+   |                   ^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+3 errors; `dream explain E0519` tells more

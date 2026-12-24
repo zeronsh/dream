@@ -664,6 +664,7 @@ impl<'a> Checker<'a> {
             StmtKind::Ghost(e) => self.ghost(e),
             StmtKind::Provide { service, handler, value } => {
                 let mut val = self.expr(value);
+                let given = val;
                 for used in self.captured_services(service, self.ty(value)) {
                     self.use_service(used, self.span(value));
                     let seen = self.service_views(used);
@@ -674,7 +675,7 @@ impl<'a> Checker<'a> {
                 self.check_starts_in_handler(service, self.ty(value), self.span(value));
                 self.check_provided_sharing(service, value, val);
                 if self.diags.len() == known {
-                    self.check_provided_memory(service, value, val);
+                    self.check_provided_memory(service, value, given);
                     self.check_provided_storage(service, value, val.home);
                 }
                 self.store_in_places_provided(value, val);
