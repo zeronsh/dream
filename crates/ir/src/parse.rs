@@ -345,6 +345,8 @@ impl P {
                 a.inline = Inline::Never
             } else if self.eat_id("pure") {
                 a.pure_ = true
+            } else if self.eat_id("insists") {
+                a.insists = true
             } else if self.eat_id("cold") {
                 a.cold = true
             } else if self.eat_id("task") {

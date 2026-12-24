@@ -534,6 +534,7 @@ pub struct AliasClass {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FuncAttrs {
     pub inline: Inline,
+    pub insists: bool,
     pub pure_: bool,
     pub cold: bool,
     pub task_entry: bool,

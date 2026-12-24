@@ -262,6 +262,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
                     InlineHint::Always => Inline::Always,
                     InlineHint::Never => Inline::Never,
                 },
+                insists: sig.inline == InlineHint::Always && !cx.comes_with_the_compiler(k.def),
                 cold: sig.cold,
                 newer: sig.newer,
                 scalar: sig.scalar,

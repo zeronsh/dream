@@ -1077,6 +1077,9 @@ impl<'a> Cx<'a> {
         let is_library = self.opts.target.form == Form::Library;
         self.p.of_c().filter_map(move |(d, _)| Some((d, self.p.shown_place(d).filter(|_| is_library)?)))
     }
+    pub fn comes_with_the_compiler(&self, d: DefId) -> bool {
+        self.p.is_std(d) || self.sources.packages.member_of(&self.p.path(self.p.module_of(d))).is_some_and(|m| m.is_vouched_for)
+    }
     pub fn name_of(&self, k: &InstKey) -> String {
         let mut s = if k.def.is_some() { self.p.path(k.def) } else { String::new() };
         let n = if k.def.is_some() { self.generic_count(k.def) } else { 0 };

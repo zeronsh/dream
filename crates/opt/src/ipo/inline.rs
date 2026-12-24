@@ -222,14 +222,18 @@ fn worthwhile(f: &Function, cx: &crate::pm::ModCx, g: FuncId, cost: &Cost, args:
         return true;
     }
     let copies = copies_of(cx, g);
-    if cx.opts.small || f.attrs.is_small() {
+    let is_small = cx.opts.small || f.attrs.is_small();
+    if is_small {
         let is_only_site = copies == 1 && cost.slot_bytes <= MAX_SLOT_BYTES && !at.full;
         let saved = if takes_one_way { cost.size as i64 / copies.max(1) } else { 0 };
-        return size <= if is_only_site { ONLY_SITE } else { CALL_IF_SMALL + saved };
+        let is_small_enough = size <= if is_only_site { ONLY_SITE } else { CALL_IF_SMALL + saved };
+        if is_small_enough || !attrs.insists || f.attrs.cold {
+            return is_small_enough;
+        }
     }
     let grows = size.saturating_mul(copies - 1);
     if attrs.inline == Inline::Always {
-        return size <= if at.cold { AS_A_CALL } else if grows > MANY_COPIES && !at.hands_on { most } else { i64::MAX };
+        return size <= if at.cold { AS_A_CALL } else if grows > MANY_COPIES && (is_small || !at.hands_on) { most } else { i64::MAX };
     }
     if at.cold || attrs.cold || at.full || cost.slot_bytes > MAX_SLOT_BYTES {
         return false;

@@ -2009,6 +2009,7 @@ impl Gen<'_> {
         let own_stack = self.f.attrs.own_stack;
         self.f.attrs = FuncAttrs {
             inline: if own_stack { Inline::Never } else { self.r.pick(&[Inline::Auto, Inline::Auto, Inline::Always, Inline::Never]) },
+            insists: self.r.chance(30),
             pure_: pure_ && self.r.chance(60),
             cold: self.r.chance(8),
             task_entry: false,
