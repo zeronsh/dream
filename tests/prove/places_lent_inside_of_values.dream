@@ -1,0 +1,49 @@
+fn in_a_tuple(turns: usize) {
+    var n = 1
+    for i in 0..turns {
+        var pair = (mut n, 3)
+        pair.0 = 5
+    }
+    assert n == 1
+}
+
+fn in_a_list(turns: usize) {
+    var n = 1
+    var m = 2
+    for i in 0..turns {
+        let all = [mut n, mut m]
+        all[1] = 5
+    }
+    assert m == 2
+}
+
+fn in_an_option(turns: usize) {
+    var n = 1
+    var i = 0
+    while i < turns {
+        var some = Some(mut n)
+        if some is Some(mut at) { at = 5 }
+        i += 1
+    }
+    assert n == 1
+}
+
+fn in_a_closure() {
+    var n = 1
+    let set = |to: i64| {
+        var pair = (mut n, 1)
+        pair.0 = to
+    }
+    set(4)
+    assert n == 1
+}
+
+fn beside_it(turns: usize) {
+    var n = 1
+    var m = 2
+    for i in 0..turns {
+        var pair = (mut n, 3)
+        pair.0 = 5
+    }
+    assert m == 2
+}
