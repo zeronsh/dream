@@ -1849,17 +1849,25 @@ fn from_file(bytes: [u8]) -> Vec<u64>
     needs Alloc
 {
     var words: Vec<u64> = []
-    let packed = bytes.len >= 8 &&
-        bytes.len % 8 == 0 &&
-        int_to_ptr<u64>(slice_ptr(bytes).address()).load() == MAGIC
-    if !packed { words.push(head_of_bytes(bytes.len)) }
+    words.push(head_of_bytes(bytes.len))
     for part in bytes.chunks(8) {
         var x = 0u64
         for (i, b) in part.iter().enumerate() { x |= b as u64 << (8 * i as u64) }
         words.push(x)
     }
-    if packed { words.remove(0) }
-    words
+    let packed =
+        bytes.len >= 8 && bytes.len % 8 == 0 && words[1] == MAGIC && ends_with_a_piece(words[2..])
+    if packed { words[2..].to_vec() } else { words }
+}
+
+fn ends_with_a_piece(words: [u64]) -> bool {
+    var at = 0usize
+    while at < words.len {
+        let size = words_of(words[at])
+        if size > words.len - at { return false }
+        at += size
+    }
+    true
 }
 
 fn save(folder: str, name: str, words: [u64])
@@ -2080,6 +2088,9 @@ fn run_cases(module: str, name: str, cases: usize, entered: Entered, shared: Sha
         }
         let bytes = Fs.load(path) else { return fail_test("  cannot read {path}\n") }
         let words = from_file(bytes)
+        if words.len > TAPE_WORDS - 16 {
+            return fail_test("  {path} is longer than a case of a test can be\n")
+        }
         addr_of(board.place().case).store(cases)
         show_cases(shared, true)
         thread_ptr().add(BOARD_WORD).store(board.address())
@@ -2296,5 +2307,20 @@ pub comptime fn fuzzed(test: Tokens) -> Code
                 checked($(values.join(",")))
             })
         }
+    }
+}
+
+test "a file whose pieces do not end where it ends is taken as bytes" {
+    let whole = [MAGIC, head_of_bytes(8), 65, 1, 0, 7]
+    let bytes = |words: [u64]| slice_from_raw(slice_ptr(words).cast<u8>(), words.len * 8)
+    expect from_file(bytes(whole)) == whole[1..]
+    expect from_file(bytes(whole[..1])).len == 0
+    for wrong in [
+        [MAGIC, head_of_bytes(1 << 40), 1, 2],
+        [MAGIC, head_of_bytes(17), 1, 2],
+        [MAGIC, head_of_bytes(0), 1, 0]
+    ] {
+        let words = from_file(bytes(wrong))
+        expect words[0] == head_of_bytes(32) && words[1..] == wrong
     }
 }
