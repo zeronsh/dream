@@ -655,7 +655,7 @@ pub comptime fn derive_pack(t: Type) -> Code {
         let tag = Code.ident(if t.variants.len <= 256 { "u8" } else { "u16" })
         let size = if t.variants.len <= 256 { 1 } else { 2 }
         return quote {
-            impl<$for g in t.generics { $(Code.ident(g)): Pack, }> Pack for $t {
+            impl Pack for $t {
                 fn pack(self, mut out: Packer)
                     needs Alloc
                 {
@@ -694,7 +694,7 @@ pub comptime fn derive_pack(t: Type) -> Code {
         }
     }
     quote {
-        impl<$for g in t.generics { $(Code.ident(g)): Pack, }> Pack for $t {
+        impl Pack for $t {
             fn pack(self, mut out: Packer)
                 needs Alloc
             {
@@ -831,6 +831,18 @@ test "one value has one form, and an error says where the value begins" {
     bytes[9] += 2
     expect try from_bytes<Time>(bytes) is Err(NoSuchValue { at: 0 })
     expect (try from_bytes<Vec<usize>>([1, 0, 0, 0, 0, 1, 0, 0, 0]) is Ok(_)) == (usize.BITS == 64)
+}
+
+@derive(Pack, Eq, Debug)
+struct Shelf<K: Hash + Eq, V, const N: usize> { items: Map<K, V>, more: Vec<Shelf<K, V, N>> }
+
+test "a type whose parameters have bounds or are numbers is packed" {
+    var items: Map<u8, bool> = Map.new()
+    items.insert(3, true)
+    let shelf: Shelf<u8, bool, 4> = Shelf { items: move items, more: [] }
+    expect to_bytes(shelf) == [1, 3, 1, 0]
+    let again: Shelf<u8, bool, 4> = from_bytes(to_bytes(shelf))?
+    expect again == shelf
 }
 
 test "a key that comes twice is an error" {
