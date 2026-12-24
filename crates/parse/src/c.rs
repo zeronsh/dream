@@ -7,6 +7,7 @@ const C: &str = "std.c";
 const LAST_ERRORS: [(&str, &str); 3] = [("Errno", "last_errno"), ("WinError", "last_win_error"), (THROWN, "last_thrown")];
 const THROWN: &str = "Thrown";
 const MORE: &str = "...";
+pub const OF_THE_PAGE: &str = "dream";
 const AT_HOME: [(&str, &str); 11] = [
     ("Eq", "std.traits"),
     ("BitOr", "std.traits"),
@@ -20,6 +21,10 @@ const AT_HOME: [(&str, &str); 11] = [
     ("change_member", C),
     ("empty_union", C),
 ];
+
+pub fn is_of_the_page(library: Symbol) -> bool {
+    library.as_str() == OF_THE_PAGE
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Library {
@@ -110,7 +115,7 @@ impl Parser<'_> {
     }
     pub(crate) fn foreign_block_or_fn(&mut self, s: Span) -> R<(Name, ItemKind)> {
         let word = self.bump().span();
-        self.ast.speaks_c = true;
+        self.ast.speaks_c |= !(self.at(Str) && is_of_the_page(self.tok().sym()));
         if self.at(KwFn) {
             return self.func(FnFlavor::Normal);
         }

@@ -21,6 +21,7 @@ use dream_base::{Diag, FileId, List, SourceFile, Span, Symbol, sym};
 use token::TokenKind::{self, *};
 
 pub use expr::binding_strength;
+pub use c::{OF_THE_PAGE, is_of_the_page};
 pub use item::is_of_c;
 
 pub fn parse_file(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {

@@ -285,7 +285,7 @@ fn changes_an_import(state: &State, shape: &Shape) -> bool {
 fn speaks_c(state: &State, texts: &Changed, shape: &Shape, first_piece: usize) -> bool {
     let Loaded { asts, sources, .. } = &*state.loaded;
     let is_of_c = |ast: usize, item: ItemId| match &asts[ast].items[item].kind {
-        ItemKind::Foreign { .. } => true,
+        ItemKind::Foreign { library, .. } => !dream_parse::is_of_the_page(*library),
         ItemKind::Use(tree) => dream_parse::is_of_c(&asts[ast].idents[tree.path]),
         _ => false,
     };

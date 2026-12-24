@@ -620,3 +620,23 @@ fn a_call_to_nowhere_says_where_it_went() {
         assert!(o.stdout == b"before\n" && said.contains("0000000000100000"), "{:?} {said}", o.status);
     });
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_names_functions_of_a_page_asks_for_no_library_of_c() {
+    const OF_THE_PAGE: &str = "@trusted\n\nforeign \"dream\"\n    needs ()\n{\n    fn page_says(what: i32) -> i32\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"no page\")\n}\n";
+    const OF_C: &str = "@trusted\n\nforeign \"c\"\n    needs ()\n{\n    fn abs(n: i32) -> i32\n}\n\nfn main()\n    needs Out\n{\n    Out.println(\"{abs(-4)}\")\n}\n";
+    par_map(MODES.len(), 1, |i| {
+        let dir = folder(&format!("page-{i}"), &repository().join("tests/foreign/library"));
+        for (name, text, said, asks) in [("page", OF_THE_PAGE, "no page\n", false), ("of_c", OF_C, "4\n", true)] {
+            let file = format!("{name}.dream");
+            std::fs::write(dir.join(&file), text).unwrap();
+            let mut args = vec!["build", "--accept-assume", &file, "-o", name];
+            args.extend(MODES[i]);
+            good(dream(&dir, &args), name);
+            assert_eq!(good(run(&format!("./{name}"), &[], &dir), name), said);
+            let bytes = std::fs::read(dir.join(name)).unwrap();
+            assert_eq!(bytes.windows(7).any(|w| w == b"libc.so"), asks, "{name}");
+        }
+    });
+}

@@ -3,7 +3,7 @@ use dream_thir::{Body, CFn, CKind, Callee, DefId, ExprId, ExprKind, FloatTy, FnT
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-pub const OWN_MODULE: &str = "dream";
+pub use dream_parse::OF_THE_PAGE as OWN_MODULE;
 const NOT_FOR_NAMES: &str = "arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield d done memory";
 
 #[derive(Clone, Copy, PartialEq)]
