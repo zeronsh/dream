@@ -41,4 +41,16 @@ fn main()
     pages.sort_by(|a, b| (a.key % 10).cmp(b.key % 10))
     pages.sort_by_key(|a| a.key)
     Out.println("{pages.iter().all(|a| a.name == "{a.key}")}")
+    for most in [2u32, 16, 30, 300, 100000] {
+        var few: Vec<Page> = []
+        for _ in 0..120u32 {
+            let key = next(mut x) % most
+            few.push(Page { key, name: "{key}" })
+        }
+        few.sort_by(|a, b| a.key.cmp(b.key))
+        let up = (1..few.len).iter().all(|i| few[i - 1].key <= few[i].key)
+        few.sort_unstable_by(|a, b| b.key.cmp(a.key))
+        let down = (1..few.len).iter().all(|i| few[i - 1].key >= few[i].key)
+        Out.println("{most} {up} {down} {few.iter().all(|a| a.name == "{a.key}")}")
+    }
 }

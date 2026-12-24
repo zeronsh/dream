@@ -704,7 +704,8 @@ fn sort_piece<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     let size = 1usize << bits
     let first = space.address()
     let second = first +% size *% size_of<u32>()
-    let room = nth<Held<T>>(second +% size *% size_of<u32>(), 0)
+    let edge = align_of<T>() - 1
+    let room = nth<Held<T>>((second +% size *% size_of<u32>() +% edge) & ~edge, 0)
     for i in 0..2 * size { nth<u32>(first, i).store(0) }
     for i in 0..n {
         let x = order_number(p.add(i).peek().it, order)
