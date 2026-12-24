@@ -222,6 +222,17 @@ pub fn map_again(at: usize, bytes: usize) {
     }
 }
 
+const SIZE_OF_A_CORE: usize = 4
+
+@internal
+pub fn leave_no_core() {
+    var limits = [0u64; 2]
+    let at = addr_of_mut(mut limits).address()
+    if c_call("getrlimit", SIZE_OF_A_CORE, at, 0, 0, 0, 0) < 0 { return }
+    limits[0] = 0
+    c_call("setrlimit", SIZE_OF_A_CORE, at, 0, 0, 0, 0)
+}
+
 @internal
 pub fn time_of_this_thread(into: usize) {
     const CLOCK_THREAD_CPUTIME_ID: usize = 14

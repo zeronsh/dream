@@ -199,8 +199,10 @@ outside std.freebsd: clock_gettime
 outside std.freebsd: cpuset_getaffinity
 outside std.freebsd: cpuset_setaffinity
 outside std.freebsd: fcntl
+outside std.freebsd: getrlimit
 outside std.freebsd: mmap
 outside std.freebsd: openat
+outside std.freebsd: setrlimit
 outside std.fuzz: call_code
 outside std.gpu: drop@dream
 outside std.gpu: gpu_begin@dream

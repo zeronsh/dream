@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-const CALLS: [(&str, i64); 179] = [
+const CALLS: [(&str, i64); 180] = [
     ("__getcwd", 326),
     ("__realpathat", 574),
     ("__specialfd", 577),
@@ -148,6 +148,7 @@ const CALLS: [(&str, i64); 179] = [
     ("setpgid", 82),
     ("setresgid", 312),
     ("setresuid", 311),
+    ("setrlimit", 195),
     ("setsid", 147),
     ("setsockopt", 105),
     ("shm_open2", 571),

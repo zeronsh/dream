@@ -483,6 +483,11 @@ pub fn share_file(bytes: usize, fd: usize) -> isize { map(bytes, READ_WRITE, 1, 
 pub fn map_reserved(bytes: usize) -> isize {
     if on_wasm() || on_bare() { return wasm.map(bytes, true) }
     if on_windows() { return windows.map_reserved(bytes) }
+    const LARGE: usize = 1 << 30
+    const LEFT_OUT_OF_CORES: usize = 0x2_0000
+    if on_freebsd() && bytes >= LARGE {
+        return map(bytes, READ_WRITE, 0, LEFT_OUT_OF_CORES | 0x1002, NO_FILE)
+    }
     map(bytes, READ_WRITE, 0x4022, if on_macos() { 0x1042 } else { 0x1002 }, NO_FILE)
 }
 

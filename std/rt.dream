@@ -1,9 +1,10 @@
 use std.android
 use std.bare
 use std.fmt.{Debug, Display}
+use std.freebsd
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, int_to_ptr, on_android,
-    on_bare, on_bsd, on_macos, on_wasm, on_web, on_windows, simd_eq, simd_load, simd_mask,
+    on_bare, on_bsd, on_freebsd, on_macos, on_wasm, on_web, on_windows, simd_eq, simd_load, simd_mask,
     slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, watch_table
 }
 use std.memory.{aligned_to, mine, ready}
@@ -532,6 +533,7 @@ fn start_worker(all: Tests, run: fn(usize), log: usize, section: usize) -> isize
 
 fn test_worker(all: Tests, run: fn(usize), log: usize) -> never {
     if log != 2 && !on_windows() { sys.become(log, 2) }
+    if on_freebsd() { freebsd.leave_no_core() }
     run_waiting_tests(all, run, log)
     exit(0)
 }
