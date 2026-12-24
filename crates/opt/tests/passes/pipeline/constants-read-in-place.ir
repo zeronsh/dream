@@ -1,0 +1,51 @@
+global $table align 8 x0700000000000000070000000000000007000000000000000700000000000000
+global $state align 8 writable x0700000000000000070000000000000007000000000000000700000000000000
+
+func @adds(v0: ptr noalias nonnull deref 32 align 8, v1: ptr noalias readonly nonnull deref 32 align 8, v2: i64) -> i64 noinline {
+b0:
+  v3 = iconst.i64 3
+  v4 = and v2, v3
+  v5 = addr v1 + v4 * 8 + 0
+  v6 = addr v0 + v4 * 8 + 0
+  v7 = load.i64 v5 + 0 align 8
+  store v2, v6 + 0 align 8
+  v8 = load.i64 v5 + 0 align 8
+  v9 = add v7, v8
+  ret v9
+}
+
+func @nobody_writes_a_constant(v0: ptr, v6: i64) -> i64 export {
+  slot s0 32 align 8
+b0:
+  v1 = load.ptr v0 + 0 align 8
+  v2 = slotaddr s0 + 0
+  v3 = global $table + 0
+  v4 = iconst.i64 32
+  memcopy v2, v3, v4 align 8
+  v5 = call @adds(v1, v2, v6)
+  ret v5
+}
+
+func @the_list_may_be_what_was_copied(v0: ptr, v6: i64) -> i64 export {
+  slot s0 32 align 8
+b0:
+  v1 = load.ptr v0 + 0 align 8
+  v2 = slotaddr s0 + 0
+  v3 = global $state + 0
+  v4 = iconst.i64 32
+  memcopy v2, v3, v4 align 8
+  v5 = call @adds(v1, v2, v6)
+  ret v5
+}
+
+func @the_copy_is_what_is_written(v0: ptr, v6: i64) -> i64 export {
+  slot s0 32 align 8
+b0:
+  v1 = load.ptr v0 + 0 align 8
+  v2 = slotaddr s0 + 0
+  v3 = global $table + 0
+  v4 = iconst.i64 32
+  memcopy v2, v3, v4 align 8
+  v5 = call @adds(v2, v1, v6)
+  ret v5
+}
