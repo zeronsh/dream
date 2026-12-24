@@ -22,7 +22,7 @@ fn orders(file: &str, more: &[&str]) -> (String, bool) {
 #[test]
 fn every_order_is_looked_at_once() {
     let (said, passed) = orders("tests/orders/right.dream", &["--orders"]);
-    assert!(passed && said.contains("8 passed, 0 failed"), "{said}");
+    assert!(passed && said.contains("9 passed, 0 failed"), "{said}");
     for wanted in [
         "two that add: all 2 orders",
         "four that add: all 24 orders",
@@ -91,7 +91,7 @@ fn orders_are_told_as_json() {
 #[test]
 fn tests_with_orders_run_once_without_the_option() {
     let (said, passed) = orders("tests/orders/right.dream", &[]);
-    assert!(passed && said.contains("9 passed, 0 failed"), "{said}");
+    assert!(passed && said.contains("10 passed, 0 failed"), "{said}");
 }
 
 #[test]

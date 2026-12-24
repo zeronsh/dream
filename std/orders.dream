@@ -2118,12 +2118,16 @@ fn make_thread(
 )
     requires lasting(e, 1)
 {
-    let t = thread(e, slot)
-    t.place().block = block
-    t.place().code = code
-    t.place().arg = arg
-    t.place().state = ABLE
-    t.place().saved = sys.prepare_stack(top, stack, top, fn_addr(enter))
+    for i in 0..MOST_THREADS {
+        let t = thread(e, i)
+        let known = t.peek().block
+        t.place().block = if i == slot { block } else if known == block { 0 } else { known }
+        if i != slot { continue }
+        t.place().code = code
+        t.place().arg = arg
+        t.place().state = ABLE
+        t.place().saved = sys.prepare_stack(top, stack, top, fn_addr(enter))
+    }
 }
 
 fn enter(slot: usize) -> usize {

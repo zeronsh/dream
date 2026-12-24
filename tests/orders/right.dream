@@ -104,3 +104,14 @@ test "read by one step of a loop" {
         })
     })
 }
+
+test "a thread in the memory of another is waited for itself" {
+    every_order(|| {
+        let made = Atomic.new(0)
+        threads(|t| {
+            t.start(|| threads(|u| u.start(|| {})))
+            threads(|u| u.start(|| made.put(1)))
+            expect made.peek() == 1
+        })
+    })
+}
