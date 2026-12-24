@@ -730,10 +730,10 @@ impl Arena {
         let (ra, rb) = (self.range(a), self.range(b));
         let (mut lo, mut hi) = (NEG_INF, INF);
         if rb.0 > 0 {
-            let q = |x: i128, d: i128| if x == INF || x == NEG_INF { x } else if d == INF { 0 } else { x / d };
-            let c = [q(ra.0, rb.0), q(ra.0, rb.1), q(ra.1, rb.0), q(ra.1, rb.1)];
-            lo = *c.iter().min().unwrap();
-            hi = *c.iter().max().unwrap();
+            let q = |x: i128, open: i128| if x == open { [x, x] } else { [rb.0, rb.1].map(|d| if d == INF { 0 } else { x / d }) };
+            let (least, most) = (q(ra.0, NEG_INF), q(ra.1, INF));
+            lo = least[0].min(least[1]);
+            hi = most[0].max(most[1]);
         }
         self.intern(Op::Div, K::MATH, 0, &[a, b], lo, hi)
     }
@@ -1761,6 +1761,20 @@ impl Arena {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_part_of_what_is_past_the_largest_number() {
+        let mut ar = Arena::new();
+        let (x, y) = (ar.sym(K::NAT, Symbol::intern("x")), ar.sym(K::NAT, Symbol::intern("y")));
+        let (a, b) = (ar.add_k(x, 1 << 64), ar.add_k(y, 1 << 64));
+        let (product, by) = (ar.mul(a, b), ar.int(1 << 20));
+        assert_eq!(ar.range(product).0, INF);
+        let part = ar.div(product, by);
+        assert!(ar.range(part).0 <= 1 << 108 && ar.range(part).1 == INF, "{:?}", ar.range(part));
+        let minus = ar.neg(b);
+        let product = ar.mul(a, minus);
+        let part = ar.div(product, by);
+        assert!(ar.range(part).1 >= -(1 << 108) && ar.range(part).0 == NEG_INF, "{:?}", ar.range(part));
+    }
     #[test]
     fn a_product_of_exactly_the_least_number() {
         let mut ar = Arena::new();

@@ -27,3 +27,9 @@ law past_two_words {
     any x: u64
     HALF * HALF * (HALF * HALF * x) == HALF * (HALF * HALF * (HALF * x)) + x
 }
+
+fn part_of_a_large_product(x: u64, y: u64) -> u64
+    ensures (x + HALF * HALF) * (y + HALF * HALF) / (HALF / 4096) > HALF * HALF * HALF * 4096
+{
+    x ^ y
+}
