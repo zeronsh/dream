@@ -174,7 +174,8 @@ const OPERATORS: [&str; 22] = [
     "Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not", "BitAnd", "BitOr", "BitXor", "Shl", "Shr", "AddAssign", "SubAssign", "MulAssign", "DivAssign", "RemAssign", "BitAndAssign", "BitOrAssign", "BitXorAssign", "ShlAssign", "ShrAssign",
 ];
 pub fn is_operator(p: &Program, trait_: DefId) -> bool {
-    OPERATORS.iter().any(|n| p.lang.get(n) == Some(trait_))
+    let name = p.defs[trait_].name;
+    OPERATORS.contains(&name.as_str()) && p.lang.items.get(&name) == Some(&trait_)
 }
 pub fn asks_more(p: &Program, im: DefId) -> Option<Ty> {
     let im = &p.impls[&im];
