@@ -205,15 +205,20 @@ impl Children {
     pub fn stop(move self, grace: Duration = seconds(5))
         needs Proc
     {
-        let Children { all } = move self
-        for held in all {
-            if held is Some(held) {
-                let child = Child { held }
-                Proc.tell(child, Terminate) else {}
-                let Child { .. } = move child
-            }
+        var Children { all } = move self
+        let end = now() +| nanos_of(grace)
+        for i in 0..all.len {
+            let held = all[i] else { continue }
+            let child = Child { held }
+            let told = try Proc.tell(child, Terminate)
+            let Child { .. } = move child
+            all[i] = Some(Held { is_asked: told is Ok(_), ..held })
         }
-        for held in all { if held is Some(held) { Proc.stop(Child { held }, grace) } }
+        for held in all {
+            let held = held else { continue }
+            let left = if end == NO_LIMIT { Duration.MAX.nanos } else { (end -| now()) as i64 }
+            Proc.stop(Child { held }, Duration { nanos: left })
+        }
     }
 }
 
@@ -1536,6 +1541,30 @@ fn use_up_files() -> Vec<usize>
         if fd < 0 { return taken }
         taken.push(fd as usize)
     }
+}
+
+test "children that are stopped together are asked once and have one time for it" {
+    if on_windows() { return }
+    provide Proc = OsProc {}
+    provide Fs = OsFs {}
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    let script = "trap 'echo asked >&2' TERM; echo; while :; do sleep 0.01; done"
+    var all = Children {}
+    for _ in 0..6 {
+        var child = Proc.start(["sh", "-c", script], out: Piped, err: Given(file)) catch {
+            e => panic("{e}")
+        }
+        var byte = [0u8]
+        sys.read(child.out().fd as usize, addr_of_mut(mut byte).address(), 1)
+        Fs.close(child.take_out())
+        all.keep(move child)
+    }
+    let start = now()
+    all.stop(Duration { nanos: 500_000_000 })
+    expect now() - start < 2_500_000_000
+    Fs.seek(file, 0)?
+    expect Fs.read_all(file)? == "asked\n".repeat(6)
 }
 
 test "children are waited for when no more files can be opened" {
