@@ -1,0 +1,36 @@
+fn make(n: i32) -> Vec<i32>
+    needs Alloc
+{
+    var v: Vec<i32> = []
+    for i in 0..n { v.push(i) }
+    v
+}
+
+fn up(mut v: [i32]) -> i32 { v[0] += 5; v[0] }
+fn put(mut v: Vec<i32>) -> i32 { v[0] += 5; v[0] }
+struct Count { n: i32 }
+
+impl Iter<i32> for Count {
+    fn next(mut self) -> Option<i32> { if self.n == 0 { None } else { self.n -= 1; Some(self.n) } }
+}
+
+fn raised(mut v: [i32]) -> mut [i32] {
+    v[0] += 1
+    v
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{up(mut make(3))} {put(mut make(2))} {up(mut [1, 2])}")
+    var sum = 0
+    for mut x in mut make(3) { x += 1; sum += x }
+    for mut x in mut [1, 2, 3] { x += 1; sum += x }
+    for x in mut (Count { n: 3 }) { sum += x }
+    var a: Vec<i32> = [1, 2, 3]
+    for mut x in mut (a.iter_mut()) { x *= 10 }
+    for x in mut (a.iter()) { sum += x }
+    for x in mut (make(4).into_iter()) { sum += x }
+    let kept = raised(mut make(5))
+    Out.println("{sum} {a:?} {kept[0]} {kept.len}")
+}

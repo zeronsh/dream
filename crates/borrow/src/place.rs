@@ -204,6 +204,15 @@ impl<'a> Checker<'a> {
     }
     pub fn temp_place(&mut self, e: ExprId, val: Val) -> Place {
         let root = self.temp_root(e, false);
+        self.held_at(root, val, e)
+    }
+    pub fn item_place(&mut self, iter: ExprId, val: Val) -> Place {
+        let tokens = &mut self.s.tokens;
+        let root = *self.items.entry(iter).or_insert_with(|| tokens.new_root());
+        self.locals.push(root);
+        self.held_at(root, val, iter)
+    }
+    fn held_at(&self, root: u32, val: Val, e: ExprId) -> Place {
         Place { root, path: Path::ROOT, skipped: Some(0), lent: Set::EMPTY, val, reach: Reach::Owned, behind: false, viewed: false, sliced: false, expr: e }
     }
     fn is_handed_in(&self, t: Ty) -> bool {
@@ -236,6 +245,7 @@ impl<'a> Checker<'a> {
                 let mut pl = self.place_or_temp(b);
                 if c != Coercion::ArrayToSlice && self.temps.get(&b) == Some(&pl.root) {
                     pl.root = NOWHERE;
+                    pl.reach = Reach::Exclusive;
                 }
                 let mut pl = self.through_view(pl, b);
                 if c != Coercion::ArrayToSlice {

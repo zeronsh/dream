@@ -1,0 +1,4 @@
+fn main() {
+    let x =
+        1 as fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(fn(u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8) -> u8
+}

@@ -1,0 +1,56 @@
+error[E0505]: this stores a view from `v` in `into`, which the caller keeps
+  --> tests/fail/generic_values_kept_beside_callbacks.dream:19:21
+   |
+19 |     for i in 0..3 { into.push(give(v)) }
+   |                     ^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `into`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn handed<A: Copy>(v: A, give: fn(A) -> str, mut into: Vec<str> from (v, give))
+
+error[E0505]: this stores a view from `v` in `into`, which the caller keeps
+  --> tests/fail/generic_values_kept_beside_callbacks.dream:25:21
+   |
+25 |     for i in 0..3 { into.push(give(v)) }
+   |                     ^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from v` after the type of `into`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn shown<A: Copy + Shown>(v: A, give: fn(any Shown) -> any Shown, mut into: Vec<any Shown> from (v, give))
+
+error[E0505]: this stores a view from `v` in `v`, which the caller keeps
+  --> tests/fail/generic_values_kept_beside_callbacks.dream:25:31
+   |
+22 | fn shown<A: Copy + Shown>(v: A, give: fn(any Shown) -> any Shown, mut into: Vec<any Shown>)
+   |          --------------- add `+ Owned` here
+...
+25 |     for i in 0..3 { into.push(give(v)) }
+   |                               ^^^^^^^
+   = the signature has to say it: `from v` after the type of `v`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = `any Shown` may hide something that is shared, which would keep this: `trait Shown: Owned` says that it never does
+   = a `A` may be a type that borrows: the bound `Owned` asks for one that does not
+   = try: fn shown<A: Copy + Shown + Owned>(v: A, give: fn(any Shown) -> any Shown, mut into: Vec<any Shown>)
+
+error[E0502]: `a` points into memory that no longer exists
+  --> tests/fail/generic_values_kept_beside_callbacks.dream:36:19
+   |
+34 |         filled(text.as_str(), |i| i as i32 * 2, mut a)
+   |         ----------------------------------------------
+   |         |      |
+   |         |      `a` points into `text` since here
+   |         `text` ends with this block
+35 |     }
+36 |     Out.println("{a:?}")
+   |                   ^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0502]: `a` points into memory that no longer exists
+  --> tests/fail/generic_values_kept_beside_callbacks.dream:39:27
+   |
+34 |         filled(text.as_str(), |i| i as i32 * 2, mut a)
+   |         ----------------------------------------------
+   |         |      |
+   |         |      `a` points into `text` since here
+   |         `text` ends with this block
+...
+39 |         let text = "text {a.len}".to_string()
+   |                           ^^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+5 errors; `dream explain E0505` tells more

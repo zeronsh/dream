@@ -1088,7 +1088,7 @@ impl<'a> Checker<'a> {
             let out = c.reach.then(|| c.s.state.capture(m));
             c.forget_names_of_places();
             c.open();
-            let item = if owned { c.temp_place(iter, item.val) } else { item };
+            let item = if owned { c.item_place(iter, item.val) } else { item };
             let item = c.behind_a_place(item, item.val, given_item, owned);
             c.bind(pat, item, owned);
             c.stated_at_the_head(invariants);

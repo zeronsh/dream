@@ -1,0 +1,43 @@
+trait Shown {
+    fn n(self) -> i32
+}
+
+impl Shown for str {
+    fn n(self) -> i32 { self.len as i32 }
+}
+
+fn filled<A: Copy>(v: A, step: fn(u8) -> i32, mut into: Vec<A>) {
+    for i in 0..3u8 {
+        into.fill(v)
+        step(i)
+    }
+}
+
+fn handed<A: Copy>(v: A, give: fn(A) -> str, mut into: Vec<str>)
+    needs Alloc
+{
+    for i in 0..3 { into.push(give(v)) }
+}
+
+fn shown<A: Copy + Shown>(v: A, give: fn(any Shown) -> any Shown, mut into: Vec<any Shown>)
+    needs Alloc
+{
+    for i in 0..3 { into.push(give(v)) }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var a: Vec<str> = ["a", "b", "c"]
+    {
+        let text = "text {a.len}".to_string()
+        filled(text.as_str(), |i| i as i32 * 2, mut a)
+    }
+    Out.println("{a:?}")
+    var b: Vec<str> = []
+    {
+        let text = "text {a.len}".to_string()
+        handed(text.as_str(), |s| s, mut b)
+    }
+    Out.println("{b:?}")
+}

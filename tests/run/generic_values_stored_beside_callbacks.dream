@@ -1,0 +1,25 @@
+fn filled<A: Copy>(v: A, step: fn(u8) -> i32, mut into: Vec<A>) -> i32 {
+    var n = 0
+    for i in 0..3u8 {
+        into.fill(v)
+        n += step(i)
+    }
+    n
+}
+
+fn first_of<A: Copy>(v: A, step: fn(u8) -> i32, mut into: Vec<A>) {
+    for i in 0..into.len {
+        if step(i as u8) > 1 { into[i] = v }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var a: Vec<str> = ["a", "b", "c"]
+    let text = "text {a.len}".to_string()
+    let n = filled(text.as_str(), |i| i as i32 * 2, mut a)
+    Out.println("{n} {a:?}")
+    first_of("z", |i| i as i32, mut a)
+    Out.println("{a:?}")
+}

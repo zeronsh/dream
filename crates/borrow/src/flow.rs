@@ -670,7 +670,10 @@ impl Builder<'_> {
             }
         }
 
-        let sealed_in = if sig.handler.is_some() || !cx.producers.is_empty() { 0 } else { self.never_taken_apart(&cx, generics) };
+        let is_known = sig.handler.is_none() && !sig.services.iter().any(|s| matches!(s.kind(), TyKind::Service(_, args) if !args.is_empty()));
+        let hides = |ft: &&FnTy| ft.params.iter().map(|q| q.1).chain([ft.ret]).chain(ft.fails.iter().copied()).any(|t| holds_hidden(self.p, t));
+        let handled = cx.producers.iter().fold(0, |a, pr| a | pr.makes | pr.from.generics);
+        let sealed_in = if is_known && !fn_types.iter().flatten().any(hides) { self.never_taken_apart(&cx, generics) & !handled } else { 0 };
         let hidden = std::iter::once(sig.ret).chain(sig.fails.iter().copied()).chain(sig.params.iter().filter(|q| q.0 == Mode::Mut).map(|q| q.1)).any(|t| holds_hidden(self.p, t));
         let sealed_in = if hidden { 0 } else { sealed_in };
         let opaque = |s: &Shape| s.explicit == 0 && !s.wraps && s.generics() != 0 && s.generics() & !sealed_in == 0;
