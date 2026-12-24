@@ -183,3 +183,23 @@ fn members_that_are_computed_alike_are_computed_side_by_side() {
     }
     assert!(vectors > count, "only {vectors} of {} were vectorized", 3 * count);
 }
+
+#[test]
+fn members_that_no_turn_touches_are_not_written_where_others_may_see_them() {
+    let global = ("global $table align 64 writable x zero 16384\n", "", "v1 = global $table+0\n");
+    let kept = ("", " slot s0 16384 align 64\n", "v1 = slotaddr s0+0\n call @keep(v1)\n");
+    let own = ("", " slot s0 16384 align 64\n", "v1 = slotaddr s0+0\n");
+    let read = " v16 = load.i32 v6 + 8 align 4\n v17 = cmp.ne v16, v4\n assume v17\n";
+    for (at, (outer, slot, base), left_out, whole) in [("global", global, "", false), ("global", global, read, true), ("kept", kept, "", false), ("kept", kept, read, true), ("own", own, "", true)] {
+        let text = format!(
+            "{outer}declare @keep(ptr)\nfunc @f(v0: i64) -> i32 {{\n{slot}b0:\n {base} v2 = iconst.i64 0\n v3 = iconst.i64 1\n v4 = iconst.i32 7\n jump b1(v2)\nb1(v5: i64):\n v6 = addr v1 + v5 * 16 + 0\n v7 = load.i32 v6 + 0 align 4\n v8 = load.i32 v6 + 4 align 4\n v9 = load.i32 v6 + 12 align 4\n{left_out} v10 = add v7, v4\n v11 = add v8, v4\n v12 = add v9, v4\n store v10, v6 + 0 align 4\n store v11, v6 + 4 align 4\n store v12, v6 + 12 align 4\n v13 = add v5, v3\n v14 = cmp.ult v13, v0\n br v14, b1(v13), b2\nb2:\n v15 = load.i32 v1 + 0 align 4\n ret v15\n}}"
+        );
+        let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        verify::module(&m).unwrap();
+        let mut f = m.bodies[m.find("f").unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named("x86-64-v3").unwrap());
+        f.compact();
+        let wide = f.insts.iter().any(|i| matches!(i.op, dream_ir::Inst::Store(v, ..) if f.ty(v).is_vector()));
+        assert_eq!(wide, whole, "{at}\n{text}");
+    }
+}
