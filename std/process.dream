@@ -13,7 +13,7 @@ use std.space.{LONGEST_PATH, SystemPath}
 use std.string.String
 use std.sys
 use std.task.{
-    TaskIo, close_file, has_tasks, hold_cancelling, resume_cancelling, wait_for_any,
+    TaskIo, close_file, has_tasks, hold_cancelling, pause, resume_cancelling, wait_for_any,
     wait_ready_within
 }
 use std.thread.start_beside
@@ -134,6 +134,8 @@ struct Held {
     ended: Option<(Ending, Usage)> = None
     ends: [i32; 4]
     screen: usize = 0
+    watch: i32 = CLOSED
+    is_asked: bool = false
 }
 
 @sealed
@@ -647,25 +649,63 @@ fn watch_child(number: usize) -> isize {
     -1
 }
 
-fn await_child(number: usize, limit: u64) -> Option<(Ending, Usage)>
+fn look_until_ended(number: usize, limit: u64) -> Option<(Ending, Usage)>
+    fails IoError
+{
+    const SHORTEST: u64 = 1_000_000
+    const LONGEST: u64 = 50_000_000
+    let end = now() +| limit
+    var nap = SHORTEST
+    loop {
+        if collect(number, false)? is Some(done) { return Some(done) }
+        let left = end -| now()
+        if left == 0 { return None }
+        pause(min(nap, left)) else { fail Cancelled }
+        nap = min(nap * 2, LONGEST)
+    }
+}
+
+fn wait_for_end(number: usize, watch: i32, limit: u64, mut done: Option<(Ending, Usage)>) -> bool
+    fails IoError
+{
+    if watch >= 0 {
+        match try wait_ready_within(watch, false, limit) {
+            Ok(is_over) => return is_over
+            Err(Cancelled) => fail Cancelled
+            Err(_) => {}
+        }
+    }
+    done = look_until_ended(number, limit)?
+    done is Some(_)
+}
+
+fn await_child(number: usize, mut watch: i32, limit: u64) -> Option<(Ending, Usage)>
     fails IoError
 {
     if limit == NO_LIMIT && !has_tasks() { return collect(number, true)? }
-    if collect(number, false)? is Some(done) { return Some(done) }
-    if limit == 0 { return None }
-    let handle = watch_child(number)
-    if handle < 0 { return collect(number, true)? }
-    defer close_file(handle as i32)
-    if !wait_ready_within(handle as i32, false, limit)? { return None }
-    collect(number, true)?
+    if watch < 0 || limit == 0 {
+        if collect(number, false)? is Some(done) { return Some(done) }
+        if limit == 0 { return None }
+        watch = watch_child(number) as i32
+    }
+    var done: Option<(Ending, Usage)> = None
+    if !wait_for_end(number, watch, limit, mut done)? { return None }
+    if done is None { collect(number, true)? } else { done }
 }
 
 impl Held {
     fn look(mut self, limit: u64) -> Option<Ending>
         fails IoError
     {
-        if self.ended is None { self.ended = await_child(self.number, limit)? }
+        if self.ended is None {
+            self.ended = await_child(self.number, mut self.watch, limit)?
+            if self.ended is Some(_) { self.stop_watching() }
+        }
         if self.ended is Some((ending, _)) { Some(ending) } else { None }
+    }
+    fn stop_watching(mut self) {
+        close_file(self.watch)
+        self.watch = CLOSED
     }
 }
 
@@ -857,23 +897,29 @@ fn now() -> u64 {
     sys.nanos(Steady)
 }
 
-fn finish(number: usize, leads: bool, grace: u64) -> (Ending, Usage) {
+fn finish(mut held: Held, grace: u64) -> (Ending, Usage) {
     let cut = hold_cancelling()
     defer resume_cancelling(cut)
+    defer held.stop_watching()
+    let Held { number, leads, is_asked, .. } = held
+    var done: Option<(Ending, Usage)> = None
+    var is_over = false
     if grace > 0 {
-        sys.tell_process(number, leads, Signal.Terminate.number() as usize)
-        let handle = watch_child(number)
-        defer close_file(handle as i32)
+        if !is_asked { sys.tell_process(number, leads, Signal.Terminate.number() as usize) }
+        if held.watch < 0 { held.watch = watch_child(number) as i32 }
         let end = now() +| grace
-        while handle >= 0 {
-            match try wait_ready_within(handle as i32, false, end -| now()) {
+        loop {
+            match try wait_for_end(number, held.watch, end -| now(), mut done) {
                 Err(Cancelled) => hold_cancelling()
-                _ => break
+                outcome => {
+                    is_over = outcome else { false }
+                    break
+                }
             }
         }
     }
-    sys.tell_process(number, leads, Signal.Kill.number() as usize)
-    let done = collect(number, true) else { None }
+    if leads || !is_over { sys.tell_process(number, leads, Signal.Kill.number() as usize) }
+    if done is None { done = collect(number, true) else { None } }
     done.or((Signal(9), Usage {}))
 }
 
@@ -1100,8 +1146,10 @@ impl Proc for OsProc {
     {
         let end = if nanos_of(limit) == NO_LIMIT { NO_LIMIT } else { now() +| nanos_of(limit) }
         let child = begin_child(command, Piped, Piped, Piped, folder, environment, Ours, true, [])?
-        let Child { held: Held { number, ends, .. } } = move child
+        var Child { held } = move child
+        let ends = held.ends
         let (to, from, also) = (ends[0] as usize, ends[1] as usize, ends[2] as usize)
+        defer held.stop_watching()
         defer sys.close(from)
         defer sys.close(also)
         var out: Vec<u8> = []
@@ -1111,7 +1159,7 @@ impl Proc for OsProc {
         let done = match outcome {
             Ok(true) => {
                 let left = if end == NO_LIMIT { NO_LIMIT } else { end -| now() }
-                try await_child(number, left)
+                try await_child(held.number, mut held.watch, left)
             }
             Ok(false) => Ok(None)
             Err(e) => Failed(e)
@@ -1121,12 +1169,12 @@ impl Proc for OsProc {
                 Captured { ending, code: ending.as_code(), out: move out, err: move err }
             }
             Ok(None) => {
-                finish(number, false, 0)
+                finish(mut held, 0)
                 blame(command[0], TimedOut)
                 fail TimedOut
             }
             Err(e) => {
-                finish(number, false, 0)
+                finish(mut held, 0)
                 fail e
             }
         }
@@ -1148,15 +1196,15 @@ impl Proc for OsProc {
     fn wait_in_full(self, move child: Child) -> (Ending, Usage)
         fails IoError
     {
-        let Child { held } = move child
+        var Child { held } = move child
         close_ends(held)
-        let Held { number, leads, ended, .. } = held
-        if ended is Some(done) { return done }
-        match try await_child(number, NO_LIMIT) {
+        defer held.stop_watching()
+        if held.ended is Some(done) { return done }
+        match try await_child(held.number, mut held.watch, NO_LIMIT) {
             Ok(Some(done)) => done
             Ok(None) => fail TimedOut
             Err(e) => {
-                if e is Cancelled { finish(number, leads, 0) }
+                if e is Cancelled { finish(mut held, 0) }
                 fail e
             }
         }
@@ -1170,21 +1218,44 @@ impl Proc for OsProc {
         needs Alloc
         fails IoError
     {
+        const NAP: u64 = 10_000_000
+        const NOBODY: u64 = 0xffff_ffff
         let end = if nanos_of(limit) == NO_LIMIT { NO_LIMIT } else { now() +| nanos_of(limit) }
+        var watched: Vec<u64> = []
         loop {
-            var watched: Vec<u64> = []
-            defer for entry in watched { close_file(entry as i32) }
+            watched.clear()
+            var (is_empty, is_blind) = (true, false)
             for i in 0..children.all.len {
+                watched.push(NOBODY)
+                var held = children.all[i] else { continue }
+                is_empty = false
+                if held.watch < 0 && held.ended is None {
+                    held.watch = watch_child(held.number) as i32
+                    if held.watch < 0 {
+                        is_blind = true
+                        held.look(0)?
+                    }
+                    children.all[i] = Some(held)
+                }
+                if held.ended is Some(_) { return Some(i) }
+                watched[i] = held.watch as u32 as u64 | 1 << 32
+            }
+            if is_empty { return None }
+            let left = if end == NO_LIMIT { NO_LIMIT } else { end -| now() }
+            let at = slice_ptr(watched)
+            let ready = wait_for_any(
+                at.address(),
+                watched.len,
+                if is_blind { min(left, NAP) } else { left }
+            )?
+            if ready == 0 && (left == 0 || !is_blind) { return None }
+            for i in 0..watched.len {
+                if at.add(i).load() >> 48 == 0 { continue }
                 var held = children.all[i] else { continue }
                 let ended = held.look(0)?
                 children.all[i] = Some(held)
                 if ended is Some(_) { return Some(i) }
-                let handle = check(watch_child(held.number))?
-                watched.push(handle as u32 as u64 | 1 << 32)
             }
-            if watched.len == 0 { return None }
-            let left = if end == NO_LIMIT { NO_LIMIT } else { end -| now() }
-            if wait_for_any(slice_ptr(watched).address(), watched.len, left)? == 0 { return None }
         }
     }
     fn tell(self, child: Child, signal: Signal)
@@ -1195,15 +1266,15 @@ impl Proc for OsProc {
         retrying(|| sys.tell_process(number, leads, signal.number() as usize))?
     }
     fn stop(self, move child: Child, grace: Duration) -> Ending {
-        let Child { held } = move child
+        var Child { held } = move child
         close_ends(held)
-        let Held { number, leads, ended, .. } = held
-        if ended is Some((ending, _)) { return ending }
-        finish(number, leads, nanos_of(grace)).0
+        if held.ended is Some((ending, _)) { return ending }
+        finish(mut held, nanos_of(grace)).0
     }
     fn leave(self, move child: Child) {
-        let Child { held } = move child
+        var Child { held } = move child
         close_ends(held)
+        held.stop_watching()
         if held.ended is None { sys.let_go(held.number) }
     }
 }
@@ -1453,6 +1524,48 @@ test "a program that was told to ignore the ends of its children still knows the
     expect Proc.run(["sh", "-c", "exit 7"])?.code == 7
     expect Proc.wait(Proc.start(["sh", "-c", "exit 3"])?)? == Code(3)
     expect Proc.stop(Proc.start(["sleep", "30"])?) == Signal(15)
+}
+
+@raw
+fn use_up_files() -> Vec<usize>
+    needs Alloc
+{
+    var taken: Vec<usize> = []
+    loop {
+        let fd = sys.duplicate_above(1, 0)
+        if fd < 0 { return taken }
+        taken.push(fd as usize)
+    }
+}
+
+test "children are waited for when no more files can be opened" {
+    if on_windows() { return }
+    provide Proc = OsProc {}
+    var usual = [0u64; 2]
+    let before = addr_of_mut(mut usual).address()
+    if !on_bsd() { sys.linux(302, 0, 7, 0, before, 0, 0) }
+    let few = [64, usual[1]]
+    if !on_bsd() { sys.linux(302, 0, 7, slice_ptr(few).address(), 0, 0, 0) }
+    var slow = Proc.start(["sleep", "30"])?
+    let script = "trap 'exit 5' TERM; echo; while :; do sleep 0.01; done"
+    let polite = Proc.start(["sh", "-c", script], out: Piped) catch { e => panic("{e}") }
+    var byte = [0u8]
+    sys.read(polite.out().fd as usize, addr_of_mut(mut byte).address(), 1)
+    var all = Children {}
+    all.keep(Proc.start(["sleep", "30"]) catch { e => panic("{e}") })
+    all.keep(Proc.start(["sleep", "0.05"]) catch { e => panic("{e}") })
+    let taken = use_up_files()
+    let start = now()
+    let ended = try Proc.wait_within(mut slow, Duration { nanos: 50_000_000 })
+    let first = try Proc.wait_for_any(mut all, seconds(20))
+    let ending = Proc.stop(move polite)
+    let took = now() - start
+    for fd in taken { sys.close(fd) }
+    if !on_bsd() { sys.linux(302, 0, 7, before, 0, 0, 0) }
+    Proc.stop(move slow)
+    all.stop()
+    expect ended is Ok(None) && first is Ok(Some(1)) && ending == Code(5)
+    expect took < 15_000_000_000
 }
 
 test "output of one child is the input of the next" {

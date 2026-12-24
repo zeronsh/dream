@@ -15,14 +15,14 @@ fn fill(mut files: Vec<File>)
     loop { files.push(Fs.open("/dev/null")?) }
 }
 
-fn starve(mut children: Children) -> bool
+fn starve(mut children: Children) -> str
     needs Proc, Fs, Alloc
 {
     var files: Vec<File> = []
     fill(mut files) else {}
-    let is_told = try waited(mut children) is Err(_)
+    let told = try waited(mut children)
     for file in move files { Fs.close(move file) }
-    is_told
+    told.or("not known")
 }
 
 fn work()
@@ -32,7 +32,7 @@ fn work()
     var children = Children {}
     defer (move children).stop()
     children.keep(Proc.start(["sleep", "0.3"])?)
-    Out.println("{starve(mut children)}")
+    Out.println(starve(mut children))
     Out.println("{waited(mut children)?}")
 }
 
