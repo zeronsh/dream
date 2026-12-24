@@ -17,7 +17,7 @@ fn run(mut command: Command, what: &str) -> Output {
 fn made(lines: usize, seed: usize) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("dream-packages-{}-{seed}", std::process::id()));
     let maker = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bench/compile/packages.py");
-    let mut python = Command::new("python3");
+    let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
     python.arg(maker).arg(lines.to_string()).arg(&folder).arg(seed.to_string());
     run(python, "the package cannot be made");
     folder

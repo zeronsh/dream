@@ -1,3 +1,7 @@
+#[path = "common/places.rs"]
+mod places;
+
+use places::{address_of, whole};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -25,7 +29,7 @@ impl Place {
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("workspaces").join(name);
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
-        Place { folder: folder.canonicalize().unwrap() }
+        Place { folder: whole(&folder) }
     }
     fn new(name: &str) -> Place {
         let p = Place::empty(name);
@@ -361,7 +365,7 @@ fn a_member_is_used_from_other_repositories_as_a_package_alone() {
     git(&p.folder, &["commit", "-q", "-m", "x"]);
     git(&p.folder, &["tag", "web-v0.1.0"]);
     let user = Place::empty("published-user");
-    let address = format!("file://{}", p.folder.display());
+    let address = address_of(&p.folder);
     user.write("src/main.dream", "use web.sheet\n\nfn main() needs Out {\n    Out.println(\"{sheet(2)}\")\n}\n");
     user.succeeds("", &["add", &address, "--folder=packages/web"]);
     assert_eq!(user.succeeds("", &["run"]).lines().last(), Some("5"));

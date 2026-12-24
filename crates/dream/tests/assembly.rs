@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "linux", target_os = "macos"))]
-
 mod common;
 
 use dream_base::par::par_map;
@@ -45,7 +43,7 @@ fn agree(folder: &str, target: &str) {
 #[test]
 fn assembly_of_x64_does_what_it_says() {
     if cfg!(target_arch = "x86_64") {
-        agree("x64", "--target=x86_64-linux");
+        agree("x64", if cfg!(windows) { "--target=x86_64-windows" } else { "--target=x86_64-linux" });
     }
 }
 

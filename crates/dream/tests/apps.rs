@@ -52,13 +52,19 @@ fn can_be_given(words: &[OsString]) -> bool {
     !words.iter().any(|w| w == NO_TEXT)
 }
 #[cfg(unix)]
-const PLACES_OF_PROGRAMS: Option<&str> = Some("/usr/bin:/bin");
+fn places_of_programs() -> OsString {
+    "/usr/bin:/bin".into()
+}
 #[cfg(windows)]
-const PLACES_OF_PROGRAMS: Option<&str> = None;
+fn places_of_programs() -> OsString {
+    let all: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap()).collect();
+    let of_the_shell = all.iter().find(|p| p.join("sh.exe").exists() && p.join("sort.exe").exists());
+    std::env::join_paths(of_the_shell.into_iter().chain(&all)).unwrap()
+}
 
 fn alone(program: &Path) -> Command {
     let mut command = Command::new(program);
-    command.env_clear().env("PATH", PLACES_OF_PROGRAMS.map_or_else(|| std::env::var("PATH").unwrap(), String::from));
+    command.env_clear().env("PATH", places_of_programs());
     if let Some(root) = std::env::var_os("SystemRoot") {
         command.env("SystemRoot", root);
     }

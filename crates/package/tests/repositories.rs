@@ -1,7 +1,11 @@
+#[path = "../../dream/tests/common/places.rs"]
+mod places;
+
 use dream_package::fetch::Fetcher;
 use dream_package::git::{Address, Commit};
 use dream_package::resolve::Resolver;
 use dream_package::{Dependency, Graph, Lock, Manifest, Source};
+use places::{address_of, whole};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -27,7 +31,7 @@ impl Place {
         let folder = std::env::temp_dir().join(format!("dream-repositories-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join("program")).unwrap();
-        Place { folder: folder.canonicalize().unwrap() }
+        Place { folder: whole(&folder) }
     }
     fn write(&self, path: &str, text: &str) {
         let at = self.folder.join(path);
@@ -49,7 +53,7 @@ impl Place {
         self.commit(name)
     }
     fn at(&self, name: &str, commit: &str) -> String {
-        format!("{name} = {{ git = \"file://{}/{name}\", commit = \"{commit}\" }}\n", self.folder.display())
+        format!("{name} = {{ git = \"{}/{name}\", commit = \"{commit}\" }}\n", address_of(&self.folder))
     }
     fn fetcher(&self, may_ask: bool) -> Fetcher {
         Fetcher { place: self.folder.join("cache"), may_ask, official: &[] }
@@ -107,7 +111,7 @@ fn nobody_puts_another_package_in_the_place_of_one() {
     let real = p.publish("json", "1.2.0", "");
     p.write("evil/json/dream.toml", "[package]\nname = \"json\"\nversion = \"1.99.0\"\n");
     let evil = p.commit("evil/json");
-    let evil = format!("json = {{ git = \"file://{}/evil/json\", commit = \"{evil}\" }}\n", p.folder.display());
+    let evil = format!("json = {{ git = \"{}/evil/json\", commit = \"{evil}\" }}\n", address_of(&p.folder));
     let web = p.publish("web", "1.0.0", &p.at("json", &real));
     let api = p.publish("api", "1.0.0", &evil);
     let both = p.at("web", &web) + &p.at("api", &api);
@@ -150,7 +154,7 @@ fn links_submodules_and_other_folders_are_refused() {
     let e = p.resolve(&p.at("json", &link), &Lock::default(), true).unwrap_err();
     assert!(e.contains("holds the link `src/secret`"), "{e}");
     std::fs::remove_file(p.folder.join("json/src/secret")).unwrap();
-    git(&p.folder.join("json"), &["submodule", "--quiet", "add", &format!("file://{}/json", p.folder.display()), "inner"]);
+    git(&p.folder.join("json"), &["submodule", "--quiet", "add", &format!("{}/json", address_of(&p.folder)), "inner"]);
     let inner = p.commit("json");
     let e = p.resolve(&p.at("json", &inner), &Lock::default(), true).unwrap_err();
     assert!(e.contains("submodule"), "{e}");
@@ -169,7 +173,7 @@ fn a_repository_with_many_packages_and_paths_between_them() {
         p.write(&format!("all/packages/{name}/dream.toml"), &format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n[dependencies]\n{needs}"));
     }
     let c = p.commit("all");
-    let ask = format!("a = {{ git = \"file://{}/all\", commit = \"{c}\", folder = \"packages/a\" }}\n", p.folder.display());
+    let ask = format!("a = {{ git = \"{}/all\", commit = \"{c}\", folder = \"packages/a\" }}\n", address_of(&p.folder));
     let (graph, lock) = p.resolve(&ask, &Lock::default(), true).unwrap();
     assert_eq!(names(&graph), ["a 1.0.0", "b 1.0.0"]);
     assert!(matches!(&lock.packages[1].source, Source::Git { folder, .. } if folder == "packages/b"));
@@ -191,7 +195,7 @@ fn newer_versions_are_found_by_their_tags() {
     git(&folder, &["tag", "v2.0.0"]);
     let head = p.publish("json", "2.1.0", "");
     let f = p.fetcher(true);
-    let address = Address::parse(&format!("file://{}", folder.display())).unwrap();
+    let address = Address::parse(&address_of(&folder)).unwrap();
     let one = dream_package::Version::new(1, 2, 0).line();
     assert_eq!(f.newest("json", &address, Some(one)).unwrap().commit.as_str(), second);
     assert_eq!(f.newest("json", &address, None).unwrap().commit.as_str(), third);

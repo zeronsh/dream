@@ -1,16 +1,24 @@
+#[path = "../../dream/tests/common/skipped.rs"]
+mod told;
+
 use dream_asm::{Arch, File, Operand, Reg, Template, Touches};
 use std::process::Command;
+use told::skipped;
 
 fn tool(name: &str) -> bool {
     Command::new(name).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 fn knows(arch: Arch) -> bool {
-    match arch {
+    let knows = match arch {
         Arch::X64 => cfg!(target_arch = "x86_64") && !cfg!(target_os = "macos") && tool("as"),
         Arch::A64 => tool("aarch64-linux-gnu-as") || cfg!(target_os = "macos") && tool("clang"),
         Arch::Rv64 => tool("riscv64-linux-gnu-as"),
+    };
+    if !knows {
+        skipped(&format!("the assembly of {}", arch.name()), "this system has no other assembler for it (the packages binutils and binutils-aarch64-linux-gnu and binutils-riscv64-linux-gnu do)");
     }
+    knows
 }
 
 const ARM_WITH_ALL: &str = ".arch armv8.9-a+sha3+sm4+bf16+i8mm+memtag+fp16+fp16fml+dotprod+crypto+lse+mops+rng\n";

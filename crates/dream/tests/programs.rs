@@ -11,7 +11,7 @@ fn runs_in_every_mode(path: &Path, command: &[&str], wanted: &[&str]) -> Verdict
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
     let tag = command.join("-") + "-" + &relative.replace('/', "-");
     if cfg!(windows) && e.needs_unix {
-        return Verdict::Passed;
+        return Verdict::Skipped("only a Unix has what it uses".into());
     }
     let mut pending = false;
     for mode in &modes(wanted) {
