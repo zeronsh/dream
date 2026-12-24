@@ -53,7 +53,7 @@ const MOST_FORGOTTEN: u32 = 32;
 pub const MOST_GROUPS: u32 = 65535;
 
 pub fn repeats(op: &Inst) -> bool {
-    matches!(op, Inst::Bin(BinOp::FMin | BinOp::FMax | BinOp::Rotl | BinOp::Rotr, ..) | Inst::Cast(CastOp::FpToSi | CastOp::FpToUi, ..) | Inst::CmpXchg(..))
+    matches!(op, Inst::Bin(BinOp::FMin | BinOp::FMax | BinOp::Rotl | BinOp::Rotr | BinOp::SRem, ..) | Inst::Cast(CastOp::FpToSi | CastOp::FpToUi, ..) | Inst::CmpXchg(..))
 }
 
 pub fn print(s: &Shader, to: Tongue, name: &str) -> Result<String, Refusal> {
@@ -965,6 +965,10 @@ impl Writer<'_> {
             _ => false,
         }
     }
+    fn signed_rest(&mut self, x: &str, b: Value) -> Result<(String, u8), Refusal> {
+        let (y, own) = (self.as_signed(b)?, self.value(b, TIGHT)?);
+        Ok((format!("{x} - uint(int({x}) / {y}) * {own}"), 5))
+    }
     fn divided(&mut self, op: BinOp, a: Value, b: Value) -> Result<(String, u8), Refusal> {
         let is_rest = matches!(op, BinOp::URem | BinOp::SRem);
         let sign = if is_rest { "%" } else { "/" };
@@ -991,13 +995,19 @@ impl Writer<'_> {
             let never = self.never();
             let x = self.value(a, 4)?;
             let x = if self.to == Wgsl { format!("({x} + select(0u, 1u, {never}))") } else { format!("({x} + uint{never})") };
-            return Ok(if signed {
+            return Ok(if signed && is_rest && self.to == Metal {
+                self.signed_rest(&x, b)?
+            } else if signed {
                 let y = self.as_signed(b)?;
                 let int = if self.to == Wgsl { "i32" } else { "int" };
                 self.unsigned(format!("{int}{x} {sign} {y}"))
             } else {
                 (format!("{x} {sign} {}", self.value(b, TIGHT - 1)?), 6)
             });
+        }
+        if signed && is_rest && self.to == Metal {
+            let x = self.value(a, TIGHT)?;
+            return self.signed_rest(&x, b);
         }
         if signed {
             let (x, y) = (self.as_signed(a)?, self.as_signed(b)?);

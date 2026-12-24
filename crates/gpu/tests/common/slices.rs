@@ -1,6 +1,6 @@
-use super::strict;
+use super::{plain, strict};
 use dream_base::Span;
-use dream_gpu::{Access, Code, Input, Interface, Ready, Stage, Target, Vulkan, joined, ready};
+use dream_gpu::{Access, Code, Input, Interface, Ready, Stage, Target, Tongue, Vulkan, joined, ready};
 use dream_interp::rng::Rng;
 use dream_interp::{Limits, Machine, NoHost, Outcome, Val};
 use dream_ir::*;
@@ -1101,8 +1101,14 @@ pub struct Shader {
 }
 
 pub fn shader(k: &Kernel) -> Result<Shader, String> {
+    let (s, code) = written(k, &Target::Vulkan(Vulkan::default()))?;
+    let Code::Words(words) = code else { unreachable!() };
+    Ok(Shader { words, ..s })
+}
+
+pub fn written(k: &Kernel, to: &Target) -> Result<(Shader, Code), String> {
     let m = joined(&k.module, k.entry, &|_| true).map_err(|e| e.message)?;
-    let mut now = ready(&m, k.entry, false).map_err(|e| e.message)?;
+    let mut now = ready(&m, k.entry, *to == Target::Text(Tongue::Metal)).map_err(|e| e.message)?;
     let room = k.given.len() - ROOM * 4;
     let early = now.done_early(1, room as u32, ROOM, false);
     let mut given = k.given.clone();
@@ -1132,8 +1138,8 @@ pub fn shader(k: &Kernel) -> Result<Shader, String> {
     }
     let trouble = (now.stops() > 0).then_some(9);
     let face = Interface { stage: Stage::Kernel(k.group), group: 0, inputs, outputs: vec![], given: given.len() as u32, given_at: 8, count_at: Some(0), trouble };
-    let Code::Words(words) = now.write(&face, "main", &Target::Vulkan(Vulkan::default())).map_err(|e| e.message)? else { unreachable!() };
-    Ok(Shader { words, ready: now, given, face })
+    let code = now.write(&face, if *to == Target::Text(Tongue::Metal) { "shader" } else { "main" }, to).map_err(|e| e.message)?;
+    Ok((Shader { words: vec![], ready: now, given, face }, code))
 }
 
 pub fn judged(k: &Kernel, e: &Expected, s: &Shader, slices: Vec<Vec<u8>>, trouble: u32) -> Result<(), String> {
@@ -1174,6 +1180,25 @@ pub fn strictly(k: &Kernel) -> Result<Said, String> {
     strict::run(&s.words, &s.given, &mut buffers, [k.count.div_ceil(k.group), 1])?;
     let trouble = u32::from_le_bytes(buffers.pop().unwrap().bytes.try_into().unwrap());
     judged(k, &e, &s, buffers.into_iter().map(|b| b.bytes).collect(), trouble)?;
+    Ok(Said::Same)
+}
+
+pub fn plainly(k: &Kernel) -> Result<Said, String> {
+    let e = match expected(k) {
+        Ok(e) => e,
+        Err(e) => return Ok(Said::Skipped(e)),
+    };
+    let (s, code) = match written(k, &Target::Text(Tongue::Metal)) {
+        Ok(s) => s,
+        Err(e) if e.starts_with("FAULT") => return Err(e),
+        Err(e) => return Ok(Said::Skipped(e)),
+    };
+    let Code::Text(text) = code else { unreachable!() };
+    let mut buffers: Vec<(u32, Vec<u8>)> = k.slices.iter().enumerate().map(|(n, s)| (n as u32, s.bytes.clone())).collect();
+    buffers.push((9, vec![0; 4]));
+    let mut done = plain::answer(plain::Ask { text, runs: k.count, group: k.group, given: Some((8, s.given.clone())), buffers })?;
+    let trouble = u32::from_le_bytes(done.pop().unwrap().try_into().unwrap());
+    judged(k, &e, &s, done, trouble)?;
     Ok(Said::Same)
 }
 

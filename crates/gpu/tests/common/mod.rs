@@ -12,6 +12,7 @@ use std::sync::{LazyLock, Mutex};
 use dream_gpu::simplified;
 use dream_opt::ipo::inline;
 
+pub mod plain;
 pub mod slices;
 pub mod strict;
 
@@ -400,7 +401,7 @@ fn orders(code: &[u32]) -> impl Iterator<Item = u32> {
 }
 
 pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way) -> Native {
-    let Prepared { mut ready, early, otherwise } = match prepared(m, entry, which == Engine::Metal, way) {
+    let Prepared { mut ready, early, otherwise } = match prepared(m, entry, matches!(which, Engine::Metal | Engine::Plain), way) {
         Ok(r) => r,
         Err(e) => return Native::Crashed(e),
     };
@@ -420,10 +421,10 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
     let to = match which {
         Engine::Vulkan | Engine::Strict => Target::Vulkan(Vulkan { exact: true, keeps_nan: true, ..Vulkan::default() }),
         Engine::Chrome => Target::Text(Tongue::Wgsl),
-        Engine::Metal => Target::Text(Tongue::Metal),
+        Engine::Metal | Engine::Plain => Target::Text(Tongue::Metal),
         Engine::Direct => Target::Direct,
     };
-    let code = match ready.write(&interface(&ready), if which == Engine::Metal { "shader" } else { NAME }, &to) {
+    let code = match ready.write(&interface(&ready), if matches!(which, Engine::Metal | Engine::Plain) { "shader" } else { NAME }, &to) {
         Ok(Code::Words(w)) => {
             assert!(!orders(&w).any(|o| [SIGNED_REST, SIGNED_MODULO].contains(&o)), "Vulkan leaves signed rests of numbers below zero open");
             w
@@ -510,7 +511,7 @@ fn kept(which: Engine, name: &str) -> String {
     let kind = match which {
         Engine::Vulkan | Engine::Strict => "spv",
         Engine::Chrome => "wgsl",
-        Engine::Metal => "metal",
+        Engine::Metal | Engine::Plain => "metal",
         Engine::Direct => "direct.spv",
     };
     format!("{name}.{kind}")
@@ -544,7 +545,7 @@ impl Drop for Card {
 impl Card {
     fn open(which: Engine) -> Card {
         let mut start = match which {
-            Engine::Vulkan | Engine::Strict => Command::new(&*SERVER),
+            Engine::Vulkan | Engine::Strict | Engine::Plain => Command::new(&*SERVER),
             Engine::Direct => {
                 let mut c = Command::new(&*SERVER);
                 c.arg("newer");
@@ -599,6 +600,7 @@ pub enum Engine {
     Metal,
     Direct,
     Strict,
+    Plain,
 }
 
 const CHROMES: usize = 3;
@@ -614,7 +616,7 @@ fn with_card<T>(which: Engine, f: impl FnOnce(&mut Option<Card>) -> T) -> T {
         c.get_or_insert_with(|| Card::open(which));
     };
     match which {
-        Engine::Strict => unreachable!("the strict machine is no card"),
+        Engine::Strict | Engine::Plain => unreachable!("{which:?} is no card"),
         Engine::Vulkan | Engine::Metal | Engine::Direct => CARDS.with(|c| {
             let mut c = c[which as usize].borrow_mut();
             filled(&mut c);
@@ -642,6 +644,14 @@ pub fn on_card(which: Engine, code: &[u32], given: &[u8], groups: [u32; 3], buff
         let done = strict::run(code, given, &mut all, [groups[0], groups[1]]);
         buffers.iter_mut().zip(all).for_each(|(to, from)| *to = from.bytes);
         return done;
+    }
+    if which == Engine::Plain {
+        let text = String::from_utf8(code.iter().flat_map(|w| w.to_le_bytes()).collect()).unwrap();
+        let given = (!given.is_empty()).then(|| (3, given.to_vec()));
+        let buffers_of = buffers.iter().enumerate().map(|(n, b)| (n as u32, b.clone())).collect();
+        let done = plain::answer(plain::Ask { text: text.trim_end_matches(' ').into(), runs: groups[0], group: 1, given, buffers: buffers_of })?;
+        buffers.iter_mut().zip(done).for_each(|(to, from)| *to = from);
+        return Ok(());
     }
     with_card(which, |c| {
         for _ in 0..if which == Engine::Metal { 2 } else { 1 } {

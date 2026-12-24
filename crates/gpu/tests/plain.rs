@@ -1,0 +1,112 @@
+mod common;
+use common::slices::{Said, generate, plainly};
+use common::{Engine, Way, can_run, elements_fill_words, plain, run_on, singled, tamed};
+use dream_interp::diff::{Campaign, check_native};
+use dream_interp::fuzz::Case;
+use dream_ir::verify;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+fn setting(name: &str, default: u64) -> u64 {
+    std::env::var(name).map_or(default, |s| s.parse().unwrap())
+}
+
+fn compiler() -> Option<&'static str> {
+    let own = ["clang++", "g++"].into_iter().find(|c| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success()));
+    if own.is_none() {
+        eprintln!("SKIPPED: the text for Metal as a plain program: there is no C++ compiler on this system");
+    }
+    own.filter(|_| cfg!(all(target_os = "linux", target_arch = "x86_64")))
+}
+
+fn failures(name: &str, seeds: u64, each: usize, check: &(dyn Fn(u64) -> Result<bool, String> + Sync)) -> (u64, Vec<String>) {
+    let Some(compiler) = compiler() else { return (seeds, vec![]) };
+    let jobs = setting("FUZZ_THREADS", std::thread::available_parallelism().map_or(4, |n| n.get() as u64)) as usize;
+    let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", seeds));
+    let over = |f: &(dyn Fn(u64) + Sync)| {
+        let next = AtomicU64::new(first);
+        std::thread::scope(|s| {
+            for _ in 0..jobs {
+                std::thread::Builder::new()
+                    .stack_size(64 << 20)
+                    .spawn_scoped(s, || {
+                        loop {
+                            let seed = next.fetch_add(1, Relaxed);
+                            if seed >= first + count {
+                                return;
+                            }
+                            f(seed);
+                        }
+                    })
+                    .unwrap();
+            }
+        });
+    };
+    over(&|seed| _ = check(seed));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("plain-{name}-{}", std::process::id()));
+    plain::run_all_asked(&dir, compiler, jobs, each);
+    let (ran, failed) = (AtomicU64::new(0), Mutex::new(vec![]));
+    over(&|seed| match check(seed) {
+        Ok(true) => _ = ran.fetch_add(1, Relaxed),
+        Ok(false) => {}
+        Err(e) if e.contains(plain::TOO_LONG) => {}
+        Err(e) => failed.lock().unwrap().push(format!("{name} {seed}: {e}")),
+    });
+    let mut failed = failed.into_inner().unwrap();
+    failed.sort_by_key(|f| f.len());
+    failed.truncate(5);
+    if failed.is_empty() {
+        _ = std::fs::remove_dir_all(dir);
+    }
+    println!("{name}: {} of {count} ran", ran.load(Relaxed));
+    (ran.into_inner(), failed)
+}
+
+fn fitted(c: Case, seed: u64) -> Option<(Case, Way)> {
+    let mut c = c;
+    let way = if seed % 2 == 0 { Way::Plain } else { Way::Optimized };
+    singled(&mut c.module);
+    tamed(&mut c.module, Engine::Plain);
+    let fill = c.module.bodies[c.entry].as_ref().is_some_and(|f| f.insts.len() % 4 != 0);
+    elements_fill_words(&mut c.module, c.entry, fill);
+    (verify::module(&c.module).is_ok() && can_run(&c, way)).then_some((c, way))
+}
+
+fn campaign(name: &str, c: Campaign) {
+    let (_, failed) = failures(name, 200, 50, &|seed| {
+        let Some((c, way)) = fitted(c.case(seed), seed) else { return Ok(false) };
+        check_native(&c, &|m, f, mem| run_on(Engine::Plain, m, f, mem, way)).map(|_| true)
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn kernels_over_slices_as_metal_do_what_is_defined() {
+    let (ran, failed) = failures("slices", 600, 80, &|seed| {
+        plainly(&generate(seed)).map(|s| matches!(s, Said::Same))
+    });
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert!(ran > 0);
+}
+
+#[test]
+fn programs_as_metal_do_what_is_defined() {
+    campaign("programs", Campaign::new(0, 0));
+}
+
+#[test]
+fn kernels_as_metal_do_what_is_defined() {
+    campaign("kernels", Campaign::kernels(0, 0));
+}
+
+#[test]
+fn edges_as_metal_do_what_is_defined() {
+    campaign("edges", Campaign::edges(0, 0));
+}
+
+#[test]
+fn natives_as_metal_do_what_is_defined() {
+    campaign("natives", Campaign::native(0, 0));
+}
