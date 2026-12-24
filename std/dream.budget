@@ -36,7 +36,7 @@ std.mem 3
 std.memory 1
 std.metal 25
 std.net 5
-std.objc 38
+std.objc 41
 std.oledrop 39
 std.orders 475
 std.os 27

@@ -694,21 +694,15 @@ fn wake_rest(bytes: usize) -> (usize, usize)
     let rest = place.load()
     if rest.at == 0 { return (0, bytes) }
     place.store(Rest { at: 0, bytes: 0 })
-    if on_bsd() && rest.bytes != bytes {
-        if rest.bytes < bytes || rest.bytes / MOST_TIMES_LARGER > bytes {
-            unmap_memory(rest.at, rest.bytes)
-            return (0, bytes)
-        }
-        int_to_ptr<usize>(rest.at).add(USED_MARK).store(1)
-        return (rest.at, rest.bytes)
-    }
-    let chunk = if rest.bytes == bytes {
-        rest.at
-    } else {
-        remap_memory(rest.at, rest.bytes, bytes)
+    var (chunk, size) = (rest.at, rest.bytes)
+    if size != bytes && !on_bsd() {
+        (chunk, size) = (remap_memory(chunk, size, bytes), bytes)
+    } else if size < bytes || size / MOST_TIMES_LARGER > bytes {
+        unmap_memory(chunk, size)
+        return (0, bytes)
     }
     int_to_ptr<usize>(chunk).add(USED_MARK).store(1)
-    (chunk, bytes)
+    (chunk, size)
 }
 
 fn end_rest() {
