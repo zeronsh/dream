@@ -422,6 +422,9 @@ impl<'p> Ops<'p> {
         let whole = self.ar.or(&[rest, vec![open]].concat());
         let all = [vars, &fresh].concat();
         let merged = self.ar.forall(&all, whole);
+        if self.ar.op(merged) != Op::Forall {
+            return None;
+        }
         let sets = crate::smt::triggers(&self.ar, merged);
         (!sets.is_empty() && sets.iter().all(|s| s.len() == 1)).then_some(merged)
     }

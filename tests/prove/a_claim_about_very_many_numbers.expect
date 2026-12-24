@@ -1,0 +1,3 @@
+10: E0701 cannot prove this `ensures`
+18: E0701 cannot prove this `ensures`
+18: E0713 this speaks about a part that may not exist

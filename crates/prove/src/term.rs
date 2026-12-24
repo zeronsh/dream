@@ -1230,19 +1230,21 @@ impl Arena {
     }
 
     pub fn forall(&mut self, vars: &[T], body: T) -> T {
-        let r = self.forall_of(vars, body);
+        let Some(r) = self.forall_of(vars, body) else {
+            return self.sym(K::BOOL, dream_base::sym::EMPTY);
+        };
         if self.made.is_some() {
             self.note(Made::ForAll(vars.to_vec(), body), r);
         }
         r
     }
-    fn forall_of(&mut self, vars: &[T], body: T) -> T {
+    fn forall_of(&mut self, vars: &[T], body: T) -> Option<T> {
         if body == Self::TRUE || body == Self::FALSE && vars.is_empty() {
-            return body;
+            return Some(body);
         }
         let base = self.node(body).height as u32;
         if base as usize + vars.len() > 200 {
-            return self.sym(K::BOOL, dream_base::sym::EMPTY);
+            return None;
         }
         let map: Vec<(T, T)> = vars.iter().enumerate().map(|(i, v)| (*v, self.bvar(base + i as u32, self.node(*v).k))).collect();
         let mut parts = vec![self.replace(body, &map)];
@@ -1257,7 +1259,7 @@ impl Arena {
             }
         }
         let b = if parts.len() == 1 { parts[0] } else { self.or(&parts) };
-        self.intern(Op::Forall, K::BOOL, base as u64 | (vars.len() as u64) << 8, &[b], NEG_INF, INF)
+        Some(self.intern(Op::Forall, K::BOOL, base as u64 | (vars.len() as u64) << 8, &[b], NEG_INF, INF))
     }
     pub fn forall_shape(&self, t: T) -> (u32, u32) {
         let p = self.payload(t);
