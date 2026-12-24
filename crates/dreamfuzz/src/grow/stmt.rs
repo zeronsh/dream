@@ -267,7 +267,8 @@ impl Grow {
         let values = if turned { places.iter().cycle().skip(1).take(places.len()).cloned().collect() } else { tys.iter().map(|t| self.own(t, true, 1)).collect() };
         let value = node(&Ty::Tuple(tys), Kind::Tuple(values));
         let used = Uses::of(&value);
-        if parts.iter().any(|p| used.takes(p.root) || !self.changeable(p.root)) {
+        let spoils = |p: &Path| parts.iter().any(|q| self.f.locals[q.root].origins.contains(&p.root));
+        if parts.iter().any(|p| used.takes(p.root) || !self.changeable(p.root) || spoils(p)) {
             return None;
         }
         parts.iter().for_each(|p| self.changed(p.root));
