@@ -668,7 +668,7 @@ impl Cx<'_> {
                 sym::NEWER_CPU => sig.newer = true,
                 sym::WITHOUT_VECTORS => sig.scalar = true,
                 sym::CHECKED => sig.checked = true,
-                sym::ONLY_WITH => sig.only_with = self.companions(a, src.scope, it, f, at, diags),
+                sym::ONLY_WITH if self.comes_with_the_compiler(d) => sig.only_with = self.companions(a, src.scope, it, f, at, diags),
                 sym::FOREIGN if at.applied => {
                     let is_weak = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::WEAK);
                     let (symbol, system) = given();

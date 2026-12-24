@@ -316,6 +316,10 @@ impl<'a> Cx<'a> {
     pub fn in_package(&self, d: DefId) -> bool {
         self.sm.packages.package_of(self.module_name_of(d)).is_some()
     }
+    pub fn comes_with_the_compiler(&self, d: DefId) -> bool {
+        let (packages, module) = (&self.sm.packages, self.module_name_of(d));
+        self.in_std(d) || packages.member_of(module).map_or_else(|| packages.package_of(module).is_some_and(|name| packages.official.iter().any(|o| o.name == name)), |m| m.is_vouched_for)
+    }
     pub fn is_vouched_for(&self, module: DefId) -> bool {
         self.sm.packages.member_of(self.module_name_of(module)).is_some_and(|m| m.is_vouched_for)
     }

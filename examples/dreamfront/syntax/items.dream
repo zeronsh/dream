@@ -18,15 +18,15 @@ use syntax.lexer.{Lexed, lex}
 use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
 
-pub const ATTRIBUTES: [str; 25] = [
+pub const ATTRIBUTES: [str; 24] = [
     "case", "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "ordered",
     "align", "lends", "packed", "symbol", "folded", "optional", "sampled", "bits", "at_load",
-    "at_unload", "thread", "weak", "section", "newer_cpu", "without_vectors", "only_with"
+    "at_unload", "thread", "weak", "section", "newer_cpu", "without_vectors"
 ]
 
-pub const STD_ATTRIBUTES: [str; 13] = [
+pub const STD_ATTRIBUTES: [str; 14] = [
     "raw", "shared", "intrinsic", "lang", "root", "lacks", "native", "internal", "sealed",
-    "moves", "never_loses", "empties", "gives_back"
+    "moves", "never_loses", "empties", "gives_back", "only_with"
 ]
 
 pub const TRUSTED_ATTRIBUTES: [str; 4] = ["sealed", "shared", "empties", "gives_back"]

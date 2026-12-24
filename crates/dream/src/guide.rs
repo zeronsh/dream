@@ -256,14 +256,11 @@ Modules that begin with `@trusted` may use raw pointers: `dream guide raw`.", [
         ("Room.new()", "nothing is written yet"),
     ]),
     topic!("size", "small programs, and what the compiler leaves out of one", "\
-A program holds only what `main` can reach; `--strip` leaves out names and lines too. `--small` prefers short code to fast code in the whole program, `@small` on the first line of a module
-(after `@trusted`) only in that module: for windows, menus, settings and all that runs a few times a second. Functions of other modules that are spliced into it follow it.
-A handler that answers everything keeps everything alive. `@only_with(f, g)` above a function says that it matters only in programs that can reach `f` or `g`, functions at the top of a module: in
-all others its calls do nothing, its `mut` arguments stay as they are, and all that only it uses is gone. The compiler finds out who reaches what, there is nothing to configure. Such a function has no result, no
-`fails`, no `ensures` and no `move` parameter: it hands back what it finds through a `mut` one.
+A program holds only what `main` can reach; `--strip` leaves out names and lines too. `--small` prefers short code to fast code in the whole program,
+`@cold` above a function does it for what seldom runs: help, reports, preparation. It is then not laid into its callers and its loops stay as they are written, so a function that works for long does not carry it.
+A handler that answers everything keeps everything alive that its answers use; a program with a smaller handler is smaller. A generic function is there once for every type it is used with, unless the code is the same.
 In a program that is still too large, `--emit=asm` lists the functions with their code.", [
-        ("@small", "on the first line, for the whole module"),
-        ("@only_with(undo)", "this program never calls `undo`, so nothing is kept: it prints `0 kept`"),
+        ("@cold", "seldom called, never in a loop"),
     ]),
     topic!("raw", "raw pointers in modules marked `@trusted`", "\
 Only a module whose first line is `@trusted` may use `ptr<T>`. The rest of the program cannot tell, and it stays safe as long as the conditions of the module hold. Every operation states what it needs, in words of

@@ -456,7 +456,7 @@ impl<'a> Collector<'a> {
                 let is_vouched_for = self.cx.is_vouched_for(m);
                 self.cx.known.p.trust(m, true, is_vouched_for);
             }
-            self.cx.known.p.defs[m].small |= self.cx.asts[ast].small.is_some() && !proof;
+            self.mark_small(&self.cx.asts[ast], m, proof);
             if proof {
                 let units = plan.shape[ast - plan.first_file].as_ref();
                 let items: Vec<(usize, ItemId)> = units.map_or_else(|| self.cx.asts[ast].root.iter().map(|i| (ast, *i)).collect(), |units| units.iter().map(|u| (u.ast, u.item)).collect());

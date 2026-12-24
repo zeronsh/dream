@@ -1,0 +1,272 @@
+use dream_base::par::par_for;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const MODES: [&[&str]; 4] = [&["--debug"], &["-O"], &["-O", "--small"], &["--fast"]];
+const OF_AN_OFFICIAL_PACKAGE: &str = "[package]\nname = \"walk\"\nversion = \"1.0.0\"\n";
+const OF_ANOTHER: &str = "[package]\nname = \"wander\"\nversion = \"1.0.0\"\n";
+
+const WALK: &str = "@small
+
+pub fn called(n: u32) -> u32 { n + 1 }
+
+pub fn nobody_calls(n: u32) -> u32 { n + 2 }
+
+@only_with(called)
+fn with_called(mut sum: u32) { sum += 1 }
+
+@only_with(nobody_calls)
+fn with_nobody(mut sum: u32) { sum += 100 }
+
+@only_with(nobody_calls, called)
+fn with_either(mut sum: u32) {
+    sum += 10
+    follows(mut sum)
+}
+
+@only_with(with_either)
+fn follows(mut sum: u32) { sum += 1000 }
+
+@only_with(itself)
+fn itself(mut sum: u32) { sum += 10000 }
+
+@only_with(called)
+fn count<T>(xs: [T], mut sum: u32) { sum += xs.len as u32 }
+
+pub fn sum() -> u32 {
+    var sum = 0u32
+    with_called(mut sum)
+    with_nobody(mut sum)
+    with_either(mut sum)
+    itself(mut sum)
+    count([1u8, 2], mut sum)
+    count([\"a\", \"b\"], mut sum)
+    sum
+}
+";
+
+const WAYS: [(&str, &str, &str); 6] = [
+    ("a callback", "", "apply(CALLED, 1)"),
+    ("a static fn", "", "by_address(CALLED, 1)"),
+    ("a table", "struct Table { f: static fn(u32) -> u32 }\nconst TABLE: Table = Table { f: CALLED }\n", "(TABLE.f)(1)"),
+    ("a method of a trait", "trait Does {\n    fn does(self, n: u32) -> u32\n}\nstruct Doer {}\nimpl Does for Doer {\n    fn does(self, n: u32) -> u32 { CALLED(n) }\n}\nfn any<T: Does>(d: T) -> u32 { d.does(1) }\n", "any(Doer {})"),
+    ("a callback that is held", "struct Holder<F> { f: F }\n", "apply(Holder { f: |n: u32| CALLED(n) }.f, 1)"),
+    ("nobody", "", "2u32"),
+];
+
+const HELPERS: &str = "fn apply(f: fn(u32) -> u32, n: u32) -> u32 { f(n) }\nfn by_address(f: static fn(u32) -> u32, n: u32) -> u32 { f(n) }\n";
+
+const RESTS: &str = "use std.task.TaskIo\nuse std.time.Duration\n\nfn rests(least: u32) -> u32 {\n    provide Io = TaskIo {}\n    let begun = Io.now()\n    Io.sleep(Duration { nanos: least as i64 * 1_000_000 }) catch _ { return 0 }\n    if Io.now().since(begun).as_millis() >= least as i64 { 2 } else { 1 }\n}\n";
+
+fn fresh(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("companions").join(name);
+    _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    files.iter().for_each(|(name, text)| std::fs::write(dir.join(name), text).unwrap());
+    dir
+}
+
+fn dream(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_dream")).args(args).current_dir(dir).env("NO_COLOR", "1").env("DREAM_DIAGNOSTICS", "text").output().unwrap()
+}
+
+fn succeeds(o: Output, what: &str) -> String {
+    assert!(o.status.success(), "{what}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout).unwrap()
+}
+
+fn program(way: usize, called: &str) -> String {
+    let (_, before, call) = WAYS[way];
+    format!("{HELPERS}{before}\nfn main()\n    needs Out, Alloc\n{{\n    Out.println(\"{{{call}}}\")\n    SAYS\n}}\n").replace("CALLED", called)
+}
+
+#[test]
+fn what_stands_with_a_function_is_there_however_the_program_reaches_it() {
+    par_for(WAYS.len() * MODES.len(), 1, |i| {
+        let (way, mode) = (i / MODES.len(), MODES[i % MODES.len()]);
+        let main = format!("use walk\n\n{}", program(way, "walk.called").replace("SAYS", "Out.println(\"{walk.sum()}\")"));
+        let dir = fresh(&format!("reached-{i}"), &[("dream.toml", OF_AN_OFFICIAL_PACKAGE), ("src/walk.dream", WALK), ("src/main.dream", &main)]);
+        let said = succeeds(dream(&dir, &[&["run"], mode, &["src/main.dream"]].concat()), WAYS[way].0);
+        let sum = if WAYS[way].0 == "nobody" { 10000 } else { 10000 + 1 + 10 + 1000 + 2 + 2 };
+        assert_eq!(said, format!("2\n{sum}\n"), "{} {mode:?}", WAYS[way].0);
+    });
+}
+
+const HIDDEN: &str = "trait Tool { fn use_it(self, n: i32) -> i32 needs Out }
+
+struct Saw {}
+
+struct Pen { size: i32 }
+
+struct Note { size: i32 }
+
+impl Tool for Saw {
+    fn use_it(self, n: i32) -> i32
+        needs Out
+    { cut(n) }
+}
+
+impl Tool for Pen {
+    fn use_it(self, n: i32) -> i32
+        needs Out
+    { self.size + n }
+}
+
+impl Tool for Note {
+    fn use_it(self, n: i32) -> i32
+        needs Out
+    {
+        Out.println(\"note {n}\")
+        self.size - n
+    }
+}
+
+@noinline
+fn cut(n: i32) -> i32
+    needs Out
+{
+    Out.println(\"cut {n}\")
+    n * 2
+}
+
+fn weld(n: i32)
+    needs Out
+{
+    Out.println(\"weld {n}\")
+}
+
+@only_with(cut)
+fn sharpen()
+    needs Out
+{
+    Out.println(\"sharpen\")
+    let all: [view any Tool; 2] = [Note { size: 9 }, Pen { size: 1 }]
+    for t in all { Out.println(\"{t.use_it(4)}\") }
+}
+
+@only_with(weld)
+fn heat()
+    needs Out
+{
+    Out.println(\"heat\")
+}
+
+pub fn all()
+    needs Out
+{
+    sharpen()
+    heat()
+    let all: [view any Tool; 2] = [Saw {}, Pen { size: 5 }]
+    for t in all { Out.println(\"{t.use_it(3)}\") }
+}
+";
+const SAID_OF_HIDDEN: &str = "sharpen\nnote 4\n5\n5\ncut 3\n6\n8\n";
+
+#[test]
+fn what_a_trait_hides_brings_along_only_what_stands_with_it() {
+    par_for(MODES.len(), 1, |i| {
+        let dir = fresh(&format!("hidden-{i}"), &[("dream.toml", OF_AN_OFFICIAL_PACKAGE), ("src/walk.dream", HIDDEN), ("src/main.dream", "use walk\n\nfn main() needs Out { walk.all() }\n")]);
+        assert_eq!(succeeds(dream(&dir, &[&["run"], MODES[i], &["src/main.dream"]].concat()), "a trait"), SAID_OF_HIDDEN, "{:?}", MODES[i]);
+    });
+}
+
+#[test]
+fn tasks_keep_time_however_the_program_reaches_what_waits() {
+    par_for((WAYS.len() - 1) * MODES.len(), 1, |i| {
+        let (way, mode) = (i / MODES.len(), MODES[i % MODES.len()]);
+        let main = format!("{RESTS}{}", program(way, "rests").replace("SAYS", ""));
+        let dir = fresh(&format!("rests-{i}"), &[("main.dream", &main)]);
+        assert_eq!(succeeds(dream(&dir, &[&["run"], mode, &["main.dream"]].concat()), WAYS[way].0), "2\n", "{} {mode:?}", WAYS[way].0);
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_library_holds_what_stands_with_the_functions_it_exports() {
+    let has_c = Command::new("cc").arg("--version").output().is_ok_and(|o| o.status.success());
+    if !has_c {
+        return;
+    }
+    const PROGRAM: &str = "#include <stdint.h>\n#include <stdio.h>\nuint32_t called_by_c(uint32_t);\nuint32_t sum_by_c(void);\nuint32_t rests_by_c(uint32_t);\nint main() { printf(\"%u %u %u\\n\", called_by_c(1), sum_by_c(), rests_by_c(5)); }\n";
+    let shared = if cfg!(target_os = "macos") { "liba.dylib" } else { "liba.so" };
+    let origin = if cfg!(target_os = "macos") { "-Wl,-rpath,@loader_path" } else { "-Wl,-rpath,$ORIGIN" };
+    let forms = [shared, "liba.a"];
+    par_for(forms.len() * MODES.len(), 1, |i| {
+        let (form, mode) = (forms[i / MODES.len()], MODES[i % MODES.len()]);
+        let library = format!("@trusted\n\nuse walk\n{RESTS}\npub foreign fn called_by_c(n: u32) -> u32 {{ walk.called(n) }}\n\npub foreign fn sum_by_c() -> u32 {{ walk.sum() }}\n\npub foreign fn rests_by_c(n: u32) -> u32 {{ rests(n) }}\n");
+        let dir = fresh(&format!("library-{i}"), &[("dream.toml", OF_AN_OFFICIAL_PACKAGE), ("src/walk.dream", WALK), ("src/a.dream", &library), ("use.c", PROGRAM)]);
+        succeeds(dream(&dir, &[&["build", "--accept-assume"], mode, &["src/a.dream", "-o", form]].concat()), form);
+        succeeds(Command::new("cc").args(["-pthread", "use.c", form, origin, "-o", "in_c"]).current_dir(&dir).output().unwrap(), "cc");
+        assert_eq!(succeeds(Command::new(dir.join("in_c")).output().unwrap(), "the program in C"), "2 11015 2\n", "{form} {mode:?}");
+    });
+}
+
+#[test]
+fn only_std_and_what_comes_with_the_compiler_leaves_calls_out() {
+    let main = "use wander\n\nfn main() needs Out { Out.println(\"{wander.sum()}\") }\n";
+    let dir = fresh("another", &[("dream.toml", OF_ANOTHER), ("src/wander.dream", WALK), ("src/main.dream", main), ("src/one.dream", "@only_with(main)\nfn one() {}\n\nfn main() { one() }\n")]);
+    for (file, refused) in [("src/main.dream", 7), ("src/wander.dream", 7), ("src/one.dream", 1)] {
+        let o = dream(&dir, &["check", file]);
+        let said = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.code() == Some(1) && said.contains("`@only_with` can only be used inside std") && said.contains(&format!("\n{refused} error")), "{file}: {said}");
+        assert_eq!(said.contains("`@small` can only be used inside std"), refused > 1, "{file}: {said}");
+    }
+}
+
+#[test]
+fn a_function_that_gives_something_is_never_left_out() {
+    let text = "pub fn asks() -> u32 { 1 }
+
+struct Asker { n: u32 }
+
+@only_with(asks)
+fn gives() -> u32 { 2 }
+
+@only_with(asks)
+fn promises(mut n: u32)
+    ensures n == 4
+{
+    n = 4
+}
+
+@only_with(asks)
+fn fails_too()
+    fails MacroError
+{
+}
+
+@only_with(asks)
+fn takes(move xs: Vec<u32>) {}
+
+@only_with
+fn names_nothing() {}
+
+@only_with(1 + 2)
+fn names_a_number() {}
+
+@only_with(nowhere)
+fn names_what_is_not_there() {}
+
+@only_with(Asker)
+fn names_a_type() {}
+
+@only_with(asks)
+fn good(mut n: u32) { n = 5 }
+
+fn counts_on_the_call() -> u32
+    ensures result == 5
+{
+    var n = 4u32
+    good(mut n)
+    n
+}
+";
+    let dir = fresh("wrong", &[("dream.toml", OF_AN_OFFICIAL_PACKAGE), ("src/walk.dream", text)]);
+    let o = dream(&dir, &["check", "src/walk.dream"]);
+    let said = String::from_utf8_lossy(&o.stderr);
+    let told = |what: &str| assert!(said.contains(what), "{what} is not in\n{said}");
+    assert_eq!(o.status.code(), Some(1));
+    ["walk.dream:5:1", "walk.dream:8:1", "walk.dream:15:1", "walk.dream:21:1", "only a function that gives and promises nothing can be `@only_with` others"].iter().for_each(|w| told(w));
+    ["walk.dream:24:1", "walk.dream:27:1", "`@only_with` takes the names of functions, as in"].iter().for_each(|w| told(w));
+    ["walk.dream:30:12", "walk.dream:33:12", "`@only_with` takes the names of functions that stand in modules", "E0701"].iter().for_each(|w| told(w));
+}

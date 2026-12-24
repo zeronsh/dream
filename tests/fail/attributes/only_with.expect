@@ -1,65 +1,15 @@
-error[E0104]: only a function that gives and promises nothing can be `@only_with` others
- --> tests/fail/attributes/only_with.dream:9:1
+error[E0104]: `@small` can only be used inside std
+ --> tests/fail/attributes/only_with.dream:1:1
   |
-9 | @only_with(asks)
-  | ^^^^^^^^^^^^^^^^
-  = a program that cannot reach the others leaves the call out: the function has no result, `fails`, `ensures` or `move` parameters
+1 | @small
+  | ^^^^^^
+  = `--small` makes the whole program for size, and `@cold` a function that seldom runs
 
-error[E0104]: only a function that gives and promises nothing can be `@only_with` others
-  --> tests/fail/attributes/only_with.dream:12:1
-   |
-12 | @only_with(asks)
-   | ^^^^^^^^^^^^^^^^
-   = a program that cannot reach the others leaves the call out: the function has no result, `fails`, `ensures` or `move` parameters
+error[E0104]: `@only_with` can only be used inside std
+ --> tests/fail/attributes/only_with.dream:5:2
+  |
+5 | @only_with(asks)
+  |  ^^^^^^^^^
+  = whoever reads a call must see that it may do nothing: ask for it with a parameter or a field
 
-error[E0104]: only a function that gives and promises nothing can be `@only_with` others
-  --> tests/fail/attributes/only_with.dream:19:1
-   |
-19 | @only_with(asks)
-   | ^^^^^^^^^^^^^^^^
-   = a program that cannot reach the others leaves the call out: the function has no result, `fails`, `ensures` or `move` parameters
-
-error[E0104]: only a function that gives and promises nothing can be `@only_with` others
-  --> tests/fail/attributes/only_with.dream:25:1
-   |
-25 | @only_with(asks)
-   | ^^^^^^^^^^^^^^^^
-   = a program that cannot reach the others leaves the call out: the function has no result, `fails`, `ensures` or `move` parameters
-
-error[E0104]: `@only_with` takes the names of functions, as in `@only_with(pop_up, ask)`
-  --> tests/fail/attributes/only_with.dream:28:1
-   |
-28 | @only_with
-   | ^^^^^^^^^^
-
-error[E0104]: `@only_with` takes the names of functions, as in `@only_with(pop_up, ask)`
-  --> tests/fail/attributes/only_with.dream:31:1
-   |
-31 | @only_with(1 + 2)
-   | ^^^^^^^^^^^^^^^^^
-
-error[E0308]: `nowhere` is not a function
-  --> tests/fail/attributes/only_with.dream:34:12
-   |
-34 | @only_with(nowhere)
-   |            ^^^^^^^
-   = `@only_with` takes the names of functions that stand in modules
-
-error[E0308]: `Asker` is not a function
-  --> tests/fail/attributes/only_with.dream:37:12
-   |
-37 | @only_with(Asker)
-   |            ^^^^^
-   = `@only_with` takes the names of functions that stand in modules
-
-error[E0701]: cannot prove this `ensures`
-  --> tests/fail/attributes/only_with.dream:44:13
-   |
-44 |     ensures result == 5
-   |             ^^^^^^^^^^^
-45 | {
-   | - of the value returned here
-   = missing: `result == 5`
-   = counterexample, as far as is known here: result = 0
-
-9 errors; `dream explain E0104` tells more
+2 errors; `dream explain E0104` tells more

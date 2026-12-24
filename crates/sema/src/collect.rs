@@ -57,6 +57,15 @@ fn is_marked_raw(a: &Ast, first: &ast::Item) -> bool {
     matches!(first.kind, ItemKind::Use(_)) && a.attrs[first.attrs].iter().any(|x| x.name.sym == sym::RAW)
 }
 
+fn only_for_std(name: Symbol, at: Span) -> Diag {
+    let d = Diag::error("E0104", at, format!("`@{name}` can only be used inside std"));
+    match name {
+        sym::SMALL => d.note("`--small` makes the whole program for size, and `@cold` a function that seldom runs"),
+        sym::ONLY_WITH => d.note("whoever reads a call must see that it may do nothing: ask for it with a parameter or a field"),
+        _ => d,
+    }
+}
+
 impl<'a> Collector<'a> {
     pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, uses: Option<&'a Uses>, mut known: State) -> Self {
         known.old = known.extent();
@@ -80,7 +89,7 @@ impl<'a> Collector<'a> {
                 let is_vouched_for = self.cx.is_vouched_for(m);
                 self.cx.known.p.trust(m, true, is_vouched_for);
             }
-            self.cx.known.p.defs[m].small |= ast.small.is_some() && !proof;
+            self.mark_small(ast, m, proof);
             self.cx.known.p.defs[m].raw |= self.cx.in_std(m) && ast.root.first().is_some_and(|x| is_marked_raw(ast, &ast.items[*x]));
             if proof {
                 self.only_proofs(ast, &ast.root);
@@ -176,6 +185,13 @@ impl<'a> Collector<'a> {
         }
         let State { proof_scopes, scopes, .. } = &mut self.cx.known;
         *proof_scopes.entry(module).or_insert_with(|| scopes.push(Scope { parent: scope, module, names: FxHashMap::default() }))
+    }
+    pub(crate) fn mark_small(&mut self, ast: &Ast, m: DefId, proof: bool) {
+        let Some(at) = ast.small else { return };
+        if !self.cx.comes_with_the_compiler(m) {
+            self.complain(DefId::NONE, only_for_std(sym::SMALL, at));
+        }
+        self.cx.known.p.defs[m].small |= !proof;
     }
     fn complain(&mut self, owner: DefId, d: Diag) {
         self.diags.push((owner, d));
@@ -281,8 +297,8 @@ impl<'a> Collector<'a> {
         for at in &a.attrs[it.attrs] {
             let name = at.name.sym;
             if ast::attribute::FOR_STD.contains(&name) {
-                if !in_std && !at.applied && !(trusts && ast::attribute::FOR_TRUSTED.contains(&name)) && !(name == sym::INTERNAL && self.cx.in_package(d)) && !(name == sym::RAW && trusts && self.cx.in_package(d)) {
-                    self.complain(d, Diag::error("E0104", at.name.span, format!("`@{name}` can only be used inside std")));
+                if !in_std && !at.applied && !(trusts && ast::attribute::FOR_TRUSTED.contains(&name)) && !(name == sym::ONLY_WITH && self.cx.comes_with_the_compiler(d)) && !(name == sym::INTERNAL && self.cx.in_package(d)) && !(name == sym::RAW && trusts && self.cx.in_package(d)) {
+                    self.complain(d, only_for_std(name, at.name.span));
                     continue;
                 }
                 self.cx.p.defs[d].internal |= name == sym::INTERNAL || name == sym::RAW || name == sym::INTRINSIC && !HARMLESS_INTRINSICS.contains(&it.name.sym.as_str());
