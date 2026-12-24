@@ -113,11 +113,9 @@ const ENDED: u32 = sys.FINISHED
 const NEVER_BLOCKS: u32 = 16
 const ONE_EDGE: u32 = 256
 
+@ordered
 struct Mover {
     fiber: Fiber
-    state: u32
-    last: u32
-    begun: bool
     rank: u64
     code: usize
     env: usize
@@ -129,12 +127,15 @@ struct Mover {
     number: u64 = 0
     child: usize = 0
     need: usize = 0
-    kind: u32 = 0
     family: usize = 0
     tail: usize = 0
     over: usize = 0
     under: usize = 0
+    state: u32
+    last: u32
+    kind: u32 = 0
     prefers: u32 = ANY_CORE
+    begun: bool
     invariant child == 0 || lasting(mover_at(child), 1)
     invariant (over == 0 || lasting(mover_at(over), 1)) &&
         (under == 0 || lasting(mover_at(under), 1))
