@@ -135,6 +135,8 @@ struct Effort {
     cover: usize = 8
     both: bool = false
     is_wide: bool = false
+    is_light: bool = false
+    is_single: bool = false
 }
 
 fn effort_of(level: u32) -> Effort {
@@ -143,10 +145,10 @@ fn effort_of(level: u32) -> Effort {
         2 => Effort { search: Search.Two }
         3 => Effort { search: Search.Walk, depth: 1 }
         4 => Effort { search: Search.Walk, depth: 4 }
-        5 => Effort { search: Search.Plan, depth: 1 }
-        6 => Effort { search: Search.Plan, depth: 4 }
-        7 => Effort { search: Search.Plan, depth: 4, both: true }
-        8 => Effort { search: Search.Plan, depth: 16, cover: 32, both: true }
+        5 => Effort { search: Search.Plan, depth: 1, is_light: true, is_single: true }
+        6 => Effort { search: Search.Plan, depth: 1, is_light: true }
+        7 => Effort { search: Search.Plan, depth: 1, is_light: true, both: true }
+        8 => Effort { search: Search.Plan, depth: 8, both: true, is_wide: true }
         _ => Effort { search: Search.Plan, depth: 64, cover: 64, both: true, is_wide: true }
     }
 }
@@ -183,6 +185,7 @@ impl Key {
 
 struct Links {
     room: usize
+    is_single: bool = false
     long: Vec<u32>
     short: Vec<u16>
     long_key: Key
@@ -196,9 +199,9 @@ struct Links {
     near_tags: Vec<u32>
     invariant long.len > 0 && long.len <= WIDE && short.len == long.len
     invariant room <= PART && room % 64 == 0
-    invariant long_mixed.len == room && short_slots.len == room && long_found.len == room
-    invariant short_found.len == room && earlier.len == room && tags.len == room
-    invariant near_tags.len == room
+    invariant long_mixed.len == CHUNK && short_slots.len == CHUNK && long_found.len == CHUNK
+    invariant short_found.len == CHUNK && earlier.len == CHUNK
+    invariant tags.len == room && near_tags.len == room
 }
 
 impl Links {
@@ -213,11 +216,11 @@ impl Links {
             short: [0; heads],
             long_key: Key.of(5),
             short_key: Key.of(3),
-            long_mixed: [0; room],
-            short_slots: [0; room],
-            long_found: [0; room],
-            short_found: [0; room],
-            earlier: [0; room],
+            long_mixed: [0; CHUNK],
+            short_slots: [0; CHUNK],
+            long_found: [0; CHUNK],
+            short_found: [0; CHUNK],
+            earlier: [0; CHUNK],
             tags: [0; room],
             near_tags: [0; room]
         }
@@ -232,10 +235,7 @@ impl Links {
 
     fn hash(mut self, text: [u8], from: usize, n: usize)
         ensures self.room == old(self.room)
-        requires n <= self.room() &&
-            8 <= text.len &&
-            from <= text.len - 8 &&
-            n <= text.len - 8 - from
+        requires n <= CHUNK && 8 <= text.len && from <= text.len - 8 && n <= text.len - 8 - from
     {
         var i = 0usize
         while i + 64 <= n && text.len - from >= i + 80
@@ -246,13 +246,15 @@ impl Links {
             }
             let long = |k: usize| self.long_key.mix(near(k), near(k + 4))
             let short = |k: usize| self.short_key.mix(near(k), near(k + 4))
-            let (a, b, c, d) = (long(0), long(1), long(2), long(3))
-            let (ac, bd) = (a.interleave_low(c), b.interleave_low(d))
-            ac.interleave_low(bd).store(mut self.long_mixed[i..])
-            ac.interleave_high(bd).store(mut self.long_mixed[i + 16..])
-            let (ca, db) = (a.interleave_high(c), b.interleave_high(d))
-            ca.interleave_low(db).store(mut self.long_mixed[i + 32..])
-            ca.interleave_high(db).store(mut self.long_mixed[i + 48..])
+            if !self.is_single {
+                let (a, b, c, d) = (long(0), long(1), long(2), long(3))
+                let (ac, bd) = (a.interleave_low(c), b.interleave_low(d))
+                ac.interleave_low(bd).store(mut self.long_mixed[i..])
+                ac.interleave_high(bd).store(mut self.long_mixed[i + 16..])
+                let (ca, db) = (a.interleave_high(c), b.interleave_high(d))
+                ca.interleave_low(db).store(mut self.long_mixed[i + 32..])
+                ca.interleave_high(db).store(mut self.long_mixed[i + 48..])
+            }
             let top: Simd<u32, 16> = Simd.splat(0xffff_0000)
             let even = short(0) >> 16 | short(1) & top
             let odd = short(2) >> 16 | short(3) & top
@@ -272,8 +274,16 @@ impl Links {
 
     fn link(mut self, text: [u8], from: usize, n: usize)
         ensures self.room == old(self.room)
-        requires n <= self.room && from <= text.len && n + 2 <= text.len - from
+        requires n <= CHUNK && from <= text.len && n + 2 <= text.len - from
     {
+        if self.is_single && self.short.len == HEADS {
+            for i in 0..n {
+                let slot = self.short_slots[i] as usize
+                self.short_found[i] = self.short[slot]
+                self.short[slot] = (from +% i) as u16
+            }
+            return
+        }
         if self.long.len == WIDE && self.short.len == WIDE {
             for i in 0..n { self.exchange_wide(text.read<u16>(from + i), from +% i, i) }
             return
@@ -297,7 +307,7 @@ impl Links {
 
     @inline
     fn exchange_wide(mut self, pair: u16, place: usize, i: usize)
-        requires i < self.room && self.long.len == WIDE && self.short.len == WIDE
+        requires i < CHUNK && self.long.len == WIDE && self.short.len == WIDE
         ensures self.long.len == WIDE && self.short.len == WIDE && self.room == old(self.room)
     {
         let at = place as u16
@@ -313,7 +323,7 @@ impl Links {
 
     @inline
     fn exchange(mut self, place: usize, i: usize)
-        requires i < self.room && self.long.len == HEADS && self.short.len == HEADS
+        requires i < CHUNK && self.long.len == HEADS && self.short.len == HEADS
         ensures self.long.len == HEADS && self.short.len == HEADS && self.room == old(self.room)
     {
         let at = place as u16
@@ -326,9 +336,9 @@ impl Links {
         self.short[slot] = at
     }
 
-    fn tag<const BOTH: bool>(mut self, from: usize, n: usize)
+    fn tag<const BOTH: bool>(mut self, from: usize, to: usize, n: usize)
         ensures self.room == old(self.room)
-        requires n <= self.room
+        requires to + n <= self.room && n <= CHUNK && to % 16 == 0
     {
         let here = Simd<u32, 16>.steps() + Simd.splat(from as u32)
         let (one, low): (Simd<u32, 16>, Simd<u32, 16>) = (Simd.splat(1), Simd.splat(0xffff))
@@ -338,7 +348,16 @@ impl Links {
             back | (bits - Simd.splat(254)).max(one + one) - one << 16
         }
         var i = 0usize
-        while i < n && i + 16 <= self.room {
+        while self.is_single && i < n && i + 16 <= CHUNK && to + i + 16 <= self.room {
+            let now = here + Simd.splat(i as u32)
+            let found = Simd<u16, 16>.load(self.short_found[i..])
+            found.store(mut self.earlier[i..])
+            let near = now - found.to<u32>() & low
+            let is_short = (near - one).lanes_lt(window)
+            tag(is_short.select(near, one)).store(mut self.tags[to + i..])
+            i += 16
+        }
+        while i < n && i + 16 <= CHUNK && to + i + 16 <= self.room {
             let now = here + Simd.splat(i as u32)
             let found: Simd<u32, 16> = Simd.load(self.long_found[i..])
             let mixed: Simd<u32, 16> = Simd.load(self.long_mixed[i..])
@@ -348,8 +367,8 @@ impl Links {
             let near = now - Simd<u16, 16>.load(self.short_found[i..]).to<u32>() & low
             let is_short = (near - one).lanes_lt(window)
             let short = is_short.select(near, one)
-            tag(is_long.select(far, short)).store(mut self.tags[i..])
-            if BOTH { tag(short).store(mut self.near_tags[i..]) }
+            tag(is_long.select(far, short)).store(mut self.tags[to + i..])
+            if BOTH { tag(short).store(mut self.near_tags[to + i..]) }
             i += 16
         }
     }
@@ -369,6 +388,13 @@ impl Links {
         }
         hits
     }
+}
+
+struct Step {
+    i: usize = 0
+    tag: u64
+    rest: u64
+    held: u32
 }
 
 struct Planner {
@@ -404,19 +430,27 @@ impl Planner {
             n <= text.len - 8 - from
     {
         self.linked = from + n
-        self.links.hash(text, from, n)
-        self.links.link(text, from, n)
-        if self.effort.both {
-            self.links.tag<true>(from, n)
-        } else {
-            self.links.tag<false>(from, n)
-        }
-        if self.effort.depth > 0 {
-            let at = from & self.earlier.len - 1
-            let whole = min(n, self.earlier.len - at)
-            self.earlier[at..at + whole].copy_from(self.links.earlier[..whole])
-            let rest = min(n - whole, self.earlier.len)
-            self.earlier[..rest].copy_from(self.links.earlier[whole..whole + rest])
+        var k = 0usize
+        while k < n
+            invariant self.links.room == old(self.links.room) && k % CHUNK == 0
+        {
+            let some = min(n - k, CHUNK)
+            let place = from + k
+            self.links.hash(text, place, some)
+            self.links.link(text, place, some)
+            if self.effort.both {
+                self.links.tag<true>(place, k, some)
+            } else {
+                self.links.tag<false>(place, k, some)
+            }
+            if self.effort.depth > 0 {
+                let at = place & self.earlier.len - 1
+                let whole = min(some, self.earlier.len - at)
+                self.earlier[at..at + whole].copy_from(self.links.earlier[..whole])
+                let rest = min(some - whole, self.earlier.len)
+                self.earlier[..rest].copy_from(self.links.earlier[whole..whole + rest])
+            }
+            k += CHUNK
         }
     }
 
@@ -438,7 +472,9 @@ impl Planner {
         } else {
             (4, 7)
         }
-        self.links.short_key = Key.of(short)
+        self.links.is_single = self.effort.is_single && self.links.short.len == HEADS
+        self.links.short_key =
+            Key.of(if self.links.is_single { if each > 5.2 { 3 } else { 5 } } else { short })
         self.links.long_key = Key.of(long)
         self.link(text, from, n)
         self.links.hits(text, from, n, 13)
@@ -465,8 +501,14 @@ impl Planner {
     {
         if !self.effort.is_quick() {
             let rate = tokens * 256 / max(bytes, 1)
-            let more = self.effort.depth * if rate < 28 { 8 } else if rate < 40 { 3 } else { 1 }
-            self.depth = max(self.effort.depth, min(more, 32))
+            let times = if rate < 28 { 8 } else if rate < 40 { 3 } else { 1usize }
+            if rate < 32 { self.effort.is_single = false }
+            let is_light = self.effort.is_light && rate >= 28
+            self.depth = if is_light {
+                0
+            } else {
+                max(self.effort.depth, min(self.effort.depth * times, 32))
+            }
             return
         }
         var copies = 0u32
@@ -498,9 +540,9 @@ impl Planner {
         for k in 0..16usize
             invariant self.links.room == PART
         {
-            let some = if k == 0 { 256 } else { 16usize }
-            self.link(text, from + 256 * k, some)
-            hits +%= self.links.hits(text, from + 256 * k, some, 5)
+            let some = if k == 0 { PART / 16 } else { 16usize }
+            self.link(text, from + PART / 16 * k, some)
+            hits +%= self.links.hits(text, from + PART / 16 * k, some, 5)
         }
         hits
     }
@@ -513,8 +555,8 @@ impl Planner {
         let room = min(text.len - at, LONGEST)
         let most = min(WINDOW, at)
         var best = first
-        var len = alike(text, at - first, at, room)
-        if len < 4 { return (best, len) }
+        var len = min(same(text, at - first, at), room)
+        if len < 4 || self.depth == 0 { return (best, len) }
         var place = max(min(at + len - 3, self.linked -| 1), at)
         var (nearest, step) = (0usize, place)
         for _ in 0..self.depth
@@ -526,7 +568,7 @@ impl Planner {
             if back <= nearest || back > most { break }
             nearest = back
             if text.read<u32>(at) == text.read<u32>(at - back) {
-                let found = alike(text, at - back, at, room)
+                let found = min(same(text, at - back, at), room)
                 if found > len {
                     best = back
                     len = found
@@ -721,7 +763,13 @@ impl Planner {
         requires LEAD <= from && first <= n
     {
         let both = self.effort.both
-        if from >= 65544 {
+        if self.depth == 0 && text.len >= 64 && from >= 65568 && from + n <= text.len - 40 {
+            if both {
+                self.plan_light<true>(text, from, first, n)
+            } else {
+                self.plan_light<false>(text, from, first, n)
+            }
+        } else if from >= 65544 {
             if both {
                 self.plan<true, true>(text, from, first, n)
             } else {
@@ -731,6 +779,107 @@ impl Planner {
             self.plan<false, true>(text, from, first, n)
         } else {
             self.plan<false, false>(text, from, first, n)
+        }
+    }
+
+    @noinline
+    fn long_step<const BOTH: bool>(
+        mut self,
+        text: [u8],
+        from: usize,
+        first: usize,
+        i: usize,
+        before: Step
+    ) -> Step
+        ensures self.links.room == old(self.links.room)
+        ensures result.i <= i
+        requires i < self.room() && first <= i && LEAD <= from && 8 <= text.len
+        requires from + i < text.len - 8
+    {
+        let at = from + i
+        let back = min(max(before.tag as usize & 0xffff, 1), min(WINDOW, at))
+        let (best, len) = self.longest(text, at, back)
+        let behind = agree(text, at - best, at, i - first)
+        let symbol = distance_symbol(best).0 + 1 & 31
+        let tag = self.prices.far[symbol] +% (symbol << 16 | best) as u64
+        if len > 0 && behind <= i && (behind > self.effort.cover || len + behind > LONGEST) {
+            self.cover(i - behind, i, i + len, tag)
+            return Step { i: i - behind, tag, rest: self.costs[i - behind + 1], held: 0 }
+        }
+        let whole = self.costs[i + len + 1] +% self.prices.lengths[len + 1]
+        let less = self.costs[i + len] +% self.prices.lengths[len]
+        var copied = min(whole, less) +% tag
+        if BOTH {
+            let least = self.costs[(i + len) -| 1] +% self.prices.lengths[len -| 1]
+            copied = min(copied, least +% tag)
+            let own = tag_within<false>(self.links.near_tags[i], at)
+            let other = text.read<u64>(at - (own as usize & 0xffff)) ^ text.read<u64>(at)
+            let len = (other.trailing_zeros() >> 3) as usize & 15
+            let whole = self.costs[i + len + 1] +% self.prices.lengths[len + 1]
+            let less = self.costs[i + len] +% self.prices.lengths[len]
+            let priced = self.prices.far[(own >> 16) as usize & 31] +% own as u64
+            copied = min(copied, min(whole, less) +% priced)
+        }
+        let step = min(copied, before.rest +% self.prices.literals[text[at] as usize])
+        let rest = step -% step as u32 as u64
+        self.costs[i + 1] = rest
+        self.steps[i] = step as u32
+        Step { i, tag, rest, held: (len as u32) << 23 | (behind as u32) << 3 }
+    }
+
+    fn plan_light<const BOTH: bool>(mut self, text: [u8], from: usize, first: usize, n: usize)
+        ensures self.links.room == old(self.links.room)
+        requires n <= self.room() && 64 <= text.len
+        requires from >= 65568 && first <= n
+        requires from <= text.len - 40 && n <= text.len - 40 - from
+    {
+        for i in n..n + LONGEST + 2 { self.costs[i] = 0 }
+        var (held, tag, rest) = (0u32, 0u64, 0u64)
+        var i = n
+        while i > first
+            invariant i <= n
+        {
+            i -= 1
+            let at = from + i
+            let own = self.links.tags[i]
+            let source = at - (own as usize & 0xffff)
+            let bytes: Simd<u8, 32> = Simd.load(text[at..])
+            let ahead = bytes.lanes_ne(Simd.load(text[source..])).mask().trailing_zeros()
+            let before: Simd<u8, 32> = Simd.load(text[at - 32..])
+            let behind = before.lanes_ne(Simd.load(text[source - 32..])).mask().leading_zeros()
+            let found = ahead << 23 | behind << 3
+            let priced = self.prices.far[(own >> 16) as usize & 31] +% own as u64
+            held = if held & 0xffff8 != 0 { held +% 0x7ffff8 } else { 0 }
+            let is_better = held < found
+            tag = if is_better { priced } else { tag }
+            held = if is_better { found } else { held }
+            let len = (held >> 23) as usize
+            if len == 32 {
+                let step = self.long_step<BOTH>(text, from, first, i, Step { tag, rest, held })
+                tag = step.tag
+                rest = step.rest
+                held = step.held
+                i = step.i
+                continue
+            }
+            let whole = self.costs[i + len + 1] +% self.prices.lengths[len + 1]
+            let less = self.costs[i + len] +% self.prices.lengths[len]
+            var copied = min(whole, less) +% tag
+            if BOTH {
+                let least = self.costs[(i + len) -| 1] +% self.prices.lengths[len -| 1]
+                copied = min(copied, least +% tag)
+                let own = self.links.near_tags[i]
+                let other = text.read<u64>(at - (own as usize & 0xffff)) ^ text.read<u64>(at)
+                let len = (other.trailing_zeros() >> 3) as usize & 15
+                let whole = self.costs[i + len + 1] +% self.prices.lengths[len + 1]
+                let less = self.costs[i + len] +% self.prices.lengths[len]
+                let priced = self.prices.far[(own >> 16) as usize & 31] +% own as u64
+                copied = min(copied, min(whole, less) +% priced)
+            }
+            let best = min(copied, rest +% self.prices.literals[text[at] as usize])
+            rest = best -% best as u32 as u64
+            self.costs[i + 1] = rest
+            self.steps[i] = best as u32
         }
     }
 
@@ -774,25 +923,14 @@ impl Planner {
             let is_better = held < found
             tag = if is_better { priced } else { tag }
             held = if is_better { found } else { held }
-            var len = (held >> 23) as usize
+            let len = (held >> 23) as usize
             if len == 8 {
-                let back = min(max(tag as usize & 0xffff, 1), min(WINDOW, at))
-                let (best, longest) = self.longest(text, at, back)
-                let behind = agree(text, at - best, at, i - first)
-                let symbol = distance_symbol(best).0 + 1 & 31
-                tag = self.prices.far[symbol] +% (symbol << 16 | best) as u64
-                len = longest
-                if len > 0 &&
-                    behind <= i &&
-                    (behind > self.effort.cover || len + behind > LONGEST)
-                {
-                    self.cover(i - behind, i, i + len, tag)
-                    i -= behind
-                    held = 0
-                    rest = self.costs[i + 1]
-                    continue
-                }
-                held = (len as u32) << 23 | (behind as u32) << 3
+                let step = self.long_step<BOTH>(text, from, first, i, Step { tag, rest, held })
+                tag = step.tag
+                rest = step.rest
+                held = step.held
+                i = step.i
+                continue
             }
             let whole = self.costs[i + len + 1] +% self.prices.lengths[len + 1]
             let less = self.costs[i + len] +% self.prices.lengths[len]
@@ -870,6 +1008,11 @@ fn agree(data: [u8], from: usize, at: usize, room: usize) -> usize
     requires from <= at && at <= data.len
 {
     let most = min(room, from)
+    if from >= 32 && at <= data.len {
+        let one = Simd<u8, 32>.load(data[from - 32..])
+        let other = one.lanes_ne(Simd.load(data[at - 32..])).mask()
+        if other != 0 { return min(other.leading_zeros() as usize, most) }
+    }
     var len = 0usize
     while most >= 8 && len <= most - 8 {
         let other = data.read<u64>(from - len - 8) ^ data.read<u64>(at - len - 8)
@@ -1214,8 +1357,8 @@ impl Hasty {
         for k in 0..16usize
             invariant self.near.len > 0
         {
-            for i in 0.. if k == 0 { 256 } else { 16usize } {
-                let at = from + 256 * k + (i & 255)
+            for i in 0.. if k == 0 { PART / 16 } else { 16usize } {
+                let at = from + PART / 16 * k + (i & PART / 16 - 1)
                 let word = text.read<u64>(at)
                 let back = note(mut self.near, self.near_factor, word, at)
                 if back -% 1 < WINDOW && back <= at {
@@ -1902,6 +2045,7 @@ fn squeeze(text: [u8], level: u32, mut bits: Bits, mut out: Vec<u8>, grow: fn(mu
 }
 
 const RUN: usize = 1024
+const CHUNK: usize = 512
 
 fn holds(text: [u8], level: u32) -> bool
     needs Alloc
