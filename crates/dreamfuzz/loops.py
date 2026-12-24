@@ -897,6 +897,62 @@ class Loop:
 
 Classic.calls = Loop.calls
 ROOM = 8192
+SENTINELS = """
+while a.add(i).load() != k { i += 1 }
+---
+while i < limit && a.add(i).load() != k { i += 1 }
+---
+while a.add(i).load() == b.add(i).load() && a.add(i).load() != k { i += 1 }
+---
+while a.add(i).load() != k { s = s *% 31 +% a.add(i).load(); i += 1 }
+---
+while a.add(i).load() != k { s +%= a.add(i).load(); i += 1 }
+---
+while a.add(i).load() != k { if a.add(i).load() > 7 { s +%= 1 }; i += 1 }
+---
+while a.add(i).load() != k { b.add(i).store(a.add(i).load() +% 1); i += 1 }
+---
+loop { let x = a.add(i).load(); b.add(i).store(x); if x == k { break }; i += 1 }
+---
+for j in 0..limit { let x = a.add(j).load(); if x == k { i = j; break }; s = max(s, x) }
+---
+for j in 0..limit { if a.add(j).load() == k { i = j; break }; b.add(j).store(b.add(j).load() ^ a.add(j).load()) }
+---
+for j in 0..limit { if a.add(j).load() == k { i = j; break }; if b.add(j).load() == a.add(j).load() { s +%= 1 } }
+---
+for j in 0..limit { if a.add(j).load() == k || b.add(j).load() == 77 { i = j; break } }
+---
+for j in 0..limit { let x = a.add(j).load(); if x == k { i = j; break }; s +%= c.add(j).load() }
+---
+while true { if a.add(i).load() == k { break }; if a.add(i + 1).load() == k { i += 1; break }; i += 2 }
+---
+while a.add(2 * i).load() != k { s +%= a.add(2 * i + 1).load(); i += 1 }
+""".strip().split("\n---\n")
+
+
+class Sentinel(Loop):
+    def __init__(self, r, name):
+        super().__init__(r, name, False)
+        self.ty = r.choice(INTS)
+        self.body = r.choice(SENTINELS)
+        self.shape = "sentinel"
+
+    def text(self):
+        t = self.ty
+        lines = ["@noinline", f"fn {self.name}(a: ptr<{t}>, b: ptr<{t}>, c: ptr<{t}>, limit: usize, k: {t}) -> u64 {{", "    var i = 0usize", f"    var s: {t} = 0"]
+        return "\n".join(lines + ["    " + self.body, "    mix(mix(3, s as u64), i as u64)", "}", ""])
+
+    def calls(self, lengths, ways):
+        r, t, h = self.r, self.ty, f"h_{self.name}"
+        end = r.choice(["0", "7", f"{t}.MAX", f"{t}.MIN", "1"])
+        two = "2 * i" in self.body
+        out = [f"    var {h} = 0u64", f"    for n in [{', '.join(f'{n}usize' if k == 0 else str(n) for k, n in enumerate(x for x in lengths if x < 1000))}] {{", f"        for way in 0u32..{ways} {{", f"            let seed = (n as u64 *% 77 +% way as u64 *% 1000003 +% {r.randrange(1, 1 << 40)}) | 1"]
+        for k, name in enumerate("abc"):
+            count = "2 * n + 1" if two else "n + 1"
+            out += [f"            let {name} = mut p{k}.mine<{t}>({count}, size_of<{t}>(), true)", f"            fill_{t}(mut {name}, seed *% {r.choice([1, 1, 3, 77])}, way)"]
+        out += ["            for j in 0..a.len { if a[j] == " + end + " { a[j] = 5; b[j] = 5 } }", f"            a[a.len - 1] = {end}", f"            let limit = {r.choice(['n + 1', 'usize.MAX', 'n + 1 + seed as usize % 1000', '1usize << 30'])}"]
+        out += [f"            {h} = mix({h}, {self.name}(slice_ptr(a), slice_ptr(b), slice_ptr(c), limit, {end}))", f"            {h} = fold_{t}(b, {h})", "            if every { Out.println(\"" + self.name + " {n} {way} {" + h + ":x}\") }", "        }", "    }", "    Out.println(\"" + self.name + " {" + h + ":x}\")"]
+        return "\n".join(out)
 
 
 class Abreast(Loop):
@@ -1084,13 +1140,13 @@ def program(seed):
     for k in range(FUNCTIONS):
         own = random.Random(r.randrange(1 << 60))
         kind = own.random()
-        loops.append(Classic(own, f"f{k}") if kind < 0.3 else Raw(own, f"f{k}") if kind < 0.45 else Abreast(own, f"f{k}") if kind < 0.6 else Loop(own, f"f{k}", k == FUNCTIONS - 1))
+        loops.append(Classic(own, f"f{k}") if kind < 0.3 else Raw(own, f"f{k}") if kind < 0.43 else Sentinel(own, f"f{k}") if kind < 0.48 else Abreast(own, f"f{k}") if kind < 0.6 else Loop(own, f"f{k}", k == FUNCTIONS - 1))
     texts, calls = {}, {}
     for l in loops:
         texts[l.name] = l.text()
         near = r.choice([4, 8, 16, 32, 64, 128])
         lengths = sorted({0, 1, 2, 3, near - 1, near, near + 1, 2 * near, 2 * near + 1, r.randrange(260), r.randrange(100), r.randrange(40), r.randrange(20), r.randrange(260)})
-        if l.quick and not any(s.record for s in l.slices) and r.random() < 0.3:
+        if l.slices and l.quick and not any(s.record for s in l.slices) and r.random() < 0.3:
             lengths.append(min([(65536 // SIZE[s.ty] - s.high) // s.stride for s in l.slices]) - r.randrange(200))
         calls[l.name] = l.calls(lengths, 6)
     return loops, texts, calls
@@ -1098,7 +1154,7 @@ def program(seed):
 
 def whole(loops, texts, calls, only=None):
     chosen = [l for l in loops if only is None or l.name in only]
-    main = "\n".join([f"    let p{k} = place()" for k in range(max(len(l.slices) for l in chosen))] + [calls[l.name] for l in chosen])
+    main = "\n".join([f"    let p{k} = place()" for k in range(max(3, *(len(l.slices) for l in chosen)))] + [calls[l.name] for l in chosen])
     return HEAD + "\n".join([filler(t) + folder(t) for t in INTS + FLOATS + ["bool"]] + [x.text() for x in RECORDS] + [texts[l.name] for l in chosen]) + "\nfn main(args: [str])\n    needs Out\n{\n    let every = args.len > 1\n" + main + "\n}\n"
 
 
