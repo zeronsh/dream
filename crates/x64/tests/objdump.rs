@@ -302,6 +302,9 @@ fn integer_moves() {
                 t.t(format!("movsx {},{}", r(to, a), r(from, b)), |x| x.movsx(from, to, a, b));
             }
         }
+        if a.0 < 8 && b.0 < 4 {
+            t.t(format!("movzx {},{}", r(Sz::D, a), ["ah", "ch", "dh", "bh"][b.0 as usize]), |x| x.movzx_second_byte(a, b));
+        }
         t.t(format!("movsxd {},{}", r(Sz::Q, a), r(Sz::D, b)), |x| x.movsx(Sz::D, Sz::Q, a, b));
         t.t(format!("mov {},{}", r(Sz::D, a), r(Sz::D, b)), |x| x.movzx(Sz::D, a, b));
         for sz in DQ {

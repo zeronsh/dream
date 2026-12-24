@@ -130,6 +130,7 @@ pub fn kind(i: &MInst) -> Option<Kind> {
     Some(match i.op {
         Op::Copy => Kind::Move,
         Op::Movzx => if i.has(MInst::HAS_MEM) { return None } else { Kind::Extend },
+        Op::SecondByte => Kind::Extend,
         Op::Movsx => Kind::SignExtend,
         Op::Lea => lea_kind(i),
         Op::Alu | Op::LockAlu | Op::LockAluImm if matches!(i.sub, 2 | 3) => Kind::Adc,

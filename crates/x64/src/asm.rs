@@ -1006,6 +1006,15 @@ impl Asm {
         }
     }
     #[inline]
+    pub fn has_second_byte(r: Reg) -> bool {
+        r.0 < 4
+    }
+    #[inline]
+    pub fn movzx_second_byte(&mut self, dst: Reg, src: Reg) {
+        assert!(Self::has_second_byte(src) && dst.0 < 8);
+        self.legacy(op(NP, M0F, 0xb6), Sz::D, ByteRegs::None, dst.0, Rm::R(Reg(src.0 + 4)), 0, 0);
+    }
+    #[inline]
     pub fn movsx(&mut self, from: Sz, to: Sz, dst: Reg, src: impl Into<Rm>) {
         match from {
             Sz::B => self.legacy(op(NP, M0F, 0xbe), to, ByteRegs::Rm, dst.0, src.into(), 0, 0),

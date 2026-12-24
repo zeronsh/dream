@@ -1373,6 +1373,10 @@ impl Isel<'_, X64> {
         let ty = self.ty(x);
         let s = if let Some(m) = self.fold_part_of_load(x, from, bytes) {
             Src::M(m)
+        } else if from == 8 && mask == 0xff {
+            let x = self.reg(x);
+            self.push(MInst::new(Op::SecondByte, 4), &[Opnd::reg(d)], &[Opnd::reg(x)]);
+            return true;
         } else if !self.single(x) && from as u32 + mask.ilog2() < ty.scalar_bits() {
             let (t, x) = (self.gpr(), self.reg(x));
             self.push(MInst { imm: from as i32, ..MInst::new(Op::Rorx, ty.bytes() as u8) }, &[Opnd::reg(t)], &[Opnd::reg(x)]);

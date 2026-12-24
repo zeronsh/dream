@@ -85,6 +85,7 @@ pub struct Address {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Arg {
     R(Reg),
+    SecondByte(Reg),
     M(Address),
     I(i64),
     Code(i64),
@@ -516,6 +517,11 @@ impl Decoder<'_> {
             }
             0xaf => self.reg_rm(Op::Imul, word, word),
             0xb0 | 0xb1 => self.rm_reg(Op::Cmpxchg, sz),
+            0xb6 if !self.has_rex && self.code.get(self.pos).is_some_and(|m| m & 0xc4 == 0xc4) => {
+                let (reg, rm) = self.modrm()?;
+                let Arg::R(rm) = rm else { unreachable!() };
+                Ok(self.done(Op::Movzx, word, &[(self.gpr(reg, word.bytes())?, word.bytes() as u8), (Arg::SecondByte(Reg(rm.0 - 4)), 1)]))
+            }
             0xb6 | 0xb7 | 0xbe | 0xbf => self.reg_rm(if b < 0xb8 { Op::Movzx } else { Op::Movsx }, word, if b & 1 == 0 { Sz::B } else { Sz::W }),
             0xb8 | 0xbc | 0xbd if rep => self.reg_rm([Op::Popcnt, Op::Tzcnt, Op::Lzcnt][(b as usize & 7).saturating_sub(3)], word, word),
             0xba if !rep => {
@@ -858,6 +864,7 @@ impl fmt::Display for Decoded {
             f.write_str(if i == 0 { " " } else { "," })?;
             match a {
                 Arg::R(r) => f.write_str(&register(*r, *n))?,
+                Arg::SecondByte(r) => f.write_str(["ah", "ch", "dh", "bh"][r.0 as usize])?,
                 Arg::M(m) if self.op == Op::Cmpxchg16b => write!(f, "OWORD PTR {m}")?,
                 Arg::M(m) => write!(f, "{}{m}", pointer(*n))?,
                 Arg::I(v) if *n == 0 => write!(f, "{v}")?,

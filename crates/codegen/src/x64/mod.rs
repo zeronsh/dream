@@ -40,6 +40,7 @@ pub enum Op {
     Copy,
     Load,
     Movzx,
+    SecondByte,
     Movsx,
     Store,
     StoreImm,

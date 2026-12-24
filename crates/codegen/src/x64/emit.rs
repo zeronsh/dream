@@ -200,6 +200,15 @@ impl Emit<X64> for Emitter<'_> {
             }
             Load => self.asm.mov(sz, self.r(0), self.mem(i)),
             Movzx => self.asm.movzx(sz, self.r(0), self.rm(i, 1)),
+            SecondByte => {
+                let (d, s) = (self.r(0), self.r(1));
+                if Asm::has_second_byte(s) && d.0 < 8 {
+                    self.asm.movzx_second_byte(d, s);
+                } else {
+                    self.asm.rorx(Sz::D, d, s, 8);
+                    self.asm.movzx(Sz::B, d, d);
+                }
+            }
             Movsx => self.asm.movsx(sz, Sz::of_bytes(i.sub as u32), self.r(0), self.rm(i, 1)),
             Store => self.asm.mov_store(sz, self.mem(i), self.r(0)),
             StoreImm => self.asm.mov_store_imm(sz, self.mem(i), i.imm),

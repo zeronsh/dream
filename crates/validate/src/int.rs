@@ -15,6 +15,7 @@ impl Lifter<'_> {
         let (a, n) = d.args()[k];
         match a {
             Arg::R(r) => Ok(self.reg_parts(r, n)),
+            Arg::SecondByte(r) => Ok(part(&self.reg_parts(r, 2), 1, 1)),
             Arg::M(m) => {
                 let ea = self.ea(d, m)?;
                 self.load_parts(ea, n, 1)
@@ -71,6 +72,7 @@ impl Lifter<'_> {
         let (a, n) = d.args()[k];
         let parts = match a {
             Arg::R(r) => self.reg_parts(r, n),
+            Arg::SecondByte(r) => part(&self.reg_parts(r, 2), 1, 1),
             Arg::M(m) if m.index.is_none() && !m.fs && !m.rip => match m.base.map(|r| self.reg_parts(r, 8)).as_deref() {
                 Some([(Piece::Frame(f), 8)]) if !self.in_slot(f.plus(m.disp as i64)) => self.s.cell(f.plus(m.disp as i64), n as i64),
                 _ => return vec![(Piece::Zero, n)],
