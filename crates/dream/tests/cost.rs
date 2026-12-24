@@ -11,20 +11,35 @@ const ENTRY_ALLOWANCE: f64 = 12.0;
 const ATTEMPTS: usize = 20;
 const EXACTNESS: f64 = 0.01;
 const LEAST_OF_BUDGET: f64 = 0.9;
-const SIZES: [(&str, &str, u64); 11] = [
-    ("tests/run/hello", "-O", 6_700),
-    ("apps/dfd/main", "-O", 924_000),
-    ("apps/djq/main", "-O", 1_251_000),
-    ("apps/dgrep/main", "-O", 1_285_000),
-    ("apps/dawk/main", "-O", 1_100_000),
-    ("apps/ddu/main", "-O", 581_000),
-    ("bench/programs/json", "-O", 108_000),
-    ("bench/programs/word_count", "-O", 54_600),
-    ("bench/large/database", "-O", 277_000),
-    ("apps/dfd/main", "--small", 560_000),
-    ("apps/djq/main", "--small", 770_000),
+const SIZES: [(&str, &str, &str, u64); 24] = [
+    ("tests/run/hello", LINUX, "-O", 5_100),
+    ("tests/run/hello", LINUX, "--small", 5_100),
+    ("bench/programs/binary_trees", LINUX, "-O", 16_900),
+    ("bench/programs/matmul", LINUX, "-O", 25_600),
+    ("bench/programs/sort_ints", LINUX, "-O", 47_400),
+    ("bench/programs/sort_ints", LINUX, "--small", 13_800),
+    ("bench/programs/word_count", LINUX, "-O", 50_000),
+    ("bench/programs/word_count", LINUX, "--small", 27_000),
+    ("bench/programs/json", LINUX, "-O", 109_500),
+    ("bench/programs/json", LINUX, "--small", 65_900),
+    ("bench/expert/records", LINUX, "-O", 19_100),
+    ("bench/large/database", LINUX, "-O", 255_500),
+    ("bench/large/database", LINUX, "--small", 165_600),
+    ("bench/bare/ticks", BARE, "-O", 14_800),
+    ("bench/bare/ticks", BARE, "--small", 13_500),
+    ("bench/bare/ticks", BARE_ARM, "-O", 12_400),
+    ("tests/bare/plain", BARE, "-O", 6_900),
+    ("apps/dfd/main", LINUX, "-O", 901_600),
+    ("apps/djq/main", LINUX, "-O", 1_217_900),
+    ("apps/dgrep/main", LINUX, "-O", 1_216_800),
+    ("apps/dawk/main", LINUX, "-O", 1_019_400),
+    ("apps/ddu/main", LINUX, "-O", 553_800),
+    ("apps/dfd/main", LINUX, "--small", 532_800),
+    ("apps/djq/main", LINUX, "--small", 742_000),
 ];
 const LINUX: &str = "x86_64-linux";
+const BARE: &str = "x86_64-none";
+const BARE_ARM: &str = "aarch64-none";
 const WINDOWS: &str = "x86_64-windows";
 const MACOS: &str = "aarch64-macos";
 const WINDOW_SIZES: [(&str, &str, &str, u64); 9] = [
@@ -187,8 +202,7 @@ fn programs_do_not_grow() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sizes");
     std::fs::create_dir_all(&dir).unwrap();
-    let plain = SIZES.map(|(name, how, budget)| (name, LINUX, how, budget));
-    let all: Vec<_> = plain.iter().chain(&WINDOW_SIZES).collect();
+    let all: Vec<_> = SIZES.iter().chain(&WINDOW_SIZES).collect();
     let rows = par_map(all.len(), 1, |i| {
         let &(name, target, how, budget) = all[i];
         let output = dir.join(name.replace('/', "-") + target + how);

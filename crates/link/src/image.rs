@@ -110,8 +110,8 @@ pub struct Text {
     pub names_size: u32,
 }
 
-fn place_functions(p: &Program<'_>, pieces: &Pieces, order: &[FuncId]) -> Text {
-    let mut t = Text { functions: Vec::with_capacity(order.len()), chunks: vec![], sizes: vec![], size: start::code(p.target).len() as u64, rodata_size: 0, names_size: START_NAME.len() as u32 + 2 };
+fn place_functions(p: &Program<'_>, pieces: &Pieces, options: &Options, order: &[FuncId]) -> Text {
+    let mut t = Text { functions: Vec::with_capacity(order.len()), chunks: vec![], sizes: vec![], size: start::size(p.target, options) as u64, rodata_size: 0, names_size: START_NAME.len() as u32 + 2 };
     let mut pools: FxHashMap<(&[u8], u32), u32> = FxHashMap::default();
     let mut chunk_start = 0;
     let mut chunk_bytes = 0;
@@ -140,7 +140,7 @@ fn place_functions(p: &Program<'_>, pieces: &Pieces, order: &[FuncId]) -> Text {
         };
         t.functions.push(Placed { function, offset: offset as u32, rodata, owns_rodata, name: t.names_size });
         t.names_size += shape.name + 1;
-        sizes = sizes.after(Sizes { traps: shape.traps as usize, lines: shape.lines as usize, frames: shape.frame as usize });
+        sizes = sizes.after(Sizes { traps: if p.has_reports() { shape.traps as usize } else { 0 }, lines: shape.lines as usize, frames: shape.frame as usize });
         chunk_bytes += shape.code as usize + shape.rodata as usize;
         if chunk_bytes >= CHUNK_BYTES || i + 1 == order.len() {
             t.chunks.push(chunk_start..i + 1);
@@ -157,8 +157,8 @@ fn file_names(sources: &SourceMap, used: &BitSet) -> Vec<u8> {
     let mut out = vec![];
     for i in 0..used.iter().last().map_or(0, |l| l + 1) {
         if used.contains(i) {
-            let path = sources.files[i].path.as_os_str().as_encoded_bytes();
-            out.extend(&path[..path.len().min(LONGEST)]);
+            let path = sources.path_in_program(&sources.files[i]);
+            out.extend(&path.as_bytes()[..path.floor_char_boundary(LONGEST)]);
         }
         out.push(0);
     }
@@ -353,13 +353,13 @@ pub fn link_archive(p: &Program<'_>, pieces: &Pieces, options: Options) -> Resul
     archive::link(p, pieces, options)
 }
 
-pub(crate) fn addresses_in_text(p: &Program<'_>, pieces: &Pieces) -> Result<Vec<Option<u32>>, LinkError> {
+pub(crate) fn addresses_in_text(p: &Program<'_>, pieces: &Pieces, options: &Options) -> Result<Vec<Option<u32>>, LinkError> {
     let live = pieces.live.as_ref().map_err(LinkError::clone)?;
     if live.functions.iter().map(|f| pieces.shape(*f).code as u64 + (16 << pieces.shape(*f).align_log2)).sum::<u64>() >= ADDRESS_LIMIT {
         return Err(LinkError::TooLarge);
     }
     let mut places = vec![None; p.code.len()];
-    place_functions(p, pieces, &live.functions).functions.iter().for_each(|f| places[f.function.0 as usize] = Some(f.offset));
+    place_functions(p, pieces, options, &live.functions).functions.iter().for_each(|f| places[f.function.0 as usize] = Some(f.offset));
     Ok(places)
 }
 
@@ -380,7 +380,7 @@ pub fn no_sections(p: &Program<'_>, plan: &Plan<'_>) -> Result<(), LinkError> {
     named.map_or(Ok(()), |own| Err(if own.is_called() { LinkError::NotCalled } else { LinkError::NoSections { section: own.section.into() } }))
 }
 
-pub fn plan<'a>(p: &Program<'_>, pieces: &'a Pieces, readonly_home: impl Fn(&Global) -> Home) -> Result<Plan<'a>, LinkError> {
+pub fn plan<'a>(p: &Program<'_>, pieces: &'a Pieces, options: &Options, readonly_home: impl Fn(&Global) -> Home) -> Result<Plan<'a>, LinkError> {
     let entry = p.module.entry;
     let live = pieces.live.as_ref().map_err(LinkError::clone)?;
     let at_most = |f: &FuncId| {
@@ -390,10 +390,10 @@ pub fn plan<'a>(p: &Program<'_>, pieces: &'a Pieces, readonly_home: impl Fn(&Glo
     if live.functions.iter().map(at_most).sum::<u64>() >= ADDRESS_LIMIT {
         return Err(LinkError::TooLarge);
     }
-    let text = place_functions(p, pieces, &live.functions);
+    let text = place_functions(p, pieces, options, &live.functions);
     let sizes = *text.sizes.last().expect("sizes start at nothing");
     let mut used_files = BitSet::default();
-    text.functions.iter().flat_map(|f| pieces.files(f.function)).for_each(|f| _ = used_files.insert(f as usize));
+    text.functions.iter().filter(|_| p.has_reports()).flat_map(|f| pieces.files(f.function)).for_each(|f| _ = used_files.insert(f as usize));
     let file_names = file_names(p.sources, &used_files);
     let globals = place_globals(p, &live.globals, text.rodata_size, readonly_home)?;
     let traps_in_readonly = globals.size(Home::Readonly);
@@ -453,7 +453,9 @@ pub fn fill(p: &Program<'_>, pieces: &Pieces, plan: &Plan<'_>, places: &Places<'
                 fits &= relocate(pool, rodata, &code.rodata_relocs, address, rodata, addresses);
             }
             let traps = pieces.traps(f.function, f.offset, &mut start);
-            put(&mut at.traps, &start, traps);
+            if p.has_reports() {
+                put(&mut at.traps, &start, traps);
+            }
             if lines.is_some() {
                 let lines = pieces.lines(f.function, address, &mut start);
                 put(&mut at.lines, &start, lines);

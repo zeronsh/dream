@@ -263,6 +263,7 @@ pub struct Fx<'a, 'c> {
     pub apart: u8,
     pub in_memory: bool,
     pub starts_over: bool,
+    pub ends_program: bool,
     pub keeps_homes: bool,
     pub found: Vec<crate::homes::Home>,
     pub visits: Vec<Visit>,
@@ -309,6 +310,7 @@ where
             apart: if abi.sig.params.iter().any(|p| p.has(Param::CTX)) { Mem::APART } else { 0 },
             in_memory: false,
             starts_over: false,
+            ends_program: false,
         }
     }
 

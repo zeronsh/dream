@@ -1288,7 +1288,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             Some(a)
         };
-        if self.cx.release_method(parts[0]).is_some() {
+        if self.cx.release_method(parts[0], false).is_some() {
             let at = addr.unwrap_or(Addr::ptr(Value::NONE));
             self.defer(Action::Release { ty: Ty::tuple(&[service, record]), addr: at });
         }
@@ -1297,7 +1297,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn release_handler(&mut self, ty: Ty, addr: Addr) {
         let TyKind::Tuple([service, record]) = ty.kind() else { unreachable!() };
         let TyKind::Closure(_, _, parts) = record.kind() else { unreachable!() };
-        let (def, args) = self.cx.release_method(parts[0]).unwrap();
+        let (def, args) = self.cx.release_method(parts[0], self.ends_program).unwrap();
         let rl = self.lay(*record);
         let node = EnvNode { service: *service, ty: *record, addr: (!rl.zero()).then_some(addr), parent: NO_ENV };
         let (p, hl) = self.handler_value(node);

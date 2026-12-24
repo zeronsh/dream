@@ -1479,7 +1479,6 @@ fn sort_by_halves<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T,
     merge(p, middle, n, space, less)
 }
 
-@cold
 @noinline
 fn sort_long_texts<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires n <= isize.MAX as usize

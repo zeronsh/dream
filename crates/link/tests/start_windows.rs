@@ -13,5 +13,5 @@ fn the_start_up_code_of_windows_programs_is_what_its_source_says() {
     let [begin, params, end] = [&raw const dream_windows_begin, &raw const dream_windows_params, &raw const dream_windows_end];
     let assembled = unsafe { std::slice::from_raw_parts(begin, end as usize - begin as usize) };
     assert!(assembled == include_bytes!("../src/start/x86_64_windows.bin"), "assemble the source in src/start again and replace the .bin beside it");
-    assert_eq!(end as usize - params as usize, 32 + 384);
+    assert_eq!(end as usize - params as usize, 32);
 }

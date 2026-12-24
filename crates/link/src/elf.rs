@@ -183,7 +183,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let has_own_threads = start::runs_when_loaded(p.target).is_none();
     let note = note(p.target.os);
     let base = if lies_anywhere { 0 } else { BASE_ADDRESS };
-    let plan = plan(p, pieces, |g| if lies_anywhere && !g.relocs.is_empty() { Home::Rebased } else { Home::Readonly })?;
+    let plan = plan(p, pieces, &options, |g| if lies_anywhere && !g.relocs.is_empty() { Home::Rebased } else { Home::Readonly })?;
     let Plan { live, ref text, readonly_size, .. } = plan;
     no_sections(p, &plan)?;
     let tables = if p.target.form == Form::Static { None } else { Some(Tables::new(p, &plan)?) };
@@ -339,7 +339,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     image[section_table as usize..].copy_from_slice(&table);
     image[section_names_offset as usize..][..section_names.len()].copy_from_slice(&section_names);
 
-    let start_size = start::code(p.target).len();
+    let start_size = start::size(p.target, &options);
     let makes_texts = live.functions.iter().any(|f| p.code[f.0 as usize].as_ref().is_some_and(|c| !c.makes_no_texts));
     let places = start::Places {
         text: text_address,

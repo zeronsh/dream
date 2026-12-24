@@ -93,12 +93,12 @@ fn expand_with<M: Machine>(f: &Function, cpu: &Cpu, way: u8) -> Option<Function>
 pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
     assert_eq!(cx.cpu.arch, cx.target.arch, "{} is no CPU of {}", cx.cpu.name, cx.target);
     if f.sig.conv == Conv::Interrupt {
-        let target = f.answers_interrupt().expect("the verifier has seen that it only calls");
-        let clobbers = (cx.clobbers)(target).unwrap_or(u64::MAX);
+        let answer = f.answers_interrupt().expect("the verifier has seen that it only calls");
+        let clobbers = (cx.clobbers)(answer.target).unwrap_or(u64::MAX);
         return match cx.target.arch {
-            Arch::A64 => dream_a64::interrupt::entry(target, clobbers),
+            Arch::A64 => dream_a64::interrupt::entry(answer, clobbers),
             Arch::Rv64 | Arch::Wasm32 => unreachable!("no program for {} answers interrupts by itself", cx.target),
-            Arch::X64 => dream_x64::interrupt::entry(target, clobbers, f.sig.params.len() > 1, cx.cpu.features.has(Feature::Avx512f)),
+            Arch::X64 => dream_x64::interrupt::entry(answer, clobbers, cx.cpu.features.has(Feature::Avx512f)),
         };
     }
     match cx.target.arch {
@@ -140,8 +140,7 @@ where
     let (_, mf, fl, allocation) = best.unwrap_or_else(|| panic!("register allocation of @{} failed: {failure}", m.decls[id].name));
     M::idle().with_borrow_mut(|asm| {
         M::set_target(asm, cx.target);
-        let small = cx.small || f.attrs.small;
-        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, small, small || f.attrs.cold, asm) }
+        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small || f.attrs.is_small(), asm) }
     })
 }
 

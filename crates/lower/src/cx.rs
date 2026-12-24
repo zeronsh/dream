@@ -60,7 +60,7 @@ macro_rules! lang_ids {
 }
 lang_ids! {
     option = "Option", result = "Result", vec = "Vec", string = "String", ordering = "Ordering", range_inclusive = "RangeInclusive",
-    alloc = "Alloc", heap_alloc = "Heap.alloc", heap_alloc_zeroed = "Heap.alloc_zeroed", heap_grow = "Heap.grow", heap_release = "Heap.release", leaks_made = "leaks.made", leaks_freed = "leaks.freed", leaks_ended = "leaks.ended", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", heap = "Heap", release = "Release", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
+    alloc = "Alloc", heap_alloc = "Heap.alloc", heap_alloc_zeroed = "Heap.alloc_zeroed", heap_grow = "Heap.grow", heap_release = "Heap.release", leaks_made = "leaks.made", leaks_freed = "leaks.freed", leaks_ended = "leaks.ended", heap_free = "Heap.free", heap_free_spoiled = "Heap.free_spoiled", arena = "Arena", arena_mark = "Arena.mark", arena_chunks = "Arena.chunks_so_far", arena_take_back = "Arena.take_back", arena_mark_alone = "Arena.mark_alone", arena_take_back_alone = "Arena.take_back_alone", arena_take_back_spoiled = "Arena.take_back_spoiled", shared_arena = "SharedArena", heap = "Heap", release = "Release", release_at_end = "ReleaseAtEnd", display = "Display", debug = "Debug", eq = "Eq", ord = "Ord", hash = "Hash", iter = "Iter", map = "Map",
     float_rem = "float.rem", fmt = "Fmt", fmt_write = "Fmt.write", fmt_pad_left = "Fmt.pad_left", spec = "Spec",
     vec_with_len = "Vec.with_len", vec_zeroed = "Vec.zeroed", vec_drop = "Vec.drop", vec_dispose = "Vec.dispose", map_dispose = "Map.dispose", deque_dispose = "Deque.dispose", slice_dispose = "Slice.dispose", dispose_apart = "dispose_apart", map_drop = "Map.drop", deque = "Deque", deque_drop = "Deque.drop", vec_grow_for = "Vec.grow_for", vec_into_iter = "Vec.into_iter", vec_repeat = "Vec.repeat", vec_repeat_clones = "Vec.repeat_clones",
     fmt_to_string = "fmt.to_string", fmt_check_room = "fmt.check_room", fmt_begin_in = "fmt.begin_in", fmt_end_in = "fmt.end_in", string_push_str = "String.push_str", ghost = "Ghost",
@@ -81,6 +81,7 @@ pub enum Part {
     OwnedCode(u32),
     Interrupt { closure: u32, line: u32 },
     Interrupted { closure: u32, line: u32 },
+    Ended { closure: u32, gets_code: bool },
     Disposal(u32),
     ItemCode,
     Next,
@@ -544,7 +545,7 @@ impl<'a> Cx<'a> {
         if !self.p.changeable.first.is_none() {
             note(Read::line(span.lo));
         }
-        self.sources.loc(span.lo).map_or(String::new(), |l| format!("{}:{}", l.file.path.display(), l.line))
+        self.sources.loc(span.lo).map_or(String::new(), |l| format!("{}:{}", self.sources.path_in_program(l.file), l.line))
     }
     pub fn item_type(&self, d: DefId, args: Tys) -> Ty {
         self.mono(self.p.sig(d).generator.unwrap(), args)
@@ -978,7 +979,7 @@ impl<'a> Cx<'a> {
                 add(*d, iargs, &self.needs_of_caller(service, *d));
             }
         }
-        if let Some((m, a)) = self.release_method(h) {
+        if let Some((m, a)) = self.release_method(h, false) {
             add(m, a, &[]);
         }
         out
@@ -1023,12 +1024,13 @@ impl<'a> Cx<'a> {
         }
         out
     }
-    pub fn release_method(&self, h: Ty) -> Option<(DefId, Tys)> {
-        if self.lang.release.is_none() {
-            return None;
-        }
-        let (im, args) = resolve::find_impl(self.p, self.lang.release, h, &[])?;
-        Some((*self.p.impls[&im].methods.get(&Symbol::intern("release"))?, args))
+    pub fn release_method(&self, h: Ty, at_end: bool) -> Option<(DefId, Tys)> {
+        let method = |of: DefId, name: &str| {
+            let (im, args) = resolve::find_impl(self.p, of, h, &[]).filter(|_| of.is_some())?;
+            Some((*self.p.impls[&im].methods.get(&Symbol::intern(name))?, args))
+        };
+        let last = if at_end { method(self.lang.release_at_end, "release_at_end") } else { None };
+        last.or_else(|| method(self.lang.release, "release"))
     }
     pub fn handler_type(&self, service: Ty, h: Ty, env: &dyn Fn(Ty) -> Option<Ty>) -> Ty {
         let mut v = vec![h];
@@ -1081,6 +1083,7 @@ impl<'a> Cx<'a> {
             Part::OwnedCode(i) => s += &format!(".callback{i}"),
             Part::Interrupt { closure, line } => s += &format!(".callback{closure}.entry{line}"),
             Part::Interrupted { closure, line } => s += &format!(".callback{closure}.interrupt{line}"),
+            Part::Ended { closure, gets_code } => s += &format!(".callback{closure}.{}", if gets_code { "ended_with_code" } else { "ended" }),
             Part::Disposal(i) => s += &format!(".callback{i}.disposed"),
             Part::ItemCode => s += ".callback",
             Part::Next => s += ".next",

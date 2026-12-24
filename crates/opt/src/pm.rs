@@ -107,6 +107,9 @@ pub struct Body<'a> {
 }
 
 impl<'a> Body<'a> {
+    pub fn is_small(&self) -> bool {
+        self.cx.opts.small || self.f.attrs.is_small()
+    }
     pub fn new(cx: &'a ModCx<'a>, id: FuncId, f: Function) -> Self {
         Body { f, id, cx, lawful: false, quick_ways: false, an: Analyses::default(), epoch: 0, ran: vec![], timing: Timing::default() }
     }

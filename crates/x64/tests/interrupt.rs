@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use dream_ir::{FuncId, PrivilegedOp};
+use dream_ir::{InterruptAnswer, FuncId, PrivilegedOp};
 use dream_x64::{Asm, Reg, RegSet, interrupt};
 use std::process::Command;
 
@@ -52,7 +52,7 @@ fn instructions_of_the_machine() {
 
 #[test]
 fn an_entry_restores_what_the_function_it_calls_changes() {
-    let kept = |clobbers: &[Reg], gets_code, wide| disassemble("entry", &interrupt::entry(FuncId(0), RegSet::of(clobbers).bits(), gets_code, wide).bytes);
+    let kept = |clobbers: &[Reg], gets_code, wide| disassemble("entry", &interrupt::entry(InterruptAnswer { target: FuncId(0), code: gets_code, line: None }, RegSet::of(clobbers).bits(), wide).bytes);
     let Some(small) = kept(&[Reg::RCX], false, false) else { return };
     let block = "mov rax,QWORD PTR [rax+0x7c8]";
     assert_eq!(
@@ -75,5 +75,17 @@ fn an_entry_restores_what_the_function_it_calls_changes() {
             assert_eq!(all.iter().any(|l| l == "mov rsi,QWORD PTR [rdi-0x8]"), gets_code);
             assert_eq!(all.iter().any(|l| l == "lea rsp,[rsp+0x8]"), gets_code);
         }
+    }
+}
+
+#[test]
+fn an_entry_that_nobody_returns_from_keeps_nothing() {
+    let block = "mov rax,QWORD PTR [rax+0x7c8]";
+    for code in [false, true] {
+        let Some(got) = disassemble(&format!("last-{code}"), &interrupt::entry(InterruptAnswer { target: FuncId(0), code, line: Some(14) }, u64::MAX, true).bytes) else { return };
+        let first = ["mov rax,QWORD PTR fs:0x0", block, "mov QWORD PTR fs:0x0,rax"];
+        let then: &[&str] = if code { &["lea rdi,[rsp+0x8]", "mov rsi,QWORD PTR [rsp]", "mov edx,0xe"] } else { &["lea rdi,[rsp]", "mov esi,0xe", "sub rsp,0x8"] };
+        assert_eq!(got[..6], [&first[..], then].concat());
+        assert!(got[6].starts_with("call") && got[7] == "ud2" && got.len() == 8, "{got:?}");
     }
 }

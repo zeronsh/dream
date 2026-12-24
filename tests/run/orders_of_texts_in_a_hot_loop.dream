@@ -1,0 +1,42 @@
+fn below(mut state: u64, limit: u64) -> u64
+    requires limit > 0
+{
+    state = state *% 6364136223846793005 +% 1442695040888963407
+    (state >> 33) % limit
+}
+
+fn slowly(a: [u8], b: [u8]) -> bool {
+    for i in 0..min(a.len, b.len) {
+        if a[i] != b[i] { return a[i] < b[i] }
+    }
+    a.len < b.len
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var random = 7u64
+    var texts: Vec<Vec<u8>> = Vec.new()
+    for length in 0..26usize {
+        for _ in 0..6 {
+            var text: Vec<u8> = Vec.new()
+            for i in 0..length {
+                let is_odd = below(mut random, length as u64 + 1) == 0
+                text.push(if is_odd { below(mut random, 256) as u8 } else { 200 + i as u8 })
+            }
+            texts.push(move text)
+        }
+    }
+    var (below, wrong) = (0u32, 0u32)
+    for _ in 0..3 {
+        for a in texts {
+            for b in texts {
+                let is_below = a[..] < b[..]
+                below += is_below as u32
+                wrong += (is_below != slowly(a[..], b[..])) as u32
+                wrong += ((a[..] <= b[..]) == slowly(b[..], a[..])) as u32
+            }
+        }
+    }
+    Out.println("{below > 30_000} {wrong}")
+}

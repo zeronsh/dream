@@ -2,7 +2,9 @@ use std.intrinsics.{
     addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bsd, on_cores,
     on_macos, on_windows, ptr_set, slice_ptr, thread_ptr, watch_table
 }
-use std.rt.{forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory}
+use std.rt.{
+    ReleaseAtEnd, forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory
+}
 use std.memory.{
     aligned, aligned_to, carried, inside, lasting, lent, mine, owned, power_of_two, ready, within
 }
@@ -157,6 +159,8 @@ fn write_header(at: usize, next: Chunk, bytes: usize, kind: usize, added: usize)
     Chunk { at }
 }
 
+@cold
+@noinline
 fn add_dedicated(
     first: ptr<Chunk>,
     needed: usize,
@@ -567,6 +571,8 @@ impl Release for Arena {
         self.reset()
     }
 }
+
+impl ReleaseAtEnd for Arena { fn release_at_end(mut self) {} }
 
 @inline
 fn room_for(size: usize) -> usize
@@ -1000,6 +1006,8 @@ impl Release for SharedArena {
     }
 }
 
+impl ReleaseAtEnd for SharedArena { fn release_at_end(mut self) {} }
+
 struct Large {
     at: usize
     invariant at == 0 || lasting(int_to_ptr<LargeHeader>(at), 1)
@@ -1194,6 +1202,8 @@ impl Release for Heap {
         self.lists = [Spare { at: 0 }; 41]
     }
 }
+
+impl ReleaseAtEnd for Heap { fn release_at_end(mut self) {} }
 
 pub struct Fixed {
     buffer: mut [u8]

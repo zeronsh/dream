@@ -34,7 +34,7 @@ pub const PART: Pass = Pass { name: "part-loops", run: |b| {
         with_loops(b, |b, k| part::run(&mut b.f, k, b.cx.m))
     } };
 pub const MAIN: Pass = Pass { name: "loops", run: |b| with_loops(b, |b, k| {
-        if b.cx.opts.small || b.f.attrs.small {
+        if b.is_small() {
             return small(&mut b.f, k, b.cx.m);
         }
         let cpu = b.cpu();

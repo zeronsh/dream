@@ -44,12 +44,14 @@ const OF_ANDROID: [&str; 1] = ["__libc_init"];
 const OF_LIBRARIES_ON_ANDROID: [&str; 4] = ["android_set_abort_message", "pthread_key_create", "pthread_setspecific", "pthread_getspecific"];
 pub const SLOT_ALWAYS_EMPTY: u64 = 48;
 
-const NEEDS_SIZE: usize = 384;
-const X86_64_PARAMS: usize = 40 + NEEDS_SIZE;
-pub const X86_64_LIBRARY_PARAMS: usize = 24 + NEEDS_SIZE;
-const X86_64_ANDROID_PARAMS: [usize; 3] = [0, 56 + NEEDS_SIZE, 40 + NEEDS_SIZE];
-const X86_64_WINDOWS_PARAMS: usize = 32 + NEEDS_SIZE;
-const FIXED_PARAMS: usize = 40 + 96;
+const X86_64_PARAMS: usize = 40;
+const X86_64_LIBRARY_PARAMS: usize = 24;
+const X86_64_ANDROID_PARAMS: [usize; 3] = [0, 56, 40];
+const X86_64_WINDOWS_PARAMS: usize = 32;
+const EXPLAINS: usize = 0x740;
+const EXPLAINS_ON_FREEBSD: usize = 0x7b0;
+const ROOM_FOR_NEEDS: usize = 96;
+const FIXED_PARAMS: usize = 40 + ROOM_FOR_NEEDS;
 const THREAD_SLOT_PARAM: usize = 8;
 const SAVED_REGISTERS: u8 = 6;
 const YMM_SAVED: u8 = 2;
@@ -178,6 +180,32 @@ pub fn code(target: Target) -> &'static [u8] {
     }
 }
 
+fn needs_more(options: &Options) -> bool {
+    options.needs.minus(Features::V3) != Features::NONE
+}
+
+fn end_of_params(target: Target) -> usize {
+    match (target.arch, target.os, target.form) {
+        (Arch::X64, Os::Linux, Form::Static) => EXPLAINS,
+        (Arch::X64, Os::FreeBsd, Form::Static) => EXPLAINS_ON_FREEBSD,
+        _ => code(target).len(),
+    }
+}
+
+pub fn size(target: Target, options: &Options) -> usize {
+    let whole = code(target).len();
+    match target.arch {
+        Arch::X64 if end_of_params(target) < whole && !needs_more(options) => end_of_params(target),
+        Arch::X64 => whole + needs(target.arch, options).len(),
+        Arch::A64 | Arch::Rv64 if target.form == Form::Static && !target.is_bare() => whole - ROOM_FOR_NEEDS + needs(target.arch, options).len(),
+        Arch::A64 | Arch::Rv64 | Arch::Wasm32 => whole,
+    }
+}
+
+pub fn params_of_x86_library(target: Target) -> usize {
+    code(target).len() - X86_64_LIBRARY_PARAMS
+}
+
 pub const LAYOUT_IN_BARE: u64 = 0x2c8;
 pub const LAYOUT_IN_BARE_ON_ARM: u64 = 0x1d8;
 pub const LAYOUT_SIZE: usize = 200;
@@ -191,43 +219,43 @@ pub fn registers_of(options: &Options) -> u64 {
 }
 
 pub fn put_bare(target: Target, text: u64, layout: &[u8], options: &Options, out: &mut [u8]) {
-    out.copy_from_slice(code(target));
+    let code = code(target);
+    out[..code.len()].copy_from_slice(code);
     assert_eq!(layout.len(), LAYOUT_SIZE);
     if target.arch == Arch::A64 {
         return out[LAYOUT_IN_BARE_ON_ARM as usize..][..LAYOUT_SIZE].copy_from_slice(layout);
     }
     out[LAYOUT_IN_BARE as usize..][..LAYOUT_SIZE].copy_from_slice(layout);
     out[PLACE_OF_LAYOUT..][..4].copy_from_slice(&((text + LAYOUT_IN_BARE) as u32).to_le_bytes());
-    let needs = needs(target.arch, options);
-    let room = &mut out[LAYOUT_IN_BARE as usize + LAYOUT_SIZE + SEGMENTS_SIZE..];
-    room[..needs.len()].copy_from_slice(&needs);
+    assert_eq!(code.len(), LAYOUT_IN_BARE as usize + LAYOUT_SIZE + SEGMENTS_SIZE);
+    out[code.len()..].copy_from_slice(&needs(target.arch, options));
 }
 
 pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
     let code = code(target);
-    out.copy_from_slice(code);
+    let kept = out.len().min(code.len());
+    out[..kept].copy_from_slice(&code[..kept]);
+    if target.arch == Arch::X64 && out.len() > code.len() {
+        out[code.len()..].copy_from_slice(&needs(target.arch, options));
+    }
+    let end_of_params = if target.arch == Arch::X64 { end_of_params(target) } else { out.len() };
     let signal_stack = p.thread_block + THREAD_BLOCK_SIZE;
     let params = match target.arch {
         Arch::X64 if target.os == Os::Windows => {
             let mut params = SCRATCH_SIZE.to_le_bytes().to_vec();
             params.extend((p.text_size as u32).to_le_bytes());
             params.extend([p.entry, p.trap_table, p.file_names, p.imports, p.thread_block].map(|v| (v.wrapping_sub(p.text) as i32).to_le_bytes()).concat());
-            params.extend(needs(target.arch, options));
-            assert!(params.len() <= X86_64_WINDOWS_PARAMS);
-            params.resize(X86_64_WINDOWS_PARAMS, 0);
+            assert_eq!(params.len(), X86_64_WINDOWS_PARAMS);
             params
         }
         Arch::X64 if target.os == Os::Android => {
             let from_text = |v: u64| v.wrapping_sub(p.text).to_le_bytes();
             let common = [p.thread_block, p.trap_table, p.file_names, p.imports];
-            let mut params = match target.form {
+            let params = match target.form {
                 Form::Library => common.into_iter().chain([p.thread_slot]).flat_map(from_text).collect::<Vec<u8>>(),
                 _ => SCRATCH_SIZE.to_le_bytes().into_iter().chain(common.into_iter().chain([signal_stack, p.entry]).flat_map(from_text)).collect(),
             };
-            params.extend(needs(target.arch, options));
-            let size = X86_64_ANDROID_PARAMS[target.form as usize];
-            assert!(params.len() <= size);
-            params.resize(size, 0);
+            assert_eq!(params.len(), X86_64_ANDROID_PARAMS[target.form as usize]);
             params
         }
         Arch::X64 if target.form == Form::Library => {
@@ -235,21 +263,16 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
                 let distance = p.thread_slot.wrapping_sub(p.text + at) as i32;
                 out[at as usize - 4..][..4].copy_from_slice(&distance.to_le_bytes());
             }
-            let mut params = [p.thread_block, p.trap_table, p.file_names].map(|v| v.wrapping_sub(p.text).to_le_bytes()).concat();
-            params.extend(needs(target.arch, options));
-            assert!(params.len() <= X86_64_LIBRARY_PARAMS);
-            params.resize(X86_64_LIBRARY_PARAMS, 0);
+            let params = [p.thread_block, p.trap_table, p.file_names].map(|v| v.wrapping_sub(p.text).to_le_bytes()).concat();
+            assert_eq!(params.len(), X86_64_LIBRARY_PARAMS);
             params
         }
         Arch::X64 => {
             let scratch = if p.makes_texts || target.form == Form::Hosted { SCRATCH_SIZE } else { 0 };
             let mut params = scratch.to_le_bytes().to_vec();
             params.extend([p.thread_block, signal_stack, p.entry, p.text, p.trap_table, p.file_names].map(|v| (v as u32).to_le_bytes()).concat());
-            let needs_more = options.needs.minus(Features::V3) != Features::NONE;
-            params.extend(if target.form == Form::Hosted { p.imports } else { needs_more as u64 }.to_le_bytes());
-            params.extend(needs(target.arch, options));
-            assert!(params.len() <= X86_64_PARAMS);
-            params.resize(X86_64_PARAMS, 0);
+            params.extend(if target.form == Form::Hosted { p.imports } else { needs_more(options) as u64 }.to_le_bytes());
+            assert_eq!(params.len(), X86_64_PARAMS);
             params
         }
         Arch::A64 | Arch::Rv64 => {
@@ -274,7 +297,9 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             params.extend(scratch.to_le_bytes());
             params.extend(needs(target.arch, options));
             assert!(params.len() <= FIXED_PARAMS);
-            params.resize(FIXED_PARAMS, 0);
+            if target.form != Form::Static {
+                params.resize(FIXED_PARAMS, 0);
+            }
             if target.form != Form::Static && target.arch == Arch::A64 {
                 params.extend((from_text(p.thread_slot) as i64).to_le_bytes());
                 assert_eq!(params.len(), FIXED_PARAMS + THREAD_SLOT_PARAM);
@@ -283,7 +308,7 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
         }
         Arch::Wasm32 => vec![],
     };
-    out[code.len() - params.len()..].copy_from_slice(&params);
+    out[end_of_params - params.len()..end_of_params].copy_from_slice(&params);
 }
 
 pub fn put_address(arch: Arch, pair: &mut [u8], at: u64, place: u64) -> bool {
@@ -351,10 +376,12 @@ mod tests {
         unsafe extern "C" {
             static dream_start_begin: u8;
             static dream_start_params: u8;
+            static dream_start_explains: u8;
             static dream_start_end: u8;
         }
-        let [begin, params, end] = [&raw const dream_start_begin, &raw const dream_start_params, &raw const dream_start_end];
-        (unsafe { std::slice::from_raw_parts(begin, end as usize - begin as usize) }, end as usize - params as usize)
+        let [begin, params, explains, end] = [&raw const dream_start_begin, &raw const dream_start_params, &raw const dream_start_explains, &raw const dream_start_end];
+        assert_eq!(explains as usize - begin as usize, end_of_params(Target::host()));
+        (unsafe { std::slice::from_raw_parts(begin, end as usize - begin as usize) }, explains as usize - params as usize)
     }
 
     #[cfg(target_arch = "aarch64")]

@@ -285,7 +285,7 @@ fn put_symbol(out: &mut [u8], name: u32, value: u32) {
 
 pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     const BASE: u64 = BASE_OF_WINDOWS_PROGRAMS;
-    let plan = plan(p, pieces, |_| Home::Readonly)?;
+    let plan = plan(p, pieces, &options, |_| Home::Readonly)?;
     no_sections(p, &plan)?;
     let Plan { live, ref text, readonly_size, .. } = plan;
     let imports = Imports::new(p, &live.externs)?;
@@ -392,7 +392,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         put_symbol(&mut image[symbols_offset..], 1, 0);
     }
 
-    let start_size = start::code(p.target).len();
+    let start_size = start::size(p.target, &options);
     let start_places = start::Places {
         text: BASE + at_text.address,
         text_size: text.size,

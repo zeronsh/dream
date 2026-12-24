@@ -590,7 +590,7 @@ fn records(sources: &SourceMap, mut spans: Vec<(Span, TrapCode)>, data: &mut Dat
         let at = cursor.position(span);
         let r = at.map_or(Record { file: u32::MAX, line: 0, column: 0, code }, |p| Record { file: p.file, line: p.line, column: p.column, code });
         let file = *files.entry(r.file).or_insert_with(|| {
-            let path = if r.file == u32::MAX { String::new() } else { sources.files[r.file as usize].path.display().to_string() };
+            let path = if r.file == u32::MAX { String::new() } else { sources.path_in_program(&sources.files[r.file as usize]) };
             if path.is_empty() { 0 } else { data.place(&[&(path.len() as u32).to_le_bytes(), path.as_bytes()].concat(), 4) }
         });
         let place = *known.entry(r).or_insert_with(|| {

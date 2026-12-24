@@ -1,0 +1,51 @@
+
+func @bytes.order(v0: ptr, v1: ptr, v2: i64) -> i32 noinline block order {
+b0:
+  v3 = memcmp v0, v1, v2
+  ret v3
+}
+
+func @eight_bytes_are_compared_in_place_where_it_is_hot(v0: ptr, v1: ptr, v2: i64) -> i32 export {
+b0:
+  jump b1
+b1:
+  jump b2
+b2:
+  jump b3
+b3:
+  jump b4
+b4:
+  v3 = iconst.i64 8
+  v4 = cmp.uge v2, v3
+  br v4, b5, b7
+b5:
+  v5 = load.i64 v0 + 0 align 1
+  v6 = load.i64 v1 + 0 align 1
+  v7 = cmp.eq v5, v6
+  br v7, b7, b6
+b6:
+  v8 = bswap v5
+  v9 = bswap v6
+  v10 = cmp.ult v8, v9
+  v11 = iconst.i32 -1
+  v12 = iconst.i32 1
+  v13 = select v10, v11, v12
+  jump b8(v13)
+b7:
+  v14 = call @bytes.order(v0, v1, v2)
+  jump b8(v14)
+b8(v15: i32):
+  v16 = load.b1 v0 + 0 align 1
+  br v16, b4, b9
+b9:
+  v17 = load.b1 v0 + 1 align 1
+  br v17, b3, b10
+b10:
+  v18 = load.b1 v0 + 2 align 1
+  br v18, b2, b11
+b11:
+  v19 = load.b1 v0 + 3 align 1
+  br v19, b1, b12
+b12:
+  ret v15
+}

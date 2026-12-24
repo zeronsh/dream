@@ -503,22 +503,9 @@ dream_start_other_slot:
     ret
 .Lprobe_fails:
     mov r14d, 1
-.Lread_cpu:
-    mov r12, rsp
-    mov r15, rbx
-    READ_CPU_AND_NEEDS
-.Lsay_what_is_missing:
-    sub rdx, rsi
-    mov edi, 2
-    ASK 1, 4
-    mov edi, 132
-    ASK 231, 1
-    ud2
-.Lcpu_is_sufficient:
-    mov rsp, r12
-    mov rbx, r15
-    test r14d, r14d
-    jz .Lprobed
+    cmp dword ptr [rip + .Lneeds_more], 0
+    jne .Lread_cpu
+.Lcpu_is_old:
     sub rsp, 0x100
     mov rdi, rsp
     lea rsi, [rip + .Lold_cpu]
@@ -527,7 +514,13 @@ dream_start_other_slot:
     stosb
     mov rsi, rsp
     mov rdx, rdi
-    jmp .Lsay_what_is_missing
+.Lsay_what_is_missing:
+    sub rdx, rsi
+    mov edi, 2
+    ASK 1, 4
+    mov edi, 132
+    ASK 231, 1
+    ud2
 .endif
 
 .Lon_signal:
@@ -870,6 +863,9 @@ dream_start_loaded:
     ROUTINES_FOR_TEXT
 
     TEXTS
+.if FORM != 0
+    TEXTS_ABOUT_NEEDS
+.endif
 .if FORM == 1 && ANDROID
 .balign 8
 .Lnothing_to_run:
@@ -925,8 +921,24 @@ dream_start_params:
     .long 0
 .endif
 .endif
+.globl dream_start_explains
+.hidden dream_start_explains
+dream_start_explains:
+.if FORM == 0
+.Lread_cpu:
+    mov r12, rsp
+    mov r15, rbx
+    READ_CPU_AND_NEEDS
+    jmp .Lsay_what_is_missing
+.Lcpu_is_sufficient:
+    mov rsp, r12
+    mov rbx, r15
+    test r14d, r14d
+    jz .Lprobed
+    jmp .Lcpu_is_old
+    TEXTS_ABOUT_NEEDS
+.endif
 .Lneeds:
-    .zero 384
 .globl dream_start_end
 .hidden dream_start_end
 dream_start_end:

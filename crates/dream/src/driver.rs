@@ -329,6 +329,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     timings.phase("parse", || loader.load(&files, &[]))?;
     let mut loaded = ManuallyDrop::new(loader.loaded);
     timings.measured(|| loaded.sources.files[main..].iter().map(|f| f.text.lines().count()).sum(), "lines");
+    loaded.sources.is_released = o.engine == Engine::Optimizing;
     loaded.stamps.push(root.clone());
     loaded.stamps.extend(stamps_of_given);
     if let (Some(ast), Some(file)) = (loaded.asts.get(main), loaded.sources.files.get(main)) {

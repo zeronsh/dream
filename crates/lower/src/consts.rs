@@ -322,13 +322,10 @@ pub fn image_shape(cx: &Cx) -> Option<dream_ir::ImageShape> {
     let TyKind::Adt(def, _) = ty.kind() else { return None };
     let image = evaluate(cx, (d, &[], WHOLE), ty).ok()?;
     let l = cx.layout(ty);
-    let number = |name: &str| {
-        let i = cx.p.adts[&def].variants[0].fields.iter().position(|f| f.name.as_str() == name)?;
-        let at = l.fields()[i].off as usize;
-        Some(u64::from_le_bytes(image.first()?.data.get(at..at + 8)?.try_into().ok()?))
-    };
+    let at = |name: &str| Some(l.fields()[cx.p.adts[&def].variants[0].fields.iter().position(|f| f.name.as_str() == name)?].off as usize);
+    let number = |name: &str| Some(u64::from_le_bytes(image.first()?.data.get(at(name)?..)?.first_chunk().copied()?));
     let usual = if cx.opts.target.arch == dream_obj::Arch::A64 { USUAL_BASE_ON_ARM } else { USUAL_BASE };
-    Some(dream_ir::ImageShape { base: number("base").map(|b| if b == 0 { usual } else { b })?, stack: number("stack")?, interrupt_stack: number("interrupt_stack")?, texts: number("texts")? })
+    Some(dream_ir::ImageShape { base: number("base").map(|b| if b == 0 { usual } else { b })?, stack: number("stack")?, interrupt_stack: number("interrupt_stack")?, texts: number("texts")?, reports: *image.first()?.data.get(at("reports")?)? != 0 })
 }
 fn import(cx: &Cx, image: &ConstImage) -> dream_ir::GlobalId {
     let mut ids: Vec<Option<dream_ir::GlobalId>> = vec![None; image.len()];

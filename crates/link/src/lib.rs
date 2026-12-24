@@ -44,6 +44,12 @@ pub struct Program<'a> {
     pub needs: Needs<'a>,
 }
 
+impl Program<'_> {
+    pub fn has_reports(&self) -> bool {
+        self.module.image.is_none_or(|image| image.reports)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {
     pub symbols: bool,

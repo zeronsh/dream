@@ -1,7 +1,7 @@
 mod common;
 use common::objdump;
 use dream_a64::{Asm, Reg, RegSet, interrupt};
-use dream_ir::{FuncId, PrivilegedOp};
+use dream_ir::{InterruptAnswer, FuncId, PrivilegedOp};
 
 fn text(words: &[u32]) -> Option<Vec<String>> {
     let name = format!("interrupt-{:?}", std::thread::current().id());
@@ -34,7 +34,7 @@ fn instructions_of_the_machine() {
 }
 #[test]
 fn an_entry_restores_what_the_function_it_calls_changes() {
-    let kept = |clobbers: &[Reg]| text(&interrupt::entry(FuncId(0), RegSet::of(clobbers).0).bytes.chunks(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect::<Vec<_>>());
+    let kept = |clobbers: &[Reg]| text(&interrupt::entry(InterruptAnswer { target: FuncId(0), code: false, line: None }, RegSet::of(clobbers).0).bytes.chunks(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect::<Vec<_>>());
     let Some(small) = kept(&[Reg::X0, Reg::X5, Reg::v(2)]) else { return };
     assert_eq!(small.first().unwrap(), "stp x29, x30, [sp, #-0x10]!");
     assert_eq!(small.last().unwrap(), "eret");
@@ -46,4 +46,12 @@ fn an_entry_restores_what_the_function_it_calls_changes() {
         assert_eq!(saved.iter().rev().cloned().collect::<Vec<_>>(), restored[..restored.len() - 1]);
     }
     assert_eq!(all.iter().filter(|l| l.starts_with("stp q")).count(), 16);
+}
+#[test]
+fn an_entry_that_nobody_returns_from_keeps_nothing() {
+    let code = interrupt::entry(InterruptAnswer { target: FuncId(0), code: false, line: Some(3) }, u64::MAX);
+    let Some(got) = text(&code.bytes.chunks(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect::<Vec<_>>()) else { return };
+    assert_eq!(got.len(), 7);
+    assert_eq!(got[2], "stp x16, x17, [sp, #-0x10]!");
+    assert_eq!((got[5].as_str(), got[6].split(' ').next().unwrap()), ("mov w1, #0x3", "bl"));
 }

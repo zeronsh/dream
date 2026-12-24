@@ -161,7 +161,6 @@ dream_bare_params:
     .quad 0x00af9b000000ffff
     .quad 0x00cf93000000ffff
 .Lneeds:
-    .zero 384
 .globl dream_bare_end
 .hidden dream_bare_end
 dream_bare_end:

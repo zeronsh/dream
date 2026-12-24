@@ -12,7 +12,7 @@ const AT_ONCE: usize = 16;
 pub(crate) fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     let options = Options { relax: false, ..options };
     let live = pieces.live.as_ref().map_err(LinkError::clone)?;
-    let places = addresses_in_text(p, pieces)?;
+    let places = addresses_in_text(p, pieces, &options)?;
     let relaxed = par_map(live.functions.len(), AT_ONCE, |i| {
         let f = live.functions[i].0 as usize;
         let at = places[f]?;

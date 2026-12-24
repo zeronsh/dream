@@ -122,6 +122,7 @@ fn replace(place: ptr<usize>, entry: usize, at: usize, live: bool) {
     }
 }
 
+@cold
 fn split(place: ptr<usize>, at: usize, shift: u32, live: bool) -> usize {
     const TABLE: usize = 3
     const PAGE_ON_ARM: usize = 2
@@ -154,6 +155,7 @@ fn is_so(entry: usize, at: usize, to: usize, within: usize, access: Access) -> b
     is_present(entry) && place == to && access_of(entry) == access
 }
 
+@cold
 fn put(
     root: usize,
     from: usize,
@@ -244,6 +246,7 @@ pub fn lend(at: usize, bytes: usize) {
 }
 
 @raw
+@cold
 pub fn set(at: usize, bytes: usize, access: Access) {
     for page in 0..bytes / PAGE {
         let place = at + page * PAGE

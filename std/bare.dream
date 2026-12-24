@@ -43,11 +43,24 @@ pub struct Panic {
     pub code_at: usize
 }
 
+@sealed
+pub struct Guards { are_set: bool }
+
+impl Copy for Guards {}
+
+impl Guards {
+    pub fn all() -> Guards { Guards { are_set: true } }
+    @raw
+    pub fn none() -> Guards { Guards { are_set: false } }
+}
+
 pub struct Image {
     pub base: usize = 0
     pub stack: usize = 65536
     pub interrupt_stack: usize = 16384
     pub texts: usize = 65536
+    pub guards: Guards = Guards.all()
+    pub reports: bool = true
     pub panic: static fn(Panic) -> never
 }
 
@@ -104,7 +117,7 @@ pub fn spare_tables() -> ptr<[usize; 2]>
 
 fn layout() -> view Layout { int_to_ptr<Layout>(state().peek().layout).peek() }
 
-fn give_texts(block: ptr<usize>, room: [usize; 2]) {
+fn give_texts(block: ptr<usize>, room: [usize; 2], guards: Guards) {
     let middle = room[0] + (room[1] - room[0]) / 2
     block.add(1).store(room[0])
     block.add(SCRATCH_START_WORD).store(room[0])
@@ -112,8 +125,10 @@ fn give_texts(block: ptr<usize>, room: [usize; 2]) {
     block.add(MIDDLE_WORD).store(middle)
     if room[1] > room[0] {
         block.add(2).store(room[1] - PAGE)
-        paging.set(middle - PAGE, PAGE, Nothing)
-        paging.set(room[1] - PAGE, PAGE, Nothing)
+        if guards.are_set {
+            paging.set(middle - PAGE, PAGE, Nothing)
+            paging.set(room[1] - PAGE, PAGE, Nothing)
+        }
     }
 }
 
@@ -129,20 +144,7 @@ pub fn begin(at: usize, image: Image) {
     addr_of(s.place().panic).store(image.panic)
     addr_of(s.place().text).store("")
     addr_of(s.place().tables).store([l.tables[0] + TABLES_IN_USE * PAGE, l.tables[1]])
-    let guard = |at: usize| (at - PAGE, at, Access.Nothing)
-    paging.begin([
-        (l.text[0], l.text[1], Access.Code),
-        (l.constants[0], l.constants[1], Access.Constants),
-        (l.data[0], l.end, Access.Data),
-        guard(l.stack[0]),
-        guard(l.stack_of_interrupts[0]),
-        guard(l.stack_of_faults[0]),
-        guard(l.texts[0]),
-        guard(l.texts_of_interrupts[0]),
-        guard(l.end)
-    ])
-    if !on_arm() { paging.set(0, PAGE, Nothing) }
-
+    if image.guards.are_set { set_guards(l) }
     let other = block.add(WORDS_OF_BLOCK)
     block.add(BLOCK_OF_INTERRUPTS_WORD).store(other.address())
     for word in [
@@ -157,9 +159,29 @@ pub fn begin(at: usize, image: Image) {
         other.add(word).store(block.add(word).load())
     }
     other.store(other.address())
-    give_texts(block, l.texts)
-    give_texts(other, l.texts_of_interrupts)
-    if on_arm() { answer_faults_on_arm() } else { answer_faults_on_x86(l) }
+    give_texts(block, l.texts, image.guards)
+    give_texts(other, l.texts_of_interrupts, image.guards)
+    if image.reports {
+        answer_faults(l, || end_by_fault())
+    } else {
+        answer_faults(l, || end_shortly())
+    }
+}
+
+fn set_guards(l: Layout) {
+    let guard = |at: usize| (at - PAGE, at, Access.Nothing)
+    paging.begin([
+        (l.text[0], l.text[1], Access.Code),
+        (l.constants[0], l.constants[1], Access.Constants),
+        (l.data[0], l.end, Access.Data),
+        guard(l.stack[0]),
+        guard(l.stack_of_interrupts[0]),
+        guard(l.stack_of_faults[0]),
+        guard(l.texts[0]),
+        guard(l.texts_of_interrupts[0]),
+        guard(l.end)
+    ])
+    if !on_arm() { paging.set(0, PAGE, Nothing) }
 }
 
 const CODE_SEGMENT: u64 = 0x00af_9b00_0000_ffff
@@ -167,7 +189,7 @@ const DATA_SEGMENT: u64 = 0x00cf_9300_0000_ffff
 const TASK_SEGMENT: u64 = 0x0000_8900_0000_0067
 const SEGMENT_OF_TASK: usize = 24
 
-fn answer_faults_on_x86(l: Layout) {
+fn set_segments(l: Layout) {
     let s = state()
     let task = addr_of(s.place().task).cast<u32>()
     let stacks = [l.stack_of_interrupts[1], l.stack_of_faults[1]]
@@ -188,13 +210,33 @@ fn answer_faults_on_x86(l: Layout) {
     privileged("ltr", 0, SEGMENT_OF_TASK, 0)
     describe(descriptor, 4095, l.machine + PAGE)
     privileged("lidt", 0, descriptor.address(), 0)
-    answer<2>(|| end_by_fault())
-    answer<6>(|| end_by_fault())
-    answer<8>(|| end_by_fault())
-    answer<11>(|| end_by_fault())
-    answer<12>(|| end_by_fault())
-    answer<13>(|| end_by_fault())
-    answer<14>(|| end_by_fault())
+}
+
+@inline
+fn answer_faults<F>(l: Layout, end: F) {
+    if on_arm() {
+        for (line, code) in [
+            (0u32, interrupt_addr(end, 0)),
+            (1, interrupt_addr(end, 1)),
+            (2, interrupt_addr(end, 2)),
+            (3, interrupt_addr(end, 3))
+        ] {
+            set_line(line, code, 0)
+        }
+        return
+    }
+    set_segments(l)
+    for (line, code) in [
+        (2u32, interrupt_addr(end, 2)),
+        (6, interrupt_addr(end, 6)),
+        (8, interrupt_addr(end, 8)),
+        (11, interrupt_addr(end, 11)),
+        (12, interrupt_addr(end, 12)),
+        (13, interrupt_addr(end, 13)),
+        (14, interrupt_addr(end, 14))
+    ] {
+        set_line(line, code, 0)
+    }
 }
 
 fn describe(at: ptr<u8>, limit: u16, place: usize) {
@@ -202,21 +244,12 @@ fn describe(at: ptr<u8>, limit: u16, place: usize) {
     at.add(2).cast<[u8; 8]>().store((place as u64).to_le_bytes())
 }
 
-fn answer_faults_on_arm() {
-    answer<0>(|| end_by_fault())
-    answer<1>(|| end_by_fault())
-    answer<2>(|| end_by_fault())
-    answer<3>(|| end_by_fault())
-}
-
 const GATE_FOR_INTERRUPTS: u64 = 0x8e00
 const FIRST_FREE_LINE: u32 = 32
 
-@inline
-@keeps
-fn answer<const LINE: u32>(run: fn()) {
-    let call = || { run() }
-    set_line(LINE, interrupt_addr(call, LINE), addr_of(call).address())
+fn line_now(line: usize) -> (usize, usize) {
+    let handlers = int_to_ptr<usize>(thread_ptr().add(HANDLERS_WORD).load())
+    (handlers.add(LINES + line).load(), handlers.add(line).load())
 }
 
 fn set_line(line: u32, code: usize, env: usize) {
@@ -306,12 +339,31 @@ const FAULT_ADDRESS_ON_ARM: u32 = 0x4300
 const REASON_OF_FAULT_ON_ARM: u32 = 0x4290
 const FAULT_OF_DATA_ON_ARM: usize = 0x25
 
+fn begin_to_fail() {
+    let failing = addr_of(state().place().failing)
+    if failing.load() { halt_for_ever() }
+    failing.store(true)
+}
+
+@noinline
+@cold
+fn end_shortly() -> never {
+    begin_to_fail()
+    let s = state()
+    let code_at = int_to_ptr<usize>(thread_ptr().add(INTERRUPT_WORD + 1).load()).load()
+    let text = s.peek().text
+    (s.peek().panic)(Panic {
+        text: if text.len == 0 { "fault" } else { text },
+        place: None,
+        code_at
+    })
+}
+
 @noinline
 @cold
 fn end_by_fault() -> never {
+    begin_to_fail()
     let s = state()
-    if addr_of(s.place().failing).load() { halt_for_ever() }
-    addr_of(s.place().failing).store(true)
     let l = layout()
     let words = thread_ptr().add(INTERRUPT_WORD)
     let (line, frame, code) = (
@@ -639,10 +691,13 @@ pub fn interrupts<T, E>(body: once fn(mut Lines) -> T fails E) -> T
         borrows: []
     }
     lines.at = addr_of(lines).address()
+    let before = [line_now(1), line_now(2)]
     let outcome = try body(mut lines)
     hold_back()
-    for line in lines.lines[..lines.count] { set_line(line, 0, 0) }
-    if on_arm() { answer_faults_on_arm() }
+    for line in lines.lines[..lines.count] {
+        let (code, env) = if on_arm() { before[line as usize - 1] } else { (0, 0) }
+        set_line(line, code, env)
+    }
     if came { let_through() }
     outcome?
 }
