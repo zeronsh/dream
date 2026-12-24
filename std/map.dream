@@ -2,9 +2,9 @@ use std.alloc.Alloc
 use std.fmt.{Debug, Fmt}
 use std.hash.{Hash, START, WHOLE, hash_of, hash_of_word, hash_with, text_and_word}
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, blank, ctz, dispose, is_copy, likely, loose_cast, prefetch,
-    ptr_set, ptr_to_int, simd_eq, simd_gt, simd_load, simd_mask, simd_splat, simd_store, size_of,
-    slice_ptr, unlikely
+    for_size, addr_of, addr_of_mut, align_of, blank, ctz, dispose, is_copy, likely, loose_cast,
+    prefetch, ptr_set, ptr_to_int, simd_eq, simd_gt, simd_load, simd_mask, simd_splat, simd_store,
+    size_of, slice_ptr, unlikely
 }
 use std.mem.{dangling, replace}
 use std.memory.{aligned_to, inside, owned, ready, within}
@@ -363,12 +363,18 @@ impl<K, V> Map<K, V> {
     fn seats(self) -> Iter<usize> {
         var at = 0usize
         while at <= self.mask {
-            var lanes = self.lanes_taken(at)
+            let many = !for_size() && self.mask - at >= 3 * GROUP
+            var lanes = self.lanes_taken(at) as u64
+            if many {
+                lanes |= (self.lanes_taken(at + GROUP) as u64) << 16 |
+                    (self.lanes_taken(at + 2 * GROUP) as u64) << 32 |
+                    (self.lanes_taken(at + 3 * GROUP) as u64) << 48
+            }
             while lanes != 0 {
                 yield at +% ctz(lanes) as usize
                 lanes &= lanes -% 1
             }
-            at += GROUP
+            at += if many { 4 * GROUP } else { GROUP }
         }
     }
     pub fn iter(self) -> Iter<(view K, view V)> {
