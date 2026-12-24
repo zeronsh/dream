@@ -6,7 +6,7 @@ pub type Matrix2 = Matrix<f32, 2>
 pub type Matrix3 = Matrix<f32, 3>
 pub type Matrix4 = Matrix<f32, 4>
 
-impl<T: Float, const N: usize> Matrix<T, N> {
+impl<T: Float + Owned, const N: usize> Matrix<T, N> {
     @inline
     pub fn scaling(by: [T; N]) -> Matrix<T, N> {
         var m = Matrix { columns: [[T.from_int(0); N]; N] }
@@ -27,7 +27,7 @@ impl<T: Float, const N: usize> Matrix<T, N> {
     }
 }
 
-impl<T: Float, const N: usize> Mul<[T; N]> for Matrix<T, N> {
+impl<T: Float + Owned, const N: usize> Mul<[T; N]> for Matrix<T, N> {
     type Output = [T; N]
     @inline
     fn mul(self, v: [T; N]) -> [T; N] {
@@ -41,7 +41,7 @@ impl<T: Float, const N: usize> Mul<[T; N]> for Matrix<T, N> {
     }
 }
 
-impl<T: Float, const N: usize> Mul for Matrix<T, N> {
+impl<T: Float + Owned, const N: usize> Mul for Matrix<T, N> {
     @inline
     fn mul(self, other: Matrix<T, N>) -> Matrix<T, N> {
         var out = other
