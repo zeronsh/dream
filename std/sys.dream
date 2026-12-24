@@ -138,6 +138,7 @@ fn common_number(number: usize) -> usize {
         247 => 95
         254 => 27
         255 => 28
+        272 => 97
         257 => 56
         258 => 34
         260 => 54
@@ -2259,6 +2260,17 @@ pub fn make_room_for_files(count: usize) {
     let far = linux(72, fd as usize, 1030, max(count, 1) - 1, 0, 0, 0)
     if far >= 0 { close(far as usize) }
     close(fd as usize)
+}
+
+@inline
+pub fn may_own_files() -> bool { !(on_windows() || on_bsd() || on_wasm() || on_bare()) }
+
+pub fn own_files() -> bool {
+    const FILES: usize = 0x400
+    const AFTER_ALL: usize = 0xffff_ffff
+    const APART: usize = 2
+    if !may_own_files() { return false }
+    linux(272, FILES, 0, 0, 0, 0, 0) == 0 || linux(436, AFTER_ALL, AFTER_ALL, APART, 0, 0, 0) == 0
 }
 
 @inline

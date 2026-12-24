@@ -600,6 +600,28 @@ fn dgrep_prints_sorted_files_alike_with_any_threads() {
     });
 }
 
+#[test]
+fn dgrep_prints_a_file_alike_whatever_it_read_before() {
+    let place = scratch();
+    let dgrep = place.join("dgrep-forgets");
+    dream(&["build", "--release", "apps/dgrep/main.dream", "-o", dgrep.to_str().unwrap()]);
+    let root = place.join("forgets");
+    let mut mixed: Vec<u8> = (0..9000).flat_map(|i| format!("{i} needle\n").into_bytes()).collect();
+    mixed.extend_from_slice(b"\0\n");
+    for (dir, long) in [("alone", 0), ("after", 300_000)] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+        std::fs::write(root.join(dir).join("a"), [vec![b'x'; long], b"\n".to_vec()].concat()).unwrap();
+        std::fs::write(root.join(dir).join("b"), &mixed).unwrap();
+    }
+    let ran = |dir: &str| {
+        let out = Command::new(&dgrep).args(["-j1", "--sort", "path", "needle", "."]).current_dir(root.join(dir)).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let alone = ran("alone");
+    assert!(alone.lines().count() > 1000);
+    assert!(alone == ran("after"));
+}
+
 #[cfg(unix)]
 #[test]
 fn dgrep_holds_little_of_many_matching_lines() {

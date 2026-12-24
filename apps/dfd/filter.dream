@@ -360,7 +360,12 @@ test "moments" {
 test "moments of characters of several bytes" {
     provide Fs = MemFs {}
     provide Env = FakeEnv { entries: [] }
-    for odd in ["aaa\u{e9}aaa", "2024-01-01 a\u{e9}:00", "2024-01-01 10:0\u{e9}", "2024-01-01 10:00+a\u{e9}"] {
+    for odd in [
+        "aaa\u{e9}aaa",
+        "2024-01-01 a\u{e9}:00",
+        "2024-01-01 10:0\u{e9}",
+        "2024-01-01 10:00+a\u{e9}"
+    ] {
         expect read_moment(odd, 0) is None
     }
 }

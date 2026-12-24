@@ -903,7 +903,7 @@ impl Worker {
         fails IoError
     {
         let began = if job.look.stats { Clock.now() } else { Instant { nanos: 0 } }
-        if self.block.len < FIRST_BLOCK { self.block.resize(FIRST_BLOCK, 0) }
+        self.block.resize(FIRST_BLOCK, 0)
         self.start(job, binary, job.blocks)
         var n = read(mut self.block[..min(first, self.block.len)])?
         let form = form_of(self.block[..n], job.coding)
@@ -971,7 +971,7 @@ impl Worker {
                 self.scan_blocks(job, path, text)
             }
         } else {
-            if self.block.len < FIRST_BLOCK { self.block.resize(FIRST_BLOCK, 0) }
+            self.block.resize(FIRST_BLOCK, 0)
             var at = 0usize
             var piece = 0usize
             let pieces = take(mut self.pieces)

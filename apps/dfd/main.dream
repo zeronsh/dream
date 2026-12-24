@@ -187,6 +187,7 @@ fn find_files(o: Options) -> i32
         chosen_base: root_names[0],
         max_depth: o.max_depth,
         follow: o.follow,
+        files_stay: true,
         one_device: o.one_device,
         wants_facts: o.needs_facts() &&
             o.endings.len == 0 &&

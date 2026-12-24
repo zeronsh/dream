@@ -165,7 +165,8 @@ fn walk_of(o: Options, rules: Rules, roots: [str], wish: Wish) -> Walk {
         chosen_base: wish.root,
         follow: o.follow,
         one_device: o.one_device,
-        wants_facts: true
+        wants_facts: true,
+        files_stay: true
     }
 }
 

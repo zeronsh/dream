@@ -753,7 +753,8 @@ fn main(args: [str])
         max_size: flags.largest.or(u64.MAX),
         follow: flags.follow,
         one_device: flags.one_system,
-        sorted
+        sorted,
+        files_stay: true
     }
 
     var runners: Vec<Runner> = []
