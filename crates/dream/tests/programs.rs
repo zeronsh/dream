@@ -366,7 +366,7 @@ fn section_names(program: &[u8]) -> String {
 }
 
 fn as_gnu_writes_it(line: &str) -> String {
-    if let Some((jump, target)) = line.split_once(" 0x").filter(|(op, _)| op.starts_with('j') || *op == "call") {
+    if let Some((jump, target)) = line.split_once(" 0x").filter(|(op, _)| op.rsplit(' ').next().is_some_and(|op| op.starts_with('j') || op == "call")) {
         return format!("{jump} {target}");
     }
     let Some((before, place)) = line.split_once('[') else { return line.into() };
