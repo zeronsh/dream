@@ -1422,7 +1422,7 @@ where
         for r in &template.changes {
             let r = M::of_machine(*r);
             if !template.operands.iter().any(|o| o.output.is_some() && own(o.reg) == Some(r)) {
-                if M::CALLEE_SAVED.minus(M::HALF_SAVED).has(r) { kept.add(r) } else { clobbers.add(r) }
+                if M::CALLEE_SAVED.has(r) { kept.add(r) } else { clobbers.add(r) }
             }
         }
         let taken = |r: Reg| kept.has(r) || clobbers.has(r) || template.operands.iter().any(|o| o.output.is_some() && own(o.reg) == Some(r));
@@ -1465,7 +1465,8 @@ where
             }
         }
         for r in kept.iter() {
-            let x = self.gpr();
+            let whole = if M::HALF_SAVED.has(r) { Type::I8.vec(16) } else if M::GPRS.has(r) { Type::I64 } else { Type::F64 };
+            let x = self.out.vreg(M::class_of(whole), self.part_bytes(whole));
             defs.push(Opnd::fixed(x, r));
         }
         let effects = match template.touches {
