@@ -1,0 +1,14 @@
+use std.lock.Lock
+use std.thread.threads
+use std.sync.Atomic
+
+fn main()
+    needs Alloc
+{
+    let (a, b) = (Lock.new(1), Lock.new(2))
+    let met = Atomic.new(0u32)
+    threads(|mut t| {
+        t.start(|| a.read(|x| { met.add(1); while met.load() < 2 {}; b.change(|mut y| y += 1) }))
+        t.start(|| b.read(|x| { met.add(1); while met.load() < 2 {}; a.change(|mut y| y += 1) }))
+    })
+}

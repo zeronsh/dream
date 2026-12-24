@@ -133,8 +133,8 @@ const MISTAKES: [(&str, &str, &str, &str); 17] = [
     ),
     (
         "std/lock",
-        "atomic_put(addr_of(g.place().holder), 0usize)",
-        "addr_of(g.place().holder).store(0)",
+        "let left = atomic_sub(state, CHANGED_BY_ONE) - CHANGED_BY_ONE\n",
+        "let left = state.load() - CHANGED_BY_ONE\n        state.store(left)\n",
         "nothing orders the two",
     ),
     (
