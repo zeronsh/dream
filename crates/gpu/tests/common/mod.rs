@@ -408,7 +408,9 @@ impl Card {
         };
         let mut child = start.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let mut one = [0];
-        let works = child.stdout.as_mut().unwrap().read_exact(&mut one).is_ok() && one[0] == 1;
+        let answered = child.stdout.as_mut().unwrap().read_exact(&mut one).is_ok();
+        assert!(answered || which != Engine::Chrome, "Chrome is on this system and did not open the page; why stands above");
+        let works = answered && one[0] == 1;
         Card { child, works }
     }
     fn run(&mut self, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>; 3]) -> Option<Result<(), String>> {

@@ -148,9 +148,12 @@ fn a_type_of_a_library_lives_between_the_calls_of_others() {
         good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "tally.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
         assert_eq!(good(run("./in_c", &[], &dir), "the program in C"), "ok\n");
         for (at, wanted) in REFUSED_BY_TALLY.iter().enumerate() {
-            let o = run("./in_c", &[&(at + 1).to_string()], &dir);
-            let said = String::from_utf8_lossy(&o.stderr);
-            assert!(!o.status.success() && said.contains(&format!("panic: {wanted}")), "{at}: {said}");
+            for workers in ["1", "2"] {
+                let o = Command::new("./in_c").arg((at + 1).to_string()).current_dir(&dir).env("DREAM_CPUS", workers).output().unwrap();
+                let said = String::from_utf8_lossy(&o.stderr);
+                let works_alone = *wanted == IN_PARALLEL_WORK && workers == "1";
+                assert!(o.status.success() == works_alone && said.contains(&format!("panic: {wanted}")), "{at} with {workers}: {said}");
+            }
         }
         if rust {
             good(run("rustc", &["--edition=2024", "tally.rs", "-L", ".", "-C", &format!("link-arg={BESIDE_IT}"), "-o", "in_rust"], &dir), "rustc");

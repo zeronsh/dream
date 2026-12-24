@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { extname, join, normalize } from "node:path"
 
 const HAS_GROUPS = process.platform !== "win32"
+const MOST_TO_START = 60000, MOST_TO_ANSWER = 120000
 const FLAGS = [
   "--headless=new", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--no-sandbox", "--no-first-run", "--remote-debugging-port=0", "--hide-scrollbars",
   "--force-device-scale-factor=1", "--force-color-profile=srgb", "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader",
@@ -28,10 +29,12 @@ export async function serve(dir) {
 export async function browse(chrome, size, work, is_fixed = true) {
   const profile = mkdtempSync(join(tmpdir(), "dream-chrome-"))
   const browser = spawn(chrome, [...FLAGS, `--window-size=${size}`, `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"], detached: HAS_GROUPS })
-  const ended = new Promise(done => browser.once("exit", done))
+  const ended = new Promise(done => { browser.once("exit", done); browser.once("error", done) })
+  let limit
   try {
     const port = await new Promise((found, failed) => {
       let text = ""
+      limit = setTimeout(() => failed(new Error(`Chrome did not start in ${MOST_TO_START / 1000} s: ${text}`)), MOST_TO_START)
       browser.stderr.on("data", part => {
         const at = /ws:\/\/127\.0\.0\.1:(\d+)/.exec(text += part)
         if (at) found(at[1])
@@ -39,9 +42,11 @@ export async function browse(chrome, size, work, is_fixed = true) {
       browser.once("error", failed)
       browser.once("exit", () => failed(new Error(`Chrome ended: ${text}`)))
     })
+    clearTimeout(limit)
     const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
     return await work(await attach(pages.find(p => p.type === "page").webSocketDebuggerUrl, size, is_fixed))
   } finally {
+    clearTimeout(limit)
     if (HAS_GROUPS && browser.exitCode === null && browser.signalCode === null) process.kill(-browser.pid, "SIGKILL")
     else browser.kill("SIGKILL")
     await ended
@@ -85,7 +90,13 @@ async function attach(address, size, is_fixed) {
   const waiting = new Map()
   const said = []
   const heard = new Map()
-  let last = 0
+  let last = 0, gone
+  const lose = why => {
+    gone ??= new Error(why)
+    for (const asked of waiting.values()) asked.failed(gone)
+    waiting.clear()
+  }
+  socket.onclose = () => lose("Chrome ended or closed the page")
   socket.onmessage = ({ data }) => {
     const { id, error, result, method, params } = JSON.parse(data)
     if (id) {
@@ -98,7 +109,10 @@ async function attach(address, size, is_fixed) {
     if (method === "Runtime.exceptionThrown") said.push(`uncaught: ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text}`)
   }
   const send = (method, params = {}) => new Promise((done, failed) => {
-    waiting.set(++last, { done, failed })
+    if (gone) return failed(gone)
+    const limit = setTimeout(() => lose(`Chrome gave no answer to ${method} for ${MOST_TO_ANSWER / 1000} s`), MOST_TO_ANSWER)
+    const within = then => value => { clearTimeout(limit); then(value) }
+    waiting.set(++last, { done: within(done), failed: within(failed) })
     socket.send(JSON.stringify({ id: last, method, params }))
   })
   await send("Runtime.enable")
@@ -109,6 +123,7 @@ async function attach(address, size, is_fixed) {
   const page = {
     said,
     send,
+    get gone() { return gone },
     hear: (method, work) => heard.set(method, work),
     open: url => send("Page.navigate", { url }),
     async value(expression) {
@@ -120,6 +135,7 @@ async function attach(address, size, is_fixed) {
       for (const end = Date.now() + most; ;) {
         const value = await page.value(expression).catch(() => undefined)
         if (value) return value
+        if (gone) throw gone
         if (Date.now() > end) throw new Error(`waited in vain for ${expression}\n${said.join("\n")}`)
         await new Promise(done => setTimeout(done, 20))
       }

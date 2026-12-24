@@ -94,9 +94,12 @@ await browse(process.env.DREAM_CHROME ?? "google-chrome", "200,200", async page 
     const hand = given ? (await take(given)).toString("base64") : ""
     const inputs = []
     for (const n of sizes) inputs.push((await take(n)).toString("base64"))
-    const answer = await page.value(`run(${JSON.stringify(code)}, [${x}, ${y}, ${z}], ${JSON.stringify(hand)}, ${JSON.stringify(inputs)})`).catch(e => String(e))
+    const answer = await page.value(`run(${JSON.stringify(code)}, [${x}, ${y}, ${z}], ${JSON.stringify(hand)}, ${JSON.stringify(inputs)})`).catch(e => { if (page.gone) throw e; return String(e) })
     if (typeof answer === "string") put(word(Buffer.byteLength(answer)), Buffer.from(answer))
     else put(word(0), ...answer.map((text, k) => Buffer.from(text, "base64").subarray(0, sizes[k])))
   }
-}, false).finally(() => { server.close(); rmSync(dir, { recursive: true, force: true }) })
+}, false).catch(e => {
+  if (e.code !== "ENOENT") throw e
+  put(Buffer.from([0]))
+}).finally(() => { server.close(); rmSync(dir, { recursive: true, force: true }) })
 process.exit(0)
