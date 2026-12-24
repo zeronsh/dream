@@ -1,6 +1,6 @@
 mod common;
 use std::io::Write;
-use common::{Engine, can_run, has_floats, run_on, singled, tamed, Way};
+use common::{Engine, can_run, elements_fill_words, has_floats, run_on, singled, tamed, Way};
 use dream_interp::diff::{Campaign, check_native};
 use dream_interp::fuzz::Case;
 use dream_ir::verify;
@@ -19,6 +19,8 @@ fn fitted(which: Engine, c: &Case) -> Case {
     let mut c = c.clone();
     singled(&mut c.module);
     tamed(&mut c.module, which);
+    let fill = c.module.bodies[c.entry].as_ref().is_some_and(|f| f.insts.len() % 4 != 0);
+    elements_fill_words(&mut c.module, c.entry, fill);
     c
 }
 fn runs(c: &Case, way: Way) -> bool {

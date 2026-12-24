@@ -12,6 +12,9 @@ use std::sync::{LazyLock, Mutex};
 use dream_gpu::simplified;
 use dream_opt::ipo::inline;
 
+pub mod slices;
+pub mod strict;
+
 pub const NAME: &str = "main";
 
 fn single(ty: &mut Type) {
@@ -216,10 +219,16 @@ pub fn has_floats(m: &Module) -> bool {
     m.bodies.iter().flatten().any(|f| f.values.iter().any(|v| v.ty.scalar().is_float()))
 }
 
+pub fn elements_fill_words(m: &mut Module, entry: FuncId, fill: bool) {
+    let f = m.bodies[entry].as_mut().unwrap();
+    f.sig.params.iter_mut().chain(&mut m.decls[entry].sig.params).for_each(|p| p.align_log2 = if fill { 2 } else { 0 });
+}
+
 pub fn wrapped(m: &Module, entry: FuncId) -> Result<Module, String> {
     let mut m = m.clone();
     let pointer = m.pointer();
-    let sig = Sig { params: vec![Param { flags: Param::NOALIAS, ..Param::new(pointer) }; 3], ..Sig::default() };
+    let align_log2 = m.decls[entry].sig.params.first().map_or(0, |p| p.align_log2);
+    let sig = Sig { params: vec![Param { flags: Param::NOALIAS, align_log2, ..Param::new(pointer) }; 3], ..Sig::default() };
     let narrow = m.narrow;
     let id = m.declare("shader", sig.clone(), FuncAttrs::default());
     let mut f = Function { sig, attrs: FuncAttrs { narrow, ..FuncAttrs::default() }, ..Function::default() };
@@ -339,10 +348,10 @@ fn is_given(ready: &Ready) -> bool {
 const SIZES: [u32; 6] = [4, 8, 12, 16, 24, 48];
 
 pub fn interface(ready: &Ready) -> Interface {
-    let shares = ready.function().blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(ready.function().insts[*i].op, Inst::AtomicLoad(..) | Inst::AtomicStore(..) | Inst::AtomicRmw(..) | Inst::CmpXchg(..)));
-    let place = |place, shares, size| Input::Buffer { place, access: if shares { Access::Shares } else { Access::Writes }, size };
+    let uses = ready.uses();
+    let place = |place: usize, size| Input::Buffer { place: place as u32, access: if uses[place] == Some(Access::Shares) { Access::Shares } else { Access::Writes }, size };
     let size = SIZES[ready.function().insts.len() % SIZES.len()];
-    Interface { stage: Stage::Kernel(1), group: 0, inputs: vec![place(0, shares, size), place(1, false, 8), Input::Given], outputs: vec![], given: if is_given(ready) { ALL_GIVEN as u32 } else { 0 }, given_at: 3, count_at: None, trouble: Some(2) }
+    Interface { stage: Stage::Kernel(1), group: 0, inputs: vec![place(0, size), place(1, 8), Input::Given], outputs: vec![], given: if is_given(ready) { ALL_GIVEN as u32 } else { 0 }, given_at: 3, count_at: None, trouble: Some(2) }
 }
 
 pub struct Prepared {

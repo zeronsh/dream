@@ -20,6 +20,7 @@ enum Item {
 struct Atoms {
     of: FxHashMap<Value, u64>,
     known: FxHashMap<Atom, u32>,
+    linked: Vec<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,6 +30,23 @@ enum Atom {
 }
 
 impl Atoms {
+    fn link(&mut self, f: &Function, places: &Places) {
+        for b in f.blocks.ids() {
+            if let Term::Br { cond, .. } = f.blocks[b].term {
+                let all = self.of(f, places, cond);
+                self.linked.push(all);
+            }
+            f.successors(b, |t| {
+                for (p, a) in f.blocks[t.block].params.iter().zip(&f.vals[t.args]) {
+                    let all = self.of(f, places, *p) | self.of(f, places, *a);
+                    self.linked.push(all);
+                }
+            });
+        }
+        self.linked.retain(|all| all.count_ones() > 1);
+        self.linked.sort();
+        self.linked.dedup();
+    }
     fn one(&mut self, a: Atom) -> u64 {
         let n = self.known.len() as u32;
         1 << (*self.known.entry(a).or_insert(n)).min(63)
@@ -324,7 +342,8 @@ pub fn near_loads_are_sure(f: &mut Function) {
 pub fn together(m: &Module, f: &mut Function) {
     let cfg = Cfg::compute(f);
     let places = Places::find(f);
-    let mut atoms = Atoms { of: FxHashMap::default(), known: FxHashMap::default() };
+    let mut atoms = Atoms { of: FxHashMap::default(), known: FxHashMap::default(), linked: vec![] };
+    atoms.link(f, &places);
     let mut taken = vec![false; f.blocks.len()];
     let tells = |op: &Inst| matches!(op, Inst::Call(Callee::Func(g), _) if !m.decls[*g].attrs.pure_) || !matches!(op, Inst::Call(..)) && op.has_effect();
     for &b in &cfg.rpo {
@@ -376,19 +395,13 @@ fn joined(f: &mut Function, places: &Places, atoms: &mut Atoms, mut items: Vec<I
                     *level = asked.iter().map(|a| a.1 + 1).max().unwrap_or(0).max(most);
                 } else if node.op.may_ub() && !known_divisor {
                     let mut near = from.iter().fold(0, |all, v| all | atoms.of(f, places, *v));
-                    let mut after = 0;
-                    loop {
-                        let old = near;
-                        for (with, level) in &asked {
-                            if with & near != 0 {
-                                near |= with;
-                                after = after.max(level + 1);
-                            }
-                        }
-                        if old == near {
-                            break;
-                        }
+                    if near == 0 {
+                        near = u64::MAX;
                     }
+                    while let Some(more) = atoms.linked.iter().chain(asked.iter().map(|a| &a.0)).find(|with| *with & near != 0 && *with & !near != 0) {
+                        near |= more;
+                    }
+                    let after = asked.iter().filter(|a| a.0 & near != 0 || a.0 == 0).map(|a| a.1 + 1).max().unwrap_or(0);
                     if after > *level {
                         if matches!(node.op, Inst::Bin(BinOp::UDiv | BinOp::URem, ..)) {
                             divided.push(*i);

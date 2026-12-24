@@ -1,0 +1,723 @@
+use std::collections::HashMap;
+
+const STEPS: u64 = 4_000_000;
+
+#[derive(Clone, Copy, Default, Debug)]
+struct V {
+    w: [u32; 4],
+    no: [u32; 4],
+}
+
+#[derive(Clone, Debug)]
+enum Ty {
+    None,
+    Bool,
+    Int,
+    Float,
+    Vector(u32, u32),
+    Array(u32, u64),
+    Endless(u32),
+    Struct(Vec<u32>),
+    Pointer(u32, u32),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Read,
+    Write,
+    Atomic,
+}
+
+#[derive(Clone, Copy)]
+struct Touch {
+    run: u32,
+    group: u32,
+    epoch: u32,
+    kind: Kind,
+}
+
+#[derive(Default, Clone)]
+struct Room {
+    class: u32,
+    bytes: u64,
+    words: Vec<u32>,
+    no: Vec<u32>,
+    is_fixed: bool,
+}
+
+struct Lane {
+    run: u32,
+    at: usize,
+    from: u32,
+    block: u32,
+    vals: Vec<V>,
+    own: HashMap<u32, Room>,
+    epoch: u32,
+    is_done: bool,
+}
+
+pub struct Buffer {
+    pub place: u32,
+    pub bytes: Vec<u8>,
+}
+
+struct Code<'a> {
+    w: &'a [u32],
+    types: Vec<Ty>,
+    ty_of: Vec<u32>,
+    stride: HashMap<u32, u32>,
+    offset: HashMap<(u32, u32), u32>,
+    locked: HashMap<u32, bool>,
+    binding: HashMap<u32, u32>,
+    builtin: HashMap<u32, u32>,
+    vars: Vec<(u32, u32, u32, Option<u32>)>,
+    consts: Vec<V>,
+    parts: HashMap<u32, Vec<u32>>,
+    labels: HashMap<u32, usize>,
+    start: usize,
+    size: u32,
+}
+
+pub fn run(words: &[u32], pushed: &[u8], buffers: &mut [Buffer], groups: [u32; 2]) -> Result<(), String> {
+    let code = Code::read(words)?;
+    let mut shared: HashMap<u32, Room> = HashMap::new();
+    let mut touched: HashMap<(u32, u64), Vec<Touch>> = HashMap::new();
+    for &(id, ty, class, start) in &code.vars {
+        let Ty::Pointer(_, to) = code.types[ty as usize] else { unreachable!() };
+        let room = match class {
+            12 | 2 => {
+                let place = code.binding[&id];
+                let b = buffers.iter().find(|b| b.place == place).ok_or(format!("nothing is bound at {place}"))?;
+                filled(class, &b.bytes, code.locked.contains_key(&to))
+            }
+            9 => filled(class, pushed, true),
+            6 => {
+                let size = code.size_of(to);
+                match start {
+                    Some(c) => Room { class, bytes: size, words: code.flat(c), no: vec![0; size as usize / 4], is_fixed: false },
+                    None => fresh(class, size),
+                }
+            }
+            4 => fresh(class, code.size_of(to)),
+            _ => continue,
+        };
+        shared.insert(id, room);
+    }
+    let private: Vec<(u32, Room)> = shared.iter().filter(|r| r.1.class == 6).map(|(k, r)| (*k, r.clone())).collect();
+    let locals: Vec<(u32, Room)> = shared.iter().filter(|r| r.1.class == 4).map(|(k, r)| (*k, r.clone())).collect();
+    for group in 0..groups[0] * groups[1] {
+        for (id, room) in &locals {
+            shared.insert(*id, room.clone());
+            touched.retain(|k, _| k.0 != *id);
+        }
+        let mut lanes: Vec<Lane> = (0..code.size)
+            .map(|k| {
+                let mut lane = Lane { run: group * code.size + k, at: code.start, from: 0, block: 0, vals: code.consts.clone(), own: private.iter().cloned().collect(), epoch: 0, is_done: false };
+                for (id, which) in &code.builtin {
+                    let (x, y) = (group % groups[0], group / groups[0]);
+                    let w = match which {
+                        24 => [groups[0], groups[1], 1, 0],
+                        26 => [x, y, 0, 0],
+                        27 => [k, 0, 0, 0],
+                        28 => [x * code.size + k, y, 0, 0],
+                        29 => [k, 0, 0, 0],
+                        k => panic!("an unknown input {k}"),
+                    };
+                    lane.own.insert(*id, Room { class: 1, bytes: 16, words: w.to_vec(), no: vec![0; 4], is_fixed: true });
+                }
+                lane
+            })
+            .collect();
+        loop {
+            let mut met: Option<usize> = None;
+            let mut ended = 0;
+            for lane in &mut lanes {
+                code.go(lane, group, &mut shared, &mut touched).map_err(|e| format!("run {} of group {group}: {e}", lane.run % code.size))?;
+                if lane.is_done {
+                    ended += 1;
+                } else if *met.get_or_insert(lane.at) != lane.at {
+                    return Err("runs of a group wait at different barriers".into());
+                }
+            }
+            if ended == lanes.len() {
+                break;
+            }
+            if ended > 0 {
+                return Err("a run of a group ends while others wait at a barrier".into());
+            }
+        }
+    }
+    for b in buffers {
+        if let Some((id, _)) = code.binding.iter().find(|x| *x.1 == b.place)
+            && let Some(room) = shared.get(id)
+        {
+            let all: Vec<u8> = room.words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let n = b.bytes.len();
+            b.bytes.copy_from_slice(&all[..n]);
+        }
+    }
+    Ok(())
+}
+
+fn filled(class: u32, bytes: &[u8], is_fixed: bool) -> Room {
+    let mut all = bytes.to_vec();
+    all.resize(all.len().next_multiple_of(4), 0);
+    let words: Vec<u32> = all.chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+    Room { class, bytes: words.len() as u64 * 4, no: vec![0; words.len()], words, is_fixed }
+}
+fn fresh(class: u32, size: u64) -> Room {
+    Room { class, bytes: size, words: vec![0xdead_beef; size as usize / 4], no: vec![u32::MAX; size as usize / 4], is_fixed: false }
+}
+
+impl<'a> Code<'a> {
+    fn read(w: &'a [u32]) -> Result<Code<'a>, String> {
+        let bound = w[3] as usize;
+        let mut c = Code { w, types: vec![Ty::None; bound], ty_of: vec![0; bound], stride: HashMap::new(), offset: HashMap::new(), locked: HashMap::new(), binding: HashMap::new(), builtin: HashMap::new(), vars: vec![], consts: vec![V::default(); bound], parts: HashMap::new(), labels: HashMap::new(), start: 0, size: 1 };
+        let mut at = 5;
+        while at < w.len() {
+            let (n, op) = ((w[at] >> 16) as usize, w[at] & 0xffff);
+            let a = &w[at + 1..at + n];
+            if matches!(op, 1 | 12 | 41..=44 | 46 | 59 | 61 | 65 | 79..=103 | 109..=215 | 227 | 229..=242 | 245) {
+                c.ty_of[a[1] as usize] = a[0];
+            }
+            match op {
+                16 if a[1] == 17 => c.size = a[2] * a[3] * a[4],
+                20 => c.types[a[0] as usize] = Ty::Bool,
+                21 => c.types[a[0] as usize] = Ty::Int,
+                22 => c.types[a[0] as usize] = Ty::Float,
+                23 => c.types[a[0] as usize] = Ty::Vector(a[1], a[2]),
+                28 => c.types[a[0] as usize] = Ty::Array(a[1], c.consts[a[2] as usize].w[0] as u64),
+                29 => c.types[a[0] as usize] = Ty::Endless(a[1]),
+                30 => c.types[a[0] as usize] = Ty::Struct(a[1..].to_vec()),
+                32 => c.types[a[0] as usize] = Ty::Pointer(a[1], a[2]),
+                41 => c.consts[a[1] as usize].w[0] = 1,
+                43 => c.consts[a[1] as usize].w[0] = a[2],
+                44 => {
+                    if let Ty::Vector(..) = c.types[a[0] as usize] {
+                        for (k, x) in a[2..].iter().enumerate() {
+                            c.consts[a[1] as usize].w[k] = c.consts[*x as usize].w[0];
+                        }
+                    }
+                    let parts = a[2..].iter().flat_map(|x| c.flat(*x)).collect();
+                    c.parts.insert(a[1], parts);
+                }
+                46 => {
+                    let n = c.size_of(a[0]) as usize / 4;
+                    c.parts.insert(a[1], vec![0; n]);
+                }
+                59 => c.vars.push((a[1], a[0], a[2], a.get(3).copied())),
+                71 => _ = match a[1] {
+                    6 => c.stride.insert(a[0], a[2]),
+                    11 => c.builtin.insert(a[0], a[2]),
+                    33 => c.binding.insert(a[0], a[2]),
+                    _ => None,
+                },
+                72 => _ = match a[2] {
+                    35 => c.offset.insert((a[0], a[1]), a[3]),
+                    24 => c.locked.insert(a[0], true).map(|_| 0),
+                    _ => None,
+                },
+                248 => {
+                    if c.start == 0 {
+                        c.start = at;
+                    }
+                    c.labels.insert(a[0], at);
+                }
+                _ => {}
+            }
+            at += n;
+        }
+        for (id, ..) in &c.vars {
+            c.consts[*id as usize] = V { w: [*id, 0, 0, 0], no: [0; 4] };
+        }
+        Ok(c)
+    }
+    fn flat(&self, id: u32) -> Vec<u32> {
+        self.parts.get(&id).cloned().unwrap_or_else(|| vec![self.consts[id as usize].w[0]])
+    }
+    fn size_of(&self, ty: u32) -> u64 {
+        match &self.types[ty as usize] {
+            Ty::Bool | Ty::Int | Ty::Float => 4,
+            Ty::Vector(_, n) => *n as u64 * 4,
+            Ty::Array(of, n) => n * self.step(ty, *of),
+            Ty::Struct(all) => all.iter().enumerate().map(|(k, t)| self.offset_of(ty, k as u32) + self.size_of(*t)).max().unwrap_or(0),
+            t => panic!("the size of {t:?}"),
+        }
+    }
+    fn step(&self, list: u32, of: u32) -> u64 {
+        self.stride.get(&list).map_or_else(|| self.size_of(of), |s| *s as u64)
+    }
+    fn offset_of(&self, ty: u32, k: u32) -> u64 {
+        if let Some(o) = self.offset.get(&(ty, k)) {
+            return *o as u64;
+        }
+        let Ty::Struct(all) = &self.types[ty as usize] else { unreachable!() };
+        all[..k as usize].iter().map(|t| self.size_of(*t)).sum()
+    }
+    fn lanes(&self, ty: u32) -> usize {
+        match self.types[ty as usize] {
+            Ty::Vector(_, n) => n as usize,
+            Ty::Struct(ref all) => all.len(),
+            _ => 1,
+        }
+    }
+
+    fn go(&self, l: &mut Lane, group: u32, shared: &mut HashMap<u32, Room>, touched: &mut HashMap<(u32, u64), Vec<Touch>>) -> Result<(), String> {
+        let mut steps = 0;
+        if l.is_done {
+            return Ok(());
+        }
+        loop {
+            let (n, op) = ((self.w[l.at] >> 16) as usize, self.w[l.at] & 0xffff);
+            let a = &self.w[l.at + 1..l.at + n];
+            steps += 1;
+            if steps > STEPS {
+                return Err("endless".into());
+            }
+            l.at += n;
+            match op {
+                54..=56 | 246 | 247 => {}
+                248 => (l.from, l.block) = (l.block, a[0]),
+                245 => {
+                    let mut all = vec![];
+                    let mut at = l.at - n;
+                    while self.w[at] & 0xffff == 245 {
+                        let n = (self.w[at] >> 16) as usize;
+                        let a = &self.w[at + 1..at + n];
+                        let way = a[2..].chunks(2).find(|x| x[1] == l.from).ok_or("a phi without the way that was taken")?;
+                        all.push((a[1], l.vals[way[0] as usize]));
+                        at += n;
+                    }
+                    all.into_iter().for_each(|(to, v)| l.vals[to as usize] = v);
+                    l.at = at;
+                }
+                249 => l.at = self.labels[&a[0]],
+                250 => {
+                    let c = l.vals[a[0] as usize];
+                    if c.no[0] & 1 != 0 {
+                        return Err("goes on by what nobody wrote".into());
+                    }
+                    l.at = self.labels[&a[if c.w[0] & 1 != 0 { 1 } else { 2 }]];
+                }
+                251 => {
+                    let c = l.vals[a[0] as usize];
+                    if c.no[0] != 0 {
+                        return Err("chooses by what nobody wrote".into());
+                    }
+                    let to = a[2..].chunks(2).find(|x| x[0] == c.w[0]).map_or(a[1], |x| x[1]);
+                    l.at = self.labels[&to];
+                }
+                253 => {
+                    l.is_done = true;
+                    return Ok(());
+                }
+                255 => return Err("reaches what cannot be reached".into()),
+                59 => {
+                    let Ty::Pointer(_, to) = self.types[a[0] as usize] else { unreachable!() };
+                    let room = match a.get(3) {
+                        Some(c) => {
+                            let words = self.flat(*c);
+                            Room { class: 7, bytes: words.len() as u64 * 4, no: vec![0; words.len()], words, is_fixed: false }
+                        }
+                        None => fresh(7, self.size_of(to)),
+                    };
+                    l.own.insert(a[1], room);
+                }
+                224 => {
+                    let [scope, memory, how] = [0, 1, 2].map(|k| l.vals[a[k] as usize].w[0]);
+                    if scope != 2 || memory != 2 && memory != 1 {
+                        return Err(format!("a barrier of scope {scope} and {memory}"));
+                    }
+                    if how & 0x100 == 0 || how & 0xe == 0 {
+                        return Err(format!("a barrier that orders nothing: {how:x}"));
+                    }
+                    l.epoch += if how & 0x40 != 0 { 0x1_0001 } else { 1 };
+                    return Ok(());
+                }
+                65 => {
+                    let base = l.vals[a[2] as usize];
+                    let id = base.w[0];
+                    let mut at = base.w[1] as u64 | (base.w[2] as u64) << 32;
+                    let Ty::Pointer(_, mut ty) = self.types[self.ty_of[a[2] as usize] as usize] else { return Err("no pointer".into()) };
+                    for x in &a[3..] {
+                        let k = l.vals[*x as usize];
+                        if k.no[0] != 0 {
+                            return Err("a place that nobody wrote".into());
+                        }
+                        let k = k.w[0] as u64;
+                        match &self.types[ty as usize] {
+                            Ty::Struct(all) => {
+                                at += self.offset_of(ty, k as u32);
+                                ty = all[k as usize];
+                            }
+                            Ty::Array(of, n) => {
+                                if k >= *n {
+                                    return Err(format!("place {k} of an array of {n}"));
+                                }
+                                at += k * self.step(ty, *of);
+                                ty = *of;
+                            }
+                            Ty::Endless(of) => {
+                                at += k * self.step(ty, *of);
+                                ty = *of;
+                            }
+                            Ty::Vector(of, n) => {
+                                if k >= *n as u64 {
+                                    return Err(format!("part {k} of a vector of {n}"));
+                                }
+                                at += k * 4;
+                                ty = *of;
+                            }
+                            t => return Err(format!("goes into {t:?}")),
+                        }
+                    }
+                    l.vals[a[1] as usize] = V { w: [id, at as u32, (at >> 32) as u32, 0], no: [0; 4] };
+                }
+                61 => {
+                    let v = self.touch(l, group, shared, touched, a[2], self.size_of(a[0]), Kind::Read, None)?;
+                    l.vals[a[1] as usize] = v;
+                }
+                62 => {
+                    let v = l.vals[a[1] as usize];
+                    let Ty::Pointer(_, to) = self.types[self.ty_of[a[0] as usize] as usize] else { unreachable!() };
+                    self.touch(l, group, shared, touched, a[0], self.size_of(to), Kind::Write, Some(v))?;
+                }
+                227 => l.vals[a[1] as usize] = self.touch(l, group, shared, touched, a[2], 4, Kind::Atomic, None)?,
+                228 => {
+                    let v = l.vals[a[3] as usize];
+                    self.touch(l, group, shared, touched, a[0], 4, Kind::Atomic, Some(v))?;
+                }
+                229 | 230 | 234..=242 => {
+                    let old = self.touch(l, group, shared, touched, a[2], 4, Kind::Atomic, None)?;
+                    let x = l.vals[a[if op == 230 { 6 } else { 5 }] as usize];
+                    let o = old.w[0];
+                    let k = x.w[0];
+                    let new = match op {
+                        229 => k,
+                        230 => {
+                            let c = l.vals[a[7] as usize];
+                            if c.no[0] != 0 {
+                                return Err("an atomic compares with what nobody wrote".into());
+                            }
+                            if o == c.w[0] { k } else { o }
+                        }
+                        234 => o.wrapping_add(k),
+                        235 => o.wrapping_sub(k),
+                        236 => (o as i32).min(k as i32) as u32,
+                        237 => o.min(k),
+                        238 => (o as i32).max(k as i32) as u32,
+                        239 => o.max(k),
+                        240 => o & k,
+                        241 => o | k,
+                        _ => o ^ k,
+                    };
+                    self.touch(l, group, shared, touched, a[2], 4, Kind::Atomic, Some(V { w: [new, 0, 0, 0], no: [x.no[0], 0, 0, 0] }))?;
+                    l.vals[a[1] as usize] = old;
+                }
+                _ => {
+                    let v = self.made(op, a, &l.vals)?;
+                    l.vals[a[1] as usize] = v;
+                }
+            }
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn touch(&self, l: &mut Lane, group: u32, shared: &mut HashMap<u32, Room>, touched: &mut HashMap<(u32, u64), Vec<Touch>>, p: u32, size: u64, kind: Kind, new: Option<V>) -> Result<V, String> {
+        let p = l.vals[p as usize];
+        let (id, at) = (p.w[0], p.w[1] as u64 | (p.w[2] as u64) << 32);
+        let is_shared = shared.contains_key(&id) && !l.own.contains_key(&id);
+        let room = if is_shared { shared.get_mut(&id).unwrap() } else { l.own.get_mut(&id).ok_or("no such memory")? };
+        if at + size > room.bytes {
+            return Err(format!("{kind:?} of {size} bytes at {at} of {}, which has {}", self.called(id), room.bytes));
+        }
+        if at % 4 != 0 {
+            return Err("a place within a word".into());
+        }
+        if room.is_fixed && new.is_some() {
+            return Err(format!("writes to {}, which is only read", self.called(id)));
+        }
+        let mut out = V::default();
+        for k in 0..(size / 4) as usize {
+            let w = at as usize / 4 + k;
+            if is_shared && matches!(room.class, 12 | 4) {
+                let epoch = if room.class == 4 { l.epoch & 0xffff } else { l.epoch >> 16 };
+                let all = touched.entry((id, w as u64)).or_default();
+                let kinds = |a: Kind, b: Kind| (a == Kind::Write || b == Kind::Write) || (a != b && (a == Kind::Atomic || b == Kind::Atomic) && new.is_some());
+                let told = all.iter().find(|t| t.run != l.run && (t.group != group || t.epoch == epoch) && kinds(t.kind, kind));
+                if let Some(t) = told {
+                    return Err(format!("race: {kind:?} of run {} and {:?} of run {} at word {w} of {}", l.run, t.kind, t.run, self.called(id)));
+                }
+                let same = all.iter().filter(|t| t.group == group && t.epoch == epoch && t.kind == kind);
+                if same.clone().count() < 2 && !same.clone().any(|t| t.run == l.run) {
+                    all.push(Touch { run: l.run, group, epoch, kind });
+                }
+            }
+            match new {
+                Some(v) => {
+                    if v.no[k] != 0 && is_shared {
+                        return Err(format!("writes to {} what nobody wrote", self.called(id)));
+                    }
+                    (room.words[w], room.no[w]) = (v.w[k], v.no[k]);
+                }
+                None => (out.w[k], out.no[k]) = (room.words[w], room.no[w]),
+            }
+        }
+        Ok(out)
+    }
+    fn called(&self, id: u32) -> String {
+        self.binding.get(&id).map_or_else(|| format!("%{id}"), |b| format!("buffer {b}"))
+    }
+
+    fn made(&self, op: u32, a: &[u32], vals: &[V]) -> Result<V, String> {
+        let of = |k: usize| vals[a[k] as usize];
+        let n = self.lanes(a[0]);
+        let lane = |f: &dyn Fn(usize) -> Result<(u32, u32), String>| -> Result<V, String> {
+            let mut v = V::default();
+            for k in 0..n {
+                (v.w[k], v.no[k]) = f(k)?;
+            }
+            Ok(v)
+        };
+        let all = |bad: bool| if bad { u32::MAX } else { 0 };
+        let two = |f: &dyn Fn(u32, u32) -> Result<u32, String>| {
+            let (x, y) = (of(2), of(3));
+            lane(&|k| Ok((f(x.w[k], y.w[k])?, all(x.no[k] | y.no[k] != 0))))
+        };
+        let one = |f: &dyn Fn(u32) -> Result<u32, String>| {
+            let x = of(2);
+            lane(&|k| Ok((f(x.w[k])?, all(x.no[k] != 0))))
+        };
+        let real = f32::from_bits;
+        let floats = |f: &dyn Fn(f32, f32) -> f32| two(&|x, y| Ok(plain(f(real(x), real(y)))));
+        let asks = |f: &dyn Fn(u32, u32) -> bool| two(&|x, y| Ok(f(x, y) as u32));
+        let asks_floats = |f: &dyn Fn(f32, f32) -> bool| two(&|x, y| Ok(f(real(x), real(y)) as u32));
+        let shift = |f: &dyn Fn(u32, u32) -> u32| {
+            let (x, y) = (of(2), of(3));
+            lane(&|k| {
+                let by = y.w[k];
+                if y.no[k] != 0 || by >= 32 {
+                    return Ok((0x5a5a_5a5a, u32::MAX));
+                }
+                Ok((f(x.w[k], by), f(x.no[k], by)))
+            })
+        };
+        match op {
+            80 => {
+                let mut v = V::default();
+                for (at, x) in a[2..].iter().enumerate() {
+                    (v.w[at], v.no[at]) = (vals[*x as usize].w[0], vals[*x as usize].no[0]);
+                }
+                Ok(v)
+            }
+            81 => {
+                let (x, k) = (of(2), a[3] as usize);
+                Ok(V { w: [x.w[k], 0, 0, 0], no: [x.no[k], 0, 0, 0] })
+            }
+            79 => {
+                let (x, y) = (of(2), of(3));
+                let m = self.lanes_of_value(a[2]);
+                lane(&|k| {
+                    let which = a[4 + k] as usize;
+                    Ok(if which < m { (x.w[which], x.no[which]) } else { (y.w[which - m], y.no[which - m]) })
+                })
+            }
+            109 | 110 => one(&|x| {
+                let r = real(x).trunc();
+                let (least, end) = if op == 109 { (0.0, 4294967296.0) } else { (-2147483648.0, 2147483648.0) };
+                if !(r >= least && r < end) {
+                    return Err(format!("{} becomes a whole number that does not hold it", real(x)));
+                }
+                Ok(if op == 109 { r as u32 } else { r as i32 as u32 })
+            }),
+            111 => one(&|x| Ok((x as i32 as f32).to_bits())),
+            112 => one(&|x| Ok((x as f32).to_bits())),
+            124 | 83 => Ok(of(2)),
+            126 => one(&|x| Ok(x.wrapping_neg())),
+            127 => one(&|x| Ok(x ^ 1 << 31)),
+            128 => two(&|x, y| Ok(x.wrapping_add(y))),
+            129 => floats(&|x, y| x + y),
+            130 => two(&|x, y| Ok(x.wrapping_sub(y))),
+            131 => floats(&|x, y| x - y),
+            132 => two(&|x, y| Ok(x.wrapping_mul(y))),
+            133 => floats(&|x, y| x * y),
+            134 | 137 => {
+                if (0..n).any(|k| of(3).no[k] != 0) {
+                    return Err("divides by what nobody wrote".into());
+                }
+                two(&|x, y| if y == 0 { Err("divides by zero".into()) } else { Ok(if op == 134 { x / y } else { x % y }) })
+            }
+            135 | 138 | 139 => two(&|x, y| {
+                let (x, y) = (x as i32, y as i32);
+                if y == 0 || y == -1 && x == i32::MIN {
+                    return Err(format!("divides {x} by {y}"));
+                }
+                if op != 135 && (x < 0 || y < 0) {
+                    return Err(format!("the rest of {x} by {y} is left open by Vulkan"));
+                }
+                Ok(if op == 135 { x / y } else { x % y } as u32)
+            }),
+            136 => floats(&|x, y| x / y),
+            151 | 152 => {
+                let (x, y) = (of(2), of(3));
+                let p = if op == 151 { x.w[0] as u64 * y.w[0] as u64 } else { (x.w[0] as i32 as i64 * y.w[0] as i32 as i64) as u64 };
+                let no = all(x.no[0] | y.no[0] != 0);
+                Ok(V { w: [p as u32, (p >> 32) as u32, 0, 0], no: [no, no, 0, 0] })
+            }
+            149 | 150 => {
+                let (x, y) = (of(2).w[0], of(3).w[0]);
+                let no = all(of(2).no[0] | of(3).no[0] != 0);
+                let (r, c) = if op == 149 { x.overflowing_add(y) } else { x.overflowing_sub(y) };
+                Ok(V { w: [r, c as u32, 0, 0], no: [no, no, 0, 0] })
+            }
+            154 | 155 => {
+                let (x, m) = (of(2), self.lanes_of_value(a[2]));
+                let bits = (0..m).map(|k| x.w[k] & 1);
+                Ok(V { w: [if op == 154 { bits.fold(0, |a, b| a | b) } else { bits.fold(1, |a, b| a & b) }, 0, 0, 0], no: [all(x.no[..m].iter().any(|k| *k != 0)), 0, 0, 0] })
+            }
+            156 => one(&|x| Ok(real(x).is_nan() as u32)),
+            157 => one(&|x| Ok(real(x).is_infinite() as u32)),
+            164 => asks(&|x, y| x & 1 == y & 1),
+            165 => asks(&|x, y| x & 1 != y & 1),
+            166 | 197 => {
+                let (x, y) = (of(2), of(3));
+                lane(&|k| Ok((x.w[k] | y.w[k], (x.no[k] | y.no[k]) & !(x.w[k] & !x.no[k]) & !(y.w[k] & !y.no[k]))))
+            }
+            167 | 199 => {
+                let (x, y) = (of(2), of(3));
+                lane(&|k| Ok((x.w[k] & y.w[k], (x.no[k] | y.no[k]) & (x.w[k] | x.no[k]) & (y.w[k] | y.no[k]))))
+            }
+            168 => one(&|x| Ok(x & 1 ^ 1)),
+            169 => {
+                let (c, x, y) = (of(2), of(3), of(4));
+                let wide = self.lanes_of_value(a[2]) > 1;
+                lane(&|k| {
+                    let c = if wide { (c.w[k], c.no[k]) } else { (c.w[0], c.no[0]) };
+                    if c.1 & 1 != 0 {
+                        return Ok(if x.w[k] == y.w[k] && x.no[k] | y.no[k] == 0 { (x.w[k], 0) } else { (x.w[k], u32::MAX) });
+                    }
+                    Ok(if c.0 & 1 != 0 { (x.w[k], x.no[k]) } else { (y.w[k], y.no[k]) })
+                })
+            }
+            170 => asks(&|x, y| x == y),
+            171 => asks(&|x, y| x != y),
+            172 => asks(&|x, y| x > y),
+            173 => asks(&|x, y| x as i32 > y as i32),
+            174 => asks(&|x, y| x >= y),
+            175 => asks(&|x, y| x as i32 >= y as i32),
+            176 => asks(&|x, y| x < y),
+            177 => asks(&|x, y| (x as i32) < y as i32),
+            178 => asks(&|x, y| x <= y),
+            179 => asks(&|x, y| x as i32 <= y as i32),
+            180 => asks_floats(&|x, y| x == y),
+            181 => asks_floats(&|x, y| x == y || x.is_nan() || y.is_nan()),
+            182 => asks_floats(&|x, y| x < y || x > y),
+            183 => asks_floats(&|x, y| x != y),
+            184 => asks_floats(&|x, y| x < y),
+            185 => asks_floats(&|x, y| !(x >= y)),
+            186 => asks_floats(&|x, y| x > y),
+            187 => asks_floats(&|x, y| !(x <= y)),
+            188 => asks_floats(&|x, y| x <= y),
+            189 => asks_floats(&|x, y| !(x > y)),
+            190 => asks_floats(&|x, y| x >= y),
+            191 => asks_floats(&|x, y| !(x < y)),
+            194 => shift(&|x, y| x >> y),
+            195 => shift(&|x, y| (x as i32 >> y) as u32),
+            196 => shift(&|x, y| x << y),
+            198 => {
+                let (x, y) = (of(2), of(3));
+                lane(&|k| Ok((x.w[k] ^ y.w[k], x.no[k] | y.no[k])))
+            }
+            200 => {
+                let x = of(2);
+                lane(&|k| Ok((!x.w[k], x.no[k])))
+            }
+            201 => {
+                let (x, y, at, many) = (of(2), of(3), of(4).w[0], of(5).w[0]);
+                let mask = field(at, many)?;
+                lane(&|k| Ok((x.w[k] & !mask | y.w[k].checked_shl(at).unwrap_or(0) & mask, x.no[k] & !mask | y.no[k].checked_shl(at).unwrap_or(0) & mask)))
+            }
+            202 | 203 => {
+                let (x, at, many) = (of(2), of(3).w[0], of(4).w[0]);
+                let mask = field(at, many)?;
+                lane(&|k| {
+                    let part = (x.w[k] & mask).checked_shr(at).unwrap_or(0);
+                    let part = if op == 202 && many > 0 { ((part << (32 - many)) as i32 >> (32 - many)) as u32 } else { part };
+                    Ok((part, all(x.no[k] & mask != 0)))
+                })
+            }
+            204 => {
+                let x = of(2);
+                lane(&|k| Ok((x.w[k].reverse_bits(), x.no[k].reverse_bits())))
+            }
+            205 => one(&|x| Ok(x.count_ones())),
+            12 => self.by_name(a, vals, n),
+            1 => Ok(V { w: [0x5a5a_5a5a; 4], no: [u32::MAX; 4] }),
+            _ => Err(format!("an unknown order {op}")),
+        }
+    }
+    fn lanes_of_value(&self, id: u32) -> usize {
+        self.lanes(self.ty_of[id as usize])
+    }
+    fn by_name(&self, a: &[u32], vals: &[V], n: usize) -> Result<V, String> {
+        let which = a[3];
+        let of = |k: usize| vals[a[4 + k] as usize];
+        let mut v = V::default();
+        for k in 0..n {
+            let count = a.len() - 4;
+            let x = of(0).w[k];
+            let y = if count > 1 { of(1).w[k] } else { 0 };
+            let z = if count > 2 { of(2).w[k] } else { 0 };
+            let (r, s, t) = (f32::from_bits(x), f32::from_bits(y), f32::from_bits(z));
+            let mut no = (0..count).any(|j| of(j).no[k] != 0);
+            v.w[k] = match which {
+                2 => r.round_ties_even().to_bits(),
+                3 => r.trunc().to_bits(),
+                4 => x & 0x7fff_ffff,
+                5 => (x as i32).wrapping_abs() as u32,
+                8 => r.floor().to_bits(),
+                9 => r.ceil().to_bits(),
+                31 => plain(r.sqrt()),
+                38 => x.min(y),
+                39 => (x as i32).min(y as i32) as u32,
+                41 => x.max(y),
+                42 => (x as i32).max(y as i32) as u32,
+                44 => {
+                    no |= y > z;
+                    x.max(y).min(z)
+                }
+                45 => {
+                    no |= y as i32 > z as i32;
+                    (x as i32).max(y as i32).min(z as i32) as u32
+                }
+                50 => plain(r.mul_add(s, t)),
+                73 => if x == 0 { u32::MAX } else { x.trailing_zeros() },
+                75 => if x == 0 { u32::MAX } else { 31 - x.leading_zeros() },
+                79 => plain(least(r, s)),
+                80 => plain(most(r, s)),
+                81 => {
+                    no |= !(s <= t);
+                    plain(least(most(r, s), t))
+                }
+                k => return Err(format!("an unknown function {k}")),
+            };
+            v.no[k] = if no { u32::MAX } else { 0 };
+        }
+        Ok(v)
+    }
+}
+
+fn plain(x: f32) -> u32 {
+    if x.is_nan() { 0x7fc0_0000 } else { x.to_bits() }
+}
+fn field(at: u32, many: u32) -> Result<u32, String> {
+    if at as u64 + many as u64 > 32 {
+        return Err(format!("{many} bits from {at} on"));
+    }
+    Ok(if many == 0 { 0 } else { (u32::MAX >> (32 - many)) << at })
+}
+fn least(x: f32, y: f32) -> f32 {
+    if x.is_nan() { y } else if y.is_nan() || x < y || x == y && x.is_sign_negative() { x } else { y }
+}
+fn most(x: f32, y: f32) -> f32 {
+    if x.is_nan() { y } else if y.is_nan() || x > y || x == y && x.is_sign_positive() { x } else { y }
+}

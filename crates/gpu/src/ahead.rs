@@ -170,10 +170,10 @@ impl Ahead<'_> {
         let mut out = r;
         for k in 0..self.facts.len() {
             let (cc, x, y) = self.facts[k];
-            let (cc, y) = if self.stripped(x, v) {
-                (cc, y)
+            let (cc, wide, y) = if self.stripped(x, v) {
+                (cc, x, y)
             } else if self.stripped(y, v) {
-                (cc.swap(), x)
+                (cc.swap(), y, x)
             } else {
                 continue;
             };
@@ -182,6 +182,9 @@ impl Ahead<'_> {
                 Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge => false,
                 _ => signed,
             };
+            if !self.tells_through(wide, v, cc, signed) {
+                continue;
+            }
             if own != signed || out.is_none() && (signed || !matches!(cc, Cc::Ult | Cc::Ule | Cc::Eq)) {
                 continue;
             }
@@ -523,6 +526,9 @@ impl Ahead<'_> {
             Cc::Ne => own.unwrap_or(wanted),
             _ => return None,
         };
+        if !self.tells_through(x, if asks_next { next } else { p }, cc, signed) {
+            return None;
+        }
         let by = self.range(step, signed)?;
         let start = self.range(init, signed)?;
         let end = self.range(limit, signed)?;
@@ -555,6 +561,10 @@ impl Ahead<'_> {
             self.exact(ck, hi, by.hi, &mut needs)?;
         }
         self.seen(Some(Range { lo: start.lo, hi, needs }), signed, wanted)
+    }
+    fn tells_through(&self, wide: Value, of: Value, cc: Cc, signed: bool) -> bool {
+        let is_kept = wide == of || matches!(cc, Cc::Slt | Cc::Sle | Cc::Ult | Cc::Ule | Cc::Eq);
+        is_kept || matches!((self.e.f.def_inst(wide), signed), (Some(Inst::Cast(CastOp::Zext, ..)), false) | (Some(Inst::Cast(CastOp::Sext, ..)), true))
     }
     fn stripped(&self, mut v: Value, of: Value) -> bool {
         while v != of {

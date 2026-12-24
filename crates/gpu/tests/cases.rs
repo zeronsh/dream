@@ -1,12 +1,13 @@
 mod common;
-use common::{Engine, Way, has_card, run_on};
+use common::{Engine, Way, elements_fill_words, has_card, run_on};
 use dream_interp::diff::check_native;
 use dream_interp::fuzz::Case;
 use dream_ir::FuncId;
 use dream_ir::parse::parse_module;
 
 fn agrees(text: &str) {
-    let module = parse_module(text).unwrap();
+    let mut module = parse_module(text).unwrap();
+    elements_fill_words(&mut module, FuncId(0), true);
     let case = Case { module, entry: FuncId(0), mem: (0..256u32).map(|k| (k * 37 + 11) as u8).collect() };
     for which in [Engine::Vulkan, Engine::Chrome, Engine::Metal] {
         if !has_card(which) {
