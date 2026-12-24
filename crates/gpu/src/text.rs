@@ -854,7 +854,8 @@ impl Writer<'_> {
             Inst::Cmp(cc, a, b) => self.comparison(cc, a, b)?,
             Inst::Fcmp(cc, a, b) => self.floats(cc, a, b)?,
             Inst::Select(c, a, b) => {
-                let (c, a, b) = (self.value(c, LOOSE)?, self.value(a, LOOSE)?, self.value(b, LOOSE)?);
+                let way = if self.to == Wgsl && s.f.ty(a) == Type::B1 { TIGHT - 1 } else { LOOSE };
+                let (c, a, b) = (self.value(c, LOOSE)?, self.value(a, way)?, self.value(b, way)?);
                 whole(if self.to == Wgsl { format!("select({b}, {a}, {c})") } else { format!("(({c}) ? {a} : {b})") })
             }
             Inst::Cast(op, to, a) => {

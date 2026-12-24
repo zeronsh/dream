@@ -261,3 +261,27 @@ b0:
         ));
     }
 }
+
+#[test]
+fn a_choice_between_a_smaller_and_a_larger_is_no_list_of_types() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = load.i32 v0 + 4 align 4
+  v3 = load.i32 v0 + 8 align 4
+  v4 = cmp.ult v1, v2
+  v5 = cmp.ugt v2, v3
+  v6 = cmp.ugt v1, v3
+  v7 = select v6, v4, v5
+  v8 = select v6, v5, v4
+  v9 = zext.i32 v7
+  v10 = zext.i32 v8
+  store v9, v0 + 16 align 4
+  store v10, v0 + 20 align 4
+  v11 = zext.i64 v9
+  ret v11
+}
+",
+    );
+}
