@@ -22,7 +22,7 @@ impl Numbers for Counted {
         self.at += 1
         self.at
     }
-    fn all(self) -> Iter<i64> { for i in self.at..self.at + 3 { yield i } }
+    fn all(mut self) -> Iter<i64> { for i in self.at..self.at + 3 { yield i } }
 }
 
 fn counting() -> Iter<i64>
