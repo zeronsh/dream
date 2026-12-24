@@ -505,9 +505,7 @@ pub struct Place {
 
 impl Place {
     @raw
-    pub fn on_card(first: usize, bytes: usize, owner: usize = 0) -> Place {
-        Place { holder: Card, first, bytes, owner }
-    }
+    pub fn on_card(first: usize, bytes: usize, owner: usize = 0) -> Place { Place { holder: Card, first, bytes, owner } }
 }
 
 @raw

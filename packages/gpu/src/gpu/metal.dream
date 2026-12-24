@@ -307,6 +307,7 @@ pub linear struct Pass {
     width: usize
     height: usize
     format: Format
+    into: usize
     set: Settled
 }
 
@@ -640,7 +641,7 @@ impl Gpu {
         pass.paint(points, colors, vertices, copies, shape, blend)
         pass.end().send()
     }
-    pub fn begin(self) -> Commands
+    pub fn begin(self) -> Commands from self
         needs Foreign
     {
         if look(self.ring).slots.iter().all(|s| s.is_open) {
@@ -828,12 +829,7 @@ impl Commands {
         })
         (troubles, count * 16)
     }
-    fn draw_into(
-        move self,
-        texture: view MTLTexture,
-        format: Format,
-        clear: [f64; 4]?
-    ) -> Pass from self
+    fn draw_into(move self, texture: view MTLTexture, format: Format, clear: [f64; 4]?) -> Pass from self
         needs Foreign
     {
         let plan = MTLRenderPassDescriptor.new()
@@ -857,6 +853,7 @@ impl Commands {
             width: texture.width(),
             height: texture.height(),
             format,
+            into: addr_of(texture).address(),
             set: Settled {}
         }
     }
@@ -1124,6 +1121,7 @@ impl Pass {
         }
         for i in 0..pictures {
             let first = places[buffers + i].first
+            if first == self.into { panic("a texture is read while it is drawn into") }
             if !self.set.takes(side * SIDE + PICTURES + 8 + side * 4 + i, first) { continue }
             let texture = object<MTLTexture>(first)
             if side == 0 {

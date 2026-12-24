@@ -93,6 +93,7 @@ const TOLD: usize = 20
 const HEAD_OF_CODE: usize = 5
 const SAYS_OF: u32 = 71
 const ITS_PLACE: u32 = 33
+const MOST_LOOSE: usize = 64
 const NEVER_WRITTEN: u32 = 24
 const POINTS_INTO: u32 = 65
 const STORES_AT_ONCE: u32 = 228
@@ -220,11 +221,8 @@ struct Upload {
 
 impl Upload {
     fn meets(self, other: Upload) -> bool {
-        self.image.at == other.image.at &&
-            self.x < other.x + other.width &&
-            other.x < self.x + self.width &&
-            self.y < other.y + other.height &&
-            other.y < self.y + self.height
+        self.image.at == other.image.at && self.x < other.x + other.width &&
+            other.x < self.x + self.width && self.y < other.y + other.height && other.y < self.y + self.height
     }
 }
 
@@ -1295,7 +1293,7 @@ impl Gpu {
         pass.paint(points, colors, vertices, copies, shape, blend)
         pass.end().send()
     }
-    pub fn begin(self) -> Commands
+    pub fn begin(self) -> Commands from self
         needs Foreign
     {
         let c = self.core
@@ -2059,14 +2057,7 @@ impl Commands {
         calls.vkCmdSetViewport.call((list, 0u32, 1u32, addr_of(frame)))
         calls.vkCmdSetScissor.call((list, 0u32, 1u32, addr_of(area)))
         let Commands { gpu, slot, .. } = move self
-        Pass {
-            commands: Commands { gpu, slot, picture },
-            given: Given {},
-            width,
-            height,
-            format,
-            into
-        }
+        Pass { commands: Commands { gpu, slot, picture }, given: Given {}, width, height, format, into }
     }
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
@@ -2371,6 +2362,7 @@ fn give_all<G>(
     let (buffers, pictures) = (facts[3] as usize, facts[4] as usize)
     for i in 0..buffers {
         if facts[PLACES_FROM + i] == 0 { continue }
+        if places[i].holder is Card { belongs(places[i].owner, core) }
         let bytes = max(places[i].bytes, places[i].items.len)
         let most = look(core).can.most_bytes
         if bytes > most { panic("this graphics card reads buffers of up to {most} bytes, not of {bytes}") }
@@ -2548,9 +2540,7 @@ fn few_enough(vertices: usize, copies: usize) {
 }
 
 fn not_drawn_into(given: Given, into: VkImageView) {
-    for image in given.images {
-        if image.at == into.at { panic("a texture is read while it is drawn into") }
-    }
+    for image in given.images { if image.at == into.at { panic("a texture is read while it is drawn into") } }
 }
 
 fn check_place(at: usize, count: usize) {

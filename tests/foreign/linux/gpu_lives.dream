@@ -13,20 +13,12 @@ fn lengths(at: At, mut here: u32, all: [u32], bytes: [u8], some: Atomics<u32>) {
 
 @shader.vertex
 fn whole(c: Corner) -> Placed<[f32; 2]> {
-    let (x, y) = ((c.vertex & 1) as f32 * 2.0, (c.vertex >> 1) as f32 * 2.0)
-    Placed { at: [x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0], seen: [x, y] }
+    let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 2.0
+    Placed { at: [at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0], seen: at }
 }
 
 @shader.fragment
 fn painted(at: [f32; 2], picture: Picture) -> [f32; 4] { picture.sample_nearest(at) }
-
-fn run<G>(gpu: Gpu, what: shader.Run<G>)
-    needs Foreign
-{
-    var work = gpu.begin().compute()
-    work.run(what)
-    work.end().send()
-}
 
 fn closed_first()
     needs Foreign, Out
@@ -34,7 +26,7 @@ fn closed_first()
     let gpu = Gpu.open() else { return }
     var some = gpu.buffer([0u32; 1000])
     let picture = gpu.texture(8, 8)
-    run(gpu, More.with(1000, mut some, 1))
+    gpu.run(more.with(mut some, 1))
     gpu.close()
     picture.close()
     some.close()
@@ -54,8 +46,8 @@ fn main()
     var back = [0u32; 1000]
     for i in 0..50usize {
         var next = gpu.buffer([i as u32; 1000])
-        run(gpu, More.with(1000, mut next, 2))
-        run(gpu, More.with(1000, mut next, 2))
+        gpu.run(more.with(mut next, 2))
+        gpu.run(more.with(mut next, 2))
         if i % 10 == 9 {
             gpu.read(next, mut back)
             Out.println("{i} {back.iter().sum()}")
@@ -65,7 +57,7 @@ fn main()
 
     var gone = gpu.buffer([5u32; 1000])
     var list = gpu.begin().compute()
-    list.run(More.with(1000, mut gone, 1))
+    list.run(more.with(mut gone, 1))
     gone.close()
     for i in 0..5u32 {
         var next = gpu.buffer([i; 1000])
@@ -81,11 +73,11 @@ fn main()
     var three = gpu.buffer([7u32, 8, 9])
     defer three.close()
     var few = [0u32; 3]
-    run(gpu, Lengths.with(0, mut none, nothing, bytes, mut three))
-    run(gpu, Lengths.with(0, mut three, nothing, bytes, mut none))
+    gpu.run(lengths.with(mut none, nothing, bytes, mut three))
+    gpu.run(lengths.times(0, mut three, nothing, bytes, mut none))
     gpu.read(three, mut few)
     Out.println("{few:?}")
-    run(gpu, Lengths.with(3, mut three, nothing, bytes, mut none))
+    gpu.run(lengths.with(mut three, nothing, bytes, mut none))
     gpu.read(three, mut few)
     Out.println("{few:?}")
 
@@ -98,6 +90,6 @@ fn main()
     Out.println("{all[27 * 4]} {all[18 * 4]} {all[0]}")
 
     var pass = gpu.begin().draw(picture)
-    pass.paint(Whole.with(), Painted.with(picture), 3)
+    pass.paint(whole.with(), painted.with(picture), 3)
     pass.end().send()
 }

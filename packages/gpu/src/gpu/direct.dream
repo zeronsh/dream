@@ -34,6 +34,7 @@ const TABLE: u32 = 8
 const COUNT: u32 = 9
 const WRITTEN: u32 = 10
 const FOR_VALUES: usize = 256
+const DRAWN_INTO: str = "a texture is read while it is drawn into"
 const VALUES: u32 = 16
 const PICTURES: u32 = 18
 const WATCHED: usize = 128
@@ -1233,7 +1234,7 @@ impl Gpu {
         pass.paint(points, colors, vertices, copies, shape, blend)
         pass.end().send()
     }
-    pub fn begin(self) -> Commands
+    pub fn begin(self) -> Commands from self
         needs Foreign
     {
         let c = self.core
@@ -1648,12 +1649,15 @@ impl Commands {
         dx.graphics_command_list_rs_set_viewports(list, 1, addr_of(port).address())
         set_edges(list, 0, 0, width, height)
         dx.graphics_command_list_set_graphics_root_signature(list, look(c).root)
-        Pass { commands: move self, given: Given {}, into, format, width, height }
+        let Commands { gpu, slot, .. } = move self
+        Pass { commands: Commands { gpu, slot, drawn }, given: Given {}, into, format, width, height }
     }
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
-        (move self).draw_into(into.resource, into.format, GIVEN, into.width, into.height, clear)
+        belongs(into.core, self.gpu.core)
+        let drawn = self.drawn
+        (move self).draw_into(into.resource, into.format, GIVEN, into.width, into.height, clear, drawn)
     }
     pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
@@ -1717,7 +1721,7 @@ fn set_edges(list: usize, x: u32, y: u32, width: u32, height: u32)
 }
 
 impl<T> Held<T> for Buffer<T> {
-    fn read_on_card(self) -> Place { Place.on_card(self.chunk.resource, self.chunk.bytes) }
+    fn read_on_card(self) -> Place { Place.on_card(self.chunk.resource, self.chunk.bytes, self.core) }
     fn count_on_card(self) -> usize { self.len }
 }
 
@@ -1726,7 +1730,7 @@ impl<T> Kept<T> for Buffer<T> {
 }
 
 impl Shown for Texture {
-    fn picture_on_card(self) -> Place { Place.on_card(self.resource, 0) }
+    fn picture_on_card(self) -> Place { Place.on_card(self.resource, 0, self.core) }
 }
 
 fn look_at_troubles(c: usize, slot: usize) {
@@ -1894,6 +1898,7 @@ fn give_all<G>(
         let is_written = use_of > 1
         let place = match places[i].holder {
             Card => {
+                belongs(places[i].owner, c)
                 let resource = places[i].first
                 turn(c, slot, resource, if is_written { FOR_WORK } else { GIVEN }, 0)
                 dx.resource_get_gpu_virtual_address(resource)
@@ -1913,6 +1918,7 @@ fn give_all<G>(
         }
     }
     for i in 0..pictures {
+        belongs(places[buffers + i].owner, c)
         let resource = places[buffers + i].first
         if is_work { turn(c, slot, resource, GIVEN, GIVEN) }
         given.images[side * DRAWN_PLACES + i] = resource
@@ -1947,6 +1953,17 @@ fn put_bytes(c: usize, slot: usize, bytes: [u8], aligned: usize) -> u64
     chunk.place + from as u64
 }
 
+fn belongs(core: usize, to: usize) {
+    if core != to { panic("this belongs to another `Gpu`") }
+}
+
+fn few_enough(vertices: usize, copies: usize) {
+    let most = u32.MAX as usize
+    if vertices > most || copies > most {
+        panic("{vertices} vertices, {copies} times, are more than a graphics card counts")
+    }
+}
+
 fn check_place(at: usize, count: usize) {
     if at >= count { panic("a shader has the places 0 to {count - 1}, not {at}") }
 }
@@ -1957,6 +1974,7 @@ impl Pass {
     pub fn use_pipeline(mut self, pipeline: Pipeline)
         needs Foreign
     {
+        belongs(pipeline.core, self.commands.gpu.core)
         self.by_hand()
         dx.graphics_command_list_set_pipeline_state(self.commands.list(), pipeline.at)
     }
@@ -1978,6 +1996,7 @@ impl Pass {
         needs Foreign
     {
         check_place(at, PLACES)
+        belongs(buffer.core, self.commands.gpu.core)
         self.by_hand()
         self.given.read[at] = buffer.chunk.place
         turn(self.commands.gpu.core, self.commands.slot, buffer.chunk.resource, GIVEN, 0)
@@ -2017,6 +2036,7 @@ impl Pass {
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
+        few_enough(vertices, copies)
         let form = match shape {
             Triangles => 4
             Strip => 5
@@ -2032,6 +2052,7 @@ impl Pass {
         var given = Given {}
         give_all(c, slot, mut given, points.shader, points.places, points.given, 0, false)
         give_all(c, slot, mut given, colors.shader, colors.places, colors.given, 1, false)
+        if given.images.contains(self.into) { panic(DRAWN_INTO) }
         if points.shader.facts[4] + colors.shader.facts[4] > 0 {
             bind(c, slot, mut given, false, PICTURES)
         }
@@ -2108,6 +2129,7 @@ impl Work {
         needs Foreign
     {
         check_place(at, PLACES)
+        belongs(buffer.core, self.commands.gpu.core)
         self.by_hand()
         self.given.buffers[at] = buffer.chunk.resource
         self.given.written[at] = buffer.chunk.place
@@ -2175,6 +2197,7 @@ impl Work {
         needs Foreign
     {
         if count == 0 { return }
+        belongs(kernel.core, self.commands.gpu.core)
         self.by_hand()
         let (core, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         for i in 0..PLACES {
