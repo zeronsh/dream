@@ -39,6 +39,7 @@ mod op {
     pub const SMUL: u32 = 41;
     pub const UMUL: u32 = 42;
     pub const FMAD: u32 = 46;
+    pub const UBFE: u32 = 52;
     pub const CREATE_HANDLE: u32 = 57;
     pub const CONSTANT_LOAD: u32 = 59;
     pub const SAMPLE_LEVEL: u32 = 62;
@@ -223,6 +224,10 @@ impl Writer<'_> {
     fn compare(&mut self, how: u64, x: V, y: V) -> V {
         let bit = self.m.int(1);
         self.order(code::COMPARE, vec![O::Whole(x), O::Rel(y), O::Is(how)], bit)
+    }
+    fn told_from_least(&mut self, c: V, otherwise: V) -> V {
+        let is = self.is_number(otherwise, true);
+        self.binary(10, c, is)
     }
     fn choose(&mut self, c: V, x: V, y: V) -> V {
         let kind = self.m.kind_of(x);
@@ -760,6 +765,7 @@ impl Writer<'_> {
                     return Ok(self.either(if o == FMin { op::FMIN } else { op::FMAX }, x, y));
                 }
                 let c = self.compare(if o == FMin { 4 } else { 2 }, x, y);
+                let c = if s.is_fixed_number(b) { c } else { self.told_from_least(c, y) };
                 self.choose(c, x, y)
             }
             Inst::Bin(o @ (UMin | UMax | SMin | SMax), a, b) => {
@@ -783,6 +789,17 @@ impl Writer<'_> {
                 }
                 self.ask("dx.op.tertiary.f32", Does::Nothing, real, op::FMAD, &[p, q, c])
             }
+            Inst::Bin(And, a, b) if let Some(bits) = s.lowest_of_clamped(a, b) => {
+                let x = self.value(a)?;
+                let (count, first) = (self.m.word(bits), self.m.word(0));
+                self.ask("dx.op.tertiary.i32", Does::Nothing, word, op::UBFE, &[count, first, x])
+            }
+            Inst::Bin(SRem, a, b) => {
+                let (x, y) = (self.value(a)?, self.value(b)?);
+                let turns = self.binary(4, x, y);
+                let taken = self.binary(2, turns, y);
+                self.binary(1, x, taken)
+            }
             Inst::Bin(o, a, b) => {
                 let which = match o {
                     Add | FAdd => 0,
@@ -791,7 +808,6 @@ impl Writer<'_> {
                     UDiv => 3,
                     SDiv | FDiv => 4,
                     URem => 5,
-                    SRem => 6,
                     And => 10,
                     Or => 11,
                     Xor => 12,
@@ -871,7 +887,8 @@ impl Writer<'_> {
                     Fcc::Ne => 14,
                     Fcc::Ord | Fcc::Uno => return Err(no_such(&node.op)),
                 };
-                self.compare(how, x, y)
+                let c = self.compare(how, x, y);
+                if (2..=5).contains(&how) && s.are_chosen(a, b) { self.told_from_least(c, if s.is_fixed_number(b) { x } else { y }) } else { c }
             }
             Inst::Select(c, a, b) => {
                 let (c, x, y) = (self.value(c)?, self.value(a)?, self.value(b)?);
@@ -1152,7 +1169,8 @@ impl Writer<'_> {
         let word = self.m.int(32);
         let has_raw = self.bound.iter().any(|b| b.shape == RAW);
         let has_writes = matches!(s.face.stage, Stage::Vertex) && self.bound.iter().any(|b| b.class == CLASS_UAV);
-        let flags = (has_raw as i64) << 4 | (has_writes as i64) << 16;
+        let tests_first = matches!(s.face.stage, Stage::Fragment) && s.face.trouble.is_some();
+        let flags = (tests_first as i64) << 3 | (has_raw as i64) << 4 | (has_writes as i64) << 16;
         let mut classes: [Vec<Option<u32>>; 4] = Default::default();
         for b in self.bound.clone() {
             let (name, inner) = match (b.class, b.shape) {
@@ -1246,7 +1264,7 @@ impl Writer<'_> {
         self.m.name("dx.entryPoints", entry);
 
         let parts = vec![
-            Part { name: *b"SFI0", data: vec![0; 8] },
+            Part { name: *b"SFI0", data: (if has_writes { 4u64 } else { 0 }).to_le_bytes().to_vec() },
             Part { name: *b"ISG1", data: signature(&sides[0].0, false) },
             Part { name: *b"OSG1", data: signature(&sides[1].0, true) },
             Part { name: *b"PSV0", data: self.facts_of_pipeline(kind, &sides[0].0, &sides[1].0, taken_rows, given_rows.0, &table) },

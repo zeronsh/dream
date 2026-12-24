@@ -26,12 +26,22 @@ struct Room {
     changes: bool,
 }
 
+#[derive(Clone)]
+struct Wide {
+    name: String,
+    len: usize,
+    words: usize,
+    is_lanes: bool,
+    changes: bool,
+}
+
 #[derive(Default)]
 struct Known {
     numbers: Vec<String>,
     kept: Vec<String>,
     lanes: Vec<(String, bool)>,
     rooms: Vec<Room>,
+    wide: Vec<Wide>,
 }
 
 struct Maker<'d> {
@@ -92,6 +102,12 @@ impl Maker<'_> {
         }
         let rooms: Vec<(String, usize)> = self.known.iter().flat_map(|k| k.rooms.iter().map(|r| (r.name.clone(), r.len))).filter(|r| r.0 != not).collect();
         let depth = depth - 1;
+        let wide: Vec<Wide> = self.known.iter().flat_map(|k| k.wide.clone()).filter(|w| w.name != not).collect();
+        if in_lane && !wide.is_empty() && self.dice.one_in(4) {
+            let w = self.dice.of(&wide).clone();
+            let part = if self.dice.one_in(4) { format!("({} % {}) as usize", self.value(depth.min(1), in_lane, not), w.words) } else { self.dice.below(w.words).to_string() };
+            return if w.is_lanes { format!("{}.at(k)[{part}]", w.name) } else { format!("{}.at({})[{part}]", w.name, self.place(w.len, depth, in_lane, not)) };
+        }
         match self.dice.below(9) {
             0 | 1 if !rooms.is_empty() => {
                 let (name, len) = self.dice.of(&rooms).clone();
@@ -137,7 +153,11 @@ impl Maker<'_> {
         let k = self.known.last().unwrap();
         let lanes = k.lanes.iter().map(|l| format!("{}.at(k)", l.0));
         let rooms = k.rooms.iter().map(|r| format!("{}.at((k.index +% {}) % {})", r.name, r.len / 2, r.len));
-        let all: Vec<String> = k.numbers.iter().chain(&k.kept).cloned().chain(lanes).chain(rooms).collect();
+        let wide = k.wide.iter().map(|w| {
+            let own = if w.is_lanes { format!("{}.at(k)", w.name) } else { format!("{}.at((k.index +% {}) % {})", w.name, w.len / 2, w.len) };
+            (0..w.words).map(|k| format!("{own}[{k}] *% {}", 2 * k + 1)).collect::<Vec<_>>().join(" ^ ")
+        });
+        let all: Vec<String> = k.numbers.iter().chain(&k.kept).cloned().chain(lanes).chain(rooms).chain(wide).collect();
         (!all.is_empty()).then(|| all.join(" ^ "))
     }
     fn block(&mut self, statements: usize) {
@@ -152,12 +172,16 @@ impl Maker<'_> {
         self.depth -= 1;
         self.known.pop();
     }
+    fn words(&mut self, count: usize, not: &str) -> String {
+        let all: Vec<String> = (0..count).map(|_| self.value(2, true, not)).collect();
+        format!("[{}]", all.join(", "))
+    }
     fn keep(&mut self) -> &mut Known {
         self.known.last_mut().unwrap()
     }
     fn statement(&mut self) {
         let n = self.n;
-        match self.dice.below(16) {
+        match self.dice.below(20) {
             0 | 1 => {
                 let changes = self.dice.one_in(2);
                 let (name, value) = (self.name("l"), self.value(3, true, ""));
@@ -258,6 +282,41 @@ impl Maker<'_> {
                 self.known.pop();
                 self.line("}");
                 self.loops -= 1;
+            }
+            16 | 17 => {
+                let words = *self.dice.of(&[2, 2, 4, 3]);
+                if self.takes(words * n) {
+                    let name = self.name("w");
+                    let all = self.words(words, "");
+                    if self.dice.one_in(3) {
+                        let whole = self.name("w");
+                        self.line(&format!("let ({name}, {whole}) = group.scan(group.each(|k| {all}), [0u32; {words}], |a, b| a +% b)"));
+                        self.keep().wide.push(Wide { name, len: n, words, is_lanes: true, changes: false });
+                        self.line(&format!("let {whole} = group.each(|k| {whole})"));
+                        self.keep().wide.push(Wide { name: whole, len: n, words, is_lanes: true, changes: false });
+                    } else {
+                        self.line(&format!("var {name} = group.share(|k| {all})"));
+                        self.keep().wide.push(Wide { name, len: n, words, is_lanes: false, changes: true });
+                    }
+                }
+            }
+            18 | 19 => {
+                let all: Vec<Wide> = self.known.iter().flat_map(|k| k.wide.clone()).filter(|w| w.changes).collect();
+                if !all.is_empty() {
+                    let w = self.dice.of(&all).clone();
+                    let what = match self.dice.below(3) {
+                        0 => format!("x[{}] = {}", self.dice.below(w.words), self.value(3, true, &w.name)),
+                        1 => format!("x = {}", self.words(w.words, &w.name)),
+                        _ => format!("x = x +% {}", self.words(w.words, &w.name)),
+                    };
+                    let name = w.name;
+                    if self.dice.one_in(3) {
+                        let when = self.condition(1, true, &name);
+                        self.line(&format!("group.change(mut {name}, |k, mut x| if {when} {{ {what} }})"));
+                    } else {
+                        self.line(&format!("group.change(mut {name}, |k, mut x| {{ {what} }})"));
+                    }
+                }
             }
             14 | 15 if self.depth < 4 => {
                 let when = self.condition(2, false, "");

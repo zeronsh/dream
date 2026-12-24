@@ -33,7 +33,7 @@ pub fn alike(s: &Shader) -> Alike {
         }
         let ends: Vec<Value> = l.blocks.iter().filter_map(|b| ends(f, l, *b)).collect();
         let is_deep = l.parent.is_some();
-        if !ends.iter().any(|c| differs[*c]) && (is_deep && l.blocks.iter().any(|b| is_changed_by_all(s, &differs, l, *b)) || is_left_with_two(f, &differs, l) || chooses_for_all(f, &differs, l)) {
+        if !ends.iter().any(|c| differs[*c]) && (is_deep && l.blocks.iter().any(|b| is_changed_by_all(s, &differs, l, *b)) || is_left_with_two(f, &differs, l) || moves_its_own(s, l) || chooses_for_all(f, &differs, l)) {
             out.told_apart.extend(ends);
         }
     }
@@ -94,6 +94,18 @@ fn is_changed_by_all(s: &Shader, differs: &IndexVec<Value, bool>, l: &Loop, b: B
         };
         let reads = |i: InstId| matches!(f.insts[i].op, Inst::Load(_, p, ..) if home(s, p) == to);
         to.is_some() && l.blocks.iter().flat_map(|b| &f.blocks[*b].insts).any(|i| reads(*i))
+    })
+}
+
+fn moves_its_own(s: &Shader, l: &Loop) -> bool {
+    let f = s.f;
+    let own = |p: Value| s.at[p].as_ref().map(|at| at.home).filter(|h| matches!(h, Home::Slot(_)));
+    let insts = || l.blocks.iter().flat_map(|b| &f.blocks[*b].insts).map(|i| f.insts[*i].op);
+    let read: FxHashSet<Home> = insts().filter_map(|op| if let Inst::Load(_, p, ..) = op { own(p) } else { None }).collect();
+    insts().any(|op| match op {
+        Inst::Store(_, p, ..) => own(p).is_some_and(|h| read.contains(&h)),
+        Inst::Call(_, args) if s.puts(&op).is_some() => s.at_start(f.vals[args][0]).is_some_and(|h| read.contains(&h)),
+        _ => false,
     })
 }
 

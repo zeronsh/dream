@@ -3,10 +3,17 @@ use dream_base::FxHashMap;
 use dream_ir::cfg::{Cfg, Loop, Loops};
 use dream_ir::{BinOp, Block, Cc, Function, Inst, Target, Term, Type, Value};
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Up {
+    One,
+    Double,
+}
+
 #[derive(Clone, Copy)]
 pub struct Round {
     pub index: Value,
     pub until: u32,
+    pub up: Up,
     pub first: Option<Value>,
     pub is_whole: bool,
 }
@@ -34,13 +41,18 @@ fn round(s: &Shader, cfg: &Cfg, l: &Loop) -> Option<Round> {
     if again.is_empty() {
         return None;
     }
-    let next = |v: Value, i: Value| matches!(f.def_inst(v), Some(Inst::Bin(BinOp::Add, x, by)) if x == i && f.as_iconst(by) == Some(1));
+    let next_by = |up: Up, v: Value, i: Value| {
+        let op = if up == Up::One { BinOp::Add } else { BinOp::Shl };
+        matches!(f.def_inst(v), Some(Inst::Bin(own, x, by)) if own == op && x == i && f.as_iconst(by) == Some(1))
+    };
     let is_inside = |b: &Block| l.blocks.contains(b);
     let mut found = None;
     for (k, &index) in f.blocks[head].params.iter().enumerate() {
-        if f.ty(index) != Type::I32 || s.how[index] != How::Param || !again.iter().all(|a| next(a[k], index)) {
+        if f.ty(index) != Type::I32 || s.how[index] != How::Param {
             continue;
         }
+        let Some(up) = [Up::One, Up::Double].into_iter().find(|up| again.iter().all(|a| next_by(*up, a[k], index))) else { continue };
+        let next = |v: Value, i: Value| next_by(up, v, i);
         let init = f.as_iconst(first[k]).map(|k| k as u32);
         for &b in &l.blocks {
             let Term::Br { cond, then, els, .. } = f.blocks[b].term else { continue };
@@ -65,11 +77,13 @@ fn round(s: &Shader, cfg: &Cfg, l: &Loop) -> Option<Round> {
             let is_first = b == head && x == index && matches!(f.def_inst(cond), Some(Inst::Cmp(..)));
             let is_plain = is_first && out.args.is_empty() && is_bare(s, l, head);
             let made = match limit {
-                Some(until) if is_plain => Round { index, until, first: Some(cond), is_whole: is_shown_alone(s, head) },
-                Some(until) if x != index && init.is_some_and(|i| i < until) => Round { index, until, first: None, is_whole: false },
-                Some(_) if x == index && init.is_some_and(|i| i < LAST) => Round { index, until: LAST, first: None, is_whole: false },
-                None if is_plain => Round { index, until: LAST, first: Some(cond), is_whole: false },
-                _ if x != index && init.is_some_and(|i| i < LAST) => Round { index, until: LAST, first: None, is_whole: false },
+                Some(until) if is_plain && up == Up::Double => Round { index, until, up, first: Some(cond), is_whole: is_shown_alone(s, head) },
+                _ if up == Up::Double => continue,
+                Some(until) if is_plain => Round { index, until, up, first: Some(cond), is_whole: is_shown_alone(s, head) },
+                Some(until) if x != index && init.is_some_and(|i| i < until) => Round { index, until, up, first: None, is_whole: false },
+                Some(_) if x == index && init.is_some_and(|i| i < LAST) => Round { index, until: LAST, up, first: None, is_whole: false },
+                None if is_plain => Round { index, until: LAST, up, first: Some(cond), is_whole: false },
+                _ if x != index && init.is_some_and(|i| i < LAST) => Round { index, until: LAST, up, first: None, is_whole: false },
                 _ => continue,
             };
             if found.is_none_or(|r: Round| r.until == LAST && made.until != LAST) {

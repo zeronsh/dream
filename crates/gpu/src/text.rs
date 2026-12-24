@@ -3,7 +3,7 @@ use crate::known;
 use crate::halves::{self, Quotient};
 use crate::legal::Refusal;
 use crate::shader::{Access, Home, How, Input, Output, Shader, Stage, no_such};
-use crate::rounds::{Round, rounds};
+use crate::rounds::{Round, Up, rounds};
 use crate::shapes::{At, Shape};
 use crate::tree::{Cond, Step};
 use crate::meet::read_by_all;
@@ -171,6 +171,9 @@ impl Writer<'_> {
         let part = |ty: Type, n: u8| vector(to, ty, n);
         let has = |i: Input| s.takes(i);
         let is_told = self.needs_never || !self.alike.told_apart.is_empty();
+        let by_group = self.asks_by_group();
+        self.needs_group |= is_told && by_group;
+        let is_told = is_told && !by_group;
         let pixel = is_told || (0..4).any(|k| has(Input::Pixel(k)));
         if to == Metal {
             o.push_str("#include <metal_stdlib>\nusing namespace metal;\n");
@@ -238,11 +241,12 @@ impl Writer<'_> {
                 }
                 Input::Shared { place, access, .. } => {
                     let Some(shape) = s.shape(Home::Shared(*place)) else { continue };
-                    let (n, plain) = (s.shared_words(*place), self.ty(shape.parts[0].ty));
+                    let lanes = shape.parts[0].lanes;
+                    let (n, plain) = (s.shared_words(*place).div_ceil(lanes as u32), if lanes > 1 { vector(to, shape.parts[0].ty, lanes) } else { self.ty(shape.parts[0].ty).into() });
                     if to == Wgsl {
-                        _ = writeln!(o, "var<workgroup> w{place}: array<{}, {n}>;", if *access == Access::Shares { "atomic<u32>" } else { plain });
+                        _ = writeln!(o, "var<workgroup> w{place}: array<{}, {n}>;", if *access == Access::Shares { "atomic<u32>" } else { &plain });
                     } else {
-                        shared.push(format!("  threadgroup {} w{place}[{n}];\n", if *access == Access::Shares { "atomic_uint" } else { plain }));
+                        shared.push(format!("  threadgroup {} w{place}[{n}];\n", if *access == Access::Shares { "atomic_uint" } else { &plain }));
                     }
                 }
                 Input::Picture { place } => {
@@ -332,9 +336,12 @@ impl Writer<'_> {
             (Wgsl, Stage::Vertex) => _ = writeln!(o, "@vertex\nfn {name_of}({entry}) -> Out {{"),
             (Metal, Stage::Vertex) => _ = writeln!(o, "vertex Out {name_of}({entry}) {{"),
             (Wgsl, Stage::Fragment) => _ = writeln!(o, "@fragment\nfn {name_of}({entry}) -> @location(0) vec4<f32> {{"),
-            (Metal, Stage::Fragment) => _ = writeln!(o, "fragment half4 {name_of}({entry}) {{"),
+            (Metal, Stage::Fragment) => {
+                let first = if s.face.trouble.is_some() { "[[early_fragment_tests]] " } else { "" };
+                _ = writeln!(o, "{first}fragment half4 {name_of}({entry}) {{");
+            }
         }
-        if to == Wgsl && has(Input::Group) {
+        if to == Wgsl && (has(Input::Group) || self.needs_group) {
             _ = writeln!(o, "  let group = group_id.x + group_id.y * {MOST_GROUPS}u;");
         }
         shared.iter().for_each(|x| o.push_str(x));
@@ -413,8 +420,13 @@ impl Writer<'_> {
                     let Some(Step::Give(pre)) = steps[..at].last() else { unreachable!() };
                     let first = self.s.moves(*pre).iter().find(|m| m.0 == r.index).unwrap().1;
                     let (i, first) = (self.names[r.index.0 as usize], self.value(first, LOOSE)?);
-                    self.line(&format!("for (var v{i} = {first}; v{i} < {}u; v{i} = v{i} + 1u) {{", r.until));
+                    let up = if r.up == Up::One { "+" } else { "<<" };
+                    self.line(&format!("for (var v{i} = {first}; v{i} < {}u; v{i} = v{i} {up} 1u) {{", r.until));
                     let left = if r.is_whole { self.asked_first(inner, &r).map_or(0, |k| k + 1) } else { 0 };
+                    if left > 0 && r.first.is_some_and(|c| self.alike.told_apart.contains(&c)) {
+                        let never = self.never();
+                        self.line(&format!("  if {never} {{ break; }}"));
+                    }
                     self.inner(&inner[left..])?;
                     self.line("}");
                 }
@@ -593,8 +605,12 @@ impl Writer<'_> {
         }
     }
 
+    fn asks_by_group(&self) -> bool {
+        self.to == Wgsl && self.s.face.inputs.contains(&Input::Group)
+    }
     fn never(&self) -> &'static str {
         match self.s.face.stage {
+            Stage::Kernel(_) if self.asks_by_group() => "(group == 4294967295u)",
             Stage::Kernel(_) => "(index == 4294967295u)",
             Stage::Vertex => "(vertex_ == 4294967295u)",
             Stage::Fragment => "(seen.at.x == -1.0f)",
@@ -665,7 +681,7 @@ impl Writer<'_> {
             Inst::Load(..) if let Some((k, whole, true)) = s.whole_at(i) => {
                 let place = self.read(i, |w| w.part(&whole.at))?;
                 let ty = vector(self.to, s.kind(&whole.at), s.lanes(&whole.at));
-                self.line(&if self.to == Wgsl { format!("let w{k} = {place};") } else { format!("{ty} w{k} = {place};") });
+                self.line(&if self.to == Wgsl { format!("let whole{k} = {place};") } else { format!("{ty} whole{k} = {place};") });
             }
             Inst::AtomicStore(v, p, _) => {
                 let (place, v) = (self.place(p)?, self.value(v, LOOSE)?);
@@ -1026,7 +1042,7 @@ impl Writer<'_> {
             Inst::Load(ty, p, ..) => {
                 let at = s.at[p].unwrap();
                 let mut place = match s.whole_of.get(&i) {
-                    Some((k, lane)) => format!("w{k}.{}", letters(*lane as usize)),
+                    Some((k, lane)) => format!("whole{k}.{}", letters(*lane as usize)),
                     None => self.read(i, |w| w.place(p))?,
                 };
                 if s.is_shared(at.home) && !self.is_read_by_all(i) {

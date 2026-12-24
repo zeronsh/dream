@@ -1,7 +1,7 @@
 use gpu.web.{Buffer, Gpu, GpuError, Texture}
 use gpu.web.compute
 use std.shader
-use std.shader.{At, Atomics, Picture}
+use std.shader.{At, Atomics, Group, Picture, Scatter}
 
 @ordered
 @derive(Eq, Debug)
@@ -225,6 +225,45 @@ fn edges()
     }
 }
 
+@shader.kernel(8)
+fn in_pairs(group: Group<8>, from: [u32], out: Scatter<u32>) {
+    var pairs = group.share(|k| [from[k.run % 5], k.index])
+    group.change(mut pairs, |k, mut x| if k.index != 3 { x[1] = from[k.index % 5] })
+    if pairs.at(2)[0] % 3 == 1 { group.change(mut pairs, |k, mut x| x = x +% [k.index, 7]) }
+    let (before, all) = group.scan(group.each(|k| [k.index, pairs.at(7 - k.index)[1]]), [0u32; 2], |a, b| a +% b)
+    group.run(|k| {
+        let (own, other) = (pairs.at(k.index), before.at(k))
+        out.put(k.run, (own[0] ^ own[1] *% 100) +% (other[0] *% 1000 ^ other[1] *% 10000) +% all[0] *% 3 +% all[1] +% (own[1] *% 77777 >> 16))
+    })
+}
+
+@shader.kernel(4)
+fn alone(group: Group<4>, from: [u32], out: Scatter<u32>) {
+    var room = group.share(|k| from[k.index])
+    if room.at(1) / 7 % 3 == 1 { group.change(mut room, |k, mut x| x = x +% k.index) }
+    group.run(|k| if k.run < 4 { out.put(k.run, room.at(3 - k.index) +% (room.at(k.index) *% 77777 >> 16)) })
+}
+
+fn in_groups()
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    for first in 6u32..9 {
+        let from = [first, first * 2, first + 8, 3, 11]
+        var known = [0u32; 24]
+        var there = Buffer.storage(known)
+        defer there.destroy()
+        compute(|mut pass| pass.run(in_pairs.times(24, from, mut there)))
+        var seen = known
+        there.read(mut seen)?
+        for i in 0u32..3 { in_pairs(Group.of(i, 24), from, Scatter.into(mut known)) }
+        compute(|mut pass| pass.run(alone.times(8, from, mut there)))
+        var last = [0u32; 4]
+        there.read(mut last)?
+        Out.println("{seen == known} {known[5]} {last:?}")
+    }
+}
+
 fn main()
     needs Gpu, Io, Alloc, Out
     fails GpuError
@@ -235,6 +274,7 @@ fn main()
     letters()?
     numbers()?
     edges()?
+    in_groups()?
     var some = Buffer.storage([7u32; 5])
     defer some.destroy()
     compute(|mut pass| pass.run(divided.with(mut some, [1u32, 2, 3, 4, 5])))

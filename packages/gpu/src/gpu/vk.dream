@@ -1260,6 +1260,7 @@ pub struct Calls {
     vkGetImageSubresourceLayout: Function<(VkDevice, VkImage, ptr<VkImageSubresource>, ptr<VkSubresourceLayout>), ()>
     vkGetMemoryFdKHR: Function<(VkDevice, ptr<VkMemoryGetFdInfoKHR>, ptr<i32>), i32>
     vkGetMemoryHostPointerPropertiesEXT: Function<(VkDevice, u32, ptr<u8>, ptr<VkMemoryHostPointerPropertiesEXT>), i32>
+    vkGetPhysicalDeviceFeatures: Function<(VkPhysicalDevice, ptr<VkPhysicalDeviceFeatures>), ()>
     vkGetPhysicalDeviceFormatProperties2: Function<(VkPhysicalDevice, i32, ptr<VkFormatProperties2>), ()>
     vkGetPhysicalDeviceMemoryProperties: Function<(VkPhysicalDevice, ptr<VkPhysicalDeviceMemoryProperties>), ()>
     vkGetPhysicalDeviceProperties: Function<(VkPhysicalDevice, ptr<VkPhysicalDeviceProperties>), ()>
@@ -1361,6 +1362,7 @@ impl Calls {
             vkGetImageSubresourceLayout: none(),
             vkGetMemoryFdKHR: none(),
             vkGetMemoryHostPointerPropertiesEXT: none(),
+            vkGetPhysicalDeviceFeatures: none(),
             vkGetPhysicalDeviceFormatProperties2: none(),
             vkGetPhysicalDeviceMemoryProperties: none(),
             vkGetPhysicalDeviceProperties: none(),
@@ -1399,6 +1401,7 @@ impl Calls {
                 of,
                 "vkGetPhysicalDeviceMemoryProperties"
             ),
+            vkGetPhysicalDeviceFeatures: called(find, of, "vkGetPhysicalDeviceFeatures"),
             vkGetPhysicalDeviceProperties: called(find, of, "vkGetPhysicalDeviceProperties"),
             vkGetPhysicalDeviceProperties2: called(find, of, "vkGetPhysicalDeviceProperties2"),
             vkGetPhysicalDeviceQueueFamilyProperties: called(

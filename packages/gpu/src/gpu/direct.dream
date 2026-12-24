@@ -35,7 +35,6 @@ const COUNT: u32 = 9
 const WRITTEN: u32 = 10
 const FOR_VALUES: usize = 256
 const VALUES: u32 = 16
-const TROUBLE: u32 = 15
 const PICTURES: u32 = 18
 const WATCHED: usize = 128
 const MOST_GROUPS: usize = 65535
@@ -1752,15 +1751,17 @@ fn watch(c: usize, slot: usize, shader: Shader) -> u64
         let w = look(c).slots[slot].watched[i]
         if w.key == shader.key() && shader.has_troubles(w.troubles) { return place + i as u64 * 4 }
     }
-    if count == WATCHED {
-        panic("more than {WATCHED} kernels in one list of commands: send the first of them before")
-    }
+    if count == WATCHED { return place + (WATCHED as u64 - 1) * 4 }
     if look(c).slots[slot].told.resource == 0 {
         let told = make_chunk(c, WATCHED * 4, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
         change(c, |mut c| c.slots[slot].told = told)
     }
     change(c, |mut c| {
-        c.slots[slot].watched[count] = Watched { key: shader.key(), troubles: shader.troubles }
+        c.slots[slot].watched[count] = if count == WATCHED - 1 {
+            Watched {}
+        } else {
+            Watched { key: shader.key(), troubles: shader.troubles }
+        }
         c.slots[slot].watches = count + 1
     })
     let told = look(c).slots[slot].told
@@ -1779,7 +1780,7 @@ fn card_root(c: usize) -> usize
         finds<(usize, i32, usize, usize), i32>(library, "D3D12SerializeRootSignature") else {
             panic(refused)
         }
-    let range = Range { kind: 0, count: PLACES as u32, first: 0, space: 1 }
+    let range = Range { kind: 0, count: PLACES as u32, first: PLACES as u32, space: 1 }
     var all = [Parameter { kind: 0 }; 19]
     for i in 0..PLACES {
         all[i] = Parameter { kind: 3, a: i as u32 }
@@ -1806,7 +1807,7 @@ fn keep(c: usize, made: Made) {
     change(c, |mut c| c.made.push(made))
 }
 
-fn refused() -> never { panic("this graphics card refuses a function made for it") }
+fn refused(code: i32) -> never { panic("this graphics card refuses a function made for it: {code}") }
 
 fn kernel_for(c: usize, shader: Shader) -> usize
     needs Foreign
@@ -1816,12 +1817,13 @@ fn kernel_for(c: usize, shader: Shader) -> usize
     let wish = Working { root: card_root(c), code: code_in(shader.words()) }
     var at = 0usize
     let id = dx.PIPELINE_STATE
-    if dx.device_create_compute_pipeline_state(
+    let code = dx.device_create_compute_pipeline_state(
         look(c).device,
         addr_of(wish).address(),
         id_of(id),
         addr_of_mut(mut at).address()
-    ) < 0 { refused() }
+    )
+    if code < 0 { refused(code) }
     keep(c, Made { first, second: 0, format: Color, blend: Replace, at })
     at
 }
@@ -1860,12 +1862,13 @@ fn pipeline_for(
     }
     var at = 0usize
     let id = dx.PIPELINE_STATE
-    if dx.device_create_graphics_pipeline_state(
+    let code = dx.device_create_graphics_pipeline_state(
         look(c).device,
         addr_of(wish).address(),
         id_of(id),
         addr_of_mut(mut at).address()
-    ) < 0 { refused() }
+    )
+    if code < 0 { refused(code) }
     keep(c, Made { first, second, format, blend, at })
     at
 }
@@ -1914,6 +1917,15 @@ fn give_all<G>(
         let resource = places[buffers + i].first
         if is_work { turn(c, slot, resource, GIVEN, GIVEN) }
         given.images[side * DRAWN_PLACES + i] = resource
+    }
+    if facts[2] != 255 {
+        let place = watch(c, slot, shader)
+        let at = PLACES as u32 + facts[2] as u32
+        if is_work {
+            dx.graphics_command_list_set_compute_root_unordered_access_view(list, at, place)
+        } else {
+            dx.graphics_command_list_set_graphics_root_unordered_access_view(list, at, place)
+        }
     }
     if facts[1] == 255 { return }
     let place = put_bytes(c, slot, shader.read_of(bytes_at(addr_of(values))), FOR_VALUES)
@@ -2129,10 +2141,6 @@ impl Work {
         var given = Given {}
         give_all(c, slot, mut given, what.shader, what.places, what.given, 0, true)
         if what.shader.facts[4] > 0 { bind(c, slot, mut given, true, PICTURES) }
-        if what.shader.facts[2] != 255 {
-            let place = watch(c, slot, what.shader)
-            dx.graphics_command_list_set_compute_root_unordered_access_view(list, TROUBLE, place)
-        }
         let groups = what.count.div_ceil(what.shader.group as usize)
         let wide = min(groups, MOST_GROUPS)
         dx.graphics_command_list_dispatch(list, wide as u32, groups.div_ceil(wide) as u32, 1)

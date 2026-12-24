@@ -30,6 +30,8 @@ const REFUSED: &str = "E0911";
 const PICTURES: u32 = 8;
 const GIVEN: u32 = 18;
 const TROUBLE: u32 = 7;
+const TROUBLE_DRAWN: u32 = 20;
+const TROUBLE_DIRECT: u32 = 6;
 const NOWHERE: u8 = 255;
 const MOST_BUFFERS: [u32; 3] = [7, 4, 4];
 const MOST_PICTURES: [u32; 3] = [4, 4, 4];
@@ -312,10 +314,20 @@ impl<'a> Cx<'a> {
             let settled = ready.settled(&inputs)?;
             let ready = settled.as_ref().unwrap_or(ready);
             let given_at = GIVEN + matches!(sort, Sort::Fragment) as u32;
-            let stops = matches!(sort, Sort::Kernel) && ready.stops() > 0;
+            let is_free = matches!(by, Target::Vulkan(_) | Target::Direct) || !self.opts.contracts;
+            let tells = match sort {
+                Sort::Kernel => true,
+                Sort::Vertex => is_free && by != Target::Text(Tongue::Wgsl),
+                Sort::Fragment => is_free && ready.colors_all(0),
+            };
+            let trouble = (tells && ready.stops() > 0).then_some(match (sort, by) {
+                (Sort::Kernel, _) => TROUBLE,
+                (_, Target::Direct) => TROUBLE_DIRECT + matches!(sort, Sort::Fragment) as u32,
+                _ => TROUBLE_DRAWN + matches!(sort, Sort::Fragment) as u32,
+            });
             facts[0] = pushed as u8;
             facts[1] = if given == 0 { NOWHERE } else { given_at as u8 };
-            facts[2] = if stops { TROUBLE as u8 } else { NOWHERE };
+            facts[2] = trouble.map_or(NOWHERE, |t| t as u8);
             let face = Interface {
                 stage: match sort {
                     Sort::Kernel => Stage::Kernel(group),
@@ -328,7 +340,7 @@ impl<'a> Cx<'a> {
                 given,
                 given_at,
                 count_at: matches!(sort, Sort::Kernel).then_some(0),
-                trouble: stops.then_some(TROUBLE),
+                trouble,
             };
             let code = match ready.write(&face, name, &to)? {
                 Code::Text(t) => t.into_bytes(),

@@ -74,6 +74,82 @@ fn last_asked(f: &Function, cfg: &Cfg, head: Block, inside: &[Block], b: Block) 
     None
 }
 
+fn asks_away(f: &Function, cfg: &Cfg, head: Block, inside: &[Block], b: Block) -> Option<(Value, Value, bool, bool)> {
+    let Term::Br { cond, then, els, .. } = f.blocks[b].term else { return None };
+    let stays = inside.contains(&then.block);
+    if stays == inside.contains(&els.block) {
+        return None;
+    }
+    let Some(Inst::Cmp(cc, x, y)) = f.def_inst(cond) else { return None };
+    if f.ty(x) != Type::I32 {
+        return None;
+    }
+    let step = |asked: Value| {
+        let count = plus(f, asked).0;
+        let k = f.blocks[head].params.iter().position(|p| *p == count)?;
+        let mut all = vec![];
+        for p in cfg.preds[head].iter().filter(|p| inside.contains(p)) {
+            f.successors(*p, |t| {
+                if t.block == head {
+                    all.push(f.vals[t.args][k]);
+                }
+            });
+        }
+        one(all.into_iter().map(|v| Some(plus(f, v)).filter(|p| p.0 == count).map(|p| p.1 as i32))).filter(|k| *k != 0)
+    };
+    let (asked, limit, cc, step) = match (step(x), step(y)) {
+        (Some(k), None) => (x, y, cc, k),
+        (None, Some(k)) => (y, x, cc.swap(), k),
+        _ => return None,
+    };
+    let signed = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
+    let is_below = matches!(cc, Cc::Ult | Cc::Slt | Cc::Ule | Cc::Sle);
+    let falls = (step < 0) == stays;
+    let off = plus(f, asked).1 as i32;
+    let least = f.as_iconst(limit).map(|k| k as i32 as i64 + matches!(cc, Cc::Sgt | Cc::Sle) as i64);
+    let asks_for_the_sign = signed && step < 0 && off < 0 && least == Some(off as i64);
+    (is_below == falls || asks_for_the_sign).then_some(match cc {
+        Cc::Ult | Cc::Slt => (asked, limit, true, signed),
+        Cc::Uge | Cc::Sge => (asked, limit, false, signed),
+        Cc::Ugt | Cc::Sgt => (limit, asked, true, signed),
+        Cc::Ule | Cc::Sle => (limit, asked, false, signed),
+        _ => return None,
+    })
+}
+
+fn is_less(at: &mut Builder, x: Value, y: Value, holds: bool, signed: bool) -> Value {
+    let on = at.iconst(Type::I32, -1);
+    let (x_only, either) = if signed {
+        let no = at.bin(BinOp::Xor, y, on);
+        (at.bin(BinOp::And, x, no), at.bin(BinOp::Or, x, no))
+    } else {
+        let no = at.bin(BinOp::Xor, x, on);
+        (at.bin(BinOp::And, no, y), at.bin(BinOp::Or, no, y))
+    };
+    let far = at.bin(BinOp::Sub, x, y);
+    let near = at.bin(BinOp::And, either, far);
+    let all = at.bin(BinOp::Or, x_only, near);
+    let zero = at.iconst(Type::I32, 0);
+    at.cmp(if holds { Cc::Slt } else { Cc::Sge }, all, zero)
+}
+
+pub fn ask_what_ends_past_the_words(f: &mut Function) {
+    let cfg = Cfg::compute(f);
+    let loops = Loops::compute(f, &cfg);
+    for l in loops.loops.iter() {
+        for &b in &l.blocks {
+            if let Some((x, y, holds, signed)) = asks_away(f, &cfg, l.header, &l.blocks, b) {
+                let mut term = std::mem::replace(&mut f.blocks[b].term, Term::None);
+                let own = is_less(&mut Builder::at(f, b), x, y, holds, signed);
+                if let Term::Br { cond, .. } = &mut term {
+                    *cond = own;
+                }
+                f.blocks[b].term = term;
+            }
+        }
+    }
+}
+
 pub fn ask_for_the_last_past_the_end(f: &mut Function) {
     let cfg = Cfg::compute(f);
     let loops = Loops::compute(f, &cfg);

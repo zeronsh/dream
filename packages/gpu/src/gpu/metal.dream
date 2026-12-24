@@ -817,11 +817,13 @@ impl Commands {
             let w = look(ring).slots[slot].watched[i]
             if w.key == key && shader.has_troubles(w.troubles) { return (troubles, i * 16) }
         }
-        if count == WATCHED {
-            panic("more than {WATCHED} kernels in one list of commands: send the first of them before")
-        }
+        if count == WATCHED { return (troubles, (WATCHED - 1) * 16) }
         change(ring, |mut r| {
-            r.slots[slot].watched[count] = Watched { key, troubles: shader.troubles }
+            r.slots[slot].watched[count] = if count == WATCHED - 1 {
+                Watched {}
+            } else {
+                Watched { key, troubles: shader.troubles }
+            }
             r.slots[slot].watches = count + 1
         })
         (troubles, count * 16)
@@ -1132,6 +1134,16 @@ impl Pass {
         }
         if facts[1] != 255 {
             self.give_bytes(shader.read_of(bytes_at(addr_of(given))), facts[1] as usize, side)
+        }
+        if facts[2] != 255 {
+            let (room, from) = self.commands.watch(shader)
+            let at = facts[2] as usize
+            if !self.set.takes(side * SIDE + at, from + 1) { return }
+            if side == 0 {
+                self.encoder.setVertexBuffer(room, from, at)
+            } else {
+                self.encoder.setFragmentBuffer(room, from, at)
+            }
         }
     }
     fn give_bytes(self, bytes: [u8], at: usize, side: usize)

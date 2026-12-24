@@ -218,6 +218,7 @@ pub fn ready(m: &Module, id: FuncId, for_metal: bool) -> Result<Ready, Refusal> 
     optimize_with(&mut module, &Opts::default(), &[dce::DCE]);
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
     past::ask_for_the_last_past_the_end(f);
+    past::ask_what_ends_past_the_words(f);
     numbers::carry_as_numbers(f);
     tree::settle_edges(f);
     f.compact();
@@ -239,6 +240,14 @@ impl Ready {
         let f = self.module.bodies[FuncId(0)].as_mut().unwrap();
         while f.blocks.ids().collect::<Vec<_>>().into_iter().any(|b| leaves_at_once(f, b, kept)) {}
         f.compact();
+    }
+    pub fn colors_all(&self, kept: usize) -> bool {
+        let f = self.function();
+        f.blocks.iter().all(|b| {
+            let Term::Ret(all) = b.term else { return true };
+            let tells = |i: &InstId| matches!(f.insts[*i].op, Inst::Call(Callee::Func(g), _) if self.module.decls[g].name == TROUBLE);
+            f.as_iconst(f.vals[all][kept]).is_some_and(|k| k & 1 != 0) || b.insts.iter().any(tells)
+        })
     }
     pub fn uses(&self) -> Vec<Option<Access>> {
         let f = self.function();

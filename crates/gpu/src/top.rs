@@ -77,7 +77,7 @@ fn count(f: &Function, cfg: &Cfg, l: &Loop) -> Option<Count> {
         _ => return None,
     };
     let params = &f.blocks[head].params;
-    let Some(Inst::Bin(BinOp::Add, i, by)) = f.def_inst(next[which]) else { return None };
+    let Some(Inst::Bin(BinOp::Add | BinOp::Shl, i, by)) = f.def_inst(next[which]) else { return None };
     if i != params[which] || f.as_iconst(by).is_none() || is_inside(limit) && f.as_iconst(limit).is_none() {
         return None;
     }

@@ -139,11 +139,15 @@ fn digits_of_a_float(x: &mut Builder, v: Value, down: BinOp) -> Value {
     let by = if ty.is_vector() { x.ins(Inst::Splat(ty, by)) } else { by };
     x.bin(down, v, by)
 }
+fn is_kept_by_cards(x: f32) -> bool {
+    x.is_finite() && !x.is_subnormal()
+}
+
 fn finite(m: &mut Module) {
     for f in m.bodies.iter_mut().flatten() {
         for i in f.insts.iter_mut() {
             if let Inst::Fconst(Type::F32, k) = &mut i.op
-                && !f32::from_bits(*k as u32).is_finite()
+                && !is_kept_by_cards(f32::from_bits(*k as u32))
             {
                 *k = 2.0f32.to_bits() as u64;
             }
@@ -153,7 +157,7 @@ fn finite(m: &mut Module) {
                 && ty.scalar() == Type::F32
             {
                 for lane in f.consts[c].chunks_mut(4) {
-                    if !f32::from_le_bytes(lane.try_into().unwrap()).is_finite() {
+                    if !is_kept_by_cards(f32::from_le_bytes(lane.try_into().unwrap())) {
                         lane.copy_from_slice(&2.0f32.to_le_bytes());
                     }
                 }

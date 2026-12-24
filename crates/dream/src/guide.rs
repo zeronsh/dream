@@ -373,7 +373,8 @@ A vertex function gives `Placed { at, seen }`, its fragment function gets `seen`
 Runs that work together take `group: Group<N>` first. `group.each(|k| ..)` lets every lane `k` do its part (`k.index` counts in the group, `k.run` over all, `k.part_of(values, 4)` are its values) and goes on when all are done.
 `sum`, `fold` and `scan` join what `each` gave; `share`, `tally` and `deal` make memory that the whole group reads after that step. Results go to computed places of a `Scatter<T>`: `out.put(i, x)`. No step sees half of another, and
 `Group.of(i, n)` runs the same kernel on the processor.
-Overflow, bad indices and `panic` stop a kernel, and the program panics with the place. What a card cannot do (texts, services, allocation) is an error at compile time.", [
+Overflow, bad indices and `panic` stop a shader, and the program panics with the place. Nothing is said, and the pixel stays as it was, by vertex functions in browsers, by fragment functions that may give None and, built with `-O`, by
+all fragment functions in browsers and by all that draws on Metal. What a card cannot do (texts, services, allocation) is an error at compile time.", [
         ("use gpu.web as gpu", "gpu.vulkan and gpu.metal have the same as methods"),
         ("away.dot(away)", "a method of arrays"),
         ("stars[c.instance]", "a u32 is an index as it is"),

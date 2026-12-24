@@ -2,7 +2,7 @@ use crate::legal::{PUT, Refusal, TROUBLE};
 use crate::shapes::{At, Part, Shape, Whole, Wholes};
 use crate::tree::{Step, Tree};
 use dream_base::{FxHashMap, IndexVec, Span};
-use dream_ir::{Block, Callee, CastOp, Def, Function, GlobalId, Inst, InstId, Module, Slot, Term, Type, Value};
+use dream_ir::{BinOp, Block, Callee, CastOp, Def, Function, GlobalId, Inst, InstId, Module, Slot, Term, Type, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stage {
@@ -104,7 +104,7 @@ impl<'a> Shader<'a> {
     pub fn new(m: &'a Module, f: &'a Function, face: &'a Interface, tree: Tree, repeats: &dyn Fn(&Inst) -> bool, inlines: bool, packs: bool) -> Result<Shader<'a>, Refusal> {
         let n = f.values.len();
         let mut s = Shader { m, f, face, tree, how: IndexVec::from_elem(How::Unused, n), at: IndexVec::from_elem(None, n), homes: vec![], wholes: vec![], whole_of: FxHashMap::default(), seen_in: vec![], seen_out: vec![] };
-        s.addresses(packs)?;
+        s.addresses(packs, inlines)?;
         s.uses(repeats, inlines);
         s.scopes();
         s.seats();
@@ -135,7 +135,7 @@ impl<'a> Shader<'a> {
             },
         }
     }
-    fn addresses(&mut self, packs: bool) -> Result<(), Refusal> {
+    fn addresses(&mut self, packs: bool, joins_shared: bool) -> Result<(), Refusal> {
         let f = self.f;
         let mut found: Vec<(Home, Vec<(At, Type)>)> = vec![];
         for b in f.blocks.iter() {
@@ -166,12 +166,22 @@ impl<'a> Shader<'a> {
                 let shape = match h {
                     Home::Given => Some(Shape { stride: 4, parts: vec![Part { at: 0, lanes: 4, ty: Type::I32 }] }).filter(|_| all.iter().all(|(at, _)| at.terms().all(|t| t.1 % 4 == 0))),
                     Home::Buffer(_) if !self.is_shared(h) => Shape::found(self.size_of(h) / 4, &all, packs),
+                    Home::Shared(place) if joins_shared && !self.is_shared(h) => Shape::found(self.shared_words(place), &all, packs).filter(|s| s.is_one() && matches!(s.stride, 2 | 4)),
                     _ => None,
                 };
                 let is_real = all.iter().all(|a| a.1 == Type::F32) && !self.is_shared(h) && h != Home::Given && self.is_plain(h);
                 (h, shape.unwrap_or_else(|| Shape::plain(if is_real { Type::F32 } else { Type::I32 })))
             })
             .collect();
+        let mut wholes = self.wholes_now();
+        if self.leaves_partly_written(&wholes) {
+            wholes = self.wholes_now();
+        }
+        (self.wholes, self.whole_of) = (wholes.all, wholes.of);
+        Ok(())
+    }
+    fn wholes_now(&self) -> Wholes {
+        let f = self.f;
         let mut wholes = Wholes::default();
         let place_of = |p: Value| self.at[p];
         let shape_of = |h: Home| self.shape(h).filter(|s| s.stride > 1 && h != Home::Given).cloned();
@@ -180,8 +190,21 @@ impl<'a> Shader<'a> {
             _ => self.meets(op).then_some(None),
         };
         f.blocks.ids().for_each(|b| Wholes::find(f, b, &place_of, &shape_of, &changes, &mut wholes));
-        (self.wholes, self.whole_of) = (wholes.all, wholes.of);
-        Ok(())
+        wholes
+    }
+    fn leaves_partly_written(&mut self, wholes: &Wholes) -> bool {
+        let f = self.f;
+        let mut found = false;
+        for i in f.blocks.iter().flat_map(|b| &b.insts) {
+            let Inst::Store(_, p, ..) = f.insts[*i].op else { continue };
+            let Some(At { home: home @ Home::Shared(_), .. }) = self.at[p] else { continue };
+            let own = &mut self.homes.iter_mut().find(|h| h.0 == home).unwrap().1;
+            if own.stride > 1 && !wholes.of.contains_key(i) {
+                *own = Shape::plain(own.parts[0].ty);
+                found = true;
+            }
+        }
+        found
     }
     fn size_of(&self, h: Home) -> u32 {
         self.face.inputs.iter().find_map(|i| if let Input::Buffer { place, size, .. } = i { (Home::Buffer(*place) == h).then_some(*size) } else { None }).unwrap_or(0)
@@ -433,6 +456,22 @@ impl<'a> Shader<'a> {
     }
     pub fn shared_words(&self, place: u32) -> u32 {
         self.face.inputs.iter().find_map(|i| if let Input::Shared { place: own, size, .. } = i { (*own == place).then_some(size.div_ceil(4).max(1)) } else { None }).unwrap()
+    }
+    pub fn lowest_of_clamped(&self, v: Value, mask: Value) -> Option<u32> {
+        let mask = self.f.as_iconst(mask)?;
+        let is_clamped = matches!(self.f.def_inst(v), Some(Inst::Bin(BinOp::SMin | BinOp::SMax, ..)));
+        (is_clamped && [0xff, 0xffff].contains(&mask)).then(|| (mask as u32).count_ones())
+    }
+    pub fn is_fixed_number(&self, v: Value) -> bool {
+        matches!(self.f.def_inst(v), Some(Inst::Fconst(_, k)) if !f32::from_bits(k as u32).is_nan())
+    }
+    pub fn are_chosen(&self, a: Value, b: Value) -> bool {
+        let f = self.f;
+        let both = |own: &[Value]| own.contains(&a) && own.contains(&b);
+        let by_order = f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(f.insts[*i].op, Inst::Select(_, x, y) if both(&[x, y]) && !self.is_fixed_number(y)));
+        let mut met: FxHashMap<Value, Vec<Value>> = FxHashMap::default();
+        f.blocks.ids().flat_map(|b| self.moves(b)).for_each(|(p, v)| met.entry(p).or_default().push(v));
+        by_order || met.values().any(|own| both(own))
     }
     pub fn tells(&self, i: InstId) -> bool {
         matches!(self.f.insts[i].op, Inst::Call(Callee::Func(g), _) if self.m.decls[g].name == TROUBLE)

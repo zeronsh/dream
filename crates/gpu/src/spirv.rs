@@ -96,6 +96,7 @@ mod op {
     pub const BITWISE_XOR: u16 = 198;
     pub const BITWISE_AND: u16 = 199;
     pub const NOT: u16 = 200;
+    pub const BIT_FIELD_U_EXTRACT: u16 = 203;
     pub const BIT_REVERSE: u16 = 204;
     pub const BIT_COUNT: u16 = 205;
     pub const DPDX: u16 = 207;
@@ -326,7 +327,12 @@ pub fn print(s: &Shader, v: &Vulkan, name: &str) -> Result<Vec<u32>, Refusal> {
     put(&mut all, op::ENTRY_POINT, &entry);
     match s.face.stage {
         Stage::Kernel(n) => put(&mut all, op::EXECUTION_MODE, &[main, 17, n, 1, 1]),
-        Stage::Fragment => put(&mut all, op::EXECUTION_MODE, &[main, 7]),
+        Stage::Fragment => {
+            put(&mut all, op::EXECUTION_MODE, &[main, 7]);
+            if s.face.trouble.is_some() {
+                put(&mut all, op::EXECUTION_MODE, &[main, 9]);
+            }
+        }
         Stage::Vertex => {}
     }
     if v.keeps_nan {
@@ -1079,8 +1085,16 @@ impl Writer<'_> {
                     return from_lib(self, if o == FMin { ext::N_MIN } else { ext::N_MAX }, &[a, b]);
                 }
                 let (x, y) = (self.value(a)?, self.value(b)?);
-                let c = self.make(if o == FMin { op::F_LESS } else { op::F_GREATER }, bit, &[x, y]);
+                let mut c = self.make(if o == FMin { op::F_LESS } else { op::F_GREATER }, bit, &[x, y]);
+                if !s.is_fixed_number(b) {
+                    c = self.told_from_least(c, y, word, bit);
+                }
                 self.make(op::SELECT, real, &[c, x, y])
+            }
+            Inst::Bin(And, a, b) if let Some(bits) = s.lowest_of_clamped(a, b) => {
+                let x = self.value(a)?;
+                let (first, count) = (self.word(0), self.word(bits));
+                self.make(op::BIT_FIELD_U_EXTRACT, word, &[x, first, count])
             }
             Inst::Bin(SRem, a, b) => {
                 let (x, y) = (self.value(a)?, self.value(b)?);
@@ -1183,7 +1197,13 @@ impl Writer<'_> {
                     Fcc::Ge => op::F_GREATER_EQUAL,
                     Fcc::Ord | Fcc::Uno => return Err(no_such(&node.op)),
                 };
-                binary(self, o, a, b)?
+                let c = binary(self, o, a, b)?;
+                if !matches!(cc, Fcc::Eq | Fcc::Ne) && s.are_chosen(a, b) {
+                    let otherwise = self.value(if s.is_fixed_number(b) { a } else { b })?;
+                    self.told_from_least(c, otherwise, word, bit)
+                } else {
+                    c
+                }
             }
             Inst::Select(c, a, b) => {
                 let (c, a, b) = (self.value(c)?, self.value(a)?, self.value(b)?);
@@ -1246,6 +1266,13 @@ impl Writer<'_> {
         })
     }
 
+    fn told_from_least(&mut self, c: Id, otherwise: Id, word: Id, bit: Id) -> Id {
+        if self.v.keeps_nan {
+            return c;
+        }
+        let is = self.is_number(otherwise, true, word, bit);
+        self.make(op::LOGICAL_AND, bit, &[c, is])
+    }
     fn is_number(&mut self, x: Id, is: bool, word: Id, bit: Id) -> Id {
         let bits = self.make(op::BITCAST, word, &[x]);
         let (most, endless) = (self.word(0x7fff_ffff), self.word(0x7f80_0000));

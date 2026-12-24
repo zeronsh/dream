@@ -65,7 +65,7 @@ use gpu.vk.{
     VkImportSemaphoreFdInfoKHR, VkInstance, VkInstanceCreateInfo, VkMemoryAllocateInfo,
     VkMemoryBarrier2, VkMemoryDedicatedAllocateInfo, VkMemoryGetFdInfoKHR,
     VkMemoryHostPointerPropertiesEXT, VkMemoryRequirements, VkOffset2D, VkOffset3D,
-    VkPhysicalDevice, VkPhysicalDeviceExternalMemoryHostPropertiesEXT,
+    VkPhysicalDevice, VkPhysicalDeviceExternalMemoryHostPropertiesEXT, VkPhysicalDeviceFeatures,
     VkPhysicalDeviceFloatControlsProperties, VkPhysicalDeviceMemoryProperties,
     VkPhysicalDeviceProperties, VkPhysicalDeviceProperties2, VkPhysicalDeviceVulkan13Features,
     VkPipeline, VkPipelineCache, VkPipelineColorBlendAttachmentState,
@@ -85,11 +85,17 @@ const IN_FLIGHT: usize = 3
 const FIRST_ROOM: usize = 1 << 18
 const ALIGNED: usize = 256
 const PLACES: usize = 8
-const ROOMS: usize = 10
+const ROOMS: usize = 12
+const ROOMS_FROM: usize = 18
 const PUSHED: usize = 128
-const TROUBLE: usize = 7
 const WATCHED: usize = 128
-const MOST_LOOSE: usize = 64
+const TOLD: usize = 20
+const HEAD_OF_CODE: usize = 5
+const SAYS_OF: u32 = 71
+const ITS_PLACE: u32 = 33
+const NEVER_WRITTEN: u32 = 24
+const POINTS_INTO: u32 = 65
+const STORES_AT_ONCE: u32 = 228
 const MOST_GROUPS: usize = 65535
 
 const STAGES: u32 =
@@ -259,6 +265,7 @@ struct Can {
     share_host_memory: bool = false
     pass_fences: bool = false
     keep_nan: bool = false
+    store_drawing: [bool; 2] = [false; 2]
     host_alignment: u64 = 4096
 }
 
@@ -507,6 +514,16 @@ fn start(core: usize) -> bool
     var all = VkPhysicalDeviceProperties2 { pNext: addr_of_mut(mut floats).address() }
     calls.vkGetPhysicalDeviceProperties2.call((look(c).physical, addr_of_mut(mut all)))
     can.keep_nan = floats.shaderSignedZeroInfNanPreserveFloat32 != 0
+    var has = VkPhysicalDeviceFeatures {}
+    calls.vkGetPhysicalDeviceFeatures.call((look(c).physical, addr_of_mut(mut has)))
+    let used = VkPhysicalDeviceFeatures {
+        vertexPipelineStoresAndAtomics: has.vertexPipelineStoresAndAtomics,
+        fragmentStoresAndAtomics: has.fragmentStoresAndAtomics
+    }
+    can.store_drawing = [
+        used.vertexPipelineStoresAndAtomics != 0,
+        used.fragmentStoresAndAtomics != 0
+    ]
     let modern = VkPhysicalDeviceVulkan13Features { dynamicRendering: 1, synchronization2: 1 }
     let weight = 1.0f32
     let queues = VkDeviceQueueCreateInfo {
@@ -519,7 +536,8 @@ fn start(core: usize) -> bool
         queueCreateInfoCount: 1,
         pQueueCreateInfos: addr_of(queues).address(),
         enabledExtensionCount: names.len as u32,
-        ppEnabledExtensionNames: first(names)
+        ppEnabledExtensionNames: first(names),
+        pEnabledFeatures: addr_of(used).address()
     }
     var device = VkDevice {}
     if calls.vkCreateDevice.call((
@@ -598,7 +616,7 @@ fn make_layouts(c: usize)
     }
     for i in PLACES as u32..ROOMS as u32 {
         places.push(VkDescriptorSetLayoutBinding {
-            binding: ROOMS as u32 + i,
+            binding: (ROOMS_FROM - PLACES) as u32 + i,
             descriptorType: VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
             descriptorCount: 1,
             stageFlags: stages
@@ -2265,7 +2283,7 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
         if given.buffers[i].buffer.at != 0 {
             writes[count] = VkWriteDescriptorSet {
                 dstSet: made,
-                dstBinding: (if i < PLACES { i } else { i + ROOMS }) as u32,
+                dstBinding: (if i < PLACES { i } else { i + ROOMS_FROM - PLACES }) as u32,
                 descriptorCount: 1,
                 descriptorType: VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                 pBufferInfo: addr_of(given.buffers[i]).address()
@@ -2345,6 +2363,10 @@ fn give_all<G>(
         belongs(places[buffers + i].owner, core)
         given.images[side * 4 + i] = VkImageView { at: places[buffers + i].first as u64 }
     }
+    if facts[2] != 255 {
+        let at = facts[2] as usize
+        given.buffers[if at < PLACES { at } else { at - ROOMS_FROM + PLACES }] = watch(core, slot, shader)
+    }
     if facts[1] == 255 { return }
     let bytes = shader.read_of(bytes_at(addr_of(values)))
     if facts[0] == 1 {
@@ -2363,11 +2385,13 @@ fn watch(core: usize, slot: usize, shader: Shader) -> VkDescriptorBufferInfo
         let w = look(core).slots[slot].watched[i]
         if w.key == shader.key() && shader.has_troubles(w.troubles) { return w.room }
     }
-    if count == WATCHED {
-        panic("more than {WATCHED} kernels in one list of commands: send the first of them before")
-    }
+    if count == WATCHED { return look(core).slots[slot].watched[WATCHED - 1].room }
     let (room, at) = put_bytes(core, slot, [0; 16])
-    let watched = Watched { key: shader.key(), at, room, troubles: shader.troubles }
+    let watched = if count == WATCHED - 1 {
+        Watched { at, room }
+    } else {
+        Watched { key: shader.key(), at, room, troubles: shader.troubles }
+    }
     change(core, |mut c| {
         c.slots[slot].watched[count] = watched
         c.slots[slot].watches = count + 1
@@ -2402,13 +2426,40 @@ fn keep(core: usize, made: Made) {
     change(core, |mut c| c.made.push(made))
 }
 
+fn without_stores(words: [u32], place: u32) -> Vec<u32>
+    needs Alloc
+{
+    var made: Vec<u32> = []
+    made.extend(words[..HEAD_OF_CODE])
+    var (at, room, inside) = (HEAD_OF_CODE, 0u32, 0u32)
+    while at < words.len {
+        let count = max(words[at] >> 16, 1) as usize
+        let line = words[at..min(at + count, words.len)]
+        at += count
+        let what = line[0] & 0xffff
+        if what == SAYS_OF && line.len == 4 && line[2] == ITS_PLACE && line[3] == place {
+            room = line[1]
+            made.extend([(3 << 16) | SAYS_OF, room, NEVER_WRITTEN])
+        }
+        if what == POINTS_INTO && line.len > 3 && line[3] == room { inside = line[2] }
+        if what == STORES_AT_ONCE && line.len > 1 && line[1] == inside { continue }
+        made.extend(line)
+    }
+    made
+}
+
 fn made_for(core: usize, shader: Shader) -> VkShaderModule
     needs Foreign
 {
     if !look(core).can.keep_nan {
         panic("this graphics card may lose NaN, infinity and the sign of zero, functions of Dream need them")
     }
-    let Ok(at) = try module_of(core, shader.words()) else { refused() }
+    let place = shader.facts[2] as usize
+    let words = shader.words()
+    let is_silent = place >= TOLD && place != 255 && !look(core).can.store_drawing[place - TOLD]
+    provide Alloc = in_heap(heap_of(core))
+    let quiet = if is_silent { without_stores(words, place as u32) } else { [] }
+    let Ok(at) = try module_of(core, if is_silent { quiet[..] } else { words }) else { refused() }
     at
 }
 
@@ -2651,7 +2702,6 @@ impl Work {
         var given = Given {}
         var pushed = [0u8; PUSHED]
         give_all(c, slot, mut given, mut pushed, what.shader, what.places, what.given, 0)
-        if what.shader.facts[2] != 255 { given.buffers[TROUBLE] = watch(c, slot, what.shader) }
         bind(c, slot, mut given, true)
         push(c, list, pushed)
         let groups = what.count.div_ceil(what.shader.group as usize)

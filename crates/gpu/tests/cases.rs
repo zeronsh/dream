@@ -40,6 +40,98 @@ b0:
 }
 
 #[test]
+fn a_clamped_sum_beside_other_bytes_leaves_them() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i8 v0 + 1 align 1
+  v2 = load.i8 v0 + 2 align 1
+  v3 = saddsat v1, v2
+  v4 = ssubsat v2, v1
+  store v3, v0 + 16 align 1
+  store v4, v0 + 21 align 1
+  v5 = load.i16 v0 + 4 align 2
+  v6 = load.i16 v0 + 6 align 2
+  v7 = saddsat v5, v6
+  v8 = ssubsat v6, v5
+  store v7, v0 + 24 align 2
+  store v8, v0 + 34 align 2
+  v9 = zext.i64 v7
+  ret v9
+}
+",
+    );
+}
+
+#[test]
+fn a_loop_ends_when_its_number_falls_past_zero() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = iconst.i32 7
+  v3 = and v1, v2
+  v4 = iconst.i32 -2147483645
+  v5 = add v4, v3
+  v6 = iconst.i32 0
+  jump b1(v3, v6)
+b1(v7: i32, v8: i32):
+  v9 = iconst.i32 1000
+  v10 = cmp.ult v7, v9
+  br v10, b2, b3(v5, v8)
+b2:
+  v11 = add v8, v7
+  v12 = iconst.i32 -2
+  v13 = add v7, v12
+  jump b1(v13, v11)
+b3(v14: i32, v15: i32):
+  v16 = iconst.i32 65533
+  v17 = cmp.slt v14, v16
+  br v17, b4, b5
+b4:
+  v18 = iconst.i32 3
+  v19 = add v15, v18
+  v20 = iconst.i32 -2
+  v21 = add v14, v20
+  jump b3(v21, v19)
+b5:
+  v22 = zext.i64 v15
+  v23 = zext.i64 v14
+  v24 = iconst.i64 32
+  v25 = shl v23, v24
+  v26 = or v25, v22
+  ret v26
+}
+",
+    );
+}
+
+#[test]
+fn a_loop_that_falls_by_steps_ends_below_its_step() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v2 = iconst.i32 7
+  v3 = and v1, v2
+  v4 = iconst.i32 0
+  jump b1(v3, v4)
+b1(v5: i32, v6: i32):
+  v7 = iconst.i32 -3
+  v8 = add v5, v7
+  v9 = add v6, v1
+  v10 = iconst.i32 -4
+  v11 = cmp.sgt v8, v10
+  br v11, b1(v8, v9), b2
+b2:
+  v12 = zext.i64 v9
+  ret v12
+}
+",
+    );
+}
+
+#[test]
 fn what_is_left_of_a_number_below_zero_is_below_zero() {
     agrees(
         "func @main(v0: ptr) -> i64 export {
@@ -63,6 +155,31 @@ b0:
   v17 = shl v15, v16
   v18 = or v17, v14
   ret v18
+}
+",
+    );
+}
+
+#[test]
+fn a_known_array_moves_within_itself() {
+    agrees(
+        "global $t0 align 16 writable x277e2bd0c8925cafbdc66aae87b423c72675c7c75b750886b45270ff86fab8b6c43fb2d9840bbe28c642d9d4c9369d733ae270c1836822d78f874ac37319fc04
+
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = global $t0+0
+  v2 = iconst.i64 59
+  v3 = addr v1 + 5
+  memmove v3, v1, v2 align 1
+  v4 = iconst.i64 6
+  v5 = memcmp v1, v0, v4
+  v6 = iconst.i32 0
+  v7 = cmp.sgt v5, v6
+  check.assert v7
+  v8 = iconst.i64 16
+  memcopy v0, v1, v8 align 1
+  v9 = iconst.i64 0
+  ret v9
 }
 ",
     );

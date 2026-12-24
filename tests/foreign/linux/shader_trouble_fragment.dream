@@ -1,0 +1,36 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{Corner, Placed}
+use gpu.vulkan.Gpu
+
+fn part(whole: u32, by: u32) -> f32 {
+    if by == 9 { panic("nine is not a divisor") }
+    (whole / by) as f32 / 255.0
+}
+
+@shader.vertex
+fn corner(c: Corner) -> Placed<f32> {
+    let at = [(c.vertex & 1) as f32, (c.vertex >> 1) as f32] * 4.0 - 1.0
+    Placed { at: [..at, 0.0, 1.0], seen: 1.0 }
+}
+
+@shader.fragment
+fn shade(seen: f32, by: [u32]) -> [f32; 4] { [seen, part(200, by[1]), 0.0, 1.0] }
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else {
+        Out.println("skipped: this machine has no GPU")
+        return
+    }
+    defer gpu.close()
+    let picture = gpu.texture(2, 1)
+    defer picture.close()
+    for by in [[1u32, 2, 3], [1, 9, 3]] {
+        var pass = gpu.begin().draw(picture, Some([0.0, 0.0, 0.0, 0.0]))
+        pass.paint(corner.with(), shade.with(by), 3)
+        pass.end().send()
+        Out.println("{gpu.read_texture(picture):?}")
+    }
+}
