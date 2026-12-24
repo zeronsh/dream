@@ -32,6 +32,14 @@ fn programs_are_the_same_when_std_is_checked_along_with_them() {
 }
 
 #[test]
+fn a_module_of_std_is_checked_by_itself() {
+    for name in ["traits", "hash", "vec", "iter", "types"] {
+        let checked = Command::new(env!("CARGO_BIN_EXE_dream")).arg("check").arg(repository().join("std").join(name).with_extension("dream")).output().unwrap();
+        assert!(checked.status.success(), "{name}: {}", String::from_utf8_lossy(&checked.stderr));
+    }
+}
+
+#[test]
 fn the_image_is_made_anew_when_it_does_not_fit() {
     let dir = scratch("image");
     let compiler = dir.join("dream");

@@ -424,6 +424,8 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
     let mut bodies = std::mem::take(&mut cx.p.bodies);
     bodies.raw.resize_with(n, || None);
     let mut dispatched: Vec<(DefId, DefId)> = vec![];
+    let mut called = BitSet::new(n);
+    called.fill_below(cx.old.defs);
     while !work.is_empty() {
         work.sort();
         let this = &*cx;
@@ -454,15 +456,12 @@ fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(Def
                 bodies[d] = body;
             }
             for r in all.refs {
-                if !seen.insert(r.0 as usize) {
-                    continue;
-                }
                 let parent = cx.p.defs[r].parent;
-                if cx.p.fns.contains_key(&r) || cx.p.consts.contains_key(&r) {
-                    work.push(r);
-                }
-                if parent.is_some() && matches!(cx.p.defs[parent].kind, DefKind::Trait) {
+                if parent.is_some() && matches!(cx.p.defs[parent].kind, DefKind::Trait) && called.insert(r.0 as usize) {
                     dispatched.push((parent, r));
+                }
+                if seen.insert(r.0 as usize) && (cx.p.fns.contains_key(&r) || cx.p.consts.contains_key(&r)) {
+                    work.push(r);
                 }
             }
         }

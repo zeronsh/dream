@@ -1010,10 +1010,6 @@ impl<'a> Cx<'a> {
     pub fn is_own_arena(&self, record: Ty) -> bool {
         self.allocator(record) == Some(self.lang.arena)
     }
-    pub fn heap_record(&self) -> (Ty, Ty) {
-        let service = Ty::new(TyKind::Service(self.lang.alloc, &[]));
-        (service, self.handler_type(service, Ty::adt(self.lang.heap, &[]), &|_| None))
-    }
     pub fn provides_heaps(&self) -> bool {
         *self.has_heaps.get_or_init(|| self.p.bodies.iter().flatten().any(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { value, .. } if matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == self.lang.heap)))))
     }
