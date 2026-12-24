@@ -865,8 +865,11 @@ impl Reply {
     fn is_cut_by_peer(self) -> bool {
         self.line != 0 && http2.ask(self.line, |l| l.on[self.place].cut)
     }
+    fn has_not_begun(self) -> bool {
+        self.stage == Fresh || self.stage == Heading || self.stage == Held
+    }
     fn take_back(mut self) -> bool {
-        if self.stage != Fresh && self.stage != Heading && self.stage != Held { return false }
+        if !self.has_not_begun() { return false }
         self.filled = self.mark
         self.left = 0
         self.stage = Fresh
@@ -929,9 +932,10 @@ impl Reply {
                 if given > 0 { return given }
                 continue
             }
+            if self.mark > 0 { self.send_until(self.mark)? }
             if self.waits {
                 self.waits = false
-                self.deliver(b"HTTP/1.1 100 Continue\r\n\r\n")?
+                if self.has_not_begun() { self.deliver(b"HTTP/1.1 100 Continue\r\n\r\n")? }
             }
             if self.body.framing != Chunked && into.len >= 1024 {
                 let most = if into.len as u64 > self.body.left {
@@ -966,8 +970,10 @@ impl Reply {
     {
         if self.waits {
             self.waits = false
-            provide Alloc = http2.heap_of(self.line)
-            http2.change(self.line, |mut l| l.interim(self.place))
+            if self.has_not_begun() {
+                provide Alloc = http2.heap_of(self.line)
+                http2.change(self.line, |mut l| l.interim(self.place))
+            }
         }
         let n = http2.read_some(self.line, self.place, mut into)?
         if http2.ask(self.line, |l| l.on[self.place].too_large) { fail TooLarge }
@@ -1333,7 +1339,7 @@ fn exchange(
             }
             if reply.raw.size < end - head_end || reply.raw.size == 0 {
                 reply.raw.free()
-                reply.raw = Block.new(max(end - head_end, settings.buffer))
+                reply.raw = Block.new(max(end - head_end, max(settings.buffer, 1024)))
             }
             reply.raw.put_at(0, input[head_end..end])
             reply.raw_at = 0

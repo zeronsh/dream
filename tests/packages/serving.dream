@@ -66,6 +66,13 @@ fn answer(request: Request, mut reply: Reply, seen: Atomic<u64>)
             }
             reply.text("{total}")?
         }
+        "/early" => {
+            reply.write(b"early")?
+            reply.flush()?
+            var block = [0u8; 10]
+            let n = reply.read(mut block)?
+            reply.write(block[..n])?
+        }
         "/ignored" => reply.text("not read")?
         "/refuse" => fail HttpError.Refuse(403)
         "/broken" => { reply.write(b"half")?; fail IoError.NotFound }
@@ -500,7 +507,31 @@ test "a body that is read as it comes" {
             "HTTP/1.1 200 OK/T/Content-Length: 8//not read"
         expect talk(at, "POST /upload {H}Transfer-Encoding: chunked\r\n\r\n3\r\nabcd")?
             .starts_with("HTTP/1.1 400 ")
+        expect talk(at, "POST /early {H}Expect: 100-continue\r\nContent-Length: 2\r\n\r\n")? ==
+            "HTTP/1.1 200 OK/Transfer-Encoding: chunked//000005/early/"
     })?
+}
+
+test "who asks twice has the first answer before the body of the second is awaited" {
+    for buffer in [0usize, 8192] {
+        provide Io = TaskIo.with_fake_time()
+        provide Net = FakeNet.new().handler()
+        with_server(Settings { buffer }, |at, seen| {
+            let asked =
+                "GET / {H}\r\nPOST /echo {H}Expect: 100-continue\r\nContent-Length: 2\r\n\r\n"
+            expect talk(at, asked)?.starts_with("{HELLO}HTTP/1.1 100 Continue//HTTP/1.1 400 ")
+            let socket = Net.connect(at)?
+            defer Net.close(move socket)
+            Net.write_all(socket, "GET / {H}\r\nPOST /echo {H}Content-Length: 2\r\n\r\n".bytes())?
+            var first = [0u8; 100]
+            expect Io.within(seconds(1), || Net.read_exact(socket, mut first)?)? is Some(_)
+            Net.write_all(socket, b"ok")?
+            Net.finish(socket)?
+            var rest: Vec<u8> = []
+            Net.read_to_end(socket, mut rest, 10000)?
+            expect rest.ends_with(b"Content-Length: 2\r\n\r\nok")
+        })?
+    }
 }
 
 test "a body that stops coming ends the wait of who reads it" {
