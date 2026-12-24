@@ -27,7 +27,7 @@ mod valid;
 pub mod visit;
 mod words;
 
-use ctx::Why;
+use ctx::{Obligation, Why};
 use discharge::{Engine, Ground};
 pub use discharge::Stats;
 pub use keys::{ProofCache, rest_on};
@@ -277,16 +277,20 @@ impl<'p> Prover<'p> {
         let mut x = Exec::new(&mut self.ops, frame);
         x.run();
         let Exec { tree, mut loops, obligations, expected, .. } = x;
-        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut vec![0; body.exprs.len()]);
-        if self.engine.certify {
-            self.decide(def, &mut Proof::default());
+        if self.ops.partly_lawless {
+            return true;
         }
-        let matters = |why: Why| match why {
+        let matters = |o: &Obligation| match o.why {
             Why::Valid { .. } | Why::Entry(_) | Why::Preserved(_) | Why::Unsupported(..) | Why::Handled { .. } => true,
             Why::Assert(e) => !report::checkable(sh, body, e),
             _ => false,
         };
-        self.ops.partly_lawless || failures.iter().any(|f| matters(f.obligation.why))
+        self.engine.until_one_fails = Some(obligations.iter().map(matters).collect());
+        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut vec![0; body.exprs.len()]);
+        if self.engine.certify {
+            self.decide(def, &mut Proof::default());
+        }
+        self.ops.partly_lawless || !failures.is_empty()
     }
     fn stated_alone(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
         if !self.ops.sh.speaks_of_parts(body) {

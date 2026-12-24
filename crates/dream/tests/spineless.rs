@@ -2,6 +2,12 @@ use dream_base::par::par_map;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "common/instructions.rs"]
+mod instructions;
+use instructions::counted;
+
+const MOST_INSTRUCTIONS: u64 = 900_000_000_000;
+
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/spineless")
 }
@@ -78,8 +84,13 @@ fn a_mistake_in_the_engine_is_not_proven() {
     let right = place("right");
     let _ = std::fs::remove_dir_all(place(""));
     copy_all(&example(), &right);
-    let (passed, told) = compiler(&["check"], &right.join("main.dream"));
+    let ((passed, told), executed) = counted(|| {
+        let _ = std::fs::remove_dir_all(right.join(".dream"));
+        compiler(&["check"], &right.join("main.dream"))
+    });
     assert!(passed, "{told}");
+    println!("{executed:?} instructions of {MOST_INSTRUCTIONS}");
+    assert!(executed.is_none_or(|n| n < MOST_INSTRUCTIONS), "the proof of the engine takes {executed:?} instructions, more than {MOST_INSTRUCTIONS}");
     let wrong = par_map(BROKEN.len(), 1, |i| {
         let (file, from, to) = BROKEN[i];
         let folder = place(&format!("broken{i}"));
