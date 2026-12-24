@@ -1,5 +1,5 @@
 use std.derive.{rebuild, variant_pattern}
-use std.intrinsics.{is_copy, size_of}
+use std.intrinsics.{is_copy, size_of, type_name}
 use std.macros.{Code, Field, Tokens, Type, Variant}
 use std.map.{Map, Set}
 use std.mem.Plain
@@ -650,7 +650,6 @@ comptime fn shape_of_fields(fields: [Field]) -> Code {
 }
 
 pub comptime fn derive_pack(t: Type) -> Code {
-    let whole = "{t.module}.{t.text}"
     if t.kind is Enum {
         let tag = Code.ident(if t.variants.len <= 256 { "u8" } else { "u16" })
         let size = if t.variants.len <= 256 { 1 } else { 2 }
@@ -680,7 +679,7 @@ pub comptime fn derive_pack(t: Type) -> Code {
                 fn shape(mut out: Shape)
                     needs Alloc
                 {
-                    if !out.enter($whole) { return }
+                    if !out.enter("{$("{t.module}")}.{type_name<$t>()}") { return }
                     out.write($(if size == 1 { "[" } else { "[wide " }))
                     $for v in t.variants {
                         $if v.index > 0 { out.write("|") }
@@ -709,7 +708,7 @@ pub comptime fn derive_pack(t: Type) -> Code {
             fn shape(mut out: Shape)
                 needs Alloc
             {
-                if !out.enter($whole) { return }
+                if !out.enter("{$("{t.module}")}.{type_name<$t>()}") { return }
                 $if t.fields.len == 0 { out.write("\{\}") }
                 $(shape_of_fields(t.fields))
                 out.leave()
@@ -850,11 +849,16 @@ test "a key that comes twice is an error" {
     expect try from_bytes<Map<u8, bool>>([2, 7, 0, 7, 0]) is Err(NoSuchValue { at: 3 })
 }
 
+@derive(Pack)
+struct Row<T> { first: T, more: Vec<Row<T>> }
+
 test "a shape says what the bytes mean" {
     expect shape_of<Leaf>() == "\{name:str,size:u16\}"
     expect shape_of<Tree>() ==
         "[Nothing|Tip(\{name:str,size:u16\})|Fork\{sides:list #1,weight:f64\}]"
     expect shape_of<Vec<Option<(u8, usize)>>>() == "list (u8,u64)?"
+    expect shape_of<Row<Row<u8>>>() == "\{first:\{first:u8,more:list #1\},more:list #1\}"
+    expect shape_of<Row<Row<u16>>>() == "\{first:\{first:u16,more:list #1\},more:list #1\}"
 }
 
 test "a shape with more variants still reads what fewer wrote" {
