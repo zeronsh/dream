@@ -379,7 +379,7 @@ impl<'a> Fcx<'a> {
         }
         self.body.asks = crate::owned::asked(self.cx, self.owner, sig, d.generics);
         let end = |t: ast::TyId, name: Span| if t.is_some() { self.ast.tys[t].span } else { name };
-        let filled = self.ast.params[d.params].iter().zip(0..).filter(|(p, _)| p.mode != ast::Mode::Move);
+        let filled = self.ast.params[d.params].iter().zip(0..).zip(&sig.params).filter(|(_, q)| q.mode != Mode::Move && crate::from::may_store(q.mode, q.ty)).map(|(p, _)| p);
         self.body.sinks = filled.map(|(p, into)| SinkAt { into, at: crate::from::sink_at(self.ast, end(p.ty, p.name.span), p.from) }).collect();
         if d.ret.is_some() {
             self.body.sinks.push(SinkAt { into: Origin::RESULT, at: crate::from::sink_at(self.ast, end(d.ret, Span::NONE), d.from) });

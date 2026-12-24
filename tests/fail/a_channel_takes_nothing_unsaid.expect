@@ -32,6 +32,7 @@ error[E0505]: this stores a view from `inbox` in `r`, which the caller keeps
 10 | fn bad(r: Rooms, mut inbox: Inbox) needs Io { _ = try r.words.send(take(mut inbox.got)) }
    |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = the signature has to say it: `from inbox` after the type of `r`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn bad(r: Rooms from inbox, mut inbox: Inbox) needs Io { _ = try r.words.send(take(mut inbox.got)) }
 
 error[E0505]: this stores a view from `inbox` in `r`, which the caller keeps
   --> tests/fail/a_channel_takes_nothing_unsaid.dream:11:67
@@ -39,6 +40,7 @@ error[E0505]: this stores a view from `inbox` in `r`, which the caller keeps
 11 | fn bad6(r: Channel<Vec<u8>>, mut inbox: Inbox) needs Io { _ = try r.send(take(mut inbox.got)) }
    |                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = the signature has to say it: `from inbox` after the type of `r`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn bad6(r: Channel<Vec<u8>> from inbox, mut inbox: Inbox) needs Io { _ = try r.send(take(mut inbox.got)) }
 
 error[E0519]: this puts memory into `r` that is not from the `Alloc` it was made with
   --> tests/fail/a_channel_takes_nothing_unsaid.dream:14:9

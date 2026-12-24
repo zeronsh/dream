@@ -61,5 +61,6 @@ error[E0505]: this stores a view from `text` in `p`, which the caller keeps
 53 |     p.door.send(text) else {}
    |     ^^^^^^^^^^^^^^^^^
    = the signature has to say it: `from text` after the type of `p`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fn send_all(p: Program from text, move text: String)
 
 9 errors; `dream explain E0519` tells more

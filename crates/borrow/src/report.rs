@@ -555,7 +555,11 @@ impl<'a> Checker<'a> {
         }
     }
     pub fn announce(&mut self) {
+        let may_name_alloc = self.sig.is_some_and(|s| s.needs.iter().any(|n| self.is_alloc(*n)));
         for (k, into, source) in std::mem::take(&mut self.unannounced) {
+            if source == Origin::ALLOC && !may_name_alloc {
+                continue;
+            }
             let Some(at) = self.b.sinks.iter().find(|s| s.into == into).map(|s| s.at) else { continue };
             let own = if into >= Origin::ERROR { 0 } else { 1 << into };
             let listed = self.flow.and_then(|f| f.sources(into)).unwrap_or(0);

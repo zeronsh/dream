@@ -65,7 +65,7 @@ impl<'a> Checker<'a> {
     fn alloc_given_beside(&self, handler: LocalId) -> Option<LocalId> {
         self.giver(handler)?.given.iter().find(|g| self.is_alloc(g.0)).map(|g| g.1)
     }
-    fn is_alloc(&self, service: Ty) -> bool {
+    pub fn is_alloc(&self, service: Ty) -> bool {
         matches!(service.kind(), TyKind::Service(d, _) if Some(d) == self.p.lang.items.get(&sym::ALLOC).copied())
     }
     fn region_around(&mut self, provided: usize) -> Set {

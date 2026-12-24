@@ -256,6 +256,7 @@ error[E0505]: this stores a view from `outer` in `inner`, which the caller keeps
 201 |     inner.send(move q)?
     |     ^^^^^^^^^^^^^^^^^^
     = the signature has to say it: `from outer` after the type of `inner`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+    = try: fn pass(outer: Mailbox<Q>, inner: Mailbox<Q> from outer)
 
 error[E0519]: this puts memory into `outer` that is not from the `Alloc` it was made with
    --> tests/fail/packages/answers_between_allocs.dream:210:10
