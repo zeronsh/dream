@@ -53,8 +53,8 @@ impl Machine for OsMachine {
                 processor: "wasm32".to_string()
             }
         }
-        var names: Space<u8, 1280> = Space.new()
-        let at = names.start().address()
+        var names = [0u8; 1280]
+        let at = addr_of_mut(mut names).address()
         sys.describe_system(at)
         let name = |i: usize| text_of_system(at + i * sys.length_of_system_name()).to_string()
         About { host: name(1), system: name(0), release: name(2), processor: name(4) }
