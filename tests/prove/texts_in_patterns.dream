@@ -1,0 +1,39 @@
+fn kind(k: String) -> i64 {
+    match k {
+        "" => 0
+        "a" => 1
+        _ => 2
+    }
+}
+
+fn other(s: String)
+    requires kind(s) == 2
+    ensures s != ""
+{}
+
+fn wrong(s: String)
+    requires kind(s) == 2
+    ensures s == ""
+{}
+
+struct Named { s: String }
+
+fn within(n: Named) -> bool
+    ensures !result || n.s == "x"
+{
+    n is Named { s: "x" }
+}
+
+const WORDS: [str; 40] = ["b"; 40]
+
+fn sought(k: str) -> i64 {
+    for w in WORDS { if w == k { return 2 } }
+    1
+}
+
+fn main()
+    needs Alloc
+{
+    expect within(Named { s: "x".to_string() })
+    for w in WORDS { assert kind(w) == sought(w) }
+}

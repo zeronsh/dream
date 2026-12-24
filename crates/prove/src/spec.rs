@@ -593,6 +593,7 @@ impl<'p> Ops<'p> {
             }
             PatKind::Lit(e) => {
                 let (l, t) = (self.eval(fr, e), fr.ty(e));
+                let v = self.seq_of(v, ty);
                 self.equal(v, l, t)
             }
             PatKind::Range { lo, hi, inclusive } => {
