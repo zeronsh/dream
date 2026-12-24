@@ -4,7 +4,7 @@ fn main()
     needs Out, Alloc
 {
     let bell = Bell.new()
-    Out.print("{bell.take()}")
+    Out.println("{bell.take()}")
     bell.ring()
     Out.print("rung")
 }
