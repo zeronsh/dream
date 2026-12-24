@@ -304,7 +304,7 @@ impl Holds {
 }
 
 impl Program {
-    fn parts_all(&self, ty: &Ty, test: &dyn Fn(&Ty) -> bool) -> bool {
+    pub fn parts_all(&self, ty: &Ty, test: &dyn Fn(&Ty) -> bool) -> bool {
         if !test(ty) {
             return false;
         }

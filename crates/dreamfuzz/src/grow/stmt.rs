@@ -75,7 +75,11 @@ impl Grow {
             let l = &g.f.locals[l];
             l.block == 0 && !l.writable && !(l.owned && !g.p.copies(&l.ty))
         };
-        if (self.p.views(ty) || self.mentions_param(ty)) && !self.origins(&e).into_iter().all(|l| lasts(self, l)) { self.simplest(ty, true) } else { e }
+        let is_text = !self.p.parts_all(ty, &|t| *t != Ty::Str);
+        let number = |t: &Ty| matches!(t, Ty::Int(_) | Ty::Float | Ty::Single | Ty::Char) && *t != Ty::Int(IntTy::U8);
+        let has_numbers = |g: &Self, l: usize| !g.p.parts_all(&g.f.locals[l].ty, &|t| !matches!(t, Ty::Array(x, _) | Ty::Slice(x) | Ty::Vec(x) if number(x)));
+        let origins = if self.p.views(ty) || self.mentions_param(ty) { self.origins(&e) } else { vec![] };
+        if origins.into_iter().all(|l| lasts(self, l) && !(is_text && has_numbers(self, l))) { e } else { self.simplest(ty, true) }
     }
 
     fn stmt(&mut self, out: &mut Vec<Stmt>, d: usize) {
