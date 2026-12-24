@@ -633,3 +633,19 @@ fn a_handler_steps_to_the_next_operation_without_a_copy() {
     let all = names("cortex-a76", steps);
     assert_eq!(all, ["ldr x0, [x19, #0x10]", "add x19, x19, #0x10", "br x0"]);
 }
+
+#[test]
+fn a_table_is_found_from_the_far_end_of_a_long_loop() {
+    const GIVEN: usize = 60;
+    const CASES: usize = 15;
+    const CALLS: usize = 200;
+    let numbers: String = (0..GIVEN).map(|k| format!("  v{} = iconst.i64 {}\n", 10 + k, 0x9e37_79b9_7f4b * (2 * k + 1) & 0xffff_ffff_ffff)).collect();
+    let given = |k: usize| (0..GIVEN).map(|a| format!("v{}", 10 + (7 * a + k) % GIVEN)).collect::<Vec<_>>().join(", ");
+    let calls = |case: usize| (0..CALLS).map(|k| format!("  v{} = call @other({})\n", 1000 * (case + 1) + k, given(k))).collect::<String>();
+    let cases: String = (0..CASES).map(|k| format!("{k}: b{}, ", 2 + k)).collect();
+    let blocks: String = (0..CASES).map(|k| format!("b{}:\n{}  jump b1(v{})\n", 2 + k, calls(k), 1000 * (k + 1) + CALLS - 1)).collect();
+    let types = ["i64"; GIVEN].join(", ");
+    let all = names("apple-m1", &format!("declare @other({types}) -> i64\nfunc @main(v0: i64) -> i64 {{\nb0:\n{numbers}  jump b1(v0)\nb1(v1: i64):\n  switch v1 [{cases}else b99]\n{blocks}b99:\n  ret v1\n}}\n"));
+    assert!(all.len() > 1 << 18, "{}", all.len());
+    assert_eq!(all.iter().filter(|l| l.starts_with("br x")).count(), CASES + 1);
+}

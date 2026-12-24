@@ -15,6 +15,7 @@ const FAR_MARGIN: usize = 4 * NEAR;
 const FAR_WINDOW: usize = NEAR / 8;
 const LITERAL_WINDOW: usize = 16;
 const POOL: usize = FAR_MARGIN / 2;
+const PAGE: usize = 1 << 10;
 const UNROLLED_PROBES: u32 = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -221,9 +222,13 @@ impl Asm {
             self.refer(l, Reach::Address);
             return self.word(w);
         }
-        let distance = to as i64 - self.buf.len() as i64;
-        assert!(distance >= -(FAR as i64), "an address is out of reach");
-        self.word(w | place(Reach::Address, distance));
+        let mut beyond = (self.buf.len() - to as usize).saturating_sub(FAR).div_ceil(PAGE);
+        self.word(w | place(Reach::Address, to as i64 - self.buf.len() as i64 + (beyond * PAGE) as i64));
+        while beyond > 0 {
+            let pages = beyond.min(0xfff);
+            self.alu_imm12(op::SUB, Width::X, d, d, 1 << 12 | pages as u32);
+            beyond -= pages;
+        }
     }
 
     fn sym(&mut self, w: u32, kind: RelocKind, target: RelocTarget, addend: i64) {
@@ -347,7 +352,15 @@ impl Asm {
                 if end == NEVER || (f.reach == Reach::Near) != near || !now {
                     continue;
                 }
-                assert!(f.reach != Reach::Address, "an address is out of reach");
+                if f.reach == Reach::Address {
+                    let here = self.buf.len();
+                    let asked = std::mem::replace(&mut self.buf[f.at as usize], 0x1400_0000 | place(Reach::Whole, here as i64 - f.at as i64));
+                    self.fixes.push(Fix { at: here as u32, label: f.label, reach: Reach::Address });
+                    self.word(asked);
+                    self.word(0x1400_0000 | place(Reach::Whole, f.at as i64 - here as i64));
+                    f.at = UNBOUND;
+                    continue;
+                }
                 let here = match bridges.iter().rev().take(LITERAL_WINDOW).find(|b| b.0 == f.label) {
                     Some(b) => b.1,
                     None if f.reach == Reach::Literal => {
