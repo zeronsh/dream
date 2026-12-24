@@ -576,6 +576,7 @@ fn work_for_the_gpu_that_is_left_open_is_refused() {
 #[test]
 fn a_program_with_a_window_is_tested_without_a_screen() {
     let dir = folder("planner", &repository().join("examples/spineless"));
+    std::fs::write(dir.join("dream.toml"), "[dependencies]\nui = \"0.1.0\"\n").unwrap();
     par_map(2, 1, |i| match i {
         0 => good(dream(&dir, &["test", "sheet.dream"]), "the tests of the sheet"),
         _ => good(dream(&dir, &["build", "-O", "planner.dream", "-o", "planner"]), "the planner"),
