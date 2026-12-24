@@ -611,3 +611,10 @@ fn a_row_at_the_far_end_of_an_offset_is_stored_in_one_place() {
     let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr) {{\nb0:\n  v2 = load.i32 v1 + 0\n  v3 = splat.i32x4 v2\n{lanes}  store v9, v0 + 2147483640 align 1\n  ret\n}}\n"));
     assert!(all.iter().any(|l| l.contains("#0x7ffffff8")) && !all.iter().any(|l| l.contains("80000000")), "{all:#?}");
 }
+
+#[test]
+fn a_handler_steps_to_the_next_operation_without_a_copy() {
+    let steps = "sig 0 (i64, i64) chain -> i64\nfunc @main(v0: i64, v1: i64) chain -> i64 {\nb0:\n  v2 = inttoptr.ptr v0\n  v3 = iconst.i64 16\n  v4 = add v0, v3\n  v5 = load.ptr v2 + 16 align 8\n  tailcall v5:sig0(v4, v1)\n}\n";
+    let all = names("cortex-a76", steps);
+    assert_eq!(all, ["ldr x0, [x19, #0x10]", "add x19, x19, #0x10", "br x0"]);
+}

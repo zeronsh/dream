@@ -57,9 +57,7 @@ pub fn schedule<M: Machine>(f: &mut MFunc<M>, fl: &Flow, live: &Live, pressure: 
         if !relieved && (fl.depth(b) > 0 || f.blocks[b].freq >= 0.9) {
             changed |= s.balance(f, live, b, p, cpu, fl.depth(b));
         }
-        if fl.depth(b) > 0 {
-            changed |= s.sink_steps(f, live, b);
-        }
+        changed |= s.sink_steps(f, live, b);
     }
     let mut parents = vec![false; fl.loops.len()];
     fl.loops.iter().filter(|l| l.parent != NO_LOOP).for_each(|l| parents[l.parent as usize] = true);
