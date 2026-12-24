@@ -92,6 +92,8 @@ pub struct Terms {
     bounds: Vec<u64>,
     converted: FxHashMap<(CastOp, Type, T), T>,
     pub doubts: FxHashMap<T, bool>,
+    opens: FxHashMap<T, bool>,
+    pub unwritten: FxHashSet<T>,
     pub claims: Vec<Vec<Claim>>,
 }
 
@@ -372,7 +374,7 @@ impl Terms {
                 return self.constant(ty, v.w);
             }
         }
-        if ty != MEM && matches!(op, Bin(..) | Un(..) | Cmp(..) | Fcmp(..) | Ovf(..)) && args.iter().any(|a| self.is_open(*a)) {
+        if ty != MEM && matches!(op, Bin(..) | Un(..) | Cmp(..) | Fcmp(..) | Ovf(..)) && args.iter().any(|a| self.is_wholly_open(*a)) {
             let computed = self.keep(op, ty, args);
             return self.keep(Nop, ty, &[computed]);
         }
@@ -416,8 +418,44 @@ impl Terms {
         }
     }
 
-    fn is_open(&self, t: T) -> bool {
-        self.uninitialized(t) || self.op(t) == Op::Pure(Inst::Nop) && self.args(t).len() == 1
+    fn is_wholly_open(&mut self, t: T) -> bool {
+        if self.op(t) != Op::Concat {
+            return self.is_open(t);
+        }
+        (0..self.args(t).len()).all(|k| self.is_open(self.arg(t, k)))
+    }
+    pub fn is_open(&mut self, t: T) -> bool {
+        if matches!(self.op(t), Op::Const(_) | Op::Param(_)) {
+            return false;
+        }
+        if let Some(o) = self.opens.get(&t) {
+            return *o;
+        }
+        let args = self.args(t).to_vec();
+        let open = match self.op(t) {
+            Op::Load => self.uninitialized(t),
+            Op::Mu(..) => self.unwritten.contains(&t),
+            Op::MemFn(_) => self.reads_unwritten(&args),
+            Op::Pure(Inst::Nop) if args.len() == 1 => true,
+            Op::Pure(_) | Op::Lin(_) | Op::Concat => args.into_iter().any(|a| self.is_open(a)),
+            _ => false,
+        };
+        self.opens.insert(t, open);
+        open
+    }
+    fn reads_unwritten(&mut self, args: &[T]) -> bool {
+        const MOST: u64 = 256;
+        let n = self.as_int(args[3]).unwrap_or(0).min(MOST);
+        args[1..3].iter().any(|p| {
+            (0..n as u32).any(|k| {
+                let byte = self.byte_of(args[0], *p, k);
+                self.is_open(byte)
+            })
+        })
+    }
+    pub fn open(&mut self, symbol: T) -> bool {
+        self.opens.clear();
+        self.unwritten.insert(symbol)
     }
     fn computes_float(op: &Inst) -> bool {
         use BinOp::*;

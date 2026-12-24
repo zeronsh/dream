@@ -615,6 +615,9 @@ impl<'a> Prover<'a> {
         if self.e.t.doubtful(like) {
             self.e.t.soften(s);
         }
+        if self.e.t.is_open(like) {
+            self.e.t.open(s);
+        }
         s
     }
     fn is_pointer(&self, p: usize, class: usize) -> bool {
@@ -826,6 +829,9 @@ impl<'a> Prover<'a> {
             };
             if let Some(s) = class.symbol.filter(|_| g.iter().any(|(v, _)| self.e.t.doubtful(*v))) {
                 changed |= self.e.t.soften(s);
+            }
+            if let Some(s) = class.symbol.filter(|_| g.iter().any(|(v, _)| self.e.t.is_open(*v))) {
+                changed |= self.e.t.open(s);
             }
             if fits {
                 if let Some(s) = class.symbol.filter(|_| from == p || self.belongs(g[0].0, p)) {

@@ -834,3 +834,39 @@ b0:
     refuted(f, &altered(f, "load.b1x4 v0 + 0", "load.b1x4 v0 + 1"));
     proven(f, &altered(f, "load.b1x4 v0 + 0", "load.b1 v0 + 3"));
 }
+
+#[test]
+fn each_use_of_what_was_never_written_is_undefined_by_itself() {
+    let f = "func @f(v0: ptr deref 16, v1: i64) -> i32 {
+  slot s0 16 align 8
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i64 16
+  memcopy v2, v0, v3 align 1
+  v4 = iconst.i64 7
+  v5 = memeq v0, v2, v4
+  v6 = zext.i32 v5
+  v7 = andnot v6, v6
+  ret v7
+}";
+    proven(f, f);
+    let none = altered(f, "andnot v6, v6", "iconst.i32 0");
+    proven(f, &none);
+    proven(&none, f);
+    refuted(&none, &altered(f, "v3 = iconst.i64 16", "v3 = iconst.i64 6"));
+    let g = "func @f(v0: i64, v1: i64) -> i64 {
+  slot s0 16 align 8
+b0:
+  v2 = slotaddr s0+0
+  store v0, v2 + 0 align 8
+  v3 = load.i64 v2 + 0 align 8
+  v4 = cmp.ult v3, v1
+  v5 = zext.i64 v4
+  v6 = sub v5, v5
+  ret v6
+}";
+    proven(g, g);
+    let none = altered(g, "sub v5, v5", "iconst.i64 0");
+    proven(&none, g);
+    refuted(&none, &altered(g, "store v0, v2 + 0", "store v0, v2 + 8"));
+}
