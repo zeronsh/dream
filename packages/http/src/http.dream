@@ -26,6 +26,7 @@ const STREAM_FILE_PART: usize = 32768
 const INTAKE: usize = 32768
 const SILENCE: Duration = millis(500)
 const LEAST_FLOW: usize = 1024
+const MOST_INTERIM: u32 = 10
 
 pub enum HttpError {
     BadAddress
@@ -1553,6 +1554,39 @@ fn check_call(call: Call) -> str
     root
 }
 
+fn listen(socket: Socket, mut raw: Block, mut end: usize, limits: Limits)
+    needs Net, Io
+    fails IoError
+{
+    provide Alloc = Heap {}
+    let most = limits.head as u64 +| limits.body
+    var head = Head {}
+    head.begin(Response)
+    var (from, skipped, is_known) = (0usize, 0u32, false)
+    loop {
+        if end == raw.size {
+            if raw.size as u64 >= most { Io.sleep(Duration.MAX)? }
+            raw.grow(raw.size * 2)
+        }
+        let n = Net.read(socket, mut raw.after(end))?
+        if n == 0 { return }
+        end += n
+        while !is_known {
+            let whole = head.read(raw.all()[from..end], limits) catch { _ => return }
+            if !whole { break }
+            if head.status >= 200 {
+                if head.status >= 300 && !head.stays_open() { return }
+                is_known = true
+                continue
+            }
+            skipped += 1
+            if skipped > MOST_INTERIM { return }
+            from += head.at
+            head.begin(Response)
+        }
+    }
+}
+
 @sealed
 pub linear struct Connection {
     socket: Socket
@@ -1675,12 +1709,36 @@ impl Connection {
         let joined = call.body.len <= 16384
         var message = out.into_bytes()
         if joined { message.extend(call.body) }
-        var sent = try Net.write_all(self.socket, message)
-        if !joined && sent is Ok(_) { sent = try Net.write_all(self.socket, call.body) }
+        let sent = if joined {
+            try Net.write_all(self.socket, message)
+        } else {
+            try self.send_and_listen(message, call.body)
+        }
         if sent is Err(IoError.Cancelled) { fail IoError.Cancelled }
         let response = self.receive_head(call.method == "HEAD")?
         if sent is Err(_) { self.reusable = false }
         response
+    }
+    fn send_and_listen(mut self, head: [u8], body: [u8])
+        needs Net, Io
+        fails IoError
+    {
+        let usual = max(self.settings.limits.head, 4096)
+        if self.raw.size > usual {
+            self.raw.free()
+            self.raw = Block.new(usual)
+        }
+        self.raw_at = 0
+        self.raw_end = 0
+        var is_whole = false
+        Io.race(
+            || {
+                Net.write_both(self.socket, head, body)?
+                is_whole = true
+            },
+            || listen(self.socket, mut self.raw, mut self.raw_end, self.settings.limits)?
+        )?
+        if !is_whole { fail BrokenPipe }
     }
     fn expect_silence(mut self)
         needs Net, Io
@@ -1844,7 +1902,7 @@ impl Connection {
             self.raw_at += head.at
             if head.status < 200 {
                 skipped += 1
-                if head.status == 101 || skipped > 10 { fail Malformed }
+                if head.status == 101 || skipped > MOST_INTERIM { fail Malformed }
                 continue
             }
             self.received = 0
