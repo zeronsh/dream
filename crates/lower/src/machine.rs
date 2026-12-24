@@ -4,13 +4,14 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{BitSet, FxHashMap, List};
-use dream_ir::{BinOp, Block, Cc, Def, Function, Hint, Inst, Mem, Slot, Target, Term, Type, Value, visit_direct};
+use dream_ir::{BinOp, Block, Cc, Def, Function, Hint, Inst, Mem, Slot, Target, Term, TrapCode, Type, Value, visit_direct};
 use dream_thir::reads::{Reads, tracked};
 use dream_thir::*;
 use std::cell::RefCell;
 
 pub const DONE: i64 = -1;
 pub const LEAVING: i64 = 1 << 30;
+const MOVED: i64 = -2;
 
 #[derive(Default)]
 pub struct Suspends {
@@ -152,7 +153,11 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     }
     fx.finish_machine(state_at);
     fx.b.cur = entry;
+    let home = cx.stays(ty).then(|| hl.size.next_multiple_of(cx.pointer().bytes() as u64));
     let state = fx.load(state_at, Type::I32);
+    let state = home.map_or(state, |at| fx.state_at_home(me, at as i32, state));
+    let when_moved = home.map(|_| fx.say_moved());
+    fx.b.cur = entry;
     let closing = std::mem::take(&mut fx.suspends.closing);
     let over = fx.b.fresh_block();
     fx.finish_machine(state_at);
@@ -160,6 +165,7 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let points = std::mem::take(&mut fx.suspends.points);
     let mut cases: Vec<(i64, Target)> = std::iter::once(start).chain(points.iter().map(|p| p.1)).enumerate().map(|(i, b)| (i as i64, to(b))).collect();
     cases.extend(closing.iter().map(|k| (LEAVING | *k as i64, to(points[*k as usize - 1].1))));
+    cases.extend(when_moved.map(|b| (MOVED, to(b))));
     fx.b.cur = entry;
     let cases = fx.b.f.cases.extend(cases);
     fx.b.term(Term::Switch { val: state, cases, default: to(over) });
@@ -170,8 +176,12 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
     let (f, forward) = b.take();
     let mut f = finish(f, &forward, &mut tracked, &mut homes);
     let (mut size, mut align) = (hl.size, hl.align);
+    if let Some(at) = home {
+        let word = cx.pointer().bytes();
+        (size, align) = (at + word as u64, align.max(word));
+    }
     let me = |f: &Function| f.blocks[Function::ENTRY].params[abi.params[0].at as usize];
-    let init = if tracked[0].is_some() {
+    let mut init = if tracked[0].is_some() {
         let mut r = Rotation { state: hl.fields()[0].off as i32, me: me(&f), homes: &homes, size: &mut size, align: &mut align };
         r.rotate(&mut f, &mut tracked)
     } else {
@@ -182,6 +192,7 @@ fn construct(cx: &Cx, ty: Ty, in_memory: bool) -> Option<Machine> {
         f = finish(f, &FxHashMap::default(), &mut tracked, &mut homes);
     }
     let pairs: Vec<(Block, Block)> = tracked.chunks(2).map(|c| (c[0], c[1])).collect();
+    init.extend(home.map(|at| (at as u32, Init::Bits(Inst::Iconst(cx.pointer(), 0)))));
     let me = me(&f);
     let (f, size, align) = split(f, &pairs, &homes, me, size, align);
     Some(Machine { init, lay: Layout { ty, size, align, ssa: false, dead: false, comps: Box::default(), niche: None, kind: hl.kind.clone(), endless: hl.endless, reads: Reads::default() }, f, sigs, reads: Reads::default(), closes: !closing.is_empty() })
@@ -191,6 +202,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn set_state(&mut self, me: Addr, k: i64) {
         let v = self.b.iconst(Type::I32, k);
         self.store(me, v);
+    }
+    fn state_at_home(&mut self, me: Addr, at: i32, state: Value) -> Value {
+        let word = self.cx.pointer();
+        let (here, mem) = (self.pointer(me), Mem::natural(word).with(Mem::DEREF));
+        let home = self.b.load(word, here, at, mem);
+        let none = self.b.iconst(word, 0);
+        let (is_new, is_same) = (self.b.cmp(Cc::Eq, home, none), self.b.cmp(Cc::Eq, home, here));
+        let fine = self.b.bin(BinOp::Or, is_new, is_same);
+        self.b.store(here, here, at, mem);
+        let moved = self.b.iconst(Type::I32, MOVED);
+        self.b.select(fine, state, moved)
+    }
+    fn say_moved(&mut self) -> Block {
+        let block = self.b.fresh_block();
+        let l = self.lay(Ty::STR);
+        let message = crate::call::Operand { place: Place::Val(self.str_value("an iterator that points into itself was moved after it had started")), lay: l, mode: Mode::Read };
+        let unit = self.lay(Ty::UNIT);
+        self.call_def(self.cx.lang.report, &[], vec![message], unit, None, 0);
+        self.b.trap(TrapCode::Panic);
+        block
     }
     pub fn end_machine(&mut self) {
         if let Some(me) = self.suspends.state {

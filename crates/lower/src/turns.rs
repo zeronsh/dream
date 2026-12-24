@@ -56,6 +56,7 @@ pub trait Regions: Send + Sync {
     fn undisturbed(&self, def: DefId) -> dream_base::BitSet;
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
+    fn stays(&self, t: Ty) -> bool;
 }
 struct Lazily<'a> {
     p: &'a Program,
@@ -85,6 +86,9 @@ impl Regions for Lazily<'_> {
             Err(Outlives::Local(l)) if l != LocalId::NONE => Some(l),
             _ => None,
         }
+    }
+    fn stays(&self, t: Ty) -> bool {
+        self.checker().stays(t)
     }
 }
 
@@ -122,6 +126,9 @@ struct Habits {
     calls: Vec<DefId>,
 }
 impl<'a> Turns<'a> {
+    pub fn stays(&self, t: Ty) -> bool {
+        self.regions.stays(t)
+    }
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
         Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), inside: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), names: Mutex::default(), paths: Mutex::default(), waits: Mutex::default(), owns: Mutex::default() }
     }

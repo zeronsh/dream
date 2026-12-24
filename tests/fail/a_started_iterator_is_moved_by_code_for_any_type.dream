@@ -1,0 +1,138 @@
+fn views_itself(n: u64) -> Iter<u64> {
+    let xs = [n, n + 1, n + 2, n + 3]
+    let part = if n > 100 { xs[2..] } else { xs[1..] }
+    for x in part { yield x }
+}
+
+trait Step { fn step(mut self) -> u64 }
+struct Held<I> { it: I }
+
+impl<I: Iter<u64>> Step for Held<I> {
+    fn step(mut self) -> u64 { self.it.next() else { 0 } }
+}
+
+struct Alternates<T> { a: T, b: T, left: u64 }
+
+impl<T: Step> Iter<u64> for Alternates<T> {
+    fn next(mut self) -> u64? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        let n = self.a.step()
+        swap(mut self.a, mut self.b)
+        Some(n)
+    }
+}
+
+@noinline
+fn sum_of<I: Iter<u64>>(mut it: I) -> u64 {
+    var sum = 0u64
+    for x in mut it { sum += x }
+    sum
+}
+
+service Stepper { fn go() -> u64 }
+struct Lent<T> { a: mut T, b: mut T }
+
+impl<T: Step> Stepper for Lent<T> {
+    fn go(mut self) -> u64 {
+        let n = self.a.step()
+        swap(mut self.a, mut self.b)
+        n
+    }
+}
+
+struct Steps<I> { it: mut I }
+
+impl<I: Iter<u64>> Stepper for Steps<I> {
+    fn go(mut self) -> u64 { self.it.next() else { 0 } }
+}
+
+service Quiet { fn hi() -> u64 }
+struct AtItsEnd<T> { a: T, b: T }
+impl<T> Quiet for AtItsEnd<T> { fn hi(self) -> u64 { 7 } }
+
+impl<T: Step> Release for AtItsEnd<T> {
+    fn release(mut self) {
+        _ = self.a.step()
+        swap(mut self.a, mut self.b)
+        _ = self.b.step()
+    }
+}
+
+fn crossed<T: Step>(mut a: T, mut b: T) -> u64 {
+    let n = a.step()
+    swap(mut a, mut b)
+    n
+}
+
+@noinline
+fn told<T>(f: static fn(mut T, mut T) -> u64, mut a: T, mut b: T) -> u64 { f(mut a, mut b) }
+
+fn in_turns<T: Step>(mut a: T, mut b: T, n: u64) -> u64 {
+    if n == 0 {
+        swap(mut a, mut b)
+        return 0
+    }
+    a.step() + in_turns(mut a, mut b, n - 1)
+}
+
+fn both<T: Step>(move a: T, move b: T) -> Iter<T> {
+    var x = move a
+    _ = x.step()
+    yield x
+    yield b
+}
+
+fn by_patterns(a: u64, b: u64) -> u64 {
+    var (x, y) = (views_itself(a), views_itself(b))
+    if x is [n] { return n }
+    swap(mut x, mut y)
+    var (p, q) = (views_itself(a), views_itself(b))
+    match p {
+        [n] => return n
+        _ => swap(mut p, mut q)
+    }
+    var (v, w) = (views_itself(a), views_itself(b))
+    let [n] = v else {
+        swap(mut v, mut w)
+        return v.next() else { 0 }
+    }
+    n
+}
+
+fn main()
+    needs Out
+{
+    var turns = Alternates {
+        a: Held { it: views_itself(1) },
+        b: Held { it: views_itself(50) },
+        left: 4
+    }
+    Out.println("{sum_of(mut turns)} {by_patterns(1, 50)}")
+    {
+        var (a, b) = (Held { it: views_itself(1) }, Held { it: views_itself(50) })
+        provide Stepper = Lent { a: mut a, b: mut b }
+        Out.println("{Stepper.go()} {Stepper.go()}")
+    }
+    var (a, b) = (views_itself(1), views_itself(50))
+    {
+        provide Stepper = Steps { it: mut a }
+        Out.println("{Stepper.go()}")
+    }
+    swap(mut a, mut b)
+    {
+        provide Quiet = AtItsEnd {
+            a: Held { it: views_itself(1) },
+            b: Held { it: views_itself(50) }
+        }
+        Out.println("{Quiet.hi()}")
+    }
+    var (c, d) = (Held { it: views_itself(1) }, Held { it: views_itself(50) })
+    Out.println("{told(crossed, mut c, mut d)}")
+    var (e, f) = (Held { it: views_itself(1) }, Held { it: views_itself(50) })
+    Out.println("{in_turns(mut e, mut f, 2)}")
+    for x in both(Held { it: views_itself(1) }, Held { it: views_itself(50) }) {
+        var one = move x
+        Out.println("{one.step()}")
+    }
+}

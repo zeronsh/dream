@@ -1051,12 +1051,13 @@ pub struct Flows<'p> {
     skipped: Slots<(u64, Reads)>,
     handlers: OnceLock<Handlers>,
     loses: Mutex<FxHashMap<(DefId, u32), (bool, Arc<Reads>)>>,
+    instances: Mutex<FxHashMap<crate::starts::Key, (crate::starts::Found, Arc<Reads>)>>,
     telling: OnceLock<Vec<DefId>>,
 }
 impl<'p> Flows<'p> {
     pub fn new(p: &Program, bodies: &'p dyn Bodies) -> Flows<'p> {
         let n = p.defs.len();
-        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default() }
+        Flows { telling: OnceLock::new(), bodies, of_def: Slots::new(n), generators: Slots::new(n), skipped: Slots::new(n), handlers: OnceLock::new(), loses: Mutex::default(), instances: Mutex::default() }
     }
     pub fn tell_more(&self, p: &Program, bounds: &[Bound]) -> bool {
         let tells = |t: &DefId| dream_sema::owned::asks(p, *t) || crate::shared::may_reach_channels(p, *t);
@@ -1082,6 +1083,14 @@ impl<'p> Flows<'p> {
     }
     pub fn set_skipped(&self, d: DefId, skipped: u64, reads: Reads) {
         self.skipped.set(d.0 as usize, (skipped, reads));
+    }
+    pub fn instance(&self, key: &crate::starts::Key) -> Option<crate::starts::Found> {
+        let (found, reads) = self.instances.lock().unwrap().get(key).cloned()?;
+        replay(&reads);
+        Some(found)
+    }
+    pub fn set_instance(&self, key: crate::starts::Key, found: crate::starts::Found, reads: Reads) {
+        self.instances.lock().unwrap().insert(key, (found, Arc::new(reads)));
     }
     pub fn loses(&self, key: (DefId, u32)) -> Option<bool> {
         let (loses, reads) = self.loses.lock().unwrap().get(&key).cloned()?;

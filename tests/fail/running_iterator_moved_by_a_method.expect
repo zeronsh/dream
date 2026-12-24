@@ -1,15 +1,31 @@
-error[E0510]: `h` has already started and cannot move
+error[E0510]: `swapped` moves an iterator in `Iter from gen` that has already started
   --> tests/fail/running_iterator_moved_by_a_method.dream:21:15
    |
+10 |     fn swapped(mut self, move by: T) -> T { replace(mut self.v, move by) }
+   |                                                         ------ it moves here
+...
 21 |     var old = h.swapped(move gen(100))
-   |               ^
-   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^
+   = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
 
-error[E0510]: `h.v` has already started and cannot move
-  --> tests/fail/running_iterator_moved_by_a_method.dream:32:32
+error[E0510]: `next` moves an iterator in `Odd<Iter from gen>` that has already started
+  --> tests/fail/running_iterator_moved_by_a_method.dream:31:9
    |
-32 |     Out.println("{first_of(mut h.v):?}")
-   |                                ^^^
-   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+14 | impl<T> Iter<u64> for Odd<T> { fn next(mut self) -> Option<u64> { self.old = self.v.take(); None } }
+   |                                                                              ------------- it moves here
+...
+31 |     _ = first_of(mut h.v)
+   |         ^^^^^^^^^^^^^^^^^
+   = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
 
-2 errors; `dream explain E0510` tells more
+error[E0510]: `next` moves an iterator in `Odd<Iter from gen>` that has already started
+  --> tests/fail/running_iterator_moved_by_a_method.dream:32:19
+   |
+14 | impl<T> Iter<u64> for Odd<T> { fn next(mut self) -> Option<u64> { self.old = self.v.take(); None } }
+   |                                                                              ------------- it moves here
+...
+32 |     Out.println("{first_of(mut h.v):?}")
+   |                   ^^^^^^^^^^^^^^^^^
+   = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
+
+3 errors; `dream explain E0510` tells more

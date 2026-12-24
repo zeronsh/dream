@@ -1,0 +1,89 @@
+error[E0510]: `x` has already started and cannot move
+  --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:89:14
+   |
+89 |     swap(mut x, mut y)
+   |              ^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `p` has already started and cannot move
+  --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:93:23
+   |
+93 |         _ => swap(mut p, mut q)
+   |                       ^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `v` has already started and cannot move
+  --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:97:18
+   |
+97 |         swap(mut v, mut w)
+   |                  ^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `next` moves an iterator in `Alternates<Held<Iter from views_itself>>` that has already started
+   --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:111:19
+    |
+ 21 |         swap(mut self.a, mut self.b)
+    |                  ------ it moves here
+...
+111 |     Out.println("{sum_of(mut turns)} {by_patterns(1, 50)}")
+    |                   ^^^^^^^^^^^^^^^^^
+    = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
+
+error[E0510]: `go` moves an iterator in `Held<Iter from views_itself>` that has already started
+   --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:114:27
+    |
+ 39 |         swap(mut self.a, mut self.b)
+    |                  ------ it moves here
+...
+114 |         provide Stepper = Lent { a: mut a, b: mut b }
+    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
+
+error[E0510]: `a` has already started and cannot move
+   --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:122:14
+    |
+122 |     swap(mut a, mut b)
+    |              ^
+    = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `release` moves an iterator in `Held<Iter from views_itself>` that has already started
+   --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:124:25
+    |
+ 57 |         swap(mut self.a, mut self.b)
+    |                  ------ it moves here
+...
+124 |         provide Quiet = AtItsEnd {
+    |                         ^^^^^^^^^^
+    = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
+
+error[E0510]: `crossed` moves an iterator in `Held<Iter from views_itself>` that has already started
+   --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:131:24
+    |
+ 64 |     swap(mut a, mut b)
+    |              - it moves here
+...
+131 |     Out.println("{told(crossed, mut c, mut d)}")
+    |                        ^^^^^^^
+    = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
+
+error[E0510]: `in_turns` moves an iterator in `Held<Iter from views_itself>` that has already started
+   --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:133:19
+    |
+ 76 |     a.step() + in_turns(mut a, mut b, n - 1)
+    |                ----------------------------- it moves here
+...
+133 |     Out.println("{in_turns(mut e, mut f, 2)}")
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
+
+error[E0510]: `both` moves an iterator in `Held<Iter from views_itself>` that has already started
+   --> tests/fail/a_started_iterator_is_moved_by_code_for_any_type.dream:134:14
+    |
+ 82 |     yield x
+    |           - it moves here
+...
+134 |     for x in both(Held { it: views_itself(1) }, Held { it: views_itself(50) }) {
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
+
+10 errors; `dream explain E0510` tells more

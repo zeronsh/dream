@@ -142,6 +142,16 @@ fn search_impl(p: &Program, env: &[Bound], trait_: DefId, self_ty: Ty, args: Tys
     None
 }
 
+pub fn methods_for(p: &Program, trait_: DefId, t: Ty, name: Symbol) -> Vec<(DefId, Tys)> {
+    let found = |d: DefId| {
+        let im = &p.impls[&d];
+        let mut binds = vec![UNBOUND; im.generics.params.len()];
+        let fits = matches!(im.of, ImplOf::Trait(_)) && match_ty(im.ty, t, &mut binds) && !binds.contains(&UNBOUND);
+        fits.then(|| Some((*im.methods.get(&name)?, intern_tys(&binds)))).flatten()
+    };
+    candidates(p, trait_, t).filter_map(found).collect()
+}
+
 pub fn only_reads(p: &Program, trait_: DefId) -> bool {
     let makes_self = |s: &FnSig| !s.has_body && s.ret.any(&mut |t| matches!(t.kind(), TyKind::Param(0, _)));
     let reads = |m: &(Symbol, DefId)| p.fns.get(&m.1).is_none_or(|s| (!s.has_self || s.params[0].mode == Mode::Read) && !makes_self(s));

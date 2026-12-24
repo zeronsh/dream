@@ -231,6 +231,10 @@ impl<'a> Checker<'a> {
         let d = d.label(self.span(iter), "the loop reads it here before every iteration").note("loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change");
         self.report(d);
     }
+    pub fn report_given_anew(&mut self, iter: ExprId, span: Span) {
+        let what = self.text(iter).map_or("the iterator".into(), |t| format!("`{t}`"));
+        self.report(Diag::error("E0502", span, format!("{what} gets a new value while a `for` loop still goes through the old one")).label(self.span(iter), "the loop runs it where it stands").note("keep the new value under a name of its own, and assign it after the loop"));
+    }
     pub fn report_closed(&mut self, iter: Span, poison: u32, span: Span) {
         let ev = self.events[poison as usize];
         let msg = match ev.death {
@@ -651,13 +655,20 @@ impl<'a> Checker<'a> {
         let name = self.place_text(pl);
         self.report(Diag::error("E0510", span, format!("`{name}` has already started and cannot move")).note("it may point into itself by now: go through the rest where it stands, with `for` or `next()`"));
     }
-    pub fn report_may_start(&mut self, callee: Callee, t: Ty, span: Span) {
+    pub fn report_may_start(&mut self, callee: Callee, t: Ty, at: Option<Span>, span: Span) {
         let who = match callee {
             Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. } => format!("`{}`", self.p.defs[def].name),
             Callee::Value(_) => "code that gets this".to_owned(),
         };
         let what = self.p.ty_str(t);
-        self.report(Diag::error("E0510", span, format!("{who} may start an iterator in `{what}` and move it afterwards")).note("it may point into itself once it has started, and the signature does not say that there is an iterator: ask for `Iter<..>` there, or run it here with `for` or `next()`"));
+        let d = match at {
+            Some(at) => {
+                let d = Diag::error("E0510", span, format!("{who} moves an iterator in `{what}` that has already started"));
+                if at == span { d } else { d.label(at, "it moves here") }
+            }
+            None => Diag::error("E0510", span, format!("{who} may start an iterator in `{what}` and move it afterwards")),
+        };
+        self.report(d.note("it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it"));
     }
     pub fn report_buried_iterator(&mut self, e: ExprId) {
         let name = self.text(e).map_or("this iterator".into(), |t| format!("`{t}`"));

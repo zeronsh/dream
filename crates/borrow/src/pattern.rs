@@ -73,6 +73,7 @@ impl<'a> Checker<'a> {
                 }
             }
             PatKind::IterSeq { items, next } => {
+                self.check_starts(next, u64::MAX, q.span);
                 if let Callee::Fn { def: f, args } | Callee::Trait { method: f, args, .. } = next {
                     let taken = self.p.fns[&f].ret.subst(args);
                     if self.reach && self.is_linear(taken) {

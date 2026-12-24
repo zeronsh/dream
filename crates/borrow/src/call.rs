@@ -166,6 +166,7 @@ impl<'a> Checker<'a> {
             let op = self.pending.last_mut().unwrap();
             (op.linear, op.called) = (false, called);
         }
+        let idle = targs.iter().any(|t| t.has(flags::PARAM | flags::OPAQUE)) && self.never_starts(callee);
         let first = self.pending.len();
         let expected = self.expected_types(callee, sig, targs);
         let overlap = sig.map_or(Callbacks::InTurn, |s| s.callbacks);
@@ -215,6 +216,7 @@ impl<'a> Checker<'a> {
                 if let Some(cb) = contract.callbacks.get(i).and_then(|c| c.as_ref()) {
                     self.check_given_origins(a.value, &cb.body, cb.open());
                 }
+                self.idle = idle;
                 self.argument(a, expected.map_or(Ty::ERROR, |x| x.get(i)));
                 let op = self.pending.last_mut().unwrap();
                 if wanted.is_some() && op.place.is_some() && op.mode == Mode::Read && self.is_stateful(self.ty(a.value)) {
@@ -286,8 +288,10 @@ impl<'a> Checker<'a> {
         }
         self.callee = named(callee);
         if let Some(sig) = sig {
-            self.check_running_arguments(sig, targs, first);
-            self.check_starts(callee, sig, targs, self.span(e));
+            let running = (0..self.pending.len() - first).filter(|i| *i < 63 && self.pending[first + i].running).fold(0, |a, i| a | 1u64 << i);
+            if !self.check_starts(callee, running, self.span(e)) {
+                self.check_running_arguments(sig, targs, first);
+            }
         }
         if let Callee::Value(f) = callee
             && self.is_place(f)
@@ -448,13 +452,7 @@ impl<'a> Checker<'a> {
         })
     }
     pub fn is_iterator(&self, g: &Generics, t: Ty) -> bool {
-        let iter = self.p.lang.items.get(&sym::ITER).copied();
-        let written = match t.kind() {
-            TyKind::Param(i, _) => matches!(g.params.get(i as usize).map(|q| q.kind), Some(GenericKind::Implicit(b)) if matches!(b.kind(), TyKind::Adt(d, _) if Some(d) == iter)),
-            TyKind::Assoc { .. } => dream_sema::resolve::promised(self.p, t).any(|b| Some(b.def) == iter),
-            _ => return false,
-        };
-        written || iter.is_some() && g.bounds.iter().any(|b| b.ty == t && Some(b.trait_.def) == iter)
+        is_iterator(self.p, g, t)
     }
     fn runs_in_place(&self, t: Ty) -> bool {
         let TyKind::Adt(d, args) = t.kind() else { return matches!(t.kind(), TyKind::Opaque(..) | TyKind::Param(..) | TyKind::Assoc { .. }) };
@@ -515,6 +513,7 @@ impl<'a> Checker<'a> {
         sig.map(|s| Expected::Declared(&s.params, targs))
     }
     fn argument(&mut self, a: &Arg, wanted: Ty) {
+        let idle = std::mem::take(&mut self.idle);
         let (e, t) = (a.value, self.ty(a.value));
         if a.mode == Mode::Read
             && let TyKind::View(content) = t.kind()
@@ -543,7 +542,9 @@ impl<'a> Checker<'a> {
                 let pl = self.element_or_place(e);
                 self.require_mutable(&pl, e);
                 let running = self.is_running(&pl);
-                self.start_iterator(&pl, e);
+                if !idle {
+                    self.start_iterator(&pl, e);
+                }
                 self.hold_address(pl, Mode::Mut, e);
                 let op = self.pending.last_mut().unwrap();
                 (op.sliced, op.running) = (lends, running);
@@ -1735,4 +1736,14 @@ impl Expected<'_> {
             Expected::Declared(params, targs) => params.get(i).map_or(Ty::ERROR, |q| q.ty.subst(targs)),
         }
     }
+}
+
+pub fn is_iterator(p: &Program, g: &Generics, t: Ty) -> bool {
+    let iter = p.lang.items.get(&sym::ITER).copied();
+    let written = match t.kind() {
+        TyKind::Param(i, _) => matches!(g.params.get(i as usize).map(|q| q.kind), Some(GenericKind::Implicit(b)) if matches!(b.kind(), TyKind::Adt(d, _) if Some(d) == iter)),
+        TyKind::Assoc { .. } => dream_sema::resolve::promised(p, t).any(|b| Some(b.def) == iter),
+        _ => return false,
+    };
+    written || iter.is_some() && g.bounds.iter().any(|b| b.ty == t && Some(b.trait_.def) == iter)
 }

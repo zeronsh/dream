@@ -1,3 +1,4 @@
+use crate::call::is_iterator;
 use crate::check::{Checker, Late, Place, Shared};
 use crate::state::{Cell, Val};
 use crate::flow::Flows;
@@ -66,7 +67,12 @@ pub fn generator(p: &Program, flows: &Flows<'_>, f: DefId) -> Generator {
     found
 }
 
-impl Checker<'_> {
+pub struct Pins<'a> {
+    pub p: &'a Program,
+    pub flows: &'a Flows<'a>,
+    pub generics: Option<&'a Generics>,
+}
+impl Pins<'_> {
     pub fn can_move_running(&self, t: Ty) -> bool {
         self.moves_after(t, MOST_STEPS)
     }
@@ -75,10 +81,14 @@ impl Checker<'_> {
             && !self.any_iterator(t, steps, &mut |held| match held {
                 Held::Made(f, args) => {
                     let g = generator(self.p, self.flows, f);
-                    g.pinned || g.closes || args_lent(g, args).any(|a| !is_a_value(a)) || g.asks.iter().any(|a| !self.moves_after(a.subst(args), steps - 1))
+                    g.pinned || g.closes || self.takes_running(f, args, steps) || args_lent(g, args).any(|a| !is_a_value(a)) || g.asks.iter().any(|a| !self.moves_after(a.subst(args), steps - 1))
                 }
                 Held::Unknown(x) => matches!(x.kind(), TyKind::Opaque(..)) || self.is_iterator_param(x),
             })
+    }
+    fn takes_running(&self, f: DefId, args: Tys, steps: u32) -> bool {
+        let generics = &self.p.sig(f).generics;
+        generics.params.iter().zip(args).enumerate().any(|(i, (q, a))| !is_iterator(self.p, generics, Ty::param(i as u32, q.name)) && !self.moves_after(*a, steps - 1))
     }
     fn any_iterator(&self, t: Ty, steps: u32, is: &mut dyn FnMut(Held) -> bool) -> bool {
         t.any(&mut |x| match x.kind() {
@@ -103,10 +113,25 @@ impl Checker<'_> {
             _ => false,
         })
     }
+    fn is_iterator_param(&self, t: Ty) -> bool {
+        self.generics.is_some_and(|g| is_iterator(self.p, g, t))
+    }
+}
+
+impl Checker<'_> {
+    fn pins(&self) -> Pins<'_> {
+        Pins { p: self.p, flows: self.flows, generics: self.sig.map(|s| &s.generics) }
+    }
+    pub fn can_move_running(&self, t: Ty) -> bool {
+        self.pins().can_move_running(t)
+    }
+    fn any_iterator(&self, t: Ty, steps: u32, is: &mut dyn FnMut(Held) -> bool) -> bool {
+        self.pins().any_iterator(t, steps, is)
+    }
     pub fn is_iterator_param(&self, t: Ty) -> bool {
         self.sig.is_some_and(|sig| self.is_iterator(&sig.generics, t))
     }
-    fn closes_itself(&self, t: Ty) -> bool {
+    pub fn closes_itself(&self, t: Ty) -> bool {
         self.closes_after(t, true, MOST_STEPS)
     }
     fn closes_after(&self, t: Ty, unless_known: bool, steps: u32) -> bool {

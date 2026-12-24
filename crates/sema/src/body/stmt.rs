@@ -205,7 +205,7 @@ impl<'a> Fcx<'a> {
                 {
                     self.looked_at.push(local);
                 }
-                let mode = if place || borrows && self.body.lends(p) {
+                let mode = if place || borrows && (self.body.lends(p) || els.is_some() && self.body.steps(p)) {
                     Mode::Mut
                 } else if borrows {
                     Mode::Read

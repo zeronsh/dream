@@ -94,6 +94,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() || !self.cx.opts.contracts || self.body().locals[local].kind != LocalKind::MutBorrow || !matches!(self.frames[self.fr].binds.get(local), Some(Bind { place: Place::Mem(_), .. })) && !self.is_sequence(local) {
             return;
         }
+        if self.type_of(place).has(flags::OPAQUE) {
+            return;
+        }
         let def = self.frames[self.fr].def;
         let names = self.cx.undisturbed(def);
         let Some(way) = self.way(place, item) else { return };

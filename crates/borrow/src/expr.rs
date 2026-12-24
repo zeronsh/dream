@@ -31,6 +31,7 @@ impl<'a> Checker<'a> {
                 let of_trait = self.p.traits.contains_key(&self.p.defs[def].parent);
                 let callee = if of_trait { Callee::Trait { method: def, self_ty: args[0], args } } else { Callee::Fn { def, args } };
                 self.check_linear_arguments(callee, x.span);
+                self.check_starts(callee, u64::MAX, x.span);
                 self.check_shared_arguments(callee, x.span);
                 self.check_slices_kept(callee, self.p.sig(def), args, x.span);
                 if self.p.sig(def).callbacks == Callbacks::Parallel {
@@ -67,6 +68,7 @@ impl<'a> Checker<'a> {
             ExprKind::Is(a, mode, pat) => {
                 self.scrutinee(a, if self.b.steps(pat) { Mode::Mut } else { mode }, |c, pl, owned| {
                     if c.b.steps(pat) && !owned {
+                        c.start_iterator(&pl, a);
                         c.access(&pl, Access::Write, c.span(a));
                     }
                     c.bind(pat, pl, owned);
@@ -135,6 +137,7 @@ impl<'a> Checker<'a> {
                 let steps = mode == Mode::Mut && self.b.arms[arms].iter().any(|a| self.b.steps(a.pat));
                 self.scrutinee(scrut, mode, |c, pl, owned| {
                     if steps && !owned {
+                        c.start_iterator(&pl, scrut);
                         c.access(&pl, Access::Write, c.span(scrut));
                     }
                     out = c.arms(arms, pl, owned)
@@ -188,8 +191,9 @@ impl<'a> Checker<'a> {
                 Val::NONE
             }
             ExprKind::Yield(v) => self.yields(v),
-            ExprKind::Propagate { call, .. } => {
+            ExprKind::Propagate { call, map } => {
                 let (ok, err) = self.fallible(call);
+                self.check_map(map, x.span);
                 self.may_leave(ok, err, e, true);
                 ok
             }
@@ -198,8 +202,9 @@ impl<'a> Checker<'a> {
                 self.may_leave(val, Val::NONE, e, false);
                 self.mask(val, x.ty)
             }
-            ExprKind::PropagateResult { value, .. } => {
+            ExprKind::PropagateResult { value, map } => {
                 let val = self.expr(value);
+                self.check_map(map, x.span);
                 let err = self.mask(val, self.part(value, 1));
                 self.may_leave(val, err, e, true);
                 self.mask(val, x.ty)
@@ -356,6 +361,9 @@ impl<'a> Checker<'a> {
         if matches!(c, Coercion::Boxed | Coercion::Behind) {
             self.check_starts_behind(self.ty(a), self.ty(e), self.span(a));
         }
+        if c == Coercion::Reveal {
+            self.check_made_by_hand(self.ty(a), self.span(a));
+        }
         match c {
             Coercion::NeverToAny => {
                 self.expr(a);
@@ -401,6 +409,7 @@ impl<'a> Checker<'a> {
                 let pl = if sliced { self.elements(a) } else { self.place_or_temp(a) };
                 self.require_mutable(&pl, a);
                 self.access(&pl, Access::Borrow, self.span(a));
+                self.start_iterator(&pl, a);
                 self.as_view(&pl, self.ty(a), true)
             }
             Coercion::Through => {
@@ -441,6 +450,7 @@ impl<'a> Checker<'a> {
                 let pl = self.element_or_place(x);
                 self.require_mutable(&pl, x);
                 self.access(&pl, Access::Borrow, self.span(x));
+                self.start_iterator(&pl, x);
                 self.as_view(&pl, content_of(self.ty(x)), true)
             } else if x == base {
                 self.rest_of(x, fields)
@@ -525,7 +535,15 @@ impl<'a> Checker<'a> {
         if matches!(self.ty(e).kind(), TyKind::Slice(_)) { self.elements(e) } else { self.place_or_temp(e) }
     }
 
+    fn check_map(&mut self, map: ErrorMap, span: Span) {
+        if let ErrorMap::From { def, args } = map {
+            self.check_starts(Callee::Fn { def, args }, u64::MAX, span);
+        }
+    }
     fn assign(&mut self, e: ExprId, place: ExprId, span: Span) -> Val {
+        if self.reach && let Some(x) = self.iterated.iter().find(|x| self.b.is_inside(x.iter, place) || self.b.is_inside(place, x.iter)) {
+            self.report_given_anew(x.iter, span);
+        }
         let mut target = None;
         self.stored_through = (self.ref_behind(place), None);
         order::turns(self.b, e, &mut |_, turn, x| {
@@ -732,6 +750,10 @@ impl<'a> Checker<'a> {
         let copied = matches!(self.b.pats[pat].kind, PatKind::Bind { local, sub } if sub.is_none() && els.is_none() && self.b.locals[local].kind == LocalKind::Var);
         if mode == Mode::Mut || mode == Mode::Read && !copied && self.is_place(init) {
             return self.scrutinee(init, mode, |c, pl, owned| {
+                if mode == Mode::Mut && c.b.steps(pat) && !owned {
+                    c.start_iterator(&pl, init);
+                    c.access(&pl, Access::Write, c.span(init));
+                }
                 if els.is_some() {
                     c.maybe(|c| c.expr(els));
                 }
@@ -1020,6 +1042,9 @@ impl<'a> Checker<'a> {
                 item.val = if inline { v } else { self.behind(v) };
             }
             IterSource::Generator | IterSource::Next { .. } => {
+                if let IterSource::Next { method, args } = source {
+                    self.check_starts(Callee::Fn { def: method, args }, u64::MAX, self.span(iter));
+                }
                 let v = if mode == Mode::Mut {
                     let pl = self.place_or_temp(iter);
                     self.require_mutable(&pl, iter);
@@ -1164,20 +1189,71 @@ impl<'a> Checker<'a> {
             wanted.iter().any(|w| *w != Ty::ERROR && contains(p, if matches!(l.ty.kind(), TyKind::Slice(_)) { l.ty } else { content_of(l.ty) }, *w, true))
         })
     }
-    pub fn is_running(&self, pl: &Place) -> bool {
-        pl.root != NOWHERE && self.is_body_local(pl.root) && self.s.state.cells[pl.root as usize].started
+    pub fn is_running(&mut self, pl: &Place) -> bool {
+        if pl.root == NOWHERE {
+            return pl.behind;
+        }
+        if self.kind_of(pl.root) != Some(LocalKind::MutBorrow) {
+            return self.is_body_local(pl.root) && self.s.state.cells[pl.root as usize].started;
+        }
+        let roots = self.lent_from(pl.root);
+        roots.is_empty() || roots.into_iter().any(|r| self.s.state.cells[r as usize].started)
+    }
+    fn lent_from(&mut self, borrow: u32) -> Vec<u32> {
+        let (mut seen, mut left, mut out) = (vec![], vec![borrow], vec![]);
+        while let Some(at) = left.pop() {
+            if seen.contains(&at) {
+                continue;
+            }
+            seen.push(at);
+            if self.kind_of(at) != Some(LocalKind::MutBorrow) {
+                if !self.is_body_local(at) {
+                    return vec![];
+                }
+                if self.holds_iterator(self.b.locals[LocalId(at)].ty) {
+                    out.push(at);
+                }
+                continue;
+            }
+            let c = self.s.state.cells[at as usize];
+            for set in [c.place, c.val.top] {
+                for i in 0..self.s.sets.get(set).len() {
+                    let t = self.s.sets.get(set)[i];
+                    match self.s.tokens.all[t as usize] {
+                        Token::Loan { root, .. } if root != NOWHERE => left.push(root),
+                        Token::Param { local, .. } => left.push(local.0),
+                        _ => return vec![],
+                    }
+                }
+            }
+        }
+        out
     }
     pub fn start_iterator(&mut self, pl: &Place, e: ExprId) {
-        if pl.root == NOWHERE || !self.is_body_local(pl.root) || !self.holds_iterator(self.ty(e)) {
+        let mut e = e;
+        while let ExprKind::Coerce(_, x) = self.b.exprs[e].kind {
+            e = x;
+        }
+        if pl.root != NOWHERE && !self.is_body_local(pl.root) || !self.holds_iterator(self.ty(e)) {
+            return;
+        }
+        if pl.root == NOWHERE {
+            if self.reach && pl.behind && !self.p.is_trusted(self.def) && !self.p.is_std(self.def) && !self.can_move_running(self.ty(e)) {
+                self.report_buried_iterator(e);
+            }
             return;
         }
         let kind = self.kind_of(pl.root);
-        if self.reach && (pl.behind && kind != Some(LocalKind::Param(Mode::Mut)) || kind == Some(LocalKind::MutBorrow)) && !self.can_move_running(self.ty(e)) {
+        let is_borrowed = kind == Some(LocalKind::MutBorrow);
+        let roots = if is_borrowed { self.lent_from(pl.root) } else { vec![pl.root] };
+        let is_buried = is_borrowed || pl.behind && kind != Some(LocalKind::Param(Mode::Mut));
+        if self.reach && is_buried && !self.can_move_running(self.ty(e)) && (roots.is_empty() || self.closes_itself(self.ty(e))) {
             self.report_buried_iterator(e);
         }
-        let i = pl.root as usize;
-        let c = self.s.state.cells[i];
-        self.s.state.set(i, Cell { started: true, ..c });
+        for r in roots.into_iter().chain([pl.root]) {
+            let c = self.s.state.cells[r as usize];
+            self.s.state.set(r as usize, Cell { started: true, ..c });
+        }
     }
 
     fn arms(&mut self, arms: List<Arm>, pl: Place, owned: bool) -> Val {

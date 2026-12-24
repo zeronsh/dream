@@ -39,6 +39,9 @@ impl Borrow<'_> {
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, ..Asks::default() }));
         out.homes.filter(|_| !out.diags.iter().any(|d| d.is_error() && d.code != "E0519"))
     }
+    pub fn stays(&self, t: Ty) -> bool {
+        !crate::pin::Pins { p: self.program, flows: &self.flows, generics: None }.can_move_running(t)
+    }
     pub fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes> {
         let lang = &self.program.lang;
         let (inside, _) = within_an_arena(self.flows.bodies.body(def)?, block, lang.get("Alloc")?, lang.get("Arena")?);

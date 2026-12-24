@@ -1,0 +1,68 @@
+fn views_itself(n: u64, by: u64) -> Iter<u64> {
+    let xs = [n, n + by, n + 2 * by, n + 3 * by]
+    let part = if n > 100 { xs[2..] } else { xs[1..] }
+    for x in part { yield x }
+}
+
+struct Flat<O, I> { of: O, now: Option<I> }
+
+impl<I: Iter<u64>, O: Iter<I>> Iter<u64> for Flat<O, I> {
+    fn next(mut self) -> u64? {
+        loop {
+            if self.now is Some(mut it) && it.next() is Some(x) { return Some(x) }
+            self.now = Some(self.of.next()?)
+        }
+    }
+}
+
+enum Either<A, B> {
+    First(A)
+    Second(B)
+}
+
+impl<A: Iter<u64>, B: Iter<u64>> Iter<u64> for Either<A, B> {
+    fn next(mut self) -> u64? {
+        match mut self {
+            First(mut a) => a.next()
+            Second(mut b) => b.next()
+        }
+    }
+}
+
+fn merged<I: Iter<u64>>(move of: Vec<I>) -> Vec<u64>
+    needs Alloc
+{
+    var from = move of
+    var heads: Vec<Option<u64>> = []
+    for mut it in mut from { heads.push(it.next()) }
+    var out: Vec<u64> = []
+    loop {
+        var least: Option<usize> = None
+        for i in 0..heads.len {
+            let head = heads[i] else { continue }
+            if least is Some(k) && heads[k] is Some(best) && best <= head { continue }
+            least = Some(i)
+        }
+        let k = least else { return out }
+        out.push(heads[k].unwrap())
+        heads[k] = from[k].next()
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let flat = Flat { of: [1u64, 50, 101].iter().map(|n| views_itself(n, 1)), now: None }
+    for x in flat { Out.print("{x} ") }
+    Out.println("")
+    let tens = [7u64, 8]
+    var one: Either<_, _> = First(views_itself(1, 1))
+    if one.next() is Some(x) { Out.print("{x} ") }
+    for x in mut one { Out.print("{x} ") }
+    one = Second(tens.iter().map(|x| x * 2))
+    for x in mut one { Out.print("{x} ") }
+    Out.println("")
+    var all: Vec<_> = []
+    for by in 1..5u64 { all.push(views_itself(by, by)) }
+    Out.println("{merged(move all):?}")
+}

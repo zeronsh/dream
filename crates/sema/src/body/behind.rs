@@ -40,7 +40,7 @@ impl Fcx<'_> {
                 _ => {}
             }
         }
-        let bound = |s: &Stmt| if let StmtKind::Let { init, mode: Mode::Mut, .. } = s.kind { whole(init).filter(|e| !handed(self.body.exprs[*e].ty)) } else { None };
+        let bound = |s: &Stmt| if let StmtKind::Let { init, els: ExprId::NONE, mode: Mode::Mut, .. } = s.kind { whole(init).filter(|e| !handed(self.body.exprs[*e].ty)) } else { None };
         found.extend(self.body.stmts.raw.iter().filter_map(bound));
         if gives_places {
             self.ends_of(self.body.value.0, &mut |e| found.extend(whole(e)));

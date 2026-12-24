@@ -55,6 +55,9 @@ impl Cx<'_> {
         }
         false
     }
+    pub fn stays(&self, ty: Ty) -> bool {
+        !self.opts.card && !self.is_boxed(ty) && self.turns.stays(ty)
+    }
     pub fn closes(&self, ty: Ty) -> bool {
         if !ty.has(flags::OPAQUE) {
             return false;

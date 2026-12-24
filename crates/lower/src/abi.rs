@@ -114,14 +114,15 @@ fn build_as(cx: &Cx, s: Shape, attrs: FuncAttrs, conv: Conv) -> FnAbi {
             Pass::Pointer
         };
         if pass == Pass::Pointer {
-            let flags = match mode {
+            let known = match mode {
                 Mode::Mut if handler => Param::UNSHARED,
                 _ if handler => 0,
                 Mode::Read if holds_used_up(cx, ty) => 0,
                 Mode::Read => Param::READONLY,
+                Mode::Mut if ty.has(flags::OPAQUE) => 0,
                 _ => Param::NOALIAS,
             };
-            sig.params.push(Param { flags: flags | Param::NONNULL, deref: if lay.lazy() { 0 } else { lay.size as u32 }, align_log2: if lay.lazy() { 0 } else { lay.align.trailing_zeros() as u8 }, ..Param::new(cx.pointer()) });
+            sig.params.push(Param { flags: known | Param::NONNULL, deref: if lay.lazy() { 0 } else { lay.size as u32 }, align_log2: if lay.lazy() { 0 } else { lay.align.trailing_zeros() as u8 }, ..Param::new(cx.pointer()) });
         } else {
             for (k, c) in lay.comps.iter().enumerate() {
                 let mut p = Param::new(c.ty);

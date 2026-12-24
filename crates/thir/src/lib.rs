@@ -5,6 +5,7 @@ pub mod order;
 pub mod program;
 pub mod cycles;
 mod implied;
+mod instance;
 pub mod reads;
 pub mod spec;
 pub mod ty;

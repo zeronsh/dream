@@ -1,0 +1,25 @@
+@trusted
+use std.intrinsics.size_of
+
+fn views_itself(n: u64) -> Iter<u64> {
+    let xs = [n, n + 1, n + 2, n + 3]
+    let part = if n > 100 { xs[2..] } else { xs[1..] }
+    for x in part { yield x }
+}
+
+@noinline
+fn begun<I: Iter<u64>>(move it: I) -> I
+    needs Alloc
+{
+    let p = Alloc.alloc(size_of<I>(), 16).cast<I>()
+    p.store(move it)
+    _ = p.place().next()
+    p.load()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var it = begun(views_itself(1))
+    Out.println("{it.next():?}")
+}

@@ -1,0 +1,75 @@
+error[E0510]: `next` moves an iterator in `Alternates<Held<Iter from views_itself>>` that has already started
+  --> tests/fail/a_started_iterator_is_reached_by_another_name.dream:30:36
+   |
+25 |         swap(mut self.a, mut self.b)
+   |                  ------ it moves here
+...
+30 | fn alternates(n: u64) -> Iter<u64> {
+   |                                    ^
+   = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
+
+error[E0510]: `visit` may start an iterator in `Held<Iter from views_itself>` and move it afterwards
+  --> tests/fail/a_started_iterator_is_reached_by_another_name.dream:41:5
+   |
+41 |     v.visit(mut a, mut b)
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
+
+error[E0510]: `p` has already started and cannot move
+  --> tests/fail/a_started_iterator_is_reached_by_another_name.dream:87:18
+   |
+87 |         swap(mut p, mut q)
+   |                  ^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `x` has already started and cannot move
+  --> tests/fail/a_started_iterator_is_reached_by_another_name.dream:93:18
+   |
+93 |         swap(mut x, mut other)
+   |                  ^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `c` has already started and cannot move
+  --> tests/fail/a_started_iterator_is_reached_by_another_name.dream:97:14
+   |
+97 |     swap(mut c, mut d)
+   |              ^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `e` has already started and cannot move
+   --> tests/fail/a_started_iterator_is_reached_by_another_name.dream:100:14
+    |
+100 |     swap(mut e, mut f)
+    |              ^
+    = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `turned` moves an iterator in `Held<Iter from views_itself>` that has already started
+   --> tests/fail/a_started_iterator_is_reached_by_another_name.dream:101:5
+    |
+ 65 |     fails_with(move of)?
+    |     -------------------- it moves here
+...
+101 |     turned(Held { it: views_itself(1) }) else {}
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
+
+error[E0510]: `next` moves an iterator in `Alternates<Held<Iter from views_itself>>` that has already started
+   --> tests/fail/a_started_iterator_is_reached_by_another_name.dream:102:19
+    |
+ 25 |         swap(mut self.a, mut self.b)
+    |                  ------ it moves here
+...
+102 |     Out.println("{Sink.put(Alternates { a: Held { it: views_itself(1) }, b: Held { it: views_itself(50) }, left: 2 })}")
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = it may point into itself once it has started: run it here with `for` or `next()`, or hand over a type that has no such iterator in it
+
+error[E0502]: `it` gets a new value while a `for` loop still goes through the old one
+   --> tests/fail/a_started_iterator_is_reached_by_another_name.dream:105:9
+    |
+104 |     for x in it {
+    |              -- the loop runs it where it stands
+105 |         it = views_itself(50)
+    |         ^^^^^^^^^^^^^^^^^^^^^
+    = keep the new value under a name of its own, and assign it after the loop
+
+9 errors; `dream explain E0510` tells more

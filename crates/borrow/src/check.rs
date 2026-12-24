@@ -129,6 +129,8 @@ pub struct Checker<'a> {
     pub b: &'a Body,
     pub def: DefId,
     pub sig: Option<&'a FnSig>,
+    pub instance: Option<&'a crate::starts::Instance>,
+    pub idle: bool,
     pub copied: Vec<Ty>,
     pub flow: Option<&'a Flow>,
     pub checks_contract: bool,
@@ -216,15 +218,15 @@ fn numbers_for_copied(p: &Program, g: &Generics) -> Vec<Ty> {
     g.params.iter().enumerate().map(param).collect()
 }
 impl<'a> Checker<'a> {
-    pub fn new(p: &'a Program, flows: &'a Flows<'a>, s: &'a mut Shared, def: DefId, b: &'a Body) -> Self {
+    pub fn new(p: &'a Program, flows: &'a Flows<'a>, s: &'a mut Shared, def: DefId, b: &'a Body, instance: Option<&'a crate::starts::Instance>) -> Self {
         let n = b.locals.len();
         s.state.reset(n);
         s.sets.clear();
         s.tokens.clear(n);
-        let sig = p.fns.get(&def);
+        let sig = instance.map_or_else(|| p.fns.get(&def), |i| Some(&i.sig));
         let flow = sig.map(|_| flows.of(p, &mut s.props, def));
         let copied = sig.map_or(vec![], |s| numbers_for_copied(p, &s.generics));
-        let bounds = s.without.as_deref().unwrap_or(p.bounds_of(def));
+        let bounds = s.without.as_deref().unwrap_or(instance.map_or_else(|| p.bounds_of(def), |i| &i.sig.generics.bounds));
         let told = flows.tell_more(p, bounds).then(|| Box::new(s.props.within(bounds.to_vec())));
         Checker {
             p,
@@ -233,6 +235,8 @@ impl<'a> Checker<'a> {
             b,
             def,
             sig,
+            instance,
+            idle: false,
             copied,
             flow,
             checks_contract: Flows::contract(p, def).0 != def,
@@ -323,7 +327,7 @@ impl<'a> Checker<'a> {
         self.props(t) & props::LINEAR != 0
     }
     pub fn is_copy(&self, t: Ty) -> bool {
-        t.always_copy() || dream_sema::resolve::is_copy_in(self.p, self.p.bounds_of(self.def), t)
+        t.always_copy() || dream_sema::resolve::is_copy_in(self.p, self.instance.map_or_else(|| self.p.bounds_of(self.def), |i| &i.sig.generics.bounds), t)
     }
     pub fn join(&mut self, a: Val, b: Val) -> Val {
         a.join(b, &mut self.s.sets)

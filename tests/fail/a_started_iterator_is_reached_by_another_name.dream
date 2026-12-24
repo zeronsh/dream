@@ -1,0 +1,108 @@
+fn views_itself(n: u64) -> Iter<u64> {
+    let xs = [n, n + 1, n + 2, n + 3]
+    let part = if n > 100 { xs[2..] } else { xs[1..] }
+    for x in part { yield x }
+}
+
+trait Step { fn step(mut self) -> u64 }
+struct Held<I> { it: I }
+
+impl<I: Iter<u64>> Step for Held<I> {
+    fn step(mut self) -> u64 { self.it.next() else { 0 } }
+}
+
+impl<I: Iter<u64>> AddAssign<u64> for Held<I> {
+    fn add_assign(mut self, n: u64) { for _ in 0..n { _ = self.it.next() } }
+}
+
+struct Alternates<T> { a: T, b: T, left: u64 }
+
+impl<T: Step> Iter<u64> for Alternates<T> {
+    fn next(mut self) -> u64? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        let n = self.a.step()
+        swap(mut self.a, mut self.b)
+        Some(n)
+    }
+}
+
+fn alternates(n: u64) -> Iter<u64> {
+    Alternates { a: Held { it: views_itself(n) }, b: Held { it: views_itself(50) }, left: 4 }
+}
+
+trait Visit {
+    fn visit<T: Step>(self, mut a: T, mut b: T) -> u64
+}
+
+fn visited<V: Visit>(v: V) -> u64 {
+    var a = Held { it: views_itself(1) }
+    var b = Held { it: views_itself(50) }
+    v.visit(mut a, mut b)
+}
+
+struct Raw<T> { of: T }
+struct Begun<T> { of: T }
+
+impl<T: Step> From<Raw<T>> for Begun<T> {
+    fn from(move r: Raw<T>) -> Begun<T> {
+        var r = move r
+        _ = r.of.step()
+        let Raw { of } = move r
+        Begun { of: move of }
+    }
+}
+
+fn fails_with<T>(move of: T)
+    fails Raw<T>
+{
+    fail Raw { of: move of }
+}
+
+fn turned<T: Step>(move of: T)
+    fails Begun<T>
+{
+    fails_with(move of)?
+}
+
+service Sink { fn put(move items: Iter<u64>) -> u64 }
+struct Adds {}
+
+impl Sink for Adds {
+    fn put(self, move items: Iter<u64>) -> u64 { items.sum() }
+}
+
+fn stepped(mut s: any Step) -> u64 { s.step() }
+fn bumped<T: AddAssign<u64>>(mut a: T) { a += 1 }
+
+fn main()
+    needs Out
+{
+    provide Sink = Adds {}
+    var (a, b) = (views_itself(1), views_itself(50))
+    _ = a.next()
+    {
+        let p = mut a
+        let q = mut b
+        swap(mut p, mut q)
+    }
+    var pair = [views_itself(1), views_itself(50)]
+    var other = views_itself(9)
+    for mut x in mut pair {
+        _ = x.next()
+        swap(mut x, mut other)
+    }
+    var (c, d) = (Held { it: views_itself(1) }, Held { it: views_itself(50) })
+    _ = stepped(mut c)
+    swap(mut c, mut d)
+    var (e, f) = (Held { it: views_itself(1) }, Held { it: views_itself(50) })
+    bumped(mut e)
+    swap(mut e, mut f)
+    turned(Held { it: views_itself(1) }) else {}
+    Out.println("{Sink.put(Alternates { a: Held { it: views_itself(1) }, b: Held { it: views_itself(50) }, left: 2 })}")
+    var it = views_itself(1)
+    for x in it {
+        it = views_itself(50)
+        Out.println("{x}")
+    }
+}

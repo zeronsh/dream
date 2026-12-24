@@ -187,7 +187,13 @@ fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
     if p.fns.get(&def).is_some_and(|f| f.flavor == FnFlavor::Ghost) || p.defs[def].kind == DefKind::Law {
         return Outcome::default();
     }
-    let mut c = Checker::new(p, flows, s, def, b);
+    run(Checker::new(p, flows, s, def, b, None), asks)
+}
+fn check_instance(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Body, instance: &starts::Instance) -> Vec<Diag> {
+    run(Checker::new(p, flows, s, def, b, Some(instance)), Asks::default()).diags
+}
+fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
+    let b = c.b;
     if let Some((region, when)) = asks.region {
         (c.region, c.when) = (region, when);
     }
@@ -205,6 +211,7 @@ fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
             c.sliced.insert(l.0 as usize);
         }
         let cell: Cell = c.param_cell(*l, mode);
+        let cell = c.param_state(i, cell);
         c.declare(*l, cell);
     }
     c.check_generator_params();
