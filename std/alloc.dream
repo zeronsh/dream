@@ -356,7 +356,9 @@ impl Arena {
     @cold
     @noinline
     fn drop_holes(mut self, at: usize) {
-        while self.hole.from >= at { self.hole = int_to_ptr<Hole>(self.hole.from).load() }
+        while self.hole.to > at && self.hole.from +% SMALLEST_HOLE > at {
+            self.hole = int_to_ptr<Hole>(self.hole.from).load()
+        }
         if self.hole.to > at { self.hole.to = at }
     }
     @cold
@@ -2011,4 +2013,30 @@ test "marks lie inside of each other and at the end of a chunk" {
         a.change(|mut a| a.take_back(outer.0, outer.1))
         expect holds(first, 8, 7)
     }
+}
+
+test "a hole that reaches over a mark by a few bytes is forgotten with what died" {
+    var arena = Arena(1.kib)
+    let a = addr_of_mut(mut arena)
+    let lowest = filled(a, 64, 1)
+    let between = filled(a, 16, 2)
+    let old = filled(a, 64, 3)
+    let at = (a.peek().mark(), a.peek().chunks_so_far())
+    a.change(|mut a| a.free(lowest, 64, 8))
+    a.change(|mut a| a.free(old, 64, 8))
+    filled(a, 56, 4)
+    let over = filled(a, 16, 5)
+    filled(a, 16, 6)
+    a.change(|mut a| a.free(over, 16, 8))
+    a.change(|mut a| a.take_back(at.0, at.1))
+    let first = filled(a, 64, 7)
+    let second = filled(a, 64, 8)
+    first.cast<usize>().store(second.address())
+    a.change(|mut a| a.free(second, 64, 8))
+    a.change(|mut a| a.free(first, 64, 8))
+    let long = filled(a, second.address() - a.peek().pos, 9)
+    let next = filled(a, 64, 10)
+    a.change(|mut a| a.free(next, 64, 8))
+    filled(a, 200, 11)
+    expect holds(between, 16, 2) && holds(long, 64, 9)
 }
