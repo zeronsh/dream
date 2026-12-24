@@ -15,6 +15,8 @@ use std.vec.Vec
 
 const GROUP: usize = 16
 const FULL: usize = 12
+const FULLER: usize = 14
+const STRAY: usize = 8
 const FEW: usize = 4
 const LANES: u32 = 0xffff
 const COUNTLESS: u8 = 0xff
@@ -69,6 +71,7 @@ pub struct Map<K, V> {
     mask: usize
     len: usize
     room: usize
+    strayed: usize
     seed: u64
     invariant mask < MOST &&
         inside(slots, seats_for(mask, room)) &&
@@ -160,6 +163,7 @@ impl<K, V> Map<K, V> {
             mask: 0,
             len: 0,
             room: 0,
+            strayed: 0,
             seed: START
         }
     }
@@ -174,8 +178,11 @@ impl<K, V> Map<K, V> {
         ensures result.len == 0 && result.room >= count
     {
         if count <= GROUP { return Map.shaped(0, if count <= FEW { FEW } else { GROUP }, seed) }
-        let groups = count.div_ceil(FULL).next_power_of_two()
-        let (mask, room) = ((groups - 1) * GROUP, groups * FULL)
+        var groups = count.div_ceil(FULL).next_power_of_two()
+        let is_large = groups / 2 * GROUP * size_of<Slot<K, V>>() >= FAR
+        if is_large && count <= groups / 2 * FULLER { groups /= 2 }
+        let full = if groups * GROUP * size_of<Slot<K, V>>() >= FAR { FULLER } else { FULL }
+        let (mask, room) = ((groups - 1) * GROUP, groups * full)
         if room < count || mask >= MOST { panic("a map cannot hold so many entries") }
         Map.shaped(mask, room, seed)
     }
@@ -187,7 +194,15 @@ impl<K, V> Map<K, V> {
         let block = Alloc.alloc(slots + side_for(mask), align_for<K, V>())
         let tags = block.add(slots)
         ptr_set(tags, 0, side_for(mask))
-        Map { slots: block.cast<Slot<K, V>>(), tags: tags.cast<()>(), mask, len: 0, room, seed }
+        Map {
+            slots: block.cast<Slot<K, V>>(),
+            tags: tags.cast<()>(),
+            mask,
+            len: 0,
+            room,
+            strayed: 0,
+            seed
+        }
     }
     fn release_block(self)
         needs Alloc
@@ -208,10 +223,10 @@ impl<K, V> Map<K, V> {
         hash as usize & self.mask
     }
     @inline
-    fn after(self, at: usize) -> usize
+    fn after(self, at: usize, hash: u64) -> usize
         ensures result <= self.mask
     {
-        (at +% GROUP) & self.mask
+        (at +% ((hash >> 56) as usize *% 32 +% GROUP)) & self.mask
     }
     @inline
     fn side(self, at: usize, count: usize) -> ptr<u8>
@@ -343,6 +358,7 @@ impl<K, V> Map<K, V> {
         if self.len != 0 {
             ptr_set(self.tags.cast<u8>(), 0, side_for(self.mask))
             self.len = 0
+            self.strayed = 0
         }
     }
 }
@@ -399,13 +415,13 @@ impl<K: Hash + Eq, V> Map<K, V> {
     }
     @noinline
     fn find_far(self, key: view K, hash: u64, word: u64) -> Option<usize> {
-        var at = self.after(self.home(hash))
+        var at = self.after(self.home(hash), hash)
         while at != self.home(hash)
             invariant at <= self.mask
         {
             if self.among(at, tag_of(hash), key, word) is Some(seat) { return Some(seat) }
             if self.passed(at).load() == 0 { return None }
-            at = self.after(at)
+            at = self.after(at, hash)
         }
         None
     }
@@ -416,7 +432,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
             invariant at <= self.mask
         {
             if lanes_with(self.group(at), 0) != 0 { return false }
-            at = self.after(at)
+            at = self.after(at, hash)
         }
         true
     }
@@ -453,19 +469,23 @@ impl<K: Hash + Eq, V> Map<K, V> {
             invariant at <= self.mask
         {
             let free = lanes_with(self.group(at), 0)
-            if likely(free != 0) { return self.take(at, free, hash) }
+            if likely(free != 0) {
+                self.strayed +%= (at != self.home(hash)) as usize
+                return self.take(at, free, hash)
+            }
             self.pass(at)
-            at = self.after(at)
+            at = self.after(at, hash)
         }
     }
     @inline
-    fn seat_anew(self, hash: u64) -> usize {
+    fn seat_anew(mut self, hash: u64) -> usize {
         var at = self.home(hash)
         loop
             invariant at <= self.mask
         {
             let full = self.taken(at).load() as u32
             if likely(full != LANES) {
+                if unlikely(at != self.home(hash)) { self.strayed +%= 1 }
                 let lane = lane_from(
                     ~full & LANES,
                     if self.is_far() { first_lane<Slot<K, V>>(hash) } else { 0 }
@@ -475,7 +495,7 @@ impl<K: Hash + Eq, V> Map<K, V> {
                 return at + lane
             }
             self.pass(at)
-            at = self.after(at)
+            at = self.after(at, hash)
         }
     }
     @noinline
@@ -496,7 +516,8 @@ impl<K: Hash + Eq, V> Map<K, V> {
                 let from = at +% ctz(lanes) as usize
                 lanes &= lanes -% 1
                 let (hash, word) = next.hash_again(self.slot_view(from), self.seed)
-                let to = next.receive(next.seat_anew(hash), self.entry(from))
+                let seat = next.seat_anew(hash)
+                let to = next.receive(seat, self.entry(from))
                 if self.seed != seed { put_beside(to, word) }
             }
             at += GROUP
@@ -546,13 +567,17 @@ impl<K: Hash + Eq, V> Map<K, V> {
         put_beside(slot, word)
         self.len +%= 1
     }
+    @inline
+    fn strays(self) -> bool {
+        self.strayed > self.len / STRAY && self.len > groups_for(self.mask) * FULL
+    }
     @cold
     @noinline
     fn admit_far(mut self, first: u64, move key: K, move value: V, beside: u64) -> usize
         needs Alloc
     {
         var (hash, word) = (first, beside)
-        if self.len >= self.room { self.grow() }
+        if self.len >= self.room || self.strays() { self.grow() }
         if self.seed & TURNS != 0 && self.crowded(hash) {
             self.scatter()
             (hash, word) = hashed(key, self.seed)
@@ -590,6 +615,11 @@ impl<K: Hash + Eq, V> Map<K, V> {
     fn erase(mut self, seat: usize, hash: u64) {
         self.tag(self.known(seat)).store(0)
         self.len -%= 1
+        if unlikely(seat & self.mask != self.home(hash)) { self.unpass(seat, hash) }
+    }
+    @noinline
+    fn unpass(mut self, seat: usize, hash: u64) {
+        self.strayed -%= 1
         let last = seat & self.mask
         var at = self.home(hash)
         while at != last
@@ -598,12 +628,12 @@ impl<K: Hash + Eq, V> Map<K, V> {
             let count = self.passed(at)
             let passed = count.load()
             if passed != COUNTLESS { count.store(passed -% 1) }
-            at = self.after(at)
+            at = self.after(at, hash)
         }
     }
     @inline
     fn erase_at(mut self, seat: usize) {
-        if likely(self.passed((seat -% GROUP) & self.mask).load() == 0) {
+        if self.strayed == 0 {
             self.tag(self.known(seat)).store(0)
             self.len -%= 1
         } else {
@@ -731,6 +761,7 @@ impl<K: Hash + Eq + Clone, V: Clone> Clone for Map<K, V> {
     {
         if self.len == 0 { return Map.new() }
         var m: Map<K, V> = Map.shaped(self.mask, self.room, self.seed)
+        m.strayed = self.strayed
         m.tags.cast<u8>().copy_from(self.tags.cast<u8>(), side_for(self.mask))
         if is_copy<K>() && is_copy<V>() {
             m.slots

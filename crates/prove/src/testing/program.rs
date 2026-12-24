@@ -380,7 +380,7 @@ const MISTAKES: [(&str, &str, &str); 34] = [
     ("std.collections", "self.cap = cap\n        self.mask = cap - 1", "self.cap = cap\n        self.mask = cap"),
     ("std.collections", "Alloc.free(self.ptr.cast<u8>(), self.cap * size_of<T>(), align_of<T>())", "Alloc.free(self.ptr.cast<u8>(), self.mask * size_of<T>(), align_of<T>())"),
     ("std.map", "hash as usize & self.mask", "hash as usize"),
-    ("std.map", "(at +% GROUP) & self.mask", "at +% GROUP"),
+    ("std.map", "*% 32 +% GROUP)) & self.mask", "*% 32 +% GROUP))"),
     ("std.map", "mask + mask / GROUP * 3 + 24", "mask + mask / GROUP + 24"),
     ("std.btree", "move_from(items.add(index), count - index)", "move_from(items.add(index), count - index + 1)"),
     ("std.btree", "move_from(items.add(index + 1), count - index - 1)", "move_from(items.add(index + 1), count - index)"),
