@@ -16,6 +16,7 @@ const MAX_LIMITS: usize = 16;
 const NEAR: i64 = 1 << 20;
 const MOST_LANES: i64 = 256;
 const STORE_WINDOW: u32 = 16;
+const MOST_PAIRS: usize = 40;
 
 pub fn chosen(f: &Function, v: Value, a: Value) -> Option<(Value, bool, Value)> {
     match f.def_inst(a) {
@@ -1185,7 +1186,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
                     Some((r, 0)) => (Shape::Uniform, r, 0),
                     Some((r, s)) if s == size => (Shape::Consecutive, r, s),
                     Some((r, s)) if s == -size => (Shape::Reverse, r, s),
-                    Some((r, s)) if s > 0 && s % size == 0 && (s / size <= 4 || matches!(s / size, 5 | 7) && size <= 4 && store.is_none() && !p.in_steps) => (Shape::Strided { factor: (s / size) as u32, member: 0, group: u32::MAX }, r, s),
+                    Some((r, s)) if s > 0 && s % size == 0 && (s / size <= 4 || matches!(s / size, 5 | 7) && size <= 4 && !p.in_steps) => (Shape::Strided { factor: (s / size) as u32, member: 0, group: u32::MAX }, r, s),
                     _ if store.is_none() && self.table(&mut p.tables, i, ptr, off, ty) => (Shape::Table, loc.addr, 0),
                     Some((r, s)) => (Shape::Gather, r, s),
                     None => (Shape::Gather, loc.addr, 0),
@@ -1881,7 +1882,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
         if max < 2 {
             no!("dependence distance {max}");
         }
-        if pairs.len() > 8 {
+        if pairs.len() > MOST_PAIRS {
             no!("too many alias checks");
         }
         if !pairs.is_empty() {

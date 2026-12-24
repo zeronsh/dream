@@ -424,6 +424,14 @@ fn columns_with_a_checked_distance_are_vectorized() {
 }
 
 #[test]
+fn five_written_and_three_read_columns_are_told_apart() {
+    let m = parse::parse_module(include_str!("loops/short.ir")).unwrap();
+    let f = optimized(&m, "eight_columns");
+    let stores = f.blocks.iter().flat_map(|b| &b.insts).filter(|i| matches!(f.insts[**i].op, dream_ir::Inst::Store(v, ..) if f.ty(v).is_vector())).count();
+    assert!(stores >= 5, "{}", print::function(Some(&m), "eight_columns", &f));
+}
+
+#[test]
 fn a_nest_of_short_loops_becomes_straight_code() {
     let m = parse::parse_module(include_str!("loops/nests.ir")).unwrap();
     let f = optimized(&m, "product_of_three");

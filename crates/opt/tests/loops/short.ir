@@ -339,3 +339,37 @@ b3:
 b4(v15: i64):
   ret v15
 }
+
+func @eight_columns(v0: ptr nonnull, v1: ptr nonnull, v2: ptr nonnull, v3: ptr nonnull, v4: ptr nonnull, v5: ptr nonnull, v6: ptr nonnull, v7: ptr nonnull, v8: i64) {
+b0:
+  v9 = iconst.i64 0
+  v10 = iconst.i64 1
+  v11 = cmp.ne v8, v9
+  br v11, b1(v9), b2
+b1(v12: i64):
+  v13 = addr v0 + v12 * 4 + 0
+  v14 = load.i32 v13 + 0 align 4
+  v15 = addr v1 + v12 * 4 + 0
+  v16 = load.i32 v15 + 0 align 4
+  v17 = addr v2 + v12 * 4 + 0
+  v18 = load.i32 v17 + 0 align 4
+  v19 = add v14, v16
+  v20 = add v16, v18
+  v21 = add v14, v18
+  v22 = xor v19, v20
+  v23 = addr v3 + v12 * 4 + 0
+  store v19, v23 + 0 align 4
+  v24 = addr v4 + v12 * 4 + 0
+  store v20, v24 + 0 align 4
+  v25 = addr v5 + v12 * 4 + 0
+  store v21, v25 + 0 align 4
+  v26 = addr v6 + v12 * 4 + 0
+  store v22, v26 + 0 align 4
+  v27 = addr v7 + v12 * 4 + 0
+  store v14, v27 + 0 align 4
+  v28 = add v12, v10
+  v29 = cmp.ult v28, v8
+  br v29, b1(v28), b2
+b2:
+  ret
+}

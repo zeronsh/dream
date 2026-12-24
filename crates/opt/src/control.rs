@@ -348,10 +348,36 @@ fn all_ways_lead_to(f: &Function, cfg: &Cfg, from: Block, to: Block) -> bool {
     true
 }
 
+fn on_every_way(f: &Function, cfg: &Cfg) -> Option<BitSet> {
+    let ends = |b: Block| matches!(f.blocks[b].term, Term::Ret(_) | Term::Fail(_) | Term::TailCall(..));
+    let mut way = vec![*cfg.rpo.iter().find(|b| ends(**b))?];
+    while *way.last().unwrap() != Function::ENTRY {
+        way.push(cfg.idom[*way.last().unwrap()]);
+    }
+    way.reverse();
+    let (mut seen, mut every) = (BitSet::new(f.blocks.len()), BitSet::new(f.blocks.len()));
+    for (k, first) in way.iter().enumerate() {
+        every.insert(first.0 as usize);
+        let next = way.get(k + 1);
+        let mut work = vec![*first];
+        while let Some(b) = work.pop() {
+            if Some(&b) == next || !seen.insert(b.0 as usize) {
+                continue;
+            }
+            if next.is_some() && ends(b) {
+                return Some(every);
+            }
+            f.successors(b, |t| work.push(t.block));
+        }
+    }
+    Some(every)
+}
+
 fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
     let cold_call = |c: Callee| matches!(c, Callee::Func(g) if cx.m.decls[g].attrs.cold);
     let grows_for_many = |f: &Function, c: Callee, args: List<Value>| matches!(c, Callee::Func(g) if cx.m.decls[g].attrs.grows != 0) && f.vals[args].last().is_some_and(|v| f.as_iconst(*v) != Some(1));
     let before: Vec<bool> = cfg.rpo.iter().map(|b| f.blocks[*b].cold).collect();
+    let every_way: std::cell::OnceCell<Option<BitSet>> = std::cell::OnceCell::new();
     for &b in cfg.rpo.iter().rev() {
         let bd = &f.blocks[b];
         if bd.cold {
@@ -364,11 +390,12 @@ fn mark_cold(f: &mut Function, cx: &ModCx, cfg: &Cfg) -> bool {
         });
         let calls = bd.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(c, args) if cold_call(c) && !grows_for_many(f, c, args)));
         let ends = b != Function::ENTRY && matches!(bd.term, Term::Trap(_) | Term::Unreachable | Term::Fail(_)) || matches!(bd.term, Term::Invoke { callee: c, .. } | Term::TailCall(c, _) if cold_call(c));
-        f.blocks[b].cold = b != Function::ENTRY && (n > 0 && all || calls && !all_ways_lead_to(f, cfg, Function::ENTRY, b)) || ends;
+        f.blocks[b].cold = b != Function::ENTRY && (n > 0 && all || calls && every_way.get_or_init(|| on_every_way(f, cfg)).as_ref().is_some_and(|e| !e.contains(b.0 as usize))) || ends;
     }
     for &b in &cfg.rpo[1..] {
         if f.blocks[b].cold || cfg.preds[b].iter().all(|p| f.blocks[*p].cold) {
-            f.blocks[b].cold = f.blocks[cfg.idom[b]].cold || !all_ways_lead_to(f, cfg, cfg.idom[b], b);
+            let is_beside = f.blocks[cfg.idom[b]].cold || !all_ways_lead_to(f, cfg, cfg.idom[b], b);
+            f.blocks[b].cold = is_beside && !every_way.get_or_init(|| on_every_way(f, cfg)).as_ref().is_some_and(|e| e.contains(b.0 as usize));
         }
     }
     let mut changed = cfg.rpo.iter().zip(before).any(|(b, was)| f.blocks[*b].cold != was);

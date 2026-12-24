@@ -410,3 +410,32 @@ b3:
 b4:
   ret
 }
+
+func @join_five(v0: ptr readonly nonnull, v1: ptr readonly nonnull, v2: ptr noalias nonnull, v3: i64) {
+b0:
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  v6 = iconst.i64 63
+  v7 = and v3, v6
+  v8 = cmp.ne v7, v4
+  br v8, b1(v4), b2
+b1(v9: i64):
+  v10 = addr v0 + v9 * 4 + 0
+  v11 = load.f32 v10 + 0 align 4
+  v12 = addr v1 + v9 * 4 + 0
+  v13 = load.f32 v12 + 0 align 4
+  v14 = load.i32 v12 + 0 align 4
+  v15 = fadd v11, v13
+  v16 = fmul v11, v13
+  v17 = addr v2 + v9 * 20 + 0
+  store v11, v17 + 0 align 4
+  store v15, v17 + 4 align 4
+  store v13, v17 + 8 align 4
+  store v16, v17 + 12 align 4
+  store v14, v17 + 16 align 4
+  v18 = add v9, v5
+  v19 = cmp.ult v18, v7
+  br v19, b1(v18), b2
+b2:
+  ret
+}
