@@ -45,7 +45,7 @@ fn is_rejected(path: &Path) -> Verdict {
     let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
     let target = path.parent().and_then(|d| d.file_name()?.to_str()?.strip_prefix("on_")).map(|t| format!("--target={t}"));
     let with = |args: &[&str]| compiler(&[args, target.as_deref().as_slice()].concat());
-    let mut ran = with(&["check", relative, "--no-cache"]);
+    let mut ran = with(&["check", relative, "--no-cache", "--locked"]);
     if ran.exit == 0 && expected.starts_with("== error") {
         let output = scratch().join(relative.replace('/', "-"));
         ran = with(&["build", relative, "--no-cache", "-o", output.to_str().unwrap()]);
@@ -252,7 +252,7 @@ fn every_proof_holds_before_an_independent_checker() {
     let all = ["tests", "examples", "bench"].into_iter().flat_map(|d| cases(d, "dream", false));
     let all: Vec<PathBuf> = all.filter(|p| ["tests/prove", "tests/fail"].iter().all(|d| !p.starts_with(repository().join(d))) && !belongs_to_a_program(p) && !(cfg!(windows) && is_beside_a_link_kept_as_text(p))).collect();
     summarize("programs with checked proofs", &all, |path| {
-        let checked = |flags: &[&str]| compiler(&[&["check", "--release", "--no-cache", path.to_str().unwrap()], flags].concat());
+        let checked = |flags: &[&str]| compiler(&[&["check", "--release", "--no-cache", "--locked", path.to_str().unwrap()], flags].concat());
         let (plain, proven) = (checked(&[]), checked(&["--check-proofs"]));
         if plain.exit == proven.exit && plain.stderr == proven.stderr {
             return Verdict::Passed;
