@@ -1,2 +1,2 @@
-tests/guide/shaders.dream:31: index out of bounds
 tests/guide/shaders.dream:31: `at` requires `index < self.len`
+tests/guide/shaders.dream:31: index out of bounds

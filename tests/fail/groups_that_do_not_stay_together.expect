@@ -1,0 +1,10 @@
+error[E0911]: this function runs on the graphics card, but lets some runs of a group do together what others leave out: whether a group goes on has to depend on what is the same for all of its runs, not on a lane, on what a lane made, or on what others change
+ --> tests/fail/groups_that_do_not_stay_together.dream:7:53
+  |
+4 | @shader.kernel(64)
+  | ------------------ the function for the graphics card
+...
+7 |     group.run(|k| if own.at(k) > 3 { out.put(k.run, group.sum(own)) })
+  |                                                     ^^^^^^^^^^^^^^
+
+1 error; `dream explain E0911` tells more

@@ -23,9 +23,9 @@ error[E0238]: `add` takes 1 parameters, its declaration has 2
     |
  23 |     fn add(self) -> Sum { Sum { v: self.v } }
     |        ^^^
-   --> std/traits.dream:183:8
+   --> std/traits.dream:184:8
     |
-183 |     fn add(self, other: R) -> Self.Output
+184 |     fn add(self, other: R) -> Self.Output
     |        --- declared here
 
 error[E0238]: `eq` must take `self`
@@ -63,9 +63,9 @@ error[E0238]: `clone` does not have the same generic parameters as its declarati
     |
  43 |     fn clone<A>(self) -> Shown { Shown { n: self.n } }
     |        ^^^^^
-   --> std/traits.dream:319:8
+   --> std/traits.dream:320:8
     |
-319 |     fn clone(self) -> Self
+320 |     fn clone(self) -> Self
     |        ----- declared here
 
 7 errors; `dream explain E0238` tells more

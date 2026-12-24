@@ -1,0 +1,49 @@
+error[E0103]: only std can build `Group` from its fields
+ --> tests/fail/groups_made_by_hand.dream:3:39
+  |
+3 | fn group(x: Group<64>) -> Group<64> { Group { count: 1000000, .. x } }
+  |                                       ^^^^^
+  = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Lane` from its fields
+ --> tests/fail/groups_made_by_hand.dream:5:32
+  |
+5 | fn lane(at: u32) -> Lane<64> { Lane { index: at, run: at } }
+  |                                ^^^^
+  = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Lanes` from its fields
+ --> tests/fail/groups_made_by_hand.dream:7:49
+  |
+7 | fn lanes(x: Lanes<f32, 64>) -> Lanes<f32, 64> { Lanes { .. x } }
+  |                                                 ^^^^^
+  = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Shared` from its fields
+ --> tests/fail/groups_made_by_hand.dream:9:52
+  |
+9 | fn shared(x: Shared<u32, 16>) -> Shared<u32, 16> { Shared { .. x } }
+  |                                                    ^^^^^^
+  = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Tally` from its fields
+  --> tests/fail/groups_made_by_hand.dream:11:39
+   |
+11 | fn tally(x: Tally<16>) -> Tally<16> { Tally { .. x } }
+   |                                       ^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: only std can build `Scatter` from its fields
+  --> tests/fail/groups_made_by_hand.dream:13:47
+   |
+13 | fn scatter(x: Scatter<u32>) -> Scatter<u32> { Scatter { .. x } }
+   |                                               ^^^^^^^
+   = use one of its functions, such as `new`
+
+error[E0103]: the fields of `Own` are private to its package
+  --> tests/fail/groups_made_by_hand.dream:15:48
+   |
+15 | fn inside(x: Scatter<u32>) -> usize { x.places.all.len }
+   |                                                ^^^
+
+7 errors; `dream explain E0103` tells more

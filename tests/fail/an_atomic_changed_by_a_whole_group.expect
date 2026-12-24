@@ -1,0 +1,10 @@
+error[E0911]: this function runs on the graphics card, but uses an atomic outside of what the runs of a group do, where each of them would do it and see something else: let one of them do it, as in `group.share(|k| if k.index == 0 { … } else { 0 }).at(0)`
+ --> tests/fail/an_atomic_changed_by_a_whole_group.dream:7:16
+  |
+5 | @shader.kernel(64)
+  | ------------------ the function for the graphics card
+6 | fn numbered(group: Group<64>, turns: Atomics<u32>, out: Scatter<u32>) {
+7 |     let turn = turns.at(0).add(1)
+  |                ^^^^^^^^^^^^^^^^^^
+
+1 error; `dream explain E0911` tells more

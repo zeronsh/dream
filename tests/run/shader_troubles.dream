@@ -21,12 +21,12 @@ fn counted(at: At, values: [u32], counts: Atomics<u32>) {
 }
 
 fn main()
-    needs Out
+    needs Out, Alloc
 {
     for troubles in [divided.code().troubles, counted.code().troubles] {
-        for trouble in troubles.lines() {
-            if trouble.split_once(".dream:") is Some((_, said)) { Out.println(said) }
-        }
+        var all = troubles.lines().filter_map(|t| t.split_once(".dream:")).map(|t| t.1).collect()
+        all.sort()
+        for said in all { Out.println(said) }
         Out.println("")
     }
 }

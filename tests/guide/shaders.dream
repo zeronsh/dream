@@ -55,5 +55,7 @@ fn main()
     var stars = Buffer.storage([star; 100], "stars")
     defer stars.destroy()
     frame(mut stars, 0.016)
-    Out.println(counted.code().troubles)
+    var troubles = counted.code().troubles.lines().collect()
+    troubles.sort()
+    for trouble in troubles { Out.println(trouble) }
 }

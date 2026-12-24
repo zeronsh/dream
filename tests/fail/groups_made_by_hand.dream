@@ -1,0 +1,17 @@
+use std.shader.{Group, Lane, Lanes, Scatter, Shared, Tally}
+
+fn group(x: Group<64>) -> Group<64> { Group { count: 1000000, .. x } }
+
+fn lane(at: u32) -> Lane<64> { Lane { index: at, run: at } }
+
+fn lanes(x: Lanes<f32, 64>) -> Lanes<f32, 64> { Lanes { .. x } }
+
+fn shared(x: Shared<u32, 16>) -> Shared<u32, 16> { Shared { .. x } }
+
+fn tally(x: Tally<16>) -> Tally<16> { Tally { .. x } }
+
+fn scatter(x: Scatter<u32>) -> Scatter<u32> { Scatter { .. x } }
+
+fn inside(x: Scatter<u32>) -> usize { x.places.all.len }
+
+fn main() {}
