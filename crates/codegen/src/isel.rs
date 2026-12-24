@@ -159,7 +159,7 @@ where
         f,
         cx,
         given,
-        out: MFunc { conv: f.sig.conv, fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: if f.sig.conv.is_own() || needs_thread(m, f) { M::also_saved(f.sig.conv) } else { M::also_saved(f.sig.conv).minus(M::SET_ON_ENTRY) }, upper_halves: upper_halves(f), wide, way, alias: f.alias.clone(), ..Default::default() },
+        out: MFunc { conv: f.sig.conv, fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: if f.sig.conv.is_own() || needs_thread(m, f) { M::also_saved(f.sig.conv) } else { M::also_saved(f.sig.conv).minus(M::SET_ON_ENTRY) }, upper_halves: upper_halves(f), wide, high: wide, way, alias: f.alias.clone(), ..Default::default() },
         vmap: vec![VReg::NONE; nv],
         kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
         masks: if wide { Isel::<M>::mask_values(f) } else { BitSet::new(0) },

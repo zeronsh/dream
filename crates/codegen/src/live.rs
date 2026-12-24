@@ -162,7 +162,7 @@ impl Live {
                 if c.inter(M::GPRS).count() >= 8 {
                     calls[0] += CALL;
                 }
-                let unused = if f.wide { RegSet::default() } else { M::HIGH_VECS };
+                let unused = if f.high { RegSet::default() } else { M::HIGH_VECS };
                 for class in [Class::Vec, Class::Mask] {
                     let all = M::registers(class).minus(unused);
                     if !all.is_empty() && all.minus(c).is_empty() {

@@ -193,6 +193,9 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn moves_whole_lines(_: &Cpu) -> bool {
         false
     }
+    fn has_high_vectors(_: &Cpu) -> bool {
+        false
+    }
     fn reaches_high_registers(_: &MInst<Self>) -> bool {
         true
     }

@@ -161,12 +161,14 @@ where
     let fl = flow::Flow::compute(&mut f);
     let mut live = live::Live::compute(&f, &fl);
     let mut pressure = spill::pressure(&f, &live);
+    let vectors = mir::Class::Vec as usize;
+    f.high |= M::has_high_vectors(cx.cpu) && pressure.block.iter().any(|n| n[vectors] > M::PRESSURE[vectors]);
     if sched::schedule(&mut f, &fl, &live, &pressure, cx.cpu) {
         pressure = spill::pressure(&f, &live);
     }
     M::settle(&mut f, &fl);
     live.distances(&f, &fl);
-    if f.wide {
+    if f.high {
         f.low = f.low_registers();
     }
     Selected { f, fl, live, pressure }
@@ -204,7 +206,7 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
     let first = (wanted, cx.withheld_registers);
     let mut attempts = vec![first];
     attempts.extend((0..=SHRINK_LIMIT).map(|s| (most, s)).filter(|a| *a != first));
-    let high: &[bool] = if f.wide { &[true, false] } else { &[false] };
+    let high: &[bool] = if f.high { &[true, false] } else { &[false] };
     for (high, (saved, shrink)) in high.iter().flat_map(|h| attempts.iter().map(|a| (*h, *a))) {
         let avail = spill::available::<M>(saved, f.ctx.is_some(), high, f.way).union(f.given);
         let attempt = |idle: &[(mir::MBlock, mir::VReg)]| spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)], idle);

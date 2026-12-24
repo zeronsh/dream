@@ -210,6 +210,9 @@ impl Machine for X64 {
             dream_asm::File::Mask => 48,
         })
     }
+    fn has_high_vectors(cpu: &Cpu) -> bool {
+        wide::has_masks(cpu)
+    }
     fn reaches_high_registers(i: &MInst) -> bool {
         timing::reaches_high_registers(i)
     }
