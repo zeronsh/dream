@@ -284,6 +284,8 @@ test "what is malformed ends the stream, what breaks the frames ends the connect
         for some in incomplete {
             expect talk(at, frame(HEADERS, 5, 1, fields(some)))? == "reset 1:1 "
         }
+        let split = fields([(":path", "/"), (":method", "GET"), (":scheme", "http\r\na: b")])
+        expect talk(at, frame(HEADERS, 5, 1, split))? == "reset 1:1 "
         expect talk(at, post(1, "/echo", [("content-length", "3")], ["ab"]))? == "reset 1:1 "
         expect talk(at, post(1, "/echo", [("content-length", "3")], ["abcd"]))? == "reset 1:1 "
         expect talk(at, frame(HEADERS, 5, 2, asking("GET", "/")))? == "leave 0:1 "
