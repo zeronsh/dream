@@ -25,6 +25,7 @@ pub enum Death {
     ScopeEnd,
     StatementEnd,
     Handed,
+    Waited,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Event {

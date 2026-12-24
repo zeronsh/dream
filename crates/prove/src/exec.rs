@@ -1371,6 +1371,11 @@ impl<'a, 'p> Exec<'a, 'p> {
                         self.owe_local(l, x.span, When::Deferred);
                     }
                 }
+                if self.o.sh.p.handler_that_waits(self.fr.def).is_some() {
+                    let from = self.values_of(&[(b.params[0], Change::Whole)]);
+                    self.havoc(b.params[0], Change::Whole, &from);
+                    self.trust_local(b.params[0]);
+                }
                 self.o.unit()
             }
             ExprKind::Propagate { call, .. } => {
@@ -2107,6 +2112,11 @@ impl<'a, 'p> Exec<'a, 'p> {
         }
     }
     fn adds_what_is_stirred(&mut self, e: ExprId, changed: &mut Vec<(LocalId, Change)>) {
+        let b = self.fr.body;
+        if self.o.sh.p.handler_that_waits(self.fr.def).is_some() && e.is_some() && crate::visit::yields_within(b, e) {
+            changed.retain(|x| x.0 != b.params[0]);
+            changed.push((b.params[0], Change::Whole));
+        }
         if !self.o.raw || self.o.memory.on || e.is_none() || !self.stirs_within(e) {
             return;
         }

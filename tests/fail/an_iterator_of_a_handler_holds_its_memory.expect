@@ -1,0 +1,61 @@
+error[E0502]: `self.names` changes while a `for` loop is running over it
+  --> tests/fail/an_iterator_of_a_handler_holds_its_memory.dream:21:74
+   |
+21 |     fn lengths(mut self) -> Iter<usize> { for name in self.names { yield name.len } }
+   |                                                       ----------         ^^^^^^^^ whoever goes through this iterator may use the handler here, which changes it
+   |                                                       |
+   |                                                       `self.names` points into `self.names` since here
+   |                                                       the loop reads it here before every iteration
+   = loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change
+
+error[E0502]: `last` points into something that has changed
+  --> tests/fail/an_iterator_of_a_handler_holds_its_memory.dream:25:19
+   |
+23 |         if self.names is [.., last] {
+   |            ---------- `last` points into `self.names[..]` since here
+24 |             yield 1
+   |                   - whoever goes through this iterator may use the handler here, which changes it
+25 |             yield last.len
+   |                   ^^^^
+   = go through indices and read `self` anew after every `yield`, or keep an owned copy
+
+error[E0502]: the collection changes while a `for` loop is running over it
+  --> tests/fail/an_iterator_of_a_handler_holds_its_memory.dream:28:98
+   |
+28 |     fn mapped(mut self) -> Iter<usize> { for n in self.names.iter().map(|name| name.len) { yield n } }
+   |                                                   --------------------------------------         ^ whoever goes through this iterator may use the handler here, which changes it
+   |                                                   |
+   |                                                   the loop reads it here before every iteration
+   |                                                   the collection points into `self.names` since here
+   = loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change
+
+error[E0502]: `first` points into something that has changed
+  --> tests/fail/an_iterator_of_a_handler_holds_its_memory.dream:33:13
+   |
+31 |             let first = mut self.names[0]
+   |                             ------------- `first` borrows `self.names[0]` exclusively here
+32 |             yield 1
+   |                   - whoever goes through this iterator may use the handler here, which changes it
+33 |             first.clear()
+   |             ^^^^^
+   = go through indices and read `self` anew after every `yield`, or keep an owned copy
+
+error[E0502]: this handler may change between two items of this iterator, but `self` is taken as if it stayed the same
+  --> tests/fail/an_iterator_of_a_handler_holds_its_memory.dream:42:18
+   |
+42 |     fn as_it_was(self) -> Iter<usize> { for name in self.names { yield name.len } }
+   |                  ^^^^
+   = whoever goes through the iterator may use the handler after every `yield`
+   = try: fn as_it_was(mut self) -> Iter<usize> { for name in self.names { yield name.len } }
+
+error[E0502]: the collection changes while a `for` loop is running over it
+  --> tests/fail/an_iterator_of_a_handler_holds_its_memory.dream:43:70
+   |
+43 |     fn waits(mut self) -> Iter<usize> { for n in self.each() { yield n } }
+   |                                                  -----------         ^ whoever goes through this iterator may use the handler here, which changes it
+   |                                                  |
+   |                                                  the loop reads it here before every iteration
+   |                                                  the collection points into `self` since here
+   = loop over an index range instead, collect the changes and apply them after the loop, or `break` right after the change
+
+6 errors; `dream explain E0502` tells more

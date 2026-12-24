@@ -170,6 +170,7 @@ impl<'a> Checker<'a> {
             Death::Read => d.label(ev.span, format!("`{name}` is used directly here, which ends the exclusive borrow")),
             Death::ScopeEnd => d.label(ev.span, format!("`{name}` ends with this block")),
             Death::Handed => d.label(ev.span, "what this `Alloc` hands out memory of is used directly here"),
+            Death::Waited => d.label(ev.span, "whoever goes through this iterator may use the handler here, which changes it"),
             Death::StatementEnd => d.label(ev.span, "the interpolated text is freed at the end of this statement"),
         }
     }
@@ -180,6 +181,7 @@ impl<'a> Checker<'a> {
             (Death::ScopeEnd, _) => d.note("declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)"),
             (Death::StatementEnd, _) => d.note("bind the text with `let` first, or store it with `.to_string()`"),
             (Death::Handed, _) => d.note("leave what is lent to an `Alloc` alone until nothing that was allocated in it is used any more"),
+            (Death::Waited, _) => d.note("go through indices and read `self` anew after every `yield`, or keep an owned copy"),
             (Death::Moved, _) => d.note("finish using the view before the move, or keep an owned copy"),
             _ => d.note("use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)"),
         }
@@ -980,6 +982,18 @@ impl<'a> Checker<'a> {
         self.s.tokens.ensure_root(handed_out as u32);
         self.s.state.declare(handed_out, Cell::default());
         self.holders.push(handed_out as u32);
+        if let Some(handler) = self.p.handler_that_waits(self.def) {
+            self.check_sees_changes(handler);
+        }
+    }
+    fn check_sees_changes(&mut self, handler: &Impl) {
+        let l = self.b.params[0];
+        let local = &self.b.locals[l];
+        if local.kind != LocalKind::Param(Mode::Read) || !self.b.exprs.raw.iter().any(|e| matches!(e.kind, ExprKind::Local(x) if x == l)) || !self.changes_between_items(handler) {
+            return;
+        }
+        let d = Diag::error("E0502", local.span, "this handler may change between two items of this iterator, but `self` is taken as if it stayed the same");
+        self.report(d.note("whoever goes through the iterator may use the handler after every `yield`").insert_before(local.span, "mut "));
     }
     fn is_run_to_its_end(&mut self) -> bool {
         let Some(item) = self.sig.and_then(|s| s.generator) else {

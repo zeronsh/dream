@@ -1,0 +1,91 @@
+use std.alloc.Heap
+
+service Shelf {
+    fn lengths() -> Iter<usize>
+    fn counted() -> Iter<usize>
+    fn owned() -> Iter<String>
+        needs Alloc
+    fn drop_last()
+}
+
+struct Books {
+    names: Vec<String>
+    changes: usize
+}
+
+impl Shelf for Books {
+    fn lengths(mut self) -> Iter<usize> {
+        var i = 0usize
+        while i < self.names.len {
+            yield self.names[i].len
+            i += 1
+        }
+    }
+    fn counted(mut self) -> Iter<usize> {
+        yield self.changes
+        yield self.changes
+        yield self.changes
+    }
+    fn owned(mut self) -> Iter<String>
+        needs Alloc
+    {
+        let all = self.names.clone()
+        for name in all { yield name.clone() }
+    }
+    fn drop_last(mut self) {
+        self.changes += 1
+        _ = self.names.pop()
+    }
+}
+
+struct Fixed { names: Vec<String> }
+
+service Names {
+    fn all() -> Iter<usize>
+}
+
+impl Names for Fixed {
+    fn all(self) -> Iter<usize> { for name in self.names { yield name.len } }
+}
+
+fn through() -> Iter<usize>
+    needs Shelf
+{
+    for n in Shelf.lengths() { yield n }
+}
+
+fn five() -> Vec<String>
+    needs Alloc
+{
+    ["one".to_string(), "three".to_string(), "a name with thirty or so letters".to_string(), "four".to_string(), "five".to_string()]
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    {
+        provide Shelf = Books { names: five(), changes: 0 }
+        for n in Shelf.lengths() {
+            Out.println("{n}")
+            Shelf.drop_last()
+        }
+        for n in Shelf.counted() {
+            Out.println("changed {n}")
+            Shelf.drop_last()
+        }
+    }
+    {
+        provide Shelf = Books { names: five(), changes: 0 }
+        for n in through() {
+            Out.println("{n}")
+            Shelf.drop_last()
+        }
+        for name in Shelf.owned() {
+            Out.println(name)
+            Shelf.drop_last()
+        }
+    }
+    provide Names = Fixed { names: five() }
+    for n in Names.all() { Out.println("{n}") }
+}

@@ -217,6 +217,12 @@ pub fn closure_of(b: &Body, l: LocalId) -> Option<ClosureId> {
     }
 }
 
+pub fn yields_within(b: &Body, e: ExprId) -> bool {
+    let mut found = matches!(b.exprs[e].kind, ExprKind::Yield(_));
+    children(b, e, &mut |c| found = found || yields_within(b, c));
+    found
+}
+
 pub fn distinct(changes: impl IntoIterator<Item = (LocalId, Change)>) -> Vec<(LocalId, Change)> {
     let mut v: Vec<(LocalId, Change)> = vec![];
     for (l, c) in changes {
