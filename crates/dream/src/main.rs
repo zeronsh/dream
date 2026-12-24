@@ -10,7 +10,7 @@ static HEAP: ThreadHeap = ThreadHeap;
 fn main() -> ExitCode {
     let code = dream_base::par::on_large_stack(run);
     if cfg!(windows) {
-        dream_base::system::leave((0..=u8::MAX).find(|c| ExitCode::from(*c) == code).map_or(EXIT_INTERNAL.into(), i32::from));
+        dream_base::system::leave(process::number_of(code));
     }
     code
 }

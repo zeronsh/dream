@@ -279,7 +279,7 @@ impl Coverage {
         let mut data = vec![];
         file.read_to_end(&mut data).map_err(failed)?;
         print!("{}", self.report(&data, sources, json));
-        Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
+        Ok(crate::process::code_of(status.code().unwrap_or(1)))
     }
 
     fn report(&self, reached: &[u8], sources: &SourceMap, json: bool) -> String {

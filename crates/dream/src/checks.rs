@@ -211,7 +211,7 @@ impl Counters {
             eprintln!("{n:>12} {} {code}: {}", place(sources, span), excerpt(sources, span));
         }
         eprintln!("{total:>12} checks executed");
-        Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
+        Ok(crate::process::code_of(status.code().unwrap_or(1)))
     }
 }
 

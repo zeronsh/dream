@@ -236,7 +236,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
                 if event.process == main {
                     go_on(&event, HANDLED);
                     let _ = child.wait();
-                    return Some(End::Exit(event.code() as u8));
+                    return Some(End::Exit(event.code() as i32));
                 }
             }
             THREAD_ENDED => {
@@ -251,7 +251,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
                 }
                 Some(Stepped::Gone(status)) => {
                     leave(event.process, watcher);
-                    return Some(End::Exit(status as u8));
+                    return Some(End::Exit(status));
                 }
                 None if !begun.contains(&event.process) => begun.push(event.process),
                 None => how = NOT_HANDLED,

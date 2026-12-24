@@ -200,3 +200,19 @@ fn programs_are_made_and_run_wherever_a_folder_lies() {
     }
     std::fs::remove_dir_all(&start).unwrap();
 }
+
+#[test]
+#[cfg(windows)]
+fn the_status_that_the_system_gives_is_handed_on_whole() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("statuses");
+    std::fs::create_dir_all(&dir).unwrap();
+    par_for(3, 1, |i| {
+        let status = [256u32, 3000, 0xc000_013a][i];
+        let source = dir.join(format!("leaves-{i}.dream"));
+        std::fs::write(&source, format!("@trusted\n\nuse std.c.Foreign\n\nforeign \"kernel32\" {{\n    fn ExitProcess(status: u32)\n}}\n\nfn main()\n    needs Foreign\n{{\n    ExitProcess({status})\n}}\n")).unwrap();
+        for command in [&["run", "--accept-assume"][..], &["run", "--accept-assume", "-O"]] {
+            let done = Command::new(env!("CARGO_BIN_EXE_dream")).args(command).arg(&source).output().unwrap();
+            assert_eq!(done.status.code(), Some(status as i32), "{command:?}: {done:?}");
+        }
+    });
+}

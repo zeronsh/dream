@@ -282,7 +282,7 @@ pub fn watch(program: &Path, args: &[OsString], watcher: &mut dyn Watcher) -> Op
                 kill(p, GO_ON);
             }
             return Some(match status & 0x7f {
-                0 => End::Exit((status >> 8) as u8),
+                0 => End::Exit(status >> 8 & 0xff),
                 signal => End::Signal(signal),
             });
         }
