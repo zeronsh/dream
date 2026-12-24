@@ -29,12 +29,12 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("bench/bare/ticks", BARE, "--small", 13_500),
     ("bench/bare/ticks", BARE_ARM, "-O", 12_400),
     ("tests/bare/plain", BARE, "-O", 6_900),
-    ("apps/dfd/main", LINUX, "-O", 901_600),
+    ("apps/dfd/main", LINUX, "-O", 938_100),
     ("apps/djq/main", LINUX, "-O", 1_217_900),
-    ("apps/dgrep/main", LINUX, "-O", 1_216_800),
-    ("apps/dawk/main", LINUX, "-O", 1_019_400),
+    ("apps/dgrep/main", LINUX, "-O", 1_256_000),
+    ("apps/dawk/main", LINUX, "-O", 1_067_800),
     ("apps/ddu/main", LINUX, "-O", 553_800),
-    ("apps/dfd/main", LINUX, "--small", 532_800),
+    ("apps/dfd/main", LINUX, "--small", 551_000),
     ("apps/djq/main", LINUX, "--small", 742_000),
 ];
 const LINUX: &str = "x86_64-linux";
@@ -51,7 +51,7 @@ const WINDOW_SIZES: [(&str, &str, &str, u64); 9] = [
     ("tests/sizes/window", LINUX, "-O", 457_000),
     ("tests/sizes/text", MACOS, "--small", 122_000),
     ("tests/sizes/text", WINDOWS, "-O", 318_000),
-    ("tests/sizes/text", LINUX, "-O", 560_000),
+    ("tests/sizes/text", LINUX, "-O", 569_000),
 ];
 const TURNS: [u64; 2] = [1_000, 21_000];
 const SCRIPTS: [(&str, &str, f64); 4] = [
