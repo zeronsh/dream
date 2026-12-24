@@ -318,6 +318,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::If { cond, then, els } => {
                 let d = self.error_dst(l, dst);
                 let end = self.b.join(Self::merge_args(l));
+                self.await_held(cond);
                 let (t, f) = (self.b.join(0), self.b.join(0));
                 self.cond(cond, t, f);
                 self.b.seal(t);
@@ -357,6 +358,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.b.loop_begin();
                 self.claim_all(&body.expr_lists[invariants]);
                 let cont = self.b.join(0);
+                self.await_held(cond);
                 let enter = self.b.join(0);
                 let start = self.uses_scratch(cond).then(|| self.scratch_mark());
                 if let Some(start) = start {
@@ -1080,6 +1082,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             StmtKind::Defer(_) => true,
             StmtKind::Provide { .. } => true,
             StmtKind::Let { pat, .. } => self.may_start(pat) || !self.dropped(s).is_empty() || self.viewer(s).is_some(),
+            StmtKind::Expect(_) => !self.dropped(s).is_empty(),
             _ => false,
         });
         let d = if deferred { self.error_dst(l, dst) } else { dst };
@@ -1209,6 +1212,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.cx.opts.leaks || !self.frames[self.fr].info.lasting.contains(l.0 as usize)
     }
     fn dropped(&mut self, s: &Stmt) -> Vec<LocalId> {
+        if let StmtKind::Expect(cond) = s.kind {
+            return self.held_by_condition(cond);
+        }
         let StmtKind::Let { pat, .. } = s.kind else { return vec![] };
         let dying = self.dying(pat);
         if !dying.is_empty() {
@@ -1367,7 +1373,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
             StmtKind::Ghost(_) => {}
-            StmtKind::Expect(e) => self.expect(e, s.span),
+            StmtKind::Expect(e) => {
+                self.await_held(e);
+                self.expect(e, s.span)
+            }
         }
     }
     pub fn require(&mut self, cond: ExprId, code: TrapCode, broken: Option<&str>) {

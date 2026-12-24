@@ -1034,6 +1034,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let want = self.lay(t);
                 let q = if matches!(p, Place::Known(_)) { p } else { self.fit(p, l, want) };
                 self.declare(local, q, if matches!(q, Place::Known(_)) { l } else { want }, moved);
+                self.note_bound(local);
                 if sub.is_some() {
                     self.bind(sub, p, l, moved, choices);
                 }

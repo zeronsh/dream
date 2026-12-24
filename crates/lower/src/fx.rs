@@ -146,6 +146,7 @@ pub struct Frame<'a> {
     pub homes: Option<FxHashMap<LocalId, Slot>>,
     pub alive: FxHashMap<LocalId, Var>,
     pub parts: Vec<Kept>,
+    pub awaited: Vec<LocalId>,
 }
 
 #[derive(Clone, Debug)]

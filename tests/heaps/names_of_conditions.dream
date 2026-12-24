@@ -1,0 +1,66 @@
+fn ms(n: usize) -> Option<String>
+    needs Alloc
+{
+    Some("name {n}".to_string())
+}
+
+fn eat(move s: String) -> usize
+    needs Alloc
+{
+    s.len
+}
+
+test "a name of a condition is given away in it" {
+    provide Alloc = Heap {}
+    if ms(5) is Some(s) && eat(move s) == 6 { expect true }
+}
+
+test "a name of a loop is given away in its head" {
+    provide Alloc = Heap {}
+    var n = 0
+    while ms(5) is Some(s) && eat(move s) == 6 && n < 3 { n += 1 }
+}
+
+struct Two { a: String, b: String }
+
+fn two(n: usize) -> Option<Two>
+    needs Alloc
+{
+    Some(Two { a: "left {n}".to_string(), b: "right {n}".to_string() })
+}
+
+test "a part of it is given away in the condition" {
+    provide Alloc = Heap {}
+    if two(5) is Some(t) && eat(move t.a) == 6 { expect t.b.len == 7 }
+    if two(5) is Some(t) && t.b.len == 7 { expect eat(move t.a) == 6 }
+}
+
+test "it is given away in some turns" {
+    provide Alloc = Heap {}
+    for i in 0..4 {
+        if ms(i) is Some(s) && (i > 1 || eat(move s) == 6) { expect i < 4 }
+    }
+    let n = if ms(1) is Some(s) && ms(2) is Some(t) && eat(move t) == 6 { eat(move s) } else { 0 }
+    expect n == 6
+}
+
+test "what expect names lives to the end" {
+    provide Alloc = Heap {}
+    expect ms(3) is Some(s) && s.len > 1
+    expect s.len == 6
+}
+
+test "two names" {
+    provide Alloc = Heap {}
+    if ms(3) is Some(s) && ms(4) is Some(t) { expect s != t }
+}
+
+test "what expect names is given away in it" {
+    provide Alloc = Heap {}
+    let kept = ms(8)
+    expect ms(3) is Some(s) && kept is Some(t) && s.len == 6 && t.len == 6
+    if t.len > 3 { expect eat(move s) == 6 }
+    expect ms(5) is Some(s) && eat(move s) == 6
+    expect ms(5) is Some(s) && eat(move s) == 6 && ms(1) is Some(q)
+    expect q.len == 6
+}

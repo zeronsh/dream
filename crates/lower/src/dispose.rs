@@ -39,6 +39,24 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.cx.homes(self.frames[self.fr].def)
     }
     pub fn defer_drop(&mut self, l: LocalId, is_set: bool) {
+        match self.frames[self.fr].awaited.iter().position(|x| *x == l) {
+            Some(k) => _ = self.frames[self.fr].awaited.swap_remove(k),
+            None => self.follow(l, is_set),
+        }
+        self.defer(Action::Drop(l));
+    }
+    pub fn await_held(&mut self, cond: ExprId) {
+        for l in self.held_by_condition(cond) {
+            self.follow(l, false);
+            self.frames[self.fr].awaited.push(l);
+        }
+    }
+    pub fn note_bound(&mut self, l: LocalId) {
+        if self.frames[self.fr].awaited.contains(&l) {
+            self.note_alive(l, true);
+        }
+    }
+    fn follow(&mut self, l: LocalId, is_set: bool) {
         self.frames[self.fr].alive.remove(&l);
         self.frames[self.fr].parts.retain(|p| p.local != l);
         if self.frees_here()
@@ -56,7 +74,6 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             }
         }
-        self.defer(Action::Drop(l));
     }
     fn flag(&mut self, is_set: bool) -> Var {
         let is_set = self.b.iconst(Type::B1, is_set as i64);
