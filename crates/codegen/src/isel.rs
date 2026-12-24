@@ -362,6 +362,9 @@ where
                 addr_uses[sum.base.0 as usize] += 1;
             }
         }
+        for v in crate::held::better_whole(f, &self.cfg, |v| self.folded_sum(v)) {
+            self.foldable.remove(v.0 as usize);
+        }
     }
     fn sum_of(&self, v: Value) -> Option<Sum> {
         match self.def(v)? {
