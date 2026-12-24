@@ -78,6 +78,7 @@ ghost fn the_row_is_kept(a: Store, b: Store, n: usize, j: usize, l: usize, k: us
 impl<F: Font> Desk<F> {
     pub fn claim(mut self) -> usize
         needs Alloc
+        ensures result < 0x7fff_ff00
         ensures result < 16 * self.page.kids.tree.names.dir.len &&
             self.page.kids.tree.names.used[result] &&
             self.page.kids.tree.out[result] &&
@@ -95,6 +96,7 @@ impl<F: Font> Desk<F> {
         ensures is_touched_up(old(self).page.a, self.page.a, result)
         ensures self.sick == old(self).sick &&
             self.lost == old(self).lost &&
+            self.width == old(self).width &&
             same_rest(old(self).page, self.page)
     {
         ghost let before = self
@@ -142,6 +144,61 @@ impl<F: Font> Desk<F> {
         x
     }
 
+    @inline
+    pub fn trust(mut self, x: usize)
+        requires x < 0x8000_0000 && self.page.kids.tree.out[x]
+        ensures identical(self.page.kids, old(self).page.kids) &&
+            is_touched_up(old(self).page.a, self.page.a, x) &&
+            !self.page.a.stale[x]
+        ensures self.sick == old(self).sick &&
+            self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            same_rest(old(self).page, self.page)
+    {
+        ghost let before = self
+        ghost let t = before.page.kids.tree
+        ghost let s = before.page.kids.count.s
+        assert is_sensible(s) by it_is_sensible(self.page.kids.count)
+        self.page.trust(x)
+        ghost let y = self.page.a
+        ghost let g = self.agenda
+        assert is_ill(
+            self.page.a.stale,
+            self.page.kids.tree.names.used,
+            self.page.kids.tree.out,
+            self.sick
+        ) by they_are_still_ill(
+            before.page.a.stale,
+            before.page.kids.tree.names.used,
+            before.page.kids.tree.out,
+            before.sick,
+            self.page.a.stale,
+            self.page.kids.tree.names.used,
+            self.page.kids.tree.out,
+            self.sick,
+            x
+        )
+        assert forall m in 0..t.store.batches.len: is_noticed(
+            t.store,
+            s,
+            y,
+            g,
+            0,
+            IDS,
+            m
+        ) by it_is_noticed_as_before(t.store, t.store, s, s, before.page.a, y, g, m)
+        assert forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
+            is_fitting(self.page.shapes, t.store, t.open, y, m, i) by it_still_fits_the_same(
+                self.page.shapes,
+                t.store,
+                t.open,
+                before.page.a,
+                y,
+                m,
+                i
+            )
+    }
+
     pub fn hang(mut self, n: usize, r: usize, l: usize)
         needs Alloc
         requires n < self.page.kids.tree.store.batches.len &&
@@ -171,6 +228,34 @@ impl<F: Font> Desk<F> {
                 self.page.kids.tree.store.batches[l].row,
                 self.page.a.pitch[l]
             )
+        ensures is_seat_of(
+            old(self).page.kids.tree.store,
+            n,
+            turn_of(old(self).page.kids.tree.store.batches[n], r)
+        ) &&
+            (forall m in 0..self.page.kids.tree.store.batches.len: m != l && m != n implies
+                identical(
+                    self.page.kids.tree.store.batches[m],
+                    old(self).page.kids.tree.store.batches[m]
+                )) &&
+            only_this(
+                old(self).page.kids.tree.store.batches[n],
+                self.page.kids.tree.store.batches[n],
+                LINK,
+                turn_of(old(self).page.kids.tree.store.batches[n], r)
+            ) &&
+            same_head(
+                old(self).page.kids.tree.store.batches[n],
+                self.page.kids.tree.store.batches[n]
+            ) &&
+            same_tops(
+                old(self).page.kids.tree.store.batches[n],
+                self.page.kids.tree.store.batches[n]
+            ) &&
+            only_owner(
+                old(self).page.kids.tree.store.batches[l],
+                self.page.kids.tree.store.batches[l]
+            )
         ensures is_hung(
             old(self).page.kids.tree.store,
             self.page.kids.tree.store,
@@ -192,7 +277,9 @@ impl<F: Font> Desk<F> {
                         old(self).page.kids.tree.store.batches[n],
                         turn_of(old(self).page.kids.tree.store.batches[n], r)
                     ))
-        ensures self.lost == old(self).lost && same_rest(old(self).page, self.page)
+        ensures self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            same_rest(old(self).page, self.page)
     {
         ghost let before = self
         ghost let t = before.page.kids.tree
@@ -302,6 +389,26 @@ impl<F: Font> Desk<F> {
                 r
             ) as usize] &&
             nth(self.page.kids.tree.store.batches[n], LINK, r) != 0
+        ensures is_seat_of(
+            old(self).page.kids.tree.store,
+            n,
+            turn_of(old(self).page.kids.tree.store.batches[n], r)
+        ) &&
+            only_batch(old(self).page.kids.tree.store, self.page.kids.tree.store, n) &&
+            only_this(
+                old(self).page.kids.tree.store.batches[n],
+                self.page.kids.tree.store.batches[n],
+                LINK,
+                turn_of(old(self).page.kids.tree.store.batches[n], r)
+            ) &&
+            same_head(
+                old(self).page.kids.tree.store.batches[n],
+                self.page.kids.tree.store.batches[n]
+            ) &&
+            same_tops(
+                old(self).page.kids.tree.store.batches[n],
+                self.page.kids.tree.store.batches[n]
+            )
         ensures is_unhung(
             old(self).page.kids.tree.store,
             self.page.kids.tree.store,
@@ -328,6 +435,7 @@ impl<F: Font> Desk<F> {
                         turn_of(old(self).page.kids.tree.store.batches[n], r)
                     ))
         ensures self.lost == old(self).lost &&
+            self.width == old(self).width &&
             same_rest(old(self).page, self.page) &&
             self.page.a.pitch == old(self).page.a.pitch
     {
@@ -447,7 +555,9 @@ impl<F: Font> Desk<F> {
             self.page.kids.tree.store.batches[n].cell[SHAPE][j] == z as i64
         ensures forall v in 0..0x8000_0000: self.sick[v] ==
             (old(self).sick[v] || v == name_at(old(self).page.kids.tree.store.batches[n], j))
-        ensures self.lost == old(self).lost && same_rest(old(self).page, self.page)
+        ensures self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            same_rest(old(self).page, self.page)
     {
         ghost let before = self
         ghost let t = before.page.kids.tree

@@ -1324,6 +1324,11 @@ pub ghost fn fits(
     }
 }
 
+pub ghost fn it_fits_over(open: [bool], s: Sense, n: usize, g: usize)
+    requires 0 < n && n < BATCHES && s.base[n] == 0
+    ensures fits(open, s, 0, n as i64, g as i64, s.list[n], 0, s.size[n])
+{}
+
 pub ghost fn a_group_fits(
     open: [bool],
     s: Sense,

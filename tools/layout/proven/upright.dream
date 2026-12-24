@@ -44,7 +44,7 @@ pub ghost fn what_is_upright(shapes: [Shape], t: Tree, s: Sense, a: Ledger, m: u
         is_noted(t.store, s, a, m, i) && is_fitting(shapes, t.store, t.open, a, m, i)
 {}
 
-ghost fn it_is_a_name(t: Tree, m: usize, r: usize)
+pub ghost fn it_is_a_name(t: Tree, m: usize, r: usize)
     requires m < t.store.batches.len &&
         m < BATCHES &&
         r < t.store.batches[m].count as usize &&

@@ -113,7 +113,9 @@ impl<F: Font> Desk<F> {
             old(self).page.kids.tree.loose[m]
         ensures forall v in 0..0x8000_0000: self.sick[v] ==
             (old(self).sick[v] || v == e.name as usize)
-        ensures self.lost == old(self).lost && same_rest(old(self).page, self.page)
+        ensures self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            same_rest(old(self).page, self.page)
     {
         ghost let before = self
         ghost let t = before.page.kids.tree

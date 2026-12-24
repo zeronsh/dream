@@ -645,4 +645,95 @@ impl<F: Font> Desk<F> {
                 i
             ) by it_fits_as_before(before.page, self.page, m, i)
     }
+
+    pub fn owe(mut self, n: usize)
+        needs Alloc
+        requires n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[n].count > 0
+        ensures is_no_sicker(old(self), self) &&
+            self.lost == old(self).lost &&
+            is_moved(old(self).page, self.page) &&
+            self.page.kids.tree.store.batches[n].bent ==
+                old(self).page.kids.tree.store.batches[n].bent &&
+            self.sick == old(self).sick &&
+            self.width == old(self).width &&
+            self.page.kids.tree.store.batches[n].known ==
+                old(self).page.kids.tree.store.batches[n].known &&
+            self.page.kids.tree.store.batches[n].row ==
+                old(self).page.kids.tree.store.batches[n].row
+        ensures only_batch(old(self).page.kids.tree.store, self.page.kids.tree.store, n) &&
+            identical(self.page.draft, old(self).page.draft)
+        ensures is_remarked_in(
+            old(self).page.a,
+            self.page.a,
+            n,
+            list_of(self.page.kids.count.s, n),
+            old(self).page.a.pitch[n]
+        ) && self.page.a.stale == old(self).page.a.stale
+    {
+        ghost let before = self
+        ghost let t = before.page.kids.tree
+        ghost let s = self.page.kids.count.s
+        ghost let id = list_of(s, n)
+        ghost let x = before.page.a
+        assert is_sensible(s) by it_is_sensible(self.page.kids.count)
+        self.page.owe(n)
+        ghost let now = self.page.kids.tree.store
+        ghost let y = self.page.a
+        assert is_moved(before.page, self.page) by it_is_only_moved(before.page, self.page, n)
+        assert is_still_there(t.store, now, s, s) && is_touched_at(t.store, now, x, y, n, id)
+        if n != 0 {
+            ghost let f = self.agenda
+            assert forall m in 0..now.batches.len: is_noticed(
+                now,
+                s,
+                y,
+                f,
+                n,
+                id,
+                m
+            ) by it_is_noticed_but_there(t.store, now, s, s, x, y, f, n, id, m)
+            ghost self.agenda.id = id as i64
+            ghost let g = self.agenda
+            assert forall m in 0..now.batches.len: is_noticed(now, s, y, g, n, id, m) by another_id(
+                now,
+                s,
+                y,
+                f,
+                g,
+                n,
+                id,
+                m
+            )
+            self.agenda.push(n)
+            assert forall m in 0..now.batches.len: is_noticed(
+                now,
+                s,
+                y,
+                self.agenda,
+                0,
+                IDS,
+                m
+            ) by it_is_noticed_when_pushed(now, s, y, g, self.agenda, n, id, m)
+        } else {
+            assert forall m in 0..now.batches.len: is_noticed(
+                now,
+                s,
+                y,
+                self.agenda,
+                0,
+                IDS,
+                m
+            ) by the_first_is_no_row(t.store, now, s, x, y, self.agenda, id, m)
+        }
+        assert forall m in 0..now.batches.len, i in 0..64: is_seat_of(now, m, i) implies
+            is_fitting(
+                self.page.shapes,
+                now,
+                self.page.kids.tree.open,
+                y,
+                m,
+                i
+            ) by it_fits_as_before(before.page, self.page, m, i)
+    }
 }

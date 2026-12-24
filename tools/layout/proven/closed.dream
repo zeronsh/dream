@@ -113,7 +113,6 @@ pub ghost fn is_touched_up(x: Ledger, y: Ledger, z: usize) -> bool
         y.askew == x.askew &&
         identical(y.work, x.work) &&
         identical(y.note, x.note) &&
-        y.stale[z] &&
         forall v in 0..0x8000_0000: v != z implies y.stale[v] == x.stale[v]
 }
 
@@ -316,6 +315,7 @@ impl<F: Font> Page<F> {
     @inline
     pub fn claim(mut self) -> usize
         needs Alloc
+        ensures result < 0x7fff_ff00
         ensures result < 16 * self.kids.tree.names.dir.len &&
             self.kids.tree.names.used[result] &&
             self.kids.tree.out[result] &&
@@ -329,7 +329,7 @@ impl<F: Font> Page<F> {
         ensures forall x in 0..0x8000_0000: x != result implies
             self.kids.tree.names.used[x] == old(self).kids.tree.names.used[x] &&
                 self.kids.tree.out[x] == old(self).kids.tree.out[x]
-        ensures is_touched_up(old(self).a, self.a, result)
+        ensures is_touched_up(old(self).a, self.a, result) && self.a.stale[result]
         ensures same_rest(old(self), self)
     {
         ghost let before = self
@@ -353,6 +353,35 @@ impl<F: Font> Page<F> {
                     i
                 )
         z
+    }
+
+    @inline
+    pub fn trust(mut self, x: usize)
+        requires x < 0x8000_0000 && self.kids.tree.out[x]
+        ensures identical(self.kids, old(self).kids) &&
+            is_touched_up(old(self).a, self.a, x) &&
+            !self.a.stale[x]
+        ensures same_rest(old(self), self)
+    {
+        ghost let before = self
+        ghost let t = self.kids.tree
+        ghost let s = self.kids.count.s
+        assert is_sensible(s) by it_is_sensible(self.kids.count)
+        ghost self.a.stale[x] = false
+        assert forall v in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, v, i) implies
+            is_paid(self.font, self.shapes, t.store, t.open, s, self.a, v, i) &&
+                is_level_right(self.shapes, t.store, t.open, s, self.a, v, i) &&
+                is_noted(t.store, s, self.a, v, i) by when_one_is_claimed(
+                    self.font,
+                    self.shapes,
+                    t,
+                    s,
+                    before.a,
+                    self.a,
+                    x,
+                    v,
+                    i
+                )
     }
 
     @inline

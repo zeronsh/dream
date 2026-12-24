@@ -61,6 +61,7 @@ impl Kids {
     @inline
     pub fn claim(mut self) -> usize
         needs Alloc
+        ensures result < 0x7fff_ff00
         ensures result < 16 * self.tree.names.dir.len &&
             self.tree.names.used[result] &&
             self.tree.out[result] &&

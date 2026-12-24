@@ -3,7 +3,7 @@ use change.{is_seat, told}
 use kids.Kids
 use landed.is_in_line
 use ledger.{
-    Ledger, a_run_is_noted, another_pitch_is_right, held_of, home_of, is_entry_right,
+    Ledger, Work, a_run_is_noted, another_pitch_is_right, held_of, home_of, is_entry_right,
     is_level_right, is_noted, is_paid, it_is_noted, it_is_paid, it_is_right_when_bent, link_of,
     list_of, name_at, pitch_of, under, what_is_noted, what_is_paid
 }
@@ -18,7 +18,7 @@ use store.{BATCHES, Store, is_seat_of, only_batch}
 use tree.{Tree, is_open, is_right_name, is_right_seat, same_frame}
 use raze.seat_in
 use values.only_values
-use worth.{Font, head, seen, spot}
+use worth.{Font, Head, Seen, Spot, head, seen, spot}
 use written.a_link_leads_down
 
 ghost fn is_remarked(a: Store, b: Store, n: usize) -> bool {
@@ -122,6 +122,50 @@ ghost fn it_has_the_name(a: Batch, b: Batch, i: usize)
     assert seen(b, i).name == seen(a, i).name
 }
 
+ghost fn it_may_bend<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    bt: Spot,
+    e: Seen,
+    h: Head,
+    open: bool,
+    pitch: i64,
+    gap: i64,
+    inner: i64,
+    room: i64,
+    work: Work
+)
+    requires is_entry_right(font, shapes, at, e, h, open, pitch, gap, inner, room, work) &&
+        bt.row == at.row &&
+        bt.known == at.known &&
+        bt.root == at.root &&
+        (bt.bent || bt.bent == at.bent)
+    ensures is_entry_right(font, shapes, bt, e, h, open, pitch, gap, inner, room, work)
+{
+    if bt.bent {
+        it_is_right_when_bent(font, shapes, at, bt, e, h, open, pitch, gap, inner, room, work)
+    } else {
+        the_same_is_right(
+            font,
+            shapes,
+            at,
+            bt,
+            e,
+            e,
+            h,
+            h,
+            open,
+            pitch,
+            gap,
+            inner,
+            room,
+            work,
+            work
+        )
+    }
+}
+
 ghost fn when_it_is_remarked<F: Font>(
     font: F,
     shapes: [Shape],
@@ -150,7 +194,7 @@ ghost fn when_it_is_remarked<F: Font>(
         pitch == x.pitch[n] &&
             b.batches[n].gap == tr.store.batches[n].gap &&
             b.batches[n].known == tr.store.batches[n].known &&
-            b.batches[n].bent
+            (b.batches[n].bent || !tr.store.batches[n].bent)
     } else {
         b.batches[n].gap as i64 == pitch &&
             b.batches[n].known == tr.store.batches[n].known &&
@@ -231,7 +275,7 @@ ghost fn when_it_is_remarked<F: Font>(
                 x.work[z]
             )
             if bend {
-                it_is_right_when_bent(
+                it_may_bend(
                     font,
                     shapes,
                     at,
@@ -434,6 +478,72 @@ impl<F: Font> Page<F> {
             self.kids.tree.store.batches[n].row,
             self.kids.tree.store.batches[n].known,
             true
+        )
+        ghost let now = self.kids.tree.store
+        ghost self.a.askew[id] = before.a.askew[id] || before.a.line[id]
+        ghost self.a.owed[n] = true
+        ghost self.a.pitch[n] = pitch
+        assert is_remarked(was, now, n)
+        assert is_remarked_in(before.a, self.a, n, id, pitch)
+        assert forall v in 0..now.batches.len, i in 0..64: is_seat_of(now, v, i) implies
+            is_paid(self.font, self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_level_right(self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_noted(now, t, self.a, v, i) by when_it_is_remarked(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    now,
+                    t,
+                    before.a,
+                    self.a,
+                    n,
+                    id,
+                    pitch,
+                    true,
+                    v,
+                    i
+                )
+    }
+
+    pub fn owe(mut self, n: usize)
+        requires n < self.kids.tree.store.batches.len && self.kids.tree.store.batches[n].count > 0
+        ensures only_batch(old(self).kids.tree.store, self.kids.tree.store, n) &&
+            self.kids.tree.out == old(self).kids.tree.out &&
+            self.kids.tree.loose == old(self).kids.tree.loose &&
+            same_frame(old(self).kids.tree, self.kids.tree) &&
+            identical(old(self).kids.tree.names, self.kids.tree.names) &&
+            identical(old(self).kids.count, self.kids.count) &&
+            identical(old(self).kids.gap, self.kids.gap)
+        ensures same_sums(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n]) &&
+            self.kids.tree.store.batches[n].cell == old(self).kids.tree.store.batches[n].cell &&
+            self.kids.tree.store.batches[n].count == old(self).kids.tree.store.batches[n].count &&
+            self.kids.tree.store.batches[n].name == old(self).kids.tree.store.batches[n].name &&
+            self.kids.tree.store.batches[n].owner == old(self).kids.tree.store.batches[n].owner &&
+            self.kids.tree.store.batches[n].row == old(self).kids.tree.store.batches[n].row
+        ensures self.kids.tree.store.batches[n].bent == old(self).kids.tree.store.batches[n].bent &&
+            self.kids.tree.store.batches[n].known == old(self).kids.tree.store.batches[n].known &&
+            self.kids.tree.store.batches[n].gap == old(self).kids.tree.store.batches[n].gap
+        ensures is_remarked_in(
+            old(self).a,
+            self.a,
+            n,
+            list_of(self.kids.count.s, n),
+            old(self).a.pitch[n]
+        ) && self.a.stale == old(self).a.stale
+        ensures same_rest(old(self), self)
+    {
+        ghost let before = self
+        ghost let was = before.kids.tree.store
+        ghost let t = self.kids.count.s
+        ghost let id = list_of(t, n)
+        ghost let pitch = self.a.pitch[n]
+        assert is_sensible(t) by it_is_sensible(self.kids.count)
+        self.kids.mark(
+            n,
+            self.kids.tree.store.batches[n].gap,
+            self.kids.tree.store.batches[n].row,
+            self.kids.tree.store.batches[n].known,
+            self.kids.tree.store.batches[n].bent
         )
         ghost let now = self.kids.tree.store
         ghost self.a.askew[id] = before.a.askew[id] || before.a.line[id]

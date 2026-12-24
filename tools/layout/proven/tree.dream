@@ -2202,6 +2202,7 @@ impl Tree {
     @inline
     pub fn claim(mut self) -> usize
         needs Alloc
+        ensures result < 0x7fff_ff00
         ensures result < 16 * self.names.dir.len &&
             self.names.used[result] &&
             self.out[result] &&
@@ -2214,10 +2215,10 @@ impl Tree {
             self.names.used[x] == old(self).names.used[x] && self.out[x] == old(self).out[x]
     {
         ghost let before = self
-        let x = if self.names.one() is Some(x) {
+        let x = if self.names.one() is Some(x) && x < 0x7fff_ff00 {
             x
         } else {
-            panic("a layout has at most 2,147,483,648 names")
+            panic("a layout has at most 2,147,483,392 names")
         }
         ghost self.out[x] = true
         assert forall m in 0..self.store.batches.len, i in 0..64: is_seat_of(

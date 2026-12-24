@@ -201,6 +201,7 @@ impl<F: Font> Desk<F> {
             )
         ensures self.sick == old(self).sick &&
             self.lost == old(self).lost &&
+            self.width == old(self).width &&
             same_rest(old(self).page, self.page)
     {
         ghost let before = self
