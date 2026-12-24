@@ -156,3 +156,61 @@ fn masks_of_lanes_mean_what_their_bits_say() {
         }
     }
 }
+
+#[test]
+fn bytes_that_are_shifted_beside_chosen_lanes_keep_their_upper_half() {
+    for op in ["ashr", "lshr", "shl", "rotl", "rotr", "smulhi", "umulhi", "umax", "saddsat"] {
+        let text = format!(
+            "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 32
+  v3 = vconst.i32x8 x0000000001000000020000000300000004000000050000000600000007000000
+  v4 = vconst.i32x8 x0800000008000000080000000800000008000000080000000800000008000000
+  v5 = vconst.i32x8 x1000000010000000100000001000000010000000100000001000000010000000
+  v6 = vconst.i32x8 x1800000018000000180000001800000018000000180000001800000018000000
+  v7 = vconst.i32x8 x2000000020000000200000002000000020000000200000002000000020000000
+  v8 = vconst.f32x8 x0000000000000000000000000000000000000000000000000000000000000000
+  v9 = iconst.i64 128
+  v10 = fconst.f32 0x3f800000
+  v11 = splat.f32x8 v10
+  jump b1(v3, v1)
+b1(v12: i32x8, v13: i64):
+  v14 = add v12, v4
+  v15 = add v12, v5
+  v16 = add v12, v6
+  v17 = add v12, v7
+  v18 = sitofp.f32x8 v16
+  v19 = addr v0 + v13 * 4 + 0
+  v20 = load.f32x8 v19 + 256 align 1
+  v21 = fcmp.ole v18, v8
+  v22 = select v21, v18, v20
+  v23 = fcmp.une v22, v11
+  v24 = trunc.i8x8 v23
+  v25 = bitcast.i16x16 v12
+  v26 = bitcast.i16x16 v14
+  v27 = bitcast.i16x16 v15
+  v28 = bitcast.i16x16 v16
+  v29 = shuffle v25, v26, x00020406080a0c0e10121416181a1c1e
+  v30 = shuffle v27, v28, x00020406080a0c0e10121416181a1c1e
+  v31 = bitcast.i8x32 v29
+  v32 = bitcast.i8x32 v30
+  v33 = shuffle v31, v32, x00020406080a0c0e10121416181a1c1e20222426282a2c2e30323436383a3c3e
+  v34 = addr v0 + v13 * 1 + 0
+  v35 = load.i8x32 v34 + 0 align 1
+  v36 = {op} v33, v35
+  store v36, v34 + 768 align 1
+  store v24, v34 + 1024 align 1
+  v37 = add v13, v2
+  v38 = cmp.ne v9, v37
+  br v38, b1(v17, v37), b2
+b2:
+  ret v1
+}}
+"
+        );
+        let m = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let mem = (0..2048u32).map(|k| (k.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        agree(m.clone(), m.find("main").unwrap(), mem).unwrap_or_else(|e| panic!("{op}: {e}"));
+    }
+}

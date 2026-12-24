@@ -985,6 +985,7 @@ impl Isel<'_, X64> {
 
     fn wide_cast(&mut self, r: Value, o: CastOp, to: Type, a: Value) -> bool {
         let from = self.ty(a);
+        assert!(from.bytes().max(to.bytes()) <= 64, "{from} becomes {to} in one register");
         let (fb, tb) = (from.scalar_bytes(), to.scalar_bytes());
         let (fw, w) = (self.width(from), self.width(to));
         let converted = |s: &mut Self, op: Vop, w: u8| {
