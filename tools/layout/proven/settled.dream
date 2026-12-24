@@ -51,7 +51,7 @@ pub ghost fn is_box<F: Font>(d: Desk<F>, n: usize, j: usize) -> bool {
         identical(d.page.kids.gap, no_gap())
 }
 
-ghost fn is_its_list<F: Font>(p: Page<F>, n: usize, j: usize, k: usize, z: usize) -> bool {
+pub ghost fn is_its_list<F: Font>(p: Page<F>, n: usize, j: usize, k: usize, z: usize) -> bool {
     z < p.shapes.len &&
         (k == 0 ||
             k < p.kids.tree.store.batches.len &&
@@ -68,7 +68,7 @@ ghost fn is_its_list<F: Font>(p: Page<F>, n: usize, j: usize, k: usize, z: usize
                 gap_of(p.shapes[z]) <= LIMIT)
 }
 
-ghost fn it_is_its_list<F: Font>(d: Desk<F>, n: usize, j: usize, k: usize, z: usize)
+pub ghost fn it_is_its_list<F: Font>(d: Desk<F>, n: usize, j: usize, k: usize, z: usize)
     requires is_box(d, n, j) &&
         k == kid(d.page, n, j) &&
         z as i64 == told(d.page.kids.tree.store.batches[n], SHAPE, j)
@@ -345,6 +345,8 @@ impl<F: Font> Desk<F> {
         }
     {
         ghost let before = self
+        assert is_seat_of(self.page.kids.tree.store, n, j) &&
+            n < self.page.kids.tree.store.batches.len
         ghost let name = name_at(self.page.kids.tree.store.batches[n], j)
         assert is_moved(self.page, self.page) by nothing_is_moved(self.page)
         assert (k > 0) == (self.page.shapes[z].open != NO_PART && link != 0) &&
@@ -522,6 +524,8 @@ impl<F: Font> Desk<F> {
                     takes(head(self.page.kids.tree.store.batches[k]), result.room, result.room)) &&
                 is_even_now(self.page, k, result.room)
     {
+        assert is_seat_of(self.page.kids.tree.store, n, j) &&
+            n < self.page.kids.tree.store.batches.len
         ghost let link = told(self.page.kids.tree.store.batches[n], LINK, j)
         assert (k > 0) == (self.page.shapes[z].open != NO_PART && link != 0) &&
             (k > 0 implies k as i64 == link) &&
@@ -624,6 +628,7 @@ impl<F: Font> Desk<F> {
         let z = self.page.kids.tree.store.shape(n, j) as usize
         let link = self.page.kids.tree.store.link(n, j)
         ghost let name = name_at(self.page.kids.tree.store.batches[n], j)
+        assert z < self.page.shapes.len by it_is_its_list(self, n, j, kid(self.page, n, j), z)
         let k = if self.page.shapes[z].open != NO_PART && link != 0 { link as usize } else { 0 }
         assert k == kid(self.page, n, j) &&
             k < self.page.kids.tree.store.batches.len by it_is_its_list(

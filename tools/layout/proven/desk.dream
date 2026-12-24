@@ -26,9 +26,15 @@ use values.only_values
 use worth.{Font, seen, spot}
 use written.{a_link_leads_down, is_written}
 
+pub struct Task { what: u32, batch: u32, at: u32, tries: u32, room: i64, level: i64, open: bool }
+
 pub struct Desk<F: Font> {
     page: Page<F>
     agenda: Agenda
+    tasks: Vec<Task>
+    dig: Vec<u32>
+    width: i64
+    height: i64
     lost: bool
     ghost sick: [bool; 0x8000_0000]
 

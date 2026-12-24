@@ -107,7 +107,8 @@ pub ghost fn what_is_moved<F: Font>(a: Page<F>, b: Page<F>)
 
 pub ghost fn a_seat_is_kept<F: Font>(a: Page<F>, b: Page<F>, m: usize, i: usize)
     requires is_moved(a, b) && m < a.kids.tree.store.batches.len && i < 64
-    ensures is_seat_of(b.kids.tree.store, m, i) == is_seat_of(a.kids.tree.store, m, i) &&
+    ensures b.kids.tree.store.batches.len == a.kids.tree.store.batches.len &&
+        is_seat_of(b.kids.tree.store, m, i) == is_seat_of(a.kids.tree.store, m, i) &&
         is_plan_kept(a.kids.tree.store.batches[m], b.kids.tree.store.batches[m])
     ensures told(b.kids.tree.store.batches[m], SHAPE, i) ==
         told(a.kids.tree.store.batches[m], SHAPE, i) &&

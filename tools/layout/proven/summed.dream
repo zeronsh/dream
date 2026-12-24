@@ -206,6 +206,19 @@ pub ghost fn is_calm<F: Font>(font: F, shapes: [Shape], t: Tree, s: Sense, a: Le
                 is_even_there(t, s, a, m, i)
 }
 
+pub ghost fn so_it_is_calm<F: Font>(font: F, shapes: [Shape], t: Tree, s: Sense, a: Ledger)
+    requires all_hold(t, s, no_gap()) && is_sensible(s) && is_in_line(t.store, s, a) && t.open[0]
+    requires forall m in 0..t.store.batches.len: m != 0 && t.store.batches[m].count > 0 implies
+        !a.owed[m]
+    requires forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
+        !a.stale[name_at(t.store.batches[m], i)] && is_even_there(t, s, a, m, i)
+    requires forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
+        is_paid(font, shapes, t.store, t.open, s, a, m, i)
+    requires forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
+        is_noted(t.store, s, a, m, i) && is_level_right(shapes, t.store, t.open, s, a, m, i)
+    ensures is_calm(font, shapes, t, s, a)
+{}
+
 pub ghost fn is_even_there(t: Tree, s: Sense, a: Ledger, m: usize, i: usize) -> bool
     requires m < t.store.batches.len && i < 64
 {
