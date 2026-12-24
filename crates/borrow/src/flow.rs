@@ -309,6 +309,14 @@ impl Builder<'_> {
         let plain = (0..g.params.len().min(64)).filter(|i| matches!(g.params[*i].kind, GenericKind::Type)).fold(0, |a, i| a | 1 << i);
         g.bounds.iter().fold(plain, |a, b| if resolve::with_supers(self.p, b.ty, b.trait_).iter().any(|t| self.gives_memory(cx, &Bound { ty: b.ty, trait_: *t })) { a & !self.shape(cx, b.ty).generics() } else { a })
     }
+    pub fn is_never_taken_apart(&mut self, t: Ty, g: &Generics) -> bool {
+        if !matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. }) {
+            return false;
+        }
+        let cx = self.context(g);
+        let bounds = self.with_promises(&g.bounds);
+        bounds.iter().filter(|b| b.ty == t).all(|b| resolve::with_supers(self.p, b.ty, b.trait_).iter().all(|s| !self.gives_memory(&cx, &Bound { ty: b.ty, trait_: *s })))
+    }
     fn gives_memory(&mut self, cx: &Context, b: &Bound) -> bool {
         let Some(t) = self.p.traits.get(&b.trait_.def) else { return true };
         let mut args = vec![b.ty];

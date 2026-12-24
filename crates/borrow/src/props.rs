@@ -148,7 +148,9 @@ impl Props {
             }
             TyKind::Assoc { .. } if let known = dream_sema::resolve::normalize_in(p, &self.bounds, t) && known != t => self.of(p, known),
             TyKind::Param(..) | TyKind::Assoc { .. } => {
-                let views = if dream_sema::owned::is_owned_in(p, &self.bounds, t) { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND } else { 0 };
+                let is_owned = dream_sema::owned::is_owned_in(p, &self.bounds, t);
+                let memory = if is_owned && dream_sema::resolve::is_copy_in(p, &self.bounds, t) { O | GROWS } else { 0 };
+                let views = if is_owned { V0 | V1 | VIEWS_OWNED | VIEWS_BEHIND | memory } else { 0 };
                 let linear = self.linear_param.is_some_and(|i| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if j == i)));
                 let shared = if crate::shared::may_hold_channels(p, &self.bounds, t) { SHARED | CHANNELS } else { 0 };
                 UNKNOWN_CONTENT & !views | GENERIC | shared | if linear { LINEAR } else { 0 }

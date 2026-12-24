@@ -1387,7 +1387,7 @@ impl<'a> Checker<'a> {
     }
     fn releases(&self, t: Ty) -> bool {
         let Some(tr) = self.p.lang.items.get(&dream_base::Symbol::intern("Release")) else { return false };
-        dream_sema::resolve::find_impl(self.p, *tr, t, &[]).is_some()
+        self.impl_of(*tr, t, &[]).is_some()
     }
 }
 

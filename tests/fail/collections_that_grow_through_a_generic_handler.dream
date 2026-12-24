@@ -1,0 +1,19 @@
+service Ear<A: Copy> {
+    fn press(move act: A)
+}
+struct Keeper<A: Copy> { all: mut Vec<A> }
+impl<A: Copy> Ear<A> for Keeper<A> {
+    fn press(mut self, move act: A) needs Alloc { self.all.push(act) }
+}
+fn keep<A: Copy>(a: A, mut all: Vec<A>) {
+    provide Alloc = Arena(4096)
+    provide Ear<A> = Keeper { all: mut all }
+    Ear<A>.press(a)
+}
+fn main() needs Alloc, Out {
+    var all: Vec<u64> = []
+    keep(7, mut all)
+    var other: Vec<u64> = []
+    other.push(9)
+    Out.println("{all[0]} {other[0]}")
+}

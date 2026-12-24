@@ -28,6 +28,22 @@ impl<'a> Checker<'a> {
         moved.fold(0, |bits, q| bits | self.s.props.of(p, q.ty.subst(args)) & (props::SLOTS | props::GROWS))
     }
 
+    fn keeps_nothing_given(&mut self, service: Ty) -> bool {
+        let Holder::Here(i) = self.holder_of(service) else { return false };
+        let TyKind::Service(d, args) = service.kind() else { return false };
+        let handler = self.b.locals[self.provides[i].1].ty;
+        if self.props(handler) & props::COPIED_OWNERS != 0 {
+            return false;
+        }
+        let (p, Some(sig)) = (self.p, self.sig) else { return false };
+        let Some(sv) = p.services.get(&d) else { return false };
+        let moved: Vec<Ty> = sv.methods.iter().filter_map(|(_, m)| p.fns.get(m)).flat_map(|s| &s.params).filter(|q| q.mode == Mode::Move).map(|q| q.ty).collect();
+        moved.into_iter().all(|t| match t.kind() {
+            TyKind::Param(i, _) if let Some(t) = args.get(i as usize) => self.props(*t) & props::SLOTS == 0 || Builder { p, props: &mut self.s.props }.is_never_taken_apart(*t, &sig.generics),
+            _ => self.props(t.subst(args)) & props::SLOTS == 0,
+        })
+    }
+
     fn holder_of(&self, service: Ty) -> Holder {
         if let Some(i) = self.provides.iter().rposition(|x| x.0 == service) {
             return Holder::Here(i);
@@ -72,6 +88,9 @@ impl<'a> Checker<'a> {
         }
         let TyKind::Service(d, _) = service.kind() else { return };
         if gives(self.p, &mut self.s.props, d, sig) {
+            if self.keeps_nothing_given(service) {
+                given = Val::NONE;
+            }
             self.give(service, given, allocates, span);
         }
     }
@@ -87,6 +106,9 @@ impl<'a> Checker<'a> {
         let allocates = Builder { p: self.p, props: &mut self.s.props }.needs_alloc(sig);
         if bits & props::SLOTS == 0 {
             return;
+        }
+        if self.keeps_nothing_given(service) {
+            return self.give(service, Val::NONE, allocates, span);
         }
         let (mut all, mut home) = (Set::EMPTY, Set::EMPTY);
         for i in first..self.pending.len() {

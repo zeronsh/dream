@@ -1,0 +1,29 @@
+service Ear<A: Copy> {
+    fn press(move act: A)
+}
+struct Counter { out: mut Vec<u32> }
+impl<A: Copy> Ear<A> for Counter {
+    fn press(mut self, move act: A) needs Alloc { self.out.push(1) }
+}
+struct Keeper<A: Copy> { all: mut Vec<A> }
+impl<A: Copy> Ear<A> for Keeper<A> {
+    fn press(mut self, move act: A) needs Alloc { self.all.push(act) }
+}
+fn draw<A: Copy>(a: A) needs Ear<A> { Ear.press(a) }
+fn count<A: Copy>(a: A, mut out: Vec<u32>) needs Alloc {
+    provide Ear<A> = Counter { out: mut out }
+    draw(a)
+    Ear<A>.press(a)
+}
+fn keep<A: Copy>(a: A, mut all: Vec<A>) needs Alloc {
+    provide Ear<A> = Keeper { all: mut all }
+    draw(a)
+}
+fn main() needs Alloc, Out {
+    var out: Vec<u32> = []
+    count(3u8, mut out)
+    count("words", mut out)
+    var all: Vec<view str> = []
+    keep("kept", mut all)
+    Out.println("{out.len} {all[0]}")
+}
