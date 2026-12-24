@@ -64,6 +64,8 @@ ghost fn a_long_is_short(b: Batch, cells: [u8], j: usize)
     assert is_in_range(b)
 }
 
+pub ghost fn is_over(e: Entry, n: usize) -> bool { e.shape == GROUP && e.link as usize == n }
+
 impl Kids {
     pub fn add_in(mut self, n: usize, r: usize, e: Entry) -> usize
         needs Alloc
@@ -96,6 +98,8 @@ impl Kids {
         )
         ensures forall x in 0..0x8000_0000: self.tree.out[x] ==
             (old(self).tree.out[x] && x != e.name as usize)
+        ensures forall m in 0..self.tree.store.batches.len: self.tree.loose[m] ==
+            old(self).tree.loose[m]
     {
         ghost let before = self
         ghost let s = self.count.s
@@ -470,7 +474,7 @@ impl Kids {
                 self.tree.store.batches[e.link as usize].count > 0 &&
                 self.tree.loose[e.link as usize] &&
                 if e.shape == GROUP {
-                    self.tree.level[n] > self.tree.level[e.link as usize] &&
+                    self.tree.level[n] == self.tree.level[e.link as usize] + 1 &&
                         self.tree.depth[n] == self.tree.depth[e.link as usize]
                 } else {
                     self.tree.depth[e.link as usize] > self.tree.depth[n]
@@ -617,7 +621,7 @@ impl Kids {
             self.tree.store.batches[n].count > 0 &&
             is_sound(e) &&
             (e.shape as usize) < self.tree.open.len &&
-            (e.shape == GROUP) == (self.tree.level[n] > 0)
+            ((e.shape == GROUP) == (self.tree.level[n] > 0) || is_over(e, n))
         requires (e.name as usize) < 16 * self.tree.names.dir.len &&
             self.tree.names.used[e.name as usize] &&
             self.tree.out[e.name as usize]
@@ -626,7 +630,7 @@ impl Kids {
                 self.tree.store.batches[e.link as usize].count > 0 &&
                 self.tree.loose[e.link as usize] &&
                 if e.shape == GROUP {
-                    self.tree.level[n] > self.tree.level[e.link as usize] &&
+                    (self.tree.level[n] == self.tree.level[e.link as usize] + 1 || is_over(e, n)) &&
                         self.tree.depth[n] == self.tree.depth[e.link as usize]
                 } else {
                     self.tree.depth[e.link as usize] > self.tree.depth[n]
@@ -657,9 +661,10 @@ impl Kids {
                 old(self).count.at,
                 old(self).count.by
             )
-        ensures self.tree.clock == old(self).tree.clock &&
+        ensures self.tree.clock == old(self).tree.clock + 1 &&
             self.tree.open == old(self).tree.open &&
-            self.tree.level[result] == old(self).tree.level[n] &&
+            self.tree.level[result] ==
+                old(self).tree.level[n] + (if is_over(e, n) { 1 } else { 0 }) &&
             self.tree.depth[result] == old(self).tree.depth[n] &&
             forall x in 0..0x01ff_0000: x != result implies
                 self.tree.level[x] == old(self).tree.level[x] &&
@@ -688,6 +693,7 @@ impl Kids {
             }
         ) && self.tree.loose[result] && is_new_run(self.tree.store.batches[result], e, 1)
     {
+        self.tree.tick()
         ghost let before = self
         ghost let s = self.count.s
         ghost let g = self.gap
@@ -695,7 +701,7 @@ impl Kids {
         ghost let k = self.count.by
         assert is_sensible(s) by it_is_sensible(self.count)
         assert all_hold(self.tree, s, g) by all_of_it_holds(self.tree, s, g)
-        ghost self.tree.high = self.tree.level[n]
+        ghost self.tree.high = self.tree.level[n] + (if is_over(e, n) { 1 } else { 0 })
         ghost self.tree.deep = self.tree.depth[n]
         ghost let held = self.tree.open[e.shape as usize] && e.link != NONE
         let w = self.tree.begin(e, gap, row, known, bent)
@@ -787,7 +793,7 @@ impl Kids {
         requires (e.link as usize) < self.tree.store.batches.len &&
             self.tree.store.batches[e.link as usize].count > 0 &&
             self.tree.loose[e.link as usize] &&
-            self.tree.level[m] > self.tree.level[e.link as usize] &&
+            self.tree.level[m] == self.tree.level[e.link as usize] + 1 &&
             self.tree.depth[m] == self.tree.depth[e.link as usize]
         requires self.gap.m == m as i64 &&
             self.gap.r == r as i64 &&

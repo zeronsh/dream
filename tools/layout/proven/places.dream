@@ -129,7 +129,7 @@ pub ghost fn is_linked(t: Tree, m: usize, q: usize) -> bool
                         64 * m as i64 + turn_of(b, q) as i64 &&
                     !t.loose[l as usize] &&
                     if nth(b, SHAPE, q) == 0 {
-                        t.level[m] > t.level[l as usize] && t.depth[m] == t.depth[l as usize]
+                        t.level[m] == t.level[l as usize] + 1 && t.depth[m] == t.depth[l as usize]
                     } else {
                         t.depth[l as usize] > t.depth[m]
                     })
@@ -637,7 +637,7 @@ pub ghost fn a_link_is_lower(t: Tree, s: Sense, g: Gap, x: usize, q: usize)
     ensures 0 < nth(t.store.batches[x], LINK, q) &&
         nth(t.store.batches[x], LINK, q) < t.store.batches.len as i64 &&
         if nth(t.store.batches[x], SHAPE, q) == 0 {
-            t.level[x] > t.level[nth(t.store.batches[x], LINK, q) as usize] &&
+            t.level[x] == t.level[nth(t.store.batches[x], LINK, q) as usize] + 1 &&
                 t.depth[x] == t.depth[nth(t.store.batches[x], LINK, q) as usize]
         } else {
             t.depth[nth(t.store.batches[x], LINK, q) as usize] > t.depth[x]

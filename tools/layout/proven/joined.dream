@@ -1,0 +1,247 @@
+use added
+use agenda.{
+    Agenda, is_noticed, another_id, is_still_there, is_touched_at, it_is_noticed_but_there,
+    it_is_noticed_when_pushed
+}
+use batch.{FULL, LINK, NAME, SHAPE}
+use bent.it_is_upright
+use carried.{is_carried, lead, so_it_is_carried}
+use change.told
+use desk.Desk
+use fitting.{is_fitting, it_is_fitting, it_still_fits}
+use insert.{Entry, is_sound}
+use landed.the_others_are_told
+use ill.{is_ill, they_are_still_ill}
+use ledger.{Ledger, link_of, list_of, name_at}
+use page.{Page, same_rest}
+use sense.{IDS, Sense, is_sensible, is_shifted_in, it_is_sensible, it_makes_sense, no_gap}
+use shape.Shape
+use steps.is_marked
+use store.{BATCHES, Store, is_seat_of}
+use tree.{GROUP, NONE, Tree, is_attached, same_frame, same_names}
+use upright.a_leaf_is_upright
+use worth.{Font, seen, spot}
+use written.a_link_leads_down
+
+pub ghost fn all_fit<F: Font>(d: Desk<F>)
+    ensures forall m in 0..d.page.kids.tree.store.batches.len, i in 0..64: is_seat_of(
+        d.page.kids.tree.store,
+        m,
+        i
+    ) implies
+        is_fitting(d.page.shapes, d.page.kids.tree.store, d.page.kids.tree.open, d.page.a, m, i)
+{}
+
+ghost fn it_fits_after_one_came(
+    shapes: [Shape],
+    t: Tree,
+    b: Store,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    r: usize,
+    e: Entry,
+    j: usize,
+    m: usize,
+    i: usize
+)
+    requires is_attached(t.store, b, n, r, e, j, false) &&
+        y.pitch == x.pitch &&
+        t.store.batches.len <= BATCHES &&
+        is_seat_of(b, m, i) &&
+        lead(t.open, e) == 0 &&
+        e.shape != GROUP &&
+        t.store.batches[n].gap as i64 == x.pitch[n]
+    requires is_seat_of(t.store, m, i) implies is_fitting(shapes, t.store, t.open, x, m, i)
+    ensures is_fitting(shapes, b, t.open, y, m, i)
+{
+    the_others_are_told(t.store, b, n, r, e, j, false, m, i)
+    if m == n && i == j {
+        assert link_of(b, t.open, m, i) == 0
+        it_is_fitting(shapes, b, t.open, y, m, i, 0, e.shape as i64)
+    } else {
+        a_link_leads_down(t, m, i)
+        it_still_fits(shapes, t.store, b, t.open, x, y, m, i, m, i, link_of(t.store, t.open, m, i))
+    }
+}
+
+impl<F: Font> Desk<F> {
+    pub fn join(mut self, n: usize, r: usize, e: Entry) -> usize
+        needs Alloc
+        requires 0 < n &&
+            n < self.page.kids.tree.store.batches.len &&
+            1 <= self.page.kids.tree.store.batches[n].count &&
+            self.page.kids.tree.store.batches[n].count < 64 &&
+            r <= self.page.kids.tree.store.batches[n].count as usize &&
+            self.page.kids.tree.level[n] == 0 &&
+            identical(self.page.kids.gap, no_gap())
+        requires is_sound(e) &&
+            (e.shape as usize) < self.page.kids.tree.open.len &&
+            e.shape != GROUP &&
+            (!self.page.kids.tree.open[e.shape as usize] || e.link == NONE)
+        requires (e.name as usize) < 16 * self.page.kids.tree.names.dir.len &&
+            self.page.kids.tree.names.used[e.name as usize] &&
+            self.page.kids.tree.out[e.name as usize] &&
+            self.page.a.stale[e.name as usize]
+        ensures is_attached(
+            old(self).page.kids.tree.store,
+            self.page.kids.tree.store,
+            n,
+            r,
+            e,
+            result,
+            false
+        ) &&
+            same_frame(old(self).page.kids.tree, self.page.kids.tree) &&
+            same_names(old(self).page.kids.tree.names, self.page.kids.tree.names) &&
+            identical(self.page.kids.gap, no_gap())
+        ensures 0 <= old(self).page.kids.count.s.list[n] &&
+            old(self).page.kids.count.s.list[n] < IDS as i64 &&
+            0 <= old(self).page.kids.count.s.base[n]
+        ensures is_shifted_in(
+            old(self).page.kids.count.s,
+            self.page.kids.count.s,
+            old(self).page.kids.count.s.list[n] as usize,
+            old(self).page.kids.count.s.base[n] + (if r == 0 { 0 } else { r as i64 - 1 }),
+            old(self).page.kids.count.s.base[n] + r as i64,
+            1,
+            e.name as i64
+        )
+        ensures forall x in 0..0x8000_0000: self.page.kids.tree.out[x] ==
+            (old(self).page.kids.tree.out[x] && x != e.name as usize)
+        ensures forall m in 0..self.page.kids.tree.store.batches.len: self.page.kids.tree.loose[m] ==
+            old(self).page.kids.tree.loose[m]
+        ensures forall v in 0..0x8000_0000: self.sick[v] ==
+            (old(self).sick[v] || v == e.name as usize)
+        ensures self.lost == old(self).lost && same_rest(old(self).page, self.page)
+    {
+        ghost let before = self
+        ghost let t = before.page.kids.tree
+        ghost let s = before.page.kids.count.s
+        ghost let x = before.page.a
+        ghost let id = list_of(s, n)
+        assert is_sensible(s) by it_is_sensible(self.page.kids.count)
+        assert 0 <= s.list[n] && s.list[n] < IDS as i64 && 0 <= s.base[n] by it_makes_sense(s, n)
+        assert t.store.batches[n].gap as i64 == x.pitch[n] by its_gap_is_its_pitch(self, n)
+        assert is_carried(
+            self.page.font,
+            self.page.shapes,
+            t.store,
+            s,
+            x,
+            spot(t.store.batches[n], n),
+            x.pitch[n],
+            t.store.batches[n].gap as i64,
+            e,
+            lead(t.open, e)
+        ) by so_it_is_carried(
+            self.page.font,
+            self.page.shapes,
+            t.store,
+            s,
+            x,
+            spot(t.store.batches[n], n),
+            x.pitch[n],
+            t.store.batches[n].gap as i64,
+            e,
+            0,
+            list_of(s, 0)
+        )
+        let j = self.page.add_in(n, r, e)
+        ghost self.sick[e.name as usize] = true
+        ghost let now = self.page.kids.tree.store
+        ghost let u = self.page.kids.count.s
+        ghost let y = self.page.a
+        assert u.list == s.list &&
+            is_shifted_in(
+                s,
+                u,
+                id,
+                s.base[n] + (if r == 0 { 0 } else { r as i64 - 1 }),
+                s.base[n] + r as i64,
+                1,
+                e.name as i64
+            )
+        assert is_still_there(t.store, now, s, u)
+        assert is_marked(x, y, n, id, e.name as usize, y.home[e.name as usize])
+        assert is_touched_at(t.store, now, x, y, n, id)
+        ghost let f = self.agenda
+        assert forall m in 0..now.batches.len: is_noticed(
+            now,
+            u,
+            y,
+            f,
+            n,
+            id,
+            m
+        ) by it_is_noticed_but_there(t.store, now, s, u, x, y, f, n, id, m)
+        ghost self.agenda.id = id as i64
+        ghost let g = self.agenda
+        assert forall m in 0..now.batches.len: is_noticed(now, u, y, g, n, id, m) by another_id(
+            now,
+            u,
+            y,
+            f,
+            g,
+            n,
+            id,
+            m
+        )
+        self.agenda.push(n)
+        assert forall m in 0..now.batches.len: is_noticed(
+            now,
+            u,
+            y,
+            self.agenda,
+            0,
+            IDS,
+            m
+        ) by it_is_noticed_when_pushed(now, u, y, g, self.agenda, n, id, m)
+        assert forall m in 0..now.batches.len, i in 0..64: is_seat_of(now, m, i) implies
+            is_fitting(
+                self.page.shapes,
+                now,
+                self.page.kids.tree.open,
+                y,
+                m,
+                i
+            ) by it_fits_after_one_came(self.page.shapes, t, now, x, y, n, r, e, j, m, i)
+        assert is_ill(
+            self.page.a.stale,
+            self.page.kids.tree.names.used,
+            self.page.kids.tree.out,
+            self.sick
+        ) by they_are_still_ill(
+            before.page.a.stale,
+            before.page.kids.tree.names.used,
+            before.page.kids.tree.out,
+            before.sick,
+            self.page.a.stale,
+            self.page.kids.tree.names.used,
+            self.page.kids.tree.out,
+            self.sick,
+            e.name as usize
+        )
+        j
+    }
+}
+
+pub ghost fn its_gap_is_its_pitch<F: Font>(d: Desk<F>, n: usize)
+    requires n < d.page.kids.tree.store.batches.len &&
+        d.page.kids.tree.level[n] == 0 &&
+        1 <= d.page.kids.tree.store.batches[n].count &&
+        d.page.kids.tree.store.batches[n].count as usize <= FULL &&
+        identical(d.page.kids.gap, no_gap())
+    ensures d.page.kids.tree.store.batches[n].gap as i64 == d.page.a.pitch[n]
+{
+    it_is_upright(d)
+    a_leaf_is_upright(
+        d.page.shapes,
+        d.page.kids.tree,
+        d.page.kids.count.s,
+        d.page.a,
+        n,
+        0,
+        list_of(d.page.kids.count.s, n)
+    )
+}

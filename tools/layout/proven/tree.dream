@@ -73,7 +73,7 @@ pub ghost fn is_holding(
         store.batches[l as usize].owner as i64 == 64 * n as i64 + j as i64 &&
         !loose[l as usize] &&
         if told(store.batches[n], SHAPE, j) == 0 {
-            level[n] > level[l as usize] && depth[n] == depth[l as usize]
+            level[n] == level[l as usize] + 1 && depth[n] == depth[l as usize]
         } else {
             depth[l as usize] > depth[n]
         }
@@ -256,7 +256,7 @@ ghost fn the_seats_hold(
     requires held implies
         loose[e.link as usize] && !now[e.link as usize] && a.batches[e.link as usize].count > 0
     requires held implies if e.shape == 0 {
-        level[n] > level[e.link as usize] && depth[n] == depth[e.link as usize]
+        level[n] == level[e.link as usize] + 1 && depth[n] == depth[e.link as usize]
     } else {
         depth[e.link as usize] > depth[n]
     }
@@ -961,7 +961,7 @@ ghost fn a_first_seat(
             s.batches[e.link as usize].owner as i64 == 64 * n as i64 &&
             !loose[e.link as usize] &&
             if e.shape == GROUP {
-                level[n] > level[e.link as usize] && depth[n] == depth[e.link as usize]
+                level[n] == level[e.link as usize] + 1 && depth[n] == depth[e.link as usize]
             } else {
                 depth[e.link as usize] > depth[n]
             }
@@ -1418,7 +1418,7 @@ impl Tree {
                 self.loose[e.link as usize] &&
                 e.link as usize != n
         requires self.open[e.shape as usize] && e.link != NONE implies if e.shape == GROUP {
-            self.level[n] > self.level[e.link as usize] &&
+            self.level[n] == self.level[e.link as usize] + 1 &&
                 self.depth[n] == self.depth[e.link as usize]
         } else {
             self.depth[e.link as usize] > self.depth[n]
@@ -2286,7 +2286,7 @@ impl Tree {
                 self.store.batches[e.link as usize].count > 0 &&
                 self.loose[e.link as usize] &&
                 if e.shape == GROUP {
-                    self.high > self.level[e.link as usize] &&
+                    self.high == self.level[e.link as usize] + 1 &&
                         self.deep == self.depth[e.link as usize]
                 } else {
                     self.depth[e.link as usize] > self.deep

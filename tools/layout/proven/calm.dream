@@ -5,6 +5,7 @@ use bent.its_level_tells
 use change.told
 use desk.{Desk, is_cured, is_no_sicker, it_fits_as_before, kid}
 use evenly.holds
+use ill.it_is_ill
 use knowing
 use ledger.{
     Ledger, home_of, is_level_right, is_noted, is_paid, link_of, list_of, name_at, under,
@@ -55,6 +56,7 @@ ghost fn a_seat_is_sound<F: Font>(d: Desk<F>, m: usize, i: usize)
     let t = d.page.kids.tree
     a_link_leads_down(t, m, i)
     assert is_right_name(t.store.batches[m], t.names, t.out, m, i)
+    it_is_ill(d.page.a.stale, t.names.used, t.out, d.sick, name_at(t.store.batches[m], i))
     let l = link_of(t.store, t.open, m, i)
     if l > 0 { nothing_is_noticed(t.store, d.page.kids.count.s, d.page.a, d.agenda, l) }
 }

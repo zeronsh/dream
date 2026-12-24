@@ -31,7 +31,7 @@ impl<F: Font> Page<F> {
         requires (e.link as usize) < self.kids.tree.store.batches.len &&
             self.kids.tree.store.batches[e.link as usize].count > 0 &&
             self.kids.tree.loose[e.link as usize] &&
-            self.kids.tree.level[m] > self.kids.tree.level[e.link as usize] &&
+            self.kids.tree.level[m] == self.kids.tree.level[e.link as usize] + 1 &&
             self.kids.tree.depth[m] == self.kids.tree.depth[e.link as usize]
         requires self.kids.gap.m == m as i64 &&
             self.kids.gap.r == r as i64 &&
@@ -199,6 +199,8 @@ impl<F: Font> Page<F> {
         )
         ensures forall x in 0..0x8000_0000: self.kids.tree.out[x] ==
             (old(self).kids.tree.out[x] && x != e.name as usize)
+        ensures forall m in 0..self.kids.tree.store.batches.len: self.kids.tree.loose[m] ==
+            old(self).kids.tree.loose[m]
         ensures is_marked(
             old(self).a,
             self.a,

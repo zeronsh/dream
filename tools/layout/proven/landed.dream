@@ -223,7 +223,7 @@ impl<F: Font> Page<F> {
                 self.kids.tree.store.batches[e.link as usize].count > 0 &&
                 self.kids.tree.loose[e.link as usize] &&
                 if e.shape == GROUP {
-                    self.kids.tree.level[n] > self.kids.tree.level[e.link as usize] &&
+                    self.kids.tree.level[n] == self.kids.tree.level[e.link as usize] + 1 &&
                         self.kids.tree.depth[n] == self.kids.tree.depth[e.link as usize]
                 } else {
                     self.kids.tree.depth[e.link as usize] > self.kids.tree.depth[n]

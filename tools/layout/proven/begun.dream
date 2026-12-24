@@ -2,7 +2,7 @@ use batch.{Batch, FULL, LINK, NAME, SHAPE}
 use carried.{as_seen, is_carried, it_is_set_down, it_stays_carried, lead}
 use change.{is_seat, told}
 use insert.{Entry, entered, is_sound}
-use kids.Kids
+use kids.{Kids, is_over}
 use landed.{a_new_name, is_in_line}
 use ledger.{Ledger, home_of, is_level_right, is_noted, is_paid, link_of, list_of, name_at}
 use moves.is_twin
@@ -189,7 +189,7 @@ impl<F: Font> Page<F> {
             self.kids.tree.store.batches[n].count > 0 &&
             is_sound(e) &&
             (e.shape as usize) < self.kids.tree.open.len &&
-            (e.shape == GROUP) == (self.kids.tree.level[n] > 0) &&
+            ((e.shape == GROUP) == (self.kids.tree.level[n] > 0) || is_over(e, n)) &&
             row == self.kids.tree.store.batches[n].row
         requires (e.name as usize) < 16 * self.kids.tree.names.dir.len &&
             self.kids.tree.names.used[e.name as usize] &&
@@ -199,7 +199,8 @@ impl<F: Font> Page<F> {
                 self.kids.tree.store.batches[e.link as usize].count > 0 &&
                 self.kids.tree.loose[e.link as usize] &&
                 if e.shape == GROUP {
-                    self.kids.tree.level[n] > self.kids.tree.level[e.link as usize] &&
+                    (self.kids.tree.level[n] == self.kids.tree.level[e.link as usize] + 1 ||
+                            is_over(e, n)) &&
                         self.kids.tree.depth[n] == self.kids.tree.depth[e.link as usize]
                 } else {
                     self.kids.tree.depth[e.link as usize] > self.kids.tree.depth[n]
@@ -244,9 +245,10 @@ impl<F: Font> Page<F> {
             ) &&
             self.kids.count.s.base[result] == old(self).kids.count.at &&
             self.kids.count.s.size[result] == old(self).kids.count.by
-        ensures self.kids.tree.clock == old(self).kids.tree.clock &&
+        ensures self.kids.tree.clock == old(self).kids.tree.clock + 1 &&
             self.kids.tree.open == old(self).kids.tree.open &&
-            self.kids.tree.level[result] == old(self).kids.tree.level[n] &&
+            self.kids.tree.level[result] ==
+                old(self).kids.tree.level[n] + (if is_over(e, n) { 1 } else { 0 }) &&
             self.kids.tree.depth[result] == old(self).kids.tree.depth[n] &&
             forall x in 0..0x01ff_0000: x != result implies
                 self.kids.tree.level[x] == old(self).kids.tree.level[x] &&
@@ -284,7 +286,7 @@ impl<F: Font> Page<F> {
             e.name as usize,
             e.name as usize + 1,
             home_of(old(self).kids.tree.store.batches[n], old(self).kids.count.s, n)
-        ) && self.a.pitch[result] == old(self).a.pitch[n]
+        ) && self.a.pitch[result] == old(self).a.pitch[n] && self.a.stale == old(self).a.stale
         ensures same_rest(old(self), self)
     {
         ghost let before = self
