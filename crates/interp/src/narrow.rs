@@ -143,6 +143,29 @@ fn indexes_below_zero(f: &mut Function) {
     });
 }
 
+fn once_around(f: &mut Function) {
+    const PARTS: [i32; 3] = [i32::MAX, i32::MAX, 2];
+    each_inst(f, |f, i, insts| {
+        let Inst::Addr { base, index, scale, disp } = f.insts[i].op else { return };
+        match i.0 % 5 {
+            0 => {
+                let back = i.0 % 2 == 0;
+                let far = PARTS.into_iter().fold(base, |at, part| {
+                    let disp = if back { -part } else { part };
+                    before(f, i, insts, Inst::Addr { base: at, index: Value::NONE, scale: 1, disp }, Some(Type::PTR32))
+                });
+                f.insts[i].op = Inst::Addr { base: far, index, scale, disp };
+            }
+            1 if index.is_some() => {
+                let by = before(f, i, insts, Inst::Iconst(Type::I64, WORD + 1), Some(Type::I64));
+                let index = before(f, i, insts, Inst::Bin(BinOp::Mul, index, by), Some(Type::I64));
+                f.insts[i].op = Inst::Addr { base, index, scale, disp };
+            }
+            _ => {}
+        }
+    });
+}
+
 fn stacks_in_short_words(m: &mut Module) {
     let on_stacks: Vec<FuncId> = m.decls.ids().filter(|f| m.decls[*f].name == WORKER).collect();
     for &w in &on_stacks {
@@ -213,6 +236,9 @@ pub fn narrowed(mut m: Module) -> Module {
         counts_in_words(f);
         sums_in_whole_words(f);
         indexes_below_zero(f);
+        if f.insts.len() % 3 == 0 {
+            once_around(f);
+        }
     }
     m
 }
