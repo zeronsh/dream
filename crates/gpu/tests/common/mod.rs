@@ -404,12 +404,17 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
         Engine::Vulkan => Target::Vulkan(Vulkan { exact: true, keeps_nan: true, ..Vulkan::default() }),
         Engine::Chrome => Target::Text(Tongue::Wgsl),
         Engine::Metal => Target::Text(Tongue::Metal),
+        Engine::Direct => Target::Direct,
     };
     let code = match ready.write(&interface(&ready), if which == Engine::Metal { "shader" } else { NAME }, &to) {
         Ok(Code::Words(w)) => {
             assert!(!orders(&w).any(|o| [SIGNED_REST, SIGNED_MODULO].contains(&o)), "Vulkan leaves signed rests of numbers below zero open");
             w
         }
+        Ok(Code::Bytes(b)) => match by_direct(&b, given.len()) {
+            Ok(w) => w,
+            Err(e) => return Native::Crashed(e),
+        },
         Ok(Code::Text(t)) => {
             let mut bytes = t.into_bytes();
             bytes.resize(bytes.len().next_multiple_of(4), b' ');
@@ -454,11 +459,33 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
     Native::Returned(i64::from_le_bytes(buffers[1][..].try_into().unwrap()))
 }
 
+pub fn by_direct(code: &[u8], given: usize) -> Result<Vec<u32>, String> {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let name = |kind: &str, k: usize| std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("direct-{}-{k}.{kind}", std::process::id()));
+    let k = COUNT.fetch_add(1, Relaxed);
+    let (from, to) = (name("dxil", k), name("spv", k));
+    std::fs::write(&from, code).unwrap();
+    if let Some(dir) = std::env::var_os("DREAM_KEEP_SHADERS") {
+        std::fs::write(std::path::Path::new(&dir).join("last.dxil"), code).unwrap();
+    }
+    let run = |tool: &str, args: &[&str]| -> Result<(), String> {
+        let out = Command::new(std::env::var(tool).unwrap()).arg(&from).args(args).output().map_err(|e| e.to_string())?;
+        if out.status.success() { Ok(()) } else { Err(format!("{tool}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))) }
+    };
+    let words = (given as u32 / 4).to_string();
+    let done = run("DREAM_DXV", &[]).and_then(|_| run("DREAM_DXIL_SPIRV", &["--ssbo-uav", "--ssbo-srv", "--root-constant", "0", "0", "0", &words, "--output", to.to_str().unwrap()]));
+    let words = done.map(|_| std::fs::read(&to).unwrap().chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect());
+    let _ = std::fs::remove_file(&from);
+    let _ = std::fs::remove_file(&to);
+    words
+}
+
 fn kept(which: Engine, name: &str) -> String {
     let kind = match which {
         Engine::Vulkan => "spv",
         Engine::Chrome => "wgsl",
         Engine::Metal => "metal",
+        Engine::Direct => "direct.spv",
     };
     format!("{name}.{kind}")
 }
@@ -492,6 +519,11 @@ impl Card {
     fn open(which: Engine) -> Card {
         let mut start = match which {
             Engine::Vulkan => Command::new(&*SERVER),
+            Engine::Direct => {
+                let mut c = Command::new(&*SERVER);
+                c.arg("newer");
+                c
+            }
             Engine::Metal => Command::new(METAL.as_deref().unwrap_or(std::path::Path::new("false"))),
             Engine::Chrome => {
                 let mut c = Command::new(std::env::var("DREAM_NODE").unwrap_or("node".into()));
@@ -539,6 +571,7 @@ pub enum Engine {
     Vulkan,
     Chrome,
     Metal,
+    Direct,
 }
 
 const CHROMES: usize = 3;
@@ -554,7 +587,7 @@ fn with_card<T>(which: Engine, f: impl FnOnce(&mut Option<Card>) -> T) -> T {
         c.get_or_insert_with(|| Card::open(which));
     };
     match which {
-        Engine::Vulkan | Engine::Metal => CARD.with(|c| {
+        Engine::Vulkan | Engine::Metal | Engine::Direct => CARD.with(|c| {
             let mut c = c.borrow_mut();
             filled(&mut c);
             f(&mut c)
@@ -568,6 +601,9 @@ fn with_card<T>(which: Engine, f: impl FnOnce(&mut Option<Card>) -> T) -> T {
 }
 
 pub fn has_card(which: Engine) -> bool {
+    if which == Engine::Direct && (std::env::var_os("DREAM_DXV").is_none() || std::env::var_os("DREAM_DXIL_SPIRV").is_none()) {
+        return false;
+    }
     with_card(which, |c| c.as_ref().unwrap().works)
 }
 

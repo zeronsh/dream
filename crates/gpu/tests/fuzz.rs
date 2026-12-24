@@ -123,6 +123,23 @@ fn natives_by_metal() {
 }
 
 #[test]
+fn programs_by_direct() {
+    on(Engine::Direct, Campaign::new(first(), count(80)), Way::Optimized);
+}
+#[test]
+fn kernels_by_direct() {
+    on(Engine::Direct, Campaign::kernels(first(), count(40)), Way::Optimized);
+}
+#[test]
+fn edges_by_direct() {
+    on(Engine::Direct, Campaign::edges(first(), count(40)), Way::Plain);
+}
+#[test]
+fn natives_by_direct() {
+    on(Engine::Direct, Campaign::native(first(), count(80)), Way::Optimized);
+}
+
+#[test]
 fn many_programs_are_run() {
     const LOOKS: u64 = 400;
     let share = |campaign: Campaign, way: Way| (0..LOOKS).filter(|seed| runs(&fitted(Engine::Vulkan, &campaign.case(*seed)), way)).count() as u64 * 100 / LOOKS;

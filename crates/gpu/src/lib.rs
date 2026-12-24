@@ -1,16 +1,21 @@
 mod ahead;
 mod alike;
+mod bits;
 mod checks;
+mod dxil;
 mod brief;
 mod early;
 mod few;
 mod later;
 mod legal;
 mod meet;
+mod module;
 mod lent;
 mod numbers;
+mod past;
 mod places;
 mod rounds;
+mod sealed;
 mod shader;
 mod shapes;
 mod spirv;
@@ -97,11 +102,13 @@ const DEEPEST: usize = 120;
 pub enum Target {
     Text(Tongue),
     Vulkan(Vulkan),
+    Direct,
 }
 
 pub enum Code {
     Text(String),
     Words(Vec<u32>),
+    Bytes(Vec<u8>),
 }
 
 pub struct Made {
@@ -197,6 +204,7 @@ pub fn ready(m: &Module, id: FuncId, puts_bytes: bool) -> Result<Ready, Refusal>
     }
     optimize_with(&mut module, &Opts::default(), &[dce::DCE]);
     let f = module.bodies[FuncId(0)].as_mut().unwrap();
+    past::ask_for_the_last_past_the_end(f);
     numbers::carry_as_numbers(f);
     tree::settle_edges(f);
     f.compact();
@@ -281,10 +289,11 @@ impl Ready {
             let decl = &self.module.decls[FuncId(0)];
             return Err(Refusal { message: format!("has more than {DEEPEST} conditions and loops inside of each other, browsers do not take that"), span: decl.span });
         }
-        let s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else { &spirv::repeats }, text, *to == Target::Text(Tongue::Metal))?;
+        let s = Shader::new(&self.module, f, face, tree, if text { &text::repeats } else if *to == Target::Direct { &dxil::repeats } else { &spirv::repeats }, text, *to == Target::Text(Tongue::Metal))?;
         Ok(match to {
             Target::Text(tongue) => Code::Text(text::print(&s, *tongue, name)?),
             Target::Vulkan(v) => Code::Words(spirv::print(&s, v, name)?),
+            Target::Direct => Code::Bytes(dxil::print(&s)?),
         })
     }
 }

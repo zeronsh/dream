@@ -285,3 +285,32 @@ b0:
 ",
     );
 }
+
+#[test]
+fn a_count_that_starts_past_its_end_goes_round_through_nothing() {
+    for (step, asks) in [(1, "ugt v2, v6"), (1, "uge v2, v6"), (2, "ugt v2, v6"), (1, "ult v6, v2")] {
+        agrees(&format!(
+            "func @main(v0: ptr) -> i64 export {{
+b0:
+  v1 = iconst.i32 -3
+  v3 = iconst.i32 0
+  v4 = iconst.i32 1
+  v5 = iconst.i32 {step}
+  v6 = iconst.i32 3
+  jump b1(v1, v3)
+b1(v2: i32, v7: i32):
+  v8 = cmp.{asks}
+  br v8, b2, b3
+b2:
+  v9 = add v2, v5
+  v10 = add v7, v4
+  store v2, v0 + 16 align 4
+  jump b1(v9, v10)
+b3:
+  v11 = zext.i64 v7
+  ret v11
+}}
+"
+        ));
+    }
+}

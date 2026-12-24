@@ -77,6 +77,14 @@ struct QueueWish {
     priorities: *const f32,
 }
 #[repr(C)]
+struct OrderWish {
+    kind: u32,
+    next: *const c_void,
+    is_known: u32,
+    whole_card: u32,
+    chains: u32,
+}
+#[repr(C)]
 struct DeviceWish {
     kind: u32,
     next: *const c_void,
@@ -290,7 +298,7 @@ functions! {
 
 const PLACES: usize = 3;
 const ROOM: usize = 1 << 20;
-const PUSHED: u32 = 128;
+const PUSHED: u32 = 144;
 const SHADER_STAGES: u32 = 32;
 
 struct Card {
@@ -319,7 +327,9 @@ impl Card {
             }
             let find: unsafe extern "C" fn(Handle, *const c_char) -> *mut c_void = std::mem::transmute(dlsym(library, c"vkGetInstanceProcAddr".as_ptr()));
             let of = |instance: Handle, name: &str| find(instance, CString::new(name).unwrap().as_ptr());
-            let application = Application { kind: 0, next: null(), name: c"test".as_ptr(), version: 1, engine: c"test".as_ptr(), engine_version: 1, api: 1 << 22 | 2 << 12 };
+            let is_newer = std::env::args().nth(1).is_some();
+            let api = 1 << 22 | if is_newer { 3 } else { 2 } << 12;
+            let application = Application { kind: 0, next: null(), name: c"test".as_ptr(), version: 1, engine: c"test".as_ptr(), engine_version: 1, api };
             let listener = Listener { kind: 1000128004, next: null(), flags: 0, severity: 0x1100, about: 7, call: hear, user: null_mut() };
             let create: unsafe extern "C" fn(*const InstanceWish, *const c_void, *mut Handle) -> i32 = std::mem::transmute(of(null_mut(), "vkCreateInstance"));
             let mut instance = null_mut();
@@ -345,7 +355,8 @@ impl Card {
             }
             let priority = 1.0f32;
             let queue = QueueWish { kind: 2, next: null(), flags: 0, family: 0, count: 1, priorities: &priority };
-            let wish = DeviceWish { kind: 3, next: null(), flags: 0, queues: 1, queue_wishes: &queue, layers: 0, layer_names: null(), extensions: 0, extension_names: null(), features: null() };
+            let ordered = OrderWish { kind: 1000211000, next: null(), is_known: 1, whole_card: 1, chains: 0 };
+            let wish = DeviceWish { kind: 3, next: if is_newer { &raw const ordered as _ } else { null() }, flags: 0, queues: 1, queue_wishes: &queue, layers: 0, layer_names: null(), extensions: 0, extension_names: null(), features: null() };
             let create: unsafe extern "C" fn(Handle, *const DeviceWish, *const c_void, *mut Handle) -> i32 = std::mem::transmute(of(instance, "vkCreateDevice"));
             let mut device = null_mut();
             if create(card, &wish, null(), &mut device) != 0 {

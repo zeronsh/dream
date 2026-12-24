@@ -3,7 +3,7 @@ use crate::layout::*;
 use crate::{Opts, Returning};
 use dream_base::written::base_name;
 use dream_base::{Diag, Span, Symbol};
-use dream_gpu::{Access, Code, Input, Interface, Output, Ready, Refusal, Stage, Tongue, Vulkan};
+use dream_gpu::{Access, Code, Input, Interface, Output, Ready, Refusal, Stage, Target, Tongue, Vulkan};
 use dream_ir::{Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
 use dream_obj::{Arch, Os};
 use dream_thir::{DefId, Ty, TyKind};
@@ -109,10 +109,11 @@ impl<'a> Cx<'a> {
 
     fn make_card(&self, glue: DefId, stage: &str, group: u32, span: Span) -> Option<Card> {
         let target = self.opts.target;
-        let tongue = match target.os {
-            Os::Web => Some(Tongue::Wgsl),
-            os if os.is_apple() => Some(Tongue::Metal),
-            Os::Linux | Os::Android | Os::FreeBsd if target.arch != Arch::Wasm32 => None,
+        let to = match target.os {
+            Os::Web => Target::Text(Tongue::Wgsl),
+            os if os.is_apple() => Target::Text(Tongue::Metal),
+            Os::Windows => Target::Direct,
+            Os::Linux | Os::Android | Os::FreeBsd if target.arch != Arch::Wasm32 => Target::Vulkan(Vulkan::default()),
             _ => {
                 self.error(REFUSED, span, format!("functions for graphics cards are not made for {target} yet"));
                 return None;
@@ -133,7 +134,7 @@ impl<'a> Cx<'a> {
             "fragment" => Sort::Fragment,
             _ => Sort::Kernel,
         };
-        child.translated(module, glue, sort, group, tongue).map_err(|r| self.refuse(span, r)).ok()
+        child.translated(module, glue, sort, group, to).map_err(|r| self.refuse(span, r)).ok()
     }
 
     fn refuse(&self, span: Span, r: Refusal) {
@@ -146,10 +147,11 @@ impl<'a> Cx<'a> {
         !span.is_none() && !self.sources.file_of(span.lo).is_some_and(|f| self.sources.file(f).module.starts_with("std."))
     }
 
-    fn translated(&self, mut module: Module, glue: DefId, sort: Sort, group: u32, tongue: Option<Tongue>) -> Result<Card, Refusal> {
+    fn translated(&self, mut module: Module, glue: DefId, sort: Sort, group: u32, by: Target) -> Result<Card, Refusal> {
         let wrong = |message: String| Refusal { message, span: Span::NONE };
         let own = module.entry.unwrap();
         let k = sort as usize;
+        let by_metal = by == Target::Text(Tongue::Metal);
         let first = if matches!(sort, Sort::Fragment) { MOST_BUFFERS[1] } else { 0 };
         let first_picture = PICTURES + if matches!(sort, Sort::Fragment) { MOST_PICTURES[1] } else { 0 };
         let (mut buffers, mut pictures, mut given) = (0, 0, 0u64);
@@ -250,20 +252,20 @@ impl<'a> Cx<'a> {
         let joined = dream_gpu::joined(&module, shader, &|s| self.is_told(s))?;
         let shared = joined.bodies[shader].as_ref().unwrap().sig.params[inputs.len()..].iter();
         inputs.extend(shared.enumerate().map(|(k, p)| Input::Shared { place: k as u32, access: Access::Reads, size: p.deref }).collect::<Vec<_>>());
-        let mut ready = dream_gpu::ready(&joined, shader, tongue == Some(Tongue::Metal))?;
+        let mut ready = dream_gpu::ready(&joined, shader, by_metal)?;
         if matches!(sort, Sort::Fragment) {
             ready.leaves_early(0);
         }
         let given_param = params.iter().position(|p| base_name(p.name) == "given").unwrap_or(0);
         let early = ready.done_early(given_param, early_at, DONE_EARLY, self.opts.target.is_narrow());
         let (early, other) = early.map_or((None, None), |e| (Some(e.f), e.otherwise));
-        let name = if tongue == Some(Tongue::Metal) { "shader" } else { "main" };
+        let name = if by_metal { "shader" } else { "main" };
         let made = |ready: &Ready| -> Result<Made, Refusal> {
             let given = ready.reads_of(given_param, given as u32).next_multiple_of(16).min(given as u32);
             let pushed = given <= MOST_PUSHED[k];
-            let to = match tongue {
-                Some(t) => dream_gpu::Target::Text(t),
-                None => dream_gpu::Target::Vulkan(Vulkan { given_is_pushed: pushed, given_offset: if matches!(sort, Sort::Fragment) { MOST_PUSHED[1] } else { 0 }, ..Vulkan::default() }),
+            let to = match by {
+                Target::Vulkan(v) => Target::Vulkan(Vulkan { given_is_pushed: pushed, given_offset: if matches!(sort, Sort::Fragment) { MOST_PUSHED[1] } else { 0 }, ..v }),
+                other => other,
             };
             let mut inputs = inputs.clone();
             let mut facts = vec![0, NOWHERE, NOWHERE, buffers as u8, pictures as u8, given.div_ceil(16).min(255) as u8];
@@ -304,6 +306,7 @@ impl<'a> Cx<'a> {
             };
             let code = match ready.write(&face, name, &to)? {
                 Code::Text(t) => t.into_bytes(),
+                Code::Bytes(b) => b,
                 Code::Words(w) => w.iter().flat_map(|w| w.to_le_bytes()).collect(),
             };
             Ok(Made { code, facts })

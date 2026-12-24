@@ -13,6 +13,11 @@ use std.memory.agreed
 use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use gpu.Surface
+use std.shader
+use std.shader.{
+    Colors, Held, Kept, PLACES_FROM, Place, Points, Run, Shader, Shown, bytes_at, put_word,
+    trouble_of
+}
 use std.sync.Confined
 use std.utf16.from_wide
 
@@ -28,7 +33,12 @@ const FIRST_VIEWS: u32 = 256
 const TABLE: u32 = 8
 const COUNT: u32 = 9
 const WRITTEN: u32 = 10
-const DRAWN_INTO: str = "a texture is read while it is drawn into"
+const FOR_VALUES: usize = 256
+const VALUES: u32 = 16
+const TROUBLE: u32 = 15
+const PICTURES: u32 = 18
+const WATCHED: usize = 128
+const MOST_GROUPS: usize = 65535
 const FOR_TARGETS: i32 = 4
 const FOR_WORK: i32 = 8
 const GIVEN: i32 = 0xc0
@@ -289,7 +299,20 @@ struct Chunk {
 
 struct Turned { resource: usize, now: i32, rest: i32 }
 
+struct Watched { key: usize = 0, troubles: str = "" }
+
+struct Made {
+    first: usize
+    second: usize
+    format: Format
+    blend: shader.Blend
+    at: usize
+}
+
 struct Slot {
+    watched: [Watched; WATCHED] = [Watched {}; WATCHED]
+    watches: usize = 0
+    told: Chunk = Chunk {}
     allocator: usize = 0
     list: usize = 0
     uploads: usize = 0
@@ -349,6 +372,8 @@ struct Core {
     uploads: Vec<Upload> = []
     staged: Vec<u8> = []
     fronts: Vec<Front> = []
+    made: Vec<Made> = []
+    card_root: usize = 0
 }
 
 @sealed
@@ -390,7 +415,10 @@ pub linear struct Commands {
 struct Given {
     images: [usize; PLACES] = [0; PLACES]
     buffers: [usize; PLACES] = [0; PLACES]
+    read: [u64; PLACES] = [0; PLACES]
+    written: [u64; PLACES] = [0; PLACES]
     is_changed: bool = true
+    is_ours: bool = false
 }
 
 @sealed
@@ -398,6 +426,7 @@ pub linear struct Pass {
     commands: Commands
     given: Given
     into: usize
+    format: Format
     width: u32
     height: u32
 }
@@ -587,9 +616,19 @@ fn make_root(
             count += 1
         }
     }
+    signed(device, write, all[..count])
+}
+
+fn signed(
+    device: usize,
+    write: Function<(usize, i32, usize, usize), i32>,
+    all: [Parameter]
+) -> usize
+    needs Foreign
+{
     let readers = [Reader { filter: 0, place: 0 }, Reader { filter: 0x14, place: 1 }]
     let plan = Signature {
-        count: count as u32,
+        count: all.len as u32,
         parameters: slice_ptr(all).address(),
         reader_count: 2,
         readers: slice_ptr(readers).address()
@@ -945,12 +984,34 @@ impl Gpu {
     {
         let c = self.core
         await_number(c, look(c).sent)
+        for i in 0..IN_FLIGHT { if !look(c).slots[i].is_open { look_at_troubles(c, i) } }
     }
     pub fn close(move self)
         needs Foreign
     {
         let Gpu { core, .. } = move self
-        is_closed(core)
+        let c = core
+        for f in look(c).fronts {
+            if f.chain != 0 { panic("the GPU is closed before the layer of a window") }
+        }
+        for s in look(c).slots {
+            if s.is_open { panic("the GPU is closed before its commands were sent") }
+        }
+        for d in look(c).dying { com_release(d.thing) }
+        for m in look(c).made { com_release(m.at) }
+        for s in look(c).slots {
+            for chunk in s.chunks { com_release(chunk.resource) }
+            for thing in [s.told.resource, s.views, s.uploads, s.list, s.allocator] { com_release(thing) }
+        }
+        let k = look(c)
+        for thing in [
+            k.root, k.work_root, k.card_root, k.nothing, k.targets, k.fence, k.queue, k.device, k.adapter,
+            k.factory
+        ] {
+            com_release(thing)
+        }
+        windows_call("CloseHandle@kernel32", [k.event])
+        change(c, |mut c| c.heap.release())
     }
     fn compile(self, source: str, name: str, kind: CStr) -> usize
         needs Foreign, Alloc
@@ -1150,7 +1211,31 @@ impl Gpu {
         is_made(self.core)
         Layer { core: self.core, number: look(c).fronts.len - 1 }
     }
-    pub fn begin(self) -> Commands from self
+    pub fn run<G>(self, what: Run<G>)
+        needs Foreign
+    {
+        var work = self.begin().compute()
+        work.run(what)
+        work.end().send()
+    }
+    pub fn draw<S, G, F>(
+        self,
+        into: Texture,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        vertices: usize,
+        copies: usize = 1,
+        shape: shader.Shape = Triangles,
+        blend: shader.Blend = Replace,
+        clear: [f64; 4]? = Some([0.0, 0.0, 0.0, 1.0])
+    )
+        needs Foreign
+    {
+        var pass = self.begin().draw(into, clear)
+        pass.paint(points, colors, vertices, copies, shape, blend)
+        pass.end().send()
+    }
+    pub fn begin(self) -> Commands
         needs Foreign
     {
         let c = self.core
@@ -1164,6 +1249,7 @@ impl Gpu {
         })
         if look(c).slots[at].list == 0 { make_slot(c, at) }
         await_number(c, look(c).slots[at].sent)
+        look_at_troubles(c, at)
         bury(c)
         while look(c).slots[at].chunks.len > 1 {
             let old = change(c, |mut c| c.slots[at].chunks.remove(0))
@@ -1286,7 +1372,7 @@ fn grow_views(c: usize, slot: usize)
     use_views(c, slot)
 }
 
-fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
+fn bind(core: usize, slot: usize, mut given: Given, is_work: bool, place: u32 = TABLE)
     needs Foreign
 {
     if !given.is_changed { return }
@@ -1304,7 +1390,7 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
     let written = WriteView {}
     for i in 0..PLACES {
         let image = given.images[i]
-        if is_work {
+        if is_work && place == TABLE {
             let plan = if image == 0 { addr_of(written).address() } else { 0 }
             dx.device_create_unordered_access_view(device, image, 0, plan, first + i * step)
         } else {
@@ -1319,9 +1405,9 @@ fn bind(core: usize, slot: usize, mut given: Given, is_work: bool)
     )
     table += from as u64 * step as u64
     if is_work {
-        dx.graphics_command_list_set_compute_root_descriptor_table(list, TABLE, table)
+        dx.graphics_command_list_set_compute_root_descriptor_table(list, place, table)
     } else {
-        dx.graphics_command_list_set_graphics_root_descriptor_table(list, TABLE, table)
+        dx.graphics_command_list_set_graphics_root_descriptor_table(list, place, table)
     }
 }
 
@@ -1534,6 +1620,7 @@ impl Commands {
     fn draw_into(
         move self,
         into: usize,
+        format: Format,
         rest: i32,
         width: usize,
         height: usize,
@@ -1563,15 +1650,12 @@ impl Commands {
         dx.graphics_command_list_rs_set_viewports(list, 1, addr_of(port).address())
         set_edges(list, 0, 0, width, height)
         dx.graphics_command_list_set_graphics_root_signature(list, look(c).root)
-        let Commands { gpu, slot, .. } = move self
-        Pass { commands: Commands { gpu, slot, drawn }, given: Given {}, into, width, height }
+        Pass { commands: move self, given: Given {}, into, format, width, height }
     }
     pub fn draw(move self, into: Texture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
     {
-        belongs(into.core, self.gpu.core)
-        let drawn = self.drawn
-        (move self).draw_into(into.resource, GIVEN, into.width, into.height, clear, drawn)
+        (move self).draw_into(into.resource, into.format, GIVEN, into.width, into.height, clear)
     }
     pub fn draw_picture(move self, into: Picture, clear: [f64; 4]? = None) -> Pass from self
         needs Foreign
@@ -1583,6 +1667,7 @@ impl Commands {
         let keeps = clear is None && self.drawn == face
         (move self).draw_into(
             face,
+            Color,
             0,
             width,
             height,
@@ -1633,15 +1718,222 @@ fn set_edges(list: usize, x: u32, y: u32, width: u32, height: u32)
     dx.graphics_command_list_rs_set_scissor_rects(list, 1, addr_of(edges).address())
 }
 
-fn belongs(core: usize, to: usize) {
-    if core != to { panic("this belongs to another `Gpu`") }
+impl<T> Held<T> for Buffer<T> {
+    fn read_on_card(self) -> Place { Place.on_card(self.chunk.resource, self.chunk.bytes) }
+    fn count_on_card(self) -> usize { self.len }
 }
 
-fn few_enough(vertices: usize, copies: usize) {
-    let most = u32.MAX as usize
-    if vertices > most || copies > most {
-        panic("{vertices} vertices, {copies} times, are more than a graphics card counts")
+impl<T> Kept<T> for Buffer<T> {
+    fn changed_on_card(mut self) -> Place { self.read_on_card() }
+}
+
+impl Shown for Texture {
+    fn picture_on_card(self) -> Place { Place.on_card(self.resource, 0) }
+}
+
+fn look_at_troubles(c: usize, slot: usize) {
+    let count = change(c, |mut c| {
+        let count = c.slots[slot].watches
+        c.slots[slot].watches = 0
+        count
+    })
+    for i in 0..count {
+        let trouble = shader.word_at(look(c).slots[slot].told.at + i * 4)
+        if trouble != 0 { trouble_of(look(c).slots[slot].watched[i].troubles, trouble) }
     }
+}
+
+fn watch(c: usize, slot: usize, shader: Shader) -> u64
+    needs Foreign
+{
+    let count = look(c).slots[slot].watches
+    let place = look(c).slots[slot].told.place
+    for i in 0..count {
+        let w = look(c).slots[slot].watched[i]
+        if w.key == shader.key() && shader.has_troubles(w.troubles) { return place + i as u64 * 4 }
+    }
+    if count == WATCHED {
+        panic("more than {WATCHED} kernels in one list of commands: send the first of them before")
+    }
+    if look(c).slots[slot].told.resource == 0 {
+        let told = make_chunk(c, WATCHED * 4, Memory { kind: 4, page: 3, pool: 1 }, 0, 4)
+        change(c, |mut c| c.slots[slot].told = told)
+    }
+    change(c, |mut c| {
+        c.slots[slot].watched[count] = Watched { key: shader.key(), troubles: shader.troubles }
+        c.slots[slot].watches = count + 1
+    })
+    let told = look(c).slots[slot].told
+    put_word(told.at + count * 4, 0)
+    told.place + count as u64 * 4
+}
+
+fn card_root(c: usize) -> usize
+    needs Foreign
+{
+    if look(c).card_root != 0 { return look(c).card_root }
+    provide Alloc = in_heap(heap_of(c))
+    let refused = "Direct3D 12 does not make the places of shaders"
+    let Ok(library) = try Library.open("d3d12.dll") else { panic(refused) }
+    let Some(write) =
+        finds<(usize, i32, usize, usize), i32>(library, "D3D12SerializeRootSignature") else {
+            panic(refused)
+        }
+    let range = Range { kind: 0, count: PLACES as u32, first: 0, space: 1 }
+    var all = [Parameter { kind: 0 }; 19]
+    for i in 0..PLACES {
+        all[i] = Parameter { kind: 3, a: i as u32 }
+        all[PLACES + i] = Parameter { kind: 4, a: i as u32 }
+    }
+    for i in 0..2 { all[VALUES as usize + i] = Parameter { kind: 2, a: i as u32 } }
+    all[PICTURES as usize] = Parameter { kind: 0, a: 1, c: addr_of(range).address() as u64 }
+    let root = signed(look(c).device, write, all[..])
+    change(c, |mut c| c.card_root = root)
+    root
+}
+
+fn known(c: usize, first: usize, second: usize, format: Format, blend: shader.Blend) -> usize? {
+    for m in look(c).made {
+        if m.first == first && m.second == second && m.format == format && m.blend == blend {
+            return Some(m.at)
+        }
+    }
+    None
+}
+
+fn keep(c: usize, made: Made) {
+    provide Alloc = in_heap(heap_of(c))
+    change(c, |mut c| c.made.push(made))
+}
+
+fn refused() -> never { panic("this graphics card refuses a function made for it") }
+
+fn kernel_for(c: usize, shader: Shader) -> usize
+    needs Foreign
+{
+    let first = shader.key()
+    if known(c, first, 0, Color, Replace) is Some(at) { return at }
+    let wish = Working { root: card_root(c), code: code_in(shader.words()) }
+    var at = 0usize
+    let id = dx.PIPELINE_STATE
+    if dx.device_create_compute_pipeline_state(
+        look(c).device,
+        addr_of(wish).address(),
+        id_of(id),
+        addr_of_mut(mut at).address()
+    ) < 0 { refused() }
+    keep(c, Made { first, second: 0, format: Color, blend: Replace, at })
+    at
+}
+
+fn pipeline_for(
+    c: usize,
+    points: Shader,
+    colors: Shader,
+    format: Format,
+    blend: shader.Blend
+) -> usize
+    needs Foreign
+{
+    let (first, second) = (points.key(), colors.key())
+    if known(c, first, second, format, blend) is Some(at) { return at }
+    var targets = [0i32; 8]
+    targets[0] = format.number()
+    let source = match blend {
+        Over | shader.Blend.Add => 5
+        Replace | Premultiplied => 2
+    }
+    let target = match blend {
+        Replace | shader.Blend.Add => 2
+        Over | Premultiplied => 6
+    }
+    var blends = [Blend {}; 8]
+    if blend != Replace {
+        blends[0] = Blend { is_on: 1, source, target, target_alpha: target }
+    }
+    let wish = Drawing {
+        root: card_root(c),
+        vertex: code_in(points.words()),
+        pixel: code_in(colors.words()),
+        blends,
+        targets
+    }
+    var at = 0usize
+    let id = dx.PIPELINE_STATE
+    if dx.device_create_graphics_pipeline_state(
+        look(c).device,
+        addr_of(wish).address(),
+        id_of(id),
+        addr_of_mut(mut at).address()
+    ) < 0 { refused() }
+    keep(c, Made { first, second, format, blend, at })
+    at
+}
+
+fn give_all<G>(
+    c: usize,
+    slot: usize,
+    mut given: Given,
+    shader: Shader,
+    places: [Place; 8],
+    values: G,
+    side: usize,
+    is_work: bool
+)
+    needs Foreign
+{
+    let list = look(c).slots[slot].list
+    let facts = shader.facts
+    let (buffers, pictures) = (facts[3] as usize, facts[4] as usize)
+    for i in 0..buffers {
+        let use_of = facts[PLACES_FROM + i]
+        if use_of == 0 { continue }
+        let at = (side * DRAWN_PLACES + i) as u32
+        let is_written = use_of > 1
+        let place = match places[i].holder {
+            Card => {
+                let resource = places[i].first
+                turn(c, slot, resource, if is_written { FOR_WORK } else { GIVEN }, 0)
+                dx.resource_get_gpu_virtual_address(resource)
+            }
+            _ => put_bytes(c, slot, places[i].items, FOR_ITEMS)
+        }
+        if !is_work {
+            dx.graphics_command_list_set_graphics_root_shader_resource_view(list, at, place)
+        } else if is_written {
+            dx.graphics_command_list_set_compute_root_unordered_access_view(
+                list,
+                PLACES as u32 + at,
+                place
+            )
+        } else {
+            dx.graphics_command_list_set_compute_root_shader_resource_view(list, at, place)
+        }
+    }
+    for i in 0..pictures {
+        let resource = places[buffers + i].first
+        if is_work { turn(c, slot, resource, GIVEN, GIVEN) }
+        given.images[side * DRAWN_PLACES + i] = resource
+    }
+    if facts[1] == 255 { return }
+    let place = put_bytes(c, slot, shader.read_of(bytes_at(addr_of(values))), FOR_VALUES)
+    if is_work {
+        dx.graphics_command_list_set_compute_root_constant_buffer_view(list, VALUES, place)
+    } else {
+        dx.graphics_command_list_set_graphics_root_constant_buffer_view(
+            list,
+            VALUES + side as u32,
+            place
+        )
+    }
+}
+
+fn put_bytes(c: usize, slot: usize, bytes: [u8], aligned: usize) -> u64
+    needs Foreign
+{
+    let (chunk, from) = room_of(c, slot, max(bytes.len, 16), aligned)
+    int_to_ptr<u8>(chunk.at + from).copy_from(slice_ptr(bytes), bytes.len)
+    chunk.place + from as u64
 }
 
 fn check_place(at: usize, count: usize) {
@@ -1651,10 +1943,10 @@ fn check_place(at: usize, count: usize) {
 fn orders(mut _commands: Commands) -> usize { _commands.list() }
 
 impl Pass {
-    pub fn use_pipeline(self, pipeline: Pipeline)
+    pub fn use_pipeline(mut self, pipeline: Pipeline)
         needs Foreign
     {
-        belongs(pipeline.core, self.commands.gpu.core)
+        self.by_hand()
         dx.graphics_command_list_set_pipeline_state(self.commands.list(), pipeline.at)
     }
     pub fn give<T: Plain>(mut self, at: usize, items: [T])
@@ -1662,7 +1954,9 @@ impl Pass {
     {
         check_place(at, PLACES)
         if items.len * size_of<T>() == 0 { return }
+        self.by_hand()
         let place = self.commands.put(items)
+        self.given.read[at] = place
         dx.graphics_command_list_set_graphics_root_shader_resource_view(
             self.commands.list(),
             at as u32,
@@ -1673,7 +1967,8 @@ impl Pass {
         needs Foreign
     {
         check_place(at, PLACES)
-        belongs(buffer.core, self.commands.gpu.core)
+        self.by_hand()
+        self.given.read[at] = buffer.chunk.place
         turn(self.commands.gpu.core, self.commands.slot, buffer.chunk.resource, GIVEN, 0)
         dx.graphics_command_list_set_graphics_root_shader_resource_view(
             orders(mut self.commands),
@@ -1699,7 +1994,62 @@ impl Pass {
         let height = min(height, (self.height - y) as usize) as u32
         set_edges(self.commands.list(), x, y, width, height)
     }
-    fn paint(mut self, shape: i32, vertices: usize, copies: usize)
+    pub fn paint<S, G, F>(
+        mut self,
+        points: Points<S, G>,
+        colors: Colors<S, F>,
+        vertices: usize,
+        copies: usize = 1,
+        shape: shader.Shape = Triangles,
+        blend: shader.Blend = Replace
+    )
+        needs Foreign
+    {
+        if vertices == 0 || copies == 0 { return }
+        let form = match shape {
+            Triangles => 4
+            Strip => 5
+            Lines | shader.Shape.Points => panic("`gpu.direct` paints triangles and strips of them")
+        }
+        let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
+        let pipeline = pipeline_for(c, points.shader, colors.shader, self.format, blend)
+        if !self.given.is_ours {
+            dx.graphics_command_list_set_graphics_root_signature(list, card_root(c))
+            self.given.is_ours = true
+        }
+        dx.graphics_command_list_set_pipeline_state(list, pipeline)
+        var given = Given {}
+        give_all(c, slot, mut given, points.shader, points.places, points.given, 0, false)
+        give_all(c, slot, mut given, colors.shader, colors.places, colors.given, 1, false)
+        if points.shader.facts[4] + colors.shader.facts[4] > 0 {
+            bind(c, slot, mut given, false, PICTURES)
+        }
+        dx.graphics_command_list_ia_set_primitive_topology(list, form)
+        dx.graphics_command_list_draw_instanced(list, vertices as u32, copies as u32, 0, 0)
+    }
+    fn by_hand(mut self)
+        needs Foreign
+    {
+        if !self.given.is_ours { return }
+        self.given.is_ours = false
+        self.given.is_changed = true
+        let list = self.commands.list()
+        dx.graphics_command_list_set_graphics_root_signature(
+            list,
+            look(self.commands.gpu.core).root
+        )
+        for i in 0..PLACES {
+            let place = self.given.read[i]
+            if place != 0 {
+                dx.graphics_command_list_set_graphics_root_shader_resource_view(
+                    list,
+                    i as u32,
+                    place
+                )
+            }
+        }
+    }
+    fn send_drawn(mut self, shape: i32, vertices: usize, copies: usize)
         needs Foreign
     {
         if vertices == 0 || copies == 0 { return }
@@ -1712,12 +2062,12 @@ impl Pass {
     pub fn triangles(mut self, vertices: usize, copies: usize = 1)
         needs Foreign
     {
-        self.paint(4, vertices, copies)
+        self.send_drawn(4, vertices, copies)
     }
     pub fn strip(mut self, vertices: usize, copies: usize = 1)
         needs Foreign
     {
-        self.paint(5, vertices, copies)
+        self.send_drawn(5, vertices, copies)
     }
     pub fn end(move self) -> Commands from self
         needs Foreign
@@ -1734,7 +2084,9 @@ impl Work {
     {
         check_place(at, PLACES)
         if items.len * size_of<T>() == 0 { return }
+        self.by_hand()
         let place = self.commands.put(items)
+        self.given.read[at] = place
         dx.graphics_command_list_set_compute_root_shader_resource_view(
             self.commands.list(),
             at as u32,
@@ -1745,8 +2097,9 @@ impl Work {
         needs Foreign
     {
         check_place(at, PLACES)
-        belongs(buffer.core, self.commands.gpu.core)
+        self.by_hand()
         self.given.buffers[at] = buffer.chunk.resource
+        self.given.written[at] = buffer.chunk.place
         dx.graphics_command_list_set_compute_root_unordered_access_view(
             self.commands.list(),
             WRITTEN + at as u32,
@@ -1762,11 +2115,61 @@ impl Work {
         self.given.images[at] = texture.resource
         self.given.is_changed = true
     }
+    pub fn run<G>(mut self, what: Run<G>)
+        needs Foreign
+    {
+        if what.count == 0 { return }
+        let (c, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
+        let kernel = kernel_for(c, what.shader)
+        if !self.given.is_ours {
+            dx.graphics_command_list_set_compute_root_signature(list, card_root(c))
+            self.given.is_ours = true
+        }
+        dx.graphics_command_list_set_pipeline_state(list, kernel)
+        var given = Given {}
+        give_all(c, slot, mut given, what.shader, what.places, what.given, 0, true)
+        if what.shader.facts[4] > 0 { bind(c, slot, mut given, true, PICTURES) }
+        if what.shader.facts[2] != 255 {
+            let place = watch(c, slot, what.shader)
+            dx.graphics_command_list_set_compute_root_unordered_access_view(list, TROUBLE, place)
+        }
+        let groups = what.count.div_ceil(what.shader.group as usize)
+        let wide = min(groups, MOST_GROUPS)
+        dx.graphics_command_list_dispatch(list, wide as u32, groups.div_ceil(wide) as u32, 1)
+    }
+    fn by_hand(mut self)
+        needs Foreign
+    {
+        if !self.given.is_ours { return }
+        self.given.is_ours = false
+        self.given.is_changed = true
+        let list = self.commands.list()
+        dx.graphics_command_list_set_compute_root_signature(
+            list,
+            look(self.commands.gpu.core).work_root
+        )
+        for i in 0..PLACES {
+            if self.given.read[i] != 0 {
+                dx.graphics_command_list_set_compute_root_shader_resource_view(
+                    list,
+                    i as u32,
+                    self.given.read[i]
+                )
+            }
+            if self.given.written[i] != 0 {
+                dx.graphics_command_list_set_compute_root_unordered_access_view(
+                    list,
+                    WRITTEN + i as u32,
+                    self.given.written[i]
+                )
+            }
+        }
+    }
     pub fn dispatch(mut self, kernel: Kernel, count: usize)
         needs Foreign
     {
         if count == 0 { return }
-        belongs(kernel.core, self.commands.gpu.core)
+        self.by_hand()
         let (core, slot, list) = (self.commands.gpu.core, self.commands.slot, self.commands.list())
         for i in 0..PLACES {
             if self.given.buffers[i] != 0 { turn(core, slot, self.given.buffers[i], FOR_WORK, 0) }

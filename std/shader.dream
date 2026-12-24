@@ -13,7 +13,6 @@ use std.sync.{Cells, atomics_at}
 use std.vec.Vec
 
 pub const MOST_PLACES: usize = 8
-@internal
 pub const PLACES_FROM: usize = 6
 
 pub struct At { index: u32, count: u32 }
@@ -509,7 +508,7 @@ impl Place {
     }
 }
 
-@internal
+@raw
 pub fn bytes_at<G>(given: ptr<G>) -> [u8] { slice_from_raw(given.cast<u8>(), size_of<G>()) }
 
 @raw
@@ -535,19 +534,19 @@ impl Shader {
     }
     @raw
     pub fn key(self) -> usize { slice_ptr(self.code).address() }
-    @internal
+    @raw
     @inline
     pub fn takes(self) -> usize { min((self.facts[3] + self.facts[4]) as usize, MOST_PLACES) }
-    @internal
+    @raw
     @inline
     pub fn bytes_read(self, given: usize) -> usize {
         let parts = self.facts[5] as usize
         if parts == 255 { given } else { min(given, parts * 16) }
     }
-    @internal
+    @raw
     @inline
     pub fn read_of(self, given: [u8]) -> [u8] { given[..self.bytes_read(given.len)] }
-    @internal
+    @raw
     pub fn has_troubles(self, troubles: str) -> bool {
         slice_ptr(str_bytes(self.troubles)).address() == slice_ptr(str_bytes(troubles)).address()
     }
