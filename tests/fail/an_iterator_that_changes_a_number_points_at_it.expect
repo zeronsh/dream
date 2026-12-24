@@ -1,0 +1,19 @@
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/an_iterator_that_changes_a_number_points_at_it.dream:17:5
+   |
+17 |     it
+   |     ^^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0504]: the result would point into `c`, which ends here
+  --> tests/fail/an_iterator_that_changes_a_number_points_at_it.dream:23:5
+   |
+22 |     var c = 1u64
+   |         - local variable
+23 |     counts(mut c)
+   |     ^^^^^^^^^^^^^
+   |                |
+   |                borrowed here
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+2 errors; `dream explain E0510` tells more

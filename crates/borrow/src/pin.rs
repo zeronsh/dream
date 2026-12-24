@@ -232,7 +232,7 @@ impl Checker<'_> {
                     && root != holder
                     && !matches!(c.kind_of(root), Some(LocalKind::Param(Mode::Mut) | LocalKind::MutBorrow))
                 {
-                    match c.b.locals.raw.get(root as usize).map(|l| l.ty) {
+                    match c.b.locals.raw.get(root as usize).filter(|l| !l.mutable).map(|l| l.ty) {
                         Some(t) if matches!(t.kind(), TyKind::Param(..)) => c.note_lent(t),
                         _ => return true,
                     }

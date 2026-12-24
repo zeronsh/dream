@@ -1,0 +1,115 @@
+fn views_itself(n: u64) -> Iter<u64> {
+    let xs = [n, n + 1, n + 2, n + 3]
+    let part = if n > 100 { xs[2..] } else { xs[1..] }
+    for x in part { yield x }
+}
+
+trait Step { fn step(mut self) -> u64 }
+struct Held<I> { it: I }
+impl<I: Iter<u64>> Step for Held<I> {
+    fn step(mut self) -> u64 { self.it.next() else { 0 } }
+}
+@noinline
+fn run<T: Step>(mut s: T, mut t: T) -> (u64, u64) {
+    _ = s.step()
+    _ = t.step()
+    swap(mut s, mut t)
+    (s.step(), t.step())
+}
+
+@noinline
+fn started<T>(move x: T, f: fn(mut T)) -> T {
+    var a = move x
+    f(mut a)
+    a
+}
+
+trait Maker {
+    type It
+    fn it(self) -> Self.It
+    fn go(self, mut it: Self.It) -> u64
+}
+struct Makes<I> { it: move fn() -> I }
+impl<I: Iter<u64>> Maker for Makes<I> {
+    type It = I
+    fn it(self) -> I { (self.it)() }
+    fn go(self, mut it: I) -> u64 { it.next() else { 0 } }
+}
+@noinline
+fn made<T: Maker>(m: T) -> (u64, u64) {
+    var a = m.it()
+    var b = m.it()
+    _ = m.go(mut a)
+    swap(mut a, mut b)
+    (m.go(mut a), m.go(mut b))
+}
+
+trait Trade {
+    fn step(mut self) -> u64
+    fn traded(mut self, mut other: Self) -> u64 {
+        _ = self.step()
+        _ = other.step()
+        swap(mut self, mut other)
+        self.step()
+    }
+}
+impl<I: Iter<u64>> Trade for (I, u64) {
+    fn step(mut self) -> u64 { self.0.next() else { 0 } }
+}
+
+trait Turner<G> { fn go(self, move a: G, move b: G) -> (G, G) }
+struct By<G> { f: move fn(mut G) }
+impl<G> Turner<G> for By<G> {
+    fn go(self, move a: G, move b: G) -> (G, G) {
+        var (x, y) = (move a, move b)
+        (self.f)(mut x)
+        (self.f)(mut y)
+        (move y, move x)
+    }
+}
+fn via<G>(r: any Turner<G>, move a: G, move b: G) -> (G, G) { r.go(move a, move b) }
+
+service Runner<G> { fn go(move a: G, move b: G) -> (G, G) from (a, b) }
+struct Keeps<G> { f: move fn(mut G) }
+impl<G> Runner<G> for Keeps<G> {
+    fn go(self, move a: G, move b: G) -> (G, G)
+        from (a, b) {
+        var (x, y) = (move a, move b)
+        (self.f)(mut x)
+        (self.f)(mut y)
+        (move y, move x)
+    }
+}
+
+fn behind_a_trait()
+    needs Out, Alloc
+{
+    let r = By { f: move |mut g| { _ = g.next() } }
+    var (a, b) = via(r, views_itself(1), views_itself(50))
+    Out.println("{a.next():?} {b.next():?}")
+}
+
+fn in_a_service()
+    needs Out, Alloc
+{
+    provide Runner = Keeps { f: move |mut g| { _ = g.next() } }
+    var (a, b) = Runner.go(views_itself(1), views_itself(50))
+    Out.println("{a.next():?} {b.next():?}")
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var a = Held { it: views_itself(1) }
+    var b = Held { it: views_itself(50) }
+    let (x, y) = run(mut a, mut b)
+    var g = started(views_itself(1), |mut q| { _ = q.next() })
+    Out.println("{x} {y} {g.next():?}")
+    let m = Makes { it: move || views_itself(1) }
+    Out.println("{made(m):?}")
+    var c = (views_itself(1), 0u64)
+    var d = (views_itself(50), 0u64)
+    Out.println("{c.traded(mut d)}")
+    behind_a_trait()
+    in_a_service()
+}

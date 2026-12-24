@@ -619,7 +619,7 @@ impl Builder<'_> {
         }
 
         let mut all = sig.ambient;
-        let gives_places = sig.ret.any(&mut |t| matches!(t.kind(), TyKind::MutRef(_)));
+        let gives_places = sig.item.is_some() || sig.ret.any(&mut |t| matches!(t.kind(), TyKind::MutRef(_)));
         for i in 0..n {
             all |= source(i, OWNED) | source(i, TOP) | source(i, DEEP);
             if sig.params[i].0 != Mode::Move && (!is_scalar(sig.params[i].1) || gives_places && sig.params[i].0 == Mode::Mut) && !sig.in_callback {

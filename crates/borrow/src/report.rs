@@ -641,6 +641,14 @@ impl<'a> Checker<'a> {
         let name = self.place_text(pl);
         self.report(Diag::error("E0510", span, format!("`{name}` has already started and cannot move")).note("it may point into itself by now: go through the rest where it stands, with `for` or `next()`"));
     }
+    pub fn report_may_start(&mut self, callee: Callee, t: Ty, span: Span) {
+        let who = match callee {
+            Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. } => format!("`{}`", self.p.defs[def].name),
+            Callee::Value(_) => "code that gets this".to_owned(),
+        };
+        let what = self.p.ty_str(t);
+        self.report(Diag::error("E0510", span, format!("{who} may start an iterator in `{what}` and move it afterwards")).note("it may point into itself once it has started, and the signature does not say that there is an iterator: ask for `Iter<..>` there, or run it here with `for` or `next()`"));
+    }
     pub fn report_buried_iterator(&mut self, e: ExprId) {
         let name = self.text(e).map_or("this iterator".into(), |t| format!("`{t}`"));
         self.report(Diag::error("E0510", self.span(e), format!("{name} cannot run inside a collection")).note("an iterator must stay in place while it runs: move it into a `var` first"));

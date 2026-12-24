@@ -1,0 +1,43 @@
+error[E0510]: code that gets this may start an iterator in `Iter from views_itself` and move it afterwards
+  --> tests/fail/code_that_may_start_an_iterator_cannot_be_given_one_unseen.dream:88:22
+   |
+88 |     var (a, b) = via(r, views_itself(1), views_itself(50))
+   |                      ^
+   = it may point into itself once it has started, and the signature does not say that there is an iterator: ask for `Iter<..>` there, or run it here with `for` or `next()`
+
+error[E0510]: code that gets this may start an iterator in `Iter from views_itself` and move it afterwards
+  --> tests/fail/code_that_may_start_an_iterator_cannot_be_given_one_unseen.dream:95:22
+   |
+95 |     provide Runner = Keeps { f: move |mut g| { _ = g.next() } }
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = it may point into itself once it has started, and the signature does not say that there is an iterator: ask for `Iter<..>` there, or run it here with `for` or `next()`
+
+error[E0510]: `run` may start an iterator in `Held<Iter from views_itself>` and move it afterwards
+   --> tests/fail/code_that_may_start_an_iterator_cannot_be_given_one_unseen.dream:105:18
+    |
+105 |     let (x, y) = run(mut a, mut b)
+    |                  ^^^^^^^^^^^^^^^^^
+    = it may point into itself once it has started, and the signature does not say that there is an iterator: ask for `Iter<..>` there, or run it here with `for` or `next()`
+
+error[E0510]: `started` may start an iterator in `Iter from views_itself` and move it afterwards
+   --> tests/fail/code_that_may_start_an_iterator_cannot_be_given_one_unseen.dream:106:13
+    |
+106 |     var g = started(views_itself(1), |mut q| { _ = q.next() })
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = it may point into itself once it has started, and the signature does not say that there is an iterator: ask for `Iter<..>` there, or run it here with `for` or `next()`
+
+error[E0510]: `made` may start an iterator in `Iter from views_itself` and move it afterwards
+   --> tests/fail/code_that_may_start_an_iterator_cannot_be_given_one_unseen.dream:109:19
+    |
+109 |     Out.println("{made(m):?}")
+    |                   ^^^^^^^
+    = it may point into itself once it has started, and the signature does not say that there is an iterator: ask for `Iter<..>` there, or run it here with `for` or `next()`
+
+error[E0510]: `traded` may start an iterator in `(Iter from views_itself, u64)` and move it afterwards
+   --> tests/fail/code_that_may_start_an_iterator_cannot_be_given_one_unseen.dream:112:19
+    |
+112 |     Out.println("{c.traded(mut d)}")
+    |                   ^^^^^^^^^^^^^^^
+    = it may point into itself once it has started, and the signature does not say that there is an iterator: ask for `Iter<..>` there, or run it here with `for` or `next()`
+
+6 errors; `dream explain E0510` tells more

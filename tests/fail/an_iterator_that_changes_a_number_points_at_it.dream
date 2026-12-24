@@ -1,0 +1,33 @@
+fn up<T: Copy>(mut x: T, by: T) -> Iter<T> {
+    yield x
+    x = by
+    yield x
+    yield x
+}
+fn outer<T: Copy>(start: T, by: T) -> Iter<T> {
+    var cur = start
+    var inner = up(mut cur, by)
+    while inner.next() is Some(v) { yield v }
+    yield cur
+}
+@noinline
+fn begun() -> Iter<u64> {
+    var it = outer(1u64, 2u64)
+    _ = it.next()
+    it
+}
+fn counts(mut x: u64) -> Iter<u64> { for _ in 0..3u64 { x += 1; yield x } }
+@noinline
+fn of_a_local() -> Iter<u64> {
+    var c = 1u64
+    counts(mut c)
+}
+
+fn main()
+    needs Out
+{
+    var it = begun()
+    Out.println("{it.next():?} {it.next():?} {it.next():?}")
+    var other = of_a_local()
+    Out.println("{other.next():?}")
+}

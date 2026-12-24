@@ -1,0 +1,29 @@
+fn views_itself(n: u64) -> Iter<u64> {
+    let xs = [n, n + 1, n + 2, n + 3]
+    let part = if n > 100 { xs[2..] } else { xs[1..] }
+    for x in part { yield x }
+}
+
+fn first_two<I: Iter<u64>>(mut it: I) -> u64 { (it.next() else { 0 }) + (it.next() else { 0 }) }
+struct Pair<A, B> { a: A, b: B }
+fn pair<A, B>(move a: A, move b: B) -> Pair<A, B> { Pair { move a, move b } }
+fn swapped<T>(mut a: T, mut b: T) { swap(mut a, mut b) }
+trait Named { fn name(self) -> str }
+impl<A, B> Named for Pair<A, B> { fn name(self) -> str { "pair" } }
+fn shown<T: Named>(x: T) -> str { x.name() }
+fn main()
+    needs Out, Alloc
+{
+    var p = pair(views_itself(1), views_itself(50))
+    var (x, y) = (views_itself(1), views_itself(50))
+    swapped(mut x, mut y)
+    Out.println("{first_two(mut x)}")
+    let (s1, s2) = (first_two(mut p.a), first_two(mut p.b))
+    Out.println("{shown(p)} {s1} {s2}")
+    var all: Vec<_> = []
+    all.push(views_itself(3))
+
+    Out.println("{all.len}")
+    let some = Some(views_itself(7))
+    if some is Some(move s) { Out.println("{s.map(|x| x * 2).sum()}") }
+}

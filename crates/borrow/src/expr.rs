@@ -348,6 +348,9 @@ impl<'a> Checker<'a> {
     }
 
     fn coerce(&mut self, e: ExprId, c: Coercion, a: ExprId) -> Val {
+        if matches!(c, Coercion::Boxed | Coercion::Behind) {
+            self.check_starts_behind(self.ty(a), self.ty(e), self.span(a));
+        }
         match c {
             Coercion::NeverToAny => {
                 self.expr(a);
@@ -633,6 +636,7 @@ impl<'a> Checker<'a> {
                 }
                 let known = self.diags.len();
                 self.check_captured_shared(service, self.ty(value), self.span(value));
+                self.check_starts_in_handler(service, self.ty(value), self.span(value));
                 self.check_provided_sharing(service, value, val);
                 if self.diags.len() == known {
                     self.check_provided_memory(service, value, val);

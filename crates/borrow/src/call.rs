@@ -287,6 +287,7 @@ impl<'a> Checker<'a> {
         self.callee = named(callee);
         if let Some(sig) = sig {
             self.check_running_arguments(sig, targs, first);
+            self.check_starts(callee, sig, targs, self.span(e));
         }
         if let Callee::Value(f) = callee
             && self.is_place(f)

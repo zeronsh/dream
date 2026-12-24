@@ -75,6 +75,7 @@ impl<'a> Checker<'a> {
                 pl
             }
             ExprKind::Coerce(Coercion::Behind, b) if !is_view(self.ty(b)) => {
+                self.check_starts_behind(self.ty(b), self.ty(e), self.span(b));
                 let mut pl = self.place_or_temp(b);
                 (pl.viewed, pl.expr) = (is_view(self.ty(e)), e);
                 if !pl.behind && !self.ty(e).is_lent_behind() {
