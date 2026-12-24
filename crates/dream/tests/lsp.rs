@@ -912,3 +912,77 @@ fn completion_works_below_a_file_that_was_just_opened() {
     assert_eq!(names(&mut c), before);
     c.finish();
 }
+
+fn chosen(c: &mut Client, name: &str, text: &str, place: usize) -> Vec<String> {
+    c.choices(name, text, place).iter().map(|x| x.get("label").text().unwrap().to_owned()).collect()
+}
+
+fn wait_for_a_state(c: &mut Client, name: &str) {
+    let states = c.root.join(".dream").join("editor");
+    let is_there = || std::fs::read_dir(&states).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("state-") && !e.file_name().to_string_lossy().ends_with(".next") && e.metadata().is_ok_and(|m| m.len() > 0));
+    let began = std::time::Instant::now();
+    while !is_there() {
+        assert!(began.elapsed() < Duration::from_secs(60), "no state in {}: {:?}", states.display(), c.pending);
+        c.notify("textDocument/didSave", object(&[("textDocument", c.document(name))]));
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    c.pending.clear();
+}
+
+#[test]
+fn a_file_that_is_gone_is_named_by_nothing() {
+    let mut c = Client::ready("vanished", EVERYTHING);
+    let main = "use part.half\n\nfn main() {\n    let n = half(4)\n    assert n == 2\n}\n";
+    c.save("main.dream", main);
+    c.save("part.dream", "pub fn half(n: u32) -> u32 { n / 2 }\n");
+    c.open("main.dream", main);
+    assert_eq!(c.codes("main.dream", 1), Vec::<String>::new());
+    wait_for_a_state(&mut c, "main.dream");
+    assert_eq!(c.hover("main.dream", main, 5), "```dream\nmodule part\n```");
+    std::fs::rename(c.root.join("part.dream"), c.root.join("other.dream")).unwrap();
+    let gone = object(&[("uri", c.uri("part.dream").into()), ("type", 3u32.into())]);
+    c.notify("workspace/didChangeWatchedFiles", object(&[("changes", vec![gone].into())]));
+    assert_eq!(c.hover("main.dream", main, 5), "");
+    assert_eq!(c.places("textDocument/references", "main.dream", main, 5), Vec::<String>::new());
+    c.finish();
+}
+
+#[test]
+fn completion_knows_names_while_another_file_has_changed_too() {
+    let mut c = Client::ready("two-changed", EVERYTHING);
+    let main = "use early.half\n\nfn main() {\n    let total = half(4)\n    assert total == 2\n}\n";
+    let part = "pub fn half(n: u32) -> u32 {\n    let two = 2u32\n    n / two\n}\n";
+    c.save("main.dream", main);
+    c.save("early.dream", part);
+    c.open("main.dream", main);
+    c.found("main.dream", 1);
+    wait_for_a_state(&mut c, "main.dream");
+    let part = part.replace("let two", "let2 two");
+    c.open("early.dream", &part);
+    for (name, text, word, wanted) in [("main.dream", main, "assert tot", "total"), ("main.dream", main, "use early.ha", "half"), ("early.dream", &part, "n / tw", "n")] {
+        let place = text.find(word).unwrap() + word.len();
+        let found = chosen(&mut c, name, text, place);
+        assert!(found.iter().any(|f| f == wanted), "{wanted} in {found:?}");
+    }
+    c.finish();
+}
+
+#[test]
+fn fixes_are_not_offered_for_a_text_that_has_changed() {
+    let mut c = Client::ready("late-fixes", EVERYTHING);
+    let text = "fn main() {\n    let mut n = 1\n    n += 1\n}\n";
+    c.open("a.dream", text);
+    assert!(!c.codes("a.dream", 1).is_empty());
+    let ask = |c: &mut Client| {
+        let context = object(&[("diagnostics", Json::List(vec![]))]);
+        c.request("textDocument/codeAction", object(&[("textDocument", c.document("a.dream")), ("range", range((0, 0), (9, 0))), ("context", context)])).get("result").list().len()
+    };
+    let before = ask(&mut c);
+    c.change("a.dream", 2, &[(Some(range((0, 0), (0, 0))), "\n")]);
+    let after = ask(&mut c);
+    assert!(before > 0 && after == 0, "{before} {after}");
+    c.codes("a.dream", 2);
+    assert_eq!(ask(&mut c), before);
+    c.finish();
+}

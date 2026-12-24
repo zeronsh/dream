@@ -81,16 +81,79 @@ pub fn range_of(range: &Json) -> Option<(Position, Position)> {
     Some((position_of(range.get("start"))?, position_of(range.get("end"))?))
 }
 
-pub fn changed(text: &str, change: &Json, units: Units) -> Option<String> {
-    let new = change.get("text").text()?;
-    if change.get("range").is_null() {
-        return Some(new.to_owned());
+struct Gap {
+    bytes: Vec<u8>,
+    lo: usize,
+    hi: usize,
+    line: usize,
+}
+
+fn lines_in(bytes: &[u8]) -> usize {
+    bytes.iter().filter(|b| **b == b'\n').count()
+}
+
+impl Gap {
+    fn in_front_of(text: &str) -> Gap {
+        Gap { bytes: text.as_bytes().to_vec(), lo: 0, hi: 0, line: 0 }
     }
-    let (from, to) = range_of(change.get("range"))?;
-    let lines = Lines::new(text, units);
-    let from = lines.offset(from);
-    let to = lines.offset(to).max(from);
-    Some(format!("{}{new}{}", &text[..from], &text[to..]))
+    fn forward(&mut self, count: usize) {
+        self.line += lines_in(&self.bytes[self.hi..self.hi + count]);
+        self.bytes.copy_within(self.hi..self.hi + count, self.lo);
+        (self.lo, self.hi) = (self.lo + count, self.hi + count);
+    }
+    fn back(&mut self, count: usize) {
+        self.line -= lines_in(&self.bytes[self.lo - count..self.lo]);
+        self.bytes.copy_within(self.lo - count..self.lo, self.hi - count);
+        (self.lo, self.hi) = (self.lo - count, self.hi - count);
+    }
+    fn go(&mut self, (line, column): Position, units: Units) {
+        let line = line as usize;
+        let ends = |bytes: &[u8]| bytes.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
+        let up = self.line.saturating_sub(line);
+        let start = (0..up).fold(ends(&self.bytes[..self.lo]), |at, _| ends(&self.bytes[..at - 1]));
+        self.back(self.lo - start);
+        let after = &self.bytes[self.hi..];
+        let Some(start) = (self.line..line).try_fold(0, |at, _| Some(at + after[at..].iter().position(|b| *b == b'\n')? + 1)) else {
+            return self.forward(after.len());
+        };
+        let end = after[start..].iter().position(|b| *b == b'\n').map_or(after.len(), |n| start + n);
+        let on_line = String::from_utf8_lossy(&after[start..end]);
+        self.forward(start + Lines { text: &on_line, starts: vec![0], units }.offset((0, column)));
+    }
+    fn replace(&mut self, from: Position, to: Position, new: &str, units: Units) {
+        self.go(from, units);
+        let start = self.lo;
+        self.go(to, units);
+        if self.lo < start {
+            self.forward(start - self.lo);
+        }
+        self.line -= lines_in(&self.bytes[start..self.lo]);
+        self.lo = start;
+        if self.hi - self.lo < new.len() {
+            let more = new.len() + self.bytes.len() / 8;
+            self.bytes.splice(self.hi..self.hi, std::iter::repeat_n(0, more));
+            self.hi += more;
+        }
+        self.bytes[self.lo..self.lo + new.len()].copy_from_slice(new.as_bytes());
+        self.lo += new.len();
+        self.line += lines_in(new.as_bytes());
+    }
+    fn text(mut self) -> String {
+        self.bytes.drain(self.lo..self.hi);
+        String::from_utf8_lossy(&self.bytes).into_owned()
+    }
+}
+
+pub fn changed(text: &str, changes: &[Json], units: Units) -> String {
+    let whole = changes.iter().rposition(|c| c.get("range").is_null() && c.get("text").text().is_some());
+    let begin = whole.map_or(text, |i| changes[i].get("text").text().unwrap_or(text));
+    let mut gap = Gap::in_front_of(begin);
+    for change in &changes[whole.map_or(0, |i| i + 1)..] {
+        if let (Some(new), Some((from, to))) = (change.get("text").text(), range_of(change.get("range"))) {
+            gap.replace(from, to, new, units);
+        }
+    }
+    gap.text()
 }
 
 #[cfg(test)]
@@ -115,12 +178,53 @@ mod tests {
         assert_eq!(lines.within(5..11).collect::<Vec<_>>(), [((0, 3), 1), ((1, 0), 2)]);
     }
 
+    fn change(from: Position, to: Position, text: &str) -> Json {
+        Json::object([("range", range_json((from, to))), ("text", text.into())])
+    }
+
     #[test]
     fn changes_are_applied() {
-        let change = |from, to, text: &str| Json::object([("range", range_json((from, to))), ("text", text.into())]);
-        assert_eq!(changed("ab\ncd\n", &change((0, 1), (1, 1), "X"), Units::Utf16).unwrap(), "aXd\n");
-        assert_eq!(changed("ab", &change((5, 0), (6, 0), "!"), Units::Utf16).unwrap(), "ab!");
-        assert_eq!(changed("ab", &Json::object([("text", "new".into())]), Units::Utf16).unwrap(), "new");
-        assert_eq!(changed("ab", &Json::Null, Units::Utf16), None);
+        assert_eq!(changed("ab\ncd\n", &[change((0, 1), (1, 1), "X")], Units::Utf16), "aXd\n");
+        assert_eq!(changed("ab", &[change((5, 0), (6, 0), "!")], Units::Utf16), "ab!");
+        assert_eq!(changed("ab", &[change((0, 1), (0, 0), "!")], Units::Utf16), "a!b");
+        assert_eq!(changed("ab", &[change((0, 0), (0, 1), "lost"), Json::object([("text", "new".into())]), change((0, 3), (0, 3), "er")], Units::Utf16), "newer");
+        assert_eq!(changed("ab", &[Json::Null], Units::Utf16), "ab");
+    }
+
+    #[test]
+    fn many_changes_equal_one_after_the_other() {
+        let mut seed = 7u64;
+        let mut below = |n: usize| {
+            seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+            (seed >> 33) as usize % n
+        };
+        const NEW: [&str; 7] = ["", "x", "\n", "a😀é", "\r\nlong line\n", "\n\n", "é"];
+        for round in 0..3000 {
+            let units = if round % 2 == 0 { Units::Utf8 } else { Units::Utf16 };
+            let first: String = (0..below(12)).map(|_| NEW[below(NEW.len())]).collect();
+            let mut text = first.clone();
+            let mut changes = vec![];
+            for _ in 0..below(8) {
+                let lines = Lines::new(&text, units);
+                let mut place = || (below(lines.starts.len() + 2) as u32, below(9) as u32);
+                let (from, to) = (place(), place());
+                let new = NEW[below(NEW.len())];
+                let (lo, hi) = (lines.offset(from), lines.offset(to));
+                changes.push(change(from, to, new));
+                text = format!("{}{new}{}", &text[..lo], &text[hi.max(lo)..]);
+            }
+            assert_eq!(changed(&first, &changes, units), text, "{first:?} {changes:?}");
+        }
+    }
+
+    #[test]
+    fn a_word_replaced_everywhere_takes_no_time() {
+        let text = "let a = a\n".repeat(200_000);
+        let down: Vec<Json> = (0..200_000).map(|l| change((l, 4), (l, 5), "bcd")).collect();
+        let up: Vec<Json> = down.iter().rev().cloned().collect();
+        let began = std::time::Instant::now();
+        let wanted = "let bcd = a\n".repeat(200_000);
+        assert!(changed(&text, &down, Units::Utf16) == wanted && changed(&text, &up, Units::Utf16) == wanted);
+        assert!(began.elapsed().as_secs() < 5);
     }
 }

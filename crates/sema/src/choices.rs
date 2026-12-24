@@ -33,7 +33,7 @@ pub struct Choices {
 
 #[derive(Default)]
 pub struct Cursor {
-    at: Option<u32>,
+    at: Vec<u32>,
     found: Mutex<Option<Choices>>,
 }
 
@@ -45,9 +45,9 @@ pub const EVERYWHERE: u8 = 3;
 const PRIMITIVES: [&str; 18] = ["i64", "u64", "i32", "u32", "usize", "u8", "bool", "str", "char", "f64", "i8", "i16", "isize", "u16", "f32", "never", "Self", "Simd"];
 
 impl Uses {
-    pub fn asking(at: u32) -> Uses {
+    pub fn asking(at: Vec<u32>) -> Uses {
         let mut uses = Uses::default();
-        uses.cursor.at = Some(at);
+        uses.cursor.at = at;
         uses
     }
     pub fn take_choices(&self) -> Option<Choices> {
@@ -63,7 +63,7 @@ impl Choice {
 
 impl Cx<'_> {
     pub fn asks(&self, name: Ident) -> bool {
-        self.uses.is_some_and(|u| u.cursor.at == Some(name.span.lo))
+        self.uses.is_some_and(|u| u.cursor.at.contains(&name.span.lo))
     }
     pub fn offer(&self, place: Place, mut all: Vec<Choice>) {
         let Some(uses) = self.uses else { return };

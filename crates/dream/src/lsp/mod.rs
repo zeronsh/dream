@@ -47,6 +47,7 @@ struct Document {
 #[derive(Default)]
 struct Program {
     due: Option<Instant>,
+    typed: Option<Instant>,
     job: Option<u64>,
     revisions: FxHashMap<PathBuf, u64>,
     files: FxHashSet<PathBuf>,
@@ -63,8 +64,8 @@ struct Early {
 
 enum Task {
     Analyze { program: PathBuf, revisions: FxHashMap<PathBuf, u64>, tokens_of: Option<PathBuf> },
-    Tokens { path: PathBuf },
-    Answer { id: Json, kind: Kind, path: PathBuf, revision: u64, answer: Option<String> },
+    Tokens { path: PathBuf, revision: u64 },
+    Answer { id: Json, kind: Kind, path: PathBuf, revision: u64, others: FxHashMap<PathBuf, u64>, answer: Option<String> },
     Tests { id: Json, path: PathBuf, revision: Option<u64>, lines: Vec<String> },
 }
 
@@ -288,7 +289,8 @@ impl<W: Write> Server<W> {
                 ("declaration", params.at("context.includeDeclaration").clone()),
                 ("snippets", self.can.snippets.into()),
             ];
-            let task = Task::Answer { id: id.clone(), kind: *kind, path: d.path.clone(), revision: d.revision, answer: None };
+            let others = if matches!(kind, Kind::Definition | Kind::References) { self.revisions() } else { Default::default() };
+            let task = Task::Answer { id: id.clone(), kind: *kind, path: d.path.clone(), revision: d.revision, others, answer: None };
             return self.start(task, Json::object(fields));
         }
         let problem = match (method, document) {
@@ -307,13 +309,13 @@ impl<W: Write> Server<W> {
                 return self.answer_tokens();
             }
             ("textDocument/formatting" | "textDocument/rangeFormatting", Some(d)) => {
-                let task = Task::Answer { id: id.clone(), kind: Kind::Format, path: d.path.clone(), revision: d.revision, answer: None };
+                let task = Task::Answer { id: id.clone(), kind: Kind::Format, path: d.path.clone(), revision: d.revision, others: Default::default(), answer: None };
                 let range = if method == "textDocument/rangeFormatting" { params.get("range").clone() } else { Json::Null };
                 let input = Json::object([("task", "format".into()), ("units", self.units_name().into()), ("documents", vec![shown(d)].into()), ("range", range)]);
                 return self.start(task, input);
             }
             ("textDocument/codeAction", Some(d)) => {
-                let program = self.programs.get(&d.program).filter(|p| p.due.is_none() && p.revisions.get(&d.path) == Some(&d.revision));
+                let program = self.programs.get(&d.program).filter(|p| p.revisions.get(&d.path) == Some(&d.revision));
                 let found = program.map_or(&[][..], |p| &p.found);
                 let actions = actions::for_range(found, d, params, &|path| self.uri(path));
                 return self.send(&wire::reply(id, &Json::List(actions).to_string()));
@@ -394,10 +396,7 @@ impl<W: Write> Server<W> {
             ("textDocument/didChange", Some(path)) => {
                 let units = self.units;
                 let Some(d) = self.documents.get(&path) else { return Ok(()) };
-                let mut text = d.text.to_string();
-                for change in params.get("contentChanges").list() {
-                    text = text::changed(&text, change, units).unwrap_or(text);
-                }
+                let text = text::changed(&d.text, params.get("contentChanges").list(), units);
                 let program = self.program_of(&path, &text, d.home.as_deref());
                 self.count += 1;
                 let Some(d) = self.documents.get_mut(&path) else { return Ok(()) };
@@ -406,6 +405,7 @@ impl<W: Write> Server<W> {
                 if before != program {
                     self.left(&before)?;
                 }
+                self.overtaken(&path)?;
                 self.changed(&path, PAUSE_WHILE_TYPING)
             }
             ("textDocument/didClose", Some(path)) => {
@@ -444,10 +444,33 @@ impl<W: Write> Server<W> {
         if self.waiting.len() + self.jobs.len() < count { self.send(&wire::refuse(id, wire::REQUEST_CANCELLED, "cancelled")) } else { Ok(()) }
     }
 
+    fn revisions(&self) -> FxHashMap<PathBuf, u64> {
+        self.documents.values().map(|d| (d.path.clone(), d.revision)).collect()
+    }
+    fn overtaken(&mut self, path: &Path) -> io::Result<()> {
+        let is_late = |j: &Job| match &j.task {
+            Task::Answer { kind, path: p, .. } => p == path && *kind != Kind::Completion,
+            Task::Tokens { path: p, .. } => p == path,
+            _ => false,
+        };
+        let late: Vec<u64> = self.jobs.iter().filter(|j| is_late(j.1)).map(|j| *j.0).collect();
+        for job in late {
+            if let Some(Task::Answer { id, .. }) = self.jobs.remove(&job).map(|mut j| std::mem::replace(&mut j.task, Task::Tokens { path: PathBuf::new(), revision: 0 })) {
+                self.send(&wire::refuse(&id, wire::CONTENT_MODIFIED, "the document has changed"))?;
+            }
+        }
+        for w in self.waiting.iter_mut().filter(|w| w.path == path && w.until.is_none()) {
+            w.until = Some(Instant::now());
+        }
+        Ok(())
+    }
     fn changed(&mut self, path: &Path, pause: Duration) -> io::Result<()> {
         let Some(program) = self.documents.get(path).map(|d| d.program.clone()) else { return Ok(()) };
         self.programs.entry(program.clone()).or_default();
         self.tested.remove(path);
+        let now = Instant::now();
+        let last = self.programs.get_mut(&program).and_then(|p| p.typed.replace(now));
+        let pause = if last.is_some_and(|at| now - at < pause) { pause } else { Duration::ZERO };
         self.schedule(&program, pause);
         self.schedule_others(path, &program, pause);
         Ok(())
@@ -495,6 +518,7 @@ impl<W: Write> Server<W> {
         let Some(p) = self.programs.get_mut(program) else { return };
         p.due = Some(Instant::now() + pause);
         p.early = None;
+        p.revisions.clear();
         if let Some(job) = p.job.take() {
             self.jobs.remove(&job);
         }
@@ -559,7 +583,7 @@ impl<W: Write> Server<W> {
         let due: Vec<PathBuf> = self.programs.iter().filter(|p| p.1.due.is_some_and(|at| at <= now)).map(|p| p.0.clone()).collect();
         for program in due {
             let (mine, others): (Vec<&Document>, Vec<&Document>) = self.documents.values().partition(|d| d.program == program);
-            let revisions = self.documents.values().map(|d| (d.path.clone(), d.revision)).collect();
+            let revisions = self.revisions();
             let list = |ds: Vec<&Document>| Json::List(ds.into_iter().map(shown).collect());
             let input = Json::object([("task", "analyze".into()), ("units", self.units_name().into()), ("program", (*program.to_string_lossy()).into()), ("documents", list(mine)), ("others", list(others))]);
             self.start(Task::Analyze { program, revisions, tokens_of: None }, input)?;
@@ -584,7 +608,7 @@ impl<W: Write> Server<W> {
     fn guess_tokens(&mut self, path: &Path) -> io::Result<()> {
         let Some(d) = self.documents.get(path) else { return Ok(()) };
         let input = Json::object([("task", "tokens".into()), ("units", self.units_name().into()), ("documents", vec![shown(d)].into())]);
-        self.start(Task::Tokens { path: path.to_owned() }, input)
+        self.start(Task::Tokens { path: path.to_owned(), revision: d.revision }, input)
     }
 
     fn line(&mut self, job: u64, line: String) -> io::Result<()> {
@@ -592,9 +616,11 @@ impl<W: Write> Server<W> {
         match &mut j.task {
             Task::Answer { answer, .. } => *answer = Some(line),
             Task::Tests { lines, .. } => lines.push(line),
-            Task::Tokens { path } => {
-                let path = path.clone();
-                self.send_tokens(&path, &line)?;
+            Task::Tokens { path, revision } => {
+                let (path, revision) = (path.clone(), *revision);
+                if self.documents.get(&path).is_some_and(|d| d.revision == revision) {
+                    self.send_tokens(&path, &line)?;
+                }
             }
             Task::Analyze { revisions, tokens_of, program } => {
                 if let Some(path) = tokens_of.take() {
@@ -754,8 +780,9 @@ impl<W: Write> Server<W> {
             self.log(reason)?;
         }
         match &mut j.task {
-            Task::Answer { id, kind, path, revision, answer } => {
-                let current = *kind == Kind::Completion || self.documents.get(path).is_some_and(|d| d.revision == *revision);
+            Task::Answer { id, kind, path, revision, others, answer } => {
+                let is_now = |path: &PathBuf, revision: &u64| self.documents.get(path).is_some_and(|d| d.revision == *revision);
+                let current = *kind == Kind::Completion || is_now(path, revision) && others.iter().all(|(path, revision)| is_now(path, revision));
                 let reply = match answer.take() {
                     _ if !current => wire::refuse(id, wire::CONTENT_MODIFIED, "the document has changed"),
                     Some(edits) if worked && *kind == Kind::Format => wire::reply(id, &edits),
@@ -795,7 +822,7 @@ impl<W: Write> Server<W> {
                 }
                 Ok(())
             }
-            Task::Tokens { path } if !worked => {
+            Task::Tokens { path, .. } if !worked => {
                 let path = path.clone();
                 self.send_tokens(&path, "[]")
             }
@@ -807,5 +834,3 @@ impl<W: Write> Server<W> {
 fn shown(d: &Document) -> Json {
     Json::object([("path", (*d.path.to_string_lossy()).into()), ("text", (*d.text).into())])
 }
-
-

@@ -571,7 +571,7 @@ struct Asking<'a> {
 impl Asking<'_> {
     fn uses(&self, sources: &SourceMap) -> Uses {
         let place = self.cursor.and_then(|(path, at)| Some(sources.files.iter().rfind(|f| f.path == path)?.base + at as u32));
-        place.map_or_else(Uses::default, |at| Uses::asking(sources.unsettled_all(at).next().unwrap_or(at)))
+        place.map_or_else(Uses::default, |at| Uses::asking(sources.unsettled_all(at).collect()))
     }
 }
 

@@ -686,7 +686,10 @@ impl Known {
         let old = self.0.old;
         let mut collector = Collector::new(asts, sm, uses, std::mem::take(&mut self.0));
         collector.cx.numbers = Numbers::new(false);
+        let modules: Vec<DefId> = collector.cx.known.module_scope.keys().copied().collect();
         let (mut cx, mut headers) = collector.again(&plan, first)?;
+        gone.extend(modules.into_iter().filter(|m| !cx.known.module_scope.contains_key(m)));
+        gone.sort_unstable();
         cx.place_members();
         cx.build_headers(&mut headers, true);
         if is_known_twice(&headers) {

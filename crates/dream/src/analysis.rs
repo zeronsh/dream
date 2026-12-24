@@ -144,7 +144,7 @@ impl Analysis {
         let uses = match look {
             Look::Choices(path, at) => {
                 let file = loaded.asts[main..].iter().map(|a| loaded.sources.file(a.file.0)).find(|f| f.path == path).ok_or("the file is not part of the program")?;
-                Uses::asking(file.base + at as u32)
+                Uses::asking(vec![file.base + at as u32])
             }
             _ => Uses::default(),
         };
