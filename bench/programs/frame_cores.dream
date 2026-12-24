@@ -1,0 +1,240 @@
+use std.sync.Atomics
+use std.time.Instant
+
+const AGENTS: usize = 1 << 17
+const CHUNK: usize = 512
+const SIDE: usize = 256
+const CELLS: usize = SIDE * SIDE
+const EDGE: f32 = 255.99
+const FINE: f32 = 4096.0
+
+struct Chunk {
+    first: usize
+    x: [f32; CHUNK]
+    y: [f32; CHUNK]
+    vx: [f32; CHUNK]
+    vy: [f32; CHUNK]
+    cell: [u32; CHUNK]
+    seen: usize = 0
+    out: usize = 0
+    list: [u32; CHUNK] = [0; CHUNK]
+}
+
+struct Block {
+    first: usize
+    x: [f32; CHUNK]
+    y: [f32; CHUNK]
+}
+
+struct Grid {
+    counts: Atomics<u32>
+    starts: Vec<u32>
+    order: Atomics<u32>
+    blocks: Vec<Block>
+}
+
+struct Camera {
+    left: f32
+    right: f32
+    low: f32
+    high: f32
+}
+
+struct World {
+    chunks: Vec<Chunk>
+    grid: Grid
+    drawn: Atomics<u32>
+    count: usize = 0
+}
+
+fn cell_of(x: f32, y: f32) -> usize { y as usize * SIDE + x as usize }
+
+fn setup() -> World
+    needs Alloc
+{
+    var seed = 12345u32
+    let next = |mut seed: u32| {
+        seed = seed *% 1664525 +% 1013904223
+        (seed >> 8) as f32 / 16777216.0
+    }
+    var chunks: Vec<Chunk> = Vec.with_capacity(AGENTS / CHUNK)
+    for k in 0..AGENTS / CHUNK {
+        var c = Chunk {
+            first: k * CHUNK,
+            x: [0.0; CHUNK],
+            y: [0.0; CHUNK],
+            vx: [0.0; CHUNK],
+            vy: [0.0; CHUNK],
+            cell: [0; CHUNK]
+        }
+        for i in 0..CHUNK {
+            c.x[i] = next(mut seed) * EDGE
+            c.y[i] = next(mut seed) * EDGE
+            c.vx[i] = next(mut seed) * 2.0 - 1.0
+            c.vy[i] = next(mut seed) * 2.0 - 1.0
+        }
+        chunks.push(c)
+    }
+    var blocks: Vec<Block> = Vec.with_capacity(AGENTS / CHUNK)
+    for k in 0..AGENTS / CHUNK {
+        blocks.push(Block { first: k * CHUNK, x: [0.0; CHUNK], y: [0.0; CHUNK] })
+    }
+    World {
+        chunks: move chunks,
+        grid: Grid {
+            counts: Atomics.new(CELLS, 0u32),
+            starts: [0; CELLS + 1],
+            order: Atomics.new(AGENTS, 0u32),
+            blocks: move blocks
+        },
+        drawn: Atomics.new(AGENTS, 0u32)
+    }
+}
+
+fn count_cells(mut c: Chunk, counts: Atomics<u32>) {
+    for i in 0..CHUNK {
+        let cell = cell_of(c.x[i], c.y[i])
+        c.cell[i] = cell as u32
+        counts.at(cell).tally(1)
+    }
+}
+
+fn lay_out(mut grid: Grid) {
+    var sum = 0u32
+    for cell in 0..CELLS {
+        let count = grid.counts.at(cell).peek()
+        grid.starts[cell] = sum
+        grid.counts.at(cell).put(sum)
+        sum = sum +% count
+    }
+    grid.starts[CELLS] = sum
+}
+
+fn scatter(c: Chunk, counts: Atomics<u32>, order: Atomics<u32>) {
+    for i in 0..CHUNK {
+        let slot = counts.at(c.cell[i] as usize).add(1) as usize
+        order.at(slot).put((c.first + i) as u32)
+    }
+}
+
+fn gather(mut b: Block, order: Atomics<u32>, chunks: [Chunk]) {
+    for i in 0..CHUNK {
+        let who = order.at(b.first + i).peek() as usize
+        let c = chunks[who / CHUNK]
+        b.x[i] = c.x[who % CHUNK]
+        b.y[i] = c.y[who % CHUNK]
+    }
+}
+
+fn push_from(grid: Grid, x: f32, y: f32, cell: usize) -> (f32, f32) {
+    let (row, column) = (cell / SIDE, cell % SIDE)
+    let (left, right) = (max(column, 1) - 1, min(column + 1, SIDE - 1))
+    var (fx, fy) = (0i32, 0i32)
+    for r in max(row, 1) - 1..min(row + 1, SIDE - 1) + 1 {
+        let (from, to) = (grid.starts[r * SIDE + left], grid.starts[r * SIDE + right + 1])
+        var (at, end) = (from as usize, to as usize)
+        while at < end {
+            let b = grid.blocks[at / CHUNK]
+            let first = at % CHUNK
+            let last = min(first + (end - at), CHUNK)
+            for i in first..last {
+                let (dx, dy) = (x - b.x[i], y - b.y[i])
+                let d2 = dx * dx + dy * dy
+                if d2 < 1.0 {
+                    let w = (1.0 - d2) * FINE
+                    fx = fx +% (dx * w) as i32
+                    fy = fy +% (dy * w) as i32
+                }
+            }
+            at += last - first
+        }
+    }
+    (fx as f32 / FINE, fy as f32 / FINE)
+}
+
+fn think(mut c: Chunk, grid: Grid, camera: Camera, dt: f32) {
+    c.seen = 0
+    for i in 0..CHUNK {
+        let (x, y) = (c.x[i], c.y[i])
+        let (fx, fy) = push_from(grid, x, y, c.cell[i] as usize)
+        let vx = c.vx[i] * 0.99 + (fx * 8.0 + (128.0 - x) * 0.01) * dt
+        let vy = c.vy[i] * 0.99 + (fy * 8.0 + (128.0 - y) * 0.01) * dt
+        let nx = (x + vx * dt).max(0.0).min(EDGE)
+        let ny = (y + vy * dt).max(0.0).min(EDGE)
+        c.vx[i] = vx
+        c.vy[i] = vy
+        c.x[i] = nx
+        c.y[i] = ny
+        if nx > camera.left &&
+            nx < camera.right &&
+            ny > camera.low &&
+            ny < camera.high &&
+            c.seen < CHUNK
+        {
+            c.list[c.seen] = (c.first + i) as u32
+            c.seen += 1
+        }
+    }
+}
+
+fn draw(c: Chunk, drawn: Atomics<u32>) {
+    for k in 0..min(c.seen, CHUNK) { drawn.at(c.out + k).put(c.list[k]) }
+}
+
+fn frame(mut w: World, number: usize) {
+    let counts = w.grid.counts
+    for cell in 0..CELLS { counts.at(cell).put(0) }
+    w.chunks.par_change(|mut c| count_cells(mut c, counts))
+    lay_out(mut w.grid)
+    let cursors = w.grid.counts
+    let order = w.grid.order
+    w.chunks.par_each(|c| scatter(c, cursors, order))
+    let chunks = w.chunks
+    w.grid.blocks.par_change(|mut b| gather(mut b, order, chunks))
+    let grid = w.grid
+    let at = (number % 100) as f32
+    let camera = Camera { left: at, right: at + 160.0, low: 50.0, high: 140.0 }
+    w.chunks.par_change(|mut c| think(mut c, grid, camera, 0.016))
+    var out = 0usize
+    for mut c in mut w.chunks {
+        c.out = out
+        out += c.seen
+    }
+    w.count = out
+    let drawn = w.drawn
+    w.chunks.par_each(|c| draw(c, drawn))
+}
+
+fn sum_of(w: World) -> u64 {
+    var sum = 0u64
+    for c in w.chunks {
+        for i in 0..CHUNK {
+            sum = sum *% 31 +% c.x[i].to_bits() as u64
+            sum = sum *% 31 +% c.y[i].to_bits() as u64
+        }
+    }
+    for k in 0..w.count { sum = sum *% 31 +% w.drawn.at(k).peek() as u64 }
+    sum
+}
+
+fn main(args: [str])
+    needs Alloc, Out, Err, Clock
+{
+    let frames = if args.at(1) is Some(a) { a.to_usize() else { 10 } } else { 10 }
+    var w = setup()
+    var (total, worst) = (0i64, 0i64)
+    for number in 0..frames {
+        let start = Clock.now()
+        frame(mut w, number)
+        let spent = Clock.now().since(start).nanos
+        if number > 0 || frames == 1 {
+            total += spent
+            worst = max(worst, spent)
+        }
+    }
+    Out.println("{w.count} drawn")
+    Out.println("{sum_of(w):016x}")
+    if args.len > 2 {
+        Err.println("frames {frames} mean {total / max(frames as i64 - 1, 1)} worst {worst}")
+    }
+}
