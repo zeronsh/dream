@@ -1,0 +1,15 @@
+use std.users.Users
+
+fn main()
+    needs Out, Users, Alloc
+    fails IoError
+{
+    if Users.user(0)? is Some(root) {
+        Out.println("{Users.user_named("{root.name}\0")?.is_none()}")
+        Out.println("{Users.user_named("{root.name}\0x")?.is_none()}")
+    }
+    if Users.group(0)? is Some(first) {
+        Out.println("{Users.group_named("{first.name}\0")?.is_none()}")
+        Out.println("{Users.group_named("{first.name}\0x")?.is_none()}")
+    }
+}

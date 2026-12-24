@@ -77,7 +77,10 @@ impl Users for OsUsers {
         needs Alloc
         fails IoError
     {
-        if by_libc() { return user_of_libc(1, slice_ptr("{name}\0".bytes()).address())? }
+        if by_libc() {
+            if name.contains("\0") { return None }
+            return user_of_libc(1, slice_ptr("{name}\0".bytes()).address())?
+        }
         if on_windows() { return this_user(|u| u.name == name)? }
         user_in(file("/etc/passwd")?, |u| u.name == name)
     }
@@ -94,7 +97,10 @@ impl Users for OsUsers {
         fails IoError
     {
         if on_windows() { fail NotSupported }
-        if by_libc() { return group_of_libc(3, slice_ptr("{name}\0".bytes()).address())? }
+        if by_libc() {
+            if name.contains("\0") { return None }
+            return group_of_libc(3, slice_ptr("{name}\0".bytes()).address())?
+        }
         group_in(file("/etc/group")?, |g| g.name == name)
     }
 }
