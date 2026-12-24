@@ -81,6 +81,17 @@ fn fixes_are_applied_until_none_is_left() {
 }
 
 #[test]
+fn what_renews_the_kept_state_beside_leaves_the_files_alone() {
+    let text = "fn main()\n    needs Out\n{\n    let mut n = 1\n    n += 1\n    Out.println(\"{n}\")\n}\n";
+    let dir = with("beside", text);
+    let state = std::fs::File::create_new(dir.join("state")).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(["fix", "main.dream"]).current_dir(&dir).env("DREAM_REFRESH", "success").stdin(state).output().unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), text, "{}{}", stdout(&o), stderr(&o));
+    assert_eq!(dream(&dir, &["fix", "main.dream"]).status.code(), Some(0));
+    assert_eq!(std::fs::read_to_string(dir.join("main.dream")).unwrap(), text.replace("let mut", "var"));
+}
+
+#[test]
 fn a_signature_is_told_where_its_views_come_from() {
     let dir = with(
         "from",
