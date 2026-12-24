@@ -777,6 +777,9 @@ impl Function {
     pub fn pointer(&self) -> Type {
         pointer(self.attrs.narrow)
     }
+    pub fn wrapped(&self, distance: i64) -> i64 {
+        if self.attrs.narrow { distance as i32 as i64 } else { distance }
+    }
     #[inline]
     pub fn ty(&self, v: Value) -> Type {
         self.values[v].ty

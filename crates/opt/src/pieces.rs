@@ -10,6 +10,7 @@ pub const JOIN_CONSTANTS: Pass = Pass { name: "join-constants", run: |b| run(b, 
 
 const DEEPEST: usize = 8;
 const FAR: i64 = 1 << 62;
+const FAR_IN_WORDS: i64 = 1 << 30;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Byte {
@@ -44,6 +45,7 @@ fn run(body: &mut Body, constants: bool) -> Change {
     }
     let cfg = body.cfg();
     let f = &mut body.f;
+    let far = if f.attrs.narrow { FAR_IN_WORDS } else { FAR };
     let mut changed = false;
     for &b in &cfg.rpo {
         if f.blocks[b].insts.iter().filter(|i| stored(f, **i)).nth(1).is_none() {
@@ -54,7 +56,7 @@ fn run(body: &mut Body, constants: bool) -> Change {
         for i in &f.blocks[b].insts {
             let op = &f.insts[*i].op;
             match *op {
-                Inst::Store(value, p, off, ref m) if stored(f, *i) && !special(m) && (-FAR..FAR).contains(&place(f, p, off).at()) => {
+                Inst::Store(value, p, off, ref m) if stored(f, *i) && !special(m) && (-far..far).contains(&place(f, p, off).at()) => {
                     let place = place(f, p, off);
                     let same = run.first().is_none_or(|s| s.place == place.beyond(s.at - place.at()));
                     let (at, bytes) = (place.at(), f.ty(value).bytes());

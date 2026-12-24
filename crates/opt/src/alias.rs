@@ -24,6 +24,7 @@ pub struct Place {
     context: bool,
     noalias: bool,
     fixed: bool,
+    narrow: bool,
     scale: u32,
     root: Root,
     base: Value,
@@ -34,8 +35,12 @@ pub struct Place {
 }
 pub const UNBOUNDED: u64 = u64::MAX;
 
-fn apart(a: i64, an: u64, b: i64, bn: u64) -> bool {
-    if a <= b { b.wrapping_sub(a) as u64 >= an } else { a.wrapping_sub(b) as u64 >= bn }
+const WORDS: u64 = 1 << 32;
+const NEAR: i64 = 1 << 30;
+
+fn apart(narrow: bool, a: i64, an: u64, b: i64, bn: u64) -> bool {
+    let (d, first, second) = if a <= b { (b.wrapping_sub(a) as u64, an, bn) } else { (a.wrapping_sub(b) as u64, bn, an) };
+    if narrow { d % WORDS >= first && WORDS - d % WORDS >= second } else { d >= first }
 }
 
 pub struct Effects {
@@ -119,7 +124,7 @@ impl Overlaps {
         }
         for &l in self.by_base.get(&p.base).map_or(&[][..], |v| v) {
             let q = &self.places[l as usize];
-            if p.index == q.index && p.scale == q.scale && apart(p.at, p.size, q.at, q.size) {
+            if p.index == q.index && p.scale == q.scale && apart(p.narrow, p.at, p.size, q.at, q.size) {
                 put(own, l, false);
             }
         }
@@ -127,7 +132,7 @@ impl Overlaps {
             for &l in self.by_root.get(&p.root).map_or(&[][..], |v| v) {
                 let q = &self.places[l as usize];
                 if p.fixed && q.fixed {
-                    put(own, l, !apart(p.from_root, p.size, q.from_root, q.size));
+                    put(own, l, !apart(p.narrow, p.from_root, p.size, q.from_root, q.size));
                 } else if p.beyond(q) {
                     put(own, l, false);
                 }
@@ -150,19 +155,19 @@ impl Overlaps {
 
 pub fn meet(f: &Function, a: &Place, b: &Place) -> bool {
     if a.same_origin(b) {
-        return !apart(a.at, a.size, b.at, b.size);
+        return !apart(a.narrow, a.at, a.size, b.at, b.size);
     }
     if a.beyond(b) {
         return false;
     }
     if a.fixed && b.fixed && a.root == b.root && a.root != Root::Unknown {
-        return !apart(a.from_root, a.size, b.from_root, b.size);
+        return !apart(a.narrow, a.from_root, a.size, b.from_root, b.size);
     }
     may_meet(f, a, b)
 }
 
 pub fn overlap_for_sure(a: &Place, b: &Place) -> bool {
-    a.same_origin(b) && !apart(a.at, a.size, b.at, b.size)
+    a.same_origin(b) && !apart(false, a.at, a.size, b.at, b.size)
 }
 
 impl Place {
@@ -172,8 +177,8 @@ impl Place {
     pub fn indexed(&self) -> Option<Value> {
         (self.span.is_none() && self.root != Root::Unknown).then_some(self.index).and_then(|v| v.some())
     }
-    pub fn bound(&mut self, base: Option<i64>, least: u64, most: u64, narrow: bool) {
-        let reach = if narrow { 1 << 30 } else { u64::MAX };
+    pub fn bound(&mut self, base: Option<i64>, least: u64, most: u64) {
+        let reach = if self.narrow { NEAR as u64 } else { u64::MAX };
         let end = |k: u64| i64::try_from(k).ok()?.checked_mul(self.scale as i64)?.checked_add(self.at)?.checked_add(base?).filter(|e| e.unsigned_abs() < reach);
         self.span = end(least).zip(end(most).and_then(|e| e.checked_add(i64::try_from(self.size).ok()?)));
     }
@@ -265,7 +270,7 @@ impl<'a> Pointers<'a> {
                     Inst::GlobalAddr(g, o) => p.info[node.first.0 as usize] = Info { root: Root::Global(g), off: Some(o as i64) },
                     Inst::Addr { base, index, disp, .. } => {
                         let b = p.info[base.0 as usize];
-                        p.info[node.first.0 as usize] = Info { root: b.root, off: b.off.filter(|_| index.is_none()).map(|o| o + disp as i64) };
+                        p.info[node.first.0 as usize] = Info { root: b.root, off: b.off.filter(|_| index.is_none()).map(|o| f.wrapped(o + disp as i64)) };
                     }
                     Inst::Select(_, x, y) if f.ty(x).is_ptr() => {
                         let (a, b) = (p.info[x.0 as usize], p.info[y.0 as usize]);
@@ -354,8 +359,9 @@ impl<'a> Pointers<'a> {
             at += disp as i64;
         }
         let from_root = self.offset(ptr);
-        let span = from_root.and_then(|o| o.checked_add(off)).and_then(|o| Some((o, o.checked_add(i64::try_from(size).ok()?)?)));
-        Place { ptr, off, size, alias: mem.alias, frozen, private: self.private(root), apart: mem.has(Mem::APART), context: self.is_context(root), noalias: self.is_noalias(root), fixed: from_root.is_some(), scale, root, base, index, at, from_root: from_root.unwrap_or(0) + off, span }
+        let narrow = f.attrs.narrow;
+        let span = from_root.and_then(|o| o.checked_add(off)).filter(|o| !narrow || (-NEAR..NEAR).contains(o)).and_then(|o| Some((o, o.checked_add(i64::try_from(size).ok()?)?)));
+        Place { ptr, off, size, alias: mem.alias, frozen, private: self.private(root), apart: mem.has(Mem::APART), context: self.is_context(root), noalias: self.is_noalias(root), fixed: from_root.is_some(), narrow, scale, root, base, index, at, from_root: from_root.unwrap_or(0) + off, span }
     }
     pub fn anywhere(&self, f: &Function, ptr: Value) -> Place {
         self.place(f, ptr, i64::MIN / 4, UNBOUNDED / 2, Mem::align(1))
