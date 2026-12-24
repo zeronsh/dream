@@ -4,6 +4,7 @@ use crate::machine::Bits;
 use crate::mir::*;
 use crate::spill::{Frag, MEM, Plan, SELDOM};
 use crate::turns;
+use dream_base::FxHashMap;
 use dream_cpu::Cpu;
 use std::ops::Range;
 
@@ -28,7 +29,10 @@ pub struct Coloring {
 pub const SPLIT: u8 = 0xff;
 const MUCH_HOTTER: f32 = 16.0;
 const RENT: f32 = 0.5;
+const TOUCHES: usize = 4;
 const RARE: f32 = 0.125;
+const ROOM: f32 = 0.1;
+const ROOM_IN_SMALL: f32 = 1.0;
 pub const UNSET: u8 = 0xfe;
 
 impl Coloring {
@@ -108,6 +112,7 @@ struct Colorer<'a, M: Machine> {
     f: &'a MFunc<M>,
     fl: &'a Flow,
     p: &'a Plan,
+    room: f32,
     out: Coloring,
     parent: Vec<u32>,
     lists: Vec<Vec<u32>>,
@@ -174,12 +179,13 @@ const SEARCH: u32 = 4096;
 const MOST_REGS: usize = Bits::BITS as usize;
 type Score = [f32; MOST_REGS];
 
-pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan, cpu: &Cpu) -> Option<Coloring> {
+pub fn color<M: Machine>(f: &MFunc<M>, fl: &Flow, p: &Plan, cpu: &Cpu, small: bool) -> Option<Coloring> {
     let n = p.frags.len();
     let mut c = Colorer {
         f,
         fl,
         p,
+        room: if small { ROOM_IN_SMALL } else { ROOM },
         out: Coloring {
             quiet: if p.avail.inter(f.kept()).is_empty() { None } else { quiet_blocks(f) },
             reg: vec![UNSET; n],
@@ -216,7 +222,7 @@ impl<M: Machine> Colorer<'_, M> {
         let f = self.f;
         let mut aff = vec![];
         for d in f.blocks.iter() {
-            let w = d.freq;
+            let w = d.freq + self.room;
             for i in d.insts.clone() {
                 let ins = &f.insts[i as usize];
                 let nd = ins.ndefs as usize;
@@ -230,7 +236,7 @@ impl<M: Machine> Colorer<'_, M> {
                 for (k, o) in ops.iter().enumerate() {
                     let frag = self.p.op_frag[base + k];
                     if frag != MEM {
-                        self.hot[frag as usize] = w;
+                        self.hot[frag as usize] = d.freq;
                     }
                     if o.con == Con::Fixed {
                         let (point, points) = match (k < nd, o.flags) {
@@ -273,7 +279,7 @@ impl<M: Machine> Colorer<'_, M> {
                 leaving[v.0 as usize] = (b, frag);
             }
             for s in &f.succs[d.succs] {
-                let w = d.freq * s.prob;
+                let w = d.freq * s.prob + self.room;
                 let to = &self.p.entry[s.block.0 as usize];
                 let params = &f.regs[f.blocks[s.block].params];
                 for &(v, t) in to {
@@ -283,7 +289,7 @@ impl<M: Machine> Colorer<'_, M> {
                     };
                     let (at, a) = leaving[src.0 as usize];
                     if at == b {
-                        self.hot[a as usize] = self.hot[a as usize].max(if src == v { 0.0 } else { w });
+                        self.hot[a as usize] = self.hot[a as usize].max(if src == v { 0.0 } else { d.freq * s.prob });
                         aff.push(Affinity { a, b: t, weight: if src == v { w * 1.1 } else { w }, firm: true, open: false });
                     }
                 }
@@ -415,7 +421,7 @@ impl<M: Machine> Colorer<'_, M> {
             }
         }
         for (frags, fixed) in failed {
-            self.split(&frags, &fixed, NO_LOOP);
+            self.spread(&frags, &fixed);
         }
         if !self.stuck.is_empty() {
             self.rank = vec![0; n];
@@ -836,63 +842,80 @@ impl<M: Machine> Colorer<'_, M> {
         fixed.iter().copied().filter(|&k| frags.contains(&self.fixed[k as usize].frag)).collect()
     }
 
-    fn split(&mut self, frags: &[u32], fixed: &[u32], level: u32) {
-        let mut groups: Vec<(u32, Vec<u32>)> = vec![];
-        for &i in frags {
-            let mut l = self.fl.loop_of[self.frag(i).block];
-            while l != level && l != NO_LOOP && self.fl.loops[l as usize].parent != level {
-                l = self.fl.loops[l as usize].parent;
-            }
-            match groups.iter_mut().find(|g| g.0 == l) {
-                Some(g) => g.1.push(i),
-                None => groups.push((l, vec![i])),
-            }
-        }
-        groups.sort_by_key(|g| g.0 == level);
-        for (l, g) in groups {
-            let fx = self.fixed_in(&g, fixed);
-            if self.place(&g, &fx) {
-                continue;
-            }
-            if l != level {
-                self.split(&g, &fx, l);
-                continue;
-            }
-            self.spread(&g, &fx);
-        }
-    }
-
     fn spread(&mut self, frags: &[u32], fixed: &[u32]) {
-        let mut left: Vec<(u32, Bits, Vec<u32>)> = frags
-            .iter()
-            .map(|&i| {
-                let fx = self.fixed_in(&[i], fixed);
-                (i, self.free_mask(&[i], &fx), fx)
-            })
-            .collect();
-        while !left.is_empty() {
+        self.exempt(frags, fixed, true);
+        let free: Vec<Bits> = frags.iter().map(|&i| self.class_mask(i) & !self.busy_for(i, self.frag(i).start, self.frag(i).end)).collect();
+        self.exempt(frags, fixed, false);
+        let place: FxHashMap<u32, u32> = frags.iter().zip(0..).map(|(i, k)| (*i, k)).collect();
+        let mut fixed_of: Vec<(u32, u32)> = fixed.iter().map(|&k| (place[&self.fixed[k as usize].frag], k)).collect();
+        fixed_of.sort_unstable();
+        let mut own: Vec<Score> = vec![];
+        let mut inner: Vec<(u32, u32, f32)> = vec![];
+        for (k, &i) in frags.iter().enumerate() {
+            let mut wishes: Score = [0.0; MOST_REGS];
+            let from = fixed_of.partition_point(|x| x.0 < k as u32);
+            fixed_of[from..].iter().take_while(|x| x.0 == k as u32).map(|x| &self.fixed[x.1 as usize]).for_each(|x| wishes[x.reg as usize] += x.weight);
+            for &(j, w) in self.links.at(i) {
+                match place.get(&j) {
+                    Some(&to) if to > k as u32 => inner.push((k as u32, to, w)),
+                    Some(_) => {}
+                    None if self.out.reg[j as usize] < UNSET => wishes[self.out.reg[j as usize] as usize] += w,
+                    None => {}
+                }
+            }
+            own.push(wishes);
+        }
+        let mut chosen = vec![UNSET; frags.len()];
+        let mut left = free.iter().filter(|m| **m != 0).count();
+        while left > 0 {
             let mut score: Score = [0.0; MOST_REGS];
             let mut any = 0;
-            for (i, free, fx) in &left {
-                any |= free;
-                let own = self.f.blocks[self.frag(*i).block].freq;
-                RegSet(*free).iter().for_each(|r| score[r.0 as usize] += own);
-                self.wishes(&[*i], fx, |r, w| if free >> r & 1 != 0 { score[r as usize] += w });
+            for k in (0..frags.len()).filter(|k| chosen[*k] == UNSET) {
+                any |= free[k];
+                RegSet(free[k]).iter().for_each(|r| score[r.0 as usize] += own[k][r.0 as usize]);
             }
-            if any == 0 {
-                break;
+            for &(a, b, w) in &inner {
+                let (a, b) = (a as usize, b as usize);
+                let of = |k: usize| if chosen[k] == UNSET { free[k] } else { (1 as Bits) << chosen[k] };
+                if chosen[a] == UNSET || chosen[b] == UNSET {
+                    RegSet(of(a) & of(b)).iter().for_each(|r| score[r.0 as usize] += w);
+                }
             }
             let r = self.best(&score, any, None);
-            left.retain(|(i, free, _)| {
-                let take = free >> r.0 & 1 != 0;
-                if take {
-                    self.settle(&[*i], r);
+            for k in 0..frags.len() {
+                if chosen[k] == UNSET && free[k] >> r.0 & 1 != 0 {
+                    chosen[k] = r.0;
+                    left -= 1;
                 }
-                !take
-            });
+            }
         }
-        for (i, _, fx) in left {
-            self.cut(i, &fx);
+        let around = Groups::new(frags.len(), inner.iter().flat_map(|&(a, b, w)| [(a, (b, w)), (b, (a, w))]));
+        for _ in 0..TOUCHES {
+            let mut same = true;
+            for k in (0..frags.len()).filter(|k| free[*k] != 0) {
+                let mut score = own[k];
+                around.at(k as u32).iter().filter(|x| chosen[x.0 as usize] < UNSET).for_each(|x| score[chosen[x.0 as usize] as usize] += x.1);
+                let (mut best, mut most) = (chosen[k], score[chosen[k] as usize]);
+                for r in RegSet(free[k]).iter().filter(|r| !self.f.kept().has(*r) || self.out.used.has(*r)) {
+                    if score[r.0 as usize] > most {
+                        (best, most) = (r.0, score[r.0 as usize]);
+                    }
+                }
+                same &= best == chosen[k];
+                chosen[k] = best;
+            }
+            if same {
+                break;
+            }
+        }
+        for (k, &i) in frags.iter().enumerate() {
+            if chosen[k] < UNSET {
+                self.settle(&[i], Reg(chosen[k]));
+            } else {
+                let from = fixed_of.partition_point(|x| x.0 < k as u32);
+                let fx: Vec<u32> = fixed_of[from..].iter().take_while(|x| x.0 == k as u32).map(|x| x.1).collect();
+                self.cut(i, &fx);
+            }
         }
     }
 

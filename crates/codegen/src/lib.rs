@@ -55,7 +55,7 @@ const SHRINK_LIMIT: u32 = 6;
 
 impl<'a> Ctx<'a> {
     fn of(&self, f: &Function) -> Ctx<'a> {
-        Ctx { cpu: if f.attrs.newer { self.cpu.newer() } else { self.cpu }, scalar_calls: self.scalar_calls || !self.cpu.has_vectors(), ..*self }
+        Ctx { cpu: if f.attrs.newer { self.cpu.newer() } else { self.cpu }, scalar_calls: self.scalar_calls || !self.cpu.has_vectors(), small: self.small || f.attrs.is_small(), ..*self }
     }
     pub fn native() -> Self {
         Ctx::for_target(Target::host())
@@ -140,7 +140,7 @@ where
     let (_, mf, fl, allocation) = best.unwrap_or_else(|| panic!("register allocation of @{} failed: {failure}", m.decls[id].name));
     M::idle().with_borrow_mut(|asm| {
         M::set_target(asm, cx.target);
-        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small || f.attrs.is_small(), asm) }
+        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, asm) }
     })
 }
 
@@ -216,7 +216,7 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
         if (saved, shrink) == first && saved < most && plan.worth_more_registers(f, most - saved) {
             continue;
         }
-        let Some(colors) = color::color(f, fl, &plan, cx.cpu) else { continue };
+        let Some(colors) = color::color(f, fl, &plan, cx.cpu, cx.small) else { continue };
         let a = resolve::resolve(f, live, &mut plan, &colors);
         if cx.check {
             check::check(f, fl, live, &a, avail).map_err(|e| format!("{e}\n{}", dump::dump(f, Some(&a))))?;
