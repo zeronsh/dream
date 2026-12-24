@@ -489,12 +489,17 @@ impl Grow {
     }
 
     fn generator(&mut self, _: usize) -> Function {
-        self.enter(Effects::default(), vec![], 50);
+        let services = (0..self.p.services.len()).filter(|_| self.d.chance(40)).collect();
+        let effects = Effects { alloc: self.d.chance(50), out: self.d.chance(40), services, ..Effects::default() };
+        self.enter(effects, vec![], 50);
         let params = self.params(2, 0, false);
         let item = self.plain_ty();
         self.f.yields = Some(item.clone());
         let body = self.scoped(|g| {
             let mut stmts = vec![];
+            if g.d.chance(30) {
+                stmts.extend(g.defer());
+            }
             for _ in 0..g.d.between(1, 3) {
                 g.stmts(&mut stmts, 1, 2);
                 if g.d.chance(50) {
@@ -591,8 +596,11 @@ impl Grow {
             let f = &self.p.functions[f];
             (f.generics.clone(), f.ret.clone(), f.yields)
         };
-        if yields || !self.allowed(&self.p.functions[f].effects.clone()) {
+        if !self.allowed(&self.p.functions[f].effects.clone()) {
             return;
+        }
+        if yields {
+            return stmts.extend(self.run_through(f));
         }
         let Some(args) = self.instantiate(&generics, vec![None; generics.len()]) else { return };
         let ret = ret.substitute(&args);

@@ -1,3 +1,4 @@
+use super::chain::Flow;
 use super::{Binding, Grow};
 use super::expr::{node, read, std};
 use super::scope::{Bind, Path, State, Step};
@@ -607,23 +608,34 @@ impl Grow {
             }
             _ => {
                 let flow = self.flow(None, d - 1);
-                let uses = Uses::of_chain(&flow.chain);
-                let mut held = uses.named;
-                held.retain(|l| *l < self.f.locals.len());
-                if !uses.changed.is_empty() || Uses::tangled_chain(&flow.chain, None) {
-                    return None;
-                }
-                self.frozen(&held, |g| {
-                    Some(g.looped(None, |g, label| {
-                        g.scoped(|g| {
-                            let pat = g.pattern(&flow.item, &flow.origins, false, 1).0;
-                            let over = if g.d.chance(30) && !Uses::chain_has_temporaries(&flow.chain) { Over::Stepped(flow.chain) } else { Over::Chain(flow.chain) };
-                            Stmt::For { pat, over, body: g.then(n, d - 1), label }
-                        })
-                    }))
-                })
+                self.for_flow(flow, n, d)
             }
         }
+    }
+
+    pub fn run_through(&mut self, f: usize) -> Option<Stmt> {
+        let flow = self.run_of(f)?;
+        let flow = self.flow_from(flow, None, 1);
+        self.f.budget += 10;
+        self.for_flow(flow, 2, 2)
+    }
+
+    fn for_flow(&mut self, flow: Flow, n: usize, d: usize) -> Option<Stmt> {
+        let uses = Uses::of_chain(&flow.chain);
+        let mut held = uses.named;
+        held.retain(|l| *l < self.f.locals.len());
+        if !uses.changed.is_empty() || Uses::tangled_chain(&flow.chain, None) {
+            return None;
+        }
+        self.frozen(&held, |g| {
+            Some(g.looped(None, |g, label| {
+                g.scoped(|g| {
+                    let pat = g.pattern(&flow.item, &flow.origins, false, 1).0;
+                    let over = if g.d.chance(30) && !Uses::chain_has_temporaries(&flow.chain) { Over::Stepped(flow.chain) } else { Over::Chain(flow.chain) };
+                    Stmt::For { pat, over, body: g.then(n, d - 1), label }
+                })
+            }))
+        })
     }
 
     fn scope_stmt(&mut self, d: usize) -> Stmt {
@@ -644,10 +656,10 @@ impl Grow {
     }
 
     pub fn defer(&mut self) -> Option<Stmt> {
-        if self.f.yields.is_some() {
+        if self.f.yields.is_some() && !self.f.effects.out {
             return None;
         }
-        let inside = if self.f.effects.out && self.d.chance(60) {
+        let inside = if self.f.effects.out && (self.f.yields.is_some() || self.d.chance(60)) {
             Stmt::Print(self.calmly(|g| g.pieces(0)))
         } else {
             let places: Vec<_> = self.paths(true, &|t| matches!(t, Ty::Int(_))).into_iter().filter(|p| p.steps.is_empty()).collect();

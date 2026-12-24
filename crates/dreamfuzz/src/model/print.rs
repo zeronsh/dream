@@ -533,6 +533,9 @@ impl Printer<'_> {
             Stmt::For { pat, over: Over::Stepped(c), body, label } => {
                 self.tasks += 1;
                 let name = format!("steps{}", self.tasks);
+                self.out.push('{');
+                self.depth += 1;
+                self.line();
                 let _ = write!(self.out, "var {name} = ");
                 self.chain(c);
                 self.line();
@@ -541,6 +544,9 @@ impl Printer<'_> {
                 self.pat(pat);
                 self.out.push_str(") ");
                 self.block(body);
+                self.depth -= 1;
+                self.line();
+                self.out.push('}');
             }
             Stmt::For { pat, over, body, label } => {
                 self.label(label);

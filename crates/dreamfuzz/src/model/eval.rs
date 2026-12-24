@@ -274,7 +274,8 @@ impl<'p> Eval<'p> {
         {
             result = self.expr(e);
         }
-        if !matches!(result, Err(Ctl::Trap(_) | Ctl::TooLong)) {
+        let last = if matches!(result, Err(Ctl::Stopped)) { self.stopped.as_ref() } else { result.as_ref().err() };
+        if !matches!(last, Some(Ctl::Trap(_) | Ctl::TooLong)) {
             for e in defers.into_iter().rev() {
                 self.expr(e)?;
             }
@@ -410,7 +411,9 @@ impl<'p> Eval<'p> {
             }
             Stmt::Yield(e) => {
                 let v = self.expr(e)?;
+                let home = self.frame;
                 if let Err(e) = sink(self, v) {
+                    self.frame = home;
                     self.stopped = Some(e);
                     return Err(Ctl::Stopped);
                 }
