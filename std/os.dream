@@ -2170,6 +2170,24 @@ fn remove_name(folder: i32, name: usize, flags: u32) -> bool
     ignoring_missing(done)?
 }
 
+fn folder_above(fd: i32) -> i32
+    fails IoError
+{
+    let up = [b'.', b'.', 0]
+    check(sys.open_folder_inside(fd as usize, slice_ptr(up).address()))? as i32
+}
+
+fn empty_folder(fd: i32, path: [u8], block: usize)
+    needs Alloc
+    fails IoError
+{
+    var removal = Removal { levels: [Level { fd }] }
+    let done = try removal.run(block)
+    if done is Err(e) { removal.blame(path, e) }
+    removal.close()
+    done?
+}
+
 impl Removal {
     fn top(self) -> usize { self.levels.len - 1 }
     fn descend(mut self, name: usize, place: usize) -> bool
@@ -2215,20 +2233,20 @@ impl Removal {
         }
     }
     fn return_above(mut self) -> usize
+        needs Alloc
         fails IoError
     {
         let top = self.top()
         let (fd, name) = (self.levels[top].fd, self.levels[top].name)
         if self.levels[top - 1].id is Some(id) {
-            let up = [b'.', b'.', 0]
-            let above = check(sys.open_folder_inside(fd as usize, slice_ptr(up).address()))? as i32
+            let above = folder_above(fd)?
             self.levels[top - 1].fd = above
             self.levels[top - 1].id = None
             if folder_behind(above)? != id { fail Busy }
         }
         sys.close(fd as usize)
-        self.levels.pop()
-        slice_ptr(self.levels[top - 1].folders).address() + name
+        if self.levels.pop() is Some(left) { left.folders.free() }
+        name
     }
     fn run(mut self, block: usize)
         needs Alloc
@@ -2249,11 +2267,12 @@ impl Removal {
                 continue
             }
             if top == 0 { return }
-            let name = self.return_above()?
+            let place = self.return_above()?
+            let name = slice_ptr(self.levels[top - 1].folders).address() + place
             if !remove_name(self.levels[top - 1].fd, name, A_FOLDER)? {
                 self.refilled += 1
                 if self.refilled > MOST_REFILLED { fail NotEmpty }
-                self.levels[top - 1].next = name - slice_ptr(self.levels[top - 1].folders).address()
+                self.levels[top - 1].next = place
             }
         }
     }
@@ -2263,8 +2282,9 @@ impl Removal {
         defer whole.free()
         for i in 1..self.levels.len {
             whole.push(b'/')
-            let names = slice_ptr(self.levels[i - 1].folders).address()
-            whole.extend(c_bytes(names + self.levels[i].name))
+            let names = self.levels[i - 1].folders[self.levels[i].name..]
+            let end = names.find_bytes([0]) else { names.len }
+            whole.extend(names[..end])
         }
         blame(whole, error)
     }
@@ -2288,11 +2308,7 @@ fn remove_tree(path: [u8])
             run_on(Request { code: REMOVE, fd: HERE, at: whole.address() })?
             return
         }
-        var removal = Removal { levels: [Level { fd: fd as i32 }] }
-        let done = try removal.run(block.start().address())
-        if done is Err(e) { removal.blame(path, e) }
-        removal.close()
-        done?
+        empty_folder(fd as i32, path, block.start().address())?
         match try run_on(Request {
             code: REMOVE,
             fd: HERE,
@@ -3375,6 +3391,18 @@ test "lines are the same whatever pieces they come in" {
             expect from.read_line()? is None && from.read_line()? is None
         }
     }
+}
+
+test "what removes folders leaves nothing in the heap" {
+    provide Fs = OsFs {}
+    provide Alloc = Heap {}
+    let root = place_for_test("std-removed")
+    Fs.create_dir(root)?
+    for f in ["a", "a/b", "a/b/c", "d"] { Fs.create_dir("{root}/{f}")? }
+    for f in ["a/1", "a/b/2", "a/b/c/3"] { Fs.save("{root}/{f}", b"")? }
+    Fs.remove_all(root)?
+    expect try Fs.list(root) is Err(NotFound)
+    if Fs.is_dir("/proc/self/task") { expect try Fs.remove_all("/proc/self/task") is Err(_) }
 }
 
 test "a walk is in the order of the paths, and a listing in the order of the names" {
