@@ -24,6 +24,8 @@ WINDOWS = os.name == "nt" or os.environ.get("DREAM_FUZZ_TARGET") == "x86_64-wind
 ON_WINDOWS = os.name == "nt"
 WITH_CL = ON_WINDOWS and not os.environ.get("DREAM_FUZZ_GCC")
 COMPILERS = ["cl"] if WITH_CL else ["x86_64-w64-mingw32-gcc", "clang --target=x86_64-w64-mingw32"] if WINDOWS else ["clang"] if APPLE else [f"{OTHER}-linux-gnu-gcc", f"clang --target={OTHER}-linux-gnu"] if FOR_OTHER else ["gcc", "clang"]
+if LINUX_ON_ARM:
+    COMPILERS[1] += " -fno-global-isel"
 MEMBERS_OF_CL = {"v4f32": ("__m128", "m128_f32"), "v2f64": ("__m128d", "m128d_f64"), "v4i32": ("__m128i", "m128i_i32"), "v16u8": ("__m128i", "m128i_u8"), "v8f32": ("__m256", "m256_f32"), "v4i64": ("__m256i", "m256i_i64")}
 INTS = {"i8": ("int8_t", 8, True), "i16": ("int16_t", 16, True), "i32": ("int32_t", 32, True), "i64": ("int64_t", 64, True), "isize": ("ptrdiff_t", 64, True), "u8": ("uint8_t", 8, False), "u16": ("uint16_t", 16, False), "u32": ("uint32_t", 32, False), "u64": ("uint64_t", 64, False), "usize": ("size_t", 64, False)}
 SAVED = ["rbx", "rbp", "r12", "r13", "r14", "r15"]
