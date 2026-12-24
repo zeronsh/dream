@@ -1,0 +1,18 @@
+service Numbers {
+    fn all() -> Iter<i64>
+}
+
+struct Three { from: i64 }
+
+impl Numbers for Three {
+    fn all(self) -> Iter<i64> { for i in 0..3 { yield self.from + i } }
+}
+
+fn main()
+    needs Out
+{
+    provide Numbers = Three { from: 4 }
+    for n in Numbers.all().map(|n| n + 1) { Out.println("{n}") }
+    var kept = Numbers.all().map(|n| n + 1)
+    Out.println("{kept.next():?}")
+}

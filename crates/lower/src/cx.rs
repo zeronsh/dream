@@ -524,7 +524,7 @@ impl<'a> Cx<'a> {
         self.t.machines.lock().unwrap().entry(ty).or_insert_with(|| Arc::new(m)).clone()
     }
     pub fn lacks_handlers(&self, d: DefId, args: Tys) -> bool {
-        args.len() < self.generic_count(d) + self.needs(d, args).len()
+        args.len() < self.generic_count(d) + self.needs(d, args).len() || self.p.sig(d).generator.is_none()
     }
     pub fn known_machine(&self, ty: Ty) -> Option<Arc<crate::machine::Machine>> {
         let m = self.t.machines.lock().unwrap().get(&ty).cloned()?;
@@ -564,7 +564,7 @@ impl<'a> Cx<'a> {
         self.sources.loc(span.lo).map_or(String::new(), |l| format!("{}:{}", self.sources.path_in_program(l.file), l.line))
     }
     pub fn item_type(&self, d: DefId, args: Tys) -> Ty {
-        self.mono(self.p.sig(d).generator.unwrap(), args)
+        self.mono(self.p.sig(d).generator.unwrap_or_else(|| self.p.opaque[&d].item), args)
     }
     pub fn next_result(&self, d: DefId, args: Tys) -> Ty {
         self.option_of(self.item_type(d, args))
