@@ -102,6 +102,13 @@ fn ir_programs() {
 }
 
 #[test]
+fn every_program_to_run_says_what_it_prints() {
+    let has_main = |p: &PathBuf| std::fs::read_to_string(p).unwrap().lines().any(|l| l.starts_with("fn main("));
+    let silent: Vec<PathBuf> = ["tests/run", "tests/programs", "tests/guide"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(|p| !p.with_extension("expect").exists() && has_main(p)).collect();
+    assert!(silent.is_empty(), "without an .expect these never run: {silent:?}");
+}
+
+#[test]
 fn programs() {
     let all = [cases("tests/run", "dream", true), cases("tests/programs", "dream", true), cases("tests/guide", "dream", true), cases("examples", "dream", true)].concat();
     summarize("programs", &all, |path| runs_in_every_mode(path, &["build"], &["--debug", "--release", "--release --cpu=native", "--small"]));
