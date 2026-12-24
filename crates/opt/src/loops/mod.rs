@@ -19,6 +19,7 @@ pub mod shares;
 pub mod small;
 pub mod unroll;
 pub mod unswitch;
+pub mod ways;
 
 use crate::pm::{Body, Change, Pass};
 use dream_base::FxHashSet;
@@ -163,6 +164,12 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
         if !unroll::full(f, k, &done) {
             break;
         }
+        c = true;
+        canon::run(f, k);
+        licm::run(f, k, m);
+    }
+    c |= canon::simplify(f, k);
+    if ways::run(f, k, &done) {
         c = true;
         canon::run(f, k);
         licm::run(f, k, m);

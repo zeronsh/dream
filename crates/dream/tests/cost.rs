@@ -16,7 +16,7 @@ const SIZES: [(&str, &str, &str, u64); 24] = [
     ("tests/run/hello", LINUX, "--small", 5_100),
     ("bench/programs/binary_trees", LINUX, "-O", 16_700),
     ("bench/programs/matmul", LINUX, "-O", 25_000),
-    ("bench/programs/sort_ints", LINUX, "-O", 45_700),
+    ("bench/programs/sort_ints", LINUX, "-O", 47_900),
     ("bench/programs/sort_ints", LINUX, "--small", 13_500),
     ("bench/programs/word_count", LINUX, "-O", 49_100),
     ("bench/programs/word_count", LINUX, "--small", 25_100),
