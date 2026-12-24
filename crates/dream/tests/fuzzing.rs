@@ -155,7 +155,7 @@ fn a_program_for_windows_starts_itself_again_for_its_cases() {
 #[test]
 fn a_run_of_a_simulated_world_that_a_signal_ends_says_so() {
     let dir = place("ended", "fine.dream");
-    for (signal, wanted) in [(14, "seed 0 took longer than 30 seconds"), (9, "seed 0 was ended by signal 9")] {
+    for (signal, wanted) in [(14, "seed 0 took longer than 30 seconds"), (27, "seed 0 took longer than 30 seconds"), (9, "seed 0 was ended by signal 9")] {
         let text = format!("@trusted\n\nuse std.sim\nuse std.sys\n\ntest \"a\" {{\n    sim.each_seed(1, |_| {{ sys.linux(62, sys.linux(39, 0, 0, 0, 0, 0, 0) as usize, {signal}, 0, 0, 0, 0) }})\n}}\n");
         std::fs::write(dir.join("ended.dream"), text).unwrap();
         let (said, passed) = ran(&dir, &["test", "ended.dream"]);

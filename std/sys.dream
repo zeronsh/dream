@@ -760,7 +760,7 @@ const OF_THE_PROCESSOR: usize = 2
 
 fn set_timer(kind: usize, seconds: usize) {
     let limit = [0usize, 0, seconds, 0]
-    if on_freebsd() {
+    if on_bsd() {
         c_call("setitimer", kind, slice_ptr(limit).address(), 0, 0, 0, 0)
     } else {
         linux(38, kind, slice_ptr(limit).address(), 0, 0, 0, 0)
@@ -770,15 +770,11 @@ fn set_timer(kind: usize, seconds: usize) {
 pub fn alarm(seconds: usize) {
     if on_wasm() { return }
     if on_windows() { return windows.alarm(seconds) }
-    if on_macos() {
-        c_call("alarm", seconds, 0, 0, 0, 0, 0)
-        return
-    }
     set_timer(OF_THE_CLOCK, seconds)
 }
 
 pub fn limit_work(seconds: usize, asleep: usize) {
-    if on_wasm() || on_windows() || on_macos() { return alarm(seconds) }
+    if on_wasm() || on_windows() { return alarm(seconds) }
     set_timer(OF_THE_PROCESSOR, seconds)
     alarm(asleep)
 }

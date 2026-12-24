@@ -24,11 +24,13 @@ const TEST_FAILED: u8 = 3
 const MOST_WORKERS: usize = 16
 const LONGEST_RUN: usize = 30
 const LONGEST_CALM_RUN: usize = 1
+const WAITING_FOR_EACH_SECOND_OF_WORK: usize = 4
 const RUNS_OF_A_WORKER: usize = 100
 const WANTS_MORE: i32 = 9
 const ANY_CHILD: usize = usize.MAX
 const INTERRUPTED: isize = -4
 const SIGNAL_OF_ALARM: i32 = 14
+const SIGNAL_OF_WORK: i32 = 27
 const NONE: usize = usize.MAX
 
 @sealed
@@ -345,7 +347,7 @@ fn work<E>(board: ptr<Board>, worker: usize, job: Job, body: fn(World) fails E) 
     begin_child(board, worker)
     if job.until != 0 { wander(board, worker, job.until, body) }
     if job.count != 0 { look_for_bad(board, worker, job.count, body) }
-    sys.alarm(job.limit)
+    limit_run(job.limit)
     attempt(board, worker, job.run, body)
     exit(if board.peek().status[worker] == TEST_FAILED { 1 } else { 0 })
 }
@@ -369,7 +371,7 @@ fn wander<E>(board: ptr<Board>, worker: usize, until: u64, body: fn(World) fails
         let count = steps_to(archive, from, random.next() >> 34, steps, seen)
         addr_of(board.place().counts[worker]).store(count)
         atomic_add(addr_of(board.place().next), 1usize)
-        sys.alarm(LONGEST_RUN)
+        limit_run(LONGEST_RUN)
         watch_states(seen)
         attempt(board, worker, Run { count }, body)
         watch_states(0)
@@ -385,7 +387,7 @@ fn look_for_bad<E>(board: ptr<Board>, worker: usize, count: usize, body: fn(Worl
         let i = atomic_add(addr_of(board.place().next), 1usize)
         if i >= count || i > atomic_load(addr_of(board.place().first_bad)) { exit(0) }
         atomic_store(addr_of(board.place().running[worker]), i)
-        sys.alarm(LONGEST_RUN)
+        limit_run(LONGEST_RUN)
         put_seed(board, worker, i)
         attempt(board, worker, Run {}, body)
         atomic_store(addr_of(board.place().running[worker]), NONE)
@@ -420,8 +422,14 @@ fn wait_for_any(children: [isize]) -> (isize, i32) {
     (child, code)
 }
 
+fn limit_run(seconds: usize) {
+    sys.limit_work(seconds, seconds *% WAITING_FOR_EACH_SECOND_OF_WORK)
+}
+
+fn took_too_long(signal: i32) -> bool { signal == SIGNAL_OF_ALARM || signal == SIGNAL_OF_WORK }
+
 fn tell_how_it_ended(seed: usize, signal: i32) {
-    if signal == SIGNAL_OF_ALARM {
+    if took_too_long(signal) {
         write_err("seed {seed} took longer than {LONGEST_RUN} seconds\n")
     } else if signal != 0 {
         write_err("seed {seed} was ended by signal {signal}\n")
@@ -447,7 +455,7 @@ fn is_bad<E>(board: ptr<Board>, run: Run, quietly: bool, body: fn(World) fails E
     )
     if child < 0 { return false }
     let code = wait_for(child)
-    if code & 127 == SIGNAL_OF_ALARM {
+    if took_too_long(code & 127) {
         if quietly { return false }
         write_err("the run took longer than {LONGEST_RUN} seconds\n")
     }

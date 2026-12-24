@@ -371,7 +371,6 @@ outside std.sys: a call of Linux
 outside std.sys: accept
 outside std.sys: accept4
 outside std.sys: access
-outside std.sys: alarm
 outside std.sys: asm cache_lines_on_arm d795f1b1
 outside std.sys: asm renew_on_arm 7b0f54e3
 outside std.sys: bind
