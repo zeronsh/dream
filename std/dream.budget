@@ -68,4 +68,4 @@ std.wasi 51
 std.wasm 78
 std.watch 23
 std.win32 6
-std.windows 544
+std.windows 542
