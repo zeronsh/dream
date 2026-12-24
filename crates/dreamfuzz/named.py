@@ -88,6 +88,10 @@ fn pushes(move s: String, n: usize) -> usize
 
 fn yes(b: bool) -> bool { b }
 
+fn hand<T>(move t: T, f: fn(move T) -> usize) -> usize { f(move t) }
+
+fn hand_once<T>(move t: T, f: once fn(move T) -> usize) -> usize { f(move t) }
+
 fn late(move s: String, n: usize) -> usize
     needs Alloc
 {
@@ -116,6 +120,12 @@ BINDERS = {
     "tuple": "let (s, t) = (text(n), text(n + 3))\ntotal += t.len\n{use}",
     "param": "total += inner(text(n), n)",
     "popped": "var all: Vec<String> = [text(n), text(n + 1), text(n + 2)]\nwhile all.pop() is Some(s) {{\n{use}\n}}",
+    "closure": "total += hand((text(n), text(n + 3)), |(s, t)| {{\nvar total = t.len\n{use}\ntotal\n}})",
+    "closure_rest": "total += hand((text(n), text(n + 3)), |(s, _)| {{\nvar total = 1usize\n{use}\ntotal\n}})",
+    "closure_once": "total += hand_once((text(n + 3), text(n)), |(_, s)| {{\nvar total = 1usize\n{use}\ntotal\n}})",
+    "closure_field": "total += hand(pair(n), |Pair {{ name: s, .. }}| {{\nvar total = 1usize\n{use}\ntotal\n}})",
+    "closure_whole": "total += hand(text(n), |s| {{\nvar total = 1usize\n{use}\ntotal\n}})",
+    "mapped": "let all: Vec<(String, String)> = [(text(n), text(n + 1)), (text(n + 2), text(n + 3))]\nfor k in all.into_iter().map(|(s, _)| {{\nvar total = 1usize\n{use}\ntotal\n}}) {{ total += k }}",
     "checked": "let s = try checked(n) else {{ return total }}\n{use}",
 }
 
