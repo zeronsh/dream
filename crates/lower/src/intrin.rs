@@ -1142,7 +1142,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         };
         let span = self.cx.sources.called(self.body().exprs[args[0]].span);
-        let Some(card) = self.cx.card(def, stage.as_str(), group as u32, span) else {
+        let Some(card) = self.cx.card(self.frames[self.fr].def, def, stage.as_str(), group as u32, span) else {
             self.b.trap(TrapCode::Unreachable);
             return self.dead_place(l);
         };
@@ -1165,7 +1165,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let span = self.cx.sources.called(self.body().exprs[args[0]].span);
         let mut fits = None;
-        if let Some(card) = self.cx.card(def, stage.as_str(), group as u32, span)
+        if let Some(card) = self.cx.card(self.frames[self.fr].def, def, stage.as_str(), group as u32, span)
             && card.early.is_some()
         {
             let (f, _) = self.cx.inst(InstKey { def, part: Part::Early, args: &[] });

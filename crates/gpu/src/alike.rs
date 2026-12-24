@@ -3,6 +3,8 @@ use dream_base::{FxHashSet, IndexVec};
 use dream_ir::cfg::{Cfg, Loop, Loops};
 use dream_ir::{Block, Function, Inst, InstId, Term, Value};
 
+const MOST_ASKED: usize = 2;
+
 #[derive(Default)]
 pub struct Alike {
     pub told_apart: FxHashSet<Value>,
@@ -31,7 +33,7 @@ pub fn alike(s: &Shader) -> Alike {
         }
         let ends: Vec<Value> = l.blocks.iter().filter_map(|b| ends(f, l, *b)).collect();
         let is_deep = l.parent.is_some();
-        if !ends.iter().any(|c| differs[*c]) && (is_deep && l.blocks.iter().any(|b| is_changed_by_all(s, &differs, l, *b)) || is_left_with_two(f, &differs, l)) {
+        if !ends.iter().any(|c| differs[*c]) && (is_deep && l.blocks.iter().any(|b| is_changed_by_all(s, &differs, l, *b)) || is_left_with_two(f, &differs, l) || chooses_for_all(f, &differs, l)) {
             out.told_apart.extend(ends);
         }
     }
@@ -114,4 +116,10 @@ fn is_left_with_two(f: &Function, differs: &IndexVec<Value, bool>, l: &Loop) -> 
         f.term_operands(&f.blocks[b].term, &mut look);
     }
     kept.len() > 1
+}
+
+fn chooses_for_all(f: &Function, differs: &IndexVec<Value, bool>, l: &Loop) -> bool {
+    let meets = |b: &&Block| **b != l.header && f.blocks[**b].params.iter().any(|v| !differs[*v]);
+    let asks = l.blocks.iter().filter(|b| matches!(f.blocks[**b].term, Term::Br { cond, .. } if ends(f, l, **b).is_none() && !differs[cond])).count();
+    asks >= MOST_ASKED && l.blocks.iter().any(|b| meets(&b))
 }

@@ -111,7 +111,7 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
     if cx.opts.target.is_bare() {
         module.image = consts::image_shape(&cx);
     }
-    let kept = (!cx.opts.target.os.is_ios() && !cx.opts.target.is_bare() && cx.cards.lock().unwrap().is_empty()).then(|| Kept::new(cx, numbering, warnings));
+    let kept = (!cx.opts.target.os.is_ios() && !cx.opts.target.is_bare()).then(|| Kept::new(cx, numbering, warnings));
     (module, kept, told)
 }
 
@@ -212,7 +212,7 @@ pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target, tells_le
     let errors = std::mem::take(&mut *cx.diags.lock().unwrap());
     let has_errors = !errors.is_empty();
     let diags = in_order(errors.into_iter().chain(warnings.iter().map(|w| w.1.clone())).collect());
-    let kept = (!has_errors && !target.os.is_ios() && cx.cards.lock().unwrap().is_empty()).then(|| Checked::new(cx, bodies, Known { roots, of_constants, warnings }));
+    let kept = (!has_errors && !target.os.is_ios()).then(|| Checked::new(cx, bodies, Known { roots, of_constants, warnings }));
     (diags, kept)
 }
 

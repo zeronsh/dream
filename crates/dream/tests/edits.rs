@@ -2459,3 +2459,97 @@ fn work_on_a_workspace_after_edits_equals_clean_work() {
     println!("{} accepted, {quick:.2} took over the last state where there was one", accepted.into_inner());
     assert!(quick > 0.15, "{quick}");
 }
+
+const WITH_SHADERS: &str = "use std.shader
+use std.shader.{At, Corner, Placed}
+
+const STEP: u32 = 3
+
+struct Seen { shade: f32 }
+
+fn changed(x: u32) -> u32 { x *% STEP }
+
+fn shade(x: f32) -> f32 { (x * 0.5).min(1.0) }
+
+fn third(x: u32) -> u32 {
+    if x == 7 { panic(\"seven is refused\") }
+    x / (x -% 1)
+}
+
+@shader.kernel(64)
+fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) +% by }
+
+@shader.kernel(64)
+fn divided(at: At, mut values: [u32]) { values[at.index] = third(values[at.index]) }
+
+@shader.vertex
+fn corners(corner: Corner, wide: f32) -> Placed<Seen> {
+    let x = if corner.vertex == 1 { wide } else { -1.0 }
+    Placed { at: [x, 0.0, 0.0, 1.0], seen: Seen { shade: shade(x) } }
+}
+
+@shader.fragment
+fn colored(seen: Seen) -> [f32; 4] { [shade(seen.shade), 0.0, 0.0, 1.0] }
+
+fn told(of: shader.Shader) -> u32 {
+    var sum = of.code.len as u32
+    for byte in of.code { sum = sum *% 31 +% byte as u32 }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    for of in [altered.code(), divided.code(), corners.code(), colored.code()] { Out.println(\"{told(of)} {of.troubles}\") }
+}
+";
+
+#[test]
+fn programs_with_shaders_are_rebuilt_as_clean_ones() {
+    let steps: [(&str, &str, bool); 9] = [
+        ("STEP: u32 = 3", "STEP: u32 = 5", false),
+        ("x *% STEP", "x *% STEP +% 1", true),
+        ("x * 0.5", "x * 0.25", true),
+        ("x == 7", "x == 8", true),
+        ("fn third(", "// one line more\n\nfn third(", true),
+        ("fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) +% by }", "fn altered(at: At, mut values: [u32], by: u32) { values[at.index] = changed(values[at.index]) -% by }", true),
+        ("@shader.kernel(64)\nfn divided", "@shader.kernel(32)\nfn divided", false),
+        ("struct Seen { shade: f32 }", "struct Seen { shade: f32, other: f32 = 1.0 }", false),
+        ("var sum = of", "var sum = 1 + of", true),
+    ];
+    let root = fresh("edits-shaders");
+    dream_base::par::par_map(MODES.len(), 1, |k| {
+        let (how, dir) = (MODES[k], root.join(k.to_string()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut text = WITH_SHADERS.to_owned();
+        let mut all = vec![(text.clone(), false)];
+        for (from, to, is_quick) in steps {
+            assert_eq!(text.matches(from).count(), 1, "{from}");
+            text = text.replace(from, to);
+            all.push((text.clone(), is_quick));
+        }
+        all.push((WITH_SHADERS.to_owned(), false));
+        for (text, is_quick) in all {
+            save(&dir, &vec![("main.dream".into(), text.clone())]);
+            let mut compiler = command(&COMPILER, &dir, &[]);
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build_with(compiler, &dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?} of {text}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            assert!(reused.quick || !is_quick, "{how:?} of {text}\nwas built anew");
+            wait_for_new_states(&dir);
+        }
+    });
+    remove(&root);
+}
+
+#[test]
+fn builds_after_edits_of_programs_with_shaders_equal_clean_builds() {
+    let programs = |i: usize| match i % 3 {
+        0 => vec![("main.dream".into(), WITH_SHADERS.to_owned())],
+        1 => alone(&repository().join("tests/run/shader_troubles.dream")),
+        _ => alone(&repository().join("tests/run/groups_of_a_kernel.dream")),
+    };
+    campaign("edits-shaders-corpus", 18, 8, &MODES, in_a_file(edit), programs);
+    campaign("edits-shaders-items", 12, 8, &ITEM_MODES, edit_items, programs);
+}

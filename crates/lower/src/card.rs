@@ -6,6 +6,7 @@ use dream_base::{Diag, Span, Symbol};
 use dream_gpu::{Access, Code, Input, Interface, Output, Ready, Refusal, Stage, Target, Tongue, Vulkan};
 use dream_ir::{Builder, Callee, CastOp, Cc, FuncAttrs, FuncId, Function, Inst, Module, Param, Sig, TrapCode, Type, Value};
 use dream_obj::{Arch, Os};
+use dream_thir::reads::{Read, Reads, What, note, replay, tracked};
 use dream_thir::{DefId, Ty, TyKind};
 use std::sync::Arc;
 
@@ -20,6 +21,7 @@ pub struct Card {
     pub otherwise: Option<(u32, Made)>,
     pub troubles: String,
     pub early: Option<Function>,
+    pub reads: Reads,
 }
 
 const DONE_EARLY: usize = 4;
@@ -98,13 +100,36 @@ fn seats(all: &[Leaf]) -> Vec<(u32, u8)> {
 }
 
 impl<'a> Cx<'a> {
-    pub(crate) fn card(&self, glue: DefId, stage: &str, group: u32, span: Span) -> Option<Arc<Card>> {
+    pub(crate) fn card(&self, asks: DefId, glue: DefId, stage: &str, group: u32, span: Span) -> Option<Arc<Card>> {
         let known = self.cards.lock().unwrap().get(&glue).cloned();
         if let Some(known) = known {
+            known.iter().for_each(|c| replay(&c.reads));
             return known;
         }
-        let made = self.make_card(glue, stage, group, span).map(Arc::new);
+        let (made, reads) = tracked(|| {
+            self.p.changeable.note(asks);
+            self.make_card(glue, stage, group, span)
+        });
+        let made = made.map(|c| Arc::new(Card { reads, ..c }));
         self.cards.lock().unwrap().entry(glue).or_insert(made).clone()
+    }
+
+    fn note_all(&self, bodies: &crate::Lowered) {
+        for read in bodies.iter().flat_map(|b| &b.1.reads[..]) {
+            if let What::Summary(d) = read.what()
+                && *read != Read::tests()
+            {
+                self.p.changeable.note(d);
+            }
+            note(*read);
+        }
+        for id in 0..self.inst_count() {
+            let inst = self.inst_of(FuncId(id as u32));
+            replay(&inst.reads);
+            if inst.key.def.is_some() {
+                self.p.changeable.note(inst.key.def);
+            }
+        }
     }
 
     fn make_card(&self, glue: DefId, stage: &str, group: u32, span: Span) -> Option<Card> {
@@ -123,6 +148,7 @@ impl<'a> Cx<'a> {
         let child = Cx::new(self.p, self.bodies, self.sources, opts);
         let (root, _) = child.inst(InstKey { def: glue, part: Part::Fn, args: &[] });
         let bodies = crate::run_queue(&child);
+        child.note_all(&bodies);
         let found = std::mem::take(&mut *child.diags.lock().unwrap());
         if !found.is_empty() {
             self.diags.lock().unwrap().extend(found);
@@ -323,7 +349,7 @@ impl<'a> Cx<'a> {
                 if place.is_empty() { what } else { format!("{place}: {what}") }
             })
             .collect();
-        Ok(Card { made, otherwise, troubles: troubles.join("\n"), early })
+        Ok(Card { made, otherwise, troubles: troubles.join("\n"), early, reads: Reads::default() })
     }
 
     #[allow(clippy::too_many_arguments)]

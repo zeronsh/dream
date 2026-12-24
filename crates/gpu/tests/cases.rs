@@ -606,3 +606,57 @@ b0:
         }
     }
 }
+
+#[test]
+fn a_loop_that_is_the_same_for_all_runs_keeps_each_of_three_choices() {
+    agrees(
+        "func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i32 0
+  v2 = iconst.i32 1
+  v3 = iconst.i32 3
+  v4 = iconst.i32 5
+  v5 = iconst.i32 31
+  v6 = iconst.i32 15
+  v24 = iconst.i32 4
+  v26 = iconst.i32 7
+  jump b1(v1, v1)
+b1(v7: i32, v8: i32):
+  v9 = zext.i64 v7
+  v10 = addr v0 + v9 * 4 + 0
+  v11 = load.i32 v10 + 0 align 4
+  v28 = lshr v11, v24
+  v12 = and v28, v26
+  v13 = cmp.eq v12, v1
+  br v13, b5, b2
+b2:
+  v14 = cmp.eq v12, v2
+  br v14, b6, b3
+b3:
+  v15 = cmp.eq v12, v3
+  br v15, b5, b9
+b9:
+  v25 = cmp.eq v12, v24
+  br v25, b6, b4
+b4:
+  v16 = load.i32 v10 + 64 align 4
+  jump b7(v16)
+b5:
+  v27 = load.i32 v10 + 100 align 4
+  jump b7(v27)
+b6:
+  v17 = load.i32 v10 + 128 align 4
+  jump b7(v17)
+b7(v18: i32):
+  v19 = mul v8, v5
+  v20 = add v19, v18
+  v21 = add v7, v2
+  v22 = cmp.ult v21, v6
+  br v22, b1(v21, v20), b8
+b8:
+  v23 = zext.i64 v20
+  ret v23
+}
+",
+    );
+}

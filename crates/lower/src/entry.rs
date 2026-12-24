@@ -11,7 +11,7 @@ use crate::told::apart;
 use dream_base::{FxHashMap, IndexVec};
 use dream_ir::{BlockOp, FuncDecl, FuncId, Function, Mem, Sig, Sym, Type};
 use dream_obj::{AT_LOAD, AT_UNLOAD, Form, Os, OwnPlace, WORDS_OF_LIBC_ON_FREEBSD};
-use dream_thir::reads::{Reads, separately};
+use dream_thir::reads::{Reads, replay, separately};
 use dream_thir::*;
 
 pub struct Compiled {
@@ -73,7 +73,9 @@ fn translate(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
         return Compiled { f: op.function(), sigs: vec![], uses: vec![], reads: Reads::default(), record: None, warnings: vec![] };
     }
     if key.part == Part::Early {
-        let f = cx.cards.lock().unwrap().get(&key.def).and_then(|c| c.as_ref()?.early.clone()).unwrap();
+        let card = cx.cards.lock().unwrap().get(&key.def).cloned().flatten().unwrap();
+        replay(&card.reads);
+        let f = card.early.clone().unwrap();
         return Compiled { f, sigs: vec![], uses: vec![], reads: Reads::default(), record: None };
     }
     let iterator = || Ty::new(TyKind::Opaque(key.def, key.args));

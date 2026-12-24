@@ -4,6 +4,7 @@ use dream_base::{FxHashMap, FxHashSet, Span};
 use dream_ir::cfg::Cfg;
 use dream_opt::loops::edit::Emit;
 use dream_ir::{BinOp, Builder, Callee, CastOp, Cc, Def, FuncAttrs, FuncId, Function, Inst, InstId, Mem, Module, Param, Sig, Term, Type, Value, visit_direct};
+use std::cmp::Ordering;
 
 const LEAST_SAVED: usize = 2;
 
@@ -96,13 +97,33 @@ fn tidy(m: &mut Module) {
     m.bodies[FuncId(0)].as_mut().unwrap().compact();
 }
 
+fn turned_around(f: &mut Function, k: usize) {
+    let is_store = |i: &InstId| matches!(f.insts[*i].op, Inst::Store(..));
+    let at = f.blocks[Function::ENTRY].insts.iter().enumerate().filter(|(_, i)| is_store(i)).nth(k).unwrap().0;
+    let store = f.blocks[Function::ENTRY].insts[at];
+    let Inst::Store(x, p, off, m) = f.insts[store].op else { unreachable!() };
+    let mut e = Emit::new(f, Span::NONE);
+    let one = e.ins(Inst::Iconst(Type::I32, 1));
+    let other = e.ins(Inst::Bin(BinOp::Xor, x, one));
+    let first = e.out;
+    f.insts[store].op = Inst::Store(other, p, off, m);
+    f.blocks[Function::ENTRY].insts.splice(at..at, first);
+}
+
 impl Ready {
     pub fn done_early(&mut self, given: usize, at: u32, room: usize, narrow: bool) -> Option<Early> {
-        let (f, now) = done_early(self.module.bodies[FuncId(0)].as_mut().unwrap(), given, at, room, narrow)?;
+        let (mut f, now) = done_early(self.module.bodies[FuncId(0)].as_mut().unwrap(), given, at, room, narrow)?;
         let otherwise = now.iter().enumerate().find_map(|(k, v)| {
             let [yes, no] = [true, false].map(|is| self.answered(*v, is));
             let (yes, no) = (yes?, no?);
-            (yes.stops() < no.stops()).then_some((k, yes, no))
+            match yes.stops().cmp(&no.stops()) {
+                Ordering::Less => Some((k, yes, no)),
+                Ordering::Equal => None,
+                Ordering::Greater => {
+                    turned_around(&mut f, k);
+                    Some((k, no, yes))
+                }
+            }
         });
         let otherwise = match otherwise {
             Some((k, yes, no)) => {
