@@ -356,7 +356,7 @@ fn wait_for_the_slip(at: usize, turn: ptr<u32>)
     pass_turn(turn)
     while atomic_load(owner) != 0 { rest() }
     hold_turn(turn)
-    owner.store(b.peek().task | 1)
+    atomic_publish(owner, b.peek().task | 1)
     addr_of(b.place().is_rung).store(false)
 }
 

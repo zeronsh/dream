@@ -1,0 +1,470 @@
+@trusted
+
+use std.cores.{
+    clock, company_here, fetch_stack_of, fetch_task, has_company_here, index_here, let_in, moves
+}
+use std.crew.{Slip, drop_in}
+use std.intrinsics.{
+    addr_of, addr_of_mut, atomic_load, int_to_ptr, prefetch, size_of, slice_from_raw
+}
+use std.line.{hold_turn, pass_turn}
+use std.memory.{aligned, lasting, lent, mine, ready}
+use actor.mail.{at_bell, bell_at, new_bell, quiet_bell, rest_on, ring_bell}
+use std.orders
+use std.sync.Atomic
+use std.thread.threads
+use std.os.IoError
+use std.ptr.place_until_called
+use std.rt.{map_memory, unmap_memory}
+use std.task.{
+    TaskIo, call_back, fiber_at, inbox_of_loop, is_cancelled, let_others_first, loop_here, rest,
+    task_here
+}
+
+const FIRST_CALLERS: usize = 512
+const FAR: usize = 24
+const NEAR: usize = 16
+const NEXT: usize = 8
+const LEAST_GROUP: usize = 64
+const LONGEST_STEP: u64 = 10_000
+const LINES_BYTES: usize = 128
+@internal
+pub const MOST_PILES: usize = 64
+
+@sealed
+pub struct Caller {
+    slip: Slip
+    task: usize
+    home: usize
+    inbox: usize
+    index: usize = 0
+    round: u64 = 0
+    called: bool = false
+    failed: Option<IoError> = None
+    invariant task != 0 && lasting(fiber_at(task), 1)
+}
+
+@sealed
+pub struct Callers {
+    at: usize = 0
+    room: usize = 0
+    len: usize = 0
+    round: u64 = 0
+    invariant aligned<usize>(at) &&
+        len <= room &&
+        (room == 0 || ready(int_to_ptr<usize>(at), room) && mine(int_to_ptr<usize>(at), room))
+}
+
+@sealed
+pub struct Desk {
+    turn: u32 = 0
+    is_open: bool = false
+    clerk: usize = 0
+    posted: u64 = 0
+    called: Callers = Callers {}
+    piles: [[usize; 4]; 64]
+    invariant clerk == 0 || lasting(bell_at(clerk), 1)
+}
+
+@internal
+@inline
+pub fn caller_at(at: usize) -> ptr<Caller> { int_to_ptr<Caller>(at) }
+
+@internal
+@inline
+pub fn new_caller() -> Caller {
+    let task = task_here()
+    Caller { slip: Slip.of(task | 1), task, home: loop_here(), inbox: inbox_of_loop() }
+}
+
+@internal
+@inline
+pub fn is_called(c: ptr<Caller>) -> bool
+    requires lasting(c, 1)
+{
+    c.peek().called || atomic_load(addr_of(c.place().slip.owner)) == 0
+}
+
+@internal
+@inline
+pub fn call(at: usize, failed: Option<IoError>, together: bool)
+    requires at != 0 && lasting(caller_at(at), 1)
+{
+    let c = caller_at(at)
+    if failed is Some(_) { addr_of(c.place().failed).store(failed) }
+    if !moves() && c.peek().home == loop_here() {
+        addr_of(c.place().called).store(true)
+        return call_back(c.peek().task)
+    }
+    drop_in(c.peek().inbox, addr_of(c.place().slip).address(), together)
+}
+
+@internal
+pub fn call_every(line: Callers, failed: Option<IoError>) {
+    call_some(line, 0, line.len, failed)
+}
+
+@internal
+pub fn call_some(line: Callers, from: usize, count: usize, failed: Option<IoError>) -> usize {
+    let callers = slice_from_raw(int_to_ptr<usize>(line.at), line.len)
+    let (together, upto) = (moves(), min(from +| count, line.len))
+    for i in from..upto {
+        if i + FAR < callers.len {
+            prefetch(caller_at(callers[i + FAR]))
+            prefetch(int_to_ptr<u8>(callers[i + FAR] +% size_of<Caller>() -% 1))
+        }
+        if i + NEAR < callers.len && callers[i + NEAR] != 0 {
+            let task = caller_at(callers[i + NEAR]).peek().task
+            if together { fetch_task(task) } else { prefetch(fiber_at(task)) }
+        }
+        if together && i + NEXT < callers.len && callers[i + NEXT] != 0 {
+            fetch_stack_of(caller_at(callers[i + NEXT]).peek().task)
+        }
+        if callers[i] != 0 { call(callers[i], failed, together) }
+    }
+    if together { let_in() }
+    upto
+}
+
+@internal
+pub fn stand_in(c: ptr<Callers>, at: usize)
+    requires lasting(c, 1)
+{
+    let (len, room) = (c.peek().len, c.peek().room)
+    if len < room {
+        int_to_ptr<usize>(c.peek().at).add(len).store(at)
+        return addr_of(c.place().len).store(len + 1)
+    }
+    let was = c.load()
+    let wanted = max(room * 2, FIRST_CALLERS)
+    let fresh = map_memory(wanted * size_of<usize>())
+    int_to_ptr<usize>(fresh).add(len).store(at)
+    if room > 0 {
+        int_to_ptr<usize>(fresh).copy_from(int_to_ptr<usize>(was.at), len)
+        unmap_memory(was.at, room * size_of<usize>())
+    }
+    c.store(Callers { at: fresh, room: wanted, len: len + 1, round: was.round })
+}
+
+@internal
+pub fn drop_callers(c: ptr<Callers>)
+    requires lasting(c, 1)
+{
+    let was = c.load()
+    if was.room > 0 { unmap_memory(was.at, was.room * size_of<usize>()) }
+    c.store(Callers { round: was.round })
+}
+
+@internal
+pub fn change_places(a: ptr<Callers>, b: ptr<Callers>)
+    requires lasting(a, 1) && lasting(b, 1)
+{
+    let before = a.load()
+    a.store(b.load())
+    b.store(move before)
+}
+
+@internal
+pub fn lines_bytes(cores: usize) -> usize { cores * LINES_BYTES }
+
+@internal
+@inline
+pub fn line_at(lines: usize, core: usize, bank: usize) -> ptr<Callers>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Callers>(lines + core * LINES_BYTES + bank * size_of<Callers>())
+}
+
+@internal
+pub fn desk_bytes() -> usize { size_of<Desk>() + 255 & ~127 }
+
+@internal
+@inline
+pub fn desk_at(desks: usize, core: usize) -> ptr<Desk>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Desk>(desks + core * desk_bytes())
+}
+
+@internal
+@inline
+pub fn place_here(cores: usize) -> usize {
+    let index = index_here()
+    if index < cores { index } else { index % max(cores, 1) }
+}
+
+@internal
+@inline
+pub fn pile_of(d: ptr<Desk>, shard: usize) -> ptr<Callers>
+    requires lasting(d, 1) && shard < MOST_PILES
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Callers>(addr_of(d.place().piles).address()).add(shard)
+}
+
+@internal
+pub fn lay_out_desk(d: ptr<Desk>)
+    requires lasting(d, 1)
+{
+    addr_of(d.place().called).store(Callers {})
+    for i in 0..MOST_PILES { pile_of(d, i).store(Callers {}) }
+}
+
+@internal
+pub fn drop_desk(d: ptr<Desk>)
+    requires lasting(d, 1)
+{
+    drop_callers(addr_of(d.place().called))
+    for i in 0..MOST_PILES { drop_callers(pile_of(d, i)) }
+}
+
+fn call_clerk(d: ptr<Desk>)
+    requires lasting(d, 1)
+{
+    if d.peek().clerk != 0 { ring_bell(d.peek().clerk) }
+}
+
+@internal
+pub fn put_on_pile(d: ptr<Desk>, shard: usize, at: usize, caller: ptr<Caller>) -> bool
+    requires lasting(d, 1) && shard < MOST_PILES && lasting(caller, 1)
+{
+    let turn = addr_of(d.place().turn)
+    hold_turn(turn)
+    if !d.peek().is_open {
+        pass_turn(turn)
+        return false
+    }
+    let (pile, posted) = (pile_of(d, shard), d.peek().posted)
+    addr_of(caller.place().index).store(pile.peek().len)
+    stand_in(pile, at)
+    addr_of(d.place().posted).store(posted | 1 << shard as u64)
+    if posted == 0 { call_clerk(d) }
+    pass_turn(turn)
+    true
+}
+
+@internal
+pub fn hand_to_clerk(d: ptr<Desk>, line: ptr<Callers>) -> bool
+    requires lasting(d, 1) && lasting(line, 1)
+{
+    let turn = addr_of(d.place().turn)
+    hold_turn(turn)
+    let is_open = d.peek().is_open
+    if is_open {
+        let called = addr_of(d.place().called)
+        if called.peek().len == 0 {
+            change_places(called, line)
+        } else {
+            for at in slice_from_raw(int_to_ptr<usize>(line.peek().at), line.peek().len) {
+                stand_in(called, at)
+            }
+        }
+        call_clerk(d)
+    }
+    pass_turn(turn)
+    is_open
+}
+
+fn take_called(d: ptr<Desk>, line: ptr<Callers>)
+    requires lasting(d, 1) && lasting(line, 1)
+{
+    addr_of(line.place().len).store(0)
+    change_places(addr_of(d.place().called), line)
+}
+
+fn size_of_group(is_slow: bool) -> usize {
+    if is_slow || !moves() { usize.MAX } else { max(company_here() / 2, LEAST_GROUP) }
+}
+
+fn others_are_slow() -> bool {
+    if !moves() {
+        let_others_first()
+        return false
+    }
+    let (others, since) = (company_here(), clock())
+    let_others_first()
+    clock() -| since > others as u64 *% LONGEST_STEP
+}
+
+@internal
+pub fn tend(d: ptr<Desk>, carry: fn(usize, ptr<Callers>))
+    needs Io
+    requires lasting(d, 1)
+{
+    let turn = addr_of(d.place().turn)
+    var (bell, empty, settled) = (new_bell(), Callers {}, Callers {})
+    let (me, pile, line) = (at_bell(mut bell), addr_of_mut(mut empty), addr_of_mut(mut settled))
+    defer {
+        drop_callers(pile)
+        drop_callers(line)
+    }
+    var (called, is_slow) = (0usize, false)
+    hold_turn(turn)
+    addr_of(d.place().clerk).store(me)
+    addr_of(d.place().is_open).store(true)
+    loop {
+        let is_ending = is_cancelled()
+        if is_ending { addr_of(d.place().is_open).store(false) }
+        if called == line.peek().len && d.peek().called.len > 0 {
+            take_called(d, line)
+            called = 0
+        }
+        if called < line.peek().len {
+            pass_turn(turn)
+            called = call_some(line.peek(), called, size_of_group(is_slow || is_ending), None)
+            hold_turn(turn)
+        } else if d.peek().posted == 0 {
+            if is_ending { break }
+            rest_on(me, turn)
+            continue
+        }
+        if !is_ending && (!moves() || has_company_here()) {
+            pass_turn(turn)
+            is_slow = others_are_slow()
+            hold_turn(turn)
+        }
+        var posted = d.peek().posted
+        while posted != 0 {
+            let i = posted.trailing_zeros() as usize
+            posted &= posted - 1
+            addr_of(d.place().posted).store(d.peek().posted & ~(1 << i as u64))
+            change_places(pile_of(d, i), pile)
+            pass_turn(turn)
+            carry(i, pile)
+            addr_of(pile.place().len).store(0)
+            hold_turn(turn)
+        }
+    }
+    addr_of(d.place().clerk).store(0)
+    quiet_bell(me, turn)
+    pass_turn(turn)
+}
+
+fn call_whole(pile: ptr<Callers>)
+    requires lasting(pile, 1)
+{
+    call_every(pile.peek(), None)
+}
+
+fn post_here(d: ptr<Desk>, shard: usize) -> u32
+    needs Io
+    requires lasting(d, 1) && shard < MOST_PILES
+{
+    Io.start()
+    var caller = new_caller()
+    let c = place_until_called(mut caller)
+    if !put_on_pile(d, shard, c.address(), c) { return 0 }
+    while !is_called(c) { rest() }
+    1
+}
+
+fn post_and_wait(d: ptr<Desk>, shard: usize) -> u32
+    requires lasting(d, 1) && shard < MOST_PILES
+{
+    provide Io = TaskIo.new()
+    post_here(d, shard)
+}
+
+fn settle_and_wait(d: ptr<Desk>) -> u32
+    requires lasting(d, 1)
+{
+    provide Io = TaskIo.new()
+    Io.start()
+    var (caller, line) = (new_caller(), Callers {})
+    let (c, l) = (place_until_called(mut caller), addr_of_mut(mut line))
+    defer drop_callers(l)
+    stand_in(l, c.address())
+    if !hand_to_clerk(d, l) { return 0 }
+    while !is_called(c) { rest() }
+    1
+}
+
+fn with_a_desk(work: once fn(ptr<Desk>)) {
+    let place = map_memory(desk_bytes())
+    defer unmap_memory(place, desk_bytes())
+    let d = desk_at(place, 0)
+    d.store(Desk { piles: [[0; 4]; 64] })
+    lay_out_desk(d)
+    work(d)
+    expect d.peek().posted == 0 && d.peek().called.len == 0 && d.peek().clerk == 0
+    drop_desk(d)
+}
+
+fn tended(d: ptr<Desk>, meanwhile: once fn())
+    needs Io
+    requires lasting(d, 1)
+{
+    let clerk = Io.spawn(|| tend(d, |_, pile| call_whole(pile)))
+    meanwhile()
+    Io.cancel(clerk)
+    Io.wait(move clerk)
+}
+
+fn give_way()
+    needs Io
+{
+    Io.yield() catch { _ => panic("cancelled") }
+}
+
+test "all orders of a desk whose clerk goes while another thread posts" {
+    orders.every_order(|| {
+        with_a_desk(|d| {
+            threads(|t| {
+                t.start(|| { post_and_wait(d, 0) })
+                provide Io = TaskIo.new()
+                tended(d, || give_way())
+            })
+        })
+    })
+}
+
+test "all orders of two who post at one desk" {
+    orders.every_order(|| {
+        with_a_desk(|d| {
+            threads(|t| {
+                t.start(|| { post_and_wait(d, 0) })
+                provide Io = TaskIo.new()
+                tended(d, || {
+                    give_way()
+                    expect post_here(d, 0) == 1
+                })
+            })
+        })
+    })
+}
+
+test "all orders of a line that is handed to a clerk who goes" {
+    orders.every_order(|| {
+        with_a_desk(|d| {
+            threads(|t| {
+                t.start(|| { settle_and_wait(d) })
+                provide Io = TaskIo.new()
+                tended(d, || give_way())
+            })
+        })
+    })
+}
+
+test "a clerk calls all who post at its desk, whatever thread they come from" {
+    with_a_desk(|d| {
+        let (served, left) = (Atomic.new(0u32), Atomic.new(4u32))
+        threads(|t| {
+            for i in 0..4usize {
+                t.start(|| {
+                    for k in 0..500usize {
+                        let is_served = if k % 7 == 0 {
+                            settle_and_wait(d)
+                        } else {
+                            post_and_wait(d, i * 21)
+                        }
+                        served.add(is_served)
+                    }
+                    left.sub(1)
+                })
+            }
+            provide Io = TaskIo.new()
+            tended(d, || { while left.load() > 0 { give_way() } })
+        })
+        expect served.load() > 0 && served.load() <= 2000
+    })
+}

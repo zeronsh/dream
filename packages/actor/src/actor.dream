@@ -3,18 +3,26 @@
 use std.memory.{lasting, lent}
 use std.alloc.{Heap, in_heap}
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, dispose, int_to_ptr, size_of, slice_from_raw, slice_ptr,
-    str_from_bytes
+    addr_of, addr_of_mut, align_of, atomic_load, atomic_store, call_code, cycle_count, dispose,
+    fn_addr, int_to_ptr, may_wait, prefetch, size_of, slice_from_raw, slice_ptr, str_from_bytes
 }
-use std.cores.{clock, count_here, moves}
+use std.cores.{
+    clock, company_here, count_here, has_company_here, has_real_time, let_in, moves, prefer_core
+}
+use std.line.{hold_turn, pass_turn}
+use actor.desk.{
+    Caller, Callers, Desk, call, caller_at, desk_at, desk_bytes, drop_desk, is_called, lay_out_desk,
+    new_caller, pile_of, place_here, put_on_pile, tend
+}
 use actor.logbook.{
     EVENTS, HAS_ALARM, HEAD, LONGEST_RECORD, LogProblem, Logbook, NAMED, STATE, add, aside,
     close_logbook, count_of, drop_segments, end_bell, end_of_segment, end_writing, head_at, held,
     hold, is_far_ahead, is_whole, length_at, let_go, open_logbook, place_of, prepare_segments,
     read_at, rest_beside, start_writing, unopened, versions_held, let_go_when_written,
-    let_go_when_settled, wait_until_settled, write_for_all
+    let_go_when_settled, wait_until_settled, write_for_all, end_of_written, is_settled,
+    stand_in_line, step_out as leave_line
 }
-use actor.mail.{Bell, at_bell, bell_at, new_bell, ring_bell}
+use actor.mail.{Bell, at_bell, bell_at, new_bell, quiet_bell, rest_on, ring_bell}
 use std.macros.{Code, Item, MacroError, Span, Tokens, Type}
 use std.map.{Map, Set}
 use std.os.{File, IoError}
@@ -26,13 +34,16 @@ use std.path.parent
 use std.rand.system_random
 use std.ptr.place_until_called
 use std.rt.{map_memory, unmap_memory}
+use std.sys
 use actor.roster.{
     Alarms, Den, Roster, Rooms, drop_rooms, give_back_rooms, give_room, take_room, asleep_at,
     card_of, drop_alarms, drop_roster, empty_den, hash_name, in_den, is_overgrown, limit_den,
     new_roster, next_alarm, put_alarm, put_asleep, put_awake, slot, strike, take_alarm
 }
 use std.str.is_utf8
-use std.task.{Cancelled, fiber_at, is_alone_in_real_time, is_cancelled, let_others_first, task_here}
+use std.task.{
+    Cancelled, fiber_at, is_alone_in_real_time, is_cancelled, let_others_first, rest, task_here
+}
 use std.time.{Duration, Time, millis, seconds}
 
 const HOLLOW: u8 = 1
@@ -55,8 +66,21 @@ const CLEANED_AT_ONCE: usize = 256
 const LONGEST_PAUSE: i64 = 60_000_000_000
 const MOST_RINGING: usize = 64
 const LONGEST_PASSING: u64 = 1_000_000
+const LONGEST_AS_BRIEF: u64 = 64_000_000
+const CALLED_AGAIN: usize = 64
 const LONGEST_INSIDE: usize = 64
 const MOST_SHARDS: usize = 64
+const CARRIED_AT_ONCE: usize = 64
+const LOOKED_AHEAD: usize = 6
+const LONG_TURNS_PER_PATIENCE: u64 = 16
+const SHARE_OF_LONG: u64 = 8
+const PATIENCE_WITH_LONG: u64 = 160
+const KNOWN_LONG: usize = 16
+
+const PILED: u32 = 0
+const LINED: u32 = 1
+const DONE: u32 = 2
+const SENT_BACK: u32 = 3
 
 pub enum Failure {
     Disk(IoError)
@@ -218,12 +242,36 @@ struct Asker {
     previous: usize = 0
     called: bool = false
     is_free: bool = false
+    is_brief: bool
+    is_sent_back: bool = false
     first_since: u64 = 0
     failed: Option<Failure> = None
     invariant task != 0 && lasting(fiber_at(task), 1)
     invariant next == 0 || lasting(asker_at(next), 1)
     invariant previous == 0 || lasting(asker_at(previous), 1)
 }
+
+struct Seat {
+    card: usize = 0
+    is_carried: bool = false
+    is_right: bool = false
+    invariant card == 0 || lasting(card_at(card), 1)
+}
+
+struct Posted {
+    caller: Caller
+    code: usize
+    env: usize
+    seat: usize
+    hash: u64
+    name: str
+    state: u32 = PILED
+    wants_out: bool = false
+    failed: Option<Failure> = None
+    invariant seat != 0 && lasting(int_to_ptr<Seat>(seat), 1)
+}
+
+struct Long { code: usize = 0, until: u64 = 0 }
 
 struct Shard {
     book: Logbook
@@ -252,6 +300,11 @@ struct Shard {
     is_cleaning: bool = false
     bell: usize = 0
     trouble: IoError = Cancelled
+    desks: usize
+    cores: usize
+    core: usize = 0
+    is_timed: bool
+    long: [Long; 16] = [Long {}; 16]
     invariant keeper == 0 || lasting(bell_at(keeper), 1)
     invariant first == 0 || lasting(card_at(first), 1)
     invariant last == 0 || lasting(card_at(last), 1)
@@ -580,7 +633,7 @@ fn decline_all(s: usize, c: usize, why: Failure)
 }
 
 @noinline
-fn wait_in_line(s: usize, c: usize, refuses: bool)
+fn wait_in_line(s: usize, c: usize, refuses: bool, is_brief: bool, since: u64) -> bool
     fails Failure
     requires lasting(card_at(c), 1)
 {
@@ -590,7 +643,13 @@ fn wait_in_line(s: usize, c: usize, refuses: bool)
         fail Full
     }
     if is_cancelled() { fail Cancelled }
-    var asker = Asker { bell: new_bell(), task: me, previous: hold_of(c).peek().last }
+    let hash = card_at(c).peek().hash
+    var asker = Asker {
+        bell: new_bell(),
+        task: me,
+        previous: hold_of(c).peek().last,
+        is_brief: moves() && is_brief && clock() -| since < LONGEST_AS_BRIEF
+    }
     let a = place_until_called(mut asker)
     let bell = addr_of(a.place().bell).address()
     if hold_of(c).peek().last == 0 {
@@ -613,9 +672,16 @@ fn wait_in_line(s: usize, c: usize, refuses: bool)
     }
     if a.peek().failed is Some(why) { fail why }
     if is_cancelled() {
-        hand_on(s, c)
+        if a.peek().is_sent_back { send_back_more(s, hash) } else { hand_on(s, c) }
         fail Cancelled
     }
+    a.peek().is_sent_back
+}
+
+fn send_back_more(s: usize, hash: u64) {
+    let c = card_in(s, hash)
+    if c == 0 || holder_of(c) != 0 || !is_asked(c) || has(c, HOLLOW) { return }
+    hand_to_next(s, c)
 }
 
 fn queue_to_wake(s: usize, c: usize)
@@ -665,9 +731,29 @@ fn hand_to_next(s: usize, c: usize)
         let_loose(s, c)
     } else if has(c, HOLLOW) {
         queue_to_wake(s, c)
-    } else if !moves() || !lets_others_pass(s, c) {
+    } else if !moves() {
         call_first(s, c, None)
+    } else {
+        for _ in 0..CALLED_AGAIN {
+            if !is_asked(c) || !first_of(c).peek().is_brief { break }
+            send_back_first(s, c)
+        }
+        if !is_asked(c) || first_of(c).peek().is_brief {
+            let_loose(s, c)
+        } else if !lets_others_pass(s, c) {
+            call_first(s, c, None)
+        }
     }
+}
+
+fn send_back_first(s: usize, c: usize)
+    requires lasting(card_at(c), 1)
+{
+    let a = first_of(c)
+    addr_of(a.place().called).store(true)
+    addr_of(a.place().is_sent_back).store(true)
+    step_out(s, c, a)
+    ring_asker(a)
 }
 
 fn lets_others_pass(s: usize, c: usize) -> bool
@@ -717,30 +803,47 @@ fn is_known(s: usize, hash: u64) -> bool {
     card_in(s, hash) != 0 || asleep_at(roster_of(s), hash).0 != 0
 }
 
-fn take_turn<A: Actor>(s: usize, hash: u64, name: Option<str>, refuses: bool) -> usize
+fn card_for<A: Actor>(s: usize, hash: u64, name: Option<str>) -> usize
+    ensures lasting(card_at(result), 1)
+{
+    let known = card_in(s, hash)
+    if known != 0 { return known }
+    make_room_for_one<A>(s)
+    let at = new_card<A>(s, hash, if name is Some(name) { name.len } else { 0 })
+    put_last(s, at)
+    if card_at(at).peek().end == 0 && name is Some(name) { begin<A>(s, at, name) }
+    at
+}
+
+fn take_turn<A: Actor>(
+    s: usize,
+    hash: u64,
+    name: Option<str>,
+    refuses: bool,
+    is_brief: bool = false
+) -> usize
     fails Failure
     ensures lasting(card_at(result), 1)
 {
-    if shard_at(s).peek().is_closing { fail Closed }
-    var at = card_in(s, hash)
-    if at == 0 {
-        make_room_for_one<A>(s)
-        at = new_card<A>(s, hash, if name is Some(name) { name.len } else { 0 })
-        put_last(s, at)
-        if card_at(at).peek().end == 0 && name is Some(name) { begin<A>(s, at, name) }
+    var since = 0u64
+    loop {
+        if shard_at(s).peek().is_closing { fail Closed }
+        let at = card_for<A>(s, hash, name)
+        let c = at
+        if holder_of(c) == 0 && !has(c, HOLLOW) {
+            give_to(s, c, task_here())
+        } else {
+            if holder_of(c) == 0 { queue_to_wake(s, c) }
+            let is_new = since == 0
+            if is_new && is_brief && moves() { since = clock() | 1 }
+            if wait_in_line(s, c, refuses && is_new, is_brief, since)? { continue }
+        }
+        if name is Some(name) && !has_name(c, name) {
+            hand_on(s, c)
+            fail NameTaken
+        }
+        return at
     }
-    let c = at
-    if holder_of(c) == 0 && !has(c, HOLLOW) {
-        give_to(s, c, task_here())
-    } else {
-        if holder_of(c) == 0 { queue_to_wake(s, c) }
-        wait_in_line(s, c, refuses)?
-    }
-    if name is Some(name) && !has_name(c, name) {
-        hand_on(s, c)
-        fail NameTaken
-    }
-    at
 }
 
 @inline
@@ -1136,6 +1239,7 @@ fn wake_all<A: Actor>(s: usize)
 pub struct Turn<A: Actor> {
     shard: usize
     card: usize
+    is_carried: bool = false
     kept: [A; 0] = []
     invariant lasting(card_at(card), 1)
 }
@@ -1145,9 +1249,9 @@ impl<A: Actor> Turn<A> {
     pub fn state(self) -> view A from self { state_of<A>(self.card).peek() }
     pub fn name(self) -> str { name_of(self.card) }
     pub fn apply(mut self, event: A.Event) {
-        let (s, c) = (self.shard, self.card)
-        enter(s)
-        defer leave(s)
+        let (s, c, is_carried) = (self.shard, self.card, self.is_carried)
+        if !is_carried { enter(s) }
+        defer if !is_carried { leave(s) }
         {
             provide Alloc = in_heap(heap_of(s))
             var out = Packer { bytes: take_pending(s, c) }
@@ -1178,6 +1282,8 @@ pub struct Door {
     first: usize
     shards: usize
     secret: u64
+    desks: usize
+    cores: usize
 }
 
 impl Door {
@@ -1235,28 +1341,227 @@ impl<A: Actor> One<A> {
         fails E, Failure
     {
         let s = self.door.shard_of(self.hash)
-        enter(s)
-        let taken = try take_turn<A>(s, self.hash, Some(self.name), self.refuses)
-        leave(s)
-        let card = taken?
-        var turn: Turn<A> = Turn { shard: s, card }
-        let outcome = try work(mut turn)
-        if turn.card != card { panic("the turns of two actors cannot be swapped") }
-        enter(s)
-        let ended = try end_turn<A>(s, card, outcome is Ok(_))
-        if ended is Ok(upto) && shard_at(s).peek().options.waits_for_disk {
-            let_go_when_settled(book_of(s), upto)?
-        } else if ended is Ok(_) && is_far_ahead(book_of(s)) {
-            let_go_when_written(book_of(s))?
-        } else {
-            leave(s)
+        var (is_quick, is_posted) = (false, false)
+        if !may_wait(work) {
+            is_quick = true
+            is_posted = is_worth_posting(s)
         }
-        ended?
-        match move outcome {
-            Ok(value) => move value
-            Err(e) => fail e
+        var given = Seat {}
+        let seat = addr_of_mut(mut given)
+        var outcome: Option<Result<T, E>> = None
+        let slot = addr_of_mut(mut outcome)
+        let run = || {
+            let (card, is_carried) = (seat.peek().card, seat.peek().is_carried)
+            var turn: Turn<A> = Turn { shard: s, card, is_carried }
+            let done = try work(mut turn)
+            if turn.card != card { panic("the turns of two actors cannot be swapped") }
+            addr_of(seat.place().is_right).store(done is Ok(_))
+            slot.store(Some(move done))
+        }
+        if is_posted {
+            is_posted = post(s, seat, self.hash, self.name, fn_addr(run), addr_of(run).address())?
+        }
+        if !is_posted {
+            let code = fn_addr(run)
+            let is_brief = is_quick && !is_long(s, code)
+            enter(s)
+            note_core(s)
+            let taken = try take_turn<A>(s, self.hash, Some(self.name), self.refuses, is_brief)
+            if !is_brief || taken is Err(_) { leave(s) }
+            seat.store(Seat { card: taken?, is_carried: is_brief })
+            let since = if is_brief { note_length(s, 0, u64.MAX) } else { 0 }
+            run()
+            if is_brief { note_length(s, code, since) } else { enter(s) }
+            let ended = try end_turn<A>(s, seat.peek().card, seat.peek().is_right)
+            if ended is Ok(upto) && shard_at(s).peek().options.waits_for_disk {
+                let_go_when_settled(book_of(s), upto)?
+            } else if ended is Ok(_) && is_far_ahead(book_of(s)) {
+                let_go_when_written(book_of(s))?
+            } else {
+                leave(s)
+            }
+            ended?
+        }
+        match slot.load() {
+            Some(Ok(value)) => move value
+            Some(Err(e)) => fail e
+            None => panic("a turn was lost")
         }
     }
+}
+
+fn posted_at(at: usize) -> ptr<Posted> { int_to_ptr<Posted>(at) }
+
+@inline
+fn caller_of(at: usize) -> usize
+    requires lasting(posted_at(at), 1)
+    ensures result != 0 && lasting(caller_at(result), 1)
+{
+    addr_of(posted_at(at).place().caller).address()
+}
+
+@inline
+fn is_worth_posting(s: usize) -> bool {
+    let desks = shard_at(s).peek().desks
+    if desks == 0 || !moves() || !has_company_here() { return false }
+    let core = place_here(shard_at(s).peek().cores)
+    let index = shard_at(s).peek().index
+    atomic_load(addr_of(shard_at(s).place().core)) != core + 1 ||
+        atomic_load(addr_of(desk_at(desks, core).place().posted)) >> index as u64 & 1 != 0
+}
+
+@inline
+fn note_core(s: usize) {
+    if shard_at(s).peek().desks == 0 || !moves() { return }
+    let core = place_here(shard_at(s).peek().cores) + 1
+    if shard_at(s).peek().core != core { atomic_store(addr_of(shard_at(s).place().core), core) }
+}
+
+fn long_at(s: usize, code: usize) -> ptr<Long>
+    ensures lasting(result, 1)
+{
+    let all = int_to_ptr<Long>(addr_of(shard_at(s).place().long).address())
+    all.add((code >> 4) % KNOWN_LONG)
+}
+
+fn is_long(s: usize, code: usize) -> bool {
+    let known = long_at(s, code)
+    atomic_load(addr_of(known.place().code)) == code &&
+        atomic_load(addr_of(known.place().until)) >
+            cycle_count() + sys.patience() * PATIENCE_WITH_LONG
+}
+
+fn note_length(s: usize, code: usize, since: u64) -> u64 {
+    if !shard_at(s).peek().is_timed { return 0 }
+    let now = cycle_count()
+    let took = min(now -| since, u64.MAX / 64)
+    if took > sys.patience() / LONG_TURNS_PER_PATIENCE {
+        let known = long_at(s, code)
+        let before = if known.peek().code == code { known.peek().until } else { 0 }
+        atomic_store(addr_of(known.place().code), code)
+        atomic_store(addr_of(known.place().until), max(before, now) +| took * SHARE_OF_LONG)
+    }
+    now
+}
+
+fn free_card<A: Actor>(s: usize, hash: u64, name: str) -> usize
+    ensures result == 0 || lasting(card_at(result), 1)
+{
+    let c = card_for<A>(s, hash, Some(name))
+    let is_free = holder_of(c) == 0 && !has(c, HOLLOW) && has_name(c, name)
+    if is_free { c } else { 0 }
+}
+
+@noinline
+fn post(s: usize, seat: ptr<Seat>, hash: u64, name: str, code: usize, env: usize) -> bool
+    fails Failure
+{
+    if is_cancelled() { fail Cancelled }
+    if is_long(s, code) { return false }
+    let index = shard_at(s).peek().index
+    let d = desk_at(shard_at(s).peek().desks, place_here(shard_at(s).peek().cores))
+    var posted = Posted { caller: new_caller(), code, env, seat: seat.address(), hash, name }
+    let p = place_until_called(mut posted)
+    let at = p.address()
+    let caller = caller_at(caller_of(at))
+    if !put_on_pile(d, index, at, caller) { return false }
+    while !is_called(caller) && !is_cancelled() { rest() }
+    if !is_called(caller) { take_back(s, d, index, at)? }
+    if p.peek().state == SENT_BACK { return false }
+    if p.peek().failed is Some(why) { fail why }
+    if p.peek().caller.failed is Some(e) { fail Failure.from(e) }
+    true
+}
+
+@cold
+fn take_back(s: usize, d: ptr<Desk>, index: usize, at: usize)
+    fails Failure
+    requires lasting(d, 1) && index < MOST_SHARDS && lasting(posted_at(at), 1)
+{
+    let turn = addr_of(d.place().turn)
+    hold_turn(turn)
+    let (pile, place) = (pile_of(d, index), posted_at(at).peek().caller.index)
+    let is_piled =
+        place < pile.peek().len && int_to_ptr<usize>(pile.peek().at).add(place).load() == at
+    if posted_at(at).peek().state == PILED && is_piled {
+        int_to_ptr<usize>(pile.peek().at).add(place).store(0)
+        pass_turn(turn)
+        fail Cancelled
+    }
+    pass_turn(turn)
+    enter(s)
+    let is_lined = posted_at(at).peek().state == LINED
+    let is_out = is_lined && leave_line(book_of(s), caller_of(at))
+    if !is_lined { addr_of(posted_at(at).place().wants_out).store(true) }
+    leave(s)
+    if is_out { fail Cancelled }
+    while !is_called(caller_at(caller_of(at))) { rest() }
+}
+
+fn answer(at: usize, state: u32, failed: Option<Failure>)
+    requires lasting(posted_at(at), 1)
+{
+    addr_of(posted_at(at).place().state).store(state)
+    if failed is Some(_) { addr_of(posted_at(at).place().failed).store(failed) }
+    call(caller_of(at), None, true)
+}
+
+fn carry_out<A: Actor>(s: usize, at: usize)
+    requires lasting(posted_at(at), 1)
+{
+    let p = posted_at(at)
+    if p.peek().wants_out { return answer(at, DONE, Some(Cancelled)) }
+    if shard_at(s).peek().is_closing { return answer(at, DONE, Some(Closed)) }
+    let c = free_card<A>(s, p.peek().hash, p.peek().name)
+    if c == 0 { return answer(at, SENT_BACK, None) }
+    give_to(s, c, p.peek().caller.task)
+    let seat = int_to_ptr<Seat>(p.peek().seat)
+    seat.store(Seat { card: c, is_carried: true })
+    call_code(p.peek().code, p.peek().env)
+    let ended = try end_turn<A>(s, c, seat.peek().is_right)
+    match ended {
+        Err(why) => answer(at, DONE, Some(why))
+        Ok(end) => {
+            let book = book_of(s)
+            let waits = shard_at(s).peek().options.waits_for_disk
+            let is_ahead = !waits && is_far_ahead(book)
+            let upto = if is_ahead { end_of_written(book) } else { end }
+            if !waits && !is_ahead || is_settled(book, upto) { return answer(at, DONE, None) }
+            addr_of(p.place().state).store(LINED)
+            stand_in_line(book, caller_of(at), upto)
+        }
+    }
+}
+
+fn carry_pile<A: Actor>(s: usize, pile: ptr<Callers>)
+    requires lasting(pile, 1)
+{
+    let all = slice_from_raw(int_to_ptr<usize>(pile.peek().at), pile.peek().len)
+    enter(s)
+    note_core(s)
+    var since = note_length(s, 0, u64.MAX)
+    for i in 0..all.len {
+        if i % CARRIED_AT_ONCE == CARRIED_AT_ONCE - 1 {
+            leave(s)
+            enter(s)
+            since = note_length(s, 0, u64.MAX)
+        }
+        if i + LOOKED_AHEAD < all.len { prefetch(posted_at(all[i + LOOKED_AHEAD])) }
+        if all[i] == 0 { continue }
+        let code = posted_at(all[i]).peek().code
+        carry_out<A>(s, all[i])
+        since = note_length(s, code, since)
+    }
+    leave(s)
+    let_in()
+    addr_of(pile.place().len).store(0)
+}
+
+fn carry_for_all<A: Actor>(door: Door, core: usize)
+    needs Io
+{
+    prefer_core(core)
+    tend(desk_at(door.desks, core), |i, pile| carry_pile<A>(door.first + i * stride(), pile))
 }
 
 fn due_alarms(s: usize, now: fn() -> u64) -> Iter<(u64, u64)>
@@ -1631,7 +1936,9 @@ fn read_log(s: usize, folder: str, secret: u64, version: u32)
         version,
         options.smallest_part,
         options.largest_part,
-        |place, at| recall(s, mut alarms, place, at)
+        |place, at| recall(s, mut alarms, place, at),
+        shard_at(s).peek().desks,
+        shard_at(s).peek().cores
     )?
     for (hash, alarm) in alarms { put_alarm(addr_of(shard_at(s).place().alarms), alarm, hash) }
 }
@@ -1760,9 +2067,15 @@ pub fn host_actors<A: Actor, T, F>(
     defer Fs.close(move held)
     let found = read_origin(folder, options.shards)?
     let shards = found.shards
-    let memory = map_memory(shards * stride())
-    defer unmap_memory(memory, shards * stride())
-    let door = Door { first: memory, shards, secret: found.secret }
+    let cores = count_here()
+    let clerks = if moves() { cores } else { 0 }
+    let bytes = shards * stride() + clerks * desk_bytes()
+    let memory = map_memory(bytes)
+    defer unmap_memory(memory, bytes)
+    let desks = if clerks == 0 { 0 } else { memory + shards * stride() }
+    let door = Door { first: memory, shards, secret: found.secret, desks, cores }
+    for i in 0..clerks { lay_out_desk(desk_at(desks, i)) }
+    defer { for i in 0..clerks { drop_desk(desk_at(desks, i)) } }
     var folders: Vec<String> = []
     for i in 0..shards {
         folders.push(folder_of(folder, shards, i))
@@ -1776,7 +2089,10 @@ pub fn host_actors<A: Actor, T, F>(
             spare: [],
             has_alarm: A.has_alarm(),
             index: i,
-            shards
+            shards,
+            desks,
+            cores,
+            is_timed: has_real_time()
         })
     }
     defer { for i in 0..shards { close_shard(memory + i * stride()) } }
@@ -1803,6 +2119,7 @@ pub fn host_actors<A: Actor, T, F>(
                     helpers.spawn(|| keep_house<A>(s, folders[i]))
                     if A.has_alarm() { helpers.spawn(|| try ring_all<A>(s, now, ring)) }
                 }
+                for i in 0..clerks { helpers.spawn(|| carry_for_all<A>(door, i)) }
             })
         })
         outcome = Some(try body(Actors { door }))

@@ -622,6 +622,10 @@ pub fn crosses_cores<T>(value: T)
 @intrinsic("waits_elsewhere")
 pub fn waits_elsewhere<T>(value: T) -> bool
 
+@intrinsic("may_wait")
+@raw
+pub fn may_wait<T>(value: T) -> bool
+
 @intrinsic("on_android")
 pub fn on_android() -> bool
 
@@ -712,6 +716,7 @@ pub fn call_addr(address: usize, arg: usize) -> usize
     requires agreed()
 
 @intrinsic("call_code")
+@raw
 pub fn call_code(address: usize, environment: usize)
     requires agreed()
 

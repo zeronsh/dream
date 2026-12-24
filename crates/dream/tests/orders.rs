@@ -100,7 +100,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("std/lock", 5),
         ("std/crew", 1),
         ("std/cells", 1),
-        ("packages/actor/src/actor/mail", 2),
+        ("packages/actor/src/actor/desk", 4),
         ("std/thread", 4),
         ("packages/walk/src/walk", 1),
         ("std/task", 3),
@@ -112,7 +112,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     }
 }
 
-const MISTAKES: [(&str, &str, &str, &str); 19] = [
+const MISTAKES: [(&str, &str, &str, &str); 21] = [
     (
         "std/sync",
         "if atomic_change<u32, SWAP, 2>(at, 0) == 2 {",
@@ -159,6 +159,18 @@ const MISTAKES: [(&str, &str, &str, &str); 19] = [
         "packages/actor/src/actor/mail",
         "        leave_and_look(here)\n        call_next(there)",
         "        leave(here)\n        call_next(there)",
+        "all threads wait",
+    ),
+    (
+        "packages/actor/src/actor/desk",
+        "    if posted == 0 { call_clerk(d) }\n",
+        "\n",
+        "all threads wait",
+    ),
+    (
+        "packages/actor/src/actor/desk",
+        "    let is_open = d.peek().is_open\n",
+        "    let is_open = true\n",
         "all threads wait",
     ),
     (

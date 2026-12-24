@@ -368,7 +368,21 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor.dream",
         tests: "tests/packages/actors.dream",
         seeds: 5000,
-        changes: &[("    if is_cancelled() {\n        hand_on(s, c)", "    if is_cancelled() {")],
+        changes: &[("{ send_back_more(s, hash) } else { hand_on(s, c) }", "{ send_back_more(s, hash) } else {}")],
+    },
+    Mistake {
+        name: "actor: a clerk answers before the events are on the disk",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors_on_simulated_cores.dream",
+        seeds: 5000,
+        changes: &[("if !waits && !is_ahead || is_settled(book, upto) { return", "if !waits && !is_ahead || is_settled(book, upto) || upto > 0 { return")],
+    },
+    Mistake {
+        name: "actor: a clerk says that a turn is done which nobody carried out",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors_on_simulated_cores.dream",
+        seeds: 5000,
+        changes: &[("    if c == 0 { return answer(at, SENT_BACK, None) }", "    if c == 0 { return answer(at, DONE, None) }")],
     },
     Mistake {
         name: "actor: a full line takes one more who would not wait",

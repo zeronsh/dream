@@ -5,8 +5,8 @@ use std.dice.{Dice, roll_at}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_and, atomic_cas, atomic_load, atomic_or,
     atomic_publish, atomic_store, atomic_sub, atomic_xchg, blank, call_addr, crosses_cores,
-    cycle_count, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm, on_windows, pause, publish,
-    size_of, stack_need, switch_task, thread_ptr
+    cycle_count, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm, on_windows, pause, prefetch,
+    publish, size_of, stack_need, switch_task, thread_ptr
 }
 use std.memory.{lasting, lent, ready}
 use std.orders
@@ -78,6 +78,7 @@ const DONE_MASK: usize = usize.MAX >> 16
 const HIGHEST_FD: usize = 1048576
 const LONGEST_STREAK: u32 = 32
 const LONGEST_WAIT: u64 = 100
+const STACK_FETCHED: usize = 12
 const MOST_HOPS: u32 = 16
 const ROUNDS_OF_SEARCH: usize = 4
 const SPINS: usize = 32
@@ -88,6 +89,8 @@ const SHORTEST_TICK: u64 = 1_000_000
 const LONGEST_HOLD: u64 = 5_000_000
 const LONGEST_TICK: u64 = 5_000_000
 const SURELY_FITS: usize = 4096
+
+const ANY_CORE: u32 = u32.MAX
 
 const RUNNING: u32 = 0
 const PARKED: u32 = 1
@@ -131,6 +134,7 @@ struct Mover {
     tail: usize = 0
     over: usize = 0
     under: usize = 0
+    prefers: u32 = ANY_CORE
     invariant child == 0 || lasting(mover_at(child), 1)
     invariant (over == 0 || lasting(mover_at(over), 1)) &&
         (under == 0 || lasting(mover_at(under), 1))
@@ -334,6 +338,9 @@ struct Asked {
 
 @raw
 pub fn count_here() -> usize { if moves() { floor().peek().count } else { 1 } }
+
+@raw
+pub fn index_here() -> usize { if moves() { worker().peek().index } else { 0 } }
 
 @raw
 @lang("moves")
@@ -743,12 +750,48 @@ fn take_from(f: ptr<Floor>, i: usize) -> usize
     let (streak, newest) = (s.peek().streak, s.peek().newest)
     if paused.peek().first != 0 && (newest == 0 || streak < LONGEST_STREAK) {
         addr_of(s.place().streak).store(min(streak + 1, LONGEST_STREAK))
-        return take_first(paused)
+        let at = take_first(paused)
+        fetch_ahead(paused.peek().first)
+        return at
     }
     if newest == 0 { return 0 }
     addr_of(s.place().streak).store(0)
     let oldest = s.peek().oldest
     take_fresh(s, if newest == oldest || !is_time_for_the_oldest(f, i) { newest } else { oldest })
+}
+
+@inline
+fn fetch_ahead(next: usize)
+    requires next == 0 || lasting(mover_at(next), 1)
+{
+    if next == 0 { return }
+    fetch_block(mover_at(next).peek().block)
+    let after = mover_at(next).peek().fiber.next
+    if after != 0 { fetch_task(after) }
+}
+
+@inline
+fn fetch_block(block: usize) {
+    prefetch(block_at(block).add(CURRENT_WORD))
+    prefetch(block_at(block).add(CACHE_WORD))
+    prefetch(block_at(block).add(BESIDE_WORD))
+    prefetch(block_at(block).add(WORKER_WORD))
+}
+
+@raw
+@inline
+pub fn fetch_task(at: usize) {
+    prefetch(addr_of(mover_at(at).place().fiber.next))
+    prefetch(addr_of(mover_at(at).place().state))
+    prefetch(addr_of(mover_at(at).place().block))
+}
+
+@raw
+@inline
+pub fn fetch_stack_of(at: usize) {
+    fetch_block(mover_at(at).peek().block)
+    let stack = mover_at(at).peek().fiber.stack_at
+    for i in 0..STACK_FETCHED { prefetch(int_to_ptr<u8>(stack +% i * 64 -% 128)) }
 }
 
 fn trade(w: ptr<Worker>, f: ptr<Floor>, at: usize) -> usize
@@ -887,6 +930,8 @@ fn best_place(f: ptr<Floor>, at: usize) -> usize
     requires lasting(f, 1)
     requires at != 0 && lasting(mover_at(at), 1)
 {
+    let prefers = mover_at(at).peek().prefers
+    if prefers != ANY_CORE { return prefers as usize }
     let last = mover_at(at).peek().last as usize
     if !moves() || floor().address() != f.address() { return last }
     let here = worker().peek().index
@@ -2186,6 +2231,12 @@ pub fn park() {
 pub fn yield_now() { leave(YIELD) }
 
 @raw
+pub fn company_here() -> usize {
+    let f = floor()
+    load_of(f, if is_ordered(f) { 0 } else { worker().peek().index })
+}
+
+@raw
 pub fn has_company_here() -> bool {
     let f = floor()
     f.peek().is_virtual || is_ordered(f) || load_of(f, worker().peek().index) != 0
@@ -2943,6 +2994,19 @@ pub fn core_here() -> usize
     if moves() { worker().peek().index } else { 0 }
 }
 
+pub fn prefer_core(core: usize)
+    needs Io
+{
+    Io.start()
+    if moves() {
+        let count = floor().peek().count
+        addr_of(here().place().prefers).store((if core < count { core } else { count - 1 }) as u32)
+    }
+}
+
+@raw
+pub fn has_real_time() -> bool { !moves() || !floor().peek().is_virtual }
+
 @inline
 fn asked() -> Asked { int_to_ptr<Asked>(thread_ptr().add(ASKED_WORD).load()).peek() }
 
@@ -3663,6 +3727,17 @@ test "all orders of a task that is woken while it lies down" {
         expect (kept.load() == m.task(0)) != (take_own(m.worker(0), f, 0) == m.task(0))
         m.close(1)
     })
+}
+
+test "a task that prefers a core is laid down there, wherever it ran and whoever calls it" {
+    let m = model(2, 1)
+    let (f, at) = (m.floor, m.task(0))
+    addr_of(mover_at(at).place().prefers).store(1)
+    atomic_store(state_of(at), PARKED)
+    unpark(at)
+    expect take_own(m.worker(0), f, 0) == 0
+    expect take_own(m.worker(1), f, 1) == at
+    m.close(1)
 }
 
 test "all orders in which neighbours of a group end" {

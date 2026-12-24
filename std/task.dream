@@ -1,9 +1,9 @@
 use std.memory.{lasting, lent}
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, blank, by_cores, call_addr, call_code, crosses_cores, cycle_count, dispose,
-    fn_addr, int_to_ptr, on_bare, on_bsd, on_cores, on_libc, on_macos, on_wasm, on_windows, on_x64,
-    pause as hold_on, prefetch, publish, size_of, slice_ptr, stack_need, switch_stack, thread_ptr,
-    unlikely, waits_elsewhere
+    addr_of, addr_of_mut, align_of, atomic_publish, blank, by_cores, call_addr, call_code,
+    crosses_cores, cycle_count, dispose, fn_addr, int_to_ptr, on_bare, on_bsd, on_cores, on_libc,
+    on_macos, on_wasm, on_windows, on_x64, pause as hold_on, prefetch, publish, size_of, slice_ptr,
+    stack_need, switch_stack, thread_ptr, unlikely, waits_elsewhere
 }
 use std.bare
 use std.cells.close_cells
@@ -594,7 +594,7 @@ impl Loop {
             if owner & CALLED == 0 {
                 self.complete(owner, slip.peek().result)
             } else {
-                addr_of(slip.place().owner).store(0)
+                atomic_publish(addr_of(slip.place().owner), 0)
                 self.call_back(owner - CALLED)
             }
             at = next

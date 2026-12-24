@@ -246,3 +246,91 @@ test "a place in line that is given up goes to the last one who waits" {
     )?
     Fs.remove_all(at)?
 }
+
+@derive(Pack)
+struct Till { sum: u64 = 0, times: u64 = 0 }
+
+@derive(Pack)
+enum Sale { Sold(u64) }
+
+fn busy(rounds: u64) -> u64 {
+    var x = rounds
+    for i in 0..rounds { x = x *% 6364136223846793005 +% i }
+    x
+}
+
+@actor
+impl Till {
+    fn apply(mut self, event: Sale) {
+        let Sold(amount) = event
+        self.sum += amount
+        self.times += 1
+    }
+    pub fn sell(mut self, amount: u64) -> u64 {
+        self.apply(Sold(amount))
+        self.times
+    }
+    pub fn sell_slowly(mut self, amount: u64) -> u64 {
+        if busy(400_000) == 1 { return 0 }
+        self.apply(Sold(amount))
+        self.times
+    }
+    pub fn all(self) -> (u64, u64) { (self.sum, self.times) }
+}
+
+fn crowd_at(
+    till: One<Till>,
+    clients: usize,
+    turns: usize,
+    answered: Atomic<u64>,
+    given_up: Atomic<u64>
+)
+    needs Io
+    fails Failure, Cancelled
+{
+    Io.each((0..clients).iter(), max(clients, 1), |i| {
+        var latest = 0u64
+        for k in 0..turns {
+            let now = if (i + k * 7) % 31 == 0 {
+                let limit = Duration { nanos: ((i * 7 + k * 13) % 400) as i64 * 1000 }
+                Io.within(limit, || till.sell(1)?)?
+            } else if (i * 5 + k) % 997 == 0 {
+                Some(till.sell_slowly(1)?)
+            } else {
+                Some(till.sell(1)?)
+            }
+            if now is Some(times) {
+                expect times > latest
+                latest = times
+                answered.add(1)
+            } else {
+                given_up.add(1)
+            }
+        }
+    })?
+}
+
+test "one busy actor carries out the turns of a crowd on every core once and in order" {
+    for (round, cores) in [1usize, 4, 4, 7].iter().enumerate() {
+        provide Io = Cores.new(cores)
+        provide Alloc = SharedArena.new()
+        provide Fs = OsFs {}
+        let at = folder("crowd-{round}")
+        try Fs.remove_all(at)
+        let options = Options { shards: 1 + round, waits_for_disk: round != 2 }
+        let (answered, given_up) = (Atomic.new(0u64), Atomic.new(0u64))
+        var before = (0u64, 0u64)
+        Till.host(
+            at,
+            |tills| {
+                crowd_at(tills.of("till"), 700, 40, answered, given_up)?
+                before = tills.of("till").all()?
+            },
+            options
+        )?
+        expect before.0 == before.1
+        expect before.1 >= answered.load() && before.1 <= answered.load() + given_up.load()
+        Till.host(at, |tills| { expect tills.of("till").all()? == before }, options)?
+        Fs.remove_all(at)?
+    }
+}

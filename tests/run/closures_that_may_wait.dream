@@ -1,0 +1,52 @@
+@trusted
+
+use std.intrinsics.may_wait
+use std.task.{Channel, TaskIo}
+
+struct Pair { left: u64, name: str }
+
+struct Job { work: move fn() -> u64 }
+
+fn is_calm(work: fn() -> u64) -> bool { !may_wait(work) }
+
+fn all(work: fn() -> u64, count: u64)
+    needs Out, Alloc, Io
+{
+    let (pair, names) = (Pair { left: count, name: "ab" }, ["a", "b"])
+    let letters: Vec<u8> = [1, 2]
+    let line = Channel<u64>.new(1)
+    let twice = || count * 2
+    Out.println("nothing {is_calm(|| 1)}")
+    Out.println("numbers and texts {is_calm(|| pair.left + names.len as u64 + letters.len as u64)}")
+    Out.println("another closure {is_calm(|| twice() + 1)}")
+    Out.println(
+        "memory {is_calm(|| {
+            let made: Vec<u64> = (0..count).iter().collect()
+            made.len as u64
+        })}"
+    )
+    Out.println(
+        "output {is_calm(|| {
+            Out.print("")
+            1
+        })}"
+    )
+    Out.println("a function that was given {is_calm(|| work())}")
+    Out.println(
+        "a channel {is_calm(|| {
+            line.close()
+            1
+        })}"
+    )
+    Out.println("a clock of the tasks {is_calm(|| if Io.now().since(Io.now()).nanos > 0 { 1 } else { 2 })}")
+    let job = Job { work: move || 5 }
+    Out.println("a function nobody knows {is_calm(|| (job.work)())}")
+    line.close()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    provide Io = TaskIo.new()
+    all(|| 3, 4)
+}
