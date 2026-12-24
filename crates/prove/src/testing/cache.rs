@@ -1,7 +1,7 @@
 use super::program::{load, root};
 use crate::shared::Shared;
 use crate::{Options, ProofCache, Prover, prove_all};
-use dream_base::{FxHashMap, Hash128, par::par_map};
+use dream_base::{Diag, FxHashMap, Hash128, par::par_map};
 use dream_thir::*;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,12 +34,43 @@ fn proven(cache: &Memory, text: &str) -> Option<Program> {
 }
 
 fn proven_beside(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<Program> {
-    let (mut p, _, diags) = load("main", text, false);
+    told_beside(cache, text, std_is_built_in).map(|x| x.0)
+}
+
+fn told_beside(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<(Program, Vec<String>)> {
+    let (mut p, sm, diags) = load("main", text, false);
     p.std_is_built_in = std_is_built_in;
     diags.is_empty().then(|| {
-        prove_all(&mut p, OPTIMIZE, Some(cache));
-        p
+        let own = |d: &Diag| sm.loc(d.span.lo).is_some_and(|l| l.file.module == "main");
+        let told = prove_all(&mut p, OPTIMIZE, Some(cache)).0.iter().filter(|d| own(d)).map(told).collect();
+        (p, told)
     })
+}
+
+fn told(d: &Diag) -> String {
+    format!("{:?} {} {}", d.span, d.code, d.msg)
+}
+
+fn as_fresh(cache: &Memory, text: &str, std_is_built_in: bool) -> Option<Result<usize, String>> {
+    told_beside(cache, text, std_is_built_in).map(|(p, before)| is_fresh(&p, before, text))
+}
+
+fn is_fresh(p: &Program, mut before: Vec<String>, text: &str) -> Result<usize, String> {
+    let sh = Shared::new(p);
+    let mut prover = Prover::new(&sh, OPTIMIZE);
+    let (mut compared, mut now) = (0, vec![]);
+    for (d, b) in p.bodies.iter_enumerated() {
+        let Some(b) = b.as_ref().filter(|_| !sh.is_std(d)) else { continue };
+        let fresh = prover.prove(d);
+        if fresh.facts != b.facts {
+            return Err(format!("facts of {} differ in\n{text}", p.path(d)));
+        }
+        now.extend(fresh.diags.iter().map(told));
+        compared += 1;
+    }
+    before.sort();
+    now.sort();
+    if before == now { Ok(compared) } else { Err(format!("{before:?} was told, {now:?} is told without a cache, of\n{text}")) }
 }
 
 #[test]
@@ -105,11 +136,12 @@ fn clauses_of_an_endless_loop_belong_to_its_proof() {
 
 #[test]
 fn cached_proofs_agree_with_fresh_ones_after_edits() {
-    const EDITS: [(&str, &str); 12] =
-        [(" <= ", " < "), (" < ", " <= "), (" + 1", " + 2"), (" - 1", ""), (" == ", " != "), (" && ", " || "), ("requires ", "ensures "), (" 0", " 1"), ("u32", "u8"), (" > ", " >= "), ("+", "-"), ("mut ", "")];
+    const EDITS: [(&str, &str); 24] =
+        [(" <= ", " < "), (" < ", " <= "), (" + 1", " + 2"), (" - 1", ""), (" == ", " != "), (" && ", " || "), ("requires ", "ensures "), (" 0", " 1"), ("u32", "u8"), (" > ", " >= "), ("+", "-"), ("mut ", ""), ("@trusted\n", ""), ("@checked\n", ""), ("i64", "i32"), ("usize", "u64"), ("i32", "u32"), ("ensures ", "requires "), (" / ", " % "), (" 1", " 2"), ("struct ", "linear struct "), ("true", "false"), ("invariant ", "decreases "), ("*", "+")];
     let count: usize = std::env::var("PROVE_EDITS").map_or(10, |n| n.parse().unwrap());
     let start: usize = std::env::var("PROVE_SEED").map_or(0, |n| n.parse().unwrap());
-    let mut files: Vec<_> = std::fs::read_dir(root().join("tests/prove")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
+    let folders = std::env::var("PROVE_FOLDERS").unwrap_or("tests/prove".into());
+    let mut files: Vec<_> = folders.split(',').flat_map(|f| std::fs::read_dir(root().join(f)).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
     files.sort();
     let texts: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
     let mut edited: Vec<(usize, String)> = vec![];
@@ -120,23 +152,45 @@ fn cached_proofs_agree_with_fresh_ones_after_edits() {
         edited.extend(edits.into_iter().rev().step_by(step).map(|t| (i, t)));
     }
     let cache = Memory::default();
-    let agree = |i: usize, t: &str| {
-        let Some(p) = proven_beside(&cache, t, i % 4 != 0) else { return 0 };
-        let sh = Shared::new(&p);
-        let mut prover = Prover::new(&sh, OPTIMIZE);
-        let mut compared = 0;
-        for (d, b) in p.bodies.iter_enumerated() {
-            let Some(b) = b.as_ref().filter(|_| !sh.is_std(d)) else { continue };
-            let fresh = prover.prove(d);
-            assert!(fresh.facts == b.facts, "{}: facts of {} differ in\n{t}", files[i].display(), p.path(d));
-            compared += 1;
-        }
-        compared
-    };
+    let agree = |i: usize, t: &str| as_fresh(&cache, t, i % 4 != 0).map_or(0, |r| r.unwrap_or_else(|e| panic!("{}: {e}", files[i].display())));
     let whole = par_map(texts.len(), 1, |i| agree(i, &texts[i]));
     let after_edits = par_map(edited.len(), 1, |k| agree(edited[k].0, &edited[k].1));
     let compared: usize = whole.iter().chain(&after_edits).sum();
     eprintln!("{} edits, {compared} compared", edited.len());
     let (found, all) = cache.counts();
     assert!(compared > 100 && found > all, "{compared} compared, {found} found of {all}");
+}
+
+#[test]
+fn what_makes_a_type_copyable_belongs_to_the_proofs_that_repeat_it() {
+    let own = "impl Clone for X {\n    fn clone(self) -> X { X { a: self.a ^ 1 } }\n}\n";
+    let text = |of: &str, clone: &str| format!("@trusted\n\n{of}\nfn some(move v: X, n: usize) -> Vec<X>\n    needs Alloc\n    requires n > 2\n    ensures result[1].a == result[0].a\n{{\n    let r: Vec<X> = [move v; n]\n    r\n}}\n{clone}fn main() {{}}\n");
+    let is_c = (text("foreign \"c\" {\n    struct X { a: u32 }\n}", own), text("@ordered\nstruct X { a: u32 }", own));
+    let is_sealed = (text("@derive(Clone)\nstruct X { a: u32 }", ""), text("@derive(Clone)\n@sealed\nstruct X { a: u32 }", ""));
+    for (copied, cloned) in [is_c, is_sealed] {
+        let cache = Memory::default();
+        assert_eq!(told_beside(&cache, &copied, true).unwrap().1, [""; 0]);
+        let (p, told) = told_beside(&cache, &cloned, true).unwrap();
+        assert!(told.iter().any(|t| t.contains("E0701")), "{told:?} of\n{cloned}");
+        is_fresh(&p, told, &cloned).unwrap();
+    }
+}
+
+#[test]
+fn what_a_raw_function_says_of_a_lent_place_is_not_kept() {
+    let text = "@trusted\n\nstruct Pair { a: usize, b: usize }\nimpl Pair {\n    fn first(mut self) -> mut usize\n        ensures self.b == old(self.b)\n    {\n        self.a\n    }\n}\nfn set(mut x: usize) { x = 9 }\nfn of(xs: [u32; 5]) -> u32 {\n    var p = Pair { a: 1, b: 3 }\n    set(mut p.first())\n    xs[p.b]\n}\nfn main() {}\n";
+    let cache = Memory::default();
+    let facts = [false, true].map(|is_raw| {
+        let (mut p, _, diags) = load("main", text, false);
+        assert!(diags.is_empty(), "{diags:?}");
+        p.std_is_built_in = true;
+        let named = |p: &Program, name: &str| p.defs.iter_enumerated().find(|(d, x)| x.name.as_str() == name && x.kind == DefKind::Fn && !p.is_std(*d)).unwrap().0;
+        let (first, of) = (named(&p, "first"), named(&p, "of"));
+        p.defs[first].raw = is_raw;
+        prove_all(&mut p, OPTIMIZE, Some(&cache));
+        let kept = p.body(of).unwrap().facts.clone();
+        assert_eq!(Prover::new(&Shared::new(&p), OPTIMIZE).prove(of).facts, kept, "raw: {is_raw}");
+        kept
+    });
+    assert_ne!(facts[0], facts[1]);
 }
