@@ -182,6 +182,26 @@ test "the rules of the protocol are kept" {
     })?
 }
 
+test "a message as long as allowed comes in many parts, most of them empty" {
+    with_server(|at| {
+        let first: Vec<u8> = (0..99990usize).map(|i| (i % 251) as u8).collect()
+        let last: [u8] = b"0123456789"
+        let answer = talk(
+            at,
+            joined([
+                b"\x02\xff\0\0\0\0\0\x01\x86\x96\0\0\0\0",
+                first,
+                b"\x00\x80\0\0\0\0".repeat(3000),
+                b"\x80\x8a\0\0\0\0",
+                last,
+                b"\x88\x80\0\0\0\0"
+            ])
+        )?
+        let head = b"\x82\x7f\0\0\0\0\0\x01\x86\xa0"
+        expect answer == joined([head, first, last, b"\x88\x00"])
+    })?
+}
+
 fn status_of(at: Address, head: str) -> String
     needs Net, Io, Alloc
     fails IoError
