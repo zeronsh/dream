@@ -1,0 +1,36 @@
+use std.c.Foreign
+use std.shader
+use std.shader.{Group, Scatter}
+use gpu.vulkan.Gpu
+
+@shader.kernel(64)
+fn first_of_a_group(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    let held = group.deal<u32, 8>(|k, own| for i in 0u32..4 { if k.index * 4 + i < 1 { own.put(k.index * 4 + i, values[5]) } })
+    group.run(|k| out.put(k.run, held.at(k.index % 8)))
+}
+
+@shader.kernel(64)
+fn first_of_all(group: Group<64>, values: [u32], out: Scatter<u32>) {
+    group.run(|k| for i in 0u32..4 { if k.run * 4 + i < 1 { out.put(k.run * 4 + i, values[5]) } })
+}
+
+fn main()
+    needs Foreign, Out, Alloc
+{
+    let gpu = Gpu.open() else { return Out.println("skipped") }
+    defer gpu.close()
+    let values = gpu.buffer([7u32; 64])
+    defer values.close()
+    var into = gpu.buffer([0u32; 1024])
+    defer into.close()
+    var seen = [0u32; 1024]
+    gpu.run(first_of_a_group.times(1024, values, mut into))
+    gpu.read(into, mut seen)
+    var right = 0
+    for i in 0..1024 { right += (seen[i] == if i % 8 == 0 { 7u32 } else { 0 }) as i32 }
+    Out.println("{right}")
+    gpu.write(mut into, [0u32; 1024])
+    gpu.run(first_of_all.times(1024, values, mut into))
+    gpu.read(into, mut seen)
+    Out.println("{seen[..4]:?}")
+}

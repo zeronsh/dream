@@ -487,14 +487,15 @@ impl Flow {
         }
         let mapped = if guaranteed || readable || n.valid.is_empty() { None } else { Scev::new(f, n).mapped(l, &c.addr, &c.addr, None, c.ty.bytes()) };
         let others = c.events.iter().any(|e| matches!(e.2, Event::Clobber { others: true, .. }));
+        let runs_beside_others = f.attrs.near && !matches!(c.root, Root::Slot(_));
         let owned = match c.root {
+            _ if runs_beside_others => false,
             Root::Param(k) if f.sig.params[k as usize].has(Param::UNSHARED) => true,
             _ if alias.is_captured(c.root) && (others || !guaranteed) => false,
             Root::Slot(_) => true,
             Root::Param(_) if alias.exclusive(f, c.root) => guaranteed || readable || mapped.is_some_and(|p| alias.root[p] == c.root),
             _ => false,
-        } || guaranteed && alias.lent(f, c.mem.alias, alias.depth)
-            || readable && alias.may_be_written(f, c.mem.alias);
+        } || !runs_beside_others && (guaranteed && alias.lent(f, c.mem.alias, alias.depth) || readable && alias.may_be_written(f, c.mem.alias));
         if !guaranteed && mapped.is_none() && !readable && !c.mem.has(Mem::DEREF) {
             return None;
         }
