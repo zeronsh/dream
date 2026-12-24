@@ -358,6 +358,12 @@ pub service Net {
     @raw
     fn is_of_page() -> bool { false }
     @raw
+    fn glance(socket: Socket, mut into: [u8]) -> Option<Option<usize>>
+        fails IoError
+    {
+        None
+    }
+    @raw
     fn speaks(socket: Socket) -> Option<str>
         fails IoError
     {
@@ -840,6 +846,18 @@ fn look_up_on_windows(name: str) -> Vec<Ip>
 impl Net for OsNet {
     fn only_fills(self) -> bool { true }
     fn is_of_page(self) -> bool { on_web() }
+    fn glance(self, socket: Socket, mut into: [u8]) -> Option<Option<usize>>
+        fails IoError
+    {
+        if on_windows() || on_web() || into.len == 0 { return None }
+        let n = Request {
+            code: RECEIVE,
+            fd: socket.fd,
+            at: slice_ptr(into).address(),
+            len: min(into.len, 0x7fff_f000)
+        }.attempt()
+        Some(if n == sys.again() { None } else { Some(checked(n)?) })
+    }
     fn listen(self, at: Address, shared: bool) -> Listener
         fails IoError
     {
