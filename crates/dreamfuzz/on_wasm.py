@@ -1,4 +1,4 @@
-import collections, concurrent.futures, os, pathlib, random, shutil, subprocess, sys, tempfile
+import collections, concurrent.futures, os, pathlib, random, shutil, subprocess, sys, tempfile, zlib
 
 HERE = pathlib.Path(__file__).resolve().parent
 DREAM = os.environ.get("DREAM_FOR_WASM") or str(HERE.parents[1] / "target/fastrel/dream")
@@ -14,7 +14,7 @@ WAYS = {"debug": ("--debug", []), "fast": ("--release", []), "small": ("--releas
 LEVELS = [[], [], [], ["--cpu=wasm-relaxed"]]
 BATCH = 100
 MEMORY_SECTION = 5
-PAGES_BELOW_THE_HEAP = 32768
+PAGES_BELOW_THE_HEAP = [32768, 32764, 32767, 64500]
 RAISED = 0.35
 USAGE = """on_wasm.py valid FIRST_SEED COUNT [JOBS]
 on_wasm.py files FILES
@@ -62,13 +62,14 @@ def spelled(n):
 
 def raise_heap(module):
     old = pathlib.Path(module).read_bytes()
+    pages = PAGES_BELOW_THE_HEAP[zlib.crc32(old) % len(PAGES_BELOW_THE_HEAP)]
     out, at = [old[:8]], 8
     while at < len(old):
         kind = old[at]
         size, start = number(old, at + 1)
         body, at = old[start : start + size], start + size
         if kind == MEMORY_SECTION and body[:2] == b"\x01\x00":
-            body = body[:2] + spelled(max(number(body, 2)[0], PAGES_BELOW_THE_HEAP))
+            body = body[:2] + spelled(max(number(body, 2)[0], pages))
         out += [bytes([kind]), spelled(len(body)), body]
     pathlib.Path(module).write_bytes(b"".join(out))
 
