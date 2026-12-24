@@ -2,6 +2,7 @@ use std.intrinsics.{
     addr_of, atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, size_of, slice_from_raw,
     str_from_bytes, thread_ptr
 }
+use std.memory.lasting
 use std.rt.{map_memory, tell_leak, tell_twice, unmap_memory}
 
 const PLACES: usize = 8192
@@ -30,11 +31,13 @@ struct Block {
 struct Gone {
     at: usize
     by: usize
+    life: usize
 }
 
 struct Book {
     room: usize
     live: usize
+    life: usize
     gone: [Gone; REMEMBERED]
 }
 
@@ -44,29 +47,64 @@ fn hash(at: usize) -> usize {
 
 fn bytes_of(room: usize) -> usize { size_of<Book>() + room * size_of<Block>() }
 
-fn block(book: ptr<Book>, i: usize) -> ptr<Block> { book.add(1).cast<Block>().add(i) }
+fn block(book: ptr<Book>, i: usize) -> ptr<Block>
+    requires lasting(book, 1)
+{
+    book.add(1).cast<Block>().add(i)
+}
 
-fn read(book: ptr<Book>, i: usize) -> Block { block(book, i).load() }
+fn read(book: ptr<Book>, i: usize) -> Block
+    requires lasting(book, 1)
+{
+    block(book, i).load()
+}
 
-fn write(book: ptr<Book>, i: usize, what: Block) { block(book, i).store(what) }
+fn write(book: ptr<Book>, i: usize, what: Block)
+    requires lasting(book, 1)
+{
+    block(book, i).store(what)
+}
 
-fn room_of(book: ptr<Book>) -> usize { book.peek().room }
+fn room_of(book: ptr<Book>) -> usize
+    requires lasting(book, 1)
+{
+    book.peek().room
+}
 
-fn live_in(book: ptr<Book>) -> usize { book.peek().live }
+fn live_in(book: ptr<Book>) -> usize
+    requires lasting(book, 1)
+{
+    book.peek().live
+}
 
-fn set_live(book: ptr<Book>, live: usize) { book.place().live = live }
+fn set_live(book: ptr<Book>, live: usize)
+    requires lasting(book, 1)
+{
+    book.place().live = live
+}
 
 fn word(at: usize) -> usize { int_to_ptr<usize>(at).load() }
 
 fn set_word(at: usize, value: usize) { int_to_ptr<usize>(at).store(value) }
 
-fn new_book(room: usize) -> ptr<Book> {
+fn new_book(room: usize) -> ptr<Book>
+    ensures lasting(result, 1)
+{
     let book = int_to_ptr<Book>(map_memory(bytes_of(room)))
     book.place().room = room
     book
 }
 
-fn gone(book: ptr<Book>, at: usize) -> ptr<Gone> {
+fn book_of(place: usize) -> ptr<Book>
+    ensures lasting(result, 1)
+{
+    if word(place) == 0 { set_word(place, new_book(FIRST_ROOM).address()) }
+    int_to_ptr<Book>(word(place))
+}
+
+fn gone(book: ptr<Book>, at: usize) -> ptr<Gone>
+    requires lasting(book, 1)
+{
     let first = addr_of(book.place().gone).address()
     int_to_ptr<Gone>(first).add(hash(at) % REMEMBERED)
 }
@@ -86,7 +124,9 @@ fn place_of(table: ptr<usize>, heap: usize) -> usize {
     0
 }
 
-fn put(book: ptr<Book>, made: Block) {
+fn put(book: ptr<Book>, made: Block)
+    requires lasting(book, 1)
+{
     let room = room_of(book)
     var i = hash(made.at) % room
     while read(book, i).at != 0 { i = (i + 1) % room }
@@ -94,7 +134,9 @@ fn put(book: ptr<Book>, made: Block) {
     set_live(book, live_in(book) + 1)
 }
 
-fn find(book: ptr<Book>, at: usize) -> usize {
+fn find(book: ptr<Book>, at: usize) -> usize
+    requires lasting(book, 1)
+{
     let room = room_of(book)
     var i = hash(at) % room
     loop {
@@ -105,7 +147,9 @@ fn find(book: ptr<Book>, at: usize) -> usize {
     }
 }
 
-fn take(book: ptr<Book>, at: usize) -> bool {
+fn take(book: ptr<Book>, at: usize) -> bool
+    requires lasting(book, 1)
+{
     let room = room_of(book)
     var i = find(book, at)
     if i == room { return false }
@@ -125,13 +169,17 @@ fn take(book: ptr<Book>, at: usize) -> bool {
     true
 }
 
-fn wider(book: ptr<Book>) -> ptr<Book> {
+fn wider(book: ptr<Book>) -> ptr<Book>
+    requires lasting(book, 1)
+    ensures lasting(result, 1)
+{
     let wide = new_book(room_of(book) * 2)
     for i in 0..room_of(book) {
         let kept = read(book, i)
         if kept.at != 0 { put(wide, kept) }
     }
     wide.place().gone = book.peek().gone
+    wide.place().life = book.peek().life
     drop_book(book)
     wide
 }
@@ -142,14 +190,13 @@ fn made(table: ptr<usize>, heap: usize, at: usize, size: usize) {
     if size == 0 { return }
     let place = place_of(table, heap)
     if place == 0 { return }
-    if word(place) == 0 { set_word(place, new_book(FIRST_ROOM).address()) }
-    var book = int_to_ptr<Book>(word(place))
+    var book = book_of(place)
     if live_in(book) * 2 >= room_of(book) {
         book = wider(book)
         set_word(place, book.address())
     }
     let before = gone(book, at)
-    if before.load().at == at { before.store(Gone { at: 0, by: 0 }) }
+    if before.load().at == at { before.store(Gone { at: 0, by: 0, life: 0 }) }
     let held = thread_ptr().add(SHARES_WORD).load()
     put(book, Block { at, size, maker: thread_ptr().add(MAKER_WORD).load(), held })
 }
@@ -158,15 +205,15 @@ fn made(table: ptr<usize>, heap: usize, at: usize, size: usize) {
 @noinline
 fn freed(table: ptr<usize>, heap: usize, at: usize, size: usize) {
     let place = place_of(table, heap)
-    if size == 0 || place == 0 || word(place) == 0 { return }
-    let book = int_to_ptr<Book>(word(place))
+    if size == 0 || place == 0 { return }
+    let book = book_of(place)
     let (by, before) = (thread_ptr().add(MAKER_WORD).load(), gone(book, at))
     let last = before.load()
-    if take(book, at) {
-        before.store(Gone { at, by })
-    } else if last.at == at {
+    let life = book.peek().life
+    if !take(book, at) && last.at == at && last.life == life {
         tell_twice(name_of(by), name_of(last.by))
     }
+    before.store(Gone { at, by, life })
 }
 
 fn may_tell(table: ptr<usize>) -> bool {
@@ -179,14 +226,18 @@ fn may_tell(table: ptr<usize>) -> bool {
     atomic_add(told, 1usize) < MOST_TOLD
 }
 
-fn hold(book: ptr<Book>, i: usize, next: usize) -> usize {
+fn hold(book: ptr<Book>, i: usize, next: usize) -> usize
+    requires lasting(book, 1)
+{
     var b = read(book, i)
     b.held = next
     write(book, i, b)
     i + 2
 }
 
-fn drop_what_is_shared(book: ptr<Book>) {
+fn drop_what_is_shared(book: ptr<Book>)
+    requires lasting(book, 1)
+{
     let room = room_of(book)
     var next = LAST
     for i in 0..room {
@@ -221,8 +272,11 @@ fn name_of(maker: usize) -> str {
 fn ended(table: ptr<usize>, heap: usize, is_told: usize) {
     let place = place_of(table, heap)
     if place == 0 || word(place) == 0 { return }
-    let book = int_to_ptr<Book>(word(place))
-    if live_in(book) == 0 && room_of(book) == FIRST_ROOM { return }
+    let book = book_of(place)
+    if live_in(book) == 0 && room_of(book) == FIRST_ROOM {
+        book.place().life = book.peek().life + 1
+        return
+    }
     set_word(place, 0)
     if is_told == 0 { return drop_book(book) }
     drop_what_is_shared(book)

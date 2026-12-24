@@ -29,7 +29,7 @@ std.io 26
 std.jni 49
 std.json 5
 std.jsonindex 9
-std.leaks 36
+std.leaks 27
 std.line 1
 std.linuxscreen 14
 std.lock 32

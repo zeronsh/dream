@@ -61,3 +61,18 @@ test "a heap that ends early takes nothing along" {
     }
     dispose(names)
 }
+
+fn given_across(is_of_left: bool) -> usize {
+    var (left, right) = (Heap {}, Heap {})
+    let block = if is_of_left { left.alloc(48, 8) } else { right.alloc(48, 8) }
+    left.free(block, 48, 8)
+    left.release()
+    right.release()
+    block.address()
+}
+
+test "a heap that lives where another ended knows nothing of its blocks" {
+    let first = given_across(true)
+    let second = given_across(false)
+    expect first == second
+}

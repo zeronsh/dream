@@ -102,7 +102,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("std/cells", 1),
         ("packages/actor/src/actor/desk", 4),
         ("std/thread", 4),
-        ("packages/walk/src/walk", 1),
+        ("packages/walk/src/walk", 2),
         ("std/task", 3),
         ("std/cores", 16),
     ] {
@@ -112,7 +112,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     }
 }
 
-const MISTAKES: [(&str, &str, &str, &str); 21] = [
+const MISTAKES: [(&str, &str, &str, &str); 22] = [
     (
         "std/sync",
         "if atomic_change<u32, SWAP, 2>(at, 0) == 2 {",
@@ -184,6 +184,12 @@ const MISTAKES: [(&str, &str, &str, &str); 21] = [
         "    unlock(q)\n    item\n}\n\nfn take_first",
         "    item\n}\n\nfn take_first",
         "all threads wait",
+    ),
+    (
+        "packages/walk/src/walk",
+        "        atomic_add(addr_of(node.place().users), 1u32)\n        self.here = node.address()",
+        "        self.here = node.address()",
+        "expected right.peek().users == 1",
     ),
     (
         "std/cores",

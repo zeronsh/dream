@@ -2265,6 +2265,48 @@ test "all orders of a queue that others take from" {
     })
 }
 
+test "all orders in which two workers leave the folders they share" {
+    orders.every_order(|| {
+        let room = map_memory(4096)
+        var (one, two) = (Worker { shared: room, index: 0 }, Worker { shared: room, index: 1 })
+        let (me, other) = (addr_of_mut(mut one), addr_of_mut(mut two))
+        let above = me.place().new_node(0, b"r", 0, 2)
+        let left = me.place().new_node(above.address(), b"a", 1, 4)
+        let right = me.place().new_node(above.address(), b"b", 1, 4)
+        atomic_add(addr_of(above.place().users), 2u32)
+        threads(|t| {
+            t.start(|| {
+                other.place().enter(left)
+                other.place().drop_node(left.address())
+                other.place().drop_node(other.peek().here)
+            })
+            me.place().enter(above)
+            me.place().drop_node(above.address())
+            me.place().enter(right)
+            me.place().drop_node(right.address())
+            expect right.peek().users == 1
+            me.place().drop_node(me.peek().here)
+        })
+        var given_back = [0usize; 3]
+        for i in 0..8usize {
+            let at = if i < 4 {
+                me.place().heap.alloc(98, 8).address()
+            } else {
+                other.place().heap.alloc(98, 8).address()
+            }
+            for (k, node) in [above, left, right].iter().enumerate() {
+                if node.address() == at { given_back[k] += 1 }
+            }
+        }
+        expect given_back == [1, 1, 1]
+        me.peek().path.free()
+        other.peek().path.free()
+        me.place().heap.release()
+        other.place().heap.release()
+        unmap_memory(room, 4096)
+    })
+}
+
 test "rules in memory" {
     provide Fs = MemFs {}
     exercise_rules("work", 1)?

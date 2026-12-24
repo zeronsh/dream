@@ -1,0 +1,10 @@
+@trusted
+
+test "a block of another heap is given back twice" {
+    var (left, right) = (Heap {}, Heap {})
+    let block = right.alloc(48, 8)
+    left.free(block, 48, 8)
+    left.free(block, 48, 8)
+    left.release()
+    right.release()
+}

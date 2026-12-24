@@ -1,0 +1,5 @@
+$ test --accept-assume across.dream
+FAILED a block of another heap is given back twice
+  across.dream:7: a block is given back here that was given back before, at across.dream:6
+0 passed, 1 failed
+--- exit status 1
