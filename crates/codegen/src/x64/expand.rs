@@ -10,10 +10,11 @@ use dream_ir::build::Builder;
 use dream_ir::*;
 use dream_x64::asm::vop;
 
-pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
+pub fn expand(f: &Function, cpu: &Cpu, masked: bool) -> Option<Function> {
+    let wide = has_masks(cpu) && (masked || f.has_wide_or_masked());
     let placed = scaled_first(f);
-    let each = expand_each(placed.as_ref().unwrap_or(f), cpu).or(placed);
-    let together = check_conversions_together(each.as_ref().unwrap_or(f), cpu);
+    let each = expand_each(placed.as_ref().unwrap_or(f), cpu, wide).or(placed);
+    let together = check_conversions_together(each.as_ref().unwrap_or(f), wide);
     together.or(each)
 }
 
@@ -23,8 +24,7 @@ fn converts(f: &Function, i: InstId) -> bool {
     matches!(f.insts[i].op, Inst::Cast(CastOp::FpToSi, to, _) if to.is_vector() && to.scalar() == Type::I32)
 }
 
-fn check_conversions_together(f: &Function, cpu: &Cpu) -> Option<Function> {
-    let wide = has_masks(cpu) && f.has_wide_or_masked();
+fn check_conversions_together(f: &Function, wide: bool) -> Option<Function> {
     let registers = |f: &Function, i: InstId| f.ty(f.insts[i].first).bytes().div_ceil(if wide { 64 } else { 32 });
     let work: Vec<Block> = f.blocks.iter_enumerated().filter(|(_, d)| !d.cold && d.insts.iter().filter(|i| converts(f, **i)).map(|i| registers(f, *i)).sum::<u32>() > 1).map(|b| b.0).collect();
     let mut new: Option<Function> = None;
@@ -115,12 +115,9 @@ fn check(f: &mut Function, b: Block, same: Vec<InstId>) -> Block {
     join
 }
 
-fn expand_each(f: &Function, cpu: &Cpu) -> Option<Function> {
-    if !f.has_wide_or_masked() {
-        return expand_ops::<X64>(f, cpu, false);
-    }
-    if has_masks(cpu) {
-        return expand_ops::<X64>(f, cpu, true);
+fn expand_each(f: &Function, cpu: &Cpu, wide: bool) -> Option<Function> {
+    if wide || !f.has_wide_or_masked() {
+        return expand_ops::<X64>(f, cpu, wide);
     }
     let f = f.halved(true, &|_| false);
     Some(expand_ops::<X64>(&f, cpu, false).unwrap_or(f))

@@ -192,8 +192,8 @@ impl Machine for X64 {
     const FILLS: Option<i64> = Some(1 << 20);
     const COPIES: Option<i64> = None;
     const JUMPS_THROUGH_MEMORY: bool = true;
-    fn expand(f: &Function, cpu: &Cpu, _: u8) -> Option<Function> {
-        expand::expand(f, cpu)
+    fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
+        expand::expand(f, cpu, way > 0)
     }
     fn needs_expansion(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool {
         expand::needed(f, cpu, wide, cold, op)
