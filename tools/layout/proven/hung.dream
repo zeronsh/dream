@@ -8,7 +8,7 @@ use ledger.{
     Ledger, home_of, is_level_right, is_noted, is_paid, link_of, list_of, name_at, what_is_noted
 }
 use lists
-use page.Page
+use page.{Page, same_rest}
 use values.only_values
 use respace.same_head
 use sense.{IDS, is_sensible, it_is_sensible, it_makes_sense, nth, turn_of}
@@ -86,6 +86,7 @@ impl<F: Font> Page<F> {
             self.a.askew[list_of(self.kids.count.s, l)] &&
             forall d in 0..0x4000_0000_0000_0000: d != list_of(self.kids.count.s, l) implies
                 self.a.askew[d] == old(self).a.askew[d]
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store
@@ -196,6 +197,7 @@ impl<F: Font> Page<F> {
                 turn_of(old(self).kids.tree.store.batches[n], r)
             )
         )
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store
@@ -283,6 +285,7 @@ impl<F: Font> Page<F> {
             same_tops(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n]) &&
             self.kids.tree.store.batches[n].cell[SHAPE][j] == s as i64
         ensures is_dressed_in(old(self).a, self.a, name_at(old(self).kids.tree.store.batches[n], j))
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store

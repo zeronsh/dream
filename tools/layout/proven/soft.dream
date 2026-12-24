@@ -10,8 +10,8 @@ use rise.{
 use shape.{NO_PART, Shape, is_filled, it_is_steady}
 use thought.the_same_numbers
 use worth.{
-    Font, Head, Seen, Spot, allows, are_broad, broad, content, gap_of, head, is_broad, is_free,
-    is_high, is_meant, is_offer, it_is_meant, its_height_is_right, its_width_is_right,
+    is_stretched, Font, Head, Seen, Spot, allows, are_broad, broad, content, gap_of, head, is_broad,
+    is_free, is_high, is_meant, is_offer, it_is_meant, its_height_is_right, its_width_is_right,
     its_widths_are_right, own_of, room_for, takes, texts_are_right
 }
 
@@ -261,7 +261,8 @@ impl Book {
                 z.natural <= LIMIT &&
                 0 <= z.tall &&
                 z.tall <= LIMIT &&
-                allows(z.low as i64, sealed(z.high as i64), offered)
+                allows(z.low as i64, sealed(z.high as i64), offered) &&
+                is_stretched(s, self.wide.size, self.grown)
     {
         let k = s.parts.len
         self.fit(k)

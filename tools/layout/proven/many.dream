@@ -11,7 +11,7 @@ use ledger.{
     nobody, renamed, under
 }
 use lists
-use page.Page
+use page.{Page, same_rest}
 use run.MANY
 use sense.{IDS, Sense, is_sensible, is_started, it_is_sensible, it_is_within}
 use shape.Shape
@@ -265,6 +265,7 @@ impl<F: Font> Page<F> {
         ensures forall x in 0..0x8000_0000: self.kids.tree.store.batches[result].name as usize <=
             x && x < self.kids.tree.store.batches[result].name as usize + count implies
             !self.a.stale[x]
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store

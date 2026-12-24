@@ -115,7 +115,7 @@ pub ghost fn it_is_a_case<F: Font>(
     all_are_housed(font, shapes, t, s, a, t.clock as i64)
 }
 
-ghost fn a_list_begins(t: Tree, s: Sense, a: Ledger, m: usize, i: usize, l: usize)
+pub ghost fn a_list_begins(t: Tree, s: Sense, a: Ledger, m: usize, i: usize, l: usize)
     requires all_hold(t, s, no_gap()) &&
         is_seat_of(t.store, m, i) &&
         s.list[m] >= 0 &&

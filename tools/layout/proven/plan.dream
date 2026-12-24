@@ -1,0 +1,157 @@
+use batch.{Batch, FULL, LINK, NAME, ORDER, RANK, SHAPE}
+use change.{is_seat, told}
+use ledger.{Ledger, link_of, name_at}
+use page.{Page, same_rest}
+use store.{BATCHES, Store, is_seat_of, only_batch}
+use tree.{is_open, same_frame}
+use values.only_values
+use worth.Font
+
+pub ghost fn is_plan_kept(a: Batch, b: Batch) -> bool {
+    b.count == a.count &&
+        b.row == a.row &&
+        b.gap == a.gap &&
+        b.owner == a.owner &&
+        if a.count as usize > FULL {
+            b.name == a.name && b.shape == a.shape && b.link == a.link
+        } else {
+            b.cell[SHAPE] == a.cell[SHAPE] &&
+                b.cell[LINK] == a.cell[LINK] &&
+                b.cell[NAME] == a.cell[NAME] &&
+                b.cell[ORDER] == a.cell[ORDER] &&
+                forall i in 0..64: b.cell[RANK][i] == a.cell[RANK][i]
+        }
+}
+
+@folded
+pub ghost fn is_moved<F: Font>(a: Page<F>, b: Page<F>) -> bool {
+    b.kids.tree.out == a.kids.tree.out &&
+        b.kids.tree.loose == a.kids.tree.loose &&
+        same_frame(a.kids.tree, b.kids.tree) &&
+        identical(a.kids.tree.names, b.kids.tree.names) &&
+        identical(a.kids.count, b.kids.count) &&
+        identical(a.kids.gap, b.kids.gap) &&
+        identical(b.shapes, a.shapes) &&
+        identical(b.font, a.font) &&
+        b.a.pitch == a.a.pitch &&
+        b.a.line == a.a.line &&
+        b.a.home == a.a.home &&
+        b.kids.tree.store.batches.len == a.kids.tree.store.batches.len &&
+        forall m in 0..a.kids.tree.store.batches.len: is_plan_kept(
+            a.kids.tree.store.batches[m],
+            b.kids.tree.store.batches[m]
+        )
+}
+
+pub ghost fn nothing_is_moved<F: Font>(a: Page<F>)
+    ensures is_moved(a, a)
+{}
+
+pub ghost fn it_is_moved_on<F: Font>(a: Page<F>, b: Page<F>, c: Page<F>)
+    requires is_moved(a, b) && is_moved(b, c)
+    ensures is_moved(a, c)
+{
+    assert forall m in 0..a.kids.tree.store.batches.len: is_plan_kept(
+        a.kids.tree.store.batches[m],
+        c.kids.tree.store.batches[m]
+    ) by a_plan_is_kept(
+        a.kids.tree.store.batches[m],
+        b.kids.tree.store.batches[m],
+        c.kids.tree.store.batches[m]
+    )
+}
+
+ghost fn a_plan_is_kept(a: Batch, b: Batch, c: Batch)
+    requires is_plan_kept(a, b) && is_plan_kept(b, c)
+    ensures is_plan_kept(a, c)
+{}
+
+pub ghost fn it_is_only_moved<F: Font>(a: Page<F>, b: Page<F>, n: usize)
+    requires b.kids.tree.out == a.kids.tree.out &&
+        b.kids.tree.loose == a.kids.tree.loose &&
+        same_frame(a.kids.tree, b.kids.tree) &&
+        identical(a.kids.tree.names, b.kids.tree.names) &&
+        identical(a.kids.count, b.kids.count) &&
+        identical(a.kids.gap, b.kids.gap) &&
+        identical(b.shapes, a.shapes) &&
+        identical(b.font, a.font) &&
+        b.a.pitch == a.a.pitch &&
+        b.a.line == a.a.line &&
+        b.a.home == a.a.home
+    requires n < a.kids.tree.store.batches.len &&
+        only_batch(a.kids.tree.store, b.kids.tree.store, n) &&
+        is_plan_kept(a.kids.tree.store.batches[n], b.kids.tree.store.batches[n])
+    ensures is_moved(a, b)
+{}
+
+pub ghost fn a_value_keeps_the_plan(a: Batch, b: Batch, j: usize)
+    requires j < 64 && only_values(a, b, j) && a.count as usize <= FULL
+    ensures is_plan_kept(a, b)
+{}
+
+pub ghost fn what_is_moved<F: Font>(a: Page<F>, b: Page<F>)
+    requires is_moved(a, b)
+    ensures b.kids.tree.out == a.kids.tree.out &&
+        b.kids.tree.loose == a.kids.tree.loose &&
+        same_frame(a.kids.tree, b.kids.tree) &&
+        identical(a.kids.tree.names, b.kids.tree.names) &&
+        identical(a.kids.count, b.kids.count) &&
+        identical(a.kids.gap, b.kids.gap) &&
+        identical(b.shapes, a.shapes) &&
+        identical(b.font, a.font) &&
+        b.a.pitch == a.a.pitch &&
+        b.a.line == a.a.line &&
+        b.a.home == a.a.home &&
+        b.kids.tree.store.batches.len == a.kids.tree.store.batches.len
+{}
+
+pub ghost fn a_seat_is_kept<F: Font>(a: Page<F>, b: Page<F>, m: usize, i: usize)
+    requires is_moved(a, b) && m < a.kids.tree.store.batches.len && i < 64
+    ensures is_seat_of(b.kids.tree.store, m, i) == is_seat_of(a.kids.tree.store, m, i) &&
+        is_plan_kept(a.kids.tree.store.batches[m], b.kids.tree.store.batches[m])
+    ensures told(b.kids.tree.store.batches[m], SHAPE, i) ==
+        told(a.kids.tree.store.batches[m], SHAPE, i) &&
+        told(b.kids.tree.store.batches[m], LINK, i) ==
+            told(a.kids.tree.store.batches[m], LINK, i) &&
+        told(b.kids.tree.store.batches[m], NAME, i) == told(a.kids.tree.store.batches[m], NAME, i)
+    ensures name_at(b.kids.tree.store.batches[m], i) == name_at(a.kids.tree.store.batches[m], i) &&
+        link_of(b.kids.tree.store, b.kids.tree.open, m, i) ==
+            link_of(a.kids.tree.store, a.kids.tree.open, m, i)
+{
+    a_seat_in_it_is_kept(a.kids.tree.store.batches[m], b.kids.tree.store.batches[m], i)
+}
+
+pub ghost fn a_seat_in_it_is_kept(b: Batch, now: Batch, i: usize)
+    requires i < 64 && is_plan_kept(b, now)
+    ensures is_seat(now, i) == is_seat(b, i) &&
+        told(now, SHAPE, i) == told(b, SHAPE, i) &&
+        told(now, LINK, i) == told(b, LINK, i) &&
+        told(now, NAME, i) == told(b, NAME, i)
+{
+    if b.count as usize <= FULL {
+        assert now.cell[SHAPE][i] == b.cell[SHAPE][i] &&
+            now.cell[LINK][i] == b.cell[LINK][i] &&
+            now.cell[NAME][i] == b.cell[NAME][i] &&
+            now.cell[RANK][i] == b.cell[RANK][i]
+    }
+}
+
+pub ghost fn a_level_moves_nothing<F: Font>(a: Page<F>, b: Page<F>)
+    requires identical(b.kids, a.kids) &&
+        same_rest(a, b) &&
+        b.a.pitch == a.a.pitch &&
+        b.a.line == a.a.line &&
+        b.a.home == a.a.home
+    ensures is_moved(a, b)
+{}
+
+pub ghost fn it_is_only_worked<F: Font>(a: Page<F>, b: Page<F>, c: Page<F>)
+    requires is_moved(a, b) &&
+        identical(c.kids, b.kids) &&
+        identical(c.shapes, b.shapes) &&
+        identical(c.font, b.font) &&
+        c.a.pitch == b.a.pitch &&
+        c.a.line == b.a.line &&
+        c.a.home == b.a.home
+    ensures is_moved(a, c)
+{}

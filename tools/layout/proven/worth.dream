@@ -146,15 +146,24 @@ pub ghost fn texts_are_right<F: Font>(
     gh: [i64; 4096],
     gr: [i64; 4096],
     own: i64
+) -> bool { texts_at(font, s, e.link, gh, gr, own) }
+
+pub ghost fn texts_at<F: Font>(
+    font: F,
+    s: Shape,
+    link: i64,
+    gh: [i64; 4096],
+    gr: [i64; 4096],
+    own: i64
 ) -> bool {
     if s.stiff {
         forall i in 0..s.holes.len: gh[s.holes[i].part as usize % 4096] ==
-            font.tall_of(e.link, i, on_line(s.holes[i].inner, own))
+            font.tall_of(link, i, on_line(s.holes[i].inner, own))
     } else {
         own == gr[0] &&
             forall i in 0..s.holes.len: gh[s.holes[i].part as usize % 4096] ==
                 font.tall_of(
-                    e.link,
+                    link,
                     i,
                     max(
                         0,
@@ -376,6 +385,17 @@ pub ghost fn what_is_flagged(s: Shape, at: Spot, e: Seen, h: Head)
         (s.open < 4096 && e.link != 0 implies h.row == (s.parts[s.open % 4096].look.kids == Row))
 {}
 
+pub ghost fn it_is_a_group(at: Spot, e: Seen, h: Head)
+    requires e.long == h.extent &&
+        (at.row || at.known implies e.deep == h.peak && (h.known || h.row)) &&
+        e.low == h.low &&
+        e.high == h.high &&
+        h.row == at.row &&
+        (at.bent || !h.bent) &&
+        (at.row && !at.bent implies e.low == 0 && e.high == 0)
+    ensures is_group_worth(at, e, h)
+{}
+
 pub ghost fn a_group_says(at: Spot, e: Seen, h: Head)
     requires is_group_worth(at, e, h)
     ensures e.long == h.extent &&
@@ -485,4 +505,138 @@ pub ghost fn what_a_text_is<F: Font>(
         q == s.holes[i].part as usize
     ensures own == gr[0] &&
         gh[q % 4096] == font.tall_of(e.link, i, max(0, gr[q % 4096] - frame(s.parts[q].look)))
+{}
+
+pub ghost fn it_is_flagged(s: Shape, at: Spot, e: Seen, h: Head)
+    requires at.root || at.bent || lies_along(s, at.row).pull == 0
+    requires at.row && lies_along(s, true).pull == 0 implies e.low == 0 && e.high == 0
+    requires 0 <= e.long &&
+        e.long <= LIMIT &&
+        0 <= e.deep &&
+        e.deep <= LIMIT &&
+        0 <= e.low &&
+        0 <= e.high &&
+        (s.open < 4096 && e.link != 0 implies h.row == (s.parts[s.open % 4096].look.kids == Row))
+    ensures is_flagged(s, at, e, h)
+{}
+
+pub ghost fn it_has_no_list<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    k: Head,
+    held: i64,
+    still: i64,
+    gw: [i64; 4096],
+    wide: [i64; 4096],
+    gh: [i64; 4096],
+    tall: [i64; 4096],
+    gr: [i64; 4096]
+)
+    requires (s.open == NO_PART || e.link == 0) &&
+        is_broad(font, s, at, e, h, gw, wide) &&
+        is_high(font, s, at, e, h, wide, gh, tall, gr) &&
+        is_meant(s, at, e, h, held, wide, gr)
+    ensures is_broad(font, s, at, e, k, gw, wide) &&
+        is_high(font, s, at, e, k, wide, gh, tall, gr) &&
+        is_meant(s, at, e, k, still, wide, gr)
+{}
+
+pub ghost fn it_is_the_same_wherever<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    f: Seen,
+    h: Head,
+    held: i64,
+    gw: [i64; 4096],
+    wide: [i64; 4096],
+    gh: [i64; 4096],
+    tall: [i64; 4096],
+    gr: [i64; 4096],
+    offered: i64
+)
+    requires at.row &&
+        !at.root &&
+        s.w.pull == 0 &&
+        0 <= offered &&
+        offered <= FAR &&
+        allows(e.low, e.high, offered) &&
+        f.link == e.link &&
+        f.long == e.long &&
+        f.deep == e.deep
+    requires is_broad(font, s, at, e, h, gw, wide) &&
+        is_high(font, s, at, e, h, wide, gh, tall, gr) &&
+        is_meant(s, at, e, h, held, wide, gr)
+    ensures is_broad(font, s, at, f, h, gw, wide) &&
+        is_high(font, s, at, f, h, wide, gh, tall, gr) &&
+        is_meant(s, at, f, h, held, wide, gr)
+{
+    assert is_offer(at, offered) && own_of(s, at, e, wide, offered) == e.long
+    assert forall w in 0 - FAR..FAR + 1: is_offer(at, w) implies own_of(s, at, f, wide, w) == e.long
+    what_is_high(font, s, at, e, h, wide, gh, tall, gr, offered)
+    assert forall w in 0 - FAR..FAR + 1: is_offer(at, w) &&
+        allows(f.low, f.high, w) &&
+        s.open == NO_PART implies
+        texts_are_right(font, s, f, gh, gr, own_of(s, at, f, wide, w)) by a_text_is_right_there(
+            font,
+            s,
+            e,
+            f,
+            gh,
+            gr,
+            e.long,
+            own_of(s, at, f, wide, w),
+            is_offer(at, w)
+        )
+    its_height_is_right(font, s, at, f, h, wide, gh, tall, gr)
+    what_is_meant(s, at, e, h, held, wide, gr, offered)
+    it_is_meant(s, at, f, h, held, wide, gr)
+}
+
+ghost fn a_text_is_right_there<F: Font>(
+    font: F,
+    s: Shape,
+    e: Seen,
+    f: Seen,
+    gh: [i64; 4096],
+    gr: [i64; 4096],
+    own: i64,
+    v: i64,
+    so: bool
+)
+    requires f.link == e.link &&
+        (so implies v == own) &&
+        (s.open == NO_PART implies texts_are_right(font, s, e, gh, gr, own))
+    ensures so && s.open == NO_PART implies texts_are_right(font, s, f, gh, gr, v)
+{
+    if so && s.open == NO_PART {
+        assert texts_at(font, s, f.link, gh, gr, v) by the_same_texts(
+            font,
+            s,
+            e.link,
+            f.link,
+            gh,
+            gr,
+            own,
+            v
+        )
+    }
+}
+
+ghost fn the_same_texts<F: Font>(
+    font: F,
+    s: Shape,
+    a: i64,
+    b: i64,
+    gh: [i64; 4096],
+    gr: [i64; 4096],
+    own: i64,
+    v: i64
+)
+    requires a == b && own == v && texts_at(font, s, a, gh, gr, own)
+    ensures texts_at(font, s, b, gh, gr, v)
 {}

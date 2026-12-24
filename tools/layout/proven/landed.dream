@@ -4,7 +4,7 @@ use change.told
 use insert.{Entry, entered, is_sound}
 use ledger.{Ledger, home_of, is_level_right, is_noted, is_paid, link_of, list_of, name_at}
 use moves.is_twin
-use page.Page
+use page.{Page, same_rest}
 use places.is_its_group
 use sense.{ADDED, Gap, IDS, Sense, fits, is_resized, is_sensible, it_is_sensible, no_gap}
 use shape.Shape
@@ -301,6 +301,7 @@ impl<F: Font> Page<F> {
         ensures forall x in 0..self.kids.tree.store.batches.len: self.kids.tree.loose[x] ==
             (old(self).kids.tree.loose[x] &&
                 !(self.kids.tree.open[e.shape as usize] && e.link != NONE && x == e.link as usize))
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store

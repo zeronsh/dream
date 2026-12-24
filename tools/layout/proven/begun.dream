@@ -6,7 +6,7 @@ use kids.Kids
 use landed.{a_new_name, is_in_line}
 use ledger.{Ledger, home_of, is_level_right, is_noted, is_paid, link_of, list_of, name_at}
 use moves.is_twin
-use page.Page
+use page.{Page, same_rest}
 use sense.{
     ADDED, Gap, IDS, Sense, fits, is_put, is_sensible, is_started, it_is_sensible, it_is_within,
     it_makes_sense
@@ -285,6 +285,7 @@ impl<F: Font> Page<F> {
             e.name as usize + 1,
             home_of(old(self).kids.tree.store.batches[n], old(self).kids.count.s, n)
         ) && self.a.pitch[result] == old(self).a.pitch[n]
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store

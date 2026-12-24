@@ -7,7 +7,7 @@ use several
 use shape.{NO_PART, Shape}
 use soft
 use words
-use worth.{Font, Head, Spot, allows, content, gap_of, head, is_free, takes}
+use worth.{Font, Head, Spot, allows, content, gap_of, head, is_free, is_stretched, takes}
 
 pub ghost fn needs_known(s: Shape, at: Spot, h: Head) -> bool {
     !s.stiff || !s.steady && (at.row || at.known || !at.root && s.w.pull == 0 && !is_free(h))
@@ -21,7 +21,7 @@ pub ghost fn is_ready(s: Shape, at: Spot, link: u32, h: Batch, held: i64, room: 
             (!is_free(head(h)) implies takes(head(h), held, room))
 }
 
-fn room_in(s: Shape, at: Spot, h: Batch, offered: i64) -> i64
+pub fn room_in(s: Shape, at: Spot, h: Batch, offered: i64) -> i64
     requires s.open != NO_PART &&
         s.stiff &&
         is_offered(at, offered) &&
@@ -82,7 +82,8 @@ impl Book {
                 z.natural <= LIMIT &&
                 0 <= z.tall &&
                 z.tall <= LIMIT &&
-                allows(z.low as i64, sealed(z.high as i64), offered)
+                allows(z.low as i64, sealed(z.high as i64), offered) &&
+                is_stretched(s, self.wide.size, self.grown)
     {
         if s.holes.len == 0 { return Some(self.rigid(font, s, at, link, h)) }
         if !s.stiff { return self.soft(font, s, at, link, h, offered, room) }

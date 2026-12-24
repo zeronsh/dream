@@ -8,7 +8,7 @@ use ledger.{
     Ledger, home_of, is_level_right, is_noted, is_paid, link_of, list_of, name_at, what_is_noted
 }
 use moves.is_twin
-use page.Page
+use page.{Page, same_rest}
 use places.is_its_group
 use sense.{Gap, IDS, Sense, is_resized, is_sensible, it_is_sensible, no_gap, turn_of, weight}
 use shape.Shape
@@ -291,6 +291,7 @@ impl<F: Font> Page<F> {
                 self.kids.tree.open[result.shape as usize] &&
                     result.link != NONE &&
                     x == result.link as usize)
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let s = self.kids.count.s

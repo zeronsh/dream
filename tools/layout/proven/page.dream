@@ -63,6 +63,15 @@ pub struct Page<F: Font> {
         a.home[x] == -1
 }
 
+pub ghost fn same_rest<F: Font>(a: Page<F>, b: Page<F>) -> bool {
+    identical(a.shapes, b.shapes) &&
+        identical(a.font, b.font) &&
+        identical(a.book, b.book) &&
+        identical(a.draft, b.draft) &&
+        a.room == b.room &&
+        a.level == b.level
+}
+
 pub ghost fn as_told(b: Batch, j: usize, long: i64, deep: i64, low: i64, high: i64) -> Seen
     requires j < 64
 {
@@ -206,6 +215,7 @@ impl<F: Font> Page<F> {
             identical(old(self).kids.gap, self.kids.gap) &&
             only_batch(old(self).kids.tree.store, self.kids.tree.store, n) &&
             only_values(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n], j)
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let z = name_at(self.kids.tree.store.batches[n], j)

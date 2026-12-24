@@ -7,7 +7,7 @@ use ledger.{
     pitch_of, under, what_is_noted, what_is_paid, what_its_level_is
 }
 use lines.FAR
-use page.Page
+use page.{Page, same_rest}
 use rows.is_row_right
 use sense.{
     Gap, IDS, Sense, a_leaf_says, a_place_is_a_rule, holds, is_placed, is_sensible, it_is_sensible,
@@ -283,6 +283,7 @@ impl<F: Font> Page<F> {
             ) &&
             self.room == old(self).room &&
             self.level == old(self).level
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let s = self.kids.count.s

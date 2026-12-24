@@ -2096,6 +2096,11 @@ pub ghost fn a_rule_says(s: Sense, m: usize, c: i64, q: i64, l: usize, o: i64)
         (q == c - 1 implies end_of(s, l as i64) == s.base[m] + s.size[m])
 {}
 
+pub ghost fn a_rule_says_its_list(s: Sense, g: Gap, m: usize, c: i64, q: i64, l: i64, o: i64)
+    requires m < BATCHES && group_rule(s, g, m, c, q, l, o)
+    ensures 0 <= l && l < BATCHES as i64 && s.list[l as usize] == s.list[m]
+{}
+
 pub ghost fn a_leaf_says(
     open: [bool],
     s: Sense,

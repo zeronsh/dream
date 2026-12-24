@@ -12,7 +12,7 @@ use moves.{
     it_stays_level, it_stays_paid
 }
 use names.Names
-use page.Page
+use page.{Page, same_rest}
 use raze.{is_named_in, is_of, seat_in}
 use sense.{IDS, Sense, is_sensible, it_is_sensible, it_makes_sense}
 use shape.Shape
@@ -219,6 +219,7 @@ impl<F: Font> Page<F> {
         } else {
             old(self).a.home[x]
         }
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store

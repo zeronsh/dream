@@ -540,3 +540,41 @@ pub ghost fn a_group_is_right<F: Font>(
     requires e.shape == 0 && gap == 0 && under == pitch && is_group_worth(at, bare(e), h)
     ensures is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x)
 {}
+
+pub ghost fn it_is_worth_it<F: Font>(
+    font: F,
+    s: Shape,
+    at: Spot,
+    e: Seen,
+    h: Head,
+    held: i64,
+    x: Work
+)
+    requires is_flagged(s, at, e, h) &&
+        is_broad(font, s, at, e, h, x.gw, x.wide) &&
+        is_high(font, s, at, e, h, x.wide, x.gh, x.tall, x.gr) &&
+        is_meant(s, at, e, h, held, x.wide, x.gr) &&
+        is_stretched(s, x.wide, x.gr)
+    ensures is_worth(font, s, at, e, h, held, x)
+{}
+
+pub ghost fn a_box_is_right<F: Font>(
+    font: F,
+    shapes: [Shape],
+    at: Spot,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    gap: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires 0 < e.shape &&
+        e.shape < shapes.len as i64 &&
+        gap == pitch &&
+        (opened implies under == gap_of(shapes[e.shape as usize])) &&
+        is_worth(font, shapes[e.shape as usize], at, bare(e), h, held, x)
+    ensures is_entry_right(font, shapes, at, e, h, opened, pitch, gap, under, held, x)
+{}

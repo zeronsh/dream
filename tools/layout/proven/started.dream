@@ -7,7 +7,7 @@ use kids.Kids
 use landed.is_in_line
 use ledger.{Ledger, home_of, is_level_right, is_noted, is_paid, list_of}
 use lists
-use page.Page
+use page.{Page, same_rest}
 use sense.{IDS, is_sensible, is_started, it_is_sensible, it_is_within}
 use sizes.LARGE
 use steps.{a_new_list_is_started, is_begun_in, is_same_sense}
@@ -71,6 +71,7 @@ impl<F: Font> Page<F> {
         ) &&
             self.a.pitch[result] == gap as i64 &&
             self.a.line[self.kids.count.clock as usize] == row
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store

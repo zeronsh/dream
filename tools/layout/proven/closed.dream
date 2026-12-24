@@ -12,7 +12,7 @@ use moves.{
     are_kids_alike, is_link_alike, is_list_alike, is_twin, is_work_alike, it_stays_level,
     it_stays_paid
 }
-use page.Page
+use page.{Page, same_rest}
 use sense.{
     ADDED, IDS, Sense, is_sensible, is_shifted_out, it_is_sensible, it_makes_sense, no_gap, nth,
     start_of, turn_of
@@ -203,6 +203,7 @@ impl<F: Font> Page<F> {
             self.kids.count.added == old(self).kids.count.added &&
             self.kids.count.clock == old(self).kids.count.clock
         ensures is_tilted(old(self).a, self.a, old(self).kids.count.id)
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let s = self.kids.count.s
@@ -268,6 +269,7 @@ impl<F: Font> Page<F> {
                 turn_of(old(self).kids.tree.store.batches[n], 0)
             )
         )
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store
@@ -328,6 +330,7 @@ impl<F: Font> Page<F> {
             self.kids.tree.names.used[x] == old(self).kids.tree.names.used[x] &&
                 self.kids.tree.out[x] == old(self).kids.tree.out[x]
         ensures is_touched_up(old(self).a, self.a, result)
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let t = self.kids.count.s
@@ -369,6 +372,7 @@ impl<F: Font> Page<F> {
             identical(self.a, old(self).a)
         ensures forall y in 0..0x8000_0000: y != x implies
             self.kids.tree.names.used[y] == old(self).kids.tree.names.used[y]
+        ensures same_rest(old(self), self)
     {
         self.kids.release(x)
     }

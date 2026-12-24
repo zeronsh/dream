@@ -3,7 +3,7 @@ use change.told
 use handed.{a_batch_is_in_line, when_one_left}
 use kids.Kids
 use ledger.{home_of, is_level_right, is_noted, is_paid, list_of, name_at, what_is_noted}
-use page.Page
+use page.{Page, same_rest}
 use sense.{
     Gap, IDS, is_sensible, is_shifted_out, it_is_sensible, it_makes_sense, no_gap, nth, turn_of
 }
@@ -58,6 +58,7 @@ impl<F: Font> Page<F> {
             ),
             -1
         )
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store
@@ -156,6 +157,7 @@ impl<F: Font> Page<F> {
             ),
             -1
         )
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store

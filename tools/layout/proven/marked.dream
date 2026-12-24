@@ -8,7 +8,7 @@ use ledger.{
     list_of, name_at, pitch_of, under, what_is_noted, what_is_paid
 }
 use moves.{a_link_is_alike, is_link_alike, is_list_alike, it_stays_level, the_same_is_right}
-use page.Page
+use page.{Page, same_rest}
 use respace.same_sums
 use sense.{IDS, Sense, is_sensible, it_is_sensible, it_makes_sense}
 use shape.Shape
@@ -145,15 +145,15 @@ ghost fn when_it_is_remarked<F: Font>(
         is_sensible(s) &&
         is_in_line(tr.store, s, x) &&
         s.list[n] == id as i64 &&
-        tr.store.batches[n].count > 0 &&
-        b.batches[n].gap as i64 == pitch
+        tr.store.batches[n].count > 0
     requires if bend {
         pitch == x.pitch[n] &&
             b.batches[n].gap == tr.store.batches[n].gap &&
             b.batches[n].known == tr.store.batches[n].known &&
             b.batches[n].bent
     } else {
-        b.batches[n].known == tr.store.batches[n].known &&
+        b.batches[n].gap as i64 == pitch &&
+            b.batches[n].known == tr.store.batches[n].known &&
             b.batches[n].bent == tr.store.batches[n].bent &&
             tr.level[n] == 0
     }
@@ -396,9 +396,7 @@ ghost fn when_it_is_known<F: Font>(
 
 impl<F: Font> Page<F> {
     pub fn bend(mut self, n: usize)
-        requires n < self.kids.tree.store.batches.len &&
-            self.kids.tree.store.batches[n].count > 0 &&
-            self.a.pitch[n] == self.kids.tree.store.batches[n].gap as i64
+        requires n < self.kids.tree.store.batches.len && self.kids.tree.store.batches[n].count > 0
         ensures only_batch(old(self).kids.tree.store, self.kids.tree.store, n) &&
             self.kids.tree.out == old(self).kids.tree.out &&
             self.kids.tree.loose == old(self).kids.tree.loose &&
@@ -422,6 +420,7 @@ impl<F: Font> Page<F> {
             list_of(self.kids.count.s, n),
             old(self).a.pitch[n]
         ) && self.a.stale == old(self).a.stale
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store
@@ -484,6 +483,7 @@ impl<F: Font> Page<F> {
             self.kids.tree.store.batches[n].bent == old(self).kids.tree.store.batches[n].bent
         ensures is_remarked_in(old(self).a, self.a, n, list_of(self.kids.count.s, n), gap as i64) &&
             self.a.stale == old(self).a.stale
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store
@@ -527,8 +527,7 @@ impl<F: Font> Page<F> {
     pub fn know(mut self, n: usize)
         requires n < self.kids.tree.store.batches.len &&
             self.kids.tree.store.batches[n].count > 0 &&
-            self.kids.tree.store.batches[n].count as usize <= FULL &&
-            self.a.pitch[n] == self.kids.tree.store.batches[n].gap as i64
+            self.kids.tree.store.batches[n].count as usize <= FULL
         ensures only_batch(old(self).kids.tree.store, self.kids.tree.store, n) &&
             self.kids.tree.out == old(self).kids.tree.out &&
             self.kids.tree.loose == old(self).kids.tree.loose &&
@@ -559,6 +558,7 @@ impl<F: Font> Page<F> {
                     self.kids.tree.names.seat[x],
                     x
                 ))
+        ensures same_rest(old(self), self)
     {
         ghost let before = self
         ghost let was = before.kids.tree.store

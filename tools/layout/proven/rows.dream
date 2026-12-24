@@ -259,3 +259,42 @@ pub ghost fn what_a_row_is(
         assert is_seated(shapes, kid[i], note, home, id, t)
     }
 }
+
+pub ghost fn it_is_seated(
+    shapes: [Shape],
+    x: i64,
+    note: [Seen; 0x8000_0000],
+    home: [i64; 0x8000_0000],
+    id: i64,
+    t: i64,
+    e: Seen
+)
+    requires 0 <= x &&
+        x < 0x8000_0000 &&
+        home[x as usize] == id &&
+        0 < e.shape &&
+        e.shape < shapes.len as i64 &&
+        allows(e.low, e.high, takes_up(shapes, e, true, t)) &&
+        noted(note, x).shape == e.shape &&
+        noted(note, x).long == e.long &&
+        noted(note, x).low == e.low &&
+        noted(note, x).high == e.high
+    ensures is_seated(shapes, x, note, home, id, t)
+{}
+
+pub ghost fn a_row_is_right(
+    shapes: [Shape],
+    kid: [i64; 0x0800_0000_0000_0000],
+    note: [Seen; 0x8000_0000],
+    home: [i64; 0x8000_0000],
+    id: i64,
+    gap: i64,
+    n: i64,
+    held: i64,
+    t: i64
+)
+    requires is_level(shapes, kid, note, true, gap, n, held, t) &&
+        forall i in 0..0x0800_0000_0000_0000: i as i64 < n implies
+            is_seated(shapes, kid[i], note, home, id, t)
+    ensures is_row_right(shapes, kid, note, home, id, gap, n, held, t)
+{}

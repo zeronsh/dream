@@ -1,0 +1,621 @@
+use agree.{its_turn_is, rank_of}
+use agenda.{
+    Agenda, is_noticed, another_id, is_popped, is_pushed, is_still_there, is_touched_at,
+    it_is_noticed_as_before, it_is_noticed_but_there, it_is_noticed_when_popped,
+    it_is_noticed_when_pushed
+}
+use batch.{Batch, FULL, LINK, NAME, SHAPE, sealed}
+use change.{is_seat, told}
+use fitting.{is_fitting, it_still_fits, what_is_fitting}
+use ledger.{Ledger, held_of, is_entry_right, link_of, list_of, name_at, pitch_of, under}
+use marked
+use page.{Page, as_told, same_rest}
+use plan.{
+    a_seat_is_kept, a_value_keeps_the_plan, is_moved, is_plan_kept, it_is_only_moved, what_is_moved
+}
+use pool.FAR
+use sense.{
+    Gap, IDS, Sense, a_place_is_a_rule, a_rule_says_its_list, holds, is_sensible, it_is_sensible,
+    nth
+}
+use shape.Shape
+use steps.is_remarked_in
+use store.{BATCHES, Store, is_seat_of, only_batch}
+use tree.{Tree, is_right_seat, same_frame}
+use values.only_values
+use worth.{Font, seen, spot}
+use written.{a_link_leads_down, is_written}
+
+pub struct Desk<F: Font> {
+    page: Page<F>
+    agenda: Agenda
+    lost: bool
+    ghost sick: [bool; 0x8000_0000]
+
+    invariant !page.kids.tree.store.batches[0].row
+    invariant forall m in 0..page.kids.tree.store.batches.len: is_noticed(
+        page.kids.tree.store,
+        page.kids.count.s,
+        page.a,
+        agenda,
+        0,
+        IDS,
+        m
+    )
+    invariant forall m in 0..page.kids.tree.store.batches.len, i in 0..64: is_seat_of(
+        page.kids.tree.store,
+        m,
+        i
+    ) implies is_fitting(page.shapes, page.kids.tree.store, page.kids.tree.open, page.a, m, i)
+    invariant forall z in 0..0x8000_0000: page.a.stale[z] &&
+        page.kids.tree.names.used[z] &&
+        !page.kids.tree.out[z] implies sick[z]
+}
+
+ghost fn it_says_the_same(a: Store, b: Store, n: usize, j: usize, m: usize, i: usize)
+    requires only_batch(a, b, n) &&
+        n < a.batches.len &&
+        j < 64 &&
+        only_values(a.batches[n], b.batches[n], j) &&
+        m < a.batches.len &&
+        i < 64 &&
+        a.batches[n].count as usize <= FULL
+    ensures told(b.batches[m], SHAPE, i) == told(a.batches[m], SHAPE, i) &&
+        told(b.batches[m], LINK, i) == told(a.batches[m], LINK, i) &&
+        told(b.batches[m], NAME, i) == told(a.batches[m], NAME, i) &&
+        is_seat_of(b, m, i) == is_seat_of(a, m, i) &&
+        b.batches[m].gap == a.batches[m].gap &&
+        b.batches[m].row == a.batches[m].row &&
+        b.batches[m].count == a.batches[m].count
+{
+    if m == n {
+        they_are_the_same(a.batches[n], b.batches[n], j, i)
+    } else {
+        assert identical(b.batches[m], a.batches[m])
+    }
+}
+
+ghost fn they_are_the_same(b: Batch, now: Batch, j: usize, i: usize)
+    requires j < 64 && i < 64 && only_values(b, now, j) && b.count as usize <= FULL
+    ensures told(now, SHAPE, i) == told(b, SHAPE, i) &&
+        told(now, LINK, i) == told(b, LINK, i) &&
+        told(now, NAME, i) == told(b, NAME, i) &&
+        is_seat(now, i) == is_seat(b, i)
+{
+    assert now.cell[SHAPE][i] == b.cell[SHAPE][i] &&
+        now.cell[LINK][i] == b.cell[LINK][i] &&
+        now.cell[NAME][i] == b.cell[NAME][i]
+}
+
+ghost fn a_value_is_nothing(
+    shapes: [Shape],
+    t: Tree,
+    b: Store,
+    x: Ledger,
+    y: Ledger,
+    n: usize,
+    j: usize,
+    m: usize,
+    i: usize
+)
+    requires only_batch(t.store, b, n) &&
+        n < t.store.batches.len &&
+        n < BATCHES &&
+        j < 64 &&
+        only_values(t.store.batches[n], b.batches[n], j) &&
+        y.pitch == x.pitch &&
+        is_seat_of(b, m, i) &&
+        t.store.batches.len <= BATCHES &&
+        t.store.batches[n].count as usize <= FULL
+    requires forall v in 0..t.store.batches.len, q in 0..64: is_seat_of(t.store, v, q) implies
+        is_fitting(shapes, t.store, t.open, x, v, q)
+    ensures is_fitting(shapes, b, t.open, y, m, i)
+{
+    it_says_the_same(t.store, b, n, j, m, i)
+    let l = link_of(t.store, t.open, m, i)
+    a_link_leads_down(t, m, i)
+    it_still_fits(shapes, t.store, b, t.open, x, y, m, i, m, i, l)
+}
+
+pub ghost fn a_group_goes_with_it(t: Tree, s: Sense, g: Gap, m: usize, i: usize, l: usize)
+    requires is_seat_of(t.store, m, i) &&
+        t.store.batches.len <= BATCHES &&
+        is_sensible(s) &&
+        s.list[m] >= 0 &&
+        l == link_of(t.store, t.open, m, i)
+    requires forall v in 0..t.store.batches.len, q in 0..64: holds(t.store, t.open, s, g, v, q)
+    ensures l > 0 && told(t.store.batches[m], SHAPE, i) == 0 implies s.list[l] == s.list[m]
+{
+    if l > 0 && told(t.store.batches[m], SHAPE, i) == 0 { a_group_is_of_its_list(t, s, g, m, i, l) }
+}
+
+ghost fn a_group_is_of_its_list(t: Tree, s: Sense, g: Gap, m: usize, i: usize, l: usize)
+    requires is_seat_of(t.store, m, i) &&
+        t.store.batches.len <= BATCHES &&
+        is_sensible(s) &&
+        s.list[m] >= 0 &&
+        l == link_of(t.store, t.open, m, i) &&
+        l > 0 &&
+        told(t.store.batches[m], SHAPE, i) == 0
+    requires forall q in 0..64: holds(t.store, t.open, s, g, m, q)
+    ensures l < BATCHES && s.list[l] == s.list[m]
+{
+    a_link_leads_down(t, m, i)
+    assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, m, i)
+    let b = t.store.batches[m]
+    let r = rank_of(b, i)
+    its_turn_is(t.store, m, i)
+    assert holds(t.store, t.open, s, g, m, r)
+    a_place_is_a_rule(t.store, t.open, s, g, m, r)
+    a_rule_says_its_list(
+        s,
+        g,
+        m,
+        b.count as i64,
+        r as i64,
+        nth(b, LINK, r),
+        if r == 0 { 0 } else { nth(b, LINK, r - 1) }
+    )
+}
+
+pub ghost fn kid<F: Font>(p: Page<F>, n: usize, j: usize) -> usize
+    requires n < p.kids.tree.store.batches.len && j < 64
+{
+    link_of(p.kids.tree.store, p.kids.tree.open, n, j)
+}
+
+pub ghost fn is_its_worth<F: Font>(
+    p: Page<F>,
+    n: usize,
+    j: usize,
+    k: usize,
+    long: i64,
+    deep: i64,
+    low: i64,
+    high: i64
+) -> bool
+    requires n < p.kids.tree.store.batches.len && j < 64 && n < BATCHES
+{
+    is_entry_right(
+        p.font,
+        p.shapes,
+        spot(p.kids.tree.store.batches[n], n),
+        as_told(p.kids.tree.store.batches[n], j, long, deep, low, high),
+        under(p.kids.tree.store, k),
+        k > 0,
+        p.a.pitch[n],
+        p.kids.tree.store.batches[n].gap as i64,
+        pitch_of(p.a, k),
+        held_of(p.kids.count.s, p.a, k),
+        p.draft
+    )
+}
+
+ghost fn the_same_kid<F: Font>(
+    p: Page<F>,
+    n: usize,
+    j: usize,
+    k: usize,
+    l: usize,
+    long: i64,
+    deep: i64,
+    low: i64,
+    high: i64
+)
+    requires n < p.kids.tree.store.batches.len &&
+        j < 64 &&
+        n < BATCHES &&
+        k == l &&
+        is_its_worth(p, n, j, k, long, deep, low, high)
+    ensures is_its_worth(p, n, j, l, long, deep, low, high)
+{}
+
+ghost fn nothing_tilts(
+    a: Store,
+    b: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    g: Agenda,
+    n: usize,
+    id: usize,
+    z: usize,
+    k: usize,
+    m: usize
+)
+    requires is_still_there(a, b, s, s) &&
+        only_batch(a, b, n) &&
+        n < a.batches.len &&
+        a.batches[n].count > 0 &&
+        id < IDS &&
+        k < BATCHES &&
+        z < 0x8000_0000 &&
+        s.list[n] == id as i64 &&
+        is_written(x, y, n, z, id, k) &&
+        m < b.batches.len &&
+        (a.batches[m].count > 0 implies is_noticed(a, s, x, g, 0, IDS, m))
+    requires b.batches[n].count > 0 &&
+        (n != 0 implies
+            (y.owed[n] implies x.owed[n]) &&
+                (b.batches[n].row implies (y.askew[id] implies x.askew[id]))) &&
+        (n == 0 implies !b.batches[n].row)
+    requires forall v in 0..b.batches.len: b.batches[v].count > 0 implies
+        s.list[v] >= 0 &&
+            s.list[v] < IDS as i64 &&
+            (s.list[v] == id as i64 implies b.batches[v].row == b.batches[n].row)
+    ensures is_noticed(b, s, y, g, 0, IDS, m)
+{
+    let d = list_of(s, m)
+    assert d != id implies y.askew[d] == x.askew[d]
+    assert b.batches[m].count > 0 && d == id implies
+        s.list[m] == id as i64 && b.batches[m].row == b.batches[n].row
+    it_is_noticed_as_before(a, b, s, s, x, y, g, m)
+}
+
+pub ghost fn is_same_tree<F: Font>(a: Page<F>, b: Page<F>) -> bool {
+    b.kids.tree.out == a.kids.tree.out &&
+        b.kids.tree.loose == a.kids.tree.loose &&
+        same_frame(a.kids.tree, b.kids.tree) &&
+        identical(a.kids.tree.names, b.kids.tree.names) &&
+        identical(a.kids.count, b.kids.count) &&
+        identical(a.kids.gap, b.kids.gap)
+}
+
+pub ghost fn is_cured<F: Font>(a: Desk<F>, b: Desk<F>, z: usize) -> bool
+    requires z < 0x8000_0000
+{
+    (a.lost implies b.lost) &&
+        (b.lost || !b.sick[z] && forall v in 0..0x8000_0000: v != z && b.sick[v] implies a.sick[v])
+}
+
+pub ghost fn is_no_sicker<F: Font>(a: Desk<F>, b: Desk<F>) -> bool {
+    (a.lost implies b.lost) && (b.lost || forall v in 0..0x8000_0000: b.sick[v] implies a.sick[v])
+}
+
+pub ghost fn is_out_of(b: Batch, s: Sense, a: Ledger, k: usize) -> bool {
+    !b.row || !a.askew[list_of(s, k)]
+}
+
+ghost fn it_only_wrote<F: Font>(a: Page<F>, b: Page<F>, n: usize, j: usize)
+    requires n < a.kids.tree.store.batches.len &&
+        n < BATCHES &&
+        j < 64 &&
+        is_same_tree(a, b) &&
+        same_rest(a, b) &&
+        only_batch(a.kids.tree.store, b.kids.tree.store, n) &&
+        a.kids.tree.store.batches[n].count as usize <= FULL &&
+        only_values(a.kids.tree.store.batches[n], b.kids.tree.store.batches[n], j) &&
+        b.a.pitch == a.a.pitch &&
+        b.a.line == a.a.line &&
+        b.a.home == a.a.home
+    ensures is_moved(a, b)
+{
+    a_value_keeps_the_plan(a.kids.tree.store.batches[n], b.kids.tree.store.batches[n], j)
+    it_is_only_moved(a, b, n)
+}
+
+ghost fn the_first_is_no_row(
+    a: Store,
+    b: Store,
+    s: Sense,
+    x: Ledger,
+    y: Ledger,
+    g: Agenda,
+    id: usize,
+    m: usize
+)
+    requires is_still_there(a, b, s, s) &&
+        only_batch(a, b, 0) &&
+        b.batches.len > 0 &&
+        a.batches[0].count > 0 &&
+        b.batches[0].count > 0 &&
+        !b.batches[0].row &&
+        s.list[0] == id as i64 &&
+        id < IDS &&
+        is_touched_at(a, b, x, y, 0, id) &&
+        m < b.batches.len &&
+        (a.batches[m].count > 0 implies is_noticed(a, s, x, g, 0, IDS, m))
+    requires forall v in 0..b.batches.len: b.batches[v].count > 0 implies
+        s.list[v] >= 0 &&
+            s.list[v] < IDS as i64 &&
+            (s.list[v] == id as i64 implies b.batches[v].row == b.batches[0].row)
+    ensures is_noticed(b, s, y, g, 0, IDS, m)
+{
+    let d = list_of(s, m)
+    assert b.batches[m].count > 0 && d == id implies
+        s.list[m] == id as i64 && b.batches[m].row == b.batches[0].row
+    it_is_noticed_as_before(a, b, s, s, x, y, g, m)
+}
+
+pub ghost fn it_fits_as_before<F: Font>(a: Page<F>, b: Page<F>, m: usize, i: usize)
+    requires is_moved(a, b) &&
+        is_seat_of(b.kids.tree.store, m, i) &&
+        a.kids.tree.store.batches.len <= BATCHES
+    requires forall v in 0..a.kids.tree.store.batches.len, q in 0..64: is_seat_of(
+        a.kids.tree.store,
+        v,
+        q
+    ) implies is_fitting(a.shapes, a.kids.tree.store, a.kids.tree.open, a.a, v, q)
+    ensures is_fitting(b.shapes, b.kids.tree.store, b.kids.tree.open, b.a, m, i)
+{
+    what_is_moved(a, b)
+    a_seat_is_kept(a, b, m, i)
+    let l = link_of(a.kids.tree.store, a.kids.tree.open, m, i)
+    a_link_leads_down(a.kids.tree, m, i)
+    if l > 0 { a_seat_is_kept(a, b, l, 0) }
+    it_still_fits(
+        a.shapes,
+        a.kids.tree.store,
+        b.kids.tree.store,
+        a.kids.tree.open,
+        a.a,
+        b.a,
+        m,
+        i,
+        m,
+        i,
+        l
+    )
+}
+
+impl<F: Font> Desk<F> {
+    pub fn put(
+        mut self,
+        n: usize,
+        j: usize,
+        k: usize,
+        long: i64,
+        deep: u32,
+        low: u32,
+        high: u32
+    ) -> bool
+        needs Alloc
+        requires is_seat_of(self.page.kids.tree.store, n, j) &&
+            self.page.kids.tree.store.batches[n].count as usize <= FULL &&
+            0 <= long &&
+            long < FAR
+        requires k == kid(self.page, n, j) &&
+            is_its_worth(self.page, n, j, k, long, deep as i64, low as i64, sealed(high as i64))
+        requires k > 0 && told(self.page.kids.tree.store.batches[n], SHAPE, j) != 0 implies
+            is_out_of(self.page.kids.tree.store.batches[k], self.page.kids.count.s, self.page.a, k)
+        ensures is_written(
+            old(self).page.a,
+            self.page.a,
+            n,
+            name_at(old(self).page.kids.tree.store.batches[n], j),
+            list_of(self.page.kids.count.s, n),
+            k
+        )
+        ensures is_same_tree(old(self).page, self.page) && same_rest(old(self).page, self.page)
+        ensures only_batch(old(self).page.kids.tree.store, self.page.kids.tree.store, n) &&
+            only_values(
+                old(self).page.kids.tree.store.batches[n],
+                self.page.kids.tree.store.batches[n],
+                j
+            )
+        ensures is_cured(old(self), self, name_at(old(self).page.kids.tree.store.batches[n], j)) &&
+            self.lost == old(self).lost &&
+            is_moved(old(self).page, self.page)
+    {
+        ghost let before = self
+        ghost let t = before.page.kids.tree
+        ghost let s = self.page.kids.count.s
+        ghost let z = name_at(t.store.batches[n], j)
+        ghost let id = list_of(s, n)
+        ghost let x = before.page.a
+        assert is_sensible(s) by it_is_sensible(self.page.kids.count)
+        assert k < t.store.batches.len && k < BATCHES && (k != n || k == 0) by a_link_leads_down(
+            t,
+            n,
+            j
+        )
+        assert is_its_worth(
+            self.page,
+            n,
+            j,
+            kid(self.page, n, j),
+            long,
+            deep as i64,
+            low as i64,
+            sealed(high as i64)
+        ) by the_same_kid(
+            self.page,
+            n,
+            j,
+            k,
+            kid(self.page, n, j),
+            long,
+            deep as i64,
+            low as i64,
+            sealed(high as i64)
+        )
+        let news = self.page.write(n, j, long, deep, low, high)
+        ghost self.sick[z] = false
+        ghost let now = self.page.kids.tree.store
+        ghost let y = self.page.a
+        assert is_still_there(t.store, now, s, s) && is_touched_at(t.store, now, x, y, n, id)
+        assert k > 0 && told(t.store.batches[n], SHAPE, j) == 0 implies
+            s.list[k] == s.list[n] by a_group_goes_with_it(t, s, self.page.kids.gap, n, j, k)
+        let row = self.page.kids.tree.store.batches[n].row
+        let climbs = n != 0 &&
+            (news ||
+                row &&
+                    (self.page.kids.tree.store.batches[n].bent ||
+                        self.page.kids.tree.store.shape(n, j) == 0))
+        if climbs {
+            assert forall m in 0..now.batches.len: is_noticed(
+                now,
+                s,
+                y,
+                self.agenda,
+                n,
+                id,
+                m
+            ) by it_is_noticed_but_there(t.store, now, s, s, x, y, self.agenda, n, id, m)
+            if k != 0 &&
+                self.agenda.dirty.len > 0 &&
+                self.agenda.dirty[self.agenda.dirty.len - 1] as usize == k
+            {
+                ghost let g = self.agenda
+                self.agenda.pop()
+                assert forall m in 0..now.batches.len: is_noticed(
+                    now,
+                    s,
+                    y,
+                    self.agenda,
+                    n,
+                    id,
+                    m
+                ) by it_is_noticed_when_popped(now, s, y, g, self.agenda, n, id, k, m)
+            }
+            ghost let f = self.agenda
+            ghost self.agenda.id = id as i64
+            ghost let g = self.agenda
+            assert forall m in 0..now.batches.len: is_noticed(now, s, y, g, n, id, m) by another_id(
+                now,
+                s,
+                y,
+                f,
+                g,
+                n,
+                id,
+                m
+            )
+            self.agenda.push(n)
+            assert forall m in 0..now.batches.len: is_noticed(
+                now,
+                s,
+                y,
+                self.agenda,
+                0,
+                IDS,
+                m
+            ) by it_is_noticed_when_pushed(now, s, y, g, self.agenda, n, id, m)
+        } else {
+            assert forall m in 0..now.batches.len: is_noticed(
+                now,
+                s,
+                y,
+                self.agenda,
+                0,
+                IDS,
+                m
+            ) by nothing_tilts(t.store, now, s, x, y, self.agenda, n, id, z, k, m)
+            if k != 0 &&
+                self.agenda.dirty.len > 0 &&
+                self.agenda.dirty[self.agenda.dirty.len - 1] as usize == k
+            {
+                ghost let g = self.agenda
+                self.agenda.pop()
+                assert forall m in 0..now.batches.len: is_noticed(
+                    now,
+                    s,
+                    y,
+                    self.agenda,
+                    0,
+                    IDS,
+                    m
+                ) by it_is_noticed_when_popped(now, s, y, g, self.agenda, 0, IDS, k, m)
+            }
+        }
+        assert forall m in 0..now.batches.len, i in 0..64: is_seat_of(now, m, i) implies
+            is_fitting(
+                self.page.shapes,
+                now,
+                self.page.kids.tree.open,
+                y,
+                m,
+                i
+            ) by a_value_is_nothing(self.page.shapes, t, now, x, y, n, j, m, i)
+        assert is_moved(before.page, self.page) by it_only_wrote(before.page, self.page, n, j)
+        climbs
+    }
+
+    pub fn bend(mut self, n: usize)
+        needs Alloc
+        requires n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[n].count > 0
+        ensures is_no_sicker(old(self), self) &&
+            self.lost == old(self).lost &&
+            is_moved(old(self).page, self.page) &&
+            self.page.kids.tree.store.batches[n].bent &&
+            self.page.kids.tree.store.batches[n].known ==
+                old(self).page.kids.tree.store.batches[n].known &&
+            self.page.kids.tree.store.batches[n].row ==
+                old(self).page.kids.tree.store.batches[n].row
+        ensures only_batch(old(self).page.kids.tree.store, self.page.kids.tree.store, n) &&
+            identical(self.page.draft, old(self).page.draft)
+        ensures is_remarked_in(
+            old(self).page.a,
+            self.page.a,
+            n,
+            list_of(self.page.kids.count.s, n),
+            old(self).page.a.pitch[n]
+        ) && self.page.a.stale == old(self).page.a.stale
+    {
+        ghost let before = self
+        ghost let t = before.page.kids.tree
+        ghost let s = self.page.kids.count.s
+        ghost let id = list_of(s, n)
+        ghost let x = before.page.a
+        assert is_sensible(s) by it_is_sensible(self.page.kids.count)
+        self.page.bend(n)
+        ghost let now = self.page.kids.tree.store
+        ghost let y = self.page.a
+        assert is_moved(before.page, self.page) by it_is_only_moved(before.page, self.page, n)
+        assert is_still_there(t.store, now, s, s) && is_touched_at(t.store, now, x, y, n, id)
+        if n != 0 {
+            ghost let f = self.agenda
+            assert forall m in 0..now.batches.len: is_noticed(
+                now,
+                s,
+                y,
+                f,
+                n,
+                id,
+                m
+            ) by it_is_noticed_but_there(t.store, now, s, s, x, y, f, n, id, m)
+            ghost self.agenda.id = id as i64
+            ghost let g = self.agenda
+            assert forall m in 0..now.batches.len: is_noticed(now, s, y, g, n, id, m) by another_id(
+                now,
+                s,
+                y,
+                f,
+                g,
+                n,
+                id,
+                m
+            )
+            self.agenda.push(n)
+            assert forall m in 0..now.batches.len: is_noticed(
+                now,
+                s,
+                y,
+                self.agenda,
+                0,
+                IDS,
+                m
+            ) by it_is_noticed_when_pushed(now, s, y, g, self.agenda, n, id, m)
+        } else {
+            assert forall m in 0..now.batches.len: is_noticed(
+                now,
+                s,
+                y,
+                self.agenda,
+                0,
+                IDS,
+                m
+            ) by the_first_is_no_row(t.store, now, s, x, y, self.agenda, id, m)
+        }
+        assert forall m in 0..now.batches.len, i in 0..64: is_seat_of(now, m, i) implies
+            is_fitting(
+                self.page.shapes,
+                now,
+                self.page.kids.tree.open,
+                y,
+                m,
+                i
+            ) by it_fits_as_before(before.page, self.page, m, i)
+    }
+}
