@@ -1572,7 +1572,7 @@ pub fn read_from(fd: usize, at: usize, len: usize, position: usize) -> isize {
 pub fn reads_what_is_held() -> bool { !on_windows() && !on_bsd() && !on_wasm() && !on_bare() }
 
 pub fn read_held(fd: usize, at: usize, len: usize, position: usize) -> isize {
-    if !reads_what_is_held() { return NOT_SUPPORTED }
+    if on_bsd() { return NOT_SUPPORTED }
     let part = [at, len]
     linux(327, fd, slice_ptr(part).address(), 1, position, 0, AT_ONCE_OR_NOT)
 }
