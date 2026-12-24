@@ -67,6 +67,20 @@ fn place_of(at: usize, make: bool, alike: usize) -> ptr<usize>
     int_to_ptr<usize>(0)
 }
 
+@inline
+fn eight(at: usize) -> ptr<u64>
+    ensures ready(result, 1) && inside(result, 1)
+{
+    int_to_ptr<u64>(at)
+}
+
+@inline
+fn one(at: usize) -> ptr<u8>
+    ensures ready(result, 1) && inside(result, 1)
+{
+    int_to_ptr<u8>(at)
+}
+
 fn mark(at: usize, size: usize, state: u8, make: bool) -> bool {
     var (from, left) = (at, size)
     while left > 0 {
@@ -112,7 +126,7 @@ fn seen(at: usize) -> usize {
 
 fn state(at: usize) -> u8 {
     let s = seen(at)
-    if s < ALIKE * 2 { (s - ALIKE) as u8 } else { int_to_ptr<u8>(s).load() }
+    if s < ALIKE * 2 { (s - ALIKE) as u8 } else { one(s).load() }
 }
 
 fn wrong(at: usize, size: usize, room: bool) -> u8 {
@@ -128,14 +142,14 @@ fn wrong(at: usize, size: usize, room: bool) -> u8 {
         }
         while i < n {
             if (s + i) % 8 == 0 && n - i >= 8 {
-                let x = int_to_ptr<u64>(s + i).load()
+                let x = eight(s + i).load()
                 let bad = (x >> 2 | x & (x >> 1) | if room { 0 } else { x }) & ONES
                 if bad == 0 {
                     i += 8
                     continue
                 }
             }
-            let x = int_to_ptr<u8>(s + i).load() & 7
+            let x = one(s + i).load() & 7
             if x > WRITTEN || !room && x == ROOM { return x }
             i += 1
         }
@@ -161,12 +175,12 @@ fn fill(at: usize, size: usize) {
         }
         while i < n {
             if (s + i) % 8 == 0 && n - i >= 8 {
-                let p = int_to_ptr<u64>(s + i)
+                let p = eight(s + i)
                 let x = p.load()
                 p.store(x & ONES << 3 | ((x | x >> 1) & ONES) << 1)
                 i += 8
             } else {
-                let p = int_to_ptr<u8>(s + i)
+                let p = one(s + i)
                 let x = p.load()
                 p.store(x & FIRST | (x | x >> 1) % 2 * WRITTEN)
                 i += 1
@@ -293,7 +307,7 @@ fn alloc(size: usize, align: usize) -> ptr<u8>
         Alloc.free(p, size + EDGE, align)
         return Alloc.alloc(size, align)
     }
-    let s = int_to_ptr<u8>(first)
+    let s = one(first)
     s.store(s.load() | FIRST)
     p
 }
@@ -356,6 +370,38 @@ fn free(p: ptr<u8>, size: usize, align: usize)
     }
 }
 
+fn follow(a: usize, b: usize, size: usize) {
+    var (from, to, left) = (a, b, size)
+    while left > 0 {
+        let n = min(left, PIECE - max(from % PIECE, to % PIECE))
+        let s = seen(from)
+        if s >= ALIKE * 2 {
+            let onto = states(to, false)
+            if onto != 0 { follow_each(s, onto, n) }
+        } else if s != ALIKE + ROOM as usize {
+            fill(to, n)
+        }
+        from +%= n
+        to +%= n
+        left -= n
+    }
+}
+
+fn follow_each(from: usize, onto: usize, n: usize) {
+    let words = if (from | onto) % 8 == 0 { n / 8 } else { 0 }
+    for i in 0..words {
+        let x = eight(from +% i *% 8).load()
+        let room = x & ~(x >> 1) & ~(x >> 2) & ONES
+        let p = eight(onto +% i *% 8)
+        p.store(p.load() & ONES << 3 | room | (room ^ ONES) << 1)
+    }
+    for i in words * 8..n {
+        let p = one(onto +% i)
+        let state = if one(from +% i).load() & 7 == ROOM { ROOM } else { WRITTEN }
+        p.store(p.load() & FIRST | state)
+    }
+}
+
 @lang("watch.grow")
 @noinline
 fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
@@ -366,14 +412,7 @@ fn grow(p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8>
     let (a, b) = (p.address(), to.address())
     let n = min(old, new)
     to.copy_from(p, n)
-    let watched = if state(b) == 0 { 0 } else { n }
-    for i in 0..watched {
-        let (from, onto) = (state(a + i), states(b + i, false))
-        if onto != 0 {
-            let s = int_to_ptr<u8>(onto)
-            s.store(s.load() & FIRST | if from & 7 == ROOM { ROOM } else { WRITTEN })
-        }
-    }
+    if state(b) != 0 { follow(a, b, n) }
     free(p, old, align)
     to
 }

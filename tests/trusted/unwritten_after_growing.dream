@@ -1,0 +1,21 @@
+@trusted
+
+fn main()
+    needs Out, Alloc
+{
+    for written in [7usize, 4099, 66_003] {
+        var (block, size) = (Alloc.alloc(written + 9, 1), written + 9)
+        for i in 0..written { block.add(i).store(i as u8) }
+        for more in [1usize, 66_001] {
+            block = Alloc.grow(block, size, size + more, 1)
+            size += more
+        }
+        var sum = 0u64
+        for i in 0..written { sum += block.add(i).load() as u64 }
+        block.add(written + 1).store(1)
+        sum += block.add(written + 1).load() as u64
+        Out.println("{written} {sum}")
+        if written > 66_000 { Out.println("{block.add(written).load()}") }
+        Alloc.free(block, size, 1)
+    }
+}

@@ -74,7 +74,7 @@ std.vec 8
 std.vulkan 31
 std.wasi 51
 std.wasm 78
-std.watch 31
+std.watch 23
 std.win32 1
 std.windows 552
 std.winscreen 61
