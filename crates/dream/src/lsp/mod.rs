@@ -413,7 +413,9 @@ impl<W: Write> Server<W> {
                 for w in std::mem::take(&mut self.waiting) {
                     if w.path == path { self.send(&wire::refuse(&w.id, wire::CONTENT_MODIFIED, "the document was closed"))? } else { self.waiting.push(w) }
                 }
-                self.left(&d.program)
+                self.left(&d.program)?;
+                self.schedule_others(&path, &d.program, Duration::ZERO);
+                Ok(())
             }
             ("workspace/didChangeWatchedFiles", _) if !self.concerned(params.get("changes").list()) => Ok(()),
             ("textDocument/didSave", Some(_)) | ("workspace/didChangeWatchedFiles", _) => {
@@ -446,12 +448,16 @@ impl<W: Write> Server<W> {
         let Some(program) = self.documents.get(path).map(|d| d.program.clone()) else { return Ok(()) };
         self.programs.entry(program.clone()).or_default();
         self.tested.remove(path);
-        for other in self.programs.keys().cloned().collect::<Vec<_>>() {
-            if other == program || self.programs[&other].files.contains(path) {
-                self.schedule(&other, pause);
-            }
-        }
+        self.schedule(&program, pause);
+        self.schedule_others(path, &program, pause);
         Ok(())
+    }
+    fn schedule_others(&mut self, path: &Path, than: &Path, pause: Duration) {
+        let others: Vec<PathBuf> = self.programs.iter().filter(|p| p.0 != than && p.1.files.contains(path)).map(|p| p.0.clone()).collect();
+        others.iter().for_each(|other| self.schedule(other, pause));
+    }
+    fn saw_other_texts(&self, program: &Program) -> bool {
+        program.files.iter().any(|f| self.documents.get(f).map(|d| d.revision) != program.revisions.get(f).copied())
     }
     fn program_of(&self, path: &Path, text: &str, home: Option<&Path>) -> PathBuf {
         let is_a_part = !self.strangers.contains(path) && (path.ends_with(MAIN) || !is_program(text) || path.parent().is_some_and(|d| !d.join(MAIN).is_file()));
@@ -655,7 +661,18 @@ impl<W: Write> Server<W> {
         let touched = p.files.union(&files).cloned().collect();
         (p.found, p.files, p.revisions) = (new, files, revisions);
         self.publish(touched)?;
+        if self.programs.get(program).is_some_and(|p| self.saw_other_texts(p)) {
+            self.schedule(program, Duration::ZERO);
+        }
         self.note_strangers(program)
+    }
+    fn failed(&mut self, program: &Path, reason: &str) -> io::Result<()> {
+        let Some(p) = self.programs.get_mut(program) else { return Ok(()) };
+        let start = text::range_json(((0, 0), (0, 0)));
+        p.found = vec![Json::object([("path", (*program.to_string_lossy()).into()), ("range", start), ("severity", 1u32.into()), ("code", Json::Null), ("message", reason.into())])];
+        p.files.insert(program.to_owned());
+        let files = p.files.clone();
+        self.publish(files)
     }
     fn publish(&mut self, paths: FxHashSet<PathBuf>) -> io::Result<()> {
         for path in paths {
@@ -697,7 +714,10 @@ impl<W: Write> Server<W> {
                 }
             }
         }
-        let mut fields = vec![("range", d.get("range").clone()), ("severity", d.get("severity").clone()), ("code", d.get("code").clone()), ("source", "dream".into()), ("message", message.into())];
+        let mut fields = vec![("range", d.get("range").clone()), ("severity", d.get("severity").clone()), ("source", "dream".into()), ("message", message.into())];
+        if !d.get("code").is_null() {
+            fields.push(("code", d.get("code").clone()));
+        }
         if !d.get("tags").is_null() {
             fields.push(("tags", d.get("tags").clone()));
         }
@@ -727,7 +747,8 @@ impl<W: Write> Server<W> {
 
     fn ended(&mut self, job: u64, problems: &str) -> io::Result<()> {
         let Some(mut j) = self.jobs.remove(&job) else { return Ok(()) };
-        let worked = j.child.take().and_then(|mut c| c.wait().ok()).is_some_and(|s| s.success());
+        let status = j.child.take().and_then(|mut c| c.wait().ok());
+        let worked = status.is_some_and(|s| s.success());
         if !worked && !matches!(j.task, Task::Tests { .. }) {
             let reason = if problems.is_empty() { "the compiler stopped working on this document" } else { problems };
             self.log(reason)?;
@@ -765,6 +786,9 @@ impl<W: Write> Server<W> {
                 }
                 let program = program.clone();
                 self.report_early(&program)?;
+                if !problems.is_empty() && status.is_some_and(|s| s.code() == Some(crate::EXIT_FAILURE.into())) {
+                    self.failed(&program, problems)?;
+                }
                 let paths: Vec<PathBuf> = self.waiting.iter().map(|w| w.path.clone()).filter(|p| self.documents.get(p).is_some_and(|d| d.program == program)).collect();
                 for path in paths.into_iter().filter(|_| !worked).collect::<FxHashSet<_>>() {
                     self.guess_tokens(&path)?;

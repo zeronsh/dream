@@ -410,6 +410,7 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
     let SourceMap { files, moves, .. } = &mut taken.sources;
     for (file, (mut a, start)) in added.into_iter().zip(fresh) {
         a.file.0 = file;
+        taken.next = start + files[file.0 as usize].text.len() as u32 + 1;
         moves.push(Move { from: start, to: files[file.0 as usize].base });
         taken.shape.push(Some(a.root.iter().map(|item| Unit { ast: asts.len(), item: *item, was: Was::New, members: vec![] }).collect()));
         asts.push(a.into());
@@ -463,6 +464,7 @@ fn front(job: &Job, state: &mut State, stamps: &mut Vec<Stamp>, texts: &Changed,
             return None;
         }
         taken.sources.made = std::mem::take(&mut made);
+        taken.sources.moves.push(Move { from: taken.next, to: GONE });
         timings.phase("expand", || expand(state, &mut taken.sources, old, &mut taken.shape))?;
         state.loaded.sources = std::mem::take(&mut taken.sources);
         let noting = state.read.is_some().then(|| asking.uses(&state.loaded.sources));

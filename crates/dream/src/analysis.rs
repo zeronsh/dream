@@ -95,7 +95,7 @@ impl Origin {
         let main = program_around(&first_file, text);
         let root = main.clone().unwrap_or(first_file);
         let project = Project::around(root.parent().unwrap_or(Path::new("")), &root)?;
-        let files = root_files(&files, main, &project);
+        let files = root_files(&files, main.or_else(|| root.ends_with(MAIN).then(|| root.clone())), &project);
         Ok(Origin { root, project, files })
     }
 }

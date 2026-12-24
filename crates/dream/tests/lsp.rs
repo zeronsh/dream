@@ -843,3 +843,72 @@ fn every_member_of_a_workspace_is_seen_from_every_other() {
     assert!(c.codes("apps/one/src/main.dream", 2).is_empty());
     c.finish();
 }
+
+fn told(c: &mut Client, name: &str, wanted: impl Fn(&[Json]) -> bool) -> Vec<Json> {
+    let uri = c.uri(name);
+    let m = c.wait(|m| m.get("method").text() == Some("textDocument/publishDiagnostics") && m.at("params.uri").text() == Some(&uri) && wanted(m.at("params.diagnostics").list()));
+    m.at("params.diagnostics").list().to_vec()
+}
+
+#[test]
+fn a_program_sees_what_was_typed_while_it_was_looked_at_and_the_disk_once_a_file_is_closed() {
+    let mut c = Client::ready("typed-meanwhile", EVERYTHING);
+    let (uses, right, wrong) = ("use taken.count\n\npub fn twice() -> u32 { count() * 2 }\n", "pub fn count() -> u32 { 3 }\n", "pub fn count() -> str { \"3\" }\n");
+    c.save("uses.dream", uses);
+    c.save("taken.dream", wrong);
+    c.open("uses.dream", uses);
+    c.open("taken.dream", right);
+    told(&mut c, "uses.dream", |all| all.is_empty());
+    let closed = object(&[("textDocument", c.document("taken.dream"))]);
+    c.pending.clear();
+    c.notify("textDocument/didClose", closed);
+    told(&mut c, "uses.dream", |all| !all.is_empty());
+    c.finish();
+}
+
+#[test]
+fn a_program_that_cannot_be_read_says_so_and_takes_back_its_old_errors() {
+    let mut c = Client::ready("unreadable", EVERYTHING);
+    let main = "use core.double\n\nfn main() {\n    let n: str = double(3)\n}\n";
+    let core = "pub fn double(n: u32) -> u32 { n * 2 }\n";
+    c.save("dream.toml", "[workspace]\n");
+    c.save("packages/core/dream.toml", "[package]\nname = \"core\"\nversion = \"0.1.0\"\n");
+    c.save("packages/core/src/core.dream", core);
+    c.save("apps/one/main.dream", main);
+    c.open("apps/one/main.dream", main);
+    told(&mut c, "apps/one/main.dream", |all| !all.is_empty());
+    c.pending.clear();
+    let changed = |c: &mut Client| {
+        let change = object(&[("uri", c.uri("packages/core/src/core.dream").into()), ("type", 2u32.into())]);
+        c.notify("workspace/didChangeWatchedFiles", object(&[("changes", vec![change].into())]));
+    };
+    std::fs::remove_file(c.root.join("packages/core/src/core.dream")).unwrap();
+    changed(&mut c);
+    told(&mut c, "apps/one/main.dream", |all| all.is_empty());
+    let why = told(&mut c, "dream.toml", |all| !all.is_empty());
+    assert!(why[0].get("message").text().unwrap().contains("core.dream"), "{why:?}");
+    c.save("packages/core/src/core.dream", core);
+    changed(&mut c);
+    told(&mut c, "dream.toml", |all| all.is_empty());
+    told(&mut c, "apps/one/main.dream", |all| !all.is_empty());
+    c.finish();
+}
+
+#[test]
+fn completion_works_below_a_file_that_was_just_opened() {
+    let mut c = Client::ready("brought-in", EVERYTHING);
+    let main = "use zeta.sum\n\nfn main() needs Out {\n    Out.println(\"{sum(1)}\")\n}\n";
+    let zeta = "pub fn sum(near: u32) -> u32 {\n    let nearest = near + 1\n    nearest\n}\n";
+    c.save("main.dream", main);
+    c.save("zeta.dream", zeta);
+    let alpha = "pub const ONE: u32 = 1\n";
+    c.save("alpha.dream", alpha);
+    c.open("main.dream", main);
+    c.open("zeta.dream", zeta);
+    let names = |c: &mut Client| -> Vec<String> { c.choices("zeta.dream", zeta, zeta.rfind("nearest").unwrap() + 4).iter().map(|x| x.get("label").text().unwrap().to_owned()).collect() };
+    let before = names(&mut c);
+    assert!(before.iter().any(|n| n == "nearest"), "{before:?}");
+    c.open("alpha.dream", alpha);
+    assert_eq!(names(&mut c), before);
+    c.finish();
+}
