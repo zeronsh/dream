@@ -33,3 +33,8 @@ fn part_of_a_large_product(x: u64, y: u64) -> u64
 {
     x ^ y
 }
+
+law least_of_two_products {
+    any x: u64, y: u64, z: u64, w: u64
+    (0 - ((x + HALF * HALF / 2) * (y + HALF * HALF / 2) + (z + HALF * HALF / 2) * (w + HALF * HALF / 2) - 1)) / 1024 <= 0 - HALF * HALF * HALF * 2097152
+}

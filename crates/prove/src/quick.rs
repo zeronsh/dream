@@ -273,7 +273,7 @@ impl Quick {
         let mut s = l.k;
         for (t, c) in l.items() {
             let (lo, hi) = self.range(ar, t);
-            let x = times(if c > 0 { hi } else { lo }, c as i128);
+            let x = times(if c > 0 { hi } else { lo }, c as i128).max(NEG_INF + 1);
             s = s.saturating_add(x);
             if x == INF || s == INF {
                 return INF;
@@ -284,12 +284,12 @@ impl Quick {
     fn within(&self, ar: &Arena, t: T, sign: i128) -> i128 {
         if ar.op(t) != Op::Lin {
             let (lo, hi) = self.range(ar, t);
-            return times(if sign > 0 { hi } else { lo }, sign);
+            return times(if sign > 0 { hi } else { lo }, sign).max(NEG_INF + 1);
         }
         let mut s = ar.lin_const(t) * sign;
         for (a, c) in ar.args(t).iter().zip(ar.lin_coefs(t)) {
             let (lo, hi) = self.range(ar, *a);
-            let x = times(if *c * sign > 0 { hi } else { lo }, *c * sign);
+            let x = times(if *c * sign > 0 { hi } else { lo }, *c * sign).max(NEG_INF + 1);
             s = s.saturating_add(x);
             if x == INF || s == INF {
                 return INF;
