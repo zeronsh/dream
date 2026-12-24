@@ -1,0 +1,73 @@
+use std.btree.BTree
+use std.refs.Ref
+
+struct Moody {
+    id: u64
+    name: String
+    mood: Ref<u64>
+}
+
+fn next(mood: Ref<u64>) -> u64 {
+    mood.set(mood.get() *% 6364136223846793005 +% 1442695040888963407)
+    mood.get() >> 40
+}
+
+fn is_whole(m: Moody) -> bool {
+    let b = m.name.bytes()
+    b.len > 20 && b[0] == b'a' && b[b.len - 1] as u64 == '0' as u64 + m.id % 10
+}
+
+impl Eq for Moody {
+    fn eq(self, other: Moody) -> bool { self.cmp(other) == Equal }
+}
+
+impl Ord for Moody {
+    fn cmp(self, other: Moody) -> Ordering {
+        if !is_whole(self) || !is_whole(other) { panic("a key that is gone was compared") }
+        match next(self.mood) % 8 {
+            0 => Less
+            1 => Greater
+            2 => Equal
+            _ => self.id.cmp(other.id)
+        }
+    }
+}
+
+fn moody(id: u64, mood: Ref<u64>) -> Moody
+    needs Alloc
+{
+    Moody { id, name: "a name of some length {id}", mood }
+}
+
+fn changed(seed: u64) -> usize
+    needs Alloc
+{
+    let mood = Ref.new(seed)
+    var tree: BTree<Moody, u64> = BTree.new()
+    var len = 0usize
+    for step in 0..6000u64 {
+        let id = next(mood) % 900
+        if step / 1000 % 2 == 0 {
+            if tree.insert(moody(id, mood), id) is None { len += 1 }
+        } else if tree.remove(moody(id, mood)) is Some(_) {
+            len -= 1
+        }
+    }
+    if tree.len != len || tree.iter().count() != len || tree.rev().count() != len { panic("lengths differ") }
+    if !tree.keys().all(|k| is_whole(k)) { panic("a key was damaged") }
+    while tree.pop_first() is Some((k, _)) {
+        if !is_whole(k) { panic("a key was damaged") }
+        len -= 1
+    }
+    len
+}
+
+fn main()
+    needs Out
+{
+    for seed in 1..30u64 {
+        provide Alloc = Heap {}
+        if changed(seed) != 0 { panic("something is left") }
+    }
+    Out.println("nothing is lost and nothing is read that is gone")
+}
