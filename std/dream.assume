@@ -1535,7 +1535,6 @@ std.fmt.fmt_end_in: Vec keeps `ready(ptr, len)` when left
 std.fmt.put_hex_digits: inside(loose_cast(ptr_add(to, at)), 1)
 std.fmt.put_hex_digits: inside(to, 1)
 std.fmt.put_hex_digits: within(to, at)
-std.fmt.write_hex: within(to, count)
 std.fmt.zero_fill: inside(ptr_add(from, missing), end - digits)
 std.fmt.zero_fill: ready(from, end - digits)
 std.freebsd.described: aligned(into)
