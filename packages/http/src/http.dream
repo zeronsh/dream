@@ -24,6 +24,8 @@ use http.websocket.{Inbox, Outbox, SocketSettings, accept_key, converse as conve
 const FILE_PART: u64 = 1 << 23
 const STREAM_FILE_PART: usize = 32768
 const INTAKE: usize = 32768
+const SILENCE: Duration = millis(500)
+const LEAST_FLOW: usize = 1024
 
 pub enum HttpError {
     BadAddress
@@ -1000,12 +1002,18 @@ impl Reply {
         if self.broken { return }
         self.send_until(self.filled)?
         Net.finish(self.socket)?
-        var left = 65536usize
-        Io.within(millis(500), || {
-            loop {
-                let n = Net.read(self.socket, mut self.out.space())?
-                if n == 0 || n >= left { break }
-                left -= n
+        Io.within(self.settings.body_time, || {
+            var ended = false
+            while !ended {
+                let came = Io.within(SILENCE, || {
+                    var got = 0usize
+                    while !ended && got < LEAST_FLOW {
+                        let n = Net.read(self.socket, mut self.out.space())?
+                        ended = n == 0
+                        got += n
+                    }
+                })?
+                if came is None { break }
             }
         })?
     }
