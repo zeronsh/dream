@@ -31,6 +31,7 @@ use std.vec.Vec
 
 const PAGE: usize = 4096
 const MOST_FILES: u32 = 0x7fff_ffff
+const IN_MEMORY: i32 = 1 << 30
 const COPIED_AT_ONCE: usize = 1 << 26
 const NOT_A_PLACE: i32 = 22
 
@@ -326,6 +327,12 @@ impl File {
         let File { fd } = move self
         fd
     }
+    @internal
+    pub fn in_memory(place: usize) -> File { File { fd: place as i32 | IN_MEMORY } }
+    @internal
+    pub fn is_in_memory(self) -> bool { self.fd >= IN_MEMORY }
+    @internal
+    pub fn place_in_memory(self) -> usize { (self.fd ^ IN_MEMORY) as u32 as usize }
 }
 
 pub enum Mode {
@@ -2929,18 +2936,19 @@ impl Fs for MemFs {
             }
         }
         self.handles.push(Handle { entry, at: 0, append: mode is Append })
-        File { fd: self.handles.len as i32 - 1 }
+        File.in_memory(self.handles.len - 1)
     }
     fn close(mut self, move file: File) {
-        let File { fd } = move file
-        let i = self.handles[fd as usize].entry
-        self.handles[fd as usize].entry = usize.MAX
+        let place = file.place_in_memory()
+        let File { .. } = move file
+        let i = self.handles[place].entry
+        self.handles[place].entry = usize.MAX
         if i < self.entries.len && self.entries[i].is_gone { self.forget(i) }
     }
     fn read(mut self, file: File, mut into: [u8]) -> usize
         fails IoError
     {
-        let i = file.fd as usize
+        let i = file.place_in_memory()
         let h = self.handles[i]
         let bytes = self.entries[h.entry].bytes.as_slice()
         let start = min(h.at, bytes.len)
@@ -2953,7 +2961,7 @@ impl Fs for MemFs {
         needs Alloc
         fails IoError
     {
-        let i = file.fd as usize
+        let i = file.place_in_memory()
         let h = self.handles[i]
         let size = self.entries[h.entry].bytes.len
         let start = if h.append { size } else { h.at }
@@ -2966,7 +2974,7 @@ impl Fs for MemFs {
     fn seek(mut self, file: File, position: u64)
         fails IoError
     {
-        self.handles[file.fd as usize].at = position as usize
+        self.handles[file.place_in_memory()].at = position as usize
     }
     fn info(self, path: str) -> Info
         fails IoError
@@ -2981,7 +2989,7 @@ impl Fs for MemFs {
     fn size(self, file: File) -> u64
         fails IoError
     {
-        self.entries[self.handles[file.fd as usize].entry].bytes.len as u64
+        self.entries[self.handles[file.place_in_memory()].entry].bytes.len as u64
     }
     fn sync(self, file: File)
         fails IoError
@@ -2995,7 +3003,7 @@ impl Fs for MemFs {
         needs Alloc
         fails IoError
     {
-        let i = self.handles[file.fd as usize].entry
+        let i = self.handles[file.place_in_memory()].entry
         if self.entries[i].bytes.len < size as usize {
             self.entries[i].bytes.resize(size as usize, 0)
         }
@@ -3004,7 +3012,7 @@ impl Fs for MemFs {
         needs Alloc
         fails IoError
     {
-        self.entries[self.handles[file.fd as usize].entry].bytes.resize(size as usize, 0)
+        self.entries[self.handles[file.place_in_memory()].entry].bytes.resize(size as usize, 0)
     }
     fn remove(mut self, path: str)
         fails IoError

@@ -308,7 +308,7 @@ impl State {
     fn handle(self, file: File) -> usize
         fails IoError
     {
-        let i = file.fd as usize
+        let i = file.place_in_memory()
         if self.is_off || i >= self.handles.len || self.handles[i].life != self.life {
             fail IoError.Cancelled
         }
@@ -504,11 +504,12 @@ impl Fs for FakeFiles {
                 fail e
             }
         }
-        File { fd: fd as i32 }
+        File.in_memory(fd)
     }
     fn close(self, move file: File) {
-        let File { fd } = move file
-        self.change(|mut s| s.handles[fd as usize].is_open = false)
+        let place = file.place_in_memory()
+        let File { .. } = move file
+        self.change(|mut s| s.handles[place].is_open = false)
     }
     fn read(self, file: File, mut into: [u8]) -> usize
         needs Io
