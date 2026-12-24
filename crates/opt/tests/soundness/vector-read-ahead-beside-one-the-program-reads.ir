@@ -1,0 +1,20 @@
+func @g(v0: ptr noalias deref 32 align 16, v1: ptr) -> i64 noinline {
+b0:
+  v3 = load.f32x4 v1 + 0 align 8
+  v4 = load.f32x4 v1 + 16 align 8 ahead
+  v5 = load.f32x4 v0 + 0 align 8
+  v6 = load.f32x4 v0 + 16 align 8
+  v7 = fadd v3, v5
+  v8 = fadd v4, v6
+  store v7, v0 + 0 align 8
+  store v8, v0 + 16 align 8
+  v9 = load.i64 v0 + 0 align 8
+  ret v9
+}
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = addr v0 + 64
+  v2 = addr v0 + 48
+  v9 = call @g(v1, v2)
+  ret v9
+}

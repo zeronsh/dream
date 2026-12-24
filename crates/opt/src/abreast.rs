@@ -176,7 +176,7 @@ impl Joiner<'_> {
         }
     }
     fn stays(&self, load: &Access) -> bool {
-        load.at < self.last && self.after.is_none_or(|b| load.at > b) && !self.all.iter().any(|s| s.write && s.at > load.at && s.at < self.last && !self.group.iter().any(|g| self.all[*g].at == s.at) && meet(self.f, &load.place, &s.place))
+        !matches!(self.f.insts[load.inst].op, Inst::Load(.., m) if m.has(Mem::AHEAD)) && load.at < self.last && self.after.is_none_or(|b| load.at > b) && !self.all.iter().any(|s| s.write && s.at > load.at && s.at < self.last && !self.group.iter().any(|g| self.all[*g].at == s.at) && meet(self.f, &load.place, &s.place))
     }
     fn add(&mut self, from: From, ty: Type, old: &[Value]) -> Option<usize> {
         self.tuples.push(Tuple { from, ty, old: old.to_vec() });
@@ -269,7 +269,7 @@ impl Joiner<'_> {
     fn covered(&mut self, scalars: &[Value], ty: Type) -> Option<(usize, u8)> {
         let found = scalars.iter().map(|v| self.access(*v)).collect::<Option<Vec<&Access>>>()?;
         let (each, step) = (ty.scalar_bytes() as i64, ty.bytes() as i64);
-        if found[0].place.size != each as u64 || !(1..found.len()).all(|k| follows(found[0], found[k], k as i64 * step)) {
+        if ty.scalar() == Type::B1 || found[0].place.size != each as u64 || !(1..found.len()).all(|k| follows(found[0], found[k], k as i64 * step)) {
             return None;
         }
         let whole = step * scalars.len() as i64;
