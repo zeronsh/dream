@@ -50,7 +50,7 @@ impl Judge<'_> {
 
     pub fn bodies(&mut self, program: &mut Program, found: &mut Found, unfinished: Option<&[DefId]>, borrow: impl FnOnce(&Program, &[DefId]) -> Owned, prove: impl FnOnce(&mut Program, &[DefId], &mut Found) -> Option<()>) -> Option<Judged> {
         let told = [&found.headers, &found.checked].map(|f| self.by_place(program, f)).concat();
-        let news = self.settled(self.uncaused(&told));
+        let news = self.settled(crate::damage::beyond_imports(self.uncaused(&told), self.asts, self.sources));
         if diagnostics::hold(dream_sema::arrange(news, self.shown_in()), self.shown_in()) {
             self.damage.add(found.headers.iter().chain(&found.checked).map(|f| &f.1), Stage::Expanded, self.asts, self.sources);
         }

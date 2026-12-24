@@ -143,7 +143,7 @@ impl Analysis {
         let (checked, found) = dream_sema::check_noting(library.checked, &loaded.asts, &loaded.sources, options, Some(&uses));
         let mut checked = ManuallyDrop::new(checked);
         let found: Vec<Diag> = found.all().cloned().collect();
-        let news = found.iter().filter(|d| !damage.caused(d, &loaded.sources)).cloned().collect();
+        let news = crate::damage::beyond_imports(found.iter().filter(|d| !damage.caused(d, &loaded.sources)).cloned().collect(), &loaded.asts[main..], &loaded.sources);
         judge(Stage::Expanded, dream_sema::arrange(news, &loaded.sources), &found, &loaded, &mut damage);
 
         let program = checked.program_mut();

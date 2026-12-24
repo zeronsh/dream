@@ -1,0 +1,22 @@
+error[E0101]: module `std` has no `nothing`
+ --> tests/fail/a_failed_import_is_told_once.dream:1:9
+  |
+1 | use std.nothing.{Color, paint}
+  |         ^^^^^^^
+  = it is in `std.shader.Color`
+
+error[E0101]: module `std.vec` has no `Vek`
+ --> tests/fail/a_failed_import_is_told_once.dream:2:19
+  |
+2 | use std.vec.{Vec, Vek}
+  |                   ^^^ did you mean `Vec`?
+  = try: use std.vec.{Vec, Vec}
+
+error[E0110]: there is no type `Strin` in scope
+ --> tests/fail/a_failed_import_is_told_once.dream:8:16
+  |
+8 | fn count(text: Strin) -> usize { text.len }
+  |                ^^^^^ did you mean `String`?
+  = try: fn count(text: String) -> usize { text.len }
+
+3 errors; `dream explain E0101` tells more

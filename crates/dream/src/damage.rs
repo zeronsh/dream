@@ -169,6 +169,31 @@ fn names_in<'t>(text: &'t str) -> impl Iterator<Item = &'t str> {
     text.split('`').skip(1).step_by(2).flat_map(|quoted| quoted.split(|c: char| !(c.is_alphanumeric() || c == '_'))).filter(|w| !w.is_empty())
 }
 
+pub fn beyond_imports(diags: Vec<Diag>, asts: &[Sheet], sources: &SourceMap) -> Vec<Diag> {
+    let mut never: FxHashSet<&'static str> = FxHashSet::default();
+    let mut failed: FxHashSet<Span> = FxHashSet::default();
+    for d in diags.iter().filter(|d| d.code == "E0101") {
+        let file = sources.file_of(d.span.lo);
+        for a in asts.iter().filter(|a| Some(a.file.0) == file) {
+            for i in a.items.iter().filter(|i| i.span.lo <= d.span.lo && d.span.hi <= i.span.hi) {
+                let ItemKind::Use(tree) = i.kind else { continue };
+                failed.insert(d.span);
+                let mut work = vec![tree];
+                while let Some(t) = work.pop() {
+                    work.extend(a.uses[t.children].iter().copied());
+                    if !t.braced && d.span.lo <= t.alias.span.lo {
+                        never.insert(t.alias.sym.as_str());
+                    }
+                }
+            }
+        }
+    }
+    if never.is_empty() {
+        return diags;
+    }
+    diags.into_iter().filter(|d| failed.contains(&d.span) || !names_in(&d.msg).any(|n| never.contains(n))).collect()
+}
+
 pub fn unfinished(p: &Program, first: usize) -> Vec<DefId> {
     let has_errors = |b: &Body| b.exprs.iter().any(|e| e.ty.has(flags::ERROR)) || b.locals.iter().any(|l| l.ty.has(flags::ERROR));
     p.defs.ids().skip(first).filter(|d| p.contract(*d).is_some_and(has_errors)).collect()

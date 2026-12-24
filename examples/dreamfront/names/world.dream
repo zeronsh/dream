@@ -126,6 +126,7 @@ pub struct World {
     prelude: ScopeId
     blocks: Map<BlockKey, ScopeId>
     variants: Set<Symbol>
+    never_came: Set<Symbol>
     uses: Vec<Use>
     attributes: Vec<Marked>
     in_foreign: bool
@@ -165,6 +166,7 @@ impl World {
             prelude: ScopeId.none()
             blocks: Map.new()
             variants: Set.new()
+            never_came: Set.new()
             uses: [],
             attributes: []
             in_foreign: false
@@ -239,6 +241,17 @@ impl World {
     pub fn carries_data(self, d: DefId) -> bool {
         let def = self.defs.at(d)
         self.trees[def.file].items.at(def.item).kind is Struct { fields, .. } && !fields.is_empty()
+    }
+
+    pub fn is_told(self, m: Miss) -> bool {
+        match m {
+            NoModule(at) | NoModuleInScope(at) | NoType(at) | Internal(at) | Raw(at) | NotModule {
+                at,
+                ..
+            } | NoVariant { at, .. } | Private { at, .. } | Absent { at, .. } =>
+                self.never_came.contains(at.symbol)
+            NotType { .. } => false
+        }
     }
 
     pub fn explain(self, m: Miss) -> Diag

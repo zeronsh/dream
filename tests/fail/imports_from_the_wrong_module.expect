@@ -20,17 +20,6 @@ error[E0101]: module `std.fmt` has no `extension`
   |                         ^^^^^^^^^
   = it is in `std.path.extension`
 
-error[E0110]: there is no type `MinHeap` in scope
- --> tests/fail/imports_from_the_wrong_module.dream:6:12
-  |
-6 |     let h: MinHeap<i64> = MinHeap.new()
-  |            ^^^^^^^
-  = bring it into scope with `use std.collections.MinHeap`
-  = it is used once more in this file
-  = try:
-        use std.collections.MinHeap
-        use std.heap.MinHeap
-
 error[E0110]: there is no type `Random` in scope
  --> tests/fail/imports_from_the_wrong_module.dream:7:13
   |
@@ -47,4 +36,4 @@ error[E0111]: there is no `isqrt` in scope
 8 |     let s = isqrt(16)
   |             ^^^^^
 
-6 errors; `dream explain E0101` tells more
+5 errors; `dream explain E0101` tells more

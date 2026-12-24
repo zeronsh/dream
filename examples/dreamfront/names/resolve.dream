@@ -77,6 +77,7 @@ impl Resolver {
     fn missed(mut self, m: Miss)
         needs Alloc, Names, Report
     {
+        if self.world.is_told(m) { return }
         if m is NoType(name) && !self.unknown_types.insert(name.symbol) { return }
         self.say(self.world.explain(m))
     }
@@ -909,6 +910,7 @@ impl Resolver {
     fn unknown_value(self, name: Name)
         needs Alloc, Names, Report
     {
+        if self.world.never_came.contains(name.symbol) { return }
         let text: String = if name.symbol != SELF_VALUE {
             "there is no `{self.text(name)}` in scope"
         } else if self.plain is Some(method) {

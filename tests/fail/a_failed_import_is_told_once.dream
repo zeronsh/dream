@@ -1,0 +1,10 @@
+use std.nothing.{Color, paint}
+use std.vec.{Vec, Vek}
+
+struct Wall { color: Color, tiles: Vek<u8> }
+
+fn show(wall: Wall, more: Vec<u8>) -> Color { paint(wall.color, more.len) }
+
+fn count(text: Strin) -> usize { text.len }
+
+fn main() {}

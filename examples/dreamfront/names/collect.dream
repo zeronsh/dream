@@ -363,7 +363,10 @@ impl World {
         for i in 0..count {
             let u = self.uses[i]
             let found = self.find_use(u) catch miss {
-                if !self.is_open(u.scope) { Report.add(self.explain(miss)) }
+                if !self.is_open(u.scope) {
+                    Report.add(self.explain(miss))
+                    self.never_came.insert(u.alias.symbol)
+                }
                 continue
             }
             self.import(u, found, true)
