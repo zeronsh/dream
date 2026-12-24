@@ -1246,7 +1246,7 @@ impl<'a> Fcx<'a> {
             if let Some(f) = expected {
                 let (m, t) = f.params[i];
                 if ty != NO && !self.s.infer.unify(t, ty) {
-                    self.mismatch(pspan, t, ty);
+                    self.wrong_type_of_callback(self.ast.tys[p.ty].span, pspan, t, ty);
                 }
                 ty = self.s.infer.shallow(t);
                 handed = m == Mode::Move && mode == Mode::Mut && matches!(ty.kind(), TyKind::MutRef(x) if !matches!(self.s.infer.shallow(x).kind(), TyKind::Slice(_)));

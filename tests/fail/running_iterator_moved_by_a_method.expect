@@ -3,13 +3,13 @@ error[E0510]: `h` has already started and cannot move
    |
 21 |     var old = h.swapped(move gen(100))
    |               ^
-   = loop over it here, or collect the remaining items
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
 
 error[E0510]: `h.v` has already started and cannot move
   --> tests/fail/running_iterator_moved_by_a_method.dream:32:32
    |
 32 |     Out.println("{first_of(mut h.v):?}")
    |                                ^^^
-   = loop over it here, or collect the remaining items
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
 
 2 errors; `dream explain E0510` tells more

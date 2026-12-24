@@ -1,0 +1,88 @@
+fn views_itself(n: u64) -> Iter<u64> {
+    let xs = [n, n + 1, n + 2, n + 3]
+    let part = if n > 100 { xs[2..] } else { xs[1..] }
+    for x in part { yield x }
+}
+
+fn around(n: u64) -> Iter<u64> {
+    for x in views_itself(n) { yield x * 10 }
+}
+
+fn twice_around(n: u64) -> Iter<u64> {
+    var it = around(n)
+    while it.next() is Some(x) { yield x }
+}
+
+fn begun(n: u64) -> Iter<u64> {
+    var it = around(n)
+    _ = it.next()
+    it
+}
+
+fn begun_deeper(n: u64) -> Iter<u64> {
+    var it = twice_around(n)
+    _ = it.next()
+    it
+}
+
+fn begun_in_a_chain(n: u64) -> Iter<u64> {
+    var it = around(n).map(|x| x + 1)
+    _ = it.next()
+    it
+}
+
+trait Each {
+    fn each(self) -> Iter<u64>
+}
+
+struct Fixed {}
+
+impl Each for Fixed {
+    fn each(self) -> Iter<u64> {
+        let xs = [1, 2, 3, 4]
+        let part = xs[1..]
+        for x in part { yield x }
+    }
+}
+
+impl Each for str {
+    fn each(self) -> Iter<u64> {
+        for b in self.bytes() { yield b as u64 }
+    }
+}
+
+impl Each for [u64; 4] {
+    fn each(self) -> Iter<u64> {
+        for x in self[1..] { yield x }
+    }
+}
+
+fn all<P: Each>(of: P) -> Iter<u64> {
+    for x in of.each() { yield x }
+}
+
+fn begun_with_what_views_itself() -> Iter<u64> {
+    var it = all(Fixed {})
+    _ = it.next()
+    it
+}
+
+fn begun_with_an_array_of_its_frame() -> Iter<u64> {
+    var it = all([1, 2, 3, 4])
+    _ = it.next()
+    it
+}
+
+fn begun_with_anything<P: Each>(of: P) -> Iter<u64> {
+    var it = all(of)
+    _ = it.next()
+    it
+}
+
+fn begun_with_text(text: str) -> Iter<u64> {
+    var it = all(text)
+    _ = it.next()
+    it
+}
+
+fn main() {}

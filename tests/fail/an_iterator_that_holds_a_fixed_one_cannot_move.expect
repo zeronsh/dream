@@ -1,0 +1,63 @@
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/an_iterator_that_holds_a_fixed_one_cannot_move.dream:19:5
+   |
+19 |     it
+   |     ^^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/an_iterator_that_holds_a_fixed_one_cannot_move.dream:25:5
+   |
+25 |     it
+   |     ^^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/an_iterator_that_holds_a_fixed_one_cannot_move.dream:31:5
+   |
+31 |     it
+   |     ^^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0504]: the result would point into `this temporary value`, which ends here
+  --> tests/fail/an_iterator_that_holds_a_fixed_one_cannot_move.dream:67:5
+   |
+65 |     var it = all(Fixed {})
+   |                  -------- borrowed here
+66 |     _ = it.next()
+67 |     it
+   |     ^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/an_iterator_that_holds_a_fixed_one_cannot_move.dream:67:5
+   |
+67 |     it
+   |     ^^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0504]: the result would point into `this temporary value`, which ends here
+  --> tests/fail/an_iterator_that_holds_a_fixed_one_cannot_move.dream:73:5
+   |
+71 |     var it = all([1, 2, 3, 4])
+   |                  ------------ borrowed here
+72 |     _ = it.next()
+73 |     it
+   |     ^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/an_iterator_that_holds_a_fixed_one_cannot_move.dream:73:5
+   |
+73 |     it
+   |     ^^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+error[E0510]: `it` has already started and cannot move
+  --> tests/fail/an_iterator_that_holds_a_fixed_one_cannot_move.dream:79:5
+   |
+79 |     it
+   |     ^^
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
+
+8 errors; `dream explain E0510` tells more

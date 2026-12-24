@@ -1,0 +1,14 @@
+fn named(f: fn(String) -> usize) -> usize
+    needs Alloc
+{
+    f("x".to_string())
+}
+
+fn counts(xs: Vec<String>) -> usize
+    needs Alloc
+{
+    let first = named(|k: str| k.len())
+    first + xs.iter().map(|k: str| k.len()).sum()
+}
+
+fn main() {}

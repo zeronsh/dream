@@ -3,6 +3,6 @@ error[E0510]: `x` has already started and cannot move
   |
 9 |     var y = move x
   |                  ^
-  = loop over it here, or collect the remaining items
+  = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
 
 1 error; `dream explain E0510` tells more

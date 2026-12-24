@@ -215,5 +215,5 @@ fn check_with(p: &Program, flows: &Flows<'_>, s: &mut Shared, def: DefId, b: &Bo
     }
     c.announce();
     c.warn_unused();
-    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes }, skipped: c.skipped, outlived: c.outlived, homes: c.homes.take() }
+    Outcome { diags: std::mem::take(&mut c.diags), moves: std::mem::take(&mut c.moves), generator: pin::Generator { pinned: c.pinned, closes: c.closes, is_open: false, lent: c.generics_lent, asks: intern_tys(&c.asks) }, skipped: c.skipped, outlived: c.outlived, homes: c.homes.take() }
 }

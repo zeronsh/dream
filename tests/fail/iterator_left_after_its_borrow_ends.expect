@@ -100,6 +100,6 @@ error[E0510]: `it` has already started and cannot move
    |
 92 |     eat(move it)
    |              ^^
-   = loop over it here, or collect the remaining items
+   = it may point into itself by now: go through the rest where it stands, with `for` or `next()`
 
 9 errors; `dream explain E0502` tells more

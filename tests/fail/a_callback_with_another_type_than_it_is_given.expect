@@ -1,0 +1,17 @@
+error[E0200]: this callback is given `String`, not `str`
+  --> tests/fail/a_callback_with_another_type_than_it_is_given.dream:10:27
+   |
+10 |     let first = named(|k: str| k.len())
+   |                           ^^^
+   = the function it is passed to decides that, so the type can be left out
+   = try: let first = named(|k| k.len())
+
+error[E0200]: this callback is given `view String`, not `str`
+  --> tests/fail/a_callback_with_another_type_than_it_is_given.dream:11:31
+   |
+11 |     first + xs.iter().map(|k: str| k.len()).sum()
+   |                               ^^^
+   = the function it is passed to decides that, so the type can be left out
+   = try: first + xs.iter().map(|k| k.len()).sum()
+
+2 errors; `dream explain E0200` tells more

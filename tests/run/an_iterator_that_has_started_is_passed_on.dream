@@ -1,0 +1,73 @@
+trait Each {
+    fn each(self) -> Iter<u64>
+}
+
+impl Each for str {
+    fn each(self) -> Iter<u64> {
+        for b in self.bytes() { yield b as u64 }
+    }
+}
+
+impl Each for u64 {
+    fn each(self) -> Iter<u64> {
+        for i in 0..self { yield i }
+    }
+}
+
+fn all<P: Each>(of: P) -> Iter<u64> {
+    for x in of.each() { yield x }
+}
+
+fn rest_of<P: Each>(of: P, more: str) -> (u64, Vec<u64>)
+    needs Alloc
+{
+    var it = all(more)
+    let first = it.next() else { 0 }
+    var at = 0u64
+    for x in all(of) { at += x }
+    (first + at, it.collect())
+}
+
+struct Decl { name: str, uses: Vec<str> }
+
+fn read(line: str) -> Decl?
+    needs Alloc
+{
+    var words = line.split(" ")
+    let name = words.next()?
+    Some(Decl { name, uses: words.collect() })
+}
+
+@noinline
+fn begun(text: str) -> Iter<str> {
+    var words = text.split(", ")
+    _ = words.next()
+    words
+}
+
+@noinline
+fn begun_by_a_letter(text: str) -> Iter<str> {
+    var words = text.split(',')
+    _ = words.next()
+    words
+}
+
+@noinline
+fn over_the_stack(n: u64) -> u64 {
+    var a = [n; 512]
+    for mut x in mut a { x += n }
+    a.iter().sum()
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let d = read("main print add") else { return }
+    Out.println("{d.name}: {d.uses.join("|")} {d.uses.len()}")
+    let words = begun("one, two, three, four")
+    let letters = begun_by_a_letter("a,b,c,d")
+    let filled = over_the_stack(7)
+    Out.println("{words.count()} {letters.collect().join("")} {filled}")
+    let (sum, rest) = rest_of(4u64, "abc")
+    Out.println("{sum} {rest.len()} {rest[1]}")
+}

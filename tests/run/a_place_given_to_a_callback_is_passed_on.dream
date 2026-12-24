@@ -1,0 +1,65 @@
+use std.lock.Lock
+
+struct Table<K, V> { rows: Map<K, Vec<V>>, changes: usize = 0 }
+
+impl<K: Hash + Eq + Clone + Owned, V: Owned> Table<K, V> {
+    fn change<R>(mut self, by: usize, edit: fn(mut Map<K, Vec<V>>) -> R) -> R
+        needs Alloc
+    {
+        self.changes += by
+        edit(mut self.rows)
+    }
+    fn forget(mut self, by: usize, key: K) -> bool
+        needs Alloc
+    {
+        self.change(by, |mut all| without(mut all, key))
+    }
+    fn begin(mut self, by: usize, key: K)
+        needs Alloc
+    {
+        self.change(by, |mut all| with_none(mut all, key))
+    }
+}
+
+fn without<K: Hash + Eq, V>(mut all: Map<K, Vec<V>>, key: K) -> bool
+    needs Alloc
+{
+    all.remove(key) is Some(_)
+}
+
+fn with_none<K: Hash + Eq + Clone, V>(mut all: Map<K, Vec<V>>, key: K)
+    needs Alloc
+{
+    all.insert(key.clone(), [])
+}
+
+struct Shard<K: Owned> { all: Lock<Map<K, u64>> }
+
+impl<K: Hash + Eq + Owned> Shard<K> {
+    fn change<R>(self, edit: fn(mut Map<K, u64>) -> R) -> R {
+        self.all.change(|mut all| edit(mut all))
+    }
+    fn count_of(self, key: K) -> u64 {
+        self.change(|mut all| taken(mut all, key))
+    }
+}
+
+fn taken<K: Hash + Eq>(mut all: Map<K, u64>, key: K) -> u64 {
+    all.remove(key) else { 0 }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var t: Table<String, u64> = Table { rows: Map.new() }
+    t.begin(1, "a".to_string())
+    t.begin(2, "b".to_string())
+    let is_gone = t.forget(3, "a".to_string())
+    Out.println("{t.changes} {t.rows.len()} {is_gone}")
+    var counts: Map<u64, u64> = Map.new()
+    counts.insert(4, 9)
+    let s = Shard { all: Lock.new(move counts) }
+    let first = s.count_of(4)
+    let second = s.count_of(4)
+    Out.println("{first} {second}")
+}

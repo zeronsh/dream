@@ -642,6 +642,14 @@ impl<'a> Fcx<'a> {
     fn quoted(&self, t: Ty) -> String {
         if self.s.infer.kind(t).is_some() { self.show(t) } else { format!("`{}`", self.show(t)) }
     }
+    fn wrong_type_of_callback(&mut self, written: Span, name: Span, given: Ty, stated: Ty) {
+        let (given, stated) = (self.s.infer.zonk(given), self.s.infer.zonk(stated));
+        if given.has(flags::ERROR) || stated.has(flags::ERROR) {
+            return;
+        }
+        let d = Diag::error("E0200", written, format!("this callback is given {}, not {}", self.quoted(given), self.quoted(stated)));
+        self.diags.push(d.note("the function it is passed to decides that, so the type can be left out").replace(Span::new(name.hi, written.hi), ""));
+    }
     fn mismatch(&mut self, span: Span, want: Ty, got: Ty) {
         let (w, g) = (self.s.infer.zonk(want), self.s.infer.zonk(got));
         if w.has(flags::ERROR) || g.has(flags::ERROR) {

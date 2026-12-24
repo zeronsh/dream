@@ -639,7 +639,7 @@ impl<'a> Checker<'a> {
     }
     pub fn report_started(&mut self, pl: &Place, span: Span) {
         let name = self.place_text(pl);
-        self.report(Diag::error("E0510", span, format!("`{name}` has already started and cannot move")).note("loop over it here, or collect the remaining items"));
+        self.report(Diag::error("E0510", span, format!("`{name}` has already started and cannot move")).note("it may point into itself by now: go through the rest where it stands, with `for` or `next()`"));
     }
     pub fn report_buried_iterator(&mut self, e: ExprId) {
         let name = self.text(e).map_or("this iterator".into(), |t| format!("`{t}`"));
