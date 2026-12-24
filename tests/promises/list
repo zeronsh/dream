@@ -6,8 +6,7 @@ address actor.logbook.Buffer.len by packages/actor/src/actor/logbook.dream
 address actor.logbook.Callers.at by packages/actor/src/actor/logbook.dream
 address actor.logbook.Logbook.segments by packages/actor/src/actor/logbook.dream
 address actor.roster.Alarms.at by packages/actor/src/actor/roster.dream
-address actor.roster.Den.chunk by packages/actor/src/actor/roster.dream
-address actor.roster.Den.pos by packages/actor/src/actor/roster.dream
+address actor.roster.Chunk.pos by packages/actor/src/actor/roster.dream
 address actor.roster.Pile.at by packages/actor/src/actor/roster.dream
 address actor.roster.Roster.slots by packages/actor/src/actor/roster.dream
 address actor.roster.Span.free by packages/actor/src/actor/roster.dream

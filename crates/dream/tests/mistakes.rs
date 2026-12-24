@@ -270,7 +270,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor.dream",
         tests: "tests/packages/actors.dream",
         seeds: 20000,
-        changes: &[("    wait_until_settled(book, book.peek().end)?\n    drop_segments(", "    drop_segments("), ("        wait_until_settled(book, book.peek().end)?\n        for (hash, was_asleep)", "        for (hash, was_asleep)")],
+        changes: &[("    wait_until_settled(book, book.peek().end)?\n    drop_segments(", "    drop_segments("), ("        wait_until_settled(book, book.peek().end)?\n        while shard_at(s).peek().first != 0 && has(", "        while shard_at(s).peek().first != 0 && has(")],
     },
     Mistake {
         name: "actor: parts of the log are given away while the last title still names them",
@@ -291,7 +291,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor.dream",
         tests: "tests/packages/actors.dream",
         seeds: 5000,
-        changes: &[("    if card_at(c).peek().end == 0 { 0 } else { card_at(c).peek().end + 1 }", "    if card_at(c).peek().end == 0 || !wrote { 0 } else { card_at(c).peek().end + 1 }"), ("    if card_at(c).peek().applied > 0 { finish_events", "    let wrote = card_at(c).peek().applied > 0\n    if card_at(c).peek().applied > 0 { finish_events")],
+        changes: &[("    if card_at(c).peek().end == 0 { 0 } else { card_at(c).peek().end + 1 }", "    if card_at(c).peek().end == 0 || !wrote { 0 } else { card_at(c).peek().end + 1 }"), ("    if hold_of(c).peek().applied > 0 { finish_events", "    let wrote = hold_of(c).peek().applied > 0\n    if hold_of(c).peek().applied > 0 { finish_events")],
     },
     Mistake {
         name: "actor: an actor sleeps before its events are on the disk",
@@ -305,7 +305,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor.dream",
         tests: "tests/packages/actors.dream",
         seeds: 1000,
-        changes: &[("    if card_at(c).peek().holder != 0 || card_at(c).peek().first != 0 || has(c, RECHECK) {", "    if card_at(c).peek().first != 0 || has(c, RECHECK) {")],
+        changes: &[("    if card_at(c).peek().hold != 0 || has(c, RECHECK) { return false }", "    if is_asked(c) || has(c, RECHECK) { return false }")],
     },
     Mistake {
         name: "actor: a message that failed leaves its first events",
@@ -350,6 +350,13 @@ const MISTAKES: &[Mistake] = &[
         changes: &[("    if !a.peek().called {\n        step_out(s, c, a)", "    if !a.peek().called {")],
     },
     Mistake {
+        name: "actor: who holds an actor is forgotten while somebody asks it",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors_on_simulated_cores.dream",
+        seeds: 1000,
+        changes: &[("    if hold_at(at).peek().first != 0 { return }\n", "")],
+    },
+    Mistake {
         name: "actor: an asker that was given the actor takes it once more",
         file: "packages/actor/src/actor.dream",
         tests: "tests/packages/actors_on_simulated_cores.dream",
@@ -368,7 +375,7 @@ const MISTAKES: &[Mistake] = &[
         file: "packages/actor/src/actor.dream",
         tests: "tests/packages/actors.dream",
         seeds: 1000,
-        changes: &[("if refuses && card_at(c)", "if !refuses && card_at(c)")],
+        changes: &[("if refuses && hold_of(c)", "if !refuses && hold_of(c)")],
     },
     Mistake {
         name: "actor: actors wait for each other for ever",

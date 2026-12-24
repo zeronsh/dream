@@ -10,8 +10,9 @@ use std.sys.forget_pages
 const AWAKE: u64 = 0x8000_0000_0000_0000
 const PLACE: u64 = 0xffff_ffff_ffff
 const FIRST_SLOTS: usize = 1024
-const CHUNK_HEAD: usize = 16
-const FIRST_CHUNK: usize = 112
+const CHUNK_HEAD: usize = 48
+const FIRST_CHUNK: usize = 128
+const FIRST_LIMIT: usize = 1024
 const LARGEST_CHUNK: usize = 16384
 
 @sealed
@@ -271,10 +272,15 @@ pub fn drop_alarms(a: ptr<Alarms>)
 
 @sealed
 pub struct Den {
-    pos: usize = 0
-    end: usize = 0
     chunk: usize = 0
-    total: usize = 0
+}
+
+struct Chunk {
+    next: usize
+    bytes: usize
+    pos: usize
+    total: usize
+    limit: usize
 }
 
 const KINDS: usize = 3
@@ -588,15 +594,43 @@ pub fn in_den(den: usize, rooms: usize) -> InDen { InDen { den, rooms } }
 
 fn den_at(at: usize) -> ptr<Den> { int_to_ptr<Den>(at) }
 
+@inline
+fn chunk_at(at: usize) -> ptr<Chunk> { int_to_ptr<Chunk>(at) }
+
 @noinline
-fn new_chunk(d: ptr<Den>, rooms: usize, size: usize, align: usize) {
-    let total = d.peek().total
+fn new_chunk(d: ptr<Den>, rooms: usize, size: usize, align: usize)
+    requires lent(d, 1)
+{
+    let next = d.peek().chunk
+    let (total, limit) = if next == 0 {
+        (0, FIRST_LIMIT)
+    } else {
+        (chunk_at(next).peek().total, chunk_at(next).peek().limit)
+    }
     let needed = size + max(align, 16) + CHUNK_HEAD
     let bytes = max(needed, min(max(total, FIRST_CHUNK), LARGEST_CHUNK))
     let chunk = take_room(rooms, bytes)
-    int_to_ptr<usize>(chunk).store(d.peek().chunk)
-    int_to_ptr<usize>(chunk).add(1).store(bytes)
-    d.store(Den { pos: chunk + CHUNK_HEAD, end: chunk + bytes, chunk, total: total + bytes })
+    chunk_at(chunk).store(Chunk {
+        next,
+        bytes,
+        pos: chunk + CHUNK_HEAD,
+        total: total + bytes,
+        limit
+    })
+    d.store(Den { chunk })
+}
+
+@internal
+pub fn is_overgrown(den: usize) -> bool {
+    let chunk = den_at(den).peek().chunk
+    chunk != 0 && chunk_at(chunk).peek().total > chunk_at(chunk).peek().limit
+}
+
+@internal
+pub fn limit_den(den: usize) {
+    let chunk = den_at(den).peek().chunk
+    if chunk == 0 { return }
+    addr_of(chunk_at(chunk).place().limit).store(chunk_at(chunk).peek().total * 2 + FIRST_LIMIT)
 }
 
 impl Alloc for InDen {
@@ -604,20 +638,29 @@ impl Alloc for InDen {
     fn alloc(self, size: usize, align: usize) -> ptr<u8> {
         let d = den_at(self.den)
         let (edge, taken) = (max(align, 8) - 1, (size + 7) & ~7)
-        var at = (d.peek().pos + edge) & ~edge
-        if at + taken > d.peek().end {
-            new_chunk(d, self.rooms, taken, align)
-            at = (d.peek().pos + edge) & ~edge
+        if d.peek().chunk != 0 {
+            let c = chunk_at(d.peek().chunk)
+            let at = (c.peek().pos + edge) & ~edge
+            if at + taken <= d.peek().chunk + c.peek().bytes {
+                addr_of(c.place().pos).store(at + taken)
+                return int_to_ptr<u8>(at)
+            }
         }
-        addr_of(d.place().pos).store(at + taken)
+        new_chunk(d, self.rooms, taken, align)
+        let c = chunk_at(d.peek().chunk)
+        let at = (c.peek().pos + edge) & ~edge
+        addr_of(c.place().pos).store(at + taken)
         int_to_ptr<u8>(at)
     }
     fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
-        let d = den_at(self.den)
+        let chunk = den_at(self.den).peek().chunk
         let at = p.address()
         let taken = (new + 7) & ~7
-        if at + ((old + 7) & ~7) == d.peek().pos && at + taken <= d.peek().end {
-            addr_of(d.place().pos).store(at + taken)
+        if chunk != 0 &&
+            at + ((old + 7) & ~7) == chunk_at(chunk).peek().pos &&
+            at + taken <= chunk + chunk_at(chunk).peek().bytes
+        {
+            addr_of(chunk_at(chunk).place().pos).store(at + taken)
             return p
         }
         let q = self.alloc(new, align)
@@ -626,9 +669,9 @@ impl Alloc for InDen {
     }
     @inline
     fn free(self, p: ptr<u8>, size: usize, align: usize) {
-        let d = den_at(self.den)
-        if p.address() + ((size + 7) & ~7) == d.peek().pos {
-            addr_of(d.place().pos).store(p.address())
+        let chunk = den_at(self.den).peek().chunk
+        if chunk != 0 && p.address() + ((size + 7) & ~7) == chunk_at(chunk).peek().pos {
+            addr_of(chunk_at(chunk).place().pos).store(p.address())
         }
     }
     fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
@@ -642,8 +685,7 @@ impl Alloc for InDen {
 pub fn empty_den(at: usize, rooms: usize) {
     var chunk = den_at(at).peek().chunk
     while chunk != 0 {
-        let next = int_to_ptr<usize>(chunk).load()
-        let bytes = int_to_ptr<usize>(chunk).add(1).load()
+        let (next, bytes) = (chunk_at(chunk).peek().next, chunk_at(chunk).peek().bytes)
         give_room(rooms, chunk, bytes)
         chunk = next
     }
