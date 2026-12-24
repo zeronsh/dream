@@ -53,6 +53,7 @@ pub struct Frame {
     pub lambdas: usize,
     pub block: usize,
     pub region: usize,
+    pub foreign: Option<usize>,
     pub calm: usize,
     pub bounds: Vec<Bounds>,
     pub functions: usize,
@@ -81,7 +82,7 @@ impl Grow {
     pub fn declare(&mut self, ty: &Ty, bind: Bind, origins: Vec<usize>) -> usize {
         let f = &mut self.f;
         let copy = bind == Bind::View && self.p.copies(ty);
-        f.locals.push(Local { ty: ty.clone(), writable: bind == Bind::Var, owned: bind != Bind::View || copy, state: State::Live, frozen: 0, hidden: 0, origins, turn: f.turn, block: f.block, region: f.region, part_of_array: false });
+        f.locals.push(Local { ty: ty.clone(), writable: bind == Bind::Var, owned: bind != Bind::View || copy, state: State::Live, frozen: 0, hidden: 0, origins, turn: f.turn, block: f.block, region: f.foreign.unwrap_or(f.region), part_of_array: false });
         f.visible.push(f.locals.len() - 1);
         f.locals.len() - 1
     }
@@ -114,6 +115,11 @@ impl Grow {
         let ty = self.f.locals[l].ty.clone();
         self.changed(l);
         self.f.locals[l].state = State::Moved;
+        let (from, here) = (self.f.locals[l].region, self.f.region);
+        if from < here && !self.f.foreign.is_some_and(|r| r <= from) {
+            self.f.foreign = Some(from);
+            self.f.locals.iter_mut().filter(|x| x.region > from).for_each(|x| x.region = from);
+        }
         Expr { ty, kind: Kind::Moved(l) }
     }
 
@@ -159,11 +165,13 @@ impl Grow {
         let mark = self.f.visible.len();
         let holds = std::mem::take(&mut self.f.holds);
         let provided = self.f.provided.len();
-        let region = self.f.region;
+        let (region, foreign) = (self.f.region, self.f.foreign);
         self.f.block += 1;
         let r = run(self);
         self.f.block -= 1;
-        self.f.region = region;
+        if self.f.region != region {
+            (self.f.region, self.f.foreign) = (region, foreign);
+        }
         self.f.provided.truncate(provided);
         for l in std::mem::replace(&mut self.f.holds, holds).release() {
             match l {
