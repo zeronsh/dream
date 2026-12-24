@@ -242,6 +242,7 @@ fn evaluate_with(cx: &Cx, key: (DefId, Tys, u32), ty: Ty, only_names: bool, call
     }
     let Assembled { module, order, numbering } = crate::assemble(&child, bodies, root);
     let mut hidden = child.t.behind.lock().unwrap().hidden();
+    child.t.behind.lock().unwrap().shown().into_iter().for_each(|(of, to)| cx.show_as(of, to));
     hidden.iter_mut().for_each(|t| t.2 = numbering.global[t.2.0 as usize]);
     let mut shapes = Shapes { cx, list: vec![], index: FxHashMap::default(), hidden: &hidden };
     let shape = shapes.of(ty);

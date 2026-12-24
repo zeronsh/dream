@@ -15,12 +15,31 @@ struct Walk<'a, 'p> {
     cx: &'a Cx<'p>,
     seen: FxHashSet<Ty>,
     closure: Option<(DefId, ExprId)>,
+    hidden: Option<&'a [(Ty, Ty)]>,
+    asks: bool,
+}
+
+#[derive(Default)]
+pub struct Crossings {
+    open: Vec<(Ty, Span)>,
+    ask: bool,
+    shown: usize,
+}
+impl Crossings {
+    pub fn go_on(&mut self, shown: usize) {
+        self.open.clear();
+        self.shown = shown;
+    }
+    pub fn miss(&self, shown: usize) -> bool {
+        self.ask && self.shown != shown
+    }
 }
 
 struct Stays {
     what: Ty,
     whole: Ty,
     place: Option<Place>,
+    behind: Option<(Ty, Ty)>,
 }
 
 enum Problem {
@@ -61,7 +80,7 @@ fn can_wait(cx: &Cx<'_>, ty: Ty, seen: &mut FxHashSet<Ty>) -> bool {
         return false;
     }
     match ty.kind() {
-        TyKind::Fn(_) | TyKind::Opaque(..) => true,
+        TyKind::Fn(_) | TyKind::Any(_) | TyKind::Opaque(..) => true,
         TyKind::Closure(d, id, args) if d.is_some() => {
             let Some(body) = cx.bodies.body(d) else { return true };
             let services: Vec<Ty> = cx.info(d).closure_env[id as usize].iter().map(|e| cx.mono(e.0, args)).collect();
@@ -95,12 +114,36 @@ pub fn check(cx: &Cx<'_>, ty: Ty, io: Option<Ty>, span: Span) {
     if io.or_else(|| io_of(cx, ty)).is_some_and(|r| is_simulated(cx, r)) {
         return;
     }
-    let mut walk = Walk { cx, seen: FxHashSet::default(), closure: None };
-    let Some(problem) = walk.problem(ty, ty, None).or_else(|| walk.given(ty)) else { return };
+    if look(cx, ty, None, span) {
+        let mut all = cx.t.crossings.lock().unwrap();
+        all.ask = true;
+        all.open.push((ty, span));
+    }
+}
+
+pub fn check_hidden(cx: &Cx<'_>) {
+    let open = {
+        let mut all = cx.t.crossings.lock().unwrap();
+        if all.open.is_empty() {
+            return;
+        }
+        std::mem::take(&mut all.open)
+    };
+    let mut hidden = cx.t.behind.lock().unwrap().shown();
+    hidden.sort_by_cached_key(|(of, to)| (cx.p.ty_str(*of), cx.p.ty_str(*to)));
+    for (ty, span) in &open {
+        look(cx, *ty, Some(&hidden), *span);
+    }
+    cx.t.crossings.lock().unwrap().open = open;
+}
+
+fn look(cx: &Cx<'_>, ty: Ty, hidden: Option<&[(Ty, Ty)]>, span: Span) -> bool {
+    let mut walk = Walk { cx, seen: FxHashSet::default(), closure: None, hidden, asks: false };
+    let Some(problem) = walk.problem(ty, ty, None).or_else(|| walk.given(ty)) else { return walk.asks };
     let at = walk.closure.map(|(d, e)| cx.bodies.body(d).unwrap().exprs[e].span).filter(|s| !s.is_none()).unwrap_or(span);
     let p = cx.p;
     let d = match problem {
-        Problem::Value(Stays { what, whole, place }) => {
+        Problem::Value(Stays { what, whole, place, behind }) => {
             let inner = p.ty_str(what);
             let (name, held) = match place {
                 Some(q) => {
@@ -115,7 +158,12 @@ pub fn check(cx: &Cx<'_>, ty: Ty, io: Option<Ty>, span: Span) {
                 Some((_, made)) if !made.is_none() => d.label(made, "held from here"),
                 _ => d,
             };
-            let why = if what == whole { format!("only the thread that made a `{inner}` may use it") } else { format!("`{}` holds a `{inner}`, which only the thread that made it may use", p.ty_str(whole)) };
+            let why = match behind {
+                Some((any, of)) if of == what => format!("the program puts a `{inner}` behind `{}`, and only the thread that made it may use it", p.ty_str(any)),
+                Some((any, of)) => format!("the program puts a `{}`, which holds a `{inner}`, behind `{}`, and only the thread that made that may use it", p.ty_str(of), p.ty_str(any)),
+                None if what == whole => format!("only the thread that made a `{inner}` may use it"),
+                None => format!("`{}` holds a `{inner}`, which only the thread that made it may use", p.ty_str(whole)),
+            };
             d.note(format!("{why}, and the tasks of `Cores` run on several: make it inside of the task, send what is needed through a `Channel`, or run these tasks with `TaskIo`"))
         }
         Problem::Service { service, handler, inner } => {
@@ -134,6 +182,7 @@ pub fn check(cx: &Cx<'_>, ty: Ty, io: Option<Ty>, span: Span) {
         }
     };
     cx.warn_once(d);
+    false
 }
 
 impl Walk<'_, '_> {
@@ -144,12 +193,20 @@ impl Walk<'_, '_> {
         if !self.seen.insert(t) {
             return None;
         }
-        let stays = Some(Problem::Value(Stays { what: t, whole, place }));
+        let stays = Some(Problem::Value(Stays { what: t, whole, place, behind: None }));
         match t.kind() {
             TyKind::Fn(_) | TyKind::Opaque(..) => stays,
             TyKind::Closure(d, id, args) if d.is_some() => self.closure(d, id, args),
             TyKind::Ptr(x) | TyKind::View(x) | TyKind::MutRef(x) | TyKind::Slice(x) | TyKind::Array(x, _) => self.problem(x, whole, place),
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().find_map(|x| self.problem(*x, whole, place)),
+            TyKind::Any(_) => {
+                self.asks = true;
+                let of = self.hidden?.iter().filter(|x| x.1 == t || dream_sema::any::widens(x.1, t));
+                of.map(|x| x.0).find_map(|x| match self.problem(x, whole, place)? {
+                    Problem::Value(s) => Some(Problem::Value(Stays { behind: s.behind.or(Some((t, x))), ..s })),
+                    found => Some(found),
+                })
+            }
             TyKind::Adt(d, args) => {
                 if self.is_lang(d, "OfTasks") {
                     return None;

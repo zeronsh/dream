@@ -174,6 +174,7 @@ pub struct Tables {
     pub(crate) machines: Mutex<FxHashMap<Ty, Arc<crate::machine::Machine>>>,
     pub(crate) boxed: Mutex<FxHashMap<Ty, (bool, Arc<Reads>)>>,
     pub(crate) behind: Mutex<crate::behind::Behind>,
+    pub(crate) crossings: Mutex<crate::crossing::Crossings>,
 }
 impl Tables {
     pub(crate) fn shard(key: &InstKey) -> usize {
