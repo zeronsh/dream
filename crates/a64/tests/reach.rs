@@ -229,6 +229,33 @@ fn jump_tables_reach_all_targets() {
 }
 
 #[test]
+fn addresses_reach_across_islands() {
+    let far = 1 << 18;
+    for (before, after) in [(0, 0), (far - 1, 0), (far, 0), (far + 1, 0), (far + 1023, far), (far + 1024, 3 * far), (17 * far, 230_000), (0, far)] {
+        let mut a = Asm::new();
+        let (start, skip, first, later) = (a.label(), a.label(), a.label(), a.label());
+        a.b(start);
+        a.bind(first);
+        a.brk(1);
+        a.b(skip);
+        (0..before).for_each(|_| a.nop());
+        a.bind(start);
+        a.tbnz(Reg::X0, 3, later);
+        a.adr(Reg::X9, later);
+        a.adr(Reg::X10, first);
+        a.br(Reg::X10);
+        a.bind(skip);
+        (0..after).for_each(|_| a.nop());
+        a.br(Reg::X9);
+        a.brk(2);
+        a.bind(later);
+        a.brk(3);
+        a.brk(END);
+        assert_eq!(run(&a.finish()).seen, [1, 3], "{before} {after}");
+    }
+}
+
+#[test]
 fn probes_touch_every_page() {
     for size in [4096, 4112, 8192, 16_384, 20_464, 20_480, 100_000, 65_536, 1 << 20, (1 << 24) + 48] {
         let mut a = Asm::new();
