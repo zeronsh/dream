@@ -55,9 +55,14 @@ const _: () = assert!(X86_64_WINDOWS_LIBRARY[RESCUE_ON_WINDOWS.start] == 0x53 &&
 const WORDS_OF_LIBRARY_ON_WINDOWS: u64 = 2240 + 8 * 8160;
 const PLACE_OF_WORDS_ON_WINDOWS: u64 = 64;
 const _: () = assert!(PLACE_OF_WORDS_ON_WINDOWS + WORDS_OF_LIBRARY_ON_WINDOWS <= THREAD_BLOCK_SIZE + SIGNAL_STACK_SIZE);
-const EXPLAINS: usize = 0x740;
-const EXPLAINS_ON_FREEBSD: usize = 0x7b0;
+const EXPLAINS: usize = 0x748;
+const EXPLAINS_ON_FREEBSD: usize = 0x7b8;
+const _: () = assert!(begins_to_explain(X86_64, EXPLAINS) && begins_to_explain(X86_64_FREEBSD, EXPLAINS_ON_FREEBSD));
 const ROOM_FOR_NEEDS: usize = 96;
+
+const fn begins_to_explain(code: &[u8], at: usize) -> bool {
+    code[at] == 0x49 && code[at + 1] == 0x89 && code[at + 2] == 0xe4 && code[at + 3] == 0x49 && code[at + 4] == 0x89 && code[at + 5] == 0xdf
+}
 const FIXED_PARAMS: usize = 40 + ROOM_FOR_NEEDS;
 const THREAD_SLOT_PARAM: usize = 8;
 const SAVED_REGISTERS: u8 = 6;

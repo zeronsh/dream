@@ -570,7 +570,8 @@ dream_start_other_slot:
 .endif
     push rax
 .if FORM == 0
-    cmp qword ptr fs:[56], 1
+    mov rax, qword ptr fs:[0]
+    cmp qword ptr [rax + 56], 1
 .else
     call .Lpending_output
     cmp rax, 1
@@ -602,7 +603,8 @@ dream_start_other_slot:
     jne .Lno_pending_output
 .endif
 .if FORM == 0
-    mov rax, qword ptr fs:[56]
+    mov rax, qword ptr fs:[0]
+    mov rax, qword ptr [rax + 56]
 .else
     call .Lpending_output
 .endif
