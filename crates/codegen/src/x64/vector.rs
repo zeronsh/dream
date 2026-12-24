@@ -535,6 +535,12 @@ impl Isel<'_, X64> {
             (BinOp::Rotl | BinOp::Rotr, _) => {
                 let bits = sb as u8 * 8;
                 let left = if o == BinOp::Rotl { n } else { bits - n };
+                if sb < 4 || !self.has(vop::VPROLVD) {
+                    let from = |i: u8| i / sb as u8 * sb as u8 + (i % sb as u8 + sb as u8 - left / 8) % sb as u8;
+                    let places: [u8; 16] = std::array::from_fn(|i| from(i as u8));
+                    let places = self.splat_bytes(&places, w);
+                    return self.v3(vop::VPSHUFB, w, d, x, places);
+                }
                 return self.vshift(if sb == 4 { VShift::RotateD } else { VShift::RotateQ }, w, d, x, left);
             }
             (BinOp::Shl, 1) if n == 1 => return self.v3(vop::VPADDB, w, d, x, x),

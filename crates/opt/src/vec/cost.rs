@@ -461,6 +461,9 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
         if vf > top || bytes > WHOLE && vf * big < bytes || !p.tables.is_empty() && vf < super::cuts::FEWEST_LANES {
             continue;
         }
+        if is_crowded(cpu, p, vf, bytes) {
+            continue;
+        }
         if p.masked.is_some() {
             if vf * big > bytes {
                 continue;
@@ -515,6 +518,16 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
         return None;
     }
     Some((per, vf, bytes))
+}
+
+fn is_crowded(cpu: &Cpu, p: &Plan, vf: u32, bytes: u32) -> bool {
+    let held = p.tables.values().filter(|t| t.is_whole).map(|t| t.bytes.len().div_ceil(16)).max().unwrap_or(0);
+    let streams = |m: &MemOp| match m.shape {
+        Shape::Strided { factor, .. } => factor * (vf * m.ty.bytes()).div_ceil(bytes),
+        _ => 1,
+    };
+    let wide = p.mem.values().map(streams).max().unwrap_or(0);
+    held > 1 && held as u32 + 2 * wide > cpu.registers_of_a_loop().1 as u32
 }
 
 fn pays_for_few(cycles: f64, vf: u64, scalar: f64, most: u64) -> bool {

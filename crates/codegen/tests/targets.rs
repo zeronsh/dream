@@ -59,7 +59,9 @@ fn wide_operations() -> Module {
             add(of(ty, &format!("  v9 = {o} v1\n")));
         }
         for o in ["rotl", "rotr", "ashr"] {
-            add(of(ty, &format!("  v4 = iconst.{} 5\n  v5 = splat.{ty} v4\n  v9 = {o} v1, v5\n", ty.split('x').next().unwrap())));
+            for by in [5, 8, 16, 24] {
+                add(of(ty, &format!("  v4 = iconst.{} {by}\n  v5 = splat.{ty} v4\n  v9 = {o} v1, v5\n", ty.split('x').next().unwrap())));
+            }
         }
     }
     parse_module(&text).unwrap()
