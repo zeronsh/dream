@@ -538,6 +538,22 @@ impl Builder<'_> {
         }
         let hands_out = sig.needs.iter().any(|s| self.hands_out(*s));
         let mut flow = Flow { hands_out, ..self.of_signature(&Signature { params: &params, ret: sig.ret, item: sig.generator, fails: &sig.fails, ambient, in_callback: false, handler: kept, allocates, keeps: sig.keeps, services: &sig.needs, from: from.iter().map(|o| if handler.is_some() && o.is_given_back() { Origin { from: o.from | 1, ..*o } } else { *o }).collect() }, &sig.generics) };
+        if let Some(kept) = kept {
+            let mut owns = |t: Ty| self.props.of(self.p, t) & props::O != 0;
+            let into = |s: &mut Sink| s[OWNED] |= kept & REGIONS;
+            if owns(sig.ret) {
+                into(&mut flow.result);
+            }
+            if sig.generator.is_some_and(&mut owns) {
+                into(&mut flow.item);
+            }
+            if sig.fails.iter().any(|t| owns(*t)) {
+                into(&mut flow.error);
+            }
+            for (_, s) in params.iter().zip(&mut flow.params).skip(1).filter(|((mode, t), _)| *mode == Mode::Mut && owns(*t)) {
+                into(s);
+            }
+        }
         if kept.is_none() && sig.params.len() <= MAX_PARAMS && ambient & SERVICES != 0 && !sig.needs.iter().any(|s| self.lends_owners(*s)) {
             let given = flow.callbacks.iter_mut().flatten().flat_map(|c| &mut c.params).map(|a| &mut a.from);
             let sinks = [&mut flow.result, &mut flow.error, &mut flow.item].into_iter().chain(&mut flow.params).chain(given);

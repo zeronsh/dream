@@ -1,0 +1,77 @@
+service Shelf { fn label(n: u32) -> String }
+struct Held { n: u32 = 0 }
+
+impl Shelf for Held {
+    fn label(self, n: u32) -> String
+        needs Alloc
+    {
+        "label number {n} of {self.n}"
+    }
+}
+
+fn out() -> String
+    needs Alloc
+{
+    provide Alloc = Heap {}
+    provide Shelf = Held {}
+    Shelf.label(1)
+}
+
+fn grow() -> usize
+    needs Alloc
+{
+    provide Shelf = Held {}
+    provide Alloc = Heap {}
+    var s = Shelf.label(1)
+    s.push_str("more")
+    s.len
+}
+
+fn direct() -> String
+    needs Alloc
+{
+    let h = Held {}
+    provide Alloc = Heap {}
+    h.label(3)
+}
+
+fn kept(mut all: Vec<String>)
+    needs Alloc
+{
+    provide Shelf = Held {}
+    all.push(Shelf.label(4))
+}
+
+fn view() -> str
+    needs Alloc
+{
+    provide Shelf = Held {};
+    let s = Shelf.label(4);
+    s
+}
+
+struct Keep { all: Vec<String> = [] }
+service Keeper { fn keep(move s: String) }
+
+impl Keeper for Keep {
+    fn keep(mut self, move s: String)
+        needs Alloc
+    {
+        self.all.push(move s)
+    }
+}
+
+fn into_other()
+    needs Alloc
+{
+    provide Keeper = Keep {}
+    provide Alloc = Heap {}
+    provide Shelf = Held {}
+    Keeper.keep(Shelf.label(1))
+}
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println(out())
+}

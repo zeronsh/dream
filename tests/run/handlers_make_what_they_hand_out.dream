@@ -1,0 +1,75 @@
+@derive(Debug)
+struct Gone { name: String }
+
+service Shelf {
+    fn put(move s: String)
+    fn take() -> String?
+    fn label(n: u32) -> String
+    fn find(n: usize) -> String
+        fails Gone
+    fn first(mut into: String?)
+}
+
+struct Held { all: Vec<String> = [], log: Vec<usize> = [] }
+
+impl Shelf for Held {
+    fn put(mut self, move s: String)
+        needs Alloc
+    {
+        self.all.push(move s)
+    }
+    fn take(mut self) -> String?
+        needs Alloc
+    {
+        self.log.push(self.all.len)
+        self.all.pop()
+    }
+    fn label(self, n: u32) -> String
+        needs Alloc
+    {
+        "{n} of {self.all.len}, {self.log:?}"
+    }
+    fn find(self, n: usize) -> String
+        needs Alloc
+        fails Gone
+    {
+        if n >= self.all.len { fail Gone { name: "number {n}" } }
+        "found {self.all[n]}"
+    }
+    fn first(mut self, mut into: String?)
+        needs Alloc
+    {
+        for s in self.all { if into is None { into = Some(s.to_upper()) } }
+    }
+}
+
+fn inner() -> usize
+    needs Shelf, Out
+{
+    var sum = 0
+    for i in 0..50u32 {
+        let l = Shelf.label(i)
+        sum += l.len
+        if i % 25 == 0 { Out.println(l) }
+    }
+    while Shelf.take() is Some(s) { Out.println(s); sum += s.len }
+    sum
+}
+
+fn main()
+    needs Alloc, Out
+{
+    provide Shelf = Held {}
+    for i in 0..3u32 { Shelf.put("text {i}") }
+    var found: String? = None
+    {
+        provide Alloc = Heap {}
+        for i in [0, 2, 7usize] {
+            let s = Shelf.find(i) catch { Gone { name } => { Out.println("no {name}"); continue } }
+            Out.println(s)
+        }
+        Out.println("{Shelf.label(7)}")
+    }
+    Shelf.first(mut found)
+    Out.println("{found:?} {inner()} {Shelf.label(1)}")
+}

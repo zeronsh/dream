@@ -1,0 +1,63 @@
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/what_a_handler_made_outlives_nobody.dream:17:5
+   |
+15 |     provide Alloc = Heap {}
+   |                     ------- the block's memory comes from here
+16 |     provide Shelf = Held {}
+17 |     Shelf.label(1)
+   |     ^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0519]: `push_str` may grow or free the memory of `s`, but it belongs to a service
+  --> tests/fail/what_a_handler_made_outlives_nobody.dream:26:5
+   |
+23 |     provide Shelf = Held {}
+   |                     ------- the memory is from here
+24 |     provide Alloc = Heap {}
+   |                     ------- the current `Alloc`
+25 |     var s = Shelf.label(1)
+26 |     s.push_str("more")
+   |     ^
+   = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `s` inside of it, or go on with a copy (`.clone()`)
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/what_a_handler_made_outlives_nobody.dream:35:5
+   |
+34 |     provide Alloc = Heap {}
+   |                     ------- the block's memory comes from here
+35 |     h.label(3)
+   |     ^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0505]: this stores memory of this `provide` block in `all`, which the caller keeps
+  --> tests/fail/what_a_handler_made_outlives_nobody.dream:42:5
+   |
+41 |     provide Shelf = Held {}
+   |                     ------- freed when this block ends
+42 |     all.push(Shelf.label(4))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `all` outside the `provide` block, or build a local value and copy the result
+
+error[E0504]: the result needs a handler that ends with this `provide` block
+  --> tests/fail/what_a_handler_made_outlives_nobody.dream:50:5
+   |
+48 |     provide Shelf = Held {};
+   |                     ------- the handler comes from here
+49 |     let s = Shelf.label(4);
+50 |     s
+   |     ^
+   = let the caller provide the service (add it to `needs`), or collect the result inside the block
+
+error[E0520]: the handler of `Keeper` may keep memory of this `provide` block, which it could outlive
+  --> tests/fail/what_a_handler_made_outlives_nobody.dream:70:5
+   |
+67 |     provide Keeper = Keep {}
+   |                      ------- the handler lives as long as this block
+68 |     provide Alloc = Heap {}
+   |                     ------- freed when this block ends
+69 |     provide Shelf = Held {}
+70 |     Keeper.keep(Shelf.label(1))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = what is moved into a method of `Keeper` belongs to its handler: move something that lives at least as long, or let the method take it without `move` and copy it
+
+6 errors; `dream explain E0504` tells more
