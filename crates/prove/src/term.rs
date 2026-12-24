@@ -1,4 +1,4 @@
-use dream_base::{FxHashSet, Symbol, newtype_index};
+use dream_base::{FxHashMap, FxHashSet, Symbol, newtype_index};
 use dream_thir::IntTy;
 use std::hash::Hasher;
 
@@ -219,6 +219,7 @@ pub struct Arena {
     pub kinds: Vec<Kind>,
     shapes: Vec<Vec<Vec<K>>>,
     scratch: Vec<T>,
+    parts: FxHashMap<(T, u64, K), T>,
     pub made: Option<FxHashSet<(Made, T)>>,
 }
 
@@ -242,6 +243,7 @@ fn sat_mul(a: i128, b: i128) -> i128 {
     a.checked_mul(b).unwrap_or(if neg { NEG_INF } else { INF })
 }
 const MOST_FACTORS: usize = 12;
+const OF_FIELDS: u64 = 1 << 63;
 
 pub fn mul_range(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
     let c = [sat_mul(a.0, b.0), sat_mul(a.0, b.1), sat_mul(a.1, b.0), sat_mul(a.1, b.1)];
@@ -272,6 +274,7 @@ impl Arena {
             kinds: builtin_kinds(),
             shapes: vec![],
             scratch: vec![],
+            parts: FxHashMap::default(),
             made: None,
         };
         a.reset();
@@ -286,6 +289,7 @@ impl Arena {
         self.hints.clear();
         self.kinds.truncate(18);
         self.shapes.clear();
+        self.parts.clear();
         self.made.iter_mut().for_each(FxHashSet::clear);
         self.syms = 0;
         self.epoch = self.epoch.wrapping_add(1);
@@ -1301,8 +1305,14 @@ impl Arena {
             Op::Mk => return self.int((self.payload(x) >> 32) as i128),
             Op::Ite if [1, 2].iter().any(|&j| matches!(self.op(self.arg(x, j)), Op::Mk | Op::Upd | Op::Ite)) => {
                 let (c, a, b) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
+                let whole = (x, n as u64, K::MATH);
+                if let Some(known) = self.parts.get(&whole) {
+                    return *known;
+                }
                 let (a, b) = (self.tag(a, n), self.tag(b, n));
-                return self.ite(c, a, b);
+                let r = self.ite(c, a, b);
+                self.parts.insert(whole, r);
+                return r;
             }
             Op::Upd => {
                 let y = self.arg(x, 0);
@@ -1345,8 +1355,14 @@ impl Arena {
             }
             Op::Ite if [1, 2].iter().any(|&j| matches!(self.op(self.arg(x, j)), Op::Mk | Op::Upd | Op::Ite)) => {
                 let (c, a, b) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
+                let whole = (x, OF_FIELDS | (variant as u64) << 32 | i as u64, k);
+                if let Some(known) = self.parts.get(&whole) {
+                    return *known;
+                }
                 let (a, b) = (self.fld(variant, i, a, k), self.fld(variant, i, b, k));
-                return self.ite(c, a, b);
+                let r = self.ite(c, a, b);
+                self.parts.insert(whole, r);
+                return r;
             }
             _ => {}
         }

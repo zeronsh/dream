@@ -165,3 +165,17 @@ fn a_recursion_through_one_handler_in_the_interpreter() {
     std::fs::remove_file(source).unwrap();
     assert!(run.status.success() && run.stdout == b"18009002\n", "{run:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn many_questions_about_the_parts_of_one_record() {
+    const PROGRAM: &str = "@trusted\n\nuse std.c.Foreign\n\nfn address(p: ptr<u8>?) -> usize {\n    match p {\n        Some(p) => p.address()\n        None => 0\n    }\n}\n\nforeign struct Pair {\n    high: u32\n    low: i16\n}\n\nforeign struct Inner { wide: [u64; 3] }\n\nforeign struct Nested { pair: Pair }\n\nforeign struct Record {\n    counts: [u16; 5]\n    weight: f32\n    count: usize\n    next: ptr<u8>?\n    name: ptr<u8>\n    inner: Inner\n    nested: Nested\n    last: ptr<u8>\n    lanes: Simd<u8, 16>\n}\n\nforeign \"one\" {\n    fn made(n: isize) -> Record\n    fn wrong(at: i32)\n}\n\npub fn checked()\n    needs Foreign\n{\n    let r = made(1)\n    let counts = r.counts\n    let inner = r.inner.wide\n    if !(r.weight == 1.5f32) { wrong(0) }\n    if !(r.count == 1usize) { wrong(1) }\n    if !(address(r.next) == 9) { wrong(2) }\n    if !(r.name.address() == 10) { wrong(3) }\n    if !(inner[0] == 7) { wrong(4) }\n    if !(inner[1] == 1) { wrong(5) }\n    if !(inner[2] == 5) { wrong(6) }\n    if !(r.nested.pair.high == 4) { wrong(7) }\n    if !(r.nested.pair.low == -3) { wrong(8) }\n    if !(r.last.address() == 6) { wrong(9) }\n";
+    let checks: String = (0..40).map(|k| format!("    if !(r.lanes.lane({}) == {k}u8) {{ wrong({k}) }}\n", k % 16)).collect();
+    let directory = std::env::temp_dir().join(format!("dream-growth-{}-questions", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("main.dream");
+    std::fs::write(&source, format!("{PROGRAM}{checks}}}\n")).unwrap();
+    let run = Command::new("sh").args(["-c", "ulimit -t $0; exec \"$@\"", PROCESSOR_SECONDS, env!("CARGO_BIN_EXE_dream"), "check", "--accept-assume", "--no-cache"]).arg(&source).output().unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+    assert!(run.status.success(), "{run:?}");
+}
