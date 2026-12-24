@@ -154,6 +154,7 @@ impl<'a> Fcx<'a> {
                     out.push(Stmt { kind: StmtKind::Let { pat: p, init: ExprId::NONE, els: ExprId::NONE, mode: Mode::Move }, span });
                     return;
                 }
+                let init = if els.is_some() { self.without_conditions(pat, init) } else { init };
                 let at = init;
                 let mut els = els;
                 let init = if els.is_some() && want == NO && matches!(self.ast.pats[pat].kind, ast::PatKind::Tuple(_)) {
@@ -239,6 +240,40 @@ impl<'a> Fcx<'a> {
             }
         };
         out.push(Stmt { kind, span });
+    }
+    fn without_conditions(&mut self, pat: ast::PatId, init: ast::ExprId) -> ast::ExprId {
+        if !matches!(self.ast.pats[pat].kind, ast::PatKind::Path(_) | ast::PatKind::TupleVariant { .. } | ast::PatKind::Record { .. } | ast::PatKind::Tuple(_)) {
+            return init;
+        }
+        let mut value = init;
+        while let E::Binary(ast::BinOp::And, x, _) = self.ast.exprs[value].kind {
+            value = x;
+        }
+        if value == init {
+            return init;
+        }
+        let (left, whole) = (self.ast.exprs[value].span, self.ast.exprs[init].span);
+        let rest = Span { lo: left.hi, ..whole };
+        let text = |s: Span| self.cx.sm.text(s).trim();
+        let (shape, first, more) = (text(self.ast.pats[pat].span), text(left), text(rest).trim_start_matches("&&").trim_start());
+        let one_name = match self.ast.pats[pat].kind {
+            ast::PatKind::TupleVariant { pats, .. } => match self.ast.pat_lists[pats] {
+                [p] => match self.ast.pats[p].kind {
+                    ast::PatKind::Bind { name, .. } => Some(name.sym),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let d = Diag::error("E0200", rest, "a `let` with a pattern takes one value, and no further condition");
+        let d = match one_name {
+            _ if [shape, first, more].iter().any(|t| t.len() > 60 || t.contains('\n')) => d.note("test the condition in an `if` of its own after the `let`, or as the guard of a `match`"),
+            Some(name) => d.note(format!("write `let {name} = match {first} {{ {shape} if {more} => {name}, _ => return .. }}`, or test `{more}` in an `if` of its own after the `let`")),
+            None => d.note(format!("write `let {shape} = {first} else {{ .. }}` and test `{more}` in an `if` of its own after it")),
+        };
+        self.diags.push(d);
+        value
     }
     fn claim(&mut self, e: ast::ExprId) -> ExprId {
         let old = std::mem::replace(&mut self.old_ok, true);

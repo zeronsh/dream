@@ -1,0 +1,36 @@
+use std.cpu.{crc32c_word, has_crc32c}
+
+comptime fn table() -> [u32; 256] {
+    var all = [0u32; 256]
+    for i in 0..256usize {
+        var c = i as u32
+        for _ in 0..8 { c = if c & 1 == 1 { c >> 1 ^ 0x82f6_3b78 } else { c >> 1 } }
+        all[i] = c
+    }
+    all
+}
+
+const TABLE: [u32; 256] = comptime table()
+
+fn by_table(crc: u32, word: u64) -> u32 {
+    var c = crc
+    for i in 0..8u32 { c = TABLE[((c ^ (word >> (8 * i)) as u32) & 255) as usize] ^ c >> 8 }
+    c
+}
+
+fn mixed(crc: u32, word: u64) -> u32 {
+    if has_crc32c() { crc32c_word(crc, word) } else { by_table(crc, word) }
+}
+
+fn main()
+    needs Out
+{
+    var (state, sum, right) = (0x9e37_79b9_7f4a_7c15u64, 0u32, 0)
+    for _ in 0..1000 {
+        state = state *% 0xd134_2543_de82_ef95 +% 1
+        let next = mixed(sum, state)
+        if next == by_table(sum, state) { right += 1 }
+        sum = next
+    }
+    Out.println("{right} right, {sum:08x}")
+}

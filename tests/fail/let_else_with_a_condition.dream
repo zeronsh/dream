@@ -1,0 +1,17 @@
+fn half(x: usize) -> Option<usize> { if x % 2 == 0 { Some(x / 2) } else { None } }
+
+fn a(x: usize, ok: bool) -> usize {
+    let Some(y) = half(x) && ok else { return 0 }
+    y
+}
+
+struct Two { a: usize, b: usize }
+
+fn both(x: usize) -> Option<Two> { if x > 3 { Some(Two { a: x, b: x }) } else { None } }
+
+fn b(x: usize, ok: bool) -> usize {
+    let Some(Two { a, b }) = both(x) && ok && x != 7 else { return 0 }
+    a + b
+}
+
+fn main() {}

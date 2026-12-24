@@ -343,11 +343,15 @@ impl Kept {
                 {
                     reached.insert(d);
                 }
+                let used = |f: FuncId, of: &[Sym]| {
+                    let behind = cx.t.behind.lock().unwrap();
+                    of.iter().copied().filter(|s| !behind.only_compares(f, *s)).collect::<Vec<_>>()
+                };
                 match s {
                     Sym::Func(f) if visited.insert(f.0 as usize) => match made.get(&f) {
-                        Some(c) => work.extend(&c.uses),
+                        Some(c) => work.extend(used(f, &c.uses)),
                         None if stale.contains(f.0 as usize) || self.of(f).iter().any(|s| matches!(s, Sym::Func(g) if gone.contains(g.0 as usize))) => wave.push(f),
-                        None => work.extend(self.of(f)),
+                        None => work.extend(used(f, self.of(f))),
                     },
                     Sym::Global(g) if seen.insert(g) => {
                         if known_behind != (0, 0) && cx.t.behind.lock().unwrap().is_table(g) {
@@ -377,7 +381,8 @@ impl Kept {
                 return None;
             }
             for f in &wave {
-                work.extend(&made.get(f)?.uses);
+                let behind = cx.t.behind.lock().unwrap();
+                work.extend(made.get(f)?.uses.iter().filter(|s| !behind.only_compares(*f, **s)));
             }
         }
 

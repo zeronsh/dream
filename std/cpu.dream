@@ -1,6 +1,9 @@
 @trusted
 
-use std.intrinsics.{call_addr, cpu_features, for_size, on_riscv, on_x64, thread_ptr}
+use std.intrinsics.{
+    call_addr, cpu_features, crc32c_word as instruction_of_crc32c, for_size, on_riscv, on_x64,
+    thread_ptr
+}
 pub use std.intrinsics.{likely, on_arm, pause, unlikely}
 
 const CPU_FEATURES_WORD: usize = 16
@@ -65,6 +68,13 @@ pub fn has_crc32c() -> bool
     ensures result implies on_cpu_with(CRC32C)
 {
     all(CRC32C)
+}
+
+@inline
+pub fn crc32c_word(crc: u32, word: u64) -> u32
+    requires on_cpu_with(CRC32C)
+{
+    instruction_of_crc32c(crc as u64, word) as u32
 }
 
 @inline

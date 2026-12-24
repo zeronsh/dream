@@ -1,0 +1,11 @@
+use std.cpu.{crc32c_word, has_aes, has_crc32c}
+
+fn asked(crc: u32, word: u64) -> u32 { if has_crc32c() { crc32c_word(crc, word) } else { 0 } }
+
+fn not_asked(crc: u32, word: u64) -> u32 { crc32c_word(crc, word) }
+
+fn asked_for_another(crc: u32, word: u64) -> u32 {
+    if has_aes() { crc32c_word(crc, word) } else { 0 }
+}
+
+fn main() {}

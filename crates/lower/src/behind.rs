@@ -45,6 +45,13 @@ impl Behind {
     pub fn is_table(&self, g: GlobalId) -> bool {
         self.tables.iter().any(|x| x.at == g)
     }
+    pub fn only_compares(&self, f: FuncId, used: Sym) -> bool {
+        self.calls.contains(&f)
+            && match used {
+                Sym::Global(g) => self.is_table(g),
+                Sym::Func(a) => self.adapters.values().any(|x| *x == a),
+            }
+    }
     pub fn reached(&self, called: impl Fn(FuncId) -> bool, taken: impl Fn(GlobalId) -> bool) -> impl Iterator<Item = FuncId> {
         self.adapters.iter().filter(move |((f, t), _)| called(*f) && taken(*t)).map(|(_, a)| *a)
     }
