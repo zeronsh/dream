@@ -1,6 +1,6 @@
 use super::compare::Cnd;
 use super::{*, MInst};
-use crate::isel::{Am, Jump, Select, Src, near};
+use crate::isel::{Am, Jump, Select, Src, Sum, near};
 use crate::mir::*;
 use dream_a64::op::*;
 use dream_a64::{Encode, imm};
@@ -235,48 +235,48 @@ impl Isel<'_, A64> {
             return Am::base(t, 0);
         }
         loop {
-            match self.def(v) {
-                Some(Inst::Addr { base, index, scale, disp: more }) if self.foldable.contains(v.0 as usize) && !self.needed(v) => {
-                    let total = disp + more as i64;
-                    if !near_far(total) {
-                        break;
-                    }
-                    if index.is_none() {
-                        disp = total;
-                        v = base;
-                        continue;
-                    }
-                    let constant = self.iconst(index).and_then(|c| c.checked_mul(scale as i64)).and_then(|c| c.checked_add(total)).filter(|c| near_far(*c));
-                    if let Some(total) = constant {
-                        disp = total;
-                        v = base;
-                        continue;
-                    }
-                    let mut scale = scale;
-                    let direct = |s: &Self, total: i64, scale: u32, idx: Value| log2 != NO_INDEX && total == 0 && (scale == 1 || scale == 1 << log2) && s.iconst(idx).is_none();
-                    if (!self.single(v) || self.is_from_outside_the_loop(v)) && !direct(self, total, scale, index) {
-                        break;
-                    }
-                    let mut total = total;
-                    let x = self.index(index, &mut scale, &mut total);
-                    let Some(x) = x else {
-                        disp = total;
-                        v = base;
-                        continue;
-                    };
-                    if log2 != NO_INDEX && total != 0 && (scale == 1 || scale == 1 << log2) && let Some(b) = self.fixed_base(base, total) {
-                        return Am { base: Some(b), index: Some(x.reg), scale: indexed(x.extend, scale != 1), ..Am::NONE };
-                    }
-                    if log2 != NO_INDEX && total == 0 && (scale == 1 || scale == 1 << log2) {
-                        let b = self.reg(base);
-                        return Am { base: Some(b), index: Some(x.reg), scale: indexed(x.extend, scale != 1), ..Am::NONE };
-                    }
-                    let b = self.amode(base, 0, NO_INDEX);
-                    let t = self.gpr();
-                    let (b, below) = self.base_and_offset(b);
-                    self.add_scaled(t, b, x, scale);
-                    return Am::base(t, (total + below) as i32);
+            if let Some(Sum { base, index, scale, disp: more }) = self.folded_sum(v) {
+                let total = disp + more as i64;
+                if !near_far(total) {
+                    break;
                 }
+                if index.is_none() {
+                    disp = total;
+                    v = base;
+                    continue;
+                }
+                let constant = self.iconst(index).and_then(|c| c.checked_mul(scale as i64)).and_then(|c| c.checked_add(total)).filter(|c| near_far(*c));
+                if let Some(total) = constant {
+                    disp = total;
+                    v = base;
+                    continue;
+                }
+                let mut scale = scale;
+                let direct = |s: &Self, total: i64, scale: u32, idx: Value| log2 != NO_INDEX && total == 0 && (scale == 1 || scale == 1 << log2) && s.iconst(idx).is_none();
+                if (!self.single(v) || self.is_from_outside_the_loop(v)) && !direct(self, total, scale, index) {
+                    break;
+                }
+                let mut total = total;
+                let x = self.index(index, &mut scale, &mut total);
+                let Some(x) = x else {
+                    disp = total;
+                    v = base;
+                    continue;
+                };
+                if log2 != NO_INDEX && total != 0 && (scale == 1 || scale == 1 << log2) && let Some(b) = self.fixed_base(base, total) {
+                    return Am { base: Some(b), index: Some(x.reg), scale: indexed(x.extend, scale != 1), ..Am::NONE };
+                }
+                if log2 != NO_INDEX && total == 0 && (scale == 1 || scale == 1 << log2) {
+                    let b = self.reg(base);
+                    return Am { base: Some(b), index: Some(x.reg), scale: indexed(x.extend, scale != 1), ..Am::NONE };
+                }
+                let b = self.amode(base, 0, NO_INDEX);
+                let t = self.gpr();
+                let (b, below) = self.base_and_offset(b);
+                self.add_scaled(t, b, x, scale);
+                return Am::base(t, (total + below) as i32);
+            }
+            match self.def(v) {
                 Some(Inst::SlotAddr(s, o)) if self.f.slots[s].align_log2 <= 4 => {
                     if !near_total(disp + o as i64) {
                         break;
@@ -291,6 +291,7 @@ impl Isel<'_, A64> {
                     break;
                 }
                 Some(Inst::Cast(CastOp::IntToPtr, _, x)) if self.iconst(x).is_none() => v = x,
+                Some(Inst::Cast(CastOp::PtrToInt, _, x)) if !self.needed(v) && self.ty(v) == Type::I64 => v = x,
                 Some(Inst::Bin(BinOp::Add, x, k)) if !self.needed(v) && self.ty(v) == Type::I64 => match self.iconst(k).and_then(|k| disp.checked_add(k)) {
                     Some(total) if near_far(total) && self.iconst(x).is_none() => (disp, v) = (total, x),
                     _ => break,

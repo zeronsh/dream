@@ -253,6 +253,20 @@ impl Simplifier<'_> {
         None
     }
 
+    fn place_further(&mut self, a: Value, k: u64) -> Option<Value> {
+        let Inst::Cast(CastOp::PtrToInt, _, p) = self.def(a) else { return None };
+        if !self.single(a) || self.f.ty(a) != Type::I64 || self.f.ty(p) != Type::PTR || !self.points_inside(p, k as i64) {
+            return None;
+        }
+        let further = |d: i32| i32::try_from((d as i64).checked_add(k as i64)?).ok();
+        let place = match self.def(p) {
+            Inst::GlobalAddr(g, d) => Inst::GlobalAddr(g, further(d)?),
+            Inst::SlotAddr(s, d) => Inst::SlotAddr(s, further(d)?),
+            _ => return None,
+        };
+        let p = self.build(place, Type::PTR, None);
+        Some(self.cast(CastOp::PtrToInt, Type::I64, p))
+    }
     fn add(&mut self, a: Value, b: Value, kb: Option<u64>, ty: Type) -> Option<Value> {
         use BinOp::*;
         if ty.scalar_bits() == 1 {
@@ -272,7 +286,7 @@ impl Simplifier<'_> {
                 let c = self.konst(ty, k.wrapping_sub(1));
                 return Some(self.bin(Sub, c, x));
             }
-            return None;
+            return self.place_further(a, k);
         }
         if a == b {
             return Some(self.bin_k(Shl, a, 1));

@@ -1,6 +1,6 @@
 use super::condition::{Cnd, branch};
 use super::{*, MInst};
-use crate::isel::{Am, Jump, Select, Src, near};
+use crate::isel::{Am, Jump, Select, Src, Sum, near};
 use crate::mir::*;
 use dream_ir::*;
 use dream_rv64::imm::fits12;
@@ -270,42 +270,43 @@ impl Isel<'_, Rv64> {
         let mut v = p;
         let mut disp = off;
         loop {
-            match self.def(v) {
-                Some(Inst::Addr { base, index, scale, disp: more }) if self.foldable.contains(v.0 as usize) && !self.needed(v) => {
-                    let mut total = disp + more as i64;
-                    if !near_far(total) {
-                        break;
-                    }
-                    if index.is_none() {
-                        disp = total;
-                        v = base;
-                        continue;
-                    }
-                    let constant = self.iconst(index).and_then(|c| c.checked_mul(scale as i64)).and_then(|c| c.checked_add(total)).filter(|c| near_far(*c));
-                    if let Some(total) = constant {
-                        disp = total;
-                        v = base;
-                        continue;
-                    }
-                    if !self.single(v) || self.is_from_outside_the_loop(v) {
-                        break;
-                    }
-                    let mut scale = scale;
-                    let Some(x) = self.index(index, &mut scale, &mut total) else {
-                        disp = total;
-                        v = base;
-                        continue;
-                    };
-                    let (b, below) = self.base_and_offset(base, total);
-                    let t = self.gpr();
-                    self.add_scaled(t, b, x, scale);
-                    return (Root::At(t), below);
+            if let Some(Sum { base, index, scale, disp: more }) = self.folded_sum(v) {
+                let mut total = disp + more as i64;
+                if !near_far(total) {
+                    break;
                 }
+                if index.is_none() {
+                    disp = total;
+                    v = base;
+                    continue;
+                }
+                let constant = self.iconst(index).and_then(|c| c.checked_mul(scale as i64)).and_then(|c| c.checked_add(total)).filter(|c| near_far(*c));
+                if let Some(total) = constant {
+                    disp = total;
+                    v = base;
+                    continue;
+                }
+                if !self.single(v) || self.is_from_outside_the_loop(v) {
+                    break;
+                }
+                let mut scale = scale;
+                let Some(x) = self.index(index, &mut scale, &mut total) else {
+                    disp = total;
+                    v = base;
+                    continue;
+                };
+                let (b, below) = self.base_and_offset(base, total);
+                let t = self.gpr();
+                self.add_scaled(t, b, x, scale);
+                return (Root::At(t), below);
+            }
+            match self.def(v) {
                 Some(Inst::SlotAddr(s, o)) if self.f.slots[s].align_log2 <= 4 && near_total(disp + o as i64) => return (Root::Slot(s.0), disp + o as i64),
                 Some(Inst::GlobalAddr(g, o)) if globals && self.single(v) && !self.needed(v) && !self.repeats() && near_total(disp + o as i64) => {
                     return (Root::Global(g), disp + o as i64);
                 }
                 Some(Inst::Cast(CastOp::IntToPtr, _, x)) if !self.needed(v) && self.iconst(x).is_none() => v = x,
+                Some(Inst::Cast(CastOp::PtrToInt, _, x)) if !self.needed(v) && self.ty(v) == Type::I64 => v = x,
                 _ => break,
             }
         }

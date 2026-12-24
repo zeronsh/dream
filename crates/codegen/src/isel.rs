@@ -84,6 +84,14 @@ const TESTED_IN_TURN: usize = 3;
 
 const LONGEST_CHAIN: usize = 64;
 
+#[derive(Clone, Copy)]
+pub struct Sum {
+    pub base: Value,
+    pub index: Value,
+    pub scale: u32,
+    pub disp: i32,
+}
+
 pub struct Isel<'a, M: Machine> {
     pub m: &'a Module,
     pub f: &'a Function,
@@ -98,7 +106,7 @@ pub struct Isel<'a, M: Machine> {
     pub chunk: u32,
     pub uses: Vec<u32>,
     local_use: Vec<u32>,
-    pub foldable: BitSet,
+    foldable: BitSet,
     inst_block: Vec<Block>,
     epoch: Vec<u32>,
     pub pos: Vec<u32>,
@@ -330,7 +338,8 @@ where
                         addr_uses[p.0 as usize] += 1;
                         addr_uses[q.0 as usize] += 1;
                     }
-                    Inst::Addr { .. } => addrs.push(i),
+                    Inst::Addr { .. } | Inst::Cast(CastOp::IntToPtr | CastOp::PtrToInt, ..) => addrs.push(i),
+                    Inst::Bin(BinOp::Add, ..) if f.ty(f.insts[i].first) == Type::I64 => addrs.push(i),
                     _ => {}
                 }
                 epoch += op.writes_mem() as u32;
@@ -339,14 +348,40 @@ where
         }
         for &i in addrs.iter().rev() {
             let v = f.insts[i].first;
-            let Inst::Addr { base, index, scale, .. } = f.insts[i].op else { unreachable!() };
             let n = self.uses[v.0 as usize];
-            let cheap = index.is_none() || matches!(scale, 1 | 2 | 4 | 8);
-            if addr_uses[v.0 as usize] == n && (cheap || n == 1) {
+            if addr_uses[v.0 as usize] != n {
+                continue;
+            }
+            if let Inst::Cast(_, _, x) = f.insts[i].op {
+                addr_uses[x.0 as usize] += matches!(self.ty(x), Type::I64 | Type::PTR) as u32;
+                continue;
+            }
+            let Some(sum) = self.sum_of(v) else { continue };
+            if sum.index.is_none() || matches!(sum.scale, 1 | 2 | 4 | 8) || n == 1 {
                 self.foldable.insert(v.0 as usize);
-                addr_uses[base.0 as usize] += 1;
+                addr_uses[sum.base.0 as usize] += 1;
             }
         }
+    }
+    fn sum_of(&self, v: Value) -> Option<Sum> {
+        match self.def(v)? {
+            Inst::Addr { base, index, scale, disp } => Some(Sum { base, index, scale, disp }),
+            Inst::Bin(BinOp::Add, a, b) => {
+                if self.iconst(a).is_some() {
+                    return None;
+                }
+                if let Some(c) = self.iconst(b) {
+                    return Some(Sum { base: a, index: Value::NONE, scale: 1, disp: i32::try_from(c).ok()? });
+                }
+                let is_scaled = |x: Value| matches!(self.def(x), Some(Inst::Bin(BinOp::Shl, _, k)) if self.iconst(k).is_some_and(|k| (1..=3).contains(&k)));
+                let (base, index) = if is_scaled(a) && !is_scaled(b) { (b, a) } else { (a, b) };
+                Some(Sum { base, index, scale: 1, disp: 0 })
+            }
+            _ => None,
+        }
+    }
+    pub fn folded_sum(&self, v: Value) -> Option<Sum> {
+        if self.foldable.contains(v.0 as usize) && !self.needed(v) { self.sum_of(v) } else { None }
     }
     pub fn def_block(&self, v: Value) -> Block {
         match self.f.values[v].def {

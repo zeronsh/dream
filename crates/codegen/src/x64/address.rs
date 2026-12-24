@@ -1,6 +1,6 @@
 use super::wide::{mask_values, unclean_masks};
 use super::{MInst, Op, X64};
-use crate::isel::{Am, Isel, Jump, Select, Src, near};
+use crate::isel::{Am, Isel, Jump, Select, Src, Sum, near};
 use crate::mir::*;
 use dream_base::BitSet;
 use dream_cpu::{Kind, Width};
@@ -127,21 +127,22 @@ impl Isel<'_, X64> {
         let mut am = Am { disp: off, ..Am::NONE };
         let mut v = p;
         loop {
-            match self.def(v) {
-                Some(Inst::Addr { base, index, scale, disp }) if self.foldable.contains(v.0 as usize) && !self.needed(v) => {
-                    let Some(d) = am.disp.checked_add(disp).filter(|d| reaches(*d)) else { break };
-                    if index.is_none() {
-                        am.disp = d;
-                        v = base;
-                        continue;
-                    }
-                    if am.index.is_some() {
-                        break;
-                    }
+            if let Some(Sum { base, index, scale, disp }) = self.folded_sum(v) {
+                let Some(d) = am.disp.checked_add(disp).filter(|d| reaches(*d)) else { break };
+                if index.is_none() {
                     am.disp = d;
-                    self.scaled_index(&mut am, index, scale);
                     v = base;
+                    continue;
                 }
+                if am.index.is_some() {
+                    break;
+                }
+                am.disp = d;
+                self.scaled_index(&mut am, index, scale);
+                v = base;
+                continue;
+            }
+            match self.def(v) {
                 Some(Inst::SlotAddr(s, o)) if self.f.slots[s].align_log2 <= 4 => {
                     let Some(d) = am.disp.checked_add(o).filter(|d| near(*d)) else { break };
                     am.disp = d;
@@ -157,6 +158,7 @@ impl Isel<'_, X64> {
                     return am;
                 }
                 Some(Inst::Cast(CastOp::IntToPtr, _, x)) if self.iconst(x).is_none() => v = x,
+                Some(Inst::Cast(CastOp::PtrToInt, _, x)) if !self.needed(v) && self.ty(v) == Type::I64 => v = x,
                 _ => break,
             }
         }

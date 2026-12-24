@@ -1,0 +1,42 @@
+global $table align 8 x07000000000000000700000000000000 zero 496
+
+func @of_a_table(v0: i64) -> i64 export {
+b0:
+  v1 = global $table+80
+  v2 = ptrtoint.i64 v1
+  v3 = xor v0, v2
+  ret v3
+}
+
+func @behind_a_table(v0: i64) -> i64 export {
+b0:
+  v1 = global $table+8
+  v2 = iconst.i64 7200
+  v3 = ptrtoint.i64 v1
+  v4 = add v3, v2
+  v5 = xor v0, v4
+  ret v5
+}
+
+func @used_twice(v0: i64) -> i64 export {
+b0:
+  v1 = global $table+0
+  v2 = iconst.i64 72
+  v3 = ptrtoint.i64 v1
+  v4 = add v3, v2
+  v5 = xor v0, v4
+  v6 = xor v3, v5
+  ret v6
+}
+
+func @of_a_slot(v0: i64) -> i64 export {
+  slot s0 64 align 8
+b0:
+  v1 = slotaddr s0+0
+  v2 = slotaddr s0+16
+  store v0, v1 + 16 align 8
+  v3 = ptrtoint.i64 v2
+  v4 = load.i64 v1 + 16 align 8
+  v5 = xor v4, v3
+  ret v5
+}
