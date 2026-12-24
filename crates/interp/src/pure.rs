@@ -47,13 +47,9 @@ pub fn eval(f: &Function, op: &Inst, ty: Type, get: impl Fn(Value) -> Val) -> Re
         Carry(subtracts, a, b, c) => {
             let (a, b, c) = (get(a), get(b), get(c));
             let (v, out) = sem::carry(subtracts, a.w[0], b.w[0], c.w[0] & 1 != 0);
-            if a.is_undef() || b.is_undef() || c.is_undef() {
-                second = Val::uninit(Type::B1);
-                Val::uninit(ty)
-            } else {
-                second = Val::b1(out);
-                Val::i64(v as i64)
-            }
+            let (undef, out_undef) = sem::carry_undef(subtracts, (a.w[0], a.undef[0]), (b.w[0], b.undef[0]), (c.w[0] & 1 != 0, c.undef[0] != 0));
+            second = if out_undef { Val::uninit(Type::B1) } else { Val::b1(out) };
+            Val::build(ty, |_| (v, undef))
         }
         Addr { base, index, scale, disp } => {
             let mut p = get(base);

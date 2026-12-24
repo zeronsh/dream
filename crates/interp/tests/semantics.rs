@@ -97,6 +97,24 @@ fn vectors() {
 }
 
 #[test]
+fn a_carry_is_known_when_no_undefined_bit_changes_it() {
+    let with = |op: &str, a: Val, b: Val, c: Val| {
+        let r = expr("v0: i64, v1: i64, v2: b1", "i64, b1", &format!("v3, v4 = {op} v0, v1, v2"), &[a, b, c]);
+        (r[0].undef[0], r[1])
+    };
+    let unknown = Val::uninit(Type::B1);
+    assert_eq!(with("carry.add", Val::i64(1), Val::i64(0), unknown), (u64::MAX, Val::b1(false)));
+    assert_eq!(with("carry.add", Val::i64(-1), Val::i64(1), unknown), (u64::MAX, Val::b1(true)));
+    assert!(with("carry.add", Val::i64(-1), Val::i64(0), unknown).1.is_undef());
+    assert_eq!(with("carry.sub", Val::i64(1), Val::i64(0), unknown), (u64::MAX, Val::b1(false)));
+    assert!(with("carry.sub", Val::i64(5), Val::i64(5), unknown).1.is_undef());
+    let mut high = Val::i64(0);
+    high.undef[0] = 0xff00;
+    assert_eq!(with("carry.add", high, Val::i64(7), Val::b1(true)), (!0xff, Val::b1(false)));
+    assert!(with("carry.sub", high, Val::i64(7), Val::b1(false)).1.is_undef());
+}
+
+#[test]
 fn traps_and_division() {
     let src = "func @f(v0: i64, v1: i64) -> i64 {\nb0:\n v2 = ck.smul v0, v1\n v3 = sdiv v0, v1\n ret v3\n}";
     trapped(run(src, &[Val::i64(i64::MAX), Val::i64(2)]), TrapCode::Overflow);

@@ -238,6 +238,16 @@ pub fn carry(subtracts: bool, a: u64, b: u64, c: bool) -> (u64, bool) {
     }
 }
 
+pub fn carry_undef(subtracts: bool, a: (u64, u64), b: (u64, u64), c: (bool, bool)) -> (u64, bool) {
+    let u = a.1 | b.1 | c.1 as u64;
+    if u == 0 {
+        return (0, false);
+    }
+    let (few, many) = ((b.0 & !b.1, c.0 && !c.1), (b.0 | b.1, c.0 || c.1));
+    let (low, high) = if subtracts { (a.0 | a.1, a.0 & !a.1) } else { (a.0 & !a.1, a.0 | a.1) };
+    (u | u.wrapping_neg(), carry(subtracts, low, few.0, few.1).1 != carry(subtracts, high, many.0, many.1).1)
+}
+
 pub fn rmw(op: RmwOp, bits: u32, old: u64, v: u64) -> u64 {
     mask(bits)
         & match op {
