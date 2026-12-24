@@ -35,6 +35,7 @@ struct Form {
 pub fn run(f: &mut Function, k: &mut Known, m: &Module) -> bool {
     let mut changed = false;
     for _ in 0..ROUNDS {
+        changed |= super::canon::simplify(f, k);
         let n = k.nest(f);
         let mut forms = vec![];
         {

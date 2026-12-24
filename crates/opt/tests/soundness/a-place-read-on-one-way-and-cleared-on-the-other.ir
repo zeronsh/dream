@@ -1,0 +1,32 @@
+func @main(v0: ptr nonnull deref 512 align 32) -> i64 export {
+b0:
+  v1 = load.i32 v0 + 0 align 4
+  v20 = iconst.i32 1
+  v21, v22 = ovf.uadd v1, v20
+  v25 = iconst.i64 1
+  v26 = iconst.i64 0
+  jump b1(v26)
+b1(v27: i64):
+  v28 = cmp.ult v27, v25
+  br v28, b2, b8
+b2:
+  br v22, b3, b4 likely
+b3:
+  v33 = load.i32 v0 + 50 align 2
+  jump b7
+b4:
+  jump b5(v26)
+b5(v88: i64):
+  v92 = iconst.i8 0
+  v93 = addr v0 + v88 * 1 + 45
+  store v92, v93 + 0 align 1
+  v108 = add v88, v25
+  v109 = cmp.ult v108, v26
+  br v109, b5(v108), b6
+b6:
+  jump b7
+b7:
+  jump b1(v25)
+b8:
+  ret v26
+}
