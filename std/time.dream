@@ -45,6 +45,8 @@ pub enum Weekday {
     Sunday
 }
 
+const SECOND: i64 = 1_000_000_000
+
 pub fn nanos(count: i64) -> Duration { Duration { nanos: count } }
 pub fn micros(count: i64) -> Duration { Duration { nanos: count * 1000 } }
 pub fn millis(count: i64) -> Duration { Duration { nanos: count * 1_000_000 } }
@@ -56,12 +58,24 @@ impl Duration {
     pub const ZERO: Duration = Duration { nanos: 0 }
     pub const MAX: Duration = Duration { nanos: 0x7fff_ffff_ffff_ffff }
 
-    pub fn from_secs_f64(x: f64) -> Duration { Duration { nanos: (x * 1e9).round() as i64 } }
+    pub fn from_secs_f64(x: f64) -> Duration {
+        let near = x * 1e9
+        let whole = near.round()
+        if !(near.abs() < 9223372036854775808.0) { return Duration { nanos: near as i64 } }
+        let left = near - whole + x.mul_add(1e9, -near)
+        Duration { nanos: whole as i64 +| left.round_even() as i64 }
+    }
     pub fn as_nanos(self) -> i64 { self.nanos }
     pub fn as_micros(self) -> i64 { self.nanos / 1000 }
     pub fn as_millis(self) -> i64 { self.nanos / 1_000_000 }
     pub fn as_secs(self) -> i64 { self.nanos / 1_000_000_000 }
-    pub fn as_secs_f64(self) -> f64 { self.nanos as f64 / 1e9 }
+    pub fn as_secs_f64(self) -> f64 {
+        let near = self.nanos as f64
+        let q = near / 1e9
+        if self.nanos.magnitude() <= 1 << 53 { return q }
+        let left = (self.nanos -% near as i64) as f64 + q.mul_add(-1e9, near)
+        q + left / 1e9
+    }
 }
 
 impl Add for Duration {
@@ -98,7 +112,7 @@ impl Display for Duration {
     fn fmt(self, mut out: Fmt) {
         if self.nanos < 0 { out.write("-") }
         let n = self.nanos.magnitude()
-        let (unit, name) = if n >= 1_000_000_000 {
+        let (unit, name) = if n >= 999_999_500 {
             (1_000_000_000u64, "s")
         } else if n >= 1_000_000 {
             (1_000_000u64, "ms")
@@ -107,9 +121,9 @@ impl Display for Duration {
         } else {
             (1u64, "ns")
         }
-        out.write("{n / unit}")
-        let rest = n % unit * 1000 / unit
-        if rest > 0 { out.write(".{rest:03}") }
+        let rest = (n % unit * 1000 + unit / 2) / unit
+        out.write("{n / unit + rest / 1000}")
+        if rest % 1000 > 0 { out.write(".{rest % 1000:03}") }
         out.write(name)
     }
 }
@@ -140,7 +154,9 @@ impl Add<Duration> for Instant {
 }
 
 impl Sub<Duration> for Instant {
-    fn sub(self, before: Duration) -> Instant { self.after(-before) }
+    fn sub(self, before: Duration) -> Instant {
+        Instant { nanos: (self.nanos as i64 -| before.nanos) as u64 }
+    }
 }
 
 impl Sub for Time {
@@ -153,32 +169,43 @@ impl Add<Duration> for Time {
 }
 
 impl Sub<Duration> for Time {
-    fn sub(self, before: Duration) -> Time { self.after(-before) }
+    fn sub(self, before: Duration) -> Time {
+        self.moved(-before.nanos.div_floor(SECOND), -before.nanos.rem_floor(SECOND))
+    }
 }
 
 impl Debug for Instant {
     fn debug(self, mut out: Fmt) { out.write("Instant({self.nanos as i64})") }
 }
 
+const DAYS_OF_ERA: i64 = 146097
+
 pub fn days_of(year: i64, month: i64, day: i64) -> i64 {
-    let months = month + 9
-    let y = year + months.div_floor(12) - 1
-    let of_era = y.rem_floor(400) as u32
-    let of_year = (153 * (months.rem_floor(12) as u32) + 2) / 5
-    let inside = of_era * 365 + of_era / 4 - of_era / 100 + of_year
-    y.div_floor(400) * 146097 + inside as i64 + day - 719469
+    let (of_year, y) = if month > 2 && month <= 12 {
+        (month + 1, year)
+    } else {
+        let months = month - 3
+        (months.rem_floor(12) + 4, year + months.div_floor(12))
+    }
+    let century = y.div_floor(100)
+    let first = y * 365 + (day - 719469) - century + ((of_year * 979 - 3898) >> 5)
+    first + (y >> 2) + (century >> 2)
 }
 
 pub fn day_of_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719468
-    let of_era = z.rem_floor(146097) as u32
-    let year_of_era = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
-    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
-    let m = (5 * of_year + 2) / 153
-    let day = of_year - (153 * m + 2) / 5 + 1
-    let month = if m < 10 { m + 3 } else { m - 9 }
-    let year = z.div_floor(146097) * 400 + (year_of_era + (month <= 2) as u32) as i64
-    (year, month as i64, day as i64)
+    if days.magnitude() >= 1 << 60 {
+        let (year, month, day) = day_of_days(days.rem_floor(DAYS_OF_ERA))
+        return (year + days.div_floor(DAYS_OF_ERA) * 400, month, day)
+    }
+    let quarters = days * 4 + 2877875
+    let century = quarters.div_floor(DAYS_OF_ERA)
+    let product = (quarters - century * DAYS_OF_ERA | 3) as u64 * 2939745
+    let of_year = product as u32 / 11758980
+    let parts = of_year * 2141 + 197913
+    let is_next = of_year >= 306
+    let month = (parts >> 16) - if is_next { 12 } else { 0 }
+    let year = century * 100 + (product >> 32) as i64 + is_next as i64
+    (year, month as i64, ((parts & 0xffff) / 2141) as i64 + 1)
 }
 
 pub fn days_from_civil(date: Date) -> i64 {
@@ -187,6 +214,7 @@ pub fn days_from_civil(date: Date) -> i64 {
 
 pub fn civil_from_days(days: i64) -> Date {
     let (year, month, day) = day_of_days(days)
+    if year as i32 as i64 != year { panic("no date has the year {year}") }
     Date { year: year as i32, month: month as u32, day: day as u32 }
 }
 
@@ -225,7 +253,14 @@ impl Date {
 }
 
 impl Display for Date {
-    fn fmt(self, mut out: Fmt) { out.write("{self.year:04}-{self.month:02}-{self.day:02}") }
+    fn fmt(self, mut out: Fmt) {
+        write_date(mut out, self.year as i64, self.month as i64, self.day as i64)
+    }
+}
+
+fn write_date(mut out: Fmt, year: i64, month: i64, day: i64) {
+    if year < 0 { out.write("-") }
+    out.write("{year.magnitude():04}-{month:02}-{day:02}")
 }
 
 impl Debug for Date { fn debug(self, mut out: Fmt) { self.fmt(mut out) } }
@@ -241,10 +276,9 @@ impl Time {
     pub const EPOCH: Time = Time { seconds: 0, nanos: 0 }
 
     pub fn civil(self) -> Civil {
-        let days = self.seconds.div_floor(86400)
-        let left = (self.seconds - days * 86400) as u32
+        let left = self.seconds.rem_floor(86400) as u32
         Civil {
-            date: civil_from_days(days),
+            date: civil_from_days(self.seconds.div_floor(86400)),
             hour: left / 3600,
             minute: left / 60 % 60,
             second: left % 60,
@@ -252,17 +286,21 @@ impl Time {
         }
     }
     pub fn since(self, earlier: Time) -> Duration {
-        Duration {
-            nanos: (self.seconds - earlier.seconds) * 1_000_000_000 +
-                self.nanos as i64 -
-                earlier.nanos as i64
-        }
+        let (whole, rest) = (
+            self.seconds - earlier.seconds,
+            self.nanos as i64 - earlier.nanos as i64
+        )
+        let shift = if whole < 0 && rest > 0 { 1 } else if whole > 0 && rest < 0 { -1 } else { 0 }
+        Duration { nanos: (whole + shift) * SECOND + (rest - shift * SECOND) }
     }
     pub fn after(self, wait: Duration) -> Time {
-        let nanos = self.nanos as i64 + wait.nanos.rem_floor(1_000_000_000)
+        self.moved(wait.nanos.div_floor(SECOND), wait.nanos.rem_floor(SECOND))
+    }
+    fn moved(self, whole: i64, rest: i64) -> Time {
+        let nanos = self.nanos as i64 + rest
         Time {
-            seconds: self.seconds + wait.nanos.div_floor(1_000_000_000) + nanos / 1_000_000_000,
-            nanos: (nanos % 1_000_000_000) as u32
+            seconds: self.seconds + (whole + nanos.div_floor(SECOND)),
+            nanos: nanos.rem_floor(SECOND) as u32
         }
     }
     pub fn parse(text: str) -> Option<Time> {
@@ -308,12 +346,14 @@ fn digits(b: [u8]) -> Option<u32> {
 
 impl Display for Time {
     fn fmt(self, mut out: Fmt) {
-        let c = self.civil()
-        out.write("{c.date}T{c.hour:02}:{c.minute:02}:{c.second:02}")
-        if c.nanos % 1_000_000 != 0 {
-            out.write(".{c.nanos:09}")
-        } else if c.nanos != 0 {
-            out.write(".{c.nanos / 1_000_000:03}")
+        let (year, month, day) = day_of_days(self.seconds.div_floor(86400))
+        let left = self.seconds.rem_floor(86400)
+        write_date(mut out, year, month, day)
+        out.write("T{left / 3600:02}:{left / 60 % 60:02}:{left % 60:02}")
+        if self.nanos % 1_000_000 != 0 {
+            out.write(".{self.nanos:09}")
+        } else if self.nanos != 0 {
+            out.write(".{self.nanos / 1_000_000:03}")
         }
         out.write("Z")
     }
@@ -335,6 +375,26 @@ test "calendar" {
     expect Date.new(2023, 2, 29) is None &&
         Date.new(2000, 2, 29) is Some(_) &&
         Date.new(1900, 2, 29) is None
+}
+
+test "days and moments at the edges of what they hold" {
+    expect "{Time { seconds: i64.MAX }} {Time { seconds: i64.MIN }}" ==
+        "292277026596-12-04T15:30:07Z -292277022657-01-27T08:29:52Z"
+    expect "{Date { year: -5, month: 1, day: 2 }}" == "-0005-01-02"
+    expect day_of_days(i64.MAX) == (25252734927768524, 7, 27) &&
+        day_of_days(i64.MIN) == (-25252734927764585, 6, 7)
+    for days in [i64.MIN, -719469, -719468, -1, 0, 59, 146096, 1 << 60, i64.MAX] {
+        let (year, month, day) = day_of_days(days)
+        expect days_of(year, month, day) == days && days_of(year - 1, month + 12, day) == days
+    }
+    let least = Time { seconds: -9223372037, nanos: 145224192 }
+    let most = Time { seconds: 9223372036, nanos: 854775807 }
+    expect least - Time.EPOCH == nanos(i64.MIN) && most - Time.EPOCH == Duration.MAX
+    expect Time.EPOCH - Time { seconds: -9223372037, nanos: 145224193 } == Duration.MAX
+    expect Time.EPOCH - nanos(i64.MIN) == Time { seconds: 9223372036, nanos: 854775808 }
+    expect Time.EPOCH + nanos(-1) == Time { seconds: -1, nanos: 999_999_999 }
+    let clock = Instant { nanos: 5 }
+    expect clock - nanos(i64.MIN) > clock && clock - Duration.MAX < clock
 }
 
 test "times from text" {
@@ -361,4 +421,10 @@ test "durations" {
     expect Duration.from_secs_f64(1.001) == millis(1001) &&
         Duration.from_secs_f64(-0.000_001_001) == nanos(-1001)
     expect seconds(2) + millis(5) == millis(2005) && minutes(2) > seconds(119)
+    expect "{nanos(1_999_500)} {nanos(1_999_499)} {nanos(999_999_499)} {nanos(-999_999_500)}" ==
+        "2ms 1.999ms 999.999ms -1s"
+    expect nanos(9007199254740993).as_secs_f64() == 9007199.254740993 &&
+        Duration.from_secs_f64(1e300) == Duration.MAX &&
+        Duration.from_secs_f64(f64.NAN) == Duration.ZERO &&
+        Duration.from_secs_f64(9007199.254740993) == nanos(9007199254740993)
 }
