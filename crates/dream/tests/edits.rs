@@ -941,6 +941,18 @@ fn a_program_that_begins_and_ends_to_move_tasks_is_built_as_a_clean_one() {
 }
 
 #[test]
+fn a_text_with_a_value_that_never_comes_is_built_with_a_cache_too() {
+    let dir = fresh("edits-never");
+    for (how, step) in [(MODES[1], 1), (MODES[1], 2), (MODES[0], 1), (MODES[2], 2)] {
+        save(&dir, &vec![("main.dream".into(), format!("fn main()\n    needs Out\n{{\n    var n = 1\n    let a = loop {{ n ^= {step} }}\n    Out.println(\"{{a}}\")\n}}\n"))]);
+        let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+        assert!(reused == clean && clean.code == Some(0), "{step}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+        wait_for_new_states(&dir);
+    }
+    remove(&dir);
+}
+
+#[test]
 fn what_std_asks_about_size_is_answered_after_an_edit_too() {
     let dir = fresh("edits-size");
     let main = |n: usize, sorts: &str| format!("fn times(n: u32) -> u32 {{ n * {n} }}\n\nfn main()\n    needs Out, Alloc\n{{\n    var c = [3u32, 1, times(2)]\n{sorts}    Out.println(\"{{c:?}}\")\n}}\n");
