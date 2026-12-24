@@ -941,7 +941,7 @@ class Loop:
             args.append(f"{'mut ' if s.changes else ''}{s.name}")
             if s.changes:
                 folds.append(f"            h_{self.name} = fold_{named}({s.name}, h_{self.name})")
-        args += ["n", f"n % {r.choice([1, 5, 9, 20])}"]
+        args += ["n", f"n % {r.choice([1, 5, 9, 20] if self.shape != 'grid' else [3, 9, 20, 33, 47])}"]
         for n, t in self.scalars:
             x = f"turn(seed +% {r.randrange(99)})"
             args.append(f"({x} & 1 == 1)" if t == "bool" else f"(({x} >> 20) as {t} {'& 15' if t in INTS else '*'} {'' if t in INTS else '0.001' + t})" if r.random() < 0.6 else f"(({x} >> 9) as {t})")
@@ -1008,6 +1008,109 @@ class Sentinel(Loop):
         out += ["            for j in 0..a.len { if a[j] == " + end + " { a[j] = 5; b[j] = 5 } }", f"            a[a.len - 1] = {end}", f"            let limit = {r.choice(['n + 1', 'usize.MAX', 'n + 1 + seed as usize % 1000', '1usize << 30'])}"]
         out += [f"            {h} = mix({h}, {self.name}(slice_ptr(a), slice_ptr(b), slice_ptr(c), limit, {end}))", f"            {h} = fold_{t}(b, {h})", "            if every { Out.println(\"" + self.name + " {n} {way} {" + h + ":x}\") }", "        }", "    }", "    Out.println(\"" + self.name + " {" + h + ":x}\")"]
         return "\n".join(out)
+
+
+class Grid(Loop):
+    def __init__(self, r, name):
+        super().__init__(r, name, False)
+        self.quick, self.records, self.tabled, self.bent = False, 0, 0, 0
+        self.shape = "grid"
+        self.low = 0
+        self.three = r.random() < 0.25
+
+    def slice(self, changes=False, ty=None, stride=None, fields=False):
+        r = self.r
+        old = [s for s in self.slices if s.ty == ty and (s.changes or not changes)]
+        if old and (r.random() < 0.5 or len(self.slices) > 5):
+            return r.choice(old)
+        s = Slice("abcdefgjklopqrstuvw"[len(self.slices)], ty, changes, 1, 0, 0)
+        self.slices.append(s)
+        return s
+
+    def at(self, s, ty=None):
+        whole = ["y * w + x", "y * w + x", "x * h + y", "x", "y", "y * w", "x + y"]
+        if self.three:
+            whole += ["(y * w + x + z) % n", "x * h + y", "z", "z"]
+        if self.level < 2:
+            whole = ["y", "y", "y * w", "y * w + w - 1"]
+        return f"{s.name}[{self.r.choice(whole)}]"
+
+    def leaf(self, t):
+        r = self.r
+        named = [n for n, x in self.locals if x == t]
+        if named and r.random() < 0.3:
+            return r.choice(named)
+        k = r.random()
+        if t != "bool" and k < 0.06:
+            return f"({'x' if self.level > 1 else 'y'} as {t})"
+        if k < 0.12 and t != "bool":
+            return self.number(t)
+        if k < 0.2:
+            same = [n for n, x in self.scalars if x == t]
+            if not same:
+                self.scalars.append((self.fresh("k"), t))
+            return r.choice([n for n, x in self.scalars if x == t])
+        return self.at(self.slice(ty=t))
+
+    def text(self):
+        r = self.r
+        t = r.choice([x for x in self.types if x != "bool"])
+        plus = "+" if t in FLOATS else "+%"
+        times = "*" if t in FLOATS else "*%"
+        self.vars, self.level = [], 1
+        inner, before, after = [], [], []
+        if r.random() < 0.6:
+            s = self.fresh("s")
+            before.append(f"var {s}: {t} = {r.choice([self.number(t), self.leaf(t)])}")
+            self.level = 2
+            term = r.choice([f"{self.leaf(t)} {times} {self.leaf(t)}", self.expr(t, 1), self.leaf(t)])
+            if r.random() < 0.75:
+                inner.append(f"{s} = {s} {plus} {term}")
+            else:
+                inner.append(f"let x9 = {term}")
+                inner.append(f"if x9 {r.choice('<>')} {s} {{ {s} = x9 }}")
+            self.level = 1
+            if r.random() < 0.7:
+                after.append(f"{self.slice(changes=True, ty=t).name}[y] = {s}")
+            else:
+                whole = self.fresh("s")
+                self.vars.append((whole, t, "0" if t in INTS else "0.0"))
+                after.append(f"{whole} = {whole} {plus} {s}")
+        if not inner or r.random() < 0.3:
+            if r.random() < 0.4:
+                self.level = 1
+                f = self.fresh("f")
+                before.append(f"let {f} = {self.leaf(t)}")
+                self.locals.append((f, t))
+            self.level = 2
+            o = self.slice(changes=True, ty=t)
+            where = r.choice(["y * w + x", "y * w + x", "y * w + x", "x * h + y", "x", "y"])
+            new = r.choice([f"{o.name}[{where}] {plus} {self.leaf(t)} {times} {self.leaf(t)}", self.expr(t, 2), self.leaf(t)])
+            one = f"{o.name}[{where}] = {new}"
+            inner.append(f"if {self.cond(1)} {{ {one} }}" if r.random() < 0.2 else one)
+        if r.random() < 0.15:
+            self.level = 2
+            inner.append(f"if {self.cond(0)} {{ break }}")
+        columns = r.choice(["0..w"] * 8 + ["0..min(y, w)", "0..min(y + 1, w)", "min(y, w)..w", "1..w", "0..min(4, w)", "0..min(8, w)"])
+        rows = r.choice(["0..h"] * 6 + ["1..h", "(0..h).rev()"])
+        if self.three:
+            inner = ["for z in 0..{} {{".format(r.choice(["2", "3", "4", "m", "8"]))] + ["    " + l for l in inner] + ["}"]
+        turned = r.random() < 0.2 and not before and not after
+        body = [f"for x in {'0..w' if turned else columns} {{"] + ["    " + l for l in inner] + ["}"]
+        if turned:
+            body = [f"for x in 0..w {{", f"    for y in {rows} {{"] + ["        " + l for l in inner] + ["    }", "}"]
+        else:
+            body = [f"for y in {rows} {{"] + ["    " + l for l in before + body + after] + ["}"]
+        ps = [f"{'mut ' if s.changes else ''}{s.name}: [{s.ty}]" for s in self.slices] + ["n: usize", "m: usize"] + [f"{a}: {b}" for a, b in self.scalars]
+        wide = r.choice(["m + 1", "m + 1", "m + 1", "16", "4", "(m / 8 + 1) * 8"])
+        lines = [] if r.random() < 0.1 else ["@noinline"]
+        lines += [f"fn {self.name}({', '.join(ps)}) -> u64 {{", f"    let w = {wide}", "    if n < 4 || n / w < 2 { return 4 }", "    let h = n / w", "    if w + h > n + 1 { return 7 }"]
+        lines += [f"    var {a}: {b} = {c}" for a, b, c in self.vars] + ["    " + l for l in body]
+        return "\n".join(lines + ["    var out = 1u64"] + [f"    out = mix(out, {bits_of(b, a)})" for a, b, _ in self.vars] + ["    out", "}", ""])
+
+    def calls(self, lengths, ways):
+        r = self.r
+        return super().calls([1, 9, *sorted(r.sample(range(16, 700), 9))], ways)
 
 
 class Abreast(Loop):
@@ -1202,7 +1305,7 @@ def program(seed):
     for k in range(FUNCTIONS):
         own = random.Random(r.randrange(1 << 60))
         kind = own.random()
-        loops.append(Classic(own, f"f{k}") if kind < 0.3 else Raw(own, f"f{k}") if kind < 0.43 else Sentinel(own, f"f{k}") if kind < 0.48 else Abreast(own, f"f{k}") if kind < 0.6 else Loop(own, f"f{k}", k == FUNCTIONS - 1))
+        loops.append(Classic(own, f"f{k}") if kind < 0.3 else Raw(own, f"f{k}") if kind < 0.43 else Sentinel(own, f"f{k}") if kind < 0.47 else Grid(own, f"f{k}") if kind < 0.55 else Abreast(own, f"f{k}") if kind < 0.65 else Loop(own, f"f{k}", k == FUNCTIONS - 1))
     texts, calls = {}, {}
     for l in loops:
         texts[l.name] = l.text()
