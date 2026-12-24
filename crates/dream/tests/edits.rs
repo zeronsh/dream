@@ -901,6 +901,25 @@ fn a_branch_taken_over_from_the_last_build_is_as_long_as_in_a_clean_one() {
 }
 
 #[test]
+fn a_table_whose_functions_become_the_same_and_differ_again_is_linked_as_a_clean_one() {
+    let dir = fresh("edits-table");
+    let start = "trait Counter {\n    fn unit(self) -> i64\n    fn count(self) -> i64\n}\n\nstruct Small { n: i64 }\nstruct Large { a: i64, b: i64 }\n\nimpl Counter for Small {\n    fn unit(self) -> i64 { 1 }\n    fn count(self) -> i64 { self.n }\n}\n\nimpl Counter for Large {\n    fn unit(self) -> i64 { 2 }\n    fn count(self) -> i64 { self.a + self.b }\n}\n\nfn main()\n    needs Out, Alloc\n{\n    var all: Vec<any Counter> = []\n    all.push(Small { n: 5 })\n    all.push(Large { a: 1, b: 2 })\n    for c in all { Out.println(\"{c.unit() * c.count()}\") }\n}\n";
+    let same = start.replace("{ 1 }", "{ 2 }");
+    for how in &MODES[..2] {
+        for text in [start, &same, start, &same] {
+            save(&dir, &vec![("main.dream".into(), text.into())]);
+            let mut compiler = command(&COMPILER, &dir, &[]);
+            compiler.env("DREAM_SHOW_EVERY_CRASH", "1");
+            let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build_with(compiler, &dir, how, "--cache=store", "program"));
+            assert!(clean.code == Some(0), "{}", clean.describe());
+            assert!(reused == clean, "{how:?} of {text}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+            wait_for_new_states(&dir);
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn a_program_that_no_longer_speaks_c_is_linked_as_a_clean_one() {
     let dir = fresh("edits-no-more-c");
     let main = |body: &str| format!("fn main()\n    needs Out\n{{\n    {body}\n    Out.println(\"a\")\n}}\n");

@@ -4,7 +4,7 @@ use crate::lines::{Cursor, LineIndex, Position};
 use crate::{LinkError, Program};
 use dream_base::alloc::with_room;
 use dream_base::par::par_map;
-use dream_ir::{FuncDecl, FuncId, Sym};
+use dream_ir::{FuncDecl, FuncId, GlobalId, Module, Sym};
 use dream_obj::{Arch, Code, RelocTarget};
 
 const PER_STORE: usize = 64;
@@ -41,6 +41,7 @@ pub struct Pieces {
     stores: Vec<Store>,
     with_debug_info: bool,
     numbers: Option<Numbers>,
+    named_by_globals: Vec<(GlobalId, Sym)>,
     pub(crate) live: Result<Reachable, LinkError>,
 }
 
@@ -316,18 +317,19 @@ impl Pieces {
             }
             stores.push(store);
         }
-        let mut pieces = Pieces { of, shapes, moved: vec![], stores, with_debug_info, numbers: None, live: Err(LinkError::NoEntry) };
+        let mut pieces = Pieces { of, shapes, moved: vec![], stores, with_debug_info, numbers: None, named_by_globals: named_by_globals(p.module).collect(), live: Err(LinkError::NoEntry) };
         pieces.live = reachable(p, &pieces);
         pieces
     }
 
     pub fn gather(&mut self) {
         let (of, shapes, stores) = (with_room(self.of.iter().cloned()), with_room(self.shapes.iter().copied()), with_room(self.stores.iter().cloned()));
-        *self = Pieces { of, shapes, stores, moved: self.moved.clone(), numbers: self.numbers.clone(), live: self.live.clone(), ..*self };
+        *self = Pieces { of, shapes, stores, moved: self.moved.clone(), numbers: self.numbers.clone(), named_by_globals: with_room(self.named_by_globals.iter().copied()), live: self.live.clone(), ..*self };
     }
 
     pub fn update(&mut self, p: &Program<'_>, again: &[FuncId], edits: &[Edit], renamed: bool, numbers: Option<Vec<u32>>) {
         let same_uses = self.of.len() == p.code.len() && again.iter().all(|f| self.targets(*f).iter().copied().eq(targets_of(code_of(p, *f))));
+        let same_uses = same_uses && self.named_by_globals.iter().copied().eq(named_by_globals(p.module));
         let before = self.of.len();
         self.of.resize(p.code.len(), None);
         self.shapes.resize(p.code.len(), Shape::default());
@@ -377,6 +379,7 @@ impl Pieces {
             self.stores.push(store);
         }
         if !same_uses {
+            self.named_by_globals = named_by_globals(p.module).collect();
             self.live = reachable(p, self);
         }
     }
@@ -428,6 +431,10 @@ impl Pieces {
         start.extend(address.to_le_bytes());
         &frame[debug::FRAME_ADDRESS + 8..]
     }
+}
+
+fn named_by_globals(m: &Module) -> impl Iterator<Item = (GlobalId, Sym)> {
+    m.globals.iter_enumerated().flat_map(|(id, g)| g.relocs.iter().map(move |r| (id, r.1)))
 }
 
 pub(crate) fn code_of<'a>(p: &Program<'a>, f: FuncId) -> &'a Code {
