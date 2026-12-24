@@ -727,8 +727,16 @@ pub fn parse_int<T: Int>(text: [u8]) -> Option<T> {
     let n = text.len - start
     if n == 0 { return None }
     if n > 19 { return long_int<T>(text, start, negative) }
-    var at = start
     var x = 0u64
+    if n < 4 {
+        for b in text[start..] {
+            let d = b -% 48
+            if d > 9 { return None }
+            x = x *% 10 +% d as u64
+        }
+        return fit_int<T>(x, negative)
+    }
+    var at = start
     while text.len - at > 8
         invariant start <= at && at < text.len
     {
