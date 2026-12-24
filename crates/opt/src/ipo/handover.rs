@@ -20,6 +20,8 @@ pub struct Registers {
     scratch: Vec<u8>,
     chained: Vec<u8>,
     results: Vec<u8>,
+    spare: Vec<u8>,
+    long: u8,
 }
 impl Registers {
     pub fn of(arch: Arch) -> Option<Registers> {
@@ -28,12 +30,12 @@ impl Registers {
                 use dream_x64::abi::{CHAIN_INT_ARGS, INT_ARGS, INT_RETS};
                 use dream_x64::Reg;
                 let all = |of: &[Reg]| of.iter().map(|r| r.0).collect();
-                Registers { kept: all(&[Reg::RBX, Reg::RBP, Reg::R14, Reg::R12, Reg::R13]), scratch: all(&INT_ARGS), chained: all(&CHAIN_INT_ARGS), results: all(&INT_RETS) }
+                Registers { kept: all(&[Reg::RBX, Reg::RBP, Reg::R14, Reg::R12, Reg::R13]), scratch: all(&INT_ARGS), chained: all(&CHAIN_INT_ARGS), results: all(&INT_RETS), spare: all(&[Reg::RAX]), long: Reg::R8.0 }
             }
             Arch::A64 => {
                 use dream_a64::abi::{CHAIN_INT_ARGS, INT_ARGS, Reg};
                 let all = |of: &[Reg]| of.iter().map(|r| r.0).collect();
-                Registers { kept: (Reg::X19.0..=Reg::X26.0).collect(), scratch: all(&INT_ARGS), chained: all(&CHAIN_INT_ARGS), results: all(&INT_ARGS) }
+                Registers { kept: (Reg::X19.0..=Reg::X26.0).collect(), scratch: all(&INT_ARGS), chained: all(&CHAIN_INT_ARGS), results: all(&INT_ARGS), spare: vec![], long: NOWHERE }
             }
             Arch::Rv64 | Arch::Wasm32 => return None,
         })
@@ -69,6 +71,7 @@ pub struct Scan {
     lives: Vec<Life>,
     sites: Vec<Site>,
     args: Vec<Comes>,
+    returned: Vec<(u32, u8)>,
     crowd: u16,
 }
 impl Scan {
@@ -229,6 +232,15 @@ pub fn scan(m: &Module, f: &Function, small: bool) -> Scan {
     };
     let mut out = Scan { lives: f.blocks[Function::ENTRY].params.iter().map(|p| life(*p)).collect(), crowd: crowds.iter().copied().max().unwrap_or(0) as u16, ..Scan::default() };
     let mut known: FxHashMap<Value, u32> = f.blocks[Function::ENTRY].params.iter().enumerate().map(|(k, p)| (*p, k as u32)).collect();
+    for b in &cfg.rpo {
+        if let Term::Ret(l) = f.blocks[*b].term {
+            for (k, v) in f.vals[l].iter().filter(|v| f.ty(**v).is_gpr()).enumerate() {
+                if let Some(p) = known.get(&origin(f, *v)) {
+                    out.returned.push((*p, k as u8));
+                }
+            }
+        }
+    }
     for (callee, args, at, often, is_tail) in sites {
         let crowd = if is_tail { 0 } else { crowds[before[at as usize] as usize] as u16 };
         out.sites.push(Site { callee: callee.0, often, at, crowd, is_tail, args: out.args.len() as u32 });
@@ -279,7 +291,7 @@ struct Prices {
     crowded: i64,
 }
 const IN_BYTES: Prices = Prices { copy: 4, save: 3, evict: 14, crowded: 10 };
-const IN_TIME: Prices = Prices { copy: 4, save: 6, evict: 14, crowded: 8 };
+const IN_TIME: Prices = Prices { copy: 4, save: 10, evict: 30, crowded: 20 };
 
 #[derive(Default)]
 struct Pulls {
@@ -303,7 +315,9 @@ struct Planner<'a> {
     start: Vec<u32>,
     owner: Vec<u32>,
     place: Vec<u8>,
+    by_order: Vec<u8>,
     free: BitSet,
+    loose: BitSet,
     parent: Vec<u32>,
     bond: Vec<u32>,
     lists: Vec<Vec<u32>>,
@@ -334,7 +348,9 @@ pub fn plan<'a>(m: &'a Module, arch: Arch, functions: &[u32], open: &[bool], sma
         start: Vec::with_capacity(n + 1),
         owner: vec![],
         place: vec![],
+        by_order: vec![],
         free: BitSet::new(0),
+        loose: BitSet::new(0),
         parent: vec![],
         bond: vec![],
         lists: vec![],
@@ -350,6 +366,7 @@ pub fn plan<'a>(m: &'a Module, arch: Arch, functions: &[u32], open: &[bool], sma
     p.collect_uses(functions);
     p.join(functions);
     p.settle(functions);
+    p.arrange(functions);
     p.answer(functions)
 }
 
@@ -390,9 +407,11 @@ impl Planner<'_> {
             }
         }
         self.start.push(self.place.len() as u32);
+        self.by_order = self.place.clone();
         let nodes = self.place.len();
         self.free = BitSet::new(nodes);
         free.iter().enumerate().filter(|x| *x.1).for_each(|x| _ = self.free.insert(x.0));
+        self.loose = self.free.clone();
         self.parent = (0..nodes as u32).collect();
         self.bond = self.parent.clone();
         self.lists = vec![vec![]; nodes];
@@ -787,10 +806,96 @@ impl Planner<'_> {
         }
     }
 
+    fn arrange(&mut self, functions: &[u32]) {
+        for _ in 0..ROUNDS {
+            let mut changed = false;
+            functions.iter().for_each(|f| changed |= self.arrange_one(*f));
+            if !changed {
+                break;
+            }
+        }
+    }
+    fn arrange_one(&mut self, f: u32) -> bool {
+        let nodes: Vec<u32> = (self.start[f as usize]..self.start[f as usize + 1]).filter(|x| self.loose.contains(*x as usize) && !self.is_kept(self.place[*x as usize])).collect();
+        if nodes.is_empty() {
+            return false;
+        }
+        let r = self.registers;
+        let (own, spare) = if self.sig(f).conv == Conv::Chain { (&r.chained, &[][..]) } else { (&r.scratch, &r.spare[..]) };
+        let taken = |x: &u8| (self.start[f as usize]..self.start[f as usize + 1]).any(|n| self.place[n as usize] == *x && !nodes.contains(&n));
+        let pool: Vec<u8> = own.iter().chain(spare).copied().filter(|x| !self.is_kept(*x) && !taken(x)).collect();
+        let gains: Vec<Vec<i64>> = nodes.iter().map(|n| self.wanted(f, *n, &pool)).collect();
+        let at = |x: u8| pool.iter().position(|p| *p == x).expect("a register of the pool");
+        let mut chosen: Vec<usize> = nodes.iter().map(|n| at(self.place[*n as usize])).collect();
+        let mut changed = false;
+        loop {
+            let mut best = (0, 0, 0);
+            for i in 0..nodes.len() {
+                for to in (0..pool.len()).filter(|to| *to != chosen[i]) {
+                    let mut gain = gains[i][to] - gains[i][chosen[i]];
+                    if let Some(j) = chosen.iter().position(|c| *c == to) {
+                        gain += gains[j][chosen[i]] - gains[j][to];
+                    }
+                    if gain > best.0 {
+                        best = (gain, i, to);
+                    }
+                }
+            }
+            let (gain, i, to) = best;
+            if gain == 0 {
+                break;
+            }
+            if let Some(j) = chosen.iter().position(|c| *c == to) {
+                chosen[j] = chosen[i];
+            }
+            chosen[i] = to;
+            changed = true;
+        }
+        nodes.iter().zip(&chosen).for_each(|(n, c)| self.place[*n as usize] = pool[*c]);
+        changed
+    }
+    fn wanted(&self, f: u32, node: u32, pool: &[u8]) -> Vec<i64> {
+        let mut gains: Vec<i64> = pool.iter().map(|r| if *r >= self.registers.long { -1 } else { 0 }).collect();
+        let mut want = |r: u8, w: i64| {
+            if let Some(i) = pool.iter().position(|p| *p == r) {
+                gains[i] += w * self.prices.copy;
+            }
+        };
+        for u in self.uses(node) {
+            match u.comes {
+                Comes::Result(k) => {
+                    if let Some(r) = self.registers.results.get(k as usize) {
+                        want(*r, u.often as i64);
+                    }
+                }
+                Comes::Value(v) if !self.life(u.caller, v).crosses => {
+                    if let Some(own) = self.own_node(u).filter(|x| *x != node) {
+                        want(self.place[own as usize], u.often as i64);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let k = node - self.start[f as usize];
+        if !self.life(f, k).crosses {
+            for (s, often, args) in self.sites(f) {
+                for (j, _) in args.iter().enumerate().filter(|(_, c)| **c == Comes::Value(k)) {
+                    let to = self.node(s.callee, j);
+                    if to != node {
+                        want(self.place[to as usize], often as i64);
+                    }
+                }
+            }
+            let ends = self.scans[f as usize].iter().flat_map(|s| &s.returned).filter(|r| r.0 == k);
+            ends.for_each(|r| self.registers.results.get(r.1 as usize).into_iter().for_each(|to| want(*to, self.entered[f as usize] as i64)));
+        }
+        gains
+    }
+
     fn answer(&self, functions: &[u32]) -> Vec<(u32, Vec<u8>)> {
         let given = |f: &u32| {
             let own = &self.place[self.start[*f as usize] as usize..self.start[*f as usize + 1] as usize];
-            let changed = (self.start[*f as usize]..).zip(own).any(|(x, r)| self.free.contains(x as usize) && self.is_kept(*r));
+            let changed = own != &self.by_order[self.start[*f as usize] as usize..self.start[*f as usize + 1] as usize];
             changed.then(|| (*f, own.to_vec()))
         };
         functions.iter().filter_map(given).collect()

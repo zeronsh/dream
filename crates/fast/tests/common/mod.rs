@@ -31,7 +31,9 @@ pub fn frame_sizes(m: &Module) -> Vec<u32> {
     compile_all(m).iter().flatten().map(|c| c.frame_size).collect()
 }
 pub fn validate(m: &Module, report: &Report) -> Result<(), String> {
-    check_debug_code(m, &compile_all(m), report)
+    let mut in_order = m.clone();
+    in_order.decls.iter_mut().for_each(|d| d.given.clear());
+    check_debug_code(&in_order, &compile_all(&in_order), report)
 }
 
 fn edge(m: &Module, mem: &[u8]) -> Edge {

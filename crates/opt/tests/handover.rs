@@ -64,6 +64,15 @@ fn a_parameter_that_is_handed_on_stays_in_one_register() {
 }
 
 #[test]
+fn a_parameter_that_comes_from_a_result_arrives_where_results_leave() {
+    let leaf = |name: &str, op: &str| format!("func @{name}(v0: i64, v1: i64) -> i64 noinline {{\nb0:\n  v2 = load.i64 v3 + 0 align 8\n  v4 = {op} v0, v1\n  v5 = mul v4, v2\n  ret v5\n}}\n").replace("  v2 =", "  v3 = inttoptr.ptr v1\n  v2 =");
+    let main = "func @main(v0: i64, v1: i64) -> i64 noinline export {\nb0:\n  v2 = call @first(v0, v1)\n  v3 = call @second(v1, v2)\n  v4 = call @first(v0, v3)\n  v5 = call @second(v0, v4)\n  ret v5\n}\n";
+    let m = optimized(&format!("{}{}{main}", leaf("first", "add"), leaf("second", "xor").replace("inttoptr.ptr v1", "inttoptr.ptr v0")));
+    const RAX: u8 = 0;
+    assert_eq!(given(&m, "second").get(1), Some(&RAX), "{:?}\n{m}", given(&m, "second"));
+}
+
+#[test]
 fn a_function_whose_address_is_taken_keeps_the_order_of_the_convention() {
     let taken = "sig 0 (i64, i64, ptr) -> i64
 func @main(v0: ptr nonnull, v1: i64) -> ptr noinline export {
