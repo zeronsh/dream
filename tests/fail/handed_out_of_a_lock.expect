@@ -19,13 +19,12 @@ error[E0504]: the result takes a view from `self` that the signature does not an
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = callers rely on the signature: views in a type parameter only come from arguments of that same type, and what `self` shares with others is given away only by a signature that says `from self` (for a method of a trait, the one in the trait)
 
-error[E0505]: this stores memory of a service in `self`, which the caller keeps
+error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
   --> tests/fail/handed_out_of_a_lock.dream:23:9
    |
 23 |         self.all.change |mut all| {
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = the signature has to say it: `from Alloc` after the type of `self`
 
 error[E0519]: `push` may grow or free the memory of `all`, but it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own
   --> tests/fail/handed_out_of_a_lock.dream:24:13

@@ -24,7 +24,7 @@ error[E0504]: the result holds a view from `other`, which `from` does not list
    |
 22 |         for mut x in mut other { yield x }
    |                                        ^
-   = the signature has to say it: `from other` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = the signature has to say it: `from (world, other)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
    = try: fn leaves(mut world: World, mut other: Vec<usize>) -> Iter<mut usize> from (world, other) {
 
 3 errors; `dream explain E0710` tells more

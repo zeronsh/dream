@@ -49,7 +49,7 @@ pub fn grammar() -> Json {
             ("begin", format!("\\b{keyword}\\b").into()),
             ("beginCaptures", object(vec![("0", object(vec![("name", scope(Keyword).into())]))])),
             ("end", format!("(?=[^\\s\\w,./]|\\b(?:{})\\b)", any_of(&all)).into()),
-            ("patterns", vec![include(&["comments"]).list()[0].clone(), one(&format!("\\b{UPPER}"), class), one("\\bwhen\\b(?=\\s+result\\b)", Keyword), parts(&format!("\\b(like) +({LOWER})"), &[Keyword, Function]), one(",|\\.", Punctuation), one(&format!("\\b{LOWER}"), Module)].into()),
+            ("patterns", vec![include(&["comments"]).list()[0].clone(), one(&format!("\\b{UPPER}"), class), one("\\bwhen\\b(?=\\s+result\\b)", Keyword), one("\\bshared\\b(?=\\s+[A-Z])", Keyword), one("\\bfrom\\b(?=\\s+[\\w(])", Keyword), parts(&format!("\\b(like) +({LOWER})"), &[Keyword, Function]), one(",|\\.", Punctuation), one(&format!("\\b{LOWER}"), Module)].into()),
         ])
     };
     let declares = |words: &str, name: &str, class: Class| parts(&format!("\\b({words})\\s+({name})"), &[Keyword, class]);

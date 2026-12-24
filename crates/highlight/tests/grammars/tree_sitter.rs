@@ -70,7 +70,7 @@ pub fn grammar() -> Json {
     let listed = |keyword: &str, items: Vec<Json>| right(1, seq(vec![text(keyword), repeat(choice(items))]));
 
     let shared = [
-        "string", "raw_string", "byte_string", "character", "number", "label", "parenthesized", "bracketed", "call", "constructed", "method_call", "member", "macro_name", "needs_clause", "fails_clause", "ensures_clause", "from_clause", "view_type", "any_type", "once_type", "static_type", "foreign_type", "jump", "like_clause", "_failure", "_name", "operator",
+        "string", "raw_string", "byte_string", "character", "number", "label", "parenthesized", "bracketed", "call", "constructed", "method_call", "member", "macro_name", "needs_clause", "fails_clause", "ensures_clause", "from_clause", "view_type", "any_type", "shared_type", "once_type", "static_type", "foreign_type", "jump", "like_clause", "_failure", "_name", "operator",
     ];
     let one_of = |all: &[&str]| all.iter().map(|w| text(w)).collect::<Vec<_>>();
     let other = symbols(&shared);
@@ -99,7 +99,7 @@ pub fn grammar() -> Json {
         ("_element", choice(vec![sym("_code"), sym("labeled"), prec(-4, text(":")), text("://")])),
         ("_code", choice(code)),
         ("_head", choice(head)),
-        ("_name", choice(vec![sym("identifier"), sym("type_identifier"), alias(choice(one_of(&WORDS).into_iter().chain(symbols(&["_by", "_from", "_out", "_expect", "_become", "_like", "_when", "_view"])).collect()), "identifier"), sym("splice")])),
+        ("_name", choice(vec![sym("identifier"), sym("type_identifier"), alias(choice(one_of(&WORDS).into_iter().chain(symbols(&["_by", "_from", "_out", "_expect", "_become", "_like", "_when", "_view", "_shared"])).collect()), "identifier"), sym("splice")])),
         ("labeled", prec(1, seq(vec![field("name", choice(vec![name(), alias(word_names(), "identifier")])), text(":")]))),
         ("function_declaration", right(-3, seq(vec![text("fn"), field("name", choice(vec![name(), alias(word_names(), "identifier")])), repeat(sym("_head")), optional(block())]))),
         ("struct_declaration", right(-3, seq(vec![choice(vec![text("struct"), prec(2, seq(vec![text("linear"), text("struct")]))]), field("name", name()), repeat(sym("_generic")), optional(choice(vec![block(), field("body", sym("parenthesized"))]))]))),
@@ -146,7 +146,8 @@ pub fn grammar() -> Json {
         ("view_type", prec(2, choice(vec![seq(vec![as_text(sym("_view"), "view"), choice(symbols(&["type_identifier", "identifier", "bracketed", "parenthesized", "any_type"]))]), seq(vec![text("view"), choice(symbols(&["type_identifier", "identifier", "bracketed", "any_type"]))])]))),
         ("_view", token(prec(1, pattern("view[ \\t]+")))),
         ("any_type", prec(2, seq(vec![text("any"), sym("type_identifier")]))),
-        ("needs_clause", listed("needs", vec![sym("type_identifier"), text(","), as_text(sym("_shared"), "shared")])),
+        ("needs_clause", listed("needs", vec![sym("type_identifier"), text(","), sym("shared_type")])),
+        ("shared_type", prec(2, seq(vec![as_text(sym("_shared"), "shared"), sym("type_identifier")]))),
         ("_shared", token(prec(1, pattern("shared[ \\t]+")))),
         ("fails_clause", listed("fails", vec![sym("type_identifier"), text(",")])),
         ("_decided", seq(vec![choice(one_of(&["match", "if"])), repeat(sym("_head")), sym("block")])),

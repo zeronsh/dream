@@ -1,9 +1,8 @@
-error[E0505]: this stores memory of a service in `self`, which the caller keeps
+error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
   --> tests/fail/effects/handler_keeps_callers_memory.dream:13:9
    |
 13 |         self.items.push(x)
    |         ^^^^^^^^^^^^^^^^^^
-   = the caller cannot see from the signature that the two are connected
-   = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+   = the signature has to say it: `from Alloc` after the type of `self`
 
 1 error; `dream explain E0505` tells more

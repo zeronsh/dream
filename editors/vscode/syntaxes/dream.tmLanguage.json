@@ -266,6 +266,8 @@
             { "include": "#comments" },
             { "match": "\\b_*[A-Z]\\w*", "name": "entity.name.type.effect.dream" },
             { "match": "\\bwhen\\b(?=\\s+result\\b)", "name": "keyword.control.dream" },
+            { "match": "\\bshared\\b(?=\\s+[A-Z])", "name": "keyword.control.dream" },
+            { "match": "\\bfrom\\b(?=\\s+[\\w(])", "name": "keyword.control.dream" },
             {
               "match": "\\b(like) +([a-z_]\\w*)",
               "captures": {
@@ -287,6 +289,8 @@
             { "include": "#comments" },
             { "match": "\\b_*[A-Z]\\w*", "name": "entity.name.type.error.dream" },
             { "match": "\\bwhen\\b(?=\\s+result\\b)", "name": "keyword.control.dream" },
+            { "match": "\\bshared\\b(?=\\s+[A-Z])", "name": "keyword.control.dream" },
+            { "match": "\\bfrom\\b(?=\\s+[\\w(])", "name": "keyword.control.dream" },
             {
               "match": "\\b(like) +([a-z_]\\w*)",
               "captures": {

@@ -4,7 +4,7 @@
 ["assert" "assume" "ensures" "ghost" "implies" "invariant" "requires" "forall" "exists" "decreases"] @keyword.directive
 ["false" "true"] @boolean
 ["law" "any" "by"] @keyword.directive
-["from" "expect" "test" "linear" "once" "static" "become" "like" "view" "foreign" "union" "out" "when" (assembly)] @keyword
+["from" "shared" "expect" "test" "linear" "once" "static" "become" "like" "view" "foreign" "union" "out" "when" (assembly)] @keyword
 [(string) (string_content) (raw_string) (character)] @string
 (escape_sequence) @string.escape
 (format) @string.special

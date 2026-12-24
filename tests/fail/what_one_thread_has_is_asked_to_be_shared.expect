@@ -1,0 +1,96 @@
+error[E0514]: `squares` needs an `Alloc` that several threads may use, and this one serves one thread
+  --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:10:5
+   |
+10 |     squares(xs).len()
+   |     ^^^^^^^^^^^
+   = `needs shared Alloc` asks the callers for one that several threads may use
+   = try: needs shared Alloc
+
+error[E0514]: `squares` needs an `Alloc` that several threads may use, and this one serves one thread
+  --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:15:5
+   |
+14 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the current `Alloc`
+15 |     squares(xs).len()
+   |     ^^^^^^^^^^^
+   = `provide Alloc = SharedArena.new()` before this call makes one
+
+error[E0514]: `squares` needs an `Alloc` that several threads may use, and this one serves one thread
+  --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:27:22
+   |
+27 |     handed(move |xs| squares(xs).len())
+   |                      ^^^^^^^^^^^
+   = `provide Alloc = SharedArena.new()` before this call makes one
+
+error[E0213]: the type of a callback cannot ask for a shared `Alloc`
+  --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:30:13
+   |
+30 | fn typed(f: move fn() needs shared Alloc) {}
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = a callback that starts parallel work provides the `Alloc` for it itself
+
+error[E0213]: `shared` stands before a service that a function needs, not before a type
+  --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:31:13
+   |
+31 | fn wrong(x: shared Alloc) {}
+   |             ^^^^^^^^^^^^
+   = `needs shared Alloc` asks for a handler that several threads may use at once
+
+error[E0238]: `run` needs a shared `Alloc`, which its declaration does not ask for
+  --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:41:8
+   |
+34 |     fn run(self) -> usize
+   |        --- declared here
+...
+41 |     fn run(self) -> usize
+   |        ^^^
+
+error[E0238]: `all` needs a shared `Alloc`, which its declaration does not ask for
+  --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:57:8
+   |
+49 |     fn all(xs: [u64]) -> Vec<String>
+   |        --- declared here
+...
+57 |     fn all(self, xs: [u64]) -> Vec<String>
+   |        ^^^
+
+error[E0514]: `few` needs an `Alloc` that several threads may use, and this one serves one thread
+  --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:82:21
+   |
+82 |     provide Count = Caught {}
+   |                     ^^^^^^^^^
+   = `needs shared Alloc` asks the callers for one that several threads may use
+   = try: needs shared Alloc
+
+error[E0238]: `release` needs a shared `Alloc`, which its declaration does not ask for
+   --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:89:8
+    |
+ 89 |     fn release(mut self)
+    |        ^^^^^^^
+   --> std/traits.dream:321:8
+    |
+321 |     fn release(mut self)
+    |        ------- declared here
+
+error[E0213]: a function that runs in the compiler cannot ask for a shared `Alloc`
+  --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:96:13
+   |
+96 | comptime fn early() -> usize
+   |             ^^^^^
+   = `provide` the `Alloc` inside, where the parallel work starts
+
+error[E0514]: `squares` needs an `Alloc` that several threads may use, and this one serves one thread
+   --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:105:19
+    |
+105 |     Out.println("{squares([1])[0]} {plain([])} {own([])} {given()} {catches()}")
+    |                   ^^^^^^^^^^^^
+    = try: needs Out, shared Alloc
+
+error[E0514]: `squares` needs an `Alloc` that several threads may use, and this one serves one thread
+   --> tests/fail/what_one_thread_has_is_asked_to_be_shared.dream:109:12
+    |
+109 |     expect squares([1]).len() == 1
+    |            ^^^^^^^^^^^^
+    = `provide Alloc = SharedArena.new()` before this call makes one
+
+12 errors; `dream explain E0514` tells more

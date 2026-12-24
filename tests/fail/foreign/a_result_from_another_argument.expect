@@ -9,7 +9,7 @@ error[E0504]: the result holds a view from `text`, which `from` does not list
    |
 15 |     strstr(text, wanted)
    |     ^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from text` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = the signature has to say it: `from (text, wanted)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
    = try: pub fn first(text: CStr, wanted: CStr) -> CStr? from (text, wanted)
 
 error[E0504]: the result holds a view from `wanted`, which `from` does not list
@@ -17,7 +17,7 @@ error[E0504]: the result holds a view from `wanted`, which `from` does not list
    |
 21 |     strcasestr(text, wanted)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from wanted` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = the signature has to say it: `from (text, wanted)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
    = try: pub fn second(text: CStr, wanted: CStr) -> CStr? from (text, wanted)
 
 error[E0504]: the result would point into `this temporary value`, which ends here
@@ -34,7 +34,7 @@ error[E0504]: the result holds a view from `b`, which `from` does not list
    |
 33 |     slice_from_raw(slice_ptr(b), a.len)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = the signature has to say it: `from b` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = the signature has to say it: `from (a, b)` after the type of the result; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
    = try: pub fn pick(a: [u8], b: [u8]) -> [u8] from (a, b)
 
 5 errors; `dream explain E0254` tells more

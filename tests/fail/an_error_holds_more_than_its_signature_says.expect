@@ -1,0 +1,97 @@
+error[E0504]: the error holds a view from `self`, which `from` does not list
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:17:34
+   |
+17 |         if src.len() == 2 { fail Bad { what: self.text } }
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^
+   = the declaration of the method has to say that the error may hold views of it: `from (self, src)`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+
+error[E0504]: the error holds memory of `Alloc`, which `from` does not list
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:18:14
+   |
+18 |         fail Bad { what: "{src}!" }
+   |              ^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (src, Alloc)` after the type of the error
+
+error[E0238]: the error of `parse` may hold views of `self`, which its declaration does not say
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:25:8
+   |
+ 4 |     fn parse(self, src: str) -> usize
+   |        ----- declared here
+...
+25 |     fn parse(self, src: str) -> usize
+   |        ^^^^^
+
+error[E0504]: the error holds a view from `other`, which `from` does not list
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:37:26
+   |
+37 |     if src == "a" { fail Bad { what: other } }
+   |                          ^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (src, other)` after the type of the error; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
+   = try: fails Bad from (src, other, Alloc)
+
+error[E0504]: the error holds memory of `Alloc`, which `from` does not list
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:38:26
+   |
+38 |     if src == "b" { fail Bad { what: "{src}!" } }
+   |                          ^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (src, Alloc)` after the type of the error
+   = try: fails Bad from (src, other, Alloc)
+
+error[E0504]: the result holds memory of `Alloc`, which `from` does not list
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:45:5
+   |
+45 |     "{src}!"
+   |     ^^^^^^^^
+   = the signature has to say it: `from (src, Alloc)` after the type of the result
+   = try: fn made(src: str) -> str from (src, Alloc)
+
+error[E0505]: this stores memory of `Alloc` in `out`, which the caller keeps
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:52:5
+   |
+52 |     out.push("{src}!")
+   |     ^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from (src, Alloc)` after the type of `out`
+   = try: fn kept(mut out: Vec<str> from (src, Alloc), src: str)
+
+error[E0505]: this stores memory of `Alloc` in `self`, which the caller keeps
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:61:9
+   |
+61 |         self.last = "{self.src}!"
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = the signature has to say it: `from Alloc` after the type of `self`
+   = try: fn step(mut self from Alloc) -> str from self
+
+error[E0504]: the result holds memory of `Alloc`, which `from` does not list
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:62:9
+   |
+62 |         self.src
+   |         ^^^^^^^^
+   = the signature has to say it: `from (self, Alloc)` after the type of the result
+   = try: fn step(mut self) -> str from (self, Alloc)
+
+warning[W0521]: `self` is `mut` but never changed
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:64:17
+   |
+64 |     fn list(mut self) -> usize
+   |                 ^^^^
+   = a plain parameter `self` lets callers keep using it
+
+error[E0504]: the error uses memory that is freed when this `provide` block ends
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:77:5
+   |
+75 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the block's memory comes from here
+76 |     var l = Lexer { src, last: "" }
+77 |     l.list()?
+   |     ^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = or say in the signature of `list` what its error looks at, as in `fails .. from self`: then it holds nothing from `Alloc`
+
+error[E0254]: there is no parameter `Alloc`
+  --> tests/fail/an_error_holds_more_than_its_signature_says.dream:81:20
+   |
+81 |     fails Bad from Alloc
+   |                    ^^^^^
+   = a function that does not say `needs Alloc` makes no memory that something could look at: leave the `Alloc` out here
+
+11 errors, 1 warning; `dream explain E0504` tells more

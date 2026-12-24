@@ -79,7 +79,7 @@ pub struct Map<K, V> {
         inside(tags.cast<u8>(), side_for(mask))
 }
 
-enum Tags { Written }
+struct Tags { written: bool }
 
 const NO_TAGS: [u8; 24] = [0; 24]
 

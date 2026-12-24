@@ -42,6 +42,7 @@
         { "type": "SYMBOL", "name": "from_clause" },
         { "type": "SYMBOL", "name": "view_type" },
         { "type": "SYMBOL", "name": "any_type" },
+        { "type": "SYMBOL", "name": "shared_type" },
         { "type": "SYMBOL", "name": "once_type" },
         { "type": "SYMBOL", "name": "static_type" },
         { "type": "SYMBOL", "name": "foreign_type" },
@@ -384,6 +385,7 @@
         { "type": "SYMBOL", "name": "from_clause" },
         { "type": "SYMBOL", "name": "view_type" },
         { "type": "SYMBOL", "name": "any_type" },
+        { "type": "SYMBOL", "name": "shared_type" },
         { "type": "SYMBOL", "name": "once_type" },
         { "type": "SYMBOL", "name": "static_type" },
         { "type": "SYMBOL", "name": "foreign_type" },
@@ -556,7 +558,8 @@
               { "type": "SYMBOL", "name": "_become" },
               { "type": "SYMBOL", "name": "_like" },
               { "type": "SYMBOL", "name": "_when" },
-              { "type": "SYMBOL", "name": "_view" }
+              { "type": "SYMBOL", "name": "_view" },
+              { "type": "SYMBOL", "name": "_shared" }
             ]
           },
           "named": true,
@@ -1541,6 +1544,7 @@
             "type": "CHOICE",
             "members": [
               { "type": "SYMBOL", "name": "identifier" },
+              { "type": "SYMBOL", "name": "type_identifier" },
               { "type": "SYMBOL", "name": "parenthesized" },
               {
                 "type": "ALIAS",
@@ -1781,11 +1785,36 @@
               "type": "CHOICE",
               "members": [
                 { "type": "SYMBOL", "name": "type_identifier" },
-                { "type": "STRING", "value": "," }
+                { "type": "STRING", "value": "," },
+                { "type": "SYMBOL", "name": "shared_type" }
               ]
             }
           }
         ]
+      }
+    },
+    "shared_type": {
+      "type": "PREC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "ALIAS",
+            "content": { "type": "SYMBOL", "name": "_shared" },
+            "named": false,
+            "value": "shared"
+          },
+          { "type": "SYMBOL", "name": "type_identifier" }
+        ]
+      }
+    },
+    "_shared": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PREC",
+        "value": 1,
+        "content": { "type": "PATTERN", "value": "shared[ \\t]+" }
       }
     },
     "fails_clause": {

@@ -17,6 +17,7 @@ error[E0504]: the error uses memory that is freed when this `provide` block ends
 28 |     receive(box)?
    |     ^^^^^^^^^^^^^
    = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+   = or say in the signature of `receive` what its error looks at, as in `fails .. from self`: then it holds nothing from `Alloc`
 
 error[E0502]: `last` points into memory that no longer exists
   --> tests/fail/a_text_from_a_channel_of_an_ended_arena.dream:41:8

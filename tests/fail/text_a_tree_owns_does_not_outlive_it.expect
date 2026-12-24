@@ -1,0 +1,42 @@
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/text_a_tree_owns_does_not_outlive_it.dream:15:5
+   |
+13 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the block's memory comes from here
+14 |     let e = Expr.Text("{text}!")
+15 |     first_name(e)
+   |     ^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/text_a_tree_owns_does_not_outlive_it.dream:22:5
+   |
+19 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the block's memory comes from here
+...
+22 |     known.get("a") else { "" }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/text_a_tree_owns_does_not_outlive_it.dream:29:5
+   |
+26 |     provide Alloc = Arena.new(4096)
+   |                     --------------- the block's memory comes from here
+...
+29 |     match known.get("a") {
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+error[E0502]: `found` points into something that has changed
+  --> tests/fail/text_a_tree_owns_does_not_outlive_it.dream:42:5
+   |
+40 |     let found = known.get("a") else { return "" }
+   |                 ----- `found` points into `known` since here
+41 |     known.clear()
+   |     ----- `clear` may change `known` here
+42 |     found.to_string()
+   |     ^^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+4 errors; `dream explain E0504` tells more

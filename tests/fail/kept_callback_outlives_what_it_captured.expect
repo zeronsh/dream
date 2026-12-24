@@ -65,6 +65,6 @@ error[E0505]: this stores a view from `name` in `b`, which the caller keeps
 88 |     b.add(move || name.len)
    |     ^^^^^^^^^^^^^^^^^^^^^^^
    = the signature has to say it: `from name` after the type of `b`; otherwise store an owned copy (`.to_string()`, `.clone()`) or an index
-   = try: fn of_the_caller(mut b: Bus from name, name: str)
+   = try: fn of_the_caller(mut b: Bus from (name, Alloc), name: str)
 
 6 errors; `dream explain E0502` tells more

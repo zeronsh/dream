@@ -221,13 +221,12 @@ error[E0519]: `push_str` may grow or free the memory of `s`, but it is from the 
     |             ^
     = an `Alloc` can only grow or free what it handed out: do this outside the `provide` block, create `s` inside of it, or go on with a copy (`.clone()`)
 
-error[E0505]: this stores memory of a service in `outer`, which the caller keeps
+error[E0505]: this stores memory of `Alloc` in `outer`, which the caller keeps
    --> tests/fail/packages/answers_between_allocs.dream:183:5
     |
 183 |     inner.send(move q)?
     |     ^^^^^^^^^^^^^^^^^^
-    = the caller cannot see from the signature that the two are connected
-    = store an owned copy (`.to_string()`, `.clone()`), store an index, or return the collection instead of filling a `mut` parameter
+    = the signature has to say it: `from Alloc` after the type of `outer`
 
 error[E0519]: this puts memory into `inner` that is not from the `Alloc` it was made with
    --> tests/fail/packages/answers_between_allocs.dream:193:5
