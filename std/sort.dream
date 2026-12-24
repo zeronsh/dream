@@ -648,7 +648,7 @@ fn width_of(bits: u64) -> u32
 fn nth<T>(start: usize, index: usize) -> ptr<T>
     ensures inside(result, 1) && ready(result, 1)
 {
-    int_to_ptr<T>(start +% index *% size_of<T>())
+    int_to_ptr<T>(start).add(index)
 }
 
 fn starts_of_digits(counts: usize, n: usize) {
@@ -1454,9 +1454,8 @@ fn sort_beside<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
         if i + soon < n {
             prefetch(nth<Held<T>>(p.address(), nth<u32>(places, i + soon).load() as usize))
         }
-        let from = nth<u32>(places, i).load() as usize
-        assume from < n
-        nth<Held<T>>(sorted, i).store(p.add(from).load())
+        let from = nth<Held<T>>(p.address(), nth<u32>(places, i).load() as usize)
+        nth<Held<T>>(sorted, i).store(from.load())
     }
     for i in 0..n { p.add(i).store(nth<Held<T>>(sorted, i).load()) }
     true
