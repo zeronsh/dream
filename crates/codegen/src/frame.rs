@@ -2,6 +2,7 @@ use crate::mir::*;
 use crate::resolve::{Allocation, Loc, Step, Tie, tie};
 
 const TAIL_LIMIT: usize = 8;
+const WORTH_WAITING: f32 = 0.1;
 
 pub struct Frame {
     pub spills: Vec<u32>,
@@ -42,7 +43,8 @@ pub fn quiet_blocks<M: Machine>(f: &MFunc<M>) -> Option<Vec<bool>> {
             }
         }
     }
-    quiet[0].then_some(quiet)
+    let returns = |(b, d): (MBlock, &MBlockData)| if quiet[b.0 as usize] && f.succs[d.succs].is_empty() { d.freq } else { 0.0 };
+    (quiet[0] && f.blocks.iter_enumerated().map(returns).sum::<f32>() >= WORTH_WAITING).then_some(quiet)
 }
 
 pub fn writes<M: Machine>(f: &MFunc<M>, a: &Allocation, ins: &MInst<M>) -> RegSet {
