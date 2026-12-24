@@ -13,10 +13,11 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 JUDGE = os.environ.get("DREAMFUZZ") or str(ROOT / "target/fastrel/dreamfuzz")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or tempfile.mkdtemp(prefix="dream-lowering-"))
-INTS = [(b, s) for b in (8, 16, 32, 64) for s in (True, False)] + [(64, False, "usize")] * 3
+WORD = 32 if os.environ.get("DREAMFUZZ_NARROW") else 64
+INTS = [(b, s) for b in (8, 16, 32, 64) for s in (True, False)] + [(WORD, False, "usize")] * 3
 BOOL = ("bool",)
 I64 = ("int", 64, True)
-USIZE = ("int", 64, False, "usize")
+USIZE = ("int", WORD, False, "usize")
 STEPS = 4000
 
 

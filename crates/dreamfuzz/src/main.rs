@@ -39,6 +39,7 @@ static HEAP: ThreadHeap = ThreadHeap;
 const USAGE: &str = "dreamfuzz FILES
 dreamfuzz run valid|damaged|probed [count] [first seed] [jobs] [seconds] [folder] [seconds to reduce a failure]
 dreamfuzz print valid|damaged|probed SEED
+dreamfuzz write FOLDER FIRST COUNT
 dreamfuzz raw SEED
 dreamfuzz case valid|damaged|probed SEED
 dreamfuzz reduce valid|damaged SEED [seconds]
@@ -105,6 +106,22 @@ fn run() -> ExitCode {
         (Some(&"print"), Some(kind)) => {
             isolate::prepare();
             print!("{}", campaign::text_of(&Bench::new(), kind, number(2, 1)));
+            true
+        }
+        (Some(&"write"), _) => {
+            let folder = std::path::Path::new(words[1]);
+            for seed in number(2, 1)..number(2, 1) + number(3, 1) {
+                let p = grow::program(seed);
+                let Some(b) = cases::expected(&p) else { continue };
+                let end = match b.end {
+                    End::Trap(code) => format!("101 panic: {}", behaviour::reason(code)),
+                    End::Exit(code) => format!("{code} {}", String::from_utf8_lossy(&b.stderr).lines().next().unwrap_or_default()),
+                    _ => continue,
+                };
+                for (kind, text) in [("dream", model::print::program(&p).into_bytes()), ("output", b.stdout), ("end", end.into_bytes())] {
+                    std::fs::write(folder.join(format!("{seed}.{kind}")), text).unwrap_or_else(|e| panic!("cannot write: {e}"));
+                }
+            }
             true
         }
         (Some(&"raw"), _) => {
