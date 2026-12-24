@@ -198,7 +198,7 @@ pub fn check_holds(s: &mut Scev, l: LoopId, cond: Value, truth: bool, trip: Opti
     if s.n.invariant(l, &px) && s.n.invariant(l, &py) {
         return if s.prove(l, cc, &px, &py) { Safe::Always } else { Safe::Iff(cc, px, py, None) };
     }
-    let t = s.cond_trip(l, cond, truth);
+    let t = s.cond_limit(l, cond, truth);
     let otherwise = t.map_or(Safe::Unknown, Safe::First);
     if let (Some(a), Some(b)) = (t.and_then(|t| t.known), trip.and_then(|t| t.known))
         && a > b

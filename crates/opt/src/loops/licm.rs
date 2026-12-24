@@ -6,6 +6,7 @@ use super::scev::*;
 use dream_base::{BitSet, FxHashMap, Span};
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
+use std::collections::hash_map::Entry;
 
 const MAX_WRITES: usize = 256;
 
@@ -200,8 +201,39 @@ fn hoist(f: &mut Function, n: &mut Nest, alias: &Alias, l: LoopId) -> bool {
     for b in from {
         f.blocks[b].insts.retain(|i| !gone.contains(i.0 as usize));
     }
+    let known = f.blocks[shape.pre].insts.len();
     f.blocks[shape.pre].insts.extend(moved.iter().map(|x| x.1));
+    if moved.iter().any(|x| matches!(f.insts[x.1].op, Inst::Load(..))) {
+        same_loads(f, n, shape.pre, known);
+    }
     true
+}
+
+fn same_loads(f: &mut Function, n: &Nest, pre: Block, known: usize) {
+    let insts = f.blocks[pre].insts.clone();
+    let writes = |i: &InstId| f.insts[*i].op.has_effect() && !matches!(f.insts[*i].op, Inst::Check(..) | Inst::Ck(..) | Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_));
+    let from = insts[..known].iter().rposition(writes).map_or(0, |at| at + 1);
+    let mut first: FxHashMap<(Type, Value, i32), Value> = FxHashMap::default();
+    let mut same: FxHashMap<Value, Value> = FxHashMap::default();
+    for (at, i) in insts.iter().enumerate().skip(from) {
+        let Inst::Load(ty, p, off, mem) = f.insts[*i].op else { continue };
+        if mem.has(Mem::VOLATILE) {
+            continue;
+        }
+        let v = f.insts[*i].first;
+        match first.entry((ty, same.get(&p).copied().unwrap_or(p), off)) {
+            Entry::Occupied(x) if at >= known => {
+                same.insert(v, *x.get());
+            }
+            Entry::Occupied(_) => {}
+            Entry::Vacant(x) => {
+                x.insert(v);
+            }
+        }
+    }
+    if !same.is_empty() {
+        replace_uses(f, n.cfg.rpo.iter().copied(), &same);
+    }
 }
 
 fn unwritten(f: &Function, n: &Nest, at: LoopId, alias: &Alias, w: &Writes, l: &Loc) -> bool {

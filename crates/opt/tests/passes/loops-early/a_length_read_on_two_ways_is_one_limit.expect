@@ -1,0 +1,43 @@
+
+func @pull(v0: ptr noalias nonnull deref 64 align 8, v1: ptr readonly nonnull) {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = load.i64 v0 + 8 align 8 header
+  v5 = cmp.ne v4, v2
+  br v5, b1, b7
+b1:
+  v6 = load.ptr v0 + 0 align 8 header
+  v7 = iconst.i32 1
+  v8 = load.i64 v0 + 24 align 1 ahead header
+  v9 = load.ptr v0 + 16 align 1 ahead header
+  v10 = load.i64 v0 + 24 align 1 ahead header
+  v11 = load.ptr v0 + 16 align 1 ahead header
+  jump b2(v2)
+b2(v12: i64):
+  v13 = addr v6 + v12 * 4 + 0
+  v14 = load.i32 v13 + 0 align 4
+  v15 = cmp.ult v14, v7
+  br v15, b3, b4
+b3:
+  v16 = zext.i64 v14
+  v17 = cmp.ult v16, v8
+  check.bounds v17
+  v18 = addr v9 + v16 * 4 + 0
+  v19 = load.i32 v18 + 0 align 4
+  jump b5(v8, v19)
+b4:
+  jump b5(v8, v14)
+b5(v20: i64, v21: i32):
+  v22 = cmp.ult v12, v20
+  check.bounds v22
+  v23 = addr v9 + v12 * 4 + 0
+  store v21, v23 + 0 align 4 plain
+  v24 = add v12, v3
+  v25 = cmp.ult v24, v4
+  br v25, b2(v24), b6
+b6:
+  jump b7
+b7:
+  ret
+}

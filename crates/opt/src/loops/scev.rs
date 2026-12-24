@@ -1347,9 +1347,14 @@ impl<'a> Scev<'a> {
     pub fn cond_trip(&mut self, l: LoopId, cond: Value, stay: bool) -> Option<Trip> {
         let Some(Inst::Cmp(cc, x, y)) = self.f.def_inst(cond) else { return None };
         let cc = if stay { cc } else { cc.negate() };
-        self.cmp_trip(l, cc, x, y)
+        self.cmp_trip(l, cc, x, y, false)
     }
-    pub fn cmp_trip(&mut self, l: LoopId, cc: Cc, x: Value, y: Value) -> Option<Trip> {
+    pub fn cond_limit(&mut self, l: LoopId, cond: Value, stay: bool) -> Option<Trip> {
+        let Some(Inst::Cmp(cc, x, y)) = self.f.def_inst(cond) else { return None };
+        let cc = if stay { cc } else { cc.negate() };
+        self.cmp_trip(l, cc, x, y, true)
+    }
+    fn cmp_trip(&mut self, l: LoopId, cc: Cc, x: Value, y: Value, may_be_all: bool) -> Option<Trip> {
         let ty = self.f.ty(x);
         if ty == Type::B1 || !(ty.is_int() || ty.is_ptr()) || ty.is_vector() {
             return None;
@@ -1375,7 +1380,7 @@ impl<'a> Scev<'a> {
             return None;
         }
         let (nowrap, prior) = self.is_checked_step(recurring, signed);
-        self.trip_from(l, cc, t0, d, n, nowrap, prior)
+        self.trip_from(l, cc, t0, d, n, nowrap, prior, may_be_all)
     }
     pub fn is_checked_step(&mut self, v: Value, signed: bool) -> (bool, bool) {
         match self.f.values[v].def {
@@ -1415,7 +1420,8 @@ impl<'a> Scev<'a> {
         }
         top
     }
-    pub fn trip_from(&mut self, l: LoopId, cc: Cc, t0: Poly, d: i64, n: Poly, nowrap: bool, prior_exact: bool) -> Option<Trip> {
+    #[allow(clippy::too_many_arguments)]
+    fn trip_from(&mut self, l: LoopId, cc: Cc, t0: Poly, d: i64, n: Poly, nowrap: bool, prior_exact: bool, may_be_all: bool) -> Option<Trip> {
         let signed = matches!(cc, Cc::Slt | Cc::Sle | Cc::Sgt | Cc::Sge);
         let all = full(Type::I64, signed);
         let one = |known| Trip { num: Poly::konst(1), den: 1, clamp: None, known };
@@ -1502,7 +1508,7 @@ impl<'a> Scev<'a> {
         if step == 1 {
             let limit = self.poly_range(&n, signed);
             let most = if d > 0 { limit.1 - r.0 } else { r.1 - limit.0 };
-            if most >= u64::MAX as i128 {
+            if !may_be_all && most >= u64::MAX as i128 {
                 let (low, high) = if d > 0 { (&t0, &n) } else { (&n, &t0) };
                 if !self.differs(l, high, all.1 as i64) && !self.differs(l, low, all.0 as i64) {
                     return None;

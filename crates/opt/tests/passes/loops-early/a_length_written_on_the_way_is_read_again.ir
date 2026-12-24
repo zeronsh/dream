@@ -1,0 +1,21 @@
+func @pull(v0: ptr noalias nonnull deref 64 align 8, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  v4 = load.i64 v0 + 8 align 8 header
+  v5 = load.i64 v0 + 24 align 8 header
+  store v1, v0 + 24 align 8
+  v6 = load.i64 v0 + 32 align 8 header
+  jump b1(v2, v5)
+b1(v7: i64, v8: i64):
+  v9 = load.i64 v0 + 24 align 8 header
+  v10 = load.i64 v0 + 32 align 8 header
+  v11 = xor v8, v9
+  v12 = add v11, v10
+  v13 = add v7, v3
+  v14 = cmp.ult v13, v4
+  br v14, b1(v13, v12), b2
+b2:
+  v15 = add v12, v6
+  ret v15
+}
