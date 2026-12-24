@@ -934,7 +934,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn truth(&mut self, e: ExprId) -> Place {
         let end = self.b.join(1);
         let (t, f) = (self.b.join(0), self.b.join(0));
-        self.cond(e, t, f);
+        self.closed_cond(e, t, f);
         for (j, v) in [(t, 1), (f, 0)] {
             self.b.seal(j);
             let c = self.b.iconst(Type::B1, v);
@@ -1008,13 +1008,20 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let mid = self.b.join(0);
                 match op {
                     LogicOp::And => self.cond(a, mid, f),
-                    LogicOp::Or => self.cond(a, t, mid),
+                    LogicOp::Or => self.closed_cond(a, t, mid),
                     LogicOp::Implies => self.cond(a, mid, t),
                 }
                 self.b.seal(mid);
-                self.cond(b, t, f);
+                match op {
+                    LogicOp::And => match self.awaited_in(a) {
+                        held if held.is_empty() => self.cond(b, t, f),
+                        held => self.cond_beside(held, b, t, f),
+                    },
+                    LogicOp::Or => self.closed_cond(b, t, f),
+                    LogicOp::Implies => self.cond(b, t, f),
+                }
             }
-            ExprKind::Unary(UnOp::Not, _, a) => self.cond(a, f, t),
+            ExprKind::Unary(UnOp::Not, _, a) => self.closed_cond(a, f, t),
             _ => {
                 if self.cx.opts.points.is_some()
                     && let Some(always) = self.known(e)

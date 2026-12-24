@@ -21,11 +21,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.frees_all() && f.info.plain && !self.cx.p.frees_by_hand(f.def) && !self.cx.manages.contains(&f.def)
     }
     pub fn dies(&mut self, l: LocalId) -> bool {
-        let f = &self.frames[self.fr];
-        if !self.cx.opts.leaks && f.info.lasting.contains(l.0 as usize) {
-            return false;
-        }
-        self.may_die(l)
+        !self.stays_until_the_end(l) && self.may_die(l)
+    }
+    fn stays_until_the_end(&self, l: LocalId) -> bool {
+        !self.cx.opts.leaks && self.frames[self.fr].info.lasting.contains(l.0 as usize)
     }
     pub fn may_die(&mut self, l: LocalId) -> bool {
         let local = &self.body().locals[l];
@@ -46,10 +45,50 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.defer(Action::Drop(l));
     }
     pub fn await_held(&mut self, cond: ExprId) {
+        if cond.is_none() {
+            return;
+        }
         for l in self.held_by_condition(cond) {
             self.follow(l, false);
             self.frames[self.fr].awaited.push(l);
         }
+    }
+    pub fn awaited_in(&mut self, cond: ExprId) -> Vec<LocalId> {
+        if cond.is_none() || self.frames[self.fr].awaited.is_empty() {
+            return vec![];
+        }
+        let mut held = self.held_by_condition(cond);
+        held.retain(|l| self.frames[self.fr].awaited.contains(l));
+        held
+    }
+    pub fn cond_beside(&mut self, held: Vec<LocalId>, e: ExprId, t: JoinId, f: JoinId) {
+        let (depth, no) = (self.scopes.len(), self.b.join(0));
+        held.iter().for_each(|l| self.defer(Action::Drop(*l)));
+        self.cond(e, t, no);
+        self.close_scopes(depth);
+        self.b.seal(no);
+        self.end_held(held);
+        self.b.goto(f, &[]);
+    }
+    pub fn closed_cond(&mut self, e: ExprId, t: JoinId, f: JoinId) {
+        let held = self.held_by_condition(e);
+        if held.is_empty() || self.b.dead() {
+            return self.cond(e, t, f);
+        }
+        self.await_held(e);
+        let yes = self.b.join(0);
+        self.cond(e, yes, f);
+        self.b.seal(yes);
+        self.forget_awaited(&held);
+        self.end_held(held);
+        self.b.goto(t, &[]);
+    }
+    pub fn forget_awaited(&mut self, held: &[LocalId]) {
+        self.frames[self.fr].awaited.retain(|l| !held.contains(l));
+    }
+    fn end_held(&mut self, held: Vec<LocalId>) {
+        let env = self.frames[self.fr].env;
+        held.into_iter().rev().for_each(|l| self.run_action(self.fr, env, Action::Drop(l)));
     }
     pub fn note_bound(&mut self, l: LocalId) {
         if self.frames[self.fr].awaited.contains(&l) {
@@ -180,7 +219,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let is_held = match self.kind(e) {
-            ExprKind::Local(l) => self.dies(l) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e)),
+            ExprKind::Local(l) => !self.stays_until_the_end(l) && self.homes_here().as_ref().as_ref().is_some_and(|h| h.takes_away(e) && h.is_ours(e)),
             _ => !self.is_place(e) && self.loose_whole(e).is_none() && self.is_ours(e, lay),
         };
         if is_held {

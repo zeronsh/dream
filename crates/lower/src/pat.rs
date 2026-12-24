@@ -106,11 +106,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let mut of_arm: Vec<Vec<&Leaf>> = vec![vec![]; arms.len()];
         leaves.iter().for_each(|x| of_arm[x.arm as usize].push(x));
         for ((a, mine), bound) in arms.iter().zip(&of_arm).zip(bound) {
+            let asked = self.awaited_in(a.guard);
             match mine[..] {
-                [] => continue,
+                [] => {
+                    self.forget_awaited(&asked);
+                    continue;
+                }
                 [one] => {
                     self.b.seal(one.join);
                     if self.b.dead() {
+                        self.forget_awaited(&asked);
                         continue;
                     }
                     self.bind(a.pat, p, l, moved, &one.choices);
@@ -121,7 +126,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if !self.b.dead() {
                 self.take_shared(bound);
             }
-            let owned = if self.b.dead() { vec![] } else { self.dying(a.pat) };
+            let mut owned = if self.b.dead() { vec![] } else { self.dying(a.pat) };
+            if self.b.dead() {
+                self.forget_awaited(&asked);
+            } else {
+                owned.extend(asked);
+            }
             let r = self.while_owned(owned, rl, dst, |s, d| s.arm(a.body, d));
             self.deliver(end, r, rl, dst);
         }
@@ -319,6 +329,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let end = self.b.join(Self::merge_args(rl));
         if let Some(g) = self.gather(p, l, most) {
             for a in arms {
+                self.await_held(a.guard);
+                let asked = self.awaited_in(a.guard);
                 let (yes, no) = (self.b.join(0), self.b.join(0));
                 self.test_items(&g, a.pat, yes, no);
                 self.b.seal(yes);
@@ -327,7 +339,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     self.cond(a.guard, go, no);
                     self.b.seal(go);
                 }
-                let r = self.eval(a.body, dst);
+                self.forget_awaited(if self.b.dead() { &asked } else { &[] });
+                let r = self.while_owned(asked, rl, dst, |s, d| s.eval(a.body, d));
                 self.deliver(end, r, rl, dst);
                 self.b.seal(no);
             }
@@ -376,6 +389,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         for g in guards {
             let mut locals = vec![];
             self.guard_locals(*g, &mut locals);
+            self.await_held(*g);
             bound.push(self.share(&locals));
         }
         let base = self.b.base();
