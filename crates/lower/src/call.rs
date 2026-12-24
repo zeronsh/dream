@@ -6,7 +6,7 @@ use crate::layout::*;
 use crate::scan::{ParamFace, Size};
 use crate::ssa::*;
 use dream_base::{Diag, FxHashMap};
-use dream_ir::{Sig, Callee as Target, SigId, TrapCode, Value};
+use dream_ir::{Sig, Callee as Target, Mem, SigId, TrapCode, Value};
 use dream_sema::resolve;
 use dream_thir::*;
 
@@ -1031,6 +1031,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let ty = self.mono(Ty::new(TyKind::Closure(def, id.0, intern_tys(&args[..n]))));
         let cl = self.lay(ty);
         let env = self.frames[self.fr].env;
+        if self.cx.lies_in_place(ty) {
+            return self.closure_in_place(id, env, cl, to);
+        }
         let ptr = if cl.zero() {
             self.dangling(cl)
         } else {
@@ -1043,6 +1046,36 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.start_over_in_memory();
         }
         self.with_table(ptr, crate::behind::Content::Value(ty), Some(to))
+    }
+    fn closure_in_place(&mut self, id: ClosureId, env: u32, cl: Lay, to: Ty) -> Place {
+        let word = self.b.pointer();
+        let at = self.word_in_place();
+        let whole = self.pointer(at);
+        let none = self.b.iconst(word, 0);
+        self.b.store(none, whole, 0, Mem::natural(word));
+        let start = self.writebacks.len();
+        self.build_closure(self.fr, id, env, cl, Some(at));
+        if self.writebacks.len() > start {
+            self.writebacks.truncate(start);
+            self.start_over_in_memory();
+        }
+        if self.b.dead() {
+            return Place::Val(Vals::dead(2));
+        }
+        let whole = self.pointer(at);
+        let held = self.b.load(word, whole, 0, Mem::natural(word));
+        self.with_table(held, crate::behind::Content::Value(cl.ty), Some(to))
+    }
+    fn word_in_place(&mut self) -> Addr {
+        let size = self.b.pointer().bytes();
+        Addr::slot(self.b.slot(size as u64, size))
+    }
+    pub fn opened_in_place(&mut self, held: Value) -> Place {
+        let at = Addr { temp: false, ..self.word_in_place() };
+        let to = self.pointer(at);
+        let word = self.b.pointer();
+        self.b.store(held, to, 0, Mem::natural(word));
+        Place::Mem(at)
     }
     pub fn allocate(&mut self, l: Lay) -> Value {
         let l = self.solid(l);

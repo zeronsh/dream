@@ -1,0 +1,68 @@
+type Step = move fn(i64) -> i64
+
+struct Both { low: i32, high: u16 }
+
+fn plus(n: i64) -> Step
+    needs Alloc
+{
+    move |x| x +% n
+}
+
+fn twice(x: i64) -> i64 { x * 2 }
+fn less(x: i64) -> i64 { x - 1 }
+
+fn through(f: static fn(i64) -> i64) -> Step
+    needs Alloc
+{
+    move |x| f(f(x))
+}
+
+fn both(low: i32, high: u16) -> Step
+    needs Alloc
+{
+    let b = Both { low, high }
+    move |x| x * b.high as i64 + b.low as i64
+}
+
+fn maybe(n: i64) -> Step?
+    needs Alloc
+{
+    if n < 0 { None } else { Some(plus(n)) }
+}
+
+const NOTHING: Step? = None
+const NONE_ADDED: Step? = Some(plus(0))
+const LEAST: Step? = Some(plus(-256))
+const STEPS: [Step; 6] = [plus(0), plus(-1), through(twice), through(less), both(-7, 9), move |x| x ^ 5]
+
+@noinline
+fn run(steps: [Step], start: i64) -> i64 {
+    var x = start
+    for s in steps { x = s(x) }
+    x
+}
+
+@noinline
+fn or_zero(s: Step?, x: i64) -> i64 { if s is Some(f) { f(x) } else { 0 } }
+
+struct Later { steps: Vec<Step>, last: Step? }
+
+fn main()
+    needs Alloc, Out
+{
+    Out.println("{run(STEPS, 3)} {STEPS[2](5)} {STEPS[3](5)} {STEPS[4](5)}")
+    Out.println("{or_zero(NOTHING, 8)} {or_zero(NONE_ADDED, 8)} {or_zero(LEAST, 8)}")
+    for n in [-1, 0, 1, 0x7fff_ffff_ffff_ffff] { Out.println("{or_zero(maybe(n), 1)}") }
+    provide Alloc = Heap {}
+    var later = Later { steps: [], last: None }
+    for i in 0..5 {
+        later.steps.push(plus(i))
+        later.steps.push(both(i as i32, 2))
+        let text = "text {i}"
+        later.steps.push(move |x| x + text.len as i64)
+        later.last = maybe(i - 2)
+    }
+    Out.println("{run(later.steps, 1)} {or_zero(later.last, 5)}")
+    let last = later.steps.pop()
+    Out.println("{or_zero(last, 1)} {later.steps.len}")
+}

@@ -1,0 +1,96 @@
+struct Pair { a: u8, b: i32 }
+enum Shape { Dot, Round(u16), Long(i32) }
+struct Held { run: move fn(i64) -> i64, name: String }
+
+fn adds(n: i64) -> move fn(i64) -> i64
+    needs Alloc
+{
+    move |x| x + n
+}
+
+fn twice(x: i64) -> i64 { x * 2 }
+
+fn of_pair(p: Pair) -> move fn(i64) -> i64
+    needs Alloc
+{
+    move |x| x * p.b as i64 + p.a as i64
+}
+
+fn of_shape(s: Shape) -> move fn(i64) -> i64
+    needs Alloc
+{
+    move |x| match s { Dot => x, Round(r) => x + r as i64, Long(l) => x - l as i64 }
+}
+
+fn counts() -> move fn(i64) -> i64
+    needs Alloc
+{
+    var n = 5
+    n += 1
+    move |x| { var m = n; m += x; m }
+}
+
+fn wide(a: i64, b: i64) -> move fn(i64) -> i64
+    needs Alloc
+{
+    move |x| a * x + b
+}
+
+fn of_text(move t: String) -> move fn(i64) -> i64
+    needs Alloc
+{
+    move |x| x + t.len() as i64
+}
+
+fn floats(f: f64) -> move fn(i64) -> i64
+    needs Alloc
+{
+    move |x| (x as f64 * f) as i64
+}
+
+fn nested(n: i32) -> move fn(i64) -> i64
+    needs Alloc
+{
+    let inner = adds(n as i64)
+    move |x| inner(inner(x))
+}
+
+fn sum(fs: [move fn(i64) -> i64], x: i64) -> i64 {
+    var s = 0
+    for f in fs { s = s * 3 + f(x) }
+    s
+}
+
+fn all(n: i64) -> Vec<move fn(i64) -> i64>
+    needs Alloc
+{
+    var v: Vec<move fn(i64) -> i64> = []
+    v.push(adds(n))
+    v.push(move |x| twice(x))
+    v.push(of_pair(Pair { a: 3, b: -7 }))
+    v.push(of_shape(Dot))
+    v.push(of_shape(Round(500)))
+    v.push(of_shape(Long(n as i32)))
+    v.push(wide(n, 4))
+    v.push(of_text(move "four".to_string()))
+    v.push(floats(1.5))
+    v.push(nested(9))
+    v.push(move |x| x ^ 1)
+    v
+}
+
+fn main()
+    needs Alloc, Out
+{
+    let v = all(11)
+    Out.println("{sum(v, 5)}")
+    let c = counts()
+    Out.println("{c(1)} {c(2)} {c(3)}")
+    provide Alloc = Heap {}
+    for k in 0..3 {
+        let v = all(k)
+        Out.println("{sum(v, k + 1)}")
+        let h = Held { run: adds(k), name: "k{k}".to_string() }
+        Out.println("{h.name} {(h.run)(100)}")
+    }
+}

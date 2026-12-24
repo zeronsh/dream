@@ -6,7 +6,7 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{FxHashMap, List, SourceMap, Span};
-use dream_interp::comptime::{self, Count, Field, Shape};
+use dream_interp::comptime::{self, Case, Count, Field, Shape};
 use dream_interp::{Host, HostMem, Limits, NoHost, Stop, Val, Vm};
 use dream_ir::{BinOp as B, Cc, Global, Hint, Inst, Sym, Type, Value};
 use crate::Assembled;
@@ -164,7 +164,10 @@ impl Shapes<'_, '_> {
         };
         if let Some(handed_as) = handed_as {
             let all = self.hidden;
-            let cases = all.iter().filter(|t| t.1 == handed_as).map(|t| (t.2, self.of(if let Content::Value(x) = t.0 { x } else { Ty::UNIT }))).collect();
+            let cases = all.iter().filter(|t| t.1 == handed_as).map(|t| {
+                let x = if let Content::Value(x) = t.0 { x } else { Ty::UNIT };
+                Case { table: t.2, shape: self.of(x), in_place: self.cx.lies_in_place(x) }
+            }).collect();
             return out.push((at, Field::Hidden { cases }));
         }
         match (l.ty.kind(), &l.kind) {

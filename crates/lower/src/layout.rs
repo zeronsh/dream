@@ -164,6 +164,7 @@ pub fn fat(ty: Ty, pointer: Type) -> Layout {
 pub fn code_and_env(ty: Ty, pointer: Type) -> Layout {
     let mut l = fat(ty, pointer);
     l.comps[1].ty = pointer;
+    l.niche = l.niche.map(|n| Niche { off: l.comps[1].off, ..n });
     l
 }
 

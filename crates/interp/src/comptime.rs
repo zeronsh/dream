@@ -14,11 +14,17 @@ pub struct Shape {
 pub enum Field {
     Func,
     Null,
-    Hidden { cases: Vec<(GlobalId, usize)> },
+    Hidden { cases: Vec<Case> },
     Refused(String),
     Ptr { to: usize, count: Count },
     Array { of: usize, count: u64 },
     Variant { tag: Type, at: u64, cases: Vec<(i64, Option<usize>)>, other: Option<usize> },
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Case {
+    pub table: GlobalId,
+    pub shape: usize,
+    pub in_place: bool,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Count {
@@ -162,8 +168,12 @@ pub fn extract(vm: &Vm, root: u64, shapes: &[Shape], shape: usize) -> Result<Ima
                             let table = vm.resolve(word(at)?);
                             let Target::Data { global: Some(g), .. } = table else { return bad("nobody knows which value lies behind it") };
                             links.push((at, table));
-                            let Some((_, to)) = cases.iter().find(|c| c.0 == g).filter(|c| shapes[c.1].size > 0) else { continue };
-                            hidden = *to;
+                            let Some(case) = cases.iter().find(|c| c.table == g).filter(|c| shapes[c.shape].size > 0) else { continue };
+                            if case.in_place {
+                                work.push((here, case.shape));
+                                continue;
+                            }
+                            hidden = case.shape;
                             (&hidden, &Count::Fixed(1))
                         }
                         _ => unreachable!(),

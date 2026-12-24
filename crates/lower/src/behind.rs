@@ -226,6 +226,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         ops[0] = Operand { place: Place::Mem(Addr::ptr(pair[0])), lay: l, mode: ops[0].mode };
         let Scope::Body { dst, lay, .. } = self.scopes[0] else { unreachable!() };
         if key.def == self.cx.lang.dispose_apart {
+            if self.cx.lies_in_place(t) {
+                return self.return_place(Self::unit());
+            }
             if matches!(of[0].kind(), TyKind::Fn(_)) { self.dispose_captures(ops[0].place, l) } else { self.dispose(ops[0].place, l) }
             self.free_behind(pair[0], l);
             return self.return_place(Self::unit());

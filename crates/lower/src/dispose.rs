@@ -1,5 +1,5 @@
 use crate::call::Operand;
-use crate::cx::Returning;
+use crate::cx::{Cx, Returning};
 use crate::fx::*;
 use crate::layout::{Kind, Lay};
 use crate::scan::Until;
@@ -488,5 +488,18 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.goto(after, &[]);
         }
         self.b.seal(after);
+    }
+}
+
+impl Cx<'_> {
+    pub fn lies_in_place(&self, t: Ty) -> bool {
+        let TyKind::Closure(d, id, args) = t.kind() else { return false };
+        let l = self.layout(t);
+        let word = self.word() as u64;
+        if l.zero() || l.size > word || l.align as u64 > word {
+            return false;
+        }
+        let captures = &self.bodies.body(d).unwrap().closures[ClosureId(id)].captures;
+        captures.iter().all(|c| c.mode != Mode::Mut) && self.closure_fields(d, id, args).iter().all(|t| self.owns(*t) == Owns::Nothing)
     }
 }

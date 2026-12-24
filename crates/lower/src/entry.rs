@@ -93,8 +93,8 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::Fn | Part::Chained => fx.function(key),
         Part::Named => fx.b.trap(dream_ir::TrapCode::Unreachable),
         Part::Behind => fx.adapter(key),
-        Part::Closure(id) => fx.closure(key, id, false),
-        Part::OwnedCode(id) => fx.closure(key, id, true),
+        Part::Closure(id) => fx.closure(key, id, Captures::Given),
+        Part::OwnedCode(id) => fx.closure(key, id, Captures::Behind),
         Part::Interrupt { closure, line } => fx.interrupt_entry(key, closure, line),
         Part::Interrupted { closure, line } => fx.interrupted(key, closure, line),
         Part::Ended { closure, gets_code } => fx.ended(key, closure, gets_code),
@@ -122,6 +122,13 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
     let choices = (cx.opts.choices && record.is_none()).then_some(crate::choose::Choices { sources: cx.sources });
     let f = crate::finish::finish_with(f, &forward, &mut [], &mut vec![], choices, record.as_deref_mut());
     Some(Compiled { f, sigs, uses: vec![], reads: Reads::default(), record })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Captures {
+    Given,
+    Behind,
+    Held,
 }
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
@@ -185,15 +192,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let r = self.eval_body(dst);
         self.return_place(r);
     }
-    fn closure(&mut self, key: InstKey, id: u32, owned: bool) {
-        self.closure_part(key.def, id, key.args, key.args, NO_ENV, owned);
+    fn closure(&mut self, key: InstKey, id: u32, captures: Captures) {
+        self.closure_part(key.def, id, key.args, key.args, NO_ENV, captures);
     }
     fn held(&mut self, key: InstKey, id: u32, given: usize) {
         let env = self.handler_params();
         let own = intern_tys(&key.args[..key.args.len() - given]);
-        self.closure_part(key.def, id, key.args, own, env, true);
+        self.closure_part(key.def, id, key.args, own, env, Captures::Held);
     }
-    fn closure_part(&mut self, def: DefId, id: u32, all: Tys, own: Tys, given: u32, owned: bool) {
+    fn closure_part(&mut self, def: DefId, id: u32, all: Tys, own: Tys, given: u32, captures: Captures) {
         let frame = self.part_frame(def, all);
         self.visits.iter_mut().for_each(|v| v.callback = true);
         self.go(frame);
@@ -201,7 +208,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let env = self.incoming(0, false);
         let el = self.lay(Ty::new(TyKind::Closure(def, id, own)));
         let env = match env {
-            Place::Val(v) if owned => Place::Mem(Addr::ptr(v[0])),
+            Place::Val(v) if captures == Captures::Held && self.cx.lies_in_place(el.ty) => self.opened_in_place(v[0]),
+            Place::Val(v) if captures != Captures::Given => Place::Mem(Addr::ptr(v[0])),
             p => p,
         };
         self.open_closure(def, id, own, env, el);
