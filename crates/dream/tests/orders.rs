@@ -104,7 +104,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("std/thread", 4),
         ("packages/walk/src/walk", 2),
         ("std/task", 3),
-        ("std/cores", 17),
+        ("std/cores", 18),
     ] {
         let (said, passed) = orders(&format!("{file}.dream"), &["--orders=60"]);
         assert!(passed && said.contains(" 0 failed"), "{file}\n{said}");
