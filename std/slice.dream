@@ -270,13 +270,13 @@ impl<T> [T] {
         slice_ptr(self).copy_from(slice_ptr(from), self.len)
     }
     @checked
-    pub fn copy_within(mut self, from: usize, count: usize, to: usize)
+    pub fn copy_within(mut self, from: Range<usize>, to: usize)
         where T: Copy
-        requires from <= self.len && count <= self.len - from
-        requires to <= self.len && count <= self.len - to
+        requires from.start <= from.end && from.end <= self.len
+        requires to <= self.len && from.end - from.start <= self.len - to
     {
         let p = slice_ptr(self)
-        p.add(to).move_from(p.add(from), count)
+        p.add(to).move_from(p.add(from.start), from.end - from.start)
     }
     @checked
     pub fn rotate_right(mut self, count: usize)
@@ -572,9 +572,9 @@ test "words at the end of bytes" {
 
 test "moving inside a slice" {
     var xs = [1, 2, 3, 4, 5u8]
-    xs.copy_within(0, 3, 1)
+    xs.copy_within(0..3, 1)
     expect xs == [1, 1, 2, 3, 5]
-    xs.copy_within(1, 4, 0)
+    xs.copy_within(1..5, 0)
     expect xs == [1, 2, 3, 5, 5]
     xs.rotate_right(1)
     expect xs == [5, 1, 2, 3, 5]

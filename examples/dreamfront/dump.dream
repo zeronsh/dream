@@ -673,7 +673,7 @@ impl Tree {
                 self.specs(specs)
                 self.expr(body)
             }
-            Closure { params, body, .. } => {
+            Closure { params, returned, body, .. } => {
                 for p in self.ast.closure_params.of(params) {
                     self.open("param {mode_text(p.mode)}")
                     self.pattern(p.pattern)
@@ -681,6 +681,7 @@ impl Tree {
                     self.origins(p.origins)
                     self.close()
                 }
+                self.optional_type("ret", returned)
                 self.expr(body)
             }
             MacroCall { path, tokens } => self.macro_call(path, tokens)

@@ -226,8 +226,9 @@ impl<'a> Fcx<'a> {
             (By::Value, ast::Mode::Mut) if given.is_some() => LocalKind::MutBorrow,
             (By::Value, _) if given.is_some() => LocalKind::Borrow,
             (By::Value | By::Each(0), _) | (By::Borrow | By::Each(_), ast::Mode::Move) => LocalKind::Var,
-            (By::Borrow | By::Each(_), ast::Mode::Mut) => {
-                self.diags.push(Diag::error("E0205", name.span, "this value is only borrowed, it cannot be changed here").note("use `match mut value { .. }`, or `for mut x in mut value` for a loop, to change what is matched"));
+            (By::Borrow, ast::Mode::Mut) => LocalKind::MutBorrow,
+            (By::Each(_), ast::Mode::Mut) => {
+                self.diags.push(Diag::error("E0205", name.span, "this value is only borrowed, it cannot be changed here").note("match one place at a time to change it: `if place is Some(mut x) { .. }`, `match mut place { .. }`"));
                 LocalKind::MutBorrow
             }
             (By::Borrow | By::Each(_), ast::Mode::Read) => LocalKind::Borrow,

@@ -325,7 +325,7 @@ pub enum ExprKind {
     ToResult(ExprId),
     Catch { value: ExprId, arms: List<Arm> },
     Else { value: ExprId, block: ExprId },
-    Closure { params: List<ClosureParam>, body: ExprId, owned: bool, trailing: bool },
+    Closure { params: List<ClosureParam>, ret: TyId, body: ExprId, owned: bool, trailing: bool },
     Comptime(ExprId),
     Quote(TokenRange),
     MacroCall { path: Path, tokens: TokenRange },

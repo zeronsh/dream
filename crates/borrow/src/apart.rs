@@ -1,4 +1,4 @@
-use crate::check::Checker;
+use crate::check::{Checker, Place};
 use dream_thir::*;
 
 const MOST_STEPS: u32 = 2000;
@@ -11,6 +11,27 @@ pub enum Fact {
 }
 
 type Term = (LocalId, i128);
+
+#[derive(Clone, Copy)]
+pub enum PlaceStep {
+    Field(u32),
+    Index(ExprId),
+    Slice { lo: ExprId, hi: ExprId, inclusive: bool },
+}
+
+#[derive(Clone, Copy)]
+pub struct Named {
+    pub token: u32,
+    pub place: ExprId,
+    pub whole: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Touched {
+    Unknown,
+    Place(ExprId),
+    WhereElementsAre(ExprId),
+}
 
 impl Checker<'_> {
     pub fn learn(&mut self, cond: ExprId, holds: bool) {
@@ -70,6 +91,86 @@ impl Checker<'_> {
                     }
                 }
             })
+    }
+    pub fn steps_to(&self, e: ExprId) -> Option<(LocalId, Vec<PlaceStep>)> {
+        let (mut e, mut steps) = (e, vec![]);
+        loop {
+            e = match self.b.exprs[e].kind {
+                ExprKind::Local(l) => {
+                    steps.reverse();
+                    return Some((l, steps));
+                }
+                ExprKind::Field(x, i) if !self.field_is_mut_ref(x, i) => {
+                    steps.push(PlaceStep::Field(i));
+                    x
+                }
+                ExprKind::Index(x, i) => {
+                    steps.push(PlaceStep::Index(i));
+                    x
+                }
+                ExprKind::Slice { base, lo, hi, inclusive } => {
+                    steps.push(PlaceStep::Slice { lo, hi, inclusive });
+                    base
+                }
+                ExprKind::Coerce(c, x) if self.reborrows(c, e, x) => x,
+                _ => return None,
+            }
+        }
+    }
+    pub fn is_a_part(&self, mut e: ExprId) -> bool {
+        while let ExprKind::Field(x, _) = self.b.exprs[e].kind {
+            e = x;
+        }
+        matches!(self.b.exprs[e].kind, ExprKind::Index(..) | ExprKind::Slice { .. })
+    }
+    pub fn never_meet(&self, held: &[PlaceStep], touched: &[PlaceStep], only_where_elements_are: bool) -> bool {
+        use PlaceStep::*;
+        for (a, b) in held.iter().zip(touched) {
+            match (*a, *b) {
+                (Field(i), Field(j)) if i == j => {}
+                (Field(_), Field(_)) => return true,
+                (Index(i), Index(j)) if self.apart(i, j) => return true,
+                (Index(_), Index(_)) => {}
+                (Slice { lo, hi, inclusive }, Slice { lo: from, hi: to, inclusive: whole }) => return self.ends_before(hi, inclusive, from) || self.ends_before(to, whole, lo),
+                (Index(i), Slice { lo, hi, inclusive }) | (Slice { lo, hi, inclusive }, Index(i)) => return lo.is_some() && self.less(i, lo, true) || self.ends_before(hi, inclusive, i),
+                _ => return false,
+            }
+        }
+        only_where_elements_are && matches!(held.get(touched.len()), Some(Index(_) | Slice { .. }))
+    }
+    fn ends_before(&self, hi: ExprId, inclusive: bool, next: ExprId) -> bool {
+        hi.is_some() && next.is_some() && self.less(hi, next, inclusive)
+    }
+    pub fn name_of_a_place(&mut self, l: LocalId, pl: &Place) {
+        let rooted = pl.expr.is_some() && !self.joining && self.steps_to(pl.expr).is_some_and(|(root, _)| root.0 == pl.root);
+        if rooted {
+            let token = self.s.tokens.id(self.loan(pl, true));
+            self.named.insert(l.0, Named { token, place: pl.expr, whole: false });
+        } else {
+            self.named.remove(&l.0);
+        }
+    }
+    pub fn untouched(&self, mut name: Named, mut steps: Vec<PlaceStep>, touched: Touched, root: u32) -> Option<u32> {
+        let (Touched::Place(e) | Touched::WhereElementsAre(e)) = touched else { return None };
+        let (at, touching) = self.steps_to(e).filter(|(at, _)| at.0 == root)?;
+        loop {
+            let (next, before) = self.steps_to(name.place)?;
+            if !name.whole {
+                steps.clear();
+            }
+            steps.splice(0..0, before);
+            if next == at {
+                return self.never_meet(&steps, &touching, matches!(touched, Touched::WhereElementsAre(_))).then_some(name.token);
+            }
+            name = *self.named.get(&next.0)?;
+        }
+    }
+    pub fn untouched_operand(&self, place: &Place, touched: Touched, root: u32) -> Option<u32> {
+        let (l, steps) = if touched != Touched::Unknown && place.expr.is_some() && place.root != root { self.steps_to(place.expr)? } else { return None };
+        if l.0 != place.root {
+            return None;
+        }
+        self.untouched(*self.named.get(&l.0)?, steps, touched, root)
     }
     fn known_to_differ(&self, a: ExprId, b: ExprId) -> bool {
         let (Some(a), Some(b)) = (self.linear_term(a), self.linear_term(b)) else { return false };

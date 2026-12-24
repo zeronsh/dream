@@ -472,8 +472,9 @@ impl Parser {
             self.eat(PipePipe)
         }
         let params = self.ast.closure_params.add(params)
-        let body = if self.at(LBrace) { self.block()? } else { self.expr()? }
-        self.add_expr(Closure { params, body, owned, trailing }, start)
+        let returned = if !trailing && self.eat(Arrow) { self.type_node()? } else { TypeId.none() }
+        let body = if self.at(LBrace) || returned.is_some() { self.block()? } else { self.expr()? }
+        self.add_expr(Closure { params, returned, body, owned, trailing }, start)
     }
 
     pub fn macro_ahead(self) -> bool {

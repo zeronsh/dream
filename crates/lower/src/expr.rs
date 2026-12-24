@@ -1362,9 +1362,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 self.with_scratch(init, |s| {
                     let l = s.lay_of(init);
+                    let named = |s: &mut Self| if mode == Mode::Mut { s.operand(init).0 } else { s.eval(init, None) };
                     if els.is_none() {
                         let loose = s.loose.len();
-                        let p = s.eval(init, None);
+                        let p = named(s);
                         let adopts = s.adopts(init, mode, p) || s.lies_still(pat, init, l);
                         if !s.b.dead() {
                             let ours = adopts && s.is_left_to_us(init, l, loose);
@@ -1378,7 +1379,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         return s.let_iter_seq(pat, init, els);
                     }
                     let loose = s.loose.len();
-                    let p = s.eval(init, None);
+                    let p = named(s);
                     let adopts = s.adopts(init, mode, p);
                     let ours = adopts && s.is_left_to_us(init, l, loose);
                     let (yes, no) = (s.b.join(0), s.b.join(0));

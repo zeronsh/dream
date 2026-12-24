@@ -547,7 +547,7 @@ impl ShlAssign<u32> for Natural {
         if words > 0 {
             let n = self.far.len
             self.far.resize(n + words, 0)
-            self.far.copy_within(0, n, words)
+            self.far.copy_within(0..n, words)
             self.far[..words].fill(0)
         }
         self.settle()
@@ -564,7 +564,7 @@ impl ShrAssign<u32> for Natural {
         let n = self.far.len
         if words >= n { return self.set(0) }
         if words > 0 {
-            self.far.copy_within(words, n - words, 0)
+            self.far.copy_within(words..n, 0)
             self.far.truncate(n - words)
         }
         if by > 0 { limbs.shift_down_here(mut self.far, by) }

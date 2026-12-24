@@ -1,0 +1,9 @@
+struct T { v: Vec<i64> }
+fn f(mut t: T, i: usize) {
+    let a = &mut t.v[i]
+    let mut b = t.v[i]
+    *a += 1
+    var c = mut t.v[i]
+    ghost let d = mut t.v[i]
+}
+fn main() {}

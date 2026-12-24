@@ -53,7 +53,7 @@ impl Shelf {
         let gone = self.places[which] else { return }
         let (size, end) = (gone.size(), gone.from +| gone.size())
         if end > self.used || size > self.used { return }
-        self.bytes[..self.used].copy_within(end, self.used - end, gone.from)
+        self.bytes[..self.used].copy_within(end..self.used, gone.from)
         self.bytes[self.used - size..self.used].fill(0)
         self.used -= size
         for i in which + 1..self.count {

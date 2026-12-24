@@ -1,0 +1,16 @@
+fn twice(f: fn(i64) -> i64, x: i64) -> i64 { f(f(x)) }
+
+fn main()
+    needs Out
+{
+    let half = |x: i64| -> f64 { x as f64 / 2.0 }
+    let small = |x: i64| -> Option<i64> {
+        if x > 3 { return None }
+        Some(x)
+    }
+    let none = || -> [u8; 2] { [0; 2] }
+    let n = 10
+    let more = |x| -> i64 { x + n }
+    Out.println("{half(5)} {small(3) is Some(_)} {small(4) is None} {none().len}")
+    Out.println("{more(1)} {twice(|x| -> i64 { x * 3 }, 2)} {twice(more, 0)}")
+}

@@ -1,0 +1,29 @@
+error[E0010]: in a condition `{` begins the block, so a literal of a struct stands in parentheses there
+ --> tests/fail/literal_in_a_condition.dream:6:13
+  |
+6 |     if p == Part {} { return 1 }
+  |             ^^^^^^^
+  = try: if p == (Part {}) { return 1 }
+
+error[E0010]: in a condition `{` begins the block, so a literal of a struct stands in parentheses there
+ --> tests/fail/literal_in_a_condition.dream:7:16
+  |
+7 |     while p == Part { a: 1 } { return 2 }
+  |                ^^^^^^^^^^^^^
+  = try: while p == (Part { a: 1 }) { return 2 }
+
+error[E0010]: in a condition `{` begins the block, so a literal of a struct stands in parentheses there
+ --> tests/fail/literal_in_a_condition.dream:8:13
+  |
+8 |     if p == Part {} && k is Empty { return 3 }
+  |             ^^^^^^^
+  = try: if p == (Part {}) && k is Empty { return 3 }
+
+error[E0010]: in a condition `{` begins the block, so a literal of a struct stands in parentheses there
+  --> tests/fail/literal_in_a_condition.dream:10:16
+   |
+10 |     match p == Part { a: 2 } { true => 4, false => 5 }
+   |                ^^^^^^^^^^^^^
+   = try: match p == (Part { a: 2 }) { true => 4, false => 5 }
+
+4 errors; `dream explain E0010` tells more

@@ -124,7 +124,7 @@ impl<'a> Fcx<'a> {
                 r
             }
             E::Field(b, name) => self.field_expr(e, b, name, want),
-            E::Index(b, i) => self.index(b, i, span),
+            E::Index(b, i) => self.index(b, i, want, span),
             E::Call { callee, args } => self.call_expr(e, callee, args, want),
             E::Method { recv, name, targs, args } => self.method_call(e, recv, name, targs, args, want),
             E::Range { lo, hi, inclusive } => self.range(lo, hi, inclusive, want, span),
@@ -419,7 +419,7 @@ impl<'a> Fcx<'a> {
                 }
                 v = self.opened(v, mode);
                 let t = self.shallow_ty(v);
-                let by = self.scrutinee(v, mode);
+                let by = if changes && self.is_place(v) { pat::By::Borrow } else { self.scrutinee(v, mode) };
                 let p = self.pattern(p, t, by);
                 if moved {
                     let span = self.body.exprs[v].span;
@@ -631,7 +631,8 @@ impl<'a> Fcx<'a> {
                 return self.error(span);
             }
         }
-        if scalar_a && scalar_b {
+        let (ta, tb) = (self.s.infer.shallow(ta), self.s.infer.shallow(tb));
+        if self.is_scalar(ta) && self.is_scalar(tb) {
             if !self.s.infer.unify(ta, tb) {
                 return self.bad_operands(op, a, b, span);
             }
@@ -1034,8 +1035,27 @@ impl<'a> Fcx<'a> {
         self.push(ExprKind::Cast(v), to, span)
     }
 
-    fn index(&mut self, b: ast::ExprId, i: ast::ExprId, span: Span) -> ExprId {
-        let mut base = self.expr(b, NO);
+    fn chosen(&self, list: ast::ExprId, want: Ty) -> Ty {
+        match self.ast.exprs[list].kind {
+            E::Paren(x) => self.chosen(x, want),
+            E::Array(es) if !matches!(self.hint_kind(want), None | Some(TyKind::Slice(_))) && !self.s.infer.is_open(want) && crate::resolve::is_copy(&self.cx.p, self.s.infer.shallow(want)) => Ty::array(want, es.len() as u64),
+            _ => NO,
+        }
+    }
+    fn position(&mut self, e: ast::ExprId) -> ExprId {
+        if e.is_none() {
+            return ExprId::NONE;
+        }
+        let v = self.expr(e, Ty::USIZE);
+        if matches!(self.shallow_ty(v).kind(), TyKind::Int(i) if !i.signed()) { v } else { self.coerce(v, Ty::USIZE) }
+    }
+    fn index(&mut self, b: ast::ExprId, i: ast::ExprId, want: Ty, span: Span) -> ExprId {
+        let mut whole = i;
+        while let E::Paren(x) = self.ast.exprs[whole].kind {
+            whole = x;
+        }
+        let wanted = if let E::Range { .. } = self.ast.exprs[whole].kind { NO } else { self.chosen(b, want) };
+        let mut base = self.expr(b, wanted);
         let mut t = self.shallow_ty(base);
         if matches!(t.kind(), TyKind::Infer(_)) {
             self.settle();
@@ -1066,13 +1086,9 @@ impl<'a> Fcx<'a> {
             _ => return self.index_call(base, t, i, span),
         };
         let ispan = self.ast.exprs[i].span;
-        let mut whole = i;
-        while let E::Paren(x) = self.ast.exprs[whole].kind {
-            whole = x;
-        }
         let view = if t == Ty::STR { Ty::STR } else { Ty::slice(el) };
         if let E::Range { lo, hi, inclusive } = self.ast.exprs[whole].kind {
-            let (lo, hi, _) = self.range_ends(lo, hi, Ty::USIZE, ispan);
+            let (lo, hi) = (self.position(lo), self.position(hi));
             return self.push(ExprKind::Slice { base, lo, hi, inclusive }, view, span);
         }
         if let E::Unary(ast::UnOp::Neg, x) = self.ast.exprs[whole].kind
@@ -1091,8 +1107,9 @@ impl<'a> Fcx<'a> {
                 return self.push(ExprKind::Error, view, span);
             }
             let TyKind::Adt(_, ends) = ti.kind() else { unreachable!() };
-            if !self.s.infer.unify(ends[0], Ty::USIZE) {
-                self.diags.push(Diag::error("E0200", ispan, format!("the ends of a slice must be `usize`, found `{}`", self.show(ti))));
+            let of = self.s.infer.shallow(ends[0]);
+            if !matches!(of.kind(), TyKind::Int(i) if !i.signed()) && !self.s.infer.unify(of, Ty::USIZE) {
+                self.diags.push(Diag::error("E0200", ispan, format!("the ends of a slice must be unsigned, such as `usize`, found `{}`", self.show(ti))));
                 return self.push(ExprKind::Error, view, span);
             }
             let kind = self.body.exprs[ix].kind;
@@ -1105,24 +1122,26 @@ impl<'a> Fcx<'a> {
                 (Some(0), Some(1))
             };
             let inclusive = self.is_lang(ti, l.range_inclusive);
+            let of = self.s.infer.shallow(of);
             let mut part = |i: Option<u32>| match i {
                 Some(i) => {
                     let r = self.push(kind, ti, ispan);
-                    self.push(ExprKind::Field(r, i), Ty::USIZE, ispan)
+                    self.push(ExprKind::Field(r, i), of, ispan)
                 }
                 None => ExprId::NONE,
             };
             let (lo, hi) = (part(start), part(end));
             return self.push(ExprKind::Slice { base, lo, hi, inclusive }, view, span);
         }
-        if ti.is_int() && ti != Ty::USIZE {
-            self.diags.push(Diag::error("E0200", ispan, format!("an index must be `usize`, found `{}`", self.show(ti))).note("convert it with `as usize`"));
+        let unsigned = matches!(ti.kind(), TyKind::Int(i) if !i.signed());
+        if ti.is_int() && !unsigned {
+            self.diags.push(Diag::error("E0200", ispan, format!("an index must be unsigned, such as `usize`, found `{}`", self.show(ti))).note("convert it with `as usize`"));
             let d = self.diags.pop().unwrap();
             let d = self.with_cast(d, ispan, Ty::USIZE);
             self.diags.push(d);
             return self.push(ExprKind::Error, el, span);
         }
-        let ix = self.coerce(ix, Ty::USIZE);
+        let ix = if unsigned { ix } else { self.coerce(ix, Ty::USIZE) };
         match shared {
             Some(place) => {
                 let element = self.push(ExprKind::Index(place, ix), el, span);

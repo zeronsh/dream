@@ -41,9 +41,7 @@ impl<'a> Fcx<'a> {
         let lends = std::mem::take(&mut self.lends);
         let mut out = vec![];
         let mut diverges = false;
-        let named = stmts.iter().position(|s| matches!(s.kind, S::Let { place: true, ghost: false, .. }));
-        let (first, rest) = stmts.split_at(named.unwrap_or(stmts.len()));
-        for s in first {
+        for s in stmts {
             let (from, text) = (out.len(), (self.open_text.len(), self.yields));
             self.stmt(s, &mut out);
             self.end_text(text);
@@ -51,11 +49,7 @@ impl<'a> Fcx<'a> {
         }
         let mut t = NO;
         let mut end = ExprId::NONE;
-        if let [named, rest @ ..] = rest {
-            self.lends = lends;
-            end = self.with_place(named, rest, tail, want, exact, span);
-            t = self.shallow_ty(end);
-        } else if tail.is_some() {
+        if tail.is_some() {
             let text = (self.open_text.len(), self.yields);
             if want != NO && self.s.infer.shallow(want) == Ty::UNIT {
                 end = self.discard(tail);
@@ -82,36 +76,30 @@ impl<'a> Fcx<'a> {
         let stmts = self.body.stmts.extend(out);
         self.push(ExprKind::Block { stmts, tail: end }, ty, span)
     }
-    fn with_place(&mut self, s: &ast::Stmt, rest: &[ast::Stmt], tail: ast::ExprId, want: Ty, exact: bool, span: Span) -> ExprId {
-        let S::Let { pat, ty, init, els, .. } = s.kind else { unreachable!() };
-        let lends = std::mem::take(&mut self.lends);
-        let declared = if ty.is_some() { self.lower_ty(ty) } else { NO };
-        let v = self.expr(init, NO);
+    fn place_to_name(&mut self, init: ast::ExprId, want: Ty) -> ExprId {
+        let v = self.expr(init, want);
         self.settle();
         let v = self.to_change(v);
-        let v = if declared == NO { v } else { self.coerce(v, declared) };
-        let t = self.shallow_ty(v);
-        let v = if t == Ty::ERROR || self.names_a_place(v) {
-            v
-        } else if let TyKind::MutRef(x) = t.kind() {
-            self.push(ExprKind::Coerce(Coercion::Through, v), x, self.span_of(v))
-        } else {
-            self.diags.push(Diag::error("E0208", self.span_of(v), "after `mut` stands a place: a variable, a field, an element, or a call that gives a place back (`-> mut T`)").note("a value that is made here is named by `let name = ..`, or `var name = ..` when it changes"));
-            self.error(self.span_of(v))
+        let v = match want {
+            NO => v,
+            _ if matches!(want.kind(), TyKind::MutRef(_)) => self.coerce(v, want),
+            _ => {
+                let v = self.lent_place(v);
+                self.lend_mut(v, want, false)
+            }
         };
-        let t = self.shallow_ty(v);
-        if els.is_some() {
-            self.diags.push(Diag::error("E0208", self.ast.exprs[els].span, "a place that is named has no `else`: take it apart with `match mut ..`"));
+        let v = self.lent_place(v);
+        if self.shallow_ty(v) == Ty::ERROR || self.names_a_place(v) {
+            return v;
         }
-        let mark = self.undo.len();
-        let p = self.let_pattern(pat, t, pat::By::Mut, true);
-        self.coverage.push(Coverage { kind: CoverKind::Irrefutable(p, "`let` without `else`"), span: self.ast.pats[pat].span, ty: t });
-        self.lends = lends;
-        let body = self.steps(rest, tail, want, exact, span);
-        self.unbind(mark);
-        let ty = self.shallow_ty(body);
-        let arms = self.body.arms.extend([Arm { pat: p, guard: ExprId::NONE, body }]);
-        self.push(ExprKind::Match { scrut: v, mode: Mode::Mut, arms }, ty, s.span)
+        self.diags.push(Diag::error("E0208", self.span_of(v), "after `mut` stands a place: a variable, a field, an element, or a call that gives a place back (`-> mut T`)").note("a value that is made here is named by `let name = ..`, or `var name = ..` when it changes"));
+        self.error(self.span_of(v))
+    }
+    fn lent_place(&mut self, v: ExprId) -> ExprId {
+        match self.shallow_ty(v).kind() {
+            TyKind::MutRef(x) if !self.names_a_place(v) || matches!(self.body.exprs[v].kind, ExprKind::Intrinsic { .. }) => self.push(ExprKind::Coerce(Coercion::Through, v), x, self.span_of(v)),
+            _ => v,
+        }
     }
     fn copied_from_a_given_place(&mut self, pat: ast::PatId, init: ExprId, before: Span) -> ExprId {
         let ast::PatKind::Bind { name, sub: ast::PatId::NONE, .. } = self.ast.pats[pat].kind else { return init };
@@ -162,7 +150,7 @@ impl<'a> Fcx<'a> {
                 let p = self.let_pattern(pat, t, pat::By::Value, mutable);
                 StmtKind::Let { pat: p, init, els: ExprId::NONE, mode: Mode::Move }
             }
-            S::Let { pat, mutable, ty, init, els, ghost: false, .. } => {
+            S::Let { pat, mutable, ty, init, els, ghost: false, place } => {
                 let want = if ty.is_some() { self.lower_ty(ty) } else { NO };
                 if init.is_none() {
                     let t = if want == NO { self.s.infer.fresh(Kind::Any, self.ast.pats[pat].span) } else { want };
@@ -173,7 +161,9 @@ impl<'a> Fcx<'a> {
                 let init = if els.is_some() { self.without_conditions(pat, init) } else { init };
                 let at = init;
                 let mut els = els;
-                let init = if els.is_some() && want == NO && matches!(self.ast.pats[pat].kind, ast::PatKind::Tuple(_)) {
+                let init = if place {
+                    self.place_to_name(init, want)
+                } else if els.is_some() && want == NO && matches!(self.ast.pats[pat].kind, ast::PatKind::Tuple(_)) {
                     let v = self.fallible(init, NO);
                     self.settle();
                     let t = self.shallow_ty(v);
@@ -189,11 +179,11 @@ impl<'a> Fcx<'a> {
                 };
                 let init = if mutable && (want == NO || matches!(want.kind(), TyKind::MutRef(_))) { self.copied_from_a_given_place(pat, init, Span::new(span.lo, self.ast.exprs[at].span.lo)) } else { init };
                 let borrows = !mutable && self.is_place(init) && !matches!(self.ast.exprs[at].kind, E::Move(_));
-                let by = if borrows { pat::By::Borrow } else { pat::By::Value };
+                let by = if place { pat::By::Mut } else if borrows { pat::By::Borrow } else { pat::By::Value };
                 if !borrows {
                     self.hand_over(at, init);
                 }
-                let t = if want == NO { self.shallow_ty(init) } else { want };
+                let t = if want == NO || place { self.shallow_ty(init) } else { want };
                 let els = if els.is_some() {
                     let b = self.expr(els, NO);
                     let tb = self.shallow_ty(b);
@@ -215,7 +205,14 @@ impl<'a> Fcx<'a> {
                 {
                     self.looked_at.push(local);
                 }
-                StmtKind::Let { pat: p, init, els, mode: if borrows { Mode::Read } else { Mode::Move } }
+                let mode = if place || borrows && self.body.lends(p) {
+                    Mode::Mut
+                } else if borrows {
+                    Mode::Read
+                } else {
+                    Mode::Move
+                };
+                StmtKind::Let { pat: p, init, els, mode }
             }
             S::Provide { service, value } => {
                 let Some(k) = self.provide(service, value) else { return };
@@ -411,7 +408,7 @@ impl<'a> Fcx<'a> {
             ty = Ty::NEVER;
         }
         self.coverage.push(Coverage { kind: CoverKind::Arms(arms), span: self.span_of(v), ty: t });
-        let steps = mode == Mode::Read && self.is_place(v) && self.body.arms[arms].iter().any(|a| self.body.steps(a.pat));
+        let steps = mode == Mode::Read && self.is_place(v) && self.body.arms[arms].iter().any(|a| self.body.steps(a.pat) || self.body.lends(a.pat));
         self.push(ExprKind::Match { scrut: v, mode: if steps { Mode::Mut } else { mode }, arms }, ty, span)
     }
     pub fn arms(&mut self, arms: List<ast::Arm>, t: Ty, by: pat::By, want: Ty, first: Option<ExprId>, lends: bool) -> (List<Arm>, Ty) {
@@ -698,7 +695,11 @@ impl<'a> Fcx<'a> {
             self.require(item, TraitRef { def: self.cx.lang.int, args: &[] }, ispan);
         }
         let mark = self.undo.len();
+        let known = self.diags.len();
         let p = self.pattern(pat, item, by);
+        if by == pat::By::Borrow && known == self.diags.len() && self.body.lends(p) {
+            self.diags.push(Diag::error("E0205", ispan, "changing the elements needs exclusive access: write `mut` before the collection").insert_before(ispan, "mut "));
+        }
         self.coverage.push(Coverage { kind: CoverKind::Irrefutable(p, "a `for` loop"), span: self.ast.pats[pat].span, ty: item });
         let id = self.begin_loop(label, Ty::UNIT, false);
         let (invariants, _) = self.loop_specs(specs);

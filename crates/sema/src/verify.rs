@@ -108,6 +108,13 @@ impl Verifier<'_> {
         let (have, want) = (self.norm(have), self.norm(want));
         have == want || have == Ty::NEVER || self.peel(have) == self.peel(want)
     }
+    fn position(&mut self, e: ExprId, what: &str) {
+        let x = self.b.exprs[e];
+        if !self.fits(x.ty, Ty::USIZE) && !matches!(self.norm(x.ty).kind(), TyKind::Int(i) if !i.signed()) {
+            let t = self.show(x.ty);
+            self.bad(x.span, format!("{what} should be an unsigned integer, but is `{t}`"));
+        }
+    }
     fn same(&mut self, e: ExprId, want: Ty, what: &str) {
         let x = self.b.exprs[e];
         if !self.fits(x.ty, want) {
@@ -356,7 +363,7 @@ impl Verifier<'_> {
             ExprKind::Index(b, i) => {
                 self.expr(b);
                 self.expr(i);
-                self.same(i, Ty::USIZE, "an index");
+                self.position(i, "an index");
                 match self.peel(ty(b)).kind() {
                     TyKind::Slice(s) | TyKind::Array(s, _) => self.exact(t, s, x.span, "an element"),
                     TyKind::Str => self.exact(t, Ty::U8, x.span, "a byte"),
@@ -365,8 +372,10 @@ impl Verifier<'_> {
             }
             ExprKind::Slice { base, lo, hi, .. } => {
                 self.expr(base);
-                self.opt(lo);
-                self.opt(hi);
+                for end in [lo, hi].into_iter().filter(|e| e.is_some()) {
+                    self.expr(end);
+                    self.position(end, "the end of a slice");
+                }
                 match self.peel(ty(base)).kind() {
                     TyKind::Slice(s) | TyKind::Array(s, _) => self.exact(t, Ty::slice(s), x.span, "a slice"),
                     TyKind::Str => self.exact(t, Ty::STR, x.span, "a slice of a `str`"),

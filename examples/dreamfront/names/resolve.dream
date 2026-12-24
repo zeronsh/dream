@@ -699,13 +699,14 @@ impl Resolver {
                 self.expr(value)
                 self.expr(block)
             }
-            Closure { params, body, .. } => {
+            Closure { params, returned, body, .. } => {
                 for p in self.tree.closure_params.of(params) {
                     self.type_node(p.declared)
                     self.bound_from = Some(mark)
                     self.pattern_part(p.pattern)
                     self.bound_from = None
                 }
+                self.type_node(returned)
                 self.expr(body)
                 self.locals.truncate(mark)
             }

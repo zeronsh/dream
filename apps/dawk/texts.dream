@@ -168,7 +168,7 @@ impl Texts {
         let wanted = len + from.len
         let grown = self.room(if len > 64 { wanted + wanted / 2 } else { wanted })
         let to = grown as usize * UNIT
-        self.bytes.copy_within(at + HEADER, len, to + HEADER)
+        self.bytes.copy_within(at + HEADER..at + HEADER + len, to + HEADER)
         self.bytes[to + HEADER + len..to + HEADER + wanted].copy_from(from)
         write(mut self.bytes, to + 4, wanted as u32)
         self.drop(text)

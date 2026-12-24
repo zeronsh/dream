@@ -1,0 +1,13 @@
+struct Part { a: i64 }
+
+enum Kind { Empty, Full }
+
+fn one(p: Part, k: Kind) -> i64 {
+    if p == Part {} { return 1 }
+    while p == Part { a: 1 } { return 2 }
+    if p == Part {} && k is Empty { return 3 }
+    if k is Empty {}
+    match p == Part { a: 2 } { true => 4, false => 5 }
+}
+
+fn main() {}

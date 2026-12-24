@@ -1,0 +1,78 @@
+struct Body { x: i64, v: i64, near: [i64; 4] }
+struct World { bodies: Vec<Body>, turns: i64 }
+
+fn pull(mut bodies: [Body]) {
+    let n = bodies.len
+    for i in 0..n {
+        let a = mut bodies[i]
+        for j in i + 1..n {
+            let b = mut bodies[j]
+            let d = b.x - a.x
+            a.v += d
+            b.v -= d
+        }
+    }
+}
+
+fn both(mut world: World, i: usize, j: usize) -> bool {
+    if i == j { return false }
+    let a = mut world.bodies[i]
+    let b = mut world.bodies[j]
+    world.turns += 1
+    a.x += b.x
+    b.x += a.x
+    a.near[1] = world.bodies[j].x
+    let b = mut world.bodies[j]
+    b.near[2] = a.x
+    let near = mut a.near
+    near[0] = world.bodies[j].near[2]
+    near[3] = world.bodies[j].x
+    true
+}
+
+fn halves(mut v: [i64], m: usize) {
+    let low = mut v[..m]
+    let high = mut v[m..]
+    low[0] = high[0]
+    high[0] += 1
+    let first = mut low[0]
+    let last = mut high[high.len - 1]
+    first += last
+    last = first
+}
+
+fn fixed() -> i64 {
+    var v = [1, 2, 3]
+    let a = mut v[0]
+    let b = mut v[2]
+    v[1] = 10
+    a += v[1]
+    b += a
+    v[0] + v[1] + v[2]
+}
+
+fn after(mut v: Vec<i64>)
+    needs Alloc
+{
+    let a = mut v[0]
+    a += 1
+    v.push(a)
+    let a = mut v[0]
+    a += 1
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let one = |x: i64| Body { x, v: 0, near: [0; 4] }
+    var w = World { bodies: [one(1), one(10), one(100)], turns: 0 }
+    pull(mut w.bodies)
+    for b in w.bodies { Out.println("{b.x} {b.v}") }
+    Out.println("{both(mut w, 0, 2)} {both(mut w, 1, 1)} {w.turns}")
+    for b in w.bodies { Out.println("{b.x} {b.v} {b.near[0]} {b.near[1]} {b.near[2]} {b.near[3]}") }
+    var v: Vec<i64> = [1, 2, 3, 4, 5]
+    halves(mut v, 2)
+    after(mut v)
+    for x in v { Out.print("{x} ") }
+    Out.println("{fixed()}")
+}

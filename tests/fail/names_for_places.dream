@@ -1,0 +1,127 @@
+struct Leaf { n: i64, more: Vec<i64> }
+struct Tree { leaves: Vec<Leaf>, one: Leaf, maybe: Option<Leaf> }
+
+fn may_be_same(mut t: Tree, i: usize, j: usize) {
+    let a = mut t.leaves[i]
+    let b = mut t.leaves[j]
+    a.n = b.n
+}
+fn read_same(mut t: Tree, i: usize) -> i64 {
+    let a = mut t.leaves[i]
+    let old = t.leaves[i].n
+    a.n = 1
+    old
+}
+fn grown(mut t: Tree, i: usize) needs Alloc {
+    let a = mut t.leaves[i]
+    t.leaves.push(Leaf { n: 0, more: [] })
+    a.n = 1
+}
+fn replaced(mut t: Tree, i: usize, j: usize) {
+    if i != j {
+        let a = mut t.leaves[i]
+        t.leaves = []
+        a.n = 1
+    }
+}
+fn changed_index(mut t: Tree, i: usize, k: usize) {
+    var j = k
+    if i != j {
+        j = i
+        let a = mut t.leaves[i]
+        let b = mut t.leaves[j]
+        a.n = b.n
+    }
+}
+fn whole(mut t: Tree, i: usize) {
+    let a = mut t.leaves[i]
+    let all = mut t.leaves
+    a.n = 1
+    all[0].n = 2
+}
+fn through_a_name(mut t: Tree, i: usize, j: usize) {
+    if i != j {
+        let leaves = mut t.leaves
+        let a = mut leaves[i]
+        let more = mut a.more
+        t.leaves[j].n = 1
+        leaves[i].n = 2
+        more[0] = 1
+    }
+}
+fn a_name_dies_with_its_base(mut t: Tree, i: usize, j: usize) {
+    if i != j {
+        let leaves = mut t.leaves
+        let a = mut leaves[i]
+        t.leaves[j].n = 1
+        a.n = 2
+        leaves[i].n = 2
+    }
+}
+fn view_through(mut t: Tree, i: usize) needs Out {
+    let a = mut t.leaves[i]
+    let more = a.more[..]
+    a.more = []
+    Out.println("{more.len}")
+}
+fn closure(mut t: Tree) {
+    let a = mut t.one
+    let f = || t.one.n
+    a.n = 1
+    f()
+}
+fn escaping(mut t: Tree) -> [i64] {
+    var keep: [i64] = []
+    {
+        var local = Leaf { n: 1, more: [] }
+        let a = mut local
+        keep = a.more[..]
+    }
+    keep
+}
+fn shown(t: Tree) {
+    let a = mut t.one
+    a.n = 1
+}
+fn fixed() {
+    let n = 1
+    let m = mut n
+    m = 2
+}
+fn made() {
+    let m = mut 1 + 2
+    let l = mut Leaf { n: 1, more: [] }
+}
+fn option(mut t: Tree) {
+    if t.maybe is Some(mut l) {
+        t.maybe = None
+        l.n = 1
+    }
+}
+fn turn(mut t: Tree) {
+    var last = 0usize
+    for i in 0..3 {
+        let a = mut t.leaves[last]
+        for j in i + 1..4 {
+            t.leaves[j].n += a.n
+        }
+        last = i
+    }
+}
+fn overlapping(mut v: [i64], m: usize, k: usize) {
+    let low = mut v[..m]
+    let high = mut v[k..]
+    low[0] = high[0]
+}
+fn overlapping_by_one(mut v: [i64], m: usize) {
+    let low = mut v[..=m]
+    let high = mut v[m..]
+    low[0] = high[0]
+}
+fn moved(move t: Tree) -> Tree {
+    let a = mut t.one
+    let u = t
+    a.n = 1
+    u
+}
+fn main() {}

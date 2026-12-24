@@ -327,6 +327,11 @@ pub enum PatKind {
 }
 
 impl Body {
+    pub fn lends(&self, p: PatId) -> bool {
+        let mut found = false;
+        crate::pat_nodes(self, p, &mut |q| found |= matches!(self.pats[q].kind, PatKind::Bind { local, .. } if self.locals[local].kind == LocalKind::MutBorrow));
+        found
+    }
     pub fn steps(&self, p: PatId) -> bool {
         match self.pats[p].kind {
             PatKind::IterSeq { .. } => true,

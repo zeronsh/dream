@@ -205,7 +205,7 @@ macro_rules! all_enums {
                 Int { value, suffix } Float { bits, single, suffix } Assign { op, place, value } Call { callee, args } Method { recv, name, targs, args } Range { lo, hi, inclusive }
                 Struct { path, fields, base } Block { stmts, tail } If { cond, then, els } Match { scrut, mode, arms } Loop { label, specs, body } While { label, cond, specs, body }
                 For { label, pat, iter, mode, specs, body } Break { label, value } Continue { label } Catch { value, arms } Else { value, block }
-                Closure { params, body, owned, trailing } MacroCall { path, tokens } Quant { forall, var, range, body }
+                Closure { params, ret, body, owned, trailing } MacroCall { path, tokens } Quant { forall, var, range, body }
             }
         }
     };

@@ -23,8 +23,9 @@ error[E0502]: `r` points into memory that no longer exists
 14 |         provide Alloc = Arena {}
    |                         -------- the memory belongs to this `provide` block
 15 |         let v = mut r.at(0)
-   |         ------------------- `the block's memory` ends with this block
-...
+16 |         v.push(1)
+   |         --------- `the block's memory` ends with this block
+17 |     }
 18 |     if r.all.len == 1 {
    |        ^^^^^^^^^
    = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
@@ -35,7 +36,8 @@ error[E0502]: `r` points into memory that no longer exists
 14 |         provide Alloc = Arena {}
    |                         -------- the memory belongs to this `provide` block
 15 |         let v = mut r.at(0)
-   |         ------------------- `the block's memory` ends with this block
+16 |         v.push(1)
+   |         --------- `the block's memory` ends with this block
 ...
 20 |         if r.first() is Some(mut v) { v.push(1) }
    |            ^
@@ -56,7 +58,8 @@ error[E0502]: `r` points into memory that no longer exists
 14 |         provide Alloc = Arena {}
    |                         -------- the memory belongs to this `provide` block
 15 |         let v = mut r.at(0)
-   |         ------------------- `the block's memory` ends with this block
+16 |         v.push(1)
+   |         --------- `the block's memory` ends with this block
 ...
 22 |     if r.all.len == 1 {
    |        ^^^^^^^^^
@@ -68,7 +71,8 @@ error[E0502]: `r` points into memory that no longer exists
 14 |         provide Alloc = Arena {}
    |                         -------- the memory belongs to this `provide` block
 15 |         let v = mut r.at(0)
-   |         ------------------- `the block's memory` ends with this block
+16 |         v.push(1)
+   |         --------- `the block's memory` ends with this block
 ...
 24 |         r.at(0) = [1, 2, 3]
    |         ^
@@ -80,7 +84,8 @@ error[E0502]: `r` points into memory that no longer exists
 14 |         provide Alloc = Arena {}
    |                         -------- the memory belongs to this `provide` block
 15 |         let v = mut r.at(0)
-   |         ------------------- `the block's memory` ends with this block
+16 |         v.push(1)
+   |         --------- `the block's memory` ends with this block
 ...
 26 |     if r.all.len == 1 {
    |        ^^^^^^^^^
@@ -92,7 +97,8 @@ error[E0502]: `r` points into memory that no longer exists
 14 |         provide Alloc = Arena {}
    |                         -------- the memory belongs to this `provide` block
 15 |         let v = mut r.at(0)
-   |         ------------------- `the block's memory` ends with this block
+16 |         v.push(1)
+   |         --------- `the block's memory` ends with this block
 ...
 28 |         let v = mut r.one
    |             ^
@@ -104,7 +110,8 @@ error[E0502]: `r` points into memory that no longer exists
 14 |         provide Alloc = Arena {}
    |                         -------- the memory belongs to this `provide` block
 15 |         let v = mut r.at(0)
-   |         ------------------- `the block's memory` ends with this block
+16 |         v.push(1)
+   |         --------- `the block's memory` ends with this block
 ...
 28 |         let v = mut r.one
    |                     ^^^^^
@@ -126,7 +133,8 @@ error[E0502]: `r` points into memory that no longer exists
 14 |         provide Alloc = Arena {}
    |                         -------- the memory belongs to this `provide` block
 15 |         let v = mut r.at(0)
-   |         ------------------- `the block's memory` ends with this block
+16 |         v.push(1)
+   |         --------- `the block's memory` ends with this block
 ...
 31 |     Out.println("{r.all[0].len}")
    |                   ^^^^^^^^^^^^

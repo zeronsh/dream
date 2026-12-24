@@ -1,0 +1,9 @@
+fn main()
+    needs Out
+{
+    let n = 10
+    let more = |x| { let y: i64 = x + n; y }
+    let less = |x| x - n
+    let k: i64 = less(1)
+    Out.println("{more(1)} {k}")
+}

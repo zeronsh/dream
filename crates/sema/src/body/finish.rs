@@ -56,6 +56,7 @@ impl<'a> Fcx<'a> {
                 ExprKind::For { iter, mode: Mode::Mut, .. } => changed.push(iter),
                 ExprKind::Match { scrut, mode: Mode::Mut, .. } | ExprKind::Is(scrut, Mode::Mut, _) | ExprKind::Coerce(Coercion::ToMut, scrut) => changed.push(scrut),
                 ExprKind::Is(place, _, p) if self.body.steps(p) && self.is_place(place) => changed.push(place),
+                ExprKind::Block { stmts, .. } => changed.extend(self.body.stmts[stmts].iter().filter_map(|s| if let StmtKind::Let { init, mode: Mode::Mut, .. } = s.kind { Some(init) } else { None })),
                 _ => {}
             }
         }

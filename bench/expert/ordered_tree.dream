@@ -54,9 +54,9 @@ impl Tree {
         for i in HALF..MOST { self.nodes[n as usize].keys[i] = UNUSED }
         let count = self.nodes[p as usize].count as usize
         let pk = self.nodes[p as usize].kids as usize
-        self.nodes[p as usize].keys.copy_within(at, count - at, at + 1)
-        self.nodes[p as usize].values.copy_within(at, count - at, at + 1)
-        self.kids[pk].copy_within(at + 1, count - at, at + 2)
+        self.nodes[p as usize].keys.copy_within(at..count, at + 1)
+        self.nodes[p as usize].values.copy_within(at..count, at + 1)
+        self.kids[pk].copy_within(at + 1..count + 1, at + 2)
         self.nodes[p as usize].keys[at] = left.keys[HALF]
         self.nodes[p as usize].values[at] = left.values[HALF]
         self.kids[pk][at + 1] = r
@@ -81,8 +81,8 @@ impl Tree {
             }
             let k = self.nodes[n as usize].kids
             if k == LEAF {
-                self.nodes[n as usize].keys.copy_within(i, count - i, i + 1)
-                self.nodes[n as usize].values.copy_within(i, count - i, i + 1)
+                self.nodes[n as usize].keys.copy_within(i..count, i + 1)
+                self.nodes[n as usize].values.copy_within(i..count, i + 1)
                 self.nodes[n as usize].keys[i] = key
                 self.nodes[n as usize].values[i] = value
                 self.nodes[n as usize].count += 1

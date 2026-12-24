@@ -180,7 +180,7 @@ impl Collector {
         var to = base
         self.text.runs(|from, end| {
             let end = min(end, h.text.len)
-            if from != to { h.text.copy_within(from, end - from, to) }
+            if from != to { h.text.copy_within(from..end, to) }
             to += end - from
         })
         h.text.truncate(self.window_from)

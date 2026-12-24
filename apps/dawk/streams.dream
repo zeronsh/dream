@@ -127,7 +127,7 @@ impl Input {
             return true
         }
         if self.at > 0 {
-            self.buffer.copy_within(self.at, self.filled - self.at, 0)
+            self.buffer.copy_within(self.at..self.filled, 0)
             self.filled -= self.at
             self.at = 0
             self.ends.reset()
@@ -340,7 +340,7 @@ impl Streams {
         if !self.out_failed {
             Fs.write_all(self.files.at(0), self.out[..full]) else { self.out_failed = true }
         }
-        self.out.copy_within(full, rest, 0)
+        self.out.copy_within(full..full + rest, 0)
         self.out.truncate(rest)
     }
     pub fn flush_output(mut self, i: usize)

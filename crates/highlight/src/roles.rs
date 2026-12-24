@@ -229,7 +229,7 @@ impl<'a> Roles<'a> {
     fn stmts(&mut self) {
         for s in &self.ast.stmts.raw {
             match s.kind {
-                StmtKind::Let { pat, mutable: true, .. } => {
+                StmtKind::Let { pat, mutable, place, .. } if mutable || place => {
                     let Some(span) = self.ast.pats.get(pat).map(|p| p.span) else { continue };
                     for i in self.within(span) {
                         if self.marks[i].modifiers.has(Modifiers::DECLARATION) {

@@ -1,0 +1,50 @@
+enum Dir { Up, Down }
+
+fn sum(xs: [f64], at: [u32]) -> f64 {
+    var total = 0.0
+    for i in at { total += xs[i] }
+    total
+}
+
+fn first(xs: [i64], n: u32) -> i64 {
+    var total = 0
+    for i in 0..n { total += xs[i] }
+    total
+}
+
+fn part(xs: [i64], a: u8, b: u16) -> [i64] from xs { xs[a..b] }
+
+fn all(xs: [i64], a: u64, b: u8, c: u16)
+    needs Out
+{
+    let r = a..5
+    Out.println("{xs[a]} {xs[b]} {xs[c]} {xs[a + 1]} {xs[r].len} {xs[..=c].len} {xs[c..].len}")
+}
+
+const PICK: i64 = comptime {
+    let i: u8 = 2
+    [5, 6, 7][i]
+}
+
+fn put(mut xs: Vec<i64>, i: u32, j: u32) {
+    if i < j {
+        let a = mut xs[i]
+        let b = mut xs[j]
+        a += b
+        b += 1
+    }
+}
+
+fn picked(i: usize) -> Dir { [Up, Down][i] }
+
+fn main()
+    needs Out, Alloc
+{
+    let xs = [1, 2, 3, 4, 5, 6]
+    Out.println("{sum([1.5, 2.5, 3.5], [2, 0, 2])} {first(xs, 3)} {part(xs, 1, 3).len} {PICK}")
+    all(xs, 1, 2, 3)
+    var v = [1, 2, 3].to_vec()
+    put(mut v, 0, 2)
+    let level: f32 = [0.5, 1.5][v[0] as u8 - 3]
+    Out.println("{v[0]} {v[2]} {picked(0) is Up} {picked(1) is Down} {level}")
+}

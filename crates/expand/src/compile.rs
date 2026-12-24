@@ -79,7 +79,7 @@ pub enum InterpN {
 }
 pub enum Stm {
     Local(u32, N),
-    Let { pat: Pt, init: Option<N>, els: Option<N> },
+    Let { pat: Pt, init: Option<N>, els: Option<N>, lends: bool },
     Expr(N),
     Provide(ItemRef, N),
     Defer(N),
@@ -114,7 +114,7 @@ pub enum Node {
     Service { item: ItemRef, name: Symbol, args: Vec<ArgN> },
     Block { stmts: Vec<Stm>, tail: Option<N>, scoped: bool },
     If(N, N, Option<N>),
-    Match(N, Vec<ArmN>),
+    Match(N, Vec<ArmN>, bool),
     Loop(u32, N),
     While(u32, N, N),
     For(u32, Pt, N, N),
@@ -128,7 +128,7 @@ pub enum Node {
     ToResult(N),
     Catch(N, Vec<ArmN>),
     Else(N, N),
-    Is(N, Pt),
+    Is(N, Pt, bool),
     Cast(N, TyLite),
     Coerce(N, TyLite),
     Assign(Option<BinOp>, N, N),
@@ -793,7 +793,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
             }
             ExprKind::Is(x, p) => {
                 let x = self.expr(src, x);
-                Node::Is(x, self.pattern(src, p))
+                Node::Is(x, self.pattern(src, p), lends(src.ast, p))
             }
             ExprKind::Field(b, name) => {
                 let is_value = |t: &Target| matches!(t, Target::Item(r) if matches!(self.ev.world.item(*r).kind, ItemKind::Const { .. }));
@@ -845,9 +845,10 @@ impl<'c, 'w> Compiler<'c, 'w> {
                 let (c, t) = self.scoped(|s| (s.expr(src, cond), again(s, then)));
                 Node::If(c, t, els.some().map(|x| again(self, x)))
             }
-            ExprKind::Match { scrut, arms, .. } => {
+            ExprKind::Match { scrut, mode, arms } => {
                 let s = self.expr(src, scrut);
-                Node::Match(s, self.arms(src, arms, &want))
+                let changes = mode == Mode::Mut || src.ast.arms[arms].iter().any(|a| lends(src.ast, a.pat));
+                Node::Match(s, self.arms(src, arms, &want), changes)
             }
             ExprKind::Loop { label, body, .. } => {
                 let l = self.enter_loop(label.sym);
@@ -1000,7 +1001,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
             }
             Node::Block { tail: Some(x), .. } | Node::Coerce(x, _) | Node::Propagate(x) | Node::Else(x, _) | Node::Return(Some(x)) => self.makes_code(nodes, *x),
             Node::If(_, x, y) => self.makes_code(nodes, *x) || y.is_some_and(|y| self.makes_code(nodes, y)),
-            Node::Match(_, arms) => arms.iter().any(|a| self.makes_code(nodes, a.body)),
+            Node::Match(_, arms, _) => arms.iter().any(|a| self.makes_code(nodes, a.body)),
             _ => false,
         }
     }
@@ -1043,7 +1044,7 @@ impl<'c, 'w> Compiler<'c, 'w> {
         match st.kind {
             StmtKind::Expr(e) => Stm::Expr(self.expr(src, e)),
             StmtKind::Ghost(_) | StmtKind::Let { ghost: true, .. } => Stm::Expr(self.push(Node::Const(Value::Unit), st.span)),
-            StmtKind::Let { pat, ty, init, els, .. } => {
+            StmtKind::Let { pat, ty, init, els, place: named, .. } => {
                 let t = self.ty(src, ty);
                 let known = if t == TyLite::Any { init.some().map_or(t.clone(), |i| self.guess(src, i)) } else { t.clone() };
                 let init = init.some().map(|i| {
@@ -1051,12 +1052,14 @@ impl<'c, 'w> Compiler<'c, 'w> {
                     self.coerced(n, t)
                 });
                 let els = self.opt(src, els);
-                if let (PatKind::Bind { name, sub: PatId::NONE, .. }, Some(init), None) = (src.ast.pats[pat].kind, init, els) {
+                if let (PatKind::Bind { name, sub: PatId::NONE, .. }, Some(init), None) = (src.ast.pats[pat].kind, init, els)
+                    && !named
+                {
                     let s = self.declare(name.sym);
                     self.typed(s, known);
                     return Stm::Local(s, init);
                 }
-                Stm::Let { pat: self.pattern(src, pat), init, els }
+                Stm::Let { pat: self.pattern(src, pat), init, els, lends: named || lends(src.ast, pat) }
             }
             StmtKind::Provide { service, value } => {
                 let v = self.expr(src, value);
@@ -1518,6 +1521,16 @@ fn names_something(toks: &[Token], range: TokenRange, dollar: usize, after: usiz
     }
 }
 
+fn lends(ast: &Ast, p: PatId) -> bool {
+    let any = |l: Range<PatId>| ast.pat_lists[l].iter().any(|p| lends(ast, *p));
+    match ast.pats[p].kind {
+        PatKind::Bind { mode, sub, .. } => mode == Mode::Mut || sub.is_some() && lends(ast, sub),
+        PatKind::Tuple(l) | PatKind::Or(l) | PatKind::TupleVariant { pats: l, .. } => any(l),
+        PatKind::Seq { before, rest, after } => any(before) || any(after) || rest.is_some_and(|r| r.is_some() && lends(ast, r)),
+        PatKind::Record { fields, .. } => ast.field_pats[fields].iter().any(|f| lends(ast, f.pat)),
+        _ => false,
+    }
+}
 fn rename(p: &mut Pt, map: &[(u32, u32)]) {
     match p {
         Pt::Bind(s, sub) => {

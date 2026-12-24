@@ -35,7 +35,7 @@ error[E0502]: `n` points into something that has changed
   |                                             |                       |
   |                                             |                       `b.next` is overwritten here
   |                                             `n` borrows `b.next` exclusively here
-  = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+  = while `n` is in use, reach the place through it; or name the place again after this line
 
 error[E0507]: `b.next` cannot be changed
  --> tests/fail/boxes.dream:7:28

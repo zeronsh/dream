@@ -370,7 +370,7 @@ const MISTAKES: [(&str, &str, &str); 46] = [
     ("std.vec", "yield p.add(i).load()", "yield p.add(i + 1).load()"),
     ("std.slice", "v.ptr.copy_from(slice_ptr(self), self.len)", "v.ptr.copy_from(slice_ptr(self), self.len + 1)"),
     ("std.slice", "mut_slice_from_raw(p.add(index), self.len - index)", "mut_slice_from_raw(p.add(index), self.len)"),
-    ("std.slice", "p.add(to).move_from(p.add(from), count)", "p.add(to + 1).move_from(p.add(from), count)"),
+    ("std.slice", "p.add(to).move_from(p.add(from.start)", "p.add(to + 1).move_from(p.add(from.start)"),
     ("std.string", "p.add(text.len).move_from(p, self.bytes.len - at)", "p.add(text.len + 1).move_from(p, self.bytes.len - at)"),
     ("std.string", "p.add(from).move_from(p.add(to), self.bytes.len - to)", "p.add(from).move_from(p.add(to), self.bytes.len - from)"),
     ("std.str", "var hits = simd_mask(simd_load<u8, 32>(p.add(i)", "var hits = simd_mask(simd_load<u8, 32>(p.add(i + 1)"),

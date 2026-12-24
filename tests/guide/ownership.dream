@@ -42,6 +42,8 @@ fn main()
     let copy = b.lines.clone()
     let size = longest(b.lines).len
     append(mut b, "size {size}")
+    let last = mut b.lines[b.lines.len - 1]
+    last.push('!')
     let word = longest(b.lines)
     Out.println("{word} {copy.len}")
     let text = "a,b,c"

@@ -1,4 +1,4 @@
-error[E0200]: an index must be `usize`, found `i32`
+error[E0200]: an index must be unsigned, such as `usize`, found `i32`
  --> tests/fail/from_rust/slice_index_type.dream:2:8
   |
 2 |     xs[i]

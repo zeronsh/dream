@@ -177,7 +177,7 @@ pub fn paint(mut out: [u32], look: Look, parts: [Part; 4], mut shelf: Shelf)
             let y = p.y + TALL + (row as f64 + 0.5) / k
             let is_flat = i == 1 || i == 2
             if is_flat && row > 0 {
-                out.copy_within(p.from, p.wide, p.from + row * p.wide)
+                out.copy_within(p.from..p.from + p.wide, p.from + row * p.wide)
                 continue
             }
             for col in 0..p.wide {

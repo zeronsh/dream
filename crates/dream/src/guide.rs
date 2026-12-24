@@ -73,6 +73,7 @@ pub const ITEMS: &[Habit] = &[
 
 pub const STATEMENTS: &[Habit] = &[
     habit("let mut n = 1", "var n = 1"),
+    habit("let first = &mut xs[0]; *first += 1", "let first = mut xs[0]; first += 1"),
     habit("println!(\"{} {:.1}\", x, f)", "Out.println(\"{x} {f:.1}\")"),
     habit("let s = format!(\"{x}\")", "let s: String = \"{x}\""),
     habit("let n: i64 = text.parse()?", "let n = text.to_i64() else { return }"),
@@ -122,7 +123,8 @@ Std has handlers for tests: std.io.{CollectOut, CollectErr}, std.os.{MemFs, Text
     topic!("ownership", "borrowing, moving, views, linear values, defer", "\
 `let x = place` borrows when the type is not copyable; `let x = move place` takes. While a view of something is still used later, the thing cannot be
 changed, moved or freed: E0503 and E0505 tell which view. The usual ways out: use the view before the change, copy it (`.to_string()`, `.clone()`), or keep
-an index instead of a view. A function may return a view of its arguments, never of its locals. A struct may hold views (`text: str`); then it cannot
+an index instead of a view. `let x = mut place` names a place: until the last use of `x`, the place is changed and read through it only.
+A function may return a view of its arguments, never of its locals. A struct may hold views (`text: str`); then it cannot
 outlive them. `from` says where views come from: `mut out: Vec<str> from line` lets a function keep views of `line` in `out`, and a result `str from text`
 is a view of `text` only, so the other arguments are free again. `from (a, b)` lists several, `from self` works too, also in `fn(..)` types and closures. Behind the errors it says the same of them:
 `fails Bad from text`. The list is complete: a result that may also hold text made here says `from (text, Alloc)`. In one call an argument that is `mut` or `move` may not overlap another argument: read what is needed into a `let` first.
@@ -131,6 +133,7 @@ A `linear` value must be used up exactly once on every path. `defer` runs its ex
         ("cut(text, \",\", mut parts)", "`parts` holds views of `text` now, not of the comma"),
         ("let lines = finish(move b)", "`b` is gone from here on"),
         ("for mut n in mut numbers", "changes the elements in place"),
+        ("let last = mut b.lines[b.lines.len - 1]", "a name for the place, not a copy"),
     ]),
     topic!("contracts", "requires, ensures, invariant, law", "\
 Contracts are proven for all inputs when compiling, never tested at run time; what cannot be proven is an error (E0700 at a call, E0701 for a result).

@@ -1,0 +1,28 @@
+error[E0022]: there is no `&mut`: write `mut t.v[i]` to give the place a name
+ --> tests/fail/from_rust/a_place_behind_a_reference.dream:3:13
+  |
+3 |     let a = &mut t.v[i]
+  |             ^^^^
+  = try: let a = mut t.v[i]
+
+error[E0024]: a variable that changes is declared with `var b`
+ --> tests/fail/from_rust/a_place_behind_a_reference.dream:4:5
+  |
+4 |     let mut b = t.v[i]
+  |     ^^^^^^^
+  = try: var b = t.v[i]
+
+error[E0024]: a place that is changed under a name of its own is named with `let`: `let name = mut place`
+ --> tests/fail/from_rust/a_place_behind_a_reference.dream:6:5
+  |
+6 |     var c = mut t.v[i]
+  |     ^^^^^^^^^^^
+  = try: let c = mut t.v[i]
+
+error[E0024]: a place that is changed under a name of its own is named with `let`: `let name = mut place`
+ --> tests/fail/from_rust/a_place_behind_a_reference.dream:7:5
+  |
+7 |     ghost let d = mut t.v[i]
+  |     ^^^^^^^^^^^^^^^^^
+
+4 errors; `dream explain E0022` tells more

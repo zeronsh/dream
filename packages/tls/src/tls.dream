@@ -585,7 +585,7 @@ fn read_record(mut s: Session, mut bytes: [u8], mut into: [u8]) -> Next
         }
     }
     if start > 0 {
-        if left > 0 && start + left <= IN_ROOM { bytes.copy_within(start, left, 0) }
+        if left > 0 && start + left <= IN_ROOM { bytes.copy_within(start..start + left, 0) }
         s.raw_at = 0
         s.raw_end = left
     }

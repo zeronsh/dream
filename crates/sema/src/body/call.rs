@@ -1199,7 +1199,7 @@ impl<'a> Fcx<'a> {
         (bare && self.zonk(*t) == self.zonk(self.body.locals[l].ty)).then_some(l)
     }
     pub fn closure(&mut self, e: ast::ExprId, expected: Option<&'static FnTy>, lent: Option<LocalId>) -> ExprId {
-        let ast::Expr { kind: ast::ExprKind::Closure { params, body, owned, .. }, span } = self.ast.exprs[e] else { unreachable!() };
+        let ast::Expr { kind: ast::ExprKind::Closure { params, ret: written, body, owned, .. }, span } = self.ast.exprs[e] else { unreachable!() };
         let kind = match expected {
             Some(f) => f.kind,
             None if owned => FnKind::Owned,
@@ -1294,9 +1294,17 @@ impl<'a> Fcx<'a> {
         from.extend(known.iter().filter(|c| Origin::of(&from, c.into).is_none()).copied().collect::<Vec<_>>());
         from.sort_unstable();
         self.body.closures[id].from = from;
-        let ret = match expected {
-            Some(f) => f.ret,
-            None => self.s.infer.fresh(Kind::Any, span),
+        let written = if written.is_some() { Some((self.lower_ty(written), self.ast.tys[written].span)) } else { None };
+        let ret = match (expected, written) {
+            (Some(f), Some((t, at))) => {
+                if !self.s.infer.unify(f.ret, t) {
+                    self.mismatch(at, f.ret, t);
+                }
+                f.ret
+            }
+            (Some(f), None) => f.ret,
+            (None, Some((t, _))) => t,
+            (None, None) => self.s.infer.fresh(Kind::Any, span),
         };
         self.enter_closure(id, expected.unwrap_or(plain_fn()), ret);
         let v = if self.s.infer.shallow(ret) == Ty::UNIT { self.discard(body) } else { self.closure_body(body, ret) };

@@ -207,7 +207,7 @@ fn build(lengths: [u8], mut table: [u32], first: u32, kind: usize)
     var copy_count = 0usize
     for len in 1..first + 1 {
         if filled <= size - filled {
-            table.copy_within(0, filled, filled)
+            table.copy_within(0..filled, filled)
             filled *= 2
         }
         for _ in 0..counts[(len & 15) as usize] {
@@ -534,7 +534,7 @@ impl Inflater {
 
     fn begin(mut self) {
         if self.to > WINDOW {
-            self.out.copy_within(self.to - WINDOW, WINDOW, 0)
+            self.out.copy_within(self.to - WINDOW..self.to, 0)
             self.to = WINDOW
             self.summed = WINDOW
         }

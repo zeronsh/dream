@@ -1455,7 +1455,7 @@ pub fn next(at: usize, socket: Socket, mut from: Intake, times: Times) -> Got
             continue
         }
         if from.start > 0 {
-            from.bytes.copy_within(from.start, from.end - from.start, 0)
+            from.bytes.copy_within(from.start..from.end, 0)
             from.end -= from.start
             from.start = 0
         }

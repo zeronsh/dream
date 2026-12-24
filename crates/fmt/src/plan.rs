@@ -517,7 +517,10 @@ impl Planner<'_> {
         if value.is_none() || self.ast.exprs[value].span.is_none() {
             return;
         }
-        let start = self.first_of(value);
+        let mut start = self.first_of(value);
+        if start > 1 && self.kind(start - 1) == KwMut && self.kind(start - 2) == Eq {
+            start -= 1;
+        }
         if start == 0 || !matches!(self.kind(start - 1), FatArrow | Eq) && !(PlusEq..=MinusSEq).contains(&self.kind(start - 1)) {
             return;
         }

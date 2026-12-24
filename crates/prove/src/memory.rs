@@ -575,6 +575,7 @@ impl<'p> Shared<'p> {
             ExprKind::Match { scrut, mode: Mode::Mut, arms } => self.changes_a_part(b, scrut) || b.arms[arms].iter().any(|a| self.opens_a_part(b, a.pat)),
             ExprKind::Is(scrut, Mode::Mut, pat) => self.changes_a_part(b, scrut) || self.opens_a_part(b, pat),
             ExprKind::For { pat, mode: Mode::Mut, .. } => self.opens_a_part(b, pat),
+            ExprKind::Block { stmts, .. } => b.stmts[stmts].iter().any(|s| matches!(s.kind, StmtKind::Let { pat, init, mode: Mode::Mut, .. } if self.changes_a_part(b, init) || self.opens_a_part(b, pat))),
             _ => false,
         })
     }

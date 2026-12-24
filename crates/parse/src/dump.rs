@@ -578,7 +578,7 @@ impl Dump<'_> {
                 self.specs(specs);
                 self.expr(body);
             }
-            ExprKind::Closure { params, body, .. } => {
+            ExprKind::Closure { params, ret, body, .. } => {
                 for p in &self.ast.closure_params[params] {
                     self.part(&format!("param {}", mode(p.mode)), |d| {
                         d.pat(p.pat);
@@ -586,6 +586,7 @@ impl Dump<'_> {
                         d.from(p.from);
                     });
                 }
+                self.opt_ty("ret", ret);
                 self.expr(body);
             }
             ExprKind::MacroCall { path, tokens } => self.macro_call(path, tokens),

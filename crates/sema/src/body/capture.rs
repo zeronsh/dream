@@ -74,6 +74,7 @@ impl<'a> Fcx<'a> {
                     for s in &b.stmts[stmts] {
                         match s.kind {
                             StmtKind::Let { init, mode: Mode::Move, .. } => consume(init, &mut marks),
+                            StmtKind::Let { init, mode: Mode::Mut, .. } => self.mark(init, Mode::Mut, &mut marks),
                             StmtKind::Provide { value, .. } => consume(value, &mut marks),
                             _ => {}
                         }

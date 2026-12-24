@@ -633,7 +633,11 @@ impl Printer<'_> {
                 self.pat(pat);
                 if init.is_some() {
                     let place = matches!(self.b.exprs[init].kind, ExprKind::Local(_) | ExprKind::Field(..));
-                    self.o += if mode == Mode::Move && place { " = move " } else { " = " };
+                    self.o += match mode {
+                        Mode::Mut => " = mut ",
+                        Mode::Move if place => " = move ",
+                        _ => " = ",
+                    };
                     self.expr(init);
                 }
                 if els.is_some() {

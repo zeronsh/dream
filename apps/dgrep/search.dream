@@ -801,7 +801,7 @@ impl Worker {
             self.search_decoded(job, path)
         } else {
             if form is Plain { skip } && skip > 0 {
-                self.block.copy_within(skip, n - skip, 0)
+                self.block.copy_within(skip..n, 0)
                 n -= skip
             }
             self.stream(job, path, n, |mut into| read(mut into)?)?
@@ -928,7 +928,7 @@ impl Worker {
             if stop == 0 || !self.scan(job, path, block[..stop]) || !more { break }
             if self.is_full(job) && self.left == 0 { break }
             let kept = self.roll(job, block[..stop])
-            block.copy_within(kept, end - kept, 0)
+            block.copy_within(kept..end, 0)
             end -= kept
         }
         self.block = move block

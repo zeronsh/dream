@@ -1661,9 +1661,7 @@ impl<'a, 'p> Exec<'a, 'p> {
                     self.begins(pat);
                     return self.flush();
                 }
-                let mut borrows = false;
-                pat_nodes(b, pat, &mut |q| borrows |= matches!(b.pats[q].kind, PatKind::Bind { local, .. } if b.locals[local].kind == LocalKind::MutBorrow));
-                let place = if borrows { self.place(init) } else { None };
+                let place = if b.lends(pat) { self.place(init) } else { None };
                 let v = match &place {
                     Some(p) => self.o.read(&self.fr, p),
                     None => self.ex(init),

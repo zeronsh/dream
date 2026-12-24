@@ -253,6 +253,7 @@ impl Parser<'_> {
     }
 
     fn reference(&mut self) -> R<ExprId> {
+        let named = self.i > 0 && self.toks[self.i - 1].kind == Eq;
         let s = self.bump().span();
         if self.at(Label) {
             self.bump();
@@ -263,7 +264,7 @@ impl Parser<'_> {
         let x = self.short(at, self.i, "x");
         let value = self.toks[at].span();
         let d = match exclusive {
-            Some(m) => Diag::error(REFERENCE, s.to(m), format!("there is no `&mut`: write `mut {x}` to let the call change it")).replace(Span::new(s.lo, m.lo), ""),
+            Some(m) => Diag::error(REFERENCE, s.to(m), format!("there is no `&mut`: write `mut {x}` to {}", if named { "give the place a name" } else { "let the call change it" })).replace(Span::new(s.lo, m.lo), ""),
             None => Diag::error(REFERENCE, s, format!("there is no `&`: a plain argument is only borrowed, so write `{x}`")).replace(Span::new(s.lo, value.lo), ""),
         };
         self.mention(d);

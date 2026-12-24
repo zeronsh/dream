@@ -435,7 +435,7 @@ fn copy_old(mut out: [u8], to: usize, old_end: usize, window: usize, distance: u
     if back > old_end || distance > window { fail Damaged }
     let from = old_end - back
     let first = min(len, back)
-    out.copy_within(from, first, to)
+    out.copy_within(from..from + first, to)
     if first < len { copy_back(mut out, to + first, to + first, len - first) }
 }
 
@@ -845,7 +845,7 @@ impl Decoder {
         }
         let rest = self.to - self.summed
         self.old_end = self.to
-        self.out.copy_within(self.to - EDGE, EDGE, 0)
+        self.out.copy_within(self.to - EDGE..self.to, 0)
         self.to = EDGE
         if self.checked { self.summed = EDGE - rest }
     }

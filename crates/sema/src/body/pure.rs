@@ -116,6 +116,7 @@ impl<'a> Fcx<'a> {
             ExprKind::Block { stmts, .. } => return b.stmts[stmts].iter().find_map(|s| match s.kind {
                 StmtKind::Provide { .. } => Some("`provide`"),
                 StmtKind::Defer(_) => Some("`defer`"),
+                StmtKind::Let { mode: Mode::Mut, .. } => Some("a `mut` borrow"),
                 _ => None,
             }),
             _ => return None,

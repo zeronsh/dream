@@ -433,7 +433,7 @@ impl Reply {
                 Err(e @ IoError) => { self.broken = true; fail e }
             }
         }
-        self.out.space().copy_within(end, self.filled - end, 0)
+        self.out.space().copy_within(end..self.filled, 0)
         self.filled -= end
         self.mark = self.mark -| end
         self.body_at = self.body_at -| end
@@ -539,7 +539,7 @@ impl Reply {
     {
         self.room(line.len)?
         let after = self.filled - self.status_end
-        self.out.space().copy_within(self.status_end, after, self.mark + line.len)
+        self.out.space().copy_within(self.status_end..self.status_end + after, self.mark + line.len)
         self.out.put_at(self.mark, line.bytes())
         self.status_end = self.mark + line.len
         self.filled = self.status_end + after
@@ -783,7 +783,7 @@ impl Reply {
         } else {
             self.stage = Raw
         }
-        self.out.space().copy_within(from, count, self.filled)
+        self.out.space().copy_within(from..from + count, self.filled)
         self.filled += count
     }
     fn close_chunk(mut self) {
@@ -830,7 +830,7 @@ impl Reply {
                 let (from, count) = (self.body_at, self.filled - self.body_at)
                 self.filled = from - FRAMING_ROOM
                 self.end_head(Some(count as u64 + self.left))
-                self.out.space().copy_within(from, count, self.filled)
+                self.out.space().copy_within(from..from + count, self.filled)
                 self.filled += count
                 self.left = 0
             }
@@ -1243,7 +1243,7 @@ fn exchange(
             }
             if whole is Ok(true) { break }
             if start > 0 {
-                input.copy_within(start, end - start, 0)
+                input.copy_within(start..end, 0)
                 end -= start
                 start = 0
             }
@@ -1737,7 +1737,7 @@ impl Connection {
             fail Malformed
         }
         if self.raw_at > 0 {
-            self.raw.space().copy_within(self.raw_at, self.raw_end - self.raw_at, 0)
+            self.raw.space().copy_within(self.raw_at..self.raw_end, 0)
             self.raw_end -= self.raw_at
             self.raw_at = 0
         }
@@ -1766,7 +1766,7 @@ impl Connection {
                 ) catch { e => fail refusal(e) }
                 if whole { break }
                 if self.raw_at > 0 {
-                    self.raw.space().copy_within(self.raw_at, self.raw_end - self.raw_at, 0)
+                    self.raw.space().copy_within(self.raw_at..self.raw_end, 0)
                     self.raw_end -= self.raw_at
                     self.raw_at = 0
                 }

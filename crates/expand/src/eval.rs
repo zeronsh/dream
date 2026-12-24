@@ -76,13 +76,29 @@ pub struct Evaluator<'w> {
     pub site: Span,
 }
 
+#[derive(Clone)]
 pub enum Step {
     Field(Symbol, Nat),
     Index(Value),
+    Part(u32),
 }
+#[derive(Clone)]
 pub struct Place {
     root: usize,
     path: Vec<Step>,
+}
+fn range_between(from: usize, to: usize) -> Value {
+    Value::Struct(Rc::new(Record { adt: AdtId::RANGE, fields: vec![Value::usize(from), Value::usize(to), Value::Bool(false)] }))
+}
+impl Place {
+    fn step(&self, s: Step) -> Place {
+        let mut p = self.clone();
+        p.path.push(s);
+        p
+    }
+    fn part(&self, i: usize) -> Place {
+        self.step(Step::Part(i as u32))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -514,8 +530,8 @@ impl<'w> Evaluator<'w> {
 
     fn place(&mut self, f: &Rc<Func>, n: N) -> R<Option<Place>> {
         Ok(match &f.nodes[n as usize] {
-            Node::Local(s) => Some(Place { root: self.base() + *s as usize, path: vec![] }),
-            Node::Up(d, s) => Some(Place { root: self.up(*d) + *s as usize, path: vec![] }),
+            Node::Local(s) => Some(self.named_place(self.base() + *s as usize)),
+            Node::Up(d, s) => Some(self.named_place(self.up(*d) + *s as usize)),
             Node::Field(b, name, nat) => match self.place(f, *b)? {
                 Some(mut p) => {
                     p.path.push(Step::Field(*name, *nat));
@@ -526,12 +542,27 @@ impl<'w> Evaluator<'w> {
             Node::Index(b, i) => match self.place(f, *b)? {
                 Some(mut p) => {
                     let i = self.eval(f, *i)?;
+                    let i = self.within_a_slice(&mut p, i)?;
                     p.path.push(Step::Index(i));
                     Some(p)
                 }
                 None => None,
             },
             _ => None,
+        })
+    }
+    fn within_a_slice(&mut self, p: &mut Place, i: Value) -> R<Value> {
+        let Some(r) = Self::split_range(p) else { return Ok(i) };
+        let Value::List(whole) = self.peek(p, 1)? else { return self.trapped("only lists have mutable slices") };
+        let Some((lo, hi)) = self.range_of(&r, whole.len()) else { return self.trapped("this slice is out of bounds") };
+        p.path.pop();
+        Ok(match &i {
+            Value::Int(k) if k.wide() >= 0 && k.wide() < (hi - lo) as i128 => Value::usize(lo + k.wide() as usize),
+            Value::Struct(part) => {
+                let Some((from, to)) = self.range_of(part, hi - lo) else { return self.trapped("this slice is out of bounds") };
+                range_between(lo + from, lo + to)
+            }
+            _ => return self.trapped(format!("this index is out of bounds for a slice of {}", hi - lo)),
         })
     }
     pub fn range_of(&mut self, r: &Record, len: usize) -> Option<(usize, usize)> {
@@ -554,9 +585,31 @@ impl<'w> Evaluator<'w> {
             v = match s {
                 Step::Field(n, nat) => self.field(f, v, *n, *nat)?,
                 Step::Index(i) => self.index(v, i.clone())?,
+                Step::Part(i) => match v {
+                    Value::Struct(r) => r.fields[*i as usize].clone(),
+                    Value::Tuple(l) => l[*i as usize].clone(),
+                    Value::List(l) => l.items()[*i as usize].clone(),
+                    Value::Enum(Variant { fields: Some(l), .. }) => l[*i as usize].clone(),
+                    v => return self.trapped(format!("{} has no such place", v.describe())),
+                },
             };
         }
         Ok((v, inside))
+    }
+    fn named_place(&self, root: usize) -> Place {
+        if let Value::At(p) = &self.stack[root] { (**p).clone() } else { Place { root, path: vec![] } }
+    }
+    fn held(&mut self, root: usize) -> R<Value> {
+        let Value::At(p) = &self.stack[root] else { return Ok(self.stack[root].clone()) };
+        let p = p.clone();
+        self.seen(&p)
+    }
+    fn seen(&mut self, p: &Place) -> R<Value> {
+        if let Some(r) = Self::split_range(p) {
+            let whole = self.peek(p, 1)?;
+            return self.index(whole, Value::Struct(r));
+        }
+        Ok(self.walk(p)?.clone())
     }
     fn walk(&mut self, p: &Place) -> R<&mut Value> {
         let world = self.world;
@@ -579,6 +632,10 @@ impl<'w> Evaluator<'w> {
                     }
                     l.owned().get_mut(i as usize)
                 }
+                (Value::Struct(r), Step::Part(i)) => Rc::make_mut(r).fields.get_mut(*i as usize),
+                (Value::Tuple(l), Step::Part(i)) => Rc::make_mut(l).get_mut(*i as usize),
+                (Value::List(l), Step::Part(i)) => l.owned().get_mut(*i as usize),
+                (Value::Enum(e), Step::Part(i)) => e.fields.as_mut().and_then(|f| Rc::make_mut(f).get_mut(*i as usize)),
                 (Value::Map(m), Step::Index(k)) => key_of(k).and_then(|k| Rc::make_mut(m).get_mut(&k)),
                 _ => return self.trapped(format!("{what} has no such place")),
             };
@@ -603,10 +660,7 @@ impl<'w> Evaluator<'w> {
         Ok(std::mem::replace(self.walk(p)?, Value::Unit))
     }
     fn peek(&mut self, p: &Place, drop: usize) -> R<Value> {
-        let q = Place { root: p.root, path: p.path[..p.path.len() - drop].iter().map(|s| match s {
-            Step::Field(n, nat) => Step::Field(*n, *nat),
-            Step::Index(v) => Step::Index(v.clone()),
-        }).collect() };
+        let q = Place { root: p.root, path: p.path[..p.path.len() - drop].to_vec() };
         Ok(self.walk(&q)?.clone())
     }
     fn put(&mut self, p: &Place, v: Value) -> R<()> {
@@ -616,10 +670,7 @@ impl<'w> Evaluator<'w> {
             whole.edit(|w| {
                 w.splice(lo..hi, part.items().iter().cloned());
             });
-            let q = Place { root: p.root, path: p.path[..p.path.len() - 1].iter().map(|s| match s {
-                Step::Field(n, nat) => Step::Field(*n, *nat),
-                Step::Index(v) => Step::Index(v.clone()),
-            }).collect() };
+            let q = Place { root: p.root, path: p.path[..p.path.len() - 1].to_vec() };
             *self.walk(&q)? = Value::List(whole);
             return Ok(());
         }
@@ -636,11 +687,11 @@ impl<'w> Evaluator<'w> {
             Node::Const(v) => Ok(v.clone()),
             Node::Local(s) => {
                 let b = self.base();
-                Ok(self.stack[b + *s as usize].clone())
+                self.held(b + *s as usize)
             }
             Node::Up(d, s) => {
                 let b = self.up(*d);
-                Ok(self.stack[b + *s as usize].clone())
+                self.held(b + *s as usize)
             }
             node => {
                 self.where_ = f.spans[n as usize];
@@ -859,9 +910,13 @@ impl<'w> Evaluator<'w> {
                     e.map_or(Ok(Value::Unit), |e| self.eval(f, e))
                 }
             }
-            Node::Match(s, arms) => {
-                let v = self.eval(f, *s)?;
-                match self.select(f, &v, arms)? {
+            Node::Match(s, arms, lends) => {
+                let place = if *lends { self.place(f, *s)? } else { None };
+                let v = match &place {
+                    Some(p) => self.seen(p)?,
+                    None => self.eval(f, *s)?,
+                };
+                match self.select(f, &v, arms, place.as_ref())? {
                     Some(v) => Ok(v),
                     None => {
                         self.where_ = f.spans[n as usize];
@@ -952,7 +1007,7 @@ impl<'w> Evaluator<'w> {
                     Err(Ctl::Fail) => self.take_carry(),
                     Err(c) => return Err(c),
                 };
-                match self.select(f, &error, arms)? {
+                match self.select(f, &error, arms, None)? {
                     Some(v) => Ok(v),
                     None => {
                         let shown = self.debug(&error);
@@ -975,9 +1030,13 @@ impl<'w> Evaluator<'w> {
                     Err(c) => Err(c),
                 }
             }
-            Node::Is(x, p) => {
-                let v = self.eval(f, *x)?;
-                Ok(Value::Bool(self.bind(p, v)?))
+            Node::Is(x, p, lends) => {
+                let place = if *lends { self.place(f, *x)? } else { None };
+                let v = match &place {
+                    Some(p) => self.seen(p)?,
+                    None => self.eval(f, *x)?,
+                };
+                Ok(Value::Bool(self.bind_at(p, v, place.as_ref())?))
             }
             Node::Cast(x, t) => {
                 let v = self.eval(f, *x)?;
@@ -1048,18 +1107,18 @@ impl<'w> Evaluator<'w> {
             v => Ok(v),
         }
     }
-    fn bind_all(&mut self, ps: &[Pt], fields: &[Value]) -> R<bool> {
+    fn bind_all(&mut self, ps: &[Pt], fields: &[Value], at: Option<&Place>) -> R<bool> {
         let Some(order) = bind_order(ps, fields.len()) else { return Ok(false) };
         for (i, p) in order {
-            if !self.bind(p, fields[i].clone())? {
+            if !self.bind_at(p, fields[i].clone(), at.map(|p| p.part(i)).as_ref())? {
                 return Ok(false);
             }
         }
         Ok(true)
     }
-    fn select(&mut self, f: &Rc<Func>, v: &Value, arms: &[ArmN]) -> R<Option<Value>> {
+    fn select(&mut self, f: &Rc<Func>, v: &Value, arms: &[ArmN], place: Option<&Place>) -> R<Option<Value>> {
         for a in arms {
-            if self.bind(&a.pat, v.clone())? {
+            if self.bind_at(&a.pat, v.clone(), place)? {
                 if let Some(g) = a.guard
                     && !self.truth(f, g)?
                 {
@@ -1101,9 +1160,17 @@ impl<'w> Evaluator<'w> {
                 let b = self.base();
                 self.stack[b + *slot as usize] = v;
             }
-            Stm::Let { pat, init, els } => {
+            Stm::Let { pat, init, els, lends } => {
                 let Some(init) = init else { return Ok(()) };
-                let v = match self.eval(f, *init) {
+                let place = if *lends { self.place(f, *init)? } else { None };
+                if place.is_none() && *lends && matches!(pat, Pt::Bind(..)) {
+                    return self.trapped("`mut` lends a place that exists, and this is a value of its own");
+                }
+                let first = match &place {
+                    Some(p) => self.seen(p),
+                    None => self.eval(f, *init),
+                };
+                let v = match first {
                     Err(Ctl::Fail) if els.is_some() => {
                         self.carry = Value::Unit;
                         self.eval(f, els.unwrap())?;
@@ -1112,10 +1179,10 @@ impl<'w> Evaluator<'w> {
                     v => v?,
                 };
                 let v = match v {
-                    Value::Enum(e) if els.is_some() && e.adt == AdtId::OPTION && !names_option(pat) => e.fields.as_ref().map(|p| p[0].clone()),
+                    Value::Enum(e) if els.is_some() && place.is_none() && e.adt == AdtId::OPTION && !names_option(pat) => e.fields.as_ref().map(|p| p[0].clone()),
                     v => Some(v),
                 };
-                if !v.map_or(Ok(false), |v| self.bind(pat, v))? {
+                if !v.map_or(Ok(false), |v| self.bind_at(pat, v, place.as_ref()))? {
                     match els {
                         Some(e) => {
                             self.eval(f, *e)?;
@@ -1207,18 +1274,23 @@ impl<'w> Evaluator<'w> {
     }
 
     pub fn bind(&mut self, p: &Pt, v: Value) -> R<bool> {
+        self.bind_at(p, v, None)
+    }
+    fn bind_at(&mut self, p: &Pt, v: Value, at: Option<&Place>) -> R<bool> {
+        let part = |i: usize| at.map(|p| p.part(i));
         Ok(match p {
             Pt::Wild => true,
             Pt::Bind(s, sub) => {
                 let b = self.base();
+                let named = |v: Value| at.map_or(v, |p| Value::At(Rc::new(p.clone())));
                 match sub {
                     None => {
-                        self.stack[b + *s as usize] = v;
+                        self.stack[b + *s as usize] = named(v);
                         true
                     }
                     Some(q) => {
-                        self.stack[b + *s as usize] = v.clone();
-                        self.bind(q, v)?
+                        self.stack[b + *s as usize] = named(v.clone());
+                        self.bind_at(q, v, at)?
                     }
                 }
             }
@@ -1241,7 +1313,7 @@ impl<'w> Evaluator<'w> {
             Pt::Tuple(ps) => {
                 let Value::Tuple(vs) = &v else { return Ok(false) };
                 let vs = vs.clone();
-                self.bind_all(ps, &vs)?
+                self.bind_all(ps, &vs, at)?
             }
             Pt::Seq(before, rest, after) => {
                 let tokens = if let Value::Tokens(t) = &v { Some(t.clone()) } else { None };
@@ -1265,19 +1337,20 @@ impl<'w> Evaluator<'w> {
                     return Ok(false);
                 }
                 for (i, p) in before.iter().enumerate() {
-                    if !self.bind(p, l.items()[i].clone())? {
+                    if !self.bind_at(p, l.items()[i].clone(), part(i).as_ref())? {
                         return Ok(false);
                     }
                 }
                 for (i, p) in after.iter().enumerate() {
-                    if !self.bind(p, l.items()[n - after.len() + i].clone())? {
+                    if !self.bind_at(p, l.items()[n - after.len() + i].clone(), part(n - after.len() + i).as_ref())? {
                         return Ok(false);
                     }
                 }
                 match rest {
                     Some(p) => {
                         let (from, to) = (before.len(), n - after.len());
-                        self.bind(p, tokens.map_or_else(|| Value::List(l.sub(from, to)), |t| Value::Tokens(t.sub(from, to))))?
+                        let within = at.map(|p| p.step(Step::Index(range_between(from, to))));
+                        self.bind_at(p, tokens.map_or_else(|| Value::List(l.sub(from, to)), |t| Value::Tokens(t.sub(from, to))), within.as_ref())?
                     }
                     None => true,
                 }
@@ -1287,7 +1360,7 @@ impl<'w> Evaluator<'w> {
                     Value::Enum(e) if e.name == *name => e.fields.clone(),
                     Value::Struct(r) if self.world.adt(r.adt).name == *name => {
                         let r = r.clone();
-                        return if ps.is_empty() { Ok(true) } else { self.bind_all(ps, &r.fields) };
+                        return if ps.is_empty() { Ok(true) } else { self.bind_all(ps, &r.fields, at) };
                     }
                     _ => return Ok(false),
                 };
@@ -1295,7 +1368,7 @@ impl<'w> Evaluator<'w> {
                     return Ok(true);
                 }
                 let Some(fields) = fields else { return Ok(false) };
-                self.bind_all(ps, &fields)?
+                self.bind_all(ps, &fields, at)?
             }
             Pt::Record(name, ps) => {
                 let (names, fields) = match &v {
@@ -1311,7 +1384,7 @@ impl<'w> Evaluator<'w> {
                     let Some(i) = names.iter().position(|x| x == n) else {
                         return self.trapped(format!("`{name}` has no field `{n}`"));
                     };
-                    if !self.bind(p, fields[i].clone())? {
+                    if !self.bind_at(p, fields[i].clone(), part(i).as_ref())? {
                         return Ok(false);
                     }
                 }
@@ -1319,7 +1392,7 @@ impl<'w> Evaluator<'w> {
             }
             Pt::Or(ps) => {
                 for p in ps {
-                    if self.bind(p, v.clone())? {
+                    if self.bind_at(p, v.clone(), at)? {
                         return Ok(true);
                     }
                 }
@@ -1329,8 +1402,10 @@ impl<'w> Evaluator<'w> {
     }
 
     fn assign(&mut self, f: &Rc<Func>, op: Option<BinOp>, p: N, v: Value) -> R<()> {
-        if let Node::Local(s) = f.nodes[p as usize] {
-            let at = self.base() + s as usize;
+        if let Node::Local(s) = f.nodes[p as usize]
+            && let at = self.base() + s as usize
+            && !matches!(self.stack[at], Value::At(_))
+        {
             let new = match op {
                 None => self.retype(at, v)?,
                 Some(op) => {
@@ -1456,7 +1531,7 @@ impl<'w> Evaluator<'w> {
             Value::Param(_) => [Some(known.param), None],
             Value::Module(_) => [Some(known.module), None],
             Value::Span(_) => [Some(known.span), None],
-            Value::Func(_) | Value::Closure(_) | Value::Iter(_) => [None, None],
+            Value::Func(_) | Value::Closure(_) | Value::Iter(_) | Value::At(_) => [None, None],
         };
         let runs = |r: &ItemRef| matches!(self.world.item(*r).kind, dream_ast::ItemKind::Fn(f) if !f.body_tokens.is_empty());
         for h in heads.into_iter().flatten().chain([Head::Any]) {

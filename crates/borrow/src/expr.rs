@@ -1,3 +1,4 @@
+use crate::apart::Touched;
 use crate::check::{Access, Checker, Deferred, Iterated, Late, Loop, Operand, Place, Reach, Scope};
 use crate::flow::{self, Viewed, contains};
 use crate::path::Path;
@@ -318,7 +319,11 @@ impl<'a> Checker<'a> {
     }
     pub fn hold_address(&mut self, pl: Place, mode: Mode, e: ExprId) {
         if (mode != Mode::Mut || pl.behind) && pl.root != NOWHERE && self.reach {
+            if mode == Mode::Read && pl.expr.is_some() {
+                self.touched = Touched::WhereElementsAre(pl.expr);
+            }
             self.disturb(pl.root, pl.path, Access::Read, self.span(e));
+            self.touched = Touched::Unknown;
         }
         self.hold_place(pl, mode, e);
     }
@@ -725,12 +730,19 @@ impl<'a> Checker<'a> {
             return;
         }
         let copied = matches!(self.b.pats[pat].kind, PatKind::Bind { local, sub } if sub.is_none() && els.is_none() && self.b.locals[local].kind == LocalKind::Var);
-        if mode == Mode::Read && !copied && self.is_place(init) {
-            return self.scrutinee(init, Mode::Read, |c, pl, owned| {
+        if mode == Mode::Mut || mode == Mode::Read && !copied && self.is_place(init) {
+            return self.scrutinee(init, mode, |c, pl, owned| {
                 if els.is_some() {
                     c.maybe(|c| c.expr(els));
                 }
-                c.bind(pat, pl, owned)
+                c.bind(pat, pl, owned);
+                if mode == Mode::Mut
+                    && let PatKind::Bind { local, sub } = c.b.pats[pat].kind
+                    && sub.is_none()
+                    && let Some(name) = c.named.get_mut(&local.0)
+                {
+                    name.whole = true;
+                }
             });
         }
         if els.is_some() {

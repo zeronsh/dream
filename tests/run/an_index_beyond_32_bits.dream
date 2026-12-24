@@ -1,0 +1,8 @@
+fn at(xs: [u8], i: u64) -> u8 { xs[i] }
+
+fn main()
+    needs Out
+{
+    Out.println("{at([1, 2, 3], 2)}")
+    Out.println("{at([1, 2, 3], 1 << 32)}")
+}

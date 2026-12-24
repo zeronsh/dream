@@ -189,7 +189,17 @@ impl<'a> Checker<'a> {
             _ => format!("{name} points into something that has changed"),
         };
         let d = self.describe(Diag::error("E0502", span, msg), ev, &name);
-        let d = self.remedy(ev, d);
+        let d = match self.s.tokens.all.get(ev.token as usize) {
+            Some(Token::Loan { path, .. }) if self.named.contains_key(&l.0) && matches!(ev.death, Death::Read | Death::Written | Death::Borrowed) => {
+                let d = d.note(format!("while {name} is in use, reach the place through it; or name the place again after this line"));
+                match path.steps().any(|s| s == Step::Index(None)) {
+                    _ if !ev.of_a_part => d,
+                    true => d.note("two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`)"),
+                    false => d.note("two slices are only separate if they have a common bound, `[..m]` and `[m..]`"),
+                }
+            }
+            _ => self.remedy(ev, d),
+        };
         self.report(d);
     }
     pub fn report_moved_with_view(&mut self, moved: &Place, token: u32, span: Span) {

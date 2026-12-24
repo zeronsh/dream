@@ -490,6 +490,7 @@ pub enum Value {
     Iter(Rc<RefCell<IterState>>),
     Map(Rc<Map>),
     Set(Rc<Map>),
+    At(Rc<crate::eval::Place>),
 }
 
 impl Value {
@@ -570,6 +571,7 @@ impl Value {
             Value::Iter(_) => "an iterator",
             Value::Map(_) => "a Map",
             Value::Set(_) => "a Set",
+            Value::At(_) => "a place",
         }
     }
 }

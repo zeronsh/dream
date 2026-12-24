@@ -175,7 +175,7 @@ impl Checker<'_> {
         let views = c.val.all(&mut self.s.sets);
         let later = self.s.sets.get(views).iter().copied().find(|t| matches!(self.s.tokens.all[*t as usize], Token::Loan { root, .. } if after.contains(&root)));
         if let Some(token) = later {
-            self.events.push(Event { death: Death::ScopeEnd, span, token, callee: DefId::NONE, in_content: false });
+            self.events.push(Event { death: Death::ScopeEnd, span, token, callee: DefId::NONE, in_content: false, of_a_part: false });
             self.report_closed(self.b.locals[l].span, self.events.len() as u32 - 1, span);
         }
     }

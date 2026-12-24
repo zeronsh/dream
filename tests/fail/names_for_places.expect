@@ -1,0 +1,248 @@
+error[E0502]: `a` is no longer the only access to what it borrows
+ --> tests/fail/names_for_places.dream:7:5
+  |
+5 |     let a = mut t.leaves[i]
+  |                 ----------- `a` borrows `t.leaves[..]` exclusively here
+6 |     let b = mut t.leaves[j]
+  |                 ----------- `t.leaves[..]` is used directly here, which ends the exclusive borrow
+7 |     a.n = b.n
+  |     ^^^^^^^^^
+  = while `a` is in use, reach the place through it; or name the place again after this line
+  = two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`)
+
+error[E0502]: `a` is no longer the only access to what it borrows
+  --> tests/fail/names_for_places.dream:12:5
+   |
+10 |     let a = mut t.leaves[i]
+   |                 ----------- `a` borrows `t.leaves[..]` exclusively here
+11 |     let old = t.leaves[i].n
+   |               ------------- `t.leaves[..]` is used directly here, which ends the exclusive borrow
+12 |     a.n = 1
+   |     ^^^^^^^
+   = while `a` is in use, reach the place through it; or name the place again after this line
+   = two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`)
+
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/names_for_places.dream:18:5
+   |
+16 |     let a = mut t.leaves[i]
+   |                 ----------- `a` borrows `t.leaves[..]` exclusively here
+17 |     t.leaves.push(Leaf { n: 0, more: [] })
+   |     -------- `push` may change `t.leaves[..]` here
+18 |     a.n = 1
+   |     ^^^^^^^
+   = while `a` is in use, reach the place through it; or name the place again after this line
+
+error[E0502]: `a` points into something that has changed
+  --> tests/fail/names_for_places.dream:24:9
+   |
+22 |         let a = mut t.leaves[i]
+   |                     ----------- `a` borrows `t.leaves[..]` exclusively here
+23 |         t.leaves = []
+   |         ------------- `t.leaves[..]` is overwritten here
+24 |         a.n = 1
+   |         ^^^^^^^
+   = while `a` is in use, reach the place through it; or name the place again after this line
+
+error[E0502]: `a` is no longer the only access to what it borrows
+  --> tests/fail/names_for_places.dream:33:9
+   |
+31 |         let a = mut t.leaves[i]
+   |                     ----------- `a` borrows `t.leaves[..]` exclusively here
+32 |         let b = mut t.leaves[j]
+   |                     ----------- `t.leaves[..]` is used directly here, which ends the exclusive borrow
+33 |         a.n = b.n
+   |         ^^^^^^^^^
+   = while `a` is in use, reach the place through it; or name the place again after this line
+   = two elements are only separate if their indices are known to differ: test `i != j` first (neither may be a `var`)
+
+error[E0502]: `a` is no longer the only access to what it borrows
+  --> tests/fail/names_for_places.dream:39:5
+   |
+37 |     let a = mut t.leaves[i]
+   |                 ----------- `a` borrows `t.leaves[..]` exclusively here
+38 |     let all = mut t.leaves
+   |                   -------- `t.leaves[..]` is used directly here, which ends the exclusive borrow
+39 |     a.n = 1
+   |     ^^^^^^^
+   = while `a` is in use, reach the place through it; or name the place again after this line
+
+error[E0502]: `leaves` is no longer the only access to what it borrows
+  --> tests/fail/names_for_places.dream:48:9
+   |
+44 |         let leaves = mut t.leaves
+   |                          -------- `leaves` borrows `t.leaves` exclusively here
+...
+47 |         t.leaves[j].n = 1
+   |         -------- `t.leaves` is used directly here, which ends the exclusive borrow
+48 |         leaves[i].n = 2
+   |         ^^^^^^^^^^^^^^^
+   = while `leaves` is in use, reach the place through it; or name the place again after this line
+
+error[E0502]: `leaves` is no longer the only access to what it borrows
+  --> tests/fail/names_for_places.dream:58:9
+   |
+54 |         let leaves = mut t.leaves
+   |                          -------- `leaves` borrows `t.leaves` exclusively here
+55 |         let a = mut leaves[i]
+56 |         t.leaves[j].n = 1
+   |         -------- `t.leaves` is used directly here, which ends the exclusive borrow
+57 |         a.n = 2
+58 |         leaves[i].n = 2
+   |         ^^^^^^^^^^^^^^^
+   = while `leaves` is in use, reach the place through it; or name the place again after this line
+
+error[E0502]: `more` points into something that has changed
+  --> tests/fail/names_for_places.dream:65:19
+   |
+63 |     let more = a.more[..]
+   |                ---------- `more` points into `a.more` since here
+64 |     a.more = []
+   |     ----------- `a.more` is overwritten here
+65 |     Out.println("{more.len}")
+   |                   ^^^^
+   = use it before the change, keep an index instead of a view, or make an owned copy first (`.clone()`, `.to_string()`)
+
+error[E0502]: `a` is no longer the only access to what it borrows
+  --> tests/fail/names_for_places.dream:70:5
+   |
+68 |     let a = mut t.one
+   |                 ----- `a` borrows `t.one` exclusively here
+69 |     let f = || t.one.n
+   |                ------- `t.one` is used directly here, which ends the exclusive borrow
+70 |     a.n = 1
+   |     ^^^^^^^
+   = while `a` is in use, reach the place through it; or name the place again after this line
+
+error[E0502]: `keep` points into memory that no longer exists
+  --> tests/fail/names_for_places.dream:80:5
+   |
+77 |         let a = mut local
+   |                     ----- `keep` borrows `local` exclusively here
+78 |         keep = a.more[..]
+   |         ----------------- `local` ends with this block
+79 |     }
+80 |     keep
+   |     ^^^^
+   = declare the owner in the outer block, or keep an owned copy (`.clone()`, `.to_string()`)
+
+error[E0504]: the result would point into `local`, which ends here
+  --> tests/fail/names_for_places.dream:80:5
+   |
+76 |         var local = Leaf { n: 1, more: [] }
+   |             ----- local variable
+77 |         let a = mut local
+   |                     ----- borrowed here
+...
+80 |     keep
+   |     ^^^^
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0507]: `t.one` cannot be changed
+  --> tests/fail/names_for_places.dream:83:17
+   |
+82 | fn shown(t: Tree) {
+   |          - a plain parameter is read-only; declare it `mut t`
+83 |     let a = mut t.one
+   |                 ^^^^^
+
+error[E0507]: `n` cannot be changed
+  --> tests/fail/names_for_places.dream:88:17
+   |
+87 |     let n = 1
+   |         - declared with `let`; write `var n` to make it mutable
+88 |     let m = mut n
+   |                 ^
+   = try: var n = 1
+
+error[E0208]: after `mut` stands a place: a variable, a field, an element, or a call that gives a place back (`-> mut T`)
+  --> tests/fail/names_for_places.dream:92:17
+   |
+92 |     let m = mut 1 + 2
+   |                 ^^^^^
+   = a value that is made here is named by `let name = ..`, or `var name = ..` when it changes
+
+error[E0208]: after `mut` stands a place: a variable, a field, an element, or a call that gives a place back (`-> mut T`)
+  --> tests/fail/names_for_places.dream:93:17
+   |
+93 |     let l = mut Leaf { n: 1, more: [] }
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^
+   = a value that is made here is named by `let name = ..`, or `var name = ..` when it changes
+
+error[E0502]: `l` points into something that has changed
+  --> tests/fail/names_for_places.dream:98:9
+   |
+96 |     if t.maybe is Some(mut l) {
+   |        ------- `l` borrows `t.maybe` exclusively here
+97 |         t.maybe = None
+   |         -------------- `t.maybe` is overwritten here
+98 |         l.n = 1
+   |         ^^^^^^^
+   = while `l` is in use, reach the place through it; or name the place again after this line
+
+error[E0502]: `a` is no longer the only access to what it borrows
+   --> tests/fail/names_for_places.dream:106:30
+    |
+104 |         let a = mut t.leaves[last]
+    |                     -------------- `a` borrows `t.leaves[..]` exclusively here
+105 |         for j in i + 1..4 {
+106 |             t.leaves[j].n += a.n
+    |             -------------    ^^^
+    |             |
+    |             `t.leaves[..]` is used directly here, which ends the exclusive borrow
+    = while `a` is in use, reach the place through it; or name the place again after this line
+
+error[E0502]: `low` is no longer the only access to what it borrows
+   --> tests/fail/names_for_places.dream:114:5
+    |
+112 |     let low = mut v[..m]
+    |                   ------ `low` borrows `v` exclusively here
+113 |     let high = mut v[k..]
+    |                    ------ `v` is used directly here, which ends the exclusive borrow
+114 |     low[0] = high[0]
+    |     ^^^^^^^^^^^^^^^^
+    = while `low` is in use, reach the place through it; or name the place again after this line
+    = two slices are only separate if they have a common bound, `[..m]` and `[m..]`
+
+error[E0502]: `low` is no longer the only access to what it borrows
+   --> tests/fail/names_for_places.dream:119:5
+    |
+117 |     let low = mut v[..=m]
+    |                   ------- `low` borrows `v` exclusively here
+118 |     let high = mut v[m..]
+    |                    ------ `v` is used directly here, which ends the exclusive borrow
+119 |     low[0] = high[0]
+    |     ^^^^^^^^^^^^^^^^
+    = while `low` is in use, reach the place through it; or name the place again after this line
+    = two slices are only separate if they have a common bound, `[..m]` and `[m..]`
+
+error[E0507]: `t.one` cannot be changed
+   --> tests/fail/names_for_places.dream:122:17
+    |
+121 | fn moved(move t: Tree) -> Tree {
+    |               - bind it with `var t = move t` to change it
+122 |     let a = mut t.one
+    |                 ^^^^^
+
+error[E0502]: `a` is no longer the only access to what it borrows
+   --> tests/fail/names_for_places.dream:124:5
+    |
+122 |     let a = mut t.one
+    |                 ----- `a` borrows `t.one` exclusively here
+123 |     let u = t
+    |             - `t.one` is used directly here, which ends the exclusive borrow
+124 |     a.n = 1
+    |     ^^^^^^^
+    = while `a` is in use, reach the place through it; or name the place again after this line
+
+error[E0506]: `u` is only borrowed here, so its `Tree` cannot be moved out
+   --> tests/fail/names_for_places.dream:125:5
+    |
+123 |     let u = t
+    |         - borrowed by this pattern
+124 |     a.n = 1
+125 |     u
+    |     ^
+    = copy it with `.clone()`, pass it on as a plain argument, or swap in a replacement with `replace(mut place, new)`
+
+23 errors; `dream explain E0502` tells more

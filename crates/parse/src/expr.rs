@@ -289,7 +289,7 @@ impl Parser<'_> {
                     if self.at(LParen) && !self.line_break() {
                         let args = self.call_args()?;
                         e = self.mk(ExprKind::Method { recv: e, name, targs, args }, s);
-                    } else if self.at(LBrace) && !self.cx.head && !self.line_break() && (is_type_name(name.sym) || self.fields_ahead()) {
+                    } else if self.at(LBrace) && !self.line_break() && if self.cx.head { self.literal_in_head(s) } else { is_type_name(name.sym) || self.fields_ahead() } {
                         let path = self.expr_to_path(e, name, targs)?;
                         e = self.struct_lit(path, s)?;
                     } else if self.trailing_ahead() {
@@ -366,6 +366,17 @@ impl Parser<'_> {
     fn fields_ahead(&self) -> bool {
         self.nth(1).kind == Ident && self.nth(2).kind == Colon
     }
+    fn literal_in_head(&mut self, s: Span) -> bool {
+        let close = self.cur.close_index();
+        let after = self.token_at(close + 1);
+        let literal = self.fields_ahead() || self.nth(1).kind == RBrace && !after.nl && matches!(after.kind, LBrace | AmpAmp | PipePipe);
+        if literal {
+            let end = self.token_at(close).span();
+            let d = Diag::error("E0010", s.to(end), "in a condition `{` begins the block, so a literal of a struct stands in parentheses there");
+            self.report(d.insert_before(s, "(").insert_after(end, ")"));
+        }
+        literal
+    }
     #[inline]
     fn trailing_ahead(&self) -> bool {
         matches!(self.peek(), LBrace | Pipe | PipePipe) && self.trailing_block_ahead()
@@ -435,8 +446,9 @@ impl Parser<'_> {
             self.eat(PipePipe);
         }
         let params = self.ast.closure_params.extend(ps);
-        let body = if self.at(LBrace) { self.block()? } else { self.expr()? };
-        Ok(self.mk(ExprKind::Closure { params, body, owned, trailing }, s))
+        let ret = if !trailing && self.eat(Arrow) { self.ty()? } else { TyId::NONE };
+        let body = if self.at(LBrace) || ret.is_some() { self.block()? } else { self.expr()? };
+        Ok(self.mk(ExprKind::Closure { params, ret, body, owned, trailing }, s))
     }
 
     pub(crate) fn macro_ahead(&self) -> bool {
@@ -461,7 +473,7 @@ impl Parser<'_> {
                     ExprKind::MacroCall { path, tokens: self.token_block()? }
                 } else {
                     let p = self.path(false)?;
-                    if self.at(LBrace) && !self.cx.head && !self.line_break() && (is_type_name(t.sym()) || self.fields_ahead()) {
+                    if self.at(LBrace) && !self.line_break() && if self.cx.head { self.literal_in_head(s) } else { is_type_name(t.sym()) || self.fields_ahead() } {
                         return self.struct_lit(p, s);
                     }
                     ExprKind::Path(p)

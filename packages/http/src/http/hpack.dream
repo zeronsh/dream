@@ -268,10 +268,10 @@ impl Table {
     fn move_down(mut self) {
         let from = self.entries[self.first].at
         let count = self.bytes.len - from as usize
-        self.bytes.copy_within(from as usize, count, 0)
+        self.bytes.copy_within(from as usize..from as usize + count, 0)
         self.bytes.truncate(count)
         let left = self.len()
-        self.entries.copy_within(self.first, left, 0)
+        self.entries.copy_within(self.first..self.first + left, 0)
         self.entries.truncate(left)
         for i in 0..left { self.entries[i].at -= from }
         self.first = 0

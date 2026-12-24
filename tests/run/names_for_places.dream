@@ -1,0 +1,150 @@
+struct Point { x: i64, y: i64 }
+struct Leaf { count: usize, items: [u32; 8], name: str }
+struct Tree { leaves: Vec<Leaf>, root: Option<Point>, other: Point }
+enum Shape { Dot(Point), Line { from: Point, to: Point }, Empty }
+
+fn put(mut tree: Tree, i: usize, value: u32) {
+    let leaf = mut tree.leaves[i]
+    leaf.items[leaf.count] = value
+    leaf.count += 1
+}
+
+fn number() -> i64 {
+    var n = 5
+    let m = mut n
+    m += 1
+    m = m * 2
+    n
+}
+
+fn parts(mut p: Point) {
+    let Point { x, y: mut below } = mut p
+    below += x
+    let across = mut p.x
+    across = 100
+}
+
+fn two_fields(mut t: Tree)
+    needs Alloc
+{
+    let first = mut t.leaves
+    let second = mut t.other
+    second.x += first.len() as i64
+    first.push(Leaf { count: 0, items: [0; 8], name: "new" })
+    second.y += first.len() as i64
+}
+
+fn opened(mut t: Tree) -> bool {
+    if t.root is Some(mut p) {
+        p.x += 1
+        return true
+    }
+    t.root = Some(Point { x: 1, y: 1 })
+    false
+}
+
+fn or_leaves(mut t: Tree) -> i64 {
+    let Some(p) = mut t.root else { return -1 }
+    p.y *= 3
+    p.y
+}
+
+fn turned(mut s: Shape) {
+    match s {
+        Dot(mut p) => p.x = -p.x
+        Line { from: mut a, to } => a.x = to.x
+        Empty => s = Dot(Point { x: 7, y: 7 })
+    }
+}
+
+fn loops(mut v: [i64]) {
+    for mut x in mut v {
+        let y = mut x
+        y += 1
+    }
+    var i: usize = 0
+    while i < v.len() {
+        let x = mut v[i]
+        x *= 2
+        i += 1
+    }
+}
+
+fn chain(mut t: Tree)
+    needs Alloc
+{
+    let leaves = mut t.leaves
+    let leaf = mut leaves[0]
+    let items = mut leaf.items
+    let item = mut items[3]
+    item = 33
+    leaf.name = "chained {leaf.items[3]}"
+    leaves.push(Leaf { count: 1, items: [1; 8], name: "after" })
+}
+
+fn window(mut v: [i64]) {
+    let middle = mut v[1..3]
+    middle[0] = 50
+    middle.reverse()
+}
+
+fn add(mut to: i64, n: i64) { to += n }
+
+fn given(mut t: Tree) {
+    let o = mut t.other
+    add(mut o.x, 5)
+    add(mut o.y, o.x)
+}
+
+fn typed(mut p: Point) {
+    let x: i64 = mut p.x
+    x = 9
+}
+
+fn show(s: Shape) -> str
+    needs Alloc
+{
+    match s {
+        Dot(p) => "dot {p.x} {p.y}"
+        Line { from, to } => "line {from.x} {from.y} {to.x} {to.y}"
+        Empty => "empty"
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var t = Tree {
+        leaves: [Leaf { count: 0, items: [0; 8], name: "a" }],
+        root: None,
+        other: Point { x: 1, y: 2 }
+    }
+    put(mut t, 0, 11)
+    put(mut t, 0, 12)
+    Out.println("{t.leaves[0].count} {t.leaves[0].items[0]} {t.leaves[0].items[1]} {number()}")
+    parts(mut t.other)
+    Out.println("{t.other.x} {t.other.y}")
+    two_fields(mut t)
+    Out.println("{t.other.x} {t.other.y} {t.leaves.len()}")
+    Out.println("{or_leaves(mut t)} {opened(mut t)} {opened(mut t)} {or_leaves(mut t)}")
+    if t.root is Some(p) { Out.println("{p.x} {p.y}") }
+    chain(mut t)
+    Out.println("{t.leaves[0].name} {t.leaves[0].items[3]} {t.leaves[2].name}")
+    given(mut t)
+    typed(mut t.other)
+    Out.println("{t.other.x} {t.other.y}")
+    var shapes = [
+        Dot(Point { x: 1, y: 2 }),
+        Line { from: Point { x: 1, y: 2 }, to: Point { x: 3, y: 4 } },
+        Shape.Empty
+    ]
+    for mut s in mut shapes { turned(mut s) }
+    for s in shapes { Out.println(show(s)) }
+    var v: Vec<i64> = [1, 2, 3, 4]
+    loops(mut v)
+    window(mut v)
+    Out.println("{v[0]} {v[1]} {v[2]} {v[3]}")
+    let taken = mut v
+    taken.push(9)
+    Out.println("{v.len()}")
+}
