@@ -50,7 +50,7 @@ pub struct ByteSet {
 }
 
 impl ByteSet {
-    fn of(b: u8) -> ByteSet {
+    pub fn of(b: u8) -> ByteSet {
         var set = ByteSet {}
         set.add(b)
         set
@@ -58,7 +58,7 @@ impl ByteSet {
     pub fn add(mut self, b: u8) { self.words[(b >> 6) as usize] |= 1u64 << (b & 63) }
     @inline
     pub fn has(self, b: u8) -> bool { self.words[(b >> 6) as usize] >> (b & 63) & 1 == 1 }
-    fn count(self) -> u32 {
+    pub fn count(self) -> u32 {
         var n = 0u32
         for w in self.words { n += w.count_ones() }
         n
@@ -72,7 +72,7 @@ impl ByteSet {
         }
         None
     }
-    fn unite(mut self, other: ByteSet) {
+    pub fn unite(mut self, other: ByteSet) {
         for i in 0..4usize { self.words[i] |= other.words[i] }
     }
     fn common_bits(self) -> (u8, u8) {
@@ -100,7 +100,9 @@ impl ByteSet {
         }
         total
     }
-    fn share(self) -> f64 {
+    pub fn folded(self) -> Option<(u8, u8)> { folded_byte(self) }
+    pub fn has_beyond(self) -> bool { (self.words[2] | self.words[3]) != 0 }
+    pub fn share(self) -> f64 {
         (self.weight(0) + min(self.weight(2), MOST_BEYOND)) as f64 / 65536.0
     }
 }

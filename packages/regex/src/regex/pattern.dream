@@ -8,6 +8,7 @@ use regex.patternliterals.{
     stretch_of
 }
 use regex.patternexact.{Exact, Trail, exact_of}
+use regex.patternruns.{Runs, runs_of}
 use regex.patternsteps.{
     BROKEN, EDGE, KINDS, NEWLINE, OTHER, Program, RETURN, Step, WIDE_OTHER, WIDE_WORD, WORD, Walker,
     holds, program_of, same_both_ways, tell
@@ -31,6 +32,7 @@ const LEAST_ROOM: usize = 131072
 const CHUNK: usize = 32
 const MOST_SKIPS: usize = 8
 const NO_CLASS: u16 = u16.MAX
+const WORTH_RUNS: usize = 512
 
 @derive(Clone)
 @sealed
@@ -45,6 +47,7 @@ pub struct Matcher {
     inner: Option<Finder>
     first: Option<Finder>
     lead: Option<Lead>
+    runs: Option<Runs>
     exact: bool
     settled: bool
     anchored: bool
@@ -109,6 +112,9 @@ pub struct Cache {
     trails: Vec<Trail>
     found: Vec<usize>
     reached_end: bool
+    stopped: usize
+    tried: usize
+    covered: usize
 }
 
 fn put<T: Copy>(mut into: Vec<T>, value: T) {
@@ -292,6 +298,7 @@ impl Matcher {
             } else {
                 None
             }
+            runs: if literals.exact { None } else { runs_of(tree, line_end) }
             prefix: take(mut literals.prefix)
             inner: take(mut literals.inner)
             first: move first
@@ -326,6 +333,10 @@ impl Matcher {
         }
         match move self.first {
             Some(finder) => finder.free()
+            None => {}
+        }
+        match move self.runs {
+            Some(runs) => runs.free()
             None => {}
         }
         match move self.groups {
@@ -366,6 +377,9 @@ impl Matcher {
             }
             found: [usize.MAX; self.names.len * 2]
             reached_end: false
+            stopped: 0
+            tried: 0
+            covered: 0
         }
     }
 
@@ -475,6 +489,9 @@ impl Cache {
             trails: []
             found: []
             reached_end: false
+            stopped: 0
+            tried: 0
+            covered: 0
         }
     }
 
@@ -823,6 +840,12 @@ impl Automaton {
     }
 }
 
+enum Places {
+    At(usize, usize)
+    After(usize)
+    Nowhere
+}
+
 struct Run {
     searching: bool
     earliest: bool
@@ -877,7 +900,10 @@ impl Matcher {
                     last = Some(i - 1)
                     if run.earliest { return last }
                 }
-                if entry & DEAD != 0 { return last }
+                if entry & DEAD != 0 {
+                    cache.stopped = i
+                    return last
+                }
                 if filtering && entry & RESTING != 0 && last is None {
                     if i > ahead && filter is Some(finder) {
                         let (place, _) = finder.next(bytes, i)?
@@ -990,6 +1016,7 @@ impl Matcher {
                 continue
             }
             cache.reached_end = true
+            cache.stopped = bytes.len
             entry = cache.forward.table[state as usize + end_class]
             if entry & UNKNOWN != 0 {
                 entry = cache.forward.follow(program, state, None, end_class, self.longest, rests)
@@ -1139,6 +1166,14 @@ impl Matcher {
             cache.reached_end = false
             return None
         }
+        var from = from
+        if !self.anchored && self.lead is None && (self.runs is Some(_) || self.prefix is Some(_)) {
+            match self.try_places(mut cache, bytes, from) {
+                At(start, end) => return Some((start, end))
+                Nowhere => return None
+                After(at) => from = at
+            }
+        }
         let end = self.run_forward(mut cache, bytes, from, Run {
             searching: !self.anchored,
             earliest: false,
@@ -1148,6 +1183,39 @@ impl Matcher {
         if self.width is Some(n) { return Some((end - n, end)) }
         let start = self.run_backward(mut cache, bytes, end, from)?
         Some((start, end))
+    }
+
+    fn try_places(self, mut cache: Cache, bytes: [u8], from: usize) -> Places {
+        var (at, tries, walked) = (from, 0usize, 0usize)
+        loop {
+            let by_runs = self.prefix is None || cache.tried * WORTH_RUNS > cache.covered
+            let place = if by_runs && self.runs is Some(runs) {
+                runs.next(bytes, at)
+            } else if self.prefix is Some(finder) {
+                let found = finder.next(bytes, at)
+                if found is Some((place, _)) { Some(place) } else { None }
+            } else {
+                Some(at)
+            }
+            let Some(start) = place else {
+                cache.reached_end = true
+                cache.covered = cache.covered +| (bytes.len - at)
+                return Places.Nowhere
+            }
+            let end = self.run_forward(mut cache, bytes, start, Run {
+                searching: false,
+                earliest: false,
+                filter: false
+            })
+            cache.covered = cache.covered +| (start - at)
+            if end is Some(e) { return Places.At(start, e) }
+            cache.tried = cache.tried +| 1
+            tries += 1
+            walked += cache.stopped - start
+            at = start + 1
+            if at > bytes.len { return Places.Nowhere }
+            if tries >= 16 && walked + tries * 16 > at - from { return Places.After(at) }
+        }
     }
 
     pub fn match_at(self, mut cache: Cache, bytes: [u8], from: usize) -> Option<usize> {
