@@ -20,6 +20,7 @@ mod start;
 mod stubs;
 mod unwind;
 
+pub use debug::{PrologueStep, prologue_step};
 pub use image::{link, link_archive, link_pieces};
 pub use import_library::import_library;
 pub use dynamic::{ATTACH, LIBC, Needs};
