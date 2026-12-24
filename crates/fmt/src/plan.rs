@@ -889,6 +889,7 @@ impl Planner<'_> {
         let toks = self.toks.all;
         let mut found = vec![];
         let mut end = base;
+        let is_kept = |i: usize| raw[..raw.partition_point(|r| r.start <= i)].last().is_some_and(|r| i < r.end);
         for (i, t) in toks.iter().enumerate() {
             let hi = if t.kind == Eof { base + text.len() as u32 } else { t.lo };
             let mut flags = self.plan.flags[i];
@@ -928,7 +929,7 @@ impl Planner<'_> {
                     flags |= flag::HARD;
                 }
             }
-            if t.kind == Bang && self.roles[i] == Role::Plain && toks.get(i + 1).is_some_and(|n| n.kind == LBrace) {
+            if t.kind == Bang && self.roles[i] == Role::Plain && toks.get(i + 1).is_some_and(|n| n.kind == LBrace) && !is_kept(i) {
                 self.plan.flags[i + 1] |= flag::MACRO;
             }
             if self.is_tall(t) {

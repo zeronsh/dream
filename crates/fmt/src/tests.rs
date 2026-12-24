@@ -130,6 +130,7 @@ fn what_is_broken_stays_as_it_is() {
     assert_eq!(done.problems[0].code, "E0001");
     let unclosed = "fn  a( ){ }\nfn  b( ){ \"abc\n";
     assert!(within(unclosed, NARROW).text.ends_with("fn  b( ){ \"abc\n"));
+    becomes("struct File sql!{{}fn main()}", "struct File sql!{{}\nfn main()\n}");
     let two_unclosed = "fn  a( ){ }\nimpl  L{fn  m(){match  a{(=)}}{";
     assert_eq!(within(two_unclosed, NARROW).text, "fn a() {}\nimpl  L{fn  m(){match  a{(=)}}{");
 }
