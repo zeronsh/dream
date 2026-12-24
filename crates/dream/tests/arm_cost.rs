@@ -11,14 +11,14 @@ use std::path::Path;
 use std::process::Command;
 
 const BUDGETS: [(&str, &str, u64); 20] = [
-    ("binary_trees", "10", 4_571_000),
+    ("binary_trees", "10", 4_300_000),
     ("crc32", "200000", 879_000),
     ("dijkstra", "1000", 1_657_000),
     ("fannkuch", "7", 818_000),
     ("hash_map", "3000", 863_000),
     ("json", "100", 3_101_000),
     ("log_analyzer", "2000", 1_428_000),
-    ("lru", "5000", 626_000),
+    ("lru", "5000", 617_000),
     ("mandelbrot", "40", 951_000),
     ("matmul", "40", 130_000),
     ("nbody", "2000", 471_000),

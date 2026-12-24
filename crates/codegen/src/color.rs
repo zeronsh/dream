@@ -28,6 +28,7 @@ pub struct Coloring {
 pub const SPLIT: u8 = 0xff;
 const MUCH_HOTTER: f32 = 16.0;
 const RENT: f32 = 0.5;
+const RARE: f32 = 0.125;
 pub const UNSET: u8 = 0xfe;
 
 impl Coloring {
@@ -405,9 +406,16 @@ impl<M: Machine> Colorer<'_, M> {
         }
         units.sort_unstable_by_key(|u| u.order);
         let lists = std::mem::take(&mut self.lists);
-        let failed: Vec<&Unit> = units.iter().filter(|u| !self.place(u.members(&lists), fixed_of.at(u.root))).collect();
-        for u in failed {
-            self.split(u.members(&lists), fixed_of.at(u.root), NO_LOOP);
+        let mut failed: Vec<(Vec<u32>, Vec<u32>)> = vec![];
+        for u in &units {
+            let (frags, fixed) = (u.members(&lists), fixed_of.at(u.root));
+            if !self.place(frags, fixed) {
+                let rest = self.leave_rare_blocks(frags, fixed);
+                failed.push(rest.unwrap_or_else(|| (frags.to_vec(), fixed.to_vec())));
+            }
+        }
+        for (frags, fixed) in failed {
+            self.split(&frags, &fixed, NO_LOOP);
         }
         if !self.stuck.is_empty() {
             self.rank = vec![0; n];
@@ -789,6 +797,39 @@ impl<M: Machine> Colorer<'_, M> {
         let r = self.choose(&rest, &rest_fixed, free);
         self.settle(&rest, r);
         true
+    }
+
+    fn leave_rare_blocks(&mut self, frags: &[u32], fixed: &[u32]) -> Option<(Vec<u32>, Vec<u32>)> {
+        if frags.len() < 2 {
+            return None;
+        }
+        self.exempt(frags, fixed, true);
+        let free: Vec<Bits> = frags.iter().map(|&i| self.class_mask(i) & !self.busy_for(i, self.frag(i).start, self.frag(i).end)).collect();
+        self.exempt(frags, fixed, false);
+        let hottest = frags.iter().map(|&i| self.f.blocks[self.frag(i).block].freq).fold(0.0, f32::max);
+        let mut apart: Score = [0.0; MOST_REGS];
+        let mut some = 0;
+        for (&i, own) in frags.iter().zip(&free) {
+            some |= own;
+            for &(j, w) in self.links.at(i).iter().filter(|x| x.0 > i) {
+                if let Ok(k) = frags.binary_search_by_key(&(self.frag(j).start, self.frag(j).end, j), |&x| (self.frag(x).start, self.frag(x).end, x)) {
+                    RegSet(own ^ free[k]).iter().for_each(|r| apart[r.0 as usize] += w);
+                }
+            }
+        }
+        let holds = |r: u8| frags.iter().zip(&free).all(|(&i, m)| m >> r & 1 != 0 || self.f.blocks[self.frag(i).block].freq <= hottest * RARE);
+        let cheap = RegSet(some).iter().filter(|r| apart[r.0 as usize] <= hottest * RARE && holds(r.0)).fold(0, |m, r| m | (1 as Bits) << r.0);
+        if cheap == 0 {
+            return None;
+        }
+        let mut score: Score = [0.0; MOST_REGS];
+        self.wishes(frags, fixed, |r, w| score[r as usize] += w);
+        let r = self.best(&std::array::from_fn(|r| score[r] - 2.0 * apart[r]), cheap, self.arrival(frags));
+        let (near, rest): (Vec<(u32, Bits)>, Vec<(u32, Bits)>) = frags.iter().copied().zip(free).partition(|x| x.1 >> r.0 & 1 != 0);
+        let [near, rest] = [near, rest].map(|l| l.into_iter().map(|x| x.0).collect::<Vec<u32>>());
+        self.settle(&near, r);
+        let rest_fixed = self.fixed_in(&rest, fixed);
+        Some((rest, rest_fixed))
     }
 
     fn fixed_in(&self, frags: &[u32], fixed: &[u32]) -> Vec<u32> {
