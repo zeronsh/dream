@@ -1,0 +1,66 @@
+use std.lock.Lock
+use std.sync.Atomic
+use std.thread.threads
+use std.time.micros
+
+struct Shelf { items: u64, changes: u64, is_over: bool }
+
+struct Refused {}
+
+fn has_some(s: Shelf, who: usize) -> bool
+    fails Refused
+{
+    if s.items == 0 && !s.is_over && s.changes % 7 == who as u64 { fail Refused {} }
+    s.items > 0 || s.is_over
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for (makers, takers) in [(1usize, 1usize), (2, 3), (5, 7)] {
+        let shelf = Lock.new(Shelf { items: 0, changes: 0, is_over: false })
+        let taken = Atomic.new(0u64)
+        let made = Atomic.new(0usize)
+        threads(|mut all| {
+            for maker in 0..makers {
+                all.start(|| {
+                    for _ in 0..3000usize {
+                        shelf.change(|mut s| { s.items += 1; s.changes += 1 })
+                    }
+                    if made.add(1) + 1 == makers { shelf.change(|mut s| s.is_over = true) }
+                })
+            }
+            for who in 0..takers {
+                all.start(|| {
+                    var round = 0usize
+                    loop {
+                        round += 1
+                        let take = |mut s: Shelf| {
+                            if s.items == 0 { return false }
+                            s.items -= 1
+                            s.changes += 1
+                            true
+                        }
+                        let got = if round % 3 == 0 {
+                            try shelf.change_within(micros(50), |s| has_some(s, who)?, take)
+                        } else {
+                            match try shelf.change_when(|s| has_some(s, who)?, take) {
+                                Ok(x) => Ok(Some(x))
+                                Err(e) => Err(e)
+                            }
+                        }
+                        match got {
+                            Ok(Some(true)) => { taken.add(1) }
+                            Ok(Some(false)) => break
+                            _ => {}
+                        }
+                    }
+                })
+            }
+        })
+        assert taken.load() == makers as u64 * 3000
+        let left = shelf.read(|s| s.items)
+        assert left == 0
+    }
+    Out.println("every item was taken once")
+}

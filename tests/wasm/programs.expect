@@ -32,6 +32,7 @@ wasi tests/run/packages/actors_in_short.dream: tasks that move between cores
 wasi tests/run/packages/turns_that_are_swapped.dream: tasks that move between cores
 wasi tests/run/packages/two_programs_and_one_folder.dream: tasks that move between cores
 wasi tests/run/pile_of_threads.dream: threads
+wasi tests/run/questions_fail_while_others_look.dream: threads
 wasi tests/run/tasks_and_threads_keep_copies.dream: threads
 wasi tests/run/tasks_go_on_while_a_thread_reads_a_text.dream: threads
 wasi tests/run/text_of_a_task_that_a_thread_reads.dream: threads
@@ -91,6 +92,7 @@ web tests/run/packages/turns_that_are_swapped.dream: tasks that move between cor
 web tests/run/packages/two_programs_and_one_folder.dream: tasks that move between cores
 web tests/run/pile_of_threads.dream: threads
 web tests/run/places_beyond_every_file.dream: Fs
+web tests/run/questions_fail_while_others_look.dream: threads
 web tests/run/tasks_and_threads_keep_copies.dream: threads
 web tests/run/tasks_go_on_while_a_thread_reads_a_text.dream: threads
 web tests/run/text_of_a_task_that_a_thread_reads.dream: threads

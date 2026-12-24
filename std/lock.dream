@@ -26,6 +26,9 @@ const READERS_WAIT: u32 = 0x4000_0000
 const CHANGERS_WAIT: u32 = 0x8000_0000
 const MOST_READERS: u32 = 0x3fff_fffe
 const SPINS: u32 = 5
+const MOST_TURNS: u32 = 4
+const LOOKER: u32 = 0x40_0000
+const MANY_LOOK: u32 = 0x1000_0000
 const LOOKS: u32 = 20
 const SUSPICIOUS_AFTER: u64 = 100_000_000
 const FOREVER: u64 = 0xffff_ffff_ffff_ffff
@@ -355,10 +358,12 @@ fn leave_and_ask(d: Door, how_many: u32)
 {
     let changes = addr_of(d.gate.place().watch.changes)
     let one_by_one = sys.wakes_in_order()
-    addr_of(d.gate.place().watch.to_ask).store(if one_by_one { how_many } else { 0 })
+    addr_of(d.gate.place().watch.to_ask).store(
+        if one_by_one && how_many > 0 { how_many - 1 } else { 0 }
+    )
     atomic_store(changes, changes.load() +% 1)
     open_after_change(d)
-    futex_wake(changes, if one_by_one { 1 } else { EVERYONE })
+    if how_many > 0 { futex_wake(changes, if one_by_one { 1 } else { EVERYONE }) }
 }
 
 @inline
@@ -366,7 +371,11 @@ fn leave_after_change(d: Door)
     requires parts(state_of(d), ALL, ALL)
 {
     let watchers = d.gate.peek().watch.watchers
-    if unlikely(watchers != 0) { leave_and_ask(d, watchers - 1) } else { open_after_change(d) }
+    if unlikely(watchers != 0) {
+        leave_and_ask(d, watchers & (LOOKER - 1))
+    } else {
+        open_after_change(d)
+    }
 }
 
 @inline
@@ -411,6 +420,25 @@ fn leave_unchanged(d: Door)
     addr_of(d.gate.place().watch.to_ask).store(to_ask - 1)
     open_after_change(d)
     futex_wake(addr_of(d.gate.place().watch.changes), 1)
+}
+
+fn look_for_change(d: Door) -> bool
+    requires parts(state_of(d), ALL, ALL)
+    ensures parts(state_of(d), ALL, ALL)
+{
+    let changes = addr_of(d.gate.place().watch.changes)
+    let watchers = addr_of(d.gate.place().watch.watchers)
+    let seen = changes.load()
+    let watch_now = watchers.load()
+    if watch_now >= MANY_LOOK { return false }
+    watchers.store(watch_now + LOOKER)
+    leave_unchanged(d)
+    var looks = 0u32
+    while atomic_load(changes) == seen && may_look_again(looks) { looks += 1 }
+    let has_changed = atomic_load(changes) != seen
+    enter_to_change(d)
+    watchers.store(watchers.load() - LOOKER)
+    has_changed
 }
 
 fn wait_for_change(d: Door, limit: u64)
@@ -577,10 +605,16 @@ impl<T: Owned> Lock<T> {
     {
         let d = self.door()
         enter_to_change(d)
+        var turns = 0u32
         while !self.is_ready(ready)
             invariant parts(state_of(d), ALL, ALL)
         {
-            wait_for_change(d, FOREVER)
+            if turns < MOST_TURNS && runs_beside_others() {
+                turns = if look_for_change(d) { turns + 1 } else { MOST_TURNS }
+            } else {
+                wait_for_change(d, FOREVER)
+                turns = 0
+            }
         }
         var held = entered(d)
         hold(addr_of_mut(mut held))
@@ -601,6 +635,7 @@ impl<T: Owned> Lock<T> {
         let d = self.door()
         let end = now_nanos() +| max(limit.nanos, 0) as u64
         enter_to_change(d)
+        var turns = 0u32
         while !self.is_ready(ready)
             invariant parts(state_of(d), ALL, ALL)
         {
@@ -609,7 +644,12 @@ impl<T: Owned> Lock<T> {
                 leave_unchanged(d)
                 return None
             }
-            wait_for_change(d, end - now)
+            if turns < MOST_TURNS && runs_beside_others() {
+                turns = if look_for_change(d) { turns + 1 } else { MOST_TURNS }
+            } else {
+                wait_for_change(d, end - now)
+                turns = 0
+            }
         }
         var held = entered(d)
         hold(addr_of_mut(mut held))
