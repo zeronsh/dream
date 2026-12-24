@@ -206,7 +206,7 @@ fn a_program_built_before_std_was_laid_aside_is_explained_after() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("before-std");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_dream"), dir.join("dream")).unwrap();
+    assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_dream")).arg(dir.join("dream")).status().unwrap().success());
     std::fs::write(dir.join("a.dream"), "fn last(xs: Vec<i64>, i: usize) -> i64 { xs[i] }\nfn main() needs Out, In {\n    provide Alloc = Arena(1.kib)\n    var xs = Vec<i64>()\n    for i in 0..9i64 { xs.push(i) }\n    for line in In.lines() { xs.push(1) }\n    let long = \"long \".repeat(50)\n    var known: Map<str, i64> = Map.new()\n    known.insert(long, 1)\n    xs.remove(3)\n    Out.println(\"{last(xs, 11)}\")\n}\n").unwrap();
     let mut run = Command::new(dir.join("dream")).args(["run", "a.dream"]).current_dir(&dir).env("XDG_CACHE_HOME", dir.join("cache")).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let input = run.stdin.take();
