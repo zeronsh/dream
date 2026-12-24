@@ -19,6 +19,12 @@ fn root_len(path: str) -> usize {
     b.len
 }
 
+fn drive_len(path: str) -> usize {
+    if on_windows() && path.len > 1 && path[0].is_alpha() && path[1] == b':' { 2 } else { 0 }
+}
+
+fn start_len(path: str) -> usize { max(root_len(path), drive_len(path)) }
+
 fn last_separator(path: str) -> Option<usize> {
     if !on_windows() { return path.rfind('/') }
     var n = path.len
@@ -31,26 +37,33 @@ pub fn is_absolute(path: str) -> bool { root_len(path) > 0 }
 pub fn join(base: str, part: str) -> String
     needs Alloc
 {
-    if base.len == 0 || is_absolute(part) { return part.to_string() }
+    let (start, root) = (start_len(part), root_len(base))
+    if start == 1 && start_len(base) > 1 {
+        let drive = if root == 0 { base[..2] } else { without_end(base[..root], 2) }
+        return "{drive}{part}"
+    }
+    if base.len == 0 || start > 0 { return part.to_string() }
     if part.len == 0 { return base.to_string() }
-    if separates(base[base.len - 1]) { "{base}{part}" } else { "{base}/{part}" }
+    let is_open = separates(base[base.len - 1]) || root == 0 && drive_len(base) == base.len
+    if is_open { "{base}{part}" } else { "{base}/{part}" }
 }
 
-fn without_trailing(path: str) -> str {
+fn without_end(path: str, least: usize) -> str {
     var n = path.len
-    let root = max(root_len(path), 1)
-    while n > root && separates(path[n - 1]) { n -= 1 }
+    while n > least && separates(path[n - 1]) { n -= 1 }
     path[..n]
 }
 
+fn without_trailing(path: str) -> str { without_end(path, max(start_len(path), 1)) }
+
 pub fn parent(path: str) -> Option<str> {
     let whole = without_trailing(path)
-    let root = root_len(whole)
+    let root = start_len(whole)
     if whole.len == root { return None }
     match last_separator(whole) {
         Some(i) if i < root => Some(whole[..root])
         Some(i) => Some(without_trailing(whole[..i]))
-        None => Some("")
+        None => Some(whole[..root])
     }
 }
 
@@ -61,7 +74,7 @@ pub fn file_name(path: str) -> Option<str> {
         None => 0
     }
     if start < root_len(whole) { return None }
-    let name = whole[start..]
+    let name = whole[max(start, drive_len(whole))..]
     if name.len == 0 || name == "." || name == ".." { None } else { Some(name) }
 }
 
@@ -92,7 +105,7 @@ pub fn with_extension(path: str, extension: str) -> String
 }
 
 pub fn components(path: str) -> Iter<str> {
-    let root = root_len(path)
+    let root = start_len(path)
     if root > 0 { yield path[..root] }
     var start = root
     for i in root..=path.len {
@@ -106,6 +119,7 @@ pub fn components(path: str) -> Iter<str> {
 pub fn normalize(path: str) -> String
     needs Alloc
 {
+    let start = start_len(path)
     var kept: Vec<str> = []
     for part in components(path) {
         if part != ".." {
@@ -114,14 +128,16 @@ pub fn normalize(path: str) -> String
         }
         match kept.last() {
             Some(before) if root_len(before) > 0 => {}
-            Some(before) if before != ".." => { kept.pop() }
+            Some(before) if before != ".." && (kept.len > 1 || start == 0) => { kept.pop() }
             _ => kept.push(part)
         }
     }
     if kept.is_empty { return ".".to_string() }
     var out = String.new()
+    if start == 0 && start_len(kept[0]) > 0 { out.push_str("./") }
     for (i, part) in kept.iter().enumerate() {
-        if i > 0 && !separates(kept[i - 1][kept[i - 1].len - 1]) { out.push_str("/") }
+        let is_open = i == 1 && start > 0 && (start == 2 || separates(kept[0][start - 1]))
+        if i > 0 && !is_open { out.push_str("/") }
         out.push_str(part)
     }
     out
@@ -172,4 +188,8 @@ test "paths of Windows" {
     expect normalize("C:/a/../../b\\c") == "C:/b/c" &&
         normalize("//host/share/../a") == "//host/share/a"
     expect join("C:/", "a") == "C:/a" && join("a", "C:/b") == "C:/b" && join("a\\", "b") == "a\\b"
+    expect join("C:/a", "/b") == "C:/b" && join("C:a", "/b") == "C:/b" && join("C:", "b") == "C:b"
+    expect join("//host/share/a", "\\b") == "//host/share\\b" && join("a", "C:b") == "C:b"
+    expect parent("C:a") == Some("C:") && file_name("C:a") == Some("a") && file_name("C:") == None
+    expect normalize("a/../C:/b") == "./C:/b" && normalize("C:a/../../b") == "C:../b"
 }
