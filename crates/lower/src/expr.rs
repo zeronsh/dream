@@ -1367,7 +1367,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 if let Some(code) = self.guard(cond, fact::HOLDS, TrapCode::Assert)
                     && match code {
                         TrapCode::Assert => !crate::scan::only_states(self.cx.p, self.body(), cond),
-                        _ => crate::scan::runs(self.cx.p, self.cx.bodies, self.body(), cond, &mut vec![]),
+                        _ => crate::scan::runs(self.cx.p, self.cx.bodies, self.body(), cond, &mut vec![]) && !self.never_ends(cond),
                     }
                 {
                     self.require(cond, code, None);
