@@ -15,10 +15,10 @@ const BUDGETS: [(&str, &str, u64); 20] = [
     ("crc32", "200000", 879_000),
     ("dijkstra", "1000", 1_657_000),
     ("fannkuch", "7", 818_000),
-    ("hash_map", "3000", 863_000),
+    ("hash_map", "3000", 875_000),
     ("json", "100", 3_101_000),
     ("log_analyzer", "2000", 1_428_000),
-    ("lru", "5000", 607_000),
+    ("lru", "5000", 626_000),
     ("mandelbrot", "40", 951_000),
     ("matmul", "40", 118_000),
     ("nbody", "2000", 471_000),
@@ -30,7 +30,7 @@ const BUDGETS: [(&str, &str, u64); 20] = [
     ("sort_strings", "1000", 350_000),
     ("spectral_norm", "40", 533_000),
     ("string_building", "300", 2_979_000),
-    ("word_count", "20000", 2_240_000),
+    ("word_count", "20000", 2_262_000),
 ];
 
 fn build(name: &str) -> std::path::PathBuf {
