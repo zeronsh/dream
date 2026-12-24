@@ -46,7 +46,8 @@ struct Make<'a> {
     lens: Vec<Value>,
     vals: Vec<(Type, Value)>,
     vars: Vec<(Type, Value)>,
-    homes: Vec<(Value, u32)>,
+    homes: Vec<(Value, u32, bool)>,
+    given: i32,
     outs: Vec<Block>,
     left: i32,
     depth: u32,
@@ -129,7 +130,7 @@ pub fn generate(seed: u64) -> Kernel {
     let id = m.declare("shader", sig, FuncAttrs::default());
     let b = Builder::start(&mut f);
     let left = r.range(3, 22) as i32;
-    let mut x = Make { r, b, slices: slices.clone(), at: vec![], lens: vec![], vals: vec![], vars: vec![], homes: vec![], outs: vec![], left, depth: 0, spans: 0, turns: 0 };
+    let mut x = Make { r, b, slices: slices.clone(), at: vec![], lens: vec![], vals: vec![], vars: vec![], homes: vec![], given: 0, outs: vec![], left, depth: 0, spans: 0, turns: 0 };
     x.start();
     while x.left > 0 {
         x.step();
@@ -197,8 +198,24 @@ impl Make<'_> {
                 let v = self.known(Type::I32);
                 self.b.store(v, p, k as i32 * 4);
             }
-            self.homes.push((p, n));
+            self.homes.push((p, n, true));
         }
+        self.given = 4 + (self.slices.len() + VALUES) as i32 * 4;
+        if self.r.chance(35) {
+            let n = self.r.range(1, self.given as usize / 4) as u32;
+            let from = self.r.below(self.given as usize / 4 + 1 - n as usize) as i32 * 4;
+            let from = self.b.addr(given, Value::NONE, 1, from);
+            let p = self.copied(from, n * 4);
+            let changes = self.r.chance(40);
+            self.homes.push((p, n, changes));
+        }
+    }
+    fn copied(&mut self, from: Value, size: u32) -> Value {
+        let s = self.b.slot(size, 8);
+        let p = self.b.ins(Inst::SlotAddr(s, 0));
+        let n = self.b.i64(size as i64);
+        self.b.emit(Inst::MemCopy(p, from, n, 0));
+        p
     }
     fn finish(&mut self) {
         for k in 0..self.slices.len() {
@@ -250,7 +267,9 @@ impl Make<'_> {
         let all: Vec<Value> = self.vals.iter().filter(|v| v.0 == from).map(|v| v.1).collect();
         let v = self.r.pick(&all);
         let op = if from.scalar_bits() > to.scalar_bits() { CastOp::Trunc } else { self.r.pick(&[CastOp::Zext, CastOp::Zext, CastOp::Sext]) };
-        self.b.cast(op, to, v)
+        let v = self.b.cast(op, to, v);
+        self.keep(to, v);
+        v
     }
     fn traps(&mut self, op: Inst) {
         self.spans += 1;
@@ -277,8 +296,24 @@ impl Make<'_> {
                 let op = self.r.pick(&[BinOp::And, BinOp::Or]);
                 self.b.bin(op, x, y)
             }
+            2..=3 => {
+                let (x, k) = (self.of(Type::I32), self.r.pick(&[1, 3, 7, 15]));
+                let k = self.b.iconst(Type::I32, k);
+                let x = self.b.bin(BinOp::And, x, k);
+                let y = self.of(Type::I32);
+                let x = self.b.bin(BinOp::Sub, x, y);
+                let y = self.of(Type::I32);
+                let widen = [CastOp::Zext, CastOp::Sext];
+                let (one, other) = (self.r.pick(&widen), self.r.pick(&widen));
+                let (a, b) = (self.b.cast(one, Type::I64, x), self.b.cast(other, Type::I64, y));
+                let again = self.r.pick(&widen);
+                let again = self.b.cast(again, Type::I64, x);
+                [a, b, again].into_iter().for_each(|v| self.keep(Type::I64, v));
+                let cc = self.r.pick(&ALL);
+                self.b.cmp(cc, a, b)
+            }
             k => {
-                let ty = if k < 6 { Type::I64 } else { Type::I32 };
+                let ty = if k < 7 { Type::I64 } else { Type::I32 };
                 let (x, y) = (self.of(ty), self.of(ty));
                 let cc = self.r.pick(&ALL);
                 self.b.cmp(cc, x, y)
@@ -286,7 +321,8 @@ impl Make<'_> {
         }
     }
     fn index(&mut self, below: Value) -> Value {
-        match self.r.below(10) {
+        match self.r.below(12) {
+            10..=11 => self.of(Type::I64),
             0..=1 => {
                 let k = self.r.below(5) as i64;
                 self.b.i64(k)
@@ -337,7 +373,7 @@ impl Make<'_> {
     }
     fn step(&mut self) {
         self.left -= 1;
-        match self.r.below(26) {
+        match self.r.below(34) {
             0..=5 => {
                 let all: Vec<usize> = (0..self.slices.len()).filter(|k| self.slices[*k].how != Use::Adds).collect();
                 let k = self.r.pick(&all);
@@ -434,13 +470,14 @@ impl Make<'_> {
                 self.keep(ty, v);
             }
             20 if !self.homes.is_empty() => {
-                let (p, n) = self.homes[0];
+                let all = self.homes.clone();
+                let (p, n, changes) = self.r.pick(&all);
                 let n = self.b.i64(n as i64);
                 let i = self.index(n);
                 let c = self.b.cmp(Cc::Ult, i, n);
                 self.traps(Inst::Check(c, TrapCode::Bounds));
                 let p = self.b.addr(p, i, 4, 0);
-                if self.r.chance(50) {
+                if changes && self.r.chance(50) {
                     let v = self.of(Type::I32);
                     self.b.store(v, p, 0);
                 } else {
@@ -454,8 +491,160 @@ impl Make<'_> {
             }
             22..=23 if self.depth < 4 => self.choice(),
             24..=25 if self.depth < 3 => self.turns(),
+            26 => self.whole(),
+            27 if !self.homes.is_empty() => {
+                let all = self.homes.clone();
+                let (p, n, changes) = self.r.pick(&all);
+                if !changes || n < 2 {
+                    return;
+                }
+                let many = self.r.range(1, n as usize) as u32;
+                let to = self.r.below((n - many) as usize + 1) as i32 * 4;
+                let from = self.r.below((n - many) as usize + 1) as i32 * 4;
+                let (to, from) = (self.b.addr(p, Value::NONE, 1, to), self.b.addr(p, Value::NONE, 1, from));
+                let size = self.b.i64(many as i64 * 4);
+                if self.r.chance(70) {
+                    self.b.emit(Inst::MemMove(to, from, size, 0));
+                } else {
+                    let with = self.r.pick(&[0, 0, 1, 255]);
+                    let with = self.b.iconst(Type::I8, with);
+                    self.b.emit(Inst::MemSet(to, with, size, 0));
+                }
+            }
+            28 if self.depth < 4 => self.ways(),
+            29 => {
+                let ty = self.r.pick(&[Type::I8, Type::I16]);
+                let (x, y) = (self.of(ty), self.of(ty));
+                let v = match self.r.below(3) {
+                    0 => {
+                        let op = self.r.pick(&[BinOp::SAddSat, BinOp::SSubSat, BinOp::UAddSat, BinOp::USubSat, BinOp::SMin, BinOp::UMax, BinOp::Rotl]);
+                        self.b.bin(op, x, y)
+                    }
+                    1 => {
+                        let op = self.r.pick(&[CkOp::SAdd, CkOp::UAdd, CkOp::SSub, CkOp::USub, CkOp::SMul, CkOp::UMul]);
+                        self.traps_with(Inst::Ck(op, x, y))
+                    }
+                    _ => {
+                        let op = self.r.pick(&[BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Xor]);
+                        self.b.bin(op, x, y)
+                    }
+                };
+                self.keep(ty, v);
+            }
+            30 => {
+                let x = self.of(Type::F32);
+                let v = match self.r.below(4) {
+                    0 => {
+                        let y = self.of(Type::F32);
+                        self.b.bin(BinOp::FDiv, x, y)
+                    }
+                    1 => {
+                        let y = self.of(Type::F32);
+                        let op = self.r.pick(&[BinOp::FMin, BinOp::FMax]);
+                        self.b.bin(op, x, y)
+                    }
+                    2 => {
+                        let op = self.r.pick(&[CastOp::FpToSi, CastOp::FpToUi]);
+                        let ty = self.r.pick(&[Type::I32, Type::I32, Type::I64]);
+                        self.b.cast(op, ty, x)
+                    }
+                    _ => {
+                        let op = self.r.pick(&[UnOp::FNeg, UnOp::FAbs, UnOp::FFloor, UnOp::FCeil, UnOp::FTrunc, UnOp::FRound]);
+                        self.b.un(op, x)
+                    }
+                };
+                let ty = self.b.f.ty(v);
+                self.keep(ty, v);
+            }
+            31 => {
+                let ty = self.r.pick(&[Type::I32, Type::I64]);
+                let x = self.of(ty);
+                let op = self.r.pick(&[UnOp::Neg, UnOp::Not, UnOp::Clz, UnOp::Ctz, UnOp::Popcnt, UnOp::Bswap]);
+                let v = self.b.un(op, x);
+                self.keep(ty, v);
+            }
+            32..=33 if self.depth < 3 => self.at_least_once(),
             _ => {}
         }
+    }
+    fn whole(&mut self) {
+        let k = self.r.below(self.slices.len());
+        if self.slices[k].how == Use::Adds {
+            return;
+        }
+        let size = self.slices[k].size;
+        let (from, ..) = self.place(k);
+        let p = self.copied(from, size);
+        let fields = self.slices[k].fields.clone();
+        if self.r.chance(40) {
+            let (ty, at) = self.r.pick(&fields);
+            let v = self.of(ty);
+            self.b.store(v, p, at as i32);
+        }
+        let to: Vec<usize> = (0..self.slices.len()).filter(|t| self.slices[*t].size == size && matches!(self.slices[*t].how, Use::Own | Use::Part)).collect();
+        if !to.is_empty() && self.r.chance(50) {
+            let t = self.r.pick(&to);
+            let (to, ..) = self.place(t);
+            let n = self.b.i64(size as i64);
+            self.b.emit(Inst::MemCopy(to, p, n, 0));
+        }
+        let (ty, at) = self.r.pick(&fields);
+        let v = self.b.load(ty, p, at as i32);
+        self.keep(ty, v);
+    }
+    fn ways(&mut self) {
+        let ty = self.r.pick(&[Type::I32, Type::I32, Type::I64]);
+        let val = self.of(ty);
+        let end = self.b.block();
+        let own: Vec<Block> = (0..self.r.range(1, 4)).map(|_| self.b.block()).collect();
+        let default = if self.r.chance(50) { self.b.block() } else { end };
+        let mut cases = vec![];
+        let first = if self.r.chance(80) { 0 } else { self.r.int(ty.scalar_bits()) as i64 };
+        for k in 0..self.r.range(1, 6) as i64 {
+            let case = first.wrapping_add(k * if self.r.chance(80) { 1 } else { 3 });
+            let case = case << (64 - ty.scalar_bits()) >> (64 - ty.scalar_bits());
+            if cases.iter().all(|c: &(i64, dream_ir::Target)| c.0 != case) {
+                let to = self.r.pick(&own);
+                cases.push((case, self.b.target(to, &[])));
+            }
+        }
+        let cases = self.b.f.cases.extend(cases);
+        let default_to = self.b.target(default, &[]);
+        self.b.term(Term::Switch { val, cases, default: default_to });
+        for b in own.into_iter().chain((default != end).then_some(default)) {
+            self.b.switch_to(b);
+            self.inside(4);
+            self.b.jump(end, &[]);
+        }
+        self.b.switch_to(end);
+    }
+    fn at_least_once(&mut self) {
+        self.turns += 1;
+        let (body, next, end) = (self.b.block(), self.b.block(), self.b.block());
+        let many = self.r.range(1, if self.depth == 0 { 12 } else { 4 }) as i64;
+        let falls = self.r.chance(40);
+        let start = self.b.iconst(Type::I32, if falls { many } else { 0 });
+        let i = self.b.f.add_param(body, Type::I32);
+        self.b.jump(body, &[start]);
+        self.b.switch_to(body);
+        let vals = self.vals.len();
+        self.keep(Type::I32, i);
+        self.outs.push(if self.r.chance(50) { end } else { next });
+        self.inside(6);
+        self.outs.pop();
+        self.b.jump(next, &[]);
+        self.b.switch_to(next);
+        let one = self.b.iconst(Type::I32, if falls { -1 } else { 1 });
+        let n = self.b.bin(BinOp::Add, i, one);
+        let last = self.b.iconst(Type::I32, if falls { 0 } else { many });
+        let mut c = self.b.cmp(if falls { Cc::Sgt } else { Cc::Slt }, n, last);
+        if self.r.chance(50) {
+            let other = self.condition();
+            c = self.b.bin(BinOp::And, c, other);
+        }
+        self.b.br(c, body, &[n], end, &[]);
+        self.vals.truncate(vals);
+        self.b.switch_to(end);
     }
     fn inside(&mut self, most: usize) {
         let (vals, depth) = (self.vals.len(), self.depth);
@@ -648,6 +837,7 @@ pub fn strictly(k: &Kernel) -> Result<Said, String> {
     };
     let mut buffers: Vec<strict::Buffer> = k.slices.iter().enumerate().map(|(n, s)| strict::Buffer { place: n as u32, bytes: s.bytes.clone() }).collect();
     buffers.push(strict::Buffer { place: 9, bytes: vec![0; 4] });
+    super::is_valid(&s.words)?;
     strict::run(&s.words, &s.given, &mut buffers, [k.count.div_ceil(k.group), 1])?;
     let trouble = u32::from_le_bytes(buffers.pop().unwrap().bytes.try_into().unwrap());
     judged(k, &e, &s, buffers.into_iter().map(|b| b.bytes).collect(), trouble)?;

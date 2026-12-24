@@ -476,6 +476,15 @@ pub fn run_on(which: Engine, m: &Module, entry: FuncId, mem: &mut [u8], way: Way
     Native::Returned(i64::from_le_bytes(buffers[1][..].try_into().unwrap()))
 }
 
+pub fn is_valid(code: &[u32]) -> Result<(), String> {
+    let Some(tool) = std::env::var_os("DREAM_SPIRV_VAL") else { return Ok(()) };
+    let mut run = Command::new(tool).args(["--target-env", "vulkan1.3", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let _ = run.stdin.take().unwrap().write_all(&bytes);
+    let out = run.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() { Ok(()) } else { Err(format!("not valid: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))) }
+}
+
 pub fn by_direct(code: &[u8], given: usize) -> Result<Vec<u32>, String> {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let name = |kind: &str, k: usize| std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("direct-{}-{k}.{kind}", std::process::id()));
@@ -628,6 +637,7 @@ pub fn has_card(which: Engine) -> bool {
 
 pub fn on_card(which: Engine, code: &[u32], given: &[u8], groups: [u32; 3], buffers: &mut [Vec<u8>; 3]) -> Result<(), String> {
     if which == Engine::Strict {
+        is_valid(code)?;
         let mut all: Vec<strict::Buffer> = buffers.iter().enumerate().map(|(n, b)| strict::Buffer { place: n as u32, bytes: b.clone() }).collect();
         let done = strict::run(code, given, &mut all, [groups[0], groups[1]]);
         buffers.iter_mut().zip(all).for_each(|(to, from)| *to = from.bytes);

@@ -633,7 +633,7 @@ fn is_run(f: &Function, n: &Nest, l: LoopId) -> bool {
     let Term::Br { cond: asked, .. } = f.blocks[from].term else { return false };
     let Term::Br { cond: again, .. } = f.blocks[shape.latch].term else { return false };
     let limits = |c: Value| if let Some(Inst::Cmp(_, x, y)) = f.def_inst(c) { [x, y] } else { [Value::NONE; 2] };
-    let same = |x: Value, y: Value| x.is_some() && (x == y || f.as_iconst(x).is_some() && f.as_iconst(x) == f.as_iconst(y));
+    let same = |x: Value, y: Value| x.is_some() && y.is_some() && (x == y || f.as_iconst(x).is_some() && f.as_iconst(x) == f.as_iconst(y));
     n.cfg.dominates(from, around.latch) && limits(asked).iter().any(|x| limits(again).iter().any(|y| same(*x, *y)))
 }
 

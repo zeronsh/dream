@@ -68,6 +68,13 @@ fn stays_inside(k: common::slices::Kernel) {
     }
 }
 
+#[test]
+fn loops_whose_end_compares_nothing_stand_behind_a_choice() {
+    for seed in [731, 1789, 1890] {
+        stays_inside(generate(seed));
+    }
+}
+
 fn behind(comparison: &str) -> String {
     format!(
         "func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4) {{
