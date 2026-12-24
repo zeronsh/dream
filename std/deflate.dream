@@ -277,7 +277,9 @@ impl Links {
         requires n <= CHUNK && from <= text.len && n + 2 <= text.len - from
     {
         if self.is_single && self.short.len == HEADS {
-            for i in 0..n {
+            for i in 0..n
+                invariant self.room == old(self.room)
+            {
                 let slot = self.short_slots[i] as usize
                 self.short_found[i] = self.short[slot]
                 self.short[slot] = (from +% i) as u16
@@ -285,11 +287,19 @@ impl Links {
             return
         }
         if self.long.len == WIDE && self.short.len == WIDE {
-            for i in 0..n { self.exchange_wide(text.read<u16>(from + i), from +% i, i) }
+            for i in 0..n
+                invariant self.room == old(self.room)
+            {
+                self.exchange_wide(text.read<u16>(from + i), from +% i, i)
+            }
             return
         }
         if self.long.len == HEADS && self.short.len == HEADS {
-            for i in 0..n { self.exchange(from +% i, i) }
+            for i in 0..n
+                invariant self.room == old(self.room)
+            {
+                self.exchange(from +% i, i)
+            }
         } else {
             let most = self.long.len - 1
             for i in 0..n
