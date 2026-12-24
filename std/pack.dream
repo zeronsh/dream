@@ -1,5 +1,7 @@
 use std.derive.{rebuild, variant_pattern}
-use std.intrinsics.{addr_of, is_copy, loose_cast, size_of, slice_from_raw, slice_ptr, type_name}
+use std.intrinsics.{
+    int_to_ptr, addr_of, is_copy, loose_cast, size_of, slice_from_raw, slice_ptr, type_name
+}
 use std.macros.{Code, Field, Tokens, Type, Variant}
 use std.map.{Map, Set}
 use std.mem.Plain
@@ -9,6 +11,7 @@ use std.vec.vec_with_len
 const DEEPEST: usize = 1024
 const SPARE: usize = 65536
 const FEW: usize = 4
+const WIDEST: usize = 256
 
 pub enum PackError {
     TooShort { at: usize }
@@ -49,20 +52,47 @@ pub trait Pack {
     {
         unpack_each(count, mut from)?
     }
-    fn image() -> Image<Self> { Image { is_whole: false } }
+    fn image() -> Image<Self> { image_of(false, 0, usize.MAX) }
 }
 
 @sealed
-pub struct Image<T> { is_whole: bool }
+pub struct Image<T> {
+    is_whole: bool
+    width: usize
+}
 
 @internal
-pub fn image_of<T>(are_whole: bool, sizes: usize) -> Image<T> {
-    Image { is_whole: are_whole && sizes == size_of<T>() && sizes <= PROBE.len }
+@inline
+pub fn image_of<T>(are_whole: bool, sizes: usize, width: usize) -> Image<T> {
+    Image { is_whole: are_whole && sizes == size_of<T>() && sizes <= PROBE.len, width }
 }
 
 @internal
 @inline
 pub fn has_image<T: Pack>() -> bool { T.image().is_whole }
+
+@internal
+@inline
+pub fn width_of<T: Pack>() -> usize { T.image().width }
+
+fn is_flat<T: Pack>() -> bool { width_of<T>() > 8 && width_of<T>() <= WIDEST }
+
+@internal
+@inline
+pub fn pack_as<T: Pack>(value: T, mut out: Packer)
+    needs Alloc
+{
+    let width = width_of<T>()
+    if width <= 8 || width > WIDEST { return value.pack(mut out) }
+    out.bytes.reserve(width)
+    var part = Packer {
+        bytes: Vec { ptr: int_to_ptr<u8>(out.bytes.spare().address()), len: 0, cap: width }
+    }
+    value.pack(mut part)
+    let Packer { bytes } = move part
+    let count = bytes.leak().len
+    out.bytes.set_len(min(out.bytes.len + count, out.bytes.cap))
+}
 
 const PROBE: [u8; 256] = comptime all_bytes()
 
@@ -89,9 +119,10 @@ fn pack_each<T: Pack>(values: [T], mut out: Packer)
     needs Alloc
 {
     if values.len >= FEW && is_copied<T>() { return out.raw(bytes_of(values)) }
+    if is_flat<T>() { out.bytes.reserve(min(values.len, 1 << 20) * width_of<T>()) }
     for (i, x) in values.iter().enumerate() {
         let start = out.bytes.len
-        x.pack(mut out)
+        pack_as(x, mut out)
         if i == 0 && out.bytes.len == start && is_nothing<T>() { return }
     }
 }
@@ -122,6 +153,14 @@ pub fn unpack_as<T: Pack>(mut from: Unpacker) -> T
     needs Alloc
     fails PackError
 {
+    if is_flat<T>() {
+        let start = from.at
+        var part = Unpacker { bytes: from.raw(width_of<T>())?, at: 0 }
+        return T.unpack(mut part) catch {
+            NoSuchValue { at } => fail NoSuchValue { at: start + at }
+            e => fail e
+        }
+    }
     if is_copy<T>() { return T.unpack(mut from)? }
     if from.depth == DEEPEST { fail TooDeep { at: from.at } }
     from.depth += 1
@@ -139,7 +178,7 @@ pub fn to_bytes<T: Pack>(value: T) -> Vec<u8>
     needs Alloc
 {
     var out = Packer {}
-    value.pack(mut out)
+    pack_as(value, mut out)
     let Packer { bytes } = move out
     bytes
 }
@@ -212,7 +251,10 @@ impl Unpacker {
     pub fn take<T: Plain>(mut self, size: usize) -> T
         fails PackError
     {
-        if self.left() < size { fail TooShort { at: self.bytes.len } }
+        let whole = max(size, size_of<T>())
+        if self.bytes.len < whole || self.at > self.bytes.len - whole {
+            fail TooShort { at: self.bytes.len }
+        }
         let value = self.bytes.read<T>(self.at)
         self.at += size
         value
@@ -325,7 +367,7 @@ macro numbers(input: Tokens) -> Code {
                 {
                     copied(count, mut from)?
                 }
-                fn image() -> Image<$t> { image_of(true, size_of<$t>()) }
+                fn image() -> Image<$t> { image_of(true, size_of<$t>(), size_of<$t>()) }
             }
         }
     }
@@ -369,7 +411,7 @@ macro stored_as(input: Tokens) -> Code {
                 {
                     if usize.BITS == 64 { copied(count, mut from)? } else { unpack_each(count, mut from)? }
                 }
-                fn image() -> Image<$(p[0].code())> { image_of(usize.BITS == 64, size_of<usize>()) }
+                fn image() -> Image<$(p[0].code())> { image_of(usize.BITS == 64, size_of<usize>(), 8) }
             }
         }
     }
@@ -393,6 +435,7 @@ impl Pack for bool {
     {
         out.write("bool")
     }
+    fn image() -> Image<bool> { image_of(false, 0, 1) }
 }
 
 impl Pack for char {
@@ -411,12 +454,13 @@ impl Pack for char {
     {
         out.write("char")
     }
+    fn image() -> Image<char> { image_of(false, 0, 4) }
 }
 
 impl Pack for () {
     fn pack(self, mut out: Packer) {}
     fn unpack(mut from: Unpacker) {}
-    fn image() -> Image<()> { image_of(true, 0) }
+    fn image() -> Image<()> { image_of(true, 0, 0) }
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -455,7 +499,7 @@ impl<T: Pack> Pack for Option<T> {
         match self {
             Some(x) => {
                 out.put(1u8)
-                x.pack(mut out)
+                pack_as(x, mut out)
             }
             None => out.put(0u8)
         }
@@ -485,11 +529,11 @@ impl<T: Pack, E: Pack> Pack for Result<T, E> {
         match self {
             Ok(x) => {
                 out.put(0u8)
-                x.pack(mut out)
+                pack_as(x, mut out)
             }
             Err(e) => {
                 out.put(1u8)
-                e.pack(mut out)
+                pack_as(e, mut out)
             }
         }
     }
@@ -542,8 +586,8 @@ impl<K: Pack + Hash + Eq, V: Pack> Pack for Map<K, V> {
     {
         out.count(self.len)
         for (k, v) in self {
-            k.pack(mut out)
-            v.pack(mut out)
+            pack_as(k, mut out)
+            pack_as(v, mut out)
         }
     }
     fn unpack(mut from: Unpacker) -> Map<K, V>
@@ -579,7 +623,7 @@ impl<K: Pack + Hash + Eq> Pack for Set<K> {
         needs Alloc
     {
         out.count(self.len)
-        for k in self.iter() { k.pack(mut out) }
+        for k in self.iter() { pack_as(k, mut out) }
     }
     fn unpack(mut from: Unpacker) -> Set<K>
         needs Alloc
@@ -600,8 +644,8 @@ impl<A: Pack, B: Pack> Pack for (A, B) {
     fn pack(self, mut out: Packer)
         needs Alloc
     {
-        self.0.pack(mut out)
-        self.1.pack(mut out)
+        pack_as(self.0, mut out)
+        pack_as(self.1, mut out)
     }
     fn unpack(mut from: Unpacker) -> (A, B)
         needs Alloc
@@ -620,7 +664,11 @@ impl<A: Pack, B: Pack> Pack for (A, B) {
         out.write(")")
     }
     fn image() -> Image<(A, B)> {
-        image_of(has_image<A>() && has_image<B>(), size_of<A>() + size_of<B>())
+        image_of(
+            has_image<A>() && has_image<B>(),
+            size_of<A>() + size_of<B>(),
+            width_of<A>() +| width_of<B>()
+        )
     }
 }
 
@@ -635,7 +683,7 @@ impl Pack for Duration {
     {
         Duration { nanos: from.take<i64>(8)? }
     }
-    fn image() -> Image<Duration> { image_of(true, 8) }
+    fn image() -> Image<Duration> { image_of(true, 8, 8) }
     fn shape(mut out: Shape)
         needs Alloc
     {
@@ -663,6 +711,7 @@ impl Pack for Time {
     {
         out.write("time")
     }
+    fn image() -> Image<Time> { image_of(false, 0, 12) }
 }
 
 comptime fn unpack_fields(fields: [Field], build: fn(Vec<Code>) -> Code) -> Code {
@@ -701,7 +750,7 @@ pub comptime fn derive_pack(t: Type) -> Code {
                         $for v in t.variants {
                             $(variant_pattern(v, "a")) => {
                                 out.put($(v.index) as $tag)
-                                $for f in v.fields { $(Code.ident("a{f.index}")).pack(mut out) }
+                                $for f in v.fields { pack_as($(Code.ident("a{f.index}")), mut out) }
                             }
                         }
                     }
@@ -728,6 +777,9 @@ pub comptime fn derive_pack(t: Type) -> Code {
                     out.write("]")
                     out.leave()
                 }
+                $if t.variants.iter().all(|v| v.fields.len == 0) {
+                    fn image() -> Image<$t> { image_of(false, 0, $size) }
+                }
             }
         }
     }
@@ -736,7 +788,7 @@ pub comptime fn derive_pack(t: Type) -> Code {
             fn pack(self, mut out: Packer)
                 needs Alloc
             {
-                $for f in t.fields { self.$(Code.ident(f.name)).pack(mut out) }
+                $for f in t.fields { pack_as(self.$(Code.ident(f.name)), mut out) }
             }
             fn unpack(mut from: Unpacker) -> $t
                 needs Alloc
@@ -753,7 +805,7 @@ pub comptime fn derive_pack(t: Type) -> Code {
                 out.leave()
             }
             fn image() -> Image<$t> {
-                image_of(true $for f in t.fields { && has_image<$(f.ty)>() }, 0usize $for f in t.fields { + size_of<$(f.ty)>() })
+                image_of(true $for f in t.fields { && has_image<$(f.ty)>() }, 0usize $for f in t.fields { + size_of<$(f.ty)>() }, 0usize $for f in t.fields { +| width_of<$(f.ty)>() })
             }
         }
     }
@@ -933,6 +985,33 @@ test "a list of structs without gaps is one copy, whatever their order in memory
     }
     expect from_bytes<Vec<Dot>>(first)? == dots && from_bytes<Vec<Mixed>>(second)? == mixed
     expect try from_bytes<Vec<Dot>>(first[..100]) is Err(TooShort { at: 100 })
+}
+
+@derive(Pack, Eq, Debug)
+enum Suit { Clubs, Hearts, Spades }
+
+@derive(Pack, Eq, Debug)
+struct Card { rank: u8, suit: Suit, is_up: bool, at: (f64, char), when: Time }
+
+test "a struct that always takes as many bytes is written and read at once" {
+    let card = Card {
+        rank: 9,
+        suit: Hearts,
+        is_up: true,
+        at: (0.25, 'ß'),
+        when: Time { seconds: 1, nanos: 2 }
+    }
+    expect width_of<Card>() == 27 && width_of<Leaf>() == usize.MAX && width_of<Tree>() == usize.MAX
+    let bytes = to_bytes(card)
+    expect bytes.len == 27 && bytes[..3] == [9, 1, 1] && from_bytes<Card>(bytes)? == card
+    expect try from_bytes<Card>(bytes[..26]) is Err(TooShort { at: 26 })
+    var cards: Vec<(String, Card)> = []
+    for _ in 0..40 { cards.push(("ab", from_bytes(bytes)?)) }
+    var all = to_bytes(cards)
+    expect all.len == 1 + 40 * 30 && all[1 + 39 * 30 + 3..] == bytes
+    expect from_bytes<Vec<(String, Card)>>(all)? == cards
+    all[1 + 39 * 30 + 3 + 1] = 3
+    expect try from_bytes<Vec<(String, Card)>>(all) is Err(NoSuchValue { at: 1175 })
 }
 
 test "a key that comes twice is an error" {
