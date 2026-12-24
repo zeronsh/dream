@@ -1,0 +1,453 @@
+use batch.{FULL, LINK, MOST, NAME, SHAPE}
+use bent.{a_long_is_short, its_level_tells, stretched}
+use change.told
+use desk.{Desk, Task, is_cured, is_no_sicker, kid}
+use evenly.holds
+use grown.NARROW
+use knowing
+use knowing.a_group_has_a_kid
+use ledger.name_at
+use lines.FAR
+use look.LIMIT
+use page.Page
+use plan.{a_seat_is_kept, is_moved, it_is_moved_on, nothing_is_moved, what_is_moved}
+use sense.no_gap
+use settled
+use settled.{DONE, FAIL, KNOW, Need, OFFER, is_box}
+use shape.NO_PART
+use store.{BATCHES, is_seat_of}
+use tree.Tree
+use worth.Font
+
+pub const BOX: u32 = 7
+
+@folded
+pub ghost fn is_fine<F: Font>(a: Desk<F>, b: Desk<F>) -> bool {
+    is_moved(a.page, b.page) &&
+        is_no_sicker(a, b) &&
+        (identical(a.page.kids.gap, no_gap()) implies identical(b.page.kids.gap, no_gap()))
+}
+
+pub ghost fn is_whole(t: Tree) -> bool {
+    forall v in 0..t.store.batches.len: v != 0 &&
+        v < BATCHES &&
+        t.store.batches[v].count > 0 implies !t.loose[v]
+}
+
+ghost fn it_stays_whole<F: Font>(a: Page<F>, b: Page<F>, v: usize)
+    requires is_whole(a.kids.tree) && is_moved(a, b) && v < b.kids.tree.store.batches.len
+    ensures v != 0 && v < BATCHES && b.kids.tree.store.batches[v].count > 0 implies
+        !b.kids.tree.loose[v]
+{
+    what_is_moved(a, b)
+    a_seat_is_kept(a, b, v, 0)
+}
+
+pub ghost fn all_stay_whole<F: Font>(a: Desk<F>, b: Desk<F>)
+    requires is_fine(a, b)
+    ensures is_whole(a.page.kids.tree) implies is_whole(b.page.kids.tree)
+{
+    if is_whole(a.page.kids.tree) {
+        assert forall v in 0..b.page.kids.tree.store.batches.len: v != 0 &&
+            v < BATCHES &&
+            b.page.kids.tree.store.batches[v].count > 0 implies
+            !b.page.kids.tree.loose[v] by it_stays_whole(a.page, b.page, v)
+    }
+}
+
+pub ghost fn it_is_fine<F: Font>(a: Desk<F>, b: Desk<F>)
+    requires is_moved(a.page, b.page) && is_no_sicker(a, b)
+    ensures is_fine(a, b)
+{
+    what_is_moved(a.page, b.page)
+}
+
+pub ghost fn what_is_fine<F: Font>(a: Desk<F>, b: Desk<F>)
+    requires is_fine(a, b)
+    ensures is_moved(a.page, b.page) &&
+        is_no_sicker(a, b) &&
+        (identical(a.page.kids.gap, no_gap()) implies identical(b.page.kids.gap, no_gap())) &&
+        b.page.kids.tree.store.batches.len == a.page.kids.tree.store.batches.len
+{
+    what_is_moved(a.page, b.page)
+}
+
+pub ghost fn it_stays_fine<F: Font>(a: Desk<F>, b: Desk<F>, c: Desk<F>)
+    requires is_fine(a, b) && is_fine(b, c)
+    ensures is_fine(a, c)
+{
+    it_is_moved_on(a.page, b.page, c.page)
+}
+
+pub ghost fn nothing_is_new<F: Font>(a: Desk<F>, b: Desk<F>)
+    requires identical(a.page, b.page) &&
+        b.sick == a.sick &&
+        b.width == a.width &&
+        b.height == a.height &&
+        (a.lost implies b.lost)
+    ensures is_fine(a, b)
+{
+    nothing_is_moved(a.page)
+}
+
+pub fn valued(room: i64, zero: bool) -> i64
+    ensures 0 - FAR <= result && result <= LIMIT && (zero implies 0 <= result)
+{
+    max(if zero { 0 } else { 0 - FAR }, min(room, LIMIT))
+}
+
+impl<F: Font> Desk<F> {
+    @inline
+    fn add_task(mut self, t: Task)
+        needs Alloc
+        ensures is_fine(old(self), self) &&
+            self.lost == old(self).lost &&
+            identical(self.page, old(self).page)
+    {
+        ghost let before = self
+        self.tasks.push(t)
+        assert is_fine(before, self) by nothing_is_new(before, self)
+    }
+
+    @inline
+    fn drop_task(mut self)
+        ensures is_fine(old(self), self) &&
+            self.lost == old(self).lost &&
+            identical(self.page, old(self).page)
+    {
+        ghost let before = self
+        self.tasks.pop()
+        assert is_fine(before, self) by nothing_is_new(before, self)
+    }
+
+    @inline
+    fn leave_task(mut self, at: usize, open: bool)
+        ensures is_fine(old(self), self) &&
+            self.lost == old(self).lost &&
+            identical(self.page, old(self).page)
+    {
+        ghost let before = self
+        let l = self.tasks.len
+        if l > 0 && at <= FULL {
+            self.tasks[l - 1].at = at as u32
+            self.tasks[l - 1].open = open
+        }
+        assert is_fine(before, self) by nothing_is_new(before, self)
+    }
+
+    fn step_know(mut self, n: usize, from: usize)
+        needs Alloc
+        requires n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[n].count > 0 &&
+            identical(self.page.kids.gap, no_gap())
+        ensures is_fine(old(self), self)
+    {
+        ghost let before = self
+        let c = self.page.kids.tree.store.batches[n].count as usize
+        if c <= FULL {
+            for r in from..c
+                invariant identical(self, before)
+            {
+                let j = self.page.kids.tree.store.slot(n, r)
+                let z = self.page.kids.tree.store.shape(n, j) as usize
+                let link = self.page.kids.tree.store.link(n, j)
+                assert z < self.page.shapes.len by its_level_tells(self.page.kids.tree, n, j)
+                if link != 0 &&
+                    (z == 0 || self.page.shapes[z].open != NO_PART && !self.page.shapes[z].steady)
+                {
+                    let l = link as usize
+                    if l < self.page.kids.tree.store.batches.len &&
+                        !self.page.kids.tree.store.batches[l].known &&
+                        !self.page.kids.tree.store.batches[l].row
+                    {
+                        self.leave_task(r, false)
+                        ghost let mid = self
+                        self.add_task(Task {
+                            what: KNOW,
+                            batch: link,
+                            at: 0,
+                            tries: 0,
+                            room: 0,
+                            level: 0,
+                            open: false
+                        })
+                        assert is_fine(before, self) by it_stays_fine(before, mid, self)
+                        return
+                    }
+                }
+            }
+        }
+        self.drop_task()
+        ghost let mid = self
+        self.know(n)
+        assert is_fine(mid, self) by it_is_fine(mid, self)
+        assert is_fine(before, self) by it_stays_fine(before, mid, self)
+    }
+
+    fn step_box(mut self, n: usize, r: usize, tries: u32, offered: i64)
+        needs Alloc
+        requires n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[n].count > 0 &&
+            identical(self.page.kids.gap, no_gap())
+        ensures is_fine(old(self), self)
+    {
+        ghost let before = self
+        let c = self.page.kids.tree.store.batches[n].count as usize
+        if c > FULL || r >= c {
+            self.drop_task()
+            return
+        }
+        let j = self.page.kids.tree.store.slot(n, r)
+        if self.page.kids.tree.store.shape(n, j) == 0 {
+            self.drop_task()
+            return
+        }
+        let need =
+            self.settle(n, j, valued(offered, n == 0 || self.page.kids.tree.store.batches[n].row))
+        ghost let mid = self
+        assert is_fine(before, mid) by it_is_fine(before, mid)
+        if need.what == DONE {
+            self.drop_task()
+            assert is_fine(before, self) by it_stays_fine(before, mid, self)
+            return
+        }
+        let l = self.tasks.len
+        if need.what == FAIL || tries > 16 || l == 0 || need.batch >= BATCHES {
+            self.lost = true
+            assert is_fine(mid, self) by nothing_is_new(mid, self)
+            assert is_fine(before, self) by it_stays_fine(before, mid, self)
+            return
+        }
+        self.tasks[l - 1].tries = tries + 1
+        assert is_fine(mid, self) by nothing_is_new(mid, self)
+        ghost let more = self
+        self.add_task(Task {
+            what: need.what,
+            batch: need.batch as u32,
+            at: 0,
+            tries: 0,
+            room: need.room,
+            level: need.level,
+            open: false
+        })
+        assert is_fine(mid, self) by it_stays_fine(mid, more, self)
+        assert is_fine(before, self) by it_stays_fine(before, mid, self)
+    }
+
+    fn step_offer(mut self, n: usize, from: usize, room: i64, level: i64, open: bool)
+        needs Alloc
+        requires n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[n].count > 0 &&
+            identical(self.page.kids.gap, no_gap())
+        ensures is_fine(old(self), self)
+    {
+        ghost let before = self
+        let c = self.page.kids.tree.store.batches[n].count as usize
+        if c > FULL {
+            self.drop_task()
+            return
+        }
+        if open && from < c {
+            let j = self.page.kids.tree.store.slot(n, from)
+            if self.page.kids.tree.store.shape(n, j) == 0 {
+                let l = self.page.kids.tree.store.link(n, j) as usize
+                assert l == kid(self.page, n, j) && l > 0 by a_group_has_a_kid(self, n, j)
+                self.lift(n, j, l)
+                ghost let mid = self
+                assert is_fine(before, mid) by it_is_fine(before, mid)
+                self.leave_task(from + 1, false)
+                assert is_fine(before, self) by it_stays_fine(before, mid, self)
+                return
+            }
+        }
+        let row = self.page.kids.tree.store.batches[n].row
+        for r in from..c
+            invariant identical(self, before) && row == self.page.kids.tree.store.batches[n].row
+        {
+            let j = self.page.kids.tree.store.slot(n, r)
+            let (low, high) = (
+                self.page.kids.tree.store.low(n, j),
+                self.page.kids.tree.store.high(n, j)
+            )
+            let z = self.page.kids.tree.store.shape(n, j) as usize
+            if low == 0 && high == MOST {
+                if z != 0 || !row { continue }
+                let l = self.page.kids.tree.store.link(n, j) as usize
+                assert l == kid(self.page, n, j) && l > 0 by a_group_has_a_kid(self, n, j)
+                if l >= self.page.kids.tree.store.batches.len ||
+                    self.page.kids.tree.store.batches[l].low == 0 &&
+                        self.page.kids.tree.store.batches[l].high == MOST
+                {
+                    continue
+                }
+                self.lift(n, j, l)
+                ghost let mid = self
+                assert is_fine(before, mid) by it_is_fine(before, mid)
+                self.leave_task(r, false)
+                assert is_fine(before, self) by it_stays_fine(before, mid, self)
+                return
+            }
+            assert z < self.page.shapes.len by its_level_tells(self.page.kids.tree, n, j)
+            if z == 0 && row {
+                self.go_down(n, j, r, room, level)
+                return
+            }
+            var given = room
+            if row {
+                let v = self.page.kids.tree.store.long(n, j)
+                assert 0 <= v by a_long_is_short(self.page.kids.tree.store, n, j)
+                given = stretched(v, self.page.shapes[z].w, max(NARROW, min(level, LIMIT)))
+            }
+            if holds(low, high, given) { continue }
+            if z == 0 {
+                self.go_down(n, j, r, room, level)
+                return
+            }
+            self.leave_task(r + 1, false)
+            ghost let mid = self
+            self.add_task(Task {
+                what: BOX,
+                batch: n as u32,
+                at: r as u32,
+                tries: 0,
+                room: given,
+                level: 0,
+                open: false
+            })
+            assert is_fine(before, self) by it_stays_fine(before, mid, self)
+            return
+        }
+        self.drop_task()
+    }
+
+    fn go_down(mut self, n: usize, j: usize, r: usize, room: i64, level: i64)
+        needs Alloc
+        requires is_seat_of(self.page.kids.tree.store, n, j)
+        ensures is_fine(old(self), self)
+    {
+        ghost let before = self
+        let link = self.page.kids.tree.store.link(n, j)
+        self.leave_task(r, true)
+        ghost let mid = self
+        self.add_task(Task {
+            what: OFFER,
+            batch: link,
+            at: 0,
+            tries: 0,
+            room: room,
+            level: level,
+            open: false
+        })
+        assert is_fine(before, self) by it_stays_fine(before, mid, self)
+    }
+
+    pub fn fulfil(mut self, first: Task)
+        needs Alloc
+        requires identical(self.page.kids.gap, no_gap())
+        ensures is_fine(old(self), self)
+    {
+        ghost let before = self
+        self.tasks.clear()
+        assert is_fine(before, self) by nothing_is_new(before, self)
+        ghost let start = self
+        self.add_task(first)
+        assert is_fine(before, self) by it_stays_fine(before, start, self)
+        while self.tasks.len > 0 && !self.lost
+            invariant is_fine(before, self) && identical(self.page.kids.gap, no_gap())
+        {
+            ghost let here = self
+            let f = self.tasks[self.tasks.len - 1]
+            let n = f.batch as usize
+            if n == 0 && f.what != BOX ||
+                n >= self.page.kids.tree.store.batches.len ||
+                self.page.kids.tree.store.batches[n].count == 0
+            {
+                self.drop_task()
+            } else if f.what == KNOW {
+                self.step_know(n, f.at as usize)
+            } else if f.what == BOX {
+                self.step_box(n, f.at as usize, f.tries, f.room)
+            } else {
+                self.step_offer(n, f.at as usize, f.room, f.level, f.open)
+            }
+            assert is_fine(before, self) by it_stays_fine(before, here, self)
+            assert identical(self.page.kids.gap, no_gap()) by what_is_fine(here, self)
+        }
+    }
+
+    pub fn press(mut self, n: usize, j: usize, offered: i64)
+        needs Alloc
+        requires is_box(self, n, j)
+        ensures is_moved(old(self).page, self.page) &&
+            is_cured(old(self), self, name_at(old(self).page.kids.tree.store.batches[n], j))
+    {
+        ghost let before = self
+        ghost let name = name_at(before.page.kids.tree.store.batches[n], j)
+        assert is_fine(before, self) by nothing_is_new(before, self)
+        for _ in 0..16
+            invariant is_fine(before, self) &&
+                is_box(self, n, j) &&
+                name_at(self.page.kids.tree.store.batches[n], j) == name
+        {
+            ghost let here = self
+            assert is_seat_of(self.page.kids.tree.store, n, j) &&
+                n < self.page.kids.tree.store.batches.len
+            let need = self.settle(
+                n,
+                j,
+                valued(offered, n == 0 || self.page.kids.tree.store.batches[n].row)
+            )
+            assert is_moved(before.page, here.page) && is_no_sicker(before, here) by what_is_fine(
+                before,
+                here
+            )
+            assert is_moved(before.page, self.page) by it_is_moved_on(
+                before.page,
+                here.page,
+                self.page
+            )
+            if need.what == DONE {
+                assert is_cured(before, self, name)
+                return
+            }
+            assert is_fine(here, self) by it_is_fine(here, self)
+            assert is_fine(before, self) by it_stays_fine(before, here, self)
+            if need.what == FAIL || self.lost || need.batch >= BATCHES { break }
+            ghost let mid = self
+            self.fulfil(Task {
+                what: need.what,
+                batch: need.batch as u32,
+                at: 0,
+                tries: 0,
+                room: need.room,
+                level: need.level,
+                open: false
+            })
+            assert is_fine(here, self) by it_stays_fine(here, mid, self)
+            assert is_fine(before, self) by it_stays_fine(before, here, self)
+            assert is_box(self, n, j) &&
+                name_at(self.page.kids.tree.store.batches[n], j) == name by it_is_still_a_box(
+                    here,
+                    self,
+                    n,
+                    j
+                )
+        }
+        ghost let end = self
+        self.lost = true
+        assert is_moved(before.page, self.page) && is_no_sicker(before, end) by what_is_fine(
+            before,
+            end
+        )
+    }
+}
+
+pub ghost fn it_is_still_a_box<F: Font>(a: Desk<F>, b: Desk<F>, n: usize, j: usize)
+    requires is_box(a, n, j) && is_fine(a, b)
+    ensures is_box(b, n, j) &&
+        name_at(b.page.kids.tree.store.batches[n], j) ==
+            name_at(a.page.kids.tree.store.batches[n], j)
+{
+    what_is_fine(a, b)
+    a_seat_is_kept(a.page, b.page, n, j)
+}

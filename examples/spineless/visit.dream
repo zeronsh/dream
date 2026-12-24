@@ -1,0 +1,318 @@
+use ends.MOST_LISTS
+use agree.{about_the_list, what_a_case_is}
+use batch.{Batch, SHAPE}
+use change.told
+use desk.{Desk, kid}
+use enter.{is_spread, it_spreads_bent, it_spreads_still, spread}
+use evenly
+use eye.{Eye, it_sees_the_same}
+use grown.NARROW
+use hall.{Hall, OFF, WIDE, is_hall, it_is_a_hall}
+use ledger.{link_of, list_of}
+use look.{LIMIT, Place, frame, shift}
+use meets.{is_apt, is_true, what_is_true}
+use near
+use near.{FARTHEST, is_part_rect, is_rect, is_seen, what_a_part_rect_is}
+use plain.{Doc, Plain, a_box_is_plain, adds, is_set, is_shared, room_inside}
+use read.{Rect, is_list, is_ready}
+use rise.is_modest
+use settled.{is_box, is_its_list, it_is_its_list}
+use shape.Shape
+use starts.{a_side, is_entered, it_is_entered}
+use store.BATCHES
+use summed.it_is_calm
+use worth.{Font, gap_of, head}
+
+struct Spread { level: i64, all: i64 }
+
+ghost fn its_all<F: Font>(
+    d: Desk<F>,
+    e: Eye,
+    k: usize,
+    l: usize,
+    id: usize,
+    row: bool,
+    gap: i64,
+    n: i64,
+    room: i64,
+    s: Spread
+) -> bool {
+    id < MOST_LISTS &&
+        l < d.page.kids.tree.store.batches.len &&
+        (is_entered(d, e.doc, e.plain, e.here, l, id, k, row, gap, n, room) implies
+            is_spread(d, e.doc, e.plain, l, id, row, gap, n, s.all) &&
+                (d.page.kids.tree.store.batches[l].bent implies
+                    s.level == a_side(e.plain, row).level[id]))
+}
+
+impl<F: Font> Desk<F> {
+    fn spread_of(
+        self,
+        eye: Eye,
+        m: usize,
+        i: usize,
+        k: usize,
+        l: usize,
+        gap: i64,
+        room: i64,
+        row: bool
+    ) -> Option<Spread>
+        requires is_ready(self) &&
+            is_list(self, m, i, k, l) &&
+            k < self.page.shapes.len &&
+            gap == gap_of(self.page.shapes[k]) &&
+            0 - WIDE <= room &&
+            room <= WIDE
+        ensures result is Some(s) implies
+            its_all(
+                self,
+                eye,
+                k,
+                l,
+                list_of(self.page.kids.count.s, l),
+                row,
+                gap,
+                self.page.kids.count.s.size[l],
+                room,
+                s
+            ) && 0 - (1 << 61) <= s.all && s.all <= 1 << 61 && NARROW <= s.level && s.level <= LIMIT
+    {
+        assert is_its_list(self.page, m, i, l, k) by it_is_its_list(self, m, i, l, k)
+        ghost let id = list_of(self.page.kids.count.s, l)
+        ghost let n = self.page.kids.count.s.size[l]
+        if self.page.kids.tree.store.batches[l].bent {
+            let v = if self.level(l, gap, room, row) is Some(v) { v } else { return None }
+            if v.all > 1 << 61 || v.all < 0 - (1 << 61) { return None }
+            let s = Spread { level: v.level, all: v.all }
+            assert is_entered(
+                self,
+                eye.doc,
+                eye.plain,
+                eye.here,
+                l,
+                id,
+                k,
+                row,
+                gap,
+                n,
+                room
+            ) implies
+                v.level == a_side(eye.plain, row).level[id] &&
+                    is_spread(
+                        self,
+                        eye.doc,
+                        eye.plain,
+                        l,
+                        id,
+                        row,
+                        gap,
+                        n,
+                        v.all
+                    ) by it_spreads_bent(
+                        self,
+                        eye.doc,
+                        eye.plain,
+                        eye.here,
+                        l,
+                        id,
+                        k,
+                        row,
+                        gap,
+                        n,
+                        room,
+                        v.level,
+                        v.all
+                    )
+            return Some(s)
+        }
+        let all = spread(self.page.kids.tree.store.batches[l], gap)
+        assert is_entered(self, eye.doc, eye.plain, eye.here, l, id, k, row, gap, n, room) implies
+            is_spread(self, eye.doc, eye.plain, l, id, row, gap, n, all) by it_spreads_still(
+                self,
+                eye.doc,
+                eye.plain,
+                eye.here,
+                l,
+                id,
+                k,
+                row,
+                gap,
+                n,
+                room,
+                all
+            )
+        Some(Spread { level: 0, all: all })
+    }
+
+    pub fn hall(self, mut eye: Eye, m: usize, i: usize, k: usize, l: usize, r: Rect) -> Option<Hall>
+        needs Alloc
+        requires is_ready(self) && is_list(self, m, i, k, l) && k < self.page.shapes.len
+        ensures it_sees_the_same(old(eye), eye)
+        ensures result is Some(o) implies
+            o.z == eye.here &&
+                o.l == l &&
+                o.k == k &&
+                (is_seen(self, eye, m, i, k) &&
+                        is_apt(self, eye.plain, eye.here, m, i) &&
+                        is_rect(eye.plain, eye.here, r) implies
+                    is_hall(
+                        self,
+                        eye.doc,
+                        eye.plain,
+                        o,
+                        list_of(self.page.kids.count.s, l),
+                        self.page.kids.count.s.size[l]
+                    ))
+    {
+        ghost let before = eye
+        assert is_its_list(self.page, m, i, l, k) by it_is_its_list(self, m, i, l, k)
+        let q = self.page.shapes[k].open
+        let b = if self.part_at(mut eye, m, i, k, r, q) is Some(b) { b } else { return None }
+        assert it_sees_the_same(before, eye)
+        if b.x > FARTHEST || b.x < 0 - FARTHEST || b.y > FARTHEST || b.y < 0 - FARTHEST {
+            return None
+        }
+        let look = self.page.shapes[k].parts[q].look
+        let near = look.margin as i64 + look.padding as i64
+        assert 0 <= near && near <= LIMIT && 2 * near == frame(look) && near == frame(look) / 2
+        let (wide, high) = (b.w - 2 * near, b.h - 2 * near)
+        let row = self.page.kids.tree.store.batches[l].row
+        let (long, deep) = if row { (wide, high) } else { (high, wide) }
+        let gap = look.gap as i64
+        assert gap == gap_of(self.page.shapes[k]) && 0 <= gap && gap <= LIMIT
+        assert 0 - WIDE <= long && long <= WIDE && 0 - WIDE <= deep && deep <= WIDE
+        let s = if self.spread_of(eye, m, i, k, l, gap, long, row) is Some(s) {
+            s
+        } else {
+            return None
+        }
+        let at = shift(look.along, long - s.all)
+        let o = Hall {
+            x: b.x + near,
+            y: b.y + near,
+            long: long,
+            deep: deep,
+            at: at,
+            gap: gap,
+            level: s.level,
+            row: row,
+            bent: self.page.kids.tree.store.batches[l].bent,
+            across: look.across,
+            z: eye.here,
+            l: l,
+            k: k
+        }
+        assert is_seen(self, eye, m, i, k) &&
+            is_apt(self, eye.plain, eye.here, m, i) &&
+            is_part_rect(eye.plain, eye.here, q, b) implies
+            is_hall(
+                self,
+                eye.doc,
+                eye.plain,
+                o,
+                list_of(self.page.kids.count.s, l),
+                self.page.kids.count.s.size[l]
+            ) by so_it_is_a_hall(self, eye, m, i, k, l, q, b, near, s, o)
+        Some(o)
+    }
+}
+
+ghost fn so_it_is_a_hall<F: Font>(
+    d: Desk<F>,
+    e: Eye,
+    m: usize,
+    i: usize,
+    k: usize,
+    l: usize,
+    q: usize,
+    b: Rect,
+    near: i64,
+    s: Spread,
+    o: Hall
+)
+    requires is_ready(d) &&
+        is_list(d, m, i, k, l) &&
+        k < d.page.shapes.len &&
+        l < d.page.kids.tree.store.batches.len &&
+        l < BATCHES &&
+        q == d.page.shapes[k].open &&
+        q < d.page.shapes[k].parts.len &&
+        q < 4096 &&
+        near == frame(d.page.shapes[k].parts[q].look) / 2 &&
+        2 * near == frame(d.page.shapes[k].parts[q].look)
+    requires o.z == e.here &&
+        o.l == l &&
+        o.k == k &&
+        o.x == b.x + near &&
+        o.y == b.y + near &&
+        o.row == d.page.kids.tree.store.batches[l].row &&
+        o.long == (if o.row { b.w } else { b.h }) - 2 * near &&
+        o.deep == (if o.row { b.h } else { b.w }) - 2 * near &&
+        o.gap == d.page.shapes[k].parts[q].look.gap as i64 &&
+        o.bent == d.page.kids.tree.store.batches[l].bent &&
+        o.level == s.level &&
+        o.across == d.page.shapes[k].parts[q].look.across &&
+        o.at == shift(d.page.shapes[k].parts[q].look.along, o.long - s.all) &&
+        0 - (1 << 61) <= s.all &&
+        s.all <= 1 << 61
+    requires its_all(
+        d,
+        e,
+        k,
+        l,
+        list_of(d.page.kids.count.s, l),
+        o.row,
+        o.gap,
+        d.page.kids.count.s.size[l],
+        o.long,
+        s
+    )
+    ensures is_seen(d, e, m, i, k) &&
+        is_apt(d, e.plain, e.here, m, i) &&
+        is_part_rect(e.plain, e.here, q, b) implies
+        is_hall(d, e.doc, e.plain, o, list_of(d.page.kids.count.s, l), d.page.kids.count.s.size[l])
+{
+    if is_seen(d, e, m, i, k) &&
+        is_apt(d, e.plain, e.here, m, i) &&
+        is_part_rect(e.plain, e.here, q, b)
+    {
+        let id = list_of(d.page.kids.count.s, l)
+        let n = d.page.kids.count.s.size[l]
+        let p = e.plain
+        let z = e.here
+        what_is_true(d, e.doc, p)
+        what_a_case_is(
+            d.page.font,
+            d.page.shapes,
+            d.page.kids.tree,
+            d.page.kids.count.s,
+            d.page.a,
+            e.doc,
+            p,
+            d.width,
+            d.height
+        )
+        about_the_list(
+            d.page.font,
+            d.page.shapes,
+            d.page.kids.tree,
+            d.page.kids.count.s,
+            d.page.a,
+            e.doc,
+            p,
+            d.width,
+            d.height,
+            z,
+            m,
+            i,
+            l
+        )
+        a_box_is_plain(d.page.font, d.page.shapes, e.doc, p, d.width, d.height, z)
+        what_a_part_rect_is(p, z, q, b)
+        assert o.long == room_inside(d.page.shapes[k], a_side(p, o.row), z)
+        assert o.deep == room_inside(d.page.shapes[k], a_side(p, !o.row), z)
+        it_is_entered(d, e.doc, p, z, m, i, l, id, k, o.row, o.long)
+        assert is_entered(d, e.doc, p, z, l, id, k, o.row, o.gap, n, o.long)
+        it_is_a_hall(d, e.doc, p, o, id, n, q)
+    }
+}

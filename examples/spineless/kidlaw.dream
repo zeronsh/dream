@@ -1,0 +1,195 @@
+use ends.{MOST_KIDS, MOST_LISTS}
+use batch.{DEEP, LONG, SHAPE}
+use change.told
+use desk.Desk
+use framed.{how_wide_it_is, is_width_of}
+use grown.NARROW
+use hall.{Hall, is_hall, what_a_hall_is}
+use housed.is_seated_there
+use ledger.list_of
+use look.{LIMIT, Look, Span, frame, is_line, shift, within}
+use meets.is_true
+use offers.{is_fit, it_takes_alike}
+use plain.{
+    Doc, Plain, Side, adds, along, begins_at, count_of, first, handed_to, is_set, is_shared,
+    kids_of, pulls_to, room_inside, what_a_kid_gets, where_a_kid_is
+}
+use rows.{noted, takes_up}
+use shape.Shape
+use starts.{
+    a_side, all_fit, is_entered, is_shared_out, is_spanned, it_has_no_pull, one_stands, one_takes,
+    what_is_entered, what_it_fits
+}
+use worth.{Font, Seen, lies_along}
+
+pub ghost fn is_the_kid<F: Font>(
+    d: Desk<F>,
+    o: Hall,
+    id: usize,
+    n: i64,
+    i: usize,
+    x: usize,
+    s: usize
+) -> bool {
+    o.k < d.page.shapes.len &&
+        d.page.shapes[o.k].open < d.page.shapes[o.k].parts.len &&
+        id < MOST_LISTS &&
+        i < MOST_KIDS &&
+        (i as i64) < n &&
+        x < 0x7fff_fff0 &&
+        d.page.kids.count.s.kid[id][i] == x as i64 &&
+        s < d.page.shapes.len &&
+        s as i64 == d.page.a.note[x].shape
+}
+
+pub ghost fn a_kid_is_that_long<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    o: Hall,
+    id: usize,
+    n: i64,
+    i: usize,
+    x: usize,
+    s: usize,
+    long: i64
+)
+    requires is_hall(d, c, p, o, id, n) && is_the_kid(d, o, id, n, i, x, s)
+    requires long == if o.bent && lies_along(d.page.shapes[s], o.row).pull != 0 {
+        takes_up(d.page.shapes, d.page.a.note[x], o.row, o.level)
+    } else {
+        min(d.page.a.note[x].long, LIMIT)
+    }
+    ensures long == a_side(p, o.row).grown[x][0]
+{
+    let q = d.page.shapes[o.k].open
+    let look = d.page.shapes[o.k].parts[q].look
+    let v = p_level(p, o, id)
+    what_a_hall_is(d, c, p, o, id, n, q)
+    what_is_entered(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, n, o.long)
+    what_it_fits(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, n, o.long, i, x)
+    what_a_kid_gets(d.page.shapes, d.page.shapes[o.k], c, a_side(p, o.row), o.z, o.row, i)
+    assert first(a_side(p, o.row).grown, x as i64) ==
+        handed_to(d.page.shapes, c, a_side(p, o.row), look, o.row, o.long, v, x as i64)
+    if lies_along(d.page.shapes[s], o.row).pull == 0 {
+        one_stands(
+            d.page.shapes,
+            c,
+            d.page.a.note,
+            a_side(p, o.row),
+            look,
+            o.row,
+            o.long,
+            v,
+            x as i64
+        )
+    } else {
+        if !o.bent { it_has_no_pull(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, n, o.long, i) }
+        assert o.bent
+        one_takes(
+            d.page.shapes,
+            c,
+            d.page.a.note,
+            a_side(p, o.row),
+            look,
+            o.row,
+            o.long,
+            v,
+            x as i64
+        )
+    }
+}
+
+ghost fn p_level(p: Plain, o: Hall, id: usize) -> i64
+    requires id < MOST_LISTS
+{
+    a_side(p, o.row).level[id]
+}
+
+pub ghost fn a_kid_is_that_deep<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    o: Hall,
+    id: usize,
+    n: i64,
+    i: usize,
+    x: usize,
+    s: usize,
+    deep: i64
+)
+    requires is_hall(d, c, p, o, id, n) && is_the_kid(d, o, id, n, i, x, s)
+    requires deep == if lies_along(d.page.shapes[s], !o.row).pull != 0 {
+        within(
+            lies_along(d.page.shapes[s], !o.row).least as i64,
+            lies_along(d.page.shapes[s], !o.row).most as i64,
+            o.deep
+        )
+    } else {
+        a_side(p, !o.row).size[x][0]
+    }
+    ensures deep == a_side(p, !o.row).grown[x][0]
+{
+    let q = d.page.shapes[o.k].open
+    let look = d.page.shapes[o.k].parts[q].look
+    let v = other_level(p, o, id)
+    what_a_hall_is(d, c, p, o, id, n, q)
+    what_is_entered(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, n, o.long)
+    what_it_fits(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, n, o.long, i, x)
+    what_a_kid_gets(d.page.shapes, d.page.shapes[o.k], c, a_side(p, !o.row), o.z, !o.row, i)
+    assert first(a_side(p, !o.row).grown, x as i64) ==
+        handed_to(d.page.shapes, c, a_side(p, !o.row), look, !o.row, o.deep, v, x as i64)
+}
+
+ghost fn other_level(p: Plain, o: Hall, id: usize) -> i64
+    requires id < MOST_LISTS
+{
+    a_side(p, !o.row).level[id]
+}
+
+pub ghost fn a_kid_starts_along<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    o: Hall,
+    id: usize,
+    n: i64,
+    i: usize,
+    x: usize,
+    s: usize,
+    at: i64
+)
+    requires is_hall(d, c, p, o, id, n) &&
+        is_the_kid(d, o, id, n, i, x, s) &&
+        at == adds(a_side(p, o.row).grown, c.kid[id], o.gap, i as i64)
+    ensures (if o.row { o.x } else { o.y }) + o.at + at == a_side(p, o.row).from[x]
+{
+    let q = d.page.shapes[o.k].open
+    what_a_hall_is(d, c, p, o, id, n, q)
+    what_is_entered(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, n, o.long)
+    where_a_kid_is(d.page.shapes, d.page.shapes[o.k], c, a_side(p, o.row), o.z, o.row, i)
+}
+
+pub ghost fn a_kid_starts_across<F: Font>(
+    d: Desk<F>,
+    c: Doc,
+    p: Plain,
+    o: Hall,
+    id: usize,
+    n: i64,
+    i: usize,
+    x: usize,
+    s: usize,
+    deep: i64
+)
+    requires is_hall(d, c, p, o, id, n) &&
+        is_the_kid(d, o, id, n, i, x, s) &&
+        deep == a_side(p, !o.row).grown[x][0]
+    ensures (if o.row { o.y } else { o.x }) + shift(o.across, o.deep - deep) ==
+        a_side(p, !o.row).from[x]
+{
+    let q = d.page.shapes[o.k].open
+    what_a_hall_is(d, c, p, o, id, n, q)
+    what_is_entered(d, c, p, o.z, o.l, id, o.k, o.row, o.gap, n, o.long)
+    where_a_kid_is(d.page.shapes, d.page.shapes[o.k], c, a_side(p, !o.row), o.z, !o.row, i)
+}

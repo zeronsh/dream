@@ -1,0 +1,225 @@
+use ends.MOST_KIDS
+use agree.is_opening
+use batch.{Batch, is_batch, is_in_order, FULL, LINK, LONG, NAME, SHAPE}
+use change.told
+use fitting.{is_fitting, what_is_fitting}
+use ledger.{Ledger, home_of, is_noted, link_of, list_of, name_at, renamed, what_is_noted}
+use places.{
+    a_turn_is_live, a_held_one_is_not_empty, all_hold, all_tells, an_open_link, the_run_is_known,
+    what_a_leaf_holds
+}
+use rows.noted
+use sense.{
+    ADDED, IDS, LONGEST, Sense, a_run_is_full, is_sensible, it_makes_sense, no_gap, nth, turn_of
+}
+use shape.Shape
+use store.{BATCHES, Store, is_seat_of}
+use summed.{a_part_starts, start_at}
+use tree.{Tree, is_right_name, is_right_seat}
+use worth.{Font, Seen, seen}
+use written.a_link_leads_down
+
+@folded
+pub ghost fn is_upright(shapes: [Shape], t: Tree, s: Sense, a: Ledger) -> bool {
+    all_hold(t, s, no_gap()) &&
+        is_sensible(s) &&
+        t.store.batches.len <= BATCHES &&
+        is_opening(shapes, t.open) &&
+        t.open[0] &&
+        (forall m in 0..t.store.batches.len: t.store.batches[m].count > 0 implies
+            s.list[m] >= 0 && s.list[m] < IDS as i64) &&
+        forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
+            is_noted(t.store, s, a, m, i) && is_fitting(shapes, t.store, t.open, a, m, i)
+}
+
+pub ghost fn what_is_upright(shapes: [Shape], t: Tree, s: Sense, a: Ledger, m: usize, i: usize)
+    requires is_upright(shapes, t, s, a) && m < t.store.batches.len && i < 64
+    ensures all_hold(t, s, no_gap()) &&
+        is_sensible(s) &&
+        t.store.batches.len <= BATCHES &&
+        is_opening(shapes, t.open) &&
+        t.open[0]
+    ensures t.store.batches[m].count > 0 implies
+        s.list[m] >= 0 && s.list[m] < IDS as i64 && list_of(s, m) == s.list[m] as usize
+    ensures is_seat_of(t.store, m, i) implies
+        is_noted(t.store, s, a, m, i) && is_fitting(shapes, t.store, t.open, a, m, i)
+{}
+
+pub ghost fn it_is_a_name(t: Tree, m: usize, r: usize)
+    requires m < t.store.batches.len &&
+        m < BATCHES &&
+        r < t.store.batches[m].count as usize &&
+        t.store.batches[m].count as usize <= FULL
+    ensures is_seat_of(t.store, m, turn_of(t.store.batches[m], r)) &&
+        is_right_name(t.store.batches[m], t.names, t.out, m, turn_of(t.store.batches[m], r))
+{
+    assert is_in_order(t.store.batches[m]) && is_batch(t.store.batches[m], t.store.pool)
+    a_turn_is_live(t.store.batches[m], r)
+    assert is_seat_of(t.store, m, turn_of(t.store.batches[m], r))
+}
+
+pub ghost fn a_leaf_is_upright(
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    r: usize,
+    id: usize
+)
+    requires is_upright(shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        t.level[m] == 0 &&
+        r < t.store.batches[m].count as usize &&
+        t.store.batches[m].count as usize <= FULL &&
+        id == list_of(s, m)
+    ensures is_seat_of(t.store, m, turn_of(t.store.batches[m], r)) &&
+        s.base[m] >= 0 &&
+        s.size[m] == t.store.batches[m].count as i64 &&
+        s.base[m] + s.size[m] <= ADDED as i64 &&
+        s.kid[id][s.base[m] as usize + r] ==
+            told(t.store.batches[m], NAME, turn_of(t.store.batches[m], r))
+    ensures identical(
+        noted(a.note, s.kid[id][s.base[m] as usize + r]),
+        seen(t.store.batches[m], turn_of(t.store.batches[m], r))
+    ) && t.store.batches[m].gap as i64 == a.pitch[m]
+    ensures 0 < told(t.store.batches[m], SHAPE, turn_of(t.store.batches[m], r)) &&
+        told(t.store.batches[m], SHAPE, turn_of(t.store.batches[m], r)) < shapes.len as i64
+    ensures 0 <= s.kid[id][s.base[m] as usize + r] &&
+        s.kid[id][s.base[m] as usize + r] < 0x7fff_fff0 &&
+        a.home[s.kid[id][s.base[m] as usize + r] as usize] == home_of(t.store.batches[m], s, m)
+{
+    let b = t.store.batches[m]
+    let i = turn_of(b, r)
+    assert is_right_name(b, t.names, t.out, m, i) by it_is_a_name(t, m, r)
+    what_is_upright(shapes, t, s, a, m, i)
+    all_tells(t, s, no_gap(), m, r)
+    what_a_leaf_holds(t, s, m, r)
+    it_makes_sense(s, m)
+    a_link_leads_down(t, m, i)
+    assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, m, i)
+    what_is_noted(t.store, s, a, m, i)
+    what_is_fitting(
+        shapes,
+        t.store,
+        t.open,
+        a,
+        m,
+        i,
+        link_of(t.store, t.open, m, i),
+        told(b, SHAPE, i)
+    )
+    assert told(b, NAME, i) == nth(b, NAME, r) && told(b, SHAPE, i) == nth(b, SHAPE, r)
+}
+
+pub ghost fn a_run_is_upright(
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    id: usize,
+    i: usize
+)
+    requires is_upright(shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        t.store.batches[m].count as usize > FULL &&
+        id == list_of(s, m)
+    ensures is_seat_of(t.store, m, 0) &&
+        s.base[m] >= 0 &&
+        s.size[m] == t.store.batches[m].count as i64 &&
+        s.base[m] + s.size[m] <= ADDED as i64 &&
+        t.store.batches[m].gap as i64 == a.pitch[m]
+    ensures i < MOST_KIDS && s.base[m] <= i as i64 && (i as i64) < s.base[m] + s.size[m] implies
+        identical(
+            noted(a.note, s.kid[id][i]),
+            renamed(
+                seen(t.store.batches[m], 0),
+                t.store.batches[m].name as i64 + i as i64 - s.base[m]
+            )
+        ) &&
+            0 <= s.kid[id][i] &&
+            s.kid[id][i] < 0x7fff_fff0 &&
+            a.home[s.kid[id][i] as usize] == home_of(t.store.batches[m], s, m)
+    ensures 0 < told(t.store.batches[m], SHAPE, 0) &&
+        told(t.store.batches[m], SHAPE, 0) < shapes.len as i64
+{
+    what_is_upright(shapes, t, s, a, m, 0)
+    assert is_seat_of(t.store, m, 0)
+    all_tells(t, s, no_gap(), m, 0)
+    the_run_is_known(t, s, no_gap(), m)
+    it_makes_sense(s, m)
+    if i < LONGEST { a_run_is_full(t.store.batches[m], s, m, i) }
+    a_run_is_full(t.store.batches[m], s, m, 0)
+    what_is_noted(t.store, s, a, m, 0)
+    a_link_leads_down(t, m, 0)
+    assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, m, 0)
+    what_is_fitting(
+        shapes,
+        t.store,
+        t.open,
+        a,
+        m,
+        0,
+        link_of(t.store, t.open, m, 0),
+        told(t.store.batches[m], SHAPE, 0)
+    )
+}
+
+pub ghost fn a_group_is_upright(
+    shapes: [Shape],
+    t: Tree,
+    s: Sense,
+    a: Ledger,
+    m: usize,
+    r: usize,
+    l: usize
+)
+    requires is_upright(shapes, t, s, a) &&
+        m < t.store.batches.len &&
+        t.level[m] > 0 &&
+        r < t.store.batches[m].count as usize &&
+        t.store.batches[m].count as usize <= FULL &&
+        l as i64 == nth(t.store.batches[m], LINK, r)
+    ensures is_seat_of(t.store, m, turn_of(t.store.batches[m], r)) &&
+        0 < l &&
+        l < t.store.batches.len &&
+        l < BATCHES &&
+        t.store.batches[l].count > 0 &&
+        s.list[l] == s.list[m] &&
+        s.base[l] == start_at(t.store.batches[m], s, m, r) &&
+        t.level[l] < t.level[m] &&
+        a.pitch[l] == a.pitch[m]
+    ensures r + 1 == t.store.batches[m].count as usize implies
+        s.base[l] + s.size[l] == s.base[m] + s.size[m]
+    ensures start_at(t.store.batches[m], s, m, r + 1) == s.base[l] + s.size[l] &&
+        s.base[l] >= 0 &&
+        s.size[l] >= 0 &&
+        s.base[l] + s.size[l] <= ADDED as i64
+    ensures told(t.store.batches[m], SHAPE, turn_of(t.store.batches[m], r)) == 0 &&
+        link_of(t.store, t.open, m, turn_of(t.store.batches[m], r)) == l
+{
+    let b = t.store.batches[m]
+    let i = turn_of(b, r)
+    what_is_upright(shapes, t, s, a, m, i)
+    all_tells(t, s, no_gap(), m, r)
+    an_open_link(t, s, no_gap(), m, r)
+    a_part_starts(t, s, m, r, l)
+    it_makes_sense(s, l)
+    a_link_leads_down(t, m, i)
+    assert told(b, LINK, i) == nth(b, LINK, r) && told(b, SHAPE, i) == nth(b, SHAPE, r)
+    what_is_fitting(shapes, t.store, t.open, a, m, i, l, 0)
+}
+
+pub ghost fn so_it_is_upright(shapes: [Shape], t: Tree, s: Sense, a: Ledger)
+    requires all_hold(t, s, no_gap()) &&
+        is_sensible(s) &&
+        t.store.batches.len <= BATCHES &&
+        is_opening(shapes, t.open) &&
+        t.open[0] &&
+        (forall m in 0..t.store.batches.len: t.store.batches[m].count > 0 implies
+            s.list[m] >= 0 && s.list[m] < IDS as i64) &&
+        forall m in 0..t.store.batches.len, i in 0..64: is_seat_of(t.store, m, i) implies
+            is_noted(t.store, s, a, m, i) && is_fitting(shapes, t.store, t.open, a, m, i)
+    ensures is_upright(shapes, t, s, a)
+{}

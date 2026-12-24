@@ -1,0 +1,161 @@
+use look.{Holds, LIMIT, Part, frame, span, within}
+use parts.{
+    MUCH, PARTS, all_sizes, is_kid, is_natural, is_tree, it_is_small, it_stays_natural, natural_at,
+    the_same_kids
+}
+use shape.{Shape, is_filled, is_right}
+
+pub struct Thought {
+    ghost given: [i64; 4096]
+    ghost size: [i64; 4096]
+    ghost hole: usize
+    ghost much: i64
+}
+
+ghost fn it_is_a_size(parts: [Part], wide: bool, given: [i64], size: [i64], p: usize)
+    requires p < parts.len && parts.len <= size.len && parts.len <= given.len
+    ensures 0 <= natural_at(parts, wide, given, size, p) &&
+        natural_at(parts, wide, given, size, p) <= LIMIT
+{}
+
+impl Thought {
+    @inline
+    pub fn clear(mut self)
+        ensures (forall p in 0..4096: self.given[p] == 0) &&
+            self.hole == old(self).hole &&
+            self.much == old(self).much
+    {
+        ghost var g = self.given
+        for i in 0..4096
+            invariant forall p in 0..4096: p < i implies g[p] == 0
+        {
+            ghost g[i] = 0
+        }
+        ghost self.given = g
+    }
+
+    @inline
+    pub fn put(mut self)
+        requires 0 <= self.hole && self.hole < 4096 && 0 <= self.much && self.much <= MUCH
+        ensures self.given[self.hole] == self.much &&
+            (forall p in 0..4096: p != self.hole implies self.given[p] == old(self).given[p]) &&
+            self.hole == old(self).hole &&
+            self.much == old(self).much
+    {
+        ghost self.given[self.hole] = self.much
+    }
+
+    @inline
+    pub fn think(mut self, parts: [Part], wide: bool)
+        requires is_tree(parts)
+        ensures self.given == old(self).given &&
+            is_natural(parts, wide, self.given, self.size) &&
+            all_sizes(self.size, parts.len) &&
+            self.hole == old(self).hole &&
+            self.much == old(self).much
+    {
+        ghost var size = self.size
+        ghost let given = self.given
+        for k in 0..parts.len
+            invariant forall x in 0..parts.len: x >= parts.len - k implies
+                0 <= size[x] &&
+                    size[x] <= LIMIT &&
+                    size[x] == natural_at(parts, wide, given, size, x)
+        {
+            ghost let p = parts.len - 1 - k
+            ghost let was = size
+            ghost size[p] = natural_at(parts, wide, given, was, p)
+            assert 0 <= size[p] && size[p] <= LIMIT by it_is_a_size(parts, wide, given, was, p)
+            assert forall x in p..parts.len: natural_at(parts, wide, given, size, x) ==
+                natural_at(parts, wide, given, was, x) by it_stays_natural(
+                    parts,
+                    wide,
+                    given,
+                    was,
+                    size,
+                    p,
+                    x
+                )
+        }
+        ghost self.size = size
+    }
+
+    @inline
+    pub fn recall(mut self, s: Shape, wide: bool)
+        ensures (forall p in 0..s.parts.len: self.given[p] == 0 &&
+                self.size[p] == if wide { s.zero[p] } else { s.low[p] }) &&
+            self.hole == old(self).hole &&
+            self.much == old(self).much
+        ensures is_filled(s.parts, self.given) &&
+            is_natural(s.parts, wide, self.given, self.size) &&
+            all_sizes(self.size, s.parts.len)
+    {
+        ghost var g = self.given
+        ghost var z = self.size
+        for i in 0..s.parts.len
+            invariant forall p in 0..i: g[p] == 0 && z[p] == if wide { s.zero[p] } else { s.low[p] }
+        {
+            ghost g[i] = 0
+            ghost z[i] = if wide { s.zero[i] } else { s.low[i] }
+        }
+        ghost self.given = g
+        ghost self.size = z
+        assert is_natural(s.parts, wide, g, z) by it_is_remembered(s, wide, g, z)
+    }
+}
+
+ghost fn it_is_remembered(s: Shape, wide: bool, g: [i64; 4096], z: [i64; 4096])
+    requires forall p in 0..s.parts.len: g[p] == 0 &&
+        z[p] == if wide { s.zero[p] } else { s.low[p] }
+    ensures is_natural(s.parts, wide, g, z)
+{
+    if wide {
+        the_same_numbers(s.parts, wide, s.flat, s.zero, g, z)
+    } else {
+        the_same_numbers(s.parts, wide, s.flat, s.low, g, z)
+    }
+}
+
+pub ghost fn the_same_numbers(
+    parts: [Part],
+    wide: bool,
+    given: [i64],
+    size: [i64],
+    g: [i64],
+    z: [i64]
+)
+    requires is_natural(parts, wide, given, size) &&
+        parts.len <= g.len &&
+        parts.len <= z.len &&
+        forall p in 0..parts.len: g[p] == given[p] && z[p] == size[p]
+    ensures is_natural(parts, wide, g, z)
+{
+    assert forall p in 0..parts.len: z[p] == natural_at(parts, wide, g, z, p) by one_of_the_same(
+        parts,
+        wide,
+        given,
+        size,
+        g,
+        z,
+        p
+    )
+}
+
+ghost fn one_of_the_same(
+    parts: [Part],
+    wide: bool,
+    given: [i64],
+    size: [i64],
+    g: [i64],
+    z: [i64],
+    p: usize
+)
+    requires is_natural(parts, wide, given, size) &&
+        p < parts.len &&
+        parts.len <= g.len &&
+        parts.len <= z.len &&
+        forall p in 0..parts.len: g[p] == given[p] && z[p] == size[p]
+    ensures z[p] == natural_at(parts, wide, g, z, p)
+{
+    the_same_kids(parts, size, z, p, parts.len)
+}

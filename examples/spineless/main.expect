@@ -1,15 +1,22 @@
-head 376 x 24 at 12, 12
-title 346 x 16 at 26, 4
-body 380 x 32 at 10, 43
+head 380 x 30 at 10, 10
+logo 16 x 16 at 16, 17
+title 346 x 18 at 38, 16
+body 380 x 36 at 10, 45
 a narrow window
-head 176 x 24 at 12, 12
-title 146 x 16 at 26, 4
-body 180 x 80 at 10, 43
+head 180 x 30 at 10, 10
+logo 16 x 16 at 16, 17
+title 146 x 18 at 38, 16
+body 180 x 90 at 10, 45
 a larger logo
-head 176 x 108 at 12, 12
-title 62 x 32 at 110, 38
-body 180 x 80 at 10, 127
-the logo last
-head 176 x 108 at 12, 12
-title 62 x 32 at 4, 38
-body 180 x 80 at 10, 127
+head 180 x 112 at 10, 10
+logo 100 x 100 at 16, 16
+title 62 x 36 at 122, 48
+body 180 x 90 at 10, 127
+a thousand rows
+list 180 x 24995 at 10, 222
+row 180 x 20 at 10, 17722
+under 100, 14450 is row 569
+row 180 x 20 at 10, 17697
+three tenths and seven
+three 48 x 20 at 20, 25207
+seven 112 x 20 at 68, 25207

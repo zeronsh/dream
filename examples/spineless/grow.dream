@@ -1,0 +1,119 @@
+use add
+use add.{is_well, it_is_well, it_stays_well}
+use batch.{FULL, LINK, SHAPE}
+use bent.its_level_tells
+use calm
+use change.told
+use desk.Desk
+use find
+use find.is_at
+use first
+use press.is_whole
+use room
+use room.{is_kept, nothing_is_lost}
+use sense.no_gap
+use settled.is_box
+use shape.NO_PART
+use store.{BATCHES, Store, is_seat_of}
+use worth.Font
+
+pub ghost fn nothing_happened<F: Font>(a: Desk<F>, b: Desk<F>)
+    requires is_whole(a.page.kids.tree) &&
+        identical(a.page.kids.gap, no_gap()) &&
+        identical(b.page, a.page) &&
+        b.sick == a.sick &&
+        b.width == a.width &&
+        b.height == a.height &&
+        (a.lost implies b.lost)
+    ensures is_well(a, b)
+{}
+
+impl<F: Font> Desk<F> {
+    pub fn insert(mut self, beside: usize, after: bool, z: u32, text: u32) -> Option<usize>
+        needs Alloc
+        requires is_whole(self.page.kids.tree) && identical(self.page.kids.gap, no_gap())
+        ensures is_well(old(self), self)
+    {
+        ghost let before = self
+        assert is_well(before, self) by nothing_happened(before, self)
+        if z == 0 || z as usize >= self.page.shapes.len { return None }
+        let p = if self.find(beside) is Some(p) { p } else { return None }
+        if p.m == 0 { return None }
+        assert is_at(self, p, beside) && p.m < self.page.kids.tree.store.batches.len
+        if self.page.kids.tree.store.batches[p.m].count < 64 {
+            assert self.page.kids.tree.level[p.m] == 0 by its_level_tells(
+                self.page.kids.tree,
+                p.m,
+                p.j
+            )
+            return Some(self.enter(p.m, if after { p.r + 1 } else { p.r }, z, text))
+        }
+        self.make_room(p.m, after && p.r + 1 == FULL)
+        assert is_well(before, self) by it_is_well(before, self)
+        ghost let mid = self
+        if self.lost { return None }
+        if self.find(beside) is Some(q) && q.m != 0 {
+            assert is_at(self, q, beside) && q.m < self.page.kids.tree.store.batches.len
+            if self.page.kids.tree.store.batches[q.m].count < 64 {
+                assert self.page.kids.tree.level[q.m] == 0 by its_level_tells(
+                    self.page.kids.tree,
+                    q.m,
+                    q.j
+                )
+                let x = self.enter(q.m, if after { q.r + 1 } else { q.r }, z, text)
+                assert is_well(before, self) by it_stays_well(before, mid, self)
+                return Some(x)
+            }
+        }
+        self.lost = true
+        assert is_well(before, self)
+        None
+    }
+
+    pub fn push(mut self, parent: usize, z: u32, text: u32) -> Option<usize>
+        needs Alloc
+        requires is_whole(self.page.kids.tree) && identical(self.page.kids.gap, no_gap())
+        ensures is_well(old(self), self)
+    {
+        ghost let before = self
+        assert is_well(before, self) by nothing_happened(before, self)
+        if z == 0 || z as usize >= self.page.shapes.len { return None }
+        let p = if self.find(parent) is Some(p) { p } else { return None }
+        assert is_at(self, p, parent) && p.m < self.page.kids.tree.store.batches.len
+        let s = self.page.kids.tree.store.shape(p.m, p.j) as usize
+        let link = self.page.kids.tree.store.link(p.m, p.j) as usize
+        assert s < self.page.shapes.len by its_level_tells(self.page.kids.tree, p.m, p.j)
+        if self.page.shapes[s].open == NO_PART { return None }
+        if link == 0 { return Some(self.begin(p, s, z, text)) }
+        if self.last_of(link) is Some(x) { self.insert(x, true, z, text) } else { None }
+    }
+
+    pub fn last_of(self, link: usize) -> Option<usize> {
+        var n = link
+        for _ in 0..64 {
+            if n >= self.page.kids.tree.store.batches.len || n == 0 { return None }
+            let c = self.page.kids.tree.store.batches[n].count as usize
+            if c == 0 { return None }
+            if c > FULL {
+                return Some(self.page.kids.tree.store.batches[n].name as usize +% (c - 1))
+            }
+            let j = self.page.kids.tree.store.slot(n, c - 1)
+            if self.page.kids.tree.store.shape(n, j) != 0 {
+                return Some(self.page.kids.tree.store.name(n, j) as usize)
+            }
+            n = self.page.kids.tree.store.link(n, j) as usize
+        }
+        None
+    }
+
+    pub fn end_of(self, parent: usize) -> Option<usize>
+        requires identical(self.page.kids.gap, no_gap())
+    {
+        let p = if self.find(parent) is Some(p) { p } else { return None }
+        assert is_at(self, p, parent)
+        let s = self.page.kids.tree.store.shape(p.m, p.j) as usize
+        let link = self.page.kids.tree.store.link(p.m, p.j) as usize
+        assert s < self.page.shapes.len by its_level_tells(self.page.kids.tree, p.m, p.j)
+        if self.page.shapes[s].open == NO_PART || link == 0 { None } else { self.last_of(link) }
+    }
+}

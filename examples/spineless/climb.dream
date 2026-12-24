@@ -1,0 +1,22 @@
+use batch.{LINK, SHAPE}
+use change.told
+use desk.Desk
+use knowing.a_group_has_a_kid
+use read.is_ready
+use store.is_seat_of
+use worth.Font
+
+pub ghost fn a_group_is_there<F: Font>(d: Desk<F>, n: usize, j: usize)
+    requires is_ready(d) &&
+        is_seat_of(d.page.kids.tree.store, n, j) &&
+        told(d.page.kids.tree.store.batches[n], SHAPE, j) == 0
+    ensures told(d.page.kids.tree.store.batches[n], LINK, j) <
+        d.page.kids.tree.store.batches.len as i64 &&
+        d.page.kids.tree.store.batches[told(
+            d.page.kids.tree.store.batches[n],
+            LINK,
+            j
+        ) as usize].count > 0
+{
+    a_group_has_a_kid(d, n, j)
+}

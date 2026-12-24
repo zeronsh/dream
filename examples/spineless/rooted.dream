@@ -1,0 +1,481 @@
+use grown.NARROW
+use lines.{FAR, Line, always}
+use look.{Holds, LIMIT, Look, Part, WIDEST, frame, is_line, span, within}
+use parts.{
+    MUCH, PARTS, a_kid_is_done, a_kid_is_later, after_its_end, all_sizes, are_given, is_kid,
+    is_natural, is_tree, it_is_small, many, natural_at, no_kid_yet, peak, the_next_is_a_kid,
+    the_same_kids, total
+}
+
+pub const STEP: i64 = 0x0000_1000_0000_0000
+
+pub ghost fn peak_but(parts: [Part], size: [i64], p: usize, c: usize, q: usize) -> i64
+    requires q <= parts.len && parts.len <= size.len
+{
+    if q == 0 {
+        0
+    } else {
+        max(
+            peak_but(parts, size, p, c, q - 1),
+            if q - 1 != c && is_kid(parts, p, q - 1) { size[q - 1] } else { 0 }
+        )
+    }
+}
+
+ghost fn nobody_tops(parts: [Part], size: [i64], p: usize, c: usize, a: usize, b: usize)
+    requires a <= b && b <= parts.len && parts.len <= size.len
+    requires forall x in a..b: !is_kid(parts, p, x)
+    ensures peak_but(parts, size, p, c, b) == peak_but(parts, size, p, c, a) &&
+        0 <= peak_but(parts, size, p, c, a)
+{
+    if a < b {
+        nobody_tops(parts, size, p, c, a, b - 1)
+    } else if a > 0 {
+        nobody_tops(parts, size, p, c, a - 1, a - 1)
+    }
+}
+
+pub ghost fn without_one(parts: [Part], zero: [i64], size: [i64], p: usize, c: usize, q: usize)
+    requires q <= parts.len &&
+        parts.len <= size.len &&
+        parts.len <= zero.len &&
+        is_kid(parts, p, c) &&
+        0 <= size[c] &&
+        forall x in 0..parts.len: x != c && is_kid(parts, p, x) implies size[x] == zero[x]
+    ensures total(parts, size, p, q) ==
+        total(parts, zero, p, q) + if c < q { size[c] - zero[c] } else { 0 }
+    ensures peak(parts, size, p, q) ==
+        max(peak_but(parts, zero, p, c, q), if c < q { size[c] } else { 0 })
+{
+    if q > 0 { without_one(parts, zero, size, p, c, q - 1) }
+}
+
+ghost fn it_is_no_more(parts: [Part], size: [i64], p: usize, c: usize, q: usize)
+    requires q <= parts.len && all_sizes(size, parts.len)
+    ensures 0 <= peak_but(parts, size, p, c, q) && peak_but(parts, size, p, c, q) <= LIMIT
+{
+    if q > 0 { it_is_no_more(parts, size, p, c, q - 1) }
+}
+
+pub ghost fn gaps_in(parts: [Part], p: usize) -> i64
+    requires p < parts.len
+{
+    max(0, many(parts, p, parts.len) - 1) * parts[p].look.gap as i64
+}
+
+pub ghost fn added(parts: [Part], wide: bool, zero: [i64], u: usize, c: usize) -> i64
+    requires u < parts.len && c < parts.len && parts.len <= zero.len
+{
+    frame(parts[u].look) + if is_line(parts[u].look, wide) {
+        total(parts, zero, u, parts.len) - zero[c] + gaps_in(parts, u)
+    } else {
+        0
+    }
+}
+
+pub ghost fn is_step(
+    parts: [Part],
+    wide: bool,
+    zero: [i64],
+    u: usize,
+    c: usize,
+    l: Line,
+    m: Line
+) -> bool
+    requires u < parts.len && c < parts.len && parts.len <= zero.len
+{
+    m.add == l.add + added(parts, wide, zero, u, c) &&
+        forall v in 0..MUCH + 1: m.of(v) ==
+            within(
+                span(parts[u].look, wide).least as i64,
+                span(parts[u].look, wide).most as i64,
+                added(parts, wide, zero, u, c) + if is_line(parts[u].look, wide) {
+                    l.of(v)
+                } else {
+                    max(l.of(v), peak_but(parts, zero, u, c, parts.len))
+                }
+            )
+}
+
+pub ghost fn is_base(parts: [Part], wide: bool, h: usize, l: Line) -> bool
+    requires h < parts.len
+{
+    l.add == frame(parts[h].look) &&
+        forall v in 0..MUCH + 1: l.of(v) ==
+            within(
+                span(parts[h].look, wide).least as i64,
+                span(parts[h].look, wide).most as i64,
+                frame(parts[h].look) + v
+            )
+}
+
+pub ghost fn is_rooted(parts: [Part], wide: bool, zero: [i64], lines: [Line], h: usize) -> bool {
+    h < parts.len &&
+        parts.len <= zero.len &&
+        parts.len <= lines.len &&
+        is_base(parts, wide, h, lines[h]) &&
+        forall c in 1..parts.len: c <= h && h < parts[c].end as usize implies
+            (parts[c].up as usize) < parts.len &&
+                is_step(
+                    parts,
+                    wide,
+                    zero,
+                    parts[c].up as usize,
+                    c,
+                    lines[c],
+                    lines[parts[c].up as usize]
+                )
+}
+
+pub ghost fn off_the_path(
+    parts: [Part],
+    wide: bool,
+    given: [i64],
+    h: usize,
+    size: [i64],
+    zero: [i64],
+    p: usize,
+    none: [i64]
+)
+    requires is_tree(parts) &&
+        h < parts.len &&
+        p < parts.len &&
+        is_natural(parts, wide, given, size) &&
+        is_natural(parts, wide, none, zero) &&
+        forall x in 0..parts.len: x != h implies given[x] == none[x]
+    ensures forall x in p..parts.len: x > h || h >= parts[x].end as usize implies size[x] == zero[x]
+{
+    if p + 1 < parts.len { off_the_path(parts, wide, given, h, size, zero, p + 1, none) }
+    if p > h || h >= parts[p].end as usize {
+        assert forall x in 0..parts.len: is_kid(parts, p, x) implies
+            size[x] == zero[x] by a_kid_is_off(parts, p, x, h)
+        the_same_kids(parts, size, zero, p, parts.len)
+    }
+}
+
+ghost fn a_kid_is_off(parts: [Part], p: usize, x: usize, h: usize)
+    requires is_tree(parts) && p < parts.len && (p > h || h >= parts[p].end as usize)
+    ensures is_kid(parts, p, x) implies
+        p + 1 <= x && x < parts.len && (x > h || h >= parts[x].end as usize)
+{
+    a_kid_is_later(parts, p, x)
+}
+
+ghost fn one_on_the_path(parts: [Part], c: usize, x: usize, h: usize)
+    requires is_tree(parts) &&
+        c < parts.len &&
+        0 < c &&
+        c <= h &&
+        h < parts[c].end as usize &&
+        c < parts.len &&
+        h < parts.len
+    ensures (parts[c].up as usize) < c && h < parts[parts[c].up as usize].end as usize
+    ensures x != c && is_kid(parts, parts[c].up as usize, x) implies
+        x > h || h >= parts[x].end as usize
+{
+    let u = parts[c].up as usize
+    if x != c && is_kid(parts, u, x) && x <= h && h < parts[x].end as usize {
+        if x < c {
+            assert c < parts[x].end as usize && parts[c].up as usize >= x
+        } else {
+            assert x < parts[c].end as usize && parts[x].up as usize >= c
+        }
+    }
+}
+
+ghost fn one_step(
+    parts: [Part],
+    wide: bool,
+    given: [i64],
+    h: usize,
+    size: [i64],
+    zero: [i64],
+    c: usize,
+    l: Line,
+    m: Line,
+    v: i64
+)
+    requires is_tree(parts) &&
+        c < parts.len &&
+        0 < c &&
+        c <= h &&
+        h < parts[c].end as usize &&
+        h < parts.len &&
+        c < parts.len &&
+        0 <= v &&
+        v <= MUCH &&
+        parts.len <= zero.len
+    requires is_natural(parts, wide, given, size) &&
+        given[parts[c].up as usize] == 0 &&
+        0 <= size[c]
+    requires forall x in 0..parts.len: x > h || h >= parts[x].end as usize implies
+        size[x] == zero[x]
+    requires size[c] == l.of(v) && is_step(parts, wide, zero, parts[c].up as usize, c, l, m)
+    ensures size[parts[c].up as usize] == m.of(v)
+{
+    let u = parts[c].up as usize
+    assert forall x in 0..parts.len: x != c && is_kid(parts, u, x) implies
+        size[x] == zero[x] by one_on_the_path(parts, c, x, h)
+    without_one(parts, zero, size, u, c, parts.len)
+    assert size[u] == natural_at(parts, wide, given, size, u)
+    assert m.of(v) ==
+        within(
+            span(parts[u].look, wide).least as i64,
+            span(parts[u].look, wide).most as i64,
+            added(parts, wide, zero, u, c) + if is_line(parts[u].look, wide) {
+                l.of(v)
+            } else {
+                max(l.of(v), peak_but(parts, zero, u, c, parts.len))
+            }
+        )
+}
+
+ghost fn it_goes_up(
+    parts: [Part],
+    wide: bool,
+    given: [i64],
+    h: usize,
+    size: [i64],
+    zero: [i64],
+    lines: [Line],
+    c: usize,
+    v: i64
+)
+    requires is_tree(parts) &&
+        c <= h &&
+        h < parts.len &&
+        h < parts[c].end as usize &&
+        c < parts.len &&
+        0 <= v &&
+        v <= MUCH &&
+        is_rooted(parts, wide, zero, lines, h)
+    requires is_natural(parts, wide, given, size) &&
+        all_sizes(size, parts.len) &&
+        forall x in 0..parts.len: x != h implies given[x] == 0
+    requires forall x in 0..parts.len: x > h || h >= parts[x].end as usize implies
+        size[x] == zero[x]
+    requires size[c] == lines[c].of(v)
+    ensures size[0] == lines[0].of(v)
+{
+    if c > 0 {
+        one_on_the_path(parts, c, c, h)
+        let u = parts[c].up as usize
+        one_step(parts, wide, given, h, size, zero, c, lines[c], lines[u], v)
+        if u < c { it_goes_up(parts, wide, given, h, size, zero, lines, u, v) }
+    }
+}
+
+pub ghost fn the_root_is_a_line(
+    parts: [Part],
+    wide: bool,
+    given: [i64],
+    h: usize,
+    size: [i64],
+    zero: [i64],
+    none: [i64],
+    lines: [Line],
+    v: i64
+)
+    requires is_tree(parts) &&
+        h < parts.len &&
+        0 <= v &&
+        v <= MUCH &&
+        is_rooted(parts, wide, zero, lines, h)
+    requires is_natural(parts, wide, given, size) &&
+        all_sizes(size, parts.len) &&
+        is_natural(parts, wide, none, zero) &&
+        forall x in 0..parts.len: none[x] == 0 && given[x] == if x == h { v } else { 0 }
+    requires forall x in 0..parts.len: !is_kid(parts, h, x)
+    ensures size[0] == lines[0].of(v)
+{
+    off_the_path(parts, wide, given, h, size, zero, 0, none)
+    no_kids_at_all(parts, size, h, parts.len)
+    assert size[h] == natural_at(parts, wide, given, size, h)
+    assert is_base(parts, wide, h, lines[h])
+    assert size[h] == lines[h].of(v)
+    it_goes_up(parts, wide, given, h, size, zero, lines, h, v)
+}
+
+ghost fn no_kids_at_all(parts: [Part], size: [i64], p: usize, q: usize)
+    requires q <= parts.len &&
+        parts.len <= size.len &&
+        forall x in 0..parts.len: !is_kid(parts, p, x)
+    ensures total(parts, size, p, q) == 0 && peak(parts, size, p, q) == 0 && many(parts, p, q) == 0
+{
+    if q > 0 { no_kids_at_all(parts, size, p, q - 1) }
+}
+
+fn a_step(parts: [Part], wide: bool, zero: [i64], u: usize, c: usize, l: Line) -> Line
+    requires is_tree(parts) &&
+        all_sizes(zero, parts.len) &&
+        u < c &&
+        c < parts.len &&
+        is_kid(parts, u, c) &&
+        0 <= l.add &&
+        l.add <= STEP * (PARTS - c) as i64 &&
+        0 <= l.least &&
+        l.most <= FAR
+    ensures is_step(parts, wide, zero, u, c, l, result) &&
+        0 <= result.add &&
+        result.add <= STEP * (PARTS - u) as i64 &&
+        0 <= result.least
+{
+    let p = u
+    let end = parts[p].end as usize
+    var (sum, top, kids) = (0i64, 0i64, 0i64)
+    var q = p + 1
+    ghost var o = p
+    assert total(parts, zero, p, p + 1) == 0 && many(parts, p, p + 1) == 0 by no_kid_yet(
+        parts,
+        zero,
+        p
+    )
+    assert forall x in 0..p + 1: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
+    assert peak_but(parts, zero, p, c, p + 1) == peak_but(parts, zero, p, c, 0) by nobody_tops(
+        parts,
+        zero,
+        p,
+        c,
+        0,
+        p + 1
+    )
+    while q < end
+        invariant p < q &&
+            q <= end &&
+            p <= o &&
+            o < q &&
+            if o == p { q == p + 1 } else { is_kid(parts, p, o) && parts[o].end as usize == q }
+        invariant sum == total(parts, zero, p, q) &&
+            top == peak_but(parts, zero, p, c, q) &&
+            kids == many(parts, p, q) &&
+            0 <= sum &&
+            sum <= q as i64 * LIMIT &&
+            0 <= top &&
+            top <= LIMIT &&
+            0 <= kids &&
+            kids <= q as i64
+        decreases end - q
+    {
+        assert is_kid(parts, p, q) by the_next_is_a_kid(parts, p, o, q)
+        assert forall x in q + 1..parts[q].end as usize: !is_kid(parts, p, x)
+        assert peak_but(parts, zero, p, c, parts[q].end as usize) ==
+            peak_but(parts, zero, p, c, q + 1) by nobody_tops(
+                parts,
+                zero,
+                p,
+                c,
+                q + 1,
+                parts[q].end as usize
+            )
+        assert total(parts, zero, p, parts[q].end as usize) == total(parts, zero, p, q) + zero[q] &&
+            many(parts, p, parts[q].end as usize) == many(parts, p, q) + 1 by a_kid_is_done(
+                parts,
+                zero,
+                p,
+                q
+            )
+        assert q <= PARTS && 0 <= zero[q] && zero[q] <= LIMIT && sum <= PARTS as i64 * LIMIT
+        sum += zero[q]
+        if q != c { top = max(top, zero[q]) }
+        kids += 1
+        ghost o = q
+        q = parts[q].end as usize
+    }
+    assert total(parts, zero, p, parts.len) == sum &&
+        many(parts, p, parts.len) == kids by after_its_end(parts, zero, p)
+    assert forall x in end..parts.len: !is_kid(parts, p, x) by a_kid_is_later(parts, p, x)
+    assert peak_but(parts, zero, p, c, parts.len) == top by nobody_tops(
+        parts,
+        zero,
+        p,
+        c,
+        end,
+        parts.len
+    )
+    let s = span(parts[u].look, wide)
+    let line = is_line(parts[u].look, wide)
+    assert zero[c] <= sum by one_of_all(parts, zero, u, c, parts.len)
+    assert 0 <= sum &&
+        sum <= PARTS as i64 * LIMIT &&
+        0 <= kids &&
+        kids <= PARTS as i64 &&
+        0 <= zero[c]
+    let add = frame(parts[u].look) +
+        if line { sum - zero[c] + max(0, kids - 1) * parts[u].look.gap as i64 } else { 0 }
+    assert add == added(parts, wide, zero, u, c)
+    assert 0 <= add && add <= STEP
+    assert STEP * (PARTS - c) as i64 + STEP <= STEP * (PARTS - u) as i64
+    let last = Line { add: add, least: s.least as i64, most: s.most as i64 }
+    if line { l.then(last) } else { l.then(Line { add: 0, least: top, most: FAR }).then(last) }
+}
+
+pub ghost fn one_of_all(parts: [Part], size: [i64], p: usize, c: usize, q: usize)
+    requires q <= parts.len && all_sizes(size, parts.len) && is_kid(parts, p, c)
+    ensures 0 <= total(parts, size, p, q) && (c < q implies size[c] <= total(parts, size, p, q))
+{
+    if q > 0 { one_of_all(parts, size, p, c, q - 1) }
+}
+
+pub fn rooted(parts: [Part], wide: bool, zero: [i64], h: usize) -> Vec<Line>
+    needs Alloc
+    requires is_tree(parts) && all_sizes(zero, parts.len) && h < parts.len
+    ensures result.len == parts.len &&
+        is_rooted(parts, wide, zero, result, h) &&
+        0 <= result[0].least
+{
+    var out: Vec<Line> = [always(0); parts.len]
+    let s = span(parts[h].look, wide)
+    let base = Line { add: frame(parts[h].look), least: s.least as i64, most: s.most as i64 }
+    out[h] = base
+    var c = h
+    while c > 0
+        invariant out.len == parts.len &&
+            c <= h &&
+            h < parts[c].end as usize &&
+            0 <= out[c].add &&
+            out[c].add <= STEP * (PARTS - c) as i64 &&
+            0 <= out[c].least
+        invariant is_base(parts, wide, h, out[h])
+        invariant forall x in 1..parts.len: c < x && x <= h && h < parts[x].end as usize implies
+            parts[x].up as usize >= c &&
+                (parts[x].up as usize) < parts.len &&
+                is_step(
+                    parts,
+                    wide,
+                    zero,
+                    parts[x].up as usize,
+                    x,
+                    out[x],
+                    out[parts[x].up as usize]
+                )
+        decreases c
+    {
+        let u = parts[c].up as usize
+        assert (parts[c].up as usize) < c &&
+            h < parts[parts[c].up as usize].end as usize by one_on_the_path(parts, c, c, h)
+        ghost let was = out
+        out[u] = a_step(parts, wide, zero, u, c, out[c])
+        assert forall x in 1..parts.len: u < x && x <= h && h < parts[x].end as usize implies
+            x >= c by nothing_skipped(parts, c, x, h)
+        assert forall x in 1..parts.len: x != u implies out[x] == was[x]
+        c = u
+    }
+    out
+}
+
+ghost fn nothing_skipped(parts: [Part], c: usize, x: usize, h: usize)
+    requires is_tree(parts) &&
+        c < parts.len &&
+        0 < c &&
+        c <= h &&
+        h < parts[c].end as usize &&
+        c < parts.len &&
+        h < parts.len &&
+        0 < x &&
+        x < parts.len
+    ensures (parts[c].up as usize) < x && x <= h && h < parts[x].end as usize implies x >= c
+{
+    if x < c && x <= h && h < parts[x].end as usize {
+        assert c < parts[x].end as usize && parts[c].up as usize >= x
+    }
+}

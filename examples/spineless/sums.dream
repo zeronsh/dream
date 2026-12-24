@@ -1,512 +1,61 @@
-use bunches.{
-    Bunches, a_sound_one_is_loose, carried, chained, has_a_rank, stands, fit, has_place, is_over,
-    is_sound, is_wider, joined, who_holds_it_is_the_one
-}
-use leaving.{is_gone, keeps_its_kids}
-use order.{Order, adopted, was_kid}
-use rules.{LIMIT, PLACES}
-
-pub ghost fn reach(kids: [usize], told: [i32], i: usize) -> i64 {
-    if i == 0 || i > kids.len {
-        0
-    } else {
-        reach(kids, told, i - 1) + if kids[i - 1] < told.len { told[kids[i - 1]] as i64 } else { 0 }
-    }
-}
-
-pub ghost fn all_small(told: [i32]) -> bool {
-    forall i in 0..told.len: 0 <= told[i] && told[i] <= LIMIT
-}
-
-pub ghost fn it_reaches_further(kids: [usize], told: [i32], from: usize, i: usize)
-    requires all_small(told) && from <= i && i <= kids.len
-    ensures 0 <= reach(kids, told, i) - reach(kids, told, from) &&
-        reach(kids, told, i) - reach(kids, told, from) <= (i - from) as i64 * LIMIT as i64
+pub ghost fn summed(xs: [i64], n: usize) -> i64
+    requires n <= xs.len
 {
-    if from < i { it_reaches_further(kids, told, from, i - 1) }
+    if n == 0 { 0 } else { summed(xs, n - 1) + xs[n - 1] }
 }
 
-pub ghost fn between(b: Bunches, o: Order, told: [i32], k: usize) -> i64
-    requires k < PLACES && k < b.many.len && b.list[k] < PLACES
+pub ghost fn is_top(xs: [i64], v: i64) -> bool {
+    (forall i in 0..xs.len: xs[i] <= v) && 0 <= v && (v == 0 || exists i in 0..xs.len: xs[i] == v)
+}
+
+pub ghost fn unsealed(v: i64) -> i64 { if v == 0 { 0xffff_ffff } else { v - 1 } }
+
+pub ghost fn is_bottom(xs: [i64], v: i64) -> bool {
+    (forall i in 0..xs.len: v <= unsealed(xs[i])) &&
+        v <= 0xffff_ffff &&
+        (v == 0xffff_ffff || exists i in 0..xs.len: unsealed(xs[i]) == v)
+}
+
+pub ghost fn a_new_top(a: [i64], b: [i64], j: usize, v: i64)
+    requires a.len == b.len &&
+        j < a.len &&
+        is_top(a, v) &&
+        0 <= b[j] &&
+        forall i in 0..a.len: i != j implies a[i] == b[i]
+    ensures b[j] >= v implies is_top(b, b[j])
+    ensures a[j] < v && b[j] < v implies is_top(b, v)
+{}
+
+pub ghost fn a_new_bottom(a: [i64], b: [i64], j: usize, v: i64)
+    requires a.len == b.len &&
+        j < a.len &&
+        is_bottom(a, v) &&
+        0 <= b[j] &&
+        b[j] <= 0xffff_ffff &&
+        forall i in 0..a.len: i != j implies a[i] == b[i]
+    ensures unsealed(b[j]) <= v implies is_bottom(b, unsealed(b[j]))
+    ensures unsealed(a[j]) > v && unsealed(b[j]) > v implies is_bottom(b, v)
+{}
+
+pub ghost fn a_filled_hole(a: [i64], b: [i64], j: usize, v: i64)
+    requires a.len == b.len &&
+        j < a.len &&
+        is_top(a, v) &&
+        a[j] == 0 &&
+        0 <= b[j] &&
+        forall i in 0..a.len: i != j implies a[i] == b[i]
+    ensures is_top(b, max(v, b[j]))
 {
-    reach(o.kid[b.list[k]], told, b.from[k] + b.many[k]) - reach(o.kid[b.list[k]], told, b.from[k])
+    if b[j] < v { assert v != 0 }
 }
 
-pub ghost fn is_total(b: Bunches, o: Order, told: [i32], total: [i64], k: usize) -> bool {
-    k < b.up.len &&
-        k < PLACES &&
-        k < b.many.len &&
-        k < total.len &&
-        b.list[k] < PLACES &&
-        total[k] == between(b, o, told, k)
-}
-
-pub ghost fn a_total_is_small(b: Bunches, o: Order, told: [i32], k: usize)
-    requires all_small(told) &&
-        1 <= k &&
-        k < b.up.len &&
-        k < PLACES &&
-        k < b.many.len &&
-        b.list[k] < PLACES &&
-        b.from[k] + b.many[k] <= PLACES
-    ensures 0 <= between(b, o, told, k) && between(b, o, told, k) <= b.many[k] as i64 * LIMIT as i64
-{
-    it_reaches_further(o.kid[b.list[k]], told, b.from[k], b.from[k] + b.many[k])
-}
-
-pub ghost fn all_total(b: Bunches, o: Order, told: [i32], total: [i64]) -> bool {
-    told.len == o.count.len &&
-        total.len == b.up.len &&
-        forall k in 1..b.up.len: b.list[k] != usize.MAX implies is_total(b, o, told, total, k)
-}
-
-pub ghost fn is_known(b: Bunches, o: Order, told: [i32], total: [i64]) -> bool {
-    fit(b, o) && all_small(told) && all_total(b, o, told, total)
-}
-
-ghost fn it_reaches_as_far(o: Order, q: usize, was: [i32], now: [i32], s: usize, i: usize)
-    requires q < o.count.len && i <= o.count[q] && s != 0 && o.holds(s)
-    requires was.len == o.count.len &&
-        now.len == was.len &&
-        forall j in 0..was.len: j != s implies now[j] == was[j]
-    ensures reach(o.kid[q], now, i) ==
-        reach(o.kid[q], was, i) + if o.parent[s] == q && o.index[s] < i {
-            now[s] as i64 - was[s] as i64
-        } else {
-            0
-        }
-{
-    if i > 0 {
-        it_reaches_as_far(o, q, was, now, s, i - 1)
-        assert was_kid(o, q, i - 1)
-        o.who_has_a_place_is_there(s)
-        let k = o.kid[q][i - 1]
-        assert reach(o.kid[q], now, i) == reach(o.kid[q], now, i - 1) + now[k] as i64
-        assert reach(o.kid[q], was, i) == reach(o.kid[q], was, i - 1) + was[k] as i64
-        assert k == s implies o.parent[s] == q && o.index[s] == i - 1
-        assert o.parent[s] == q && o.index[s] == i - 1 implies k == s
-        assert reach(o.kid[q], now, i) ==
-            reach(o.kid[q], was, i) + if o.parent[s] == q && o.index[s] < i {
-                now[s] as i64 - was[s] as i64
-            } else {
-                0
-            }
-    } else {
-        assert reach(o.kid[q], now, i) == 0 && reach(o.kid[q], was, i) == 0
-    }
-}
-
-pub ghost fn a_total_follows_a_size(
-    b: Bunches,
-    o: Order,
-    was: [i32],
-    now: [i32],
-    total: [i64],
-    s: usize,
-    k: usize
-)
-    requires fit(b, o) &&
-        s != 0 &&
-        o.holds(s) &&
-        1 <= k &&
-        k < b.up.len &&
-        b.list[k] != usize.MAX &&
-        is_total(b, o, was, total, k)
-    requires was.len == o.count.len &&
-        now.len == was.len &&
-        forall j in 0..was.len: j != s implies now[j] == was[j]
-    ensures between(b, o, now, k) ==
-        total[k] + if has_place(b, o.parent[s], o.index[s], k) {
-            now[s] as i64 - was[s] as i64
-        } else {
-            0
-        }
-{
-    it_reaches_as_far(o, b.list[k], was, now, s, b.from[k])
-    it_reaches_as_far(o, b.list[k], was, now, s, b.from[k] + b.many[k])
-}
-
-ghost fn it_reaches_the_same(
-    o: Order,
-    more: Order,
-    p: usize,
-    left: usize,
-    s: usize,
-    told: [i32],
-    q: usize,
-    i: usize
-)
-    requires adopted(more, o, p, left, s) &&
-        q < o.count.len &&
-        i <= o.count[q] &&
-        told.len == o.count.len &&
-        (q != p || i <= more.index[s])
-    ensures reach(more.kid[q], told, i) == reach(o.kid[q], told, i)
-{
-    if i > 0 {
-        it_reaches_the_same(o, more, p, left, s, told, q, i - 1)
-        assert was_kid(o, q, i - 1)
-        let k = o.kid[q][i - 1]
-        more.who_has_a_place_is_there(k)
-        assert k != s && more.index[k] == i - 1 && more.kid[q][i - 1] == k
-        assert reach(o.kid[q], told, i) == reach(o.kid[q], told, i - 1) + told[k] as i64
-        assert reach(more.kid[q], told, i) == reach(more.kid[q], told, i - 1) + told[k] as i64
-        assert reach(more.kid[q], told, i) == reach(o.kid[q], told, i)
-    } else {
-        assert reach(more.kid[q], told, i) == 0 && reach(o.kid[q], told, i) == 0
-    }
-}
-
-ghost fn it_reaches_one_further(
-    o: Order,
-    more: Order,
-    p: usize,
-    left: usize,
-    s: usize,
-    told: [i32],
-    i: usize
-)
-    requires adopted(more, o, p, left, s) &&
-        more.index[s] <= i &&
-        i <= o.count[p] &&
-        told.len == o.count.len
-    ensures reach(more.kid[p], told, i + 1) == reach(o.kid[p], told, i) + told[s] as i64
-{
-    if i == more.index[s] {
-        it_reaches_the_same(o, more, p, left, s, told, p, i)
-        more.who_has_a_place_is_there(s)
-        assert more.kid[p][i] == s
-        assert reach(more.kid[p], told, i + 1) == reach(more.kid[p], told, i) + told[s] as i64
-        assert reach(more.kid[p], told, i + 1) == reach(o.kid[p], told, i) + told[s] as i64
-    } else {
-        it_reaches_one_further(o, more, p, left, s, told, i - 1)
-        assert was_kid(o, p, i - 1)
-        let k = o.kid[p][i - 1]
-        more.who_has_a_place_is_there(k)
-        assert k != s && more.index[k] == i && more.kid[p][i] == k
-        assert reach(o.kid[p], told, i) == reach(o.kid[p], told, i - 1) + told[k] as i64
-        assert reach(more.kid[p], told, i + 1) == reach(more.kid[p], told, i) + told[k] as i64
-        assert reach(more.kid[p], told, i + 1) == reach(o.kid[p], told, i) + told[s] as i64
-    }
-}
-
-ghost fn it_reaches_past(
-    o: Order,
-    more: Order,
-    p: usize,
-    left: usize,
-    s: usize,
-    told: [i32],
-    q: usize,
-    i: usize
-)
-    requires adopted(more, o, p, left, s) &&
-        q < o.count.len &&
-        i <= o.count[q] &&
-        told.len == o.count.len
-    ensures q != p || i <= more.index[s] implies
-        reach(more.kid[q], told, i) == reach(o.kid[q], told, i)
-    ensures q == p && more.index[s] <= i implies
-        reach(more.kid[q], told, i + 1) == reach(o.kid[q], told, i) + told[s] as i64
-{
-    if q != p || i <= more.index[s] { it_reaches_the_same(o, more, p, left, s, told, q, i) }
-    if q == p && more.index[s] <= i { it_reaches_one_further(o, more, p, left, s, told, i) }
-}
-
-pub ghost fn a_total_grows_by_one(
-    was: Bunches,
-    now: Bunches,
-    o: Order,
-    more: Order,
-    p: usize,
-    left: usize,
-    s: usize,
-    told: [i32],
-    k: usize
-)
-    requires fit(was, o) &&
-        adopted(more, o, p, left, s) &&
-        1 <= k &&
-        k < was.up.len &&
-        was.list[k] != usize.MAX &&
-        now.list[k] == was.list[k] &&
-        told.len == o.count.len
-    requires is_wider(was, now, p, if left == 0 { 0 } else { o.index[left] }, k)
-    ensures between(now, more, told, k) ==
-        between(was, o, told, k) + if has_place(now, p, more.index[s], k) {
-            told[s] as i64
-        } else {
-            0
-        }
-{
-    let q = was.list[k]
-    it_reaches_past(o, more, p, left, s, told, q, was.from[k])
-    it_reaches_past(o, more, p, left, s, told, q, was.from[k] + was.many[k])
-}
-
-pub ghost fn a_total_shrinks_by_one(
-    was: Bunches,
-    now: Bunches,
-    o: Order,
-    less: Order,
-    p: usize,
-    left: usize,
-    s: usize,
-    told: [i32],
-    k: usize
-)
-    requires fit(now, less) &&
-        adopted(o, less, p, left, s) &&
-        1 <= k &&
-        k < now.up.len &&
-        now.list[k] != usize.MAX &&
-        now.list[k] == was.list[k] &&
-        told.len == o.count.len
-    requires keeps_its_kids(was, now, p, o.index[s], k)
-    ensures between(was, o, told, k) ==
-        between(now, less, told, k) + if has_place(was, p, o.index[s], k) {
-            told[s] as i64
-        } else {
-            0
-        }
-{
-    let q = now.list[k]
-    it_reaches_past(less, o, p, left, s, told, q, now.from[k])
-    it_reaches_past(less, o, p, left, s, told, q, now.from[k] + now.many[k])
-}
-
-pub fn tell_them(mut total: [i64], b: Bunches, o: Order, s: usize, d: i64)
-    requires fit(b, o) &&
-        total.len == b.up.len &&
-        s != 0 &&
-        o.holds(s) &&
-        -(LIMIT as i64) <= d &&
-        d <= LIMIT as i64
-    requires forall k in 1..b.up.len: b.list[k] != usize.MAX implies
-        -(1 << 60) <= total[k] && total[k] <= 1 << 60
-    ensures total.len == old(total).len &&
-        forall k in 1..b.up.len: total[k] ==
-            old(total)[k] + if has_place(b, o.parent[s], o.index[s], k) { d } else { 0 }
-{
-    ghost let p = o.parent[s]
-    ghost let c = o.index[s]
-    assert is_over(b, o, s)
-    var k = b.over[s]
-    while k != 0
-        invariant total.len == b.up.len && k < b.up.len
-        invariant k != 0 implies has_place(b, p, c, k)
-        invariant forall m in 1..b.up.len: total[m] ==
-            old(total)[m] + if has_place(b, p, c, m) && (k == 0 || b.level[m] < b.level[k]) {
-                d
-            } else {
-                0
-            }
-        decreases if k == 0 { 0 } else { b.height[p] + 1 - b.level[k] }
-    {
-        assert forall m in 1..b.up.len: has_place(b, p, c, m) && b.level[m] == b.level[k] implies
-            m == k by who_holds_it_is_the_one(b, k, m, c)
-        total[k] += d
-        k = b.up[k]
-    }
-}
-
-ghost fn it_starts_with_its_bunch(b: Bunches, o: Order, s: usize)
-    requires fit(b, o) && s != 0 && o.holds(s) && o.before[s] != 0
-    requires o.before[s] < b.over.len && b.over[o.before[s]] != b.over[s]
-    ensures b.over[s] != 0 &&
-        b.over[s] < b.up.len &&
-        b.list[b.over[s]] == o.parent[s] &&
-        b.from[b.over[s]] == o.index[s]
-{
-    let left = o.before[s]
-    o.who_has_a_place_is_there(s)
-    assert o.index[s] != 0 && was_kid(o, o.parent[s], o.index[s] - 1)
-    assert is_over(b, o, s) && is_over(b, o, left)
-    assert o.index[left] + 1 == o.index[s] && o.parent[left] == o.parent[s] && left != 0
-    assert b.over[s] == 0 implies b.over[left] == 0
-    assert b.over[s] != 0 && b.over[left] != 0
-    if b.from[b.over[s]] < o.index[s] {
-        who_holds_it_is_the_one(b, b.over[s], b.over[left], o.index[left])
-    }
-}
-
-ghost fn it_starts_with_the_one_above(b: Bunches, k: usize)
-    requires is_sound(b) &&
-        1 <= k &&
-        k < b.up.len &&
-        b.list[k] != usize.MAX &&
-        b.before[k] != 0 &&
-        chained(b.list, b.length, b.level, b.from, b.many, b.before, b.after, k)
-    requires b.up[b.before[k]] != b.up[k]
-    ensures b.up[k] != 0 &&
-        b.list[b.up[k]] == b.list[k] &&
-        b.from[b.up[k]] == b.from[k] &&
-        b.level[b.up[k]] == b.level[k] + 1
-{
-    let c = b.before[k]
-    if b.from[b.up[k]] < b.from[k] { who_holds_it_is_the_one(b, b.up[k], b.up[c], b.from[k] - 1) }
-}
-
-ghost fn who_is_first(o: Order, s: usize)
-    requires s != 0 && o.holds(s) && o.before[s] == 0
-    ensures o.index[s] == 0
-{
-    assert o.index[s] != 0 implies was_kid(o, o.parent[s], o.index[s] - 1)
-}
-
-pub fn offset(o: Order, b: Bunches, told: [i32], total: [i64], s: usize) -> (i64, usize)
-    requires fit(b, o) && all_total(b, o, told, total) && all_small(told) && s != 0 && o.holds(s)
-    ensures result.0 == reach(o.kid[o.parent[s]], told, o.index[s]) && result.1 == o.index[s]
-    ensures 0 <= result.0 && result.0 <= PLACES as i64 * LIMIT as i64
-{
-    ghost let p = o.parent[s]
-    ghost let here = o.index[s]
-    assert here < PLACES by o.who_has_a_place_is_there(s)
-    var sum: i64 = 0
-    var n: usize = 0
-    var at = s
-    assert o.before[at] < b.over.len by who_is_before(o, at)
-    while o.before[at] != 0 && b.over[o.before[at]] == b.over[at]
-        invariant at != 0 && o.holds(at) && o.parent[at] == p && o.before[at] < b.over.len
-        invariant sum == reach(o.kid[p], told, here) - reach(o.kid[p], told, o.index[at])
-        invariant n + o.index[at] == here
-        decreases o.index[at]
-    {
-        assert was_kid(o, p, o.index[at] - 1)
-        at = o.before[at]
-        assert 0 <= sum && sum <= PLACES as i64 * LIMIT as i64 by it_reaches_further(
-            o.kid[p],
-            told,
-            o.index[at] + 1,
-            here
-        )
-        sum += told[at] as i64
-        n += 1
-        assert o.before[at] < b.over.len by who_is_before(o, at)
-    }
-    assert o.before[at] == 0 implies o.index[at] == 0 by who_is_first(o, at)
-    assert 0 <= sum && sum <= PLACES as i64 * LIMIT as i64 by it_reaches_further(
-        o.kid[p],
-        told,
-        o.index[at],
-        here
-    )
-    if o.before[at] == 0 { return (sum, n) }
-    var k = b.over[at]
-    assert k != 0 && b.list[k] == p && b.from[k] == o.index[at] by it_starts_with_its_bunch(
-        b,
-        o,
-        at
-    )
-    while b.before[k] != 0
-        invariant 1 <= k && k < b.up.len && b.list[k] == p && b.before[k] < b.up.len
-        invariant sum == reach(o.kid[p], told, here) - reach(o.kid[p], told, b.from[k])
-        invariant n + b.from[k] == here
-        decreases b.height[p] - b.level[k]
-    {
-        ghost let level = b.level[k]
-        while b.before[k] != 0 && b.up[b.before[k]] == b.up[k]
-            invariant 1 <= k &&
-                k < b.up.len &&
-                b.list[k] == p &&
-                b.level[k] == level &&
-                b.before[k] < b.up.len
-            invariant sum == reach(o.kid[p], told, here) - reach(o.kid[p], told, b.from[k])
-            invariant n + b.from[k] == here
-            decreases b.from[k]
-        {
-            assert 0 <= sum && sum <= PLACES as i64 * LIMIT as i64 by it_reaches_further(
-                o.kid[p],
-                told,
-                b.from[k],
-                here
-            )
-            k = b.before[k]
-            assert is_total(b, o, told, total, k)
-            assert 0 <= total[k] &&
-                total[k] <= b.many[k] as i64 * LIMIT as i64 &&
-                b.many[k] <= PLACES by a_total_is_small(b, o, told, k)
-            sum += total[k]
-            n += b.many[k]
-            assert b.before[k] < b.up.len by it_has_one_before(b, k)
-        }
-        if b.before[k] == 0 { break }
-        assert b.up[k] != 0 &&
-            b.list[b.up[k]] == p &&
-            b.from[b.up[k]] == b.from[k] &&
-            b.level[b.up[k]] == b.level[k] + 1 by it_starts_with_the_one_above(b, k)
-        k = b.up[k]
-        assert b.before[k] < b.up.len by it_has_one_before(b, k)
-    }
-    assert 0 <= sum && sum <= PLACES as i64 * LIMIT as i64 by it_reaches_further(
-        o.kid[p],
-        told,
-        0,
-        here
-    )
-    (sum, n)
-}
-
-ghost fn who_is_before(o: Order, s: usize)
-    requires s != 0 && o.holds(s)
-    ensures o.before[s] < o.count.len
-{
-    o.who_has_a_place_is_there(s)
-    assert o.index[s] != 0 implies was_kid(o, o.parent[s], o.index[s] - 1)
-}
-
-ghost fn it_has_one_before(b: Bunches, k: usize)
-    requires is_sound(b) && 1 <= k && k < b.up.len && b.list[k] != usize.MAX
-    ensures b.before[k] < b.up.len
-{
-    assert chained(b.list, b.length, b.level, b.from, b.many, b.before, b.after, k)
-}
-
-pub fn altogether(o: Order, b: Bunches, told: [i32], total: [i64], s: usize) -> i64
-    requires fit(b, o) &&
-        all_total(b, o, told, total) &&
-        all_small(told) &&
-        s != 0 &&
-        o.holds(s) &&
-        b.over[s] != 0
-    ensures result == reach(o.kid[o.parent[s]], told, o.count[o.parent[s]])
-    ensures 0 <= result && result <= PLACES as i64 * LIMIT as i64
-{
-    ghost let p = o.parent[s]
-    assert is_over(b, o, s)
-    var k = b.over[s]
-    while b.up[k] != 0
-        invariant 1 <= k && k < b.up.len && b.list[k] == p
-        decreases b.height[p] - b.level[k]
-    {
-        assert has_a_rank(b.list, b.level, b.from, b.height, b.many, b.up[k]) &&
-            b.list[b.up[k]] == p &&
-            b.level[b.up[k]] == b.level[k] + 1 by it_has_one_above(b, k)
-        k = b.up[k]
-    }
-    assert b.from[k] == 0 && b.many[k] == b.length[p] by it_is_all_of_it(b, k)
-    assert is_total(b, o, told, total, k) && b.length[p] == o.count[p]
-    assert 0 <= total[k] &&
-        total[k] <= b.many[k] as i64 * LIMIT as i64 &&
-        b.many[k] <= PLACES by a_total_is_small(b, o, told, k)
-    total[k]
-}
-
-pub ghost fn it_has_one_above(b: Bunches, k: usize)
-    requires is_sound(b) && 1 <= k && k < b.up.len && b.list[k] != usize.MAX && b.up[k] != 0
-    ensures b.up[k] < b.up.len &&
-        b.list[b.up[k]] == b.list[k] &&
-        b.level[b.up[k]] == b.level[k] + 1 &&
-        has_a_rank(b.list, b.level, b.from, b.height, b.many, b.up[k])
-{
-    assert carried(b.list, b.level, b.from, b.height, b.many, b.before, b.after, b.up, k)
-    assert stands(b.list, b.level, b.from, b.height, b.many, b.up[k])
-}
-
-ghost fn it_is_all_of_it(b: Bunches, k: usize)
-    requires is_sound(b) && 1 <= k && k < b.up.len && b.list[k] != usize.MAX && b.up[k] == 0
-    ensures b.from[k] == 0 && b.many[k] == b.length[b.list[k]]
-{
-    assert carried(b.list, b.level, b.from, b.height, b.many, b.before, b.after, b.up, k)
-    assert chained(b.list, b.length, b.level, b.from, b.many, b.before, b.after, k)
-}
+pub ghost fn a_filled_low_hole(a: [i64], b: [i64], j: usize, v: i64)
+    requires a.len == b.len &&
+        j < a.len &&
+        is_bottom(a, v) &&
+        a[j] == 0 &&
+        0 <= b[j] &&
+        b[j] <= 0xffff_ffff &&
+        forall i in 0..a.len: i != j implies a[i] == b[i]
+    ensures is_bottom(b, min(v, unsealed(b[j])))
+{}

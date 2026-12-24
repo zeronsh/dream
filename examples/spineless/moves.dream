@@ -1,0 +1,268 @@
+use batch.{Batch, FULL, LINK, NAME, SHAPE}
+use change.told
+use ledger.{
+    Ledger, Work, bare, is_entry_right, is_level_right, is_noted, is_paid, it_is_paid,
+    its_level_is_right, link_of, held_of, list_of, name_at, pitch_of, under, what_is_paid,
+    what_its_level_is
+}
+use rows.{a_row_stays, is_like, is_row_right}
+use sense.{IDS, Sense, is_sensible, it_makes_sense}
+use shape.Shape
+use store.{BATCHES, Store, is_seat_of}
+use tree.is_open
+use worth.{Font, Head, Seen, Spot, head, is_free, seen, spot}
+
+pub ghost fn is_twin(a: Store, m: usize, i: usize, b: Store, p: usize, q: usize) -> bool
+    requires m < a.batches.len && p < b.batches.len && i < 64 && q < 64
+{
+    identical(seen(b.batches[p], q), seen(a.batches[m], i)) &&
+        identical(spot(b.batches[p], p), spot(a.batches[m], m)) &&
+        b.batches[p].gap == a.batches[m].gap
+}
+
+pub ghost fn a_link_is_alike(
+    a: Store,
+    b: Store,
+    open: [bool],
+    m: usize,
+    i: usize,
+    p: usize,
+    q: usize
+)
+    requires m < a.batches.len &&
+        p < b.batches.len &&
+        i < 64 &&
+        q < 64 &&
+        a.batches.len <= b.batches.len &&
+        is_twin(a, m, i, b, p, q)
+    requires is_open(open, a.batches[m], i) implies
+        0 < told(a.batches[m], LINK, i) &&
+            told(a.batches[m], LINK, i) < a.batches.len as i64 &&
+            told(a.batches[m], LINK, i) < BATCHES as i64
+    ensures link_of(b, open, p, q) == link_of(a, open, m, i) &&
+        name_at(b.batches[p], q) == name_at(a.batches[m], i) &&
+        link_of(a, open, m, i) < a.batches.len &&
+        link_of(a, open, m, i) < BATCHES
+{
+    let (e, f) = (seen(a.batches[m], i), seen(b.batches[p], q))
+    assert e.link == f.link && e.shape == f.shape && e.name == f.name
+}
+
+pub ghost fn is_link_alike(
+    a: Store,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    l: usize
+) -> bool {
+    0 < l && l < BATCHES implies
+        y.owed[l] ||
+            !x.owed[l] &&
+                identical(under(b, l), under(a, l)) &&
+                y.pitch[l] == x.pitch[l] &&
+                held_of(t, y, l) == held_of(s, x, l)
+}
+
+pub ghost fn is_work_alike(x: Ledger, y: Ledger, z: usize) -> bool {
+    z < 0x7fff_fff0 implies y.stale[z] || !x.stale[z] && identical(y.work[z], x.work[z])
+}
+
+pub ghost fn the_same_is_right<F: Font>(
+    font: F,
+    sh: [Shape],
+    at: Spot,
+    bt: Spot,
+    e: Seen,
+    f: Seen,
+    h: Head,
+    k: Head,
+    o: bool,
+    p: i64,
+    g: i64,
+    u: i64,
+    d: i64,
+    x: Work,
+    y: Work
+)
+    requires identical(h, k) &&
+        identical(x, y) &&
+        identical(at, bt) &&
+        identical(e, f) &&
+        is_entry_right(font, sh, at, e, h, o, p, g, u, d, x)
+    ensures is_entry_right(font, sh, bt, f, k, o, p, g, u, d, y)
+{}
+
+pub ghost fn it_stays_paid<F: Font>(
+    font: F,
+    shapes: [Shape],
+    a: Store,
+    b: Store,
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    m: usize,
+    i: usize,
+    p: usize,
+    q: usize
+)
+    requires m < a.batches.len &&
+        p < b.batches.len &&
+        i < 64 &&
+        q < 64 &&
+        a.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        is_twin(a, m, i, b, p, q) &&
+        is_paid(font, shapes, a, open, s, x, m, i)
+    requires is_open(open, a.batches[m], i) implies
+        0 < told(a.batches[m], LINK, i) && told(a.batches[m], LINK, i) < a.batches.len as i64
+    requires y.pitch[p] == x.pitch[m] &&
+        is_work_alike(x, y, name_at(a.batches[m], i)) &&
+        is_link_alike(a, b, s, t, x, y, link_of(a, open, m, i))
+    ensures is_paid(font, shapes, b, open, t, y, p, q)
+{
+    a_link_is_alike(a, b, open, m, i, p, q)
+    let l = link_of(a, open, m, i)
+    let z = name_at(a.batches[m], i)
+    what_is_paid(font, shapes, a, open, s, x, m, i, l, z)
+    if !y.stale[z] && !(l > 0 && y.owed[l]) {
+        assert is_entry_right(
+            font,
+            shapes,
+            spot(a.batches[m], m),
+            seen(a.batches[m], i),
+            under(a, l),
+            l > 0,
+            x.pitch[m],
+            a.batches[m].gap as i64,
+            pitch_of(x, l),
+            held_of(s, x, l),
+            x.work[z]
+        )
+        assert pitch_of(y, l) == pitch_of(x, l) &&
+            held_of(t, y, l) == held_of(s, x, l) &&
+            identical(under(b, l), under(a, l))
+        the_same_is_right(
+            font,
+            shapes,
+            spot(a.batches[m], m),
+            spot(b.batches[p], p),
+            seen(a.batches[m], i),
+            seen(b.batches[p], q),
+            under(a, l),
+            under(b, l),
+            l > 0,
+            x.pitch[m],
+            a.batches[m].gap as i64,
+            pitch_of(x, l),
+            held_of(s, x, l),
+            x.work[z],
+            y.work[z]
+        )
+    }
+    it_is_paid(font, shapes, b, open, t, y, p, q, l, z)
+}
+
+pub ghost fn is_list_alike(
+    a: Store,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    l: usize
+) -> bool {
+    0 < l && l < BATCHES implies
+        y.askew[list_of(t, l)] ||
+            !under(b, l).row ||
+            is_free(under(b, l)) ||
+            !x.askew[list_of(s, l)] &&
+                t.list[l] == s.list[l] &&
+                0 <= s.list[l] &&
+                t.size[l] == s.size[l] &&
+                t.kid[list_of(s, l)] == s.kid[list_of(s, l)] &&
+                y.held[list_of(s, l)] == x.held[list_of(s, l)] &&
+                y.level[list_of(s, l)] == x.level[list_of(s, l)] &&
+                y.pitch[l] == x.pitch[l] &&
+                under(a, l).row &&
+                !is_free(under(a, l)) &&
+                are_kids_alike(x, y, s.list[l])
+}
+
+pub ghost fn are_kids_alike(x: Ledger, y: Ledger, id: i64) -> bool {
+    forall z in 0..0x7fff_fff0: x.home[z] == id implies
+        y.home[z] == id && is_like(x.note[z], y.note[z])
+}
+
+pub ghost fn it_stays_level(
+    shapes: [Shape],
+    now: [Shape],
+    a: Store,
+    b: Store,
+    open: [bool],
+    still: [bool],
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    m: usize,
+    i: usize,
+    p: usize,
+    q: usize
+)
+    requires m < a.batches.len &&
+        p < b.batches.len &&
+        i < 64 &&
+        q < 64 &&
+        a.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        is_level_right(shapes, a, open, s, x, m, i) &&
+        is_sensible(s)
+    requires told(b.batches[p], SHAPE, q) == told(a.batches[m], SHAPE, i) &&
+        link_of(b, still, p, q) == link_of(a, open, m, i) &&
+        link_of(a, open, m, i) < BATCHES
+    requires is_list_alike(a, b, s, t, x, y, link_of(a, open, m, i))
+    requires shapes.len <= now.len && forall z in 0..shapes.len: identical(now[z], shapes[z])
+    ensures is_level_right(now, b, still, t, y, p, q)
+{
+    let l = link_of(a, open, m, i)
+    let id = list_of(s, l)
+    what_its_level_is(shapes, a, open, s, x, m, i, l, id)
+    if l > 0 &&
+        !y.askew[list_of(t, l)] &&
+        under(b, l).row &&
+        !is_free(under(b, l)) &&
+        told(a.batches[m], SHAPE, i) != 0
+    {
+        it_makes_sense(s, l)
+        assert is_row_right(
+            shapes,
+            s.kid[id],
+            x.note,
+            x.home,
+            id as i64,
+            x.pitch[l],
+            s.size[l],
+            x.held[id],
+            x.level[id]
+        )
+        a_row_stays(
+            shapes,
+            now,
+            s.kid[id],
+            x.note,
+            y.note,
+            x.home,
+            y.home,
+            id as i64,
+            x.pitch[l],
+            s.size[l],
+            x.held[id],
+            x.level[id]
+        )
+    }
+    its_level_is_right(now, b, still, t, y, p, q, l, list_of(t, l))
+}

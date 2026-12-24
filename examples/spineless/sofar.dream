@@ -1,0 +1,144 @@
+use batch.{
+    Batch, FULL, LONG, ORDER, even, in_order, is_batch, is_in_range, is_live, is_ordered, is_shown,
+    kind
+}
+use change.told
+use store.{Store, is_seat_of}
+use tally.{a_sum_is_bounded, is_summed, picked, reached}
+
+pub ghost fn long_before(b: Batch, r: usize) -> i64
+    requires r <= b.count as usize
+{
+    if b.count as usize > FULL { b.long as i64 * r as i64 } else { reached(b, r) }
+}
+
+ghost fn it_is_no_more(a: i64, r: i64)
+    requires 0 <= a && a < 1 << 32 && 0 <= r && r <= 1 << 28
+    ensures 0 <= a * r && a * r <= 1 << 62
+{
+    assert a * r <= (1 << 32) * r
+}
+
+impl Store {
+    @inline
+    pub fn before(self, n: usize, r: usize) -> i64
+        requires n < self.batches.len &&
+            self.batches[n].count > 0 &&
+            r <= self.batches[n].count as usize &&
+            self.batches[n].count as usize <= 1 << 28
+        ensures result == long_before(self.batches[n], r) && 0 <= result && result <= 1 << 62
+    {
+        if self.batches[n].count as usize > FULL {
+            assert 0 <= self.batches[n].long as i64 * r as i64 &&
+                self.batches[n].long as i64 * r as i64 <= 1 << 62 by it_is_no_more(
+                    self.batches[n].long as i64,
+                    r as i64
+                )
+            return self.batches[n].long as i64 * r as i64
+        }
+        self.add_up(n, r)
+    }
+
+    fn add_up(self, n: usize, r: usize) -> i64
+        requires n < self.batches.len &&
+            self.batches[n].count > 0 &&
+            self.batches[n].count as usize <= FULL &&
+            r <= self.batches[n].count as usize
+        ensures result == reached(self.batches[n], r) && 0 <= result && result <= 1 << 62
+    {
+        let c = self.batches[n].count as usize
+        if self.batches[n].plan[LONG] % 8 == 0 {
+            assert self.batches[n].long as i64 * r as i64 ==
+                reached(self.batches[n], r) by all_are_as_long(self.batches[n], self.pool, r)
+            assert 0 <= self.batches[n].long as i64 * r as i64 &&
+                self.batches[n].long as i64 * r as i64 <= 1 << 62 by it_is_no_more(
+                    self.batches[n].long as i64,
+                    r as i64
+                )
+            return self.batches[n].long as i64 * r as i64
+        }
+        if 2 * r > c {
+            var sum = self.batches[n].sum
+            var i = c
+            assert sum == reached(self.batches[n], c) &&
+                0 <= sum &&
+                sum <= 1 << 62 by a_sum_is_bounded(self.batches[n], c)
+            while i > r
+                invariant r <= i &&
+                    i <= c &&
+                    sum == reached(self.batches[n], i) &&
+                    0 <= sum &&
+                    sum <= 1 << 62
+            {
+                let j = self.slot(n, i - 1)
+                let v = self.long(n, j)
+                assert reached(self.batches[n], i) == reached(self.batches[n], i - 1) + v &&
+                    0 <= reached(self.batches[n], i - 1) &&
+                    reached(self.batches[n], i - 1) <= 1 << 62 by one_less(self.batches[n], i, j, v)
+                sum -= v
+                i -= 1
+            }
+            return sum
+        }
+        var sum = 0i64
+        var i = 0usize
+        while i < r
+            invariant i <= r && sum == reached(self.batches[n], i) && 0 <= sum && sum <= 1 << 62
+        {
+            let j = self.slot(n, i)
+            let v = self.long(n, j)
+            assert reached(self.batches[n], i + 1) == sum + v &&
+                0 <= sum + v &&
+                sum + v <= 1 << 62 by one_more(self.batches[n], i, j, v)
+            sum += v
+            i += 1
+        }
+        sum
+    }
+}
+
+ghost fn one_more(b: Batch, i: usize, j: usize, v: i64)
+    requires i < b.count as usize &&
+        b.count as usize <= FULL &&
+        j < 64 &&
+        is_in_range(b) &&
+        j as i64 == b.cell[ORDER][i] &&
+        v == told(b, LONG, j)
+    ensures reached(b, i + 1) == reached(b, i) + v &&
+        0 <= reached(b, i + 1) &&
+        reached(b, i + 1) <= 1 << 62
+{
+    a_sum_is_bounded(b, i + 1)
+}
+
+ghost fn one_less(b: Batch, i: usize, j: usize, v: i64)
+    requires 0 < i &&
+        i <= b.count as usize &&
+        b.count as usize <= FULL &&
+        j < 64 &&
+        is_in_range(b) &&
+        j as i64 == b.cell[ORDER][i - 1] &&
+        v == told(b, LONG, j)
+    ensures reached(b, i) == reached(b, i - 1) + v &&
+        0 <= reached(b, i - 1) &&
+        reached(b, i - 1) <= 1 << 62
+{
+    a_sum_is_bounded(b, i - 1)
+}
+
+ghost fn all_are_as_long(b: Batch, cells: [u8], r: usize)
+    requires is_batch(b, cells) &&
+        kind(b, LONG) == 0 &&
+        b.count > 0 &&
+        b.count as usize <= FULL &&
+        r <= b.count as usize
+    ensures reached(b, r) == b.long as i64 * r as i64
+{
+    if r > 0 {
+        all_are_as_long(b, cells, r - 1)
+        assert is_ordered(b) by in_order(b)
+        let j = b.cell[ORDER][r - 1] as usize
+        assert is_live(b, j) && j < 64 && b.cell[LONG][j] == even(b, LONG, j)
+        assert picked(b, r - 1) == b.long as i64
+    }
+}

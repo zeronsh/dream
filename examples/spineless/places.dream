@@ -1,633 +1,649 @@
-use bunches.Bunches
-use sums.reach
-use telling.{as_many_as_boxes, how_far, how_long, is_kept}
-use rules.own_words
-use order.{Order, was_kid}
-use rules.{
-    Kids, LIMIT, PLACES, Place, Size, Style, WIDEST, final_size, frame, is_line, shift, start
+use sense.{
+    Gap, no_gap, a_group_shifts_back, a_leaf_shifts_back, a_run_shifts_back, is_shifted_out,
+    it_makes_sense, a_leaf_grows, ADDED, Count, IDS, LONGEST, Sense, a_group_shifts, a_leaf_is_full,
+    a_leaf_shifts, a_run_is_full, a_run_shifts, end_of, holds, holds_run, is_placed, is_placed_run,
+    is_sensible, is_shifted_in, nth, one_came, one_went, turn_of
 }
-use share.whole
-
-ghost fn a_step_back(o: Order, s: usize)
-    requires 1 <= s && o.holds(s)
-    ensures o.parent[s] < PLACES && o.index[s] < PLACES && o.before[s] < o.count.len
-    ensures if o.index[s] == 0 {
-        o.before[s] == 0
-    } else {
-        o.before[s] != 0 &&
-            o.holds(o.before[s]) &&
-            o.parent[o.before[s]] == o.parent[s] &&
-            o.index[o.before[s]] + 1 == o.index[s] &&
-            o.kid[o.parent[s]][o.index[s] - 1] == o.before[s]
-    }
-{
-    let p = o.parent[s]
-    assert p < o.count.len && o.index[s] < o.count[p]
-    assert o.index[s] != 0 implies was_kid(o, p, o.index[s] - 1)
+use batch.{
+    Batch, FULL, LINK, MOST, NAME, ORDER, RANK, SHAPE, in_order, is_in_order, is_live, is_ordered
 }
+use change.{is_seat, told}
+use insert.{Entry, entered, is_one_more, is_sound, it_is_all_in, who_is_live}
+use names.Names
+use remove.{is_one_less, it_is_out, who_is_left}
+use store.{BATCHES, Store, is_seat_of}
+use tree.{CLOCK, GROUP, NONE, TOP, Tree, is_attached, is_detached, is_right_name, is_right_seat}
 
-pub ghost fn is_measured(
-    o: Order,
-    styles: [Style],
-    wide: bool,
-    size: [i32],
-    pull: [i32],
-    given: [i32],
-    s: usize
-) -> bool {
-    s < size.len &&
-        s < pull.len &&
-        s < given.len &&
-        s < styles.len &&
-        0 <= size[s] &&
-        size[s] <= LIMIT &&
-        0 <= given[s] &&
-        given[s] <= LIMIT &&
-        (o.holds(s) implies whole(size, pull, given, s) == final_size(styles, wide, size, given, s))
-}
-
-pub ghost fn reached(
-    kids: [usize; 0x0800_0000],
-    size: [i32],
-    pull: [i32],
-    given: [i32],
-    gap: i32,
-    i: usize
-) -> i64
-    requires pull.len == size.len && given.len == size.len
-{
-    if i == 0 || i > PLACES {
-        0
-    } else {
-        reached(kids, size, pull, given, gap, i - 1) +
-            (if kids[i - 1] < size.len {
-                whole(size, pull, given, kids[i - 1]) as i64
-            } else {
-                0
-            }) +
-            gap as i64
-    }
-}
-
-pub ghost fn what_is_reached_is_the_start(
-    o: Order,
-    styles: [Style],
-    wide: bool,
-    size: [i32],
-    pull: [i32],
-    given: [i32],
-    gap: i32,
-    p: usize,
-    i: usize
+ghost fn a_name_is_once(
+    a: Batch,
+    b: Batch,
+    names: Names,
+    out: [bool; 0x7fff_fff0],
+    n: usize,
+    i: usize,
+    m: usize,
+    j: usize
 )
-    requires size.len == o.count.len &&
-        pull.len == size.len &&
-        given.len == size.len &&
-        size.len <= styles.len &&
-        p < size.len &&
-        i <= o.count[p] &&
-        o.count[p] <= PLACES
-    requires forall k in 0..size.len: is_measured(o, styles, wide, size, pull, given, k)
-    ensures reached(o.kid[p], size, pull, given, gap, i) ==
-        start(o.kid[p], styles, wide, size, given, gap, i)
+    requires n < BATCHES &&
+        m < BATCHES &&
+        i < 64 &&
+        j < 64 &&
+        0 < a.count &&
+        a.count as usize <= FULL &&
+        0 < b.count &&
+        b.count as usize <= FULL
+    requires is_right_name(a, names, out, n, i) &&
+        is_right_name(b, names, out, m, j) &&
+        told(a, NAME, i) == told(b, NAME, j)
+    ensures m == n && i == j
 {
-    if i > 0 {
-        what_is_reached_is_the_start(o, styles, wide, size, pull, given, gap, p, i - 1)
-        assert was_kid(o, p, i - 1)
-        assert is_measured(o, styles, wide, size, pull, given, o.kid[p][i - 1])
-    }
+    assert (64 * n as i64 + i as i64) / 64 == n as i64
+    assert (64 * m as i64 + j as i64) / 64 == m as i64
+    assert 64 * n as i64 + i as i64 == 64 * m as i64 + j as i64
+    assert n as i64 == m as i64
 }
 
-pub ghost fn nobody_pulls(o: Order, pull: [i32], p: usize) -> bool {
-    pull.len == o.count.len &&
-        forall i in 1..pull.len: o.holds(i) && o.parent[i] == p implies pull[i] == 0
-}
-
-ghost fn one_more_gap(i: usize, gap: i32)
-    requires 1 <= i && i <= PLACES
-    ensures (i - 1) as i64 * gap as i64 + gap as i64 == i as i64 * gap as i64
-{}
-
-ghost fn it_reaches_by_size(
-    o: Order,
-    size: [i32],
-    pull: [i32],
-    given: [i32],
-    gap: i32,
-    p: usize,
-    i: usize
+ghost fn a_name_is_not_in_a_run(
+    a: Batch,
+    b: Batch,
+    names: Names,
+    out: [bool; 0x7fff_fff0],
+    n: usize,
+    i: usize,
+    m: usize
 )
-    requires nobody_pulls(o, pull, p) &&
-        size.len == pull.len &&
-        given.len == pull.len &&
-        p < o.count.len &&
-        i <= o.count[p] &&
-        i <= PLACES
-    ensures reached(o.kid[p], size, pull, given, gap, i) ==
-        reach(o.kid[p], size, i) + i as i64 * gap as i64
+    requires n < BATCHES &&
+        m < BATCHES &&
+        i < 64 &&
+        0 < a.count &&
+        a.count as usize <= FULL &&
+        b.count as usize > FULL
+    requires is_right_name(a, names, out, n, i) &&
+        is_right_name(b, names, out, m, 0) &&
+        b.name as i64 <= told(a, NAME, i) &&
+        told(a, NAME, i) < b.name as i64 + b.count as i64
+    ensures m == n
 {
-    if i > 0 {
-        it_reaches_by_size(o, size, pull, given, gap, p, i - 1)
-        assert was_kid(o, p, i - 1)
-        let k = o.kid[p][i - 1]
-        assert reach(o.kid[p], size, i) == reach(o.kid[p], size, i - 1) + size[k] as i64
-        assert reached(o.kid[p], size, pull, given, gap, i) ==
-            reached(o.kid[p], size, pull, given, gap, i - 1) + size[k] as i64 + gap as i64
-        one_more_gap(i, gap)
-        assert reached(o.kid[p], size, pull, given, gap, i) ==
-            reach(o.kid[p], size, i) + i as i64 * gap as i64
-    } else {
-        assert reached(o.kid[p], size, pull, given, gap, i) == 0 && reach(o.kid[p], size, i) == 0
+    let x = told(a, NAME, i) as usize
+    assert names.seat[x] / 64 == m as i64
+    assert (64 * n as i64 + i as i64) / 64 == n as i64
+}
+
+pub ghost fn a_turn_is_live(b: Batch, r: usize)
+    requires is_in_order(b) && r < b.count as usize && b.count as usize <= FULL
+    ensures is_live(b, turn_of(b, r)) &&
+        b.cell[RANK][turn_of(b, r)] == r as i64 &&
+        is_seat(b, turn_of(b, r))
+{
+    assert is_ordered(b) by in_order(b)
+}
+
+pub ghost fn is_known(t: Tree, m: usize, q: usize) -> bool
+    requires m < t.store.batches.len && m < BATCHES && q < 64
+{
+    let b = t.store.batches[m]
+    q < b.count as usize && b.count as usize <= FULL implies
+        is_live(b, turn_of(b, q)) &&
+            is_right_name(b, t.names, t.out, m, turn_of(b, q)) &&
+            (nth(b, SHAPE, q) == 0) == (t.level[m] > 0)
+}
+
+pub ghost fn it_is_known(t: Tree, m: usize, q: usize)
+    requires m < t.store.batches.len && m < BATCHES && q < 64
+    ensures is_known(t, m, q)
+{
+    let b = t.store.batches[m]
+    if q < b.count as usize && b.count as usize <= FULL {
+        assert is_in_order(b)
+        a_turn_is_live(b, q)
+        assert is_seat_of(t.store, m, turn_of(b, q))
     }
 }
 
-pub fn offset(
-    o: Order,
-    b: Bunches,
-    total: [i64],
-    pulls: bool,
-    size: [i32],
-    pull: [i32],
-    given: [i32],
-    gap: i32,
-    s: usize
-) -> i64
-    requires 1 <= s &&
-        o.holds(s) &&
-        size.len == o.count.len &&
-        pull.len == size.len &&
-        given.len == size.len &&
-        0 <= gap &&
-        gap <= LIMIT
-    requires is_kept(b, o, size, total) && (pulls || nobody_pulls(o, pull, o.parent[s]))
-    requires forall i in 0..size.len: 0 <= size[i] &&
-        size[i] <= LIMIT &&
-        0 <= given[i] &&
-        given[i] <= LIMIT
-    ensures 0 <= result && result <= PLACES as i64 * 2 * LIMIT as i64
-    ensures o.parent[s] < PLACES &&
-        result == reached(o.kid[o.parent[s]], size, pull, given, gap, o.index[s])
+@folded
+pub ghost fn all_hold(t: Tree, s: Sense, g: Gap) -> bool {
+    t.store.batches.len <= BATCHES &&
+        is_sensible(s) &&
+        (forall m in 0..t.store.batches.len, q in 0..64: is_known(t, m, q)) &&
+        (forall m in 0..t.store.batches.len, q in 0..64: holds(t.store, t.open, s, g, m, q)) &&
+        (forall m in 0..t.store.batches.len: holds_run(t.store, s, m)) &&
+        (forall m in 0..t.store.batches.len: is_known_run(t, m)) &&
+        forall m in 0..t.store.batches.len, q in 0..64: is_linked(t, m, q)
+}
+
+@folded
+pub ghost fn is_linked(t: Tree, m: usize, q: usize) -> bool
+    requires m < t.store.batches.len && m < BATCHES && q < 64
 {
-    assert s < b.over.len by as_many_as_boxes(b, o, size, total)
-    if pulls || b.over[s] == 0 { return walk_back(o, size, pull, given, gap, s) }
-    let (sum, n) = how_far(o, b, size, total, s)
-    ghost let p = o.parent[s]
-    assert o.index[s] < o.count[p] && o.count[p] <= PLACES by o.who_has_a_place_is_there(s)
-    assert reached(o.kid[p], size, pull, given, gap, o.index[s]) ==
-        reach(o.kid[p], size, o.index[s]) + o.index[s] as i64 * gap as i64 by it_reaches_by_size(
-            o,
-            size,
-            pull,
-            given,
-            gap,
-            p,
-            o.index[s]
-        )
-    assert 0 <= n as i64 * gap as i64 && n as i64 * gap as i64 <= PLACES as i64 * LIMIT as i64
-    sum + n as i64 * gap as i64
+    let b = t.store.batches[m]
+    let l = nth(b, LINK, q)
+    q < b.count as usize && b.count as usize <= FULL implies
+        0 <= nth(b, SHAPE, q) &&
+            nth(b, SHAPE, q) < t.open.len as i64 &&
+            t.level[m] >= 0 &&
+            (nth(b, SHAPE, q) == 0 implies l != 0) &&
+            (t.open[nth(b, SHAPE, q) as usize] && l != 0 implies
+                0 < l &&
+                    l < t.store.batches.len as i64 &&
+                    l < BATCHES as i64 &&
+                    t.store.batches[l as usize].count > 0 &&
+                    t.store.batches[l as usize].owner as i64 ==
+                        64 * m as i64 + turn_of(b, q) as i64 &&
+                    !t.loose[l as usize] &&
+                    if nth(b, SHAPE, q) == 0 {
+                        t.level[m] == t.level[l as usize] + 1 && t.depth[m] == t.depth[l as usize]
+                    } else {
+                        t.depth[l as usize] > t.depth[m]
+                    })
 }
 
-fn walk_back(o: Order, size: [i32], pull: [i32], given: [i32], gap: i32, s: usize) -> i64
-    requires 1 <= s &&
-        o.holds(s) &&
-        size.len == o.count.len &&
-        pull.len == size.len &&
-        given.len == size.len &&
-        0 <= gap &&
-        gap <= LIMIT
-    requires forall i in 0..size.len: 0 <= size[i] &&
-        size[i] <= LIMIT &&
-        0 <= given[i] &&
-        given[i] <= LIMIT
-    ensures 0 <= result && result <= PLACES as i64 * 2 * LIMIT as i64
-    ensures o.parent[s] < PLACES &&
-        result == reached(o.kid[o.parent[s]], size, pull, given, gap, o.index[s])
+pub ghost fn it_is_linked(t: Tree, m: usize, q: usize)
+    requires m < t.store.batches.len && m < BATCHES && q < 64
+    ensures is_linked(t, m, q)
 {
-    var sum: i64 = 0
-    var at = s
-    ghost let p = o.parent[s]
-    while o.before[at] != 0
-        invariant 1 <= at &&
-            o.holds(at) &&
-            o.parent[at] == p &&
-            o.index[at] <= o.index[s] &&
-            o.index[s] < PLACES
-        invariant 0 <= sum && sum <= (o.index[s] - o.index[at]) as i64 * 2 * LIMIT as i64
-        invariant sum + reached(o.kid[p], size, pull, given, gap, o.index[at]) ==
-            reached(o.kid[p], size, pull, given, gap, o.index[s])
-        decreases o.index[at]
-    {
-        assert o.index[at] != 0 && o.index[o.before[at]] + 1 == o.index[at] by a_step_back(o, at)
-        at = o.before[at]
-        sum += whole(size, pull, given, at) as i64 + gap as i64
-    }
-    assert o.index[at] == 0 by a_step_back(o, at)
-    sum
-}
-
-@derive(Eq)
-pub struct Look {
-    words: Size
-    margin: i32
-    padding: i32
-    gap: i32
-    kids: Kids
-    along: Place
-    across: Place
-
-    invariant 0 <= margin &&
-        margin <= WIDEST / 2 &&
-        0 <= padding &&
-        padding <= WIDEST / 2 &&
-        0 <= gap &&
-        gap <= LIMIT
-}
-
-pub fn look_of(style: Style) -> Look {
-    Look {
-        words: style.words,
-        margin: style.margin,
-        padding: style.padding,
-        gap: style.gap,
-        kids: style.kids,
-        along: style.along,
-        across: style.across
+    let b = t.store.batches[m]
+    if q < b.count as usize && b.count as usize <= FULL {
+        assert is_in_order(b)
+        a_turn_is_live(b, q)
+        assert is_seat_of(t.store, m, turn_of(b, q))
+        assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, m, turn_of(b, q))
+        assert t.open[0]
     }
 }
 
-pub ghost fn all_of_line(
-    kids: [usize; 0x0800_0000],
-    styles: [Style],
-    wide: bool,
-    natural: [i32],
-    given: [i32],
-    gap: i32,
-    count: usize
-) -> i64
-    requires natural.len <= styles.len && given.len == natural.len
+pub ghost fn only_one_holds_it(t: Tree, m: usize, q: usize, n: usize, r: usize, l: usize)
+    requires m < t.store.batches.len &&
+        n < t.store.batches.len &&
+        t.store.batches.len <= BATCHES &&
+        q < 64 &&
+        r < 64 &&
+        0 < l &&
+        is_linked(t, m, q) &&
+        is_linked(t, n, r) &&
+        is_known(t, m, q) &&
+        is_known(t, n, r)
+    requires q < t.store.batches[m].count as usize &&
+        t.store.batches[m].count as usize <= FULL &&
+        r < t.store.batches[n].count as usize &&
+        t.store.batches[n].count as usize <= FULL
+    requires is_opened(t.open, t.store.batches[m], q) &&
+        is_opened(t.open, t.store.batches[n], r) &&
+        nth(t.store.batches[m], LINK, q) == l as i64 &&
+        nth(t.store.batches[n], LINK, r) == l as i64
+    ensures m == n && q == r
 {
-    start(kids, styles, wide, natural, given, gap, count) - gap as i64
+    let (x, y) = (turn_of(t.store.batches[m], q), turn_of(t.store.batches[n], r))
+    assert (64 * m as i64 + x as i64) / 64 == m as i64
+    assert (64 * n as i64 + y as i64) / 64 == n as i64
+    assert m == n && x == y
+    assert is_in_order(t.store.batches[m])
+    a_turn_is_live(t.store.batches[m], q)
+    a_turn_is_live(t.store.batches[m], r)
 }
 
-pub ghost fn place_of(
-    o: Order,
-    styles: [Style],
-    wide: bool,
-    natural: [i32],
-    given: [i32],
-    s: usize
-) -> i64
-    requires natural.len <= styles.len &&
-        given.len == natural.len &&
-        natural.len == o.count.len &&
-        s < min(natural.len, PLACES) &&
-        o.parent[s] < min(natural.len, PLACES)
+pub ghost fn is_opened(open: [bool], b: Batch, q: usize) -> bool
+    requires q < 64
 {
-    let p = o.parent[s]
-    let room = final_size(styles, wide, natural, given, p) as i64 -
-        frame(styles[p]) -
-        own_words(styles[p], wide) as i64
-    styles[p].padding as i64 + styles[s].margin as i64 + if is_line(styles[p], wide) {
-        start(o.kid[p], styles, wide, natural, given, styles[p].gap, o.index[s]) +
-            shift(
-                styles[p].along,
-                room -
-                    all_of_line(o.kid[p], styles, wide, natural, given, styles[p].gap, o.count[p])
+    0 <= nth(b, SHAPE, q) &&
+        nth(b, SHAPE, q) < open.len as i64 &&
+        open[nth(b, SHAPE, q) as usize] &&
+        nth(b, LINK, q) != 0
+}
+
+pub ghost fn is_known_run(t: Tree, m: usize) -> bool
+    requires m < t.store.batches.len && m < BATCHES
+{
+    t.store.batches[m].count as usize > FULL implies
+        is_right_name(t.store.batches[m], t.names, t.out, m, 0) && t.level[m] == 0
+}
+
+pub ghost fn a_run_is_known(t: Tree, m: usize)
+    requires m < t.store.batches.len && m < BATCHES
+    ensures is_known_run(t, m)
+{
+    if t.store.batches[m].count as usize > FULL {
+        assert is_seat_of(t.store, m, 0)
+        assert is_right_seat(t.store, t.open, t.level, t.depth, t.loose, m, 0)
+    }
+}
+
+ghost fn it_is_elsewhere(t: Tree, s: Sense, n: usize, p: usize, m: usize)
+    requires all_hold(t, s, no_gap()) &&
+        n < t.store.batches.len &&
+        m < t.store.batches.len &&
+        m != n &&
+        t.level[n] == 0 &&
+        t.level[m] == 0 &&
+        p < t.store.batches[n].count as usize &&
+        t.store.batches[n].count as usize <= FULL &&
+        s.list[n] >= 0 &&
+        s.list[m] == s.list[n] &&
+        t.store.batches[m].count > 0
+    ensures s.base[n] + p as i64 < s.base[m] || s.base[m] + s.size[m] <= s.base[n] + p as i64
+{
+    let by = s.base[n] + p as i64
+    if s.base[m] <= by && by < s.base[m] + s.size[m] {
+        it_makes_sense(s, n)
+        it_makes_sense(s, m)
+        assert is_known(t, n, p) && holds(t.store, t.open, s, no_gap(), n, p)
+        a_leaf_is_full(t.store, t.open, s, no_gap(), n, p)
+        if t.store.batches[m].count as usize <= FULL {
+            assert is_known(t, m, 0) && holds(t.store, t.open, s, no_gap(), m, 0)
+            a_leaf_is_full(t.store, t.open, s, no_gap(), m, 0)
+            let i = (by - s.base[m]) as usize
+            assert is_known(t, m, i) && holds(t.store, t.open, s, no_gap(), m, i)
+            a_leaf_is_full(t.store, t.open, s, no_gap(), m, i)
+            a_name_is_once(
+                t.store.batches[n],
+                t.store.batches[m],
+                t.names,
+                t.out,
+                n,
+                turn_of(t.store.batches[n], p),
+                m,
+                turn_of(t.store.batches[m], i)
             )
-    } else {
-        shift(styles[p].across, room - final_size(styles, wide, natural, given, s) as i64)
-    }
-}
-
-ghost fn it_starts_the_same(
-    kids: [usize; 0x0800_0000],
-    others: [usize; 0x0800_0000],
-    styles: [Style],
-    wide: bool,
-    natural: [i32],
-    given: [i32],
-    looks: [Style],
-    sizes: [i32],
-    shares: [i32],
-    gap: i32,
-    i: usize
-)
-    requires natural.len <= styles.len &&
-        given.len == natural.len &&
-        sizes.len <= looks.len &&
-        shares.len == sizes.len &&
-        i <= PLACES
-    requires forall k in 0..i: kids[k] == others[k] &&
-        kids[k] < natural.len &&
-        kids[k] < sizes.len &&
-        final_size(styles, wide, natural, given, kids[k]) ==
-            final_size(looks, wide, sizes, shares, kids[k])
-    ensures start(kids, styles, wide, natural, given, gap, i) ==
-        start(others, looks, wide, sizes, shares, gap, i)
-{
-    if i > 0 {
-        it_starts_the_same(
-            kids,
-            others,
-            styles,
-            wide,
-            natural,
-            given,
-            looks,
-            sizes,
-            shares,
-            gap,
-            i - 1
-        )
-    }
-}
-
-pub ghost fn is_as_large(
-    styles: [Style],
-    wide: bool,
-    natural: [i32],
-    given: [i32],
-    looks: [Style],
-    sizes: [i32],
-    shares: [i32],
-    s: usize
-) -> bool {
-    s < styles.len &&
-        s < natural.len &&
-        s < given.len &&
-        s < looks.len &&
-        s < sizes.len &&
-        s < shares.len &&
-        final_size(styles, wide, natural, given, s) == final_size(looks, wide, sizes, shares, s)
-}
-
-pub ghost fn it_has_the_same_place(
-    o: Order,
-    other: Order,
-    styles: [Style],
-    wide: bool,
-    natural: [i32],
-    given: [i32],
-    looks: [Style],
-    sizes: [i32],
-    shares: [i32],
-    s: usize
-)
-    requires natural.len <= styles.len &&
-        given.len == natural.len &&
-        natural.len == o.count.len &&
-        sizes.len <= looks.len &&
-        shares.len == sizes.len &&
-        sizes.len == o.count.len &&
-        other.count.len == o.count.len
-    requires s != 0 && o.holds(s) && other.parent[s] == o.parent[s] && other.index[s] == o.index[s]
-    requires o.count[o.parent[s]] == other.count[o.parent[s]]
-    requires forall k in 1..o.count.len: o.parent[k] == o.parent[s] implies
-        other.parent[k] == o.parent[s] &&
-            other.index[k] == o.index[k] &&
-            is_as_large(styles, wide, natural, given, looks, sizes, shares, k)
-    requires is_as_large(styles, wide, natural, given, looks, sizes, shares, o.parent[s])
-    requires styles[s].margin == looks[s].margin &&
-        is_set_alike(styles[o.parent[s]], looks[o.parent[s]], wide)
-    ensures place_of(o, styles, wide, natural, given, s) ==
-        place_of(other, looks, wide, sizes, shares, s)
-{
-    let p = o.parent[s]
-    assert forall i in 0..o.count[p]: o.kid[p][i] == other.kid[p][i] &&
-        o.kid[p][i] < natural.len &&
-        final_size(styles, wide, natural, given, o.kid[p][i]) ==
-            final_size(looks, wide, sizes, shares, o.kid[p][i]) by a_kid_has_its_place(
-                o,
-                other,
-                p,
-                i
+        } else {
+            assert is_known_run(t, m) && holds_run(t.store, s, m)
+            a_run_is_full(t.store.batches[m], s, m, by as usize)
+            a_name_is_not_in_a_run(
+                t.store.batches[n],
+                t.store.batches[m],
+                t.names,
+                t.out,
+                n,
+                turn_of(t.store.batches[n], p),
+                m
             )
-    let gap = styles[p].gap
-    it_starts_the_same(
-        o.kid[p],
-        other.kid[p],
-        styles,
-        wide,
-        natural,
-        given,
-        looks,
-        sizes,
-        shares,
-        gap,
-        o.index[s]
-    )
-    it_starts_the_same(
-        o.kid[p],
-        other.kid[p],
-        styles,
-        wide,
-        natural,
-        given,
-        looks,
-        sizes,
-        shares,
-        gap,
-        o.count[p]
-    )
-    assert identical(styles[p].along, looks[p].along) &&
-        identical(styles[p].across, looks[p].across)
-    assert final_size(styles, wide, natural, given, p) == final_size(looks, wide, sizes, shares, p)
-    assert final_size(styles, wide, natural, given, s) == final_size(looks, wide, sizes, shares, s)
-    assert start(o.kid[p], styles, wide, natural, given, gap, o.index[s]) ==
-        start(other.kid[p], looks, wide, sizes, shares, looks[p].gap, other.index[s])
-    assert all_of_line(o.kid[p], styles, wide, natural, given, gap, o.count[p]) ==
-        all_of_line(other.kid[p], looks, wide, sizes, shares, looks[p].gap, other.count[p])
-}
-
-ghost fn a_kid_has_its_place(o: Order, other: Order, p: usize, i: usize)
-    requires other.count.len == o.count.len && p < o.count.len && i < o.count[p]
-    requires o.count[p] == other.count[p]
-    requires forall k in 1..o.count.len: o.parent[k] == p implies
-        other.parent[k] == p && other.index[k] == o.index[k]
-    ensures 1 <= o.kid[p][i] &&
-        o.kid[p][i] < o.count.len &&
-        o.parent[o.kid[p][i]] == p &&
-        o.kid[p][i] == other.kid[p][i]
-{
-    assert was_kid(o, p, i)
-    other.who_has_a_place_is_there(o.kid[p][i])
-}
-
-pub ghost fn is_set_alike(a: Style, b: Style, wide: bool) -> bool {
-    is_line(a, wide) == is_line(b, wide) &&
-        frame(a) == frame(b) &&
-        a.padding == b.padding &&
-        a.gap == b.gap &&
-        a.along == b.along &&
-        a.across == b.across &&
-        own_words(a, wide) == own_words(b, wide)
-}
-
-fn all_kids(
-    o: Order,
-    b: Bunches,
-    total: [i64],
-    pulls: bool,
-    size: [i32],
-    pull: [i32],
-    given: [i32],
-    gap: i32,
-    p: usize
-) -> i64
-    requires p < o.count.len &&
-        0 < o.count[p] &&
-        size.len == o.count.len &&
-        pull.len == size.len &&
-        given.len == size.len &&
-        0 <= gap &&
-        gap <= LIMIT
-    requires is_kept(b, o, size, total) && (pulls || nobody_pulls(o, pull, p))
-    requires forall i in 0..size.len: 0 <= size[i] &&
-        size[i] <= LIMIT &&
-        0 <= given[i] &&
-        given[i] <= LIMIT
-    ensures 0 <= result + gap as i64 && result <= (PLACES as i64 + 1) * 2 * LIMIT as i64
-    ensures p < PLACES &&
-        o.count[p] <= PLACES &&
-        result + gap as i64 == reached(o.kid[p], size, pull, given, gap, o.count[p])
-{
-    let last = o.tail[p]
-    assert o.holds(last) &&
-        o.parent[last] == p &&
-        1 <= last &&
-        o.index[last] + 1 == o.count[p] by o.last_is_a_kid(p)
-    assert last < b.over.len by as_many_as_boxes(b, o, size, total)
-    if pulls || b.over[last] == 0 {
-        return walk_back(o, size, pull, given, gap, last) + whole(size, pull, given, last) as i64
+        }
     }
-    assert reached(o.kid[p], size, pull, given, gap, o.count[p]) ==
-        reach(o.kid[p], size, o.count[p]) + o.count[p] as i64 * gap as i64 by it_reaches_by_size(
-            o,
-            size,
-            pull,
-            given,
-            gap,
-            p,
-            o.count[p]
-        )
-    how_long(o, b, size, total, last) + (o.count[p] as i64 - 1) * gap as i64
 }
 
-pub fn place_on(
-    o: Order,
-    b: Bunches,
-    total: [i64],
-    pulls: bool,
-    size: [i32],
-    pull: [i32],
-    given: [i32],
-    look: Look,
-    words: i32,
-    margin: i32,
-    line: bool,
+pub ghost fn an_old_place_holds(
+    t: Tree,
+    b: Store,
+    s: Sense,
+    now: Sense,
+    n: usize,
     p: usize,
-    s: usize
-) -> i64
-    requires 1 <= s &&
-        o.holds(s) &&
-        o.parent[s] == p &&
-        p < o.count.len &&
-        size.len == o.count.len &&
-        pull.len == size.len &&
-        given.len == size.len &&
-        0 <= words &&
-        words <= WIDEST &&
-        0 <= margin &&
-        margin <= WIDEST / 2
-    requires is_kept(b, o, size, total) && (pulls || nobody_pulls(o, pull, p))
-    requires forall i in 0..size.len: 0 <= size[i] &&
-        size[i] <= LIMIT &&
-        0 <= given[i] &&
-        given[i] <= LIMIT
-    ensures p < PLACES &&
-        result ==
-            look.padding as i64 + margin as i64 + if line {
-                reached(o.kid[p], size, pull, given, look.gap, o.index[s]) +
-                    shift(
-                        look.along,
-                        whole(size, pull, given, p) as i64 -
-                            2 * (look.margin + look.padding) as i64 -
-                            words as i64 -
-                            (reached(o.kid[p], size, pull, given, look.gap, o.count[p]) -
-                                look.gap as i64)
-                    )
-            } else {
-                shift(
-                    look.across,
-                    whole(size, pull, given, p) as i64 -
-                        2 * (look.margin + look.padding) as i64 -
-                        words as i64 -
-                        whole(size, pull, given, s) as i64
+    m: usize,
+    q: usize,
+    at: i64,
+    k: i64,
+    first: i64
+)
+    requires all_hold(t, s, no_gap()) &&
+        n < t.store.batches.len &&
+        m < t.store.batches.len &&
+        m != n &&
+        t.level[n] == 0 &&
+        p < t.store.batches[n].count as usize &&
+        t.store.batches[n].count as usize <= FULL &&
+        s.list[n] >= 0 &&
+        s.list[n] < IDS as i64 &&
+        q < 64
+    requires t.store.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        identical(t.store.batches[m], b.batches[m])
+    requires (at == s.base[n] + p as i64 || at == s.base[n] + p as i64 + 1) &&
+        0 <= at &&
+        at <= ADDED as i64 &&
+        0 <= k &&
+        k < 0x1000_0000 &&
+        is_shifted_in(s, now, s.list[n] as usize, s.base[n] + p as i64, at, k, first)
+    ensures holds(b, t.open, now, no_gap(), m, q)
+{
+    let id = s.list[n] as usize
+    let by = s.base[n] + p as i64
+    let a = t.store
+    it_makes_sense(s, n)
+    it_makes_sense(s, m)
+    assert s.list[n] < IDS as i64 &&
+        0 <= s.base[n] &&
+        0 <= s.size[m] &&
+        s.base[m] + s.size[m] <= ADDED as i64 &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m]
+    if now.list[m] >= 0 && a.batches[m].count as usize <= FULL && q < a.batches[m].count as usize {
+        assert holds(a, t.open, s, no_gap(), m, q) && is_known(t, m, q)
+        if nth(a.batches[m], SHAPE, q) == 0 {
+            if q > 0 { assert holds(a, t.open, s, no_gap(), m, q - 1) && is_known(t, m, q - 1) }
+            assert is_placed(b, t.open, now, no_gap(), m, q) by a_group_shifts(
+                a,
+                b,
+                t.open,
+                s,
+                now,
+                id,
+                by,
+                at,
+                k,
+                first,
+                m,
+                q
+            )
+            assert holds(b, t.open, now, no_gap(), m, q)
+        } else {
+            if s.list[m] == s.list[n] {
+                assert by < s.base[m] || s.base[m] + s.size[m] <= by by it_is_elsewhere(
+                    t,
+                    s,
+                    n,
+                    p,
+                    m
                 )
             }
-{
-    let room =
-        whole(size, pull, given, p) as i64 - 2 * (look.margin + look.padding) as i64 - words as i64
-    let at = if line {
-        offset(o, b, total, pulls, size, pull, given, look.gap, s) + if look.along == Start {
-            0
-        } else {
-            shift(look.along, room - all_kids(o, b, total, pulls, size, pull, given, look.gap, p))
+            assert is_placed(b, t.open, now, no_gap(), m, q) by a_leaf_shifts(
+                a,
+                b,
+                t.open,
+                s,
+                now,
+                id,
+                by,
+                at,
+                k,
+                first,
+                m,
+                q
+            )
+            assert holds(b, t.open, now, no_gap(), m, q)
         }
-    } else {
-        shift(look.across, room - whole(size, pull, given, s) as i64)
+        assert holds(b, t.open, now, no_gap(), m, q)
     }
-    assert -(1 << 60) <= at && at <= 1 << 60
-    look.padding as i64 + margin as i64 + at
 }
 
-pub ghost fn that_is_at(
-    o: Order,
-    styles: [Style],
-    wide: bool,
-    size: [i32],
-    pull: [i32],
-    given: [i32],
+pub ghost fn an_old_run_holds(
+    t: Tree,
+    b: Store,
+    s: Sense,
+    now: Sense,
+    n: usize,
     p: usize,
-    s: usize,
-    at: i64
+    m: usize,
+    at: i64,
+    k: i64,
+    first: i64
 )
-    requires 1 <= s &&
-        o.holds(s) &&
-        size.len == o.count.len &&
-        pull.len == size.len &&
-        given.len == size.len &&
-        size.len <= styles.len &&
-        o.parent[s] == p &&
-        p < size.len &&
-        o.count[p] <= PLACES &&
-        p < PLACES
-    requires forall k in 0..size.len: is_measured(o, styles, wide, size, pull, given, k)
-    requires whole(size, pull, given, p) == final_size(styles, wide, size, given, p)
-    requires at ==
-        styles[p].padding as i64 + styles[s].margin as i64 + if is_line(styles[p], wide) {
-            reached(o.kid[p], size, pull, given, styles[p].gap, o.index[s]) +
-                shift(
-                    styles[p].along,
-                    whole(size, pull, given, p) as i64 -
-                        2 * (styles[p].margin + styles[p].padding) as i64 -
-                        own_words(styles[p], wide) as i64 -
-                        (reached(o.kid[p], size, pull, given, styles[p].gap, o.count[p]) -
-                            styles[p].gap as i64)
-                )
-        } else {
-            shift(
-                styles[p].across,
-                whole(size, pull, given, p) as i64 -
-                    2 * (styles[p].margin + styles[p].padding) as i64 -
-                    own_words(styles[p], wide) as i64 -
-                    whole(size, pull, given, s) as i64
-            )
-        }
-    ensures at == place_of(o, styles, wide, size, given, s)
+    requires all_hold(t, s, no_gap()) &&
+        n < t.store.batches.len &&
+        m < t.store.batches.len &&
+        m != n &&
+        t.level[n] == 0 &&
+        p < t.store.batches[n].count as usize &&
+        t.store.batches[n].count as usize <= FULL &&
+        s.list[n] >= 0 &&
+        s.list[n] < IDS as i64
+    requires t.store.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        identical(t.store.batches[m], b.batches[m])
+    requires (at == s.base[n] + p as i64 || at == s.base[n] + p as i64 + 1) &&
+        0 <= at &&
+        at <= ADDED as i64 &&
+        0 <= k &&
+        k < 0x1000_0000 &&
+        is_shifted_in(s, now, s.list[n] as usize, s.base[n] + p as i64, at, k, first)
+    ensures holds_run(b, now, m)
 {
-    assert is_measured(o, styles, wide, size, pull, given, s) && o.index[s] < o.count[p]
-    assert frame(styles[p]) == 2 * (styles[p].margin + styles[p].padding) as i64
-    what_is_reached_is_the_start(o, styles, wide, size, pull, given, styles[p].gap, p, o.index[s])
-    what_is_reached_is_the_start(o, styles, wide, size, pull, given, styles[p].gap, p, o.count[p])
+    let id = s.list[n] as usize
+    let by = s.base[n] + p as i64
+    if now.list[m] >= 0 && t.store.batches[m].count as usize > FULL {
+        assert holds_run(t.store, s, m) && is_known_run(t, m)
+        it_makes_sense(s, n)
+        it_makes_sense(s, m)
+        if s.list[m] == s.list[n] { it_is_elsewhere(t, s, n, p, m) }
+        a_run_shifts(t.store.batches[m], s, now, m, id, by, at, k, first)
+    }
+}
+
+pub ghost fn all_of_it_holds(t: Tree, s: Sense, g: Gap)
+    requires is_sensible(s) &&
+        (forall m in 0..t.store.batches.len, q in 0..64: holds(t.store, t.open, s, g, m, q)) &&
+        forall m in 0..t.store.batches.len: holds_run(t.store, s, m)
+    ensures all_hold(t, s, g)
+{
+    assert forall m in 0..t.store.batches.len, q in 0..64: is_known(t, m, q) by it_is_known(t, m, q)
+    assert forall m in 0..t.store.batches.len, q in 0..64: is_linked(t, m, q) by it_is_linked(
+        t,
+        m,
+        q
+    )
+    assert forall m in 0..t.store.batches.len: is_known_run(t, m) by a_run_is_known(t, m)
+}
+
+pub ghost fn what_a_leaf_holds(t: Tree, s: Sense, n: usize, q: usize)
+    requires all_hold(t, s, no_gap()) &&
+        n < t.store.batches.len &&
+        t.level[n] == 0 &&
+        s.list[n] >= 0 &&
+        t.store.batches[n].count as usize <= FULL &&
+        q < 64
+    ensures q < t.store.batches[n].count as usize implies
+        is_placed(t.store, t.open, s, no_gap(), n, q) &&
+            nth(t.store.batches[n], SHAPE, q) != 0 &&
+            s.size[n] == t.store.batches[n].count as i64 &&
+            s.kid[s.list[n] as usize][s.base[n] as usize + q] == nth(t.store.batches[n], NAME, q)
+{
+    it_makes_sense(s, n)
+    if q < t.store.batches[n].count as usize {
+        assert is_known(t, n, q) && holds(t.store, t.open, s, no_gap(), n, q)
+        a_leaf_is_full(t.store, t.open, s, no_gap(), n, q)
+    }
+}
+
+pub ghost fn an_old_place_holds_with_less(
+    t: Tree,
+    b: Store,
+    s: Sense,
+    now: Sense,
+    n: usize,
+    p: usize,
+    m: usize,
+    q: usize
+)
+    requires all_hold(t, s, no_gap()) &&
+        n < t.store.batches.len &&
+        m < t.store.batches.len &&
+        m != n &&
+        t.level[n] == 0 &&
+        p < t.store.batches[n].count as usize &&
+        t.store.batches[n].count as usize <= FULL &&
+        s.list[n] >= 0 &&
+        s.list[n] < IDS as i64 &&
+        s.base[n] >= 0 &&
+        q < 64
+    requires t.store.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        identical(t.store.batches[m], b.batches[m])
+    requires s.base[n] + p as i64 <= ADDED as i64 &&
+        is_shifted_out(s, now, s.list[n] as usize, s.base[n] + p as i64)
+    ensures holds(b, t.open, now, no_gap(), m, q)
+{
+    let id = s.list[n] as usize
+    let by = s.base[n] + p as i64
+    let a = t.store
+    it_makes_sense(s, n)
+    it_makes_sense(s, m)
+    assert s.list[n] < IDS as i64 &&
+        0 <= s.base[n] &&
+        0 <= s.size[m] &&
+        s.base[m] + s.size[m] <= ADDED as i64 &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m]
+    if now.list[m] >= 0 && a.batches[m].count as usize <= FULL && q < a.batches[m].count as usize {
+        assert holds(a, t.open, s, no_gap(), m, q) && is_known(t, m, q)
+        if nth(a.batches[m], SHAPE, q) == 0 {
+            if q > 0 { assert holds(a, t.open, s, no_gap(), m, q - 1) && is_known(t, m, q - 1) }
+            assert is_placed(b, t.open, now, no_gap(), m, q) by a_group_shifts_back(
+                a,
+                b,
+                t.open,
+                s,
+                now,
+                id,
+                by,
+                m,
+                q
+            )
+            assert holds(b, t.open, now, no_gap(), m, q)
+        } else {
+            if s.list[m] == s.list[n] {
+                assert by < s.base[m] || s.base[m] + s.size[m] <= by by it_is_elsewhere(
+                    t,
+                    s,
+                    n,
+                    p,
+                    m
+                )
+            }
+            assert is_placed(b, t.open, now, no_gap(), m, q) by a_leaf_shifts_back(
+                a,
+                b,
+                t.open,
+                s,
+                now,
+                id,
+                by,
+                m,
+                q
+            )
+            assert holds(b, t.open, now, no_gap(), m, q)
+        }
+        assert holds(b, t.open, now, no_gap(), m, q)
+    }
+}
+
+pub ghost fn an_old_run_holds_with_less(
+    t: Tree,
+    b: Store,
+    s: Sense,
+    now: Sense,
+    n: usize,
+    p: usize,
+    m: usize
+)
+    requires all_hold(t, s, no_gap()) &&
+        n < t.store.batches.len &&
+        m < t.store.batches.len &&
+        m != n &&
+        t.level[n] == 0 &&
+        p < t.store.batches[n].count as usize &&
+        t.store.batches[n].count as usize <= FULL &&
+        s.list[n] >= 0 &&
+        s.list[n] < IDS as i64 &&
+        s.base[n] >= 0
+    requires t.store.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        identical(t.store.batches[m], b.batches[m])
+    requires s.base[n] + p as i64 <= ADDED as i64 &&
+        is_shifted_out(s, now, s.list[n] as usize, s.base[n] + p as i64)
+    ensures holds_run(b, now, m)
+{
+    let id = s.list[n] as usize
+    let by = s.base[n] + p as i64
+    if now.list[m] >= 0 && t.store.batches[m].count as usize > FULL {
+        assert holds_run(t.store, s, m) && is_known_run(t, m)
+        it_makes_sense(s, n)
+        it_makes_sense(s, m)
+        if s.list[m] == s.list[n] { it_is_elsewhere(t, s, n, p, m) }
+        a_run_shifts_back(t.store.batches[m], s, now, m, id, by)
+    }
+}
+
+pub ghost fn all_tells(t: Tree, s: Sense, g: Gap, m: usize, q: usize)
+    requires all_hold(t, s, g) && m < t.store.batches.len && q < 64
+    ensures t.store.batches.len <= BATCHES &&
+        is_sensible(s) &&
+        is_known(t, m, q) &&
+        is_linked(t, m, q) &&
+        holds(t.store, t.open, s, g, m, q) &&
+        holds_run(t.store, s, m)
+{}
+
+pub ghost fn is_its_group(t: Tree, m: usize, r: usize, n: usize) -> bool {
+    m < t.store.batches.len &&
+        n < t.store.batches.len &&
+        0 < n &&
+        m != n &&
+        r < t.store.batches[m].count as usize &&
+        t.store.batches[m].count as usize <= FULL &&
+        nth(t.store.batches[m], SHAPE, r) == 0 &&
+        nth(t.store.batches[m], LINK, r) == n as i64
+}
+
+pub ghost fn who_links(t: Tree, s: Sense, g: Gap, m: usize, r: usize, n: usize, x: usize, q: usize)
+    requires all_hold(t, s, g) &&
+        is_its_group(t, m, r, n) &&
+        x < t.store.batches.len &&
+        q < t.store.batches[x].count as usize &&
+        t.store.batches[x].count as usize <= FULL &&
+        is_opened(t.open, t.store.batches[x], q)
+    ensures (nth(t.store.batches[x], LINK, q) == n as i64) == (x == m && q == r)
+{
+    all_tells(t, s, g, m, r)
+    all_tells(t, s, g, x, q)
+    if nth(t.store.batches[x], LINK, q) == n as i64 { only_one_holds_it(t, x, q, m, r, n) }
+}
+
+pub ghost fn an_open_link(t: Tree, s: Sense, g: Gap, x: usize, q: usize)
+    requires all_hold(t, s, g) &&
+        x < t.store.batches.len &&
+        q < t.store.batches[x].count as usize &&
+        t.store.batches[x].count as usize <= FULL
+    ensures nth(t.store.batches[x], SHAPE, q) == 0 implies is_opened(t.open, t.store.batches[x], q)
+    ensures is_opened(t.open, t.store.batches[x], q) implies
+        0 < nth(t.store.batches[x], LINK, q) &&
+            nth(t.store.batches[x], LINK, q) < t.store.batches.len as i64 &&
+            nth(t.store.batches[x], LINK, q) < BATCHES as i64 &&
+            !t.loose[nth(t.store.batches[x], LINK, q) as usize]
+    ensures (nth(t.store.batches[x], SHAPE, q) == 0) == (t.level[x] > 0)
+{
+    all_tells(t, s, g, x, q)
+    assert t.open[0]
+}
+
+pub ghost fn a_held_one_is_not_empty(t: Tree, s: Sense, g: Gap, x: usize, q: usize)
+    requires all_hold(t, s, g) &&
+        x < t.store.batches.len &&
+        q < t.store.batches[x].count as usize &&
+        t.store.batches[x].count as usize <= FULL &&
+        is_opened(t.open, t.store.batches[x], q)
+    ensures 0 < nth(t.store.batches[x], LINK, q) &&
+        nth(t.store.batches[x], LINK, q) < t.store.batches.len as i64 &&
+        t.store.batches[nth(t.store.batches[x], LINK, q) as usize].count > 0 &&
+        t.store.batches[nth(t.store.batches[x], LINK, q) as usize].owner as i64 ==
+            64 * x as i64 + turn_of(t.store.batches[x], q) as i64
+{
+    all_tells(t, s, g, x, q)
+}
+
+pub ghost fn the_run_is_known(t: Tree, s: Sense, g: Gap, x: usize)
+    requires all_hold(t, s, g) && x < t.store.batches.len
+    ensures t.store.batches[x].count as usize > FULL implies
+        t.level[x] == 0 &&
+            t.store.batches[x].name as usize + t.store.batches[x].count as usize <=
+                16 * t.names.dir.len &&
+            forall y in 0..0x7fff_fff0: t.store.batches[x].name as usize <= y &&
+                y < t.store.batches[x].name as usize + t.store.batches[x].count as usize implies
+                !t.out[y]
+{
+    assert is_known_run(t, x)
+}
+
+pub ghost fn a_link_is_lower(t: Tree, s: Sense, g: Gap, x: usize, q: usize)
+    requires all_hold(t, s, g) &&
+        x < t.store.batches.len &&
+        q < t.store.batches[x].count as usize &&
+        t.store.batches[x].count as usize <= FULL &&
+        is_opened(t.open, t.store.batches[x], q)
+    ensures 0 < nth(t.store.batches[x], LINK, q) &&
+        nth(t.store.batches[x], LINK, q) < t.store.batches.len as i64 &&
+        if nth(t.store.batches[x], SHAPE, q) == 0 {
+            t.level[x] == t.level[nth(t.store.batches[x], LINK, q) as usize] + 1 &&
+                t.depth[x] == t.depth[nth(t.store.batches[x], LINK, q) as usize]
+        } else {
+            t.depth[nth(t.store.batches[x], LINK, q) as usize] > t.depth[x]
+        }
+{
+    all_tells(t, s, g, x, q)
 }

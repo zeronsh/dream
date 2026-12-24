@@ -1,0 +1,436 @@
+use batch.{Batch, FULL, LINK, MOST, NAME, SHAPE}
+use begun.{all_in_line, so_it_is_begun}
+use carried.as_seen
+use change.{is_seat, told}
+use insert.{Entry, entered, is_sound}
+use kids.Kids
+use landed.is_in_line
+use ledger.{
+    Ledger, Work, a_name_is_nothing, a_run_is_noted, bare, home_of, is_entry_right, is_level_right,
+    is_noted, is_paid, it_is_noted, it_is_paid, its_level_is_right, link_of, list_of, name_at,
+    nobody, renamed, under
+}
+use lists
+use page.{Page, same_rest}
+use run.MANY
+use sense.{IDS, Sense, is_sensible, is_started, it_is_sensible, it_is_within}
+use shape.Shape
+use sizes.LARGE
+use steps.{
+    a_new_list_is_started, a_start_is_a_step, is_begun_in, is_same_sense, it_is_still_home, it_moves
+}
+use store.{BATCHES, Store, first_cell, is_new_run, is_seat_of}
+use tree.{GROUP, NONE, Tree, is_begun, is_open, is_right_name, named, same_names}
+use worth.{Font, Seen, Spot, head, seen, spot}
+
+pub ghost fn a_seat_of_a_run(b: Batch, e: Entry, count: usize, i: usize)
+    requires is_new_run(b, e, count) &&
+        is_seat(b, i) &&
+        1 <= count &&
+        count <= LARGE &&
+        e.name as usize + count <= 0x7fff_ff00
+    ensures identical(seen(b, i), renamed(as_seen(e), e.name as i64 + i as i64)) &&
+        name_at(b, i) == e.name as usize + i &&
+        i < count
+{
+    if count <= FULL {
+        assert b.cell[8][i] == i as i64
+        assert b.cell[NAME][i] == first_cell(e, count, NAME, i) &&
+            b.cell[SHAPE][i] == first_cell(e, count, SHAPE, i) &&
+            b.cell[LINK][i] == first_cell(e, count, LINK, i)
+    }
+}
+
+ghost fn no_name_of_it(tr: Tree, z: usize, u: usize, m: usize, i: usize)
+    requires is_seat_of(tr.store, m, i) &&
+        z < u &&
+        u <= 0x7fff_fff0 &&
+        forall v in 0..0x7fff_fff0: z <= v && v < u implies !tr.names.used[v]
+    ensures if tr.store.batches[m].count as usize <= FULL {
+        name_at(tr.store.batches[m], i) < z || name_at(tr.store.batches[m], i) >= u
+    } else {
+        u <= tr.store.batches[m].name as usize ||
+            z >= tr.store.batches[m].name as usize + tr.store.batches[m].count as usize
+    }
+{
+    assert is_right_name(tr.store.batches[m], tr.names, tr.out, m, i)
+    let f = tr.store.batches[m].name as usize
+    if tr.store.batches[m].count as usize > FULL {
+        if z < f && f < u { assert !tr.names.used[f] }
+        if f <= z && z < f + tr.store.batches[m].count as usize { assert tr.names.used[z] }
+    }
+}
+
+ghost fn when_many_began<F: Font>(
+    font: F,
+    shapes: [Shape],
+    tr: Tree,
+    b: Store,
+    s: Sense,
+    t: Sense,
+    x: Ledger,
+    y: Ledger,
+    w: usize,
+    id: usize,
+    e: Entry,
+    count: usize,
+    home: i64,
+    pitch: i64,
+    gap: i64,
+    at: Spot,
+    k: Work,
+    m: usize,
+    i: usize
+)
+    requires w < BATCHES &&
+        id < IDS &&
+        1 <= count &&
+        count <= LARGE &&
+        e.name as usize + count <= 0x7fff_ff00 &&
+        -1 <= home &&
+        home < IDS as i64 &&
+        is_begun_in(x, y, w, id, e.name as usize, e.name as usize + count, home) &&
+        is_begun(tr.store, b, w, w) &&
+        b.batches.len <= BATCHES &&
+        is_new_run(b.batches[w], e, count) &&
+        is_same_sense(tr.store, s, t, id as i64) &&
+        is_sensible(s)
+    requires (forall v in 0..tr.store.batches.len: tr.store.batches[v].count > 0 implies
+            s.list[v] != id as i64) &&
+        is_in_line(tr.store, s, x) &&
+        home == home_of(b.batches[w], t, w) &&
+        t.list[w] == id as i64
+    requires forall v in 0..0x7fff_fff0: e.name as usize <= v && v < e.name as usize + count implies
+        x.home[v] == -1 && !tr.names.used[v]
+    requires forall v in 0..0x7fff_fff0: e.name as usize <= v && v < e.name as usize + count implies
+        !y.stale[v] &&
+            identical(y.work[v], k) &&
+            identical(y.note[v], renamed(as_seen(e), v as i64))
+    requires (e.shape as usize) < tr.open.len &&
+        (!tr.open[e.shape as usize] || e.link == NONE) &&
+        e.shape != GROUP &&
+        identical(at, spot(b.batches[w], w)) &&
+        pitch == y.pitch[w] &&
+        gap == b.batches[w].gap as i64 &&
+        is_entry_right(font, shapes, at, as_seen(e), nobody(), false, pitch, gap, 0, 0, k)
+    requires m < b.batches.len && i < 64 && is_seat_of(b, m, i)
+    requires m < tr.store.batches.len && is_seat_of(tr.store, m, i) implies
+        is_paid(font, shapes, tr.store, tr.open, s, x, m, i) &&
+            is_level_right(shapes, tr.store, tr.open, s, x, m, i) &&
+            is_noted(tr.store, s, x, m, i)
+    ensures is_paid(font, shapes, b, tr.open, t, y, m, i) &&
+        is_level_right(shapes, b, tr.open, t, y, m, i) &&
+        is_noted(b, t, y, m, i)
+{
+    let z = e.name as usize
+    let u = z + count
+    a_start_is_a_step(tr.store, b, s, t, x, y, w, w, id, z, u, home)
+    if m == w {
+        a_seat_of_a_run(b.batches[w], e, count, i)
+        let v = name_at(b.batches[w], i)
+        assert told(b.batches[w], SHAPE, i) == seen(b.batches[w], i).shape &&
+            told(b.batches[w], LINK, i) == seen(b.batches[w], i).link
+        assert link_of(b, tr.open, m, i) == 0
+        assert identical(under(b, 0), nobody())
+        assert v < u && z <= v
+        a_name_is_nothing(
+            font,
+            shapes,
+            at,
+            as_seen(e),
+            seen(b.batches[w], i),
+            nobody(),
+            false,
+            pitch,
+            gap,
+            0,
+            0,
+            k
+        )
+        assert is_entry_right(
+            font,
+            shapes,
+            spot(b.batches[m], m),
+            seen(b.batches[m], i),
+            under(b, 0),
+            false,
+            y.pitch[m],
+            b.batches[m].gap as i64,
+            0,
+            0,
+            y.work[v]
+        )
+        it_is_paid(font, shapes, b, tr.open, t, y, m, i, 0, v)
+        its_level_is_right(shapes, b, tr.open, t, y, m, i, 0, list_of(t, 0))
+        if count > FULL { a_run_is_noted(b, t, y, m, i) } else { it_is_noted(b, t, y, m, i) }
+    } else {
+        assert m < tr.store.batches.len && is_seat_of(tr.store, m, i)
+        no_name_of_it(tr, z, u, m, i)
+        it_is_still_home(tr.store, b, s, t, id as i64, m)
+        assert forall v in 0..tr.store.batches.len: tr.store.batches[v].count > 0 implies
+            s.list[v] >= 0
+        it_moves(font, shapes, tr, b, s, t, x, y, w, id as i64, z as i64, u as i64, m, i, m, i)
+    }
+}
+
+impl<F: Font> Page<F> {
+    pub fn begin_run(
+        mut self,
+        e: Entry,
+        count: usize,
+        gap: i32,
+        row: bool,
+        known: bool,
+        bent: bool
+    ) -> usize
+        needs Alloc
+        requires is_sound(e) &&
+            e.long <= MOST as i64 &&
+            1 <= count &&
+            count <= MANY &&
+            e.shape != GROUP &&
+            (e.shape as usize) < self.kids.tree.open.len &&
+            (!self.kids.tree.open[e.shape as usize] || e.link == NONE) &&
+            0 <= self.kids.count.at &&
+            self.kids.count.at < 0x7fff_fff0 &&
+            (self.kids.gap.m >= 0 implies
+                self.kids.gap.m < self.kids.tree.store.batches.len as i64 &&
+                    self.kids.tree.store.batches[self.kids.gap.m as usize].count > 0)
+        requires count <= LARGE &&
+            is_entry_right(
+                self.font,
+                self.shapes,
+                Spot { row: row, known: known, bent: bent, root: false },
+                as_seen(e),
+                nobody(),
+                false,
+                gap as i64,
+                gap as i64,
+                0,
+                0,
+                self.draft
+            )
+        ensures identical(self.kids.gap, old(self).kids.gap) &&
+            self.kids.count.clock == old(self).kids.count.clock + 1 &&
+            is_started(
+                old(self).kids.count.s,
+                self.kids.count.s,
+                result,
+                self.kids.count.clock as usize,
+                count as i64,
+                self.kids.tree.store.batches[result].name as i64,
+                old(self).kids.count.at
+            )
+        ensures self.kids.tree.open == old(self).kids.tree.open &&
+            self.kids.tree.level[result] == 0 &&
+            self.kids.tree.depth[result] > old(self).kids.tree.clock as i64 &&
+            forall x in 0..0x01ff_0000: x != result implies
+                self.kids.tree.level[x] == old(self).kids.tree.level[x] &&
+                    self.kids.tree.depth[x] == old(self).kids.tree.depth[x]
+        ensures old(self).kids.tree.names.dir.len <= self.kids.tree.names.dir.len &&
+            self.kids.tree.store.batches[result].name as usize + count <= 0x7fff_ff00 &&
+            (forall x in 0..0x7fff_fff0: old(self).kids.tree.names.used[x] implies
+                self.kids.tree.names.used[x]) &&
+            forall x in 0..0x7fff_fff0: self.kids.tree.out[x] ==
+                (old(self).kids.tree.out[x] &&
+                    (x < self.kids.tree.store.batches[result].name as usize ||
+                        x >= self.kids.tree.store.batches[result].name as usize + count))
+        ensures forall x in 0..old(self).kids.tree.store.batches.len: x != result implies
+            self.kids.tree.loose[x] == old(self).kids.tree.loose[x]
+        ensures forall x in 0..0x7fff_fff0: self.kids.tree.names.used[x] &&
+            !old(self).kids.tree.names.used[x] implies
+            self.kids.tree.store.batches[result].name as usize <= x &&
+                x < self.kids.tree.store.batches[result].name as usize + count
+        ensures forall x in 0..0x7fff_fff0: self.kids.tree.store.batches[result].name as usize <=
+            x && x < self.kids.tree.store.batches[result].name as usize + count implies
+            !old(self).kids.tree.names.used[x]
+        ensures self.kids.tree.store.batches[result].gap == gap &&
+            self.kids.tree.store.batches[result].row == row &&
+            self.kids.tree.store.batches[result].known == known &&
+            self.kids.tree.store.batches[result].bent == bent
+        ensures is_begun(old(self).kids.tree.store, self.kids.tree.store, result, result) &&
+            self.kids.tree.loose[result] &&
+            is_new_run(
+                self.kids.tree.store.batches[result],
+                named(e, self.kids.tree.store.batches[result].name),
+                count
+            )
+        ensures is_begun_in(
+            old(self).a,
+            self.a,
+            result,
+            self.kids.count.clock as usize,
+            self.kids.tree.store.batches[result].name as usize,
+            self.kids.tree.store.batches[result].name as usize + count,
+            if row { self.kids.count.clock } else { -1 }
+        ) &&
+            self.a.pitch[result] == gap as i64 &&
+            self.a.line[self.kids.count.clock as usize] == row
+        ensures forall x in 0..0x7fff_fff0: self.kids.tree.store.batches[result].name as usize <=
+            x && x < self.kids.tree.store.batches[result].name as usize + count implies
+            !self.a.stale[x]
+        ensures same_rest(old(self), self)
+    {
+        ghost let before = self
+        ghost let was = before.kids.tree.store
+        ghost let s = self.kids.count.s
+        ghost let id = (before.kids.count.clock + 1) as usize
+        ghost let at = Spot { row: row, known: known, bent: bent, root: false }
+        ghost let home = if row { id as i64 } else { -1 }
+        ghost let k = self.draft
+        assert is_sensible(s) by it_is_sensible(self.kids.count)
+        assert forall v in 0..0x01ff_0000: s.list[v] <= before.kids.count.clock by it_is_within(
+            before.kids.count,
+            v
+        )
+        let w = self.kids.begin_run(e, count, gap, row, known, bent)
+        ghost let t = self.kids.count.s
+        ghost let now = self.kids.tree.store
+        let first = self.kids.tree.store.batches[w].name as usize
+        ghost let f = named(e, first as u32)
+        assert id < IDS && id as i64 == self.kids.count.clock
+        ghost var homes = before.a.home
+        for x in first..first + count
+            invariant forall y in 0..0x7fff_fff0: if y < first || y >= x {
+                homes[y] == before.a.home[y]
+            } else {
+                homes[y] == home
+            }
+        {
+            ghost homes[x] = home
+        }
+        ghost self.a.home = homes
+        ghost var stales = before.a.stale
+        for x in first..first + count
+            invariant forall y in 0..0x7fff_fff0: if y < first || y >= x {
+                stales[y] == before.a.stale[y]
+            } else {
+                !stales[y]
+            }
+        {
+            ghost stales[x] = false
+        }
+        ghost self.a.stale = stales
+        ghost var works = before.a.work
+        for x in first..first + count
+            invariant forall y in 0..0x7fff_fff0: if y < first || y >= x {
+                identical(works[y], before.a.work[y])
+            } else {
+                identical(works[y], k)
+            }
+        {
+            ghost works[x] = k
+        }
+        ghost self.a.work = works
+        ghost var notes = before.a.note
+        for x in first..first + count
+            invariant forall y in 0..0x7fff_fff0: if y < first || y >= x {
+                identical(notes[y], before.a.note[y])
+            } else {
+                identical(notes[y], renamed(as_seen(f), y as i64))
+            }
+        {
+            ghost notes[x] = renamed(as_seen(f), x as i64)
+        }
+        ghost self.a.note = notes
+        ghost self.a.owed[w] = true
+        ghost self.a.pitch[w] = gap as i64
+        ghost self.a.line[id] = row
+        ghost self.a.askew[id] = before.a.askew[id] || row
+        assert is_begun(was, now, w, w) && w != 0
+        assert forall x in 0..0x7fff_fff0: !self.kids.tree.names.used[x] ||
+            self.kids.tree.out[x] implies self.a.home[x] == -1
+        assert identical(at, spot(now.batches[w], w))
+        assert now.batches[0].count == was.batches[0].count
+        assert is_same_sense(was, s, t, id as i64) by a_new_list_is_started(
+            was,
+            s,
+            t,
+            w,
+            id,
+            count as i64,
+            first as i64,
+            before.kids.count.at
+        )
+        assert is_begun_in(before.a, self.a, w, id, first, first + count, home) by so_it_is_begun(
+            before.a,
+            self.a,
+            w,
+            id,
+            first,
+            first + count,
+            home
+        )
+        assert is_in_line(was, s, before.a)
+        assert is_entry_right(
+            self.font,
+            self.shapes,
+            at,
+            as_seen(f),
+            nobody(),
+            false,
+            gap as i64,
+            gap as i64,
+            0,
+            0,
+            k
+        ) by a_name_is_nothing(
+            self.font,
+            self.shapes,
+            at,
+            as_seen(e),
+            as_seen(f),
+            nobody(),
+            false,
+            gap as i64,
+            gap as i64,
+            0,
+            0,
+            k
+        )
+        assert forall v in 0..now.batches.len, i in 0..64: is_seat_of(now, v, i) implies
+            is_paid(self.font, self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_level_right(self.shapes, now, self.kids.tree.open, t, self.a, v, i) &&
+                is_noted(now, t, self.a, v, i) by when_many_began(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    now,
+                    s,
+                    t,
+                    before.a,
+                    self.a,
+                    w,
+                    id,
+                    f,
+                    count,
+                    home,
+                    gap as i64,
+                    gap as i64,
+                    at,
+                    k,
+                    v,
+                    i
+                )
+        assert forall v in 0..now.batches.len: now.batches[v].count > 0 implies
+            t.list[v] >= 0 &&
+                t.list[v] < IDS as i64 &&
+                now.batches[v].count as usize <= LARGE &&
+                now.batches[v].row == self.a.line[t.list[v] as usize] by all_in_line(
+                    was,
+                    now,
+                    s,
+                    t,
+                    before.a,
+                    self.a,
+                    w,
+                    w,
+                    id,
+                    first,
+                    first + count,
+                    home,
+                    v
+                )
+        w
+    }
+}

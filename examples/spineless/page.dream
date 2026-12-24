@@ -1,1103 +1,342 @@
-use living.came_in
-use living.is_inside
-use shifting.shifted
-use styling.is_held
-use side.small
-use places.look_of
-use axis.{Axis, in_order, is_heard, texts_stay}
-use layout.Layout
-use marks.{Marks, Set}
-use rules.{BLOCKS, LIMIT, Size, Style, WIDEST, filled, frame, resized}
-use share.{fitting, whole}
-
-pub trait Font {
-    ghost fn wide_of(self, text: usize) -> i32
-    ghost fn tall_of(self, text: usize, room: i32) -> i32
-
-    fn wide(self, text: usize) -> i32
-        ensures result == self.wide_of(text) && 0 <= result && result <= WIDEST
-
-    fn tall(self, text: usize, room: i32) -> i32
-        requires 0 <= room && room <= LIMIT
-        ensures result == self.tall_of(text, room) && 0 <= result && result <= WIDEST
+use batch.{Batch, DEEP, FULL, HIGH, LINK, LONG, LOW, NAME, SHAPE, sealed}
+use change.told
+use kids.Kids
+use ledger.{
+    Ledger, Work, a_group_entry, an_entry_is_flagged, bare, held_of, home_of, is_entry_right,
+    is_level_right, is_noted, is_paid, it_is_noted, it_is_paid, link_of, list_of, name_at, nobody,
+    pitch_of, under, what_is_noted
 }
-
-pub ghost fn room_inside(style: Style, width: i32) -> i64 { max(0, width as i64 - frame(style)) }
-
-ghost fn is_there(x: Axis<Set>, s: usize) -> bool {
-    s < x.share.asks.len && s < x.side.size.len && s < x.share.pull.len && s < x.share.given.len
+use moves.{
+    are_kids_alike, is_link_alike, is_list_alike, is_twin, is_work_alike, it_stays_level,
+    it_stays_paid
 }
-
-ghost fn is_caught_up(x: Axis<Set>, style: Style, seen: i32, s: usize) -> bool
-    requires is_there(x, s)
-{
-    seen as i64 == room_inside(style, whole(x.side.size, x.share.pull, x.share.given, s))
+use pool.FAR
+use respace.same_head
+use rise.Book
+use rows.is_like
+use sense.{IDS, Sense, is_sensible, it_is_sensible, turn_of}
+use shape.{NO_PART, Shape}
+use store.{BATCHES, Store, is_seat_of, only_batch}
+use sizes.LARGE
+use tree.{Tree, is_open, is_right_name, is_right_seat, same_frame}
+use values.only_values
+use written.{a_link_leads_down, is_written, when_it_is_written}
+use worth.{
+    Font, Head, Seen, Spot, a_group_says, head, is_free, lies_along, seen, spot, what_is_flagged
 }
-
-ghost fn is_read<F: Font>(font: F, style: Style, text: usize, seen: i32) -> bool {
-    style.words.width == font.wide_of(text) &&
-        (seen < 0 || style.words.height == font.tall_of(text, seen))
-}
-
-ghost fn is_measured<F: Font>(
-    font: F,
-    x: Axis<Set>,
-    styles: [Style],
-    text: [usize],
-    seen: [i32],
-    s: usize
-) -> bool {
-    s < text.len &&
-        s < seen.len &&
-        s < styles.len &&
-        is_there(x, s) &&
-        (x.share.asks[s] implies
-            is_read(font, styles[s], text[s], seen[s]) &&
-                (x.share.asked.has(s / 8) || is_caught_up(x, styles[s], seen[s], s)))
-}
-
-ghost fn all_measured<F: Font>(
-    font: F,
-    x: Axis<Set>,
-    styles: [Style],
-    text: [usize],
-    seen: [i32]
-) -> bool {
-    forall s in 0..text.len: is_measured(font, x, styles, text, seen, s)
-}
-
-ghost fn is_as_measured(
-    was: Axis<Set>,
-    now: Axis<Set>,
-    before: [Style],
-    styles: [Style],
-    s: usize
-) -> bool {
-    s < before.len &&
-        s < styles.len &&
-        is_there(now, s) &&
-        (now.share.asks[s] implies
-            is_heard(was, now, s) &&
-                styles[s].words.width == before[s].words.width &&
-                styles[s].words.height == before[s].words.height &&
-                (now.share.asked.has(s / 8) || frame(styles[s]) == frame(before[s])))
-}
-
-ghost fn who_is_left_is_as_measured(
-    was: Axis<Set>,
-    now: Axis<Set>,
-    before: [Style],
-    styles: [Style],
-    s: usize
-)
-    requires s < before.len &&
-        s < styles.len &&
-        is_there(now, s) &&
-        identical(styles[s], before[s]) &&
-        (now.share.asks[s] implies is_heard(was, now, s))
-    ensures is_as_measured(was, now, before, styles, s)
-{}
-
-ghost fn it_stays_measured<F: Font>(
-    font: F,
-    was: Axis<Set>,
-    now: Axis<Set>,
-    before: [Style],
-    styles: [Style],
-    old_text: [usize],
-    text: [usize],
-    old_seen: [i32],
-    seen: [i32],
-    s: usize
-)
-    requires is_measured(font, was, before, old_text, old_seen, s) &&
-        is_as_measured(was, now, before, styles, s)
-    requires s < text.len && s < seen.len && text[s] == old_text[s] && seen[s] == old_seen[s]
-    ensures is_measured(font, now, styles, text, seen, s)
-{}
-
-ghost fn another_is_measured<F: Font>(
-    font: F,
-    x: Axis<Set>,
-    before: [Style],
-    styles: [Style],
-    text: [usize],
-    old_seen: [i32],
-    seen: [i32],
-    s: usize
-)
-    requires is_measured(font, x, before, text, old_seen, s) &&
-        s < seen.len &&
-        s < styles.len &&
-        seen[s] == old_seen[s] &&
-        identical(styles[s], before[s])
-    ensures is_measured(font, x, styles, text, seen, s)
-{}
-
-ghost fn keeps_its_words(now: Axis<Set>, before: [Style], styles: [Style], s: usize) -> bool {
-    s < now.share.asks.len &&
-        s < before.len &&
-        s < styles.len &&
-        (now.share.asks[s] implies
-            identical(styles[s].words, before[s].words) &&
-                (now.share.asked.has(s / 8) || frame(styles[s]) == frame(before[s])))
-}
-
-ghost fn the_same_style_has_the_same_words(
-    now: Axis<Set>,
-    before: [Style],
-    styles: [Style],
-    s: usize
-)
-    requires is_there(now, s) && s < before.len && s < styles.len && identical(styles[s], before[s])
-    ensures keeps_its_words(now, before, styles, s)
-{}
-
-ghost fn an_edit_keeps_it_measured<F: Font>(
-    font: F,
-    was: Axis<Set>,
-    now: Axis<Set>,
-    before: [Style],
-    styles: [Style],
-    old_text: [usize],
-    text: [usize],
-    old_seen: [i32],
-    seen: [i32],
-    s: usize
-)
-    requires texts_stay(was, now) &&
-        was.share.asks.len == old_text.len &&
-        s < text.len &&
-        s < seen.len &&
-        is_there(now, s) &&
-        keeps_its_words(now, before, styles, s)
-    requires s < old_text.len implies
-        s < old_seen.len &&
-            is_measured(font, was, before, old_text, old_seen, s) &&
-            text[s] == old_text[s] &&
-            seen[s] == old_seen[s]
-    ensures is_measured(font, now, styles, text, seen, s)
-{
-    if now.share.asks[s] {
-        assert s < old_text.len && is_heard(was, now, s)
-        assert is_as_measured(was, now, before, styles, s)
-        it_stays_measured(font, was, now, before, styles, old_text, text, old_seen, seen, s)
-    }
-}
-
-ghost fn every_place_is_there(l: Layout, s: usize)
-    requires s < l.boxes.tree.first.len
-    ensures is_there(l.x, s) && s < l.styles.len && l.x.share.asks.len == l.boxes.tree.first.len
-{
-    assert in_order(l.x, l.boxes.tree)
-}
-
-ghost fn is_up_to_date(x: Axis<Set>, styles: [Style], seen: [i32], s: usize) -> bool {
-    s < styles.len &&
-        s < seen.len &&
-        is_there(x, s) &&
-        (x.share.asks[s] implies is_caught_up(x, styles[s], seen[s], s))
-}
-
-ghost fn is_up_to_date_still(
-    x: Axis<Set>,
-    before: [Style],
-    styles: [Style],
-    old_seen: [i32],
-    seen: [i32],
-    s: usize
-)
-    requires is_up_to_date(x, before, old_seen, s) && s < styles.len && s < seen.len
-    requires identical(styles[s], before[s]) && seen[s] == old_seen[s]
-    ensures is_up_to_date(x, styles, seen, s)
-{}
-
-ghost fn who_is_up_to_date_need_not_ask<F: Font>(
-    font: F,
-    was: Axis<Set>,
-    now: Axis<Set>,
-    styles: [Style],
-    text: [usize],
-    seen: [i32],
-    b: usize,
-    s: usize
-)
-    requires is_measured(font, was, styles, text, seen, s) &&
-        (s / 8 == b implies is_up_to_date(was, styles, seen, s))
-    requires identical(now.side, was.side) &&
-        identical(now.share.pull, was.share.pull) &&
-        identical(now.share.given, was.share.given) &&
-        identical(now.share.asks, was.share.asks) &&
-        (s / 8 != b && was.share.asked.has(s / 8) implies now.share.asked.has(s / 8))
-    ensures is_measured(font, now, styles, text, seen, s)
-{}
-
-pub ghost fn is_the_same_but_for_words(a: Style, b: Style) -> bool {
-    identical(a, filled(b, a.words))
-}
-
-pub ghost fn is_untouched<F: Font>(was: Page<F>, now: Page<F>, s: usize) -> bool {
-    s < was.text.len &&
-        s < now.text.len &&
-        s < was.layout.styles.len &&
-        s < now.layout.styles.len &&
-        now.text[s] == was.text[s] &&
-        now.has_text(s) == was.has_text(s) &&
-        identical(now.layout.styles[s], was.layout.styles[s])
-}
-
-pub ghost fn is_a_copy<F: Font>(was: Page<F>, now: Page<F>, s: usize, t: usize) -> bool {
-    s < was.text.len &&
-        t < now.text.len &&
-        s < was.layout.styles.len &&
-        t < now.layout.styles.len &&
-        now.has_text(t) == was.has_text(s) &&
-        is_the_same_but_for_words(now.layout.styles[t], was.layout.styles[s]) &&
-        if was.has_text(s) {
-            now.text[t] == was.text[s]
-        } else {
-            identical(now.layout.styles[t], was.layout.styles[s])
-        }
-}
-
-ghost fn it_is_untouched_twice<F: Font>(
-    was: Page<F>,
-    mid: Page<F>,
-    now: Page<F>,
-    t: usize,
-    s: usize
-)
-    requires is_untouched(was, mid, s) &&
-        (s != t implies is_untouched(mid, now, s)) &&
-        !was.layout.has(t) &&
-        was.layout.has(s)
-    ensures is_untouched(was, now, s)
-{
-    assert s != t
-    assert is_untouched(mid, now, s)
-}
-
-ghost fn is_a_copy_but_for_text<F: Font>(was: Page<F>, now: Page<F>, s: usize, t: usize) -> bool {
-    s < was.layout.styles.len &&
-        t < now.layout.styles.len &&
-        !now.has_text(t) &&
-        identical(now.layout.styles[t], was.layout.styles[s])
-}
-
-ghost fn it_is_untouched<F: Font>(was: Page<F>, now: Page<F>, s: usize)
-    requires s < was.text.len &&
-        s < now.text.len &&
-        now.text[s] == was.text[s] &&
-        now.layout.x.share.asks[s] == was.layout.x.share.asks[s] &&
-        identical(now.layout.styles[s], was.layout.styles[s])
-    ensures is_untouched(was, now, s)
-{}
-
-ghost fn only_texts_changed(asks: [bool], was: [Style], now: [Style], places: usize) -> bool {
-    places <= asks.len &&
-        places <= was.len &&
-        places <= now.len &&
-        forall s in 0..places: is_the_same_but_for_words(now[s], was[s]) &&
-            (!asks[s] implies identical(now[s], was[s]))
-}
-
-ghost fn one_text_changed(asks: [bool], was: [Style], now: [Style], places: usize, s: usize)
-    requires places <= asks.len && places <= was.len && places <= now.len && s < places
-    requires forall i in 0..places: i != s implies identical(now[i], was[i])
-    requires is_the_same_but_for_words(now[s], was[s])
-    requires !asks[s] implies identical(now[s], was[s])
-    ensures only_texts_changed(asks, was, now, places)
-{
-    assert forall i in 0..places: identical(was[i], filled(was[i], was[i].words))
-}
-
-ghost fn only_texts_changed_twice(
-    asks: [bool],
-    was: [Style],
-    mid: [Style],
-    now: [Style],
-    places: usize
-)
-    requires only_texts_changed(asks, was, mid, places) &&
-        only_texts_changed(asks, mid, now, places)
-    ensures only_texts_changed(asks, was, now, places)
-{
-    assert forall s in 0..places: is_the_same_but_for_words(mid[s], was[s]) &&
-        is_the_same_but_for_words(now[s], mid[s]) &&
-        (!asks[s] implies identical(mid[s], was[s]) && identical(now[s], mid[s]))
-}
-
-pub ghost fn all_live_on(was: Layout, now: Layout) -> bool {
-    forall s in 0..was.boxes.tree.first.len: was.has(s) implies now.has(s)
-}
-
-ghost fn the_same_boxes_live_on(was: Layout, now: Layout)
-    requires identical(now.boxes, was.boxes)
-    ensures all_live_on(was, now)
-{}
 
 pub struct Page<F: Font> {
-    layout: Layout
+    kids: Kids
+    shapes: Vec<Shape>
+    book: Book
     font: F
-    text: Vec<usize>
-    seen: Vec<i32>
+    ghost a: Ledger
+    ghost draft: Work
+    ghost room: i64
+    ghost level: i64
 
-    invariant text.len == layout.boxes.tree.first.len && seen.len == text.len
-    invariant all_measured(font, layout.x, layout.styles, text, seen)
+    invariant shapes.len == kids.tree.open.len &&
+        forall s in 1..shapes.len: kids.tree.open[s] == (shapes[s].open != NO_PART)
+    invariant kids.tree.store.batches.len > 0 && kids.tree.store.batches[0].count > 0
+    invariant forall m in 0..kids.tree.store.batches.len, j in 0..64: is_seat_of(
+        kids.tree.store,
+        m,
+        j
+    ) implies is_paid(font, shapes, kids.tree.store, kids.tree.open, kids.count.s, a, m, j)
+    invariant forall m in 0..kids.tree.store.batches.len, j in 0..64: is_seat_of(
+        kids.tree.store,
+        m,
+        j
+    ) implies is_level_right(shapes, kids.tree.store, kids.tree.open, kids.count.s, a, m, j)
+    invariant forall m in 0..kids.tree.store.batches.len, j in 0..64: is_seat_of(
+        kids.tree.store,
+        m,
+        j
+    ) implies is_noted(kids.tree.store, kids.count.s, a, m, j)
+    invariant forall m in 0..kids.tree.store.batches.len: kids.tree.store.batches[m].count >
+        0 implies
+        kids.count.s.list[m] >= 0 &&
+            kids.count.s.list[m] < IDS as i64 &&
+            kids.tree.store.batches[m].count as usize <= LARGE &&
+            kids.tree.store.batches[m].row == a.line[kids.count.s.list[m] as usize]
+    invariant forall x in 0..0x7fff_fff0: !kids.tree.names.used[x] || kids.tree.out[x] implies
+        a.home[x] == -1
 }
+
+pub ghost fn same_rest<F: Font>(a: Page<F>, b: Page<F>) -> bool {
+    identical(a.shapes, b.shapes) &&
+        identical(a.font, b.font) &&
+        identical(a.book, b.book) &&
+        identical(a.draft, b.draft) &&
+        a.room == b.room &&
+        a.level == b.level
+}
+
+pub ghost fn as_told(b: Batch, j: usize, long: i64, deep: i64, low: i64, high: i64) -> Seen
+    requires j < 64
+{
+    Seen {
+        shape: told(b, SHAPE, j),
+        name: told(b, NAME, j),
+        link: told(b, LINK, j),
+        long: long,
+        deep: deep,
+        low: low,
+        high: high
+    }
+}
+
+ghost fn the_same_top(a: Batch, b: Batch)
+    requires same_head(a, b) &&
+        b.sum == a.sum &&
+        b.peak == a.peak &&
+        b.low == a.low &&
+        b.high == a.high
+    ensures identical(head(b), head(a))
+{}
+
+ghost fn a_plain_row_is_free<F: Font>(
+    font: F,
+    shapes: [Shape],
+    b: Batch,
+    n: usize,
+    e: Seen,
+    h: Head,
+    opened: bool,
+    pitch: i64,
+    under: i64,
+    held: i64,
+    x: Work
+)
+    requires is_entry_right(
+        font,
+        shapes,
+        spot(b, n),
+        e,
+        h,
+        opened,
+        pitch,
+        b.gap as i64,
+        under,
+        held,
+        x
+    )
+    ensures b.row && !b.bent && n != 0 implies e.low == 0 && e.high == 0
+{
+    if e.shape == 0 {
+        a_group_entry(font, shapes, spot(b, n), e, h, opened, pitch, b.gap as i64, under, held, x)
+        a_group_says(spot(b, n), bare(e), h)
+    } else {
+        an_entry_is_flagged(
+            font,
+            shapes,
+            spot(b, n),
+            e,
+            h,
+            opened,
+            pitch,
+            b.gap as i64,
+            under,
+            held,
+            x
+        )
+        what_is_flagged(shapes[e.shape as usize], spot(b, n), bare(e), h)
+        if b.row { a_row_lies_wide(shapes[e.shape as usize], b.row) }
+    }
+}
+
+ghost fn a_row_lies_wide(s: Shape, row: bool)
+    requires row
+    ensures identical(lies_along(s, row), lies_along(s, true))
+{}
 
 impl<F: Font> Page<F> {
-    pub fn new(move font: F, style: Style) -> Page<F>
+    @inline
+    pub fn write(mut self, n: usize, j: usize, long: i64, deep: u32, low: u32, high: u32) -> bool
         needs Alloc
-        ensures identical(result.layout.styles[0], style) &&
-            forall s in 1..result.layout.boxes.tree.first.len: !result.layout.has(s)
-    {
-        Page {
-            layout: Layout.new(style),
-            font: move font,
-            text: [0, 0, 0, 0, 0, 0, 0, 0],
-            seen: [-1, -1, -1, -1, -1, -1, -1, -1]
-        }
-    }
-
-    pub fn write(mut self, s: usize, text: usize)
-        requires self.layout.has(s)
-        ensures all_live_on(old(self).layout, self.layout)
-        ensures identical(self.layout.boxes, old(self).layout.boxes) &&
-            self.has_text(s) &&
-            self.text[s] == text
-        ensures forall i in 0..self.text.len: i != s implies is_untouched(old(self), self, i)
+        requires is_seat_of(self.kids.tree.store, n, j) &&
+            self.kids.tree.store.batches[n].count as usize <= FULL &&
+            0 <= long &&
+            long < FAR
+        requires is_entry_right(
+            self.font,
+            self.shapes,
+            spot(self.kids.tree.store.batches[n], n),
+            as_told(
+                self.kids.tree.store.batches[n],
+                j,
+                long,
+                deep as i64,
+                low as i64,
+                sealed(high as i64)
+            ),
+            under(self.kids.tree.store, link_of(self.kids.tree.store, self.kids.tree.open, n, j)),
+            link_of(self.kids.tree.store, self.kids.tree.open, n, j) > 0,
+            self.a.pitch[n],
+            self.kids.tree.store.batches[n].gap as i64,
+            pitch_of(self.a, link_of(self.kids.tree.store, self.kids.tree.open, n, j)),
+            held_of(
+                self.kids.count.s,
+                self.a,
+                link_of(self.kids.tree.store, self.kids.tree.open, n, j)
+            ),
+            self.draft
+        )
+        ensures is_written(
+            old(self).a,
+            self.a,
+            n,
+            name_at(old(self).kids.tree.store.batches[n], j),
+            list_of(self.kids.count.s, n),
+            link_of(old(self).kids.tree.store, self.kids.tree.open, n, j)
+        ) && identical(old(self).draft, self.draft)
+        ensures !result implies
+            self.a.owed[n] == old(self).a.owed[n] &&
+                (self.kids.tree.store.batches[n].row &&
+                        (self.kids.tree.store.batches[n].bent || n == 0) ||
+                    self.a.askew[list_of(self.kids.count.s, n)] ==
+                        old(self).a.askew[list_of(self.kids.count.s, n)])
+        ensures self.kids.tree.out == old(self).kids.tree.out &&
+            self.kids.tree.loose == old(self).kids.tree.loose &&
+            same_frame(old(self).kids.tree, self.kids.tree) &&
+            identical(old(self).kids.tree.names, self.kids.tree.names)
         ensures identical(
-            self.layout.styles[s],
-            filled(old(self).layout.styles[s], self.layout.styles[s].words)
+            seen(self.kids.tree.store.batches[n], j),
+            as_told(
+                old(self).kids.tree.store.batches[n],
+                j,
+                long,
+                deep as i64,
+                low as i64,
+                sealed(high as i64)
+            )
         )
+        ensures identical(old(self).kids.count, self.kids.count) &&
+            identical(old(self).kids.gap, self.kids.gap) &&
+            only_batch(old(self).kids.tree.store, self.kids.tree.store, n) &&
+            only_values(old(self).kids.tree.store.batches[n], self.kids.tree.store.batches[n], j)
+        ensures same_rest(old(self), self)
     {
-        self.text[s] = text
-        self.seen[s] = -1
-        self.layout.listen(s)
-        ghost let x = self.layout.x
-        self.layout.fill_width(s, self.font.wide(text))
-        assert is_heard(x, self.layout.x, s) && self.layout.x.share.asked.has(s / 8)
-        assert self.layout.styles[s].words.width == self.font.wide_of(text) && self.seen[s] < 0
-        assert is_read(self.font, self.layout.styles[s], self.text[s], self.seen[s])
-        assert is_measured(self.font, self.layout.x, self.layout.styles, self.text, self.seen, s)
-        assert forall i in 0..self.text.len: self.layout.x.share.asks[i] ==
-            (i == s || old(self).layout.x.share.asks[i])
-        assert forall i in 0..self.text.len: is_there(self.layout.x, i) by every_place_is_there(
-            self.layout,
-            i
+        ghost let before = self
+        ghost let z = name_at(self.kids.tree.store.batches[n], j)
+        ghost let id = list_of(self.kids.count.s, n)
+        ghost let k = link_of(self.kids.tree.store, self.kids.tree.open, n, j)
+        ghost let e = as_told(
+            self.kids.tree.store.batches[n],
+            j,
+            long,
+            deep as i64,
+            low as i64,
+            sealed(high as i64)
         )
-        assert forall i in 0..self.text.len: i != s && self.layout.x.share.asks[i] implies
-            is_heard(old(self).layout.x, x, i) && is_heard(x, self.layout.x, i)
-        assert forall i in 0..self.text.len: i != s && self.layout.x.share.asks[i] implies
-            is_heard(old(self).layout.x, self.layout.x, i)
-        assert forall i in 0..self.text.len: i != s implies
-            is_as_measured(
-                old(self).layout.x,
-                self.layout.x,
-                old(self).layout.styles,
-                self.layout.styles,
-                i
-            ) by who_is_left_is_as_measured(
-                old(self).layout.x,
-                self.layout.x,
-                old(self).layout.styles,
-                self.layout.styles,
-                i
+        ghost let w = self.draft
+        assert is_entry_right(
+            self.font,
+            self.shapes,
+            spot(before.kids.tree.store.batches[n], n),
+            e,
+            under(before.kids.tree.store, k),
+            k > 0,
+            before.a.pitch[n],
+            before.kids.tree.store.batches[n].gap as i64,
+            pitch_of(before.a, k),
+            held_of(before.kids.count.s, before.a, k),
+            w
+        )
+        let news = self.kids.settle(n, j, long, deep, low, high)
+        ghost let now = seen(self.kids.tree.store.batches[n], j)
+        ghost let was = seen(before.kids.tree.store.batches[n], j)
+        ghost self.a.work[z] = w
+        ghost self.a.note[z] = now
+        ghost self.a.stale[z] = false
+        ghost self.a.askew[id] = before.a.askew[id] ||
+            before.kids.tree.store.batches[n].row &&
+                (!is_like(was, now) ||
+                    self.kids.tree.store.batches[n].low != before.kids.tree.store.batches[n].low ||
+                    self.kids.tree.store.batches[n].high != before.kids.tree.store.batches[n].high)
+        ghost self.a.owed[k] = if k == 0 { before.a.owed[k] } else { false }
+        ghost self.a.owed[n] = before.a.owed[n] ||
+            !identical(
+                head(self.kids.tree.store.batches[n]),
+                head(before.kids.tree.store.batches[n])
             )
-        assert forall i in 0..self.text.len: i != s implies
-            is_measured(
-                self.font,
-                self.layout.x,
-                self.layout.styles,
-                self.text,
-                self.seen,
-                i
-            ) by it_stays_measured(
-                self.font,
-                old(self).layout.x,
-                self.layout.x,
-                old(self).layout.styles,
-                self.layout.styles,
-                old(self).text,
-                self.text,
-                old(self).seen,
-                self.seen,
-                i
-            )
-        assert all_live_on(old(self).layout, self.layout) by the_same_boxes_live_on(
-            old(self).layout,
-            self.layout
-        )
-        assert forall i in 0..self.text.len: i != s implies
-            is_untouched(old(self), self, i) by it_is_untouched(old(self), self, i)
-    }
-
-    fn catch_up(mut self, s: usize)
-        requires self.layout.x.share.asked.has(s / 8)
-        requires s < self.text.len && self.layout.is_right(true)
-        ensures identical(self.layout.boxes, old(self).layout.boxes) &&
-            identical(self.layout.x, old(self).layout.x) &&
-            identical(self.text, old(self).text) &&
-            self.layout.is_right(true)
-        ensures only_texts_changed(
-            self.layout.x.share.asks,
-            old(self).layout.styles,
-            self.layout.styles,
-            self.text.len
-        )
-        ensures is_up_to_date(self.layout.x, self.layout.styles, self.seen, s)
-        ensures forall i in 0..self.text.len: i != s implies
-            self.seen[i] == old(self).seen[i] &&
-                identical(self.layout.styles[i], old(self).layout.styles[i])
-        ensures forall i in 0..self.text.len: i != s &&
-            is_up_to_date(self.layout.x, old(self).layout.styles, old(self).seen, i) implies
-            is_up_to_date(self.layout.x, self.layout.styles, self.seen, i)
-    {
-        assert is_there(self.layout.x, s) && self.layout.x.share.asks.len == self.text.len
-        assert only_texts_changed(
-            self.layout.x.share.asks,
-            old(self).layout.styles,
-            self.layout.styles,
-            self.text.len
-        ) by one_text_changed(
-            self.layout.x.share.asks,
-            old(self).layout.styles,
-            self.layout.styles,
-            self.text.len,
-            s
-        )
-        if !self.layout.x.share.asks[s] { return }
-        assert self.layout.boxes.has(s) &&
-            identical(
-                self.layout.looks[s],
-                look_of(self.layout.styles[s])
-            ) by self.layout.who_asks_is_there(s)
-        assert is_there(self.layout.x, s) &&
-            small(self.layout.x.side.size) &&
-            small(self.layout.x.share.given)
-        assert is_measured(self.font, self.layout.x, self.layout.styles, self.text, self.seen, s)
-        assert look_of(self.layout.styles[s]).words.width == self.font.wide_of(self.text[s])
-        let look = self.layout.looks[s]
-        assert 0 <= look.margin &&
-            look.margin <= WIDEST / 2 &&
-            0 <= look.padding &&
-            look.padding <= WIDEST / 2
-        assert frame(self.layout.styles[s]) == 2 * (look.margin + look.padding) as i64
-        let width =
-            whole(self.layout.x.side.size, self.layout.x.share.pull, self.layout.x.share.given, s)
-        assert 0 <= width && width <= LIMIT
-        let room = max(0, width - 2 * (look.margin + look.padding))
-        if room == self.seen[s] { return }
-        let height = self.font.tall(self.text[s], room)
-        self.seen[s] = room
-        self.layout.fill_height(s, height)
-        assert is_the_same_but_for_words(self.layout.styles[s], old(self).layout.styles[s])
-        assert only_texts_changed(
-            self.layout.x.share.asks,
-            old(self).layout.styles,
-            self.layout.styles,
-            self.text.len
-        ) by one_text_changed(
-            self.layout.x.share.asks,
-            old(self).layout.styles,
-            self.layout.styles,
-            self.text.len,
-            s
-        )
-        assert self.layout.styles[s].words.width == self.font.wide_of(self.text[s]) &&
-            self.layout.styles[s].words.height == self.font.tall_of(self.text[s], room)
-        assert is_read(self.font, self.layout.styles[s], self.text[s], self.seen[s])
-        assert forall i in 0..self.text.len: i != s implies
-            is_measured(
-                self.font,
-                self.layout.x,
-                self.layout.styles,
-                self.text,
-                self.seen,
-                i
-            ) by another_is_measured(
-                self.font,
-                self.layout.x,
-                old(self).layout.styles,
-                self.layout.styles,
-                self.text,
-                old(self).seen,
-                self.seen,
-                i
-            )
-        assert is_measured(self.font, self.layout.x, self.layout.styles, self.text, self.seen, s)
-        assert forall i in 0..self.text.len: i != s &&
-            is_up_to_date(self.layout.x, old(self).layout.styles, old(self).seen, i) implies
-            is_up_to_date(self.layout.x, self.layout.styles, self.seen, i) by is_up_to_date_still(
-                self.layout.x,
-                old(self).layout.styles,
-                self.layout.styles,
-                old(self).seen,
-                self.seen,
-                i
-            )
-    }
-
-    fn catch_up_block(mut self, b: usize)
-        requires b < self.layout.x.share.asked.end() &&
-            self.layout.x.share.asked.has(b) &&
-            self.layout.is_right(true)
-        ensures identical(self.layout.boxes, old(self).layout.boxes) &&
-            identical(self.layout.x.share.asks, old(self).layout.x.share.asks) &&
-            identical(self.text, old(self).text) &&
-            self.layout.is_right(true)
-        ensures only_texts_changed(
-            self.layout.x.share.asks,
-            old(self).layout.styles,
-            self.layout.styles,
-            self.text.len
-        )
-        ensures self.layout.x.share.asked.end() == old(self).layout.x.share.asked.end() &&
-            forall j in 0..self.layout.x.share.asked.end(): self.layout.x.share.asked.has(j) ==
-                (j != b && old(self).layout.x.share.asked.has(j))
-    {
-        if b < self.layout.boxes.tree.owner.len {
-            for lane in 0..8
-                invariant identical(self.layout.boxes, old(self).layout.boxes) &&
-                    identical(self.layout.x, old(self).layout.x) &&
-                    identical(self.text, old(self).text) &&
-                    self.layout.is_right(true)
-                invariant only_texts_changed(
-                    self.layout.x.share.asks,
-                    old(self).layout.styles,
-                    self.layout.styles,
-                    self.text.len
+        assert k != n || k == 0 by a_link_leads_down(before.kids.tree, n, j)
+        assert is_written(before.a, self.a, n, z, id, k)
+        if !news {
+            assert identical(
+                head(self.kids.tree.store.batches[n]),
+                head(before.kids.tree.store.batches[n])
+            ) by the_same_top(before.kids.tree.store.batches[n], self.kids.tree.store.batches[n])
+            assert before.kids.tree.store.batches[n].row &&
+                !before.kids.tree.store.batches[n].bent &&
+                n != 0 implies e.low == 0 && e.high == 0 by a_plain_row_is_free(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree.store.batches[n],
+                    n,
+                    e,
+                    under(before.kids.tree.store, k),
+                    k > 0,
+                    before.a.pitch[n],
+                    pitch_of(before.a, k),
+                    held_of(before.kids.count.s, before.a, k),
+                    w
                 )
-                invariant forall i in 8 * b..8 * b + lane: is_up_to_date(
-                    self.layout.x,
-                    self.layout.styles,
-                    self.seen,
+        }
+        assert is_sensible(self.kids.count.s) by it_is_sensible(self.kids.count)
+        ghost let s = self.kids.count.s
+        assert is_noted(before.kids.tree.store, s, before.a, n, j)
+        assert before.a.home[z] ==
+            home_of(before.kids.tree.store.batches[n], s, n) by what_is_noted(
+                before.kids.tree.store,
+                s,
+                before.a,
+                n,
+                j
+            )
+        assert identical(now, e)
+        assert forall m in 0..self.kids.tree.store.batches.len, i in 0..64: is_seat_of(
+            self.kids.tree.store,
+            m,
+            i
+        ) implies
+            is_paid(
+                self.font,
+                self.shapes,
+                self.kids.tree.store,
+                self.kids.tree.open,
+                s,
+                self.a,
+                m,
+                i
+            ) &&
+                is_level_right(
+                    self.shapes,
+                    self.kids.tree.store,
+                    self.kids.tree.open,
+                    s,
+                    self.a,
+                    m,
+                    i
+                ) &&
+                is_noted(self.kids.tree.store, s, self.a, m, i) by when_it_is_written(
+                    self.font,
+                    self.shapes,
+                    before.kids.tree,
+                    self.kids.tree.store,
+                    s,
+                    before.a,
+                    self.a,
+                    n,
+                    j,
+                    z,
+                    id,
+                    k,
+                    e,
+                    w,
+                    m,
                     i
                 )
-            {
-                assert 8 * b + lane < self.text.len && (8 * b + lane) / 8 == b
-                assert forall i in 8 * b..8 * b + lane: i < self.text.len
-                ghost let before = self.layout.styles
-                self.catch_up(8 * b + lane)
-                assert only_texts_changed(
-                    self.layout.x.share.asks,
-                    old(self).layout.styles,
-                    self.layout.styles,
-                    self.text.len
-                ) by only_texts_changed_twice(
-                    self.layout.x.share.asks,
-                    old(self).layout.styles,
-                    before,
-                    self.layout.styles,
-                    self.text.len
-                )
-                assert forall i in 8 * b..8 * b + lane: is_up_to_date(
-                    self.layout.x,
-                    self.layout.styles,
-                    self.seen,
-                    i
-                )
-            }
-        }
-        assert all_measured(self.font, self.layout.x, self.layout.styles, self.text, self.seen)
-        ghost let x = self.layout.x
-        self.layout.heard(b)
-        assert forall i in 0..self.text.len: is_measured(
-            self.font,
-            x,
-            self.layout.styles,
-            self.text,
-            self.seen,
-            i
-        )
-        assert forall i in 0..self.text.len: is_measured(
-            self.font,
-            self.layout.x,
-            self.layout.styles,
-            self.text,
-            self.seen,
-            i
-        ) by who_is_up_to_date_need_not_ask(
-            self.font,
-            x,
-            self.layout.x,
-            self.layout.styles,
-            self.text,
-            self.seen,
-            b,
-            i
-        )
-    }
-
-    fn measure(mut self)
-        requires self.layout.is_right(true)
-        ensures identical(self.layout.boxes, old(self).layout.boxes) &&
-            identical(self.layout.x.share.asks, old(self).layout.x.share.asks) &&
-            identical(self.text, old(self).text) &&
-            self.layout.is_right(true)
-        ensures only_texts_changed(
-            self.layout.x.share.asks,
-            old(self).layout.styles,
-            self.layout.styles,
-            self.text.len
-        )
-        ensures forall j in 0..self.layout.x.share.asked.end(): !self.layout.x.share.asked.has(j)
-    {
-        var end = self.layout.x.share.asked.size()
-        while true
-            invariant identical(self.layout.boxes, old(self).layout.boxes) &&
-                identical(self.layout.x.share.asks, old(self).layout.x.share.asks) &&
-                identical(self.text, old(self).text) &&
-                self.layout.is_right(true)
-            invariant only_texts_changed(
-                self.layout.x.share.asks,
-                old(self).layout.styles,
-                self.layout.styles,
-                self.text.len
-            )
-            invariant end <= self.layout.x.share.asked.end() &&
-                forall j in end..self.layout.x.share.asked.end(): !self.layout.x.share.asked.has(j)
-            decreases end
-        {
-            let Some(b) = self.layout.x.share.asked.last() else { return }
-            assert b < end
-            ghost let before = self.layout.styles
-            self.catch_up_block(b)
-            assert only_texts_changed(
-                self.layout.x.share.asks,
-                old(self).layout.styles,
-                self.layout.styles,
-                self.text.len
-            ) by only_texts_changed_twice(
-                self.layout.x.share.asks,
-                old(self).layout.styles,
-                before,
-                self.layout.styles,
-                self.text.len
-            )
-            end = b
-        }
-    }
-
-    pub ghost fn is_written(self, s: usize) -> bool
-        requires s < self.layout.boxes.tree.first.len
-    {
-        s < self.text.len && {
-            let style = self.layout.styles[s]
-            let room = room_inside(style, self.layout.width(s))
-            style.words.width == self.font.wide_of(self.text[s]) &&
-                style.words.height == self.font.tall_of(self.text[s], room as i32)
-        }
-    }
-
-    pub ghost fn has_text(self, s: usize) -> bool {
-        s < self.layout.x.share.asks.len && self.layout.x.share.asks[s]
-    }
-
-    pub fn relayout(mut self)
-        ensures all_live_on(old(self).layout, self.layout)
-        ensures identical(self.layout.boxes, old(self).layout.boxes) &&
-            identical(self.layout.x.share.asks, old(self).layout.x.share.asks) &&
-            identical(self.text, old(self).text)
-        ensures forall s in 0..self.text.len: is_the_same_but_for_words(
-            self.layout.styles[s],
-            old(self).layout.styles[s]
-        ) &&
-            (!self.has_text(s) implies identical(self.layout.styles[s], old(self).layout.styles[s]))
-        ensures self.layout.is_right(true) && self.layout.is_right(false)
-        ensures forall s in 0..self.text.len: self.layout.has(s) && self.has_text(s) implies
-            self.is_written(s)
-    {
-        self.layout.across()
-        assert forall s in 0..self.text.len: is_measured(
-            self.font,
-            self.layout.x,
-            self.layout.styles,
-            self.text,
-            self.seen,
-            s
-        ) by it_stays_measured(
-            self.font,
-            old(self).layout.x,
-            self.layout.x,
-            old(self).layout.styles,
-            self.layout.styles,
-            old(self).text,
-            self.text,
-            old(self).seen,
-            self.seen,
-            s
-        )
-        self.measure()
-        self.layout.down()
-        assert forall s in 0..self.text.len: is_measured(
-            self.font,
-            self.layout.x,
-            self.layout.styles,
-            self.text,
-            self.seen,
-            s
-        )
-        assert forall j in 0..self.layout.x.share.asked.end(): !self.layout.x.share.asked.has(j)
-        assert fitting(
-            self.layout.x.share,
-            self.layout.boxes.tree,
-            self.layout.x.side.rules,
-            self.layout.x.side.size
-        ) && self.layout.boxes.tree.owner.len <= self.layout.x.share.asked.end()
-        assert forall s in 0..self.text.len: s / 8 < self.layout.x.share.asked.end() &&
-            !self.layout.x.share.asked.has(s / 8)
-        assert forall s in 0..self.text.len: self.layout.has(s) && self.has_text(s) implies
-            self.is_written(s) by self.who_is_measured_is_written(s)
-        assert all_live_on(old(self).layout, self.layout) by the_same_boxes_live_on(
-            old(self).layout,
-            self.layout
-        )
-    }
-
-    ghost fn who_is_measured_is_written(self, s: usize)
-        requires s < self.text.len &&
-            self.layout.has(s) &&
-            self.has_text(s) &&
-            self.layout.is_right(true)
-        requires !self.layout.x.share.asked.has(s / 8)
-        ensures self.is_written(s)
-    {
-        self.layout.is_whole(s)
-        assert is_measured(self.font, self.layout.x, self.layout.styles, self.text, self.seen, s)
-        assert self.seen[s] as i64 == room_inside(self.layout.styles[s], self.layout.width(s))
-    }
-
-    pub fn style(mut self, s: usize, style: Style)
-        requires self.layout.has(s)
-        ensures all_live_on(old(self).layout, self.layout)
-        ensures identical(self.layout.boxes, old(self).layout.boxes) &&
-            identical(self.text, old(self).text) &&
-            identical(self.layout.x.share.asks, old(self).layout.x.share.asks)
-        ensures identical(self.layout.styles[s], filled(style, old(self).layout.styles[s].words)) &&
-            forall i in 0..self.text.len: i != s implies is_untouched(old(self), self, i)
-    {
-        assert is_held(self.layout.boxes.order.parent, s) &&
-            identical(self.layout.looks[s], look_of(self.layout.styles[s]))
-        self.layout.style(s, Style {
-            width: style.width,
-            height: style.height,
-            words: self.layout.looks[s].words,
-            margin: style.margin,
-            padding: style.padding,
-            gap: style.gap,
-            kids: style.kids,
-            along: style.along,
-            across: style.across
-        })
-        assert forall i in 0..self.text.len: is_there(self.layout.x, i) by every_place_is_there(
-            self.layout,
-            i
-        )
-        assert identical(self.layout.styles[s].words, old(self).layout.styles[s].words)
-        assert keeps_its_words(self.layout.x, old(self).layout.styles, self.layout.styles, s)
-        assert forall i in 0..self.text.len: i != s implies
-            keeps_its_words(
-                self.layout.x,
-                old(self).layout.styles,
-                self.layout.styles,
-                i
-            ) by the_same_style_has_the_same_words(
-                self.layout.x,
-                old(self).layout.styles,
-                self.layout.styles,
-                i
-            )
-        assert forall i in 0..self.text.len: is_measured(
-            self.font,
-            self.layout.x,
-            self.layout.styles,
-            self.text,
-            self.seen,
-            i
-        ) by an_edit_keeps_it_measured(
-            self.font,
-            old(self).layout.x,
-            self.layout.x,
-            old(self).layout.styles,
-            self.layout.styles,
-            old(self).text,
-            self.text,
-            old(self).seen,
-            self.seen,
-            i
-        )
-        assert all_live_on(old(self).layout, self.layout) by the_same_boxes_live_on(
-            old(self).layout,
-            self.layout
-        )
-        assert forall i in 0..self.text.len: i != s implies
-            is_untouched(old(self), self, i) by it_is_untouched(old(self), self, i)
-    }
-
-    pub fn resize(mut self, width: i32, height: i32)
-        requires 0 <= width && width <= WIDEST && 0 <= height && height <= WIDEST
-        ensures all_live_on(old(self).layout, self.layout)
-        ensures identical(self.layout.boxes, old(self).layout.boxes) &&
-            identical(self.text, old(self).text) &&
-            identical(self.layout.x.share.asks, old(self).layout.x.share.asks)
-        ensures identical(
-            self.layout.styles[0],
-            resized(old(self).layout.styles[0], width, height)
-        ) &&
-            forall i in 1..self.text.len: identical(
-                self.layout.styles[i],
-                old(self).layout.styles[i]
-            )
-    {
-        self.layout.resize(width, height)
-        assert forall i in 0..self.text.len: is_there(self.layout.x, i) by every_place_is_there(
-            self.layout,
-            i
-        )
-        assert identical(self.layout.styles[0].words, old(self).layout.styles[0].words) &&
-            frame(self.layout.styles[0]) == frame(old(self).layout.styles[0])
-        assert keeps_its_words(self.layout.x, old(self).layout.styles, self.layout.styles, 0)
-        assert forall i in 0..self.text.len: i != 0 implies
-            keeps_its_words(
-                self.layout.x,
-                old(self).layout.styles,
-                self.layout.styles,
-                i
-            ) by the_same_style_has_the_same_words(
-                self.layout.x,
-                old(self).layout.styles,
-                self.layout.styles,
-                i
-            )
-        assert forall i in 0..self.text.len: is_measured(
-            self.font,
-            self.layout.x,
-            self.layout.styles,
-            self.text,
-            self.seen,
-            i
-        ) by an_edit_keeps_it_measured(
-            self.font,
-            old(self).layout.x,
-            self.layout.x,
-            old(self).layout.styles,
-            self.layout.styles,
-            old(self).text,
-            self.text,
-            old(self).seen,
-            self.seen,
-            i
-        )
-        assert all_live_on(old(self).layout, self.layout) by the_same_boxes_live_on(
-            old(self).layout,
-            self.layout
-        )
-    }
-
-    pub fn shift(mut self, s: usize, left: usize)
-        needs Alloc
-        requires s != 0 && self.layout.has(s) && left != s
-        requires left == 0 ||
-            self.layout.has(left) &&
-                self.layout.boxes.order.parent[left] == self.layout.boxes.order.parent[s]
-        ensures all_live_on(old(self).layout, self.layout)
-        ensures shifted(
-            self.layout.boxes.order,
-            old(self).layout.boxes.order,
-            old(self).layout.boxes.order.parent[s],
-            left,
-            s
-        )
-        ensures identical(self.text, old(self).text) &&
-            identical(self.layout.styles, old(self).layout.styles) &&
-            identical(self.layout.x, old(self).layout.x) &&
-            identical(self.layout.y, old(self).layout.y)
-        ensures forall i in 0..self.text.len: self.layout.has(i) == old(self).layout.has(i)
-    {
-        self.layout.shift(s, left)
-    }
-
-    pub fn remove(mut self, s: usize)
-        requires s != 0 && self.layout.has(s)
-        ensures identical(self.text, old(self).text) &&
-            identical(self.layout.styles, old(self).layout.styles) &&
-            identical(self.layout.boxes.tree, old(self).layout.boxes.tree)
-        ensures forall i in 0..self.text.len: self.layout.has(i) ==
-            (old(self).layout.has(i) && !is_inside(old(self).layout.boxes.order.parent, i, s))
-        ensures forall i in 0..self.text.len: self.layout.has(i) implies
-            is_untouched(old(self), self, i) &&
-                self.layout.boxes.order.parent[i] == old(self).layout.boxes.order.parent[i]
-        ensures forall i in 0..self.text.len: self.layout.boxes.order.count[i] ==
-            old(self).layout.boxes.order.count[i] -
-                if i == old(self).layout.boxes.order.parent[s] { 1 } else { 0 }
-        ensures forall i in 1..self.text.len: i != s implies
-            self.layout.boxes.order.index[i] ==
-                old(self).layout.boxes.order.index[i] - if self.layout.boxes.order.parent[i] ==
-                    old(self).layout.boxes.order.parent[s] &&
-                    old(self).layout.boxes.order.index[i] > old(self).layout.boxes.order.index[s]
-                {
-                    1
-                } else {
-                    0
-                }
-    {
-        self.layout.remove(s)
-        assert forall i in 0..self.text.len: is_there(self.layout.x, i) by every_place_is_there(
-            self.layout,
-            i
-        )
-        assert forall i in 0..self.text.len: keeps_its_words(
-            self.layout.x,
-            old(self).layout.styles,
-            self.layout.styles,
-            i
-        )
-        assert forall i in 0..self.text.len: is_measured(
-            self.font,
-            self.layout.x,
-            self.layout.styles,
-            self.text,
-            self.seen,
-            i
-        ) by an_edit_keeps_it_measured(
-            self.font,
-            old(self).layout.x,
-            self.layout.x,
-            old(self).layout.styles,
-            self.layout.styles,
-            old(self).text,
-            self.text,
-            old(self).seen,
-            self.seen,
-            i
-        )
-    }
-
-    pub fn copy(mut self, s: usize, p: usize, left: usize) -> Option<usize>
-        needs Alloc
-        requires s != 0 && self.layout.has(s) && self.layout.has(p)
-        requires left == 0 || self.layout.has(left) && self.layout.boxes.order.parent[left] == p
-        ensures match result {
-            None => identical(self.layout, old(self).layout) &&
-                identical(self.text, old(self).text) &&
-                self.layout.boxes.tree.owner.len == BLOCKS
-            Some(t) => all_live_on(old(self).layout, self.layout) &&
-                !old(self).layout.has(t) &&
-                self.layout.has(t) &&
-                came_in(self.layout.boxes.order, old(self).layout.boxes.order, p, left, t) &&
-                is_a_copy(old(self), self, s, t) &&
-                forall i in 0..old(self).text.len: old(self).layout.has(i) implies
-                    is_untouched(old(self), self, i)
-        }
-    {
-        let style = self.layout.style_of(s)
-        let has_text = self.layout.x.share.asks[s]
-        let text = self.text[s]
-        let t = self.add(p, left, style)?
-        ghost let first = self
-        assert identical(style, old(self).layout.styles[s]) &&
-            is_the_same_but_for_words(style, style)
-        assert is_a_copy_but_for_text(old(self), first, s, t)
-        assert forall i in 0..old(self).text.len: old(self).layout.has(i) implies
-            is_untouched(old(self), first, i)
-        if has_text {
-            self.write(t, text)
-            assert forall i in 0..first.text.len: i != t implies is_untouched(first, self, i)
-            assert old(self).text.len <= first.text.len && !old(self).layout.has(t)
-            assert identical(self.layout.boxes, first.layout.boxes)
-            assert is_the_same_but_for_words(self.layout.styles[t], first.layout.styles[t])
-            assert forall i in 0..old(self).text.len: old(self).layout.has(i) implies
-                is_untouched(old(self), self, i) by it_is_untouched_twice(
-                    old(self),
-                    first,
-                    self,
-                    t,
-                    i
-                )
-        }
-        assert is_a_copy(old(self), self, s, t)
-        assert all_live_on(old(self).layout, self.layout)
-        Some(t)
-    }
-
-    pub fn add(mut self, p: usize, left: usize, style: Style) -> Option<usize>
-        needs Alloc
-        requires self.layout.has(p) &&
-            (left == 0 || self.layout.has(left) && self.layout.boxes.order.parent[left] == p)
-        ensures match result {
-            None => identical(self.layout, old(self).layout) &&
-                identical(self.text, old(self).text) &&
-                self.layout.boxes.tree.owner.len == BLOCKS
-            Some(s) => all_live_on(old(self).layout, self.layout) &&
-                !old(self).layout.has(s) &&
-                self.layout.has(s) &&
-                !self.has_text(s) &&
-                self.layout.boxes.order.parent[s] == p &&
-                came_in(self.layout.boxes.order, old(self).layout.boxes.order, p, left, s) &&
-                identical(self.layout.styles[s], style) &&
-                (forall i in 0..self.layout.styles.len: i != s implies
-                    identical(self.layout.styles[i], old(self).layout.styles[i])) &&
-                forall i in 0..old(self).text.len: old(self).layout.has(i) implies
-                    self.layout.has(i) &&
-                        is_untouched(old(self), self, i) &&
-                        self.layout.boxes.order.parent[i] == old(self).layout.boxes.order.parent[i]
-        }
-    {
-        let Some(s) = self.layout.add(p, left, style) else {
-            assert identical(self.layout, old(self).layout)
-            return None
-        }
-        while self.text.len < self.layout.boxes.tree.first.len
-            invariant old(self).text.len <= self.text.len &&
-                self.text.len <= self.layout.boxes.tree.first.len &&
-                self.seen.len == self.text.len
-            invariant forall i in 0..old(self).text.len: self.text[i] == old(self).text[i] &&
-                self.seen[i] == old(self).seen[i]
-        {
-            self.text.push(0)
-            self.seen.push(-1)
-        }
-        assert forall i in 0..self.text.len: is_there(self.layout.x, i) by every_place_is_there(
-            self.layout,
-            i
-        )
-        assert !self.layout.x.share.asks[s]
-        assert keeps_its_words(self.layout.x, old(self).layout.styles, self.layout.styles, s)
-        assert forall i in 0..self.text.len: i != s implies
-            keeps_its_words(
-                self.layout.x,
-                old(self).layout.styles,
-                self.layout.styles,
-                i
-            ) by the_same_style_has_the_same_words(
-                self.layout.x,
-                old(self).layout.styles,
-                self.layout.styles,
-                i
-            )
-        assert forall i in 0..self.text.len: is_measured(
-            self.font,
-            self.layout.x,
-            self.layout.styles,
-            self.text,
-            self.seen,
-            i
-        ) by an_edit_keeps_it_measured(
-            self.font,
-            old(self).layout.x,
-            self.layout.x,
-            old(self).layout.styles,
-            self.layout.styles,
-            old(self).text,
-            self.text,
-            old(self).seen,
-            self.seen,
-            i
-        )
-        Some(s)
+        news
     }
 }
-
-fn main() {}

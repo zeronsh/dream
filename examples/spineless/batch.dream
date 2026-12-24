@@ -1,0 +1,544 @@
+use pool.{
+    nothing_but_zeros, FAR, REACH, is_fit, seen, the_same_bytes, write_wide, a_place_fits,
+    more_of_it, column_fits, columns_lie_apart, from, is_plan, stays, total, value, width
+}
+
+pub const SHAPE: usize = 0
+pub const NAME: usize = 1
+pub const LINK: usize = 2
+pub const DEEP: usize = 3
+pub const LOW: usize = 4
+pub const HIGH: usize = 5
+pub const ORDER: usize = 6
+pub const LONG: usize = 7
+pub const RANK: usize = 8
+pub const MOST: u32 = 0xffff_ffff
+pub const FULL: usize = 64
+
+@derive(Clone, Eq)
+pub struct Batch {
+    sum: i64
+    plan: [u8; 8]
+    owner: u32
+    count: u32
+    peak: u32
+    gap: i32
+    at: u32
+    low: u32
+    high: u32
+    shape: u32
+    name: u32
+    link: u32
+    long: u32
+    room: u8
+    row: bool
+    known: bool
+    bent: bool
+    ghost cell: [[i64; 64]; 9]
+}
+
+pub ghost fn is_room(room: usize) -> bool { room % 4 == 0 && 4 <= room && room <= FULL }
+
+pub ghost fn size(b: Batch) -> usize { total(b.plan) * b.room as usize }
+
+pub ghost fn is_live(b: Batch, j: usize) -> bool { j < 64 && b.cell[RANK][j] < b.count as i64 }
+
+pub ghost fn sealed(v: i64) -> i64 { if v == MOST as i64 { 0 } else { v + 1 } }
+
+pub ghost fn even(b: Batch, c: usize, j: usize) -> i64 {
+    if c == SHAPE {
+        b.shape as i64
+    } else if c == NAME {
+        b.name as i64 + j as i64
+    } else if c == LINK {
+        b.link as i64
+    } else if c == DEEP {
+        b.peak as i64
+    } else if c == LOW {
+        b.low as i64
+    } else if c == HIGH {
+        sealed(b.high as i64)
+    } else if c == LONG {
+        b.long as i64
+    } else {
+        j as i64
+    }
+}
+
+pub ghost fn kind(b: Batch, c: usize) -> usize
+    requires c < 8
+{
+    b.plan[c] as usize % 8
+}
+
+pub ghost fn start(b: Batch, c: usize) -> usize
+    requires c < 8
+{
+    b.at as usize + from(b.plan, b.room as usize, c)
+}
+
+pub ghost fn shown(b: Batch, cells: [u8], c: usize, j: usize) -> i64
+    requires c < 8
+{
+    shown_at(b.plan, b.room as usize, b.at as usize, cells, c, j)
+}
+
+pub ghost fn shown_at(plan: [u8; 8], room: usize, at: usize, cells: [u8], c: usize, j: usize) -> i64
+    requires c < 8
+{
+    seen(cells, at + from(plan, room, c), plan[c] as usize % 8, j)
+}
+
+pub ghost fn is_filled(c: usize) -> bool { c == DEEP || c == LOW || c == HIGH || c == LONG }
+
+@folded
+pub ghost fn is_in_order(b: Batch) -> bool { is_ordered(b) }
+
+pub ghost fn in_order(b: Batch)
+    requires is_in_order(b)
+    ensures is_ordered(b)
+{}
+
+pub ghost fn ordered(b: Batch)
+    requires is_ordered(b)
+    ensures is_in_order(b)
+{}
+
+pub ghost fn still_in_order(b: Batch, now: Batch)
+    requires is_in_order(b) &&
+        b.room <= now.room &&
+        now.room as usize <= 64 &&
+        (kind(now, ORDER) == 0 implies kind(b, ORDER) == 0)
+    requires now.cell[ORDER] == b.cell[ORDER] && now.cell[RANK] == b.cell[RANK]
+    ensures is_in_order(now)
+{}
+
+pub ghost fn is_ordered(b: Batch) -> bool {
+    (forall r in 0..64: 0 <= b.cell[ORDER][r] &&
+            b.cell[ORDER][r] < 64 &&
+            b.cell[RANK][b.cell[ORDER][r] as usize] == r as i64) &&
+        (forall j in 0..64: 0 <= b.cell[RANK][j] &&
+            b.cell[RANK][j] < 64 &&
+            b.cell[ORDER][b.cell[RANK][j] as usize] == j as i64) &&
+        (forall r in 0..64: if r < b.room as usize {
+            b.cell[ORDER][r] < b.room as i64
+        } else {
+            b.cell[ORDER][r] == r as i64
+        }) &&
+        (kind(b, ORDER) == 0 implies forall r in 0..64: b.cell[ORDER][r] == r as i64)
+}
+
+pub ghost fn is_shown(b: Batch, cells: [u8]) -> bool {
+    (forall c in 0..8, j in 0..64: c != ORDER && kind(b, c) == 0 && is_live(b, j) implies
+            b.cell[c][j] == even(b, c, j)) &&
+        forall c in 0..8, j in 0..64: kind(b, c) != 0 &&
+            j < b.room as usize &&
+            (c == ORDER || is_filled(c) || is_live(b, j)) implies
+            b.cell[c][j] == shown(b, cells, c, j)
+}
+
+pub ghost fn has_empty_holes(b: Batch) -> bool {
+    forall j in 0..64: !is_live(b, j) implies
+        b.cell[LONG][j] == 0 && b.cell[DEEP][j] == 0 && b.cell[LOW][j] == 0 && b.cell[HIGH][j] == 0
+}
+
+pub ghost fn is_in_range(b: Batch) -> bool {
+    (forall c in 0..8, j in 0..64: 0 <= b.cell[c][j] &&
+            (c != LONG implies b.cell[c][j] <= MOST as i64)) &&
+        forall j in 0..64: b.cell[LONG][j] < FAR
+}
+
+pub ghost fn is_batch(b: Batch, cells: [u8]) -> bool {
+    is_plan(b.plan) &&
+        is_room(b.room as usize) &&
+        kind(b, ORDER) <= 1 &&
+        b.at as usize + size(b) <= cells.len &&
+        b.name < 0x7fff_ff00 &&
+        if b.count as usize > FULL {
+            b.plan[7] == 0
+        } else {
+            b.count as usize <= b.room as usize &&
+                is_in_order(b) &&
+                is_shown(b, cells) &&
+                has_empty_holes(b) &&
+                is_in_range(b)
+        }
+}
+
+pub ghost fn it_stays_a_batch(b: Batch, a: [u8], cells: [u8])
+    requires is_batch(b, a) && a.len <= cells.len
+    requires forall x in b.at as usize..b.at as usize + size(b): a[x] == cells[x]
+    ensures is_batch(b, cells)
+{
+    if b.count as usize <= FULL {
+        assert forall c in 0..8, j in 0..64: kind(b, c) != 0 && j < b.room as usize implies
+            shown(b, a, c, j) == shown(b, cells, c, j) by it_shows_the_same(b, a, cells, c, j)
+    }
+}
+
+ghost fn it_shows_the_same(b: Batch, a: [u8], cells: [u8], c: usize, j: usize)
+    requires is_plan(b.plan) &&
+        b.at as usize + size(b) <= a.len &&
+        a.len <= cells.len &&
+        c < 8 &&
+        j < 64
+    requires forall x in b.at as usize..b.at as usize + size(b): a[x] == cells[x]
+    ensures j < b.room as usize implies shown(b, a, c, j) == shown(b, cells, c, j)
+{
+    assert from(b.plan, b.room as usize, c) + width(b.plan[c] as usize % 8) * b.room as usize <=
+        total(b.plan) * b.room as usize by column_fits(b.plan, b.room as usize, c)
+}
+
+pub ghost fn only_one_is_written(
+    plan: [u8; 8],
+    room: usize,
+    at: usize,
+    a: [u8],
+    b: [u8],
+    c: usize,
+    j: usize
+)
+    requires is_plan(plan) &&
+        is_room(room) &&
+        c < 8 &&
+        j < room &&
+        a.len == b.len &&
+        at + total(plan) * room <= a.len
+    requires forall x in 0..a.len: x < at + from(plan, room, c) + width(plan[c] as usize % 8) * j ||
+        x >=
+            at +
+                from(plan, room, c) +
+                width(plan[c] as usize % 8) * j +
+                width(plan[c] as usize % 8) implies a[x] == b[x]
+    ensures forall d in 0..8, i in 0..64: i < room && (d != c || i != j) implies
+        shown_at(plan, room, at, a, d, i) == shown_at(plan, room, at, b, d, i)
+{
+    assert forall d in 0..8, i in 0..64: i < room && (d != c || i != j) implies
+        shown_at(plan, room, at, a, d, i) ==
+            shown_at(plan, room, at, b, d, i) by another_is_the_same(
+                plan,
+                room,
+                at,
+                a,
+                b,
+                c,
+                j,
+                d,
+                i
+            )
+}
+
+ghost fn another_is_the_same(
+    plan: [u8; 8],
+    room: usize,
+    at: usize,
+    a: [u8],
+    b: [u8],
+    c: usize,
+    j: usize,
+    d: usize,
+    i: usize
+)
+    requires is_plan(plan) &&
+        is_room(room) &&
+        c < 8 &&
+        j < room &&
+        a.len == b.len &&
+        at + total(plan) * room <= a.len &&
+        d < 8 &&
+        i < 64
+    requires forall x in 0..a.len: x < at + from(plan, room, c) + width(plan[c] as usize % 8) * j ||
+        x >=
+            at +
+                from(plan, room, c) +
+                width(plan[c] as usize % 8) * j +
+                width(plan[c] as usize % 8) implies a[x] == b[x]
+    ensures i < room && (d != c || i != j) implies
+        shown_at(plan, room, at, a, d, i) == shown_at(plan, room, at, b, d, i)
+{
+    if i < room {
+        let (w, v) = (width(plan[c] as usize % 8), width(plan[d] as usize % 8))
+        assert from(plan, room, c) + w * j + w <= total(plan) * room by a_place_fits(
+            plan,
+            room,
+            c,
+            j
+        )
+        assert from(plan, room, d) + v * i + v <= total(plan) * room by a_place_fits(
+            plan,
+            room,
+            d,
+            i
+        )
+        if c < d {
+            assert from(plan, room, c) + w * room <= from(plan, room, d) by columns_lie_apart(
+                plan,
+                room,
+                c,
+                d
+            )
+            assert w * j + w <= w * room by more_of_it(w, j, room)
+        } else if d < c {
+            assert from(plan, room, d) + v * room <= from(plan, room, c) by columns_lie_apart(
+                plan,
+                room,
+                d,
+                c
+            )
+            assert v * i + v <= v * room by more_of_it(v, i, room)
+        } else if i < j {
+            assert v * i + v <= v * j by more_of_it(v, i, j)
+        } else if j < i {
+            assert w * j + w <= w * i by more_of_it(w, j, i)
+        }
+        let s = at + from(plan, room, d)
+        if d != c || i != j {
+            assert forall x in s + v * i..s + v * i + v: a[x] == b[x]
+            assert seen(a, s, plan[d] as usize % 8, i) ==
+                seen(b, s, plan[d] as usize % 8, i) by the_same_bytes(
+                    a,
+                    b,
+                    s,
+                    plan[d] as usize % 8,
+                    i
+                )
+        }
+    }
+}
+
+pub fn write_in(mut cells: [u8], at: usize, room: usize, plan: [u8; 8], c: usize, j: usize, v: i64)
+    requires is_plan(plan) &&
+        is_room(room) &&
+        c < 8 &&
+        j < room &&
+        at + total(plan) * room <= cells.len &&
+        cells.len < REACH
+    requires plan[c] % 8 != 0 && 0 <= v && is_fit(v, plan[c] as usize % 8)
+    ensures shown_at(plan, room, at, cells, c, j) == v
+    ensures forall d in 0..8, i in 0..64: i < room && (d != c || i != j) implies
+        shown_at(plan, room, at, cells, d, i) == shown_at(plan, room, at, old(cells), d, i)
+    ensures forall x in 0..cells.len: x < at || x >= at + total(plan) * room implies
+        cells[x] == old(cells)[x]
+{
+    let k = plan[c] as usize % 8
+    assert from(plan, room, c) + width(k) * j + width(k) <= total(plan) * room by a_place_fits(
+        plan,
+        room,
+        c,
+        j
+    )
+    let s = at + plan[c] as usize / 8 * room
+    ghost let before = cells
+    write_wide(mut cells, s, k, j, v)
+    assert forall d in 0..8, i in 0..64: i < room && (d != c || i != j) implies
+        shown_at(plan, room, at, before, d, i) ==
+            shown_at(plan, room, at, cells, d, i) by only_one_is_written(
+                plan,
+                room,
+                at,
+                before,
+                cells,
+                c,
+                j
+            )
+}
+
+ghost fn put_together(k: usize, before: usize, p: u8)
+    requires k < 8 && before < 32 && p as usize == k + 8 * before
+    ensures p as usize % 8 == k && p as usize / 8 == before
+{}
+
+pub fn planned(kinds: [u32; 8]) -> [u8; 8]
+    requires (forall c in 0..7: kinds[c] <= 3) && kinds[7] <= 4
+    ensures is_plan(result) && forall c in 0..8: result[c] as u32 % 8 == kinds[c]
+{
+    var plan = [0u8; 8]
+    var before = 0usize
+    for c in 0..8usize
+        invariant before <= 4 * c || c == 8
+        invariant forall d in 0..c: plan[d] as u32 % 8 == kinds[d]
+        invariant c == 0 implies before == 0
+        invariant 0 < c implies before == plan[c - 1] as usize / 8 + width(plan[c - 1] as usize % 8)
+        invariant forall d in 0..7: d + 1 < c implies
+            plan[d + 1] as usize / 8 == plan[d] as usize / 8 + width(plan[d] as usize % 8)
+        invariant 0 < c implies plan[0] < 8
+    {
+        let k = kinds[c] as usize
+        plan[c] = (k + 8 * before) as u8
+        assert plan[c] as usize % 8 == k && plan[c] as usize / 8 == before by put_together(
+            k,
+            before,
+            plan[c]
+        )
+        before += width(k)
+    }
+    plan
+}
+
+pub fn kinds_of(plan: [u8; 8]) -> [u32; 8]
+    ensures forall c in 0..8: result[c] == plan[c] as u32 % 8
+{
+    var out = [0u32; 8]
+    for c in 0..8usize
+        invariant forall d in 0..c: out[d] == plan[d] as u32 % 8
+    {
+        out[c] = plan[c] as u32 % 8
+    }
+    out
+}
+
+@inline
+pub fn size_of(plan: [u8; 8], room: usize) -> usize
+    requires room <= FULL
+    ensures result == total(plan) * room
+{
+    (plan[7] as usize / 8 + width(plan[7] as usize % 8)) * room
+}
+
+pub fn roomy(n: usize) -> usize
+    requires n <= FULL
+    ensures is_room(result) && n <= result
+{
+    if n <= 4 {
+        4
+    } else if n <= 8 {
+        8
+    } else if n <= 12 {
+        12
+    } else if n <= 16 {
+        16
+    } else if n <= 24 {
+        24
+    } else if n <= 32 {
+        32
+    } else if n <= 48 {
+        48
+    } else {
+        64
+    }
+}
+
+pub ghost fn nothing_is_shown(
+    plan: [u8; 8],
+    room: usize,
+    at: usize,
+    cells: [u8],
+    c: usize,
+    j: usize
+)
+    requires is_plan(plan) &&
+        is_room(room) &&
+        c < 8 &&
+        j < 64 &&
+        at + total(plan) * room <= cells.len
+    requires forall x in at..at + total(plan) * room: cells[x] == 0
+    ensures j < room implies shown_at(plan, room, at, cells, c, j) == 0
+{
+    if j < room {
+        assert from(plan, room, c) +
+            width(plan[c] as usize % 8) * j +
+            width(plan[c] as usize % 8) <= total(plan) * room by a_place_fits(plan, room, c, j)
+        assert seen(cells, at + from(plan, room, c), plan[c] as usize % 8, j) ==
+            0 by nothing_but_zeros(cells, at + from(plan, room, c), plan[c] as usize % 8, j)
+    }
+}
+
+pub ghost fn it_is_small(plan: [u8; 8], room: usize)
+    requires is_plan(plan) && is_room(room) && plan[ORDER] % 8 <= 1
+    ensures total(plan) * room % 4 == 0 && total(plan) * room < 2400
+{
+    assert plan[1] as usize / 8 <= 4
+    assert plan[2] as usize / 8 <= 8
+    assert plan[3] as usize / 8 <= 12
+    assert plan[4] as usize / 8 <= 16
+    assert plan[5] as usize / 8 <= 20
+    assert plan[6] as usize / 8 <= 24
+    assert plan[7] as usize / 8 <= 25
+    let all = total(plan) * (room / 4)
+    assert total(plan) * room == 4 * all by four(total(plan), room, room / 4)
+    assert total(plan) * room % 4 == 0 by no_rest(total(plan) * room, all)
+    assert total(plan) * room <= 33 * room by grows(total(plan), 33, room)
+}
+
+ghost fn no_rest(x: usize, q: usize)
+    requires x == 4 * q
+    ensures x % 4 == 0
+{
+    assert x / 4 == q
+}
+
+ghost fn four(a: usize, room: usize, r: usize)
+    requires room == 4 * r
+    ensures a * room == 4 * (a * r)
+{}
+
+ghost fn grows(a: usize, b: usize, room: usize)
+    requires a <= b
+    ensures a * room <= b * room
+{}
+
+pub ghost fn a_column_is_written(
+    plan: [u8; 8],
+    room: usize,
+    at: usize,
+    a: [u8],
+    b: [u8],
+    c: usize,
+    d: usize,
+    i: usize
+)
+    requires is_plan(plan) &&
+        is_room(room) &&
+        c < 8 &&
+        a.len == b.len &&
+        at + total(plan) * room <= a.len &&
+        d < 8 &&
+        i < 64
+    requires forall x in 0..a.len: x < at + from(plan, room, c) ||
+        x >= at + from(plan, room, c) + width(plan[c] as usize % 8) * room implies a[x] == b[x]
+    ensures i < room && d != c implies
+        shown_at(plan, room, at, a, d, i) == shown_at(plan, room, at, b, d, i)
+{
+    if i < room && d != c {
+        let (w, v) = (width(plan[c] as usize % 8), width(plan[d] as usize % 8))
+        assert from(plan, room, d) + v * i + v <= total(plan) * room by a_place_fits(
+            plan,
+            room,
+            d,
+            i
+        )
+        assert v * i + v <= v * room by more_of_it(v, i, room)
+        if c < d {
+            assert from(plan, room, c) + w * room <= from(plan, room, d) by columns_lie_apart(
+                plan,
+                room,
+                c,
+                d
+            )
+        } else {
+            assert from(plan, room, d) + v * room <= from(plan, room, c) by columns_lie_apart(
+                plan,
+                room,
+                d,
+                c
+            )
+        }
+        let s = at + from(plan, room, d)
+        assert forall x in s + v * i..s + v * i + v: a[x] == b[x]
+        assert seen(a, s, plan[d] as usize % 8, i) ==
+            seen(b, s, plan[d] as usize % 8, i) by the_same_bytes(a, b, s, plan[d] as usize % 8, i)
+    }
+}
+
+pub ghost fn it_is_no_more_than(cells: [u8], s: usize, k: usize, j: usize)
+    requires k <= 3
+    ensures 0 <= seen(cells, s, k, j) && seen(cells, s, k, j) <= MOST as i64
+{}
+
+pub ghost fn what_is_shown_is_small(b: Batch, a: [u8], d: usize, j: usize)
+    requires d < 8 && kind(b, d) <= 3 && is_plan(b.plan) && b.at as usize + size(b) <= a.len
+    ensures 0 <= shown(b, a, d, j) && shown(b, a, d, j) <= MOST as i64
+{
+    column_fits(b.plan, b.room as usize, d)
+    it_is_no_more_than(a, b.at as usize + from(b.plan, b.room as usize, d), kind(b, d), j)
+}

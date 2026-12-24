@@ -1,0 +1,127 @@
+pub const LIMIT: i64 = 0x3fff_ffff
+pub const WIDEST: i64 = LIMIT / 2
+pub const PULL: i32 = 1000
+pub const WHOLE: i32 = 10_000
+pub const SHARE: i32 = 10 * WHOLE
+
+@derive(Eq, Hash, Debug)
+pub enum Kids { Row, Column }
+
+@derive(Eq, Hash, Debug)
+pub enum Place { Start, Center, End }
+
+@derive(Eq, Hash, Debug)
+pub struct Span {
+    least: i32
+    most: i32
+    pull: i32
+
+    invariant 0 <= least && least <= most && most as i64 <= LIMIT && -SHARE <= pull && pull <= PULL
+}
+
+@derive(Eq, Hash, Debug)
+pub struct Look {
+    width: Span
+    height: Span
+    margin: i32
+    padding: i32
+    gap: i32
+    kids: Kids
+    along: Place
+    across: Place
+
+    invariant width.most as i64 <= WIDEST && height.most as i64 <= WIDEST
+    invariant 0 <= margin &&
+        margin as i64 <= WIDEST / 2 &&
+        0 <= padding &&
+        padding as i64 <= WIDEST / 2 &&
+        0 <= gap &&
+        gap as i64 <= LIMIT
+}
+
+@derive(Eq, Hash, Debug)
+pub enum Holds { Nothing, Words, List }
+
+@derive(Eq, Hash, Debug)
+pub struct Part { look: Look, up: u32, end: u32, holds: Holds }
+
+pub const ANY: Span = Span { least: 0, most: WIDEST as i32, pull: 0 }
+pub const FILL: Span = Span { least: 0, most: WIDEST as i32, pull: 1 }
+
+pub fn fixed(size: i32) -> Span
+    requires 0 <= size && size as i64 <= WIDEST
+{
+    Span { least: size, most: size, pull: 0 }
+}
+
+pub fn portion(share: i32) -> Span
+    requires 0 < share && share <= SHARE
+{
+    Span { least: 0, most: WIDEST as i32, pull: -share }
+}
+
+@inline
+pub fn shared(inner: i64, s: Span) -> i64
+    ensures s.least as i64 <= result && result <= s.most as i64
+{
+    within(s.least as i64, s.most as i64, a_share(inner, s.pull))
+}
+
+pub fn a_share(inner: i64, pull: i32) -> i64
+    requires -SHARE <= pull && pull <= PULL
+{
+    max(0, min(inner, LIMIT)) * -pull as i64 / WHOLE as i64
+}
+
+pub ghost fn shared_is_between(v: i64, inner: i64, s: Span)
+    requires s.pull < 0 implies v == shared(inner, s)
+    ensures s.pull < 0 implies s.least as i64 <= v && v <= s.most as i64
+{
+    if s.pull < 0 { assert v == shared(inner, s) }
+}
+
+@inline
+pub fn within(least: i64, most: i64, v: i64) -> i64 { max(least, min(v, most)) }
+
+@inline
+pub fn span(l: Look, wide: bool) -> Span {
+    let own = if wide { l.width } else { l.height }
+    Span { least: own.least + 2 * l.margin, most: own.most + 2 * l.margin, pull: own.pull }
+}
+
+@inline
+pub fn is_line(l: Look, wide: bool) -> bool { (l.kids == Row) == wide }
+
+@inline
+pub fn frame(l: Look) -> i64
+    ensures 0 <= result && result <= 2 * WIDEST
+{
+    2 * (l.margin as i64 + l.padding as i64)
+}
+
+@inline
+pub fn shift(place: Place, spare: i64) -> i64
+    ensures (0 <= spare implies 0 <= result && result <= spare) &&
+        (spare < 0 implies spare <= result && result <= 0)
+{
+    match place {
+        Start => 0
+        Center => spare >> 1
+        End => spare
+    }
+}
+
+@inline
+pub fn pulled(size: i64, s: Span, level: i64) -> i64
+    requires 0 <= size && size <= LIMIT && -LIMIT <= level && level <= LIMIT + 1
+    ensures s.least as i64 <= result && result <= s.most as i64
+{
+    within(s.least as i64, s.most as i64, size + max(0, s.pull as i64) * level)
+}
+
+pub ghost fn less_is_less(size: i64, s: Span, a: i64, b: i64)
+    requires 0 <= size && size <= LIMIT && -LIMIT <= a && a <= b && b <= LIMIT + 1
+    ensures pulled(size, s, a) <= pulled(size, s, b)
+{
+    assert max(0, s.pull as i64) * a <= max(0, s.pull as i64) * b
+}

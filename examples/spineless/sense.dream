@@ -1,0 +1,2212 @@
+use ends.{MOST_KIDS, MOST_LISTS}
+use batch.{
+    Batch, FULL, LINK, MOST, NAME, ORDER, RANK, SHAPE, in_order, is_in_order, is_live, is_ordered
+}
+use change.{is_seat, told}
+use insert.{Entry, entered, is_one_more, it_is_all_in}
+use remove.{is_one_less, it_is_out}
+use store.{BATCHES, Store}
+
+pub const IDS: usize = MOST_LISTS
+pub const LONGEST: usize = MOST_KIDS
+pub const ADDED: u64 = MOST_KIDS as u64 / 2
+
+pub struct Sense {
+    list: [i64; 0x01ff_0000]
+    base: [i64; 0x01ff_0000]
+    size: [i64; 0x01ff_0000]
+    kid: [[i64; MOST_KIDS]; MOST_LISTS]
+    holder: [i64; MOST_LISTS]
+}
+
+pub ghost fn turn_of(b: Batch, r: usize) -> usize
+    requires r < 64
+{
+    if 0 <= b.cell[ORDER][r] && b.cell[ORDER][r] < 64 { b.cell[ORDER][r] as usize } else { 0 }
+}
+
+pub ghost fn nth(b: Batch, c: usize, r: usize) -> i64
+    requires r < 64 && c < 8
+{
+    b.cell[c][turn_of(b, r)]
+}
+
+ghost fn it_took_a_turn(b: Batch, now: Batch, r: usize, j: usize, q: usize)
+    requires is_in_order(b) &&
+        b.count < 64 &&
+        r <= b.count as usize &&
+        j < 64 &&
+        is_one_more(b, now, r, j) &&
+        q <= b.count as usize
+    ensures turn_of(now, q) ==
+        if q < r { turn_of(b, q) } else if q == r { j } else { turn_of(b, q - 1) }
+    ensures (turn_of(now, q) == j) == (q == r)
+{
+    assert is_ordered(b) by in_order(b)
+    assert b.cell[ORDER][b.cell[RANK][j] as usize] == j as i64
+    let p = if q > r { q - 1 } else { q }
+    assert b.cell[RANK][b.cell[ORDER][p] as usize] == p as i64
+}
+
+pub ghost fn one_came(b: Batch, now: Batch, e: Entry, r: usize, j: usize, c: usize, q: usize)
+    requires is_in_order(b) &&
+        b.count < 64 &&
+        r <= b.count as usize &&
+        j < 64 &&
+        it_is_all_in(b, now, e, r, j) &&
+        c < 8 &&
+        c != ORDER &&
+        q <= b.count as usize
+    ensures nth(now, c, q) ==
+        if q < r { nth(b, c, q) } else if q == r { entered(e, c) } else { nth(b, c, q - 1) }
+    ensures turn_of(now, q) ==
+        if q < r { turn_of(b, q) } else if q == r { j } else { turn_of(b, q - 1) }
+{
+    assert turn_of(now, q) ==
+        (if q < r { turn_of(b, q) } else if q == r { j } else { turn_of(b, q - 1) }) &&
+        (turn_of(now, q) == j) == (q == r) by it_took_a_turn(b, now, r, j, q)
+    let i = turn_of(now, q)
+    assert i != j implies now.cell[c][i] == b.cell[c][i]
+}
+
+ghost fn it_left_its_turn(b: Batch, now: Batch, r: usize, j: usize, q: usize)
+    requires is_in_order(b) &&
+        b.count <= 64 &&
+        r < b.count as usize &&
+        j < 64 &&
+        is_one_less(b, now, r, j) &&
+        q < b.count as usize
+    ensures q as i64 != b.count as i64 - 1 implies
+        turn_of(now, q) == (if q < r { turn_of(b, q) } else { turn_of(b, q + 1) }) &&
+            turn_of(now, q) != j
+    ensures turn_of(b, r) == j
+{
+    assert is_ordered(b) by in_order(b)
+    assert b.cell[ORDER][b.cell[RANK][j] as usize] == j as i64
+    let p = if q < r { q } else if q + 1 < 64 { q + 1 } else { q }
+    assert b.cell[RANK][b.cell[ORDER][p] as usize] == p as i64
+}
+
+pub ghost fn one_went(b: Batch, now: Batch, r: usize, j: usize, c: usize, q: usize)
+    requires is_in_order(b) &&
+        b.count <= 64 &&
+        r < b.count as usize &&
+        j < 64 &&
+        it_is_out(b, now, r, j) &&
+        c < 8 &&
+        c != ORDER &&
+        q < b.count as usize
+    ensures q as i64 != b.count as i64 - 1 implies
+        nth(now, c, q) == if q < r { nth(b, c, q) } else { nth(b, c, q + 1) }
+    ensures q as i64 != b.count as i64 - 1 implies
+        turn_of(now, q) == if q < r { turn_of(b, q) } else { turn_of(b, q + 1) }
+    ensures turn_of(b, r) == j
+{
+    assert (q as i64 != b.count as i64 - 1 implies
+            turn_of(now, q) == (if q < r { turn_of(b, q) } else { turn_of(b, q + 1) }) &&
+                turn_of(now, q) != j) && turn_of(b, r) == j by it_left_its_turn(b, now, r, j, q)
+    let i = turn_of(now, q)
+    assert i != j implies now.cell[c][i] == b.cell[c][i]
+}
+
+@derive(Eq, Clone)
+pub struct Gap { m: i64, r: i64, k: i64 }
+
+pub ghost fn no_gap() -> Gap { Gap { m: -1, r: 0, k: 0 } }
+
+pub ghost fn missing(g: Gap, m: usize, r: i64) -> i64 {
+    if g.m == m as i64 && g.r == r { g.k } else { 0 }
+}
+
+@folded
+pub ghost fn is_placed(store: Store, open: [bool], s: Sense, g: Gap, m: usize, r: usize) -> bool
+    requires m < store.batches.len && m < BATCHES && r < 64
+{
+    let b = store.batches[m]
+    let l = nth(b, LINK, r)
+    let here = 0 <= l && l < BATCHES as i64
+    if nth(b, SHAPE, r) == 0 {
+        here &&
+            s.list[l as usize] == s.list[m] &&
+            s.base[l as usize] ==
+                (if r == 0 { s.base[m] } else { end_of(s, nth(b, LINK, r - 1)) }) +
+                    missing(g, m, r as i64) &&
+            (r as i64 == b.count as i64 - 1 implies
+                end_of(s, l) + missing(g, m, b.count as i64) == s.base[m] + s.size[m])
+    } else {
+        s.size[m] == b.count as i64 &&
+            s.kid[s.list[m] as usize % MOST_LISTS][(s.base[m] as usize + r) % MOST_KIDS] ==
+                nth(b, NAME, r) &&
+            (nth(b, SHAPE, r) > 0 &&
+                    nth(b, SHAPE, r) < open.len as i64 &&
+                    open[nth(b, SHAPE, r) as usize] &&
+                    l != 0 implies
+                here &&
+                    s.list[l as usize] >= 0 &&
+                    s.base[l as usize] == 0 &&
+                    s.holder[s.list[l as usize] as usize % MOST_LISTS] == nth(b, NAME, r))
+    }
+}
+
+pub ghost fn end_of(s: Sense, l: i64) -> i64 {
+    if 0 <= l && l < BATCHES as i64 { s.base[l as usize] + s.size[l as usize] } else { 0 }
+}
+
+@folded
+pub ghost fn is_placed_run(b: Batch, s: Sense, m: usize) -> bool
+    requires m < BATCHES
+{
+    s.size[m] == b.count as i64 &&
+        forall i in 0..MOST_KIDS: s.base[m] <= i as i64 && i as i64 < s.base[m] + s.size[m] implies
+            s.kid[s.list[m] as usize % MOST_LISTS][i] == b.name as i64 + i as i64 - s.base[m]
+}
+
+pub ghost fn is_in_bounds(s: Sense, added: i64, clock: i64, z: usize) -> bool
+    requires z < BATCHES
+{
+    -1 <= s.list[z] &&
+        s.list[z] <= clock &&
+        0 <= s.base[z] &&
+        0 <= s.size[z] &&
+        s.base[z] + s.size[z] <= added
+}
+
+pub ghost fn is_shifted_in(
+    a: Sense,
+    b: Sense,
+    id: usize,
+    by: i64,
+    at: i64,
+    k: i64,
+    first: i64
+) -> bool
+    requires id < IDS && 0 <= at && 0 <= k && k < 0x1000_0000
+{
+    b.list == a.list &&
+        b.holder == a.holder &&
+        (forall z in 0..0x01ff_0000: b.base[z] ==
+                a.base[z] + (if a.list[z] == id as i64 && a.base[z] > by { k } else { 0 }) &&
+            b.size[z] ==
+                a.size[z] +
+                    (if a.list[z] == id as i64 && a.base[z] <= by && by < a.base[z] + a.size[z] {
+                        k
+                    } else {
+                        0
+                    })) &&
+        (forall d in 0..MOST_LISTS: d != id implies b.kid[d] == a.kid[d]) &&
+        forall i in 0..MOST_KIDS: b.kid[id][i] == if (i as i64) < at {
+            a.kid[id][i]
+        } else if (i as i64) < at + k {
+            first + i as i64 - at
+        } else {
+            a.kid[id][i - k as usize]
+        }
+}
+
+ghost fn it_is_still_in_bounds(
+    a: Sense,
+    b: Sense,
+    id: usize,
+    by: i64,
+    at: i64,
+    k: i64,
+    first: i64,
+    most: i64,
+    clock: i64,
+    z: usize
+)
+    requires 0 <= most &&
+        most <= ADDED as i64 &&
+        id < IDS &&
+        0 <= at &&
+        0 <= k &&
+        k < 0x1000_0000 &&
+        z < BATCHES &&
+        is_shifted_in(a, b, id, by, at, k, first) &&
+        is_in_bounds(a, most, clock, z)
+    ensures is_in_bounds(b, most + k, clock, z)
+{}
+
+pub struct Count {
+    added: u64
+    ghost clock: i64
+    ghost s: Sense
+    ghost id: usize
+    ghost by: i64
+    ghost at: i64
+    ghost first: i64
+
+    invariant added <= ADDED &&
+        0 <= clock &&
+        clock < IDS as i64 &&
+        forall z in 0..0x01ff_0000: is_in_bounds(s, added as i64, clock, z)
+}
+
+pub ghost fn is_put(s: Sense, t: Sense, w: usize, id: i64, base: i64, size: i64) -> bool
+    requires w < BATCHES
+{
+    t.kid == s.kid &&
+        t.holder == s.holder &&
+        t.list[w] == id &&
+        t.base[w] == base &&
+        t.size[w] == size &&
+        forall x in 0..0x01ff_0000: x != w implies
+            t.list[x] == s.list[x] && t.base[x] == s.base[x] && t.size[x] == s.size[x]
+}
+
+ghost fn one_is_put(
+    s: Sense,
+    t: Sense,
+    n: usize,
+    id: i64,
+    base: i64,
+    size: i64,
+    most: i64,
+    clock: i64,
+    z: usize
+)
+    requires n < BATCHES &&
+        z < BATCHES &&
+        is_put(s, t, n, id, base, size) &&
+        0 <= base &&
+        0 <= size &&
+        base + size <= most &&
+        is_in_bounds(s, most, clock, z) &&
+        -1 <= id &&
+        id <= clock
+    ensures is_in_bounds(t, most, clock, z)
+{}
+
+impl Count {
+    @inline
+    pub fn place(mut self)
+        requires 0 <= self.id &&
+            self.id < BATCHES &&
+            0 <= self.at &&
+            0 <= self.by &&
+            self.at + self.by <= self.added as i64 &&
+            -1 <= self.first &&
+            self.first <= self.clock
+        ensures is_put(old(self).s, self.s, self.id, self.first, self.at, self.by) &&
+            self.id == old(self).id &&
+            self.at == old(self).at &&
+            self.by == old(self).by &&
+            self.first == old(self).first &&
+            self.added == old(self).added &&
+            self.clock == old(self).clock
+    {
+        ghost let a = self.s
+        ghost let n = self.id
+        ghost let most = self.added as i64
+        ghost let clock = self.clock
+        assert forall z in 0..0x01ff_0000: is_in_bounds(a, most, clock, z)
+        ghost self.s.list[n] = self.first
+        ghost self.s.base[n] = self.at
+        ghost self.s.size[n] = self.by
+        assert forall z in 0..0x01ff_0000: is_in_bounds(
+            self.s,
+            self.added as i64,
+            self.clock,
+            z
+        ) by one_is_put(
+            a,
+            self.s,
+            n,
+            self.first,
+            self.at,
+            self.by,
+            self.added as i64,
+            self.clock,
+            z
+        )
+    }
+
+    @inline
+    pub fn resize(mut self)
+        requires 0 <= self.id &&
+            self.id < BATCHES &&
+            0 <= self.at &&
+            0 <= self.by &&
+            self.at + self.by <= self.added as i64
+        ensures is_resized(old(self).s, self.s, self.id, self.at, self.by) &&
+            self.id == old(self).id &&
+            self.at == old(self).at &&
+            self.by == old(self).by &&
+            self.added == old(self).added &&
+            self.clock == old(self).clock
+    {
+        ghost let a = self.s
+        ghost let n = self.id
+        ghost let most = self.added as i64
+        ghost let clock = self.clock
+        assert forall z in 0..0x01ff_0000: is_in_bounds(a, most, clock, z)
+        ghost self.s.base[n] = self.at
+        ghost self.s.size[n] = self.by
+        assert forall z in 0..0x01ff_0000: is_in_bounds(
+            self.s,
+            self.added as i64,
+            self.clock,
+            z
+        ) by one_is_resized(a, self.s, n, self.at, self.by, self.added as i64, self.clock, z)
+    }
+
+    @inline
+    pub fn shift_in(mut self, k: usize)
+        requires 1 <= k &&
+            k <= 0x0800_0000 &&
+            0 <= self.id &&
+            self.id < IDS &&
+            0 <= self.at &&
+            self.at <= ADDED as i64 &&
+            0 <= self.by &&
+            self.by <= ADDED as i64 &&
+            0 <= self.first &&
+            self.first < 0x7fff_fff0 &&
+            self.added as usize + k <= ADDED as usize
+        ensures is_shifted_in(old(self).s, self.s, self.id, self.by, self.at, k as i64, self.first)
+        ensures self.added as usize == old(self).added as usize + k &&
+            self.clock == old(self).clock &&
+            self.id == old(self).id &&
+            self.by == old(self).by &&
+            self.at == old(self).at &&
+            self.first == old(self).first
+    {
+        ghost let a = self.s
+        ghost let id = self.id
+        ghost let by = self.by
+        ghost let at = self.at
+        ghost let first = self.first
+        ghost let most = self.added as i64
+        ghost let clock = self.clock
+        ghost var s = self.s
+        assert forall z in 0..0x01ff_0000: is_in_bounds(a, most, clock, z)
+        for z in 0..0x01ff_0000usize
+            invariant s.list == a.list && s.holder == a.holder && s.kid == a.kid
+            invariant forall y in 0..0x01ff_0000: s.base[y] ==
+                a.base[y] +
+                    (if y < z && a.list[y] == id as i64 && a.base[y] > by { k as i64 } else { 0 })
+            invariant forall y in 0..0x01ff_0000: s.size[y] ==
+                a.size[y] +
+                    (if y < z &&
+                        a.list[y] == id as i64 &&
+                        a.base[y] <= by &&
+                        by < a.base[y] + a.size[y]
+                    {
+                        k as i64
+                    } else {
+                        0
+                    })
+        {
+            assert is_in_bounds(a, most, clock, z)
+            ghost s.base[z] =
+                a.base[z] + if a.list[z] == id as i64 && a.base[z] > by { k as i64 } else { 0 }
+            ghost s.size[z] = a.size[z] + if a.list[z] == id as i64 &&
+                a.base[z] <= by &&
+                by < a.base[z] + a.size[z]
+            {
+                k as i64
+            } else {
+                0
+            }
+        }
+        for i in 0..MOST_KIDS
+            invariant s.list == a.list && s.holder == a.holder
+            invariant forall y in 0..0x01ff_0000: s.base[y] ==
+                a.base[y] + (if a.list[y] == id as i64 && a.base[y] > by { k as i64 } else { 0 }) &&
+                s.size[y] ==
+                    a.size[y] +
+                        (if a.list[y] == id as i64 &&
+                            a.base[y] <= by &&
+                            by < a.base[y] + a.size[y]
+                        {
+                            k as i64
+                        } else {
+                            0
+                        })
+            invariant forall d in 0..MOST_LISTS: d != id implies s.kid[d] == a.kid[d]
+            invariant forall j in 0..MOST_KIDS: s.kid[id][j] == if (j as i64) < at || j >= i {
+                a.kid[id][j]
+            } else if (j as i64) < at + k as i64 {
+                first + j as i64 - at
+            } else {
+                a.kid[id][j - k]
+            }
+        {
+            ghost s.kid[id][i] = if (i as i64) < at {
+                a.kid[id][i]
+            } else if (i as i64) < at + k as i64 {
+                first + i as i64 - at
+            } else {
+                a.kid[id][i - k]
+            }
+        }
+        self.added += k as u64
+        ghost self.s = s
+        assert is_shifted_in(a, s, id, by, at, k as i64, first)
+        assert forall z in 0..0x01ff_0000: is_in_bounds(
+            s,
+            self.added as i64,
+            clock,
+            z
+        ) by it_is_still_in_bounds(a, s, id, by, at, k as i64, first, most, clock, z)
+    }
+}
+
+pub ghost fn holds(store: Store, open: [bool], s: Sense, g: Gap, m: usize, r: usize) -> bool
+    requires m < store.batches.len && m < BATCHES && r < 64
+{
+    s.list[m] >= 0 &&
+        store.batches[m].count as usize <= FULL &&
+        r < store.batches[m].count as usize implies is_placed(store, open, s, g, m, r)
+}
+
+pub ghost fn holds_run(store: Store, s: Sense, m: usize) -> bool
+    requires m < store.batches.len && m < BATCHES
+{
+    s.list[m] >= 0 && store.batches[m].count as usize > FULL implies
+        is_placed_run(store.batches[m], s, m)
+}
+
+@folded
+pub ghost fn is_sensible(s: Sense) -> bool {
+    forall z in 0..0x01ff_0000: s.list[z] < IDS as i64 &&
+        0 <= s.base[z] &&
+        0 <= s.size[z] &&
+        s.base[z] + s.size[z] <= ADDED as i64
+}
+
+ghost fn an_end_shifts(s: Sense, t: Sense, id: usize, by: i64, at: i64, k: i64, first: i64, l: i64)
+    requires id < IDS &&
+        0 <= at &&
+        0 <= k &&
+        k < 0x1000_0000 &&
+        is_shifted_in(s, t, id, by, at, k, first) &&
+        0 <= l &&
+        l < BATCHES as i64 &&
+        0 <= s.size[l as usize]
+    ensures end_of(t, l) ==
+        end_of(s, l) + if s.list[l as usize] == id as i64 && by < end_of(s, l) { k } else { 0 }
+{}
+
+pub ghost fn a_group_shifts(
+    a: Store,
+    b: Store,
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    id: usize,
+    by: i64,
+    at: i64,
+    k: i64,
+    first: i64,
+    m: usize,
+    q: usize
+)
+    requires id < IDS &&
+        0 <= at &&
+        0 <= k &&
+        k < 0x1000_0000 &&
+        is_shifted_in(s, t, id, by, at, k, first) &&
+        m < a.batches.len &&
+        a.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        q < 64 &&
+        identical(a.batches[m], b.batches[m])
+    requires nth(a.batches[m], SHAPE, q) == 0 &&
+        is_placed(a, open, s, no_gap(), m, q) &&
+        (q > 0 implies
+            nth(a.batches[m], SHAPE, q - 1) == 0 && is_placed(a, open, s, no_gap(), m, q - 1))
+    requires is_sensible(s)
+    ensures is_placed(b, open, t, no_gap(), m, q)
+{
+    let l = nth(a.batches[m], LINK, q)
+    let o = if q > 0 { nth(a.batches[m], LINK, q - 1) } else { 0 }
+    assert t.base[m] == s.base[m] + if s.list[m] == id as i64 && s.base[m] > by { k } else { 0 }
+    assert t.base[m] + t.size[m] ==
+        s.base[m] +
+            s.size[m] +
+            if s.list[m] == id as i64 && s.base[m] + s.size[m] > by { k } else { 0 }
+    an_end_shifts(s, t, id, by, at, k, first, l)
+    if q > 0 { an_end_shifts(s, t, id, by, at, k, first, o) }
+    assert t.base[l as usize] ==
+        s.base[l as usize] +
+            if s.list[l as usize] == id as i64 && s.base[l as usize] > by { k } else { 0 }
+}
+
+pub ghost fn a_leaf_shifts(
+    a: Store,
+    b: Store,
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    id: usize,
+    by: i64,
+    at: i64,
+    k: i64,
+    first: i64,
+    m: usize,
+    q: usize
+)
+    requires id < IDS &&
+        0 <= at &&
+        at <= ADDED as i64 &&
+        0 <= k &&
+        k < 0x1000_0000 &&
+        is_shifted_in(s, t, id, by, at, k, first) &&
+        m < a.batches.len &&
+        a.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        q < 64 &&
+        identical(a.batches[m], b.batches[m])
+    requires (at == by || at == by + 1) &&
+        0 <= s.list[m] &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m] &&
+        0 <= s.size[m] &&
+        s.base[m] + s.size[m] <= ADDED as i64
+    requires nth(a.batches[m], SHAPE, q) != 0 &&
+        is_placed(a, open, s, no_gap(), m, q) &&
+        q < a.batches[m].count as usize &&
+        (s.list[m] != id as i64 || by < s.base[m] || s.base[m] + s.size[m] <= by)
+    requires 0 <= by
+    ensures is_placed(b, open, t, no_gap(), m, q)
+{
+    let i = s.base[m] as usize + q
+    let l = nth(a.batches[m], LINK, q)
+    assert t.size[m] == s.size[m]
+    if s.list[m] == id as i64 {
+        if by < s.base[m] {
+            assert t.kid[id][i + k as usize] == s.kid[id][i]
+        } else {
+            assert t.kid[id][i] == s.kid[id][i]
+        }
+    } else {
+        assert t.kid[s.list[m] as usize] == s.kid[s.list[m] as usize]
+    }
+    if 0 <= l && l < BATCHES as i64 && s.base[l as usize] == 0 { assert t.base[l as usize] == 0 }
+}
+
+pub ghost fn a_run_shifts(
+    b: Batch,
+    s: Sense,
+    t: Sense,
+    m: usize,
+    id: usize,
+    by: i64,
+    at: i64,
+    k: i64,
+    first: i64
+)
+    requires m < BATCHES &&
+        id < IDS &&
+        0 <= by &&
+        at <= ADDED as i64 &&
+        (at == by || at == by + 1) &&
+        0 <= k &&
+        k < 0x1000_0000 &&
+        is_shifted_in(s, t, id, by, at, k, first) &&
+        is_placed_run(b, s, m)
+    requires 0 <= s.list[m] &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m] &&
+        s.base[m] + s.size[m] <= ADDED as i64 &&
+        (s.list[m] != id as i64 || by < s.base[m] || s.base[m] + s.size[m] <= by)
+    ensures is_placed_run(b, t, m)
+{
+    assert t.size[m] == s.size[m]
+    if s.list[m] != id as i64 { assert t.kid[s.list[m] as usize] == s.kid[s.list[m] as usize] }
+}
+
+pub ghost fn a_leaf_is_full(store: Store, open: [bool], s: Sense, g: Gap, m: usize, r: usize)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        r < 64 &&
+        0 <= s.list[m] &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m] &&
+        s.base[m] + 64 <= LONGEST as i64 &&
+        is_placed(store, open, s, g, m, r) &&
+        nth(store.batches[m], SHAPE, r) != 0
+    ensures s.size[m] == store.batches[m].count as i64 &&
+        s.kid[s.list[m] as usize][s.base[m] as usize + r] == nth(store.batches[m], NAME, r)
+{}
+
+pub ghost fn a_run_is_full(b: Batch, s: Sense, m: usize, i: usize)
+    requires m < BATCHES &&
+        0 <= s.list[m] &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m] &&
+        is_placed_run(b, s, m) &&
+        i < LONGEST
+    ensures s.size[m] == b.count as i64 &&
+        (s.base[m] <= i as i64 && i as i64 < s.base[m] + s.size[m] implies
+            s.kid[s.list[m] as usize][i] == b.name as i64 + i as i64 - s.base[m])
+{}
+
+pub ghost fn a_leaf_grows(
+    a: Store,
+    b: Store,
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    m: usize,
+    r: usize,
+    e: Entry,
+    j: usize,
+    q: usize
+)
+    requires m < a.batches.len &&
+        m < b.batches.len &&
+        m < BATCHES &&
+        j < 64 &&
+        is_in_order(a.batches[m]) &&
+        0 < a.batches[m].count &&
+        a.batches[m].count < 64 &&
+        r <= a.batches[m].count as usize &&
+        it_is_all_in(a.batches[m], b.batches[m], e, r, j) &&
+        q < 64
+    requires 0 <= s.list[m] &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m] &&
+        s.base[m] + s.size[m] <= ADDED as i64
+    requires is_shifted_in(
+        s,
+        t,
+        s.list[m] as usize,
+        s.base[m] + (if r == 0 { 0 } else { r as i64 - 1 }),
+        s.base[m] + r as i64,
+        1,
+        e.name as i64
+    )
+    requires forall i in 0..64: i < a.batches[m].count as usize implies
+        nth(a.batches[m], SHAPE, i) != 0 && is_placed(a, open, s, no_gap(), m, i)
+    requires e.shape != 0 &&
+        (e.shape as usize) < open.len &&
+        (!open[e.shape as usize] || e.link == 0)
+    ensures holds(b, open, t, no_gap(), m, q)
+{
+    if q <= a.batches[m].count as usize {
+        let id = s.list[m] as usize
+        assert nth(b.batches[m], NAME, q) == if q < r {
+            nth(a.batches[m], NAME, q)
+        } else if q == r {
+            entered(e, NAME)
+        } else {
+            nth(a.batches[m], NAME, q - 1)
+        } by one_came(a.batches[m], b.batches[m], e, r, j, NAME, q)
+        assert nth(b.batches[m], SHAPE, q) == if q < r {
+            nth(a.batches[m], SHAPE, q)
+        } else if q == r {
+            entered(e, SHAPE)
+        } else {
+            nth(a.batches[m], SHAPE, q - 1)
+        } by one_came(a.batches[m], b.batches[m], e, r, j, SHAPE, q)
+        assert nth(b.batches[m], LINK, q) == if q < r {
+            nth(a.batches[m], LINK, q)
+        } else if q == r {
+            entered(e, LINK)
+        } else {
+            nth(a.batches[m], LINK, q - 1)
+        } by one_came(a.batches[m], b.batches[m], e, r, j, LINK, q)
+        assert is_placed(a, open, s, no_gap(), m, 0)
+        assert s.size[m] == a.batches[m].count as i64
+        let i = s.base[m] as usize + q
+        assert t.base[m] == s.base[m] && t.size[m] == s.size[m] + 1
+        if q != r {
+            let p = if q < r { q } else { q - 1 }
+            assert is_placed(a, open, s, no_gap(), m, p)
+            assert s.kid[id][s.base[m] as usize + p] == nth(a.batches[m], NAME, p)
+            assert t.kid[id][i] == s.kid[id][s.base[m] as usize + p]
+            let l = nth(a.batches[m], LINK, p)
+            if 0 <= l && l < BATCHES as i64 && s.base[l as usize] == 0 {
+                assert t.base[l as usize] == 0
+            }
+        } else {
+            assert t.kid[id][i] == e.name as i64
+        }
+        assert is_placed(b, open, t, no_gap(), m, q)
+    }
+}
+
+pub ghost fn it_is_sensible(c: Count)
+    ensures is_sensible(c.s)
+{
+    assert forall z in 0..0x01ff_0000: is_in_bounds(c.s, c.added as i64, c.clock, z)
+    assert forall z in 0..0x01ff_0000: c.s.list[z] < IDS as i64 &&
+        0 <= c.s.base[z] &&
+        0 <= c.s.size[z] &&
+        c.s.base[z] + c.s.size[z] <= ADDED as i64 by it_is_so(c.s, c.added as i64, c.clock, z)
+}
+
+ghost fn it_is_so(s: Sense, added: i64, clock: i64, z: usize)
+    requires z < BATCHES &&
+        added <= ADDED as i64 &&
+        clock < IDS as i64 &&
+        is_in_bounds(s, added, clock, z)
+    ensures s.list[z] < IDS as i64 &&
+        0 <= s.base[z] &&
+        0 <= s.size[z] &&
+        s.base[z] + s.size[z] <= ADDED as i64
+{}
+
+pub ghost fn it_makes_sense(s: Sense, z: usize)
+    requires is_sensible(s) && z < BATCHES
+    ensures s.list[z] < IDS as i64 &&
+        0 <= s.base[z] &&
+        0 <= s.size[z] &&
+        s.base[z] + s.size[z] <= ADDED as i64
+{}
+
+pub ghost fn is_shifted_out(a: Sense, b: Sense, id: usize, at: i64) -> bool
+    requires id < IDS && 0 <= at
+{
+    b.list == a.list &&
+        b.holder == a.holder &&
+        (forall z in 0..0x01ff_0000: b.base[z] ==
+                a.base[z] - (if a.list[z] == id as i64 && a.base[z] > at { 1 } else { 0 }) &&
+            b.size[z] ==
+                a.size[z] -
+                    (if a.list[z] == id as i64 && a.base[z] <= at && at < a.base[z] + a.size[z] {
+                        1
+                    } else {
+                        0
+                    })) &&
+        (forall d in 0..MOST_LISTS: d != id implies b.kid[d] == a.kid[d]) &&
+        forall i in 0..MOST_KIDS: b.kid[id][i] == if (i as i64) < at || i + 1 >= MOST_KIDS {
+            a.kid[id][i]
+        } else {
+            a.kid[id][i + 1]
+        }
+}
+
+ghost fn an_end_shifts_back(s: Sense, t: Sense, id: usize, at: i64, l: i64)
+    requires id < IDS &&
+        0 <= at &&
+        is_shifted_out(s, t, id, at) &&
+        0 <= l &&
+        l < BATCHES as i64 &&
+        0 <= s.size[l as usize]
+    ensures end_of(t, l) ==
+        end_of(s, l) - if s.list[l as usize] == id as i64 && at < end_of(s, l) { 1 } else { 0 }
+{}
+
+pub ghost fn a_group_shifts_back(
+    a: Store,
+    b: Store,
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    id: usize,
+    at: i64,
+    m: usize,
+    q: usize
+)
+    requires id < IDS &&
+        0 <= at &&
+        is_shifted_out(s, t, id, at) &&
+        m < a.batches.len &&
+        a.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        q < 64 &&
+        identical(a.batches[m], b.batches[m])
+    requires nth(a.batches[m], SHAPE, q) == 0 &&
+        is_placed(a, open, s, no_gap(), m, q) &&
+        (q > 0 implies
+            nth(a.batches[m], SHAPE, q - 1) == 0 && is_placed(a, open, s, no_gap(), m, q - 1))
+    requires is_sensible(s)
+    ensures is_placed(b, open, t, no_gap(), m, q)
+{
+    let l = nth(a.batches[m], LINK, q)
+    let o = if q > 0 { nth(a.batches[m], LINK, q - 1) } else { 0 }
+    assert t.base[m] == s.base[m] - if s.list[m] == id as i64 && s.base[m] > at { 1 } else { 0 }
+    assert t.base[m] + t.size[m] ==
+        s.base[m] +
+            s.size[m] -
+            if s.list[m] == id as i64 && s.base[m] + s.size[m] > at { 1 } else { 0 }
+    an_end_shifts_back(s, t, id, at, l)
+    if q > 0 { an_end_shifts_back(s, t, id, at, o) }
+    assert t.base[l as usize] ==
+        s.base[l as usize] -
+            if s.list[l as usize] == id as i64 && s.base[l as usize] > at { 1 } else { 0 }
+}
+
+pub ghost fn a_leaf_shifts_back(
+    a: Store,
+    b: Store,
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    id: usize,
+    at: i64,
+    m: usize,
+    q: usize
+)
+    requires id < IDS &&
+        0 <= at &&
+        at <= ADDED as i64 &&
+        is_shifted_out(s, t, id, at) &&
+        m < a.batches.len &&
+        a.batches.len <= b.batches.len &&
+        b.batches.len <= BATCHES &&
+        q < 64 &&
+        identical(a.batches[m], b.batches[m])
+    requires 0 <= s.list[m] &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m] &&
+        0 <= s.size[m] &&
+        s.base[m] + s.size[m] <= ADDED as i64
+    requires nth(a.batches[m], SHAPE, q) != 0 &&
+        is_placed(a, open, s, no_gap(), m, q) &&
+        q < a.batches[m].count as usize &&
+        (s.list[m] != id as i64 || at < s.base[m] || s.base[m] + s.size[m] <= at)
+    ensures is_placed(b, open, t, no_gap(), m, q)
+{
+    let i = s.base[m] as usize + q
+    let l = nth(a.batches[m], LINK, q)
+    assert t.size[m] == s.size[m]
+    if s.list[m] == id as i64 {
+        if at < s.base[m] {
+            assert t.kid[id][i - 1] == s.kid[id][i]
+        } else {
+            assert t.kid[id][i] == s.kid[id][i]
+        }
+    } else {
+        assert t.kid[s.list[m] as usize] == s.kid[s.list[m] as usize]
+    }
+    if 0 <= l && l < BATCHES as i64 && s.base[l as usize] == 0 { assert t.base[l as usize] == 0 }
+}
+
+pub ghost fn a_run_shifts_back(b: Batch, s: Sense, t: Sense, m: usize, id: usize, at: i64)
+    requires m < BATCHES &&
+        id < IDS &&
+        0 <= at &&
+        at <= ADDED as i64 &&
+        is_shifted_out(s, t, id, at) &&
+        is_placed_run(b, s, m)
+    requires 0 <= s.list[m] &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m] &&
+        s.base[m] + s.size[m] <= ADDED as i64 &&
+        (s.list[m] != id as i64 || at < s.base[m] || s.base[m] + s.size[m] <= at)
+    ensures is_placed_run(b, t, m)
+{
+    assert t.size[m] == s.size[m]
+    if s.list[m] != id as i64 { assert t.kid[s.list[m] as usize] == s.kid[s.list[m] as usize] }
+}
+
+pub ghost fn a_leaf_shrinks(
+    a: Store,
+    b: Store,
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    m: usize,
+    r: usize,
+    j: usize,
+    q: usize
+)
+    requires m < a.batches.len &&
+        m < b.batches.len &&
+        m < BATCHES &&
+        j < 64 &&
+        is_in_order(a.batches[m]) &&
+        2 <= a.batches[m].count &&
+        a.batches[m].count <= 64 &&
+        r < a.batches[m].count as usize &&
+        it_is_out(a.batches[m], b.batches[m], r, j) &&
+        q < 64
+    requires 0 <= s.list[m] &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m] &&
+        s.base[m] + s.size[m] <= ADDED as i64 &&
+        is_shifted_out(s, t, s.list[m] as usize, s.base[m] + r as i64)
+    requires forall i in 0..64: i < a.batches[m].count as usize implies
+        nth(a.batches[m], SHAPE, i) != 0 && is_placed(a, open, s, no_gap(), m, i)
+    ensures holds(b, open, t, no_gap(), m, q)
+{
+    if q + 1 < a.batches[m].count as usize {
+        let id = s.list[m] as usize
+        assert nth(b.batches[m], NAME, q) == if q < r {
+            nth(a.batches[m], NAME, q)
+        } else {
+            nth(a.batches[m], NAME, q + 1)
+        } by one_went(a.batches[m], b.batches[m], r, j, NAME, q)
+        assert nth(b.batches[m], SHAPE, q) == if q < r {
+            nth(a.batches[m], SHAPE, q)
+        } else {
+            nth(a.batches[m], SHAPE, q + 1)
+        } by one_went(a.batches[m], b.batches[m], r, j, SHAPE, q)
+        assert nth(b.batches[m], LINK, q) == if q < r {
+            nth(a.batches[m], LINK, q)
+        } else {
+            nth(a.batches[m], LINK, q + 1)
+        } by one_went(a.batches[m], b.batches[m], r, j, LINK, q)
+        assert is_placed(a, open, s, no_gap(), m, 0)
+        assert s.size[m] == a.batches[m].count as i64
+        let i = s.base[m] as usize + q
+        assert t.base[m] == s.base[m] && t.size[m] == s.size[m] - 1
+        let p = if q < r { q } else { q + 1 }
+        assert is_placed(a, open, s, no_gap(), m, p)
+        assert s.kid[id][s.base[m] as usize + p] == nth(a.batches[m], NAME, p)
+        assert t.kid[id][i] == s.kid[id][s.base[m] as usize + p]
+        let l = nth(a.batches[m], LINK, p)
+        if 0 <= l && l < BATCHES as i64 && s.base[l as usize] == 0 {
+            assert t.base[l as usize] == 0
+        }
+        assert is_placed(b, open, t, no_gap(), m, q)
+    }
+}
+
+impl Count {
+    @inline
+    pub fn shift_out(mut self)
+        requires 0 <= self.id && self.id < IDS && 0 <= self.at && self.at <= ADDED as i64
+        ensures is_shifted_out(old(self).s, self.s, self.id, self.at)
+        ensures self.added == old(self).added &&
+            self.clock == old(self).clock &&
+            self.id == old(self).id &&
+            self.at == old(self).at
+    {
+        ghost let a = self.s
+        ghost let id = self.id
+        ghost let at = self.at
+        ghost let most = self.added as i64
+        ghost let clock = self.clock
+        ghost var s = self.s
+        assert forall z in 0..0x01ff_0000: is_in_bounds(a, most, clock, z)
+        for z in 0..0x01ff_0000usize
+            invariant s.list == a.list && s.holder == a.holder && s.kid == a.kid
+            invariant forall y in 0..0x01ff_0000: s.base[y] ==
+                a.base[y] - (if y < z && a.list[y] == id as i64 && a.base[y] > at { 1 } else { 0 })
+            invariant forall y in 0..0x01ff_0000: s.size[y] ==
+                a.size[y] -
+                    (if y < z &&
+                        a.list[y] == id as i64 &&
+                        a.base[y] <= at &&
+                        at < a.base[y] + a.size[y]
+                    {
+                        1
+                    } else {
+                        0
+                    })
+        {
+            assert is_in_bounds(a, most, clock, z)
+            ghost s.base[z] =
+                a.base[z] - if a.list[z] == id as i64 && a.base[z] > at { 1 } else { 0 }
+            ghost s.size[z] = a.size[z] - if a.list[z] == id as i64 &&
+                a.base[z] <= at &&
+                at < a.base[z] + a.size[z]
+            {
+                1
+            } else {
+                0
+            }
+        }
+        for i in 0..MOST_KIDS - 1
+            invariant s.list == a.list && s.holder == a.holder
+            invariant forall y in 0..0x01ff_0000: s.base[y] ==
+                a.base[y] - (if a.list[y] == id as i64 && a.base[y] > at { 1 } else { 0 }) &&
+                s.size[y] ==
+                    a.size[y] -
+                        (if a.list[y] == id as i64 &&
+                            a.base[y] <= at &&
+                            at < a.base[y] + a.size[y]
+                        {
+                            1
+                        } else {
+                            0
+                        })
+            invariant forall d in 0..MOST_LISTS: d != id implies s.kid[d] == a.kid[d]
+            invariant forall j in 0..MOST_KIDS: s.kid[id][j] ==
+                if (j as i64) < at || j >= i { a.kid[id][j] } else { a.kid[id][j + 1] }
+        {
+            ghost s.kid[id][i] = if (i as i64) < at { a.kid[id][i] } else { a.kid[id][i + 1] }
+        }
+        ghost self.s = s
+        assert is_shifted_out(a, s, id, at)
+        assert forall z in 0..0x01ff_0000: is_in_bounds(
+            s,
+            most,
+            clock,
+            z
+        ) by it_is_in_bounds_with_less(a, s, id, at, most, clock, z)
+    }
+}
+
+ghost fn it_is_in_bounds_with_less(
+    a: Sense,
+    b: Sense,
+    id: usize,
+    at: i64,
+    most: i64,
+    clock: i64,
+    z: usize
+)
+    requires 0 <= most &&
+        most <= ADDED as i64 &&
+        id < IDS &&
+        0 <= at &&
+        z < BATCHES &&
+        is_shifted_out(a, b, id, at) &&
+        is_in_bounds(a, most, clock, z)
+    ensures is_in_bounds(b, most, clock, z)
+{}
+
+@folded
+pub ghost fn group_rule(s: Sense, g: Gap, m: usize, c: i64, q: i64, l: i64, o: i64) -> bool
+    requires m < BATCHES
+{
+    0 <= l &&
+        l < BATCHES as i64 &&
+        s.list[l as usize] == s.list[m] &&
+        s.base[l as usize] == (if q == 0 { s.base[m] } else { end_of(s, o) }) + missing(g, m, q) &&
+        (q == c - 1 implies end_of(s, l) + missing(g, m, c) == s.base[m] + s.size[m])
+}
+
+@folded
+pub ghost fn leaf_rule(
+    open: [bool],
+    s: Sense,
+    m: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    link: i64,
+    name: i64
+) -> bool
+    requires m < BATCHES && 0 <= q && q < 64
+{
+    s.size[m] == c &&
+        s.kid[s.list[m] as usize % MOST_LISTS][(s.base[m] as usize + q as usize) % MOST_KIDS] ==
+            name &&
+        (shape > 0 && shape < open.len as i64 && open[shape as usize] && link != 0 implies
+            0 <= link &&
+                link < BATCHES as i64 &&
+                s.list[link as usize] >= 0 &&
+                s.base[link as usize] == 0 &&
+                s.holder[s.list[link as usize] as usize % MOST_LISTS] == name)
+}
+
+pub ghost fn a_place_is_a_rule(a: Store, open: [bool], s: Sense, g: Gap, m: usize, q: usize)
+    requires m < a.batches.len && m < BATCHES && q < 64
+    ensures is_placed(a, open, s, g, m, q) == if nth(a.batches[m], SHAPE, q) == 0 {
+        group_rule(
+            s,
+            g,
+            m,
+            a.batches[m].count as i64,
+            q as i64,
+            nth(a.batches[m], LINK, q),
+            if q == 0 { 0 } else { nth(a.batches[m], LINK, q - 1) }
+        )
+    } else {
+        leaf_rule(
+            open,
+            s,
+            m,
+            a.batches[m].count as i64,
+            q as i64,
+            nth(a.batches[m], SHAPE, q),
+            nth(a.batches[m], LINK, q),
+            nth(a.batches[m], NAME, q)
+        )
+    }
+{}
+
+pub ghost fn same_at(s: Sense, t: Sense, x: i64) -> bool {
+    0 <= x && x < BATCHES as i64 implies
+        t.list[x as usize] == s.list[x as usize] &&
+            t.base[x as usize] == s.base[x as usize] &&
+            t.size[x as usize] == s.size[x as usize]
+}
+
+pub ghost fn a_far_group(
+    s: Sense,
+    t: Sense,
+    g: Gap,
+    h: Gap,
+    m: usize,
+    c: i64,
+    q: i64,
+    l: i64,
+    o: i64
+)
+    requires m < BATCHES &&
+        group_rule(s, g, m, c, q, l, o) &&
+        same_at(s, t, m as i64) &&
+        same_at(s, t, l) &&
+        (q != 0 implies same_at(s, t, o)) &&
+        missing(h, m, q) == missing(g, m, q) &&
+        missing(h, m, c) == missing(g, m, c)
+    ensures group_rule(t, h, m, c, q, l, o)
+{}
+
+pub ghost fn a_far_leaf(
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    m: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    link: i64,
+    name: i64
+)
+    requires m < BATCHES &&
+        0 <= q &&
+        q < 64 &&
+        leaf_rule(open, s, m, c, q, shape, link, name) &&
+        same_at(s, t, m as i64) &&
+        0 <= s.list[m] &&
+        s.list[m] < IDS as i64 &&
+        t.kid[s.list[m] as usize] == s.kid[s.list[m] as usize]
+    requires 0 < shape &&
+        shape < open.len as i64 &&
+        open[shape as usize] &&
+        link != 0 &&
+        0 <= link &&
+        link < BATCHES as i64 &&
+        0 <= s.list[link as usize] implies
+        s.list[link as usize] < IDS as i64 &&
+            t.list[link as usize] == s.list[link as usize] &&
+            t.base[link as usize] == s.base[link as usize] &&
+            t.holder[s.list[link as usize] as usize] == s.holder[s.list[link as usize] as usize]
+    ensures leaf_rule(open, t, m, c, q, shape, link, name)
+{}
+
+pub ghost fn is_resized(s: Sense, t: Sense, n: usize, base: i64, size: i64) -> bool
+    requires n < BATCHES
+{
+    t.list == s.list &&
+        t.kid == s.kid &&
+        t.holder == s.holder &&
+        t.base[n] == base &&
+        t.size[n] == size &&
+        forall x in 0..0x01ff_0000: x != n implies t.base[x] == s.base[x] && t.size[x] == s.size[x]
+}
+
+pub ghost fn a_near_group(
+    s: Sense,
+    t: Sense,
+    g: Gap,
+    h: Gap,
+    m: usize,
+    r: i64,
+    z: i64,
+    base: i64,
+    size: i64,
+    c: i64,
+    q: i64,
+    l: i64,
+    o: i64
+)
+    requires m < BATCHES &&
+        0 <= z &&
+        z < BATCHES as i64 &&
+        m as i64 != z &&
+        is_resized(s, t, z as usize, base, size) &&
+        group_rule(s, g, m, c, q, l, o) &&
+        0 <= q &&
+        q < c &&
+        0 <= r &&
+        r < c
+    requires (l == z) == (q == r) && (q != 0 implies (o == z) == (q - 1 == r))
+    requires base - missing(h, m, r) == s.base[z as usize] - missing(g, m, r) &&
+        base + size + missing(h, m, r + 1) ==
+            s.base[z as usize] + s.size[z as usize] + missing(g, m, r + 1)
+    requires (q != r && q != r + 1 implies missing(h, m, q) == missing(g, m, q)) &&
+        (c != r + 1 implies missing(h, m, c) == missing(g, m, c))
+    ensures group_rule(t, h, m, c, q, l, o)
+{}
+
+pub ghost fn weight(s: Sense, shape: i64, link: i64) -> i64 {
+    if shape == 0 {
+        if 0 <= link && link < BATCHES as i64 { s.size[link as usize] } else { 0 }
+    } else {
+        1
+    }
+}
+
+pub ghost fn a_group_loses_its_last(
+    s: Sense,
+    t: Sense,
+    n: usize,
+    k: i64,
+    c: i64,
+    q: i64,
+    l: i64,
+    o: i64,
+    last: i64,
+    next: i64
+)
+    requires n < BATCHES &&
+        is_sensible(s) &&
+        0 <= k &&
+        k <= ADDED as i64 &&
+        is_resized(s, t, n, s.base[n], s.size[n] - k) &&
+        2 <= c &&
+        0 <= q &&
+        q < c - 1 &&
+        group_rule(s, no_gap(), n, c, q, l, o) &&
+        group_rule(s, no_gap(), n, c, c - 1, last, next) &&
+        (q == c - 2 implies next == l) &&
+        k == weight(s, 0, last)
+    requires l != n as i64 && (q != 0 implies o != n as i64) && last != n as i64
+    ensures group_rule(t, no_gap(), n, c - 1, q, l, o)
+{
+    it_makes_sense(s, n)
+}
+
+pub ghost fn a_leaf_loses_its_last(
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    n: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    link: i64,
+    name: i64
+)
+    requires n < BATCHES &&
+        is_sensible(s) &&
+        1 <= c &&
+        c <= 0x7fff_ffff &&
+        is_resized(s, t, n, s.base[n], s.size[n] - 1) &&
+        0 <= q &&
+        q < 64 &&
+        leaf_rule(open, s, n, c, q, shape, link, name) &&
+        !leads_to(open, shape, link, n)
+    ensures leaf_rule(open, t, n, c - 1, q, shape, link, name)
+{}
+
+pub ghost fn leads_to(open: [bool], shape: i64, link: i64, n: usize) -> bool {
+    0 <= shape && shape < open.len as i64 && open[shape as usize] && link != 0 && link == n as i64
+}
+
+@folded
+pub ghost fn fits(
+    open: [bool],
+    s: Sense,
+    shape: i64,
+    link: i64,
+    name: i64,
+    id: i64,
+    at: i64,
+    k: i64
+) -> bool {
+    if shape == 0 {
+        0 < link &&
+            link < BATCHES as i64 &&
+            s.list[link as usize] == id &&
+            s.base[link as usize] == at &&
+            s.size[link as usize] == k
+    } else {
+        k == 1 &&
+            0 <= id &&
+            id < IDS as i64 &&
+            0 <= at &&
+            at < LONGEST as i64 &&
+            s.kid[id as usize][at as usize] == name &&
+            (0 < shape && shape < open.len as i64 && open[shape as usize] && link != 0 implies
+                0 <= link &&
+                    link < BATCHES as i64 &&
+                    0 <= s.list[link as usize] &&
+                    s.list[link as usize] < IDS as i64 &&
+                    s.base[link as usize] == 0 &&
+                    s.holder[s.list[link as usize] as usize] == name)
+    }
+}
+
+pub ghost fn it_fits_over(open: [bool], s: Sense, n: usize, g: usize)
+    requires 0 < n && n < BATCHES && s.base[n] == 0
+    ensures fits(open, s, 0, n as i64, g as i64, s.list[n], 0, s.size[n])
+{}
+
+pub ghost fn a_group_fits(
+    open: [bool],
+    s: Sense,
+    g: Gap,
+    n: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    l: i64,
+    o: i64,
+    name: i64,
+    at: i64,
+    k: i64
+)
+    requires n < BATCHES &&
+        group_rule(s, g, n, c, q, l, o) &&
+        0 < l &&
+        shape == 0 &&
+        at == (if q == 0 { s.base[n] } else { end_of(s, o) }) + missing(g, n, q) &&
+        k == weight(s, 0, l)
+    ensures fits(open, s, shape, l, name, s.list[n], at, k)
+{}
+
+pub ghost fn a_leaf_fits(
+    open: [bool],
+    s: Sense,
+    n: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    link: i64,
+    name: i64
+)
+    requires n < BATCHES &&
+        0 <= q &&
+        q < 64 &&
+        is_sensible(s) &&
+        0 <= s.list[n] &&
+        shape != 0 &&
+        leaf_rule(open, s, n, c, q, shape, link, name)
+    ensures fits(open, s, shape, link, name, s.list[n], s.base[n] + q, 1) && s.size[n] == c
+{
+    it_makes_sense(s, n)
+    if 0 <= link && link < BATCHES as i64 { it_makes_sense(s, link as usize) }
+}
+
+pub ghost fn it_fits_still(
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    n: usize,
+    base: i64,
+    size: i64,
+    shape: i64,
+    link: i64,
+    name: i64,
+    id: i64,
+    at: i64,
+    k: i64
+)
+    requires n < BATCHES &&
+        is_resized(s, t, n, base, size) &&
+        fits(open, s, shape, link, name, id, at, k) &&
+        !leads_to(open, shape, link, n) &&
+        (shape == 0 implies link != n as i64)
+    ensures fits(open, t, shape, link, name, id, at, k)
+{}
+
+pub ghost fn a_group_gets_a_last(
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    n: usize,
+    k: i64,
+    c: i64,
+    q: i64,
+    l: i64,
+    o: i64,
+    link: i64,
+    name: i64
+)
+    requires n < BATCHES &&
+        is_sensible(s) &&
+        0 <= k &&
+        k <= ADDED as i64 &&
+        is_resized(s, t, n, s.base[n], s.size[n] + k) &&
+        1 <= c &&
+        c <= 64 &&
+        0 <= q &&
+        q <= c &&
+        fits(open, s, 0, link, name, s.list[n], s.base[n] + s.size[n], k)
+    requires q < c implies
+        group_rule(s, no_gap(), n, c, q, l, o) && l != n as i64 && (q != 0 implies o != n as i64)
+    requires q == c implies
+        l == link &&
+            0 <= o &&
+            o < BATCHES as i64 &&
+            o != n as i64 &&
+            end_of(s, o) == s.base[n] + s.size[n]
+    requires link != n as i64
+    ensures group_rule(t, no_gap(), n, c + 1, q, l, o)
+{
+    it_makes_sense(s, n)
+}
+
+pub ghost fn a_leaf_gets_a_last(
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    n: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    link: i64,
+    name: i64
+)
+    requires n < BATCHES &&
+        is_sensible(s) &&
+        0 <= s.list[n] &&
+        1 <= c &&
+        c < 64 &&
+        s.size[n] == c &&
+        is_resized(s, t, n, s.base[n], s.size[n] + 1) &&
+        0 <= q &&
+        q <= c &&
+        !leads_to(open, shape, link, n)
+    requires if q < c {
+        leaf_rule(open, s, n, c, q, shape, link, name)
+    } else {
+        shape != 0 && fits(open, s, shape, link, name, s.list[n], s.base[n] + s.size[n], 1)
+    }
+    ensures leaf_rule(open, t, n, c + 1, q, shape, link, name)
+{
+    it_makes_sense(s, n)
+}
+
+pub ghost fn a_group_loses_its_first(
+    s: Sense,
+    t: Sense,
+    n: usize,
+    k: i64,
+    c: i64,
+    q: i64,
+    l: i64,
+    o: i64,
+    first: i64,
+    u: i64
+)
+    requires n < BATCHES &&
+        is_sensible(s) &&
+        0 <= k &&
+        k <= ADDED as i64 &&
+        is_resized(s, t, n, s.base[n] + k, s.size[n] - k) &&
+        2 <= c &&
+        1 <= q &&
+        q < c &&
+        group_rule(s, no_gap(), n, c, q, l, o) &&
+        group_rule(s, no_gap(), n, c, 0, first, u) &&
+        (q == 1 implies o == first) &&
+        k == weight(s, 0, first)
+    requires l != n as i64 && o != n as i64 && first != n as i64
+    ensures group_rule(t, no_gap(), n, c - 1, q - 1, l, o)
+{
+    it_makes_sense(s, n)
+}
+
+pub ghost fn a_leaf_loses_its_first(
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    n: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    link: i64,
+    name: i64
+)
+    requires n < BATCHES &&
+        is_sensible(s) &&
+        0 <= s.list[n] &&
+        1 <= c &&
+        c <= 64 &&
+        is_resized(s, t, n, s.base[n] + 1, s.size[n] - 1) &&
+        1 <= q &&
+        q < 64 &&
+        leaf_rule(open, s, n, c, q, shape, link, name) &&
+        !leads_to(open, shape, link, n)
+    ensures leaf_rule(open, t, n, c - 1, q - 1, shape, link, name)
+{
+    it_makes_sense(s, n)
+}
+
+pub ghost fn a_group_gets_a_first(
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    n: usize,
+    k: i64,
+    c: i64,
+    q: i64,
+    l: i64,
+    o: i64,
+    link: i64,
+    name: i64
+)
+    requires n < BATCHES &&
+        is_sensible(s) &&
+        0 <= k &&
+        k <= s.base[n] &&
+        is_resized(s, t, n, s.base[n] - k, s.size[n] + k) &&
+        1 <= c &&
+        c <= 64 &&
+        0 <= q &&
+        q <= c &&
+        fits(open, s, 0, link, name, s.list[n], s.base[n] - k, k)
+    requires if q == 0 {
+        l == link
+    } else {
+        group_rule(s, no_gap(), n, c, q - 1, l, o) &&
+            l != n as i64 &&
+            (q != 1 implies o != n as i64) &&
+            (q == 1 implies o == link)
+    }
+    requires link != n as i64
+    ensures group_rule(t, no_gap(), n, c + 1, q, l, o)
+{
+    it_makes_sense(s, n)
+}
+
+pub ghost fn a_leaf_gets_a_first(
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    n: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    link: i64,
+    name: i64
+)
+    requires n < BATCHES &&
+        is_sensible(s) &&
+        0 <= s.list[n] &&
+        1 <= c &&
+        c < 64 &&
+        s.size[n] == c &&
+        1 <= s.base[n] &&
+        is_resized(s, t, n, s.base[n] - 1, s.size[n] + 1) &&
+        0 <= q &&
+        q <= c &&
+        !leads_to(open, shape, link, n)
+    requires if q == 0 {
+        shape != 0 && fits(open, s, shape, link, name, s.list[n], s.base[n] - 1, 1)
+    } else {
+        leaf_rule(open, s, n, c, q - 1, shape, link, name)
+    }
+    ensures leaf_rule(open, t, n, c + 1, q, shape, link, name)
+{
+    it_makes_sense(s, n)
+}
+
+pub ghost fn a_far_run(a: Store, b: Store, s: Sense, t: Sense, m: usize)
+    requires m < a.batches.len &&
+        m < b.batches.len &&
+        m < BATCHES &&
+        holds_run(a, s, m) &&
+        b.batches[m].count == a.batches[m].count &&
+        b.batches[m].name == a.batches[m].name &&
+        same_at(s, t, m as i64) &&
+        s.list[m] < IDS as i64 &&
+        (s.list[m] >= 0 implies t.kid[s.list[m] as usize] == s.kid[s.list[m] as usize])
+    ensures holds_run(b, t, m)
+{}
+
+pub ghost fn the_first_needs_no_prior(s: Sense, g: Gap, m: usize, c: i64, l: i64, o: i64, u: i64)
+    requires m < BATCHES && group_rule(s, g, m, c, 0, l, o)
+    ensures group_rule(s, g, m, c, 0, l, u)
+{}
+
+pub ghost fn the_end_of_a_group(s: Sense, n: usize, c: i64, l: i64, o: i64)
+    requires n < BATCHES && 1 <= c && c <= 64 && group_rule(s, no_gap(), n, c, c - 1, l, o)
+    ensures 0 <= l && l < BATCHES as i64 && end_of(s, l) == s.base[n] + s.size[n]
+{}
+
+ghost fn one_is_resized(
+    s: Sense,
+    t: Sense,
+    n: usize,
+    base: i64,
+    size: i64,
+    most: i64,
+    clock: i64,
+    z: usize
+)
+    requires n < BATCHES &&
+        z < BATCHES &&
+        is_resized(s, t, n, base, size) &&
+        0 <= base &&
+        0 <= size &&
+        base + size <= most &&
+        is_in_bounds(s, most, clock, z)
+    ensures is_in_bounds(t, most, clock, z)
+{}
+
+pub ghost fn a_group_goes_on(s: Sense, n: usize, c: i64, q: i64, l: i64, o: i64)
+    requires n < BATCHES &&
+        is_sensible(s) &&
+        1 <= q &&
+        group_rule(s, no_gap(), n, c, q, l, o) &&
+        0 <= o &&
+        o < BATCHES as i64
+    ensures end_of(s, o) <= end_of(s, l) &&
+        s.base[l as usize] == end_of(s, o) &&
+        0 <= l &&
+        l < BATCHES as i64
+{
+    if 0 <= l && l < BATCHES as i64 { it_makes_sense(s, l as usize) }
+}
+
+pub ghost fn a_group_starts(s: Sense, n: usize, c: i64, l: i64, o: i64)
+    requires n < BATCHES && is_sensible(s) && group_rule(s, no_gap(), n, c, 0, l, o)
+    ensures 0 <= l &&
+        l < BATCHES as i64 &&
+        s.base[l as usize] == s.base[n] &&
+        s.base[n] <= end_of(s, l) &&
+        end_of(s, l) == s.base[n] + s.size[l as usize]
+{
+    if 0 <= l && l < BATCHES as i64 { it_makes_sense(s, l as usize) }
+}
+
+pub ghost fn it_is_within(c: Count, z: usize)
+    requires z < BATCHES
+    ensures 0 <= c.s.base[z] &&
+        0 <= c.s.size[z] &&
+        c.s.base[z] + c.s.size[z] <= c.added as i64 &&
+        c.added <= ADDED &&
+        c.s.list[z] <= c.clock
+{
+    assert is_in_bounds(c.s, c.added as i64, c.clock, z)
+}
+
+pub ghost fn no_gap_there(b: Store, open: [bool], s: Sense, g: Gap, m: usize, q: usize)
+    requires m < b.batches.len && m < BATCHES && q < 64 && g.m != m as i64
+    ensures holds(b, open, s, g, m, q) == holds(b, open, s, no_gap(), m, q)
+{
+    if nth(b.batches[m], SHAPE, q) == 0 {
+        assert missing(g, m, q as i64) == 0 && missing(g, m, b.batches[m].count as i64) == 0
+    }
+}
+
+pub ghost fn start_of(s: Sense, m: usize, r: i64, o: i64) -> i64
+    requires m < BATCHES
+{
+    if r == 0 { s.base[m] } else { end_of(s, o) }
+}
+
+pub ghost fn a_group_takes_one_in(
+    s: Sense,
+    m: usize,
+    r: i64,
+    k: i64,
+    c: i64,
+    q: i64,
+    l: i64,
+    o: i64,
+    was: i64,
+    w: i64,
+    u: i64,
+    g: Gap
+)
+    requires m < BATCHES &&
+        0 <= r &&
+        r <= c &&
+        1 <= c &&
+        c < 64 &&
+        0 <= q &&
+        q <= c &&
+        g.m == m as i64 &&
+        g.r == r &&
+        g.k == k &&
+        0 <= w &&
+        w < BATCHES as i64 &&
+        s.list[w as usize] == s.list[m] &&
+        s.size[w as usize] == k &&
+        0 <= k &&
+        k <= ADDED as i64
+    requires q < r implies group_rule(s, g, m, c, q, l, o)
+    requires q == r implies
+        l == w &&
+            s.base[w as usize] == start_of(s, m, r, o) &&
+            (r == c implies group_rule(s, g, m, c, c - 1, o, u))
+    requires q > r implies
+        group_rule(s, g, m, c, q - 1, l, was) &&
+            (q - 1 == r implies o == w && s.base[w as usize] == start_of(s, m, r, was)) &&
+            (q - 1 != r implies o == was)
+    ensures group_rule(s, no_gap(), m, c + 1, q, l, o)
+{}
+
+pub ghost fn a_group_lets_one_out(
+    s: Sense,
+    m: usize,
+    r: i64,
+    k: i64,
+    c: i64,
+    q: i64,
+    l: i64,
+    o: i64,
+    was: i64,
+    w: i64,
+    u: i64,
+    g: Gap
+)
+    requires m < BATCHES &&
+        0 <= r &&
+        r < c &&
+        2 <= c &&
+        c <= 64 &&
+        0 <= q &&
+        q < c - 1 &&
+        g.m == m as i64 &&
+        g.r == r &&
+        g.k == k &&
+        group_rule(s, no_gap(), m, c, r, w, u) &&
+        0 <= k &&
+        k <= ADDED as i64 &&
+        s.size[w as usize % 0x01ff_0000] == k
+    requires q < r implies group_rule(s, no_gap(), m, c, q, l, o) && (q == r - 1 implies u == l)
+    requires q >= r implies
+        group_rule(s, no_gap(), m, c, q + 1, l, was) &&
+            (q == r implies was == w && (r != 0 implies o == u)) &&
+            (q > r implies o == was)
+    ensures group_rule(s, g, m, c - 1, q, l, o)
+{}
+
+pub ghost fn the_cells_tell(a: Store, b: Store, open: [bool], s: Sense, g: Gap, x: usize, q: usize)
+    requires x < a.batches.len &&
+        x < b.batches.len &&
+        x < BATCHES &&
+        q < 64 &&
+        b.batches[x].count == a.batches[x].count &&
+        b.batches[x].cell == a.batches[x].cell
+    ensures holds(b, open, s, g, x, q) == holds(a, open, s, g, x, q)
+{
+    if q < a.batches[x].count as usize && a.batches[x].count as usize <= FULL {
+        a_place_is_a_rule(a, open, s, g, x, q)
+        a_place_is_a_rule(b, open, s, g, x, q)
+    }
+}
+
+pub ghost fn it_fits_alone(open: [bool], s: Sense, w: usize, shape: i64, link: i64, name: i64)
+    requires w < BATCHES &&
+        0 <= s.list[w] &&
+        is_sensible(s) &&
+        fits(open, s, shape, link, name, s.list[w], s.base[w], s.size[w])
+    ensures if shape == 0 {
+        group_rule(s, no_gap(), w, 1, 0, link, 0)
+    } else {
+        leaf_rule(open, s, w, 1, 0, shape, link, name)
+    }
+{
+    it_makes_sense(s, w)
+}
+
+pub ghost fn another_link(
+    open: [bool],
+    s: Sense,
+    m: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    link: i64,
+    v: i64,
+    name: i64
+)
+    requires m < BATCHES &&
+        0 <= q &&
+        q < 64 &&
+        leaf_rule(open, s, m, c, q, shape, link, name) &&
+        (v != 0 implies
+            0 <= v &&
+                v < BATCHES as i64 &&
+                0 <= s.list[v as usize] &&
+                s.list[v as usize] < IDS as i64 &&
+                s.base[v as usize] == 0 &&
+                s.holder[s.list[v as usize] as usize] == name)
+    ensures leaf_rule(open, s, m, c, q, shape, v, name)
+{}
+
+pub ghost fn it_fits_the_new_one(
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    w: usize,
+    shape: i64,
+    link: i64,
+    name: i64,
+    id: i64,
+    at: i64,
+    k: i64
+)
+    requires w < BATCHES &&
+        is_put(s, t, w, id, at, k) &&
+        fits(open, s, shape, link, name, id, at, k) &&
+        !leads_to(open, shape, link, w) &&
+        (shape == 0 implies link != w as i64)
+    ensures fits(open, t, shape, link, name, t.list[w], t.base[w], t.size[w])
+{}
+
+pub ghost fn a_group_closes(
+    s: Sense,
+    t: Sense,
+    id: usize,
+    at: i64,
+    g: Gap,
+    m: usize,
+    c: i64,
+    q: i64,
+    l: i64,
+    o: i64
+)
+    requires m < BATCHES &&
+        is_sensible(s) &&
+        id < IDS &&
+        0 <= at &&
+        is_shifted_out(s, t, id, at) &&
+        group_rule(s, g, m, c, q, l, o) &&
+        0 <= q &&
+        q < c &&
+        c <= 64 &&
+        (q != 0 implies 0 <= o && o < BATCHES as i64 && s.list[o as usize] == s.list[m])
+    requires g.m == m as i64 implies
+        g.k == 1 &&
+            s.list[m] == id as i64 &&
+            (q == g.r implies at == start_of(s, m, q, o)) &&
+            (q == c - 1 && g.r == c implies at == end_of(s, l))
+    ensures group_rule(t, no_gap(), m, c, q, l, o)
+{
+    it_makes_sense(s, m)
+    if 0 <= l && l < BATCHES as i64 { it_makes_sense(s, l as usize) }
+    if 0 <= o && o < BATCHES as i64 { it_makes_sense(s, o as usize) }
+}
+
+pub ghost fn a_leaf_closes(
+    open: [bool],
+    s: Sense,
+    t: Sense,
+    id: usize,
+    at: i64,
+    m: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    link: i64,
+    name: i64
+)
+    requires m < BATCHES &&
+        is_sensible(s) &&
+        id < IDS &&
+        0 <= at &&
+        at <= ADDED as i64 &&
+        is_shifted_out(s, t, id, at) &&
+        0 <= q &&
+        q < c &&
+        c <= 64 &&
+        0 <= s.list[m] &&
+        leaf_rule(open, s, m, c, q, shape, link, name)
+    requires s.list[m] != id as i64 || at < s.base[m] || s.base[m] + s.size[m] <= at
+    ensures leaf_rule(open, t, m, c, q, shape, link, name)
+{
+    it_makes_sense(s, m)
+    let i = s.base[m] as usize + q as usize
+    if s.list[m] == id as i64 {
+        if at < s.base[m] {
+            assert t.kid[id][i - 1] == s.kid[id][i]
+        } else {
+            assert t.kid[id][i] == s.kid[id][i]
+        }
+    } else {
+        assert t.kid[s.list[m] as usize] == s.kid[s.list[m] as usize]
+    }
+    if 0 <= link && link < BATCHES as i64 { it_makes_sense(s, link as usize) }
+}
+
+pub ghost fn its_list_is_the_same(s: Sense, g: Gap, m: usize, c: i64, q: i64, l: i64, o: i64)
+    requires m < BATCHES && group_rule(s, g, m, c, q, l, o)
+    ensures 0 <= l && l < BATCHES as i64 && s.list[l as usize] == s.list[m]
+{}
+
+pub ghost fn is_started(a: Sense, b: Sense, w: usize, id: usize, k: i64, first: i64, h: i64) -> bool
+    requires w < BATCHES && id < IDS && 0 <= k
+{
+    b.list[w] == id as i64 &&
+        b.base[w] == 0 &&
+        b.size[w] == k &&
+        (forall x in 0..0x01ff_0000: x != w implies
+            b.list[x] == a.list[x] && b.base[x] == a.base[x] && b.size[x] == a.size[x]) &&
+        (forall d in 0..MOST_LISTS: d != id implies
+            b.kid[d] == a.kid[d] && b.holder[d] == a.holder[d]) &&
+        b.holder[id] == h &&
+        forall i in 0..MOST_KIDS: (i as i64) < k implies b.kid[id][i] == first + i as i64
+}
+
+ghost fn one_is_started(
+    a: Sense,
+    b: Sense,
+    w: usize,
+    id: usize,
+    k: i64,
+    first: i64,
+    h: i64,
+    most: i64,
+    clock: i64,
+    z: usize
+)
+    requires w < BATCHES &&
+        id < IDS &&
+        0 <= k &&
+        z < BATCHES &&
+        is_started(a, b, w, id, k, first, h) &&
+        0 <= most &&
+        most + k <= ADDED as i64 &&
+        0 <= clock &&
+        is_in_bounds(a, most, clock, z) &&
+        id as i64 == clock + 1
+    ensures is_in_bounds(b, most + k, clock + 1, z)
+{}
+
+impl Count {
+    @inline
+    pub fn start(mut self, k: usize)
+        requires 1 <= k &&
+            k <= 0x0800_0000 &&
+            0 <= self.id &&
+            self.id < BATCHES &&
+            0 <= self.first &&
+            self.first < 0x7fff_fff0 &&
+            0 <= self.at &&
+            self.at < 0x7fff_fff0 &&
+            self.added as usize + k <= ADDED as usize &&
+            self.clock + 1 < IDS as i64
+        ensures is_started(
+            old(self).s,
+            self.s,
+            self.id,
+            self.clock as usize,
+            k as i64,
+            self.first,
+            self.at
+        ) &&
+            self.clock == old(self).clock + 1 &&
+            self.added as usize == old(self).added as usize + k &&
+            self.id == old(self).id &&
+            self.first == old(self).first &&
+            self.at == old(self).at
+    {
+        ghost let a = self.s
+        ghost let w = self.id
+        ghost let first = self.first
+        ghost let h = self.at
+        ghost let most = self.added as i64
+        ghost let clock = self.clock
+        ghost let id = (clock + 1) as usize
+        ghost var s = self.s
+        assert forall z in 0..0x01ff_0000: is_in_bounds(a, most, clock, z)
+        ghost s.list[w] = clock + 1
+        ghost s.base[w] = 0
+        ghost s.size[w] = k as i64
+        ghost s.holder[id] = h
+        for i in 0..MOST_KIDS
+            invariant s.list[w] == clock + 1 &&
+                s.base[w] == 0 &&
+                s.size[w] == k as i64 &&
+                s.holder[id] == h
+            invariant forall x in 0..0x01ff_0000: x != w implies
+                s.list[x] == a.list[x] && s.base[x] == a.base[x] && s.size[x] == a.size[x]
+            invariant forall d in 0..MOST_LISTS: d != id implies
+                s.kid[d] == a.kid[d] && s.holder[d] == a.holder[d]
+            invariant forall j in 0..MOST_KIDS: j < i implies s.kid[id][j] == first + j as i64
+        {
+            ghost s.kid[id][i] = first + i as i64
+        }
+        self.added += k as u64
+        ghost self.clock = clock + 1
+        ghost self.s = s
+        assert is_started(a, s, w, id, k as i64, first, h)
+        assert forall z in 0..0x01ff_0000: is_in_bounds(
+            s,
+            self.added as i64,
+            clock + 1,
+            z
+        ) by one_is_started(a, s, w, id, k as i64, first, h, most, clock, z)
+    }
+}
+
+pub ghost fn a_new_leaf_place(
+    open: [bool],
+    a: Sense,
+    s: Sense,
+    w: usize,
+    id: usize,
+    k: i64,
+    first: i64,
+    h: i64,
+    q: i64,
+    shape: i64,
+    link: i64
+)
+    requires w < BATCHES &&
+        id < IDS &&
+        1 <= k &&
+        k <= 0x0800_0000 &&
+        0 <= q &&
+        q < 64 &&
+        q < k &&
+        is_started(a, s, w, id, k, first, h) &&
+        shape != 0 &&
+        (0 < shape && shape < open.len as i64 && open[shape as usize] implies link == 0)
+    ensures leaf_rule(open, s, w, k, q, shape, link, first + q)
+{}
+
+pub ghost fn a_new_run_place(
+    b: Batch,
+    a: Sense,
+    s: Sense,
+    w: usize,
+    id: usize,
+    k: i64,
+    first: i64,
+    h: i64
+)
+    requires w < BATCHES &&
+        id < IDS &&
+        1 <= k &&
+        k <= 0x0800_0000 &&
+        is_started(a, s, w, id, k, first, h) &&
+        b.count as i64 == k &&
+        b.name as i64 == first
+    ensures is_placed_run(b, s, w)
+{}
+
+pub ghost fn another_shape(
+    open: [bool],
+    s: Sense,
+    m: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    now: i64,
+    link: i64,
+    name: i64
+)
+    requires m < BATCHES &&
+        0 <= q &&
+        q < 64 &&
+        leaf_rule(open, s, m, c, q, shape, link, name) &&
+        0 < shape &&
+        0 < now &&
+        now < open.len as i64 &&
+        (link == 0 || open[now as usize] == (shape < open.len as i64 && open[shape as usize]))
+    ensures leaf_rule(open, s, m, c, q, now, link, name)
+{}
+
+pub ghost fn a_rule_says(s: Sense, m: usize, c: i64, q: i64, l: usize, o: i64)
+    requires m < BATCHES && l < BATCHES && group_rule(s, no_gap(), m, c, q, l as i64, o)
+    ensures s.list[l] == s.list[m] &&
+        s.base[l] == (if q == 0 { s.base[m] } else { end_of(s, o) }) &&
+        end_of(s, l as i64) == s.base[l] + s.size[l] &&
+        (q == c - 1 implies end_of(s, l as i64) == s.base[m] + s.size[m])
+{}
+
+pub ghost fn a_rule_says_its_list(s: Sense, g: Gap, m: usize, c: i64, q: i64, l: i64, o: i64)
+    requires m < BATCHES && group_rule(s, g, m, c, q, l, o)
+    ensures 0 <= l && l < BATCHES as i64 && s.list[l as usize] == s.list[m]
+{}
+
+pub ghost fn a_leaf_says(
+    open: [bool],
+    s: Sense,
+    m: usize,
+    c: i64,
+    q: i64,
+    shape: i64,
+    l: usize,
+    name: i64
+)
+    requires m < BATCHES &&
+        l < BATCHES &&
+        l != 0 &&
+        0 <= q &&
+        q < 64 &&
+        leaf_rule(open, s, m, c, q, shape, l as i64, name) &&
+        0 < shape &&
+        shape < open.len as i64 &&
+        open[shape as usize]
+    ensures s.list[l] >= 0 && s.base[l] == 0 && s.holder[s.list[l] as usize % MOST_LISTS] == name
+{}
+
+pub ghost fn a_lone_leaf_says(open: [bool], s: Sense, m: usize, shape: i64, link: i64, name: i64)
+    requires m < BATCHES &&
+        is_sensible(s) &&
+        s.list[m] >= 0 &&
+        leaf_rule(open, s, m, 1, 0, shape, link, name)
+    ensures s.size[m] == 1 &&
+        0 <= s.base[m] &&
+        s.base[m] < ADDED as i64 &&
+        s.list[m] < IDS as i64 &&
+        s.kid[s.list[m] as usize][s.base[m] as usize] == name
+{
+    it_makes_sense(s, m)
+}
+
+pub ghost fn it_holds_with_more(
+    store: Store,
+    open: [bool],
+    now: [bool],
+    s: Sense,
+    g: Gap,
+    m: usize,
+    r: usize
+)
+    requires m < store.batches.len &&
+        m < BATCHES &&
+        r < 64 &&
+        holds(store, open, s, g, m, r) &&
+        open.len <= now.len &&
+        (forall z in 0..open.len: now[z] == open[z]) &&
+        (store.batches[m].count as usize <= FULL && r < store.batches[m].count as usize implies
+            nth(store.batches[m], SHAPE, r) < open.len as i64)
+    ensures holds(store, now, s, g, m, r)
+{}
+
+pub ghost fn is_piece(s: Sense, m: usize, k: i64, first: i64) -> bool
+    requires m < BATCHES
+{
+    0 <= s.list[m] &&
+        s.list[m] < IDS as i64 &&
+        0 <= s.base[m] &&
+        s.size[m] == k &&
+        s.base[m] + k <= ADDED as i64 &&
+        forall i in 0..MOST_KIDS: s.base[m] <= i as i64 && i as i64 < s.base[m] + k implies
+            s.kid[s.list[m] as usize % MOST_LISTS][i] == first + i as i64 - s.base[m]
+}
+
+pub ghost fn a_piece_of_leaves(
+    open: [bool],
+    s: Sense,
+    m: usize,
+    k: i64,
+    first: i64,
+    q: i64,
+    shape: i64,
+    link: i64
+)
+    requires m < BATCHES &&
+        is_piece(s, m, k, first) &&
+        0 <= q &&
+        q < 64 &&
+        q < k &&
+        shape != 0 &&
+        (0 < shape && shape < open.len as i64 && open[shape as usize] implies link == 0)
+    ensures leaf_rule(open, s, m, k, q, shape, link, first + q)
+{
+    assert (s.base[m] as usize + q as usize) % MOST_KIDS == (s.base[m] + q) as usize
+}
+
+pub ghost fn a_piece_of_a_run(b: Batch, s: Sense, m: usize)
+    requires m < BATCHES && is_piece(s, m, b.count as i64, b.name as i64)
+    ensures is_placed_run(b, s, m)
+{}
+
+pub ghost fn a_run_is_cut(b: Batch, s: Sense, t: Sense, n: usize, m: usize, from: i64, k: i64)
+    requires n < BATCHES &&
+        m < BATCHES &&
+        0 <= s.list[n] &&
+        is_sensible(s) &&
+        is_placed_run(b, s, n) &&
+        t.kid == s.kid &&
+        t.list[m] == s.list[n] &&
+        t.base[m] == s.base[n] + from &&
+        t.size[m] == k &&
+        0 <= from &&
+        0 <= k &&
+        from + k <= b.count as i64
+    ensures is_piece(t, m, k, b.name as i64 + from)
+{
+    it_makes_sense(s, n)
+}

@@ -1,0 +1,105 @@
+use ends.MOST_KIDS
+use grown.NARROW
+use look.{LIMIT, Span, within}
+use rows.{noted, stretch, taken, takes_up}
+use shape.Shape
+use worth.{Seen, lies_along}
+
+pub ghost fn swept(
+    shapes: [Shape],
+    kid: [i64; MOST_KIDS],
+    note: [Seen; 0x7fff_fff0],
+    row: bool,
+    gap: i64,
+    t: i64,
+    lo: i64,
+    hi: i64
+) -> i64 {
+    if hi <= lo || hi <= 0 || hi > MOST_KIDS as i64 {
+        0
+    } else {
+        swept(shapes, kid, note, row, gap, t, lo, hi - 1) +
+            takes_up(shapes, noted(note, kid[hi as usize - 1]), row, t) +
+            gap
+    }
+}
+
+pub ghost fn two_sweeps(
+    shapes: [Shape],
+    kid: [i64; MOST_KIDS],
+    note: [Seen; 0x7fff_fff0],
+    row: bool,
+    gap: i64,
+    t: i64,
+    lo: i64,
+    m: i64,
+    hi: i64
+)
+    requires 0 <= lo && lo <= m && m <= hi && hi <= MOST_KIDS as i64
+    ensures swept(shapes, kid, note, row, gap, t, lo, hi) ==
+        swept(shapes, kid, note, row, gap, t, lo, m) + swept(shapes, kid, note, row, gap, t, m, hi)
+{
+    if 0 < hi && m < hi { two_sweeps(shapes, kid, note, row, gap, t, lo, m, hi - 1) }
+}
+
+pub ghost fn it_is_all_taken(
+    shapes: [Shape],
+    kid: [i64; MOST_KIDS],
+    note: [Seen; 0x7fff_fff0],
+    row: bool,
+    gap: i64,
+    t: i64,
+    n: i64
+)
+    requires 0 <= n && n <= MOST_KIDS as i64
+    ensures swept(shapes, kid, note, row, gap, t, 0, n) == taken(shapes, kid, note, row, gap, t, n)
+{
+    if 0 < n { it_is_all_taken(shapes, kid, note, row, gap, t, n - 1) }
+}
+
+pub ghost fn one_more_is_swept(
+    shapes: [Shape],
+    kid: [i64; MOST_KIDS],
+    note: [Seen; 0x7fff_fff0],
+    row: bool,
+    gap: i64,
+    t: i64,
+    lo: i64,
+    hi: i64,
+    e: Seen
+)
+    requires 0 <= lo &&
+        lo <= hi &&
+        hi < MOST_KIDS as i64 &&
+        noted(note, kid[hi as usize]).shape == e.shape &&
+        noted(note, kid[hi as usize]).long == e.long
+    ensures swept(shapes, kid, note, row, gap, t, lo, hi + 1) ==
+        swept(shapes, kid, note, row, gap, t, lo, hi) + takes_up(shapes, e, row, t) + gap
+{}
+
+pub ghost fn a_run_is_swept(
+    shapes: [Shape],
+    kid: [i64; MOST_KIDS],
+    note: [Seen; 0x7fff_fff0],
+    row: bool,
+    gap: i64,
+    t: i64,
+    lo: i64,
+    hi: i64,
+    e: Seen
+)
+    requires 0 <= lo &&
+        lo <= hi &&
+        hi <= MOST_KIDS as i64 &&
+        forall i in 0..MOST_KIDS: lo <= i as i64 && (i as i64) < hi implies
+            noted(note, kid[i]).shape == e.shape && noted(note, kid[i]).long == e.long
+    ensures swept(shapes, kid, note, row, gap, t, lo, hi) ==
+        (takes_up(shapes, e, row, t) + gap) * (hi - lo)
+{
+    if 0 < hi && lo < hi {
+        a_run_is_swept(shapes, kid, note, row, gap, t, lo, hi - 1, e)
+        one_more_is_swept(shapes, kid, note, row, gap, t, lo, hi - 1, e)
+        let v = takes_up(shapes, e, row, t) + gap
+        assert v * (hi - lo) == v * (hi - 1 - lo) + v
+    }
+}

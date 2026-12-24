@@ -1,0 +1,137 @@
+use pool.REACH
+
+pub const CLASSES: usize = 600
+
+pub ghost fn apart(a: usize, m: usize, b: usize, n: usize) -> bool { a + m <= b || b + n <= a }
+
+pub ghost fn is_apart_from_spare(spare: [Vec<u32>], at: usize, size: usize) -> bool {
+    forall k in 0..spare.len, i in 0..spare[k].len: apart(at, size, spare[k][i] as usize, 4 * k)
+}
+
+pub ghost fn is_spare(spare: [Vec<u32>], cells: usize) -> bool {
+    spare.len == CLASSES &&
+        (forall k in 0..spare.len, i in 0..spare[k].len: spare[k][i] as usize + 4 * k <= cells) &&
+        forall k in 0..spare.len, i in 0..spare[k].len, l in 0..spare.len, j in 0..spare[l].len: k !=
+            l || i != j implies apart(spare[k][i] as usize, 4 * k, spare[l][j] as usize, 4 * l)
+}
+
+@folded
+pub ghost fn others_stay_out(was: [Vec<u32>], spare: [Vec<u32>], cells: usize) -> bool {
+    forall b in 0..REACH, n in 0..REACH: b + n <= cells && is_apart_from_spare(was, b, n) implies
+        is_apart_from_spare(spare, b, n)
+}
+
+@folded
+pub ghost fn is_new(was: [Vec<u32>], cells: usize, at: usize, size: usize) -> bool {
+    forall b in 0..REACH, n in 0..REACH: b + n <= cells && is_apart_from_spare(was, b, n) implies
+        apart(at, size, b, n)
+}
+
+@folded
+pub ghost fn others_stay_away(
+    was: [Vec<u32>],
+    spare: [Vec<u32>],
+    cells: usize,
+    at: usize,
+    size: usize
+) -> bool {
+    forall b in 0..REACH, n in 0..REACH: b + n <= cells &&
+        is_apart_from_spare(was, b, n) &&
+        apart(at, size, b, n) implies is_apart_from_spare(spare, b, n)
+}
+
+pub ghost fn it_stays_out(was: [Vec<u32>], spare: [Vec<u32>], cells: usize, b: usize, n: usize)
+    requires others_stay_out(was, spare, cells) &&
+        b + n <= cells &&
+        cells < REACH &&
+        is_apart_from_spare(was, b, n)
+    ensures is_apart_from_spare(spare, b, n)
+{}
+
+pub ghost fn it_is_new(was: [Vec<u32>], cells: usize, at: usize, size: usize, b: usize, n: usize)
+    requires is_new(was, cells, at, size) &&
+        b + n <= cells &&
+        cells < REACH &&
+        is_apart_from_spare(was, b, n)
+    ensures apart(at, size, b, n) && apart(b, n, at, size)
+{}
+
+pub ghost fn it_stays_away(
+    was: [Vec<u32>],
+    spare: [Vec<u32>],
+    cells: usize,
+    at: usize,
+    size: usize,
+    b: usize,
+    n: usize
+)
+    requires others_stay_away(was, spare, cells, at, size) &&
+        b + n <= cells &&
+        cells < REACH &&
+        is_apart_from_spare(was, b, n) &&
+        apart(at, size, b, n)
+    ensures is_apart_from_spare(spare, b, n)
+{}
+
+pub fn no_spare() -> Vec<Vec<u32>>
+    needs Alloc
+    ensures is_spare(result, 0)
+{
+    var spare: Vec<Vec<u32>> = Vec.with_capacity(CLASSES)
+    for i in 0..CLASSES
+        invariant spare.len == i && forall k in 0..i: spare[k].len == 0
+    {
+        spare.push(Vec.new())
+    }
+    spare
+}
+
+pub fn take(mut cells: Vec<u8>, mut spare: Vec<Vec<u32>>, size: usize) -> Option<usize>
+    needs Alloc
+    requires size % 4 == 0 && size < 4 * CLASSES && cells.len < REACH && is_spare(spare, cells.len)
+    ensures cells.len < REACH && old(cells).len <= cells.len && is_spare(spare, cells.len)
+    ensures forall x in 0..old(cells).len: (result is Some(at) implies
+            x < at || at + size <= x) implies cells[x] == old(cells)[x]
+    ensures result is Some(at) implies
+        at + size <= cells.len &&
+            is_apart_from_spare(spare, at, size) &&
+            (forall x in at..at + size: cells[x] == 0)
+    ensures others_stay_out(old(spare), spare, old(cells).len)
+    ensures result is Some(at) implies is_new(old(spare), old(cells).len, at, size)
+{
+    if size == 0 { return Some(0) }
+    let k = size / 4
+    if spare[k].pop() is Some(one) {
+        let at = one as usize
+        for i in 0..size
+            invariant cells.len == old(cells).len
+            invariant forall x in at..at + i: cells[x] == 0
+            invariant forall x in 0..cells.len: x < at || at + size <= x implies
+                cells[x] == old(cells)[x]
+        {
+            cells[at + i] = 0
+        }
+        assert forall x in at..at + size: cells[x] == 0
+        return Some(at)
+    }
+    let at = cells.len
+    if at + size >= REACH { return None }
+    for i in 0..size
+        invariant cells.len == at + i
+        invariant forall x in 0..at: cells[x] == old(cells)[x]
+        invariant forall x in at..at + i: cells[x] == 0
+    {
+        cells.push(0)
+    }
+    Some(at)
+}
+
+pub fn give(mut spare: Vec<Vec<u32>>, cells: usize, at: usize, size: usize)
+    needs Alloc
+    requires size % 4 == 0 && size < 4 * CLASSES && cells < REACH && at + size <= cells
+    requires is_spare(spare, cells) && is_apart_from_spare(spare, at, size)
+    ensures is_spare(spare, cells)
+    ensures others_stay_away(old(spare), spare, cells, at, size)
+{
+    if size != 0 { spare[size / 4].push(at as u32) }
+}

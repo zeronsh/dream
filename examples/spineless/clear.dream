@@ -1,0 +1,278 @@
+use ends.MOST_LISTS
+use add.is_well
+use agenda.{
+    Agenda, is_noticed, is_still_there, is_witness, it_is_noticed_as_before, so_it_is_noticed,
+    what_is_noticed
+}
+use batch.{FULL, LINK, NAME, SHAPE}
+use bent.its_level_tells
+use change.told
+use clad
+use desk.Desk
+use evened.its_holder_is
+use fitting.{is_fitting, it_still_fits}
+use ill.{fewer_are_ill, is_ill}
+use ledger.{Ledger, link_of, list_of, name_at, under}
+use page.{Page, same_rest}
+use press.is_whole
+use rid
+use rid.{
+    is_dead, is_less, is_same_or_dead, is_tilted_or_dead, is_unlinked, it_is_alive,
+    it_is_the_same_there, it_stays_unlinked, it_went_with_its_list
+}
+use sense.{IDS, Sense, is_sensible, it_is_sensible, no_gap, nth, turn_of}
+use settled.is_box
+use sprout.{a_heading_heads, a_heading_is_there, is_heading}
+use store.{BATCHES, Store, is_seat_of}
+use tree.{Tree, is_right_name, is_unhung, same_frame}
+use worth.Font
+use written.a_link_leads_down
+
+ghost fn it_is_unlinked(t: Tree, u: Tree, m: usize, j: usize, z: usize)
+    requires is_unhung(t.store, u.store, m, j) &&
+        is_right_name(t.store.batches[m], t.names, t.out, m, j) &&
+        t.store.batches[m].count as usize <= FULL &&
+        z == name_at(t.store.batches[m], j) &&
+        u.names.seat == t.names.seat
+    ensures is_unlinked(u, z)
+{
+    assert (64 * m as i64 + j as i64) / 64 == m as i64 &&
+        (64 * m as i64 + j as i64) % 64 == j as i64
+}
+
+@folded
+ghost fn what_is_left<F: Font>(a: Page<F>, b: Page<F>, z: usize, v: usize) -> bool
+    requires v < b.kids.tree.store.batches.len && v < BATCHES
+{
+    b.kids.tree.store.batches[v].count > 0 implies
+        v < a.kids.tree.store.batches.len &&
+            identical(b.kids.tree.store.batches[v], a.kids.tree.store.batches[v]) &&
+            (v != 0 implies !is_dead(b.kids.tree, b.kids.count.s, list_of(b.kids.count.s, v), z))
+}
+
+ghost fn it_is_left<F: Font>(a: Page<F>, b: Page<F>, z: usize, v: usize)
+    requires is_less(a, b) &&
+        is_whole(b.kids.tree) &&
+        identical(b.kids.gap, no_gap()) &&
+        z < 0x7fff_fff0 &&
+        is_unlinked(b.kids.tree, z) &&
+        b.kids.tree.level[0] == 0 &&
+        v < b.kids.tree.store.batches.len &&
+        v < BATCHES &&
+        is_same_or_dead(a, b, z, v)
+    ensures what_is_left(a, b, z, v)
+{
+    if v != 0 && b.kids.tree.store.batches[v].count > 0 {
+        it_is_alive(b, z, v, (b.kids.tree.clock as i64 - b.kids.tree.level[v]) as usize)
+    }
+    if b.kids.tree.store.batches[v].count > 0 { it_is_the_same_there(a, b, z, v) }
+}
+
+ghost fn a_witness_is_left<F: Font>(
+    a: Page<F>,
+    b: Page<F>,
+    dirty: [u32],
+    z: usize,
+    q: usize,
+    d: usize
+)
+    requires is_less(a, b) &&
+        a.kids.tree.store.batches.len <= BATCHES &&
+        d < IDS &&
+        is_witness(a.kids.tree.store, a.kids.count.s, dirty, q, d) &&
+        !is_dead(b.kids.tree, b.kids.count.s, d, z)
+    requires forall v in 0..b.kids.tree.store.batches.len: is_same_or_dead(a, b, z, v)
+    ensures is_witness(b.kids.tree.store, b.kids.count.s, dirty, q, d)
+{
+    let w = dirty[q] as usize
+    if b.kids.tree.store.batches[w].count == 0 { it_went_with_its_list(a, b, z, w) }
+}
+
+ghost fn it_is_noticed_yet<F: Font>(a: Page<F>, b: Page<F>, g: Agenda, z: usize, m: usize)
+    requires is_less(a, b) &&
+        a.kids.tree.store.batches.len <= BATCHES &&
+        m < b.kids.tree.store.batches.len &&
+        what_is_left(a, b, z, m) &&
+        is_noticed(a.kids.tree.store, a.kids.count.s, a.a, g, 0, IDS, m)
+    requires forall v in 0..b.kids.tree.store.batches.len: is_same_or_dead(a, b, z, v)
+    requires forall d in 0..MOST_LISTS: is_tilted_or_dead(a, b, z, d)
+    ensures is_noticed(b.kids.tree.store, b.kids.count.s, b.a, g, 0, IDS, m)
+{
+    let s = b.kids.count.s
+    let d = list_of(s, m)
+    let t = a.kids.tree.store.batches[m]
+    let u = b.kids.tree.store.batches[m]
+    if m != 0 && u.count > 0 {
+        assert identical(u, t) && !is_dead(b.kids.tree, s, d, z)
+        what_is_noticed(a.kids.tree.store, s, a.a, g, m, d)
+        if u.row && b.a.askew[d] {
+            assert is_tilted_or_dead(a, b, z, d)
+            a_witness_is_left(a, b, g.dirty, z, g.spot[d], d)
+        }
+    }
+    so_it_is_noticed(b.kids.tree.store, s, b.a, g, m, d)
+}
+
+ghost fn it_fits_yet<F: Font>(a: Page<F>, b: Page<F>, z: usize, m: usize, i: usize)
+    requires is_less(a, b) &&
+        a.kids.tree.store.batches.len <= BATCHES &&
+        m < b.kids.tree.store.batches.len &&
+        i < 64 &&
+        is_seat_of(b.kids.tree.store, m, i) &&
+        (is_seat_of(a.kids.tree.store, m, i) implies
+            is_fitting(a.shapes, a.kids.tree.store, a.kids.tree.open, a.a, m, i))
+    requires forall v in 0..b.kids.tree.store.batches.len: what_is_left(a, b, z, v)
+    ensures is_fitting(b.shapes, b.kids.tree.store, b.kids.tree.open, b.a, m, i)
+{
+    let l = link_of(b.kids.tree.store, b.kids.tree.open, m, i)
+    a_link_leads_down(b.kids.tree, m, i)
+    assert what_is_left(a, b, z, m) && what_is_left(a, b, z, l)
+    it_still_fits(
+        a.shapes,
+        a.kids.tree.store,
+        b.kids.tree.store,
+        a.kids.tree.open,
+        a.a,
+        b.a,
+        m,
+        i,
+        m,
+        i,
+        l
+    )
+}
+
+impl<F: Font> Desk<F> {
+    fn raze_under(mut self, l: usize, z: usize)
+        needs Alloc
+        requires 0 < l &&
+            l < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[l].count > 0 &&
+            self.page.kids.tree.loose[l] &&
+            identical(self.page.kids.gap, no_gap()) &&
+            z < 0x7fff_fff0 &&
+            is_unlinked(self.page.kids.tree, z) &&
+            self.page.kids.tree.level[0] == 0
+        requires l < BATCHES &&
+            is_dead(
+                self.page.kids.tree,
+                self.page.kids.count.s,
+                list_of(self.page.kids.count.s, l),
+                z
+            )
+        requires forall v in 0..self.page.kids.tree.store.batches.len: v != 0 &&
+            v < BATCHES &&
+            self.page.kids.tree.store.batches[v].count > 0 &&
+            self.page.kids.tree.loose[v] implies v == l
+        ensures is_less(old(self).page, self.page) &&
+            is_whole(self.page.kids.tree) &&
+            self.sick == old(self).sick &&
+            self.lost == old(self).lost &&
+            self.width == old(self).width &&
+            self.height == old(self).height
+    {
+        ghost let a = self
+        ghost let c = self.page.kids.tree.store.batches.len
+        assert c <= BATCHES
+        assert !a.page.kids.tree.store.batches[0].row && a.page.kids.tree.store.batches[0].count > 0
+        self.page.raze_all(l, z)
+        assert is_unlinked(self.page.kids.tree, z) by it_stays_unlinked(a.page, self.page, z)
+        assert forall v in 0..c: what_is_left(a.page, self.page, z, v) by it_is_left(
+            a.page,
+            self.page,
+            z,
+            v
+        )
+        assert self.page.kids.tree.store.batches[0].count > 0 &&
+            what_is_left(a.page, self.page, z, 0)
+        assert !self.page.kids.tree.store.batches[0].row
+        assert forall m in 0..c: is_noticed(
+            self.page.kids.tree.store,
+            self.page.kids.count.s,
+            self.page.a,
+            self.agenda,
+            0,
+            IDS,
+            m
+        ) by it_is_noticed_yet(a.page, self.page, self.agenda, z, m)
+        assert forall m in 0..c, i in 0..64: is_seat_of(self.page.kids.tree.store, m, i) implies
+            is_fitting(
+                self.page.shapes,
+                self.page.kids.tree.store,
+                self.page.kids.tree.open,
+                self.page.a,
+                m,
+                i
+            ) by it_fits_yet(a.page, self.page, z, m, i)
+        assert is_ill(
+            self.page.a.stale,
+            self.page.kids.tree.names.used,
+            self.page.kids.tree.out,
+            self.sick
+        ) by fewer_are_ill(
+            a.page.a.stale,
+            a.page.kids.tree.names.used,
+            a.page.kids.tree.out,
+            a.sick,
+            self.page.kids.tree.names.used,
+            self.page.kids.tree.out
+        )
+    }
+
+    pub fn clear(mut self, m: usize, r: usize, l: usize)
+        needs Alloc
+        requires is_whole(self.page.kids.tree) &&
+            identical(self.page.kids.gap, no_gap()) &&
+            is_heading(self.page.kids.tree, m, r, l)
+        ensures nth(old(self).page.kids.tree.store.batches[m], NAME, r) >= 0 &&
+            is_whole(self.page.kids.tree) &&
+            identical(self.page.kids.gap, no_gap()) &&
+            identical(self.page.shapes, old(self).page.shapes) &&
+            identical(self.page.font, old(self).page.font) &&
+            self.width == old(self).width &&
+            self.height == old(self).height &&
+            (old(self).lost implies self.lost)
+        ensures self.lost ||
+            forall v in 0..0x7fff_fff0: self.sick[v] implies
+                old(self).sick[v] ||
+                    v as i64 == nth(old(self).page.kids.tree.store.batches[m], NAME, r)
+    {
+        ghost let before = self
+        ghost let t = before.page.kids.tree
+        ghost let s = before.page.kids.count.s
+        ghost let i = turn_of(t.store.batches[m], r)
+        assert l < t.store.batches.len &&
+            l != m &&
+            t.store.batches[l].count > 0 &&
+            is_seat_of(t.store, m, i) &&
+            name_at(t.store.batches[m], i) as i64 ==
+                nth(t.store.batches[m], NAME, r) by a_heading_is_there(t, m, r, l)
+        let z = self.page.kids.tree.store.name(m, self.page.kids.tree.store.slot(m, r)) as usize
+        assert z as i64 == nth(t.store.batches[m], NAME, r) && z == name_at(t.store.batches[m], i)
+        if self.page.kids.tree.store.batches[0].count as usize > FULL ||
+            self.page.kids.tree.store.shape(0, self.page.kids.tree.store.slot(0, 0)) == 0
+        {
+            self.lost = true
+            return
+        }
+        assert t.level[0] == 0 by its_level_tells(t, 0, turn_of(t.store.batches[0], 0))
+        assert is_right_name(t.store.batches[m], t.names, t.out, m, i) && z < 0x7fff_fff0
+        assert s.list[m] >= 0
+        assert l < BATCHES &&
+            0 <= s.list[l] &&
+            s.list[l] < IDS as i64 &&
+            s.holder[s.list[l] as usize] == z as i64 by a_heading_heads(before, m, r, l)
+        self.unhang(m, r)
+        ghost let one = self
+        assert is_unlinked(one.page.kids.tree, z) by it_is_unlinked(t, one.page.kids.tree, m, i, z)
+        assert is_dead(
+            one.page.kids.tree,
+            one.page.kids.count.s,
+            list_of(one.page.kids.count.s, l),
+            z
+        )
+        self.raze_under(l, z)
+        assert identical(self.page.shapes, before.page.shapes) &&
+            identical(self.page.font, before.page.font)
+    }
+}
