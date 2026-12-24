@@ -1281,7 +1281,7 @@ impl Printer<'_> {
             Callee::Method(t, m) => {
                 let Arg::Read(receiver) = &args[0] else { panic!("trait methods borrow their receiver") };
                 self.asked += 1;
-                if let 0 | 1 = self.asked % 4 {
+                if self.asked % 4 < 2 && !matches!(receiver.kind, Kind::Moved(_) | Kind::If(..) | Kind::Match(..) | Kind::MatchMut(..) | Kind::ElseValue(..)) {
                     let _ = write!(self.out, "{}{t}x{m}", if self.asked % 4 == 0 { "lent" } else { "listed" });
                     self.args(args);
                 } else {

@@ -303,7 +303,7 @@ impl<'a> Fcx<'a> {
             let p = &sig.params[0];
             ids[0] = self.receiver(r, p, sig, &inst);
         }
-        if want != NO && self.s.infer.shallow(want) != Ty::UNIT && sig.ret.has(flags::PARAM) && !matches!(sig.ret.kind(), TyKind::Param(..) if self.s.infer.is_open(want)) {
+        if want != NO && self.s.infer.shallow(want) != Ty::UNIT && sig.ret.has(flags::PARAM) && !matches!(sig.ret.kind(), TyKind::Param(..) if self.s.infer.is_open(want) || matches!(self.see_through(self.s.infer.shallow(want)).kind(), TyKind::Any(_))) {
             let ret = match sig.ret.subst(&inst) {
                 ret if matches!(self.s.infer.shallow(want).kind(), TyKind::MutRef(_)) => ret,
                 ret => if let TyKind::MutRef(x) = ret.kind() { x } else { ret },

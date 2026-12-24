@@ -1,0 +1,22 @@
+trait Counted { fn count(self) -> i32 }
+
+impl Counted for bool {
+    fn count(self) -> i32 { if self { 1 } else { 0 } }
+}
+
+impl Counted for i32 {
+    fn count(self) -> i32 { self }
+}
+
+fn told(v: any Counted) -> i32 { v.count() }
+
+fn same<T>(move x: T) -> T { move x }
+
+fn chosen<T: Copy>(a: T, b: T, first: bool) -> T { if first { a } else { b } }
+
+fn main()
+    needs Out, Io
+{
+    let task = Io.spawn(|| true)
+    Out.println("{told(same(true))} {told(chosen(3, 4, false))} {told(Io.wait(move task))}")
+}
