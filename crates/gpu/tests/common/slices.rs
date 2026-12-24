@@ -8,6 +8,7 @@ use dream_ir::*;
 const ROOM: usize = 4;
 const VALUES: usize = 4;
 const FUEL: u64 = 60_000;
+const FEW: [usize; 27] = [53, 53, 53, 11, 12, 13, 14, 14, 15, 16, 19, 22, 24, 25, 32, 38, 39, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52];
 const WORDS: [Type; 3] = [Type::I32, Type::I64, Type::F32];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -54,10 +55,12 @@ struct Make<'a> {
     spans: u32,
     turns: u32,
     counts: Vec<Value>,
+    few: bool,
 }
 
 pub fn generate(seed: u64) -> Kernel {
     let mut r = Rng::new(seed ^ 0x51ce_5000);
+    let few = r.chance(50);
     let group = r.pick(&[1, 2, 3, 4, 8]);
     let count = match r.below(6) {
         0 => 1,
@@ -66,8 +69,8 @@ pub fn generate(seed: u64) -> Kernel {
         _ => r.range(1, 14) as u32,
     };
     let mut slices = vec![];
-    for k in 0..r.range(2, 5) {
-        let how = if k == 0 { Use::Own } else { r.pick(&[Use::Own, Use::Read, Use::Read, Use::Read, Use::Read, Use::Adds, Use::Part]) };
+    for k in 0..if few { 2 } else { r.range(2, 5) } {
+        let how = if k == 0 { Use::Own } else if few { Use::Read } else { r.pick(&[Use::Own, Use::Read, Use::Read, Use::Read, Use::Read, Use::Adds, Use::Part]) };
         let kinds = [Type::I32, Type::I32, Type::I32, Type::I32, Type::F32, Type::I8, Type::I16, Type::I64];
         let fields: Vec<(Type, u32)> = match r.below(4) {
             _ if how == Use::Adds => vec![(Type::I32, 0)],
@@ -88,9 +91,11 @@ pub fn generate(seed: u64) -> Kernel {
             }
             _ => vec![(r.pick(&kinds), 0)],
         };
+        let fields = if few { vec![(Type::I32, 0)] } else { fields };
         let most = fields.iter().map(|f| f.0.bytes()).max().unwrap();
         let size = fields.last().map(|f| f.0.bytes() + f.1).unwrap().next_multiple_of(most);
         let len = match how {
+            Use::Read if few && r.chance(80) => r.below(8) as u32,
             Use::Own => count,
             Use::Part => count * r.range(0, 4) as u32 + if r.chance(30) { r.below(3) as u32 } else { 0 },
             _ => match r.below(8) {
@@ -120,6 +125,10 @@ pub fn generate(seed: u64) -> Kernel {
     given.extend(slices.iter().map(|s| s.len));
     given.extend((0..VALUES).map(|k| match (k, r.below(6)) {
         (3, _) => (r.below(9) as f32 - 2.0).to_bits(),
+        _ if few => {
+            let near = r.below(9) as u32;
+            r.pick(&[near, near, near.wrapping_neg(), slices[1].len.wrapping_add(near).wrapping_sub(4), (1 << 31) - 4 + near, near << 28, r.clone().int(32) as u32])
+        }
         (_, 0) => r.int(32) as u32,
         (_, 1) => slices[r.below(slices.len())].len,
         (_, 2) => (r.below(9) as u32).wrapping_neg(),
@@ -135,8 +144,8 @@ pub fn generate(seed: u64) -> Kernel {
     let mut m = Module::default();
     let id = m.declare("shader", sig, FuncAttrs::default());
     let b = Builder::start(&mut f);
-    let left = r.range(3, 22) as i32;
-    let mut x = Make { r, b, slices: slices.clone(), at: vec![], lens: vec![], vals: vec![], vars: vec![], homes: vec![], given: 0, outs: vec![], counts: vec![], left, depth: 0, spans: 0, turns: 0 };
+    let left = if few { r.range(1, 5) } else { r.range(3, 22) } as i32;
+    let mut x = Make { r, b, slices: slices.clone(), at: vec![], lens: vec![], vals: vec![], vars: vec![], homes: vec![], given: 0, outs: vec![], counts: vec![], few, left, depth: 0, spans: 0, turns: 0 };
     x.start();
     while x.left > 0 {
         x.step();
@@ -379,7 +388,7 @@ impl Make<'_> {
     }
     fn step(&mut self) {
         self.left -= 1;
-        match self.r.below(53) {
+        match if self.few { self.r.pick(&FEW) } else { self.r.below(54) } {
             0..=5 => {
                 let all: Vec<usize> = (0..self.slices.len()).filter(|k| self.slices[*k].how != Use::Adds).collect();
                 let k = self.r.pick(&all);
@@ -606,6 +615,7 @@ impl Make<'_> {
             43..=47 if self.depth < 4 => self.guarded(),
             48..=50 if self.depth < 3 => self.far_turns(),
             51..=52 => self.far_sum(),
+            53 if self.depth < 4 => self.met(),
             _ => {}
         }
     }
@@ -652,11 +662,45 @@ impl Make<'_> {
             self.keep(ty, x);
         }
     }
+    fn some_of(&mut self, more: usize) -> Value {
+        let (v, few) = (self.of(Type::I32), self.r.pick(&[1, 3, 7, 15]));
+        let few = self.b.iconst(Type::I32, few);
+        let v = self.b.bin(BinOp::And, v, few);
+        let k = self.r.below(2 * more) as i64 - more as i64;
+        let k = if self.r.chance(30) { self.of(Type::I32) } else { self.b.iconst(Type::I32, k.max(0)) };
+        let op = self.r.pick(&[BinOp::Add, BinOp::Add, BinOp::Sub, BinOp::Mul]);
+        self.b.bin(op, v, k)
+    }
+    fn met(&mut self) {
+        let v = if self.r.chance(60) { self.some_of(4) } else { self.of(Type::I32) };
+        let c = self.asked_of(v);
+        let (yes, no, end) = (self.b.block(), self.b.block(), self.b.block());
+        let to = self.b.f.add_param(end, Type::I32);
+        let is_plain = self.r.chance(50);
+        self.b.br(c, yes, &[], if is_plain { end } else { no }, if is_plain { std::slice::from_ref(&v) } else { &[] });
+        self.b.switch_to(yes);
+        let other = if self.r.chance(50) { v } else { self.known(Type::I32) };
+        self.b.jump(end, &[other]);
+        self.b.switch_to(no);
+        if is_plain {
+            self.b.ret(&[]);
+        } else {
+            let other = if other == v { self.known(Type::I32) } else { v };
+            self.b.jump(end, &[other]);
+        }
+        self.b.switch_to(end);
+        self.keep(Type::I32, to);
+        self.reached(to);
+    }
     fn asked_of(&mut self, v: Value) -> Value {
         let ty = if self.r.chance(30) { Type::I64 } else { Type::I32 };
         let widen = self.r.pick(&[CastOp::Zext, CastOp::Zext, CastOp::Sext]);
         let x = if ty == Type::I64 { self.b.cast(widen, ty, v) } else { v };
-        let y = match self.r.below(5) {
+        let y = match self.r.below(if self.few { 7 } else { 5 }) {
+            5..=6 => {
+                let some = self.some_of(8);
+                if ty == Type::I64 { self.b.cast(widen, ty, some) } else { some }
+            }
             4 => {
                 let (some, few, more) = (self.of(Type::I32), self.r.pick(&[1, 3, 7]), self.of(Type::I32));
                 let few = self.b.iconst(Type::I32, few);
@@ -679,7 +723,7 @@ impl Make<'_> {
     }
     fn guarded(&mut self) {
         let count = self.counts.last().copied().filter(|_| self.r.chance(65));
-        let mut v = count.unwrap_or_else(|| self.of(Type::I32));
+        let mut v = count.unwrap_or_else(|| if self.few && self.r.chance(50) { self.some_of(4) } else { self.of(Type::I32) });
         if self.b.f.ty(v) != Type::I32 {
             v = self.b.cast(CastOp::Trunc, Type::I32, v);
         }
@@ -725,7 +769,8 @@ impl Make<'_> {
             return;
         }
         let k = self.r.pick(&all);
-        let i = self.b.cast(CastOp::Zext, Type::I64, v);
+        let widen = if self.r.chance(20) { CastOp::Sext } else { CastOp::Zext };
+        let i = self.b.cast(widen, Type::I64, v);
         let i = if self.r.chance(25) {
             let by = self.r.pick(&[1, -1]);
             let by = self.b.i64(by);
@@ -851,7 +896,8 @@ impl Make<'_> {
             let v = self.b.bin(BinOp::And, v, few);
             self.b.bin(BinOp::Add, v, one)
         };
-        let start = if falls { many } else { zero };
+        let many = if self.few && self.r.chance(40) { self.of(Type::I32) } else { many };
+        let start = if self.few && self.r.chance(40) { if self.r.chance(50) { self.some_of(4) } else { self.of(Type::I32) } } else if falls { many } else { zero };
         let i = self.b.f.add_param(body, Type::I32);
         self.b.jump(body, &[start]);
         self.b.switch_to(body);
@@ -1095,51 +1141,85 @@ pub fn expected(k: &Kernel) -> Result<Expected, String> {
 
 pub struct Shader {
     pub words: Vec<u32>,
+    pub text: String,
     pub ready: Ready,
-    pub given: Vec<u8>,
-    pub face: Interface,
 }
 
-pub fn shader(k: &Kernel) -> Result<Shader, String> {
-    let (s, code) = written(k, &Target::Vulkan(Vulkan::default()))?;
-    let Code::Words(words) = code else { unreachable!() };
-    Ok(Shader { words, ..s })
+pub struct Whole {
+    early: Option<Module>,
+    shader: Shader,
+    otherwise: Option<(u32, Shader)>,
 }
 
-pub fn written(k: &Kernel, to: &Target) -> Result<(Shader, Code), String> {
-    let m = joined(&k.module, k.entry, &|_| true).map_err(|e| e.message)?;
-    let mut now = ready(&m, k.entry, *to == Target::Text(Tongue::Metal)).map_err(|e| e.message)?;
-    let room = k.given.len() - ROOM * 4;
-    let early = now.done_early(1, room as u32, ROOM, false);
-    let mut given = k.given.clone();
-    if let Some(e) = early {
-        let mut m = Module::default();
-        let id = m.declare("early", e.f.sig.clone(), FuncAttrs::default());
-        m.define(id, e.f);
-        let mut x = Machine::new(&m);
-        let block = x.buffer(&given, 16).unwrap();
-        let out = x.call(id, &[block]);
-        if !matches!(out, Outcome::Returned(_)) {
-            return Err(format!("FAULT: what is done early ends with {out:?}\n{m}"));
-        }
-        given = x.read(block, given.len() as u64).unwrap().0;
-        if let Some((at, no)) = e.otherwise
-            && given[at as usize..][..4] == [0; 4]
-        {
-            now = no;
-        }
+impl Whole {
+    pub fn of(k: &Kernel, to: &Target) -> Result<Whole, String> {
+        let m = joined(&k.module, k.entry, &|_| true).map_err(|e| e.message)?;
+        let mut now = ready(&m, k.entry, *to == Target::Text(Tongue::Metal)).map_err(|e| e.message)?;
+        let room = k.given.len() - ROOM * 4;
+        let early = now.done_early(1, room as u32, ROOM, false);
+        let write = |ready: Ready| {
+            let mut inputs = vec![Input::Index, Input::Given];
+            inputs.extend(k.slices.iter().enumerate().map(|(n, s)| Input::Buffer { place: n as u32, access: Access::Reads, size: s.size }));
+            for (i, used) in inputs.iter_mut().zip(ready.uses()) {
+                if let Input::Buffer { access, .. } = i {
+                    *access = used.unwrap_or(Access::Reads);
+                }
+            }
+            let trouble = (ready.stops() > 0).then_some(9);
+            let face = Interface { stage: Stage::Kernel(k.group), group: 0, inputs, outputs: vec![], given: k.given.len() as u32, given_at: 8, count_at: Some(0), trouble };
+            let name = if *to == Target::Text(Tongue::Metal) { "shader" } else { "main" };
+            let (words, text) = match ready.write(&face, name, to).map_err(|e| e.message)? {
+                Code::Words(w) => (w, String::new()),
+                Code::Text(t) => (vec![], t),
+                Code::Bytes(_) => unreachable!(),
+            };
+            Ok::<_, String>(Shader { words, text, ready })
+        };
+        let (early, otherwise) = early.map_or((None, None), |e| (Some(e.f), e.otherwise));
+        let early = early.map(|f| {
+            let mut m = Module::default();
+            let id = m.declare("early", f.sig.clone(), FuncAttrs::default());
+            m.define(id, f);
+            m
+        });
+        let otherwise = otherwise.map(|(at, r)| write(r).map(|s| (at, s))).transpose()?;
+        Ok(Whole { early, shader: write(now)?, otherwise })
     }
-    let mut inputs = vec![Input::Index, Input::Given];
-    inputs.extend(k.slices.iter().enumerate().map(|(n, s)| Input::Buffer { place: n as u32, access: Access::Reads, size: s.size }));
-    for (i, used) in inputs.iter_mut().zip(now.uses()) {
-        if let Input::Buffer { access, .. } = i {
-            *access = used.unwrap_or(Access::Reads);
-        }
+    pub fn hash(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        let of = |s: &Shader| (s.words.clone(), s.text.clone());
+        (self.early.as_ref().map(|m| m.to_string()), of(&self.shader), self.otherwise.as_ref().map(|(at, s)| (*at, of(s)))).hash(&mut h);
+        h.finish()
     }
-    let trouble = (now.stops() > 0).then_some(9);
-    let face = Interface { stage: Stage::Kernel(k.group), group: 0, inputs, outputs: vec![], given: given.len() as u32, given_at: 8, count_at: Some(0), trouble };
-    let code = now.write(&face, if *to == Target::Text(Tongue::Metal) { "shader" } else { "main" }, to).map_err(|e| e.message)?;
-    Ok((Shader { words: vec![], ready: now, given, face }, code))
+    pub fn given(&self, given: &[u8]) -> Result<(&Shader, Vec<u8>), String> {
+        let mut given = given.to_vec();
+        if let Some(m) = &self.early {
+            let mut x = Machine::new(m);
+            let block = x.buffer(&given, 16).unwrap();
+            let out = x.call(m.find("early").unwrap(), &[block]);
+            if !matches!(out, Outcome::Returned(_)) {
+                return Err(format!("FAULT: what is done early ends with {out:?}\n{m}"));
+            }
+            given = x.read(block, given.len() as u64).unwrap().0;
+        }
+        let is_other = |at: &u32| given[*at as usize..][..4] == [0; 4];
+        Ok((self.otherwise.as_ref().filter(|o| is_other(&o.0)).map_or(&self.shader, |o| &o.1), given))
+    }
+    pub fn strictly(&self, k: &Kernel) -> Result<Said, String> {
+        let e = match expected(k) {
+            Ok(e) => e,
+            Err(e) => return Ok(Said::Skipped(e)),
+        };
+        let (s, given) = self.given(&k.given)?;
+        let mut buffers: Vec<strict::Buffer> = k.slices.iter().enumerate().map(|(n, s)| strict::Buffer { place: n as u32, bytes: s.bytes.clone() }).collect();
+        buffers.push(strict::Buffer { place: 9, bytes: vec![0; 4] });
+        super::is_valid(&s.words)?;
+        strict::run(&s.words, &given, &mut buffers, [k.count.div_ceil(k.group), 1])?;
+        let trouble = u32::from_le_bytes(buffers.pop().unwrap().bytes.try_into().unwrap());
+        judged(k, &e, s, buffers.into_iter().map(|b| b.bytes).collect(), trouble)?;
+        Ok(Said::Same)
+    }
 }
 
 pub fn judged(k: &Kernel, e: &Expected, s: &Shader, slices: Vec<Vec<u8>>, trouble: u32) -> Result<(), String> {
@@ -1165,22 +1245,10 @@ pub fn judged(k: &Kernel, e: &Expected, s: &Shader, slices: Vec<Vec<u8>>, troubl
 
 pub fn strictly(k: &Kernel) -> Result<Said, String> {
     verify::module(&k.module).map_err(|e| format!("malformed: {e}"))?;
-    let e = match expected(k) {
-        Ok(e) => e,
-        Err(e) => return Ok(Said::Skipped(e)),
-    };
-    let s = match shader(k) {
-        Ok(s) => s,
-        Err(e) if e.starts_with("FAULT") => return Err(e),
-        Err(e) => return Ok(Said::Skipped(e)),
-    };
-    let mut buffers: Vec<strict::Buffer> = k.slices.iter().enumerate().map(|(n, s)| strict::Buffer { place: n as u32, bytes: s.bytes.clone() }).collect();
-    buffers.push(strict::Buffer { place: 9, bytes: vec![0; 4] });
-    super::is_valid(&s.words)?;
-    strict::run(&s.words, &s.given, &mut buffers, [k.count.div_ceil(k.group), 1])?;
-    let trouble = u32::from_le_bytes(buffers.pop().unwrap().bytes.try_into().unwrap());
-    judged(k, &e, &s, buffers.into_iter().map(|b| b.bytes).collect(), trouble)?;
-    Ok(Said::Same)
+    match Whole::of(k, &Target::Vulkan(Vulkan::default())) {
+        Ok(w) => w.strictly(k),
+        Err(e) => Ok(Said::Skipped(e)),
+    }
 }
 
 pub fn plainly(k: &Kernel) -> Result<Said, String> {
@@ -1188,17 +1256,16 @@ pub fn plainly(k: &Kernel) -> Result<Said, String> {
         Ok(e) => e,
         Err(e) => return Ok(Said::Skipped(e)),
     };
-    let (s, code) = match written(k, &Target::Text(Tongue::Metal)) {
-        Ok(s) => s,
-        Err(e) if e.starts_with("FAULT") => return Err(e),
+    let w = match Whole::of(k, &Target::Text(Tongue::Metal)) {
+        Ok(w) => w,
         Err(e) => return Ok(Said::Skipped(e)),
     };
-    let Code::Text(text) = code else { unreachable!() };
+    let (s, given) = w.given(&k.given)?;
     let mut buffers: Vec<(u32, Vec<u8>)> = k.slices.iter().enumerate().map(|(n, s)| (n as u32, s.bytes.clone())).collect();
     buffers.push((9, vec![0; 4]));
-    let mut done = plain::answer(plain::Ask { text, runs: k.count, group: k.group, given: Some((8, s.given.clone())), buffers })?;
+    let mut done = plain::answer(plain::Ask { text: s.text.clone(), runs: k.count, group: k.group, given: Some((8, given)), buffers })?;
     let trouble = u32::from_le_bytes(done.pop().unwrap().try_into().unwrap());
-    judged(k, &e, &s, done, trouble)?;
+    judged(k, &e, s, done, trouble)?;
     Ok(Said::Same)
 }
 

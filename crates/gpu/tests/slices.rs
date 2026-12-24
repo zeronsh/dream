@@ -1,5 +1,6 @@
 mod common;
-use common::slices::{Said, generate, strictly};
+use common::slices::{Said, Whole, generate, strictly};
+use dream_gpu::{Target, Vulkan};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -49,7 +50,9 @@ fn one_kernel_over_slices() {
     let k = generate(setting("FUZZ_FIRST", 0));
     println!("count {} group {} given {:?}\n{:#?}", k.count, k.group, k.given.chunks(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>(), k.slices.iter().map(|s| (s.how, s.size, s.fields.clone(), s.len)).collect::<Vec<_>>());
     println!("{}", k.module);
-    if let Ok(s) = common::slices::shader(&k) {
+    if let Ok(w) = whole(&k)
+        && let Ok((s, _)) = w.given(&k.given)
+    {
         println!("{}", s.ready.module);
         std::fs::write("/tmp/one.spv", s.words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
     }
@@ -60,11 +63,15 @@ fn one_kernel_over_slices() {
     }
 }
 
+fn whole(k: &common::slices::Kernel) -> Result<Whole, String> {
+    Whole::of(k, &Target::Vulkan(Vulkan::default()))
+}
+
 fn stays_inside(k: common::slices::Kernel) {
     match strictly(&k) {
         Ok(Said::Same) => {}
         Ok(Said::Skipped(why)) => panic!("left out: {why}"),
-        Err(e) => panic!("{e}\n{}", common::slices::shader(&k).map(|s| s.ready.module.to_string()).unwrap_or_default()),
+        Err(e) => panic!("{e}\n{}", whole(&k).and_then(|w| Ok(w.given(&k.given)?.0.ready.module.to_string())).unwrap_or_default()),
     }
 }
 
@@ -262,4 +269,121 @@ b3:
             }
         }
     }
+}
+
+#[test]
+fn what_is_asked_ahead_is_as_strict_as_what_it_replaces() {
+    use common::slices::{Use, kernel};
+    let some = "  v20 = iconst.i32 3\n  v21 = and v0, v20\n  v22 = add v21, v8\n";
+    let bodies = [
+        "  v23 = cmp.ult v22, v20\n  v24 = iconst.i32 0\n  br v23, b9(v22), b9(v24)\nb9(v60: i32):\n",
+        "  v23 = cmp.ult v22, v20\n  v24 = iconst.i32 0\n  br v23, b9(v22), b8\nb8:\n  store v9, v11 + 0 align 4\n  jump b9(v24)\nb9(v60: i32):\n",
+        "  v23 = cmp.uge v22, v20\n  v24 = iconst.i32 0\n  br v23, b9(v22), b8\nb8:\n  store v9, v11 + 0 align 4\n  jump b9(v24)\nb9(v60: i32):\n",
+        "  v23 = cmp.uge v22, v20\n  v24 = iconst.i32 0\n  br v23, b8, b9(v22)\nb8:\n  store v9, v11 + 0 align 4\n  jump b9(v24)\nb9(v60: i32):\n",
+        "  v23 = cmp.ult v22, v20\n  v24 = iconst.i32 0\n  br v23, b8, b9(v22)\nb8:\n  store v9, v11 + 0 align 4\n  jump b9(v24)\nb9(v60: i32):\n",
+        "  v23 = iconst.i32 1\n  v24 = and v0, v23\n  v25 = add v24, v9\n  v26 = cmp.ne v22, v25\n  br v26, b9(v22), b2\nb9(v60: i32):\n",
+        "  v23 = cmp.uge v22, v20\n  v24 = iconst.i32 0\n  br v23, b9(v24), b9(v22)\nb9(v60: i32):\n",
+        "  v23 = cmp.uge v22, v9\n  br v23, b9(v21), b9(v22)\nb9(v60: i32):\n",
+        "  v23 = cmp.ult v22, v9\n  br v23, b9(v21), b9(v22)\nb9(v60: i32):\n",
+        "  v23 = iconst.i32 0\n  v24 = cmp.ne v22, v23\n  check.divzero v24\n  v60 = urem v9, v22\n",
+        "  v23 = iconst.i32 7\n  v60 = urem v22, v23\n",
+        "  v23 = iconst.i32 5\n  v60 = srem v22, v23\n",
+        "  v23 = iconst.i32 5\n  v60 = sdiv v22, v23\n",
+        "  v23 = iconst.i32 2\n  v60 = ashr v22, v23\n",
+        "  v60 = mul v22, v9\n",
+        "  v60 = ck.smul v22, v9\n",
+        "  v60 = ck.smul v9, v22\n",
+        "  v60 = ck.umul v22, v9\n",
+        "  v60 = ck.sadd v22, v9\n",
+        "  v60 = ck.ssub v22, v9\n",
+        "  v60 = ck.usub v22, v9\n",
+        "  v23 = iconst.i32 7\n  v24 = and v0, v23\n  v25 = cmp.ne v22, v24\n  br v25, b9, b2\nb9:\n  v60 = add v22, v23\n",
+        "  v23 = iconst.i32 7\n  v24 = and v0, v23\n  v25 = cmp.ne v22, v24\n  br v25, b9(v22), b2\nb9(v60: i32):\n",
+        "  v23 = iconst.i32 32\n  v24 = cmp.ult v9, v23\n  check.shift v24\n  v60 = shl v8, v9\n",
+        "  v23 = iconst.i32 0\n  v24 = cmp.ne v9, v23\n  check.divzero v24\n  v25 = iconst.i32 -1\n  v26 = cmp.ne v9, v25\n  check.overflow v26\n  v60 = sdiv v22, v9\n",
+        "  v23 = iconst.i32 0\n  v24 = cmp.ne v9, v23\n  check.divzero v24\n  v60 = udiv v22, v9\n",
+        "  v60 = smin v22, v9\n",
+        "  v60 = smax v22, v9\n",
+        "  v60 = umin v22, v9\n",
+        "  v60 = umax v22, v9\n",
+        "  v23 = cmp.ne v22, v9\n  check.assert v23\n  v60 = iconst.i32 0\n",
+        "  v23 = iconst.i32 1\n  v24 = and v0, v23\n  v25 = add v24, v9\n  v26 = cmp.ne v22, v25\n  check.assert v26\n  v60 = iconst.i32 0\n",
+        "  v23 = iconst.i32 1\n  v24 = and v0, v23\n  v25 = add v24, v9\n  v26 = cmp.ne v25, v22\n  check.assert v26\n  v60 = iconst.i32 0\n",
+        "  v23 = cmp.slt v22, v9\n  check.assert v23\n  v60 = iconst.i32 0\n",
+        "  v23 = cmp.ule v9, v22\n  check.assert v23\n  v60 = iconst.i32 0\n",
+    ];
+    let loops = |index: &str, cc: &str, up: &str, start: &str| {
+        format!(
+            "  v23 = iconst.i32 1
+  v30 = iconst.i32 -3
+  v31 = iconst.i32 2147483645
+  v32 = iconst.i32 -1
+  jump b9({start})
+b9(v24: i32):
+  v25 = iconst.i32 3
+{index}  v61 = zext.i64 v60
+  v62 = cmp.ult v61, v7
+  check.bounds v62
+  v63 = addr v3 + v61 * 4 + 0
+  v64 = load.i32 v63 + 0 align 4
+  store v64, v11 + 0 align 4
+  v26 = {up} v24, v23
+  v27 = cmp.{cc} v26, v9
+  br v27, b9(v26), b2
+"
+        )
+    };
+    let mut all: Vec<(String, bool)> = bodies.iter().map(|b| (b.to_string(), false)).collect();
+    for index in ["  v60 = add v24, v23\n", "  v60 = add v24, v25\n", "  v28 = iconst.i32 30\n  v29 = lshr v24, v28\n  v60 = sub v25, v29\n", "  v28 = iconst.i32 31\n  v60 = lshr v24, v28\n"] {
+        for cc in ["ne", "ult", "ule", "slt", "sle"] {
+            for up in ["add", "ck.uadd", "ck.sadd"] {
+                for start in ["v8", "v22", "v30", "v31", "v32"] {
+                    all.push((loops(index, cc, up, start), true));
+                }
+            }
+        }
+    }
+    let least = [0, 1, 3, 7, 100, 1 << 31, (1 << 31) - 1, (1 << 31) - 3, u32::MAX, u32::MAX - 1, u32::MAX - 2, u32::MAX - 5];
+    let next = AtomicU64::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..setting("FUZZ_THREADS", std::thread::available_parallelism().map_or(4, |n| n.get() as u64)) {
+            s.spawn(|| {
+                while let Some((body, turns)) = all.get(next.fetch_add(1, Relaxed) as usize) {
+                    for widen in if *turns { &["zext"][..] } else { &["zext", "sext"] } {
+                        let end = "  v61 = WIDEN.i64 v60\n  v62 = cmp.ult v61, v7\n  check.bounds v62\n  v63 = addr v3 + v61 * 4 + 0\n  v64 = load.i32 v63 + 0 align 4\n  store v64, v11 + 0 align 4\n  jump b2\n".replace("WIDEN", widen);
+                        let text = format!(
+                            "func @shader(v0: i32, v1: ptr noalias nonnull, v2: ptr noalias nonnull align 4, v3: ptr noalias nonnull align 4) {{
+b0:
+  v4 = load.i32 v1 + 0 align 4
+  v5 = cmp.ult v0, v4
+  br v5, b1, b2
+b1:
+  v6 = load.i32 v1 + 8 align 4
+  v7 = zext.i64 v6
+  v8 = load.i32 v1 + 12 align 4
+  v9 = load.i32 v1 + 16 align 4
+  v10 = zext.i64 v0
+  v11 = addr v2 + v10 * 4 + 0
+{some}{body}{}b2:
+  ret
+}}
+",
+                            if *turns { "" } else { &end }
+                        );
+                        let of = |x: u32, y: u32, len: usize, count: u32| kernel(&text, count, 4, &[(Use::Own, 4, &[0; 16][..count as usize * 4]), (Use::Read, 4, &[9; 20][..len * 4])], &[x, y]);
+                        let made = whole(&of(0, 0, 1, 1)).unwrap();
+                        for k in 0..least.len() * least.len() * 6 {
+                            let (x, y, len, count) = (least[k / 6 % least.len()], least[k / 6 / least.len()], [1, 3, 5][k % 3], [1, 4][k / 3 % 2]);
+                            match made.strictly(&of(x, y, len, count)) {
+                                Ok(Said::Same) => {}
+                                Ok(Said::Skipped(why)) if *turns && why == "OutOfFuel" => {}
+                                Ok(Said::Skipped(why)) => panic!("left out: {why}\n{text}"),
+                                Err(e) => panic!("{x} {y} {len} {count}: {e}\n{text}"),
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
 }

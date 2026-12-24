@@ -51,6 +51,11 @@ fn found(a: Ask) -> Answer {
     Err(LATER.into())
 }
 
+pub fn forget() {
+    ASKED.lock().unwrap().clear();
+    ANSWERS.lock().unwrap().clear();
+}
+
 pub fn run_all_asked(dir: &Path, compiler: &str, jobs: usize, each: usize) {
     let asked: Vec<(u64, Ask)> = std::mem::take(&mut *ASKED.lock().unwrap()).into_iter().collect();
     let mut parts: Vec<(usize, &[(u64, Ask)])> = vec![];

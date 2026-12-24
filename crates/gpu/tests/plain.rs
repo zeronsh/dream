@@ -9,6 +9,8 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+static ALONE: Mutex<()> = Mutex::new(());
+
 fn setting(name: &str, default: u64) -> u64 {
     std::env::var(name).map_or(default, |s| s.parse().unwrap())
 }
@@ -23,6 +25,7 @@ fn compiler() -> Option<&'static str> {
 
 fn failures(name: &str, seeds: u64, each: usize, check: &(dyn Fn(u64) -> Result<bool, String> + Sync)) -> (u64, Vec<String>) {
     let Some(compiler) = compiler() else { return (seeds, vec![]) };
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let jobs = setting("FUZZ_THREADS", std::thread::available_parallelism().map_or(4, |n| n.get() as u64)) as usize;
     let (first, count) = (setting("FUZZ_FIRST", 0), setting("FUZZ_COUNT", seeds));
     let over = |f: &(dyn Fn(u64) + Sync)| {
