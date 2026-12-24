@@ -20,7 +20,7 @@ mod walks;
 use crate::frame::Frame;
 use crate::isel::Isel;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
-use crate::mir::{CLASSES, Class, MFunc, Opnd, Remat, VReg};
+use crate::mir::{CLASSES, Class, MFunc, NO_OPND, Opnd, Remat, VReg};
 pub use crate::words::Code;
 use crate::words::layout;
 use dream_a64::abi::{self, Assigner, Reg as R};
@@ -190,6 +190,7 @@ impl Machine for A64 {
     const EXCHANGES_VECTORS: bool = true;
     const MASKS: bool = false;
     const ONE_WAY_FIRST: bool = true;
+    const PAIRS_ACCESSES: bool = true;
     const CASES_OF_A_TABLE: usize = 7;
     const TABLES_HAVE_ADDRESSES: bool = true;
     const FILLS: Option<i64> = Some(64);
@@ -333,6 +334,10 @@ impl Machine for A64 {
     }
     fn accesses_memory(i: &MInst) -> bool {
         matches!(i.op, Op::Load | Op::Store)
+    }
+    fn may_be_one(f: &MFunc<A64>, a: &MInst, b: &MInst) -> bool {
+        let base = |i: &MInst| (i.mbase != NO_OPND).then(|| f.opnds(i)[i.mbase as usize].v);
+        a.vop == b.vop && a.op == b.op && emit::paired_after(a) == Some(a.disp.abs_diff(b.disp)) && (base(a), a.msym, a.mtarget) == (base(b), b.msym, b.mtarget)
     }
 }
 

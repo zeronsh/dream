@@ -17,6 +17,7 @@ const WORTH_REGISTERS: f64 = 0.98;
 const MOST_COMPARED: usize = 16;
 const KIN_DEPTH: u32 = 4;
 const SINK_WINDOW: u32 = 48;
+const PAIR_WINDOW: usize = 24;
 const SLOW_TURN: u32 = 4;
 const LONGEST_TURN: usize = 8;
 const TURNS_AHEAD: usize = 3;
@@ -64,6 +65,9 @@ pub fn schedule<M: Machine>(f: &mut MFunc<M>, fl: &Flow, live: &Live, pressure: 
     fl.loops.iter().filter(|l| l.parent != NO_LOOP).for_each(|l| parents[l.parent as usize] = true);
     for (l, _) in fl.loops.iter().zip(&parents).filter(|(_, parent)| !**parent) {
         changed |= s.follow_recurrence(f, live, l, cpu);
+    }
+    for b in f.blocks.ids().filter(|_| M::PAIRS_ACCESSES) {
+        changed |= s.draw_together(f, live, b, fl.depth(b));
     }
     changed
 }
@@ -224,6 +228,61 @@ impl<M: Machine> Scheduler<M> {
             changed = true;
         }
         changed
+    }
+
+    fn draw_together(&mut self, f: &mut MFunc<M>, live: &Live, b: MBlock, depth: u32) -> bool {
+        let range = f.blocks[b].insts.clone();
+        let insts = &f.insts[range.start as usize..range.end as usize];
+        let mut order: Vec<u32> = (0..insts.len() as u32).collect();
+        let mut free: Vec<bool> = insts.iter().map(M::accesses_memory).collect();
+        if free.iter().filter(|x| **x).count() < 2 {
+            return false;
+        }
+        let memory = Memory::of(f, insts, depth);
+        let place = |i: &MInst<M>| (i.mbase != NO_OPND && i.mindex == NO_OPND && i.msym == MSym::None).then(|| f.opnds(i)[i.mbase as usize].v);
+        let defines = |a: &MInst<M>, b: &MInst<M>| f.opnds(a)[..a.ndefs as usize].iter().any(|d| f.opnds(b).iter().any(|o| o.v == d.v));
+        let meet = |a: &MInst<M>, b: &MInst<M>| {
+            let (x, y) = (M::effects(a), M::effects(b));
+            let (m, n) = (memory.touched(a, &x), memory.touched(b, &y));
+            let apart = || place(a).is_some_and(|p| place(b) == Some(p)) && (a.disp + a.size as i32 <= b.disp || b.disp + b.size as i32 <= a.disp);
+            let touch = (x.writes && (y.reads || y.writes) || x.reads && y.writes) && m.start < n.end && n.start < m.end && !apart();
+            x.barrier || y.barrier || touch || defines(a, b) || defines(b, a)
+        };
+        let mut changed = false;
+        for j in 1..insts.len() {
+            let late = order[j] as usize;
+            if !free[late] {
+                continue;
+            }
+            let Some(i) = (j.saturating_sub(PAIR_WINDOW)..j).rev().find(|i| free[order[*i] as usize] && M::may_be_one(f, &insts[order[*i] as usize], &insts[late])) else { continue };
+            let early = order[i] as usize;
+            let between = || order[i + 1..j].iter().map(|k| &insts[*k as usize]);
+            if meet(&insts[early], &insts[late]) {
+                continue;
+            }
+            if !between().any(|k| meet(k, &insts[late])) {
+                order[i + 1..=j].rotate_right(1);
+            } else if !between().any(|k| meet(&insts[early], k)) {
+                order[i..j].rotate_left(1);
+            } else {
+                continue;
+            }
+            (free[early], free[late]) = (false, false);
+            changed |= i + 1 != j;
+        }
+        if !changed {
+            return false;
+        }
+        let kept: Vec<u32> = (0..insts.len() as u32).collect();
+        let most = f.pressure();
+        let (after, before) = (self.peak(f, live, b, &order, range.start), self.peak(f, live, b, &kept, range.start));
+        if (f.classes()).any(|c| after[c] > most[c].max(before[c])) {
+            return false;
+        }
+        self.out.clear();
+        self.out.extend(order.iter().map(|i| insts[*i as usize]));
+        f.insts[range.start as usize..range.end as usize].copy_from_slice(&self.out);
+        true
     }
 
     fn graph(&mut self, f: &MFunc<M>, insts: &[MInst<M>], us: &[Unit], depth: u32) -> (Before, Vec<u32>) {

@@ -115,8 +115,9 @@ impl Emit<A64> for Emitter<'_> {
             }
             let stores = all.iter().filter_map(stored_at);
             stores.for_each(|v| if let Some(m) = moved.iter_mut().find(|m| m.0 == v) { m.1 += 1 });
-            for i in all.iter().filter(|i| i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND) {
-                let passes = stored_at(i).and_then(|v| moved.iter().find(|m| m.0 == v)).is_some_and(|m| i.size == 16 || m.1 >= ROW);
+            let is_one = |k: usize| k < all.len() && k > 0 && <A64 as Machine>::may_be_one(f, &all[k - 1], &all[k]);
+            for (k, i) in all.iter().enumerate().filter(|(_, i)| i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND) {
+                let passes = is_one(k) || is_one(k + 1) || stored_at(i).and_then(|v| moved.iter().find(|m| m.0 == v)).is_some_and(|m| i.size == 16 || m.1 >= ROW);
                 if !passes {
                     self.notes.anywhere |= field(i.disp);
                     let mut around = self.fl.loop_of[n];
@@ -882,6 +883,11 @@ impl Emitter<'_> {
     }
 }
 
+pub fn paired_after(i: &MInst) -> Option<u32> {
+    let form = Access(i.vop.0);
+    let step = 1 << form.log2();
+    (matches!(i.op, Op::Load | Op::Store) && i.mindex == NO_OPND && matches!(i.msym, MSym::None | MSym::Slot) && i.disp % step == 0 && pair_of(form).is_some()).then_some(step as u32)
+}
 fn is_load(form: Access) -> bool {
     form.0 >> 22 & 3 != 0 && form != STR_Q
 }

@@ -140,6 +140,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const CHAIN_STACK: u32 = Conv::CHAIN_STACK;
     const MASKS: bool;
     const ONE_WAY_FIRST: bool = false;
+    const PAIRS_ACCESSES: bool = false;
     const FILLS: Option<i64>;
     const COPIES: Option<i64>;
     const JUMPS_THROUGH_MEMORY: bool = false;
@@ -229,4 +230,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn fuses(first: &MInst<Self>, second: &MInst<Self>, cpu: &Cpu) -> bool;
     fn accesses_vector(i: &MInst<Self>) -> bool;
     fn accesses_memory(i: &MInst<Self>) -> bool;
+    fn may_be_one(_: &MFunc<Self>, _: &MInst<Self>, _: &MInst<Self>) -> bool {
+        false
+    }
 }

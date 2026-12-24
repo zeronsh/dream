@@ -451,6 +451,18 @@ fn a_walk_moves_its_pointer_with_the_last_access() {
     assert_eq!((count("ldp q", "], #0x40"), count("stp q", "], #0x40"), count("ldp q", ""), count("stp q", "")), (1, 1, 2, 2), "{all:#?}");
 }
 #[test]
+fn neighbours_in_rows_that_are_read_and_written_in_turns_go_together() {
+    for (classes, together) in [([0, 1, 2], (3, 3)), ([0, 1, 1], (0, 1))] {
+        let turns = || (0..2).flat_map(|k| (0..3).map(move |r| (r, k)));
+        let loads: String = turns().map(|(r, k)| format!("  v{} = load.i64x2 v{r} + {} alias a{}\n", 10 + 3 * k + r, 16 * k, classes[r])).collect();
+        let sums: String = turns().map(|(r, k)| format!("  v{} = add v{1}, v{1}\n", 20 + 3 * k + r, 10 + 3 * k + r)).collect();
+        let stores: String = turns().map(|(r, k)| format!("  store v{}, v{r} + {} alias a{}\n", 20 + 3 * k + r, 16 * k, classes[r])).collect();
+        let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr, v2: ptr) {{\n  alias a0 domain 0\n  alias a1 domain 0\n  alias a2 domain 0\nb0:\n{loads}{sums}{stores}  ret\n}}\n"));
+        let count = |start: &str| all.iter().filter(|l| l.starts_with(start)).count();
+        assert_eq!((count("ldp q"), count("stp q")), together, "{all:#?}");
+    }
+}
+#[test]
 fn three_vectors_are_joined_at_once_where_the_processor_can() {
     let text = "func @main(v0: ptr) {\nb0:\n  v1 = load.i64x2 v0 + 0\n  v2 = load.i64x2 v0 + 16\n  v3 = load.i64x2 v0 + 32\n  v4 = load.i64x2 v0 + 48\n  v5 = xor v1, v2\n  v6 = xor v5, v3\n  v7 = andnot v4, v6\n  v8 = xor v7, v1\n  store v8, v0 + 0\n  ret\n}\n";
     for (cpu, joined) in [("apple-m1", ["eor3", "bcax"].as_slice()), ("armv8-a", &["bic", "eor", "eor", "eor"])] {
@@ -464,9 +476,9 @@ fn three_vectors_are_joined_at_once_where_the_processor_can() {
 }
 #[test]
 fn lanes_of_a_walk_are_read_in_pairs_and_fields_that_were_stored_alone_are_not() {
-    for (stores, paired) in [(8, 4), (2, 3)] {
+    for (stores, apart, paired) in [(8, 4, 4), (2, 4, 4), (2, 8, 2)] {
         let loads: String = (0..8).map(|k| format!("  v{} = load.i32 v10 + {}\n", 20 + k, 4 * k)).collect();
-        let kept: String = (0..stores).map(|k| format!("  store v{}, v11 + {}\n", 27 - k, 4 * k)).collect();
+        let kept: String = (0..stores).map(|k| format!("  store v{}, v11 + {}\n", 27 - k, apart * k)).collect();
         let sums: String = (0..8).map(|k| format!("  v{} = add v{}, v{}\n", 40 + k, if k == 0 { 20 } else { 39 + k }, 20 + k)).collect();
         let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr, v2: i64) -> i32 {{\nb0:\n  v3 = iconst.i64 0\n  v4 = iconst.i64 8\n  jump b1(v3)\nb1(v5: i64):\n  v10 = addr v0 + v5 * 4 + 0\n  v11 = addr v1 + v5 * 4 + 0\n{loads}{sums}{kept}  v6 = add v5, v4\n  v7 = cmp.ne v6, v2\n  br v7, b1(v6), b2\nb2:\n  ret v47\n}}\n"));
         assert_eq!(all.iter().filter(|l| l.starts_with("ldp w")).count(), paired, "{all:#?}");
