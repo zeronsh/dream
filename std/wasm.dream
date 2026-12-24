@@ -774,7 +774,7 @@ pub fn environment() -> ptr<usize> {
             ))
         }
         let places = int_to_ptr<usize>(needed((count + 1) * size_of<usize>() + bytes))
-        if count > 0 {
+        if !on_web() && count > 0 {
             host_call<(ptr<usize>, ptr<usize>), u32>("environ_get@wasi_snapshot_preview1", (
                 places,
                 places.add(count + 1)

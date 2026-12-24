@@ -674,7 +674,7 @@ fn rebuild_with(job: &Job, state: &mut State, texts: Changed, timings: &mut Timi
         return Ok(Some(Built::Nothing));
     }
     changed = with(&stale.iter().copied().collect::<Vec<_>>());
-    let whole = Whole { o, first_file: 0, tested: 0, loaded, store, output, keep: false, shows_at_once: false };
+    let whole = Whole { o, first_file: 0, tested: 0, loaded, store, output, keep: false, shows_at_once: false, lacks_std: false };
     if program.main != had_main {
         return whole.lower(program, sources, first, timings).map(|b| Some(b.0));
     }

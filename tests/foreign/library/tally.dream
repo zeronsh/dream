@@ -1,0 +1,210 @@
+use back.call_back
+use std.c.{CStr, Foreign}
+use std.host.on_panic
+use std.refs.Ref
+
+pub foreign type Tally {
+    seen: Map<String, u64>
+    order: Vec<String>
+    counts: Vec<u32>
+}
+
+pub foreign type Chain { first: Ref<Link>? = None }
+
+struct Link {
+    value: i64
+    next: Ref<Link>? = None
+}
+
+foreign enum Refusal: i32 {
+    ODD = 70
+    NEGATIVE = 71
+}
+
+enum TallyError {
+    Empty
+    TooLong { most: usize }
+}
+
+pub foreign fn tally_new() -> Tally { Tally { seen: Map.new(), order: [], counts: [] } }
+
+pub foreign fn tally_of(first: str) -> Tally
+    needs Alloc
+    fails TallyError
+{
+    var made = tally_new()
+    for word in first.split(" ") { tally_add(mut made, word)? }
+    made
+}
+
+pub foreign fn tally_add(mut t: Tally, word: str) -> u64
+    needs Alloc
+    fails TallyError
+{
+    if word.is_empty { fail TallyError.Empty }
+    if word.len > 1000 { fail TallyError.TooLong { most: 1000 } }
+    let next = t.seen.get(word).or(0) + 1
+    if next == 1 { t.order.push(word.to_string()) }
+    t.seen.insert(word.to_string(), next)
+    next
+}
+
+pub foreign fn tally_forget(mut t: Tally) {
+    t.seen.clear()
+    t.order.clear()
+}
+
+pub foreign fn tally_count(t: view Tally) -> usize { t.order.len }
+
+pub foreign fn tally_word(t: view Tally, i: usize) -> str {
+    if i < t.order.len { t.order[i] } else { "" }
+}
+
+pub foreign fn tally_longest(t: view Tally) -> usize
+    needs Alloc
+{
+    let lengths: Vec<usize> = t.order.iter().map(|w| w.len).collect()
+    lengths.iter().max().or(0)
+}
+
+pub foreign fn tally_joined(mut t: Tally, between: str) -> String
+    needs Alloc
+{
+    t.order.join(between)
+}
+
+pub foreign fn tally_counts(mut t: Tally) -> [u32]
+    needs Alloc
+    fails TallyError
+{
+    if t.order.len == 0 { fail TallyError.Empty }
+    t.counts.clear()
+    for word in t.order { t.counts.push(t.seen.get(word).or(0) as u32) }
+    t.counts
+}
+
+pub foreign fn tally_squares(mut t: Tally) -> Vec<u64>
+    needs Alloc
+{
+    t.order.iter().map(|w| t.seen.get(w).or(0) * t.seen.get(w).or(0)).collect()
+}
+
+pub foreign fn tally_take_over(mut t: Tally, from: view Tally)
+    needs Alloc
+{
+    for word in from.order {
+        if !t.seen.contains(word) { t.order.push(word.to_string()) }
+        t.seen.insert(word.to_string(), t.seen.get(word).or(0) + from.seen.get(word).or(0))
+    }
+}
+
+pub foreign fn tally_during(mut t: Tally, call: foreign fn())
+    needs Alloc, Foreign
+{
+    call_back(call)
+    t.order.push("during".to_string())
+}
+
+pub foreign fn tally_while_seen(t: view Tally, call: foreign fn()) -> usize
+    needs Foreign
+{
+    call_back(call)
+    t.order.len
+}
+
+pub foreign fn tally_on_panic(tell: foreign fn(CStr)?) { on_panic(tell) }
+
+pub foreign fn tally_risky(mut t: Tally, at: usize) -> u64
+    needs Alloc
+    fails TallyError
+{
+    if t.order.len == 0 { fail TallyError.Empty }
+    t.order.push("unfinished".to_string())
+    let word = "{t.order[at]}"
+    if word == "word3" { panic("nobody likes {word}") }
+    t.seen.get(word).or(0)
+}
+
+pub foreign fn tally_seen_at(t: view Tally, at: usize) -> usize
+    needs Alloc
+    fails TallyError
+{
+    let words: Vec<String> = t.order.iter().map(|w| w.to_upper()).collect()
+    words[at].len
+}
+
+pub foreign fn tally_made_of(parts: usize) -> Tally
+    needs Alloc
+    fails TallyError
+{
+    var t = tally_new()
+    t.order.push("{100 / parts}")
+    t
+}
+
+pub foreign fn tally_last(move t: Tally, at: usize) -> usize
+    fails TallyError
+{
+    t.order[at].len
+}
+
+pub foreign fn tally_asks(mut t: Tally, call: foreign fn()) -> usize
+    needs Alloc, Foreign
+    fails TallyError
+{
+    call_back(call)
+    t.order.push("asked".to_string())
+    t.order.len
+}
+
+pub foreign fn tally_together(t: view Tally, at: usize) -> usize
+    fails TallyError
+{
+    let words = t.order
+    let lengths = [1usize, 2, 3, 4, 5, 6, 7, 8]
+    lengths.par_each(|n| if words[at + n].len == 0 { panic("empty") })
+    words.len
+}
+
+pub foreign fn tally_free(move t: Tally) {}
+
+pub foreign fn tally_end(move t: Tally) -> usize { t.order.len }
+
+pub foreign fn chain_new() -> Chain { Chain {} }
+
+pub foreign fn chain_add(mut c: Chain, value: i64)
+    needs Alloc
+{
+    c.first = Some(Ref.new(Link { value, next: c.first }))
+}
+
+pub foreign fn chain_sum(mut c: Chain) -> i64 {
+    var (at, sum) = (c.first, 0i64)
+    while at is Some(link) {
+        sum += link.value
+        at = link.next
+    }
+    sum
+}
+
+pub foreign fn chain_free(move c: Chain) {}
+
+pub foreign fn sum_of(xs: [f64]) -> f64 { xs.iter().sum() }
+
+pub foreign fn double_all(mut xs: [f64]) {
+    for mut x in mut xs { x *= 2.0 }
+}
+
+pub foreign fn half(n: i32) -> i32
+    fails Refusal
+{
+    if n < 0 { fail Refusal.NEGATIVE }
+    if n % 2 != 0 { fail Refusal.ODD }
+    n / 2
+}
+
+pub foreign fn no_negative(n: i32)
+    fails Refusal
+{
+    if n < 0 { fail Refusal.NEGATIVE }
+}

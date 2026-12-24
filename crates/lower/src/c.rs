@@ -17,6 +17,15 @@ const CURRENT_WORD: i32 = 3;
 const STACK_WORD: i32 = 17;
 const AREA_WORD: i32 = 235;
 
+const GIVEN_UP: i64 = -1;
+const ENTERED: usize = 7;
+const STATUS: usize = 8;
+const CHANGED: i64 = 0;
+const LOOKED_AT: i64 = 1;
+const TAKEN: i64 = 2;
+const MADE: i64 = 3;
+const NOTHING: i64 = 4;
+
 const DEEP: u32 = 3;
 const TOO_DEEP: u64 = u64::MAX;
 
@@ -212,11 +221,44 @@ fn refusal(cx: &Cx, l: Lay, why: &str) -> String {
 }
 
 pub struct Called {
+    pub names: Vec<Symbol>,
+    pub fails: Vec<Ty>,
     pub params: Vec<(Mode, Ty)>,
     pub ret: Ty,
     pub user: Option<usize>,
     pub by_address: u32,
     is_wasm: bool,
+    leaves: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Seat {
+    param: usize,
+    mode: Mode,
+    kind: i64,
+    at: Value,
+    of: Ty,
+    home: Value,
+    is_long: bool,
+}
+#[derive(Clone, Copy)]
+struct Made {
+    home: Value,
+    value: Addr,
+    kind: i64,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Passed {
+    Value,
+    Address(Ty),
+    Listed(Ty),
+    Kept(DefId, Ty),
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Handed {
+    Value,
+    Listed,
+    Kept(DefId, Ty),
 }
 
 fn in_order_of_registers(target: Target, sig: &Sig) -> Option<(Vec<usize>, Sig)> {
@@ -249,13 +291,15 @@ pub fn attaching(sig: &Sig) -> Sig {
 pub fn called(cx: &Cx, k: InstKey) -> Called {
     let is_wasm = cx.opts.target.is_wasm();
     match k.part {
-        Part::Called => {
+        Part::Called | Part::Rescued => {
             let sig = cx.p.sig(k.def);
-            Called { params: sig.params.iter().map(|p| (p.mode, cx.mono(p.ty, k.args))).collect(), ret: cx.mono(sig.ret, k.args), user: None, by_address: if let Some(CFn::Called { by_address, .. }) = sig.c { by_address } else { 0 }, is_wasm }
+            let leaves = !is_wasm && cx.p.export(k.def).is_some();
+            let fails = if leaves { crate::abi::fn_errors(cx, k.def, k.args) } else { vec![] };
+            Called { names: sig.params.iter().map(|p| p.name).collect(), fails, leaves, params: sig.params.iter().map(|p| (p.mode, cx.mono(p.ty, k.args))).collect(), ret: cx.mono(sig.ret, k.args), user: None, by_address: if let Some(CFn::Called { by_address, .. }) = sig.c { by_address } else { 0 }, is_wasm }
         }
         Part::Served { user, by_address } => {
             let TyKind::Fn(f) = k.args[1].kind() else { unreachable!("a callback has the type of a function") };
-            Called { params: f.params.to_vec(), ret: f.ret, user: Some((user & !IN_BLOCK) as usize), by_address, is_wasm }
+            Called { names: vec![], fails: vec![], leaves: false, params: f.params.to_vec(), ret: f.ret, user: Some((user & !IN_BLOCK) as usize), by_address, is_wasm }
         }
         _ => unreachable!("only a function that C calls has a C convention"),
     }
@@ -263,11 +307,64 @@ pub fn called(cx: &Cx, k: InstKey) -> Called {
 impl Called {
     fn lays(&self, cx: &Cx) -> Vec<Lay> {
         let pointer = cx.layout(Ty::ptr(Ty::U8));
-        let mut lays: Vec<Lay> = self.params.iter().enumerate().map(|(i, (_, t))| if self.behind(i).is_some() { pointer } else { cx.layout(*t) }).collect();
+        let mut lays: Vec<Lay> = vec![];
+        for (i, (_, t)) in self.params.iter().enumerate() {
+            match self.passed(cx, i) {
+                Passed::Value => lays.push(cx.layout(*t)),
+                Passed::Address(_) | Passed::Kept(..) => lays.push(pointer),
+                Passed::Listed(_) => lays.extend([pointer, cx.layout(Ty::USIZE)]),
+            }
+        }
         if let Some(at) = self.user {
             lays.insert(at.min(lays.len()), pointer);
         }
+        lays.extend(std::iter::repeat_n(pointer, self.filled(cx)));
         lays
+    }
+    fn passed(&self, cx: &Cx, i: usize) -> Passed {
+        let t = self.params[i].1;
+        if let Some((d, t)) = cx.p.kept(t) {
+            return Passed::Kept(d, t);
+        }
+        match t.kind() {
+            TyKind::Slice(of) if self.leaves => Passed::Listed(of),
+            TyKind::Str if self.leaves => Passed::Listed(Ty::U8),
+            _ => self.behind(i).map_or(Passed::Value, Passed::Address),
+        }
+    }
+    fn handed(&self, cx: &Cx) -> Handed {
+        match self.ret.kind() {
+            _ if let Some((d, t)) = cx.p.kept(self.ret) => Handed::Kept(d, t),
+            TyKind::Slice(_) | TyKind::Str if self.leaves => Handed::Listed,
+            TyKind::Adt(d, _) if self.leaves && (d == cx.lang.string || d == cx.lang.vec) => Handed::Listed,
+            _ => Handed::Value,
+        }
+    }
+    fn entries(&self, cx: &Cx) -> usize {
+        (0..self.params.len()).filter(|i| matches!(self.passed(cx, *i), Passed::Kept(..))).count() + matches!(self.handed(cx), Handed::Kept(..)) as usize
+    }
+    fn places_beside(&self, cx: &Cx) -> (Vec<u64>, u64) {
+        let (guard, entered) = (cx.layout(Ty::adt(cx.lang.host_guard, &[])), cx.layout(Ty::adt(cx.lang.host_entered, &[])));
+        let mut at = guard.size + entered.size * self.entries(cx) as u64;
+        let place = |l: &Lay| {
+            let here = at.next_multiple_of(l.align as u64);
+            at = here + l.size;
+            here
+        };
+        (self.lays(cx).iter().map(place).collect(), at)
+    }
+    fn is_told_by_status(&self) -> bool {
+        !self.fails.is_empty()
+    }
+    fn filled(&self, cx: &Cx) -> usize {
+        (self.is_told_by_status() && !cx.layout(self.ret).zero()) as usize + (self.handed(cx) == Handed::Listed) as usize
+    }
+    fn answer(&self, cx: &Cx) -> Ty {
+        match self.handed(cx) {
+            _ if self.is_told_by_status() => Ty::I32,
+            Handed::Value => self.ret,
+            Handed::Listed | Handed::Kept(..) => Ty::ptr(Ty::U8),
+        }
     }
     fn behind(&self, i: usize) -> Option<Ty> {
         let (mode, t) = self.params[i];
@@ -278,7 +375,7 @@ impl Called {
         }
     }
     fn agreement(&self, cx: &Cx) -> Result<Agreement, (Lay, &'static str)> {
-        agreed(cx, &self.lays(cx), None, cx.layout(if is_handed_over(cx, self.ret) { Ty::UNIT } else { self.ret }))
+        agreed(cx, &self.lays(cx), None, cx.layout(if is_handed_over(cx, self.ret) { Ty::UNIT } else { self.answer(cx) }))
     }
     pub fn sig(&self, cx: &Cx, def: DefId) -> Sig {
         self.agreement(cx).map_or_else(
@@ -322,7 +419,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         if let Some((symbol, _)) = self.cx.p.sig(def).place.as_deref().copied() {
             let Place::Val(at) = self.place_of_import(symbol) else { return Place::Val(Vals::dead(1)) };
-            return Place::Val(Vals::of(&[self.b.cast(CastOp::PtrToInt, self.b.word(), at[0])]));
+            return Place::Val(Vals::of(&[self.b.number_of(at[0])]));
         }
         let args = self.mono_list(args);
         self.address_of_c(InstKey { def, part: Part::Called, args })
@@ -351,7 +448,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn address_of_c(&mut self, key: InstKey) -> Place {
         let (f, _) = self.cx.inst(key);
         let p = self.b.ins(Inst::FuncAddr(f));
-        Place::Val(Vals::of(&[self.b.cast(CastOp::PtrToInt, self.b.word(), p)]))
+        Place::Val(Vals::of(&[self.b.number_of(p)]))
     }
 
     pub fn called_from_c(&mut self, key: InstKey) {
@@ -361,10 +458,15 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return;
         }
         let c = called(self.cx, key);
-        let (lays, ret) = (c.lays(self.cx), self.cx.layout(c.ret));
+        let lays = c.lays(self.cx);
         let owner = if key.def.is_some() { key.def } else { self.cx.lang.attach };
         self.bare_frame(owner);
         let Ok(a) = c.agreement(self.cx) else { return self.b.unreachable() };
+        if key.part == Part::Rescued {
+            let with = self.b.param(0);
+            let places = c.places_beside(self.cx).0.into_iter().map(|at| Place::Mem(Addr::ptr(with).add(at as u32))).collect();
+            return self.runs_for_c(key, &c, &a, places, None, Some(with));
+        }
         let given: Vec<Value> = (0..a.sig.params.len()).map(|i| self.b.param(i)).collect();
         if !self.cx.opts.target.is_wasm() {
             self.find_thread(key, &given, &a.sig.rets);
@@ -384,32 +486,97 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
             });
         }
-        let user = c.user.map(|at| places.remove(at.min(places.len() - 1)));
-        let ops = places.into_iter().enumerate().zip(&c.params).map(|((i, p), (mode, t))| match c.behind(i) {
-            Some(inner) => {
-                let pointer = self.cx.layout(Ty::ptr(Ty::U8));
-                let at = self.read(p, pointer)[0];
-                let (lay, inner) = (self.lay(*t), self.lay(inner));
-                let is_view = *mode != Mode::Mut;
-                let place = match is_view {
-                    true if inner.ssa => Place::Val(self.load_all(Addr::ptr(at), inner)),
-                    true => Place::Val(Vals::of(&[at])),
-                    false => Place::Mem(Addr::ptr(at)),
-                };
-                Operand { place, lay, mode: *mode }
+        if self.cx.rescues() && key.part == Part::Called && c.is_told_by_status() {
+            let (offsets, size) = c.places_beside(self.cx);
+            let with = self.b.slot(size, 16);
+            for ((at, p), l) in offsets.into_iter().zip(places).zip(&lays) {
+                self.put(Addr::slot(with).add(at as u32), p, l);
             }
-            None => Operand { place: p, lay: self.lay(*t), mode: *mode },
-        });
-        let ops: Vec<Operand> = ops.collect();
+            let (run, _) = self.cx.inst(InstKey { part: Part::Rescued, ..key });
+            let run = self.b.ins(Inst::FuncAddr(run));
+            let with = self.b.slot_addr(with, 0);
+            let given = [self.b.number_of(run), self.b.number_of(with)];
+            let status = self.ask_host(self.cx.lang.host_rescue, &[], &given, Ty::I32);
+            let number = self.lay(Ty::I32);
+            let status = self.read(status, number)[0];
+            return self.b.ret(&[status]);
+        }
+        let is_apart = self.cx.rescues() && !(key.def.is_some() && self.cx.p.is_std(key.def));
+        let before = is_apart.then(|| self.number_of_host(self.cx.lang.host_shut, &[], &[]));
+        self.runs_for_c(key, &c, &a, places, kept, before)
+    }
+    fn runs_for_c(&mut self, key: InstKey, c: &Called, a: &Agreement, mut places: Vec<Place>, kept: Option<Value>, beside: Option<Value>) {
+        let ret = self.cx.layout(c.ret);
+        let with = beside.filter(|_| key.part == Part::Rescued);
+        let user = c.user.map(|at| places.remove(at.min(places.len() - 1)));
+        let pointer = self.cx.layout(Ty::ptr(Ty::U8));
+        let mut places = places.into_iter();
+        let mut ops: Vec<Operand> = vec![];
+        let mut seats = vec![];
+        for (i, (mode, t)) in c.params.iter().enumerate() {
+            let p = places.next().unwrap();
+            let lay = self.lay(*t);
+            let place = match c.passed(self.cx, i) {
+                Passed::Value => p,
+                Passed::Address(inner) => {
+                    let at = self.read(p, pointer)[0];
+                    let inner = self.lay(inner);
+                    match *mode != Mode::Mut {
+                        true if inner.ssa => Place::Val(self.load_all(Addr::ptr(at), inner)),
+                        true => Place::Val(Vals::of(&[at])),
+                        false => Place::Mem(Addr::ptr(at)),
+                    }
+                }
+                Passed::Listed(of) => {
+                    let at = self.read(p, pointer)[0];
+                    let len = self.read(places.next().unwrap(), self.cx.layout(Ty::USIZE))[0];
+                    {
+                        let name = (*t == Ty::STR).then(|| self.name_for_host(c, i, key.def));
+                        self.given_with_length(at, len, of, name)
+                    }
+                }
+                Passed::Kept(d, of) => {
+                    let at = self.read(p, pointer)[0];
+                    seats.push(Seat { param: i, mode: *mode, kind: self.kind_of_seat(d), at: self.b.number_of(at), of, home: Value::NONE, is_long: false });
+                    p
+                }
+            };
+            ops.push(Operand { place, lay, mode: *mode });
+        }
+        let filled: Vec<Value> = places.map(|p| self.read(p, pointer)[0]).collect();
         let depth = self.scopes.len();
         let dst_of_result = kept.map(Addr::ptr);
+        let gone = self.enter_seats(c, key, &mut seats, &mut ops, with);
+        let made = match c.handed(self.cx) {
+            Handed::Kept(d, t) => {
+                let made = self.begin_home(d, t);
+                let nothing = self.b.size(0);
+                self.has_entered(with, seats.len(), [nothing, made.home], MADE);
+                Some(made)
+            }
+            _ => None,
+        };
+        let owner = seats.iter().find(|s| s.mode != Mode::Read).map(|s| s.home).or(made.map(|m| m.home));
         if user.is_none() {
             for n in self.cx.needs(key.def, key.args) {
                 let is_alloc = matches!(n.kind(), TyKind::Service(d, _) if d == self.cx.lang.alloc);
-                if is_alloc && c.is_wasm { self.region_of_call(n) } else { self.root_handler(n) }
+                match owner {
+                    Some(home) if is_alloc => {
+                        let (service, record) = self.cx.heap_record();
+                        let home = self.b.pointer_at(home);
+                        self.frames[self.fr].env = self.env_push(self.frames[self.fr].env, service, record, Some(Addr::ptr(home)));
+                    }
+                    _ if is_alloc && c.is_wasm => self.region_of_call(n),
+                    _ => self.root_handler(n),
+                }
             }
         }
-        let errs = if user.is_none() && c.is_wasm { crate::abi::fn_errors(self.cx, key.def, key.args) } else { vec![] };
+        let dst_of_result = match made {
+            Some(m) => (!ret.ssa).then_some(m.value),
+            None if c.is_told_by_status() && !ret.ssa && !ret.zero() => Some(self.temp(ret)),
+            None => dst_of_result,
+        };
+        let errs = if user.is_none() && c.is_wasm { crate::abi::fn_errors(self.cx, key.def, key.args) } else { c.fails.clone() };
         let errs = Ty::error_set(&errs);
         let el = self.lay(errs);
         let caught = (errs != Ty::error_set(&[])).then(|| {
@@ -444,8 +611,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.forget_scopes(depth);
         }
         let mut out = vec![];
+        let is_plain = made.is_none() && c.handed(self.cx) == Handed::Value && !c.is_told_by_status();
         match (&a.result, kept) {
             _ if self.b.dead() => {}
+            _ if !is_plain => out = self.answered(c, r, ret, made, owner, &filled),
             _ if is_handed_over(self.cx, c.ret) => self.hand_over(r, ret),
             (_, Some(to)) => {
                 self.put(Addr::ptr(to), r, ret);
@@ -457,7 +626,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if let Some((join, dst, after)) = caught {
             self.b.goto(after, &out);
             let v = self.b.seal(join);
-            if !self.b.dead() {
+            if !self.b.dead() && c.is_told_by_status() {
+                let code = self.code_of_error(dst.map_or(Place::Val(v), Place::Mem), el);
+                if let Some(m) = made {
+                    self.ask_host(self.cx.lang.host_end, &[], &[m.home], Ty::UNIT);
+                }
+                self.b.goto(after, &[code]);
+            } else if !self.b.dead() {
                 let lang = self.cx.lang;
                 self.report_error_by([lang.page_told_display, lang.page_told_debug, lang.page_told_name], dst.map_or(Place::Val(v), Place::Mem), el);
                 let nothing: Vec<Value> = a.sig.rets.iter().map(|t| if t.is_gpr() { self.b.iconst(*t, 0) } else { self.b.fconst(*t, 0) }).collect();
@@ -469,7 +644,221 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.forget_scopes(depth);
         }
         self.close_scopes(depth);
+        self.leave_seats(&seats);
+        if let Some(gone) = gone {
+            self.b.goto(gone, &[]);
+            self.b.seal(gone);
+            out = if c.is_told_by_status() { vec![self.b.iconst(Type::I32, 0)] } else { vec![] };
+        }
+        if let Some(with) = with {
+            let status = self.b.cast(CastOp::Sext, Type::I64, out[0]);
+            let at = self.in_guard(STATUS);
+            self.b.store(status, with, at, Mem::natural(Type::I64));
+            return self.b.ret(&[]);
+        }
+        if let Some(before) = beside {
+            self.ask_host(self.cx.lang.host_open, &[], &[before], Ty::UNIT);
+        }
         self.b.ret(&out);
+    }
+    fn in_guard(&self, field: usize) -> i32 {
+        self.cx.layout(Ty::adt(self.cx.lang.host_guard, &[])).fields()[field].off as i32
+    }
+    fn has_entered(&mut self, with: Option<Value>, nth: usize, [place, home]: [Value; 2], how: i64) {
+        let Some(with) = with else { return };
+        let (guard, entered) = (self.cx.layout(Ty::adt(self.cx.lang.host_guard, &[])), self.cx.layout(Ty::adt(self.cx.lang.host_entered, &[])));
+        let how = self.b.size(how);
+        for (value, f) in [place, home, how].into_iter().zip(entered.fields()) {
+            let at = guard.size + entered.size * nth as u64 + f.off as u64;
+            self.b.store(value, with, at as i32, Mem::natural(self.b.word()));
+        }
+        let count = self.b.size(nth as i64 + 1);
+        let at = self.in_guard(ENTERED);
+        self.b.store(count, with, at, Mem::natural(self.b.word()));
+    }
+    fn ask_host(&mut self, def: DefId, targs: &[Ty], given: &[Value], ret: Ty) -> Place {
+        let sig = self.cx.p.sig(def);
+        let mut given = given.iter();
+        let ops = sig.params.iter().map(|p| {
+            let lay = self.cx.layout(p.ty);
+            Operand { place: Place::Val(lay.comps.iter().map(|_| *given.next().unwrap()).collect()), lay, mode: Mode::Read }
+        });
+        let ops = ops.collect();
+        let ret = self.lay(ret);
+        self.call_def(def, intern_tys(targs), ops, ret, None, 0)
+    }
+    fn number_of_host(&mut self, def: DefId, targs: &[Ty], given: &[Value]) -> Value {
+        let r = self.ask_host(def, targs, given, Ty::USIZE);
+        let word = self.lay(Ty::USIZE);
+        self.read(r, word)[0]
+    }
+    fn kind_of_seat(&mut self, d: DefId) -> i64 {
+        let path = self.cx.p.path(d);
+        let sum = path.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+        ((sum ^ sum >> 32) & 0x7fff_ffff).max(1) as i64
+    }
+    fn name_for_host(&mut self, c: &Called, i: usize, def: DefId) -> Vals {
+        self.str_value(&format!("{}` of `{}", c.names[i], self.cx.p.defs[def].name))
+    }
+    fn given_with_length(&mut self, at: Value, len: Value, of: Ty, text: Option<Vals>) -> Place {
+        let (at, lang) = (self.b.number_of(at), self.cx.lang);
+        match text {
+            Some(name) => {
+                self.ask_host(lang.host_given_text, &[], &[at, len, name[0], name[1]], Ty::STR)
+            }
+            None => self.ask_host(lang.host_given, &[of], &[at, len], Ty::slice(of)),
+        }
+    }
+    fn enter_seats(&mut self, c: &Called, key: InstKey, seats: &mut [Seat], ops: &mut [Operand], with: Option<Value>) -> Option<JoinId> {
+        let lang = self.cx.lang;
+        let mut gone = None;
+        seats.sort_by_key(|s| (s.mode == Mode::Read, s.param));
+        for (nth, s) in seats.iter_mut().enumerate() {
+            let kind = self.b.i64(s.kind);
+            let name = self.name_for_host(c, s.param, key.def);
+            s.home = match s.mode {
+                Mode::Mut => self.number_of_host(lang.host_change, &[], &[s.at, kind, name[0], name[1]]),
+                Mode::Read => {
+                    s.is_long = !self.cx.p.sig(key.def).needs.is_empty();
+                    let look = if s.is_long { lang.host_look_long } else { lang.host_look };
+                    self.number_of_host(look, &[], &[s.at, kind, name[0], name[1]])
+                }
+                Mode::Move => {
+                    let may_be_null = c.ret == Ty::UNIT;
+                    let truth = self.b.iconst(Type::B1, may_be_null as i64);
+                    let home = self.number_of_host(lang.host_take, &[], &[s.at, kind, name[0], name[1], truth]);
+                    if may_be_null {
+                        let (end, begin) = (self.b.join(0), self.b.join(0));
+                        let word = self.b.word();
+                        let nothing = self.b.iconst(word, 0);
+                        let is_null = self.b.cmp(Cc::Eq, home, nothing);
+                        self.b.branch(is_null, end, begin, Hint::Unlikely);
+                        self.b.seal(begin);
+                        gone = Some(end);
+                    }
+                    home
+                }
+            };
+            match s.mode {
+                Mode::Read if !s.is_long => self.has_entered(with, nth, [s.at, s.home], NOTHING),
+                Mode::Read => self.has_entered(with, nth, [s.at, s.home], LOOKED_AT),
+                Mode::Mut => self.has_entered(with, nth, [s.at, s.home], CHANGED),
+                Mode::Move => self.has_entered(with, nth, [s.at, s.home], TAKEN),
+            }
+            let (at, value) = self.value_in(s.home, s.of);
+            let is_loaded = s.mode == Mode::Read && value.ssa;
+            ops[s.param].place = match ops[s.param].lay.ty.kind() {
+                _ if is_loaded => Place::Val(self.load_all(at, value)),
+                TyKind::View(_) => Place::Val(Vals::of(&[self.pointer(at)])),
+                _ => Place::Mem(at),
+            };
+        }
+        gone
+    }
+    fn value_in(&mut self, home: Value, of: Ty) -> (Addr, Lay) {
+        let held = self.lay(Ty::adt(self.cx.lang.held, &[of]));
+        let field = &held.fields()[1];
+        let home = self.b.pointer_at(home);
+        (Addr::ptr(home).add(field.off), field.lay)
+    }
+    fn leave_seats(&mut self, seats: &[Seat]) {
+        let lang = self.cx.lang;
+        for s in seats {
+            let kind = self.b.i64(s.kind);
+            match s.mode {
+                Mode::Mut => _ = self.ask_host(lang.host_changed, &[], &[s.at, kind], Ty::UNIT),
+                Mode::Move => _ = self.ask_host(lang.host_ended, &[], &[s.at, s.home], Ty::UNIT),
+                Mode::Read if s.is_long => _ = self.ask_host(lang.host_looked_long, &[], &[s.at], Ty::UNIT),
+                Mode::Read => {}
+            }
+        }
+    }
+    fn begin_home(&mut self, d: DefId, of: Ty) -> Made {
+        let home = self.number_of_host(self.cx.lang.host_begin, &[of], &[]);
+        let (value, _) = self.value_in(home, of);
+        Made { home, value, kind: self.kind_of_seat(d) }
+    }
+    fn answered(&mut self, c: &Called, r: Place, ret: Lay, made: Option<Made>, owner: Option<Value>, filled: &[Value]) -> Vec<Value> {
+        let lang = self.cx.lang;
+        let answer = match (made, c.handed(self.cx)) {
+            (Some(m), _) => {
+                if ret.ssa {
+                    self.put(m.value, r, ret);
+                }
+                let kind = self.b.i64(m.kind);
+                let seat = self.number_of_host(lang.host_keep, &[], &[m.home, kind]);
+                vec![self.b.pointer_at(seat)]
+            }
+            (None, Handed::Listed) => {
+                let (r, l) = match ret.ty.kind() {
+                    TyKind::Adt(d, args) => {
+                        let is_text = d == lang.string;
+                        let (def, targs, of) = if is_text { (lang.host_keep_text, vec![], Ty::U8) } else { (lang.host_keep_list, vec![args[0]], args[0]) };
+                        let word = self.lay(Ty::USIZE);
+                        let home = Operand { place: Place::Val(Vals::of(&[owner.unwrap()])), lay: word, mode: Mode::Read };
+                        let l = self.lay(Ty::slice(of));
+                        (self.call_def(def, intern_tys(&targs), vec![home, Operand { place: r, lay: ret, mode: Mode::Move }], l, None, 0), l)
+                    }
+                    _ => (r, ret),
+                };
+                let (at, len, _) = self.elements(r, l);
+                self.b.store(len, *filled.last().unwrap(), 0, Mem::natural(self.b.word()));
+                vec![at]
+            }
+            (None, _) if ret.zero() => vec![],
+            (None, _) => {
+                self.put(Addr::ptr(filled[0]), r, ret);
+                vec![]
+            }
+        };
+        if !c.is_told_by_status() {
+            return answer;
+        }
+        if let [at] = answer[..] {
+            self.b.store(at, filled[0], 0, Mem::natural(Type::PTR));
+        }
+        vec![self.b.iconst(Type::I32, 0)]
+    }
+    fn code_of_error(&mut self, p: Place, l: Lay) -> Value {
+        let TyKind::ErrorSet(ts) = l.ty.kind() else { unreachable!() };
+        let codes = crate::codes::of_errors(self.cx.p);
+        let end = self.b.join(1);
+        let joins: Vec<(u32, JoinId)> = (0..ts.len() as u32).map(|i| (i, self.b.join(0))).collect();
+        self.switch_variant(p, l, &joins, None);
+        for (i, j) in joins {
+            self.b.seal(j);
+            if self.b.dead() {
+                continue;
+            }
+            let (q, ql) = self.variant_field(p, l, i, 0);
+            match codes.iter().find(|c| c.ty == ql.ty).map(|c| &c.how) {
+                Some(crate::codes::How::Numbered { first, variants }) if *variants > 0 => {
+                    let each: Vec<(u32, JoinId)> = (0..*variants).map(|i| (i, self.b.join(0))).collect();
+                    self.switch_variant(q, ql, &each, None);
+                    for (i, j) in each {
+                        self.b.seal(j);
+                        if !self.b.dead() {
+                            let code = self.b.iconst(Type::I32, first + i as i64);
+                            self.b.goto(end, &[code]);
+                        }
+                    }
+                }
+                Some(crate::codes::How::Numbered { first, .. }) => {
+                    let code = self.b.iconst(Type::I32, *first);
+                    self.b.goto(end, &[code]);
+                }
+                _ => {
+                    let v = self.read(q, ql)[0];
+                    let code = self.widened(ql, v);
+                    let code = if self.b.ty(code) == Type::I64 { self.b.cast(CastOp::Trunc, Type::I32, code) } else { code };
+                    let (nothing, given_up) = (self.b.iconst(Type::I32, 0), self.b.iconst(Type::I32, GIVEN_UP));
+                    let says_success = self.b.cmp(Cc::Eq, code, nothing);
+                    let code = self.b.select(says_success, given_up, code);
+                    self.b.goto(end, &[code]);
+                }
+            }
+        }
+        self.b.seal(end)[0]
     }
     fn region_of_call(&mut self, service: Ty) {
         let region = self.cx.lang.c_region;
@@ -534,7 +923,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (unit, truth) = (self.lay(Ty::UNIT), self.lay(Ty::BOOL));
         let for_this_call = self.b.iconst(Type::B1, for_this_call as i64);
         let for_this_call = Operand { place: Place::Val(Vals::of(&[for_this_call])), lay: truth, mode: Mode::Read };
-        let is_short = self.call_def(self.cx.lang.attach, &[], vec![for_this_call], truth, None, 0);
+        let is_short = self.call_def(if self.cx.rescues() { self.cx.lang.host_attach } else { self.cx.lang.attach }, &[], vec![for_this_call], truth, None, 0);
         let is_short = self.read(is_short, truth)[0];
         let (short, lasting) = (self.b.join(0), self.b.join(0));
         self.b.set_cold(short);
@@ -720,7 +1109,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return self.dead_place(l);
         }
         given.retain(|g| !g.1.zero());
-        for (p, l) in &mut given {
+        for (i, (p, l)) in given.iter_mut().enumerate() {
+            if let TyKind::Slice(of) = l.ty.kind()
+                && !self.cx.opts.target.is_wasm()
+                && fixed.is_none_or(|n| i < n)
+            {
+                let first = self.read(p.clone(), l)[0];
+                (*p, *l) = (Place::Val(Vals::of(&[first])), self.lay(Ty::ptr(of)));
+            }
             if let Place::Mem(at) = *p
                 && l.ty.as_adt().is_some_and(|(d, _)| self.cx.p.adts[&d].c == Some(CKind::Opaque))
             {

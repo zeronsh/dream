@@ -294,7 +294,7 @@ What it cannot check is what the instructions mean: a function that is not `pure
         ("in rdx", "where the processor puts the high half"),
         ("dec count", "why `changes` has it"),
     ]),
-    topic!("foreign", "C libraries, libraries for C", "\
+    topic!("foreign", "C libraries", "\
 `foreign \"NAME\" { .. }` in a module marked `@trusted` declares what libNAME has (`foreign \"Metal.framework\"` a framework of macOS). Nobody checks a declaration against the library's header, so `dream.assume` records it as `agreed()`.
 Calls need the service `Foreign`, unless the declaration says `needs ()` (pure) or names its own; one with `Io` may block, and other tasks run meanwhile. Wrap a library so that its users see no `ptr`: a `linear struct` for a handle, as examples/sqlite does.
 Types: `c_int` is `i32`, `size_t` is `usize`, `char *` is `CStr` for text (a literal or `\"{text}\"` where it is passed) and `[u8]` with a length beside it for bytes; `WStr` is UTF-16 for Windows: a literal, or `utf16.to_wide(text)` with `WStr.ended`; a pointer that can be null is `ptr<T>?` or `CStr?`; `mut x: T` passes the
@@ -302,7 +302,7 @@ address of a variable, as `mut x` among the arguments of `...` does, `x: view T`
 `enum Name: i32` lie as in C, `@packed` and `@flags` go before them; `let name: T` is a variable of C, `type Name` one known only by its address, as `view Name` or `ptr<Name>`.
 `@optional` goes before a function that only newer systems have: `if newer() is Some(f) { f(1) }`.
 A callback is a `foreign fn`, or a closure where C passes a pointer back: declare `f: fn(i32, user)` and `user` where that pointer is given. What a callback allocates ends with its call.
-`pub foreign fn` is for C to call: `dream build -O a.dream -o liba.so` (or `.a`, `.dylib`) makes a library and the header `a.h`; `std.c.Library` loads one at run time.
+`pub foreign fn` is for C to call: `dream guide library`; `std.c.Library` loads one at run time.
 Declared already, with the names of their headers: `std.linux` (every call of the kernel: `ioctl(fd, TIOCGWINSZ, mut size)?`), `std.darwin` (libSystem of macOS), `std.win32`.
 `--library-path=DIR` says where a library lies, `--rpath='$ORIGIN'` that it comes with the program.
 Objective-C on macOS: `objc!` of `std.objc` declares classes:
@@ -319,6 +319,22 @@ A method without `self` belongs to the class; without `@selector` the name and t
         ("pub linear struct Scratch", "must be closed: forgetting it is an error"),
         ("\"{text}\", self.stream", "a zero is put behind the text, on the stack"),
         ("pub foreign fn downwards", "has the convention of C"),
+    ]),
+    topic!("library", "libraries for programs in other languages", "\
+`dream build -O words.dream -o libwords.so` (`.a`, `.dylib` on macOS, `.wasm` with `--target=wasm32-web`) makes a library of every `pub foreign fn` and the header `words.h`, which any language that can call C can use. Nothing has to be started or ended.
+`foreign type Words { .. }` lives between the calls. C gets a pointer it cannot look into, `Words *`; each value has its own memory, which is the `Alloc` of the calls that change it, and all of it ends with the function that takes `move w: Words`. So nothing is allocated or freed by hand. Its fields own what they hold: `String`, not `str`.
+A pointer that is null, was given back, belongs to another type or is in use by another call ends the program with the name of the function and of the parameter. Two calls with `w: view Words` may run at the same time.
+`str` and `[T]` are a pointer and a length, as parameters and as results; a text is checked to be UTF-8. A result `String` or `Vec` stays with the value that is changed until the next call that gives one. What such a function allocates without a `foreign type` ends with its call.
+`fails WordsError` becomes an `int32_t`: 0 when all went well, the number of the error in the header (`WordsError_Empty`), or -1 after a panic. The result goes to a last parameter `result`.
+A panic in a function without `fails` ends the whole program with SIGABRT, as C has no other way out. In one with `fails` it ends the call: what the call changed is given up and answers -1 from then on until it is freed, everything else goes on. `on_panic(tell)` of `std.host` hands the text to a function of the host instead of printing it:
+`pub foreign fn words_on_panic(tell: foreign fn(CStr)?) { on_panic(tell) }`. `on_output` gives it what `Out` and `Err` write, and `memory_from`, for a module marked `@trusted`, takes all memory from two functions of the host; the first call must be that one. In JavaScript every panic is thrown as `Panic`, and the instance is over: `start` makes another one.
+A library changes no signal handler. A stack overflow and an access to foreign memory reach the handler of the host, or end the program when there is none.
+A callback is a parameter `f: foreign fn(..) -> ..` with a `ptr<u8>` that is passed back to it; calling it is for a module marked `@trusted`.", [
+        ("-> Words {", "`Words *words_new(void)`"),
+        ("pub foreign fn words_add", "`int32_t words_add(Words *w, const char *word, size_t word_len, uint64_t *result)`"),
+        ("w.counts.insert", "in the memory of `w`"),
+        ("mut w: Words) -> String", "`w` keeps the text until the next one"),
+        ("move w: Words", "gives all of its memory back"),
     ]),
     topic!("apps", "programs for iPhone and iPad", "\
 `dream build -O --target=aarch64-ios-sim main.dream -o Name.app` writes a whole app, signed for the simulator (`xcrun simctl install booted Name.app` puts it there); `--target=aarch64-ios` is for devices, which want

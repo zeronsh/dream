@@ -64,6 +64,7 @@ address std.fuzz.Worker.cover by std/fuzz.dream
 address std.fuzz.Worker.goal by std/fuzz.dream
 address std.fuzz.Worker.scratch by std/fuzz.dream
 address std.fuzz.Worker.shared by std/fuzz.dream
+address std.host.Answer.at by std/host.dream
 address std.io.OsOut.buffer by std/io.dream
 address std.io.OsOut.used by std/io.dream
 address std.jni.Own.at by std/jni.dream

@@ -2,6 +2,10 @@ use std.android
 use std.bare
 use std.fmt.{Debug, Display}
 use std.freebsd
+use std.host.{
+    give_back_to_the_host, gives_memory, host_hears, is_told_by_the_host, memory_moved_by_the_host,
+    memory_of_the_host
+}
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, int_to_ptr, on_android,
     on_bare, on_bsd, on_freebsd, on_macos, on_wasm, on_web, on_windows, simd_eq, simd_load,
@@ -53,6 +57,7 @@ pub fn write_bytes(fd: i32, bytes: [u8]) -> bool {
         wasm.write(fd as usize, slice_ptr(bytes).address(), bytes.len)
         return true
     }
+    if host_hears(fd, bytes) { return true }
     var at = slice_ptr(bytes).address()
     var left = bytes.len
     while left > 0 {
@@ -151,7 +156,11 @@ pub fn report(message: str) {
     if on_bare() { return bare.keep_text(message) }
     let word = thread_ptr().add(PENDING_WORD)
     write_pending(word.load())
-    if on_wasm() { wasm.say(message) } else { write_err_after("panic: ", message) }
+    if on_wasm() {
+        wasm.say(message)
+    } else if !is_told_by_the_host(message) {
+        write_err_after("panic: ", message)
+    }
     word.store(1)
 }
 
@@ -226,6 +235,7 @@ pub fn map_memory(bytes: usize) -> usize
     ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
     ensures ready(int_to_ptr<u8>(result), bytes)
 {
+    if gives_memory() { return memory_of_the_host(bytes) }
     settled(sys.map_private(room_for(bytes)), bytes)
 }
 
@@ -235,6 +245,7 @@ pub fn map_plain(bytes: usize) -> usize
     ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
     ensures ready(int_to_ptr<u8>(result), bytes)
 {
+    if gives_memory() { return memory_of_the_host(bytes) }
     let at = sys.map_private(bytes)
     if sys.failed(at) { out_of_memory(bytes) }
     at as usize
@@ -249,6 +260,7 @@ pub fn remap_memory(at: usize, old: usize, new: usize) -> usize
     ensures result != 0 && mine(int_to_ptr<u8>(result), new)
     ensures ready(int_to_ptr<u8>(result), new)
 {
+    if gives_memory() { return memory_moved_by_the_host(at, old, new) }
     settled(sys.move_mapping(at, old, room_for(new)), new)
 }
 
@@ -256,7 +268,7 @@ pub fn remap_memory(at: usize, old: usize, new: usize) -> usize
 pub fn forget_memory(from: usize, to: usize) -> usize {
     let first = whole_pages(from)
     let end = to & ~(LARGE_PAGE - 1)
-    if first >= end { return from }
+    if first >= end || gives_memory() { return from }
     sys.forget_pages(first, end - first)
     end
 }
@@ -267,6 +279,7 @@ pub fn unmap_memory(at: usize, bytes: usize)
     requires mine(int_to_ptr<u8>(at), bytes)
 {
     if watch_table().address() != 0 { forget(at, bytes) }
+    if gives_memory() { return give_back_to_the_host(at, bytes) }
     sys.unmap(at, bytes)
 }
 

@@ -32,6 +32,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !matches!(local.kind, LocalKind::Var | LocalKind::Param(Mode::Move)) || !self.frees_here() {
             return false;
         }
+        let ends_with_the_call = local.kind == LocalKind::Param(Mode::Move) && self.cx.p.fns.get(&self.frames[self.fr].def).is_some_and(|s| self.cx.p.owner_of_the_call(s) == Some(local.ty));
+        if ends_with_the_call {
+            return false;
+        }
         let ty = self.mono(local.ty);
         self.cx.owns(ty) != Owns::Nothing && self.homes_here().as_ref().as_ref().is_some_and(|h| h.dies(l))
     }

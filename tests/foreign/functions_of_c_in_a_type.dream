@@ -1,0 +1,49 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.{addr_of_mut, slice_ptr}
+
+foreign "c" {
+    fn strnlen(from: [u8], most: usize) -> usize
+}
+
+struct Calls {
+    compare: foreign fn(ptr<u8>, ptr<u8>, usize) -> i32
+    length: foreign fn(ptr<u8>, usize) -> usize
+    more: foreign fn(ptr<i32>, ptr<i32>) -> i32
+}
+
+struct Core {
+    calls: Calls
+    names: Vec<String> = []
+    counts: Map<String, u32> = Map.new()
+}
+
+foreign fn compare(a: ptr<u8>, b: ptr<u8>, count: usize) -> i32 {
+    for i in 0..count {
+        let (x, y) = (a.add(i).load(), b.add(i).load())
+        if x != y { return x as i32 - y as i32 }
+    }
+    0
+}
+
+foreign fn larger(a: ptr<i32>, b: ptr<i32>) -> i32 { max(a.load(), b.load()) }
+
+fn change<R>(core: ptr<Core>, act: once fn(mut Core) -> R) -> R { core.change(act) }
+
+fn main()
+    needs Out, Foreign, Alloc
+{
+    var core = Core { calls: Calls { compare, length: strnlen, more: larger } }
+    let at = addr_of_mut(mut core)
+    let count = change(at) |mut c| {
+        c.names.push("one")
+        c.counts.insert("two", 2)
+        let length = c.calls.length
+        length(slice_ptr("seven".bytes()), 4)
+    }
+    Out.println("{count} {core.names:?} {core.counts:?}")
+    let (a, b) = ("abd", "abc")
+    let (compared, length) = (core.calls.compare, core.calls.length)
+    Out.println("{compared(slice_ptr(a.bytes()), slice_ptr(b.bytes()), 3)} {length(slice_ptr(a.bytes()[1..]), 1)}")
+}

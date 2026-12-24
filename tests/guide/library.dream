@@ -1,0 +1,42 @@
+pub foreign type Words {
+    counts: Map<String, u64>
+}
+
+pub enum WordsError {
+    Empty
+}
+
+pub foreign fn words_new() -> Words { Words { counts: Map.new() } }
+
+pub foreign fn words_add(mut w: Words, word: str) -> u64
+    needs Alloc
+    fails WordsError
+{
+    if word.is_empty { fail WordsError.Empty }
+    let n = w.counts.get(word).or(0) + 1
+    w.counts.insert(word.to_string(), n)
+    n
+}
+
+pub foreign fn words_count(w: view Words) -> usize { w.counts.len }
+
+pub foreign fn words_text(mut w: Words) -> String
+    needs Alloc
+{
+    var lines: Vec<String> = []
+    for (word, n) in w.counts { lines.push("{word}: {n}") }
+    lines.join("\n")
+}
+
+pub foreign fn words_free(move w: Words) {}
+
+fn main()
+    needs Alloc, Out
+    fails WordsError
+{
+    var w = words_new()
+    words_add(mut w, "dream")?
+    words_add(mut w, "dream")?
+    Out.println("{words_count(w)} {words_text(mut w)}")
+    words_free(move w)
+}

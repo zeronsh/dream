@@ -338,7 +338,7 @@ fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_>, e
                 }
                 RelocTarget::Rodata(o) => add(near, HOMES[0] as u32, f.rodata as i64 + o as i64 + r.addend),
                 RelocTarget::Code(o) if is_arm && !is_call => add(near, TEXT as u32, f.offset as i64 + o as i64 + r.addend),
-                RelocTarget::Code(_) => {}
+                RelocTarget::Code(_) | RelocTarget::TrapOfLibrary => {}
                 RelocTarget::ThreadSlot if is_wide => add(if r.kind == RelocKind::Low12 { of_thread[1] } else { of_thread[0] }, THREAD_SLOT_SYMBOL, 0),
                 RelocTarget::ThreadSlot => add(R_GOTTPOFF, THREAD_SLOT_SYMBOL, r.addend),
             }

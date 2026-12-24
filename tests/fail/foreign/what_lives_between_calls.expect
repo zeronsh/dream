@@ -1,0 +1,108 @@
+error[E0240]: `Views` lives on between calls, so it has to be `Owned`
+ --> tests/fail/foreign/what_lives_between_calls.dream:3:18
+  |
+3 | pub foreign type Views { last: str = "" }
+  |                  ^^^^^   ---- field `last` of `Views` borrows
+  = `str` is a view, held by field `last` of `Views`; `String` owns its text
+
+error[E0718]: C has no type like `Of`, which has parameters
+ --> tests/fail/foreign/what_lives_between_calls.dream:7:18
+  |
+7 | pub foreign type Of<T> { all: Vec<T> = [] }
+  |                  ^^
+  = a `foreign type` for each type that others use can hold it in a field
+
+error[E0518]: others may use a `Channels` from any thread, and it holds a `Channel<u8>`, which only its own thread can use
+  --> tests/fail/foreign/what_lives_between_calls.dream:15:16
+   |
+15 | pub foreign fn asks(c: view Channels) -> usize { 0 }
+   |                ^^^^
+   = make it inside the call that uses it
+
+error[E0722]: `both` changes or makes more than one `foreign type`, and what it stores belongs to the memory of one of them
+  --> tests/fail/foreign/what_lives_between_calls.dream:17:16
+   |
+17 | pub foreign fn both(mut a: Good, mut b: Good) {
+   |                ^^^^
+   = each has memory of its own that ends with it: only look at the others (`x: view Good`), or keep them all in one type and hand out numbers for its parts, such as a `Key` or an index
+
+error[E0722]: `made_from` changes or makes more than one `foreign type`, and what it stores belongs to the memory of one of them
+  --> tests/fail/foreign/what_lives_between_calls.dream:22:16
+   |
+22 | pub foreign fn made_from(mut a: Good) -> Good { Good {} }
+   |                ^^^^^^^^^
+   = each has memory of its own that ends with it: only look at the others (`x: view Good`), or keep them all in one type and hand out numbers for its parts, such as a `Key` or an index
+
+error[E0518]: others may look at a `Tree` from several threads at once, and it holds a `Ref`, which only one at a time can use
+  --> tests/fail/foreign/what_lives_between_calls.dream:24:16
+   |
+24 | pub foreign fn looked_at(t: view Tree) -> bool { t.root is None }
+   |                ^^^^^^^^^
+   = take `mut t: Tree`: a second call at the same time is refused then
+
+error[E0722]: `moved` changes or makes more than one `foreign type`, and what it stores belongs to the memory of one of them
+  --> tests/fail/foreign/what_lives_between_calls.dream:26:16
+   |
+26 | pub foreign fn moved(mut t: Tree, mut from: Tree) { t.root = from.root }
+   |                ^^^^^
+   = each has memory of its own that ends with it: only look at the others (`x: view Tree`), or keep them all in one type and hand out numbers for its parts, such as a `Key` or an index
+
+error[E0722]: `given_away` takes `n` with `move`, but C gives nothing away
+  --> tests/fail/foreign/what_lives_between_calls.dream:28:16
+   |
+28 | pub foreign fn given_away(move n: i64) {}
+   |                ^^^^^^^^^^
+   = only what a `foreign type` of the library names can be given back
+
+error[E0722]: `made` hands out a `String`, and nobody keeps it after the call
+  --> tests/fail/foreign/what_lives_between_calls.dream:30:38
+   |
+30 | pub foreign fn made(g: view Good) -> String
+   |                                      ^^^^^^
+   = a `foreign type` of the library can: take `mut x: Name` and return what it holds as `str`, or a `String`, which it then keeps until the next one; or fill `mut into: [u8]` and return the length
+
+error[E0718]: C has no type like `Holds`
+  --> tests/fail/foreign/what_lives_between_calls.dream:36:26
+   |
+36 | pub foreign fn inside(h: Holds) {}
+   |                          ^^^^^
+   = the compiler chooses the order of the fields of `Holds`: declare it with `foreign struct Holds { .. }`
+
+error[E0718]: C has no type like `[Good]`
+  --> tests/fail/foreign/what_lives_between_calls.dream:38:26
+   |
+38 | pub foreign fn all_of(g: [Good]) {}
+   |                          ^^^^^^
+   = C cannot see how long a slice is: write `ptr<T>`, and the length on its own
+
+error[E0505]: this stores memory of this call in `g`, which the caller keeps
+  --> tests/fail/foreign/what_lives_between_calls.dream:45:5
+   |
+45 |     g.names.push(name.to_string())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = C passes no `Alloc`, so what a function called by C allocates ends with the call: a `foreign type` taken as `mut x: Name` keeps what is allocated for it, a closure given with `user` allocates from the code around it, or write into memory that C gave
+
+error[E0504]: the result would point into `g.names[0]`, which ends here
+  --> tests/fail/foreign/what_lives_between_calls.dream:48:51
+   |
+48 | pub foreign fn points_into(move g: Good) -> str { g.names[0] }
+   |                                 -                 ^^^^^^^^^^
+   |                                 |
+   |                                 owned by this function
+   = hand out the owned value itself, or a copy of the part that is needed (`.to_string()`, `.clone()`)
+
+error[E0718]: C has no type like `Good`
+  --> tests/fail/foreign/what_lives_between_calls.dream:50:26
+   |
+50 | foreign fn hidden(mut g: Good) { g.names.clear() }
+   |                          ^^^^
+   = others only know `Good` by name: a `foreign fn` of the library takes it as `mut x: Good`, `x: view Good` or `move x: Good`, or returns it
+
+error[E0722]: `fails_twice` tells its errors by one number, and the numbers of `Own` can mean another error of `Other`
+  --> tests/fail/foreign/what_lives_between_calls.dream:60:16
+   |
+60 | pub foreign fn fails_twice()
+   |                ^^^^^^^^^^^
+   = a `foreign enum` keeps the numbers it was given: fail with it alone, or with enums that have no numbers of their own
+
+15 errors; `dream explain E0240` tells more

@@ -410,6 +410,20 @@ impl<'a> Collector<'a> {
         d
     }
     pub(crate) fn foreign(&mut self, a: &Ast, it: ast::Item, parent: DefId) {
+        let is_of_a_package = self.cx.sm.packages.member_of(self.cx.module_name_of(parent)).is_some();
+        let is_own = |i: ast::Item| match i.kind {
+            ItemKind::Fn(_) => !is_of_a_package && a.attrs[i.attrs].iter().any(|x| x.applied && x.name.sym == sym::FOREIGN),
+            ItemKind::Struct { .. } => !a.attrs[i.attrs].iter().any(|x| x.applied && x.name.sym == sym::C_OPAQUE),
+            _ => false,
+        };
+        let made_here = match it.kind {
+            ItemKind::Foreign { alone: true, items, .. } => a.item_lists[items].iter().all(|m| !matches!(a.items[*m].kind, ItemKind::Struct { .. }) || is_own(a.items[*m])),
+            ItemKind::Foreign { .. } => false,
+            _ => is_own(it),
+        };
+        if made_here {
+            return;
+        }
         if !self.cx.trusts(parent) && !self.cx.in_std(parent) {
             let at = a.tokens.get(it.tokens.range()).unwrap_or_default().iter().find(|t| t.kind == ast::TokenKind::Ident && t.sym() == sym::FOREIGN).map_or(it.span, |t| t.span());
             let d = Diag::error("E0716", at, "only a module that begins with the line `@trusted` may declare what C has");

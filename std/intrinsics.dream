@@ -605,6 +605,8 @@ pub fn foreign_closure<F>(f: F, user: i32) -> ptr<u8>
 
 @intrinsic("on_libc")
 pub fn on_libc() -> bool
+@intrinsic("in_library")
+pub fn in_library() -> bool
 
 @raw
 @intrinsic("windows_call")

@@ -1,0 +1,10 @@
+fn fib(n) { if n < 2 { return n } fib(n - 1) + fib(n - 2) }
+fn area(w, h) { round(w * h * 10) / 10 }
+let greeting = "hello"
+fn greet(times) {
+    let text = ""
+    let i = 0
+    while i < times { text = text + greeting + " " i = i + 1 }
+    print(text, times)
+    times
+}

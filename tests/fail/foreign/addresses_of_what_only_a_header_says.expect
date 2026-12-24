@@ -1,0 +1,31 @@
+error[E0720]: `kept` takes or makes a `Kept`, which the type of a C function does not say
+  --> tests/fail/foreign/addresses_of_what_only_a_header_says.dream:21:36
+   |
+ 7 | pub foreign fn kept(mut k: Kept) { k.n += 1 }
+   |                ---- defined here
+...
+21 |     let a: foreign fn(ptr<Kept>) = kept
+   |                                    ^^^^
+   = others call it by its name: for an address write a `foreign fn` without `pub` that takes what C passes, such as `ptr<T>` and a length
+
+error[E0720]: `long` takes or returns the length of a slice beside it, which the type of a C function does not say
+  --> tests/fail/foreign/addresses_of_what_only_a_header_says.dream:22:43
+   |
+ 9 | pub foreign fn long(text: str) -> usize { text.len }
+   |                ---- defined here
+...
+22 |     let b: foreign fn(ptr<u8>) -> usize = long
+   |                                           ^^^^
+   = others call it by its name: for an address write a `foreign fn` without `pub` that takes what C passes, such as `ptr<T>` and a length
+
+error[E0720]: `half` tells its errors by a number, which the type of a C function does not say
+  --> tests/fail/foreign/addresses_of_what_only_a_header_says.dream:23:37
+   |
+11 | pub foreign fn half(n: i32) -> i32
+   |                ---- defined here
+...
+23 |     let c: foreign fn(i32) -> i32 = half
+   |                                     ^^^^
+   = others call it by its name: for an address write a `foreign fn` without `pub` that takes what C passes, such as `ptr<T>` and a length
+
+3 errors; `dream explain E0720` tells more

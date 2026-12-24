@@ -59,6 +59,7 @@ pub struct Asm {
     pub changes: Vec<u32>,
     pub thread_slot: Option<Conv>,
     asks_for_thread: bool,
+    is_library: bool,
 }
 
 impl Encode for Asm {
@@ -442,6 +443,10 @@ impl Asm {
 
     pub fn trap(&mut self, code: TrapCode, span: Span) {
         self.traps.push((self.pos(), code, span));
+        if self.is_library {
+            self.sym(0x9400_0000, RelocKind::Branch26, RelocTarget::TrapOfLibrary, 0);
+            return self.traps.last_mut().unwrap().0 = self.pos() - 4;
+        }
         self.brk(TRAP + code as u32);
         self.traps.last_mut().unwrap().0 = self.pos() - 4;
     }
@@ -502,6 +507,7 @@ impl Asm {
     }
     pub fn set_target(&mut self, target: Target) {
         self.asks_for_thread = target.asks_for_thread();
+        self.is_library = target.form == Form::Library;
         self.thread_slot = (target.form != Form::Static).then_some(if target.os.is_apple() { Conv::Apple } else { Conv::Aapcs });
     }
     pub fn take_stack(&mut self, top: Reg) {

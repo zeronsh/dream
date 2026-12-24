@@ -391,7 +391,7 @@ impl<'a> Fcx<'a> {
             self.body.needs_at = sig.needs.iter().zip(needed).map(|(s, t)| (*s, self.ast.tys[*t].span)).collect();
         }
         let v = if sig.flavor == FnFlavor::Ghost { self.in_spec(true, |f| f.function_body(d.body, ret)) } else { self.function_body(d.body, ret) };
-        let is_called = !self.cx.for_wasm && matches!(sig.c, Some(CFn::Called { .. })) && sig.needs.iter().any(|n| matches!(n.kind(), TyKind::Service(s, _) if s == self.cx.lang.alloc));
+        let is_called = !self.cx.for_wasm && matches!(sig.c, Some(CFn::Called { .. })) && sig.needs.iter().any(|n| matches!(n.kind(), TyKind::Service(s, _) if s == self.cx.lang.alloc)) && self.cx.p.owner_of_the_call(sig).is_none();
         let v = if is_called { self.within_its_call(v) } else { v };
         if matches!(sig.c, Some(CFn::Imported)) {
             self.given.clear();

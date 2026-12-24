@@ -390,6 +390,13 @@ impl Parser<'_> {
 
     pub(crate) fn strukt(&mut self, linear: bool) -> R<(Name, ItemKind)> {
         self.expect(KwStruct)?;
+        self.shape(linear)
+    }
+    pub(crate) fn record(&mut self, linear: bool) -> R<(Name, ItemKind)> {
+        self.expect(KwType)?;
+        self.shape(linear)
+    }
+    fn shape(&mut self, linear: bool) -> R<(Name, ItemKind)> {
         let name = self.ident()?;
         let mut generics = self.generics()?;
         if self.at(LParen) {

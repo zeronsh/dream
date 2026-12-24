@@ -35,6 +35,7 @@ open std.fmt
 open std.fuzz
 open std.gzip
 open std.hash
+open std.host
 open std.index
 open std.intrinsics
 open std.io

@@ -1132,6 +1132,16 @@ impl<'p> Flows<'p> {
 fn is_open(t: Ty) -> bool {
     !t.is_address() && matches!(t.kind(), TyKind::Param(..) | TyKind::Assoc { .. } | TyKind::Fn(_) | TyKind::Any(_) | TyKind::Closure(..) | TyKind::Opaque(..) | TyKind::Service(..) | TyKind::Ptr(_) | TyKind::Error)
 }
+fn leads_nowhere(p: &Program, t: Ty) -> bool {
+    t.as_adt().is_some_and(|(d, _)| p.is_address_of_c(d)) || is_plain(p, t) && !keeps_an_address(p, t)
+}
+fn keeps_an_address(p: &Program, t: Ty) -> bool {
+    let mut keeps = behind_address(p, t).is_some();
+    if !keeps {
+        parts(p, t, &mut |x| keeps |= keeps_an_address(p, x));
+    }
+    keeps
+}
 fn behind_address(p: &Program, t: Ty) -> Option<Ty> {
     match t.kind() {
         TyKind::Ptr(x) => Some(x),
@@ -1146,6 +1156,7 @@ fn parts(p: &Program, t: Ty, f: &mut dyn FnMut(Ty)) {
     match t.kind() {
         TyKind::Array(x, _) => f(x),
         TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().for_each(|x| f(*x)),
+        TyKind::Adt(d, _) if p.is_address_of_c(d) => {}
         TyKind::Adt(d, args) => p.adts.get(&d).into_iter().flat_map(|a| &a.variants).flat_map(|v| &v.fields).for_each(|q| f(q.ty.subst(args))),
         _ => {}
     }
@@ -1169,7 +1180,7 @@ impl Viewed {
         wanted.peek().is_some() && !wanted.any(|w| contains(p, owner, *w, true))
     }
     fn walk(&mut self, p: &Program, t: Ty, behind: bool, inside: bool) {
-        if self.seen.contains(&(t, behind)) {
+        if self.seen.contains(&(t, behind)) || leads_nowhere(p, t) {
             return;
         }
         self.seen.push((t, behind));
@@ -1232,7 +1243,8 @@ pub fn contains(p: &Program, memory: Ty, wanted: Ty, recasts: bool) -> bool {
     if is_open(item) || several && memory == wanted {
         return true;
     }
-    let any_plain = recasts && is_plain(p, item);
+    let of_numbers = is_plain(p, item);
+    let any_plain = recasts && of_numbers;
     let mut work = vec![start];
     let mut next = 0;
     while next < work.len() {
@@ -1248,7 +1260,7 @@ pub fn contains(p: &Program, memory: Ty, wanted: Ty, recasts: bool) -> bool {
             return true;
         }
         let mut add = |x: Ty| {
-            if !work.contains(&x) {
+            if !work.contains(&x) && (of_numbers || x == item || !leads_nowhere(p, x)) {
                 work.push(x);
             }
         };

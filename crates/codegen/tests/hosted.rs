@@ -113,7 +113,7 @@ b0:
 }
 
 const LIBRARY: &str = "
-global $block align 16 writable x zero 144
+global $block align 16 writable x zero 2048
 global $values align 8 x0000000000000000 reloc 0 $numbers+4
 global $numbers align 4 x0a000000140000001e000000
 declare @\"extern.strlen@c\"(ptr) sysv -> i64

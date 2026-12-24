@@ -271,7 +271,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
                 RelocTarget::Sym(Sym::Global(g)) => here.at(of_globals[g.0 as usize].0, of_globals[g.0 as usize].1.wrapping_add_signed(r.addend)),
                 RelocTarget::Rodata(o) => here.at(READONLY, (f.rodata as u64 + o as u64).wrapping_add_signed(r.addend)),
                 RelocTarget::Code(o) if r.kind != RelocKind::Branch26 => here.at(TEXT, (f.offset as u64 + o as u64).wrapping_add_signed(r.addend)),
-                RelocTarget::Code(_) => continue,
+                RelocTarget::Code(_) | RelocTarget::TrapOfLibrary => continue,
                 RelocTarget::ThreadSlot => here.at(WRITABLE, 0),
             };
             relocations[TEXT].push(Relocation { place, symbol, kind: kinds(r.kind), size_log2: 2 });

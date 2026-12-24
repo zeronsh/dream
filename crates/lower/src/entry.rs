@@ -105,7 +105,7 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::TestTable => fx.test_table(),
         Part::TestsPlace => fx.tests_place(),
         Part::Attaches(for_this_call, _) => fx.attaches(for_this_call),
-        Part::Called | Part::Served { .. } => fx.called_from_c(key),
+        Part::Called | Part::Rescued | Part::Served { .. } => fx.called_from_c(key),
         Part::Exports => fx.b.ret(&[]),
         Part::Away(name, sig) | Part::AwayOnStack(name, sig) => fx.call_away(name, sig),
         Part::Through(name, sig) => fx.call_through(name, sig),

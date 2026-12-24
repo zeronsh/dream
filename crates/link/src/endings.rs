@@ -72,7 +72,7 @@ fn known_steps(code: &Code, end: &End, order: &Order) -> Vec<(Hash128, u32)> {
             h.u64((r.offset - at) as u64).u64(r.kind as u64).u64(r.addend as u64);
             match r.target {
                 RelocTarget::Sym(s) => h.u64(order.of(s) as u64),
-                RelocTarget::Rodata(_) | RelocTarget::Code(_) | RelocTarget::ThreadSlot => h.u64(u64::MAX),
+                RelocTarget::Rodata(_) | RelocTarget::Code(_) | RelocTarget::ThreadSlot | RelocTarget::TrapOfLibrary => h.u64(u64::MAX),
             };
         }
         (h.finish(), end.at - at)

@@ -3,8 +3,8 @@ use std.bare
 use std.intrinsics.{
     atomic_add, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bare, ptr_set, watch_table
 }
-use std.memory.{inside, power_of_two, ready}
-use std.rt.{map_memory, report}
+use std.memory.{inside, mine, power_of_two, ready}
+use std.rt.{out_of_memory, report}
 use std.sys
 
 const FARTHEST: usize = if usize.BITS == 64 { 1 << 47 } else { 1 << 31 }
@@ -40,9 +40,19 @@ fn states(at: usize, make: bool) -> usize {
 @cold
 @noinline
 fn piece_of(alike: usize) -> usize {
-    let piece = map_memory(PIECE)
+    let piece = own_piece()
     ptr_set(int_to_ptr<u8>(piece), (alike - ALIKE) as u8, PIECE)
     piece
+}
+
+fn own_piece() -> usize
+    ensures result != 0 &&
+        mine(int_to_ptr<u8>(result), PIECE) &&
+        ready(int_to_ptr<u8>(result), PIECE)
+{
+    let at = sys.map_private(PIECE)
+    if sys.failed(at) { out_of_memory(PIECE) }
+    at as usize
 }
 
 fn place_of(at: usize, make: bool, alike: usize) -> ptr<usize>
@@ -58,7 +68,7 @@ fn place_of(at: usize, make: bool, alike: usize) -> ptr<usize>
             if !make { return int_to_ptr<usize>(0) }
             let (was, mine) = atomic_cas(place, 0usize, key)
             if mine {
-                atomic_store(place.add(1), if alike != 0 { alike } else { map_memory(PIECE) })
+                atomic_store(place.add(1), if alike != 0 { alike } else { own_piece() })
             }
             found = if mine { key } else { was }
         }

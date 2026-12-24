@@ -1,0 +1,16 @@
+@trusted
+
+use std.c.{Foreign, Outside}
+
+@shared
+pub foreign struct HostCall {
+    call: foreign fn([f64], usize, ptr<u8>?) -> f64
+    user: ptr<u8>?
+}
+
+impl HostCall {
+    pub fn answer(self, given: [f64]) -> f64 {
+        provide Foreign = Outside {}
+        (self.call)(given, given.len, self.user)
+    }
+}

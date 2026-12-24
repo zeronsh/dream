@@ -1353,6 +1353,11 @@ impl<'a> Fcx<'a> {
                 return Some(self.error(span));
             }
         };
+        if let Some(why) = self.cx.said_only_in_a_header(d, sig) {
+            let d = Diag::error("E0720", span, format!("`{name}` {why}, which the type of a C function does not say")).label(def_span(self.cx, d), "defined here");
+            self.diags.push(d.note("others call it by its name: for an address write a `foreign fn` without `pub` that takes what C passes, such as `ptr<T>` and a length"));
+            return Some(self.error(span));
+        }
         let inst = self.fresh_args(&sig.generics);
         self.require_of_a_value(sig, &inst, span);
         let given: Vec<Ty> = sig.params.iter().enumerate().map(|(i, p)| {

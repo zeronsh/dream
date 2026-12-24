@@ -1,0 +1,45 @@
+use far.byte_at
+use std.host.on_panic
+use std.c.CStr
+use std.process.Proc
+
+pub enum PickError { Empty }
+
+pub foreign fn pick_on_panic(tell: foreign fn(CStr)?) { on_panic(tell) }
+
+pub foreign fn pick(from: [i32], at: usize) -> i32
+    fails PickError
+{
+    if from.is_empty { fail PickError.Empty }
+    from[at]
+}
+
+pub foreign fn share(by: i32, of: i32) -> i32
+    fails PickError
+{
+    if of == 1 { fail PickError.Empty }
+    of / by
+}
+
+pub foreign fn total(up_to: u64) -> u64
+    needs Alloc
+{
+    (0..64u64).collect().par_map(|p| (0..up_to).filter(|n| n % 64 == p).sum()).iter().sum()
+}
+
+pub foreign fn child() -> i32
+    needs Alloc, Proc, Err
+    fails IoError
+{
+    Proc.run(["sh", "-c", "exit 7"])?.code
+}
+
+pub foreign fn read_byte(at: usize) -> u8 { byte_at(at) }
+
+fn depth(n: u64, seen: [u64]) -> u64 {
+    let more = [n, seen.len as u64, n ^ 3, n + 1]
+    if n == u64.MAX { return more[seen.len % 4] }
+    depth(n + 1, more) + more[(n % 4) as usize]
+}
+
+pub foreign fn dive() -> u64 { depth(0, []) }

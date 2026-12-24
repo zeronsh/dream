@@ -68,6 +68,7 @@ lang_ids! {
     rt_args = "rt.args", bare_begin = "bare.begin", rt_trapped = "rt.trapped", attach = "c.attach", detach = "c.detach", through = "c.through", free_stack = "c.free_stack", beside = "c.beside", rt_exit = "rt.exit", report = "rt.report", cut_inside = "str.cut_inside", fail_display = "rt.fail_display", fail_debug = "rt.fail_debug", fail_name = "rt.fail_name",
     host_ticket = "task.host_ticket", wait_for_ticket = "task.wait_for_ticket", has_thrown = "c.has_thrown",
     page_told_display = "c.page_told_display", page_told_debug = "c.page_told_debug", page_told_name = "c.page_told_name", c_region = "c.region",
+    held = "host.Held", host_change = "host.change", host_changed = "host.changed", host_look = "host.look", host_look_long = "host.look_long", host_looked_long = "host.looked_long", host_take = "host.take", host_begin = "host.begin", host_keep = "host.keep", host_end = "host.end", host_ended = "host.ended", host_keep_list = "host.keep_list", host_keep_text = "host.keep_text", host_given = "host.given", host_given_text = "host.given_text", host_guard = "host.Guard", host_entered = "host.Entered", host_shut = "host.shut", host_open = "host.open", host_rescue = "host.rescue", host_attach = "host.attach",
     rt_panic = "rt.panic", run_tests = "rt.run_tests", refuse_test = "rt.refuse_test", tests_place = "rt.tests_place", expect_failed = "rt.expect_failed", runs_code = "sample.runs_code", says_nothing = "sample.says_nothing", beyond = "sample.beyond",
     watch_reads = "watch.reads", watch_writes = "watch.writes", watch_within = "watch.within", watch_aligned = "watch.aligned", watch_apart = "watch.apart", watch_below = "watch.below", watch_owned = "watch.owned",
     watch_alloc = "watch.alloc", watch_grow = "watch.grow", watch_free = "watch.free", watch_alloc_written = "watch.alloc_written", watch_grow_written = "watch.grow_written",
@@ -99,6 +100,7 @@ pub enum Part {
     Extern(Symbol, u8),
     Import(Symbol, &'static dream_ir::Sig),
     Called,
+    Rescued,
     Served { user: u32, by_address: u32 },
     Attaches(bool, &'static dream_ir::Sig),
     Away(Symbol, &'static dream_ir::Sig),
@@ -1011,6 +1013,10 @@ impl<'a> Cx<'a> {
     pub fn is_own_arena(&self, record: Ty) -> bool {
         self.allocator(record) == Some(self.lang.arena)
     }
+    pub fn heap_record(&self) -> (Ty, Ty) {
+        let service = Ty::new(TyKind::Service(self.lang.alloc, &[]));
+        (service, self.handler_type(service, Ty::adt(self.lang.heap, &[]), &|_| None))
+    }
     pub fn provides_heaps(&self) -> bool {
         *self.has_heaps.get_or_init(|| self.p.bodies.iter().flatten().any(|b| b.stmts.raw.iter().any(|s| matches!(s.kind, StmtKind::Provide { value, .. } if matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == self.lang.heap)))))
     }
@@ -1070,6 +1076,9 @@ impl<'a> Cx<'a> {
         let is_wanted = if self.p.is_std(d) { self.opts.exports_of_std && asks == Some(true) } else { asks != Some(false) };
         self.p.export(d).filter(|_| is_wanted).filter(|_| self.opts.target.form == Form::Library || self.opts.target.is_wasm() && !self.opts.tests)
     }
+    pub fn rescues(&self) -> bool {
+        self.opts.target.form == Form::Library && self.opts.target.os != Os::Windows && self.exports().any(|(d, _)| !self.p.sig(d).fails.is_empty())
+    }
     pub fn exports(&self) -> impl Iterator<Item = (DefId, Symbol)> {
         self.p.of_c().filter_map(|(d, _)| Some((d, self.exported(d)?)))
     }
@@ -1114,6 +1123,7 @@ impl<'a> Cx<'a> {
                 Some(name) => s = format!("{EXPORT_PREFIX}{name}"),
                 None => s += ".called",
             },
+            Part::Rescued => s += ".rescued",
             Part::Away(name, _) => s = format!("{name}.away"),
             Part::AwayOnStack(name, _) => s = format!("{name}.on_stack"),
             Part::Through(name, _) => s = format!("{name}.through"),

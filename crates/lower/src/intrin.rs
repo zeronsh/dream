@@ -627,6 +627,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = self.cx.target_of(self.frames[self.fr].def).form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
+            I::InLibrary => {
+                let is = self.cx.target_of(self.frames[self.fr].def).form == Form::Library;
+                self.b.iconst(Type::B1, is as i64)
+            }
             I::OnMacos | I::OnIos | I::OnAndroid | I::OnFreebsd | I::OnBsd | I::OnArm | I::OnRiscv | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores | I::OnBare | I::OnCard => {
                 let target = self.cx.target_of(self.frames[self.fr].def);
                 let is = match op {

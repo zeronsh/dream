@@ -103,6 +103,7 @@ impl Search<'_> {
                 same if same == t => if self.is_promised(t) { None } else { borrowed(Why::Unknown) },
                 known => self.borrow_in(known),
             },
+            TyKind::Adt(d, _) if self.p.is_address_of_c(d) => None,
             TyKind::Adt(d, args) => self.borrow_in_fields(t, d, args),
         }
     }
@@ -118,6 +119,7 @@ impl Search<'_> {
             for (i, f) in variant.fields.iter().enumerate() {
                 let content = match f.ty.kind() {
                     TyKind::Ptr(x) => x,
+                    TyKind::Adt(o, &[inner]) if self.p.lang.items.get(&sym::OPTION) == Some(&o) && self.p.is_handle(d) && let TyKind::Ptr(x) = inner.kind() => x,
                     _ => f.ty,
                 };
                 if let Some(mut found) = self.borrow_in(content.subst(args)) {

@@ -1,0 +1,8 @@
+@trusted
+
+use std.host.memory_from
+
+pub foreign fn notes_memory(
+    give: foreign fn(usize) -> ptr<u8>?,
+    take_back: foreign fn(ptr<u8>, usize)
+) { memory_from(give, take_back) }

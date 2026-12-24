@@ -157,6 +157,7 @@ pub enum RelocTarget {
     Rodata(u32),
     Code(u32),
     ThreadSlot,
+    TrapOfLibrary,
 }
 
 impl RelocKind {

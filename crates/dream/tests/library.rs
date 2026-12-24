@@ -141,6 +141,23 @@ fn a_library_is_made_before_the_image_is_there() {
 }
 
 #[test]
+fn a_mistake_is_told_alike_before_the_image_is_there() {
+    let at = Installed::new("first-mistake");
+    std::fs::write(at.dir.join("one.dream"), "use std.heap.MinHeap\n\nfn main() {\n    let h: MinHeap<i64> = MinHeap.new()\n    extension(\"a.b\")\n}\n").unwrap();
+    let said = || {
+        let mut c = Command::new(at.dir.join("bin/dream"));
+        c.args(["check", "--no-cache", "one.dream"]).env_remove("DREAM_WAITS_FOR_STD").env("XDG_CACHE_HOME", at.dir.join("cache")).current_dir(&at.dir);
+        let checked = c.output().unwrap();
+        assert!(!checked.status.success());
+        String::from_utf8_lossy(&checked.stderr).into_owned()
+    };
+    let first = said();
+    assert!(first.contains("use std.collections.MinHeap") && first.contains("use std.path.extension"), "{first}");
+    assert!(comes(|| at.image().is_file()));
+    assert_eq!(said(), first);
+}
+
+#[test]
 fn a_program_is_the_same_byte_for_byte_with_and_without_the_image() {
     let at = Installed::new("same-bytes");
     let images = ["std", "std32"].map(|name| at.dir.join("bin/dream").with_extension(name));

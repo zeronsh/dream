@@ -130,6 +130,133 @@ fn c_and_rust_use_a_library_of_dream() {
     });
 }
 
+#[test]
+fn a_type_of_a_library_lives_between_the_calls_of_others() {
+    if !has("cc") {
+        return;
+    }
+    const REFUSED: [&str; 13] = [
+        "`t` of `tally_forget` was given back before",
+        "`t` of `tally_free` was given back before",
+        "`t` of `tally_count` was given back before",
+        "`t` of `tally_count` is null",
+        "`t` of `tally_word` is something else than the function takes",
+        "`t` of `tally_count` is in use by a call that has not ended",
+        "`t` of `tally_forget` is in use by a call that has not ended",
+        "`t` of `tally_forget` is in use by a call that has not ended",
+        "`from` of `tally_take_over` is in use by a call that has not ended",
+        "`between` of `tally_joined` is not UTF-8",
+        "`t` of `tally_count` is null",
+        "index out of bounds",
+        "`t` of `tally_count` was given up when a call with it panicked",
+    ];
+    let from = repository().join("tests/foreign/library");
+    let (rust, python) = (has("rustc"), has("python3"));
+    par_map(4, 1, |i| {
+        let dir = folder(&format!("tally-{i}"), &from);
+        let library = format!("libtally.{}", [SHARED, "a"][i / 2]);
+        let library = library.as_str();
+        let mut args = vec!["build", "--accept-assume"];
+        args.extend(MODES[i % 2]);
+        args.extend(["tally.dream", "-o", library]);
+        good(dream(&dir, &args), library);
+        good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "tally.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
+        assert_eq!(good(run("./in_c", &[], &dir), "the program in C"), "ok\n");
+        for (at, wanted) in REFUSED.iter().enumerate() {
+            let o = run("./in_c", &[&(at + 1).to_string()], &dir);
+            let said = String::from_utf8_lossy(&o.stderr);
+            assert!(!o.status.success() && said.contains(&format!("panic: {wanted}")), "{at}: {said}");
+        }
+        if rust {
+            good(run("rustc", &["--edition=2024", "tally.rs", "-L", ".", "-C", &format!("link-arg={BESIDE_IT}"), "-o", "in_rust"], &dir), "rustc");
+            assert_eq!(good(run("./in_rust", &[], &dir), "the program in Rust"), "ok\n");
+        }
+        if python && i < 2 {
+            assert_eq!(good(run("python3", &["tally.py", &format!("./{library}")], &dir), "the program in Python"), "ok\n");
+        }
+    });
+}
+
+#[test]
+fn a_library_takes_its_memory_from_its_host_and_gives_it_what_it_prints() {
+    if !has("cc") {
+        return;
+    }
+    let from = repository().join("tests/foreign/library");
+    par_map(4, 1, |i| {
+        let dir = folder(&format!("given-{i}"), &from);
+        let library = format!("libgiven.{}", [SHARED, "a"][i / 2]);
+        let library = library.as_str();
+        let mut args = vec!["build", "--accept-assume"];
+        args.extend(MODES[i % 2]);
+        args.extend(["given.dream", "-o", library]);
+        good(dream(&dir, &args), library);
+        good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "given.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
+        assert_eq!(good(run("./in_c", &[], &dir), "the program in C"), "0: ok\n0: ok\n");
+        good(run("./in_c", &["near"], &dir), "memory in one piece");
+        let late = run("./in_c", &["late"], &dir);
+        assert!(!late.status.success() && String::from_utf8_lossy(&late.stderr).contains("panic: the host gives its memory after the library has taken some of the system"));
+    });
+}
+
+#[test]
+fn a_library_leaves_the_signals_of_its_host_alone() {
+    if !has("cc") {
+        return;
+    }
+    let from = repository().join("tests/foreign/library");
+    par_map(4, 1, |i| {
+        let dir = folder(&format!("signals-{i}"), &from);
+        let library = format!("libsignals.{}", [SHARED, "a"][i / 2]);
+        let library = library.as_str();
+        let mut args = vec!["build", "--accept-assume"];
+        args.extend(MODES[i % 2]);
+        args.extend(["signals.dream", "-o", library]);
+        good(dream(&dir, &args), library);
+        good(run("cc", &["-Wall", "-Wextra", "-Werror", "-pthread", "signals.c", library, BESIDE_IT, "-o", "in_c"], &dir), "cc");
+        for (how, said) in [("", "ok 0\n"), ("far", "ok 1\n"), ("deep", "ok 1\n")] {
+            assert_eq!(good(run("./in_c", &[how], &dir), "the program in C"), said, "{how}");
+        }
+        assert_eq!(run("./in_c", &["none"], &dir).status.code(), None, "a fault without a handler ends the program");
+    });
+}
+
+#[test]
+fn programs_in_other_languages_run_the_scripts_of_quill() {
+    if !has("cc") {
+        return;
+    }
+    let from = repository().join("examples/quill");
+    let nodes = [Path::new("/usr/include/node"), Path::new("/usr/local/include/node")].into_iter().find(|p| p.join("node_api.h").exists()).filter(|_| has("node"));
+    par_map(MODES.len(), 1, |i| {
+        let dir = folder(&format!("quill-{i}"), &from);
+        for f in std::fs::read_dir(from.join("hosts")).unwrap().map(|f| f.unwrap().path()) {
+            std::fs::copy(&f, dir.join(f.file_name().unwrap())).unwrap();
+        }
+        let library = format!("libquill.{SHARED}");
+        let library = library.as_str();
+        let build = |last: &[&str]| good(dream(&dir, &[&["build"], MODES[i], &["quill.dream"], last].concat()), "quill");
+        build(&["-o", library]);
+        good(run("cc", &["-Wall", "-Wextra", "-Werror", "host.c", library, BESIDE_IT, "-lm", "-o", "in_c"], &dir), "cc");
+        assert_eq!(good(run("./in_c", &["script.quill"], &dir), "quill in C"), "ok\n");
+        if has("python3") {
+            assert_eq!(good(run("python3", &["host.py", &format!("./{library}"), "script.quill"], &dir), "quill in Python"), "ok\n");
+        }
+        if has("rustc") {
+            good(run("rustc", &["-O", "host.rs", "-L", ".", "-C", &format!("link-arg={BESIDE_IT}"), "-o", "in_rust"], &dir), "rustc");
+            assert_eq!(good(run("./in_rust", &["script.quill"], &dir), "quill in Rust"), "ok\n");
+        }
+        if has("node") {
+            build(&["--target=wasm32-web", "-o", "quill.wasm"]);
+            assert_eq!(good(run("node", &["page.mjs", ".", "script.quill"], &dir), "quill in WebAssembly"), "ok\n");
+        }
+        if let Some(headers) = nodes.filter(|_| !IS_MACOS) {
+            good(run("cc", &["-shared", "-fPIC", "-I", headers.to_str().unwrap(), "addon.c", library, BESIDE_IT, "-o", "quill.node"], &dir), "cc");
+            assert_eq!(good(run("node", &["host.mjs", "./quill.node", "script.quill"], &dir), "quill in Node"), "ok\n");
+        }
+    });
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_program_in_c_defines_what_is_weak_and_finds_the_sections() {
@@ -252,11 +379,12 @@ fn programs_and_libraries_meet_c(machine: &str, modes: &[&[&str]]) {
         return skipped(&format!("libraries of C on {machine}"), &format!("this system has no C compiler for {machine} or runs no programs for it (the packages gcc-{machine}-linux-gnu and qemu-user-binfmt do)"));
     }
     let emulated = |program: &str, dir: &Path| good(Command::new(program).current_dir(dir).env("QEMU_LD_PREFIX", &files).output().unwrap(), program);
+    const LIBRARIES: [(&str, &str); 4] = [("shapes", "use"), ("tally", "tally"), ("given", "given"), ("signals", "signals")];
     let from = repository().join("tests/foreign");
     let is_dream = |p: &PathBuf| p.extension().is_some_and(|x| x == "dream") && libraries_of(&std::fs::read_to_string(p).unwrap()).all(|n| n == "c");
     let programs: Vec<PathBuf> = std::fs::read_dir(&from).unwrap().map(|e| e.unwrap().path()).filter(is_dream).collect();
     assert!(programs.len() >= 10);
-    par_map((programs.len() + 2) * modes.len(), 1, |i| {
+    par_map((programs.len() + 2 * LIBRARIES.len()) * modes.len(), 1, |i| {
         let mut args = vec!["build", "--accept-assume", "--target"];
         let target = format!("{machine}-linux");
         args.push(&target);
@@ -273,11 +401,19 @@ fn programs_and_libraries_meet_c(machine: &str, modes: &[&[&str]]) {
             return assert_eq!(said, std::fs::read_to_string(program.with_extension("expect")).unwrap(), "{file} {:?}", modes[i % modes.len()]);
         }
         let dir = folder(&format!("{machine}-library-{i}"), &from.join("library"));
-        let library = ["libshapes.so", "libshapes.a"][i / modes.len() - programs.len()];
-        args.extend(["shapes.dream", "-o", library]);
+        let at = i / modes.len() - programs.len();
+        let (name, user) = LIBRARIES[at / 2];
+        let (library, source, user) = (format!("lib{name}.{}", ["so", "a"][at % 2]), format!("{name}.dream"), format!("{user}.c"));
+        let (library, source, user) = (library.as_str(), source.as_str(), user.as_str());
+        args.extend([source, "-o", library]);
         good(dream(&dir, &args), library);
-        good(run(cc, &["-Wall", "-Wextra", "-Werror", "-pthread", "use.c", library, BESIDE_IT, "-o", "in_c"], &dir), cc);
-        assert_eq!(emulated("./in_c", &dir), "ok\n");
+        good(run(cc, &["-Wall", "-Wextra", "-Werror", "-pthread", user, library, BESIDE_IT, "-o", "in_c"], &dir), cc);
+        let said = match name {
+            "given" => "0: ok\n0: ok\n",
+            "signals" => "ok 0\n",
+            _ => "ok\n",
+        };
+        assert_eq!(emulated("./in_c", &dir), said, "{name} {:?}", modes[i % modes.len()]);
     });
 }
 

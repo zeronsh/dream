@@ -1,3 +1,4 @@
+use std.host.gives_memory
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bsd, on_cores,
     on_macos, on_windows, ptr_set, slice_ptr, thread_ptr, watch_table
@@ -687,7 +688,11 @@ fn cached_chunk(class: usize) -> usize
 }
 
 fn can_rest(bytes: usize) -> bool {
-    bytes > LARGEST_KEPT && bytes <= LARGEST_AT_REST && bytes % FIRST_CHUNK == 0 && !on_windows()
+    bytes > LARGEST_KEPT &&
+        bytes <= LARGEST_AT_REST &&
+        bytes % FIRST_CHUNK == 0 &&
+        !on_windows() &&
+        !gives_memory()
 }
 
 fn wake_rest(bytes: usize) -> (usize, usize)

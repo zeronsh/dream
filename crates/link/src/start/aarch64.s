@@ -58,8 +58,10 @@ dream_start_begin:
 .set ACTION_OF_LINUX, 0x08000004
 .set ACTION_OF_FREEBSD, 0x41
 .set SLOT_ALWAYS_EMPTY, 48
-.set HANDLERS_SET, 8
-.set OLD_HANDLER, 16
+.set IS_ATTACHED, 8
+.set TELLER, 128
+.set WORD_LIBRARY, 1304
+.set WORD_RESCUE, 1312
 
 .set SAVED_X27, 216
 .set SAVED_SP, 248
@@ -358,43 +360,18 @@ Lattach:
     ldr x9, [x10, #WORD_ENTRY_STACK]
     str x9, [x19, #WORD_ENTRY_STACK]
 .else
-    add x9, x10, #HANDLERS_SET
+    str x10, [x19, #WORD_LIBRARY]
+    adr x9, Lrescue
+    str x9, [x19, #WORD_RESCUE]
+    add x9, x10, #IS_ATTACHED
 .if LINUX
-Ltake_handlers:
+Lattach_first:
     ldaxr x10, [x9]
     stlxr w11, x20, [x9]
-    cbnz w11, Ltake_handlers
+    cbnz w11, Lattach_first
     mov x20, x10
-    cbnz x20, Lattached
-    adr x9, Lon_signal
-.if BSD
-    mov w10, #ACTION_OF_FREEBSD
-.else
-    mov w10, #ACTION_OF_LINUX & 0xffff
-    movk w10, #ACTION_OF_LINUX >> 16, lsl #16
-.endif
-    stp xzr, xzr, [sp, #-16]!
-    mov x3, #8
 .else
     swpal x20, x20, [x9]
-    cbnz x20, Lattached
-    adr x9, Lon_signal
-    mov x10, #0x41
-    lsl x10, x10, #32
-.endif
-    stp x9, x10, [sp, #-16]!
-    mov w0, #5
-    mov x1, sp
-    adr x2, Lstart
-    adr x9, Lparams
-    ldrsw x9, [x9, #THREAD_BLOCK]
-    add x2, x2, x9
-    add x2, x2, #OLD_HANDLER
-    mov w9, #CALL_SIGACTION
-    bl Lsystem
-    add sp, sp, #16
-.if LINUX
-    add sp, sp, #16
 .endif
 .endif
 Lattached:
@@ -406,6 +383,37 @@ Lattached:
     ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #ATTACH_FRAME
     ret
+.if FORM == 2
+Lrescue:
+    stp x29, x30, [sp, #-160]!
+    stp x19, x20, [sp, #16]
+    stp x21, x22, [sp, #32]
+    stp x23, x24, [sp, #48]
+    stp x25, x26, [sp, #64]
+    stp x27, x28, [sp, #80]
+    stp d8, d9, [sp, #96]
+    stp d10, d11, [sp, #112]
+    stp d12, d13, [sp, #128]
+    stp d14, d15, [sp, #144]
+    mov x29, sp
+    adr x9, Lrescued
+    mov x10, sp
+    stp x9, x10, [x0]
+    blr x1
+    mov x0, #0
+Lrescued:
+    ldp x19, x20, [sp, #16]
+    ldp x21, x22, [sp, #32]
+    ldp x23, x24, [sp, #48]
+    ldp x25, x26, [sp, #64]
+    ldp x27, x28, [sp, #80]
+    ldp d8, d9, [sp, #96]
+    ldp d10, d11, [sp, #112]
+    ldp d12, d13, [sp, #128]
+    ldp d14, d15, [sp, #144]
+    ldp x29, x30, [sp], #160
+    ret
+.endif
 .if LINUX
 Lremember:
     str w10, [x9, #8]
@@ -652,18 +660,22 @@ Lon_refused_call:
     ret
 .endif
 
-Lon_signal:
 .if FORM == 2
-    stp x29, x30, [sp, #-128]!
-    stp x19, x20, [sp, #16]
-    stp x21, x22, [sp, #32]
-    stp x23, x24, [sp, #48]
-    stp x25, x26, [sp, #64]
-    stp x27, x28, [sp, #80]
-    stp x0, x1, [sp, #96]
-    str x2, [sp, #112]
-    mov x29, sp
-.endif
+Lon_trap:
+    sub x9, sp, #1, lsl #12
+    ldr xzr, [x9]
+    sub x9, sp, #2, lsl #12
+    ldr xzr, [x9]
+    sub x9, sp, #3, lsl #12
+    ldr xzr, [x9]
+    sub x9, sp, #4, lsl #12
+    ldr xzr, [x9]
+    sub x22, x30, #4
+    mov x23, sp
+    adr x25, Lstart
+    adr x26, Lparams
+.else
+Lon_signal:
     mov w19, w0
     adr x25, Lstart
     adr x26, Lparams
@@ -679,6 +691,7 @@ Lon_signal:
     ldr x21, [x2, #48]
     ldr x20, [x21], #16
 Lcontext_found:
+.endif
 .if FORM == 0
     ldr x27, [x21, #SAVED_X27]
 .else
@@ -698,10 +711,14 @@ Lcontext_found:
 .endif
     ldr x27, [x27, x9]
 .endif
+.if FORM == 2
+    sub x28, x23, #0x3, lsl #12
+.else
     ldr x23, [x21, #SAVED_SP]
     ldr x22, [x21, #SAVED_PC]
     sub sp, sp, #0x2000
     mov x28, sp
+.endif
     sub x10, x22, x25
     ldr w9, [x26, #TEXT_SIZE]
     cmp x10, x9
@@ -738,6 +755,9 @@ Ltrap_entry:
     b.ne Lnext_entry
 
     mov w11, w0
+.if FORM == 2
+    mov sp, x28
+.endif
 .if FORM != 0
     cbz x27, Lreason_missing
 .endif
@@ -775,6 +795,12 @@ Lfinish:
     strb w9, [x28], #1
     mov x20, sp
     mov x21, sp
+.if FORM == 2
+    ldrsw x9, [x26, #THREAD_BLOCK]
+    add x9, x25, x9
+    ldr x9, [x9, #TELLER]
+    cbnz x9, Lno_pending_output
+.endif
     cbz x27, Lno_pending_output
     ldr x9, [x27, #WORD_PENDING]
 Lnext_output:
@@ -794,6 +820,21 @@ Lwrite_outputs:
     bl Lsystem
     b Lwrite_outputs
 Lno_pending_output:
+.if FORM == 2
+    ldrsw x9, [x26, #THREAD_BLOCK]
+    add x9, x25, x9
+    ldr x9, [x9, #TELLER]
+    cbz x9, Lnobody_to_tell
+    mov x0, x20
+    sub x1, x28, x20
+    sub x1, x1, #1
+    blr x9
+    cbz x0, Lleave
+    ldp x9, x10, [x0]
+    mov sp, x10
+    br x9
+Lnobody_to_tell:
+.endif
     mov w0, #2
     mov x1, x20
     sub x2, x28, x20
@@ -844,32 +885,7 @@ Lhas_last_words:
 
 Lnot_a_known_trap:
 .if FORM == 2
-    mov sp, x29
-    ldrsw x9, [x26, #THREAD_BLOCK]
-    add x9, x25, x9
-    ldr x16, [x9, #OLD_HANDLER]
-    cmp x16, #1
-    b.hi Lhandler_known
-    ldr w0, [sp, #96]
-    add x1, x9, #OLD_HANDLER
-    mov x2, #0
-.if LINUX
-    mov x3, #8
-.endif
-    mov w9, #CALL_SIGACTION
-    bl Lsystem
-    mov x16, #0
-Lhandler_known:
-    ldp x0, x1, [sp, #96]
-    ldr x2, [sp, #112]
-    ldp x19, x20, [sp, #16]
-    ldp x21, x22, [sp, #32]
-    ldp x23, x24, [sp, #48]
-    ldp x25, x26, [sp, #64]
-    ldp x27, x28, [sp, #80]
-    ldp x29, x30, [sp], #128
-    cbz x16, Lreturn
-    br x16
+    brk #0xd004
 .else
     cmp w19, #11
     b.eq Lmemory_fault
@@ -1047,6 +1063,10 @@ Lreasons:
 .if FORM == 1 && ANDROID
 Lnothing_to_run:
     .zero 64
+.endif
+.if FORM == 2
+    b Lon_trap
+.p2align 3
 .endif
 Lparams:
     .long 0

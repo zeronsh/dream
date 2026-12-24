@@ -8,7 +8,7 @@ use crate::token::{Death, Event, Gone, ITSELF, NOWHERE, Token};
 use dream_base::{Diag, Span, Symbol, sym};
 use dream_thir::*;
 
-const KEPT_BY_C: &str = "C passes no `Alloc`, so what a function called by C allocates ends with the call: a closure given with `user` allocates from the code around it, or write into memory that C gave";
+const KEPT_BY_C: &str = "C passes no `Alloc`, so what a function called by C allocates ends with the call: a `foreign type` taken as `mut x: Name` keeps what is allocated for it, a closure given with `user` allocates from the code around it, or write into memory that C gave";
 
 impl<'a> Checker<'a> {
     pub fn report(&mut self, d: Diag) {
@@ -755,6 +755,28 @@ impl<'a> Checker<'a> {
             (false, ..) => d.note(format!("a handler serves several threads when all its methods take plain `self`: provide one, or return what is needed and use `{name}` after the parallel part")),
         });
     }
+    pub fn check_handles(&mut self) {
+        let Some(sig) = self.sig.filter(|s| matches!(s.c, Some(CFn::Called { .. }))) else { return };
+        let span = self.p.defs[self.def].span;
+        let handles: Vec<Ty> = sig.params.iter().map(|p| p.ty).chain([sig.ret]).filter_map(|t| self.p.kept(t)).map(|k| k.1).collect();
+        let shares = |c: &mut Self, t: Ty| c.props(t) & (props::REFS | props::CHANNELS | props::SHARED) != 0 && props::holds_a_ref(c.p, t, &mut vec![]);
+        for t in &handles {
+            let ty = self.p.ty_str(*t);
+            if let Some(part) = props::of_one_thread(self.p, *t, &mut vec![]) {
+                let d = Diag::error("E0518", span, format!("others may use a `{ty}` from any thread, and it holds a `{}`, which only its own thread can use", self.p.ty_str(part)));
+                return self.report(d.note("make it inside the call that uses it"));
+            }
+            let looked_at = sig.params.iter().find(|p| p.mode == Mode::Read && self.p.kept(p.ty).is_some_and(|k| k.1 == *t));
+            if let Some(x) = looked_at.filter(|_| shares(self, *t)) {
+                let d = Diag::error("E0518", span, format!("others may look at a `{ty}` from several threads at once, and it holds a `Ref`, which only one at a time can use"));
+                return self.report(d.note(format!("take `mut {}: {ty}`: a second call at the same time is refused then", x.name)));
+            }
+        }
+        if handles.len() > 1 && let Some(t) = handles.iter().copied().find(|t| shares(self, *t)) {
+            let d = Diag::error("E0722", span, format!("`{}` takes or makes several `foreign type`s, and `{}` holds a `Ref`", self.p.defs[self.def].name, self.p.ty_str(t)));
+            self.report(d.note("a `Ref` that moves from one to the other would outlive the memory it points into: give out what was cloned or looked up, or keep both in one type"));
+        }
+    }
     fn origin_of_memory(&self, t: u32) -> &'static str {
         match self.s.tokens.all[t as usize] {
             Token::Region { handler } if self.is_alloc_handler(handler) => "it is from another `Alloc`",
@@ -1023,6 +1045,7 @@ impl<'a> Checker<'a> {
             match local.kind {
                 LocalKind::Var if self.declared_with_changed(local.span) => {}
                 LocalKind::Var => self.report(Diag::warning("W0520", local.span, format!("`{name}` is never changed")).note(format!("write `let {name}`"))),
+                LocalKind::Param(Mode::Mut) if self.p.kept(local.ty).is_some() && self.p.owner_of_the_call(self.p.sig(self.def)).is_some() => {}
                 LocalKind::Param(Mode::Mut) if !self.checks_contract && !in_interface && !self.b.closures.iter().any(|c| c.params.iter().any(|p| p.local == l)) => self.report(Diag::warning("W0521", local.span, format!("`{name}` is `mut` but never changed")).note(format!("a plain parameter `{name}` lets callers keep using it"))),
                 _ => {}
             }

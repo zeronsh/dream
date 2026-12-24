@@ -54,6 +54,16 @@ fn a_page_calls_a_program_and_is_called() {
 }
 
 #[test]
+fn a_type_of_a_program_lives_between_the_calls_of_a_page() {
+    for more in [&["-O"][..], &[]] {
+        let dir = scratch(if more.is_empty() { "kept-plain" } else { "kept" });
+        build(&repository().join("tests/foreign/library/tally.dream"), &dir.join("tally.wasm"), more);
+        node("tally.mjs", &[&dir]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
 fn what_cannot_cross_is_refused() {
     let dir = scratch("refused");
     let cases = [

@@ -51,18 +51,18 @@ impl Header<'_> {
     }
     fn meet(&mut self, t: Ty) {
         match t.kind() {
-            TyKind::Ptr(t) | TyKind::View(t) | TyKind::MutRef(t) | TyKind::Array(t, _) | TyKind::Simd(t, _) => self.meet(t),
+            TyKind::Slice(t) | TyKind::Ptr(t) | TyKind::View(t) | TyKind::MutRef(t) | TyKind::Array(t, _) | TyKind::Simd(t, _) => self.meet(t),
             TyKind::Tuple(ts) => ts.iter().for_each(|t| self.meet(*t)),
             TyKind::Adt(d, args) => {
                 args.iter().for_each(|t| self.meet(*t));
-                if self.p.adts[&d].c.is_none() || !self.seen.insert(d) {
+                if self.p.adts[&d].c.is_none() && !self.p.adts[&d].kept || !self.seen.insert(d) {
                     return;
                 }
                 let name = named(self.p.defs[d].name.as_str());
                 let name = if self.taken.contains(&name) { self.p.path(d).replace('.', "_") } else { name };
                 self.taken.insert(name.clone());
                 self.names.insert(d, name);
-                let fields = self.fields(d);
+                let fields = if self.p.adts[&d].kept { vec![] } else { self.fields(d) };
                 fields.iter().for_each(|(_, t)| self.meet(*t));
                 self.order.push(d);
             }
@@ -74,7 +74,7 @@ impl Header<'_> {
             if !open.insert(d) {
                 return;
             }
-            for (_, t) in h.fields(d) {
+            for (_, t) in if h.p.adts[&d].kept { vec![] } else { h.fields(d) } {
                 let mut t = t;
                 while let TyKind::Array(of, _) = t.kind() {
                     t = of;
@@ -118,7 +118,40 @@ impl Header<'_> {
                 self.declared(args[1], &format!("(*{inner})({})", if params.is_empty() { "void".into() } else { params.join(", ") }))
             }
             TyKind::Adt(d, _) if let Some(name) = self.names.get(&d) => joined(name, inner),
+            _ if self.is_listed(t) => self.first_of(t, inner, true),
             _ => joined("void", inner),
+        }
+    }
+    fn unit(&self, t: Ty) -> Option<Ty> {
+        match t.kind() {
+            TyKind::Str => None,
+            TyKind::Adt(d, _) if self.is(d, sym::STRING) => None,
+            TyKind::Adt(d, args) if self.is(d, sym::VEC) => Some(args[0]),
+            TyKind::Slice(of) => Some(of),
+            _ => None,
+        }
+    }
+    fn is_listed(&self, t: Ty) -> bool {
+        self.unit(t).is_some() || t == Ty::STR || matches!(t.kind(), TyKind::Adt(d, _) if self.is(d, sym::STRING))
+    }
+    fn first_of(&self, t: Ty, inner: &str, constant: bool) -> String {
+        match self.unit(t) {
+            Some(of) => self.pointer(of, inner, constant),
+            None => joined("const char", &format!("*{inner}")),
+        }
+    }
+    fn errors(&self, out: &mut String) {
+        for c in dream_lower::codes::of_errors(self.p) {
+            let name = named(&c.ty.as_adt().map_or_else(|| self.p.ty_str(c.ty), |a| self.p.defs[a.0].name.to_string()));
+            match c.how {
+                dream_lower::codes::How::Numbered { first, variants: 0 } => _ = writeln!(out, "#define {name} {first}"),
+                dream_lower::codes::How::Numbered { first, .. } => {
+                    for (i, v) in self.p.adts[&c.ty.as_adt().unwrap().0].variants.iter().enumerate() {
+                        _ = writeln!(out, "#define {name}_{} {}", v.name, first + i as i64);
+                    }
+                }
+                dream_lower::codes::How::Own => {}
+            }
         }
     }
     fn word(&self, d: DefId) -> &'static str {
@@ -154,6 +187,7 @@ pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> S
         let sig = p.sig(*d);
         sig.params.iter().for_each(|x| h.meet(x.ty));
         h.meet(sig.ret);
+        sig.fails.iter().for_each(|t| h.meet(*t));
     }
     places.iter().for_each(|(_, ty)| h.meet(*ty));
     let guard: String = file.file_name().map(|n| n.to_string_lossy().to_uppercase()).unwrap_or_default().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
@@ -172,6 +206,11 @@ pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> S
             let Some(value) = value else { continue };
             _ = writeln!(out, "#define {name}_{} (({name}){value})", p.defs[*m].name);
         }
+        out.push('\n');
+    }
+    let before = out.len();
+    h.errors(&mut out);
+    if out.len() > before {
         out.push('\n');
     }
     out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
@@ -196,15 +235,31 @@ pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> S
         let params = sig.params.iter().enumerate().map(|(i, x)| {
             let name = named(x.name.as_str());
             match x.ty.kind() {
+                _ if let Some((_, t)) = p.kept(x.ty) => h.pointer(t, &name, x.mode == Mode::Read),
+                _ if h.is_listed(x.ty) => format!("{}, size_t {name}_len", h.first_of(x.ty, &name, x.mode != Mode::Mut)),
                 TyKind::View(_) => h.declared(x.ty, &name),
                 _ if x.mode == Mode::Mut => h.pointer(x.ty, &name, false),
                 _ if by_address >> i & 1 != 0 => h.pointer(x.ty, &name, true),
                 _ => h.declared(x.ty, &name),
             }
         });
-        let params = params.collect::<Vec<_>>().join(", ");
+        let mut params = params.collect::<Vec<_>>();
         let ret = if matches!(sig.ret.kind(), TyKind::Never) { Ty::UNIT } else { sig.ret };
-        _ = writeln!(out, "{};", h.declared(ret, &format!("{name}({})", if params.is_empty() { "void" } else { &params })));
+        let answer = |inner: &str| match p.kept(ret) {
+            Some((_, t)) => h.pointer(t, inner, false),
+            None if h.is_listed(ret) => h.first_of(ret, inner, true),
+            None => h.declared(ret, inner),
+        };
+        let tells = !sig.fails.is_empty();
+        if tells && ret != Ty::UNIT {
+            params.push(answer("*result"));
+        }
+        if h.is_listed(ret) {
+            params.push("size_t *result_len".into());
+        }
+        let params = if params.is_empty() { "void".into() } else { params.join(", ") };
+        let whole = format!("{name}({params})");
+        _ = writeln!(out, "{};", if tells { format!("int32_t {whole}") } else { answer(&whole) });
     }
     out.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n#endif\n");
     out

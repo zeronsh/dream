@@ -1,0 +1,5 @@
+@trusted
+
+use std.intrinsics.int_to_ptr
+
+pub fn byte_at(at: usize) -> u8 { int_to_ptr<u8>(at).load() }

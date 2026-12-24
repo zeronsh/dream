@@ -1,0 +1,64 @@
+use std.refs.Ref
+
+pub foreign type Views { last: str = "" }
+
+pub foreign type Channels { all: Channel<u8> }
+
+pub foreign type Of<T> { all: Vec<T> = [] }
+
+pub foreign type Good { names: Vec<String> = [] }
+
+pub foreign type Tree { root: Ref<i64>? = None }
+
+struct Holds { good: Good }
+
+pub foreign fn asks(c: view Channels) -> usize { 0 }
+
+pub foreign fn both(mut a: Good, mut b: Good) {
+    a.names.clear()
+    b.names.clear()
+}
+
+pub foreign fn made_from(mut a: Good) -> Good { Good {} }
+
+pub foreign fn looked_at(t: view Tree) -> bool { t.root is None }
+
+pub foreign fn moved(mut t: Tree, mut from: Tree) { t.root = from.root }
+
+pub foreign fn given_away(move n: i64) {}
+
+pub foreign fn made(g: view Good) -> String
+    needs Alloc
+{
+    "{g.names.len}"
+}
+
+pub foreign fn inside(h: Holds) {}
+
+pub foreign fn all_of(g: [Good]) {}
+
+pub foreign fn not_kept(mut g: Good, name: str)
+    needs Alloc
+{
+    var arena = Arena.new(100)
+    provide Alloc = arena
+    g.names.push(name.to_string())
+}
+
+pub foreign fn points_into(move g: Good) -> str { g.names[0] }
+
+foreign fn hidden(mut g: Good) { g.names.clear() }
+
+fn main() {}
+
+foreign enum Own: i32 {
+    BAD = 5
+}
+
+enum Other { Bad }
+
+pub foreign fn fails_twice()
+    fails Own, Other
+{
+    fail Own.BAD
+}

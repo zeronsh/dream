@@ -1,0 +1,5 @@
+module CQuill {
+    header "quill.h"
+    link "quill"
+    export *
+}

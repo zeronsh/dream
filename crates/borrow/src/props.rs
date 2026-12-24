@@ -120,6 +120,7 @@ impl Props {
             TyKind::Ptr(x) if is_of_c(p, x) => LENDS,
             TyKind::Ptr(x) => O | V0 | RAW | behind_ptr(self.of(p, x)),
             TyKind::Array(x, _) => LENDS | self.of(p, x),
+            TyKind::Adt(d, _) if p.is_address_of_c(d) => 0,
             TyKind::Tuple(ts) | TyKind::ErrorSet(ts) => ts.iter().fold(0, |a, x| a | self.of(p, *x)),
             TyKind::Adt(d, args) => {
                 let Some(a) = p.adts.get(&d) else { return UNKNOWN_CONTENT };
@@ -212,6 +213,45 @@ impl Props {
     }
 }
 
+pub fn holds_a_ref(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> bool {
+    if seen.contains(&t) {
+        return false;
+    }
+    seen.push(t);
+    match t.kind() {
+        TyKind::Ptr(x) | TyKind::Array(x, _) => holds_a_ref(p, x, seen),
+        TyKind::Tuple(ts) => ts.iter().any(|x| holds_a_ref(p, *x, seen)),
+        TyKind::Adt(d, args) => {
+            let is_shared = p.is_handle(d) && p.defs[d].shared || p.is_address_of_c(d);
+            p.lang.items.get(&sym::REF) == Some(&d) || args.iter().any(|x| holds_a_ref(p, *x, seen)) || !is_shared && p.adts.get(&d).is_none_or(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| holds_a_ref(p, f.ty.subst(args), seen)))
+        }
+        TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Simd(..) | TyKind::Never => false,
+        _ => true,
+    }
+}
+pub fn of_one_thread(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> Option<Ty> {
+    if seen.contains(&t) {
+        return None;
+    }
+    seen.push(t);
+    match t.kind() {
+        TyKind::Fn(f) if f.kind != FnKind::Address => Some(t),
+        TyKind::Ptr(x) | TyKind::Array(x, _) => of_one_thread(p, x, seen),
+        TyKind::Tuple(ts) => ts.iter().find_map(|x| of_one_thread(p, *x, seen)),
+        TyKind::Adt(d, _) if p.is_address_of_c(d) => None,
+        TyKind::Adt(d, args) if p.lang.items.get(&sym::REF) == Some(&d) => of_one_thread(p, args[0], seen),
+        TyKind::Adt(d, args) => {
+            let a = p.adts.get(&d)?;
+            let is_mark = |t: Ty| t.as_adt().is_some_and(|(d, _)| ["Confined", "OfTasks"].iter().any(|n| p.lang.items.get(&Symbol::intern(n)) == Some(&d)));
+            let mut fields = a.variants.iter().flat_map(|v| &v.fields).map(|f| f.ty);
+            if p.is_handle(d) && !p.defs[d].shared || fields.clone().any(is_mark) {
+                return Some(t);
+            }
+            args.iter().find_map(|x| of_one_thread(p, *x, seen)).or_else(|| fields.find_map(|f| of_one_thread(p, f.subst(args), seen)))
+        }
+        _ => None,
+    }
+}
 pub fn is_of_c(p: &Program, t: Ty) -> bool {
     t.as_adt().is_some_and(|(d, _)| p.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Opaque)))
 }

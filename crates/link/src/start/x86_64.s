@@ -22,6 +22,10 @@
 .set MARK_OF_THIS_LIBRARY, 0x6b636f6c62
 .set MOST_SEARCHED, 0x40000
 .set NOT_READABLE, -14
+.set WORD_LIBRARY, 1304
+.set WORD_RESCUE, 1312
+.set TELLER, 128
+.set SIZE_OF_CALL, 5
 
 .macro ADDRESS_OF param, wide, narrow
 .if RELATIVE
@@ -149,29 +153,12 @@ dream_start_slot:
 
     lea rbp, [rip + .Lbegin]
     add rbp, qword ptr [rip + .Lthread_block]
+    mov qword ptr [r15 + WORD_LIBRARY], rbp
+    lea rax, [rip + .Lrescue]
+    mov qword ptr [r15 + WORD_RESCUE], rax
     mov eax, 1
     xchg dword ptr [rbp], eax
     mov r13d, eax
-    test eax, eax
-    jnz .Lattached
-    lea rax, [rip + .Lon_signal]
-    lea rcx, [rip + .Lleave_handler]
-    push 0
-.if BSD
-    push 0
-    push 0x41
-.else
-    push rcx
-    push 0x0c000004
-.endif
-    push rax
-    mov edi, 4
-    lea rdx, [rbp + 8]
-    call .Lhandle_signal
-    mov edi, 8
-    lea rdx, [rbp + 40]
-    call .Lhandle_signal
-    add rsp, 32
 .Lattached:
     lea eax, [r13 + r14]
     pop r15
@@ -181,15 +168,28 @@ dream_start_slot:
     pop rbp
     pop rbx
     ret
-.Lhandle_signal:
-    lea rsi, [rsp + 8]
-    mov r10d, 8
-    ASK 13, 416
+.Lrescue:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    push rdi
+    lea rax, [rip + .Lrescued]
+    mov qword ptr [rdi], rax
+    mov qword ptr [rdi + 8], rsp
+    call rsi
+    xor eax, eax
+.Lrescued:
+    pop rcx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
     ret
-.Lleave_handler:
-    mov eax, 15
-    syscall
-    ud2
 .else
 .if FORM == 1
     mov rbx, r14
@@ -523,6 +523,16 @@ dream_start_other_slot:
     ud2
 .endif
 
+.if FORM == 2
+.Lon_trap:
+    test byte ptr [rsp - 0x1000], 0
+    test byte ptr [rsp - 0x2000], 0
+    test byte ptr [rsp - 0x3000], 0
+    mov rbp, qword ptr [rsp]
+    sub rbp, SIZE_OF_CALL
+    lea rdi, [rsp - 0x2100]
+    and rdi, -16
+.else
 .Lon_signal:
 .if FORM == 0
     mov rcx, qword ptr [rdx + 168 + 8 * BSD]
@@ -534,17 +544,13 @@ dream_start_other_slot:
     jb .Lprobe_fails
 .Lnot_probing:
 .endif
-.if FORM == 2
-    push rdi
-    push rsi
-    push rdx
-.endif
     mov r12d, edi
     mov r13, qword ptr [rsi + 16 + 8 * BSD]
     mov r14, rdx
     mov rbp, qword ptr [rdx + 168 + 8 * BSD]
     sub rsp, 0x2000
     mov rdi, rsp
+.endif
 .if RELATIVE
     lea r8, [rip + .Lbegin]
     mov rsi, r8
@@ -559,6 +565,9 @@ dream_start_other_slot:
 .endif
     FIND_TRAP
 
+.if FORM == 2
+    mov rsp, rdi
+.endif
     push rax
 .if FORM == 0
     cmp qword ptr fs:[56], 1
@@ -586,6 +595,12 @@ dream_start_other_slot:
     mov al, 10
     stosb
     mov r12, rdi
+.if FORM == 2
+    lea rax, [rip + .Lbegin]
+    add rax, qword ptr [rip + .Lthread_block]
+    cmp qword ptr [rax + TELLER], 0
+    jne .Lno_pending_output
+.endif
 .if FORM == 0
     mov rax, qword ptr fs:[56]
 .else
@@ -608,12 +623,32 @@ dream_start_other_slot:
     ASK 1, 4
     jmp .Lwrite_outputs
 .Lno_pending_output:
+.if FORM == 2
+    lea rax, [rip + .Lbegin]
+    add rax, qword ptr [rip + .Lthread_block]
+    mov rax, qword ptr [rax + TELLER]
+    test rax, rax
+    jz .Lnobody_to_tell
+    mov rdi, rsp
+    lea rsi, [r12 - 1]
+    sub rsi, rdi
+    mov rbp, rsp
+    and rsp, -16
+    call rax
+    mov rsp, rbp
+    test rax, rax
+    jz .Lnobody_goes_on
+    mov rsp, qword ptr [rax + 8]
+    jmp qword ptr [rax]
+.Lnobody_to_tell:
+.endif
     mov rdi, r12
     mov rsi, rsp
     mov rdx, rdi
     sub rdx, rsi
     mov edi, 2
     ASK 1, 4
+.Lnobody_goes_on:
 .if FORM == 2 && ANDROID
     cmp byte ptr [rsp], ' '
     je .Lhas_last_words
@@ -671,26 +706,7 @@ dream_start_last_slot:
 
 .Lnot_a_known_trap:
 .if FORM == 2
-    add rsp, 0x2000
-    pop rdx
-    pop rsi
-    pop rdi
-    lea rcx, [rip + .Lbegin]
-    add rcx, qword ptr [rip + .Lthread_block]
-    lea r8, [rcx + 8]
-    lea r9, [rcx + 40]
-    cmp edi, 4
-    cmove r9, r8
-    mov rax, qword ptr [r9]
-    cmp rax, 1
-    ja .Lother_handler
-    mov rsi, r9
-    xor edx, edx
-    mov r10d, 8
-    ASK 13, 416
-    ret
-.Lother_handler:
-    jmp rax
+    ud2
 .else
     cmp r12d, 11
     jne .Lnot_stack_overflow
@@ -870,6 +886,10 @@ dream_start_loaded:
 .balign 8
 .Lnothing_to_run:
     .zero 64
+.endif
+.if FORM == 2
+.balign 8
+    jmp .Lon_trap
 .endif
 .balign 8
 .globl dream_start_params

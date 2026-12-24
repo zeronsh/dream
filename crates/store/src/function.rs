@@ -185,6 +185,7 @@ fn put_relocs(out: &mut Vec<u8>, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>
             RelocTarget::Rodata(o) => (1, o),
             RelocTarget::Code(o) => (2, o),
             RelocTarget::ThreadSlot => (3, 0),
+            RelocTarget::TrapOfLibrary => (3, 1),
         };
         put(out, r.offset);
         put(out, (r.kind as u32) << 2 | target);
@@ -283,7 +284,8 @@ impl<'a> Reader<'a> {
                 0 => RelocTarget::Sym(*symbols.get(value as usize)?),
                 1 => RelocTarget::Rodata(value),
                 2 => RelocTarget::Code(value),
-                _ => RelocTarget::ThreadSlot,
+                _ if value == 0 => RelocTarget::ThreadSlot,
+                _ => RelocTarget::TrapOfLibrary,
             };
             Some(Reloc { offset, kind, target, addend: i64::from_le_bytes(r.take(8)?.try_into().ok()?) })
         })

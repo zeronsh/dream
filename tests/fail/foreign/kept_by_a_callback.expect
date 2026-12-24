@@ -3,7 +3,7 @@ error[E0505]: this stores memory of this call in `names`, which the caller keeps
    |
 13 |     names.all.push(name.to_string())
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = C passes no `Alloc`, so what a function called by C allocates ends with the call: a closure given with `user` allocates from the code around it, or write into memory that C gave
+   = C passes no `Alloc`, so what a function called by C allocates ends with the call: a `foreign type` taken as `mut x: Name` keeps what is allocated for it, a closure given with `user` allocates from the code around it, or write into memory that C gave
 
 error[E0503]: this value points into memory that ends before it is used
   --> tests/fail/foreign/kept_by_a_callback.dream:20:5

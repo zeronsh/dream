@@ -343,6 +343,10 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
             let attrs = FuncAttrs { inline: Inline::Never, cold: true, ..FuncAttrs::default() };
             FnAbi { sig: crate::c::attaching(sig), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
         }
+        Part::Rescued => {
+            let attrs = FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() };
+            FnAbi { sig: Sig { params: vec![Param::new(Type::PTR)], conv: crate::c::conv_of(cx.opts.target), ..Sig::default() }, ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
+        }
         Part::Called | Part::Served { .. } => {
             let attrs = FuncAttrs { inline: Inline::Never, export: k.part == Part::Called && (cx.exported(k.def).is_some() || cx.p.is_called_by_the_system(k.def)), ..FuncAttrs::default() };
             FnAbi { sig: crate::c::called(cx, k).sig(cx, k.def), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }

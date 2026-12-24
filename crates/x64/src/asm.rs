@@ -1309,6 +1309,9 @@ impl Asm {
     }
     pub fn trap(&mut self, code: TrapCode, span: Span) {
         self.traps.push((self.pos(), code, span));
+        if self.form == Form::Library {
+            return self.branch_to(0xe8, RelocTarget::TrapOfLibrary);
+        }
         self.ud2();
     }
     pub fn int3(&mut self) {
@@ -1427,12 +1430,15 @@ impl Asm {
     }
     #[inline]
     fn branch_sym(&mut self, o: u8, s: Sym) {
+        self.branch_to(o, RelocTarget::Sym(s));
+    }
+    fn branch_to(&mut self, o: u8, target: RelocTarget) {
         let mut c = self.begin();
         unsafe {
             c.byte(o);
             c.imm(0, 4);
         }
-        self.relocs.push(Reloc { offset: self.pos() + 1, kind: RelocKind::Pc32, target: RelocTarget::Sym(s), addend: -4 });
+        self.relocs.push(Reloc { offset: self.pos() + 1, kind: RelocKind::Pc32, target, addend: -4 });
         self.end(c);
     }
     pub fn call_label(&mut self, l: Label) {

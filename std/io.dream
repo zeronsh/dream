@@ -1,5 +1,6 @@
 use std.alloc.Alloc
 use std.fmt.{Debug, Display, Fmt}
+use std.host.is_in_a_host
 use std.intrinsics.{
     addr_of_mut, int_to_ptr, on_wasm, publish, slice_from_raw, slice_ptr, thread_ptr
 }
@@ -105,7 +106,7 @@ impl OsOut {
         if self.room != ROOM { self.widen(bytes.len) }
         if bytes.len > self.room -% self.used { self.flush() }
         if bytes.len >= ROOM || on_wasm() && self.buffer == 0 {
-            if !write_bytes(1, bytes) { exit(1) }
+            if !write_bytes(1, bytes) { end_without_output() }
             return
         }
         int_to_ptr<u8>(self.buffer +% self.used).copy_from(slice_ptr(bytes), bytes.len)
@@ -149,7 +150,7 @@ impl Out for OsOut {
         if self.used > 0 {
             let pending = slice_from_raw(int_to_ptr<u8>(self.buffer), self.used)
             self.used = 0
-            if !write_bytes(1, pending) { exit(1) }
+            if !write_bytes(1, pending) { end_without_output() }
         }
     }
 }
@@ -180,13 +181,13 @@ impl Out for SharedOut {
         take_turn(self.lock)
         let done = write_bytes(1, bytes)
         end_turn(self.lock)
-        if !done { exit(1) }
+        if !done { end_without_output() }
     }
     fn println(self, text: str) {
         take_turn(self.lock)
         let done = write_line(1, text)
         end_turn(self.lock)
-        if !done { exit(1) }
+        if !done { end_without_output() }
     }
 }
 
@@ -195,6 +196,8 @@ impl Release for SharedOut {
 }
 
 impl ReleaseAtEnd for SharedOut { fn release_at_end(mut self) {} }
+
+fn end_without_output() { if !is_in_a_host() { exit(1) } }
 
 const LINE_AT_ONCE: usize = 1024
 

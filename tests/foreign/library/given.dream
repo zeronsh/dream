@@ -1,0 +1,47 @@
+use memory
+use std.c.CStr
+use std.host.{on_output, on_panic}
+use std.io.Out
+
+pub foreign type Notes { lines: Vec<String> = [] }
+
+pub enum NotesError { Empty }
+
+pub foreign fn notes_on_output(tell: foreign fn(i32, [u8], usize)?) { on_output(tell) }
+
+pub foreign fn notes_on_panic(tell: foreign fn(CStr)?) { on_panic(tell) }
+
+pub foreign fn notes_new() -> Notes { Notes {} }
+
+pub foreign fn notes_add(mut n: Notes, line: str, times: usize)
+    needs Alloc
+    fails NotesError
+{
+    if line.is_empty { fail NotesError.Empty }
+    for _ in 0..times { n.lines.push("{n.lines.len}: {line}") }
+}
+
+pub foreign fn notes_bytes(n: view Notes) -> usize
+    needs Alloc
+{
+    n.lines.join("\n").len
+}
+
+pub foreign fn notes_print(n: view Notes)
+    needs Out
+{
+    for line in n.lines { Out.println(line) }
+}
+
+pub foreign fn notes_warn(n: view Notes)
+    needs Out, Err
+    fails NotesError
+{
+    if n.lines.is_empty { fail NotesError.Empty }
+    Err.println("careful")
+    Out.print("before ")
+    let more = n.lines.len
+    Out.println(n.lines[more])
+}
+
+pub foreign fn notes_free(move n: Notes) {}

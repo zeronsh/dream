@@ -1,0 +1,25 @@
+@trusted
+
+pub foreign type Kept { n: u8 = 0 }
+
+enum Wrong { Odd }
+
+pub foreign fn kept(mut k: Kept) { k.n += 1 }
+
+pub foreign fn long(text: str) -> usize { text.len }
+
+pub foreign fn half(n: i32) -> i32
+    fails Wrong
+{
+    if n % 2 == 1 { fail Wrong.Odd }
+    n / 2
+}
+
+pub foreign fn plain(n: i32) -> i32 { n }
+
+fn main() {
+    let a: foreign fn(ptr<Kept>) = kept
+    let b: foreign fn(ptr<u8>) -> usize = long
+    let c: foreign fn(i32) -> i32 = half
+    let d: foreign fn(i32) -> i32 = plain
+}

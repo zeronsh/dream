@@ -5,7 +5,7 @@ use crate::insts::Encode;
 use crate::op::*;
 use dream_base::Span;
 use dream_ir::{Sym, TrapCode};
-use dream_obj::{Code, Label, Reloc, RelocKind, RelocTarget, Target};
+use dream_obj::{Code, Form, Label, Reloc, RelocKind, RelocTarget, Target};
 
 const UNBOUND: u32 = u32::MAX;
 const TRAPS: u32 = 0;
@@ -42,6 +42,7 @@ pub struct Asm {
     whole: Vec<(u32, u32)>,
     pub more: bool,
     has_thread_slot: bool,
+    is_library: bool,
     sizes: Vec<u8>,
     places: Vec<u32>,
 }
@@ -71,6 +72,7 @@ impl Asm {
     }
     pub fn set_target(&mut self, target: Target) {
         self.has_thread_slot = target.has_libc();
+        self.is_library = target.form == Form::Library;
     }
 
     #[inline]
@@ -183,6 +185,9 @@ impl Asm {
 
     pub fn trap(&mut self, code: TrapCode, span: Span) {
         self.traps.push((self.pos(), code, span));
+        if self.is_library {
+            return self.pair(RelocKind::FarCall, Reg::RA, JALR.0 | Reg::RA.enc() << 7, RelocTarget::TrapOfLibrary, 0);
+        }
         self.word(TRAPS);
     }
     pub fn put(&mut self, code: &[u8]) {

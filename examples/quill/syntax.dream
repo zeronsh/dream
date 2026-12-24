@@ -1,0 +1,342 @@
+pub enum Op { Or, And, Equal, Unequal, Less, LessEqual, More, MoreEqual, Add, Sub, Mul, Div, Rem }
+
+pub enum Node {
+    Nothing
+    Truth(bool)
+    Number(f64)
+    Text(String)
+    Local(u32)
+    Global(u32)
+    SetLocal { slot: u32, value: u32 }
+    SetGlobal { name: u32, value: u32 }
+    Not(u32)
+    Minus(u32)
+    Binary { op: Op, left: u32, right: u32 }
+    Call { name: u32, first: u32, count: u32 }
+    Block { first: u32, count: u32 }
+    If { on: u32, yes: u32, no: u32 }
+    While { on: u32, body: u32 }
+    Return(u32)
+    Define { name: u32, takes: u32, slots: u32, body: u32 }
+}
+
+pub struct Tree {
+    pub nodes: Vec<Node> = []
+    pub lines: Vec<u32> = []
+    pub children: Vec<u32> = []
+    pub names: Vec<String> = []
+    ids: Map<String, u32> = Map.new()
+}
+
+impl Tree {
+    pub fn id(mut self, name: str) -> u32
+        needs Alloc
+    {
+        if self.ids.get(name) is Some(id) { return id }
+        let id = self.names.len as u32
+        self.names.push(name.to_string())
+        self.ids.insert(name.to_string(), id)
+        id
+    }
+    pub fn cut(mut self, nodes: usize, children: usize) {
+        self.nodes.truncate(nodes)
+        self.lines.truncate(nodes)
+        self.children.truncate(children)
+    }
+}
+
+@derive(Eq)
+enum Token { Word, Number, Text, Sign, End }
+
+pub enum Unread {
+    Ended
+    OpenText
+    Unexpected
+}
+
+pub struct Parser {
+    text: str
+    from: usize = 0
+    to: usize = 0
+    kind: Token = End
+    pub line: u32 = 1
+    locals: Vec<u32> = []
+    is_inside: bool = false
+}
+
+impl Parser {
+    pub fn of(text: str) -> Parser
+        fails Unread
+    {
+        var p = Parser { text }
+        p.step()?
+        p
+    }
+    fn word(self) -> str { self.text[self.from..self.to] }
+    fn is(self, word: str) -> bool { self.kind != Text && self.word() == word }
+    fn step(mut self)
+        fails Unread
+    {
+        let b = self.text.bytes()
+        var at = self.to
+        while at < b.len && b[at] <= b' ' {
+            if b[at] == b'\n' { self.line += 1 }
+            at += 1
+        }
+        self.from = at
+        if at == b.len {
+            (self.kind, self.to) = (End, at)
+            return
+        }
+        let first = b[at]
+        at += 1
+        if first.is_alpha() || first == b'_' {
+            while at < b.len && (b[at].is_alnum() || b[at] == b'_') { at += 1 }
+            self.kind = Word
+        } else if first.is_digit() {
+            while at < b.len && (b[at].is_digit() || b[at] == b'.') { at += 1 }
+            self.kind = Number
+        } else if first == b'"' {
+            while at < b.len && b[at] != b'"' { at += 1 }
+            if at == b.len { fail OpenText }
+            at += 1
+            self.kind = Text
+        } else {
+            if at < b.len && b[at] == b'=' && [b'=', b'!', b'<', b'>'].contains(first) { at += 1 }
+            if first >= 128 { fail Unexpected }
+            self.kind = Sign
+        }
+        self.to = at
+    }
+    fn eat(mut self, word: str) -> bool
+        fails Unread
+    {
+        if !self.is(word) { return false }
+        self.step()?
+        true
+    }
+    fn want(mut self, word: str)
+        fails Unread
+    {
+        if !self.eat(word)? { fail self.wrong() }
+    }
+    fn wrong(self) -> Unread { if self.kind == End { Ended } else { Unexpected } }
+    fn name(mut self, mut t: Tree) -> u32
+        needs Alloc
+        fails Unread
+    {
+        if self.kind != Word { fail self.wrong() }
+        let name = t.id(self.word())
+        self.step()?
+        name
+    }
+    fn add(self, mut t: Tree, move node: Node, line: u32) -> u32
+        needs Alloc
+    {
+        t.lines.push(line)
+        t.nodes.push(move node)
+        t.nodes.len as u32 - 1
+    }
+    fn list(self, mut t: Tree, all: [u32]) -> u32
+        needs Alloc
+    {
+        let first = t.children.len as u32
+        t.children.extend(all)
+        first
+    }
+    pub fn script(mut self, mut t: Tree) -> u32
+        needs Alloc
+        fails Unread
+    {
+        self.block(mut t, "")?
+    }
+    fn block(mut self, mut t: Tree, end: str) -> u32
+        needs Alloc
+        fails Unread
+    {
+        let line = self.line
+        var all: Vec<u32> = []
+        while self.kind != End && !self.is(end) { all.push(self.statement(mut t)?) }
+        if end != "" { self.want(end)? }
+        let first = self.list(mut t, all)
+        self.add(mut t, Block { first, count: all.len as u32 }, line)
+    }
+    fn braces(mut self, mut t: Tree) -> u32
+        needs Alloc
+        fails Unread
+    {
+        self.want("\{")?
+        self.block(mut t, "\}")?
+    }
+    fn statement(mut self, mut t: Tree) -> u32
+        needs Alloc
+        fails Unread
+    {
+        let line = self.line
+        if self.eat("let")? {
+            let name = self.name(mut t)?
+            self.want("=")?
+            let value = self.expr(mut t, 0)?
+            if !self.is_inside {
+                return self.add(mut t, SetGlobal { name, value }, line)
+            }
+            let slot = self.locals.len as u32
+            self.locals.push(name)
+            return self.add(mut t, SetLocal { slot, value }, line)
+        }
+        if self.eat("while")? {
+            let on = self.expr(mut t, 0)?
+            let body = self.braces(mut t)?
+            return self.add(mut t, While { on, body }, line)
+        }
+        if self.eat("return")? {
+            let value = self.expr(mut t, 0)?
+            return self.add(mut t, Return(value), line)
+        }
+        if !self.is_inside && self.eat("fn")? {
+            let name = self.name(mut t)?
+            self.want("(")?
+            self.locals.clear()
+            while !self.is(")") {
+                let parameter = self.name(mut t)?
+                self.locals.push(parameter)
+                if !self.eat(",")? { break }
+            }
+            self.want(")")?
+            let takes = self.locals.len as u32
+            self.is_inside = true
+            defer self.is_inside = false
+            let body = self.braces(mut t)?
+            return self.add(
+                mut t,
+                Define { name, takes, slots: self.locals.len as u32, body },
+                line
+            )
+        }
+        let left = self.expr(mut t, 0)?
+        if !self.eat("=")? { return left }
+        let value = self.expr(mut t, 0)?
+        let set = match t.nodes[left as usize] {
+            Local(slot) => SetLocal { slot, value }
+            Global(name) => SetGlobal { name, value }
+            _ => fail Unexpected
+        }
+        self.add(mut t, move set, line)
+    }
+    fn operator(self) -> Option<(Op, u32)> {
+        if self.kind == Text { return None }
+        Some(match self.word() {
+            "or" => (Or, 1)
+            "and" => (And, 2)
+            "==" => (Equal, 3)
+            "!=" => (Unequal, 3)
+            "<" => (Less, 4)
+            "<=" => (LessEqual, 4)
+            ">" => (More, 4)
+            ">=" => (MoreEqual, 4)
+            "+" => (Add, 5)
+            "-" => (Sub, 5)
+            "*" => (Mul, 6)
+            "/" => (Div, 6)
+            "%" => (Rem, 6)
+            _ => return None
+        })
+    }
+    fn expr(mut self, mut t: Tree, above: u32) -> u32
+        needs Alloc
+        fails Unread
+    {
+        var left = self.atom(mut t)?
+        while self.operator() is Some((op, binds)) && binds > above {
+            let line = self.line
+            self.step()?
+            let right = self.expr(mut t, binds)?
+            left = self.add(mut t, Binary { op, left, right }, line)
+        }
+        left
+    }
+    fn atom(mut self, mut t: Tree) -> u32
+        needs Alloc
+        fails Unread
+    {
+        let line = self.line
+        let (kind, word) = (self.kind, self.text[self.from..self.to])
+        self.step()?
+        let node: Node = match kind {
+            End => fail Ended
+            Number => Number(word.to_f64() else { fail Unexpected })
+            Text => Text(word[1..word.len - 1].to_string())
+            Sign => match word {
+                "(" => {
+                    let inner = self.expr(mut t, 0)?
+                    self.want(")")?
+                    return inner
+                }
+                "-" => Minus(self.expr(mut t, 6)?)
+                _ => fail Unexpected
+            }
+            Word => match word {
+                "nothing" => Nothing
+                "true" => Truth(true)
+                "false" => Truth(false)
+                "not" => Not(self.expr(mut t, 2)?)
+                "if" => {
+                    let on = self.expr(mut t, 0)?
+                    let yes = self.braces(mut t)?
+                    let no = if !self.eat("else")? {
+                        self.add(mut t, Nothing, line)
+                    } else if self.is("if") {
+                        self.atom(mut t)?
+                    } else {
+                        self.braces(mut t)?
+                    }
+                    If { on, yes, no }
+                }
+                _ => {
+                    let name = t.id(word)
+                    self.named(mut t, name)?
+                }
+            }
+        }
+        self.add(mut t, move node, line)
+    }
+    fn named(mut self, mut t: Tree, name: u32) -> Node
+        needs Alloc
+        fails Unread
+    {
+        if self.eat("(")? {
+            var given: Vec<u32> = []
+            while !self.is(")") {
+                given.push(self.expr(mut t, 0)?)
+                if !self.eat(",")? { break }
+            }
+            self.want(")")?
+            let first = self.list(mut t, given)
+            return Call { name, first, count: given.len as u32 }
+        }
+        if self.is_inside && self.locals.iter().position(|l| l == name) is Some(slot) {
+            return Local(slot as u32)
+        }
+        Global(name)
+    }
+}
+
+impl Op {
+    pub fn sign(self) -> str {
+        match self {
+            Or => "or"
+            And => "and"
+            Equal => "=="
+            Unequal => "!="
+            Less => "<"
+            LessEqual => "<="
+            More => ">"
+            MoreEqual => ">="
+            Add => "+"
+            Sub => "-"
+            Mul => "*"
+            Div => "/"
+            Rem => "%"
+        }
+    }
+}

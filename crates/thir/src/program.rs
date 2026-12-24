@@ -221,6 +221,7 @@ pub struct Adt {
     pub is_enum: bool,
     pub ordered: bool,
     pub c: Option<CKind>,
+    pub kept: bool,
     pub align: u32,
     pub lends: Option<Lends>,
     pub variants: Vec<Variant>,
@@ -591,8 +592,21 @@ impl Program {
         &self.fns[&d]
     }
     pub fn holds_memory(&self, t: Ty) -> bool {
-        let keeps = self.lang.items.get(&dream_base::sym::KEEPS_TYPE).copied();
-        t.any(&mut |x| matches!(x.kind(), TyKind::Ptr(_)) || matches!(x.kind(), TyKind::Adt(d, _) if Some(d) == keeps))
+        match t.kind() {
+            TyKind::Ptr(_) => return true,
+            TyKind::Adt(d, _) if self.is_address_of_c(d) => return false,
+            TyKind::Adt(d, _) if self.lang.items.get(&dream_base::sym::KEEPS_TYPE) == Some(&d) => return true,
+            _ => {}
+        }
+        let mut found = false;
+        t.map(&mut |x| {
+            found = found || self.holds_memory(x);
+            x
+        });
+        found
+    }
+    pub fn is_address_of_c(&self, d: DefId) -> bool {
+        self.lang.items.get(&sym::C_FUNCTION) == Some(&d)
     }
     pub fn is_handle(&self, d: DefId) -> bool {
         self.is_trusted(d) && self.adts.get(&d).is_some_and(|a| a.variants.iter().flat_map(|v| &v.fields).any(|f| self.holds_memory(f.ty)))
@@ -627,6 +641,15 @@ impl Program {
     pub fn is_named_in_std(&self, d: DefId, name: &str) -> bool {
         let path = self.path(d);
         path.strip_prefix("std.").is_some_and(|own| own == name || own.rsplit('.').next() == Some(name))
+    }
+    pub fn kept(&self, t: Ty) -> Option<(DefId, Ty)> {
+        let t = if let TyKind::View(inner) = t.kind() { inner } else { t };
+        let (d, _) = t.as_adt()?;
+        self.adts.get(&d).is_some_and(|a| a.kept).then_some((d, t))
+    }
+    pub fn owner_of_the_call(&self, s: &FnSig) -> Option<Ty> {
+        let lent = s.params.iter().filter(|p| p.mode != Mode::Read).find_map(|p| self.kept(p.ty));
+        lent.or_else(|| self.kept(s.ret)).filter(|_| matches!(s.c, Some(CFn::Called { .. }))).map(|k| k.1)
     }
     pub fn unit_of_c_text(&self, d: DefId) -> Option<Ty> {
         [(sym::CSTR, Ty::U8), (sym::WSTR, Ty::U16)].into_iter().find(|(name, _)| self.lang.items.get(name) == Some(&d)).map(|x| x.1)

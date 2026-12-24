@@ -277,12 +277,13 @@ pub struct Addresses {
     base: u64,
     pub text: u64,
     pub thread_slot: Option<u64>,
+    trap: u64,
     functions: Vec<u32>,
     globals: Vec<u32>,
 }
 impl Addresses {
     pub fn new(p: &Program<'_>, base: u64, plan: &Plan<'_>, text: u64, homes: [u64; 4]) -> Addresses {
-        let mut a = Addresses { base, text, thread_slot: None, functions: vec![NOWHERE; p.module.decls.len()], globals: vec![NOWHERE; p.module.globals.len()] };
+        let mut a = Addresses { base, text, thread_slot: None, trap: text + start::place_of_traps(p.target), functions: vec![NOWHERE; p.module.decls.len()], globals: vec![NOWHERE; p.module.globals.len()] };
         for f in &plan.text.functions {
             a.functions[f.function.0 as usize] = (text - base) as u32 + f.offset;
         }
@@ -310,6 +311,7 @@ fn relocate(bytes: &mut [u8], address: u64, relocs: &[Reloc], code: u64, rodata:
             RelocTarget::Rodata(o) => rodata + o as u64,
             RelocTarget::Code(o) => code + o as u64,
             RelocTarget::ThreadSlot => addresses.thread_slot.expect("only programs that C can call into remember the block of a thread"),
+            RelocTarget::TrapOfLibrary => addresses.trap,
         };
         let value = target as i64 + r.addend;
         let at = r.offset as usize;

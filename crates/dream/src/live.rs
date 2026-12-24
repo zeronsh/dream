@@ -220,7 +220,7 @@ impl Check<'_> {
             reports.found(diagnostics::held_so_far(), sources, first_file, false);
             read.replace(Some(new));
         };
-        let whole = Whole { o, first_file, tested: loaded.asts.len() - first_file, loaded: &loaded, store: None, output: Path::new(process::NOWHERE), keep: place.is_some(), shows_at_once: false };
+        let whole = Whole { o, first_file, tested: loaded.asts.len() - first_file, loaded: &loaded, store: None, output: Path::new(process::NOWHERE), keep: place.is_some(), shows_at_once: false, lacks_std: false };
         let ledger = self.ledger();
         let mut results = None;
         let listener = Listener { uses: Some(&uses), before_proofs: Some(&before_proofs) };

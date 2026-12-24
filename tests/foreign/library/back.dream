@@ -1,0 +1,9 @@
+@trusted
+
+use std.c.Foreign
+
+pub fn call_back(call: foreign fn())
+    needs Foreign
+{
+    call()
+}

@@ -230,6 +230,10 @@ class Array:
         return [x for i, e in enumerate(v) for x in self.of.c_tests(f"{at}[{i}]", e)]
 
 
+def holds_a_bool(t):
+    return isinstance(t, Bool) or isinstance(t, Array) and holds_a_bool(t.of) or isinstance(t, Struct) and any(holds_a_bool(f) for _, f in t.fields)
+
+
 def gcc_reads_nothing(t):
     return isinstance(t, Struct) and (t.union and has_vector(t) or any(gcc_reads_nothing(f) for _, f in t.fields))
 
@@ -359,7 +363,7 @@ class Batch:
                 t = r.choice(self.vectors[:4])
             elif kind == 6:
                 t = r.choice(self.numbers)
-            if union and (X86 and (t.align > 16 or most > 16 and has_vector(t)) or isinstance(t, Bool) or isinstance(t, Array) and isinstance(t.of, Bool)):
+            if union and (X86 and (t.align > 16 or most > 16 and has_vector(t)) or holds_a_bool(t)):
                 continue
             if at + t.size > most:
                 continue

@@ -1,0 +1,91 @@
+use engine.{Engine, QuillError, Value}
+use hosted.HostCall
+use std.c.CStr
+use std.host.{on_output, on_panic}
+
+pub foreign type Quill { engine: Engine }
+
+pub foreign fn quill_new() -> Quill { Quill { engine: Engine.new() } }
+
+pub foreign fn quill_free(move q: Quill) {}
+
+pub foreign fn quill_load(mut q: Quill, source: str)
+    needs Alloc, Out
+    fails QuillError
+{
+    q.engine.run(source)?
+}
+
+pub foreign fn quill_show(mut q: Quill, source: str) -> String
+    needs Alloc, Out
+    fails QuillError
+{
+    "{q.engine.run(source)?}"
+}
+
+pub foreign fn quill_call(mut q: Quill, name: str, given: [f64]) -> f64
+    needs Alloc, Out
+    fails QuillError
+{
+    q.engine.call(name, given)?
+}
+
+pub foreign fn quill_define(mut q: Quill, name: str, takes: u32, call: HostCall)
+    needs Alloc
+{
+    q.engine.define(name, takes, call)
+}
+
+pub foreign fn quill_limit(mut q: Quill, steps: u64) { q.engine.steps = steps }
+
+pub foreign fn quill_problem(q: view Quill) -> str { q.engine.problem }
+
+pub foreign fn quill_on_output(tell: foreign fn(i32, [u8], usize)?) { on_output(tell) }
+
+pub foreign fn quill_on_panic(tell: foreign fn(CStr)?) { on_panic(tell) }
+
+test "values" {
+    let cases = [
+        ("1 + 2 * 3", "7"),
+        ("(1 + 2) * 3 - -1", "10"),
+        ("\"a\" + 1 + true", "a1true"),
+        ("1 < 2 and not (3 <= 2) or nothing", "true"),
+        ("7 / 2", "3.5"),
+        ("7 % 4", "3"),
+        ("let x = 5 if x > 3 \{ \"big\" \} else \{ \"small\" \}", "big"),
+        ("let i = 0 while i < 10 \{ i = i + 1 \} i", "10"),
+        ("fn fib(n) \{ if n < 2 \{ return n \} fib(n - 1) + fib(n - 2) \} fib(15)", "610"),
+        ("let t = \"\" let k = 0 while k < 3 \{ t = t + k k = k + 1 \} t == \"012\"", "true"),
+        ("fn twice(s) \{ s + s \} twice(twice(\"ab\"))", "abababab"),
+        ("", "nothing")
+    ]
+    for (source, wanted) in cases {
+        var e = Engine.new()
+        let shown = match try e.run(source) {
+            Ok(value) => "{value}"
+            Err(_) => e.problem.to_string()
+        }
+        expect shown == wanted
+    }
+}
+
+test "problems" {
+    let cases = [
+        ("1 +", "line 1: the text ends too early"),
+        ("let x = 1\ny", "line 2: there is no `y`"),
+        ("\n\n1 - \"a\"", "line 3: `-` takes numbers"),
+        ("fn f(a) \{ a \} f()", "line 1: `f` takes 1, not 0"),
+        ("fn f() \{ f() \} f()", "line 1: too many calls inside of each other"),
+        ("while true \{\}", "line 1: the script takes too long"),
+        ("\"open", "line 1: a text without an end")
+    ]
+    for (source, wanted) in cases {
+        var e = Engine.new()
+        e.steps = 100000
+        let shown = match try e.run(source) {
+            Ok(value) => "{value}"
+            Err(_) => e.problem.to_string()
+        }
+        expect shown == wanted
+    }
+}

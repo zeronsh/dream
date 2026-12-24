@@ -64,23 +64,23 @@ pub const CALL_WRITE_ON_ARM: u64 = 5;
 
 pub const ATTACH_IN_HOSTED: u64 = 0x2ea;
 pub const ATTACH_IN_HOSTED_ON_FREEBSD: u64 = 0x31d;
-pub const SLOTS_IN_LIBRARY_ON_FREEBSD: [u64; 3] = [0x16e, 0x224, 0x3ae];
+pub const SLOTS_IN_LIBRARY_ON_FREEBSD: [u64; 3] = [0x16e, 0x208, 0x3f7];
 pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 496;
 pub const ATTACH_IN_HOSTED_ON_ARM_LINUX: u64 = 0x280;
-pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x164, 0x217, 0x38f];
+pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x164, 0x1fe, 0x3db];
 pub const SLOTS_IN_HOSTED_ON_ARM_LINUX: [u64; 2] = [0x2f8, 0x4a8];
-pub const SLOTS_IN_LIBRARY_ON_ARM_LINUX: [u64; 2] = [0xd0, 0x2a4];
+pub const SLOTS_IN_LIBRARY_ON_ARM_LINUX: [u64; 2] = [256, 700];
 pub const ATTACH_IN_HOSTED_ON_ANDROID: u64 = 0x308;
 pub const ATTACH_IN_HOSTED_ON_ARM_ANDROID: u64 = 0x274;
-pub const LOADED_ON_ANDROID: u64 = 0x4ab;
+pub const LOADED_ON_ANDROID: u64 = 0x4b1;
 pub const SLOTS_IN_HOSTED_ON_ARM_ANDROID: [u64; 2] = [0x2ec, 0x49c];
 pub const ATTACH_IN_HOSTED_ON_ARM_FREEBSD: u64 = 0x260;
 pub const SLOTS_IN_HOSTED_ON_ARM_FREEBSD: [u64; 2] = [0x2d8, 0x4bc];
-pub const SLOTS_IN_LIBRARY_ON_ARM_FREEBSD: [u64; 2] = [0xcc, 0x2d4];
+pub const SLOTS_IN_LIBRARY_ON_ARM_FREEBSD: [u64; 2] = [256, 752];
 
 pub const ATTACH_IN_HOSTED_ON_RISCV: u64 = 464;
 pub const SLOTS_IN_HOSTED_ON_RISCV: [u64; 2] = [560, 1182];
-pub const SLOTS_IN_LIBRARY_ON_RISCV: [u64; 2] = [144, 798];
+pub const SLOTS_IN_LIBRARY_ON_RISCV: [u64; 2] = [240, 888];
 
 pub fn thread_block_size(target: Target) -> u64 {
     match target {
@@ -137,6 +137,19 @@ pub fn thread_slots(target: Target) -> &'static [u64] {
 
 pub fn params_of_library(arch: Arch) -> usize {
     FIXED_PARAMS + if arch == Arch::A64 { THREAD_SLOT_PARAM } else { 0 }
+}
+
+const PLACE_OF_TRAPS: usize = 8;
+pub fn place_of_traps(target: Target) -> u64 {
+    if target.form != Form::Library {
+        return 0;
+    }
+    let params = match target.arch {
+        Arch::X64 if target.os == Os::Android => X86_64_ANDROID_PARAMS[target.form as usize],
+        Arch::X64 => X86_64_LIBRARY_PARAMS,
+        arch => params_of_library(arch),
+    };
+    (code(target).len() - params - PLACE_OF_TRAPS) as u64
 }
 
 pub fn imports(target: Target) -> &'static [&'static str] {

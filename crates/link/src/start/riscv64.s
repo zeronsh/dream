@@ -61,8 +61,10 @@ dream_start_begin:
 .set NANOSECONDS_OF_PATIENCE, 100000
 .set TIME_OF_MEASUREMENT, 20000
 .set ACTION, 0x08000004
-.set HANDLERS_SET, 8
-.set OLD_HANDLER, 16
+.set IS_ATTACHED, 8
+.set TELLER, 128
+.set WORD_LIBRARY, 1304
+.set WORD_RESCUE, 1312
 .set GUARD, 0x10000
 .set ROOM_FOR_FACTS, 8192
 
@@ -286,22 +288,11 @@ Lattach:
     ld t0, WORD_ENTRY_STACK(t1)
     sd t0, WORD_ENTRY_STACK(s2)
 .else
-    addi t0, t1, HANDLERS_SET
+    sd t1, WORD_LIBRARY(s2)
+    lla t0, Lrescue
+    sd t0, WORD_RESCUE(s2)
+    addi t0, t1, IS_ATTACHED
     amoswap.d.aqrl s3, s3, (t0)
-    bnez s3, Lattached
-    addi sp, sp, -32
-    lla t0, Lon_signal
-    CONSTANT t2, ACTION
-    sd t0, 0(sp)
-    sd t2, 8(sp)
-    sd zero, 16(sp)
-    li a0, 5
-    mv a1, sp
-    addi a2, t1, OLD_HANDLER
-    li a3, 8
-    li a7, CALL_SIGACTION
-    ecall
-    addi sp, sp, 32
 .endif
 Lattached:
     ld t0, 0(sp)
@@ -311,6 +302,68 @@ Lattached:
     ld s3, 8(sp)
     addi sp, sp, 32
     ret
+.if FORM == 2
+Lrescue:
+    addi sp, sp, -208
+    sd ra, 0(sp)
+    sd s0, 8(sp)
+    sd s1, 16(sp)
+    sd s2, 24(sp)
+    sd s3, 32(sp)
+    sd s4, 40(sp)
+    sd s5, 48(sp)
+    sd s6, 56(sp)
+    sd s7, 64(sp)
+    sd s8, 72(sp)
+    sd s9, 80(sp)
+    sd s10, 88(sp)
+    sd s11, 96(sp)
+    fsd fs0, 104(sp)
+    fsd fs1, 112(sp)
+    fsd fs2, 120(sp)
+    fsd fs3, 128(sp)
+    fsd fs4, 136(sp)
+    fsd fs5, 144(sp)
+    fsd fs6, 152(sp)
+    fsd fs7, 160(sp)
+    fsd fs8, 168(sp)
+    fsd fs9, 176(sp)
+    fsd fs10, 184(sp)
+    fsd fs11, 192(sp)
+    lla t0, Lrescued
+    sd t0, 0(a0)
+    sd sp, 8(a0)
+    jalr a1
+    li a0, 0
+Lrescued:
+    ld ra, 0(sp)
+    ld s0, 8(sp)
+    ld s1, 16(sp)
+    ld s2, 24(sp)
+    ld s3, 32(sp)
+    ld s4, 40(sp)
+    ld s5, 48(sp)
+    ld s6, 56(sp)
+    ld s7, 64(sp)
+    ld s8, 72(sp)
+    ld s9, 80(sp)
+    ld s10, 88(sp)
+    ld s11, 96(sp)
+    fld fs0, 104(sp)
+    fld fs1, 112(sp)
+    fld fs2, 120(sp)
+    fld fs3, 128(sp)
+    fld fs4, 136(sp)
+    fld fs5, 144(sp)
+    fld fs6, 152(sp)
+    fld fs7, 160(sp)
+    fld fs8, 168(sp)
+    fld fs9, 176(sp)
+    fld fs10, 184(sp)
+    fld fs11, 192(sp)
+    addi sp, sp, 208
+    ret
+.endif
 Lremember:
     li t1, 2
     sw t1, 8(t0)
@@ -562,31 +615,30 @@ Lon_refused_call:
     ret
 .endif
 
-Lon_signal:
 .if FORM == 2
-    addi sp, sp, -128
-    sd ra, 0(sp)
-    sd s0, 8(sp)
-    sd s2, 16(sp)
-    sd s3, 24(sp)
-    sd s4, 32(sp)
-    sd s5, 40(sp)
-    sd s6, 48(sp)
-    sd s7, 56(sp)
-    sd s8, 64(sp)
-    sd s9, 72(sp)
-    sd s11, 80(sp)
-    sd a0, 88(sp)
-    sd a1, 96(sp)
-    sd a2, 104(sp)
-    mv s0, sp
-.endif
+Lon_trap:
+    li t0, 0x1000
+    sub t1, sp, t0
+    lb zero, 0(t1)
+    sub t1, t1, t0
+    lb zero, 0(t1)
+    sub t1, t1, t0
+    lb zero, 0(t1)
+    sub t1, t1, t0
+    lb zero, 0(t1)
+    addi s5, ra, -8
+    mv s6, sp
+    lla s7, Lstart
+    lla s8, Lparams
+.else
+Lon_signal:
     mv s2, a0
     lla s7, Lstart
     lla s8, Lparams
     ld s3, FAULT_ADDRESS(a1)
     ld s6, SAVED_SP(a2)
     ld s5, SAVED_PC(a2)
+.endif
 .if FORM == 0
     ld s11, SAVED_THREAD(a2)
 .else
@@ -594,9 +646,14 @@ Lon_signal:
     add t0, t0, tp
     ld s11, 0(t0)
 .endif
+.if FORM == 2
+    li t0, 0x3000
+    sub s9, s6, t0
+.else
     li t0, 0x2000
     sub sp, sp, t0
     mv s9, sp
+.endif
     sub t4, s5, s7
     lw t0, TEXT_SIZE(s8)
     bltu t4, t0, Lin_the_text
@@ -635,6 +692,9 @@ Ltrap_entry:
     bne a3, t4, Lnext_entry
 
     mv s4, a0
+.if FORM == 2
+    mv sp, s9
+.endif
 .if FORM != 0
     beqz s11, Lreason_missing
 .endif
@@ -672,6 +732,12 @@ Lfinish:
     sb t0, 0(s9)
     addi s9, s9, 1
     mv s3, sp
+.if FORM == 2
+    lw t0, THREAD_BLOCK(s8)
+    add t0, s7, t0
+    ld t0, TELLER(t0)
+    bnez t0, Lno_pending_output
+.endif
     beqz s11, Lno_pending_output
     ld t0, WORD_PENDING(s11)
     li t2, 1
@@ -693,11 +759,27 @@ Lwrite_outputs:
     ecall
     j Lwrite_outputs
 Lno_pending_output:
+.if FORM == 2
+    lw t0, THREAD_BLOCK(s8)
+    add t0, s7, t0
+    ld t0, TELLER(t0)
+    beqz t0, Lnobody_to_tell
+    mv a0, s3
+    sub a1, s9, s3
+    addi a1, a1, -1
+    jalr t0
+    beqz a0, Lnobody_goes_on
+    ld t0, 0(a0)
+    ld sp, 8(a0)
+    jr t0
+Lnobody_to_tell:
+.endif
     li a0, 2
     mv a1, s3
     sub a2, s9, s3
     li a7, CALL_WRITE
     ecall
+Lnobody_goes_on:
 .if FORM == 2
     li a7, CALL_PROCESS
     ecall
@@ -717,37 +799,7 @@ Lno_pending_output:
 
 Lnot_a_known_trap:
 .if FORM == 2
-    mv sp, s0
-    lw t0, THREAD_BLOCK(s8)
-    add t0, s7, t0
-    ld t6, OLD_HANDLER(t0)
-    li t1, 1
-    bgtu t6, t1, Lhandler_known
-    lw a0, 88(sp)
-    addi a1, t0, OLD_HANDLER
-    li a2, 0
-    li a3, 8
-    li a7, CALL_SIGACTION
-    ecall
-    li t6, 0
-Lhandler_known:
-    ld ra, 0(sp)
-    ld s0, 8(sp)
-    ld s2, 16(sp)
-    ld s3, 24(sp)
-    ld s4, 32(sp)
-    ld s5, 40(sp)
-    ld s6, 48(sp)
-    ld s7, 56(sp)
-    ld s8, 64(sp)
-    ld s9, 72(sp)
-    ld s11, 80(sp)
-    ld a0, 88(sp)
-    ld a1, 96(sp)
-    ld a2, 104(sp)
-    addi sp, sp, 128
-    beqz t6, Lreturn
-    jr t6
+    unimp
 .else
     li t0, 11
     beq s2, t0, Lmemory_fault
@@ -904,6 +956,10 @@ Lreasons:
     .asciz "expected a value"
     .asciz "explicit panic"
 .balign 8, 0
+.if FORM == 2
+    j Lon_trap
+.balign 8, 0
+.endif
 Lparams:
     .word 0
     .word 0

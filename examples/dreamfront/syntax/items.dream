@@ -380,6 +380,12 @@ impl Parser {
         fails Syntax
     {
         self.expect_token(KwStruct)?
+        self.shape(linear)?
+    }
+    pub fn shape(mut self, linear: bool) -> (Name, ItemKind)
+        needs Alloc, Names, Report
+        fails Syntax
+    {
         let name = self.ident()?
         var generics = self.generics()?
         if self.at(LParen) {

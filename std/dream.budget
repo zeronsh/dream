@@ -20,6 +20,7 @@ std.float 30
 std.fmt 18
 std.freebsd 17
 std.fuzz 307
+std.host 55
 std.io 26
 std.jni 49
 std.json 5

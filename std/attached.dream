@@ -2,6 +2,7 @@
 
 use std.alloc.empty_cache
 use std.c.dismiss_helpers
+use std.host.give_up_seats
 use std.intrinsics.{
     addr_of_mut, atomic_cas, atomic_load, atomic_store, atomic_xchg, c_call, int_to_ptr, on_arm,
     on_bsd, on_freebsd, on_macos, on_windows, on_x64, ptr_set, thread_ptr, trap
@@ -202,6 +203,7 @@ foreign fn end_the_rest() {
         let found = take_seat(i)
         if found != 0 { unmap_block(int_to_ptr(found)) }
     }
+    give_up_seats()
 }
 
 @internal

@@ -1,5 +1,5 @@
 use super::*;
-use dream_ast::attribute::{C_IMPORT, C_NUMBER, C_OPAQUE, C_STRUCT, C_UNION};
+use dream_ast::attribute::{C_IMPORT, C_KEPT, C_NUMBER, C_OPAQUE, C_STRUCT, C_UNION};
 use token::link_brackets;
 
 pub(crate) const INTRINSICS: &str = "std.intrinsics";
@@ -25,6 +25,7 @@ const AT_HOME: [(&str, &str); 11] = [
 pub(crate) struct Library {
     name: Symbol,
     needs: Option<List<TyId>>,
+    is_block: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -98,7 +99,7 @@ impl Parser<'_> {
         self.bump();
         self.ast.speaks_c = true;
         let mut items = vec![];
-        self.member(Library { name: sym::EMPTY, needs: None }, (attrs, is_pub, start, s), &mut items)?;
+        self.member(Library { name: sym::EMPTY, needs: None, is_block: false }, (attrs, is_pub, start, s), &mut items)?;
         if self.as_written {
             let own = items.last().map(|i| self.ast.items[*i]);
             self.ast.items.raw.pop();
@@ -123,7 +124,7 @@ impl Parser<'_> {
         if self.eat(KwNeeds) {
             needs = Some(self.needs_or_none()?);
         }
-        let library = Library { name: library.sym(), needs };
+        let library = Library { name: library.sym(), needs, is_block: true };
         let mut items = vec![];
         self.expect(LBrace)?;
         self.within(true, |p| {
@@ -177,6 +178,13 @@ impl Parser<'_> {
                     return self.with_bits(name, fields, is_packed, (attrs, is_pub, start, s), out);
                 }
                 (name, kind)
+            }
+            KwType if self.nth(1).kind == Ident && matches!(self.nth(2).kind, LBrace | Lt) && !self.nth(2).nl => {
+                if library.is_block {
+                    return self.err("E0017", t.span(), "a type of a library has no fields that are known here: `type Name` alone, or `struct Name { .. }` where C shows them");
+                }
+                mark = Some(C_KEPT);
+                self.record(false)?
             }
             KwType => {
                 self.bump();

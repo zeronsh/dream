@@ -40,6 +40,13 @@ impl Parser {
             t.kind == KwType ||
             t.kind == Ident && t.name() == UNION && self.token_at(i + 1).kind == Ident
     }
+    fn at_kept_type(self) -> bool {
+        let after = self.token_at(self.i + 2)
+        self.at(KwType) &&
+            self.next_kind() == Ident &&
+            !after.first_on_line &&
+            (after.kind == LBrace || after.kind == Lt)
+    }
     pub fn foreign_item(
         mut self,
         start: Span,
@@ -52,6 +59,10 @@ impl Parser {
         let of_c = self.at_type_of_c(self.i + 1)
         let word = self.cur.span()
         self.bump()
+        if self.at_kept_type() {
+            self.bump()
+            return self.shape(false)?
+        }
         if of_c { return self.member_kind(start, attributes)? }
         if self.at(KwFn) { return self.function(Normal)? }
         if self.eat(KwLet) {
@@ -117,6 +128,9 @@ impl Parser {
                 made
             }
             KwType => {
+                if self.at_kept_type() {
+                    self.wrong(17, start, "a type of a library has no fields that are known here")?
+                }
                 self.bump()
                 let name = self.ident()?
                 if self.eat(Eq) {

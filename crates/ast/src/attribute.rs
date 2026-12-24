@@ -10,6 +10,7 @@ pub const C_STRUCT: Symbol = sym::C_STRUCT;
 pub const C_UNION: Symbol = sym::C_UNION;
 pub const C_OPAQUE: Symbol = sym::C_OPAQUE;
 pub const C_NUMBER: Symbol = sym::C_NUMBER;
+pub const C_KEPT: Symbol = sym::C_KEPT;
 pub const C_IMPORT: Symbol = sym::C_IMPORT;
 pub const C_OWN: Symbol = sym::C_OWN;
 

@@ -216,6 +216,7 @@ fn run(mut c: Checker<'_>, asks: Asks) -> Outcome {
     }
     c.check_generator_params();
     c.check_shared_roots();
+    c.check_handles();
     let value = b.value.0;
     b.requires.iter().for_each(|r| c.learn(*r, true));
     if value.is_some() {

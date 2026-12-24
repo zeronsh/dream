@@ -183,6 +183,7 @@ impl Jit {
                                 image[slot..slot + 8].copy_from_slice(&native::thread_slot().to_le_bytes());
                                 mapping.address(slot)
                             }
+                            RelocTarget::TrapOfLibrary => unreachable!("what runs here is no library"),
                         } as i64
                             + r.addend;
                         let p = start + r.offset as usize;

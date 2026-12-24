@@ -175,7 +175,7 @@ impl Cx<'_> {
                     }
                     found
                 });
-                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, align, lends, variants: vec![v], invariant })
+                Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, kept: of_c(sym::C_KEPT), align, lends, variants: vec![v], invariant })
             }
             ItemKind::Enum { generics, variants } => {
                 self.without_callbacks(a, generics, diags);
@@ -190,7 +190,7 @@ impl Cx<'_> {
                         Variant { name: v.name.sym, fields: self.fields(a, src, &g, v.fields, diags), tuple: v.shape == ast::VariantShape::Tuple }
                     })
                     .collect();
-                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, align: 1, lends: None, variants: vs, invariant: None })
+                Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, kept: false, align: 1, lends: None, variants: vs, invariant: None })
             }
             ItemKind::Trait { generics, supers, items } => {
                 self.without_callbacks(a, generics, diags);

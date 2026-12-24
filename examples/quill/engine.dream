@@ -1,0 +1,310 @@
+use hosted.HostCall
+use syntax.{Op, Parser, Tree, Unread}
+
+const MOST_DEEP: usize = 200
+
+pub enum QuillError {
+    Syntax
+    Unknown
+    WrongType
+    Limit
+}
+
+@derive(Clone)
+pub enum Value {
+    Nothing
+    Truth(bool)
+    Number(f64)
+    Text(String)
+}
+
+impl Display for Value {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            Nothing => out.write("nothing")
+            Truth(x) => out.write("{x}")
+            Number(x) => out.write("{x}")
+            Text(x) => out.write(x)
+        }
+    }
+}
+
+impl Value {
+    fn holds(self) -> bool { !(self is Nothing || self is Truth(x) && !x) }
+    fn equals(self, other: Value) -> bool {
+        match (self, other) {
+            (Nothing, Nothing) => true
+            (Truth(a), Truth(b)) => a == b
+            (Number(a), Number(b)) => a == b
+            (Text(a), Text(b)) => a == b
+            _ => false
+        }
+    }
+}
+
+enum Function {
+    Missing
+    Print
+    Script { takes: u32, slots: u32, body: u32 }
+    Host { takes: u32, call: HostCall }
+}
+
+pub struct Engine {
+    tree: Tree
+    functions: Vec<Function>
+    globals: Vec<Value?>
+    stack: Vec<Value>
+    is_leaving: bool
+    deep: usize
+    left: u64
+    pub steps: u64
+    pub problem: String
+}
+
+impl Engine {
+    pub fn new() -> Engine {
+        Engine {
+            tree: Tree {},
+            functions: [],
+            globals: [],
+            stack: [],
+            is_leaving: false,
+            deep: 0,
+            left: 0,
+            steps: u64.MAX,
+            problem: String.new()
+        }
+    }
+    fn wrong(mut self, line: u32, why: str)
+        needs Alloc
+    {
+        self.problem = "line {line}: {why}"
+    }
+    fn begin(mut self)
+        needs Alloc
+    {
+        self.stack.clear()
+        (self.deep, self.left, self.is_leaving) = (0, self.steps, false)
+        while self.functions.len < self.tree.names.len {
+            self.functions.push(if self.tree.names[self.functions.len] == "print" {
+                Print
+            } else {
+                Missing
+            })
+            self.globals.push(None)
+        }
+    }
+    pub fn define(mut self, name: str, takes: u32, call: HostCall)
+        needs Alloc
+    {
+        let id = self.tree.id(name)
+        self.begin()
+        self.functions[id as usize] = Host { takes, call }
+    }
+    pub fn run(mut self, source: str) -> Value
+        needs Alloc, Out
+        fails QuillError
+    {
+        let (nodes, children) = (self.tree.nodes.len, self.tree.children.len)
+        var line = 1u32
+        let body = match try read(source, mut self.tree, mut line) {
+            Ok(body) => body
+            Err(why) => {
+                self.tree.cut(nodes, children)
+                self.wrong(line, match why {
+                    Ended => "the text ends too early"
+                    OpenText => "a text without an end"
+                    Unexpected => "something unexpected"
+                })
+                fail Syntax
+            }
+        }
+        self.begin()
+        let keeps = self.tree.nodes[nodes..].iter().any(|n| n is Define { .. })
+        defer if !keeps { self.tree.cut(nodes, children) }
+        self.value(body, 0)?
+    }
+    pub fn call(mut self, name: str, given: [f64]) -> f64
+        needs Alloc, Out
+        fails QuillError
+    {
+        let id = self.tree.id(name)
+        self.begin()
+        for x in given { self.stack.push(Number(x)) }
+        match self.enter(id, 0, 0)? {
+            Number(x) => x
+            other => {
+                self.wrong(0, "`{name}` gives {other}, no number")
+                fail WrongType
+            }
+        }
+    }
+    fn enter(mut self, name: u32, base: usize, line: u32) -> Value
+        needs Alloc, Out
+        fails QuillError
+    {
+        let count = self.stack.len - base
+        defer self.stack.truncate(base)
+        let takes = match self.functions[name as usize] {
+            Missing => {
+                self.wrong(line, "there is no function `{self.tree.names[name as usize]}`")
+                fail Unknown
+            }
+            Print => count
+            Script { takes, .. } => takes as usize
+            Host { takes, .. } => takes as usize
+        }
+        if takes != count {
+            self.wrong(line, "`{self.tree.names[name as usize]}` takes {takes}, not {count}")
+            fail WrongType
+        }
+        match self.functions[name as usize] {
+            Script { slots, body, .. } => {
+                if self.deep == MOST_DEEP {
+                    self.wrong(line, "too many calls inside of each other")
+                    fail Limit
+                }
+                for _ in takes..slots as usize { self.stack.push(Nothing) }
+                self.deep += 1
+                let result = self.value(body, base)?
+                self.deep -= 1
+                self.is_leaving = false
+                result
+            }
+            Host { call, .. } => {
+                var numbers: Vec<f64> = Vec.with_capacity(count)
+                for i in base..self.stack.len {
+                    let Number(x) = self.stack[i] else {
+                        self.wrong(line, "functions of the host take numbers")
+                        fail WrongType
+                    }
+                    numbers.push(x)
+                }
+                Number(call.answer(numbers))
+            }
+            _ => {
+                Out.println(self.stack[base..].iter().map(|v| "{v}").collect().join(" "))
+                Nothing
+            }
+        }
+    }
+    fn value(mut self, node: u32, base: usize) -> Value
+        needs Alloc, Out
+        fails QuillError
+    {
+        if self.left == 0 {
+            self.wrong(self.tree.lines[node as usize], "the script takes too long")
+            fail Limit
+        }
+        self.left -= 1
+        match self.tree.nodes[node as usize] {
+            Nothing => Nothing
+            Truth(x) => Truth(x)
+            Number(x) => Number(x)
+            Text(x) => Text(x.clone())
+            Local(slot) => self.stack[base + slot as usize].clone()
+            Global(name) => match self.globals[name as usize] {
+                Some(v) => v.clone()
+                None => {
+                    self.wrong(
+                        self.tree.lines[node as usize],
+                        "there is no `{self.tree.names[name as usize]}`"
+                    )
+                    fail Unknown
+                }
+            }
+            SetLocal { slot, value } => {
+                self.stack[base + slot as usize] = self.value(value, base)?
+                Nothing
+            }
+            SetGlobal { name, value } => {
+                self.globals[name as usize] = Some(self.value(value, base)?)
+                Nothing
+            }
+            Not(x) => Truth(!self.value(x, base)?.holds())
+            Minus(x) => {
+                let Number(n) = self.value(x, base)? else {
+                    self.wrong(self.tree.lines[node as usize], "`-` takes numbers")
+                    fail WrongType
+                }
+                Number(-n)
+            }
+            Binary { op, left, right } => self.binary(op, left, right, base, node)?
+            Call { name, first, count } => {
+                let from = self.stack.len
+                for i in 0..count {
+                    let given = self.value(self.tree.children[(first + i) as usize], base)?
+                    self.stack.push(move given)
+                }
+                self.enter(name, from, self.tree.lines[node as usize])?
+            }
+            Block { first, count } => {
+                var last: Value = Nothing
+                for i in 0..count {
+                    last = self.value(self.tree.children[(first + i) as usize], base)?
+                    if self.is_leaving { break }
+                }
+                last
+            }
+            If { on, yes, no } => {
+                let on = self.value(on, base)?.holds()
+                self.value(if on { yes } else { no }, base)?
+            }
+            While { on, body } => {
+                while self.value(on, base)?.holds() {
+                    let last = self.value(body, base)?
+                    if self.is_leaving { return last }
+                }
+                Nothing
+            }
+            Return(x) => {
+                let result = self.value(x, base)?
+                self.is_leaving = true
+                result
+            }
+            Define { name, takes, slots, body } => {
+                self.functions[name as usize] = Script { takes, slots, body }
+                Nothing
+            }
+        }
+    }
+    fn binary(mut self, op: Op, left: u32, right: u32, base: usize, node: u32) -> Value
+        needs Alloc, Out
+        fails QuillError
+    {
+        let a = self.value(left, base)?
+        if op is And && !a.holds() || op is Or && a.holds() { return a }
+        let b = self.value(right, base)?
+        match op {
+            And | Or => return b
+            Equal => return Truth(a.equals(b))
+            Unequal => return Truth(!a.equals(b))
+            Add if a is Text(_) || b is Text(_) => return Text("{a}{b}")
+            _ => {}
+        }
+        let (Number(x), Number(y)) = (move a, move b) else {
+            self.wrong(self.tree.lines[node as usize], "`{op.sign()}` takes numbers")
+            fail WrongType
+        }
+        match op {
+            Less => Truth(x < y)
+            LessEqual => Truth(x <= y)
+            More => Truth(x > y)
+            MoreEqual => Truth(x >= y)
+            Add => Number(x + y)
+            Sub => Number(x - y)
+            Mul => Number(x * y)
+            Div => Number(x / y)
+            _ => Number(x % y)
+        }
+    }
+}
+
+fn read(source: str, mut tree: Tree, mut line: u32) -> u32
+    needs Alloc
+    fails Unread
+{
+    var p = Parser.of(source)?
+    defer line = p.line
+    p.script(mut tree)?
+}

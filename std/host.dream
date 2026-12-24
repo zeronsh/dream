@@ -1,0 +1,557 @@
+@trusted
+
+use std.alloc.{Alloc, Heap}
+use std.attached.attach
+use std.c.{CStr, Foreign, Function, Outside}
+use std.cpu.pause
+use std.intrinsics.{
+    addr_of, align_of, atomic_add, atomic_load, atomic_peek, atomic_put, atomic_store, atomic_sub,
+    atomic_xchg, in_library, int_to_ptr, ptr_set, size_of, slice_from_raw, slice_ptr, str_bytes,
+    thread_ptr, trap
+}
+use std.memory.{aligned_to, mine, ready}
+use std.rt.{
+    map_memory, out_of_memory, panic, report, unmap_memory, write_bytes, write_pending_output
+}
+use std.string.String
+use std.traits.Release
+use std.vec.Vec
+
+const CHANGING: u64 = 1 << 32
+const LOOKING: u64 = 1 << 33
+const GIVEN_UP: u64 = 1 << 31
+const GONE: u64 = 0
+const WRITE_WORD: usize = 1
+const LOOP_WORD: usize = 4
+const OTHER_WORD: usize = 6
+const PENDING_WORD: usize = 7
+const CURRENT_WORD: usize = 3
+const POOL_WORD: usize = 14
+const BESIDE_WORD: usize = 27
+const GUARD_WORD: usize = 165
+const RESCUE_WORD: usize = 164
+const LONGEST_MESSAGE: usize = 2048
+const LIBRARY_WORD: usize = 163
+const MESSAGE_WORD: usize = 166
+const TELLER_IN_LIBRARY: usize = 16
+const SEATS_AT_ONCE: usize = 65536
+const EMPTY_BEFORE_REUSE: usize = 1024
+
+foreign let teller: usize = 0
+
+foreign let hearer: usize = 0
+
+foreign let giver: usize = 0
+
+foreign let taker: usize = 0
+
+foreign let has_memory: bool = false
+
+foreign let turn: u32 = 0
+
+foreign let blocks: usize = 0
+
+foreign let unused: usize = 0
+
+foreign let unused_end: usize = 0
+
+foreign let longest_empty: usize = 0
+
+foreign let last_empty: usize = 0
+
+foreign let empty: usize = 0
+
+struct Seat {
+    state: u64
+    home: usize
+}
+
+struct Answer {
+    at: usize = 0
+    bytes: usize = 0
+    align: usize = 1
+}
+
+struct Home {
+    heap: Heap
+    answer: Answer
+}
+
+@ordered
+@lang("host.Held")
+@internal
+pub struct Held<T> {
+    home: Home
+    value: T
+}
+
+fn seat_at(place: usize) -> ptr<Seat> { int_to_ptr<Seat>(place) }
+
+fn take_turn() {
+    while atomic_xchg(turn(), 1u32) != 0 {
+        while atomic_load(turn()) != 0 { pause() }
+    }
+}
+
+fn end_turn() { atomic_store(turn(), 0u32) }
+
+@noinline
+fn sit(state: u64, home: usize) -> usize {
+    take_turn()
+    var place = longest_empty().load()
+    if place != 0 && (empty().load() >= EMPTY_BEFORE_REUSE) {
+        longest_empty().store(addr_of(seat_at(place).place().home).load())
+        empty().store(empty().load() - 1)
+    } else {
+        place = unused().load()
+        if place == unused_end().load() {
+            let block = map_memory(SEATS_AT_ONCE)
+            int_to_ptr<usize>(block).store(blocks().load())
+            blocks().store(block)
+            place = block +% size_of<Seat>()
+            unused_end().store(block +% SEATS_AT_ONCE)
+        }
+        unused().store(place +% size_of<Seat>())
+    }
+    seat_at(place).store(Seat { state, home })
+    end_turn()
+    place
+}
+
+@noinline
+fn leave_empty(place: usize) {
+    take_turn()
+    seat_at(place).store(Seat { state: GONE, home: 0 })
+    if empty().load() == 0 {
+        longest_empty().store(place)
+    } else {
+        addr_of(seat_at(last_empty().load()).place().home).store(place)
+    }
+    last_empty().store(place)
+    empty().store(empty().load() + 1)
+    end_turn()
+}
+
+@internal
+pub fn give_up_seats() {
+    var block = blocks().load()
+    while block != 0 {
+        let next = int_to_ptr<usize>(block).load()
+        unmap_memory(block, SEATS_AT_ONCE)
+        block = next
+    }
+    for place in [blocks(), unused(), unused_end(), longest_empty(), last_empty(), empty()] {
+        place.store(0)
+    }
+}
+
+@cold
+@noinline
+fn say_why(place: usize, kind: u64, name: str) {
+    if place == 0 { return report("`{name}` is null") }
+    let state = atomic_load(addr_of(seat_at(place).place().state))
+    let why = if state == GONE {
+        "was given back before"
+    } else if state == kind | GIVEN_UP {
+        "was given up when a call with it panicked"
+    } else if state & (GIVEN_UP - 1) != kind {
+        "is something else than the function takes"
+    } else {
+        "is in use by a call that has not ended"
+    }
+    report("`{name}` {why}")
+}
+
+@inline
+fn refuse(place: usize, kind: u64, name: str) -> never {
+    say_why(place, kind, name)
+    trap()
+}
+
+@internal
+@inline
+@lang("host.change")
+pub fn change(place: usize, kind: u64, name: str) -> usize {
+    if place == 0 || atomic_peek(addr_of(seat_at(place).place().state)) != kind {
+        refuse(place, kind, name)
+    }
+    let state = addr_of(seat_at(place).place().state)
+    atomic_put(state, kind | CHANGING)
+    addr_of(seat_at(place).place().home).load()
+}
+
+@internal
+@inline
+@lang("host.changed")
+pub fn changed(place: usize, kind: u64) { atomic_put(addr_of(seat_at(place).place().state), kind) }
+
+@internal
+@inline
+@lang("host.look")
+pub fn look(place: usize, kind: u64, name: str) -> usize {
+    if place == 0 || atomic_peek(addr_of(seat_at(place).place().state)) & (LOOKING - 1) != kind {
+        refuse(place, kind, name)
+    }
+    addr_of(seat_at(place).place().home).load()
+}
+
+@internal
+@lang("host.look_long")
+pub fn look_long(place: usize, kind: u64, name: str) -> usize {
+    if place == 0 { refuse(place, kind, name) }
+    let state = addr_of(seat_at(place).place().state)
+    if atomic_add(state, LOOKING) & (LOOKING - 1) != kind {
+        atomic_sub(state, LOOKING)
+        refuse(place, kind, name)
+    }
+    addr_of(seat_at(place).place().home).load()
+}
+
+@internal
+@lang("host.looked_long")
+pub fn looked_long(place: usize) { atomic_sub(addr_of(seat_at(place).place().state), LOOKING) }
+
+@internal
+@lang("host.take")
+pub fn take(place: usize, kind: u64, name: str, may_end_alone: bool) -> usize {
+    if may_end_alone {
+        if place == 0 { return 0 }
+        if atomic_peek(addr_of(seat_at(place).place().state)) == kind | GIVEN_UP {
+            ended(place, addr_of(seat_at(place).place().home).load())
+            return 0
+        }
+    }
+    change(place, kind, name)
+}
+
+@internal
+@lang("host.begin")
+pub fn begin<T>() -> usize {
+    var heap = Heap {}
+    let at = heap.alloc(size_of<Held<T>>(), align_of<Held<T>>()).address()
+    int_to_ptr<Home>(at).store(Home { heap: move heap, answer: Answer {} })
+    at
+}
+
+@internal
+@lang("host.keep")
+pub fn keep(home: usize, kind: u64) -> usize { sit(kind, home) }
+
+@internal
+@noinline
+@lang("host.end")
+pub fn end(home: usize) {
+    var heap = addr_of(int_to_ptr<Home>(home).place().heap).load()
+    heap.release()
+}
+
+@internal
+@lang("host.ended")
+pub fn ended(place: usize, home: usize) {
+    leave_empty(place)
+    end(home)
+}
+
+fn keep_answer(home: usize, answer: Answer) {
+    let home = int_to_ptr<Home>(home)
+    let old = addr_of(home.place().answer).load()
+    if old.bytes != 0 { home.place().heap.free(int_to_ptr<u8>(old.at), old.bytes, old.align) }
+    addr_of(home.place().answer).store(answer)
+}
+
+@internal
+@lang("host.keep_list")
+pub fn keep_list<T>(home: usize, move list: Vec<T>) -> [T] {
+    let (at, len, room) = (list.ptr, list.len, list.cap)
+    keep_answer(home, Answer { at: at.address(), bytes: room * size_of<T>(), align: align_of<T>() })
+    slice_from_raw(at, len)
+}
+
+@internal
+@lang("host.keep_text")
+pub fn keep_text(home: usize, move text: String) -> [u8] { keep_list(home, text.into_bytes()) }
+
+@internal
+@inline
+@lang("host.given")
+pub fn given<T>(at: usize, len: usize) -> [T] {
+    if len == 0 { [] } else { slice_from_raw(int_to_ptr<T>(at), len) }
+}
+
+@internal
+@lang("host.given_text")
+pub fn given_text(at: usize, len: usize, name: str) -> str {
+    let Some(text) = str.from_utf8(given<u8>(at, len)) else { panic("`{name}` is not UTF-8") }
+    text
+}
+
+@ordered
+@lang("host.Guard")
+@internal
+pub struct Guard {
+    code: usize
+    stack: usize
+    before: usize
+    first_texts: usize
+    other_texts: usize
+    pending: usize
+    loop_of_tasks: usize
+    entered: usize
+    status: i64
+}
+
+@ordered
+@lang("host.Entered")
+@internal
+pub struct Entered {
+    place: usize
+    home: usize
+    how: usize
+}
+
+const CHANGED: usize = 0
+const LOOKED_AT: usize = 1
+const TAKEN: usize = 2
+const MADE: usize = 3
+
+@internal
+@inline
+@lang("host.shut")
+pub fn shut() -> usize {
+    let word = thread_ptr().add(GUARD_WORD)
+    let before = word.load()
+    word.store(0)
+    before
+}
+
+@internal
+@inline
+@lang("host.open")
+pub fn open(before: usize) { thread_ptr().add(GUARD_WORD).store(before) }
+
+@internal
+@inline
+@lang("host.rescue")
+pub fn rescue(run: usize, with: usize) -> i32 {
+    let block = thread_ptr()
+    let guard = int_to_ptr<Guard>(with)
+    let before = block.add(GUARD_WORD).load()
+    guard.store(Guard {
+        code: 0,
+        stack: 0,
+        before,
+        first_texts: block.add(WRITE_WORD).load(),
+        other_texts: block.add(OTHER_WORD).load(),
+        pending: block.add(PENDING_WORD).load(),
+        loop_of_tasks: block.add(LOOP_WORD).load(),
+        entered: 0,
+        status: 0
+    })
+    block.add(GUARD_WORD).store(with)
+    let begin: Function<(usize, usize), usize> =
+        Function.at(int_to_ptr(block.add(RESCUE_WORD).load()))
+    provide Foreign = Outside {}
+    if begin.call((with, run)) != 0 { return give_up(guard) }
+    block.add(GUARD_WORD).store(before)
+    addr_of(guard.place().status).load() as i32
+}
+
+@cold
+@noinline
+fn give_up(guard: ptr<Guard>) -> i32 {
+    let block = thread_ptr()
+    let known = guard.load()
+    block.add(WRITE_WORD).store(known.first_texts)
+    block.add(OTHER_WORD).store(known.other_texts)
+    block.add(PENDING_WORD).store(known.pending)
+    block.add(GUARD_WORD).store(known.before)
+    let all = guard.add(1).cast<Entered>()
+    for i in 0..known.entered {
+        let one = all.add(i).load()
+        if one.how == CHANGED {
+            let state = addr_of(seat_at(one.place).place().state)
+            atomic_store(state, atomic_load(state) & (GIVEN_UP - 1) | GIVEN_UP)
+        } else if one.how == LOOKED_AT {
+            looked_long(one.place)
+        } else if one.how == TAKEN {
+            ended(one.place, one.home)
+        } else if one.how == MADE {
+            end(one.home)
+        }
+    }
+    -1
+}
+
+fn one_that_goes_on() -> usize {
+    let block = thread_ptr()
+    let at = block.add(GUARD_WORD).load()
+    if at == 0 ||
+        block.add(CURRENT_WORD).load() != 0 ||
+        block.add(POOL_WORD).load() == 1 ||
+        block.add(BESIDE_WORD).load() != 0 ||
+        addr_of(int_to_ptr<Guard>(at).place().loop_of_tasks).load() != block.add(LOOP_WORD).load()
+    {
+        return 0
+    }
+    at
+}
+
+struct Line {
+    bytes: [u8; LONGEST_MESSAGE]
+    len: usize
+}
+
+impl Line {
+    fn add(mut self, bytes: [u8]) {
+        for b in bytes {
+            if self.len < LONGEST_MESSAGE - 1 {
+                self.bytes[self.len] = b
+                self.len += 1
+            }
+        }
+    }
+}
+
+@internal
+@inline
+pub fn is_told_by_the_host(message: str) -> bool {
+    if !in_library() { return false }
+    let library = thread_ptr().add(LIBRARY_WORD).load()
+    if library == 0 || int_to_ptr<usize>(library).add(TELLER_IN_LIBRARY).load() == 0 {
+        return false
+    }
+    let bytes = str_bytes(message)
+    thread_ptr().add(MESSAGE_WORD).store(slice_ptr(bytes).address())
+    thread_ptr().add(MESSAGE_WORD + 1).store(bytes.len)
+    true
+}
+
+foreign fn panicked(text: ptr<u8>, len: usize) -> usize {
+    let block = thread_ptr()
+    var line = Line { bytes: [0; LONGEST_MESSAGE], len: 0 }
+    write_pending_output()
+    if block.add(PENDING_WORD).load() == 1 {
+        let (start, count) = (block.add(MESSAGE_WORD).load(), block.add(MESSAGE_WORD + 1).load())
+        line.add(str_bytes("panic: "))
+        line.add(slice_from_raw(int_to_ptr<u8>(start), min(count, 1300)))
+    }
+    line.add(slice_from_raw(text, min(len, 512)))
+    let tell = teller().load()
+    if tell == 0 {
+        line.add(str_bytes("\n"))
+        write_bytes(2, line.bytes[..line.len])
+    } else {
+        provide Foreign = Outside {}
+        let told: Function<(CStr,), ()> = Function.at(int_to_ptr(tell))
+        told.call((CStr.at(slice_ptr(line.bytes[..])),))
+    }
+    one_that_goes_on()
+}
+
+@noinline
+fn listen() {
+    let library = thread_ptr().add(LIBRARY_WORD).load()
+    if library == 0 { return }
+    let hear: foreign fn(ptr<u8>, usize) -> usize = panicked
+    int_to_ptr<usize>(library).add(TELLER_IN_LIBRARY).store(hear.address())
+}
+
+@internal
+@lang("host.attach")
+@cold
+@noinline
+pub fn attach_and_listen(for_this_call: bool) -> bool {
+    let is_short = attach(for_this_call)
+    listen()
+    is_short
+}
+
+pub fn on_panic(tell: Option<foreign fn(CStr)>) {
+    teller().store(if tell is Some(f) { f.address() } else { 0 })
+    listen()
+}
+
+@internal
+@inline
+pub fn is_in_a_host() -> bool { in_library() && thread_ptr().add(LIBRARY_WORD).load() != 0 }
+
+pub fn on_output(tell: Option<foreign fn(i32, [u8], usize)>) {
+    hearer().store(if tell is Some(f) { f.address() } else { 0 })
+}
+
+@internal
+@inline
+pub fn host_hears(stream: i32, bytes: [u8]) -> bool {
+    if !in_library() || hearer().load() == 0 || stream != 1 && stream != 2 { return false }
+    pass_on(stream, bytes)
+    true
+}
+
+@noinline
+fn pass_on(stream: i32, bytes: [u8]) {
+    provide Foreign = Outside {}
+    let hear: Function<(i32, ptr<u8>, usize), ()> = Function.at(int_to_ptr(hearer().load()))
+    hear.call((stream, slice_ptr(bytes), bytes.len))
+}
+
+pub fn memory_from(
+    give: foreign fn(usize) -> Option<ptr<u8>>,
+    take_back: foreign fn(ptr<u8>, usize)
+) {
+    if has_memory().load() {
+        panic("the host gives its memory after the library has taken some of the system")
+    }
+    giver().store(give.address())
+    taker().store(take_back.address())
+}
+
+@internal
+@inline
+pub fn gives_memory() -> bool {
+    if !in_library() { return false }
+    if giver().load() != 0 { return true }
+    has_memory().store(true)
+    false
+}
+
+const PAGE: usize = 4096
+
+fn pages(bytes: usize) -> usize { (bytes +% (PAGE - 1)) & ~(PAGE - 1) }
+
+@internal
+@noinline
+pub fn memory_of_the_host(bytes: usize) -> usize
+    ensures aligned_to(result, PAGE)
+    ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
+    ensures ready(int_to_ptr<u8>(result), bytes)
+{
+    provide Foreign = Outside {}
+    let give: Function<(usize,), usize> = Function.at(int_to_ptr(giver().load()))
+    let at = give.call((pages(bytes),))
+    if at == 0 { out_of_memory(bytes) }
+    if at % PAGE != 0 { panic("the host gave memory that does not begin at a multiple of 4096") }
+    ptr_set(int_to_ptr<u8>(at), 0, bytes)
+    at
+}
+
+@internal
+@noinline
+pub fn memory_moved_by_the_host(at: usize, old: usize, new: usize) -> usize
+    requires mine(int_to_ptr<u8>(at), old)
+    ensures aligned_to(result, PAGE)
+    ensures result != 0 && mine(int_to_ptr<u8>(result), new)
+    ensures ready(int_to_ptr<u8>(result), new)
+{
+    let moved = memory_of_the_host(new)
+    int_to_ptr<u8>(moved).copy_from(int_to_ptr<u8>(at), min(old, new))
+    give_back_to_the_host(at, old)
+    moved
+}
+
+@internal
+@noinline
+pub fn give_back_to_the_host(at: usize, bytes: usize) {
+    provide Foreign = Outside {}
+    let take_back: Function<(ptr<u8>, usize), ()> = Function.at(int_to_ptr(taker().load()))
+    take_back.call((int_to_ptr<u8>(at), pages(bytes)))
+}

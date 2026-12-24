@@ -8,8 +8,14 @@ enum At {
     Param,
     Element,
     Result,
+    Answer,
     Field,
     Given,
+}
+
+fn two_owners(span: Span, name: &str, other: String) -> Diag {
+    let d = Diag::error("E0722", span, format!("`{name}` changes or makes more than one `foreign type`, and what it stores belongs to the memory of one of them"));
+    d.note(format!("each has memory of its own that ends with it: only look at the others (`x: view {other}`), or keep them all in one type and hand out numbers for its parts, such as a `Key` or an index"))
 }
 
 impl Cx<'_> {
@@ -34,18 +40,20 @@ impl Cx<'_> {
         fields.next().is_some_and(|f| matches!(f.ty.kind(), TyKind::Ptr(_))) && fields.next().is_none()
     }
     fn crosses_with_length(&self, t: Ty) -> bool {
-        self.for_wasm
-            && match t.kind() {
-                TyKind::Str => true,
-                TyKind::Slice(of) => self.advice(of, At::Element).is_none(),
-                TyKind::Adt(d, args) => d == self.lang.string || d == self.lang.vec && self.advice(args[0], At::Element).is_none(),
-                _ => false,
-            }
+        match t.kind() {
+            TyKind::Str => true,
+            TyKind::Slice(of) => self.advice(of, At::Element).is_none(),
+            TyKind::Adt(d, args) => d == self.lang.string || d == self.lang.vec && self.advice(args[0], At::Element).is_none(),
+            _ => false,
+        }
     }
     fn advice(&self, t: Ty, at: At) -> Option<String> {
         let name = |d: DefId| self.name(d);
         Some(match t.kind() {
             TyKind::Error | TyKind::Never | TyKind::Param(..) | TyKind::Infer(_) | TyKind::Assoc { .. } | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Ptr(_) | TyKind::Simd(..) => return None,
+            _ if matches!(at, At::Param | At::Answer) && self.p.kept(t).is_some() => return None,
+            _ if let Some((d, _)) = self.p.kept(t) => format!("others only know `{0}` by name: a `foreign fn` of the library takes it as `mut x: {0}`, `x: view {0}` or `move x: {0}`, or returns it", name(d)),
+            _ if at == At::Answer => return self.advice(t, At::Result),
             TyKind::View(t) | TyKind::MutRef(t) if at == At::Param => return self.advice(t, At::Element),
             TyKind::Slice(t) if at == At::Param => return self.advice(t, At::Element),
             TyKind::Array(t, _) if matches!(at, At::Field | At::Element) => return self.advice(t, at),
@@ -79,6 +87,19 @@ impl Cx<'_> {
             },
             _ => "C has no such type".into(),
         })
+    }
+    pub(crate) fn said_only_in_a_header(&self, d: DefId, sig: &FnSig) -> Option<String> {
+        if self.for_wasm || self.p.export(d).is_none() {
+            return None;
+        }
+        let has_length = |t: Ty| matches!(t.kind(), TyKind::Slice(_) | TyKind::Str) || t.as_adt().is_some_and(|a| a.0 == self.lang.string || a.0 == self.lang.vec);
+        let handle = sig.params.iter().map(|p| p.ty).chain([sig.ret]).find_map(|t| self.p.kept(t));
+        match handle {
+            Some((_, t)) => Some(format!("takes or makes a `{}`", self.p.ty_str(t))),
+            None if !sig.fails.is_empty() => Some("tells its errors by a number".into()),
+            None if has_length(sig.ret) || sig.params.iter().any(|p| has_length(p.ty)) => Some("takes or returns the length of a slice beside it".into()),
+            None => None,
+        }
     }
     pub fn check_given_to_c(&self, t: Ty, changed: bool, span: Span, diags: &mut Vec<Diag>) {
         match t.kind() {
@@ -130,6 +151,16 @@ impl Cx<'_> {
             }
             found(*d, diags);
         }
+        for (d, x) in self.p.adts.iter_from(self.old.adts).filter(|(_, x)| x.kept) {
+            let t = Ty::adt(*d, &[]);
+            if !x.generics.params.is_empty() {
+                diags.push(Diag::error("E0718", def_span(self, *d), format!("C has no type like `{}`, which has parameters", self.name(*d))).note("a `foreign type` for each type that others use can hold it in a field"));
+            } else if self.lang.owned.is_some() && !crate::owned::is_owned(&self.p, t) {
+                let d = Diag::error("E0240", def_span(self, *d), format!("`{}` lives on between calls, so it has to be `Owned`", self.name(*d)));
+                diags.push(crate::owned::explain(&self.p, &[], t, self.lang.owned, d));
+            }
+            found(*d, diags);
+        }
         for (d, s) in self.p.fns.iter_from(self.old.fns).filter(|(_, s)| s.c.is_some()) {
             self.check_c_signature(*d, s, diags);
             found(*d, diags);
@@ -144,6 +175,7 @@ impl Cx<'_> {
         let ItemKind::Fn(f) = self.item(d).kind else { return };
         let a = self.ast(d);
         let (span, name) = (def_span(self, d), self.name(d));
+        let leaves = self.for_wasm || self.p.export(d).is_some();
         if let CFn::Own { .. } = c {
             if self.p.shown_place(d).is_some() {
                 self.crosses(s.ret, At::Result, span, diags);
@@ -157,7 +189,9 @@ impl Cx<'_> {
             let ty = a.params[f.params].get(i).map(|p| p.ty).filter(|t| t.is_some());
             let (span, is_view) = ty.map_or((span, false), |t| (a.tys[t].span, matches!(a.tys[t].kind, Written::View(_))));
             match (p.ty.kind(), c) {
-                (TyKind::Slice(_) | TyKind::Str, _) if self.crosses_with_length(p.ty) => {}
+                (TyKind::Slice(_) | TyKind::Str, _) if leaves && self.crosses_with_length(p.ty) => {}
+                (_, CFn::Called { .. }) if leaves && self.p.kept(p.ty).is_some() => {}
+                (_, CFn::Called { .. }) if self.p.kept(p.ty).is_some() => self.crosses(p.ty, At::Element, span, diags),
                 (TyKind::Fn(_), CFn::Imported) => {}
                 (TyKind::Slice(_) | TyKind::Str, CFn::Called { .. }) => self.crosses(p.ty, At::Result, span, diags),
                 (_, CFn::Called { .. }) if p.mode == Mode::Mut || is_view => {}
@@ -169,10 +203,26 @@ impl Cx<'_> {
         let ret = if f.ret.is_some() { a.tys[f.ret].span } else { span };
         match s.ret.kind() {
             TyKind::Tuple(all) if c == CFn::Imported => all.iter().for_each(|t| self.crosses(*t, At::Result, ret, diags)),
-            _ if !matches!(c, CFn::Imported) && self.crosses_with_length(s.ret) => {}
-            _ => self.crosses(s.ret, At::Result, ret, diags),
+            _ if leaves && c != CFn::Imported && self.crosses_with_length(s.ret) => {
+                let is_made = matches!(s.ret.kind(), TyKind::Adt(..));
+                if is_made && !self.for_wasm && !s.params.iter().any(|p| p.mode == Mode::Mut && self.p.kept(p.ty).is_some()) {
+                    let (made, view) = (self.p.ty_str(s.ret), if s.ret == Ty::adt(self.lang.string, &[]) { "str" } else { "[T]" });
+                    let d = Diag::error("E0722", ret, format!("`{name}` hands out a `{made}`, and nobody keeps it after the call"));
+                    diags.push(d.note(format!("a `foreign type` of the library can: take `mut x: Name` and return what it holds as `{view}`, or a `{made}`, which it then keeps until the next one; or fill `mut into: [u8]` and return the length")));
+                }
+            }
+            _ => self.crosses(s.ret, if leaves && c != CFn::Imported { At::Answer } else { At::Result }, ret, diags),
         }
         let CFn::Called { .. } = c else { return };
+        let owners: Vec<&Param> = s.params.iter().filter(|p| p.mode != Mode::Read && self.p.kept(p.ty).is_some()).collect();
+        if let [_, .., last] = &owners[..] {
+            diags.push(two_owners(span, &name.to_string(), self.p.ty_str(last.ty)));
+        } else if let (Some((_, made)), [_, ..]) = (self.p.kept(s.ret), &owners[..]) {
+            diags.push(two_owners(span, &name.to_string(), self.p.ty_str(made)));
+        }
+        if !self.for_wasm && let Some(at) = s.params.iter().position(|p| p.mode == Mode::Move && self.p.kept(p.ty).is_none()) {
+            diags.push(Diag::error("E0722", span, format!("`{name}` takes `{}` with `move`, but C gives nothing away", s.params[at].name)).note("only what a `foreign type` of the library names can be given back"));
+        }
         if let CFn::Called { moment: Moment::Loaded | Moment::Unloaded, .. } = c
             && (!s.params.is_empty() || s.ret != Ty::UNIT)
         {
@@ -184,7 +234,13 @@ impl Cx<'_> {
         } else if s.flavor != FnFlavor::Normal || s.generator.is_some() {
             diags.push(Diag::error("E0722", span, format!("C calls `{name}` while the program runs, so it is an ordinary function")));
         }
-        if let Some(e) = s.fails.first().filter(|_| !self.for_wasm) {
+        let own = |t: &Ty| t.as_adt().is_some_and(|(d, _)| self.p.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Number)));
+        if !self.for_wasm && s.fails.len() > 1 && let Some(e) = s.fails.iter().find(|t| own(t)) {
+            let other = s.fails.iter().find(|t| *t != e).unwrap_or(e);
+            let d = Diag::error("E0722", span, format!("`{name}` tells its errors by one number, and the numbers of `{}` can mean another error of `{}`", self.p.ty_str(*e), self.p.ty_str(*other)));
+            diags.push(d.note("a `foreign enum` keeps the numbers it was given: fail with it alone, or with enums that have no numbers of their own"));
+        }
+        if let Some(e) = s.fails.first().filter(|_| !leaves) {
             let d = Diag::error("E0722", span, format!("`{name}` is called from C, which knows no errors, and it can fail with `{}`", self.p.ty_str(*e)));
             diags.push(d.note("`catch` the error inside and return what C understands, such as -1"));
         }

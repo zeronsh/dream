@@ -8,7 +8,7 @@ use dream_thir::{DefId, FnFlavor};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-const WAITS_FOR_STD: &str = "DREAM_WAITS_FOR_STD";
+pub const WAITS_FOR_STD: &str = "DREAM_WAITS_FOR_STD";
 const RUN_BY_COMPILERS: [&str; 10] = ["std.bytes", "std.checksum", "std.derive", "std.json", "std.macros", "std.option", "std.pack", "std.result", "std.simd", "std.traits"];
 const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(600);
 
