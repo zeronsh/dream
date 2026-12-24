@@ -1,0 +1,51 @@
+use std.lock.Lock
+use std.shared.{Shared, SharedError}
+use std.time.millis
+
+struct Refused { seen: u64 }
+
+fn is_one(x: u64) -> bool
+    fails Refused
+{
+    if x == 7 { fail Refused { seen: x } }
+    x == 1
+}
+
+fn when_one(l: Lock<u64>) -> u64
+    fails Refused
+{
+    l.change_when(|x| is_one(x)?, |mut x| { x += 1; x })?
+}
+
+fn soon_one(l: Lock<u64>) -> u64?
+    fails Refused
+{
+    l.change_within(millis(1), |x| is_one(x)?, |mut x| { x += 1; x })?
+}
+
+fn shared_one(s: Shared<u64>) -> u64
+    fails Refused, SharedError
+{
+    s.change_when(|x| is_one(x)?, |mut x| { x += 1; x })?
+}
+
+fn deep(n: u64) -> u64 {
+    let a = [n *% 0x1234_5678_9abc; 64]
+    if n == 0 { a[5] } else { deep(n - 1) +% a[(n % 7) as usize] }
+}
+
+fn main()
+    needs Out, Alloc, Fs
+{
+    let l = Lock.new(7u64)
+    let other = Lock.new(1u64)
+    Out.print("{try when_one(l) is Err(Refused { .. })} {try soon_one(l) is Err(Refused { .. })}\n")
+    Out.print("{deep(30) != 0} {other.change(|mut x| { x += 1; x })}\n")
+    Out.print("{l.try_change(|mut x| { x = 1; x }):?} {l.read(|x| x)}\n")
+    Out.print("{when_one(l) else { 0 }} {l.read(|x| x)}\n")
+    Fs.with_temporary_dir(|folder| {
+        let s = Shared.open("{folder}/x", 7u64) else { return }
+        Out.print("{try shared_one(s) is Err(Refused { .. })} {try s.read(|x| x):?}\n")
+        s.close()
+    }) else {}
+}

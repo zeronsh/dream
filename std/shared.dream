@@ -196,12 +196,21 @@ impl<T: Plain> Shared<T> {
         self.leave(0)
         sys.wake_among(changes.address(), EVERYONE, true)
     }
+    fn is_ready(self, ready: fn(T) -> bool) -> bool
+        requires lasting(self.value, 1)
+    {
+        var answered = false
+        defer { if !answered { self.leave(0) } }
+        let answer = during(self.head.address(), || ready(self.value.place()))
+        answered = true
+        answer
+    }
     fn wait_until(self, ready: fn(T) -> bool, end: u64) -> bool
         fails SharedError
         requires lasting(self.value, 1)
     {
         self.enter_whole()?
-        while !during(self.head.address(), || ready(self.value.place())) {
+        while !self.is_ready(ready) {
             let left = if end == FOREVER {
                 UNTIL_LOOKED
             } else {
