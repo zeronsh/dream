@@ -19,6 +19,8 @@ PRELUDE = """@derive(Eq)
 enum E { A(i64, u8), B(u8), D(i64), C }
 @derive(Eq)
 struct S { n: i64, e: E, xs: [u8; 3] }
+@derive(Eq)
+struct P { x: f64, n: i64 }
 
 trait Shape {
     fn size(self) -> i64
@@ -60,6 +62,28 @@ fn first(mut v: Vec<i64>) -> mut i64 from v
     requires v.len > 0
     ensures v.len == old(v.len)
 { v[0] }
+fn level(mut v: Vec<i64>, by: i64)
+    ensures v.len == old(v.len) && forall i in 0..v.len: v[i] == by
+{
+    for i in 0..v.len
+        invariant v.len == old(v.len) && forall j in 0..i: v[j] == by
+    { v[i] = by }
+}
+fn cap(mut v: Vec<i64>, most: i64)
+    ensures v.len == old(v.len) && forall i in 0..v.len: v[i] <= most && v[i] <= old(v)[i]
+{
+    for i in 0..v.len
+        invariant v.len == old(v.len) && forall j in 0..v.len: v[j] <= old(v)[j] && (j < i implies v[j] <= most)
+    { if v[i] > most { v[i] = most } }
+}
+fn holds(v: [i64], x: i64) -> bool
+    ensures result == exists i in 0..v.len: v[i] == x
+{
+    for i in 0..v.len
+        invariant forall j in 0..i: v[j] != x
+    { if v[i] == x { return true } }
+    false
+}
 fn twice(f: fn(i64)) { f(1); f(2) }
 fn on(mut x: i64, f: fn(mut i64)) { f(mut x) }
 fn shape_of(mut s: any Shape, by: u8) -> i64 { s.grow(by); s.size() }
@@ -70,8 +94,8 @@ fn same(e: E) -> E
 
 BITS = {"i64": 64, "u8": 8, "usize": 64, "i8": 8, "u16": 16, "i32": 32, "u64": 64}
 NUMBERS = list(BITS)
-COPIES = ["i64", "u8", "usize", "bool", "E", "S", "O", "T", "X", "i8", "u16", "i32", "u64"]
-NAMES = {**{t: t for t in NUMBERS}, "bool": "bool", "E": "E", "S": "S", "O": "Option<i64>", "T": "(i64, E)", "X": "[u8; 3]", "V": "Vec<i64>"}
+COPIES = ["i64", "u8", "usize", "bool", "E", "S", "O", "T", "X", "i8", "u16", "i32", "u64", "f64", "P", "str"]
+NAMES = {"f64": "f64", "P": "P", "str": "str", **{t: t for t in NUMBERS}, "bool": "bool", "E": "E", "S": "S", "O": "Option<i64>", "T": "(i64, E)", "X": "[u8; 3]", "V": "Vec<i64>"}
 STARTS = {
     "i64": ["0", "1", "2", "-1", "7", "100", "i64.MAX", "i64.MIN"],
     "u8": ["0", "1", "2", "3", "7", "255", "128"],
@@ -81,6 +105,8 @@ STARTS = {
     "u16": ["0", "1", "3", "255", "256", "32768", "65535"],
     "i32": ["0", "1", "-1", "-3", "8", "-256", "i32.MAX", "i32.MIN"],
     "u64": ["0", "1", "2", "9", "256", "u64.MAX", "(u64.MAX / 2)"],
+    "f64": ["0.0", "-0.0", "1.0", "0.5", "(0.0 / 0.0)", "(1.0 / 0.0)", "1e300"],
+    "str": ['""', '"a"', '"ab"', '"ba"', '"abc"', '"\\u{e9}"', '"b"'],
 }
 
 
@@ -106,6 +132,10 @@ class Grow:
             return [(f"{name}.n", "i64")] + [(f"{name}.xs[{i}]", "u8") for i in range(3)] + ([(f"{name}.e", "E"), (f"{name}.xs", "X")])
         if t == "T":
             return [(f"{name}.0", "i64"), (f"{name}.1", "E")]
+        if t == "P":
+            return [(f"{name}.x", "f64"), (f"{name}.n", "i64")]
+        if t == "str":
+            return [(f"{name}.len", "usize")] if reads else []
         if t == "X":
             return [(f"{name}[{i}]", "u8") for i in range(3)] + ([(f"{name}.len", "usize")] if reads else [])
         if t == "V":
@@ -168,6 +198,15 @@ class Grow:
                 arms = "A(n, _) | D(n) => n, B(_) => 5, C => 6" if t == "i64" else "A(_, k) | B(k) => k, D(_) => 5, C => 6"
                 return f"(match {e} {{ {arms} }})"
             return self.expr(scope, t, 0)
+        if t == "f64":
+            if r.random() < 0.3:
+                return f"({self.expr(scope, r.choice(NUMBERS), d - 1)} as f64)"
+            return f"({self.expr(scope, t, d - 1)} {r.choice(['+', '-', '*', '/'])} {self.expr(scope, t, d - 1)})"
+        if t == "str":
+            c = self.expr(scope, "bool", 0)
+            return f"(if {c} {{ {self.expr(scope, t, d - 1)} }} else {{ {self.expr(scope, t, d - 1)} }})"
+        if t == "P":
+            return f"P {{ x: {self.expr(scope, 'f64', max(d - 1, 0))}, n: {self.expr(scope, 'i64', max(d - 1, 0))} }}"
         if t == "bool":
             return self.claim(scope, d - 1)
         if t == "E":
@@ -219,8 +258,53 @@ class Grow:
             y = self.small(scope, r.randrange(1, 3))
         return f"({x} {r.choice(['==', '!=', '<', '<=', '<=', '>=', '>=', '>'])} {y})"
 
+    def of_a_bit(self, scope):
+        r = self.r
+        t = r.choice(["i64", "u8", "u64", "i32"])
+        k = r.choice(["0", "1", "3", "7", f"({self.expr(scope, 'usize', 0)} & 7)"])
+        a, b = self.expr(scope, t, 0), self.expr(scope, t, 1)
+        bit = lambda x: f"({x} >> {k} & 1)"
+        whole = f"({a} {r.choice('&|^')} {b})"
+        return r.choice([
+            f"({bit(a)} {r.choice(['==', '!='])} {r.choice(['0', '1', bit(b)])})",
+            f"({bit(whole)} {r.choice(['==', '!=', '<=', '>='])} {r.choice(['0', '1', bit(a), bit(b)])})",
+            f"({bit(a)} != {r.choice('01')} || {bit(b)} != {r.choice('01')} || {bit(whole)} == {r.choice('01')})",
+            f"({a} & (1 << {k}) {r.choice(['==', '!='])} 0 || {bit(a)} == {r.choice('01')})",
+        ])
+
+    def of_a_part(self, scope):
+        r = self.r
+        lists = [(n, t) for n, t in self.places(scope) if t in "XV" and "[" not in n]
+        if not lists:
+            return None
+        v, t = r.choice(lists)
+        lo, more, at = r.randrange(3), r.randrange(1, 3), r.randrange(2)
+        whole = f"{v}[{lo}..{lo + more}]"
+        is_long = f"{v}.len < {lo + more}"
+        other = f"{v}[{r.choice(['0', '1', '2', str(lo + at)])}]"
+        return r.choice([
+            f"({is_long} || {v}.len < 3 || {at} >= {more} || {whole}[{at}] {r.choice(['==', '==', '!='])} {other})",
+            f"({is_long} || {whole}.len {r.choice(['==', '!='])} {r.choice('123')})",
+            f"({is_long} || {v}.len < 3 || {whole} == {v}[{r.randrange(2)}..{r.randrange(2, 4)}])",
+        ])
+
+    def of_a_text(self, scope):
+        r = self.r
+        a, b = self.expr(scope, "str", 0), self.expr(scope, "str", 0)
+        return r.choice([
+            f"({a} {r.choice(['==', '!=', '<', '<='])} {b})",
+            f"({a}.starts_with({b}) {r.choice(['&&', '||'])} {a}.len {r.choice(['<', '>=', '=='])} {b}.len)",
+            f"({a}.len {r.choice(['==', '<', '>='])} {r.choice(['0', '1', '2', f'{b}.len'])})",
+            f"({a}.find({b}) is {r.choice(['None', 'Some(0)', 'Some(1)'])})",
+            f"({a}.is_empty() {r.choice(['==', '!='])} ({b}.len == 0))",
+        ])
+
     def claim(self, scope, d=1):
         r = self.r
+        if d > 0 and r.random() < 0.12:
+            said = r.choice([self.of_a_bit, self.of_a_part, self.of_a_text])(scope)
+            if said:
+                return said
         if d > 0 and r.random() < 0.2:
             return self.about_numbers(scope)
         k = r.random()
@@ -231,6 +315,13 @@ class Grow:
                 p, was, t = r.choice(kept[-6:])
                 op = r.choice(["==", "==", "==", "!=", "<=", ">="] if t in NUMBERS else ["==", "==", "!="])
                 return f"({p} {op} {was})"
+        lists = [n for n, t, _ in scope if t == "V"]
+        if lists and r.random() < 0.35:
+            v = r.choice(lists)
+            at = r.choice(["0", "1", "2", self.expr(scope, "usize", 0)])
+            what = r.choice(["0", "1", "7", f"{v}[0]", self.expr(scope, "i64", 0)])
+            guard = f"{at} >= {v}.len" + (f" || {v}.len == 0" if what == f"{v}[0]" else "")
+            return r.choice([f"({guard} || {v}[{at}] {r.choice(['==', '==', '!=', '<', '>='])} {what})", f"({v}.len {r.choice(['==', '<', '<=', '>', '!='])} {r.choice(['0', '1', '2', '3', r.choice(lists) + '.len'])})"])
         if k < 0.12 and d > 0:
             return f"({self.claim(scope, d - 1)} {r.choice(['||', '||', '&&'])} {self.claim(scope, d - 1)})"
         if k < 0.35:
@@ -242,14 +333,14 @@ class Grow:
             o = self.place(scope, "O")
             if o:
                 return f"({o} is {r.choice(['None', 'Some(_)', 'Some(0)', 'Some(1)'])})"
-        t = r.choice(["i64", "i64", "i64", "u8", "u8", "usize", "i8", "u16", "i32", "u64", "E", "E", "S", "X", "T", "O", "V"])
+        t = r.choice(["i64", "i64", "i64", "u8", "u8", "usize", "i8", "u16", "i32", "u64", "E", "E", "S", "X", "T", "O", "V", "f64", "P"])
         x = self.place(scope, t)
         if not x:
             t = r.choice(NUMBERS)
             x = self.expr(scope, t, d)
         y = self.place(scope, t) if r.random() < 0.6 else self.expr(scope, t, d)
         y = y or x
-        op = r.choice(["==", "==", "!=", "<", "<=", ">=", ">"]) if t in NUMBERS else r.choice(["==", "==", "!="])
+        op = r.choice(["==", "==", "!=", "<", "<=", ">=", ">"]) if t in NUMBERS or t == "f64" else r.choice(["==", "==", "!="])
         return f"({x} {op} {y})"
 
     def keep(self, scope):
@@ -285,7 +376,7 @@ class Grow:
 
     def stmt(self, scope, depth):
         r = self.r
-        k = r.randrange(31)
+        k = r.randrange(35)
         if k < 3:
             t = r.choice(COPIES)
             name = self.name("v")
@@ -380,7 +471,33 @@ class Grow:
                 v = r.choice(v)
                 e = self.expr(scope, "i64", 1)
                 i = self.expr(scope, "usize", 0)
-                self.say(r.choice([f"{v}.push({e})", f"if {i} < {v}.len {{ {v}[{i}] = {e} }}", f"if {v}.len > 0 {{ first(mut {v}) = {self.expr(self.without(scope, v), 'i64', 1)} }}", f"for mut x in mut {v} {{ x = x +% 1 }}", f"{v}.clear()"]))
+                j = self.expr(scope, "usize", 0)
+                other = r.choice([n for n, t, c in scope if t == "V"])
+                x = self.name("k")
+                self.say(r.choice([
+                    f"{v}.push({e})",
+                    f"level(mut {v}, {e})",
+                    f"cap(mut {v}, {self.expr(scope, 'i64', 0)})",
+                    f"let {x} = if holds({v}, {e}) {{ 1 }} else {{ 0 }}",
+                    f"let {x} = if {i} < {v}.len {{ {v}[{i}] }} else {{ 0 }}",
+                    f"let {x} = if {i} < {v}.len && {j} < {v}.len {{ {v}[{i}] = 1; {v}[{j}] = 2; {v}[{i}] }} else {{ 0 }}",
+                    f"if {i} < {v}.len {{ {v}[{i}] = {e} }}",
+                    f"if {v}.len > 0 {{ first(mut {v}) = {self.expr(self.without(scope, v), 'i64', 1)} }}",
+                    f"for mut x in mut {v} {{ x = x +% 1 }}",
+                    f"{v}.clear()",
+                    f"{v}.truncate({i})",
+                    f"if {i} <= {v}.len {{ {v}.insert({i}, {e}) }}",
+                    f"if {i} < {v}.len {{ {v}.swap({i}, 0) }}",
+                    f"if {v}.len > 1 {{ {v}.swap(1, 0) }}",
+                    f"let {x} = if {i} < {v}.len {{ {v}.remove({i}) }} else {{ 0 }}",
+                    f"let {x} = if {i} < {v}.len {{ {v}.swap_remove({i}) }} else {{ 0 }}",
+                    f"let {x} = {v}.pop()",
+                    f"{v}.extend([{e}, 1])",
+                    f"{v}.reverse()",
+                    f"if {v}.len > 1 {{ {v}[1..].fill({e}) }}",
+                ] + ([f"{v}.extend({other})"] if other != v else [])))
+                if self.lines[-1].lstrip().startswith("let "):
+                    scope.append((x, "O" if ".pop()" in self.lines[-1] else "i64", False))
             else:
                 v = self.name("w")
                 self.say(f"var {v}: Vec<i64> = {self.expr(scope, 'V')}")
@@ -450,6 +567,16 @@ class Grow:
                     g = self.name("g")
                     self.say(f"let {g} = || {{ {f}(3) }}")
                     self.say(f"{g}()")
+        elif k == 31:
+            self.over_a_list(scope)
+        elif k == 32:
+            self.ways(scope, depth)
+        elif k == 33 and depth:
+            self.turns(scope, depth)
+        elif k == 34:
+            p = self.place(scope, "X", False)
+            if p:
+                self.say(r.choice([f"{p}.swap(0, 2)", f"{p}[1..].fill({self.expr(scope, 'u8', 0)})", f"{p}[..2].swap(0, 1)", f"{p}[1..][0] = {self.expr(scope, 'u8', 0)}", f"{p}.reverse()"]))
         elif k == 30:
             v = self.name("t")
             p = self.place(scope, "i64", False)
@@ -472,11 +599,88 @@ class Grow:
         requires = [self.about_numbers(params)] if r.random() < 0.3 else []
         return params, requires, ", ".join(f"{n}: {t}" for n, t, _ in params), "\n".join(self.lines)
 
+    def over_a_list(self, scope):
+        r = self.r
+        v = self.place([s for s in scope if s[1] in "XV"], r.choice("XV"))
+        if not v:
+            return
+        t = "u8" if any(n == re.match(r"\w+", v)[0] and k != "V" for n, k, _ in scope) else "i64"
+        i, x, y = self.name("i"), self.name("k"), self.name("k")
+        way = r.randrange(5)
+        head, more = [
+            (f"for ({i}, {x}) in {v}.iter().enumerate()", [(i, "usize", False), (x, t, False)]),
+            (f"for ({x}, {y}) in {v}.iter().zip({v}.iter())", [(x, t, False), (y, t, False)]),
+            (f"for ({x}, {y}) in {v}.iter().zip({v}.iter().skip(1))", [(x, t, False), (y, t, False)]),
+            (f"for ({i}, {x}) in {v}.iter().filter(|x| x > 1).enumerate()", [(i, "usize", False), (x, t, False)]),
+            (f"for {x} in {v}", [(x, t, False)]),
+        ][way]
+        self.say(head + " {")
+        inner = scope + more
+        self.deep += 1
+        if way in (0, 3):
+            self.claims += 1
+            self.say(f"CLAIM{self.claims}[({i} >= {v}.len || {v}[{i}] == {x})]")
+        if way in (1, 2):
+            self.claims += 1
+            self.say(f"CLAIM{self.claims}[({x} == {y})]")
+        self.deep -= 1
+        self.block(inner, r.randrange(1, 3), 0)
+        self.say("}")
+
+    def ways(self, scope, depth):
+        r = self.r
+        t = r.choice(["E", "i64", "O"])
+        p = self.place(scope, t)
+        if not p:
+            return
+        n = self.name("n")
+        guard = lambda more: f" if {self.claim(scope + more, 0)}" if r.random() < 0.5 else ""
+        arms = {
+            "E": [(f"A({n}, 0)", [(n, "i64", False)]), (f"A({n}, _) | D({n})", [(n, "i64", False)]), ("B(3)", []), ("C", []), (f"B({n})", [(n, "u8", False)])],
+            "i64": [("0", []), ("1..=7", []), ("i64.MIN..=-1", []), (n, [(n, "i64", False)])],
+            "O": [("None", []), ("Some(0)", []), (f"Some({n})", [(n, "i64", False)])],
+        }[t]
+        r.shuffle(arms)
+        self.say(f"match {p} {{")
+        self.deep += 1
+        for pat, more in arms[:r.randrange(1, len(arms) + 1)]:
+            self.say(f"{pat}{guard(more)} => {{")
+            self.block(scope + more, r.randrange(1, 3), 0)
+            self.say("}")
+        self.say("_ => {")
+        self.block(scope, 1, 0)
+        self.say("}")
+        self.deep -= 1
+        self.say("}")
+
+    def turns(self, scope, depth):
+        r = self.r
+        i = self.name("i")
+        self.say(f"var {i}: i64 = {r.choice(['0', '1', '-1', '5'])}")
+        up = r.random() < 0.6
+        self.say(f"while {i} {'<' if up else '>'} {r.choice('3456') if up else r.choice(['0', '-2'])} {{")
+        inner = scope + [(i, "i64", False)]
+        first = r.random() < 0.5
+        self.deep += 1
+        step = f"{i} {'+=' if up else '-='} {r.choice('112')}"
+        if first:
+            self.say(step)
+        self.deep -= 1
+        self.block(inner, r.randrange(1, 4), depth - 1)
+        self.deep += 1
+        if r.random() < 0.3:
+            self.say(f"if {self.claim(inner)} {{ break }}")
+        if not first:
+            self.say(step)
+        self.deep -= 1
+        self.say("}")
+        scope.append((i, "i64", False))
+
     def function(self):
         r = self.r
         if r.random() < 0.25:
             return self.numbers()
-        params = [(self.name("q"), r.choice(["i64", "u8", "usize", "bool", "E", "E", "S", "S", "O", "T", "X", "V", "i8", "u16", "i32", "u64"]), r.random() < 0.5) for _ in range(r.randrange(2, 5))]
+        params = [(self.name("q"), r.choice(["i64", "u8", "usize", "bool", "E", "E", "S", "S", "O", "T", "X", "V", "V", "i8", "u16", "i32", "u64", "f64", "P", "str"]), r.random() < 0.5) for _ in range(r.randrange(2, 5))]
         requires = [self.claim(params, 0)] if r.random() < 0.25 else []
         scope = list(params)
         self.ask(scope, 0.3)
@@ -493,6 +697,8 @@ def value(r, t, d=0):
         return r.choice([f"A({value(r, 'i64')}, {value(r, 'u8')})", f"B({value(r, 'u8')})", f"D({value(r, 'i64')})", "C"])
     if t == "S":
         return f"S {{ n: {value(r, 'i64')}, e: {value(r, 'E')}, xs: {value(r, 'X')} }}"
+    if t == "P":
+        return f"P {{ x: {value(r, 'f64')}, n: {value(r, 'i64')} }}"
     if t == "O":
         return r.choice(["None", f"Some({value(r, 'i64')})"])
     if t == "T":
