@@ -1,4 +1,5 @@
 import argparse
+import concurrent.futures
 import ctypes
 import json
 import os
@@ -128,7 +129,7 @@ def run_one(tree, test, threads, limit, more, environment, out):
     }
 
 
-def run(tree, only, cores, limit, out, with_screen, more):
+def run(tree, only, cores, at_once, limit, out, with_screen, more):
     if os.name == "nt":
         keep_to_itself(cores)
     listing = json.loads((tree / "tests-on-windows.json").read_text())
@@ -152,14 +153,15 @@ def run(tree, only, cores, limit, out, with_screen, more):
     results, start = [], time.time()
     left_out = [] if shutil.which("node") else sorted({f"{t['crate']}/{t['name']}" for t in chosen} & NEEDS_NODE)
     chosen = [t for t in chosen if f"{t['crate']}/{t['name']}" not in left_out]
-    for test in chosen:
-        r = run_one(tree, test, cores, limit, more, environment, out)
+    chosen.sort(key=lambda t: t["crate"] != "crates/dream")
+    beside_each_other = concurrent.futures.ThreadPoolExecutor(at_once)
+    for r in (f.result() for f in concurrent.futures.as_completed([beside_each_other.submit(run_one, tree, test, cores, limit, more, environment, out) for test in chosen])):
         results.append(r)
         bad = r["failed"] + r["without_an_answer"]
         is_right = not bad and r["ended"] == 0
         if not is_right or r["known"]:
             print(f"{'ok  ' if is_right else 'FAIL'} {r['seconds']:7.1f} s {len(r['passed']):4} passed {len(bad):3} failed {len(r['skipped']):3} skipped {len(r['ignored']):3} ignored  {r['crate']}/{r['name']}" + ("" if is_right else f"  (ended with {r['ended']}): {' '.join(bad)}"), flush=True)
-    results = list(with_what_is_absent(results))
+    results = sorted(with_what_is_absent(results), key=lambda r: (r["crate"], r["kind"], r["name"]))
     (out / "results.json").write_text(json.dumps({"commit": listing["commit"], "results": results}, indent=1))
     for r in results:
         for what in r["skipped"]:
@@ -186,7 +188,8 @@ def main():
     running.add_argument("tree", type=Path)
     running.add_argument("--only", action="append", default=[])
     running.add_argument("--cores", type=int, default=8)
-    running.add_argument("--limit", type=float, default=900)
+    running.add_argument("--at-once", type=int, default=3, help="programs of tests that run beside each other")
+    running.add_argument("--limit", type=float, default=1800, help="seconds for one of them")
     running.add_argument("--out", type=Path)
     running.add_argument("--with-screen", action="store_true", help="also what opens windows and uses the graphics card")
     running.add_argument("more", nargs="*")
@@ -194,7 +197,7 @@ def main():
     if a.mode == "pack":
         pack(a.at, a.out)
     else:
-        run(a.tree.resolve(), a.only, a.cores, a.limit, a.out or a.tree.resolve() / "target" / "said", a.with_screen, a.more)
+        run(a.tree.resolve(), a.only, a.cores, a.at_once, a.limit, a.out or a.tree.resolve() / "target" / "said", a.with_screen, a.more)
 
 
 main()
