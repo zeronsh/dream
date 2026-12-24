@@ -1,0 +1,12 @@
+use std.json.{Opened, Reader}
+
+fn main()
+    needs Alloc, Out, Err
+{
+    var from = Reader { text: b"[\"\xff\"]" }
+    from.begin_list() catch e { Err.println("{e}"); return }
+    let text = from.string() catch e { Err.println("{e}"); return }
+    let opened = Opened { window: 0, block: 63, left: 1 }
+    from.skip_rest(opened) catch e { Err.println("{e}"); return }
+    Out.println("{text}")
+}
