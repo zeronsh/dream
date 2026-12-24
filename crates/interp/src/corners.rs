@@ -7,7 +7,7 @@ use std::fmt::Write;
 const SIZE: usize = 1024;
 const INTS: [&str; 4] = ["i8", "i16", "i32", "i64"];
 
-pub const KINDS: [(&str, fn(&mut Text)); 37] = [
+pub const KINDS: [(&str, fn(&mut Text)); 38] = [
     ("numbers", numbers),
     ("results", results),
     ("places", places),
@@ -45,6 +45,7 @@ pub const KINDS: [(&str, fn(&mut Text)); 37] = [
     ("borrows", borrows),
     ("chosen", chosen),
     ("strides", strides),
+    ("alike", alike),
 ];
 
 pub fn generate(seed: u64) -> Case {
@@ -1772,7 +1773,7 @@ fn waits(t: &mut Text) {
             t.v(format_args!("bitcast.f64 {x}"))
         };
         let y = if t.r.chance(60) { t.v(format_args!("fsqrt {x}")) } else { t.v(format_args!("fdiv {x}, {x}")) };
-        t.v(format_args!("bitcast.i64 {y}"))
+        t.v(format_args!("fptosi.i64 {y}"))
     };
     let start = t.v("load.i64 v0 + 8 align 8");
     let mut sum = slow(t, &start);
@@ -2582,7 +2583,7 @@ fn borrows(t: &mut Text) {
     t.end(&all);
 }
 
-fn chosen(t: &mut Text) {
+fn may_fail(t: &mut Text) {
     let how = t.callee();
     t.func("w", &[("ptr", String::new()), ("i64", String::new())], "i64 fails i64", how, "");
     let k = t.r.below(4) * 8;
@@ -2600,6 +2601,10 @@ fn chosen(t: &mut Text) {
     t.line("fail v1");
     t.open(&good);
     t.end("v1");
+}
+
+fn chosen(t: &mut Text) {
+    may_fail(t);
     let how = t.callee();
     t.func("f", &[("ptr", String::new()), ("ptr", String::new()), ("i64", String::new())], "i64", how, "");
     let ty = t.r.pick(&["i64", "i64", "i32"]);
@@ -2779,6 +2784,101 @@ fn strides(t: &mut Text) {
         let q = t.v(format_args!("addr v0 + {at}"));
         let k = t.i64(k);
         let r = t.v(format_args!("call @f({q}, {k})"));
+        let three = t.i64(3);
+        all = t.v(format_args!("mul {all}, {three}"));
+        all = t.add(&all, &r);
+    }
+    t.end(&all);
+}
+
+fn alike(t: &mut Text) {
+    may_fail(t);
+    let how = t.callee();
+    let given = if t.r.chance(50) { " deref 32" } else { "" };
+    t.func("f", &[("ptr", given.into()), ("ptr", given.into()), ("ptr", String::new()), ("i64", String::new())], "i64", how, "");
+    if t.r.chance(40) {
+        let one = t.i64(1);
+        t.line(format_args!("valid v0, {one} * 32"));
+        t.line(format_args!("valid v1, {one} * 32"));
+    }
+    let mut fields = vec![];
+    let mut at = t.r.below(2) * 8;
+    while at < 32 && fields.len() < 8 {
+        let ty = t.r.pick(&["i8", "i16", "i32", "i32", "i64"]);
+        at = at.next_multiple_of(bytes(ty));
+        if at + bytes(ty) > 32 {
+            break;
+        }
+        fields.push((ty, at));
+        at += bytes(ty);
+    }
+    if t.r.chance(30) {
+        let (a, b) = (t.r.below(fields.len()), t.r.below(fields.len()));
+        fields.swap(a, b);
+    }
+    let read = |t: &mut Text, (ty, at): (&str, usize)| ["v0", "v1"].map(|p| t.v(format_args!("load.{ty} {p} + {at} align {}", bytes(ty))));
+    let mut early: Vec<Option<[String; 2]>> = vec![];
+    for field in &fields {
+        early.push(if t.r.chance(50) { Some(read(t, *field)) } else { None });
+    }
+    let [no] = t.labels();
+    let quiet = t.r.chance(30);
+    for (k, field) in fields.iter().enumerate() {
+        let [then] = t.labels();
+        match t.r.below(if quiet { 1 } else { 12 }) {
+            0..=6 => {}
+            7 => t.line(format_args!("store v3, v2 + {} align 1", k * 4)),
+            8 => {
+                t.line(format_args!("jump {then}"));
+                t.open(&then);
+            }
+            _ => {
+                let [got, bad] = t.names();
+                let [err] = t.labels();
+                t.line(format_args!("invoke @w(v2, v3) ok {then} err {err}"));
+                t.open_with(&err, &[(&bad, "i64")]);
+                t.line(format_args!("jump {no}"));
+                t.open_with(&then, &[(&got, "i64")]);
+            }
+        }
+        let [x, y] = match early[k].take() {
+            Some(sides) => sides,
+            None => read(t, *field),
+        };
+        let [next] = t.labels();
+        if t.r.chance(75) {
+            let same = t.v(format_args!("cmp.eq {x}, {y}"));
+            t.line(format_args!("br {same}, {next}, {no}"));
+        } else {
+            let apart = t.v(format_args!("cmp.ne {x}, {y}"));
+            t.line(format_args!("br {apart}, {no}, {next}"));
+        }
+        t.open(&next);
+    }
+    let one = t.i64(1);
+    t.line(format_args!("ret {one}"));
+    t.open(&no);
+    let two = t.i64(2);
+    t.end(&two);
+    t.main("");
+    let mut all = t.i64(0);
+    let size = t.i64(32);
+    for _ in 0..t.r.range(2, 6) {
+        let [p, q] = [0, 1].map(|k| {
+            let at = t.r.below(4) * 32 + k * 128;
+            t.v(format_args!("addr v0 + {at}"))
+        });
+        t.line(format_args!("memcopy {q}, {p}, {size} align 8"));
+        if t.r.chance(60) {
+            let (side, at) = (t.r.pick(&[&p, &q]).clone(), t.r.below(32));
+            let odd = t.int("i8", 77);
+            t.line(format_args!("store {odd}, {side} + {at} align 1"));
+        }
+        let (by, at) = (t.r.below(4) * 8, t.r.below(64) * 8);
+        let to = t.r.pick(&[&p, &q]).clone();
+        let to = t.v(format_args!("addr {to} + {by}"));
+        let k = t.v(format_args!("load.i64 v0 + {at} align 8"));
+        let r = t.v(format_args!("call @f({p}, {q}, {to}, {k})"));
         let three = t.i64(3);
         all = t.v(format_args!("mul {all}, {three}"));
         all = t.add(&all, &r);
