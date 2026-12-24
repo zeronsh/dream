@@ -38,11 +38,6 @@ fn moving_shapes_follow_the_mouse() {
 }
 
 #[test]
-fn tasks_a_table_and_a_form_follow_what_is_typed() {
-    looks_as_before("views", "views/main.dream");
-}
-
-#[test]
 fn the_gpu_moves_and_draws_many_stars() {
     looks_as_before("stars", "stars.dream");
 }

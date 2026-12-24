@@ -1,15 +1,6 @@
 wasi examples/actors/main.dream: tasks that move between cores
 wasi examples/web/stars.dream: a graphics card
 wasi packages/actor/src/actor/mail.dream: tasks that move between cores
-wasi packages/signals/src/behaviour.dream: a program for WebAssembly has one thread: use tasks
-wasi packages/signals/src/choice.dream: a program for WebAssembly has one thread: use tasks
-wasi packages/signals/src/edits.dream: a program for WebAssembly has one thread: use tasks
-wasi packages/signals/src/ends.dream: a program for WebAssembly has one thread: use tasks
-wasi packages/signals/src/forest.dream: a program for WebAssembly has one thread: use tasks
-wasi packages/signals/src/model.dream: a program for WebAssembly has one thread: use tasks
-wasi packages/signals/src/rows.dream: a program for WebAssembly has one thread: use tasks
-wasi packages/signals/src/signals.dream: a program for WebAssembly has one thread: use tasks
-wasi packages/signals/src/signals/post.dream: a program for WebAssembly has one thread: use tasks
 wasi packages/systemlog/src/systemlog.dream: it asks the system for something WebAssembly has no way to do
 wasi packages/terminal/src/terminal.dream: it asks the system for something WebAssembly has no way to do
 wasi packages/tls/src/tls.dream: it asks the system for something WebAssembly has no way to do
@@ -54,15 +45,6 @@ wasi tests/std/system_files.dream: it asks the system for something WebAssembly 
 wasi tests/std/threads_and_locks.dream: a program for WebAssembly has one thread: use tasks
 web examples/actors/main.dream: tasks that move between cores
 web packages/actor/src/actor/mail.dream: tasks that move between cores
-web packages/signals/src/behaviour.dream: a program for WebAssembly has one thread: use tasks
-web packages/signals/src/choice.dream: a program for WebAssembly has one thread: use tasks
-web packages/signals/src/edits.dream: a program for WebAssembly has one thread: use tasks
-web packages/signals/src/ends.dream: a program for WebAssembly has one thread: use tasks
-web packages/signals/src/forest.dream: a program for WebAssembly has one thread: use tasks
-web packages/signals/src/model.dream: a program for WebAssembly has one thread: use tasks
-web packages/signals/src/rows.dream: a program for WebAssembly has one thread: use tasks
-web packages/signals/src/signals.dream: a program for WebAssembly has one thread: use tasks
-web packages/signals/src/signals/post.dream: a program for WebAssembly has one thread: use tasks
 web packages/systemlog/src/systemlog.dream: it asks the system for something WebAssembly has no way to do
 web packages/terminal/src/terminal.dream: it asks the system for something WebAssembly has no way to do
 web packages/tls/src/tls.dream: it asks the system for something WebAssembly has no way to do
