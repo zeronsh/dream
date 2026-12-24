@@ -1,0 +1,291 @@
+use std.time.Duration
+
+const OBJECTS: usize = 100000
+const WORLD: f32 = 400.0
+const FAR: f32 = 500.0
+const LAYERS: u32 = 8
+const TURN_COS: f32 = 0.99955003
+const TURN_SIN: f32 = 0.0299955
+
+struct Random { state: u64 }
+
+impl Random {
+    fn next(mut self) -> u32 {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 7
+        self.state ^= self.state << 17
+        (self.state >> 32) as u32
+    }
+    fn below(mut self, limit: u32) -> u32 { (self.next() as u64 *% limit as u64 >> 32) as u32 }
+    fn unit(mut self) -> f32 { (self.next() >> 8) as f32 * 0.000000059604645 }
+}
+
+struct Plane {
+    x: f32
+    y: f32
+    z: f32
+    away: f32
+}
+
+struct Camera {
+    x: f32
+    z: f32
+    ahead_x: f32
+    ahead_z: f32
+}
+
+struct Bounds {
+    x: Vec<f32>
+    y: Vec<f32>
+    z: Vec<f32>
+    radius: Vec<f32>
+    wide: Vec<f32>
+    high: Vec<f32>
+    deep: Vec<f32>
+}
+
+struct Look {
+    material: u16
+    mesh: u16
+}
+
+struct Matrix { cells: [f32; 12] }
+
+@derive(Eq)
+struct Item {
+    key: u64
+    object: u32
+}
+
+struct Batch {
+    material: u16
+    mesh: u16
+    first: u32
+    count: u32
+}
+
+fn frustum(camera: Camera) -> [Plane; 6] {
+    let (fx, fz) = (camera.ahead_x, camera.ahead_z)
+    let (rx, rz) = (-fz, fx)
+    let (cosine, sine) = (0.8, 0.6)
+    let through = |x: f32, y: f32, z: f32, push: f32| Plane {
+        x,
+        y,
+        z,
+        away: push - (x * camera.x + z * camera.z),
+    }
+    [
+        through(fx, 0.0, fz, -0.5),
+        through(-fx, 0.0, -fz, FAR),
+        through(fx * sine + rx * cosine, 0.0, fz * sine + rz * cosine, 0.0),
+        through(fx * sine - rx * cosine, 0.0, fz * sine - rz * cosine, 0.0),
+        through(fx * sine, cosine, fz * sine, 0.0),
+        through(fx * sine, -cosine, fz * sine, 0.0),
+    ]
+}
+
+fn cull_spheres(bounds: Bounds, planes: [Plane; 6], mut inside: [u8]) {
+    let n = inside.len
+    let (x, y, z, radius) = (bounds.x[0..n], bounds.y[0..n], bounds.z[0..n], bounds.radius[0..n])
+    for i in 0..n {
+        var seen = true
+        for p in planes {
+            seen = seen & (p.x * x[i] + p.y * y[i] + p.z * z[i] + p.away > -radius[i])
+        }
+        inside[i] = seen as u8
+    }
+}
+
+fn gather(inside: [u8], mut visible: [u32]) -> usize {
+    let n = inside.len
+    let out = mut visible[0..n]
+    var count = 0
+    for i in 0..n {
+        out[count] = i as u32
+        count += inside[i] as usize
+    }
+    count
+}
+
+fn cull_boxes(bounds: Bounds, planes: [Plane; 6], mut visible: [u32]) -> usize {
+    var count = 0
+    for at in 0..visible.len {
+        let object = visible[at]
+        let i = object as usize
+        let (x, y, z) = (bounds.x[i], bounds.y[i], bounds.z[i])
+        let (wide, high, deep) = (bounds.wide[i], bounds.high[i], bounds.deep[i])
+        var seen = true
+        for p in planes {
+            let reach = p.x.abs() * wide + p.y.abs() * high + p.z.abs() * deep
+            seen = seen & (p.x * x + p.y * y + p.z * z + p.away > -reach)
+        }
+        visible[count] = object
+        count += seen as usize
+    }
+    count
+}
+
+fn make_keys(bounds: Bounds, looks: [Look], camera: Camera, visible: [u32], mut items: [Item]) {
+    let items = mut items[0..visible.len]
+    for (at, object) in visible.iter().enumerate() {
+        let i = object as usize
+        let ahead =
+            (bounds.x[i] - camera.x) * camera.ahead_x + (bounds.z[i] - camera.z) * camera.ahead_z
+        let near = if ahead > 0.0 { ahead } else { 0.0 }
+        let depth = (near * (16777215.0 / (FAR * 2.0))) as i32 as u32 as u64
+        let look = looks[i]
+        let layer = look.material as u32 % LAYERS
+        let state = (look.material as u64) << 12 | look.mesh as u64
+        let key = if layer == LAYERS - 1 {
+            1 << 63 | (0xff_ffff - depth) << 24 | state
+        } else {
+            (layer as u64) << 60 | state << 24 | depth
+        }
+        items[at] = Item { key, object }
+    }
+}
+
+fn radix_sort(mut items: [Item], mut spare: [Item], mut counts: [[u32; 256]; 8]) -> bool {
+    let n = items.len
+    let spare = mut spare[0..n]
+    counts = [[0; 256]; 8]
+    for item in items {
+        for digit in 0..8usize { counts[digit][(item.key >> digit as u32 * 8 & 255) as usize] += 1 }
+    }
+    var swapped = false
+    for digit in 0..8usize {
+        let shift = digit as u32 * 8
+        let count = mut counts[digit]
+        if n == 0 || count[(items[0].key >> shift & 255) as usize] as usize == n { continue }
+        var sum = 0u32
+        for mut c in mut count {
+            let here = c
+            c = sum
+            sum +%= here
+        }
+        if swapped {
+            scatter(spare, mut items, shift, mut count)
+        } else {
+            scatter(items, mut spare, shift, mut count)
+        }
+        swapped = !swapped
+    }
+    swapped
+}
+
+fn scatter(from: [Item], mut to: [Item], shift: u32, mut places: [u32; 256]) {
+    for item in from {
+        let place = mut places[(item.key >> shift & 255) as usize]
+        to[place as usize] = item
+        place +%= 1
+    }
+}
+
+fn merge(
+    items: [Item],
+    looks: [Look],
+    world: [Matrix],
+    mut instances: [Matrix],
+    mut batches: Vec<Batch>
+)
+    needs Alloc
+{
+    batches.clear()
+    let instances = mut instances[0..items.len]
+    var last = Batch { material: 0, mesh: 0, first: 0, count: 0 }
+    for (at, item) in items.iter().enumerate() {
+        let i = item.object as usize
+        let look = looks[i]
+        if last.count == 0 || look.material != last.material || look.mesh != last.mesh {
+            if last.count > 0 { batches.push(last) }
+            last = Batch { material: look.material, mesh: look.mesh, first: at as u32, count: 0 }
+        }
+        last.count += 1
+        instances[at] = world[i]
+    }
+    if last.count > 0 { batches.push(last) }
+}
+
+fn turned(c: Camera) -> Camera {
+    let x = c.ahead_x * TURN_COS - c.ahead_z * TURN_SIN
+    let z = c.ahead_x * TURN_SIN + c.ahead_z * TURN_COS
+    let long = (x * x + z * z).sqrt()
+    Camera { x: c.x + x * 0.2, z: c.z + z * 0.2, ahead_x: x / long, ahead_z: z / long }
+}
+
+fn main(args: [str])
+    needs Alloc, Clock, Err, Out
+{
+    let frames = if args.at(1) is Some(a) { a.to_u32() else { 1 } } else { 40 }
+    let timed = args.len > 2
+    var random = Random { state: 88172645463325252 }
+    var b = Bounds { x: [], y: [], z: [], radius: [], wide: [], high: [], deep: [] }
+    var looks: Vec<Look> = []
+    var world: Vec<Matrix> = []
+    for _ in 0..OBJECTS {
+        let (x, z) = ((random.unit() * 2.0 - 1.0) * WORLD, (random.unit() * 2.0 - 1.0) * WORLD)
+        let y = (random.unit() * 2.0 - 1.0) * 40.0
+        let wide = 0.2 + random.unit() * 3.0
+        let high = 0.2 + random.unit() * 3.0
+        let deep = 0.2 + random.unit() * 3.0
+        b.x.push(x)
+        b.y.push(y)
+        b.z.push(z)
+        b.radius.push((wide * wide + high * high + deep * deep).sqrt())
+        b.wide.push(wide)
+        b.high.push(high)
+        b.deep.push(deep)
+        let material = random.below(48)
+        looks.push(Look {
+            material: material as u16,
+            mesh: (material * 4 + random.below(4)) as u16
+        })
+        world.push(Matrix { cells: [wide, 0.0, 0.0, x, 0.0, high, 0.0, y, 0.0, 0.0, deep, z] })
+    }
+    var camera = Camera { x: 0.0, z: 0.0, ahead_x: 0.6, ahead_z: 0.8 }
+    var inside: Vec<u8> = [0; OBJECTS]
+    var visible: Vec<u32> = [0; OBJECTS]
+    var items: Vec<Item> = [Item { key: 0, object: 0 }; OBJECTS]
+    var spare: Vec<Item> = [Item { key: 0, object: 0 }; OBJECTS]
+    var instances: Vec<Matrix> = [Matrix { cells: [0.0; 12] }; OBJECTS]
+    var batches: Vec<Batch> = Vec.with_capacity(OBJECTS)
+    var counts: [[u32; 256]; 8] = [[0; 256]; 8]
+    var (drawn, near, calls, sum) = (0u64, 0u64, 0u64, 0u64)
+    var (total, worst) = (Duration.ZERO, Duration.ZERO)
+    for frame in 0..frames {
+        let start = Clock.now()
+        camera = turned(camera)
+        let planes = frustum(camera)
+        cull_spheres(b, planes, mut inside)
+        let candidates = gather(inside, mut visible)
+        let count = cull_boxes(b, planes, mut visible[0..candidates])
+        make_keys(b, looks, camera, visible[0..count], mut items)
+        let swapped = radix_sort(mut items[0..count], mut spare, mut counts)
+        let sorted = if swapped { spare[0..count] } else { items[0..count] }
+        merge(sorted, looks, world, mut instances, mut batches)
+        near += candidates as u64
+        drawn += count as u64
+        calls += batches.len as u64
+        let spent = Clock.now() - start
+        if frame > 0 || frames == 1 {
+            total += spent
+            worst = max(worst, spent)
+        }
+        if count > 0 {
+            sum = (sum *% 31 +% sorted[count / 2].key) *% 31 +% sorted[count - 1].object as u64
+            sum = sum *% 31 +% instances[count / 3].cells[3].to_bits() as u64
+        }
+    }
+    var batched = 0u64
+    for c in batches {
+        batched =
+            ((batched *% 31 +% c.material as u64) *% 31 +% c.mesh as u64) *% 31 +% c.first as u64
+        batched = batched *% 31 +% c.count as u64
+    }
+    Out.println("near {near} drawn {drawn} calls {calls}")
+    Out.println("{sum:016x} {batched:016x}")
+    if timed {
+        let counted = max(frames, 2) as i64 - 1
+        Err.println("frames {frames} mean {total.as_nanos() / counted} worst {worst.as_nanos()}")
+    }
+}

@@ -1,0 +1,222 @@
+use std.time.Duration
+
+const ROOM: usize = 262144
+const EMITTERS: usize = 16
+const RATE: usize = 208
+const START: usize = 200000
+const STEP: f32 = 0.0166666675
+const GRAVITY: f32 = -9.8
+const DRAG: f32 = 0.6
+const PULL: f32 = 60.0
+
+struct Random { state: u32 }
+
+impl Random {
+    fn unit(mut self) -> f32 {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 17
+        self.state ^= self.state << 5
+        (self.state >> 8) as f32 * 0.000000059604645
+    }
+    fn around(mut self, width: f32) -> f32 { (self.unit() * 2.0 - 1.0) * width }
+}
+
+struct Emitter {
+    x: f32
+    y: f32
+    z: f32
+    spread: f32
+    lift: f32
+    random: Random
+}
+
+struct Particles {
+    count: usize
+    x: Vec<f32>
+    y: Vec<f32>
+    z: Vec<f32>
+    vx: Vec<f32>
+    vy: Vec<f32>
+    vz: Vec<f32>
+    age: Vec<f32>
+    rate: Vec<f32>
+}
+
+@ordered
+struct Instance {
+    x: f32
+    y: f32
+    z: f32
+    size: f32
+    color: u32
+}
+
+struct Attractor {
+    x: f32
+    y: f32
+    z: f32
+    pull: f32
+}
+
+fn emit(mut p: Particles, mut from: Emitter, wanted: usize) {
+    let start = p.count
+    let end = min(start + wanted, ROOM)
+    let (x, y, z) = (mut p.x[start..end], mut p.y[start..end], mut p.z[start..end])
+    let (vx, vy, vz) = (mut p.vx[start..end], mut p.vy[start..end], mut p.vz[start..end])
+    let (age, rate) = (mut p.age[start..end], mut p.rate[start..end])
+    for i in 0..end - start {
+        x[i] = from.x + from.random.around(0.5)
+        y[i] = from.y
+        z[i] = from.z + from.random.around(0.5)
+        vx[i] = from.random.around(from.spread)
+        vy[i] = from.lift * (0.75 + from.random.unit() * 0.5)
+        vz[i] = from.random.around(from.spread)
+        age[i] = 0.0
+        rate[i] = 0.5 + from.random.unit() * 1.0
+    }
+    p.count = end
+}
+
+fn push(mut p: Particles, to: Attractor) {
+    let n = p.count
+    let (x, y, z) = (p.x[0..n], p.y[0..n], p.z[0..n])
+    let (vx, vy, vz) = (mut p.vx[0..n], mut p.vy[0..n], mut p.vz[0..n])
+    let keep = 1.0 - DRAG * STEP
+    for i in 0..n {
+        let (dx, dy, dz) = (to.x - x[i], to.y - y[i], to.z - z[i])
+        let square = dx * dx + dy * dy + dz * dz + 4.0
+        let force = to.pull / (square * square.sqrt()) * STEP
+        vx[i] = (vx[i] + dx * force) * keep
+        vy[i] = (vy[i] + dy * force + GRAVITY * STEP) * keep
+        vz[i] = (vz[i] + dz * force) * keep
+    }
+}
+
+fn travel(mut p: Particles) {
+    let n = p.count
+    let (x, y, z) = (mut p.x[0..n], mut p.y[0..n], mut p.z[0..n])
+    let (vx, vy, vz) = (p.vx[0..n], mut p.vy[0..n], p.vz[0..n])
+    let (age, rate) = (mut p.age[0..n], p.rate[0..n])
+    for i in 0..n {
+        x[i] += vx[i] * STEP
+        let next = y[i] + vy[i] * STEP
+        vy[i] = if next < 0.0 { vy[i] * -0.5 } else { vy[i] }
+        y[i] = if next < 0.0 { 0.0 } else { next }
+        z[i] += vz[i] * STEP
+        age[i] += rate[i] * STEP
+    }
+}
+
+fn compact(mut p: Particles) {
+    let n = p.count
+    let (x, y, z) = (mut p.x[0..n], mut p.y[0..n], mut p.z[0..n])
+    let (vx, vy, vz) = (mut p.vx[0..n], mut p.vy[0..n], mut p.vz[0..n])
+    let (age, rate) = (mut p.age[0..n], mut p.rate[0..n])
+    var kept = 0
+    for i in 0..n {
+        x[kept] = x[i]
+        y[kept] = y[i]
+        z[kept] = z[i]
+        vx[kept] = vx[i]
+        vy[kept] = vy[i]
+        vz[kept] = vz[i]
+        rate[kept] = rate[i]
+        let alive = age[i] < 1.0
+        age[kept] = age[i]
+        kept += alive as usize
+    }
+    p.count = kept
+}
+
+fn draw(p: Particles, mut out: [Instance]) {
+    let n = p.count
+    let (x, y, z, age) = (p.x[0..n], p.y[0..n], p.z[0..n], p.age[0..n])
+    let out = mut out[0..n]
+    for i in 0..n {
+        let t = age[i]
+        let left = 1.0 - t
+        let red = 255.0 * left + 60.0 * t
+        let green = 220.0 * left * left + 40.0 * t
+        let blue = 120.0 * left * left * left + 90.0 * t
+        let alpha = 255.0 * left
+        let color = red as i32 | green as i32 << 8 | blue as i32 << 16 | alpha as i32 << 24
+        out[i] = Instance { x: x[i], y: y[i], z: z[i], size: 0.1 + t * 0.4, color: color as u32 }
+    }
+}
+
+fn floats() -> Vec<f32>
+    needs Alloc
+{
+    [0.0; ROOM]
+}
+
+fn mix(sum: u64, values: [f32]) -> u64 {
+    var sum = sum
+    for v in values { sum = sum *% 31 +% v.to_bits() as u64 }
+    sum
+}
+
+fn main(args: [str])
+    needs Alloc, Clock, Err, Out
+{
+    let frames = if args.at(1) is Some(a) { a.to_u32() else { 1 } } else { 30 }
+    let timed = args.len > 2
+    var p = Particles {
+        count: 0,
+        x: floats(),
+        y: floats(),
+        z: floats(),
+        vx: floats(),
+        vy: floats(),
+        vz: floats(),
+        age: floats(),
+        rate: floats(),
+    }
+    var emitters: Vec<Emitter> = (0..EMITTERS)
+        .map(
+            |i| Emitter {
+                x: (i % 4) as f32 * 10.0 - 15.0,
+                y: 1.0,
+                z: (i / 4) as f32 * 10.0 - 15.0,
+                spread: 2.0 + (i % 3) as f32,
+                lift: 8.0 + (i % 5) as f32 * 2.0,
+                random: Random { state: 2463534242u32 +% i as u32 *% 2654435769 },
+            }
+        )
+        .collect()
+    var instances: Vec<Instance> = [Instance { x: 0.0, y: 0.0, z: 0.0, size: 0.0, color: 0 }; ROOM]
+    for mut e in mut emitters { emit(mut p, mut e, START / EMITTERS) }
+    var spread = Random { state: 88172645 }
+    for i in 0..p.count { p.age[i] = spread.unit() }
+    var drawn = 0u64
+    var (total, worst) = (Duration.ZERO, Duration.ZERO)
+    for frame in 0..frames {
+        let start = Clock.now()
+        for mut e in mut emitters { emit(mut p, mut e, RATE) }
+        push(mut p, Attractor { x: (frame % 40) as f32 - 20.0, y: 12.0, z: 5.0, pull: PULL })
+        travel(mut p)
+        compact(mut p)
+        draw(p, mut instances)
+        drawn += p.count as u64
+        let spent = Clock.now() - start
+        if frame > 0 || frames == 1 {
+            total += spent
+            worst = max(worst, spent)
+        }
+    }
+    let n = p.count
+    var sum = mix(mix(mix(0, p.x[0..n]), p.y[0..n]), p.z[0..n])
+    sum = mix(mix(mix(sum, p.vx[0..n]), p.vy[0..n]), p.vz[0..n])
+    sum = mix(mix(sum, p.age[0..n]), p.rate[0..n])
+    var seen = 0u64
+    for i in instances[0..n] {
+        seen = ((seen *% 31 +% i.x.to_bits() as u64) *% 31 +% i.size.to_bits() as u64) *% 31 +%
+            i.color as u64
+    }
+    Out.println("alive {n} drawn {drawn}")
+    Out.println("{sum:016x} {seen:016x}")
+    if timed {
+        let counted = max(frames, 2) as i64 - 1
+        Err.println("frames {frames} mean {total.as_nanos() / counted} worst {worst.as_nanos()}")
+    }
+}

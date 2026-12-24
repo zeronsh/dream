@@ -1,0 +1,423 @@
+use std.time.Duration
+
+const UNITS: usize = 60000
+const TURRETS: usize = 10000
+const SHOTS: usize = 60000
+const SLOTS: usize = UNITS + TURRETS + SHOTS
+const WORLD: f32 = 1000.0
+const STEP: f32 = 0.0166666675
+const PULL: f32 = 0.5
+const DRAG: f32 = 0.995
+const FULL: f32 = 100.0
+const HEALING: f32 = 0.05
+const DAMAGE: f32 = 40.0
+const SPEED: f32 = 240.0
+const LIFE: f32 = 0.5
+
+@derive(Eq)
+struct Handle {
+    slot: u32
+    generation: u32
+}
+
+struct Place {
+    generation: u32
+    at: u32
+}
+
+const UNIT: u32 = 0
+const TURRET: u32 = 1
+const SHOT: u32 = 2
+
+struct Random { state: u64 }
+
+impl Random {
+    fn next(mut self) -> u32 {
+        self.state ^= self.state << 13
+        self.state ^= self.state >> 7
+        self.state ^= self.state << 17
+        (self.state >> 32) as u32
+    }
+    fn below(mut self, limit: usize) -> usize {
+        (self.next() as u64 *% limit as u64 >> 32) as usize
+    }
+    fn unit(mut self) -> f32 { (self.next() >> 8) as f32 * 0.000000059604645 }
+}
+
+struct Registry {
+    places: Vec<Place>
+    free: Vec<u32>
+}
+
+impl Registry {
+    fn create(mut self, kind: u32, row: usize) -> Handle {
+        let slot = self.free.pop() else { panic("no slot is left") }
+        let place = mut self.places[slot as usize]
+        place.at = (row as u32) << 2 | kind
+        Handle { slot, generation: place.generation }
+    }
+    fn destroy(mut self, handle: Handle)
+        needs Alloc
+    {
+        self.places[handle.slot as usize].generation +%= 1
+        self.free.push(handle.slot)
+    }
+    fn move_to(mut self, handle: Handle, kind: u32, row: usize) {
+        self.places[handle.slot as usize].at = (row as u32) << 2 | kind
+    }
+    fn find(self, handle: Handle) -> u32? {
+        let place = self.places[handle.slot as usize]
+        if place.generation == handle.generation { Some(place.at) } else { None }
+    }
+}
+
+struct Units {
+    x: Vec<f32>
+    y: Vec<f32>
+    vx: Vec<f32>
+    vy: Vec<f32>
+    health: Vec<f32>
+    timer: Vec<f32>
+    target: Vec<Handle>
+    me: Vec<Handle>
+}
+
+struct Turrets {
+    x: Vec<f32>
+    y: Vec<f32>
+    health: Vec<f32>
+    timer: Vec<f32>
+    target: Vec<Handle>
+    me: Vec<Handle>
+}
+
+struct Shots {
+    x: Vec<f32>
+    y: Vec<f32>
+    vx: Vec<f32>
+    vy: Vec<f32>
+    life: Vec<f32>
+    target: Vec<Handle>
+    me: Vec<Handle>
+}
+
+struct World {
+    registry: Registry
+    units: Units
+    turrets: Turrets
+    shots: Shots
+    random: Random
+    dead: Vec<Handle>
+    spawned: u64
+    removed: u64
+    hits: u64
+}
+
+fn new_world() -> World
+    needs Alloc
+{
+    World {
+        registry: Registry {
+            places: [Place { generation: 0, at: 0 }; SLOTS],
+            free: (0..SLOTS).map(|i| (SLOTS - 1 - i) as u32).collect(),
+        },
+        units: Units {
+            x: Vec.with_capacity(UNITS),
+            y: Vec.with_capacity(UNITS),
+            vx: Vec.with_capacity(UNITS),
+            vy: Vec.with_capacity(UNITS),
+            health: Vec.with_capacity(UNITS),
+            timer: Vec.with_capacity(UNITS),
+            target: Vec.with_capacity(UNITS),
+            me: Vec.with_capacity(UNITS),
+        },
+        turrets: Turrets {
+            x: Vec.with_capacity(TURRETS),
+            y: Vec.with_capacity(TURRETS),
+            health: Vec.with_capacity(TURRETS),
+            timer: Vec.with_capacity(TURRETS),
+            target: Vec.with_capacity(TURRETS),
+            me: Vec.with_capacity(TURRETS),
+        },
+        shots: Shots {
+            x: Vec.with_capacity(SHOTS),
+            y: Vec.with_capacity(SHOTS),
+            vx: Vec.with_capacity(SHOTS),
+            vy: Vec.with_capacity(SHOTS),
+            life: Vec.with_capacity(SHOTS),
+            target: Vec.with_capacity(SHOTS),
+            me: Vec.with_capacity(SHOTS),
+        },
+        random: Random { state: 88172645463325252 },
+        dead: Vec.with_capacity(SHOTS),
+        spawned: 0,
+        removed: 0,
+        hits: 0,
+    }
+}
+
+impl World {
+    fn add_unit(mut self)
+        needs Alloc
+    {
+        let me = self.registry.create(UNIT, self.units.me.len)
+        self.units.x.push(self.random.unit() * WORLD)
+        self.units.y.push(self.random.unit() * WORLD)
+        self.units.vx.push(self.random.unit() * 40.0 - 20.0)
+        self.units.vy.push(self.random.unit() * 40.0 - 20.0)
+        self.units.health.push(FULL)
+        self.units.timer.push(self.random.unit())
+        self.units.target.push(Handle { slot: me.slot, generation: me.generation -% 1 })
+        self.units.me.push(me)
+        self.spawned += 1
+    }
+    fn add_turret(mut self)
+        needs Alloc
+    {
+        let me = self.registry.create(TURRET, self.turrets.me.len)
+        self.turrets.x.push(self.random.unit() * WORLD)
+        self.turrets.y.push(self.random.unit() * WORLD)
+        self.turrets.health.push(FULL)
+        self.turrets.timer.push(self.random.unit())
+        self.turrets.target.push(Handle { slot: me.slot, generation: me.generation -% 1 })
+        self.turrets.me.push(me)
+        self.spawned += 1
+    }
+    fn add_shot(mut self, x: f32, y: f32, target: Handle)
+        needs Alloc
+    {
+        if self.shots.me.len == SHOTS { return }
+        let me = self.registry.create(SHOT, self.shots.me.len)
+        self.shots.x.push(x)
+        self.shots.y.push(y)
+        self.shots.vx.push(0.0)
+        self.shots.vy.push(0.0)
+        self.shots.life.push(LIFE)
+        self.shots.target.push(target)
+        self.shots.me.push(me)
+        self.spawned += 1
+    }
+    fn position(self, handle: Handle) -> (f32, f32)? {
+        let at = self.registry.find(handle)?
+        let row = (at >> 2) as usize
+        if at & 3 == UNIT {
+            Some((self.units.x[row], self.units.y[row]))
+        } else {
+            Some((self.turrets.x[row], self.turrets.y[row]))
+        }
+    }
+    fn any_target(mut self) -> Handle {
+        let units = self.units.me.len
+        let pick = self.random.below(units + self.turrets.me.len)
+        if pick < units { self.units.me[pick] } else { self.turrets.me[pick - units] }
+    }
+    fn steer(mut self) {
+        for i in 0..self.units.me.len {
+            if self.position(self.units.target[i]) is Some((x, y)) {
+                let dx = x - self.units.x[i]
+                let dy = y - self.units.y[i]
+                let pull = PULL / (dx * dx + dy * dy + 1.0).sqrt()
+                self.units.vx[i] = (self.units.vx[i] + dx * pull) * DRAG
+                self.units.vy[i] = (self.units.vy[i] + dy * pull) * DRAG
+            } else {
+                self.units.target[i] = self.any_target()
+            }
+        }
+    }
+    fn units_fire(mut self)
+        needs Alloc
+    {
+        for i in 0..self.units.me.len {
+            self.units.timer[i] -= STEP
+            if self.units.timer[i] <= 0.0 {
+                self.units.timer[i] += 0.5 + self.random.unit()
+                self.add_shot(self.units.x[i], self.units.y[i], self.units.target[i])
+            }
+        }
+    }
+    fn turrets_fire(mut self)
+        needs Alloc
+    {
+        for i in 0..self.turrets.me.len {
+            self.turrets.timer[i] -= STEP
+            if self.turrets.timer[i] <= 0.0 {
+                self.turrets.timer[i] += 1.0 + self.random.unit()
+                self.turrets.target[i] = self.any_target()
+                self.add_shot(self.turrets.x[i], self.turrets.y[i], self.turrets.target[i])
+            }
+        }
+    }
+    fn guide(mut self)
+        needs Alloc
+    {
+        for i in 0..self.shots.me.len {
+            let target = self.shots.target[i]
+            if self.position(target) is Some((x, y)) {
+                let dx = x - self.shots.x[i]
+                let dy = y - self.shots.y[i]
+                let square = dx * dx + dy * dy
+                let speed = SPEED / (square + 0.01).sqrt()
+                self.shots.vx[i] = dx * speed
+                self.shots.vy[i] = dy * speed
+                if square < 25.0 {
+                    self.shots.life[i] = 0.0
+                    self.hits += 1
+                    self.hurt(target)
+                }
+            }
+        }
+    }
+    fn hurt(mut self, target: Handle)
+        needs Alloc
+    {
+        let at = self.registry.find(target) else { return }
+        let row = (at >> 2) as usize
+        let killed = if at & 3 == UNIT {
+            wound(mut self.units.health[row])
+        } else {
+            wound(mut self.turrets.health[row])
+        }
+        if killed { self.dead.push(target) }
+    }
+    fn end_shots(mut self)
+        needs Alloc
+    {
+        var i = 0
+        while i < self.shots.me.len {
+            if self.shots.life[i] > 0.0 {
+                i += 1
+                continue
+            }
+            self.shots.x.swap_remove(i)
+            self.shots.y.swap_remove(i)
+            self.shots.vx.swap_remove(i)
+            self.shots.vy.swap_remove(i)
+            self.shots.life.swap_remove(i)
+            self.shots.target.swap_remove(i)
+            let me = self.shots.me.swap_remove(i)
+            if i < self.shots.me.len { self.registry.move_to(self.shots.me[i], SHOT, i) }
+            self.registry.destroy(me)
+            self.removed += 1
+        }
+    }
+    fn bury(mut self)
+        needs Alloc
+    {
+        while self.dead.pop() is Some(handle) {
+            let at = self.registry.find(handle) else { continue }
+            let row = (at >> 2) as usize
+            if at & 3 == UNIT {
+                self.units.x.swap_remove(row)
+                self.units.y.swap_remove(row)
+                self.units.vx.swap_remove(row)
+                self.units.vy.swap_remove(row)
+                self.units.health.swap_remove(row)
+                self.units.timer.swap_remove(row)
+                self.units.target.swap_remove(row)
+                self.units.me.swap_remove(row)
+                if row < self.units.me.len { self.registry.move_to(self.units.me[row], UNIT, row) }
+                self.registry.destroy(handle)
+                self.add_unit()
+            } else {
+                self.turrets.x.swap_remove(row)
+                self.turrets.y.swap_remove(row)
+                self.turrets.health.swap_remove(row)
+                self.turrets.timer.swap_remove(row)
+                self.turrets.target.swap_remove(row)
+                self.turrets.me.swap_remove(row)
+                if row < self.turrets.me.len {
+                    self.registry.move_to(self.turrets.me[row], TURRET, row)
+                }
+                self.registry.destroy(handle)
+                self.add_turret()
+            }
+            self.removed += 1
+        }
+    }
+    fn frame(mut self)
+        needs Alloc
+    {
+        self.steer()
+        travel(mut self.units.x, mut self.units.vx)
+        travel(mut self.units.y, mut self.units.vy)
+        heal(mut self.units.health)
+        heal(mut self.turrets.health)
+        self.units_fire()
+        self.turrets_fire()
+        self.guide()
+        advance(mut self.shots.x, self.shots.vx)
+        advance(mut self.shots.y, self.shots.vy)
+        for mut life in mut self.shots.life { life -= STEP }
+        self.end_shots()
+        self.bury()
+    }
+}
+
+fn travel(mut place: [f32], mut speed: [f32]) {
+    for i in 0..min(place.len, speed.len) {
+        let next = place[i] + speed[i] * STEP
+        let outside = next < 0.0 || next > WORLD
+        place[i] = if outside { place[i] } else { next }
+        speed[i] = if outside { -speed[i] } else { speed[i] }
+    }
+}
+
+fn wound(mut health: f32) -> bool {
+    let before = health
+    health -= DAMAGE
+    before > 0.0 && health <= 0.0
+}
+
+fn advance(mut place: [f32], speed: [f32]) {
+    for i in 0..min(place.len, speed.len) { place[i] += speed[i] * STEP }
+}
+
+fn heal(mut health: [f32]) {
+    for mut h in mut health { h = if h + HEALING < FULL { h + HEALING } else { FULL } }
+}
+
+fn mix(sum: u64, values: [f32]) -> u64 {
+    var sum = sum
+    for v in values { sum = sum *% 31 +% v.to_bits() as u64 }
+    sum
+}
+
+fn mix_handles(sum: u64, values: [Handle]) -> u64 {
+    var sum = sum
+    for v in values { sum = (sum *% 31 +% v.slot as u64) *% 31 +% v.generation as u64 }
+    sum
+}
+
+fn main(args: [str])
+    needs Alloc, Clock, Err, Out
+{
+    let frames = if args.at(1) is Some(a) { a.to_u32() else { 1 } } else { 60 }
+    let timed = args.len > 2
+    var world = new_world()
+    for _ in 0..UNITS { world.add_unit() }
+    for _ in 0..TURRETS { world.add_turret() }
+    var (total, worst) = (Duration.ZERO, Duration.ZERO)
+    for frame in 0..frames {
+        let start = Clock.now()
+        world.frame()
+        let spent = Clock.now() - start
+        if frame > 0 || frames == 1 {
+            total += spent
+            worst = max(worst, spent)
+        }
+    }
+    let units = world.units
+    let shots = world.shots
+    var sum = mix(mix(mix(0, units.x), units.y), units.vx)
+    sum = mix(mix(mix(sum, units.vy), units.health), units.timer)
+    sum = mix(mix(sum, world.turrets.health), world.turrets.timer)
+    sum = mix(mix(mix(sum, shots.x), shots.y), shots.life)
+    let handles = mix_handles(mix_handles(mix_handles(0, units.target), units.me), shots.me)
+    Out.println("alive {units.me.len} {world.turrets.me.len} {shots.me.len}")
+    Out.println("spawned {world.spawned} removed {world.removed} hits {world.hits}")
+    Out.println("{sum:016x} {handles:016x}")
+    if timed {
+        let counted = max(frames, 2) as i64 - 1
+        Err.println("frames {frames} mean {total.as_nanos() / counted} worst {worst.as_nanos()}")
+    }
+}
