@@ -456,15 +456,14 @@ impl Index {
         var tail = [b' '; 64]
         var (slashes, done) = (0u64, 0usize)
         if TREE == 1 && W == 64 { (slashes, done) = self.classify_turned(mut m, b[from..end]) }
-        slashes |= self.classify<W, L, TREE>(mut m, b[from + 64 * done..end], done)
         var blocks = full
         if full < min(self.most, BLOCKS) && b.len - end < 64 {
             tail[..b.len - end].copy_from(b[end..])
-            slashes |= self.classify<W, L, TREE>(mut m, tail, full)
             blocks += 1
             self.next = b.len
             self.ended = true
         }
+        slashes |= self.classify<W, L, TREE>(mut m, b[from..end], tail, done, blocks)
         self.blocks = blocks
         blocks = min(BLOCKS, (blocks + L - 1) & ~(L - 1))
         for k in self.blocks..blocks { clear(mut m, k) }
@@ -483,7 +482,7 @@ impl Index {
     ) -> bool
         requires W <= 64 && L >= 1 && L <= 8
     {
-        if slashes | self.escape | self.unicode != 0 && !self.escapes<W, L>(mut m, b, tail, full) {
+        if slashes | self.escape | self.unicode != 0 && !self.escapes<32, 4>(mut m, b, tail, full) {
             return false
         }
         if TREE == 1 {
@@ -495,7 +494,7 @@ impl Index {
         let (right, others) = self.order<W, L>(m, blocks)
         if !right { return false }
         let carried = (self.word | self.word_ended | self.pending != 0) as u64
-        if others | carried != 0 && !self.scalars<W, L>(m, b, tail, full, others | carried) {
+        if others | carried != 0 && !self.scalars<32, 4>(m, b, tail, full, others | carried) {
             return false
         }
         if !self.ended {
@@ -533,7 +532,9 @@ impl Index {
         mut self,
         mut m: Masks,
         b: [u8],
-        first: usize
+        tail: [u8; 64],
+        first: usize,
+        blocks: usize
     ) -> u64
         requires W <= 64 && L >= 1 && L <= 8
     {
@@ -542,8 +543,8 @@ impl Index {
         let blank: Simd<u8, W> = table(BLANK_BY_LOW)
         let (low, high): (Simd<u8, W>, Simd<u8, W>) = (table(KINDS_BY_LOW), table(KINDS_BY_HIGH))
         var any = 0u64
-        for k in first..min(BLOCKS, first + b.len / 64) {
-            let part = b[64 * (k - first)..][..64]
+        for k in first..min(BLOCKS, blocks) {
+            let part = if k < b.len / 64 { b[64 * k..][..64] } else { tail[..] }
             let (v, w) = pair<W>(part)
             let slashes = both(v.lanes_eq(slash), w.lanes_eq(slash))
             any |= slashes
