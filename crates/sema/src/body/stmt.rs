@@ -309,7 +309,8 @@ impl<'a> Fcx<'a> {
             ty = Ty::NEVER;
         }
         self.coverage.push(Coverage { kind: CoverKind::Arms(arms), span: self.span_of(v), ty: t });
-        self.push(ExprKind::Match { scrut: v, mode, arms }, ty, span)
+        let steps = mode == Mode::Read && self.is_place(v) && self.body.arms[arms].iter().any(|a| self.body.steps(a.pat));
+        self.push(ExprKind::Match { scrut: v, mode: if steps { Mode::Mut } else { mode }, arms }, ty, span)
     }
     pub fn arms(&mut self, arms: List<ast::Arm>, t: Ty, by: pat::By, want: Ty, first: Option<ExprId>, lends: bool) -> (List<Arm>, Ty) {
         let mut j = Join::new(self, want, lends);
@@ -470,8 +471,8 @@ impl<'a> Fcx<'a> {
                     let t = self.shallow_ty(measure);
                     let span = self.body.exprs[measure].span;
                     match self.s.infer.kind(t) {
-                        Some(Kind::Int | Kind::Any) => self.counted.push((t, span, MEASURE)),
-                        _ => self.counts(t, span, MEASURE),
+                        Some(_) => self.counted.push((t, span, MEASURE)),
+                        None => self.counts(t, span, MEASURE),
                     }
                     dec.push(measure);
                 }

@@ -3,7 +3,7 @@
 use board.Board
 use std.bare
 use std.bare.Lines
-use std.device.{Both, Reads, Registers, Row, Window, Word, Writes, settle}
+use device.{Both, Reads, Registers, Row, Window, Word, Writes, settle}
 use std.intrinsics.{cycle_count, privileged}
 use virtio.Net
 

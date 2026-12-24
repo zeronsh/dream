@@ -181,20 +181,26 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn for_generator(&mut self, c: Consumer, p: Place, l: Lay) {
         let Place::Known(k) = p else { return self.for_next(c, p, l, None) };
+        let cost = self.consumer_cost(c.body);
+        if !self.runs_in_place(k, cost) {
+            let p = self.settle(p, l);
+            return self.for_next(c, p, l, None);
+        }
+        let env = self.frames[self.fr].env;
+        self.run_generator(k, YieldTo::Body { frame: self.fr, env, id: c.id, pat: c.pat, body: c.body, cost });
+    }
+    fn runs_in_place(&mut self, k: u32, cost: u32) -> bool {
         let Known::Iter { def, args, .. } = self.known[k as usize] else { panic!("iterating over a closure") };
         let first = &self.frames[0];
         let holds_itself = matches!(first.yields, Some(YieldTo::State)) && (first.def, first.args) == (def, args);
-        let cost = self.consumer_cost(c.body);
         let copies = self.cx.face(def).yields.saturating_sub(1);
         let inside_itself = self.active.iter().filter(|d| **d == def).count();
         let boxed = inside_itself > 0 && self.cx.is_boxed(Ty::new(TyKind::Opaque(def, args)));
         if holds_itself || boxed || copies * cost > DUPLICATE || self.active.len() > 60 || inside_itself > 6 || inside_itself > 0 && self.unrolled > MAX_UNROLLED {
-            let p = self.settle(p, l);
-            return self.for_next(c, p, l, None);
+            return false;
         }
         self.unrolled += (inside_itself > 0) as u32;
-        let env = self.frames[self.fr].env;
-        self.run_generator(k, YieldTo::Body { frame: self.fr, env, id: c.id, pat: c.pat, body: c.body, cost });
+        true
     }
     fn consumer_cost(&self, body: ExprId) -> u32 {
         let outer = match self.frames[self.fr].yields {
@@ -368,19 +374,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let unit = self.lay(Ty::UNIT);
         let over = self.b.join(0);
         let mut closed = None;
-        if let Place::Known(k) = p {
+        let known = if let Place::Known(k) = p { Some(k) } else { None };
+        if let Some(k) = known
+            && self.runs_in_place(k, 0)
+        {
             self.scopes.push(Scope::Loop { frame: usize::MAX, id: LoopId(0), brk: Some(over), cont: None, dst: None, lay: unit });
             let scope = self.scopes.len() - 1;
             self.run_generator(k, YieldTo::Collect { items, stride, count, want: n, scope });
             self.scopes.pop();
         } else {
-            let p = match p {
+            let p = match self.settle(p, l) {
                 Place::Val(v) => self.new_vars(l, &v),
                 p => p,
             };
             if let Place::Mem(a) = p
                 && self.closes(l)
-                && self.is_only_run_here(p)
+                && (known.is_some() || self.is_only_run_here(p))
             {
                 closed = Some((l.ty, a));
             }

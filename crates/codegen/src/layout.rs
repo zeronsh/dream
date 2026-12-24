@@ -34,6 +34,7 @@ pub struct Node {
     pub leave: Option<u32>,
     pub term: Terminal,
     pub place: Place,
+    pub leads: bool,
     pub repeats: u32,
     pub frame: FrameState,
     pub freq: f32,
@@ -60,10 +61,11 @@ const REPEAT_FREQUENCY: f32 = 1.0;
 
 pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs) -> Layout {
     let nb = f.blocks.len();
-    let mut nodes: Vec<Node> = f.blocks.iter_enumerated().map(|(b, d)| Node { block: Some(b), enter: None, leave: None, term: Terminal::None, place: Place::Any, repeats: NONE, frame: FrameState::Built, freq: d.freq }).collect();
+    let mut nodes: Vec<Node> = f.blocks.iter_enumerated().map(|(b, d)| Node { block: Some(b), enter: None, leave: None, term: Terminal::None, place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Built, freq: d.freq }).collect();
     let mut target: Vec<u32> = f.succs.raw.iter().map(|s| s.block.0).collect();
     for (b, d) in f.blocks.iter_enumerated() {
         let single = d.succs.len() == 1;
+        let own = nodes.len();
         for s in d.succs.range() {
             if a.edge(s as u32).is_empty() {
                 continue;
@@ -74,8 +76,13 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
             } else if fl.preds(t).len() == 1 {
                 nodes[t.0 as usize].enter = Some(s as u32);
             } else {
-                target[s] = nodes.len() as u32;
-                nodes.push(Node { block: None, enter: None, leave: Some(s as u32), term: Terminal::Jump(t.0), place: Place::Any, repeats: NONE, frame: FrameState::Built, freq: d.freq * f.succs.raw[s].prob });
+                let freq = d.freq * f.succs.raw[s].prob;
+                let same = nodes[own..].iter().position(|n| n.term == Terminal::Jump(t.0) && a.edge(n.leave.unwrap()) == a.edge(s as u32));
+                target[s] = (own + same.unwrap_or(nodes.len() - own)) as u32;
+                match same {
+                    Some(k) => nodes[own + k].freq += freq,
+                    None => nodes.push(Node { block: None, enter: None, leave: Some(s as u32), term: Terminal::Jump(t.0), place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Built, freq }),
+                }
             }
         }
     }
@@ -142,7 +149,10 @@ pub fn layout<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, needs: &Needs
     }
     let reached = reachable(&nodes, f, &target);
     edges.retain(|e| reached[e.1 as usize]);
-    edges.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut enters = vec![0u32; nodes.len()];
+    edges.iter().for_each(|e| enters[e.2 as usize] += 1);
+    let shared = |n: u32| M::ONE_WAY_FIRST && enters[n as usize] > 1;
+    edges.sort_by(|a, b| b.0.total_cmp(&a.0).then(shared(a.2).cmp(&shared(b.2))));
     let order = place(&nodes, &edges, &reached);
     let mut out = Layout { nodes, order, target };
     mark_aligned(&mut out, &edges, fl);
@@ -231,7 +241,7 @@ fn place_frame<M: Machine>(f: &MFunc<M>, fl: &Flow, nodes: &mut Vec<Node>, targe
     }
     if mixed {
         let edge = nodes.len() as u32;
-        nodes.push(Node { block: None, enter: None, leave: None, term: Terminal::Jump(start), place: Place::Any, repeats: NONE, frame: FrameState::Starts, freq });
+        nodes.push(Node { block: None, enter: None, leave: None, term: Terminal::Jump(start), place: Place::Any, leads: false, repeats: NONE, frame: FrameState::Starts, freq });
         for i in (0..edge as usize).filter(|i| !framed[*i]) {
             redirect(f, nodes, target, i, |_, t| if t == start { edge } else { t });
         }
@@ -467,6 +477,8 @@ fn mark_aligned(l: &mut Layout, edges: &[(f32, u32, u32)], fl: &Flow) {
             taken[b as usize] += w;
         }
     }
+    let mut entered: Vec<bool> = vec![false; l.nodes.len()];
+    edges.iter().filter(|(_, a, b)| above[*b as usize] == *a).for_each(|(_, _, b)| entered[*b as usize] = true);
     for (i, n) in l.nodes.iter_mut().enumerate() {
         let looping = n.block.is_none_or(|b| fl.depth(b) > 0);
         n.repeats = last[i];
@@ -479,5 +491,9 @@ fn mark_aligned(l: &mut Layout, edges: &[(f32, u32, u32)], fl: &Flow) {
         } else {
             Place::Any
         };
+    }
+    for w in l.order.windows(2).skip(1) {
+        let (a, b) = (w[0] as usize, w[1] as usize);
+        l.nodes[a].leads = !entered[a] && entered[b] && l.nodes[a].place == Place::Any && l.nodes[b].place != Place::Any;
     }
 }

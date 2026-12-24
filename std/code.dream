@@ -2,7 +2,8 @@
 
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{
-    foreign_pointer, int_to_ptr, mut_slice_from_raw, on_arm, on_wasm, slice_from_raw
+    foreign_pointer, int_to_ptr, mut_slice_from_raw, on_arm, on_wasm, on_x64,
+    slice_from_raw
 }
 use std.memory.agreed
 use std.rt.panic
@@ -17,7 +18,7 @@ pub enum CodeError {
 }
 
 const PAGE: usize = if on_arm() { 65536 } else { 4096 }
-const TRAP: u8 = if on_arm() { 0 } else { 0xcc }
+const TRAP: u8 = if on_x64() { 0xcc } else { 0 }
 
 @sealed
 pub linear struct Code {

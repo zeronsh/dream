@@ -23,6 +23,25 @@ impl Place {
     }
 }
 
+fn above(cfg: &Cfg, mut a: Block, mut b: Block) -> Block {
+    while a != b {
+        if cfg.place(a) > cfg.place(b) {
+            a = cfg.idom[a];
+        } else {
+            b = cfg.idom[b];
+        }
+    }
+    a
+}
+
+fn over(cfg: &Cfg, a: Place, b: Place) -> Place {
+    match (a, b) {
+        (Place::Nowhere, x) | (x, Place::Nowhere) => x,
+        (Place::In(x), Place::In(y)) => Place::In(above(cfg, x, y)),
+        _ => Place::Many,
+    }
+}
+
 fn run(body: &mut Body) -> Change {
     let cfg = body.cfg();
     let loops = body.loops();
@@ -37,8 +56,11 @@ fn run(body: &mut Body) -> Change {
     for &b in &cfg.rpo {
         let mut note = |v: Value| {
             let k = v.0 as usize;
-            if home[k] != b {
-                away[k] = away[k].and(b);
+            if home[k] != b && away[k] != Place::Many {
+                away[k] = match over(&cfg, away[k], Place::In(b)) {
+                    Place::In(at) if at == home[k] || home[k].is_none() => Place::Many,
+                    place => place,
+                };
             }
         };
         f.blocks[b].insts.iter().for_each(|i| f.operands(&f.insts[*i].op, &mut note));
@@ -67,9 +89,9 @@ fn run(body: &mut Body) -> Change {
                     op => op.is_pure() && !is_leaf(&op),
                 };
             settled |= node.op.has_effect();
-            let uses = if movable { merge(away[node.first.0 as usize], near.get(&node.first).copied().unwrap_or(Place::Nowhere)) } else { Place::Many };
+            let uses = if movable { over(&cfg, away[node.first.0 as usize], near.get(&node.first).copied().unwrap_or(Place::Nowhere)) } else { Place::Many };
             let to = match uses {
-                Place::In(s) if sides.contains(&Some(s)) => s,
+                Place::In(at) => sides.into_iter().flatten().find(|s| cfg.dominates(*s, at)).unwrap_or(b),
                 _ => b,
             };
             if to != b {
@@ -77,7 +99,7 @@ fn run(body: &mut Body) -> Change {
             }
             f.operands(&node.op, |v| {
                 let place = near.entry(v).or_insert(Place::Nowhere);
-                *place = place.and(to);
+                *place = over(&cfg, *place, Place::In(to));
             });
         }
         if moved.is_empty() {
@@ -85,12 +107,26 @@ fn run(body: &mut Body) -> Change {
         }
         f.blocks[b].insts.retain(|i| !moved.iter().any(|m| m.0 == *i));
         for (i, to) in moved {
-            f.blocks[to].insts.insert(0, i);
+            let at = first_test(f, to, i);
+            f.blocks[to].insts.insert(at, i);
             f.insts[i].results().for_each(|v| home[v.0 as usize] = to);
         }
         changed = true;
     }
-    if changed | into_arms(f, &cfg, &loops) | into_cold(f, &cfg, &loops) { Change::Insts } else { Change::None }
+    if changed | into_arms(f, &cfg, &loops) | into_one(f, &cfg, &loops) { Change::Insts } else { Change::None }
+}
+
+fn first_test(f: &Function, b: Block, moved: InstId) -> usize {
+    let v = f.insts[moved].first;
+    let uses = |i: &InstId| {
+        let mut any = false;
+        f.operands(&f.insts[*i].op, |x| any |= x == v);
+        any
+    };
+    let is_test = |i: &InstId| matches!(f.insts[*i].op, Inst::Cmp(Cc::Eq | Cc::Ne, a, z) if a == v && f.as_iconst(z) == Some(0));
+    let reads = matches!(f.insts[moved].op, Inst::Load(..));
+    let stays = |k: &usize| is_test(&f.blocks[b].insts[*k]) && !(reads && f.blocks[b].insts[..*k].iter().any(|i| f.insts[*i].op.has_effect()));
+    f.blocks[b].insts.iter().position(uses).filter(stays).unwrap_or(0)
 }
 
 const LONGEST_WAY: usize = 8;
@@ -113,8 +149,9 @@ fn is_quiet_between(f: &Function, cfg: &Cfg, from: Block, to: Block) -> bool {
     true
 }
 
-fn into_cold(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
-    if !cfg.rpo.iter().any(|b| f.blocks[*b].cold && cfg.preds[*b].len() > 1) {
+fn into_one(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
+    let decides = |f: &Function, b: Block| matches!(f.blocks[b].term, Term::Switch { .. });
+    if !cfg.rpo.iter().any(|b| f.blocks[*b].cold && cfg.preds[*b].len() > 1 || decides(f, *b)) {
         return false;
     }
     let mut used = vec![Place::Nowhere; f.values.len()];
@@ -140,7 +177,7 @@ fn into_cold(f: &mut Function, cfg: &Cfg, loops: &Loops) -> bool {
                 && let Inst::Load(..) | Inst::Cast(..) = node.op
                 && let Place::In(to) = used[node.first.0 as usize]
                 && to != b
-                && f.blocks[to].cold
+                && (f.blocks[to].cold || matches!(node.op, Inst::Cast(..)) && decides(f, b))
                 && loops.depth(to) <= loops.depth(b)
                 && could_move(&node.op, settled)
                 && (!matches!(node.op, Inst::Load(..)) || is_quiet_between(f, cfg, b, to))
@@ -286,13 +323,5 @@ fn is_decoding(f: &Function, op: &Inst) -> bool {
         Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, a) => scalar(a),
         Inst::Addr { index, .. } => index.is_none(),
         _ => false,
-    }
-}
-
-fn merge(a: Place, b: Place) -> Place {
-    match (a, b) {
-        (Place::Nowhere, x) | (x, Place::Nowhere) => x,
-        (Place::In(x), y) => y.and(x),
-        _ => Place::Many,
     }
 }

@@ -3,7 +3,7 @@ use super::known::Known;
 use super::scev::*;
 use crate::clone::Cloner;
 use dream_base::{FxHashMap, FxHashSet};
-use dream_cpu::{Cpu, Kind, Width};
+use dream_cpu::{Arch, Cpu, Kind, Width};
 use dream_ir::cfg::LoopId;
 use dream_ir::*;
 
@@ -16,6 +16,7 @@ const MOST_TURNS: u64 = 16;
 const MOST_TURNS_SIZE: usize = 112;
 const LOOP_WEIGHT: usize = 2;
 const SMALL_TURN: usize = 16;
+const SMALL_SERIAL_TURN: usize = 40;
 const BRANCHING_TURN: usize = 16;
 const PARTIAL_FACTOR: usize = 4;
 const TURNED_FACTOR: usize = 8;
@@ -105,6 +106,21 @@ pub fn forget_local(f: &mut Function, blocks: &[Block], depth: u32) {
     }
 }
 
+fn forget_turn(f: &mut Function, of: Block, copy: Block) {
+    let read = |f: &Function, i: InstId| match f.insts[i].op {
+        Inst::Load(_, p, _, m) | Inst::MaskLoad(_, _, p, _, m) if m.has(Mem::DEREF) => Some(p),
+        _ => None,
+    };
+    for k in 0..f.blocks[of].insts.len() {
+        let (old, new) = (f.blocks[of].insts[k], f.blocks[copy].insts[k]);
+        if read(f, old) != read(f, new)
+            && let Some(m) = mem_of(&mut f.insts[new].op)
+        {
+            m.flags &= !Mem::DEREF;
+        }
+    }
+}
+
 pub fn replicate(f: &mut Function, blocks: &[Block], header: Block, latch: Block, copies: usize, depth: u32) -> Vec<Cloner> {
     let mut used: Vec<AliasId> = vec![];
     for b in blocks {
@@ -122,6 +138,7 @@ pub fn replicate(f: &mut Function, blocks: &[Block], header: Block, latch: Block
         c.region(f, blocks);
         let cloned: Vec<Block> = blocks.iter().map(|b| c.block(*b)).collect();
         renewal.renew(f, &cloned, copies);
+        blocks.iter().zip(&cloned).for_each(|(of, copy)| forget_turn(f, *of, *copy));
         out.push(c);
     }
     let ends: Vec<(Block, Block)> = std::iter::once((header, latch)).chain(out.iter().map(|c| (c.block(header), c.block(latch)))).collect();
@@ -234,8 +251,9 @@ pub fn few_turns(f: &Function, n: &Nest, s: &mut Scev, l: LoopId) -> Option<(Blo
     if size * 2 > MOST_TURNS_SIZE || !is_plain(f, blocks) {
         return None;
     }
-    let turns = shape.exits.iter().filter_map(|e| Some((e.0, s.most_turns(l, e.0, MOST_TURNS)? as usize)));
-    turns.min_by_key(|t| t.1).filter(|(_, k)| (2..=MOST_TURNS as usize).contains(k) && size * *k <= MOST_TURNS_SIZE)
+    let turns: Vec<(Block, usize)> = shape.exits.iter().filter_map(|e| Some((e.0, s.most_turns(l, e.0, MOST_TURNS)? as usize))).collect();
+    let in_a_slot = s.turns_that_end_with_a_slot(l).filter(|k| *k <= MOST_TURNS && shape.exits.iter().any(|e| e.0 == shape.latch)).map(|k| (shape.latch, k as usize));
+    turns.into_iter().chain(in_a_slot).min_by_key(|t| t.1).filter(|(_, k)| (2..=MOST_TURNS as usize).contains(k) && size * *k <= MOST_TURNS_SIZE)
 }
 
 fn full_within(f: &mut Function, known: &mut Known, wanted: impl Fn(Block) -> bool, may_be_short: impl Fn(Block) -> bool, plain: usize) -> bool {
@@ -380,12 +398,27 @@ fn turns_until_new(f: &Function, shape: &LoopShape, size: usize) -> usize {
     [2, 4, TURNED_FACTOR].into_iter().take_while(|u| u * size <= TURNED_SIZE).find(|u| settled(*u)).unwrap_or(1)
 }
 
+fn skips(f: &Function, n: &Nest, l: LoopId) -> bool {
+    let from_memory = |v: Value| match f.def_inst(v) {
+        Some(Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::Trunc, _, x)) => matches!(f.def_inst(x), Some(Inst::Load(..))),
+        Some(Inst::Load(..)) => true,
+        _ => false,
+    };
+    let exits = &n.shape[l].as_ref().unwrap().exits;
+    exits.len() > 1
+        && exits.iter().any(|(b, _)| {
+            let Term::Br { cond, then, .. } = f.blocks[*b].term else { return false };
+            let stays = n.loops.contains(l, then.block);
+            matches!(f.def_inst(cond), Some(Inst::Cmp(cc, x, k)) if cc == if stays { Cc::Eq } else { Cc::Ne } && f.as_iconst(k).is_some() && from_memory(x))
+        })
+}
+
 pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) -> usize {
     let lp = &n.loops.loops[l];
     let shape = n.shape[l].as_ref().unwrap();
     let forwards = |b: &&Block| f.blocks[**b].insts.is_empty() && matches!(f.blocks[**b].term, Term::Jump(_));
     let parts = lp.blocks.len() - lp.blocks.iter().filter(forwards).count();
-    if parts > 4 {
+    if parts > 4 || skips(f, n, l) {
         return 1;
     }
     let insts: Vec<InstId> = lp.blocks.iter().flat_map(|b| f.blocks[*b].insts.iter().copied()).filter(|i| !matches!(f.insts[*i].op, Inst::Check(..)) || !removed.contains(i)).collect();
@@ -400,7 +433,9 @@ pub fn factor(f: &Function, n: &Nest, l: LoopId, removed: &[InstId], cpu: &Cpu) 
     let cycles = (size + issue).div_ceil(issue).max(2);
     let growth = growth_per_turn(f, n, l, cpu, cycles, if parts == 4 { usize::min } else { usize::max });
     if growth > 0 && (size > SMALL_TURN || growth * issue * 5 > (size + LOOP_WEIGHT) * 4) {
-        return turns_until_new(f, shape, size);
+        let turns = turns_until_new(f, shape, size);
+        let counts_dearly = cpu.arch == Arch::Wasm32 && size <= SMALL_SERIAL_TURN;
+        return if turns == 1 && counts_dearly { 2 } else { turns };
     }
     if size * PARTIAL_FACTOR * 2 <= cpu.loop_ops as usize {
         return PARTIAL_FACTOR * 2;

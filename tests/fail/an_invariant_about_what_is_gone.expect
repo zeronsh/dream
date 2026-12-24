@@ -1,0 +1,48 @@
+error[E0500]: `all.len` was moved and can no longer be used
+ --> tests/fail/an_invariant_about_what_is_gone.dream:9:19
+  |
+7 |     let eaten = eat(move all)
+  |                          --- `all` moved here
+8 |     for _ in 0..3
+9 |         invariant all.len == long
+  |                   ^^^^^^^
+  = pass `all` without `move` if the callee only reads it, or use `all.clone()` for a second copy
+
+error[E0500]: `all.len` was moved and can no longer be used
+  --> tests/fail/an_invariant_about_what_is_gone.dream:21:19
+   |
+18 |     let later = move || eat(move all)
+   |                      ---------------- `all` moved here
+...
+21 |         invariant all.len == long
+   |                   ^^^^^^^
+   = pass `all` without `move` if the callee only reads it, or use `all.clone()` for a second copy
+
+error[E0500]: `all.len` was moved and can no longer be used
+  --> tests/fail/an_invariant_about_what_is_gone.dream:33:19
+   |
+33 |         invariant all.len == long
+   |                   ^^^^^^^
+34 |     {
+35 |         if i == 0 { eaten = eat(move all) }
+   |                                      --- `all` moved here
+   = pass `all` without `move` if the callee only reads it, or use `all.clone()` for a second copy
+
+error[E0500]: `all` is moved again by the next iteration of the loop
+  --> tests/fail/an_invariant_about_what_is_gone.dream:35:38
+   |
+35 |         if i == 0 { eaten = eat(move all) }
+   |                                      ^^^ moved here in an earlier iteration
+   = pass `all` without `move` if the callee only reads it, or use `all.clone()` for a second copy
+
+error[E0500]: `all.len` was moved and can no longer be used
+  --> tests/fail/an_invariant_about_what_is_gone.dream:46:19
+   |
+43 |     let eaten = eat(move all)
+   |                          --- `all` moved here
+...
+46 |         decreases all.len + 3 - i
+   |                   ^^^^^^^
+   = pass `all` without `move` if the callee only reads it, or use `all.clone()` for a second copy
+
+5 errors; `dream explain E0500` tells more

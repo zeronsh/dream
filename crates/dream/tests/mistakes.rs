@@ -148,288 +148,302 @@ const MISTAKES: &[Mistake] = &[
     },
     Mistake {
         name: "actor: confirmed without a sync",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 1000,
         changes: &[("    aside(b, || Fs.write_synced(file, parts, Some(position))?)?", "    var at = position\n    for part in parts {\n        write_at(b, fd, at, part)?\n        at += part.len as u64\n    }")],
     },
     Mistake {
         name: "actor: what a failed sync left on the disk comes back",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream comes",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream comes",
         seeds: 20_000,
         changes: &[("    addr_of(b.place().is_in_doubt).store(true)\n", "")],
     },
     Mistake {
         name: "actor: what a start did not find comes back",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream comes",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream comes",
         seeds: 50_000,
         changes: &[("blank[..min(memory.len -| (PAGE + upto), HEAD)]", "blank[..0]")],
     },
     Mistake {
         name: "actor: a lost part of the log is used again with what is in it",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream comes",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream comes",
         seeds: 400_000,
         changes: &[("    blank_out(b, segment.fd, PAGE as u64, got)?\n", "")],
     },
     Mistake {
         name: "actor: what a reused file said about the part after it is believed",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
         changes: &[("    if page.read<u64>(NOTE + 16) != into.turn { return }\n", "")],
     },
     Mistake {
         name: "actor: nothing says that a part of the log goes on in another",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream missing",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream missing",
         seeds: 200,
         changes: &[("    note_in_the_part_before(b, folder)?\n", "")],
     },
     Mistake {
         name: "actor: a part of the log changes its version",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors_change.dream older",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors_change.dream older",
         seeds: 200_000,
         changes: &[("last.peek().start != place || last.peek().version != b.peek().version", "last.peek().start != place"), ("    write_title(b, bytes)?\n    note_in_the_part_before(b, folder)?", "    addr_of(segment_at(b, b.peek().count - 1).place().version).store(b.peek().version)\n    write_title(b, bytes)?\n    note_in_the_part_before(b, folder)?")],
     },
     Mistake {
         name: "actor: a timer rings although nothing says that it was set",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream full",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream full",
         seeds: 200_000,
         changes: &[("        addr_of(card_at(c).place().alarm).store(0)\n", "")],
     },
     Mistake {
         name: "actor: the folder is not synced when a part of the log begins",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 20000,
         changes: &[("        sync_folder(b, folder) catch {\n            e => {\n                close(b, segment.fd)\n                fail e\n            }\n        }\n", "")],
     },
     Mistake {
         name: "actor: the folder does not know of a part that was prepared",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 20000,
         changes: &[("        at += part\n    }\n    sync_folder(b, folder)?\n", "        at += part\n    }\n")],
     },
     Mistake {
         name: "actor: the end of a log is believed without its checksum",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
         changes: &[("whole(head.len as usize) <= len && head.sum == sum_of(b.peek().secret, place, at)", "whole(head.len as usize) <= len")],
     },
     Mistake {
         name: "actor: after a failed write the next goes on in the same part",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
         changes: &[("    addr_of(b.place().begins).store(true)\n    addr_of(b.place().is_in", "    addr_of(b.place().is_in")],
     },
     Mistake {
         name: "actor: askers of a failed write hear that all is well",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
-        changes: &[("    call_all(b, error)\n", "    while b.peek().first != 0 { call(b, b.peek().first) }\n")],
+        changes: &[("        call_every(line.peek(), Some(error))\n", "        call_every(line.peek(), None)\n")],
     },
     Mistake {
         name: "actor: what a failed write held stays in memory",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
         changes: &[("    each_unsettled(b, undo, error)\n", "")],
     },
     Mistake {
         name: "actor: only the batch that was written is undone, not the next",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
         changes: &[("for batch in [b.peek().leaving, b.peek().collecting] {", "for batch in [b.peek().leaving] {")],
     },
     Mistake {
         name: "actor: the log goes on behind a hole after a failed write",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
         changes: &[("    addr_of(b.place().end).store(b.peek().settled)\n", "")],
     },
     Mistake {
         name: "actor: what a stopped program wrote is read but not synced",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 100000,
         changes: &[("    write_and_sync(b, s.fd, 0, [page])?\n", ""), ("(PAGE + from) as u64, [\n        batch,", "(PAGE + upto) as u64, [")],
     },
     Mistake {
         name: "actor: parts of the log are removed before the pictures that replace them are on the disk",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 20000,
-        changes: &[("    wait_until_settled(book, book.peek().end)?\n    drop_segments(", "    drop_segments("), ("        wait_until_settled(book, book.peek().end)?\n        for (hash, was_asleep)", "        for (hash, was_asleep)")],
+        changes: &[("    wait_until_settled(book, book.peek().end)?\n    drop_segments(", "    drop_segments("), ("        wait_until_settled(book, book.peek().end)?\n        while shard_at(s).peek().first != 0 && has(", "        while shard_at(s).peek().first != 0 && has(")],
     },
     Mistake {
         name: "actor: parts of the log are given away while the last title still names them",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 20000,
         changes: &[("    wait_for_title(b)?\n", "")],
     },
     Mistake {
         name: "actor: answered before the events are on the disk",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 1000,
-        changes: &[("        if shard_at(s).peek().options.waits_for_disk {\n", "        if false {\n")],
+        changes: &[("        if ended is Ok(upto) && shard_at(s).peek().options.waits_for_disk {\n", "        if ended is Ok(upto) && upto == u64.MAX {\n")],
     },
     Mistake {
         name: "actor: a reader sees what may still be lost",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
-        changes: &[("    if card_at(c).peek().end == 0 { 0 } else { card_at(c).peek().end + 1 }", "    if card_at(c).peek().end == 0 || !wrote { 0 } else { card_at(c).peek().end + 1 }"), ("    if card_at(c).peek().applied > 0 { finish_events", "    let wrote = card_at(c).peek().applied > 0\n    if card_at(c).peek().applied > 0 { finish_events")],
+        changes: &[("    if card_at(c).peek().end == 0 { 0 } else { card_at(c).peek().end + 1 }", "    if card_at(c).peek().end == 0 || !wrote { 0 } else { card_at(c).peek().end + 1 }"), ("    if hold_of(c).peek().applied > 0 { finish_events", "    let wrote = hold_of(c).peek().applied > 0\n    if hold_of(c).peek().applied > 0 { finish_events")],
     },
     Mistake {
         name: "actor: an actor sleeps before its events are on the disk",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 20000,
         changes: &[("    if card_at(c).peek().end != 0 && book_of(s).peek().settled <= card_at(c).peek().end {\n        return false\n    }\n", "")],
     },
     Mistake {
         name: "actor: an actor sleeps while somebody asks it",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 1000,
-        changes: &[("    if card_at(c).peek().holder != 0 || card_at(c).peek().first != 0 || has(c, RECHECK) {", "    if card_at(c).peek().first != 0 || has(c, RECHECK) {")],
+        changes: &[("    if card_at(c).peek().hold != 0 || has(c, RECHECK) { return false }", "    if is_asked(c) || has(c, RECHECK) { return false }")],
     },
     Mistake {
         name: "actor: a message that failed leaves its first events",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 1000,
         changes: &[("    if !is_right || is_too_large {", "    if is_too_large {")],
     },
     Mistake {
         name: "actor: a turn on a state that was undone is written",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 20000,
         changes: &[("    if has(c, STALE) {\n        give_back_pending(s, c)", "    if false {\n        give_back_pending(s, c)")],
     },
     Mistake {
         name: "actor: an undone state is handed on",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 20000,
         changes: &[("    if has(c, STALE) { throw_away(s, c) }\n", "")],
     },
     Mistake {
         name: "actor: an actor that was never written is rung",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 20000,
         changes: &[("    if !is_known(s, hash) { return }\n    let card = take_turn<A>(s, hash, None, false)?\n    let alarm", "    let card = take_turn<A>(s, hash, None, false)?\n    let alarm")],
     },
     Mistake {
         name: "actor: the folder of the actors is not synced",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 1000,
         changes: &[("    Fs.sync_folder(above)?\n", "")],
     },
     Mistake {
         name: "actor: a cancelled asker stays in line",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 1000,
-        changes: &[("    if !a.peek().called {\n        step_out(s, c, a.address())", "    if !a.peek().called {")],
+        changes: &[("    if !a.peek().called {\n        step_out(s, c, a)", "    if !a.peek().called {")],
+    },
+    Mistake {
+        name: "actor: who holds an actor is forgotten while somebody asks it",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors_on_simulated_cores.dream",
+        seeds: 1000,
+        changes: &[("    if hold_at(at).peek().first != 0 { return }\n", "")],
+    },
+    Mistake {
+        name: "actor: an asker that was given the actor takes it once more",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors_on_simulated_cores.dream",
+        seeds: 1000,
+        changes: &[("        if a.peek().is_free && !a.peek().called {", "        if a.peek().is_free {")],
     },
     Mistake {
         name: "actor: a cancelled asker keeps the actor",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
         changes: &[("    if is_cancelled() {\n        hand_on(s, c)", "    if is_cancelled() {")],
     },
     Mistake {
         name: "actor: a full line takes one more who would not wait",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 1000,
-        changes: &[("if refuses && card_at(c)", "if !refuses && card_at(c)")],
+        changes: &[("if refuses && hold_of(c)", "if !refuses && hold_of(c)")],
     },
     Mistake {
         name: "actor: actors wait for each other for ever",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 1000,
         changes: &[("{ break_deadlocks(s) }", "{}")],
     },
     Mistake {
         name: "actor: alarms are forgotten when the program starts again",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
         changes: &[("    if alarm != 0 { alarms.insert(head.hash, alarm) } else", "    if alarm != 0 {} else")],
     },
     Mistake {
         name: "actor: an alarm that is set rings only after a restart",
-        file: "std/actor.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 1000,
         changes: &[("    if alarm != 0 { ring_at(s, alarm, card_at(c).peek().hash) }\n}\n", "}\n")],
     },
     Mistake {
         name: "actor: old events are read as new ones",
-        file: "std/actor.dream",
-        tests: "tests/std/actors_change.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors_change.dream",
         seeds: 1000,
         changes: &[("A.event_of(old.version, mut from)?", "A.event_of(A.version(), mut from)?")],
     },
     Mistake {
         name: "actor: a missing step is noticed only when an actor wakes",
-        file: "std/actor.dream",
-        tests: "tests/std/actors_change.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors_change.dream",
         seeds: 1000,
         changes: &[("            if still_reads(new, old) { continue }\n            fail Unfit", "            if still_reads(new, old) || true { continue }\n            fail Unfit")],
     },
     Mistake {
         name: "actor: an old picture is read as a new one",
-        file: "std/actor.dream",
-        tests: "tests/std/actors_change.dream",
+        file: "packages/actor/src/actor.dream",
+        tests: "tests/packages/actors_change.dream",
         seeds: 1000,
         changes: &[("A.state_of(old.version, mut rest)?", "A.state_of(A.version(), mut rest)?")],
     },
     Mistake {
         name: "actor: a hole in the middle of a log is taken for its end",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 1000,
         changes: &[("            if is_last && !later_batch(b, place, at + offset, len - offset) { break }", "            if is_last { break }")],
     },
     Mistake {
         name: "actor: the newest title is not the one that counts",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
         changes: &[("others.sort_by(|a, b| a.turn.cmp(b.turn))", "others.sort_by(|a, b| b.turn.cmp(a.turn))")],
     },
     Mistake {
         name: "actor: a part that is missing in the middle is passed over",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 5000,
         changes: &[("            fail Damaged { part: before.name, at: 0 }\n        }\n        before", "            break\n        }\n        before")],
     },
     Mistake {
         name: "actor: a record that was meant for another place is believed",
-        file: "std/logbook.dream",
-        tests: "tests/std/actors.dream",
+        file: "packages/actor/src/actor/logbook.dream",
+        tests: "tests/packages/actors.dream",
         seeds: 20000,
         changes: &[("(secret ^ place *% 0x9e37_79b9_7f4a_7c15) >> 32", "(secret ^ (place & 0)) >> 32")],
     },
@@ -495,13 +509,26 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
+fn package_of(mistake: &Mistake) -> Option<&str> {
+    mistake.file.strip_prefix("packages/")?.split('/').next()
+}
+
 fn copy_with(mistake: &Mistake, to: &Path) {
-    let folder = repository().join(mistake.file);
+    let file = repository().join(mistake.file);
+    let from = match package_of(mistake) {
+        Some(name) => repository().join("packages").join(name),
+        None => file.parent().unwrap().to_owned(),
+    };
+    let to = &package_of(mistake).map_or(to.to_owned(), |name| to.join(name));
     let mut sources: HashMap<PathBuf, String> = HashMap::new();
-    for entry in std::fs::read_dir(folder.parent().unwrap()).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "dream" || e == "assume") {
-            sources.insert(to.join(path.file_name().unwrap()), std::fs::read_to_string(&path).unwrap());
+    let mut pending = vec![from.clone()];
+    while let Some(folder) = pending.pop() {
+        for path in std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() && package_of(mistake).is_some() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "dream" || e == "assume" || e == "toml") {
+                sources.insert(to.join(path.strip_prefix(&from).unwrap()), std::fs::read_to_string(&path).unwrap());
+            }
         }
     }
     for (old, new) in mistake.changes {
@@ -511,8 +538,8 @@ fn copy_with(mistake: &Mistake, to: &Path) {
             *text = text.replace(old, new);
         }
     }
-    std::fs::create_dir_all(to).unwrap();
     for (path, text) in &sources {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
 }
@@ -528,6 +555,9 @@ fn try_seeds(mistake: &Mistake, folder: &Path, count: u32) -> Result<u32, String
     let (file, only) = mistake.tests.split_once(' ').map_or((mistake.tests, None), |(file, word)| (file, Some(word)));
     let tests = if mistake.file.starts_with("std/") {
         test.env("DREAM_STD", folder);
+        repository().join(file)
+    } else if package_of(mistake).is_some() {
+        test.env("DREAM_PACKAGES", folder);
         repository().join(file)
     } else {
         folder.join(Path::new(file).file_name().unwrap())
@@ -571,6 +601,6 @@ fn a_made_up_world_finds_every_mistake_of_the_examples() {
 }
 
 #[test]
-fn a_made_up_world_finds_every_mistake_of_std() {
-    find_all("std");
+fn a_made_up_world_finds_every_mistake_of_the_packages() {
+    find_all("packages");
 }

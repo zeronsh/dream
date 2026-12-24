@@ -5,7 +5,7 @@ use names.world.{
     TYPE, Use, VALUE, MODULE, VARIANT, World
 }
 use source.{Source, Span}
-use symbol.{DERIVE, Names, Symbol, TRUSTED}
+use symbol.{DERIVE, Names, SMALL, Symbol, TRUSTED}
 use syntax.ast.{Ast, Attribute, ExprId, Flavor, Item, ItemId, Name, UseTree}
 use syntax.items.{ATTRIBUTES, STD_ATTRIBUTES, TRUSTED_ATTRIBUTES}
 
@@ -194,8 +194,8 @@ impl World {
                 }
                 is_internal |= text == "internal"
                 is_raw |= text == "raw"
-            } else if a.name.symbol == TRUSTED {
-                Report.add(Diag.error(104, a.name.span, "`@trusted` marks a whole module"))
+            } else if a.name.symbol == TRUSTED || a.name.symbol == SMALL {
+                Report.add(Diag.error(104, a.name.span, "`@{text}` marks a whole module"))
             } else if a.name.symbol == DERIVE {
                 if self.derives_unknown(file, a) {
                     self.modules.change(module, |mut m| { m.open = true })

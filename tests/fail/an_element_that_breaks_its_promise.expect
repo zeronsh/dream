@@ -1,0 +1,229 @@
+error[E0714]: `an_element_that_breaks_its_promise.bad1` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:17:19
+   |
+17 | fn bad1(mut x: A) { x.v.v.v.n = 100 }
+   |                   ^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad2` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:18:23
+   |
+18 | fn bad2(mut x: Two) { x.all[0].n = 100 }
+   |                       ^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad3` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:23:5
+   |
+23 |     x[0].n = 100
+   |     ^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad4` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:29:5
+   |
+29 |     x[0].n = 100
+   |     ^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad5` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:32:24
+   |
+32 | fn bad5(mut x: (P, P)) { x.0.n = 100 }
+   |                        ^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad6` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:33:23
+   |
+33 | fn bad6(mut x: Maybe) { match mut x.one { Some(mut q) => { q.n = 100 }, None => {} } }
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad7` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:34:22
+   |
+34 | fn bad7(mut x: Held) { match mut x { One(mut q) => { q.n = 100 }, Nothing => {} } }
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad8` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:35:47
+   |
+35 | fn bad8(mut x: [P; 2]) { for mut q in mut x { q.n = 100 } }
+   |                                               ^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad12` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:40:5
+   |
+40 |     x[0].v.v.v.n = 100
+   |     ^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad13` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:46:5
+   |
+46 |     x[0].1[1].n = 100
+   |     ^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad14` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:49:48
+   |
+49 | fn bad14(mut x: [A; 2], i: usize) { if i < 2 { x[i].v.v.v.n += 1 } }
+   |                                                ^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad15` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:50:41
+   |
+50 | fn bad15(mut x: P) { let f = |mut q: P| { q.n = 100 }; f(mut x) }
+   |                                         ^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad16` needs `P keeps `ready(p, n)` when left`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:51:33
+   |
+51 | fn bad16(mut x: P) { let f = || { x.n = 100 }; f() }
+   |                                 ^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad17` needs `P keeps `ready(p, n)` when built`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:52:33
+   |
+52 | fn bad17(mut x: Two) { x.all = [P { p: x.all[0].p, n: 100 }, P { p: x.all[1].p, n: 0 }] }
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner1` needs `owned(xs[0].p, 8) && inside(xs[0].p, 1)`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:79:21
+   |
+79 |     if xs.len > 0 { drop_one(xs[0].p) }
+   |                     ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner2` needs `owned(xs[0].p, 8) && inside(xs[0].p, 1)`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:85:21
+   |
+85 |     if xs.len > 0 { drop_one(xs[0].p); xs[0].n = 5 }
+   |                     ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner3` needs `owned(xs[0].p, 8) && inside(xs[0].p, 1)`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:91:21
+   |
+91 |     if xs.len > 0 { drop_one(xs[0].p); xs[0].n = 5; xs[0].p.load() } else { 0 }
+   |                     ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner4` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:94:46
+   |
+94 | fn bad_owner4(mut xs: [O]) { if xs.len > 1 { xs[0].p = xs[1].p } }
+   |                                              ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner6` needs `owned(xs[0].p, 8) && inside(xs[0].p, 1)`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:99:21
+   |
+99 |     if xs.len > 1 { drop_one(xs[0].p); xs[0].p = xs[1].p }
+   |                     ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner6` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
+  --> tests/fail/an_element_that_breaks_its_promise.dream:99:40
+   |
+99 |     if xs.len > 1 { drop_one(xs[0].p); xs[0].p = xs[1].p }
+   |                                        ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner7` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
+   --> tests/fail/an_element_that_breaks_its_promise.dream:104:29
+    |
+104 | fn bad_owner7(mut t: Few) { t.all[0].p = t.all[1].p }
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner8` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
+   --> tests/fail/an_element_that_breaks_its_promise.dream:105:49
+    |
+105 | fn bad_owner8(mut t: Many) { if t.all.len > 1 { t.all[0].p = t.all[1].p } }
+    |                                                 ^^^^^^^^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner9` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
+   --> tests/fail/an_element_that_breaks_its_promise.dream:106:52
+    |
+106 | fn bad_owner9(mut xs: [O], b: O) { if xs.len > 0 { xs[0].p = b.p } }
+    |                                                    ^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner10` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+   --> tests/fail/an_element_that_breaks_its_promise.dream:107:39
+    |
+107 | fn bad_owner10(mut xs: [O], mut b: O) { if xs.len > 0 { xs[0].p = b.p } }
+    |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner11` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
+   --> tests/fail/an_element_that_breaks_its_promise.dream:108:91
+    |
+108 | fn bad_owner11(mut xs: [O], i: usize, j: usize) { if i < xs.len && j < xs.len && i != j { xs[i].p = xs[j].p } }
+    |                                                                                           ^^^^^^^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `an_element_that_breaks_its_promise.bad_owner12` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
+   --> tests/fail/an_element_that_breaks_its_promise.dream:109:64
+    |
+109 | fn bad_owner12(mut xs: [O]) { if xs.len > 1 { let q = xs[1].p; xs[0].p = q } }
+    |                                                                ^^^^^^^^^^^
+    = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `owned(...)` says that the memory was allocated with this size and is not freed yet
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+26 errors; `dream explain E0714` tells more

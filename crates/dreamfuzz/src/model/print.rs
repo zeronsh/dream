@@ -533,6 +533,9 @@ impl Printer<'_> {
             Stmt::For { pat, over: Over::Stepped(c), body, label } => {
                 self.tasks += 1;
                 let name = format!("steps{}", self.tasks);
+                self.out.push('{');
+                self.depth += 1;
+                self.line();
                 let _ = write!(self.out, "var {name} = ");
                 self.chain(c);
                 self.line();
@@ -541,6 +544,9 @@ impl Printer<'_> {
                 self.pat(pat);
                 self.out.push_str(") ");
                 self.block(body);
+                self.depth -= 1;
+                self.line();
+                self.out.push('}');
             }
             Stmt::For { pat, over, body, label } => {
                 self.label(label);
@@ -607,8 +613,14 @@ impl Printer<'_> {
                 }
                 self.out.push_str(" }");
             }
-            Stmt::ProvideArena(n) => {
-                let _ = write!(self.out, "provide Alloc = Arena({n})");
+            Stmt::ProvideMemory(m) => {
+                self.out.push_str("provide Alloc = ");
+                let _ = match m {
+                    Memory::Arena(n) => write!(self.out, "Arena({n})"),
+                    Memory::Growing => write!(self.out, "Arena {{}}"),
+                    Memory::Heap => write!(self.out, "Heap {{}}"),
+                    Memory::Shared => write!(self.out, "SharedArena.new()"),
+                };
             }
             Stmt::Pause => self.out.push_str("Io.yield() else {}"),
             Stmt::Print(pieces) => {

@@ -1,9 +1,24 @@
 [[package]]
+name = "actor"
+version = "0.1.0"
+from = "0.1.0"
+
+[[package]]
 name = "html"
 version = "0.1.0"
-from = { path = "../../../packages/html" }
+from = "0.1.0"
+
+[[package]]
+name = "http"
+version = "0.1.0"
+from = "0.1.0"
+
+[[package]]
+name = "regex"
+version = "0.1.0"
+from = "0.1.0"
 
 [[package]]
 name = "sql"
 version = "0.1.0"
-from = { path = "../../../packages/sql" }
+from = "0.1.0"

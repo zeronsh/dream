@@ -9,7 +9,7 @@ use crate::layout::*;
 use crate::ssa::*;
 use dream_base::{FxHashMap, IndexVec};
 use dream_ir::{BlockOp, FuncDecl, FuncId, Function, Mem, Sig, Sym, Type};
-use dream_obj::{AT_LOAD, AT_UNLOAD, OwnPlace};
+use dream_obj::{AT_LOAD, AT_UNLOAD, Form, Os, OwnPlace, WORDS_OF_LIBC_ON_FREEBSD};
 use dream_thir::reads::{Reads, separately};
 use dream_thir::*;
 
@@ -42,9 +42,16 @@ pub fn compile(cx: &Cx, cache: &mut Cache, key: InstKey) -> Compiled {
     if key.part == Part::TestEntry && cx.opts.target.is_wasm() {
         uses.push(dream_ir::Sym::Func(cx.inst(InstKey { def: DefId::NONE, part: Part::TestsPlace, args: &[] }).0));
     }
+    if matches!(key.part, Part::Entry | Part::TestEntry) && cx.built_for.os == Os::FreeBsd && cx.built_for.form == Form::Hosted {
+        uses.extend(WORDS_OF_LIBC_ON_FREEBSD.map(|symbol| {
+            let name = OwnPlace { symbol, ..OwnPlace::default() }.name("libc");
+            dream_ir::Sym::Global(cx.global(dream_ir::Global { name, zeroed: 8, align_log2: 3, writable: true, ..Default::default() }))
+        }));
+    }
     if key.part == Part::Exports {
         for (moment, section) in [(Moment::Loaded, AT_LOAD), (Moment::Unloaded, AT_UNLOAD)] {
-            let called = cx.p.fns.iter().filter(|(_, s)| matches!(s.c, Some(CFn::Called { moment: m, .. }) if m == moment)).map(|f| *f.0);
+            let known = |def: DefId| cx.built_for.os.has_elf_programs() || !cx.p.is_std(def);
+            let called = cx.p.of_c().filter(|(def, s)| matches!(s.c, Some(CFn::Called { moment: m, .. }) if m == moment) && known(*def)).map(|f| f.0);
             let mut called: Vec<DefId> = called.collect();
             if called.is_empty() {
                 continue;
@@ -94,10 +101,11 @@ fn lower_body(cx: &Cx, cache: &mut Cache, key: InstKey, in_memory: bool) -> Opti
         Part::TestEntry => fx.program_entry(true),
         Part::TestTable => fx.test_table(),
         Part::TestsPlace => fx.tests_place(),
-        Part::Attaches(_) => fx.attaches(key),
+        Part::Attaches(for_this_call, _) => fx.attaches(for_this_call),
         Part::Called | Part::Served { .. } => fx.called_from_c(key),
         Part::Exports => fx.b.ret(&[]),
         Part::Away(name, sig) | Part::AwayOnStack(name, sig) => fx.call_away(name, sig),
+        Part::Through(name, sig) => fx.call_through(name, sig),
         Part::ConstEval(k) => fx.const_eval(key, k),
         Part::Next => fx.boxed_next(key),
         Part::State | Part::Extern(..) | Part::Import(..) | Part::Block(_) => unreachable!(),
@@ -143,6 +151,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         env
     }
     fn function(&mut self, key: InstKey) {
+        let left_out = self.cx.leaves_out(&key);
         let env = self.handler_params();
         if self.cx.bodies.body(key.def).is_none() {
             return self.unsupported(&format!("calling `{}`, which has no checked body,", self.cx.p.path(key.def)));
@@ -151,15 +160,22 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.go(frame);
         self.active.push(key.def);
         let body = self.body();
+        let compares_whole = self.cx.p.impls.get(&self.cx.p.defs[key.def].parent).is_some_and(|i| matches!(i.of, ImplOf::Trait(t) if t.def == self.cx.lang.eq));
         for (i, l) in body.params.iter().enumerate() {
             let pinned = self.frames[self.fr].info.pinned.contains(l.0 as usize);
             let place = self.incoming(i, pinned);
             let p = self.abi.params[i];
+            if compares_whole && let (Pass::Pointer, Place::Mem(at)) = (p.pass, &place) {
+                self.assume_whole(*at, p.lay);
+            }
             if self.frames[self.fr].info.loops > 0 && matches!(p.pass, Pass::Value) && matches!(p.lay.ty.kind(), TyKind::Slice(_) | TyKind::Str) {
                 let (ptr, n, el) = self.elements(place.clone(), p.lay);
                 self.assume_mapped(ptr, n, el);
             }
             self.marked(Mark::Enters, |s| s.declare(*l, place, p.lay, p.mode == Mode::Move));
+        }
+        if left_out {
+            return self.return_place(Self::unit());
         }
         self.claim_all(&body.requires);
         let Scope::Body { dst, .. } = self.scopes[0] else { unreachable!() };

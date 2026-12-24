@@ -3,9 +3,10 @@ use super::memory::{COMPARES, EXCHANGES, MANY_LINES, LINE};
 use super::compare::{BY_MASK, CLEAR, NOT_ZERO, ZERO};
 use super::{A64, ALWAYS, FAR, MInst, Op, V31};
 use crate::emit::{Assembler, Emit};
+use crate::flow::NO_LOOP;
 use crate::frame::Frame;
 use crate::mir::{Class, ConstLoad, MSym, Machine, NO_OPND, Remat, VReg};
-use crate::resolve::{Loc, Step, Tie, tie};
+use crate::resolve::{Loc, Step};
 use dream_a64::abi::{self, Reg, SAVED_PAIRS, SWITCH_IMAGE, UNWIND_FRAME, UNWIND_FRAMELESS, UNWIND_PAIRS};
 use dream_a64::op::*;
 use dream_a64::{Asm, Encode, imm};
@@ -16,18 +17,20 @@ use dream_obj::{Code, Label, RelocTarget, Tail};
 const LARGEST_FRAMELESS: u32 = 0xfff * 16;
 const FURTHEST_PAIR: u32 = 504;
 const FUNCTION_ALIGN: u8 = 4;
+const PACKED_ALIGN: u8 = 2;
 const CPU_FEATURES_WORD: i32 = 16;
 const HAS_LSE: u32 = 8;
+const MOST_PARTS: usize = 3;
+const ROW: u32 = 4;
 
 #[derive(Default)]
-pub struct Stored(u64);
-impl Stored {
-    fn field(at: i32) -> u64 {
-        1 << (at >> 3 & 63)
-    }
-    fn touches(&self, at: i32) -> bool {
-        self.0 & Stored::field(at) != 0
-    }
+pub struct Notes {
+    anywhere: u64,
+    within: Vec<u64>,
+    walked: [u32; 32],
+}
+fn field(at: i32) -> u64 {
+    1 << (at >> 3 & 63)
 }
 
 type Emitter<'a> = crate::emit::Emitter<'a, A64>;
@@ -38,6 +41,13 @@ pub fn pairs(frame: &Frame) -> impl DoubleEndedIterator<Item = usize> + Clone + 
 }
 pub fn keeps_record(frame: &Frame) -> bool {
     frame.calls || !frame.saved.is_empty() || frame.size > LARGEST_FRAMELESS
+}
+
+fn saved_at(frame: &Frame, saved: &[usize]) -> Vec<(Reg, Reg, i32)> {
+    let top = A64::frame_bytes(frame) as i32 - 16;
+    let record = (Reg::LR, Reg::FP, top);
+    let others = saved.iter().enumerate().map(|(n, &k)| (SAVED_PAIRS[k].0, SAVED_PAIRS[k].1, top - 16 * (n as i32 + 1)));
+    std::iter::once(record).chain(others).collect()
 }
 
 impl Assembler for Asm {
@@ -90,17 +100,30 @@ fn reg(l: Loc) -> Option<Reg> {
 impl Emit<A64> for Emitter<'_> {
     fn begin(&mut self) {
         let f = self.f;
-        let mut moved: Vec<VReg> = vec![];
-        for b in &f.blocks.raw {
+        let mut moved: Vec<(VReg, u32)> = vec![];
+        self.notes.within = vec![0; self.fl.loops.len()];
+        for (n, b) in f.blocks.iter_enumerated() {
+            let all = &f.insts[b.insts.start as usize..b.insts.end as usize];
+            let stored_at = |i: &MInst| (i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND && i.mbase != NO_OPND).then(|| f.opnds(i)[i.mbase as usize].v);
             moved.clear();
-            for i in &f.insts[b.insts.start as usize..b.insts.end as usize] {
-                if i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND {
-                    let whole = i.size == 16 && i.mbase != NO_OPND && moved.contains(&f.opnds(i)[i.mbase as usize].v);
-                    if !whole {
-                        self.notes.0 |= Stored::field(i.disp);
+            for i in all {
+                if i.op == Op::Plain && b.freq > 1.0 && i.ndefs == 1 && f.class(f.opnds(i)[0].v) == Class::Gpr && moved.len() < 32 {
+                    let carried = |v: VReg| f.regs[b.params].contains(&v) && !moved.iter().any(|m| m.0 == v);
+                    let from = f.opnds(i).get(1).map(|o| o.v).filter(|v| i.n() == 2 && carried(*v));
+                    moved.extend(from.into_iter().chain([f.opnds(i)[0].v]).map(|v| (v, 0)));
+                }
+            }
+            let stores = all.iter().filter_map(stored_at);
+            stores.for_each(|v| if let Some(m) = moved.iter_mut().find(|m| m.0 == v) { m.1 += 1 });
+            for i in all.iter().filter(|i| i.op == Op::Store && i.msym == MSym::None && i.mindex == NO_OPND) {
+                let passes = stored_at(i).and_then(|v| moved.iter().find(|m| m.0 == v)).is_some_and(|m| i.size == 16 || m.1 >= ROW);
+                if !passes {
+                    self.notes.anywhere |= field(i.disp);
+                    let mut around = self.fl.loop_of[n];
+                    while around != NO_LOOP {
+                        self.notes.within[around as usize] |= field(i.disp);
+                        around = self.fl.loops[around as usize].parent;
                     }
-                } else if i.op == Op::Plain && b.freq > 1.0 && i.ndefs == 1 && f.class(f.opnds(i)[0].v) == Class::Gpr && moved.len() < 32 {
-                    moved.push(f.opnds(i)[0].v);
                 }
             }
         }
@@ -115,15 +138,16 @@ impl Emit<A64> for Emitter<'_> {
         }
     }
     fn steps(&mut self, steps: &[Step], _: bool) {
-        for s in steps {
-            if s.swap {
-                let (Some(a), Some(b)) = (reg(s.dst), reg(s.src)) else { unreachable!() };
-                let t = if s.class == Class::Gpr { FAR } else { V31 };
-                self.mov(t, a);
-                self.mov(a, b);
-                self.mov(b, t);
+        let mut rest = steps;
+        while let Some(s) = rest.first() {
+            let swaps = rest.iter().take_while(|s| s.swap).count();
+            rest[..swaps.max(1)].iter().for_each(|s| self.forget([s.dst, s.src]));
+            if swaps > 0 {
+                self.turn(&rest[..swaps]);
+                rest = &rest[swaps..];
                 continue;
             }
+            rest = &rest[1..];
             match (s.dst, s.src) {
                 (Loc::Reg(d), Loc::Remat(k)) => self.materialize(Reg(d.0), k, s.bytes),
                 (Loc::Reg(d), Loc::Reg(a)) => self.mov(Reg(d.0), Reg(a.0)),
@@ -131,13 +155,22 @@ impl Emit<A64> for Emitter<'_> {
                 (m, Loc::Reg(a)) => self.spill(m, Reg(a.0), s.bytes),
                 (m, Loc::Remat(k)) => self.materialize_in_memory(m, k, s.class, s.bytes),
                 (d, a) => {
-                    self.fill(V31, a, s.bytes.max(8));
-                    self.spill(d, V31, s.bytes.max(8));
+                    let near = s.bytes <= 8 && STR_X.reaches(self.stack_place(d) as i64);
+                    let t = if near { FAR } else { self.vector() };
+                    self.fill(t, a, s.bytes.max(8));
+                    self.spill(d, t, s.bytes.max(8));
                 }
             }
         }
     }
     fn inst(&mut self, i: &MInst) {
+        if i.op == Op::Plain && self.steps_with_the_last_access(i) {
+            return;
+        }
+        match i.n() {
+            n if n > self.loc.len() => self.notes.walked = Default::default(),
+            n => (0..n).for_each(|k| self.forget([self.loc[k]])),
+        }
         match i.op {
             Op::Args => {}
             Op::Jmp | Op::Jcc | Op::Table => unreachable!(),
@@ -178,8 +211,9 @@ impl Emit<A64> for Emitter<'_> {
             }
             Op::TailCall | Op::TailCallInd => {
                 for at in (0..i.disp).step_by(16) {
-                    self.sp_access(LDR_Q, V31, at as u32);
-                    self.sp_access(STR_Q, V31, self.incoming(at as u32));
+                    let t = self.vector();
+                    self.sp_access(LDR_Q, t, at as u32);
+                    self.sp_access(STR_Q, t, self.incoming(at as u32));
                 }
                 self.epilogue();
                 match self.f.calls[i.imm as usize].target {
@@ -202,21 +236,29 @@ impl Emit<A64> for Emitter<'_> {
                 }
             }
             Op::Syscall => {
-                if i.imm != 0 {
+                if i.imm == 2 {
                     self.asm.mov(Width::X, Reg::X16, Reg::X8);
-                    self.asm.svc(0x80);
+                }
+                self.asm.svc(if i.imm == 2 { 0x80 } else { 0 });
+                if i.imm != 0 {
                     self.asm.sel(CSNEG, Width::X, Reg::X0, Reg::X0, Reg::X0, Cond::Lo);
-                } else {
-                    self.asm.svc(0);
                 }
             }
             Op::Privileged => self.asm.privileged(PrivilegedOp::ALL[i.sub as usize], i.imm as u32),
             Op::Exclusive => self.exclusive(i),
             Op::FillLines => self.fill_lines(i),
             Op::CopyLines => self.copy_lines(),
+            Op::LookUp => {
+                let (d, at, first) = (self.r(0), self.r(1), self.r(2));
+                self.asm.tbl(true, false, d, first, i.nuses as u32 - 1, at);
+            }
             Op::LoadThirds => {
                 let (first, at) = (self.r(0), self.r(3));
-                self.asm.ld3(Arr::new(i.imm as u32, true), first, at);
+                self.asm.multi(LD3, Arr::new(i.imm as u32, true), first, at, None);
+            }
+            Op::StoreThirds => {
+                let (first, at) = (self.r(0), self.r(3));
+                self.asm.multi(ST3, Arr::new(i.imm as u32, true), first, at, None);
             }
             Op::SwitchStack => self.switch_stack(i.sub == 1),
             Op::Ret => {
@@ -280,7 +322,7 @@ impl Emit<A64> for Emitter<'_> {
         }
         c.prologue = prologue;
         c.unframed = changes.as_chunks::<2>().0.iter().map(|r| (r[0], r[1])).filter(|r| r.0 != r.1).collect();
-        c.align_log2 = c.align_log2.max(FUNCTION_ALIGN);
+        c.align_log2 = c.align_log2.max(if self.is_packed { PACKED_ALIGN } else { FUNCTION_ALIGN });
         c.unwind = if keeps_record(&self.frame) { pairs(&self.frame).fold(UNWIND_FRAME, |u, k| u | UNWIND_PAIRS[k]) } else { UNWIND_FRAMELESS | (self.frame.size / 16) << 12 };
         c
     }
@@ -299,11 +341,13 @@ impl Emitter<'_> {
         let saved: Vec<usize> = pairs(&self.frame).collect();
         if below - 16 <= FURTHEST_PAIR {
             let top = below as i32 - 16;
-            self.asm.alu_imm12(SUB, Width::X, Reg::SP, Reg::SP, below);
-            self.asm.pair(STP_X, Reg::FP, Reg::LR, Mem::Off(Reg::SP, top));
-            for (n, k) in saved.into_iter().enumerate() {
-                let (x, y) = SAVED_PAIRS[k];
-                self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Off(Reg::SP, top - 16 * (n as i32 + 1)));
+            let mut places = saved_at(&self.frame, &saved);
+            match places.pop_if(|lowest| lowest.2 == 0 && below <= FURTHEST_PAIR) {
+                Some((x, y, _)) => self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Pre(Reg::SP, -(below as i32))),
+                None => self.asm.alu_imm12(SUB, Width::X, Reg::SP, Reg::SP, below),
+            }
+            for (x, y, at) in places {
+                self.asm.pair(if x.is_vec() { STP_D } else { STP_X }, y, x, Mem::Off(Reg::SP, at));
             }
             self.asm.alu_imm12(ADD, Width::X, Reg::FP, Reg::SP, top as u32);
             return;
@@ -375,36 +419,11 @@ impl Emitter<'_> {
         }
     }
     fn tied(&mut self, i: &MInst) -> usize {
-        let (n, nd) = (i.n(), i.ndefs as usize);
-        let ops = self.f.opnds(i);
-        let k = match tie(i, ops, &self.loc[..n]) {
-            Tie::Same(k) => k,
-            Tie::Move(k) => {
-                self.mov(self.r(0), self.r(nd + k));
-                k
-            }
-            Tie::Exchange(k) => {
-                let (d, from) = (self.r(0), self.r(nd + k));
-                let t = if d.is_vec() { V31 } else { FAR };
-                self.mov(t, d);
-                self.mov(d, from);
-                let held = self.loc[0];
-                for l in &mut self.loc[nd..n] {
-                    if *l == held {
-                        *l = Loc::Reg(t.into());
-                    }
-                }
-                k
-            }
-        };
-        self.loc[nd + k] = self.loc[0];
-        k
+        self.tie(i, |r| if r.0 >= 32 { V31 } else { FAR }.into(), |e, d, s| e.mov(Reg(d.0), Reg(s.0)))
     }
     fn plain(&mut self, i: &MInst) {
         let n = i.n();
         let ops = self.f.opnds(i);
-        let mut w = i.vop.0;
-        let mut at = i.disp as u32;
         if i.ndefs > 0 && ops[0].con == crate::mir::Con::Tied {
             let k = self.tied(i);
             if i.imm == BY_MASK {
@@ -419,10 +438,7 @@ impl Emitter<'_> {
             self.loc.swap(1, 1 + k);
         }
         let then = i.imm as u32;
-        for k in 0..n {
-            w |= self.encoded(k) << (at & 31);
-            at >>= 5;
-        }
+        let w = crate::words::registers(i.vop.0, i.disp, (0..n).map(|k| self.encoded(k)));
         self.asm.word(w);
         if then != 0 {
             let d = self.encoded(0);
@@ -474,15 +490,52 @@ impl Emitter<'_> {
         {
             let step = 1 << form.log2();
             let is_load = is_load(form);
-            let clash = is_load && (first == t || first == b || b == Reg::SP || self.notes.touches(first_off) || self.notes.touches(off));
+            let clash = is_load && (first == t || first == b || b == Reg::SP || self.stored_apart(first_off) || self.stored_apart(off));
             let low = off.min(first_off);
             if !clash && (off - first_off).abs() == step && low % step == 0 && (-64..64).contains(&(low / step)) {
                 self.asm.buf.pop();
                 let (x, y) = if first_off < off { (first, t) } else { (t, first) };
-                return self.asm.pair(pair, x, y, Mem::Off(b, low));
+                self.asm.pair(pair, x, y, Mem::Off(b, low));
+                return self.remember(b, low, [x, y]);
             }
         }
         self.asm.load(form, t, Mem::Off(b, off));
+        self.remember(b, off, [t, t]);
+    }
+    fn forget<const N: usize>(&mut self, places: [Loc; N]) {
+        places.into_iter().filter_map(reg).filter(|r| !r.is_vec()).for_each(|r| self.notes.walked[r.enc() as usize] = 0);
+    }
+    fn remember(&mut self, b: Reg, off: i32, moved: [Reg; 2]) {
+        let walks = off == 0 && b != Reg::SP && !moved.contains(&b);
+        self.notes.walked[b.enc() as usize] = if walks { self.asm.pos() } else { 0 };
+    }
+    fn steps_with_the_last_access(&mut self, i: &MInst) -> bool {
+        if i.vop.0 >> 22 != 0x244 || i.n() != 2 || self.loc[0] != self.loc[1] {
+            return false;
+        }
+        let Some(b) = reg(self.loc[0]) else { return false };
+        let (end, by) = (self.notes.walked[b.enc() as usize], i.vop.0 >> 10 & 0xfff);
+        if end <= self.asm.bound || b.is_vec() {
+            return false;
+        }
+        let word = &mut self.asm.buf[end as usize / 4 - 1];
+        let steps = if *word & 0x3b00_0000 == 0x3900_0000 {
+            (by < 256).then_some((*word & !0x0100_0000) | by << 12 | 0x400)
+        } else {
+            let log2 = if *word >> 26 & 1 != 0 { 2 + (*word >> 30) } else { 2 + (*word >> 31) };
+            (by >> log2 << log2 == by && by >> log2 < 64).then_some((*word & !0x0100_0000) | 0x0080_0000 | by >> log2 << 15)
+        };
+        let Some(steps) = steps else { return false };
+        *word = steps;
+        self.notes.walked[b.enc() as usize] = 0;
+        true
+    }
+    fn stored_apart(&self, off: i32) -> bool {
+        let stored = match self.fl.loop_of[self.at] {
+            NO_LOOP => self.notes.anywhere,
+            l => self.notes.within[l as usize],
+        };
+        stored & field(off) != 0
     }
     fn previous(&self, form: Access, b: Reg) -> Option<(Reg, i32)> {
         let at = self.asm.pos();
@@ -502,6 +555,10 @@ impl Emitter<'_> {
             return Some((t, (w as i32) << 11 >> 23));
         }
         None
+    }
+    fn vector(&mut self) -> Reg {
+        self.also_changed.add(V31.into());
+        V31
     }
     fn sp_access(&mut self, form: Access, t: Reg, at: u32) {
         self.reach(form, t, Reg::SP, at as i64);
@@ -527,8 +584,34 @@ impl Emitter<'_> {
         off + if self.framed { A64::frame_bytes(&self.frame) } else { 0 }
     }
 
+    fn turn(&mut self, swaps: &[Step]) {
+        let mut holds: [u8; 64] = std::array::from_fn(|k| k as u8);
+        for s in swaps {
+            let (Loc::Reg(a), Loc::Reg(b)) = (s.dst, s.src) else { unreachable!("only registers are exchanged") };
+            holds.swap(a.0 as usize, b.0 as usize);
+        }
+        for first in 0..holds.len() {
+            if holds[first] as usize == first {
+                continue;
+            }
+            let free = if Reg(first as u8).is_vec() { self.vector() } else { FAR };
+            self.mov(free, Reg(first as u8));
+            let mut to = first;
+            loop {
+                let from = std::mem::replace(&mut holds[to], to as u8) as usize;
+                if from == first {
+                    break;
+                }
+                self.mov(Reg(to as u8), Reg(from as u8));
+                to = from;
+            }
+            self.mov(Reg(to as u8), free);
+        }
+    }
+
     fn materialize(&mut self, d: Reg, k: u32, bytes: u8) {
         match self.f.remats[k as usize] {
+            Remat::Int(c) if super::parts(c) > MOST_PARTS => self.asm.load_literal(d, &c.to_le_bytes()),
             Remat::Int(c) => self.asm.mov_imm(d, c as u64),
             Remat::Zero => self.asm.movi(true, d, imm::modified(0).unwrap()),
             Remat::Ones => self.asm.movi(true, d, imm::modified(!0).unwrap()),
@@ -537,7 +620,7 @@ impl Emitter<'_> {
                     ConstLoad::Full => bytes as usize,
                     ConstLoad::Scalar32 => 4,
                     ConstLoad::Scalar64 => 8,
-                    ConstLoad::Mask => unreachable!("no mask registers"),
+                    ConstLoad::Mask | ConstLoad::Lanes(_) => unreachable!("no mask registers"),
                 };
                 let f = self.f;
                 self.constant(d, &f.rodata.bytes[off as usize..][..n]);
@@ -592,15 +675,17 @@ impl Emitter<'_> {
             return self.sp_access(STR_X, Reg::ZR, at);
         }
         if class == Class::Vec {
-            self.materialize(V31, k, bytes);
-            return self.spill(m, V31, bytes.max(8));
+            let t = self.vector();
+            self.materialize(t, k, bytes);
+            return self.spill(m, t, bytes.max(8));
         }
         self.materialize(FAR, k, 8);
         if STR_X.reaches(self.stack_place(m) as i64) {
             return self.spill(m, FAR, 8);
         }
-        self.mov(V31, FAR);
-        self.spill(m, V31, 8);
+        let t = self.vector();
+        self.mov(t, FAR);
+        self.spill(m, t, 8);
     }
     fn add_far(&mut self, d: Reg, base: Reg, off: i64) {
         let (op, n) = if off < 0 { (SUB, off.unsigned_abs()) } else { (ADD, off as u64) };
@@ -640,13 +725,15 @@ impl Emitter<'_> {
         }
         let saved: Vec<usize> = pairs(&self.frame).collect();
         if below - 16 <= FURTHEST_PAIR {
-            let top = below as i32 - 16;
-            for (n, &k) in saved.iter().enumerate().rev() {
-                let (x, y) = SAVED_PAIRS[k];
-                self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Off(Reg::SP, top - 16 * (n as i32 + 1)));
+            let mut places = saved_at(&self.frame, &saved);
+            let lowest = places.pop_if(|lowest| lowest.2 == 0 && below <= FURTHEST_PAIR);
+            for (x, y, at) in places.into_iter().rev() {
+                self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Off(Reg::SP, at));
             }
-            self.asm.pair(LDP_X, Reg::FP, Reg::LR, Mem::Off(Reg::SP, top));
-            return self.asm.alu_imm12(ADD, Width::X, Reg::SP, Reg::SP, below);
+            return match lowest {
+                Some((x, y, _)) => self.asm.pair(if x.is_vec() { LDP_D } else { LDP_X }, y, x, Mem::Post(Reg::SP, below as i32)),
+                None => self.asm.alu_imm12(ADD, Width::X, Reg::SP, Reg::SP, below),
+            };
         }
         if self.frame.size > 0 {
             self.move_sp(ADD, self.frame.size);
@@ -722,7 +809,7 @@ impl Emitter<'_> {
         self.lines(STP_Q, [v; 4], FAR);
     }
     fn copy_lines(&mut self) {
-        let held = [self.r(0), self.r(1), self.r(2), V31];
+        let held = [self.r(0), self.r(1), self.r(2), self.vector()];
         let (from, d, s, n) = (self.r(3), self.r(4), self.r(5), self.r(6));
         let last = self.asm.label();
         self.lines(LDP_Q, held, s);

@@ -219,8 +219,13 @@ impl Whole {
         let mut accepted: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         for (m, rights) in self.members().iter().zip(&self.rights).filter(|(m, _)| names.is_empty() || names.contains(&m.name)) {
             println!("{} from {}", m.title(), m.from);
-            for (line, at) in rights {
+            if m.is_vouched_for {
+                println!("  it is part of the compiler and trusted like std: nothing has to be accepted");
+            }
+            let is_told = |line: &str| !m.is_vouched_for || line.starts_with("needs ") || line.starts_with("takes ");
+            for (line, at) in rights.iter().filter(|r| is_told(r.0)) {
                 let state = match m.accepted.contains(line) {
+                    _ if m.is_vouched_for => "uses",
                     true => "accepted",
                     false if accept => "accepted now",
                     false if line.starts_with(rights::OF_TESTS) => "for tests",
@@ -231,16 +236,22 @@ impl Whole {
                 let place = sources.loc(sources.called(*at).lo).map_or(String::new(), |l| format!(", {}:{}", l.file.path.display(), l.line));
                 println!("  {state:<12}  {line}   ({}{place})", rights::meaning(line));
             }
+            match rights.keys().filter(|line| !is_told(line)).count() {
+                0 => {}
+                n => println!("  and {n} assumptions of its trusted modules, which the tests of the compiler hold"),
+            }
             let is_known = self.checked.errors == 0;
             for line in m.accepted.iter().filter(|a| !rights.contains_key(*a)) {
                 println!("  {:<12}  {line}", if is_known { "no longer" } else { "accepted" });
             }
             if !is_known {
                 println!("  what else it asks for is not known before the errors are gone");
-            } else if rights.is_empty() {
+            } else if rights.is_empty() && !m.is_vouched_for {
                 println!("  it asks for nothing: no trusted module, no C, no service of the system");
             }
-            accepted.insert((m.name.clone(), m.version.clone()), rights.keys().cloned().collect());
+            if !m.is_vouched_for {
+                accepted.insert((m.name.clone(), m.version.clone()), rights.keys().cloned().collect());
+            }
         }
         if accept {
             let folder = &self.checked.folder;

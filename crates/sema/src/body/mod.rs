@@ -149,7 +149,7 @@ pub struct Fcx<'a> {
     given: Vec<(ExprId, Span)>,
     places: places::Places,
     repeated: Vec<ExprId>,
-    given_to_c: Vec<ExprId>,
+    given_to_c: Vec<(ExprId, bool)>,
     lends: bool,
     views_in_arms: Vec<ExprId>,
     handlers: Vec<DefId>,
@@ -504,14 +504,31 @@ impl<'a> Fcx<'a> {
     }
 
     fn speaks_of_memory(&self, e: ExprId) -> bool {
+        self.states_of_memory(e) > 0
+    }
+    fn states_of_memory(&self, e: ExprId) -> usize {
         match self.body.exprs[e].kind {
-            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.cx.p.states_of_memory(def),
-            ExprKind::Logic(_, x, y) => self.speaks_of_memory(x) || self.speaks_of_memory(y),
-            _ => false,
+            ExprKind::Call { callee: Callee::Fn { def, .. }, .. } => self.cx.p.states_of_memory(def) as usize,
+            ExprKind::Logic(LogicOp::Implies, _, y) => self.states_of_memory(y),
+            ExprKind::Logic(_, x, y) => self.states_of_memory(x) + self.states_of_memory(y),
+            ExprKind::If { then, els, .. } => [then, els].into_iter().filter(|e| e.is_some()).map(|e| self.states_of_memory(e)).sum(),
+            ExprKind::Block { tail, .. } if tail.is_some() => self.states_of_memory(tail),
+            ExprKind::Quant { body: x, .. } | ExprKind::Old(x) | ExprKind::Coerce(_, x) => self.states_of_memory(x),
+            _ => 0,
         }
     }
     fn contract(&mut self, e: ast::ExprId) -> ExprId {
-        self.in_spec(false, |f| f.cond(e))
+        let first = self.body.exprs.len();
+        let c = self.in_spec(false, |f| f.cond(e));
+        let states = |x: &&Expr| matches!(x.kind, ExprKind::Call { callee: Callee::Fn { def, .. }, .. } if self.cx.p.states_of_memory(def));
+        let mut all = self.body.exprs.raw[first..].iter().filter(states);
+        if let Some(x) = all.next()
+            && 1 + all.count() != self.states_of_memory(c)
+        {
+            let d = Diag::error("E0305", x.span, "what is said of raw memory can neither be denied nor compared, nor decide something");
+            self.diags.push(d.note("such a condition stands alone, beside `&&` and `||`, after `implies`, in `forall` or in the branches of an `if`"));
+        }
+        c
     }
 
     #[inline]
@@ -650,6 +667,9 @@ impl<'a> Fcx<'a> {
             }
             (TyKind::Adt(c, _), TyKind::Str | TyKind::Adt(..)) if self.cx.p.lang.items.get(&sym::CSTR) == Some(&c) && (g == Ty::STR || g.as_adt().is_some_and(|(s, _)| s == lang.string)) => {
                 d = d.note("C looks for a zero at the end of a text: `\"{text}\"` with the text inside has one, and needs no `Alloc`");
+            }
+            (TyKind::Adt(c, _), TyKind::Str | TyKind::Adt(..)) if self.cx.p.lang.items.get(&sym::WSTR) == Some(&c) && (g == Ty::STR || g.as_adt().is_some_and(|(s, _)| s == lang.string)) => {
+                d = d.note("only a literal becomes UTF-16 by itself: `let wide = utf16.to_wide(text)` makes a text at run time, and `WStr.ended(wide)` passes it");
             }
             _ if w.is_numeric() && g.is_numeric() => {
                 d = d.note(format!("convert it explicitly with `as {}`", self.show(w)));

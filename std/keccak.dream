@@ -45,7 +45,7 @@ fn round_constants() -> [u64; 24] {
     all
 }
 
-@internal
+@raw
 pub fn permute<T: Lane>(mut s: [T; 25]) {
     var [a0, a1, a2, a3, a4, b0, b1, b2, b3, b4, c0, c1, c2, c3, c4, d0, d1, d2, d3, d4, e0, e1, e2, e3, e4] =
         s
@@ -127,7 +127,7 @@ pub fn permute<T: Lane>(mut s: [T; 25]) {
     ]
 }
 
-@internal
+@raw
 @inline
 pub fn word_from(bytes: [u8]) -> u64
     requires bytes.len >= 8
@@ -214,24 +214,24 @@ fn digest(rate: usize, mark: u8, parts: [[u8]], mut into: [u8])
     sponge.take(mut into)
 }
 
-@internal
+@raw
 pub fn sha3_256(parts: [[u8]]) -> [u8; 32] {
     var out = [0u8; 32]
     digest(136, SHA3, parts, mut out)
     out
 }
 
-@internal
+@raw
 pub fn sha3_512(parts: [[u8]]) -> [u8; 64] {
     var out = [0u8; 64]
     digest(72, SHA3, parts, mut out)
     out
 }
 
-@internal
+@raw
 pub fn shake256(parts: [[u8]], mut into: [u8]) { digest(136, SHAKE, parts, mut into) }
 
-@internal
+@raw
 pub fn shake128(parts: [[u8]]) -> Sponge {
     var sponge = Sponge.new(168)
     for part in parts { sponge.add(part) }

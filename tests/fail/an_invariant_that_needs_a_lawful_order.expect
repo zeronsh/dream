@@ -1,0 +1,22 @@
+error[E0710]: the `invariant` of what `made` makes is only proven for types whose order keeps its laws, and `Odd` breaks them
+  --> tests/fail/an_invariant_that_needs_a_lawful_order.dream:22:4
+   |
+22 | fn made<T: Ord>(x: T, y: T) -> Spot {
+   |    ^^^^
+   = comparing must agree with itself: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large; give the type such an order, or test with `if` what the `invariant` asks for
+
+error[E0710]: the `invariant` of what `changed` makes is only proven for types whose order keeps its laws, and `Odd` breaks them
+  --> tests/fail/an_invariant_that_needs_a_lawful_order.dream:25:4
+   |
+25 | fn changed<T: Ord>(mut s: Spot, x: T, y: T) {
+   |    ^^^^^^^
+   = comparing must agree with itself: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large; give the type such an order, or test with `if` what the `invariant` asks for
+
+error[E0710]: the `invariant` of what `free` makes is only proven for types whose order keeps its laws
+  --> tests/fail/an_invariant_that_needs_a_lawful_order.dream:32:4
+   |
+32 | fn free<K: Keyed + Copy>(p: K, q: K) -> Free<K> {
+   |    ^^^^
+   = comparing must agree with itself: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large; give the type such an order, or test with `if` what the `invariant` asks for
+
+3 errors; `dream explain E0710` tells more

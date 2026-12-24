@@ -47,14 +47,15 @@ pub struct Frame<'p> {
     pub alias: FxHashMap<LocalId, Place>,
     pub log: Vec<(LocalId, T)>,
     pub lent_out: Vec<(Place, Ty)>,
+    pub chosen: Vec<PatId>,
 }
 impl<'p> Frame<'p> {
     pub fn now(&self) -> Frame<'p> {
         let Frame { ref env, ref old, ref alias, ref lent_out, .. } = *self;
-        Frame { env: env.clone(), old: old.clone(), alias: alias.clone(), lent_out: lent_out.clone(), log: vec![], math: true, ..*self }
+        Frame { env: env.clone(), old: old.clone(), alias: alias.clone(), lent_out: lent_out.clone(), log: vec![], math: true, chosen: vec![], ..*self }
     }
     pub fn new(def: DefId, body: &'p Body, targs: Tys) -> Frame<'p> {
-        Frame { def, body, targs, env: vec![T::NONE; body.locals.len()], old: vec![], in_old: false, math: true, alias: FxHashMap::default(), log: vec![], lent_out: vec![] }
+        Frame { def, body, targs, env: vec![T::NONE; body.locals.len()], old: vec![], in_old: false, math: true, alias: FxHashMap::default(), log: vec![], lent_out: vec![], chosen: vec![] }
     }
     pub fn subst(&self, t: Ty) -> Ty {
         if self.targs.is_empty() { t } else { t.subst(self.targs) }
@@ -118,6 +119,8 @@ pub struct Ops<'p> {
     pub in_math: bool,
     pub layered: bool,
     pub raw: bool,
+    pub lawless: Vec<u32>,
+    pub partly_lawless: bool,
     pub proving: Option<DefId>,
     pub in_body: bool,
     pub ghost_calls: bool,
@@ -167,7 +170,7 @@ impl<'p> Ops<'p> {
             depth: 0,
             in_math: false,
             layered: false,
-            raw: false,
+            raw: false, lawless: vec![], partly_lawless: false,
             proving: None,
             in_body: false,
             ghost_calls: false,
@@ -195,6 +198,8 @@ impl<'p> Ops<'p> {
         self.path.clear();
         self.depth = 0;
         self.raw = raw;
+        self.lawless.clear();
+        self.partly_lawless = false;
         self.proving = None;
         self.family.clear();
         self.memory = Default::default();
@@ -390,6 +395,13 @@ impl<'p> Ops<'p> {
             _ => Ty::ERROR,
         }
     }
+    pub fn is_one_shape(&self, t: Ty) -> bool {
+        match self.bare(t).kind() {
+            TyKind::Adt(d, _) => self.sh.p.adts.get(&d).is_some_and(|x| !x.is_enum && x.variants.len() == 1),
+            TyKind::Tuple(_) => true,
+            _ => false,
+        }
+    }
     pub fn field_count(&self, t: Ty, variant: u32) -> u32 {
         match self.bare(t).kind() {
             TyKind::Adt(d, _) => self.sh.p.adts.get(&d).and_then(|x| x.variants.get(variant as usize)).map_or(0, |v| v.fields.len() as u32),
@@ -554,7 +566,7 @@ impl<'p> Ops<'p> {
         let b = fr.body;
         let mut out: Vec<(Place, Ty)> = vec![];
         for x in &b.exprs.raw {
-            if let ExprKind::Intrinsic { op: Intrinsic::AddrOf, args, .. } = x.kind
+            if let ExprKind::Intrinsic { op: Intrinsic::AddrOf | Intrinsic::AddrOfMut, args, .. } = x.kind
                 && let Some((p, t, _)) = self.lent_place(fr, b.expr_lists[args][0])
                 && !out.iter().any(|o| o.0 == p)
             {
@@ -784,7 +796,7 @@ impl<'p> Ops<'p> {
                 BinOp::Le => (a, b, "le"),
                 _ => (b, a, "le"),
             };
-            return self.app(Key::Prim(name, t), &[x, y], K::BOOL);
+            return self.compared(name, t, x, y);
         };
         match op {
             BinOp::Lt => self.ar.lt(x, y),
@@ -808,7 +820,7 @@ impl<'p> Ops<'p> {
             TyKind::Slice(x) | TyKind::Array(x, _) => self.order(x, total),
             TyKind::Tuple(ts) => ts.iter().try_fold(true, |s, x| self.order(*x, total).map(|y| y && s)),
             TyKind::Param(..) | TyKind::Assoc { .. } => {
-                let t = self.has_trait(t, if total { self.sh.ids.ord } else { self.sh.ids.eq });
+                let t = self.lawless.is_empty() && self.has_trait(t, if total { self.sh.ids.ord } else { self.sh.ids.eq });
                 t.then_some(false)
             }
             TyKind::Adt(d, args) => {
@@ -817,7 +829,7 @@ impl<'p> Ops<'p> {
                 let plain = [ids.option, ids.result, ids.ordering].contains(&d);
                 match resolve::find_impl_in(self.sh.p, &self.bounds, want, t, &[], 0) {
                     Some((im, _)) if self.sh.is_std(im) => args.iter().try_fold(plain, |s, x| if matches!(self.bare(*x).kind(), TyKind::ConstInt(_)) { Some(s) } else { self.order(*x, total).map(|y| y && s) }),
-                    Some((im, _)) => crate::law::lawful(self.sh, im).then_some(false),
+                    Some((im, iargs)) => (crate::law::lawful(self.sh, im) && self.orders_are_kept(&self.sh.p.impls[&im].generics.bounds, iargs)).then_some(false),
                     None => None,
                 }
             }
@@ -825,6 +837,38 @@ impl<'p> Ops<'p> {
         };
         self.orders.insert((t, total), r);
         r
+    }
+    fn orders_of(&self, t: Ty, of: TraitRef, depth: usize, found: &mut Vec<(Ty, bool)>) -> bool {
+        const DEEPEST: usize = 8;
+        let ids = &self.sh.ids;
+        if [ids.ord, ids.eq].contains(&of.def) {
+            found.push((t, of.def == ids.ord));
+            return true;
+        }
+        let p = self.sh.p;
+        if !p.promises_something(of.def) {
+            return true;
+        }
+        let tr = &p.traits[&of.def];
+        let given = intern_tys(&[&[t], of.args].concat());
+        let is_open = !self.lawless.is_empty() && matches!(self.bare(t).kind(), TyKind::Param(..) | TyKind::Assoc { .. });
+        !is_open
+            && depth < DEEPEST
+            && resolve::find_impl_in(p, &self.bounds, of.def, self.bare(t), of.args, 0).is_none_or(|(im, iargs)| {
+                p.impls[&im].generics.bounds.iter().all(|b| self.orders_of(b.ty.subst(iargs), TraitRef { def: b.trait_.def, args: dream_thir::subst_tys(b.trait_.args, iargs) }, depth + 1, found))
+            })
+            && tr.supers.iter().all(|s| self.orders_of(t, TraitRef { def: s.def, args: dream_thir::subst_tys(s.args, given) }, depth + 1, found))
+            && tr.promises.iter().all(|(name, promised)| {
+                let part = Ty::new(TyKind::Assoc { of: t, trait_: of.def, args: of.args, name: *name });
+                self.orders_of(part, TraitRef { def: promised.def, args: dream_thir::subst_tys(promised.args, given) }, depth + 1, found)
+            })
+    }
+    fn orders_given(&self, bounds: &[Bound], targs: Tys) -> Option<Vec<(Ty, bool)>> {
+        let mut found = vec![];
+        bounds.iter().all(|b| self.orders_of(b.ty.subst(targs), TraitRef { def: b.trait_.def, args: dream_thir::subst_tys(b.trait_.args, targs) }, 0, &mut found)).then_some(found)
+    }
+    pub fn orders_are_kept(&mut self, bounds: &[Bound], targs: Tys) -> bool {
+        self.orders_given(bounds, targs).is_some_and(|all| all.into_iter().all(|(t, total)| self.order(t, total).is_some()))
     }
     pub fn order_key(&mut self, t: Ty) -> Option<u64> {
         let t = self.bare(t);
@@ -900,7 +944,8 @@ impl<'p> Ops<'p> {
                         x
                     }
                     (Some(x), None) | (None, Some(x)) => x,
-                    _ => self.app(Key::Fn(f, fargs), &[a, b], K::BOOL),
+                    _ if self.sh.info(f).deterministic && self.sh.compares_steadily(t) => self.app(Key::Fn(f, fargs), &[a, b], K::BOOL),
+                    _ => self.fresh(Ty::BOOL, sym::EMPTY),
                 }
             }
             _ => self.rank_equal(a, b, t),
@@ -936,7 +981,10 @@ impl<'p> Ops<'p> {
             let (p, q) = (ok(self, a), ok(self, b));
             return self.ar.and(&[p, q, e]);
         }
-        self.app(Key::Prim("eq", t), &[a, b], K::BOOL)
+        self.compared("eq", t, a, b)
+    }
+    fn compared(&mut self, name: &'static str, t: Ty, a: T, b: T) -> T {
+        if self.sh.compares_steadily(t) { self.app(Key::Prim(name, t), &[a, b], K::BOOL) } else { self.fresh(Ty::BOOL, sym::EMPTY) }
     }
     pub fn ordering(&mut self, a: T, b: T, t: Ty) -> Option<T> {
         let (x, y) = self.ranks(a, b, t)?;
@@ -1059,7 +1107,7 @@ impl<'p> Ops<'p> {
             }
             (Intrinsic::Clz | Intrinsic::Ctz | Intrinsic::Popcnt, _) => {
                 let k = self.kind(ret);
-                let r = self.app(Key::Prim(op.name(), targs[0]), a, k);
+                let r = self.app(Key::Prim(op.stated(), targs[0]), a, k);
                 let top = self.ar.int(int.map_or(64, |i| i.bits()) as i128);
                 let f = self.ar.le(r, top);
                 self.fact(f);
@@ -1084,7 +1132,7 @@ impl<'p> Ops<'p> {
             (Intrinsic::AlignOf, _) => self.align_of(targs[0]),
             (Intrinsic::IsCopy | Intrinsic::OwnsMemory | Intrinsic::TypeName, _) => {
                 let k = self.kind(ret);
-                self.app(Key::Prim(op.name(), targs.first().copied().unwrap_or(Ty::UNIT)), &[], k)
+                self.app(Key::Prim(op.stated(), targs.first().copied().unwrap_or(Ty::UNIT)), &[], k)
             }
             _ => return None,
         })
@@ -1178,6 +1226,9 @@ impl<'p> Ops<'p> {
         if let Some(v) = self.inline(def, targs, args) {
             return v;
         }
+        if self.raw && !self.memory.on && self.reads_memory(def, targs) {
+            return self.fresh(ret, sym::EMPTY);
+        }
         let k = if sig.flavor == FnFlavor::Ghost { self.math_kind(ret) } else { self.kind(ret) };
         let r = self.app(Key::Fn(def, targs), args, k);
         let heavy = self.sh.info(def).heavy;
@@ -1189,7 +1240,7 @@ impl<'p> Ops<'p> {
         if sig.flavor != FnFlavor::Ghost {
             self.array_len(r, ret);
         }
-        if sig.flavor == FnFlavor::Ghost && self.depth < 3 && args.iter().all(|a| self.closed(*a)) && !self.ghost_calls && self.keeps_promise(def, self.depth == 0) {
+        if sig.flavor == FnFlavor::Ghost && self.depth < 3 && args.iter().all(|a| self.closed(*a)) && !self.ghost_calls && self.keeps_promise(def, targs, self.depth == 0) {
             let mark = self.side.len();
             let f = self.promise(def, targs, args, r);
             self.side.truncate(mark);
@@ -1200,13 +1251,19 @@ impl<'p> Ops<'p> {
         }
         r
     }
-    fn keeps_promise(&self, def: DefId, smaller: bool) -> bool {
+    fn reads_memory(&self, def: DefId, targs: Tys) -> bool {
+        let shows = |t: Ty| crate::shared::shows_contents(self.sh.p, t, &mut dream_base::FxHashSet::default());
+        let is_said = self.sh.p.body(def).is_none_or(|b| b.value.0.is_none()) && self.sh.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
+        !self.sh.p.states_of_memory(def) && (!is_said && !self.sh.info(def).deterministic || self.sh.p.fns.get(&def).is_some_and(|s| s.params.iter().any(|q| shows(q.ty.subst(targs)))))
+    }
+    fn keeps_promise(&mut self, def: DefId, targs: Tys, smaller: bool) -> bool {
         let fine = match self.proving {
             Some(_) if self.family.contains(&def) => smaller && self.in_body,
             Some(p) => !self.sh.reaches(def, p),
             None => true,
         };
-        fine && self.watch.is_none() && (!self.sh.info(def).recursive || crate::law::terminates(self.sh, def))
+        let p = self.sh.p;
+        fine && self.watch.is_none() && p.fns.get(&def).is_none_or(|s| self.orders_are_kept(&s.generics.bounds, targs)) && (!self.sh.info(def).recursive || crate::law::terminates(self.sh, def))
     }
     fn promise(&mut self, def: DefId, targs: Tys, args: &[T], result: T) -> T {
         let mut all = vec![];
@@ -1264,6 +1321,12 @@ impl<'p> Ops<'p> {
         let p = self.sh.p;
         let (parent, name) = (p.defs[def].parent, p.defs[def].name);
         if p.services.contains_key(&parent) {
+            return false;
+        }
+        if let Some(sig) = p.fns.get(&def)
+            && !targs.is_empty()
+            && !self.orders_given(&sig.generics.bounds, targs).is_some_and(|all| all.into_iter().all(|(t, _)| self.sh.compares_steadily(self.bare(t))))
+        {
             return false;
         }
         let Some(t) = p.traits.get(&parent) else { return true };
@@ -1434,7 +1497,7 @@ impl Unfold for Unfolder<'_, '_> {
         let e = if self.ops.ar.sort(app) == self.ops.ar.sort(v) { self.ops.ar.eq(app, v) } else { Arena::TRUE };
         let mut r = self.ops.ar.implies(g, e);
         r = self.ops.ar.and(&[defined, r]);
-        if sig.flavor == FnFlavor::Ghost && self.ops.keeps_promise(def, false) {
+        if sig.flavor == FnFlavor::Ghost && self.ops.keeps_promise(def, targs, false) {
             let promise = self.ops.promise(def, targs, &args, app);
             let promise = self.ops.ar.implies(g, promise);
             r = self.ops.ar.and(&[r, promise]);

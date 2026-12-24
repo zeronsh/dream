@@ -2,8 +2,8 @@ use dream_base::par::par_for;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const PROGRAMS: [&str; 12] = [
-    "apps/dawk/main", "apps/ddu/main", "apps/dfd/main", "apps/dgrep/main", "apps/djq/main", "examples/actors/main", "examples/chess/main", "examples/get", "examples/kv/main", "examples/library/main", "examples/quorum/main", "examples/search/main",
+const PROGRAMS: [&str; 15] = [
+    "apps/dawk/main", "apps/ddu/main", "apps/dfd/main", "apps/dgrep/main", "apps/djq/main", "examples/actors/main", "examples/archive/main", "examples/chess/main", "examples/get", "examples/kv/main", "examples/library/main", "examples/quorum/main", "examples/search/main", "bench/actors/actors", "bench/cores/cores",
 ];
 const BASE: u64 = 0x40_0000;
 

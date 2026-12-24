@@ -1,0 +1,139 @@
+struct Dice { state: u64 }
+
+impl Dice {
+    fn roll(mut self, sides: usize) -> usize {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        (self.state >> 33) as usize % max(sides, 1)
+    }
+}
+
+struct Person {
+    number: usize
+    name: String
+}
+
+@align(256)
+struct Wide {
+    name: str
+    number: usize
+}
+
+struct Seen {
+    name: str
+    number: usize
+}
+
+fn some_text(mut d: Dice, kind: usize) -> String
+    needs Alloc
+{
+    var text = String.new()
+    match kind {
+        0 => for _ in 0..d.roll(12) { text.push_byte(b'a' + d.roll(26) as u8) }
+        1 => for _ in 0..d.roll(20) { text.push_byte(d.roll(2) as u8) }
+        2 => {
+            for _ in 0..d.roll(5) * 8 { text.push_byte(b'x') }
+            for _ in 0..d.roll(3) { text.push_byte(d.roll(3) as u8) }
+        }
+        3 => {
+            text.push_str("the same long beginning of every text ")
+            text.push_str("{d.roll(5000)}")
+        }
+        4 => text.push_str("{d.roll(7)}")
+        5 => for _ in 0..d.roll(4) { text.push_str(if d.roll(2) == 0 { "é" } else { "\u{10ffff}" }) }
+        _ => {
+            for _ in 0..d.roll(40) { text.push_byte(b'q') }
+            if d.roll(4) != 0 { text.push_str("{d.roll(100000)}") }
+        }
+    }
+    text
+}
+
+fn in_order(n: usize, before: fn(usize, usize) -> bool) -> bool {
+    for i in 1..n { if !before(i - 1, i) { return false } }
+    true
+}
+
+fn check(seed: u64, n: usize, kind: usize)
+    needs Alloc
+{
+    var d = Dice { state: seed *% 77 +% n as u64 *% 10 +% kind as u64 }
+    let people: Vec<Person> = (0..n).map(|i| Person { number: i, name: some_text(mut d, kind) }).collect()
+    var expected: Vec<Seen> = people.iter().map(|p| Seen { name: p.name, number: p.number }).collect()
+    expected.sort_by(|a, b| a.name.cmp(b.name).then(a.number.cmp(b.number)))
+    assert expected.len == n
+    let same = |i: usize, name: str, number: usize| i < expected.len && expected[i].name == name && expected[i].number == number
+
+    var seen: Vec<Seen> = people.iter().map(|p| Seen { name: p.name, number: p.number }).collect()
+    seen.sort_by(|a, b| a.name.cmp(b.name))
+    assert seen.len == n && seen.iter().enumerate().all(|(i, s)| same(i, s.name, s.number))
+
+    seen.sort_by(|a, b| a.number.cmp(b.number))
+    seen.sort_by_key(|s| s.name)
+    assert seen.len == n && seen.iter().enumerate().all(|(i, s)| same(i, s.name, s.number))
+
+    seen.reverse()
+    seen.sort_by(|a, b| b.name.cmp(a.name))
+    assert seen.len == n && in_order(n, |i, j| i < seen.len && j < seen.len && seen[i].name >= seen[j].name)
+
+    var names: Vec<str> = people.iter().map(|p| p.name.as_str()).collect()
+    names.sort()
+    assert names.len == n && names.iter().enumerate().all(|(i, name)| i < expected.len && expected[i].name == name)
+
+    var moved: Vec<Person> = people.iter().map(|p| Person { number: p.number, name: p.name.clone() }).collect()
+    moved.sort_by(|a, b| a.name.cmp(b.name))
+    assert moved.len == n && moved.iter().enumerate().all(|(i, p)| same(i, p.name, p.number))
+    var owned: Vec<String> = moved.into_iter().map(|p| p.name).collect()
+    var x = Dice { state: seed }
+    for i in 1..owned.len { owned.swap(i, x.roll(i + 1)) }
+    owned.sort()
+    assert owned.len == n && owned.iter().enumerate().all(|(i, name)| i < expected.len && expected[i].name == name)
+}
+
+fn check_wide_and_long(n: usize, long: usize)
+    needs Alloc
+{
+    var d = Dice { state: n as u64 }
+    var names: Vec<String> = (0..n).map(|_| some_text(mut d, 6)).collect()
+    for i in 0..3usize {
+        if i * 100 >= names.len { break }
+        for _ in 0..long { names[i * 100].push_byte(b'q') }
+    }
+    var wide: Vec<Wide> = names.iter().enumerate().map(|(i, name)| Wide { name, number: i }).collect()
+    wide.sort_by_key(|w| w.name)
+    assert wide.len == n
+    for i in 1..n {
+        assert i < wide.len
+        let (a, b) = (wide[i - 1], wide[i])
+        assert a.name < b.name || a.name == b.name && a.number < b.number
+        assert b.number < names.len && names[b.number].as_str() == b.name
+    }
+    var views: Vec<str> = names.iter().map(|name| name.as_str()).collect()
+    views.sort()
+    assert views.len == n && views.iter().enumerate().all(|(i, name)| i < wide.len && wide[i].name == name)
+    let bytes = views.iter().map(|name| name.len).sum()
+    names.sort()
+    assert names.len == n && names.iter().map(|name| name.len).sum() == bytes
+    assert in_order(n, |i, j| i < names.len && j < names.len && names[i] <= names[j])
+}
+
+fn main()
+    needs Out
+{
+    for kind in 0..7usize {
+        for n in [0usize, 1, 2, 3, 20, 21, 25, 60, 100, 249, 251, 1000, 9000] {
+            provide Alloc = Heap {}
+            check(1, n, kind)
+        }
+        for n in [23999usize, 24001, 60000] {
+            provide Alloc = Arena(1.mib)
+            check(2, n, kind)
+        }
+    }
+    for n in [30usize, 300, 5000] {
+        for long in [0usize, 65400, 65535, 65536, 70000] {
+            provide Alloc = Heap {}
+            check_wide_and_long(n, long)
+        }
+    }
+    Out.println("all texts are in order")
+}

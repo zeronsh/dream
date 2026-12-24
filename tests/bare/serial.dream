@@ -3,7 +3,7 @@
 use std.bare
 use std.bare.Panic
 use std.cpu.on_arm
-use std.device.{Window, Writes}
+use device.{Window, Writes}
 use std.intrinsics.privileged
 
 pub struct Serial {}

@@ -1,0 +1,55 @@
+error[E0505]: this stores memory of this `provide` block in `box`, which the caller keeps
+  --> tests/fail/packages/answers.dream:12:5
+   |
+10 |     provide Alloc = Arena(65536)
+   |                     ------------ freed when this block ends
+11 |     let name = box.receive() catch { _ => return } else { return }
+12 |     name.answer.give("made in memory that ends".to_string())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = fill `box` outside the `provide` block, or build a local value and copy the result
+
+error[E0508]: `name` is linear and is not consumed on every path
+  --> tests/fail/packages/answers.dream:26:9
+   |
+26 |     let name = box.receive() catch { _ => return } else { return }
+   |         ^^^^
+   = consume `name` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0500]: `answer` was moved and can no longer be used
+  --> tests/fail/packages/answers.dream:34:5
+   |
+33 |     answer.give("a".to_string())
+   |     ------ `answer` moved here
+34 |     answer.give("b".to_string())
+   |     ^^^^^^
+   = `Answer<String>` is linear: it is consumed exactly once
+
+error[E0509]: this `Option<Name>` is linear and must not be dropped
+  --> tests/fail/packages/answers.dream:40:5
+   |
+40 |     box.receive() catch { _ => return }
+   |     ^^^^^^^^^^^^^
+   = bind it and consume it: pass it on with `move`, or take it apart with a pattern
+
+error[E0508]: `answer` is linear and is not consumed on every path
+  --> tests/fail/packages/answers.dream:46:21
+   |
+46 |     let Some(Name { answer }) = box.receive() catch { _ => return } else { return }
+   |                     ^^^^^^
+47 |     if really { answer.give("a".to_string()) }
+   |     ------------------------------------------
+   |     |           |
+   |     |           consumed here on another path
+   |     still there when this path ends
+   = consume `answer` on this path too, or right after creating it write `defer` with the call that consumes it
+
+error[E0508]: leaving here loses a linear `Answer<String>`
+  --> tests/fail/packages/answers.dream:55:17
+   |
+55 |     answer.give(Fs.read_text(path)?)
+   |     ------      ^^^^^^^^^^^^^^^^^^^
+   |     |
+   |     already evaluated for the call around it
+   = evaluate the part that can leave first, with its own `let`
+
+6 errors; `dream explain E0505` tells more

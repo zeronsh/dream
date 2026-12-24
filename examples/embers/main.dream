@@ -2,12 +2,12 @@ use host.Host
 use rooms.{Rooms, Tally}
 use std.address.{Address, Ip}
 use std.alloc.Heap
-use std.certificates.Identity
-use std.http.{HttpError, Reply, Request, Settings, serve}
+use tls.certificates.Identity
+use http.{HttpError, Reply, Request, Settings, serve}
 use std.os.IoError
 use std.task.Cancelled
 use std.time.Duration
-use std.tls.Tls
+use tls.Tls
 use world.World
 
 const HELP: str = "embers: a game for many players in the browser

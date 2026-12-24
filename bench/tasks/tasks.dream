@@ -1,4 +1,4 @@
-use std.mail.{Answer, Letter, Mailbox, Unanswered, ask}
+use actor.mail.{Answer, Letter, Mailbox, Unanswered, ask}
 use std.sync.Atomic
 use std.time.Instant
 use std.task.{Cancelled, Channel, SendError, TaskIo}

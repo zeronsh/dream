@@ -1,0 +1,5 @@
+== exit 101
+== stdout
+3
+
+== stderr panic: `place` promises `result < 3`, which relies on laws that `Around<Ranked>` breaks

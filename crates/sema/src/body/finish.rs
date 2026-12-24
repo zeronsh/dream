@@ -24,9 +24,9 @@ impl<'a> Fcx<'a> {
         self.lend_choices();
         self.check_given();
         self.check_repeated();
-        for v in std::mem::take(&mut self.given_to_c) {
+        for (v, changed) in std::mem::take(&mut self.given_to_c) {
             let e = self.body.exprs[v];
-            self.cx.check_given_to_c(self.s.infer.zonk(e.ty), e.span, &mut self.diags);
+            self.cx.check_given_to_c(self.s.infer.zonk(e.ty), changed, e.span, &mut self.diags);
         }
         self.captures();
         self.cover();
@@ -54,6 +54,7 @@ impl<'a> Fcx<'a> {
                 ExprKind::Adt { fields, .. } => changed.extend(self.body.field_inits[fields].iter().filter(|f| f.mode == Mode::Mut).map(|f| f.value)),
                 ExprKind::For { iter, mode: Mode::Mut, .. } => changed.push(iter),
                 ExprKind::Match { scrut, mode: Mode::Mut, .. } => changed.push(scrut),
+                ExprKind::Is(place, p) if self.body.steps(p) && self.is_place(place) => changed.push(place),
                 _ => {}
             }
         }

@@ -1,3 +1,5 @@
+@small
+
 use std.screen.Clip
 
 pub const TEXTS: [str; 5] = [

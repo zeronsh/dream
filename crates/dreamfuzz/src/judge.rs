@@ -3,7 +3,7 @@ use crate::behaviour::{Behaviour, End};
 use crate::isolate::{self, Ending};
 use crate::pipeline::{self, Rejected, Std, Tuning};
 use dream::cli::Engine;
-use dream_ir::Module;
+use dream_ir::{Inst, Module};
 
 const FUEL: u64 = 1 << 24;
 const FUEL_OF_DAMAGED: u64 = 1 << 21;
@@ -58,6 +58,9 @@ pub enum Depth {
     Facts,
     Optimized,
 }
+fn needs_a_bare_machine(m: &Module) -> bool {
+    m.bodies.iter().flatten().any(|f| f.insts.iter().any(|i| matches!(i.op, Inst::Privileged(..))))
+}
 fn calls_foreign_code(m: &Module) -> bool {
     m.decls.iter().zip(m.bodies.iter()).any(|(d, b)| b.is_none() && d.name.starts_with(dream_obj::EXTERN_PREFIX))
 }
@@ -82,7 +85,7 @@ pub struct Trial<'s> {
     pub tunings: Vec<Tuning>,
     pub depth: Depth,
     pub expected: Option<Behaviour>,
-    pub validate: bool,
+    pub validated: Option<usize>,
 }
 
 fn rejected(r: Rejected) -> Verdict {
@@ -93,6 +96,31 @@ fn rejected(r: Rejected) -> Verdict {
     }
     let first = r.errors().next().map(|d| format!("{} {}", d.code, d.msg)).unwrap_or_default();
     Verdict::Rejected(Failure { signature: signature(r.phase, &first), detail })
+}
+
+pub fn probed(std: &Std, text: &str, seed: u64) -> Verdict {
+    let run = || -> Result<Verdict, Rejected> {
+        let mut checked = pipeline::check_with(std, text, Some(seed))?;
+        checked.prove(true)?;
+        isolate::mark(isolate::CONSTANTS);
+        checked.check_constants()?;
+        isolate::mark(isolate::PROGRAM);
+        let tested = checked.lower(true, false, false)?;
+        if calls_foreign_code(&tested) {
+            return Ok(Verdict::Discarded);
+        }
+        let baseline = Tuning::fast(dream_obj::Target::host().baseline());
+        let facts = checked.run_native(&tested, Engine::Fast, baseline, false, PROCESSOR_TIME);
+        let said = String::from_utf8_lossy(&facts.stderr).into_owned();
+        if !matches!(facts.end, End::Crash(_)) && !said.contains(UNREACHABLE) {
+            return Ok(if facts.end == End::TooLong || facts.end == End::Waits { Verdict::Endless } else { Verdict::Agreed { end: format!("{:?}, {}", facts.end, checked.asked()), trapped: said.contains("panic: ") } });
+        }
+        let plain = checked.lower(false, true, false)?;
+        let debug = checked.run_native(&plain, Engine::Fast, baseline, false, PROCESSOR_TIME);
+        let Some(d) = debug.difference(&facts) else { return Ok(Verdict::Discarded) };
+        Ok(Verdict::Failed(Failure { signature: "probe".into(), detail: format!("{}\n{}", checked.disproved(&said).join("\n"), d.detail) }))
+    };
+    run().unwrap_or_else(rejected)
 }
 
 impl Trial<'_> {
@@ -112,18 +140,19 @@ impl Trial<'_> {
         isolate::mark(isolate::CONSTANTS);
         checked.check_constants()?;
         isolate::mark(isolate::PROGRAM);
-        let plain = checked.lower(false, true)?;
-        if calls_foreign_code(&plain) {
+        let plain = checked.lower(false, true, false)?;
+        if calls_foreign_code(&plain) || needs_a_bare_machine(&plain) {
             return Ok(Verdict::Discarded);
         }
         checked.prove(true)?;
-        let assumed = checked.lower(false, false)?;
-        let tested = checked.lower(true, false)?;
+        let assumed = checked.lower(false, false, false)?;
+        let smaller = checked.lower(false, false, true)?;
+        let tested = checked.lower(true, false, false)?;
         if self.depth == Depth::Compiled {
             return Ok(Verdict::Discarded);
         }
-        let baseline = Tuning::fast(dream_obj::Target::host().baseline());
-        let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validate, PROCESSOR_TIME);
+        let baseline = Tuning::fast(pipeline::target().baseline());
+        let debug = checked.run_native(&plain, Engine::Fast, baseline, self.validated.is_some(), PROCESSOR_TIME);
         let by_chance = |detail: &str| self.expected.is_none() && (detail.contains(BROKEN_PIPE) || text.contains("std.time"));
         if let End::Crash(why) = &debug.end {
             if by_chance(why) {
@@ -180,9 +209,10 @@ impl Trial<'_> {
             }
             return Ok(differs(format!("facts {}", d.what), d.detail));
         }
-        for tuning in self.tunings.iter().copied() {
-            let module = pipeline::optimized(&assumed, tuning);
-            let optimized = checked.run_native(&module, Engine::Optimizing, tuning, self.validate, PROCESSOR_TIME_TO_COMPARE);
+        for (i, tuning) in self.tunings.iter().copied().enumerate() {
+            let module = pipeline::optimized(if tuning.small { &smaller } else { &assumed }, tuning);
+            let is_validated = self.validated.is_some_and(|v| v % self.tunings.len() == i);
+            let optimized = checked.run_native(&module, Engine::Optimizing, tuning, is_validated, PROCESSOR_TIME_TO_COMPARE);
             let alike = |b: &Behaviour| debug.without_places().difference(&b.without_places());
             if let Some(d) = alike(&optimized) {
                 if by_threads(&|| alike(&checked.run_native(&module, Engine::Optimizing, tuning, false, PROCESSOR_TIME_TO_COMPARE)).is_none()) {
@@ -201,6 +231,7 @@ impl Trial<'_> {
     }
 }
 
+const UNREACHABLE: &str = "panic: entered unreachable code";
 const RUNS_OF_THREADS: usize = 12;
 const DIVIDER: char = '\u{1f}';
 

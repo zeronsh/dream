@@ -300,29 +300,13 @@ pub fn set_operand(f: &mut Function, s: Site, old: Value, new: Value) {
     }
 }
 
-pub fn eval_cmp(cc: Cc, a: i64, b: i64) -> bool {
-    let (ua, ub) = (a as u64, b as u64);
-    match cc {
-        Cc::Eq => a == b,
-        Cc::Ne => a != b,
-        Cc::Slt => a < b,
-        Cc::Sle => a <= b,
-        Cc::Sgt => a > b,
-        Cc::Sge => a >= b,
-        Cc::Ult => ua < ub,
-        Cc::Ule => ua <= ub,
-        Cc::Ugt => ua > ub,
-        Cc::Uge => ua >= ub,
-    }
-}
-
 fn known_cmp(f: &Function, cc: Cc, a: Value, b: Value) -> Option<bool> {
     let ty = f.ty(a);
     if ty.is_vector() {
         return None;
     }
     let of = |v: Value| f.as_iconst(v).map(|c| if ty == Type::B1 { -(c & 1) } else { c });
-    Some(eval_cmp(cc, of(a)?, of(b)?))
+    Some(cc.holds(of(a)?, of(b)?))
 }
 
 pub fn const_cond(f: &Function, v: Value) -> Option<bool> {

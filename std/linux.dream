@@ -1,0 +1,1406 @@
+@raw
+@trusted
+use std.c.{Errno, Foreign, Outside}
+
+use std.intrinsics.{
+    addr_of, addr_of_mut, on_arm, on_bare, on_bsd, on_riscv, on_wasm, on_windows, on_x64, size_of
+}
+use std.sys
+
+const NOT_THERE: usize = 100_000
+
+@inline
+fn number(x64: usize, others: usize) -> usize { if on_x64() || on_wasm() { x64 } else { others } }
+
+pub fn syscall(
+    number: usize,
+    a: usize = 0,
+    b: usize = 0,
+    c: usize = 0,
+    d: usize = 0,
+    e: usize = 0,
+    f: usize = 0
+) -> usize
+    needs Foreign
+    fails Errno
+{
+    let result = sys.linux(number, a, b, c, d, e, f)
+    if result < 0 && result > -4096 { fail Errno.of(-(result as i32)) }
+    result as usize
+}
+
+pub fn ioctl<T>(fd: i32, request: usize, mut it: T) -> i32
+    needs Foreign
+    fails Errno
+{
+    syscall(SYS_ioctl, fd as usize, request, addr_of_mut(mut it).address())? as i32
+}
+
+@inline
+fn request(way: usize, kind: u8, number: u8, size: usize) -> usize {
+    way << 30 | size << 16 | kind as usize << 8 | number as usize
+}
+
+@inline
+pub fn _IO(kind: u8, number: u8) -> usize { request(0, kind, number, 0) }
+
+@inline
+pub fn _IOW<T>(kind: u8, number: u8) -> usize { request(1, kind, number, size_of<T>()) }
+
+@inline
+pub fn _IOR<T>(kind: u8, number: u8) -> usize { request(2, kind, number, size_of<T>()) }
+
+@inline
+pub fn _IOWR<T>(kind: u8, number: u8) -> usize { request(3, kind, number, size_of<T>()) }
+
+pub foreign struct timespec {
+    tv_sec: i64 = 0
+    tv_nsec: i64 = 0
+}
+
+pub foreign struct timeval {
+    tv_sec: i64 = 0
+    tv_usec: i64 = 0
+}
+
+pub foreign struct itimerspec {
+    it_interval: timespec = timespec {}
+    it_value: timespec = timespec {}
+}
+
+pub foreign struct iovec {
+    iov_base: ptr<u8>? = None
+    iov_len: usize = 0
+}
+
+pub foreign struct pollfd {
+    fd: i32 = 0
+    events: i16 = 0
+    revents: i16 = 0
+}
+
+pub foreign struct winsize {
+    ws_row: u16 = 0
+    ws_col: u16 = 0
+    ws_xpixel: u16 = 0
+    ws_ypixel: u16 = 0
+}
+
+pub foreign struct termios {
+    c_iflag: u32 = 0
+    c_oflag: u32 = 0
+    c_cflag: u32 = 0
+    c_lflag: u32 = 0
+    c_line: u8 = 0
+    c_cc: [u8; 19] = [0; 19]
+}
+
+pub foreign struct inotify_event {
+    wd: i32 = 0
+    mask: u32 = 0
+    cookie: u32 = 0
+    len: u32 = 0
+}
+
+pub foreign struct rlimit {
+    rlim_cur: u64 = 0
+    rlim_max: u64 = 0
+}
+
+pub foreign struct utsname {
+    sysname: [u8; 65] = [0; 65]
+    nodename: [u8; 65] = [0; 65]
+    release: [u8; 65] = [0; 65]
+    version: [u8; 65] = [0; 65]
+    machine: [u8; 65] = [0; 65]
+    domainname: [u8; 65] = [0; 65]
+}
+
+pub foreign struct sockaddr_in {
+    sin_family: u16 = 0
+    sin_port: u16 = 0
+    sin_addr: [u8; 4] = [0; 4]
+    sin_zero: [u8; 8] = [0; 8]
+}
+
+pub foreign struct sockaddr_in6 {
+    sin6_family: u16 = 0
+    sin6_port: u16 = 0
+    sin6_flowinfo: u32 = 0
+    sin6_addr: [u8; 16] = [0; 16]
+    sin6_scope_id: u32 = 0
+}
+
+pub foreign struct sockaddr_un {
+    sun_family: u16 = 0
+    sun_path: [u8; 108] = [0; 108]
+}
+
+pub foreign struct msghdr {
+    msg_name: ptr<u8>? = None
+    msg_namelen: u32 = 0
+    msg_iov: ptr<iovec>? = None
+    msg_iovlen: usize = 0
+    msg_control: ptr<u8>? = None
+    msg_controllen: usize = 0
+    msg_flags: i32 = 0
+}
+
+pub foreign struct cmsghdr {
+    cmsg_len: usize = 0
+    cmsg_level: i32 = 0
+    cmsg_type: i32 = 0
+}
+
+pub foreign struct open_how {
+    flags: u64 = 0
+    mode: u64 = 0
+    resolve: u64 = 0
+}
+
+pub foreign struct flock {
+    l_type: i16 = 0
+    l_whence: i16 = 0
+    l_start: i64 = 0
+    l_len: i64 = 0
+    l_pid: i32 = 0
+}
+
+pub foreign struct statx_timestamp {
+    tv_sec: i64 = 0
+    tv_nsec: u32 = 0
+    __reserved: i32 = 0
+}
+
+pub foreign struct statx {
+    stx_mask: u32 = 0
+    stx_blksize: u32 = 0
+    stx_attributes: u64 = 0
+    stx_nlink: u32 = 0
+    stx_uid: u32 = 0
+    stx_gid: u32 = 0
+    stx_mode: u16 = 0
+    __spare0: u16 = 0
+    stx_ino: u64 = 0
+    stx_size: u64 = 0
+    stx_blocks: u64 = 0
+    stx_attributes_mask: u64 = 0
+    stx_atime: statx_timestamp = statx_timestamp {}
+    stx_btime: statx_timestamp = statx_timestamp {}
+    stx_ctime: statx_timestamp = statx_timestamp {}
+    stx_mtime: statx_timestamp = statx_timestamp {}
+    stx_rdev_major: u32 = 0
+    stx_rdev_minor: u32 = 0
+    stx_dev_major: u32 = 0
+    stx_dev_minor: u32 = 0
+    stx_mnt_id: u64 = 0
+    stx_dio_mem_align: u32 = 0
+    stx_dio_offset_align: u32 = 0
+    __spare3: [u64; 12] = [0; 12]
+}
+
+pub const SYS_read: usize = number(0, 63)
+pub const SYS_write: usize = number(1, 64)
+pub const SYS_open: usize = number(2, NOT_THERE)
+pub const SYS_close: usize = number(3, 57)
+pub const SYS_stat: usize = number(4, NOT_THERE)
+pub const SYS_fstat: usize = number(5, 80)
+pub const SYS_lstat: usize = number(6, NOT_THERE)
+pub const SYS_poll: usize = number(7, NOT_THERE)
+pub const SYS_lseek: usize = number(8, 62)
+pub const SYS_mmap: usize = number(9, 222)
+pub const SYS_mprotect: usize = number(10, 226)
+pub const SYS_munmap: usize = number(11, 215)
+pub const SYS_brk: usize = number(12, 214)
+pub const SYS_rt_sigaction: usize = number(13, 134)
+pub const SYS_rt_sigprocmask: usize = number(14, 135)
+pub const SYS_rt_sigreturn: usize = number(15, 139)
+pub const SYS_ioctl: usize = number(16, 29)
+pub const SYS_pread64: usize = number(17, 67)
+pub const SYS_pwrite64: usize = number(18, 68)
+pub const SYS_readv: usize = number(19, 65)
+pub const SYS_writev: usize = number(20, 66)
+pub const SYS_access: usize = number(21, NOT_THERE)
+pub const SYS_pipe: usize = number(22, NOT_THERE)
+pub const SYS_select: usize = number(23, NOT_THERE)
+pub const SYS_sched_yield: usize = number(24, 124)
+pub const SYS_mremap: usize = number(25, 216)
+pub const SYS_msync: usize = number(26, 227)
+pub const SYS_mincore: usize = number(27, 232)
+pub const SYS_madvise: usize = number(28, 233)
+pub const SYS_shmget: usize = number(29, 194)
+pub const SYS_shmat: usize = number(30, 196)
+pub const SYS_shmctl: usize = number(31, 195)
+pub const SYS_dup: usize = number(32, 23)
+pub const SYS_dup2: usize = number(33, NOT_THERE)
+pub const SYS_pause: usize = number(34, NOT_THERE)
+pub const SYS_nanosleep: usize = number(35, 101)
+pub const SYS_getitimer: usize = number(36, 102)
+pub const SYS_alarm: usize = number(37, NOT_THERE)
+pub const SYS_setitimer: usize = number(38, 103)
+pub const SYS_getpid: usize = number(39, 172)
+pub const SYS_sendfile: usize = number(40, 71)
+pub const SYS_socket: usize = number(41, 198)
+pub const SYS_connect: usize = number(42, 203)
+pub const SYS_accept: usize = number(43, 202)
+pub const SYS_sendto: usize = number(44, 206)
+pub const SYS_recvfrom: usize = number(45, 207)
+pub const SYS_sendmsg: usize = number(46, 211)
+pub const SYS_recvmsg: usize = number(47, 212)
+pub const SYS_shutdown: usize = number(48, 210)
+pub const SYS_bind: usize = number(49, 200)
+pub const SYS_listen: usize = number(50, 201)
+pub const SYS_getsockname: usize = number(51, 204)
+pub const SYS_getpeername: usize = number(52, 205)
+pub const SYS_socketpair: usize = number(53, 199)
+pub const SYS_setsockopt: usize = number(54, 208)
+pub const SYS_getsockopt: usize = number(55, 209)
+pub const SYS_clone: usize = number(56, 220)
+pub const SYS_fork: usize = number(57, NOT_THERE)
+pub const SYS_vfork: usize = number(58, NOT_THERE)
+pub const SYS_execve: usize = number(59, 221)
+pub const SYS_exit: usize = number(60, 93)
+pub const SYS_wait4: usize = number(61, 260)
+pub const SYS_kill: usize = number(62, 129)
+pub const SYS_uname: usize = number(63, 160)
+pub const SYS_semget: usize = number(64, 190)
+pub const SYS_semop: usize = number(65, 193)
+pub const SYS_semctl: usize = number(66, 191)
+pub const SYS_shmdt: usize = number(67, 197)
+pub const SYS_msgget: usize = number(68, 186)
+pub const SYS_msgsnd: usize = number(69, 189)
+pub const SYS_msgrcv: usize = number(70, 188)
+pub const SYS_msgctl: usize = number(71, 187)
+pub const SYS_fcntl: usize = number(72, 25)
+pub const SYS_flock: usize = number(73, 32)
+pub const SYS_fsync: usize = number(74, 82)
+pub const SYS_fdatasync: usize = number(75, 83)
+pub const SYS_truncate: usize = number(76, 45)
+pub const SYS_ftruncate: usize = number(77, 46)
+pub const SYS_getdents: usize = number(78, NOT_THERE)
+pub const SYS_getcwd: usize = number(79, 17)
+pub const SYS_chdir: usize = number(80, 49)
+pub const SYS_fchdir: usize = number(81, 50)
+pub const SYS_rename: usize = number(82, NOT_THERE)
+pub const SYS_mkdir: usize = number(83, NOT_THERE)
+pub const SYS_rmdir: usize = number(84, NOT_THERE)
+pub const SYS_creat: usize = number(85, NOT_THERE)
+pub const SYS_link: usize = number(86, NOT_THERE)
+pub const SYS_unlink: usize = number(87, NOT_THERE)
+pub const SYS_symlink: usize = number(88, NOT_THERE)
+pub const SYS_readlink: usize = number(89, NOT_THERE)
+pub const SYS_chmod: usize = number(90, NOT_THERE)
+pub const SYS_fchmod: usize = number(91, 52)
+pub const SYS_chown: usize = number(92, NOT_THERE)
+pub const SYS_fchown: usize = number(93, 55)
+pub const SYS_lchown: usize = number(94, NOT_THERE)
+pub const SYS_umask: usize = number(95, 166)
+pub const SYS_gettimeofday: usize = number(96, 169)
+pub const SYS_getrlimit: usize = number(97, 163)
+pub const SYS_getrusage: usize = number(98, 165)
+pub const SYS_sysinfo: usize = number(99, 179)
+pub const SYS_times: usize = number(100, 153)
+pub const SYS_ptrace: usize = number(101, 117)
+pub const SYS_getuid: usize = number(102, 174)
+pub const SYS_syslog: usize = number(103, 116)
+pub const SYS_getgid: usize = number(104, 176)
+pub const SYS_setuid: usize = number(105, 146)
+pub const SYS_setgid: usize = number(106, 144)
+pub const SYS_geteuid: usize = number(107, 175)
+pub const SYS_getegid: usize = number(108, 177)
+pub const SYS_setpgid: usize = number(109, 154)
+pub const SYS_getppid: usize = number(110, 173)
+pub const SYS_getpgrp: usize = number(111, NOT_THERE)
+pub const SYS_setsid: usize = number(112, 157)
+pub const SYS_setreuid: usize = number(113, 145)
+pub const SYS_setregid: usize = number(114, 143)
+pub const SYS_getgroups: usize = number(115, 158)
+pub const SYS_setgroups: usize = number(116, 159)
+pub const SYS_setresuid: usize = number(117, 147)
+pub const SYS_getresuid: usize = number(118, 148)
+pub const SYS_setresgid: usize = number(119, 149)
+pub const SYS_getresgid: usize = number(120, 150)
+pub const SYS_getpgid: usize = number(121, 155)
+pub const SYS_setfsuid: usize = number(122, 151)
+pub const SYS_setfsgid: usize = number(123, 152)
+pub const SYS_getsid: usize = number(124, 156)
+pub const SYS_capget: usize = number(125, 90)
+pub const SYS_capset: usize = number(126, 91)
+pub const SYS_rt_sigpending: usize = number(127, 136)
+pub const SYS_rt_sigtimedwait: usize = number(128, 137)
+pub const SYS_rt_sigqueueinfo: usize = number(129, 138)
+pub const SYS_rt_sigsuspend: usize = number(130, 133)
+pub const SYS_sigaltstack: usize = number(131, 132)
+pub const SYS_utime: usize = number(132, NOT_THERE)
+pub const SYS_mknod: usize = number(133, NOT_THERE)
+pub const SYS_uselib: usize = number(134, NOT_THERE)
+pub const SYS_personality: usize = number(135, 92)
+pub const SYS_ustat: usize = number(136, NOT_THERE)
+pub const SYS_statfs: usize = number(137, 43)
+pub const SYS_fstatfs: usize = number(138, 44)
+pub const SYS_sysfs: usize = number(139, NOT_THERE)
+pub const SYS_getpriority: usize = number(140, 141)
+pub const SYS_setpriority: usize = number(141, 140)
+pub const SYS_sched_setparam: usize = number(142, 118)
+pub const SYS_sched_getparam: usize = number(143, 121)
+pub const SYS_sched_setscheduler: usize = number(144, 119)
+pub const SYS_sched_getscheduler: usize = number(145, 120)
+pub const SYS_sched_get_priority_max: usize = number(146, 125)
+pub const SYS_sched_get_priority_min: usize = number(147, 126)
+pub const SYS_sched_rr_get_interval: usize = number(148, 127)
+pub const SYS_mlock: usize = number(149, 228)
+pub const SYS_munlock: usize = number(150, 229)
+pub const SYS_mlockall: usize = number(151, 230)
+pub const SYS_munlockall: usize = number(152, 231)
+pub const SYS_vhangup: usize = number(153, 58)
+pub const SYS_modify_ldt: usize = number(154, NOT_THERE)
+pub const SYS_pivot_root: usize = number(155, 41)
+pub const SYS__sysctl: usize = number(156, NOT_THERE)
+pub const SYS_prctl: usize = number(157, 167)
+pub const SYS_arch_prctl: usize = number(158, NOT_THERE)
+pub const SYS_adjtimex: usize = number(159, 171)
+pub const SYS_setrlimit: usize = number(160, 164)
+pub const SYS_chroot: usize = number(161, 51)
+pub const SYS_sync: usize = number(162, 81)
+pub const SYS_acct: usize = number(163, 89)
+pub const SYS_settimeofday: usize = number(164, 170)
+pub const SYS_mount: usize = number(165, 40)
+pub const SYS_umount2: usize = number(166, 39)
+pub const SYS_swapon: usize = number(167, 224)
+pub const SYS_swapoff: usize = number(168, 225)
+pub const SYS_reboot: usize = number(169, 142)
+pub const SYS_sethostname: usize = number(170, 161)
+pub const SYS_setdomainname: usize = number(171, 162)
+pub const SYS_iopl: usize = number(172, NOT_THERE)
+pub const SYS_ioperm: usize = number(173, NOT_THERE)
+pub const SYS_create_module: usize = number(174, NOT_THERE)
+pub const SYS_init_module: usize = number(175, 105)
+pub const SYS_delete_module: usize = number(176, 106)
+pub const SYS_get_kernel_syms: usize = number(177, NOT_THERE)
+pub const SYS_query_module: usize = number(178, NOT_THERE)
+pub const SYS_quotactl: usize = number(179, 60)
+pub const SYS_nfsservctl: usize = number(180, 42)
+pub const SYS_getpmsg: usize = number(181, NOT_THERE)
+pub const SYS_putpmsg: usize = number(182, NOT_THERE)
+pub const SYS_afs_syscall: usize = number(183, NOT_THERE)
+pub const SYS_tuxcall: usize = number(184, NOT_THERE)
+pub const SYS_security: usize = number(185, NOT_THERE)
+pub const SYS_gettid: usize = number(186, 178)
+pub const SYS_readahead: usize = number(187, 213)
+pub const SYS_setxattr: usize = number(188, 5)
+pub const SYS_lsetxattr: usize = number(189, 6)
+pub const SYS_fsetxattr: usize = number(190, 7)
+pub const SYS_getxattr: usize = number(191, 8)
+pub const SYS_lgetxattr: usize = number(192, 9)
+pub const SYS_fgetxattr: usize = number(193, 10)
+pub const SYS_listxattr: usize = number(194, 11)
+pub const SYS_llistxattr: usize = number(195, 12)
+pub const SYS_flistxattr: usize = number(196, 13)
+pub const SYS_removexattr: usize = number(197, 14)
+pub const SYS_lremovexattr: usize = number(198, 15)
+pub const SYS_fremovexattr: usize = number(199, 16)
+pub const SYS_tkill: usize = number(200, 130)
+pub const SYS_time: usize = number(201, NOT_THERE)
+pub const SYS_futex: usize = number(202, 98)
+pub const SYS_sched_setaffinity: usize = number(203, 122)
+pub const SYS_sched_getaffinity: usize = number(204, 123)
+pub const SYS_set_thread_area: usize = number(205, NOT_THERE)
+pub const SYS_io_setup: usize = number(206, 0)
+pub const SYS_io_destroy: usize = number(207, 1)
+pub const SYS_io_getevents: usize = number(208, 4)
+pub const SYS_io_submit: usize = number(209, 2)
+pub const SYS_io_cancel: usize = number(210, 3)
+pub const SYS_get_thread_area: usize = number(211, NOT_THERE)
+pub const SYS_lookup_dcookie: usize = number(212, 18)
+pub const SYS_epoll_create: usize = number(213, NOT_THERE)
+pub const SYS_epoll_ctl_old: usize = number(214, NOT_THERE)
+pub const SYS_epoll_wait_old: usize = number(215, NOT_THERE)
+pub const SYS_remap_file_pages: usize = number(216, 234)
+pub const SYS_getdents64: usize = number(217, 61)
+pub const SYS_set_tid_address: usize = number(218, 96)
+pub const SYS_restart_syscall: usize = number(219, 128)
+pub const SYS_semtimedop: usize = number(220, 192)
+pub const SYS_fadvise64: usize = number(221, 223)
+pub const SYS_timer_create: usize = number(222, 107)
+pub const SYS_timer_settime: usize = number(223, 110)
+pub const SYS_timer_gettime: usize = number(224, 108)
+pub const SYS_timer_getoverrun: usize = number(225, 109)
+pub const SYS_timer_delete: usize = number(226, 111)
+pub const SYS_clock_settime: usize = number(227, 112)
+pub const SYS_clock_gettime: usize = number(228, 113)
+pub const SYS_clock_getres: usize = number(229, 114)
+pub const SYS_clock_nanosleep: usize = number(230, 115)
+pub const SYS_exit_group: usize = number(231, 94)
+pub const SYS_epoll_wait: usize = number(232, NOT_THERE)
+pub const SYS_epoll_ctl: usize = number(233, 21)
+pub const SYS_tgkill: usize = number(234, 131)
+pub const SYS_utimes: usize = number(235, NOT_THERE)
+pub const SYS_vserver: usize = number(236, NOT_THERE)
+pub const SYS_mbind: usize = number(237, 235)
+pub const SYS_set_mempolicy: usize = number(238, 237)
+pub const SYS_get_mempolicy: usize = number(239, 236)
+pub const SYS_mq_open: usize = number(240, 180)
+pub const SYS_mq_unlink: usize = number(241, 181)
+pub const SYS_mq_timedsend: usize = number(242, 182)
+pub const SYS_mq_timedreceive: usize = number(243, 183)
+pub const SYS_mq_notify: usize = number(244, 184)
+pub const SYS_mq_getsetattr: usize = number(245, 185)
+pub const SYS_kexec_load: usize = number(246, 104)
+pub const SYS_waitid: usize = number(247, 95)
+pub const SYS_add_key: usize = number(248, 217)
+pub const SYS_request_key: usize = number(249, 218)
+pub const SYS_keyctl: usize = number(250, 219)
+pub const SYS_ioprio_set: usize = number(251, 30)
+pub const SYS_ioprio_get: usize = number(252, 31)
+pub const SYS_inotify_init: usize = number(253, NOT_THERE)
+pub const SYS_inotify_add_watch: usize = number(254, 27)
+pub const SYS_inotify_rm_watch: usize = number(255, 28)
+pub const SYS_migrate_pages: usize = number(256, 238)
+pub const SYS_openat: usize = number(257, 56)
+pub const SYS_mkdirat: usize = number(258, 34)
+pub const SYS_mknodat: usize = number(259, 33)
+pub const SYS_fchownat: usize = number(260, 54)
+pub const SYS_futimesat: usize = number(261, NOT_THERE)
+pub const SYS_newfstatat: usize = number(262, 79)
+pub const SYS_unlinkat: usize = number(263, 35)
+pub const SYS_renameat: usize = number(264, if on_riscv() { NOT_THERE } else { 38 })
+pub const SYS_linkat: usize = number(265, 37)
+pub const SYS_symlinkat: usize = number(266, 36)
+pub const SYS_readlinkat: usize = number(267, 78)
+pub const SYS_fchmodat: usize = number(268, 53)
+pub const SYS_faccessat: usize = number(269, 48)
+pub const SYS_pselect6: usize = number(270, 72)
+pub const SYS_ppoll: usize = number(271, 73)
+pub const SYS_unshare: usize = number(272, 97)
+pub const SYS_set_robust_list: usize = number(273, 99)
+pub const SYS_get_robust_list: usize = number(274, 100)
+pub const SYS_splice: usize = number(275, 76)
+pub const SYS_tee: usize = number(276, 77)
+pub const SYS_sync_file_range: usize = number(277, 84)
+pub const SYS_vmsplice: usize = number(278, 75)
+pub const SYS_move_pages: usize = number(279, 239)
+pub const SYS_utimensat: usize = number(280, 88)
+pub const SYS_epoll_pwait: usize = number(281, 22)
+pub const SYS_signalfd: usize = number(282, NOT_THERE)
+pub const SYS_timerfd_create: usize = number(283, 85)
+pub const SYS_eventfd: usize = number(284, NOT_THERE)
+pub const SYS_fallocate: usize = number(285, 47)
+pub const SYS_timerfd_settime: usize = number(286, 86)
+pub const SYS_timerfd_gettime: usize = number(287, 87)
+pub const SYS_accept4: usize = number(288, 242)
+pub const SYS_signalfd4: usize = number(289, 74)
+pub const SYS_eventfd2: usize = number(290, 19)
+pub const SYS_epoll_create1: usize = number(291, 20)
+pub const SYS_dup3: usize = number(292, 24)
+pub const SYS_pipe2: usize = number(293, 59)
+pub const SYS_inotify_init1: usize = number(294, 26)
+pub const SYS_preadv: usize = number(295, 69)
+pub const SYS_pwritev: usize = number(296, 70)
+pub const SYS_rt_tgsigqueueinfo: usize = number(297, 240)
+pub const SYS_perf_event_open: usize = number(298, 241)
+pub const SYS_recvmmsg: usize = number(299, 243)
+pub const SYS_fanotify_init: usize = number(300, 262)
+pub const SYS_fanotify_mark: usize = number(301, 263)
+pub const SYS_prlimit64: usize = number(302, 261)
+pub const SYS_name_to_handle_at: usize = number(303, 264)
+pub const SYS_open_by_handle_at: usize = number(304, 265)
+pub const SYS_clock_adjtime: usize = number(305, 266)
+pub const SYS_syncfs: usize = number(306, 267)
+pub const SYS_sendmmsg: usize = number(307, 269)
+pub const SYS_setns: usize = number(308, 268)
+pub const SYS_getcpu: usize = number(309, 168)
+pub const SYS_process_vm_readv: usize = number(310, 270)
+pub const SYS_process_vm_writev: usize = number(311, 271)
+pub const SYS_kcmp: usize = number(312, 272)
+pub const SYS_finit_module: usize = number(313, 273)
+pub const SYS_sched_setattr: usize = number(314, 274)
+pub const SYS_sched_getattr: usize = number(315, 275)
+pub const SYS_renameat2: usize = number(316, 276)
+pub const SYS_seccomp: usize = number(317, 277)
+pub const SYS_getrandom: usize = number(318, 278)
+pub const SYS_memfd_create: usize = number(319, 279)
+pub const SYS_kexec_file_load: usize = number(320, 294)
+pub const SYS_bpf: usize = number(321, 280)
+pub const SYS_execveat: usize = number(322, 281)
+pub const SYS_userfaultfd: usize = number(323, 282)
+pub const SYS_membarrier: usize = number(324, 283)
+pub const SYS_mlock2: usize = number(325, 284)
+pub const SYS_copy_file_range: usize = number(326, 285)
+pub const SYS_preadv2: usize = number(327, 286)
+pub const SYS_pwritev2: usize = number(328, 287)
+pub const SYS_pkey_mprotect: usize = number(329, 288)
+pub const SYS_pkey_alloc: usize = number(330, 289)
+pub const SYS_pkey_free: usize = number(331, 290)
+pub const SYS_statx: usize = number(332, 291)
+pub const SYS_io_pgetevents: usize = number(333, 292)
+pub const SYS_rseq: usize = number(334, 293)
+pub const SYS_pidfd_send_signal: usize = 424
+pub const SYS_io_uring_setup: usize = 425
+pub const SYS_io_uring_enter: usize = 426
+pub const SYS_io_uring_register: usize = 427
+pub const SYS_open_tree: usize = 428
+pub const SYS_move_mount: usize = 429
+pub const SYS_fsopen: usize = 430
+pub const SYS_fsconfig: usize = 431
+pub const SYS_fsmount: usize = 432
+pub const SYS_fspick: usize = 433
+pub const SYS_pidfd_open: usize = 434
+pub const SYS_clone3: usize = 435
+pub const SYS_close_range: usize = 436
+pub const SYS_openat2: usize = 437
+pub const SYS_pidfd_getfd: usize = 438
+pub const SYS_faccessat2: usize = 439
+pub const SYS_process_madvise: usize = 440
+pub const SYS_epoll_pwait2: usize = 441
+pub const SYS_mount_setattr: usize = 442
+pub const SYS_quotactl_fd: usize = 443
+pub const SYS_landlock_create_ruleset: usize = 444
+pub const SYS_landlock_add_rule: usize = 445
+pub const SYS_landlock_restrict_self: usize = 446
+pub const SYS_memfd_secret: usize = 447
+pub const SYS_process_mrelease: usize = 448
+pub const SYS_futex_waitv: usize = 449
+pub const SYS_set_mempolicy_home_node: usize = 450
+pub const SYS_cachestat: usize = 451
+pub const SYS_fchmodat2: usize = 452
+pub const SYS_map_shadow_stack: usize = 453
+pub const SYS_futex_wake: usize = 454
+pub const SYS_futex_wait: usize = 455
+pub const SYS_futex_requeue: usize = 456
+pub const SYS_statmount: usize = 457
+pub const SYS_listmount: usize = 458
+pub const SYS_lsm_get_self_attr: usize = 459
+pub const SYS_lsm_set_self_attr: usize = 460
+pub const SYS_lsm_list_modules: usize = 461
+
+pub const AF_INET: u16 = 2
+pub const AF_INET6: u16 = 10
+pub const AF_NETLINK: u16 = 16
+pub const AF_PACKET: u16 = 17
+pub const AF_UNIX: u16 = 1
+pub const AF_VSOCK: u16 = 40
+pub const AT_EACCESS: usize = 512
+pub const AT_EMPTY_PATH: usize = 0x1000
+pub const AT_FDCWD: usize = -100 as usize
+pub const AT_HANDLE_FID: usize = 512
+pub const AT_NO_AUTOMOUNT: usize = 2048
+pub const AT_RECURSIVE: usize = 0x8000
+pub const AT_REMOVEDIR: usize = 512
+pub const AT_STATX_DONT_SYNC: usize = 0x4000
+pub const AT_STATX_FORCE_SYNC: usize = 0x2000
+pub const AT_STATX_SYNC_AS_STAT: usize = 0
+pub const AT_STATX_SYNC_TYPE: usize = 0x6000
+pub const AT_SYMLINK_FOLLOW: usize = 1024
+pub const AT_SYMLINK_NOFOLLOW: usize = 256
+pub const BLKFLSBUF: usize = 0x1261
+pub const BLKGETSIZE64: usize = 0x80081272
+pub const BLKSSZGET: usize = 0x1268
+pub const BRKINT: u32 = 2
+pub const CLOCK_BOOTTIME: usize = 7
+pub const CLOCK_BOOTTIME_ALARM: usize = 9
+pub const CLOCK_MONOTONIC: usize = 1
+pub const CLOCK_MONOTONIC_COARSE: usize = 6
+pub const CLOCK_MONOTONIC_RAW: usize = 4
+pub const CLOCK_PROCESS_CPUTIME_ID: usize = 2
+pub const CLOCK_REALTIME: usize = 0
+pub const CLOCK_REALTIME_ALARM: usize = 8
+pub const CLOCK_REALTIME_COARSE: usize = 5
+pub const CLOCK_TAI: usize = 11
+pub const CLOCK_THREAD_CPUTIME_ID: usize = 3
+pub const CLONE_CHILD_CLEARTID: usize = 0x200000
+pub const CLONE_CHILD_SETTID: usize = 0x1000000
+pub const CLONE_FILES: usize = 1024
+pub const CLONE_FS: usize = 512
+pub const CLONE_IO: usize = 0x80000000
+pub const CLONE_NEWCGROUP: usize = 0x2000000
+pub const CLONE_NEWIPC: usize = 0x8000000
+pub const CLONE_NEWNET: usize = 0x40000000
+pub const CLONE_NEWNS: usize = 0x20000
+pub const CLONE_NEWPID: usize = 0x20000000
+pub const CLONE_NEWTIME: usize = 128
+pub const CLONE_NEWUSER: usize = 0x10000000
+pub const CLONE_NEWUTS: usize = 0x4000000
+pub const CLONE_PARENT: usize = 0x8000
+pub const CLONE_PARENT_SETTID: usize = 0x100000
+pub const CLONE_PIDFD: usize = 0x1000
+pub const CLONE_PTRACE: usize = 0x2000
+pub const CLONE_SETTLS: usize = 0x80000
+pub const CLONE_SIGHAND: usize = 2048
+pub const CLONE_SYSVSEM: usize = 0x40000
+pub const CLONE_THREAD: usize = 0x10000
+pub const CLONE_UNTRACED: usize = 0x800000
+pub const CLONE_VFORK: usize = 0x4000
+pub const CLONE_VM: usize = 256
+pub const CS8: u32 = 48
+pub const E2BIG: i32 = 7
+pub const EACCES: i32 = 13
+pub const EADDRINUSE: i32 = 98
+pub const EADDRNOTAVAIL: i32 = 99
+pub const EADV: i32 = 68
+pub const EAFNOSUPPORT: i32 = 97
+pub const EAGAIN: i32 = 11
+pub const EALREADY: i32 = 114
+pub const EBADE: i32 = 52
+pub const EBADF: i32 = 9
+pub const EBADFD: i32 = 77
+pub const EBADMSG: i32 = 74
+pub const EBADR: i32 = 53
+pub const EBADRQC: i32 = 56
+pub const EBADSLT: i32 = 57
+pub const EBFONT: i32 = 59
+pub const EBUSY: i32 = 16
+pub const ECANCELED: i32 = 125
+pub const ECHILD: i32 = 10
+pub const ECHO: u32 = 8
+pub const ECHOCTL: u32 = 512
+pub const ECHOE: u32 = 16
+pub const ECHOK: u32 = 32
+pub const ECHOKE: u32 = 2048
+pub const ECHONL: u32 = 64
+pub const ECHOPRT: u32 = 1024
+pub const ECHRNG: i32 = 44
+pub const ECOMM: i32 = 70
+pub const ECONNABORTED: i32 = 103
+pub const ECONNREFUSED: i32 = 111
+pub const ECONNRESET: i32 = 104
+pub const EDEADLK: i32 = 35
+pub const EDEADLOCK: i32 = 35
+pub const EDESTADDRREQ: i32 = 89
+pub const EDOM: i32 = 33
+pub const EDQUOT: i32 = 122
+pub const EEXIST: i32 = 17
+pub const EFAULT: i32 = 14
+pub const EFBIG: i32 = 27
+pub const EFD_CLOEXEC: usize = 0x80000
+pub const EFD_NONBLOCK: usize = 2048
+pub const EFD_SEMAPHORE: usize = 1
+pub const EHOSTDOWN: i32 = 112
+pub const EHOSTUNREACH: i32 = 113
+pub const EHWPOISON: i32 = 133
+pub const EIDRM: i32 = 43
+pub const EILSEQ: i32 = 84
+pub const EINPROGRESS: i32 = 115
+pub const EINTR: i32 = 4
+pub const EINVAL: i32 = 22
+pub const EIO: i32 = 5
+pub const EISCONN: i32 = 106
+pub const EISDIR: i32 = 21
+pub const EISNAM: i32 = 120
+pub const EKEYEXPIRED: i32 = 127
+pub const EKEYREJECTED: i32 = 129
+pub const EKEYREVOKED: i32 = 128
+pub const EL2HLT: i32 = 51
+pub const EL2NSYNC: i32 = 45
+pub const EL3HLT: i32 = 46
+pub const EL3RST: i32 = 47
+pub const ELNRNG: i32 = 48
+pub const ELOOP: i32 = 40
+pub const EMEDIUMTYPE: i32 = 124
+pub const EMFILE: i32 = 24
+pub const EMLINK: i32 = 31
+pub const EMSGSIZE: i32 = 90
+pub const EMULTIHOP: i32 = 72
+pub const ENAMETOOLONG: i32 = 36
+pub const ENAVAIL: i32 = 119
+pub const ENETDOWN: i32 = 100
+pub const ENETRESET: i32 = 102
+pub const ENETUNREACH: i32 = 101
+pub const ENFILE: i32 = 23
+pub const ENOANO: i32 = 55
+pub const ENOBUFS: i32 = 105
+pub const ENOCSI: i32 = 50
+pub const ENODATA: i32 = 61
+pub const ENODEV: i32 = 19
+pub const ENOENT: i32 = 2
+pub const ENOEXEC: i32 = 8
+pub const ENOKEY: i32 = 126
+pub const ENOLCK: i32 = 37
+pub const ENOLINK: i32 = 67
+pub const ENOMEDIUM: i32 = 123
+pub const ENOMEM: i32 = 12
+pub const ENOMSG: i32 = 42
+pub const ENONET: i32 = 64
+pub const ENOPKG: i32 = 65
+pub const ENOPROTOOPT: i32 = 92
+pub const ENOSPC: i32 = 28
+pub const ENOSR: i32 = 63
+pub const ENOSTR: i32 = 60
+pub const ENOSYS: i32 = 38
+pub const ENOTBLK: i32 = 15
+pub const ENOTCONN: i32 = 107
+pub const ENOTDIR: i32 = 20
+pub const ENOTEMPTY: i32 = 39
+pub const ENOTNAM: i32 = 118
+pub const ENOTRECOVERABLE: i32 = 131
+pub const ENOTSOCK: i32 = 88
+pub const ENOTSUP: i32 = 95
+pub const ENOTTY: i32 = 25
+pub const ENOTUNIQ: i32 = 76
+pub const ENXIO: i32 = 6
+pub const EOPNOTSUPP: i32 = 95
+pub const EOVERFLOW: i32 = 75
+pub const EOWNERDEAD: i32 = 130
+pub const EPERM: i32 = 1
+pub const EPFNOSUPPORT: i32 = 96
+pub const EPIPE: i32 = 32
+pub const EPOLLERR: u32 = 8
+pub const EPOLLET: u32 = 0x80000000
+pub const EPOLLEXCLUSIVE: u32 = 0x10000000
+pub const EPOLLHUP: u32 = 16
+pub const EPOLLIN: u32 = 1
+pub const EPOLLMSG: u32 = 1024
+pub const EPOLLONESHOT: u32 = 0x40000000
+pub const EPOLLOUT: u32 = 4
+pub const EPOLLPRI: u32 = 2
+pub const EPOLLRDBAND: u32 = 128
+pub const EPOLLRDHUP: u32 = 0x2000
+pub const EPOLLRDNORM: u32 = 64
+pub const EPOLLWAKEUP: u32 = 0x20000000
+pub const EPOLLWRBAND: u32 = 512
+pub const EPOLLWRNORM: u32 = 256
+pub const EPOLL_CLOEXEC: usize = 0x80000
+pub const EPOLL_CTL_ADD: usize = 1
+pub const EPOLL_CTL_DEL: usize = 2
+pub const EPOLL_CTL_MOD: usize = 3
+pub const EPROTO: i32 = 71
+pub const EPROTONOSUPPORT: i32 = 93
+pub const EPROTOTYPE: i32 = 91
+pub const ERANGE: i32 = 34
+pub const EREMCHG: i32 = 78
+pub const EREMOTE: i32 = 66
+pub const EREMOTEIO: i32 = 121
+pub const ERESTART: i32 = 85
+pub const ERFKILL: i32 = 132
+pub const EROFS: i32 = 30
+pub const ESHUTDOWN: i32 = 108
+pub const ESOCKTNOSUPPORT: i32 = 94
+pub const ESPIPE: i32 = 29
+pub const ESRCH: i32 = 3
+pub const ESRMNT: i32 = 69
+pub const ESTALE: i32 = 116
+pub const ESTRPIPE: i32 = 86
+pub const ETIME: i32 = 62
+pub const ETIMEDOUT: i32 = 110
+pub const ETOOMANYREFS: i32 = 109
+pub const ETXTBSY: i32 = 26
+pub const EUCLEAN: i32 = 117
+pub const EUNATCH: i32 = 49
+pub const EUSERS: i32 = 87
+pub const EWOULDBLOCK: i32 = 11
+pub const EXDEV: i32 = 18
+pub const EXFULL: i32 = 54
+pub const EXTPROC: u32 = 0x10000
+pub const FALLOC_FL_ALLOCATE_RANGE: usize = 0
+pub const FALLOC_FL_COLLAPSE_RANGE: usize = 8
+pub const FALLOC_FL_INSERT_RANGE: usize = 32
+pub const FALLOC_FL_KEEP_SIZE: usize = 1
+pub const FALLOC_FL_NO_HIDE_STALE: usize = 4
+pub const FALLOC_FL_PUNCH_HOLE: usize = 2
+pub const FALLOC_FL_UNSHARE_RANGE: usize = 64
+pub const FALLOC_FL_ZERO_RANGE: usize = 16
+pub const FD_CLOEXEC: usize = 1
+pub const FIOASYNC: usize = 0x5452
+pub const FIOCLEX: usize = 0x5451
+pub const FIOGETOWN: usize = 0x8903
+pub const FIONBIO: usize = 0x5421
+pub const FIONCLEX: usize = 0x5450
+pub const FIONREAD: usize = 0x541b
+pub const FIOQSIZE: usize = 0x5460
+pub const FIOSETOWN: usize = 0x8901
+pub const FUTEX_CLOCK_REALTIME: usize = 256
+pub const FUTEX_CMP_REQUEUE: usize = 4
+pub const FUTEX_CMP_REQUEUE_PI: usize = 12
+pub const FUTEX_CMP_REQUEUE_PI_PRIVATE: usize = 140
+pub const FUTEX_CMP_REQUEUE_PRIVATE: usize = 132
+pub const FUTEX_LOCK_PI: usize = 6
+pub const FUTEX_LOCK_PI_PRIVATE: usize = 134
+pub const FUTEX_PRIVATE_FLAG: usize = 128
+pub const FUTEX_REQUEUE: usize = 3
+pub const FUTEX_REQUEUE_PRIVATE: usize = 131
+pub const FUTEX_UNLOCK_PI: usize = 7
+pub const FUTEX_UNLOCK_PI_PRIVATE: usize = 135
+pub const FUTEX_WAIT: usize = 0
+pub const FUTEX_WAITERS: usize = 0x80000000
+pub const FUTEX_WAIT_BITSET: usize = 9
+pub const FUTEX_WAIT_BITSET_PRIVATE: usize = 137
+pub const FUTEX_WAIT_PRIVATE: usize = 128
+pub const FUTEX_WAIT_REQUEUE_PI: usize = 11
+pub const FUTEX_WAIT_REQUEUE_PI_PRIVATE: usize = 139
+pub const FUTEX_WAKE: usize = 1
+pub const FUTEX_WAKE_BITSET: usize = 10
+pub const FUTEX_WAKE_BITSET_PRIVATE: usize = 138
+pub const FUTEX_WAKE_OP: usize = 5
+pub const FUTEX_WAKE_OP_PRIVATE: usize = 133
+pub const FUTEX_WAKE_PRIVATE: usize = 129
+pub const F_ADD_SEALS: usize = 1033
+pub const F_DUPFD: usize = 0
+pub const F_DUPFD_CLOEXEC: usize = 1030
+pub const F_GETFD: usize = 1
+pub const F_GETFL: usize = 3
+pub const F_GETPIPE_SZ: usize = 1032
+pub const F_GET_SEALS: usize = 1034
+pub const F_OFD_GETLK: usize = 36
+pub const F_OFD_SETLK: usize = 37
+pub const F_OFD_SETLKW: usize = 38
+pub const F_RDLCK: usize = 0
+pub const F_SEAL_EXEC: usize = 32
+pub const F_SEAL_FUTURE_WRITE: usize = 16
+pub const F_SEAL_GROW: usize = 4
+pub const F_SEAL_SEAL: usize = 1
+pub const F_SEAL_SHRINK: usize = 2
+pub const F_SEAL_WRITE: usize = 8
+pub const F_SETFD: usize = 2
+pub const F_SETFL: usize = 4
+pub const F_SETPIPE_SZ: usize = 1031
+pub const F_UNLCK: usize = 2
+pub const F_WRLCK: usize = 1
+pub const ICANON: u32 = 2
+pub const ICRNL: u32 = 256
+pub const IEXTEN: u32 = 0x8000
+pub const INPCK: u32 = 16
+pub const IN_ACCESS: u32 = 1
+pub const IN_ALL_EVENTS: u32 = 4095
+pub const IN_ATTRIB: u32 = 4
+pub const IN_CLOEXEC: u32 = 0x80000
+pub const IN_CLOSE: u32 = 24
+pub const IN_CLOSE_NOWRITE: u32 = 16
+pub const IN_CLOSE_WRITE: u32 = 8
+pub const IN_CREATE: u32 = 256
+pub const IN_DELETE: u32 = 512
+pub const IN_DELETE_SELF: u32 = 1024
+pub const IN_DONT_FOLLOW: u32 = 0x2000000
+pub const IN_EXCL_UNLINK: u32 = 0x4000000
+pub const IN_IGNORED: u32 = 0x8000
+pub const IN_ISDIR: u32 = 0x40000000
+pub const IN_MASK_ADD: u32 = 0x20000000
+pub const IN_MASK_CREATE: u32 = 0x10000000
+pub const IN_MODIFY: u32 = 2
+pub const IN_MOVE: u32 = 192
+pub const IN_MOVED_FROM: u32 = 64
+pub const IN_MOVED_TO: u32 = 128
+pub const IN_MOVE_SELF: u32 = 2048
+pub const IN_NONBLOCK: u32 = 2048
+pub const IN_ONESHOT: u32 = 0x80000000
+pub const IN_ONLYDIR: u32 = 0x1000000
+pub const IN_OPEN: u32 = 32
+pub const IN_Q_OVERFLOW: u32 = 0x4000
+pub const IN_UNMOUNT: u32 = 0x2000
+pub const IPPROTO_ICMP: usize = 1
+pub const IPPROTO_IP: usize = 0
+pub const IPPROTO_IPV6: usize = 41
+pub const IPPROTO_TCP: usize = 6
+pub const IPPROTO_UDP: usize = 17
+pub const ISIG: u32 = 1
+pub const ISTRIP: u32 = 32
+pub const IXON: u32 = 1024
+pub const LOCK_EX: usize = 2
+pub const LOCK_NB: usize = 4
+pub const LOCK_SH: usize = 1
+pub const LOCK_UN: usize = 8
+pub const MADV_COLD: usize = 20
+pub const MADV_COLLAPSE: usize = 25
+pub const MADV_DODUMP: usize = 17
+pub const MADV_DOFORK: usize = 11
+pub const MADV_DONTDUMP: usize = 16
+pub const MADV_DONTFORK: usize = 10
+pub const MADV_DONTNEED: usize = 4
+pub const MADV_DONTNEED_LOCKED: usize = 24
+pub const MADV_FREE: usize = 8
+pub const MADV_HUGEPAGE: usize = 14
+pub const MADV_HWPOISON: usize = 100
+pub const MADV_KEEPONFORK: usize = 19
+pub const MADV_MERGEABLE: usize = 12
+pub const MADV_NOHUGEPAGE: usize = 15
+pub const MADV_NORMAL: usize = 0
+pub const MADV_PAGEOUT: usize = 21
+pub const MADV_POPULATE_READ: usize = 22
+pub const MADV_POPULATE_WRITE: usize = 23
+pub const MADV_RANDOM: usize = 1
+pub const MADV_REMOVE: usize = 9
+pub const MADV_SEQUENTIAL: usize = 2
+pub const MADV_UNMERGEABLE: usize = 13
+pub const MADV_WILLNEED: usize = 3
+pub const MADV_WIPEONFORK: usize = 18
+pub const MAP_32BIT: usize = 64
+pub const MAP_ABOVE4G: usize = 128
+pub const MAP_ANON: usize = 32
+pub const MAP_ANONYMOUS: usize = 32
+pub const MAP_DENYWRITE: usize = 2048
+pub const MAP_EXECUTABLE: usize = 0x1000
+pub const MAP_FAILED: usize = -1 as usize
+pub const MAP_FILE: usize = 0
+pub const MAP_FIXED: usize = 16
+pub const MAP_FIXED_NOREPLACE: usize = 0x100000
+pub const MAP_GROWSDOWN: usize = 256
+pub const MAP_HUGETLB: usize = 0x40000
+pub const MAP_HUGE_SHIFT: usize = 26
+pub const MAP_LOCKED: usize = 0x2000
+pub const MAP_NONBLOCK: usize = 0x10000
+pub const MAP_NORESERVE: usize = 0x4000
+pub const MAP_POPULATE: usize = 0x8000
+pub const MAP_PRIVATE: usize = 2
+pub const MAP_SHARED: usize = 1
+pub const MAP_SHARED_VALIDATE: usize = 3
+pub const MAP_STACK: usize = 0x20000
+pub const MAP_SYNC: usize = 0x80000
+pub const MFD_ALLOW_SEALING: usize = 2
+pub const MFD_CLOEXEC: usize = 1
+pub const MFD_EXEC: usize = 16
+pub const MFD_HUGETLB: usize = 4
+pub const MFD_HUGE_16GB: usize = 0x88000000
+pub const MFD_HUGE_16MB: usize = 0x60000000
+pub const MFD_HUGE_1GB: usize = 0x78000000
+pub const MFD_HUGE_1MB: usize = 0x50000000
+pub const MFD_HUGE_256MB: usize = 0x70000000
+pub const MFD_HUGE_2GB: usize = 0x7c000000
+pub const MFD_HUGE_2MB: usize = 0x54000000
+pub const MFD_HUGE_32MB: usize = 0x64000000
+pub const MFD_HUGE_512KB: usize = 0x4c000000
+pub const MFD_HUGE_512MB: usize = 0x74000000
+pub const MFD_HUGE_64KB: usize = 0x40000000
+pub const MFD_HUGE_8MB: usize = 0x5c000000
+pub const MFD_HUGE_SHIFT: usize = 26
+pub const MFD_NOEXEC_SEAL: usize = 8
+pub const MSG_CMSG_CLOEXEC: usize = 0x40000000
+pub const MSG_CONFIRM: usize = 2048
+pub const MSG_CTRUNC: usize = 8
+pub const MSG_DONTROUTE: usize = 4
+pub const MSG_DONTWAIT: usize = 64
+pub const MSG_EOR: usize = 128
+pub const MSG_ERRQUEUE: usize = 0x2000
+pub const MSG_FASTOPEN: usize = 0x20000000
+pub const MSG_MORE: usize = 0x8000
+pub const MSG_NOSIGNAL: usize = 0x4000
+pub const MSG_OOB: usize = 1
+pub const MSG_PEEK: usize = 2
+pub const MSG_TRUNC: usize = 32
+pub const MSG_WAITALL: usize = 256
+pub const MSG_WAITFORONE: usize = 0x10000
+pub const MSG_ZEROCOPY: usize = 0x4000000
+pub const MS_BIND: usize = 0x1000
+pub const MS_MOVE: usize = 0x2000
+pub const MS_NODEV: usize = 4
+pub const MS_NOEXEC: usize = 8
+pub const MS_NOSUID: usize = 2
+pub const MS_PRIVATE: usize = 0x40000
+pub const MS_RDONLY: usize = 1
+pub const MS_REC: usize = 0x4000
+pub const MS_REMOUNT: usize = 32
+pub const MS_SHARED: usize = 0x100000
+pub const MS_SLAVE: usize = 0x80000
+pub const OPOST: u32 = 1
+pub const O_ACCMODE: usize = 3
+pub const O_APPEND: usize = 1024
+pub const O_ASYNC: usize = 0x2000
+pub const O_CLOEXEC: usize = 0x80000
+pub const O_CREAT: usize = 64
+pub const O_DIRECT: usize = if on_arm() { 0x10000 } else { 0x4000 }
+pub const O_DIRECTORY: usize = if on_arm() { 0x4000 } else { 0x10000 }
+pub const O_DSYNC: usize = 0x1000
+pub const O_EXCL: usize = 128
+pub const O_LARGEFILE: usize = if on_arm() { 0x20000 } else { 0 }
+pub const O_NOATIME: usize = 0x40000
+pub const O_NOCTTY: usize = 256
+pub const O_NOFOLLOW: usize = if on_arm() { 0x8000 } else { 0x20000 }
+pub const O_NONBLOCK: usize = 2048
+pub const O_PATH: usize = 0x200000
+pub const O_RDONLY: usize = 0
+pub const O_RDWR: usize = 2
+pub const O_RSYNC: usize = 0x101000
+pub const O_SYNC: usize = 0x101000
+pub const O_TMPFILE: usize = if on_arm() { 0x404000 } else { 0x410000 }
+pub const O_TRUNC: usize = 512
+pub const O_WRONLY: usize = 1
+pub const POLLERR: i16 = 8
+pub const POLLHUP: i16 = 16
+pub const POLLIN: i16 = 1
+pub const POLLMSG: i16 = 1024
+pub const POLLNVAL: i16 = 32
+pub const POLLOUT: i16 = 4
+pub const POLLPRI: i16 = 2
+pub const POLLRDBAND: i16 = 128
+pub const POLLRDHUP: i16 = 0x2000
+pub const POLLRDNORM: i16 = 64
+pub const POLLREMOVE: i16 = 0x1000
+pub const POLLWRBAND: i16 = 512
+pub const POLLWRNORM: i16 = 256
+pub const PROT_EXEC: usize = 4
+pub const PROT_GROWSDOWN: usize = 0x1000000
+pub const PROT_GROWSUP: usize = 0x2000000
+pub const PROT_NONE: usize = 0
+pub const PROT_READ: usize = 1
+pub const PROT_WRITE: usize = 2
+pub const PR_SET_DUMPABLE: usize = 4
+pub const PR_SET_NAME: usize = 15
+pub const PR_SET_NO_NEW_PRIVS: usize = 38
+pub const PR_SET_PDEATHSIG: usize = 1
+pub const PR_SET_SECCOMP: usize = 22
+pub const RENAME_EXCHANGE: usize = 2
+pub const RENAME_NOREPLACE: usize = 1
+pub const RENAME_WHITEOUT: usize = 4
+pub const RESOLVE_BENEATH: usize = 8
+pub const RESOLVE_CACHED: usize = 32
+pub const RESOLVE_IN_ROOT: usize = 16
+pub const RESOLVE_NO_MAGICLINKS: usize = 2
+pub const RESOLVE_NO_SYMLINKS: usize = 4
+pub const RESOLVE_NO_XDEV: usize = 1
+pub const RLIMIT_AS: usize = 9
+pub const RLIMIT_CORE: usize = 4
+pub const RLIMIT_CPU: usize = 0
+pub const RLIMIT_DATA: usize = 2
+pub const RLIMIT_FSIZE: usize = 1
+pub const RLIMIT_LOCKS: usize = 10
+pub const RLIMIT_MEMLOCK: usize = 8
+pub const RLIMIT_MSGQUEUE: usize = 12
+pub const RLIMIT_NICE: usize = 13
+pub const RLIMIT_NOFILE: usize = 7
+pub const RLIMIT_NPROC: usize = 6
+pub const RLIMIT_RSS: usize = 5
+pub const RLIMIT_RTPRIO: usize = 14
+pub const RLIMIT_RTTIME: usize = 15
+pub const RLIMIT_SIGPENDING: usize = 11
+pub const RLIMIT_STACK: usize = 3
+pub const SA_NOCLDSTOP: usize = 1
+pub const SA_NOCLDWAIT: usize = 2
+pub const SA_NODEFER: usize = 0x40000000
+pub const SA_ONSTACK: usize = 0x8000000
+pub const SA_RESETHAND: usize = 0x80000000
+pub const SA_RESTART: usize = 0x10000000
+pub const SA_SIGINFO: usize = 4
+pub const SEEK_CUR: usize = 1
+pub const SEEK_DATA: usize = 3
+pub const SEEK_END: usize = 2
+pub const SEEK_HOLE: usize = 4
+pub const SEEK_SET: usize = 0
+pub const SFD_CLOEXEC: usize = 0x80000
+pub const SFD_NONBLOCK: usize = 2048
+pub const SHUT_RD: usize = 0
+pub const SHUT_RDWR: usize = 2
+pub const SHUT_WR: usize = 1
+pub const SIGABRT: i32 = 6
+pub const SIGALRM: i32 = 14
+pub const SIGBUS: i32 = 7
+pub const SIGCHLD: i32 = 17
+pub const SIGCONT: i32 = 18
+pub const SIGFPE: i32 = 8
+pub const SIGHUP: i32 = 1
+pub const SIGILL: i32 = 4
+pub const SIGINT: i32 = 2
+pub const SIGIO: i32 = 29
+pub const SIGKILL: i32 = 9
+pub const SIGPIPE: i32 = 13
+pub const SIGPROF: i32 = 27
+pub const SIGPWR: i32 = 30
+pub const SIGQUIT: i32 = 3
+pub const SIGSEGV: i32 = 11
+pub const SIGSTOP: i32 = 19
+pub const SIGSYS: i32 = 31
+pub const SIGTERM: i32 = 15
+pub const SIGTRAP: i32 = 5
+pub const SIGTSTP: i32 = 20
+pub const SIGTTIN: i32 = 21
+pub const SIGTTOU: i32 = 22
+pub const SIGURG: i32 = 23
+pub const SIGUSR1: i32 = 10
+pub const SIGUSR2: i32 = 12
+pub const SIGVTALRM: i32 = 26
+pub const SIGWINCH: i32 = 28
+pub const SIGXCPU: i32 = 24
+pub const SIGXFSZ: i32 = 25
+pub const SOCK_CLOEXEC: usize = 0x80000
+pub const SOCK_DCCP: usize = 6
+pub const SOCK_DGRAM: usize = 2
+pub const SOCK_NONBLOCK: usize = 2048
+pub const SOCK_PACKET: usize = 10
+pub const SOCK_RAW: usize = 3
+pub const SOCK_RDM: usize = 4
+pub const SOCK_SEQPACKET: usize = 5
+pub const SOCK_STREAM: usize = 1
+pub const SOL_SOCKET: usize = 1
+pub const SO_ACCEPTCONN: usize = 30
+pub const SO_ATTACH_BPF: usize = 50
+pub const SO_ATTACH_FILTER: usize = 26
+pub const SO_ATTACH_REUSEPORT_CBPF: usize = 51
+pub const SO_ATTACH_REUSEPORT_EBPF: usize = 52
+pub const SO_BINDTODEVICE: usize = 25
+pub const SO_BINDTOIFINDEX: usize = 62
+pub const SO_BROADCAST: usize = 6
+pub const SO_BSDCOMPAT: usize = 14
+pub const SO_BUF_LOCK: usize = 72
+pub const SO_BUSY_POLL: usize = 46
+pub const SO_BUSY_POLL_BUDGET: usize = 70
+pub const SO_CNX_ADVICE: usize = 53
+pub const SO_COOKIE: usize = 57
+pub const SO_DEBUG: usize = 1
+pub const SO_DETACH_BPF: usize = 27
+pub const SO_DETACH_FILTER: usize = 27
+pub const SO_DETACH_REUSEPORT_BPF: usize = 68
+pub const SO_DOMAIN: usize = 39
+pub const SO_DONTROUTE: usize = 5
+pub const SO_ERROR: usize = 4
+pub const SO_GET_FILTER: usize = 26
+pub const SO_INCOMING_CPU: usize = 49
+pub const SO_INCOMING_NAPI_ID: usize = 56
+pub const SO_KEEPALIVE: usize = 9
+pub const SO_LINGER: usize = 13
+pub const SO_LOCK_FILTER: usize = 44
+pub const SO_MARK: usize = 36
+pub const SO_MAX_PACING_RATE: usize = 47
+pub const SO_MEMINFO: usize = 55
+pub const SO_NETNS_COOKIE: usize = 71
+pub const SO_NOFCS: usize = 43
+pub const SO_NO_CHECK: usize = 11
+pub const SO_OOBINLINE: usize = 10
+pub const SO_PASSCRED: usize = 16
+pub const SO_PASSPIDFD: usize = 76
+pub const SO_PASSSEC: usize = 34
+pub const SO_PEEK_OFF: usize = 42
+pub const SO_PEERCRED: usize = 17
+pub const SO_PEERGROUPS: usize = 59
+pub const SO_PEERNAME: usize = 28
+pub const SO_PEERPIDFD: usize = 77
+pub const SO_PEERSEC: usize = 31
+pub const SO_PREFER_BUSY_POLL: usize = 69
+pub const SO_PRIORITY: usize = 12
+pub const SO_PROTOCOL: usize = 38
+pub const SO_RCVBUF: usize = 8
+pub const SO_RCVBUFFORCE: usize = 33
+pub const SO_RCVLOWAT: usize = 18
+pub const SO_RCVMARK: usize = 75
+pub const SO_RCVTIMEO: usize = 20
+pub const SO_RCVTIMEO_NEW: usize = 66
+pub const SO_RCVTIMEO_OLD: usize = 20
+pub const SO_RESERVE_MEM: usize = 73
+pub const SO_REUSEADDR: usize = 2
+pub const SO_REUSEPORT: usize = 15
+pub const SO_RXQ_OVFL: usize = 40
+pub const SO_SECURITY_AUTHENTICATION: usize = 22
+pub const SO_SECURITY_ENCRYPTION_NETWORK: usize = 24
+pub const SO_SECURITY_ENCRYPTION_TRANSPORT: usize = 23
+pub const SO_SELECT_ERR_QUEUE: usize = 45
+pub const SO_SNDBUF: usize = 7
+pub const SO_SNDBUFFORCE: usize = 32
+pub const SO_SNDLOWAT: usize = 19
+pub const SO_SNDTIMEO: usize = 21
+pub const SO_SNDTIMEO_NEW: usize = 67
+pub const SO_SNDTIMEO_OLD: usize = 21
+pub const SO_TIMESTAMP: usize = 29
+pub const SO_TIMESTAMPING: usize = 37
+pub const SO_TIMESTAMPING_NEW: usize = 65
+pub const SO_TIMESTAMPING_OLD: usize = 37
+pub const SO_TIMESTAMPNS: usize = 35
+pub const SO_TIMESTAMPNS_NEW: usize = 64
+pub const SO_TIMESTAMPNS_OLD: usize = 35
+pub const SO_TIMESTAMP_NEW: usize = 63
+pub const SO_TIMESTAMP_OLD: usize = 29
+pub const SO_TXREHASH: usize = 74
+pub const SO_TXTIME: usize = 61
+pub const SO_TYPE: usize = 3
+pub const SO_WIFI_STATUS: usize = 41
+pub const SO_ZEROCOPY: usize = 60
+pub const STATX_ALL: u32 = 4095
+pub const STATX_ATIME: u32 = 32
+pub const STATX_ATTR_APPEND: u32 = 32
+pub const STATX_ATTR_AUTOMOUNT: u32 = 0x1000
+pub const STATX_ATTR_COMPRESSED: u32 = 4
+pub const STATX_ATTR_DAX: u32 = 0x200000
+pub const STATX_ATTR_ENCRYPTED: u32 = 2048
+pub const STATX_ATTR_IMMUTABLE: u32 = 16
+pub const STATX_ATTR_MOUNT_ROOT: u32 = 0x2000
+pub const STATX_ATTR_NODUMP: u32 = 64
+pub const STATX_ATTR_VERITY: u32 = 0x100000
+pub const STATX_BASIC_STATS: u32 = 2047
+pub const STATX_BLOCKS: u32 = 1024
+pub const STATX_BTIME: u32 = 2048
+pub const STATX_CTIME: u32 = 128
+pub const STATX_DIOALIGN: u32 = 0x2000
+pub const STATX_GID: u32 = 16
+pub const STATX_INO: u32 = 256
+pub const STATX_MNT_ID: u32 = 0x1000
+pub const STATX_MNT_ID_UNIQUE: u32 = 0x4000
+pub const STATX_MODE: u32 = 2
+pub const STATX_MTIME: u32 = 64
+pub const STATX_NLINK: u32 = 4
+pub const STATX_SIZE: u32 = 512
+pub const STATX_TYPE: u32 = 1
+pub const STATX_UID: u32 = 8
+pub const STATX__RESERVED: u32 = 0x80000000
+pub const S_IEXEC: u32 = 64
+pub const S_IFBLK: u32 = 0x6000
+pub const S_IFCHR: u32 = 0x2000
+pub const S_IFDIR: u32 = 0x4000
+pub const S_IFIFO: u32 = 0x1000
+pub const S_IFLNK: u32 = 0xa000
+pub const S_IFMT: u32 = 0xf000
+pub const S_IFREG: u32 = 0x8000
+pub const S_IFSOCK: u32 = 0xc000
+pub const S_IREAD: u32 = 256
+pub const S_IRGRP: u32 = 32
+pub const S_IROTH: u32 = 4
+pub const S_IRUSR: u32 = 256
+pub const S_IRWXG: u32 = 56
+pub const S_IRWXO: u32 = 7
+pub const S_IRWXU: u32 = 448
+pub const S_ISGID: u32 = 1024
+pub const S_ISUID: u32 = 2048
+pub const S_ISVTX: u32 = 512
+pub const S_IWGRP: u32 = 16
+pub const S_IWOTH: u32 = 2
+pub const S_IWRITE: u32 = 128
+pub const S_IWUSR: u32 = 128
+pub const S_IXGRP: u32 = 8
+pub const S_IXOTH: u32 = 1
+pub const S_IXUSR: u32 = 64
+pub const TCGETS: usize = 0x5401
+pub const TCP_CORK: usize = 3
+pub const TCP_DEFER_ACCEPT: usize = 9
+pub const TCP_FASTOPEN: usize = 23
+pub const TCP_FASTOPEN_CONNECT: usize = 30
+pub const TCP_FASTOPEN_KEY: usize = 33
+pub const TCP_FASTOPEN_NO_COOKIE: usize = 34
+pub const TCP_KEEPCNT: usize = 6
+pub const TCP_KEEPIDLE: usize = 4
+pub const TCP_KEEPINTVL: usize = 5
+pub const TCP_NODELAY: usize = 1
+pub const TCP_QUICKACK: usize = 12
+pub const TCP_USER_TIMEOUT: usize = 18
+pub const TCSADRAIN: usize = 1
+pub const TCSAFLUSH: usize = 2
+pub const TCSANOW: usize = 0
+pub const TCSETS: usize = 0x5402
+pub const TCSETSF: usize = 0x5404
+pub const TCSETSW: usize = 0x5403
+pub const TFD_CLOEXEC: usize = 0x80000
+pub const TFD_NONBLOCK: usize = 2048
+pub const TFD_TIMER_ABSTIME: usize = 1
+pub const TFD_TIMER_CANCEL_ON_SET: usize = 2
+pub const TIOCCBRK: usize = 0x5428
+pub const TIOCCONS: usize = 0x541d
+pub const TIOCEXCL: usize = 0x540c
+pub const TIOCGDEV: usize = 0x80045432
+pub const TIOCGETD: usize = 0x5424
+pub const TIOCGEXCL: usize = 0x80045440
+pub const TIOCGICOUNT: usize = 0x545d
+pub const TIOCGLCKTRMIOS: usize = 0x5456
+pub const TIOCGPGRP: usize = 0x540f
+pub const TIOCGPKT: usize = 0x80045438
+pub const TIOCGPTLCK: usize = 0x80045439
+pub const TIOCGPTN: usize = 0x80045430
+pub const TIOCGPTPEER: usize = 0x5441
+pub const TIOCGRS485: usize = 0x542e
+pub const TIOCGSERIAL: usize = 0x541e
+pub const TIOCGSID: usize = 0x5429
+pub const TIOCGSOFTCAR: usize = 0x5419
+pub const TIOCGWINSZ: usize = 0x5413
+pub const TIOCINQ: usize = 0x541b
+pub const TIOCLINUX: usize = 0x541c
+pub const TIOCMBIC: usize = 0x5417
+pub const TIOCMBIS: usize = 0x5416
+pub const TIOCMGET: usize = 0x5415
+pub const TIOCMIWAIT: usize = 0x545c
+pub const TIOCMSET: usize = 0x5418
+pub const TIOCM_CAR: usize = 64
+pub const TIOCM_CD: usize = 64
+pub const TIOCM_CTS: usize = 32
+pub const TIOCM_DSR: usize = 256
+pub const TIOCM_DTR: usize = 2
+pub const TIOCM_LE: usize = 1
+pub const TIOCM_RI: usize = 128
+pub const TIOCM_RNG: usize = 128
+pub const TIOCM_RTS: usize = 4
+pub const TIOCM_SR: usize = 16
+pub const TIOCM_ST: usize = 8
+pub const TIOCNOTTY: usize = 0x5422
+pub const TIOCNXCL: usize = 0x540d
+pub const TIOCOUTQ: usize = 0x5411
+pub const TIOCPKT: usize = 0x5420
+pub const TIOCPKT_DATA: usize = 0
+pub const TIOCPKT_DOSTOP: usize = 32
+pub const TIOCPKT_FLUSHREAD: usize = 1
+pub const TIOCPKT_FLUSHWRITE: usize = 2
+pub const TIOCPKT_NOSTOP: usize = 16
+pub const TIOCPKT_START: usize = 8
+pub const TIOCPKT_STOP: usize = 4
+pub const TIOCSBRK: usize = 0x5427
+pub const TIOCSCTTY: usize = 0x540e
+pub const TIOCSERCONFIG: usize = 0x5453
+pub const TIOCSERGETLSR: usize = 0x5459
+pub const TIOCSERGETMULTI: usize = 0x545a
+pub const TIOCSERGSTRUCT: usize = 0x5458
+pub const TIOCSERGWILD: usize = 0x5454
+pub const TIOCSERSETMULTI: usize = 0x545b
+pub const TIOCSERSWILD: usize = 0x5455
+pub const TIOCSER_TEMT: usize = 1
+pub const TIOCSETD: usize = 0x5423
+pub const TIOCSIG: usize = 0x40045436
+pub const TIOCSLCKTRMIOS: usize = 0x5457
+pub const TIOCSPGRP: usize = 0x5410
+pub const TIOCSPTLCK: usize = 0x40045431
+pub const TIOCSRS485: usize = 0x542f
+pub const TIOCSSERIAL: usize = 0x541f
+pub const TIOCSSOFTCAR: usize = 0x541a
+pub const TIOCSTI: usize = 0x5412
+pub const TIOCSWINSZ: usize = 0x5414
+pub const TIOCVHANGUP: usize = 0x5437
+pub const VMIN: usize = 6
+pub const VTIME: usize = 5
+pub const WCONTINUED: usize = 8
+pub const WEXITED: usize = 4
+pub const WNOHANG: usize = 1
+pub const WNOWAIT: usize = 0x1000000
+pub const WUNTRACED: usize = 2
+
+test "sizes are those of the headers" {
+    if usize.BITS != 64 { return }
+    assert size_of<timespec>() == 16
+    assert size_of<timeval>() == 16
+    assert size_of<itimerspec>() == 32
+    assert size_of<iovec>() == 16
+    assert size_of<pollfd>() == 8
+    assert size_of<winsize>() == 8
+    assert size_of<termios>() == 36
+    assert size_of<inotify_event>() == 16
+    assert size_of<rlimit>() == 16
+    assert size_of<utsname>() == 390
+    assert size_of<sockaddr_in>() == 16
+    assert size_of<sockaddr_in6>() == 28
+    assert size_of<sockaddr_un>() == 110
+    assert size_of<msghdr>() == 56
+    assert size_of<cmsghdr>() == 16
+    assert size_of<open_how>() == 24
+    assert size_of<flock>() == 32
+    assert size_of<statx_timestamp>() == 16
+    assert size_of<statx>() == 256
+}
+
+fn is_here() -> bool { !(on_bsd() || on_windows() || on_wasm() || on_bare()) }
+
+test "numbers of ioctl are made as the headers make them" {
+    assert _IOR<u32>(b'T', 0x30) == TIOCGPTN
+    assert _IOW<i32>(b'T', 0x31) == TIOCSPTLCK
+}
+
+test "a call fills a struct, and fails with the number of the system" {
+    if !is_here() { return }
+    provide Foreign = Outside {}
+    var ends = [0i32; 2]
+    syscall(SYS_pipe2, addr_of_mut(mut ends).address(), O_CLOEXEC) else { panic("no pipe") }
+    var text = [7u8; 5]
+    expect (try syscall(SYS_write, ends[1] as usize, addr_of_mut(mut text).address(), 5)) == Ok(5)
+    var waiting = 0i32
+    expect (try ioctl(ends[0], FIONREAD, mut waiting)) == Ok(0)
+    assert waiting == 5
+    expect (try ioctl(ends[0], TIOCGWINSZ, mut waiting)) == Err(Errno.of(ENOTTY))
+    for end in ends { expect (try syscall(SYS_close, end as usize)) == Ok(0) }
+}
+
+test "a file is described" {
+    if !is_here() { return }
+    provide Foreign = Outside {}
+    var found = statx {}
+    let slash = [b'/', 0]
+    let at = addr_of(slash).address()
+    let into = addr_of_mut(mut found).address()
+    expect (try syscall(SYS_statx, AT_FDCWD, at, 0, STATX_BASIC_STATS as usize, into)) == Ok(0)
+    assert found.stx_mode as u32 & S_IFMT == S_IFDIR
+}

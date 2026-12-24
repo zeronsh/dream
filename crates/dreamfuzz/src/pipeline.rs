@@ -1,4 +1,6 @@
-use crate::behaviour::Behaviour;
+use crate::behaviour::{Behaviour, End};
+use crate::isolate::{self, Ending};
+use crate::probes::{self, Probe};
 use crate::{execute, interpret};
 use dream::backend;
 use dream::cli::Engine;
@@ -9,9 +11,11 @@ use dream_cpu::{Cpu, Features};
 use dream_ir::Module;
 use dream_link::{Pieces, Program};
 use dream_lower::Returning;
+use dream_obj::Target;
 use dream_thir::DefId;
 use std::mem::ManuallyDrop;
 use std::path::Path;
+use std::sync::LazyLock;
 
 pub const FILE: &str = "case.dream";
 const MODULE: &str = "case";
@@ -50,6 +54,15 @@ pub struct Checked {
     known: ManuallyDrop<dream_sema::Known>,
     loaded: ManuallyDrop<Loaded>,
     first: usize,
+    probes: Vec<Probe>,
+}
+
+pub fn target() -> Target {
+    static TARGET: LazyLock<Target> = LazyLock::new(|| {
+        let Ok(name) = std::env::var("DREAM_FUZZ_TARGET") else { return Target::host() };
+        Target::MACHINES.into_iter().find(|t| t.name() == name).unwrap_or_else(|| panic!("`{name}` is no target of this fuzzer"))
+    });
+    *TARGET
 }
 
 fn rejects(diags: &[Diag]) -> bool {
@@ -57,6 +70,10 @@ fn rejects(diags: &[Diag]) -> bool {
 }
 
 pub fn check(std: &Std, text: &str) -> Result<Checked, Rejected> {
+    check_with(std, text, None)
+}
+
+pub fn check_with(std: &Std, text: &str, probes: Option<u64>) -> Result<Checked, Rejected> {
     let library = std.for_this_process();
     let names = ManuallyDrop::new(library.names);
     let first = library.checked.program().defs.len();
@@ -74,7 +91,7 @@ pub fn check(std: &Std, text: &str) -> Result<Checked, Rejected> {
         return refused("expand", diags, &mut loaded);
     }
     let (known, diags) = dream_sema::check_after(library.checked, &loaded.asts, &loaded.sources, Default::default());
-    let known = ManuallyDrop::new(known);
+    let mut known = ManuallyDrop::new(known);
     if rejects(&diags) {
         return refused("check", diags, &mut loaded);
     }
@@ -84,32 +101,54 @@ pub fn check(std: &Std, text: &str) -> Result<Checked, Rejected> {
     if rejects(&diags) {
         return refused("borrow", diags, &mut loaded);
     }
-    Ok(Checked { known, loaded, first })
+    let probes = probes.map_or(vec![], |seed| probes::put_into(known.program_mut(), &own, seed));
+    Ok(Checked { known, loaded, first, probes })
 }
 
 impl Checked {
+    pub fn asked(&self) -> String {
+        let p = self.known.program();
+        let is_dead = |b: &dream_thir::Body, e: dream_thir::ExprId| b.facts.get(e.0 as usize).is_some_and(|f| f & dream_thir::fact::UNREACHABLE != 0);
+        let mut answered = 0;
+        for d in p.defs.ids().skip(self.first) {
+            let Some(b) = p.body(d) else { continue };
+            for e in b.exprs.iter() {
+                if let dream_thir::ExprKind::If { then, els, .. } = e.kind {
+                    answered += (self.probes.iter().any(|p| p.span == e.span) && (is_dead(b, then) || is_dead(b, els))) as usize;
+                }
+            }
+        }
+        format!("{answered} of {} questions answered", self.probes.len())
+    }
+    pub fn disproved(&self, stderr: &str) -> Vec<String> {
+        let place = |at: u32| self.loaded.sources.loc(at).map_or(String::new(), |l| format!("{}:{}", l.line, l.col));
+        let is_named = |p: &&Probe| stderr.lines().any(|l| l.ends_with(&format!(".dream:{}", place(p.span.lo))));
+        let show = |p: &Probe| format!("line {}: {}", place(p.near), p.what);
+        let named: Vec<String> = self.probes.iter().filter(is_named).map(show).collect();
+        if named.is_empty() { self.probes.iter().filter(|p| p.is_promise).map(show).collect() } else { named }
+    }
     fn refuse(&mut self, phase: &'static str, diags: Vec<Diag>) -> Rejected {
         Rejected { phase, diags, sources: std::mem::take(&mut self.loaded.sources) }
     }
     pub fn check_constants(&mut self) -> Result<(), Rejected> {
-        let diags = dream_lower::check(self.known.program(), &self.loaded.sources, dream_obj::Target::host());
+        let diags = dream_lower::check(self.known.program(), &self.loaded.sources, target());
         if rejects(&diags) { Err(self.refuse("constants", diags)) } else { Ok(()) }
     }
     pub fn prove(&mut self, optimize: bool) -> Result<(), Rejected> {
-        let options = dream_prove::Options { optimize, first: self.first, ..Default::default() };
+        let options = dream_prove::Options { optimize, first: self.first, asks: !self.probes.is_empty(), ..Default::default() };
         let (mut diags, mut assumptions, _) = dream_prove::prove_all(self.known.program_mut(), options, None);
         assumptions.extend(dream_prove::conditions_of_trusted(self.known.program()).assumed);
         diags.extend(dream_prove::ledger::Ledger::default().update(self.known.program(), &assumptions, false, true, |_| None));
         if rejects(&diags) { Err(self.refuse("prove", diags)) } else { Ok(()) }
     }
-    pub fn lower(&mut self, check_facts: bool, choices: bool) -> Result<Module, Rejected> {
+    pub fn lower(&mut self, check_facts: bool, choices: bool, small: bool) -> Result<Module, Rejected> {
         let relies = !choices;
         let returning = match (choices, check_facts) {
             (true, _) => Returning::Never,
             (_, true) => Returning::Everywhere,
             _ => Returning::Useful,
         };
-        let options = dream_lower::Opts { target: dream_obj::Target::host(), check_facts, choices, returning, laws: relies, contracts: relies, ..Default::default() };
+        let options = dream_lower::Opts { target: target(), small, check_facts, choices, returning, laws: relies, contracts: relies, ..Default::default() };
         let (module, diags) = dream_lower::lower(self.known.program(), &self.loaded.sources, options);
         if rejects(&diags) {
             return Err(self.refuse("lower", diags));
@@ -120,18 +159,18 @@ impl Checked {
         Ok(module)
     }
     pub fn run_native(&self, module: &Module, engine: Engine, Tuning { cpu, small }: Tuning, validate: bool, processor_time: u64) -> Behaviour {
-        let code = backend::compile(module, dream_obj::Target::host(), engine, dream_cpu::CpuName::of(cpu), small, None).expect("both backends generate code");
+        let code = backend::compile(module, target(), engine, dream_cpu::CpuName::of(cpu), small, None).expect("both backends generate code");
         let is_validated = validate && instructions(module) < MOST_VALIDATED;
         if is_validated {
             crate::isolate::take_time_to_validate();
         }
-        if is_validated && let Err(why) = backend::validate(module, engine, cpu, &code) {
+        if is_validated && let Err(why) = backend::validate(module, target(), engine, cpu, &code) {
             panic!("the translation is wrong: {why}");
         }
-        let program = Program { target: dream_obj::Target::host(), module, code: &code, sources: &self.loaded.sources, needs: Default::default() };
+        let program = Program { target: target(), module, code: &code, sources: &self.loaded.sources, needs: Default::default() };
         let debug_info = engine == Engine::Fast;
         let pieces = Pieces::new(&program, debug_info);
-        let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu.arch, cpu.features), symbols: true, debug_info, flat: false };
+        let options = dream_link::Options { compiled_for: &cpu.name, needs: dream_codegen::features_used(cpu.arch, cpu.features), symbols: true, debug_info, relax: engine == Engine::Optimizing, ..Default::default() };
         execute::run(&dream_link::link_pieces(&program, &pieces, options).expect("the program can be linked"), processor_time)
     }
 }
@@ -140,9 +179,20 @@ fn instructions(module: &Module) -> usize {
     module.bodies.iter().flatten().map(|f| f.insts.len()).sum()
 }
 
-pub fn processors() -> Vec<&'static Cpu> {
+fn runs_an_empty_program(std: &Std, cpu: &'static Cpu) -> String {
+    let ran = check(std, "fn main() {}").and_then(|mut checked| {
+        let module = checked.lower(false, true, false)?;
+        Ok(checked.run_native(&module, Engine::Fast, Tuning::fast(cpu), false, execute::PROCESSOR_TIME))
+    });
+    if ran.is_ok_and(|b| b.end == End::Exit(0)) { "runs".into() } else { String::new() }
+}
+
+pub fn processors(std: &Std) -> Vec<&'static Cpu> {
+    if target().arch != Target::host().arch {
+        return Cpu::all(target().arch).filter(|cpu| matches!(isolate::run(|| runs_an_empty_program(std, cpu)), Ending::Done(said) if said == "runs")).collect();
+    }
     let here = Features::of_this_machine();
-    Cpu::all(dream_obj::Target::host().arch).filter(|c| dream_codegen::features_used(c.arch, c.features).minus(here).is_empty()).collect()
+    Cpu::all(target().arch).filter(|c| dream_codegen::features_used(c.arch, c.features).minus(here).is_empty()).collect()
 }
 
 #[derive(Clone, Copy, PartialEq)]

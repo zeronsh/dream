@@ -1,0 +1,25 @@
+@trusted
+
+use std.c.{CStr, Foreign, WStr}
+
+struct Mine { a: u8, b: u64 }
+
+foreign "c" {
+    fn sscanf(text: CStr, format: CStr, ...) -> i32
+    fn wide(text: WStr)
+}
+
+fn main()
+    needs Out, Foreign, Alloc
+{
+    var mine = Mine { a: 1, b: 2 }
+    var text = "a".to_string()
+    let a = 1i32
+    sscanf("1", "%d", mut mine)
+    sscanf("1", "%s", mut text)
+    wide("{a}")
+    wide("a\0b")
+    wide(text)
+    let short: str = "s"
+    wide(short)
+}

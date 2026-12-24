@@ -9,7 +9,10 @@ const chrome = process.env.DREAM_CHROME ?? "google-chrome"
 
 const frames = async (page, count) => {
   await page.value(`globalThis.frames_wanted = ${count}`)
-  await page.until(`frames_drawn >= ${count}`, 180000)
+  for (let drawn = await page.value("globalThis.frames_drawn ?? 0"); drawn < count;) {
+    await page.until(`frames_drawn > ${drawn}`, 180000)
+    drawn = await page.value("frames_drawn")
+  }
 }
 const examples = {
   rides: {

@@ -5,8 +5,8 @@ use std::fmt::Write;
 
 pub fn verify(p: &Program) -> Vec<(Span, String)> {
     let mut out = vec![];
-    for (d, body) in p.bodies.iter_enumerated() {
-        let Some(b) = body else { continue };
+    for d in p.with_bodies() {
+        let Some(b) = p.contract(d) else { continue };
         let empty = Generics::default();
         let mut owner = d;
         let generics = loop {
@@ -251,7 +251,7 @@ impl Verifier<'_> {
                 }
             }
             ExprKind::Bool(_) | ExprKind::Is(..) | ExprKind::Quant { .. } | ExprKind::Logic(..) if t != Ty::BOOL => self.bad(x.span, "a condition that is no `bool`"),
-            ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) => {}
+            ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Wide(_) => {}
             ExprKind::Local(l) => self.exact(t, self.b.locals[l].ty, x.span, "a use of a local"),
             ExprKind::Const(d, _) => match self.p.consts.get(&d) {
                 Some(c) => self.exact(t, *c, x.span, "a use of a constant"),
@@ -597,7 +597,7 @@ impl Verifier<'_> {
                 self.expr(value);
                 let t = self.b.locals[handler].ty;
                 self.same(value, t, "a handler");
-                if !matches!(service.kind(), TyKind::Service(..)) || !t.has(flags::PARAM) && resolve::find_handler(self.p, service, t).is_none() {
+                if !matches!(service.kind(), TyKind::Service(..)) || resolve::find_handler(self.p, &self.generics.bounds, service, t).is_none() {
                     self.bad(s.span, "a `provide` without a handler");
                 }
             }

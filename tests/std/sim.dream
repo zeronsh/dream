@@ -1,5 +1,4 @@
 use std.fakedisk.{FakeDisk, Guarantees, Wear}
-use std.journal.Journal
 use std.os.IoError
 use std.sim
 use std.sim.World
@@ -181,27 +180,6 @@ test "after a sync that failed the next one may promise too much" {
             if Fs.read_text("a")? != "text" { lost += 1 }
         }
         expect lost > 0
-    })
-}
-
-test "work ends when the power fails and nothing after it reaches the disk" {
-    sim.each_seed(300, |world| {
-        provide Io = world.tasks()
-        let disk = world.disk()
-        provide Fs = disk.files()
-        var confirmed = 0u64
-        let result: Option<()> = sim.until_power_fails(disk, millis(50), || {
-            let journal = Journal.over(Fs.open("log", Write)?, 0)
-            defer journal.close() else {}
-            Fs.sync_folder(".")?
-            loop {
-                journal.append(b"0123456789")?
-                confirmed += 10
-            }
-        })?
-        expect result is None && !disk.is_off() && disk.open_files() == 0
-        let size = if try Fs.info("log") is Ok(found) { found.size } else { 0 }
-        expect size >= confirmed
     })
 }
 

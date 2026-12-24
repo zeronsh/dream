@@ -1,0 +1,143 @@
+use std.io.CollectOut
+use std.lock.Lock
+
+pub struct Piece {
+    number: usize
+    is_on: bool = false
+    is_begun: bool = false
+}
+
+struct Turns {
+    begun: usize = 0
+    now: usize = 0
+    gaps: usize = 0
+    news: usize = 0
+    has_written: bool = false
+}
+
+pub struct Pieces {
+    turns: Lock<Turns>
+    between: Vec<u8>
+}
+
+impl Pieces {
+    pub fn new(move between: Vec<u8> = []) -> Pieces
+        needs Alloc
+    {
+        Pieces { turns: Lock.new(Turns {}), between: move between }
+    }
+
+    pub fn begin(self) -> Piece {
+        Piece {
+            number: self.turns.change(|mut t| {
+                t.begun += 1
+                t.begun - 1
+            })
+        }
+    }
+
+    pub fn begin_now(self) -> Piece? {
+        self.turns.change(|mut t| {
+            if t.now < t.begun { return None }
+            t.begun += 1
+            Some(Piece { number: t.now, is_on: true })
+        })
+    }
+
+    pub fn begin_once_free(self) -> Piece {
+        self.turns.change_when(|t| t.now == t.begun, |mut t| {
+            t.begun += 1
+            Piece { number: t.now, is_on: true }
+        })
+    }
+
+    pub fn is_next(self, piece: Piece) -> bool { piece.is_on || self.is_at(piece.number) }
+
+    pub fn is_at(self, number: usize) -> bool { self.turns.read(|t| t.now == number) }
+
+    pub fn write(self, mut piece: Piece, bytes: [u8], is_apart: bool = true)
+        needs Out
+    {
+        if bytes.is_empty { return }
+        self.wait_for(mut piece)
+        if !piece.is_begun {
+            piece.is_begun = true
+            let is_gap = self.turns.change(|mut t| {
+                let is_gap = t.has_written && is_apart
+                t.has_written = true
+                if is_gap { t.gaps += 1 }
+                is_gap
+            })
+            if is_gap && !self.between.is_empty { Out.write(self.between) }
+        }
+        Out.write(bytes)
+    }
+
+    pub fn end(self, move piece: Piece) {
+        var piece = move piece
+        self.wait_for(mut piece)
+        self.turns.change(|mut t| t.now += 1)
+    }
+
+    fn wait_for(self, mut piece: Piece) {
+        if piece.is_on { return }
+        self.turns.change_when(|t| t.now == piece.number, |mut _| {})
+        piece.is_on = true
+    }
+
+    pub fn news(self) -> usize { self.turns.read(|t| t.news) }
+
+    pub fn tell(self) { self.turns.change(|mut t| t.news += 1) }
+
+    pub fn wait_for_news(self, seen: usize, number: usize) {
+        self.turns.change_when(|t| t.news != seen || t.now == number, |mut _| {})
+    }
+
+    pub fn note_written(self) { self.turns.change(|mut t| t.has_written = true) }
+
+    pub fn has_written(self) -> bool { self.turns.read(|t| t.has_written) }
+
+    pub fn gaps(self) -> usize { self.turns.read(|t| t.gaps) }
+}
+
+test "pieces come in the order they were begun in, one apart from the other" {
+    var got = String.new()
+    {
+        provide Out = CollectOut { into: mut got }
+        let pieces = Pieces.new(b"-".to_vec())
+        var first = pieces.begin()
+        let second = pieces.begin()
+        expect pieces.is_next(first) && !pieces.is_next(second)
+        expect pieces.begin_now() is None
+        pieces.write(mut first, b"a")
+        pieces.write(mut first, [])
+        pieces.write(mut first, b"b")
+        pieces.end(move first)
+        expect pieces.is_next(second)
+        pieces.end(move second)
+        var third = pieces.begin_now() else { panic("nobody writes") }
+        pieces.write(mut third, b"c")
+        pieces.end(move third)
+        var last = pieces.begin()
+        pieces.write(mut last, b"d", false)
+        pieces.end(move last)
+        expect pieces.gaps() == 1 && pieces.has_written()
+    }
+    expect got == "ab-cd"
+}
+
+test "whoever is not next waits" {
+    provide Alloc = SharedArena.new()
+    let seen: Lock<Vec<usize>> = Lock.new([])
+    let pieces = Pieces.new()
+    let numbers: Vec<usize> = (0..64).collect()
+    var all: Vec<Piece> = []
+    for _ in numbers { all.push(pieces.begin()) }
+    all.par_change(|mut piece| {
+        let number = piece.number
+        pieces.wait_for(mut piece)
+        seen.change(|mut s| s.push(number))
+        pieces.end(replace(mut piece, Piece { number }))
+    })
+    expect seen.read(|s| s == numbers)
+}

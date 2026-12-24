@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "linux", windows))]
+#![cfg(any(target_os = "linux", target_os = "freebsd", windows))]
 
 mod common;
 
@@ -317,7 +317,7 @@ fn answers_as_recorded(app: &str) {
     let tree = outside.join("t");
     make_tree(&std::fs::read_to_string(folder.join("tests/tree")).unwrap(), &tree);
     let cases = read_cases(&std::fs::read_to_string(folder.join("tests/cases")).unwrap());
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+    let host = String::from_utf8(Command::new("uname").arg("-n").output().unwrap().stdout).unwrap();
     for mode in &modes(&["--debug", "--release"]) {
         let program = scratch().join(format!("{app}{mode}"));
         dream(&["build", mode, &format!("apps/{app}/main.dream"), "-o", program.to_str().unwrap()]);
@@ -436,6 +436,7 @@ fn dgrep_prints_sorted_files_alike_with_any_threads() {
     let cases = [
         "-n needle", "--heading -n needle", "-C1 -n needle", "-c needle", "-v -c needle", "-l needle", "--files-without-match needle", "--count-matches [a-z]",
         "--heading -A1 \\d{6}", "[a-z_]{25,}", "-c \\d{6}", "--json needle", "-U -n needle.*\\n", "-m1 needle", "zzz", "--files",
+        "-q needle", "-C2 needle", "-n words - .",
     ];
     par_for(cases.len(), 1, |i| {
         for order in [["--sort", "path"], ["--sortr", "path"]] {
@@ -453,6 +454,55 @@ fn dgrep_prints_sorted_files_alike_with_any_threads() {
         };
         assert_eq!(printed("-j1"), printed("-j5"), "{}", cases[i]);
     });
+}
+
+#[cfg(unix)]
+#[test]
+fn dgrep_holds_little_of_many_matching_lines() {
+    let place = scratch();
+    let dgrep = place.join("dgrep-holds");
+    dream(&["build", "--release", "apps/dgrep/main.dream", "-o", dgrep.to_str().unwrap()]);
+    let root = place.join("matching");
+    let mut wanted = Vec::new();
+    for i in 0..60u32 {
+        let name = format!("d{}/{i:02}.txt", i / 10);
+        std::fs::create_dir_all(root.join(&name).parent().unwrap()).unwrap();
+        let count = if i % 3 == 0 { 40_000 } else { 400 };
+        let text: String = (0..count).map(|k| format!("{k} needle {i} and words to fill the line\n")).collect();
+        std::fs::write(root.join(&name), &text).unwrap();
+        text.lines().enumerate().for_each(|(k, line)| wanted.extend_from_slice(format!("{name}:{}:{line}\n", k + 1).as_bytes()));
+    }
+    let bounded = |words: &[&str]| {
+        let ran = Command::new("sh").args(["-c", "ulimit -v 25000; exec \"$0\" \"$@\"", dgrep.to_str().unwrap(), "-j5", "-n"]).args(words).args(["needle", "."]).current_dir(&root).output().unwrap();
+        assert!(ran.status.success(), "{words:?}: {}", String::from_utf8_lossy(&ran.stderr));
+        ran.stdout
+    };
+    let strip = |out: &[u8]| -> Vec<Vec<u8>> { out.split(|b| *b == b'\n').map(|line| line.strip_prefix(b"./").unwrap_or(line).to_vec()).collect() };
+    let wanted = strip(&wanted);
+    assert!(strip(&bounded(&["--sort", "path"])) == wanted);
+    for _ in 0..4 {
+        let mut got = strip(&bounded(&[]));
+        let mut files: Vec<&[u8]> = got.iter().map(|line| line.split(|b| *b == b':').next().unwrap()).collect();
+        files.dedup();
+        let runs = files.len();
+        files.sort();
+        files.dedup();
+        assert_eq!(runs, files.len(), "the lines of a file stay together");
+        got.sort_by_key(|line| (line.is_empty(), line.split(|b| *b == b':').next().unwrap().to_vec()));
+        assert!(got == wanted);
+    }
+    remove(&root);
+    let names: Vec<String> = (0..20_000u32).map(|i| format!("folder_{:03}/a_file_with_a_rather_long_name_as_generated_ones_have_{i:05}.txt", i / 100)).collect();
+    for name in &names {
+        let at = root.join(name);
+        if !at.parent().unwrap().exists() {
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        }
+        std::fs::write(at, "").unwrap();
+    }
+    let ran = Command::new("sh").args(["-c", "ulimit -v 8000; exec \"$0\" --files --sort path", dgrep.to_str().unwrap()]).current_dir(&root).output().unwrap();
+    assert!(ran.status.success() && String::from_utf8(ran.stdout).unwrap().lines().eq(names.iter().map(String::as_str)), "{}", String::from_utf8_lossy(&ran.stderr));
+    remove(&root);
 }
 
 #[cfg(unix)]

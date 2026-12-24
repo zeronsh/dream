@@ -1,6 +1,6 @@
 use crate::abi::{Reg, STACK_PAGE, THREAD, TRAP};
 use crate::imm;
-use crate::obj::{Code, Label, Reloc, RelocKind, RelocTarget, Target};
+use crate::obj::{Code, Form, Label, Reloc, RelocKind, RelocTarget, Target};
 use crate::insts::Encode;
 use crate::op::{self, Access, Cond, Extend, Mem, Width};
 use dream_base::Span;
@@ -14,6 +14,7 @@ const NEAR_MARGIN: usize = 32;
 const FAR_MARGIN: usize = 4 * NEAR;
 const FAR_WINDOW: usize = NEAR / 8;
 const LITERAL_WINDOW: usize = 16;
+const POOL: usize = FAR_MARGIN / 2;
 const UNROLLED_PROBES: u32 = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,6 +49,7 @@ pub struct Asm {
     labels: Vec<u32>,
     fixes: Vec<Fix>,
     literals: Vec<Literal>,
+    pool: usize,
     pub relocs: Vec<Reloc>,
     pub traps: Vec<(u32, TrapCode, Span)>,
     pub lines: Vec<(u32, Span)>,
@@ -55,6 +57,7 @@ pub struct Asm {
     pub prologue: u32,
     pub changes: Vec<u32>,
     pub thread_slot: Option<Conv>,
+    asks_for_thread: bool,
 }
 
 impl Encode for Asm {
@@ -82,6 +85,7 @@ impl Asm {
         self.labels.clear();
         self.fixes.clear();
         self.literals.clear();
+        self.pool = 0;
         self.relocs.clear();
         self.traps.clear();
         self.lines.clear();
@@ -266,9 +270,14 @@ impl Asm {
         }
         let label = self.label();
         self.literals.push(Literal { bytes: full, size, label: label.0 });
+        self.pool += size as usize / 4;
         label
     }
     pub fn load_literal(&mut self, t: Reg, bytes: &[u8]) {
+        if self.pool > POOL {
+            self.deadline = self.buf.len();
+            self.limit = self.deadline;
+        }
         self.room(4);
         let l = self.literal(bytes);
         let form = match (t.is_vec(), literal_size(bytes)) {
@@ -294,8 +303,10 @@ impl Asm {
     }
 
     fn island(&mut self, words: usize) {
-        let horizon = self.buf.len() + words;
         let mut fixes = std::mem::take(&mut self.fixes);
+        let full = self.pool > POOL;
+        let late = |at: usize, f: &Fix| due(f.at as usize, f.reach) <= at + words + FAR_WINDOW;
+        let grows = full || fixes.iter().any(|f| f.reach != Reach::Near && late(self.buf.len(), f));
         self.deadline = NEVER;
         self.limit = self.buf.capacity();
         let over = self.buf.len();
@@ -303,6 +314,9 @@ impl Asm {
         let start = self.buf.len();
         let mut bridges: Vec<(u32, u32)> = vec![];
         for near in [true, false] {
+            if full && !near {
+                self.finish_literals(0);
+            }
             for f in fixes.iter_mut() {
                 let to = self.labels[f.label as usize];
                 if to != UNBOUND {
@@ -313,7 +327,8 @@ impl Asm {
                     continue;
                 }
                 let end = due(f.at as usize, f.reach);
-                if end == NEVER || (f.reach == Reach::Near) != near || end > horizon + if near { NEAR_MARGIN } else { FAR_WINDOW } {
+                let now = if near { grows || end <= self.buf.len() + words + NEAR_MARGIN } else { late(self.buf.len(), f) };
+                if end == NEVER || (f.reach == Reach::Near) != near || !now {
                     continue;
                 }
                 assert!(f.reach != Reach::Address, "an address is out of reach");
@@ -361,6 +376,7 @@ impl Asm {
         if self.literals.is_empty() {
             return;
         }
+        self.pool = 0;
         for size in [16, 8, 4] {
             for k in 0..self.literals.len() {
                 let l = self.literals[k];
@@ -423,7 +439,23 @@ impl Asm {
             _ => self.lines.push((at, span)),
         }
     }
+    fn ask_for_thread(&mut self) {
+        self.mov(Width::X, Reg::X17, Reg::LR);
+        self.adrp(Reg::X0, RelocTarget::ThreadSlot, 0);
+        self.access_low(op::LDR_X, Reg::X16, Reg::X0, RelocTarget::ThreadSlot, 0);
+        self.add_low(Reg::X0, Reg::X0, RelocTarget::ThreadSlot, 0);
+        self.blr(Reg::X16);
+        self.mov(Width::X, Reg::LR, Reg::X17);
+        self.mrs(Reg::X16, op::TPIDR_EL0);
+    }
     pub fn find_thread(&mut self, conv: Conv) {
+        if self.asks_for_thread {
+            self.mov(Width::X, THREAD, Reg::X0);
+            self.ask_for_thread();
+            self.load(op::LDR_X, Reg::X16, Mem::Index(Reg::X16, Reg::X0, Extend::Uxtx, false));
+            self.mov(Width::X, Reg::X0, THREAD);
+            return self.mov(Width::X, THREAD, Reg::X16);
+        }
         if conv == Conv::Apple {
             self.mrs(THREAD, op::TPIDRRO_EL0);
             self.logic_field(op::AND, Width::X, THREAD, THREAD, imm::logical(!7, 64).unwrap());
@@ -437,6 +469,12 @@ impl Asm {
     pub fn set_thread_ptr(&mut self, block: Reg, free: Reg) {
         self.mov(Width::X, THREAD, block);
         let Some(conv) = self.thread_slot else { return };
+        if self.asks_for_thread {
+            self.mov(Width::X, free, Reg::X0);
+            self.ask_for_thread();
+            self.store(op::STR_X, block, Mem::Index(Reg::X16, Reg::X0, Extend::Uxtx, false));
+            return self.mov(Width::X, Reg::X0, free);
+        }
         if conv == Conv::Apple {
             self.mrs(free, op::TPIDRRO_EL0);
             self.logic_field(op::AND, Width::X, free, free, imm::logical(!7, 64).unwrap());
@@ -448,7 +486,8 @@ impl Asm {
         self.store(op::STR_X, block, Mem::Index(free, Reg::X16, Extend::Uxtx, false));
     }
     pub fn set_target(&mut self, target: Target) {
-        self.thread_slot = target.has_libc().then_some(if target.os.is_apple() { Conv::Apple } else { Conv::Aapcs });
+        self.asks_for_thread = target.asks_for_thread();
+        self.thread_slot = (target.form != Form::Static).then_some(if target.os.is_apple() { Conv::Apple } else { Conv::Aapcs });
     }
     pub fn take_stack(&mut self, top: Reg) {
         self.mov_sp(Reg::X16, Reg::SP);

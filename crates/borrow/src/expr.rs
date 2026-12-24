@@ -23,7 +23,7 @@ impl<'a> Checker<'a> {
         let x = self.b.exprs[e];
         let must_hold = std::mem::take(&mut self.must_hold);
         match x.kind {
-            ExprKind::Error | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) => Val::NONE,
+            ExprKind::Error | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bytes(_) | ExprKind::Wide(_) => Val::NONE,
             ExprKind::Const(..) if !self.is_copy(x.ty) => self.place_value(e),
             ExprKind::Const(..) | ExprKind::ConstParam(_) | ExprKind::Quant { .. } | ExprKind::Old(_) => Val::NONE,
             ExprKind::FnItem(def, args) => {
@@ -63,7 +63,10 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Coerce(c, a) => self.coerce(e, c, a),
             ExprKind::Is(a, pat) => {
-                self.scrutinee(a, Mode::Read, |c, pl, owned| {
+                self.scrutinee(a, if self.b.steps(pat) { Mode::Mut } else { Mode::Read }, |c, pl, owned| {
+                    if c.b.steps(pat) && !owned {
+                        c.access(&pl, Access::Write, c.span(a));
+                    }
                     c.bind(pat, pl, owned);
                     if owned && !must_hold && c.reach && c.is_linear(c.ty(a)) && !c.is_irrefutable(pat) && !c.rejects_only_plain(pat) {
                         c.report_dropped(a);
@@ -127,14 +130,24 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Match { scrut, mode, arms } => {
                 let mut out = Val::NONE;
-                self.scrutinee(scrut, mode, |c, pl, owned| out = c.arms(arms, pl, owned));
+                let steps = mode == Mode::Mut && self.b.arms[arms].iter().any(|a| self.b.steps(a.pat));
+                self.scrutinee(scrut, mode, |c, pl, owned| {
+                    if steps && !owned {
+                        c.access(&pl, Access::Write, c.span(scrut));
+                    }
+                    out = c.arms(arms, pl, owned)
+                });
                 out
             }
-            ExprKind::Loop { id, body, .. } => self.run_loop(id, self.pending.len(), |c, _| {
+            ExprKind::Loop { id, body, invariants, decreases } => self.run_loop(id, self.pending.len(), |c, _| {
+                c.stated_at_the_head(invariants);
+                c.stated_at_the_head(decreases);
                 c.expr(body);
                 None
             }),
-            ExprKind::While { id, cond, body, .. } => self.run_loop(id, self.pending.len(), |c, m| {
+            ExprKind::While { id, cond, body, invariants, decreases } => self.run_loop(id, self.pending.len(), |c, m| {
+                c.stated_at_the_head(invariants);
+                c.stated_at_the_head(decreases);
                 c.open();
                 let from = c.scratch.len();
                 c.expr(cond);
@@ -152,7 +165,7 @@ impl<'a> Checker<'a> {
                 c.close(Span::NONE);
                 out
             }),
-            ExprKind::For { id, pat, iter, source, mode, body, .. } => self.for_loop(id, pat, iter, source, mode, body),
+            ExprKind::For { id, pat, iter, source, mode, body, invariants } => self.for_loop(id, pat, iter, source, mode, body, invariants),
             ExprKind::Break { id, value } => {
                 let v = if value.is_some() { self.expr(value) } else { Val::NONE };
                 self.leave_loop(id, Some(v), if value.is_some() { value } else { e }, x.span);
@@ -591,9 +604,10 @@ impl<'a> Checker<'a> {
                 let known = self.diags.len();
                 self.check_provided_sharing(service, value, val);
                 if self.diags.len() == known {
-                    self.check_provided_memory(service, value, val.home);
+                    self.check_provided_memory(service, value, val);
                     self.check_provided_storage(service, value, val.home);
                 }
+                self.store_what_is_provided(value, val);
                 self.declare(handler, Cell { val, ..Cell::default() });
                 if matches!(service.kind(), TyKind::Service(d, _) if self.p.lang.items.get(&dream_base::sym::ALLOC) == Some(&d)) && !self.alloc_handlers.contains(&handler) {
                     self.alloc_handlers.push(handler);
@@ -614,6 +628,21 @@ impl<'a> Checker<'a> {
             }
         }
         self.end_text(base, s.span);
+    }
+    fn stated_at_the_head(&mut self, invariants: List<ExprId>) {
+        if invariants.is_empty() || !self.reach {
+            return;
+        }
+        let head = self.s.state.mark();
+        let from = self.scratch.len();
+        self.only_reads = true;
+        for e in &self.b.expr_lists[invariants] {
+            self.stated(*e);
+        }
+        self.only_reads = false;
+        self.end_text(from, Span::NONE);
+        self.s.state.undo(head);
+        self.s.state.unmark();
     }
     fn stated(&mut self, e: ExprId) {
         if self.is_place(e) {
@@ -913,7 +942,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn for_loop(&mut self, id: LoopId, pat: PatId, iter: ExprId, source: IterSource, mode: Mode, body: ExprId) -> Val {
+    #[allow(clippy::too_many_arguments)]
+    fn for_loop(&mut self, id: LoopId, pat: PatId, iter: ExprId, source: IterSource, mode: Mode, body: ExprId, invariants: List<ExprId>) -> Val {
         let cell = self.b.locals.len() + 1 + id.0 as usize;
         self.s.state.grow(cell + 1);
         self.s.tokens.ensure_root(cell as u32);
@@ -981,6 +1011,7 @@ impl<'a> Checker<'a> {
             c.open();
             let item = if owned { c.temp_place(iter, item.val) } else { item };
             c.bind(pat, item, owned);
+            c.stated_at_the_head(invariants);
             let known = c.facts.len();
             if source == IterSource::Range {
                 c.learn_range(pat, iter);
@@ -1356,7 +1387,7 @@ impl<'a> Checker<'a> {
     }
     fn releases(&self, t: Ty) -> bool {
         let Some(tr) = self.p.lang.items.get(&dream_base::Symbol::intern("Release")) else { return false };
-        dream_sema::resolve::find_impl(self.p, *tr, t, &[]).is_some()
+        self.impl_of(*tr, t, &[]).is_some()
     }
 }
 

@@ -86,17 +86,18 @@ fn check_calls(code: &Code) -> Result<(), String> {
         }
     }
     let all = text_of(code);
-    let jumps = |k: usize| all[k] == "br x16" && k > 0 && all[k - 1] == "add x16, x16, x17";
+    let jumps = |k: usize| all[k] == "br x16" && k > 1 && all[k - 1].starts_with("add x16, ") && all[k - 1].ends_with(", x17") && all[k - 2].starts_with("ldrsw x17, [");
     match (0..all.len()).find(|k| all[*k].starts_with("blr ") || all[*k].starts_with("br ") && !jumps(*k)) {
         Some(k) if !code.has_indirect_calls => Err(format!("`{}` is not reported", all[k])),
         _ => Ok(()),
     }
 }
 fn check_needs(code: &Code, cpu: &Cpu) -> Result<(), String> {
-    const NEEDS: [(Feature, &[&str]); 3] = [
+    const NEEDS: [(Feature, &[&str]); 4] = [
         (Feature::Lse, &["cas", "swp", "ldadd", "ldset", "ldclr", "ldeor", "ldsmax", "ldsmin", "ldumax", "ldumin", "stadd", "stset", "stclr", "steor"]),
         (Feature::Rcpc, &["ldapr"]),
         (Feature::DotProd, &["udot", "sdot"]),
+        (Feature::Sha3, &["eor3", "bcax"]),
     ];
     let all = text_of(code);
     let asked = |k: usize| all[..k].iter().rev().take(2).any(|l| l.starts_with("tbz w16, #0x8,"));
@@ -133,17 +134,21 @@ fn check_record(code: &Code) -> Result<(), String> {
         let pushed = saved.iter().map(|p| format!("stp {p}, [sp, #-0x10]!"));
         ["stp x29, x30, [sp, #-0x10]!".into(), "mov x29, sp".into()].into_iter().chain(pushed).collect()
     } else {
+        let pushed = saved.last().is_some_and(|p| all[at - 1].starts_with(&format!("stp {p}, [sp, #-")));
         let top = amount(&all[at - 1]) - 16;
         let place = |k: u32| if k == 0 { "[sp]".to_string() } else { format!("[sp, #{k:#x}]") };
-        let stored = saved.iter().zip(1..).map(|(p, n)| format!("stp {p}, {}", place(top - 16 * n)));
+        let stored = saved.iter().zip(1..).take(saved.len() - pushed as usize).map(|(p, n)| format!("stp {p}, {}", place(top - 16 * n)));
         let set = if top == 0 { "mov x29, sp".to_string() } else { format!("add x29, sp, #{top:#x}") };
+        if pushed != (top == 16 * saved.len() as u32 && top < 504) {
+            return Err(format!("{saved:?} go {top} below the record: {:#?}", &all[..at + 1]));
+        }
         [format!("stp x29, x30, {}", place(top))].into_iter().chain(stored).chain([set]).collect()
     };
     if all[at..].starts_with(&want) { Ok(()) } else { Err(format!("{:#x} promises {want:#?} but there is {:#?}", code.unwind, &all[at..all.len().min(at + 14)])) }
 }
 fn amount(line: &str) -> u32 {
     let mut parts = line.split('#').skip(1);
-    let n = u32::from_str_radix(parts.next().unwrap().trim_start_matches("0x").trim_end_matches(", lsl "), 16).unwrap();
+    let n = u32::from_str_radix(parts.next().unwrap().trim_start_matches('-').trim_start_matches("0x").trim_end_matches(", lsl ").trim_end_matches("]!"), 16).unwrap();
     if parts.next().is_some() { n << 12 } else { n }
 }
 
@@ -199,11 +204,11 @@ fn a_switch_of_tasks_finds_the_slot_of_the_thread_as_its_system_keeps_it() {
     let m = parse_module(text).unwrap();
     let main = m.find("main").unwrap();
     let from = |target: Target| {
-        let code = compile(&m, main, m.bodies[main].as_ref().unwrap(), &Ctx { cpu: Cpu::named("apple-m1").unwrap(), check: true, target, ..Ctx::default() });
+        let code = compile(&m, main, m.bodies[main].as_ref().unwrap(), &Ctx { cpu: Cpu::named("apple-m1").unwrap(), check: true, target: Target { form: Form::Library, ..target }, ..Ctx::default() });
         text_of(&code).into_iter().find(|l| l.starts_with("mrs ")).unwrap()
     };
     let mac = from(Target::A64_MACOS);
-    assert_ne!(mac, from(Target { form: Form::Library, ..Target::A64_LINUX }));
+    assert_ne!(mac, from(Target::A64_LINUX));
     assert_eq!([from(Target::A64_IOS), from(Target::A64_IOS_SIMULATOR)], [mac.clone(), mac]);
 }
 
@@ -239,6 +244,65 @@ fn what_one_instruction_does_takes_one() {
 }
 
 #[test]
+fn a_carry_stays_in_the_flags_from_one_word_to_the_next() {
+    let words = "v1 = load.i64 v0 + 0; v2 = load.i64 v0 + 8; v3 = load.i64 v0 + 16; ";
+    let adds = "v4, v5 = ovf.uadd v1, v2; v6, v7 = carry.add v2, v3, v5; v8, v9 = carry.add v3, v1, v7; ";
+    let subs = "v4, v5 = ovf.usub v1, v2; v6, v7 = carry.sub v2, v3, v5; v8, v9 = carry.sub v3, v1, v7; ";
+    let keep = "store v4, v0 + 24; store v6, v0 + 32; store v8, v0 + 40; v10 = zext.i64 v9; store v10, v0 + 48";
+    assert_eq!(body("apple-m1", "v0: ptr", &format!("{words}{adds}{keep}")), ["adds", "adcs", "adcs", "cset"]);
+    assert_eq!(body("apple-m1", "v0: ptr", &format!("{words}{subs}{keep}")), ["subs", "sbcs", "sbcs", "cset"]);
+    let mul = "v4, v5 = mulwide.u v1, v2; v6, v7 = mulwide.u v1, v3; v8, v9 = ovf.uadd v4, v3; v10, v11 = carry.add v5, v6, v9; v12 = zext.i64 v11; v13 = add v7, v12; ";
+    assert_eq!(body("apple-m1", "v0: ptr", &format!("{words}{mul}store v8, v0 + 24; store v10, v0 + 32; store v13, v0 + 40")), ["mul", "umulh", "mul", "umulh", "adds", "adcs", "cinc"]);
+}
+
+#[test]
+fn bytes_moved_to_known_places_ask_for_no_mask() {
+    let moved = |places: &str| body("apple-m1", "v0: ptr", &format!("v1 = load.i8x16 v0 + 0; v2 = vconst.i8x16 x{places}; v3 = shufbytes v1, v2; store v3, v0 + 16"));
+    assert_eq!(moved("80808080808080800001020304050607"), ["movi", "ext"]);
+    assert_eq!(moved("030405060708090a0b0c0d0e0fff80a0"), ["movi", "ext"]);
+    for places in ["030405060708090a0b0c0d0e0f008080", "80808080808080808080808080808003"] {
+        assert_eq!(moved(places).iter().take_while(|i| *i != "udf").collect::<Vec<_>>(), ["tbl"]);
+    }
+}
+
+#[test]
+fn a_table_of_several_registers_is_looked_up_at_once() {
+    let all = |bytes: &str| bytes.repeat(16);
+    let found = |starts: &[u8]| {
+        let mut lines = format!("v1 = load.i8x16 v0 + 0; v2 = vconst.i8x16 x{}; ", all("70"));
+        let mut next = 3;
+        let mut either = None;
+        for (i, start) in starts.iter().enumerate() {
+            let [table, back, at, sure, part, or] = [0, 1, 2, 3, 4, 5].map(|k| next + k);
+            next += 6;
+            lines += &format!("v{table} = load.i8x16 v0 + {}; ", 16 + i * 16);
+            let at = if *start == 0 {
+                1
+            } else {
+                lines += &format!("v{back} = vconst.i8x16 x{}; v{at} = add v1, v{back}; ", all(&format!("{:02x}", start.wrapping_neg())));
+                at
+            };
+            lines += &format!("v{sure} = uaddsat v{at}, v2; v{part} = shufbytes v{table}, v{sure}; ");
+            either = Some(match either {
+                Some(before) => {
+                    lines += &format!("v{or} = or v{before}, v{part}; ");
+                    or
+                }
+                None => part,
+            });
+        }
+        body("apple-m1", "v0: ptr", &format!("{lines}store v{}, v0 + 0", either.unwrap()))
+    };
+    assert_eq!(found(&[0, 16]), ["tbl"]);
+    assert_eq!(found(&[0, 16, 32, 48]), ["tbl"]);
+    let of = |all: Vec<String>, name: &str| all.iter().filter(|i| *i == name).count();
+    assert_eq!(of(found(&[0, 16, 32, 48, 64, 80, 96, 112]), "tbl"), 2);
+    for (apart, lookups) in [(&[0, 32][..], 2), (&[0, 8], 2), (&[16, 32], 2), (&[0, 16, 16], 2), (&[0, 16, 48], 2), (&[0, 48, 16], 3)] {
+        assert_eq!(of(found(apart), "tbl"), lookups, "{apart:?}");
+    }
+}
+
+#[test]
 fn rows_of_three_are_loaded_apart() {
     let loads = "v1 = load.i32x4 v0 + 48; v2 = load.i32x4 v0 + 64; v3 = load.i32x4 v0 + 80; ";
     let moves = "v4 = shuffle v1, v2, x00030600; v5 = shuffle v4, v3, x00010205; v6 = shuffle v1, v2, x01040700; v7 = shuffle v6, v3, x00010206; v8 = shuffle v1, v2, x02050000; v9 = shuffle v8, v3, x00010407; ";
@@ -248,6 +312,29 @@ fn rows_of_three_are_loaded_apart() {
     for broken in [format!("{loads}store v1, v0 + 60 align 1; {moves}{sum}{end}"), format!("{loads}{moves}{sum}{end}; store v2, v0 + 16"), format!("{}{moves}{sum}{end}", loads.replace("+ 80", "+ 84"))] {
         assert!(!body("apple-m1", "v0: ptr", &broken).contains(&"ld3".to_string()), "{broken}");
     }
+}
+
+#[test]
+fn rows_of_three_are_stored_together() {
+    let words = "v1 = load.i32x4 v0 + 96; v2 = load.i32x4 v0 + 128; v3 = load.i32x4 v0 + 160; ";
+    let moves = "v4 = shuffle v1, v2, x00040001; v5 = shuffle v4, v3, x00010403; v6 = shuffle v1, v2, x05000206; v7 = shuffle v6, v3, x00050203; v8 = shuffle v1, v2, x00030700; v9 = shuffle v8, v3, x06010207; ";
+    let stores = ["store v5, v0 + 48", "store v7, v0 + 64", "store v9, v0 + 80"];
+    for order in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
+        let all = order.map(|k: usize| stores[k]).join("; ");
+        assert_eq!(body("apple-m1", "v0: ptr", &format!("{words}{moves}{all}")), ["add", "st3"], "{all}");
+    }
+    let whole = stores.join("; ");
+    let kept = [
+        format!("{words}{moves}{}", whole.replace("+ 80", "+ 84")),
+        format!("{words}{moves}{}; v10 = load.i32x4 v0 + 60; {}; store v10, v0 + 0", stores[0], stores[1..].join("; ")),
+        format!("{words}{moves}{whole}; store v7, v0 + 0"),
+        format!("{words}{}{whole}", moves.replace("x00050203", "x00050302")),
+    ];
+    for text in kept {
+        assert!(!body("apple-m1", "v0: ptr", &text).contains(&"st3".to_string()), "{text}");
+    }
+    let bytes = "v1 = load.i8x16 v0 + 96; v2 = load.i8x16 v0 + 112; v3 = load.i8x16 v0 + 128; v4 = shuffle v1, v2, x00100001110002120003130004140005; v5 = shuffle v4, v3, x000110030411060712090a130c0d140f; v6 = shuffle v1, v2, x15000616000717000818000919000a1a; v7 = shuffle v6, v3, x00150203160506170809180b0c190e0f; v8 = shuffle v1, v2, x000b1b000c1c000d1d000e1e000f1f00; v9 = shuffle v8, v3, x1a01021b04051c07081d0a0b1e0d0e1f; ";
+    assert_eq!(body("apple-m1", "v0: ptr", &format!("{bytes}store v5, v0 + 0; store v7, v0 + 16; store v9, v0 + 32")), ["st3"]);
 }
 
 #[test]
@@ -304,10 +391,10 @@ b2:
 }
 ",
     );
-    let from = all.iter().position(|l| l.contains("ldp")).unwrap() - 1;
-    let names: Vec<&str> = all[from..].iter().map(|l| l.split(' ').next().unwrap()).take(6).collect();
-    assert_eq!(names, ["add", "ldp", "add", "stp", "adds", "b.ne"], "{all:#?}");
-    assert!(!all[from].contains("lsl"), "{all:#?}");
+    let from = all.iter().position(|l| l.contains("ldp")).unwrap();
+    let names: Vec<&str> = all[from..].iter().map(|l| l.split(' ').next().unwrap()).take(4).collect();
+    assert_eq!(names, ["ldp", "stp", "adds", "b.ne"], "{all:#?}");
+    assert!(all[from].ends_with("], #0x20") && all[from + 1].ends_with("], #0x20"), "{all:#?}");
 }
 
 #[test]
@@ -353,4 +440,65 @@ fn a_switch_of_few_cases_compares_and_one_of_many_reads_a_table() {
         let all = of(n);
         assert_eq!(all.iter().any(|l| l.starts_with("br x")), table, "{n}: {all:#?}");
     }
+}
+
+#[test]
+fn a_walk_moves_its_pointer_with_the_last_access() {
+    let loads: String = (0..4).map(|k| format!("  v{} = load.i32x4 v10 + {}\n", 20 + k, 16 * k)).chain((0..4).map(|k| format!("  v{} = add v{}, v{1}\n", 30 + k, 20 + k))).collect();
+    let stores: String = (0..4).map(|k| format!("  store v{}, v11 + {}\n", 30 + k, 16 * k)).collect();
+    let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr, v2: i64) {{\nb0:\n  v3 = iconst.i64 0\n  v4 = iconst.i64 16\n  jump b1(v3)\nb1(v5: i64):\n  v10 = addr v0 + v5 * 4 + 0\n  v11 = addr v1 + v5 * 4 + 0\n{loads}{stores}  v6 = add v5, v4\n  v7 = cmp.ne v6, v2\n  br v7, b1(v6), b2\nb2:\n  ret\n}}\n"));
+    let count = |start: &str, end: &str| all.iter().filter(|l| l.starts_with(start) && l.ends_with(end)).count();
+    assert_eq!((count("ldp q", "], #0x40"), count("stp q", "], #0x40"), count("ldp q", ""), count("stp q", "")), (1, 1, 2, 2), "{all:#?}");
+}
+#[test]
+fn three_vectors_are_joined_at_once_where_the_processor_can() {
+    let text = "func @main(v0: ptr) {\nb0:\n  v1 = load.i64x2 v0 + 0\n  v2 = load.i64x2 v0 + 16\n  v3 = load.i64x2 v0 + 32\n  v4 = load.i64x2 v0 + 48\n  v5 = xor v1, v2\n  v6 = xor v5, v3\n  v7 = andnot v4, v6\n  v8 = xor v7, v1\n  store v8, v0 + 0\n  ret\n}\n";
+    for (cpu, joined) in [("apple-m1", ["eor3", "bcax"].as_slice()), ("armv8-a", &["bic", "eor", "eor", "eor"])] {
+        let all = names(cpu, text);
+        let mut found: Vec<&str> = all.iter().filter_map(|l| ["eor3", "bcax", "eor", "bic"].into_iter().find(|o| l.split([' ', '.']).next() == Some(o))).collect();
+        found.sort();
+        let mut joined = joined.to_vec();
+        joined.sort();
+        assert_eq!(found, joined, "{cpu}: {all:#?}");
+    }
+}
+#[test]
+fn lanes_of_a_walk_are_read_in_pairs_and_fields_that_were_stored_alone_are_not() {
+    for (stores, paired) in [(8, 4), (2, 3)] {
+        let loads: String = (0..8).map(|k| format!("  v{} = load.i32 v10 + {}\n", 20 + k, 4 * k)).collect();
+        let kept: String = (0..stores).map(|k| format!("  store v{}, v11 + {}\n", 27 - k, 4 * k)).collect();
+        let sums: String = (0..8).map(|k| format!("  v{} = add v{}, v{}\n", 40 + k, if k == 0 { 20 } else { 39 + k }, 20 + k)).collect();
+        let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr, v2: i64) -> i32 {{\nb0:\n  v3 = iconst.i64 0\n  v4 = iconst.i64 8\n  jump b1(v3)\nb1(v5: i64):\n  v10 = addr v0 + v5 * 4 + 0\n  v11 = addr v1 + v5 * 4 + 0\n{loads}{sums}{kept}  v6 = add v5, v4\n  v7 = cmp.ne v6, v2\n  br v7, b1(v6), b2\nb2:\n  ret v47\n}}\n"));
+        assert_eq!(all.iter().filter(|l| l.starts_with("ldp w")).count(), paired, "{all:#?}");
+    }
+}
+#[test]
+fn a_vector_of_single_values_is_joined_in_a_tree() {
+    for (ty, lanes, steps) in [("i32", 4, 3), ("i64", 2, 1), ("f32", 4, 3), ("i16", 8, 7), ("i32", 2, 1)] {
+        let size: usize = ty[1..].parse::<usize>().unwrap() / 8;
+        let loads: String = (0..lanes).map(|k| format!("  v{} = load.{ty} v0 + {}\n", 10 + k, 40 * k)).collect();
+        let joins: String = (1..lanes).map(|k| format!("  v{} = insert v{}, v{}, {k}\n", 30 + k, 29 + k, 10 + k)).collect();
+        let all = names("apple-m1", &format!("func @main(v0: ptr, v1: ptr) {{\nb0:\n{loads}  v30 = splat.{ty}x{lanes} v10\n{joins}  v50 = {} v{}, v{1}\n  store v50, v1 + 0\n  ret\n}}\n", if ty == "f32" { "fadd" } else { "add" }, 29 + lanes));
+        let count = |start: &str| all.iter().filter(|l| l.starts_with(start)).count();
+        assert_eq!((count("zip1"), count("ldr"), count("dup"), count("ins") + count("mov")), (steps, lanes, 0, 0), "{size}: {all:#?}");
+    }
+}
+#[test]
+fn bytes_become_words_by_a_table_each_in_a_loop() {
+    let halves: String = [(12, "x0001020304050607", 11), (13, "x08090a0b0c0d0e0f", 11)].iter().map(|(v, m, of)| format!("  v{v} = shuffle v{of}, v{of}, {m}\n  v{} = zext.i16x8 v{v}\n", v + 2)).collect();
+    let quarters: String = (0..4).map(|k| format!("  v{} = shuffle v{}, v{1}, {}\n  v{} = zext.i32x4 v{0}\n", 20 + k, 14 + k / 2, ["x00010203", "x04050607"][k % 2], 30 + k)).collect();
+    let sums: String = (0..4).map(|k| format!("  v{} = xor v{}, v{}\n", 40 + k, if k == 0 { 8 } else { 39 + k }, 30 + k)).collect();
+    let all = names("apple-m1", &format!("func @main(v0: ptr, v1: i64, v2: ptr) {{\nb0:\n  v3 = iconst.i64 0\n  v4 = iconst.i64 16\n  v5 = iconst.i32 7\n  v6 = splat.i32x4 v5\n  jump b1(v3, v6)\nb1(v7: i64, v8: i32x4):\n  v10 = addr v0 + v7 * 1 + 0\n  v11 = load.i8x16 v10 + 0\n{halves}{quarters}{sums}  v50 = add v7, v4\n  v51 = cmp.ne v50, v1\n  br v51, b1(v50, v43), b2\nb2:\n  store v43, v2 + 0\n  ret\n}}\n"));
+    let count = |start: &str| all.iter().filter(|l| l.starts_with(start)).count();
+    assert_eq!((count("tbl"), count("ushll")), (4, 0), "{all:#?}");
+}
+#[test]
+fn a_failure_that_is_passed_on_keeps_its_flag() {
+    let all = names("apple-m1", "func @main(v0: i64) -> i64 fails i64 {\nb0:\n  v1 = iconst.i64 99\n  v2 = cmp.eq v0, v1\n  br v2, b1, b2\nb1:\n  fail v0\nb2:\n  v3 = add v0, v1\n  ret v3\n}\n");
+    assert_eq!(all.iter().filter(|l| l.starts_with("cmp ") || l.starts_with("cmn ")).count(), 2, "{all:#?}");
+}
+#[test]
+fn a_number_added_to_an_address_is_part_of_the_access() {
+    let all = names("apple-m1", "func @main(v0: i64) -> i64 {\nb0:\n  v1 = iconst.i64 32\n  v2 = add v0, v1\n  v3 = inttoptr.ptr v2\n  v4 = load.i64 v3 + 8\n  v5 = load.i64 v3 + 64\n  v6 = sub v4, v5\n  ret v6\n}\n");
+    assert_eq!(all, ["ldr x1, [x0, #0x28]", "ldr x0, [x0, #0x60]", "sub x0, x1, x0", "ret"]);
 }

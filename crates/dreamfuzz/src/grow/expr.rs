@@ -5,6 +5,8 @@ use crate::model::tree::*;
 use crate::model::walk::{Uses, never};
 use std::rc::Rc;
 
+const LARGE: i128 = 4500;
+
 pub fn node(ty: &Ty, kind: Kind) -> Expr {
     Expr { ty: ty.clone(), kind }
 }
@@ -349,7 +351,7 @@ impl Grow {
     fn choose(&mut self, ty: &Ty, demand: bool, d: usize) -> Expr {
         let c = self.condition(d.min(2));
         let left = self.d.below(16);
-        let mut way = |g: &mut Self, leaves: bool| match if leaves { g.scoped(|g| g.departure()) } else { None } {
+        let way = |g: &mut Self, leaves: bool| match if leaves { g.scoped(|g| g.departure()) } else { None } {
             Some(s) => Block { stmts: vec![s], tail: None },
             None => g.value_block(ty, demand, d),
         };
@@ -1255,7 +1257,10 @@ impl Grow {
                 if self.f.effects.alloc && self.p.copies(t) && !self.p.views(t) && self.d.chance(12) {
                     let x = self.own(t, true, d);
                     let n = self.own(&Ty::USIZE, false, d);
-                    let n = node(&Ty::USIZE, Kind::Binary(BinOp::And, Box::new(n), Box::new(node(&Ty::USIZE, Kind::Int(7, false)))));
+                    let mut n = node(&Ty::USIZE, Kind::Binary(BinOp::And, Box::new(n), Box::new(node(&Ty::USIZE, Kind::Int(7, false)))));
+                    if matches!(**t, Ty::Int(_)) && self.d.chance(20) {
+                        n = node(&Ty::USIZE, Kind::Binary(BinOp::Add, Box::new(n), Box::new(node(&Ty::USIZE, Kind::Int(LARGE, false)))));
+                    }
                     let e = node(ty, Kind::VecRepeated(Box::new(x), Box::new(n)));
                     return Some(if demand { e } else { self.annotated(ty, e) });
                 }

@@ -1,0 +1,23 @@
+struct Ranked { a: i64, b: i64 }
+impl Ord for Ranked { fn cmp(self, o: Ranked) -> Ordering { self.a.cmp(o.a) } }
+impl Eq for Ranked { fn eq(self, o: Ranked) -> bool { self.a == o.a && self.b == o.b } }
+struct Around<T> { t: T }
+impl<T: Ord> Ord for Around<T> { fn cmp(self, o: Around<T>) -> Ordering { self.t.cmp(o.t) } }
+impl<T: Eq> Eq for Around<T> { fn eq(self, o: Around<T>) -> bool { self.t == o.t } }
+
+@noinline
+fn place<T: Ord>(x: T, y: T) -> usize
+    ensures result < 3
+{
+    if x < y { 0 } else if y < x { 1 } else if x == y { 2 } else { 4000000000 }
+}
+
+@noinline
+fn found(table: [i64; 3], x: Around<Ranked>, y: Around<Ranked>) -> i64 { table[place(x, y)] }
+
+fn main()
+    needs Out
+{
+    Out.println("{found([1, 2, 3], Around { t: Ranked { a: 1, b: 2 } }, Around { t: Ranked { a: 1, b: 2 } })}")
+    Out.println("{found([1, 2, 3], Around { t: Ranked { a: 1, b: 2 } }, Around { t: Ranked { a: 1, b: 3 } })}")
+}

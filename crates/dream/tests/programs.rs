@@ -116,45 +116,123 @@ fn programs_hold_what_was_proven_and_never_see_what_died() {
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-const BEYOND_THE_EMULATOR: [(&str, &str); 4] = [
-    ("tests/run/atomic_orders.dream", "it lets a load pass an earlier store of another place, whatever the instructions ask"),
+const BEYOND_THE_EMULATOR: [(&str, &str); 3] = [
     ("tests/run/children_that_do_not_start.dream", "its children do not share the memory of the parent"),
     ("std/process.dream", "its children do not share the memory of the parent"),
     ("tests/std/net_of_systems.dream", "its children do not share the memory of the parent"),
 ];
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-#[test]
-fn programs_and_std_run_on_arm_linux() {
-    if !Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
-        return skipped("programs for ARM Linux", "this system runs no programs for ARM (the package qemu-user-binfmt does)");
+struct Emulated {
+    target: &'static str,
+    emulator: &'static str,
+    cpu: Option<(&'static str, &'static str)>,
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn programs_and_std_run_on(machine: &Emulated) {
+    use common::processors::*;
+    let Emulated { target, emulator, cpu } = machine;
+    if !Path::new("/proc/sys/fs/binfmt_misc").join(emulator).exists() {
+        return skipped(&format!("programs for {target}"), "this system runs no programs for it (the package qemu-user-binfmt does)");
+    }
+    let (ours, theirs) = cpu.unzip();
+    let ours = ours.map(|c| format!("--cpu={c}"));
+    let target_option = format!("--target={target}");
+    let options: Vec<&str> = [target_option.as_str()].into_iter().chain(ours.as_deref()).collect();
+    let name = options.join("").replace("--", "-");
+    let run_there = |program: &Path, args: &[&str], stdin: &str| execute_with(program, args, stdin, |command| in_the_order_of_one_core(command.envs(theirs.map(|cpu| ("QEMU_CPU", cpu)))));
+    if theirs.is_some() {
+        let (source, program) = (scratch().join(format!("nothing{name}.dream")), scratch().join(format!("nothing{name}")));
+        std::fs::write(&source, "fn main() { }\n").unwrap();
+        let built = compiler(&[&["build", "--release", source.to_str().unwrap(), "-o", program.to_str().unwrap()], &options[..]].concat());
+        assert!(built.exit == 0, "{}", built.stderr);
+        if run_there(&program, &[], "").exit != 0 {
+            return skipped(&format!("programs for{name}"), "the emulator has no such processor or does not tell what it can do (version 10 does)");
+        }
     }
     let is_known = |path: &PathBuf| !BEYOND_THE_EMULATOR.iter().any(|(name, _)| path.ends_with(name));
     let programs = ["tests/run", "tests/programs", "examples"].into_iter().flat_map(|d| cases(d, "dream", true)).filter(is_known);
-    let modules = ["std", "tests/std"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(is_known);
-    let all: Vec<PathBuf> = modules.chain(programs).collect();
-    summarize("programs for ARM Linux", &all, |path| {
-        if path.with_extension("expect").exists() {
-            return runs_in_every_mode(path, &["build", "--target=aarch64-linux"], &["--debug", "--release"]);
-        }
+    let modules = ["std", "tests/std", "packages", "tests/packages"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(is_known);
+    let jobs: Vec<PathBuf> = modules.chain(programs).collect();
+    summarize(&format!("programs for{name}"), &jobs, |path| {
         let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
-        let output = scratch().join(format!("{}-arm-tests", relative.replace('/', "-")));
-        let _ = std::fs::remove_file(&output);
-        let built = compiler(&["test", "--no-run", "--target=aarch64-linux", "--release", relative, "-o", output.to_str().unwrap()]);
-        if built.exit != 0 {
-            return Verdict::Failed(format!("{relative}: exit status {}\n{}", built.exit, built.stderr));
+        let expected = std::fs::read_to_string(path.with_extension("expect")).map(|text| Expectation::parse(&text));
+        let modes: &[&str] = if expected.is_ok() && cpu.is_none() { &["--debug", "--release"] } else { &["--release"] };
+        for mode in modes {
+            let output = scratch().join(format!("{}{mode}-for{name}", relative.replace('/', "-")));
+            let _ = std::fs::remove_file(&output);
+            let command: &[&str] = if expected.is_ok() { &["build", "--no-cache"] } else { &["test", "--no-run"] };
+            let built = compiler(&[command, &options[..], &[mode, relative, "-o", output.to_str().unwrap()]].concat());
+            if built.exit != 0 {
+                return Verdict::Failed(format!("{relative} {mode}: exit status {}\n{}", built.exit, built.stderr));
+            }
+            if !output.exists() {
+                return Verdict::Passed;
+            }
+            if let Some(why) = lacks(&output) {
+                std::fs::remove_file(&output).unwrap();
+                return Verdict::Skipped(why);
+            }
+            let judge = |processor: &str, run: &dyn Fn(&[&str], &str) -> Ran| {
+                let what = format!("{relative} {mode} on {processor}");
+                match &expected {
+                    Ok(e) => compare(&what, &run(&e.args.iter().map(String::as_str).collect::<Vec<_>>(), &e.stdin), e),
+                    Err(_) => {
+                        let ran = run(&[], "");
+                        if ran.exit == 0 { Ok(()) } else { Err(format!("{what}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr)) }
+                    }
+                }
+            };
+            let result = if *target == "aarch64-linux" { on_every_processor(&output, judge) } else { judge(emulator, &|args, stdin| run_there(&output, args, stdin)) };
+            let _ = std::fs::remove_file(&output);
+            if let Err(why) = result {
+                return Verdict::Failed(why);
+            }
         }
-        if !output.exists() {
-            return Verdict::Passed;
-        }
-        if let Some(why) = lacks(&output) {
-            std::fs::remove_file(&output).unwrap();
-            return Verdict::Skipped(why);
-        }
-        let ran = execute(&output, &[], "");
-        let _ = std::fs::remove_file(&output);
-        if ran.exit == 0 { Verdict::Passed } else { Verdict::Failed(format!("{relative}: exit status {}\n{}{}", ran.exit, ran.stdout, ran.stderr)) }
+        Verdict::Passed
     });
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn programs_and_std_run_on_arm_linux() {
+    programs_and_std_run_on(&Emulated { target: "aarch64-linux", emulator: "qemu-aarch64", cpu: None });
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn programs_and_std_run_on_riscv_linux() {
+    programs_and_std_run_on(&Emulated { target: "riscv64-linux", emulator: "qemu-riscv64", cpu: None });
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn programs_and_std_run_on_riscv_linux_with_vectors() {
+    programs_and_std_run_on(&Emulated { target: "riscv64-linux", emulator: "qemu-riscv64", cpu: Some(("rva23", "rva23s64")) });
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn an_optional_instruction_nobody_asked_for_is_noticed() {
+    use common::processors::*;
+    if !Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
+        return skipped("optional instructions of ARM", "this system runs no programs for ARM (the package qemu-user-binfmt does)");
+    }
+    let source = include_str!("data/optional_on_arm.dream");
+    for (question, is_asked) in [("has_carryless()", true), ("x > 0", false)] {
+        let (file, output) = (scratch().join(format!("optional-{is_asked}.dream")), scratch().join(format!("optional-{is_asked}")));
+        std::fs::write(&file, source.replace("is_there(x)", question)).unwrap();
+        let built = compiler(&["build", "--release", "--no-cache", "--accept-assume", "--target=aarch64-linux", file.to_str().unwrap(), "-o", output.to_str().unwrap()]);
+        assert!(built.exit == 0, "{}", built.stderr);
+        let judge = |processor: &str, run: &dyn Fn(&[&str], &str) -> Ran| if run(&[], "").stdout == "5\n" { Ok(()) } else { Err(format!("wrong on {processor}")) };
+        let read = reached_without_a_question(&output);
+        let ran = on_a_processor_with_nothing(&output, &judge);
+        assert_eq!(read.is_ok(), is_asked, "{read:?}");
+        assert_eq!(ran.is_ok(), is_asked, "{ran:?}");
+        assert!(is_asked || read.unwrap_err().contains("a carry-less product") && ran.unwrap_err().contains("a carry-less product"));
+        assert_eq!(on_every_processor(&output, judge).is_ok(), is_asked);
+    }
 }
 
 fn is_beside_a_link_kept_as_text(path: &Path) -> bool {
@@ -196,9 +274,21 @@ fn tests_pass(path: &Path) -> Verdict {
 fn std_modules() {
     let ledger = repository().join("std/dream.assume");
     let recorded = std::fs::read_to_string(&ledger).unwrap();
-    let modules = [cases("std", "dream", false), cases("tests/std", "dream", false)].concat();
+    let modules = ["std", "tests/std", "packages", "tests/packages"].map(|d| cases(d, "dream", false)).concat();
     summarize("modules of std", &modules, tests_pass);
     assert_eq!(recorded, std::fs::read_to_string(&ledger).unwrap(), "running the tests of std changed its ledger");
+}
+
+#[test]
+fn std_is_built_for_freebsd() {
+    let modules = ["std", "tests/std", "packages", "tests/packages"].map(|d| cases(d, "dream", false)).concat();
+    summarize("modules of std for FreeBSD", &modules, |path| {
+        let relative = path.strip_prefix(repository()).unwrap().to_str().unwrap();
+        let output = scratch().join(format!("{}-freebsd", relative.replace('/', "-")));
+        let built = compiler(&["test", "--no-run", "--debug", "--target=x86_64-freebsd", relative, "-o", output.to_str().unwrap()]);
+        let _ = std::fs::remove_file(&output);
+        if built.exit == 0 { Verdict::Passed } else { Verdict::Failed(format!("{relative}: {}", built.stderr)) }
+    });
 }
 
 #[test]
@@ -211,7 +301,7 @@ fn what_std_rests_on_is_recorded() {
     }
     let recorded = || std::fs::read_to_string(copy.join("dream.assume")).unwrap();
     let before = recorded();
-    for part in ["tls.dream", "vec.dream", ""] {
+    for part in ["net.dream", "vec.dream", ""] {
         let checked = compiler(&["check", "--release", "--check-proofs", copy.join(part).to_str().unwrap()]);
         assert!(checked.exit == 0, "std/{part}\n{}", checked.stderr);
         assert!(recorded() == before, "`dream check --release --check-proofs std/{part}` changed std/dream.assume");
@@ -356,8 +446,10 @@ fn emitted_code() {
 
 #[test]
 fn programs_for_macos_have_no_system_calls_by_number() {
-    let source = scratch().join("walks.dream");
-    std::fs::write(&source, "use std.walk.Walk\n\nfn main() needs Fs, Out {\n    var states = [0usize; 2]\n    Walk { roots: [\".\"] }.run(mut states, |mut n, f| {}) |mut n, entry| {\n        n += 1\n        Continue\n    }\n    Out.println(\"{states[0]}\")\n}\n").unwrap();
+    std::fs::create_dir_all(scratch().join("walking")).unwrap();
+    std::fs::write(scratch().join("walking/dream.toml"), "[dependencies]\nwalk = \"0.1.0\"\n").unwrap();
+    let source = scratch().join("walking/walks.dream");
+    std::fs::write(&source, "use walk.Walk\n\nfn main() needs Fs, Out {\n    var states = [0usize; 2]\n    Walk { roots: [\".\"] }.run(mut states, |mut n, f| {}) |mut n, entry| {\n        n += 1\n        Continue\n    }\n    Out.println(\"{states[0]}\")\n}\n").unwrap();
     for (target, calls) in [("aarch64-linux", true), ("aarch64-macos", false)] {
         let ran = compiler(&["build", source.to_str().unwrap(), "--debug", &format!("--target={target}"), "--no-cache", "--emit=ir", "-o", scratch().join("walks").to_str().unwrap()]);
         assert_eq!(ran.exit, 0, "{}", ran.stderr);
@@ -383,7 +475,7 @@ fn every_word_of_the_block_of_a_thread_has_one_use() {
 
 #[test]
 fn what_std_asks_of_linux_has_a_side_for_macos() {
-    let only_on_linux = ["linux", "open_wide_pipe", "move_between", "answer_broken_pipes", "change_blocked", "watch_folder", "unwatch_folder", "end_by_signal_after", "stop_waiting_for_end", "set_up_streams", "set_up_files", "join_group", "run_first", "prepare_child", "be_child", "part", "launch_on_linux", "connect_within", "hear_of_interfaces"];
+    let only_on_linux = ["linux", "answer_broken_pipes", "set_timer", "change_blocked", "watch_folder", "unwatch_folder", "end_by_signal_after", "stop_waiting_for_end", "new_count", "put_at", "join_group", "run_first", "take_screen", "close_in_program", "close_in_program_from", "be_child", "part", "mtu_of"];
     let text = std::fs::read_to_string(repository().join("std/sys.dream")).unwrap();
     let starts = |l: &str| l.starts_with("fn ") || l.starts_with("pub fn ");
     let mut functions: Vec<(&str, String)> = vec![];
@@ -396,7 +488,7 @@ fn what_std_asks_of_linux_has_a_side_for_macos() {
         }
     }
     let calls_linux = |body: &str| ["linux(", "syscall("].iter().any(|call| body.contains(call));
-    let one_sided: Vec<&str> = functions.iter().filter(|(_, body)| calls_linux(body) && !body.contains("on_macos()")).map(|(name, _)| *name).collect();
+    let one_sided: Vec<&str> = functions.iter().filter(|(_, body)| calls_linux(body) && !["on_macos()", "on_bsd()"].iter().any(|side| body.contains(side))).map(|(name, _)| *name).collect();
     assert_eq!(one_sided, only_on_linux, "a function of std/sys.dream that calls Linux by number answers \"no such call\" on macOS: give it a side for macOS, or name it here when only the Linux side of others calls it");
 }
 

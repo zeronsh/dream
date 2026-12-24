@@ -1,0 +1,708 @@
+@trusted
+
+use std.checksum.from_hex
+use std.digest.{HashKind, Hmac}
+use std.intrinsics.{black_box, mul_wide}
+use std.modular.{
+    Field, Modulus, inverse_in_steps, is_nothing, is_same, mask_of, modulus, put_be, square_of_four,
+    sum_of_four, words_be
+}
+use std.option.Option
+
+const TEETH: usize = 5
+const ROWS: usize = 4
+const WINDOW: usize = 5
+
+const TOP: u64 = 0xffffffff00000001
+
+struct Prime256 {}
+
+@inline
+fn less_prime(x: [u64; 4], over: u64) -> [u64; 4] {
+    let (a, b0) = x[0].overflowing_sub(u64.MAX)
+    let (b, b1) = x[1].borrowing_sub(0xffff_ffff, b0)
+    let (c, b2) = x[2].borrowing_sub(0, b1)
+    let (d, b3) = x[3].borrowing_sub(TOP, b2)
+    more_prime([a, b, c, d], b3 as u64 & (over ^ 1))
+}
+
+@inline
+fn more_prime(x: [u64; 4], borrow: u64) -> [u64; 4] {
+    let keep = mask_of(borrow)
+    let (second, last) = (keep >> 32, keep & TOP)
+    let (a, c0) = x[0].overflowing_add(keep)
+    let (b, c1) = x[1].carrying_add(second, c0)
+    let (c, c2) = x[2].carrying_add(0, c1)
+    let (d, _) = x[3].carrying_add(last, c2)
+    [a, b, c, d]
+}
+
+@inline
+fn without_lowest(x: [u64; 4]) -> [u64; 4] {
+    let (low, high) = mul_wide(x[0], TOP)
+    let (lower, upper) = (x[0] << 32, x[0] >> 32)
+    let (a, c0) = x[1].overflowing_add(lower)
+    let (b, c1) = x[2].carrying_add(upper, c0)
+    let (c, c2) = x[3].carrying_add(low, c1)
+    [a, b, c, high +% c2 as u64]
+}
+
+impl Field<4> for Prime256 {
+    @inline
+    fn unit(self) -> [u64; 4] { [1, 0xffff_ffff_0000_0000, u64.MAX, 0xffff_fffe] }
+    @inline
+    fn add(self, a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
+        let (sum, over) = sum_of_four(a, b)
+        less_prime(sum, over)
+    }
+    @inline
+    fn sub(self, a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
+        let (x, b0) = a[0].overflowing_sub(b[0])
+        let (y, b1) = a[1].borrowing_sub(b[1], b0)
+        let (z, b2) = a[2].borrowing_sub(b[2], b1)
+        let (w, b3) = a[3].borrowing_sub(b[3], b2)
+        more_prime([x, y, z, w], b3 as u64)
+    }
+    @inline
+    fn times(self, a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
+        var t = [0u64; 4]
+        var top = 0u64
+        for i in 0..4usize {
+            let (low0, high0) = mul_wide(a[i], b[0])
+            let (low1, high1) = mul_wide(a[i], b[1])
+            let (low2, high2) = mul_wide(a[i], b[2])
+            let (low3, high3) = mul_wide(a[i], b[3])
+            let (x0, c0) = t[0].overflowing_add(low0)
+            let (x1, c1) = t[1].carrying_add(low1, c0)
+            let (x2, c2) = t[2].carrying_add(low2, c1)
+            let (x3, c3) = t[3].carrying_add(low3, c2)
+            let x4 = top +% c3 as u64
+            let (y1, d0) = x1.overflowing_add(high0)
+            let (y2, d1) = x2.carrying_add(high1, d0)
+            let (y3, d2) = x3.carrying_add(high2, d1)
+            let (y4, d3) = x4.carrying_add(high3, d2)
+            let [z0, z1, z2, up] = without_lowest([x0, y1, y2, y3])
+            let (z3, e) = y4.overflowing_add(up)
+            t = [z0, z1, z2, z3]
+            top = d3 as u64 +% e as u64
+        }
+        less_prime(t, top)
+    }
+    @inline
+    fn squared(self, a: [u64; 4]) -> [u64; 4] {
+        let (lower, upper) = square_of_four(a)
+        var low = lower
+        for _ in 0..4 { low = without_lowest(low) }
+        let (sum, over) = sum_of_four(low, upper)
+        less_prime(sum, over)
+    }
+    fn enter(self, x: [u64; 4]) -> [u64; 4] {
+        self.times(x, [3, 0xffff_fffb_ffff_ffff, 0xffff_ffff_ffff_fffe, 0x0000_0004_ffff_fffd])
+    }
+    fn leave(self, x: [u64; 4]) -> [u64; 4] {
+        var low = x
+        for _ in 0..4 { low = without_lowest(low) }
+        less_prime(low, 0)
+    }
+    fn is_below(self, x: [u64; 4]) -> bool {
+        let (_, b0) = x[0].overflowing_sub(u64.MAX)
+        let (_, b1) = x[1].borrowing_sub(0xffff_ffff, b0)
+        let (_, b2) = x[2].borrowing_sub(0, b1)
+        let (_, b3) = x[3].borrowing_sub(TOP, b2)
+        b3
+    }
+    fn inverse_of(self, x: [u64; 4]) -> [u64; 4] {
+        self.enter(self.enter(inverse_in_steps(x, [u64.MAX, 0xffff_ffff, 0, TOP], 1)))
+    }
+}
+
+struct Curve<F, const N: usize> {
+    field: F
+    order: Modulus<N>
+    b: [u64; N]
+    base: [[Fixed<N>; 32]; 4]
+}
+
+struct Fixed<const N: usize> {
+    x: [u64; N]
+    y: [u64; N]
+}
+
+struct Point<const N: usize> {
+    x: [u64; N]
+    y: [u64; N]
+    z: [u64; N]
+}
+
+fn nowhere<const N: usize>() -> Point<N> { Point { x: [0; N], y: [0; N], z: [0; N] } }
+
+@inline
+fn step<const N: usize>() -> usize { (N * 64 + TEETH * ROWS - 1) / (TEETH * ROWS) }
+
+fn curve<F: Field<N>, const N: usize>(
+    field: F,
+    n: [u64; N],
+    b: [u64; N],
+    x: [u64; N],
+    y: [u64; N]
+) -> Curve<F, N> {
+    var made = Curve {
+        field,
+        order: modulus(n),
+        b: field.enter(b),
+        base: [[Fixed { x: [0; N], y: [0; N] }; 32]; 4]
+    }
+    var points: [Point<N>; 128] = [nowhere(); 128]
+    var tooth = Point { x: field.enter(x), y: field.enter(y), z: field.unit() }
+    for i in 0..TEETH * ROWS {
+        let (row, bit) = (i % ROWS, 1 << (i / ROWS) as u32)
+        for k in 0..bit {
+            let before = points[row * 32 + k]
+            points[row * 32 + bit + k] = made.settle(before, tooth, made.add(before, tooth))
+        }
+        for _ in 0..step<N>() { tooth = made.double(tooth) }
+    }
+    var before: [[u64; N]; 128] = [field.unit(); 128]
+    var all = field.unit()
+    for i in 0..128usize {
+        before[i] = all
+        if i % 32 > 0 { all = field.times(all, points[i].z) }
+    }
+    var rest = field.inverse_of(all)
+    var i = 128usize
+    while i > 0 {
+        i -= 1
+        if i % 32 > 0 {
+            made.base[i / 32][i % 32] = made.fixed_with(points[i], field.times(rest, before[i]))
+            rest = field.times(rest, points[i].z)
+        }
+    }
+    made
+}
+
+const SMALLER: Curve<Prime256, 4> = comptime curve(
+    Prime256 {},
+    [0xf3b9cac2fc632551, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000],
+    [0x3bce3c3e27d2604b, 0x651d06b0cc53b0f6, 0xb3ebbd55769886bc, 0x5ac635d8aa3a93e7],
+    [0xf4a13945d898c296, 0x77037d812deb33a0, 0xf8bce6e563a440f2, 0x6b17d1f2e12c4247],
+    [0xcbb6406837bf51f5, 0x2bce33576b315ece, 0x8ee7eb4a7c0f9e16, 0x4fe342e2fe1a7f9b]
+)
+
+const LARGER: Curve<Modulus<6>, 6> = comptime curve(
+    modulus([
+        0xffffffff, 0xffffffff00000000, 0xfffffffffffffffe, 0xffffffffffffffff, 0xffffffffffffffff,
+        0xffffffffffffffff
+    ]),
+    [
+        0xecec196accc52973, 0x581a0db248b0a77a, 0xc7634d81f4372ddf, 0xffffffffffffffff,
+        0xffffffffffffffff, 0xffffffffffffffff
+    ],
+    [
+        0x2a85c8edd3ec2aef, 0xc656398d8a2ed19d, 0x314088f5013875a, 0x181d9c6efe814112,
+        0x988e056be3f82d19, 0xb3312fa7e23ee7e4
+    ],
+    [
+        0x3a545e3872760ab7, 0x5502f25dbf55296c, 0x59f741e082542a38, 0x6e1d3b628ba79b98,
+        0x8eb1c71ef320ad74, 0xaa87ca22be8b0537
+    ],
+    [
+        0x7a431d7c90ea0e5f, 0xa60b1ce1d7e819d, 0xe9da3113b5f0b8c0, 0xf8f41dbd289a147c,
+        0x5d9e98bf9292dc29, 0x3617de4a96262c6f
+    ]
+)
+
+impl<F: Field<N>, const N: usize> Curve<F, N> {
+    @noinline
+    fn double(self, p: Point<N>) -> Point<N> {
+        let f = self.field
+        let zz = f.squared(p.z)
+        let yy = f.squared(p.y)
+        let xyy = f.times(p.x, yy)
+        let part = f.times(f.sub(p.x, zz), f.add(p.x, zz))
+        let slope = f.add(part, f.add(part, part))
+        let twice = f.add(xyy, xyy)
+        let four = f.add(twice, twice)
+        let x = f.sub(f.squared(slope), f.add(four, four))
+        let sum = f.add(p.y, p.z)
+        let z = f.sub(f.sub(f.squared(sum), yy), zz)
+        let y2 = f.add(yy, yy)
+        let y8 = f.squared(y2)
+        let y = f.sub(f.times(slope, f.sub(four, x)), f.add(y8, y8))
+        Point { x, y, z }
+    }
+
+    @inline
+    fn joined(
+        self,
+        u1: [u64; N],
+        s1: [u64; N],
+        u2: [u64; N],
+        s2: [u64; N],
+        z: [u64; N]
+    ) -> (Point<N>, [u64; N], [u64; N]) {
+        let f = self.field
+        let across = f.sub(u2, u1)
+        let up = f.sub(s2, s1)
+        let square = f.squared(across)
+        let cube = f.times(square, across)
+        let start = f.times(u1, square)
+        let x = f.sub(f.sub(f.squared(up), cube), f.add(start, start))
+        let y = f.sub(f.times(up, f.sub(start, x)), f.times(s1, cube))
+        (Point { x, y, z: f.times(z, across) }, across, up)
+    }
+
+    @noinline
+    fn add_fixed(self, a: Point<N>, b: Fixed<N>) -> (Point<N>, [u64; N], [u64; N]) {
+        let f = self.field
+        let zz = f.squared(a.z)
+        let u2 = f.times(b.x, zz)
+        let s2 = f.times(b.y, f.times(zz, a.z))
+        self.joined(a.x, a.y, u2, s2, a.z)
+    }
+
+    @noinline
+    fn add(self, a: Point<N>, b: Point<N>) -> (Point<N>, [u64; N], [u64; N]) {
+        let f = self.field
+        let za = f.squared(a.z)
+        let zb = f.squared(b.z)
+        let u1 = f.times(a.x, zb)
+        let u2 = f.times(b.x, za)
+        let s1 = f.times(a.y, f.times(zb, b.z))
+        let s2 = f.times(b.y, f.times(za, a.z))
+        self.joined(u1, s1, u2, s2, f.times(a.z, b.z))
+    }
+
+    fn settle(self, a: Point<N>, b: Point<N>, made: (Point<N>, [u64; N], [u64; N])) -> Point<N> {
+        let (sum, across, up) = made
+        if is_nothing(a.z) { return b }
+        if is_nothing(b.z) { return a }
+        if !is_nothing(across) { return sum }
+        if is_nothing(up) { self.double(a) } else { nowhere() }
+    }
+
+    fn add_openly(self, a: Point<N>, b: Fixed<N>) -> Point<N> {
+        let whole = Point { x: b.x, y: b.y, z: self.field.unit() }
+        self.settle(a, whole, self.add_fixed(a, b))
+    }
+
+    fn fixed(self, p: Point<N>) -> Fixed<N> { self.fixed_with(p, self.field.inverse_of(p.z)) }
+
+    fn fixed_with(self, p: Point<N>, z: [u64; N]) -> Fixed<N> {
+        let f = self.field
+        let zz = f.squared(z)
+        Fixed { x: f.times(p.x, zz), y: f.times(p.y, f.times(zz, z)) }
+    }
+
+    @inline
+    fn turned(self, y: [u64; N], sign: u64) -> [u64; N] {
+        let other = self.field.sub([0; N], y)
+        var made = y
+        for i in 0..N { made[i] ^= sign & (y[i] ^ other[i]) }
+        made
+    }
+
+    fn multiply(self, p: Point<N>, by: [u64; N]) -> Point<N> {
+        var table: [Point<N>; 17] = [nowhere(); 17]
+        table[1] = p
+        for i in 1..=8usize {
+            table[i * 2] = self.double(table[i])
+            if i < 8 { table[i * 2 + 1] = self.add(table[i * 2], p).0 }
+        }
+        var sum: Point<N> = nowhere()
+        var at = N * 64 / WINDOW + 1
+        while at > 0 {
+            at -= 1
+            for _ in 0..WINDOW { sum = self.double(sum) }
+            let (digit, sign) = signed_digit(by, at)
+            var other = chosen_point(table, digit)
+            other.y = self.turned(other.y, sign)
+            let (both, _, _) = self.add(sum, other)
+            sum = picked(mask_of(is_same(digit, 0)), sum, picked(empty(sum.z), other, both))
+        }
+        sum
+    }
+
+    fn multiply_base(self, by: [u64; N]) -> Point<N> {
+        var sum: Point<N> = nowhere()
+        var at = step<N>()
+        while at > 0 {
+            at -= 1
+            sum = self.double(sum)
+            for row in 0..ROWS {
+                let digit = tooth(by, at, row)
+                let other = chosen_fixed(self.base[row], digit)
+                let (both, _, _) = self.add_fixed(sum, other)
+                let alone = Point { x: other.x, y: other.y, z: self.field.unit() }
+                sum = picked(mask_of(is_same(digit, 0)), sum, picked(empty(sum.z), alone, both))
+            }
+        }
+        sum
+    }
+
+    fn sum_of_products(self, a: [u64; N], p: Point<N>, b: [u64; N]) -> Point<N> {
+        let f = self.field
+        var odd = [p; 8]
+        let twice = self.double(p)
+        for i in 1..8usize {
+            odd[i] = self.settle(odd[i - 1], twice, self.add(odd[i - 1], twice))
+        }
+        let digits: [i8; 385] = sparse(b)
+        var sum: Point<N> = nowhere()
+        var at = N * 64 + 1
+        while at > 0 {
+            at -= 1
+            if at < 385 {
+                if !is_nothing(sum.z) { sum = self.double(sum) }
+                let digit = digits[at] as i32
+                if digit != 0 {
+                    var other = odd[(digit.abs() / 2) as usize & 7]
+                    if digit < 0 { other.y = f.sub([0; N], other.y) }
+                    sum = self.settle(sum, other, self.add(sum, other))
+                }
+            }
+            if at < step<N>() {
+                for row in 0..ROWS {
+                    let digit = tooth(a, at, row)
+                    if digit != 0 {
+                        sum = self.add_openly(sum, self.base[row][digit as usize & 31])
+                    }
+                }
+            }
+        }
+        sum
+    }
+
+    fn place_of(self, p: Point<N>) -> Option<([u64; N], [u64; N])> {
+        if is_nothing(p.z) { return None }
+        let at = self.fixed(p)
+        Some((self.field.leave(at.x), self.field.leave(at.y)))
+    }
+
+    fn point_from(self, bytes: [u8]) -> Option<Point<N>> {
+        if bytes.len != N * 16 + 1 || bytes[0] != 4 { return None }
+        let f = self.field
+        let (x, y): ([u64; N], [u64; N]) = (
+            words_be(bytes[1..N * 8 + 1]),
+            words_be(bytes[N * 8 + 1..])
+        )
+        if !f.is_below(x) || !f.is_below(y) { return None }
+        let (x, y) = (f.enter(x), f.enter(y))
+        let three = f.add(x, f.add(x, x))
+        let right = f.add(f.sub(f.times(f.squared(x), x), three), self.b)
+        if f.squared(y) != right { return None }
+        Some(Point { x, y, z: f.unit() })
+    }
+
+    fn secret_from(self, bytes: [u8]) -> Option<[u64; N]> {
+        if bytes.len != N * 8 { return None }
+        let secret: [u64; N] = words_be(bytes)
+        if is_nothing(secret) || !self.order.is_below(secret) { return None }
+        Some(secret)
+    }
+
+    fn shorter(self, digest: [u8]) -> [u64; N] {
+        var bytes = [0u8; 48]
+        let size = N * 8
+        let n = min(digest.len, size)
+        bytes[size - n..size].copy_from(digest[..n])
+        let word: [u64; N] = words_be(bytes[..size])
+        self.order.add(word, [0; N])
+    }
+
+    fn public_of(self, secret: [u8], mut into: [u8]) -> bool
+        requires into.len == N * 16 + 1
+    {
+        let k = self.secret_from(secret) else { return false }
+        let (x, y) = self.place_of(self.multiply_base(k)) else { return false }
+        into[0] = 4
+        put_be(x, mut into[1..N * 8 + 1])
+        put_be(y, mut into[N * 8 + 1..])
+        true
+    }
+
+    fn shared_with(self, secret: [u8], public: [u8], mut into: [u8]) -> bool
+        requires into.len == N * 8
+    {
+        let k = self.secret_from(secret) else { return false }
+        let p = self.point_from(public) else { return false }
+        let (x, _) = self.place_of(self.multiply(p, k)) else { return false }
+        put_be(x, mut into)
+        true
+    }
+
+    fn verify(self, public: [u8], digest: [u8], r: [u8], s: [u8]) -> bool {
+        let p = self.point_from(public) else { return false }
+        let r = self.secret_from(r) else { return false }
+        let s = self.secret_from(s) else { return false }
+        let n = self.order
+        let w = n.inverse_of(n.enter(s))
+        let u = n.times(self.shorter(digest), w)
+        let v = n.times(r, w)
+        let (x, _) = self.place_of(self.sum_of_products(u, p, v)) else { return false }
+        n.add(x, [0; N]) == r
+    }
+
+    fn sign(self, secret: [u8], digest: [u8], kind: HashKind, mut r: [u8], mut s: [u8]) -> bool
+        requires r.len == N * 8 && s.len == N * 8
+    {
+        let d = self.secret_from(secret) else { return false }
+        let n = self.order
+        let e = self.shorter(digest)
+        var about = [0u8; 96]
+        let size = N * 8
+        about[..size].copy_from(secret)
+        put_be(e, mut about[size..size * 2])
+        var draws = Draws.new(kind, about[..size * 2])
+        loop {
+            var bytes = [0u8; 48]
+            draws.next(mut bytes[..size])
+            let k = self.secret_from(bytes[..size]) else { continue }
+            let (x, _) = self.place_of(self.multiply_base(k)) else { continue }
+            let first = n.add(x, [0; N])
+            if is_nothing(first) { continue }
+            let product = n.times(n.enter(first), d)
+            let second = n.times(n.inverse_of(n.enter(k)), n.add(product, e))
+            if is_nothing(second) { continue }
+            put_be(first, mut r)
+            put_be(second, mut s)
+            return true
+        }
+    }
+}
+
+@inline
+fn signed_digit<const N: usize>(x: [u64; N], at: usize) -> (u64, u64) {
+    let place = at * WINDOW
+    var bits = if place == 0 {
+        x[0] << 1
+    } else {
+        let (word, shift) = ((place - 1) / 64, ((place - 1) % 64) as u32)
+        var some = if word < N { x[word] >> shift } else { 0 }
+        if shift > 0 && word + 1 < N { some |= x[word + 1] << 64 - shift }
+        some
+    }
+    bits &= 63
+    let sign = mask_of(bits >> 5)
+    let folded = bits ^ sign & 63
+    ((folded + 1) >> 1, sign)
+}
+
+@noinline
+fn chosen_point<const N: usize>(table: [Point<N>; 17], digit: u64) -> Point<N> {
+    var found: Point<N> = nowhere()
+    for i in 1..17usize {
+        let mask = mask_of(is_same(i as u64, digit))
+        for k in 0..N {
+            found.x[k] |= mask & table[i].x[k]
+            found.y[k] |= mask & table[i].y[k]
+            found.z[k] |= mask & table[i].z[k]
+        }
+    }
+    found
+}
+
+@noinline
+fn chosen_fixed<const N: usize>(table: [Fixed<N>; 32], digit: u64) -> Fixed<N> {
+    var found = Fixed { x: [0u64; N], y: [0u64; N] }
+    for i in 1..32usize {
+        let mask = mask_of(is_same(i as u64, digit))
+        for k in 0..N {
+            found.x[k] |= mask & table[i].x[k]
+            found.y[k] |= mask & table[i].y[k]
+        }
+    }
+    found
+}
+
+@inline
+fn picked<const N: usize>(mask: u64, a: Point<N>, b: Point<N>) -> Point<N> {
+    var made = b
+    for k in 0..N {
+        made.x[k] ^= mask & (a.x[k] ^ b.x[k])
+        made.y[k] ^= mask & (a.y[k] ^ b.y[k])
+        made.z[k] ^= mask & (a.z[k] ^ b.z[k])
+    }
+    made
+}
+
+@inline
+fn empty<const N: usize>(z: [u64; N]) -> u64 {
+    var all = 0u64
+    for w in z { all |= w }
+    mask_of(is_same(all, 0))
+}
+
+@inline
+fn tooth<const N: usize>(x: [u64; N], at: usize, row: usize) -> u64 {
+    var digit = 0u64
+    for j in 0..TEETH {
+        let place = at + (row + j * ROWS) * step<N>()
+        if place < N * 64 { digit |= (x[place / 64] >> (place % 64) as u32 & 1) << j as u32 }
+    }
+    digit
+}
+
+fn sparse<const N: usize>(x: [u64; N]) -> [i8; 385] {
+    var digits = [0i8; 385]
+    var (at, carry) = (0usize, 0u64)
+    while at < min(N * 64, 384) {
+        let (word, shift) = (at / 64, (at % 64) as u32)
+        var bits = x[word] >> shift
+        if shift > 59 && word + 1 < N { bits |= x[word + 1] << 64 - shift }
+        let value = (bits & 31) + carry
+        if value & 1 == 0 {
+            at += 1
+            continue
+        }
+        carry = (value > 16) as u64
+        digits[at] = (value as i32 - (carry * 32) as i32) as i8
+        at += 5
+    }
+    if carry == 1 { digits[min(N * 64, 384)] = 1 }
+    digits
+}
+
+struct Draws {
+    kind: HashKind
+    key: [u8; 64]
+    value: [u8; 64]
+    asked: bool = false
+}
+
+impl Draws {
+    fn new(kind: HashKind, about: [u8]) -> Draws {
+        var draws = Draws { kind, key: [0; 64], value: [1; 64] }
+        draws.stir(0, about)
+        draws.stir(1, about)
+        draws
+    }
+    fn stir(mut self, mark: u8, about: [u8]) {
+        let size = self.kind.size()
+        var h = Hmac.new(self.kind, self.key[..size])
+        h.add(self.value[..size])
+        h.add([mark])
+        h.add(about)
+        self.key[..size].copy_from(h.finish().bytes())
+        self.step()
+    }
+    fn step(mut self) {
+        let size = self.kind.size()
+        var h = Hmac.new(self.kind, self.key[..size])
+        h.add(self.value[..size])
+        self.value[..size].copy_from(h.finish().bytes())
+    }
+    fn next(mut self, mut into: [u8]) {
+        if self.asked { self.stir(0, []) }
+        self.asked = true
+        var at = 0usize
+        while at < into.len {
+            self.step()
+            let n = min(self.kind.size(), into.len - at)
+            into[at..at + n].copy_from(self.value[..n])
+            at += n
+        }
+    }
+}
+
+@derive(Eq, Debug)
+pub enum NistCurve {
+    P256
+    P384
+}
+
+impl NistCurve {
+    pub fn size(self) -> usize { if self is P256 { 32 } else { 48 } }
+    pub fn public_of(self, secret: [u8], mut into: [u8]) -> bool {
+        if into.len != self.size() * 2 + 1 { return false }
+        match self {
+            P256 => SMALLER.public_of(secret, mut into),
+            P384 => LARGER.public_of(secret, mut into)
+        }
+    }
+    pub fn shared_with(self, secret: [u8], public: [u8], mut into: [u8]) -> bool {
+        if into.len != self.size() { return false }
+        match self {
+            P256 => SMALLER.shared_with(secret, public, mut into)
+            P384 => LARGER.shared_with(secret, public, mut into)
+        }
+    }
+    pub fn verify(self, public: [u8], digest: [u8], r: [u8], s: [u8]) -> bool {
+        match self {
+            P256 => SMALLER.verify(public, digest, r, s)
+            P384 => LARGER.verify(public, digest, r, s)
+        }
+    }
+    pub fn sign(
+        self,
+        secret: [u8],
+        digest: [u8],
+        kind: HashKind,
+        mut r: [u8],
+        mut s: [u8]
+    ) -> bool {
+        if r.len != self.size() || s.len != self.size() { return false }
+        match self {
+            P256 => SMALLER.sign(secret, digest, kind, mut r, mut s)
+            P384 => LARGER.sign(secret, digest, kind, mut r, mut s)
+        }
+    }
+}
+
+fn check_signing(curve: NistCurve, kind: HashKind, secret: str, public: str, r: str, s: str)
+    needs Alloc
+{
+    let size = curve.size()
+    var key = [0u8; 97]
+    let secret = from_hex(secret).unwrap()
+    expect curve.public_of(secret, mut key[..size * 2 + 1])
+    let public = from_hex(public).unwrap()
+    expect key[1..size * 2 + 1] == public
+    let digest = kind.of(b"sample")
+    var (a, b) = ([0u8; 48], [0u8; 48])
+    expect curve.sign(secret, digest.bytes(), kind, mut a[..size], mut b[..size])
+    expect a[..size] == from_hex(r).unwrap() && b[..size] == from_hex(s).unwrap()
+    let whole = key[..size * 2 + 1]
+    expect curve.verify(whole, digest.bytes(), a[..size], b[..size])
+    expect !curve.verify(whole, kind.of(b"simple").bytes(), a[..size], b[..size])
+    b[size - 1] ^= 1
+    expect !curve.verify(whole, digest.bytes(), a[..size], b[..size])
+    key[size] ^= 1
+    expect !curve.verify(key[..size * 2 + 1], digest.bytes(), a[..size], b[..size])
+}
+
+test "published signatures" {
+    check_signing(
+        P256,
+        HashKind.Sha256,
+        "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+        "60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299",
+        "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716",
+        "f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8"
+    )
+    check_signing(
+        P384,
+        Sha384,
+        "6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5",
+        "ec3a4e415b4e19a4568618029f427fa5da9a8bc4ae92e02e06aae5286b300c64def8f0ea9055866064a254515480bc138015d9b72d7d57244ea8ef9ac0c621896708a59367f9dfb9f54ca84b3f1c9db1288b231c3ae0d4fe7344fd2533264720",
+        "94edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe46",
+        "99ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8"
+    )
+}
+
+test "both sides find the same secret" {
+    for curve in [NistCurve.P256, P384] {
+        let size = curve.size()
+        let (a, b) = ([7u8; 48], [9u8; 48])
+        var (pa, pb) = ([0u8; 97], [0u8; 97])
+        expect curve.public_of(a[..size], mut pa[..size * 2 + 1])
+        expect curve.public_of(b[..size], mut pb[..size * 2 + 1])
+        var (x, y) = ([0u8; 48], [0u8; 48])
+        expect curve.shared_with(a[..size], pb[..size * 2 + 1], mut x[..size])
+        expect curve.shared_with(b[..size], pa[..size * 2 + 1], mut y[..size])
+        expect x == y && x != [0u8; 48]
+        expect !curve.shared_with([0u8; 48][..size], pa[..size * 2 + 1], mut y[..size])
+        expect !curve.shared_with([255u8; 48][..size], pa[..size * 2 + 1], mut y[..size])
+        pa[5] ^= 1
+        expect !curve.shared_with(b[..size], pa[..size * 2 + 1], mut y[..size])
+    }
+}

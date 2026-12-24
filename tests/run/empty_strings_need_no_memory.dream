@@ -1,0 +1,13 @@
+struct Field { text: String = "", caret: usize = 0 }
+fn empty() -> String
+    ensures result.len == 0
+{
+    ""
+}
+fn either(is_long: bool) -> String needs Alloc { if is_long { "long" } else { "" } }
+fn main() needs Out, Alloc {
+    var f = Field {}
+    let e = empty()
+    f.text.push_str("ab")
+    Out.println("{f.text}|{e}|{either(false)}|{either(true)}|{e.len}")
+}

@@ -42,6 +42,7 @@ pub fn parse(text: &str) -> Result<Cpu, String> {
                 cpu.arch = match rest {
                     "a64" => Arch::A64,
                     "wasm32" => Arch::Wasm32,
+                    "rv64" => Arch::Rv64,
                     _ => return Err(wrong()),
                 }
             }

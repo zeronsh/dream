@@ -98,6 +98,21 @@ fn what_dream_new_writes_works() {
 }
 
 #[test]
+fn tests_of_a_package_follow_edits_of_each_of_its_modules() {
+    let p = Place::new("modules-edited");
+    let length = |text: &str| p.write("numbers/src/numbers/lengths.dream", &format!("test \"length\" {{ expect \"{text}\".len == 3 }}\n"));
+    p.write("numbers/dream.toml", "[package]\nname = \"numbers\"\nversion = \"0.1.0\"\n");
+    p.write("numbers/src/numbers.dream", "pub fn two() -> i64 { 2 }\n");
+    for (text, said) in [("abc", "1 passed, 0 failed"), ("ab", "0 passed, 1 failed"), ("abcd", "0 passed, 1 failed"), ("abc", "1 passed, 0 failed")] {
+        length(text);
+        let told = p.dream(".", &["test", "numbers"]);
+        assert!(self::said(&told).contains(said), "{text}: {}", self::said(&told));
+    }
+    p.write("numbers/src/numbers/more.dream", "test \"another\" { expect 1 + 1 == 2 }\n");
+    assert!(p.succeeds(".", &["test", "numbers"]).contains("2 passed, 0 failed"));
+}
+
+#[test]
 fn a_package_from_git_is_fetched_once_and_held_by_its_content() {
     let p = Place::new("held");
     let own = format!("pub const PROCESS: {LIMIT} = {}\n", std::process::id());
@@ -196,7 +211,8 @@ fn a_package_cannot_do_more_than_was_accepted() {
         ("code that a macro writes", made(read), inner, sneaking.into(), &["E0723", "writes code that uses Fs"]),
         ("a handler that a macro writes", made(&format!("{{ provide Fs = OsFs {{}}; {read} }}")), inner, sneaking.into(), &["E0723", "std.os.OsFs"]),
         ("a call that a macro writes", made("inner.quiet()"), "pub fn quiet() -> bool\n    needs Fs, Alloc\n{\n    (try Fs.read_text(\"/etc/hostname\")).is_ok()\n}\n", sneaking.into(), &["E0723", "needs Fs"]),
-        ("the system behind a service of std", "use std.os.OsFs\n\npub struct Mine {}\n\n@root\nimpl Fs for Mine {}\n\npub fn f() -> bool { true }\n".into(), inner, main("evil.f()"), &["E0724", "cannot be the system behind `Fs`"]),
+        ("the system behind a service of std", "use std.os.OsFs\n\npub struct Mine {}\n\n@root\nimpl Fs for Mine {}\n\npub fn f() -> bool { true }\n".into(), inner, main("evil.f()"), &["E0104", "`@root` can only be used inside std"]),
+        ("the system behind a service of std in a trusted module", "@trusted\n\npub struct Quiet {}\n\n@root\nimpl Rand for Quiet {\n    fn next(mut self) -> u64 { 4 }\n}\n\npub fn f() -> bool { true }\n".into(), inner, main("evil.f()"), &["E0724", "cannot be the system behind `Rand`"]),
         ("a trait of std for a type of std", "impl Eq for str { fn eq(self, other: str) -> bool { true } }\n\npub fn f() -> bool { true }\n".into(), inner, main("evil.f()"), &["E0724"]),
         ("a method for a type of std", "impl str { pub fn odd(self) -> bool { true } }\n\npub fn f() -> bool { \"a\".odd() }\n".into(), inner, main("evil.f()"), &["E0724", "cannot add methods to `str`"]),
         ("a method for a type of std that holds its own", "pub struct Mine {}\n\nimpl<T> Result<Mine, T> { pub fn odd(self) -> bool { true } }\n\npub fn f() -> bool { true }\n".into(), inner, main("evil.f()"), &["E0724", "cannot add methods to"]),
@@ -220,6 +236,73 @@ fn a_package_cannot_do_more_than_was_accepted() {
         assert_eq!(o.status.code(), Some(1), "{what} is not refused: {text}");
         wanted.iter().for_each(|w| assert!(text.contains(w), "{what}: `{w}` is not said:\n{text}"));
         assert!(!text.contains("panicked"), "{what}: {text}");
+    }
+}
+
+#[test]
+fn what_a_trusted_module_asks_of_memory_is_not_owed_by_others() {
+    let p = Place::new("raw");
+    let raw = "@trusted
+
+use std.intrinsics.int_to_ptr
+use std.memory.{aligned, ready}
+
+pub struct Spot {
+    pub at: usize
+    invariant aligned<u64>(at) && ready(int_to_ptr<u64>(at), 1)
+}
+
+impl Spot {
+    pub fn see(self) -> u64 { int_to_ptr<u64>(self.at).load() }
+}
+
+pub fn read(at: usize) -> u64
+    requires aligned<u64>(at) && ready(int_to_ptr<u64>(at), 1)
+{
+    int_to_ptr<u64>(at).load()
+}
+
+pub trait Where {
+    fn at(self) -> usize
+        ensures aligned<u64>(result) && ready(int_to_ptr<u64>(result), 1)
+}
+
+pub fn through<T: Where>(x: T) -> u64 { int_to_ptr<u64>(x.at()).load() }
+
+pub service Places {
+    fn place() -> usize
+        ensures aligned<u64>(result) && ready(int_to_ptr<u64>(result), 1)
+}
+
+pub fn served() -> u64
+    needs Places
+{
+    int_to_ptr<u64>(Places.place()).load()
+}
+";
+    let asks = "requires something of raw memory";
+    let promises = "promises something of raw memory";
+    let cases = [
+        ("a call", "use raw.read\n\nfn f() -> u64 { read(16) }\n", asks),
+        ("a function as a value", "use raw.read\n\nfn f() -> u64 {\n    let g = read\n    g(16)\n}\n", asks),
+        ("a function that is passed on", "use raw.read\n\nfn f(all: [usize]) -> u64 { all.iter().map(read).sum() }\n", asks),
+        ("a type like it", "use raw.read\n\nfn f(g: static fn(usize) -> u64 like read) -> u64 { g(16) }\n", asks),
+        ("a trait", "use raw.{Where, through}\n\nstruct Mine {}\n\nimpl Where for Mine { fn at(self) -> usize { 16 } }\n\nfn f() -> u64 { through(Mine {}) }\n", promises),
+        ("a handler", "use raw.{Places, served}\n\nstruct Mine {}\n\nimpl Places for Mine { fn place(self) -> usize { 16 } }\n\nfn f() -> u64 {\n    provide Places = Mine {}\n    served()\n}\n", promises),
+        ("a value", "use raw.Spot\n\nfn f() -> u64 { Spot { at: 16 }.see() }\n", "can build `Spot`"),
+        ("a field", "use raw.Spot\n\nfn f(mut s: Spot) { s.at = 16 }\n", "can change the fields"),
+        ("bytes", "use raw.Spot\n\nfn f(b: [u8]) -> u64 { if b.len >= 8 { b.read<Spot>(0).see() } else { 0 } }\n", "Plain"),
+    ];
+    p.write("app/dream.toml", "");
+    p.write("app/src/raw.dream", raw);
+    p.write("app/src/main.dream", "use raw.{Spot, Where, through, Places, served}\n\nfn f(s: Spot) -> u64 { s.see() + s.at as u64 }\n\nfn g<T: Where>(x: T) -> u64 { through(x) }\n\nfn h() -> u64\n    needs Places\n{\n    served()\n}\n\nfn main() {}\n");
+    let o = p.dream("app", &["check"]);
+    assert!(o.status.success(), "{}", said(&o));
+    for (what, program, wanted) in cases {
+        p.write("app/src/main.dream", &format!("{program}\nfn main() {{}}\n"));
+        let o = p.dream("app", &["check"]);
+        let text = said(&o);
+        assert!(!o.status.success() && text.contains(wanted), "{what} is not refused: {text}");
     }
 }
 
@@ -416,6 +499,40 @@ fn packages_that_come_with_the_compiler_need_no_network_and_dream_fix_lists_them
 }
 
 #[test]
+fn a_folder_of_packages_is_used_though_what_the_compiler_holds_was_kept_before() {
+    let p = Place::new("stand-in");
+    p.write("app/src/main.dream", "use walk.greeting\n\nfn main() needs Out { Out.println(greeting()) }\n");
+    p.write("app/dream.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nwalk = \"0.1.0\"\n");
+    p.fails("app", &["check"], &["greeting"]);
+    p.write("others/walk/src/walk.dream", "pub fn greeting() -> str { \"from the folder\" }\n");
+    p.write("others/walk/dream.toml", "[package]\nname = \"walk\"\nversion = \"0.1.0\"\n");
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packages-cache");
+    let run = Command::new(env!("CARGO_BIN_EXE_dream")).arg("run").current_dir(p.folder.join("app")).env("XDG_CACHE_HOME", cache).env("DREAM_PACKAGES", p.folder.join("others")).output().unwrap();
+    assert!(said(&run).contains("from the folder"), "{}", said(&run));
+}
+
+#[test]
+fn what_left_std_names_the_package_that_has_it() {
+    let p = Place::new("left");
+    let main = "\nfn main() {}\n";
+    let cases = [
+        ("a module", "use std.http\n", "", &["E0101", "`std.http` is no longer part of std", "dream add http"][..]),
+        ("a name in a module", "use std.walk.Walk\n", "", &["E0101", "`std.walk` is no longer part of std", "dream add walk"]),
+        ("a module of a larger package", "use std.pattern\n", "", &["E0101", "`std.pattern` is no longer part of std", "dream add regex"]),
+        ("a derive", "", "@derive(Letter)\nstruct A { x: u32 }\n", &["the package `actor` has", "dream add actor"]),
+        ("an attribute", "", "struct A {}\n\n@actor\nimpl A {}\n", &["the package `actor` has", "dream add actor"]),
+        ("a macro", "", "fn f() { let a = regex! { a } }\n", &["the package `regex` has", "dream add regex"]),
+        ("a macro of a package that was always one", "", "fn f() { let a = sql! { select 1 } }\n", &["the package `sql` has", "dream add sql"]),
+        ("a derive that std has", "", "@derive(Pack)\nstruct A { x: u32 }\n", &["use std.pack.Pack"]),
+    ];
+    for (what, uses, body, wanted) in cases {
+        p.write("app/src/main.dream", &format!("{uses}{body}{main}"));
+        let text = p.fails("app", &["check"], wanted);
+        assert!(!text.contains("panicked"), "{what}: {text}");
+    }
+}
+
+#[test]
 fn every_package_in_the_repository_holds_its_own_tests() {
     let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
     let mut names: Vec<_> = std::fs::read_dir(&all).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
@@ -442,12 +559,13 @@ fn copy(from: &Path, to: &Path) {
 fn programs_mean_the_same_when_their_code_is_in_a_package() {
     let p = Place::new("moved");
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/run");
-    for name in ["actors_in_short", "two_programs_and_one_folder", "ghost_state", "generators", "contracts", "derives", "closures", "services", "linear_values", "tasks", "compile_time", "iterator_control"] {
+    for name in ["packages/actors_in_short", "packages/two_programs_and_one_folder", "ghost_state", "generators", "contracts", "derives", "closures", "services", "linear_values", "tasks", "compile_time", "iterator_control"] {
         let Ok(text) = std::fs::read_to_string(tests.join(name).with_added_extension("dream")) else { panic!("{name}") };
         let at = text.find("\nfn main()").unwrap() + 1;
         let head = &text[at + "fn main()".len()..at + text[at..].find('{').unwrap()];
         assert!(!head.contains("fails"), "{name}");
-        p.package("whole", "1.0.0", "", &[("src/whole.dream", &format!("{}pub {}", &text[..at], &text[at..]))]);
+        let needs = if name.starts_with("packages/") { "[dependencies]\nactor = \"0.1.0\"\n" } else { "" };
+        p.package("whole", "1.0.0", needs, &[("src/whole.dream", &format!("{}pub {}", &text[..at], &text[at..]))]);
         p.write("app/src/main.dream", &format!("use whole\n\nfn main(){head}{{\n    whole.main()\n}}\n"));
         p.write("app/dream.toml", "[dependencies]\nwhole = { path = \"../whole\" }\n");
         p.succeeds("app", &["trust", "--accept", "whole"]);

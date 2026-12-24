@@ -197,8 +197,8 @@ fn main() -> io::Result<()> {
             for _ in 0..reps { writeln!(out, "{LINE}")? }
         }
         "error_lines" => for _ in 0..reps { eprintln!("{LINE}") },
-        "run_true" => for _ in 0..reps { sum += Command::new("/bin/true").output()?.status.code().unwrap() as u64 },
-        "start_true" => for _ in 0..reps { sum += Command::new("/bin/true").stdin(Stdio::inherit()).status()?.success() as u64 },
+        "run_true" => for _ in 0..reps { sum += Command::new("/usr/bin/true").output()?.status.code().unwrap() as u64 },
+        "start_true" => for _ in 0..reps { sum += Command::new("/usr/bin/true").stdin(Stdio::inherit()).status()?.success() as u64 },
         "capture_echo" => for _ in 0..reps { sum += Command::new("/bin/echo").arg("hello").output()?.stdout.len() as u64 },
         "parallel" => sum = parallel(reps),
         "memory_1m" | "memory_64m" => for i in 0..reps {

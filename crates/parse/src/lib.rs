@@ -42,6 +42,10 @@ pub fn parse_whole(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
     parse_with(id, file, false)
 }
 
+pub fn parse_again(file: FileId, text: &'static str, base: u32) -> Ast {
+    parse_tokens(file, lexer::lex(text, base), Manner::Whole, (text, base)).0
+}
+
 pub fn parse_lazily(id: FileId, file: &SourceFile) -> (Ast, Vec<Diag>) {
     parse_with(id, file, true)
 }
@@ -88,6 +92,8 @@ fn parse_tokens(id: FileId, lexed: lexer::Lexed, manner: Manner, source: (&str, 
     (ast, diags)
 }
 
+pub const MARKS: [dream_base::Symbol; 2] = [sym::TRUSTED, sym::SMALL];
+
 pub fn mark(text: &str) -> &str {
     fn past_blanks(text: &str) -> &str {
         let mut rest = text.trim_start();
@@ -96,9 +102,12 @@ pub fn mark(text: &str) -> &str {
         }
         rest
     }
-    let after = past_blanks(text).strip_prefix('@').and_then(|rest| past_blanks(rest).strip_prefix(sym::TRUSTED.as_str()));
-    let after = after.filter(|after| !after.starts_with(|c: char| c == '_' || c.is_alphanumeric()));
-    after.map_or("", |after| &text[..text.len() - after.len()])
+    let mut left = text;
+    for mark in MARKS {
+        let after = past_blanks(left).strip_prefix('@').and_then(|rest| past_blanks(rest).strip_prefix(mark.as_str()));
+        left = after.filter(|after| !after.starts_with(|c: char| c == '_' || c.is_alphanumeric())).unwrap_or(left);
+    }
+    &text[..text.len() - left.len()]
 }
 
 pub struct Body {

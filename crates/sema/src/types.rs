@@ -128,7 +128,7 @@ impl Cx<'_> {
                 let from = crate::from::clauses(a, &stated, from, false, s.diags);
                 s.diags[known..].iter_mut().for_each(|d| d.notes.push("in a type `fn(..)`, `from` speaks of the parameters of that type; brackets around it end that: `(fn() -> str) from text`".to_string()));
                 let like = match like {
-                    Some(p) => match self.function_named(a, env, p, s.diags) {
+                    Some(p) => match self.function_named(a, env, p, "after `like` stands the function whose `requires` and `ensures` hold for every function with an address of this type", s.diags) {
                         Some(d) => d,
                         None => return Ty::ERROR,
                     },
@@ -138,7 +138,7 @@ impl Cx<'_> {
             }
         }
     }
-    fn function_named(&self, a: &Ast, env: TyEnv, p: ast::Path, diags: &mut Vec<Diag>) -> Option<DefId> {
+    pub fn function_named(&self, a: &Ast, env: TyEnv, p: ast::Path, why: &str, diags: &mut Vec<Diag>) -> Option<DefId> {
         let segs = &a.segs[p.segs];
         let d = match segs {
             [one] => {
@@ -153,7 +153,7 @@ impl Cx<'_> {
         if d.is_some() && self.p.defs[d].kind == DefKind::Fn && segs.iter().all(|s| s.args.is_empty()) {
             return Some(d);
         }
-        diags.push(Diag::error("E0308", p.span, format!("`{}` is not a function", a.path_string(p))).note("after `like` stands the function whose `requires` and `ensures` hold for every function with an address of this type"));
+        diags.push(Diag::error("E0308", p.span, format!("`{}` is not a function", a.path_string(p))).note(why));
         None
     }
     fn callback_result(&self, a: &Ast, env: TyEnv, t: ast::TyId, s: &mut Sink, depth: u32) -> Ty {
@@ -437,7 +437,19 @@ impl Cx<'_> {
         path.pop();
     }
 
-    pub fn declared_generics(&self, d: DefId) -> &[ast::GenericParam] {
+    pub fn declares(&self, d: DefId) -> Option<Declared> {
+        let kind = self.p.defs[d].kind;
+        if !matches!(kind, DefKind::Struct | DefKind::Enum | DefKind::Alias | DefKind::Trait | DefKind::Service) {
+            return None;
+        }
+        let constants: Vec<Option<Ty>> = (0..self.count_of_params(d)).map(|i| self.const_param_ty(d, i)).collect();
+        let alias = if kind == DefKind::Alias { self.alias(d, Span::NONE, &mut vec![], 0) } else { Ty::ERROR };
+        (kind == DefKind::Alias || !constants.is_empty()).then_some(Declared { constants, alias })
+    }
+    pub fn count_of_params(&self, d: DefId) -> usize {
+        if self.in_library(d) { self.declared.get(&d).map_or(0, |x| x.constants.len()) } else { self.declared_generics(d).len() }
+    }
+    fn declared_generics(&self, d: DefId) -> &[ast::GenericParam] {
         let a = self.ast(d);
         match self.item(d).kind {
             ItemKind::Struct { generics, .. } | ItemKind::Enum { generics, .. } | ItemKind::TypeAlias { generics, .. } | ItemKind::Trait { generics, .. } | ItemKind::Service { generics, .. } => &a.generic_params[generics.params],
@@ -450,21 +462,25 @@ impl Cx<'_> {
         self.generic_args(a, env, d, &a.generic_args[last.args], last.name.span, s, depth)
     }
     fn generic_args(&self, a: &Ast, env: TyEnv, d: DefId, given: &[GenericArg], span: Span, s: &mut Sink, depth: u32) -> Vec<Ty> {
-        let params = self.declared_generics(d);
+        let count = self.count_of_params(d);
         if given.is_empty()
-            && !params.is_empty()
+            && count > 0
             && let Some(i) = &mut s.infer
         {
-            return params.iter().map(|_| i.fresh(Kind::Any, span)).collect();
+            return (0..count).map(|_| i.fresh(Kind::Any, span)).collect();
         }
-        if given.len() != params.len() {
-            let plural = if params.len() == 1 { "" } else { "s" };
-            s.diags.push(Diag::error("E0216", span, format!("`{}` takes {} type argument{plural}, found {}", self.name(d), params.len(), given.len())).label(def_span(self, d), "defined here"));
-            return vec![Ty::ERROR; params.len()];
+        if given.len() != count {
+            let plural = if count == 1 { "" } else { "s" };
+            s.diags.push(Diag::error("E0216", span, format!("`{}` takes {} type argument{plural}, found {}", self.name(d), count, given.len())).label(def_span(self, d), "defined here"));
+            return vec![Ty::ERROR; count];
         }
-        given.iter().zip(params).map(|(g, p)| self.generic_arg(a, env, *g, self.const_param_ty(d, p), s, depth)).collect()
+        given.iter().enumerate().map(|(i, g)| self.generic_arg(a, env, *g, self.const_param_ty(d, i), s, depth)).collect()
     }
-    fn const_param_ty(&self, d: DefId, p: &ast::GenericParam) -> Option<Ty> {
+    fn const_param_ty(&self, d: DefId, i: usize) -> Option<Ty> {
+        if self.in_library(d) {
+            return self.declared[&d].constants[i];
+        }
+        let p = &self.declared_generics(d)[i];
         let env = TyEnv { scope: self.src[d].scope, generics: &crate::headers::EMPTY, self_ty: None, assoc: &[] };
         p.const_ty.is_some().then(|| self.lower_ty(self.ast(d), env, p.const_ty, &mut Sink { diags: &mut vec![], infer: None }))
     }
@@ -530,7 +546,7 @@ impl Cx<'_> {
             }
             TypeRes::Def(d) => match self.p.defs[d].kind {
                 DefKind::Struct | DefKind::Enum => {
-                    if self.declared_generics(d).is_empty() && last.args.is_empty() {
+                    if self.count_of_params(d) == 0 && last.args.is_empty() {
                         return Ty::adt(d, &[]);
                     }
                     Ty::adt(d, &self.path_args(a, env, d, p, s, depth))
@@ -566,6 +582,9 @@ impl Cx<'_> {
         all
     }
     fn alias(&self, d: DefId, span: Span, diags: &mut Vec<Diag>, depth: u32) -> Ty {
+        if self.in_library(d) {
+            return self.declared[&d].alias;
+        }
         let ItemKind::TypeAlias { ty, .. } = self.item(d).kind else { return Ty::ERROR };
         if ty.is_none() || ALIASES.with_borrow(|a| a.broken) {
             return Ty::ERROR;
@@ -614,7 +633,7 @@ impl Cx<'_> {
         }
         match self.type_path(a, env, p, s.diags) {
             TypeRes::Def(d) if self.p.defs[d].kind == DefKind::Trait => {
-                let wanted = self.declared_generics(d).len();
+                let wanted = self.count_of_params(d);
                 let args = if wanted > 0 && a.segs[p.segs].last().unwrap().args.is_empty() { vec![me; wanted] } else { self.path_args(a, env, d, p, s, 0) };
                 Some(TraitRef { def: d, args: dream_thir::intern_tys(&args) })
             }
@@ -803,7 +822,7 @@ impl Cx<'_> {
     }
     fn computed(&self, a: &Ast, env: TyEnv, e: ast::ExprId, want: Ty) -> Result<i128, Diag> {
         let n = self.numbers.values.integer(self.asts, self.sm, a, e, Symbol::intern(&self.show(want)))?;
-        let ast = self.asts.iter().position(|x| std::ptr::eq(x, a)).unwrap() as u32;
+        let ast = self.asts.iter().position(|x| x.is(a)).unwrap() as u32;
         self.numbers.used.lock().unwrap().push(Number { ast, expr: e, scope: env.scope, ty: want, value: n });
         Ok(n)
     }

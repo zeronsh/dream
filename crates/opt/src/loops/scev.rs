@@ -1,4 +1,4 @@
-use super::edit::{Emit, eval_cmp, wrap};
+use super::edit::{Emit, wrap};
 use super::poly::*;
 use dream_base::{BitSet, FxHashMap, FxHashSet, IndexVec};
 use dream_ir::cfg::{Cfg, LoopId, Loops};
@@ -642,6 +642,37 @@ impl<'a> Scev<'a> {
         let (rest, d) = self.poly(p).split_iter(l)?;
         d.as_const().filter(|_| self.n.invariant(l, &rest))
     }
+    pub fn most_turns_in_a_slot(&mut self, l: LoopId) -> Option<u64> {
+        self.turns_in_slots(l, |_, _, _| true)
+    }
+    pub fn turns_that_end_with_a_slot(&mut self, l: LoopId) -> Option<u64> {
+        self.turns_in_slots(l, |n, b, i| is_always_reached(n, l, b, i))
+    }
+    fn turns_in_slots(&mut self, l: LoopId, counts: impl Fn(&Self, Block, usize) -> bool) -> Option<u64> {
+        let (f, n) = (self.f, self.n);
+        let shape = n.shape[l].as_ref()?;
+        let always = n.loops.loops[l].blocks.iter().filter(|b| n.loops.of[**b] == l && n.cfg.dominates(**b, shape.latch));
+        always
+            .flat_map(|b| f.blocks[*b].insts.iter().enumerate().map(move |(at, i)| (*b, at, *i)))
+            .filter_map(|(b, at, i)| {
+                let (ty, p, m) = match f.insts[i].op {
+                    Inst::Load(ty, p, _, m) => (ty, p, m),
+                    Inst::Store(v, p, _, m) => (f.ty(v), p, m),
+                    _ => return None,
+                };
+                let (start, step) = self.poly(p).split_iter(l).filter(|_| !m.has(Mem::AHEAD))?;
+                let step = step.as_const().filter(|d| *d != 0 && n.invariant(l, &start))?.unsigned_abs();
+                let mut objects = start.terms().iter().filter(|t| t.a.is_ptr(f) || t.b.is_ptr(f));
+                let object = objects.next().filter(|t| t.k == 1 && t.b == Fac::ONE)?;
+                let FacKind::Slot(slot) = object.a.kind() else { return None };
+                if objects.next().is_some() || !counts(self, b, at) {
+                    return None;
+                }
+                let size = f.slots[slot].size as u64;
+                Some(size.checked_sub(ty.bytes() as u64)? / step + 1)
+            })
+            .min()
+    }
     pub fn most_turns(&mut self, l: LoopId, from: Block, wanted: u64) -> Option<u64> {
         let s = self.n.shape[l].clone()?;
         if !self.n.cfg.dominates(from, s.latch) || self.n.loops.of[from] != l {
@@ -1087,7 +1118,7 @@ impl<'a> Scev<'a> {
     }
     pub fn prove(&mut self, l: LoopId, cc: Cc, a: &Poly, b: &Poly) -> bool {
         if let (Some(x), Some(y)) = (a.as_const(), b.as_const()) {
-            return eval_cmp(cc, x, y);
+            return cc.holds(x, y);
         }
         match cc {
             Cc::Eq => return a == b,
@@ -1154,7 +1185,7 @@ impl<'a> Scev<'a> {
                 } else if *es && x.beyond(p) == Some(1) {
                     next.push((*q, s));
                 } else if let (Some(pc), Some(xc)) = (p.as_const(), x.as_const()) {
-                    if eval_cmp(if signed { Cc::Sle } else { Cc::Ule }, xc, pc) {
+                    if (if signed { Cc::Sle } else { Cc::Ule }).holds(xc, pc) {
                         next.push((*q, s || *es || xc != pc));
                     }
                 }
@@ -1341,8 +1372,19 @@ impl<'a> Scev<'a> {
             Def::Param(..) => (self.f.ty(v).is_int() && self.is_exact(v, signed), false),
             Def::Inst(..) => match self.f.def_inst(v) {
                 Some(Inst::Ck(op, a, c)) => {
-                    let ok = self.f.as_iconst(c).is_some() && signed == matches!(op, CkOp::SAdd | CkOp::SSub) && matches!(self.f.values[a].def, Def::Param(..)) && self.is_exact(a, signed);
-                    (ok, ok)
+                    let Some(c) = self.f.as_iconst(c) else { return (false, false) };
+                    let least = full(self.f.ty(a), true).0;
+                    let by = match op {
+                        CkOp::SAdd | CkOp::SSub if signed && c as i128 != least => Some(if op == CkOp::SAdd { c } else { -c }),
+                        CkOp::UAdd | CkOp::USub if !signed && c >= 0 => Some(if op == CkOp::UAdd { c } else { -c }),
+                        CkOp::SMul if signed => None,
+                        CkOp::UMul if !signed && c >= 0 => None,
+                        _ => return (false, false),
+                    };
+                    let Def::Param(b, _) = self.f.values[a].def else { return (false, false) };
+                    let step = self.step(a, self.n.loops.of[b]);
+                    let is_exact = self.is_exact(a, signed);
+                    (is_exact, is_exact && by.is_some() && by == step)
                 }
                 _ => (false, false),
             },
@@ -1379,7 +1421,7 @@ impl<'a> Scev<'a> {
             }
             while k < 4 {
                 k += 1;
-                if !eval_cmp(cc, t, b) {
+                if !cc.holds(t, b) {
                     return Some(Trip { num: Poly::konst(k as i64), ..one(Some(k)) });
                 }
                 t = t.wrapping_add(d);
@@ -1619,4 +1661,16 @@ pub fn emit_trip(e: &mut Emit, t: &Trip) -> Value {
 }
 pub fn iconst_of(ty: Type, c: i64) -> Inst {
     Inst::Iconst(ty, wrap(ty, c))
+}
+
+fn is_always_reached(s: &Scev, l: LoopId, block: Block, at: usize) -> bool {
+    let (f, n) = (s.f, s.n);
+    let goes_on = |i: &InstId| match f.insts[*i].op {
+        Inst::Load(.., m) | Inst::Store(.., m) => !m.has(Mem::VOLATILE),
+        Inst::Assume(_) | Inst::Valid(..) | Inst::Nop => true,
+        op => op.is_pure() && !op.may_trap(),
+    };
+    let before = n.loops.loops[l].blocks.iter().filter(|b| !n.cfg.dominates(block, **b));
+    let stays = |b: &Block| n.loops.of[*b] == l && matches!(f.blocks[*b].term, Term::Jump(_) | Term::Br { .. }) && f.blocks[*b].insts.iter().all(goes_on);
+    before.clone().all(stays) && f.blocks[block].insts[..at].iter().all(goes_on) && n.shape[l].as_ref().is_some_and(|x| x.exits.iter().all(|e| n.cfg.dominates(block, e.0)))
 }

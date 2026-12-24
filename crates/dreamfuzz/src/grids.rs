@@ -3,18 +3,28 @@ use crate::helpers::Helper;
 use crate::model::tree::{Mode, Ty};
 use crate::model::value::Value;
 
-const SPREAD: u64 = 0x9e37_79b9_7f4a_7c15;
+pub const SPREAD: u64 = 0x9e37_79b9_7f4a_7c15;
 const WIDEST: u64 = 31;
 
-struct Item {
-    ty: &'static str,
-    make: &'static str,
-    digest: &'static str,
-    signs: [&'static str; 2],
-    made: fn(u64) -> u64,
-    add: fn(u64, u64) -> u64,
-    mul: fn(u64, u64) -> u64,
-    digested: fn(u64) -> u64,
+pub struct Item {
+    pub ty: &'static str,
+    pub make: &'static str,
+    pub digest: &'static str,
+    pub signs: [&'static str; 3],
+    pub made: fn(u64) -> u64,
+    pub small: fn(u64) -> u64,
+    pub add: fn(u64, u64) -> u64,
+    pub sub: fn(u64, u64) -> u64,
+    pub mul: fn(u64, u64) -> u64,
+    pub digested: fn(u64) -> u64,
+    pub is_nan: fn(u64) -> bool,
+    pub per: fn(u64, u64) -> u64,
+    pub is_less: fn(u64, u64) -> bool,
+}
+impl Item {
+    pub fn told(&self, x: u64) -> u64 {
+        if (self.is_nan)(x) { 0 } else { (self.digested)(x) }
+    }
 }
 
 macro_rules! whole {
@@ -23,8 +33,13 @@ macro_rules! whole {
             ty: $name,
             make: concat!("x as ", $name),
             digest: "x as u64",
-            signs: ["+%", "*%"],
+            signs: ["+%", "-%", "*%"],
             made: |x| x as $u as u64,
+            small: |x| x,
+            sub: |a, b| (a as $u).wrapping_sub(b as $u) as u64,
+            is_nan: |_| false,
+            per: |a, n| (a as $u as $i / n as $i) as $u as u64,
+            is_less: |a, b| (a as $u as $i) < b as $u as $i,
             add: |a, b| (a as $u).wrapping_add(b as $u) as u64,
             mul: |a, b| (a as $u).wrapping_mul(b as $u) as u64,
             digested: |x| x as $u as $i as u64,
@@ -37,8 +52,13 @@ macro_rules! floating {
             ty: $name,
             make: concat!("((x & 0x3ff) as i64 - 512) as ", $name, " * 0.25"),
             digest: concat!("(x + 0.0).to_bits() as u64"),
-            signs: ["+", "*"],
+            signs: ["+", "-", "*"],
             made: |x| (((x & 0x3ff) as i64 - 512) as $f * 0.25).to_bits() as u64,
+            small: |x| (x as $f).to_bits() as u64,
+            sub: |a, b| (<$f>::from_bits(a as $u) - <$f>::from_bits(b as $u)).to_bits() as u64,
+            is_nan: |x| <$f>::from_bits(x as $u).is_nan(),
+            per: |a, n| (<$f>::from_bits(a as $u) / n as $f).to_bits() as u64,
+            is_less: |a, b| <$f>::from_bits(a as $u) < <$f>::from_bits(b as $u),
             add: |a, b| (<$f>::from_bits(a as $u) + <$f>::from_bits(b as $u)).to_bits() as u64,
             mul: |a, b| (<$f>::from_bits(a as $u) * <$f>::from_bits(b as $u)).to_bits() as u64,
             digested: |x| (<$f>::from_bits(x as $u) + 0.0).to_bits() as u64,
@@ -46,7 +66,7 @@ macro_rules! floating {
     };
 }
 
-static ITEMS: [Item; 8] = [whole!("u8", u8, u8), whole!("i16", u16, i16), whole!("u16", u16, u16), whole!("i32", u32, i32), whole!("u32", u32, u32), whole!("i64", u64, i64), floating!("f32", f32, u32), floating!("f64", f64, u64)];
+pub static ITEMS: [Item; 8] = [whole!("u8", u8, u8), whole!("i16", u16, i16), whole!("u16", u16, u16), whole!("i32", u32, i32), whole!("u32", u32, u32), whole!("i64", u64, i64), floating!("f32", f32, u32), floating!("f64", f64, u64)];
 
 struct Grid<'a> {
     of: &'static Item,
@@ -203,7 +223,7 @@ pub fn helper(seed: u64) -> Helper {
     let subtracts = shape.body.contains("- 1");
     let (times, plus) = if subtracts || d.chance(70) { ("*", "+") } else { ("*%", "+%") };
     let name = format!("grid_{}_{seed}", shape.name);
-    let body = places(shape.body, index, times, plus).replace(" INDEX", index).replace("ZERO", &format!("0{number}")).replace("ONE", &format!("1{number}")).replace("TYPE", item.ty).replace("ADD", item.signs[0]).replace("MUL", item.signs[1]);
+    let body = places(shape.body, index, times, plus).replace(" INDEX", index).replace("ZERO", &format!("0{number}")).replace("ONE", &format!("1{number}")).replace("TYPE", item.ty).replace("ADD", item.signs[0]).replace("MUL", item.signs[2]);
     let (ty, make, digest) = (item.ty, item.make, item.digest);
     let nan = if ty.starts_with('f') { format!("if x.is_nan() {{ 0 }} else {{ {digest} }}") } else { digest.to_owned() };
     let taller = if square { 0 } else { d.below(4) as u64 };
@@ -240,8 +260,7 @@ pub fn helper(seed: u64) -> Helper {
             if w > 0 && h > 0 {
                 (shape.run)(&mut g);
             }
-            let single = |x: u64| if item.ty == "f32" { f32::from_bits(x as u32).is_nan() } else { item.ty == "f64" && f64::from_bits(x).is_nan() };
-            let digest = g.out.iter().fold(0u64, |s, x| s.wrapping_mul(31).wrapping_add(if single(*x) { 0 } else { (item.digested)(*x) }));
+            let digest = g.out.iter().fold(0u64, |s, x| s.wrapping_mul(31).wrapping_add(item.told(*x)));
             Ok(Value::Int(digest as i128))
         }),
     }

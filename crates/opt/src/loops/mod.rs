@@ -9,6 +9,7 @@ pub mod forms;
 pub mod ivs;
 pub mod known;
 pub mod licm;
+pub mod limits;
 pub mod poly;
 pub mod records;
 pub mod room;
@@ -26,7 +27,7 @@ use known::Known;
 
 pub const EARLY: Pass = Pass { name: "loops-early", run: |b| with_loops(b, |b, k| early(&mut b.f, k, b.cx.m)) };
 pub const MAIN: Pass = Pass { name: "loops", run: |b| with_loops(b, |b, k| {
-        if b.cx.opts.small {
+        if b.cx.opts.small || b.f.attrs.small {
             return small(&mut b.f, k, b.cx.m);
         }
         let cpu = b.cpu();
@@ -76,7 +77,6 @@ const LEVELS_UNROLLED: usize = 3;
 
 fn small(f: &mut Function, k: &mut Known, m: &Module) -> bool {
     let mut c = canon::run(f, k);
-    c |= small::run(f, k);
     c |= licm::run(f, k, m);
     c |= forms::run(f, k, m);
     c | canon::simplify(f, k)
@@ -104,9 +104,11 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
     }
     c |= forms::run(f, k, m);
     c |= unswitch::run(f, k);
-    c |= records::chunk(f, k, m, cpu);
+    if cpu.has_vectors() {
+        c |= records::chunk(f, k, m, cpu);
+    }
     let mut done = FxHashSet::default();
-    if !f.attrs.scalar {
+    if !f.attrs.scalar && cpu.has_vectors() {
         if crate::vec::flags::widen(f, k, m, cpu) {
             c = true;
             canon::simplify(f, k);
@@ -118,12 +120,13 @@ pub fn main(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu) -> bool {
         c |= crate::vec::open_nests(f, k, m, cpu);
         let nested = crate::vec::outer::run(f, k, m, cpu);
         let v = crate::vec::run(f, k, m, cpu);
-        done = v.remainders.into_iter().chain(v.vector_headers).chain(nested.kept).collect();
+        done.extend(v.remainders.into_iter().chain(v.vector_headers).chain(nested.kept));
+        c |= !done.is_empty();
     }
-    c |= !done.is_empty();
     c |= canon::simplify(f, k);
     c |= records::branches(f, k, &done);
     c |= carry::run(f, k, m, &done);
+    c |= limits::run(f, k);
     if bounds::split(f, k, &mut done, cpu) {
         c = true;
         canon::simplify(f, k);

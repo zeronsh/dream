@@ -5,6 +5,7 @@ mod watch;
 
 use crate::cli::{Engine, Options};
 use crate::driver::Project;
+use dream_cpu::CpuName;
 use dream_ir::Module;
 use dream_obj::{Os, extern_of};
 use dream_thir::Program;
@@ -47,7 +48,7 @@ pub fn is_for(o: &Options) -> bool {
     o.target.os == Os::Web && o.engine != Engine::Interpreter
 }
 
-pub fn write_beside(program: &Program, module: &Module, output: &Path) -> Result<(), String> {
+pub fn write_beside(program: &Program, module: &Module, output: &Path, cpu: CpuName) -> Result<(), String> {
     let asked: BTreeSet<(&str, &str)> = module.decls.iter().filter_map(|d| extern_of(&d.name)).map(|(name, of)| (of.unwrap_or(OWN_MODULE), name)).collect();
     let glue = Glue::of(program, |of, name| asked.contains(&(of, name)))?;
     let name = output.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -55,7 +56,7 @@ pub fn write_beside(program: &Program, module: &Module, output: &Path) -> Result
     if let Some(folder) = output.parent().filter(|f| !f.as_os_str().is_empty()) {
         std::fs::create_dir_all(folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     }
-    for (end, text) in [("js", loader::write(&name, &own, &glue)), ("d.ts", glue.types())] {
+    for (end, text) in [("js", loader::write(&name, &own, &glue, cpu)), ("d.ts", glue.types())] {
         let path = output.with_extension(end);
         std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }

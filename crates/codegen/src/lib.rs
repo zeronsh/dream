@@ -4,6 +4,7 @@ mod color;
 mod dump;
 mod emit;
 mod expand;
+mod flags;
 mod flow;
 mod frame;
 mod homes;
@@ -16,10 +17,15 @@ mod mir;
 mod plain;
 mod resolve;
 mod rodata;
+mod rv64;
 mod sched;
 mod texts;
 mod spill;
 mod timing;
+mod turns;
+mod walks;
+mod ways;
+mod words;
 mod x64;
 
 use dream_cpu::{Cpu, Feature, Features};
@@ -37,10 +43,11 @@ pub struct Ctx<'a> {
     pub small: bool,
     pub withheld_registers: u32,
     pub target: Target,
+    pub scalar_calls: bool,
 }
 impl Default for Ctx<'_> {
     fn default() -> Self {
-        Ctx { clobbers: &|_| None, check: cfg!(debug_assertions), cpu: Cpu::baseline(), small: false, withheld_registers: 0, target: Target::X64_LINUX }
+        Ctx { clobbers: &|_| None, check: cfg!(debug_assertions), cpu: Cpu::baseline(), small: false, withheld_registers: 0, target: Target::X64_LINUX, scalar_calls: false }
     }
 }
 
@@ -48,7 +55,7 @@ const SHRINK_LIMIT: u32 = 6;
 
 impl<'a> Ctx<'a> {
     fn of(&self, f: &Function) -> Ctx<'a> {
-        Ctx { cpu: if f.attrs.newer { self.cpu.newer() } else { self.cpu }, ..*self }
+        Ctx { cpu: if f.attrs.newer { self.cpu.newer() } else { self.cpu }, scalar_calls: self.scalar_calls || !self.cpu.has_vectors(), ..*self }
     }
     pub fn native() -> Self {
         Ctx::for_target(Target::host())
@@ -61,17 +68,26 @@ impl<'a> Ctx<'a> {
 pub fn vectors_of(arch: Arch) -> u64 {
     match arch {
         Arch::A64 => dream_a64::abi::VECTORS.0,
+        Arch::Rv64 => dream_rv64::abi::FLOATS.0 | dream_rv64::abi::SOME_VECTORS,
         _ => dream_x64::RegSet::VECTORS.0 | dream_x64::RegSet::MASKS.0,
     }
 }
 
 pub fn expand(f: &Function, cx: &Ctx) -> Option<Function> {
-    let cpu = cx.of(f).cpu;
+    let cx = &cx.of(f);
+    let cpu = cx.cpu;
     match cx.target.arch {
-        Arch::X64 => x64::X64::expand(f, cpu),
-        Arch::A64 => a64::A64::expand(f, cpu),
+        Arch::X64 => expand_with::<x64::X64>(f, cpu, 0),
+        Arch::A64 => expand_with::<a64::A64>(f, cpu, 0),
+        Arch::Rv64 => expand_with::<rv64::Rv64>(f, cpu, rv64::keeps_vectors(f, cx, false) as u8),
         Arch::Wasm32 => None,
     }
+}
+fn expand_with<M: Machine>(f: &Function, cpu: &Cpu, way: u8) -> Option<Function> {
+    let in_words = f.attrs.scalar.then(|| plain::in_words(f)).flatten();
+    let f = in_words.as_ref().unwrap_or(f);
+    let compared = ways::of_comparing(f);
+    M::expand(compared.as_ref().unwrap_or(f), cpu, way).or(compared).or(in_words)
 }
 
 pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
@@ -81,12 +97,14 @@ pub fn compile(m: &Module, id: FuncId, f: &Function, cx: &Ctx) -> Code {
         let clobbers = (cx.clobbers)(target).unwrap_or(u64::MAX);
         return match cx.target.arch {
             Arch::A64 => dream_a64::interrupt::entry(target, clobbers),
-            _ => dream_x64::interrupt::entry(target, clobbers, f.sig.params.len() > 1, cx.cpu.features.has(Feature::Avx512f)),
+            Arch::Rv64 | Arch::Wasm32 => unreachable!("no program for {} answers interrupts by itself", cx.target),
+            Arch::X64 => dream_x64::interrupt::entry(target, clobbers, f.sig.params.len() > 1, cx.cpu.features.has(Feature::Avx512f)),
         };
     }
     match cx.target.arch {
         Arch::X64 => compile_with::<x64::X64>(m, id, f, cx),
         Arch::A64 => compile_with::<a64::A64>(m, id, f, cx),
+        Arch::Rv64 => compile_with::<rv64::Rv64>(m, id, f, cx),
         Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
@@ -100,12 +118,30 @@ where
     if f.frame_never_fits() {
         return compile_with::<M>(m, id, &f.overflowing(), cx);
     }
-    let Selected { f: mf, fl, live, pressure } = select::<M>(m, f, cx);
-    let wanted = spill::callee_saved_wanted(&mf, &pressure);
-    let allocation = allocate(&mf, &fl, &live, &pressure, wanted, cx).unwrap_or_else(|e| panic!("register allocation of @{} failed: {e}", m.decls[id].name));
+    let mut best: Option<(f32, MFunc<M>, flow::Flow, resolve::Allocation)> = None;
+    let mut failure = String::new();
+    for &way in M::ways(m, f, cx) {
+        let s = select::<M>(m, f, cx, way);
+        let wanted = spill::callee_saved_wanted(&s.f, &s.pressure);
+        match allocate(&s.f, &s.fl, &s.live, &s.pressure, wanted, cx) {
+            Ok(a) => {
+                let fits = way <= 1 || a.keeps_vectors(&s.f);
+                let work = if best.is_some() || !fits { a.work(&s.f) } else { 0.0 };
+                if best.as_ref().is_none_or(|b| work < b.0) {
+                    best = Some((work, s.f, s.fl, a));
+                }
+                if fits {
+                    break;
+                }
+            }
+            Err(e) => failure = e,
+        }
+    }
+    let (_, mf, fl, allocation) = best.unwrap_or_else(|| panic!("register allocation of @{} failed: {failure}", m.decls[id].name));
     M::idle().with_borrow_mut(|asm| {
         M::set_target(asm, cx.target);
-        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, asm) }
+        let small = cx.small || f.attrs.small;
+        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, small, small || f.attrs.cold, asm) }
     })
 }
 
@@ -116,15 +152,12 @@ struct Selected<M: Machine> {
     pressure: spill::Pressure,
 }
 
-fn select<M: Machine>(m: &Module, f: &Function, cx: &Ctx) -> Selected<M>
+fn select<M: Machine>(m: &Module, f: &Function, cx: &Ctx, way: u8) -> Selected<M>
 where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
-    let wide = M::wide(f, cx.cpu);
-    let in_words = f.attrs.scalar.then(|| plain::in_words(f)).flatten();
-    let f = in_words.as_ref().unwrap_or(f);
-    let expanded = M::expand(f, cx.cpu);
-    let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), wide, cx);
+    let expanded = expand_with::<M>(f, cx.cpu, way);
+    let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), way, cx);
     M::share(&mut f);
     let fl = flow::Flow::compute(&mut f);
     let mut live = live::Live::compute(&f, &fl);
@@ -132,8 +165,9 @@ where
     if sched::schedule(&mut f, &fl, &live, &pressure, cx.cpu) {
         pressure = spill::pressure(&f, &live);
     }
+    M::settle(&mut f, &fl);
     live.distances(&f, &fl);
-    if wide {
+    if f.wide {
         f.low = f.low_registers();
     }
     Selected { f, fl, live, pressure }
@@ -143,6 +177,7 @@ pub fn features_used(arch: Arch, has: Features) -> Features {
     let used = match arch {
         Arch::X64 => x64::timing::USED,
         Arch::A64 => a64::timing::USED,
+        Arch::Rv64 => rv64::timing::USED,
         Arch::Wasm32 => Features::NONE,
     };
     has.minus(has.minus(used))
@@ -152,6 +187,7 @@ pub fn estimate_loops(m: &Module, f: &Function, cx: &Ctx) -> Vec<LoopEstimate> {
     match cx.target.arch {
         Arch::X64 => estimate::<x64::X64>(m, f, cx),
         Arch::A64 => estimate::<a64::A64>(m, f, cx),
+        Arch::Rv64 => estimate::<rv64::Rv64>(m, f, cx),
         Arch::Wasm32 => vec![],
     }
 }
@@ -160,7 +196,7 @@ where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
     let cx = &cx.of(f);
-    let s = select::<M>(m, f, cx);
+    let s = select::<M>(m, f, cx, M::ways(m, f, cx)[0]);
     timing::estimate(&s.f, &s.fl, cx.cpu)
 }
 
@@ -171,7 +207,7 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
     attempts.extend((0..=SHRINK_LIMIT).map(|s| (most, s)).filter(|a| *a != first));
     let high: &[bool] = if f.wide { &[true, false] } else { &[false] };
     for (high, (saved, shrink)) in high.iter().flat_map(|h| attempts.iter().map(|a| (*h, *a))) {
-        let avail = spill::available::<M>(saved, f.ctx.is_some(), high);
+        let avail = spill::available::<M>(saved, f.ctx.is_some(), high, f.way);
         let attempt = |idle: &[(mir::MBlock, mir::VReg)]| spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)], idle);
         let Some(mut plan) = attempt(&[]) else { continue };
         let idle = plan.idle_in_loops(f, fl);

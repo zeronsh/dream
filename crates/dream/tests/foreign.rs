@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
+#![cfg(any(target_os = "linux", target_os = "freebsd", all(target_os = "macos", target_arch = "aarch64")))]
 
 #[path = "common/foreign.rs"]
 mod shared;
@@ -11,12 +11,12 @@ use std::process::Command;
 fn has(program: &str) -> bool {
     Command::new(program).arg("--version").output().is_ok_and(|o| o.status.success())
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn has_library(name: &str) -> bool {
     const PLACES: [&str; 6] = if cfg!(target_arch = "aarch64") {
         ["/lib/aarch64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/usr/local/lib"]
     } else {
-        ["/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64", "/usr/lib", "/usr/local/lib"]
+        ["/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", if cfg!(target_os = "freebsd") { "/lib" } else { "/lib64" }, "/usr/lib64", "/usr/lib", "/usr/local/lib"]
     };
     let (exact, versioned) = (format!("lib{name}.so"), format!("lib{name}.so."));
     PLACES.iter().filter_map(|p| std::fs::read_dir(p).ok()).flatten().flatten().any(|e| e.file_name().to_str().is_some_and(|f| f == exact || f.starts_with(&versioned)))
@@ -41,9 +41,15 @@ fn is_here(source: &str) -> bool {
 }
 
 const MODES: [&[&str]; 2] = [&[], &["-O"]];
+const ALL_MODES: [&[&str]; 3] = [&[], &["-O"], &["--small"]];
 const IS_MACOS: bool = cfg!(target_os = "macos");
 const SHARED: &str = if IS_MACOS { "dylib" } else { "so" };
 const BESIDE_IT: &str = if IS_MACOS { "-Wl,-rpath,@loader_path" } else { "-Wl,-rpath,$ORIGIN" };
+
+const SAID_ON_FREEBSD: [(&str, &str); 2] = [
+    ("Shared object \"libnothing.so.9\" not found, required by \"program\"", "libnothing.so.9: cannot open shared object file: No such file or directory"),
+    ("1 3\n1 5\n3 5\n", "3 5\n1 5\n1 3\n"),
+];
 
 #[test]
 fn programs_use_libraries_of_c() {
@@ -60,25 +66,27 @@ fn programs_use_libraries_of_c() {
     }
     let example = root.join("examples/sqlite");
     all.push(("sqlite".into(), example.clone(), "main.dream".into(), example.join("main.output")));
-    let ran = par_map(all.len() * 2, 1, |i| {
-        let (name, from, file, expected) = &all[i / 2];
+    let ran = par_map(all.len() * 3, 1, |i| {
+        let (name, from, file, expected) = &all[i / 3];
         let wrapper = if name == "sqlite" { "sqlite.dream" } else { file };
         if !is_here(&std::fs::read_to_string(from.join(wrapper)).unwrap()) {
             return false;
         }
-        let dir = folder(&format!("{name}-{}", i % 2), from);
+        let dir = folder(&format!("{name}-{}", i % 3), from);
         let mut args = vec!["build"];
         if name != "sqlite" {
             args.push("--accept-assume");
         }
-        args.extend(MODES[i % 2]);
+        args.extend(ALL_MODES[i % 3]);
         args.extend([file.as_str(), "-o", "program"]);
         good(dream(&dir, &args), file);
         let said = good(run("./program", &[], &dir), name);
         if is_skipped(name, &said) {
             return false;
         }
-        assert_eq!(said, std::fs::read_to_string(expected).unwrap(), "{name} {:?}", MODES[i % 2]);
+        let known: &[(&str, &str)] = if cfg!(target_os = "freebsd") { &SAID_ON_FREEBSD } else { &[] };
+        let said = known.iter().fold(said, |said, (here, elsewhere)| said.replace(here, elsewhere));
+        assert_eq!(said, std::fs::read_to_string(expected).unwrap(), "{name} {:?}", ALL_MODES[i % 3]);
         true
     });
     assert!(ran.iter().filter(|r| **r).count() >= if IS_MACOS { 16 } else { 10 });
@@ -169,12 +177,24 @@ fn functions_run_when_a_library_is_loaded_and_unloaded() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_library_is_made_from_the_text_of_std() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("foreign/from-text");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.dream"), "@trusted\n\npub foreign fn twice(n: i32) -> i32 { n + n }\n").unwrap();
+    for file in ["liba.a".to_owned(), format!("liba.{SHARED}")] {
+        let made = Command::new(env!("CARGO_BIN_EXE_dream")).args(["build", "--no-cache", "a.dream", "-o", &file]).current_dir(&dir).env("DREAM_STD", repository().join("std")).output().unwrap();
+        good(made, &file);
+    }
+}
+
+#[test]
 fn a_library_leaves_nothing_behind_when_it_is_unloaded() {
     if !has("cc") {
         return;
     }
     const LIBRARY: &str = "@trusted\n\nforeign let state: i32 = 1\n\n@at_unload\nforeign fn finish()\n    needs Out\n{\n    Out.println(\"goes with {state().load()}\")\n}\n\n@thread\nforeign let calls: i32 = 6\n\npub foreign fn call() -> i32 {\n    state().store(2)\n    calls().store(calls().load() + 1)\n    calls().load()\n}\n";
-    const PROGRAM: &str = "#include <dlfcn.h>\n#include <pthread.h>\n#include <stdio.h>\n#include <stdlib.h>\nstatic long pages(void) { long n = 0; FILE *f = fopen(\"/proc/self/statm\", \"r\"); if (fscanf(f, \"%ld\", &n) != 1) abort(); fclose(f); return n; }\nstatic void *run(void *f) { if (((int (*)(void))f)() != 7 || ((int (*)(void))f)() != 8) abort(); return 0; }\nstatic void *go(void *calls) {\n    void *l = dlopen(\"./libu.so\", RTLD_NOW);\n    if (!l) { puts(dlerror()); abort(); }\n    for (int i = 0; calls && i < 3; i++) {\n        pthread_t t[6];\n        for (int k = 0; k < 6; k++) pthread_create(&t[k], 0, run, dlsym(l, \"call\"));\n        for (int k = 0; k < 6; k++) pthread_join(t[k], 0);\n    }\n    dlclose(l);\n    if (dlopen(\"./libu.so\", RTLD_NOW | RTLD_NOLOAD)) abort();\n    fflush(stdout);\n    return 0;\n}\nint main() {\n    pthread_t t;\n    pthread_create(&t, 0, go, 0);\n    pthread_join(t, 0);\n    go(0);\n    go(\"\");\n    long before = pages();\n    for (int i = 0; i < 5; i++) go(\"\");\n    if (pages() - before > 100000) abort();\n}\n";
+    const PROGRAM: &str = "#include <dlfcn.h>\n#include <pthread.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <unistd.h>\nstatic long pages(void) { long n = 0; char asked[64]; sprintf(asked, \"ps -o vsz= -p %d\", (int)getpid()); FILE *f = popen(asked, \"r\"); if (!f || fscanf(f, \"%ld\", &n) != 1) abort(); pclose(f); return n / 4; }\nstatic void *run(void *f) { if (((int (*)(void))f)() != 7 || ((int (*)(void))f)() != 8) abort(); return 0; }\nstatic void *go(void *calls) {\n    void *l = dlopen(\"./libu.so\", RTLD_NOW);\n    if (!l) { puts(dlerror()); abort(); }\n    for (int i = 0; calls && i < 3; i++) {\n        pthread_t t[6];\n        for (int k = 0; k < 6; k++) pthread_create(&t[k], 0, run, dlsym(l, \"call\"));\n        for (int k = 0; k < 6; k++) pthread_join(t[k], 0);\n    }\n    dlclose(l);\n    if (dlopen(\"./libu.so\", RTLD_NOW | RTLD_NOLOAD)) abort();\n    fflush(stdout);\n    return 0;\n}\nint main() {\n    pthread_t t;\n    pthread_create(&t, 0, go, 0);\n    pthread_join(t, 0);\n    go(0);\n    go(\"\");\n    long before = pages();\n    for (int i = 0; i < 5; i++) go(\"\");\n    if (pages() - before > 100000) abort();\n}\n";
     par_map(2, 1, |i| {
         let dir = folder(&format!("unload-{i}"), &repository().join("tests/foreign/library"));
         std::fs::write(dir.join("u.dream"), LIBRARY).unwrap();
@@ -189,57 +209,72 @@ fn a_library_leaves_nothing_behind_when_it_is_unloaded() {
 
 #[test]
 fn bits_lie_where_c_puts_them() {
-    const FILES_OF_ARM: &str = "/usr/aarch64-linux-gnu";
     if cfg!(windows) || !has("cc") || !has("python3") {
         return;
     }
     let root = repository();
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bits");
     let programs = std::env::var("DREAM_ROUNDS").unwrap_or("6".into());
-    let judge = |target: &str| {
-        let o = Command::new("python3").args(["crates/dreamfuzz/bits.py", "1", &programs, "4"]).current_dir(&root).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept.join(target)).env("DREAM_FUZZ_TARGET", target).env("QEMU_LD_PREFIX", FILES_OF_ARM).output().unwrap();
+    let judge = |target: &str, files: &str| {
+        let o = Command::new("python3").args(["crates/dreamfuzz/bits.py", "1", &programs, "4"]).current_dir(&root).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept.join(target)).env("DREAM_FUZZ_TARGET", target).env("QEMU_LD_PREFIX", files).output().unwrap();
         assert!(o.status.success(), "{target}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     };
-    judge("");
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) && has("aarch64-linux-gnu-gcc") && Path::new(FILES_OF_ARM).exists() && Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
-        judge("aarch64-linux");
+    judge("", "");
+    for machine in ["aarch64", "riscv64"] {
+        let files = format!("/usr/{machine}-linux-gnu");
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) && has(&format!("{machine}-linux-gnu-gcc")) && Path::new(&files).exists() && Path::new("/proc/sys/fs/binfmt_misc").join(format!("qemu-{machine}")).exists() {
+            judge(&format!("{machine}-linux"), &files);
+        }
     }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn programs_and_libraries_meet_c(machine: &str, modes: &[&[&str]]) {
+    let (files, cc) = (format!("/usr/{machine}-linux-gnu"), format!("{machine}-linux-gnu-gcc"));
+    let cc = cc.as_str();
+    if !has(cc) || !Path::new(&files).exists() || !Path::new("/proc/sys/fs/binfmt_misc").join(format!("qemu-{machine}")).exists() {
+        return skipped(&format!("libraries of C on {machine}"), &format!("this system has no C compiler for {machine} or runs no programs for it (the packages gcc-{machine}-linux-gnu and qemu-user-binfmt do)"));
+    }
+    let emulated = |program: &str, dir: &Path| good(Command::new(program).current_dir(dir).env("QEMU_LD_PREFIX", &files).output().unwrap(), program);
+    let from = repository().join("tests/foreign");
+    let is_dream = |p: &PathBuf| p.extension().is_some_and(|x| x == "dream") && libraries_of(&std::fs::read_to_string(p).unwrap()).all(|n| n == "c");
+    let programs: Vec<PathBuf> = std::fs::read_dir(&from).unwrap().map(|e| e.unwrap().path()).filter(is_dream).collect();
+    assert!(programs.len() >= 10);
+    par_map((programs.len() + 2) * modes.len(), 1, |i| {
+        let mut args = vec!["build", "--accept-assume", "--target"];
+        let target = format!("{machine}-linux");
+        args.push(&target);
+        args.extend(modes[i % modes.len()]);
+        if let Some(program) = programs.get(i / modes.len()) {
+            let file = program.file_name().unwrap().to_str().unwrap();
+            let dir = folder(&format!("{machine}-{file}-{}", i % modes.len()), &from);
+            args.extend([file, "-o", "program"]);
+            good(dream(&dir, &args), file);
+            let said = emulated("./program", &dir);
+            if let Some(why) = said.strip_prefix("skipped: ") {
+                return skipped(&format!("{file} on {machine}"), why.trim_end());
+            }
+            return assert_eq!(said, std::fs::read_to_string(program.with_extension("expect")).unwrap(), "{file} {:?}", modes[i % modes.len()]);
+        }
+        let dir = folder(&format!("{machine}-library-{i}"), &from.join("library"));
+        let library = ["libshapes.so", "libshapes.a"][i / modes.len() - programs.len()];
+        args.extend(["shapes.dream", "-o", library]);
+        good(dream(&dir, &args), library);
+        good(run(cc, &["-Wall", "-Wextra", "-Werror", "-pthread", "use.c", library, BESIDE_IT, "-o", "in_c"], &dir), cc);
+        assert_eq!(emulated("./in_c", &dir), "ok\n");
+    });
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn programs_and_libraries_for_arm_linux_meet_c() {
-    const FILES_OF_ARM: &str = "/usr/aarch64-linux-gnu";
-    let cc = "aarch64-linux-gnu-gcc";
-    if !has(cc) || !Path::new(FILES_OF_ARM).exists() || !Path::new("/proc/sys/fs/binfmt_misc/qemu-aarch64").exists() {
-        return skipped("libraries of C on ARM", "this system has no C compiler for ARM or runs no programs for it (the packages gcc-aarch64-linux-gnu and qemu-user-binfmt do)");
-    }
-    let run_on_arm = |program: &str, dir: &Path| good(Command::new(program).current_dir(dir).env("QEMU_LD_PREFIX", FILES_OF_ARM).output().unwrap(), program);
-    let from = repository().join("tests/foreign");
-    let is_dream = |p: &PathBuf| p.extension().is_some_and(|x| x == "dream") && libraries_of(&std::fs::read_to_string(p).unwrap()).all(|n| n == "c");
-    let programs: Vec<PathBuf> = std::fs::read_dir(&from).unwrap().map(|e| e.unwrap().path()).filter(is_dream).collect();
-    assert!(programs.len() >= 10);
-    par_map(programs.len() * 2 + 4, 1, |i| {
-        let mut args = vec!["build", "--accept-assume", "--target=aarch64-linux"];
-        args.extend(MODES[i % 2]);
-        if let Some(program) = programs.get(i / 2) {
-            let file = program.file_name().unwrap().to_str().unwrap();
-            let dir = folder(&format!("arm-{file}-{}", i % 2), &from);
-            args.extend([file, "-o", "program"]);
-            good(dream(&dir, &args), file);
-            let said = run_on_arm("./program", &dir);
-            if let Some(why) = said.strip_prefix("skipped: ") {
-                return skipped(&format!("{file} on ARM"), why.trim_end());
-            }
-            return assert_eq!(said, std::fs::read_to_string(program.with_extension("expect")).unwrap(), "{file} {:?}", MODES[i % 2]);
-        }
-        let dir = folder(&format!("arm-library-{i}"), &from.join("library"));
-        let library = ["libshapes.so", "libshapes.a"][i / 2 - programs.len()];
-        args.extend(["shapes.dream", "-o", library]);
-        good(dream(&dir, &args), library);
-        good(run(cc, &["-Wall", "-Wextra", "-Werror", "-pthread", "use.c", library, BESIDE_IT, "-o", "in_c"], &dir), cc);
-        assert_eq!(run_on_arm("./in_c", &dir), "ok\n");
-    });
+    programs_and_libraries_meet_c("aarch64", &ALL_MODES);
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn programs_and_libraries_for_riscv_linux_meet_c() {
+    programs_and_libraries_meet_c("riscv64", &ALL_MODES);
 }
 
 #[test]
@@ -250,8 +285,10 @@ fn random_signatures_agree_with_c() {
     let root = repository();
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("signatures");
     let programs = std::env::var("DREAM_ROUNDS").unwrap_or("8".into());
-    let o = Command::new("python3").args(["crates/dreamfuzz/foreign.py", "1", &programs, "4"]).current_dir(&root).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept).output().unwrap();
-    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    for mode in ["-O", "--small"] {
+        let o = Command::new("python3").args(["crates/dreamfuzz/foreign.py", "1", &programs, "4"]).current_dir(&root).env("DREAM", env!("CARGO_BIN_EXE_dream")).env("DREAM_FUZZ_KEEP", kept.join(mode)).env("DREAM_FUZZ_OPTIMIZED", mode).output().unwrap();
+        assert!(o.status.success(), "{mode}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    }
 }
 
 #[test]

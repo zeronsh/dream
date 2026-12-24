@@ -1,16 +1,16 @@
 @trusted
 
 use std.c.Thrown
-use std.http.{Call, ClientSettings, HttpError, fetch}
+use http.{Call, ClientSettings, HttpError, fetch}
 use std.os.IoError
-use std.page
+use http.page
 use std.peer.{Peer, PeerError}
 use std.sound.{Manner, Sound, SoundError, Tone}
 use std.store.Store
 use std.task.Cancelled
 use std.time.{millis, seconds}
 use std.web.Screen
-use std.websocket.{SocketSettings, connect}
+use http.websocket.{SocketSettings, connect}
 
 foreign "./later.js" {
     fn later(ms: i32, answer: f64) -> f64

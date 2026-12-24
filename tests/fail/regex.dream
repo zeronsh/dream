@@ -1,7 +1,0 @@
-fn main() {
-    let a = regex! { [z-a] }
-    let b = regex! { "(ab" }
-    let c = regex! { (?=x) }
-    let d = regex! { *a }
-    let e = regex! { "(.{0,1}[a-z]?){0,900}x" }
-}

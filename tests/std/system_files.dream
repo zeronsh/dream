@@ -17,7 +17,7 @@ test "temporary folders are for us alone, never the same and gone afterwards" {
     let (a, b) = Fs.with_temporary_dir(|a| {
         let b = Fs.with_temporary_dir(|b| {
             expect a != b &&
-                Fs.info(a)?.mode == if on_windows() || on_wasm() { 0o755 } else { 0o700 }
+                Fs.info(a)?.mode & 0o777 == if on_windows() || on_wasm() { 0o755 } else { 0o700 }
             Fs.write_text("{b}/x", "1")?
             b.to_string()
         })?
@@ -356,7 +356,7 @@ test "attributes of files" {
         expect Fs.attribute(path, "origin")? == Some(b"here\0there".to_vec())
         expect Fs.attribute(path, "long")? == Some(move long)
         var names = Fs.attributes(path)?
-        names.retain(|name| !name.starts_with("com.apple."))
+        names.retain(|name| !name.starts_with("com.apple.") && name != "security.selinux")
         names.sort()
         expect names == ["long", "origin"]
         Fs.remove_attribute(path, "long")?
@@ -393,14 +393,18 @@ test "space, owners and names that are free" {
 }
 
 test "a tree far deeper than the longest path is removed" {
-    if on_windows() { return }
+    if on_windows() || on_wasm() { return }
     provide Fs = OsFs {}
-    provide Proc = OsProc {}
     Fs.with_temporary_dir(|root| {
-        let script =
-            "cd \"$0\" && mkdir deep && cd deep && for i in $(seq 700); do mkdir folder_$i && touch f && cd folder_$i || exit 1; done"
-        expect Proc.run(["bash", "-c", script, root])?.ending.is_good()
-        Fs.remove_all("{root}/deep")?
+        let (deep, around) = ("{root}/deep", "{root}/around")
+        Fs.create_dir(deep)?
+        for i in 0..700 {
+            Fs.create_dir(around)?
+            Fs.write_text("{around}/f", "")?
+            Fs.rename(deep, "{around}/folder_{i}")?
+            Fs.rename(around, deep)?
+        }
+        Fs.remove_all(deep)?
         expect Fs.list(root)?.is_empty()
     })?
 }

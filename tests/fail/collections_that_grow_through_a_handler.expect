@@ -1,0 +1,50 @@
+error[E0502]: `lines` points into memory that no longer exists
+  --> tests/fail/collections_that_grow_through_a_handler.dream:44:19
+   |
+40 |         provide Alloc = Arena(64)
+   |                         --------- the memory belongs to this `provide` block
+41 |         provide Log = Kept { lines: mut lines }
+42 |         Log.note("n")
+   |         ------------- `the block's memory` ends with this block
+43 |     }
+44 |     Out.println("{lines:?}")
+   |                   ^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `states` points into memory that no longer exists
+  --> tests/fail/collections_that_grow_through_a_handler.dream:56:19
+   |
+52 |         provide Alloc = Arena(64)
+   |                         --------- the memory belongs to this `provide` block
+53 |         provide Log = Within { state: mut states[1] }
+54 |         Log.note("n")
+   |         ------------- `the block's memory` ends with this block
+55 |     }
+56 |     Out.println("{states[1].n}")
+   |                   ^^^^^^^^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0502]: `mine` points into memory that no longer exists
+  --> tests/fail/collections_that_grow_through_a_handler.dream:68:10
+   |
+64 |         provide Alloc = Arena(64)
+   |                         --------- the memory belongs to this `provide` block
+65 |         provide Log = Kept { lines: mut mine }
+66 |         Log.note("n")
+   |         ------------- `the block's memory` ends with this block
+67 |     }
+68 |     move mine
+   |          ^^^^
+   = allocate it outside the block, or copy it with an outer `Alloc` before the block ends
+
+error[E0504]: the result uses memory that is freed when this `provide` block ends
+  --> tests/fail/collections_that_grow_through_a_handler.dream:68:10
+   |
+64 |         provide Alloc = Arena(64)
+   |                         --------- the block's memory comes from here
+...
+68 |     move mine
+   |          ^^^^
+   = let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory
+
+4 errors; `dream explain E0502` tells more

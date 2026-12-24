@@ -12,10 +12,13 @@ impl Parser<'_> {
         out
     }
     fn mark_of_the_module(&mut self) {
-        if self.at(At) && self.nth(1).kind == Ident && self.nth(1).sym() == sym::TRUSTED {
-            let at = self.bump().span();
-            self.bump();
-            self.ast.trusted = Some(self.spanning(at));
+        for mark in crate::MARKS {
+            if self.at(At) && self.nth(1).kind == Ident && self.nth(1).sym() == mark {
+                let at = self.bump().span();
+                self.bump();
+                let span = Some(self.spanning(at));
+                if mark == sym::TRUSTED { self.ast.trusted = span } else { self.ast.small = span }
+            }
         }
     }
     pub(crate) fn file_items(&mut self, resumes: Option<u32>) -> Vec<ItemId> {

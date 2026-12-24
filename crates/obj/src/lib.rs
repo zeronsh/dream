@@ -9,6 +9,7 @@ pub const EXPORT_PREFIX: &str = "export.";
 pub const MAY_BE_MISSING: char = '?';
 pub const THREAD_SLOT: i32 = -8;
 pub const SELECTORS: &str = "objc selector";
+pub const CELLS_OF_JAVA: &str = "jni";
 pub const SELECTOR_PREFIX: &str = "objc.selector.";
 
 pub const OWN_VARIABLES: &str = "variables_of_the_program";
@@ -17,6 +18,8 @@ pub const AT_UNLOAD: &str = ".fini_array";
 pub const THREAD_START: &str = "threads.start";
 pub const THREAD_SIZES: &str = "threads.sizes";
 const OWN_PREFIX: &str = "own.";
+
+pub const WORDS_OF_LIBC_ON_FREEBSD: [&str; 2] = ["__progname", "environ"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OwnPlace<'a> {
@@ -56,6 +59,27 @@ pub fn may_be_missing(name: &str) -> bool {
     name.split_once('#').map_or(name, |n| n.0).ends_with(MAY_BE_MISSING)
 }
 
+pub const FRAME_FROM_S0: u32 = 1 << 31;
+const EXTRA_STACK_AT: u32 = 25;
+const SMALL_EXTRA_STACK: u32 = 32;
+const LARGE_EXTRA_STACK: u32 = 2048;
+
+pub fn extra_stack(bytes: u32) -> (u32, u32) {
+    let units = bytes.div_ceil(SMALL_EXTRA_STACK);
+    if units < 32 {
+        return (units * SMALL_EXTRA_STACK, units << EXTRA_STACK_AT);
+    }
+    let units = bytes.div_ceil(LARGE_EXTRA_STACK);
+    assert!(units <= 32, "assembly uses more of the stack than it may");
+    (units * LARGE_EXTRA_STACK, (units + 31) << EXTRA_STACK_AT)
+}
+pub fn extra_stack_of(unwind: u32) -> u32 {
+    match unwind >> EXTRA_STACK_AT & 63 {
+        n @ 0..32 => n * SMALL_EXTRA_STACK,
+        n => (n - 31) * LARGE_EXTRA_STACK,
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Code {
     pub bytes: Vec<u8>,
@@ -70,6 +94,7 @@ pub struct Code {
     pub prologue: u32,
     pub unwind: u32,
     pub unframed: Vec<(u32, u32)>,
+    pub whole: Vec<(u32, u32)>,
     pub callees: Vec<FuncId>,
     pub has_indirect_calls: bool,
     pub asks_system: bool,
@@ -104,6 +129,9 @@ pub enum RelocKind {
     Branch26,
     Page21,
     Low12,
+    FarCall,
+    FarPair,
+    Jump21,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelocTarget {
@@ -114,7 +142,7 @@ pub enum RelocTarget {
 }
 
 impl RelocKind {
-    pub const ALL: [RelocKind; 6] = [RelocKind::Pc32, RelocKind::Abs32, RelocKind::Abs64, RelocKind::Branch26, RelocKind::Page21, RelocKind::Low12];
+    pub const ALL: [RelocKind; 9] = [RelocKind::Pc32, RelocKind::Abs32, RelocKind::Abs64, RelocKind::Branch26, RelocKind::Page21, RelocKind::Low12, RelocKind::FarCall, RelocKind::FarPair, RelocKind::Jump21];
 
     #[must_use]
     pub fn apply(self, field: &mut [u8], place: u64, value: i64) -> bool {
@@ -136,6 +164,19 @@ impl RelocKind {
                 let scale = access_size_log2(old);
                 let low = value as u32 & 0xfff;
                 (old & 0xffc0_03ff | (low >> scale) << 10, low & ((1 << scale) - 1) == 0)
+            }
+            RelocKind::FarCall | RelocKind::FarPair => {
+                let low = (distance as i32) << 20 >> 20;
+                let second = u32::from_le_bytes(field[4..8].try_into().unwrap());
+                let stores = matches!(second & 0x7f, 0x23 | 0x27);
+                let placed = if stores { second & 0x01ff_f07f | (low as u32 & 31) << 7 | (low as u32 >> 5) << 25 } else { second & 0xf_ffff | (low as u32) << 20 };
+                field[4..8].copy_from_slice(&placed.to_le_bytes());
+                (old & 0xfff | (distance as u32).wrapping_sub(low as u32), i32::try_from(distance.wrapping_add(0x800)).is_ok())
+            }
+            RelocKind::Jump21 => {
+                let v = distance as u32;
+                let field = (v >> 12 & 255) << 12 | (v >> 11 & 1) << 20 | (v >> 1 & 1023) << 21 | (v >> 20 & 1) << 31;
+                (old & 0xfff | field, distance & 1 == 0 && (-(1 << 20)..1 << 20).contains(&distance))
             }
             RelocKind::Abs64 => unreachable!(),
         };
@@ -178,5 +219,17 @@ mod tests {
         assert_eq!(applied(Low12, 0x3dc0_0063, 0, 0x5120), Some(0x3dc0_4863));
         assert_eq!(applied(Low12, 0xfd40_0063, 0, 0x5128), Some(0xfd40_9463));
         assert_eq!(applied(Low12, 0xf940_0063, 0, 0x5124), None);
+        assert_eq!(applied(Jump21, 0x0000_00ef, 0x1000, 0x1802), Some(0x0030_00ef));
+        assert_eq!(applied(Jump21, 0x0000_006f, 0x1000, 0xffe), Some(0xffff_f06f));
+        assert_eq!(applied(Jump21, 0x0000_006f, 0, 1 << 20), None);
+        assert_eq!(applied(Jump21, 0x0000_006f, 1 << 20, 0), Some(0x8000_006f));
+        let pair = |second: u32, place: u64, value: i64| {
+            let mut field = [0x97u32.to_le_bytes(), second.to_le_bytes()].concat();
+            FarPair.apply(&mut field, place, value).then(|| [0, 4].map(|k| u32::from_le_bytes(field[k..k + 4].try_into().unwrap())))
+        };
+        assert_eq!(pair(0x0000_80e7, 0x1000, 0x2804), Some([0x2097, 0x8040_80e7]));
+        assert_eq!(pair(0x0000_b023, 0x2000, 0x1ff8), Some([0x97, 0xfe00_bc23]));
+        assert_eq!(pair(0x0000_80e7, 0, 0x7fff_f7ff), Some([0x7fff_f097, 0x7ff0_80e7]));
+        assert_eq!(pair(0x0000_80e7, 0, 0x7fff_f800), None);
     }
 }

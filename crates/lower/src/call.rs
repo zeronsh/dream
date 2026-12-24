@@ -5,7 +5,7 @@ use crate::fx::*;
 use crate::layout::*;
 use crate::scan::{ParamFace, Size};
 use crate::ssa::*;
-use dream_base::FxHashMap;
+use dream_base::{Diag, FxHashMap};
 use dream_ir::{Sig, Callee as Target, Inst, SigId, TrapCode, Value};
 use dream_sema::resolve;
 use dream_thir::*;
@@ -20,6 +20,7 @@ pub struct Operand {
 const MAX_DEPTH: usize = 24;
 const MAX_SPLICES: u32 = 3000;
 const NESTED_SPLICES: u32 = 12;
+const NESTED_SPLICES_IN_SMALL: u32 = 1;
 
 impl<'a, 'c: 'a> Fx<'a, 'c> {
     pub fn call(&mut self, e: ExprId, l: Lay, dst: Option<Addr>, on_fail: usize) -> Place {
@@ -183,7 +184,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             if l.zero() {
                 return Self::unit();
             }
-            if self.cx.bodies.contract(def).is_none() {
+            if !self.cx.bodies.is_there(def) {
                 self.unsupported(&format!("checking `{}` at run time", self.cx.p.path(def)));
                 return self.dead_place(l);
             }
@@ -483,6 +484,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.claim_results(def, args, &ops, r, l);
             r
         };
+        self.ask_results(def, args, &ops, r, l);
         if self.scopes.len() == depth {
             return r;
         }
@@ -493,7 +495,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
 
     fn should_splice(&self, def: DefId, args: Tys, ops: &[Operand]) -> bool {
         let sig = self.cx.p.sig(def);
-        if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || sig.newer || sig.scalar || self.splices > MAX_SPLICES {
+        if !self.cx.opts.inline || self.cx.bodies.contract(def).is_none() || sig.inline == InlineHint::Never || sig.cold || sig.newer && !self.abi.attrs.newer || sig.scalar || self.splices > MAX_SPLICES {
+            return false;
+        }
+        if !sig.only_with.is_empty() || self.cx.shared.companions.contains(def.0 as usize) {
             return false;
         }
         if self.cx.shared.laws.lawful(def) || self.cx.opts.ordered && self.is_of_the_system(def) {
@@ -523,8 +528,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             return false;
         }
         let in_registers = |o: &Operand| o.mode == Mode::Mut && matches!(o.place, Place::Vars(_) | Place::Packed(..));
-        let forced = sig.inline == InlineHint::Always && face.size <= if ops.iter().any(in_registers) { Size::Forced } else { Size::ForcedFromMemory };
-        forced || face.size == Size::Tiny && !face.loops && (self.small_depth == 0 || self.small_splices < NESTED_SPLICES)
+        let small = self.abi.attrs.small;
+        let forced = sig.inline == InlineHint::Always && face.size <= if ops.iter().any(in_registers) && !small { Size::Forced } else { Size::ForcedFromMemory };
+        let nested = if small { NESTED_SPLICES_IN_SMALL } else { NESTED_SPLICES };
+        forced || face.size == Size::Tiny && !face.loops && (self.small_depth == 0 || self.small_splices < nested)
     }
 
     fn is_of_the_system(&self, def: DefId) -> bool {
@@ -550,7 +557,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.open_frame(def, args, NO_ENV, 0, 0, Binds::of_part)
     }
     fn open_frame(&mut self, def: DefId, args: Tys, env: u32, ret: usize, fail: usize, binds: fn(usize) -> Binds) -> usize {
-        let body: &'a Body = self.cx.bodies.body(def).expect("function without a body");
+        let body: &'a Body = self.cx.bodies.body(def).unwrap_or_else(|| panic!("the function {} has no body", self.cx.p.path(def)));
         let info = self.cx.info(def);
         let site = match self.frames.get(self.fr) {
             Some(caller) if self.cx.p.is_std(def) => if caller.site.is_none() && !self.cx.p.is_std(caller.def) { self.b.span } else { caller.site },
@@ -559,7 +566,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let homes = (self.keeps_homes && !self.cx.p.is_std(def)).then(FxHashMap::default);
         let visit = self.visit(self.frames.len(), false);
         let states = self.cx.opts.tests && self.cx.p.fns.get(&def).is_some_and(|s| s.flavor == FnFlavor::Ghost);
-        self.frames.push(Frame { alive: FxHashMap::default(), visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && self.cx.facts_hold(def, args), states, yields: None });
+        let holds = self.cx.facts_hold(def, args);
+        if !holds && body.value.0.is_some() && body.has_fact(body.value.0, fact::NEEDS_LAWS) {
+            let name = self.cx.p.defs[def].name;
+            let of = self.cx.lawless(args).map_or(String::new(), |t| format!(", and `{}` breaks them", self.cx.p.ty_str(t)));
+            let d = Diag::error("E0710", self.cx.p.defs[def].span, format!("the `invariant` of what `{name}` makes is only proven for types whose order keeps its laws{of}"));
+            self.cx.warn_once(d.note("comparing must agree with itself: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large; give the type such an order, or test with `if` what the `invariant` asks for"));
+        }
+        self.frames.push(Frame { alive: FxHashMap::default(), visit, kept: self.frames.len() as u32, homes, site, def, body, info, args, binds: binds(body.locals.len()), mono: FxHashMap::default(), held: Default::default(), nameless: Default::default(), env, ret, fail, out: fail, proven: !states && holds, states, beyond: None, yields: None });
         self.frames.len() - 1
     }
 

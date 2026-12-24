@@ -44,7 +44,7 @@ pub fn keep_promises(module: &Module, target: Target, engine: Engine, code: &[Op
     }
 }
 
-pub fn validate(module: &Module, engine: Engine, cpu: &Cpu, code: &[Option<Code>]) -> Result<Report, String> {
+pub fn validate(module: &Module, target: Target, engine: Engine, cpu: &Cpu, code: &[Option<Code>]) -> Result<Report, String> {
     let report = Report::default();
     let cx = dream_codegen::Ctx { cpu, ..Default::default() };
     let expand = |f: &Function| dream_codegen::expand(f, &cx);
@@ -52,7 +52,7 @@ pub fn validate(module: &Module, engine: Engine, cpu: &Cpu, code: &[Option<Code>
         Engine::Optimizing => ("optimizing", Some(&expand)),
         _ => ("fast", Some(&dream_fast::expand)),
     };
-    let machine = Machine { m: module, code, helpers: &dream_fast::helpers(), expand };
+    let machine = Machine { m: module, code, helpers: &dream_fast::helpers(), expand, system: target.os };
     let failures: Vec<String> = par_map(module.bodies.len(), 1, |i| machine.check(&report, name, FuncId(i as u32)).err()).into_iter().flatten().collect();
     if failures.is_empty() { Ok(report) } else { Err(format!("{report}\nthe generated code is wrong\n{}", failures.join("\n"))) }
 }

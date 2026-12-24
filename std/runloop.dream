@@ -1,4 +1,5 @@
 @trusted
+@small
 
 use std.c.{Foreign, Function, Outside}
 use std.intrinsics.{addr_of, fn_addr, int_to_ptr, size_of}

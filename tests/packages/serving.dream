@@ -1,0 +1,586 @@
+use std.address.Address
+use std.fakenet.{FakeNet, Step, Weather}
+use http.{
+    Call, ClientSettings, Connection, HttpError, Reply, Request, Settings, Url, decode_text,
+    encode_text, fetch, serve
+}
+use http.httpwire.Limits
+use std.net.{Net, OsNet, Socket}
+use std.os.{FakeClock, File, IoError, OsFs}
+use std.rand.Random
+use std.sync.Atomic
+use std.task.{Cancelled, Task, TaskIo}
+use std.time.{Duration, Time, millis, seconds}
+
+fn answer(request: Request, mut reply: Reply, seen: Atomic<u64>)
+    needs Net, Io, Clock
+    fails IoError, HttpError
+{
+    provide Alloc = Arena {}
+    seen.add(1)
+    match request.path {
+        "/" => reply.text("Hello, World!")?
+        "/echo" => {
+            reply.header("X-Method", request.method)?
+            reply.send(request.header("Content-Type").or("none"), request.body)?
+        }
+        "/lines" => {
+            let count = request.param("count").and_then(|c| c.to_usize()) else {
+                fail HttpError.Refuse(400)
+            }
+            for i in 0..count { reply.write("line {i}\n".bytes())? }
+        }
+        "/flushed" => {
+            reply.header("X-A", "b")?
+            reply.write(b"one")?
+            reply.flush()?
+            reply.write(b"")?
+            reply.write(b"two")?
+        }
+        "/sized" => {
+            reply.length(5)?
+            reply.write(b"ab")?
+            reply.write(b"cde")?
+        }
+        "/short" => {
+            reply.length(5)?
+            reply.write(b"ab")?
+        }
+        "/late" => {
+            reply.header("A", "b")?
+            reply.status(201)?
+            expect try reply.header("Content-Length", "5") is Err(HttpError.BadHeader)
+            expect try reply.header("X", "a\r\nY: b") is Err(HttpError.BadHeader)
+            expect try reply.header("X Y", "a") is Err(HttpError.BadHeader)
+            reply.write(b"made")?
+        }
+        "/upload" => {
+            var block = [0u8; 1000]
+            var total = 0u64
+            loop {
+                let n = reply.read(mut block)?
+                if n == 0 { break }
+                total += n as u64
+            }
+            reply.text("{total}")?
+        }
+        "/ignored" => reply.text("not read")?
+        "/refuse" => fail HttpError.Refuse(403)
+        "/broken" => { reply.write(b"half")?; fail IoError.NotFound }
+        "/nothing" => reply.status(204)?
+        "/segments/a%20b/c" => {
+            for part in request.segments().unwrap() { reply.write("{part}|".bytes())? }
+        }
+        _ => reply.status(404)?
+    }
+}
+
+struct Silent {}
+
+impl Err for Silent {
+    fn print(self, text: str) {}
+}
+
+fn with_server(
+    settings: Settings,
+    body: once fn(Address, Atomic<u64>) fails IoError, HttpError, Cancelled
+)
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    provide Err = Silent {}
+    provide Clock = FakeClock { start: Time { seconds: 784111777, nanos: 0 } }
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    let seen: Atomic<u64> = Atomic.new(0)
+    let server: Task<(), _> = Io.spawn(
+        || serve(listener, settings, |request, mut reply| answer(request, mut reply, seen)?)?
+    )
+    let outcome = try body(at, seen)
+    Io.cancel(server)
+    try Io.wait(move server)
+    outcome?
+}
+
+fn talk(at: Address, text: str) -> String
+    needs Net, Io, Alloc
+    fails IoError
+{
+    let socket = Net.connect(at)?
+    defer Net.close(move socket)
+    let (_, got) = Io.both(
+        || {
+            try Net.write_all(socket, text.bytes())
+            try Net.finish(socket)
+        },
+        || {
+            var all: Vec<u8> = []
+            try Net.read_to_end(socket, mut all, 10000000)
+            String.from_utf8(move all).unwrap()
+        }
+    )
+    got.replace("Date: Sun, 06 Nov 1994 08:49:37 GMT\r\n", "")
+        .replace("Content-Type: text/plain; charset=utf-8\r\n", "T\r\n")
+        .replace("\r\n", "/")
+}
+
+const H: str = "HTTP/1.1\r\nHost: a\r\n"
+const HELLO: str = "HTTP/1.1 200 OK/T/Content-Length: 13//Hello, World!"
+
+fn exercise_answers()
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    with_server(Settings {}, |at, seen| {
+        expect talk(at, "GET / {H}\r\n")? == HELLO
+        expect talk(at, "GET / {H}\r\nGET / {H}\r\nGET / {H}\r\n")? == "{HELLO}{HELLO}{HELLO}"
+        expect talk(at, "HEAD / {H}\r\nGET /nothing {H}\r\nGET / HTTP/1.0\r\n\r\nGET / {H}\r\n")? ==
+            "HTTP/1.1 200 OK/T/Content-Length: 13//HTTP/1.1 204 No Content//HTTP/1.1 200 OK/T/Content-Length: 13/Connection: close//Hello, World!"
+        expect talk(
+            at,
+            "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET / {H}Connection: close\r\n\r\nGET / {H}\r\n"
+        )? ==
+            "HTTP/1.1 200 OK/T/Content-Length: 13/Connection: keep-alive//Hello, World!HTTP/1.1 200 OK/T/Content-Length: 13/Connection: close//Hello, World!"
+        expect talk(
+            at,
+            "POST /echo {H}Content-Length: 5\r\nContent-Type: x\r\n\r\nhelloGET / {H}\r\n"
+        )? == "HTTP/1.1 200 OK/X-Method: POST/Content-Type: x/Content-Length: 5//hello{HELLO}"
+        expect talk(
+            at,
+            "POST /echo {H}Transfer-Encoding: chunked\r\n\r\n2;a\r\nhe\r\n3\r\nllo\r\n0\r\nT: x\r\n\r\nGET / {H}\r\n"
+        )? == "HTTP/1.1 200 OK/X-Method: POST/Content-Type: none/Content-Length: 5//hello{HELLO}"
+        expect talk(at, "GET /lines?count=2 {H}\r\n")? ==
+            "HTTP/1.1 200 OK/Content-Length: 14//line 0\nline 1\n"
+        expect talk(at, "GET /flushed {H}\r\nGET /flushed HTTP/1.0\r\n\r\n")? ==
+            "HTTP/1.1 200 OK/X-A: b/Transfer-Encoding: chunked//000003/one/000003/two/0//HTTP/1.1 200 OK/X-A: b/Connection: close//onetwo"
+        expect talk(at, "HEAD /flushed {H}\r\nHEAD /lines?count=2 {H}\r\nHEAD /sized {H}\r\n")? ==
+            "HTTP/1.1 200 OK/X-A: b/Content-Length: 6//HTTP/1.1 200 OK/Content-Length: 14//HTTP/1.1 200 OK/Content-Length: 5//"
+        expect talk(at, "GET /sized {H}\r\nGET /late {H}\r\n")? ==
+            "HTTP/1.1 200 OK/Content-Length: 5//abcdeHTTP/1.1 201 Created/A: b/Content-Length: 4//made"
+        expect talk(at, "GET /short {H}\r\nGET / {H}\r\n")? ==
+            "HTTP/1.1 200 OK/Content-Length: 5//ab"
+        expect talk(
+            at,
+            "GET /refuse {H}\r\nGET /segments/a%20b/c {H}\r\nGET /lines?count=x {H}\r\n"
+        )? ==
+            "HTTP/1.1 403 Forbidden/T/Content-Length: 9//ForbiddenHTTP/1.1 200 OK/Content-Length: 15//segments|a b|c|HTTP/1.1 400 Bad Request/T/Content-Length: 11//Bad Request"
+        expect talk(
+            at,
+            "GET http://b/ HTTP/1.1\r\nHost: a\r\n\r\nGET http://b?x HTTP/1.1\r\nHost: a\r\n\r\n"
+        )? == "{HELLO}{HELLO}"
+        expect talk(at, "POST /echo {H}Expect: 100-continue\r\nContent-Length: 2\r\n\r\n")? ==
+            "HTTP/1.1 100 Continue//HTTP/1.1 400 Bad Request/T/Content-Length: 47/Connection: close//the connection ended in the middle of a message"
+        expect talk(at, "POST /echo {H}Expect: 100-continue\r\nContent-Length: 2\r\n\r\nok")?
+            .ends_with("//ok")
+        expect talk(at, "GET / HTTP/1.1\r\nHos")? == "" && talk(at, "")? == ""
+    })?
+}
+
+fn exercise_refusals()
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    with_server(Settings { limits: Limits { body: 10, head: 200 } }, |at, seen| {
+        let hidden: String = "GET / {H}\r\n"
+        let bad = [
+            (
+                "POST / {H}Content-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n{hidden}",
+                400
+            ),
+            ("POST / {H}Content-Length: 5\r\nContent-Length: 0\r\n\r\n{hidden}", 400),
+            ("POST / {H}Content-Length: 5,0\r\n\r\n{hidden}", 400),
+            ("POST / {H}Content-Length : 5\r\n\r\n{hidden}", 400),
+            ("POST / {H}Transfer-Encoding: xchunked\r\n\r\n{hidden}", 501),
+            ("POST / {H}Transfer-Encoding: chunked, identity\r\n\r\n{hidden}", 501),
+            ("POST / {H}Transfer-Encoding:\n chunked\r\n\r\n{hidden}", 400),
+            ("POST / {H}X: a\r\n Content-Length: 5\r\n\r\n{hidden}", 400),
+            ("POST / {H}X: a\nContent-Length: 5\r\n\r\n{hidden}", 400),
+            ("POST / {H}X: a\rTransfer-Encoding: chunked\r\n\r\n{hidden}", 400),
+            ("POST / {H}Transfer-Encoding: chunked\r\n\r\n0x1\r\na\r\n0\r\n\r\n{hidden}", 400),
+            ("POST / {H}Transfer-Encoding: chunked\r\n\r\n1\na\r\n0\r\n\r\n{hidden}", 400),
+            (
+                "POST / {H}Transfer-Encoding: chunked\r\n\r\nffffffffffffffff1\r\na\r\n0\r\n\r\n{hidden}",
+                400
+            ),
+            ("POST / {H}Transfer-Encoding: chunked\r\n\r\n1;\na\r\na\r\n0\r\n\r\n{hidden}", 400),
+            ("POST / {H}Content-Length: 11\r\n\r\n0123456789a{hidden}", 413),
+            ("POST / {H}Content-Length: 999999999999999999\r\n\r\n{hidden}", 413),
+            (
+                "POST / {H}Transfer-Encoding: chunked\r\n\r\nb\r\n0123456789a\r\n0\r\n\r\n{hidden}",
+                413
+            ),
+            ("GET / {H}X: {"y".repeat(200)}\r\n\r\n{hidden}", 431),
+            ("CONNECT a:1 {H}\r\n{hidden}", 501),
+            ("GET / HTTP/3.0\r\n\r\n{hidden}", 505),
+            ("\x16\x03\x01\x02\x00\x01\x00\x01\r\n", 400),
+        ]
+        for (text, status) in bad {
+            let before = seen.load()
+            let got = talk(at, text)?
+            if !got.starts_with("HTTP/1.1 {status} ") { panic("{got} for {text:?}") }
+            expect got.contains("Connection: close") && got.count("Content-Length") == 1
+            expect seen.load() == before
+        }
+        expect talk(at, "POST /echo {H}Content-Length: 10\r\n\r\n0123456789")?
+            .ends_with("//0123456789")
+    })?
+}
+
+fn exercise_times()
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    with_server(
+        Settings { idle: seconds(20), head_time: seconds(5), body_time: seconds(7) },
+        |at, seen| {
+            let cases = [
+                ("", 20i64, 0i64),
+                ("GET / {H}\r\n", 20, 200),
+                ("GET / HT", 5, 408),
+                ("POST /echo {H}Content-Length: 3\r\n\r\na", 7, 408),
+                ("POST /echo {H}Transfer-Encoding: chunked\r\n\r\n1\r\n", 7, 408)
+            ]
+            for (text, wait, status) in cases {
+                let start = Io.now()
+                let socket = Net.connect(at)?
+                defer Net.close(move socket)
+                Net.write_all(socket, text.bytes())?
+                var all: Vec<u8> = []
+                Net.read_to_end(socket, mut all, 1000)?
+                expect Io.now().since(start).as_secs() == wait
+                if status == 0 {
+                    expect all.len == 0
+                } else {
+                    expect all.starts_with("HTTP/1.1 {status}".bytes())
+                }
+            }
+            let start = Io.now()
+            let socket = Net.connect(at)?
+            defer Net.close(move socket)
+            let dripped = Io.within(seconds(60), || {
+                for b in "GET / {H}X: 0123456789012345678901234567890\r\n\r\n".bytes() {
+                    if try Net.write_all(socket, [b]) is Err(_) { break }
+                    Io.sleep(millis(200))?
+                }
+            })?
+            expect Io.now().since(start) < seconds(7)
+        }
+    )?
+}
+
+fn some_bytes(mut random: Random, most: u64) -> Vec<u8>
+    needs Alloc
+{
+    var bytes: Vec<u8> = []
+    for _ in 0..random.next() % most { bytes.push(b'a' + (random.next() % 26) as u8) }
+    bytes
+}
+
+fn exercise_client(rounds: usize, seed: u64)
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    with_server(Settings { limits: Limits { body: 200000 }, buffer: 1024 }, |at, seen| {
+        Io.each((0..8u64).iter(), 8, |k| {
+            var random = Random.new(seed + k)
+            var c = Connection.open("127.0.0.1", at.port)?
+            defer c.close()
+            for i in 0..rounds {
+                let bytes = some_bytes(mut random, [10, 3000, 100000][i % 3])
+                let r = c.exchange(Call {
+                    method: "POST",
+                    target: "/echo?{i}",
+                    headers: [("Content-Type", "t{i}")],
+                    body: bytes
+                })?
+                expect r.status == 200 &&
+                    r.body == bytes &&
+                    r.header("content-type") == Some("t{i}")
+                let n = (random.next() % 900) as usize
+                let lines = c.exchange(Call { target: "/lines?count={n}" })?
+                expect lines.text()?.lines().count() == n &&
+                    (n < 120 || lines.header("transfer-encoding").is_some())
+                expect c.exchange(Call { method: "HEAD", target: "/lines?count={n}" })?.body.len ==
+                    0
+                expect c.exchange(Call { target: "/none" })?.status == 404
+                expect c.can_be_used()
+            }
+        })?
+        expect fetch("http://127.0.0.1:{at.port}/flushed")?.body == b"onetwo"
+        expect fetch("http://localhost:{at.port}")?.body == b"Hello, World!"
+        expect fetch("http://localhost:{at.port}?name=x")?.body == b"Hello, World!"
+        expect try fetch("https://localhost:{at.port}/") is Err(IoError.NotSupported)
+    })?
+}
+
+fn against(
+    reply: str,
+    call: Call = Call {},
+    settings: ClientSettings = ClientSettings {}
+) -> Result<String, HttpError>
+    needs Net, Io, Alloc
+    fails IoError, Cancelled
+{
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    let (_, got) = Io.both(
+        || {
+            let socket = Net.accept(listener)?
+            defer Net.close(move socket)
+            var block = [0u8; 1000]
+            Net.read(socket, mut block)?
+            try Net.write_all(socket, reply.bytes())
+            try Net.finish(socket)
+            loop {
+                let n = Net.read(socket, mut block) else { 0 }
+                if n == 0 { break }
+            }
+        },
+        || {
+            var c = Connection.open("127.0.0.1", at.port, settings) catch {
+                e @ IoError => fail e,
+                _ => fail IoError.NotFound
+            }
+            defer c.close()
+            match try c.exchange(call) {
+                Ok(r) => Ok("{r.status} {r.text() else { "?" }} {c.can_be_used()}".to_string())
+                Err(e @ HttpError) => Err(e)
+                Err(e @ IoError) => fail e
+            }
+        }
+    )?
+    got
+}
+
+fn exercise_other_servers()
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    expect against("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")? is Ok("200 ok true")
+    expect against("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok+")? is Ok("200 ok false")
+    expect against("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")? is Ok("200 ok false")
+    expect against("HTTP/1.1 200 OK\r\n\r\nuntil the end")? is Ok("200 until the end false")
+    expect against("HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok")? is Ok("200 ok false")
+    expect against("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 X\r\nA: b\r\n\r\nHTTP/1.1 201 X\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\n\r\n")? is Ok("201 a true")
+    expect against("HTTP/1.1 204 X\r\n\r\n")? is Ok("204  true") &&
+        against("HTTP/1.1 304 X\r\nContent-Length: 9\r\n\r\n")? is Ok("304  true")
+    expect against("HTTP/1.1 200 X\r\nContent-Length: 9\r\n\r\n", Call {
+        method: "HEAD"
+    })? is Ok("200  true")
+    expect against("HTTP/1.1 200 X\r\nContent-Length: 9\r\n\r\nshort")? is Err(Ended)
+    expect against("HTTP/1.1 200 X\r\nContent-Len")? is Err(Ended) && against("")? is Err(Ended)
+    expect against("HTTP/1.1 200 X\r\nContent-Length: 9\r\nTransfer-Encoding: chunked\r\n\r\n")? is Err(Malformed)
+    expect against("HTTP/1.1 200 X\r\nTransfer-Encoding: chunked\r\n\r\nz\r\n")? is Err(Malformed)
+    expect against("<html>\r\n")? is Err(Malformed)
+    let small = ClientSettings { limits: Limits { body: 5, head: 4096 }, time: seconds(3) }
+    expect against("HTTP/1.1 200 X\r\n\r\n123456", Call {}, small)? is Err(TooLarge)
+    expect against(
+        "HTTP/1.1 200 X\r\nA: {"x".repeat(5000)}\r\n\r\n",
+        Call {},
+        small
+    )? is Err(HeadTooLarge | Malformed)
+    for bad in [
+        Call { target: "/a b" },
+        Call { target: "x" },
+        Call { method: "G T" },
+        Call { target: "/\r\nX: y" }
+    ] { expect against("", bad)? is Err(BadAddress) }
+    for bad in [
+        ("X", "a\r\nY: z"),
+        ("X:", "a"),
+        ("Host", "b"),
+        ("content-length", "5"),
+        ("X", "\u{0}")
+    ] { expect against("", Call { headers: [bad] })? is Err(BadHeader) }
+}
+
+fn exercise_all()
+    needs Net, Io, Alloc
+    fails IoError, HttpError, Cancelled
+{
+    exercise_answers()?
+    exercise_refusals()?
+    exercise_client(6, 1)?
+    exercise_other_servers()?
+}
+
+test "addresses and escapes" {
+    expect Url.parse("http://a.b:81/x?y")? == Url { host: "a.b", port: 81, target: "/x?y" }
+    expect Url.parse("http://[::1]")? == Url { host: "::1", port: 80, target: "/" } &&
+        Url.parse("http://[::1]:8/")?.port == 8
+    expect Url.parse("https://a.b/x")? == Url { host: "a.b", port: 443, target: "/x", secure: true }
+    for bad in [
+        "", "a", "https:/a", "http://", "http:///x", "http://a:b", "http://a:", "http://a:0/",
+        "http://u@a/", "http://a/#x", "http://a/ b", "http://a:1:2/", "http://a\r\nb/",
+        "http://a:99999/", "http://[", "http://[]", "http://[::1", "http://[::1]x", "http://a]",
+        "http://a[", "http://[a.b]:80/", "http://[1.2.3.4]/"
+    ] { expect try Url.parse(bad) is Err(BadAddress) }
+    expect decode_text("a%20b+c%C3%BC", true) == Some("a b cü".to_string()) &&
+        decode_text("+", false) == Some("+".to_string())
+    expect decode_text("%", true) is None &&
+        decode_text("%2", true) is None &&
+        decode_text("%zz", true) is None &&
+        decode_text("%ff", true) is None
+    expect encode_text("a b/ü~") == "a%20b%2F%C3%BC~" &&
+        decode_text(encode_text("x&y=ü %"), true) == Some("x&y=ü %".to_string())
+}
+
+test "over the network of the system" {
+    provide Io = TaskIo.new()
+    provide Net = OsNet {}
+    exercise_all()?
+}
+
+test "over epoll" {
+    provide Io = TaskIo.on_epoll()
+    provide Net = OsNet {}
+    exercise_all()?
+}
+
+test "over a network that is made up" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    exercise_all()?
+    exercise_times()?
+    expect net.open_sockets() == 0
+}
+
+test "over a slow network that cuts everything into pieces" {
+    for seed in 0..12u64 {
+        provide Io = TaskIo.with_fake_time()
+        let net = FakeNet.new(Weather {
+            delay: Duration { nanos: 200_000 },
+            jitter: Duration { nanos: 200_000 },
+            random_sizes: true,
+            largest_read: 1 + (seed as usize) * 100,
+            largest_write: 1 + (seed as usize % 5) * 300,
+            room: 4000,
+            seed
+        })
+        provide Net = net.handler()
+        exercise_answers()?
+        exercise_refusals()?
+        if seed > 3 { exercise_client(2, seed)? }
+        expect net.open_sockets() == 0
+    }
+}
+
+test "a body that is read as it comes" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new(Weather { random_sizes: true })
+    provide Net = net.handler()
+    with_server(Settings { streams: true }, |at, seen| {
+        var c = Connection.open("127.0.0.1", at.port)?
+        defer c.close()
+        for size in [0usize, 1, 999, 1000, 1001, 5000, 200000] {
+            expect c.exchange(Call {
+                method: "POST",
+                target: "/upload",
+                body: b"x".repeat(size)
+            })?.body == "{size}".bytes()
+        }
+        expect talk(
+            at,
+            "POST /upload {H}Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\nGET / {H}\r\n"
+        )? == "HTTP/1.1 200 OK/T/Content-Length: 1//3{HELLO}"
+        expect talk(
+            at,
+            "POST /ignored {H}Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\nGET / {H}\r\n"
+        )? == "HTTP/1.1 200 OK/T/Content-Length: 8//not read"
+        expect talk(at, "POST /ignored {H}Expect: 100-continue\r\nContent-Length: 3\r\n\r\n")? ==
+            "HTTP/1.1 200 OK/T/Content-Length: 8//not read"
+        expect talk(at, "POST /upload {H}Transfer-Encoding: chunked\r\n\r\n3\r\nabcd")?
+            .starts_with("HTTP/1.1 400 ")
+    })?
+}
+
+test "failures of the network end one connection, not the server" {
+    for round in 0..300u32 {
+        provide Io = TaskIo.with_fake_time()
+        let net = FakeNet.new(Weather { random_sizes: true, seed: round as u64 })
+        provide Net = net.handler()
+        with_server(Settings {}, |at, seen| {
+            let step = [Step.Reading, Step.Writing, Step.Connecting][(round % 3) as usize]
+            net.fail_at(
+                step,
+                round / 3,
+                [IoError.ConnectionReset, IoError.BrokenPipe, IoError.TimedOut][(round /
+                    3 %
+                    3) as usize]
+            )
+            Io.each((0..6usize).iter(), 6, |i| {
+                try fetch("http://127.0.0.1:{at.port}/lines?count={i * 100}")
+            })?
+            net.stop_failing()
+            expect talk(at, "GET / {H}\r\n")? == HELLO
+        })?
+        expect net.open_sockets() == 0
+    }
+}
+
+test "a server without room for one more connection waits until there is room" {
+    for error in [IoError.TooManyOpen, IoError.ConnectionReset, IoError.Unreachable] {
+        provide Io = TaskIo.with_fake_time()
+        let net = FakeNet.new()
+        provide Net = net.handler()
+        with_server(Settings {}, |at, seen| {
+            net.fail_at(Step.Accepting, 0, error)
+            var said = String.new()
+            Io.both(
+                || {
+                    Io.sleep(seconds(1))?
+                    net.stop_failing()
+                },
+                || said = talk(at, "GET / {H}\r\n")?
+            )?
+            expect said == HELLO
+        })?
+    }
+}
+
+fn exercise_files(file: File)
+    needs Net, Io, Alloc, Fs
+    fails IoError, HttpError, Cancelled
+{
+    provide Err = Silent {}
+    provide Clock = FakeClock { start: Time { seconds: 784111777, nanos: 0 } }
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    let server: Task<(), _> = Io.spawn(
+        || serve(listener, Settings {}, |request, mut reply| {
+            let len = if request.path == "/more" { 200001u64 } else { 199900 }
+            reply.file("a/b", file, 200000 -| len, len)?
+        })?
+    )
+    let said = try talk(at, "GET / {H}\r\nHEAD / {H}\r\nGET / {H}\r\n")
+    let cut = try talk(at, "GET /more {H}\r\nGET / {H}\r\n")
+    Io.cancel(server)
+    try Io.wait(move server)
+    let (said, cut) = (said?, cut?)
+    var body = String.new()
+    for i in 100..200000usize { body.push((b'a' + (i % 26) as u8) as char) }
+    let head = "HTTP/1.1 200 OK/Content-Type: a/b/Content-Length: 199900//"
+    expect said == "{head}{body}{head}{head}{body}"
+    expect cut.len == "HTTP/1.1 200 OK/Content-Type: a/b/Content-Length: 200001//".len + 200000
+}
+
+test "a file as the body of an answer" {
+    provide Io = TaskIo.new()
+    provide Fs = OsFs {}
+    let file = Fs.create_temporary_file()?
+    defer Fs.close(move file)
+    var bytes: Vec<u8> = []
+    for i in 0..200000usize { bytes.push(b'a' + (i % 26) as u8) }
+    Fs.write_all(file, bytes)?
+    {
+        provide Net = OsNet {}
+        exercise_files(file)?
+    }
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    exercise_files(file)?
+}

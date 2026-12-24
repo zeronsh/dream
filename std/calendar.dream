@@ -1,4 +1,6 @@
+use std.android
 use std.fmt.{Debug, Fmt}
+use std.intrinsics.on_android
 use std.option.Option
 use std.os.{Env, Fs}
 use std.string.String
@@ -16,6 +18,11 @@ const MONTHS: [str; 12] = [
 ]
 
 const DAY: i64 = 86400
+
+const ZONES_OF_ANDROID: [str; 2] = [
+    "/apex/com.android.tzdata/etc/tz/tzdata",
+    "/system/usr/share/zoneinfo/tzdata"
+]
 
 @derive(Eq, Debug)
 pub struct Moment {
@@ -149,6 +156,9 @@ impl Zone {
         needs Alloc, Env, Fs
     {
         let name = Env.get("TZ") else {
+            if on_android() {
+                return Zone.named(android.property("persist.sys.timezone")) else { Zone.utc() }
+            }
             return Zone.kept_in("/etc/localtime") else { Zone.utc() }
         }
         let name = name.strip_prefix(':').or(name)
@@ -159,7 +169,42 @@ impl Zone {
     {
         if name.len == 0 { return Some(Zone.utc()) }
         if name.starts_with('/') { return Zone.kept_in(name) }
+        if on_android() {
+            let zone = Zone.kept_among(ZONES_OF_ANDROID[0], name)
+            return if zone is None { Zone.kept_among(ZONES_OF_ANDROID[1], name) } else { zone }
+        }
         Zone.kept_in("/usr/share/zoneinfo/{name}")
+    }
+    fn kept_among(all: str, name: str) -> Option<Zone>
+        needs Alloc, Fs
+    {
+        const ENTRY: usize = 52
+        const NAME: usize = 40
+        let Ok(file) = try Fs.open(all) else { return None }
+        defer Fs.close(move file)
+        var head = [0u8; 24]
+        let n = try Fs.read_from(file, 0, mut head) else { return None }
+        if n < 24 || !head.starts_with(b"tzdata") { return None }
+        let (index, data) = (head.read_be<u32>(12) as usize, head.read_be<u32>(16) as usize)
+        if data < index || data - index > 1 << 20 { return None }
+        var entries: Vec<u8> = [0; data - index]
+        let n = try Fs.read_from(file, index as u64, mut entries) else { return None }
+        var at = 0usize
+        while at + ENTRY <= n {
+            let one = entries[at..at + ENTRY]
+            at += ENTRY
+            let own = one[..NAME]
+            if own[..own.find(0).or(NAME)] != name.bytes() { continue }
+            let (start, len) = (
+                one.read_be<u32>(NAME) as usize,
+                one.read_be<u32>(NAME + 4) as usize
+            )
+            if len > 1 << 20 { return None }
+            var bytes: Vec<u8> = [0; len]
+            let n = try Fs.read_from(file, (data + start) as u64, mut bytes) else { return None }
+            return Zone.read(bytes[..n])
+        }
+        None
     }
     fn kept_in(path: str) -> Option<Zone>
         needs Alloc, Fs

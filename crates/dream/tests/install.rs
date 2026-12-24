@@ -1,4 +1,4 @@
-#![cfg(unix)]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -31,6 +31,22 @@ fn install(home: &Path, release: &Path) -> Output {
     Command::new("sh").arg(script).env_clear().env("HOME", home).env("SHELL", "/bin/zsh").env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").env("DREAM_FROM", from).output().unwrap()
 }
 
+fn a_stranger_needs_nothing_else(home: &Path, program: &Path) {
+    let folder = home.join("work");
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    let dream = |args: &[&str]| {
+        let out = did(Command::new(program).args(args).current_dir(&folder).env_clear().env("HOME", home).env("PATH", home.join("no tools")));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let mut names: Vec<String> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages")).unwrap().map(|p| p.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names.iter().for_each(|n| drop(dream(&["add", n])));
+    let uses: String = names.iter().map(|n| format!("use {n}\n")).collect();
+    let main = "\nfn main()\n    needs Out, Alloc\n{\n    let date = regex! { (\\d+)-(\\d+) }\n    let port = match try http.Url.parse(\"http://a.example:81/b\") {\n        Ok(at) => at.port\n        Err(_) => 0\n    }\n    Out.println(\"{date.is_match(\"2026-12\")} {port}\")\n}\n";
+    std::fs::write(folder.join("src/main.dream"), format!("{uses}use regex.regex\n{main}")).unwrap();
+    assert_eq!(dream(&["run"]), "true 81\n");
+}
+
 #[test]
 fn a_release_is_installed_once_and_a_damaged_one_never() {
     let at = std::env::temp_dir().join(format!("dream-install-{}", std::process::id()));
@@ -45,6 +61,8 @@ fn a_release_is_installed_once_and_a_damaged_one_never() {
     let program = home.join(".dream/bin/dream");
     assert!(did(Command::new(&program).arg("--version")).stdout.starts_with(b"dream "));
     assert_eq!(std::fs::read_to_string(home.join(".zshrc")).unwrap().matches(".dream/bin").count(), 1);
+
+    a_stranger_needs_nothing_else(&home, &program);
 
     for name in MACHINES.map(|m| format!("dream-{m}.tar.gz")) {
         std::fs::write(release.join(name), "something else").unwrap();

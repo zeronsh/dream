@@ -1,0 +1,536 @@
+use http.httpwire.{Body, Framing, Head, Kind, Limits, Refused, same_word, text_of}
+use std.rand.Random
+
+fn verdict(bytes: [u8], kind: Kind = Kind.Request, limits: Limits = Limits {}) -> String
+    needs Alloc
+{
+    var head = Head {}
+    head.begin(kind)
+    match try head.read(bytes, limits) {
+        Err(e) => "{e.status}"
+        Ok(false) => "more".to_string()
+        Ok(true) => describe(head, bytes)
+    }
+}
+
+fn describe(head: Head, bytes: [u8]) -> String
+    needs Alloc
+{
+    var out = String.new()
+    if head.kind is Kind.Request {
+        out.push_str("{text_of(bytes, head.method, head.method_end)} {text_of(bytes, head.path, head.path_end)} {text_of(bytes, head.host, head.host_end)} 1.{head.minor}")
+    } else {
+        out.push_str("{head.status} 1.{head.minor}")
+    }
+    for f in head.fields {
+        out.push_str("|{text_of(bytes, f.name, f.name_end)}={text_of(bytes, f.value, f.value_end)}")
+    }
+    if head.length is Some(n) { out.push_str(" length {n}") }
+    if head.chunked { out.push_str(" chunked") }
+    out.push_str(if head.stays_open() { " open" } else { " close" })
+    out.push_str(" {head.at}")
+    out
+}
+
+const PLAIN: str = "GET / HTTP/1.1\r\nHost: a\r\n"
+
+fn with(line: str) -> String
+    needs Alloc
+{
+    let text: String = "{PLAIN}{line}\r\n\r\n"
+    verdict(text.bytes())
+}
+
+test "requests that are understood" {
+    expect verdict(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n") == "GET / a 1.1|Host=a open 27"
+    expect verdict(b"\r\nGET /x?y=1 HTTP/1.0\r\n\r\nrest") == "GET /x?y=1  1.0 close 25"
+    expect verdict(b"GET / HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n") ==
+        "GET /  1.0|Connection=Keep-Alive open 42"
+    expect verdict(b"GET http://b:80/p HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        "GET /p b:80 1.1|Host=a open 39"
+    expect verdict(b"OPTIONS * HTTP/1.1\r\nhOsT:\r\n\r\n") == "OPTIONS *  1.1|hOsT= open 29"
+    expect with("Content-Length:  12 \t") ==
+        "GET / a 1.1|Host=a|Content-Length=12 length 12 open 50"
+    expect with("Transfer-Encoding: Chunked") ==
+        "GET / a 1.1|Host=a|Transfer-Encoding=Chunked chunked open 55"
+    expect with("Connection: x, close") == "GET / a 1.1|Host=a|Connection=x, close close 49"
+    expect with("X: gr\u{fc}n\ta") == "GET / a 1.1|Host=a|X=gr\u{fc}n\ta open 39"
+    expect verdict(b"GET / HTTP/1.1\r\nHost: a\r\n") == "more" &&
+        verdict(b"") == "more" &&
+        verdict(b"\r") == "more"
+}
+
+test "requests that are refused" {
+    for bad in [
+        "GET / HTTP/1.1\nHost: a\n\n",
+        "GET / HTTP/1.1\r\nHost: a\n\r\n",
+        "\r\n\r\nGET / HTTP/1.1\r\n",
+        "GET  / HTTP/1.1\r\n",
+        "GET /\r\n",
+        "GET / HTTP/1.1 \r\n",
+        " GET / HTTP/1.1\r\n",
+        "G\u{e4}T / HTTP/1.1\r\n",
+        "GET /a b HTTP/1.1\r\n",
+        "GET /# HTTP/1.1\r\n",
+        "GET x HTTP/1.1\r\n",
+        "GET * HTTP/1.1\r\n",
+        "GET http:///x HTTP/1.1\r\n",
+        "GET http://u@h/x HTTP/1.1\r\n",
+        "GET / http/1.1\r\n",
+        "GET / HTTP/1.1x\r\n",
+        "GET / HTTP/1.1\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: a\r\nHost: a\r\n",
+        "GET / HTTP/1.1\r\nHost: a/b\r\n",
+        "GET / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n",
+        "GET /\t HTTP/1.1\r\n",
+        "GET\t/ HTTP/1.1\r\n",
+        "GET /\u{0} HTTP/1.1\r\n"
+    ] {
+        expect verdict(bad.bytes()) == "400"
+    }
+    for bad in [
+        " folded",
+        "\tfolded",
+        "Name : x",
+        ": x",
+        "no colon",
+        "N\u{e4}me: x",
+        "X: a\rb",
+        "X: a\u{0}b",
+        "X: a\u{7f}",
+        "Content-Length: +5",
+        "Content-Length: -5",
+        "Content-Length: 0x5",
+        "Content-Length: 5, 5",
+        "Content-Length:",
+        "Content-Length: 5 5",
+        "Content-Length: 9999999999999999999",
+        "Content-Length: 5\r\nContent-Length: 5",
+        "Content-Length: 5\r\ncontent-length: 6",
+        "Content-Length: 5\r\nTransfer-Encoding: chunked",
+        "Transfer-Encoding: chunked\r\nContent-Length: 5",
+        "Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked",
+        "X\r: a",
+        "(x): a"
+    ] {
+        expect with(bad) == "400"
+    }
+    for bad in [
+        "Transfer-Encoding: gzip, chunked",
+        "Transfer-Encoding: chunked, identity",
+        "Transfer-Encoding: identity",
+        "Transfer-Encoding: x",
+        "Transfer-Encoding:",
+        "Transfer-Encoding: \"chunked\"",
+        "Transfer-Encoding: chunked;q=1"
+    ] {
+        expect with(bad) == "501"
+    }
+    expect verdict(b"X: \xff\r\n") == "400"
+    expect with("Expect: more") == "417" &&
+        verdict(b"GET / HTTP/2.0\r\n") == "505" &&
+        verdict(b"CONNECT a:1 HTTP/1.1\r\n") == "501"
+}
+
+test "limits" {
+    let small = Limits { head: 64, fields: 2, target: 10 }
+    expect verdict(b"GET /23456789 HTTP/1.1\r\nHost: a\r\nX: y\r\n\r\n", Kind.Request, small) ==
+        "GET /23456789 a 1.1|Host=a|X=y open 41"
+    expect verdict(b"GET /2345678901 HTTP/1.1\r\n", Kind.Request, small) == "414"
+    expect verdict(b"GET /".concat(b"a".repeat(200)), Kind.Request, small) == "414"
+    expect verdict(b"GET / HTTP/1.1\r\nHost: a\r\nX: y\r\nX: y\r\n", Kind.Request, small) == "431"
+    expect verdict(
+        b"GET / HTTP/1.1\r\nHost: a\r\nX: ".concat(b"a".repeat(200)),
+        Kind.Request,
+        small
+    ) == "431"
+    expect verdict(
+        b"GET / HTTP/1.1\r\nHost: a\r\nX: ".concat(b"a".repeat(200)).concat(b"\r\n"),
+        Kind.Request,
+        small
+    ) == "431"
+}
+
+test "responses" {
+    expect verdict(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n", Kind.Response) ==
+        "200 1.1|Content-Length=3 length 3 open 38"
+    expect verdict(b"HTTP/1.0 404\r\n\r\n", Kind.Response) == "404 1.0 close 16"
+    for bad in [
+        "HTTP/1.1 20 OK\r\n",
+        "HTTP/1.1  200 OK\r\n",
+        "HTTP/1.1 2000\r\n",
+        "HTTP/1.1 099 x\r\n",
+        "HTTP/1.1 200 a\u{1}\r\n",
+        "ICY 200 OK\r\n"
+    ] {
+        expect verdict(bad.bytes(), Kind.Response) == "502" ||
+            verdict(bad.bytes(), Kind.Response) == "400"
+    }
+}
+
+fn decode(start: Body, bytes: [u8], cuts: fn() -> usize, room: fn() -> usize) -> (String, usize)
+    needs Alloc
+{
+    var body = start
+    var out: Vec<u8> = []
+    var at = 0usize
+    while at < bytes.len && !body.ended() {
+        let end = min(bytes.len, at + cuts())
+        var into = [0u8; 64]
+        let given = body.read(bytes[at..end], mut into[..min(room(), 64)]) catch {
+            e => return ("{e.status}", 0)
+        }
+        at += given.0
+        out.extend(into[..given.1])
+    }
+    let mark = if body.ended() { "." } else { "+" }
+    ("{String.from_utf8(move out).unwrap()}{mark}", at)
+}
+
+fn whole(bytes: [u8]) -> String
+    needs Alloc
+{
+    let (text, n) = decode(Body.chunked(), bytes, || 1000, || 64)
+    "{text}{n}"
+}
+
+test "bodies in chunks" {
+    expect whole(b"3\r\nabc\r\n0\r\n\r\nGET") == "abc.13"
+    expect whole(b"0a;x=\"y\"\r\n0123456789\r\n1 ;q\r\n") == "4000"
+    expect whole(b"0A;x=\"y\" z\r\n0123456789\r\n01\r\nz\r\n000\r\nA: b\r\nC:\r\n\r\n!") ==
+        "0123456789z.48"
+    for bad in [
+        "\r\n",
+        " 3\r\nabc\r\n",
+        "3 \r\nabc\r\n",
+        "0x3\r\nabc\r\n",
+        "-1\r\n",
+        "+3\r\n",
+        "3\nabc\r\n",
+        "3\r\nabcd\r\n",
+        "3\r\nabc\n0\r\n\r\n",
+        "3\r\nabc\r\r",
+        "g\r\n",
+        "3;a\nb\r\nabc\r\n",
+        "3;\u{0}\r\n",
+        "3\rabc",
+        "0\r\n x: y\r\n\r\n",
+        "0\r\nx\r\n\r\n",
+        "0\r\nx: y\n\r\n",
+        "0\r\n\r!",
+        "1000000000000000\r\n",
+        "0\r\n: a\r\n\r\n",
+        "0\r\nx: a\rb\r\n\r\n"
+    ] {
+        expect whole(bad.bytes()) == "4000"
+    }
+    expect whole(b"3\r\nab") == "ab+5"
+    let long = b"1;".concat(b"x".repeat(9000)).concat(b"\r\na\r\n0\r\n\r\n")
+    expect whole(long) == "4310"
+}
+
+fn is_token_byte(b: u8) -> bool {
+    b >= b'0' && b <= b'9' ||
+        b >= b'a' && b <= b'z' ||
+        b >= b'A' && b <= b'Z' ||
+        "!#$%&'*+-.^_`|~".bytes().contains(b)
+}
+
+fn trim_blank(text: [u8]) -> [u8] {
+    match text {
+        [b' ' | b'\t', ..rest] => trim_blank(rest)
+        [..rest, b' ' | b'\t'] => trim_blank(rest)
+        _ => text
+    }
+}
+
+fn naive(bytes: [u8]) -> String
+    needs Alloc
+{
+    var end: Option<usize> = None
+    for i in 0..bytes.len {
+        if bytes[i..].starts_with(b"\r\n\r\n") { end = Some(i); break }
+    }
+    let end = end else { return "none".to_string() }
+    let text = str.from_utf8(bytes[..end]) else { return "bad".to_string() }
+    var lines = text.split("\r\n")
+    let words: Vec<str> = lines.next().unwrap().split(' ').collect()
+    if words.len != 3 || !words[2].starts_with("HTTP/1.") || !["0", "1"].contains(words[2][7..]) {
+        return "bad".to_string()
+    }
+    if words[0].len == 0 || !words[0].bytes().iter().all(|b| is_token_byte(b)) {
+        return "bad".to_string()
+    }
+    if words[0] == "CONNECT" ||
+        !words[1].starts_with("/") ||
+        words[1].bytes().iter().any(|b| b <= 32 || b >= 127 || b == b'#')
+    {
+        return "bad".to_string()
+    }
+    let modern = words[2] == "HTTP/1.1"
+    var lengths: Vec<str> = []
+    var codings: Vec<str> = []
+    var hosts = 0usize
+    var count = 0usize
+    for line in lines {
+        count += 1
+        let (name, rest) = line.split_once(':') else { return "bad".to_string() }
+        let value = trim_blank(rest.bytes())
+        if name.len == 0 || !name.bytes().iter().all(|b| is_token_byte(b)) {
+            return "bad".to_string()
+        }
+        if value.iter().any(|b| b < 32 && b != 9 || b == 127) { return "bad".to_string() }
+        let shown = str.from_utf8(value).unwrap()
+        match name.to_lower().as_str() {
+            "content-length" => lengths.push(shown)
+            "transfer-encoding" => codings.push(shown)
+            "host" => {
+                hosts += 1
+                if value
+                    .iter()
+                    .any(|b| b <= 32 || b >= 127 || "\"#/<>?@\\^`\{|\}".bytes().contains(b))
+                {
+                    return "bad".to_string()
+                }
+            }
+            "expect" => if shown.to_lower() != "100-continue" { return "bad".to_string() }
+            _ => {}
+        }
+    }
+    if lengths.len + codings.len > 1 || hosts > 1 || modern && hosts == 0 {
+        return "bad".to_string()
+    }
+    for c in codings { if c.to_lower() != "chunked" || !modern { return "bad".to_string() } }
+    for n in lengths {
+        if n.len == 0 || n.len > 18 || !n.bytes().iter().all(|b| b >= b'0' && b <= b'9') {
+            return "bad".to_string()
+        }
+    }
+    let framing = if codings.len == 1 {
+        "chunked"
+    } else if lengths.len == 1 {
+        lengths[0]
+    } else {
+        "none"
+    }
+    "{words[0]} {words[1]} {count} {framing} {end + 4}"
+}
+
+fn ours(bytes: [u8]) -> String
+    needs Alloc
+{
+    var head = Head {}
+    head.begin(Kind.Request)
+    match try head.read(bytes, Limits {}) {
+        Err(_) => "bad".to_string()
+        Ok(false) => "none".to_string()
+        Ok(true) => {
+            let framing: String = if head.chunked {
+                "chunked".to_string()
+            } else if head.length is Some(_) {
+                length_text(head, bytes)
+            } else {
+                "none".to_string()
+            }
+            "{text_of(bytes, head.method, head.method_end)} {text_of(bytes, head.target, head.target_end)} {head.fields.len} {framing} {head.at}"
+        }
+    }
+}
+
+fn length_text(head: Head, bytes: [u8]) -> String
+    needs Alloc
+{
+    for f in head.fields {
+        if same_word(bytes[f.name as usize..f.name_end as usize], "content-length") {
+            return text_of(bytes, f.value, f.value_end).to_string()
+        }
+    }
+    "none".to_string()
+}
+
+fn changed(text: [u8], mut random: Random) -> Vec<u8>
+    needs Alloc
+{
+    let pieces = [
+        b"\r\n",
+        b"\r",
+        b"\n",
+        b" ",
+        b"\t",
+        b":",
+        b"\x00",
+        b"Content-Length: 5\r\n",
+        b"Transfer-Encoding: chunked\r\n",
+        b"Host: b\r\n",
+        b"5",
+        b",",
+        b"\xc3\xbc",
+        b"\xff",
+        b";",
+        b"0",
+        b"\r\n\r\n",
+        b"chunked",
+        b"/",
+        b"HTTP/1.1",
+        b"\x7f"
+    ]
+    var out = text.to_vec()
+    for _ in 0..1 + random.next() % 3 {
+        let at = (random.next() % (out.len as u64 + 1)) as usize
+        match random.next() % 4 {
+            0 => if at < out.len { out.remove(at) }
+            1 => if at < out.len { out[at] = random.next() as u8 }
+            2 => {
+                let to = min(out.len, at + (random.next() % 12) as usize)
+                out.drain(at, to)
+            }
+            _ => out.insert_all(at, pieces[(random.next() % pieces.len as u64) as usize])
+        }
+    }
+    out
+}
+
+test "a parser written differently agrees" {
+    let seeds = [
+        b"GET /a?b=c HTTP/1.1\r\nHost: example.org:80\r\nAccept: */*\r\nUser-Agent: some long text to be scanned wide, with \xc3\xbc in it\r\n\r\n",
+        b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello",
+        b"POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+        b"GET / HTTP/1.0\r\nX:\r\nY: \t z \r\n\r\n"
+    ]
+    var random = Random.new(11)
+    var good = 0usize
+    for round in 0..60000 {
+        provide Alloc = Arena {}
+        let text = changed(seeds[(random.next() % 4) as usize], mut random)
+        let (a, b) = (ours(text), naive(text))
+        if a == "bad" && b == "none" || text.starts_with(b"\r\n") || text.starts_with(b"\n") {
+            continue
+        }
+        if a != b && !(a.contains(" http") || b == "bad" && text.starts_with(b"OPTIONS")) {
+            panic("{a} / {b} for {text:?}")
+        }
+        good += (a != "bad" && a != "none") as usize
+    }
+    expect good > 5000
+}
+
+test "where the bytes are cut does not matter" {
+    var random = Random.new(3)
+    let seeds = [
+        b"5\r\nhello\r\n10;a=b\r\n0123456789abcdef\r\n0\r\nX: y\r\n\r\nGET",
+        b"1\r\na\r\n0\r\n\r\n"
+    ]
+    let head_seed =
+        b"GET /a?b=c HTTP/1.1\r\nHost: example.org:80\r\nContent-Length: 77\r\nExpect: 100-continue\r\n\r\n"
+    for round in 0..20000 {
+        provide Alloc = Arena {}
+        var text = seeds[(random.next() % 2) as usize].to_vec()
+        if random.next() % 4 != 0 { text = changed(text, mut random) }
+        if str.from_utf8(text) is None { continue }
+        var other = Random.new(round as u64)
+        let one = decode(Body.chunked(), text, || 1000, || 64)
+        let two = decode(
+            Body.chunked(),
+            text,
+            || 1 + (random.next() % 5) as usize,
+            || 1 + (other.next() % 7) as usize
+        )
+        expect one == two
+        let bytes = changed(head_seed, mut random)
+        var head = Head {}
+        head.begin(Kind.Request)
+        var said = "more".to_string()
+        var n = 0usize
+        while n < bytes.len && said == "more" {
+            n = min(bytes.len, n + 1 + (random.next() % 9) as usize)
+            said = match try head.read(bytes[..n], Limits {}) {
+                Err(e) => "{e.status}"
+                Ok(false) => "more".to_string()
+                Ok(true) => describe(head, bytes)
+            }
+        }
+        expect said == verdict(bytes)
+    }
+}
+
+test "text of bytes that are no text" {
+    expect text_of(b"ab\xf0", 0, 3) == "" && text_of(b"ab\xf0", 0, 2) == "ab"
+}
+
+test "whatever is asked, both parsers say the same"(
+    which: u8,
+    edits: Vec<(u16, u8, Vec<u8>)>,
+    cuts: [u8]
+) {
+    let seeds = [
+        b"GET /a?b=c HTTP/1.1\r\nHost: example.org:80\r\nAccept: */*\r\n\r\n",
+        b"POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello",
+        b"POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: a\r\n\r\n0\r\n\r\n",
+        b"GET / HTTP/1.0\r\nX:\r\nY: \t z \r\n\r\n",
+        b""
+    ]
+    var text = seeds[(which % 5) as usize].to_vec()
+    for (at, gone, put) in edits {
+        let from = at as usize % (text.len + 1)
+        text.drain(from, min(text.len, from + (gone % 16) as usize))
+        text.insert_all(from, put)
+    }
+    let (a, b) = (ours(text), naive(text))
+    if !(a == "bad" && b == "none" ||
+        text.starts_with(b"\r\n") ||
+        text.starts_with(b"\n") ||
+        a.contains(" http") ||
+        b == "bad" && text.starts_with(b"OPTIONS"))
+    {
+        expect a == b
+    }
+    var head = Head {}
+    head.begin(Kind.Request)
+    var said = "more".to_string()
+    var (n, turn) = (0usize, 0usize)
+    while n < text.len && said == "more" {
+        let step = if turn < cuts.len { cuts[turn] as usize } else { text.len }
+        turn += 1
+        n = min(text.len, n + 1 + step)
+        said = match try head.read(text[..n], Limits {}) {
+            Err(e) => "{e.status}"
+            Ok(false) => "more".to_string()
+            Ok(true) => describe(head, text)
+        }
+    }
+    if text.len > 0 { expect said == verdict(text) }
+}
+
+test "whatever is answered, it is read or refused"(bytes: [u8], cuts: [u8]) {
+    for start in [b"", b"HTTP/1.1 200 OK\r\n"] {
+        let text = start.concat(bytes)
+        var head = Head {}
+        head.begin(Kind.Response)
+        if (try head.read(text, Limits {})) is Ok(true) {
+            expect head.at as usize <= text.len && head.status >= 100
+            for f in head.fields {
+                expect f.name <= f.name_end && f.name_end <= f.value
+                expect f.value <= f.value_end && f.value_end as usize <= text.len
+            }
+        }
+    }
+}
+
+test "whatever comes in chunks, cuts do not matter"(bytes: [u8], cuts: [u8]) {
+    if str.from_utf8(bytes) is None { return }
+    var (at, other) = (0usize, 0usize)
+    let one = decode(Body.chunked(), bytes, || 1000, || 64)
+    let two = decode(
+        Body.chunked(),
+        bytes,
+        || {
+            at += 1
+            1 + if cuts.len > 0 { cuts[at % cuts.len] as usize } else { 0 }
+        },
+        || {
+            other += 1
+            1 + if cuts.len > 0 { cuts[(other * 7) % cuts.len] as usize % 64 } else { 0 }
+        }
+    )
+    expect one == two
+}

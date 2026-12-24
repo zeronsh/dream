@@ -1,0 +1,248 @@
+action 2d s
+allow 68e b
+allowAudioPlaybackCapture 601 b
+allowBackup 280 b
+allowClearUserData 5 b
+allowClearUserDataOnFailedRestore 600 b
+allowCrossUidActivitySwitchFromBelow 6a1 b
+allowEmbedded 3f5 b
+allowNativeHeapPointerTagging 612 b
+allowSharedIsolatedProcess 67d b
+allowTaskReparenting 204 b
+allowUntrustedActivityEmbedding 669 b
+alternateLauncherIcons 1 r
+alternateLauncherLabels 2 r
+alwaysRetainTaskState 203 b
+anyDensity 26c b
+appCategory 545 e accessibility=8 audio=1 game=0 image=3 maps=6 news=5 productivity=7 social=4 video=2
+appComponentFactory 57a s
+attributionTags 642 s
+attributionsAreUserVisible 64b b
+authorities 18 s
+autoRemoveFromRecents 447 b
+autoRevokePermissions 613 e allowed=0 disallowed=2 discouraged=1
+autoVerify 4ee b
+backgroundPermission 6a7 s
+backupAgent 27f s
+backupInForeground 51a b
+banner 3f2 r
+canDisplayOnRemoteDevices 650 b
+cantSaveState 56e b
+category 3e8 s
+certDigest 548 s
+classLoader 56b s
+clearTaskOnLaunch 15 b
+color 1a5 c
+colorMode 54a e default=0 hdr=2 wideColorGamut=1
+compatibleWidthLimitDp 365 i
+compileSdkVersion 572 i
+compileSdkVersionCodename 573 s
+configChanges 1f f assetsPaths=80000000 colorMode=4000 density=1000 fontScale=40000000 fontWeightAdjustment=10000000 grammaticalGender=8000 keyboard=10 keyboardHidden=20 layoutDirection=2000 locale=4 mcc=1 mnc=2 navigation=40 orientation=80 resourcesUnused=8000000 screenLayout=100 screenSize=400 smallestScreenSize=800 touchscreen=8 uiMode=200
+crossProfile 60e b
+data 2e s
+dataExtractionRules 63e r
+debuggable f b
+defaultHeight 4f5 dp
+defaultToDeviceProtectedStorage 504 b
+defaultWidth 4f4 dp
+description 20 r
+directBootAware 505 b
+documentLaunchMode 445 e always=2 intoExisting=1 never=3 none=0
+drawable 199 r
+enableOnBackInvokedCallback 66c b
+enableVrMode 525 s
+enabled e b
+excludeFromRecents 17 b
+exported 10 b
+externalService 50e b
+extractNativeLibs 4ea b
+finishOnCloseSystemDialogs 2a7 b
+finishOnTaskLaunch 14 b
+forceQueryable 608 b
+forceUriPermissions 59f b
+foregroundServiceType 599 f camera=40 connectedDevice=10 dataSync=1 health=100 location=8 mediaPlayback=2 mediaProcessing=2000 mediaProjection=20 microphone=80 phoneCall=4 remoteMessaging=200 shortService=800 specialUse=40000000 systemExempted=400
+fragment 2e3 s
+fragmentAdvancedPattern 696 s
+fragmentPattern 695 s
+fragmentPrefix 694 s
+fragmentSuffix 697 s
+fullBackupContent 4eb rb
+fullBackupOnly 473 b
+functionalTest 23 b
+glEsVersion 281 i
+grantUriPermissions 1b b
+gravity af f bottom=50 center=11 center_horizontal=1 center_vertical=10 clip_horizontal=8 clip_vertical=80 end=800005 fill=77 fill_horizontal=7 fill_vertical=70 left=3 right=5 start=800003 top=30
+gwpAsanMode 616 e always=1 default=ffffffff never=0
+handleProfiling 22 b
+hardwareAccelerated 2d3 b
+hasCode c b
+hasFragileUserData 59a b
+hash 526 s
+host 28 s
+icon 2 r
+identifier 606 s
+immersive 2c0 b
+inheritShowWhenLocked 59c b
+initOrder 1a i
+inset 4b5 dp
+installLocation 2b7 e auto=0 internalOnly=1 preferExternal=2
+intentMatchingFlags 6a9 f allowNullAction=4 enforceIntentFilter=2 none=1
+isFeatureSplit 55b b
+isGame 3f4 b
+isSplitRequired 591 b
+isStatic 55a b
+isolatedProcess 3a9 b
+isolatedSplits 54b b
+killAfterRestore 29c b
+knownActivityEmbeddingCerts 66a rs
+knownCerts 62a rs
+label 1 rs
+largeHeap 35a b
+largeScreens 286 b
+largestWidthLimitDp 366 i
+launchMode 1d e singleInstance=3 singleInstancePerTask=4 singleTask=2 singleTop=1 standard=0
+localeConfig 65b r
+lockTaskMode 4ed e always=2 if_whitelisted=3 never=1 normal=0
+logo 2be r
+manageSpaceActivity 4 s
+maxAspectRatio 560 n
+maxRecents 446 i
+maxSdkVersion 271 i
+memtagMode 624 e async=1 default=ffffffff off=0 sync=2
+mimeGroup 615 s
+mimeType 26 s
+minAspectRatio 59b n
+minExtensionVersion 611 i
+minHeight 140 d
+minSdkVersion 20c si
+minWidth 13f d
+multiArch 48e b
+multiprocess 13 b
+name 3 s
+nativeHeapZeroInitialized 625 b
+networkSecurityConfig 527 r
+noHistory 22d b
+normalScreens 285 b
+optional 0 b
+order 1ea i
+packageType 587 s
+pageSizeCompat 6ab e disabled=40 enabled=20
+parentActivityName 3a7 s
+path 2a s
+pathAdvancedPattern 620 s
+pathPattern 2c s
+pathPrefix 2b s
+pathSuffix 61e s
+permission 6 s
+permissionFlags 3c7 f costsMoney=1 hardRestricted=4 immutablyRestricted=10 installerExemptIgnored=20 removed=2 softRestricted=8
+permissionGroup a s
+permissionGroupFlags 3c5 f personalInfo=1
+persistableMode 42d e persistAcrossReboots=2 persistNever=1 persistRootOnly=0
+persistent d b
+persistentWhenFeatureAvailable 563 s
+playHomeTransitionSound 646 b
+port 29 s
+preferMinimalPostProcessing 60c b
+preserveLegacyExternalStorage 614 b
+priority 1c i
+process 11 s
+protectionLevel 9 f appPredictor=200000 appop=40 companion=800000 configurator=80000 dangerous=1 development=20 incidentReportApprover=100000 installer=100 instant=1000 internal=4 knownSigner=8000000 module=400000 normal=0 oem=4000 pre23=80 preinstalled=400 privileged=10 recents=2000000 retailDemo=1000000 role=4000000 runtime=2000 setup=800 signature=2 signatureOrSystem=3 system=10 textClassifier=10000 vendorPrivileged=8000 verifier=200
+publicKey 3a6 s
+query 68f s
+queryAdvancedPattern 692 s
+queryPattern 691 s
+queryPrefix 690 s
+querySuffix 693 s
+readPermission 7 s
+recreateOnConfigChanges 547 f mcc=1 mnc=2
+relinquishTaskIdentity 476 b
+reqFiveWayNav 232 b
+reqHardKeyboard 229 b
+reqKeyboardType 228 e nokeys=1 qwerty=2 twelvekey=3 undefined=0
+reqNavigation 22a e dpad=2 nonav=1 trackball=3 undefined=0 wheel=4
+reqTouchScreen 227 e finger=3 notouch=1 stylus=2 undefined=0
+requestForegroundServiceExemption 64a b
+requestLegacyExternalStorage 603 b
+requestRawExternalStorageAccess 645 b
+requireContentUriPermissionFromCaller 69b se none=0 read=1 readAndWrite=4 readOrWrite=3 write=2
+required 28e b
+requiredAccountType 3d6 s
+requiredDisplayCategory 679 s
+requiredFeature 554 s
+requiredForAllUsers 3d0 b
+requiredNotFeature 555 s
+requiredSplitTypes 64e s
+requiredSystemPropertyName 565 s
+requiredSystemPropertyValue 566 s
+requiresSmallestWidthDp 364 i
+resetEnabledSettingsOnAppDataCleared 652 b
+resizeable 28d b
+resizeableActivity 4f6 b
+resource 25 r
+resourcesMap 609 r
+restoreAnyVersion 2ba b
+restoreNeedsApplication 29d b
+restrictedAccountType 3d5 s
+resumeWhilePausing 4b2 b
+revisionCode 4d5 i
+rollbackDataPolicy 617 e restore=0 retain=2 wipe=1
+rotationAnimation 53a f crossfade=1 jumpcut=2 rotate=0 seamless=3
+roundIcon 52c r
+scheme 27 s
+screenDensity 2cb ie hdpi=f0 ldpi=78 mdpi=a0 xhdpi=140 xxhdpi=1e0 xxxhdpi=280
+screenOrientation 1e e behind=3 fullSensor=a fullUser=d landscape=0 locked=e nosensor=5 portrait=1 reverseLandscape=8 reversePortrait=9 sensor=4 sensorLandscape=6 sensorPortrait=7 unspecified=ffffffff user=2 userLandscape=b userPortrait=c
+screenSize 2ca e large=190 normal=12c small=c8 xlarge=1f4
+sdkVersion 610 i
+sharedUserId b s
+sharedUserLabel 261 r
+sharedUserMaxSdkVersion 64d i
+shell 594 b
+showForAllUsers 4ef b
+showOnLockScreen 3c9 b
+showWhenLocked 569 b
+singleUser 3bf b
+smallScreens 284 b
+splitName 549 s
+splitTypes 64f s
+ssp 3e3 s
+sspAdvancedPattern 621 s
+sspPattern 3e5 s
+sspPrefix 3e4 s
+sspSuffix 61f s
+stateNotNeeded 16 b
+stopWithTask 36a b
+supportsPictureInPicture 4f7 b
+supportsRtl 3af b
+syncable 19 b
+systemUserOnly 68d b
+tag d1 s
+targetActivity 202 s
+targetClass 2f s
+targetName 44d s
+targetPackage 21 s
+targetProcesses 541 s
+targetSandboxVersion 54c i
+targetSdkVersion 270 si
+taskAffinity 12 s
+testOnly 272 b
+theme 0 r
+turnScreenOn 56a b
+uiOptions 398 f none=0 splitActionBarWhenNarrow=1
+useAppZygote 597 b
+useEmbeddedDex 59e b
+usesCleartextTraffic 4ec b
+usesNonSdkApi 58e b
+usesPermissionFlags 644 f neverForLocation=10000
+value 24 sibcn
+version 519 i
+versionCode 21b i
+versionCodeMajor 576 i
+versionMajor 577 i
+versionName 21c s
+visibleToInstantApps 531 b
+vmSafeMode 2b8 b
+windowLayoutAffinity 619 s
+windowSoftInputMode 22b f adjustNothing=30 adjustPan=20 adjustResize=10 adjustUnspecified=0 stateAlwaysHidden=3 stateAlwaysVisible=5 stateHidden=2 stateUnchanged=1 stateUnspecified=0 stateVisible=4
+writePermission 8 s
+xlargeScreens 2bf b
+zygotePreloadName 59d s

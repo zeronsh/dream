@@ -1,7 +1,7 @@
 @raw
 use std.intrinsics.{
-    addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_macos, on_wasm, on_windows, ptr_set,
-    slice_ptr, syscall
+    addr_of_mut, atomic_load, atomic_store, int_to_ptr, on_android, on_bsd, on_wasm, on_windows,
+    ptr_set, slice_ptr, syscall
 }
 
 use std.rt.unmap_memory
@@ -14,6 +14,7 @@ const SYS_RING_REGISTER: usize = 427
 const ENTRIES: u32 = 1024
 const COMPLETIONS: u32 = 8192
 const MANY: usize = 128
+const LONGEST_AT_ONCE: usize = 65536
 const SHARE: u32 = 32
 const NO_SHARES: u32 = 4294967295
 const SETUP_FLAGS: u32 = 0x3208
@@ -135,7 +136,7 @@ fn map_queue(fd: usize, size: usize, offset: usize) -> usize {
 
 impl Ring {
     pub fn open(mut self) -> bool {
-        if on_wasm() { return false }
+        if on_wasm() || on_bsd() || on_android() { return false }
         var parameters = [0u32; 30]
         parameters[1] = COMPLETIONS
         parameters[2] = SETUP_FLAGS
@@ -192,7 +193,7 @@ impl Ring {
         self.is_kept = BY_ITS_PLACE
     }
     pub fn close(mut self) {
-        if on_wasm() { return }
+        if on_wasm() || on_bsd() { return }
         if self.is_kept != 0 {
             let place = [self.place as u64, 0]
             syscall(SYS_RING_REGISTER, self.fd, FORGET_RING, slice_ptr(place).address(), 1, 0, 0)
@@ -280,7 +281,7 @@ impl Ring {
         }
     }
     fn enter(mut self, wanted: usize, limit: u64) {
-        if on_wasm() { return }
+        if on_wasm() || on_bsd() { return }
         let timeout = [limit / 1_000_000_000, limit % 1_000_000_000]
         let bounded = wanted > 0 && limit != FOREVER
         let argument = [0u64, 0, if bounded { slice_ptr(timeout).address() as u64 } else { 0 }]
@@ -333,6 +334,9 @@ impl Request {
     pub fn waits_for_others(self) -> bool {
         (self.code == READ || self.code == WRITE) && self.extra == AT_ITS_PLACE
     }
+    @inline
+    @internal
+    pub fn syncs(self) -> bool { self.then_sync || self.code == SYNC }
     @inline
     @internal
     pub fn names_a_path(self) -> bool {
@@ -425,6 +429,15 @@ impl Request {
         }
     }
     @internal
+    pub fn from_memory(self) -> Option<isize> {
+        if self.code != READ || self.extra == AT_ITS_PLACE || self.len > LONGEST_AT_ONCE {
+            return None
+        }
+        if !sys.reads_what_is_held() { return None }
+        let n = sys.read_held(self.fd as usize, self.at, self.len, self.extra)
+        if n == self.len as isize { Some(n) } else { None }
+    }
+    @internal
     pub fn at_length(self) -> isize {
         let fd = self.fd as usize
         let flags = self.flags as usize
@@ -454,7 +467,7 @@ impl Request {
 
 test "operations come back with their owner and their result" {
     var ring = Ring {}
-    if on_macos() || !ring.open() { return }
+    if !ring.open() { return }
     var ends = [0i32; 2]
     sys.socket_pair(addr_of_mut(mut ends).address())
     var into = [0u8; 8]
@@ -490,7 +503,7 @@ test "operations come back with their owner and their result" {
 
 test "where many operations are under way they leave in shares" {
     var ring = Ring {}
-    if on_macos() || !ring.open() { return }
+    if on_bsd() || !ring.open() { return }
     var ends = [0i32; 2]
     sys.socket_pair(addr_of_mut(mut ends).address())
     var into = [0u8; 256]

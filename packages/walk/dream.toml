@@ -1,0 +1,11 @@
+[package]
+name = "walk"
+version = "0.1.0"
+public = ["walk", "walk.ignore"]
+
+[from_std]
+walk = "walk"
+ignore = "walk.ignore"
+
+[dependencies]
+regex = "0.1.0"

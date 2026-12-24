@@ -1,0 +1,24 @@
+use std.map.Map
+
+fn found(map: Map<String, usize>, key: str) -> usize {
+    match map.get(key) {
+        Some(n) => n
+        None => 99
+    }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var map: Map<String, usize> = Map.new()
+    for n in 0..5 { map.insert("x".repeat(200 * n), n * n) }
+    for n in 0..5 {
+        let key = "x".repeat(200 * n)
+        assert map.get(key) == Some(n * n)
+        assert found(map, key) == n * n
+        Out.println("{key.len} {found(map, key)}")
+    }
+    let missing = "y".repeat(1000)
+    assert map.get(missing) == None
+    Out.println("{map.len} {found(map, missing)}")
+}

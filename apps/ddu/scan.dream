@@ -1,9 +1,9 @@
-use std.glob.GlobError
-use std.ignore.Rules
+use regex.glob.GlobError
+use walk.ignore.Rules
 use std.io.{CollectOut, OsErr}
 use std.map.Map
 use std.os.{OsFs, IoError}
-use std.walk.{Entry, Failure, Kind, Stat, Step, Walk}
+use walk.{Entry, Failure, Kind, Stat, Step, Walk}
 
 pub const NOWHERE: usize = usize.MAX
 

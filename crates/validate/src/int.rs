@@ -1,13 +1,14 @@
 use crate::lift::{Ea, Lifter, Res, bad, unsupported};
 use crate::state::*;
 use dream_ir::*;
-use dream_x64::abi::Reg;
+use dream_x64::abi::{Reg, lost_in_system};
 use dream_x64::decode::{Arg, Decoded, Op};
-use dream_x64::obj::{RelocKind, RelocTarget};
+use dream_x64::obj::{Os, RelocKind, RelocTarget};
 use dream_x64::{Alu, Bls, Bt, Shift, Sz, Un1, Vop, vop};
 
 const RAX: Reg = Reg::RAX;
 const RDX: Reg = Reg::RDX;
+const LEAST_FAILURE: i64 = -4095;
 
 impl Lifter<'_> {
     pub fn read(&mut self, d: &Decoded, k: usize) -> Res<Parts> {
@@ -880,10 +881,20 @@ impl Lifter<'_> {
         }
         let l = self.f.vals.extend(args);
         let v = self.ins(Inst::Syscall(l));
-        self.write_gpr(RAX, vec![(Piece::Val(v), 8)])?;
-        self.write_gpr(Reg::RCX, vec![(Piece::Undef, 8)])?;
-        self.write_gpr(Reg::R11, vec![(Piece::Undef, 8)])?;
-        self.s.flags = Flags::all(Flag::Undef);
+        let (mut answer, mut flags) = (v, Flags::all(Flag::Undef));
+        if self.t.system == Os::FreeBsd {
+            let last = self.int(Type::I64, LEAST_FAILURE.wrapping_sub(1) as u64);
+            let zero = self.int(Type::I64, 0);
+            let failed = self.cmp(Cc::Ult, last, v);
+            let number = self.bin(BinOp::Sub, zero, v);
+            answer = self.ins(Inst::Select(failed, number, v));
+            flags = flags.with_carry(Flag::Val(failed));
+        }
+        self.write_gpr(RAX, vec![(Piece::Val(answer), 8)])?;
+        for r in lost_in_system(self.t.system).iter() {
+            self.write_gpr(r, vec![(Piece::Undef, 8)])?;
+        }
+        self.s.flags = flags;
         Ok(())
     }
 

@@ -16,7 +16,8 @@ fn arm(r: &mut Rng, first: u32, text: &mut String) -> String {
 
 fn program(r: &mut Rng) -> String {
     let key = ["i8", "i32", "i64"][r.below(3) as usize];
-    let keys: Vec<i64> = [[1, 2], [2, 0], [-1, 1], [5, 3]][r.below(4) as usize].to_vec();
+    let keys: [i64; 3] = [[1, 2, 0], [2, 0, 1], [-1, 1, 3], [5, 3, 2]][r.below(4) as usize];
+    let four = r.below(2) == 0;
     let widened = r.below(3) == 0 && key != "i64";
     let mut t = format!("func @f(v0: ptr, v1: i64, v2: i64, v3: i64) -> i64 export {{\nb0:\n  v4 = load.{key} v0 + 0 align 1\n");
     let ty = if widened { "i64" } else { key };
@@ -27,11 +28,21 @@ fn program(r: &mut Rng) -> String {
     let more = r.below(3) == 0;
     let extra = |r: &mut Rng, v: String| if more { format!("{v}, v{}", 1 + r.below(2)) } else { v };
     if r.below(2) == 0 {
-        t.push_str(&format!("  switch {x} [{}: b1, {}: b2, else b3]\n", keys[0], keys[1]));
+        let unsigned = r.below(2) == 0;
+        let written = |k: i64| match ty {
+            "i8" if unsigned => k as u8 as i64,
+            "i32" if unsigned => k as u32 as i64,
+            _ => k,
+        };
+        let third = if four { format!(", {}: b6", written(keys[2])) } else { String::new() };
+        t.push_str(&format!("  switch {x} [{}: b1, {}: b2{third}, else b3]\n", written(keys[0]), written(keys[1])));
     } else {
-        t.push_str(&format!("  v6 = iconst.{ty} {}\n  v7 = cmp.eq {x}, v6\n  br v7, b1, b5\nb5:\n  v8 = iconst.{ty} {}\n  v9 = cmp.ne {x}, v8\n  br v9, b3, b2\n", keys[0], keys[1]));
+        t.push_str(&format!("  v6 = iconst.{ty} {}\n  v7 = cmp.eq {x}, v6\n  br v7, b1, b5\nb5:\n  v8 = iconst.{ty} {}\n  v9 = cmp.ne {x}, v8\n  br v9, {}, b2\n", keys[0], keys[1], if four { "b7" } else { "b3" }));
+        if four {
+            t.push_str(&format!("b7:\n  v58 = iconst.{ty} {}\n  v59 = cmp.eq {x}, v58\n  br v59, b6, b3\n", keys[2]));
+        }
     }
-    for b in 1..4u32 {
+    for b in [1, 2, 3, 6].into_iter().take(3 + four as usize) {
         t.push_str(&format!("b{b}:\n"));
         let v = arm(r, 10 * b, &mut t);
         let v = extra(r, v);
@@ -50,7 +61,7 @@ fn run(m: &Module, key: u64, args: [u64; 3]) -> Outcome {
 #[test]
 fn a_match_that_becomes_a_choice_keeps_its_answers() {
     let r = &mut Rng::new(11);
-    let mut chosen = 0;
+    let mut chosen = [0; 2];
     for turn in 0..3000 {
         let text = program(r);
         let before = parse_module(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
@@ -62,12 +73,12 @@ fn a_match_that_becomes_a_choice_keeps_its_answers() {
             optimize(&mut after, &opts);
         }
         let last = after.to_string();
-        chosen += (last.matches("select").count() == 2 && !last.contains("switch") && !last.contains("  br ")) as u32;
+        chosen[text.contains("b6:") as usize] += (last.matches("select").count() == 2 + text.contains("b6:") as usize && !last.contains("switch") && !last.contains("  br ")) as u32;
         for key in [0, 1, 2, 3, 5, 255, 256, u32::MAX as u64, 1 << 32, (1 << 32) + 1, u64::MAX, r.int(64)] {
             let args = [r.int(64), r.int(8), r.int(64)];
             let (x, y) = (run(&before, key, args), run(&after, key, args));
             assert_eq!(format!("{x:?}"), format!("{y:?}"), "key {key} {args:?}\n{text}\n{after}");
         }
     }
-    assert!(chosen > 700, "{chosen}");
+    assert!(chosen[0] > 350 && chosen[1] > 100, "{chosen:?}");
 }

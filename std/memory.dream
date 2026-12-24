@@ -6,7 +6,7 @@ use std.intrinsics.int_to_ptr
 pub ghost fn within<T>(p: ptr<T>, count: usize) -> bool
 
 @lang("inside")
-@internal
+@raw
 @raw
 pub ghost fn inside<T>(p: ptr<T>, count: usize) -> bool
 
@@ -81,7 +81,7 @@ pub ghost fn aligned_to(address: usize, align: usize) -> bool
 pub ghost fn is_text(bytes: [u8]) -> bool
 
 @lang("agreed")
-@internal
+@raw
 pub ghost fn agreed() -> bool
 
 @lang("Keeps")
@@ -90,7 +90,7 @@ pub ghost fn agreed() -> bool
 pub struct Keeps<T> {}
 
 impl<T> Keeps<T> {
-    @internal
+    @raw
     @raw
     @inline
     pub fn of(p: ptr<T>) -> Keeps<T> { Keeps {} }

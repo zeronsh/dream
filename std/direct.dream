@@ -1,4 +1,5 @@
 @trusted
+@small
 
 use std.alloc.Heap
 use std.c.{CStr, Foreign, Function, Library}
@@ -9,7 +10,7 @@ use std.intrinsics.{
 }
 use std.mem.Plain
 use std.memory.agreed
-use std.roster.in_heap
+use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use std.screen.{Screen, Window}
 use std.sync.Confined
@@ -511,7 +512,7 @@ fn open_at(core: usize) -> bool
         )
     }
     let root = make_root(device, write, false)
-    let work_root = make_root(device, write, true)
+    make_work_root(c, write)
     let event = windows_call("CreateEventW@kernel32", [0, 0, 0, 0]) as usize
     change(c, |mut c| {
         c.queue = queue
@@ -520,11 +521,17 @@ fn open_at(core: usize) -> bool
         c.nothing = nothing
         c.view_step = step
         c.root = root
-        c.work_root = work_root
         c.event = event
     })
-    for i in 0..IN_FLIGHT { make_slot(c, i) }
     true
+}
+
+@only_with(make_kernel)
+fn make_work_root(c: usize, write: Function<(usize, i32, usize, usize), i32>)
+    needs Foreign
+{
+    let root = make_root(look(c).device, write, true)
+    change(c, |mut c| c.work_root = root)
 }
 
 fn new_views(device: usize, wish: ViewsWish) -> usize
@@ -624,11 +631,9 @@ fn make_slot(c: usize, i: usize)
         "memory of commands"
     )
     let list = new_list(device, allocator)
-    let uploads = new_list(device, allocator)
     change(c, |mut c| {
         c.slots[i].allocator = allocator
         c.slots[i].list = list
-        c.slots[i].uploads = uploads
     })
 }
 
@@ -798,6 +803,10 @@ fn put_uploads(core: usize, slot: usize) -> bool
 {
     let c = core
     if look(c).uploads.len == 0 { return false }
+    if look(c).slots[slot].uploads == 0 {
+        let list = new_list(look(c).device, look(c).slots[slot].allocator)
+        change(c, |mut c| c.slots[slot].uploads = list)
+    }
     let list = look(c).slots[slot].uploads
     must(
         dx.graphics_command_list_reset(list, look(c).slots[slot].allocator, 0),
@@ -971,11 +980,23 @@ impl Gpu {
         needs Foreign, Alloc
         fails Problem
     {
-        let c = self.core
         let vertex = self.compile(shaders, plan.vertex, "vs_5_0")?
         defer release(vertex)
         let pixel = self.compile(shaders, plan.fragment, "ps_5_0")?
         defer release(pixel)
+        self.pipeline_from(code_of(vertex), code_of(pixel), plan)?
+    }
+    pub fn pipeline_of(self, vertex: [u32], fragment: [u32], plan: Plan = Plan {}) -> Pipeline
+        needs Foreign, Alloc
+        fails Problem
+    {
+        self.pipeline_from(code_in(vertex), code_in(fragment), plan)?
+    }
+    fn pipeline_from(self, vertex: Code, pixel: Code, plan: Plan) -> Pipeline
+        needs Foreign, Alloc
+        fails Problem
+    {
+        let c = self.core
         var targets = [0i32; 8]
         targets[0] = plan.format.number()
         var blends = [Blend {}; 8]
@@ -986,8 +1007,8 @@ impl Gpu {
         }
         let wish = Drawing {
             root: look(c).root,
-            vertex: code_of(vertex),
-            pixel: code_of(pixel),
+            vertex,
+            pixel,
             blends,
             targets
         }
@@ -1008,22 +1029,15 @@ impl Gpu {
         needs Foreign, Alloc
         fails Problem
     {
-        let c = self.core
         let code = self.compile(shaders, name, "cs_5_0")?
         defer release(code)
-        let wish = Working { root: look(c).work_root, code: code_of(code) }
-        var at = 0usize
-        let id = dx.PIPELINE_STATE
-        checked(
-            dx.device_create_compute_pipeline_state(
-                look(c).device,
-                addr_of(wish).address(),
-                id_of(id),
-                addr_of_mut(mut at).address()
-            ),
-            Kernel
-        )?
-        Kernel { at, core: self.core, group: group_in(bytes_of(code)) }
+        make_kernel(self.core, code_of(code), group_in(bytes_of(code)))?
+    }
+    pub fn kernel_of(self, code: [u32]) -> Kernel
+        needs Foreign, Alloc
+        fails Problem
+    {
+        make_kernel(self.core, code_in(code), group_in(code.as_bytes()))?
     }
     pub fn buffer<T: Plain>(self, items: [T]) -> Buffer<T>
         needs Foreign
@@ -1128,6 +1142,7 @@ impl Gpu {
         if look(c).slots[at].is_open {
             panic("more than {IN_FLIGHT} lists of commands were begun and not sent")
         }
+        if look(c).slots[at].list == 0 { make_slot(c, at) }
         await_number(c, look(c).slots[at].sent)
         bury(c)
         while look(c).slots[at].chunks.len > 1 {
@@ -1151,6 +1166,25 @@ impl Gpu {
     }
 }
 
+fn make_kernel(c: usize, code: Code, group: u32) -> Kernel
+    needs Foreign, Alloc
+    fails Problem
+{
+    let wish = Working { root: look(c).work_root, code }
+    var at = 0usize
+    let id = dx.PIPELINE_STATE
+    checked(
+        dx.device_create_compute_pipeline_state(
+            look(c).device,
+            addr_of(wish).address(),
+            id_of(id),
+            addr_of_mut(mut at).address()
+        ),
+        Kernel
+    )?
+    Kernel { at, core: c, group }
+}
+
 fn compiler_of(core: usize) -> usize?
     needs Foreign
 {
@@ -1168,6 +1202,10 @@ fn bytes_of(blob: usize) -> [u8]
     needs Foreign
 {
     slice_from_raw(int_to_ptr<u8>(dx.blob_get_buffer_pointer(blob)), dx.blob_get_buffer_size(blob))
+}
+
+fn code_in(words: [u32]) -> Code {
+    Code { at: slice_ptr(words).address(), bytes: words.len * 4 }
 }
 
 fn code_of(blob: usize) -> Code

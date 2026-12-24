@@ -1,10 +1,11 @@
-use std.ignore.{Rules, git_excludes_file}
+use walk.ignore.{Rules, git_excludes_file}
 use std.io.{OsErr, SharedOut}
+use std.machine.Machine
 use std.os.{OsClock, OsEnv, OsFs}
 use std.path
 use std.process.OsProc
 use std.sync.Atomic
-use std.walk.{usual_workers, Walk}
+use walk.{usual_workers, Walk}
 use colors.Colors
 use command.{Command, Template}
 use matcher.{make_matchers, only_hidden}
@@ -45,13 +46,13 @@ fn find_roots(o: Options) -> Vec<String>
 }
 
 fn host_name() -> String
-    needs Alloc, Fs
+    needs Alloc, Machine
 {
-    (Fs.read_text("/proc/sys/kernel/hostname") else { "".to_string() }).trim().to_string()
+    Machine.about().host
 }
 
 fn find_files(o: Options) -> i32
-    needs Alloc, Fs, Err, Env, Proc, Clock
+    needs Alloc, Fs, Err, Env, Proc, Clock, Machine
     fails Trouble
 {
     let started = Clock.now().nanos
@@ -245,7 +246,7 @@ fn finish(search: Search, mut workers: [Worker]) -> i32
 }
 
 fn work(args: [str]) -> i32
-    needs Alloc, Fs, Err, Env, Proc, Clock
+    needs Alloc, Fs, Err, Env, Proc, Clock, Machine
     fails Trouble
 {
     let o = read_options(args, Clock.time().seconds)?
@@ -253,7 +254,7 @@ fn work(args: [str]) -> i32
 }
 
 fn main(args: [str])
-    needs Fs, Env, Out, Err, Proc, Clock
+    needs Fs, Env, Out, Err, Proc, Clock, Machine
 {
     provide Alloc = SharedArena.new()
     let code = work(args[1..]) catch {

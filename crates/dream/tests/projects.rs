@@ -388,7 +388,7 @@ fn expand_shows_what_was_made_on_a_line() {
 }
 
 #[test]
-#[cfg_attr(not(all(target_arch = "x86_64", target_os = "linux")), ignore = "only x86-64 code can be validated")]
+#[cfg_attr(not(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd"))), ignore = "only x86-64 code can be validated")]
 fn generated_code_is_validated_on_request() {
     let dir = fresh("validated");
     let program = repository().join("examples/crc_table.dream");
@@ -408,15 +408,15 @@ fn generated_code_is_validated_on_request() {
 fn tests_are_built_without_running_for_every_machine() {
     let dir = fresh("tests-built");
     std::fs::write(dir.join("main.dream"), "test \"holds\" { expect 1 + 1 == 2 }\ntest \"does not\" { expect 1 + 1 == 3 }\nfn main() {}\n").unwrap();
-    for (target, machine) in [("x86_64-linux", 62), ("aarch64-linux", 183)] {
+    for (target, machine) in [("x86_64-linux", 62), ("x86_64-freebsd", 62), ("aarch64-linux", 183), ("aarch64-freebsd", 183), ("riscv64-linux", 243)] {
         let built = dream(&dir, &["test", "main.dream", "--no-run", "--debug", &format!("--target={target}"), "-o", target]);
         assert!(built.status.success() && built.stdout.is_empty(), "{target}: {}", String::from_utf8_lossy(&built.stderr));
         assert_eq!(std::fs::read(dir.join(target)).unwrap()[18], machine);
     }
     let foreign = if cfg!(target_os = "macos") { "--target=x86_64-linux" } else { "--target=aarch64-macos" };
     assert!(!dream(&dir, &["test", "main.dream", "--debug", foreign, "--no-run", "--run"]).status.success());
-    if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
-        let run = Command::new(dir.join("x86_64-linux")).output().unwrap();
+    if cfg!(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd"))) {
+        let run = Command::new(dir.join(if cfg!(target_os = "linux") { "x86_64-linux" } else { "x86_64-freebsd" })).output().unwrap();
         assert!(!run.status.success() && String::from_utf8_lossy(&[run.stdout, run.stderr].concat()).contains("1 passed, 1 failed"));
         assert!(!dream(&dir, &["test", "main.dream", "--target=aarch64-linux"]).status.success());
     }

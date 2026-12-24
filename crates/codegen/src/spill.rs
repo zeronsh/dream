@@ -1,6 +1,7 @@
 use crate::flow::Flow;
 use crate::homes::Homes;
 use crate::live::{CALL, LOOP_EXIT, Live, NEVER};
+use crate::machine::Bits;
 use crate::mir::*;
 
 pub const MEM: u32 = u32::MAX;
@@ -37,8 +38,34 @@ const PUSH_AND_POP: f32 = 2.0;
 const MANY_ARMS: usize = 4;
 pub const SELDOM: f32 = 0.25;
 const WORTH_IT: f32 = 1.05;
+const LOOSE: usize = 8;
 
 impl Plan {
+    fn let_go_early<M: Machine>(&mut self, f: &MFunc<M>) {
+        let mut wanted: Vec<u32> = self.frags.iter().map(|x| x.start).collect();
+        self.exit.iter().flatten().for_each(|e| wanted[e.1 as usize] = u32::MAX);
+        for &(v, at) in &self.stores {
+            if let StoreAt::BlockStart(b) = at
+                && let Some(e) = self.entry[b.0 as usize].iter().find(|e| e.0 == v)
+            {
+                let end = &mut wanted[e.1 as usize];
+                *end = end.saturating_add(1);
+            }
+        }
+        for (i, ins) in f.insts.iter().enumerate() {
+            for (k, j) in ins.range().enumerate().filter(|(_, j)| self.op_frag[*j] != MEM) {
+                let end = &mut wanted[self.op_frag[j] as usize];
+                *end = (*end).max(2 * i as u32 + if k < ins.ndefs as usize || f.ops[j].has(Opnd::LATE) { 2 } else { 1 });
+            }
+        }
+        for (x, end) in self.frags.iter_mut().zip(wanted) {
+            x.end = x.end.min(end);
+        }
+        for entry in &mut self.entry {
+            entry.retain(|e| self.frags[e.1 as usize].start < self.frags[e.1 as usize].end);
+        }
+    }
+
     pub fn worth_more_registers<M: Machine>(&self, f: &MFunc<M>, left: usize) -> bool {
         let held = |v: VReg| f.class(v) == Class::Gpr && !f.vregs[v].is_remat();
         let reloads: f32 = self.reloads.iter().map(|r| &self.frags[*r as usize]).filter(|r| held(r.v)).map(|r| f.blocks[r.block].freq).sum();
@@ -105,7 +132,7 @@ pub struct Pressure {
     across: Vec<Option<u32>>,
 }
 
-fn class_mask<M: Machine>(c: usize) -> u64 {
+fn class_mask<M: Machine>(c: usize) -> Bits {
     M::registers(Class::ALL[c]).0
 }
 
@@ -196,8 +223,8 @@ pub fn callee_saved_wanted<M: Machine>(f: &MFunc<M>, p: &Pressure) -> usize {
     n
 }
 
-pub fn available<M: Machine>(callee_saved: usize, ctx: bool, high: bool) -> RegSet {
-    let mut s = M::CALLER_SAVED.minus(M::MASK_TEMP).minus(if high { RegSet::default() } else { M::HIGH_VECS });
+pub fn available<M: Machine>(callee_saved: usize, ctx: bool, high: bool, way: u8) -> RegSet {
+    let mut s = M::CALLER_SAVED.minus(M::withheld(way)).minus(if high { RegSet::default() } else { M::HIGH_VECS });
     for r in &M::CALLEE_ORDER[..callee_saved] {
         s.add(*r);
     }
@@ -292,6 +319,7 @@ pub fn plan<M: Machine>(f: &MFunc<M>, fl: &Flow, live: &Live, pressure: &Pressur
         s.block(MBlock(i), &loop_max)?;
     }
     s.place_stores();
+    s.plan.let_go_early(f);
     Some(s.plan)
 }
 
@@ -441,7 +469,10 @@ impl<M: Machine> Spiller<'_, M> {
                 cands[c].sort_by_key(|x| (x.2, x.0, x.1));
                 through[c].sort();
                 let survivors = if c == 0 { self.plan.avail.inter(M::CALLEE_SAVED).inter(M::GPRS) } else { M::HALF_SAVED }.count() as usize;
+                let across = self.across[self.fl.loop_of[b] as usize].map_or(0, |a| a as usize);
+                let spare = (survivors + through_n).saturating_sub(across);
                 let mut after_call = 0;
+                let mut kept = 0;
                 let peak = (lm[c] as usize).saturating_sub(through_n);
                 let mut remats = 0;
                 let idle = |v: VReg| self.idle.contains(&(b, v));
@@ -451,10 +482,11 @@ impl<M: Machine> Spiller<'_, M> {
                         break;
                     }
                     if dist >= CALL {
-                        if after_call >= survivors || remat || c == 1 && f.is_wide(v) {
+                        if after_call >= survivors || remat && (c != 0 || kept >= spare || !f.remat(v).is_some_and(M::worth_keeping)) || c == 1 && f.is_wide(v) {
                             continue;
                         }
                         after_call += 1;
+                        kept += remat as usize;
                     }
                     if remat {
                         if peak + remats >= k {
@@ -469,11 +501,11 @@ impl<M: Machine> Spiller<'_, M> {
                     }
                 }
                 let mut room = k.saturating_sub((peak + remats).max(picks[c].len() + left_out));
-                if let (0, Some(across)) = (c, self.across[self.fl.loop_of[b] as usize]) {
-                    room = room.min((survivors + through_n).saturating_sub(across as usize));
+                if c == 0 && self.across[self.fl.loop_of[b] as usize].is_some() {
+                    room = room.min(spare.saturating_sub(kept));
                 }
-                for &(_, dist, v) in &through[c] {
-                    if room == 0 {
+                for &(remat, dist, v) in &through[c] {
+                    if room <= if remat && c != 0 { k / LOOSE } else { 0 } {
                         break;
                     }
                     room -= 1;
@@ -633,11 +665,11 @@ impl<M: Machine> Spiller<'_, M> {
         let base = ins.ops as usize;
         let ops = f.opnds(ins);
         let nd = ins.ndefs as usize;
-        let mut fixed_early = 0u64;
+        let mut fixed_early: Bits = 0;
         let clobbers = f.clobbers(ins);
         let halves_lost = clobbers.inter(M::HALF_SAVED);
         let mut fixed_late = clobbers.minus(M::HALF_SAVED).0;
-        let mut passing = 0u64;
+        let mut passing: Bits = 0;
         let mut early = [0u32; CLASSES];
         let mut late = [0u32; CLASSES];
         for o in &ops[..nd] {
@@ -687,14 +719,17 @@ impl<M: Machine> Spiller<'_, M> {
                 continue;
             }
             let used = if o.has(Opnd::LATE) { USED | USED_LATE } else { USED };
+            let is_nothing = o.has(Opnd::ZERO) && f.is_zero(o.v);
             if let Some(p) = at {
                 let h = &mut self.w[c][p];
                 h.next = self.after[base + k];
-                h.used |= used;
-                self.plan.op_frag[base + k] = h.frag;
+                if !is_nothing {
+                    h.used |= used;
+                    self.plan.op_frag[base + k] = h.frag;
+                }
                 continue;
             }
-            if o.has(Opnd::ZERO) && f.is_zero(o.v) {
+            if is_nothing {
                 continue;
             }
             let after = self.after[base + k];

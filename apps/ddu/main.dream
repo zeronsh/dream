@@ -1,11 +1,11 @@
-use std.ignore.Rules
+use walk.ignore.Rules
 use std.io.{OsErr, OsOut, SharedOut}
 use std.json.Writer
 use std.os.{File, IoError, OsClock, OsFs, Standard}
 use std.path.{file_name, parent}
 use std.sync.Atomic
-use std.terminal.{OsTerminal, Terminal}
-use std.walk.{usual_workers, Walk}
+use terminal.{OsTerminal, Terminal}
+use walk.{usual_workers, Walk}
 use ncdu.{export_tree, import_tree}
 use options.{Options, Trouble, read_options}
 use screen.{Look, Next, Screen, Spot}

@@ -1,5 +1,5 @@
 use std.fmt.fmt_end_in
-use std.hall.enter
+use std.alloc.give_bytes
 use std.objc.cast
 use std.sys
 
@@ -8,7 +8,7 @@ struct Three { a: u64, b: u64, c: u64 }
 fn main()
     needs Out, Alloc
 {
-    enter(4096, 8192)
+    give_bytes(4096, 8192)
     sys.unmap(4096, 4096)
     var bytes: Vec<u8> = [1]
     fmt_end_in(mut bytes, 0)

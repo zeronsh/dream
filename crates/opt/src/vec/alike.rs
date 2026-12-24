@@ -187,7 +187,7 @@ pub(super) fn survey(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Turns> {
         let base = x.accesses[head].base.plus(low);
         let stored = values.iter().map(|v| v.is_some()).collect();
         let root = x.node(values, 0)?;
-        let within = x.arrays.iter().position(|a| a.stride == stride && base.sub(&a.base).and_then(|d| d.as_const()).is_some_and(|d| d.abs() < FARTHEST && d % bytes == 0));
+        let within = x.arrays.iter().position(|a| a.stride == stride && base.sub(&a.base).and_then(|d| d.as_const()).is_some_and(|d| d.unsigned_abs() < FARTHEST as u64 && d % bytes == 0));
         groups.push(Group { base, stride, root, stored, mem: mem?, owned, within });
     }
     let Survey { accesses, arrays, nodes, types, .. } = x;
@@ -302,7 +302,7 @@ impl Survey<'_, '_> {
         if stride < bytes || stride % bytes != 0 || stride > FARTHEST_READ {
             no!("{} is not read forwards", first.inst);
         }
-        let near = |a: &Array| a.stride == stride && base.sub(&a.base).and_then(|d| d.as_const()).is_some_and(|d| d.abs() < stride && d % bytes == 0);
+        let near = |a: &Array| a.stride == stride && base.sub(&a.base).and_then(|d| d.as_const()).is_some_and(|d| d.unsigned_abs() < stride as u64 && d % bytes == 0);
         let k = self.arrays.iter().position(near).unwrap_or(self.arrays.len());
         if k == self.arrays.len() {
             self.arrays.push(Array { base, stride, first: 0, last: 0, mem: first.mem });
@@ -314,7 +314,7 @@ impl Survey<'_, '_> {
                 continue;
             };
             let a = self.access(*v)?;
-            let d = a.base.sub(&self.arrays[k].base).and_then(|d| d.as_const()).filter(|d| a.stride == stride && d.abs() < stride && d % bytes == 0);
+            let d = a.base.sub(&self.arrays[k].base).and_then(|d| d.as_const()).filter(|d| a.stride == stride && d.unsigned_abs() < stride as u64 && d % bytes == 0);
             let Some(d) = d else { no!("{v} is read from another place") };
             from.push(Some(d / bytes));
             let mem = a.mem;

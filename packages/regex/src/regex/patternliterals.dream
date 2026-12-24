@@ -1,0 +1,1724 @@
+@trusted
+
+use std.cpu.has_newer_cpu_for
+use std.intrinsics.{
+    ctz, simd_and, simd_eq, simd_load, simd_mask, simd_or, simd_shr, simd_shuffle_bytes, simd_splat,
+    slice_ptr
+}
+use std.option.Option
+use regex.patternsteps.{free_rows, utf8_byte, width_of}
+use regex.patternsyntax.{FOREVER, Options, Part, PatternError, Tree, parse}
+use std.rand.{Rand, Random}
+
+const SHARE: [u16; 256] = [
+    1, 1, 1, 1, 1, 1, 1, 39, 1, 208, 1959, 1, 1, 22, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    14258, 54, 423, 239, 177, 22, 95, 307, 643, 644, 364, 48, 754, 343, 806, 357,
+    590, 433, 416, 253, 220, 191, 229, 172, 200, 185, 519, 294, 221, 439, 344, 23,
+    68, 433, 164, 366, 247, 470, 225, 157, 108, 395, 23, 68, 309, 167, 312, 285,
+    249, 12, 317, 351, 435, 173, 84, 81, 55, 65, 19, 129, 84, 129, 8, 879,
+    34, 2164, 532, 1245, 1211, 4009, 997, 570, 823, 2240, 52, 241, 1572, 871, 2146, 2046,
+    971, 83, 2117, 2274, 2873, 993, 330, 305, 284, 474, 73, 212, 80, 211, 12, 1,
+    60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60,
+    60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60,
+    60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60,
+    60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60,
+    2, 2, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200,
+    200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200,
+    200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200,
+    200, 200, 200, 200, 200, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2
+]
+
+const MOST_SEQUENCES: usize = 64
+const MOST_WORDS: usize = 200
+const MOST_WEIGHED: usize = 64
+const LONGEST: usize = 128
+const MOST_BEYOND: u32 = 1300
+const BUCKETS: usize = 8
+const PLACES: usize = 4
+const SPAN: usize = 8
+const BATCH: usize = 8
+const FIRST_BATCH: usize = 8
+const BESIDE: [f64; 4] = [1.0, 4.0, 1.5, 1.0]
+const KNOWN_BITS: usize = 65536
+const MOST_KNOWN: usize = 4096
+const MOST_CELLS: usize = 4096
+const MOST_CHARS: u32 = 8
+const MOST_COPIES: u32 = 32
+
+@derive(Clone)
+pub struct ByteSet {
+    words: [u64; 4] = [0; 4]
+}
+
+impl ByteSet {
+    pub fn of(b: u8) -> ByteSet {
+        var set = ByteSet {}
+        set.add(b)
+        set
+    }
+    pub fn add(mut self, b: u8) { self.words[(b >> 6) as usize] |= 1u64 << (b & 63) }
+    @inline
+    pub fn has(self, b: u8) -> bool { self.words[(b >> 6) as usize] >> (b & 63) & 1 == 1 }
+    pub fn count(self) -> u32 {
+        var n = 0u32
+        for w in self.words { n += w.count_ones() }
+        n
+    }
+    fn only(self) -> Option<u8> {
+        if self.count() != 1 { return None }
+        for i in 0..4usize {
+            if self.words[i] != 0 {
+                return Some((i * 64) as u8 + self.words[i].trailing_zeros() as u8)
+            }
+        }
+        None
+    }
+    pub fn unite(mut self, other: ByteSet) {
+        for i in 0..4usize { self.words[i] |= other.words[i] }
+    }
+    fn common_bits(self) -> (u8, u8) {
+        var (all, any) = (255u8, 0u8)
+        for b in 0..256u32 {
+            if self.has(b as u8) {
+                all &= b as u8
+                any |= b as u8
+            }
+        }
+        (all, any)
+    }
+    fn meets(self, other: ByteSet) -> bool {
+        (0..4usize).any(|i| self.words[i] & other.words[i] != 0)
+    }
+    fn is_same(self, other: ByteSet) -> bool { self.words == other.words }
+    fn weight(self, from: usize) -> u32 {
+        var total = 0u32
+        for i in from..from + 2 {
+            var left = self.words[i]
+            while left != 0 {
+                total += SHARE[i * 64 + left.trailing_zeros() as usize] as u32
+                left &= left - 1
+            }
+        }
+        total
+    }
+    pub fn folded(self) -> Option<(u8, u8)> { folded_byte(self) }
+    pub fn has_beyond(self) -> bool { (self.words[2] | self.words[3]) != 0 }
+    pub fn share(self) -> f64 {
+        (self.weight(0) + min(self.weight(2), MOST_BEYOND)) as f64 / 65536.0
+    }
+}
+
+pub type Sequence = Vec<ByteSet>
+
+const ANY_WIDTH: usize = usize.MAX
+pub const SHORT_LEAD: usize = 64
+
+@derive(Clone)
+pub struct Lead {
+    most: usize = 0
+    set: ByteSet = ByteSet {}
+}
+
+impl Lead {
+    fn anything() -> Lead {
+        var all = Lead { most: ANY_WIDTH }
+        all.set.words = [u64.MAX; 4]
+        all
+    }
+
+    fn after(self, before: Lead) -> Lead {
+        var both = Lead { most: self.most +| before.most, set: self.set }
+        both.set.unite(before.set)
+        both
+    }
+
+    fn or_else(self, other: Lead) -> Lead {
+        var both = Lead { most: max(self.most, other.most), set: self.set }
+        both.set.unite(other.set)
+        both
+    }
+
+    fn times(self, most: u32) -> Lead {
+        if self.most == 0 { return Lead {} }
+        let times = if most == FOREVER { ANY_WIDTH } else { most as usize }
+        Lead { most: self.most.checked_mul(times) else { ANY_WIDTH }, set: self.set }
+    }
+
+    pub fn is_useful(self) -> bool {
+        self.most <= SHORT_LEAD || !self.set.has(10) || self.set.share() < 0.5
+    }
+
+    pub fn start(self, bytes: [u8], from: usize, at: usize) -> usize {
+        let least = if at - from <= self.most { from } else { at - self.most }
+        var i = at
+        while i > least && self.set.has(bytes[i - 1]) { i -= 1 }
+        i
+    }
+}
+
+struct Inside {
+    all: Vec<Vec<ByteSet>>
+    lead: Lead
+    score: f64 = 1.0
+}
+
+struct Found {
+    exact: Option<Vec<Vec<ByteSet>>>
+    prefix: Vec<Vec<ByteSet>>
+    suffix: Inside
+    inner: Option<Inside>
+    whole: Lead
+}
+
+fn nothing() -> Vec<Vec<ByteSet>>
+    needs Alloc
+{
+    [[]]
+}
+
+fn unknown(whole: Lead) -> Found
+    needs Alloc
+{
+    Found {
+        exact: None
+        prefix: nothing()
+        suffix: Inside { all: nothing(), lead: whole.clone() }
+        inner: None
+        whole
+    }
+}
+
+fn exactly(move all: Vec<Vec<ByteSet>>) -> Found
+    needs Alloc
+{
+    Found {
+        prefix: all.clone()
+        suffix: Inside { all: all.clone(), lead: Lead {} }
+        whole: lead_of(all)
+        exact: Some(move all)
+        inner: None
+    }
+}
+
+fn lead_of(all: [Vec<ByteSet>]) -> Lead {
+    var lead = Lead {}
+    for s in all {
+        lead.most = max(lead.most, s.len)
+        for set in s { lead.set.unite(set) }
+    }
+    lead
+}
+
+fn cells(all: [Vec<ByteSet>]) -> usize {
+    var n = 0usize
+    for s in all { n += s.len }
+    n
+}
+
+fn crossed(left: [Vec<ByteSet>], right: [Vec<ByteSet>]) -> Option<Vec<Vec<ByteSet>>>
+    needs Alloc
+{
+    if left.len * right.len > MOST_SEQUENCES { return None }
+    if cells(left) * right.len + cells(right) * left.len > MOST_CELLS { return None }
+    var out: Vec<Vec<ByteSet>> = []
+    for a in left {
+        for b in right {
+            if a.len + b.len > LONGEST { return None }
+            var both = a.clone()
+            both.extend(b)
+            out.push(move both)
+        }
+    }
+    Some(move out)
+}
+
+fn joined(left: [Vec<ByteSet>], right: [Vec<ByteSet>]) -> Vec<Vec<ByteSet>>
+    needs Alloc
+{
+    var all: Vec<Vec<ByteSet>> = []
+    for s in left { all.push(s.clone()) }
+    for s in right {
+        if s.len == 1 && all.len > 0 && all[all.len - 1].len == 1 {
+            let last = all.len - 1
+            all[last][0].unite(s[0])
+        } else {
+            all.push(s.clone())
+        }
+    }
+    all
+}
+
+fn rarity(sequence: [ByteSet]) -> f64 {
+    var lowest = [1.0f64; 3]
+    var share = 1.0
+    for k in 0..sequence.len {
+        if k == 0 || !sequence[k].is_same(sequence[k - 1]) { share = sequence[k].share() }
+        var x = share
+        for i in 0..3usize {
+            if x < lowest[i] {
+                let y = lowest[i]
+                lowest[i] = x
+                x = y
+            }
+        }
+    }
+    lowest[0] * lowest[1] * lowest[2]
+}
+
+pub fn share_of(all: [Vec<ByteSet>]) -> f64 {
+    var total = 0.0
+    for s in all { total += rarity(s) }
+    total
+}
+
+fn better(move best: Option<Inside>, other: [Vec<ByteSet>], lead: Lead) -> Option<Inside>
+    needs Alloc
+{
+    let score = share_of(other)
+    if score >= 1.0 || best is Some(b) && b.score <= score { return best }
+    Some(Inside { all: other.clone_all(), lead, score })
+}
+
+struct Extractor {
+    tree: Tree
+}
+
+impl Extractor {
+    fn span(self, index: u32) -> Lead {
+        match self.tree.parts[index as usize] {
+            Empty | Look(_, _) | Around { .. } | Never => Lead {}
+            Back { .. } | Keep => Lead.anything()
+            Byte(b) => Lead { most: 1, set: ByteSet.of(b) }
+            Char(c) => {
+                let n = width_of(c)
+                var lead = Lead { most: n }
+                for i in 0..n { lead.set.add(utf8_byte(c, n, i)) }
+                lead
+            }
+            Bytes(set) => {
+                var lead = Lead { most: 1 }
+                for (a, b) in self.tree.sets[set as usize] {
+                    for c in a..=b { lead.set.add(c as u8) }
+                }
+                lead
+            }
+            Chars(set) => {
+                var lead = Lead { most: 1 }
+                for (a, b) in self.tree.sets[set as usize] {
+                    if a < 128 {
+                        for c in a..=min(b, 127) { lead.set.add(c as u8) }
+                    }
+                    if b < 128 { continue }
+                    lead.most = max(lead.most, width_of(b))
+                    for c in 128..256u32 { lead.set.add(c as u8) }
+                }
+                lead
+            }
+            Sequence(first, count) => {
+                var lead = Lead {}
+                for item in self.tree.items(first, count) { lead = self.span(item).after(lead) }
+                lead
+            }
+            Choice(first, count) => {
+                var lead = Lead {}
+                for item in self.tree.items(first, count) { lead = self.span(item).or_else(lead) }
+                lead
+            }
+            Repeat { inner, most, .. } => self.span(inner).times(most)
+            Group(inner, _) | Atomic(inner) => self.span(inner)
+        }
+    }
+
+    fn of(self, index: u32) -> Found
+        needs Alloc
+    {
+        match self.tree.parts[index as usize] {
+            Empty | Look(_, _) => exactly(nothing())
+            Never => unknown(Lead {})
+            Byte(b) => exactly([[ByteSet.of(b)]])
+            Char(c) => exactly([encoded(c)])
+            Bytes(set) => {
+                var all = ByteSet {}
+                for (a, b) in self.tree.sets[set as usize] {
+                    for c in a..=b { all.add(c as u8) }
+                }
+                if all.count() > 128 {
+                    unknown(Lead { most: 1, set: all })
+                } else {
+                    exactly([[all]])
+                }
+            }
+            Chars(set) => {
+                match of_chars(self.tree.sets[set as usize]) {
+                    Some(all) => exactly(all.clone())
+                    None => unknown(self.span(index))
+                }
+            }
+            Sequence(first, count) => {
+                var chain = Chain.new()
+                for item in self.tree.items(first, count) { chain.add(self.of(item)) }
+                chain.end()
+            }
+            Choice(first, count) => {
+                if count as usize > MOST_SEQUENCES { return unknown(self.span(index)) }
+                var whole: Option<Found> = None
+                for item in self.tree.items(first, count) {
+                    let next = self.of(item)
+                    whole = Some(match move whole {
+                        None => next
+                        Some(before) => either(before, next)
+                    })
+                }
+                match move whole {
+                    Some(f) => f
+                    None => unknown(Lead {})
+                }
+            }
+            Repeat { inner, least, most, lazy } => {
+                if least == 0 {
+                    if most == 1 {
+                        let item = self.of(inner)
+                        if item.exact is Some(all) && all.len < MOST_SEQUENCES {
+                            let none = nothing()
+                            return exactly(if lazy { joined(none, all) } else { joined(all, none) })
+                        }
+                    }
+                    return unknown(self.span(index))
+                }
+                let item = self.of(inner)
+                var chain = Chain.new()
+                for _ in 0..min(least, MOST_COPIES) { chain.add(item) }
+                if least == most && least <= MOST_COPIES { return chain.end() }
+                var whole = chain.end()
+                whole.exact = None
+                whole.whole = item.whole.times(most)
+                whole.suffix.lead = whole.whole.clone()
+                whole
+            }
+            Group(inner, _) | Atomic(inner) => self.of(inner)
+            Around { .. } | Back { .. } | Keep => unknown(self.span(index))
+        }
+    }
+}
+
+fn encoded(c: u32) -> Vec<ByteSet>
+    needs Alloc
+{
+    let n = width_of(c)
+    (0..n).map(|i| ByteSet.of(utf8_byte(c, n, i))).collect()
+}
+
+fn of_chars(ranges: [(u32, u32)]) -> Option<Vec<Vec<ByteSet>>>
+    needs Alloc
+{
+    var narrow = ByteSet {}
+    var wide = 0u32
+    for (a, b) in ranges {
+        if a < 128 {
+            for c in a..=min(b, 127) { narrow.add(c as u8) }
+        }
+        if b >= 128 { wide = wide +| (b - max(a, 128) + 1) }
+    }
+    if wide > MOST_CHARS { return None }
+    var all: Vec<Vec<ByteSet>> = []
+    if narrow.count() > 0 { all.push([narrow]) }
+    for (a, b) in ranges {
+        if b < 128 { continue }
+        for c in max(a, 128)..=b { add_merged(mut all, encoded(c)) }
+    }
+    Some(move all)
+}
+
+fn add_merged(mut all: Vec<Vec<ByteSet>>, move next: Vec<ByteSet>)
+    needs Alloc
+{
+    for i in 0..all.len {
+        if all[i].len != next.len { continue }
+        var different = 0usize
+        var place = 0usize
+        for k in 0..next.len {
+            if !all[i][k].is_same(next[k]) {
+                different += 1
+                place = k
+            }
+        }
+        if different <= 1 {
+            all[i][place].unite(next[place])
+            return
+        }
+    }
+    all.push(move next)
+}
+
+fn either(a: Found, b: Found) -> Found
+    needs Alloc
+{
+    let fits = |x: [Vec<ByteSet>], y: [Vec<ByteSet>]| x.len + y.len <= MOST_WORDS
+    let union = |x: [Vec<ByteSet>], y: [Vec<ByteSet>]| if fits(x, y) {
+        joined(x, y)
+    } else {
+        nothing()
+    }
+    let exact = if a.exact is Some(x) && b.exact is Some(y) && fits(x, y) {
+        Some(joined(x, y))
+    } else {
+        None
+    }
+    let (left, right) = (a.best(), b.best())
+    Found {
+        exact: move exact
+        prefix: union(a.prefix, b.prefix)
+        suffix: Inside {
+            all: union(a.suffix.all, b.suffix.all)
+            lead: a.suffix.lead.or_else(b.suffix.lead)
+        }
+        inner: Some(Inside {
+            all: union(left.all, right.all)
+            lead: left.lead.or_else(right.lead)
+        })
+        whole: a.whole.or_else(b.whole)
+    }
+}
+
+impl Found {
+    fn best(self) -> Inside
+        needs Alloc
+    {
+        var best = better(None, self.prefix, Lead {})
+        best = better(move best, self.suffix.all, self.suffix.lead)
+        if self.inner is Some(inside) { best = better(move best, inside.all, inside.lead) }
+        match move best {
+            Some(inside) => inside
+            None => Inside { all: nothing(), lead: Lead {} }
+        }
+    }
+}
+
+struct Chain {
+    head: Vec<Vec<ByteSet>>
+    tail: Vec<Vec<ByteSet>>
+    lead: Lead = Lead {}
+    whole: Lead = Lead {}
+    inner: Option<Inside> = None
+    exact: bool = true
+    open: bool = true
+}
+
+impl Chain {
+    fn new() -> Chain
+        needs Alloc
+    {
+        Chain { head: nothing(), tail: nothing() }
+    }
+
+    fn add(mut self, item: Found)
+        needs Alloc
+    {
+        let before = self.whole.clone()
+        self.whole = item.whole.after(before)
+        if item.exact is Some(all) {
+            if crossed(self.tail, all) is Some(both) {
+                self.tail = both.clone()
+            } else {
+                self.cut()
+                self.tail = all.clone()
+                self.lead = before
+            }
+            return
+        }
+        if crossed(self.tail, item.prefix) is Some(both) {
+            self.inner = better(take(mut self.inner), both, self.lead)
+            if self.open { self.head = both.clone() }
+        } else {
+            self.inner = better(take(mut self.inner), self.tail, self.lead)
+            if self.open { self.head = self.tail.clone() }
+        }
+        if item.inner is Some(inside) {
+            self.inner = better(take(mut self.inner), inside.all, inside.lead.after(before))
+        }
+        self.open = false
+        self.exact = false
+        self.tail = item.suffix.all.clone()
+        self.lead = item.suffix.lead.after(before)
+    }
+
+    fn cut(mut self)
+        needs Alloc
+    {
+        self.inner = better(take(mut self.inner), self.tail, self.lead)
+        if self.open { self.head = self.tail.clone() }
+        self.open = false
+        self.exact = false
+    }
+
+    fn end(mut self) -> Found
+        needs Alloc
+    {
+        if self.exact { return exactly(self.tail.clone()) }
+        Found {
+            exact: None
+            prefix: self.head.clone()
+            suffix: Inside { all: self.tail.clone(), lead: self.lead.clone() }
+            inner: better(take(mut self.inner), self.tail, self.lead)
+            whole: self.whole.clone()
+        }
+    }
+}
+
+pub struct Literals {
+    exact: bool
+    apart: bool
+    prefix: Option<Finder>
+    inner: Option<Finder>
+    lead: Lead
+}
+
+const TOO_COMMON: f64 = 0.008
+
+pub fn finder_of_first(starts: ByteSet) -> Option<Finder>
+    needs Alloc
+{
+    if starts.count() == 0 || starts.share() > 0.03 { return None }
+    Some(Finder.new([[starts]]))
+}
+
+pub fn literals_of(tree: Tree, looks: bool) -> Literals
+    needs Alloc
+{
+    let found = Extractor {
+        tree: Tree {
+            parts: tree.parts.clone(),
+            children: tree.children.clone(),
+            sets: tree.sets.clone(),
+            root: tree.root
+        }
+    }.of(tree.root)
+    let exact = found.exact is Some(_) && !looks
+    let prefix = finder_of(found.prefix, exact)
+    let best = found.best()
+    let inner = if share_of(best.all) < share_of(found.prefix) {
+        finder_of(best.all, false)
+    } else {
+        None
+    }
+    let apart = found.exact is Some(all) && none_starts_another(all)
+    Literals {
+        exact: exact && prefix is Some(_),
+        apart,
+        prefix: move prefix,
+        inner: move inner,
+        lead: best.lead
+    }
+}
+
+fn none_starts_another(all: [Vec<ByteSet>]) -> bool {
+    for short in all {
+        for long in all {
+            if short.len < long.len && (0..short.len).all(|i| short[i].meets(long[i])) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn finder_of(all: [Vec<ByteSet>], exact: bool) -> Option<Finder>
+    needs Alloc
+{
+    if all.len == 0 || all.iter().any(|s| s.len == 0) { return None }
+    if share_of(all) > TOO_COMMON && !(exact && all.len <= 8 && share_of(all) < 0.1) { return None }
+    Some(Finder.new(all))
+}
+
+@derive(Clone)
+struct Shape {
+    or_first: u8 = 0
+    first: u8 = 0
+    or_second: u8 = 0
+    second: u8 = 0
+    or_third: u8 = 0
+    third: u8 = 0
+    first_at: usize = 0
+    second_at: usize = 0
+    third_at: usize = 0
+}
+
+impl Shape {
+    @inline
+    fn reach(self) -> usize { max(self.first_at, max(self.second_at, self.third_at)) }
+}
+
+@derive(Clone)
+@sealed
+pub struct Finder {
+    all: Vec<Vec<ByteSet>>
+    texts: Vec<Vec<u8>>
+    buckets: Vec<Vec<u32>>
+    pair: Option<Shape>
+    tested: [usize; PLACES]
+    places: usize
+    low: [[u8; 64]; 4]
+    high: [[u8; 64]; 4]
+    shared: [u64; 8]
+    needed: [u64; 8]
+    known: Vec<u64>
+    of_places: u64
+    shortest: usize
+}
+
+impl Finder {
+    pub fn free(move self)
+        needs Alloc
+    {
+        free_rows(move self.all)
+        free_rows(move self.texts)
+        free_rows(move self.buckets)
+        self.known.free()
+    }
+}
+
+struct Halves {
+    low: u32 = 0
+    high: u32 = 0
+}
+
+impl Halves {
+    fn of(set: ByteSet) -> Halves {
+        var halves = Halves {}
+        for b in 0..256usize {
+            if set.has(b as u8) {
+                halves.low |= 1u32 << (b & 15) as u32
+                halves.high |= 1u32 << (b >> 4) as u32
+            }
+        }
+        halves
+    }
+
+    fn allow(self, bucket: usize, mut low: [u8; 64], mut high: [u8; 64]) {
+        for k in 0..64usize {
+            if self.low >> (k & 15) as u32 & 1 == 1 { low[k] |= 1u8 << (bucket & 7) as u32 }
+            if self.high >> (k & 15) as u32 & 1 == 1 { high[k] |= 1u8 << (bucket & 7) as u32 }
+        }
+    }
+
+    fn unite(mut self, other: Halves) {
+        self.low |= other.low
+        self.high |= other.high
+    }
+
+    fn share(self) -> f64 {
+        var total = 0u32
+        for high in 0..16usize {
+            if self.high >> high as u32 & 1 == 0 { continue }
+            for low in 0..16usize {
+                if self.low >> low as u32 & 1 == 1 { total += SHARE[high * 16 + low] as u32 }
+            }
+        }
+        total as f64 / 65536.0
+    }
+}
+
+@inline
+fn mixed(eight: u64) -> usize { (eight *% 0x9E37_79B9_7F4A_7C15 >> 48) as usize }
+
+fn folded_byte(set: ByteSet) -> Option<(u8, u8)> {
+    if set.only() is Some(b) { return Some((0, b)) }
+    if set.count() != 2 { return None }
+    var first: Option<u8> = None
+    for b in 0..256usize {
+        if set.has(b as u8) {
+            if first is Some(a) {
+                let bit = a ^ b as u8
+                return if bit.count_ones() == 1 { Some((bit, a | bit)) } else { None }
+            }
+            first = Some(b as u8)
+        }
+    }
+    None
+}
+
+impl Finder {
+    pub fn new(all: [Vec<ByteSet>]) -> Finder
+        needs Alloc
+    {
+        var texts: Vec<Vec<u8>> = []
+        for s in all {
+            var text: Vec<u8> = []
+            for set in s {
+                if set.only() is Some(b) { text.push(b) }
+            }
+            if text.len < s.len { text.clear() }
+            texts.push(move text)
+        }
+        var shortest = usize.MAX
+        for s in all { shortest = min(shortest, s.len) }
+        var f = Finder {
+            all: all.clone_all()
+            texts: move texts
+            buckets: []
+            pair: None
+            tested: [0; PLACES]
+            places: min(shortest, PLACES)
+            low: [[0; 64]; 4]
+            high: [[0; 64]; 4]
+            shared: [0; 8]
+            needed: [1; 8]
+            known: []
+            of_places: 0
+            shortest
+        }
+        if all.len == 1 { f.pair = pair_of(all[0]) }
+        if f.pair is None { f.fill_masks() }
+        f
+    }
+
+    fn choose_places(mut self)
+        needs Alloc
+    {
+        let shortest = self.shortest
+        var shares: Vec<f64> = []
+        for s in self.all {
+            for k in 0..shortest {
+                shares.push(if k > 0 && s[k].is_same(s[k - 1]) {
+                    shares[shares.len - 1]
+                } else {
+                    s[k].share()
+                })
+            }
+        }
+        let share_at = |tested: [usize]| {
+            var total = 0.0
+            for row in shares.chunks(shortest) {
+                var share = 1.0
+                for k in tested { share *= row[k] }
+                total += share
+            }
+            total
+        }
+        var (lowest, from) = (f64.INFINITY, 0usize)
+        for at in 0..=self.shortest - self.places {
+            let total = share_at([at, at + 1, at + 2, at + 3][..self.places])
+            if total < lowest {
+                lowest = total
+                from = at
+            }
+        }
+        from = min(from, self.shortest -| SPAN)
+        let span = min(self.shortest - from, SPAN)
+        lowest = f64.INFINITY
+        for chosen in 1..1u32 << span as u32 {
+            if chosen.count_ones() as usize != self.places { continue }
+            var tested = [0usize; PLACES]
+            var (left, likelier) = (chosen, 1.0)
+            for k in 0..self.places {
+                tested[k] = from + left.trailing_zeros() as usize
+                left &= left -% 1
+                if k > 0 { likelier *= BESIDE[min(tested[k] -| tested[k - 1], 3)] }
+            }
+            let total = share_at(tested[..self.places]) * likelier
+            if total < lowest {
+                lowest = total
+                self.tested = tested
+            }
+        }
+        for k in self.places..PLACES { self.tested[k] = self.tested[0] }
+        for k in 0..self.places {
+            self.of_places |= 255u64 << (8 * (self.tested[k] -| self.tested[0])) as u32
+        }
+    }
+
+    fn fill_masks(mut self)
+        needs Alloc
+    {
+        self.choose_places()
+        for _ in 0..BUCKETS { self.buckets.push([]) }
+        let order = self.bucketed()
+        for i in 0..order.len {
+            let (index, bucket) = order[i]
+            self.buckets[bucket].push(index as u32)
+            self.gate(bucket, index)
+            for p in 0..self.places {
+                Halves.of(self.all[index][self.tested[p]])
+                    .allow(bucket, mut self.low[p], mut self.high[p])
+            }
+        }
+        for p in self.places..PLACES {
+            self.low[p] = [255; 64]
+            self.high[p] = [255; 64]
+        }
+        if self.all.len > BUCKETS && self.places >= 3 { self.know() }
+    }
+
+    fn gate(mut self, bucket: usize, index: usize) {
+        let is_first = self.buckets[bucket].len == 1
+        for k in 0..8usize {
+            let (all, any) = if k < self.all[index].len {
+                self.all[index][k].common_bits()
+            } else {
+                (0u8, 0u8)
+            }
+            let at = 8 * k as u32
+            let same = ~(all ^ any)
+            let before = (self.needed[bucket] >> at) as u8
+            let kept = if k >= self.all[index].len {
+                0u8
+            } else if is_first {
+                same
+            } else {
+                same & (self.shared[bucket] >> at) as u8 & ~(before ^ all)
+            }
+            let clear = ~(255u64 << at)
+            self.shared[bucket] = self.shared[bucket] & clear | (kept as u64) << at
+            self.needed[bucket] = self.needed[bucket] & clear | ((all & kept) as u64) << at
+        }
+    }
+    @inline
+    fn let_in(self, word: u64) -> u8 {
+        let shared: Simd<u64, 8> = Simd.load(self.shared)
+        (Simd.splat(word) & shared).lanes_eq(Simd.load(self.needed)).mask() as u8
+    }
+    fn bucketed(self) -> Vec<(usize, usize)>
+        needs Alloc
+    {
+        let n = self.all.len
+        var out: Vec<(usize, usize)> = []
+        if n <= BUCKETS {
+            for i in 0..n { out.push((i, i)) }
+            return out
+        }
+        var order: Vec<(u32, usize)> = []
+        for i in 0..n {
+            var key = 0u32
+            for p in 0..self.places {
+                let halves = Halves.of(self.all[i][self.tested[p]])
+                key = key << 8 |
+                    (halves.high.trailing_zeros() << 4 | halves.low.trailing_zeros()) & 255
+            }
+            order.push((key, i))
+        }
+        order.sort_by(|a, b| a.0.cmp(b.0))
+        if n > MOST_WEIGHED {
+            for i in 0..n { out.push((order[i].1, i * BUCKETS / n)) }
+            return out
+        }
+        var halves: Vec<Halves> = []
+        for (_, i) in order {
+            for p in 0..self.places { halves.push(Halves.of(self.all[i][self.tested[p]])) }
+        }
+        var least: Vec<f64> = [f64.INFINITY; (n + 1) * (BUCKETS + 1)]
+        var cut: Vec<usize> = [0; (n + 1) * (BUCKETS + 1)]
+        for k in 0..=BUCKETS { least[k] = 0.0 }
+        for from in 0..n {
+            var together = [Halves {}; 4]
+            for to in from + 1..=n {
+                var cost = 1.0
+                for p in 0..self.places {
+                    together[p].unite(halves[(to - 1) * self.places + p])
+                    cost *= together[p].share()
+                }
+                for k in 1..=BUCKETS {
+                    let total = least[from * (BUCKETS + 1) + k - 1] + cost
+                    if total < least[to * (BUCKETS + 1) + k] {
+                        least[to * (BUCKETS + 1) + k] = total
+                        cut[to * (BUCKETS + 1) + k] = from
+                    }
+                }
+            }
+        }
+        var to = n
+        var k = BUCKETS
+        while to > 0 && k > 0 {
+            let from = cut[to * (BUCKETS + 1) + k]
+            for i in from..to { out.push((order[i].1, k - 1)) }
+            to = from
+            k -= 1
+        }
+        out
+    }
+
+    fn know(mut self)
+        needs Alloc
+    {
+        var all: Vec<u64> = []
+        for s in self.all {
+            var some: Vec<u64> = [0]
+            for p in 0..self.places {
+                let shift = (8 * (self.tested[p] -| self.tested[0])) as u32
+                var more: Vec<u64> = []
+                for b in 0..256usize {
+                    if !s[self.tested[p]].has(b as u8) { continue }
+                    for four in some { more.push(four | (b as u64) << shift) }
+                    if all.len + more.len > MOST_KNOWN { return }
+                }
+                some = move more
+            }
+            all.extend(some)
+        }
+        self.known = [0u64; KNOWN_BITS / 64]
+        for four in all {
+            let bit = mixed(four)
+            self.known[bit >> 6] |= 1u64 << (bit & 63) as u32
+        }
+    }
+
+    @inline
+    fn may_be_at(self, bytes: [u8], at: usize) -> bool {
+        if self.known.is_empty() { return true }
+        let place = at + self.tested[0]
+        if bytes.len < 8 || place > bytes.len - 8 { return true }
+        let bit = mixed(bytes.read<u64>(place) & self.of_places)
+        self.known[bit >> 6] >> (bit & 63) as u32 & 1 == 1
+    }
+
+    @inline
+    fn fits(self, bytes: [u8], index: usize, at: usize) -> bool {
+        let sets = self.all[index]
+        if at > bytes.len || sets.len > bytes.len - at { return false }
+        let text = self.texts[index]
+        if text.len == sets.len { return bytes[at..at + text.len] == text.as_slice() }
+        for i in 0..sets.len {
+            if !sets[i].has(bytes[at + i]) { return false }
+        }
+        true
+    }
+
+    fn any_at(self, bytes: [u8], at: usize, hint: u8) -> Option<usize> {
+        var best = usize.MAX
+        var bits = hint
+        while bits != 0 {
+            let bucket = bits.trailing_zeros() as usize
+            bits &= bits -% 1
+            for i in self.buckets[bucket] {
+                if (i as usize) < best && self.fits(bytes, i as usize, at) { best = i as usize }
+            }
+        }
+        if best == usize.MAX { None } else { Some(best) }
+    }
+
+    pub fn at(self, bytes: [u8], at: usize) -> Option<usize> {
+        for i in 0..self.all.len {
+            if self.fits(bytes, i, at) { return Some(i) }
+        }
+        None
+    }
+
+    pub fn len_of(self, index: usize) -> usize { self.all[index].len }
+
+    pub fn count(self) -> usize { self.all.len }
+    pub fn most(self) -> usize {
+        var most = 0usize
+        for s in self.all { most = max(most, s.len) }
+        most
+    }
+
+    pub fn next(self, bytes: [u8], from: usize) -> Option<(usize, usize)> {
+        if from > bytes.len || bytes.len - from < self.shortest { return None }
+        match self.pair {
+            Some(pair) => {
+                let reach = pair.reach()
+                let at = if bytes.len >= 64 + reach && has_newer_cpu_for(bytes.len) {
+                    self.next_pair_wide(pair, bytes, from)?
+                } else if bytes.len >= 32 + reach {
+                    self.next_pair<32>(pair, bytes, from)?
+                } else if bytes.len >= 16 + reach {
+                    self.next_pair<16>(pair, bytes, from)?
+                } else {
+                    self.next_pair_slowly(pair, bytes, from)?
+                }
+                Some((at, 0))
+            }
+            None => {
+                let reach = self.tested[self.places - 1]
+                if bytes.len >= 64 + reach && has_newer_cpu_for(bytes.len) {
+                    self.next_masked_wide(bytes, from)
+                } else if bytes.len >= 32 + reach {
+                    self.next_masked<32>(bytes, from)
+                } else if bytes.len >= 16 + reach {
+                    self.next_masked<16>(bytes, from)
+                } else {
+                    self.next_masked_slowly(bytes, from)
+                }
+            }
+        }
+    }
+
+    @inline
+    fn next_pair<const N: usize>(self, pair: Shape, bytes: [u8], from: usize) -> Option<usize>
+        requires N > 0 && N <= 64 && bytes.len >= N
+    {
+        let Shape { first_at, second_at, third_at, .. } = pair
+        let reach = max(first_at, max(second_at, third_at))
+        let or_first: Simd<u8, N> = Simd.splat(pair.or_first)
+        let first: Simd<u8, N> = Simd.splat(pair.first)
+        let or_second: Simd<u8, N> = Simd.splat(pair.or_second)
+        let second: Simd<u8, N> = Simd.splat(pair.second)
+        let or_third: Simd<u8, N> = Simd.splat(pair.or_third)
+        let third: Simd<u8, N> = Simd.splat(pair.third)
+        let hits = |a: [u8], b: [u8], c: [u8], at: usize| {
+            (Simd.load(a[at..at + N]) | or_first).lanes_eq(first) &
+                (Simd.load(b[at..at + N]) | or_second).lanes_eq(second) &
+                (Simd.load(c[at..at + N]) | or_third).lanes_eq(third)
+        }
+        if reach > bytes.len - N { return None }
+        let end = bytes.len - N - reach
+        var (i, singly) = (from, from)
+        while i < end + N {
+            if i >= singly {
+                while i <= end && end - i > 3 * N {
+                    let a = bytes[i + first_at..][..4 * N]
+                    let b = bytes[i + second_at..][..4 * N]
+                    let c = bytes[i + third_at..][..4 * N]
+                    let low = hits(a, b, c, 0) | hits(a, b, c, N)
+                    let high = hits(a, b, c, 2 * N) | hits(a, b, c, 3 * N)
+                    if (low | high).mask64() != 0 { break }
+                    i += 4 * N
+                }
+                singly = i + 4 * N
+            }
+            let start = min(i, end)
+            let (a, b) = (bytes[start + first_at..][..N], bytes[start + second_at..][..N])
+            var mask = hits(a, b, bytes[start + third_at..][..N], 0).mask64()
+            mask &= u64.MAX << (i - start) as u32
+            while mask != 0 {
+                let at = start + ctz(mask) as usize
+                mask &= mask -% 1
+                if self.fits(bytes, 0, at) { return Some(at) }
+            }
+            i += N
+        }
+        None
+    }
+
+    @newer_cpu
+    @noinline
+    fn next_pair_wide(self, pair: Shape, bytes: [u8], from: usize) -> Option<usize>
+        requires bytes.len >= 64
+    {
+        self.next_pair<64>(pair, bytes, from)
+    }
+
+    fn next_pair_slowly(self, pair: Shape, bytes: [u8], from: usize) -> Option<usize> {
+        for i in from..=bytes.len - self.shortest {
+            if bytes[i + pair.first_at] | pair.or_first == pair.first && self.fits(bytes, 0, i) {
+                return Some(i)
+            }
+        }
+        None
+    }
+
+    @inline
+    fn next_masked<const N: usize>(self, bytes: [u8], from: usize) -> Option<(usize, usize)>
+        requires N > 0 && N <= 64 && bytes.len >= N
+    {
+        let window = self.tested[0]
+        let last = self.tested[self.places - 1] -| window
+        let at_b = min(self.tested[1] -| window, last)
+        let at_c = min(self.tested[2] -| window, last)
+        let at_d = min(self.tested[3] -| window, last)
+        let nibble: Simd<u8, N> = Simd.splat(15)
+        let zero: Simd<u8, N> = Simd.splat(0)
+        let low_a: Simd<u8, N> = Simd.load(self.low[0])
+        let high_a: Simd<u8, N> = Simd.load(self.high[0])
+        let low_b: Simd<u8, N> = Simd.load(self.low[1])
+        let high_b: Simd<u8, N> = Simd.load(self.high[1])
+        let low_c: Simd<u8, N> = Simd.load(self.low[2])
+        let high_c: Simd<u8, N> = Simd.load(self.high[2])
+        let low_d: Simd<u8, N> = Simd.load(self.low[3])
+        let high_d: Simd<u8, N> = Simd.load(self.high[3])
+        let buckets = |room: [u8]| {
+            let a: Simd<u8, N> = Simd.load(room[..N])
+            let b: Simd<u8, N> = Simd.load(room[at_b..at_b + N])
+            let c: Simd<u8, N> = Simd.load(room[at_c..at_c + N])
+            let d: Simd<u8, N> = Simd.load(room[at_d..at_d + N])
+            low_a.lookup(a & nibble) &
+                high_a.lookup(a >> 4) &
+                (low_b.lookup(b & nibble) & high_b.lookup(b >> 4)) &
+                (low_c.lookup(c & nibble) & high_c.lookup(c >> 4)) &
+                (low_d.lookup(d & nibble) & high_d.lookup(d >> 4))
+        }
+        if window + last > bytes.len - N { return None }
+        let end = bytes.len - N - (window + last)
+        var masks = [0u64; BATCH]
+        var (i, batch) = (from, FIRST_BATCH)
+        while i <= end && end - i >= 64 {
+            let count = min(batch, (end - i) / 64)
+            let room = bytes[i + window..][..count * 64 + last]
+            var some = 0u64
+            for b in 0..count {
+                var mask = 0u64
+                for part in 0..64 / N {
+                    let found = buckets(room[b * 64 + part * N..][..N + last])
+                    mask |= (found.lanes_eq(zero).mask64() ^ every<N>()) << (part * N) as u32
+                }
+                masks[b] = mask
+                some |= ((mask != 0) as u64) << b as u32
+            }
+            while some != 0 {
+                let b = ctz(some) as usize
+                some &= some -% 1
+                var mask = masks[b]
+                while mask != 0 {
+                    let at = i + b * 64 + ctz(mask) as usize
+                    mask &= mask -% 1
+                    if self.which_at(bytes, at) is Some(index) { return Some((at, index)) }
+                }
+            }
+            i += count * 64
+            batch = min(2 * batch, BATCH)
+        }
+        while i < end + N {
+            let start = min(i, end)
+            let found = buckets(bytes[start + window..][..N + last])
+            var mask = (found.lanes_eq(zero).mask64() ^ every<N>()) & u64.MAX << (i - start) as u32
+            while mask != 0 {
+                let at = start + ctz(mask) as usize
+                mask &= mask -% 1
+                if self.which_at(bytes, at) is Some(index) { return Some((at, index)) }
+            }
+            i += N
+        }
+        None
+    }
+
+    @inline
+    fn which_at(self, bytes: [u8], at: usize) -> Option<usize> {
+        if !self.may_be_at(bytes, at) { return None }
+        let hint = if bytes.len - at >= 8 {
+            self.let_in(bytes.read<u64>(at))
+        } else {
+            self.hint_at(bytes, at)
+        }
+        if hint == 0 { return None }
+        self.any_at(bytes, at, hint)
+    }
+
+    @newer_cpu
+    @noinline
+    fn next_masked_wide(self, bytes: [u8], from: usize) -> Option<(usize, usize)>
+        requires bytes.len >= 64
+    {
+        self.next_masked<64>(bytes, from)
+    }
+
+    @inline
+    fn hint_at(self, bytes: [u8], at: usize) -> u8 {
+        var hint = 255u8
+        for k in 0..self.places {
+            let b = bytes[at + self.tested[k]]
+            hint &= self.low[k][(b & 15) as usize] & self.high[k][(b >> 4) as usize]
+        }
+        hint
+    }
+
+    fn next_masked_slowly(self, bytes: [u8], from: usize) -> Option<(usize, usize)> {
+        for i in from..=bytes.len - self.shortest {
+            let hint = self.hint_at(bytes, i)
+            if hint != 0 && self.any_at(bytes, i, hint) is Some(index) { return Some((i, index)) }
+        }
+        None
+    }
+}
+
+@inline
+fn every<const N: usize>() -> u64 {
+    if N >= 64 { u64.MAX } else { (1u64 << N as u32) - 1 }
+}
+
+fn pair_of(sequence: [ByteSet]) -> Option<Shape> {
+    var rarest = [(f64.INFINITY, usize.MAX); 3]
+    for i in 0..sequence.len {
+        if folded_byte(sequence[i]) is None { continue }
+        var one = (sequence[i].share(), i)
+        for mut place in mut rarest {
+            if one.0 < place.0 {
+                let after = place
+                place = one
+                one = after
+            }
+        }
+    }
+    let first_at = rarest[0].1
+    if first_at >= sequence.len { return None }
+    let second_at = if rarest[1].1 < sequence.len { rarest[1].1 } else { first_at }
+    if second_at == first_at && sequence.len > 1 { return None }
+    let third_at = if rarest[2].1 < sequence.len { rarest[2].1 } else { second_at }
+    let (or_first, first) = folded_byte(sequence[first_at])?
+    let (or_second, second) = folded_byte(sequence[second_at])?
+    let (or_third, third) = folded_byte(sequence[third_at])?
+    Some(Shape {
+        or_first,
+        first,
+        or_second,
+        second,
+        or_third,
+        third,
+        first_at,
+        second_at,
+        third_at
+    })
+}
+
+fn literals(text: str, options: Options = Options {}) -> Literals
+    needs Alloc
+    fails PatternError
+{
+    literals_of(parse([text], options)?, false)
+}
+
+fn shown(all: [Vec<ByteSet>]) -> String
+    needs Alloc
+{
+    var out = String.new()
+    for s in all {
+        if out.len > 0 { out.push('|') }
+        for set in s {
+            match folded_byte(set) {
+                Some((bit, b)) => {
+                    if bit != 0 { out.push('~') }
+                    out.push(b as char)
+                }
+                None => out.push('#')
+            }
+        }
+    }
+    out
+}
+
+fn wanted(text: str, options: Options = Options {}) -> String
+    needs Alloc
+    fails PatternError
+{
+    let l = literals(text, options)?
+    let name = if l.exact { "exact" } else { "prefix" }
+    let first = if l.prefix is Some(f) { "{name} {shown(f.all)}" } else { "" }
+    let second = if l.inner is Some(f) { " inner {shown(f.all)}" } else { "" }
+    "{first}{second}"
+}
+
+@derive(Clone)
+pub struct Stretch {
+    low: [u8; 32]
+    high: [u8; 32]
+    outside: bool
+    members: ByteSet
+    once: bool
+}
+
+pub fn stretch_of(tree: Tree) -> Option<Stretch> {
+    var root = tree.parts[tree.root as usize]
+    while root is Group(inner, _) { root = tree.parts[inner as usize] }
+    var one = root
+    var once = true
+    if root is Repeat { inner, least, most, lazy } {
+        if least != 1 || most != FOREVER || lazy { return None }
+        one = tree.parts[inner as usize]
+        once = false
+    }
+    while one is Group(part, _) { one = tree.parts[part as usize] }
+    var members = ByteSet {}
+    match one {
+        Byte(b) => members.add(b)
+        Bytes(set) => {
+            for (a, b) in tree.sets[set as usize] {
+                for c in a..=min(b, 255) { members.add(c as u8) }
+            }
+        }
+        Char(c) if c < 128 => members.add(c as u8)
+        Chars(set) => {
+            for (a, b) in tree.sets[set as usize] {
+                if b >= 128 { return None }
+                for c in a..=b { members.add(c as u8) }
+            }
+        }
+        _ => return None
+    }
+    let outside = members.words[2] == u64.MAX && members.words[3] == u64.MAX
+    if !outside && (members.words[2] | members.words[3]) != 0 { return None }
+    Some(Stretch.of(members, once))
+}
+
+impl Stretch {
+    fn of(members: ByteSet, once: bool) -> Stretch {
+        let outside = members.words[2] == u64.MAX && members.words[3] == u64.MAX
+        var s = Stretch { low: [0; 32], high: [0; 32], outside, members, once }
+        for b in 0..128u8 {
+            if members.has(b) == outside { continue }
+            for half in [0usize, 16] {
+                s.low[half + (b & 15) as usize] |= 1u8 << (b >> 4) as u32
+                s.high[half + (b >> 4) as usize] |= 1u8 << (b >> 4) as u32
+            }
+        }
+        s
+    }
+
+    pub fn until(set: ByteSet) -> Option<Stretch> {
+        var stops = ByteSet { words: set.words }
+        if (stops.words[2] | stops.words[3]) != 0 {
+            stops.words[2] = u64.MAX
+            stops.words[3] = u64.MAX
+        }
+        if stops.count() > 0 && stops.share() > 0.1 { return None }
+        Some(Stretch.of(stops, false))
+    }
+
+    pub fn next(self, bytes: [u8], from: usize, member: bool) -> usize {
+        let p = slice_ptr(bytes)
+        let nibble: Simd<u8, 32> = simd_splat(15u8)
+        let zero: Simd<u8, 32> = simd_splat(0u8)
+        let low = simd_load<u8, 32>(slice_ptr(self.low))
+        let high = simd_load<u8, 32>(slice_ptr(self.high))
+        let flip = if member == self.outside { 0u32 } else { u32.MAX }
+        let others = |at: usize| {
+            let v = simd_load<u8, 32>(p.add(at))
+            simd_eq(
+                simd_and(
+                    simd_shuffle_bytes(low, simd_and(v, nibble)),
+                    simd_shuffle_bytes(high, simd_shr(v, 4))
+                ),
+                zero
+            )
+        }
+        var i = from
+        var skipped = 0u32
+        while i < bytes.len && bytes.len >= 32 {
+            if i > bytes.len - 32 {
+                skipped = (i + 32 - bytes.len) as u32
+                i = bytes.len - 32
+            }
+            let mask = (simd_mask(others(i)) ^ flip) & (u32.MAX << skipped)
+            if mask != 0 { return i + ctz(mask) as usize }
+            if skipped > 0 { return bytes.len }
+            i += 32
+            while i + 128 <= bytes.len {
+                let (a, b, c, d) = (others(i), others(i + 32), others(i + 64), others(i + 96))
+                let more = if flip == 0 {
+                    simd_mask(simd_or(simd_or(a, b), simd_or(c, d)))
+                } else {
+                    ~simd_mask(simd_and(simd_and(a, b), simd_and(c, d)))
+                }
+                if more != 0 { break }
+                i += 128
+            }
+        }
+        while i < bytes.len {
+            if self.members.has(bytes[i]) == member { return i }
+            i += 1
+        }
+        bytes.len
+    }
+
+    pub fn back(self, bytes: [u8], from: usize, to: usize) -> usize {
+        let p = slice_ptr(bytes)
+        let nibble: Simd<u8, 32> = simd_splat(15u8)
+        let zero: Simd<u8, 32> = simd_splat(0u8)
+        let low = simd_load<u8, 32>(slice_ptr(self.low))
+        let high = simd_load<u8, 32>(slice_ptr(self.high))
+        let flip = if self.outside { 0u32 } else { u32.MAX }
+        let others = |at: usize| {
+            let v = simd_load<u8, 32>(p.add(at))
+            simd_eq(
+                simd_and(
+                    simd_shuffle_bytes(low, simd_and(v, nibble)),
+                    simd_shuffle_bytes(high, simd_shr(v, 4))
+                ),
+                zero
+            )
+        }
+        var i = from
+        while i >= to + 32 && i <= bytes.len {
+            let mask = simd_mask(others(i - 32)) ^ flip
+            if mask != 0 { return i - mask.leading_zeros() as usize }
+            i -= 32
+            while i >= to + 128 {
+                let (a, b, c, d) = (others(i - 32), others(i - 64), others(i - 96), others(i - 128))
+                let more = if flip == 0 {
+                    simd_mask(simd_or(simd_or(a, b), simd_or(c, d)))
+                } else {
+                    ~simd_mask(simd_and(simd_and(a, b), simd_and(c, d)))
+                }
+                if more != 0 { break }
+                i -= 128
+            }
+        }
+        while i > to && !self.members.has(bytes[i - 1]) { i -= 1 }
+        i
+    }
+
+    pub fn first(self, bytes: [u8], from: usize) -> Option<usize> {
+        let at = self.next(bytes, from, true)
+        if at == bytes.len { None } else { Some(at) }
+    }
+    pub fn end(self, bytes: [u8], start: usize) -> usize {
+        if self.once { start + 1 } else { self.next(bytes, start + 1, false) }
+    }
+    pub fn grows(self) -> bool { !self.once }
+}
+
+@derive(Clone)
+pub struct Row {
+    low: [u8; 32]
+    high: [u8; 32]
+    beyond: bool
+    members: ByteSet
+    least: usize
+}
+
+fn longest_repeat(tree: Tree, part: u32) -> Option<(u32, u32)> {
+    match tree.parts[part as usize] {
+        Group(inner, _) => longest_repeat(tree, inner)
+        Sequence(first, count) => {
+            var best: Option<(u32, u32)> = None
+            for item in tree.items(first, count) {
+                if longest_repeat(tree, item) is Some((set, least)) {
+                    if best is None || best is Some((_, most)) && least > most {
+                        best = Some((set, least))
+                    }
+                }
+            }
+            best
+        }
+        Repeat { inner, least, .. } => {
+            var one = tree.parts[inner as usize]
+            while one is Group(within, _) { one = tree.parts[within as usize] }
+            match one {
+                Bytes(set) | Chars(set) => Some((set, least))
+                _ => None
+            }
+        }
+        _ => None
+    }
+}
+
+pub fn row_of(tree: Tree, line_end: u8) -> Option<Row> {
+    let (set, least) = longest_repeat(tree, tree.root)?
+    if least < 4 { return None }
+    var members = ByteSet {}
+    var beyond = false
+    for (a, b) in tree.sets[set as usize] {
+        if a < 128 { for c in a..=min(b, 127) { members.add(c as u8) } }
+        if b >= 128 { beyond = true }
+    }
+    if beyond { for c in 128..=255u32 { members.add(c as u8) } }
+    if members.has(line_end) { return None }
+    var row = Row {
+        low: [0; 32],
+        high: [0; 32],
+        beyond,
+        members,
+        least: min(least as usize, 32)
+    }
+    for b in 0..128u8 {
+        if !members.has(b) { continue }
+        for half in [0usize, 16] {
+            row.low[half + (b & 15) as usize] |= 1u8 << (b >> 4) as u32
+            row.high[half + (b >> 4) as usize] |= 1u8 << (b >> 4) as u32
+        }
+    }
+    Some(row)
+}
+
+impl Row {
+    pub fn next(self, bytes: [u8], from: usize) -> Option<usize> {
+        let p = slice_ptr(bytes)
+        let nibble: Simd<u8, 32> = simd_splat(15u8)
+        let zero: Simd<u8, 32> = simd_splat(0u8)
+        let low = simd_load<u8, 32>(slice_ptr(self.low))
+        let high = simd_load<u8, 32>(slice_ptr(self.high))
+        let beyond = self.beyond
+        let members = |at: usize| {
+            let v = simd_load<u8, 32>(p.add(at))
+            let bits = simd_and(
+                simd_shuffle_bytes(low, simd_and(v, nibble)),
+                simd_shuffle_bytes(high, simd_shr(v, 4))
+            )
+            let ascii = ~simd_mask(simd_eq(bits, zero))
+            if beyond { ascii | simd_mask(v) } else { ascii }
+        }
+        let least = self.least
+        var i = from
+        while i + 64 <= bytes.len {
+            var starts = members(i) as u64 | members(i + 32) as u64 << 32
+            var width = 1usize
+            while width * 2 <= least {
+                starts &= starts >> width as u32
+                width *= 2
+            }
+            starts &= starts >> (least - width) as u32
+            if starts != 0 { return Some(i + ctz(starts) as usize) }
+            i += 65 - least
+        }
+        var run = 0usize
+        while i < bytes.len {
+            run = if self.members.has(bytes[i]) { run + 1 } else { 0 }
+            i += 1
+            if run == least { return Some(i - least) }
+        }
+        None
+    }
+}
+
+test "rows of a class are found where a slow search finds them" {
+    provide Rand = Random.new(11)
+    for (text, any) in [
+        (r"[ab]{4}", "ab"),
+        (r"x[a-c]{7,}y?", "abc"),
+        (r"\d{33}", "0123"),
+        (r"(é|a)?[aé]{5}", "aé")
+    ] {
+        let tree = parse([text], Options {})?
+        let row = row_of(tree, 10) else { panic("{text} has no row") }
+        for _ in 0..200 {
+            var bytes: Vec<u8> = []
+            for _ in 0..Rand.below(300) {
+                bytes.push(if Rand.below(12) == 0 {
+                    b'\n'
+                } else {
+                    any.bytes()[Rand.below(any.len as u64) as usize]
+                })
+            }
+            let from = Rand.below(bytes.len as u64 + 1) as usize
+            var wanted: Option<usize> = None
+            for at in from..bytes.len {
+                if at + row.least > bytes.len { break }
+                if bytes[at..at + row.least].iter().all(|b| row.members.has(b)) {
+                    wanted = Some(at)
+                    break
+                }
+            }
+            expect row.next(bytes, from) == wanted
+        }
+    }
+    expect row_of(parse([r"[ab]{3}"], Options {})?, 10) is None
+    expect row_of(parse([r"[^a]{5}"], Options {})?, 10) is None
+}
+
+test "literals that a match must contain" {
+    expect wanted("hello")? == "exact hello"
+    expect wanted("foo|bar|quux")? == "exact foo|bar|quux"
+    expect wanted("(ab|cd)xy")? == "exact abxy|cdxy"
+    expect wanted("[a-z]+_SUSPEND")? == " inner #_SUSPEND"
+    expect wanted("Holmes.*Watson")? == "prefix Holmes"
+    expect wanted("Holmes.*Quux")? == "prefix Holmes inner Quux"
+    expect wanted("(a|z)([bq]|x|c|de)w")? == "exact ##w|#dew"
+    expect wanted("wq", Options { ignore_case: true })? == "exact ~w~q"
+    expect wanted("ab*c")? == "" && wanted(".")? == ""
+}
+
+fn slowly(all: [Vec<ByteSet>], bytes: [u8], from: usize) -> Option<(usize, usize)> {
+    for at in from..=bytes.len {
+        for i in 0..all.len {
+            if all[i].len > bytes.len - at { continue }
+            var same = true
+            for k in 0..all[i].len { same &= all[i][k].has(bytes[at + k]) }
+            if same { return Some((at, i)) }
+        }
+    }
+    None
+}
+
+test "finders find what a slow search finds" {
+    provide Rand = Random.new(7)
+    for text in [
+        "ab",
+        "a",
+        "abcabd",
+        "ab|ba|cc",
+        "a|bb|ccc|dd|ab|ba|ca|cb|dcba",
+        "(?i)ab",
+        "(?i)a|bc",
+        "[ab]c[ab]",
+        "abc|bcd|cde|dea|eab|aaa|bbb|ccc|ddd|eee|ace",
+        "(?i)abca|bcdb|cdec|dead|eabeab|aaaa|bbbb|cccc|ddddd|eeee|aceb|bcda|abcdea",
+        "[a-c]d"
+    ] {
+        let found = Extractor { tree: parse([text], Options {})? }
+        let all = found.of(found.tree.root).exact else { panic("{text} is not exact") }
+        let finder = Finder.new(all)
+        for round in 0..300usize {
+            let letters = 2 + round as u32 % 5
+            let len = Rand.below(200) as usize
+            var bytes: Vec<u8> = []
+            for _ in 0..len {
+                let c = b'a' + Rand.below(letters as u64) as u8
+                bytes.push(if Rand.below(6) == 0 { c - 32 } else { c })
+            }
+            let from = Rand.below(len as u64 + 1) as usize
+            if finder.next(bytes, from) != slowly(all, bytes, from) {
+                panic("{text} in {str.from_utf8(bytes):?} from {from}: {finder.next(bytes, from):?} for {slowly(all, bytes, from):?}")
+            }
+        }
+    }
+}
+
+test "finders look at every place before the end of a short and a long text" {
+    for text in ["ne", "needle", "needle|thread"] {
+        let found = Extractor { tree: parse([text], Options {})? }
+        let all = found.of(found.tree.root).exact else { panic("{text} is not exact") }
+        let finder = Finder.new(all)
+        let word = if text.split_once("|") is Some((first, _)) { first } else { text }
+        for len in [word.len, 63, 64, 100, 300, 421, 20000] {
+            var bytes: Vec<u8> = []
+            for _ in 0..len { bytes.push(b'-') }
+            for left in 0..=min(len, 600) { expect finder.next(bytes, len - left) == None }
+            let last = len - word.len
+            bytes[last..].copy_from(word.bytes)
+            for left in 0..=min(last, 600) {
+                expect finder.next(bytes, last - left) == Some((last, 0))
+            }
+        }
+    }
+}
+
+test "finders leap over long texts without words" {
+    provide Rand = Random.new(17)
+    for text in [
+        "ab|ba|cc",
+        "abc|bcd|cbad",
+        "(?i)quop|terr|vel1|sura",
+        "abcd|bcde|cdea|deab|eabc|aabb|bbcc|ccdd|ddee|eeaa|abab"
+    ] {
+        let found = Extractor { tree: parse([text], Options {})? }
+        let all = found.of(found.tree.root).exact else { panic("{text} is not exact") }
+        let finder = Finder.new(all)
+        for _ in 0..60 {
+            var bytes: Vec<u8> = []
+            for _ in 0..1100 + Rand.below(3000) {
+                let b = Rand.below(256) as u8
+                bytes.push(if Rand.below(40) == 0 { b'a' + b % 5 } else { b })
+            }
+            for _ in 0..Rand.below(3) {
+                let one = all[Rand.below(64) as usize % max(all.len, 1)].as_slice()
+                let at = Rand.below(1000) as usize
+                for k in 0..one.len { if one[k].only() is Some(b) { bytes[at + k] = b } }
+            }
+            let from = Rand.below(700) as usize
+            expect finder.next(bytes, from) == slowly(all, bytes, from)
+        }
+    }
+}
+
+test "stretches end where a slow search ends them" {
+    provide Rand = Random.new(11)
+    for round in 0..400usize {
+        var stops = ByteSet {}
+        let kind = Rand.below(3)
+        for _ in 0..Rand.below(4) { stops.add(Rand.below(if kind == 0 { 256 } else { 128 }) as u8) }
+        let Some(stretch) = Stretch.until(stops) else { continue }
+        var bytes: Vec<u8> = []
+        for _ in 0..Rand.below(700) {
+            let b = Rand.below(256) as u8
+            bytes.push(if stretch.members.has(b) && Rand.below(8) != 0 { b'a' } else { b })
+        }
+        let from = Rand.below(bytes.len as u64 + 1) as usize
+        for member in [true, false] {
+            var right = from
+            while right < bytes.len && stretch.members.has(bytes[right]) != member { right += 1 }
+            expect stretch.next(bytes, from, member) == right
+        }
+        let to = Rand.below(from as u64 + 1) as usize
+        var right = from
+        while right > to && !stretch.members.has(bytes[right - 1]) { right -= 1 }
+        expect stretch.back(bytes, from, to) == right
+    }
+}

@@ -1,0 +1,210 @@
+@trusted
+use std.intrinsics.{addr_of, int_to_ptr, on_cores}
+
+use std.mem.replace
+use std.memory.{lasting, lent}
+use std.net.{Listener, Net, Socket}
+use std.os.IoError
+use std.sync.{end_turn, take_turn}
+use std.task.{
+    Cancelled, call_back, cancel_run, enter_scope, fiber_at, is_cancelled, leave_scope, rest,
+    task_here
+}
+use std.time.{Duration, millis}
+
+const PAUSE: Duration = millis(20)
+
+pub struct Hall {
+    host: usize = 0
+    door: usize = 0
+    depth: u32 = 0
+    is_closing: bool = false
+    is_empty: bool = false
+    first: usize = 0
+    turn: u32 = 0
+    invariant host == 0 || lasting(fiber_at(host), 1)
+    invariant door == 0 || lasting(fiber_at(door), 1)
+}
+
+pub struct Guest {
+    hall: usize = 0
+    task: usize = 0
+    depth: u32 = 0
+    next: usize = 0
+    previous: usize = 0
+    was_called: bool = false
+    invariant task == 0 || lasting(fiber_at(task), 1)
+}
+
+@inline
+fn hall_at(at: usize) -> ptr<Hall>
+    ensures lasting(result, 1) && lent(result, 1)
+{
+    int_to_ptr<Hall>(at)
+}
+
+@inline
+fn guest_at(at: usize) -> ptr<Guest>
+    ensures lasting(result, 1) && lent(result, 1)
+{
+    int_to_ptr<Guest>(at)
+}
+
+@inline
+fn in_hall<R>(at: usize, f: once fn(mut Hall) -> R) -> R { hall_at(at).change(f) }
+
+@inline
+fn of_guest<R>(at: usize, f: once fn(mut Guest) -> R) -> R { guest_at(at).change(f) }
+
+@inline
+fn in_turn<R>(hall: usize, f: once fn() -> R) -> R {
+    if !on_cores() { return f() }
+    let turn = addr_of(hall_at(hall).place().turn)
+    take_turn(turn)
+    defer end_turn(turn)
+    f()
+}
+
+@inline
+fn hall_of(guest: usize) -> usize { of_guest(guest, |mut g| g.hall) }
+
+pub fn enter(hall: usize, guest: usize) {
+    in_turn(hall, || {
+        let next = in_hall(hall, |mut h| replace(mut h.first, guest))
+        of_guest(guest, |mut g| {
+            g.hall = hall
+            g.next = next
+        })
+        if next != 0 { of_guest(next, |mut g| g.previous = guest) }
+    })
+}
+
+pub fn leave(guest: usize) {
+    let hall = hall_of(guest)
+    in_turn(hall, || unlink(hall, guest))
+}
+
+fn unlink(hall: usize, guest: usize) {
+    let (next, previous) = of_guest(guest, |mut g| (g.next, g.previous))
+    if next != 0 { of_guest(next, |mut g| g.previous = previous) }
+    if previous != 0 {
+        of_guest(previous, |mut g| g.next = next)
+    } else {
+        in_hall(hall, |mut h| h.first = next)
+    }
+}
+
+pub fn is_closing(guest: usize) -> bool {
+    if guest == 0 { return false }
+    let hall = hall_of(guest)
+    in_turn(hall, || in_hall(hall, |mut h| h.is_closing))
+}
+
+pub fn while_idle<T, E>(guest: usize, body: once fn() -> T fails E) -> Option<T>
+    fails E
+{
+    let depth = enter_scope()
+    let hall = hall_of(guest)
+    let was_called = in_turn(
+        hall,
+        || of_guest(guest, |mut g| {
+            g.task = task_here()
+            g.depth = depth
+            on_cores() && replace(mut g.was_called, false)
+        })
+    )
+    if was_called { cancel_run(task_here(), depth) }
+    let outcome = try body()
+    in_turn(hall, || of_guest(guest, |mut g| g.task = 0))
+    let is_called = leave_scope(depth)
+    match move outcome {
+        Ok(x) => Some(move x)
+        Err(e) => {
+            if !is_called { fail e }
+            None
+        }
+    }
+}
+
+pub fn call(guest: usize) { in_turn(hall_of(guest), || call_in_turn(guest)) }
+
+fn call_in_turn(guest: usize) {
+    of_guest(guest, |mut g| {
+        if g.task != 0 {
+            cancel_run(g.task, g.depth)
+        } else if on_cores() {
+            g.was_called = true
+        }
+    })
+}
+
+fn passes(e: IoError) -> bool {
+    match e {
+        TooManyOpen | Unreachable | ConnectionReset | TimedOut => true
+        Other(12 | 64 | 71 | 92 | 105 | 112) => true
+        _ => false
+    }
+}
+
+pub fn admit(hall: usize, listener: Listener) -> Option<Socket>
+    needs Net, Io
+    fails IoError
+{
+    loop {
+        if in_turn(hall, || in_hall(hall, |mut h| h.is_closing)) { return None }
+        let depth = enter_scope()
+        let was_closed = in_turn(
+            hall,
+            || in_hall(hall, |mut h| {
+                h.door = task_here()
+                h.depth = depth
+                on_cores() && h.is_closing
+            })
+        )
+        if was_closed { cancel_run(task_here(), depth) }
+        let outcome = try Net.accept(listener)
+        let waits = outcome is Err(e) && passes(e)
+        if waits { try Io.sleep(PAUSE) }
+        in_turn(hall, || in_hall(hall, |mut h| h.door = 0))
+        let is_told = leave_scope(depth)
+        match move outcome {
+            Ok(socket) => return Some(move socket)
+            Err(e) => if !is_told && !waits { fail e }
+        }
+        if waits && is_cancelled() { fail IoError.Cancelled }
+    }
+}
+
+pub fn close(hall: usize) { in_turn(hall, || close_in_turn(hall)) }
+
+fn close_in_turn(hall: usize) {
+    var at = in_hall(hall, |mut h| {
+        h.is_closing = true
+        if h.door != 0 { cancel_run(h.door, h.depth) }
+        h.first
+    })
+    while at != 0 {
+        call_in_turn(at)
+        at = of_guest(at, |mut g| g.next)
+    }
+}
+
+pub fn end(hall: usize) {
+    in_turn(hall, || {
+        in_hall(hall, |mut h| {
+            h.is_empty = true
+            if h.host != 0 { call_back(h.host) }
+        })
+    })
+}
+
+pub fn await_end(hall: usize)
+    fails Cancelled
+{
+    in_turn(hall, || in_hall(hall, |mut h| h.host = task_here()))
+    loop {
+        if in_turn(hall, || in_hall(hall, |mut h| h.is_empty)) { return }
+        if is_cancelled() { fail Cancelled }
+        rest()
+    }
+}

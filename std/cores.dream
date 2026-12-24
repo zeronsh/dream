@@ -1,16 +1,18 @@
 use std.alloc.{SharedArena, empty_cache}
 use std.cells.close_cells
-use std.crew.{Errand, Slip, close_inbox, new_inbox_of_cores, send_errand, take_back}
+use std.crew.{Errand, Slip, break_off, close_inbox, new_inbox_of_cores, send_errand, take_back}
 use std.dice.{Dice, roll_at}
 use std.intrinsics.{
     addr_of, addr_of_mut, align_of, atomic_add, atomic_and, atomic_cas, atomic_load, atomic_or,
-    atomic_publish, atomic_store, atomic_sub, atomic_xchg, call_addr, crosses_cores, cycle_count,
-    fn_addr, int_to_ptr, on_cores, on_libc, on_wasm, on_windows, pause, publish, size_of,
-    stack_need, switch_task, thread_ptr
+    atomic_publish, atomic_store, atomic_sub, atomic_xchg, blank, call_addr, crosses_cores,
+    cycle_count, fn_addr, int_to_ptr, on_cores, on_libc, on_wasm, on_windows, pause, publish,
+    size_of, stack_need, switch_task, thread_ptr
 }
-use std.memory.{lasting, lent}
+use std.memory.{lasting, lent, ready}
 use std.orders
-use std.ring.{FOREVER, OPEN, Request, WRITE, WRITE_PARTS}
+use std.port
+use std.port.Operation
+use std.ring.{FOREVER, OPEN, READ, Request, WRITE, WRITE_PARTS}
 use std.rt.{cpu_count, map_memory, refuse, unmap_memory}
 use std.sync.{Atomic, end_turn, futex_wait, futex_wake, take_turn}
 use std.sys
@@ -22,6 +24,11 @@ use std.task.{
 }
 use std.thread.{end_of_thread, first_block, start_helper, start_worker, threads}
 use std.time.{Duration, Instant}
+use std.windows
+use std.windows.{
+    Clock, MOST_ARRIVALS, is_bell_at, new_packet, open_port, operation_at, tie_to_port, untie,
+    wait_on_port
+}
 
 pub const MOST_CORES: usize = 256
 
@@ -40,6 +47,7 @@ const COPIED_WORDS: [usize; 15] = [5, 9, 10, 13, 14, 16, 18, 26, 212, 218, 219, 
 const FIRST_WORD: usize = 29
 const BLOCK_BYTES: usize = 2048
 const NOT_STARTED: usize = 1
+const NOT_SUPPORTED: isize = -95
 const FLOOR_BYTES: usize = 65536
 const WORKER_BYTES: usize = 65536
 const DESK_BYTES: usize = 65536
@@ -51,11 +59,29 @@ const AT_ONCE: usize = 32
 const KEPT_AT_HAND: u32 = 128
 const PASSED_ON: u32 = 64
 const UNKNOWN_KIND: u32 = 31
+const RECORDS: usize = 32
+const KINDS: usize = 64
+const NEXT_REST_WORD: usize = 251
+const PREVIOUS_REST_WORD: usize = 252
+const GUARDED_AT_ONCE: usize = 16
+const LEAST_BATCH: usize = 1048576
+const PILE: usize = 256
+const MOST_STOLEN: usize = 32
+const QUICK_PER_PATIENCE: u64 = 160
+const PAGES_LIKE_A_CALL: u64 = 16
+const LARGEST_FLOCK: usize = 64
+const REAPED_AT_ONCE: usize = 32
+const COUNT_SHIFT: usize = usize.BITS as usize - 16
+const LONGEST_COUNT: usize = 65535
+const DONE_MASK: usize = usize.MAX >> 16
 const HIGHEST_FD: usize = 1048576
 const LONGEST_STREAK: u32 = 32
+const LONGEST_WAIT: u64 = 100
 const MOST_HOPS: u32 = 16
 const ROUNDS_OF_SEARCH: usize = 4
 const SPINS: usize = 32
+const MOST_HASTE: u32 = 4
+const LOOT_PER_PATIENCE: u64 = 64
 const MOST_SPARES: usize = 128
 const SHORTEST_TICK: u64 = 1_000_000
 const LONGEST_HOLD: u64 = 5_000_000
@@ -98,7 +124,16 @@ struct Mover {
     key: u64 = 0
     number: u64 = 0
     child: usize = 0
+    need: usize = 0
+    kind: u32 = 0
+    family: usize = 0
+    tail: usize = 0
+    over: usize = 0
+    under: usize = 0
     invariant child == 0 || lasting(mover_at(child), 1)
+    invariant (over == 0 || lasting(mover_at(over), 1)) &&
+        (under == 0 || lasting(mover_at(under), 1))
+    invariant tail == 0 || lasting(mover_at(tail), 1)
 }
 
 struct Party {
@@ -106,9 +141,21 @@ struct Party {
     over: u32 = 0
     first: usize = 0
     live: usize = 0
-    room: usize = 0
     owner: usize
+    is_cut: bool = false
+    apart: [usize; 6] = [0; 6]
+    done: usize = 0
+    invariant owner != 0 && lasting(mover_at(owner), 1)
     invariant first == 0 || lasting(mover_at(first), 1)
+}
+
+struct Offer {
+    party: Party
+    slot: usize = 0
+    code: usize
+    env: usize
+    need: usize
+    rank: u64
 }
 
 struct Alarm {
@@ -121,13 +168,15 @@ struct Shelf {
     streak: u32
     waiting: usize
     paused: Queue
-    fresh: Queue
+    newest: usize
+    oldest: usize
     runs: u64
     holder: usize
-    is_awake: u32
-    hops: u32
     chosen: usize
-    padding: [usize; 5]
+    is_awake: u32
+    padding: [u32; 11]
+    invariant (newest == 0 || lasting(mover_at(newest), 1)) &&
+        (oldest == 0 || lasting(mover_at(oldest), 1))
     invariant holder == 0 || lasting(worker_at(holder), 1)
     invariant chosen == 0 || lasting(mover_at(chosen), 1)
 }
@@ -136,8 +185,7 @@ struct Heap {
     turn: u32
     first: usize
     early: u64
-    watching: isize
-    padding: [usize; 12]
+    padding: [usize; 13]
     invariant first == 0 || lasting(timer_at(first), 1)
 }
 
@@ -162,7 +210,7 @@ struct Waiter {
 struct Fresh {
     at: usize = 0
     end: usize = 0
-    scratch: usize = 0
+    guarded: usize = 0
 }
 
 struct Block {
@@ -198,8 +246,19 @@ struct Worker {
     clock: u64
     clock_cycles: u64
     seen: [u64; 256]
-    free: [usize; 32]
-    count: [u32; 32]
+    seen_offers: [usize; 256]
+    free: [usize; 64]
+    count: [u32; 64]
+    old_at: u64
+    hops: u32
+    haste: u32
+    stolen_at: u64
+    turns: u64
+    watching: isize
+    flock: Queue
+    flock_len: usize
+    top: usize
+    pile: [usize; 256]
     invariant index < MOST_CORES && lasting(floor_at(floor), 1)
     invariant next == 0 || lasting(worker_at(next), 1)
     invariant all == 0 || lasting(worker_at(all), 1)
@@ -234,15 +293,20 @@ struct Floor {
     helped: u64 = 0
     off: u32 = 0
     visitors: u32 = 0
-    resting: isize = 0
     events: usize = 0
     watches: usize = 0
     bell_in: usize = 0
     bell_out: usize = 0
+    port_number: u32 = 0
+    port_clock: Clock = Clock {}
     crew: usize = 0
     minder: usize = 0
-    hoard: [usize; 32] = [0; 32]
-    fresh: [Fresh; 32] = [Fresh {}; 32]
+    hoard: [usize; 64] = [0; 64]
+    fresh: [Fresh; 64] = [Fresh {}; 64]
+    way_to_guard: u32 = sys.NOT_ASKED
+    pace_of_reads: u64 = 0
+    pace_of_writes: u64 = 0
+    pace_of_syncs: u64 = u64.MAX
     blocks: usize = 0
     scratch: usize
     rules: Rules
@@ -266,10 +330,10 @@ struct Asked {
     core: usize
 }
 
-@internal
+@raw
 pub fn count_here() -> usize { if moves() { floor().peek().count } else { 1 } }
 
-@internal
+@raw
 @lang("moves")
 @inline
 pub fn moves() -> bool { on_cores() && thread_ptr().add(WORKER_WORD).load() != 0 }
@@ -278,10 +342,23 @@ pub fn moves() -> bool { on_cores() && thread_ptr().add(WORKER_WORD).load() != 0
 fn mover_at(at: usize) -> ptr<Mover> { int_to_ptr<Mover>(at) }
 
 @inline
+fn this_task() -> usize
+    ensures result != 0 && lasting(mover_at(result), 1)
+{
+    current()
+}
+
+@inline
 fn here() -> ptr<Mover>
     ensures lasting(result, 1)
 {
-    mover_at(current())
+    mover_at(this_task())
+}
+
+fn until_it_ends(mut party: Party) -> ptr<Party>
+    ensures lasting(result, 1)
+{
+    addr_of_mut(mut party)
 }
 
 @inline
@@ -311,7 +388,7 @@ fn fiber_in(at: usize) -> ptr<Fiber>
 
 @inline
 fn free_of(w: ptr<Worker>, kind: usize) -> ptr<usize>
-    requires lasting(w, 1)
+    requires lasting(w, 1) && kind < KINDS
     ensures lasting(result, 1)
 {
     int_to_ptr<usize>(addr_of(w.place().free).address()).add(kind)
@@ -319,15 +396,30 @@ fn free_of(w: ptr<Worker>, kind: usize) -> ptr<usize>
 
 @inline
 fn count_of(w: ptr<Worker>, kind: usize) -> ptr<u32>
-    requires lasting(w, 1)
+    requires lasting(w, 1) && kind < KINDS
     ensures lasting(result, 1)
 {
     int_to_ptr<u32>(addr_of(w.place().count).address()).add(kind)
 }
 
 @inline
+fn pile_of(w: ptr<Worker>, i: usize) -> ptr<usize>
+    requires lasting(w, 1) && i < PILE
+    ensures lasting(result, 1)
+{
+    int_to_ptr<usize>(addr_of(w.place().pile).address()).add(i)
+}
+
+@inline
+fn offer_at(at: usize) -> ptr<Offer>
+    ensures at == 0 || lent(result, 1)
+{
+    int_to_ptr<Offer>(at)
+}
+
+@inline
 fn hoard_of(f: ptr<Floor>, kind: usize) -> ptr<usize>
-    requires lasting(f, 1)
+    requires lasting(f, 1) && kind < KINDS
     ensures lasting(result, 1)
 {
     int_to_ptr<usize>(addr_of(f.place().hoard).address()).add(kind)
@@ -335,7 +427,7 @@ fn hoard_of(f: ptr<Floor>, kind: usize) -> ptr<usize>
 
 @inline
 fn fresh_of(f: ptr<Floor>, kind: usize) -> ptr<Fresh>
-    requires lasting(f, 1)
+    requires lasting(f, 1) && kind < KINDS
     ensures lasting(result, 1)
 {
     int_to_ptr<Fresh>(addr_of(f.place().fresh).address()).add(kind)
@@ -397,7 +489,9 @@ fn state_of(at: usize) -> ptr<u32>
 fn load_of(f: ptr<Floor>, i: usize) -> usize
     requires lasting(f, 1) && i < MOST_CORES
 {
-    atomic_load(addr_of(shelf_of(f, i).place().waiting))
+    let s = shelf_of(f, i)
+    let is_chosen = atomic_load(addr_of(s.place().chosen)) != 0
+    atomic_load(addr_of(s.place().waiting)) + is_chosen as usize
 }
 
 fn lay_on(s: ptr<Shelf>, at: usize)
@@ -407,7 +501,186 @@ fn lay_on(s: ptr<Shelf>, at: usize)
     if mover_at(at).peek().begun {
         push_back(addr_of(s.place().paused), at)
     } else {
-        push_back(addr_of(s.place().fresh), at)
+        lay_fresh(s, at)
+    }
+}
+
+fn lay_fresh(s: ptr<Shelf>, at: usize)
+    requires lasting(s, 1)
+    requires at != 0 && lasting(mover_at(at), 1)
+{
+    let (m, newest) = (mover_at(at), s.peek().newest)
+    link(at, 0)
+    if newest != 0 && mover_at(newest).peek().family == m.peek().family {
+        link(mover_at(newest).peek().tail, at)
+        addr_of(mover_at(newest).place().tail).store(at)
+        return
+    }
+    addr_of(m.place().tail).store(at)
+    addr_of(m.place().over).store(0)
+    addr_of(m.place().under).store(newest)
+    if newest == 0 {
+        addr_of(s.place().oldest).store(at)
+    } else {
+        addr_of(mover_at(newest).place().over).store(at)
+    }
+    addr_of(s.place().newest).store(at)
+}
+
+fn take_fresh(s: ptr<Shelf>, at: usize) -> usize
+    requires lasting(s, 1)
+    requires at != 0 && lasting(mover_at(at), 1)
+    ensures result != 0 && lasting(mover_at(result), 1)
+{
+    let m = mover_at(at).peek()
+    var (above, below) = (m.over, m.under)
+    let heir = next_to(at)
+    if heir != 0 {
+        addr_of(mover_at(heir).place().tail).store(m.tail)
+        addr_of(mover_at(heir).place().over).store(above)
+        addr_of(mover_at(heir).place().under).store(below)
+        (above, below) = (heir, heir)
+    }
+    if m.over == 0 {
+        addr_of(s.place().newest).store(below)
+    } else {
+        addr_of(mover_at(m.over).place().under).store(below)
+    }
+    if m.under == 0 {
+        addr_of(s.place().oldest).store(above)
+    } else {
+        addr_of(mover_at(m.under).place().over).store(above)
+    }
+    at
+}
+
+fn put_out(w: ptr<Worker>, o: ptr<Offer>) -> bool
+    requires lasting(w, 1) && lent(o, 1)
+{
+    let top = w.peek().top
+    if top >= PILE { return false }
+    let slot = pile_of(w, top)
+    addr_of(o.place().slot).store(slot.address())
+    atomic_publish(slot, o.address())
+    atomic_store(addr_of(w.place().top), top + 1)
+    true
+}
+
+fn take_in(o: ptr<Offer>) -> bool
+    requires lent(o, 1)
+{
+    let slot = int_to_ptr<usize>(o.peek().slot)
+    if !atomic_cas(slot, o.address(), 0usize).1 { return false }
+    let w = worker()
+    lower_pile(w)
+    atomic_publish(addr_of(w.place().turns), w.peek().turns + 1)
+    true
+}
+
+fn lower_pile(w: ptr<Worker>)
+    requires lasting(w, 1)
+{
+    let before = min(w.peek().top, PILE)
+    var top = before
+    while top > 0 && atomic_load(pile_of(w, top - 1)) == 0 { top -= 1 }
+    if top != before { atomic_publish(addr_of(w.place().top), top) }
+}
+
+fn take_newest_offer(w: ptr<Worker>) -> usize
+    requires lasting(w, 1)
+{
+    var (top, found) = (min(w.peek().top, PILE), 0usize)
+    if top == 0 { return 0 }
+    while top > 0 && found == 0 {
+        top -= 1
+        found = atomic_xchg(pile_of(w, top), 0usize)
+    }
+    atomic_publish(addr_of(w.place().top), top)
+    found
+}
+
+fn take_oldest_offer(w: ptr<Worker>) -> usize
+    requires lasting(w, 1)
+{
+    for i in 0..min(atomic_load(addr_of(w.place().top)), PILE) {
+        let slot = pile_of(w, i)
+        if atomic_load(slot) == 0 { continue }
+        let at = atomic_xchg(slot, 0usize)
+        if at != 0 { return at }
+    }
+    0
+}
+
+fn oldest_offer_of(w: ptr<Worker>) -> usize
+    requires lasting(w, 1)
+{
+    for i in 0..min(atomic_load(addr_of(w.place().top)), PILE) {
+        let at = atomic_load(pile_of(w, i))
+        if at != 0 { return at }
+    }
+    0
+}
+
+fn holder_of(f: ptr<Floor>, i: usize) -> usize
+    requires lasting(f, 1) && i < MOST_CORES
+    ensures result == 0 || lasting(worker_at(result), 1)
+{
+    atomic_load(addr_of(shelf_of(f, i).place().holder))
+}
+
+fn offers_wait(f: ptr<Floor>) -> bool
+    requires lasting(f, 1)
+{
+    for i in 0..f.peek().count {
+        let holder = holder_of(f, i)
+        if holder != 0 && oldest_offer_of(worker_at(holder)) != 0 { return true }
+    }
+    atomic_load(addr_of(f.place().off)) != 0 && offer_of_one_who_is_off(f, false) != 0
+}
+
+fn offer_of_one_who_is_off(f: ptr<Floor>, takes: bool) -> usize
+    requires lasting(f, 1)
+{
+    var at = atomic_load(addr_of(f.place().all))
+    while at != 0 {
+        let w = worker_at(at)
+        if atomic_load(addr_of(w.place().is_off)) != 0 {
+            let found = if takes { take_oldest_offer(w) } else { oldest_offer_of(w) }
+            if found != 0 { return found }
+        }
+        at = w.peek().all
+    }
+    0
+}
+
+fn accept(w: ptr<Worker>, f: ptr<Floor>, offered: usize) -> usize
+    requires lasting(w, 1) && lasting(f, 1)
+    requires offered != 0
+    ensures result != 0 && lasting(mover_at(result), 1)
+{
+    let o = offer_at(offered)
+    let p = addr_of(o.place().party)
+    let at = take_record(w, f, 0)
+    let turn = addr_of(p.place().turn)
+    let (code, env, need) = (o.peek().code, o.peek().env, o.peek().need)
+    var m = new_mover(f, w.peek().index, o.peek().rank, code, env, p.address(), 0, need)
+    m.family = p.peek().owner
+    m.kind = kind_of_record(0) as u32
+    take_turn(turn)
+    if p.peek().is_cut { m.fiber.cut = 0 }
+    mover_at(at).store(move m)
+    enter_party(p, at)
+    end_turn(turn)
+    at
+}
+
+fn clear_pile(w: ptr<Worker>, f: ptr<Floor>)
+    requires lasting(w, 1) && lasting(f, 1)
+{
+    loop {
+        let offered = take_newest_offer(w)
+        if offered == 0 { return }
+        lay(f, w.peek().index, accept(w, f, offered))
     }
 }
 
@@ -423,14 +696,10 @@ fn lay_down(f: ptr<Floor>, i: usize, at: usize, runs_next: bool)
     requires at != 0 && lasting(mover_at(at), 1)
 {
     let s = shelf_of(f, i)
+    let left = if runs_next { atomic_xchg(addr_of(s.place().chosen), at) } else { at }
+    if left == 0 { return }
     take_turn(addr_of(s.place().turn))
-    if runs_next {
-        let before = s.peek().chosen
-        addr_of(s.place().chosen).store(at)
-        if before != 0 { lay_on(s, before) }
-    } else {
-        lay_on(s, at)
-    }
+    lay_on(s, left)
     atomic_store(addr_of(s.place().waiting), s.peek().waiting + 1)
     end_turn(addr_of(s.place().turn))
 }
@@ -444,60 +713,108 @@ fn is_called_by_task(f: ptr<Floor>, i: usize) -> bool
     w.peek().index == i && w.peek().task != 0
 }
 
-fn take_own(f: ptr<Floor>, i: usize) -> usize
-    requires lasting(f, 1) && i < MOST_CORES
+fn take_own(w: ptr<Worker>, f: ptr<Floor>, i: usize) -> usize
+    requires lasting(w, 1) && lasting(f, 1) && i < MOST_CORES
 {
-    if load_of(f, i) == 0 { return 0 }
     let s = shelf_of(f, i)
-    take_turn(addr_of(s.place().turn))
-    let (paused, fresh) = (addr_of(s.place().paused), addr_of(s.place().fresh))
-    let streak = s.peek().streak
-    let (chosen, hops) = (s.peek().chosen, s.peek().hops)
-    let is_alone = s.peek().waiting == 1
-    var at = 0usize
-    if chosen != 0 && (is_alone || hops < MOST_HOPS) {
-        at = chosen
-        addr_of(s.place().chosen).store(0)
-        addr_of(s.place().hops).store(if is_alone { 0 } else { hops + 1 })
-    } else if paused.peek().first != 0 && (fresh.peek().first == 0 || streak < LONGEST_STREAK) {
-        at = take_first(paused)
-        addr_of(s.place().streak).store(min(streak + 1, LONGEST_STREAK))
-    } else if fresh.peek().first != 0 {
-        at = take_first(fresh)
-        addr_of(s.place().streak).store(0)
+    let (chosen, hops) = (addr_of(s.place().chosen), w.peek().hops)
+    let waits = atomic_load(addr_of(s.place().waiting)) != 0
+    if atomic_load(chosen) != 0 && (!waits || hops < MOST_HOPS) {
+        let at = atomic_xchg(chosen, 0usize)
+        if at != 0 {
+            addr_of(w.place().hops).store(if waits { hops + 1 } else { 0 })
+            return at
+        }
     }
-    if at != chosen { addr_of(s.place().hops).store(0) }
-    if at != 0 { atomic_store(addr_of(s.place().waiting), s.peek().waiting - 1) }
+    if !waits { return 0 }
+    addr_of(w.place().hops).store(0)
+    take_turn(addr_of(s.place().turn))
+    let at = take_from(f, i)
+    if at != 0 { atomic_publish(addr_of(s.place().waiting), s.peek().waiting - 1) }
     end_turn(addr_of(s.place().turn))
     at
+}
+
+fn take_from(f: ptr<Floor>, i: usize) -> usize
+    requires lasting(f, 1) && i < MOST_CORES
+{
+    let s = shelf_of(f, i)
+    let paused = addr_of(s.place().paused)
+    let (streak, newest) = (s.peek().streak, s.peek().newest)
+    if paused.peek().first != 0 && (newest == 0 || streak < LONGEST_STREAK) {
+        addr_of(s.place().streak).store(min(streak + 1, LONGEST_STREAK))
+        return take_first(paused)
+    }
+    if newest == 0 { return 0 }
+    addr_of(s.place().streak).store(0)
+    let oldest = s.peek().oldest
+    take_fresh(s, if newest == oldest || !is_time_for_the_oldest(f, i) { newest } else { oldest })
+}
+
+fn trade(w: ptr<Worker>, f: ptr<Floor>, at: usize) -> usize
+    requires lasting(w, 1) && lasting(f, 1)
+    requires at != 0 && lasting(mover_at(at), 1)
+{
+    let i = w.peek().index
+    let s = shelf_of(f, i)
+    if is_ordered(f) ||
+        f.peek().is_virtual ||
+        w.peek().top != 0 ||
+        atomic_load(addr_of(s.place().chosen)) != 0 ||
+        atomic_load(addr_of(w.place().is_off)) != 0 ||
+        is_over(f) ||
+        cycles_here() -% w.peek().looked_at > sys.patience()
+    {
+        make_ready(f, i, at)
+        return 0
+    }
+    take_turn(addr_of(s.place().turn))
+    let next = take_from(f, i)
+    if next != 0 { lay_on(s, at) }
+    end_turn(addr_of(s.place().turn))
+    if next == 0 { at } else { next }
+}
+
+fn is_time_for_the_oldest(f: ptr<Floor>, i: usize) -> bool
+    requires lasting(f, 1) && i < MOST_CORES
+{
+    let holder = holder_of(f, i)
+    if f.peek().is_virtual { return f.peek().dice != 0 && roll_at(f.peek().dice, 4) == 0 }
+    if holder == 0 { return false }
+    let w = worker_at(holder)
+    let now = cycles_here()
+    if now -% w.peek().old_at < LONGEST_WAIT * sys.patience() { return false }
+    let is_first = w.peek().old_at == 0
+    addr_of(w.place().old_at).store(now | 1)
+    !is_first
 }
 
 fn steal(f: ptr<Floor>, from: usize, into: usize) -> usize
     requires lasting(f, 1) && from < MOST_CORES && into < MOST_CORES
 {
-    if load_of(f, from) == 0 { return 0 }
     let s = shelf_of(f, from)
+    if atomic_load(addr_of(s.place().waiting)) == 0 {
+        let chosen = addr_of(s.place().chosen)
+        return if atomic_load(chosen) == 0 { 0 } else { atomic_xchg(chosen, 0usize) }
+    }
     var taken = Queue { first: 0, last: 0 }
     let list = addr_of_mut(mut taken)
     var count = 0usize
     take_turn(addr_of(s.place().turn))
-    let half = (s.peek().waiting + 1) / 2
+    let half = min((s.peek().waiting + 1) / 2, MOST_STOLEN)
+    var has_begun = false
     while count < half {
-        if s.peek().fresh.first == 0 && s.peek().paused.first == 0 {
-            push_back(list, s.peek().chosen)
-            addr_of(s.place().chosen).store(0)
-            count += 1
-            break
-        }
-        let queue = if s.peek().fresh.first != 0 {
-            addr_of(s.place().fresh)
+        let (begun, oldest) = (s.peek().paused.first, s.peek().oldest)
+        if begun == 0 && (oldest == 0 || has_begun) { break }
+        push_back(list, if begun != 0 {
+            take_first(addr_of(s.place().paused))
         } else {
-            addr_of(s.place().paused)
-        }
-        push_back(list, take_first(queue))
+            take_fresh(s, oldest)
+        })
+        has_begun |= begun != 0
         count += 1
     }
-    atomic_store(addr_of(s.place().waiting), s.peek().waiting - count)
+    atomic_publish(addr_of(s.place().waiting), s.peek().waiting - count)
     end_turn(addr_of(s.place().turn))
     if count == 0 { return 0 }
     let first = take_first(list)
@@ -579,17 +896,29 @@ fn best_place(f: ptr<Floor>, at: usize) -> usize
 }
 
 @internal
-pub fn unpark(at: usize)
+pub fn unpark(at: usize, together: bool = false)
     requires at != 0 && lasting(mover_at(at), 1)
 {
     if atomic_xchg(state_of(at), CALLED) != PARKED { return }
     let f = floor_of(at)
+    if together && mover_at(at).peek().begun && !is_ordered(f) && !f.peek().is_virtual {
+        return join_the_flock(at)
+    }
     make_ready(f, best_place(f, at), at)
     if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }
 }
 
+fn join_the_flock(at: usize)
+    requires at != 0 && lasting(mover_at(at), 1)
+{
+    let w = worker()
+    push_back(addr_of(w.place().flock), at)
+    addr_of(w.place().flock_len).store(w.peek().flock_len + 1)
+    if w.peek().flock_len >= LARGEST_FLOCK { let_in() }
+}
+
 @internal
-pub fn deliver(owner: ptr<usize>)
+pub fn deliver(owner: ptr<usize>, together: bool = false)
     requires lent(owner, 1)
 {
     let task = owner.load() & ~1
@@ -598,7 +927,7 @@ pub fn deliver(owner: ptr<usize>)
     let visitors = addr_of(f.place().visitors)
     if !is_visitor {
         atomic_store(owner, 0usize)
-        return unpark(task)
+        return unpark(task, together)
     }
     let beside = thread_ptr().add(BESIDE_WORD)
     beside.store(beside.load() + 1)
@@ -607,6 +936,20 @@ pub fn deliver(owner: ptr<usize>)
     unpark(task)
     atomic_sub(visitors, 1u32)
     beside.store(beside.load() - 1)
+}
+
+@raw
+pub fn let_in() {
+    let (w, f) = (worker(), floor())
+    let (line, count) = (addr_of(w.place().flock), w.peek().flock_len)
+    if count == 0 { return }
+    let s = shelf_of(f, w.peek().index)
+    take_turn(addr_of(s.place().turn))
+    while line.peek().first != 0 { push_back(addr_of(s.place().paused), take_first(line)) }
+    atomic_store(addr_of(s.place().waiting), s.peek().waiting + count)
+    end_turn(addr_of(s.place().turn))
+    addr_of(w.place().flock_len).store(0)
+    if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }
 }
 
 fn call_worker(f: ptr<Floor>)
@@ -712,10 +1055,21 @@ fn new_worker(f: ptr<Floor>, index: usize) -> usize
         clock: 0,
         clock_cycles: 0,
         seen: [0; 256],
-        free: [0; 32],
-        count: [0; 32]
+        seen_offers: [0; 256],
+        free: [0; 64],
+        count: [0; 64],
+        old_at: 0,
+        hops: 0,
+        haste: 0,
+        stolen_at: 0,
+        turns: 0,
+        watching: 0,
+        flock: Queue { first: 0, last: 0 },
+        flock_len: 0,
+        top: 0,
+        pile: [0; 256]
     })
-    addr_of(f.place().all).store(at)
+    atomic_store(addr_of(f.place().all), at)
     addr_of(f.place().threads).store(f.peek().threads + 1)
     at
 }
@@ -799,7 +1153,7 @@ fn something_waits(f: ptr<Floor>) -> bool
     requires lasting(f, 1)
 {
     for i in 0..f.peek().count { if load_of(f, i) != 0 { return true } }
-    false
+    offers_wait(f)
 }
 
 fn stand_by(w: ptr<Worker>, f: ptr<Floor>)
@@ -807,6 +1161,7 @@ fn stand_by(w: ptr<Worker>, f: ptr<Floor>)
 {
     let (turn, bell) = (addr_of(f.place().turn), addr_of(w.place().bell))
     if w.peek().is_searching { stop_searching(w, f) }
+    clear_pile(w, f)
     if atomic_load(addr_of(f.place().idle)) != 0 && something_waits(f) { call_worker(f) }
     take_turn(turn)
     if w.peek().is_off != 0 { atomic_sub(addr_of(f.place().off), 1u32) }
@@ -832,7 +1187,7 @@ fn run(w: ptr<Worker>, f: ptr<Floor>, first: usize)
         let m = mover_at(at)
         atomic_xchg(state_of(at), RUNNING)
         addr_of(m.place().last).store(w.peek().index as u32)
-        addr_of(m.place().begun).store(true)
+        if !m.peek().begun { give_stack(w, f, at) }
         let block = block_at(m.peek().block)
         block.add(WORKER_WORD).store(w.address())
         block.add(CACHE_WORD).store(w.peek().cache)
@@ -842,7 +1197,7 @@ fn run(w: ptr<Worker>, f: ptr<Floor>, first: usize)
                 block.add(STACK_WORD).store(addr_of(w.place().desk).address())
             }
         }
-        atomic_store(addr_of(w.place().task), at)
+        atomic_publish(addr_of(w.place().task), at)
         atomic_publish(addr_of(s.place().runs), s.peek().runs + 1)
         switch_task(addr_of(w.place().desk.stack_at), m.peek().fiber.stack_at, at, block)
         atomic_publish(addr_of(w.place().task), 0usize)
@@ -862,9 +1217,10 @@ fn carry_out(w: ptr<Worker>, f: ptr<Floor>, at: usize) -> usize
             if atomic_load(addr_of(w.place().is_off)) == 0 && !f.peek().is_virtual { return at }
             make_ready(f, w.peek().index, at)
         }
-        YIELD => make_ready(f, w.peek().index, at)
+        YIELD => return trade(w, f, at)
         END => finish(w, f, at)
         HAND_OVER => {
+            take_stack_back(w, f, at)
             let waiter = atomic_xchg(addr_of(mover_at(at).place().waiter), IS_DONE)
             if waiter != 0 { unpark(waiter) }
         }
@@ -880,25 +1236,45 @@ fn finish(w: ptr<Worker>, f: ptr<Floor>, at: usize)
     requires lasting(w, 1) && lasting(f, 1)
     requires at != 0 && lasting(mover_at(at), 1)
 {
-    let m = mover_at(at)
-    let p = party_at(m.peek().party)
-    let turn = addr_of(p.place().turn)
-    take_turn(turn)
-    let (next, previous) = (m.peek().fiber.group_next, m.peek().fiber.group_previous)
-    if previous == 0 {
-        addr_of(p.place().first).store(next)
-    } else {
-        addr_of(fiber_at(previous).place().group_next).store(next)
-    }
-    if next != 0 { addr_of(fiber_at(next).place().group_previous).store(previous) }
-    let live = p.peek().live - 1
-    addr_of(p.place().live).store(live)
-    let calls = live < p.peek().room
-    if calls { addr_of(p.place().room).store(0) }
+    let p = party_at(mover_at(at).peek().party)
+    let done = addr_of(p.place().done)
     let owner = p.peek().owner
+    take_stack_back(w, f, at)
+    var before = atomic_load(done)
+    loop {
+        link(at, before & DONE_MASK)
+        let left = (before >> COUNT_SHIFT) -| 1
+        let (now, is_in) = atomic_cas(done, before, at | left << COUNT_SHIFT)
+        if is_in { break }
+        before = now
+    }
+    if before >> COUNT_SHIFT == 1 { unpark(owner) }
+}
+
+fn reap(p: ptr<Party>)
+    requires lent(p, 1)
+{
+    var at = atomic_xchg(addr_of(p.place().done), 0usize) & DONE_MASK
+    if at == 0 { return }
+    let (w, f, turn) = (worker(), floor(), addr_of(p.place().turn))
+    take_turn(turn)
+    while at != 0 {
+        let after = next_to(at)
+        let (next, previous) = (
+            mover_at(at).peek().fiber.group_next,
+            mover_at(at).peek().fiber.group_previous
+        )
+        if previous == 0 {
+            addr_of(p.place().first).store(next)
+        } else {
+            addr_of(fiber_at(previous).place().group_next).store(next)
+        }
+        if next != 0 { addr_of(fiber_at(next).place().group_previous).store(previous) }
+        addr_of(p.place().live).store(p.peek().live - 1)
+        give_record(w, f, at)
+        at = after
+    }
     end_turn(turn)
-    if calls { unpark(owner) }
-    give_slot(w, f, at)
 }
 
 fn run_events(w: ptr<Worker>, f: ptr<Floor>)
@@ -920,15 +1296,71 @@ fn find(w: ptr<Worker>, f: ptr<Floor>) -> usize
         let at = ask_order(w, f, core)
         if at != 0 { return at }
     } else {
-        let at = take_own(f, core)
+        let at = take_mine(w, f, core)
         if at != 0 { return at }
     }
     glance(f)
     ring_alarms(f)
     if is_ordered(f) { return ask_order(w, f, core) }
-    let at = take_own(f, core)
-    if at != 0 || f.peek().count == 1 { return at }
+    let at = take_mine(w, f, core)
+    if at != 0 { return at }
+    if atomic_load(addr_of(f.place().off)) != 0 {
+        let offered = offer_of_one_who_is_off(f, true)
+        if offered != 0 { return accept(w, f, offered) }
+    }
+    if f.peek().count == 1 { return 0 }
     search(w, f)
+}
+
+fn take_mine(w: ptr<Worker>, f: ptr<Floor>, core: usize) -> usize
+    requires lasting(w, 1) && lasting(f, 1) && core < MOST_CORES
+{
+    let s = shelf_of(f, core)
+    let hops = w.peek().hops
+    let has_offers = w.peek().top != 0
+    if has_offers && hops < MOST_HOPS && atomic_load(addr_of(s.place().chosen)) == 0 {
+        let offered = take_newest_offer(w)
+        if offered != 0 {
+            addr_of(w.place().hops).store(hops + 1)
+            return accept(w, f, offered)
+        }
+    }
+    let at = take_own(w, f, core)
+    if at != 0 { return at }
+    let offered = if has_offers { take_newest_offer(w) } else { 0 }
+    if offered == 0 { 0 } else { accept(w, f, offered) }
+}
+
+fn steal_offer(w: ptr<Worker>, f: ptr<Floor>, from: usize) -> usize
+    requires lasting(w, 1) && lasting(f, 1) && from < MOST_CORES
+{
+    let holder = holder_of(f, from)
+    if holder == 0 || holder == w.address() { return 0 }
+    let found = oldest_offer_of(worker_at(holder))
+    let seen = int_to_ptr<usize>(addr_of(w.place().seen_offers).address()).add(from)
+    let stands_still = seen.load() == found
+    seen.store(found)
+    if found == 0 || !stands_still { return 0 }
+    let offered = take_oldest_offer(worker_at(holder))
+    if offered == 0 { 0 } else { accept(w, f, offered) }
+}
+
+fn note_theft(w: ptr<Worker>, at: usize) -> usize
+    requires lasting(w, 1)
+    ensures result == at
+{
+    addr_of(w.place().stolen_at).store(cycles_here())
+    at
+}
+
+fn slow_down(w: ptr<Worker>)
+    requires lasting(w, 1)
+{
+    let since = cycles_here() -% w.peek().stolen_at
+    let is_quick = since < sys.patience() / LOOT_PER_PATIENCE
+    let haste = if is_quick { min(w.peek().haste + 1, MOST_HASTE) } else { 0 }
+    addr_of(w.place().haste).store(haste)
+    for _ in 0..haste as usize * SPINS { pause() }
 }
 
 fn search(w: ptr<Worker>, f: ptr<Floor>) -> usize
@@ -941,6 +1373,7 @@ fn search(w: ptr<Worker>, f: ptr<Floor>) -> usize
         addr_of(w.place().is_searching).store(true)
     }
     let (count, core) = (f.peek().count, w.peek().index)
+    slow_down(w)
     for round in 0..ROUNDS_OF_SEARCH {
         let chance = w.peek().chance *% 0x5851_f42d_4c95_7f2d +% 0x1405_7b7e_f767_814f
         addr_of(w.place().chance).store(chance)
@@ -948,14 +1381,18 @@ fn search(w: ptr<Worker>, f: ptr<Floor>) -> usize
         for i in 0..count {
             let from = if start + i >= count { start + i - count } else { start + i }
             let load = load_of(f, from)
-            if load == 0 { continue }
+            if load == 0 {
+                let at = steal_offer(w, f, from)
+                if at != 0 { return note_theft(w, at) }
+                continue
+            }
             let runs = atomic_load(addr_of(shelf_of(f, from).place().runs))
             let seen = addr_of(w.place().seen).cast<u64>().add(from)
             let stands_still = round > 0 && seen.load() == runs
             seen.store(runs)
             if load == 1 && !stands_still && from != core { continue }
             let at = steal(f, from, core)
-            if at != 0 { return at }
+            if at != 0 { return note_theft(w, at) }
         }
         for _ in 0..SPINS { pause() }
     }
@@ -1032,10 +1469,8 @@ fn is_stuck(f: ptr<Floor>) -> bool
     let helped = atomic_load(addr_of(f.place().helped))
     if helped % 2 != 0 { return false }
     if atomic_load(addr_of(f.place().idle)) as usize != f.peek().count { return false }
-    if atomic_load(addr_of(f.place().resting)) != 0 { return false }
-    var watching = 0isize
-    for i in 0..f.peek().count { watching += atomic_load(addr_of(heap_of(f, i).place().watching)) }
-    if watching != 0 { return false }
+    let runs = runs_of_all(f)
+    if all_watching(f) != 0 { return false }
     for i in 0..f.peek().count {
         let holder = atomic_load(addr_of(shelf_of(f, i).place().holder))
         if holder != 0 && atomic_load(addr_of(worker_at(holder).place().task)) != 0 { return false }
@@ -1046,7 +1481,35 @@ fn is_stuck(f: ptr<Floor>) -> bool
         earliest(f) == FOREVER &&
         atomic_load(addr_of(f.place().homecoming)) == 0 &&
         atomic_load(addr_of(f.place().idle)) as usize == f.peek().count &&
-        atomic_load(addr_of(f.place().helped)) == helped
+        atomic_load(addr_of(f.place().helped)) == helped &&
+        runs_of_all(f) == runs
+}
+
+fn runs_of_all(f: ptr<Floor>) -> u64
+    requires lasting(f, 1)
+{
+    var runs = 0u64
+    for i in 0..f.peek().count { runs +%= atomic_load(addr_of(shelf_of(f, i).place().runs)) }
+    runs
+}
+
+@inline
+fn count_watching(change: isize) {
+    let watching = addr_of(worker().place().watching)
+    atomic_publish(watching, watching.load() + change)
+}
+
+fn all_watching(f: ptr<Floor>) -> isize
+    requires lasting(f, 1)
+{
+    var (watching, at) = (0isize, f.peek().all)
+    while at != 0
+        invariant at == 0 || lasting(worker_at(at), 1)
+    {
+        watching += atomic_load(addr_of(worker_at(at).place().watching))
+        at = worker_at(at).peek().all
+    }
+    watching
 }
 
 fn is_refused(f: ptr<Floor>) -> bool
@@ -1113,7 +1576,13 @@ fn make_events(f: ptr<Floor>)
     if atomic_load(addr_of(f.place().events)) != 0 { return }
     let turn = addr_of(f.place().bell_turn)
     take_turn(turn)
-    if f.peek().events == 0 {
+    if f.peek().events == 0 && on_windows() {
+        let (port, number) = open_port()
+        if port < 0 { panic("the system has no more queues of events") }
+        addr_of(f.place().bell_in).store(port as usize)
+        addr_of(f.place().port_number).store(number)
+        atomic_store(addr_of(f.place().events), port as usize + 1)
+    } else if f.peek().events == 0 {
         let events = sys.create_events()
         if events < 0 { panic("the system has no more queues of events") }
         let (out, into) = sys.new_bell()
@@ -1150,6 +1619,7 @@ fn look(f: ptr<Floor>, limit: u64)
     let events = atomic_load(addr_of(f.place().events))
     if events == 0 { return }
     atomic_add(addr_of(f.place().polled), 1u64)
+    if on_windows() { return look_at_port(f, events - 1, limit) }
     var found = [0u8; sys.EVENTS_BYTES]
     let base = addr_of_mut(mut found).address()
     let n = sys.wait_for_events(events - 1, base, limit)
@@ -1164,6 +1634,91 @@ fn look(f: ptr<Floor>, limit: u64)
             sys.ring_bell(f.peek().bell_in)
         }
     }
+}
+
+fn look_at_port(f: ptr<Floor>, port: usize, limit: u64)
+    requires lasting(f, 1)
+{
+    var arrivals: [usize; MOST_ARRIVALS * 4] = blank()
+    let at = addr_of_mut(mut arrivals).address()
+    var none = Clock {}
+    let count = if limit == 0 {
+        wait_on_port(port, mut none, at, 0)
+    } else {
+        var clock = addr_of(f.place().port_clock).load()
+        let count = wait_on_port(port, mut clock, at, limit)
+        addr_of(f.place().port_clock).store(move clock)
+        count
+    }
+    for i in 0..count {
+        if is_bell_at(at, i) {
+            if limit == 0 && atomic_load(addr_of(f.place().watcher)) != 0 { sys.ring_bell(port) }
+            continue
+        }
+        let operation = operation_at(at, i)
+        if operation != 0 { deliver(addr_of(operation_in(operation).place().owner)) }
+    }
+}
+
+fn operation_in(at: usize) -> ptr<Operation>
+    ensures lasting(result, 1) && lent(result, 1)
+{
+    int_to_ptr<Operation>(at)
+}
+
+fn operate(request: Request) -> isize {
+    let f = floor()
+    make_events(f)
+    let (events, number) = (f.peek().events - 1, f.peek().port_number)
+    loop {
+        if is_cancelled() { return sys.cancelled() }
+        var operation = Operation { owner: this_task() | 1 }
+        let at = addr_of_mut(mut operation)
+        let result = port.start(events, number, request, at)
+        if result != port.STARTED {
+            give_way_after_long_work()
+            return result
+        }
+        wait_for_operation(at, || port.stop(request, at))
+        let result = port.finish(request, at)
+        if result != sys.cancelled() || is_cancelled() { return result }
+    }
+}
+
+fn wait_for_operation(at: ptr<Operation>, stop: fn())
+    requires lent(at, 1)
+{
+    let (f, owner) = (floor(), addr_of(at.place().owner))
+    count_watching(1)
+    var asked = false
+    while atomic_load(owner) != 0 {
+        if is_cancelled() && !asked {
+            asked = true
+            stop()
+        }
+        park()
+    }
+    count_watching(-1)
+}
+
+fn wait_for_handle(handle: usize) -> isize {
+    let f = floor()
+    make_events(f)
+    if is_cancelled() { return sys.cancelled() }
+    var operation = Operation { owner: this_task() | 1 }
+    let at = addr_of_mut(mut operation)
+    let packet = new_packet()
+    if packet == 0 { return NOT_SUPPORTED }
+    let tied = tie_to_port(packet, f.peek().events - 1, handle, at.address())
+    if tied < 0 {
+        sys.close(packet)
+        return tied
+    }
+    wait_for_operation(at, || {
+        if untie(packet) { atomic_store(addr_of(at.place().owner), 0usize) }
+    })
+    sys.close(packet)
+    if is_cancelled() { sys.cancelled() } else { 0 }
 }
 
 fn arrive(f: ptr<Floor>, fd: usize, marks: u32)
@@ -1214,7 +1769,7 @@ fn wait_for_edge(fd: i32, writing: bool) -> isize {
     let watch = watch_of(f, fd as usize)
     let (turn, state) = (addr_of(watch.place().turn), addr_of(watch.place().state))
     let line = if writing { addr_of(watch.place().writers) } else { addr_of(watch.place().readers) }
-    var waiter = Waiter { task: current(), next: 0, is_in: 0 }
+    var waiter = Waiter { task: this_task(), next: 0, is_in: 0 }
     let at = addr_of_mut(mut waiter)
     loop {
         if is_cancelled() { return sys.cancelled() }
@@ -1236,10 +1791,9 @@ fn wait_for_edge(fd: i32, writing: bool) -> isize {
         atomic_store(addr_of(at.place().is_in), 1u32)
         line.store(at.address())
         end_turn(turn)
-        let watching = addr_of(heap_of(f, worker().peek().index).place().watching)
-        atomic_add(watching, 1isize)
+        count_watching(1)
         while atomic_load(addr_of(at.place().is_in)) != 0 && !is_cancelled() { park() }
-        atomic_sub(watching, 1isize)
+        count_watching(-1)
         if atomic_load(addr_of(at.place().is_in)) != 0 {
             take_turn(turn)
             if at.peek().is_in != 0 { step_out(line, at.address()) }
@@ -1254,7 +1808,7 @@ pub fn forget(fd: i32) { forget_in(floor().address(), fd) }
 @internal
 pub fn forget_in(at: usize, fd: i32) {
     let f = floor_at(at)
-    if atomic_load(addr_of(f.place().events)) == 0 { return }
+    if on_windows() || atomic_load(addr_of(f.place().events)) == 0 { return }
     let watch = watch_of(f, fd as usize)
     let state = addr_of(watch.place().state)
     take_turn(addr_of(watch.place().turn))
@@ -1269,6 +1823,7 @@ pub fn forget_in(at: usize, fd: i32) {
 
 @internal
 pub fn wait_ready(fd: i32, writing: bool) -> isize {
+    if on_windows() { return wait_for_handle(fd as u32 as usize) }
     make_events(floor())
     let state = addr_of(watch_of(floor(), fd as usize).place().state)
     let seen = atomic_load(state)
@@ -1280,6 +1835,7 @@ pub fn wait_ready(fd: i32, writing: bool) -> isize {
 @internal
 pub fn perform(request: Request) -> isize {
     if is_cancelled() { return sys.cancelled() }
+    if on_windows() { return operate(request) }
     make_events(floor())
     let state = addr_of(watch_of(floor(), request.fd as usize).place().state)
     if request.may_block() && atomic_load(state) & NEVER_BLOCKS == 0 {
@@ -1307,12 +1863,19 @@ pub fn perform(request: Request) -> isize {
 }
 
 fn finish_connecting(fd: i32) -> isize {
-    let waited = wait_for_edge(fd, true)
-    if waited < 0 { return waited }
-    var problem = [0u32; 2]
-    problem[1] = 4
-    let result = sys.problem_of_socket(fd as usize, addr_of_mut(mut problem).address())
-    if result < 0 { result } else { -(problem[0] as isize) }
+    let state = addr_of(watch_of(floor(), fd as usize).place().state)
+    loop {
+        let waited = wait_for_edge(fd, true)
+        if waited < 0 { return waited }
+        let seen = atomic_load(state)
+        var problem = [0u32; 2]
+        problem[1] = 4
+        let result = sys.problem_of_socket(fd as usize, addr_of_mut(mut problem).address())
+        if result < 0 { return result }
+        if problem[0] != 0 { return -(problem[0] as isize) }
+        if sys.is_ready(fd as usize, true) { return 0 }
+        clear_marks(state, seen, ready_marks(true))
+    }
 }
 
 @internal
@@ -1337,7 +1900,7 @@ pub fn wait_for(request: Request) -> isize {
 }
 
 fn act_once(request: Request) -> isize {
-    if request.waits_for_others() && !has_an_end(request) {
+    if !on_windows() && request.waits_for_others() && !has_an_end(request) {
         let writing = request.code == WRITE
         while !sys.is_ready(request.fd as usize, writing) {
             let state = addr_of(watch_of(floor(), request.fd as usize).place().state)
@@ -1350,22 +1913,55 @@ fn act_once(request: Request) -> isize {
         if writing { some.len = min(some.len, SURELY_FITS) }
         return some.act()
     }
-    if has_an_end(request) && request.code != OPEN { return request.act() }
-    send_away(request)
+    if on_windows() || request.fd < 0 || !has_a_pace(request) {
+        if has_an_end(request) && request.code != OPEN { return request.act() }
+        return send_away(request).0
+    }
+    let pace = pace_of(floor(), request)
+    let is_quick = atomic_load(pace) < sys.patience() / QUICK_PER_PATIENCE
+    if !is_quick && request.from_memory() is Some(n) { return n }
+    let (result, took) = if is_quick {
+        let start = cycles_here()
+        (request.act(), cycles_here() -% start)
+    } else {
+        send_away(request)
+    }
+    if took != 0 { atomic_store(pace, took / (PAGES_LIKE_A_CALL + max(result, 0) as u64 / 4096)) }
+    result
 }
 
-fn send_away(request: Request) -> isize {
+fn has_a_pace(request: Request) -> bool {
+    request.code == READ || request.code == WRITE || request.code == WRITE_PARTS || request.syncs()
+}
+
+fn pace_of(f: ptr<Floor>, request: Request) -> ptr<u64>
+    requires lasting(f, 1)
+    ensures lasting(result, 1)
+{
+    if request.syncs() {
+        addr_of(f.place().pace_of_syncs)
+    } else if request.code == READ {
+        addr_of(f.place().pace_of_reads)
+    } else {
+        addr_of(f.place().pace_of_writes)
+    }
+}
+
+fn send_away(request: Request) -> (isize, u64) {
     let f = floor()
     let turn = addr_of(f.place().crew_turn)
-    var errand = Errand { slip: Slip { owner: current() | 1 }, request: request.again() }
+    count_watching(1)
+    var errand = Errand { slip: Slip { owner: this_task() | 1 }, request: request.again() }
     let at = addr_of_mut(mut errand)
     take_turn(turn)
     if f.peek().crew == 0 { addr_of(f.place().crew).store(new_inbox_of_cores()) }
     let is_sent = send_errand(f.peek().crew, at.address())
     end_turn(turn)
-    if !is_sent { return request.act() }
+    if !is_sent {
+        count_watching(-1)
+        return (request.act(), u64.MAX)
+    }
     let owner = addr_of(at.place().slip.owner)
-    atomic_add(addr_of(f.place().resting), 1isize)
     var asked = false
     while atomic_load(owner) != 0 {
         if is_cancelled() && !asked && !request.gives_back() {
@@ -1375,19 +1971,20 @@ fn send_away(request: Request) -> isize {
                 at.place().slip.result = sys.cancelled()
                 break
             }
+            if on_windows() && request.waits_for_others() { break_off(f.peek().crew, at.address()) }
         }
         park()
     }
-    atomic_sub(addr_of(f.place().resting), 1isize)
-    at.peek().slip.result
+    let done = (at.peek().slip.result, at.peek().took)
+    count_watching(-1)
+    done
 }
 
-@internal
+@raw
 pub fn rest() {
-    let resting = addr_of(floor().place().resting)
-    atomic_add(resting, 1isize)
+    count_watching(1)
     park()
-    atomic_sub(resting, 1isize)
+    count_watching(-1)
 }
 
 @internal
@@ -1417,7 +2014,7 @@ fn time(f: ptr<Floor>) -> u64
     if f.peek().is_virtual { f.peek().virtual_nanos } else { now_nanos() }
 }
 
-@internal
+@raw
 pub fn clock() -> u64 { time(floor()) }
 
 @internal
@@ -1507,7 +2104,7 @@ fn ring_alarms(f: ptr<Floor>) -> bool
 @internal
 pub fn sleep_for(wait: u64) {
     var alarm = Alarm {
-        timer: Timer { deadline: clock() +| max(wait, 1), fiber: current() },
+        timer: Timer { deadline: clock() +| max(wait, 1), fiber: this_task() },
         heap: 0
     }
     let at = addr_of_mut(mut alarm)
@@ -1535,26 +2132,26 @@ pub fn cancel(at: usize, depth: u32)
     unpark(at)
 }
 
-@internal
+@raw
 pub fn leave_scope(depth: u32) -> bool {
     let f = addr_of(here().place().fiber)
     addr_of(f.place().depth).store(depth - 1)
     atomic_cas(addr_of(f.place().cut), depth, NOT_CUT).1
 }
 
-@internal
+@raw
 pub fn hold_cancelling() -> u32 {
     atomic_xchg(addr_of(addr_of(here().place().fiber).place().cut), NOT_CUT)
 }
 
-@internal
-pub fn resume_cancelling(before: u32) { cut(current(), before) }
+@raw
+pub fn resume_cancelling(before: u32) { cut(this_task(), before) }
 
 @noinline
 fn leave(order: u32) {
     if holds_lock() { paused_with_lock() }
     let w = worker()
-    let f = pausing(current())
+    let f = pausing(this_task())
     addr_of(w.place().order).store(order)
     let desk = w.peek().desk.stack_at
     switch_task(addr_of(f.place().stack_at), desk, 0, block_at(w.peek().block))
@@ -1562,17 +2159,59 @@ fn leave(order: u32) {
 
 @internal
 pub fn park() {
-    if atomic_cas(state_of(current()), CALLED, RUNNING).1 { return }
+    let state = state_of(this_task())
+    if atomic_load(state) == CALLED {
+        atomic_xchg(state, RUNNING)
+        return
+    }
     leave(PARK)
 }
 
 @internal
 pub fn yield_now() { leave(YIELD) }
 
-@internal
+@raw
 pub fn has_company_here() -> bool {
     let f = floor()
     f.peek().is_virtual || is_ordered(f) || load_of(f, worker().peek().index) != 0
+}
+
+fn new_mover(
+    f: ptr<Floor>,
+    core: usize,
+    rank: u64,
+    code: usize,
+    env: usize,
+    party: usize,
+    extra: usize,
+    need: usize
+) -> Mover
+    requires lasting(f, 1)
+{
+    Mover {
+        fiber: Fiber.at_rest(f.address()),
+        state: CALLED,
+        last: core as u32,
+        begun: false,
+        rank,
+        code,
+        env,
+        party,
+        extra,
+        waiter: 0,
+        block: 0,
+        need
+    }
+}
+
+fn enter_party(p: ptr<Party>, at: usize)
+    requires lent(p, 1)
+    requires at != 0 && lasting(mover_at(at), 1)
+{
+    let head = p.peek().first
+    addr_of(fiber_in(at).place().group_next).store(head)
+    if head != 0 { addr_of(fiber_at(head).place().group_previous).store(at) }
+    addr_of(p.place().first).store(at)
 }
 
 fn begin(
@@ -1583,52 +2222,63 @@ fn begin(
     need: usize,
     kept: usize,
     kept_bytes: usize,
+    outcome_bytes: usize,
     extra: usize
 ) -> usize
     requires lent(p, 1)
 {
     let (w, f) = (worker(), floor())
     let (room, below) = ((kept_bytes + 15) & ~15, (env_bytes + 15) & ~15)
-    let slot = take_slot(w, f, if need == 0 { 0 } else { need + room + below + 64 })
-    let at = slot.at
-    let base = at - room - below
+    let left = (outcome_bytes + 15) & ~15
+    if p.address() != 0 &&
+        free_of(w, kind_of_record(room + left + below)).load() == 0 &&
+        atomic_load(addr_of(p.place().done)) & DONE_MASK != 0
+    {
+        reap(p)
+    }
+    let at = take_record(w, f, room + left + below)
+    let base = at - room - left - below
     int_to_ptr<u8>(at - room).copy_from(int_to_ptr<u8>(kept), kept_bytes)
     int_to_ptr<u8>(base).copy_from(int_to_ptr<u8>(env), env_bytes)
-    let me = addr_of(here().place().fiber)
+    let me = here()
     let m = mover_at(at)
-    let block = at + MOVER_BYTES
-    let first = sys.prepare_stack(base - 32, slot.memory, at, fn_addr(enter_mover))
-    m.store(Mover {
-        fiber: Fiber.at_rest(f.address()),
-        state: CALLED,
-        last: w.peek().index as u32,
-        begun: false,
-        rank: mover_at(me.address()).peek().rank,
-        code,
-        env: base,
-        party: p.address(),
-        extra,
-        waiter: 0,
-        block
-    })
-    let fiber = addr_of(m.place().fiber)
-    addr_of(fiber.place().stack_at).store(first)
-    addr_of(fiber.place().memory).store(slot.memory)
-    addr_of(fiber.place().class).store(slot.class | OF_CORES)
-    addr_of(fiber.place().scratch_start).store(refresh_block(f, block_at(block)))
+    let given = if env_bytes == 0 { env } else { base }
+    m.store(new_mover(f, w.peek().index, me.peek().rank, code, given, p.address(), extra, need))
+    addr_of(m.place().kind).store(kind_of_record(room + left + below) as u32)
+    addr_of(m.place().family).store(me.address())
+    addr_of(m.place().fiber.outcome).store(at - room - left)
     if p.address() != 0 {
         take_turn(addr_of(p.place().turn))
-        let head = p.peek().first
-        addr_of(fiber.place().group_next).store(head)
-        if head != 0 { addr_of(fiber_at(head).place().group_previous).store(at) }
-        addr_of(p.place().first).store(at)
+        enter_party(p, at)
         addr_of(p.place().live).store(p.peek().live + 1)
         end_turn(addr_of(p.place().turn))
+        if p.peek().live % REAPED_AT_ONCE == 0 { reap(p) }
     }
-    if f.peek().minder == 0 && !f.peek().is_virtual { start_minder(f) }
+    look_for_minder(f)
     make_ready(f, w.peek().index, at)
     if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }
     at
+}
+
+fn look_for_minder(f: ptr<Floor>)
+    requires lasting(f, 1)
+{
+    if f.peek().minder == 0 && !f.peek().is_virtual { start_minder(f) }
+}
+
+fn offer(o: ptr<Offer>) -> bool
+    requires lent(o, 1)
+{
+    let (w, f) = (worker(), floor())
+    look_for_minder(f)
+    if is_ordered(f) || !put_out(w, o) {
+        let (p, given) = (addr_of(o.place().party), o.peek())
+        addr_of(p.place().live).store(0)
+        begin(p, given.code, given.env, 0, given.need, 0, 0, 0, 0)
+        return false
+    }
+    if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }
+    true
 }
 
 fn enter_mover(at: usize) -> usize
@@ -1639,98 +2289,188 @@ fn enter_mover(at: usize) -> usize
     loop { leave(END) }
 }
 
-struct Slot {
-    at: usize
-    memory: usize
-    class: u32
-    invariant at != 0 && lasting(mover_at(at), 1)
-}
-
 const MOVER_BYTES: usize = (size_of<Mover>() + 63) & ~63
 
-fn take_slot(w: ptr<Worker>, f: ptr<Floor>, need: usize) -> Slot
-    requires lasting(w, 1) && lasting(f, 1)
+fn next_at_rest(at: usize, kind: usize) -> ptr<usize>
+    ensures lasting(result, 1)
 {
-    let head = MOVER_BYTES + BLOCK_BYTES
-    let wanted = if need > 0 { need + room_beyond_need() + head } else { UNKNOWN_STACK }
-    let class = max(64 - (wanted - 1).leading_zeros(), 12)
-    let kind = (if need > 0 { class - 12 } else { UNKNOWN_KIND }) as usize
-    let size = 1usize << class
-    let (free, count) = (free_of(w, kind), count_of(w, kind))
-    if free.load() == 0 { take_hoard(f, kind, free, count) }
-    var at = free.load()
-    if at != 0 {
-        free.store(fiber_at(at).peek().next)
-        count.store(count.load() - 1)
-    } else {
-        at = fresh_slot(f, kind, size) + size - head
-    }
-    Slot { at, memory: at + head - size, class: kind as u32 }
+    if kind < RECORDS { return block_at(at).add(NEXT_REST_WORD) }
+    int_to_ptr<usize>(addr_of(fiber_at(at).place().next).address())
 }
 
-fn give_slot(w: ptr<Worker>, f: ptr<Floor>, at: usize)
+fn pack_at_rest(at: usize, kind: usize) -> ptr<usize>
+    ensures lasting(result, 1)
+{
+    if kind < RECORDS { return block_at(at).add(PREVIOUS_REST_WORD) }
+    int_to_ptr<usize>(addr_of(fiber_at(at).place().previous).address())
+}
+
+fn give_stack(w: ptr<Worker>, f: ptr<Floor>, at: usize)
     requires lasting(w, 1) && lasting(f, 1)
     requires at != 0 && lasting(mover_at(at), 1)
 {
-    let kind = (mover_at(at).peek().fiber.class & ~OF_CORES) as usize
+    let (m, fiber) = (mover_at(at), fiber_in(at))
+    let need = m.peek().need
+    let wanted = if need > 0 { need + room_beyond_need() + 64 + BLOCK_BYTES } else { UNKNOWN_STACK }
+    let class = max(64 - (wanted - 1).leading_zeros(), 12)
+    let kind = min(if need > 0 { class - 12 } else { UNKNOWN_KIND }, UNKNOWN_KIND) as usize
+    let size = 1usize << class
+    let rests = take_at_rest(w, f, kind)
+    let block = if rests != 0 { rests } else { fresh_stack(f, kind, size) }
+    let memory = block + BLOCK_BYTES - size
+    let first = sys.prepare_stack(block - 32, memory, block, fn_addr(enter_mover))
+    addr_of(m.place().begun).store(true)
+    addr_of(m.place().block).store(block)
+    addr_of(fiber.place().stack_at).store(first)
+    addr_of(fiber.place().memory).store(memory)
+    addr_of(fiber.place().class).store(kind as u32 | OF_CORES)
+    addr_of(fiber.place().scratch_start).store(refresh_block(block_at(block), at))
+}
+
+fn take_stack_back(w: ptr<Worker>, f: ptr<Floor>, at: usize)
+    requires lasting(w, 1) && lasting(f, 1)
+    requires at != 0 && lasting(mover_at(at), 1)
+{
+    let kind = (fiber_in(at).peek().class & (RECORDS as u32 - 1)) as usize
+    lay_to_rest(w, f, kind, mover_at(at).peek().block)
+}
+
+fn take_record(w: ptr<Worker>, f: ptr<Floor>, room: usize) -> usize
+    requires lasting(w, 1) && lasting(f, 1)
+    ensures result != 0 && lasting(mover_at(result), 1)
+{
+    let kind = kind_of_record(room)
+    let rests = take_at_rest(w, f, kind)
+    if rests != 0 { rests } else { fresh_record(f, kind) }
+}
+
+fn kind_of_record(room: usize) -> usize
+    ensures result >= RECORDS && result < KINDS
+{
+    let class = max(64 - (room + MOVER_BYTES - 1).leading_zeros(), 9) as usize - 9
+    RECORDS + min(class, KINDS - RECORDS - 1)
+}
+
+fn give_record(w: ptr<Worker>, f: ptr<Floor>, at: usize)
+    requires lasting(w, 1) && lasting(f, 1)
+    requires at != 0 && lasting(mover_at(at), 1)
+{
+    lay_to_rest(w, f, mover_at(at).peek().kind as usize % KINDS, at)
+}
+
+fn take_at_rest(w: ptr<Worker>, f: ptr<Floor>, kind: usize) -> usize
+    requires lasting(w, 1) && lasting(f, 1) && kind < KINDS
+{
     let (free, count) = (free_of(w, kind), count_of(w, kind))
-    addr_of(fiber_in(at).place().next).store(free.load())
+    if free.load() == 0 { take_hoard(f, kind, free, count) }
+    let at = free.load()
+    if at == 0 { return 0 }
+    free.store(next_at_rest(at, kind).load())
+    count.store(count.load() - 1)
+    at
+}
+
+fn lay_to_rest(w: ptr<Worker>, f: ptr<Floor>, kind: usize, at: usize)
+    requires lasting(w, 1) && lasting(f, 1) && kind < KINDS
+{
+    let (free, count) = (free_of(w, kind), count_of(w, kind))
+    next_at_rest(at, kind).store(free.load())
     free.store(at)
     count.store(count.load() + 1)
     if count.load() < KEPT_AT_HAND { return }
     let first = free.load()
     var last = first
-    for _ in 1..PASSED_ON { last = fiber_at(last).peek().next }
-    free.store(fiber_at(last).peek().next)
+    for _ in 1..PASSED_ON { last = next_at_rest(last, kind).load() }
+    free.store(next_at_rest(last, kind).load())
     count.store(count.load() - PASSED_ON)
     let hoard = hoard_of(f, kind)
     take_turn(addr_of(f.place().hoard_turn))
-    addr_of(fiber_at(last).place().next).store(0)
-    addr_of(fiber_at(first).place().previous).store(hoard.load())
+    next_at_rest(last, kind).store(0)
+    pack_at_rest(first, kind).store(hoard.load())
     hoard.store(first)
     end_turn(addr_of(f.place().hoard_turn))
 }
 
 fn take_hoard(f: ptr<Floor>, kind: usize, free: ptr<usize>, count: ptr<u32>)
-    requires lasting(f, 1)
+    requires lasting(f, 1) && kind < KINDS
     requires lent(free, 1) && lent(count, 1)
 {
     let hoard = hoard_of(f, kind)
     if atomic_load(hoard) == 0 { return }
     take_turn(addr_of(f.place().hoard_turn))
     let first = hoard.load()
-    if first != 0 { hoard.store(fiber_at(first).peek().previous) }
+    if first != 0 { hoard.store(pack_at_rest(first, kind).load()) }
     end_turn(addr_of(f.place().hoard_turn))
     if first == 0 { return }
     free.store(first)
     count.store(PASSED_ON)
 }
 
-fn fresh_slot(f: ptr<Floor>, kind: usize, size: usize) -> usize
-    requires lasting(f, 1)
+fn fresh_record(f: ptr<Floor>, kind: usize) -> usize
+    requires lasting(f, 1) && kind < KINDS
+    ensures result != 0 && lasting(mover_at(result), 1)
 {
+    let size = 512usize << (kind - RECORDS)
     let fresh = fresh_of(f, kind)
-    let guard = if kind == UNKNOWN_KIND as usize { sys.guard_bytes() } else { 0 }
     let turn = addr_of(f.place().hoard_turn)
     take_turn(turn)
     if fresh.peek().at == fresh.peek().end {
-        let page = sys.guard_bytes()
-        let bytes = (size + guard) * AT_ONCE
-        let start = keep_block(f, bytes + page)
-        fresh.store(Fresh {
-            at: start + page,
-            end: start + page + bytes,
-            scratch: keep_block(f, scratch_stride(f) * AT_ONCE)
-        })
+        let bytes = max(size * 4, LEAST_BATCH)
+        let start = keep_block(f, bytes)
+        fresh.store(Fresh { at: start, end: start + bytes })
     }
-    let (at, scratch) = (fresh.peek().at, fresh.peek().scratch)
-    addr_of(fresh.place().at).store(at + size + guard)
-    addr_of(fresh.place().scratch).store(scratch + scratch_stride(f))
+    let at = fresh.peek().at
+    addr_of(fresh.place().at).store(at + size)
     end_turn(turn)
-    if guard != 0 { sys.guard(at, guard) }
-    let memory = at + guard
-    prepare_block(f, block_at(memory + size - BLOCK_BYTES), scratch)
-    memory
+    at + size - MOVER_BYTES
+}
+
+fn fresh_stack(f: ptr<Floor>, kind: usize, size: usize) -> usize
+    requires lasting(f, 1) && kind < KINDS
+    ensures result != 0 && lasting(block_at(result), 256)
+{
+    let texts = 2 * (f.peek().scratch + sys.guard_bytes())
+    let stride = texts + size
+    let fresh = fresh_of(f, kind)
+    let turn = addr_of(f.place().hoard_turn)
+    take_turn(turn)
+    if fresh.peek().at == fresh.peek().end {
+        let start = keep_block(f, stride * AT_ONCE)
+        fresh.store(Fresh { at: start, end: start + stride * AT_ONCE, guarded: start })
+    }
+    let at = fresh.peek().at
+    if at == fresh.peek().guarded {
+        guard_some(f, at, stride)
+        addr_of(fresh.place().guarded).store(at + stride * GUARDED_AT_ONCE)
+    }
+    addr_of(fresh.place().at).store(at + stride)
+    end_turn(turn)
+    if on_windows() {
+        let below = at + texts - sys.guard_bytes()
+        if windows.commit(below, size + sys.guard_bytes()) < 0 {
+            refuse("there is no memory for the stack of a task")
+        }
+        sys.forbid(below, sys.guard_bytes())
+    }
+    let block = at + stride - BLOCK_BYTES
+    prepare_block(f, block_at(block), at)
+    block
+}
+
+fn guard_some(f: ptr<Floor>, first: usize, stride: usize)
+    requires lasting(f, 1)
+{
+    let (half, guard) = (f.peek().scratch, sys.guard_bytes())
+    var pieces = [0usize; 4 * GUARDED_AT_ONCE]
+    for i in 0..GUARDED_AT_ONCE {
+        let texts = first + i * stride
+        pieces[4 * i] = texts + half
+        pieces[4 * i + 1] = guard
+        pieces[4 * i + 2] = texts + half + guard + half
+        pieces[4 * i + 3] = guard
+    }
+    let way = addr_of(f.place().way_to_guard)
+    way.store(sys.guard_all(pieces, way.load()))
 }
 
 fn keep_block(f: ptr<Floor>, bytes: usize) -> usize
@@ -1743,12 +2483,6 @@ fn keep_block(f: ptr<Floor>, bytes: usize) -> usize
     at
 }
 
-fn scratch_stride(f: ptr<Floor>) -> usize
-    requires lasting(f, 1)
-{
-    2 * (f.peek().scratch + sys.guard_bytes())
-}
-
 fn prepare_block(f: ptr<Floor>, block: ptr<usize>, scratch: usize)
     requires lasting(f, 1)
     requires lasting(block, 256)
@@ -1756,8 +2490,6 @@ fn prepare_block(f: ptr<Floor>, block: ptr<usize>, scratch: usize)
     let (mine, half) = (thread_ptr(), f.peek().scratch)
     for i in COPIED_WORDS { block.add(i).store(mine.add(i).load()) }
     let middle = scratch + half + sys.guard_bytes()
-    sys.guard(scratch + half, sys.guard_bytes())
-    sys.guard(middle + half, sys.guard_bytes())
     block.store(block.address())
     block.add(FIRST_WORD).store(first_block().address())
     block.add(2).store(middle + half)
@@ -1768,15 +2500,14 @@ fn prepare_block(f: ptr<Floor>, block: ptr<usize>, scratch: usize)
     if block.add(POOL_WORD).load() == 1 { block.add(POOL_WORD).store(0) }
 }
 
-fn refresh_block(f: ptr<Floor>, block: ptr<usize>) -> [usize; 2]
-    requires lasting(f, 1)
+fn refresh_block(block: ptr<usize>, task: usize) -> [usize; 2]
     requires lasting(block, 256)
 {
     let start = block.add(SCRATCH_START_WORD).load()
     let middle = block.add(SCRATCH_START_WORD + 1).load()
     block.add(1).store(start)
     block.add(6).store(middle)
-    block.add(CURRENT_WORD).store(block.address() - MOVER_BYTES)
+    block.add(CURRENT_WORD).store(task)
     block.add(TEST_WORD).store(thread_ptr().add(TEST_WORD).load())
     [start, middle]
 }
@@ -1785,6 +2516,7 @@ fn cancel_party(p: ptr<Party>)
     requires lent(p, 1)
 {
     take_turn(addr_of(p.place().turn))
+    addr_of(p.place().is_cut).store(true)
     var at = p.peek().first
     while at != 0 {
         cancel(at, 0)
@@ -1793,10 +2525,21 @@ fn cancel_party(p: ptr<Party>)
     end_turn(addr_of(p.place().turn))
 }
 
-fn wait_until_fewer(p: ptr<Party>, room: usize, passes_on: bool)
-    requires lent(p, 1)
+fn is_short_of(p: ptr<Party>, room: usize) -> bool
+    requires lent(p, 1) && room > 0
 {
-    let turn = addr_of(p.place().turn)
+    loop {
+        reap(p)
+        let live = p.peek().live
+        if live < room { return false }
+        let count = min(live - room + 1, LONGEST_COUNT)
+        if atomic_cas(addr_of(p.place().done), 0usize, count << COUNT_SHIFT).1 { return true }
+    }
+}
+
+fn wait_until_fewer(p: ptr<Party>, room: usize, passes_on: bool)
+    requires lent(p, 1) && room > 0
+{
     var passed_on = false
     loop {
         if is_cancelled() {
@@ -1806,11 +2549,7 @@ fn wait_until_fewer(p: ptr<Party>, room: usize, passes_on: bool)
                 cancel_party(p)
             }
         }
-        take_turn(turn)
-        let enough = p.peek().live < room
-        addr_of(p.place().room).store(if enough { 0 } else { room })
-        end_turn(turn)
-        if enough { return }
+        if !is_short_of(p, room) { return }
         park()
     }
 }
@@ -1841,7 +2580,7 @@ fn is_decided(p: ptr<Party>) -> bool
 }
 
 fn copy_like<T>(like: ptr<T>) -> ptr<T> {
-    int_to_ptr<T>(current() - ((size_of<T>() + 15) & ~15))
+    int_to_ptr<T>(this_task() - ((size_of<T>() + 15) & ~15))
 }
 
 fn start_minder(f: ptr<Floor>)
@@ -1909,12 +2648,13 @@ fn look_after(f: ptr<Floor>, n: ptr<Notes>) -> bool
         let s = shelf_of(f, i)
         let runs = atomic_load(addr_of(s.place().runs))
         let seen = addr_of(n.place().runs).cast<u64>().add(i)
-        let holder = atomic_load(addr_of(s.place().holder))
+        let holder = holder_of(f, i)
         if holder == 0 { continue }
+        let steps = runs +% atomic_load(addr_of(worker_at(holder).place().turns))
         let computes =
-            seen.load() == runs && atomic_load(addr_of(worker_at(holder).place().task)) != 0
+            seen.load() == steps && atomic_load(addr_of(worker_at(holder).place().task)) != 0
         let since = addr_of(n.place().since).cast<u64>().add(i)
-        seen.store(runs)
+        seen.store(steps)
         if !computes {
             since.store(now)
             continue
@@ -1974,7 +2714,7 @@ fn work_by_chance(w: ptr<Worker>, f: ptr<Floor>)
             roll_at(dice, max(f.peek().count, 1) as u64) as usize
         }
         addr_of(w.place().index).store(core)
-        var at = if is_ordered(f) { ask_order(w, f, core) } else { pick_by_chance(f, core) }
+        var at = if is_ordered(f) { ask_order(w, f, core) } else { pick_by_chance(w, f, core) }
         if at == 0 && is_ordered(f) {
             for i in 0..f.peek().count {
                 addr_of(w.place().index).store(i)
@@ -2004,29 +2744,27 @@ fn work_by_chance(w: ptr<Worker>, f: ptr<Floor>)
 fn has_outside(f: ptr<Floor>) -> bool
     requires lasting(f, 1)
 {
-    var watching = f.peek().resting
-    for i in 0..f.peek().count { watching += heap_of(f, i).peek().watching }
-    watching != 0
+    all_watching(f) != 0
 }
 
-fn pick_by_chance(f: ptr<Floor>, core: usize) -> usize
-    requires lasting(f, 1) && core < MOST_CORES
+fn pick_by_chance(w: ptr<Worker>, f: ptr<Floor>, core: usize) -> usize
+    requires lasting(w, 1) && lasting(f, 1) && core < MOST_CORES
 {
     let dice = f.peek().dice
-    if dice == 0 { return take_own(f, core) }
+    if dice == 0 { return take_mine(w, f, core) }
+    if w.peek().top != 0 && roll_at(dice, 3) == 0 {
+        let is_stolen = roll_at(dice, 2) == 0
+        let offered = if is_stolen { take_oldest_offer(w) } else { take_newest_offer(w) }
+        if offered != 0 { return accept(w, f, offered) }
+    }
     if roll_at(dice, 4) == 0 {
         return steal(f, roll_at(dice, max(f.peek().count, 1) as u64) as usize, core)
     }
     let s = shelf_of(f, core)
-    if s.peek().waiting > 1 && roll_at(dice, 3) == 0 {
-        let queue = if s.peek().paused.first != 0 {
-            addr_of(s.place().paused)
-        } else {
-            addr_of(s.place().fresh)
-        }
-        lay_on(s, take_first(queue))
+    if s.peek().waiting > 1 && s.peek().paused.first != 0 && roll_at(dice, 3) == 0 {
+        lay_on(s, take_first(addr_of(s.place().paused)))
     }
-    take_own(f, core)
+    take_own(w, f, core)
 }
 
 @sealed
@@ -2105,6 +2843,7 @@ impl ReadyHeap {
 
 fn next_to(at: usize) -> usize
     requires at != 0 && lasting(mover_at(at), 1)
+    ensures result == 0 || lasting(mover_at(result), 1)
 {
     fiber_in(at).peek().next
 }
@@ -2133,7 +2872,10 @@ fn joined_pairs(first: usize) -> usize
     ensures result == 0 || lasting(mover_at(result), 1)
 {
     var (rest, pairs) = (first, 0usize)
-    while rest != 0 {
+    while rest != 0
+        invariant (rest == 0 || lasting(mover_at(rest), 1)) &&
+            (pairs == 0 || lasting(mover_at(pairs), 1))
+    {
         let a = rest
         let b = next_to(a)
         rest = if b == 0 { 0 } else { next_to(b) }
@@ -2142,7 +2884,10 @@ fn joined_pairs(first: usize) -> usize
         pairs = pair
     }
     var top = 0usize
-    while pairs != 0 {
+    while pairs != 0
+        invariant (top == 0 || lasting(mover_at(top), 1)) &&
+            (pairs == 0 || lasting(mover_at(pairs), 1))
+    {
         let next = next_to(pairs)
         top = joined(top, pairs)
         pairs = next
@@ -2302,9 +3047,7 @@ pub fn sleep_a_while(wait: Duration)
 pub fn both<A, B, E, F>(a: once fn() -> A fails E, b: once fn() -> B fails F) -> (A, B)
     fails E, F
 {
-    let me = current()
-    var party = Party { owner: me }
-    let p = addr_of_mut(mut party)
+    let me = this_task()
     let depth = enter_scope()
     var first: Option<Result<A, E>> = None
     let slot = addr_of_mut(mut first)
@@ -2314,11 +3057,20 @@ pub fn both<A, B, E, F>(a: once fn() -> A fails E, b: once fn() -> B fails F) ->
         slot.store(Some(move outcome))
         if failed { cancel(me, depth) }
     }
-    begin_plain(p, addr_of(run), fn_addr(run), stack_need(run))
+    var offered = offer_of(addr_of(run), fn_addr(run), stack_need(run))
+    let o = addr_of_mut(mut offered)
+    let p = addr_of(o.place().party)
+    let is_offered = offer(o)
     let second = try b()
-    if second is Err(_) { cancel_party(p) }
-    finish_party(p)
-    let interrupted = leave_scope(depth)
+    let runs_here = is_offered && take_in(o)
+    if runs_here {
+        if second is Err(_) { cut(me, depth) }
+        run()
+    } else {
+        if second is Err(_) { cancel_party(p) }
+        finish_party(p)
+    }
+    let interrupted = leave_scope(depth) && !runs_here
     let one = slot.load().unwrap()
     match (move one, move second) {
         (Ok(x), Ok(y)) => (move x, move y)
@@ -2333,23 +3085,31 @@ pub fn both<A, B, E, F>(a: once fn() -> A fails E, b: once fn() -> B fails F) ->
 pub fn race<T, E, F>(a: once fn() -> T fails E, b: once fn() -> T fails F) -> T
     fails E, F
 {
-    let me = current()
-    var party = Party { owner: me }
-    let p = addr_of_mut(mut party)
+    let me = this_task()
     let depth = enter_scope()
     var first: Option<Result<T, E>> = None
     let slot = addr_of_mut(mut first)
+    var is_over = 0u32
+    let over = addr_of_mut(mut is_over)
     let run = || {
         let outcome = try a()
-        if !is_first(p) { return }
+        if atomic_xchg(over, 1u32) != 0 { return }
         slot.store(Some(move outcome))
         cancel(me, depth)
     }
-    begin_plain(p, addr_of(run), fn_addr(run), stack_need(run))
+    var offered = offer_of(addr_of(run), fn_addr(run), stack_need(run))
+    let o = addr_of_mut(mut offered)
+    let p = addr_of(o.place().party)
+    let is_offered = offer(o)
     let second = try b()
-    let is_second = is_first(p)
-    if is_second { cancel_party(p) }
-    finish_party(p)
+    let is_second = atomic_xchg(over, 1u32) == 0
+    if is_offered && take_in(o) {
+        if is_second { cut(me, depth) }
+        run()
+    } else {
+        if is_second { cancel_party(p) }
+        finish_party(p)
+    }
     leave_scope(depth)
     if is_second { return second? }
     slot.load().unwrap()?
@@ -2360,8 +3120,8 @@ pub fn race<T, E, F>(a: once fn() -> T fails E, b: once fn() -> T fails F) -> T
 pub fn race_each<T, U, E>(items: [T], body: fn(T) -> U fails E) -> U
     fails E, Cancelled
 {
-    var party = Party { owner: current() }
-    let p = addr_of_mut(mut party)
+    var party = Party { owner: this_task() }
+    let p = until_it_ends(mut party)
     var first: Option<Result<U, E>> = None
     let slot = addr_of_mut(mut first)
     var whole = false
@@ -2386,8 +3146,8 @@ pub fn race_each<T, U, E>(items: [T], body: fn(T) -> U fails E) -> U
     slot.load().unwrap()?
 }
 
-fn hand_over(outcome: usize) {
-    addr_of(addr_of(here().place().fiber).place().outcome).store(outcome)
+fn hand_over<R>(move outcome: R) {
+    int_to_ptr<R>(here().peek().fiber.outcome).store(move outcome)
     loop { leave(HAND_OVER) }
 }
 
@@ -2399,11 +3159,19 @@ pub fn spawn<T, E>(body: once fn() -> T fails E) -> Task<T, E> {
     let given = addr_of(body)
     let run = || {
         let mine = copy_like(given).load()
-        let outcome = try mine()
-        hand_over(addr_of(outcome).address())
+        hand_over(try mine())
     }
-    let nobody = party_at(0)
-    let fiber = start_with(nobody, addr_of(run), fn_addr(run), stack_need(run), given)
+    let fiber = begin(
+        party_at(0),
+        fn_addr(run),
+        addr_of(run).address(),
+        size_at(addr_of(run)),
+        stack_need(run),
+        given.address(),
+        size_at(given),
+        size_of<Result<T, E>>(),
+        0
+    )
     Task { fiber, borrows: [] }
 }
 
@@ -2414,7 +3182,7 @@ pub fn wait<T, E>(move task: Task<T, E>) -> T
 {
     let Task { fiber: at, borrows } = move task
     let waiter = addr_of(mover_at(at).place().waiter)
-    if atomic_cas(waiter, 0usize, current()).1 {
+    if atomic_cas(waiter, 0usize, this_task()).1 {
         var passed_on = false
         while atomic_load(waiter) != IS_DONE {
             if is_cancelled() && !passed_on {
@@ -2425,7 +3193,7 @@ pub fn wait<T, E>(move task: Task<T, E>) -> T
         }
     }
     let outcome = int_to_ptr<Result<T, E>>(fiber_at(at).peek().outcome).load()
-    give_slot(worker(), floor(), at)
+    give_record(worker(), floor(), at)
     match move outcome {
         Ok(x) => move x
         Err(e) => fail e
@@ -2436,12 +3204,12 @@ pub fn wait<T, E>(move task: Task<T, E>) -> T
 pub fn scope<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
     fails E, F
 {
-    var party = Party { owner: current() }
-    let p = addr_of_mut(mut party)
+    var party = Party { owner: this_task() }
+    let p = until_it_ends(mut party)
     var problem: Option<E> = None
     let slot = addr_of_mut(mut problem)
     let depth = enter_scope()
-    var tasks = Tasks.of_party(p.address(), slot.address(), current(), depth)
+    var tasks = Tasks.of_party(p.address(), slot.address(), this_task(), depth)
     tasks.at = addr_of(tasks).address()
     let outcome = try body(mut tasks)
     let body_failed = outcome is Err(_) && !is_cancelled()
@@ -2459,7 +3227,7 @@ pub fn scope<T, E, F>(body: once fn(mut Tasks<E>) -> T fails F) -> T
 pub fn with_limit(limit: u64, body: once fn()) -> bool {
     let start = if limit < 100_000_000 { clock() } else { rough_clock() }
     let depth = enter_scope()
-    let timer = Timer { deadline: start +| max(limit, 1), fiber: current(), depth }
+    let timer = Timer { deadline: start +| max(limit, 1), fiber: this_task(), depth }
     var alarm = Alarm { timer: move timer, heap: 0 }
     let at = addr_of_mut(mut alarm)
     set_alarm(at)
@@ -2491,8 +3259,8 @@ pub fn within<T, E>(limit: Duration, body: once fn() -> T fails E) -> Option<T>
 pub fn each<T, E>(move items: Iter<T>, limit: usize, body: fn(move T) fails E)
     fails E, Cancelled
 {
-    var party = Party { owner: current() }
-    let p = addr_of_mut(mut party)
+    var party = Party { owner: this_task() }
+    let p = until_it_ends(mut party)
     var problem: Option<E> = None
     let slot = addr_of_mut(mut problem)
     var whole = false
@@ -2509,7 +3277,7 @@ pub fn each<T, E>(move items: Iter<T>, limit: usize, body: fn(move T) fails E)
             }
         }
         start_with(p, addr_of(run), fn_addr(run), stack_need(run), given)
-        wait_until_fewer(p, limit, false)
+        wait_until_fewer(p, max(limit, 1), false)
         if is_decided(p) || is_cancelled() { break }
     }
     w.store(true)
@@ -2518,16 +3286,22 @@ pub fn each<T, E>(move items: Iter<T>, limit: usize, body: fn(move T) fails E)
     stop_if_cancelled()?
 }
 
-fn begin_plain<R>(p: ptr<Party>, run: ptr<R>, code: usize, need: usize)
-    requires lent(p, 1)
-{
-    begin(p, code, run.address(), size_of<R>(), need, 0, 0, 0)
+fn size_at<T>(at: ptr<T>) -> usize { size_of<T>() }
+
+fn offer_of<R>(run: ptr<R>, code: usize, need: usize) -> Offer {
+    Offer {
+        party: Party { owner: this_task(), live: 1 },
+        code,
+        env: run.address(),
+        need,
+        rank: here().peek().rank
+    }
 }
 
 fn start_with<R, K>(p: ptr<Party>, run: ptr<R>, code: usize, need: usize, kept: ptr<K>) -> usize
     requires lent(p, 1)
 {
-    begin(p, code, run.address(), size_of<R>(), need, kept.address(), size_of<K>(), 0)
+    begin(p, code, run.address(), size_of<R>(), need, kept.address(), size_of<K>(), 0, 0)
 }
 
 @internal
@@ -2540,7 +3314,7 @@ pub fn spawn_in<R, K>(
     extra: usize
 ) {
     let p = party_at(party)
-    begin(p, code, run.address(), size_of<R>(), need, kept.address(), size_of<K>(), extra)
+    begin(p, code, run.address(), size_of<R>(), need, kept.address(), size_of<K>(), 0, extra)
 }
 
 @internal
@@ -2562,7 +3336,6 @@ impl Cores {
             refuse("a program for WebAssembly has one core for its tasks: use `TaskIo`")
         }
         if !on_cores() { panic("only programs that name `std.cores` can move tasks") }
-        if on_windows() { panic("tasks cannot move between cores on Windows yet") }
         let at = map_memory(FLOOR_BYTES + 2 * MOST_CORES * 128)
         let f = floor_at(at)
         let block = thread_ptr()
@@ -2627,7 +3400,8 @@ fn prepare_desk(w: ptr<Worker>)
 {
     let page = sys.guard_bytes()
     let bytes = desk_bytes()
-    let start = reserve(page + bytes + DESK_SCRATCH + BLOCK_BYTES)
+    let size = page + bytes + DESK_SCRATCH + BLOCK_BYTES
+    let start = if on_windows() { map_memory(size) } else { reserve(size) }
     sys.guard(start, page)
     let top = start + page + bytes
     let block = block_at(top + DESK_SCRATCH)
@@ -2717,7 +3491,11 @@ fn wait_for_visitors(f: ptr<Floor>)
 fn close(f: ptr<Floor>) {
     if f.peek().crew != 0 { close_inbox(f.peek().crew) }
     wait_for_visitors(f)
-    if f.peek().events != 0 {
+    if f.peek().events != 0 && on_windows() {
+        var clock = addr_of(f.place().port_clock).load()
+        clock.end()
+        sys.close(f.peek().events - 1)
+    } else if f.peek().events != 0 {
         sys.close(f.peek().events - 1)
         sys.close(f.peek().bell_out)
         if f.peek().bell_in != f.peek().bell_out { sys.close(f.peek().bell_in) }
@@ -2759,7 +3537,7 @@ fn model(count: usize, tasks: usize) -> Model {
         is_virtual: false,
         virtual_nanos: 0,
         before: [0; 5],
-        root: model_mover(at),
+        root: model_mover(at, 0),
         idle: 0,
         started: count,
         events: 1,
@@ -2775,11 +3553,13 @@ fn model(count: usize, tasks: usize) -> Model {
     addr_of(worker_at(far).place().is_called).store(true)
     addr_of(f.place().watcher).store(far)
     let movers = map_memory(tasks * 4096)
-    for i in 0..tasks { mover_at(movers + i * 4096).store(model_mover(at)) }
+    for i in 0..tasks {
+        mover_at(movers + i * 4096).store(model_mover(at, movers + i * 4096 + 2048))
+    }
     Model { floor: f, movers }
 }
 
-fn model_mover(floor: usize) -> Mover {
+fn model_mover(floor: usize, block: usize) -> Mover {
     Mover {
         fiber: Fiber.at_rest(floor),
         state: RUNNING,
@@ -2791,7 +3571,8 @@ fn model_mover(floor: usize) -> Mover {
         party: 0,
         extra: 0,
         waiter: 0,
-        block: 0
+        block,
+        kind: RECORDS as u32
     }
 }
 
@@ -2823,7 +3604,7 @@ test "all orders of a task that is laid down while its core falls asleep" {
             })
             var at = 0usize
             while at == 0 {
-                at = take_own(f, 0)
+                at = take_own(m.worker(0), f, 0)
                 if at == 0 { sleep(m.worker(0), f) }
             }
             expect at == m.task(0)
@@ -2843,7 +3624,7 @@ test "all orders of a task that is woken while it lies down" {
             addr_of(m.worker(0).place().order).store(PARK)
             kept.store(carry_out(m.worker(0), f, m.task(0)))
         })
-        expect (kept.load() == m.task(0)) != (take_own(f, 0) == m.task(0))
+        expect (kept.load() == m.task(0)) != (take_own(m.worker(0), f, 0) == m.task(0))
         m.close(1)
     })
 }
@@ -2852,7 +3633,7 @@ test "all orders in which neighbours of a group end" {
     orders.every_order(|| {
         let m = model(2, 4)
         let f = m.floor
-        var party = Party { owner: m.task(3), live: 3, room: 2, first: m.task(0) }
+        var party = Party { owner: m.task(3), live: 3, done: 2 << COUNT_SHIFT, first: m.task(0) }
         let p = addr_of_mut(mut party)
         for i in 0..3 {
             let fiber = addr_of(mover_at(m.task(i)).place().fiber)
@@ -2864,8 +3645,9 @@ test "all orders in which neighbours of a group end" {
             t.start(|| finish(m.worker(0), f, m.task(0)))
             finish(m.worker(1), f, m.task(1))
         })
-        expect p.peek().live == 1 && p.peek().first == m.task(2)
-        expect fiber_at(m.task(2)).peek().group_previous == 0
+        let last = p.peek().done
+        expect last == m.task(0) || last == m.task(1)
+        expect next_to(last) == m.task(0) + m.task(1) - last && next_to(next_to(last)) == 0
         expect atomic_load(state_of(m.task(3))) == CALLED
         m.close(4)
     })
@@ -2922,7 +3704,7 @@ fn work_in_model(m: Model, w: ptr<Worker>, left: Atomic<u32>)
             continue
         }
         let core = w.peek().index
-        var at = take_own(f, core)
+        var at = take_own(w, f, core)
         for i in 0..f.peek().count { if at == 0 && i != core { at = steal(f, i, core) } }
         if at == 0 {
             sleep(w, f)
@@ -2935,7 +3717,9 @@ fn work_in_model(m: Model, w: ptr<Worker>, left: Atomic<u32>)
     }
 }
 
-fn dismiss_in_model(f: ptr<Floor>) {
+fn dismiss_in_model(f: ptr<Floor>)
+    requires lasting(f, 1)
+{
     var at = f.peek().all
     while at != 0 {
         ring(f, at)
@@ -2958,6 +3742,27 @@ test "all orders of two cores while one is given a task" {
     })
 }
 
+test "all orders of tasks that are woken together while a core falls asleep" {
+    orders.every_order(|| {
+        let m = model(2, 2)
+        let f = m.floor
+        let left = Atomic.new(2u32)
+        let words = [WORKER_WORD, LOOP_WORD]
+        let before = [thread_ptr().add(WORKER_WORD).load(), thread_ptr().add(LOOP_WORD).load()]
+        for i in 0..2 { atomic_store(state_of(m.task(i)), PARKED) }
+        threads(|t| {
+            t.start(|| work_in_model(m, m.worker(1), left))
+            stand_at(m.worker(0))
+            thread_ptr().add(LOOP_WORD).store(f.address())
+            for i in 0..2 { unpark(m.task(i), together: true) }
+            let_in()
+        })
+        for i in 0..2 { thread_ptr().add(words[i]).store(before[i]) }
+        expect left.load() == 0 && load_of(f, 0) == 0
+        m.close(2)
+    })
+}
+
 test "all orders in which tasks that run next are stolen" {
     orders.every_order(|| {
         let m = model(2, 2)
@@ -2970,9 +3775,9 @@ test "all orders in which tasks that run next are stolen" {
         threads(|t| {
             t.start(|| { count(steal(f, 0, 1)) })
             for i in 0..2 { lay_down(f, 0, m.task(i), true) }
-            count(take_own(f, 0))
+            count(take_own(m.worker(0), f, 0))
         })
-        for core in 0..2 { for _ in 0..2 { count(take_own(f, core)) } }
+        for core in 0..2 { for _ in 0..2 { count(take_own(m.worker(core), f, core)) } }
         expect runs == [1, 1]
         expect load_of(f, 0) == 0 && load_of(f, 1) == 0
         m.close(2)
@@ -3042,7 +3847,7 @@ test "all orders of a task that ends while another begins to wait for it" {
                 goes_on.store(m.task(1))
             }
         })
-        expect goes_on.load() == m.task(1) || take_own(f, 0) == m.task(1)
+        expect goes_on.load() == m.task(1) || take_own(m.worker(0), f, 0) == m.task(1)
         m.close(2)
     })
 }
@@ -3058,12 +3863,129 @@ test "all orders in which nothing seems left to do" {
             t.start(|| {
                 atomic_publish(addr_of(m.worker(1).place().task), 0usize)
                 lay(f, 1, m.task(0))
-                expect take_own(f, 1) == m.task(0)
+                expect take_own(m.worker(1), f, 1) == m.task(0)
                 done.store(1)
                 atomic_add(addr_of(f.place().idle), 1u32)
             })
             if is_stuck(f) { expect done.load() == 1 }
         })
         m.close(1)
+    })
+}
+
+fn model_offer(m: Model, owner: usize) -> Offer {
+    Offer {
+        party: Party { owner: m.task(owner), live: 1 },
+        code: 0,
+        env: 0,
+        need: 0,
+        rank: 0
+    }
+}
+
+fn stand_at(w: ptr<Worker>) { thread_ptr().add(WORKER_WORD).store(w.address()) }
+
+test "all orders of an offer that its owner takes back while others want it" {
+    orders.every_order(|| {
+        let m = model(2, 1)
+        let f = m.floor
+        let (own, far) = (m.worker(0), m.worker(1))
+        var (first, second) = (model_offer(m, 0), model_offer(m, 0))
+        let (a, b) = (addr_of_mut(mut first), addr_of_mut(mut second))
+        var runs = [0u32; 2]
+        let kept = addr_of_mut(mut runs).cast<u32>()
+        let count = |at: usize| {
+            if at != 0 { atomic_add(kept.add(if at == a.address() { 0 } else { 1 }), 1u32) }
+        }
+        let before = thread_ptr().add(WORKER_WORD).load()
+        threads(|t| {
+            t.start(|| count(take_oldest_offer(far)))
+            stand_at(far)
+            put_out(far, a)
+            put_out(far, b)
+            if take_in(b) { count(b.address()) }
+            if take_in(a) { count(a.address()) }
+        })
+        stand_at(own)
+        expect runs == [1, 1]
+        expect !offers_wait(f) && take_newest_offer(far) == 0 && far.peek().top == 0
+        thread_ptr().add(WORKER_WORD).store(before)
+        m.close(1)
+    })
+}
+
+test "all orders of an offer that is put out while a core falls asleep" {
+    orders.every_order(|| {
+        let m = model(2, 1)
+        let f = m.floor
+        let (own, far) = (m.worker(0), m.worker(1))
+        var offered = model_offer(m, 0)
+        let o = addr_of_mut(mut offered)
+        let taken = Atomic.new(0usize)
+        addr_of(f.place().events).store(1)
+        threads(|t| {
+            t.start(|| {
+                while taken.load() == 0 {
+                    let at = take_oldest_offer(own)
+                    if at != 0 { taken.store(at) } else { sleep(far, f) }
+                }
+            })
+            put_out(own, o)
+            if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }
+        })
+        expect taken.load() == o.address()
+        expect f.peek().idle == 0 && f.peek().sleepers == 0
+        m.close(1)
+    })
+}
+
+test "all orders of a stolen half whose group is cancelled" {
+    orders.every_order(|| {
+        let m = model(2, 1)
+        let f = m.floor
+        let (own, far) = (m.worker(0), m.worker(1))
+        var offered = model_offer(m, 0)
+        let o = addr_of_mut(mut offered)
+        put_out(own, o)
+        addr_of(f.place().hoard).cast<usize>().add(kind_of_record(0)).store(m.task(0))
+        let taken = Atomic.new(0usize)
+        threads(|t| {
+            t.start(|| {
+                let offered = take_oldest_offer(own)
+                if offered != 0 { taken.store(accept(far, f, offered)) }
+            })
+            cancel_party(addr_of(o.place().party))
+        })
+        expect mover_at(taken.load()).peek().fiber.cut == 0
+        m.close(1)
+    })
+}
+
+test "all orders of an owner that waits while the last of its group end" {
+    orders.every_order(|| {
+        let m = model(2, 4)
+        let f = m.floor
+        var party = Party { owner: m.task(3), live: 2, first: m.task(0) }
+        let p = addr_of_mut(mut party)
+        for i in 0..2 { addr_of(mover_at(m.task(i)).place().party).store(p.address()) }
+        addr_of(mover_at(m.task(0)).place().fiber.group_next).store(m.task(1))
+        addr_of(mover_at(m.task(1)).place().fiber.group_previous).store(m.task(0))
+        let words = [LOOP_WORD, WORKER_WORD]
+        let before = [thread_ptr().add(LOOP_WORD).load(), thread_ptr().add(WORKER_WORD).load()]
+        threads(|t| {
+            t.start(|| {
+                finish(m.worker(1), f, m.task(0))
+                finish(m.worker(1), f, m.task(1))
+            })
+            stand_at(m.worker(0))
+            thread_ptr().add(LOOP_WORD).store(f.address())
+            while is_short_of(p, 1) {
+                while atomic_load(state_of(m.task(3))) != CALLED { sys.give_way() }
+                atomic_xchg(state_of(m.task(3)), RUNNING)
+            }
+        })
+        for i in 0..2 { thread_ptr().add(words[i]).store(before[i]) }
+        expect p.peek().live == 0 && p.peek().first == 0 && p.peek().done == 0
+        m.close(4)
     })
 }

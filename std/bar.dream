@@ -1,3 +1,5 @@
+@small
+
 use std.screen.Place
 use std.shelf.{Shelf, Stain}
 

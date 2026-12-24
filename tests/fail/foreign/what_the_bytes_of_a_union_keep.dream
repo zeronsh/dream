@@ -1,0 +1,20 @@
+@trusted
+
+foreign struct Small {
+    n: u32
+    invariant n < 4
+}
+
+foreign struct Flag { is_on: bool }
+
+foreign union A { small: Small, n: u32 }
+
+foreign union B { flag: Flag, n: u32 }
+
+foreign union C { flags: [bool; 4], n: u32 }
+
+foreign union D { small: [Small; 2], n: u64 }
+
+foreign union E { n: u32, m: f32 }
+
+fn main() {}

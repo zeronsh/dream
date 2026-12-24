@@ -1,19 +1,25 @@
+wasi examples/actors/main.dream: tasks that move between cores
 wasi examples/library/main.dream: Net
 wasi examples/search/main.dream: Proc
+wasi tests/guide/actors.dream: tasks that move between cores
 wasi tests/guide/assembly.dream: instructions of another processor
 wasi tests/guide/files.dream: Proc
 wasi tests/guide/foreign.dream: functions of C
 wasi tests/guide/program.dream: Proc
+wasi tests/run/a_crowd_at_one_lock.dream: threads
 wasi tests/run/child_after_closed_input.dream: Proc
 wasi tests/run/children_and_kept_files.dream: Proc
 wasi tests/run/children_that_do_not_start.dream: Proc
 wasi tests/run/environment_by_name.dream: Proc
 wasi tests/run/exit_writes_what_is_pending.dream: Proc
 wasi tests/run/locks_in_a_ring.dream: threads
+wasi tests/run/locks_in_a_ring_of_readers.dream: threads
+wasi tests/run/packages/actors_in_short.dream: tasks that move between cores
+wasi tests/run/packages/turns_that_are_swapped.dream: tasks that move between cores
+wasi tests/run/packages/two_programs_and_one_folder.dream: tasks that move between cores
 wasi tests/run/tasks_and_threads_keep_copies.dream: threads
 wasi tests/run/told_to_stop.dream: Proc, Signals
-wasi tests/run/two_programs_and_one_folder.dream: Proc
-web examples/actors/main.dream: Fs
+web examples/actors/main.dream: tasks that move between cores
 web examples/archive/main.dream: Fs
 web examples/bytecode_vm.dream: Fs
 web examples/dreamfront/main.dream: Fs
@@ -26,6 +32,7 @@ web examples/sat.dream: Fs
 web examples/search/main.dream: Fs, Proc
 web examples/spreadsheet.dream: In
 web examples/text_buffer.dream: Fs, In
+web tests/guide/actors.dream: tasks that move between cores
 web tests/guide/assembly.dream: instructions of another processor
 web tests/guide/effects.dream: Fs
 web tests/guide/files.dream: Fs, Proc
@@ -33,6 +40,8 @@ web tests/guide/foreign.dream: functions of C
 web tests/guide/program.dream: In, Proc
 web tests/programs/adapter_array.dream: In
 web tests/programs/anagrams.dream: In
+web tests/run/a_crowd_at_one_lock.dream: threads
+web tests/run/an_arena_of_tasks_with_files_nobody_announces.dream: what a page cannot do
 web tests/run/child_after_closed_input.dream: Fs, Proc
 web tests/run/children_and_kept_files.dream: Fs, Proc
 web tests/run/children_that_do_not_start.dream: Proc
@@ -42,8 +51,11 @@ web tests/run/exit_writes_what_is_pending.dream: Proc
 web tests/run/files_on_every_system.dream: Fs
 web tests/run/first_line.dream: In
 web tests/run/locks_in_a_ring.dream: threads
+web tests/run/locks_in_a_ring_of_readers.dream: threads
 web tests/run/opened_in_a_condition.dream: Fs
+web tests/run/packages/actors_in_short.dream: tasks that move between cores
+web tests/run/packages/turns_that_are_swapped.dream: tasks that move between cores
+web tests/run/packages/two_programs_and_one_folder.dream: tasks that move between cores
 web tests/run/tasks_and_threads_keep_copies.dream: threads
 web tests/run/the_first_line_of_an_empty_input.dream: In
 web tests/run/told_to_stop.dream: Fs, Proc, Signals
-web tests/run/two_programs_and_one_folder.dream: Fs, Proc

@@ -1,0 +1,9 @@
+
+func @shuffles_of_four(v0: ptr, v1: i8x16, v2: i8x16, v3: i8x16, v4: i8x16) export {
+b0:
+  v5 = shuffle v1, v3, x00100111021203130414051506160717
+  v6 = shuffle v2, v4, x00100111021203130414051506160717
+  v7 = shuffle v5, v6, x00100111021203130414051506160717
+  store v7, v0 + 0 align 1
+  ret
+}

@@ -1,0 +1,14 @@
+service Mark { fn set() }
+struct Marker { at: mut str, with: str }
+impl Mark for Marker { fn set(self) { self.at = self.with } }
+fn mark() needs Mark { Mark.set() }
+
+fn main() needs Alloc, Out {
+    var last = "none"
+    {
+        let name = "one".to_string()
+        provide Mark = Marker { at: mut last, with: name }
+        mark()
+    }
+    Out.println(last)
+}

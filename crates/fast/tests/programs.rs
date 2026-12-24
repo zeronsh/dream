@@ -1,7 +1,7 @@
-#![cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
+#![cfg(any(all(target_arch = "x86_64", target_os = "freebsd"), all(any(target_arch = "x86_64", target_arch = "riscv64"), target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
 
 mod common;
-use common::{GETPID, GUARDED, LEFT_BEHIND, RESUME, SWITCH, UNMAPPED, agree, execute, execute_at, frame_sizes, is_trap, on_threads, valid};
+use common::{GETPID, GUARDED, LEFT_BEHIND, RESUME, SWITCH, UNMAPPED, agree, agree_on, execute, execute_at, frame_sizes, is_trap, on_threads, valid};
 use dream_fast::jit::Edge;
 use dream_base::Span;
 use dream_interp::diff::Native;
@@ -21,9 +21,7 @@ fn memory(seed: u64) -> Vec<u8> {
 fn agrees(text: &str) {
     let (m, main) = module(text);
     valid(&m);
-    for seed in 0..8 {
-        agree(m.clone(), main, memory(seed)).unwrap();
-    }
+    agree_on(m, main, (0..8).map(memory)).unwrap();
 }
 fn native(text: &str) -> Native {
     let (m, main) = module(text);
@@ -145,6 +143,173 @@ fn arguments_on_the_stack() {
             ));
         }
     }
+}
+
+#[test]
+fn chains_with_as_many_parameters_as_they_have_room_for() {
+    let (vectors, words) = (Conv::CHAIN_VECTORS * 2, Conv::CHAIN_WORDS - 1);
+    let params: String = (0..vectors + words).map(|v| format!(", v{}: {}", v + 1, if v < vectors { "i64x4" } else { "i64" })).collect();
+    let (mut sum, mut n, mut x) = (String::new(), 100, 0);
+    for v in 1..=vectors + words {
+        let lanes = if v <= vectors { 4 } else { 1 };
+        for lane in 0..lanes {
+            let word = if lanes == 1 { format!("v{v}") } else { format!("v{n}") };
+            if lanes != 1 {
+                sum += &format!("  v{n} = extract v{v}, {lane}\n");
+                n += 1;
+            }
+            sum += &format!("  v{n} = add v{x}, v{x}\n  v{} = xor v{n}, {word}\n", n + 1);
+            x = n + 1;
+            n += 2;
+        }
+    }
+    let values = |skip: usize, to: usize| (0..vectors).map(|v| (v + skip) % vectors).chain((0..words).map(|w| vectors + (w + skip) % words)).map(|v| format!(", v{}", v + to)).collect::<String>();
+    let loads: String = (0..vectors + words).map(|v| if v < vectors { format!("  v{} = load.i64x4 v0 + {} align 8\n", v + 10, v * 32) } else { format!("  v{} = load.i64 v0 + {} align 8\n", v + 10, v * 8) }).collect();
+    let (rotated, loaded) = (values(1, 1), values(0, 10));
+    agrees(&format!(
+        "func @sum(v0: i64{params}) chain -> i64 {{\nb0:\n{sum}  ret v{x}\n}}\nfunc @rotated(v0: i64{params}) chain -> i64 {{\nb0:\n  tailcall @sum(v0{rotated})\n}}\nfunc @begin(v0: ptr) chain -> i64 {{\nb0:\n  v1 = load.i64 v0 + 8 align 8\n{loads}  tailcall @rotated(v1{loaded})\n}}\nfunc @main(v0: ptr) -> i64 {{\nb0:\n  v1 = call @begin(v0)\n  v2 = load.i64 v0 + 8 align 8\n{loads}  v3 = call @sum(v2{loaded})\n  v4 = sub v1, v3\n  ret v4\n}}\n"
+    ));
+}
+
+#[test]
+fn addresses_that_walk_with_a_counter() {
+    let around = |loops: &str| {
+        agrees(&format!(
+            "func @loops(v0: ptr, v1: i64, v2: i64, v3: i64) -> i64 noinline {{\nb0:\n  v4 = iconst.i64 0\n  v5 = iconst.i64 1\n  v6 = iconst.i64 -1\n  v7 = iconst.i64 3\n{loops}}}\nfunc @main(v0: ptr) -> i64 {{\nb0:\n  v1 = load.i64 v0 + 0 align 8\n  v2 = iconst.i64 15\n  v3 = and v1, v2\n  v4 = iconst.i64 1\n  v5 = add v3, v4\n  v6 = load.i64 v0 + 8 align 8\n  v7 = and v6, v2\n  v8 = add v7, v4\n  v9 = iconst.i64 9223372036854775807\n  v10 = call @loops(v0, v5, v8, v9)\n  v11 = iconst.i64 4611686018427387909\n  v12 = call @loops(v0, v8, v5, v11)\n  v13 = add v12, v12\n  v14 = xor v10, v13\n  ret v14\n}}\n"
+        ));
+    };
+    around(
+        "  jump b1(v4, v4)
+b1(v10: i64, v11: i64):
+  v12 = addr v0 + v10 * 4 + 0
+  v13 = load.i32 v12 + 0 align 4
+  v14 = zext.i64 v13
+  v15 = xor v14, v11
+  v16 = add v15, v15
+  v17 = add v10, v5
+  v18 = cmp.ule v17, v1
+  br v18, b2, b3
+b2:
+  v19 = cmp.ne v17, v3
+  br v19, b1(v17, v16), b3
+b3:
+  v20 = add v16, v17
+  ret v20
+",
+    );
+    around(
+        "  jump b1(v1, v4)
+b1(v10: i64, v11: i64):
+  v12 = add v10, v6
+  v13 = addr v0 + v12 * 8 + 16
+  v14 = load.i64 v13 + 0 align 8
+  v15 = addr v0 + v12 * 2 + 6
+  v16 = load.i16 v15 + 0 align 2
+  v17 = sext.i64 v16
+  v18 = xor v14, v17
+  v19 = add v18, v11
+  v20 = cmp.ne v12, v4
+  br v20, b1(v12, v19), b2(v12)
+b2(v21: i64):
+  v22 = add v19, v21
+  ret v22
+",
+    );
+    around(
+        "  jump b1(v4, v4)
+b1(v10: i64, v11: i64):
+  jump b2(v4, v11)
+b2(v12: i64, v13: i64):
+  v14 = mul v12, v2
+  v15 = add v14, v10
+  v16 = addr v0 + v15 * 2 + 0
+  v17 = load.i16 v16 + 0 align 2
+  v18 = zext.i64 v17
+  v19 = add v13, v13
+  v20 = add v19, v18
+  v21 = add v12, v5
+  v22 = cmp.ult v21, v1
+  br v22, b2(v21, v20), b3
+b3:
+  v23 = add v10, v5
+  v24 = addr v0 + v10 * 20 + 512
+  store v20, v24 + 4 align 4
+  v25 = cmp.ult v23, v2
+  br v25, b1(v23, v20), b4
+b4:
+  v26 = add v20, v23
+  ret v26
+",
+    );
+    around(
+        "  v8 = iconst.i64 64
+  jump b1(v5, v4)
+b1(v10: i64, v11: i64):
+  v12 = addr v0 + v10 * 12 + 0
+  v13 = load.i32 v12 + 8 align 4
+  v14 = sext.i64 v13
+  v15 = add v14, v11
+  v16 = and v13, v13
+  v17 = trunc.b1 v16
+  v18 = add v10, v7
+  br v17, b2, b3
+b2:
+  store v13, v12 + 0 align 4
+  v19 = cmp.ult v18, v8
+  br v19, b1(v18, v15), b4(v18)
+b3:
+  v20 = add v10, v5
+  v21 = cmp.ult v20, v8
+  br v21, b1(v20, v15), b4(v20)
+b4(v22: i64):
+  v23 = xor v22, v15
+  ret v23
+",
+    );
+    around(
+        "  v8 = iconst.i64 0
+  jump b1(v7, v4)
+b1(v10: i64, v11: i64):
+  v12 = add v10, v6
+  v13 = addr v0 + v12 * 2 + 0
+  v14 = load.i16 v13 + 0 align 2
+  v15 = sext.i64 v14
+  v16 = add v15, v11
+  v17 = cmp.ne v12, v8
+  br v17, b1(v12, v16), b2
+b2:
+  v18 = add v16, v12
+  ret v18
+",
+    );
+    around(
+        "  jump b1(v4, v4)
+b1(v10: i64, v11: i64):
+  v12 = cmp.ult v10, v1
+  br v12, b2, b5
+b2:
+  jump b3(v4, v11)
+b3(v13: i64, v14: i64):
+  v15 = cmp.ult v13, v1
+  br v15, b4, b6
+b4:
+  v16 = addr v0 + v10 * 8 + 0
+  v17 = load.i64 v16 + 0 align 8
+  v18 = add v10, v5
+  v19 = add v13, v18
+  v20 = addr v0 + v19 * 8 + 0
+  v21 = load.i64 v20 + 0 align 8
+  v22 = xor v14, v17
+  v23 = add v22, v21
+  v24 = add v13, v5
+  jump b3(v24, v23)
+b6:
+  v25 = add v10, v5
+  jump b1(v25, v14)
+b5:
+  ret v11
+",
+    );
 }
 
 #[test]
@@ -855,6 +1020,153 @@ b0:
   v14 = load.i64 v2 + 8 align 8 volatile
   v15 = xor v13, v14
   ret v15
+}}
+"
+        ));
+    }
+}
+
+#[test]
+fn places_in_a_loop_lie_as_far_apart_as_numbers_go() {
+    let half = 1i64 << 62;
+    for (one, other, step) in [(0, 8, i64::MIN), (-half - 5, half + 9, 8), (i64::MIN, i64::MAX, 8), (0, 16, 8), (0, 8, half), (i64::MIN, i64::MIN + 8, 3)] {
+        agrees(&format!(
+            "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = iconst.i64 31
+  v3 = and v1, v2
+  v4 = iconst.i64 0
+  v5 = iconst.i64 1
+  v6 = iconst.i64 {one}
+  v7 = iconst.i64 {other}
+  v8 = iconst.i64 {step}
+  v9 = iconst.i64 9
+  v10 = ptrtoint.i64 v0
+  jump b1(v3, v4, v4)
+b1(v11: i64, v12: i64, v13: i64):
+  v14 = mul v11, v8
+  v15 = add v14, v6
+  v16 = addr v0 + v15 * 1 + 0
+  v17 = ptrtoint.i64 v16
+  v18 = sub v17, v10
+  v19 = add v14, v7
+  v20 = addr v0 + v19 * 1 + 0
+  v21 = ptrtoint.i64 v20
+  v22 = sub v21, v10
+  v23 = add v12, v18
+  v24 = xor v23, v22
+  v25 = add v11, v5
+  v26 = add v13, v5
+  v27 = cmp.ne v26, v9
+  br v27, b1(v25, v24, v26), b2
+b2:
+  ret v24
+}}
+"
+        ));
+    }
+}
+
+#[test]
+fn lanes_of_single_bits_are_compared_with_one_bit() {
+    for k in ["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"] {
+        for (x, y) in [("v3", "v6"), ("v6", "v3"), ("v3", "v8"), ("v8", "v3"), ("v3", "v10"), ("v10", "v3")] {
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i8x8 v0 + 0
+  v2 = load.i8 v0 + 9
+  v3 = trunc.b1x8 v1
+  v4 = trunc.b1 v2
+  v5 = load.i8x8 v0 + 16
+  v6 = splat.b1x8 v4
+  v7 = iconst.b1 0
+  v8 = splat.b1x8 v7
+  v9 = iconst.b1 1
+  v10 = splat.b1x8 v9
+  v11 = cmp.{k} {x}, {y}
+  v12 = select v11, v1, v5
+  v13 = bitcast.i64 v12
+  v15 = bitcast.i64 v11
+  v16 = add v13, v15
+  ret v16
+}}
+"
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_comparison_is_asked_again_after_its_flags_are_gone() {
+    let between = [
+        "  v20 = add v3, v1\n  v21 = cmp.eq v20, v9\n  v22 = select v21, v3, v20\n",
+        "  v20, v21 = ovf.sadd v3, v1\n  v22 = select v21, v3, v20\n",
+        "  v20 = add v3, v1\n  v22 = add v20, v2\n",
+        "  store v3, v0 + 0 align 8\n  v22 = add v3, v2\n",
+        "  v20 = mul v3, v1\n  v22 = xor v20, v2\n",
+    ];
+    for cc in ["slt", "eq", "ult"] {
+        for (one, other) in between.iter().zip(between.iter().cycle().skip(1)) {
+            for (first, second) in [("v1", "v1"), ("v1", "v40"), ("v41", "v40")] {
+                let arm = |at: u32, text: &str| {
+                    let text = format!("{text}  v40 = load.i64 v0 + 0 align 8\n  v23 = cmp.{cc} {second}, v2\n  v24 = select v23, v22, v3\n  v25 = add v24, v9\n  jump b3(v25)\n");
+                    (20..26).chain([40]).fold(text, |t, k| t.replace(&format!("v{k}"), &format!("v{}", k + at)))
+                };
+                let (one, other) = (arm(100, one), arm(200, other));
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64 v0 + 0 align 8
+  v2 = load.i64 v0 + 8 align 8
+  v3 = load.i64 v0 + 16 align 8
+  v9 = iconst.i64 0
+  v41 = load.i64 v0 + 0 align 8
+  v4 = cmp.{cc} {first}, v2
+  br v4, b1, b2
+b1:
+{one}b2:
+{other}b3(v5: i64):
+  ret v5
+}}
+"
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn vectors_live_across_functions_of_c() {
+    let c = if cfg!(target_arch = "x86_64") {
+        "sysv"
+    } else if env!("CARGO_PKG_NAME") == "dream-fast" {
+        return;
+    } else if cfg!(target_arch = "riscv64") {
+        "lp64d"
+    } else {
+        "aapcs"
+    };
+    let clears = "  v3 = load.i64x4 v1 + 0 align 1\n  v4 = add v3, v3\n  store v4, v1 + 64 align 1\n  v2 = load.i64 v1 + 0 align 1\n";
+    for (name, inside) in [("leaf", ""), ("calls", ""), ("clears", clears), ("through", "  v2 = call @calls(v0, v1)\n")] {
+        let own = |n: &str, conv: &str, body: &str| format!("func @{n}(v0: i64, v1: ptr) {conv} -> i64 noinline {{\nb0:\n{body}  ret v2\n}}\n");
+        let leaf = own("leaf", c, "  v2 = add v0, v0\n");
+        let calls = own("calls", c, "  v2 = call @leaf(v0, v1)\n");
+        let called = if inside.is_empty() { String::new() } else { own(name, if name == "through" { "" } else { c }, inside) };
+        agrees(&format!(
+            "{leaf}{calls}{called}func @main(v0: ptr) -> i64 {{
+b0:
+  v1 = load.i64x4 v0 + 0 align 1
+  v2 = load.i64x4 v0 + 32 align 1
+  v3 = load.i64 v0 + 8 align 1
+  v4 = call @{name}(v3, v0)
+  v5 = splat.i64x4 v4
+  v6 = add v1, v5
+  v7 = xor v6, v2
+  store v7, v0 + 128 align 1
+  v8 = load.i64 v0 + 152 align 1
+  ret v8
 }}
 "
         ));
@@ -1624,7 +1936,30 @@ fn functions_beyond_the_reach_of_short_branches() {
         n += 20;
     }
     text += &format!("b{after}(v10: i64):\n  v11 = iconst.i64 40\n  v12 = cmp.ult v6, v11\n  br v12, b1(v6, v10), b{}\nb{}:\n  store v10, v0 + 8 align 8\n  ret v10\n}}\n", after + 1, after + 1);
+    let start = std::time::Instant::now();
     agrees(&text);
+    assert!(start.elapsed() < std::time::Duration::from_secs(400), "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_truth_spread_over_a_number_ends_where_the_number_ends() {
+    let truths = [
+        "  v5 = iconst.b1 1\n",
+        "  v5 = iconst.b1 0\n",
+        "  v5 = trunc.b1 v1\n",
+        "  v4 = trunc.i32 v1\n  v5 = trunc.b1 v4\n",
+        "  v3 = iconst.i64 45\n  v4 = lshr v1, v3\n  v5 = trunc.b1 v4\n",
+        "  v3 = iconst.i64 9\n  v4 = lshr v1, v3\n  v5 = trunc.b1 v4\n",
+        "  v3 = iconst.i64 35184372088832\n  v4 = and v1, v3\n  v6 = iconst.i64 0\n  v5 = cmp.ne v4, v6\n",
+        "  v3 = iconst.i64 0\n  v5 = cmp.slt v1, v3\n",
+        "  v3 = iconst.i64 512\n  v5 = cmp.ult v1, v3\n",
+    ];
+    for truth in truths {
+        for ty in ["i8", "i16", "i32", "i64"] {
+            let wide = if ty == "i64" { "add v7, v7" } else { "zext.i64 v7" };
+            agrees(&format!("func @main(v0: ptr) -> i64 export {{\nb0:\n  v1 = load.i64 v0 + 0 align 8\n{truth}  v7 = sext.{ty} v5\n  v8 = {wide}\n  v9 = xor v8, v1\n  ret v9\n}}\n"));
+        }
+    }
 }
 
 #[test]
@@ -2636,5 +2971,150 @@ b2:
 }}
 "
         ));
+    }
+}
+
+#[test]
+fn lanes_added_one_after_the_other() {
+    let sums = [
+        ("f32x4", "fadd", vec![0, 1, 2, 3]),
+        ("f32x4", "fsub", vec![0, 1, 2, 3]),
+        ("f32x4", "fadd", vec![0, 2, 1, 3]),
+        ("f32x4", "fadd", vec![0, 1, 2, 2]),
+        ("f32x4", "fadd", vec![1, 2, 3]),
+        ("f32x4", "fadd", vec![3, 0, 1, 2, 3]),
+        ("f32x8", "fadd", (0..8).collect()),
+        ("f32x16", "fsub", (0..16).collect()),
+        ("f64x2", "fadd", vec![0, 1]),
+        ("f64x2", "fsub", vec![1, 0]),
+        ("f64x4", "fadd", vec![0, 1, 2, 3, 0, 1, 2, 3]),
+        ("f64x8", "fadd", (0..8).collect()),
+    ];
+    for (ty, op, picks) in sums {
+        let (lane, n) = ty.split_once('x').unwrap();
+        let (bits, half) = (if lane == "f32" { "i32" } else { "i64" }, if lane == "f32" { "i16" } else { "i32" });
+        let mut v = 10;
+        let mut added = String::new();
+        let mut sum = 9;
+        for part in [6, 7] {
+            for k in &picks {
+                added += &format!("  v{v} = extract v{part}, {k}\n  v{} = {op} v{sum}, v{v}\n", v + 1);
+                sum = v + 1;
+                v += 2;
+            }
+        }
+        agrees(&format!(
+            "func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = load.{half}x{n} v0 + 0 align 1\n  v2 = load.{half}x{n} v0 + 64 align 1\n  v3 = sitofp.{ty} v1\n  v4 = sitofp.{ty} v2\n  v5 = fconst.{lane} 0x{}\n  v6 = fdiv v3, v{v}\n  v7 = fdiv v4, v{v}\n  v8 = load.{half} v0 + 128 align 1\n  v9 = sitofp.{lane} v8\n{added}  v{x} = bitcast.{bits} v{sum}\n  v{} = {}\n  ret v{}\n}}\n",
+            if lane == "f32" { "40400000" } else { "4008000000000000" },
+            v + 2,
+            if lane == "f32" { format!("zext.i64 v{}", v + 1) } else { format!("add v{0}, v{0}", v + 1) },
+            v + 2,
+            x = v + 1,
+        ).replace("  v6 = fdiv", &format!("  v{v} = splat.{ty} v5\n  v6 = fdiv")));
+    }
+}
+
+#[test]
+fn more_wide_vectors_than_groups_of_registers() {
+    for ty in ["i32x16", "i32x8", "i8x64", "i16x32", "i64x8"] {
+        for live in [2, 6, 9, 17] {
+            let list = |from: usize| (0..live).map(|k| format!("v{}", from + k)).collect::<Vec<_>>().join(", ");
+            let params = (0..live).map(|k| format!("v{}: {ty}", 20 + k)).collect::<Vec<_>>().join(", ");
+            let starts: String = (0..live).map(|k| format!("  v{} = load.{ty} v0 + {} align 1\n", 200 + k, k * 24)).collect();
+            let turns: String = (0..live)
+                .map(|k| {
+                    let (at, other) = (60 + 4 * k, 20 + (k + 1) % live);
+                    format!("  v{at} = addr v11 + {}\n  v{} = load.{ty} v{at} + 0 align 1\n  v{} = mul v{}, v{}\n  v{} = xor v{}, v{other}\n", k * 40, at + 1, at + 2, 20 + k, at + 1, at + 3, at + 2)
+                })
+                .collect();
+            let next = (0..live).map(|k| format!("v{}", 63 + 4 * k)).collect::<Vec<_>>().join(", ");
+let ends: String = (1..live).map(|k| format!("  v{} = add v{}, v{}\n", 300 + k, if k == 1 { 63 } else { 299 + k }, 63 + 4 * k)).collect();
+            let last = 299 + live;
+            agrees(&format!(
+                "func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = iconst.i64 0\n  v2 = iconst.i64 1\n  v3 = iconst.i64 9\n{starts}  jump b1(v1, {})\nb1(v10: i64, {params}):\n  v11 = addr v0 + v10 * 8 + 0\n{turns}  v12 = add v10, v2\n  v13 = cmp.ult v12, v3\n  br v13, b1(v12, {next}), b2\nb2:\n{ends}  store v{last}, v0 + 960 align 1\n  ret v1\n}}\n",
+                list(200)
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_mask_of_every_bit_keeps_the_sign() {
+    agrees(
+        "func @main(v0: ptr) -> i64 {
+b0:
+  v1 = load.i32 v0 + 16 align 4
+  v2 = iconst.i32 0
+  v3 = lshr v1, v2
+  v4 = iconst.i32 -1
+  v5 = and v3, v4
+  v6 = sext.i64 v5
+  v7 = load.i32 v0 + 20 align 4
+  v8 = iconst.i32 4
+  v9 = ashr v7, v8
+  v10 = and v9, v4
+  v11 = sext.i64 v10
+  v12 = iconst.i32 268435455
+  v13 = lshr v7, v8
+  v14 = and v13, v12
+  v15 = sext.i64 v14
+  v16 = add v6, v11
+  v17 = xor v16, v15
+  ret v17
+}
+",
+    );
+}
+
+#[test]
+fn lanes_loaded_at_equal_distances() {
+    let lists: [(&str, u32, Vec<i32>); 12] = [
+        ("i8x16", 1, (0..16).map(|k| 3 * k).collect()),
+        ("i8x16", 1, (0..16).map(|k| 60 - 3 * k).collect()),
+        ("i16x8", 2, (0..8).map(|k| 10 * k).collect()),
+        ("i32x4", 4, vec![0, 12, 24, 36]),
+        ("i32x4", 4, vec![0, 12, 24, 40]),
+        ("i32x4", 4, vec![8, 12, 24, 36]),
+        ("i32x4", 4, vec![16, 16, 16, 16]),
+        ("i32x8", 4, (0..8).map(|k| 20 * k).collect()),
+        ("f32x16", 4, (0..16).map(|k| 8 * k).collect()),
+        ("i64x2", 8, vec![0, 24]),
+        ("f64x4", 8, vec![64, 40, 16, -8]),
+        ("i64x8", 8, (0..8).map(|k| 40 * k).collect()),
+    ];
+    for (ty, size, places) in lists {
+        for changed in [false, true] {
+            let lane = ty.split_once('x').unwrap().0;
+            let mut body = format!("  v1 = addr v0 + 128\n  v2 = load.{lane} v1 + {} align 1\n  v3 = splat.{ty} v2\n", places[0]);
+            let mut v = 4;
+            let mut all = 3;
+            for (k, at) in places.iter().enumerate().skip(1) {
+                if changed && k == places.len() / 2 {
+                    body += &format!("  v{v} = iconst.i32 {}\n  store v{v}, v1 + {} align 1\n", 7 * size, places[k]);
+                    v += 1;
+                }
+                body += &format!("  v{v} = addr v1 + {at}\n  v{} = load.{lane} v{v} + 0 align 1\n  v{} = insert v{all}, v{}, {k}\n", v + 1, v + 2, v + 1);
+                all = v + 2;
+                v += 3;
+            }
+            agrees(&format!("func @main(v0: ptr) -> i64 {{\nb0:\n{body}  store v{all}, v0 + 640 align 1\n  v{v} = iconst.i64 0\n  ret v{v}\n}}\n"));
+        }
+    }
+}
+
+#[test]
+fn members_of_records_in_one_wide_vector() {
+    for (ty, lanes) in [("i8", 64), ("i16", 32), ("i32", 16), ("i64", 8), ("i8", 32), ("i16", 16), ("i32", 8)] {
+        for factor in [2, 4] {
+            let n = lanes / factor;
+            for from in 0..factor {
+                let picks: Vec<String> = (0..n).map(|t| format!("{:02x}", from + t * factor)).collect();
+                let woven: Vec<String> = (0..2 * n).map(|t| format!("{:02x}", t / 2 + t % 2 * n)).collect();
+                let (picks, woven) = (picks.concat(), woven.concat());
+                agrees(&format!(
+                    "func @main(v0: ptr) -> i64 {{\nb0:\n  v1 = load.{ty}x{lanes} v0 + 0 align 1\n  v2 = load.{ty}x{lanes} v0 + 100 align 1\n  v3 = shuffle v1, v1, x{picks}\n  v4 = shuffle v2, v2, x{picks}\n  v5 = sub v3, v4\n  store v5, v0 + 512 align 1\n  v6 = shuffle v3, v4, x{woven}\n  store v6, v0 + 640 align 1\n  v7 = iconst.i64 0\n  ret v7\n}}\n"
+                ));
+            }
+        }
     }
 }

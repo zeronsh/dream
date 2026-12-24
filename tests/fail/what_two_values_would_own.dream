@@ -1,0 +1,26 @@
+@trusted
+
+use std.memory.{ready, owned, inside}
+
+pub struct O {
+    p: ptr<u64>,
+    n: usize
+    invariant owned(p, 8) && inside(p, 1) && ready(p, 1)
+}
+
+pub struct W { v: O }
+
+pub struct V { v: O, w: O }
+fn bad1(mut x: O, y: O) { x.p = y.p }
+fn bad2(mut x: O, y: W) { x.p = y.v.p }
+fn bad3(mut x: W, y: O) { x.v.p = y.p }
+fn bad4(mut x: W, y: W) { x.v.p = y.v.p }
+fn bad5(mut x: W, mut y: W) { x.v.p = y.v.p }
+fn bad6(mut x: V) { x.v.p = x.w.p }
+fn bad7(mut x: (O, O)) { x.0.p = x.1.p }
+fn bad8(mut x: [O; 2]) { x[0].p = x[1].p }
+fn bad9(mut x: V, y: O) { x.v.p = y.p }
+fn good1(mut x: W, mut y: W) { swap(mut x, mut y) }
+fn good2(mut x: W) { x.v.n = 3 }
+fn good3(x: W) -> u64 { x.v.p.load() }
+fn main() {}

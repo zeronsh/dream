@@ -67,7 +67,7 @@ fn run(body: &mut Body) -> Change {
         return Change::None;
     }
     let loops = body.loops();
-    let small = body.cx.opts.small;
+    let small = body.cx.opts.small || body.f.attrs.small;
     let most = if small { LAID_OUT_IF_SMALL } else { LAID_OUT };
     let (mut changed, mut split) = (false, false);
     for b in body.f.blocks.ids() {

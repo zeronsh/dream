@@ -1,0 +1,29 @@
+struct Odd { a: i64, b: i64 }
+impl Eq for Odd {
+    fn eq(self, other: Odd) -> bool { self.a == other.a && self.b == other.b }
+}
+impl Ord for Odd {
+    fn cmp(self, other: Odd) -> Ordering { self.a.cmp(other.a) }
+}
+trait Placer<T> {
+    fn place(self, x: T, y: T) -> usize
+        ensures result < 3
+}
+struct By { n: u8 }
+impl<T: Ord> Placer<T> for By {
+    fn place(self, x: T, y: T) -> usize {
+        if x < y { 0 } else if y < x { 1 } else if x == y { 2 } else { 4000000000 }
+    }
+}
+fn even<P: Placer<i64>>(p: P, b: i64) -> i64 {
+    let table = [10i64, 20, 30]
+    table[p.place(1, b)]
+}
+fn odd<P: Placer<Odd>>(p: P, b: i64) -> i64 {
+    let table = [10i64, 20, 30]
+    table[p.place(Odd { a: 1, b: 1 }, Odd { a: 1, b })]
+}
+fn main() needs Out {
+    Out.println("{even(By { n: 1 }, 2)} {odd(By { n: 1 }, 1)}")
+    Out.println("{odd(By { n: 1 }, 2)}")
+}

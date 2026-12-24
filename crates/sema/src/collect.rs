@@ -3,7 +3,7 @@ use crate::cx::*;
 use crate::uses::{Meaning, Uses};
 use dream_ast as ast;
 use dream_base::packages::Reach;
-use dream_ast::{Ast, ExprKind, ItemId, ItemKind, StmtKind};
+use dream_ast::{Ast, Sheet, ExprKind, ItemId, ItemKind, StmtKind};
 use dream_base::{Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
 use dream_thir::{Def, DefId, DefKind};
 use std::collections::VecDeque;
@@ -28,7 +28,7 @@ pub(crate) struct Use {
 pub const PROOF_FILE: &str = ".proof.dream";
 pub const PROOF: &str = "#proof";
 const NO_BITS: &str = "only a field of a `foreign struct` has a number of bits, because C decides where they lie; a type of your own keeps them in a number, with functions that read and write its parts";
-const HARMLESS_INTRINSICS: [&str; 13] = ["on_ios", "on_arm", "on_x64", "on_macos", "on_windows", "pause", "size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
+const HARMLESS_INTRINSICS: [&str; 19] = ["on_cores", "by_cores", "on_ios", "on_android", "on_freebsd", "on_bsd", "on_arm", "on_riscv", "on_x64", "on_macos", "on_windows", "pause", "size_of", "align_of", "type_name", "is_copy", "likely", "unlikely", "cycle_count"];
 
 fn works_with_pointers(a: &Ast, item: &ItemKind) -> bool {
     let ItemKind::Fn(f) = item else { return false };
@@ -58,7 +58,7 @@ fn is_marked_raw(a: &Ast, first: &ast::Item) -> bool {
 }
 
 impl<'a> Collector<'a> {
-    pub fn new(asts: &'a [Ast], sm: &'a SourceMap, uses: Option<&'a Uses>, mut known: State) -> Self {
+    pub fn new(asts: &'a [Sheet], sm: &'a SourceMap, uses: Option<&'a Uses>, mut known: State) -> Self {
         known.old = known.extent();
         known.item_defs.resize_with(asts.len(), Default::default);
         known.block_scopes.resize_with(asts.len(), Default::default);
@@ -79,6 +79,7 @@ impl<'a> Collector<'a> {
             if ast.trusted.is_some() && !proof {
                 self.cx.known.p.trust(m, true);
             }
+            self.cx.known.p.defs[m].small |= ast.small.is_some() && !proof;
             self.cx.known.p.defs[m].raw |= self.cx.in_std(m) && ast.root.first().is_some_and(|x| is_marked_raw(ast, &ast.items[*x]));
             if proof {
                 self.only_proofs(ast, &ast.root);
@@ -117,6 +118,8 @@ impl<'a> Collector<'a> {
             let same = self.cx.lookup(scope, name.sym, VAL).val;
             if same.is_some() && self.cx.p.defs[same].kind == DefKind::Fn && matches!(self.cx.item(same).kind, ItemKind::Fn(f) if f.flavor == ast::FnFlavor::Macro) {
                 d = d.note(format!("the macro `{0}` is called as `{0}! {{ .. }}`; an attribute takes its arguments and the item, `macro {0}(args: Tokens, item: Item) -> Code`", name.sym));
+            } else if let Some((package, path)) = self.cx.sm.packages.bringing(&format!("@{}", name.sym)) {
+                d = self.cx.sm.with_use(d.note(format!("the package `{package}` has it: `dream add {package}` and `use {path}`")), path);
             } else if let Some(n) = closest.get() {
                 d = d.note(format!("did you mean `@{n}`?")).replace(name.span, n.as_str());
             } else if let [path, ..] = &self.macros_elsewhere(name.sym)[..] {
@@ -207,7 +210,7 @@ impl<'a> Collector<'a> {
     fn def(&mut self, kind: DefKind, name: Symbol, parent: DefId, span: Span, is_pub: bool, src: Src) -> DefId {
         self.cx.src.push(src);
         let raw = kind != DefKind::Module && parent.is_some() && self.cx.p.defs[self.cx.module_of(parent)].raw;
-        self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, internal: raw, sealed: false, trusted: false, raw, shared: false, exclusive: false, hash: Hash128::default() })
+        self.cx.p.defs.push(Def { kind, name, parent, span, is_pub, internal: raw, sealed: false, trusted: false, small: false, raw, shared: false, exclusive: false, hash: Hash128::default() })
     }
 
     pub(crate) fn bind(&mut self, scope: ScopeId, name: ast::Ident, d: DefId, ns: u8, exported: bool) {
@@ -270,7 +273,6 @@ impl<'a> Collector<'a> {
             self.cx.p.defs[d].internal = true;
             self.cx.p.defs[d].raw = true;
         }
-        self.cx.p.defs[d].internal |= in_std && self.cx.p.defs[parent].kind == DefKind::Module && self.cx.is_inside_of_std(parent);
         let of_c = |s: Symbol| a.attrs[it.attrs].iter().any(|x| x.applied && x.name.sym == s);
         if of_c(sym::FOREIGN) || of_c(sym::C_OWN) {
             self.foreign(a, it, parent);
@@ -278,7 +280,7 @@ impl<'a> Collector<'a> {
         for at in &a.attrs[it.attrs] {
             let name = at.name.sym;
             if ast::attribute::FOR_STD.contains(&name) {
-                if !in_std && !at.applied && !(trusts && ast::attribute::FOR_TRUSTED.contains(&name)) {
+                if !in_std && !at.applied && !(trusts && ast::attribute::FOR_TRUSTED.contains(&name)) && !(name == sym::INTERNAL && self.cx.in_package(d)) && !(name == sym::RAW && trusts && self.cx.in_package(d)) {
                     self.complain(d, Diag::error("E0104", at.name.span, format!("`@{name}` can only be used inside std")));
                     continue;
                 }
@@ -287,8 +289,8 @@ impl<'a> Collector<'a> {
                 self.cx.p.defs[d].raw |= name == sym::RAW;
                 self.cx.p.defs[d].shared |= name == sym::SHARED;
                 self.cx.p.defs[d].exclusive |= name == sym::EXCLUSIVE;
-            } else if name == sym::TRUSTED {
-                self.complain(d, Diag::error("E0104", at.name.span, "`@trusted` marks a whole module").note("write it on a line of its own at the very beginning of the file"));
+            } else if name == sym::TRUSTED || name == sym::SMALL {
+                self.complain(d, Diag::error("E0104", at.name.span, format!("`@{name}` marks a whole module")).note("write it on a line of its own at the very beginning of the file"));
             } else if !derives && !at.applied && !ast::attribute::FOR_ALL.contains(&name) {
                 self.unknown_attributes.push((d, scope, at.name));
             }
@@ -562,7 +564,7 @@ impl<'a> Collector<'a> {
                 return Err(Some(d));
             }
             if i + 1 == u.prefix.len() {
-                if !Cx::written_in_std(u.tree.alias.sym)
+                if ![n.ty, n.val].iter().any(|d| d.is_some() && cx.is_written_at_home(u.tree.alias.sym, *d))
                     && let Some(d) = cx.internal_name(n, home, *seg)
                 {
                     return Err(Some(d));
@@ -588,12 +590,12 @@ impl<'a> Collector<'a> {
                 return Err(Some(if at.is_some() { d.label(cx.p.defs[at].span, "add `pub` here to use it from other modules") } else { d }));
             }
             if path == "std"
-                && let Some((old, new)) = dream_base::packages::MOVED.iter().find(|m| m.0[4..] == *seg.sym.as_str())
+                && let old = format!("std.{}", seg.sym)
+                && let Some((name, new)) = cx.sm.packages.moved(&old)
             {
-                let name = new.split('.').next().unwrap_or(new);
                 let whole = u.prefix[i - 1].span.to(seg.span);
                 let d = Diag::error("E0101", whole, format!("`{old}` is no longer part of std: it is the package `{name}`, which comes with the compiler")).note(format!("`dream add {name}` puts it into `dream.toml`, and its name is `{new}`"));
-                return Err(Some(if cx.sm.text(whole) == *old { d.replace(whole, *new) } else { d }));
+                return Err(Some(if cx.sm.text(whole) == old { d.replace(whole, new) } else { d }));
             }
             let mut c = Closest::new(seg.sym.as_str());
             cx.scopes[scope].names.iter().filter(|(_, n)| n.exported != 0).for_each(|(k, _)| c.offer(*k));

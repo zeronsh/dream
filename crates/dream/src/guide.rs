@@ -180,7 +180,7 @@ over by then. `Io.within(limit, || ..)` gives `None` when the time is up. `par_m
     ]),
     topic!("durable", "files that survive a power failure, journals, tests in a made up world", "\
 A write reaches the disk with `Fs.sync(file)`; a new, renamed or removed name with `Fs.sync_folder(folder)`. `Fs.replace(path, bytes)` changes a small file whole or not at
-all and needs no sync after it; `Fs.write_synced(file, parts)` appends and syncs, with a position only what it wrote itself. Inside of tasks these pause only the task. `Journal` puts the records of all tasks that wait
+all and needs no sync after it; `Fs.write_synced(file, parts)` appends and syncs, with a position only what it wrote itself. Inside of tasks these pause only the task. `Journal` of the package `actor` (`dream add actor`) puts the records of all tasks that wait
 into one write and one sync. After a sync that failed nothing written since the last one can be trusted, also if the next sync succeeds: start again from what the disk has.
 A program that was only stopped leaves data that is not synced yet: sync what was read before relying on it.
 `sim.each_seed` runs a test many times; the seed decides which task runs next, time, delays and what the disk keeps. After a power failure each sector of 512 bytes holds any
@@ -192,7 +192,7 @@ failed again. Everything in such a test must come from the world: `world.tasks()
         ("journal.append(record(n)", "returns when it is on the disk"),
     ]),
     topic!("actors", "state that survives: many actors with a name, their events on the disk", "\
-An actor is a state with a name that changes only by events. `@actor` above an `impl` makes every `pub fn` a message: `bank.of(name).pay(5)?` wakes the actor, waits for its
+Actors are the package `actor`, which comes with the compiler: `dream add actor`. An actor is a state with a name that changes only by events. `@actor` above an `impl` makes every `pub fn` a message: `bank.of(name).pay(5)?` wakes the actor, waits for its
 turn, runs the method and returns when its events are on the disk; `Account.host(folder, |bank| ..)` runs them all. `apply` is the one place where the state changes; a method
 calls `self.apply(event)` and looks at the state through `self`. State and events are `@derive(Pack)`. One message at a time for each actor, all others go on meanwhile, and all
 of them share one sync. A method that fails leaves nothing behind. After `Full`, `Closed` or `Deadlock` (actors ask
@@ -249,6 +249,16 @@ Modules that begin with `@trusted` may use raw pointers: `dream guide raw`.", [
         ("bytes.read(0)", "little endian on every machine"),
         ("Room.new()", "nothing is written yet"),
     ]),
+    topic!("size", "small programs, and what the compiler leaves out of one", "\
+A program holds only what `main` can reach; `--strip` leaves out names and lines too. `--small` prefers short code to fast code in the whole program, `@small` on the first line of a module
+(after `@trusted`) only in that module: for windows, menus, settings and all that runs a few times a second. Functions of other modules that are spliced into it follow it.
+A handler that answers everything keeps everything alive. `@only_with(f, g)` above a function says that it matters only in programs that can reach `f` or `g`, functions at the top of a module: in
+all others its calls do nothing, its `mut` arguments stay as they are, and all that only it uses is gone. The compiler finds out who reaches what, there is nothing to configure. Such a function has no result, no
+`fails`, no `ensures` and no `move` parameter: it hands back what it finds through a `mut` one.
+In a program that is still too large, `--emit=asm` lists the functions with their code.", [
+        ("@small", "on the first line, for the whole module"),
+        ("@only_with(undo)", "this program never calls `undo`, so nothing is kept: it prints `0 kept`"),
+    ]),
     topic!("raw", "raw pointers in modules marked `@trusted`", "\
 Only a module whose first line is `@trusted` may use `ptr<T>`. The rest of the program cannot tell, and it stays safe as long as the conditions of the module hold. Every operation states what it needs, in words of
 std.memory (`dream api ptr std.memory` lists all): `load` and `peek` need `ready(p, 1)`, `store` needs `inside(p, 1)`, `add(n)` needs `within(p, n)`, `free` needs `owned(p, n)`, `copy_from` needs `apart(a, b, n)`, a cast needs `aligned`.
@@ -262,8 +272,8 @@ memory came from and on its thread; `impl Copy for X {}` makes it copyable, `@sh
     ]),
     topic!("assembly", "what only C and assembly have: instructions, own symbols, code that is made", "\
 Look first: `std.bits` and the methods of numbers count, rotate and swap; `Simd` has the vector instructions that all machines share, `std.sync` the atomic ones and fences, `std.cpu` prefetch, pause and what the machine can do.
-For the rest a module marked `@trusted` has `asm x64 fn` and `asm arm64 fn`: one function for a few instructions, assembled into its caller, no call and no fixed registers unless you name them. The compiler assembles by itself, in Intel's order on x64 and
-ARM's own on arm64, and checks each operand. The parameters and results are the operands, by their names; a single result without a name is `result`; a result with the name of a parameter is the same register.
+For the rest a module marked `@trusted` has `asm x64 fn`, `asm arm64 fn` and `asm riscv64 fn`: one function for a few instructions, assembled into its caller, no call and no fixed registers unless you name them. The compiler assembles by itself, in Intel's order on x64 and
+the maker's own on arm64 and riscv64, and checks each operand. The parameters and results are the operands, by their names; a single result without a name is `result`; a result with the name of a parameter is the same register.
 `a.d`, `a.w`, `a.b` are the lower 32, 16 and 8 bits on x64 and `v.x`, `v.y` parts of a vector, `a.w`, `v.4s`, `v.d[1]` those on arm64. `in rax` fixes a register, `changes rcx, a` lists what is lost. `const` parameters stand for numbers. Labels belong to the text, code cannot jump out of it.
 `pure`: only registers, so equal calls are made once and unused ones never. `reads`: memory is read and not changed. Neither: all memory may change, and nothing is moved across it. The compiler checks both words, and all registers that are named or implied.
 What it cannot check is what the instructions mean: a function that is not `pure` is recorded in `dream.assume` as `agreed()`. Numbers, `bool`, `ptr<T>` and `Simd` are operands; `[T]`, `str` and `mut x: T` pass their address.
@@ -282,12 +292,14 @@ What it cannot check is what the instructions mean: a function that is not `pure
 `foreign \"NAME\" { .. }` in a module marked `@trusted` declares what libNAME has (`foreign \"Metal.framework\"` a framework of macOS); the program is linked with it. Nobody checks a declaration against the header of the library, so each one is recorded in `dream.assume`
 as `agreed()`. Calls need the service `Foreign`, unless the declaration says `needs ()` (pure) or names its own; one with `Io` may block, and other tasks run meanwhile. Wrap a library so that its users see no `ptr`:
 a `linear struct` for a handle that must be closed, a `view` in it for the owner it depends on; examples/sqlite does that.
-Types: `c_int` is `i32`, `size_t` is `usize`, `char *` is `CStr` for text (a literal or `\"{text}\"` where it is passed) and `[u8]` with a length beside it for bytes; a pointer that can be null is `ptr<T>?` or `CStr?`; `mut x: T` passes the
-address of a variable, `x: view T` one that C only reads, `out x: T` makes the call return what C stores there, `fails E when result < 0` turns an error code into an error (`Errno` reads errno). `struct`, `union` and
+Types: `c_int` is `i32`, `size_t` is `usize`, `char *` is `CStr` for text (a literal or `\"{text}\"` where it is passed) and `[u8]` with a length beside it for bytes; `WStr` is the text in UTF-16 that Windows takes, made from a literal while compiling or from `utf16.to_wide(text)` with `WStr.ended`; a pointer that can be null is `ptr<T>?` or `CStr?`; `mut x: T` passes the
+address of a variable, as `mut x` among the arguments of `...` does, `x: view T` one that C only reads, `out x: T` makes the call return what C stores there, `fails E when result < 0` turns an error code into an error (`Errno` reads errno). `struct`, `union` and
 `enum Name: i32` lie in memory as C has them, `@packed` and `@flags` go before them; `let name: T` is a variable of C, and `type Name` one known only by its address, a `view Name` with the rules of every view or a `ptr<Name>`. `@optional` before a function that only newer systems have
 makes its name give the address or None: `if newer() is Some(f) { f(1) }`.
 A callback is a `foreign fn`, or a closure where C passes a pointer back: declare `f: fn(i32, user)` and `user` where that pointer is given. What a callback allocates ends with its call.
 `pub foreign fn` is a function that C calls by its name: `dream build -O a.dream -o liba.so` (or `liba.a`, `liba.dylib` on macOS) makes a library and the header `a.h`. `std.c.Library` loads a library while the program runs.
+The systems are declared already, with the names of their own headers: `std.linux` has every call of the kernel (`syscall(SYS_getpid)?`, `ioctl(fd, TIOCGWINSZ, mut size)?`), `std.darwin` libSystem of macOS, `std.win32` Windows, for modules marked `@trusted`.
+What they do not have takes one line in a `foreign` block of your own.
 `--library-path=DIR` says where a library lies, `--rpath='$ORIGIN'` that it comes with the program.
 Objective-C on macOS: `objc!` of `std.objc` declares classes, each method is a direct call of `objc_msgSend`:
 `objc! { from \"Foundation.framework\" class NSFileManager { fn defaultManager() -> Own<NSFileManager>  @selector(\"removeItemAtPath:error:\") fn remove(self, path: view NSString) fails Problem } }`.

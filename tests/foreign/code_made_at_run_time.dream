@@ -1,13 +1,17 @@
 @trusted
 
 use std.code.{Code, CodeError, Entry, Foreign}
-use std.intrinsics.{on_arm, on_windows}
+use std.intrinsics.{on_arm, on_riscv, on_windows}
 
 fn times(n: u32) -> [u8; 12] {
     let [a, b, c, d] = n.to_le_bytes()
     if on_arm() {
         let [a, b, c, d] = (0x5280_0001u32 | n << 5).to_le_bytes()
         return [a, b, c, d, 0, 0x7c, 1, 0x1b, 0xc0, 3, 0x5f, 0xd6]
+    }
+    if on_riscv() {
+        let [a, b, c, d] = (0x593u32 | n << 20).to_le_bytes()
+        return [a, b, c, d, 0x3b, 0x05, 0xb5, 0x02, 0x67, 0x80, 0, 0]
     }
     let from: u8 = if on_windows() { 0xc1 } else { 0xc7 }
     [0x69, from, a, b, c, d, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc]

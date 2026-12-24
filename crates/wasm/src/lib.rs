@@ -10,10 +10,12 @@ mod map;
 mod memory;
 mod module;
 mod op;
+mod pairs;
 mod prepare;
 mod select;
 mod shape;
 mod structure;
+mod thin;
 mod vector;
 mod write;
 

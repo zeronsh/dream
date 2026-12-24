@@ -1,5 +1,5 @@
 use crate::ipo::graph::{Links, scan};
-use crate::packed::{pack, unpack};
+use dream_ir::compact::{pack, unpack};
 use dream_base::par;
 use dream_ir::{FuncId, Function};
 use std::sync::{Mutex, OnceLock};

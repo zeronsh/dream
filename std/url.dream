@@ -1,0 +1,239 @@
+use std.address.Ip
+use std.alloc.Alloc
+use std.option.Option
+use std.string.String
+
+@derive(Eq, Debug)
+pub enum UrlError {
+    NoScheme
+    BadCharacter { at: usize }
+    BadHost
+    BadPort
+}
+
+impl Display for UrlError {
+    fn fmt(self, mut out: Fmt) {
+        match self {
+            NoScheme => out.write("a URL begins with a scheme, as in `https:`")
+            BadCharacter { at } => out.write("the character at {at} has to be written with `%`")
+            BadHost => out.write("what stands for the host is none")
+            BadPort => out.write("a port is a number up to 65535")
+        }
+    }
+}
+
+@derive(Eq, Debug)
+pub struct Url {
+    scheme: str
+    user: Option<str>
+    host: str
+    port: Option<u16>
+    path: str
+    query: Option<str>
+    fragment: Option<str>
+}
+
+fn is_plain(b: u8) -> bool {
+    b.is_alpha() || b.is_digit() || b == b'-' || b == b'.' || b == b'_' || b == b'~'
+}
+
+fn hex_value(digit: u8) -> Option<u8> {
+    let low = digit | 32
+    if digit.is_digit() { return Some(digit - b'0') }
+    if low >= b'a' && low <= b'f' { Some(low - b'a' + 10) } else { None }
+}
+
+fn escape_at(bytes: [u8], at: usize) -> Option<u8> {
+    if bytes[at] != b'%' || bytes.len - at < 3 { return None }
+    Some(hex_value(bytes[at + 1])? << 4 | hex_value(bytes[at + 2])?)
+}
+
+fn check_characters(bytes: [u8])
+    fails UrlError
+{
+    for (at, b) in bytes.iter().enumerate() {
+        let is_right = is_plain(b) || escape_at(bytes, at) is Some(_) || match b {
+            b':' | b'/' | b'?' | b'#' | b'[' | b']' | b'@' | b'!' | b'$' | b'&' | b'\'' => true
+            b'(' | b')' | b'*' | b'+' | b',' | b';' | b'=' => true
+            _ => false
+        }
+        if !is_right { fail BadCharacter { at } }
+    }
+}
+
+fn is_scheme(text: str) -> bool {
+    let b = text.bytes()
+    b.len > 0 &&
+        b[0].is_alpha() &&
+        b.iter().all(|c| c.is_alpha() || c.is_digit() || c == b'+' || c == b'-' || c == b'.')
+}
+
+fn part_after(text: str, mark: char) -> (str, Option<str>) {
+    match text.split_once(mark) {
+        Some((before, after)) => (before, Some(after)),
+        None => (text, None)
+    }
+}
+
+impl Url {
+    pub fn parse(text: str) -> Url
+        fails UrlError
+    {
+        let (scheme, rest) = text.split_once(':') else { fail NoScheme }
+        if !is_scheme(scheme) { fail NoScheme }
+        check_characters(text.bytes())?
+        let (rest, fragment) = part_after(rest, '#')
+        if fragment is Some(f) && f.contains('#') {
+            fail BadCharacter { at: text.rfind('#') else { 0 } }
+        }
+        let (rest, query) = part_after(rest, '?')
+        let beside = rest.strip_prefix("//") else {
+            return Url { scheme, user: None, host: "", port: None, path: rest, query, fragment }
+        }
+        let (whole, path) = match beside.find('/') {
+            Some(at) => (beside[..at], beside[at..])
+            None => (beside, "")
+        }
+        let (user, place) = match whole.rsplit_once('@') {
+            Some((user, place)) => (Some(user), place)
+            None => (None, whole)
+        }
+        let (host, digits) = if place.strip_prefix("[") is Some(inner) {
+            let (host, after) = inner.split_once(']') else { fail BadHost }
+            if !(Ip.parse(host) is Some(V6(_))) { fail BadHost }
+            if after.len > 0 && !after.starts_with(':') { fail BadHost }
+            (host, after.strip_prefix(":"))
+        } else {
+            part_after(place, ':')
+        }
+        if !place.starts_with('[') && host.bytes().iter().any(|b| b == b'[' || b == b']') {
+            fail BadHost
+        }
+        var port: Option<u16> = None
+        if digits is Some(d) && d.len > 0 {
+            if !d.bytes().iter().all(|b| b.is_digit()) { fail BadPort }
+            port = Some(d.to_u16() else { fail BadPort })
+        }
+        Url { scheme, user, host, port, path, query, fragment }
+    }
+    pub fn has_scheme(self, name: str) -> bool { self.scheme.eq_ignore_case(name) }
+    pub fn known_port(self) -> Option<u16> {
+        if self.port is Some(p) { return Some(p) }
+        for (name, port) in [
+            ("http", 80u16),
+            ("https", 443),
+            ("ws", 80),
+            ("wss", 443),
+            ("ftp", 21)
+        ] {
+            if self.has_scheme(name) { return Some(port) }
+        }
+        None
+    }
+    pub fn fields(self) -> Iter<(str, str)> {
+        for part in self.query.or("").split('&') {
+            if part.len > 0 { yield part.split_once('=').or((part, "")) }
+        }
+    }
+}
+
+impl Display for Url {
+    fn fmt(self, mut out: Fmt) {
+        out.write("{self.scheme}:")
+        if self.host.len > 0 || self.user is Some(_) || self.port is Some(_) {
+            out.write("//")
+            if self.user is Some(u) { out.write("{u}@") }
+            if self.host.contains(':') { out.write("[{self.host}]") } else { out.write(self.host) }
+            if self.port is Some(p) { out.write(":{p}") }
+        }
+        out.write(self.path)
+        if self.query is Some(q) { out.write("?{q}") }
+        if self.fragment is Some(f) { out.write("#{f}") }
+    }
+}
+
+const DIGITS: [u8] = b"0123456789ABCDEF"
+
+pub fn encoded(text: str) -> String
+    needs Alloc
+{
+    var out = String.new()
+    for b in text.bytes() {
+        if is_plain(b) {
+            out.push(b as char)
+        } else {
+            out.push('%')
+            out.push(DIGITS[(b >> 4) as usize] as char)
+            out.push(DIGITS[(b & 15) as usize] as char)
+        }
+    }
+    out
+}
+
+pub fn decoded(text: str) -> Option<String>
+    needs Alloc
+{
+    let bytes = text.bytes()
+    var out: Vec<u8> = []
+    var at = 0usize
+    while at < bytes.len {
+        if bytes[at] == b'%' {
+            out.push(escape_at(bytes, at)?)
+            at += 3
+        } else {
+            out.push(bytes[at])
+            at += 1
+        }
+    }
+    String.from_utf8(move out)
+}
+
+test "the parts of a URL" {
+    let u = Url.parse("https://me:word@example.com:8443/a/b%20c?x=1&y&z=%26#top")?
+    expect u.scheme == "https" && u.user == Some("me:word") && u.host == "example.com"
+    expect u.port == Some(8443) && u.path == "/a/b%20c" && u.fragment == Some("top")
+    expect u.fields().collect() == [("x", "1"), ("y", ""), ("z", "%26")]
+    let v = Url.parse("http://[::1]:80")?
+    expect v.host == "::1" && v.port == Some(80) && v.path == "" && v.query is None
+    let mail = Url.parse("mailto:someone@example.com")?
+    expect mail.host == "" && mail.path == "someone@example.com" && mail.known_port() is None
+    expect Url.parse("HTTPS://example.com")?.known_port() == Some(443)
+}
+
+test "a URL is written as it was read" {
+    for text in [
+        "https://me:word@example.com:8443/a/b%20c?x=1&y#top",
+        "http://[::1]:80/",
+        "file:/etc/hosts",
+        "mailto:a@b.example",
+        "http://example.com?q",
+        "x:"
+    ] {
+        expect "{Url.parse(text)?}" == text
+    }
+}
+
+test "what is no URL is said to be none" {
+    expect try Url.parse("example.com/a") is Err(NoScheme)
+    expect try Url.parse("1http://a") is Err(NoScheme)
+    expect try Url.parse("") is Err(NoScheme)
+    expect try Url.parse("http://a b") is Err(BadCharacter { at: 8 })
+    expect try Url.parse("http://a/%2") is Err(BadCharacter { at: 9 })
+    expect try Url.parse("http://a/\u{e9}") is Err(BadCharacter { at: 9 })
+    expect try Url.parse("http://a:70000/") is Err(BadPort)
+    expect try Url.parse("http://a:+1/") is Err(BadPort)
+    expect try Url.parse("http://a:1:2/") is Err(BadPort)
+    expect try Url.parse("http://[::1/") is Err(BadHost)
+    expect try Url.parse("http://[1.2.3.4]/") is Err(BadHost)
+    expect try Url.parse("http://a]/") is Err(BadHost)
+    expect try Url.parse("http://a/#b#c") is Err(BadCharacter { at: 11 })
+}
+
+test "any text goes through a URL and comes back" {
+    for text in ["", "a b&c=d/e?f#g%", "\u{65e5}\u{672c}", "~-._"] {
+        let there = encoded(text)
+        expect try Url.parse("x:{there}") is Ok(_)
+        expect decoded(there) == Some(text.to_string())
+    }
+    expect decoded("%zz") is None && decoded("%4") is None && decoded("%ff") is None
+}

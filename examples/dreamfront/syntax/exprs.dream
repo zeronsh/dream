@@ -341,7 +341,11 @@ impl Parser {
         } else {
             List.empty()
         }
-        if self.at(LBrace) && !self.cx.head && !self.line_break() && is_type_name(name.symbol) {
+        if self.at(LBrace) &&
+            !self.cx.head &&
+            !self.line_break() &&
+            (is_type_name(name.symbol) || self.fields_ahead())
+        {
             let path = self.expr_to_path(e, name, type_args)?
             return self.struct_literal(path, start)?
         }
@@ -354,6 +358,9 @@ impl Parser {
             return self.add_expr(Named(path), start)
         }
         self.add_expr(Member(e, name), start)
+    }
+    fn fields_ahead(self) -> bool {
+        self.nth(1).kind == Ident && self.nth(2).kind == Colon
     }
     fn is_plain_fn_name(self, e: ExprId) -> bool
         needs Names
@@ -506,7 +513,11 @@ impl Parser {
                 return self.add_expr(Become(call), start)
             }
             let path = self.path(false)?
-            if self.at(LBrace) && !self.cx.head && !self.line_break() && is_type_name(t.name()) {
+            if self.at(LBrace) &&
+                !self.cx.head &&
+                !self.line_break() &&
+                (is_type_name(t.name()) || self.fields_ahead())
+            {
                 return self.struct_literal(path, start)?
             }
             return self.add_expr(Named(path), start)

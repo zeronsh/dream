@@ -1,0 +1,91 @@
+error[E0714]: `what_two_values_would_own.bad1` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_two_values_would_own.dream:14:25
+   |
+14 | fn bad1(mut x: O, y: O) { x.p = y.p }
+   |                         ^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_two_values_would_own.bad2` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_two_values_would_own.dream:15:25
+   |
+15 | fn bad2(mut x: O, y: W) { x.p = y.v.p }
+   |                         ^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_two_values_would_own.bad3` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_two_values_would_own.dream:16:25
+   |
+16 | fn bad3(mut x: W, y: O) { x.v.p = y.p }
+   |                         ^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_two_values_would_own.bad4` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_two_values_would_own.dream:17:25
+   |
+17 | fn bad4(mut x: W, y: W) { x.v.p = y.v.p }
+   |                         ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_two_values_would_own.bad5` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_two_values_would_own.dream:18:29
+   |
+18 | fn bad5(mut x: W, mut y: W) { x.v.p = y.v.p }
+   |                             ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_two_values_would_own.bad6` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_two_values_would_own.dream:19:19
+   |
+19 | fn bad6(mut x: V) { x.v.p = x.w.p }
+   |                   ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_two_values_would_own.bad7` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_two_values_would_own.dream:20:24
+   |
+20 | fn bad7(mut x: (O, O)) { x.0.p = x.1.p }
+   |                        ^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_two_values_would_own.bad8` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when passed`, which is not proven
+  --> tests/fail/what_two_values_would_own.dream:21:26
+   |
+21 | fn bad8(mut x: [O; 2]) { x[0].p = x[1].p }
+   |                          ^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_two_values_would_own.bad9` needs `O keeps `owned(p, 8) && inside(p, 1) && ready(p, 1)` when left`, which is not proven
+  --> tests/fail/what_two_values_would_own.dream:22:25
+   |
+22 | fn bad9(mut x: V, y: O) { x.v.p = y.p }
+   |                         ^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+9 errors; `dream explain E0714` tells more

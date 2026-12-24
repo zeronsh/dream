@@ -1,0 +1,26 @@
+
+func @runs(v0: ptr nonnull, v1: i64) -> i64 {
+b0:
+  v2 = iconst.i64 0
+  v3 = iconst.i64 1
+  jump b1(v2, v2)
+b1(v4: i64, v5: i64):
+  v6 = addr v0 + v4 * 4 + 0
+  v7 = load.i8 v6 + 0 align 1
+  v8 = load.i8 v6 + 3 align 1
+  v9 = add v4, v3
+  switch v7 [0: b2, 1: b3, 2: b4, else b5]
+b2:
+  v10 = zext.i64 v8
+  v11 = add v5, v10
+  jump b1(v9, v11)
+b3:
+  v12 = cmp.ult v5, v1
+  br v12, b4, b1(v9, v5)
+b4:
+  v13 = sext.i64 v8
+  v14 = add v9, v13
+  jump b1(v14, v5)
+b5:
+  ret v5
+}

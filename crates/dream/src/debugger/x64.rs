@@ -9,8 +9,8 @@ pub const LONGEST_PROLOGUE: usize = 48;
 
 const SP: usize = 4;
 const FP: usize = 5;
-const PC: usize = 16;
-const ORDER: [usize; 16] = [10, 11, 12, 5, 19, 4, 13, 14, 9, 8, 7, 6, 3, 2, 1, 0];
+const PC: usize = if cfg!(target_os = "freebsd") { 17 } else { 16 };
+const ORDER: [usize; 16] = if cfg!(target_os = "freebsd") { [14, 13, 12, 11, 20, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0] } else { [10, 11, 12, 5, 19, 4, 13, 14, 9, 8, 7, 6, 3, 2, 1, 0] };
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

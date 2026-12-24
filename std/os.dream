@@ -1,7 +1,8 @@
 use std.fmt.{Debug, Display, Fmt}
 use std.intrinsics.{
-    addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_macos, on_windows,
-    ptr_set, simd_load, slice_from_raw, slice_ptr, str_from_bytes, thread_ptr
+    addr_of, addr_of_mut, call_addr, fn_addr, int_to_ptr, mut_slice_from_raw, on_android, on_bsd,
+    on_freebsd, on_macos, on_windows, ptr_set, simd_load, slice_from_raw, slice_ptr, str_from_bytes,
+    thread_ptr
 }
 use std.map.Map
 use std.option.Option
@@ -73,12 +74,12 @@ pub struct Reason { code: u32 }
 impl Copy for Reason {}
 
 impl Reason {
-    @internal
+    @raw
     pub fn of(code: u32, tell: usize) -> Reason {
         thread_ptr().add(TELLER_WORD).store(tell)
         Reason { code }
     }
-    @internal
+    @raw
     pub fn code(self) -> u32 { self.code }
 
     fn tell(self) -> bool {
@@ -90,7 +91,7 @@ impl Reason {
 
 impl IoError {
     pub fn from_errno(code: i32) -> IoError {
-        if on_macos() { from_macos(code) } else { from_linux(code) }
+        if on_bsd() { from_bsd(code) } else { from_linux(code) }
     }
 }
 
@@ -124,8 +125,10 @@ fn from_linux(code: i32) -> IoError {
     }
 }
 
-fn from_macos(code: i32) -> IoError {
+fn from_bsd(code: i32) -> IoError {
     match code {
+        85 if on_freebsd() => Cancelled
+        93 | 94 if on_freebsd() => PermissionDenied
         2 => NotFound
         1 | 13 | 30 => PermissionDenied
         17 => AlreadyExists
@@ -287,10 +290,10 @@ fn failure_of(request: Request, done: isize) -> IoError {
     error
 }
 
-@internal
+@raw
 pub fn blame(path: [u8], error: IoError) { keep_blame(path, error.text()) }
 
-@internal
+@raw
 @inline
 pub fn on_path(path: [u8], attempt: fn() -> isize) -> usize
     fails IoError
@@ -309,6 +312,18 @@ pub fn on_path(path: [u8], attempt: fn() -> isize) -> usize
 @sealed
 pub linear struct File {
     fd: i32
+}
+
+impl File {
+    @raw
+    pub fn of_number(fd: i32) -> File { File { fd } }
+    @raw
+    pub fn number(self) -> i32 { self.fd }
+    @raw
+    pub fn into_number(move self) -> i32 {
+        let File { fd } = move self
+        fd
+    }
 }
 
 pub enum Mode {
@@ -464,6 +479,10 @@ pub service Fs {
     {
         Fs.seek(file, position)?
         Fs.read(file, mut into)?
+    }
+    @raw
+    fn read_held(file: File, position: u64, mut into: [u8]) -> Option<usize> {
+        None
     }
     fn write(file: File, bytes: [u8]) -> usize
         fails IoError
@@ -744,9 +763,9 @@ pub service Fs {
         var at = 0usize
         while at < bytes.len { at += Fs.write(file, bytes[at..])? }
     }
-    @internal
+    @raw
     fn only_fills() -> bool { false }
-    @internal
+    @raw
     fn on_disk() -> bool { false }
     fn real_path(path: str) -> String
         needs Alloc
@@ -1273,7 +1292,7 @@ fn parse_info(stat: [u64; 18]) -> Info {
 fn open_file(path: [u8], mode: Mode, direct: bool, permissions: u32 = 0o666) -> File
     fails IoError
 {
-    let (linux, macos) = match mode {
+    let (linux, bsd) = match mode {
         Read => (0usize, 0usize)
         Write => (0o1101, 0x601)
         Append => (0o2101, 0x209)
@@ -1281,7 +1300,7 @@ fn open_file(path: [u8], mode: Mode, direct: bool, permissions: u32 = 0o666) -> 
         CreateNew => (0o302, 0xa02)
     }
     let buffer = SystemPath.of(path)?
-    let flags = if on_macos() { macos | 0x100_0000 } else { linux | 0o2000000 }
+    let flags = if on_bsd() { bsd | 0x100_0000 } else { linux | 0o2000000 }
     let fd = run_on(Request {
         code: OPEN,
         fd: HERE,
@@ -1362,14 +1381,14 @@ fn place_for_temporary() -> str {
         return "C:/Windows/Temp"
     }
     let named = OsEnv {}.get("TMPDIR").or("")
-    if named.starts_with("/") { named.strip_suffix("/").or(named) } else { "/tmp" }
+    if named.starts_with("/") { named.strip_suffix("/").or(named) } else { sys.usual_temporary() }
 }
 
 fn name_of_attribute(name: str) -> SystemPath
     fails IoError
 {
     let known = ["user.", "trusted.", "security.", "system."]
-    if on_macos() || known.iter().any(|k| name.starts_with(k)) {
+    if on_bsd() || known.iter().any(|k| name.starts_with(k)) {
         return SystemPath.of(name.bytes())?
     }
     SystemPath.joined(OF_USERS.bytes(), name.bytes())?
@@ -1442,7 +1461,7 @@ fn is_regular(file: File) -> bool {
 }
 
 fn way_after(way: u32, source: File, target: File) -> Option<u32> {
-    if on_macos() || on_windows() || way == OUT_OF_A_FILE { return None }
+    if on_bsd() || on_windows() || way == OUT_OF_A_FILE { return None }
     if works_alone() || is_regular(source) && is_regular(target) {
         Some(OUT_OF_A_FILE)
     } else {
@@ -1704,7 +1723,7 @@ impl Fs for OsFs {
         for name in names.split(0) {
             if name.len == 0 { continue }
             let text = String.from_utf8_lossy(name.to_vec())
-            found.push(if on_macos() {
+            found.push(if on_bsd() {
                 move text
             } else {
                 text.strip_prefix(OF_USERS).or(text).to_string()
@@ -1753,14 +1772,14 @@ impl Fs for OsFs {
             fail IsADirectory
         }
         if on_macos() && self.clone(from, to) { return }
-        let (linux, macos) = (0o2000101u32, 0x100_0201u32)
+        let (linux, bsd) = (0o2000101u32, 0x100_0201u32)
         let place = SystemPath.of(to.bytes())?
         let fd = run_on(Request {
             code: OPEN,
             fd: HERE,
             at: place.address(),
             len: (about.mode & 0o777) as usize,
-            flags: if on_macos() { macos } else { linux }
+            flags: if on_bsd() { bsd } else { linux }
         })?
         let target = File { fd: fd as i32 }
         defer self.close(move target)
@@ -1833,6 +1852,14 @@ impl Fs for OsFs {
         })?
         assert n <= into.len
         n
+    }
+    fn read_held(self, file: File, position: u64, mut into: [u8]) -> Option<usize> {
+        let extra = try as_word(position)
+        let Ok(extra) = extra else { return None }
+        let (at, len) = (slice_ptr(into).address(), min(into.len, LONGEST))
+        let n = Request { code: READ, fd: file.fd, at, len, extra }.from_memory()? as usize
+        assert n <= into.len
+        Some(n)
     }
     fn write(self, file: File, bytes: [u8]) -> usize
         fails IoError
@@ -2495,7 +2522,7 @@ pub service In {
         fails IoError
         ensures result <= into.len
 
-    @internal
+    @raw
     fn only_fills() -> bool { false }
     fn read_more(mut into: Vec<u8>, room: usize = 65536) -> usize
         needs Alloc
@@ -2719,11 +2746,11 @@ pub fn temporary_folder() -> String
     }
     match Env.get("TMPDIR") {
         Some(folder) if !folder.is_empty() => folder.to_string()
-        _ => "/tmp"
+        _ => sys.usual_temporary().to_string()
     }
 }
 
-@internal
+@raw
 pub fn place_for_test(name: str) -> String
     needs Alloc
 {
@@ -3120,6 +3147,19 @@ fn exercise_database(folder: str)
     Fs.remove_all(folder)?
 }
 
+test "a pipe has no size, whatever waits in it" {
+    if on_windows() { return }
+    provide Fs = OsFs {}
+    var ends = [0i32; 2]
+    expect sys.open_pipe(addr_of_mut(mut ends).cast<i32>()) == 0
+    let (from, into) = (File { fd: ends[0] }, File { fd: ends[1] })
+    Fs.write_all(into, b"one")?
+    expect Fs.size(from)? == 0 && Fs.info_of(from)?.size == 0
+    Fs.close(move into)
+    expect Fs.read_all(from)? == "one"
+    Fs.close(move from)
+}
+
 test "what a database needs of files" {
     provide Fs = OsFs {}
     exercise_database(place_for_test("std-database"))?
@@ -3451,7 +3491,7 @@ test "folders on disk" {
     exercise_folders(place_for_test("std-folders"))?
 }
 
-@internal
+@raw
 pub fn no_links(path: str) -> bool
     needs Alloc
 {
@@ -3516,6 +3556,22 @@ test "buffered files in memory" {
     exercise_buffers("big.txt")?
 }
 
+test "what memory holds of a file is read at once or not at all" {
+    provide Fs = OsFs {}
+    let folder = place_for_test("std-held")
+    Fs.create_dir(folder)?
+    defer Fs.remove_all(folder) else {}
+    Fs.write_text("{folder}/words", "one two three")?
+    let file = Fs.open("{folder}/words")?
+    defer Fs.close(move file)
+    var (few, many) = ([0u8; 3], [0u8; 64])
+    let n = Fs.read_held(file, 4, mut few)
+    expect n is None || n == Some(3) && few == b"two"
+    expect Fs.read_held(file, 0, mut many) is None
+    expect Fs.read_held(file, 1 << 40, mut few) is None
+    expect Fs.read_held(file, u64.MAX, mut few) is None
+}
+
 test "links, modes and times" {
     provide Fs = OsFs {}
     let folder = place_for_test("std-link-times")
@@ -3525,10 +3581,18 @@ test "links, modes and times" {
     Fs.write_text(file, "four")?
     if no_links(link) { return }
     Fs.create_link(link, "file")?
-    Fs.create_hard_link(second, file)?
+    let may_link = !on_android()
+    if may_link {
+        Fs.create_hard_link(second, file)?
+    } else {
+        expect try Fs.create_hard_link(second, file) is Err(PermissionDenied)
+        Fs.create_link(second, "file")?
+    }
     expect Fs.read_link(link)? == "file" && try Fs.read_link(file) is Err(_)
     let (one, two, itself) = (Fs.info(file)?, Fs.info(second)?, Fs.link_info(link)?)
-    expect one.is_same_file(two) && one.links == 2 && Fs.info(link)?.is_same_file(one)
+    expect one.is_same_file(two) &&
+        one.links == (if may_link { 2 } else { 1 }) &&
+        Fs.info(link)?.is_same_file(one)
     expect itself.kind is Link && itself.size == 4 && !itself.is_same_file(one)
     expect one.device != 0 && one.device == itself.device && one.space() >= 0
     Fs.set_mode(file, 0o640)?

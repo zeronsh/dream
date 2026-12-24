@@ -1,3 +1,4 @@
+use std.cpu.has_newer_cpu
 @noinline
 fn nibbles(t: Simd<u8, 32>, v: Simd<u8, 32>) -> Simd<u8, 32> { t.lookup(v & Simd.splat(15)) }
 
@@ -80,6 +81,32 @@ fn negate(v: Simd<f32, 8>) -> Simd<f32, 8> { -v.abs() }
 @noinline
 fn bits(v: Simd<f64, 4>) -> Simd<u64, 4> { v.view_as<u64, 4>() >> 52 }
 
+const MIXED: [u64; 4] = [100000000, 1, 0xffff_ffff, 7]
+
+@noinline
+fn wide_products(v: Simd<u64, 4>) -> Simd<u64, 4> {
+    (v & Simd.splat(0xffff_ffff)) * Simd.splat(10000) + (v >> 32) * Simd.splat(0xffff_ffff)
+}
+
+@noinline
+fn mixed_products(v: Simd<u64, 4>) -> Simd<u64, 4> {
+    (v & Simd.splat(0xffff_ffff)) * Simd.load(MIXED)
+}
+
+@noinline
+fn whole_products(v: Simd<u64, 4>) -> Simd<u64, 4> { v * Simd.splat(10000) }
+
+@newer_cpu
+@noinline
+fn turned_squares(v: Simd<u64, 8>) -> Simd<u64, 8> {
+    var t = (v ^ v >> 7) & Simd.splat(0x00aa_00aa_00aa_00aa)
+    var x = v ^ (t ^ t << 7)
+    t = (x ^ x >> 14) & Simd.splat(0x0000_cccc_0000_cccc)
+    x ^= t ^ t << 14
+    t = (x ^ x >> 28) & Simd.splat(0xf0f0_f0f0)
+    x ^ (t ^ t << 28)
+}
+
 fn main(args: [str])
     needs Alloc, Out
 {
@@ -95,5 +122,6 @@ fn main(args: [str])
     Out.println("{nibbles(a, b):?} {high_nibbles(l, h):?} {rev32(w):?} {rev8(a):?} {zip8(l, h):?} {zip32(w, w):?} {slide(l, h):?} {slide32(a, b):?} {evens(f, f):?}")
     Out.println("{compress(w, w, mut out)} {average(a, b):?} {sats(a.view_as(), b.view_as()):?} {narrow(a.view_as()):?} {narrow4(a.view_as()):?} {widen(l):?} {halves(a):?}")
     store_where(f, f, mut fs)
-    Out.println("{any(a)} {all(a)} {gather(fs, Simd.splat(1)):?} {part(out):?} {least(l)} {negate(f):?} {bits(a.view_as()):?}")
+    Out.println("{any(a)} {all(a)} {gather(fs, Simd.splat(1)):?} {part(out):?} {least(l)} {negate(f):?} {bits(a.view_as()):?} {wide_products(a.view_as()):?} {whole_products(a.view_as()):?} {mixed_products(a.view_as()):?}")
+    if args.len > 70 && has_newer_cpu() { Out.println("{turned_squares(Simd.splat(args.len as u64)):?}") }
 }

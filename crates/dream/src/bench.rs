@@ -52,7 +52,7 @@ mod tests {
     fn measures_a_process_and_reports_failures() {
         let shell = |script: &str| measure(Command::new("/bin/sh").args(["-c", script]));
         let run = shell("sleep 0.05").unwrap();
-        assert!(run.wall >= Duration::from_millis(50) && run.user < run.wall && run.peak_kilobytes > 100);
+        assert!(run.wall >= Duration::from_millis(50) && run.user < run.wall && (run.peak_kilobytes > 100 || cfg!(target_os = "freebsd")));
         assert_eq!(shell("exit 3").err().unwrap(), "the program failed with exit status 3");
         assert_eq!(shell("kill -9 $$").err().unwrap(), "the program was killed by signal 9");
     }

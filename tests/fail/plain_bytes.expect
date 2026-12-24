@@ -27,35 +27,35 @@ error[E0223]: `Plain` cannot be implemented by hand
    |
 32 | impl Plain for Loosely {}
    |      ^^^^^
-   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
 
 error[E0240]: `Gap` does not implement `Plain`
   --> tests/fail/plain_bytes.dream:35:28
    |
 35 |     xs.as_bytes().len + ys.as_bytes().len + fs.as_bytes().len + ts.as_bytes().len
    |                            ^^^^^^^^
-   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
 
 error[E0240]: `Flag` does not implement `Plain`
   --> tests/fail/plain_bytes.dream:35:48
    |
 35 |     xs.as_bytes().len + ys.as_bytes().len + fs.as_bytes().len + ts.as_bytes().len
    |                                                ^^^^^^^^
-   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
 
 error[E0240]: `Text` does not implement `Plain`
   --> tests/fail/plain_bytes.dream:35:68
    |
 35 |     xs.as_bytes().len + ys.as_bytes().len + fs.as_bytes().len + ts.as_bytes().len
    |                                                                    ^^^^^^^^
-   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
 
 error[E0240]: `bool` does not implement `Plain`
   --> tests/fail/plain_bytes.dream:38:30
    |
 38 | fn read(b: [u8]) -> bool { b.read(3) }
    |                              ^^^^
-   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
 
 error[E0240]: `T` does not implement `Plain`
   --> tests/fail/plain_bytes.dream:40:29
@@ -69,7 +69,7 @@ error[E0240]: `bool` does not implement `Plain`
    |
 42 | fn keep(x: bool) -> Loose<bool> { Loose.of(x) }
    |                                         ^^
-   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
 
 error[E0103]: only std can build `Loose` from its fields
   --> tests/fail/plain_bytes.dream:44:29

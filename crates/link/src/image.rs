@@ -1,18 +1,18 @@
 use crate::pieces::{Pieces, code_of};
 use crate::start::{self, SIGNAL_STACK_SIZE};
-use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, bare, debug, elf, macho, pe, stack_needs};
+use crate::{LinkError, Options, Program, STACK_NEED_PREFIX, archive, bare, debug, elf, macho, pe, relax, stack_needs};
 use dream_base::par::par_for;
 use dream_base::{BitSet, FxHashMap, SourceMap};
 use dream_ir::{FuncId, Global, GlobalId, Sym};
-use dream_obj::{EXTERN_PREFIX, Form, Os, OwnPlace, Reloc, RelocTarget, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START};
+use dream_obj::{Arch, EXTERN_PREFIX, Form, Os, OwnPlace, Reloc, RelocTarget, SELECTOR_PREFIX, THREAD_SIZES, THREAD_START};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub const ADDRESS_LIMIT: u64 = 1 << 31;
 const CHUNK_BYTES: usize = 96 << 10;
 const NOWHERE: u32 = u32::MAX;
-const GAP_FILL: [u8; 2] = [0xcc, 0];
-const INSTRUCTION_ALIGNMENT: [u64; 2] = [1, 4];
+const GAP_FILL: [u8; 4] = [0xcc, 0, 0, 0];
+const INSTRUCTION_ALIGNMENT: [u64; 4] = [1, 4, 1, 2];
 const LARGEST_ALIGNMENT_LOG2: u8 = 12;
 pub const START_NAME: &str = "_start";
 
@@ -275,13 +275,14 @@ impl Buffer {
 
 pub struct Addresses {
     base: u64,
-    pub thread_slot: u64,
+    pub text: u64,
+    pub thread_slot: Option<u64>,
     functions: Vec<u32>,
     globals: Vec<u32>,
 }
 impl Addresses {
     pub fn new(p: &Program<'_>, base: u64, plan: &Plan<'_>, text: u64, homes: [u64; 4]) -> Addresses {
-        let mut a = Addresses { base, thread_slot: 0, functions: vec![NOWHERE; p.module.decls.len()], globals: vec![NOWHERE; p.module.globals.len()] };
+        let mut a = Addresses { base, text, thread_slot: None, functions: vec![NOWHERE; p.module.decls.len()], globals: vec![NOWHERE; p.module.globals.len()] };
         for f in &plan.text.functions {
             a.functions[f.function.0 as usize] = (text - base) as u32 + f.offset;
         }
@@ -308,7 +309,7 @@ fn relocate(bytes: &mut [u8], address: u64, relocs: &[Reloc], code: u64, rodata:
             RelocTarget::Sym(s) => addresses.of(s),
             RelocTarget::Rodata(o) => rodata + o as u64,
             RelocTarget::Code(o) => code + o as u64,
-            RelocTarget::ThreadSlot => addresses.thread_slot,
+            RelocTarget::ThreadSlot => addresses.thread_slot.expect("only programs that C can call into remember the block of a thread"),
         };
         let value = target as i64 + r.addend;
         let at = r.offset as usize;
@@ -336,8 +337,11 @@ pub fn link(p: &Program<'_>, options: Options) -> Result<Vec<u8>, LinkError> {
 pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     assert_eq!(p.code.len(), p.module.decls.len());
     assert!(pieces.has_debug_info() || !options.debug_info);
+    if options.relax && p.target.arch == Arch::Rv64 {
+        return relax::link(p, pieces, options);
+    }
     match p.target.os {
-        Os::Linux => elf::link(p, pieces, options),
+        Os::Linux | Os::Android | Os::FreeBsd => elf::link(p, pieces, options),
         Os::MacOs | Os::Ios | Os::IosSimulator => macho::link(p, pieces, options),
         Os::Windows => pe::link(p, pieces, options),
         Os::None => bare::link(p, pieces, options),
@@ -347,6 +351,16 @@ pub fn link_pieces(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result
 
 pub fn link_archive(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8>, LinkError> {
     archive::link(p, pieces, options)
+}
+
+pub(crate) fn addresses_in_text(p: &Program<'_>, pieces: &Pieces) -> Result<Vec<Option<u32>>, LinkError> {
+    let live = pieces.live.as_ref().map_err(LinkError::clone)?;
+    if live.functions.iter().map(|f| pieces.shape(*f).code as u64 + (16 << pieces.shape(*f).align_log2)).sum::<u64>() >= ADDRESS_LIMIT {
+        return Err(LinkError::TooLarge);
+    }
+    let mut places = vec![None; p.code.len()];
+    place_functions(p, pieces, &live.functions).functions.iter().for_each(|f| places[f.function.0 as usize] = Some(f.offset));
+    Ok(places)
 }
 
 pub struct Plan<'a> {
@@ -362,7 +376,7 @@ pub struct Plan<'a> {
 }
 
 pub fn no_sections(p: &Program<'_>, plan: &Plan<'_>) -> Result<(), LinkError> {
-    let named = plan.globals.homes.iter().filter_map(|g| OwnPlace::read(&p.module.globals[g.0].name)).find(|own| !own.section.is_empty() && !(own.is_called() && p.target.os == Os::Linux));
+    let named = plan.globals.homes.iter().filter_map(|g| OwnPlace::read(&p.module.globals[g.0].name)).find(|own| !own.section.is_empty() && !(own.is_called() && p.target.os.has_elf_programs()));
     named.map_or(Ok(()), |own| Err(if own.is_called() { LinkError::NotCalled } else { LinkError::NoSections { section: own.section.into() } }))
 }
 

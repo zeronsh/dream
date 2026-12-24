@@ -1,0 +1,11 @@
+error[E0701]: cannot prove this `ensures`
+ --> tests/fail/a_value_that_cannot_exist_in_a_report.dream:5:13
+  |
+5 |     ensures result > n
+  |             ^^^^^^^^^^
+6 | {
+  | - of the value returned here
+  = missing: `result > n`
+  = it is false whenever this point is reached
+
+1 error; `dream explain E0701` tells more

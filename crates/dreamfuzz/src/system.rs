@@ -1,21 +1,25 @@
-const fn by_processor(x64: i64, a64: i64) -> i64 {
-    if cfg!(target_arch = "aarch64") { a64 } else { x64 }
-}
+use dream_obj::Arch;
 
-pub const READ: i64 = by_processor(0, 63);
-pub const WRITE: i64 = by_processor(1, 64);
-pub const CLOSE: i64 = by_processor(3, 57);
-pub const MMAP: i64 = by_processor(9, 222);
-pub const MPROTECT: i64 = by_processor(10, 226);
-pub const MUNMAP: i64 = by_processor(11, 215);
-pub const MREMAP: i64 = by_processor(25, 216);
-pub const MADVISE: i64 = by_processor(28, 233);
-pub const EXIT: i64 = by_processor(60, 93);
-pub const SCHED_GETAFFINITY: i64 = by_processor(204, 123);
-pub const CLOCK_GETTIME: i64 = by_processor(228, 113);
-pub const EXIT_GROUP: i64 = by_processor(231, 94);
-pub const EPOLL_CREATE: i64 = by_processor(291, 20);
+pub const READ: i64 = 0;
+pub const WRITE: i64 = 1;
+pub const CLOSE: i64 = 3;
+pub const MMAP: i64 = 9;
+pub const MPROTECT: i64 = 10;
+pub const MUNMAP: i64 = 11;
+pub const MREMAP: i64 = 25;
+pub const MADVISE: i64 = 28;
+pub const EXIT: i64 = 60;
+pub const SCHED_GETAFFINITY: i64 = 204;
+pub const CLOCK_GETTIME: i64 = 228;
+pub const EXIT_GROUP: i64 = 231;
+pub const EPOLL_CREATE: i64 = 291;
 pub const IO_URING_SETUP: i64 = 425;
 pub const EPOLL_PWAIT2: i64 = 441;
 pub const BAD_FILE: i64 = -9;
 pub const NOT_AVAILABLE: i64 = -38;
+
+const IN_THE_COMMON_TABLE: [(i64, i64); 15] = [(63, READ), (64, WRITE), (57, CLOSE), (222, MMAP), (226, MPROTECT), (215, MUNMAP), (216, MREMAP), (233, MADVISE), (93, EXIT), (123, SCHED_GETAFFINITY), (113, CLOCK_GETTIME), (94, EXIT_GROUP), (20, EPOLL_CREATE), (425, IO_URING_SETUP), (441, EPOLL_PWAIT2)];
+
+pub fn on_x64(number: i64, arch: Arch) -> i64 {
+    if arch == Arch::X64 { number } else { IN_THE_COMMON_TABLE.iter().find(|(common, _)| *common == number).map_or(-number, |(_, own)| *own) }
+}

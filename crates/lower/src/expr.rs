@@ -11,6 +11,7 @@ use dream_thir::order::{self, Turn};
 use dream_thir::*;
 
 const WORTH_BUILDING_IN_PLACE: u64 = 128;
+const MOST_COMPARED_WHOLE: u64 = 128;
 
 pub fn on_target(op: Intrinsic, target: Target, card: bool) -> Option<bool> {
     match op {
@@ -19,7 +20,11 @@ pub fn on_target(op: Intrinsic, target: Target, card: bool) -> Option<bool> {
         Intrinsic::OnX64 => Some(target.arch == Arch::X64 && !target.is_wasm()),
         Intrinsic::OnMacos => Some(target.os.is_apple()),
         Intrinsic::OnIos => Some(target.os.is_ios()),
+        Intrinsic::OnAndroid => Some(target.os == Os::Android),
+        Intrinsic::OnFreebsd => Some(target.os == Os::FreeBsd),
+        Intrinsic::OnBsd => Some(target.os.is_bsd()),
         Intrinsic::OnArm => Some(target.arch == Arch::A64),
+        Intrinsic::OnRiscv => Some(target.arch == Arch::Rv64),
         Intrinsic::OnWasm => Some(target.arch == Arch::Wasm32),
         Intrinsic::OnWeb => Some(target.os == Os::Web),
         Intrinsic::OnCores => Some(target.moves_tasks),
@@ -150,6 +155,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             ExprKind::Char(c) => one(self.b.iconst(Type::I32, c as i64)),
             ExprKind::Str(s) => Place::Val(self.str_value(s.as_str())),
             ExprKind::Bytes(s) => Place::Val(self.bytes_value(&latin(s.as_str()))),
+            ExprKind::Wide(s) => Place::Val(self.wide_value(s.as_str())),
             ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Slice { .. } => {
                 let p = self.place(e);
                 match p {
@@ -796,6 +802,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let n = self.b.wide(n);
         self.b.emit(dream_ir::Inst::Valid(ptr, n, el.size as u32));
     }
+    pub fn assume_whole(&mut self, at: Addr, l: Lay) {
+        if !(3..=MOST_COMPARED_WHOLE).contains(&l.size) || self.b.dead() {
+            return;
+        }
+        let (p, one) = (self.pointer(at), self.b.size(1));
+        self.b.emit(dream_ir::Inst::Valid(p, one, l.size as u32));
+    }
     fn vec_parts(&mut self, p: Place, l: Lay) -> (Value, Value) {
         let (a, al) = self.field(p, l, 0);
         let (b, bl) = self.field(p, l, 1);
@@ -837,6 +850,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.ins(dream_ir::Inst::GlobalAddr(g, 0))
         };
         let n = self.b.size(b.len() as i64);
+        self.pair(ptr, n)
+    }
+    fn wide_value(&mut self, s: &str) -> Vals {
+        let data: Vec<u8> = s.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let n = self.b.size(data.len() as i64 / 2);
+        let g = self.cx.global(dream_ir::Global { align_log2: 1, data, ..Default::default() });
+        let ptr = self.b.ins(dream_ir::Inst::GlobalAddr(g, 0));
         self.pair(ptr, n)
     }
     pub fn str_value(&mut self, s: &str) -> Vals {
@@ -905,7 +925,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if !self.cx.opts.target.moves_tasks && crate::scan::asks_for_cores(self.cx.p, self.body(), e) {
             return Some(false);
         }
-        let of_types = |op: Intrinsic| matches!(op, Intrinsic::ByCores | Intrinsic::WaitsElsewhere | Intrinsic::IsAssociative | Intrinsic::OrdersNumbers | Intrinsic::OrdersByNumber);
+        let of_types = |op: Intrinsic| matches!(op, Intrinsic::ByCores | Intrinsic::WaitsElsewhere | Intrinsic::IsAssociative | Intrinsic::OrdersNumbers | Intrinsic::OrdersByNumber | Intrinsic::OrdersFloats | Intrinsic::OrdersByText);
         let (op, first) = match self.kind(e) {
             ExprKind::Binary(op, _, a, b) => {
                 let (a, b) = (self.known_number(a)?, self.known_number(b)?);
@@ -934,7 +954,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if op == Intrinsic::IsAssociative {
             return Some(crate::laws::associative(self.cx, of));
         }
-        Some(crate::laws::order_of_numbers(self.cx, of).is_some_and(|o| o.path.is_empty() || op == Intrinsic::OrdersByNumber))
+        if op == Intrinsic::OrdersByText {
+            return Some(crate::laws::order_of_texts(self.cx, of).is_some());
+        }
+        Some(crate::laws::order_of_numbers(self.cx, of).is_some_and(|o| o.answers(op)))
     }
     pub fn cond(&mut self, e: ExprId, t: JoinId, f: JoinId) {
         if self.b.dead() {
@@ -1728,7 +1751,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     (_, false) => (CkOp::UMul, B::Mul, B::Mul),
                 };
                 match ov {
-                    Overflow::Trap if matches!(ty.kind(), TyKind::Int(IntTy::Usize)) && !self.frames[self.fr].states => {
+                    Overflow::Trap if matches!(ty.kind(), TyKind::Int(IntTy::Usize)) && !self.frames[self.fr].states && self.frames[self.fr].beyond.is_none() => {
                         let code = self.guard(e, fact::NO_OVERFLOW, TrapCode::Overflow);
                         self.b.word_arithmetic(ck, x, y, code)
                     }
@@ -1812,6 +1835,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.seal(wraps);
             self.hook(self.cx.lang.beyond, vec![]);
             self.b.goto(goes_on, &[]);
+            self.b.seal(goes_on);
+            return r;
+        }
+        if let Some(beyond) = self.frames[self.fr].beyond {
+            let (r, over) = self.b.ins2(Inst::Ovf(op, x, y));
+            let goes_on = self.b.join(0);
+            self.b.branch(over, beyond, goes_on, Hint::Unlikely);
             self.b.seal(goes_on);
             return r;
         }

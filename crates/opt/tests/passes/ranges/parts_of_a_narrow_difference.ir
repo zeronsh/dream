@@ -1,0 +1,30 @@
+func @largest(v0: i32, v1: i32) -> b1 export {
+b0:
+  v2 = ck.usub v0, v1
+  v3 = iconst.i32 2
+  v4 = cmp.uge v2, v3
+  br v4, b1, b2
+b1:
+  v5 = iconst.i32 -1
+  v6 = cmp.eq v0, v5
+  ret v6
+b2:
+  v7 = iconst.b1 0
+  ret v7
+}
+
+func @a_little_less(v0: i8, v1: i8) -> b1 export {
+b0:
+  v2 = iconst.i8 1
+  v3 = and v1, v2
+  v4 = ck.usub v0, v3
+  v5 = cmp.uge v4, v2
+  br v5, b1, b2
+b1:
+  v6 = iconst.i8 100
+  v7 = cmp.ugt v0, v6
+  ret v7
+b2:
+  v8 = iconst.b1 0
+  ret v8
+}

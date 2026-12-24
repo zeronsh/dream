@@ -188,6 +188,14 @@ fn in_parts_of_16(m: &Module) -> Module {
     h
 }
 
+fn without_vectors(m: &Module) -> Module {
+    let mut h = m.clone();
+    h.without_vectors();
+    verify::module(&h).unwrap_or_else(|e| panic!("{e}\n{h}"));
+    assert!(h.bodies.iter().flatten().all(|f| f.values.iter().all(|v| !v.ty.is_vector())), "{h}");
+    h
+}
+
 #[test]
 fn signatures_split_into_halves() {
     let text = "sig 0 (i64, i64x4) -> i64x4, i64
@@ -244,11 +252,12 @@ b2(v17: i32x8, v18: i64):
 ";
     let m = parse_module(text).unwrap();
     verify::module(&m).unwrap();
-    let h = in_parts_of_16(&m);
-    for n in [0, 3, i64::MAX, -1, -123456789] {
-        let want = both(&m, &[Val::i64(n)]);
-        assert!(matches!(want, Outcome::Returned(_)));
-        assert_eq!(want, both(&h, &[Val::i64(n)]), "{h}");
+    for h in [in_parts_of_16(&m), without_vectors(&m)] {
+        for n in [0, 3, i64::MAX, -1, -123456789] {
+            let want = both(&m, &[Val::i64(n)]);
+            assert!(matches!(want, Outcome::Returned(_)));
+            assert_eq!(want, both(&h, &[Val::i64(n)]), "{h}");
+        }
     }
 }
 
@@ -297,6 +306,12 @@ fn wide_vectors_split_into_halves() {
         for seed in [1, -77] {
             assert_eq!(both(&m, &[Val::i64(seed)]), both(&quarters, &[Val::i64(seed)]), "{m}\n{quarters}");
         }
+        if !body.contains("digest.") {
+            let scalar = without_vectors(&m);
+            for seed in [1, -77] {
+                assert_eq!(both(&m, &[Val::i64(seed)]), both(&scalar, &[Val::i64(seed)]), "{m}\n{scalar}");
+            }
+        }
         for keep in [&|_| false, &|ty: dream_ir::Type| ty.scalar_bytes() >= 4] as [&dyn Fn(dream_ir::Type) -> bool; 2] {
             let h = halved(&m, keep);
             for seed in [1, -77] {
@@ -305,5 +320,23 @@ fn wide_vectors_split_into_halves() {
                 assert_eq!(want, both(&h, &[Val::i64(seed)]), "{m}\n{h}");
             }
         }
+    }
+}
+
+#[test]
+fn a_pure_function_whose_results_need_memory_is_not_pure_without_vectors() {
+    let program = |ty: &str| {
+        let text = format!("func @two(v0: i64) -> {ty}, {ty} noinline pure {{\nb0:\n v1 = trunc.i32 v0\n v2 = splat.{ty} v1\n v3 = add v2, v2\n ret v2, v3\n}}\nfunc @main(v0: i64) -> i32, i32 export {{\nb0:\n v1, v2 = call @two(v0)\n v3 = iconst.i64 5\n v4, v5 = call @two(v3)\n v6 = extract v2, 3\n v7 = extract v5, 3\n ret v6, v7\n}}\n");
+        let m = parse_module(&text).unwrap();
+        verify::module(&m).unwrap();
+        m
+    };
+    for (ty, stays_pure) in [("i32x4", true), ("i32x8", false)] {
+        let m = program(ty);
+        let scalar = without_vectors(&m);
+        let two = scalar.find("two").unwrap();
+        let attrs = [scalar.decls[two].attrs, scalar.bodies[two].as_ref().unwrap().attrs];
+        assert_eq!(attrs.map(|a| a.pure_), [stays_pure; 2], "{scalar}");
+        assert_eq!(both(&m, &[Val::i64(3)]), both(&scalar, &[Val::i64(3)]), "{scalar}");
     }
 }

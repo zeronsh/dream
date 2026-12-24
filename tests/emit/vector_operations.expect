@@ -59,3 +59,18 @@ lacks vpinsr
 lacks memcpy
 == release asm vector_operations.bits
 count 1 vpsrlq
+== release asm vector_operations.wide_products
+count 2 vpmuludq
+lacks vpmullq
+lacks vpand
+== release asm vector_operations.whole_products
+count 3 vpmuludq
+== release asm vector_operations.mixed_products
+count 1 vpmuludq
+lacks vpmullq
+lacks vpand
+== release asm vector_operations.turned_squares
+count 1 vgf2p8affineqb
+count 1 vpshufb
+lacks vpsrlq
+lacks vpsllq

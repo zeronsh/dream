@@ -227,7 +227,7 @@ impl Select<'_> {
             SMulHi | UMulHi if n == 64 => {
                 self.emit(a);
                 self.emit(b);
-                self.helper(if op == SMulHi { Helper::SMulHigh } else { Helper::UMulHigh });
+                self.high_product(op == SMulHi);
             }
             SMulHi | UMulHi if n == 32 => {
                 let (extend, shift) = if op == SMulHi { (i64_extend_i32_s, i64_shr_s) } else { (i64_extend_i32_u, i64_shr_u) };
@@ -252,6 +252,19 @@ impl Select<'_> {
             }
             FAdd | FSub | FMul | FDiv | FMin | FMax | FCopysign => self.float_bin(op, ty, a, b),
         }
+    }
+    fn one_more(&self, c: Value, a: Value, b: Value) -> Option<(Value, BinOp, bool)> {
+        if self.ty(c) != Type::B1 || bits(self.ty(a)) < 32 {
+            return None;
+        }
+        [(a, b, true), (b, a, false)].into_iter().find_map(|(more, from, when)| match self.inlined(more) {
+            Some(Inst::Bin(op @ (BinOp::Add | BinOp::Sub), x, k)) if x == from => match (self.f.as_iconst(k), op) {
+                (Some(1), _) => Some((from, op, when)),
+                (Some(-1), BinOp::Add) => Some((from, BinOp::Sub, when)),
+                _ => None,
+            },
+            _ => None,
+        })
     }
     fn amount(&mut self, b: Value, n: u32) {
         if let Some(c) = self.f.as_iconst(b) {
@@ -741,12 +754,31 @@ impl Select<'_> {
     pub fn value(&mut self, v: Value, op: &Inst) {
         let ty = self.ty(v);
         match *op {
+            Inst::Bin(BinOp::Mul, a, b) if self.ty(a) != ty => self.two(a, b, i32x4_dot_i16x8_s),
+            Inst::Fma(a, b, c) if self.ty(a) != ty => {
+                [a, b, c].into_iter().for_each(|x| self.emit(x));
+                self.put(i32x4_relaxed_dot_i8x16_i7x16_add_s);
+            }
             _ if self.is_vector_work(op, ty) => self.vector_value(op, ty),
             Inst::Bin(o, a, b) => self.bin(o, ty, a, b),
             Inst::Un(o, a) => self.un(o, ty, a),
             Inst::Cast(o, to, a) => self.cast(o, to, a),
             Inst::Cmp(cc, a, b) => self.cmp(cc, a, b),
             Inst::Fcmp(cc, a, b) => self.fcmp(cc, a, b),
+            Inst::Select(c, a, b) if let Some((from, op, when)) = self.one_more(c, a, b) => {
+                self.emit(from);
+                self.emit(c);
+                if !when {
+                    self.put(i32_eqz);
+                }
+                if is_wide(ty) {
+                    self.put(i64_extend_i32_u);
+                }
+                self.put(match op {
+                    BinOp::Add => either(ty, i32_add, i64_add),
+                    _ => either(ty, i32_sub, i64_sub),
+                });
+            }
             Inst::Select(c, a, b) => {
                 self.emit(a);
                 self.emit(b);
@@ -759,6 +791,14 @@ impl Select<'_> {
                     _ => self.emit_zero(c),
                 }
                 self.put(select);
+            }
+            Inst::Fma(a, b, c) if self.relaxed => {
+                let (splat, extract) = if ty == Type::F64 { (f64x2_splat, f64x2_extract_lane) } else { (f32x4_splat, f32x4_extract_lane) };
+                self.fused(a, b, c, ty == Type::F32, |s, v| {
+                    s.emit(v);
+                    s.put(splat);
+                });
+                self.op(Op::Lane(extract, 0));
             }
             Inst::Fma(a, b, c) => {
                 self.emit(a);
@@ -812,6 +852,28 @@ impl Select<'_> {
             _ => self.refuse(format!("no code for {op:?}")),
         }
     }
+    fn high_product(&mut self, signed: bool) {
+        if self.wide {
+            self.put(if signed { i64_mul_wide_s } else { i64_mul_wide_u });
+            let high = self.stash(Num::I64);
+            self.put(drop);
+            self.get(high);
+        } else {
+            self.helper(if signed { Helper::SMulHigh } else { Helper::UMulHigh });
+        }
+    }
+    pub fn fused(&mut self, a: Value, b: Value, c: Value, is_single: bool, each: impl Fn(&mut Self, Value)) {
+        let negated = [a, b].map(|v| if let Some(Inst::Un(UnOp::FNeg, x)) = self.inlined(v) { Some(x) } else { None });
+        each(self, negated[0].unwrap_or(a));
+        each(self, negated[1].unwrap_or(b));
+        each(self, c);
+        self.put(match (is_single, negated[0].is_some() != negated[1].is_some()) {
+            (true, false) => f32x4_relaxed_madd,
+            (true, true) => f32x4_relaxed_nmadd,
+            (false, false) => f64x2_relaxed_madd,
+            (false, true) => f64x2_relaxed_nmadd,
+        });
+    }
     pub fn several(&mut self, op: &Inst, results: Vec<Value>) {
         match *op {
             Inst::Call(callee, args) => {
@@ -822,6 +884,13 @@ impl Select<'_> {
                 let r = self.overflow(o, self.ty(a), a, b);
                 self.result(results[1]);
                 self.get(r);
+                self.result(results[0]);
+            }
+            Inst::MulWide(signed, a, b) if self.wide => {
+                self.emit(a);
+                self.emit(b);
+                self.put(if signed { i64_mul_wide_s } else { i64_mul_wide_u });
+                self.result(results[1]);
                 self.result(results[0]);
             }
             Inst::MulWide(signed, a, b) => {

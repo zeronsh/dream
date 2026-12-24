@@ -43,6 +43,26 @@ fn sha_rounds(cdgh: [u32; 4], abef: [u32; 4], wk: [u32; 4]) -> [u32; 4] {
     [f, e, b, a]
 }
 
+fn sha_512(op: ShaOp, a: [u64; 2], b: [u64; 2], c: [u64; 2]) -> [u64; 2] {
+    let chosen = |e: u64, f: u64, g: u64| (e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41)).wrapping_add(e & f ^ !e & g);
+    let most = |a: u64, b: u64, c: u64| (a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39)).wrapping_add(a & b ^ a & c ^ b & c);
+    match op {
+        ShaOp::Hash512 => {
+            let first = a[1].wrapping_add(chosen(c[1], b[0], b[1]));
+            [a[0].wrapping_add(chosen(first.wrapping_add(c[0]), c[1], b[0])), first]
+        }
+        ShaOp::HashSecond512 => {
+            let first = a[1].wrapping_add(most(c[0], c[1], b[0]));
+            [a[0].wrapping_add(most(first, c[0], c[1])), first]
+        }
+        _ => [0, 1].map(|k| a[k].wrapping_add(b[k].rotate_right(19) ^ b[k].rotate_right(61) ^ b[k] >> 6).wrapping_add(c[k])),
+    }
+}
+fn sha_512_first(a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
+    let s = |x: u64| x.rotate_right(1) ^ x.rotate_right(8) ^ x >> 7;
+    [a[0].wrapping_add(s(a[1])), a[1].wrapping_add(s(b[0]))]
+}
+
 const fn times(mut a: u8, mut b: u8) -> u8 {
     let mut r = 0;
     while b != 0 {
@@ -117,6 +137,7 @@ fn block(op: DigestOp, a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
         DigestOp::ExtractBits => [extract_bits(a[0], b[0]), 0],
         DigestOp::DepositBits => [deposit_bits(a[0], b[0]), 0],
         DigestOp::ShaMsg1 | DigestOp::ShaMsg2 => pair(sha_message(op == DigestOp::ShaMsg1, words(a), words(b))),
+        DigestOp::Sha512Msg1 => sha_512_first(a, b),
         _ => {
             let r = u128::from_le_bytes(aes_round(op, bytes(a), bytes(b)));
             [r as u64, (r >> 64) as u64]
@@ -137,16 +158,21 @@ pub fn digest(op: DigestOp, a: Val, b: Val) -> Val {
 }
 
 pub fn sha(op: ShaOp, a: Val, b: Val, c: Val) -> Val {
-    let mut out = Val::new(Type::I32.vec(4), 0);
+    let mut out = Val::new(op.words(), 0);
     if a.is_undef() || b.is_undef() || if op == ShaOp::Rounds { c.lane_undef(0) | c.lane_undef(1) != 0 } else { c.is_undef() } {
         return Val::uninit(out.ty);
+    }
+    if op.words() == Type::I64.vec(2) {
+        let [a, b, c] = [a, b, c].map(|v| [v.w[0], v.w[1]]);
+        out.w[..2].copy_from_slice(&sha_512(op, a, b, c));
+        return out;
     }
     let [a, b, c] = [a, b, c].map(|v| words([v.w[0], v.w[1]]));
     let r = match op {
         ShaOp::Rounds => sha_rounds(a, b, c),
         ShaOp::Hash => hashed(a, b, &c)[0],
         ShaOp::HashSecond => hashed(b, a, &c)[1],
-        ShaOp::Schedule => sha_message(false, std::array::from_fn(|k| a[k].wrapping_add(if k < 3 { b[k + 1] } else { c[0] })), c),
+        _ => sha_message(false, std::array::from_fn(|k| a[k].wrapping_add(if k < 3 { b[k + 1] } else { c[0] })), c),
     };
     out.w[..2].copy_from_slice(&pair(r));
     out

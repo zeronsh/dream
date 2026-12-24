@@ -1,4 +1,5 @@
 @trusted
+@small
 
 use std.appkit
 use std.c.Foreign

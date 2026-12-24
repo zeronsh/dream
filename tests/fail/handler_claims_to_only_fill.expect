@@ -1,13 +1,15 @@
-error[E0103]: `only_fills` is internal to std
+error[E0103]: `only_fills` works on raw memory
  --> tests/fail/handler_claims_to_only_fill.dream:4:8
   |
 4 |     fn only_fills(self) -> bool {
   |        ^^^^^^^^^^
+  = only a module that begins with the line `@trusted` may use it
 
-error[E0103]: `only_fills` is internal to std
+error[E0103]: `only_fills` works on raw memory
   --> tests/fail/handler_claims_to_only_fill.dream:25:11
    |
 25 |     if In.only_fills() { Out.println(In.read_all()?) }
    |           ^^^^^^^^^^
+   = only a module that begins with the line `@trusted` may use it
 
 2 errors; `dream explain E0103` tells more

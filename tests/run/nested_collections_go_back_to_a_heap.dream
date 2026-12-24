@@ -1,0 +1,73 @@
+use std.collections.Deque
+
+struct Both {
+    first: Map<String, Vec<u8>>
+    second: Deque<Map<u64, String>>
+}
+
+enum Some3 {
+    Nothing
+    One(Map<String, bool>)
+    Many([Map<String, bool>; 3])
+}
+
+fn named(n: usize) -> Map<String, bool>
+    needs Alloc
+{
+    var all: Map<String, bool> = Map.new()
+    for i in 0..n { all.insert("name {i}".to_string(), i % 2 == 0) }
+    all
+}
+
+fn both(n: usize) -> Both
+    needs Alloc
+{
+    var first: Map<String, Vec<u8>> = Map.new()
+    var second: Deque<Map<u64, String>> = Deque.new()
+    for i in 0..n {
+        first.insert("list {i}".to_string(), [i as u8, 7])
+        var one: Map<u64, String> = Map.new()
+        one.insert(i as u64, "text {i}".to_string())
+        second.push_back(move one)
+    }
+    Both { first: move first, second: move second }
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    let kept = "kept {1}".to_string()
+    var sum = 0usize
+    for turn in 0..4usize {
+        var maps: Vec<Map<String, bool>> = [named(turn), Map.new(), named(2)]
+        sum += maps[0].len + maps[2].len
+        maps.truncate(2)
+        maps.push(named(1))
+        maps.retain(|m| m.len != 1)
+        let other = move maps
+        sum += other.len
+        var list: Vec<Both> = [both(turn), both(1)]
+        sum += list[0].first.len + list[1].second.len
+        list[1] = both(3)
+        list.clear()
+        var queue: Deque<Vec<Map<String, bool>>> = Deque.new()
+        queue.push_back([named(2), named(turn)])
+        queue.push_front([])
+        sum += queue.len
+        queue.clear()
+        for x in move [
+            Some3.Nothing,
+            Some3.One(named(3)),
+            Some3.Many([named(1), named(0), named(2)])
+        ] {
+            sum += match x {
+                Nothing => 100
+                One(m) => m.len
+                Many(all) => all[2].len
+            }
+        }
+    }
+    let again: Vec<Map<String, bool>> = [named(5)]
+    Out.println("{sum} {kept} {again[0].len}")
+}

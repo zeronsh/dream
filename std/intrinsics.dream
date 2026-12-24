@@ -1,3 +1,6 @@
+use std.cpu.{
+    AES, AES_IN_VECTORS, CARRYLESS, CARRYLESS_PAIRS, CRC32C, SHA256, SHA512, on_cpu_with, on_newer_cpu
+}
 use std.memory.{agreed, aligned, alone, apart, inside, is_text, lasting, ready, within}
 
 @intrinsic("size_of")
@@ -70,7 +73,8 @@ pub fn ptr_cmp_bytes(a: ptr<u8>, b: ptr<u8>, count: usize) -> i32
 @raw
 pub fn addr_of<T>(place: T) -> ptr<T>
 
-@intrinsic("addr_of")
+@lang("c.changed")
+@intrinsic("addr_of_mut")
 @raw
 pub fn addr_of_mut<T>(mut place: T) -> ptr<T>
 
@@ -89,16 +93,19 @@ pub fn mut_slice_from_raw<T>(p: ptr<T>, len: usize) -> mut [T]
 @raw
 pub fn slice_ptr<T>(s: [T]) -> ptr<T>
 
+@raw
 @intrinsic("str_from_bytes")
 pub fn str_from_bytes(bytes: [u8]) -> str
     requires is_text(bytes)
 
+@raw
 @intrinsic("str_bytes")
 pub fn str_bytes(s: str) -> [u8]
 
 @intrinsic("clz")
 pub fn clz<T>(x: T) -> u32
 
+@raw
 @intrinsic("ctz")
 pub fn ctz<T>(x: T) -> u32
 
@@ -123,6 +130,7 @@ pub fn extract_bits<T>(x: T, mask: T) -> T
 @intrinsic("deposit_bits")
 pub fn deposit_bits<T>(x: T, mask: T) -> T
 
+@raw
 @intrinsic("mul_wide")
 pub fn mul_wide<T>(a: T, b: T) -> (T, T)
 
@@ -177,6 +185,7 @@ pub fn float_bits<F, U>(x: F) -> U
 @intrinsic("float_from_bits")
 pub fn float_from_bits<U, F>(bits: U) -> F
 
+@raw
 @intrinsic("simd_splat")
 pub fn simd_splat<T, const N: usize>(x: T) -> Simd<T, N>
 
@@ -202,9 +211,11 @@ pub fn simd_mul<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 @intrinsic("simd_div")
 pub fn simd_div<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 
+@raw
 @intrinsic("simd_and")
 pub fn simd_and<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 
+@raw
 @intrinsic("simd_or")
 pub fn simd_or<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 
@@ -217,9 +228,11 @@ pub fn simd_andnot<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N
 @intrinsic("simd_shl")
 pub fn simd_shl<T, const N: usize>(a: Simd<T, N>, count: u32) -> Simd<T, N>
 
+@raw
 @intrinsic("simd_shr")
 pub fn simd_shr<T, const N: usize>(a: Simd<T, N>, count: u32) -> Simd<T, N>
 
+@raw
 @intrinsic("simd_eq")
 pub fn simd_eq<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 
@@ -238,12 +251,14 @@ pub fn simd_max<T, const N: usize>(a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 @intrinsic("simd_select")
 pub fn simd_select<T, const N: usize>(mask: Simd<T, N>, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>
 
+@raw
 @intrinsic("simd_mask")
 pub fn simd_mask<T, const N: usize>(a: Simd<T, N>) -> u32
 
 @intrinsic("simd_mask_wide")
 pub fn simd_mask_wide<T, const N: usize>(a: Simd<T, N>) -> u64
 
+@raw
 @intrinsic("simd_shuffle_bytes")
 pub fn simd_shuffle_bytes<const N: usize>(table: Simd<u8, N>, index: Simd<u8, N>) -> Simd<u8, N>
 
@@ -318,66 +333,105 @@ pub fn cpu_features() -> u64
 
 @intrinsic("carryless_low")
 pub fn carryless_low(a: Simd<u64, 2>, b: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(CARRYLESS)
 
 @intrinsic("carryless_high")
 pub fn carryless_high(a: Simd<u64, 2>, b: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(CARRYLESS)
 
 @intrinsic("carryless_low")
 pub fn carryless_low_pairs(a: Simd<u64, 4>, b: Simd<u64, 4>) -> Simd<u64, 4>
+    requires on_cpu_with(CARRYLESS_PAIRS)
 
 @intrinsic("carryless_high")
 pub fn carryless_high_pairs(a: Simd<u64, 4>, b: Simd<u64, 4>) -> Simd<u64, 4>
+    requires on_cpu_with(CARRYLESS_PAIRS)
 
 @intrinsic("carryless_low")
 pub fn carryless_low_wide(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+    requires on_cpu_with(AES_IN_VECTORS)
 
 @intrinsic("carryless_high")
 pub fn carryless_high_wide(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+    requires on_cpu_with(AES_IN_VECTORS)
 
+@raw
 @intrinsic("multiply_low_52")
 pub fn multiply_low_52(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+    requires on_newer_cpu()
 
+@raw
 @intrinsic("multiply_high_52")
 pub fn multiply_high_52(a: Simd<u64, 8>, b: Simd<u64, 8>) -> Simd<u64, 8>
+    requires on_newer_cpu()
 
 @intrinsic("crc32c_word")
 pub fn crc32c_word(crc: u64, word: u64) -> u64
+    requires on_cpu_with(CRC32C)
 
 @intrinsic("sha_message_first")
 pub fn sha_message_first(a: Simd<u32, 4>, b: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
 
 @intrinsic("sha_message_second")
 pub fn sha_message_second(a: Simd<u32, 4>, b: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
 
 @intrinsic("sha_rounds")
 pub fn sha_rounds(cdgh: Simd<u32, 4>, abef: Simd<u32, 4>, words: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
 
 @intrinsic("sha_hash")
 pub fn sha_hash(abcd: Simd<u32, 4>, efgh: Simd<u32, 4>, words: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
 
 @intrinsic("sha_hash_second")
 pub fn sha_hash_second(efgh: Simd<u32, 4>, abcd: Simd<u32, 4>, words: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
 
 @intrinsic("sha_schedule")
 pub fn sha_schedule(a: Simd<u32, 4>, c: Simd<u32, 4>, d: Simd<u32, 4>) -> Simd<u32, 4>
+    requires on_cpu_with(SHA256)
+
+@intrinsic("sha_512_hash")
+pub fn sha_512_hash(gh: Simd<u64, 2>, fg: Simd<u64, 2>, de: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(SHA512)
+
+@intrinsic("sha_512_hash_second")
+pub fn sha_512_hash_second(sum: Simd<u64, 2>, cd: Simd<u64, 2>, ab: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(SHA512)
+
+@intrinsic("sha_512_message_first")
+pub fn sha_512_message_first(a: Simd<u64, 2>, b: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(SHA512)
+
+@intrinsic("sha_512_schedule")
+pub fn sha_512_schedule(a: Simd<u64, 2>, last: Simd<u64, 2>, c: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(SHA512)
 
 @intrinsic("aes_round")
 pub fn aes_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
+    requires on_cpu_with(AES)
 
 @intrinsic("aes_last_round")
 pub fn aes_last_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
+    requires on_cpu_with(AES)
 
 @intrinsic("aes_round")
 pub fn aes_round_wide(state: Simd<u8, 64>, key: Simd<u8, 64>) -> Simd<u8, 64>
+    requires on_cpu_with(AES_IN_VECTORS)
 
 @intrinsic("aes_last_round")
 pub fn aes_last_round_wide(state: Simd<u8, 64>, key: Simd<u8, 64>) -> Simd<u8, 64>
+    requires on_cpu_with(AES_IN_VECTORS)
 
 @intrinsic("aes_undo_round")
 pub fn aes_undo_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
+    requires on_cpu_with(AES)
 
 @intrinsic("aes_undo_last_round")
 pub fn aes_undo_last_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>
+    requires on_cpu_with(AES)
 
 @intrinsic("atomic_load")
 @raw
@@ -464,6 +518,7 @@ pub fn volatile_load<T>(p: ptr<T>) -> T
 pub fn volatile_store<T>(p: ptr<T>, x: T)
     requires inside(p, 1)
 
+@raw
 @intrinsic("fence")
 pub fn fence()
 
@@ -567,8 +622,20 @@ pub fn crosses_cores<T>(value: T)
 @intrinsic("waits_elsewhere")
 pub fn waits_elsewhere<T>(value: T) -> bool
 
+@intrinsic("on_android")
+pub fn on_android() -> bool
+
+@intrinsic("on_freebsd")
+pub fn on_freebsd() -> bool
+
+@intrinsic("on_bsd")
+pub fn on_bsd() -> bool
+
 @intrinsic("on_arm")
 pub fn on_arm() -> bool
+
+@intrinsic("on_riscv")
+pub fn on_riscv() -> bool
 
 @intrinsic("on_wasm")
 pub fn on_wasm() -> bool
@@ -584,6 +651,9 @@ pub fn card_call<A, R>(name: str, args: A) -> R
 
 @intrinsic("card_made")
 pub fn card_made<F>(function: F, stage: str, group: i32, what: str) -> [u8]
+
+@intrinsic("for_size")
+pub fn for_size() -> bool
 
 @intrinsic("memory_grow")
 pub fn memory_grow(pages: usize) -> usize
@@ -634,6 +704,9 @@ pub fn switch_task(save: ptr<usize>, to: usize, arg: usize, block: ptr<usize>) -
 @raw
 pub fn fn_addr<F>(f: F) -> usize
 
+@intrinsic("main_addr")
+pub fn main_addr() -> usize
+
 @intrinsic("call_addr")
 pub fn call_addr(address: usize, arg: usize) -> usize
     requires agreed()
@@ -672,6 +745,7 @@ pub fn pause()
 @intrinsic("cycle_count")
 pub fn cycle_count() -> u64
 
+@raw
 @intrinsic("black_box")
 pub fn black_box<T>(x: T) -> T
 
@@ -692,6 +766,15 @@ pub fn orders_numbers<F>(order: F) -> bool
 
 @intrinsic("orders_by_number")
 pub fn orders_by_number<F>(order: F) -> bool
+
+@intrinsic("orders_by_text")
+pub fn orders_by_text<F>(order: F) -> bool
+
+@intrinsic("order_text")
+pub fn order_text<T, F>(x: T, order: F) -> str
+
+@intrinsic("orders_floats")
+pub fn orders_floats<F>(order: F) -> bool
 
 @intrinsic("order_number")
 pub fn order_number<T, F>(x: T, order: F) -> u64

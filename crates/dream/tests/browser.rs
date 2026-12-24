@@ -38,11 +38,6 @@ fn moving_shapes_follow_the_mouse() {
 }
 
 #[test]
-fn tasks_a_table_and_a_form_follow_what_is_typed() {
-    looks_as_before("views", "views/main.dream");
-}
-
-#[test]
 fn the_gpu_moves_and_draws_many_stars() {
     looks_as_before("stars", "stars.dream");
 }
@@ -90,6 +85,19 @@ fn a_page_shows_why_its_program_ended() {
     node("problem.mjs", &[Path::new(&site.address)]);
     drop(site);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_debugger_stops_at_lines_and_names_functions() {
+    let Some(_held) = chrome() else { return };
+    for (how, callers) in [(&["--debug"][..], &["steps.all:11", "steps.main:20", "start:16"][..]), (&["-O", "-g"], &["start:11"])] {
+        let dir = scratch("steps");
+        build(&repository().join("tests/web/steps.dream"), &dir.join("steps.wasm"), how);
+        std::fs::write(dir.join("index.html"), PAGE.replace("NAME", "steps")).unwrap();
+        let args: Vec<&Path> = std::iter::once(dir.as_path()).chain(callers.iter().map(Path::new)).collect();
+        node("debugger.mjs", &args);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[test]

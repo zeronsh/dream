@@ -84,7 +84,7 @@ pub fn stmt(s: &mut Stmt, v: &mut dyn Visit) {
             borrowed.iter_mut().for_each(|e| expr(e, v));
         }
         Stmt::Print(ps) => pieces(ps, v),
-        Stmt::Return(None) | Stmt::Break(_) | Stmt::Continue(_) | Stmt::ProvideArena(_) | Stmt::Pause => {}
+        Stmt::Return(None) | Stmt::Break(_) | Stmt::Continue(_) | Stmt::ProvideMemory(_) | Stmt::Pause => {}
     }
 }
 

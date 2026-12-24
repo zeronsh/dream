@@ -1,17 +1,27 @@
 const NAMES: [str; 4] = ["plain name", "with \"quotes\" in it", "back\\slash", "x"]
 
+const PAIRS: [u16; 100] = pairs()
+
+fn pairs() -> [u16; 100] {
+    var all = [0u16; 100]
+    for i in 0..100usize { all[i] = (0x3030 + i / 10 + i % 10 * 256) as u16 }
+    all
+}
+
 fn number(mut t: Vec<u8>, value: u32)
     needs Alloc
 {
     var tmp = [0u8; 10]
     var at = 10usize
     var v = value
-    loop {
-        at -= 1
-        tmp[at] = b'0' + (v % 10) as u8
-        v /= 10
-        if v == 0 { break }
+    while v >= 100 {
+        at -= 2
+        tmp.write<u16>(at, PAIRS[(v % 100) as usize])
+        v /= 100
     }
+    at -= 2
+    tmp.write<u16>(at, PAIRS[v as usize])
+    if v < 10 { at += 1 }
     t.extend(tmp[at..])
 }
 

@@ -1,8 +1,9 @@
-error[E0103]: `black_box` is internal to std
+error[E0103]: `black_box` works on raw memory
  --> tests/fail/std_intrinsics.dream:3:21
   |
 3 | use std.intrinsics.{black_box, call_addr, size_of, unreachable}
   |                     ^^^^^^^^^
+  = only a module that begins with the line `@trusted` may use it
 
 error[E0103]: `call_addr` is internal to std
  --> tests/fail/std_intrinsics.dream:3:32

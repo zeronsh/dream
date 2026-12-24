@@ -1,5 +1,5 @@
 use std.lock.Lock
-use std.mail.{Letter, Mailbox}
+use actor.mail.{Letter, Mailbox}
 use std.task.{Cancelled, Channel, SendError, TaskIo}
 use std.thread.threads
 use std.time.Instant

@@ -12,6 +12,7 @@ use dream_ir::*;
 
 const MOST_ARMS: usize = 8;
 const MOST_KEYS: usize = 16;
+const MOST_STEPS: usize = 32;
 const MOST_FIELDS: i64 = 4;
 const WORDS: [Type; 2] = [Type::I32, Type::I64];
 
@@ -61,6 +62,9 @@ fn candidates(f: &Function, n: &Nest, m: &Module) -> Vec<Work> {
         let blocks = &n.loops.loops[l].blocks;
         let switches: Vec<Block> = blocks.iter().copied().filter(|b| matches!(f.blocks[*b].term, Term::Switch { .. })).collect();
         let narrow = blocks.iter().flat_map(|b| &f.blocks[*b].insts).any(|i| matches!(f.insts[*i].op, Inst::Load(Type::I8 | Type::I16, ..)));
+        if switches.iter().any(|b| matches!(f.blocks[*b].term, Term::Switch { val, .. } if waits_for_the_last_turn(&mut s, l, shape.header, val))) {
+            continue;
+        }
         let mut fields = vec![];
         if narrow {
             let alias = alias.get_or_insert_with(|| Alias::new(f, n, m));
@@ -73,6 +77,29 @@ fn candidates(f: &Function, n: &Nest, m: &Module) -> Vec<Work> {
         }
     }
     out
+}
+
+fn waits_for_the_last_turn(s: &mut Scev, l: LoopId, header: Block, asked: Value) -> bool {
+    let (f, n) = (s.f, s.n);
+    let (mut seen, mut left) = (vec![asked], vec![asked]);
+    while let Some(v) = left.pop() {
+        match f.values[v].def {
+            Def::Param(b, _) if b == header => {
+                s.focus(l);
+                if s.poly(v).split_iter(l).is_none_or(|(rest, step)| !n.invariant(l, &rest) || !n.invariant(l, &step)) {
+                    return true;
+                }
+            }
+            Def::Inst(i, _) if n.defined_in(l, v) && seen.len() < MOST_STEPS => f.operands(&f.insts[i].op, |v| {
+                if !seen.contains(&v) {
+                    seen.push(v);
+                    left.push(v);
+                }
+            }),
+            _ => {}
+        }
+    }
+    false
 }
 
 fn fields_of_words(s: &mut Scev, alias: &Alias, l: LoopId) -> Vec<Field> {

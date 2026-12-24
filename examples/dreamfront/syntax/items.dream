@@ -2,7 +2,9 @@ use arena.List
 use syntax.assembly
 use diag.{Diag, Report}
 use source.{Source, Span}
-use symbol.{ANY, ASM, DERIVE, EMPTY, FOREIGN, LAW, LINEAR, Names, SELF_VALUE, Symbol, TEST, TRUSTED}
+use symbol.{
+    ANY, ASM, DERIVE, EMPTY, FOREIGN, LAW, LINEAR, Names, SELF_VALUE, SMALL, Symbol, TEST, TRUSTED
+}
 use syntax.exprs
 use syntax.foreign
 use syntax.patterns
@@ -15,10 +17,10 @@ use syntax.lexer.{Lexed, lex}
 use syntax.parser.{Context, Parser, Syntax}
 use syntax.token.{Kind, Token, TokenRange}
 
-pub const ATTRIBUTES: [str; 24] = [
+pub const ATTRIBUTES: [str; 25] = [
     "case", "inline", "cold", "noinline", "parallel", "overlapping", "keeps", "checked", "ordered",
     "align", "lends", "packed", "symbol", "folded", "optional", "sampled", "bits", "at_load",
-    "at_unload", "thread", "weak", "section", "newer_cpu", "without_vectors"
+    "at_unload", "thread", "weak", "section", "newer_cpu", "without_vectors", "only_with"
 ]
 
 pub const STD_ATTRIBUTES: [str; 11] = [
@@ -32,7 +34,11 @@ fn is_of_the_language(name: Symbol) -> bool
     needs Names
 {
     let text = Names.text(name)
-    name == DERIVE || name == TRUSTED || ATTRIBUTES.contains(text) || STD_ATTRIBUTES.contains(text)
+    name == DERIVE ||
+        name == TRUSTED ||
+        name == SMALL ||
+        ATTRIBUTES.contains(text) ||
+        STD_ATTRIBUTES.contains(text)
 }
 
 pub fn parse_file(file: Source) -> Ast
@@ -64,10 +70,12 @@ fn parse(tokens: [Token], damaged: Span) -> Ast
 {
     var p = Parser.new(tokens, damaged)
     var root: Vec<ItemId> = []
-    if p.at(At) && p.next_kind() == Ident && p.nth(1).name() == TRUSTED {
-        p.ast.is_trusted = true
-        p.bump()
-        p.bump()
+    for mark in [TRUSTED, SMALL] {
+        if p.at(At) && p.next_kind() == Ident && p.nth(1).name() == mark {
+            if mark == TRUSTED { p.ast.is_trusted = true } else { p.ast.is_small = true }
+            p.bump()
+            p.bump()
+        }
     }
     loop {
         p.items(mut root)

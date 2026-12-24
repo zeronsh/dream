@@ -17,7 +17,7 @@ fn every_pass_keeps_the_meaning_of_hard_programs() {
                 failures.push(format!("{name}, {}: {e}", pass.name));
             }
         }
-        for cpu in [Arch::X64, Arch::A64].into_iter().flat_map(Cpu::all) {
+        for cpu in [Arch::X64, Arch::A64, Arch::Rv64].into_iter().flat_map(Cpu::all) {
             if let Err(e) = check_transform(&c, &|m| drop(optimize(m, &Opts { verify: true, cpu, ..Opts::default() }))) {
                 failures.push(format!("{name}, the whole pipeline for {}: {e}", cpu.name));
             }

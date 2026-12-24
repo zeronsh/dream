@@ -1,0 +1,45 @@
+@trusted
+
+use std.intrinsics.slice_ptr
+use std.memory.{inside, ready}
+
+fn must(b: bool)
+    requires b
+{}
+
+fn unchanged(p: ptr<u32>)
+    requires inside(p, 1) && ready(p, 1)
+    ensures p.load() == old(p.load())
+{
+    p.store(4)
+}
+
+fn unchanged_by_a_callback(p: ptr<u32>, f: fn(ptr<u32>))
+    requires inside(p, 1) && ready(p, 1)
+    ensures p.load() == old(p.load())
+{
+    f(p)
+}
+
+fn known_before_a_write(p: ptr<u32>)
+    requires inside(p, 1) && ready(p, 1)
+{
+    assert p.load() == 1
+    p.store(2)
+    let x = p.load()
+    assert x == p.load()
+    must(x == 1)
+}
+
+fn first(xs: [i64]) -> i64 { if xs.len > 0 { xs[0] } else { 0 } }
+
+fn known_by_a_function(mut xs: [i64]) {
+    if xs.len == 0 { return }
+    assert first(xs) == 1
+    slice_ptr(xs).store(2)
+    let x = xs[0]
+    assert x == first(xs)
+    must(x == 1)
+}
+
+fn main() {}

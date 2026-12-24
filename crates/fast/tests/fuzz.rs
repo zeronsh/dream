@@ -1,12 +1,11 @@
-#![cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
+#![cfg(any(all(target_arch = "x86_64", target_os = "freebsd"), all(any(target_arch = "x86_64", target_arch = "riscv64"), target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
 
 mod common;
 use common::BACKENDS;
 use dream_interp::diff::{Campaign, check_natives, check_natives_after};
 use dream_interp::fuzz::Case;
 use dream_ir::Module;
-use dream_obj::Target;
-use dream_opt::{Opts, optimize};
+use dream_opt::optimize;
 
 fn setting(name: &str, default: u64) -> u64 {
     std::env::var(name).map_or(default, |s| s.parse().unwrap())
@@ -25,7 +24,7 @@ fn plain(c: &Case) -> Result<(), String> {
     check_natives(c, BACKENDS)
 }
 fn for_the_host(m: &mut Module) {
-    optimize(m, &Opts { cpu: Target::host().baseline(), ..Opts::default() });
+    optimize(m, &common::options());
 }
 fn optimized(c: &Case) -> Result<(), String> {
     check_natives_after(c, &for_the_host, BACKENDS)
@@ -112,6 +111,91 @@ mod proofs {
     #[test]
     fn proven_native_programs() {
         proven(Campaign::native(first(), count(60)), false, 25);
+    }
+
+    #[test]
+    fn a_volatile_store_that_never_runs_is_no_other_store() {
+        let text = "func @f(v0: ptr nonnull deref 64 align 8, v1: b1) -> i64 {
+b0:
+  v2 = iconst.i8 -1
+  store v2, v0 + 40 align 1
+  v3 = iconst.b1 1
+  br v3, b1, b2
+b1:
+  v4 = iconst.i64 7
+  ret v4
+b2:
+  store v1, v0 + 15 align 1 volatile
+  v5 = iconst.i64 9
+  ret v5
+}
+";
+        let m = dream_ir::parse::parse_module(text).unwrap();
+        validate(&m, &Report::default()).unwrap();
+    }
+
+    #[test]
+    fn what_a_pointer_leads_to_does_not_move_arguments_of_c() {
+        for (conv, one, last) in [("win64", "ptr align 16", 48), ("sysv", "ptr align 16", 32), ("sysv", "i64 onstack align 16", 40)] {
+            let text = format!(
+                "func @f(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64, v8: i64, v9: {one}, v10: i64) {conv} -> i64 {{
+b0:
+  v11 = bitcast.i64 v9
+  v12 = sub v11, v10
+  ret v12
+}}
+"
+            );
+            let text = if one.starts_with("ptr") { text.replace("bitcast.i64", "ptrtoint.i64") } else { text.replace("bitcast.i64 v9", "add v9, v0") };
+            let m = dream_ir::parse::parse_module(&text).unwrap();
+            let places = dream_x64::abi::args(m.decls.raw[0].sig.conv, &m.decls.raw[0].sig.params).places;
+            let shadow = if conv == "win64" { 32 } else { 0 };
+            assert_eq!(places[10], dream_x64::abi::Place::Stack(last + shadow), "{text}");
+            validate(&m, &Report::default()).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_function_without_vectors_is_expanded_alike_for_code_and_proof() {
+        let text = "func @main(v0: ptr nonnull deref 1024 align 32) -> i64 noinline export scalar {
+  slot s0 40 align 8
+  slot s1 8 align 8
+  slot s2 16 align 8
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 64
+  v3 = umin v1, v2
+  v4 = addr v0 + 128
+  memcopy v4, v0, v3 align 1
+  v5 = load.i64 v0 + 0 align 8
+  v6 = slotaddr s2+0
+  store v5, v6 + 8 align 8
+  v7 = call @seen(v6)
+  v8 = slotaddr s1+0
+  store v7, v8 + 0 align 8
+  v9 = call @seen(v8)
+  v10 = slotaddr s0+0
+  store v9, v10 + 32 align 8
+  v11 = call @seen(v10)
+  v12 = load.i64 v6 + 8 align 8
+  v13 = load.i64 v8 + 0 align 8
+  v14 = load.i64 v10 + 32 align 8
+  v15 = add v12, v13
+  v16 = xor v15, v14
+  ret v16
+}
+func @seen(v0: ptr) -> i64 noinline {
+b0:
+  v1 = ptrtoint.i64 v0
+  v2 = iconst.i64 7
+  v3 = and v1, v2
+  ret v3
+}
+";
+        let m = dream_ir::parse::parse_module(text).unwrap();
+        let report = Report::default();
+        validate(&m, &report).unwrap();
+        assert_eq!(report.counts(BACKEND).failed, 0);
     }
 
     #[test]

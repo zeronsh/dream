@@ -181,7 +181,7 @@ fn position(ix: &Index, wanted: &str) -> Option<Result<Vec<(Thing, Span)>, Strin
     let (file, line, column) = split_position(wanted)?;
     let full = dream_base::system::whole(Path::new(&file)).ok();
     let short = file.trim_start_matches("./");
-    let known = (0..ix.asts.len()).map(|i| ix.asts[i].file.0).find(|f| {
+    let known = (0..ix.asts.len()).map(|i| ix.asts[i].file()).find(|f| {
         let path = &ix.sources.file(*f).path;
         path.ends_with(short) || full.is_some() && dream_base::system::whole(&path).ok() == full
     });

@@ -1,5 +1,5 @@
 use crate::behaviour::{Behaviour, End};
-use crate::system;
+use crate::{pipeline, system};
 use dream_interp::{Host, HostMem, Limits, Machine, Outcome, Res, Stop, Val};
 use dream_ir::Module;
 use std::cell::RefCell;
@@ -26,7 +26,7 @@ impl Host for System {
     fn syscall(&mut self, mem: &mut dyn HostMem, args: &[i64]) -> Res<i64> {
         let arg = |i: usize| args.get(i).copied().unwrap_or(0) as u64;
         let mut streams = self.0.borrow_mut();
-        Ok(match args[0] {
+        Ok(match system::on_x64(args[0], pipeline::target().arch) {
             system::WRITE => {
                 let bytes = mem.read(arg(2), arg(3))?;
                 match arg(1) {
@@ -77,7 +77,7 @@ impl Host for System {
                 streams.left = Some(arg(1) as u8);
                 return Err(Stop::Unsupported("the program left".into()));
             }
-            n => return Err(Stop::Unsupported(format!("system call {n}"))),
+            _ => return Err(Stop::Unsupported(format!("system call {}", args[0]))),
         })
     }
 }

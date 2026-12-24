@@ -1,5 +1,6 @@
 use crate::color::Coloring;
 use crate::live::Live;
+use crate::machine::Bits;
 use crate::mir::*;
 use crate::spill::{MEM, Plan, StoreAt};
 use std::cmp::Reverse;
@@ -19,7 +20,7 @@ impl Loc {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Step {
     pub swap: bool,
     pub dst: Loc,
@@ -36,7 +37,7 @@ struct EdgeMoves {
     wanted: Vec<Step>,
 }
 impl EdgeMoves {
-    fn needs(&self, moved: &[Step]) -> u64 {
+    fn needs(&self, moved: &[Step]) -> Bits {
         let place = |s: &Step| if moved.iter().any(|m| m.dst == s.dst) { s.dst } else { s.src };
         let places = self.wanted.iter().map(place).chain(self.steps.iter().map(|s| s.src));
         places.fold(0, |m, l| if let Loc::Reg(r) = l { m | 1 << r.0 } else { m })
@@ -55,6 +56,25 @@ impl Allocation {
     pub fn edge(&self, succ: u32) -> &[Step] {
         let (a, b) = self.edges[succ as usize];
         &self.steps[a as usize..b as usize]
+    }
+    fn rounds<'a, M: Machine>(&'a self, f: &'a MFunc<M>) -> impl Iterator<Item = (&'a MBlockData, f32, &'a [Step])> {
+        let mut at = 0;
+        let inside = f.blocks.iter().flat_map(move |d| {
+            let from = at;
+            at += self.before[from..].partition_point(|b| b.0 < d.insts.end);
+            self.before[from..at].iter().map(move |b| (d, d.freq, &self.steps[b.1 as usize..b.2 as usize]))
+        });
+        let between = f.blocks.iter().flat_map(move |d| f.succs[d.succs].iter().zip(d.succs.range()).map(move |(s, k)| (if f.blocks[s.block].depth < d.depth { &f.blocks[s.block] } else { d }, d.freq * s.prob, self.edge(k as u32))));
+        inside.chain(between)
+    }
+    pub fn keeps_vectors<M: Machine>(&self, f: &MFunc<M>) -> bool {
+        self.rounds(f).all(|(d, _, steps)| d.depth == 0 || steps.iter().all(|s| s.class != Class::Mask || s.dst.is_reg() && s.src.is_reg()))
+    }
+    pub fn work<M: Machine>(&self, f: &MFunc<M>) -> f32 {
+        let own = |d: &MBlockData| f.insts[d.insts.start as usize..d.insts.end as usize].iter().map(M::work_of).sum::<u32>();
+        let moved = |s: &Step| if s.class == Class::Mask && !(s.dst.is_reg() && s.src.is_reg()) { 1 + s.bytes as u32 / 16 } else { 1 };
+        let blocks: f32 = f.blocks.iter().map(|d| d.freq * own(d) as f32).sum();
+        blocks + self.rounds(f).map(|(_, freq, steps)| freq * steps.iter().map(moved).sum::<u32>() as f32).sum::<f32>()
     }
 }
 
@@ -362,7 +382,7 @@ impl<M: Machine> Resolver<'_, M> {
         EdgeMoves { succ: k, steps: self.out.steps.split_off(from), wanted: group }
     }
 
-    fn restored(&self, r: Loc, steps: &[Step], other: &EdgeMoves, needed: u64) -> Option<Step> {
+    fn restored(&self, r: Loc, steps: &[Step], other: &EdgeMoves, needed: Bits) -> Option<Step> {
         let bytes = other.wanted.iter().chain(&other.steps).filter(|s| s.src == r || s.dst == r).map(|s| s.bytes).max()?;
         let lost = steps.iter().position(|s| s.dst == r)?;
         let kept = steps[..lost].iter().find(|s| s.src == r && s.bytes >= bytes)?;
@@ -378,7 +398,7 @@ impl<M: Machine> Resolver<'_, M> {
         if f.insts[branch as usize].op != M::Op::JCC {
             return;
         }
-        let read = f.insts[branch as usize].range().fold(0u64, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
+        let read = f.insts[branch as usize].range().fold(0 as Bits, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
         let reads = |l: Loc| matches!(l, Loc::Reg(r) if read >> r.0 & 1 != 0);
         let mut moved = vec![];
         while let (Some(a), Some(b)) = (edges[0].steps.first(), edges[1].steps.first()) {
@@ -392,7 +412,7 @@ impl<M: Machine> Resolver<'_, M> {
         if !moved.iter().any(|s: &Step| s.swap) {
             let likely = if f.succs.raw[edges[0].succ].prob >= f.succs.raw[edges[1].succ].prob { 0 } else { 1 };
             let needed_elsewhere = edges[1 - likely].needs(&moved);
-            let taken = |l: Loc, by: u64| matches!(l, Loc::Reg(r) if by >> r.0 & 1 != 0);
+            let taken = |l: Loc, by: Bits| matches!(l, Loc::Reg(r) if by >> r.0 & 1 != 0);
             let steps = &edges[likely].steps;
             let calm = |x: MBlock| self.c.quiet.as_ref().is_some_and(|q| q[x.0 as usize]);
             let saved = |l: Loc| matches!(l, Loc::Reg(r) if self.f.kept().has(r));
@@ -412,7 +432,7 @@ impl<M: Machine> Resolver<'_, M> {
         let first = d.insts.start;
         if branch > first && self.out.before.binary_search_by_key(&branch, |b| b.0).is_err() {
             let test = &f.insts[branch as usize - 1];
-            let touched = test.range().fold(0u64, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
+            let touched = test.range().fold(0 as Bits, |m, j| if let Loc::Reg(r) = self.out.loc[j] { m | 1 << r.0 } else { m });
             let clash = moved.iter().any(|s| matches!(s.dst, Loc::Reg(r) if touched >> r.0 & 1 != 0) || s.swap);
             if test.ndefs == 0 && M::only_compares(test) && !clash {
                 at = branch - 1;
@@ -421,7 +441,7 @@ impl<M: Machine> Resolver<'_, M> {
         out.push((at, moved));
     }
 
-    fn sequence(&mut self, mut m: Vec<Step>, busy: u64) {
+    fn sequence(&mut self, mut m: Vec<Step>, busy: Bits) {
         let touched = m.iter().flat_map(|s| [s.dst, s.src]).fold(0, |s, l| if let Loc::Reg(r) = l { s | 1 << r.0 } else { s });
         let unused = self.p.avail.0 & !busy & !touched;
         m.retain(|s| s.dst != s.src);

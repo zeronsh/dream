@@ -165,12 +165,14 @@ fn recognize(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Form> {
         return None;
     }
     let mut store = None;
+    let mut fetches = false;
     for &b in &s.n.loops.loops[l].blocks {
         for &i in &f.blocks[b].insts {
             match f.insts[i].op {
                 Inst::Store(..) if store.is_none() && s.n.cfg.dominates(b, shape.latch) => store = Some(i),
                 Inst::Load(_, _, _, m) if !m.has(Mem::VOLATILE) => {}
-                Inst::Assume(_) | Inst::Valid(..) | Inst::Prefetch(_) => {}
+                Inst::Assume(_) | Inst::Valid(..) => {}
+                Inst::Prefetch(_) => fetches = true,
                 op if op.has_effect() => return None,
                 _ => {}
             }
@@ -178,6 +180,9 @@ fn recognize(s: &mut Scev, alias: &Alias, l: LoopId) -> Option<Form> {
         if !matches!(f.blocks[b].term, Term::Jump(_) | Term::Br { .. } | Term::Switch { .. }) {
             return None;
         }
+    }
+    if fetches && store.is_none() {
+        return None;
     }
     let count = match s.exit_trip(l, at) {
         Some(t) => Count::Trip(t),

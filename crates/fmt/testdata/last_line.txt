@@ -1,0 +1,5 @@
+fn one() {}
+fn main() { greet_everybody(Name { first: 1, second: 22 }) }
+----
+fn one() {}
+fn main() { greet_everybody(Name { first: 1, second: 22 }) }

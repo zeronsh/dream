@@ -1,0 +1,12 @@
+@derive(Eq)
+struct Box { x: i16, y: i16, w: i16, h: i16 }
+@derive(Eq)
+struct Part { at: Box, color: u32, a: u8, b: u8, c: u8, d: u8 }
+@noinline
+fn are_same(xs: [Part], ys: [Part], i: usize) -> bool { xs[i] == ys[i] }
+fn main(args: [view str]) needs Out {
+    let a = [Part { at: Box { x: 1, y: 2, w: 3, h: args.len as i16 }, color: 9, a: 1, b: 2, c: 3, d: 4 }; 3]
+    var b = a
+    b[2].d = 0
+    Out.println("{are_same(a, b, args.len)} {are_same(b, a, 2)}")
+}

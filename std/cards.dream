@@ -1,3 +1,5 @@
+@small
+
 use std.pane.{hint_of, way_out_of}
 use std.screen.{Area, Choice, Event, Held, Key, Place, Press, Size}
 use std.shelf.{Placed, Shelf, Stain, over}

@@ -34,7 +34,7 @@ pub fn dump<M: Machine>(f: &MFunc<M>, a: Option<&Allocation>) -> String {
             let ins = &f.insts[i as usize];
             write!(o, "  {i:4} {:?}.{}", ins.op, ins.size).unwrap();
             if ins.vop != M::Vop::default() {
-                write!(o, " {:?}", ins.vop).unwrap();
+                write!(o, " {}", M::shown(ins.vop)).unwrap();
             }
             if ins.sub != 0 {
                 write!(o, " sub={}", ins.sub).unwrap();

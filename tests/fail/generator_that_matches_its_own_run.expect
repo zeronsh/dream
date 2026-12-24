@@ -1,0 +1,7 @@
+error[E0901]: this generator runs itself to a depth that is only known when the program runs, so its state has no fixed size; add `needs Alloc`, which gives each run its own memory, or keep the positions still to visit in an array and loop over that
+ --> tests/fail/generator_that_matches_its_own_run.dream:1:4
+  |
+1 | fn count_to(n: u32) -> Iter<u32> {
+  |    ^^^^^^^^
+
+1 error; `dream explain E0901` tells more

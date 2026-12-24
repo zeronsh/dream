@@ -158,7 +158,7 @@ impl Import {
                 let TyKind::Fn(of) = from.map_or(Ty::ERROR, |i| sig.params[i].ty).kind() else { return refuse("takes a callback of a type that a page cannot call") };
                 (from, Given::Callback { of, user: usize::MAX })
             } else {
-                let address = inner(b, *e, Intrinsic::AddrOf);
+                let address = inner(b, *e, Intrinsic::AddrOf).or(inner(b, *e, Intrinsic::AddrOfMut));
                 let from = place(address.unwrap_or(*e));
                 match address.and(from).filter(|i| matches!(sig.params[*i].ty.kind(), TyKind::Fn(_) | TyKind::Param(..))) {
                     Some(i) => (None, Given::User(i)),

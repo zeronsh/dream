@@ -94,6 +94,20 @@ fn a_build_can_refuse_what_was_only_assumed() {
 }
 
 #[test]
+fn a_build_for_another_system_keeps_what_was_assumed_for_this_one() {
+    let dir = folder("systems");
+    std::fs::write(dir.join("main.dream"), "@trusted\n\nuse std.memory.aligned\n\nfn first(at: usize)\n    requires aligned<usize>(at)\n{ }\n\nfn by_four(at: usize) { first(at & ~3) }\n\nfn main() { by_four(64) }\n").unwrap();
+    let recorded = || std::fs::read_to_string(dir.join("dream.assume")).unwrap_or_default();
+    let ran = |args: &[&str]| assert!(dream(&dir, args).status.success(), "{args:?}");
+    ran(&["build", "--accept-assume", "main.dream"]);
+    let here = recorded();
+    assert!(here.starts_with("main.by_four: aligned("), "{here}");
+    ran(&["build", "--target=wasm32-wasi", "main.dream", "-o", "main.wasm"]);
+    assert_eq!(recorded(), here);
+    ran(&["build", "main.dream"]);
+}
+
+#[test]
 fn programs_of_one_folder_keep_the_assumptions_of_each_other() {
     let dir = folder("neighbours");
     let raw = "@trusted\n\nuse std.intrinsics.slice_ptr\n\nfn first(xs: [u32]) -> u32 { slice_ptr(xs).load() }\n\nfn main()\n    needs Out\n{\n    Out.println(\"{first([4, 5])}\")\n}\n";

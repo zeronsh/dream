@@ -1,7 +1,6 @@
 use super::A64;
 use super::memory::{INLINE_EQ, INLINE_MOVE};
-use super::vector::b1_op;
-use crate::expand::expand_ops;
+use crate::expand::{b1_op, expand_ops};
 use dream_a64::abi::PART;
 use dream_cpu::Cpu;
 use dream_ir::*;
@@ -19,6 +18,7 @@ pub fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
     let expanded = super::bytes::thirds_together(expanded.as_ref().unwrap_or(f)).or(expanded);
     let expanded = super::bytes::narrow_sizes(expanded.as_ref().unwrap_or(f)).or(expanded);
     let expanded = super::factors::narrow(expanded.as_ref().unwrap_or(f)).or(expanded);
+    let expanded = super::walks::through_records(expanded.as_ref().unwrap_or(f)).or(expanded);
     let expanded = super::bases::before_the_loop(expanded.as_ref().unwrap_or(f)).or(expanded);
     super::counted::up_to_zero(expanded.as_ref().unwrap_or(f)).or(expanded)
 }

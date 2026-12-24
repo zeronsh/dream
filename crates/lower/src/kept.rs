@@ -23,6 +23,7 @@ pub struct Kept {
     twins: Vec<FuncId>,
     twin_names: FxHashSet<String>,
     dependents: Vec<(Read, Dependent)>,
+    reached: FxHashSet<DefId>,
     watched: bool,
 }
 
@@ -104,8 +105,8 @@ fn forget(cx: &Cx, d: Dependent) {
 
 fn is_of_old_code(t: Ty, p: &Program, changed: &FxHashSet<DefId>) -> bool {
     t.any(&mut |t| match t.kind() {
-        TyKind::Closure(d, ..) => d.is_some() && (changed.contains(&d) || p.body(d).is_none()),
-        TyKind::Opaque(d, _) => changed.contains(&d) || p.body(d).is_none(),
+        TyKind::Closure(d, ..) => d.is_some() && (changed.contains(&d) || !p.has_body(d)),
+        TyKind::Opaque(d, _) => changed.contains(&d) || !p.has_body(d),
         TyKind::Adt(d, args) => p.adts.get(&d).is_none_or(|a| a.generics.params.len() != args.len()),
         _ => false,
     })
@@ -167,7 +168,7 @@ impl Checked {
         let names_old = |i: &usize| {
             let key = cx.inst_of(FuncId(*i as u32)).key;
             let is_inside = matches!(key.part, Part::Closure(_) | Part::OwnedCode(_) | Part::Next | Part::State);
-            let is_deleted = key.def.is_some() && (is_inside || matches!(key.part, Part::Fn | Part::Chained)) && !p.fns.contains_key(&key.def) && p.body(key.def).is_none();
+            let is_deleted = key.def.is_some() && (is_inside || matches!(key.part, Part::Fn | Part::Chained)) && !p.fns.contains_key(&key.def) && !p.has_body(key.def);
             is_deleted || is_inside && changed_defs.contains(&key.def) || key.args.iter().any(|t| is_of_old_code(*t, p, &changed_defs))
         };
         again.iter().filter(names_old).for_each(|i| _ = gone.insert(i));
@@ -188,8 +189,8 @@ impl Checked {
 
 impl Kept {
     pub(crate) fn new(cx: Cx, n: Numbering) -> Kept {
-        let Cx { shared, t, opts, lang, .. } = cx;
-        Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], watched: opts.watched }
+        let Cx { shared, t, opts, lang, omits, .. } = cx;
+        Kept { shared, lang, t, func: n.func, global: n.global, reads: n.reads, uses: n.uses, starts: n.starts, names: FxHashSet::default(), written: n.written, twins: vec![], twin_names: FxHashSet::default(), dependents: vec![], reached: omits.reached, watched: opts.watched }
     }
 
     pub fn settle(&mut self, module: &Module) {
@@ -293,6 +294,9 @@ impl Kept {
         let old = module.decls.len();
         t.globals.lock().unwrap().list = std::mem::take(&mut module.globals.raw);
         let mut cx = Cx::with(p, p, sources, opts, self.lang.again(p), self.shared.clone(), t);
+        cx.omits.is_on = true;
+        cx.omits.reached = self.reached.clone();
+        let mut reached: FxHashSet<DefId> = FxHashSet::default();
         let mut stale = BitSet::new(old);
         let mut gone = BitSet::new(old);
         let mut drop_inst = |cx: &Cx, f: FuncId, stale: &mut BitSet| {
@@ -322,6 +326,13 @@ impl Kept {
         loop {
             let mut wave = vec![];
             while let Some(s) = work.pop() {
+                if let Sym::Func(f) = s
+                    && let d = cx.inst_of(f).key.def
+                    && d.is_some()
+                    && cx.shared.companions.contains(d.0 as usize)
+                {
+                    reached.insert(d);
+                }
                 match s {
                     Sym::Func(f) if visited.insert(f.0 as usize) => match made.get(&f) {
                         Some(c) => work.extend(&c.uses),
@@ -346,6 +357,10 @@ impl Kept {
             for f in &wave {
                 work.extend(&made.get(f)?.uses);
             }
+        }
+
+        if reached != self.reached {
+            return None;
         }
 
         let count = cx.inst_count();

@@ -11,7 +11,7 @@ pub enum Source {
     Term(Block),
 }
 pub struct Sources {
-    pub insts: IndexVec<InstId, InstId>,
+    pub insts: IndexVec<InstId, Source>,
     pub terms: IndexVec<Block, Source>,
 }
 
@@ -29,6 +29,9 @@ impl Function {
         }
         vectors && self.insts.iter().any(|n| matches!(n.op, Inst::MaskLoad(..) | Inst::MaskStore(..)))
     }
+    pub fn has_wider(&self, part: u32) -> bool {
+        self.values.iter().any(|v| v.ty.bytes() > part)
+    }
     pub fn halved(&self, split: bool, masked: &dyn Fn(Type) -> bool) -> Function {
         self.halved_to(LARGEST, split, masked)
     }
@@ -38,7 +41,7 @@ impl Function {
     pub fn halved_with_sources(&self, part: u32, split: bool, masked: &dyn Fn(Type) -> bool) -> (Function, Sources) {
         let halves = IndexVec::from_elem([Value::NONE; 2], self.values.len());
         let tails = IndexVec::from_raw(self.blocks.ids().collect());
-        let sources = Sources { insts: IndexVec::from_raw(self.insts.ids().collect()), terms: IndexVec::from_raw(self.blocks.ids().map(Source::Term).collect()) };
+        let sources = Sources { insts: IndexVec::from_raw(self.insts.ids().map(Source::Inst).collect()), terms: IndexVec::from_raw(self.blocks.ids().map(Source::Term).collect()) };
         let mut s = Splitter { f: self.clone(), halves, tails, part, split, masked, sources };
         let rpo = reverse_postorder(self);
         for &b in &rpo {
@@ -153,7 +156,7 @@ impl Splitter<'_> {
             let InstNode { op, first, count } = x.b.f.insts[i];
             let from = x.b.cur;
             let lowered = x.lower(op, first, count);
-            self.sources.insts.raw.resize(x.b.f.insts.len(), i);
+            self.sources.insts.raw.resize(x.b.f.insts.len(), Source::Inst(i));
             if x.b.cur != from {
                 self.sources.terms[from] = Source::Inst(i);
                 self.sources.terms.raw.resize(x.b.f.blocks.len(), Source::Inst(i));

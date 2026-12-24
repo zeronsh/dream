@@ -19,7 +19,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         self.b.trap(TrapCode::Unreachable);
     }
     fn kind_of_operand(&self, l: Lay) -> Option<(Type, File, u8)> {
-        let most = if self.cx.opts.target.arch == Machine::A64 { 16 } else { 32 };
+        let most = match self.cx.opts.target.arch {
+            Machine::A64 => 16,
+            Machine::Rv64 => 0,
+            _ => 32,
+        };
         if !l.ssa || l.n() != 1 {
             return None;
         }
@@ -48,10 +52,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() {
             return self.dead_place(l);
         }
-        let own = if self.cx.opts.target.is_wasm() {
-            None
-        } else {
-            Some(if self.cx.opts.target.arch == Machine::A64 { Arch::A64 } else { Arch::X64 })
+        let own = match self.cx.opts.target.arch {
+            Machine::X64 => Some(Arch::X64),
+            Machine::A64 => Some(Arch::A64),
+            Machine::Rv64 => Some(Arch::Rv64),
+            Machine::Wasm32 => None,
         };
         if own != Some(t.arch) {
             self.refuse_machine(self.b.span, format!("this is assembly of {}, and the program is made for another processor", t.arch.name()), Some("decide with `if on_arm()` which of two functions is called"));
@@ -82,7 +87,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
         let outputs: Vec<usize> = t.outputs().collect();
         let parts: Vec<Lay> = match &l.kind {
-            Kind::Struct(_) if l.zero() => vec![],
+            Kind::Struct(_) if l.zero() && outputs.iter().all(|k| t.operands[*k].input) => vec![],
+            Kind::Struct(_) if l.zero() => vec![l],
             _ if !matches!(l.ty.kind(), TyKind::Tuple(_)) => vec![l],
             Kind::Struct(fields) => fields.iter().map(|f| f.lay).collect(),
             _ => vec![],
@@ -110,7 +116,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return self.dead_place(l);
             }
             (o.file, o.bytes) = (file, bytes);
-            rets.push(ty);
+            rets.push(if ty == Type::I32 && self.cx.opts.target.arch == Machine::Rv64 { Type::I64 } else { ty });
         }
         for &k in outputs.iter().skip(parts.len()) {
             rets.push(params[inputs.iter().position(|i| *i == k).unwrap()]);
@@ -124,7 +130,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let name = Symbol::intern(&t.settled().name());
         let callee = dream_ir::Callee::Func(self.cx.inst(InstKey { def: DefId::NONE, part: Part::Import(name, crate::c::kept(sig)), args: &[] }).0);
         let r = self.b.call(callee, &values, &rets);
-        let r: Vec<Value> = r.iter().zip(&parts).map(|(v, l)| self.narrowed(l, *v)).collect();
+        let r: Vec<Value> = r
+            .iter()
+            .zip(&parts)
+            .map(|(v, l)| {
+                let is_word = l.comps[0].ty == Type::I32 && self.b.ty(*v) == Type::I64;
+                if is_word { self.b.cast(CastOp::Trunc, Type::I32, *v) } else { self.narrowed(l, *v) }
+            })
+            .collect();
         if r.is_empty() {
             return Self::unit();
         }

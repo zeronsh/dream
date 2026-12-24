@@ -1,6 +1,7 @@
 mod behaviour;
 mod campaign;
 mod cases;
+mod corners;
 mod corpus;
 mod damage;
 mod dice;
@@ -16,7 +17,11 @@ mod laws;
 mod library;
 mod model;
 mod pipeline;
+mod probes;
+mod promises;
+mod records;
 mod reduce;
+mod strides;
 mod system;
 mod vectors;
 mod grids;
@@ -32,12 +37,13 @@ use std::process::ExitCode;
 static HEAP: ThreadHeap = ThreadHeap;
 
 const USAGE: &str = "dreamfuzz FILES
-dreamfuzz run valid|damaged [count] [first seed] [jobs] [seconds] [folder] [seconds to reduce a failure]
-dreamfuzz print valid|damaged SEED
+dreamfuzz run valid|damaged|probed [count] [first seed] [jobs] [seconds] [folder] [seconds to reduce a failure]
+dreamfuzz print valid|damaged|probed SEED
 dreamfuzz raw SEED
-dreamfuzz case valid|damaged SEED
+dreamfuzz case valid|damaged|probed SEED
 dreamfuzz reduce valid|damaged SEED [seconds]
 dreamfuzz shrink valid|damaged FILE [seconds]
+dreamfuzz probe ROUNDS FIRST FILES
 dreamfuzz check FILES
 dreamfuzz survive FILES";
 
@@ -83,6 +89,10 @@ fn run() -> ExitCode {
         (Some(file), _) if file.ends_with(".dream") => files(&words, |bench, text, wanted| bench.of_text(text, wanted, 1, None)),
         (Some(&"check"), _) => files(&words[1..], |bench, text, wanted| bench.of_text(text, wanted, 1, None)),
         (Some(&"survive"), _) => files(&words[1..], |bench, text, _| bench.damaged(text, 1, None)),
+        (Some(&"probe"), _) => {
+            let (rounds, first) = (number(1, 1).max(1), number(2, 1));
+            files(&words[3..], |bench, text, _| (first..first + rounds).map(|seed| bench.probed(text, seed)).reduce(|worst, v| if matches!(worst, Verdict::Failed(_)) { worst } else { v }).expect("there is a round"))
+        }
         (Some(&"run"), Some(kind)) => {
             isolate::prepare();
             campaign::run(&Plan { kind, count: number(2, 10_000), from: number(3, 1), jobs: number(4, processors), seconds: number(5, u32::MAX as u64), out: words.get(6).unwrap_or(&"target/dreamfuzz").into(), reducing: number(7, 60) })
@@ -93,6 +103,7 @@ fn run() -> ExitCode {
             true
         }
         (Some(&"print"), Some(kind)) => {
+            isolate::prepare();
             print!("{}", campaign::text_of(&Bench::new(), kind, number(2, 1)));
             true
         }

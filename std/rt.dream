@@ -1,9 +1,11 @@
+use std.android
 use std.bare
 use std.fmt.{Debug, Display}
+use std.freebsd
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, int_to_ptr, simd_eq, simd_load,
-    simd_mask, slice_from_raw, str_bytes, str_from_bytes, on_bare, on_macos, on_wasm, on_web,
-    on_windows, slice_ptr, thread_ptr, trap, watch_table
+    addr_of, addr_of_mut, atomic_add, atomic_load, cover_table, ctz, int_to_ptr, on_android,
+    on_bare, on_bsd, on_freebsd, on_macos, on_wasm, on_web, on_windows, simd_eq, simd_load, simd_mask,
+    slice_from_raw, slice_ptr, str_bytes, str_from_bytes, thread_ptr, trap, watch_table
 }
 use std.memory.{aligned_to, mine, ready}
 use std.room.Space
@@ -22,6 +24,7 @@ const SCRATCH_START_WORD: usize = 11
 
 @lang("rt.exit")
 pub fn exit(code: i32) -> never {
+    if on_android() { android.leaves(code as u32 as usize) }
     loop { sys.end_process(sys.leaving(code as u32 as usize)) }
 }
 
@@ -93,7 +96,7 @@ pub fn write_pending_output() {
 const BLAME_WORD: usize = 32
 const MOST_BLAME: usize = 128 * (usize.BITS as usize / 8)
 
-@internal
+@raw
 @cold
 @noinline
 pub fn keep_blame(path: [u8], problem: str) {
@@ -174,6 +177,7 @@ fn write_err_after(first: str, text: str) {
         all = str_from_bytes(room.filled(first.len + text.len))
     }
     write_err(all)
+    if on_android() { android.remember_end(all) }
 }
 
 fn whole_pages(bytes: usize) -> usize { (bytes +% (LARGE_PAGE - 1)) & ~(LARGE_PAGE - 1) }
@@ -182,7 +186,7 @@ fn takes_large_pages(bytes: usize) -> bool { bytes % UNIT == 0 }
 
 fn room_for(bytes: usize) -> usize {
     if on_windows() ||
-        on_macos() ||
+        on_bsd() ||
         on_wasm() ||
         on_bare() ||
         bytes < LARGE_PAGE ||
@@ -204,7 +208,7 @@ fn settled(at: isize, bytes: usize) -> usize {
 }
 
 @lang("rt.map_memory")
-@internal
+@raw
 pub fn map_memory(bytes: usize) -> usize
     ensures aligned_to(result, 4096)
     ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
@@ -213,7 +217,7 @@ pub fn map_memory(bytes: usize) -> usize
     settled(sys.map_private(room_for(bytes)), bytes)
 }
 
-@internal
+@raw
 pub fn map_plain(bytes: usize) -> usize
     ensures aligned_to(result, 4096)
     ensures result != 0 && mine(int_to_ptr<u8>(result), bytes)
@@ -244,7 +248,7 @@ pub fn forget_memory(from: usize, to: usize) -> usize {
 }
 
 @lang("rt.unmap_memory")
-@internal
+@raw
 pub fn unmap_memory(at: usize, bytes: usize)
     requires mine(int_to_ptr<u8>(at), bytes)
 {
@@ -256,7 +260,7 @@ fn entry_stack() -> ptr<usize> {
     int_to_ptr<usize>(thread_ptr().add(ENTRY_STACK_WORD).load())
 }
 
-@internal
+@raw
 pub fn c_bytes(at: usize) -> [u8] {
     let p = int_to_ptr<u8>(at)
     var n = 0usize
@@ -444,7 +448,7 @@ pub fn write_json(name: str, text: str) {
     write_all(1, "\"")
 }
 
-@internal
+@raw
 @inline
 pub fn patience(turns: u32) -> u32 { turns }
 
@@ -529,6 +533,7 @@ fn start_worker(all: Tests, run: fn(usize), log: usize, section: usize) -> isize
 
 fn test_worker(all: Tests, run: fn(usize), log: usize) -> never {
     if log != 2 && !on_windows() { sys.become(log, 2) }
+    if on_freebsd() { freebsd.leave_no_core() }
     run_waiting_tests(all, run, log)
     exit(0)
 }

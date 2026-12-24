@@ -2,9 +2,9 @@ use crate::abi::{self, FnAbi};
 use crate::layout::*;
 use dream_base::hash::StableHasher;
 use dream_base::par::Queue;
-use dream_base::{BitSet, Diag, FxHashMap, Hash128, SourceMap, Span, Symbol, sym};
+use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Hash128, SourceMap, Span, Symbol, sym};
 use dream_ir::{FuncId, Global, GlobalId, Sym, Type};
-use dream_obj::{EXPORT_PREFIX, EXTERN_PREFIX, Form, Target};
+use dream_obj::{EXPORT_PREFIX, EXTERN_PREFIX, Form, Os, Target};
 use dream_sema::resolve;
 use dream_thir::reads::{Read, Reads, note, replay, separately, tracked};
 use dream_thir::*;
@@ -19,6 +19,7 @@ pub enum Returning {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
+    pub small: bool,
     pub target: Target,
     pub tests: bool,
     pub inline: bool,
@@ -37,10 +38,11 @@ pub struct Opts {
     pub points: Option<&'static crate::Points>,
     pub returning: Returning,
     pub card: bool,
+    pub exports_of_std: &'static [&'static str],
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { target: Target::X64_LINUX, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false }
+        Opts { target: Target::X64_LINUX, small: false, tests: false, inline: true, check_facts: false, laws: false, shared_blocks: false, contracts: false, homes: false, record: false, choices: false, watched: false, watches_all: false, covered: false, ordered: false, widens_words: false, points: None, returning: Returning::Useful, card: false, exports_of_std: &[] }
     }
 }
 
@@ -92,9 +94,10 @@ pub enum Part {
     Import(Symbol, &'static dream_ir::Sig),
     Called,
     Served { user: u32, by_address: u32 },
-    Attaches(Option<(u32, u32)>),
+    Attaches(bool, &'static dream_ir::Sig),
     Away(Symbol, &'static dream_ir::Sig),
     AwayOnStack(Symbol, &'static dream_ir::Sig),
+    Through(Symbol, &'static dream_ir::Sig),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -125,6 +128,7 @@ pub struct Shared {
     pub(crate) layouts: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     lazy: [Mutex<FxHashMap<Ty, Lay>>; SHARDS],
     handlers: BitSet,
+    pub(crate) companions: BitSet,
     pub(crate) laws: crate::laws::Known,
     pub(crate) infos: dream_base::Slots<crate::scan::Info>,
     pub(crate) infos_while_compiling: dream_base::Slots<crate::scan::Info>,
@@ -195,6 +199,7 @@ pub struct Cx<'a> {
     pub built_for: Target,
     pub(crate) cards: Mutex<FxHashMap<DefId, Option<Arc<crate::card::Card>>>>,
     pub(crate) said_on_card: Mutex<FxHashMap<dream_base::Span, String>>,
+    pub(crate) omits: Omits,
 }
 
 pub type Fill<'f> = dyn Fn(DefId, Tys) -> Option<Tys> + 'f;
@@ -220,14 +225,28 @@ impl Globals {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Omits {
+    pub is_on: bool,
+    pub parks: bool,
+    pub reached: FxHashSet<DefId>,
+    pub parked: Mutex<Vec<FuncId>>,
+}
+
 pub enum Word {
     Bytes(u64),
     Symbol(Sym, i64),
 }
 
+fn companions(p: &Program) -> BitSet {
+    let mut named = BitSet::default();
+    p.fns.values().flat_map(|s| &s.only_with).for_each(|d| _ = named.insert(d.0 as usize));
+    named
+}
+
 fn handlers(p: &Program) -> BitSet {
     let mut handlers = BitSet::default();
-    for i in p.impls.values() {
+    for i in p.impls_of_service.values().flatten().map(|i| &p.impls[i]) {
         if let (ImplOf::Service(..), TyKind::Adt(d, _)) = (i.of, i.ty.kind()) {
             handlers.insert(d.0 as usize);
         }
@@ -238,6 +257,7 @@ fn handlers(p: &Program) -> BitSet {
 impl Shared {
     pub(crate) fn take_in(&mut self, p: &Program, sources: &SourceMap, opts: Opts) -> Vec<DefId> {
         self.handlers = handlers(p);
+        self.companions = companions(p);
         self.infos.grow(p.defs.len());
         self.infos_while_compiling.grow(p.defs.len());
         if !opts.laws {
@@ -278,6 +298,7 @@ impl<'a> Cx<'a> {
             layouts: Default::default(),
             lazy: Default::default(),
             handlers: handlers(p),
+            companions: companions(p),
             laws: if opts.laws { crate::laws::Known::new(p, sources) } else { Default::default() },
             infos: dream_base::Slots::new(p.defs.len()),
             infos_while_compiling: dream_base::Slots::new(p.defs.len()),
@@ -310,6 +331,7 @@ impl<'a> Cx<'a> {
             built_for: opts.target,
             cards: Mutex::default(),
             said_on_card: Mutex::default(),
+            omits: Omits::default(),
         }
     }
     pub fn pointer(&self) -> Type {
@@ -400,7 +422,8 @@ impl<'a> Cx<'a> {
             replay(&inst.reads);
             return (id, inst.abi);
         }
-        let (abi, reads) = tracked(|| abi::of(self, key));
+        let (mut abi, reads) = tracked(|| abi::of(self, key));
+        abi.attrs.small = self.opts.small || key.def.is_some() && self.p.defs[self.p.module_of(key.def)].small;
         let abi: &'static FnAbi = Box::leak(Box::new(abi));
         let mut s = shard.lock().unwrap();
         if let Some(id) = s.get(&key) {
@@ -421,7 +444,7 @@ impl<'a> Cx<'a> {
             return (id, abi);
         }
         if !matches!(key.part, Part::Extern(..) | Part::Import(..)) {
-            self.queue.push(id);
+            if self.omits.parks && self.leaves_out(&key) { self.omits.parked.lock().unwrap().push(id) } else { self.queue.push(id) }
         }
         (id, abi)
     }
@@ -430,6 +453,9 @@ impl<'a> Cx<'a> {
     }
     pub fn inst_count(&self) -> usize {
         self.t.table.read().unwrap().len()
+    }
+    pub(crate) fn leaves_out(&self, key: &InstKey) -> bool {
+        self.omits.is_on && matches!(key.part, Part::Fn | Part::Chained) && self.p.fns.get(&key.def).is_some_and(|s| !s.only_with.is_empty() && !s.only_with.iter().any(|d| self.omits.reached.contains(d)))
     }
     pub fn whole(&self, def: DefId, args: Tys) -> InstKey {
         InstKey { def, part: if self.face(def).jumps { Part::Chained } else { Part::Fn }, args }
@@ -586,7 +612,7 @@ impl<'a> Cx<'a> {
                 }
                 let a = &self.p.adts[&d];
                 let vs: Vec<Vec<Lay>> = a.variants.iter().map(|v| v.fields.iter().map(|f| self.layout(self.mono(f.ty, args))).collect()).collect();
-                let is_address = [sym::CSTR, sym::C_FUNCTION].iter().any(|s| self.p.lang.items.get(s) == Some(&d));
+                let is_address = [sym::CSTR, sym::WSTR, sym::C_FUNCTION].iter().any(|s| self.p.lang.items.get(s) == Some(&d));
                 match a.is_enum {
                     false if is_address => Layout { niche: NONNULL.map(|(first, step, count)| Niche { ty: Type::int_of_bytes(self.word() as u32), off: 0, first, step, count }), ..structure(ty, &vs[0]) },
                     true => enumeration(ty, &vs, Tagging::Any),
@@ -710,8 +736,45 @@ impl<'a> Cx<'a> {
     }
     pub fn facts_hold(&self, d: DefId, args: Tys) -> bool {
         let Some(sig) = self.p.fns.get(&d) else { return true };
-        let mut promising = sig.generics.bounds.iter().filter(|b| self.p.promises_something(b.trait_.def)).peekable();
-        promising.peek().is_none() || args.iter().all(|t| self.p.is_lawful(*t)) && promising.all(|b| !b.ty.has(flags::ASSOC) || self.p.is_lawful(self.mono_inside(d, b.ty, args)))
+        let promising = |b: &&Bound| self.p.promises_something(b.trait_.def);
+        let is_given = |b: &Bound| self.is_lawful(self.mono_inside(d, b.ty, args), self.promised_trait(b.trait_, &|t| self.mono_inside(d, t, args)), 0);
+        let mut promised = sig.generics.bounds.iter().filter(promising).peekable();
+        let own = promised.peek().is_none() || args.iter().all(|t| self.p.is_lawful(*t)) && promised.all(is_given);
+        own && (args.len() <= self.generic_count(d) || self.needs(d, args).into_iter().zip(&args[self.generic_count(d)..]).all(|(s, h)| self.handles_lawfully(s, *h, 0)))
+    }
+    pub fn lawless(&self, args: Tys) -> Option<Ty> {
+        let t = *args.iter().find(|t| !self.p.is_lawful(**t))?;
+        Some(if let TyKind::Closure(DefId::NONE, _, [handler, ..]) = t.kind() { *handler } else { t })
+    }
+    fn promised_trait(&self, of: TraitRef, mono: &dyn Fn(Ty) -> Ty) -> TraitRef {
+        TraitRef { def: of.def, args: intern_tys(&of.args.iter().map(|t| mono(*t)).collect::<Vec<_>>()) }
+    }
+    fn is_lawful(&self, t: Ty, of: TraitRef, depth: usize) -> bool {
+        const DEEPEST: usize = 8;
+        let Some(tr) = self.p.traits.get(&of.def).filter(|_| self.p.promises_something(of.def)) else { return true };
+        if depth == DEEPEST || !self.p.is_lawful(t) || !of.args.iter().all(|t| self.p.is_lawful(*t)) {
+            return false;
+        }
+        let given = intern_tys(&[&[t], of.args].concat());
+        let inside = |t: Ty| self.mono(t, given);
+        resolve::find_impl(self.p, of.def, t, of.args).is_none_or(|(im, iargs)| self.is_impl_lawful(im, iargs, depth))
+            && tr.supers.iter().all(|s| self.is_lawful(t, self.promised_trait(*s, &inside), depth + 1))
+            && tr.promises.iter().all(|(name, promised)| {
+                let part = self.mono(Ty::new(TyKind::Assoc { of: t, trait_: of.def, args: of.args, name: *name }), &[]);
+                self.is_lawful(part, self.promised_trait(*promised, &inside), depth + 1)
+            })
+    }
+    fn is_impl_lawful(&self, im: DefId, args: Tys, depth: usize) -> bool {
+        self.p.impls[&im].generics.bounds.iter().filter(|b| self.p.promises_something(b.trait_.def)).all(|b| self.is_lawful(self.mono(b.ty, args), self.promised_trait(b.trait_, &|t| self.mono(t, args)), depth + 1))
+    }
+    fn handles_lawfully(&self, service: Ty, record: Ty, depth: usize) -> bool {
+        const DEEPEST: usize = 8;
+        let TyKind::Closure(_, _, [handler, inner @ ..]) = record.kind() else { return true };
+        if !self.p.service_promises(service) {
+            return true;
+        }
+        let Some((im, args)) = resolve::find_handler(self.p, &[], service, *handler) else { return true };
+        depth < DEEPEST && self.is_impl_lawful(im, args, 0) && self.handler_needs(service, *handler).into_iter().zip(inner).all(|(s, r)| self.handles_lawfully(s, *r, depth + 1))
     }
     pub fn mono_inside(&self, d: DefId, t: Ty, args: Tys) -> Ty {
         self.mono_with(t, args, &|i, a| self.held_handlers(d, args, i, a))
@@ -889,7 +952,7 @@ impl<'a> Cx<'a> {
     }
 
     pub fn handler_needs(&self, service: Ty, h: Ty) -> Vec<Ty> {
-        let Some((im, iargs)) = resolve::find_handler(self.p, service, h) else {
+        let Some((im, iargs)) = resolve::find_handler(self.p, &[], service, h) else {
             panic!("{} does not handle {}", self.p.ty_str(h), self.p.ty_str(service));
         };
         let mut out = vec![];
@@ -966,7 +1029,7 @@ impl<'a> Cx<'a> {
 
     pub fn handler_changes(&self, service: Ty, record: Ty) -> bool {
         let TyKind::Closure(_, _, [handler, ..]) = record.kind() else { unreachable!() };
-        let Some((im, _)) = resolve::find_handler(self.p, service, *handler) else { return false };
+        let Some((im, _)) = resolve::find_handler(self.p, &[], service, *handler) else { return false };
         self.p.impls[&im].methods.values().any(|m| self.p.fns.get(m).is_some_and(|s| s.has_self && s.params[0].mode == Mode::Mut))
     }
     pub fn handles_service(&self, t: Ty) -> bool {
@@ -983,14 +1046,15 @@ impl<'a> Cx<'a> {
     }
 
     pub fn exported(&self, d: DefId) -> Option<Symbol> {
-        self.p.export(d).filter(|_| self.opts.target.form == Form::Library || self.opts.target.is_wasm() && !self.opts.tests)
+        let is_wanted = |symbol: &Symbol| !self.p.is_std(d) || self.opts.exports_of_std.contains(&symbol.as_str());
+        self.p.export(d).filter(is_wanted).filter(|_| self.opts.target.form == Form::Library || self.opts.target.is_wasm() && !self.opts.tests)
     }
     pub fn exports(&self) -> impl Iterator<Item = (DefId, Symbol)> {
-        self.p.defs.ids().filter_map(|d| Some((d, self.exported(d)?)))
+        self.p.of_c().filter_map(|(d, _)| Some((d, self.exported(d)?)))
     }
     pub fn places(&self) -> impl Iterator<Item = (DefId, Symbol)> {
         let is_library = self.opts.target.form == Form::Library;
-        self.p.defs.ids().filter_map(move |d| Some((d, self.p.shown_place(d).filter(|_| is_library)?)))
+        self.p.of_c().filter_map(move |(d, _)| Some((d, self.p.shown_place(d).filter(|_| is_library)?)))
     }
     pub fn name_of(&self, k: &InstKey) -> String {
         let mut s = if k.def.is_some() { self.p.path(k.def) } else { String::new() };
@@ -1023,11 +1087,12 @@ impl<'a> Cx<'a> {
             },
             Part::Away(name, _) => s = format!("{name}.away"),
             Part::AwayOnStack(name, _) => s = format!("{name}.on_stack"),
-            Part::Attaches(None) => s += ".called.first",
-            Part::Attaches(Some((user, by_address))) => s = format!("{}.served{user}.{by_address}.first", self.p.ty_str(k.args[0])),
+            Part::Through(name, _) => s = format!("{name}.through"),
+            Part::Attaches(..) => s = "called.first".into(),
             Part::Served { user, by_address } => s = format!("{}.served{user}.{by_address}", self.p.ty_str(k.args[0])),
             Part::Import(name, _) if dream_asm::Template::is_name(name.as_str()) => s = name.to_string(),
             Part::Import(name, _) if self.opts.card => s = name.to_string(),
+            Part::Import(name, _) if self.opts.target.os == Os::FreeBsd => s = format!("{EXTERN_PREFIX}{}", crate::freebsd::with_its_library(name.as_str())),
             Part::Import(name, _) => s = format!("{EXTERN_PREFIX}{name}"),
             Part::Extern(name, _) => s = format!("{EXTERN_PREFIX}{name}"),
         }

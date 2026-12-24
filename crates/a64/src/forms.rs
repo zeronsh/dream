@@ -281,11 +281,26 @@ fn ssvn(w: u32) -> Option<Arg> {
 fn ssvm(w: u32) -> Option<Arg> {
     Some(Arg::Vec(field(w, 16, 5), Arr::S4))
 }
+fn ddvd(w: u32) -> Option<Arg> {
+    Some(Arg::Vec(field(w, 0, 5), Arr::D2))
+}
+fn ddvn(w: u32) -> Option<Arg> {
+    Some(Arg::Vec(field(w, 5, 5), Arr::D2))
+}
+fn ddvm(w: u32) -> Option<Arg> {
+    Some(Arg::Vec(field(w, 16, 5), Arr::D2))
+}
 fn bbvd(w: u32) -> Option<Arg> {
     Some(Arg::Vec(field(w, 0, 5), Arr::B16))
 }
 fn bbvn(w: u32) -> Option<Arg> {
     Some(Arg::Vec(field(w, 5, 5), Arr::B16))
+}
+fn bbvm(w: u32) -> Option<Arg> {
+    Some(Arg::Vec(field(w, 16, 5), Arr::B16))
+}
+fn bbva(w: u32) -> Option<Arg> {
+    Some(Arg::Vec(field(w, 10, 5), Arr::B16))
 }
 fn quad_d(w: u32) -> Option<Arg> {
     Some(Arg::Quad(field(w, 0, 5)))
@@ -815,6 +830,7 @@ impl Table {
         self.add("tbl", 0xbfe0_9c00, 0x0e00_0000, &[bvd, tables, bvm]);
         self.add("tbx", 0xbfe0_9c00, 0x0e00_1000, &[bvd, tables, bvm]);
         self.add("ld3", 0xbfff_f000, 0x0c40_4000, &[thirds, base]);
+        self.add("st3", 0xbfff_f000, 0x0c00_4000, &[thirds, base]);
         self.add("dup", 0xbfe0_fc00, 0x0e00_0400, &[cvd, lane_n]);
         self.add("dup", 0xbfe0_fc00, 0x0e00_0c00, &[cvd, copy_gp_full]);
         self.add("dup", 0xffe0_fc00, 0x5e00_0400, &[copy_scalar, lane_n]);
@@ -860,15 +876,22 @@ impl Table {
                 [bbvd, bbvn]
             } else if v == SHA1H.0 {
                 [sd, sn]
+            } else if v == SHA512SU0.0 {
+                [ddvd, ddvn]
             } else {
                 [ssvd, ssvn]
             };
             self.add(name, 0xffff_fc00, v, &args);
         }
+        for &(name, v) in Logic4::ALL {
+            self.add(name, 0xffe0_8000, v, &[bbvd, bbvn, bbvm, bbva]);
+        }
         for &(name, v) in Crypto3::ALL {
             let args: [Read; 3] = match name {
                 "SHA1C" | "SHA1P" | "SHA1M" => [qd, sn, ssvm],
                 "SHA256H" | "SHA256H2" => [qd, qn, ssvm],
+                "SHA512H" | "SHA512H2" => [qd, qn, ddvm],
+                "SHA512SU1" => [ddvd, ddvn, ddvm],
                 _ => [ssvd, ssvn, ssvm],
             };
             self.add(name, 0xffe0_fc00, v, &args);

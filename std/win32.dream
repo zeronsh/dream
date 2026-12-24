@@ -1,0 +1,3029 @@
+@raw
+@trusted
+use std.c.{CStr, Foreign, WStr, WinError}
+
+use std.intrinsics.{int_to_ptr, size_of}
+
+@inline
+pub fn MAKEINTRESOURCEW(id: u16) -> WStr { WStr.at(int_to_ptr<u16>(id as usize)) }
+
+foreign "advapi32" {
+    pub type DPI_AWARENESS_CONTEXT
+    pub type HBITMAP
+    pub type HBRUSH
+    pub type HCURSOR
+    pub type HDC
+    pub type HFONT
+    pub type HGDIOBJ
+    pub type HGLOBAL
+    pub type HICON
+    pub type HINSTANCE
+    pub type HKEY
+    pub type HLOCAL
+    pub type HMENU
+    pub type HMODULE
+    pub type HMONITOR
+    pub type HPCON
+    pub type HPEN
+    pub type HWND
+    pub type LPPROC_THREAD_ATTRIBUTE_LIST
+
+    pub struct GUID {
+        Data1: u32 = 0
+        Data2: u16 = 0
+        Data3: u16 = 0
+        Data4: [u8; 8] = [0; 8]
+    }
+
+    pub struct OVERLAPPED_Anonymous_Anonymous {
+        X0: u64 = 0
+        X1: u64 = 0
+        X2: u64 = 0
+        X3: u64 = 0
+        X4: u64 = 0
+        X5: u64 = 0
+        X6: u64 = 0
+        X7: u64 = 0
+        X8: u64 = 0
+        X9: u64 = 0
+        X10: u64 = 0
+        X11: u64 = 0
+        X12: u64 = 0
+        X13: u64 = 0
+        X14: u64 = 0
+        X15: u64 = 0
+        X16: u64 = 0
+        X17: u64 = 0
+        X18: u64 = 0
+        X19: u64 = 0
+        X20: u64 = 0
+        X21: u64 = 0
+        X22: u64 = 0
+        X23: u64 = 0
+        X24: u64 = 0
+        X25: u64 = 0
+        X26: u64 = 0
+        X27: u64 = 0
+        X28: u64 = 0
+        Fp: u64 = 0
+        Lr: u64 = 0
+    }
+
+    pub union OVERLAPPED_Anonymous {
+        Anonymous: OVERLAPPED_Anonymous_Anonymous
+        Pointer: ptr<u8>?
+    }
+
+    pub struct OVERLAPPED {
+        Internal: usize = 0
+        InternalHigh: usize = 0
+        Anonymous: OVERLAPPED_Anonymous = OVERLAPPED_Anonymous.of_Anonymous(
+            OVERLAPPED_Anonymous_Anonymous {}
+        )
+        hEvent: isize = 0
+    }
+
+    pub struct RECT {
+        left: i32 = 0
+        top: i32 = 0
+        right: i32 = 0
+        bottom: i32 = 0
+    }
+
+    pub struct PAINTSTRUCT {
+        hdc: ptr<HDC>? = None
+        fErase: i32 = 0
+        rcPaint: RECT = RECT {}
+        fRestore: i32 = 0
+        fIncUpdate: i32 = 0
+        rgbReserved: [u8; 32] = [0; 32]
+    }
+
+    pub struct POINT {
+        x: i32 = 0
+        y: i32 = 0
+    }
+
+    pub struct BITMAPINFOHEADER {
+        biSize: u32 = 0
+        biWidth: i32 = 0
+        biHeight: i32 = 0
+        biPlanes: u16 = 0
+        biBitCount: u16 = 0
+        biCompression: u32 = 0
+        biSizeImage: u32 = 0
+        biXPelsPerMeter: i32 = 0
+        biYPelsPerMeter: i32 = 0
+        biClrUsed: u32 = 0
+        biClrImportant: u32 = 0
+    }
+
+    pub struct RGBQUAD {
+        rgbBlue: u8 = 0
+        rgbGreen: u8 = 0
+        rgbRed: u8 = 0
+        rgbReserved: u8 = 0
+    }
+
+    pub struct BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER = BITMAPINFOHEADER {}
+        bmiColors: [RGBQUAD; 1] = [RGBQUAD {}; 1]
+    }
+
+    pub struct SECURITY_ATTRIBUTES {
+        nLength: u32 = 0
+        lpSecurityDescriptor: ptr<u8>? = None
+        bInheritHandle: i32 = 0
+    }
+
+    pub struct STARTUPINFOW {
+        cb: u32 = 0
+        lpReserved: ptr<u16>? = None
+        lpDesktop: ptr<u16>? = None
+        lpTitle: ptr<u16>? = None
+        dwX: u32 = 0
+        dwY: u32 = 0
+        dwXSize: u32 = 0
+        dwYSize: u32 = 0
+        dwXCountChars: u32 = 0
+        dwYCountChars: u32 = 0
+        dwFillAttribute: u32 = 0
+        dwFlags: u32 = 0
+        wShowWindow: u16 = 0
+        cbReserved2: u16 = 0
+        lpReserved2: ptr<u8>? = None
+        hStdInput: isize = 0
+        hStdOutput: isize = 0
+        hStdError: isize = 0
+    }
+
+    pub struct PROCESS_INFORMATION {
+        hProcess: isize = 0
+        hThread: isize = 0
+        dwProcessId: u32 = 0
+        dwThreadId: u32 = 0
+    }
+
+    pub struct COORD {
+        X: i16 = 0
+        Y: i16 = 0
+    }
+
+    pub struct MSG {
+        hwnd: ptr<HWND>? = None
+        message: u32 = 0
+        wParam: usize = 0
+        lParam: isize = 0
+        time: u32 = 0
+        pt: POINT = POINT {}
+    }
+
+    pub struct SOCKADDR {
+        sa_family: u16 = 0
+        sa_data: [i8; 14] = [0; 14]
+    }
+
+    pub struct ADDRINFOEXW {
+        ai_flags: i32 = 0
+        ai_family: i32 = 0
+        ai_socktype: i32 = 0
+        ai_protocol: i32 = 0
+        ai_addrlen: usize = 0
+        ai_canonname: ptr<u16>? = None
+        ai_addr: ptr<SOCKADDR>? = None
+        ai_blob: ptr<u8>? = None
+        ai_bloblen: usize = 0
+        ai_provider: ptr<GUID>? = None
+        ai_next: ptr<ADDRINFOEXW>? = None
+    }
+
+    pub struct IP_ADAPTER_ADDRESSES_LH_Anonymous1_Anonymous {
+        scale: u8 = 0
+        sign: u8 = 0
+    }
+
+    pub union IP_ADAPTER_ADDRESSES_LH_Anonymous1 {
+        Alignment: u64
+        Anonymous: IP_ADAPTER_ADDRESSES_LH_Anonymous1_Anonymous
+    }
+
+    pub union IP_ADAPTER_UNICAST_ADDRESS_LH_Anonymous {
+        Alignment: u64
+        Anonymous: OVERLAPPED_Anonymous_Anonymous
+    }
+
+    pub struct SOCKET_ADDRESS {
+        lpSockaddr: ptr<SOCKADDR>? = None
+        iSockaddrLength: i32 = 0
+    }
+
+    pub struct IP_ADAPTER_UNICAST_ADDRESS_LH {
+        Anonymous: IP_ADAPTER_UNICAST_ADDRESS_LH_Anonymous = IP_ADAPTER_UNICAST_ADDRESS_LH_Anonymous.of_Alignment(
+            0
+        )
+        Next: ptr<IP_ADAPTER_UNICAST_ADDRESS_LH>? = None
+        Address: SOCKET_ADDRESS = SOCKET_ADDRESS {}
+        PrefixOrigin: i32 = 0
+        SuffixOrigin: i32 = 0
+        DadState: i32 = 0
+        ValidLifetime: u32 = 0
+        PreferredLifetime: u32 = 0
+        LeaseLifetime: u32 = 0
+        OnLinkPrefixLength: u8 = 0
+    }
+
+    pub union IP_ADAPTER_ANYCAST_ADDRESS_XP_Anonymous {
+        Alignment: u64
+        Anonymous: OVERLAPPED_Anonymous_Anonymous
+    }
+
+    pub struct IP_ADAPTER_ANYCAST_ADDRESS_XP {
+        Anonymous: IP_ADAPTER_ANYCAST_ADDRESS_XP_Anonymous = IP_ADAPTER_ANYCAST_ADDRESS_XP_Anonymous.of_Alignment(
+            0
+        )
+        Next: ptr<IP_ADAPTER_ANYCAST_ADDRESS_XP>? = None
+        Address: SOCKET_ADDRESS = SOCKET_ADDRESS {}
+    }
+
+    pub union IP_ADAPTER_MULTICAST_ADDRESS_XP_Anonymous {
+        Alignment: u64
+        Anonymous: OVERLAPPED_Anonymous_Anonymous
+    }
+
+    pub struct IP_ADAPTER_MULTICAST_ADDRESS_XP {
+        Anonymous: IP_ADAPTER_MULTICAST_ADDRESS_XP_Anonymous = IP_ADAPTER_MULTICAST_ADDRESS_XP_Anonymous.of_Alignment(
+            0
+        )
+        Next: ptr<IP_ADAPTER_MULTICAST_ADDRESS_XP>? = None
+        Address: SOCKET_ADDRESS = SOCKET_ADDRESS {}
+    }
+
+    pub union IP_ADAPTER_DNS_SERVER_ADDRESS_XP_Anonymous {
+        Alignment: u64
+        Anonymous: OVERLAPPED_Anonymous_Anonymous
+    }
+
+    pub struct IP_ADAPTER_DNS_SERVER_ADDRESS_XP {
+        Anonymous: IP_ADAPTER_DNS_SERVER_ADDRESS_XP_Anonymous = IP_ADAPTER_DNS_SERVER_ADDRESS_XP_Anonymous.of_Alignment(
+            0
+        )
+        Next: ptr<IP_ADAPTER_DNS_SERVER_ADDRESS_XP>? = None
+        Address: SOCKET_ADDRESS = SOCKET_ADDRESS {}
+    }
+
+    pub struct IP_ADAPTER_ADDRESSES_LH_Anonymous2_Anonymous {
+        Lo32: u32 = 0
+        Mid32: u32 = 0
+    }
+
+    pub union IP_ADAPTER_ADDRESSES_LH_Anonymous2 {
+        Flags: u32
+        Anonymous: IP_ADAPTER_ADDRESSES_LH_Anonymous2_Anonymous
+    }
+
+    pub union IP_ADAPTER_PREFIX_XP_Anonymous {
+        Alignment: u64
+        Anonymous: OVERLAPPED_Anonymous_Anonymous
+    }
+
+    pub struct IP_ADAPTER_PREFIX_XP {
+        Anonymous: IP_ADAPTER_PREFIX_XP_Anonymous = IP_ADAPTER_PREFIX_XP_Anonymous.of_Alignment(0)
+        Next: ptr<IP_ADAPTER_PREFIX_XP>? = None
+        Address: SOCKET_ADDRESS = SOCKET_ADDRESS {}
+        PrefixLength: u32 = 0
+    }
+
+    pub union IP_ADAPTER_WINS_SERVER_ADDRESS_LH_Anonymous {
+        Alignment: u64
+        Anonymous: OVERLAPPED_Anonymous_Anonymous
+    }
+
+    pub struct IP_ADAPTER_WINS_SERVER_ADDRESS_LH {
+        Anonymous: IP_ADAPTER_WINS_SERVER_ADDRESS_LH_Anonymous = IP_ADAPTER_WINS_SERVER_ADDRESS_LH_Anonymous.of_Alignment(
+            0
+        )
+        Next: ptr<IP_ADAPTER_WINS_SERVER_ADDRESS_LH>? = None
+        Address: SOCKET_ADDRESS = SOCKET_ADDRESS {}
+    }
+
+    pub union IP_ADAPTER_GATEWAY_ADDRESS_LH_Anonymous {
+        Alignment: u64
+        Anonymous: OVERLAPPED_Anonymous_Anonymous
+    }
+
+    pub struct IP_ADAPTER_GATEWAY_ADDRESS_LH {
+        Anonymous: IP_ADAPTER_GATEWAY_ADDRESS_LH_Anonymous = IP_ADAPTER_GATEWAY_ADDRESS_LH_Anonymous.of_Alignment(
+            0
+        )
+        Next: ptr<IP_ADAPTER_GATEWAY_ADDRESS_LH>? = None
+        Address: SOCKET_ADDRESS = SOCKET_ADDRESS {}
+    }
+
+    pub struct NET_LUID_LH_Info {
+        _bitfield: u64 = 0
+    }
+
+    pub union NET_LUID_LH {
+        Value: u64
+        Info: NET_LUID_LH_Info
+    }
+
+    pub struct IP_ADAPTER_DNS_SUFFIX {
+        Next: ptr<IP_ADAPTER_DNS_SUFFIX>? = None
+        String: [u16; 256] = [0; 256]
+    }
+
+    pub struct IP_ADAPTER_ADDRESSES_LH {
+        Anonymous1: IP_ADAPTER_ADDRESSES_LH_Anonymous1 = IP_ADAPTER_ADDRESSES_LH_Anonymous1.of_Alignment(
+            0
+        )
+        Next: ptr<IP_ADAPTER_ADDRESSES_LH>? = None
+        AdapterName: ptr<u8>? = None
+        FirstUnicastAddress: ptr<IP_ADAPTER_UNICAST_ADDRESS_LH>? = None
+        FirstAnycastAddress: ptr<IP_ADAPTER_ANYCAST_ADDRESS_XP>? = None
+        FirstMulticastAddress: ptr<IP_ADAPTER_MULTICAST_ADDRESS_XP>? = None
+        FirstDnsServerAddress: ptr<IP_ADAPTER_DNS_SERVER_ADDRESS_XP>? = None
+        DnsSuffix: ptr<u16>? = None
+        Description: ptr<u16>? = None
+        FriendlyName: ptr<u16>? = None
+        PhysicalAddress: [u8; 8] = [0; 8]
+        PhysicalAddressLength: u32 = 0
+        Anonymous2: IP_ADAPTER_ADDRESSES_LH_Anonymous2 = IP_ADAPTER_ADDRESSES_LH_Anonymous2.of_Flags(
+            0
+        )
+        Mtu: u32 = 0
+        IfType: u32 = 0
+        OperStatus: i32 = 0
+        Ipv6IfIndex: u32 = 0
+        ZoneIndices: [u32; 16] = [0; 16]
+        FirstPrefix: ptr<IP_ADAPTER_PREFIX_XP>? = None
+        TransmitLinkSpeed: u64 = 0
+        ReceiveLinkSpeed: u64 = 0
+        FirstWinsServerAddress: ptr<IP_ADAPTER_WINS_SERVER_ADDRESS_LH>? = None
+        FirstGatewayAddress: ptr<IP_ADAPTER_GATEWAY_ADDRESS_LH>? = None
+        Ipv4Metric: u32 = 0
+        Ipv6Metric: u32 = 0
+        Luid: NET_LUID_LH = NET_LUID_LH.of_Value(0)
+        Dhcpv4Server: SOCKET_ADDRESS = SOCKET_ADDRESS {}
+        CompartmentId: u32 = 0
+        NetworkGuid: GUID = GUID {}
+        ConnectionType: i32 = 0
+        TunnelType: i32 = 0
+        Dhcpv6Server: SOCKET_ADDRESS = SOCKET_ADDRESS {}
+        Dhcpv6ClientDuid: [u8; 130] = [0; 130]
+        Dhcpv6ClientDuidLength: u32 = 0
+        Dhcpv6Iaid: u32 = 0
+        FirstDnsSuffix: ptr<IP_ADAPTER_DNS_SUFFIX>? = None
+    }
+
+    pub struct TIMEVAL {
+        tv_sec: i32 = 0
+        tv_usec: i32 = 0
+    }
+
+    pub struct SMALL_RECT {
+        Left: i16 = 0
+        Top: i16 = 0
+        Right: i16 = 0
+        Bottom: i16 = 0
+    }
+
+    pub struct CONSOLE_SCREEN_BUFFER_INFO {
+        dwSize: COORD = COORD {}
+        dwCursorPosition: COORD = COORD {}
+        wAttributes: u16 = 0
+        srWindow: SMALL_RECT = SMALL_RECT {}
+        dwMaximumWindowSize: COORD = COORD {}
+    }
+
+    pub struct MONITORINFO {
+        cbSize: u32 = size_of<MONITORINFO>() as u32
+        rcMonitor: RECT = RECT {}
+        rcWork: RECT = RECT {}
+        dwFlags: u32 = 0
+    }
+
+    pub struct FILETIME {
+        dwLowDateTime: u32 = 0
+        dwHighDateTime: u32 = 0
+    }
+
+    pub struct OVERLAPPED_ENTRY {
+        lpCompletionKey: usize = 0
+        lpOverlapped: ptr<OVERLAPPED>? = None
+        Internal: usize = 0
+        dwNumberOfBytesTransferred: u32 = 0
+    }
+
+    pub union SYSTEM_INFO_Anonymous {
+        dwOemId: u32
+        Anonymous: OVERLAPPED_Anonymous_Anonymous
+    }
+
+    pub struct SYSTEM_INFO {
+        Anonymous: SYSTEM_INFO_Anonymous = SYSTEM_INFO_Anonymous.of_dwOemId(0)
+        dwPageSize: u32 = 0
+        lpMinimumApplicationAddress: ptr<u8>? = None
+        lpMaximumApplicationAddress: ptr<u8>? = None
+        dwActiveProcessorMask: usize = 0
+        dwNumberOfProcessors: u32 = 0
+        dwProcessorType: u32 = 0
+        dwAllocationGranularity: u32 = 0
+        wProcessorLevel: u16 = 0
+        wProcessorRevision: u16 = 0
+    }
+
+    pub struct SIZE {
+        cx: i32 = 0
+        cy: i32 = 0
+    }
+
+    pub struct MEMORYSTATUSEX {
+        dwLength: u32 = 0
+        dwMemoryLoad: u32 = 0
+        ullTotalPhys: u64 = 0
+        ullAvailPhys: u64 = 0
+        ullTotalPageFile: u64 = 0
+        ullAvailPageFile: u64 = 0
+        ullTotalVirtual: u64 = 0
+        ullAvailVirtual: u64 = 0
+        ullAvailExtendedVirtual: u64 = 0
+    }
+
+    pub struct PROCESS_MEMORY_COUNTERS {
+        cb: u32 = 0
+        PageFaultCount: u32 = 0
+        PeakWorkingSetSize: usize = 0
+        WorkingSetSize: usize = 0
+        QuotaPeakPagedPoolUsage: usize = 0
+        QuotaPagedPoolUsage: usize = 0
+        QuotaPeakNonPagedPoolUsage: usize = 0
+        QuotaNonPagedPoolUsage: usize = 0
+        PagefileUsage: usize = 0
+        PeakPagefileUsage: usize = 0
+    }
+
+    pub struct MEMORY_MAPPED_VIEW_ADDRESS {
+        Value: ptr<u8>? = None
+    }
+
+    pub union KEY_EVENT_RECORD_uChar {
+        UnicodeChar: u16
+        AsciiChar: i8
+    }
+
+    pub struct KEY_EVENT_RECORD {
+        bKeyDown: i32 = 0
+        wRepeatCount: u16 = 0
+        wVirtualKeyCode: u16 = 0
+        wVirtualScanCode: u16 = 0
+        uChar: KEY_EVENT_RECORD_uChar = KEY_EVENT_RECORD_uChar.of_UnicodeChar(0)
+        dwControlKeyState: u32 = 0
+    }
+
+    pub struct MOUSE_EVENT_RECORD {
+        dwMousePosition: COORD = COORD {}
+        dwButtonState: u32 = 0
+        dwControlKeyState: u32 = 0
+        dwEventFlags: u32 = 0
+    }
+
+    pub struct WINDOW_BUFFER_SIZE_RECORD {
+        dwSize: COORD = COORD {}
+    }
+
+    pub struct MENU_EVENT_RECORD {
+        dwCommandId: u32 = 0
+    }
+
+    pub struct FOCUS_EVENT_RECORD {
+        bSetFocus: i32 = 0
+    }
+
+    pub union INPUT_RECORD_Event {
+        KeyEvent: KEY_EVENT_RECORD
+        MouseEvent: MOUSE_EVENT_RECORD
+        WindowBufferSizeEvent: WINDOW_BUFFER_SIZE_RECORD
+        MenuEvent: MENU_EVENT_RECORD
+        FocusEvent: FOCUS_EVENT_RECORD
+    }
+
+    pub struct INPUT_RECORD {
+        EventType: u16 = 0
+        Event: INPUT_RECORD_Event = INPUT_RECORD_Event.of_KeyEvent(KEY_EVENT_RECORD {})
+    }
+
+    pub struct CONSOLE_READCONSOLE_CONTROL {
+        nLength: u32 = 0
+        nInitialChars: u32 = 0
+        dwCtrlWakeupMask: u32 = 0
+        dwControlKeyState: u32 = 0
+    }
+
+    pub struct WNDCLASSEXW {
+        cbSize: u32 = size_of<WNDCLASSEXW>() as u32
+        style: u32 = 0
+        lpfnWndProc: (foreign fn(ptr<HWND>?, u32, usize, isize) -> isize)? = None
+        cbClsExtra: i32 = 0
+        cbWndExtra: i32 = 0
+        hInstance: ptr<HINSTANCE>? = None
+        hIcon: ptr<HICON>? = None
+        hCursor: ptr<HCURSOR>? = None
+        hbrBackground: ptr<HBRUSH>? = None
+        lpszMenuName: WStr? = None
+        lpszClassName: WStr? = None
+        hIconSm: ptr<HICON>? = None
+    }
+
+    pub struct GROUP_AFFINITY {
+        Mask: usize = 0
+        Group: u16 = 0
+        Reserved: [u16; 3] = [0; 3]
+    }
+
+    pub struct WSABUF {
+        len: u32 = 0
+        buf: ptr<u8>? = None
+    }
+
+    pub struct WSAPROTOCOLCHAIN {
+        ChainLen: i32 = 0
+        ChainEntries: [u32; 7] = [0; 7]
+    }
+
+    pub struct WSAPROTOCOL_INFOW {
+        dwServiceFlags1: u32 = 0
+        dwServiceFlags2: u32 = 0
+        dwServiceFlags3: u32 = 0
+        dwServiceFlags4: u32 = 0
+        dwProviderFlags: u32 = 0
+        ProviderId: GUID = GUID {}
+        dwCatalogEntryId: u32 = 0
+        ProtocolChain: WSAPROTOCOLCHAIN = WSAPROTOCOLCHAIN {}
+        iVersion: i32 = 0
+        iAddressFamily: i32 = 0
+        iMaxSockAddr: i32 = 0
+        iMinSockAddr: i32 = 0
+        iSocketType: i32 = 0
+        iProtocol: i32 = 0
+        iProtocolMaxOffset: i32 = 0
+        iNetworkByteOrder: i32 = 0
+        iSecurityScheme: i32 = 0
+        dwMessageSize: u32 = 0
+        dwProviderReserved: u32 = 0
+        szProtocol: [u16; 256] = [0; 256]
+    }
+
+    pub struct WSADATA {
+        wVersion: u16 = 0
+        wHighVersion: u16 = 0
+        iMaxSockets: u16 = 0
+        iMaxUdpDg: u16 = 0
+        lpVendorInfo: ptr<u8>? = None
+        szDescription: [i8; 257] = [0; 257]
+        szSystemStatus: [i8; 129] = [0; 129]
+    }
+
+    pub fn GetTokenInformation(
+        TokenHandle: isize,
+        TokenInformationClass: i32,
+        TokenInformation: ptr<u8>?,
+        TokenInformationLength: u32,
+        mut ReturnLength: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn GetUserNameW(lpBuffer: ptr<u16>?, mut pcbBuffer: u32) -> i32
+        fails WinError when result == 0
+    pub fn OpenProcessToken(ProcessHandle: isize, DesiredAccess: u32, mut TokenHandle: isize) -> i32
+        fails WinError when result == 0
+    pub fn RegCloseKey(hKey: ptr<HKEY>?) -> u32
+    pub fn RegCreateKeyExW(
+        hKey: ptr<HKEY>?,
+        lpSubKey: WStr,
+        Reserved: u32,
+        lpClass: ptr<u16>?,
+        dwOptions: u32,
+        samDesired: u32,
+        lpSecurityAttributes: ptr<SECURITY_ATTRIBUTES>?,
+        mut phkResult: ptr<HKEY>?,
+        lpdwDisposition: ptr<u32>?
+    ) -> u32
+    pub fn RegDeleteValueW(hKey: ptr<HKEY>?, lpValueName: WStr?) -> u32
+    pub fn RegEnumKeyExW(
+        hKey: ptr<HKEY>?,
+        dwIndex: u32,
+        lpName: ptr<u16>?,
+        mut lpcchName: u32,
+        lpReserved: ptr<u32>?,
+        lpClass: ptr<u16>?,
+        lpcchClass: ptr<u32>?,
+        lpftLastWriteTime: ptr<FILETIME>?
+    ) -> u32
+    pub fn RegOpenKeyExW(
+        hKey: ptr<HKEY>?,
+        lpSubKey: WStr?,
+        ulOptions: u32,
+        samDesired: u32,
+        mut phkResult: ptr<HKEY>?
+    ) -> u32
+    pub fn RegQueryValueExW(
+        hKey: ptr<HKEY>?,
+        lpValueName: WStr?,
+        lpReserved: ptr<u32>?,
+        lpType: ptr<u32>?,
+        lpData: ptr<u8>?,
+        lpcbData: ptr<u32>?
+    ) -> u32
+    pub fn RegSetValueExW(
+        hKey: ptr<HKEY>?,
+        lpValueName: WStr?,
+        Reserved: u32,
+        dwType: u32,
+        lpData: ptr<u8>?,
+        cbData: u32
+    ) -> u32
+}
+
+foreign "api-ms-win-core-realtime-l1-1-1" {
+    pub fn QueryInterruptTime(mut lpInterruptTime: u64)
+    pub fn QueryInterruptTimePrecise(mut lpInterruptTimePrecise: u64)
+}
+
+foreign "api-ms-win-core-synch-l1-2-0" {
+    pub fn WaitOnAddress(
+        Address: ptr<u8>,
+        CompareAddress: ptr<u8>,
+        AddressSize: usize,
+        dwMilliseconds: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn WakeByAddressAll(Address: ptr<u8>)
+    pub fn WakeByAddressSingle(Address: ptr<u8>)
+}
+
+foreign "bcryptprimitives" {
+    pub fn ProcessPrng(pbData: ptr<u8>, cbData: usize) -> i32
+}
+
+foreign "gdi32" {
+    pub fn BitBlt(
+        hdc: ptr<HDC>?,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        hdcSrc: ptr<HDC>?,
+        x1: i32,
+        y1: i32,
+        rop: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn CreateCompatibleBitmap(hdc: ptr<HDC>?, cx: i32, cy: i32) -> ptr<HBITMAP>?
+    pub fn CreateCompatibleDC(hdc: ptr<HDC>?) -> ptr<HDC>?
+    pub fn CreateDIBSection(
+        hdc: ptr<HDC>?,
+        pbmi: view BITMAPINFO,
+        usage: u32,
+        mut ppvBits: ptr<u8>?,
+        hSection: isize,
+        offset: u32
+    ) -> ptr<HBITMAP>?
+    pub fn CreateFontW(
+        cHeight: i32,
+        cWidth: i32,
+        cEscapement: i32,
+        cOrientation: i32,
+        cWeight: i32,
+        bItalic: u32,
+        bUnderline: u32,
+        bStrikeOut: u32,
+        iCharSet: u32,
+        iOutPrecision: u32,
+        iClipPrecision: u32,
+        iQuality: u32,
+        iPitchAndFamily: u32,
+        pszFaceName: WStr?
+    ) -> ptr<HFONT>?
+    pub fn CreatePen(iStyle: i32, cWidth: i32, color: u32) -> ptr<HPEN>?
+    pub fn CreateSolidBrush(color: u32) -> ptr<HBRUSH>?
+    pub fn DeleteDC(hdc: ptr<HDC>?) -> i32
+    pub fn DeleteObject(ho: ptr<HGDIOBJ>?) -> i32
+    pub fn GetStockObject(i: i32) -> ptr<HGDIOBJ>?
+    pub fn GetTextExtentPoint32W(hdc: ptr<HDC>?, lpString: WStr, c: i32, mut psizl: SIZE) -> i32
+    pub fn Rectangle(hdc: ptr<HDC>?, left: i32, top: i32, right: i32, bottom: i32) -> i32
+    pub fn SelectObject(hdc: ptr<HDC>?, h: ptr<HGDIOBJ>?) -> ptr<HGDIOBJ>?
+    pub fn SetBkMode(hdc: ptr<HDC>?, mode: i32) -> i32
+    pub fn SetTextColor(hdc: ptr<HDC>?, color: u32) -> u32
+    pub fn StretchDIBits(
+        hdc: ptr<HDC>?,
+        xDest: i32,
+        yDest: i32,
+        DestWidth: i32,
+        DestHeight: i32,
+        xSrc: i32,
+        ySrc: i32,
+        SrcWidth: i32,
+        SrcHeight: i32,
+        lpBits: ptr<u8>?,
+        lpbmi: view BITMAPINFO,
+        iUsage: u32,
+        rop: u32
+    ) -> i32
+    pub fn TextOutW(hdc: ptr<HDC>?, x: i32, y: i32, lpString: WStr, c: i32) -> i32
+}
+
+foreign "iphlpapi" {
+    pub fn GetAdaptersAddresses(
+        Family: u32,
+        Flags: u32,
+        Reserved: ptr<u8>?,
+        AdapterAddresses: ptr<IP_ADAPTER_ADDRESSES_LH>?,
+        mut SizePointer: u32
+    ) -> u32
+}
+
+foreign "kernel32" {
+    pub fn CancelIoEx(hFile: isize, lpOverlapped: ptr<OVERLAPPED>?) -> i32
+        fails WinError when result == 0
+    pub fn CancelSynchronousIo(hThread: isize) -> i32
+        fails WinError when result == 0
+    pub fn ChangeTimerQueueTimer(TimerQueue: isize, Timer: isize, DueTime: u32, Period: u32) -> i32
+        fails WinError when result == 0
+    pub fn CloseHandle(hObject: isize) -> i32
+        fails WinError when result == 0
+    pub fn ClosePseudoConsole(hPC: ptr<HPCON>?)
+    pub fn CreateEventW(
+        lpEventAttributes: ptr<SECURITY_ATTRIBUTES>?,
+        bManualReset: i32,
+        bInitialState: i32,
+        lpName: WStr?
+    ) -> isize
+        fails WinError when result == 0
+    pub fn CreateFileMappingW(
+        hFile: isize,
+        lpFileMappingAttributes: ptr<SECURITY_ATTRIBUTES>?,
+        flProtect: u32,
+        dwMaximumSizeHigh: u32,
+        dwMaximumSizeLow: u32,
+        lpName: WStr?
+    ) -> isize
+        fails WinError when result == 0
+    pub fn CreateFileW(
+        lpFileName: WStr,
+        dwDesiredAccess: u32,
+        dwShareMode: u32,
+        lpSecurityAttributes: ptr<SECURITY_ATTRIBUTES>?,
+        dwCreationDisposition: u32,
+        dwFlagsAndAttributes: u32,
+        hTemplateFile: isize
+    ) -> isize
+        fails WinError when result == -1
+    pub fn CreateIoCompletionPort(
+        FileHandle: isize,
+        ExistingCompletionPort: isize,
+        CompletionKey: usize,
+        NumberOfConcurrentThreads: u32
+    ) -> isize
+        fails WinError when result == 0
+    pub fn CreateJobObjectW(lpJobAttributes: ptr<SECURITY_ATTRIBUTES>?, lpName: WStr?) -> isize
+        fails WinError when result == 0
+    pub fn CreateNamedPipeW(
+        lpName: WStr,
+        dwOpenMode: u32,
+        dwPipeMode: u32,
+        nMaxInstances: u32,
+        nOutBufferSize: u32,
+        nInBufferSize: u32,
+        nDefaultTimeOut: u32,
+        lpSecurityAttributes: ptr<SECURITY_ATTRIBUTES>?
+    ) -> isize
+    pub fn CreatePipe(
+        mut hReadPipe: isize,
+        mut hWritePipe: isize,
+        lpPipeAttributes: ptr<SECURITY_ATTRIBUTES>?,
+        nSize: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn CreateProcessW(
+        lpApplicationName: WStr?,
+        lpCommandLine: ptr<u16>?,
+        lpProcessAttributes: ptr<SECURITY_ATTRIBUTES>?,
+        lpThreadAttributes: ptr<SECURITY_ATTRIBUTES>?,
+        bInheritHandles: i32,
+        dwCreationFlags: u32,
+        lpEnvironment: ptr<u8>?,
+        lpCurrentDirectory: WStr?,
+        lpStartupInfo: view STARTUPINFOW,
+        mut lpProcessInformation: PROCESS_INFORMATION
+    ) -> i32
+        fails WinError when result == 0
+    pub fn CreatePseudoConsole(
+        size: COORD,
+        hInput: isize,
+        hOutput: isize,
+        dwFlags: u32,
+        mut phPC: ptr<HPCON>?
+    ) -> i32
+    pub fn CreateSymbolicLinkW(lpSymlinkFileName: WStr, lpTargetFileName: WStr, dwFlags: u32) -> u8
+    pub fn CreateThread(
+        lpThreadAttributes: ptr<SECURITY_ATTRIBUTES>?,
+        dwStackSize: usize,
+        lpStartAddress: foreign fn(ptr<u8>?) -> u32,
+        lpParameter: ptr<u8>?,
+        dwCreationFlags: u32,
+        lpThreadId: ptr<u32>?
+    ) -> isize
+        fails WinError when result == 0
+    pub fn CreateTimerQueueTimer(
+        mut phNewTimer: isize,
+        TimerQueue: isize,
+        Callback: foreign fn(ptr<u8>?, u8),
+        Parameter: ptr<u8>?,
+        DueTime: u32,
+        Period: u32,
+        Flags: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn CreateWaitableTimerExW(
+        lpTimerAttributes: ptr<SECURITY_ATTRIBUTES>?,
+        lpTimerName: WStr?,
+        dwFlags: u32,
+        dwDesiredAccess: u32
+    ) -> isize
+        fails WinError when result == 0
+    pub fn DeleteProcThreadAttributeList(lpAttributeList: ptr<LPPROC_THREAD_ATTRIBUTE_LIST>?)
+    pub fn DeleteTimerQueueTimer(TimerQueue: isize, Timer: isize, CompletionEvent: isize) -> i32
+        fails WinError when result == 0
+    pub fn DeviceIoControl(
+        hDevice: isize,
+        dwIoControlCode: u32,
+        lpInBuffer: ptr<u8>?,
+        nInBufferSize: u32,
+        lpOutBuffer: ptr<u8>?,
+        nOutBufferSize: u32,
+        lpBytesReturned: ptr<u32>?,
+        lpOverlapped: ptr<OVERLAPPED>?
+    ) -> i32
+        fails WinError when result == 0
+    pub fn DuplicateHandle(
+        hSourceProcessHandle: isize,
+        hSourceHandle: isize,
+        hTargetProcessHandle: isize,
+        mut lpTargetHandle: isize,
+        dwDesiredAccess: u32,
+        bInheritHandle: i32,
+        dwOptions: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn ExitProcess(uExitCode: u32)
+    pub fn FlsAlloc(lpCallback: foreign fn(ptr<u8>?)?) -> u32
+    pub fn FlsFree(dwFlsIndex: u32) -> i32
+        fails WinError when result == 0
+    pub fn FlsSetValue(dwFlsIndex: u32, lpFlsData: ptr<u8>?) -> i32
+        fails WinError when result == 0
+    pub fn FlushFileBuffers(hFile: isize) -> i32
+        fails WinError when result == 0
+    pub fn FlushInstructionCache(hProcess: isize, lpBaseAddress: ptr<u8>?, dwSize: usize) -> i32
+        fails WinError when result == 0
+    pub fn FormatMessageW(
+        dwFlags: u32,
+        lpSource: ptr<u8>?,
+        dwMessageId: u32,
+        dwLanguageId: u32,
+        lpBuffer: ptr<u16>,
+        nSize: u32,
+        Arguments: ptr<ptr<i8>?>?
+    ) -> u32
+    pub fn FreeEnvironmentStringsW(penv: ptr<u16>) -> i32
+        fails WinError when result == 0
+    pub fn FreeLibrary(hLibModule: ptr<HMODULE>?) -> i32
+        fails WinError when result == 0
+    pub fn GenerateConsoleCtrlEvent(dwCtrlEvent: u32, dwProcessGroupId: u32) -> i32
+        fails WinError when result == 0
+    pub fn GetActiveProcessorCount(GroupNumber: u16) -> u32
+    pub fn GetCommandLineW() -> ptr<u16>?
+    pub fn GetComputerNameExW(NameType: i32, lpBuffer: ptr<u16>?, mut nSize: u32) -> i32
+        fails WinError when result == 0
+    pub fn GetComputerNameW(lpBuffer: ptr<u16>?, mut nSize: u32) -> i32
+        fails WinError when result == 0
+    pub fn GetConsoleCP() -> u32
+    pub fn GetConsoleMode(hConsoleHandle: isize, mut lpMode: u32) -> i32
+        fails WinError when result == 0
+    pub fn GetConsoleScreenBufferInfo(
+        hConsoleOutput: isize,
+        mut lpConsoleScreenBufferInfo: CONSOLE_SCREEN_BUFFER_INFO
+    ) -> i32
+        fails WinError when result == 0
+    pub fn GetCurrentDirectoryW(nBufferLength: u32, lpBuffer: ptr<u16>?) -> u32
+    pub fn GetCurrentProcess() -> isize
+    pub fn GetCurrentProcessId() -> u32
+    pub fn GetCurrentProcessorNumber() -> u32
+    pub fn GetCurrentThreadStackLimits(mut LowLimit: usize, mut HighLimit: usize)
+    pub fn GetEnvironmentStringsW() -> ptr<u16>?
+    pub fn GetEnvironmentVariableW(lpName: WStr?, lpBuffer: ptr<u16>?, nSize: u32) -> u32
+    pub fn GetExitCodeProcess(hProcess: isize, mut lpExitCode: u32) -> i32
+        fails WinError when result == 0
+    pub fn GetFileAttributesW(lpFileName: WStr) -> u32
+    pub fn GetFileSizeEx(hFile: isize, mut lpFileSize: i64) -> i32
+        fails WinError when result == 0
+    pub fn GetFileType(hFile: isize) -> u32
+    pub fn GetFinalPathNameByHandleW(
+        hFile: isize,
+        lpszFilePath: ptr<u16>,
+        cchFilePath: u32,
+        dwFlags: u32
+    ) -> u32
+    pub fn GetFullPathNameW(
+        lpFileName: WStr,
+        nBufferLength: u32,
+        lpBuffer: ptr<u16>?,
+        lpFilePart: ptr<ptr<u16>?>?
+    ) -> u32
+    pub fn GetLastError() -> u32
+    pub fn GetModuleFileNameW(hModule: ptr<HMODULE>?, lpFilename: ptr<u16>, nSize: u32) -> u32
+    pub fn GetModuleHandleA(lpModuleName: CStr?) -> ptr<HMODULE>?
+    pub fn GetModuleHandleW(lpModuleName: WStr?) -> ptr<HMODULE>?
+    pub fn GetOverlappedResult(
+        hFile: isize,
+        lpOverlapped: view OVERLAPPED,
+        mut lpNumberOfBytesTransferred: u32,
+        bWait: i32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn GetProcAddress(hModule: ptr<HMODULE>?, lpProcName: CStr) -> (foreign fn() -> isize)?
+    pub fn GetProcessAffinityMask(
+        hProcess: isize,
+        mut lpProcessAffinityMask: usize,
+        mut lpSystemAffinityMask: usize
+    ) -> i32
+        fails WinError when result == 0
+    pub fn GetProcessHeap() -> isize
+        fails WinError when result == 0
+    pub fn GetProcessTimes(
+        hProcess: isize,
+        mut lpCreationTime: FILETIME,
+        mut lpExitTime: FILETIME,
+        mut lpKernelTime: FILETIME,
+        mut lpUserTime: FILETIME
+    ) -> i32
+        fails WinError when result == 0
+    pub fn GetQueuedCompletionStatusEx(
+        CompletionPort: isize,
+        lpCompletionPortEntries: ptr<OVERLAPPED_ENTRY>,
+        ulCount: u32,
+        mut ulNumEntriesRemoved: u32,
+        dwMilliseconds: u32,
+        fAlertable: i32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn GetStdHandle(nStdHandle: u32) -> isize
+        fails WinError when result == 0
+    pub fn GetSystemInfo(mut lpSystemInfo: SYSTEM_INFO)
+    pub fn GetSystemTimeAsFileTime(mut lpSystemTimeAsFileTime: FILETIME)
+    pub fn GetSystemTimePreciseAsFileTime(mut lpSystemTimeAsFileTime: FILETIME)
+    pub fn GetTempPathW(nBufferLength: u32, lpBuffer: ptr<u16>?) -> u32
+    pub fn GetTickCount64() -> u64
+    pub fn GlobalAlloc(uFlags: u32, dwBytes: usize) -> ptr<HGLOBAL>?
+    pub fn GlobalFree(hMem: ptr<HGLOBAL>?) -> ptr<HGLOBAL>?
+    pub fn GlobalLock(hMem: ptr<HGLOBAL>?) -> ptr<u8>?
+    pub fn GlobalMemoryStatusEx(mut lpBuffer: MEMORYSTATUSEX) -> i32
+        fails WinError when result == 0
+    pub fn GlobalUnlock(hMem: ptr<HGLOBAL>?) -> i32
+        fails WinError when result == 0
+    pub fn HeapAlloc(hHeap: isize, dwFlags: u32, dwBytes: usize) -> ptr<u8>?
+    pub fn HeapFree(hHeap: isize, dwFlags: u32, lpMem: ptr<u8>?) -> i32
+        fails WinError when result == 0
+    pub fn InitializeProcThreadAttributeList(
+        lpAttributeList: ptr<LPPROC_THREAD_ATTRIBUTE_LIST>?,
+        dwAttributeCount: u32,
+        dwFlags: u32,
+        mut lpSize: usize
+    ) -> i32
+        fails WinError when result == 0
+    pub fn K32EnumProcessModules(
+        hProcess: isize,
+        lphModule: ptr<ptr<HMODULE>?>,
+        cb: u32,
+        mut lpcbNeeded: u32
+    ) -> i32
+    pub fn K32GetProcessMemoryInfo(
+        Process: isize,
+        ppsmemCounters: ptr<PROCESS_MEMORY_COUNTERS>,
+        cb: u32
+    ) -> i32
+    pub fn LoadLibraryExW(lpLibFileName: WStr, hFile: isize, dwFlags: u32) -> ptr<HMODULE>?
+    pub fn LoadLibraryW(lpLibFileName: WStr) -> ptr<HMODULE>?
+    pub fn LocalFree(hMem: ptr<HLOCAL>?) -> ptr<HLOCAL>?
+    pub fn LockFileEx(
+        hFile: isize,
+        dwFlags: u32,
+        dwReserved: u32,
+        nNumberOfBytesToLockLow: u32,
+        nNumberOfBytesToLockHigh: u32,
+        mut lpOverlapped: OVERLAPPED
+    ) -> i32
+        fails WinError when result == 0
+    pub fn MapViewOfFile(
+        hFileMappingObject: isize,
+        dwDesiredAccess: u32,
+        dwFileOffsetHigh: u32,
+        dwFileOffsetLow: u32,
+        dwNumberOfBytesToMap: usize
+    ) -> MEMORY_MAPPED_VIEW_ADDRESS
+    pub fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> isize
+        fails WinError when result == 0
+    pub fn OutputDebugStringW(lpOutputString: WStr?)
+    pub fn PeekConsoleInputW(
+        hConsoleInput: isize,
+        lpBuffer: ptr<INPUT_RECORD>,
+        nLength: u32,
+        mut lpNumberOfEventsRead: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn PostQueuedCompletionStatus(
+        CompletionPort: isize,
+        dwNumberOfBytesTransferred: u32,
+        dwCompletionKey: usize,
+        lpOverlapped: ptr<OVERLAPPED>?
+    ) -> i32
+        fails WinError when result == 0
+    pub fn QueryPerformanceCounter(mut lpPerformanceCount: i64) -> i32
+        fails WinError when result == 0
+    pub fn QueryPerformanceFrequency(mut lpFrequency: i64) -> i32
+        fails WinError when result == 0
+    pub fn ReadConsoleInputW(
+        hConsoleInput: isize,
+        lpBuffer: ptr<INPUT_RECORD>,
+        nLength: u32,
+        mut lpNumberOfEventsRead: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn ReadConsoleW(
+        hConsoleInput: isize,
+        lpBuffer: ptr<u8>,
+        nNumberOfCharsToRead: u32,
+        mut lpNumberOfCharsRead: u32,
+        pInputControl: ptr<CONSOLE_READCONSOLE_CONTROL>?
+    ) -> i32
+        fails WinError when result == 0
+    pub fn ReadDirectoryChangesW(
+        hDirectory: isize,
+        lpBuffer: ptr<u8>,
+        nBufferLength: u32,
+        bWatchSubtree: i32,
+        dwNotifyFilter: u32,
+        lpBytesReturned: ptr<u32>?,
+        lpOverlapped: ptr<OVERLAPPED>?,
+        lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?)?
+    ) -> i32
+        fails WinError when result == 0
+    pub fn ReadFile(
+        hFile: isize,
+        lpBuffer: ptr<u8>?,
+        nNumberOfBytesToRead: u32,
+        lpNumberOfBytesRead: ptr<u32>?,
+        lpOverlapped: ptr<OVERLAPPED>?
+    ) -> i32
+        fails WinError when result == 0
+    pub fn RegisterWaitForSingleObject(
+        mut phNewWaitObject: isize,
+        hObject: isize,
+        Callback: foreign fn(ptr<u8>?, u8),
+        Context: ptr<u8>?,
+        dwMilliseconds: u32,
+        dwFlags: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn ResetEvent(hEvent: isize) -> i32
+        fails WinError when result == 0
+    pub fn ResizePseudoConsole(hPC: ptr<HPCON>?, size: COORD) -> i32
+    pub fn SetConsoleCtrlHandler(HandlerRoutine: (foreign fn(u32) -> i32)?, Add: i32) -> i32
+        fails WinError when result == 0
+    pub fn SetConsoleMode(hConsoleHandle: isize, dwMode: u32) -> i32
+        fails WinError when result == 0
+    pub fn SetCurrentDirectoryW(lpPathName: WStr) -> i32
+    pub fn SetEnvironmentVariableW(lpName: WStr, lpValue: WStr?) -> i32
+        fails WinError when result == 0
+    pub fn SetEvent(hEvent: isize) -> i32
+        fails WinError when result == 0
+    pub fn SetFileCompletionNotificationModes(FileHandle: isize, Flags: u8) -> i32
+        fails WinError when result == 0
+    pub fn SetFileInformationByHandle(
+        hFile: isize,
+        FileInformationClass: i32,
+        lpFileInformation: ptr<u8>,
+        dwBufferSize: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn SetFilePointerEx(
+        hFile: isize,
+        liDistanceToMove: i64,
+        lpNewFilePointer: ptr<i64>?,
+        dwMoveMethod: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn SetInformationJobObject(
+        hJob: isize,
+        JobObjectInformationClass: i32,
+        lpJobObjectInformation: ptr<u8>,
+        cbJobObjectInformationLength: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn SetLastError(dwErrCode: u32)
+    pub fn SetStdHandle(nStdHandle: u32, hHandle: isize) -> i32
+        fails WinError when result == 0
+    pub fn SetThreadDescription(hThread: isize, lpThreadDescription: WStr) -> i32
+    pub fn SetThreadErrorMode(dwNewMode: u32, lpOldMode: ptr<u32>?) -> i32
+        fails WinError when result == 0
+    pub fn SetThreadGroupAffinity(
+        hThread: isize,
+        GroupAffinity: view GROUP_AFFINITY,
+        PreviousGroupAffinity: ptr<GROUP_AFFINITY>?
+    ) -> i32
+    pub fn SetThreadStackGuarantee(mut StackSizeInBytes: u32) -> i32
+        fails WinError when result == 0
+    pub fn SetWaitableTimer(
+        hTimer: isize,
+        lpDueTime: view i64,
+        lPeriod: i32,
+        pfnCompletionRoutine: foreign fn(ptr<u8>?, u32, u32)?,
+        lpArgToCompletionRoutine: ptr<u8>?,
+        fResume: i32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn Sleep(dwMilliseconds: u32)
+    pub fn SwitchToThread() -> i32
+    pub fn TerminateJobObject(hJob: isize, uExitCode: u32) -> i32
+        fails WinError when result == 0
+    pub fn TerminateProcess(hProcess: isize, uExitCode: u32) -> i32
+        fails WinError when result == 0
+    pub fn UnlockFileEx(
+        hFile: isize,
+        dwReserved: u32,
+        nNumberOfBytesToUnlockLow: u32,
+        nNumberOfBytesToUnlockHigh: u32,
+        mut lpOverlapped: OVERLAPPED
+    ) -> i32
+        fails WinError when result == 0
+    pub fn UnmapViewOfFile(lpBaseAddress: MEMORY_MAPPED_VIEW_ADDRESS) -> i32
+        fails WinError when result == 0
+    pub fn UnregisterWaitEx(WaitHandle: isize, CompletionEvent: isize) -> i32
+        fails WinError when result == 0
+    pub fn UpdateProcThreadAttribute(
+        lpAttributeList: ptr<LPPROC_THREAD_ATTRIBUTE_LIST>?,
+        dwFlags: u32,
+        Attribute: usize,
+        lpValue: ptr<u8>?,
+        cbSize: usize,
+        lpPreviousValue: ptr<u8>?,
+        lpReturnSize: ptr<usize>?
+    ) -> i32
+        fails WinError when result == 0
+    pub fn VirtualAlloc(
+        lpAddress: ptr<u8>?,
+        dwSize: usize,
+        flAllocationType: u32,
+        flProtect: u32
+    ) -> ptr<u8>?
+    pub fn VirtualFree(lpAddress: ptr<u8>, dwSize: usize, dwFreeType: u32) -> i32
+        fails WinError when result == 0
+    pub fn VirtualProtect(
+        lpAddress: ptr<u8>,
+        dwSize: usize,
+        flNewProtect: u32,
+        mut lpflOldProtect: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn WaitForMultipleObjects(
+        nCount: u32,
+        lpHandles: ptr<isize>,
+        bWaitAll: i32,
+        dwMilliseconds: u32
+    ) -> u32
+    pub fn WaitForSingleObject(hHandle: isize, dwMilliseconds: u32) -> u32
+    pub fn WriteConsoleW(
+        hConsoleOutput: isize,
+        lpBuffer: WStr,
+        nNumberOfCharsToWrite: u32,
+        lpNumberOfCharsWritten: ptr<u32>?,
+        lpReserved: ptr<u8>?
+    ) -> i32
+        fails WinError when result == 0
+    pub fn WriteFile(
+        hFile: isize,
+        lpBuffer: ptr<u8>?,
+        nNumberOfBytesToWrite: u32,
+        lpNumberOfBytesWritten: ptr<u32>?,
+        lpOverlapped: ptr<OVERLAPPED>?
+    ) -> i32
+        fails WinError when result == 0
+}
+
+foreign "mswsock" {
+    pub fn AcceptEx(
+        sListenSocket: usize,
+        sAcceptSocket: usize,
+        lpOutputBuffer: ptr<u8>,
+        dwReceiveDataLength: u32,
+        dwLocalAddressLength: u32,
+        dwRemoteAddressLength: u32,
+        mut lpdwBytesReceived: u32,
+        mut lpOverlapped: OVERLAPPED
+    ) -> i32
+}
+
+foreign "ole32" {
+    pub fn CoCreateInstance(
+        rclsid: view GUID,
+        pUnkOuter: ptr<u8>?,
+        dwClsContext: u32,
+        riid: view GUID,
+        mut ppv: ptr<u8>?
+    ) -> i32
+    pub fn CoInitializeEx(pvReserved: ptr<u8>?, dwCoInit: u32) -> i32
+    pub fn CoTaskMemFree(pv: ptr<u8>?)
+    pub fn CoUninitialize()
+}
+
+foreign "shell32" {
+    pub fn SHGetKnownFolderPath(
+        rfid: view GUID,
+        dwFlags: u32,
+        hToken: isize,
+        mut ppszPath: ptr<u16>?
+    ) -> i32
+    pub fn ShellExecuteW(
+        hwnd: ptr<HWND>?,
+        lpOperation: WStr?,
+        lpFile: WStr,
+        lpParameters: WStr?,
+        lpDirectory: WStr?,
+        nShowCmd: i32
+    ) -> ptr<HINSTANCE>?
+}
+
+foreign "user32" {
+    pub fn AdjustWindowRectEx(mut lpRect: RECT, dwStyle: u32, bMenu: i32, dwExStyle: u32) -> i32
+        fails WinError when result == 0
+    pub fn BeginPaint(hWnd: ptr<HWND>?, mut lpPaint: PAINTSTRUCT) -> ptr<HDC>?
+    pub fn ClientToScreen(hWnd: ptr<HWND>?, mut lpPoint: POINT) -> i32
+    pub fn CloseClipboard() -> i32
+        fails WinError when result == 0
+    pub fn CreateWindowExW(
+        dwExStyle: u32,
+        lpClassName: WStr?,
+        lpWindowName: WStr?,
+        dwStyle: u32,
+        X: i32,
+        Y: i32,
+        nWidth: i32,
+        nHeight: i32,
+        hWndParent: ptr<HWND>?,
+        hMenu: ptr<HMENU>?,
+        hInstance: ptr<HINSTANCE>?,
+        lpParam: ptr<u8>?
+    ) -> ptr<HWND>?
+    pub fn DefWindowProcW(hWnd: ptr<HWND>?, Msg: u32, wParam: usize, lParam: isize) -> isize
+    pub fn DestroyWindow(hWnd: ptr<HWND>?) -> i32
+        fails WinError when result == 0
+    pub fn DispatchMessageW(lpMsg: view MSG) -> isize
+    pub fn EmptyClipboard() -> i32
+        fails WinError when result == 0
+    pub fn EndPaint(hWnd: ptr<HWND>?, lpPaint: view PAINTSTRUCT) -> i32
+    pub fn EnumDisplayMonitors(
+        hdc: ptr<HDC>?,
+        lprcClip: ptr<RECT>?,
+        lpfnEnum: foreign fn(ptr<HMONITOR>?, ptr<HDC>?, ptr<RECT>?, isize) -> i32,
+        dwData: isize
+    ) -> i32
+    pub fn EnumWindows(lpEnumFunc: foreign fn(ptr<HWND>?, isize) -> i32, lParam: isize) -> i32
+        fails WinError when result == 0
+    pub fn FillRect(hDC: ptr<HDC>?, lprc: view RECT, hbr: ptr<HBRUSH>?) -> i32
+    pub fn GetAsyncKeyState(vKey: i32) -> i16
+    pub fn GetClientRect(hWnd: ptr<HWND>?, mut lpRect: RECT) -> i32
+        fails WinError when result == 0
+    pub fn GetClipboardData(uFormat: u32) -> isize
+        fails WinError when result == 0
+    pub fn GetCursorPos(mut lpPoint: POINT) -> i32
+        fails WinError when result == 0
+    pub fn GetDC(hWnd: ptr<HWND>?) -> ptr<HDC>?
+    pub fn GetDpiForWindow(hwnd: ptr<HWND>?) -> u32
+    pub fn GetForegroundWindow() -> ptr<HWND>?
+    pub fn GetKeyState(nVirtKey: i32) -> i16
+    pub fn GetMessageW(
+        mut lpMsg: MSG,
+        hWnd: ptr<HWND>?,
+        wMsgFilterMin: u32,
+        wMsgFilterMax: u32
+    ) -> i32
+        fails WinError when result == -1
+    pub fn GetMonitorInfoW(hMonitor: ptr<HMONITOR>?, mut lpmi: MONITORINFO) -> i32
+    pub fn GetSystemMetrics(nIndex: i32) -> i32
+    pub fn GetWindowLongPtrW(hWnd: ptr<HWND>?, nIndex: i32) -> isize
+    pub fn GetWindowRect(hWnd: ptr<HWND>?, mut lpRect: RECT) -> i32
+        fails WinError when result == 0
+    pub fn GetWindowTextW(hWnd: ptr<HWND>?, lpString: ptr<u16>, nMaxCount: i32) -> i32
+    pub fn InvalidateRect(hWnd: ptr<HWND>?, lpRect: ptr<RECT>?, bErase: i32) -> i32
+    pub fn IsWindow(hWnd: ptr<HWND>?) -> i32
+    pub fn KillTimer(hWnd: ptr<HWND>?, uIDEvent: usize) -> i32
+        fails WinError when result == 0
+    pub fn LoadCursorW(hInstance: ptr<HINSTANCE>?, lpCursorName: WStr) -> ptr<HCURSOR>?
+    pub fn LoadIconW(hInstance: ptr<HINSTANCE>?, lpIconName: WStr) -> ptr<HICON>?
+    pub fn MessageBoxW(hWnd: ptr<HWND>?, lpText: WStr?, lpCaption: WStr?, uType: u32) -> i32
+    pub fn MonitorFromWindow(hwnd: ptr<HWND>?, dwFlags: u32) -> ptr<HMONITOR>?
+    pub fn MoveWindow(
+        hWnd: ptr<HWND>?,
+        X: i32,
+        Y: i32,
+        nWidth: i32,
+        nHeight: i32,
+        bRepaint: i32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn OpenClipboard(hWndNewOwner: ptr<HWND>?) -> i32
+        fails WinError when result == 0
+    pub fn PeekMessageW(
+        mut lpMsg: MSG,
+        hWnd: ptr<HWND>?,
+        wMsgFilterMin: u32,
+        wMsgFilterMax: u32,
+        wRemoveMsg: u32
+    ) -> i32
+    pub fn PostMessageW(hWnd: ptr<HWND>?, Msg: u32, wParam: usize, lParam: isize) -> i32
+        fails WinError when result == 0
+    pub fn PostQuitMessage(nExitCode: i32)
+    pub fn RegisterClassExW(param0: view WNDCLASSEXW) -> u16
+        fails WinError when result == 0
+    pub fn ReleaseCapture() -> i32
+        fails WinError when result == 0
+    pub fn ReleaseDC(hWnd: ptr<HWND>?, hDC: ptr<HDC>?) -> i32
+    pub fn ScreenToClient(hWnd: ptr<HWND>?, mut lpPoint: POINT) -> i32
+    pub fn SendMessageW(hWnd: ptr<HWND>?, Msg: u32, wParam: usize, lParam: isize) -> isize
+    pub fn SetCapture(hWnd: ptr<HWND>?) -> ptr<HWND>?
+    pub fn SetClipboardData(uFormat: u32, hMem: isize) -> isize
+        fails WinError when result == 0
+    pub fn SetCursor(hCursor: ptr<HCURSOR>?) -> ptr<HCURSOR>?
+    pub fn SetFocus(hWnd: ptr<HWND>?) -> ptr<HWND>?
+    pub fn SetForegroundWindow(hWnd: ptr<HWND>?) -> i32
+    pub fn SetProcessDpiAwarenessContext(value: ptr<DPI_AWARENESS_CONTEXT>?) -> i32
+        fails WinError when result == 0
+    pub fn SetTimer(
+        hWnd: ptr<HWND>?,
+        nIDEvent: usize,
+        uElapse: u32,
+        lpTimerFunc: foreign fn(ptr<HWND>?, u32, usize, u32)?
+    ) -> usize
+    pub fn SetWindowLongPtrW(hWnd: ptr<HWND>?, nIndex: i32, dwNewLong: isize) -> isize
+    pub fn SetWindowPos(
+        hWnd: ptr<HWND>?,
+        hWndInsertAfter: ptr<HWND>?,
+        X: i32,
+        Y: i32,
+        cx: i32,
+        cy: i32,
+        uFlags: u32
+    ) -> i32
+        fails WinError when result == 0
+    pub fn SetWindowTextW(hWnd: ptr<HWND>?, lpString: WStr?) -> i32
+        fails WinError when result == 0
+    pub fn ShowWindow(hWnd: ptr<HWND>?, nCmdShow: i32) -> i32
+    pub fn TranslateMessage(lpMsg: view MSG) -> i32
+    pub fn UnregisterClassW(lpClassName: WStr, hInstance: ptr<HINSTANCE>?) -> i32
+        fails WinError when result == 0
+    pub fn UpdateWindow(hWnd: ptr<HWND>?) -> i32
+}
+
+foreign "ws2_32" {
+    pub fn FreeAddrInfoExW(pAddrInfoEx: ptr<ADDRINFOEXW>?)
+    pub fn GetAddrInfoExCancel(lpHandle: view isize) -> i32
+    pub fn GetAddrInfoExOverlappedResult(lpOverlapped: view OVERLAPPED) -> i32
+    pub fn GetAddrInfoExW(
+        pName: WStr?,
+        pServiceName: WStr?,
+        dwNameSpace: u32,
+        lpNspId: ptr<GUID>?,
+        hints: ptr<ADDRINFOEXW>?,
+        mut ppResult: ptr<ADDRINFOEXW>?,
+        timeout: ptr<TIMEVAL>?,
+        lpOverlapped: ptr<OVERLAPPED>?,
+        lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?)?,
+        lpHandle: ptr<isize>?
+    ) -> i32
+    pub fn WSAGetLastError() -> i32
+    pub fn WSAIoctl(
+        s: usize,
+        dwIoControlCode: u32,
+        lpvInBuffer: ptr<u8>?,
+        cbInBuffer: u32,
+        lpvOutBuffer: ptr<u8>?,
+        cbOutBuffer: u32,
+        mut lpcbBytesReturned: u32,
+        lpOverlapped: ptr<OVERLAPPED>?,
+        lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?, u32)?
+    ) -> i32
+    pub fn WSARecv(
+        s: usize,
+        lpBuffers: ptr<WSABUF>,
+        dwBufferCount: u32,
+        lpNumberOfBytesRecvd: ptr<u32>?,
+        mut lpFlags: u32,
+        lpOverlapped: ptr<OVERLAPPED>?,
+        lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?, u32)?
+    ) -> i32
+    pub fn WSARecvFrom(
+        s: usize,
+        lpBuffers: ptr<WSABUF>,
+        dwBufferCount: u32,
+        lpNumberOfBytesRecvd: ptr<u32>?,
+        mut lpFlags: u32,
+        lpFrom: ptr<SOCKADDR>?,
+        lpFromlen: ptr<i32>?,
+        lpOverlapped: ptr<OVERLAPPED>?,
+        lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?, u32)?
+    ) -> i32
+    pub fn WSASend(
+        s: usize,
+        lpBuffers: ptr<WSABUF>,
+        dwBufferCount: u32,
+        lpNumberOfBytesSent: ptr<u32>?,
+        dwFlags: u32,
+        lpOverlapped: ptr<OVERLAPPED>?,
+        lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?, u32)?
+    ) -> i32
+    pub fn WSASendTo(
+        s: usize,
+        lpBuffers: ptr<WSABUF>,
+        dwBufferCount: u32,
+        lpNumberOfBytesSent: ptr<u32>?,
+        dwFlags: u32,
+        lpTo: ptr<SOCKADDR>?,
+        iTolen: i32,
+        lpOverlapped: ptr<OVERLAPPED>?,
+        lpCompletionRoutine: foreign fn(u32, u32, ptr<OVERLAPPED>?, u32)?
+    ) -> i32
+    pub fn WSASocketW(
+        af: i32,
+        type_: i32,
+        protocol: i32,
+        lpProtocolInfo: ptr<WSAPROTOCOL_INFOW>?,
+        g: u32,
+        dwFlags: u32
+    ) -> usize
+    pub fn WSAStartup(wVersionRequested: u16, mut lpWSAData: WSADATA) -> i32
+}
+
+pub const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x8000
+pub const ANSI_FIXED_FONT: i32 = 11
+pub const ANSI_VAR_FONT: i32 = 12
+pub const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000
+pub const BLACKNESS: u32 = 66
+pub const BLACK_BRUSH: i32 = 4
+pub const BLACK_PEN: i32 = 7
+pub const CAPTUREBLT: u32 = 0x40000000
+pub const CLSCTX_ACTIVATE_32_BIT_SERVER: u32 = 0x40000
+pub const CLSCTX_ACTIVATE_64_BIT_SERVER: u32 = 0x80000
+pub const CLSCTX_ACTIVATE_AAA_AS_IU: u32 = 0x800000
+pub const CLSCTX_ACTIVATE_ARM32_SERVER: u32 = 0x2000000
+pub const CLSCTX_ACTIVATE_X86_SERVER: u32 = 0x40000
+pub const CLSCTX_ALL: u32 = 23
+pub const CLSCTX_ALLOW_LOWER_TRUST_REGISTRATION: u32 = 0x4000000
+pub const CLSCTX_APPCONTAINER: u32 = 0x400000
+pub const CLSCTX_DISABLE_AAA: u32 = 0x8000
+pub const CLSCTX_DO_NOT_ELEVATE_SERVER: u32 = 0x10000000
+pub const CLSCTX_ENABLE_AAA: u32 = 0x10000
+pub const CLSCTX_ENABLE_CLOAKING: u32 = 0x100000
+pub const CLSCTX_ENABLE_CODE_DOWNLOAD: u32 = 0x2000
+pub const CLSCTX_FROM_DEFAULT_CONTEXT: u32 = 0x20000
+pub const CLSCTX_INPROC_HANDLER: u32 = 2
+pub const CLSCTX_INPROC_HANDLER16: u32 = 32
+pub const CLSCTX_INPROC_SERVER: u32 = 1
+pub const CLSCTX_INPROC_SERVER16: u32 = 8
+pub const CLSCTX_LOCAL_SERVER: u32 = 4
+pub const CLSCTX_NO_CODE_DOWNLOAD: u32 = 1024
+pub const CLSCTX_NO_CUSTOM_MARSHAL: u32 = 0x1000
+pub const CLSCTX_NO_FAILURE_LOG: u32 = 0x4000
+pub const CLSCTX_PS_DLL: u32 = 0x80000000
+pub const CLSCTX_REMOTE_SERVER: u32 = 16
+pub const CLSCTX_RESERVED1: u32 = 64
+pub const CLSCTX_RESERVED2: u32 = 128
+pub const CLSCTX_RESERVED3: u32 = 256
+pub const CLSCTX_RESERVED4: u32 = 512
+pub const CLSCTX_RESERVED5: u32 = 2048
+pub const CLSCTX_RESERVED6: u32 = 0x1000000
+pub const CLSCTX_SERVER: u32 = 21
+pub const CLSCTX_SERVER_MUST_BE_EQUAL_OR_GREATER_PRIVILEGE: u32 = 0x8000000
+pub const CREATE_ALWAYS: u32 = 2
+pub const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x1000000
+pub const CREATE_DEFAULT_ERROR_MODE: u32 = 0x4000000
+pub const CREATE_FORCEDOS: u32 = 0x2000
+pub const CREATE_IGNORE_SYSTEM_DEFAULT: u32 = 0x80000000
+pub const CREATE_NEW: u32 = 1
+pub const CREATE_NEW_CONSOLE: u32 = 16
+pub const CREATE_NEW_PROCESS_GROUP: u32 = 512
+pub const CREATE_NO_WINDOW: u32 = 0x8000000
+pub const CREATE_PRESERVE_CODE_AUTHZ_LEVEL: u32 = 0x2000000
+pub const CREATE_PROTECTED_PROCESS: u32 = 0x40000
+pub const CREATE_SECURE_PROCESS: u32 = 0x400000
+pub const CREATE_SEPARATE_WOW_VDM: u32 = 2048
+pub const CREATE_SHARED_WOW_VDM: u32 = 0x1000
+pub const CREATE_SUSPENDED: u32 = 4
+pub const CREATE_UNICODE_ENVIRONMENT: u32 = 1024
+pub const CW_USEDEFAULT: i32 = -2147483648
+pub const ComputerNameDnsDomain: i32 = 2
+pub const ComputerNameDnsFullyQualified: i32 = 3
+pub const ComputerNameDnsHostname: i32 = 1
+pub const ComputerNameMax: i32 = 8
+pub const ComputerNameNetBIOS: i32 = 0
+pub const ComputerNamePhysicalDnsDomain: i32 = 6
+pub const ComputerNamePhysicalDnsFullyQualified: i32 = 7
+pub const ComputerNamePhysicalDnsHostname: i32 = 5
+pub const ComputerNamePhysicalNetBIOS: i32 = 4
+pub const DC_BRUSH: i32 = 18
+pub const DC_PEN: i32 = 19
+pub const DEBUG_ONLY_THIS_PROCESS: u32 = 2
+pub const DEBUG_PROCESS: u32 = 1
+pub const DEFAULT_GUI_FONT: i32 = 17
+pub const DEFAULT_PALETTE: i32 = 15
+pub const DETACHED_PROCESS: u32 = 8
+pub const DEVICE_DEFAULT_FONT: i32 = 14
+pub const DIB_PAL_COLORS: u32 = 1
+pub const DIB_RGB_COLORS: u32 = 0
+pub const DISABLE_NEWLINE_AUTO_RETURN: u32 = 8
+pub const DKGRAY_BRUSH: i32 = 3
+pub const DNS_ERROR_INVALID_DATA: u32 = 13
+pub const DNS_ERROR_INVALID_NAME: u32 = 123
+pub const DNS_ERROR_NO_MEMORY: u32 = 14
+pub const DNS_ERROR_RCODE_NO_ERROR: u32 = 0
+pub const DONT_RESOLVE_DLL_REFERENCES: u32 = 1
+pub const DSTINVERT: u32 = 0x550009
+pub const DUPLICATE_CLOSE_SOURCE: u32 = 1
+pub const DUPLICATE_SAME_ACCESS: u32 = 2
+pub const ENABLE_AUTO_POSITION: u32 = 256
+pub const ENABLE_ECHO_INPUT: u32 = 4
+pub const ENABLE_EXTENDED_FLAGS: u32 = 128
+pub const ENABLE_INSERT_MODE: u32 = 32
+pub const ENABLE_LINE_INPUT: u32 = 2
+pub const ENABLE_LVB_GRID_WORLDWIDE: u32 = 16
+pub const ENABLE_MOUSE_INPUT: u32 = 16
+pub const ENABLE_PROCESSED_INPUT: u32 = 1
+pub const ENABLE_PROCESSED_OUTPUT: u32 = 1
+pub const ENABLE_QUICK_EDIT_MODE: u32 = 64
+pub const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 512
+pub const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 4
+pub const ENABLE_WINDOW_INPUT: u32 = 8
+pub const ENABLE_WRAP_AT_EOL_OUTPUT: u32 = 2
+pub const ERROR_ACCESS_DENIED: u32 = 5
+pub const ERROR_ADAP_HDW_ERR: u32 = 57
+pub const ERROR_ALREADY_ASSIGNED: u32 = 85
+pub const ERROR_ALREADY_EXISTS: u32 = 183
+pub const ERROR_ARENA_TRASHED: u32 = 7
+pub const ERROR_ATOMIC_LOCKS_NOT_SUPPORTED: u32 = 174
+pub const ERROR_AUTODATASEG_EXCEEDS_64k: u32 = 199
+pub const ERROR_BAD_ARGUMENTS: u32 = 160
+pub const ERROR_BAD_COMMAND: u32 = 22
+pub const ERROR_BAD_DEV_TYPE: u32 = 66
+pub const ERROR_BAD_DRIVER_LEVEL: u32 = 119
+pub const ERROR_BAD_ENVIRONMENT: u32 = 10
+pub const ERROR_BAD_EXE_FORMAT: u32 = 193
+pub const ERROR_BAD_FILE_TYPE: u32 = 222
+pub const ERROR_BAD_FORMAT: u32 = 11
+pub const ERROR_BAD_LENGTH: u32 = 24
+pub const ERROR_BAD_NETPATH: u32 = 53
+pub const ERROR_BAD_NET_NAME: u32 = 67
+pub const ERROR_BAD_NET_RESP: u32 = 58
+pub const ERROR_BAD_PATHNAME: u32 = 161
+pub const ERROR_BAD_PIPE: u32 = 230
+pub const ERROR_BAD_REM_ADAP: u32 = 60
+pub const ERROR_BAD_THREADID_ADDR: u32 = 159
+pub const ERROR_BAD_UNIT: u32 = 20
+pub const ERROR_BROKEN_PIPE: u32 = 109
+pub const ERROR_BUFFER_OVERFLOW: u32 = 111
+pub const ERROR_BUSY: u32 = 170
+pub const ERROR_BUSY_DRIVE: u32 = 142
+pub const ERROR_CALL_NOT_IMPLEMENTED: u32 = 120
+pub const ERROR_CANCELLED: u32 = 1223
+pub const ERROR_CANCEL_VIOLATION: u32 = 173
+pub const ERROR_CANNOT_COPY: u32 = 266
+pub const ERROR_CANNOT_MAKE: u32 = 82
+pub const ERROR_CHECKOUT_REQUIRED: u32 = 221
+pub const ERROR_CHILD_NOT_COMPLETE: u32 = 129
+pub const ERROR_CRC: u32 = 23
+pub const ERROR_CURRENT_DIRECTORY: u32 = 16
+pub const ERROR_DEVICE_SUPPORT_IN_PROGRESS: u32 = 171
+pub const ERROR_DEV_NOT_EXIST: u32 = 55
+pub const ERROR_DIRECTORY: u32 = 267
+pub const ERROR_DIRECT_ACCESS_HANDLE: u32 = 130
+pub const ERROR_DIR_NOT_EMPTY: u32 = 145
+pub const ERROR_DIR_NOT_ROOT: u32 = 144
+pub const ERROR_DISCARDED: u32 = 157
+pub const ERROR_DISK_CHANGE: u32 = 107
+pub const ERROR_DISK_FULL: u32 = 112
+pub const ERROR_DRIVE_LOCKED: u32 = 108
+pub const ERROR_DUP_NAME: u32 = 52
+pub const ERROR_DYNLINK_FROM_INVALID_RING: u32 = 196
+pub const ERROR_EAS_DIDNT_FIT: u32 = 275
+pub const ERROR_EAS_NOT_SUPPORTED: u32 = 282
+pub const ERROR_EA_FILE_CORRUPT: u32 = 276
+pub const ERROR_EA_LIST_INCONSISTENT: u32 = 255
+pub const ERROR_EA_TABLE_FULL: u32 = 277
+pub const ERROR_ENVVAR_NOT_FOUND: u32 = 203
+pub const ERROR_EXCL_SEM_ALREADY_OWNED: u32 = 101
+pub const ERROR_EXE_CANNOT_MODIFY_SIGNED_BINARY: u32 = 217
+pub const ERROR_EXE_CANNOT_MODIFY_STRONG_SIGNED_BINARY: u32 = 218
+pub const ERROR_EXE_MACHINE_TYPE_MISMATCH: u32 = 216
+pub const ERROR_EXE_MARKED_INVALID: u32 = 192
+pub const ERROR_FAIL_I24: u32 = 83
+pub const ERROR_FILENAME_EXCED_RANGE: u32 = 206
+pub const ERROR_FILE_CHECKED_OUT: u32 = 220
+pub const ERROR_FILE_EXISTS: u32 = 80
+pub const ERROR_FILE_NOT_FOUND: u32 = 2
+pub const ERROR_FILE_TOO_LARGE: u32 = 223
+pub const ERROR_FORMS_AUTH_REQUIRED: u32 = 224
+pub const ERROR_GEN_FAILURE: u32 = 31
+pub const ERROR_HANDLE_DISK_FULL: u32 = 39
+pub const ERROR_HANDLE_EOF: u32 = 38
+pub const ERROR_INFLOOP_IN_RELOC_CHAIN: u32 = 202
+pub const ERROR_INSUFFICIENT_BUFFER: u32 = 122
+pub const ERROR_INVALID_ACCESS: u32 = 12
+pub const ERROR_INVALID_AT_INTERRUPT_TIME: u32 = 104
+pub const ERROR_INVALID_BLOCK: u32 = 9
+pub const ERROR_INVALID_CATEGORY: u32 = 117
+pub const ERROR_INVALID_DATA: u32 = 13
+pub const ERROR_INVALID_DRIVE: u32 = 15
+pub const ERROR_INVALID_EA_HANDLE: u32 = 278
+pub const ERROR_INVALID_EA_NAME: u32 = 254
+pub const ERROR_INVALID_EVENT_COUNT: u32 = 151
+pub const ERROR_INVALID_EXE_SIGNATURE: u32 = 191
+pub const ERROR_INVALID_FLAG_NUMBER: u32 = 186
+pub const ERROR_INVALID_FUNCTION: u32 = 1
+pub const ERROR_INVALID_HANDLE: u32 = 6
+pub const ERROR_INVALID_LEVEL: u32 = 124
+pub const ERROR_INVALID_LIST_FORMAT: u32 = 153
+pub const ERROR_INVALID_MINALLOCSIZE: u32 = 195
+pub const ERROR_INVALID_MODULETYPE: u32 = 190
+pub const ERROR_INVALID_NAME: u32 = 123
+pub const ERROR_INVALID_ORDINAL: u32 = 182
+pub const ERROR_INVALID_PARAMETER: u32 = 87
+pub const ERROR_INVALID_PASSWORD: u32 = 86
+pub const ERROR_INVALID_SEGDPL: u32 = 198
+pub const ERROR_INVALID_SEGMENT_NUMBER: u32 = 180
+pub const ERROR_INVALID_SIGNAL_NUMBER: u32 = 209
+pub const ERROR_INVALID_STACKSEG: u32 = 189
+pub const ERROR_INVALID_STARTING_CODESEG: u32 = 188
+pub const ERROR_INVALID_TARGET_HANDLE: u32 = 114
+pub const ERROR_INVALID_VERIFY_SWITCH: u32 = 118
+pub const ERROR_IOPL_NOT_ENABLED: u32 = 197
+pub const ERROR_IO_INCOMPLETE: u32 = 996
+pub const ERROR_IO_PENDING: u32 = 997
+pub const ERROR_IS_JOINED: u32 = 134
+pub const ERROR_IS_JOIN_PATH: u32 = 147
+pub const ERROR_IS_JOIN_TARGET: u32 = 133
+pub const ERROR_IS_SUBSTED: u32 = 135
+pub const ERROR_IS_SUBST_PATH: u32 = 146
+pub const ERROR_IS_SUBST_TARGET: u32 = 149
+pub const ERROR_ITERATED_DATA_EXCEEDS_64k: u32 = 194
+pub const ERROR_JOIN_TO_JOIN: u32 = 138
+pub const ERROR_JOIN_TO_SUBST: u32 = 140
+pub const ERROR_LABEL_TOO_LONG: u32 = 154
+pub const ERROR_LOCKED: u32 = 212
+pub const ERROR_LOCK_FAILED: u32 = 167
+pub const ERROR_LOCK_VIOLATION: u32 = 33
+pub const ERROR_MAX_THRDS_REACHED: u32 = 164
+pub const ERROR_META_EXPANSION_TOO_LONG: u32 = 208
+pub const ERROR_MOD_NOT_FOUND: u32 = 126
+pub const ERROR_MORE_DATA: u32 = 234
+pub const ERROR_NEGATIVE_SEEK: u32 = 131
+pub const ERROR_NESTING_NOT_ALLOWED: u32 = 215
+pub const ERROR_NETNAME_DELETED: u32 = 64
+pub const ERROR_NETWORK_ACCESS_DENIED: u32 = 65
+pub const ERROR_NETWORK_BUSY: u32 = 54
+pub const ERROR_NET_WRITE_FAULT: u32 = 88
+pub const ERROR_NOACCESS: u32 = 998
+pub const ERROR_NOT_DOS_DISK: u32 = 26
+pub const ERROR_NOT_ENOUGH_MEMORY: u32 = 8
+pub const ERROR_NOT_FOUND: u32 = 1168
+pub const ERROR_NOT_JOINED: u32 = 136
+pub const ERROR_NOT_LOCKED: u32 = 158
+pub const ERROR_NOT_OWNER: u32 = 288
+pub const ERROR_NOT_READY: u32 = 21
+pub const ERROR_NOT_SAME_DEVICE: u32 = 17
+pub const ERROR_NOT_SUBSTED: u32 = 137
+pub const ERROR_NOT_SUPPORTED: u32 = 50
+pub const ERROR_NO_DATA: u32 = 232
+pub const ERROR_NO_MORE_FILES: u32 = 18
+pub const ERROR_NO_MORE_ITEMS: u32 = 259
+pub const ERROR_NO_MORE_SEARCH_HANDLES: u32 = 113
+pub const ERROR_NO_PROC_SLOTS: u32 = 89
+pub const ERROR_NO_SIGNAL_SENT: u32 = 205
+pub const ERROR_NO_SPOOL_SPACE: u32 = 62
+pub const ERROR_NO_VOLUME_LABEL: u32 = 125
+pub const ERROR_NO_WORK_DONE: u32 = 235
+pub const ERROR_OPEN_FAILED: u32 = 110
+pub const ERROR_OPERATION_ABORTED: u32 = 995
+pub const ERROR_OPLOCK_NOT_GRANTED: u32 = 300
+pub const ERROR_OUTOFMEMORY: u32 = 14
+pub const ERROR_OUT_OF_PAPER: u32 = 28
+pub const ERROR_OUT_OF_STRUCTURES: u32 = 84
+pub const ERROR_PARTIAL_COPY: u32 = 299
+pub const ERROR_PATH_BUSY: u32 = 148
+pub const ERROR_PATH_NOT_FOUND: u32 = 3
+pub const ERROR_PIPE_BUSY: u32 = 231
+pub const ERROR_PIPE_LOCAL: u32 = 229
+pub const ERROR_PIPE_NOT_CONNECTED: u32 = 233
+pub const ERROR_PRINTQ_FULL: u32 = 61
+pub const ERROR_PRINT_CANCELLED: u32 = 63
+pub const ERROR_PRIVILEGE_NOT_HELD: u32 = 1314
+pub const ERROR_PROC_NOT_FOUND: u32 = 127
+pub const ERROR_READ_FAULT: u32 = 30
+pub const ERROR_REDIR_PAUSED: u32 = 72
+pub const ERROR_RELOC_CHAIN_XEEDS_SEGLIM: u32 = 201
+pub const ERROR_REM_NOT_LIST: u32 = 51
+pub const ERROR_REQ_NOT_ACCEP: u32 = 71
+pub const ERROR_RING2SEG_MUST_BE_MOVABLE: u32 = 200
+pub const ERROR_RING2_STACK_IN_USE: u32 = 207
+pub const ERROR_SAME_DRIVE: u32 = 143
+pub const ERROR_SECTOR_NOT_FOUND: u32 = 27
+pub const ERROR_SEEK: u32 = 25
+pub const ERROR_SEEK_ON_DEVICE: u32 = 132
+pub const ERROR_SEM_IS_SET: u32 = 102
+pub const ERROR_SEM_NOT_FOUND: u32 = 187
+pub const ERROR_SEM_OWNER_DIED: u32 = 105
+pub const ERROR_SEM_TIMEOUT: u32 = 121
+pub const ERROR_SEM_USER_LIMIT: u32 = 106
+pub const ERROR_SHARING_BUFFER_EXCEEDED: u32 = 36
+pub const ERROR_SHARING_PAUSED: u32 = 70
+pub const ERROR_SHARING_VIOLATION: u32 = 32
+pub const ERROR_SIGNAL_PENDING: u32 = 162
+pub const ERROR_SIGNAL_REFUSED: u32 = 156
+pub const ERROR_SUBST_TO_JOIN: u32 = 141
+pub const ERROR_SUBST_TO_SUBST: u32 = 139
+pub const ERROR_SUCCESS: u32 = 0
+pub const ERROR_SYSTEM_TRACE: u32 = 150
+pub const ERROR_THREAD_1_INACTIVE: u32 = 210
+pub const ERROR_TOO_MANY_CMDS: u32 = 56
+pub const ERROR_TOO_MANY_MODULES: u32 = 214
+pub const ERROR_TOO_MANY_MUXWAITERS: u32 = 152
+pub const ERROR_TOO_MANY_NAMES: u32 = 68
+pub const ERROR_TOO_MANY_OPEN_FILES: u32 = 4
+pub const ERROR_TOO_MANY_POSTS: u32 = 298
+pub const ERROR_TOO_MANY_SEMAPHORES: u32 = 100
+pub const ERROR_TOO_MANY_SEM_REQUESTS: u32 = 103
+pub const ERROR_TOO_MANY_SESS: u32 = 69
+pub const ERROR_TOO_MANY_TCBS: u32 = 155
+pub const ERROR_UNEXP_NET_ERR: u32 = 59
+pub const ERROR_VC_DISCONNECTED: u32 = 240
+pub const ERROR_VIRUS_DELETED: u32 = 226
+pub const ERROR_VIRUS_INFECTED: u32 = 225
+pub const ERROR_WAIT_NO_CHILDREN: u32 = 128
+pub const ERROR_WRITE_FAULT: u32 = 29
+pub const ERROR_WRITE_PROTECT: u32 = 19
+pub const ERROR_WRONG_DISK: u32 = 34
+pub const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x80000
+pub const FILE_ATTRIBUTE_ARCHIVE: u32 = 32
+pub const FILE_ATTRIBUTE_COMPRESSED: u32 = 2048
+pub const FILE_ATTRIBUTE_DEVICE: u32 = 64
+pub const FILE_ATTRIBUTE_DIRECTORY: u32 = 16
+pub const FILE_ATTRIBUTE_EA: u32 = 0x40000
+pub const FILE_ATTRIBUTE_ENCRYPTED: u32 = 0x4000
+pub const FILE_ATTRIBUTE_HIDDEN: u32 = 2
+pub const FILE_ATTRIBUTE_INTEGRITY_STREAM: u32 = 0x8000
+pub const FILE_ATTRIBUTE_NORMAL: u32 = 128
+pub const FILE_ATTRIBUTE_NOT_CONTENT_INDEXED: u32 = 0x2000
+pub const FILE_ATTRIBUTE_NO_SCRUB_DATA: u32 = 0x20000
+pub const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000
+pub const FILE_ATTRIBUTE_PINNED: u32 = 0x80000
+pub const FILE_ATTRIBUTE_READONLY: u32 = 1
+pub const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x400000
+pub const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x40000
+pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 1024
+pub const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 512
+pub const FILE_ATTRIBUTE_SYSTEM: u32 = 4
+pub const FILE_ATTRIBUTE_TEMPORARY: u32 = 256
+pub const FILE_ATTRIBUTE_UNPINNED: u32 = 0x100000
+pub const FILE_ATTRIBUTE_VIRTUAL: u32 = 0x10000
+pub const FILE_BEGIN: u32 = 0
+pub const FILE_CURRENT: u32 = 1
+pub const FILE_END: u32 = 2
+pub const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x2000000
+pub const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x4000000
+pub const FILE_FLAG_FIRST_PIPE_INSTANCE: u32 = 0x80000
+pub const FILE_FLAG_NO_BUFFERING: u32 = 0x20000000
+pub const FILE_FLAG_OPEN_NO_RECALL: u32 = 0x100000
+pub const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x200000
+pub const FILE_FLAG_OVERLAPPED: u32 = 0x40000000
+pub const FILE_FLAG_POSIX_SEMANTICS: u32 = 0x1000000
+pub const FILE_FLAG_RANDOM_ACCESS: u32 = 0x10000000
+pub const FILE_FLAG_SEQUENTIAL_SCAN: u32 = 0x8000000
+pub const FILE_FLAG_SESSION_AWARE: u32 = 0x800000
+pub const FILE_FLAG_WRITE_THROUGH: u32 = 0x80000000
+pub const FILE_MAP_ALL_ACCESS: u32 = 0xf001f
+pub const FILE_MAP_COPY: u32 = 1
+pub const FILE_MAP_EXECUTE: u32 = 32
+pub const FILE_MAP_LARGE_PAGES: u32 = 0x20000000
+pub const FILE_MAP_READ: u32 = 4
+pub const FILE_MAP_RESERVE: u32 = 0x80000000
+pub const FILE_MAP_TARGETS_INVALID: u32 = 0x40000000
+pub const FILE_MAP_WRITE: u32 = 2
+pub const FILE_NAME_NORMALIZED: u32 = 0
+pub const FILE_NAME_OPENED: u32 = 8
+pub const FILE_NOTIFY_CHANGE_ATTRIBUTES: u32 = 4
+pub const FILE_NOTIFY_CHANGE_CREATION: u32 = 64
+pub const FILE_NOTIFY_CHANGE_DIR_NAME: u32 = 2
+pub const FILE_NOTIFY_CHANGE_FILE_NAME: u32 = 1
+pub const FILE_NOTIFY_CHANGE_LAST_ACCESS: u32 = 32
+pub const FILE_NOTIFY_CHANGE_LAST_WRITE: u32 = 16
+pub const FILE_NOTIFY_CHANGE_SECURITY: u32 = 256
+pub const FILE_NOTIFY_CHANGE_SIZE: u32 = 8
+pub const FILE_SHARE_DELETE: u32 = 4
+pub const FILE_SHARE_NONE: u32 = 0
+pub const FILE_SHARE_READ: u32 = 1
+pub const FILE_SHARE_WRITE: u32 = 2
+pub const FORMAT_MESSAGE_ALLOCATE_BUFFER: u32 = 256
+pub const FORMAT_MESSAGE_ARGUMENT_ARRAY: u32 = 0x2000
+pub const FORMAT_MESSAGE_FROM_HMODULE: u32 = 2048
+pub const FORMAT_MESSAGE_FROM_STRING: u32 = 1024
+pub const FORMAT_MESSAGE_FROM_SYSTEM: u32 = 0x1000
+pub const FORMAT_MESSAGE_IGNORE_INSERTS: u32 = 512
+pub const FileAlignmentInfo: i32 = 17
+pub const FileAllocationInfo: i32 = 5
+pub const FileAttributeTagInfo: i32 = 9
+pub const FileBasicInfo: i32 = 0
+pub const FileCaseSensitiveInfo: i32 = 23
+pub const FileCompressionInfo: i32 = 8
+pub const FileDispositionInfo: i32 = 4
+pub const FileDispositionInfoEx: i32 = 21
+pub const FileEndOfFileInfo: i32 = 6
+pub const FileFullDirectoryInfo: i32 = 14
+pub const FileFullDirectoryRestartInfo: i32 = 15
+pub const FileIdBothDirectoryInfo: i32 = 10
+pub const FileIdBothDirectoryRestartInfo: i32 = 11
+pub const FileIdExtdDirectoryInfo: i32 = 19
+pub const FileIdExtdDirectoryRestartInfo: i32 = 20
+pub const FileIdInfo: i32 = 18
+pub const FileIoPriorityHintInfo: i32 = 12
+pub const FileNameInfo: i32 = 2
+pub const FileNormalizedNameInfo: i32 = 24
+pub const FileRemoteProtocolInfo: i32 = 13
+pub const FileRenameInfo: i32 = 3
+pub const FileRenameInfoEx: i32 = 22
+pub const FileStandardInfo: i32 = 1
+pub const FileStorageInfo: i32 = 16
+pub const FileStreamInfo: i32 = 7
+pub const GAA_FLAG_INCLUDE_ALL_COMPARTMENTS: u32 = 512
+pub const GAA_FLAG_INCLUDE_ALL_INTERFACES: u32 = 256
+pub const GAA_FLAG_INCLUDE_GATEWAYS: u32 = 128
+pub const GAA_FLAG_INCLUDE_PREFIX: u32 = 16
+pub const GAA_FLAG_INCLUDE_TUNNEL_BINDINGORDER: u32 = 1024
+pub const GAA_FLAG_INCLUDE_WINS_INFO: u32 = 64
+pub const GAA_FLAG_SKIP_ANYCAST: u32 = 2
+pub const GAA_FLAG_SKIP_DNS_SERVER: u32 = 8
+pub const GAA_FLAG_SKIP_FRIENDLY_NAME: u32 = 32
+pub const GAA_FLAG_SKIP_MULTICAST: u32 = 4
+pub const GAA_FLAG_SKIP_UNICAST: u32 = 1
+pub const GHND: u32 = 66
+pub const GMEM_FIXED: u32 = 0
+pub const GMEM_MOVEABLE: u32 = 2
+pub const GMEM_ZEROINIT: u32 = 64
+pub const GPTR: u32 = 64
+pub const GRAY_BRUSH: i32 = 2
+pub const GWLP_HINSTANCE: i32 = -6
+pub const GWLP_HWNDPARENT: i32 = -8
+pub const GWLP_ID: i32 = -12
+pub const GWLP_USERDATA: i32 = -21
+pub const GWLP_WNDPROC: i32 = -4
+pub const GWL_EXSTYLE: i32 = -20
+pub const GWL_HINSTANCE: i32 = -6
+pub const GWL_HWNDPARENT: i32 = -8
+pub const GWL_ID: i32 = -12
+pub const GWL_STYLE: i32 = -16
+pub const GWL_USERDATA: i32 = -21
+pub const GWL_WNDPROC: i32 = -4
+pub const HEAP_CREATE_ALIGN_16: u32 = 0x10000
+pub const HEAP_CREATE_ENABLE_EXECUTE: u32 = 0x40000
+pub const HEAP_CREATE_ENABLE_TRACING: u32 = 0x20000
+pub const HEAP_CREATE_HARDENED: u32 = 512
+pub const HEAP_CREATE_SEGMENT_HEAP: u32 = 256
+pub const HEAP_DISABLE_COALESCE_ON_FREE: u32 = 128
+pub const HEAP_FREE_CHECKING_ENABLED: u32 = 64
+pub const HEAP_GENERATE_EXCEPTIONS: u32 = 4
+pub const HEAP_GROWABLE: u32 = 2
+pub const HEAP_MAXIMUM_TAG: u32 = 4095
+pub const HEAP_NONE: u32 = 0
+pub const HEAP_NO_SERIALIZE: u32 = 1
+pub const HEAP_PSEUDO_TAG_FLAG: u32 = 0x8000
+pub const HEAP_REALLOC_IN_PLACE_ONLY: u32 = 16
+pub const HEAP_TAG_SHIFT: u32 = 18
+pub const HEAP_TAIL_CHECKING_ENABLED: u32 = 32
+pub const HEAP_ZERO_MEMORY: u32 = 8
+pub const HIGH_PRIORITY_CLASS: u32 = 128
+pub const HOLLOW_BRUSH: i32 = 5
+pub const HWND_BOTTOM: isize = 1
+pub const HWND_BROADCAST: isize = 65535
+pub const HWND_DESKTOP: isize = 0
+pub const HWND_MESSAGE: isize = -3
+pub const HWND_NOTOPMOST: isize = -2
+pub const HWND_TOP: isize = 0
+pub const HWND_TOPMOST: isize = -1
+pub const IDC_ARROW: u16 = 32512
+pub const IDC_CROSS: u16 = 32515
+pub const IDC_HAND: u16 = 32649
+pub const IDC_IBEAM: u16 = 32513
+pub const IDC_NO: u16 = 32648
+pub const IDC_SIZEALL: u16 = 32646
+pub const IDC_SIZENESW: u16 = 32643
+pub const IDC_SIZENS: u16 = 32645
+pub const IDC_SIZENWSE: u16 = 32642
+pub const IDC_SIZEWE: u16 = 32644
+pub const IDC_WAIT: u16 = 32514
+pub const IDI_APPLICATION: u16 = 32512
+pub const IDLE_PRIORITY_CLASS: u32 = 64
+pub const INFINITE: u32 = 0xffffffff
+pub const INHERIT_CALLER_PRIORITY: u32 = 0x20000
+pub const INHERIT_PARENT_AFFINITY: u32 = 0x10000
+pub const INVALID_HANDLE_VALUE: isize = -1
+pub const JobObjectAssociateCompletionPortInformation: i32 = 7
+pub const JobObjectBasicAccountingInformation: i32 = 1
+pub const JobObjectBasicAndIoAccountingInformation: i32 = 8
+pub const JobObjectBasicLimitInformation: i32 = 2
+pub const JobObjectBasicProcessIdList: i32 = 3
+pub const JobObjectBasicUIRestrictions: i32 = 4
+pub const JobObjectCompletionCounter: i32 = 17
+pub const JobObjectCompletionFilter: i32 = 16
+pub const JobObjectCpuRateControlInformation: i32 = 15
+pub const JobObjectCreateSilo: i32 = 35
+pub const JobObjectEndOfJobTimeInformation: i32 = 6
+pub const JobObjectExtendedLimitInformation: i32 = 9
+pub const JobObjectGroupInformation: i32 = 11
+pub const JobObjectGroupInformationEx: i32 = 14
+pub const JobObjectJobSetInformation: i32 = 10
+pub const JobObjectLimitViolationInformation: i32 = 13
+pub const JobObjectLimitViolationInformation2: i32 = 34
+pub const JobObjectNetRateControlInformation: i32 = 32
+pub const JobObjectNetworkAccountingInformation: i32 = 51
+pub const JobObjectNotificationLimitInformation: i32 = 12
+pub const JobObjectNotificationLimitInformation2: i32 = 33
+pub const JobObjectReserved10Information: i32 = 27
+pub const JobObjectReserved11Information: i32 = 28
+pub const JobObjectReserved12Information: i32 = 29
+pub const JobObjectReserved13Information: i32 = 30
+pub const JobObjectReserved14Information: i32 = 31
+pub const JobObjectReserved15Information: i32 = 37
+pub const JobObjectReserved16Information: i32 = 38
+pub const JobObjectReserved17Information: i32 = 39
+pub const JobObjectReserved18Information: i32 = 40
+pub const JobObjectReserved19Information: i32 = 41
+pub const JobObjectReserved1Information: i32 = 18
+pub const JobObjectReserved20Information: i32 = 42
+pub const JobObjectReserved21Information: i32 = 43
+pub const JobObjectReserved22Information: i32 = 44
+pub const JobObjectReserved23Information: i32 = 45
+pub const JobObjectReserved24Information: i32 = 46
+pub const JobObjectReserved25Information: i32 = 47
+pub const JobObjectReserved26Information: i32 = 48
+pub const JobObjectReserved27Information: i32 = 49
+pub const JobObjectReserved28Information: i32 = 50
+pub const JobObjectReserved2Information: i32 = 19
+pub const JobObjectReserved3Information: i32 = 20
+pub const JobObjectReserved4Information: i32 = 21
+pub const JobObjectReserved5Information: i32 = 22
+pub const JobObjectReserved6Information: i32 = 23
+pub const JobObjectReserved7Information: i32 = 24
+pub const JobObjectReserved8Information: i32 = 25
+pub const JobObjectReserved9Information: i32 = 26
+pub const JobObjectSecurityLimitInformation: i32 = 5
+pub const JobObjectSiloBasicInformation: i32 = 36
+pub const KEY_ALL_ACCESS: u32 = 0xf003f
+pub const KEY_CREATE_LINK: u32 = 32
+pub const KEY_CREATE_SUB_KEY: u32 = 4
+pub const KEY_ENUMERATE_SUB_KEYS: u32 = 8
+pub const KEY_EXECUTE: u32 = 0x20019
+pub const KEY_NOTIFY: u32 = 16
+pub const KEY_QUERY_VALUE: u32 = 1
+pub const KEY_READ: u32 = 0x20019
+pub const KEY_SET_VALUE: u32 = 2
+pub const KEY_WOW64_32KEY: u32 = 512
+pub const KEY_WOW64_64KEY: u32 = 256
+pub const KEY_WOW64_RES: u32 = 768
+pub const KEY_WRITE: u32 = 0x20006
+pub const LOAD_IGNORE_CODE_AUTHZ_LEVEL: u32 = 16
+pub const LOAD_LIBRARY_AS_DATAFILE: u32 = 2
+pub const LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE: u32 = 64
+pub const LOAD_LIBRARY_AS_IMAGE_RESOURCE: u32 = 32
+pub const LOAD_LIBRARY_REQUIRE_SIGNED_TARGET: u32 = 128
+pub const LOAD_LIBRARY_SAFE_CURRENT_DIRS: u32 = 0x2000
+pub const LOAD_LIBRARY_SEARCH_APPLICATION_DIR: u32 = 512
+pub const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x1000
+pub const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 256
+pub const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 2048
+pub const LOAD_LIBRARY_SEARCH_SYSTEM32_NO_FORWARDER: u32 = 0x4000
+pub const LOAD_LIBRARY_SEARCH_USER_DIRS: u32 = 1024
+pub const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 8
+pub const LOCKFILE_EXCLUSIVE_LOCK: u32 = 2
+pub const LOCKFILE_FAIL_IMMEDIATELY: u32 = 1
+pub const LTGRAY_BRUSH: i32 = 1
+pub const MAX_PATH: u32 = 260
+pub const MB_ABORTRETRYIGNORE: u32 = 2
+pub const MB_APPLMODAL: u32 = 0
+pub const MB_CANCELTRYCONTINUE: u32 = 6
+pub const MB_DEFAULT_DESKTOP_ONLY: u32 = 0x20000
+pub const MB_DEFBUTTON1: u32 = 0
+pub const MB_DEFBUTTON2: u32 = 256
+pub const MB_DEFBUTTON3: u32 = 512
+pub const MB_DEFBUTTON4: u32 = 768
+pub const MB_DEFMASK: u32 = 3840
+pub const MB_HELP: u32 = 0x4000
+pub const MB_ICONASTERISK: u32 = 64
+pub const MB_ICONERROR: u32 = 16
+pub const MB_ICONEXCLAMATION: u32 = 48
+pub const MB_ICONHAND: u32 = 16
+pub const MB_ICONINFORMATION: u32 = 64
+pub const MB_ICONMASK: u32 = 240
+pub const MB_ICONQUESTION: u32 = 32
+pub const MB_ICONSTOP: u32 = 16
+pub const MB_ICONWARNING: u32 = 48
+pub const MB_MISCMASK: u32 = 49152
+pub const MB_MODEMASK: u32 = 12288
+pub const MB_NOFOCUS: u32 = 0x8000
+pub const MB_OK: u32 = 0
+pub const MB_OKCANCEL: u32 = 1
+pub const MB_RETRYCANCEL: u32 = 5
+pub const MB_RIGHT: u32 = 0x80000
+pub const MB_RTLREADING: u32 = 0x100000
+pub const MB_SERVICE_NOTIFICATION: u32 = 0x200000
+pub const MB_SERVICE_NOTIFICATION_NT3X: u32 = 0x40000
+pub const MB_SETFOREGROUND: u32 = 0x10000
+pub const MB_SYSTEMMODAL: u32 = 0x1000
+pub const MB_TASKMODAL: u32 = 0x2000
+pub const MB_TOPMOST: u32 = 0x40000
+pub const MB_TYPEMASK: u32 = 15
+pub const MB_USERICON: u32 = 128
+pub const MB_YESNO: u32 = 4
+pub const MB_YESNOCANCEL: u32 = 3
+pub const MEM_COMMIT: u32 = 0x1000
+pub const MEM_DECOMMIT: u32 = 0x4000
+pub const MEM_FREE: u32 = 0x10000
+pub const MEM_LARGE_PAGES: u32 = 0x20000000
+pub const MEM_RELEASE: u32 = 0x8000
+pub const MEM_REPLACE_PLACEHOLDER: u32 = 0x4000
+pub const MEM_RESERVE: u32 = 0x2000
+pub const MEM_RESERVE_PLACEHOLDER: u32 = 0x40000
+pub const MEM_RESET: u32 = 0x80000
+pub const MEM_RESET_UNDO: u32 = 0x1000000
+pub const MERGECOPY: u32 = 0xc000ca
+pub const MERGEPAINT: u32 = 0xbb0226
+pub const MK_CONTROL: u32 = 8
+pub const MK_LBUTTON: u32 = 1
+pub const MK_MBUTTON: u32 = 16
+pub const MK_RBUTTON: u32 = 2
+pub const MK_SHIFT: u32 = 4
+pub const MK_XBUTTON1: u32 = 32
+pub const MK_XBUTTON2: u32 = 64
+pub const MONITOR_DEFAULTTONEAREST: u32 = 2
+pub const MONITOR_DEFAULTTONULL: u32 = 0
+pub const MONITOR_DEFAULTTOPRIMARY: u32 = 1
+pub const MaxJobObjectInfoClass: i32 = 52
+pub const MaxTokenInfoClass: i32 = 51
+pub const MaximumFileInfoByHandleClass: i32 = 25
+pub const NOMIRRORBITMAP: u32 = 0x80000000
+pub const NORMAL_PRIORITY_CLASS: u32 = 32
+pub const NOTSRCCOPY: u32 = 0x330008
+pub const NOTSRCERASE: u32 = 0x1100a6
+pub const NO_ERROR: u32 = 0
+pub const NULL_BRUSH: i32 = 5
+pub const NULL_PEN: i32 = 8
+pub const OEM_FIXED_FONT: i32 = 10
+pub const OPEN_ALWAYS: u32 = 4
+pub const OPEN_EXISTING: u32 = 3
+pub const PAGE_ENCLAVE_DECOMMIT: u32 = 0x10000000
+pub const PAGE_ENCLAVE_MASK: u32 = 0x10000000
+pub const PAGE_ENCLAVE_SS_FIRST: u32 = 0x10000001
+pub const PAGE_ENCLAVE_SS_REST: u32 = 0x10000002
+pub const PAGE_ENCLAVE_THREAD_CONTROL: u32 = 0x80000000
+pub const PAGE_ENCLAVE_UNVALIDATED: u32 = 0x20000000
+pub const PAGE_EXECUTE: u32 = 16
+pub const PAGE_EXECUTE_READ: u32 = 32
+pub const PAGE_EXECUTE_READWRITE: u32 = 64
+pub const PAGE_EXECUTE_WRITECOPY: u32 = 128
+pub const PAGE_GRAPHICS_COHERENT: u32 = 0x20000
+pub const PAGE_GRAPHICS_EXECUTE: u32 = 0x4000
+pub const PAGE_GRAPHICS_EXECUTE_READ: u32 = 0x8000
+pub const PAGE_GRAPHICS_EXECUTE_READWRITE: u32 = 0x10000
+pub const PAGE_GRAPHICS_NOACCESS: u32 = 2048
+pub const PAGE_GRAPHICS_NOCACHE: u32 = 0x40000
+pub const PAGE_GRAPHICS_READONLY: u32 = 0x1000
+pub const PAGE_GRAPHICS_READWRITE: u32 = 0x2000
+pub const PAGE_GUARD: u32 = 256
+pub const PAGE_NOACCESS: u32 = 1
+pub const PAGE_NOCACHE: u32 = 512
+pub const PAGE_READONLY: u32 = 2
+pub const PAGE_READWRITE: u32 = 4
+pub const PAGE_REVERT_TO_FILE_MAP: u32 = 0x80000000
+pub const PAGE_TARGETS_INVALID: u32 = 0x40000000
+pub const PAGE_TARGETS_NO_UPDATE: u32 = 0x40000000
+pub const PAGE_WRITECOMBINE: u32 = 1024
+pub const PAGE_WRITECOPY: u32 = 8
+pub const PATCOPY: u32 = 0xf00021
+pub const PATINVERT: u32 = 0x5a0049
+pub const PATPAINT: u32 = 0xfb0a09
+pub const PIPE_ACCEPT_REMOTE_CLIENTS: u32 = 0
+pub const PIPE_ACCESS_DUPLEX: u32 = 3
+pub const PIPE_ACCESS_INBOUND: u32 = 1
+pub const PIPE_ACCESS_OUTBOUND: u32 = 2
+pub const PIPE_CLIENT_END: u32 = 0
+pub const PIPE_NOWAIT: u32 = 1
+pub const PIPE_READMODE_BYTE: u32 = 0
+pub const PIPE_READMODE_MESSAGE: u32 = 2
+pub const PIPE_REJECT_REMOTE_CLIENTS: u32 = 8
+pub const PIPE_SERVER_END: u32 = 1
+pub const PIPE_TYPE_BYTE: u32 = 0
+pub const PIPE_TYPE_MESSAGE: u32 = 4
+pub const PIPE_WAIT: u32 = 0
+pub const PM_NOREMOVE: u32 = 0
+pub const PM_NOYIELD: u32 = 2
+pub const PM_QS_INPUT: u32 = 0x4070000
+pub const PM_QS_PAINT: u32 = 0x200000
+pub const PM_QS_POSTMESSAGE: u32 = 0x980000
+pub const PM_QS_SENDMESSAGE: u32 = 0x400000
+pub const PM_REMOVE: u32 = 1
+pub const PROCESS_ALL_ACCESS: u32 = 0x1fffff
+pub const PROCESS_CREATE_PROCESS: u32 = 128
+pub const PROCESS_CREATE_THREAD: u32 = 2
+pub const PROCESS_DELETE: u32 = 0x10000
+pub const PROCESS_DUP_HANDLE: u32 = 64
+pub const PROCESS_MODE_BACKGROUND_BEGIN: u32 = 0x100000
+pub const PROCESS_MODE_BACKGROUND_END: u32 = 0x200000
+pub const PROCESS_QUERY_INFORMATION: u32 = 1024
+pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000
+pub const PROCESS_READ_CONTROL: u32 = 0x20000
+pub const PROCESS_SET_INFORMATION: u32 = 512
+pub const PROCESS_SET_LIMITED_INFORMATION: u32 = 0x2000
+pub const PROCESS_SET_QUOTA: u32 = 256
+pub const PROCESS_SET_SESSIONID: u32 = 4
+pub const PROCESS_STANDARD_RIGHTS_REQUIRED: u32 = 0xf0000
+pub const PROCESS_SUSPEND_RESUME: u32 = 2048
+pub const PROCESS_SYNCHRONIZE: u32 = 0x100000
+pub const PROCESS_TERMINATE: u32 = 1
+pub const PROCESS_VM_OPERATION: u32 = 8
+pub const PROCESS_VM_READ: u32 = 16
+pub const PROCESS_VM_WRITE: u32 = 32
+pub const PROCESS_WRITE_DAC: u32 = 0x40000
+pub const PROCESS_WRITE_OWNER: u32 = 0x80000
+pub const PROFILE_KERNEL: u32 = 0x20000000
+pub const PROFILE_SERVER: u32 = 0x40000000
+pub const PROFILE_USER: u32 = 0x10000000
+pub const PS_ALTERNATE: i32 = 8
+pub const PS_COSMETIC: i32 = 0
+pub const PS_DASH: i32 = 1
+pub const PS_DASHDOT: i32 = 3
+pub const PS_DASHDOTDOT: i32 = 4
+pub const PS_DOT: i32 = 2
+pub const PS_ENDCAP_FLAT: i32 = 512
+pub const PS_ENDCAP_MASK: i32 = 3840
+pub const PS_ENDCAP_ROUND: i32 = 0
+pub const PS_ENDCAP_SQUARE: i32 = 256
+pub const PS_GEOMETRIC: i32 = 0x10000
+pub const PS_INSIDEFRAME: i32 = 6
+pub const PS_JOIN_BEVEL: i32 = 0x1000
+pub const PS_JOIN_MASK: i32 = 61440
+pub const PS_JOIN_MITER: i32 = 0x2000
+pub const PS_JOIN_ROUND: i32 = 0
+pub const PS_NULL: i32 = 5
+pub const PS_SOLID: i32 = 0
+pub const PS_STYLE_MASK: i32 = 15
+pub const PS_TYPE_MASK: i32 = 0xf0000
+pub const PS_USERSTYLE: i32 = 7
+pub const REALTIME_PRIORITY_CLASS: u32 = 256
+pub const REG_BINARY: u32 = 3
+pub const REG_CREATED_NEW_KEY: u32 = 1
+pub const REG_DWORD: u32 = 4
+pub const REG_DWORD_BIG_ENDIAN: u32 = 5
+pub const REG_DWORD_LITTLE_ENDIAN: u32 = 4
+pub const REG_EXPAND_SZ: u32 = 2
+pub const REG_FULL_RESOURCE_DESCRIPTOR: u32 = 9
+pub const REG_LINK: u32 = 6
+pub const REG_MULTI_SZ: u32 = 7
+pub const REG_NONE: u32 = 0
+pub const REG_OPENED_EXISTING_KEY: u32 = 2
+pub const REG_OPTION_BACKUP_RESTORE: u32 = 4
+pub const REG_OPTION_CREATE_LINK: u32 = 2
+pub const REG_OPTION_DONT_VIRTUALIZE: u32 = 16
+pub const REG_OPTION_NON_VOLATILE: u32 = 0
+pub const REG_OPTION_OPEN_LINK: u32 = 8
+pub const REG_OPTION_RESERVED: u32 = 0
+pub const REG_OPTION_VOLATILE: u32 = 1
+pub const REG_QWORD: u32 = 11
+pub const REG_QWORD_LITTLE_ENDIAN: u32 = 11
+pub const REG_RESOURCE_LIST: u32 = 8
+pub const REG_RESOURCE_REQUIREMENTS_LIST: u32 = 10
+pub const REG_SZ: u32 = 1
+pub const SECURITY_ANONYMOUS: u32 = 0
+pub const SECURITY_CONTEXT_TRACKING: u32 = 0x40000
+pub const SECURITY_DELEGATION: u32 = 0x30000
+pub const SECURITY_EFFECTIVE_ONLY: u32 = 0x80000
+pub const SECURITY_IDENTIFICATION: u32 = 0x10000
+pub const SECURITY_IMPERSONATION: u32 = 0x20000
+pub const SECURITY_SQOS_PRESENT: u32 = 0x100000
+pub const SECURITY_VALID_SQOS_FLAGS: u32 = 0x1f0000
+pub const SEC_64K_PAGES: u32 = 0x80000
+pub const SEC_COMMIT: u32 = 0x8000000
+pub const SEC_FILE: u32 = 0x800000
+pub const SEC_IMAGE: u32 = 0x1000000
+pub const SEC_IMAGE_NO_EXECUTE: u32 = 0x11000000
+pub const SEC_LARGE_PAGES: u32 = 0x80000000
+pub const SEC_NOCACHE: u32 = 0x10000000
+pub const SEC_PARTITION_OWNER_HANDLE: u32 = 0x40000
+pub const SEC_PROTECTED_IMAGE: u32 = 0x2000000
+pub const SEC_RESERVE: u32 = 0x4000000
+pub const SEC_WRITECOMBINE: u32 = 0x40000000
+pub const SEM_ALL_ERRORS: u32 = 0
+pub const SEM_FAILCRITICALERRORS: u32 = 1
+pub const SEM_NOALIGNMENTFAULTEXCEPT: u32 = 4
+pub const SEM_NOGPFAULTERRORBOX: u32 = 2
+pub const SEM_NOOPENFILEERRORBOX: u32 = 0x8000
+pub const SM_ARRANGE: i32 = 56
+pub const SM_CLEANBOOT: i32 = 67
+pub const SM_CMONITORS: i32 = 80
+pub const SM_CMOUSEBUTTONS: i32 = 43
+pub const SM_CONVERTIBLESLATEMODE: i32 = 8195
+pub const SM_CXBORDER: i32 = 5
+pub const SM_CXCURSOR: i32 = 13
+pub const SM_CXDLGFRAME: i32 = 7
+pub const SM_CXDOUBLECLK: i32 = 36
+pub const SM_CXDRAG: i32 = 68
+pub const SM_CXEDGE: i32 = 45
+pub const SM_CXFIXEDFRAME: i32 = 7
+pub const SM_CXFOCUSBORDER: i32 = 83
+pub const SM_CXFRAME: i32 = 32
+pub const SM_CXFULLSCREEN: i32 = 16
+pub const SM_CXHSCROLL: i32 = 21
+pub const SM_CXHTHUMB: i32 = 10
+pub const SM_CXICON: i32 = 11
+pub const SM_CXICONSPACING: i32 = 38
+pub const SM_CXMAXIMIZED: i32 = 61
+pub const SM_CXMAXTRACK: i32 = 59
+pub const SM_CXMENUCHECK: i32 = 71
+pub const SM_CXMENUSIZE: i32 = 54
+pub const SM_CXMIN: i32 = 28
+pub const SM_CXMINIMIZED: i32 = 57
+pub const SM_CXMINSPACING: i32 = 47
+pub const SM_CXMINTRACK: i32 = 34
+pub const SM_CXPADDEDBORDER: i32 = 92
+pub const SM_CXSCREEN: i32 = 0
+pub const SM_CXSIZE: i32 = 30
+pub const SM_CXSIZEFRAME: i32 = 32
+pub const SM_CXSMICON: i32 = 49
+pub const SM_CXSMSIZE: i32 = 52
+pub const SM_CXVIRTUALSCREEN: i32 = 78
+pub const SM_CXVSCROLL: i32 = 2
+pub const SM_CYBORDER: i32 = 6
+pub const SM_CYCAPTION: i32 = 4
+pub const SM_CYCURSOR: i32 = 14
+pub const SM_CYDLGFRAME: i32 = 8
+pub const SM_CYDOUBLECLK: i32 = 37
+pub const SM_CYDRAG: i32 = 69
+pub const SM_CYEDGE: i32 = 46
+pub const SM_CYFIXEDFRAME: i32 = 8
+pub const SM_CYFOCUSBORDER: i32 = 84
+pub const SM_CYFRAME: i32 = 33
+pub const SM_CYFULLSCREEN: i32 = 17
+pub const SM_CYHSCROLL: i32 = 3
+pub const SM_CYICON: i32 = 12
+pub const SM_CYICONSPACING: i32 = 39
+pub const SM_CYKANJIWINDOW: i32 = 18
+pub const SM_CYMAXIMIZED: i32 = 62
+pub const SM_CYMAXTRACK: i32 = 60
+pub const SM_CYMENU: i32 = 15
+pub const SM_CYMENUCHECK: i32 = 72
+pub const SM_CYMENUSIZE: i32 = 55
+pub const SM_CYMIN: i32 = 29
+pub const SM_CYMINIMIZED: i32 = 58
+pub const SM_CYMINSPACING: i32 = 48
+pub const SM_CYMINTRACK: i32 = 35
+pub const SM_CYSCREEN: i32 = 1
+pub const SM_CYSIZE: i32 = 31
+pub const SM_CYSIZEFRAME: i32 = 33
+pub const SM_CYSMCAPTION: i32 = 51
+pub const SM_CYSMICON: i32 = 50
+pub const SM_CYSMSIZE: i32 = 53
+pub const SM_CYVIRTUALSCREEN: i32 = 79
+pub const SM_CYVSCROLL: i32 = 20
+pub const SM_CYVTHUMB: i32 = 9
+pub const SM_DBCSENABLED: i32 = 42
+pub const SM_DEBUG: i32 = 22
+pub const SM_DIGITIZER: i32 = 94
+pub const SM_IMMENABLED: i32 = 82
+pub const SM_MAXIMUMTOUCHES: i32 = 95
+pub const SM_MEDIACENTER: i32 = 87
+pub const SM_MENUDROPALIGNMENT: i32 = 40
+pub const SM_MIDEASTENABLED: i32 = 74
+pub const SM_MOUSEHORIZONTALWHEELPRESENT: i32 = 91
+pub const SM_MOUSEPRESENT: i32 = 19
+pub const SM_MOUSEWHEELPRESENT: i32 = 75
+pub const SM_NETWORK: i32 = 63
+pub const SM_PENWINDOWS: i32 = 41
+pub const SM_REMOTECONTROL: i32 = 8193
+pub const SM_REMOTESESSION: i32 = 0x1000
+pub const SM_SAMEDISPLAYFORMAT: i32 = 81
+pub const SM_SECURE: i32 = 44
+pub const SM_SERVERR2: i32 = 89
+pub const SM_SHOWSOUNDS: i32 = 70
+pub const SM_SHUTTINGDOWN: i32 = 0x2000
+pub const SM_SLOWMACHINE: i32 = 73
+pub const SM_STARTER: i32 = 88
+pub const SM_SWAPBUTTON: i32 = 23
+pub const SM_SYSTEMDOCKED: i32 = 8196
+pub const SM_TABLETPC: i32 = 86
+pub const SM_XVIRTUALSCREEN: i32 = 76
+pub const SM_YVIRTUALSCREEN: i32 = 77
+pub const SRCAND: u32 = 0x8800c6
+pub const SRCCOPY: u32 = 0xcc0020
+pub const SRCERASE: u32 = 0x440328
+pub const SRCINVERT: u32 = 0x660046
+pub const SRCPAINT: u32 = 0xee0086
+pub const STACK_SIZE_PARAM_IS_A_RESERVATION: u32 = 0x10000
+pub const STD_ERROR_HANDLE: u32 = 0xfffffff4
+pub const STD_INPUT_HANDLE: u32 = 0xfffffff6
+pub const STD_OUTPUT_HANDLE: u32 = 0xfffffff5
+pub const SWP_ASYNCWINDOWPOS: u32 = 0x4000
+pub const SWP_DEFERERASE: u32 = 0x2000
+pub const SWP_DRAWFRAME: u32 = 32
+pub const SWP_FRAMECHANGED: u32 = 32
+pub const SWP_HIDEWINDOW: u32 = 128
+pub const SWP_NOACTIVATE: u32 = 16
+pub const SWP_NOCOPYBITS: u32 = 256
+pub const SWP_NOMOVE: u32 = 2
+pub const SWP_NOOWNERZORDER: u32 = 512
+pub const SWP_NOREDRAW: u32 = 8
+pub const SWP_NOREPOSITION: u32 = 512
+pub const SWP_NOSENDCHANGING: u32 = 1024
+pub const SWP_NOSIZE: u32 = 1
+pub const SWP_NOZORDER: u32 = 4
+pub const SWP_SHOWWINDOW: u32 = 64
+pub const SW_FORCEMINIMIZE: i32 = 11
+pub const SW_HIDE: i32 = 0
+pub const SW_MAX: i32 = 11
+pub const SW_MAXIMIZE: i32 = 3
+pub const SW_MINIMIZE: i32 = 6
+pub const SW_NORMAL: i32 = 1
+pub const SW_RESTORE: i32 = 9
+pub const SW_SHOW: i32 = 5
+pub const SW_SHOWDEFAULT: i32 = 10
+pub const SW_SHOWMAXIMIZED: i32 = 3
+pub const SW_SHOWMINIMIZED: i32 = 2
+pub const SW_SHOWMINNOACTIVE: i32 = 7
+pub const SW_SHOWNA: i32 = 8
+pub const SW_SHOWNOACTIVATE: i32 = 4
+pub const SW_SHOWNORMAL: i32 = 1
+pub const SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE: u32 = 2
+pub const SYMBOLIC_LINK_FLAG_DIRECTORY: u32 = 1
+pub const SYSTEM_FIXED_FONT: i32 = 16
+pub const SYSTEM_FONT: i32 = 13
+pub const THREAD_CREATE_RUN_IMMEDIATELY: u32 = 0
+pub const THREAD_CREATE_SUSPENDED: u32 = 4
+pub const TOKEN_ACCESS_PSEUDO_HANDLE: u32 = 24
+pub const TOKEN_ACCESS_PSEUDO_HANDLE_WIN8: u32 = 24
+pub const TOKEN_ACCESS_SYSTEM_SECURITY: u32 = 0x1000000
+pub const TOKEN_ADJUST_DEFAULT: u32 = 128
+pub const TOKEN_ADJUST_GROUPS: u32 = 64
+pub const TOKEN_ADJUST_PRIVILEGES: u32 = 32
+pub const TOKEN_ADJUST_SESSIONID: u32 = 256
+pub const TOKEN_ALL_ACCESS: u32 = 0xf01ff
+pub const TOKEN_ASSIGN_PRIMARY: u32 = 1
+pub const TOKEN_DELETE: u32 = 0x10000
+pub const TOKEN_DUPLICATE: u32 = 2
+pub const TOKEN_EXECUTE: u32 = 0x20000
+pub const TOKEN_IMPERSONATE: u32 = 4
+pub const TOKEN_QUERY: u32 = 8
+pub const TOKEN_QUERY_SOURCE: u32 = 16
+pub const TOKEN_READ: u32 = 0x20008
+pub const TOKEN_READ_CONTROL: u32 = 0x20000
+pub const TOKEN_TRUST_CONSTRAINT_MASK: u32 = 0x20018
+pub const TOKEN_WRITE: u32 = 0x200e0
+pub const TOKEN_WRITE_DAC: u32 = 0x40000
+pub const TOKEN_WRITE_OWNER: u32 = 0x80000
+pub const TRUNCATE_EXISTING: u32 = 5
+pub const TokenAccessInformation: i32 = 22
+pub const TokenAppContainerNumber: i32 = 32
+pub const TokenAppContainerSid: i32 = 31
+pub const TokenAuditPolicy: i32 = 16
+pub const TokenBnoIsolation: i32 = 44
+pub const TokenCapabilities: i32 = 30
+pub const TokenChildProcessFlags: i32 = 45
+pub const TokenDefaultDacl: i32 = 6
+pub const TokenDeviceClaimAttributes: i32 = 34
+pub const TokenDeviceGroups: i32 = 37
+pub const TokenElevation: i32 = 20
+pub const TokenElevationType: i32 = 18
+pub const TokenGroups: i32 = 2
+pub const TokenGroupsAndPrivileges: i32 = 13
+pub const TokenHasRestrictions: i32 = 21
+pub const TokenImpersonationLevel: i32 = 9
+pub const TokenIntegrityLevel: i32 = 25
+pub const TokenIsAppContainer: i32 = 29
+pub const TokenIsAppSilo: i32 = 48
+pub const TokenIsLessPrivilegedAppContainer: i32 = 46
+pub const TokenIsRestricted: i32 = 40
+pub const TokenIsSandboxed: i32 = 47
+pub const TokenLearningMode: i32 = 50
+pub const TokenLinkedToken: i32 = 19
+pub const TokenLoggingInformation: i32 = 49
+pub const TokenLogonSid: i32 = 28
+pub const TokenMandatoryPolicy: i32 = 27
+pub const TokenOrigin: i32 = 17
+pub const TokenOwner: i32 = 4
+pub const TokenPrimaryGroup: i32 = 5
+pub const TokenPrivateNameSpace: i32 = 42
+pub const TokenPrivileges: i32 = 3
+pub const TokenProcessTrustLevel: i32 = 41
+pub const TokenRestrictedDeviceClaimAttributes: i32 = 36
+pub const TokenRestrictedDeviceGroups: i32 = 38
+pub const TokenRestrictedSids: i32 = 11
+pub const TokenRestrictedUserClaimAttributes: i32 = 35
+pub const TokenSandBoxInert: i32 = 15
+pub const TokenSecurityAttributes: i32 = 39
+pub const TokenSessionId: i32 = 12
+pub const TokenSessionReference: i32 = 14
+pub const TokenSingletonAttributes: i32 = 43
+pub const TokenSource: i32 = 7
+pub const TokenStatistics: i32 = 10
+pub const TokenType: i32 = 8
+pub const TokenUIAccess: i32 = 26
+pub const TokenUser: i32 = 1
+pub const TokenUserClaimAttributes: i32 = 33
+pub const TokenVirtualizationAllowed: i32 = 23
+pub const TokenVirtualizationEnabled: i32 = 24
+pub const VK_0: u16 = 48
+pub const VK_1: u16 = 49
+pub const VK_2: u16 = 50
+pub const VK_3: u16 = 51
+pub const VK_4: u16 = 52
+pub const VK_5: u16 = 53
+pub const VK_6: u16 = 54
+pub const VK_7: u16 = 55
+pub const VK_8: u16 = 56
+pub const VK_9: u16 = 57
+pub const VK_A: u16 = 65
+pub const VK_ABNT_C1: u16 = 193
+pub const VK_ABNT_C2: u16 = 194
+pub const VK_ACCEPT: u16 = 30
+pub const VK_ADD: u16 = 107
+pub const VK_APPS: u16 = 93
+pub const VK_ATTN: u16 = 246
+pub const VK_B: u16 = 66
+pub const VK_BACK: u16 = 8
+pub const VK_BROWSER_BACK: u16 = 166
+pub const VK_BROWSER_FAVORITES: u16 = 171
+pub const VK_BROWSER_FORWARD: u16 = 167
+pub const VK_BROWSER_HOME: u16 = 172
+pub const VK_BROWSER_REFRESH: u16 = 168
+pub const VK_BROWSER_SEARCH: u16 = 170
+pub const VK_BROWSER_STOP: u16 = 169
+pub const VK_C: u16 = 67
+pub const VK_CANCEL: u16 = 3
+pub const VK_CAPITAL: u16 = 20
+pub const VK_CLEAR: u16 = 12
+pub const VK_CONTROL: u16 = 17
+pub const VK_CONVERT: u16 = 28
+pub const VK_CRSEL: u16 = 247
+pub const VK_D: u16 = 68
+pub const VK_DBE_ALPHANUMERIC: u16 = 240
+pub const VK_DBE_CODEINPUT: u16 = 250
+pub const VK_DBE_DBCSCHAR: u16 = 244
+pub const VK_DBE_DETERMINESTRING: u16 = 252
+pub const VK_DBE_ENTERDLGCONVERSIONMODE: u16 = 253
+pub const VK_DBE_ENTERIMECONFIGMODE: u16 = 248
+pub const VK_DBE_ENTERWORDREGISTERMODE: u16 = 247
+pub const VK_DBE_FLUSHSTRING: u16 = 249
+pub const VK_DBE_HIRAGANA: u16 = 242
+pub const VK_DBE_KATAKANA: u16 = 241
+pub const VK_DBE_NOCODEINPUT: u16 = 251
+pub const VK_DBE_NOROMAN: u16 = 246
+pub const VK_DBE_ROMAN: u16 = 245
+pub const VK_DBE_SBCSCHAR: u16 = 243
+pub const VK_DECIMAL: u16 = 110
+pub const VK_DELETE: u16 = 46
+pub const VK_DIVIDE: u16 = 111
+pub const VK_DOWN: u16 = 40
+pub const VK_E: u16 = 69
+pub const VK_END: u16 = 35
+pub const VK_EREOF: u16 = 249
+pub const VK_ESCAPE: u16 = 27
+pub const VK_EXECUTE: u16 = 43
+pub const VK_EXSEL: u16 = 248
+pub const VK_F: u16 = 70
+pub const VK_F1: u16 = 112
+pub const VK_F10: u16 = 121
+pub const VK_F11: u16 = 122
+pub const VK_F12: u16 = 123
+pub const VK_F13: u16 = 124
+pub const VK_F14: u16 = 125
+pub const VK_F15: u16 = 126
+pub const VK_F16: u16 = 127
+pub const VK_F17: u16 = 128
+pub const VK_F18: u16 = 129
+pub const VK_F19: u16 = 130
+pub const VK_F2: u16 = 113
+pub const VK_F20: u16 = 131
+pub const VK_F21: u16 = 132
+pub const VK_F22: u16 = 133
+pub const VK_F23: u16 = 134
+pub const VK_F24: u16 = 135
+pub const VK_F3: u16 = 114
+pub const VK_F4: u16 = 115
+pub const VK_F5: u16 = 116
+pub const VK_F6: u16 = 117
+pub const VK_F7: u16 = 118
+pub const VK_F8: u16 = 119
+pub const VK_F9: u16 = 120
+pub const VK_FINAL: u16 = 24
+pub const VK_G: u16 = 71
+pub const VK_GAMEPAD_A: u16 = 195
+pub const VK_GAMEPAD_B: u16 = 196
+pub const VK_GAMEPAD_DPAD_DOWN: u16 = 204
+pub const VK_GAMEPAD_DPAD_LEFT: u16 = 205
+pub const VK_GAMEPAD_DPAD_RIGHT: u16 = 206
+pub const VK_GAMEPAD_DPAD_UP: u16 = 203
+pub const VK_GAMEPAD_LEFT_SHOULDER: u16 = 200
+pub const VK_GAMEPAD_LEFT_THUMBSTICK_BUTTON: u16 = 209
+pub const VK_GAMEPAD_LEFT_THUMBSTICK_DOWN: u16 = 212
+pub const VK_GAMEPAD_LEFT_THUMBSTICK_LEFT: u16 = 214
+pub const VK_GAMEPAD_LEFT_THUMBSTICK_RIGHT: u16 = 213
+pub const VK_GAMEPAD_LEFT_THUMBSTICK_UP: u16 = 211
+pub const VK_GAMEPAD_LEFT_TRIGGER: u16 = 201
+pub const VK_GAMEPAD_MENU: u16 = 207
+pub const VK_GAMEPAD_RIGHT_SHOULDER: u16 = 199
+pub const VK_GAMEPAD_RIGHT_THUMBSTICK_BUTTON: u16 = 210
+pub const VK_GAMEPAD_RIGHT_THUMBSTICK_DOWN: u16 = 216
+pub const VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT: u16 = 218
+pub const VK_GAMEPAD_RIGHT_THUMBSTICK_RIGHT: u16 = 217
+pub const VK_GAMEPAD_RIGHT_THUMBSTICK_UP: u16 = 215
+pub const VK_GAMEPAD_RIGHT_TRIGGER: u16 = 202
+pub const VK_GAMEPAD_VIEW: u16 = 208
+pub const VK_GAMEPAD_X: u16 = 197
+pub const VK_GAMEPAD_Y: u16 = 198
+pub const VK_H: u16 = 72
+pub const VK_HANGEUL: u16 = 21
+pub const VK_HANGUL: u16 = 21
+pub const VK_HANJA: u16 = 25
+pub const VK_HELP: u16 = 47
+pub const VK_HOME: u16 = 36
+pub const VK_I: u16 = 73
+pub const VK_ICO_00: u16 = 228
+pub const VK_ICO_CLEAR: u16 = 230
+pub const VK_ICO_HELP: u16 = 227
+pub const VK_IME_OFF: u16 = 26
+pub const VK_IME_ON: u16 = 22
+pub const VK_INSERT: u16 = 45
+pub const VK_J: u16 = 74
+pub const VK_JUNJA: u16 = 23
+pub const VK_K: u16 = 75
+pub const VK_KANA: u16 = 21
+pub const VK_KANJI: u16 = 25
+pub const VK_L: u16 = 76
+pub const VK_LAUNCH_APP1: u16 = 182
+pub const VK_LAUNCH_APP2: u16 = 183
+pub const VK_LAUNCH_MAIL: u16 = 180
+pub const VK_LAUNCH_MEDIA_SELECT: u16 = 181
+pub const VK_LBUTTON: u16 = 1
+pub const VK_LCONTROL: u16 = 162
+pub const VK_LEFT: u16 = 37
+pub const VK_LMENU: u16 = 164
+pub const VK_LSHIFT: u16 = 160
+pub const VK_LWIN: u16 = 91
+pub const VK_M: u16 = 77
+pub const VK_MBUTTON: u16 = 4
+pub const VK_MEDIA_NEXT_TRACK: u16 = 176
+pub const VK_MEDIA_PLAY_PAUSE: u16 = 179
+pub const VK_MEDIA_PREV_TRACK: u16 = 177
+pub const VK_MEDIA_STOP: u16 = 178
+pub const VK_MENU: u16 = 18
+pub const VK_MODECHANGE: u16 = 31
+pub const VK_MULTIPLY: u16 = 106
+pub const VK_N: u16 = 78
+pub const VK_NAVIGATION_ACCEPT: u16 = 142
+pub const VK_NAVIGATION_CANCEL: u16 = 143
+pub const VK_NAVIGATION_DOWN: u16 = 139
+pub const VK_NAVIGATION_LEFT: u16 = 140
+pub const VK_NAVIGATION_MENU: u16 = 137
+pub const VK_NAVIGATION_RIGHT: u16 = 141
+pub const VK_NAVIGATION_UP: u16 = 138
+pub const VK_NAVIGATION_VIEW: u16 = 136
+pub const VK_NEXT: u16 = 34
+pub const VK_NONAME: u16 = 252
+pub const VK_NONCONVERT: u16 = 29
+pub const VK_NUMLOCK: u16 = 144
+pub const VK_NUMPAD0: u16 = 96
+pub const VK_NUMPAD1: u16 = 97
+pub const VK_NUMPAD2: u16 = 98
+pub const VK_NUMPAD3: u16 = 99
+pub const VK_NUMPAD4: u16 = 100
+pub const VK_NUMPAD5: u16 = 101
+pub const VK_NUMPAD6: u16 = 102
+pub const VK_NUMPAD7: u16 = 103
+pub const VK_NUMPAD8: u16 = 104
+pub const VK_NUMPAD9: u16 = 105
+pub const VK_O: u16 = 79
+pub const VK_OEM_1: u16 = 186
+pub const VK_OEM_102: u16 = 226
+pub const VK_OEM_2: u16 = 191
+pub const VK_OEM_3: u16 = 192
+pub const VK_OEM_4: u16 = 219
+pub const VK_OEM_5: u16 = 220
+pub const VK_OEM_6: u16 = 221
+pub const VK_OEM_7: u16 = 222
+pub const VK_OEM_8: u16 = 223
+pub const VK_OEM_ATTN: u16 = 240
+pub const VK_OEM_AUTO: u16 = 243
+pub const VK_OEM_AX: u16 = 225
+pub const VK_OEM_BACKTAB: u16 = 245
+pub const VK_OEM_CLEAR: u16 = 254
+pub const VK_OEM_COMMA: u16 = 188
+pub const VK_OEM_COPY: u16 = 242
+pub const VK_OEM_CUSEL: u16 = 239
+pub const VK_OEM_ENLW: u16 = 244
+pub const VK_OEM_FINISH: u16 = 241
+pub const VK_OEM_FJ_JISHO: u16 = 146
+pub const VK_OEM_FJ_LOYA: u16 = 149
+pub const VK_OEM_FJ_MASSHOU: u16 = 147
+pub const VK_OEM_FJ_ROYA: u16 = 150
+pub const VK_OEM_FJ_TOUROKU: u16 = 148
+pub const VK_OEM_JUMP: u16 = 234
+pub const VK_OEM_MINUS: u16 = 189
+pub const VK_OEM_NEC_EQUAL: u16 = 146
+pub const VK_OEM_PA1: u16 = 235
+pub const VK_OEM_PA2: u16 = 236
+pub const VK_OEM_PA3: u16 = 237
+pub const VK_OEM_PERIOD: u16 = 190
+pub const VK_OEM_PLUS: u16 = 187
+pub const VK_OEM_RESET: u16 = 233
+pub const VK_OEM_WSCTRL: u16 = 238
+pub const VK_P: u16 = 80
+pub const VK_PA1: u16 = 253
+pub const VK_PACKET: u16 = 231
+pub const VK_PAUSE: u16 = 19
+pub const VK_PLAY: u16 = 250
+pub const VK_PRINT: u16 = 42
+pub const VK_PRIOR: u16 = 33
+pub const VK_PROCESSKEY: u16 = 229
+pub const VK_Q: u16 = 81
+pub const VK_R: u16 = 82
+pub const VK_RBUTTON: u16 = 2
+pub const VK_RCONTROL: u16 = 163
+pub const VK_RETURN: u16 = 13
+pub const VK_RIGHT: u16 = 39
+pub const VK_RMENU: u16 = 165
+pub const VK_RSHIFT: u16 = 161
+pub const VK_RWIN: u16 = 92
+pub const VK_S: u16 = 83
+pub const VK_SCROLL: u16 = 145
+pub const VK_SELECT: u16 = 41
+pub const VK_SEPARATOR: u16 = 108
+pub const VK_SHIFT: u16 = 16
+pub const VK_SLEEP: u16 = 95
+pub const VK_SNAPSHOT: u16 = 44
+pub const VK_SPACE: u16 = 32
+pub const VK_SUBTRACT: u16 = 109
+pub const VK_T: u16 = 84
+pub const VK_TAB: u16 = 9
+pub const VK_U: u16 = 85
+pub const VK_UP: u16 = 38
+pub const VK_V: u16 = 86
+pub const VK_VOLUME_DOWN: u16 = 174
+pub const VK_VOLUME_MUTE: u16 = 173
+pub const VK_VOLUME_UP: u16 = 175
+pub const VK_W: u16 = 87
+pub const VK_X: u16 = 88
+pub const VK_XBUTTON1: u16 = 5
+pub const VK_XBUTTON2: u16 = 6
+pub const VK_Y: u16 = 89
+pub const VK_Z: u16 = 90
+pub const VK_ZOOM: u16 = 251
+pub const VK__none_: u16 = 255
+pub const VOLUME_NAME_DOS: u32 = 0
+pub const VOLUME_NAME_GUID: u32 = 1
+pub const VOLUME_NAME_NONE: u32 = 4
+pub const VOLUME_NAME_NT: u32 = 2
+pub const WHEEL_DELTA: u32 = 120
+pub const WHITENESS: u32 = 0xff0062
+pub const WHITE_BRUSH: i32 = 0
+pub const WHITE_PEN: i32 = 6
+pub const WM_ACTIVATE: u32 = 6
+pub const WM_ACTIVATEAPP: u32 = 28
+pub const WM_AFXFIRST: u32 = 864
+pub const WM_AFXLAST: u32 = 895
+pub const WM_APP: u32 = 0x8000
+pub const WM_APPCOMMAND: u32 = 793
+pub const WM_ASKCBFORMATNAME: u32 = 780
+pub const WM_CANCELJOURNAL: u32 = 75
+pub const WM_CANCELMODE: u32 = 31
+pub const WM_CAPTURECHANGED: u32 = 533
+pub const WM_CHANGECBCHAIN: u32 = 781
+pub const WM_CHANGEUISTATE: u32 = 295
+pub const WM_CHAR: u32 = 258
+pub const WM_CHARTOITEM: u32 = 47
+pub const WM_CHILDACTIVATE: u32 = 34
+pub const WM_CLEAR: u32 = 771
+pub const WM_CLIPBOARDUPDATE: u32 = 797
+pub const WM_CLOAKED_STATE_CHANGED: u32 = 839
+pub const WM_CLOSE: u32 = 16
+pub const WM_COMMAND: u32 = 273
+pub const WM_COMMNOTIFY: u32 = 68
+pub const WM_COMPACTING: u32 = 65
+pub const WM_COMPAREITEM: u32 = 57
+pub const WM_CONTEXTMENU: u32 = 123
+pub const WM_COPY: u32 = 769
+pub const WM_COPYDATA: u32 = 74
+pub const WM_CREATE: u32 = 1
+pub const WM_CTLCOLORBTN: u32 = 309
+pub const WM_CTLCOLORDLG: u32 = 310
+pub const WM_CTLCOLOREDIT: u32 = 307
+pub const WM_CTLCOLORLISTBOX: u32 = 308
+pub const WM_CTLCOLORMSGBOX: u32 = 306
+pub const WM_CTLCOLORSCROLLBAR: u32 = 311
+pub const WM_CTLCOLORSTATIC: u32 = 312
+pub const WM_CUT: u32 = 768
+pub const WM_DEADCHAR: u32 = 259
+pub const WM_DELETEITEM: u32 = 45
+pub const WM_DESTROY: u32 = 2
+pub const WM_DESTROYCLIPBOARD: u32 = 775
+pub const WM_DEVICECHANGE: u32 = 537
+pub const WM_DEVMODECHANGE: u32 = 27
+pub const WM_DISPLAYCHANGE: u32 = 126
+pub const WM_DPICHANGED: u32 = 736
+pub const WM_DPICHANGED_AFTERPARENT: u32 = 739
+pub const WM_DPICHANGED_BEFOREPARENT: u32 = 738
+pub const WM_DRAWCLIPBOARD: u32 = 776
+pub const WM_DRAWITEM: u32 = 43
+pub const WM_DROPFILES: u32 = 563
+pub const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 800
+pub const WM_DWMCOMPOSITIONCHANGED: u32 = 798
+pub const WM_DWMNCRENDERINGCHANGED: u32 = 799
+pub const WM_DWMSENDICONICLIVEPREVIEWBITMAP: u32 = 806
+pub const WM_DWMSENDICONICTHUMBNAIL: u32 = 803
+pub const WM_DWMWINDOWMAXIMIZEDCHANGE: u32 = 801
+pub const WM_ENABLE: u32 = 10
+pub const WM_ENDSESSION: u32 = 22
+pub const WM_ENTERIDLE: u32 = 289
+pub const WM_ENTERMENULOOP: u32 = 529
+pub const WM_ENTERSIZEMOVE: u32 = 561
+pub const WM_ERASEBKGND: u32 = 20
+pub const WM_EXITMENULOOP: u32 = 530
+pub const WM_EXITSIZEMOVE: u32 = 562
+pub const WM_FONTCHANGE: u32 = 29
+pub const WM_GESTURE: u32 = 281
+pub const WM_GESTURENOTIFY: u32 = 282
+pub const WM_GETDLGCODE: u32 = 135
+pub const WM_GETDPISCALEDSIZE: u32 = 740
+pub const WM_GETFONT: u32 = 49
+pub const WM_GETHOTKEY: u32 = 51
+pub const WM_GETICON: u32 = 127
+pub const WM_GETMINMAXINFO: u32 = 36
+pub const WM_GETOBJECT: u32 = 61
+pub const WM_GETTEXT: u32 = 13
+pub const WM_GETTEXTLENGTH: u32 = 14
+pub const WM_GETTITLEBARINFOEX: u32 = 831
+pub const WM_HANDHELDFIRST: u32 = 856
+pub const WM_HANDHELDLAST: u32 = 863
+pub const WM_HELP: u32 = 83
+pub const WM_HOTKEY: u32 = 786
+pub const WM_HSCROLL: u32 = 276
+pub const WM_HSCROLLCLIPBOARD: u32 = 782
+pub const WM_ICONERASEBKGND: u32 = 39
+pub const WM_IME_CHAR: u32 = 646
+pub const WM_IME_COMPOSITION: u32 = 271
+pub const WM_IME_COMPOSITIONFULL: u32 = 644
+pub const WM_IME_CONTROL: u32 = 643
+pub const WM_IME_ENDCOMPOSITION: u32 = 270
+pub const WM_IME_KEYDOWN: u32 = 656
+pub const WM_IME_KEYLAST: u32 = 271
+pub const WM_IME_KEYUP: u32 = 657
+pub const WM_IME_NOTIFY: u32 = 642
+pub const WM_IME_REQUEST: u32 = 648
+pub const WM_IME_SELECT: u32 = 645
+pub const WM_IME_SETCONTEXT: u32 = 641
+pub const WM_IME_STARTCOMPOSITION: u32 = 269
+pub const WM_INITDIALOG: u32 = 272
+pub const WM_INITMENU: u32 = 278
+pub const WM_INITMENUPOPUP: u32 = 279
+pub const WM_INPUT: u32 = 255
+pub const WM_INPUTLANGCHANGE: u32 = 81
+pub const WM_INPUTLANGCHANGEREQUEST: u32 = 80
+pub const WM_INPUT_DEVICE_CHANGE: u32 = 254
+pub const WM_INTERCEPTED_WINDOW_ACTION: u32 = 838
+pub const WM_KEYDOWN: u32 = 256
+pub const WM_KEYFIRST: u32 = 256
+pub const WM_KEYLAST: u32 = 265
+pub const WM_KEYUP: u32 = 257
+pub const WM_KILLFOCUS: u32 = 8
+pub const WM_LBUTTONDBLCLK: u32 = 515
+pub const WM_LBUTTONDOWN: u32 = 513
+pub const WM_LBUTTONUP: u32 = 514
+pub const WM_MBUTTONDBLCLK: u32 = 521
+pub const WM_MBUTTONDOWN: u32 = 519
+pub const WM_MBUTTONUP: u32 = 520
+pub const WM_MDIACTIVATE: u32 = 546
+pub const WM_MDICASCADE: u32 = 551
+pub const WM_MDICREATE: u32 = 544
+pub const WM_MDIDESTROY: u32 = 545
+pub const WM_MDIGETACTIVE: u32 = 553
+pub const WM_MDIICONARRANGE: u32 = 552
+pub const WM_MDIMAXIMIZE: u32 = 549
+pub const WM_MDINEXT: u32 = 548
+pub const WM_MDIREFRESHMENU: u32 = 564
+pub const WM_MDIRESTORE: u32 = 547
+pub const WM_MDISETMENU: u32 = 560
+pub const WM_MDITILE: u32 = 550
+pub const WM_MEASUREITEM: u32 = 44
+pub const WM_MENUCHAR: u32 = 288
+pub const WM_MENUCOMMAND: u32 = 294
+pub const WM_MENUDRAG: u32 = 291
+pub const WM_MENUGETOBJECT: u32 = 292
+pub const WM_MENURBUTTONUP: u32 = 290
+pub const WM_MENUSELECT: u32 = 287
+pub const WM_MOUSEACTIVATE: u32 = 33
+pub const WM_MOUSEFIRST: u32 = 512
+pub const WM_MOUSEHWHEEL: u32 = 526
+pub const WM_MOUSELAST: u32 = 526
+pub const WM_MOUSEMOVE: u32 = 512
+pub const WM_MOUSEWHEEL: u32 = 522
+pub const WM_MOVE: u32 = 3
+pub const WM_MOVING: u32 = 534
+pub const WM_NCACTIVATE: u32 = 134
+pub const WM_NCCALCSIZE: u32 = 131
+pub const WM_NCCREATE: u32 = 129
+pub const WM_NCDESTROY: u32 = 130
+pub const WM_NCHITTEST: u32 = 132
+pub const WM_NCLBUTTONDBLCLK: u32 = 163
+pub const WM_NCLBUTTONDOWN: u32 = 161
+pub const WM_NCLBUTTONUP: u32 = 162
+pub const WM_NCMBUTTONDBLCLK: u32 = 169
+pub const WM_NCMBUTTONDOWN: u32 = 167
+pub const WM_NCMBUTTONUP: u32 = 168
+pub const WM_NCMOUSEHOVER: u32 = 672
+pub const WM_NCMOUSELEAVE: u32 = 674
+pub const WM_NCMOUSEMOVE: u32 = 160
+pub const WM_NCPAINT: u32 = 133
+pub const WM_NCPOINTERDOWN: u32 = 578
+pub const WM_NCPOINTERUP: u32 = 579
+pub const WM_NCPOINTERUPDATE: u32 = 577
+pub const WM_NCRBUTTONDBLCLK: u32 = 166
+pub const WM_NCRBUTTONDOWN: u32 = 164
+pub const WM_NCRBUTTONUP: u32 = 165
+pub const WM_NCXBUTTONDBLCLK: u32 = 173
+pub const WM_NCXBUTTONDOWN: u32 = 171
+pub const WM_NCXBUTTONUP: u32 = 172
+pub const WM_NEXTDLGCTL: u32 = 40
+pub const WM_NEXTMENU: u32 = 531
+pub const WM_NOTIFY: u32 = 78
+pub const WM_NOTIFYFORMAT: u32 = 85
+pub const WM_NULL: u32 = 0
+pub const WM_PAINT: u32 = 15
+pub const WM_PAINTCLIPBOARD: u32 = 777
+pub const WM_PAINTICON: u32 = 38
+pub const WM_PALETTECHANGED: u32 = 785
+pub const WM_PALETTEISCHANGING: u32 = 784
+pub const WM_PARENTNOTIFY: u32 = 528
+pub const WM_PASTE: u32 = 770
+pub const WM_PENWINFIRST: u32 = 896
+pub const WM_PENWINLAST: u32 = 911
+pub const WM_POINTERACTIVATE: u32 = 587
+pub const WM_POINTERCAPTURECHANGED: u32 = 588
+pub const WM_POINTERDEVICECHANGE: u32 = 568
+pub const WM_POINTERDEVICEINRANGE: u32 = 569
+pub const WM_POINTERDEVICEOUTOFRANGE: u32 = 570
+pub const WM_POINTERDOWN: u32 = 582
+pub const WM_POINTERENTER: u32 = 585
+pub const WM_POINTERHWHEEL: u32 = 591
+pub const WM_POINTERLEAVE: u32 = 586
+pub const WM_POINTERROUTEDAWAY: u32 = 594
+pub const WM_POINTERROUTEDRELEASED: u32 = 595
+pub const WM_POINTERROUTEDTO: u32 = 593
+pub const WM_POINTERUP: u32 = 583
+pub const WM_POINTERUPDATE: u32 = 581
+pub const WM_POINTERWHEEL: u32 = 590
+pub const WM_POWER: u32 = 72
+pub const WM_POWERBROADCAST: u32 = 536
+pub const WM_PRINT: u32 = 791
+pub const WM_PRINTCLIENT: u32 = 792
+pub const WM_QUERYDRAGICON: u32 = 55
+pub const WM_QUERYENDSESSION: u32 = 17
+pub const WM_QUERYNEWPALETTE: u32 = 783
+pub const WM_QUERYOPEN: u32 = 19
+pub const WM_QUERYUISTATE: u32 = 297
+pub const WM_QUEUESYNC: u32 = 35
+pub const WM_QUIT: u32 = 18
+pub const WM_RBUTTONDBLCLK: u32 = 518
+pub const WM_RBUTTONDOWN: u32 = 516
+pub const WM_RBUTTONUP: u32 = 517
+pub const WM_RENDERALLFORMATS: u32 = 774
+pub const WM_RENDERFORMAT: u32 = 773
+pub const WM_SETCURSOR: u32 = 32
+pub const WM_SETFOCUS: u32 = 7
+pub const WM_SETFONT: u32 = 48
+pub const WM_SETHOTKEY: u32 = 50
+pub const WM_SETICON: u32 = 128
+pub const WM_SETREDRAW: u32 = 11
+pub const WM_SETTEXT: u32 = 12
+pub const WM_SETTINGCHANGE: u32 = 26
+pub const WM_SHOWWINDOW: u32 = 24
+pub const WM_SIZE: u32 = 5
+pub const WM_SIZECLIPBOARD: u32 = 779
+pub const WM_SIZING: u32 = 532
+pub const WM_SPOOLERSTATUS: u32 = 42
+pub const WM_STYLECHANGED: u32 = 125
+pub const WM_STYLECHANGING: u32 = 124
+pub const WM_SYNCPAINT: u32 = 136
+pub const WM_SYSCHAR: u32 = 262
+pub const WM_SYSCOLORCHANGE: u32 = 21
+pub const WM_SYSCOMMAND: u32 = 274
+pub const WM_SYSDEADCHAR: u32 = 263
+pub const WM_SYSKEYDOWN: u32 = 260
+pub const WM_SYSKEYUP: u32 = 261
+pub const WM_TABLET_FIRST: u32 = 704
+pub const WM_TABLET_LAST: u32 = 735
+pub const WM_TCARD: u32 = 82
+pub const WM_THEMECHANGED: u32 = 794
+pub const WM_TIMECHANGE: u32 = 30
+pub const WM_TIMER: u32 = 275
+pub const WM_TOOLTIPDISMISS: u32 = 837
+pub const WM_TOUCH: u32 = 576
+pub const WM_TOUCHHITTESTING: u32 = 589
+pub const WM_UNDO: u32 = 772
+pub const WM_UNICHAR: u32 = 265
+pub const WM_UNINITMENUPOPUP: u32 = 293
+pub const WM_UPDATEUISTATE: u32 = 296
+pub const WM_USER: u32 = 1024
+pub const WM_USERCHANGED: u32 = 84
+pub const WM_VKEYTOITEM: u32 = 46
+pub const WM_VSCROLL: u32 = 277
+pub const WM_VSCROLLCLIPBOARD: u32 = 778
+pub const WM_WINDOWPOSCHANGED: u32 = 71
+pub const WM_WINDOWPOSCHANGING: u32 = 70
+pub const WM_WININICHANGE: u32 = 26
+pub const WM_WTSSESSION_CHANGE: u32 = 689
+pub const WM_XBUTTONDBLCLK: u32 = 525
+pub const WM_XBUTTONDOWN: u32 = 523
+pub const WM_XBUTTONUP: u32 = 524
+pub const WS_ACTIVECAPTION: u32 = 1
+pub const WS_BORDER: u32 = 0x800000
+pub const WS_CAPTION: u32 = 0xc00000
+pub const WS_CHILD: u32 = 0x40000000
+pub const WS_CHILDWINDOW: u32 = 0x40000000
+pub const WS_CLIPCHILDREN: u32 = 0x2000000
+pub const WS_CLIPSIBLINGS: u32 = 0x4000000
+pub const WS_DISABLED: u32 = 0x8000000
+pub const WS_DLGFRAME: u32 = 0x400000
+pub const WS_EX_ACCEPTFILES: u32 = 16
+pub const WS_EX_APPWINDOW: u32 = 0x40000
+pub const WS_EX_CLIENTEDGE: u32 = 512
+pub const WS_EX_COMPOSITED: u32 = 0x2000000
+pub const WS_EX_CONTEXTHELP: u32 = 1024
+pub const WS_EX_CONTROLPARENT: u32 = 0x10000
+pub const WS_EX_DLGMODALFRAME: u32 = 1
+pub const WS_EX_LAYERED: u32 = 0x80000
+pub const WS_EX_LAYOUTRTL: u32 = 0x400000
+pub const WS_EX_LEFT: u32 = 0
+pub const WS_EX_LEFTSCROLLBAR: u32 = 0x4000
+pub const WS_EX_LTRREADING: u32 = 0
+pub const WS_EX_MDICHILD: u32 = 64
+pub const WS_EX_NOACTIVATE: u32 = 0x8000000
+pub const WS_EX_NOINHERITLAYOUT: u32 = 0x100000
+pub const WS_EX_NOPARENTNOTIFY: u32 = 4
+pub const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x200000
+pub const WS_EX_OVERLAPPEDWINDOW: u32 = 768
+pub const WS_EX_PALETTEWINDOW: u32 = 392
+pub const WS_EX_RIGHT: u32 = 0x1000
+pub const WS_EX_RIGHTSCROLLBAR: u32 = 0
+pub const WS_EX_RTLREADING: u32 = 0x2000
+pub const WS_EX_STATICEDGE: u32 = 0x20000
+pub const WS_EX_TOOLWINDOW: u32 = 128
+pub const WS_EX_TOPMOST: u32 = 8
+pub const WS_EX_TRANSPARENT: u32 = 32
+pub const WS_EX_WINDOWEDGE: u32 = 256
+pub const WS_GROUP: u32 = 0x20000
+pub const WS_HSCROLL: u32 = 0x100000
+pub const WS_ICONIC: u32 = 0x20000000
+pub const WS_MAXIMIZE: u32 = 0x1000000
+pub const WS_MAXIMIZEBOX: u32 = 0x10000
+pub const WS_MINIMIZE: u32 = 0x20000000
+pub const WS_MINIMIZEBOX: u32 = 0x20000
+pub const WS_OVERLAPPED: u32 = 0
+pub const WS_OVERLAPPEDWINDOW: u32 = 0xcf0000
+pub const WS_POPUP: u32 = 0x80000000
+pub const WS_POPUPWINDOW: u32 = 0x80880000
+pub const WS_SIZEBOX: u32 = 0x40000
+pub const WS_SYSMENU: u32 = 0x80000
+pub const WS_TABSTOP: u32 = 0x10000
+pub const WS_THICKFRAME: u32 = 0x40000
+pub const WS_TILED: u32 = 0
+pub const WS_TILEDWINDOW: u32 = 0xcf0000
+pub const WS_VISIBLE: u32 = 0x10000000
+pub const WS_VSCROLL: u32 = 0x200000
+pub const WT_EXECUTEDEFAULT: u32 = 0
+pub const WT_EXECUTEINIOTHREAD: u32 = 1
+pub const WT_EXECUTEINPERSISTENTTHREAD: u32 = 128
+pub const WT_EXECUTEINTIMERTHREAD: u32 = 32
+pub const WT_EXECUTEINWAITTHREAD: u32 = 4
+pub const WT_EXECUTELONGFUNCTION: u32 = 16
+pub const WT_EXECUTEONLYONCE: u32 = 8
+pub const WT_TRANSFER_IMPERSONATION: u32 = 256

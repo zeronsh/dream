@@ -1,8 +1,9 @@
 use super::address::{NO_INDEX, load_form};
-use super::bytes::third;
+use super::bytes::{joined_thirds, third};
 use super::compare::is_signed;
 use super::masks::leaves;
 use super::{*, MInst};
+use crate::expand::b1_op;
 use crate::mir::*;
 use dream_a64::Encode;
 use dream_a64::op::*;
@@ -10,6 +11,12 @@ use dream_cpu::Feature;
 use dream_ir::*;
 
 const ALL: Arr = Arr::B16;
+
+fn third_register(off: i32, k: usize) -> R {
+    const FIRST: u8 = 16;
+    const TURNS: i32 = 4;
+    R::v(FIRST + 3 * off.div_euclid(3 * abi::PART as i32).rem_euclid(TURNS) as u8 + k as u8)
+}
 
 pub fn lane_log2(ty: Type) -> u32 {
     ty.scalar_bytes().ilog2()
@@ -20,16 +27,6 @@ pub fn arr(ty: Type) -> Arr {
 }
 fn bytes_of(arr: Arr) -> Arr {
     Arr::new(0, arr.q() != 0)
-}
-pub fn b1_op(o: BinOp) -> Option<BinOp> {
-    use BinOp::*;
-    Some(match o {
-        Add | Sub | Xor => Xor,
-        And | Mul | UMin | SMax => And,
-        Or | UMax | SMin | UAddSat | SAddSat => Or,
-        AndNot | USubSat | SSubSat => AndNot,
-        _ => return None,
-    })
 }
 fn same(o: BinOp, size: u32) -> Option<(Kind, Vec3)> {
     let wide = size == 3;
@@ -78,6 +75,9 @@ fn across_op(o: RedOp) -> Option<(Across, Vec3)> {
     })
 }
 
+const MOST_TABLES: usize = 4;
+const TABLES: [u8; 2] = [24, 20];
+
 #[derive(Clone, Copy)]
 pub enum Turn {
     Permute(Permute),
@@ -106,6 +106,8 @@ impl Turn {
     }
 }
 
+const USES_OF_HALVES: u32 = 4;
+
 impl Isel<'_, A64> {
     fn v2(&mut self, kind: Kind, o: Vec2, arr: Arr, d: VReg, x: VReg) {
         self.put(kind, word(|e| e.v2(o, arr, V, V)), d, &[x]);
@@ -129,6 +131,21 @@ impl Isel<'_, A64> {
             Some(Inst::Splat(_, x)) => self.constant_bytes(x) == Some([0; 8]),
             _ => false,
         }
+    }
+    fn lanes_in_a_row(&self, v: Value) -> Option<(Value, u8)> {
+        let Some(Inst::Shuffle(a, _, m)) = self.takes(v) else { return None };
+        let mask = &self.f.consts[m];
+        let start = mask[0];
+        (mask.iter().enumerate().all(|(k, m)| *m as usize == start as usize + k)).then_some((a, start))
+    }
+    fn quarter(&self, v: Value) -> Option<(Value, u8)> {
+        let (wide, start) = self.lanes_in_a_row(v)?;
+        let Some(Inst::Cast(CastOp::Zext, _, half)) = self.def(wide) else { return None };
+        if !self.repeats() || self.needed(wide) || self.def_block(wide) != self.cur || self.uses[wide.0 as usize] > USES_OF_HALVES || self.ty(half) != Type::I8.vec(8) {
+            return None;
+        }
+        let (all, more) = self.lanes_in_a_row(half)?;
+        (self.ty(all) == Type::I8.vec(16) && self.ty(v).lanes() == 4 && start % 4 == 0).then_some((all, start + more))
     }
     fn high_half(&self, v: Value) -> Option<Value> {
         let Some(Inst::Shuffle(a, _, m)) = self.def(v) else { return None };
@@ -282,9 +299,58 @@ impl Isel<'_, A64> {
         }
         self.put(Kind::VExtractLane, word(|e| e.umov(size, O, V, lane)), d, &[x]);
     }
+    fn lanes_apart(&self, a: Value, b: Value, lane: u32) -> Option<Vec<Value>> {
+        let ty = self.ty(a);
+        let ready = |x: Value| if self.ty(x).is_gpr() { self.single(x) && !self.needed(x) && self.load_foldable(x) } else { true };
+        if ty.bytes() > 16 || ty.scalar() == Type::B1 || !ready(b) {
+            return None;
+        }
+        let mut lanes = vec![Value::NONE; ty.lanes() as usize];
+        lanes[lane as usize] = b;
+        let mut v = a;
+        loop {
+            match self.takes(v)? {
+                Inst::Insert(a, x, k) if ready(x) && lanes[k as usize].is_none() => {
+                    lanes[k as usize] = x;
+                    v = a;
+                }
+                Inst::Splat(_, x) if ready(x) && self.splat_bits(v).is_none() => {
+                    let mut left = lanes.iter_mut().filter(|l| l.is_none());
+                    *left.next()? = x;
+                    return left.next().is_none().then_some(lanes);
+                }
+                _ => return None,
+            }
+        }
+    }
     pub fn insert(&mut self, r: Value, a: Value, b: Value, lane: u32) {
         let size = lane_log2(self.ty(a));
         let d = self.reg(r);
+        if let Some(lanes) = self.lanes_apart(a, b, lane) {
+            let mut parts: Vec<VReg> = vec![];
+            for x in lanes {
+                parts.push(if self.ty(x).is_gpr() {
+                    let (am, t) = (self.fold_load(x, size).unwrap(), self.vec(16));
+                    self.load_as(load_form(true, 1 << size), t, am, MInst::READS);
+                    t
+                } else {
+                    self.reg(x)
+                });
+            }
+            for size in size..4 {
+                let last = parts.len() == 2;
+                let pairs: Vec<(VReg, VReg)> = parts.chunks(2).map(|p| (p[0], p[1])).collect();
+                parts.clear();
+                for (x, y) in pairs {
+                    let to = if last { d } else { self.vec(16) };
+                    self.put(Kind::VUnpack, word(|e| e.permute(ZIP1, Arr::new(size, true), V, V, V)), to, &[x, y]);
+                    parts.push(to);
+                }
+                if last {
+                    return;
+                }
+            }
+        }
         if let Some(Inst::Extract(v, k)) = self.takes(b)
             && self.ty(b).is_gpr()
             && self.ty(v).bytes() <= 16
@@ -432,8 +498,6 @@ impl Isel<'_, A64> {
     }
     fn every_third(&mut self, r: Value) -> bool {
         const GROUP: usize = 7;
-        const FIRST: u8 = 16;
-        const TURNS: i32 = 4;
         let f = self.f;
         let Some(t) = third(f, r) else { return false };
         if t.loads.iter().any(|l| self.needed(l.1) || self.readable(l.0).is_none()) {
@@ -462,19 +526,60 @@ impl Isel<'_, A64> {
             return false;
         }
         let (p, off) = t.place;
-        let turn = off.div_euclid(3 * abi::PART as i32).rem_euclid(TURNS) as u8;
         let mut defs = [Opnd::reg(VReg::NONE); 3];
         for (k, (i, v)) in [x, y, z].into_iter().enumerate() {
-            defs[k] = Opnd::fixed(self.reg(v), R::v(FIRST + 3 * turn + k as u8));
+            defs[k] = Opnd::fixed(self.reg(v), third_register(off, k));
             self.mark_done(i);
         }
+        let at = self.start_of_thirds(p, off);
+        self.push(MInst { imm: t.log2 as i32, flags: MInst::READS, ..MInst::new(Op::LoadThirds, 16) }, &defs, &[Opnd::reg(at)]);
+        true
+    }
+    fn start_of_thirds(&mut self, p: Value, off: i32) -> VReg {
         let am = self.amode(p, off, NO_INDEX);
         let (b, below) = self.base_and_offset(am);
-        let at = if below == 0 { b } else { self.gpr() };
-        if below != 0 {
-            self.add_imm(8, at, b, below);
+        if below == 0 {
+            return b;
         }
-        self.push(MInst { imm: t.log2 as i32, flags: MInst::READS, ..MInst::new(Op::LoadThirds, 16) }, &defs, &[Opnd::reg(at)]);
+        let at = self.gpr();
+        self.add_imm(8, at, b, below);
+        at
+    }
+    pub fn stored_in_thirds(&mut self, v: Value, p: Value, m: dream_ir::Mem) -> bool {
+        const GROUP: usize = 12;
+        const PART: i32 = abi::PART as i32;
+        let f = self.f;
+        let is_plain = |v: Value, m: dream_ir::Mem| f.ty(v).is_vector() && f.ty(v).bytes() == abi::PART && !m.has(dream_ir::Mem::VOLATILE | dream_ir::Mem::NONTEMPORAL);
+        if !is_plain(v, m) || !matches!(self.takes(v), Some(Inst::Shuffle(..) | Inst::Cast(CastOp::Bitcast, ..))) {
+            return false;
+        }
+        let end = self.root_pos as usize;
+        let mut all: Vec<(i32, InstId, Value)> = vec![];
+        for &i in f.blocks[self.cur].insts[end.saturating_sub(GROUP)..end].iter().rev() {
+            match f.insts[i].op {
+                Inst::Store(v, q, off, m) if q == p && is_plain(v, m) => all.push((off, i, v)),
+                op if op.has_effect() || op.reads_mem() => break,
+                _ => {}
+            }
+            if all.len() == 3 {
+                break;
+            }
+        }
+        all.sort_unstable_by_key(|s| s.0);
+        let [a, b, c] = all[..] else { return false };
+        if a.0.checked_add(PART) != Some(b.0) || b.0.checked_add(PART) != Some(c.0) {
+            return false;
+        }
+        let Some((parts, log2)) = joined_thirds(f, [a.2, b.2, c.2], |v| self.takes(v).is_some()) else { return false };
+        let mut uses = [Opnd::reg(VReg::NONE); 4];
+        for (k, v) in parts.into_iter().enumerate() {
+            uses[k] = Opnd::fixed(self.reg(v), third_register(a.0, k));
+        }
+        uses[3] = Opnd::reg(self.start_of_thirds(p, a.0));
+        for s in [a, b, c] {
+            self.mark_done(s.1);
+        }
+        self.push(MInst { imm: log2 as i32, flags: MInst::WRITES | MInst::EFFECT, ..MInst::new(Op::StoreThirds, 16) }, &[], &uses);
         true
     }
     fn moved_bytes(&self, ty: Type, a: Value, b: Value, mask: ConstId) -> Vec<(u32, u32)> {
@@ -596,11 +701,30 @@ impl Isel<'_, A64> {
             _ => None,
         }
     }
+    fn placed_bytes(&mut self, d: VReg, a: Value, places: ConstId) {
+        const NONE: u8 = 0xff;
+        let places: Vec<u8> = self.f.consts[places].iter().map(|p| if p & 0x80 != 0 { NONE } else { p & 15 }).collect();
+        let from = |by: usize| -> Vec<u8> { (0..16).map(|k| if k < 16 - by { (k + by) as u8 } else { NONE }).collect() };
+        let up = |by: usize| -> Vec<u8> { (0..16).map(|k| if k < by { NONE } else { (k - by) as u8 }).collect() };
+        let x = self.reg(a);
+        if let Some(by) = (1..16).find(|by| places == from(*by) || places == up(*by)) {
+            let nothing = self.every_byte(0, 16);
+            let (first, second, at) = if places == from(by) { (x, nothing, by) } else { (nothing, x, 16 - by) };
+            return self.put(Kind::VAlign, word(|e| e.ext(true, V, V, V, at as u32)), d, &[first, second]);
+        }
+        let at = self.rodata(&places);
+        self.put(Kind::VShufB, word(|e| e.tbl(true, false, V, V, 1, V)), d, &[x, at]);
+    }
     pub fn shuffle_bytes(&mut self, r: Value, a: Value, b: Value) {
         let d = self.reg(r);
         if let Some(at) = self.whole_lookup(b) {
             let (x, y) = (self.reg(a), self.reg(at));
             return self.put(Kind::VShufB, word(|e| e.tbl(true, false, V, V, 1, V)), d, &[x, y]);
+        }
+        if let Some(Inst::Vconst(_, c)) = self.def(b)
+            && self.f.consts[c].len() == 16
+        {
+            return self.placed_bytes(d, a, c);
         }
         let (x, y) = (self.reg(a), self.reg(b));
         let m = self.every_byte(0x8f, 16);
@@ -814,6 +938,63 @@ impl Isel<'_, A64> {
         });
         Some((word(|e| e.long3(UMULL_V, Arr::S2, V, V, V)), word(|e| e.long3(UMLAL, Arr::S2, V, V, V)), x, y))
     }
+    fn part_of_table(&self, v: Value) -> Option<(Value, Value)> {
+        let Inst::ShuffleBytes(table, at) = self.def(v)? else { return None };
+        match self.def(at)? {
+            Inst::Bin(BinOp::UAddSat, x, past) if self.splat_const(past).is_some_and(|c| c & 0xff == 0x70) => Some((table, x)),
+            _ => None,
+        }
+    }
+    fn parts_of_table(&self, v: Value, parts: &mut Vec<(Value, Value)>) -> bool {
+        match self.def(v) {
+            Some(Inst::Bin(BinOp::Or, a, b)) => self.single(v) && self.parts_of_table(a, parts) && self.parts_of_table(b, parts),
+            _ => parts.len() < 2 * MOST_TABLES && self.part_of_table(v).is_some_and(|p| self.single(v) && (parts.push(p), true).1),
+        }
+    }
+    fn long_table(&mut self, r: Value, a: Value, b: Value) -> bool {
+        let mut parts = vec![];
+        if !self.parts_of_table(a, &mut parts) || !self.parts_of_table(b, &mut parts) {
+            return false;
+        }
+        let behind = |s: &Self, x: Value, start: Value| match s.def(x) {
+            _ if x == start => Some(0),
+            Some(Inst::Bin(BinOp::Add, y, c)) if y == start => s.splat_const(c).map(|c| (c as u8).wrapping_neg() as usize),
+            _ => None,
+        };
+        let in_order = |s: &Self, start: Value| -> Option<Vec<(Value, Value)>> {
+            let mut sorted = vec![None; parts.len()];
+            for &(table, x) in &parts {
+                let at = behind(s, x, start)?;
+                let place = sorted.get_mut(at / 16).filter(|p| at % 16 == 0 && p.is_none())?;
+                *place = Some((table, x));
+            }
+            sorted.into_iter().collect()
+        };
+        let Some(parts) = parts.iter().find_map(|p| in_order(self, p.1)) else { return false };
+        let d = self.reg(r);
+        let mut found = vec![];
+        for (group, tables) in parts.chunks(MOST_TABLES).enumerate() {
+            let x = self.reg(tables[0].1);
+            let mut uses = vec![Opnd::reg(x)];
+            for (k, (table, _)) in tables.iter().enumerate() {
+                let mut t = self.reg(*table);
+                if uses.iter().any(|u| u.v == t) {
+                    let again = self.vec(16);
+                    self.copy(again, t);
+                    t = again;
+                }
+                uses.push(Opnd::fixed(t, R::v(TABLES[group] + k as u8)));
+            }
+            found.push((uses, if parts.len() > MOST_TABLES { self.vec(16) } else { d }));
+        }
+        for (uses, to) in &found {
+            self.push(MInst::new(Op::LookUp, 16), &[Opnd::reg(*to)], uses);
+        }
+        if let [first, second] = &found[..] {
+            self.v3(Kind::VLogic, ORR_V, ALL, d, first.1, second.1);
+        }
+        true
+    }
     pub fn vec_bin(&mut self, r: Value, o: BinOp, a: Value, b: Value) {
         use BinOp::*;
         let ty = self.ty(a);
@@ -822,6 +1003,9 @@ impl Isel<'_, A64> {
         }
         let o = if ty.scalar() == Type::B1 { b1_op(o).unwrap_or_else(|| panic!("{o} on a b1 vector must be expanded")) } else { o };
         let (arr, size, bits) = (arr(ty), lane_log2(ty), ty.scalar_bytes() * 8);
+        if o == Or && ty == Type::I8.vec(16) && self.long_table(r, a, b) {
+            return;
+        }
         let d = self.reg(r);
         if size < 3
             && let Some((x, y)) = self.lane_mean(o, a, b)
@@ -914,6 +1098,17 @@ impl Isel<'_, A64> {
                     let (base, x) = (self.reg(p), self.reg(x));
                     return self.change(Kind::VMadd, word(|e| e.v_shr(if s == LShr { USRA } else { SSRA }, arr, V, V, k)), d, base, &[x]);
                 }
+            }
+        }
+        if o == Xor && ty.bytes() == 16 && ty.scalar() != Type::B1 && self.cx.cpu.features.has(Feature::Sha3) {
+            for (p, q) in [(a, b), (b, a)] {
+                let (code, x, y) = match self.takes(q) {
+                    Some(Inst::Bin(Xor, x, y)) => (EOR3, x, y),
+                    Some(Inst::Bin(AndNot, x, y)) => (BCAX, x, y),
+                    _ => continue,
+                };
+                let (p, x, y) = (self.reg(p), self.reg(x), self.reg(y));
+                return self.put(Kind::VTernary, word(|e| e.logic4(code, V, V, V, V)), d, &[p, x, y]);
             }
         }
         if o == Mul
@@ -1129,6 +1324,7 @@ impl Isel<'_, A64> {
             DigestOp::ClmulLow => return self.put(Kind::VMul16, word(|e| e.long3(PMULL, Arr::D1, V, V, V)), d, &[x, y]),
             DigestOp::ClmulHigh => return self.put(Kind::VMul16, word(|e| e.long3(PMULL, Arr::D2, V, V, V)), d, &[x, y]),
             DigestOp::ShaMsg1 => (SHA256SU0, None),
+            DigestOp::Sha512Msg1 => (SHA512SU0, None),
             DigestOp::AesKeyed => (AESE, Some(AESMC)),
             DigestOp::AesKeyedLast => (AESE, None),
             DigestOp::AesUnkeyed => (AESD, Some(AESIMC)),
@@ -1136,7 +1332,7 @@ impl Isel<'_, A64> {
             _ => panic!("{o} has no instruction on this processor"),
         };
         let second = then.map_or(0, |c| word(|e| e.crypto2(c, V, V)).0 as i32);
-        let either = if o == DigestOp::ShaMsg1 { 1 } else { 3 };
+        let either = if matches!(o, DigestOp::ShaMsg1 | DigestOp::Sha512Msg1) { 1 } else { 3 };
         let i = MInst { disp: CHANGED, imm: second, ..plain(Kind::VMul16, word(|e| e.crypto2(first, V, V))) };
         self.push(i, &[Opnd::tied(d, either)], &[Opnd::reg(x), Opnd::reg(y)]);
     }
@@ -1145,6 +1341,9 @@ impl Isel<'_, A64> {
             ShaOp::Hash => SHA256H,
             ShaOp::HashSecond => SHA256H2,
             ShaOp::Schedule => SHA256SU1,
+            ShaOp::Hash512 => SHA512H,
+            ShaOp::HashSecond512 => SHA512H2,
+            ShaOp::Schedule512 => SHA512SU1,
             ShaOp::Rounds => panic!("{o} has no instruction on this processor"),
         };
         let (d, x, y, z) = (self.reg(r), self.reg(a), self.reg(b), self.reg(c));
@@ -1293,7 +1492,16 @@ impl Isel<'_, A64> {
                 if s == 3 && t == 2 {
                     return self.lanes_to_float(d, signed, a);
                 }
-                if s < t
+                if (s, t) == (1, 2)
+                    && !signed
+                    && let Some((v, first)) = self.quarter(a)
+                {
+                    let places: [u8; 16] = std::array::from_fn(|k| if k % 4 == 0 { first + k as u8 / 4 } else { 0xff });
+                    let (x, y) = (self.reg(v), self.rodata(&places));
+                    cur = if floats { self.vec(16) } else { d };
+                    self.put(Kind::VShufB, word(|e| e.tbl(true, false, V, V, 1, V)), cur, &[x, y]);
+                    start = last;
+                } else if s < t
                     && !truth
                     && let Some(h) = self.high_half(a)
                 {

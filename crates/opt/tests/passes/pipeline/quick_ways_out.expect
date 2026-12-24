@@ -15,9 +15,9 @@ b1:
   v13 = select v12, v11, v4
   v14 = add v13, v5
   v15 = cmp.ugt v14, v8
-  v16 = and v14, v9
   br v15, b2, b14(v4) likely
 b2:
+  v16 = and v14, v9
   jump b3(v4)
 b3(v17: i64):
   v18 = addr v1 + v17 * 1 + 0

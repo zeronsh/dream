@@ -1,0 +1,7 @@
+[package]
+name = "terminal"
+version = "0.1.0"
+public = ["terminal"]
+
+[from_std]
+terminal = "terminal"

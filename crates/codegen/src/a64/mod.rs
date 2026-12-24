@@ -10,24 +10,26 @@ mod float;
 mod int;
 mod masks;
 pub mod memory;
-mod share;
+mod returns;
 mod sums;
 mod tests;
 pub mod timing;
 mod vector;
+mod walks;
 
 use crate::frame::Frame;
 use crate::isel::Isel;
 use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
 use crate::mir::{CLASSES, Class, MFunc, Opnd, Remat, VReg};
+pub use crate::words::Code;
+use crate::words::layout;
 use dream_a64::abi::{self, Assigner, Reg as R};
 use dream_a64::op::Cond;
-use dream_a64::{Asm, Width, Word, decode};
+use dream_a64::{Asm, Width, Word};
 use dream_cpu::{Cost, Cpu, Kind};
 use dream_ir::{Conv, Function, Inst, Param, Type};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::fmt;
 use std::thread::LocalKey;
 
 pub type MInst = crate::mir::MInst<A64>;
@@ -60,6 +62,8 @@ pub enum Op {
     FillLines,
     CopyLines,
     LoadThirds,
+    StoreThirds,
+    LookUp,
     BlackBox,
     TrapIf,
     Jmp,
@@ -89,16 +93,8 @@ impl Operation for Op {
     const TRAP_IF: Op = Op::TrapIf;
     const CARRY: Op = Op::Carry;
     const UNREACHABLE: Op = Op::Unreachable;
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub struct Code(pub u32);
-impl fmt::Debug for Code {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match decode::decode(self.0) {
-            Some(d) => write!(f, "{d:?}"),
-            None => write!(f, "{:08x}", self.0),
-        }
+    fn is_plain(self) -> bool {
+        self == Op::Plain
     }
 }
 
@@ -111,15 +107,6 @@ pub const EVERYTHING: u8 = MInst::EFFECT | MInst::READS | MInst::WRITES;
 pub const O: R = R::X0;
 pub const V: R = R::v(0);
 
-const fn layout<const N: usize>(shifts: [u32; N]) -> i32 {
-    let mut all = 0;
-    let mut i = 0;
-    while i < N {
-        all |= shifts[i] << (5 * i);
-        i += 1;
-    }
-    all as i32
-}
 pub const RESULT_FIRST: i32 = layout([0, 5, 16, 10]);
 pub const NO_RESULT: i32 = layout([5, 16, 10]);
 pub const MOVED: i32 = layout([0, 16]);
@@ -170,17 +157,22 @@ pub const FAR: R = R::X17;
 pub const V31: R = R::v(31);
 const SCRATCH: RegSet = RegSet(1 << 16 | 1 << 17 | 1 << 30 | 1 << (32 + 31));
 
+fn parts(c: i64) -> usize {
+    let but = |skipped: u64| (0..4).filter(|k| (c as u64) >> (16 * k) & 0xffff != skipped).count();
+    if dream_a64::imm::logical(c as u64, 64).is_some() { 1 } else { but(0).min(but(0xffff)) }
+}
+
 impl Machine for A64 {
     type Op = Op;
     type Vop = Code;
     type Asm = Asm;
-    type Notes = emit::Stored;
+    type Notes = emit::Notes;
     const GPRS: RegSet = RegSet(0xffff_ffff);
     const VECS: RegSet = RegSet(0xffff_ffff << 32);
-    const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.0 & !SCRATCH.0);
-    const CALLEE_SAVED: RegSet = RegSet(0xff << 19 | 1 << 28 | abi::CALLEE_SAVED_LOW_HALVES.0);
-    const HALF_SAVED: RegSet = RegSet(abi::CALLEE_SAVED_LOW_HALVES.0);
-    const CHAINED: RegSet = RegSet(abi::CHAINED.0);
+    const CALLER_SAVED: RegSet = RegSet(abi::CALLER_SAVED.0 as u128 & !SCRATCH.0);
+    const CALLEE_SAVED: RegSet = RegSet(0xff << 19 | 1 << 28 | abi::CALLEE_SAVED_LOW_HALVES.0 as u128);
+    const HALF_SAVED: RegSet = RegSet(abi::CALLEE_SAVED_LOW_HALVES.0 as u128);
+    const CHAINED: RegSet = RegSet(abi::CHAINED.0 as u128);
     const CALLEE_ORDER: &'static [Reg] = &numbered([19, 20, 21, 22, 23, 24, 25, 26]);
     const SAVE_ORDER: &'static [Reg] = &numbered([19, 20, 21, 22, 23, 24, 25, 26, 28, 40, 41, 42, 43, 44, 45, 46, 47]);
     const ORDER: &'static [u8] = &[
@@ -198,26 +190,27 @@ impl Machine for A64 {
     const RETURN_ADDRESS: u32 = 0;
     const EXCHANGES_VECTORS: bool = true;
     const MASKS: bool = false;
+    const ONE_WAY_FIRST: bool = true;
     const CASES_OF_A_TABLE: usize = 7;
     const TABLES_HAVE_ADDRESSES: bool = true;
     const FILLS: Option<i64> = Some(64);
     const COPIES: Option<i64> = Some(64);
     const SET_ON_ENTRY: RegSet = RegSet(1 << abi::THREAD.0);
-    fn expand(f: &Function, cpu: &Cpu) -> Option<Function> {
+    fn expand(f: &Function, cpu: &Cpu, _: u8) -> Option<Function> {
         expand::expand(f, cpu)
     }
     fn needs_expansion(f: &Function, _: &Cpu, _: bool, _: bool, op: &Inst) -> bool {
         expand::needed(f, op)
     }
     fn share(f: &mut MFunc<A64>) {
-        share::share(f)
+        crate::words::share(f)
+    }
+    fn settle(f: &mut MFunc<A64>, fl: &crate::flow::Flow) {
+        returns::flags_that_stand(f, fl)
     }
     fn worth_keeping(r: Remat) -> bool {
         match r {
-            Remat::Int(c) => {
-                let parts = |skipped: u64| (0..4).filter(|k| (c as u64) >> (16 * k) & 0xffff != skipped).count();
-                parts(0).min(parts(0xffff)) > 1 && dream_a64::imm::logical(c as u64, 64).is_none()
-            }
+            Remat::Int(c) => parts(c) > 1,
             Remat::Rodata { .. } | Remat::Global(..) | Remat::Func(_) | Remat::Table(_) => true,
             _ => false,
         }
@@ -239,6 +232,9 @@ impl Machine for A64 {
     }
     fn frame_bytes(frame: &Frame) -> u32 {
         frame.size + 16 * (emit::pairs(frame).count() as u32 + emit::keeps_record(frame) as u32)
+    }
+    fn shown(code: Code) -> String {
+        dream_a64::decode::decode(code.0).map_or_else(|| format!("{:08x}", code.0), |d| format!("{d:?}"))
     }
     fn name(r: Reg) -> String {
         format!("{:?}", R(r.0))
@@ -265,10 +261,12 @@ impl Machine for A64 {
         Assignment { places, stack: 0 }
     }
     fn clobbered_by(conv: Conv) -> RegSet {
-        RegSet(abi::clobbers(conv).0 & !SCRATCH.0)
+        let mut all = RegSet(abi::clobbers(conv).0 as u128 & !SCRATCH.0);
+        all.add(Self::COPY_TEMP);
+        all
     }
     fn also_saved(conv: Conv) -> RegSet {
-        RegSet((abi::is_entered_by_c(conv) as u64) << abi::THREAD.0)
+        RegSet((abi::is_entered_by_c(conv) as u128) << abi::THREAD.0)
     }
     fn of_machine(r: dream_asm::Reg) -> Reg {
         Reg(r.n + if r.file == dream_asm::File::Vector { 32 } else { 0 })
@@ -304,7 +302,7 @@ impl Machine for A64 {
     fn clobbers(i: &MInst) -> RegSet {
         match i.op {
             Op::Syscall | Op::Privileged => RegSet(0xffff).minus(RegSet(1)),
-            Op::SwitchStack => Self::CALLER_SAVED,
+            Op::SwitchStack => Self::clobbered_by(Conv::Dream),
             _ => RegSet::default(),
         }
     }

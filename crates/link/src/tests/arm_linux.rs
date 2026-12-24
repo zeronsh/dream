@@ -26,7 +26,7 @@ fn starts_on(has: &[Feature], needs: &[Feature]) -> (i32, String) {
     let size = start::code(Target::A64_LINUX).len();
     let entry = size.next_multiple_of(16);
     let data = text + PAGE as u64;
-    let places = Places { text, text_size: PAGE as u64, thread_block: data, entry: text + entry as u64, trap_table: data, file_names: data, imports: data, thread_slot: 0, makes_texts: true };
+    let places = Places { text, text_size: PAGE as u64, thread_block: data, entry: text + entry as u64, trap_table: data, file_names: data, imports: data, thread_slot: 0, global_pointer: 0, makes_texts: true };
     assert!(THREAD_BLOCK_SIZE < PAGE as u64);
     let bits = has.iter().fold(0u64, |all, f| all | 1 << f.place().1);
     let stack = [1, text, 0, text, text, 0, 6, PAGE as u64, HWCAP, bits, 0, 0];

@@ -28,6 +28,22 @@ impl<'a> Checker<'a> {
         moved.fold(0, |bits, q| bits | self.s.props.of(p, q.ty.subst(args)) & (props::SLOTS | props::GROWS))
     }
 
+    fn keeps_nothing_given(&mut self, service: Ty) -> bool {
+        let Holder::Here(i) = self.holder_of(service) else { return false };
+        let TyKind::Service(d, args) = service.kind() else { return false };
+        let handler = self.b.locals[self.provides[i].1].ty;
+        if self.props(handler) & props::COPIED_OWNERS != 0 {
+            return false;
+        }
+        let (p, Some(sig)) = (self.p, self.sig) else { return false };
+        let Some(sv) = p.services.get(&d) else { return false };
+        let moved: Vec<Ty> = sv.methods.iter().filter_map(|(_, m)| p.fns.get(m)).flat_map(|s| &s.params).filter(|q| q.mode == Mode::Move).map(|q| q.ty).collect();
+        moved.into_iter().all(|t| match t.kind() {
+            TyKind::Param(i, _) if let Some(t) = args.get(i as usize) => self.props(*t) & props::SLOTS == 0 || Builder { p, props: &mut self.s.props }.is_never_taken_apart(*t, &sig.generics),
+            _ => self.props(t.subst(args)) & props::SLOTS == 0,
+        })
+    }
+
     fn holder_of(&self, service: Ty) -> Holder {
         if let Some(i) = self.provides.iter().rposition(|x| x.0 == service) {
             return Holder::Here(i);
@@ -60,7 +76,7 @@ impl<'a> Checker<'a> {
         if self.is_alloc(service) {
             return;
         }
-        if self.p.body(method).is_some() {
+        if self.p.has_body(method) {
             self.give_all_to(service, sig, targs, first, span);
         }
         let mut given = Val::NONE;
@@ -72,6 +88,9 @@ impl<'a> Checker<'a> {
         }
         let TyKind::Service(d, _) = service.kind() else { return };
         if gives(self.p, &mut self.s.props, d, sig) {
+            if self.keeps_nothing_given(service) {
+                given = Val::NONE;
+            }
             self.give(service, given, allocates, span);
         }
     }
@@ -87,6 +106,9 @@ impl<'a> Checker<'a> {
         let allocates = Builder { p: self.p, props: &mut self.s.props }.needs_alloc(sig);
         if bits & props::SLOTS == 0 {
             return;
+        }
+        if self.keeps_nothing_given(service) {
+            return self.give(service, Val::NONE, allocates, span);
         }
         let (mut all, mut home) = (Set::EMPTY, Set::EMPTY);
         for i in first..self.pending.len() {
@@ -182,6 +204,41 @@ impl<'a> Checker<'a> {
         self.s.state.set(h.0 as usize, Cell { val, ..c });
         self.store_through(lent, v, span, &mut vec![]);
         self.rehome(h.0, lent, v.home, &mut vec![]);
+    }
+
+    fn lends_views_to_change(&mut self, handler: Ty) -> bool {
+        let mut seen = vec![handler];
+        let mut next = 0;
+        while let Some(t) = seen.get(next).copied() {
+            next += 1;
+            let parts: Vec<Ty> = match t.kind() {
+                TyKind::MutRef(x) if self.props(if let TyKind::Slice(item) = x.kind() { item } else { x }) & props::SLOTS != 0 => return true,
+                TyKind::Array(x, _) => vec![x],
+                TyKind::Tuple(ts) => ts.to_vec(),
+                TyKind::Adt(d, args) => self.p.adts.get(&d).into_iter().flat_map(|a| &a.variants).flat_map(|v| &v.fields).map(|f| f.ty.subst(args)).collect(),
+                _ => continue,
+            };
+            for x in parts {
+                if !seen.contains(&x) {
+                    seen.push(x);
+                }
+            }
+        }
+        false
+    }
+
+    pub fn store_what_is_provided(&mut self, value: ExprId, held: Val) {
+        if !self.lends_views_to_change(self.ty(value)) {
+            return;
+        }
+        let all = held.all(&mut self.s.sets);
+        let tokens = &self.s.tokens;
+        let lent = |t: u32| matches!(tokens.all[t as usize], Token::Loan { exclusive: true, .. });
+        let places = self.s.sets.filter(all, lent);
+        let given = Val { owned: held.owned, top: self.s.sets.filter(held.top, |t| !lent(t)), deep: self.s.sets.filter(held.deep, |t| !lent(t)), home: Set::EMPTY };
+        if !given.is_none() && !places.is_empty() {
+            self.store_through(places, given, self.span(value), &mut vec![]);
+        }
     }
 
     pub fn check_provided_storage(&mut self, service: Ty, value: ExprId, home: Set) {

@@ -153,6 +153,81 @@ mod arch {
     }
 }
 
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+mod arch {
+    use super::LANES;
+
+    #[derive(Clone, Copy)]
+    pub struct Bytes([u8; LANES]);
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub struct Lanes(u32);
+
+    impl Bytes {
+        #[inline(always)]
+        pub unsafe fn load(at: *const u8) -> Bytes {
+            Bytes(unsafe { at.cast::<[u8; LANES]>().read_unaligned() })
+        }
+        #[inline(always)]
+        fn map(self, o: Bytes, f: impl Fn(u8, u8) -> u8) -> Bytes {
+            Bytes(std::array::from_fn(|k| f(self.0[k], o.0[k])))
+        }
+        #[inline(always)]
+        pub fn equal(self, to: u8) -> Bytes {
+            Bytes(self.0.map(|b| if b == to { 0xff } else { 0 }))
+        }
+        #[inline(always)]
+        pub fn between(self, first: u8, count: u8) -> Bytes {
+            Bytes(self.0.map(|b| if b.wrapping_sub(first) < count { 0xff } else { 0 }))
+        }
+        #[inline(always)]
+        pub fn or(self, o: Bytes) -> Bytes {
+            self.map(o, |a, b| a | b)
+        }
+        #[inline(always)]
+        pub fn or_each(self, bits: u8) -> Bytes {
+            Bytes(self.0.map(|b| b | bits))
+        }
+        #[inline(always)]
+        pub fn and(self, o: Bytes) -> Bytes {
+            self.map(o, |a, b| a & b)
+        }
+        #[inline(always)]
+        pub fn halves(self) -> (u64, u64) {
+            let whole = u128::from_le_bytes(self.0);
+            (whole as u64, (whole >> 64) as u64)
+        }
+        #[inline(always)]
+        pub fn lanes(self) -> Lanes {
+            const GATHER: u64 = 0x0002_0408_1020_4081;
+            let bits = |half: u64| ((half >> 7 & 0x0101_0101_0101_0101).wrapping_mul(GATHER) >> 49 & 0xff) as u32;
+            let (low, high) = self.halves();
+            Lanes(bits(low) | bits(high) << 8)
+        }
+    }
+    impl Lanes {
+        #[inline(always)]
+        pub fn any(self) -> bool {
+            self.0 != 0
+        }
+        #[inline(always)]
+        pub fn first(self) -> usize {
+            self.0.trailing_zeros() as usize
+        }
+        #[inline(always)]
+        pub fn first_unset(self) -> usize {
+            (!self.0).trailing_zeros() as usize
+        }
+        #[inline(always)]
+        pub fn any_below(self, n: usize) -> bool {
+            self.0 & ((1 << n) - 1) != 0
+        }
+        #[inline(always)]
+        pub fn without_first(self) -> Lanes {
+            Lanes(self.0 & (self.0 - 1))
+        }
+    }
+}
+
 pub use arch::{Bytes, Lanes};
 
 impl Bytes {

@@ -1,0 +1,2 @@
+native.Hears.heard: ready(place, 1)
+native.Java_Host_tell: C passes what the parameters say

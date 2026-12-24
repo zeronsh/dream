@@ -33,6 +33,8 @@ enum Test {
     Len { min: u32, exact: bool },
 }
 
+const MOST_WAYS: usize = 64;
+
 #[derive(Clone, Debug)]
 struct Row {
     tests: Vec<(u32, PatId)>,
@@ -375,7 +377,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         };
         let mut rows = vec![];
         for (i, p) in pats.iter().enumerate() {
-            self.expand(&mut m, Row { tests: vec![(0, *p)], choices: vec![], arm: i as u32 }, &mut rows);
+            let ways = if guards[i].is_none() || self.body().decides(*p) { None } else { self.body().ways(*p, MOST_WAYS) };
+            for choices in ways.unwrap_or_else(|| vec![vec![]]) {
+                self.expand(&mut m, Row { tests: vec![(0, *p)], choices, arm: i as u32 }, &mut rows);
+            }
         }
         m.room = 8 * rows.iter().map(|r| r.tests.len() + 1).sum::<usize>() + 64;
         self.tree(&mut m, rows);
@@ -486,6 +491,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                         row.tests.insert(i + k, (s, *p));
                     }
                 }
+                PatKind::Or(alts) if let Some(a) = row.choices.iter().find(|c| b.pat_lists[alts].contains(c)) => row.tests[i].1 = *a,
                 PatKind::Or(alts) => {
                     for a in &b.pat_lists[alts] {
                         let mut r = row.clone();

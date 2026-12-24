@@ -649,16 +649,17 @@ impl Control<A64> for Compiler64<'_> {
         self.a.jump_table(count, table);
     }
     fn syscall(&mut self, args: List<Value>, result: Value) {
-        const REGS: [Reg; 7] = [Reg::X8, Reg::X0, Reg::X1, Reg::X2, Reg::X3, Reg::X4, Reg::X5];
+        const REGS: [Reg; 8] = [Reg::X8, Reg::X0, Reg::X1, Reg::X2, Reg::X3, Reg::X4, Reg::X5, Reg::X6];
         let f = self.f;
         let vals = &f.vals[args];
         self.fixed_args(vals, &REGS, 0xffff);
-        if self.own.os.is_apple() {
+        let is_apple = self.own.os.is_apple();
+        if is_apple {
             self.a.mov(Width::X, Reg::X16, Reg::X8);
-            self.a.svc(0x80);
+        }
+        self.a.svc(if is_apple { 0x80 } else { 0 });
+        if self.own.os.is_bsd() {
             self.a.sel(CSNEG, Width::X, Reg::X0, Reg::X0, Reg::X0, Cond::Lo);
-        } else {
-            self.a.svc(0);
         }
         self.bury_args(vals);
         self.define(result, Reg::X0);

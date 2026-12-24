@@ -1,0 +1,20 @@
+struct Odd {
+    a: i64
+    b: i64
+}
+impl Eq for Odd {
+    fn eq(self, other: Odd) -> bool { self.a == other.a && self.b == other.b }
+}
+impl Ord for Odd {
+    fn cmp(self, other: Odd) -> Ordering { self.a.cmp(other.a) }
+}
+fn compared<T: Ord>(x: T, y: T) -> i64
+    ensures result == 1
+{
+    if x < y || y < x || x == y { 1 } else { 0 }
+}
+fn main() needs Out {
+    Out.println("{compared(1, 2)}")
+    Out.println("{compared(Odd { a: 1, b: 1 }, Odd { a: 2, b: 1 })}")
+    Out.println("{compared(Odd { a: 1, b: 1 }, Odd { a: 1, b: 2 })}")
+}

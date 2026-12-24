@@ -1,0 +1,23 @@
+global $cells align 8 writable x010000000000000001000000000000000100000000000000010000000000000001000000000000000100000000000000
+func @main(v0: ptr) -> i64 export {
+b0:
+  v1 = iconst.i64 0
+  v2 = iconst.i64 1
+  v3 = iconst.i64 -1
+  v4 = iconst.i64 3
+  v15 = iconst.i64 2
+  v5 = global $cells+24
+  jump b1(v1, v1)
+b1(v6: i64, v7: i64):
+  v8 = ck.smul v6, v3
+  v9 = cmp.ult v8, v4
+  check.bounds v9
+  v10 = addr v5 + v8 * 8 + 0
+  v11 = load.i64 v10 + 0 align 8
+  v12 = add v7, v11
+  v13 = add v6, v2
+  v14 = cmp.ult v13, v15
+  br v14, b1(v13, v12), b2
+b2:
+  ret v12
+}

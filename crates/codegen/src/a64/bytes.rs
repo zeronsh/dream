@@ -191,6 +191,33 @@ fn from_a_third(byte: u32, log2: u32, which: u32) -> u32 {
     ((3 * (byte >> log2) + which) << log2) + (byte & ((1 << log2) - 1))
 }
 
+pub fn joined_thirds(f: &Function, parts: [Value; 3], is_own: impl Fn(Value) -> bool) -> Option<([Value; 3], u32)> {
+    let is_moved = |v: Value| is_own(v) && matches!(f.def_inst(v), Some(Inst::Shuffle(..) | Inst::Cast(CastOp::Bitcast, ..)));
+    let whole = |v: Value| f.ty(v).bytes() == WHOLE && f.ty(v).scalar() != Type::B1;
+    if !parts.iter().all(|v| whole(*v) && is_moved(*v)) {
+        return None;
+    }
+    let mut places = [(Value::NONE, 0); 3 * WHOLE as usize];
+    for (k, to) in places.iter_mut().enumerate() {
+        let mut at = (parts[k / WHOLE as usize], k as u32 % WHOLE);
+        for _ in 0..ROUNDS {
+            match is_moved(at.0).then(|| came_from(f, at)).flatten() {
+                Some(before) => at = before,
+                None => break,
+            }
+        }
+        *to = at;
+    }
+    (0..=3).rev().find_map(|log2| {
+        let all = [0, 1, 2].map(|k: usize| places[k << log2].0);
+        let fits = |(k, p): (usize, &Place)| {
+            let lane = k as u32 >> log2;
+            *p == (all[lane as usize % 3], (lane / 3 << log2) + (k as u32 & ((1 << log2) - 1)))
+        };
+        (all.iter().all(|v| whole(*v)) && places.iter().enumerate().all(fits)).then_some((all, log2))
+    })
+}
+
 pub fn thirds_together(f: &Function) -> Option<Function> {
     let mut found: Vec<(InstId, Third, [Value; 3])> = vec![];
     for b in f.blocks.iter() {

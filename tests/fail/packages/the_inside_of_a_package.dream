@@ -1,0 +1,7 @@
+use http.hall.close
+use http.http2
+
+fn main() {
+    close(4210688, 0)
+    http2.finish(4096)
+}

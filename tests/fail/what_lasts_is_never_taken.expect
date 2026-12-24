@@ -1,0 +1,185 @@
+error[E0714]: `what_lasts_is_never_taken.bad1` needs `ready(b.at, 1) && inside(b.at, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:22:37
+   |
+22 | fn bad1(b: Boxed) needs Alloc { eat(b.at.load()) }
+   |                                     ^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad2` needs `ready(b.at, 1) && inside(b.at, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:23:37
+   |
+23 | fn bad2(b: Boxed) needs Alloc { eat(out(b.at)) }
+   |                                     ^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad3` needs `ready(ptr_add(r.at, i), 1) && inside(ptr_add(r.at, i), 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:24:58
+   |
+24 | fn bad3(r: Row, i: usize) needs Alloc { if i < r.n { eat(r.at.add(i).load()) } }
+   |                                                          ^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad4` needs `ready(ptr_add(r.at, i), 1) && inside(ptr_add(r.at, i), 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:25:53
+   |
+25 | fn bad4(r: Row) needs Alloc { for i in 0..r.n { eat(out(r.at.add(i))) } }
+   |                                                     ^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad5` needs `ready(m.at, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:26:36
+   |
+26 | fn bad5(m: Maybe) needs Alloc { if m.at.load() is Some(o) { eat(move o) } }
+   |                                    ^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad6` needs `ready(b.at, 1) && inside(b.at, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:27:48
+   |
+27 | fn bad6(b: Boxed, move o: O) needs Alloc { eat(b.at.load()); let z = see(b); b.at.store(move o) }
+   |                                                ^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad7` needs `owned(ptr_peek(b.at).p, 8) && inside(ptr_peek(b.at).p, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:28:33
+   |
+28 | fn bad7(b: Boxed) needs Alloc { drop_one(b.at.peek().p) }
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `owned(...)` says that the memory was allocated with this size and is not freed yet
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad8` needs `ready(o.b.at, 1) && inside(o.b.at, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:29:35
+   |
+29 | fn bad8(o: Out) needs Alloc { eat(out(o.b.at)) }
+   |                                   ^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad9` needs `ready(b.at, 1) && inside(b.at, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:30:48
+   |
+30 | fn bad9(b: Boxed, move o: O) needs Alloc { eat(out(b.at)); let z = see(b); b.at.store(move o) }
+   |                                                ^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad10` needs `apart(q, b.at, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:34:3
+   |
+34 | { q.copy_from(b.at, 1); eat(q.load()) }
+   |   ^^^^^^^^^^^^^^^^^^^^
+   = `apart(...)` says that the two parts of memory have no place in common
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad10` needs `ready(b.at, 1) && inside(b.at, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:34:3
+   |
+34 | { q.copy_from(b.at, 1); eat(q.load()) }
+   |   ^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad11` needs `ready(p, 1) && inside(p, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:38:7
+   |
+38 | { eat(p.load()) }
+   |       ^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad12` needs `ready(p, 1) && inside(p, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:42:7
+   |
+42 | { eat(out(p)) }
+   |       ^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad13` needs `what was moved out of a place that is only `lent` is put back when left`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:46:1
+   |
+46 | { eat(p.load()) }
+   | ^^^^^^^^^^^^^^^^^
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad14` needs `ready(c.at, 1) && inside(c.at, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:47:66
+   |
+47 | fn bad14(b: Boxed) needs Alloc { let c = Boxed { at: b.at }; eat(c.at.load()) }
+   |                                                                  ^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad15` needs `Holder keeps `ready(p, 1) && inside(p, 1)` when built`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:52:46
+   |
+52 | fn bad15(b: Boxed) needs Alloc { eat(emptied(Holder { p: b.at })) }
+   |                                              ^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad15` needs `Holder keeps `ready(p, 1) && inside(p, 1)` when passed`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:52:46
+   |
+52 | fn bad15(b: Boxed) needs Alloc { eat(emptied(Holder { p: b.at })) }
+   |                                              ^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad17` needs `ready(b.at, 1) && inside(b.at, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:56:38
+   |
+56 | fn bad17(b: Boxed) needs Alloc { eat(both(b.at)) }
+   |                                      ^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad18` needs `ready(p, 1) && inside(p, 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:57:42
+   |
+57 | fn bad18(b: Boxed) needs Alloc { let f = out; eat(f(b.at)) }
+   |                                          ^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad19` needs `apart(q, ptr_add(r.at, 1), 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:61:16
+   |
+61 | { if r.n > 2 { q.copy_from(r.at.add(1), 1); eat(q.load()) } }
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `apart(...)` says that the two parts of memory have no place in common
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `what_lasts_is_never_taken.bad19` needs `ready(ptr_add(r.at, 1), 1) && inside(ptr_add(r.at, 1), 1)`, which is not proven
+  --> tests/fail/what_lasts_is_never_taken.dream:61:16
+   |
+61 | { if r.n > 2 { q.copy_from(r.at.add(1), 1); eat(q.load()) } }
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `inside(...)` says that the places belong to one object that is alive and may be written now: nobody holds a view of them
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+21 errors; `dream explain E0714` tells more

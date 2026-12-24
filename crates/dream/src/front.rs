@@ -1,12 +1,12 @@
 use crate::damage::{Damage, Stage};
 use crate::diagnostics;
 use crate::state::Found;
-use dream_ast::Ast;
+use dream_ast::Sheet;
 use dream_base::{Diag, SourceMap};
 use dream_thir::{DefId, Program};
 
 pub struct Judge<'a> {
-    pub asts: &'a [Ast],
+    pub asts: &'a [Sheet],
     pub sources: &'a SourceMap,
     pub real: Option<&'a SourceMap>,
     pub first: usize,

@@ -1,0 +1,41 @@
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_statement_about_memory_that_changes.dream:12:13
+   |
+12 |     ensures p.load() == old(p.load())
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+13 | {
+   | - of the value returned here
+   = missing: `ptr_load(p) == old(ptr_load(p))`
+
+error[E0701]: cannot prove this `ensures`
+  --> tests/fail/a_statement_about_memory_that_changes.dream:19:13
+   |
+19 |     ensures p.load() == old(p.load())
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+20 | {
+   | - of the value returned here
+   = missing: `ptr_load(p) == old(ptr_load(p))`
+
+error[E0700]: cannot prove what `must` requires
+  --> tests/fail/a_statement_about_memory_that_changes.dream:31:5
+   |
+ 7 |     requires b
+   |              - required here
+...
+31 |     must(x == 1)
+   |     ^^^^^^^^^^^^
+   = missing: `b`
+   = counterexample, as far as is known here: b = false, x = 0
+
+error[E0700]: cannot prove what `must` requires
+  --> tests/fail/a_statement_about_memory_that_changes.dream:42:5
+   |
+ 7 |     requires b
+   |              - required here
+...
+42 |     must(x == 1)
+   |     ^^^^^^^^^^^^
+   = missing: `b`
+   = counterexample, as far as is known here: b = false, x = -1
+
+4 errors; `dream explain E0701` tells more

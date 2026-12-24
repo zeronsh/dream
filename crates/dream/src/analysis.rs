@@ -3,7 +3,7 @@ use crate::damage::{Damage, Stage};
 use crate::driver::Project;
 use crate::library::Library;
 use crate::modules::{Loaded, Loader};
-use dream_ast::Ast;
+use dream_ast::Sheet;
 use dream_base::source::is_made;
 use dream_base::{Diag, FileId, FxHashMap, SourceFile, SourceMap, Span};
 use crate::packages::Access;
@@ -38,7 +38,7 @@ pub struct Analysis {
 
 pub struct Seen<'a> {
     pub known: &'a dream_sema::Known,
-    pub asts: &'a [Ast],
+    pub asts: &'a [Sheet],
     pub sources: &'a SourceMap,
     pub first_file: usize,
     pub names: Vec<(u32, Meaning)>,

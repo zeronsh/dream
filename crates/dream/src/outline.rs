@@ -401,7 +401,7 @@ impl Edited<'_> {
         for h in hunks {
             let text = self.new.get(h.start..h.end)?;
             let (ast, diags) = dream_parse::parse_file(self.id, &SourceFile { path: Default::default(), module: String::new(), text: text.into(), base: next });
-            if !diags.is_empty() || !ast.damaged.is_none() || h.start > 0 && ast.trusted.is_some() {
+            if !diags.is_empty() || !ast.damaged.is_none() || h.start > 0 && ast.trusted.or(ast.small).is_some() {
                 return None;
             }
             starts.push(next);
@@ -520,7 +520,7 @@ impl Edited<'_> {
         let is_blamed_there = next.is_some() && self.diags.iter().any(|d| d.span.lo == region.right);
         if is_apart && !is_blamed_there {
             let (ast, diags) = part(text);
-            if region.start > 0 && ast.trusted.is_some() {
+            if region.start > 0 && ast.trusted.or(ast.small).is_some() {
                 return None;
             }
             if diags.is_empty() || is_root && next.is_none() {
@@ -531,7 +531,7 @@ impl Edited<'_> {
         }
         let next = next.filter(|_| is_root)?;
         let (ast, diags) = part(self.new.get(region.start..region.end + (next.hi - next.lo) as usize)?);
-        if region.start > 0 && ast.trusted.is_some() {
+        if region.start > 0 && ast.trusted.or(ast.small).is_some() {
             return None;
         }
         let at = from + (region.end - region.start) as u32;

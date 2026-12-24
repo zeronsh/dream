@@ -202,7 +202,7 @@ impl<M: Machine> Compiler<'_, M> {
         if self.info.len() < f.values.len() {
             self.info.resize(f.values.len(), Info::BLANK);
         }
-        let mut s = Scan::<M::Assigner> {
+        let mut s = Scan::<M> {
             info: &mut self.info,
             loops: &mut self.loops,
             f,
@@ -212,7 +212,7 @@ impl<M: Machine> Compiler<'_, M> {
             calls: 0,
             out: 0,
             vals: f.vals.raw.as_slice(),
-            assigner: PhantomData,
+            machine: PhantomData,
         };
         for (i, &b) in self.order.iter().enumerate() {
             s.cur = i as u32;
@@ -238,7 +238,7 @@ impl<M: Machine> Compiler<'_, M> {
     }
 }
 
-struct Scan<'a, A> {
+struct Scan<'a, M> {
     info: &'a mut Vec<Info>,
     loops: &'a mut Vec<LoopCx>,
     f: &'a Function,
@@ -248,10 +248,10 @@ struct Scan<'a, A> {
     loop_: u32,
     calls: u32,
     out: u32,
-    assigner: PhantomData<A>,
+    machine: PhantomData<M>,
 }
 
-impl<A: Assign> Scan<'_, A> {
+impl<M: Machine> Scan<'_, M> {
     #[inline(always)]
     fn at(&mut self, v: Value) -> &mut Info {
         debug_assert!((v.0 as usize) < self.info.len());
@@ -326,12 +326,12 @@ impl<A: Assign> Scan<'_, A> {
         }
         self.list(args);
         if args.len() > 6 || self.m.callee_sig(c).conv != Conv::Dream {
-            let sig = self.m.callee_sig(c);
-            let mut a = A::of(sig.conv);
+            let sig = &*M::signature(self.m.callee_sig(c));
+            let mut a = M::Assigner::of(sig.conv);
             for p in &sig.params {
-                (0..A::parts(p.ty)).for_each(|_| _ = a.arg(p));
+                (0..M::Assigner::parts(p.ty)).for_each(|_| _ = a.arg(p));
             }
-            self.out = self.out.max(if sig.conv == Conv::Chain { Conv::CHAIN_STACK } else { a.stack_bytes() });
+            self.out = self.out.max(if sig.conv == Conv::Chain { M::CHAIN_STACK } else { a.stack_bytes() });
         }
         if cold {
             self.calls += 1;

@@ -1,5 +1,5 @@
 use std.address.Address
-use std.http.{HttpError, Settings, serve}
+use http.{HttpError, Settings, serve}
 use std.net.Net
 use std.os.IoError
 use std.task.Cancelled

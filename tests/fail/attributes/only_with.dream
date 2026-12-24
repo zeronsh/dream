@@ -1,0 +1,51 @@
+fn asks() -> u32 { 1 }
+
+struct Asker { n: u32 }
+
+impl Asker {
+    fn asks(self) -> u32 { self.n }
+}
+
+@only_with(asks)
+fn gives() -> u32 { 2 }
+
+@only_with(asks)
+fn promises(mut n: u32)
+    ensures n == 4
+{
+    n = 4
+}
+
+@only_with(asks)
+fn fails_too()
+    fails MacroError
+{
+}
+
+@only_with(asks)
+fn takes(move xs: Vec<u32>) {}
+
+@only_with
+fn names_nothing() {}
+
+@only_with(1 + 2)
+fn names_a_number() {}
+
+@only_with(nowhere)
+fn names_what_is_not_there() {}
+
+@only_with(Asker)
+fn names_a_type() {}
+
+@only_with(asks)
+fn good(mut n: u32) { n = 5 }
+
+fn counts_on_the_call() -> u32
+    ensures result == 5
+{
+    var n = 4u32
+    good(mut n)
+    n
+}
+
+fn main() {}

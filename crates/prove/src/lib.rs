@@ -23,17 +23,17 @@ mod unseen;
 #[cfg(test)]
 mod testing;
 mod valid;
-mod visit;
+pub mod visit;
 mod words;
 
 use ctx::Why;
 use discharge::{Engine, Ground};
 pub use discharge::Stats;
 pub use keys::{ProofCache, rest_on};
-use dream_base::{Diag, FxHashMap, FxHashSet, Hash128, par::par_map};
+use dream_base::{Diag, Span, FxHashMap, FxHashSet, Hash128, par::par_map};
 use dream_thir::reads::{Read, Reads, What, separately};
 use dream_thir::*;
-use exec::Exec;
+use exec::{Exec, model_of};
 use std::collections::BTreeMap;
 use memory::Asked;
 use ops::{Frame, Ops};
@@ -44,6 +44,7 @@ pub struct Options {
     pub check_proofs: bool,
     pub optimize: bool,
     pub first: usize,
+    pub asks: bool,
 }
 
 #[derive(Debug, Default)]
@@ -58,10 +59,25 @@ pub struct Proof {
 pub struct Prover<'p> {
     ops: Ops<'p>,
     engine: Engine,
+    owes_values: bool,
 }
 
 fn bounds_of(p: &Program, def: DefId) -> Vec<Bound> {
     p.fns.get(&def).map_or(vec![], |s| s.generics.bounds.clone())
+}
+fn promising_params(p: &Program, bounds: &[Bound]) -> Vec<u32> {
+    let mut open = vec![];
+    for b in bounds.iter().filter(|b| p.promises_something(b.trait_.def)) {
+        b.ty.any(&mut |t| {
+            if let TyKind::Param(i, _) = t.kind()
+                && !open.contains(&i)
+            {
+                open.push(i);
+            }
+            false
+        });
+    }
+    open
 }
 fn uses_pointers(b: &Body) -> bool {
     b.exprs.iter().any(|e| matches!(e.ty.kind(), TyKind::Ptr(_)))
@@ -99,21 +115,86 @@ fn acting(sh: &Shared, def: DefId, b: &Body) -> Vec<Diag> {
     found.into_iter().map(|e| Diag::error("E0305", b.exprs[e].span, what).note(why)).collect()
 }
 
+fn relying(sh: &Shared, def: DefId, b: &Body) -> Vec<Diag> {
+    if sh.speaks_for_memory(def) {
+        return vec![];
+    }
+    let mut found: Vec<(Span, DefId)> = vec![];
+    called(b, &mut |d, at| {
+        if sh.relies_on_memory(d) {
+            found.push((at, d));
+        }
+    });
+    found.sort_unstable_by_key(|x| (x.0.lo, x.1));
+    found.dedup();
+    let note = "what a function requires of raw memory can only be shown in a module that begins with `@trusted`; call it there, behind a function that everybody may call";
+    let promised = sh.promises_about_memory(def).map(|d| {
+        let said = format!("`{}` promises something of raw memory, and only a module that begins with `@trusted` can show it", sh.p.defs[def].name);
+        Diag::error("E0103", sh.p.defs[def].span, said).label(sh.p.defs[d].span, "promised here").note("a trusted module relies on this promise; take what it offers, or write this `impl` in a trusted module")
+    });
+    promised.into_iter().chain(found.into_iter().map(|(at, d)| Diag::error("E0103", at, format!("`{}` requires something of raw memory that nobody checks here", sh.p.defs[d].name)).label(sh.p.defs[d].span, "defined here").note(note))).collect()
+}
+fn called(b: &Body, each: &mut dyn FnMut(DefId, Span)) {
+    let of = |c: Callee| match c {
+        Callee::Fn { def, .. } | Callee::Trait { method: def, .. } | Callee::Service { method: def, .. } => def,
+        Callee::Value(f) => model_of(b.exprs[f].ty),
+    };
+    let mut each = |d: DefId, at: Span| if d.is_some() { each(d, at) };
+    for x in &b.exprs.raw {
+        match x.kind {
+            ExprKind::Call { callee, .. } => each(of(callee), x.span),
+            ExprKind::FnItem(d, _) | ExprKind::For { source: IterSource::Next { method: d, .. }, .. } => each(d, x.span),
+            ExprKind::Propagate { map: ErrorMap::From { def, .. }, .. } | ExprKind::PropagateResult { map: ErrorMap::From { def, .. }, .. } => each(def, x.span),
+            ExprKind::Interp { parts, .. } => {
+                for p in &b.interp[parts] {
+                    if let InterpPart::Expr { method, .. } = p {
+                        each(of(*method), x.span);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for p in &b.pats.raw {
+        if let PatKind::IterSeq { next, .. } = p.kind {
+            each(of(next), p.span);
+        }
+    }
+}
+
+pub(crate) fn calls_any(b: &Body, mut is: impl FnMut(DefId) -> bool) -> bool {
+    let mut any = false;
+    called(b, &mut |d, _| any = any || is(d));
+    any
+}
+
 impl<'p> Prover<'p> {
     pub fn new(sh: &'p Shared<'p>, options: Options) -> Prover<'p> {
         let mut engine = Engine::default();
         engine.certify = options.check_proofs;
         engine.thorough = options.optimize;
+        engine.asks = options.asks;
         let mut ops = Ops::new(sh);
         ops.ar.made = options.check_proofs.then(FxHashSet::default);
-        Prover { ops, engine }
+        Prover { ops, engine, owes_values: false }
     }
 
     pub fn prove(&mut self, def: DefId) -> Proof {
+        self.owes_values = false;
         let mut out = self.reason(def);
-        if !self.engine.certify {
-            return out;
+        if self.engine.certify {
+            self.decide(def, &mut out);
         }
+        if self.owes_values
+            && out.diags.iter().all(|d| !d.is_error())
+            && let Some(body) = self.ops.sh.p.body(def)
+            && self.needs_laws(def, body)
+        {
+            out.facts[body.value.0.0 as usize] |= fact::NEEDS_LAWS;
+        }
+        out
+    }
+    fn decide(&mut self, def: DefId, out: &mut Proof) {
         let sh = self.ops.sh;
         if let Err(e) = self.engine.judge.decide(&mut self.ops.ar, def.0 as u64) {
             panic!("the proof of `{}` is wrong: {e}", sh.p.path(def));
@@ -122,14 +203,13 @@ impl<'p> Prover<'p> {
             let what = format!("a fact about `{}` is known, but no proof of it can be checked", sh.p.defs[def].name);
             out.diags.push(Diag::error("E0712", sh.p.defs[def].span, what).note(format!("{}: {}", t.what, show::raw(&self.ops.ar, t.goal))));
         }
-        out
     }
     fn reason(&mut self, def: DefId) -> Proof {
         let sh = self.ops.sh;
         let Some(body) = sh.p.body(def) else { return Proof::default() };
-        let acting = acting(sh, def, body);
-        if !acting.is_empty() {
-            return Proof { facts: vec![0; body.exprs.len()], diags: acting, ..Proof::default() };
+        let wrong = [acting(sh, def, body), relying(sh, def, body)].concat();
+        if !wrong.is_empty() {
+            return Proof { facts: vec![0; body.exprs.len()], diags: wrong, ..Proof::default() };
         }
         self.ops.reset(bounds_of(sh.p, def), (sh.is_std(def) || sh.p.is_trusted(def)) && uses_pointers(body));
         self.ops.home = Some(sh.p.module_of(def));
@@ -157,11 +237,13 @@ impl<'p> Prover<'p> {
         }
         let mut x = Exec::new(&mut self.ops, frame);
         x.run();
-        let Exec { tree, mut loops, obligations, expected, scenes, assumptions, .. } = x;
+        let Exec { tree, mut loops, obligations, expected, scenes, assumptions, believed, .. } = x;
         out.assumptions = assumptions;
         self.engine.testable = obligations.iter().filter_map(|o| if let Why::Assert(e) = o.why { report::checkable(sh, body, e).then_some(e) } else { None }).collect();
         let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts);
         out.stats = self.engine.stats;
+        let contradictions = self.engine.contradictions(&mut self.ops, &tree, &mut loops, &believed);
+        out.diags.extend(contradictions.into_iter().map(|x| report::contradicts(sh, def, x)));
         let mut ground = Ground { tree, loops, inductions: vec![] };
         for f in failures {
             let runs_with = f.obligation.runs_with;
@@ -170,7 +252,38 @@ impl<'p> Prover<'p> {
             }
             out.diags.push(report::diagnose(&mut self.ops, &mut self.engine, &mut ground, body, &f, &scenes));
         }
+        self.owes_values = !sh.is_std(def) && obligations.iter().any(|o| matches!(o.why, Why::Valid { .. }));
         out
+    }
+    fn needs_laws(&mut self, def: DefId, body: &'p Body) -> bool {
+        let sh = self.ops.sh;
+        let bounds = bounds_of(sh.p, def);
+        let open = promising_params(sh.p, &bounds);
+        if open.is_empty() {
+            return false;
+        }
+        let raw = self.ops.raw;
+        self.ops.reset(bounds, raw);
+        self.ops.home = Some(sh.p.module_of(def));
+        self.ops.lawless = open;
+        self.engine.reset();
+        let mut frame = Frame::new(def, body, &[]);
+        if raw {
+            frame.lent_out = self.ops.lent_out(&frame);
+        }
+        let mut x = Exec::new(&mut self.ops, frame);
+        x.run();
+        let Exec { tree, mut loops, obligations, expected, .. } = x;
+        let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut vec![0; body.exprs.len()]);
+        if self.engine.certify {
+            self.decide(def, &mut Proof::default());
+        }
+        let matters = |why: Why| match why {
+            Why::Valid { .. } | Why::Entry(_) | Why::Preserved(_) | Why::Unsupported(..) | Why::Handled { .. } => true,
+            Why::Assert(e) => !report::checkable(sh, body, e),
+            _ => false,
+        };
+        self.ops.partly_lawless || failures.iter().any(|f| matters(f.obligation.why))
     }
     fn stated_alone(&mut self, def: DefId, body: &'p Body, out: &mut Proof) {
         if !self.ops.sh.speaks_of_parts(body) {
@@ -202,8 +315,10 @@ impl<'p> Prover<'p> {
         }
         let mut x = Exec::new(&mut self.ops, Frame::new(def, body, &[]));
         x.ghost();
-        let Exec { tree, mut loops, obligations, expected, scenes, .. } = x;
+        let Exec { tree, mut loops, obligations, expected, scenes, believed, .. } = x;
         let failures = self.engine.run(&mut self.ops, &tree, &mut loops, &obligations, &expected, &mut out.facts);
+        let contradictions = self.engine.contradictions(&mut self.ops, &tree, &mut loops, &believed);
+        out.diags.extend(contradictions.into_iter().map(|x| report::contradicts(sh, def, x)));
         let mut ground = Ground { tree, loops, inductions: vec![] };
         for f in failures {
             out.diags.push(report::diagnose(&mut self.ops, &mut self.engine, &mut ground, body, &f, &scenes));
@@ -288,26 +403,28 @@ impl<'p> Prover<'p> {
 
 fn believes_c(p: &Program, d: DefId) -> bool {
     let sig = &p.fns[&d];
-    let cstr = p.lang.items.get(&dream_base::sym::CSTR);
-    let says = |q: &Param| q.mode == Mode::Mut || matches!(q.ty.kind(), TyKind::View(_)) || q.ty.as_adt().is_some_and(|(a, _)| Some(&a) == cstr);
+    let says = |q: &Param| q.mode == Mode::Mut || matches!(q.ty.kind(), TyKind::View(_)) || q.ty.as_adt().is_some_and(|(a, _)| p.unit_of_c_text(a).is_some());
     let asks = || p.body(d).is_some_and(|b| !b.requires.is_empty() || !b.raw_requires.is_empty());
     matches!(sig.c, Some(CFn::Called { .. })) && (sig.params.iter().any(says) || asks())
 }
 pub fn conditions_of_trusted(p: &Program) -> Conditions {
+    conditions_of_trusted_in(p, |_| true)
+}
+pub fn conditions_of_trusted_in(p: &Program, asked: impl Fn(DefId) -> bool) -> Conditions {
     if !p.trusts() {
         return Conditions::default();
     }
-    let own = |d: DefId| p.is_trusted(d) && !p.is_std(d);
+    let own = |d: DefId| p.is_trusted(d) && !p.is_std(d) && asked(d);
     let mut all = conditions(p, own);
     believe_marked(p, own, &mut all);
-    let mut called: Vec<DefId> = p.fns.keys().copied().filter(|d| p.is_trusted(*d) && believes_c(p, *d)).collect();
+    let mut called: Vec<DefId> = p.of_c().map(|f| f.0).filter(|d| p.is_trusted(*d) && believes_c(p, *d)).collect();
     called.sort();
-    all.assumed.extend(called.into_iter().map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("C passes what the parameters say"), raw: true, outside: Some(p.defs[owner].name) }));
+    all.assumed.extend(called.into_iter().filter(|d| asked(*d)).map(|owner| Assumption { span: p.defs[owner].span, owner, what: dream_base::Symbol::intern("C passes what the parameters say"), raw: true, outside: Some(p.defs[owner].name) }));
     all
 }
 pub fn assumed_by_word(p: &Program, of: impl IntoIterator<Item = DefId>) -> Vec<Assumption> {
     let mut all = vec![];
-    for (owner, b) in of.into_iter().filter_map(|d| Some((d, p.bodies.get(d)?.as_ref()?))) {
+    for (owner, b) in of.into_iter().filter_map(|d| Some((d, p.contract(d)?))) {
         for s in &b.stmts.raw {
             if let StmtKind::Assume(c) = s.kind {
                 all.push(Assumption { span: s.span, owner, what: dream_base::Symbol::intern(&words::Words { p, b, names: &Default::default() }.whole(c)), raw: false, outside: None });
@@ -343,9 +460,9 @@ fn believe_marked(p: &Program, own: impl Fn(DefId) -> bool, all: &mut Conditions
 }
 pub fn conditions(p: &Program, of: impl Fn(DefId) -> bool) -> Conditions {
     let sh = Shared::new(p);
-    let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.as_ref().is_some_and(|b| b.value.0.is_some())).map(|b| b.0).filter(|d| of(*d)).collect();
+    let work: Vec<DefId> = p.with_bodies().filter(|d| of(*d) && p.contract(*d).is_some_and(|b| b.value.0.is_some())).collect();
     let normal = |d: &DefId| p.fns.get(d).is_none_or(|s| s.flavor == FnFlavor::Normal) && matches!(p.defs[*d].kind, DefKind::Fn);
-    let work: Vec<DefId> = work.into_iter().filter(normal).filter(|d| sh.touches_memory(p.body(*d).unwrap())).collect();
+    let work: Vec<DefId> = work.into_iter().filter(normal).filter(|d| sh.touches_memory(*d, p.body(*d).unwrap())).collect();
     let parts = par_map(work.len(), 1, |i| {
         let mut prover = Prover::new(&sh, Options { optimize: true, ..Options::default() });
         let mut out = Conditions::default();
@@ -500,7 +617,7 @@ pub struct Kept {
 
 fn orders<'s>(sh: &'s Shared, options: Options) -> impl Iterator<Item = DefId> + 's {
     let of_order = |i: &ImplOf| matches!(i, ImplOf::Trait(t) if [sh.ids.ord, sh.ids.eq].contains(&t.def));
-    sh.p.impls.iter().filter(move |(d, i)| d.0 as usize >= options.first && !sh.is_std(**d) && of_order(&i.of)).map(|(d, _)| *d)
+    sh.p.impls.iter_from(if options.first >= sh.p.library.defs { sh.p.library.impls } else { 0 }).filter(move |(d, i)| d.0 as usize >= options.first && !sh.is_std(**d) && of_order(&i.of)).map(|(d, _)| *d)
 }
 
 fn lawful_orders<'p>(sh: &'p Shared<'p>, all: &[DefId]) -> Vec<(DefId, bool, Reads)> {
@@ -634,7 +751,7 @@ pub fn prove_all(p: &mut Program, options: Options, cache: Option<&dyn ProofCach
 }
 
 pub fn prove_and_keep(p: &mut Program, options: Options, cache: Option<&dyn ProofCache>) -> Proved {
-    let work: Vec<DefId> = p.bodies.iter_enumerated().skip(options.first).filter(|b| b.1.is_some()).map(|b| b.0).collect();
+    let work: Vec<DefId> = p.with_bodies().filter(|d| d.0 as usize >= options.first).collect();
     let sh = Shared::new(p);
     let (results, closures) = prove_each(&sh, &work, options, cache);
     let mut unlawful = FxHashSet::default();

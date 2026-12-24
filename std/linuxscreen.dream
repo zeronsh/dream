@@ -1,4 +1,5 @@
 @trusted
+@small
 
 use std.alloc.Heap
 use std.cards.{Card, Heed}
@@ -9,7 +10,7 @@ use std.link.Link
 use std.memory.lasting
 use std.os.OsEnv
 use std.pane.{Pane, Rank, Shortcut, shortcuts_in}
-use std.roster.in_heap
+use std.alloc.in_heap
 use std.rt.{args, map_memory, panic}
 use std.screen.{
     Area, Board, Choice, Clip, Cursor, Event, Menu, ScreenError, Size, Pick, Place, State, Waiting,
@@ -174,15 +175,10 @@ fn hear_desktop(d: Hub)
     needs Alloc
 {
     if desk(d).desktop is None { return }
-    tell_spot(d)
-    for s in with_link(d, |mut w| w.take_strokes().clone()) {
-        if with_desktop(d, |mut one| one.strike(s).clone()) is Some(back) { heed(d, back) }
-    }
+    tell_strokes(d)
     let had = desktop(d).has_methods()
     for t in with_desktop(d, |mut one| one.listen().clone()) { heed(d, t) }
-    let has = desktop(d).has_methods()
-    if has != had { with_link(d, |mut w| w.use_methods(has)) }
-    tell_spot(d)
+    use_methods(d, had)
     with_desktop(d, |mut one| one.flush())
     if desktop(d).is_gone() {
         forget_fd(desk(d).both)
@@ -195,6 +191,25 @@ fn hear_desktop(d: Hub)
             d.both = -1
         })
     }
+}
+
+@only_with(take_text)
+fn tell_strokes(d: Hub)
+    needs Alloc
+{
+    tell_spot(d)
+    for s in with_link(d, |mut w| w.take_strokes().clone()) {
+        if with_desktop(d, |mut one| one.strike(s).clone()) is Some(back) { heed(d, back) }
+    }
+}
+
+@only_with(take_text)
+fn use_methods(d: Hub, had: bool)
+    needs Alloc
+{
+    let has = desktop(d).has_methods()
+    if has != had { with_link(d, |mut w| w.use_methods(has)) }
+    tell_spot(d)
 }
 
 fn tell_spot(d: Hub)
@@ -221,13 +236,21 @@ fn heed(d: Hub, told: Told)
                 }
             }
         }
-        Unused(stroke) => with_link(d, |mut w| w.strike_unused(stroke))
+        Unused(stroke) => hand_back(d, stroke)
         Used => {}
         Text(text) => tell_typed(d, Text(text.clone()))
         Composing { text, from } => tell_typed(d, Composing { text: text.clone(), from, to: from })
     }
 }
 
+@only_with(take_text)
+fn hand_back(d: Hub, stroke: Stroke)
+    needs Alloc
+{
+    with_link(d, |mut w| w.strike_unused(stroke))
+}
+
+@only_with(take_text)
 fn tell_typed(d: Hub, event: Event)
     needs Alloc
 {
@@ -345,7 +368,7 @@ fn open_as(d: Hub, wish: Wish, rank: Rank) -> usize? {
 pub fn close(at: usize) {
     provide Alloc = in_heap(home_of(at))
     let s = sheet(at)
-    if desk(s.desk).list is Some(l) && l.owner == s.number { close_list(s.desk) }
+    close_list_of(s.desk, s.number)
     change(at, |mut w, n| w.close_window(n))
 }
 
@@ -357,7 +380,7 @@ pub fn next(at: usize) -> Event
     let (d, number) = (sheet(at).desk, sheet(at).number)
     loop {
         if is_cancelled() { fail Cancelled }
-        if event_for(d, number) is Some(event) { return event.clone() }
+        if event_for(d, number) is Some(move event) { return event }
         if waiting(waiting_in(d, number)).waiter != 0 {
             panic("two tasks wait for the events of one window")
         }
@@ -382,7 +405,7 @@ fn event_for(d: Hub, number: u32) -> Event?
 fn pump(d: Hub, number: u32) {
     provide Alloc = in_heap(heap_of(d))
     with_link(d, |mut w| w.flush())
-    if asked(d, |w| w.gifts().len) > 0 { with_link(d, |mut w| w.give(give_part)) }
+    give(d)
     let depth = enter_scope()
     set(d, |mut d| {
         d.pumper = this_run()
@@ -405,10 +428,8 @@ fn pump(d: Hub, number: u32) {
             }
         }
     }
-    let waits = set(d, |mut d| match mut d.desktop {
-        Some(mut one) => one.take_waiter()
-        None => 0
-    })
+    var waits = 0usize
+    find_waiting(d, mut waits)
     if waits != 0 { return call_back(waits) }
     for n in 0..asked(d, |w| w.windows()) {
         if n as u32 == number || !asked(d, |w| w.has_window(n)) { continue }
@@ -418,6 +439,16 @@ fn pump(d: Hub, number: u32) {
             break
         }
     }
+}
+
+@only_with(pick)
+fn find_waiting(d: Hub, mut waits: usize) {
+    if desk(d).desktop is Some(one) { waits = one.take_waiter() }
+}
+
+@only_with(copy, drag, paste, take_drops)
+fn give(d: Hub) {
+    if asked(d, |w| w.gifts().len) > 0 { with_link(d, |mut w| w.give(give_part)) }
 }
 
 fn view_of_both(d: Hub) -> (i32, u64)? {
@@ -437,13 +468,23 @@ fn wait(desk: Hub)
         wakes_at = min(wakes_at, at)
     }
     let limit = if wakes_at == NEVER { NEVER } else { max(wakes_at -| now_nanos(), 1) }
-    if asked(desk, |w| w.gifts().len) == 0 {
-        wait_ready_within(file, false, limit)?
-        return
-    }
+    var waited: Result<(), IoError>? = None
+    wait_beside_gifts(desk, file, limit, mut waited)
+    if waited is Some(w) { return w? }
+    wait_ready_within(file, false, limit)?
+}
+
+@only_with(copy, drag, paste, take_drops)
+fn wait_beside_gifts(d: Hub, file: i32, limit: u64, mut waited: Result<(), IoError>?)
+    needs Alloc
+{
+    if asked(d, |w| w.gifts().len) == 0 { return }
     var watched: Vec<u64> = [file as u32 as u64 | 1 << 32]
-    asked(desk, |w| for g in w.gifts() { watched.push(g.file as u32 as u64 | 4 << 32) })
-    wait_for_any(slice_ptr(watched).address(), watched.len, limit)?
+    asked(d, |w| for g in w.gifts() { watched.push(g.file as u32 as u64 | 4 << 32) })
+    waited = Some(match try wait_for_any(slice_ptr(watched).address(), watched.len, limit) {
+        Ok(_) => Ok(())
+        Err(e) => Err(e)
+    })
 }
 
 fn give_part(file: i32, bytes: [u8]) -> isize {
@@ -453,6 +494,7 @@ fn give_part(file: i32, bytes: [u8]) -> isize {
     if n == sys.INTERRUPTED { 0 } else { n }
 }
 
+@only_with(take_drops)
 fn receive_drops(desk: Hub)
     needs Alloc
 {
@@ -793,6 +835,13 @@ pub fn pop_up(at: usize, place: Place, choices: [Choice]) {
     hear_list(d)
 }
 
+@only_with(pop_up)
+fn close_list_of(d: Hub, owner: u32)
+    needs Alloc
+{
+    if desk(d).list is Some(l) && l.owner == owner { close_list(d) }
+}
+
 fn close_list(d: Hub)
     needs Alloc
 {
@@ -802,6 +851,7 @@ fn close_list(d: Hub)
     close(own)
 }
 
+@only_with(pop_up)
 fn hear_list(d: Hub)
     needs Alloc
 {

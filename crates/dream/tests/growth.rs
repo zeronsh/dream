@@ -60,6 +60,14 @@ fn deeply_nested_loops() {
 }
 
 #[test]
+fn a_loop_that_goes_on_from_ten_thousand_places() {
+    let mut steps = String::new();
+    (0..10_000).for_each(|k| writeln!(steps, "        x = x *% {} ^ y\n        if x == {k} {{\n            (y, z) = (z, y)\n            continue\n        }}\n        y = y +% (x >> {}) *% z", 2 * k + 3, k % 31 + 1).unwrap());
+    let before = format!("fn walk(n: u32) -> u32 {{\n    var x = n\n    var (y, z) = (1u32, n +% 5)\n    for i in 0..n {{\n        x = x +% i\n{steps}    }}\n    x ^ y ^ z\n}}\n");
+    compiles_in_time("places", &before, "    Out.println(\"{walk(seed)}\")\n");
+}
+
+#[test]
 fn long_sums_of_values_that_are_all_live() {
     let mut body = String::new();
     (0..2000).for_each(|k| writeln!(body, "    let a{k} = seed *% {} ^ {k}", k * 2 + 3).unwrap());
@@ -145,4 +153,29 @@ fn a_structure_with_hundreds_of_fields_as_json() {
     let fields = (0..600).map(|k| format!("    f{k}: u32")).collect::<Vec<_>>().join("\n");
     let before = format!("use std.json.{{parse, Json}}\n\n@derive(Json, Default)\nstruct Many {{\n{fields}\n}}\n");
     compiles_in_time("many", &before, "    provide Alloc = Heap {}\n    let many = Many { f7: seed, ..Many.default() }\n    let again = (try parse<Many>(many.to_json())) else { panic(\"unreadable\") }\n    Out.println(\"{again.f7 + again.f599}\")\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_recursion_through_one_handler_in_the_interpreter() {
+    const PROGRAM: &str = "service Tell {\n    fn told(n: u64) -> u64\n}\n\nstruct Counting { base: u64 }\n\nimpl Tell for Counting {\n    fn told(self, n: u64) -> u64 { self.base + n }\n}\n\nfn deep(n: u64) -> u64\n    needs Tell\n{\n    if n == 0 { return Tell.told(1) }\n    Tell.told(n) + deep(n - 1)\n}\n\nfn main()\n    needs Out\n{\n    provide Tell = Counting { base: 1 }\n    Out.println(\"{deep(6000)}\")\n}\n";
+    let source = std::env::temp_dir().join(format!("dream-growth-{}-handler.dream", std::process::id()));
+    std::fs::write(&source, PROGRAM).unwrap();
+    let run = Command::new("sh").args(["-c", "ulimit -t $0; exec \"$@\"", PROCESSOR_SECONDS, env!("CARGO_BIN_EXE_dream"), "run", "--interp", "--no-cache"]).arg(&source).output().unwrap();
+    std::fs::remove_file(source).unwrap();
+    assert!(run.status.success() && run.stdout == b"18009002\n", "{run:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn many_questions_about_the_parts_of_one_record() {
+    const PROGRAM: &str = "@trusted\n\nuse std.c.Foreign\n\nfn address(p: ptr<u8>?) -> usize {\n    match p {\n        Some(p) => p.address()\n        None => 0\n    }\n}\n\nforeign struct Pair {\n    high: u32\n    low: i16\n}\n\nforeign struct Inner { wide: [u64; 3] }\n\nforeign struct Nested { pair: Pair }\n\nforeign struct Record {\n    counts: [u16; 5]\n    weight: f32\n    count: usize\n    next: ptr<u8>?\n    name: ptr<u8>\n    inner: Inner\n    nested: Nested\n    last: ptr<u8>\n    lanes: Simd<u8, 16>\n}\n\nforeign \"one\" {\n    fn made(n: isize) -> Record\n    fn wrong(at: i32)\n}\n\npub fn checked()\n    needs Foreign\n{\n    let r = made(1)\n    let counts = r.counts\n    let inner = r.inner.wide\n    if !(r.weight == 1.5f32) { wrong(0) }\n    if !(r.count == 1usize) { wrong(1) }\n    if !(address(r.next) == 9) { wrong(2) }\n    if !(r.name.address() == 10) { wrong(3) }\n    if !(inner[0] == 7) { wrong(4) }\n    if !(inner[1] == 1) { wrong(5) }\n    if !(inner[2] == 5) { wrong(6) }\n    if !(r.nested.pair.high == 4) { wrong(7) }\n    if !(r.nested.pair.low == -3) { wrong(8) }\n    if !(r.last.address() == 6) { wrong(9) }\n";
+    let checks: String = (0..40).map(|k| format!("    if !(r.lanes.lane({}) == {k}u8) {{ wrong({k}) }}\n", k % 16)).collect();
+    let directory = std::env::temp_dir().join(format!("dream-growth-{}-questions", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("main.dream");
+    std::fs::write(&source, format!("{PROGRAM}{checks}}}\n")).unwrap();
+    let run = Command::new("sh").args(["-c", "ulimit -t $0; exec \"$@\"", PROCESSOR_SECONDS, env!("CARGO_BIN_EXE_dream"), "check", "--accept-assume", "--no-cache"]).arg(&source).output().unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+    assert!(run.status.success(), "{run:?}");
 }

@@ -222,6 +222,7 @@ impl EGraph {
                 self.queue.clear();
                 let mut out = vec![];
                 self.explain(ar, ks, kb, &mut out);
+                self.backtrack(self.undo.len() - 1);
                 return Err(out);
             }
             self.truths.extend(fresh);

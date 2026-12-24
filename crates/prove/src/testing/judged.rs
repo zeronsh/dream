@@ -13,14 +13,14 @@ fn judged(name: &str, text: &str, of_std: bool) -> (Vec<String>, Tally) {
     }
     let sh = Shared::new(&p);
     let only = std::env::var("PROVE_ONLY").unwrap_or_default();
-    let work: Vec<DefId> = p.bodies.iter_enumerated().filter(|b| b.1.is_some() && sh.is_std(b.0) == of_std && p.path(b.0).contains(&only)).map(|b| b.0).collect();
+    let work: Vec<DefId> = p.with_bodies().filter(|d| sh.is_std(*d) == of_std && p.path(*d).contains(&only)).collect();
     let parts = dream_base::par::par_map(work.len().div_ceil(8), 1, |i| {
-        let mut prover = Prover::new(&sh, Options { check_proofs: true, optimize: true, first: 0 });
+        let mut prover = Prover::new(&sh, Options { check_proofs: true, optimize: true, first: 0, asks: false });
         let mut wrong = vec![];
         for (d, raw) in work[i * 8..work.len().min(i * 8 + 8)].iter().flat_map(|d| [(d, false), (d, true)]) {
             if !raw {
                 prover.reason(*d);
-            } else if of_std && p.fns.get(d).is_some_and(|s| s.flavor == FnFlavor::Normal) && sh.touches_memory(p.body(*d).unwrap()) {
+            } else if of_std && p.fns.get(d).is_some_and(|s| s.flavor == FnFlavor::Normal) && p.body(*d).is_some_and(|b| b.value.0.is_some()) && sh.touches_memory(*d, p.body(*d).unwrap()) {
                 prover.conditions(*d, p.body(*d).unwrap(), &mut Conditions::default());
             } else {
                 continue;

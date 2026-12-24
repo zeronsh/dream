@@ -55,6 +55,14 @@ impl IntTy {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Memory {
+    Arena(usize),
+    Growing,
+    Heap,
+    Shared,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Ty {
     Int(IntTy),
@@ -288,7 +296,7 @@ pub enum Stmt {
     Defer(Expr),
     Assert(Expr),
     Provide { handler: usize, fields: Vec<Expr>, borrowed: Option<Expr> },
-    ProvideArena(usize),
+    ProvideMemory(Memory),
     Pause,
     Print(Vec<Piece>),
     Scope(Block),

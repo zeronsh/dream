@@ -1,0 +1,37 @@
+struct Odd { a: i64, b: i64 }
+impl Eq for Odd {
+    fn eq(self, other: Odd) -> bool { self.a == other.a && self.b == other.b }
+}
+impl Ord for Odd {
+    fn cmp(self, other: Odd) -> Ordering { self.a.cmp(other.a) }
+}
+service Place {
+    fn place() -> usize
+        ensures result < 3
+}
+struct Held<T> { x: T, y: T }
+impl<T: Ord> Place for Held<T> {
+    fn place(self) -> usize {
+        if self.x < self.y { 0 } else if self.y < self.x { 1 } else if self.x == self.y { 2 } else { 4000000000 }
+    }
+}
+service At<T> {
+    fn at(x: view T, y: view T) -> usize
+        ensures result < 3
+}
+struct By { n: u32 }
+impl<T: Ord> At<T> for By {
+    fn at(self, x: view T, y: view T) -> usize {
+        if x < y { 0 } else if y < x { 1 } else if x == y { 2 } else { 4000000000 }
+    }
+}
+fn main() needs Out {
+    provide Place = Held { x: Odd { a: 1, b: 1 }, y: Odd { a: 1, b: 2 } }
+    provide At<Odd> = By { n: 1 }
+    let table = [10i64, 20, 30]
+    Out.println("{table[Place.place()]} {table[At<Odd>.at(Odd { a: 1, b: 1 }, Odd { a: 1, b: 2 })]}")
+    {
+        provide Place = Held { x: 1, y: 2 }
+        Out.println("{table[Place.place()]}")
+    }
+}

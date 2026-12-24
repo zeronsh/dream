@@ -1,0 +1,42 @@
+error[E0718]: C has no type like `Mine`
+  --> tests/fail/foreign/changed_by_c.dream:18:27
+   |
+18 |     sscanf("1", "%d", mut mine)
+   |                           ^^^^
+   = the compiler chooses the order of the fields of `Mine`: declare it with `foreign struct Mine { .. }`
+
+error[E0718]: C has no type like `String`
+  --> tests/fail/foreign/changed_by_c.dream:19:27
+   |
+19 |     sscanf("1", "%s", mut text)
+   |                           ^^^^
+   = `String` belongs to Dream: pass what it holds, as a slice, a `CStr` or a `ptr<T>`
+
+error[E0200]: expected `WStr`, found `str`
+  --> tests/fail/foreign/changed_by_c.dream:20:10
+   |
+20 |     wide("{a}")
+   |          ^^^^^
+   = only a literal becomes UTF-16 by itself: `let wide = utf16.to_wide(text)` makes a text at run time, and `WStr.ended(wide)` passes it
+
+error[E0719]: a text for C ends at its first zero, so it cannot have one inside
+  --> tests/fail/foreign/changed_by_c.dream:21:10
+   |
+21 |     wide("a\0b")
+   |          ^^^^^^
+
+error[E0200]: expected `WStr`, found `String`
+  --> tests/fail/foreign/changed_by_c.dream:22:10
+   |
+22 |     wide(text)
+   |          ^^^^
+   = only a literal becomes UTF-16 by itself: `let wide = utf16.to_wide(text)` makes a text at run time, and `WStr.ended(wide)` passes it
+
+error[E0200]: expected `WStr`, found `str`
+  --> tests/fail/foreign/changed_by_c.dream:24:10
+   |
+24 |     wide(short)
+   |          ^^^^^
+   = only a literal becomes UTF-16 by itself: `let wide = utf16.to_wide(text)` makes a text at run time, and `WStr.ended(wide)` passes it
+
+6 errors; `dream explain E0718` tells more

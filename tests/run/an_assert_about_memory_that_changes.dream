@@ -1,0 +1,23 @@
+@trusted
+
+use std.memory.{inside, ready}
+
+@noinline
+fn found(p: ptr<usize>) -> i64
+    requires inside(p, 1) && ready(p, 1)
+{
+    let table = [1i64, 2, 3]
+    assert p.load() == 1
+    p.store(4000000000)
+    let x = p.load()
+    assert x == p.load()
+    table[x]
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let p = Alloc.alloc(8, 8).cast<usize>()
+    p.store(1)
+    Out.println("{found(p)}")
+}

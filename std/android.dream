@@ -1,0 +1,187 @@
+use std.c.{CStr, Foreign, Function, Library, Outside}
+use std.intrinsics.{
+    addr_of_mut, atomic_load, atomic_store, c_call, call_addr, int_to_ptr, on_android, on_arm,
+    slice_ptr, syscall
+}
+use std.memory.{aligned, inside}
+use std.option.Option
+use std.string.String
+
+const NOT_KNOWN: isize = -38
+const LONGEST_PROPERTY: usize = 92
+const LONGEST_PIECE: usize = 4000
+const LONGEST_END: usize = 1024
+const HAS_NO_BIRTH: u64 = 0x7ff
+
+foreign "jni"
+    needs ()
+{
+    @symbol("leave")
+    let leave_cell: usize
+}
+
+@internal
+pub fn leave_by(code: usize) { atomic_store(leave_cell(), code) }
+
+@internal
+pub fn leaves(code: usize) {
+    let leave = atomic_load(leave_cell())
+    if leave != 0 { call_addr(leave, code) }
+}
+
+@internal
+@inline
+pub fn level() -> usize {
+    c_call("android_get_device_api_level", 0, 0, 0, 0, 0, 0) as i32 as usize
+}
+
+@internal
+@inline
+pub fn refuses(number: usize) -> bool {
+    if !on_android() { return false }
+    match number {
+        425 | 426 | 427 | 439 | 440 | 441 => true
+        332 | 434 => level() < 30
+        327 | 436 => level() < 33
+        _ => false
+    }
+}
+
+@internal
+pub fn property(name: CStr) -> String
+    needs Alloc
+{
+    if !on_android() { return String.new() }
+    var value = [0u8; LONGEST_PROPERTY]
+    let at = addr_of_mut(mut value).address()
+    let n = c_call("__system_property_get", name.address(), at, 0, 0, 0, 0) as i32
+    String.from_utf8_lossy(value[..min(max(n, 0) as usize, LONGEST_PROPERTY)].to_vec())
+}
+
+@internal
+pub fn describe(folder: usize, name: usize, flags: usize, into: usize) -> isize
+    requires aligned<u64>(into) && inside(int_to_ptr<u64>(into), 18)
+{
+    var stat = [0u64; 18]
+    let at = addr_of_mut(mut stat).address()
+    let result = syscall(if on_arm() { 79 } else { 262 }, folder, name, at, flags, 0, 0)
+    if result < 0 { return result }
+    let s = stat
+    let (links, mode, user, group, device) = if on_arm() {
+        (s[2] >> 32, s[2] & 0xffff_ffff, s[3] & 0xffff_ffff, s[3] >> 32, s[4])
+    } else {
+        (s[2], s[3] & 0xffff_ffff, s[3] >> 32, s[4] & 0xffff_ffff, s[5])
+    }
+    let words = int_to_ptr<u64>(into)
+    words.store(HAS_NO_BIRTH | s[7] << 32)
+    words.add(1).store(0)
+    words.add(2).store(links & 0xffff_ffff | user << 32)
+    words.add(3).store(group | (mode & 0xffff) << 32)
+    words.add(4).store(s[1])
+    words.add(5).store(s[6])
+    words.add(6).store(s[8])
+    words.add(7).store(0)
+    words.add(8).store(s[9])
+    words.add(9).store(s[10])
+    words.add(10).store(0)
+    words.add(11).store(0)
+    words.add(12).store(s[13])
+    words.add(13).store(s[14])
+    words.add(14).store(s[11])
+    words.add(15).store(s[12])
+    words.add(16).store(parts_of(device))
+    words.add(17).store(parts_of(s[0]))
+    0
+}
+
+fn parts_of(device: u64) -> u64 {
+    let major = device >> 8 & 0xfff | device >> 32 & 0xffff_f000
+    let minor = device & 0xff | device >> 12 & 0xffff_ff00
+    major | minor << 32
+}
+
+@internal
+@cold
+@noinline
+pub fn remember_end(text: str) {
+    var all = [0u8; LONGEST_END]
+    let n = min(text.len, LONGEST_END - 1)
+    all[..n].copy_from(text.bytes()[..n])
+    c_call("android_set_abort_message", slice_ptr(all).address(), 0, 0, 0, 0, 0)
+}
+
+@raw
+pub fn write_log(level: usize, tag: CStr, text: [u8]) {
+    if !on_android() { return }
+    let importance = match level {
+        0 | 1 | 2 => 7usize
+        3 => 6
+        4 => 5
+        5 | 6 => 4
+        _ => 3
+    }
+    var rest = text
+    loop {
+        var n = min(rest.len, LONGEST_PIECE)
+        if n < rest.len {
+            while n > LONGEST_PIECE - 4 && rest[n] & 0xc0 == 0x80 { n -= 1 }
+        }
+        var piece = [0u8; LONGEST_PIECE + 1]
+        for (i, b) in rest[..n].iter().enumerate() { piece[i] = if b == 0 { b' ' } else { b } }
+        c_call(
+            "__android_log_write",
+            importance,
+            tag.address(),
+            slice_ptr(piece).address(),
+            0,
+            0,
+            0
+        )
+        rest = rest[n..]
+        if rest.len == 0 { break }
+    }
+}
+
+const RESOLVER: CStr = "libandroid.so"
+
+fn in_resolver<A, R>(name: CStr) -> Option<Function<A, R>>
+    needs Foreign, Alloc
+{
+    let Ok(library) = try Library.open(RESOLVER) else { return None }
+    library.function(name)
+}
+
+@internal
+pub fn ask_resolver(question: [u8]) -> isize
+    needs Alloc
+{
+    if !on_android() { return NOT_KNOWN }
+    provide Foreign = Outside {}
+    let send: Function<(u64, ptr<u8>, usize, u32), i32> = in_resolver("android_res_nsend") else {
+        return NOT_KNOWN
+    }
+    send.call((0, slice_ptr(question), question.len, 0)) as isize
+}
+
+@internal
+pub fn answer_of_resolver(fd: i32, mut into: [u8]) -> isize
+    needs Alloc
+{
+    if !on_android() { return NOT_KNOWN }
+    provide Foreign = Outside {}
+    let take: Function<(i32, ptr<i32>, ptr<u8>, usize), i32> = in_resolver("android_res_nresult") else {
+        return NOT_KNOWN
+    }
+    var code = [0i32]
+    take.call((fd, addr_of_mut(mut code).cast<i32>(), slice_ptr(into), into.len)) as isize
+}
+
+@internal
+pub fn forget_resolver(fd: i32)
+    needs Alloc
+{
+    if !on_android() { return }
+    provide Foreign = Outside {}
+    let cancel: Function<(i32,), ()> = in_resolver("android_res_cancel") else { return }
+    cancel.call((fd,))
+}

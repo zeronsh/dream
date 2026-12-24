@@ -36,6 +36,12 @@ impl Tree {
         self.nodes.push(Node { prev, depth, kind });
         self.nodes.len() as u32 - 1
     }
+    pub fn leads_to(&self, from: u32, mut n: u32) -> bool {
+        while n > from {
+            n = self.nodes[n as usize].prev;
+        }
+        n == from
+    }
     pub fn between(&self, mut n: u32, base: u32) -> Vec<u32> {
         let mut v = vec![];
         while n != base && n != ROOT {
@@ -64,6 +70,7 @@ pub enum Why {
     Exists { at: ExprId, lack: Lack, within: ExprId },
     Inherited { clause: Span, promised: DefId },
     Unsupported(Span, &'static str),
+    Handled { at: Span, service: dream_thir::Ty, by: dream_thir::Ty },
     Valid { at: Span, clause: Span, of: DefId, path: Symbol, when: When },
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

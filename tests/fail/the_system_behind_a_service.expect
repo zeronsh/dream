@@ -1,0 +1,8 @@
+error[E0104]: a program cannot be the system behind `Rand`, which is not its own service
+  --> tests/fail/the_system_behind_a_service.dream:13:1
+   |
+13 | @root
+   | ^
+   = without `@root` it is a handler like any other, and who wants it writes `provide`
+
+1 error; `dream explain E0104` tells more

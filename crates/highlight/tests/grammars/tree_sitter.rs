@@ -110,7 +110,7 @@ pub fn grammar() -> Json {
         ("variable_declaration", prec(3, seq(vec![text("foreign"), text("let"), field("name", sym("identifier"))]))),
         ("_failure", prec(2, seq(vec![as_text(sym("_when"), "when"), sym("identifier")]))),
         ("_foreign_function", right(-3, seq(vec![prec(3, seq(vec![text("fn"), field("name", name())])), repeat(sym("_head")), optional(block())]))),
-        ("assembly", token(prec(1, pattern("asm[ \\t]+(x64|arm64)")))),
+        ("assembly", token(prec(1, pattern("asm[ \\t]+(x64|arm64|riscv64)")))),
         ("foreign_type", prec(1, seq(vec![text("foreign"), text("fn")]))),
         ("out_parameter", prec(2, seq(vec![as_text(sym("_out"), "out"), field("name", sym("identifier")), text(":")]))),
         ("enum_declaration", named("enum")),

@@ -15,11 +15,12 @@ struct Tree {
 }
 
 const LEAF: u32 = 0xffff_ffff
+const UNUSED: u64 = u64.MAX
 
 @inline
 fn rank(n: Leaf, key: u64) -> usize {
     var r = 0usize
-    for k in n.keys[..n.count as usize] { r +%= (k < key) as usize }
+    for k in n.keys { r +%= (k < key) as usize }
     r
 }
 
@@ -32,7 +33,7 @@ impl Tree {
             kids = self.kids.len as u32
             self.kids.push([0; 32])
         }
-        self.nodes.push(Leaf { keys: [0; 31], values: [0; 31], count: 0, kids })
+        self.nodes.push(Leaf { keys: [UNUSED; 31], values: [0; 31], count: 0, kids })
         self.nodes.len as u32 - 1
     }
     fn split(mut self, p: u32, at: usize)
@@ -50,6 +51,7 @@ impl Tree {
             self.kids[self.nodes[r as usize].kids as usize][..more + 1].copy_from(from[HALF + 1..])
         }
         self.nodes[n as usize].count = HALF as u16
+        for i in HALF..MOST { self.nodes[n as usize].keys[i] = UNUSED }
         let count = self.nodes[p as usize].count as usize
         let pk = self.nodes[p as usize].kids as usize
         self.nodes[p as usize].keys.copy_within(at, count - at, at + 1)

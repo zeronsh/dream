@@ -10,16 +10,20 @@ import sys
 DREAM = os.environ.get("DREAM") or sys.exit("DREAM must name the compiler")
 KEEP = pathlib.Path(os.environ.get("DREAM_FUZZ_KEEP") or sys.exit("DREAM_FUZZ_KEEP must name a directory for the programs"))
 SIGNATURES = 150
+SMALLER = os.environ.get("DREAM_FUZZ_OPTIMIZED", "-O")
 APPLE = platform.machine() == "arm64"
 LINUX_ON_ARM = platform.machine() == "aarch64" or os.environ.get("DREAM_FUZZ_TARGET") == "aarch64-linux"
-FOR_OTHER = ["--target=aarch64-linux"] if LINUX_ON_ARM and platform.machine() != "aarch64" else []
+RISCV = platform.machine() == "riscv64" or os.environ.get("DREAM_FUZZ_TARGET") == "riscv64-linux"
+OTHER = "riscv64" if RISCV else "aarch64"
+FOR_OTHER = [f"--target={OTHER}-linux"] if (LINUX_ON_ARM or RISCV) and platform.machine() != OTHER else []
 ARM = APPLE or LINUX_ON_ARM
+X86 = not ARM and not RISCV
 SHARED = "dylib" if APPLE else "so"
 HERE = "@loader_path" if APPLE else "$ORIGIN"
 WINDOWS = os.name == "nt" or os.environ.get("DREAM_FUZZ_TARGET") == "x86_64-windows"
 ON_WINDOWS = os.name == "nt"
 WITH_CL = ON_WINDOWS and not os.environ.get("DREAM_FUZZ_GCC")
-COMPILERS = ["cl"] if WITH_CL else ["x86_64-w64-mingw32-gcc", "clang --target=x86_64-w64-mingw32"] if WINDOWS else ["clang"] if APPLE else ["aarch64-linux-gnu-gcc", "clang --target=aarch64-linux-gnu"] if FOR_OTHER else ["gcc", "clang"]
+COMPILERS = ["cl"] if WITH_CL else ["x86_64-w64-mingw32-gcc", "clang --target=x86_64-w64-mingw32"] if WINDOWS else ["clang"] if APPLE else [f"{OTHER}-linux-gnu-gcc", f"clang --target={OTHER}-linux-gnu"] if FOR_OTHER else ["gcc", "clang"]
 MEMBERS_OF_CL = {"v4f32": ("__m128", "m128_f32"), "v2f64": ("__m128d", "m128d_f64"), "v4i32": ("__m128i", "m128i_i32"), "v16u8": ("__m128i", "m128i_u8"), "v8f32": ("__m256", "m256_f32"), "v4i64": ("__m256i", "m256i_i64")}
 INTS = {"i8": ("int8_t", 8, True), "i16": ("int16_t", 16, True), "i32": ("int32_t", 32, True), "i64": ("int64_t", 64, True), "isize": ("ptrdiff_t", 64, True), "u8": ("uint8_t", 8, False), "u16": ("uint16_t", 16, False), "u32": ("uint32_t", 32, False), "u64": ("uint64_t", 64, False), "usize": ("size_t", 64, False)}
 SAVED = ["rbx", "rbp", "r12", "r13", "r14", "r15"]
@@ -355,7 +359,7 @@ class Batch:
                 t = r.choice(self.vectors[:4])
             elif kind == 6:
                 t = r.choice(self.numbers)
-            if union and (not ARM and (t.align > 16 or most > 16 and has_vector(t)) or isinstance(t, Bool) or isinstance(t, Array) and isinstance(t.of, Bool)):
+            if union and (X86 and (t.align > 16 or most > 16 and has_vector(t)) or isinstance(t, Bool) or isinstance(t, Array) and isinstance(t.of, Bool)):
                 continue
             if at + t.size > most:
                 continue
@@ -363,7 +367,7 @@ class Batch:
             fields.append((f"f{k}", t))
         packed = packed and not (WINDOWS and any(t.align >= 16 for _, t in fields))
         fields = fields or [("f", r.choice([Int("i32"), Float(32), Int("u8")]))]
-        if union and not ARM and clang_loses_half(fields):
+        if union and X86 and clang_loses_half(fields):
             fields = fields[:1]
         return Struct(name, fields, packed and not union, r.choice([1] * 18 + [16, 16 if union else 32]), union)
 
@@ -373,7 +377,7 @@ class Batch:
         if kind < 7:
             return r.choice(self.structs)
         if kind == 7:
-            return r.choice(self.vectors[:4] if result and not ARM else self.vectors)
+            return r.choice(self.vectors[:4] if result and X86 else self.vectors)
         if kind == 8:
             return r.choice(self.numbers)
         if kind == 9:
@@ -386,7 +390,7 @@ class Batch:
         ret = None if r.random() < 0.1 else self.ty(True)
         args = [self.ty() for _ in range(count)]
         regs = 0
-        for i, t in enumerate(args if not ARM else []):
+        for i, t in enumerate(args if X86 else []):
             if isinstance(t, Struct) and t.align > 16:
                 args[i] = Float(32)
             if isinstance(t, Vector) and t.size == 32:
@@ -406,7 +410,7 @@ class Batch:
         for i in range(SIGNATURES):
             args, ret = self.signature()
             values, result = [t.value(r) for t in args], ret and ret.value(r)
-            variadic = r.random() < 0.15 and args and not any(isinstance(t, Vector) and t.size == 32 and not ARM or isinstance(t, Struct) and t.align >= (32 if ARM else 16) for t in args)
+            variadic = r.random() < 0.15 and args and not any(isinstance(t, Vector) and t.size == 32 and X86 or isinstance(t, Struct) and t.align >= (16 if X86 else 32) for t in args)
             fixed = r.randrange(1, len(args) + 1) if variadic else len(args)
             if variadic and (cl_starts_at_the_wrong_place(args[fixed - 1]) or LINUX_ON_ARM and any(map(gcc_reads_nothing, args[fixed:]))):
                 variadic, fixed = False, len(args)
@@ -564,10 +568,34 @@ ON_ARM = [
     "mov x9, #0x5a5a", "movk x9, #0x5a5a, lsl #32", *[f"mov x{k}, x9" for k in [*range(2, 9), *range(10, 18)]], *[f"dup v{k}.2d, x9" for k in [*range(4, 8), *range(16, 32)]],
     "ret", f"2: bl {CALLED}changed", "brk #1",
 ]
+SAVED_ON_RISCV = [f"s{k}" for k in range(12)]
+KEPT_ON_RISCV = 8 * 25
+
+
+def number_on_riscv(k):
+    return 0x11111111 * (k % 6 + 1) + 0x1234 + k
+
+
+ON_RISCV = [
+    "andi t5, sp, 15", "beqz t5, 1f", "andi sp, sp, -16", "call askew", "unimp", "1:",
+    "lla t5, top", "ld t6, 0(t5)", f"addi t4, t6, {KEPT_ON_RISCV}", "sd t4, 0(t5)",
+    *[f"sd {r}, {8 * k}(t6)" for k, r in enumerate(SAVED_ON_RISCV)], *[f"fsd f{r}, {8 * k + 96}(t6)" for k, r in enumerate(SAVED_ON_RISCV)], "sd ra, 192(t6)",
+    *[f"li {r}, {number_on_riscv(k)}" for k, r in enumerate(SAVED_ON_RISCV)], *[f"fmv.d.x f{r}, {r}" for r in SAVED_ON_RISCV],
+    "lla t5, target", "ld t5, 0(t5)", "jalr t5",
+    *[line for k, r in enumerate(SAVED_ON_RISCV) for line in (f"li t4, {number_on_riscv(k)}", f"bne {r}, t4, 2f", f"fmv.x.d t5, f{r}", "bne t5, t4, 2f")],
+    "lla t5, top", "ld t6, 0(t5)", f"addi t6, t6, -{KEPT_ON_RISCV}", "sd t6, 0(t5)",
+    *[f"ld {r}, {8 * k}(t6)" for k, r in enumerate(SAVED_ON_RISCV)], *[f"fld f{r}, {8 * k + 96}(t6)" for k, r in enumerate(SAVED_ON_RISCV)], "ld ra, 192(t6)",
+    "li t6, 0x5a5a5a5a5a5a5a5a", *[f"mv {r}, t6" for r in ["a2", "a3", "a4", "a5", "a6", "a7", "t0", "t1", "t2", "t3", "t4", "t5"]],
+    *[f"fmv.d.x {r}, t6" for r in [f"fa{k}" for k in range(2, 8)] + [f"ft{k}" for k in range(12)]],
+    "ret", "2: call changed", "unimp",
+]
+if RISCV:
+    ENTRY = ".globl f{i}\\n.type f{i},@function\\nf{i}: lla t5, real_f{i}\\n lla t6, target\\n sd t5, 0(t6)\\n tail probing\\n"
+    PROBE = PROBE.replace("shadow[7 * 1000]", "shadow[25 * 1000]")
 if ARM:
     ENTRY = f".globl {CALLED}f{{i}}\\n.p2align 2\\n{CALLED}f{{i}}: adrp x16, {page('real_f{i}')}\\n add x16, x16, {rest_of('real_f{i}')}\\n adrp x17, {page('target')}\\n str x16, [x17, {rest_of('target')}]\\n b probing\\n"
     PROBE = PROBE.replace(".globl probe\\n.type probe,@function\\nprobe:", f".globl {CALLED}probe\\n.p2align 2\\n{CALLED}probe:").replace("shadow[7 * 1000]", "shadow[20 * 1000]")
-PROBE += "".join(f'"{line}\\n"\n' for line in (ON_ARM if ARM else ON_X86)) + ");\n"
+PROBE += "".join(f'"{line}\\n"\n' for line in (ON_ARM if ARM else ON_RISCV if RISCV else ON_X86)) + ");\n"
 DREAM_HEAD = """@trusted
 
 use std.c.{CStr, Foreign}
@@ -668,7 +696,7 @@ def steps_on_windows(b, folder):
     (folder / "probe.asm").write_text(assembled_on_windows())
     (folder / "probe.s").write_text(assembled_on_windows())
     (folder / "fuzzed.def").write_text(exported_on_windows())
-    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--target=x86_64-windows", "--library-path=.", "-o", "run.exe"] + ["-O"] * b.optimized + ["--cpu=x86-64-v3"] * b.wide
+    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--target=x86_64-windows", "--library-path=.", "-o", "run.exe"] + [SMALLER] * b.optimized + ["--cpu=x86-64-v3"] * b.wide
     if WITH_CL:
         level = "/Od" if b.c_level == "-O0" else "/O2"
         made_by_c = [["ml64", "/nologo", "/c", "probe.asm"], ["cl", "/nologo", "/w", "/std:c11", level, "/LD", *["/arch:AVX2"] * b.wide, "fuzzed.c", "probe.obj", "/link", "/DEF:fuzzed.def"]]
@@ -693,8 +721,8 @@ def judge(seed):
     c, dream, main = b.written()
     (folder / "fuzzed.c").write_text(c)
     (folder / "made.dream").write_text(dream)
-    flags = ["-w", b.c_level, "-Wno-psabi"] + ["-mavx2"] * (b.wide and not ARM)
-    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", f"--rpath={HERE}", *FOR_OTHER] + ["-O"] * b.optimized + ["--cpu=x86-64-v3"] * (b.wide and not ARM)
+    flags = ["-w", b.c_level, "-Wno-psabi"] + ["-mavx2"] * (b.wide and X86)
+    made = [DREAM, "build", "made.dream", "--accept-assume", "--no-cache", "--library-path=.", f"--rpath={HERE}", *FOR_OTHER] + [SMALLER] * (b.optimized and not os.environ.get("DREAM_FUZZ_DEBUG")) + ["--cpu=x86-64-v3"] * (b.wide and X86)
     steps = [[*b.compiler.split(), *flags, "-shared", "-fPIC", "fuzzed.c", "-o", f"libfuzzed.{SHARED}"]]
     if WINDOWS:
         steps = steps_on_windows(b, folder)

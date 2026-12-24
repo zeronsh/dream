@@ -190,6 +190,7 @@ impl Vectors for Compiler64<'_> {
         use DigestOp::*;
         let changed = match op {
             ShaMsg1 => Some((SHA256SU0, None)),
+            Sha512Msg1 => Some((SHA512SU0, None)),
             AesKeyed => Some((AESE, Some(AESMC))),
             AesKeyedLast => Some((AESE, None)),
             AesUnkeyed => Some((AESD, Some(AESIMC))),
@@ -197,7 +198,7 @@ impl Vectors for Compiler64<'_> {
             _ => None,
         };
         if let Some((code, then)) = changed {
-            let (a, b) = if op != ShaMsg1 && !self.dying(a, 1) && self.dying(b, 1) { (b, a) } else { (a, b) };
+            let (a, b) = if !matches!(op, ShaMsg1 | Sha512Msg1) && !self.dying(a, 1) && self.dying(b, 1) { (b, a) } else { (a, b) };
             let y = self.reg(b);
             let d = self.take(a, v);
             self.a.crypto2(code, d, y);
@@ -220,6 +221,9 @@ impl Vectors for Compiler64<'_> {
             ShaOp::Hash => SHA256H,
             ShaOp::HashSecond => SHA256H2,
             ShaOp::Schedule => SHA256SU1,
+            ShaOp::Hash512 => SHA512H,
+            ShaOp::HashSecond512 => SHA512H2,
+            ShaOp::Schedule512 => SHA512SU1,
             ShaOp::Rounds => panic!("{op} has no instruction on this processor"),
         };
         let (y, z) = (self.reg(b), self.reg(c));

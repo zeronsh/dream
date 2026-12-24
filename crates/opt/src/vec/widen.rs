@@ -92,8 +92,11 @@ pub fn steps_bytes(ty: Type, lanes: u32, from: i64, step: i64) -> Vec<u8> {
 }
 
 pub fn collect(e: &mut Emit, each: &[Value]) -> Value {
+    collect_in(e, each, 16)
+}
+pub fn collect_in(e: &mut Emit, each: &[Value], bytes: u32) -> Value {
     let ty = e.f.ty(each[0]);
-    let quarter = (16 / ty.scalar_bytes()).min(each.len() as u32);
+    let quarter = (bytes / ty.scalar_bytes()).min(each.len() as u32);
     let pieces: Parts = each
         .chunks(quarter as usize)
         .map(|c| {

@@ -6,10 +6,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
-enum { CROWDS = 500, CROWD = 1000, TURNS = 200000, TRIPS = 200000, MIXED = 40000, LATE = 5000, ROOM = 1 << 16 };
+enum { ROUNDS = 10, CROWDS = 50, CROWD = 1000, TURNS = 20000, TRIPS = 20000, MIXED = 5000, LATE = 5000, ROOM = 1 << 16 };
 typedef struct { void (*run)(uint64_t); uint64_t with; } Work;
 static Work queue[ROOM];
 static unsigned from, upto;
@@ -62,7 +63,17 @@ static void wait_for_all(void) {
     pthread_mutex_unlock(&lock);
 }
 
-static void report(const char *name, int count, uint64_t nanos) { printf("%-28s%10.1f ns\n", name, (double)nanos / count); }
+static void measure(const char *name, int count, void (*body)(int), int with) {
+    uint64_t first = 0, best = -1;
+    for (int i = 0; i < ROUNDS; i++) {
+        uint64_t t = now();
+        body(with);
+        t = now() - t;
+        if (!i) first = t;
+        if (t < best) best = t;
+    }
+    printf("%-28sfirst %10.1f  best %10.1f ns\n", name, (double)first / count, (double)best / count);
+}
 static void nothing(uint64_t x) { (void)x; }
 static void spend(uint64_t rounds) { if (!compute(rounds)) abort(); }
 static void later(uint64_t i) { waited[i] = now() - begun[i]; }
@@ -72,8 +83,39 @@ static sem_t there, back;
 static void *echo(void *none) { for (int i = 0; i < TRIPS; i++) { sem_wait(&there); sem_post(&back); } return none; }
 static int by_size(const void *a, const void *b) { uint64_t x = *(uint64_t *)a, y = *(uint64_t *)b; return (x > y) - (x < y); }
 
+static void crowds(int cores) {
+    (void)cores;
+    for (int i = 0; i < CROWDS; i++) {
+        for (int k = 0; k < CROWD; k++) put(nothing, 0);
+        wait_for_all();
+    }
+}
+
+static void switches(int cores) {
+    pthread_t t[1024];
+    for (int i = 0; i < 4 * cores; i++) pthread_create(&t[i], 0, turns, 0);
+    for (int i = 0; i < 4 * cores; i++) pthread_join(t[i], 0);
+}
+
+static void trip(int cores) {
+    (void)cores;
+    pthread_t t;
+    sem_init(&there, 0, 0);
+    sem_init(&back, 0, 0);
+    pthread_create(&t, 0, echo, 0);
+    for (int i = 0; i < TRIPS; i++) { sem_post(&there); sem_wait(&back); }
+    pthread_join(t, 0);
+}
+
+static void uneven(int cores) {
+    (void)cores;
+    for (int i = 0; i < MIXED; i++) put(spend, i % 100 == 0 ? 2000 * micro : 5 * micro);
+    wait_for_all();
+}
+
 int main(int argc, char **argv) {
     int cores = argc > 1 ? atoi(argv[1]) : 4;
+    const char *part = argc > 2 ? argv[2] : "";
     uint64_t least = -1;
     for (int i = 0; i < 20; i++) {
         uint64_t t = now();
@@ -84,27 +126,11 @@ int main(int argc, char **argv) {
     micro = 1000000000 / least;
     pthread_t t[256];
     for (int i = 0; i < cores; i++) pthread_create(&t[i], 0, work, 0);
-    uint64_t start = now();
-    for (int i = 0; i < CROWDS; i++) {
-        for (int k = 0; k < CROWD; k++) put(nothing, 0);
-        wait_for_all();
-    }
-    report("spawn from one task", CROWDS * CROWD, now() - start);
-    start = now();
-    for (int i = 0; i < 4 * cores; i++) pthread_create(&t[i], 0, turns, 0);
-    for (int i = 0; i < 4 * cores; i++) pthread_join(t[i], 0);
-    report("switch, times cores", 4 * TURNS, now() - start);
-    sem_init(&there, 0, 0);
-    sem_init(&back, 0, 0);
-    start = now();
-    pthread_create(&t[0], 0, echo, 0);
-    for (int i = 0; i < TRIPS; i++) { sem_post(&there); sem_wait(&back); }
-    pthread_join(t[0], 0);
-    report("round trip of two tasks", TRIPS, now() - start);
-    start = now();
-    for (int i = 0; i < MIXED; i++) put(spend, i % 100 == 0 ? 2000 * micro : 5 * micro);
-    wait_for_all();
-    report("few long and many short", 1000, now() - start);
+    if (!*part || !strcmp(part, "crowd")) measure("spawn from one task", CROWDS * CROWD, crowds, cores);
+    if (!*part || !strcmp(part, "switch")) measure("switch, times cores", 4 * TURNS, switches, cores);
+    if (!*part || !strcmp(part, "trip")) measure("round trip of two tasks", TRIPS, trip, cores);
+    if (!*part || !strcmp(part, "mixed")) measure("few long and many short", 1000, uneven, cores);
+    if (*part && strcmp(part, "late")) return 0;
     for (int i = 0; i < 2 * cores; i++) put(again, 3000 * micro);
     for (int i = 0; i < LATE; i++) {
         usleep(200);

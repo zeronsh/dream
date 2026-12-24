@@ -1,8 +1,9 @@
+use crate::Ctx;
 use crate::emit::Assembler;
 use crate::frame::Frame;
 use crate::mir::{CLASSES, Class, MFunc, MInst, Remat};
 use dream_cpu::{Cost, Cpu};
-use dream_ir::{Conv, Function, Inst, Param, Type};
+use dream_ir::{Conv, Function, Inst, Module, Param, Type};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Debug;
@@ -12,7 +13,8 @@ use std::thread::LocalKey;
 pub struct Reg(pub u8);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Hash)]
-pub struct RegSet(pub u64);
+pub struct RegSet(pub Bits);
+pub type Bits = u128;
 impl RegSet {
     pub const fn of<const N: usize>(rs: [Reg; N]) -> RegSet {
         let mut b = 0;
@@ -49,7 +51,7 @@ impl RegSet {
         std::iter::from_fn(move || {
             let r = Reg(left.trailing_zeros() as u8);
             left &= left.wrapping_sub(1);
-            (r.0 < 64).then_some(r)
+            (r.0 < Bits::BITS as u8).then_some(r)
         })
     }
 }
@@ -86,6 +88,9 @@ pub trait Operation: Copy + PartialEq + Debug + 'static {
     const TRAP_IF: Self;
     const CARRY: Self;
     const UNREACHABLE: Self;
+    fn is_plain(self) -> bool {
+        false
+    }
     fn is_call(self) -> bool {
         self == Self::CALL || self == Self::CALL_IND
     }
@@ -131,19 +136,50 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const WIDE_PRESSURE: [u32; CLASSES] = Self::PRESSURE;
     const RETURN_ADDRESS: u32;
     const EXCHANGES_VECTORS: bool;
+    const LOADS_SIGNED: bool = false;
+    const CHAIN_STACK: u32 = Conv::CHAIN_STACK;
     const MASKS: bool;
+    const ONE_WAY_FIRST: bool = false;
     const FILLS: Option<i64>;
     const COPIES: Option<i64>;
     const JUMPS_THROUGH_MEMORY: bool = false;
     const CASES_OF_A_TABLE: usize = 4;
     const TABLES_HAVE_ADDRESSES: bool = false;
     const SET_ON_ENTRY: RegSet = RegSet(0);
+    const LOST_ENTERING_C: RegSet = RegSet(0);
     fn of_machine(r: dream_asm::Reg) -> Reg;
+    const FAILED: Option<Reg> = None;
+    const SIGNED_WORDS: bool = false;
     fn registers(c: Class) -> RegSet {
         [Self::GPRS, Self::VECS, Self::MASK_REGS][c as usize]
     }
-    fn wide(_: &Function, _: &Cpu) -> bool {
-        false
+    fn told(r: RegSet) -> u64 {
+        r.0 as u64
+    }
+    fn heard(bits: u64) -> RegSet {
+        RegSet(bits as Bits)
+    }
+    const VECTORS_APART: bool = false;
+    fn class_of(ty: Type) -> Class {
+        if ty.is_gpr() {
+            Class::Gpr
+        } else if Self::VECTORS_APART && ty.is_vector() {
+            Class::Mask
+        } else {
+            Class::Vec
+        }
+    }
+    fn ways(_: &Module, _: &Function, _: &Ctx) -> &'static [u8] {
+        &[0]
+    }
+    fn withheld(_: u8) -> RegSet {
+        Self::MASK_TEMP
+    }
+    fn work_of(_: &MInst<Self>) -> u32 {
+        1
+    }
+    fn part_of(way: u8) -> u32 {
+        if way > 0 && Self::MASKS { 64 } else { 32 }
     }
     fn moves_whole_lines(_: &Cpu) -> bool {
         false
@@ -151,9 +187,10 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn reaches_high_registers(_: &MInst<Self>) -> bool {
         true
     }
-    fn expand(f: &Function, cpu: &Cpu) -> Option<Function>;
+    fn expand(f: &Function, cpu: &Cpu, way: u8) -> Option<Function>;
     fn needs_expansion(f: &Function, cpu: &Cpu, wide: bool, cold: bool, op: &Inst) -> bool;
     fn share(f: &mut MFunc<Self>);
+    fn settle(_: &mut MFunc<Self>, _: &crate::flow::Flow) {}
     fn worth_keeping(r: Remat) -> bool;
     fn set_target(_: &mut Self::Asm, _: dream_obj::Target) {}
     fn idle() -> &'static LocalKey<RefCell<Self::Asm>>;
@@ -161,6 +198,9 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     fn frame_size(locals: u32, align: u32, saved: u32) -> u32;
     fn frame_bytes(frame: &Frame) -> u32;
     fn name(r: Reg) -> String;
+    fn shown(vop: Self::Vop) -> String {
+        format!("{vop:?}")
+    }
     fn parts(tys: &[Type]) -> Cow<'_, [Type]>;
     fn args(conv: Conv, params: &[Param]) -> Assignment;
     fn rets(conv: Conv, tys: &[Type]) -> Assignment;
@@ -170,9 +210,15 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     }
     fn reads_flags(i: &MInst<Self>) -> bool;
     fn writes_flags(i: &MInst<Self>) -> bool;
+    fn spoils_flags(i: &MInst<Self>) -> bool {
+        Self::writes_flags(i)
+    }
     fn is_term(i: &MInst<Self>) -> bool;
     fn only_compares(i: &MInst<Self>) -> bool;
     fn adds(i: &MInst<Self>) -> bool;
+    fn chooses(_: &MInst<Self>) -> bool {
+        false
+    }
     fn steps(i: &MInst<Self>) -> bool;
     fn clobbers(i: &MInst<Self>) -> RegSet;
     fn effects(i: &MInst<Self>) -> Effects;

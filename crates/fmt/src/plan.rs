@@ -56,6 +56,7 @@ const LONGEST_FILLED: u32 = 20;
 const SHORTEST_BROKEN: usize = 4;
 
 pub struct Plan {
+    pub marks: usize,
     pub flags: Vec<u16>,
     pub owner: Vec<u32>,
     pub first: Vec<u32>,
@@ -103,15 +104,17 @@ pub fn plan(ast: &Ast, text: &str, base: u32, raw: &[Region]) -> Plan {
         base,
         toks: Tokens::new(&ast.tokens),
         roles: Roles::of(ast),
-        plan: Plan { flags: vec![0; n], owner: vec![NONE; n], first: vec![NONE; n], groups: Vec::with_capacity(ast.exprs.len() / 2 + 2) },
+        plan: Plan { marks: 0, flags: vec![0; n], owner: vec![NONE; n], first: vec![NONE; n], groups: Vec::with_capacity(ast.exprs.len() / 2 + 2) },
         given: vec![NONE; ast.exprs.len()],
         links: vec![],
     };
     p.plan.groups.extend([nowhere; 2]);
     let spans: Vec<Span> = raw.iter().map(|r| Span::new(ast.tokens[r.start].lo, ast.tokens[r.end].lo)).collect();
     let sound = |s: Span| spans.is_empty() || !spans.iter().any(|r| r.lo <= s.lo && s.lo < r.hi);
-    if ast.trusted.is_some() {
-        p.plan.owner[0] = ROOT;
+    for at in [ast.trusted, ast.small].into_iter().flatten() {
+        let first = ast.tokens.partition_point(|t| t.lo < at.lo);
+        p.plan.owner[first] = ROOT;
+        p.plan.marks += 1;
     }
     for item in &ast.root {
         let at = ast.items[*item].tokens.start as usize;
@@ -153,6 +156,10 @@ impl Planner<'_> {
     }
     fn end_of(&mut self, e: ExprId) -> usize {
         self.at(self.ast.exprs[e].span.hi)
+    }
+    fn letters(&mut self, e: ExprId) -> u32 {
+        let (start, end) = (self.first_of(e), self.end_of(e));
+        self.toks.all[start..end].iter().map(|t| t.hi - t.lo).sum()
     }
     fn set(&mut self, i: usize, flag: u16) {
         self.plan.flags[i] |= flag;
@@ -710,8 +717,10 @@ impl Planner<'_> {
         let elements = &ast.expr_lists[list];
         let number = |e: ExprId| matches!(ast.exprs[e].kind, ExprKind::Int { .. } | ExprKind::Float { .. } | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Byte(_));
         let numbers = elements.iter().all(|e| number(*e) || matches!(ast.exprs[*e].kind, ExprKind::Unary(UnOp::Neg, e) if number(e)));
-        let atom = |e: &ExprId| number(*e) || matches!(ast.exprs[*e].kind, ExprKind::Path(_) | ExprKind::Field(..) | ExprKind::Str(_) | ExprKind::Unary(..)) && ast.exprs[*e].span.hi - ast.exprs[*e].span.lo <= LONGEST_FILLED;
-        let filled = numbers || self.kind(close - 1) != Comma && n > 1 && elements.iter().all(atom);
+        let filled = numbers || self.kind(close - 1) != Comma && n > 1 && elements.iter().all(|e| {
+            let is_atom = || matches!(ast.exprs[*e].kind, ExprKind::Path(_) | ExprKind::Field(..) | ExprKind::Str(_) | ExprKind::Unary(..));
+            number(*e) || is_atom() && self.letters(*e) <= LONGEST_FILLED
+        });
         let group = self.bracket(if filled { Kind::Fill } else { Kind::List }, open);
         self.expr_list(list, group);
         if n == 1 {
@@ -905,7 +914,7 @@ impl Planner<'_> {
                 }
             }
             end = t.hi;
-            if i > 0 && spaced(toks, &self.roles, i) {
+            if i > 0 && t.kind != Eof && spaced(toks, &self.roles, i) {
                 flags |= flag::SPACE;
             }
             if flags & flag::QUOTED != 0 && t.nl {

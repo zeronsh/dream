@@ -70,15 +70,15 @@ impl Cx<'_> {
             let mut ds = vec![];
             (read_by(Reader::Header(ids[i]), || this.header(ids[i], &mut ds)), ds)
         });
-        self.p.fns.reserve(out.iter().filter(|(h, _)| matches!(h, Head::Fn(..))).count());
-        self.p.adts.reserve(out.iter().filter(|(h, _)| matches!(h, Head::Adt(_))).count());
+        self.p.fns.reserve(0, out.iter().filter(|(h, _)| matches!(h, Head::Fn(..))).count());
+        self.p.adts.reserve(0, out.iter().filter(|(h, _)| matches!(h, Head::Adt(_))).count());
         for (d, (h, ds)) in ids.into_iter().zip(out) {
             found.extend(ds.into_iter().map(|x| (d, x)));
             match h {
                 Head::None => {}
                 Head::Adt(a) => {
                     let fields = || a.variants.iter().flat_map(|v| &v.fields);
-                    if self.trusts(d) && fields().any(|f| self.p.holds_memory(f.ty)) {
+                    if self.trusts(d) && (fields().any(|f| self.p.holds_memory(f.ty)) || self.promises_memory(d)) {
                         self.p.defs[d].sealed = true;
                     }
                     self.p.adts.insert(d, a);
@@ -86,10 +86,14 @@ impl Cx<'_> {
                 Head::Trait(t) => drop(self.p.traits.insert(d, t)),
                 Head::Service(s) => drop(self.p.services.insert(d, s)),
                 Head::Impl(i, root) => {
-                    if let (true, ImplOf::Service(s, _)) = (root, i.of)
-                        && let Some(s) = self.p.services.get_mut(&s)
-                    {
-                        s.root_handler = Some(d);
+                    if let (true, ImplOf::Service(s, _)) = (root, i.of) {
+                        let is_own = self.in_std(d) || self.sm.packages.package_of(self.module_name_of(d)).is_some() || self.package_of(s) == self.package_of(d);
+                        if !is_own {
+                            let e = Diag::error("E0104", self.p.defs[d].span, format!("a program cannot be the system behind `{}`, which is not its own service", self.name(s)));
+                            found.push((d, e.note("without `@root` it is a handler like any other, and who wants it writes `provide`")));
+                        } else if let Some(s) = self.p.services.get_mut(&s) {
+                            s.root_handler = Some(d);
+                        }
                     }
                     self.p.impls.insert(d, i);
                 }
@@ -108,6 +112,24 @@ impl Cx<'_> {
         }
     }
 
+    fn promises_memory(&self, d: DefId) -> bool {
+        let (a, scope) = (self.ast(d), self.src[d].scope);
+        let ItemKind::Struct { invariants, .. } = self.item(d).kind else { return false };
+        let within: Vec<Span> = a.expr_lists[invariants].iter().map(|e| a.exprs[*e].span).collect();
+        !within.is_empty()
+            && a.exprs.iter().any(|x| {
+                let of_states = |name: ast::Ident| MEMORY_STATES.contains(&name.sym.as_str());
+                within.iter().any(|w| w.lo <= x.span.lo && x.span.hi <= w.hi)
+                    && match x.kind {
+                        ExprKind::Method { name, .. } => of_states(name),
+                        ExprKind::Call { callee, .. } if let ExprKind::Path(p) = a.exprs[callee].kind => match &a.segs[p.segs] {
+                            [one] => Some(self.lookup(scope, one.name.sym, VAL).val).is_some_and(|d| d.is_some() && self.p.states_of_memory(d)),
+                            more => more.last().is_some_and(|s| of_states(s.name)),
+                        },
+                        _ => false,
+                    }
+            })
+    }
     pub fn header(&self, d: DefId, diags: &mut Vec<Diag>) -> Head {
         let a = self.ast(d);
         let it = self.item(d);
@@ -400,8 +422,8 @@ impl Cx<'_> {
             if let A::Path(p) = a.tys[of].kind {
                 match self.type_path(a, env, p, diags) {
                     TypeRes::Def(t) if self.p.defs[t].kind == DefKind::Service => {
-                        if self.p.defs[t].sealed && !self.in_std(d) {
-                            diags.push(Diag::error("E0103", a.tys[of].span, format!("only std can implement `{}`", self.p.defs[t].name)).note("std relies on what its handlers do to memory"));
+                        if self.p.defs[t].sealed && !self.in_std(d) && !self.trusts(d) {
+                            diags.push(Diag::error("E0103", a.tys[of].span, format!("only std and a module marked `@trusted` can implement `{}`", self.p.defs[t].name)).note("std relies on what its handlers do to memory"));
                         }
                         if let TyKind::Service(s, args) = self.lower_service(a, env, of, &mut Sink { diags, infer: None }).kind() {
                             target = ImplOf::Service(s, args);
@@ -581,13 +603,13 @@ impl Cx<'_> {
                 ast::FnFlavor::Ghost => FnFlavor::Ghost,
                 ast::FnFlavor::Macro => FnFlavor::Macro,
             },
-            params,
+            params: params.into(),
             has_self,
             ret,
             generator,
-            needs,
-            fails,
-            from,
+            needs: needs.into(),
+            fails: fails.into(),
+            from: from.into(),
             has_body: f.body.is_some() || !f.body_tokens.is_empty(),
             has_contracts: !f.requires.is_empty() || !f.ensures.is_empty(),
             ..plain_sig()
@@ -608,6 +630,7 @@ impl Cx<'_> {
                 sym::NEWER_CPU => sig.newer = true,
                 sym::WITHOUT_VECTORS => sig.scalar = true,
                 sym::CHECKED => sig.checked = true,
+                sym::ONLY_WITH => sig.only_with = self.companions(a, src.scope, it, f, at, diags),
                 sym::FOREIGN if at.applied => {
                     let is_weak = a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::WEAK);
                     let symbol = given().unwrap_or(it.name.sym);
@@ -623,7 +646,7 @@ impl Cx<'_> {
                     sig.c = Some(CFn::Imported);
                     sig.place = match a.expr_lists[at.args] {
                         [symbol, by_address] => match (a.exprs[symbol].kind, a.exprs[by_address].kind) {
-                            (ExprKind::Str(symbol), ExprKind::Int { value, .. }) => Some((symbol, value)),
+                            (ExprKind::Str(symbol), ExprKind::Int { value, .. }) => Some(Box::new((symbol, value))),
                             _ => None,
                         },
                         _ => None,
@@ -660,7 +683,7 @@ impl Cx<'_> {
         }
         if has_self && parent_kind == DefKind::Service {
             diags.push(Diag::error("E0229", it.name.span, "service methods take no `self`; the handler's methods do"));
-            sig.params.remove(0);
+            sig.params = sig.params[1..].into();
             sig.has_self = false;
         }
         let in_impl = parent_kind == DefKind::Impl && self.p.impls[&self.p.defs[d].parent].of != ImplOf::Inherent;
@@ -668,6 +691,23 @@ impl Cx<'_> {
             self.imply_copies(&mut sig, opaque.map(|o| o.item));
         }
         (sig, opaque)
+    }
+
+    fn companions(&self, a: &Ast, scope: ScopeId, it: &ast::Item, f: ast::FnDecl, at: &ast::Attr, diags: &mut Vec<Diag>) -> Box<[DefId]> {
+        let has_body = f.body.is_some() || !f.body_tokens.is_empty();
+        let says_nothing = f.ret.is_none() && f.fails.is_empty() && f.ensures.is_empty() && has_body && f.flavor == ast::FnFlavor::Normal;
+        if !says_nothing || a.params[f.params].iter().any(|p| p.mode == ast::Mode::Move) || a.attrs[it.attrs].iter().any(|x| x.name.sym == sym::FOREIGN) {
+            diags.push(Diag::error("E0104", at.span, "only a function that gives and promises nothing can be `@only_with` others").note("a program that cannot reach the others leaves the call out: the function has no result, `fails`, `ensures` or `move` parameters"));
+            return Box::default();
+        }
+        let named = |e: &ast::ExprId| if let ExprKind::Path(p) = a.exprs[*e].kind { Some(p) } else { None };
+        let paths: Vec<Option<ast::Path>> = a.expr_lists[at.args].iter().map(named).collect();
+        if paths.is_empty() || paths.contains(&None) {
+            diags.push(Diag::error("E0104", at.span, "`@only_with` takes the names of functions, as in `@only_with(pop_up, ask)`"));
+            return Box::default();
+        }
+        let env = TyEnv { scope, generics: &EMPTY, self_ty: None, assoc: &[] };
+        paths.into_iter().flatten().filter_map(|p| self.function_named(a, env, p, "`@only_with` takes the names of functions that stand in modules", diags)).collect()
     }
 
     fn imply_copies(&self, sig: &mut FnSig, item: Option<Ty>) {
@@ -705,6 +745,7 @@ impl Cx<'_> {
             TyKind::Tuple(ts) => ts.iter().any(|t| self.owns(*t, x)),
             TyKind::Adt(..) if self.is_always_copy(t) => false,
             TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(i, t)| self.owns(*t, x) && self.holds_argument(d, i as u32, &mut vec![])),
+            TyKind::Array(_, n) if n.kind() == TyKind::ConstInt(0) => false,
             TyKind::Array(t, _) => self.owns(t, x),
             _ => false,
         }
@@ -722,6 +763,7 @@ impl Cx<'_> {
             TyKind::Param(j, _) => i == j,
             TyKind::Adt(d, ts) => ts.iter().enumerate().any(|(j, t)| self.mentions_held(*t, i, seen) && self.holds_argument(d, j as u32, seen)),
             TyKind::Tuple(ts) => ts.iter().any(|t| self.mentions_held(*t, i, seen)),
+            TyKind::Array(_, n) if n.kind() == TyKind::ConstInt(0) => false,
             TyKind::Array(t, _) | TyKind::Slice(t) | TyKind::View(t) | TyKind::MutRef(t) | TyKind::Ptr(t) => self.mentions_held(t, i, seen),
             _ => t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if i == j)),
         }
@@ -976,8 +1018,10 @@ impl Cx<'_> {
         }
         for (m, c) in more {
             let s = self.p.fns.get_mut(&m).unwrap();
-            s.from.push(c);
-            s.from.sort_unstable();
+            let mut all = std::mem::take(&mut s.from).into_vec();
+            all.push(c);
+            all.sort_unstable();
+            s.from = all.into();
         }
     }
     fn settle_views(&mut self) {
@@ -1115,8 +1159,8 @@ impl Cx<'_> {
             diags.push(Diag::error("E0236", self.impl_span(d), format!("this impl of {kind} `{what}` is missing {}", missing.join(", "))).label(def_span(self, target), "declared here"));
         }
         for (name, m) in sorted(&i.methods) {
-            if !self.in_std(d) && wanted.iter().any(|w| w.0 == name && self.p.defs[w.1].internal) {
-                diags.push(Diag::error("E0103", def_span(self, m), format!("`{name}` is internal to std")));
+            if let Some(w) = wanted.iter().find(|w| w.0 == name && !self.may_use(w.1, d)) {
+                diags.push(self.internal(w.1, dream_ast::Ident { sym: name, span: def_span(self, m) }));
             } else if self.p.defs[m].kind == DefKind::Const {
                 diags.push(Diag::error("E0225", def_span(self, m), format!("an impl of `{what}` cannot define constants")).note(format!("move `{name}` into an `impl {} {{ .. }}` of its own", self.show(i.ty))));
             } else if !wanted.iter().any(|w| w.0 == name) {
@@ -1302,13 +1346,13 @@ pub fn plain_sig() -> FnSig {
     FnSig {
         generics: Generics::default(),
         flavor: FnFlavor::Normal,
-        params: vec![],
+        params: Box::default(),
         has_self: false,
         ret: Ty::UNIT,
         generator: None,
-        needs: vec![],
-        fails: vec![],
-        from: vec![],
+        needs: Box::default(),
+        fails: Box::default(),
+        from: Box::default(),
         inline: InlineHint::Auto,
         cold: false,
         folded: false,
@@ -1322,6 +1366,7 @@ pub fn plain_sig() -> FnSig {
         has_body: true,
         has_contracts: false,
         checked: false,
+        only_with: Box::default(),
         c: None,
         place: None,
     }

@@ -1,4 +1,5 @@
 @trusted
+@small
 
 use std.alloc.{Arena, Heap}
 use std.c.{Foreign, Outside}
@@ -8,12 +9,13 @@ use std.intrinsics.{
 use std.crew.{Slip, drop_in}
 use std.oledrop
 use std.pane.{Pane, Shortcut, hint_of, shortcuts_in, way_out_of}
-use std.roster.in_heap
+use std.alloc.in_heap
 use std.rt.{map_memory, panic}
 use std.screen.{
     Area, Board, Button, Choice, Clip, Cursor, Edit, Event, Held, Key, Menu, Phase, Pick, Place,
     Press, ScreenError, Size, State, Wish, take
 }
+use std.memory.lasting
 use std.sync.{end_turn, futex_wait, futex_wake, take_turn}
 use std.task.{inbox_of_loop, is_cancelled, now_nanos, rest, task_here}
 use std.thread.{mark_as_beside, start_beside}
@@ -354,8 +356,14 @@ pub fn new_desk() -> usize {
     at
 }
 
+fn turn_of(d: ptr<Desk>) -> ptr<u32>
+    ensures lasting(result, 1)
+{
+    addr_of(desk(d).turn)
+}
+
 fn locked<R>(d: ptr<Desk>, act: once fn(mut Desk) -> R) -> R {
-    let turn = addr_of(desk(d).turn)
+    let turn = turn_of(d)
     take_turn(turn)
     let result = d.change(|mut d| act(mut d))
     end_turn(turn)
@@ -369,7 +377,7 @@ fn change<R>(s: ptr<Sheet>, act: once fn(mut Pane) -> R) -> R {
 fn change_at<R>(at: usize, act: once fn(mut Pane) -> R) -> R {
     let s = sheet_at(at)
     let d = sheet(s).desk
-    let turn = addr_of(desk(d).turn)
+    let turn = turn_of(d)
     var sleeper = 0usize
     take_turn(turn)
     let result = s.change(|mut s| {
@@ -417,7 +425,7 @@ pub fn next(at: usize) -> Event
 {
     let s = sheet_at(at)
     let d = sheet(s).desk
-    let turn = addr_of(desk(d).turn)
+    let turn = turn_of(d)
     let waiting = addr_of(sheet(s).pane.waiting)
     loop {
         if is_cancelled() { fail Cancelled }
@@ -429,7 +437,7 @@ pub fn next(at: usize) -> Event
         if taken is None && !is_second { set(s, |mut s| s.sleeper = own.address()) }
         end_turn(turn)
         if is_second { panic("two tasks wait for the events of one window") }
-        if taken is Some(event) { return event.clone() }
+        if taken is Some(move event) { return event }
         while own.peek().owner != 0 {
             rest()
             if !is_cancelled() || own.peek().owner == 0 { continue }
@@ -474,7 +482,7 @@ fn window_thread(at: usize) -> usize {
     provide Foreign = Outside {}
     let d = desk_at(at)
     SetProcessDpiAwarenessContext(-4)
-    OleInitialize(0)
+    start_ole()
     provide Alloc = Arena {}
     let program = GetModuleHandleW(0)
     let (name, png) = (to_wide("DreamWindow"), to_wide("PNG"))
@@ -513,6 +521,13 @@ fn window_thread(at: usize) -> usize {
         DispatchMessageW(message)
     }
     0
+}
+
+@only_with(take_drops, drag, pick_files, pick_place, ask)
+fn start_ole()
+    needs Foreign
+{
+    OleInitialize(0)
 }
 
 fn time_between_frames() -> u64
@@ -943,6 +958,7 @@ fn composed(window: usize, which: u32) -> String?
     Some(from_wide(units))
 }
 
+@only_with(take_text)
 fn place_input(s: ptr<Sheet>)
     needs Foreign
 {
@@ -1018,8 +1034,8 @@ fn hear_text(s: ptr<Sheet>, unit: u32) {
         unit
     }
     if sheet(s).is_dead {
-        set(s, |mut s| s.is_dead = false)
         tell(s.address(), Composing { text: String.new(), from: 0, to: 0 })
+        set(s, |mut s| s.is_dead = false)
     }
     if c < 32 || c == 127 { return }
     let c = char.from_u32(c) else { return }
@@ -1056,6 +1072,67 @@ fn is_hub(window: usize) -> bool
     needs Foreign
 {
     GetWindowLongPtrW(window, -8) == -3isize as usize
+}
+
+@only_with(take_text)
+fn edit(s: ptr<Sheet>, press: Press) {
+    if !change(s, |mut p| p.takes_text) { return }
+    if edit_of(press.key, press.held) is Some((what, selects)) {
+        tell(s.address(), Edit { what, selects })
+    }
+}
+
+@only_with(take_text)
+fn hear_letter(s: ptr<Sheet>, unit: u32)
+    needs Foreign
+{
+    let held = held()
+    if change(s, |mut p| p.takes_text) && !held.control && !held.command { hear_text(s, unit) }
+}
+
+@only_with(take_text)
+fn hear_dead(s: ptr<Sheet>, unit: u32) {
+    provide Alloc = Arena {}
+    let c = char.from_u32(unit) else { return }
+    if !change(s, |mut p| p.takes_text) { return }
+    set(s, |mut s| s.is_dead = true)
+    let text: String = "{c}"
+    let to = text.len
+    tell(s.address(), Composing { move text, from: to, to })
+}
+
+@only_with(take_text)
+fn compose(s: ptr<Sheet>, kind: u32, second: isize)
+    needs Foreign
+{
+    provide Alloc = Arena {}
+    let (window, at) = (sheet(s).window, s.address())
+    if kind == 0x10e { return tell(at, Composing { text: String.new(), from: 0, to: 0 }) }
+    if second & 0x800 != 0 && composed(window, 0x800) is Some(text) && text.len > 0 {
+        tell(at, Composing { text: String.new(), from: 0, to: 0 })
+        tell(at, Text(text.clone()))
+    }
+    if second & 8 != 0 && composed(window, 8) is Some(text) {
+        let context = ImmGetContext(window)
+        let units = max(ImmGetCompositionStringW(context, 0x80, 0, 0), 0) as usize & 0xffff
+        ImmReleaseContext(window, context)
+        var (to, left) = (0usize, units)
+        for c in text.chars() {
+            if left == 0 { break }
+            left -|= if c as u32 >= 0x10000 { 2 } else { 1 }
+            let c = c as u32
+            to += if c < 0x80 {
+                1
+            } else if c < 0x800 {
+                2
+            } else if c < 0x10000 {
+                3
+            } else {
+                4
+            }
+        }
+        tell(at, Composing { text: text.clone(), from: to, to })
+    }
 }
 
 fn hear_window(s: ptr<Sheet>, kind: u32, first: usize, second: isize) -> isize
@@ -1132,65 +1209,20 @@ fn hear_window(s: ptr<Sheet>, kind: u32, first: usize, second: isize) -> isize
         0x100 | 0x104 => {
             let press = press_of(first as u32 & 0xffff, second)
             if first == 0xe5 { return DefWindowProcW(window, kind, first, second) }
-            let takes = change(s, |mut p| p.takes_text)
-            let is_dead = sheet(s).is_dead
-            if !is_dead { tell(at, Down(press)) }
-            if takes && !is_dead {
-                if edit_of(press.key, press.held) is Some((what, selects)) {
-                    tell(at, Edit { what, selects })
-                }
+            if !sheet(s).is_dead {
+                tell(at, Down(press))
+                edit(s, press)
             }
             if kind == 0x104 && (press.key is F(_) || press.key == Char(' ')) {
                 return DefWindowProcW(window, kind, first, second)
             }
         }
         0x101 | 0x105 => tell(at, Up(Press { repeats: false, ..press_of(first as u32, second) }))
-        0x102 => {
-            let held = held()
-            if change(s, |mut p| p.takes_text) && !held.control && !held.command {
-                hear_text(s, first as u32)
-            }
-        }
-        0x103 => {
-            let c = char.from_u32(first as u32) else { return 0 }
-            if !change(s, |mut p| p.takes_text) { return 0 }
-            set(s, |mut s| s.is_dead = true)
-            let text: String = "{c}"
-            let to = text.len
-            tell(at, Composing { move text, from: to, to })
-        }
+        0x102 => hear_letter(s, first as u32)
+        0x103 => hear_dead(s, first as u32)
         0x106 => return DefWindowProcW(window, kind, first, second)
         0x10d => {}
-        0x10e => {
-            tell(at, Composing { text: String.new(), from: 0, to: 0 })
-        }
-        0x10f => {
-            if second & 0x800 != 0 && composed(window, 0x800) is Some(text) && text.len > 0 {
-                tell(at, Composing { text: String.new(), from: 0, to: 0 })
-                tell(at, Text(text.clone()))
-            }
-            if second & 8 != 0 && composed(window, 8) is Some(text) {
-                let context = ImmGetContext(window)
-                let units = max(ImmGetCompositionStringW(context, 0x80, 0, 0), 0) as usize & 0xffff
-                ImmReleaseContext(window, context)
-                var (to, left) = (0usize, units)
-                for c in text.chars() {
-                    if left == 0 { break }
-                    left -|= if c as u32 >= 0x10000 { 2 } else { 1 }
-                    let c = c as u32
-                    to += if c < 0x80 {
-                        1
-                    } else if c < 0x800 {
-                        2
-                    } else if c < 0x10000 {
-                        3
-                    } else {
-                        4
-                    }
-                }
-                tell(at, Composing { text: text.clone(), from: to, to })
-            }
-        }
+        0x10e | 0x10f => compose(s, kind, second)
         0x281 => return DefWindowProcW(window, kind, first, (second as u64 & ~0x8000_0000) as isize)
         0x200 => {
             if !sheet(s).is_tracked {

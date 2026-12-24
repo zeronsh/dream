@@ -11,7 +11,7 @@ use dream_base::system::FORKS;
 use dream_ir::Module;
 use dream_link::Pieces;
 use dream_ast::token::TokenKind;
-use dream_ast::{Ast, ItemId, ItemKind};
+use dream_ast::{ItemId, ItemKind, Sheet};
 use dream_sema::uses::Name;
 use dream_thir::{Assumption, DefId};
 use dream_x64::obj::Code;
@@ -102,9 +102,9 @@ pub struct Macros {
 }
 
 impl Macros {
-    fn settle(&mut self, asts: &[Ast], first_file: usize) {
+    fn settle(&mut self, asts: &[Sheet], first_file: usize) {
         self.looked_into.retain(|l| l.0 as usize >= first_file);
-        self.called = asts[first_file..].iter().flat_map(dream_expand::called).collect();
+        self.called = asts[first_file..].iter().flat_map(|a| dream_expand::called(a)).collect();
         for (file, item) in &self.looked_into {
             let a = &asts[*file as usize];
             self.missed |= !matches!(a.items[*item].kind, ItemKind::Fn(_) | ItemKind::Const { .. });
@@ -139,8 +139,8 @@ fn gathered(code: &[Option<Code>]) -> Vec<Option<Code>> {
     each(|to, c| {
         let Code { bytes, rodata, relocs, rodata_relocs, .. } = std::mem::take(to);
         let Code { rodata_align, align_log2, frame_size, prologue, unwind, has_indirect_calls, asks_system, makes_no_texts, clobbers, .. } = *c;
-        let (traps, lines, unframed, callees, slots) = (c.traps.clone(), c.lines.clone(), c.unframed.clone(), c.callees.clone(), c.slots.clone());
-        *to = Code { bytes, rodata, relocs, rodata_relocs, rodata_align, align_log2, frame_size, prologue, unwind, has_indirect_calls, asks_system, makes_no_texts, clobbers, traps, lines, unframed, callees, slots };
+        let (traps, lines, unframed, whole, callees, slots) = (c.traps.clone(), c.lines.clone(), c.unframed.clone(), c.whole.clone(), c.callees.clone(), c.slots.clone());
+        *to = Code { bytes, rodata, relocs, rodata_relocs, rodata_align, align_log2, frame_size, prologue, unwind, has_indirect_calls, asks_system, makes_no_texts, clobbers, traps, lines, unframed, whole, callees, slots };
     });
     all
 }

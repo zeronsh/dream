@@ -1,0 +1,77 @@
+service Log {
+    fn note(text: str)
+}
+
+struct Kept {
+    lines: mut Vec<usize>
+}
+
+impl Log for Kept {
+    fn note(mut self, text: str)
+        needs Alloc
+    {
+        self.lines.push(text.len)
+    }
+}
+
+struct State {
+    n: usize
+    done: Vec<String>
+}
+
+struct Within {
+    state: mut State
+}
+
+impl Log for Within {
+    fn note(mut self, text: str)
+        needs Alloc
+    {
+        self.state.n += 1
+        self.state.done.push(text.to_string())
+    }
+}
+
+fn an_empty_list()
+    needs Out, Alloc
+{
+    var lines: Vec<usize> = []
+    {
+        provide Alloc = Arena(64)
+        provide Log = Kept { lines: mut lines }
+        Log.note("n")
+    }
+    Out.println("{lines:?}")
+}
+
+fn a_part_of_an_array()
+    needs Out, Alloc
+{
+    var states = [State { n: 0, done: [] }, State { n: 1, done: [] }]
+    {
+        provide Alloc = Arena(64)
+        provide Log = Within { state: mut states[1] }
+        Log.note("n")
+    }
+    Out.println("{states[1].n}")
+}
+
+fn handed_back(move lines: Vec<usize>) -> Vec<usize>
+    needs Alloc
+{
+    var mine: Vec<usize> = []
+    {
+        provide Alloc = Arena(64)
+        provide Log = Kept { lines: mut mine }
+        Log.note("n")
+    }
+    move mine
+}
+
+fn main()
+    needs Out, Alloc
+{
+    an_empty_list()
+    a_part_of_an_array()
+    Out.println("{handed_back([1]).len}")
+}

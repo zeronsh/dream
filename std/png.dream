@@ -1,3 +1,5 @@
+@small
+
 use std.alloc.Arena
 use std.checksum.from_base64
 use std.gzip.unzlib

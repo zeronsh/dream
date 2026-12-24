@@ -1,0 +1,72 @@
+enum Way { Left, Right }
+
+fn eat(move all: Vec<u64>) -> usize { all.len }
+
+fn taken_before(move all: Vec<u64>) -> usize {
+    let long = all.len
+    let eaten = eat(move all)
+    for _ in 0..3
+        invariant all.len == long
+    { }
+    eaten
+}
+
+fn taken_by_a_closure(move all: Vec<u64>) -> usize
+    needs Alloc
+{
+    let long = all.len
+    let later = move || eat(move all)
+    var i = 0
+    while i < 3
+        invariant all.len == long
+    {
+        i += 1
+    }
+    later()
+}
+
+fn taken_in_a_turn(move all: Vec<u64>) -> usize {
+    let long = all.len
+    var i = 0
+    var eaten = 0
+    loop
+        invariant all.len == long
+    {
+        if i == 0 { eaten = eat(move all) }
+        if i == 3 { break }
+        i += 1
+    }
+    eaten
+}
+
+fn measured_by_it(move all: Vec<u64>) -> usize {
+    let eaten = eat(move all)
+    var i = 0
+    while i < 3
+        decreases all.len + 3 - i
+    {
+        i += 1
+    }
+    eaten
+}
+
+fn stays(move all: Vec<u64>, way: Way) -> usize {
+    let long = all.len
+    for i in 0..3
+        invariant all.len == long && way is Left || way is Right
+    {
+        if i == 2 {
+            _ = eat(move all)
+            break
+        }
+    }
+    long
+}
+
+fn main() needs Alloc {
+    _ = taken_before([1, 2])
+    _ = taken_by_a_closure([1, 2])
+    _ = taken_in_a_turn([1, 2])
+    _ = measured_by_it([1, 2])
+    _ = stays([1, 2], Left)
+}

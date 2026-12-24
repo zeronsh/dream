@@ -8,8 +8,10 @@ use crate::select::select;
 use crate::shape::Shape;
 use crate::map::{Mark, source_map};
 use crate::structure::{Finished, finish, shape};
+use crate::thin::thin;
 use crate::write::Bytes;
 use dream_base::par::par_map_large;
+use dream_cpu::{Feature, Features};
 use dream_base::{IndexVec, SourceMap, Span};
 use dream_ir::{Callee, FuncId, Function, GlobalId, Inst, Module, Sym, THREAD_BLOCK_WORDS, Term, TrapCode};
 use dream_link::{LineIndex, STACK_NEED_PREFIX};
@@ -19,7 +21,9 @@ pub const TRAPPED: &str = "std.rt.trapped";
 pub const START: &str = "start";
 pub const COMMAND: &str = "_start";
 const PAGE: u32 = 1 << 16;
-const FIRST_STACK_ADDRESS: u32 = 1 << 16;
+const FIRST_ADDRESS: u32 = 4096;
+const LEAST_STACK: u32 = 1 << 16;
+const ZEROED_BESIDE_DATA: u64 = 1 << 16;
 const STACK_LIMIT_WORD: u32 = 5;
 const STACK_FLOOR_WORD: u32 = 242;
 const LAST_STACK: u32 = 1 << 14;
@@ -29,17 +33,25 @@ const TEXT_WORDS: [(u32, u64); 5] = [(1, 0), (6, ROOM_FOR_TEXTS), (11, 0), (12, 
 const OUTPUT_WORDS: [u32; 2] = [217, 224];
 const ROOM_FOR_OUTPUT: u64 = 1 << 16;
 const LONGEST_GAP: usize = 8;
+const FEWEST_TRAPS_WITH_ONE_END: usize = 16;
+const LINE_BITS: u32 = 20;
+const COLUMN_BITS: u32 = 12;
+const ADDRESS_BITS: u32 = 28;
+const LONG_RECORD: u32 = 15;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options<'a> {
     pub names: bool,
     pub stack: u32,
     pub is_command: bool,
+    pub small: bool,
+    pub features: Features,
+    pub starts_with_a_check: bool,
     pub map: Option<&'a str>,
 }
 impl Default for Options<'_> {
     fn default() -> Self {
-        Options { names: true, stack: 1 << 20, is_command: false, map: None }
+        Options { names: true, stack: 1 << 20, is_command: false, small: false, features: Features::NONE, starts_with_a_check: false, map: None }
     }
 }
 
@@ -78,17 +90,18 @@ impl Types {
     }
 }
 
-fn compile(m: &Module, f: &Function, trace: bool, is_entry: bool) -> Result<Compiled, String> {
+fn compile(m: &Module, f: &Function, options: &Options, is_entry: bool) -> Result<Compiled, String> {
     if let Some(op) = unknown_to_engines(f) {
         return Err(format!("{op} has no instruction in WebAssembly"));
     }
-    let f = prepare(f);
-    let mut body = select(m, &f, trace, is_entry)?;
+    let f = prepare(f, options.features);
+    let mut body = select(m, &f, options, is_entry)?;
     let (cfg, loops) = loops(&f);
     let mut locals = locals::assign(&mut body, &cfg, &loops);
     let shaped = shape(&mut body, &cfg, &loops);
     let mut finished = finish(&shaped, &locals);
     hoist(&mut finished, &mut body.vectors, body.params, &mut locals.types);
+    thin(&mut finished, &body.vectors, body.params, &mut locals.types, options.small);
     let Finished { mut ops, mut spans } = finished;
     if ops.last() == Some(&Op::End) && Shape::of(&f.sig).signature().1 != [] {
         ops.push(Op::Plain(unreachable_));
@@ -168,6 +181,7 @@ struct Places {
     globals: IndexVec<GlobalId, u32>,
     records: HashMap<(Span, TrapCode), u32>,
     trapped: Option<u32>,
+    traps_end: bool,
     thread: u32,
     table: HashMap<FuncId, u32>,
     sigs: Vec<u32>,
@@ -176,6 +190,8 @@ struct Places {
 
 pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     let m = p.module;
+    let fuses = |f: &Function| f.insts.iter().any(|i| matches!(i.op, Inst::Fma(..)));
+    let options = Options { starts_with_a_check: options.features.has(Feature::RelaxedSimd) && m.bodies.iter().flatten().any(fuses), ..options };
     let exports: Vec<(FuncId, &str)> = m.decls.iter_enumerated().filter(|(id, _)| m.bodies[*id].is_some()).filter_map(|(id, d)| Some((id, d.name.strip_prefix(dream_obj::EXPORT_PREFIX)?))).collect();
     let trapped = m.find(TRAPPED);
     let mut roots: Vec<FuncId> = exports.iter().map(|e| e.0).collect();
@@ -186,7 +202,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         let new: Vec<FuncId> = functions.iter().copied().filter(|f| m.bodies[*f].is_some() && !done.contains(&Fun::Module(*f))).collect();
         let compiled = par_map_large(new.len(), |k| {
             let id = new[k];
-            compile(m, m.bodies[id].as_ref().unwrap(), options.map.is_some(), m.entry == Some(id)).map_err(|why| format!("`{}`: {why}", m.decls[id].name))
+            compile(m, m.bodies[id].as_ref().unwrap(), &options, m.entry == Some(id)).map_err(|why| format!("`{}`: {why}", m.decls[id].name))
         });
         for (id, c) in new.iter().zip(compiled) {
             code.push((Fun::Module(*id), c?));
@@ -215,7 +231,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         wanted.dedup();
         for h in wanted {
             if !code.iter().any(|c| c.0 == Fun::Helper(h)) {
-                code.push((Fun::Helper(h), compile(m, &Helper::ALL[h as usize].body(), false, false)?));
+                code.push((Fun::Helper(h), compile(m, &Helper::ALL[h as usize].body(), &Options { map: None, ..options }, false)?));
             }
         }
     }
@@ -250,6 +266,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         globals: IndexVec::from_elem(0, m.globals.len()),
         records: HashMap::new(),
         trapped: None,
+        traps_end: false,
         thread: 0,
         table: table.iter().enumerate().map(|(k, f)| (*f, k as u32 + 1)).collect(),
         sigs: vec![],
@@ -273,7 +290,9 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     let mut functions = Bytes::default();
     let start = m.entry.map(|id| (id, Shape::of(&m.decls[id].sig).signature()));
     let wrapped = start.as_ref().is_some_and(|(_, s)| *s != (vec![], vec![]));
-    functions.u32((code.len() + wrapped as usize) as u32);
+    let ending = trapped.filter(|_| options.small && spans.len() >= FEWEST_TRAPS_WITH_ONE_END);
+    let added = wrapped as usize + ending.is_some() as usize;
+    functions.u32((code.len() + added) as u32);
     for (k, (f, _)) in code.iter().enumerate() {
         let sig = match f {
             Fun::Module(id) => Shape::of(&m.decls[*id].sig),
@@ -286,6 +305,11 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         functions.u32(types.index((vec![], vec![])));
     }
     places.trapped = trapped.map(|t| places.functions[&Fun::Module(t)]);
+    if ending.is_some() {
+        functions.u32(types.index((vec![Num::I32], vec![])));
+        places.trapped = Some(imported + (code.len() + wrapped as usize) as u32);
+        places.traps_end = true;
+    }
     let mut used_sigs = vec![false; m.sigs.len()];
     for (_, c) in &code {
         for op in &c.ops {
@@ -296,33 +320,44 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
     }
     places.sigs = m.sigs.iter().zip(&used_sigs).map(|(s, used)| if *used { types.index(Shape::of(s).signature()) } else { 0 }).collect();
 
-    let top = FIRST_STACK_ADDRESS.max(options.stack.next_multiple_of(16));
-    let mut data = Data { base: top, bytes: vec![] };
+    let mut data = Data { base: FIRST_ADDRESS, bytes: vec![] };
+    if uses_thread {
+        places.thread = data.place(&[0; THREAD_BLOCK_WORDS * 8], 64);
+        data.write(places.thread, &places.thread.to_le_bytes());
+    }
     let is_zero = |g: &GlobalId| m.globals[*g].data.iter().all(|b| *b == 0) && m.globals[*g].relocs.is_empty() && !m.globals[*g].name.starts_with(STACK_NEED_PREFIX);
-    let (zeroed, filled): (Vec<GlobalId>, Vec<GlobalId>) = reached.globals.iter().partition(|g| is_zero(g));
+    let (zeroed, mut filled): (Vec<GlobalId>, Vec<GlobalId>) = reached.globals.iter().partition(|g| is_zero(g));
+    filled.sort_by_key(|g| m.globals[*g].data.len() as u64 + m.globals[*g].zeroed);
     for &g in &filled {
         let v = &m.globals[g];
         places.globals[g] = data.place(&v.data, 1 << v.align_log2);
         let rest = data.bytes.len() + v.zeroed as usize;
         data.bytes.resize(rest, 0);
     }
-    if uses_thread {
-        places.thread = data.place(&[0; THREAD_BLOCK_WORDS * 8], 64);
-        data.write(places.thread, &places.thread.to_le_bytes());
-        let floor = FIRST_STACK_ADDRESS + if has_std { LAST_STACK } else { 0 };
-        for word in [STACK_LIMIT_WORD, STACK_FLOOR_WORD] {
-            data.write(places.thread + word * 4, &floor.to_le_bytes());
-        }
-    }
     records(p.sources, spans, &mut data, &mut places);
     let mut end = data.base as u64 + data.bytes.len() as u64;
-    for &g in &zeroed {
-        let v = &m.globals[g];
-        end = end.next_multiple_of(1 << v.align_log2);
-        places.globals[g] = end as u32;
-        end += v.data.len() as u64 + v.zeroed;
-        if end > u32::MAX as u64 {
-            return Err("the static data does not fit into 4 GB".into());
+    let room = |g: &GlobalId| m.globals[*g].data.len() as u64 + m.globals[*g].zeroed;
+    let (large, little): (Vec<GlobalId>, Vec<GlobalId>) = zeroed.iter().partition(|g| room(g) > ZEROED_BESIDE_DATA);
+    let mut place_zeroed = |list: &[GlobalId], end: &mut u64| -> Result<(), String> {
+        for g in list {
+            *end = end.next_multiple_of(1 << m.globals[*g].align_log2);
+            places.globals[*g] = *end as u32;
+            *end += room(g);
+            if *end > u32::MAX as u64 {
+                return Err("the static data does not fit into 4 GB".into());
+            }
+        }
+        Ok(())
+    };
+    place_zeroed(&little, &mut end)?;
+    let floor = end.next_multiple_of(16);
+    let top = floor + LEAST_STACK.max(options.stack).next_multiple_of(16) as u64;
+    end = top;
+    place_zeroed(&large, &mut end)?;
+    if uses_thread {
+        let floor = floor as u32 + if has_std { LAST_STACK } else { 0 };
+        for word in [STACK_LIMIT_WORD, STACK_FLOOR_WORD] {
+            data.write(places.thread + word * 4, &floor.to_le_bytes());
         }
     }
     if uses_thread && has_std {
@@ -419,7 +454,7 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         whole.section(9, &s);
     }
     let mut s = Bytes::default();
-    s.u32((bodies.len() + wrapped as usize) as u32);
+    s.u32((bodies.len() + added) as u32);
     let mut marks: Vec<Mark> = vec![];
     for (b, own) in &bodies {
         s.u32(b.0.len() as u32);
@@ -434,6 +469,15 @@ pub fn write(p: &Program, options: Options) -> Result<Written, String> {
         b.byte(0x10);
         b.u32(places.functions[&Fun::Module(*id)]);
         results.iter().for_each(|_| b.byte(0x1a));
+        b.byte(0x0b);
+        s.u32(b.0.len() as u32);
+        s.0.extend_from_slice(&b.0);
+    }
+    if let Some(trapped) = ending {
+        let mut b = Bytes::default();
+        b.0.extend_from_slice(&[0, 0x20, 0, 0x10]);
+        b.u32(places.functions[&Fun::Module(trapped)]);
+        b.code(unreachable_);
         b.byte(0x0b);
         s.u32(b.0.len() as u32);
         s.0.extend_from_slice(&b.0);
@@ -540,17 +584,18 @@ fn records(sources: &SourceMap, mut spans: Vec<(Span, TrapCode)>, data: &mut Dat
     spans.dedup();
     let index = LineIndex::new(sources);
     let mut cursor = index.cursor();
-    let mut files: HashMap<u32, (u32, u32)> = HashMap::new();
+    let mut files: HashMap<u32, u32> = HashMap::new();
     let mut known: HashMap<Record, u32> = HashMap::new();
     for (span, code) in spans {
         let at = cursor.position(span);
         let r = at.map_or(Record { file: u32::MAX, line: 0, column: 0, code }, |p| Record { file: p.file, line: p.line, column: p.column, code });
-        let (name, length) = *files.entry(r.file).or_insert_with(|| {
+        let file = *files.entry(r.file).or_insert_with(|| {
             let path = if r.file == u32::MAX { String::new() } else { sources.files[r.file as usize].path.display().to_string() };
-            (data.place(path.as_bytes(), 1), path.len() as u32)
+            if path.is_empty() { 0 } else { data.place(&[&(path.len() as u32).to_le_bytes(), path.as_bytes()].concat(), 4) }
         });
         let place = *known.entry(r).or_insert_with(|| {
-            let words = [name, length, r.line, r.column.min(0xff_ffff) | (code as u32) << 24];
+            let fits = r.line >> LINE_BITS == 0 && r.column >> COLUMN_BITS == 0 && file >> ADDRESS_BITS == 0;
+            let words = if fits { [r.line << COLUMN_BITS | r.column, file | (code as u32) << ADDRESS_BITS] } else { [data.place([r.line, r.column, file, code as u32].map(u32::to_le_bytes).as_flattened(), 4), LONG_RECORD << ADDRESS_BITS] };
             data.place(words.map(u32::to_le_bytes).as_flattened(), 4)
         });
         places.records.insert((span, code), place);
@@ -608,13 +653,15 @@ fn body(c: &Compiled, places: &Places, trace: bool) -> (Bytes, Vec<Mark>) {
     }
     let mut open: Vec<Option<Label>> = vec![];
     let depth = |open: &[Option<Label>], l: Label| open.iter().rev().position(|o| *o == Some(l)).expect("a label that is open") as u32;
-    let trap = |b: &mut Bytes, span: Span, code: TrapCode| {
+    let trap = |b: &mut Bytes, span: Span, code: TrapCode, is_whole_arm: bool| {
         if let Some(trapped) = places.trapped {
             b.constant(places.records[&(span, code)] as i32);
             b.byte(0x10);
             b.u32(trapped);
         }
-        b.code(unreachable_);
+        if !(places.traps_end && is_whole_arm) {
+            b.code(unreachable_);
+        }
     };
     const EMPTY: u8 = 0x40;
     for (k, op) in c.ops.iter().enumerate() {
@@ -718,10 +765,10 @@ fn body(c: &Compiled, places: &Places, trace: bool) -> (Bytes, Vec<Mark>) {
             }
             Op::TrapIf(code, span) => {
                 b.0.extend_from_slice(&[0x04, EMPTY]);
-                trap(&mut b, span, code);
+                trap(&mut b, span, code, true);
                 b.byte(0x0b);
             }
-            Op::Trap(code, span) => trap(&mut b, span, code),
+            Op::Trap(code, span) => trap(&mut b, span, code, false),
             Op::Call(f) => {
                 b.byte(0x10);
                 b.u32(places.functions[&f]);

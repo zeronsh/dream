@@ -1,0 +1,253 @@
+use actor.journal.Journal
+use std.os.{DirEntry, File, Info, IoError, MemFs, Mode, OsFs}
+use std.sim
+use std.sync.Atomic
+use std.task.TaskIo
+use std.time.{Duration, millis}
+
+struct Slow {
+    delay: Duration
+    writes: view Atomic<usize>
+    fails_at: usize = usize.MAX
+}
+
+impl Fs for Slow {
+    fn open(self, path: str, mode: Mode) -> File
+        needs Fs
+        fails IoError
+    {
+        Fs.open(path, mode)?
+    }
+    fn close(self, move file: File)
+        needs Fs
+    {
+        Fs.close(move file)
+    }
+    fn read(self, file: File, mut into: [u8]) -> usize
+        needs Fs
+        fails IoError
+    {
+        Fs.read(file, mut into)?
+    }
+    fn write(self, file: File, bytes: [u8]) -> usize
+        needs Fs
+        fails IoError
+    {
+        Fs.write(file, bytes)?
+    }
+    fn write_synced(self, file: File, parts: [[u8]], position: Option<u64>)
+        needs Fs, Io
+        fails IoError
+    {
+        let number = self.writes.add(1) + 1
+        Io.sleep(self.delay)?
+        if number == self.fails_at { fail NoSpace }
+        Fs.write_synced(file, parts, position)?
+    }
+    fn seek(self, file: File, position: u64)
+        needs Fs
+        fails IoError
+    {
+        Fs.seek(file, position)?
+    }
+    fn info(self, path: str) -> Info
+        needs Fs
+        fails IoError
+    {
+        Fs.info(path)?
+    }
+    fn size(self, file: File) -> u64
+        needs Fs
+        fails IoError
+    {
+        Fs.size(file)?
+    }
+    fn sync(self, file: File)
+        needs Fs
+        fails IoError
+    {
+        Fs.sync(file)?
+    }
+    fn remove(self, path: str)
+        needs Fs
+        fails IoError
+    {
+        Fs.remove(path)?
+    }
+    fn rename(self, from: str, to: str)
+        needs Fs
+        fails IoError
+    {
+        Fs.rename(from, to)?
+    }
+    fn create_dir(self, path: str)
+        needs Fs
+        fails IoError
+    {
+        Fs.create_dir(path)?
+    }
+    fn remove_dir(self, path: str)
+        needs Fs
+        fails IoError
+    {
+        Fs.remove_dir(path)?
+    }
+    fn entries(self, path: str) -> Vec<DirEntry>
+        needs Alloc, Fs
+        fails IoError
+    {
+        Fs.entries(path)?
+    }
+}
+
+fn line(i: usize) -> String
+    needs Alloc
+{
+    "record {i} {"x".repeat(i % 40)}\n"
+}
+
+fn append_many(journal: Journal, count: usize)
+    needs Alloc, Fs, Io
+    fails IoError
+    requires count > 0
+{
+    let each: Vec<usize> = (0..count).iter().collect()
+    Io.each(each.iter(), count, |i| {
+        let text = line(i)
+        let end = journal.append(text.bytes())?
+        expect journal.settled() >= end
+        var back = [0u8; 80]
+        let n = Fs.read_from(journal.file(), end - text.len as u64, mut back[..text.len])?
+        expect back[..n] == text.bytes()
+    })?
+}
+
+test "records of many tasks reach the disk together" {
+    provide Io = TaskIo.new()
+    let path = "/tmp/dream-journal-{Proc.id()}"
+    defer Fs.remove(path) else {}
+    Fs.write_text(path, "head\n")?
+    {
+        let journal = Journal.over(Fs.open(path, ReadWrite)?, 5)
+        let outcome = try append_many(journal, 500)
+        journal.close()?
+        outcome?
+    }
+    let text = Fs.read_text(path)?
+    var lines = text.lines().collect()
+    expect lines.len == 501 && lines.remove(0) == "head"
+    lines.sort()
+    var wanted: Vec<String> = []
+    for i in 0..500 { wanted.push(line(i).trim_end().to_string()) }
+    wanted.sort()
+    for i in 0..500 { expect lines[i].trim_end() == wanted[i] }
+}
+
+test "a hundred records need one write" {
+    provide Fs = MemFs {}
+    provide Io = TaskIo.with_fake_time()
+    let writes = Atomic.new(0usize)
+    {
+        provide Fs = Slow { delay: millis(1), writes }
+        let journal = Journal.over(Fs.open("log", ReadWrite)?, 0)
+        let outcome = try append_many(journal, 100)
+        journal.close()?
+        outcome?
+    }
+    expect writes.load() == 1
+}
+
+test "who writes for the others may be cancelled" {
+    for limit in 1..60i64 {
+        provide Fs = MemFs {}
+        provide Io = TaskIo.with_fake_time()
+        let writes = Atomic.new(0usize)
+        {
+            provide Fs = Slow { delay: millis(10), writes }
+            let journal = Journal.over(Fs.open("log", ReadWrite)?, 0)
+            let book: view Journal = journal
+            let outcome = try Io.scope(|mut tasks| {
+                for i in 0..5 {
+                    tasks.spawn(move {
+                        let limit = millis(limit * (i as i64 + 1) / 3 + 1)
+                        Io.within(limit, || { book.append(b"left behind\n")? })?
+                    })
+                }
+                for i in 0..5 {
+                    tasks.spawn(move {
+                        Io.sleep(millis(i as i64 * 7))?
+                        let end = book.append("kept {i}\n".bytes())?
+                        expect book.settled() >= end
+                    })
+                }
+            })
+            journal.close()?
+            outcome?
+        }
+        let text = Fs.read_text("log")?
+        expect text.lines().filter(|l| l == "left behind").count() == 5
+        for i in 0..5 { expect text.lines().filter(|l| l == "kept {i}").count() == 1 }
+        expect text.lines().count() == 10
+    }
+}
+
+test "after a write that failed nothing is confirmed any more" {
+    provide Fs = MemFs {}
+    provide Io = TaskIo.with_fake_time()
+    let writes = Atomic.new(0usize)
+    provide Fs = Slow { delay: millis(1), writes, fails_at: 2 }
+    let journal = Journal.over(Fs.open("log", ReadWrite)?, 0)
+    journal.append(b"first\n")?
+    let refused = Atomic.new(0u32)
+    Io.each((0..10).iter(), 10, |_| {
+        if try journal.append(b"more\n") is Err(NoSpace) { refused.add(1) }
+    })?
+    expect refused.load() == 10
+    expect try journal.append(b"last\n") is Err(NoSpace)
+    expect journal.settled() == 6
+    expect try journal.close() is Err(NoSpace)
+}
+
+test "a record may be larger than the room of a journal" {
+    provide Fs = MemFs {}
+    provide Io = TaskIo.with_fake_time()
+    let journal = Journal.over(Fs.open("log", ReadWrite)?, 0)
+    var ends: Vec<u64> = []
+    for size in [1usize, 65535, 65536, 65537, 1_000_000, 0, 7] {
+        let record = vec_of(size)
+        ends.push(journal.add(record))
+    }
+    expect journal.settled() == 0
+    journal.sync(ends[1])?
+    expect journal.settled() == ends[6]
+    let journal_end = journal.end()
+    journal.close()?
+    expect Fs.info("log")?.size == journal_end && journal_end == ends[6]
+}
+
+fn vec_of(size: usize) -> Vec<u8>
+    needs Alloc
+{
+    [7; size]
+}
+
+test "work ends when the power fails and nothing after it reaches the disk" {
+    sim.each_seed(300, |world| {
+        provide Io = world.tasks()
+        let disk = world.disk()
+        provide Fs = disk.files()
+        var confirmed = 0u64
+        let result: Option<()> = sim.until_power_fails(disk, millis(50), || {
+            let journal = Journal.over(Fs.open("log", Write)?, 0)
+            defer journal.close() else {}
+            Fs.sync_folder(".")?
+            loop {
+                journal.append(b"0123456789")?
+                confirmed += 10
+            }
+        })?
+        expect result is None && !disk.is_off() && disk.open_files() == 0
+        let size = if try Fs.info("log") is Ok(found) { found.size } else { 0 }
+        expect size >= confirmed
+    })
+}

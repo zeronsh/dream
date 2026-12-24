@@ -1,13 +1,13 @@
 use std.intrinsics.{black_box, mul_wide}
 use std.limbs.add_times_block
 
-@internal
+@raw
 @inline
 pub fn mask_of(bit: u64) -> u64 { black_box(0 -% bit) }
 
 const MOST: usize = 6
 
-@internal
+@raw
 pub trait Field<const N: usize> {
     fn unit(self) -> [u64; N]
     fn add(self, a: [u64; N], b: [u64; N]) -> [u64; N]
@@ -20,7 +20,7 @@ pub trait Field<const N: usize> {
     fn inverse_of(self, x: [u64; N]) -> [u64; N]
 }
 
-@internal
+@raw
 pub struct Modulus<const N: usize> {
     m: [u64; N]
     inverse: u64
@@ -28,7 +28,7 @@ pub struct Modulus<const N: usize> {
     square: [u64; N]
 }
 
-@internal
+@raw
 pub fn modulus<const N: usize>(m: [u64; N]) -> Modulus<N> {
     var inverse = 1u64
     for _ in 0..6 { inverse = inverse *% (2 -% m[0] *% inverse) }
@@ -101,7 +101,7 @@ fn times_four(a: Four, b: Four, m: Four, inverse: u64) -> Four {
     below_four(t, top, m)
 }
 
-@internal
+@raw
 @inline
 pub fn square_of_four(a: Four) -> (Four, Four) {
     let [a0, a1, a2, a3] = a
@@ -140,7 +140,7 @@ pub fn square_of_four(a: Four) -> (Four, Four) {
     ([s0, z1, z2, z3], [z4, z5, z6, w7 +% e5 as u64])
 }
 
-@internal
+@raw
 @inline
 pub fn sum_of_four(a: Four, b: Four) -> (Four, u64) {
     let (x, c0) = a[0].overflowing_add(b[0])
@@ -263,7 +263,7 @@ fn settled(x: [i64; MOST + 1], negate: i64, m: [i64; MOST + 1], size: usize) -> 
     made
 }
 
-@internal
+@raw
 pub fn inverse_in_steps<const N: usize>(x: [u64; N], modulus: [u64; N], inverse: u64) -> [u64; N] {
     assert N <= MOST
     let m = limbs_of(modulus)
@@ -411,21 +411,21 @@ impl<const N: usize> Field<N> for Modulus<N> {
     }
 }
 
-@internal
+@raw
 @inline
 pub fn is_same(a: u64, b: u64) -> u64 {
     let x = a ^ b
     ((x | 0 -% x) >> 63) ^ 1
 }
 
-@internal
+@raw
 pub fn is_nothing(x: [u64]) -> bool {
     var all = 0u64
     for w in x { all |= w }
     black_box(all) == 0
 }
 
-@internal
+@raw
 pub fn words_be<const N: usize>(bytes: [u8]) -> [u64; N]
     requires bytes.len == N * 8
 {
@@ -434,7 +434,7 @@ pub fn words_be<const N: usize>(bytes: [u8]) -> [u64; N]
     words
 }
 
-@internal
+@raw
 pub fn put_be<const N: usize>(words: [u64; N], mut into: [u8])
     requires into.len == N * 8
 {

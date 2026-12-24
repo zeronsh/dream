@@ -1,0 +1,381 @@
+@trusted
+
+use std.intrinsics.slice_ptr
+use regex.patternsteps.{BROKEN, EDGE, Program, holds}
+
+const UNKNOWN: u32 = 0x8000_0000
+const NOWHERE: u32 = 0x4000_0000
+const CHOICE: u32 = 0x2000_0000
+const PLACE: u32 = 0x1fff_ffff
+const END: u32 = u32.MAX
+const BACK: u32 = 0x8000_0000
+const MOST_ROWS: usize = 2048
+const MOST_ENTRIES: usize = 65536
+const MOST_LISTS: usize = 16384
+const MOST_WAITING: usize = 1024
+const MOST_ENDS: usize = 64
+const MOST_CLEARED: u32 = 8
+const UNSET: usize = usize.MAX
+
+struct Row {
+    state: u32
+    kind: u8
+    other: u32
+}
+
+struct Entry {
+    next: u32
+    note: u32
+}
+
+struct Branch {
+    target: u32
+    path: u32
+}
+
+struct Way {
+    target: u32
+    at: u32
+}
+
+pub struct Tracks {
+    table: Vec<Entry>
+    rows: Vec<Row>
+    index: Vec<u32>
+    lists: Vec<u32>
+    shift: u32
+    seen: Vec<u32>
+    round: u32
+    branches: Vec<Branch>
+    path: Vec<u32>
+    ends: Vec<Entry>
+    ways: Vec<Way>
+    held: Vec<usize>
+    cleared: u32
+    gave_up: bool = false
+    reached_end: bool = false
+}
+
+fn put<T: Copy>(mut into: Vec<T>, value: T) {
+    let n = into.len
+    if n >= into.cap { panic("the tracks of a pattern are full") }
+    into.spare().store(value)
+    into.set_len(n + 1)
+}
+
+impl Tracks {
+    pub fn new(program: Program, classes: usize) -> Tracks
+        needs Alloc
+    {
+        var shift = 1u32
+        while (1usize << shift) < 2 * classes { shift += 1 }
+        let entries = max(MOST_ENTRIES, 64usize << shift)
+        let rows = min(entries >> shift, MOST_ROWS)
+        Tracks {
+            table: Vec.with_capacity(rows << shift)
+            rows: Vec.with_capacity(rows)
+            index: [0; program.steps.len]
+            lists: Vec.with_capacity(MOST_LISTS)
+            shift
+            seen: [0; program.steps.len]
+            round: 0
+            branches: [Branch { target: 0, path: 0 }; program.forks.len + program.steps.len + 2]
+            path: [0; program.steps.len + 1]
+            ends: Vec.with_capacity(MOST_ENDS)
+            ways: [Way { target: 0, at: 0 }; MOST_WAITING]
+            held: [UNSET; program.slots]
+            cleared: 0
+        }
+    }
+
+    pub fn free(move self)
+        needs Alloc
+    {
+        self.table.free()
+        self.rows.free()
+        self.index.free()
+        self.lists.free()
+        self.seen.free()
+        self.branches.free()
+        self.path.free()
+        self.ends.free()
+        self.ways.free()
+        self.held.free()
+    }
+
+    fn clear(mut self) {
+        self.table.clear()
+        self.rows.clear()
+        self.lists.clear()
+        self.index.fill(0)
+        self.cleared += 1
+    }
+
+    fn row(mut self, state: u32, kind: u8) -> Option<u32> {
+        let first = self.index[state as usize]
+        var known = first
+        while known != 0 {
+            let row = self.rows[known as usize - 1]
+            if row.kind == kind { return Some((known - 1) << self.shift) }
+            known = row.other
+        }
+        let width = 1usize << self.shift
+        if self.rows.len >= self.rows.capacity() || self.table.len + width > self.table.capacity() {
+            return None
+        }
+        put(mut self.rows, Row { state, kind, other: first })
+        self.index[state as usize] = self.rows.len as u32
+        for _ in 0..width { put(mut self.table, Entry { next: 0, note: UNKNOWN }) }
+        Some((self.rows.len as u32 - 1) << self.shift)
+    }
+
+    fn listed(mut self, count: usize) -> Option<u32> {
+        if count == 0 { return Some(0) }
+        if self.lists.len + count + 1 > self.lists.capacity() { return None }
+        let first = self.lists.len as u32
+        put(mut self.lists, count as u32)
+        for i in 0..count { put(mut self.lists, self.path[i]) }
+        Some(first)
+    }
+
+    fn explore(
+        mut self,
+        program: Program,
+        from: u32,
+        class: usize,
+        sample: Option<(u8, u8)>,
+        accepts: bool
+    ) -> Option<Entry> {
+        let row = self.rows[(from >> self.shift) as usize]
+        let (byte, own) = sample.or((0u8, EDGE))
+        let (facing, behind) = if !program.wide_looks || byte < 128 {
+            (own, own)
+        } else if byte >= 192 {
+            (own, BROKEN)
+        } else {
+            (BROKEN, own)
+        }
+        let kind = if program.looks { behind } else { 0 }
+        if self.round == u32.MAX {
+            self.seen.fill(0)
+            self.round = 0
+        }
+        self.round += 1
+        self.ends.clear()
+        self.branches[0] = Branch { target: row.state, path: 0 }
+        var waiting = 1usize
+        while waiting > 0 {
+            waiting -= 1
+            let branch = self.branches[waiting]
+            let state = branch.target
+            var path = branch.path as usize
+            if self.seen[state as usize] == self.round { continue }
+            self.seen[state as usize] = self.round
+            var next: Option<u32> = None
+            match program.steps[state as usize] {
+                Accept => if accepts {
+                    let note = self.listed(path)?
+                    put(mut self.ends, Entry { next: 0, note })
+                    break
+                }
+                Never => {}
+                Range { .. } | Table { .. } => if !accepts {
+                    if program.step(state, byte) is Some(to) {
+                        let next = self.row(to, kind)?
+                        if !self.ends.iter().any(|end| end.next == next) {
+                            if self.ends.len == MOST_ENDS { return None }
+                            let note = self.listed(path)?
+                            put(mut self.ends, Entry { next, note })
+                        }
+                    }
+                }
+                Fork { first, count } => {
+                    for way in program.ways(first, count).rev() {
+                        self.branches[waiting] = Branch { target: way, path: path as u32 }
+                        waiting += 1
+                    }
+                }
+                Look { look, unicode, next: to } => {
+                    if holds(look, unicode, row.kind, facing) { next = Some(to) }
+                }
+                Mark { slot, next: to } => {
+                    self.path[path] = slot
+                    path += 1
+                    next = Some(to)
+                }
+            }
+            if next is Some(to) {
+                self.branches[waiting] = Branch { target: to, path: path as u32 }
+                waiting += 1
+            }
+        }
+        let entry = match self.ends.len {
+            0 => Entry { next: 0, note: NOWHERE }
+            1 => self.ends[0]
+            _ => {
+                if self.lists.len + 2 * self.ends.len + 1 > self.lists.capacity() { return None }
+                let first = self.lists.len as u32
+                for i in 0..self.ends.len {
+                    put(mut self.lists, self.ends[i].next)
+                    put(mut self.lists, self.ends[i].note)
+                }
+                put(mut self.lists, END)
+                Entry { next: 0, note: CHOICE | first }
+            }
+        }
+        self.table[from as usize + class] = entry
+        Some(entry)
+    }
+
+    @inline
+    fn mark(mut self, note: u32, at: usize, start: usize, mut waiting: usize) -> bool {
+        if note == 0 { return true }
+        let count = self.lists[note as usize] as usize
+        let kept = waiting > 0
+        if kept && waiting + count > self.ways.len { return false }
+        for i in 0..count {
+            let slot = self.lists[note as usize + 1 + i]
+            if kept {
+                let before = self.held[slot as usize]
+                self.ways[waiting] = Way {
+                    target: slot | BACK
+                    at: if before == UNSET { u32.MAX } else { (before - start) as u32 }
+                }
+                waiting += 1
+            }
+            self.held[slot as usize] = at
+        }
+        true
+    }
+
+    pub fn fill(
+        mut self,
+        program: Program,
+        classes: [u16],
+        samples: [(u8, u8)],
+        bytes: [u8],
+        start: usize,
+        end: usize
+    ) -> Option<bool> {
+        if self.cleared >= MOST_CLEARED || end - start >= u32.MAX as usize { return None }
+        self.gave_up = false
+        self.reached_end = false
+        match self.walk(program, classes, samples, bytes, start, end) {
+            Some(found) => if self.gave_up { None } else { Some(found) }
+            None => {
+                self.clear()
+                None
+            }
+        }
+    }
+
+    fn walk(
+        mut self,
+        program: Program,
+        classes: [u16],
+        samples: [(u8, u8)],
+        bytes: [u8],
+        start: usize,
+        end: usize
+    ) -> Option<bool> {
+        if self.lists.len == 0 { put(mut self.lists, 0) }
+        self.held.fill(UNSET)
+        let half = 1usize << (self.shift - 1)
+        let wide = program.wide_looks
+        let last = if end < bytes.len {
+            program.class_of(classes, bytes, end)
+        } else {
+            samples.len
+        }
+        var row = self.row(program.start, if program.looks {
+            program.kind_before(bytes, start)
+        } else {
+            0
+        })?
+        var at = start
+        var waiting = 0usize
+        var effort = 16 * (end - start) + 256
+        loop {
+            var entry = Entry { next: row, note: 0 }
+            if !wide {
+                let table = slice_ptr(self.table)
+                let class = slice_ptr(classes)
+                let text = slice_ptr(bytes)
+                while at < end {
+                    entry = table
+                        .add(row as usize + class.add(text.add(at).load() as usize).load() as usize)
+                        .load()
+                    if entry.note != 0 {
+                        if entry.note > PLACE || waiting > 0 { break }
+                        let note = entry.note as usize
+                        for slot in self.lists[note + 1..note + 1 + self.lists[note] as usize] {
+                            self.held[slot as usize] = at
+                        }
+                    }
+                    row = entry.next
+                    at += 1
+                }
+            } else if at < end {
+                entry = self.table[row as usize + program.class_of(classes, bytes, at)]
+            }
+            var ends = at == end
+            if ends {
+                self.reached_end = true
+                entry = self.table[row as usize + half + last]
+            }
+            if entry.note & UNKNOWN != 0 {
+                entry = if ends {
+                    let sample = if end < bytes.len { Some(samples[last]) } else { None }
+                    self.explore(program, row, half + last, sample, true)?
+                } else {
+                    let class = program.class_of(classes, bytes, at)
+                    self.explore(program, row, class, Some(samples[class]), false)?
+                }
+            }
+            if entry.note & NOWHERE != 0 {
+                loop {
+                    if waiting == 0 { return Some(false) }
+                    waiting -= 1
+                    let way = self.ways[waiting]
+                    if way.target & BACK == 0 {
+                        let back = at - (start + way.at as usize)
+                        if back >= effort { return self.give_up() }
+                        effort -= back + 1
+                        at = start + way.at as usize
+                        ends = false
+                        entry = Entry { next: 0, note: CHOICE | way.target }
+                        break
+                    }
+                    self.held[(way.target ^ BACK) as usize] = if way.at == u32.MAX {
+                        UNSET
+                    } else {
+                        start + way.at as usize
+                    }
+                }
+            }
+            if entry.note & CHOICE != 0 {
+                let place = (entry.note & PLACE) as usize
+                entry = Entry { next: self.lists[place], note: self.lists[place + 1] }
+                if self.lists[place + 2] != END {
+                    if waiting == self.ways.len { return self.give_up() }
+                    self.ways[waiting] = Way {
+                        target: place as u32 + 2
+                        at: (at - start) as u32
+                    }
+                    waiting += 1
+                }
+            }
+            if !self.mark(entry.note, at, start, mut waiting) { return self.give_up() }
+            if ends { return Some(true) }
+            row = entry.next
+            at += 1
+        }
+    }
+
+    fn give_up(mut self) -> Option<bool> {
+        self.gave_up = true
+        Some(false)
+    }
+
+    pub fn found(self) -> [usize] { self.held }
+}

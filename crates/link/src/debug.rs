@@ -1,6 +1,6 @@
 use crate::lines::Position;
 use dream_base::SourceMap;
-use dream_obj::{Arch, Code};
+use dream_obj::{Arch, Code, FRAME_FROM_S0, extra_stack_of};
 
 const LINE_BASE: i32 = -5;
 const LINE_RANGE: i32 = 14;
@@ -31,6 +31,9 @@ const DWARF_RETURN_ADDRESS: u8 = 16;
 const DWARF_X29: u8 = 29;
 const DWARF_X30: u8 = 30;
 const DWARF_SP: u8 = 31;
+const RISCV_RA: u8 = 1;
+const RISCV_SP: u8 = 2;
+const RISCV_S0: u8 = 8;
 const DWARF_REGISTER: [u8; 16] = [0, 2, 1, 3, 7, 6, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15];
 
 fn uleb(out: &mut Vec<u8>, mut v: u64) {
@@ -129,6 +132,7 @@ pub fn put_frame(arch: Arch, code: &Code, out: &mut Vec<u8>) {
     let entry = match arch {
         Arch::X64 => frame_entry(code),
         Arch::A64 => frame_entry_a64(code),
+        Arch::Rv64 => frame_entry_rv64(code),
         Arch::Wasm32 => vec![],
     };
     sized_entry(entry, out);
@@ -147,6 +151,7 @@ pub fn common_frame_entry(arch: Arch) -> Vec<u8> {
     match arch {
         Arch::X64 => body.extend([DWARF_RETURN_ADDRESS, CFA_DEF_CFA, DWARF_RSP, 8, CFA_OFFSET | DWARF_RETURN_ADDRESS, 1]),
         Arch::A64 => body.extend([DWARF_X30, CFA_DEF_CFA, DWARF_SP, 0]),
+        Arch::Rv64 => body.extend([RISCV_RA, CFA_DEF_CFA, RISCV_SP, 0]),
         Arch::Wasm32 => {}
     }
     let mut out = vec![];
@@ -288,6 +293,70 @@ fn frame_entry_a64(c: &Code) -> Vec<u8> {
     rules.body
 }
 
+const SAVED_ON_RISCV: [u8; 25] = [1, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 40, 41, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59];
+
+fn below_on_riscv(c: &Code) -> u32 {
+    c.frame_size - extra_stack_of(c.unwind)
+}
+
+fn built_on_riscv(c: &Code) -> Option<u32> {
+    const MV_S0_SP: u16 = 0x840a;
+    const SUB_SP_T6: u32 = 0x41f1_0133;
+    const BNE_SP_T5: u32 = 0x01e1_1063;
+    const PAGE: u32 = 4096;
+    let below = below_on_riscv(c);
+    let mut pages = 1u32;
+    let mut at = c.prologue as usize;
+    let mut depth = 0u32;
+    while let Some(half) = c.bytes.get(at..at + 2) {
+        let half = u16::from_le_bytes(half.try_into().unwrap());
+        let word = c.bytes.get(at..at + 4).map_or(0, |w| u32::from_le_bytes(w.try_into().unwrap()));
+        at += if half & 3 == 3 { 4 } else { 2 };
+        let bit = |from: u32, to: u32| (half as u32 >> from & 1) << to;
+        depth = depth.wrapping_sub(match half {
+            _ if half & 0xef83 == 0x6101 => (bit(12, 9) | bit(6, 4) | bit(5, 6) | bit(4, 8) | bit(3, 7) | bit(2, 5)).wrapping_sub(bit(12, 10)),
+            _ if half & 0xef83 == 0x0101 => (half as u32 >> 2 & 31).wrapping_sub(bit(12, 5)),
+            _ if word & 0xf_ffff == 0x1_0113 => (word as i32 >> 20) as u32,
+            _ if word == SUB_SP_T6 => PAGE.wrapping_neg(),
+            _ if word & 0x01ff_f07f == BNE_SP_T5 => (pages - 1).wrapping_mul(PAGE).wrapping_neg(),
+            _ => 0,
+        });
+        if word & 0xfff == 0xf37 {
+            pages = word >> 12;
+        } else if half & 0xff83 == 0x6f01 {
+            pages = half as u32 >> 2 & 31;
+        }
+        if c.unwind & FRAME_FROM_S0 != 0 && half == MV_S0_SP || c.unwind & FRAME_FROM_S0 == 0 && depth >= below {
+            return Some(at as u32);
+        }
+    }
+    None
+}
+
+fn frame_entry_rv64(c: &Code) -> Vec<u8> {
+    let mut rules = FrameRules { body: frame_entry_start(c), at: 0, saved: vec![], depth: 0 };
+    let Some(built) = Some(c).filter(|c| c.unwind != 0 || c.frame_size != 0).and_then(built_on_riscv) else { return rules.body };
+    let saved = SAVED_ON_RISCV.iter().enumerate().filter(|(k, _)| c.unwind >> k & 1 != 0);
+    let saved: Vec<(u8, u32)> = saved.zip(1..).map(|((_, r), place)| (*r, place * 8)).collect();
+    let end = c.bytes.len() as u32;
+    let mut from = built;
+    for &(start, until) in c.unframed.iter().filter(|r| r.1 > built).chain(&[(end, end)]) {
+        if from < start {
+            rules.advance(from);
+            rules.body.push(CFA_REMEMBER_STATE);
+            rules.body.extend(if c.unwind & FRAME_FROM_S0 != 0 { [CFA_DEF_CFA, RISCV_S0] } else { [CFA_DEF_CFA, RISCV_SP] });
+            uleb(&mut rules.body, if c.unwind & FRAME_FROM_S0 != 0 { 16 } else { below_on_riscv(c) as u64 });
+            saved.iter().for_each(|s| rules.save(*s));
+            if start < end {
+                rules.advance(start);
+                rules.body.push(CFA_RESTORE_STATE);
+            }
+        }
+        from = until;
+    }
+    rules.body
+}
+
 fn frame_entry(c: &Code) -> Vec<u8> {
     let bare_entry = c.unframed.first().is_some_and(|r| r.0 == 0);
     let frameless = bare_entry && c.prologue == 0;
@@ -372,6 +441,7 @@ pub fn compile_unit(sources: &SourceMap, text_address: u64, text_size: u64) -> (
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dream_obj::extra_stack;
 
     fn rules(code: &[&[u8]], frame_size: u32, prologue: u32, unframed: &[(u32, u32)]) -> Vec<u8> {
         let c = Code { bytes: code.concat(), frame_size, prologue, unframed: unframed.to_vec(), ..Default::default() };
@@ -401,6 +471,24 @@ mod tests {
         assert_eq!(rules(&[(0, 4)]), [&[0x4c][..], &framed].concat());
         assert_eq!(rules(&[(0, 4), (16, 24)]), [&[0x4c][..], &framed, &[0x44, CFA_RESTORE_STATE, 0x48], &framed].concat());
         assert_eq!(rules(&[(0, 4), (28, 32)]), [&[0x4c][..], &framed, &[0x50, CFA_RESTORE_STATE]].concat());
+    }
+
+    #[test]
+    fn frames_on_riscv_are_built_when_the_stack_pointer_has_moved_the_whole_way() {
+        let rules = |words: &[&[u8]], frame_size: u32, unwind: u32| {
+            let c = Code { bytes: [&words.concat()[..], &[0x01, 0, 0x01, 0]].concat(), frame_size, unwind, ..Default::default() };
+            frame_entry_rv64(&c)[20..].to_vec()
+        };
+        let whole = |at: u8, size: &[u8]| [&[at, CFA_REMEMBER_STATE, CFA_DEF_CFA, RISCV_SP][..], size, &[CFA_OFFSET | 1, 1, CFA_OFFSET | 8, 2]].concat();
+        let (addi16sp_48, lui_t6_1, sub_sp_t6) = ([0x79, 0x71], [0x85, 0x6f], 0x41f1_0133u32.to_le_bytes());
+        assert_eq!(rules(&[&addi16sp_48], 48, 0b11), whole(0x42, &[48]));
+        assert_eq!(rules(&[&addi16sp_48], 48 + 192, 0b11 | extra_stack(192).1), whole(0x42, &[48]));
+        assert_eq!(rules(&[&addi16sp_48], 48 + 32768, 0b11 | extra_stack(32000).1), whole(0x42, &[48]));
+        let two_pages = [&addi16sp_48[..], &lui_t6_1, &sub_sp_t6, &sub_sp_t6];
+        assert_eq!(rules(&two_pages, 48 + 8192, 0b11), whole(0x4c, &[0xb0, 0x40]));
+        let (lui_t5_5, bne_sp_t5) = ([0x15, 0x6f], 0xffe1_1be3u32.to_le_bytes());
+        let five_pages = [&addi16sp_48[..], &lui_t6_1, &lui_t5_5, &sub_sp_t6, &bne_sp_t5];
+        assert_eq!(rules(&five_pages, 48 + 5 * 4096, 0b11), whole(0x4e, &[0xb0, 0xa0, 0x01]));
     }
 
     #[test]

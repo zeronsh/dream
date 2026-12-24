@@ -53,7 +53,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     }
 
     pub fn has_room(&mut self, sig: &Sig) -> bool {
-        if sig.conv != Conv::Chain || Conv::chains(&sig.params) {
+        let has_vectors = self.cx.opts.target.arch != dream_obj::Arch::Rv64;
+        let fits = || if has_vectors { Conv::chains(&sig.params) } else { Conv::chains(&sig.without_vectors().params) };
+        if sig.conv != Conv::Chain || fits() {
             return true;
         }
         if !self.b.dead() {

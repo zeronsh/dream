@@ -16,10 +16,10 @@ b0:
   v13 = cmp.ne v1, v3
   br v13, b1, b14(v2)
 b1:
-  v14 = and v1, v7
-  v15 = cmp.ugt v1, v4
-  br v15, b2, b6(v3, v2)
+  v14 = cmp.ugt v1, v4
+  br v14, b2, b6(v3, v2)
 b2:
+  v15 = and v1, v7
   jump b3(v5, v5, v5, v5, v3)
 b3(v16: i8x32, v17: i8x32, v18: i8x32, v19: i8x32, v20: i32):
   v21 = zext.i64 v20
@@ -33,24 +33,24 @@ b3(v16: i8x32, v17: i8x32, v18: i8x32, v19: i8x32, v20: i32):
   v29 = or v18, v25
   v30 = or v19, v26
   v31 = add v20, v8
-  v32 = cmp.ne v14, v31
+  v32 = cmp.ne v15, v31
   br v32, b3(v27, v28, v29, v30, v31), b4
 b4:
   v33 = or v27, v28
   v34 = or v29, v30
   v35 = or v33, v34
   v36 = reduce.or v35
-  v37 = cmp.eq v1, v14
+  v37 = cmp.eq v1, v15
   br v37, b5, b6(v31, v36)
 b5:
   jump b14(v36)
 b6(v38: i32, v39: i8):
   v40 = sub v1, v38
-  v41 = and v40, v9
-  v42 = cmp.ugt v40, v10
-  br v42, b7, b11(v38, v39)
+  v41 = cmp.ugt v40, v10
+  br v41, b7, b11(v38, v39)
 b7:
-  v43 = add v38, v41
+  v42 = and v40, v9
+  v43 = add v38, v42
   jump b8(v6, v38)
 b8(v44: i8x16, v45: i32):
   v46 = zext.i64 v45
@@ -63,7 +63,7 @@ b8(v44: i8x16, v45: i32):
 b9:
   v52 = reduce.or v49
   v53 = or v39, v52
-  v54 = cmp.eq v41, v40
+  v54 = cmp.eq v42, v40
   br v54, b10, b11(v50, v53)
 b10:
   jump b14(v53)

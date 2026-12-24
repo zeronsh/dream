@@ -225,7 +225,7 @@ fn round(f: &mut Function, k: &mut Known, m: &Module, cpu: &Cpu, out: &mut Vecto
             out.remainders.push(d.scalar_header);
         }
         out.vector_headers.push(d.vector_header);
-        built.push(Built { header: d.scalar_header, narrower: cost::epilogue(f, p).map(|vf| Narrower { vf, most_left: if p.clamp.is_some() || !p.flagged.is_empty() { u64::MAX } else { p.trip.known.map_or(p.vf as u64 - 1 + p.leave_one as u64, |k| p.left_of(k)) }, wide: p.covers_whole_trips().then_some(d.vector_header) }) });
+        built.push(Built { header: d.scalar_header, narrower: cost::epilogue(cpu, f, p).map(|vf| Narrower { vf, most_left: if p.clamp.is_some() || !p.flagged.is_empty() { u64::MAX } else { p.trip.known.map_or(p.vf as u64 - 1 + p.leave_one as u64, |k| p.left_of(k)) }, wide: p.covers_whole_trips().then_some(d.vector_header) }) });
     }
     built
 }

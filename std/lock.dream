@@ -1,8 +1,9 @@
 @trusted
 
 use std.intrinsics.{
-    addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
-    atomic_store, atomic_sub, atomic_xchg, int_to_ptr, pause, size_of, thread_ptr, unlikely
+    addr_of, addr_of_mut, align_of, atomic_add, atomic_cas, atomic_change, atomic_load, atomic_peek,
+    atomic_put, atomic_replace, atomic_store, atomic_xchg, int_to_ptr, pause, size_of, thread_ptr,
+    unlikely
 }
 use std.memory.{Passes, aligned, inside, lasting, lent, ready, within}
 use std.rt.patience
@@ -13,12 +14,16 @@ use std.orders
 use std.thread.{first_block, runs_beside_others, threads}
 use std.time.Duration
 
+const ACQUIRE: usize = 1
+const RELEASE: usize = 2
+const SUBTRACT: usize = 1
 const CHANGED_BY_ONE: u32 = 0x3fff_ffff
 const HOLDERS: u32 = 0x3fff_ffff
 const READERS_WAIT: u32 = 0x4000_0000
 const CHANGERS_WAIT: u32 = 0x8000_0000
 const MOST_READERS: u32 = 0x3fff_fffe
-const SPINS: u32 = 100
+const SPINS: u32 = 5
+const LOOKS: u32 = 20
 const SUSPICIOUS_AFTER: u64 = 100_000_000
 const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 const EVERYONE: usize = 0x7fff_ffff
@@ -33,7 +38,6 @@ struct Gate {
     changes: u32 = 0
     watchers: u32 = 0
     to_ask: u32 = 0
-    holder: usize = 0
 }
 
 struct Held {
@@ -75,18 +79,27 @@ fn state_of(g: ptr<Gate>) -> ptr<u32>
     int_to_ptr<u32>(addr_of(g.place().state).address())
 }
 
+fn innermost_of(thread: usize) -> ptr<Innermost>
+    ensures lasting(result, 1)
+{
+    int_to_ptr<Innermost>(thread +% HELD_WORD *% size_of<usize>())
+}
+
+@inline
 fn innermost() -> ptr<Innermost>
     ensures lasting(result, 1)
 {
-    thread_ptr().add(HELD_WORD).cast<Innermost>()
+    innermost_of(me())
 }
 
 @inline
 fn me() -> usize { thread_ptr().address() }
 
 @internal
-pub fn holds(gate: usize) -> bool {
-    var at = innermost().load().at
+pub fn holds(gate: usize) -> bool { is_held_by(me(), gate) }
+
+fn is_held_by(thread: usize, gate: usize) -> bool {
+    var at = innermost_of(thread).load().at
     while at != 0 {
         let held = int_to_ptr<Held>(at)
         if held.peek().gate == gate { return true }
@@ -108,23 +121,14 @@ fn refuse_ring() -> never {
     panic("threads wait for each other's locks in a ring: none of them can go on")
 }
 
-fn holder_of(gate: usize) -> usize
-    requires aligned<Gate>(gate) && lasting(int_to_ptr<Gate>(gate), 1)
-{
-    atomic_load(addr_of(gate_at(gate).place().holder))
-}
-
 fn is_in_ring(first: usize, gate: usize) -> bool
     requires first == 0 || aligned<Stuck>(first) && lasting(int_to_ptr<Stuck>(first), 1)
-    requires aligned<Gate>(gate) && lasting(int_to_ptr<Gate>(gate), 1)
 {
     var at = gate
     for _ in 0..1000 {
-        let holder = holder_of(at)
-        if holder == 0 { return false }
-        if holder == me() { return true }
+        if holds(at) { return true }
         var s = first
-        while s != 0 && int_to_ptr<Stuck>(s).peek().thread != holder {
+        while s != 0 && !is_held_by(int_to_ptr<Stuck>(s).peek().thread, at) {
             s = int_to_ptr<Stuck>(s).peek().next
         }
         if s == 0 { return false }
@@ -138,7 +142,9 @@ struct Patience {
     suspected: bool = false
 }
 
-fn waiters() -> (ptr<usize>, ptr<u32>) {
+fn waiters() -> (ptr<usize>, ptr<u32>)
+    ensures lasting(result.0, 1) && lasting(result.1, 1)
+{
     let first = first_block()
     (first.add(WAITERS_WORD), first.add(WAITERS_TURN_WORD).cast<u32>())
 }
@@ -192,17 +198,15 @@ fn admits_reader(state: u32) -> bool {
     state & HOLDERS < MOST_READERS && state & (READERS_WAIT | CHANGERS_WAIT) == 0
 }
 
-fn spin_until(state: ptr<u32>, wanted: fn(u32) -> bool) -> u32
-    requires lasting(state, 1)
-{
-    let limit = patience(SPINS)
-    var spins = 0u32
-    loop {
-        let now = atomic_load(state)
-        if wanted(now) || spins == limit { return now }
-        pause()
-        spins += 1
+@inline
+fn may_look_again(looks: u32) -> bool {
+    if looks >= patience(LOOKS) { return false }
+    if looks < SPINS {
+        for _ in 0..2u32 << looks { pause() }
+    } else {
+        sys.give_way()
     }
+    true
 }
 
 @cold
@@ -213,31 +217,28 @@ fn wait_to_change(g: ptr<Gate>)
     if holds(g.address()) { refuse_second_time() }
     let state = state_of(g)
     let called = addr_of(g.place().called)
-    let may_go = |now: u32| is_free(now) || now & CHANGERS_WAIT != 0
     var patience = Patience { stuck: Stuck { thread: 0, gate: g.address(), next: 0 } }
     let p = addr_of_mut(mut patience)
-    var others = 0u32
-    var now = spin_until(state, may_go)
+    var (others, looks) = (0u32, 0u32)
     loop {
+        let now = atomic_load(state)
         if is_free(now) {
-            let (seen, done) = atomic_cas(state, now, now | CHANGED_BY_ONE | others)
-            if done { break }
-            now = seen
+            if atomic_cas(state, now, now | CHANGED_BY_ONE | others).1 { break }
             continue
         }
         if now & CHANGERS_WAIT == 0 {
-            let (seen, done) = atomic_cas(state, now, now | CHANGERS_WAIT)
-            if !done {
-                now = seen
+            if may_look_again(looks) {
+                looks += 1
                 continue
             }
+            if !atomic_cas(state, now, now | CHANGERS_WAIT).1 { continue }
         }
         others = CHANGERS_WAIT
         let call = atomic_load(called)
-        now = atomic_load(state)
-        if is_free(now) || now & CHANGERS_WAIT == 0 { continue }
+        let last = atomic_load(state)
+        if is_free(last) || last & CHANGERS_WAIT == 0 { continue }
         wait_patiently(p, called, call)
-        now = spin_until(state, may_go)
+        looks = 0
     }
     calm_down(p)
 }
@@ -249,29 +250,23 @@ fn wait_to_read(g: ptr<Gate>)
 {
     if holds(g.address()) { refuse_second_time() }
     let state = state_of(g)
-    let may_go = |now: u32| {
-        now & HOLDERS != CHANGED_BY_ONE || now & (READERS_WAIT | CHANGERS_WAIT) != 0
-    }
     var patience = Patience { stuck: Stuck { thread: 0, gate: g.address(), next: 0 } }
     let p = addr_of_mut(mut patience)
-    var now = spin_until(state, may_go)
+    var looks = 0u32
     loop {
+        let now = atomic_load(state)
         if admits_reader(now) {
-            let (seen, done) = atomic_cas(state, now, now + 1)
-            if done { break }
-            now = seen
+            if atomic_cas(state, now, now + 1).1 { break }
             continue
         }
         if now & HOLDERS == MOST_READERS { panic("too many readers of one lock") }
-        if now & READERS_WAIT == 0 {
-            let (seen, done) = atomic_cas(state, now, now | READERS_WAIT)
-            if !done {
-                now = seen
-                continue
-            }
+        if now & (READERS_WAIT | CHANGERS_WAIT) == 0 && may_look_again(looks) {
+            looks += 1
+            continue
         }
+        if now & READERS_WAIT == 0 && !atomic_cas(state, now, now | READERS_WAIT).1 { continue }
         wait_patiently(p, state, now | READERS_WAIT)
-        now = spin_until(state, may_go)
+        looks = 0
     }
     calm_down(p)
 }
@@ -308,17 +303,25 @@ fn call_next(g: ptr<Gate>, seen: u32)
 }
 
 @inline
+fn released(state: ptr<u32>, what: u32) -> u32
+    requires lasting(state, 1)
+{
+    atomic_change<u32, SUBTRACT, RELEASE>(state, what) - what
+}
+
+@inline
 fn enter_to_change(g: ptr<Gate>)
     requires lasting(g, 1)
 {
     let state = state_of(g)
     if runs_beside_others() {
-        if unlikely(!atomic_cas(state, 0u32, CHANGED_BY_ONE).1) { wait_to_change(g) }
+        if unlikely(!atomic_replace<u32, ACQUIRE>(state, 0u32, CHANGED_BY_ONE).1) {
+            wait_to_change(g)
+        }
     } else {
         if unlikely(state.load() != 0) { refuse_second_time() }
         state.store(CHANGED_BY_ONE)
     }
-    atomic_put(addr_of(g.place().holder), me())
 }
 
 @inline
@@ -326,9 +329,8 @@ fn open_after_change(g: ptr<Gate>)
     requires lasting(g, 1)
 {
     let state = state_of(g)
-    atomic_put(addr_of(g.place().holder), 0usize)
     if runs_beside_others() {
-        let left = atomic_sub(state, CHANGED_BY_ONE) - CHANGED_BY_ONE
+        let left = released(state, CHANGED_BY_ONE)
         if unlikely(left != 0) { call_next(g, left) }
     } else {
         state.store(0)
@@ -363,7 +365,9 @@ fn enter_to_read(g: ptr<Gate>)
     let state = state_of(g)
     if runs_beside_others() {
         let now = atomic_peek(state)
-        if unlikely(!admits_reader(now) || !atomic_cas(state, now, now + 1).1) { wait_to_read(g) }
+        if unlikely(!admits_reader(now) || !atomic_replace<u32, ACQUIRE>(state, now, now + 1).1) {
+            wait_to_read(g)
+        }
     } else {
         if unlikely(state.load() == CHANGED_BY_ONE) { refuse_second_time() }
         state.store(state.load() + 1)
@@ -376,7 +380,7 @@ fn leave_after_read(g: ptr<Gate>)
 {
     let state = state_of(g)
     if runs_beside_others() {
-        let left = atomic_sub(state, 1u32) - 1
+        let left = released(state, 1)
         if unlikely(is_free(left) && left & CHANGERS_WAIT != 0) { call_next(g, left) }
     } else {
         state.store(state.load() - 1)
@@ -443,7 +447,8 @@ impl<T: Owned> Lock<T> {
     pub fn new(move value: T) -> Lock<T>
         needs Alloc
     {
-        let room = Alloc.alloc(size_of<Room<T>>(), align_of<Room<T>>()).cast<Room<T>>()
+        let align = if size_of<Room<T>>() <= 32 { 32usize } else { 64usize }
+        let room = Alloc.alloc(size_of<Room<T>>(), max(align, align_of<Room<T>>())).cast<Room<T>>()
         room.store(Room { gate: Gate {}, value: move value })
         Lock { room }
     }
@@ -472,7 +477,6 @@ impl<T: Owned> Lock<T> {
     {
         let g = addr_of(self.room.place().gate)
         if !atomic_cas(state_of(g), 0u32, CHANGED_BY_ONE).1 { return None }
-        atomic_put(addr_of(g.place().holder), me())
         let result = try during(g.address(), || body(mut self.room.place().value)?)
         leave_after_change(g)
         Some(result?)

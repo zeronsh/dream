@@ -17,6 +17,7 @@ const ENTRY_STACK_WORD: i32 = 10;
 const WAIT_FOR_HOST: &str = "stack.leave@wasm";
 const CPU_FEATURES_WORD: i32 = 16;
 const EVERY_APPLE_PROCESSOR: i64 = 1 << 3 | 1 << 4 | 1 << 6 | 1 << 7;
+const EVERY_MAC: i64 = EVERY_APPLE_PROCESSOR | 1 << 21;
 
 pub fn signed(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Int(i) if i.signed())
@@ -39,8 +40,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn has_no_instruction(&self, op: Intrinsic, ty: Type) -> bool {
         let arm = self.cx.opts.target.arch == Arch::A64;
         match op {
-            _ if self.cx.opts.target.arch == Arch::Wasm32 => true,
-            I::ShaHash | I::ShaHashSecond | I::ShaSchedule => !arm,
+            _ if matches!(self.cx.opts.target.arch, Arch::Wasm32 | Arch::Rv64) => true,
+            I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::Sha512Hash | I::Sha512HashSecond | I::Sha512MessageFirst | I::Sha512Schedule => !arm,
             I::ShaRounds | I::ShaMessageSecond => arm,
             I::MultiplyLow52 | I::MultiplyHigh52 => arm,
             I::CarrylessLow | I::CarrylessHigh | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound => arm && ty.bytes() > 16,
@@ -65,7 +66,31 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                     at = self.field(at.0, at.1, *i);
                 }
                 let x = self.read(at.0, at.1)[0];
-                return one(self.place_in_order(x, order.signed, order.down));
+                return one(self.place_in_order(x, &order));
+            }
+            I::OrderText => {
+                let of = self.type_of(args[1]);
+                let p = self.eval(args[0], None);
+                if self.b.dead() {
+                    return self.dead_place(l);
+                }
+                let Some(path) = crate::laws::order_of_texts(self.cx, of) else {
+                    self.b.trap(TrapCode::Unreachable);
+                    return self.dead_place(l);
+                };
+                let mut at = (p, self.lay(targs[0]));
+                for i in &path {
+                    at = self.field(at.0, at.1, *i);
+                }
+                if at.1.ty == Ty::STR {
+                    return Place::Val(self.read(at.0, at.1));
+                }
+                let (bytes, lay) = self.field(at.0, at.1, 0);
+                let both = [0, 1].map(|i| {
+                    let part = self.field(bytes, lay, i);
+                    self.read(part.0, part.1)[0]
+                });
+                return Place::Val(Vals::of(&both));
             }
             I::PtrLoad => {
                 let p = self.scalar(args[0]);
@@ -152,7 +177,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 return Self::unit();
             }
-            I::AddrOf => {
+            I::AddrOf | I::AddrOfMut => {
                 let (p, al) = self.operand(args[0]);
                 let p = self.settle(p, al);
                 if self.b.dead() {
@@ -189,6 +214,13 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 return Self::unit();
             }
             I::FnAddr | I::StackNeed => return self.code_address(op, args[0], l),
+            I::MainAddr => {
+                let Some(main) = self.cx.p.main else {
+                    self.cx.error("E0904", dream_base::Span::NONE, "the app has no `main` function".to_string());
+                    return self.dead_place(l);
+                };
+                return self.address_of(I::FnAddr, InstKey { def: main, part: Part::Entry, args: &[] });
+            }
             I::WaitsElsewhere => {
                 let is = crate::crossing::waits_elsewhere(self.cx, self.type_of(args[0]));
                 return one(self.b.iconst(Type::B1, is as i64));
@@ -551,8 +583,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = crate::laws::associative(self.cx, tys[0]);
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OrdersNumbers | I::OrdersByNumber => {
-                let is = crate::laws::order_of_numbers(self.cx, tys[0]).is_some_and(|o| o.path.is_empty() || op == I::OrdersByNumber);
+            I::OrdersNumbers | I::OrdersByNumber | I::OrdersFloats => {
+                let is = crate::laws::order_of_numbers(self.cx, tys[0]).is_some_and(|o| o.answers(op));
+                self.b.iconst(Type::B1, is as i64)
+            }
+            I::OrdersByText => {
+                let is = crate::laws::order_of_texts(self.cx, tys[0]).is_some();
                 self.b.iconst(Type::B1, is as i64)
             }
             I::ByCores => {
@@ -563,12 +599,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let is = self.cx.target_of(self.frames[self.fr].def).form != Form::Static;
                 self.b.iconst(Type::B1, is as i64)
             }
-            I::OnMacos | I::OnIos | I::OnArm | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores | I::OnBare | I::OnCard => {
+            I::OnMacos | I::OnIos | I::OnAndroid | I::OnFreebsd | I::OnBsd | I::OnArm | I::OnRiscv | I::OnX64 | I::OnWindows | I::OnWasm | I::OnWeb | I::OnCores | I::OnBare | I::OnCard => {
                 let target = self.cx.target_of(self.frames[self.fr].def);
                 let is = match op {
                     I::OnMacos => target.os.is_apple(),
                     I::OnIos => target.os.is_ios(),
+                    I::OnAndroid => target.os == Os::Android,
+                    I::OnFreebsd => target.os == Os::FreeBsd,
+                    I::OnBsd => target.os.is_bsd(),
                     I::OnWindows => target.os == Os::Windows,
+                    I::OnRiscv => target.arch == Arch::Rv64,
                     I::OnWasm => target.arch == Arch::Wasm32,
                     I::OnWeb => target.os == Os::Web,
                     I::OnCores => target.moves_tasks,
@@ -579,17 +619,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 };
                 self.b.iconst(Type::B1, is as i64)
             }
+            I::ForSize => {
+                let g = self.cx.global(dream_ir::Global { name: dream_ir::FOR_SIZE.into(), data: vec![0], writable: true, ..Default::default() });
+                let at = self.b.ins(Inst::GlobalAddr(g, 0));
+                let is = self.b.ins(Inst::Load(Type::I8, at, 0, Mem::natural(Type::I8)));
+                let no = self.b.iconst(Type::I8, 0);
+                self.b.ins(Inst::Cmp(Cc::Ne, is, no))
+            }
             I::ThreadPtr => self.b.ins(Inst::ThreadPtr),
             I::WatchTable => self.watch_table(),
             I::CoverTable => self.cover_table(),
             I::OrderTable => self.order_table(),
-            I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 && self.cx.opts.target.os.is_apple() => self.b.iconst(ty, EVERY_APPLE_PROCESSOR),
+            I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 && self.cx.opts.target.os.is_apple() => {
+                let known = if self.cx.opts.target.os == Os::MacOs { EVERY_MAC } else { EVERY_APPLE_PROCESSOR };
+                self.b.iconst(ty, known)
+            }
             I::CpuFeatures if self.cx.opts.target.arch == Arch::Wasm32 => self.b.iconst(ty, 0),
             I::CpuFeatures => {
                 let t = self.b.ins(Inst::ThreadPtr);
                 self.b.load(ty, t, self.b.word_at(CPU_FEATURES_WORD), Mem::natural(ty).with(Mem::DEREF))
             }
-            I::ShaMessageFirst | I::ShaMessageSecond | I::ShaRounds | I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::CarrylessLow | I::CarrylessHigh | I::MultiplyLow52 | I::MultiplyHigh52 | I::Crc32cWord | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound if self.has_no_instruction(op, ty) => {
+            I::ShaMessageFirst | I::ShaMessageSecond | I::ShaRounds | I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::Sha512Hash | I::Sha512HashSecond | I::Sha512MessageFirst | I::Sha512Schedule | I::CarrylessLow | I::CarrylessHigh | I::MultiplyLow52 | I::MultiplyHigh52 | I::Crc32cWord | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound if self.has_no_instruction(op, ty) => {
                 self.b.trap(TrapCode::Unreachable);
                 return self.dead_place(l);
             }
@@ -608,6 +658,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ShaHash => self.b.ins(Inst::Sha(ShaOp::Hash, v[0], v[1], v[2])),
             I::ShaHashSecond => self.b.ins(Inst::Sha(ShaOp::HashSecond, v[0], v[1], v[2])),
             I::ShaSchedule => self.b.ins(Inst::Sha(ShaOp::Schedule, v[0], v[1], v[2])),
+            I::Sha512Hash => self.b.ins(Inst::Sha(ShaOp::Hash512, v[0], v[1], v[2])),
+            I::Sha512HashSecond => self.b.ins(Inst::Sha(ShaOp::HashSecond512, v[0], v[1], v[2])),
+            I::Sha512Schedule => self.b.ins(Inst::Sha(ShaOp::Schedule512, v[0], v[1], v[2])),
+            I::Sha512MessageFirst => self.b.ins(Inst::Digest(DigestOp::Sha512Msg1, v[0], v[1])),
             I::CarrylessLow => self.b.ins(Inst::Digest(DigestOp::ClmulLow, v[0], v[1])),
             I::CarrylessHigh => self.b.ins(Inst::Digest(DigestOp::ClmulHigh, v[0], v[1])),
             I::MultiplyLow52 => self.b.ins(Inst::Digest(DigestOp::MulLow52, v[0], v[1])),
@@ -696,20 +750,28 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 self.unsupported("a compile-time operation in running code");
                 return self.dead_place(l);
             }
-            I::Zeroed | I::Blank | I::OrderNumber | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::SpentBuffer | I::Dispose | I::FnAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
+            I::Zeroed | I::Blank | I::OrderNumber | I::OrderText | I::RefPlace | I::RefLoad | I::PtrLoad | I::PtrPeek | I::PtrStore | I::AddrOf | I::AddrOfMut | I::SpentBuffer | I::Dispose | I::FnAddr | I::MainAddr | I::StackNeed | I::CrossesCores | I::WaitsElsewhere | I::Machine | I::MachinePure | I::Privileged | I::InterruptAddr | I::CCall | I::WindowsCall | I::WindowsCallAt | I::HostCall | I::CardCall | I::CardMade | I::MemoryGrow | I::MemorySize | I::Foreign | I::ForeignWaits | I::ForeignVariadic | I::ForeignPointer | I::ForeignPlace | I::OwnPlace | I::OwnPlaceOfThread | I::OwnPlacesOfThreads | I::ForeignEntry | I::ForeignClosure => unreachable!(),
         };
         one(r)
     }
 
-    fn place_in_order(&mut self, x: Value, signed: bool, down: bool) -> Value {
+    fn place_in_order(&mut self, x: Value, order: &crate::laws::NumberOrder) -> Value {
         let ty = self.b.f.ty(x);
         let (bits, whole) = match ty {
             Type::F32 => (Type::I32, true),
             Type::F64 => (Type::I64, true),
             _ => (ty, false),
         };
-        let mut x = if whole { self.b.cast(CastOp::Bitcast, bits, x) } else { x };
-        if signed {
+        let given = x;
+        let mut x = x;
+        if order.equals_differ {
+            let zero = self.b.fconst(ty, 0);
+            x = self.b.bin(dream_ir::BinOp::FAdd, x, zero);
+        }
+        if whole {
+            x = self.b.cast(CastOp::Bitcast, bits, x);
+        }
+        if order.signed {
             let last = bits.scalar_bits() as i64 - 1;
             if whole {
                 let by = self.b.iconst(bits, last);
@@ -721,7 +783,12 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             let sign = self.b.iconst(bits, i64::MIN >> (63 - last));
             x = self.b.bin(dream_ir::BinOp::Xor, x, sign);
         }
-        if down {
+        if order.equals_differ {
+            let last = self.b.iconst(bits, -1);
+            let number = self.b.ins(Inst::Fcmp(Fcc::Eq, given, given));
+            x = self.b.ins(Inst::Select(number, x, last));
+        }
+        if order.down {
             let all = self.b.iconst(bits, -1);
             x = self.b.bin(dream_ir::BinOp::Xor, x, all);
         }
@@ -869,6 +936,27 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         order::list(&args[1..], &mut |_, _, a| given.push(self.value(a)[0]));
         if self.b.dead() {
             return self.dead_place(l);
+        }
+        if self.cx.opts.target.os == Os::FreeBsd {
+            let is_static = self.cx.opts.target.form == Form::Static;
+            if let Some(number) = crate::freebsd::number_of(name.as_str()).filter(|_| is_static || name.as_str() != "fork") {
+                let mut words = vec![self.b.i64(number)];
+                words.extend(given);
+                if name.as_str() == "sendfile" {
+                    words.push(self.b.i64(0));
+                }
+                let list = self.b.f.vals.extend(words);
+                return Place::Val(Vals::of(&[self.b.ins(Inst::Syscall(list))]));
+            }
+            if is_static {
+                self.unsupported("a function of C that is no system call of FreeBSD");
+                return self.dead_place(l);
+            }
+            if name.as_str().starts_with("pthread_") {
+                let name = Symbol::intern(&format!("{name}@pthread"));
+                let (f, _) = self.cx.inst(InstKey { def: DefId::NONE, part: Part::Extern(name, given.len() as u8), args: &[] });
+                return Place::Val(Vals::of(&self.b.call(dream_ir::Callee::Func(f), &given, &[Type::I64])));
+            }
         }
         if let Some((_, fixed)) = VARIADIC.iter().find(|v| v.0 == name.as_str()) {
             let none = self.b.i64(0);

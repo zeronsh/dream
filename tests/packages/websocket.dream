@@ -1,0 +1,319 @@
+use std.address.Address
+use std.fakenet.{FakeNet, Weather}
+use http.{HttpError, Reply, Request, Settings, serve}
+use std.net.{Net, Socket}
+use std.os.IoError
+use std.task.{Cancelled, Task, TaskIo}
+use std.time.{millis, seconds}
+use http.websocket.{Inbox, Message, Outbox, SocketSettings, connect}
+
+struct Silent {}
+
+impl Err for Silent {
+    fn print(self, text: str) {}
+}
+
+fn echo(mut inbox: Inbox, mut outbox: Outbox)
+    needs Net, Io, Rand
+    fails IoError, HttpError
+{
+    while inbox.receive()? is Some(message) {
+        match message {
+            Text("bye") => { outbox.close(4001, "you said bye")?; return }
+            Text(text) => outbox.text(text)?
+            Binary(bytes) => outbox.binary(bytes)?
+        }
+    }
+}
+
+fn echo_together(mut inbox: Inbox, mut outbox: Outbox)
+    needs Net, Io, Rand
+    fails IoError, HttpError
+{
+    while inbox.send_and_receive(mut outbox)? is Some(message) {
+        match message {
+            Text("bye") => { outbox.close(4001, "you said bye")?; return }
+            Text(text) => outbox.add_text(text)?
+            Binary(bytes) => outbox.add_binary(bytes)?
+        }
+    }
+}
+
+fn answer(request: Request, mut reply: Reply)
+    needs Net, Io, Clock, Rand
+    fails IoError, HttpError
+{
+    provide Alloc = Arena {}
+    if !["/echo", "/gathers"].contains(request.path) { fail Refuse(404) }
+    let settings = SocketSettings { message: 100000, quiet: seconds(5), protocol: "chat" }
+    reply.websocket(request, settings, |mut inbox, mut outbox| {
+        if request.path == "/gathers" {
+            echo_together(mut inbox, mut outbox)?
+        } else {
+            echo(mut inbox, mut outbox)?
+        }
+    })?
+}
+
+fn with_server(body: once fn(Address) fails IoError, HttpError, Cancelled)
+    needs Net, Io, Alloc, Clock, Rand
+    fails IoError, HttpError, Cancelled
+{
+    provide Err = Silent {}
+    let listener = Net.listen(Address.local(0))?
+    defer Net.unlisten(move listener)
+    let at = Net.listens_at(listener)?
+    let server: Task<(), _> =
+        Io.spawn(|| serve(listener, Settings {}, |request, mut reply| answer(request, mut reply)?)?)
+    let outcome = try body(at)
+    Io.cancel(server)
+    try Io.wait(move server)
+    outcome?
+}
+
+fn exercise_echo()
+    needs Net, Io, Alloc, Clock, Rand
+    fails IoError, HttpError, Cancelled
+{
+    with_server(|at| {
+        connect("ws://{at}/echo", SocketSettings { message: 100000 }, |mut inbox, mut outbox| {
+            for size in [0usize, 1, 7, 125, 126, 127, 65535, 65536, 100000] {
+                let sent: Vec<u8> = (0..size).map(|i| (i * 7 & 0xff) as u8).collect()
+                outbox.binary(sent)?
+                let got = inbox.receive()?
+                expect got is Some(Binary(bytes)) && bytes == sent.as_slice()
+            }
+            for text in ["", "Grüße", "a"] {
+                outbox.text(text)?
+                let got = inbox.receive()?
+                expect got is Some(Text(back)) && back == text
+            }
+            for i in 0..50 { outbox.text("{i}")? }
+            for i in 0..50 {
+                let got = inbox.receive()?
+                expect got is Some(Text(back)) && back == "{i}"
+            }
+            outbox.text("bye")?
+            expect inbox.receive()? is None
+            expect inbox.code() == 4001
+            expect !outbox.is_open()
+            expect try outbox.text("late") is Err(BrokenPipe)
+        })?
+        connect("ws://{at}/gathers", SocketSettings {}, |mut inbox, mut outbox| {
+            for i in 0..5000 { outbox.add_text("{i}")? }
+            outbox.add_binary([7u8; 20000])?
+            outbox.add_text("bye")?
+            for i in 0..5000 {
+                let got = inbox.send_and_receive(mut outbox)?
+                expect got is Some(Text(back)) && back == "{i}"
+            }
+            let got = inbox.receive()?
+            expect got is Some(Binary(bytes)) && bytes == [7u8; 20000]
+            expect inbox.receive()? is None
+            expect inbox.code() == 4001
+        })?
+        let refused = try connect("ws://{at}/other", SocketSettings {}, |inbox, outbox| {})
+        expect refused is Err(HttpError.Refuse(404))
+    })?
+}
+
+fn joined(parts: [[u8]]) -> Vec<u8>
+    needs Alloc
+{
+    var all: Vec<u8> = []
+    for part in parts { all.extend(part) }
+    all
+}
+
+fn talk(at: Address, frames: [u8], path: str = "/echo", cuts: [u8] = []) -> Vec<u8>
+    needs Net, Io, Alloc
+    fails IoError
+{
+    let socket = Net.connect(at)?
+    defer Net.close(move socket)
+    let head =
+        "GET {path} HTTP/1.1\r\nHost: a:1\r\nOrigin: http://a:2\r\nUpgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: a, chat\r\n\r\n"
+    Net.write_all(socket, head.bytes())?
+    let expected =
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec-WebSocket-Protocol: chat\r\n\r\n"
+    var got: Vec<u8> = [0; expected.len]
+    Net.read_exact(socket, mut got)?
+    expect str.from_utf8(got) == Some(expected)
+    var from = 0usize
+    for cut in cuts {
+        let to = min(frames.len, from + cut as usize)
+        try Net.write_all(socket, frames[from..to])
+        from = to
+    }
+    try Net.write_all(socket, frames[from..])
+    var rest: Vec<u8> = []
+    try Net.read_to_end(socket, mut rest, 1000000)
+    rest
+}
+
+test "the rules of the protocol are kept" {
+    with_server(|at| {
+        let hello = b"\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58"
+        let ending = b"\x88\x80\0\0\0\0"
+        expect talk(at, joined([hello, ending]))? == joined([b"\x81\x05Hello", b"\x88\x00"])
+        let in_parts = joined([
+            b"\x01\x81\0\0\0\0a",
+            b"\x89\x82\0\0\0\0hi",
+            b"\x00\x82\0\0\0\0bc",
+            b"\x80\x80\0\0\0\0",
+            b"\x88\x82\0\0\0\0\x03\xe8"
+        ])
+        expect talk(at, in_parts)? == joined([b"\x8a\x02hi", b"\x81\x03abc", b"\x88\x02\x03\xe8"])
+        let malformed: [[u8]] = [
+            b"\x81\x01a",
+            b"\xc1\x81\0\0\0\0a",
+            b"\x83\x80\0\0\0\0",
+            b"\x80\x81\0\0\0\0a",
+            b"\x09\x80\0\0\0\0",
+            b"\x89\xfe\x00\x7e\0\0\0\0",
+            b"\x81\xfe\x00\x05\0\0\0\0hello",
+            b"\x01\x81\0\0\0\0a\x81\x81\0\0\0\0a",
+            b"\x88\x81\0\0\0\0a",
+            b"\x88\x82\0\0\0\0\x03\xed"
+        ]
+        for frames in malformed { expect talk(at, frames)? == b"\x88\x02\x03\xea" }
+        expect talk(at, b"\x81\x82\0\0\0\0\xc3\x28")? == b"\x88\x02\x03\xef"
+        expect talk(at, b"\x82\xff\0\0\0\0\0\x01\x86\xa1\0\0\0\0")? == b"\x88\x02\x03\xf1"
+    })?
+}
+
+fn status_of(at: Address, head: str) -> String
+    needs Net, Io, Alloc
+    fails IoError
+{
+    let socket = Net.connect(at)?
+    defer Net.close(move socket)
+    Net.write_all(
+        socket,
+        "GET /echo HTTP/1.1\r\nHost: a.test:80\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n{head}\r\n".bytes()
+    )?
+    Net.finish(socket)?
+    var all: Vec<u8> = []
+    try Net.read_to_end(socket, mut all, 100000)
+    str.from_utf8(all[9..12]).unwrap().to_string()
+}
+
+test "only a page of the same host may connect, and only as the protocol asks" {
+    with_server(|at| {
+        let key = "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        let version = "Sec-WebSocket-Version: 13\r\n"
+        expect status_of(at, "{key}{version}Origin: https://a.test\r\n")? == "101"
+        expect status_of(at, "{key}{version}")? == "101"
+        expect status_of(at, "{key}{version}Origin: https://b.test\r\n")? == "403"
+        expect status_of(at, "{key}{version}Origin: https://a.test.evil\r\n")? == "403"
+        expect status_of(at, "{key}{version}Origin: null\r\n")? == "403"
+        expect status_of(at, "{key}Sec-WebSocket-Version: 8\r\n")? == "426"
+        expect status_of(at, version)? == "400"
+        expect status_of(at, "Sec-WebSocket-Key: short\r\n{version}")? == "400"
+    })?
+}
+
+test "messages of all sizes come back" { exercise_echo()? }
+
+test "a slow and jittery network cuts frames anywhere" {
+    for seed in 1..20u64 {
+        provide Io = TaskIo.with_fake_time()
+        let net =
+            FakeNet.new(Weather { seed, delay: millis(3), jitter: millis(9), random_sizes: true })
+        provide Net = net.handler()
+        exercise_echo()?
+    }
+}
+
+fn one_frame(mut out: Vec<u8>, first: u8, body: [u8], mask: Option<[u8; 4]>)
+    needs Alloc
+{
+    let flag: u8 = if mask is Some(_) { 0x80 } else { 0 }
+    out.push(first)
+    if body.len < 126 {
+        out.push(flag | body.len as u8)
+    } else {
+        out.push(flag | 126)
+        out.extend((body.len as u16).to_be_bytes())
+    }
+    let key = mask.or([0; 4])
+    if mask is Some(_) { out.extend(key) }
+    for (i, b) in body.iter().enumerate() { out.push(b ^ key[i % 4]) }
+}
+
+fn naive(frames: [(u8, Vec<u8>, u8)]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    var open: Option<u8> = None
+    var all: Vec<u8> = []
+    let goodbye = |mut out: Vec<u8>, code: u16| one_frame(mut out, 0x88, code.to_be_bytes(), None)
+    for (first, body, _) in frames {
+        let (last, code) = (first >= 0x80, first % 16)
+        let known = [0u8, 1, 2, 8, 9, 10].contains(code)
+        if first / 16 % 8 != 0 || !known || code >= 8 && (!last || body.len > 125) {
+            goodbye(mut out, 1002)
+            return out
+        }
+        match code {
+            9 => one_frame(mut out, 0x8a, body, None)
+            10 => {}
+            8 => {
+                let number = if body.len >= 2 { (body[0] as u16) * 256 + body[1] as u16 } else { 0 }
+                let is_fine = body.len == 0 ||
+                    number >= 3000 && number < 5000 ||
+                    [
+                        1000u16, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014
+                    ].contains(number)
+                let is_text = body.len < 3 || str.from_utf8(body[2..]) is Some(_)
+                if !is_fine || !is_text {
+                    goodbye(mut out, 1002)
+                } else {
+                    one_frame(mut out, 0x88, body[..min(body.len, 2)], None)
+                }
+                return out
+            }
+            _ => {
+                if (code == 0) != (open is Some(_)) { goodbye(mut out, 1002); return out }
+                if code != 0 { open = Some(code); all.clear() }
+                all.extend(body)
+                if !last { continue }
+                let kind = open.unwrap()
+                open = None
+                if kind == 1 && str.from_utf8(all) is None { goodbye(mut out, 1007); return out }
+                if kind == 1 && all.as_slice() == b"bye" { goodbye(mut out, 4001); return out }
+                one_frame(mut out, 0x80 | kind, all, None)
+            }
+        }
+    }
+    out
+}
+
+test "whatever is sent, the answer is what a simple reader says"(
+    frames: Vec<(u8, Vec<u8>, u8)>,
+    cuts: [u8]
+) {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new()
+    provide Net = net.handler()
+    var plain: Vec<(u8, Vec<u8>, u8)> = []
+    var bytes: Vec<u8> = []
+    var total = 0usize
+    for (first, body, mask) in frames {
+        let first = if first % 32 < 24 { first & 0x8f } else { first }
+        total += body.len
+        if total > 60000 { break }
+        one_frame(mut bytes, first, body, Some([mask, mask / 3, 7, first]))
+        plain.push((first, body.clone(), mask))
+    }
+    one_frame(mut bytes, 0x88, [3, 232], Some([1, 2, 3, 4]))
+    plain.push((0x88, [3, 232], 0))
+    let expected = naive(plain)
+    with_server(|at| {
+        for path in ["/echo", "/gathers"] {
+            let said = talk(at, bytes, path, cuts)?
+            if expected.ends_with(b"you said bye") || said.ends_with(b"you said bye") { continue }
+            expect said == expected
+        }
+    })?
+}

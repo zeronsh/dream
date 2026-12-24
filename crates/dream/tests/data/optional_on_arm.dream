@@ -1,0 +1,19 @@
+@trusted
+
+use std.cpu.has_carryless
+
+asm arm64 fn product(a: Simd<u64, 2>, b: Simd<u64, 2>) -> Simd<u64, 2>
+    pure
+{
+    pmull result.1q, a.1d, b.1d
+}
+
+@noinline
+fn low(x: u64) -> u64 { product(Simd.splat(x), Simd.splat(5)).lane(0) }
+
+fn main(args: [str])
+    needs Out
+{
+    let x = args.len as u64
+    Out.println("{if is_there(x) { low(x) } else { x * 5 }}")
+}

@@ -174,7 +174,8 @@ const OPERATORS: [&str; 22] = [
     "Add", "Sub", "Mul", "Div", "Rem", "Neg", "Not", "BitAnd", "BitOr", "BitXor", "Shl", "Shr", "AddAssign", "SubAssign", "MulAssign", "DivAssign", "RemAssign", "BitAndAssign", "BitOrAssign", "BitXorAssign", "ShlAssign", "ShrAssign",
 ];
 pub fn is_operator(p: &Program, trait_: DefId) -> bool {
-    OPERATORS.iter().any(|n| p.lang.get(n) == Some(trait_))
+    let name = p.defs[trait_].name;
+    OPERATORS.contains(&name.as_str()) && p.lang.items.get(&name) == Some(&trait_)
 }
 pub fn asks_more(p: &Program, im: DefId) -> Option<Ty> {
     let im = &p.impls[&im];
@@ -200,7 +201,7 @@ pub fn builtin(p: &Program, env: &[Bound], ty: Ty, t: TraitRef) -> bool {
     false
 }
 
-pub const PLAIN_RULE: &str = "numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment";
+pub const PLAIN_RULE: &str = "numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment";
 
 pub fn is_plain(p: &Program, t: Ty) -> bool {
     is_plain_in(p, &[], t)
@@ -235,7 +236,7 @@ fn plain(p: &Program, env: &[Bound], t: Ty, depth: u32) -> Option<Extent> {
             if p.lang.items.get(&sym::LOOSE) == Some(&d) {
                 return plain(p, env, args[0], depth + 1).map(|x| Extent { align: 1, ..x });
             }
-            if a.linear || a.is_enum || p.defs[d].sealed || !a.ordered && fields.len() > 1 {
+            if a.linear || a.is_enum || a.invariant.is_some() || p.defs[d].sealed || !a.ordered && fields.len() > 1 {
                 return None;
             }
             let all = joined(fields.iter().map(|f| plain(p, env, f.ty.subst(args), depth + 1)))?;
@@ -291,9 +292,9 @@ fn member_of(p: &Program, im: DefId, iargs: Tys, method: DefId, args: Tys, n: us
         None => (method, args),
     }
 }
-pub fn find_handler(p: &Program, service: Ty, handler: Ty) -> Option<(DefId, Tys)> {
+pub fn find_handler(p: &Program, env: &[Bound], service: Ty, handler: Ty) -> Option<(DefId, Tys)> {
     match service.kind() {
-        TyKind::Service(d, args) => find_impl(p, d, handler, args),
+        TyKind::Service(d, args) => find_impl_in(p, env, d, handler, args, 0),
         _ => None,
     }
 }
@@ -353,7 +354,7 @@ fn copyable(p: &Program, env: &[Bound], t: Ty, depth: u32) -> bool {
                 return true;
             }
             let declared = copy.is_some_and(|c| p.impl_index.contains_key(&(c, head_key(t).unwrap())));
-            if a.linear || depth > NESTED || t.size() > LARGEST || !declared && p.defs[d].sealed && ![sym::LOOSE, sym::CSTR].iter().any(|s| p.lang.items.get(s) == Some(&d)) || p.own_clone.contains(&d) {
+            if a.linear || depth > NESTED || t.size() > LARGEST || !declared && p.defs[d].sealed && ![sym::LOOSE, sym::CSTR, sym::WSTR].iter().any(|s| p.lang.items.get(s) == Some(&d)) || p.own_clone.contains(&d) {
                 return false;
             }
             let r = declared || a.variants.iter().flat_map(|v| &v.fields).all(|f| !matches!(f.ty.kind(), TyKind::Ptr(_)) && copyable(p, env, f.ty.subst(args), depth + 1));

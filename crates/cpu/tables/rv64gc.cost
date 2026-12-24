@@ -1,0 +1,153 @@
+name rv64gc
+arch rv64
+features none
+vector_bytes 16
+fuses cmp test sub and add
+rmw_slots 1
+align_loop 16
+loop_ops 64
+dispatch 3
+retire 6
+window 96
+scheduler 48 32
+op_cache 1500
+fetch 3
+decode 3
+mispredict 11
+load_gpr 4
+load_vector 5 5 5
+store_forward 5 5
+cache 32 512
+bank alu 012
+bank mul 0
+bank mem 01
+bank st 0
+bank fp 01
+bank br 0
+bank div 0
+bank fdiv 0
+Alu 1 1 alu
+AluImm 1 1 alu
+MovImm 1 1 alu
+Move 1 1 alu
+Extend 2 2 2*alu
+SignExtend 1 1 alu
+Adc 3 4 4*alu
+Lea 2 2 2*alu
+Lea2 2 2 2*alu
+LeaS 2 2 2*alu
+LeaS2 3 3 3*alu
+Shift 1 1 alu
+ShiftCl 1 1 alu
+ShiftX 1 1 alu
+Rotate 2 3 3*alu
+Mul 3 1 mul
+MulImm 3 1 mul
+MulWide 4 2 2*mul
+Mulx 3 1 mul
+Div32 12 1 mul+div~10
+Div64 20 1 mul+div~18
+IDiv32 12 1 mul+div~10
+IDiv64 20 1 mul+div~18
+Popcnt 9 12 12*alu
+Lzcnt 12 18 18*alu
+Tzcnt 10 14 14*alu
+Bls 2 2 2*alu
+Andn 2 2 2*alu
+Bzhi 2 2 2*alu
+Pdep 3 3 3*alu
+Bswap 8 12 12*alu
+Setcc 1 1 alu
+Cmov 2 2 alu+br
+CmovA 2 2 alu+br
+Bt 2 2 2*alu
+Xchg 8 2 mem+st
+Load 4 1 mem
+Store 1 1 mem+st
+Jcc 1 1 br
+Jmp 1 1 br
+VMove 2 1 fp
+VLoad 5 1 mem
+VStore 2 1 mem+st
+VLogic none
+FLogic 2 1 fp
+VAdd none
+VAddSat none
+VMinMax none
+VAbs none
+VCmpEq none
+VCmpGt64 none
+VMul16 none
+VMul32 none
+VMul64 none
+VMulWide none
+VMadd none
+VSad none
+VShiftImm none
+VShiftVar none
+VShiftVar16 none
+VRotate none
+VRotateVar none
+VByteShift none
+VShuffle none
+VShufB none
+VUnpack none
+VPack none
+VAlign none
+VPermQ none
+VPermD none
+VPermB none
+VPermT2D none
+VPerm2x128 none
+VInsert128 none
+VExtract128 none
+VBroadcast none
+VBroadcastB none
+VBroadcastGpr none
+VBlendImm none
+VBlendVar none
+VBlendMask none
+VExtend none
+VTrunc none
+VMoveMask none
+VToGpr 2 1 fp
+GprToV 2 1 fp
+VExtractLane none
+VInsertLane none
+VPopcnt none
+VPopcntB none
+VLzcnt none
+VTernary none
+VDot none
+FAdd 4 1 fp
+FMul 4 1 fp
+Fma 5 1 fp
+FMinMax 3 2 2*fp
+FCmp 2 1 fp
+FComi 3 1 fp
+FDiv32 14 1 fp+fdiv~10
+FDiv64 20 1 fp+fdiv~16
+FDivS32 14 1 fp+fdiv~10
+FDivS64 20 1 fp+fdiv~16
+FSqrt32 16 1 fp+fdiv~12
+FSqrt64 26 1 fp+fdiv~22
+FSqrtS64 26 1 fp+fdiv~22
+FRound 9 4 4*fp
+FConvert 3 1 fp
+FConvertWiden 3 1 fp
+FConvertNarrow 3 1 fp
+IntToFloat 4 1 fp
+FloatToInt 4 1 fp
+VCmpMask none
+FCmpMask none
+VTestMask none
+MaskToV none
+VToMask none
+KLogic none
+KLogic64 none
+KShift none
+KUnpack none
+KToGpr none
+GprToK none
+KTest none
+Gather none

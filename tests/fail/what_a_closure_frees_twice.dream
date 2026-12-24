@@ -1,0 +1,84 @@
+@trusted
+
+use std.memory.{inside, owned, ready}
+
+@noinline
+fn twice(f: fn()) { f(); f() }
+
+@noinline
+fn drops(p: ptr<u32>)
+    needs Alloc
+    requires inside(p, 1) && owned(p, 1)
+{
+    Alloc.free(p.cast(), 4, 4)
+}
+
+@noinline
+fn odd(i: usize) -> bool { i % 2 == 1 }
+
+fn handed_over(p: ptr<u32>)
+    needs Alloc
+    requires inside(p, 1) && owned(p, 1)
+{
+    twice(|| drops(p))
+}
+
+fn called_twice(p: ptr<u32>)
+    needs Alloc
+    requires inside(p, 1) && owned(p, 1)
+{
+    let f = || drops(p)
+    f()
+    f()
+}
+
+fn on_one_way(p: ptr<u32>)
+    needs Alloc
+    requires inside(p, 1) && owned(p, 1)
+{
+    twice(|| {
+        if odd(3) {
+            drops(p)
+            return
+        }
+        p.store(1)
+    })
+}
+
+fn within_another(p: ptr<u32>)
+    needs Alloc
+    requires inside(p, 1) && owned(p, 1)
+{
+    twice(|| twice(|| drops(p)))
+}
+
+fn when_it_ends(p: ptr<u32>)
+    needs Alloc
+    requires inside(p, 1) && owned(p, 1)
+{
+    twice(|| {
+        defer { drops(p) }
+        p.store(1)
+    })
+}
+
+fn once(f: once fn()) { f() }
+
+fn only_once(p: ptr<u32>)
+    needs Alloc
+    requires inside(p, 1) && owned(p, 1)
+{
+    once(|| drops(p))
+}
+
+fn its_own(n: u32)
+    needs Alloc
+{
+    twice(|| {
+        let p = Alloc.alloc(4, 4).cast<u32>()
+        p.store(n)
+        drops(p)
+    })
+}
+
+fn main() {}

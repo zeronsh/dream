@@ -3,7 +3,7 @@ use crate::eval::{Ctl, Evaluator, Limits, R};
 use crate::quote::input;
 use crate::settle::{MarkMap, Marks, Names, Settler, Sizes, import_items};
 use crate::value::*;
-use crate::world::{Def, ItemRef, ModId, World};
+use crate::world::{Def, ItemRef, ModId, Module, World};
 use crate::{Expansion, MAX_DEPTH, Options};
 use dream_ast::attribute::is_of_the_language;
 use dream_ast::*;
@@ -408,8 +408,8 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                 let shown = base_name(name);
                 let Some(r) = found else {
                     let d = Diag::error("E0314", path.span, format!("there is no macro `{shown}` in scope")).note(format!("macros are declared with `macro {shown}(input: Tokens) -> Code` and imported with `use`"));
-                    let d = match dream_base::packages::MACROS_OF_PACKAGES.iter().find(|m| m.0 == shown).and_then(|m| Some((m.1, m.1.split_once('.')?.0))) {
-                        Some((path, name)) => world.sm.with_use(d.note(format!("the package `{name}` has one: `dream add {name}` and `use {path}`")), path),
+                    let d = match world.sm.packages.bringing(&format!("{shown}!")) {
+                        Some((name, path)) => world.sm.with_use(d.note(format!("the package `{name}` has one: `dream add {name}` and `use {path}`")), path),
                         None => d,
                     };
                     unknown.push((site, Some(d)));
@@ -464,7 +464,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                             }
                             let n = tokens.len();
                             token::link_brackets(&mut tokens, 0..n);
-                            made.push(Made { replaces, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens }, marks: std::mem::take(&mut ev.marks) });
+                            made.push(Made { replaces, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens: dream_base::source::Tokens::Open(tokens) }, marks: std::mem::take(&mut ev.marks) });
                         }
                         Err(Stopped::Later) => waiting.push(site),
                         Err(Stopped::Unknown(d)) => unknown.push((site, Some(d))),
@@ -493,9 +493,10 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
                         continue;
                     }
                     let d = Diag::error("E0314", span, format!("`{shown}` cannot be derived: there is no `{name}` in scope"));
-                    let d = match DERIVES_TO_BRING.iter().find(|(trait_, _)| *trait_ == shown) {
-                        Some((_, module)) => with_use(old, d, &format!("{module}.{shown}")),
-                        None => d.note(format!("a derive is a function `comptime fn {name}(t: Type) -> Code`, found in scope or next to the trait")),
+                    let d = match (world.module_that_derives(here, name, Symbol::intern(shown)), world.sm.packages.bringing(name.as_str())) {
+                        (Some(module), _) => with_use(old, d, &format!("{module}.{shown}")),
+                        (None, Some((package, path))) => with_use(old, d.note(format!("the package `{package}` has it: `dream add {package}`")), path),
+                        (None, None) => d.note(format!("a derive is a function `comptime fn {name}(t: Type) -> Code`, found in scope or next to the trait")),
                     };
                     unknown.push((site, Some(d)));
                     continue;
@@ -508,7 +509,7 @@ pub fn evaluate(ev: &mut Evaluator, state: &FileState, range: std::ops::Range<us
         };
         ev.subject = None;
         match run {
-            Ok(code) => made.push(Made { replaces: None, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens: ev.flatten(&code) }, marks: std::mem::take(&mut ev.marks) }),
+            Ok(code) => made.push(Made { replaces: None, site, piece: Fragment { start: 0, site: span, by, maker: ev.maker, tokens: dream_base::source::Tokens::Open(ev.flatten(&code)) }, marks: std::mem::take(&mut ev.marks) }),
             Err(Ctl::Later) => waiting.push(site),
             Err(Ctl::Unknown) => unknown.push((site, Some(ev.problem(Ctl::Unknown, &what, span)))),
             Err(c) => {
@@ -542,7 +543,7 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
     state.mark += state.sites.len() as u32;
     state.sites = vec![];
 
-    let mut ast = old.clone();
+    let mut ast = Ast::clone(old);
     let from = Sizes::of(&ast);
     for (item, steps) in std::mem::take(&mut state.steps) {
         if state.waiting.contains(&Site::Attributes(item)) {
@@ -576,7 +577,7 @@ pub fn rebuild(world: &World, mut state: FileState, batches: Vec<Batch>, first_p
         state.marks.extend(made.iter().flat_map(|m| &m.marks).map(|(s, origin)| (*s, *origin)));
     }
     let made: Vec<Fragment> = made.into_iter().map(|m| m.piece).filter(|p| !p.tokens.is_empty()).collect();
-    let expansions = if o.record { made.iter().map(|p| Expansion { name: Symbol::intern(base_name(p.by)), file: old.file.0, site: p.site, depth, tokens: p.tokens.clone() }).collect() } else { vec![] };
+    let expansions = if o.record { made.iter().map(|p| Expansion { name: Symbol::intern(base_name(p.by)), file: old.file.0, site: p.site, depth, tokens: p.tokens.to_vec() }).collect() } else { vec![] };
     let made_macros = ast.items.raw[from.items..].iter().any(|i| matches!(i.kind, ItemKind::Fn(f) if matches!(f.flavor, FnFlavor::Macro | FnFlavor::Comptime)));
     Outcome { ast, made, made_macros, lost_items, is_special: made_macros, state, diags, expansions }
 }
@@ -588,7 +589,8 @@ fn find_derive(world: &World, here: ModId, segs: &[Symbol], name: Symbol) -> Opt
     };
     is_fn(world.lookup(here, name)).or_else(|| {
         let Some(Def::Item(t)) = world.resolve_path(here, segs) else { return None };
-        world.module_of(t).items.get(&name).and_then(|r| is_fn(Some(Def::Item(*r))))
+        let beside = |m: &Module| m.items.get(&name).and_then(|r| is_fn(Some(Def::Item(*r))));
+        beside(world.module_of(t)).or_else(|| beside(world.module(world.module_it_is_taken_from(here, segs)?)))
     })
 }
 
@@ -826,8 +828,6 @@ impl Builder<'_, '_> {
         self.ast.stmts.extend(out)
     }
 }
-
-pub(crate) const DERIVES_TO_BRING: [(&str, &str); 6] = [("Letter", "std.mail"), ("Pack", "std.pack"), ("Registers", "std.device"), ("Vertex", "std.gpu"), ("Wgsl", "std.gpu"), ("Word", "std.device")];
 
 fn with_use(ast: &Ast, d: Diag, path: &str) -> Diag {
     let d = d.note(format!("bring it into scope with `use {path}`"));

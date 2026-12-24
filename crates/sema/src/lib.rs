@@ -28,7 +28,7 @@ pub use mentions::aliases;
 pub use reshape::{Reshaped, Shape, Unit, Was};
 pub use session::Session;
 pub use types::PRIMITIVES;
-use dream_ast::Ast;
+use dream_ast::{Ast, Sheet};
 use dream_base::{BitSet, Diag, SourceMap, sym};
 use dream_thir::*;
 
@@ -42,12 +42,12 @@ pub struct Options {
     pub lacks: &'static [(&'static str, &'static str)],
 }
 
-pub fn check(asts: &[Ast], sm: &SourceMap, opts: Options) -> (Program, Vec<Diag>) {
+pub fn check(asts: &[Sheet], sm: &SourceMap, opts: Options) -> (Program, Vec<Diag>) {
     let (known, diags) = check_after(Known::default(), asts, sm, opts);
     (known.0.p, diags)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Known(State);
 impl Known {
     pub fn program(&self) -> &Program {
@@ -62,27 +62,39 @@ impl Known {
     pub fn looked_into(&self) -> (&[(u32, dream_ast::ItemId)], bool) {
         (&self.0.looked_into.0, self.0.looked_into.1)
     }
-    pub fn prepare_for_more(&mut self) {
+    pub fn prepare_for_more(&mut self, asts: &[Sheet], sm: &SourceMap) {
+        let cx = Cx { asts, sm, uses: None, numbers: crate::cx::Numbers::new(false), known: std::mem::take(&mut self.0) };
+        let is_literal = |l: &cx::Literal| matches!(l.kind, dream_ast::ExprKind::Int { .. } | dream_ast::ExprKind::Float { .. } | dream_ast::ExprKind::Bool(_) | dream_ast::ExprKind::Char(_) | dream_ast::ExprKind::Str(_));
+        let declared = cx.p.defs.ids().filter_map(|d| Some((d, cx.declares(d)?))).collect();
+        let literals = cx.p.defs.ids().filter(|d| cx.src[*d].thunk.is_some()).map(|d| (d, cx.literal_of(d))).filter(|(_, l)| is_literal(l)).collect();
+        self.0 = cx.known;
         let s = &mut self.0;
+        (s.declared, s.literals) = (declared, literals);
         s.p.impl_cache.forget_failures();
         s.p.tests.clear();
+        s.p.note_library();
+        s.p.pack_bodies();
+        s.held = Some(recursion::held_params(&s.p, 0, None).new);
+    }
+    pub fn reserve(&mut self) {
+        let s = &mut self.0;
         let room = s.p.defs.len();
         s.p.reserve(room);
         s.src.raw.reserve(room);
         s.scopes.raw.reserve(room);
         s.item_defs.reserve(room);
         s.block_scopes.reserve(room);
-        s.modules.reserve(s.modules.len());
-        s.module_scope.reserve(s.module_scope.len());
-        s.thunks.reserve(s.thunks.len());
-        s.inherent.reserve(s.inherent.len());
-        s.handler_methods.reserve(s.handler_methods.len());
-        s.own_variants.reserve(s.own_variants.len());
-        s.trait_methods.reserve(s.trait_methods.len());
+        s.modules.reserve(s.modules.len() / 8);
+        s.module_scope.reserve(s.module_scope.len() / 8);
+        s.thunks.reserve(s.thunks.len() / 8);
+        s.inherent.reserve(s.inherent.len() / 8);
+        s.handler_methods.reserve(s.handler_methods.len() / 8);
+        s.own_variants.reserve(s.own_variants.len() / 8);
+        s.trait_methods.reserve(s.trait_methods.len() / 8);
     }
 }
 
-pub fn check_after(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options) -> (Known, Vec<Diag>) {
+pub fn check_after(known: Known, asts: &[Sheet], sm: &SourceMap, opts: Options) -> (Known, Vec<Diag>) {
     let (known, noted) = check_by_owner(known, asts, sm, opts);
     (known, arrange(noted.all().cloned().collect(), sm))
 }
@@ -98,11 +110,11 @@ impl Noted {
     }
 }
 
-pub fn check_by_owner(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options) -> (Known, Noted) {
+pub fn check_by_owner(known: Known, asts: &[Sheet], sm: &SourceMap, opts: Options) -> (Known, Noted) {
     check_noting(known, asts, sm, opts, None)
 }
 
-pub fn check_noting(known: Known, asts: &[Ast], sm: &SourceMap, opts: Options, uses: Option<&uses::Uses>) -> (Known, Noted) {
+pub fn check_noting(known: Known, asts: &[Sheet], sm: &SourceMap, opts: Options, uses: Option<&uses::Uses>) -> (Known, Noted) {
     let mut known = known;
     known.0.for_wasm = opts.for_wasm;
     known.0.lacks = opts.lacks;
@@ -147,7 +159,7 @@ impl Known {
     fn has_length(&self, mut among: impl Iterator<Item = DefId>) -> bool {
         !self.0.p.lengths.is_empty() && among.any(|d| self.0.p.lengths.iter().any(|l| l.0 == d))
     }
-    fn lengths_in<'k, I: Iterator<Item = dream_ast::ItemId>>(&'k self, asts: &'k [Ast], sm: &'k SourceMap, items: impl Fn(u32) -> I + 'k) -> impl Iterator<Item = DefId> + 'k {
+    fn lengths_in<'k, I: Iterator<Item = dream_ast::ItemId>>(&'k self, asts: &'k [Sheet], sm: &'k SourceMap, items: impl Fn(u32) -> I + 'k) -> impl Iterator<Item = DefId> + 'k {
         self.0.p.lengths.iter().map(|l| l.0).filter(move |d| {
             let src = self.0.src[*d];
             let a = &asts[src.ast as usize];
@@ -156,7 +168,7 @@ impl Known {
         })
     }
 
-    pub fn recheck(&mut self, asts: &[Ast], sm: &SourceMap, bodies: &[Rewritten], left_out: &[DefId], uses: Option<&uses::Uses>) -> Option<(Vec<DefId>, Vec<(DefId, Diag)>)> {
+    pub fn recheck(&mut self, asts: &[Sheet], sm: &SourceMap, bodies: &[Rewritten], left_out: &[DefId], uses: Option<&uses::Uses>) -> Option<(Vec<DefId>, Vec<(DefId, Diag)>)> {
         if !recursion::iterators_in_circles(&self.0.p).is_empty() {
             return None;
         }
@@ -198,7 +210,7 @@ impl Known {
         });
         let refused = cx.numbers.values.refused();
         *s = cx.known;
-        let differs = |s: &State, d: DefId, hidden: Option<Ty>, needs: &Vec<Ty>| hidden != s.p.opaque.get(&d).and_then(|o| o.hidden) || s.p.defs[d].kind == DefKind::Test && *needs != s.p.fns[&d].needs;
+        let differs = |s: &State, d: DefId, hidden: Option<Ty>, needs: &Vec<Ty>| hidden != s.p.opaque.get(&d).and_then(|o| o.hidden) || s.p.defs[d].kind == DefKind::Test && **needs != *s.p.fns[&d].needs;
         if refused || bodies.iter().zip(&checked).any(|(r, c)| differs(s, r.def, c.2, &c.3)) {
             signatures.into_iter().for_each(|(d, sig)| _ = s.p.fns.insert(d, sig));
             again(s);
@@ -215,7 +227,7 @@ impl Known {
     }
 }
 
-fn headers<'a>(asts: &'a [Ast], sm: &'a SourceMap, uses: Option<&'a uses::Uses>, known: State) -> (Cx<'a>, Vec<collect::Owned>) {
+fn headers<'a>(asts: &'a [Sheet], sm: &'a SourceMap, uses: Option<&'a uses::Uses>, known: State) -> (Cx<'a>, Vec<collect::Owned>) {
     let (mut cx, mut diags) = collect::Collector::new(asts, sm, uses, known).run();
     cx.build_headers(&mut diags, false);
     find_main(&mut cx, asts, &mut diags);
@@ -244,7 +256,7 @@ fn once_per_file(diags: Vec<Diag>, sm: &SourceMap) -> Vec<Diag> {
     out
 }
 
-fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<collect::Owned>) {
+fn find_main(cx: &mut Cx, asts: &[Sheet], diags: &mut Vec<collect::Owned>) {
     let module = |a: &Ast| if a.file.0.is_none() { "main".to_string() } else { cx.sm.file(a.file.0).module.clone() };
     let user = asts[cx.old.asts..].iter().position(|a| {
         let m = module(a);
@@ -256,7 +268,7 @@ fn find_main(cx: &mut Cx, asts: &[Ast], diags: &mut Vec<collect::Owned>) {
     judge_main(cx, d, diags);
 }
 
-fn find_main_again(cx: &mut Cx, asts: &[Ast], first_file: usize, before: Option<DefId>, diags: &mut Vec<collect::Owned>) {
+fn find_main_again(cx: &mut Cx, asts: &[Sheet], first_file: usize, before: Option<DefId>, diags: &mut Vec<collect::Owned>) {
     let Some(a) = asts.get(first_file) else { return };
     let module = cx.modules[&dream_base::Symbol::intern(&if a.file.0.is_none() { "main".to_string() } else { cx.sm.file(a.file.0).module.clone() })];
     let named = cx.scopes[cx.module_scope[&module]].names.get(&sym::MAIN).map(|n| n.val).filter(|d| d.is_some());
@@ -358,7 +370,7 @@ fn check_numbers(cx: &mut Cx, diags: &mut Vec<(DefId, Diag)>) {
             let parent = cx.scopes[n.scope].module;
             let src = cx::Src { ast: n.ast, item: dream_ast::ItemId::NONE, scope: n.scope, thunk: n.expr, thunk_ty: dream_ast::TyId::NONE };
             cx.src.push(src);
-            let d = cx.p.defs.push(Def { kind: DefKind::Const, name: sym::LEN, parent, span, is_pub: false, internal: false, sealed: false, trusted: false, raw: false, shared: false, exclusive: false, hash: Default::default() });
+            let d = cx.p.defs.push(Def { kind: DefKind::Const, name: sym::LEN, parent, span, is_pub: false, internal: false, sealed: false, trusted: false, small: false, raw: false, shared: false, exclusive: false, hash: Default::default() });
             cx.p.consts.insert(d, n.ty);
             let (body, found) = uses::read_by(uses::Reader::Body(d), || body::check_number(cx, d, src, n.ty));
             diags.extend(found.into_iter().map(|x| (d, x)));
@@ -369,7 +381,7 @@ fn check_numbers(cx: &mut Cx, diags: &mut Vec<(DefId, Diag)>) {
     }
 }
 
-fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId, Diag)>) {
+fn check_bodies(cx: &mut Cx, asts: &[Sheet], opts: Options, diags: &mut Vec<(DefId, Diag)>) {
     let n = cx.p.defs.len();
     let mut seen = BitSet::new(n);
     seen.fill_below(cx.old.defs);
@@ -387,7 +399,7 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId
         work.extend(tests.map(|i| defs[i]).filter(|d| seen.insert(d.0 as usize)));
     }
     if !opts.check_all {
-        let mut wanted = cx.p.main.map_or(vec![], |m| cx.p.fns[&m].needs.clone());
+        let mut wanted = cx.p.main.map_or(vec![], |m| cx.p.fns[&m].needs.to_vec());
         wanted.extend(cx.p.lang.get("Alloc").map(|a| Ty::new(TyKind::Service(a, &[]))));
         start_handlers(cx, wanted, &mut seen, &mut work);
         let heap = cx.p.lang.get("Heap");
@@ -396,13 +408,15 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId
         for i in releases.into_iter().flatten() {
             work.extend(cx.p.impls[i].methods.values().filter(|m| seen.insert(m.0 as usize)));
         }
-        work.extend(cx.p.adts.iter().filter_map(|a| a.1.invariant).filter(|d| seen.insert(d.0 as usize)));
+        work.extend(cx.p.adts.iter_from(cx.old.adts).filter_map(|a| a.1.invariant).filter(|d| seen.insert(d.0 as usize)));
         let mut lang: Vec<DefId> = cx.p.lang.items.values().copied().filter(|d| cx.p.defs[*d].kind == DefKind::Fn && seen.insert(d.0 as usize)).collect();
         lang.sort();
         work.extend(lang);
-        let called: Vec<Ty> = cx.p.fns.iter().filter(|(_, s)| matches!(s.c, Some(CFn::Called { .. }))).flat_map(|(_, s)| s.needs.iter().copied()).collect();
+        let called: Vec<Ty> = cx.p.of_c().filter(|(_, s)| matches!(s.c, Some(CFn::Called { .. }))).flat_map(|(_, s)| s.needs.iter().copied()).collect();
+        work.extend(cx.p.of_c().filter(|(_, s)| matches!(s.c, Some(CFn::Called { .. }))).map(|(d, _)| d).filter(|d| seen.insert(d.0 as usize)));
         start_handlers(cx, called, &mut seen, &mut work);
-        let stated = cx.p.fns.iter().filter(|(_, s)| s.intrinsic.is_some() && s.has_contracts).map(|(d, _)| *d);
+        work.extend(cx.new_defs().filter(|d| (cx.p.export(*d).is_some() || cx.p.is_called_by_the_system(*d)) && seen.insert(d.0 as usize)));
+        let stated = cx.p.fns.iter_from(cx.old.fns).filter(|(_, s)| s.intrinsic.is_some() && s.has_contracts).map(|(d, _)| *d);
         work.extend(stated.filter(|d| seen.insert(d.0 as usize)));
     }
     let mut bodies = std::mem::take(&mut cx.p.bodies);
@@ -462,7 +476,7 @@ fn check_bodies(cx: &mut Cx, asts: &[Ast], opts: Options, diags: &mut Vec<(DefId
         }
         for (d, needs) in needed {
             start_handlers(cx, needs.clone(), &mut seen, &mut work);
-            cx.p.fns.get_mut(&d).unwrap().needs = needs;
+            cx.p.fns.get_mut(&d).unwrap().needs = needs.into();
         }
         for (d, h) in reveal {
             if let Some(o) = cx.p.opaque.get_mut(&d) {

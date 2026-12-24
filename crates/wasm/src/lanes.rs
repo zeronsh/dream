@@ -1,17 +1,17 @@
 use dream_ir::{BinOp, Builder, CastOp, Function, Inst, InstId, Type, Value};
 
-pub fn expand_vectors(f: &mut Function) {
+pub fn expand_vectors(f: &mut Function, fuses: bool) {
     if !f.values.iter().any(|v| v.ty.is_vector()) {
         return;
     }
     for b in f.blocks.ids() {
-        if !f.blocks[b].insts.iter().any(|i| is_expanded(f, *i)) {
+        if !f.blocks[b].insts.iter().any(|i| is_expanded(f, *i, fuses)) {
             continue;
         }
         let insts = std::mem::take(&mut f.blocks[b].insts);
         let term = std::mem::replace(&mut f.blocks[b].term, dream_ir::Term::None);
         for i in insts {
-            if is_expanded(f, i) {
+            if is_expanded(f, i, fuses) {
                 let mut x = Builder::at(f, b);
                 x.span = x.f.spans[i];
                 let op = x.f.insts[i].op;
@@ -24,10 +24,11 @@ pub fn expand_vectors(f: &mut Function) {
     }
 }
 
-fn is_expanded(f: &Function, i: InstId) -> bool {
+fn is_expanded(f: &Function, i: InstId, fuses: bool) -> bool {
     let op = &f.insts[i].op;
     match *op {
         Inst::Reduce(..) => true,
+        Inst::Fma(..) if fuses => false,
         Inst::Shuffle(a, b, c) => a != b && one_source(&f.consts[c], f.ty(a).lanes()).is_some(),
         _ => is_lanewise(f, op),
     }
@@ -80,7 +81,7 @@ fn is_lanewise(f: &Function, op: &Inst) -> bool {
             let from = f.ty(a);
             match o {
                 CastOp::FpToSi | CastOp::FpToUi => to.scalar() == Type::I64 || to.scalar() == Type::B1,
-                CastOp::SiToFp | CastOp::UiToFp => from.scalar() == Type::I64,
+                CastOp::SiToFp | CastOp::UiToFp => from.scalar() == Type::I64 && to.scalar() != Type::F64,
                 _ => false,
             }
         }

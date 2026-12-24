@@ -36,6 +36,7 @@ pub fn reason(code: TrapCode) -> &'static str {
         TrapCode::StackOverflow => "stack overflow",
         TrapCode::OutOfMemory => "out of memory",
         TrapCode::Expect => "expected a value",
+        TrapCode::Unfit => "this processor has no fused multiply-add, which the program was compiled for",
         TrapCode::Panic => "",
     }
 }

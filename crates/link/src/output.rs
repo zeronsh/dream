@@ -1,6 +1,6 @@
 use dream_base::Mapping;
 use dream_base::system::{Facts, Positioned};
-use system::{RUNNING_PROGRAMS_KEEP_THEIR_FILE, create_program, has_one_name, is_runnable, make_way};
+use system::{A_RUNNING_PROGRAM_CAN_BE_REPLACED, RUNNING_PROGRAMS_KEEP_THEIR_FILE, create_program, has_one_name, is_runnable, make_way};
 use dream_base::par::par_for;
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
@@ -28,6 +28,7 @@ pub fn write_executable(path: &Path, image: &[u8]) -> Result<Facts> {
             return Facts::of(path);
         }
         match found {
+            Ok(_) if A_RUNNING_PROGRAM_CAN_BE_REPLACED => return replace(path, image),
             Ok(_) => match make_way(path) {
                 Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
                 _ => {}
@@ -118,7 +119,8 @@ mod system {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::path::Path;
 
-    pub const RUNNING_PROGRAMS_KEEP_THEIR_FILE: bool = cfg!(target_os = "linux");
+    pub const RUNNING_PROGRAMS_KEEP_THEIR_FILE: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
+    pub const A_RUNNING_PROGRAM_CAN_BE_REPLACED: bool = true;
 
     pub fn create_program(path: &Path) -> Result<File> {
         File::options().read(true).write(true).create_new(true).mode(0o755).open(path)
@@ -142,6 +144,7 @@ mod system {
     use std::path::Path;
 
     pub const RUNNING_PROGRAMS_KEEP_THEIR_FILE: bool = true;
+    pub const A_RUNNING_PROGRAM_CAN_BE_REPLACED: bool = false;
     const REPLACED: &str = "replaced";
 
     pub fn create_program(path: &Path) -> Result<File> {

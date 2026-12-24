@@ -10,6 +10,7 @@ dream-asm.workspace = true
 dream-cpu.workspace = true
 dream-ir.workspace = true
 dream-obj.workspace = true
+dream-rv64.workspace = true
 dream-x64.workspace = true
 [dev-dependencies]
 dream-validate.workspace = true

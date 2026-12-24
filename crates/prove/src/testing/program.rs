@@ -2,6 +2,7 @@ use crate::audit::{checks, code_exprs};
 use crate::ledger::{Ledger, OUTSIDE};
 use crate::shared::Shared;
 use crate::{Options, prove_all};
+use dream_base::packages::{Member, Packages};
 use dream_base::{Diag, SourceMap};
 use dream_thir::*;
 use std::fmt::Write;
@@ -16,29 +17,73 @@ pub fn load(name: &str, text: &str, all: bool) -> (Program, SourceMap, Vec<Diag>
 }
 fn load_with(name: &str, text: &str, all: bool, change: impl Fn(&str, String) -> String) -> (Program, SourceMap, Vec<Diag>) {
     let mut sm = SourceMap::default();
+    sm.add(name, "main", text);
+    add_std(&mut sm, change);
+    checked(sm, all)
+}
+fn add_std(sm: &mut SourceMap, change: impl Fn(&str, String) -> String) {
     let mut std: Vec<PathBuf> = std::fs::read_dir(std::env::var_os("PROVE_STD").map_or_else(|| root().join("std"), PathBuf::from)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "dream")).collect();
     std.sort();
-    let mut ids = vec![sm.add(name, "main", text)];
     for p in std {
         let module = format!("std.{}", p.file_stem().unwrap().to_str().unwrap());
         let text = change(&module, std::fs::read_to_string(&p).unwrap());
-        ids.push(sm.add(&p, module, text));
+        sm.add(&p, module, text);
     }
+}
+fn checked(mut sm: SourceMap, all: bool) -> (Program, SourceMap, Vec<Diag>) {
     let mut diags = vec![];
-    let mut asts: Vec<_> = ids
-        .iter()
-        .map(|id| {
-            let (a, d) = dream_parse::parse_file(*id, sm.file(*id));
+    let mut asts: Vec<_> = (0..sm.files.len() as u32)
+        .map(|i| {
+            let id = dream_base::FileId(i);
+            let (a, d) = dream_parse::parse_file(id, sm.file(id));
             diags.extend(d);
-            a
+            a.into()
         })
-        .collect();
+        .collect::<Vec<_>>();
     let expanded = dream_expand::expand_with(&mut asts, &mut sm, &Default::default(), dream_expand::Options::default());
     diags.extend(expanded.diags);
     let (p, d) = dream_sema::check(&asts, &sm, dream_sema::Options { check_all: all, hashes: true, ..Default::default() });
     diags.extend(d);
     diags.retain(|d| d.is_error());
     (p, sm, diags)
+}
+fn modules_below(folder: &Path, before: &str, found: &mut Vec<(PathBuf, String)>) {
+    let mut all: Vec<PathBuf> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).collect();
+    all.sort();
+    for f in all {
+        let name = format!("{before}{}", f.file_stem().unwrap().to_str().unwrap());
+        if f.is_dir() {
+            modules_below(&f, &format!("{name}."), found);
+        } else if f.extension().is_some_and(|x| x == "dream") {
+            found.push((f, name));
+        }
+    }
+}
+fn load_packages() -> (Program, SourceMap, Vec<Diag>, Vec<String>) {
+    let mut sm = SourceMap::default();
+    add_std(&mut sm, |_, text| text);
+    let mut names: Vec<String> = std::fs::read_dir(root().join("packages")).unwrap().map(|p| p.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    let uses: Vec<(String, u32)> = names.iter().cloned().zip(0..).collect();
+    let mut members = vec![];
+    let mut public = vec![];
+    for name in names {
+        let folder = root().join("packages").join(&name);
+        let mut modules = vec![];
+        modules_below(&folder.join("src"), "", &mut modules);
+        let all: Vec<String> = modules.iter().map(|m| m.1.clone()).collect();
+        let said = std::fs::read_to_string(folder.join("dream.toml")).unwrap();
+        let listed = said.lines().find_map(|l| l.strip_prefix("public = ")).map(|l| l.split('"').skip(1).step_by(2).map(String::from).collect::<Vec<_>>());
+        public.extend(listed.unwrap_or_else(|| vec![name.clone()]));
+        for (file, module) in modules {
+            let text = std::fs::read_to_string(&file).unwrap();
+            sm.add(file, module, text);
+        }
+        members.push(Member { global: name.clone(), name, version: String::new(), from: String::new(), files: Default::default(), sources: "src", uses: uses.clone(), public: all, accepted: vec![], is_vouched_for: true });
+    }
+    sm.packages = std::sync::Arc::new(Packages::new(Default::default(), String::new(), members, uses, vec![]));
+    let (p, sm, diags) = checked(sm, true);
+    (p, sm, diags, public)
 }
 
 const NAMES: [(u8, &str); 6] =
@@ -246,11 +291,7 @@ fn std_is_proven_up_to_its_ledger() {
     assert!(less.is_empty(), "std/dream.budget allows more than is open, ACCEPT_ASSUME=1 lowers it: {less:?}");
 }
 
-#[test]
-fn no_program_hands_an_address_to_std() {
-    let (p, _, diags) = load("empty", "fn main() {}", true);
-    assert!(diags.is_empty(), "{} errors in std", diags.len());
-    let open = crate::conditions_of_std(&p).assumed;
+fn addresses_taken_from_anybody(p: &Program, open: &[Assumption], is_open: impl Fn(DefId) -> bool) -> Vec<String> {
     let is_hidden = |d: DefId| {
         let def = &p.defs[d];
         !def.is_pub || def.internal || def.raw
@@ -261,7 +302,7 @@ fn no_program_hands_an_address_to_std() {
     for (d, sig) in p.fns.iter() {
         let parent = p.defs[*d].parent;
         let own = of(*d);
-        let is_reached = p.is_std(*d) && !is_hidden(*d) && (p.defs[parent].kind == DefKind::Module || own.is_some_and(|t| !is_hidden(t)));
+        let is_reached = is_open(*d) && !is_hidden(*d) && (p.defs[parent].kind == DefKind::Module || own.is_some_and(|t| !is_hidden(t)));
         if !is_reached || sig.params.iter().any(|q| q.ty.any(&mut |t| matches!(t.kind(), TyKind::Ptr(_)))) {
             continue;
         }
@@ -277,17 +318,43 @@ fn no_program_hands_an_address_to_std() {
             }
         }
     }
-    for (d, a) in p.adts.iter().filter(|(d, _)| p.is_std(**d) && !is_hidden(**d) && !p.defs[**d].sealed) {
+    for (d, a) in p.adts.iter().filter(|(d, _)| is_open(**d) && !is_hidden(**d) && !p.defs[**d].sealed) {
         let has_memory = a.variants.iter().flat_map(|v| &v.fields).any(|f| p.holds_memory(f.ty));
         if !has_memory && a.invariant.is_some_and(|i| p.contract(i).is_some_and(|b| !b.raw_requires.is_empty())) {
             told.push(format!("anybody can make a {}, and it states something about memory", p.path(*d)));
         }
     }
     told.sort();
+    told
+}
+
+#[test]
+fn no_program_hands_an_address_to_std() {
+    let (p, _, diags) = load("empty", "fn main() {}", true);
+    assert!(diags.is_empty(), "{} errors in std", diags.len());
+    let told = addresses_taken_from_anybody(&p, &crate::conditions_of_std(&p).assumed, |d| p.is_std(d));
     assert!(told.is_empty(), "every program can call this with numbers of its own, and std takes them for addresses; `@internal`, `@sealed` or `@raw` before the first `use` keeps it in std:\n{}", told.join("\n"));
 }
 
-const MISTAKES: [(&str, &str, &str); 32] = [
+#[test]
+fn no_program_hands_an_address_to_a_package() {
+    let (p, sm, diags, public) = load_packages();
+    assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sm, false)).collect::<String>());
+    let public: std::collections::HashSet<String> = public.into_iter().collect();
+    let module = |d: DefId| {
+        let mut at = d;
+        while p.defs[at].kind != DefKind::Module {
+            at = p.defs[at].parent;
+        }
+        p.path(at)
+    };
+    let seen: std::collections::HashSet<String> = p.fns.keys().map(|d| module(*d)).filter(|m| public.contains(m)).collect();
+    assert_eq!(seen.len(), public.len(), "{public:?}");
+    let told = addresses_taken_from_anybody(&p, &crate::conditions(&p, |d| !p.is_std(d)).assumed, |d| public.contains(&module(d)));
+    assert!(told.is_empty(), "every program can call this with numbers of its own, and the package takes them for addresses:\n{}", told.join("\n"));
+}
+
+const MISTAKES: [(&str, &str, &str); 34] = [
     ("std.vec", "self.ptr.add(n).store(move value)", "self.ptr.add(n + 1).store(move value)"),
     ("std.vec", "if n == self.cap { self.grow_for(1) }", ""),
     ("std.vec", "p.add(1).move_from(p, self.len -% index)", "p.add(1).move_from(p, self.len -% index +% 1)"),
@@ -312,9 +379,11 @@ const MISTAKES: [(&str, &str, &str); 32] = [
     ("std.collections", "if self.len == self.cap { self.grow() }", ""),
     ("std.collections", "self.cap = cap\n        self.mask = cap - 1", "self.cap = cap\n        self.mask = cap"),
     ("std.collections", "Alloc.free(self.ptr.cast<u8>(), self.cap * size_of<T>(), align_of<T>())", "Alloc.free(self.ptr.cast<u8>(), self.mask * size_of<T>(), align_of<T>())"),
-    ("std.map", "at = (at +% stride) & self.mask", "at = at +% stride"),
-    ("std.map", "((at -% GROUP) & self.mask) +% GROUP).store(tag)", "(at & self.mask) +% GROUP +% 1).store(tag)"),
-    ("std.map", "ptr_set(self.control(), EMPTY, self.mask + 1 + GROUP)", "ptr_set(self.control(), EMPTY, self.mask + 2 + GROUP)"),
+    ("std.map", "(hash >> 4) as usize & self.mask", "(hash >> 4) as usize"),
+    ("std.map", "(at +% GROUP) & self.mask", "at +% GROUP"),
+    ("std.map", "count.div_ceil(STEP) * STEP", "count / STEP * STEP"),
+    ("std.btree", "move_from(items.add(index), count - index)", "move_from(items.add(index), count - index + 1)"),
+    ("std.btree", "move_from(items.add(index + 1), count - index - 1)", "move_from(items.add(index + 1), count - index)"),
     ("std.alloc", "self.pos = p +% taken", "self.pos = p"),
     ("std.alloc", "taken <= self.end -% p", "taken <= self.end"),
     ("std.alloc", "max((size +% 7) & ~7, SMALLEST_HOLE)", "max((size +% 7) & ~3, SMALLEST_HOLE)"),
@@ -445,4 +514,21 @@ fn a_comparison_part_by_part_is_lawful_and_nothing_that_only_looks_like_one() {
     let mut lawful: Vec<&str> = p.impls.iter().filter(|(d, _)| !sh.is_std(**d) && crate::law::lawful(&sh, **d)).map(|(_, i)| p.defs[i.ty.as_adt().unwrap().0].name.as_str()).collect();
     lawful.sort_unstable();
     assert_eq!(lawful, ["Large", "Partly", "Whole"]);
+}
+
+#[test]
+fn a_packed_body_is_read_as_it_was() {
+    let (mut p, _, diags) = load("empty", "fn main() {}", true);
+    assert!(diags.is_empty());
+    prove_all(&mut p, Options { optimize: true, ..Options::default() }, None);
+    let before = p.bodies.clone();
+    p.pack_bodies();
+    let size: usize = before.raw.iter().flatten().map(|b| b.exprs.len()).sum();
+    let wrong: Vec<String> = p.defs.ids().filter(|d| format!("{:?}", p.contract(*d)) != format!("{:?}", before[*d].as_deref())).map(|d| p.path(d)).collect();
+    assert!(wrong.is_empty() && size > 100_000, "{}", wrong.join("\n"));
+    let changed = p.with_bodies().find(|d| before[*d].as_ref().is_some_and(|b| b.facts.iter().any(|f| *f != 0))).unwrap();
+    let mut other = before[changed].clone().unwrap();
+    other.facts.fill(0);
+    p.bodies[changed] = Some(other);
+    assert!(p.contract(changed).unwrap().facts.iter().all(|f| *f == 0));
 }

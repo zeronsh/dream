@@ -1,0 +1,18 @@
+@noinline
+fn empty_if(mut bins: Vec<u64>, wanted: bool) -> u64 {
+    let before = bins[1]
+    if !wanted { return 0 }
+    bins[0] = 1
+    bins[1] = 0
+    if before != 0 { return before + bins[1] }
+    7
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var bins = [5u64, 6, 8].to_vec()
+    let kept = empty_if(mut bins, false)
+    let emptied = empty_if(mut bins, true)
+    Out.println("{kept} {emptied} {empty_if(mut bins, true)} {bins:?}")
+}

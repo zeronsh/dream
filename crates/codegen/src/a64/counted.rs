@@ -1,10 +1,11 @@
-use dream_base::FxHashMap;
+use dream_base::{FxHashMap, Span};
 use dream_ir::build::Builder;
 use dream_ir::*;
 
 const MOST_PLACES: usize = 8;
 const LONGEST_STEP: u64 = 1 << 12;
 const FARTHEST: u64 = 1 << 48;
+const LONGEST_MOVE: i32 = 1 << 8;
 
 struct Counted {
     block: Block,
@@ -173,7 +174,8 @@ fn rewrite(f: &mut Function, c: &Counted, end: Value) {
         (Some(x), Some(y)) => e.i64(x.wrapping_sub(y)),
         _ => e.bin(BinOp::Sub, start, end),
     };
-    let ends: Vec<Value> = c.places.iter().map(|(base, scale)| e.addr(*base, end, *scale, 0)).collect();
+    let walks: Vec<Option<Walk>> = c.places.iter().map(|place| walk(&mut e, c, *place, start, step)).collect();
+    let ends: Vec<Value> = c.places.iter().zip(&walks).map(|((base, scale), w)| if w.is_some() { Value::NONE } else { e.addr(*base, end, *scale, 0) }).collect();
     let zero = e.i64(0);
     let from = if unit > 1 { times(&mut e, from, unit as i64) } else { from };
     let step = e.i64(step * unit as i64);
@@ -185,13 +187,76 @@ fn rewrite(f: &mut Function, c: &Counted, end: Value) {
         if let Inst::Addr { base, index, scale, .. } = &mut f.insts[i].op
             && *index == c.counter
         {
-            *base = ends[c.places.iter().position(|p| *p == (*base, *scale)).unwrap()];
+            let k = c.places.iter().position(|p| *p == (*base, *scale)).unwrap();
+            if let Some(w) = &walks[k] {
+                f.insts[i].op = Inst::Addr { base: w.pointer, index: Value::NONE, scale: 1, disp: -w.last };
+                continue;
+            }
+            *base = ends[k];
             *scale /= unit;
         }
     }
+    for w in walks.iter().flatten() {
+        let at = f.blocks[c.block].insts.iter().position(|i| *i == c.cmp).unwrap();
+        f.blocks[c.block].insts.insert(at, w.step);
+    }
     let Inst::Cmp(k, ..) = f.insts[c.cmp].op else { unreachable!() };
     f.insts[c.cmp].op = Inst::Cmp(k, c.next, zero);
-    f.blocks[c.before].term = term;
+    let Term::Jump(mut to) = term else { unreachable!() };
+    let started: Vec<Value> = f.vals[to.args].iter().copied().chain(walks.iter().flatten().map(|w| w.start)).collect();
+    to.args = f.vals.extend(started);
+    f.blocks[c.before].term = Term::Jump(to);
+    let Term::Br { mut then, mut els, cond, hint } = f.blocks[c.block].term else { unreachable!() };
+    let again = if then.block == c.block { &mut then } else { &mut els };
+    let moved: Vec<Value> = f.vals[again.args].iter().copied().chain(walks.iter().flatten().map(|w| f.insts[w.step].first)).collect();
+    again.args = f.vals.extend(moved);
+    f.blocks[c.block].term = Term::Br { cond, then, els, hint };
+}
+
+struct Walk {
+    start: Value,
+    pointer: Value,
+    step: InstId,
+    last: i32,
+}
+
+fn walk(e: &mut Builder, c: &Counted, (base, scale): (Value, u32), start: Value, step: i64) -> Option<Walk> {
+    let f = &mut *e.f;
+    let mut places: Vec<Value> = vec![];
+    let mut touched: Vec<(i32, u32)> = vec![];
+    for &i in &f.blocks[c.block].insts {
+        match f.insts[i].op {
+            Inst::Addr { base: b, index, scale: s, disp: 0 } if index == c.counter && (b, s) == (base, scale) => {
+                places.push(f.insts[i].first);
+                continue;
+            }
+            Inst::Load(ty, p, off, _) if places.contains(&p) => {
+                touched.push((off, ty.bytes()));
+                continue;
+            }
+            Inst::Store(v, p, off, _) if places.contains(&p) && !places.contains(&v) => {
+                touched.push((off, f.ty(v).bytes()));
+                continue;
+            }
+            Inst::Addr { index, base: b, scale: s, .. } if index == c.counter && (b, s) == (base, scale) => return None,
+            _ => {}
+        }
+        let mut other = false;
+        f.operands(&f.insts[i].op, |v| other |= places.contains(&v));
+        if other {
+            return None;
+        }
+    }
+    let by = i32::try_from(step.checked_mul(scale as i64)?).ok().filter(|by| (1..=LONGEST_MOVE).contains(by))?;
+    let &(last, size) = touched.last()?;
+    if touched.iter().all(|t| t.0 == last) {
+        return None;
+    }
+    let neighbor = touched.iter().rfind(|t| t.0 != last && t.1 == size).filter(|t| size >= 4 && t.0.abs_diff(last) == size);
+    let last = neighbor.map_or(last, |t| t.0.min(last));
+    let pointer = f.add_param(c.block, Type::PTR);
+    let node = f.make_inst(Inst::Addr { base: pointer, index: Value::NONE, scale: 1, disp: by }, &[Type::PTR], Span::NONE);
+    Some(Walk { start: e.addr(base, start, scale, last), pointer, step: node, last })
 }
 fn times(e: &mut Builder, x: Value, by: i64) -> Value {
     if let Some(k) = e.f.as_iconst(x) {

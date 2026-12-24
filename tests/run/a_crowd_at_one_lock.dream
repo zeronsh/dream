@@ -1,0 +1,54 @@
+use std.lock.Lock
+use std.sync.Atomic
+use std.thread.threads
+
+struct Pair {
+    left: u64
+    right: u64
+}
+
+fn main()
+    needs Out, Alloc
+{
+    for crowd in [2usize, 5, 16] {
+        let pair: Lock<Pair> = Lock.new(Pair { left: 0, right: 0 })
+        let torn = Atomic.new(0u32)
+        let tried = Atomic.new(0u64)
+        threads(|mut all| {
+            for who in 0..crowd {
+                all.start(|| {
+                    for i in 0..4000usize {
+                        match (i + who) % 5 {
+                            0 | 1 => pair.change(|mut p| { p.left += 1; p.right += 1 })
+                            2 | 3 => if !pair.read(|p| p.left == p.right) { torn.add(1) }
+                            _ => {
+                                let done = pair.try_change(|mut p| {
+                                    p.left += 1
+                                    p.right += 1
+                                })
+                                if done is Some(_) { tried.add(1) }
+                            }
+                        }
+                    }
+                })
+            }
+        })
+        assert torn.load() == 0
+        let expected = crowd as u64 * 1600 + tried.load()
+        let whole = pair.read(|p| p.left == expected && p.right == expected)
+        assert whole
+        let turn: Lock<usize> = Lock.new(0)
+        threads(|mut all| {
+            for who in 0..crowd {
+                all.start(|| {
+                    for round in 0..50usize {
+                        turn.change_when(|t| t == round * crowd + who, |mut t| t += 1)
+                    }
+                })
+            }
+        })
+        let turns = turn.read(|t| t)
+        assert turns == 50 * crowd
+    }
+    Out.println("nobody is lost in the crowd")
+}

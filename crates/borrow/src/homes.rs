@@ -86,6 +86,7 @@ impl<'a> Checker<'a> {
             true => declared != self.is_handler_self(l),
             false => declared && (mode != Mode::Read || self.callers_know(contract, l)) || is_callback,
         };
+        let in_current = in_current && !(self.homes.is_some() && !is_callback && self.is_taken_unasked(if is_handler { contract } else { self.def }, l));
         self.token(if in_current { Token::Caller { alloc: true } } else { Token::Param { local: l, slot: flow::OWNED as u8 } })
     }
 
@@ -97,6 +98,11 @@ impl<'a> Checker<'a> {
         let Some(declared) = sig.params.get(at) else { return true };
         let mut told = self.s.props.within(sig.generics.bounds.clone());
         told.of(self.p, declared.ty) & props::SHARED != 0
+    }
+
+    fn is_taken_unasked(&mut self, asked: DefId, l: LocalId) -> bool {
+        let (Some(sig), Some(at)) = (self.p.fns.get(&asked), self.param_index(l)) else { return false };
+        sig.params.get(at).is_some_and(|q| !self.may_grow(q.ty, &sig.generics))
     }
 
     fn takes_over(&mut self) -> bool {
@@ -324,15 +330,22 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn check_provided_memory(&mut self, service: Ty, value: ExprId, home: Set) {
-        if home.is_empty() || !self.reach {
-            return;
-        }
+    pub fn check_provided_memory(&mut self, service: Ty, value: ExprId, val: Val) {
         let alloc = self.p.lang.items.get(&sym::ALLOC).copied();
         if !self.captured_services(service, self.ty(value)).iter().any(|s| matches!(s.kind(), TyKind::Service(d, _) if Some(d) == alloc)) {
             return;
         }
-        self.check_home_of_handler(service, value, home);
+        if self.reach && !val.home.is_empty() {
+            self.check_home_of_handler(service, value, val.home);
+        }
+        if self.grows(self.ty(value), Mode::Mut) {
+            let all = val.all(&mut self.s.sets);
+            let tokens = &self.s.tokens;
+            let places = self.s.sets.filter(all, |t| matches!(tokens.all[t as usize], Token::Loan { exclusive: true, .. }));
+            let here = self.alloc_region();
+            self.rehome(NOWHERE, places, here, &mut vec![]);
+            self.store_through(places, Val { owned: here, ..Val::NONE }, self.span(value), &mut vec![]);
+        }
     }
     pub fn check_home_of_handler(&mut self, service: Ty, value: ExprId, home: Set) {
         let here = self.alloc_region();

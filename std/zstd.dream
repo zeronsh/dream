@@ -465,6 +465,22 @@ fn extra_of(slot: u64) -> u32 { slot as u32 >> EXTRA }
 fn base_of(slot: u64) -> usize { (slot >> 32) as usize }
 
 @inline
+fn next_of(slot: u64, mut word: u64) -> usize {
+    let bits = (slot >> MOVE) as u32 & 15
+    let more = word & low_bits(bits)
+    word >>= bits
+    ((slot >> NEXT) +% more) as usize
+}
+
+@inline
+fn grown(slot: u64, mut word: u64) -> usize {
+    let bits = extra_of(slot)
+    let more = word & low_bits(bits)
+    word >>= bits
+    base_of(slot) +% more as usize
+}
+
+@inline
 fn turn(mut first: usize, mut second: usize, mut third: usize, far: usize, no_run: bool) {
     if far > 3 {
         third = second
@@ -506,7 +522,7 @@ fn swiftly(
     let limit = out.len - SLACK
     let most = min(most, BLOCK) + SLACK
     let used = targets.used
-    if used > most { fail Damaged }
+    if used > most - SLACK || targets.to > limit { fail Damaged }
     var unread = literals[used..most]
     var rest = data[low..bits.at + 8]
     var (held, left) = (bits.held, bits.left)
@@ -514,41 +530,34 @@ fn swiftly(
     var (first, second, third) = (targets.first, targets.second, targets.third)
     var to = targets.to
     var count = count
-    while count > 1 && rest.len >= 32 {
+    while count > 1 && rest.len >= 32
+        invariant to <= limit && unread.len >= SLACK
+    {
         let run_slot = slots[RUNS + (run_at & (STATES - 1))]
         let match_slot = slots[MATCHES + (match_at & (STATES - 1))]
         let offset_slot = slots[OFFSETS + (offset_at & (STATES - 1))]
         let all = run_slot as u32 +% match_slot as u32 +% offset_slot as u32
-        if all & 255 > 56 { break }
+        if all as u8 > 56 { break }
         rest = rest[..rest.len -% 7 +% (left >> 3 & 7) as usize]
         held = rest.read<u64>(rest.len - 8)
         left = (left | 56) -% all
-        let place = left +% (all >> MOVE)
-        let more = held >> (place & 63)
-        let run = base_of(run_slot) +% (more & low_bits(extra_of(run_slot))) as usize
-        let place = place +% extra_of(run_slot)
-        let more = held >> (place & 63)
-        let len = base_of(match_slot) +% (more & low_bits(extra_of(match_slot))) as usize
-        let place = place +% extra_of(match_slot)
-        let more = held >> (place & 63)
-        let far = base_of(offset_slot) +% (more & low_bits(extra_of(offset_slot))) as usize
-        let place = left
-        offset_at = moved(offset_slot, held >> (place & 63))
-        let place = place +% ((offset_slot >> MOVE) as u32 & 15)
-        match_at = moved(match_slot, held >> (place & 63))
-        let place = place +% ((match_slot >> MOVE) as u32 & 15)
-        run_at = moved(run_slot, held >> (place & 63))
-        count -= 1
+        var word = held >> (left & 63)
+        offset_at = next_of(offset_slot, mut word)
+        match_at = next_of(match_slot, mut word)
+        run_at = next_of(run_slot, mut word)
+        let run = grown(run_slot, mut word) as u32 as usize
+        let len = grown(match_slot, mut word) as u32 as usize
+        let far = grown(offset_slot, mut word)
         turn(mut first, mut second, mut third, far, run == 0)
-        if run + SLACK > unread.len { fail Damaged }
-        if to > limit || run + len > limit - to { fail Damaged }
+        count -= 1
+        if run > unread.len - SLACK || run + len > limit - to { fail Damaged }
         copy_over(unread, 0, mut out, to, run)
         unread = unread[run..]
         to += run
-        if first == 0 { fail Damaged }
-        if first <= to {
+        if first -% 1 < to {
             copy_back(mut out, to, first, len)
         } else {
+            if first == 0 { fail Damaged }
             copy_old(mut out, to, old_end, window, first, len)?
         }
         to += len
@@ -601,7 +610,12 @@ struct Decoder {
     direct: bool = false
 }
 
-const LONGEST_HEAD: usize = 18
+fn head_size(flags: u8) -> usize {
+    let single = flags & 32 != 0
+    let named = [0usize, 1, 2, 4][flags as usize & 3]
+    let sized = [single as usize, 2, 4, 8][flags as usize >> 6 & 3]
+    5 + !single as usize + named + sized
+}
 
 fn is_skipped(data: [u8]) -> bool { data.len >= 4 && data.read<u32>(0) >> 4 == 0x184d2a5 }
 
@@ -735,14 +749,16 @@ impl Decoder {
     fn has_next(self, data: [u8]) -> bool {
         let have = data.len - min(self.at, data.len)
         if !self.in_frame {
-            return have >= LONGEST_HEAD || have >= 8 && is_skipped(data[self.at..])
+            if have >= 8 && is_skipped(data[self.at..]) { return true }
+            return have >= 5 && have >= head_size(data[self.at + 4]) + 3
         }
         if have < 3 { return false }
         let kind = data[self.at] >> 1 & 3
         let size = (data[self.at] as usize |
                 (data[self.at + 1] as usize) << 8 |
                 (data[self.at + 2] as usize) << 16) >> 3
-        have >= min(if kind == 1 { 1 } else { size }, BLOCK) + 7
+        let sum = if self.checked && data[self.at] & 1 == 1 { 4usize } else { 0 }
+        have >= min(if kind == 1 { 1 } else { size }, BLOCK) + 3 + sum
     }
 
     fn frame(mut self, data: [u8])
@@ -1330,4 +1346,20 @@ test "zstd data that arrives in pieces" {
         from.finish()
         expect try from.next_pushed() is Err(_)
     }
+}
+
+test "a block of zstd is given out as soon as all of it is there" {
+    let made = b"\x28\xb5\x2f\xfd\0\0\x18\0\0abc\x23\0\0z\x28\xb5\x2f\xfd\0\0\x11\0\0de"
+    let ends = [(12usize, 3usize), (16, 7), (27, 9)]
+    var from = UnzstdStream.new()
+    var got: Vec<u8> = []
+    for i in 0..made.len {
+        from.push(made[i..i + 1])
+        while from.next_pushed()? is Some(text) { got.extend(text) }
+        var wanted = 0usize
+        for (end, count) in ends { if i + 1 >= end { wanted = count } }
+        expect got.len == wanted
+    }
+    from.finish()
+    expect from.next_pushed()? == Some([]) && got == b"abczzzzde"
 }

@@ -1,13 +1,16 @@
-use std.cpu.has_aes
+use std.cpu.{AES, AES_IN_VECTORS, has_aes, has_wide_aes, on_cpu_with, on_newer_cpu}
 use std.intrinsics.{
-    aes_last_round, aes_round, aes_undo_last_round, aes_undo_round, bswap, ptr_cast, simd_load,
-    simd_shuffle_bytes, slice_ptr
+    aes_last_round, aes_last_round_wide, aes_round, aes_round_wide, aes_undo_last_round,
+    aes_undo_round, bswap, ptr_cast, simd_load, simd_shuffle_bytes, slice_ptr
 }
 
 const MOST_ROUNDS: usize = 14
 const TOGETHER: usize = 8
+const WIDE: usize = 64
+const REVERSED: [u8; 16] = [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
 
 type Bytes = Simd<u8, 16>
+type WideBytes = Simd<u8, 64>
 
 comptime fn places(turned: usize, down: usize) -> [u8; 16] {
     var all = [0u8; 16]
@@ -309,23 +312,98 @@ impl Aes {
         for r in 1..self.rounds { x = aes_undo_round(x, self.second(r)) }
         aes_undo_last_round(x, self.second(self.rounds)).to_array()
     }
-    fn encrypt_together(self, blocks: [Bytes; 8]) -> [Bytes; 8] {
-        if !has_aes() { return encrypt_in_planes(self, blocks) }
-        var x = blocks
-        for i in 0..TOGETHER { x[i] ^= self.first(0) }
-        for r in 1..self.rounds {
-            let key = self.first(r)
-            for i in 0..TOGETHER { x[i] = aes_round(x[i], key) }
+    fn apply_batches(self, high: u64, low: u64, from: usize, mut data: [u8]) -> usize
+        requires on_cpu_with(AES) && from <= data.len / 16
+        ensures result <= data.len / 16
+    {
+        var done = from
+        while data.len / 16 - done >= TOGETHER {
+            let first = Simd<u64, 2>.load([low +% done as u64, high])
+            var x = [self.first(0); TOGETHER]
+            for i in 0..TOGETHER { x[i] ^= counter(first, i) }
+            for r in 1..self.rounds {
+                let key = self.first(r)
+                for i in 0..TOGETHER { x[i] = aes_round(x[i], key) }
+            }
+            let last = self.first(self.rounds)
+            for i in 0..TOGETHER {
+                let place = (done + i) * 16
+                let given = Bytes.load(data[place..place + 16])
+                (aes_last_round(x[i], last) ^ given).store(mut data[place..place + 16])
+            }
+            done += TOGETHER
         }
-        for i in 0..TOGETHER { x[i] = aes_last_round(x[i], self.first(self.rounds)) }
+        done
+    }
+    @inline
+    fn wide_key(self, r: usize) -> WideBytes
+        requires r <= MOST_ROUNDS
+    {
+        four_times(self.first(r))
+    }
+    @inline
+    fn wide_stream<const N: usize>(self, mut counts: Simd<u64, 8>) -> [WideBytes; N]
+        requires on_cpu_with(AES_IN_VECTORS) && on_newer_cpu()
+    {
+        let four = Simd<u64, 8>.load([4, 0, 4, 0, 4, 0, 4, 0])
+        let reversed = four_times(Simd.load(REVERSED))
+        var x = [self.wide_key(0); N]
+        for i in 0..N {
+            x[i] ^= simd_shuffle_bytes(counts.view_as<u8, 64>(), reversed)
+            counts += four
+        }
+        for r in 1..self.rounds {
+            let key = self.wide_key(r)
+            for i in 0..N { x[i] = aes_round_wide(x[i], key) }
+        }
+        let last = self.wide_key(self.rounds)
+        for i in 0..N { x[i] = aes_last_round_wide(x[i], last) }
         x
+    }
+    fn apply_wide(self, high: u64, low: u64, mut data: [u8]) -> usize
+        requires on_cpu_with(AES_IN_VECTORS) && on_newer_cpu()
+        ensures result <= data.len
+    {
+        var counts = Simd<u64, 8>.load([low, high, low +% 1, high, low +% 2, high, low +% 3, high])
+        var at = 0usize
+        while data.len - at >= WIDE * TOGETHER {
+            let stream = self.wide_stream<TOGETHER>(mut counts)
+            for i in 0..TOGETHER {
+                let place = at + i * WIDE
+                (Simd.load(data[place..place + WIDE]) ^ stream[i]).store(
+                    mut data[place..place + WIDE]
+                )
+            }
+            at += WIDE * TOGETHER
+        }
+        while data.len - at >= WIDE {
+            let stream = self.wide_stream<1>(mut counts)
+            (Simd.load(data[at..at + WIDE]) ^ stream[0]).store(mut data[at..at + WIDE])
+            at += WIDE
+        }
+        at
     }
     pub fn apply_counter(self, start: [u8; 16], mut data: [u8]) {
         let given = Simd<u8, 16>.load(start).view_as<u64, 2>()
         let (high, low) = (bswap(given.lane(0)), bswap(given.lane(1)))
+        let before = 0 -% low
+        if before != 0 && before <= (data.len / 16) as u64 {
+            let cut = before as usize * 16
+            self.apply_from(high, low, mut data[..cut])
+            self.apply_from(high +% 1, 0, mut data[cut..])
+        } else {
+            self.apply_from(high, low, mut data)
+        }
+    }
+    fn apply_from(self, high: u64, low: u64, mut data: [u8]) {
+        let alone = has_aes()
         var done = 0usize
+        if data.len >= WIDE && has_wide_aes() {
+            done = self.apply_wide(high, low, mut data) / 16
+        }
+        if alone { done = self.apply_batches(high, low, done, mut data) }
         while data.len - done * 16 >= TOGETHER * 16 {
-            let stream = self.encrypt_together(eight_counters(high, low, done))
+            let stream = encrypt_in_planes(self, eight_counters(high, low, done))
             for i in 0..TOGETHER {
                 let at = (done + i) * 16
                 (Simd.load(data[at..at + 16]) ^ stream[i]).store(mut data[at..at + 16])
@@ -333,7 +411,6 @@ impl Aes {
             done += TOGETHER
         }
         if done * 16 == data.len { return }
-        let alone = has_aes()
         var stream = eight_counters(high, low, done)
         if !alone { stream = encrypt_in_planes(self, stream) }
         for (i, block) in stream.iter().enumerate() {
@@ -346,13 +423,21 @@ impl Aes {
 }
 
 @inline
+fn four_times(x: Bytes) -> WideBytes {
+    let two: Simd<u8, 32> = x.join(x)
+    two.join(two)
+}
+
+@inline
+fn counter(first: Simd<u64, 2>, i: usize) -> Bytes {
+    let next = first + Simd<u64, 2>.splat(0).with_lane(0, i as u64)
+    placed(next.view_as<u8, 16>(), REVERSED)
+}
+
 fn eight_counters(high: u64, low: u64, done: usize) -> [Bytes; 8] {
+    let first = Simd<u64, 2>.load([low +% done as u64, high])
     var all: [Bytes; 8] = [Simd.splat(0); 8]
-    for i in 0..TOGETHER {
-        let next = low +% (done + i) as u64
-        let carried = high +% (next < low) as u64
-        all[i] = Simd<u64, 2>.load([bswap(carried), bswap(next)]).view_as<u8, 16>()
-    }
+    for i in 0..TOGETHER { all[i] = counter(first, i) }
     all
 }
 
@@ -410,12 +495,40 @@ test "eight blocks at once are eight blocks" {
     for size in [16usize, 24, 32] {
         let aes = Aes.new(key[..size])
         let coded = encrypt_in_planes(aes, blocks)
-        let together = aes.encrypt_together(blocks)
         let back = decrypt_in_planes(aes, coded)
         for i in 0..8usize {
             expect coded[i].to_array() == aes.encrypt(blocks[i].to_array())
-            expect coded[i].to_array() == together[i].to_array()
             expect back[i].to_array() == blocks[i].to_array()
+        }
+    }
+}
+
+fn count_up(mut counter: [u8; 16]) {
+    var i = 16usize
+    while i > 0 {
+        i -= 1
+        counter[i] +%= 1
+        if counter[i] != 0 { return }
+    }
+}
+
+test "a counter of every length" {
+    for key in [16usize, 24, 32] {
+        let aes = Aes.new([5u8; 32][..key])
+        for (low, last) in [(0u8, 0u8), (200, 250), (255, 250), (255, 200), (255, 255)] {
+            var start = [low; 16]
+            start[15] = last
+            var stream = [0u8; 1300]
+            var counter = start
+            for at in 0..stream.len / 16 {
+                stream[at * 16..at * 16 + 16].copy_from(aes.encrypt(counter))
+                count_up(mut counter)
+            }
+            for len in 0..1296usize {
+                var data = [0u8; 1300]
+                aes.apply_counter(start, mut data[..len])
+                expect data[..len] == stream[..len] && data[len] == 0
+            }
         }
     }
 }
@@ -432,12 +545,7 @@ test "a long counter" {
         let stream = aes.encrypt(counter)
         expect data[k] == stream[k % 16]
         if k % 16 == 15 {
-            var i = 16usize
-            while i > 0 {
-                i -= 1
-                counter[i] +%= 1
-                if counter[i] != 0 { break }
-            }
+            count_up(mut counter)
         }
     }
 }

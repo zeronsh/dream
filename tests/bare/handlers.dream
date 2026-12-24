@@ -4,7 +4,7 @@ use serial.{power_off, say, say_panic}
 use std.bare
 use std.bare.{Bell, Held, Image}
 use std.cpu.on_arm
-use std.device.{Both, Reads, Row, Window, Writes}
+use device.{Both, Reads, Row, Window, Writes}
 use std.intrinsics.privileged
 use std.task.TaskIo
 

@@ -1,0 +1,158 @@
+#![cfg(any(all(target_arch = "x86_64", target_os = "linux"), all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))))]
+
+mod common;
+use common::{agree, valid};
+use dream_interp::rng::Rng;
+use dream_ir::parse::parse_module;
+use std::fmt::Write;
+
+const SHAPES: [(&str, u32); 5] = [("i8x16", 16), ("i16x8", 8), ("i32x4", 4), ("i64x2", 2), ("i8x16", 16)];
+
+struct Text {
+    text: String,
+    next: usize,
+    block: usize,
+}
+impl Text {
+    fn put(&mut self, op: String) -> usize {
+        self.next += 1;
+        writeln!(self.text, "  v{} = {op}", self.next - 1).unwrap();
+        self.next - 1
+    }
+    fn number(&mut self, k: i64) -> usize {
+        self.put(format!("iconst.i32 {k}"))
+    }
+    fn fresh(&mut self) -> usize {
+        self.next += 1;
+        self.next - 1
+    }
+    fn add(&mut self, sum: usize, v: usize) -> usize {
+        let three = self.number(3);
+        let sum = self.put(format!("mul v{sum}, v{three}"));
+        self.put(format!("add v{sum}, v{v}"))
+    }
+}
+
+fn mask(r: &mut Rng, t: &mut Text, lanes: u32, ty: &str) -> usize {
+    let a = t.put(format!("load.{ty} v0 + {} align 1", 16 * r.below(16)));
+    let truth = match r.below(3) {
+        0 => a,
+        _ => {
+            let b = t.put(format!("load.{ty} v0 + {} align 1", 16 * r.below(16)));
+            t.put(format!("cmp.{} v{a}, v{b}", ["eq", "ult", "sle"][r.below(3)]))
+        }
+    };
+    let all = (1i64 << lanes) - 1;
+    let mut m = t.put(format!("movemask v{truth}"));
+    for _ in 0..r.below(4) {
+        m = match r.below(5) {
+            0 | 1 | 2 => {
+                let k = t.number([all >> 1, all & !1, all & 0x5555, all & 0x0ff0, 1, all, all << 1, -1][r.below(8)]);
+                t.put(if r.below(2) == 0 { format!("and v{m}, v{k}") } else { format!("and v{k}, v{m}") })
+            }
+            3 => {
+                let k = t.number(all);
+                let other = t.put(format!("not v{m}"));
+                t.put(format!("and v{other}, v{k}"))
+            }
+            _ => {
+                let one = t.number(-1);
+                let less = t.put(format!("add v{m}, v{one}"));
+                t.put(format!("and v{m}, v{less}"))
+            }
+        };
+    }
+    m
+}
+
+fn web(r: &mut Rng) -> String {
+    let mut t = Text { text: "func @main(v0: ptr) -> i64 export {\nb0:\n".into(), next: 1, block: 0 };
+    let mut sum = t.number(1);
+    for _ in 0..1 + r.below(4) {
+        let (ty, lanes) = SHAPES[r.below(5)];
+        let m = mask(r, &mut t, lanes, ty);
+        let zero = t.number(if r.below(8) == 0 { (1 << lanes) - 1 } else { 0 });
+        let (a, b, c) = (t.block + 1, t.block + 2, t.block + 3);
+        t.block += 3;
+        match r.below(6) {
+            0 => {
+                let any = t.put(format!("cmp.ne v{m}, v{zero}"));
+                let any = t.put(format!("zext.i32 v{any}"));
+                sum = t.add(sum, any);
+            }
+            1 => {
+                let first = t.put(format!("ctz v{m}"));
+                sum = t.add(sum, first);
+            }
+            2 => {
+                let any = t.put(format!("cmp.eq v{m}, v{zero}"));
+                let out = t.fresh();
+                writeln!(t.text, "  br v{any}, b{c}(v{sum}), b{a}\nb{a}:").unwrap();
+                let odd = t.put(format!("load.i8 v0 + {} align 1", r.below(256)));
+                let odd = t.put(format!("zext.i32 v{odd}"));
+                let one = t.number(100);
+                let low = t.put(format!("cmp.ult v{odd}, v{one}"));
+                let more = t.add(sum, odd);
+                writeln!(t.text, "  br v{low}, b{b}, b{c}(v{more})\nb{b}:").unwrap();
+                let first = t.put(format!("ctz v{m}"));
+                let more = t.add(sum, first);
+                writeln!(t.text, "  jump b{c}(v{more})\nb{c}(v{out}: i32):").unwrap();
+                sum = out;
+            }
+            3 => {
+                let (at, had, out) = (t.fresh(), t.fresh(), t.fresh());
+                let none = t.number(0);
+                let any = t.put(format!("cmp.ne v{m}, v{none}"));
+                writeln!(t.text, "  br v{any}, b{a}(v{m}, v{sum}), b{c}(v{sum})\nb{a}(v{at}: i32, v{had}: i32):").unwrap();
+                let first = t.put(format!("ctz v{at}"));
+                let more = t.add(had, first);
+                let one = t.number(-1);
+                let less = t.put(format!("add v{at}, v{one}"));
+                let left = t.put(format!("and v{at}, v{less}"));
+                let left = if r.below(3) == 0 {
+                    let k = t.number((1 << lanes) - 1 >> r.below(3));
+                    t.put(format!("and v{left}, v{k}"))
+                } else {
+                    left
+                };
+                let any = t.put(format!("cmp.ne v{left}, v{none}"));
+                writeln!(t.text, "  br v{any}, b{a}(v{left}, v{more}), b{c}(v{more})\nb{c}(v{out}: i32):").unwrap();
+                sum = out;
+            }
+            4 => {
+                let other = mask(r, &mut t, lanes, ty);
+                let any = t.put(format!("cmp.ne v{m}, v{zero}"));
+                let (one, out) = (t.fresh(), t.fresh());
+                writeln!(t.text, "  br v{any}, b{b}(v{m}), b{b}(v{other})\nb{b}(v{one}: i32):").unwrap();
+                let any = t.put(format!("cmp.ne v{one}, v{zero}"));
+                writeln!(t.text, "  br v{any}, b{a}, b{c}(v{sum})\nb{a}:").unwrap();
+                let first = t.put(format!("ctz v{one}"));
+                let more = t.add(sum, first);
+                writeln!(t.text, "  jump b{c}(v{more})\nb{c}(v{out}: i32):").unwrap();
+                sum = out;
+            }
+            _ => sum = t.add(sum, m),
+        }
+    }
+    let whole = t.put(format!("zext.i64 v{sum}"));
+    t.text + &format!("  ret v{whole}\n}}\n")
+}
+
+#[test]
+fn masks_of_lanes_mean_what_their_bits_say() {
+    let count = std::env::var("DREAM_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(400);
+    for seed in 0..count {
+        let r = &mut Rng::new(seed);
+        let text = web(r);
+        let m = parse_module(&text).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
+        dream_ir::verify::module(&m).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
+        if seed % 16 == 0 {
+            valid(&m);
+        }
+        for _ in 0..3 {
+            let few = r.below(3);
+            let mem: Vec<u8> = (0..1024).map(|_| if few == 0 { [0, 0xff, 0x80][r.below(3)] } else if r.below(4) == 0 { 0xff } else { few as u8 }).collect();
+            agree(m.clone(), m.find("main").unwrap(), mem).unwrap_or_else(|e| panic!("seed {seed}: {e}\n{text}"));
+        }
+    }
+}

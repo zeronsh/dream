@@ -66,6 +66,9 @@ impl Assembler for Asm {
     fn align_loop(&mut self, log2: u8, end: Label) {
         self.align_loop(log2, end);
     }
+    fn align_ahead(&mut self) {
+        self.align_ahead();
+    }
     fn here(&self) -> u32 {
         self.pos()
     }
@@ -209,7 +212,7 @@ impl Emit<X64> for Emitter<'_> {
                     } else if d != s {
                         self.asm.mov(Sz::Q, d, s);
                     }
-                } else if d == s || i.has(MInst::FLAGS_USED) {
+                } else if d == s && !self.flags_stay() || i.has(MInst::FLAGS_USED) {
                     if d != s {
                         self.asm.mov(sz, d, s);
                     }
@@ -220,10 +223,9 @@ impl Emit<X64> for Emitter<'_> {
             }
             Add => {
                 let (d, x, y) = (self.r(0), self.r(1), self.r(2));
-                if d == x {
-                    self.asm.alu(ALU[0], sz, d, y);
-                } else if d == y {
-                    self.asm.alu(ALU[0], sz, d, x);
+                let adds = d == x || d == y;
+                if adds && (i.has(MInst::FLAGS_USED) || !self.flags_stay()) {
+                    self.asm.alu(ALU[0], sz, d, if d == x { y } else { x });
                 } else if i.has(MInst::FLAGS_USED) {
                     self.asm.mov(sz, d, x);
                     self.asm.alu(ALU[0], sz, d, y);
@@ -429,6 +431,7 @@ impl Emit<X64> for Emitter<'_> {
                     }
                 }
             }
+            Syscall if i.imm == 2 => self.asm.syscall_with_last_on_stack(Reg::RCX),
             Syscall => self.asm.syscall(),
             Machine | MachineOnStack => {
                 if self.f.opnds(i).first().is_some_and(|o| o.con == Con::Tied) {
@@ -514,7 +517,7 @@ impl Emit<X64> for Emitter<'_> {
             }
             Ret => {
                 if self.f.upper_halves == UpperHalves::Cleared || self.f.upper_halves == UpperHalves::ClearedAfterCalls && self.framed {
-                    self.asm.vzeroupper();
+                    self.clear_upper_halves();
                 }
                 let cleared = self.epilogue(i.sub == 3);
                 if self.f.own_stack {
@@ -577,7 +580,7 @@ impl Emit<X64> for Emitter<'_> {
     }
     fn finish(&mut self) -> Code {
         let mut c = self.asm.finish(true);
-        c.align_log2 = c.align_log2.max(4);
+        c.align_log2 = c.align_log2.max(if self.is_packed { 1 } else { 4 });
         c
     }
 }
@@ -604,9 +607,13 @@ impl Emitter<'_> {
         n > 0 && !keep_flags
     }
     fn leave_dream(&mut self, i: &MInst) {
-        if self.f.calls[i.imm as usize].enters_c {
-            self.asm.vzeroupper();
+        if self.f.calls[i.imm as usize].enters_c && self.f.upper_halves != UpperHalves::NeverUsed {
+            self.clear_upper_halves();
         }
+    }
+    fn clear_upper_halves(&mut self) {
+        self.asm.vzeroupper();
+        self.also_changed = self.also_changed.union(X64::LOST_ENTERING_C);
     }
     fn incoming(&self, off: u32) -> i32 {
         let below = if self.framed { self.frame.size + 8 * self.frame.saved.len() as u32 } else { 0 };
@@ -674,6 +681,7 @@ impl Emitter<'_> {
                     ConstLoad::Scalar32 => 4,
                     ConstLoad::Scalar64 => 8,
                     ConstLoad::Mask => return self.fill(d, Mem::rodata(off), 8, Class::Mask),
+                    ConstLoad::Lanes(_) => unreachable!("vectors are no class of their own"),
                 };
                 self.fill(d, Mem::rodata(off), n, Class::Vec);
             }

@@ -3,7 +3,7 @@ use crate::*;
 
 #[test]
 fn every_table_is_complete() {
-    for (name, base) in [Arch::X64, Arch::A64].into_iter().flat_map(|a| Cpu::names(a).map(move |n| (n, Cpu::all(a).next().unwrap()))) {
+    for (name, base) in [Arch::X64, Arch::A64, Arch::Rv64].into_iter().flat_map(|a| Cpu::names(a).map(move |n| (n, Cpu::all(a).next().unwrap()))) {
         let cpu = Cpu::named(name).unwrap();
         assert_eq!(cpu.name, name);
         assert!(base.features.minus(cpu.features).is_empty(), "{name} runs what the baseline runs");
@@ -13,10 +13,10 @@ fn every_table_is_complete() {
                 assert!(c.slots > 0 && c.latency < 130, "{name} {k:?}");
             }
         }
-        let positive = [cpu.vector_bytes(), cpu.dispatch, cpu.retire, cpu.window, cpu.scheduler[0], cpu.op_cache, cpu.fetch, cpu.decode, cpu.mispredict, cpu.load_gpr, cpu.rmw_slots, cpu.loop_ops, cpu.l1_kib, cpu.l2_kib];
-        assert!(positive.iter().chain(&cpu.load_vector).all(|n| *n > 0), "{name}");
+        let positive = [cpu.dispatch, cpu.retire, cpu.window, cpu.scheduler[0], cpu.op_cache, cpu.fetch, cpu.decode, cpu.mispredict, cpu.load_gpr, cpu.rmw_slots, cpu.loop_ops, cpu.l1_kib, cpu.l2_kib];
+        assert!(positive.iter().all(|n| *n > 0), "{name}");
         assert!(cpu.align_loop.is_power_of_two());
-        assert!(cpu.vector_bytes() >= cpu.vector_width().bytes(), "{name}");
+        assert!(!cpu.has_vectors() || cpu.load_vector.iter().all(|n| *n > 0) && cpu.vector_bytes() >= cpu.vector_width().bytes(), "{name}");
     }
 }
 
@@ -58,7 +58,7 @@ fn a_table_that_is_like_another_says_only_what_differs() {
     assert_eq!((one.dispatch, one.features, one.fuses), (two.dispatch, two.features, two.fuses));
     let ports = |cpu: &Cpu, k| cpu.cost(k, Width::B16).uses[0].ports.count_ones();
     assert_eq!([ports(one, Kind::Alu), ports(two, Kind::Alu), ports(one, Kind::Mul), ports(two, Kind::Mul)], [4, 6, 2, 2]);
-    assert_eq!([CpuName::ARMV8, CpuName::APPLE_M1].map(CpuName::as_str), [ARMV8, APPLE_M1]);
+    assert_eq!([CpuName::ARMV8, CpuName::APPLE_M1, CpuName::APPLE_A12, CpuName::RV64GC, CpuName::RVA23].map(CpuName::as_str), [ARMV8, APPLE_M1, APPLE_A12, RV64GC, RVA23]);
 }
 
 #[test]
@@ -129,4 +129,13 @@ fn divisions_keep_their_unit_busy() {
             assert!((chain(cpu, &[k; 4], false) / 4.0 - p.busiest()).abs() < 1.5, "{name} {k:?}");
         }
     }
+}
+
+#[test]
+fn a_probe_of_the_kernel_names_what_a_processor_can_do() {
+    let all = Features::from_probe(!0);
+    assert_eq!(all, Cpu::named(RVA23).unwrap().features);
+    assert_eq!(Features::from_probe(all.start_word()), all);
+    assert_eq!(Features::from_probe(0x3f), Features::of(&[Feature::Rvv, Feature::Zba, Feature::Zbb, Feature::Zbs]));
+    assert!(!Cpu::named(RV64GC).unwrap().has_vectors() && Cpu::named(RVA23).unwrap().has_vectors());
 }

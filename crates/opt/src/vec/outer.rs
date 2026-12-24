@@ -591,7 +591,7 @@ fn reach(s: &Scev, l: LoopId, b: Block, trip: &Trip, inner: &[(LoopId, Trip)], a
             continue;
         }
         let fixed = |p: &Poly| n.invariant(l, p);
-        if !fixed(&step) || !fixed(&t.num) || t.clamp.as_ref().is_some_and(|(_, x, y)| !fixed(x) || !fixed(y)) || step.as_const().is_some_and(|d| d.abs() >= LONGEST_STEP) {
+        if !fixed(&step) || !fixed(&t.num) || t.clamp.as_ref().is_some_and(|(_, x, y)| !fixed(x) || !fixed(y)) || step.as_const().is_some_and(|d| d.unsigned_abs() >= LONGEST_STEP as u64) {
             return None;
         }
         steps.push((step, *c, *t));

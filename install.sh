@@ -61,6 +61,7 @@ mkdir -p "$home/bin"
 rm -f "$home/bin/dream.std" "$home/bin/dream.std32"
 mv "$work/dream" "$home/bin/dream.new"
 mv "$home/bin/dream.new" "$home/bin/dream"
+"$home/bin/dream" make-std </dev/null >/dev/null 2>&1 &
 echo "installed $("$home/bin/dream" --version) in $home/bin"
 
 case :$PATH: in

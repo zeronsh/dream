@@ -45,7 +45,7 @@ fn main() {
             if has("time") {
                 eprintln!("checking @{}", m.decls[id].name);
             }
-            let t = Target { m, id, f: source(b, expanded.as_ref()), code: c, clobbers: &clobbers, helpers: &helpers };
+            let t = Target { m, id, f: source(b, expanded.as_ref()), code: c, clobbers: &clobbers, helpers: &helpers, system: dream_x64::obj::Target::host().os };
             let v = if has("lift") {
                 match lifted(&t) {
                     Err(dream_validate::Stop::Bad(why)) => Verdict::Failed(why),

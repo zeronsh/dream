@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 #[cfg_attr(target_arch = "aarch64", path = "../../../fast/tests/common/a64.rs")]
+#[cfg_attr(target_arch = "riscv64", path = "../../../fast/tests/common/rv64.rs")]
 #[cfg_attr(target_arch = "x86_64", path = "../../../fast/tests/common/x64.rs")]
 mod machine;
 
@@ -12,6 +13,7 @@ use dream_ir::{FuncId, Module};
 use dream_opt::ipo::CallGraph;
 use dream_obj::{Code, Target};
 use dream_validate::Report;
+use std::cell::OnceCell;
 use std::sync::{Barrier, LazyLock};
 use std::time::Duration;
 
@@ -19,7 +21,7 @@ use std::time::Duration;
 pub use machine::*;
 
 pub const BACKEND: &str = "optimizing";
-const LIMIT: Duration = Duration::from_millis(if cfg!(all(target_arch = "aarch64", target_os = "linux")) { 2000 } else { 20 });
+const LIMIT: Duration = Duration::from_millis(if cfg!(all(any(target_arch = "aarch64", target_arch = "riscv64"), target_os = "linux")) { 2000 } else if cfg!(target_os = "freebsd") { 200 } else { 20 });
 pub const BACKENDS: &[Execute<'static>] = &[&execute, &execute_mixed];
 
 pub fn runnable() -> Vec<&'static Cpu> {
@@ -31,6 +33,11 @@ pub fn runnable() -> Vec<&'static Cpu> {
     FOUND.clone()
 }
 
+pub fn options() -> dream_opt::Opts<'static> {
+    let chosen = std::env::var("FUZZ_CPU").ok().and_then(|n| Cpu::named(&n));
+    dream_opt::Opts { cpu: chosen.unwrap_or(Target::host().baseline()), ..Default::default() }
+}
+
 pub fn compile_all(m: &Module, cpu: &Cpu, withheld_registers: u32) -> Vec<Option<Code>> {
     compile_mixed(m, cpu, withheld_registers, &|_| false)
 }
@@ -38,11 +45,12 @@ pub fn compile_all(m: &Module, cpu: &Cpu, withheld_registers: u32) -> Vec<Option
 pub fn compile_mixed(m: &Module, cpu: &Cpu, withheld_registers: u32, debug: &dyn Fn(FuncId) -> bool) -> Vec<Option<Code>> {
     let mut done: Vec<Option<Code>> = vec![None; m.bodies.len()];
     let target = Target::host();
+    let scalar_calls = cfg!(target_arch = "riscv64") && m.bodies.ids().any(debug);
     let components = CallGraph::build(m).components();
     for &id in (0..components.len()).flat_map(|c| components.members(c)) {
         let clobbers = |f: FuncId| done.get(f.0 as usize).and_then(|c| c.as_ref()).map(|c| c.clobbers);
         let body = m.bodies[id].as_ref().unwrap();
-        let code = if debug(id) { dream_fast::compile_for(target, m, id, body) } else { compile(m, id, body, &Ctx { small: id.0 % 4 == 3, clobbers: &clobbers, check: true, cpu, withheld_registers, target }) };
+        let code = if debug(id) { dream_fast::compile_for(target, m, id, body) } else { compile(m, id, body, &Ctx { small: id.0 % 4 == 3, clobbers: &clobbers, check: true, cpu, withheld_registers, target, scalar_calls }) };
         done[id.0 as usize] = Some(code);
     }
     done
@@ -63,11 +71,13 @@ fn withheld(m: &Module) -> u32 {
 const MOST_WITHHELD: u32 = 7;
 #[cfg(target_arch = "x86_64")]
 fn check_code(m: &Module, code: &[Option<Code>], cpu: &'static Cpu, report: &Report) -> Result<(), String> {
-    dream_validate::Machine { m, code, helpers: &[], expand: Some(&|f| dream_codegen::expand(f, &Ctx { cpu, ..Ctx::default() })) }.check_all(report, BACKEND)
+    dream_validate::Machine { m, code, helpers: &[], expand: Some(&|f| dream_codegen::expand(f, &Ctx { cpu, ..Ctx::default() })), system: dream_obj::Target::host().os }.check_all(report, BACKEND)
 }
 #[cfg(target_arch = "aarch64")]
 const MOST_WITHHELD: u32 = 19;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_arch = "riscv64")]
+const MOST_WITHHELD: u32 = 14;
+#[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
 fn check_code(m: &Module, code: &[Option<Code>], _: &'static Cpu, report: &Report) -> Result<(), String> {
     check_debug_code(m, code, report)
 }
@@ -98,9 +108,10 @@ pub fn execute_at(m: &Module, f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
 }
 
 fn run_mixed(cpu: &Cpu, m: &Module, f: FuncId, mem: &mut [u8], debug: &dyn Fn(FuncId) -> bool) -> Native {
-    let size = size(m);
-    let edge = if size % 4 == 0 || !mem.len().is_multiple_of(MEM_ALIGN as usize) { Edge::Start } else { Edge::End };
-    run_code(m, &compile_mixed(m, cpu, withheld(m), debug), f, mem, edge)
+    run_code(m, &compile_mixed(m, cpu, withheld(m), debug), f, mem, edge(m, mem))
+}
+fn edge(m: &Module, mem: &[u8]) -> Edge {
+    if size(m).is_multiple_of(4) || !mem.len().is_multiple_of(MEM_ALIGN as usize) { Edge::Start } else { Edge::End }
 }
 pub fn run_code(m: &Module, code: &[Option<Code>], f: FuncId, mem: &mut [u8], edge: Edge) -> Native {
     let jit = Jit::link(m, code);
@@ -139,13 +150,25 @@ fn run_on_threads(jit: &Jit, m: &Module, f: FuncId, threads: usize, shared: &mut
 }
 
 pub fn agree(module: Module, entry: FuncId, mem: Vec<u8>) -> Result<(), String> {
-    let c = Case { module, entry, mem };
-    let every = runnable().into_iter().try_for_each(|cpu| check_native(&c, &|m, f, mem| execute_on(cpu, m, f, mem)).map_err(|e| format!("{}: {e}", cpu.name)));
-    if let Err(e) = every {
-        let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
-        panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));
+    agree_on(module, entry, [mem])
+}
+
+pub fn agree_on(module: Module, entry: FuncId, memories: impl IntoIterator<Item = Vec<u8>>) -> Result<(), String> {
+    let compiled: Vec<(&Cpu, OnceCell<Vec<Option<Code>>>)> = runnable().into_iter().map(|cpu| (cpu, OnceCell::new())).collect();
+    let mut c = Case { module, entry, mem: vec![] };
+    for mem in memories {
+        c.mem = mem;
+        let on = |(cpu, code): &(&Cpu, OnceCell<Vec<Option<Code>>>)| {
+            let run = |m: &Module, f: FuncId, mem: &mut [u8]| run_code(m, code.get_or_init(|| compile_all(m, cpu, withheld(m))), f, mem, edge(m, mem));
+            check_native(&c, &run).map_err(|e| format!("{}: {e}", cpu.name))
+        };
+        if let Err(e) = compiled.iter().try_for_each(on) {
+            let r = run(&c.module, c.entry, &c.mem, FUZZ_LIMITS);
+            panic!("{}\n{e}\ninputs {:02x?}\nexpected {:02x?}", c.module, &c.mem[..96], r.mem.get(256..352));
+        }
+        well_defined(&c)?;
     }
-    well_defined(&c).map(|_| ())
+    Ok(())
 }
 
 pub fn valid(m: &Module) {

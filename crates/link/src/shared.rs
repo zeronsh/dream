@@ -126,6 +126,18 @@ impl SharedLibrary {
         SharedLibrary { name: name.into(), file: file.into(), symbols: Symbols::Table(functions.map(|f| (f.into(), (SymbolKind::Function, 0))).collect()), ..Default::default() }
     }
 
+    pub fn with_versions<'a>(name: &str, file: &str, versions: impl Iterator<Item = (&'a str, &'a str)>) -> SharedLibrary {
+        let mut library = SharedLibrary::with_functions(name, file, std::iter::empty());
+        let mut known = FxHashMap::default();
+        for (i, (version, functions)) in versions.enumerate() {
+            let index = FIRST_NAMED_VERSION + i as u16;
+            library.versions.push((index, version.into()));
+            known.extend(functions.split(' ').map(|f| (f.into(), (SymbolKind::Function, index))));
+        }
+        library.symbols = Symbols::Table(known);
+        library
+    }
+
     pub fn read(name: &str, file: &str, bytes: &[u8], arch: Arch) -> Option<SharedLibrary> {
         if !bytes.starts_with(b"\x7fELF") {
             return dylib::read(name, file, bytes);
@@ -245,7 +257,13 @@ impl SharedLibrary {
     pub fn knows_all(&self) -> bool {
         matches!(self.symbols, Symbols::Stubs(_))
     }
+    pub fn holder(&self, symbol: &str) -> &SharedLibrary {
+        self.also.iter().find(|l| self.knows(symbol).is_none() && l.find(symbol).is_some()).map_or(self, |l| l.holder(symbol))
+    }
     pub fn find(&self, symbol: &str) -> Option<Found<'_>> {
+        self.knows(symbol).or_else(|| self.also.iter().find_map(|l| l.find(symbol)))
+    }
+    fn knows(&self, symbol: &str) -> Option<Found<'_>> {
         let is_there = match &self.symbols {
             Symbols::Unknown => true,
             Symbols::Asked(handle, has) => has(*handle, symbol),
@@ -257,7 +275,7 @@ impl SharedLibrary {
                 false
             }
         };
-        if is_there { Some(Found { kind: SymbolKind::Function, version: None }) } else { self.also.iter().find_map(|l| l.find(symbol)) }
+        is_there.then_some(Found { kind: SymbolKind::Function, version: None })
     }
     pub fn functions(&self) -> impl Iterator<Item = &str> {
         let (table, stubs) = match &self.symbols {

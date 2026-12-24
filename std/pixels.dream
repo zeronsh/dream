@@ -1,7 +1,8 @@
 @trusted
 
+use std.androidscreen
 use std.c.Foreign
-use std.intrinsics.{int_to_ptr, mut_slice_from_raw, on_windows}
+use std.intrinsics.{int_to_ptr, mut_slice_from_raw, on_android, on_windows}
 use std.linuxscreen
 use std.rt.{map_memory, unmap_memory}
 use std.screen.{Screen, Window, pane_of}
@@ -33,13 +34,16 @@ impl Pixels {
         let width = max((state.size.width * state.scale).round() as u32, 1)
         let height = max((state.size.height * state.scale).round() as u32, 1)
         if width != self.width || height != self.height { self.make(width, height) }
-        if on_windows() {
+        let count = width as usize * height as usize
+        if on_windows() || on_android() {
             let place = int_to_ptr<u32>(self.plain)
-            paint(mut mut_slice_from_raw(place, width as usize * height as usize), width, height)
-            return winscreen.show(self.pane, place, width, height)
+            var all = mut_slice_from_raw(place, count)
+            paint(mut all, width, height)
+            if on_windows() { return winscreen.show(self.pane, place, width, height) }
+            self.last = self.free_sheet()
+            return androidscreen.paint(self.buffers[self.last], all)
         }
         let sheet = self.free_sheet()
-        let count = width as usize * height as usize
         let Some(bytes) = self.bytes else { return }
         let start = bytes.start().cast<u32>().add(sheet * count)
         paint(mut mut_slice_from_raw(start, count), width, height)
@@ -50,16 +54,28 @@ impl Pixels {
     fn free_sheet(self) -> usize {
         for step in 1..SHEETS {
             let i = (self.last + step) % SHEETS
-            if !linuxscreen.is_busy(self.pane, self.buffers[i]) { return i }
+            let is_busy = if on_android() {
+                androidscreen.is_busy(self.buffers[i])
+            } else {
+                linuxscreen.is_busy(self.pane, self.buffers[i])
+            }
+            if !is_busy { return i }
         }
         (self.last + 1) % SHEETS
     }
 
-    fn make(mut self, width: u32, height: u32) {
+    fn make(mut self, width: u32, height: u32)
+        needs Foreign
+    {
         self.drop_all()
         let one = width as usize * height as usize * 4
-        if on_windows() {
+        if on_windows() || on_android() {
             self.plain = map_memory(one)
+            if on_android() {
+                for i in 0..SHEETS {
+                    self.buffers[i] = androidscreen.new_sheet(width, height, true)
+                }
+            }
             self.width = width
             self.height = height
             return
@@ -81,8 +97,11 @@ impl Pixels {
         self.height = height
     }
 
-    fn drop_all(mut self) {
+    fn drop_all(mut self)
+        needs Foreign
+    {
         if self.plain != 0 {
+            if on_android() { for b in self.buffers { androidscreen.drop_sheet(b) } }
             unmap_memory(self.plain, self.width as usize * self.height as usize * 4)
             self.plain = 0
         }
@@ -91,7 +110,9 @@ impl Pixels {
         bytes.close()
     }
 
-    pub fn release(move self) {
+    pub fn release(move self)
+        needs Foreign
+    {
         var own = move self
         own.drop_all()
         let Pixels { bytes, .. } = move own

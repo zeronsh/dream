@@ -112,7 +112,7 @@ impl<'a> Fcx<'a> {
                 Base::Ty(Ty::adt(d, &args))
             }
             DefKind::Alias => {
-                let args: Vec<Ty> = self.cx.declared_generics(d).iter().map(|_| self.s.infer.fresh(Kind::Any, span)).collect();
+                let args: Vec<Ty> = (0..self.cx.count_of_params(d)).map(|_| self.s.infer.fresh(Kind::Any, span)).collect();
                 Base::Ty(self.cx.expand_alias(d, &args, span, &mut self.diags, 0))
             }
             DefKind::Service => {

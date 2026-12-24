@@ -1,0 +1,53 @@
+@trusted
+
+use std.c.{Foreign, WinError}
+use std.win32
+
+foreign fn on_message(window: ptr<win32.HWND>?, kind: u32, first: usize, second: isize) -> isize
+    needs Foreign
+{
+    match kind {
+        win32.WM_CLOSE => {
+            try win32.DestroyWindow(window)
+            0
+        }
+        win32.WM_DESTROY => {
+            win32.PostQuitMessage(7)
+            0
+        }
+        _ => win32.DefWindowProcW(window, kind, first, second)
+    }
+}
+
+fn main()
+    needs Out, Foreign
+    fails WinError
+{
+    let class = win32.WNDCLASSEXW {
+        lpfnWndProc: Some(on_message),
+        lpszClassName: Some("window by hand")
+    }
+    win32.RegisterClassExW(class)?
+    let window = win32.CreateWindowExW(
+        0,
+        Some("window by hand"),
+        Some("Grüße"),
+        win32.WS_OVERLAPPEDWINDOW,
+        win32.CW_USEDEFAULT,
+        win32.CW_USEDEFAULT,
+        640,
+        480,
+        None,
+        None,
+        None,
+        None
+    )
+    if window is None { fail WinError.last() }
+    var area = win32.RECT {}
+    win32.GetWindowRect(window, mut area)?
+    Out.println("{area.right - area.left} {area.bottom - area.top}")
+    win32.PostMessageW(window, win32.WM_CLOSE, 0, 0)?
+    var message = win32.MSG {}
+    while win32.GetMessageW(mut message, None, 0, 0)? != 0 { win32.DispatchMessageW(message) }
+    Out.println("ended with {message.wParam}")
+}

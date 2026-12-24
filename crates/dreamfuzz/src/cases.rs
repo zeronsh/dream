@@ -1,12 +1,12 @@
 use crate::behaviour::Behaviour;
 use crate::corpus::Corpus;
-use crate::judge::{Depth, Trial, Verdict, alone};
+use crate::judge::{Depth, Trial, Verdict, alone, probed};
 use crate::model::eval::Eval;
 use crate::model::tree::Program;
 use crate::pipeline::{self, Std, Tuning};
 use crate::{damage, grow, model};
 use dream_cpu::Cpu;
-use dream_obj::Target;
+use dream_obj::{Arch, Target};
 
 const FORMATTED: u64 = 8;
 const VALIDATED: u64 = 499;
@@ -17,13 +17,18 @@ const LARGEST_FORMATTED: usize = 200_000;
 pub enum Kind {
     Valid,
     Damaged,
+    Probed,
 }
 impl Kind {
     pub fn name(self) -> &'static str {
-        if self == Kind::Valid { "valid" } else { "damaged" }
+        match self {
+            Kind::Valid => "valid",
+            Kind::Damaged => "damaged",
+            Kind::Probed => "probed",
+        }
     }
     pub fn named(name: &str) -> Option<Kind> {
-        [Kind::Valid, Kind::Damaged].into_iter().find(|k| k.name() == name)
+        [Kind::Valid, Kind::Damaged, Kind::Probed].into_iter().find(|k| k.name() == name)
     }
 }
 
@@ -39,14 +44,21 @@ pub fn expected(p: &Program) -> Option<Behaviour> {
 
 impl Bench {
     pub fn new() -> Bench {
-        Bench { std: Std::load(), corpus: Corpus::read(), processors: pipeline::processors() }
+        let std = Std::load();
+        let processors = pipeline::processors(&std);
+        Bench { std, corpus: Corpus::read(), processors }
     }
 
     pub fn case(&self, kind: Kind, seed: u64) -> Verdict {
         match kind {
             Kind::Valid => alone(|| self.valid(seed)),
+            Kind::Probed => self.probed(&model::print::program(&grow::program(seed)), seed),
             Kind::Damaged => alone(|| self.damaged(&damage::text(seed, &self.corpus), seed, None)),
         }
+    }
+
+    pub fn probed(&self, text: &str, seed: u64) -> Verdict {
+        alone(|| probed(&self.std, text, seed))
     }
 
     fn valid(&self, seed: u64) -> Verdict {
@@ -87,7 +99,8 @@ impl Bench {
                 all.filter(|t| w.starts_with(&format!("{} ", t.name())) && (t.small || !w.starts_with(&format!("{} small ", t.name())))).collect()
             }
             None => {
-                let usual = [Target::host().baseline(), Cpu::native().unwrap_or(Target::host().baseline()), rotating];
+                let base = pipeline::target().baseline();
+                let usual = [base, Cpu::native().ok().filter(|_| pipeline::target() == Target::host()).unwrap_or(base), rotating];
                 usual.map(Tuning::fast).into_iter().chain([Tuning { cpu: rotating, small: true }]).collect::<Vec<_>>()
             }
         };
@@ -95,7 +108,7 @@ impl Bench {
         if expected.is_some() && seed % ANY_VECTORS.0 == ANY_VECTORS.1 {
             unsafe { std::env::set_var("DREAM_VEC_ANY", "1") };
         }
-        Trial { std: &self.std, tunings, depth: wanted.map_or_else(|| std::env::var("DREAMFUZZ_UP_TO").map_or(Depth::Optimized, |stage| Depth::showing(&stage)), Depth::showing), expected, validate: cfg!(target_arch = "x86_64") && seed % VALIDATED == 0 }
+        Trial { std: &self.std, tunings, depth: wanted.map_or_else(|| std::env::var("DREAMFUZZ_UP_TO").map_or(Depth::Optimized, |stage| Depth::showing(&stage)), Depth::showing), expected, validated: (pipeline::target().arch == Arch::X64 && seed % VALIDATED == 0).then_some((seed / VALIDATED) as usize) }
     }
 }
 

@@ -1325,6 +1325,7 @@ impl Evaluator<'_> {
         };
         let sources = self.world.sm;
         let (package, source) = sources.files_for(self.reader(span, path.as_str()));
+        let source = source.as_path();
         let answer = match n {
             Nat::text => package.text(source, path.as_str()).map(|t| Value::str(std::str::from_utf8(&t[..]).expect("text was checked"))),
             Nat::bytes => package.bytes(source, path.as_str()).map(|b| Value::list(b.iter().map(|b| Value::typed(*b as i128, IntTy::U8)).collect())),

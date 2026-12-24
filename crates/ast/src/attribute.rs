@@ -1,9 +1,9 @@
 use dream_base::{Symbol, sym};
 
 pub const FOR_STD: [Symbol; 12] = [sym::EXCLUSIVE, sym::RAW, sym::SHARED, sym::INTRINSIC, sym::LANG, sym::ROOT, sym::NATIVE, sym::INTERNAL, sym::SEALED, sym::MOVES, sym::NEVER_LOSES, sym::EMPTIES];
-pub const FOR_ALL: [Symbol; 24] = [sym::WITHOUT_VECTORS, sym::FOLDED, sym::NEWER_CPU, sym::BITS, sym::AT_LOAD, sym::AT_UNLOAD, sym::THREAD, sym::WEAK, sym::SECTION, sym::LENDS, sym::PACKED, sym::OPTIONAL, sym::SYMBOL, sym::ORDERED, sym::ALIGN, sym::SAMPLED, sym::CASE, sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED];
+pub const FOR_ALL: [Symbol; 25] = [sym::WITHOUT_VECTORS, sym::FOLDED, sym::NEWER_CPU, sym::BITS, sym::AT_LOAD, sym::AT_UNLOAD, sym::THREAD, sym::WEAK, sym::SECTION, sym::LENDS, sym::PACKED, sym::OPTIONAL, sym::SYMBOL, sym::ORDERED, sym::ALIGN, sym::SAMPLED, sym::CASE, sym::INLINE, sym::COLD, sym::NOINLINE, sym::PARALLEL, sym::OVERLAPPING, sym::KEEPS, sym::CHECKED, sym::ONLY_WITH];
 
-pub const FOR_TRUSTED: [Symbol; 4] = [sym::EXCLUSIVE, sym::SEALED, sym::SHARED, sym::EMPTIES];
+pub const FOR_TRUSTED: [Symbol; 7] = [sym::MOVES, sym::NEVER_LOSES, sym::ROOT, sym::EXCLUSIVE, sym::SEALED, sym::SHARED, sym::EMPTIES];
 
 pub const FOREIGN: Symbol = sym::FOREIGN;
 pub const C_STRUCT: Symbol = sym::C_STRUCT;
@@ -17,5 +17,5 @@ pub const WITHOUT_ARGUMENTS: [Symbol; 18] = [sym::WITHOUT_VECTORS, sym::EXCLUSIV
 
 pub fn is_of_the_language(name: Symbol) -> bool {
     let known = |n: Symbol| n == sym::DERIVE || FOR_ALL.contains(&n) || FOR_STD.contains(&n);
-    known(name) || name == sym::TRUSTED || name.as_str().split_once('#').is_some_and(|(base, _)| known(Symbol::intern(base)))
+    known(name) || name == sym::TRUSTED || name == sym::SMALL || name.as_str().split_once('#').is_some_and(|(base, _)| known(Symbol::intern(base)))
 }

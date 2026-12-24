@@ -1,5 +1,10 @@
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+
+#[path = "../base/src/sha256.rs"]
+mod sha256;
+use sha256::{Digest, sha256};
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     println!("cargo::rerun-if-changed={}", dir.display());
@@ -28,6 +33,34 @@ fn all_below(folder: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn camel(name: &str) -> String {
+    name.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect()
+}
+
+fn brought(folder: &Path, public: &str, out: &mut Vec<(String, String)>) {
+    let text = std::fs::read_to_string(folder.join("src").join(public.replace('.', "/")).with_extension("dream")).unwrap_or_else(|e| panic!("{public}: {e}"));
+    let name_after = |line: &str, start: &str| line.strip_prefix(start).and_then(|l| l.split('(').next()).map(str::to_owned);
+    for line in text.lines() {
+        if let Some(name) = name_after(line, "pub macro ") {
+            let is_attribute = line.contains(": Item)");
+            out.push((if is_attribute { format!("@{name}") } else { format!("{name}!") }, format!("{public}.{name}")));
+        }
+        if let Some(name) = name_after(line, "pub comptime fn derive_") {
+            out.push((format!("derive_{name}"), format!("{public}.{}", camel(&name))));
+        }
+    }
+}
+
+fn digest(files: &BTreeMap<String, PathBuf>) -> Digest {
+    let mut listing = String::new();
+    for (relative, file) in files {
+        let text = std::fs::read(file).unwrap();
+        sha256(&text).iter().for_each(|b| write!(listing, "{b:02x}").unwrap());
+        writeln!(listing, " {} {relative}", text.len()).unwrap();
+    }
+    sha256(listing.as_bytes())
+}
+
 fn official(packages: &Path) -> String {
     println!("cargo::rerun-if-changed={}", packages.display());
     let mut folders: Vec<PathBuf> = std::fs::read_dir(packages).unwrap().map(|e| e.unwrap().path()).filter(|p| p.join("dream.toml").is_file()).collect();
@@ -36,11 +69,16 @@ fn official(packages: &Path) -> String {
     for folder in folders {
         let description = std::fs::read_to_string(folder.join("dream.toml")).unwrap();
         let of = |key: &str| description.lines().find_map(|l| l.strip_prefix(key)?.trim().strip_prefix('=')?.trim().strip_prefix('"')?.strip_suffix('"').map(str::to_owned)).unwrap_or_else(|| panic!("{} has no {key}", folder.display()));
-        writeln!(table, "Official {{ name: {:?}, version: {:?}, files: &[", of("name"), of("version")).unwrap();
+        let below = |head: &str| description.split_once(&format!("[{head}]\n")).map_or("", |d| d.1.split("\n[").next().unwrap()).to_owned();
+        let moved: Vec<(String, String)> = below("from_std").lines().filter_map(|l| l.split_once('=')).map(|(old, new)| (format!("std.{}", old.trim()), new.trim().trim_matches('"').into())).collect();
+        let public = description.lines().find_map(|l| l.strip_prefix("public = [")).map_or(vec![of("name")], |l| l.trim_end_matches(']').split(',').map(|m| m.trim().trim_matches('"').to_owned()).collect());
+        let mut brings = vec![];
+        public.iter().for_each(|m| brought(&folder, m, &mut brings));
         let mut files = vec![];
         all_below(&folder, &mut files);
-        for file in files {
-            let relative = file.strip_prefix(&folder).unwrap().to_str().unwrap().replace('\\', "/");
+        let files: BTreeMap<String, PathBuf> = files.into_iter().map(|f| (f.strip_prefix(&folder).unwrap().to_str().unwrap().replace('\\', "/"), f)).collect();
+        writeln!(table, "Official {{ name: {:?}, version: {:?}, moved: &{moved:?}, brings: &{brings:?}, digest: {:?}, files: &[", of("name"), of("version"), digest(&files)).unwrap();
+        for (relative, file) in files {
             writeln!(table, "({relative:?}, include_bytes!({file:?})),").unwrap();
         }
         table += "] },\n";
@@ -50,8 +88,11 @@ fn official(packages: &Path) -> String {
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
-    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") {
+    println!("cargo::rerun-if-changed=../base/src/sha256.rs");
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux" || os == "freebsd") {
         println!("cargo::rustc-link-arg-bins=-no-pie");
+    }
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux") {
         for registration in ["__register_frame_info", "__deregister_frame_info"] {
             println!("cargo::rustc-link-arg-bins=-Wl,--wrap={registration}");
         }

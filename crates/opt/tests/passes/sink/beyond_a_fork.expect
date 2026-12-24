@@ -1,0 +1,49 @@
+
+func @bits_in_turn(v0: ptr readonly nonnull, v1: i64, v2: i32) -> i64 export {
+b0:
+  v3 = iconst.i32 0
+  v4 = iconst.i32 -1
+  v5 = iconst.i64 0
+  v6 = cmp.ne v2, v3
+  br v6, b1(v2, v5), b5(v5)
+b1(v7: i32, v8: i64):
+  v9 = ctz v7
+  v10 = zext.i64 v9
+  v11 = cmp.ult v10, v1
+  br v11, b2, b5(v8)
+b2:
+  v12 = add v7, v4
+  v13 = add v8, v10
+  v14 = addr v0 + v10 * 8 + 0
+  v15 = load.i64 v14 + 0 align 8
+  v16 = xor v15, v13
+  v17 = and v12, v7
+  v18 = cmp.ne v17, v3
+  br v18, b3, b4
+b3:
+  jump b1(v17, v16)
+b4:
+  jump b5(v16)
+b5(v19: i64):
+  ret v19
+}
+
+func @seen_on_both_sides(v0: i64, v1: i64, v2: ptr nonnull) -> i64 export {
+b0:
+  v3 = iconst.i64 7
+  v4 = xor v0, v1
+  v5 = cmp.ult v0, v1
+  br v5, b1, b4(v4)
+b1:
+  v6 = mul v0, v3
+  v7 = cmp.eq v1, v3
+  br v7, b2, b3
+b2:
+  store v6, v2 + 0 align 8
+  ret v0
+b3:
+  v8 = add v6, v4
+  ret v8
+b4(v9: i64):
+  ret v9
+}

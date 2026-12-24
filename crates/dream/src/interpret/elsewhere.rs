@@ -43,12 +43,12 @@ static FOLDERS: Mutex<BTreeMap<i64, Folder>> = Mutex::new(BTreeMap::new());
 fn on_linux(e: Error) -> i64 {
     match e.raw_os_error() {
         _ if cfg!(windows) => of_kind(e.kind()),
-        Some(35) if cfg!(target_os = "macos") => -11,
-        Some(11) if cfg!(target_os = "macos") => -35,
-        Some(62) if cfg!(target_os = "macos") => -40,
-        Some(63) if cfg!(target_os = "macos") => -36,
-        Some(66) if cfg!(target_os = "macos") => -39,
-        Some(69) if cfg!(target_os = "macos") => -122,
+        Some(35) if cfg!(any(target_os = "macos", target_os = "freebsd")) => -11,
+        Some(11) if cfg!(any(target_os = "macos", target_os = "freebsd")) => -35,
+        Some(62) if cfg!(any(target_os = "macos", target_os = "freebsd")) => -40,
+        Some(63) if cfg!(any(target_os = "macos", target_os = "freebsd")) => -36,
+        Some(66) if cfg!(any(target_os = "macos", target_os = "freebsd")) => -39,
+        Some(69) if cfg!(any(target_os = "macos", target_os = "freebsd")) => -122,
         Some(n) if n <= SAME_ON_EVERY_SYSTEM || cfg!(target_os = "linux") => -n as i64,
         _ => UNKNOWN_FAILURE,
     }

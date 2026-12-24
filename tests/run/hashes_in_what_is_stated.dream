@@ -1,0 +1,24 @@
+use std.checksum.{crc32, sha256, to_base64}
+use std.hash.hash_of
+
+fn agree(a: [u8], b: [u8])
+    requires a == b
+{
+    assert hash_of(a) == hash_of(b)
+    assert crc32(a) == crc32(b)
+    assert sha256(a) == sha256(b)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var a: Vec<u8> = []
+    for i in 0..40_000usize { a.push((i *% 131) as u8) }
+    let b = a.clone()
+    for n in [0usize, 8, 100, 385, 5000, 40_000] { agree(a[..n], b[..n]) }
+    var counts: Map<Vec<u8>, usize> = Map.new()
+    counts.insert(a.clone(), 1)
+    assert counts.get(b) == Some(1) && counts.contains(a)
+    assert to_base64(a) == to_base64(b)
+    Out.println("{counts.len} {hash_of(a) == hash_of(b)}")
+}

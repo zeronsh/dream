@@ -1,4 +1,7 @@
-use std::sync::OnceLock;
+use crate::alloc::apart;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 const CHUNK: usize = 32;
 
@@ -43,9 +46,68 @@ impl<T> Slots<T> {
     }
 }
 
+struct Table<T: 'static> {
+    of: usize,
+    slots: Box<[AtomicPtr<T>]>,
+}
+impl<T> Table<T> {
+    fn leaked(of: usize, len: usize) -> &'static Table<T> {
+        apart(|| {
+            let empty = vec![0usize; len].leak();
+            let slots = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(empty.as_mut_ptr().cast(), len)) };
+            Box::leak(Box::new(Table { of, slots }))
+        })
+    }
+}
+
+pub struct Opened<T: 'static> {
+    first: OnceLock<&'static Table<T>>,
+    others: Mutex<Vec<&'static Table<T>>>,
+}
+impl<T> Opened<T> {
+    pub const fn new() -> Opened<T> {
+        Opened { first: OnceLock::new(), others: Mutex::new(vec![]) }
+    }
+    #[inline]
+    pub fn get(&'static self, of: usize, len: usize, i: usize, make: impl FnOnce() -> T) -> &'static T {
+        let table = self.first.get_or_init(|| Table::leaked(of, len));
+        let table = if table.of == of { table } else { self.of_another(of, len) };
+        let open = table.slots[i].load(Ordering::Acquire);
+        if open.is_null() { Opened::open(&table.slots[i], make) } else { unsafe { &*open } }
+    }
+    #[cold]
+    fn open(slot: &'static AtomicPtr<T>, make: impl FnOnce() -> T) -> &'static T {
+        let made = apart(|| Box::into_raw(Box::new(make())));
+        match slot.compare_exchange(null_mut(), made, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => unsafe { &*made },
+            Err(earlier) => unsafe { &*earlier },
+        }
+    }
+    #[cold]
+    fn of_another(&self, of: usize, len: usize) -> &'static Table<T> {
+        let mut others = self.others.lock().unwrap();
+        if let Some(o) = others.iter().find(|o| o.of == of) {
+            return o;
+        }
+        let table = Table::leaked(of, len);
+        apart(|| others.push(table));
+        table
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_opened_stays_the_same_for_all_threads() {
+        static OPENED: Opened<String> = Opened::new();
+        let get = |of: usize, i: usize| OPENED.get(of, 100, i, || format!("{of} {i}"));
+        let all = || (0..300).map(|n| get(n / 100 + 1, n % 100)).collect::<Vec<_>>();
+        let seen: Vec<Vec<&String>> = std::thread::scope(|s| [(); 8].map(|_| s.spawn(all)).into_iter().map(|t| t.join().unwrap()).collect());
+        assert!(seen.iter().all(|s| s.iter().zip(&seen[0]).all(|(a, b)| std::ptr::eq(*a, *b))));
+        assert_eq!((&**seen[0][99], &**seen[0][299]), ("1 99", "3 99"));
+    }
 
     #[test]
     fn slots_hold_the_first_value_they_get() {

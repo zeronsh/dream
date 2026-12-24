@@ -7,7 +7,7 @@ OLD = HERE.parent / "programs"
 FELT = {"json": (4, 5), "hash_map": (4, 5), "word_count": (4, 4), "string_building": (4, 5), "sort_ints": (3, 4), "sort_strings": (3, 4), "log_analyzer": (4, 4), "lru": (3, 3), "binary_trees": (3, 4)}
 SMALL = {
     "binary_trees": 15, "crc32": 20000000, "dijkstra": 30000, "errors": None, "fannkuch": 9, "hash_map": 200000, "json": 10000, "log_analyzer": 150000,
-    "lru": 500000, "mandelbrot": 300, "matmul": 200, "nbody": 300000, "nqueens": 11, "regex": 2000000, "sha256": 5000000, "sieve": 3000000,
+    "lru": 500000, "mandelbrot": 300, "matmul": 200, "nbody": 300000, "nqueens": 11, "regexes": 2000000, "sha256": 5000000, "sieve": 3000000,
     "sort_ints": 100000, "sort_strings": 40000, "spectral_norm": 500, "string_building": 20000, "word_count": 1500000,
 }
 

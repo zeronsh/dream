@@ -62,7 +62,7 @@ pub fn parse(id: FileId, text: &str, base: u32, pieces: usize) -> Option<Ast> {
         }
         let (text, base) = (&text[cuts[i]..cuts[i + 1]], base + cuts[i] as u32);
         let lexed = Some(lexer::lex(text, base)).filter(Lexed::is_whole);
-        let parsed = lexed.map(|l| parse_tokens(id, l, crate::Manner::Whole, (text, base))).filter(|p| p.1.is_empty() && (i == 0 || p.0.trusted.is_none()));
+        let parsed = lexed.map(|l| parse_tokens(id, l, crate::Manner::Whole, (text, base))).filter(|p| p.1.is_empty() && (i == 0 || p.0.trusted.or(p.0.small).is_none()));
         if parsed.is_none() {
             failed.store(true, Ordering::Relaxed);
         }

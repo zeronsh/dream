@@ -111,6 +111,7 @@ impl Header<'_> {
             }
             TyKind::Adt(d, args) if self.is(d, sym::OPTION) => self.declared(args[0], inner),
             TyKind::Adt(d, _) if self.is(d, sym::CSTR) => joined("const char", &format!("*{inner}")),
+            TyKind::Adt(d, _) if self.is(d, sym::WSTR) => joined("const uint16_t", &format!("*{inner}")),
             TyKind::Adt(d, args) if self.is(d, sym::C_FUNCTION) => {
                 let TyKind::Tuple(params) = args[0].kind() else { return joined("void", inner) };
                 let params = params.iter().map(|t| self.declared(*t, "")).collect::<Vec<_>>();
@@ -143,8 +144,8 @@ impl Header<'_> {
 }
 
 pub fn write(p: &Program, sources: &SourceMap, target: Target, file: &Path) -> String {
-    let exports: Vec<_> = p.defs.ids().filter_map(|d| Some((d, Symbol::intern(p.export(d)?.as_str().trim_end_matches(dream_obj::MAY_BE_MISSING))))).collect();
-    let places: Vec<_> = p.defs.ids().filter_map(|d| {
+    let exports: Vec<_> = p.of_c().filter(|(d, _)| !p.is_std(*d)).filter_map(|(d, _)| Some((d, Symbol::intern(p.export(d)?.as_str().trim_end_matches(dream_obj::MAY_BE_MISSING))))).collect();
+    let places: Vec<_> = p.of_c().filter_map(|(d, _)| {
         let symbol = p.shown_place(d)?;
         if let TyKind::Ptr(ty) = p.sig(d).ret.kind() { Some((symbol, ty)) } else { None }
     }).collect();

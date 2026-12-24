@@ -1,0 +1,80 @@
+use regex.{regex, Regex}
+
+fn texts() -> Vec<str>
+    needs Alloc
+{
+    [
+        "0c b ééé0xc_", " \n.ax. AAa1c", " éaB日", "", "_", "aAéécba_\n1a_", ".é日 b", "_😀0日-", "",
+        "😀1é-😀\nß1"
+    ]
+}
+
+fn show(re: Regex)
+    needs Alloc, Out
+{
+    for t in texts() {
+        var line = String.new()
+        for (a, b) in re.matches_in(t) { line.push_str("{a}-{b} ") }
+        if line.len == 0 { line.push_byte(b' ') }
+        if re.is_full_match(t) { line.push_byte(b'F') }
+        if re.prefix_len(t) is Some(n) { line.push_str("P{n}") }
+        Out.println(line.as_str())
+    }
+}
+
+fn part0()
+    needs Alloc, Out
+{
+    show(regex! { r#"\B_|[à-ü]x{2,}AB{2,}"# })
+    show(regex! { r#"_(?s:[a-c😀](?:[0-9\w]\bx^){2}|0x){2}."# })
+    show(regex! { r#"[à-üca]??B1[A-Bぁ-龥]"# })
+    show(regex! { r#"b1+|(?i:.*😀0|é.)?\D|(?s:\d{1,2}\S)"# })
+    show(regex! { r#"a"# })
+    show(regex! { r#"\B(?s:[a1]é|0{2,}B)ac|[\da-c]{2}?"# })
+    show(regex! { r#"b[1]+"# })
+    show(regex! { r#".{1,2}|[xxA-B]A\S??|1[aB.]+"# })
+    show(regex! { r#"(?i:.{0,1}\w?){0,1}\W*|1{2,}"# })
+    show(regex! { r#"."# })
+    show(regex! { r#"\BA{0,1}_(11*)"# })
+    show(regex! { r#".+[x0-9b]{1,2}?(^B(?i:xa|A)?)??"# })
+    show(regex! { r#"Bé_{1,2}?"# })
+    show(regex! { r#"\x41\d{2,}a?1|b."# })
+    show(regex! { r#"_x|[Bぁ-龥]\bé😀{2,}?"# })
+    show(regex! { r#"__+😀|..c"# })
+    show(regex! { r#"\d+|1{0,1}.{1,2}[Ba-c]+?|._(?:(?i:\b||.{2}?)x1{0,2}|x)."# })
+    show(regex! { r#"\A.*-{0,2}?"# })
+    show(regex! { r#".a{2}|\u00e9{1,2}?|b(?:a|.{2}1|0{2}-+)0"# })
+    show(regex! { r#"1b{0,1}|^\x41x😀"# })
+    show(regex! { r#"é日c{0,1}A"# })
+    show(regex! { r#"0.*"# })
+    show(regex! { r#"(?:|a{2}?[^\s]{2,})(?:a(x0.)+1*1*|cc)"# })
+    show(regex! { r#"B{1,2}.B\S*"# })
+    show(regex! { r#"[\nà-ü日]?日B??"# })
+}
+
+fn part1()
+    needs Alloc, Out
+{
+    show(regex! { r#"(?:B*\b[B😀]{2})??.|\d"# })
+    show(regex! { r#"(?:[\sa-é]?)A1??"# })
+    show(regex! { r#"😀0BB"# })
+    show(regex! { r#".*-a"# })
+    show(regex! { r#"😀[^0x-za]é(Bb{2}|\d-.+)|$$[10-9A-B]a+?"# })
+    show(regex! { r#"(?:[b00]{1,2}日(?i:\b|cAB|é*)+)|.é*?(a{2,}?c*|[a-c]|A*?)"# })
+    show(regex! { r#"(?:é-?){2}1c"# })
+    show(regex! { r#"0{1,2}"# })
+    show(regex! { r#"\s1{2}\A(?m:-.x{2,}|0\s){2,}?"# })
+    show(regex! { r#"(|ax\A(?i:\b日?)+|(?m:-{2,}?日|.)\z)\b"# })
+    show(regex! { r#"(?:b{2}A+?é{2,}){0,1}?[x-z]\BA"# })
+    show(regex! { r#"\AA{1,2}"# })
+    show(regex! { r#"(?s:\W{2}?_{2,}b日*?)*(_?.)*?.日|$_"# })
+    show(regex! { r#"A?."# })
+    show(regex! { r#"é日+b+?|$😀0"# })
+}
+
+fn main()
+    needs Alloc, Out
+{
+    part0()
+    part1()
+}

@@ -1,0 +1,15 @@
+service Log {
+    fn note(text: view str)
+}
+struct Kept { lines: mut Vec<view str> }
+impl Log for Kept {
+    fn note(mut self, text: view str) needs Alloc { self.lines.push(text) }
+}
+fn main() needs Alloc, Out {
+    var lines: Vec<view str> = []
+    {
+        provide Log = Kept { lines: mut lines }
+        Log.note("n")
+    }
+    Out.println("{lines.len}")
+}

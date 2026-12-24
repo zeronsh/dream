@@ -244,6 +244,7 @@ pub struct Memory {
     pub split_nan: bool,
     written: Vec<(u32, usize, usize)>,
     growing: u32,
+    children: Vec<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -257,7 +258,7 @@ impl Memory {
         self.next += places;
     }
     pub fn new(limit: u64, narrow: bool) -> Memory {
-        Memory { narrow, starts: BTreeMap::new(), low: NARROW_DATA as u64, high: NARROW_INPUTS as u64, allocs: Table::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX, loaded_undefined: false, split_nan: false, written: vec![], growing: 0 }
+        Memory { narrow, starts: BTreeMap::new(), low: NARROW_DATA as u64, high: NARROW_INPUTS as u64, allocs: Table::default(), next: 1, tags: vec![Tag { alloc: 0, parent: 0 }], used: 0, limit, track_stamps: false, now: 0, fiber: 0, closed: 0, pure_since: u64::MAX, loaded_undefined: false, split_nan: false, written: vec![], growing: 0, children: vec![] }
     }
     pub fn allocate(&mut self, kind: Kind, size: u64, align_log2: u8, writable: bool) -> Res<Val> {
         if self.next >= INPUT_BASE {
@@ -361,17 +362,21 @@ impl Memory {
         Some((a.kind, (addr & 0xffff_ffff).wrapping_sub(a.base())))
     }
 
-    fn descends(tags: &[Tag], mut t: u32, from: u32) -> bool {
-        while t > from {
-            t = tags[t as usize].parent;
+    fn climb(tags: &[Tag], t: &mut u32, to: u32) -> bool {
+        if to == 0 {
+            return true;
         }
-        t == from
+        while *t > to {
+            *t = tags[*t as usize].parent;
+        }
+        *t == to
     }
 
     fn contested(a: &Alloc, tags: &[Tag], at: usize, len: usize, tag: u32) -> bool {
+        let mut t = tag;
         tag != 0
-            && a.guards.iter().any(|g| {
-                let child = Self::descends(tags, tag, g.tag);
+            && a.guards.iter().rev().any(|g| {
+                let child = Self::climb(tags, &mut t, g.tag);
                 let hostile = match g.kind {
                     GuardKind::ReadOnly if child => FOREIGN_WRITE,
                     GuardKind::NoAlias | GuardKind::Exclusive => if child { FOREIGN_WRITE } else { CHILD_WRITE },
@@ -440,7 +445,7 @@ impl Memory {
         if self.is_free_to(ix, mode) { Ok(()) } else { self.touch_changing(ix, at, len, tag, mode, &|_| true) }
     }
     fn touch_changing(&mut self, ix: usize, at: usize, len: usize, tag: u32, mode: Access, changes: &dyn Fn(usize) -> bool) -> Res<()> {
-        let Memory { allocs, tags, now, track_stamps, pure_since, fiber, closed, written, growing, .. } = self;
+        let Memory { allocs, tags, now, track_stamps, pure_since, fiber, closed, written, growing, children, .. } = self;
         let a = &mut allocs.all[ix];
         let write = mode == Access::Write;
         if write {
@@ -460,9 +465,11 @@ impl Memory {
                 (0..len).filter(|k| changes(*k)).for_each(|k| a.stamps[at + k] = *now);
             }
         }
-        let owner = a.guards.iter().filter(|g| g.kind == GuardKind::Exclusive && tag != 0 && Self::descends(tags, tag, g.tag)).map(|g| g.frame).max();
-        for g in &mut a.guards {
-            let child = tag != 0 && Self::descends(tags, tag, g.tag);
+        let mut t = tag;
+        children.clear();
+        children.extend(a.guards.iter().rev().map(|g| tag != 0 && Self::climb(tags, &mut t, g.tag)));
+        let owner = a.guards.iter().rev().zip(&*children).filter(|(g, child)| g.kind == GuardKind::Exclusive && **child).map(|(g, _)| g.frame).max();
+        for (g, child) in a.guards.iter_mut().zip(children.iter().rev().copied()) {
             let lent = owner.is_some_and(|o| o > g.frame);
             match g.kind {
                 GuardKind::Context if child => {
@@ -562,8 +569,9 @@ impl Memory {
         let prov = p.small().prov;
         let Memory { allocs, tags, .. } = self;
         let a = &mut allocs.all[ix];
-        for g in a.guards.iter_mut().filter(|g| g.kind == GuardKind::Exclusive) {
-            if prov == 0 || !Self::descends(tags, prov, g.tag) {
+        let mut t = prov;
+        for g in a.guards.iter_mut().rev().filter(|g| g.kind == GuardKind::Exclusive) {
+            if prov == 0 || !Self::climb(tags, &mut t, g.tag) {
                 continue;
             }
             if !a.writable {

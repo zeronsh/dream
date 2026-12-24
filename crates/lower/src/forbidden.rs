@@ -2,7 +2,7 @@ use crate::cx::Cx;
 use crate::{Lowered, is_users};
 use dream_base::{Diag, FxHashMap, FxHashSet, SourceMap, Span};
 use dream_ir::{BinOp, CastOp, Def, FuncId, Function, Inst, Sym, Term, Value};
-use dream_obj::extern_of;
+use dream_obj::{Form, Os, extern_of};
 use dream_thir::{CFn, DefId, ExprKind};
 
 const STARTS_PROCESSES: [&str; 15] = ["fork", "vfork", "posix_spawn", "posix_spawnp", "execl", "execle", "execlp", "execv", "execve", "execvp", "execvP", "system", "popen", "forkpty", "daemon"];
@@ -13,6 +13,12 @@ const EXECUTABLE: i64 = 4;
 const OF_TESTS: &str = "fork";
 const NO_PROCESSES: &str = "an app on iOS cannot start another process";
 const NO_CODE: &str = "an app on iOS gets no memory that can be executed";
+const CHANGES_WHO_RUNS: [&str; 11] = ["setuid", "setgid", "seteuid", "setegid", "setreuid", "setregid", "setresgid", "setfsuid", "setfsgid", "setgroups", "initgroups"];
+const SETS_THE_CLOCK: [&str; 4] = ["settimeofday", "clock_settime", "clock_adjtime", "adjtimex"];
+const CHANGES_THE_SYSTEM: [&str; 13] = ["mount", "umount", "umount2", "chroot", "reboot", "swapon", "swapoff", "sethostname", "setdomainname", "init_module", "delete_module", "acct", "klogctl"];
+const NO_OTHER_USER: &str = "Android ends an app that wants to run as another user";
+const NO_CLOCK: &str = "Android ends an app that sets the clock of the system";
+const NO_SYSTEM: &str = "Android ends an app that changes the system itself";
 
 fn constant(f: &Function, v: Value) -> Option<i64> {
     let Def::Inst(i, _) = f.values[v].def else { return None };
@@ -59,7 +65,9 @@ fn in_the_program(cx: &Cx, sources: &SourceMap, user: DefId, span: Span) -> Span
 }
 
 pub fn check(cx: &Cx, bodies: &Lowered, sources: &SourceMap) {
-    if !cx.opts.target.os.is_ios() {
+    let os = cx.opts.target.os;
+    let is_android = os == Os::Android && cx.opts.target.form == Form::Library;
+    if !os.is_ios() && !is_android {
         return;
     }
     let mut users: FxHashMap<FuncId, Vec<usize>> = FxHashMap::default();
@@ -78,8 +86,14 @@ pub fn check(cx: &Cx, bodies: &Lowered, sources: &SourceMap) {
     externs.sort();
     for (name, function) in externs {
         let Some((symbol, _)) = extern_of(&name) else { continue };
-        let is_memory = PROTECTS_MEMORY.contains(&symbol);
+        let is_memory = os.is_ios() && PROTECTS_MEMORY.contains(&symbol);
         let what = match symbol {
+            s if is_android => match s {
+                s if CHANGES_WHO_RUNS.contains(&s) => NO_OTHER_USER,
+                s if SETS_THE_CLOCK.contains(&s) => NO_CLOCK,
+                s if CHANGES_THE_SYSTEM.contains(&s) => NO_SYSTEM,
+                _ => continue,
+            },
             OF_TESTS if cx.opts.tests => continue,
             s if STARTS_PROCESSES.contains(&s) => NO_PROCESSES,
             s if WRITES_CODE.contains(&s) || is_memory => NO_CODE,

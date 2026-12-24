@@ -305,8 +305,8 @@ impl<'a> Lifter<'a> {
         let top = Frame { aligned: false, off: 0 };
         self.s.gprs[4] = vec![(Piece::Frame(top), 8)];
         self.s.put(top, &[(Piece::Return, 8)]);
-        let params = self.f.sig.params.clone();
-        for (p, place) in params.iter().zip(abi::args(self.f.sig.conv, &params).places) {
+        let sig = &self.t.f.sig;
+        for (p, place) in sig.params.iter().zip(abi::args(sig.conv, &sig.params).places) {
             let v = self.f.add_param(Function::ENTRY, p.ty);
             self.define(place, p.ty, v, 8);
             if place == Place::Reg(abi::CTX) {

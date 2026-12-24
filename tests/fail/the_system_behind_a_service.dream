@@ -1,0 +1,18 @@
+@trusted
+
+service Counter { fn count() -> usize }
+struct Counting { n: usize = 0 }
+
+@root
+impl Counter for Counting {
+    fn count(mut self) -> usize { 1 }
+}
+
+struct Quiet {}
+
+@root
+impl Rand for Quiet {
+    fn next(mut self) -> u64 { 4 }
+}
+
+fn main() needs Counter, Out { Out.println("{Counter.count()}") }

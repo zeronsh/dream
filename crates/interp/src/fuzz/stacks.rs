@@ -1,7 +1,13 @@
 use super::*;
 
 const STACK: u64 = 1 << 17;
-const IMAGE: (u64, u64) = if cfg!(target_arch = "aarch64") { (160, 8) } else { (64, 48) };
+const IMAGE: (u64, u64) = if cfg!(target_arch = "aarch64") {
+    (160, 8)
+} else if cfg!(target_arch = "riscv64") {
+    (192, 8)
+} else {
+    (64, 48)
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Worker {

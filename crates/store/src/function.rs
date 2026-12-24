@@ -142,11 +142,11 @@ impl<F: Fn(FuncId) -> u64> Describe<'_, F> {
 impl FunctionKey {
     pub fn new(module: &Module, f: &Function, configuration: u64, callee_facts: impl Fn(FuncId) -> u64) -> FunctionKey {
         let Function { sig, attrs, blocks, insts, spans, values, vals, cases, consts, slots, alias } = f;
-        let FuncAttrs { inline, pure_, cold, task_entry, own_stack, newer, scalar, export, narrow, grows: _, block: _, laws: _ } = *attrs;
+        let FuncAttrs { inline, pure_, cold, task_entry, own_stack, newer, scalar, small, export, narrow, grows: _, block: _, laws: _ } = *attrs;
         let mut d = Describe { module, callee_facts, out: Words(StableHasher::default()), spans: Numbering::new(), symbols: Numbering::new() };
         d.out.write_u64(configuration);
         sig.hash(&mut d.out);
-        d.out.write_u64((inline as u64) << 8 | pure_ as u64 | (cold as u64) << 1 | (task_entry as u64) << 2 | (export as u64) << 3 | (own_stack as u64) << 4 | (narrow as u64) << 5 | (newer as u64) << 6 | (scalar as u64) << 7);
+        d.out.write_u64((inline as u64) << 8 | pure_ as u64 | (cold as u64) << 1 | (task_entry as u64) << 2 | (export as u64) << 3 | (own_stack as u64) << 4 | (narrow as u64) << 5 | (newer as u64) << 6 | (scalar as u64) << 7 | (small as u64) << 10);
         for n in [blocks.len(), insts.len(), values.len(), cases.raw.len(), consts.len(), slots.len()] {
             d.out.write_usize(n);
         }
@@ -194,7 +194,7 @@ fn put_relocs(out: &mut Vec<u8>, relocs: &[Reloc], symbols: &FxHashMap<Sym, u32>
 }
 
 pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
-    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, callees, has_indirect_calls, asks_system, makes_no_texts, clobbers, slots: _ } = code;
+    let Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, whole, callees, has_indirect_calls, asks_system, makes_no_texts, clobbers, slots: _ } = code;
     let spans = &key.spans.index;
     let symbols = &key.symbols.index;
     let mut out = Vec::with_capacity(bytes.len() + rodata.len() + relocs.len() * 20 + traps.len() * 12 + lines.len() * 8 + 64);
@@ -216,10 +216,12 @@ pub fn encode_code(code: &Code, key: &FunctionKey) -> Option<Vec<u8>> {
         put(&mut out, *offset);
         put(&mut out, *spans.get(span)?);
     }
-    put(&mut out, unframed.len() as u32);
-    for (start, end) in unframed {
-        put(&mut out, *start);
-        put(&mut out, *end);
+    for ranges in [unframed, whole] {
+        put(&mut out, ranges.len() as u32);
+        for (start, end) in ranges {
+            put(&mut out, *start);
+            put(&mut out, *end);
+        }
     }
     put(&mut out, callees.len() as u32);
     for f in callees {
@@ -276,11 +278,12 @@ pub fn decode_code(data: &[u8], key: &FunctionKey) -> Option<Code> {
     let traps = r.list(12, |r| Some((r.u32()?, *TrapCode::ALL.get(r.u32()? as usize)?, *spans.get(r.u32()? as usize)?)))?;
     let lines = r.list(8, |r| Some((r.u32()?, *spans.get(r.u32()? as usize)?)))?;
     let unframed = r.list(8, |r| Some((r.u32()?, r.u32()?)))?;
+    let whole = r.list(8, |r| Some((r.u32()?, r.u32()?)))?;
     let callees = r.list(4, |r| match symbols.get(r.u32()? as usize)? {
         Sym::Func(f) => Some(*f),
         Sym::Global(_) => None,
     })?;
-    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, callees, has_indirect_calls, asks_system, makes_no_texts, clobbers, slots: vec![] })
+    Some(Code { bytes, rodata, rodata_align, rodata_relocs, align_log2, relocs, traps, lines, frame_size, prologue, unwind, unframed, whole, callees, has_indirect_calls, asks_system, makes_no_texts, clobbers, slots: vec![] })
 }
 
 #[cfg(test)]
@@ -355,6 +358,7 @@ entry @main
             prologue: 3,
             unwind: 0x0400_0003,
             unframed: vec![(0, 3), (9, 12)],
+            whole: vec![(4, 8)],
             callees: vec![m.find("callee").unwrap()],
             has_indirect_calls: true,
             asks_system: true,

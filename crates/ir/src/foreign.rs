@@ -10,13 +10,14 @@ pub struct Shape {
     pub align_of_parts: u32,
     pub is_record: bool,
     pub has_gaps: bool,
+    pub stays_whole: bool,
     pub narrow: Option<Type>,
     pub scalars: Vec<(u32, Type)>,
 }
 impl Shape {
     pub fn scalar(ty: Type) -> Shape {
         let wide = if ty.is_gpr() && ty.bytes() < 4 { Type::I32 } else { ty };
-        Shape { size: wide.bytes(), align: wide.bytes(), align_of_parts: wide.bytes(), is_record: false, has_gaps: false, narrow: (wide != ty).then_some(if ty == Type::B1 { Type::I8 } else { ty }), scalars: vec![(0, wide)] }
+        Shape { size: wide.bytes(), align: wide.bytes(), align_of_parts: wide.bytes(), is_record: false, has_gaps: false, stays_whole: false, narrow: (wide != ty).then_some(if ty == Type::B1 { Type::I8 } else { ty }), scalars: vec![(0, wide)] }
     }
 }
 
@@ -25,10 +26,11 @@ pub struct Piece {
     pub at: u32,
     pub bytes: u32,
     pub ty: Type,
+    pub carried: Type,
 }
 impl Piece {
     fn whole(at: u32, ty: Type) -> Piece {
-        Piece { at, bytes: ty.bytes(), ty }
+        Piece { at, bytes: ty.bytes(), ty, carried: ty }
     }
     fn word(at: u32, bytes: u32) -> Piece {
         let ty = match bytes {
@@ -37,7 +39,10 @@ impl Piece {
             3 | 4 => Type::I32,
             _ => Type::I64,
         };
-        Piece { at, bytes, ty }
+        Piece { at, bytes, ty, carried: ty }
+    }
+    fn in_whole_register(self) -> Piece {
+        Piece { carried: if self.ty.is_gpr() { Type::I64 } else { self.ty }, ..self }
     }
     pub fn is_partial(&self) -> bool {
         self.bytes != self.ty.bytes()
@@ -77,13 +82,15 @@ pub fn agree(conv: Conv, args: &[Shape], fixed: Option<usize>, result: Option<&S
     if let Some(r) = result {
         a.result = result_way(conv, r)?;
         match &a.result {
-            Way::Pieces(p) => a.sig.rets = p.iter().map(|p| p.ty).collect(),
+            Way::Pieces(p) => a.sig.rets = p.iter().map(|p| p.carried).collect(),
             Way::Address => {
                 let on_arm = matches!(conv, Conv::Aapcs | Conv::Apple);
                 let flags = Param::NOALIAS | Param::NONNULL | if on_arm { Param::RESULT_ADDRESS } else { 0 };
                 a.sig.params.push(Param { flags, deref: r.size, align_log2: r.align.trailing_zeros() as u8, ..Param::new(Type::PTR) });
                 if !on_arm {
                     left.ints -= 1;
+                }
+                if !on_arm && conv != Conv::Lp64d {
                     a.sig.rets = vec![Type::PTR];
                 }
             }
@@ -94,6 +101,7 @@ pub fn agree(conv: Conv, args: &[Shape], fixed: Option<usize>, result: Option<&S
         let way = match conv {
             Conv::Win64 => win64_way(s, is_variable),
             Conv::SysV => sysv_way(s)?,
+            Conv::Lp64d => riscv_way(s, if is_variable { None } else { Some(&left) }),
             _ => arm_way(s),
         };
         let way = match way {
@@ -159,6 +167,9 @@ fn place(conv: Conv, s: &Shape, pieces: Vec<Piece>, is_variable: bool, left: &mu
         params.extend(pieces.iter().map(|p| Param::new(p.ty)));
         return Ok(pieces);
     }
+    if conv == Conv::Lp64d {
+        return Ok(place_on_riscv(s, pieces, is_variable, left, params));
+    }
     let ints = pieces.iter().filter(|p| p.ty.is_gpr()).count();
     let vecs = pieces.len() - ints;
     if conv == Conv::Aapcs && is_pair(s, ints) && left.ints % 2 == 1 {
@@ -196,7 +207,7 @@ fn place(conv: Conv, s: &Shape, pieces: Vec<Piece>, is_variable: bool, left: &mu
     let pieces = match s.narrow {
         Some(ty) if packs => vec![Piece::whole(0, ty)],
         _ if !s.is_record || packs => pieces,
-        _ if conv == Conv::Apple => words(s.size).into_iter().map(|p| Piece { ty: Type::I64, ..p }).collect(),
+        _ if conv == Conv::Apple => words(s.size).into_iter().map(|p| Piece { ty: Type::I64, carried: Type::I64, ..p }).collect(),
         _ => words(s.size),
     };
     let own = if conv == Conv::Aapcs { s.align_of_parts.min(2 * WORD) } else { s.align };
@@ -210,6 +221,57 @@ fn place(conv: Conv, s: &Shape, pieces: Vec<Piece>, is_variable: bool, left: &mu
         params.push(Param { flags: Param::ON_STACK, align_log2: align.trailing_zeros() as u8, ..Param::new(p.ty) });
     }
     Ok(pieces)
+}
+
+fn place_on_riscv(s: &Shape, pieces: Vec<Piece>, is_variable: bool, left: &mut Registers, params: &mut Vec<Param>) -> Vec<Piece> {
+    let ints = pieces.iter().filter(|p| p.ty.is_gpr()).count();
+    let vecs = pieces.len() - ints;
+    if vecs > 0 && ints <= left.ints && vecs <= left.vecs {
+        left.ints -= ints;
+        left.vecs -= vecs;
+        params.extend(pieces.iter().map(|p| Param::new(p.carried)));
+        return pieces;
+    }
+    let is_aligned = s.align >= 2 * WORD && pieces.len() == 2;
+    if is_aligned && is_variable {
+        left.ints &= !1;
+    }
+    let on_stack = left.ints == 0;
+    for (k, p) in pieces.iter().enumerate() {
+        params.push(match (on_stack, k) {
+            (true, 0) if is_aligned => Param { flags: Param::ON_STACK, align_log2: 4, ..Param::new(p.carried) },
+            (true, _) => Param { flags: Param::ON_STACK, align_log2: 3, ..Param::new(p.carried) },
+            (false, 0) if is_aligned && is_variable => Param { align_log2: Param::EVEN_REGISTER, ..Param::new(p.carried) },
+            (false, _) => Param::new(p.carried),
+        });
+    }
+    left.ints = left.ints.saturating_sub(pieces.len());
+    pieces
+}
+
+fn flattened(s: &Shape, left: &Registers) -> Option<Vec<Piece>> {
+    let mut scalars = s.scalars.clone();
+    scalars.sort_unstable_by_key(|x| x.0);
+    let apart = scalars.windows(2).all(|w| w[0].0 + w[0].1.bytes() <= w[1].0);
+    let vecs = scalars.iter().filter(|x| x.1.is_float()).count();
+    let fits = matches!(scalars.len(), 1 | 2) && vecs > 0 && vecs <= left.vecs && scalars.len() - vecs <= left.ints;
+    (fits && apart && !s.stays_whole && scalars.iter().all(|x| !x.1.is_vector())).then(|| scalars.into_iter().map(|(at, ty)| Piece::whole(at, ty).in_whole_register()).collect())
+}
+fn riscv_way(s: &Shape, left: Option<&Registers>) -> Way {
+    if let Some(p) = left.filter(|_| s.is_record).and_then(|left| flattened(s, left)) {
+        return Way::Pieces(p);
+    }
+    if s.size > 2 * WORD {
+        return Way::Address;
+    }
+    if s.size == 0 {
+        return Way::Pieces(vec![]);
+    }
+    let first = s.scalars.first().map_or(Type::I8, |x| x.1);
+    if !s.is_record && !first.is_vector() {
+        return Way::Pieces(vec![Piece::whole(0, if first.is_float() && left.is_none_or(|l| l.vecs == 0) { Type::I64 } else { first })]);
+    }
+    Way::Pieces(words(s.size).into_iter().map(Piece::in_whole_register).collect())
 }
 
 fn is_pair(s: &Shape, ints: usize) -> bool {
@@ -331,6 +393,7 @@ fn result_way(conv: Conv, s: &Shape) -> Result<Way, Refusal> {
         Conv::Win64 => win64_way(s, false),
         Conv::SysV if s.is_record && lives_in_memory(s) => Way::Address,
         Conv::SysV => sysv_way(s)?,
+        Conv::Lp64d => riscv_way(s, Some(&Registers { ints: 2, vecs: 2 })),
         _ => arm_way(s),
     })
 }

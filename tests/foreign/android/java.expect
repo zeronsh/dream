@@ -1,0 +1,19 @@
+2147483647 fffffffe 1.4142135623730951 1099511627776 1.5
+java.lang.NumberFormatException: For input string: "12x" / java.lang.NumberFormatException
+true 1.25 true
+true null
+360 true true
+true false
+é漢� é漢�!
+Point(40, 4) 40
+label 41 😀
+41
+label -1 😀
+nothing
+[9, 5, 3]
+5 4 abcde
+c7 0.5
+4af 0.5
+897 0.5
+c7f 0.5
+the end

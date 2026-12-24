@@ -377,7 +377,7 @@ fn shown(source: str) -> String
     translate(source.bytes(), true) catch { e => "{e}" }
 }
 
-test "expressions of awk are written for std.pattern" {
+test "expressions of awk are written for regex.pattern" {
     expect shown("a*b") == "(?:a)*b"
     expect shown("*b|+") == r"\*b|\+"
     expect shown("(*a)^*") == r"(\*a)^\*"

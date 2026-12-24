@@ -756,6 +756,22 @@ impl Gen<'_> {
                 let s = self.ins(Inst::Splat(vty, x));
                 vec![s; count as usize]
             }
+            Shape::Strided { factor, member, group } if self.p.grouped && count == 1 => {
+                if !self.p.reads_whole_records(factor, group, m.ty.bytes(), lanes) {
+                    return vec![self.load_in_steps(&m, ty, lanes, mem)];
+                }
+                let x = match self.group_loads.get(&(group, 0)) {
+                    Some(&x) => self.recast(x, ty.vec(lanes * factor)),
+                    None => {
+                        let at = self.part_addr(&m, -(member as i64) * size);
+                        let x = self.load(ty.vec(lanes * factor), at, mem, None);
+                        self.group_loads.insert((group, 0), x);
+                        x
+                    }
+                };
+                vec![self.emit(|e| e.shuffle(x, x, (0..lanes).map(|t| (member + t * factor) as u8).collect()))]
+            }
+            Shape::Gather if self.p.grouped && m.stride != 0 && count == 1 => vec![self.load_in_steps(&m, ty, lanes, mem)],
             Shape::Strided { factor, member, group } => {
                 let mut raw = vec![];
                 for j in 0..count * factor {
@@ -796,6 +812,15 @@ impl Gen<'_> {
                 out
             }
         }
+    }
+    fn load_in_steps(&mut self, m: &MemOp, ty: Type, lanes: u32, mem: Mem) -> Value {
+        let each: Parts = (0..lanes)
+            .map(|t| {
+                let (p, o) = self.part_addr(m, m.stride * t as i64);
+                self.ins(Inst::Load(ty, p, o, mem))
+            })
+            .collect();
+        self.emit(|e| widen::collect_in(e, &each, super::cost::MOST_GROUPED))
     }
     fn load_held(&mut self, m: &MemOp, k: u32, vty: Type, mem: Mem) -> Parts {
         let Some(Inst::Addr { scale, .. }) = self.f.def_inst(m.ptr) else { unreachable!() };
@@ -1090,7 +1115,12 @@ impl Gen<'_> {
             return (0..r.len())
                 .map(|j| {
                     let [x, y] = [a[j], b[j]].map(|x| if signed { self.ins(Inst::Bin(BinOp::Add, x, half)) } else { x });
-                    let both = self.ins(Inst::Bin(BinOp::Or, x, y));
+                    let fits = |x: Value| !signed && matches!(self.f.def_inst(x), Some(Inst::Cast(CastOp::Zext, ..)));
+                    let both = match (fits(x), fits(y)) {
+                        (true, _) => y,
+                        (_, true) => x,
+                        _ => self.ins(Inst::Bin(BinOp::Or, x, y)),
+                    };
                     let high = self.ins(Inst::Bin(BinOp::LShr, both, by));
                     self.ins(Inst::Cmp(Cc::Ne, high, zero))
                 })
@@ -1652,6 +1682,17 @@ impl Gen<'_> {
         let mem = self.mem_flags(&first);
         for j in 0..vals[0].len() {
             let row: Parts = vals.iter().map(|v| v[j]).collect();
+            if vals[0].len() == 1 && self.p.narrows(factor, size, lanes) {
+                let mut rows = row;
+                while rows.len() > 1 {
+                    let half = rows.len() / 2;
+                    let n = self.f.ty(rows[0]).lanes();
+                    rows = (0..half).map(|k| self.emit(|e| e.shuffle(rows[k], rows[k + half], (0..2 * n).map(|t| (t / 2 + (t % 2) * n) as u8).collect()))).collect();
+                }
+                let (p, o) = self.part_addr(&first, 0);
+                self.ins_store(rows[0], p, o, mem, None);
+                continue;
+            }
             if self.p.weaves(factor)
                 && let Some(joined) = self.emit(|e| weave::join(e, &row))
             {

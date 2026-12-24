@@ -1,4 +1,4 @@
-use dream_base::{FxHashSet, Symbol, newtype_index};
+use dream_base::{FxHashMap, FxHashSet, Symbol, newtype_index};
 use dream_thir::IntTy;
 use std::hash::Hasher;
 
@@ -219,6 +219,7 @@ pub struct Arena {
     pub kinds: Vec<Kind>,
     shapes: Vec<Vec<Vec<K>>>,
     scratch: Vec<T>,
+    parts: FxHashMap<(T, u64, K), T>,
     pub made: Option<FxHashSet<(Made, T)>>,
 }
 
@@ -228,14 +229,8 @@ impl Default for Arena {
     }
 }
 
-fn sat_add(a: i128, b: i128) -> i128 {
-    if a == NEG_INF || b == NEG_INF {
-        NEG_INF
-    } else if a == INF || b == INF {
-        INF
-    } else {
-        a.saturating_add(b)
-    }
+fn add_least(a: i128, b: i128) -> i128 {
+    if a == NEG_INF || b == NEG_INF { NEG_INF } else { a.saturating_add(b) }
 }
 fn sat_mul(a: i128, b: i128) -> i128 {
     if a == 0 || b == 0 {
@@ -248,6 +243,7 @@ fn sat_mul(a: i128, b: i128) -> i128 {
     a.checked_mul(b).unwrap_or(if neg { NEG_INF } else { INF })
 }
 const MOST_FACTORS: usize = 12;
+const OF_FIELDS: u64 = 1 << 63;
 
 pub fn mul_range(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
     let c = [sat_mul(a.0, b.0), sat_mul(a.0, b.1), sat_mul(a.1, b.0), sat_mul(a.1, b.1)];
@@ -278,6 +274,7 @@ impl Arena {
             kinds: builtin_kinds(),
             shapes: vec![],
             scratch: vec![],
+            parts: FxHashMap::default(),
             made: None,
         };
         a.reset();
@@ -292,6 +289,7 @@ impl Arena {
         self.hints.clear();
         self.kinds.truncate(18);
         self.shapes.clear();
+        self.parts.clear();
         self.made.iter_mut().for_each(FxHashSet::clear);
         self.syms = 0;
         self.epoch = self.epoch.wrapping_add(1);
@@ -575,7 +573,7 @@ impl Arena {
         for &(t, c) in &l.v {
             let (a, b) = self.range(t);
             let (a, b) = if c > 0 { (sat_mul(a, c), sat_mul(b, c)) } else { (sat_mul(b, c), sat_mul(a, c)) };
-            lo = sat_add(lo, a);
+            lo = add_least(lo, a);
             hi = if hi == INF || b == INF { INF } else { hi.saturating_add(b) };
         }
         if let Some((least, most)) = self.left_over(l) {
@@ -598,7 +596,7 @@ impl Arena {
         debug_assert!(self.sort(a) == Sort::Int && self.sort(b) == Sort::Int);
         let ((lo, hi), (x, y)) = (self.range(a), self.range(b));
         let (x, y) = if c > 0 { (sat_mul(x, c), sat_mul(y, c)) } else { (sat_mul(y, c), sat_mul(x, c)) };
-        let (least, most) = (sat_add(lo, x), if hi == INF || y == INF { INF } else { hi.saturating_add(y) });
+        let (least, most) = (add_least(lo, x), if hi == INF || y == INF { INF } else { hi.saturating_add(y) });
         match self.lin(a).add_scaled(c, &self.lin(b)) {
             Some(l) if l.v.len() <= MOST_TERMS => {
                 let t = self.mk_lin(&l);
@@ -1307,8 +1305,14 @@ impl Arena {
             Op::Mk => return self.int((self.payload(x) >> 32) as i128),
             Op::Ite if [1, 2].iter().any(|&j| matches!(self.op(self.arg(x, j)), Op::Mk | Op::Upd | Op::Ite)) => {
                 let (c, a, b) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
+                let whole = (x, n as u64, K::MATH);
+                if let Some(known) = self.parts.get(&whole) {
+                    return *known;
+                }
                 let (a, b) = (self.tag(a, n), self.tag(b, n));
-                return self.ite(c, a, b);
+                let r = self.ite(c, a, b);
+                self.parts.insert(whole, r);
+                return r;
             }
             Op::Upd => {
                 let y = self.arg(x, 0);
@@ -1351,8 +1355,14 @@ impl Arena {
             }
             Op::Ite if [1, 2].iter().any(|&j| matches!(self.op(self.arg(x, j)), Op::Mk | Op::Upd | Op::Ite)) => {
                 let (c, a, b) = (self.arg(x, 0), self.arg(x, 1), self.arg(x, 2));
+                let whole = (x, OF_FIELDS | (variant as u64) << 32 | i as u64, k);
+                if let Some(known) = self.parts.get(&whole) {
+                    return *known;
+                }
                 let (a, b) = (self.fld(variant, i, a, k), self.fld(variant, i, b, k));
-                return self.ite(c, a, b);
+                let r = self.ite(c, a, b);
+                self.parts.insert(whole, r);
+                return r;
             }
             _ => {}
         }

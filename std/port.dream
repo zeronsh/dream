@@ -3,12 +3,14 @@ use std.ring.{ACCEPT, CONNECT, RECEIVE, RECEIVE_MESSAGE, Request, SEND, SEND_MES
 use std.sys
 use std.windows
 
+@internal
 pub const STARTED: isize = 1 << 62
 const MOST_AT_ONCE: usize = 1 << 20
 const NAMES_AT_ACCEPT: usize = 44
 const LOCAL_NAME_AT_ACCEPT: usize = 128
 const CUT_OFF: usize = 0x20
 
+@internal
 @sealed
 pub struct Operation {
     status: usize = 0

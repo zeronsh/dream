@@ -1,5 +1,5 @@
 use crate::ctx::*;
-use crate::exec::bit;
+use crate::exec::{Believed, bit};
 use crate::infer::{candidates, pairs, wanted_places};
 use crate::judge::Judge;
 use crate::ops::{Ops, Unfolder};
@@ -57,8 +57,10 @@ pub struct Engine {
     pub judge: Judge,
     certain: FxHashMap<T, Vec<u32>>,
     pub thorough: bool,
+    pub asks: bool,
     pub budget: Limits,
     pub testable: FxHashSet<ExprId>,
+    alive: Vec<ExprId>,
     settles: usize,
     helped: Option<Limits>,
     hasty: bool,
@@ -123,9 +125,11 @@ impl Engine {
             let (tries, misses) = (&mut tries[assertion as usize], &mut misses[assertion as usize]);
             let dead = self.goto(o, tree, loops, ob.node);
             if let Why::Unreachable(e) = ob.why {
-                if dead {
+                if dead || self.asks && matches!(self.prove(o, tree, loops, ob.node, ob.goal, Limits::SHORT), Verdict::Unsat) {
                     facts[e.0 as usize] |= fact::UNREACHABLE;
                     self.claim(ob.node, ob.goal);
+                } else {
+                    self.alive.push(e);
                 }
                 continue;
             }
@@ -175,6 +179,7 @@ impl Engine {
                 }
             }
         }
+        self.alive.drain(..).for_each(|e| facts[e.0 as usize] &= !fact::UNREACHABLE);
         self.recheck(o, tree, loops);
         failures
     }
@@ -265,8 +270,8 @@ impl Engine {
         }
         self.hasty = false;
         self.rewind(0);
-        if open.iter().all(|i| matches!(obligations[*i].why, Why::Unreachable(_))) {
-            open.clear();
+        if !self.asks && open.iter().all(|i| matches!(obligations[*i].why, Why::Unreachable(_))) {
+            open.drain(..).for_each(|i| self.deny(obligations[i].why, facts));
         }
         open
     }
@@ -308,16 +313,20 @@ impl Engine {
     fn must_hold(&self, why: Why) -> bool {
         matches!(why, Why::Raw(_)) || why.is_contract() && !matches!(why, Why::Assert(e) | Why::Exists { within: e, .. } if self.testable.contains(&e))
     }
-    fn deny(&self, why: Why, facts: &mut [u8]) {
+    fn deny(&mut self, why: Why, facts: &mut [u8]) {
         match why {
             Why::Check(e, n) => facts[e.0 as usize] &= !bit(n),
             Why::Exact(e) => facts[e.0 as usize] &= !fact::CAST_EXACT,
             Why::Assert(e) | Why::Exists { within: e, .. } if e.is_some() => facts[e.0 as usize] &= !fact::HOLDS,
             Why::Checked(e) => facts[e.0 as usize] &= !fact::REQUIREMENTS_MET,
+            Why::Unreachable(e) => self.alive.push(e),
             _ => {}
         }
     }
 
+    pub fn contradictions(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], believed: &[Believed]) -> Vec<Believed> {
+        believed.iter().filter(|x| self.goto(o, tree, loops, x.after) && !self.goto(o, tree, loops, x.before)).copied().collect()
+    }
     fn goto(&mut self, o: &mut Ops, tree: &Tree, loops: &mut [Loop], n: u32) -> bool {
         let mut todo = vec![];
         let mut at = n;
@@ -611,7 +620,7 @@ impl Engine {
             let mut fresh = vec![];
             left.retain(|f| {
                 let l = self.leaves(ar, *f);
-                if out.len() < limit && (l.is_empty() || l.iter().any(|x| known.contains(x))) {
+                if out.len() < limit && (l.iter().all(|x| !ar.args(*x).is_empty()) || l.iter().any(|x| known.contains(x))) {
                     out.push(*f);
                     fresh.extend_from_slice(l);
                     return false;
@@ -632,7 +641,7 @@ impl Engine {
                 if !seen.insert(t) {
                     continue;
                 }
-                if ar.op(t) == Op::Sym || ar.op(t) == Op::App && ar.args(t).is_empty() {
+                if ar.op(t) == Op::Sym || ar.op(t) == Op::App && is_of_constants(ar, t) {
                     out.push(t);
                 }
                 stack.extend_from_slice(ar.args(t));
@@ -640,6 +649,10 @@ impl Engine {
             out
         })
     }
+}
+
+fn is_of_constants(ar: &Arena, t: T) -> bool {
+    ar.args(t).iter().all(|x| !matches!(ar.op(*x), Op::Sym | Op::App) && is_of_constants(ar, *x))
 }
 
 struct Noting<'a, 'p> {

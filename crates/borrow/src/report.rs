@@ -416,6 +416,9 @@ impl<'a> Checker<'a> {
         let name = |i: usize| self.root_text(self.b.params[i].0);
         let what = if into == Origin::RESULT { "the result".to_string() } else { format!("`{}`", name(into as usize)) };
         let copy = "store an owned copy (`.to_string()`, `.clone()`) or an index";
+        if self.checks_contract && into == 0 && flow::Flows::contract(self.p, self.def).1 {
+            return d.note(format!("a handler keeps only what is moved into it: `move {}` in the service and here; otherwise {copy}", name(source)));
+        }
         if self.checks_contract {
             return d.note(format!("the declaration of the method has to say that {what} may hold views of it: `from {}`; otherwise {copy}", name(source)));
         }

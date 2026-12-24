@@ -1,0 +1,524 @@
+use std.cpu.has_newer_cpu_for
+use regex.patternliterals.ByteSet
+use regex.patternsteps.{
+    BROKEN, Program, Walker, holds, kind_of_byte, program_of, utf8_byte, width_of
+}
+use regex.patternsyntax.{FOREVER, Look, Options, PatternError, Tree, parse}
+use std.rand.{Rand, Random}
+
+const MOST_RUNS: usize = 3
+const MOST_TESTS: usize = 5
+const LONGEST_RUN: usize = 24
+const BLOCKS: usize = 16
+const EDGE_ROOM: usize = 1 + 64 + LONGEST_RUN + 7
+
+@derive(Clone)
+struct Test {
+    at: usize
+    low: [u8; 64] = [0; 64]
+    high: [u8; 64] = [0; 64]
+    flip: u64 = 0
+    or_with: u8 = 0
+    equals: u8 = 0
+    is_byte: bool = false
+}
+
+@derive(Clone)
+struct Run {
+    len: usize
+    tests: Vec<Test>
+    gap: Vec<Test>
+}
+
+@derive(Clone)
+pub struct Runs {
+    all: Vec<Run>
+}
+
+enum Item {
+    One(ByteSet)
+    Any(ByteSet)
+    Look(Look, bool)
+}
+
+struct Written {
+    tree: Tree
+    line_end: u8
+    items: Vec<Item>
+}
+
+impl Test {
+    fn new(at: usize, set: ByteSet) -> Test {
+        if set.folded() is Some((or_with, equals)) {
+            return Test { at, or_with, equals, is_byte: true }
+        }
+        let outside = set.has_beyond()
+        var test = Test { at, flip: if outside { 0 } else { u64.MAX } }
+        for b in 0..128u8 {
+            if set.has(b) == outside { continue }
+            for part in 0..4usize {
+                test.low[part * 16 + (b & 15) as usize] |= 1u8 << (b >> 4) as u32
+                test.high[part * 16 + (b >> 4) as usize] |= 1u8 << (b >> 4) as u32
+            }
+        }
+        test
+    }
+}
+
+impl Written {
+    fn add(mut self, part: u32)
+        needs Alloc
+    {
+        match self.tree.parts[part as usize] {
+            Empty | Keep | Around { .. } => {}
+            Never => self.items.push(Item.One(ByteSet {}))
+            Byte(b) => self.items.push(Item.One(ByteSet.of(b)))
+            Char(c) => {
+                let n = width_of(c)
+                for i in 0..n { self.items.push(Item.One(ByteSet.of(utf8_byte(c, n, i)))) }
+            }
+            Bytes(_) | Chars(_) => {
+                let (set, is_wide) = self.members(part)
+                self.items.push(Item.One(set))
+                if is_wide { self.items.push(Item.Any(beyond())) }
+            }
+            Look(look, unicode) => self.items.push(Item.Look(look, unicode))
+            Sequence(first, count) => {
+                for i in first..first + count { self.add(self.tree.children[i as usize]) }
+            }
+            Group(inner, _) | Atomic(inner) => self.add(inner)
+            Repeat { inner, least, most, .. } => {
+                for _ in 0..min(least as usize, LONGEST_RUN) { self.add(inner) }
+                if most > least || least as usize > LONGEST_RUN {
+                    let (set, _) = self.members(inner)
+                    self.items.push(Item.Any(set))
+                }
+            }
+            Choice(_, _) | Back { .. } => {
+                let (set, _) = self.members(part)
+                self.items.push(Item.Any(set))
+            }
+        }
+    }
+
+    fn members(self, part: u32) -> (ByteSet, bool) {
+        var set = ByteSet {}
+        var is_wide = false
+        match self.tree.parts[part as usize] {
+            Empty | Keep | Never | Look(_, _) | Around { .. } => {}
+            Byte(b) => set.add(b)
+            Char(c) => {
+                let n = width_of(c)
+                for i in 0..n { set.add(utf8_byte(c, n, i)) }
+                is_wide = n > 1
+            }
+            Bytes(s) => {
+                for (a, b) in self.tree.sets[s as usize] { for c in a..=b { set.add(c as u8) } }
+            }
+            Chars(s) => {
+                for (a, b) in self.tree.sets[s as usize] {
+                    if a < 128 { for c in a..=min(b, 127) { set.add(c as u8) } }
+                    is_wide |= b >= 128
+                }
+                if is_wide { set.unite(beyond()) }
+            }
+            Sequence(first, count) | Choice(first, count) => {
+                for i in first..first + count {
+                    let (more, wide) = self.members(self.tree.children[i as usize])
+                    set.unite(more)
+                    is_wide |= wide
+                }
+            }
+            Group(inner, _) | Atomic(inner) | Repeat { inner, .. } => return self.members(inner)
+            Back { .. } => set = everything()
+        }
+        (set, is_wide)
+    }
+
+    fn kind_of(self, b: u8) -> u8 {
+        if b == self.line_end { kind_of_byte(10) } else { kind_of_byte(b) }
+    }
+
+    fn beside(self, look: Look, unicode: bool, known: ByteSet, is_before: bool) -> ByteSet {
+        var kinds = [false; 256]
+        for b in 0..=255u8 { if known.has(b) { kinds[self.kind_of(b) as usize] = true } }
+        var set = ByteSet.of(0)
+        for b in 0..=255u8 {
+            let own = self.kind_of(b)
+            var fits = own == BROKEN || kinds[BROKEN as usize] || b == 10 || b == 13
+            for other in 0..256usize {
+                if !kinds[other] || fits { continue }
+                fits = if is_before {
+                    holds(look, unicode, own, other as u8)
+                } else {
+                    holds(look, unicode, other as u8, own)
+                }
+            }
+            if fits { set.add(b) }
+        }
+        set
+    }
+}
+
+fn beyond() -> ByteSet { ByteSet { words: [0, 0, u64.MAX, u64.MAX] } }
+fn everything() -> ByteSet { ByteSet { words: [u64.MAX; 4] } }
+
+struct Draft {
+    sets: Vec<ByteSet> = []
+    before: Option<ByteSet> = None
+    after: Option<ByteSet> = None
+    gap: Option<ByteSet> = None
+}
+
+impl Draft {
+    fn share(self) -> f64 {
+        var share = 1.0
+        for set in self.sets { share *= set.share() }
+        share
+    }
+
+    fn made(self) -> Run
+        needs Alloc
+    {
+        var order: Vec<(f64, usize)> = []
+        for i in 0..self.sets.len {
+            if self.sets[i].count() < 256 { order.push((self.sets[i].share(), i)) }
+        }
+        order.sort_by(|a, b| a.0.total_cmp(b.0))
+        var tests: Vec<Test> = []
+        for (_, i) in order {
+            if tests.len < MOST_TESTS - 2 { tests.push(Test.new(i + 1, self.sets[i])) }
+        }
+        if self.before is Some(set) && set.count() < 256 { tests.push(Test.new(0, set)) }
+        if self.after is Some(set) && set.count() < 256 {
+            tests.push(Test.new(self.sets.len + 1, set))
+        }
+        Run {
+            len: self.sets.len
+            tests: move tests
+            gap: if self.gap is Some(set) { [Test.new(1, set)] } else { [] }
+        }
+    }
+}
+
+pub fn runs_of(tree: Tree, line_end: u8) -> Option<Runs>
+    needs Alloc
+{
+    var written = Written {
+        tree: Tree {
+            parts: tree.parts.clone(),
+            children: tree.children.clone(),
+            sets: tree.sets.clone(),
+            root: tree.root
+        },
+        line_end,
+        items: []
+    }
+    written.add(tree.root)
+    var drafts: Vec<Draft> = [Draft {}]
+    var look: Option<(Look, bool)> = None
+    for item in written.items {
+        let last = drafts.len - 1
+        match item {
+            One(set) => {
+                if drafts[last].gap is Some(_) {
+                    if drafts.len == MOST_RUNS { break }
+                    drafts.push(Draft {})
+                }
+                let last = drafts.len - 1
+                if drafts[last].sets.len == LONGEST_RUN {
+                    drafts[last].gap = Some(set)
+                    continue
+                }
+                if drafts[last].sets.len == 0 && look is Some((l, unicode)) {
+                    drafts[last].before = Some(written.beside(l, unicode, set, true))
+                }
+                drafts[last].sets.push(set)
+                look = None
+            }
+            Any(set) => {
+                if drafts[last].sets.len == 0 { return None }
+                finish(written, mut drafts[last], look)
+                look = None
+                if drafts[last].gap is Some(gap) {
+                    var both = gap
+                    both.unite(set)
+                    drafts[last].gap = Some(both)
+                } else {
+                    drafts[last].gap = Some(set)
+                }
+            }
+            Look(l, unicode) => look = Some((l, unicode))
+        }
+    }
+    let last = drafts.len - 1
+    finish(written, mut drafts[last], look)
+    if drafts.len < 2 || drafts[0].share() > 0.05 { return None }
+    var all: Vec<Run> = []
+    for draft in drafts { all.push(draft.made()) }
+    Some(Runs { all: move all })
+}
+
+fn finish(written: Written, mut draft: Draft, look: Option<(Look, bool)>) {
+    if draft.gap is Some(_) || draft.sets.len == 0 { return }
+    if look is Some((l, unicode)) {
+        draft.after = Some(written.beside(l, unicode, draft.sets[draft.sets.len - 1], false))
+    }
+}
+
+struct Masks {
+    starts: [[u64; BLOCKS]; MOST_RUNS]
+    gaps: [[u64; BLOCKS]; MOST_RUNS]
+    here: [u64; BLOCKS]
+    open: [u64; BLOCKS]
+}
+
+struct Carry {
+    moved: [u64; MOST_RUNS]
+    grown: [bool; MOST_RUNS]
+}
+
+@inline
+fn narrow<const N: usize>(bytes: [u8], test: Test, count: usize, mut out: [u64; BLOCKS])
+    requires N == 32 || N == 64
+{
+    let room = bytes[test.at..test.at + count * 64]
+    if test.is_byte {
+        let or_with: Simd<u8, N> = Simd.splat(test.or_with)
+        let equals: Simd<u8, N> = Simd.splat(test.equals)
+        each_block<N>(room, count, mut out, |v| (v | or_with).lanes_eq(equals).mask64(), 0)
+    } else {
+        let low: Simd<u8, N> = Simd.load(test.low)
+        let high: Simd<u8, N> = Simd.load(test.high)
+        let nibble: Simd<u8, N> = Simd.splat(15)
+        let zero: Simd<u8, N> = Simd.splat(0)
+        each_block<N>(
+            room,
+            count,
+            mut out,
+            |v| {
+                (low.lookup(v & nibble) & high.lookup(v >> 4)).lanes_eq(zero).mask64()
+            },
+            test.flip
+        )
+    }
+}
+
+@inline
+fn each_block<const N: usize>(
+    room: [u8],
+    count: usize,
+    mut out: [u64; BLOCKS],
+    mask: fn(Simd<u8, N>) -> u64,
+    flip: u64
+)
+    requires N == 32 || N == 64
+{
+    for b in 0..min(count, BLOCKS) {
+        let block = room[b * 64..b * 64 + 64]
+        let found = if N == 64 {
+            mask(Simd.load(block))
+        } else {
+            mask(Simd.load(block)) | mask(Simd.load(block[32..])) << 32
+        }
+        out[b] &= found ^ flip
+    }
+}
+
+impl Runs {
+    pub fn free(move self)
+        needs Alloc
+    {
+        var all = move self.all
+        while all.pop() is Some(run) {
+            run.tests.free()
+            run.gap.free()
+        }
+        all.free()
+    }
+
+    @inline
+    fn fill<const N: usize>(self, bytes: [u8], count: usize, mut masks: Masks)
+        requires N == 32 || N == 64
+    {
+        for r in 0..min(self.all.len, MOST_RUNS) {
+            let run = self.all[r]
+            masks.starts[r] = [u64.MAX; BLOCKS]
+            for t in 0..run.tests.len {
+                narrow<N>(bytes, run.tests[t], count, mut masks.starts[r])
+            }
+            if r + 1 < self.all.len && run.gap.len > 0 {
+                masks.gaps[r] = [u64.MAX; BLOCKS]
+                narrow<N>(bytes, run.gap[0], count, mut masks.gaps[r])
+            }
+        }
+    }
+
+    @newer_cpu
+    @noinline
+    fn fill_wide(self, bytes: [u8], count: usize, mut masks: Masks) {
+        self.fill<64>(bytes, count, mut masks)
+    }
+
+    @noinline
+    fn fill_plain(self, bytes: [u8], count: usize, mut masks: Masks) {
+        self.fill<32>(bytes, count, mut masks)
+    }
+
+    fn join(self, count: usize, mut masks: Masks, mut carry: Carry) {
+        masks.here = masks.starts[0]
+        masks.open = [0; BLOCKS]
+        for r in 1..min(self.all.len, MOST_RUNS) {
+            let len = (self.all[r - 1].len & 63) as u32
+            var (moved, grown) = (carry.moved[r], carry.grown[r])
+            for b in 0..min(count, BLOCKS) {
+                let begun = masks.here[b]
+                let ready = begun << len | moved
+                moved = begun >> 1 >> (63 - len)
+                let gap = masks.gaps[r - 1][b]
+                let (sum, more) = (ready & gap).carrying_add(gap, grown)
+                grown = more
+                masks.here[b] = ((sum ^ gap) | ready) & masks.starts[r][b]
+                masks.open[b] |= moved | grown as u64
+            }
+            carry.moved[r] = moved
+            carry.grown[r] = grown
+        }
+    }
+
+    pub fn next(self, bytes: [u8], from: usize) -> Option<usize> {
+        var masks = Masks {
+            starts: [[0; BLOCKS]; MOST_RUNS],
+            gaps: [[0; BLOCKS]; MOST_RUNS],
+            here: [0; BLOCKS],
+            open: [0; BLOCKS]
+        }
+        var carry = Carry { moved: [0; MOST_RUNS], grown: [false; MOST_RUNS] }
+        let is_wide = has_newer_cpu_for(bytes.len -| from)
+        var (at, quiet, blocks, is_open) = (from, from, 4usize, false)
+        while at < bytes.len {
+            var count = min(blocks, (bytes.len - at) / 64)
+            while count > 0 && bytes.len - at - count * 64 < LONGEST_RUN + 1 { count -= 1 }
+            var inside = u64.MAX
+            if at == 0 || count == 0 {
+                count = 1
+                var edge = [0u8; EDGE_ROOM]
+                let (start, skipped) = if at == 0 { (0usize, 1usize) } else { (at - 1, 0) }
+                let n = min(bytes.len - start, EDGE_ROOM - skipped)
+                edge[skipped..skipped + n].copy_from(bytes[start..start + n])
+                if bytes.len - at < 64 { inside = (1u64 << (bytes.len - at) as u32) - 1 }
+                if is_wide {
+                    self.fill_wide(edge, 1, mut masks)
+                } else {
+                    self.fill_plain(edge, 1, mut masks)
+                }
+                masks.starts[0][0] &= inside
+            } else if is_wide {
+                self.fill_wide(bytes[at - 1..], count, mut masks)
+            } else {
+                self.fill_plain(bytes[at - 1..], count, mut masks)
+            }
+            self.join(count, mut masks, mut carry)
+            for b in 0..min(count, BLOCKS) {
+                if !is_open { quiet = at + b * 64 }
+                if masks.here[b] != 0 { return Some(first_start(masks, at, quiet, b)) }
+                is_open = masks.open[b] != 0
+            }
+            at += count * 64
+            blocks = min(blocks * 2, BLOCKS)
+        }
+        None
+    }
+}
+
+fn first_start(masks: Masks, at: usize, quiet: usize, last: usize) -> usize {
+    if quiet < at { return quiet }
+    for b in (quiet - at) / 64..=last {
+        if b < BLOCKS && masks.starts[0][b] != 0 {
+            return at + b * 64 + masks.starts[0][b].trailing_zeros() as usize
+        }
+    }
+    quiet
+}
+
+fn runs_in(text: str, options: Options) -> Option<Runs>
+    needs Alloc
+    fails PatternError
+{
+    runs_of(parse([text], options)?, 10)
+}
+
+test "patterns with a run, a gap and another run have a filter" {
+    for (text, count) in [
+        (r"\bka[a-z]* lo", 2usize),
+        ("foo.*bar", 2),
+        (r"https?://\w+\.org", 3),
+        (r"[0-9]{4}-[0-9]+x", 2),
+        (r"\d{4}-\d+x", 0),
+        ("ab*c", 2),
+        ("[a-z]+foo", 0),
+        ("foobar", 0),
+        ("(a|b)*c", 0),
+        ("[a-z] *=", 0)
+    ] {
+        let runs = runs_in(text, Options {})?
+        expect (if runs is Some(r) { r.all.len } else { 0 }) == count
+    }
+}
+
+test "no match begins before the place that the filter names" {
+    provide Rand = Random.new(31)
+    for (text, slow) in [
+        (r"\bka[a-z]* lo[a-z]*\b", [" ka", "lo ", "kalo", "ka", " lo", " ", "\n", "x", "é", "k"]),
+        ("k.*x", ["k", "x", "\n", "a", "é", " ", "ka", "xx", "€", "kx"]),
+        (r"(?i)kA\w+\blo\b", ["Ka", "ka", "lo", " ", "é", "Lo", "\n", "_", "-", "x"]),
+        (
+            r"ka{2,30}b[^x]*(?:lo|x)+k",
+            ["k", "aa", "b", "lo", "x", "aaaaaaaa", "é", " ", "kaab", "a"]
+        ),
+        (r"(?m)^ka[a ]*lo$", ["ka", "lo", "\n", " ", "a", "\nka", "lo\n", "x", "\r\n", "k"]),
+        (r"k\x00*\w?x", ["k", "\0", "x", "a", " ", "kx", "\0\0", "é", "\n", "_"])
+    ] {
+        provide Alloc = Arena(64.kib)
+        let runs = runs_in(text, Options {})? else { panic("{text} has no filter") }
+        let by_steps = Walkers.new(text)?
+        for round in 0..120usize {
+            var input: Vec<u8> = []
+            let most = if round % 40 == 1 { 20000 } else if round % 4 == 0 { 700 } else { 60u64 }
+            for _ in 0..Rand.below(most) {
+                if Rand.below(50) == 0 { for _ in 0..Rand.below(150) { input.push(b'a') } }
+                input.extend(slow[Rand.below(10) as usize].bytes())
+            }
+            let from = Rand.below(min(input.len as u64, 90) + 1) as usize
+            let wanted = by_steps.first(input, from)
+            let found = runs.next(input, from)
+            if found is Some(p) { expect p >= from && p <= input.len }
+            if wanted is Some(w) && (found is None || found is Some(p) && p > w) {
+                panic("{text} in {input:?} from {from}: {found:?}, but {w} is a match")
+            }
+        }
+    }
+}
+
+struct Walkers {
+    program: Program
+}
+
+impl Walkers {
+    fn new(text: str) -> Walkers
+        needs Alloc
+        fails PatternError
+    {
+        Walkers { program: program_of(parse([text], Options {})?, false, false, 10)? }
+    }
+
+    fn first(self, input: [u8], from: usize) -> Option<usize>
+        needs Alloc
+    {
+        var walker = Walker.new(self.program)
+        for start in from..=input.len {
+            if walker.first_end(self.program, input, start, false) is Some(_) { return Some(start) }
+        }
+        None
+    }
+}

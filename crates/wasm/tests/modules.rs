@@ -53,6 +53,26 @@ b0:
 }
 
 #[test]
+fn nothing_of_a_program_lies_in_the_first_page() {
+    answers(
+        r#"narrow
+global $text align 1 x48656c6c6f
+
+func @main(v0: ptr32) -> i64 export {
+b0:
+  v1 = global $text+0
+  v2 = ptrtoint.i64 v1
+  v3 = iconst.i64 4096
+  v4 = cmp.uge v2, v3
+  v5 = zext.i64 v4
+  ret v5
+}
+"#,
+        1,
+    );
+}
+
+#[test]
 fn an_index_below_zero_reaches_the_start_of_a_table() {
     answers(
         r#"narrow

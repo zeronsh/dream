@@ -4,11 +4,11 @@ error[E0103]: `fmt_end_in` is internal to std
 1 | use std.fmt.fmt_end_in
   |             ^^^^^^^^^^
 
-error[E0103]: `enter` works on raw memory
- --> tests/fail/raw_functions_of_std.dream:2:14
+error[E0103]: `give_bytes` works on raw memory
+ --> tests/fail/raw_functions_of_std.dream:2:15
   |
-2 | use std.hall.enter
-  |              ^^^^^
+2 | use std.alloc.give_bytes
+  |               ^^^^^^^^^^
   = only a module that begins with the line `@trusted` may use it
 
 error[E0103]: `cast` works on raw memory
@@ -18,11 +18,12 @@ error[E0103]: `cast` works on raw memory
   |              ^^^^
   = only a module that begins with the line `@trusted` may use it
 
-error[E0111]: there is no `enter` in scope
+error[E0111]: there is no `give_bytes` in scope
   --> tests/fail/raw_functions_of_std.dream:11:5
    |
-11 |     enter(4096, 8192)
-   |     ^^^^^
+11 |     give_bytes(4096, 8192)
+   |     ^^^^^^^^^^ did you mean `file_bytes`?
+   = try: file_bytes(4096, 8192)
 
 error[E0103]: `unmap` asks the system itself
   --> tests/fail/raw_functions_of_std.dream:12:9

@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "freebsd"))]
 
 use std::path::Path;
 use std::process::Command;
@@ -97,123 +97,146 @@ fn tests_with_orders_run_once_without_the_option() {
 #[test]
 fn what_std_does_without_locks_is_right_in_all_orders() {
     for (file, whole) in [
-        ("lock", 5),
-        ("crew", 1),
-        ("cells", 1),
-        ("mail", 2),
-        ("thread", 4),
-        ("walk", 1),
-        ("task", 3),
-        ("cores", 11),
+        ("std/lock", 5),
+        ("std/crew", 1),
+        ("std/cells", 1),
+        ("packages/actor/src/actor/mail", 2),
+        ("std/thread", 4),
+        ("packages/walk/src/walk", 1),
+        ("std/task", 3),
+        ("std/cores", 16),
     ] {
-        let (said, passed) = orders(&format!("std/{file}.dream"), &["--orders=60"]);
+        let (said, passed) = orders(&format!("{file}.dream"), &["--orders=60"]);
         assert!(passed && said.contains(" 0 failed"), "{file}\n{said}");
         assert_eq!(said.matches(": all ").count(), whole, "{file}\n{said}");
     }
 }
 
-const MISTAKES: [(&str, &str, &str, &str); 14] = [
+const MISTAKES: [(&str, &str, &str, &str); 18] = [
     (
-        "sync",
+        "std/sync",
         "if atomic_xchg(at, 0u32) == 2 {",
         "if atomic_xchg(at, 0u32) == 1 {",
         "all threads wait",
     ),
     (
-        "sync",
+        "std/sync",
         "if atomic_xchg(at, 0u32) == 2 { futex_wake(at, 1) }",
         "atomic_put(at, 0u32)\n    futex_wake(at, 1)",
         "nothing orders the two",
     ),
     (
-        "lock",
+        "std/lock",
         "atomic_store(addr_of(self.cradle.place().maker), 0usize)\n",
         "\n",
         "asked for by the code that makes it",
     ),
     (
-        "lock",
-        "atomic_put(addr_of(g.place().holder), 0usize)",
-        "addr_of(g.place().holder).store(0)",
+        "std/lock",
+        "let left = atomic_sub(state, CHANGED_BY_ONE) - CHANGED_BY_ONE\n",
+        "let left = state.load() - CHANGED_BY_ONE\n        state.store(left)\n",
         "nothing orders the two",
     ),
     (
-        "crew",
+        "std/crew",
         "    atomic_store(addr_of(inbox_at(at).place().asleep), how)\n    if atomic_load(addr_of(inbox_at(at).place().first)) == 0 { return true }",
         "    if atomic_load(addr_of(inbox_at(at).place().first)) == 0 {\n        atomic_store(addr_of(inbox_at(at).place().asleep), how)\n        return true\n    }",
         "all threads wait",
     ),
     (
-        "cells",
+        "std/cells",
         "        let before = atomic_load(returned)\n        addr_of(cell_at(cell).place().next).store(before)\n        if atomic_cas(returned, before, cell).1 { break }\n    }\n    if atomic_add(addr_of(block.place().debt), -1isize) == 1 {",
         "        let before = atomic_load(returned)\n        addr_of(cell_at(cell).place().next).store(before)\n        if atomic_cas(returned, before, cell).1 { break }\n    }\n    if atomic_add(addr_of(block.place().debt), -1isize) < ALIVE / 2 {",
         "memory is used after it was given back",
     ),
     (
-        "mail",
+        "packages/actor/src/actor/mail",
         "if !atomic_cas(state, OPEN, FILLING).1 {",
         "if atomic_load(state) != OPEN {",
         "",
     ),
     (
-        "thread",
+        "std/thread",
         "    if atomic_load(sleeping) > 0 { futex_wake(round, WOKEN_BY_ONE) }",
         "    if sleeping.load() > 0 { futex_wake(round, WOKEN_BY_ONE) }",
         "nothing orders the two",
     ),
     (
-        "walk",
+        "packages/walk/src/walk",
         "    unlock(q)\n    item\n}\n\nfn take_first",
         "    item\n}\n\nfn take_first",
         "all threads wait",
     ),
     (
-        "cores",
-        "    take_turn(turn)\n    let (next, previous) = (m.peek().fiber.group_next, m.peek().fiber.group_previous)\n",
-        "    let (next, previous) = (m.peek().fiber.group_next, m.peek().fiber.group_previous)\n    take_turn(turn)\n",
-        "nothing orders the two",
+        "std/cores",
+        "    var at = atomic_xchg(addr_of(p.place().done), 0usize) & DONE_MASK\n",
+        "    var at = atomic_load(addr_of(p.place().done)) & DONE_MASK\n    atomic_store(addr_of(p.place().done), 0usize)\n",
+        "",
     ),
     (
-        "cores",
+        "std/cores",
+        "    atomic_store(addr_of(w.place().top), top + 1)\n",
+        "    atomic_publish(addr_of(w.place().top), top + 1)\n",
+        "all threads wait",
+    ),
+    (
+        "std/cores",
+        "    if !atomic_cas(slot, o.address(), 0usize).1 { return false }\n",
+        "    if atomic_load(slot) != o.address() { return false }\n    atomic_store(slot, 0usize)\n",
+        "",
+    ),
+    (
+        "std/cores",
+        "if before >> COUNT_SHIFT == 1 { unpark(owner) }",
+        "if before >> COUNT_SHIFT == 2 { unpark(owner) }",
+        "all threads wait",
+    ),
+    (
+        "std/cores",
         "while atomic_load(bell) == NAPS && !has_reason(w, f) { futex_wait(bell, NAPS) }",
         "while atomic_load(bell) == NAPS { futex_wait(bell, NAPS) }",
         "all threads wait",
     ),
     (
-        "cores",
+        "std/cores",
         "    if was_searching { atomic_sub",
         "    addr_of(w.place().is_searching).store(false)\n    if was_searching { atomic_sub",
         "nothing orders the two",
     ),
     (
-        "cores",
+        "std/cores",
         "    atomic_add(visitors, 1u32)\n    atomic_store(owner, 0usize)\n",
         "    atomic_store(owner, 0usize)\n    atomic_add(visitors, 1u32)\n",
         "memory is used after it was given back",
     ),
     (
-        "cores",
+        "std/cores",
         "(before +% ONE_EDGE) | marks",
         "before | marks",
         "",
     ),
+    (
+        "std/cores",
+        "    if atomic_load(addr_of(f.place().idle)) != 0 { call_worker(f) }\n}\n\nfn call_worker(",
+        "}\n\nfn call_worker(",
+        "all threads wait",
+    ),
 ];
+
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for path in std::fs::read_dir(from).unwrap().map(|e| e.unwrap().path()) {
+        let place = to.join(path.file_name().unwrap());
+        if path.is_dir() { copy_folder(&path, &place) } else { _ = std::fs::copy(&path, &place).unwrap() }
+    }
+}
 
 #[test]
 fn mistakes_in_what_std_does_without_locks_are_found() {
-    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join("orders-std");
     let _ = std::fs::remove_dir_all(&copy);
-    std::fs::create_dir_all(&copy).unwrap();
-    let sources: Vec<_> = std::fs::read_dir(std)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file())
-        .collect();
-    sources
-        .iter()
-        .for_each(|p| _ = std::fs::copy(p, copy.join(p.file_name().unwrap())).unwrap());
+    ["std", "packages"].iter().for_each(|d| copy_folder(&root.join(d), &copy.join(d)));
     let mut missed = String::new();
     for (file, right, wrong, wanted) in MISTAKES {
         let name = format!("{file}.dream");
@@ -228,8 +251,9 @@ fn mistakes_in_what_std_does_without_locks_are_found() {
                 "--cache",
                 env!("CARGO_TARGET_TMPDIR"),
             ])
-            .arg(copy.join(if file == "sync" { "thread.dream" } else { &name }))
-            .env("DREAM_STD", &copy)
+            .arg(copy.join(if file == "std/sync" { "std/thread.dream" } else { &name }))
+            .env("DREAM_STD", copy.join("std"))
+            .env("DREAM_PACKAGES", copy.join("packages"))
             .env_remove("DREAM_DIAGNOSTICS")
             .output()
             .unwrap();

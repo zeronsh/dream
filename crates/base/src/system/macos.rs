@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 
 pub(crate) use super::compared::Original;
+pub(crate) use super::without_faults::{Faults, allow, watch};
 
 pub const PAGE: usize = 16 << 10;
 pub(crate) const ANONYMOUS: i32 = 0x1000;
@@ -31,6 +32,8 @@ unsafe extern "C" {
 }
 
 pub(crate) fn prefer_huge_pages(_: usize, _: usize) {}
+
+pub(crate) fn fill(_: usize, _: usize) {}
 
 pub fn share_one_heap() {}
 
@@ -86,21 +89,4 @@ pub(crate) fn free_space(file: &File) -> Result<u64> {
         return Err(Error::last_os_error());
     }
     Ok(space.fragment.saturating_mul(space.counts[2] as u64))
-}
-
-pub(crate) fn watch(_: &[(usize, usize)]) -> bool {
-    false
-}
-pub(crate) fn allow(_: usize, _: usize) -> bool {
-    false
-}
-
-pub(crate) struct Faults;
-impl Faults {
-    pub fn within(_: &[(usize, usize)]) -> Option<Faults> {
-        None
-    }
-    pub fn fill(&self, _: *mut u8, _: &[u8]) -> bool {
-        false
-    }
 }

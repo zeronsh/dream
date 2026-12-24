@@ -1348,8 +1348,8 @@ pub fn tie_to_port(packet: usize, port: usize, handle: usize, place: usize) -> i
 }
 
 @internal
-pub fn untie(packet: usize) {
-    windows_call("NtCancelWaitCompletionPacket@ntdll", [packet, 1])
+pub fn untie(packet: usize) -> bool {
+    windows_call("NtCancelWaitCompletionPacket@ntdll", [packet, 1]) as i32 == 0
 }
 
 pub const MOST_ARRIVALS: usize = 64

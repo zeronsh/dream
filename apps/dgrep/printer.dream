@@ -1,12 +1,14 @@
 use flags.Show
 use json
 use link.Link
-use std.pattern.{Cache, Matcher}
+use pieces.{Piece, Pieces}
+use std.collections.Deque
+use regex.pattern.{Cache, Matcher}
 use std.str.count_byte
-use std.sync.Atomic
-use std.time.micros
 
 pub const FULL: usize = 32768
+const HELD: usize = 1 << 16
+const MOST: usize = 1 << 17
 const CLOSED: str = "\x1b]8;;\x1b\\"
 
 pub struct Styles {
@@ -45,10 +47,9 @@ pub struct Look {
     inverted: bool = false
     end: u8 = b'\n'
     crlf: bool = false
-    between: Vec<u8> = []
+    pieces: Pieces
     alone: bool = false
     by_line: bool = false
-    begun: Atomic<u32>
 }
 
 impl Look {
@@ -88,9 +89,10 @@ pub struct Line {
     number: u64
 }
 
-pub struct Held {
-    out: Vec<u8> = []
-    wants_gap: bool = false
+struct Held {
+    piece: Piece
+    len: usize
+    wants_gap: bool
 }
 
 pub struct Printer {
@@ -116,6 +118,10 @@ pub struct Printer {
     pub target: Vec<u8> = []
     holds: bool = false
     wants_gap: bool = false
+    piece: Option<Piece> = None
+    held: Deque<Held> = Deque.new()
+    kept: Vec<u8> = []
+    written: usize = 0
 }
 
 pub fn end_of(text: [u8], end: u8, crlf: bool) -> usize {
@@ -188,15 +194,63 @@ impl Printer {
         self.holds = true
     }
 
-    pub fn hold_all(mut self) {
+    pub fn begin_group(mut self, look: Look) -> usize
+        needs Alloc
+    {
+        self.out.reserve(2 * HELD)
+        self.kept.reserve(max(3 * HELD, self.kept.len) - self.kept.len)
+        let piece = look.pieces.begin()
+        let number = piece.number
         self.holds = true
         self.wrote = false
         self.wants_gap = false
+        self.piece = Some(move piece)
+        number
     }
 
-    pub fn take_held(mut self) -> Held {
+    pub fn end_group(mut self, look: Look)
+        needs Alloc, Out
+    {
         self.holds = false
-        Held { out: replace(mut self.out, []), wants_gap: self.wants_gap }
+        self.mark = 0
+        var piece = take(mut self.piece) else { return }
+        self.write_held(look, usize.MAX)
+        if self.held.is_empty() && look.pieces.is_next(piece) {
+            look.pieces.write(mut piece, self.out, self.wants_gap)
+            look.pieces.end(move piece)
+        } else {
+            self.kept.extend(self.out)
+            self.held.push_back(Held {
+                piece: move piece,
+                len: self.out.len,
+                wants_gap: self.wants_gap
+            })
+        }
+        self.out.clear()
+        self.write_held(look, HELD)
+    }
+
+    pub fn next_held(self) -> usize {
+        if self.held.front() is Some(first) { first.piece.number } else { usize.MAX }
+    }
+
+    pub fn write_held(mut self, look: Look, most: usize)
+        needs Alloc, Out
+    {
+        while self.held.front() is Some(first) &&
+            (most == 0 || self.kept.len - self.written > most || look.pieces.is_next(first.piece))
+        {
+            let Some(next) = self.held.pop_front() else { return }
+            var Held { piece, len, wants_gap } = next
+            let end = self.written + len
+            look.pieces.write(mut piece, self.kept[self.written..end], wants_gap)
+            look.pieces.end(move piece)
+            self.written = end
+        }
+        if self.held.is_empty() || self.written > HELD {
+            self.kept.drain_front(self.written)
+            self.written = 0
+        }
     }
 
     pub fn join(mut self, look: Look, path: [u8], other: Printer)
@@ -228,36 +282,54 @@ impl Printer {
         self.opened = true
         let wrote = if look.alone { replace(mut self.wrote, true) } else { self.mark > 0 }
         if !wrote { self.wants_gap = !self.lone_note() }
-        if !wrote || look.between.is_empty() || look.alone && self.lone_note() { return }
-        self.out.insert_all(self.mark, look.between)
-        if !look.alone { self.mark += look.between.len }
+        if !wrote || look.pieces.between.is_empty() || look.alone && self.lone_note() { return }
+        self.out.insert_all(self.mark, look.pieces.between)
+        if !look.alone { self.mark += look.pieces.between.len }
     }
 
     pub fn flush(mut self, look: Look)
-        needs Alloc, Out, Clock
+        needs Alloc, Out
     {
-        if self.holds || self.out.is_empty() { return }
-        if look.alone || look.between.is_empty() {
+        if self.holds || self.out.is_empty() && self.piece is None { return }
+        if look.alone {
             Out.write(self.out)
-        } else if look.begun.replace(0, 1) {
-            Out.write(self.out)
-            look.begun.store(2)
         } else {
-            while look.begun.load() != 2 { Clock.pause(micros(20)) }
-            self.out.insert_all(0, look.between)
-            Out.write(self.out)
+            var piece = take(mut self.piece) else { look.pieces.begin_once_free() }
+            look.pieces.write(mut piece, self.out)
+            look.pieces.end(move piece)
         }
         self.out.clear()
     }
 
-    pub fn passes_on(mut self, look: Look)
-        needs Alloc, Out, Clock
+    pub fn end_file(mut self, look: Look)
+        needs Alloc, Out
     {
-        if self.holds || !look.alone || self.out.len < FULL && !look.by_line { return }
+        if look.alone || look.by_line || self.piece is Some(_) || self.out.len >= MOST {
+            if self.out.len >= FULL || look.by_line || !look.alone { self.flush(look) }
+        } else if self.out.len >= FULL && !self.holds {
+            self.piece = look.pieces.begin_now()
+            if self.piece is Some(_) { self.flush(look) }
+        }
+    }
+
+    pub fn passes_on(mut self, look: Look)
+        needs Alloc, Out
+    {
+        if look.alone && !self.holds {
+            if self.out.len < FULL && !look.by_line { return }
+        } else {
+            let most = if self.holds { HELD } else if self.piece is None { MOST } else { FULL }
+            if self.out.len < most || self.holds && self.piece is None { return }
+        }
         self.separate(look)
         self.sent += self.out.len - self.mark
-        self.flush(look)
         self.mark = 0
+        if look.alone && !self.holds { return self.flush(look) }
+        self.write_held(look, 0)
+        var piece = take(mut self.piece) else { look.pieces.begin_once_free() }
+        look.pieces.write(mut piece, self.out, !self.holds || self.wants_gap)
+        self.piece = Some(move piece)
+        self.out.clear()
     }
 
     fn escape(mut self, code: [u8])

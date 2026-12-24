@@ -7,7 +7,7 @@ use crate::ipo::inline::is_too_large;
 use crate::ipo::schedule;
 use crate::ipo::summarize::Cost;
 use crate::pipeline::{complete, middle, prepare};
-use crate::packed::pack;
+use dream_ir::compact::pack;
 use crate::pm::{Finished, Inliner, ModCx, Read, Timing};
 use crate::summary::{Summaries, Summary};
 use crate::versions::{Version, Versions};
@@ -642,6 +642,7 @@ impl Kept {
     }
 
     pub fn redo(&mut self, m: &mut Module, opts: &Opts, lowered: Vec<(FuncId, Function)>, order: &Order) -> Again {
+        crate::say_for_size(m, opts);
         self.versions.wake();
         let given = &self.records.lowered.given;
         let (ids, bodies): (Vec<FuncId>, Vec<Option<Function>>) = lowered.into_iter().map(|(id, f)| (id, Some(f))).unzip();

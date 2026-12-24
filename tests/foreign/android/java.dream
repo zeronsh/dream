@@ -1,0 +1,224 @@
+@trusted
+
+use std.c.Foreign
+use std.intrinsics.{addr_of_mut, int_to_ptr}
+use std.jni.{Java, Object, Own, Problem, cast, jni, keep}
+use std.screen.{Screen, ScreenError, Wish}
+use std.time.millis
+
+@ordered
+struct Count { at: usize, step: i64 }
+
+impl Count {
+    fn run(self) {
+        let at = int_to_ptr<i64>(self.at)
+        at.store(at.load() + self.step)
+    }
+    fn charAt(self, at: i32) -> u16 { (97 + at) as u16 }
+    fn length(self) -> i32 { 5 }
+    fn close(mut self) { self.step += 1 }
+}
+
+struct Label { at: i32 }
+
+impl Label {
+    fn toString(self) -> String
+        needs Alloc
+    {
+        "label {self.at} \u{1f600}"
+    }
+    fn call(self) -> Own<Object>?
+        needs Foreign
+    {
+        if self.at < 0 { return None }
+        let number = Integer.new(self.at)
+        let given = keep(cast<Integer, Object>(number.get()))
+        number.release()
+        Some(move given)
+    }
+}
+
+struct Order {}
+
+impl Order {
+    fn compare(self, a: view Object?, b: view Object?) -> i32
+        needs Foreign
+    {
+        let (Some(a), Some(b)) = (a, b) else { return 0 }
+        cast<Object, Integer>(b).intValue() - cast<Object, Integer>(a).intValue()
+    }
+}
+
+jni! {
+    from "java/lang"
+    @name("java/lang/String") class JString {
+        fn new(text: str)
+        fn length(self) -> i32
+        fn concat(self, other: str) -> String
+        fn substring(self, from: i32, to: i32) -> Own<JString>
+        fn contains(self, part: str as CharSequence) -> bool
+        fn codePointAt(self, at: i32) -> i32
+        fn valueOf(value: f64) -> String
+        @name("valueOf") fn of_object(value: view Object?) -> String
+        @name("valueOf") fn of_bool(value: bool) -> String
+        fn compareTo(self, other: str) -> i32
+        fn charAt(self, at: i32) -> u16
+        fn toString(self) -> String
+    }
+    class Integer {
+        fn new(value: i32)
+        fn intValue(self) -> i32
+        fn parseInt(text: str) -> i32 fails Problem
+        static let MAX_VALUE: i32
+        fn toHexString(value: i32) -> String
+    }
+    class Math {
+        fn sqrt(x: f64) -> f64
+        fn max(a: i64, b: i64) -> i64
+        @name("max") fn max_f(a: f32, b: f32) -> f32
+    }
+    interface Runnable {}
+    interface CharSequence {}
+    @name("java/lang/AutoCloseable") interface AutoCloseable { fn close(self) }
+    class Thread {
+        fn new(work: view Runnable)
+        fn start(self)
+        fn join(self)
+    }
+    class StringBuilder {
+        fn new(text: view CharSequence)
+        fn toString(self) -> String
+    }
+    class System {
+        fn getProperty(name: str) -> String?
+        fn gc()
+        fn runFinalization()
+    }
+    @name("android/graphics/Point") class Point {
+        fn new(x: i32, y: i32)
+        var x: i32
+        var y: i32
+        fn toString(self) -> String
+    }
+    from "java/util"
+    @name("java/util/concurrent/Callable") interface Callable { fn call(self) -> Own<Object>? }
+    interface Comparator {}
+    class ArrayList {
+        fn new()
+        fn add(self, one: view Object) -> bool
+        fn sort(self, by: view Comparator)
+        fn toString(self) -> String
+    }
+    class Work with Count, Runnable, CharSequence, AutoCloseable {
+        fn run(self)
+        fn close(mut self)
+        fn charAt(self, at: i32) -> u16
+        fn length(self) -> i32
+    }
+    class Named with Label, Callable {
+        fn toString(self) -> String
+        fn call(self) -> Own<Object>?
+    }
+    class Backwards with Order, Comparator { fn compare(self, a: view Object?, b: view Object?) -> i32 }
+}
+
+fn texts()
+    needs Foreign, Out, Alloc
+{
+    let hex = Integer.toHexString(-2)
+    Out.println("{Integer.MAX_VALUE()} {hex} {Math.sqrt(2.0)} {Math.max(3, 1 << 40)} {Math.max_f(1.5, -2.0)}")
+    match try Integer.parseInt("12x") {
+        Ok(n) => Out.println("{n}")
+        Err(p) => Out.println("{p} / {p.class}")
+    }
+    Out.println("{try Integer.parseInt("-77") is Ok(-77)} {JString.valueOf(1.25)} {JString.of_bool(true)}")
+    Out.println("{System.getProperty("no.such") is None} {JString.of_object(None)}")
+    let long = "é漢\u{1f600}".repeat(90)
+    let text = JString.new(long)
+    Out.println("{text.get().length()} {text.get().codePointAt(2) == 0x1f600} {text.get().toString() == long}")
+    Out.println("{text.get().contains("漢\u{1f600}é")} {text.get().contains("\u{1f601}")}")
+    let half = text.get().substring(0, 3)
+    Out.println("{half.get().toString()} {half.get().concat("!")}")
+    half.release()
+    text.release()
+}
+
+fn objects()
+    needs Foreign, Out, Alloc
+{
+    let p = Point.new(3, 4)
+    p.get().set_x(p.get().y() * 10)
+    Out.println("{p.get().toString()} {p.get().x()}")
+    p.release()
+    for at in [41, -1] {
+        let named = Named.new(Label { at })
+        Out.println("{JString.of_object(Some(cast<Named, Object>(named.get())))}")
+        match move cast<Named, Callable>(named.get()).call() {
+            Some(move given) => {
+                Out.println("{cast<Object, Integer>(given.get()).intValue()}")
+                given.release()
+            }
+            None => Out.println("nothing")
+        }
+        named.release()
+    }
+    let list = ArrayList.new()
+    for n in [3, 9, 5] {
+        let one = Integer.new(n)
+        list.get().add(cast<Integer, Object>(one.get()))
+        one.release()
+    }
+    let order = Backwards.new(Order {})
+    list.get().sort(cast<Backwards, Comparator>(order.get()))
+    Out.println("{list.get().toString()}")
+    order.release()
+    list.release()
+}
+
+fn threads()
+    needs Foreign, Out, Alloc
+{
+    var counts = [0i64]
+    let at = addr_of_mut(mut counts)
+    let work = Work.new(Count { at: at.address(), step: 2 })
+    for _ in 0..2 {
+        let t = Thread.new(cast<Work, Runnable>(work.get()))
+        t.get().start()
+        t.get().join()
+        t.release()
+        cast<Work, AutoCloseable>(work.get()).close()
+    }
+    let b = StringBuilder.new(cast<Work, CharSequence>(work.get()))
+    Out.println("{at.load()[0]} {work.get().state().step} {b.get().toString()}")
+    b.release()
+    work.release()
+    for i in 0..20_000 {
+        let one = Work.new(Count { at: at.address(), step: i as i64 })
+        one.release()
+    }
+    System.gc()
+    System.runFinalization()
+}
+
+fn main()
+    needs Foreign, Out, Alloc, Io, Screen
+    fails Cancelled, ScreenError
+{
+    let window = Screen.open(Wish { title: "Java" })?
+    texts()
+    objects()
+    threads()
+    Io.scope(|mut s| {
+        for i in 0..4 {
+            s.spawn(|| {
+                for n in 0..200 {
+                    let text = Integer.toHexString(i * 1000 + n)
+                    if n % 50 == 0 { Io.sleep(millis(1)) else {} }
+                    if n == 199 { Out.println("{text} {JString.valueOf(0.5)}") }
+                }
+            })
+        }
+    })
+    Screen.close(move window)
+    Out.println("the end")
+}

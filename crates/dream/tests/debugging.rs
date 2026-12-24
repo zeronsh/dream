@@ -10,7 +10,11 @@ fn cases() -> PathBuf {
 }
 
 fn ran(dir: &Path, line: &str) -> String {
-    let o = Command::new(env!("CARGO_BIN_EXE_dream")).args(line.split_whitespace()).current_dir(dir).env_remove("DREAM_DIAGNOSTICS").output().unwrap();
+    let mut command = if cfg!(target_os = "freebsd") { Command::new("sh") } else { Command::new(env!("CARGO_BIN_EXE_dream")) };
+    if cfg!(target_os = "freebsd") {
+        command.args(["-c", "ulimit -s 8192; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_dream")]);
+    }
+    let o = command.args(line.split_whitespace()).current_dir(dir).env_remove("DREAM_DIAGNOSTICS").output().unwrap();
     let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     let out = if out.is_empty() { String::new() } else { format!("--- output\n{out}") };
     format!("$ {line}\n{err}{out}--- exit status {}\n", o.status.code().map_or("none".into(), |c| c.to_string()))
@@ -35,7 +39,7 @@ fn interpreted_programs_may_make_long_texts() {
 }
 
 #[test]
-#[cfg(any(target_os = "linux", windows, all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", windows, all(target_os = "macos", target_arch = "aarch64")))]
 fn reports_and_traces_are_as_written() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("debugging");
     let _ = std::fs::remove_dir_all(&dir);
@@ -124,7 +128,7 @@ fn tests_go_on_after_more_crashes_than_there_are_workers() {
 }
 
 #[test]
-#[cfg(any(target_os = "linux", windows, all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", windows, all(target_os = "macos", target_arch = "aarch64")))]
 fn endless_recursion_is_shortened() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("recursion");
     let _ = std::fs::remove_dir_all(&dir);
@@ -194,4 +198,24 @@ fn a_thread_that_ends_a_traced_program_while_another_is_stepped_ends_it() {
         }
         assert_eq!(child.wait().unwrap().code(), Some(101));
     }
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn a_program_built_before_std_was_laid_aside_is_explained_after() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("before-std");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_dream"), dir.join("dream")).unwrap();
+    std::fs::write(dir.join("a.dream"), "fn last(xs: Vec<i64>, i: usize) -> i64 { xs[i] }\nfn main() needs Out, In {\n    provide Alloc = Arena(1.kib)\n    var xs = Vec<i64>()\n    for i in 0..9i64 { xs.push(i) }\n    for line in In.lines() { xs.push(1) }\n    let long = \"long \".repeat(50)\n    var known: Map<str, i64> = Map.new()\n    known.insert(long, 1)\n    xs.remove(3)\n    Out.println(\"{last(xs, 11)}\")\n}\n").unwrap();
+    let mut run = Command::new(dir.join("dream")).args(["run", "a.dream"]).current_dir(&dir).env("XDG_CACHE_HOME", dir.join("cache")).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let input = run.stdin.take();
+    let begin = Instant::now();
+    while std::fs::metadata(dir.join("dream.std")).map_or(0, |m| m.len()) == 0 {
+        assert!(begin.elapsed() < Duration::from_secs(300), "std is not laid aside");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(input);
+    let said = String::from_utf8(run.wait_with_output().unwrap().stderr).unwrap();
+    assert!(said.contains("in last(") && said.contains("i = 11"), "{said}");
 }

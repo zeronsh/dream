@@ -103,7 +103,7 @@ impl<'a> Cx<'a> {
         let tongue = match target.os {
             Os::Web => Some(Tongue::Wgsl),
             os if os.is_apple() => Some(Tongue::Metal),
-            Os::Linux if target.arch != Arch::Wasm32 => None,
+            Os::Linux | Os::Android if target.arch != Arch::Wasm32 => None,
             _ => {
                 self.error(REFUSED, span, format!("functions for graphics cards are not made for {target} yet"));
                 return None;

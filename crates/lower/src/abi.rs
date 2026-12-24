@@ -293,7 +293,7 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         Part::TestTable => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
         Part::Extern(_, params) => {
             let mut abi = FnAbi { attrs: FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }, ..of_system(cx, params as usize) };
-            if cx.opts.target.os == Os::Linux {
+            if cx.opts.target.os.has_elf_programs() {
                 abi.sig.conv = crate::c::conv_of(cx.opts.target);
             }
             abi
@@ -305,10 +305,19 @@ pub fn of(cx: &Cx, k: InstKey) -> FnAbi {
         Part::Block(op) => FnAbi { sig: op.sig(), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, op.attrs()) },
         Part::Away(..) => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain)], ret: Ty::USIZE, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() }),
         Part::AwayOnStack(..) => build(cx, Shape { params: &[(Mode::Read, Ty::USIZE, Role::Plain); 2], ret: Ty::USIZE, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs { inline: Inline::Never, own_stack: true, ..FuncAttrs::default() }),
+        Part::Through(name, sig) => {
+            let pointer = (name == dream_base::sym::EMPTY).then_some(Type::PTR);
+            let params = sig.params.iter().map(|p| p.ty).chain(pointer).map(Param::new).collect();
+            let attrs = FuncAttrs { inline: Inline::Never, ..FuncAttrs::default() };
+            FnAbi { sig: Sig { params, rets: sig.rets.clone(), ..Sig::default() }, ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
+        }
         Part::Exports => build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()),
-        Part::Called | Part::Served { .. } | Part::Attaches(_) => {
-            let (is_first, k) = (matches!(k.part, Part::Attaches(_)), crate::c::entered(k));
-            let attrs = FuncAttrs { inline: Inline::Never, cold: is_first, export: !is_first && k.part == Part::Called && (cx.exported(k.def).is_some() || cx.p.is_called_by_the_system(k.def)), ..FuncAttrs::default() };
+        Part::Attaches(_, sig) => {
+            let attrs = FuncAttrs { inline: Inline::Never, cold: true, ..FuncAttrs::default() };
+            FnAbi { sig: crate::c::attaching(sig), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
+        }
+        Part::Called | Part::Served { .. } => {
+            let attrs = FuncAttrs { inline: Inline::Never, export: k.part == Part::Called && (cx.exported(k.def).is_some() || cx.p.is_called_by_the_system(k.def)), ..FuncAttrs::default() };
             FnAbi { sig: crate::c::called(cx, k).sig(cx, k.def), ..build(cx, Shape { params: &[], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, attrs) }
         }
         Part::ConstEval(_) => build(cx, Shape { params: &[(Mode::Read, Ty::ptr(Ty::U8), Role::Plain)], ret: Ty::UNIT, errs: Ty::error_set(&[]), needs: &[] }, FuncAttrs::default()),

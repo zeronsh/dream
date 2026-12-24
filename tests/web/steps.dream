@@ -1,0 +1,21 @@
+@noinline
+fn deepened(depths: [u32], at: usize) -> u32 {
+    let depth = depths[at]
+    let more = depth * 2
+    more + 1
+}
+
+fn all(depths: [u32]) -> u32 {
+    var sum = 0u32
+    for at in 0..=depths.len {
+        sum += deepened(depths, at)
+    }
+    sum
+}
+
+fn main()
+    needs Out
+{
+    let depths: [u32; 3] = [3, 5, 8]
+    Out.println("{all(depths)}")
+}

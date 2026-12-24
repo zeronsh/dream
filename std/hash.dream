@@ -1,4 +1,5 @@
-use std.intrinsics.{loose_cast, mul_wide, ptr_cast, slice_ptr}
+use std.cpu.{has_newer_cpu_for, on_newer_cpu}
+use std.intrinsics.{loose_cast, mul_wide, simd_load, simd_reinterpret, slice_ptr}
 use std.memory.ready
 use std.traits.Copy
 
@@ -87,6 +88,142 @@ pub fn text_and_word(text: str, seed: u64) -> (u64, u64) {
     (h.state, h.state)
 }
 
+const LONG: usize = 384
+const STRIPE: usize = 64
+const BLOCK: usize = 512
+const SPREAD: u64 = 0x9e37_79b1
+
+comptime fn secrets() -> [u64; 20] {
+    var all = [0u64; 20]
+    var state = K0
+    for i in 0..20usize {
+        state +%= START
+        var x = state
+        x = (x ^ x >> 30) *% 0xbf58_476d_1ce4_e5b9
+        x = (x ^ x >> 27) *% 0x94d0_49bb_1331_11eb
+        all[i] = x ^ x >> 31
+    }
+    all
+}
+
+const SECRETS: [u64; 20] = comptime secrets()
+
+@inline
+fn stripe_at(data: [u8], at: usize) -> Simd<u64, 8>
+    requires data.len >= STRIPE && at <= data.len - STRIPE
+{
+    simd_reinterpret<u8, u64, 64, 8>(simd_load<u8, 64>(slice_ptr(data).add(at)))
+}
+
+@inline
+fn halves_multiplied(x: Simd<u64, 8>) -> Simd<u64, 8> {
+    (x & Simd.splat(0xffff_ffff)) * (x >> 32)
+}
+
+@inline
+fn add_stripe(
+    mut sums: Simd<u64, 8>,
+    mut products: Simd<u64, 8>,
+    data: [u8],
+    at: usize,
+    key: Simd<u64, 8>
+)
+    requires data.len >= STRIPE && at <= data.len - STRIPE
+{
+    let x = stripe_at(data, at)
+    sums = sums ^ x
+    products = products + halves_multiplied(x ^ key)
+}
+
+@inline
+fn scrambled(products: Simd<u64, 8>) -> Simd<u64, 8> {
+    (products ^ products >> 47 ^ Simd.load(SECRETS[8..])) * Simd.splat(SPREAD)
+}
+
+struct Sums {
+    data: [u64; 8]
+    products: [u64; 8]
+}
+
+@newer_cpu
+@noinline
+fn add_blocks(data: [u8], seed: u64, mut all: Sums) -> usize
+    requires data.len >= STRIPE
+    ensures result <= data.len - STRIPE
+{
+    let seeds: Simd<u64, 8> = Simd.splat(seed)
+    var sums: Simd<u64, 8> = Simd.load(all.data)
+    var products: Simd<u64, 8> = Simd.load(all.products)
+    let last = data.len - STRIPE
+    let a = seeds ^ Simd.load(SECRETS)
+    let b = seeds ^ Simd.load(SECRETS[1..])
+    let c = seeds ^ Simd.load(SECRETS[2..])
+    let d = seeds ^ Simd.load(SECRETS[3..])
+    let e = seeds ^ Simd.load(SECRETS[4..])
+    let f = seeds ^ Simd.load(SECRETS[5..])
+    let g = seeds ^ Simd.load(SECRETS[6..])
+    let h = seeds ^ Simd.load(SECRETS[7..])
+    var at = 0usize
+    while last - at >= BLOCK
+        invariant at <= last
+    {
+        add_stripe(mut sums, mut products, data, at, a)
+        add_stripe(mut sums, mut products, data, at + 64, b)
+        add_stripe(mut sums, mut products, data, at + 128, c)
+        add_stripe(mut sums, mut products, data, at + 192, d)
+        add_stripe(mut sums, mut products, data, at + 256, e)
+        add_stripe(mut sums, mut products, data, at + 320, f)
+        add_stripe(mut sums, mut products, data, at + 384, g)
+        add_stripe(mut sums, mut products, data, at + 448, h)
+        products = scrambled(products)
+        at += BLOCK
+    }
+    sums.store(mut all.data)
+    products.store(mut all.products)
+    at
+}
+
+@noinline
+fn add_rest(data: [u8], from: usize, seed: u64, mut all: Sums)
+    requires data.len >= STRIPE && from <= data.len - STRIPE
+{
+    let seeds: Simd<u64, 8> = Simd.splat(seed)
+    var sums: Simd<u64, 8> = Simd.load(all.data)
+    var products: Simd<u64, 8> = Simd.load(all.products)
+    let last = data.len - STRIPE
+    var at = from
+    var key = 0usize
+    while at < last
+        invariant key < 8
+    {
+        add_stripe(mut sums, mut products, data, at, seeds ^ Simd.load(SECRETS[key..]))
+        at += STRIPE
+        key += 1
+        if key == 8 {
+            products = scrambled(products)
+            key = 0
+        }
+    }
+    add_stripe(mut sums, mut products, data, last, seeds ^ Simd.load(SECRETS[12..]))
+    (products + (sums << 32 | sums >> 32)).store(mut all.products)
+}
+
+@noinline
+fn hash_of_long(data: [u8], seed: u64, is_wide: bool) -> u64
+    requires data.len >= STRIPE
+    requires is_wide implies on_newer_cpu()
+{
+    var all = Sums { data: [seed; 8], products: [K1; 8] }
+    let from = if is_wide { add_blocks(data, seed, mut all) } else { 0 }
+    add_rest(data, from, seed, mut all)
+    let x = all.products
+    var whole = data.len as u64 *% START
+    for i in 0..4usize {
+        whole = mix(whole ^ x[2 * i], seed ^ x[2 * i + 1])
+    }
+    mix(whole ^ K1, seed ^ K2)
+}
+
 impl Hasher {
     @inline
     pub fn seeded(seed: u64) -> Hasher { Hasher { state: seed } }
@@ -103,6 +240,10 @@ impl Hasher {
         var b = 0u64
         if n <= WHOLE {
             self.state = hash_of_word(word_of(p, n), n, start)
+            return
+        }
+        if n > LONG {
+            self.state = hash_of_long(data, start, has_newer_cpu_for(n))
             return
         }
         if n <= 16 {
@@ -195,4 +336,31 @@ test "slices of numbers are hashed as bytes" {
     expect hash_of(words[..]) == hash_of(words.to_vec()) &&
         hash_of(words[..2]) != hash_of(words[..])
     expect hash_of([[1u16, 2], [3, 4]]) != hash_of([[1u16, 2], [3, 5]])
+}
+
+test "long blocks are hashed alike by every processor" {
+    var bytes: Vec<u8> = []
+    var x = 1u64
+    for _ in 0..5000 {
+        x = x *% K0 +% K1
+        bytes.push((x >> 56) as u8)
+    }
+    for n in [64usize, 65, 127, 128, 513, 1023, 1088, 1089, 2112, 4999] {
+        for from in [0usize, 1] {
+            let part = bytes[from..from + n]
+            let usual = hash_of_long(part, n as u64, false)
+            if has_newer_cpu_for(1 << 20) {
+                expect hash_of_long(part, n as u64, true) == usual
+            }
+            if n > LONG { expect hash_from(n as u64, part) == usual }
+        }
+    }
+    expect hash_of(bytes) == 2_637_086_787_415_972_905
+    var seen: Set<u64> = Set.new()
+    for n in 500..1200usize { expect seen.insert(hash_of(bytes[..n])) }
+    for i in 0..bytes.len {
+        bytes[i] ^= 1 << (i & 7) as u8
+        expect seen.insert(hash_of(bytes))
+        bytes[i] ^= 1 << (i & 7) as u8
+    }
 }

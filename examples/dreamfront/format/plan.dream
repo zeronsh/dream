@@ -64,6 +64,7 @@ const LONGEST_FILLED: u32 = 20
 const SHORTEST_BROKEN: u32 = 4
 
 pub struct Plan {
+    marks: usize
     flags: Vec<u16>
     owner: Vec<u32>
     first: Vec<u32>
@@ -118,6 +119,7 @@ pub fn plan(ast: Ast, file: Source) -> Plan
         finger: Finger {}
         roles: roles_of(ast)
         plan: Plan {
+            marks: 0
             flags: [0; count],
             owner: [0; count],
             first: [0; count],
@@ -125,7 +127,8 @@ pub fn plan(ast: Ast, file: Source) -> Plan
         }
         given: [0; ast.exprs.rows.len]
     }
-    if ast.is_trusted { p.plan.owner[0] = ROOT as u32 }
+    p.plan.marks = ast.is_trusted as usize + ast.is_small as usize
+    for mark in 0..p.plan.marks { p.plan.owner[2 * mark] = ROOT as u32 }
     for id in ast.root { p.own(ast.items.at(id).tokens.start as usize, ROOT) }
     for i in (0..ast.items.rows.len).rev() { p.item(ast.items.rows[i]) }
     for i in (0..ast.exprs.rows.len).rev() { p.expr(Id { index: i as u32 }) }
@@ -351,18 +354,13 @@ impl Planner {
                 if of_machine {
                     self.machine(self.tokens[open].closing(), body, f.assembly.end as usize)
                 }
-                self.head(
-                    after,
-                    self.tokens[open].closing() + 1,
-                    body,
-                    if of_machine {
-                        OfMachine
-                    } else if has_body {
-                        AtEnd
-                    } else {
-                        Absent
-                    }
-                )
+                self.head(after, self.tokens[open].closing() + 1, body, if of_machine {
+                    OfMachine
+                } else if has_body {
+                    AtEnd
+                } else {
+                    Absent
+                })
             }
             Struct { fields, invariants, tuple, .. } => {
                 if tuple {

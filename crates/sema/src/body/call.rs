@@ -76,6 +76,10 @@ impl<'a> Fcx<'a> {
             }
         }
     }
+    fn is_empty_block(&self, e: ast::ExprId) -> bool {
+        let ast::ExprKind::Closure { params, body, trailing: true, .. } = self.ast.exprs[e].kind else { return false };
+        params.is_empty() && matches!(self.ast.exprs[body].kind, ast::ExprKind::Block { stmts, tail } if stmts.is_empty() && tail.is_none())
+    }
     fn struct_call(&mut self, d: DefId, targs: List<GenericArg>, args: List<ast::Arg>, want: Ty, span: Span, name: ast::Ident) -> ExprId {
         let adt = &self.cx.p.adts[&d];
         let mut t = NO;
@@ -92,6 +96,11 @@ impl<'a> Fcx<'a> {
         }
         if t == NO {
             t = self.adt_instance(d, want);
+        }
+        if let [only] = self.ast.args[args]
+            && self.is_empty_block(only.value)
+        {
+            return self.struct_value((t, 0), &[ast::PathSeg { name, args: targs }], name.span, List::EMPTY, ast::ExprId::NONE, want, span, false);
         }
         self.static_call(Base::Ty(t), ast::Ident { sym: sym::NEW, span: name.span }, List::EMPTY, args, want, span)
     }
@@ -441,16 +450,35 @@ impl<'a> Fcx<'a> {
         let text = self.cx.p.lang.items.get(&sym::CSTR).map_or(NO, |d| Ty::adt(*d, &[]));
         let mut values = vec![];
         for g in given {
+            if g.mode == ast::Mode::Mut {
+                values.push(self.changed_by_c(g.value));
+                continue;
+            }
             self.check_mode(Mode::Read, *g, sym::UNDERSCORE);
             let is_text = self.is_interp(g.value) || matches!(self.ast.exprs[g.value].kind, ast::ExprKind::Str(_));
             values.push(if is_text { self.argument(*g, Mode::Read, text) } else { self.expr(g.value, NO) });
         }
         let tys: Vec<Ty> = values.iter().map(|v| self.body.exprs[*v].ty).collect();
-        self.given_to_c.extend(&values);
+        self.given_to_c.extend(values.iter().zip(given).map(|(v, g)| (*v, g.mode == ast::Mode::Mut)));
         let values = self.body.expr_lists.extend(values);
         let tuple = self.push(ExprKind::Tuple(values), Ty::tuple(&tys), span);
         self.s.infer.unify(to, self.body.exprs[tuple].ty);
         tuple
+    }
+    fn changed_by_c(&mut self, given: ast::ExprId) -> ExprId {
+        let span = self.ast.exprs[given].span;
+        let v = self.expr(given, NO);
+        let t = self.shallow_ty(v);
+        let t = if let TyKind::MutRef(x) = t.kind() { self.s.infer.shallow(x) } else { t };
+        let elements = match t.kind() {
+            TyKind::Slice(x) | TyKind::Array(x, _) => Some(x),
+            TyKind::Adt(_, args) if self.is_lang(t, self.cx.lang.vec) => Some(args[0]),
+            _ => None,
+        };
+        let (name, of, to) = elements.map_or((sym::C_CHANGED, t, t), |x| (sym::C_ALL_CHANGED, x, Ty::slice(x)));
+        let Some(d) = self.cx.p.lang.items.get(&name).copied() else { return self.error(span) };
+        let lent = if to == t { v } else { self.lend_mut(v, to) };
+        self.finish_call(d, false, &self.cx.p.fns[&d], vec![of], &[lent], vec![], span, span)
     }
     pub fn iterator_arg(&mut self, v: ExprId, slot: Ty, bound: Ty, span: Span) -> ExprId {
         let t = self.shallow_ty(v);
@@ -576,20 +604,13 @@ impl<'a> Fcx<'a> {
     }
 
     pub fn default_arg(&mut self, thunk: DefId, inst: &[Ty], ty: Ty, span: Span) -> ExprId {
-        let src = self.cx.src[thunk];
-        let a = &self.cx.asts[src.ast as usize];
         let ty = ty.subst(inst);
         if let Some(t) = self.ghost_of(ty) {
             let v = self.default_arg(thunk, inst, t, span);
             return self.push(ExprKind::Coerce(Coercion::ToGhost, v), ty, span);
         }
-        let mut e = src.thunk;
-        let mut neg = false;
-        if let ast::ExprKind::Unary(ast::UnOp::Neg, x) = a.exprs[e].kind {
-            e = x;
-            neg = true;
-        }
-        let literal = match a.exprs[e].kind {
+        let Literal { is_negated: neg, kind } = self.cx.literal_of(thunk);
+        let literal = match kind {
             ast::ExprKind::Int { value, .. } if ty.is_int() => Some(ExprKind::Int(if neg { -(value as i128) } else { value as i128 })),
             ast::ExprKind::Int { value, .. } if ty.is_float() => Some(ExprKind::Float((if neg { -(value as f64) } else { value as f64 }).to_bits())),
             ast::ExprKind::Float { bits, single, .. } if ty.is_float() => {

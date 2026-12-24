@@ -432,6 +432,9 @@ pub trait Encode {
     fn crypto3(&mut self, o: Crypto3, d: Reg, n: Reg, m: Reg) {
         self.word(o.0 | m.enc() << 16 | n.enc() << 5 | d.enc());
     }
+    fn logic4(&mut self, o: Logic4, d: Reg, n: Reg, m: Reg, a: Reg) {
+        self.word(o.0 | m.enc() << 16 | a.enc() << 10 | n.enc() << 5 | d.enc());
+    }
     fn multi(&mut self, o: Multi, arr: Arr, first: Reg, b: Reg, post: Option<Reg>) {
         self.word(o.0 | arr.q() | arr.size() << 10 | advance(post) | b.enc() << 5 | first.enc());
     }

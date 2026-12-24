@@ -1,4 +1,6 @@
 pub mod cases;
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+pub mod processors;
 
 pub const OPTIMIZES: bool = true;
 

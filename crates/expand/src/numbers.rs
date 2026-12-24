@@ -3,7 +3,7 @@ use crate::compile::{Compiler, TyLite};
 use crate::eval::{Evaluator, Limits, STACK_SIZE};
 use crate::value::{IntTy, Value};
 use crate::world::{Layer, ModId, World};
-use dream_ast::{Ast, ExprId, ItemId};
+use dream_ast::{Ast, Sheet, ExprId, ItemId};
 use dream_base::{Diag, FxHashMap, SourceMap, Symbol};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -30,9 +30,9 @@ impl Numbers {
         (self.looked_into.into_inner().unwrap(), self.missed.into_inner())
     }
 
-    pub fn integer(&self, asts: &[Ast], sm: &SourceMap, ast: &Ast, e: ExprId, ty: Symbol) -> Result<i128, Diag> {
+    pub fn integer(&self, asts: &[Sheet], sm: &SourceMap, ast: &Ast, e: ExprId, ty: Symbol) -> Result<i128, Diag> {
         let span = ast.exprs[e].span;
-        let file = asts.iter().position(|a| std::ptr::eq(a, ast));
+        let file = asts.iter().position(|a| a.is(ast));
         let Some(file) = file.filter(|_| self.whole) else {
             self.refused.store(true, Ordering::Relaxed);
             return Err(Diag::error("E0221", span, "this constant cannot be computed here"));

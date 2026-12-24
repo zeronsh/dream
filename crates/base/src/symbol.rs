@@ -1,6 +1,7 @@
 
 use crate::hash::hash_bytes;
-use crate::image::{Root, Saved};
+use crate::image::{Root, Saved, lasting_room};
+use std::alloc::Layout;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::sync::Mutex;
 
@@ -20,6 +21,12 @@ const TEXTS_AT_ONCE: usize = 2 << 10;
 
 #[repr(align(64))]
 struct Shard(Mutex<ShardInner>);
+impl Clone for Shard {
+    fn clone(&self) -> Shard {
+        let of = self.0.lock().unwrap();
+        Shard(Mutex::new(ShardInner { table: of.table.clone(), len: of.len, chunk: std::ptr::null_mut(), left: 0 }))
+    }
+}
 struct ShardInner {
     table: Vec<u32>,
     len: usize,
@@ -32,6 +39,12 @@ struct Interner {
     shards: [Shard; SHARDS],
     chunks: [AtomicPtr<Entry>; 20],
     next: AtomicU32,
+}
+
+impl Clone for Interner {
+    fn clone(&self) -> Interner {
+        Interner { shards: self.shards.clone(), chunks: self.chunks.each_ref().map(|c| AtomicPtr::new(c.load(Ordering::Acquire))), next: AtomicU32::new(self.next.load(Ordering::Acquire)) }
+    }
 }
 
 static INTERNER: Root<Interner> = Root::new(|| {
@@ -53,12 +66,8 @@ pub fn saved() -> &'static dyn Saved {
     &INTERNER
 }
 
-pub fn gather() {
-    for shard in &INTERNER.get().shards {
-        let mut g = shard.0.lock().unwrap();
-        (g.chunk, g.left) = (std::ptr::null_mut(), 0);
-        g.table = g.table.clone();
-    }
+pub fn settle() {
+    INTERNER.settle();
 }
 
 #[inline]
@@ -78,8 +87,7 @@ impl Interner {
         let (k, o) = locate(id);
         let mut p = self.chunks[k].load(Ordering::Acquire);
         if p.is_null() {
-            let fresh: Box<[std::mem::MaybeUninit<Entry>]> = Box::new_uninit_slice(BASE << k);
-            let fresh = Box::into_raw(fresh) as *mut Entry;
+            let fresh = lasting_room(Layout::array::<Entry>(BASE << k).unwrap()).cast::<Entry>();
             p = match self.chunks[k].compare_exchange(std::ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire)
             {
                 Ok(_) => fresh,
@@ -122,7 +130,7 @@ impl Interner {
         }
         if g.chunk.is_null() || g.left < s.len() {
             let n = s.len().max(TEXTS_AT_ONCE);
-            g.chunk = Box::leak(vec![0u8; n].into_boxed_slice()).as_mut_ptr();
+            g.chunk = lasting_room(Layout::array::<u8>(n).unwrap());
             g.left = n;
         }
         let stored: &'static str = unsafe {
@@ -189,12 +197,12 @@ symbols! {
     ALLOC = "Alloc", IO = "Io", FS = "Fs", OUT = "Out", ERR = "Err",
     OPTION = "Option", SOME = "Some", NONE = "None", RESULT_TYPE = "Result", OK = "Ok",
     ITER = "Iter", VEC = "Vec", GHOST = "Ghost", ORDERING = "Ordering", LESS = "Less", EQUAL = "Equal", GREATER = "Greater",
-    EQ = "Eq", ORD = "Ord", HASH = "Hash", DISPLAY = "Display", COPY = "Copy", PLAIN = "Plain", OWNED = "Owned", LOOSE = "Loose", CSTR = "CStr", C_FUNCTION = "Function", C_TEXT = "c.text", C_LITERAL = "c.literal", C_CALL = "c.call", BLANK = "Blank", BESIDE = "Beside", REF = "Ref",
+    EQ = "Eq", ORD = "Ord", HASH = "Hash", DISPLAY = "Display", COPY = "Copy", PLAIN = "Plain", OWNED = "Owned", LOOSE = "Loose", CSTR = "CStr", C_FUNCTION = "Function", C_TEXT = "c.text", C_LITERAL = "c.literal", C_CALL = "c.call", C_CHANGED = "c.changed", C_ALL_CHANGED = "c.all_changed", WSTR = "WStr", C_WIDE = "c.wide", BLANK = "Blank", BESIDE = "Beside", REF = "Ref",
     ADD = "Add", SUB = "Sub", MUL = "Mul", DIV = "Div", REM = "Rem", NEG = "Neg", INDEX = "Index",
     TYPE = "Type", CODE = "Code", TOKENS = "Tokens", MACRO_ERROR = "MacroError",
     DERIVE = "derive", INTRINSIC = "intrinsic", LANG = "lang", ROOT = "root", INLINE = "inline", COLD = "cold",
     FOREIGN = "foreign", ASM = "asm", PURE = "pure", READS = "reads", CHANGES = "changes", STACK = "stack", OUT_WORD = "out", USER = "user", WHEN = "when", UNION = "union", FLAGS = "flags", SYMBOL = "symbol", PACKED = "packed", OPTIONAL = "optional", NONE_FLAGS = "NONE", C_STRUCT = "c struct", C_UNION = "c union", C_OPAQUE = "c opaque", C_NUMBER = "c number", C_IMPORT = "c import", C_OWN = "c own", THREAD = "thread", WEAK = "weak", SECTION = "section", BITS = "bits", AT_LOAD = "at_load", AT_UNLOAD = "at_unload",
-    KEEPS_TYPE = "Keeps", PASSES_TYPE = "Passes", LETTER = "Letter", TRUSTED = "trusted", SHARED = "shared", EXCLUSIVE = "exclusive", RAW = "raw", LINEAR = "linear", ONCE = "once", STATIC = "static", BECOME = "become", LIKE = "like", COMES_FROM = "from", BY = "by", EXPECT = "expect", TEST = "test", LAW = "law", SAMPLED = "sampled", CASE = "case", ANY = "any", NOINLINE = "noinline", NEWER_CPU = "newer_cpu", WITHOUT_VECTORS = "without_vectors", NATIVE = "native", PARALLEL = "parallel", OVERLAPPING = "overlapping", KEEPS = "keeps", EMPTIES = "empties", MOVES = "moves", NEVER_LOSES = "never_loses", CHECKED = "checked", INTERNAL = "internal", SEALED = "sealed", ORDERED = "ordered", FOLDED = "folded", ALIGN = "align", LENDS = "lends",
+    KEEPS_TYPE = "Keeps", PASSES_TYPE = "Passes", LETTER = "Letter", TRUSTED = "trusted", SMALL = "small", SHARED = "shared", EXCLUSIVE = "exclusive", RAW = "raw", LINEAR = "linear", ONCE = "once", STATIC = "static", BECOME = "become", LIKE = "like", COMES_FROM = "from", BY = "by", EXPECT = "expect", TEST = "test", LAW = "law", SAMPLED = "sampled", CASE = "case", ANY = "any", NOINLINE = "noinline", NEWER_CPU = "newer_cpu", WITHOUT_VECTORS = "without_vectors", NATIVE = "native", PARALLEL = "parallel", OVERLAPPING = "overlapping", KEEPS = "keeps", EMPTIES = "empties", MOVES = "moves", NEVER_LOSES = "never_loses", CHECKED = "checked", ONLY_WITH = "only_with", INTERNAL = "internal", SEALED = "sealed", ORDERED = "ordered", FOLDED = "folded", ALIGN = "align", LENDS = "lends",
     FROM = "From", STRING = "String", MAP = "Map", SET = "Set", SORTED = "sorted", PERMUTATION = "permutation",
     CMP = "cmp", EQ_FN = "eq", NE_FN = "ne", LT_FN = "lt", LE_FN = "le", GT_FN = "gt", GE_FN = "ge", FMT_WITH = "fmt_with", DEBUG_FN = "debug", NEW = "new", NEXT = "next", FMT = "fmt", WRITE = "write", RANGE = "Range", VIEW = "view",
 }

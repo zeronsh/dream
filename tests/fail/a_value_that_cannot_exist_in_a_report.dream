@@ -1,0 +1,10 @@
+enum Never {}
+enum Rare { Held(Never), Plain(i64) }
+
+fn weight(n: i64, never: Never, rare: Rare) -> i64
+    ensures result > n
+{
+    n
+}
+
+fn main() {}

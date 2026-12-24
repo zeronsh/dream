@@ -1,6 +1,6 @@
 use super::Grow;
 use super::expr::{node, std};
-use super::scope::{Bind, Frame, State};
+use super::scope::{Bind, Frame, Path, State, Step};
 use crate::helpers::{MADE, WRITTEN, known};
 use crate::model::tree::*;
 
@@ -33,6 +33,10 @@ impl Grow {
             let grid = known() + MADE + self.d.below(MADE);
             self.p.helpers.push(grid);
         }
+        if self.d.chance(20) {
+            let records = known() + 2 * MADE + self.d.below(MADE);
+            self.p.helpers.push(records);
+        }
         for _ in 0..self.d.below(4) {
             self.operator_def();
         }
@@ -54,8 +58,21 @@ impl Grow {
             };
             self.p.functions.push(f);
         }
+        for _ in 0..self.d.below(3) {
+            self.const_by_call();
+        }
         let main = self.main_function();
         self.p.main = self.p.functions.len();
+        self.p.functions.push(main);
+    }
+
+    pub fn loops(&mut self) {
+        for _ in 0..self.d.between(4, 9) {
+            let kind = if self.d.chance(60) { 3 } else { 4 };
+            let made = known() + kind * MADE + self.d.below(MADE);
+            self.p.helpers.push(made);
+        }
+        let main = self.main_function();
         self.p.functions.push(main);
     }
 
@@ -99,10 +116,26 @@ impl Grow {
         self.f = Frame { budget: 30, calm: 1, block: 1, ..Frame::default() };
         let ty = self.plain_ty();
         let value = self.own(&ty, true, 3);
+        self.add_const(ty, value);
+    }
+
+    fn add_const(&mut self, ty: Ty, value: Expr) {
         self.p.consts.push(ConstDef { ty, value, locals: self.f.locals.len(), comptime: self.d.chance(50) });
         let mut check = crate::model::eval::Eval::new(&self.p, 20_000);
         if check.constants().is_err() {
             self.p.consts.pop();
+        }
+    }
+
+    fn const_by_call(&mut self) {
+        let pure = |f: &Function| !f.yields && !f.method && f.generics.is_empty() && !f.effects.out && !f.effects.io && f.effects.services.is_empty() && f.effects.fails.is_none();
+        let takes = |f: &Function| f.params.iter().all(|p| p.mode != Mode::Mut && !matches!(p.ty, Ty::Callback(..)));
+        let all: Vec<usize> = (0..self.p.functions.len()).filter(|f| { let f = &self.p.functions[*f]; pure(f) && takes(f) && f.ret != Ty::Unit && self.p.shown(&f.ret) }).collect();
+        let Some(f) = self.d.maybe(&all) else { return };
+        self.f = Frame { budget: 30, calm: 1, block: 1, ..Frame::default() };
+        let (params, ret) = { let f = &self.p.functions[f]; (f.params.iter().map(|p| (p.mode, p.ty.clone())).collect(), f.ret.clone()) };
+        if let Some(e) = self.invoke((Callee::Function(f, vec![]), params, ret.clone(), None), &ret, true, 2) {
+            self.add_const(ret, e);
         }
     }
 
@@ -250,12 +283,61 @@ impl Grow {
                 let mut all = vec![ParamDef { local: l, mode, ty: this }];
                 all.extend(params.iter().map(|p| self.param(p, Mode::Read)).collect::<Vec<_>>());
                 let n = self.d.between(0, 2);
-                let body = self.finish(&ret, n, 2);
+                let more = if mode == Mode::Mut && !caller_alloc && self.d.chance(60) { self.grown_state(fields.len(), &borrows) } else { None };
+                let mut body = self.finish(&ret, n, 2);
+                if let Some(more) = more {
+                    body.stmts.insert(0, more);
+                }
                 bodies.push(self.done(all, ret, body, true));
             }
             self.p.handlers.push(HandlerDef { of: s, fields, borrows, methods: bodies });
             self.handler_effects.push(effects);
         }
+    }
+
+    fn grown_state(&mut self, field: usize, borrows: &Option<Ty>) -> Option<Stmt> {
+        let ty = borrows.as_ref().filter(|t| matches!(t, Ty::Vec(_) | Ty::Text))?;
+        let place = self.place(&Path { root: 0, steps: vec![Step::Field(field)], ty: ty.clone() });
+        let (op, more) = match ty {
+            Ty::Vec(t) => (Std::VecPush, self.calmly(|g| g.leaf(t, true))),
+            _ => (Std::PushStr, self.calmly(|g| g.leaf(&Ty::Str, true))),
+        };
+        Some(Stmt::Expr(std(op, &Ty::Unit, vec![Arg::Mut(place), Arg::Move(more)])))
+    }
+
+    fn turns_with_a_handler(&mut self, stmts: &mut Vec<Stmt>) {
+        let grows = |h: &HandlerDef| matches!(h.borrows, Some(Ty::Vec(_) | Ty::Text));
+        let all: Vec<usize> = (0..self.p.handlers.len()).filter(|h| grows(&self.p.handlers[*h]) && self.allowed(&self.handler_effects[*h])).collect();
+        let Some(h) = self.d.maybe(&all) else { return };
+        let ty = self.p.handlers[h].borrows.clone().unwrap();
+        let init = if self.d.chance(70) { self.simplest(&ty, true) } else { self.own(&ty, true, 1) };
+        let l = self.declare(&ty, Bind::Var, vec![]);
+        stmts.push(Stmt::Let { pat: Pat::Bind(l), ty: Some(ty), init, mutable: true, otherwise: None });
+        self.f.budget += 20;
+        let turns = self.d.between(1, 5) as i128;
+        let s = self.looped(None, |g, label| {
+            g.scoped(|g| {
+                let i = g.declare(&Ty::USIZE, Bind::View, vec![]);
+                let end = |x| node(&Ty::USIZE, Kind::Int(x, x == 0));
+                let body = g.scoped(|g| {
+                    let mut body = vec![];
+                    if g.d.chance(30) {
+                        g.stmts(&mut body, 1, 1);
+                    }
+                    if let Some(provide) = g.provide_with(h, Some(l), 1) {
+                        body.push(provide);
+                        for _ in 0..g.d.between(1, 3) {
+                            let e = g.call_of(g.p.handlers[h].of);
+                            body.extend(e);
+                        }
+                    }
+                    g.stmts(&mut body, 1, 2);
+                    Block { stmts: body, tail: None }
+                });
+                Stmt::For { pat: Pat::Bind(i), over: Over::Range(end(0), end(turns), false), body, label }
+            })
+        });
+        stmts.push(s);
     }
 
     fn params(&mut self, most: usize, generics: usize, all_modes: bool) -> Vec<ParamDef> {
@@ -408,12 +490,17 @@ impl Grow {
     }
 
     fn generator(&mut self, _: usize) -> Function {
-        self.enter(Effects::default(), vec![], 50);
+        let services = (0..self.p.services.len()).filter(|_| self.d.chance(40)).collect();
+        let effects = Effects { alloc: self.d.chance(50), out: self.d.chance(40), services, ..Effects::default() };
+        self.enter(effects, vec![], 50);
         let params = self.params(2, 0, false);
         let item = self.plain_ty();
         self.f.yields = Some(item.clone());
         let body = self.scoped(|g| {
             let mut stmts = vec![];
+            if g.d.chance(30) {
+                stmts.extend(g.defer());
+            }
             for _ in 0..g.d.between(1, 3) {
                 g.stmts(&mut stmts, 1, 2);
                 if g.d.chance(50) {
@@ -451,6 +538,9 @@ impl Grow {
         self.f.ret = Some(Ty::Unit);
         let body = self.scoped(|g| {
             let mut stmts = vec![];
+            if g.d.chance(50) {
+                stmts.push(g.memory());
+            }
             for _ in 0..g.d.between(3, 6) {
                 let s = g.let_stmt(2);
                 stmts.push(s);
@@ -474,12 +564,21 @@ impl Grow {
             if !early {
                 g.all_helped(&mut stmts);
             }
+            if g.d.chance(50) {
+                g.turns_with_a_handler(&mut stmts);
+            }
             if g.d.chance(30) {
                 g.f.budget += 20;
                 let last = g.kernel(&mut stmts);
                 stmts.extend(last);
             }
             g.digest(&mut stmts);
+            for c in 0..g.p.consts.len() {
+                let ty = g.p.consts[c].ty.clone();
+                if g.p.shown(&ty) {
+                    stmts.push(Stmt::Print(vec![Piece::Lit(format!("C{c} ")), Piece::Show(node(&ty, Kind::Const(c)), Spec::Debug)]));
+                }
+            }
             Block { stmts, tail: None }
         });
         self.done(vec![], Ty::Unit, body, false)
@@ -501,8 +600,11 @@ impl Grow {
             let f = &self.p.functions[f];
             (f.generics.clone(), f.ret.clone(), f.yields)
         };
-        if yields || !self.allowed(&self.p.functions[f].effects.clone()) {
+        if !self.allowed(&self.p.functions[f].effects.clone()) {
             return;
+        }
+        if yields {
+            return stmts.extend(self.run_through(f));
         }
         let Some(args) = self.instantiate(&generics, vec![None; generics.len()]) else { return };
         let ret = ret.substitute(&args);

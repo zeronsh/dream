@@ -1,0 +1,28 @@
+trait View: Copy + Owned {
+    type Act: Copy
+    fn act(self) -> Self.Act
+}
+@derive(Eq)
+struct Line { n: u32 }
+impl View for Line {
+    type Act = u32
+    fn act(self) -> u32 { self.n + 1 }
+}
+struct Tile<V> { view: V? = None, parts: [u8; 4] = [0; 4] }
+fn keep(mut parts: [u8; 4], mut out: Vec<u32>) needs Alloc {
+    out.push(1)
+    parts[0] = 1
+}
+impl<V: View> Tile<V> {
+    fn show(mut self, view: V, mut out: Vec<u32>) needs Alloc {
+        self.view = Some(view)
+        keep(mut self.parts, mut out)
+    }
+    fn act(self) -> V.Act? { if self.view is Some(view) { Some(view.act()) } else { None } }
+}
+fn main() needs Alloc, Out {
+    var out: Vec<u32> = []
+    var tile: Tile<Line> = Tile {}
+    tile.show(Line { n: 4 }, mut out)
+    Out.println("{out:?} {tile.act():?} {tile.parts:?}")
+}

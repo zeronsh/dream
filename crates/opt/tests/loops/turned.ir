@@ -1,0 +1,44 @@
+func @turned(v0: ptr noalias readonly, v1: ptr noalias, v2: i64) {
+b0:
+  v3 = iconst.i64 0
+  v5 = iconst.i64 1
+  jump b1(v3)
+b1(v4: i64):
+  v10 = addr v0 + v4 * 12 + 0
+  v11 = addr v1 + v4 * 12 + 0
+  v12 = load.f32 v10 + 0 align 4
+  v13 = load.f32 v10 + 4 align 4
+  v14 = load.f32 v10 + 8 align 4
+  v15 = fconst.f32 0x3f000000
+  v16 = fmul v12, v15
+  v17 = fconst.f32 0x3fc00000
+  v18 = fmul v13, v17
+  v19 = fconst.f32 0xc0000000
+  v20 = fmul v14, v19
+  v21 = fadd v16, v18
+  v22 = fadd v21, v20
+  v23 = fconst.f32 0x3f800000
+  v24 = fmul v12, v23
+  v25 = fconst.f32 0xbe800000
+  v26 = fmul v13, v25
+  v27 = fconst.f32 0x40400000
+  v28 = fmul v14, v27
+  v29 = fadd v24, v26
+  v30 = fadd v29, v28
+  v31 = fconst.f32 0xbf800000
+  v32 = fmul v12, v31
+  v33 = fconst.f32 0x3f400000
+  v34 = fmul v13, v33
+  v35 = fconst.f32 0x3f000000
+  v36 = fmul v14, v35
+  v37 = fadd v32, v34
+  v38 = fadd v37, v36
+  store v22, v11 + 0 align 4
+  store v30, v11 + 4 align 4
+  store v38, v11 + 8 align 4
+  v39 = add v4, v5
+  v40 = cmp.ult v39, v2
+  br v40, b1(v39), b2
+b2:
+  ret
+}

@@ -45,6 +45,10 @@ pub fn machine_digests() -> bool {
     use std::arch::is_aarch64_feature_detected as has;
     has!("pmull") && has!("crc") && has!("aes") && has!("sha2")
 }
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+pub fn machine_digests() -> bool {
+    false
+}
 #[cfg(target_arch = "x86_64")]
 fn machine_is_newer() -> bool {
     use std::arch::is_x86_feature_detected as has;
@@ -55,18 +59,36 @@ fn machine_is_newer() -> bool {
 fn machine_is_newer() -> bool {
     true
 }
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn machine_is_newer() -> bool {
+    false
+}
 pub fn machine_knows(op: DigestOp, ty: Type) -> bool {
     use DigestOp::*;
     let known = match op {
+        _ if cfg!(target_arch = "riscv64") => false,
         ClmulLow | ClmulHigh | Crc32c | ShaMsg1 => true,
         AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => cfg!(target_arch = "aarch64"),
         ShaMsg2 | AesEnc | AesEncLast | AesDec | AesDecLast | ExtractBits | DepositBits => cfg!(target_arch = "x86_64"),
         MulLow52 | MulHigh52 => cfg!(target_arch = "x86_64") && machine_is_newer(),
+        Sha512Msg1 => machine_hashes().contains(&ShaOp::Hash512),
     };
     known && op.takes(ty) && (cfg!(target_arch = "x86_64") || ty.bytes() <= 16)
 }
 pub fn machine_hashes() -> &'static [ShaOp] {
-    if cfg!(target_arch = "aarch64") { &[ShaOp::Hash, ShaOp::HashSecond, ShaOp::Schedule] } else { &[ShaOp::Rounds] }
+    match () {
+        _ if cfg!(not(target_arch = "aarch64")) => &[ShaOp::Rounds],
+        _ if machine_has_sha512() => &[ShaOp::Hash, ShaOp::HashSecond, ShaOp::Schedule, ShaOp::Hash512, ShaOp::HashSecond512, ShaOp::Schedule512],
+        _ => &[ShaOp::Hash, ShaOp::HashSecond, ShaOp::Schedule],
+    }
+}
+#[cfg(target_arch = "aarch64")]
+fn machine_has_sha512() -> bool {
+    std::arch::is_aarch64_feature_detected!("sha3")
+}
+#[cfg(not(target_arch = "aarch64"))]
+fn machine_has_sha512() -> bool {
+    false
 }
 impl Default for Config {
     fn default() -> Self {
@@ -663,8 +685,8 @@ impl Gen<'_> {
     fn hardware_digest(&mut self) {
         let words = Type::I32.vec(4);
         if self.r.chance(15) {
-            let (a, b, c) = (self.val(words), self.val(words), self.val(words));
             let op = self.r.pick(machine_hashes());
+            let (a, b, c) = (self.val(op.words()), self.val(op.words()), self.val(op.words()));
             self.ins(Inst::Sha(op, a, b, c));
             return;
         }
@@ -1860,7 +1882,9 @@ impl Gen<'_> {
                 sig.errs = Some(self.many_results());
             }
         }
-        if long.as_ref().map_or(chained, |l| l.conv == Conv::Chain) && !sig.params.iter().any(|p| p.has(Param::CTX)) && Conv::chains(&sig.params) {
+        let split = || Sig { params: [&sig.params[..], &[Param::new(Type::PTR)]].concat(), ..Sig::default() }.without_vectors().params;
+        let has_room = Conv::chains(&sig.params) && (cfg!(not(target_arch = "riscv64")) || Conv::chains(&split()));
+        if long.as_ref().map_or(chained, |l| l.conv == Conv::Chain) && !sig.params.iter().any(|p| p.has(Param::CTX)) && has_room {
             sig.conv = Conv::Chain;
         }
         if let Some(long) = long {
@@ -1870,6 +1894,9 @@ impl Gen<'_> {
                 sig.rets = p.sig.rets.clone();
                 sig.errs = p.sig.errs.clone();
             }
+        }
+        if self.c.long_signatures && self.r.chance(35) && of_c(&sig) {
+            sig.conv = self.r.pick(&[Conv::SysV, Conv::SysV, Conv::SysV, Conv::Win64]);
         }
         let id = self.m.declare(format!("f{}", self.protos.len()), sig.clone(), FuncAttrs::default());
         self.reset(sig.clone());
@@ -1988,6 +2015,7 @@ impl Gen<'_> {
             own_stack,
             newer: self.c.newer && self.r.chance(12),
             scalar: self.r.chance(12),
+            small: self.r.chance(15),
             narrow: self.f.attrs.narrow,
             block: None,
             grows: 0,
@@ -2113,4 +2141,10 @@ pub fn mutate(seed: u64, m: &mut Module) {
             }
         }
     }
+}
+
+fn of_c(sig: &Sig) -> bool {
+    let words = sig.rets.iter().filter(|t| t.is_gpr()).count();
+    let fits = words <= 2 && sig.rets.len() - words <= 2;
+    cfg!(target_arch = "x86_64") && sig.conv == Conv::Dream && sig.errs.is_none() && fits && !sig.params.iter().any(|p| p.has(Param::CTX))
 }

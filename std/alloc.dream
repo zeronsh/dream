@@ -1,6 +1,6 @@
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_cores, on_macos,
-    on_windows, ptr_set, slice_ptr, thread_ptr, watch_table
+    addr_of, addr_of_mut, atomic_cas, atomic_load, atomic_store, int_to_ptr, on_bsd, on_cores,
+    on_macos, on_windows, ptr_set, slice_ptr, thread_ptr, watch_table
 }
 use std.rt.{forget_memory, map_memory, map_plain, out_of_memory, remap_memory, unmap_memory}
 use std.memory.{
@@ -33,12 +33,12 @@ pub service Alloc {
     fn free(p: ptr<u8>, size: usize, align: usize)
         requires owned(p, size)
         requires inside(p, size)
-    @internal
+    @raw
     fn alloc_zeroed(size: usize, align: usize) -> ptr<u8>
         requires power_of_two(align)
         ensures owned(result, size)
         ensures inside(result, size) && aligned_to(result.address(), align)
-    @internal
+    @raw
     fn forget(from: usize, to: usize) -> usize { from }
 }
 
@@ -65,6 +65,8 @@ const LONG: usize = 1024
 const SPARE: usize = 2
 const LARGEST_SPARE: usize = 67108864
 const LARGEST_AT_REST: usize = 1073741824
+const LARGEST_WARM: usize = 134217728
+const MOST_TIMES_LARGER: usize = 8
 const REST_SLOT: usize = 64
 
 struct Chunk {
@@ -654,8 +656,8 @@ fn take_chunk(bytes: usize, used: usize, wide: bool) -> (usize, usize)
         }
     }
     if can_rest(bytes) {
-        let chunk = wake_rest(bytes)
-        if chunk != 0 { return (chunk, bytes) }
+        let (chunk, all) = wake_rest(bytes)
+        if chunk != 0 { return (chunk, all) }
     } else {
         end_rest()
     }
@@ -682,27 +684,25 @@ fn can_rest(bytes: usize) -> bool {
     bytes > LARGEST_KEPT && bytes <= LARGEST_AT_REST && bytes % FIRST_CHUNK == 0 && !on_windows()
 }
 
-fn wake_rest(bytes: usize) -> usize
-    ensures aligned_to(result, CHUNK_HEADER)
-    ensures result == 0 || mine(int_to_ptr<u8>(result), bytes)
+fn wake_rest(bytes: usize) -> (usize, usize)
+    ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= bytes
+    ensures result.0 == 0 || mine(int_to_ptr<u8>(result.0), result.1)
 {
     let cache = cache_here()
-    if cache.at == 0 { return 0 }
+    if cache.at == 0 { return (0, bytes) }
     let place = cache.rest()
     let rest = place.load()
-    if rest.at == 0 { return 0 }
+    if rest.at == 0 { return (0, bytes) }
     place.store(Rest { at: 0, bytes: 0 })
-    if rest.bytes != bytes && on_macos() {
-        unmap_memory(rest.at, rest.bytes)
-        return 0
-    }
-    let chunk = if rest.bytes == bytes {
-        rest.at
-    } else {
-        remap_memory(rest.at, rest.bytes, bytes)
+    var (chunk, size) = (rest.at, rest.bytes)
+    if size != bytes && !on_bsd() {
+        (chunk, size) = (remap_memory(chunk, size, bytes), bytes)
+    } else if size < bytes || size / MOST_TIMES_LARGER > bytes {
+        unmap_memory(chunk, size)
+        return (0, bytes)
     }
     int_to_ptr<usize>(chunk).add(USED_MARK).store(1)
-    chunk
+    (chunk, size)
 }
 
 fn end_rest() {
@@ -724,7 +724,7 @@ fn lay_to_rest(chunk: usize, bytes: usize)
     let place = cache_or_new().rest()
     let rest = place.load()
     if rest.at != 0 { unmap_memory(rest.at, rest.bytes) }
-    sys.lend_pages(chunk, bytes)
+    if !on_macos() || bytes > LARGEST_WARM { sys.lend_pages(chunk, bytes) }
     place.store(Rest { at: chunk, bytes })
 }
 
@@ -797,13 +797,13 @@ pub fn empty_cache() {
     thread_ptr().add(CACHE_WORD).store(0)
 }
 
-@internal
+@raw
 pub fn take_bytes(size: usize) -> usize {
     let (chunk, _) = take_chunk(chunk_size_for(size), size, false)
     chunk
 }
 
-@internal
+@raw
 pub fn give_bytes(at: usize, size: usize) {
     give_chunk(at, chunk_size_for(size))
 }
@@ -1213,6 +1213,31 @@ impl Alloc for Fixed {
         ptr_set(p, 0, size)
         p
     }
+}
+
+@raw
+@sealed
+pub struct InHeap { heap: usize }
+
+@raw
+pub fn in_heap(heap: usize) -> InHeap { InHeap { heap } }
+
+fn heap_at(at: usize) -> ptr<Heap> { int_to_ptr<Heap>(at) }
+
+impl Alloc for InHeap {
+    fn alloc(self, size: usize, align: usize) -> ptr<u8> {
+        heap_at(self.heap).place().alloc(size, align)
+    }
+    fn grow(self, p: ptr<u8>, old: usize, new: usize, align: usize) -> ptr<u8> {
+        heap_at(self.heap).place().grow(p, old, new, align)
+    }
+    fn free(self, p: ptr<u8>, size: usize, align: usize) {
+        heap_at(self.heap).place().free(p, size, align)
+    }
+    fn alloc_zeroed(self, size: usize, align: usize) -> ptr<u8> {
+        heap_at(self.heap).place().alloc_zeroed(size, align)
+    }
+    fn forget(self, from: usize, to: usize) -> usize { heap_at(self.heap).place().forget(from, to) }
 }
 
 test "arena grows in place and across chunks" {

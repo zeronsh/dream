@@ -144,6 +144,14 @@ fn a_chain_that_begins_with_a_type_and_its_arguments_is_broken_behind_them() {
 }
 
 #[test]
+fn the_length_of_an_element_does_not_depend_on_where_its_lines_end() {
+    let text = "fn main() {\n    f([a[self.at].x, a[0].x, a[i %\n                                a.len].y])\n}\n";
+    let once = within(text, 30).text;
+    assert_eq!(within(&once, 30).text, once);
+    assert_eq!(within(&once.split_whitespace().collect::<Vec<_>>().join(" "), 30).text, once);
+}
+
+#[test]
 fn a_range_changes_only_what_it_touches() {
     let text = "fn  a( ){\n  let x=1\n  let y=2\n  let z=3\n}\n\nfn  b( ){ }\n";
     let ranged = |part: &str| {
@@ -161,7 +169,7 @@ fn a_range_changes_only_what_it_touches() {
 #[test]
 fn large_files_are_formatted_in_pieces_like_whole_ones() {
     let files = dream_files();
-    let std: String = files.iter().filter(|(p, _)| p.components().any(|c| c.as_os_str() == "std")).map(|(_, t)| t.strip_prefix("@trusted\n").unwrap_or(t)).filter(|t| tokens(t).1).collect();
+    let std: String = files.iter().filter(|(p, _)| p.components().any(|c| c.as_os_str() == "std")).map(|(_, t)| ["@trusted\n", "@small\n"].iter().fold(&t[..], |t, mark| t.strip_prefix(mark).unwrap_or(t))).filter(|t| tokens(t).1).collect();
     let mut sources = SourceMap::default();
     let id = sources.add("a.dream", "a", &std[..]);
     assert!(crate::pieces(sources.file(id)).len() > 3);

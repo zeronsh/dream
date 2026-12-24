@@ -21,6 +21,9 @@ fn lacking(said: &str) -> Option<String> {
     if said.contains("is from the C library of a system") {
         return Some("functions of C".into());
     }
+    if said.contains("tasks cannot move between the cores of wasm32") {
+        return Some("tasks that move between cores".into());
+    }
     if said.contains("this is assembly of") {
         return Some("instructions of another processor".into());
     }
@@ -47,7 +50,7 @@ fn runs(path: &Path, (system, mode): (&str, &str)) -> Result<Option<String>, Str
     if ran.exit == 101 && ran.stderr.contains("panic: a program for WebAssembly has one thread") {
         return Ok(Some("threads".into()));
     }
-    if ran.exit == 1 && ran.stderr.lines().any(|l| l == "error: not supported here") {
+    if ran.exit == 1 && ran.stderr.lines().any(|l| l.starts_with("error: ") && l.ends_with("not supported here")) {
         return Ok(Some("what a page cannot do".into()));
     }
     compare(&what, &ran, &e).map(|()| None)
@@ -121,7 +124,7 @@ fn programs_run_on_wasm() {
 #[test]
 fn modules_with_tests_pass_on_wasm() {
     let has_tests = |path: &PathBuf| std::fs::read_to_string(path).unwrap().lines().any(|l| l.starts_with("test \""));
-    let modules = ["std", "tests/std", "examples"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(has_tests).filter(|p| !belongs_to_a_program(p)).collect::<Vec<_>>();
+    let modules = ["std", "tests/std", "packages", "tests/packages", "examples"].into_iter().flat_map(|d| cases(d, "dream", false)).filter(has_tests).filter(|p| !belongs_to_a_program(p)).collect::<Vec<_>>();
     agree_on_what_is_refused("tests/wasm/tests.expect", "modules with tests", &modules, tests_run);
 }
 
@@ -137,6 +140,21 @@ fn a_made_up_case_that_fails_is_shown() {
         assert_eq!(said.last(), Some(&"2 passed, 2 failed"), "{system} {mode}: {}", ran.stderr);
         let count = |part: &str| said.iter().filter(|l| l.contains(part)).count();
         assert_eq!((count("a case fails, found after"), count("    @case("), count("expected xs.len < 5"), count("panic: index out of bounds")), (2, 2, 1, 1), "{system} {mode}: {}", ran.stderr);
+    }
+}
+
+#[test]
+fn every_test_that_dies_is_counted() {
+    let folder = scratch().join("tests-that-die");
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("dying.dream");
+    std::fs::write(&source, "test \"first\" { assert 1 + 1 == 3 }\ntest \"second\" { assert 1 + 1 == 2 }\ntest \"third\" { assert 1 + 1 == 3 }\ntest \"fourth\" { assert 1 + 1 == 2 }\n\nfn main() {}\n").unwrap();
+    for system in ["web", "wasi"] {
+        for mode in ["--debug", "--release", "--small"] {
+            let ran = compiler(&["test", source.to_str().unwrap(), mode, &format!("--target=wasm32-{system}")]);
+            let dead: Vec<&str> = ran.stderr.lines().filter_map(|l| l.strip_prefix("FAILED ")).collect();
+            assert!(ran.exit == 1 && dead == ["first", "third"] && ran.stderr.ends_with("2 passed, 2 failed\n"), "{system} {mode}: {} {}", ran.exit, ran.stderr);
+        }
     }
 }
 
@@ -166,5 +184,39 @@ fn many_pauses_with_many_values_stay_small() {
         assert!(size < 500_000, "{mode}: {size} bytes");
         let ran = execute(Path::new("node"), &["--stack-size=3900", "--no-warnings", "--input-type=module", "-e", NODE, "--", output.to_str().unwrap()], "");
         assert_eq!((ran.exit, &ran.stdout), (0, &native.stdout), "{}", ran.stderr);
+    }
+}
+
+#[test]
+fn a_proven_layout_engine_runs() {
+    let output = scratch().join("spineless.wasm");
+    let built = compiler(&["build", "examples/spineless", "--release", "--target=wasm32-web", "-o", output.to_str().unwrap()]);
+    assert_eq!(built.exit, 0, "{}", built.stderr);
+    let ran = execute(Path::new("node"), &["--stack-size=3900", "--no-warnings", "--input-type=module", "-e", NODE, "--", output.to_str().unwrap()], "");
+    let wanted = std::fs::read_to_string(repository().join("examples/spineless/main.expect")).unwrap();
+    assert_eq!((ran.exit, ran.stdout), (0, wanted), "{}", ran.stderr);
+}
+
+#[test]
+fn levels_of_processors_change_no_result() {
+    for (level, name, lacks) in [("wasm-relaxed", "tests/wasm/relaxed.dream", "relaxed SIMD"), ("wasm-relaxed", "tests/run/vectors.dream", "relaxed SIMD"), ("wasm-wide", "tests/wasm/relaxed.dream", "wide arithmetic")] {
+        let native = compiler(&["run", name]);
+        assert_eq!((native.exit, native.stderr.as_str()), (0, ""));
+        for system in ["web", "wasi"] {
+            let output = scratch().join(format!("{level}-{}-{system}.wasm", Path::new(name).file_stem().unwrap().to_str().unwrap()));
+            let built = compiler(&["build", name, "--release", &format!("--target=wasm32-{system}"), &format!("--cpu={level}"), "-o", output.to_str().unwrap()]);
+            assert_eq!(built.exit, 0, "{}", built.stderr);
+            let run = |more: &[&str]| execute(Path::new("node"), &[more, &["--stack-size=3900", "--no-warnings", "--input-type=module", "-e", NODE, "--", output.to_str().unwrap()]].concat(), "");
+            let ran = run(&[]);
+            if ran.exit == 0 {
+                assert_eq!((&ran.stdout, ran.stderr.as_str()), (&native.stdout, ""), "{name} on {system} with {level}");
+            } else {
+                assert!(ran.stderr.contains(lacks) && !ran.stderr.contains("panic"), "{}", ran.stderr);
+            }
+            if level == "wasm-relaxed" && name.starts_with("tests/wasm") && cfg!(target_arch = "x86_64") {
+                let ran = run(&["--no-enable-fma3"]);
+                assert!(ran.exit == 101 && ran.stderr.contains("this processor has no fused multiply-add, which the program was compiled for"), "{}: {}", ran.exit, ran.stderr);
+            }
+        }
     }
 }

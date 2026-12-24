@@ -142,6 +142,7 @@ fn reason(code: TrapCode) -> &'static str {
         TrapCode::OutOfMemory => "out of memory",
         TrapCode::Expect => "expected a value",
         TrapCode::Panic => "explicit panic",
+        TrapCode::Unfit => "this processor has no fused multiply-add, which the program was compiled for",
     }
 }
 

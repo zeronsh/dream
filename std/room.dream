@@ -10,27 +10,27 @@ struct Blank<T, const N: usize> {
     held: [T; N]
 }
 
-@internal
+@raw
 @sealed
 pub struct Space<T, const N: usize> {
     held: Blank<T, N>
 }
 
 impl<T, const N: usize> Space<T, N> {
-    @internal
+    @raw
     @inline
     pub fn new() -> Space<T, N> { Space { held: blank<Blank<T, N>>() } }
-    @internal
+    @raw
     @inline
     pub fn start(mut self) -> ptr<T> { loose_cast<Blank<T, N>, T>(addr_of_mut(mut self.held)) }
-    @internal
+    @raw
     @inline
     pub fn spare(mut self) -> mut [T]
         ensures result.len == N
     {
         mut_slice_from_raw(self.start(), N)
     }
-    @internal
+    @raw
     @inline
     pub fn filled(self, count: usize) -> [T]
         ensures result.len == min(count, N)

@@ -1,5 +1,5 @@
 use crate::abi::Reg;
-use crate::obj::{Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT};
+use crate::obj::{Arch, Code, Form, Os, Reloc, RelocKind, RelocTarget, THREAD_SLOT, Target};
 pub use crate::obj::{Label, Tail};
 use dream_base::{FxHashMap, Span};
 use dream_ir::{FuncId, PrivilegedOp, Sym, TrapCode, Type};
@@ -159,6 +159,7 @@ impl Cond {
     }
 }
 
+const FAILURE_BELOW_ZERO: [u8; 5] = [0x73, 0x03, 0x48, 0xf7, 0xd8];
 const STACK_PAGE: i32 = 4096;
 const UNROLLED_PROBES: i32 = 4;
 pub const LOOP_OF_PROBES: u32 = 27;
@@ -552,6 +553,7 @@ struct LoopAlign {
     log2: u8,
 }
 
+const AHEAD: i8 = -1;
 const BLOCKS_OF_THREAD: i32 = 0x58;
 const LIMITS_OF_STACK: [i32; 3] = [0x08, 0x10, 0x1478];
 const LINE_LOG2: u8 = 6;
@@ -963,8 +965,11 @@ impl Asm {
     pub fn zero(&mut self, dst: Reg) {
         self.alu(Alu::Xor, Sz::D, dst, dst);
     }
+    pub fn lies_anywhere(&self) -> bool {
+        Target { arch: Arch::X64, os: self.os, form: self.form, moves_tasks: false }.lies_anywhere()
+    }
     pub fn mov_addr(&mut self, dst: Reg, target: RelocTarget, addend: i64) {
-        if self.form == Form::Library {
+        if self.lies_anywhere() {
             let RelocTarget::Sym(s) = target else { unreachable!() };
             return self.lea(Sz::Q, dst, Mem::sym(s, i32::try_from(addend).expect("addends are near")));
         }
@@ -1314,6 +1319,16 @@ impl Asm {
     }
     pub fn syscall(&mut self) {
         self.bytes(&[0x0f, 0x05]);
+        if self.os == Os::FreeBsd {
+            self.bytes(&FAILURE_BELOW_ZERO);
+        }
+    }
+    pub fn syscall_with_last_on_stack(&mut self, last: Reg) {
+        self.push(last);
+        self.push(last);
+        self.syscall();
+        self.pop(Reg::RCX);
+        self.pop(Reg::RCX);
     }
     pub fn mfence(&mut self) {
         self.bytes(&[0x0f, 0xae, 0xf0]);
@@ -1480,6 +1495,10 @@ impl Asm {
         self.fixes.push(Fix { at: at as u32, label: pad as u32, kind: FixKind::Align, extra: log2 as i8, saved: (1i32 << log2) as i8 - 1 });
     }
 
+    pub fn align_ahead(&mut self) {
+        self.last_align = self.pos();
+        self.fixes.push(Fix { at: self.pos(), label: 0, kind: FixKind::Align, extra: AHEAD, saved: LINE as i8 - 1 });
+    }
     pub fn align_loop(&mut self, log2: u8, end: Label) {
         self.align(log2);
         if log2 < LINE_LOG2 {
@@ -1838,9 +1857,17 @@ impl Asm {
         let Asm { buf, fixes, labels, slack, loops, starts, align_log2, .. } = self;
         let n = fixes.len();
         let first_at = |fixes: &[Fix], p: u32| fixes.partition_point(|f| f.at < p || f.at == p && f.kind == FixKind::Align && f.label == 0);
-        for x in loops.iter().filter(|x| x.log2 == 0) {
+        let mut ahead: FxHashMap<u32, u32> = FxHashMap::default();
+        for x in loops.iter() {
             let f = &mut fixes[x.fix as usize];
-            f.saved = labels[x.end.0 as usize].saturating_sub(f.at).clamp(1, BRIEF as u32) as i8 - 1;
+            if x.log2 == 0 {
+                f.saved = labels[x.end.0 as usize].saturating_sub(f.at).clamp(1, BRIEF as u32) as i8 - 1;
+            }
+            let saved = f.saved;
+            if let Some(k) = fixes[..x.fix as usize].iter().rposition(|f| f.kind == FixKind::Align).filter(|k| fixes[*k].extra == AHEAD) {
+                fixes[k].saved = saved;
+                ahead.insert(k as u32, x.fix);
+            }
         }
         slack.clear();
         slack.resize(n + 1, 0);
@@ -1920,7 +1947,23 @@ impl Asm {
             }
             tight.insert(x.fix, p);
         }
+        let ahead: FxHashMap<u32, (Placement, usize)> = ahead
+            .into_iter()
+            .map(|(k, to)| {
+                let between = &fixes[k as usize + 1..to as usize];
+                let size = (fixes[to as usize].at - fixes[k as usize].at) as usize - between.iter().map(Fix::less).sum::<usize>();
+                (k, (tight[&to], size))
+            })
+            .collect();
         let line = 1 << (*align_log2).clamp(4, LINE_LOG2);
+        let padding = |at: usize, log2: u8, small: Option<Placement>| {
+            let pad = at.wrapping_neg() & ((1 << log2) - 1);
+            match small {
+                Some(Placement { log2: 0, size, .. }) => Some(line - at % line).filter(|left| *left < size && size <= BRIEF).unwrap_or(0),
+                Some(p) => (pad..pad + LINE).step_by(1 << log2).min_by_key(|k| p.cost(at + k)).unwrap(),
+                None => pad,
+            }
+        };
         let mut out: Vec<u8> = Vec::with_capacity(buf.len());
         let mut src = 0;
         let shift = slack;
@@ -1940,15 +1983,11 @@ impl Asm {
                     src = at + near;
                 }
                 FixKind::Align => {
-                    let small = tight.get(&(i as u32)).copied();
-                    let log2 = small.map_or(f.extra as u8, |x| x.log2);
-                    let mut pad = out.len().wrapping_neg() & ((1 << log2) - 1);
-                    if let Some(Placement { log2: 0, size, .. }) = small {
-                        let left = line - out.len() % line;
-                        pad = if left < size && size <= BRIEF { left } else { 0 };
-                    } else if let Some(p) = small {
-                        pad = (pad..pad + LINE).step_by(1 << log2).min_by_key(|k| p.cost(out.len() + k)).unwrap();
-                    }
+                    let pad = if f.extra == AHEAD {
+                        ahead.get(&(i as u32)).map_or(0, |(p, between)| padding(out.len() + between, p.log2, Some(*p)))
+                    } else {
+                        padding(out.len(), tight.get(&(i as u32)).map_or(f.extra as u8, |x| x.log2), tight.get(&(i as u32)).copied())
+                    };
                     push_nops(&mut out, pad);
                     src = at + f.label as usize;
                 }

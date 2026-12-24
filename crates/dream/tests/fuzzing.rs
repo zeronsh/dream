@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "linux", windows))]
+#![cfg(any(target_os = "linux", target_os = "freebsd", windows))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

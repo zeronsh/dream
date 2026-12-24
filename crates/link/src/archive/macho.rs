@@ -6,7 +6,7 @@ use crate::unwind::of_function;
 use crate::{LinkError, Options, Program, SharedLibrary, start};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{RelocKind, RelocTarget, extern_of, may_be_missing};
+use dream_obj::{Arch, RelocKind, RelocTarget, extern_of, may_be_missing};
 
 const OBJECT: u32 = 1;
 const LC_SEGMENT_64: u32 = 0x19;
@@ -223,12 +223,12 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
     }
 
     let mut addresses = Addresses::new(p, 0, plan, at[TEXT], HOMES.map(|h| at[h]));
-    addresses.thread_slot = at[WRITABLE];
+    addresses.thread_slot = Some(at[WRITABLE]);
     externs.keys().for_each(|f| addresses.place(*f, 0));
     from_start.iter().for_each(|f| addresses.place(*f, at[TEXT]));
     let mut image = vec![0u8; (base + at[ZEROED]) as usize];
     let start_size = start::code(p.target).len();
-    let places = start::Places { text: 0, text_size: text.size, thread_block: 0, entry: 0, trap_table: 0, file_names: 0, imports: 0, thread_slot: 0, makes_texts: true };
+    let places = start::Places { text: 0, text_size: text.size, thread_block: 0, entry: 0, trap_table: 0, file_names: 0, imports: 0, thread_slot: 0, global_pointer: 0, makes_texts: true };
     start::put(p.target, &places, &options, &mut image[(base + at[TEXT]) as usize..][..start_size]);
     let position = |s: usize| Position { offset: base + at[s], address: at[s] };
     fill(p, pieces, plan, &Places { text: position(TEXT), readonly: position(READONLY), lines: None, frames: None, symbol: None }, &addresses, &mut image)?;
@@ -250,7 +250,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
         relocations[TEXT].push(Relocation { place: place as u64, symbol: beginning, kind: SUBTRACTOR, size_log2 });
         relocations[TEXT].push(Relocation { place: place as u64, symbol, kind: UNSIGNED, size_log2 });
     };
-    let params = start::params_on_arm();
+    let params = start::params_of_library(Arch::A64);
     let block_size = start::THREAD_BLOCK_SIZE;
     for (word, to) in [(1, (ZEROED, 0)), (2, (ZEROED, block_size)), (5, (READONLY, plan.traps_in_readonly)), (6, (READONLY, plan.names_in_readonly)), (7, (IMPORTS, 0))] {
         distance(&mut here, start_size - params + word * 4, to, 2);

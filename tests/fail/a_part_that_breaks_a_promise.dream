@@ -1,0 +1,51 @@
+@trusted
+
+use std.memory.ready
+
+pub struct P {
+    p: ptr<u64>,
+    n: usize
+    invariant ready(p, n)
+}
+
+struct W { v: P, k: usize }
+fn set(mut n: usize) { n = 100 }
+fn bad1(mut x: P) { set(mut x.n) }
+fn bad2(mut x: W) { set(mut x.v.n) }
+fn bad3(mut xs: [P]) { for P { mut n, .. } in mut xs { n = 100 } }
+fn bad4(mut xs: [W]) { for W { v: P { mut n, .. }, .. } in mut xs { n = 100 } }
+fn bad5(mut x: P) { match mut x { P { mut n, .. } => { n = 100 } } }
+fn bad6(mut x: Option<P>) { match mut x { Some(P { mut n, .. }) => { n = 100 }, None => {} } }
+fn bad7(mut x: Option<P>) { match mut x { Some(P { mut n, .. }) => { set(mut n) }, None => {} } }
+fn bad8(mut x: [P; 2]) { match mut x { [P { mut n, .. }, _] => { set(mut n) } } }
+fn bad9(mut x: (P, u8)) { match mut x { (P { mut n, .. }, _) => { set(mut n) } } }
+fn bad10(mut x: W) { match mut x { W { v, .. } => { v.n = 100 } } }
+fn bad11(mut x: P) { let f = || set(mut x.n); f() }
+fn bad12(mut x: P) { x.n.add_to(100) }
+trait Adds { fn add_to(mut self, k: usize) }
+impl Adds for usize { fn add_to(mut self, k: usize) { self +%= k } }
+fn bad13(mut x: P) { let f = |mut n: usize| { n = 100 }; f(mut x.n) }
+fn bad14(mut xs: [P]) { for mut x in mut xs { set(mut x.n) } }
+fn bad15(mut xs: [P]) { for x in mut xs { set(mut x.n) } }
+fn bad17(mut x: P, mut y: P) { swap(mut x.n, mut y.n) }
+fn bad18(mut x: P, k: usize) { x.n = k }
+fn both(mut a: usize, mut b: usize) { a = 100; b = 100 }
+struct Q { all: Vec<P> }
+fn bad_element1(mut xs: [P]) { if xs.len > 0 { set(mut xs[0].n) } }
+fn bad_element2(mut xs: [P]) { if xs.len > 0 { let f = || { xs[0].n = 100 }; f() } }
+fn bad_element3(mut xs: [P]) { if xs.len > 1 { swap(mut xs[0].n, mut xs[1].n) } }
+fn bad_element4(mut xs: Q) { if xs.all.len > 1 { xs.all[0].n +%= 1 } }
+fn bad_element5(mut xs: [P]) { for i in 0..xs.len { xs[i].n = i } }
+fn bad_element6(mut xs: [[P; 2]; 2]) { xs[0][1].n = 5 }
+fn bad_element7(mut xs: [P]) { { for mut y in mut xs { y.n = 100 } } }
+fn bad_element8(mut xs: [P]) { match mut xs { [mut a, ..] => { a.n = 100 }, _ => {} } }
+
+fn bad_element9(mut xs: Vec<Option<P>>) {
+    if xs.len > 0 { match mut xs[0] { Some(mut q) => { q.n = 5 }, None => {} } }
+}
+
+fn bad_element10(mut xs: Vec<P>) { if xs.len > 0 && xs[xs.len - 1].n == 0 { xs[xs.len - 1].n = 5 } }
+fn good1(mut xs: [P]) { if xs.len > 0 { xs[0].n = 0 } }
+fn good2(mut xs: [P]) { if xs.len > 1 { swap(mut xs[0], mut xs[1]) } }
+fn good3(mut xs: [P]) { xs.reverse() }
+fn main() {}

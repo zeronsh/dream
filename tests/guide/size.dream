@@ -1,0 +1,33 @@
+@small
+
+struct Editor {
+    text: String
+    undone: Vec<String>
+}
+
+fn type_in(mut editor: Editor, word: str)
+    needs Alloc
+{
+    remember(mut editor)
+    editor.text.push_str(word)
+}
+
+@only_with(undo)
+fn remember(mut editor: Editor)
+    needs Alloc
+{
+    editor.undone.push(editor.text.clone())
+}
+
+fn undo(mut editor: Editor) {
+    if editor.undone.pop() is Some(text) { editor.text = move text }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var editor = Editor { text: "", undone: [] }
+    type_in(mut editor, "one")
+    type_in(mut editor, " two")
+    Out.println("{editor.text}, {editor.undone.len} kept")
+}

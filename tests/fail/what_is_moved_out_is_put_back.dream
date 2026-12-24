@@ -1,0 +1,78 @@
+@trusted
+
+use std.memory.{inside, owned, ready}
+use std.intrinsics.{addr_of, align_of, size_of, slice_ptr}
+
+struct Cell {
+    p: ptr<String>
+
+    invariant owned(p, 1) && inside(p, 1) && ready(p, 1)
+}
+
+struct Buf<T> {
+    p: ptr<T>
+    len: usize
+
+    invariant len <= 1000
+    invariant owned(p, len) && inside(p, len) && ready(p, len)
+}
+
+@noinline
+fn held(p: ptr<String>) -> String
+    requires ready(p, 1)
+{
+    p.load()
+}
+
+@noinline
+fn shown(p: ptr<String>)
+    requires ready(p, 1)
+{}
+
+fn by_a_call(mut c: Cell) -> String { held(c.p) }
+
+fn twice(p: ptr<String>)
+    requires ready(p, 1)
+{
+    let a = held(p)
+    let b = held(p)
+}
+
+fn in_a_loop(p: ptr<String>)
+    requires ready(p, 1)
+{
+    for i in 0..2 { let a = held(p) }
+}
+
+fn loaded_in_a_loop(p: ptr<String>)
+    requires ready(p, 1)
+{
+    for i in 0..2 { let a = p.load() }
+}
+
+fn and_promised(p: ptr<String>)
+    requires ready(p, 1)
+    ensures ready(p, 1)
+{
+    let a = held(p)
+}
+
+fn of_a_slice(mut cs: [Cell]) -> String { if cs.len > 0 { cs[0].p.load() } else { String.new() } }
+fn of_a_vec(mut cs: Vec<Cell>) -> String { if cs.len > 0 { cs[0].p.load() } else { String.new() } }
+
+fn of_each(mut cs: Vec<Cell>) {
+    for mut c in mut cs { let s = c.p.load() }
+}
+
+fn of_a_variant(mut k: Option<Cell>) -> String {
+    match mut k { Some(c) => c.p.load(), None => String.new() }
+}
+
+fn of_any_type<T>(mut b: Buf<T>) -> Option<T> { if b.len > 0 { Some(b.p.load()) } else { None } }
+
+fn from_a_slice(mut ss: [String]) -> String {
+    if ss.len > 0 { slice_ptr(ss).load() } else { String.new() }
+}
+
+fn of_a_place(mut s: String) -> String { addr_of(s).load() }
+fn main() {}

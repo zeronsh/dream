@@ -1,5 +1,6 @@
 
 use dream_ir::{Conv, Param, Sig, Type};
+use dream_obj::Os;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -111,6 +112,11 @@ pub fn room_for_args(conv: Conv, params: &[Param]) -> u32 {
     if conv == Conv::Chain { Conv::CHAIN_STACK } else { args(conv, params).stack }
 }
 
+pub fn lost_in_system(os: Os) -> RegSet {
+    let always = RegSet::of(&[Reg::RCX, Reg::R11]);
+    if os == Os::FreeBsd { always.union(RegSet::of(&[Reg::RDX, Reg::R8, Reg::R9, Reg::R10])) } else { always }
+}
+
 pub const fn clobbers(conv: Conv) -> RegSet {
     match conv {
         Conv::Win64 => CALLER_SAVED.minus(RegSet::of(&WIN64_ALSO_PUSHED)),
@@ -188,7 +194,7 @@ impl Assigner {
             return Place::Reg(r);
         }
         let size = p.ty.bytes().max(8);
-        self.stack = self.stack.next_multiple_of(size.max(1 << p.align_log2)) + size;
+        self.stack = self.stack.next_multiple_of(size.max(p.align_on_stack())) + size;
         Place::Stack(self.stack - size)
     }
     #[inline]

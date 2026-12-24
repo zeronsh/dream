@@ -97,6 +97,12 @@ pub fn start_beside(name: &str, value: &str, input: std::fs::File) {
     drop(started);
 }
 
+pub fn start_maker(args: &[&str]) {
+    let nothing = std::process::Stdio::null;
+    let started = std::env::current_exe().and_then(|program| on_its_own(Command::new(program).args(args).stdin(nothing()).stdout(nothing()).stderr(nothing())).spawn());
+    drop(started);
+}
+
 pub fn start_over(with: &str) -> String {
     start_over_as(with, "1")
 }

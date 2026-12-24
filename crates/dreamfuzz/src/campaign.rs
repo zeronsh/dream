@@ -64,7 +64,7 @@ pub fn work(kind: Kind, from: u64, stride: u64, until: u64, seconds: u64) {
             Verdict::Discarded => counts.discarded += 1,
             Verdict::Rejected(f) => {
                 counts.rejected += 1;
-                say(&format!("rejected\t{seed}\t{}\t{}", f.signature, if kind == Kind::Valid { one_line(&f.detail) } else { String::new() }));
+                say(&format!("rejected\t{seed}\t{}\t{}", f.signature, if kind != Kind::Damaged { one_line(&f.detail) } else { String::new() }));
             }
             Verdict::Failed(f) => {
                 counts.failed += 1;
@@ -102,7 +102,7 @@ const SHOWN_OF_A_KIND: u64 = 20;
 
 pub fn text_of(bench: &Bench, kind: Kind, seed: u64) -> String {
     match kind {
-        Kind::Valid => model::print::program(&grow::program(seed)),
+        Kind::Valid | Kind::Probed => model::print::program(&grow::program(seed)),
         Kind::Damaged => damage::text(seed, &bench.corpus),
     }
 }
@@ -133,7 +133,7 @@ fn follow(plan: &Plan, k: u64, tally: &Mutex<Tally>) {
         let mut t = tally.lock().expect("no thread panics");
         match parts[..] {
             ["counts", ..] => t.counts.add(&line.split('\t').skip(1).map(|w| w.parse().unwrap_or(0)).collect::<Vec<_>>()),
-            ["rejected", seed, signature, detail] => note(&mut t.rejected, seed.parse().unwrap_or(0), signature, detail, plan.kind == Kind::Valid),
+            ["rejected", seed, signature, detail] => note(&mut t.rejected, seed.parse().unwrap_or(0), signature, detail, plan.kind != Kind::Damaged),
             ["failed", seed, signature, detail] => note(&mut t.failed, seed.parse().unwrap_or(0), signature, detail, true),
             _ => println!("a worker says: {line}"),
         }
@@ -170,10 +170,10 @@ pub fn run(plan: &Plan) -> bool {
             println!("{:7} seed {:<9} {signature}", g.times, g.seed);
         }
     };
-    show("rejected", &t.rejected, if plan.kind == Kind::Valid { 60 } else { 12 });
+    show("rejected", &t.rejected, if plan.kind != Kind::Damaged { 60 } else { 12 });
     show("failed", &t.failed, 80);
     keep(plan, &t.failed);
-    if plan.kind == Kind::Valid {
+    if plan.kind != Kind::Damaged {
         keep(plan, &t.rejected);
     }
     t.failed.is_empty() && (plan.kind == Kind::Damaged || t.rejected.is_empty())
@@ -222,6 +222,7 @@ pub fn reduced(kind: Kind, seed: u64, seconds: u64) -> String {
     let until = Instant::now() + Duration::from_secs(seconds);
     match kind {
         Kind::Valid => reduce::tree(&bench, seed, until),
+        Kind::Probed => text_of(&bench, kind, seed),
         Kind::Damaged => reduce::text(&bench, &damage::text(seed, &bench.corpus), seed, until),
     }
 }

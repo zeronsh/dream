@@ -110,7 +110,7 @@ fn enter_thread(arg: usize) -> usize {
     sys.end_thread()
 }
 
-@internal
+@raw
 @inline
 pub fn runs_beside_others() -> bool {
     thread_ptr().add(BESIDE_WORD).load() != 0 || thread_ptr().add(POOL_WORD).load() == 1
@@ -313,8 +313,11 @@ fn give_room(room: Room)
     let guard = sys.guard_bytes()
     let stack = base + guard
     let scratch = scratch_beside(block_at)
-    if !on_windows() { sys.forget_pages(stack, block_at - WARM_BYTES - stack) }
-    sys.forget_pages(scratch + WARM_BYTES, base + total - guard - scratch - WARM_BYTES)
+    let kept = max(sys.end_of_hardly_used(stack, block_at), scratch + WARM_BYTES)
+    if !on_windows() && kept == scratch + WARM_BYTES {
+        sys.forget_pages(stack, block_at - WARM_BYTES - stack)
+    }
+    sys.forget_pages(kept, base + total - guard -| kept)
     if on_windows() {
         sys.forbid(block.add(MIDDLE_WORD).load() - guard, guard)
     }
@@ -839,14 +842,14 @@ fn run_post(at: usize) -> usize {
     0
 }
 
-@internal
+@raw
 pub fn most_workers() -> usize {
     let word = thread_ptr().add(POOL_WORD).load()
     if word == 0 { return min(cpu_count(), MOST_WORKERS) }
     if word == 1 { 1 } else { pool_at(word).peek().workers }
 }
 
-@internal
+@raw
 @parallel
 pub fn par_workers(limit: usize, body: fn(usize)) {
     if limit <= 1 || thread_ptr().add(POOL_WORD).load() == 1 {
@@ -886,11 +889,7 @@ impl<T> [T] {
     pub fn par_change(mut self, f: fn(mut T)) {
         let p = slice_ptr(self)
         par_ranges(self.len, 1, |start, end| {
-            for i in start..end {
-                var x = p.add(i).load()
-                f(mut x)
-                p.add(i).store(move x)
-            }
+            for i in start..end { f(mut p.add(i).place()) }
         })
     }
     @parallel

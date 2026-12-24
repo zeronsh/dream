@@ -237,7 +237,7 @@ fn interface(whole: &Whole, name: &str) -> Result<Interface, String> {
         let Some(home) = p.defs.iter_enumerated().find(|(d, def)| def.kind == DefKind::Module && p.path(*d) == global).map(|(d, _)| d) else { return Err(format!("the public module `{module}` of `{name}` does not exist")) };
         let is_item = |d: &DefId| !matches!(p.defs[*d].kind, DefKind::Module | DefKind::Import | DefKind::Impl | DefKind::Test) && ix.item(*d).is_some();
         public.extend(p.defs.iter_enumerated().filter(|(d, def)| def.parent == home && def.is_pub && is_item(d)).map(|(d, def)| (format!("{module}.{}", def.name), d)));
-        for ast in ix.asts.iter().filter(|a| sources.file(a.file.0).module == global) {
+        for ast in ix.asts.iter().filter(|a| sources.file(a.file()).module == global) {
             for item in ast.root.iter().map(|i| &ast.items[*i]).filter(|i| i.is_pub) {
                 let ItemKind::Use(tree) = &item.kind else { continue };
                 let mut found = vec![];

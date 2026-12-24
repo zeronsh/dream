@@ -1,10 +1,10 @@
 use std.fmt
-use std.http2
 use std.mem
 use std.rt
 use std.sync
 use std.sys
 use std.sys.linux
+use std.task
 use std.wasm.map
 use std.windows
 
@@ -18,8 +18,8 @@ fn main()
     let _ = fmt.encode_utf8('a', mem.dangling<u8>())
     let _ = rt.env_block()
     let _ = fmt.fmt_begin()
-    http2.end_line(8)
-    let _ = http2.heap_of(8)
+    task.cancel_run(8)
+    let _ = task.task_here()
     sync.futex_wake(mem.dangling<u32>(), 1)
     Out.println("{xs[1]}")
 }

@@ -1,3 +1,16 @@
+address actor.journal.Batch.at by packages/actor/src/actor/journal.dream
+address actor.journal.Batch.len by packages/actor/src/actor/journal.dream
+address actor.journal.Desk.leaving by packages/actor/src/actor/journal.dream
+address actor.logbook.Buffer.at by packages/actor/src/actor/logbook.dream
+address actor.logbook.Buffer.len by packages/actor/src/actor/logbook.dream
+address actor.logbook.Callers.at by packages/actor/src/actor/logbook.dream
+address actor.logbook.Logbook.segments by packages/actor/src/actor/logbook.dream
+address actor.roster.Alarms.at by packages/actor/src/actor/roster.dream
+address actor.roster.Chunk.pos by packages/actor/src/actor/roster.dream
+address actor.roster.Pile.at by packages/actor/src/actor/roster.dream
+address actor.roster.Roster.slots by packages/actor/src/actor/roster.dream
+address actor.roster.Span.free by packages/actor/src/actor/roster.dream
+address http.Block.at by packages/http/src/http.dream
 address std.alloc.Arena.hole by std/alloc.dream
 address std.alloc.Arena.pos by std/alloc.dream
 address std.alloc.Cache.at by std/alloc.dream
@@ -9,11 +22,15 @@ address std.alloc.Hole.from by std/alloc.dream
 address std.alloc.Large.at by std/alloc.dream
 address std.alloc.Linked.chunk by std/alloc.dream
 address std.alloc.Linked.link by std/alloc.dream
+address std.alloc.Rest.at by std/alloc.dream
 address std.alloc.Slot.pos by std/alloc.dream
 address std.alloc.Spare.at by std/alloc.dream
+address std.androidscreen.Activity.inside by std/androidscreen.dream
+address std.androidscreen.Activity.object by std/androidscreen.dream
 address std.appkit.Pane.desk by std/appkit.dream
+address std.bare.Layout.traps by std/bare.dream
+address std.bare.State.layout by std/bare.dream
 address std.btree.Node.at by std/btree.dream
-address std.c.CStr.place by tests/foreign/zlib.dream
 address std.c.Function.place by tests/foreign/conventions.dream
 address std.c.Library.place by tests/foreign/loaded_at_run_time.dream
 address std.code.Code.place by tests/foreign/code_made_at_run_time.dream
@@ -24,7 +41,8 @@ address std.cores.Alarm.heap by std/cores.dream
 address std.cores.Asked.order by std/cores.dream
 address std.cores.Floor.blocks by std/cores.dream
 address std.cores.Floor.watches by std/cores.dream
-address std.cores.Slot.at by std/cores.dream
+address std.cores.Mover.fiber by std/cores.dream
+address std.cores.Offer.slot by std/cores.dream
 address std.crew.Errand.request by std/crew.dream
 address std.dice.State.next by std/dice.dream
 address std.direct.Buffer.chunk by tests/fail/on_x86_64-windows/gpus_made_by_hand.dream
@@ -45,18 +63,13 @@ address std.fuzz.Worker.cover by std/fuzz.dream
 address std.fuzz.Worker.goal by std/fuzz.dream
 address std.fuzz.Worker.scratch by std/fuzz.dream
 address std.fuzz.Worker.shared by std/fuzz.dream
-address std.http.Block.at by std/http.dream
 address std.io.OsOut.buffer by std/io.dream
 address std.io.OsOut.used by std/io.dream
-address std.journal.Batch.at by std/journal.dream
-address std.journal.Batch.len by std/journal.dream
-address std.journal.Desk.leaving by std/journal.dream
+address std.jni.Own.at by std/jni.dream
+address std.jsonindex.Cell.body by std/jsonindex.dream
 address std.linuxscreen.Hub.address by std/linuxscreen.dream
 address std.lock.Innermost.at by std/lock.dream
-address std.logbook.Buffer.at by std/logbook.dream
-address std.logbook.Buffer.len by std/logbook.dream
-address std.logbook.Logbook.segments by std/logbook.dream
-address std.mail.Waiter.line by std/mail.dream
+address std.net.Socket.session by packages/tls/src/tls.dream
 address std.objc.First.begins by std/objc.dream
 address std.orders.Engine.bottom by std/orders.dream
 address std.orders.Engine.exchange by std/orders.dream
@@ -68,6 +81,7 @@ address std.orders.Said.len by std/orders.dream
 address std.orders.Shown.copy by std/orders.dream
 address std.orders.Shown.from by std/orders.dream
 address std.os.OsIn.buffer by std/os.dream
+address std.paging.Mapped.at by std/paging.dream
 address std.pixels.Pixels.plain by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 address std.ring.Request.at by std/ring.dream
 address std.ring.Ring.completion_mask by std/ring.dream
@@ -77,12 +91,6 @@ address std.ring.Ring.entry_mask by std/ring.dream
 address std.ring.Ring.head by std/ring.dream
 address std.ring.Ring.queues by std/ring.dream
 address std.ring.Ring.tail by std/ring.dream
-address std.roster.Alarms.at by std/roster.dream
-address std.roster.Den.chunk by std/roster.dream
-address std.roster.Den.pos by std/roster.dream
-address std.roster.Pile.at by std/roster.dream
-address std.roster.Roster.slots by std/roster.dream
-address std.roster.Span.free by std/roster.dream
 address std.sys.Launch.files by std/process.dream
 address std.sys.Launch.programs by std/process.dream
 address std.tape.Tape.words by std/tape.dream
@@ -93,15 +101,14 @@ address std.task.Fiber.outcome by std/task.dream
 address std.task.Fiber.queue by std/task.dream
 address std.task.Fiber.scratch_start by std/task.dream
 address std.task.Loop.blocks by std/task.dream
-address std.task.Loop.free_stacks by std/task.dream
 address std.task.Loop.outer by std/task.dream
 address std.task.Loop.watches by std/task.dream
 address std.task.TaskIo.at by std/task.dream
 address std.thread.Post.body by std/thread.dream
+address std.thread.Room.at by std/thread.dream
 address std.thread.Share.body by std/thread.dream
 address std.thread.Share.shares by std/thread.dream
 address std.thread.Start.group by std/thread.dream
-address std.thread.Room.at by std/thread.dream
 address std.vec.Vec.len by std/vec.dream
 address std.vulkan.Buffer.chunk by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 address std.vulkan.Chunk.at by std/vulkan.dream
@@ -109,28 +116,31 @@ address std.vulkan.Core.slots by std/vulkan.dream
 address std.vulkan.Shared.at by std/vulkan.dream
 address std.vulkan.Slot.chunks by std/vulkan.dream
 address std.vulkan.Slot.used by std/vulkan.dream
-address std.walk.Bytes.at by std/walk.dream
-address std.walk.Entry.facts by std/walk.dream
-address std.walk.Entry.held by std/walk.dream
-address std.walk.Kept.arena by std/walk.dream
-address std.walk.Level.above by std/walk.dream
-address std.walk.Node.parent by std/walk.dream
-address std.walk.Queue.buffer by std/walk.dream
-address std.walk.Rest.node by std/walk.dream
-address std.walk.Root.top by std/walk.dream
-address std.walk.Shared.explicit by std/walk.dream
-address std.walk.Shared.global by std/walk.dream
-address std.walk.Shared.queues by std/walk.dream
-address std.walk.Shared.roots by std/walk.dream
-address std.walk.Worker.block by std/walk.dream
-address std.walk.Worker.here by std/walk.dream
-address std.walk.Worker.shared by std/walk.dream
 address std.windows.Place.attributes by std/windows.dream
 address std.windows.Start.programs by std/windows.dream
 address std.winscreen.Dragging.clip by std/winscreen.dream
 address std.winscreen.Opening.wish by std/winscreen.dream
 address std.winscreen.PopUp.choices by std/winscreen.dream
 address std.wire.SharedBytes.at by std/wire.dream
+address walk.Bytes.at by packages/walk/src/walk.dream
+address walk.Entry.facts by packages/walk/src/walk.dream
+address walk.Entry.held by packages/walk/src/walk.dream
+address walk.Kept.arena by packages/walk/src/walk.dream
+address walk.Level.above by packages/walk/src/walk.dream
+address walk.Node.parent by packages/walk/src/walk.dream
+address walk.Queue.buffer by packages/walk/src/walk.dream
+address walk.Rest.node by packages/walk/src/walk.dream
+address walk.Root.top by packages/walk/src/walk.dream
+address walk.Shared.explicit by packages/walk/src/walk.dream
+address walk.Shared.global by packages/walk/src/walk.dream
+address walk.Shared.queues by packages/walk/src/walk.dream
+address walk.Shared.roots by packages/walk/src/walk.dream
+address walk.Worker.block by packages/walk/src/walk.dream
+address walk.Worker.here by packages/walk/src/walk.dream
+address walk.Worker.shared by packages/walk/src/walk.dream
+callback std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers_of_a_block.dream
+callback std.bare.answer by std/bare.dream
+callback std.bare.keep_time by examples/kernel/main.dream, tests/fail/on_x86_64-none/clocks.dream
 callback std.c.Callback<T>.lend by tests/foreign/expat.dream
 callback std.cores.both by tests/std/cores.dream
 callback std.cores.each by tests/std/cores_linear.dream
@@ -149,7 +159,11 @@ callback std.task.Tasks<E>.spawn by std/task.dream
 callback std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
 callback std.thread.outside by tests/std/threads_and_locks.dream
 callback std.thread.par_ranges by std/thread.dream
-callback std.thread.par_workers by std/walk.dream
+callback std.thread.par_workers by packages/walk/src/walk.dream
+checked http.Block.after by packages/http/src/http.dream
+checked http.Block.part by packages/http/src/http.dream
+checked http.Block.put_at by packages/http/src/http.dream
+checked http.Reply.status by tests/packages/serving.dream
 checked std.bytes.copy_back by tests/promises/broken_requirements.dream
 checked std.bytes.copy_over by tests/promises/broken_requirements.dream
 checked std.fmt.Fmt.byte by tests/promises/broken_requirements.dream
@@ -160,10 +174,6 @@ checked std.gpu.ComputePass.dispatch by tests/web/gpu.dream
 checked std.gpu.DrawPass.draw by tests/fail/gpu_objects_end_once_and_are_not_used_after.dream
 checked std.gpu.DrawPass.draw_indexed by tests/web/gpu.dream
 checked std.gpu.Texture.of_pixels by tests/web/gpu.dream
-checked std.http.Block.after by std/http.dream
-checked std.http.Block.part by std/http.dream
-checked std.http.Block.put_at by std/http.dream
-checked std.http.Reply.status by tests/std/http.dream
 checked std.iter.Iter.chunks by tests/promises/broken_requirements.dream
 checked std.iter.Iter.step_by by tests/promises/broken_requirements.dream
 checked std.limbs.Divisor.of by tests/promises/broken_requirements.dream
@@ -263,32 +273,36 @@ empties std.collections.Deque<T>.clear by tests/run/promises/what_clear_forgets.
 empties std.map.Map<K, V>.clear by tests/run/promises/what_clear_forgets.dream
 empties std.map.Set<K>.clear by tests/run/promises/what_clear_forgets.dream
 empties std.vec.Vec<T>.clear by tests/run/promises/what_clear_forgets.dream
-hidden_type std.actor.Actors.A by tests/fail/an_actor_outside_its_host.dream
-hidden_type std.actor.One.A by tests/fail/an_actor_outside_its_host.dream
+hidden_type actor.Actors.A by tests/fail/packages/an_actor_outside_its_host.dream
+hidden_type actor.One.A by tests/fail/packages/an_actor_outside_its_host.dream
+hidden_type device.Row.N by examples/kernel/virtio.dream
 hidden_type std.fakenet.Kept.T by std/fakenet.dream
 hidden_type std.map.Beside.K by std/map.dream
 hidden_type std.task.Task.E by tests/run/promises/linear_values_come_out_once.dream
 hidden_type std.task.Task.T by tests/run/promises/linear_values_come_out_once.dream
+keeps std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers_of_a_block.dream
+keeps std.bare.answer by std/bare.dream
+keeps std.bare.begin by std/bare.dream
 keeps std.cores.spawn by tests/std/cores_linear.dream
 keeps std.fuzz.run by std/fuzz.dream
 keeps std.task.Io.spawn by tests/run/promises/linear_values_come_out_once.dream, tests/run/closures_inside_closures.dream
 keeps std.task.Tasks<E>.spawn by std/task.dream
 keeps std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
-moves std.actor.take_pending by std/actor.dream
-moves std.mail.Mailbox<M>.receive by std/mail.dream
-moves std.mail.Mailbox<M>.take_first by std/mail.dream
+moves actor.mail.Mailbox<M>.receive by packages/actor/src/actor/mail.dream
+moves actor.mail.Mailbox<M>.take_first by packages/actor/src/actor/mail.dream
+moves actor.take_pending by packages/actor/src/actor.dream
 moves std.task.Channel<T>.receive by tests/run/buffers_through_channels.dream
 moves std.task.Channel<T>.receive_now by std/task.dream
 moves std.task.Channel<T>.take_one by std/task.dream
+never_loses actor.mail.Mailbox<M>.abandon M by packages/actor/src/actor/mail.dream
+never_loses actor.mail.Mailbox<M>.receive M by packages/actor/src/actor/mail.dream
+never_loses actor.mail.Mailbox<M>.send M by packages/actor/src/actor/mail.dream
+never_loses actor.mail.Mailbox<M>.serve M by packages/actor/src/actor/mail.dream
+never_loses actor.mail.Mailbox<M>.take_first M by packages/actor/src/actor/mail.dream
 never_loses std.cores.each T by tests/std/cores_linear.dream
 never_loses std.cores.spawn T E by tests/std/cores_linear.dream
 never_loses std.cores.wait T E by tests/std/cores_linear.dream
 never_loses std.cores.within T by tests/std/cores_linear.dream
-never_loses std.mail.Mailbox<M>.abandon M by std/mail.dream
-never_loses std.mail.Mailbox<M>.receive M by std/mail.dream
-never_loses std.mail.Mailbox<M>.send M by std/mail.dream
-never_loses std.mail.Mailbox<M>.serve M by std/mail.dream
-never_loses std.mail.Mailbox<M>.take_first M by std/mail.dream
 never_loses std.mem.replace T by tests/run/promises/linear_values_come_out_once.dream
 never_loses std.mem.swap T by tests/run/promises/linear_values_come_out_once.dream
 never_loses std.task.Io.each T by tests/run/promises/linear_values_come_out_once.dream
@@ -297,17 +311,18 @@ never_loses std.task.Io.wait T E by tests/run/promises/linear_values_come_out_on
 never_loses std.task.Io.within T by tests/run/promises/linear_values_come_out_once.dream
 open std.alloc.Fixed.used by std/alloc.dream
 open std.fonts.Font.number by std/fonts.dream
-overlapping std.actor.host_actors by std/actor.dream
-overlapping std.actor.ring_all by std/actor.dream
+overlapping actor.host_actors by packages/actor/src/actor.dream
+overlapping actor.ring_all by packages/actor/src/actor.dream
+overlapping http.converse by packages/http/src/http.dream
+overlapping http.converse_on_streams by packages/http/src/http.dream
+overlapping http.exchange by packages/http/src/http.dream
+overlapping http.serve by tests/packages/serving.dream
+overlapping std.bare.keep_time by examples/kernel/main.dream, tests/fail/on_x86_64-none/clocks.dream
 overlapping std.cores.both by tests/std/cores.dream
 overlapping std.cores.each by tests/std/cores_linear.dream
 overlapping std.cores.race by tests/std/cores.dream
 overlapping std.cores.race_each by tests/std/cores.dream
 overlapping std.cores.spawn by tests/std/cores_linear.dream
-overlapping std.http.converse by std/http.dream
-overlapping std.http.converse_on_streams by std/http.dream
-overlapping std.http.exchange by std/http.dream
-overlapping std.http.serve by tests/std/http.dream
 overlapping std.orders.every_order by tests/orders/right.dream
 overlapping std.task.Io.both by std/task.dream
 overlapping std.task.Io.each by tests/run/promises/linear_values_come_out_once.dream
@@ -316,6 +331,7 @@ overlapping std.task.Io.race by std/task.dream
 overlapping std.task.Io.race_each by std/task.dream
 overlapping std.task.Io.spawn by std/task.dream
 overlapping std.task.Tasks<E>.spawn by std/task.dream
+parallel std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers.dream
 parallel std.thread.Threads<E>.start by tests/std/threads_and_locks.dream
 parallel std.thread.[T].par_change by std/thread.dream
 parallel std.thread.[T].par_each by std/thread.dream
@@ -323,35 +339,69 @@ parallel std.thread.[T].par_map by std/thread.dream
 parallel std.thread.[T].par_reduce by tests/run/parallel_reduce.dream
 parallel std.thread.outside by tests/std/threads_and_locks.dream
 parallel std.thread.par_ranges by std/thread.dream
-parallel std.thread.par_workers by std/walk.dream
-parallel std.walk.Walk.run by std/walk.dream
-sealed std.actor.Actors by tests/std/actors.dream
-sealed std.actor.Door by std/actor.dream
-sealed std.actor.One by tests/std/actors.dream
-sealed std.actor.Shard by std/actor.dream
-sealed std.actor.Turn by std/actor.dream
+parallel std.thread.par_workers by packages/walk/src/walk.dream
+parallel walk.Walk.run by packages/walk/src/walk.dream
+sealed actor.Actors by tests/packages/actors.dream
+sealed actor.Door by packages/actor/src/actor.dream
+sealed actor.One by tests/packages/actors.dream
+sealed actor.Shard by packages/actor/src/actor.dream
+sealed actor.Turn by packages/actor/src/actor.dream
+sealed actor.journal.Journal by tests/packages/journal.dream
+sealed actor.logbook.Buffer by packages/actor/src/actor/logbook.dream
+sealed actor.logbook.Callers by packages/actor/src/actor/logbook.dream
+sealed actor.logbook.Head by packages/actor/src/actor/logbook.dream
+sealed actor.logbook.Logbook by packages/actor/src/actor/logbook.dream
+sealed actor.logbook.Spot by packages/actor/src/actor/logbook.dream
+sealed actor.mail.Answer by packages/actor/src/actor/mail.dream
+sealed actor.mail.Bell by packages/actor/src/actor/mail.dream
+sealed actor.mail.Mailbox by packages/actor/src/actor/mail.dream
+sealed actor.roster.Alarms by packages/actor/src/actor/roster.dream
+sealed actor.roster.Den by packages/actor/src/actor/roster.dream
+sealed actor.roster.Entry by packages/actor/src/actor/roster.dream
+sealed actor.roster.InDen by packages/actor/src/actor/roster.dream
+sealed actor.roster.Pile by packages/actor/src/actor/roster.dream
+sealed actor.roster.Rooms by packages/actor/src/actor/roster.dream
+sealed actor.roster.Roster by packages/actor/src/actor/roster.dream
+sealed device.Both by examples/kernel/virtio.dream
+sealed device.Reads by examples/kernel/virtio.dream
+sealed device.Row by examples/kernel/virtio.dream
+sealed device.Window by examples/kernel/virtio.dream
+sealed device.Writes by examples/kernel/virtio.dream
+sealed http.Block by packages/http/src/http.dream
+sealed http.Connection by tests/packages/serving.dream
+sealed http.Reply by tests/packages/serving.dream
+sealed regex.Dfa by packages/regex/src/regex.dream
+sealed regex.Regex by tests/run/packages/regex_like_python.dream
+sealed regex.Skip by packages/regex/src/regex.dream
+sealed regex.pattern.Cache by packages/regex/src/regex/pattern.dream
+sealed regex.pattern.Matcher by packages/regex/src/regex/pattern.dream
+sealed regex.patternliterals.Finder by packages/regex/src/regex/patternliterals.dream
 sealed std.alloc.Alloc by std/alloc.dream
 sealed std.alloc.Arena by std/alloc.dream
 sealed std.alloc.Heap by std/alloc.dream
+sealed std.alloc.InHeap by std/alloc.dream
 sealed std.alloc.SharedArena by std/alloc.dream
+sealed std.bare.Bell by examples/kernel/main.dream
+sealed std.bare.Held by tests/bare/handlers.dream, tests/fail/on_x86_64-none/values.dream
+sealed std.bare.Lines by examples/kernel/pc.dream
 sealed std.btree.BTree by std/btree.dream, tests/run/collection_models.dream
 sealed std.c.CStr by tests/foreign/zlib.dream
 sealed std.c.Callback by tests/foreign/expat.dream
 sealed std.c.Function by tests/foreign/conventions.dream
 sealed std.c.Library by tests/foreign/loaded_at_run_time.dream
+sealed std.c.WStr by tests/foreign/changed_by_c.dream
 sealed std.cells.Block by std/cells.dream
 sealed std.cells.Cell by std/cells.dream
-sealed std.changes.Watching by std/changes.dream
 sealed std.code.Code by tests/foreign/code_made_at_run_time.dream
 sealed std.code.Entry by tests/foreign/code_made_at_run_time.dream
 sealed std.collections.Deque by tests/run/collection_models.dream
+sealed std.context.Context by std/context.dream
+sealed std.context.Room by std/context.dream
 sealed std.cores.Cores by tests/std/cores.dream
 sealed std.cores.FakeCores by tests/std/cores_sim.dream
 sealed std.cores.Ready by tests/std/cores.dream
 sealed std.cores.ReadyHeap by tests/std/cores.dream
 sealed std.cores.ReadyList by tests/std/cores.dream
-sealed std.context.Context by std/context.dream
-sealed std.context.Room by std/context.dream
 sealed std.crew.Errand by std/crew.dream
 sealed std.crew.Inbox by std/crew.dream
 sealed std.crew.Slip by std/crew.dream
@@ -383,25 +433,20 @@ sealed std.gpu.DrawPipeline by tests/web/gpu.dream
 sealed std.gpu.Sampler by tests/web/gpu.dream
 sealed std.gpu.Texture by tests/web/gpu.dream
 sealed std.hash.Hasher by std/hash.dream
-sealed std.http.Block by std/http.dream
-sealed std.http.Connection by tests/std/http.dream
-sealed std.http.Reply by tests/std/http.dream
 sealed std.index.Index by std/index.dream
 sealed std.io.OsOut by tests/run/output_handlers_inside_each_other.dream
 sealed std.io.SharedOut by tests/run/out_shared_by_threads.dream
-sealed std.journal.Journal by tests/std/journal.dream
+sealed std.jni.Own by std/jni.dream
+sealed std.jsonindex.Cell by std/jsonindex.dream
+sealed std.jsonindex.Fields by std/jsonindex.dream
+sealed std.jsonindex.Items by std/jsonindex.dream
+sealed std.jsonindex.Shelf by std/jsonindex.dream
+sealed std.line.Line by std/line.dream
+sealed std.line.Waiter by std/line.dream
 sealed std.linuxscreen.Held by std/linuxscreen.dream
 sealed std.linuxscreen.Hub by std/linuxscreen.dream
 sealed std.lock.Lock by std/lock.dream
 sealed std.lock.Once by std/lock.dream
-sealed std.logbook.Buffer by std/logbook.dream
-sealed std.logbook.Head by std/logbook.dream
-sealed std.logbook.Logbook by std/logbook.dream
-sealed std.logbook.Spot by std/logbook.dream
-sealed std.mail.Answer by std/mail.dream
-sealed std.mail.Line by std/mail.dream
-sealed std.mail.Bell by std/mail.dream
-sealed std.mail.Mailbox by std/mail.dream
 sealed std.map.Beside by std/map.dream
 sealed std.map.Index by std/map.dream
 sealed std.map.Map by std/map.dream
@@ -429,11 +474,9 @@ sealed std.os.Mapped by std/os.dream
 sealed std.os.OsIn by std/os.dream
 sealed std.os.Pages by std/os.dream, tests/std/files.dream
 sealed std.os.Reader by tests/run/buffers_a_handler_may_read.dream
-sealed std.os.Reason by tests/std/tls.dream
+sealed std.os.Reason by tests/packages/tls_sessions.dream
 sealed std.os.Writer by std/os.dream
-sealed std.pattern.Cache by std/pattern.dream
-sealed std.pattern.Matcher by std/pattern.dream
-sealed std.patternliterals.Finder by std/patternliterals.dream
+sealed std.paging.Mapped by tests/bare/places.dream, tests/fail/on_x86_64-none/mappings.dream
 sealed std.peer.Peer by tests/web/services.dream
 sealed std.pixels.Pixels by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed std.port.Operation by std/port.dream
@@ -441,22 +484,11 @@ sealed std.process.Child by std/process.dream
 sealed std.process.Children by std/process.dream
 sealed std.refs.Cells by std/refs.dream
 sealed std.refs.Ref by tests/run/refs.dream, tests/fail/refs.dream
-sealed std.regex.Dfa by std/regex.dream
-sealed std.regex.Regex by tests/run/regex_like_python.dream
-sealed std.regex.Skip by std/regex.dream
 sealed std.ring.Request by std/ring.dream
 sealed std.ring.Ring by std/ring.dream
 sealed std.room.Blank by tests/fail/room_made_by_hand.dream
 sealed std.room.Room by tests/fail/room_made_by_hand.dream, tests/run/room.dream
 sealed std.room.Space by std/room.dream
-sealed std.roster.Alarms by std/roster.dream
-sealed std.roster.Den by std/roster.dream
-sealed std.roster.Entry by std/roster.dream
-sealed std.roster.InDen by std/roster.dream
-sealed std.roster.InHeap by std/roster.dream
-sealed std.roster.Pile by std/roster.dream
-sealed std.roster.Rooms by std/roster.dream
-sealed std.roster.Roster by std/roster.dream
 sealed std.screen.FakeScreen by std/screen.dream
 sealed std.screen.FakeScreenHandler by std/screen.dream
 sealed std.screen.SystemScreen by std/screen.dream
@@ -478,7 +510,6 @@ sealed std.sync.Atomics by tests/run/atomic_orders.dream, tests/fail/atomic_cell
 sealed std.sync.Confined by std/sync.dream
 sealed std.sync.OfTasks by std/task.dream
 sealed std.sys.Launch by std/process.dream
-sealed std.systemlog.OsSystemLog by std/systemlog.dream
 sealed std.tape.Tape by std/fuzz.dream, std/tape.dream
 sealed std.task.Apart by std/task.dream
 sealed std.task.Channel by tests/run/buffers_through_channels.dream
@@ -490,7 +521,6 @@ sealed std.task.Task by tests/run/promises/linear_values_come_out_once.dream
 sealed std.task.TaskIo by std/task.dream
 sealed std.task.Tasks by std/task.dream
 sealed std.task.Timer by std/task.dream
-sealed std.terminal.OsTerminal by std/terminal.dream
 sealed std.thread.Threads by std/thread.dream
 sealed std.vec.Vec by tests/run/promises/vec_and_iterators_as_proven.dream, tests/run/collection_models.dream
 sealed std.vulkan.Buffer by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
@@ -504,29 +534,10 @@ sealed std.vulkan.Pipeline by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed std.vulkan.Shaders by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed std.vulkan.Texture by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
 sealed std.vulkan.Work by tests/fail/on_x86_64-linux/gpus_made_by_hand.dream
-sealed std.walk.Entry by std/walk.dream
 sealed std.windows.Lookup by std/windows.dream
 sealed std.windows.Start by std/windows.dream
 sealed std.wire.SharedBytes by std/wire.dream
-address std.bare.Layout.traps by std/bare.dream
-address std.bare.State.layout by std/bare.dream
-address std.paging.Mapped.at by std/paging.dream
-callback std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers_of_a_block.dream
-callback std.bare.answer by std/bare.dream
-callback std.bare.begin by std/bare.dream
-callback std.bare.keep_time by examples/kernel/main.dream, tests/fail/on_x86_64-none/clocks.dream
-hidden_type std.device.Row.N by examples/kernel/virtio.dream
-keeps std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers_of_a_block.dream
-keeps std.bare.answer by std/bare.dream
-keeps std.bare.begin by std/bare.dream
-overlapping std.bare.keep_time by examples/kernel/main.dream, tests/fail/on_x86_64-none/clocks.dream
-parallel std.bare.Lines.on by tests/bare/handlers.dream, tests/fail/on_x86_64-none/handlers.dream
-sealed std.bare.Bell by examples/kernel/main.dream
-sealed std.bare.Held by tests/bare/handlers.dream, tests/fail/on_x86_64-none/values.dream
-sealed std.bare.Lines by examples/kernel/pc.dream
-sealed std.device.Both by examples/kernel/virtio.dream
-sealed std.device.Reads by examples/kernel/virtio.dream
-sealed std.device.Row by examples/kernel/virtio.dream
-sealed std.device.Window by examples/kernel/virtio.dream
-sealed std.device.Writes by examples/kernel/virtio.dream
-sealed std.paging.Mapped by tests/bare/places.dream, tests/fail/on_x86_64-none/mappings.dream
+sealed systemlog.OsSystemLog by packages/systemlog/src/systemlog.dream
+sealed terminal.OsTerminal by packages/terminal/src/terminal.dream
+sealed walk.Entry by packages/walk/src/walk.dream
+sealed watch.Watching by packages/watch/src/watch.dream

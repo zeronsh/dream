@@ -19,7 +19,7 @@ fn main() {
     for p in paths {
         sm.add(&p, format!("std.{}", p.file_stem().unwrap().to_str().unwrap()), std::fs::read_to_string(&p).unwrap());
     }
-    let asts: Vec<_> = (0..sm.files.len()).map(|i| dream_parse::parse_file(FileId(i as u32), sm.file(FileId(i as u32))).0).collect();
+    let asts: Vec<_> = (0..sm.files.len()).map(|i| dream_ast::Sheet::from(dream_parse::parse_file(FileId(i as u32), sm.file(FileId(i as u32))).0)).collect();
     let mut best = f64::MAX;
     let mut expansions = 0;
     let rounds = std::env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(40_000 / (count * 6 + 200) + 1);

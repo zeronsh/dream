@@ -1,6 +1,7 @@
 use std.intrinsics.{
-    align_of, int_to_ptr, is_copy, order_number, orders_by_number, orders_numbers, slice_ptr,
-    size_of, thread_ptr
+    align_of, for_size, int_to_ptr, is_copy, order_number, order_text, orders_by_number,
+    orders_by_text, orders_floats, orders_numbers, prefetch, slice_ptr, size_of, slice_from_raw,
+    thread_ptr, unlikely
 }
 use std.mem.dangling
 use std.memory.{aligned, inside, lent, mine, ready, room}
@@ -11,12 +12,17 @@ use std.traits.{Copy, Ord, Ordering}
 const RADIX_SMALLEST: usize = 100
 const RADIX_SMALLEST_STABLE: usize = 60
 const FEW_ALIKE: usize = 24
-const ENDED: usize = usize.MAX
+const SOON: usize = 12
+const PACKED_BITS: u32 = 48
+const ASIDE: usize = 16
+const LONG: u64 = 0xffff
+const PACKED_ADDRESS: u64 = 0xffff_ffff_ffff
 const PIECE: usize = 8192
 const FEW_RUNS: usize = 2
 const MOST_COUNTS: usize = 4096
 const SPARE: usize = 16
 const TINY: usize = 20
+const IN_CACHE: usize = 4000
 const EDGE: usize = 65536
 const MIDDLE_WORD: usize = 12
 const END_WORD: usize = 2
@@ -266,10 +272,10 @@ fn sort_part<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
     requires lent(p, n)
 {
     var done = 1usize
-    if n >= 13 {
+    if n >= 13 && !for_size() {
         sort_thirteen(p, less)
         done = 13
-    } else if n >= 9 {
+    } else if n >= 9 && !for_size() {
         sort_nine(p, less)
         done = 9
     }
@@ -280,7 +286,7 @@ fn sort_few_copied<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T
     requires lent(p, n)
     requires room(space, n)
 {
-    if n < 18 {
+    if n < 18 || for_size() {
         sort_part(p, n, less)
         return
     }
@@ -316,7 +322,7 @@ fn sort_few<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T, T) ->
     requires lent(p, n)
     requires room(space, n + SPARE)
 {
-    if n < 8 || size_of<T>() > 32 {
+    if n < 8 || size_of<T>() > 32 || for_size() {
         insert_tail(p, 1, n, less)
         return
     }
@@ -536,6 +542,11 @@ fn next_run<T, Q: Quick>(
     ensures result <= n
     ensures n > 0 implies result > 0
 {
+    if for_size() {
+        let piece = if n < few<T>() { n } else { few<T>() }
+        insert_tail(p, 1, piece, less)
+        return piece
+    }
     let found = run_length(p, n, less)
     let wanted = if quick_depth > 0 { max((n as f64).sqrt() as usize, 256) } else { few<T>() }
     if found >= wanted || found == n { return found }
@@ -633,13 +644,19 @@ fn width_of(bits: u64) -> u32
     64 - bits.leading_zeros()
 }
 
-fn starts_of_digits(counts: ptr<u32>, n: usize)
-    requires lent(counts, n)
+@inline
+fn nth<T>(start: usize, index: usize) -> ptr<T>
+    ensures inside(result, 1) && ready(result, 1)
 {
+    int_to_ptr<T>(start).add(index)
+}
+
+fn starts_of_digits(counts: usize, n: usize) {
     var sum = 0u32
     for i in 0..n {
-        let here = counts.add(i).load()
-        counts.add(i).store(sum)
+        let count = nth<u32>(counts, i)
+        let here = count.load()
+        count.store(sum)
         sum +%= here
     }
 }
@@ -648,17 +665,16 @@ fn scatter<T, F>(
     from: ptr<Held<T>>,
     n: usize,
     to: ptr<Held<T>>,
-    starts: ptr<u32>,
+    starts: usize,
     shift: u32,
     mask: u64,
     order: F
 )
     requires lent(from, n)
     requires room(to, n)
-    requires lent(starts, mask as usize + 1)
 {
     for i in 0..n {
-        let slot = starts.add(digit(order_number(from.add(i).peek().it, order), shift, mask))
+        let slot = nth<u32>(starts, digit(order_number(from.add(i).peek().it, order), shift, mask))
         let at = slot.load()
         slot.store(at +% 1)
         to.add(at as usize).copy_from(from.add(i), 1)
@@ -685,15 +701,15 @@ fn sort_piece<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     let low = if below > bits { below - bits } else { 0 }
     let mask = (1u64 << bits) - 1
     let size = 1usize << bits
-    let first = space.cast<u32>()
-    let second = first.add(size)
-    let room = int_to_ptr<Held<T>>(space.address() + 2 * size * size_of<u32>())
-    for i in 0..2 * size { first.add(i).store(0) }
+    let first = space.address()
+    let second = first +% size *% size_of<u32>()
+    let room = nth<Held<T>>(second +% size *% size_of<u32>(), 0)
+    for i in 0..2 * size { nth<u32>(first, i).store(0) }
     for i in 0..n {
         let x = order_number(p.add(i).peek().it, order)
-        let a = first.add(digit(x, low, mask))
+        let a = nth<u32>(first, digit(x, low, mask))
         a.store(a.load() +% 1)
-        let b = second.add(digit(x, high, mask))
+        let b = nth<u32>(second, digit(x, high, mask))
         b.store(b.load() +% 1)
     }
     starts_of_digits(first, size)
@@ -836,8 +852,8 @@ fn sort_digits_stable<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, orde
         counts[digit(order_number(p.add(i).peek().it, order), shift, 255) & 255] +%= 1
     }
     var starts = counts
-    starts_of_digits(slice_ptr(starts), 256)
-    scatter(p, n, space, slice_ptr(starts), shift, 255, order)
+    starts_of_digits(slice_ptr(starts).address(), 256)
+    scatter(p, n, space, slice_ptr(starts).address(), shift, 255, order)
     p.copy_from(space, n)
     if shift == 0 { return }
     var (start, end) = (0usize, 0usize)
@@ -1079,7 +1095,7 @@ fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n <= TINY && is_copy<T>() {
+    if n <= TINY && is_copy<T>() && !for_size() {
         insert_tail(p, 1, n, less)
         return
     }
@@ -1087,7 +1103,7 @@ fn sort_with<T, Q: Quick>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T
     var finished = false
     defer { space.end(p, finished) }
     let free = space.at.add(space.kept)
-    if n <= few<T>() {
+    if n <= few<T>() && !for_size() {
         sort_few(p, n, free, less)
     } else {
         merge_runs<T, Q>(p, n, free, depth_for(n), less)
@@ -1099,7 +1115,7 @@ fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T,
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n <= TINY && is_copy<T>() {
+    if n <= TINY && is_copy<T>() && !for_size() {
         insert_tail(p, 1, n, less)
         return
     }
@@ -1107,7 +1123,9 @@ fn sort_unstable_with<T>(p: ptr<Held<T>>, n: usize, may_leave: bool, less: fn(T,
     var finished = false
     defer { space.end(p, finished) }
     let free = space.at.add(space.kept)
-    if n <= few<T>() {
+    if for_size() {
+        heap_sort(p, n, less)
+    } else if n <= few<T>() {
         sort_few(p, n, free, less)
     } else if run_length(p, n, less) < n {
         unstable_quicksort(p, n, free, depth_for(n), less)
@@ -1132,7 +1150,7 @@ fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n < RADIX_SMALLEST || n >= u32.MAX as usize {
+    if n < RADIX_SMALLEST || n >= u32.MAX as usize || for_size() {
         sort_unstable_with(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
     } else if is_far_from_order(p, n, order) {
         let space =
@@ -1148,7 +1166,7 @@ fn sort_by_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n < RADIX_SMALLEST_STABLE || n >= u32.MAX as usize {
+    if n < RADIX_SMALLEST_STABLE || n >= u32.MAX as usize || for_size() {
         sort_with<T, Stable>(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
     } else if is_far_from_order(p, n, order) {
         let space = borrow_space(p, n, n + MOST_COUNTS * size_of<u32>() / size_of<T>(), false)
@@ -1172,110 +1190,333 @@ fn is_far_from_order<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
     false
 }
 
-struct Headed<T> {
-    head: u64
-    from: usize
-    held: Held<T>
-}
-
-impl<T> Copy for Headed<T> {}
-
+@inline
 fn head_at(text: [u8], from: usize) -> u64 {
-    if from < text.len && text.len - from >= 8 { return text.read_be<u64>(from) }
     if from >= text.len { return 0 }
-    var head = 0u64
-    for i in from..text.len { head = head << 8 | text[i] as u64 }
-    head << (8 - (text.len - from) as u32) * 8
+    let left = text.len - from
+    if left >= 8 { return text.read_be<u64>(from) }
+    let gap = (8 - left) as u32 * 8
+    if left >= 4 {
+        return (text.read_be<u32>(from) as u64) << 32 |
+            (text.read_be<u32>(text.len - 4) as u64) << gap
+    }
+    let last = text.len - 1
+    (text[from] as u64) << 56 |
+        (text[from + left / 2] as u64) << (56 - left / 2 * 8) as u32 |
+        (text[last] as u64) << gap
 }
 
-fn take_next_heads<T: Ord>(all: ptr<Held<Headed<T>>>, n: usize) -> usize
-    requires lent(all, n)
+trait Beside { fn number(self) -> u64 }
+
+impl Beside for () {
+    @inline
+    fn number(self) -> u64 { 0 }
+}
+
+impl Beside for u64 {
+    @inline
+    fn number(self) -> u64 { self }
+}
+
+impl Beside for Option<ptr<u8>> {
+    @inline
+    fn number(self) -> u64 {
+        match self {
+            Some(word) => word.address() as u64
+            None => 0
+        }
+    }
+}
+
+@ordered
+struct Packed<R> {
+    head: u64
+    at: u64
+    rest: R
+}
+
+impl<R: Beside> Packed<R> {
+    @inline
+    fn address(self) -> usize { (self.at & PACKED_ADDRESS) as usize }
+    @inline
+    fn bytes(self) -> [u8] {
+        let (address, len) = unpacked(self.at)
+        slice_from_raw(int_to_ptr<u8>(address), len)
+    }
+    @inline
+    fn is_before(self, other: Packed<R>) -> bool {
+        match self.bytes().cmp(other.bytes()) {
+            Less => true
+            Equal => self.rest.number() < other.rest.number()
+            Greater => false
+        }
+    }
+}
+
+@inline
+fn packed(bytes: [u8], aside: usize) -> Option<u64> {
+    let (address, len) = (slice_ptr(bytes).address() as u64, bytes.len as u64)
+    if unlikely(address > PACKED_ADDRESS || len >= LONG) {
+        return packed_aside(address, len, aside)
+    }
+    Some(address | len << PACKED_BITS)
+}
+
+@cold
+@noinline
+fn packed_aside(address: u64, len: u64, aside: usize) -> Option<u64> {
+    if aside as u64 > PACKED_ADDRESS { return None }
+    nth<u64>(aside, 0).store(address)
+    nth<u64>(aside, 1).store(len)
+    Some(aside as u64 | LONG << PACKED_BITS)
+}
+
+@inline
+fn unpacked(at: u64) -> (usize, usize) {
+    let (address, len) = ((at & PACKED_ADDRESS) as usize, at >> PACKED_BITS)
+    if unlikely(len == LONG) {
+        return (nth<u64>(address, 0).load() as usize, nth<u64>(address, 1).load() as usize)
+    }
+    (address, len as usize)
+}
+
+@noinline
+fn sort_heads<R: Beside>(p: ptr<Held<Packed<R>>>, n: usize, space: ptr<Held<Packed<R>>>)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    sort_digits(p, n, space, |a: Packed<R>, b: Packed<R>| a.head.cmp(b.head))
+}
+
+@noinline
+fn sort_ended<R: Beside>(
+    p: ptr<Held<Packed<R>>>,
+    n: usize,
+    depth: usize,
+    space: ptr<Held<Packed<R>>>
+) -> usize
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
     ensures result <= n
 {
     var ended = 0usize
     for i in 0..n
         invariant ended <= i
     {
-        var x = all.add(i).load()
-        let next = x.it.from +% 8
-        let text = all.add(i).peek().it.held.it.sort_text().bytes()
-        if text.len <= next {
-            x.it.head = text.len as u64
-            x.it.from = ENDED
-            all.add(i).store(all.add(ended).load())
-            all.add(ended).store(x)
+        if i + SOON < n {
+            prefetch(int_to_ptr<u8>(p.add(i + SOON).peek().it.address() +% depth *% 8))
+        }
+        var x = p.add(i).load()
+        let len = unpacked(x.it.at).1
+        if len <= depth *% 8 {
+            x.it.head =
+                (len +% 8 -% depth *% 8) as u64 << PACKED_BITS | x.it.rest.number() & PACKED_ADDRESS
+            p.add(i).store(p.add(ended).load())
+            p.add(ended).store(x)
             ended += 1
         } else {
-            x.it.head = head_at(text, next)
-            x.it.from = next
-            all.add(i).store(x)
+            x.it.head = head_at(x.it.bytes(), depth *% 8)
+            p.add(i).store(x)
         }
     }
+    if ended > 1 { sort_heads(p, ended, space) }
     ended
 }
 
-fn sort_heads<T>(all: ptr<Held<Headed<T>>>, n: usize, space: ptr<Held<Headed<T>>>)
-    requires n <= isize.MAX as usize
-    requires lent(all, n)
+fn sort_packed<R: Beside>(
+    start: ptr<Held<Packed<R>>>,
+    count: usize,
+    first_depth: usize,
+    space: ptr<Held<Packed<R>>>
+)
+    requires count <= isize.MAX as usize
+    requires lent(start, count)
 {
-    sort_digits(all, n, space, |a: Headed<T>, b: Headed<T>| a.head.cmp(b.head))
-}
-
-fn sort_headed<T: Ord>(all: ptr<Held<Headed<T>>>, n: usize, space: ptr<Held<Headed<T>>>)
-    requires n <= isize.MAX as usize
-    requires lent(all, n)
-{
-    var (start, end) = (0usize, 0usize)
-    var many = n
-    var ended = 0usize
-    loop
-        invariant start + many <= n && ended <= many
+    var (p, n, depth) = (start, count, first_depth)
+    while n > 1
+        invariant n <= count && lent(p, n)
     {
-        if ended > 1 { sort_heads(all.add(start), ended, space) }
-        sort_heads(all.add(start + ended), many - ended, space)
-        loop
-            invariant start <= n
+        sort_heads(p, n, space)
+        depth += 1
+        var (large, many) = (0usize, 0usize)
+        var at = 0usize
+        while at < n
+            invariant at <= n && large <= n && many <= n - large
         {
-            if start >= n { return }
-            let (head, from) = (all.add(start).peek().it.head, all.add(start).peek().it.from)
-            end = start + 1
-            while end < n &&
-                all.add(end).peek().it.head == head &&
-                all.add(end).peek().it.from == from
-                invariant start < end && end <= n
+            let head = p.add(at).peek().it.head
+            var end = at + 1
+            while end < n && p.add(end).peek().it.head == head
+                invariant at < end && end <= n
             {
                 end += 1
             }
-            many = end - start
-            if from != ENDED && many > 1 {
-                if many > FEW_ALIKE { break }
-                insert_tail(all.add(start), 1, many, |a, b| a.held.it < b.held.it)
+            let alike = end - at
+            if alike > FEW_ALIKE {
+                var (next, some) = (at, alike)
+                if alike > many {
+                    (next, some) = (large, many)
+                    (large, many) = (at, alike)
+                }
+                if some != 0 {
+                    let ended = sort_ended(p.add(next), some, depth, space)
+                    sort_packed(p.add(next + ended), some - ended, depth, space)
+                }
+            } else if alike > 1 {
+                insert_tail(p.add(at), 1, alike, |a, b| a.is_before(b))
             }
-            start = end
+            at = end
         }
-        ended = take_next_heads(all.add(start), many)
+        if many == 0 { return }
+        let ended = sort_ended(p.add(large), many, depth, space)
+        p = p.add(large + ended)
+        n = many - ended
     }
 }
 
-fn sort_texts<T: Ord>(p: ptr<Held<T>>, n: usize)
+@inline
+fn room_aside<R>(n: usize) -> usize { (n * ASIDE).div_ceil(size_of<Packed<R>>()) }
+
+fn scratch_for<R>(n: usize) -> usize {
+    MOST_COUNTS * size_of<u32>() / size_of<Packed<R>>() + min(n, PIECE)
+}
+
+fn unpack(start: usize, n: usize, words: usize) {
+    for i in 0..n {
+        let (first, second) = (nth<u64>(start, i *% words), nth<u64>(start, i *% words +% 1))
+        let (address, len) = unpacked(second.load())
+        first.store(address as u64)
+        second.store(len as u64)
+    }
+}
+
+fn sort_in_place<T: Ord, R: Beside>(texts: ptr<Held<T>>, n: usize) -> bool
+    requires n <= isize.MAX as usize
+    requires lent(texts, n)
+{
+    if size_of<Packed<R>>() != size_of<T>() { return false }
+    let nothing = dangling<Held<Packed<R>>>()
+    let scratch = scratch_for<R>(n)
+    let space = borrow_space(nothing, 0, scratch + room_aside<R>(n), false)
+    defer { space.end(nothing, true) }
+    let aside = space.at.address() +% scratch *% size_of<Packed<R>>()
+    let (start, words) = (texts.address(), size_of<T>() / 8)
+    let soon = if n < IN_CACHE { n } else { SOON }
+    for i in 0..n {
+        if i + soon < n { prefetch(slice_ptr(texts.add(i + soon).peek().it.sort_text().bytes())) }
+        let bytes = texts.add(i).peek().it.sort_text().bytes()
+        let (first, second) = (nth<u64>(start, i *% words), nth<u64>(start, i *% words +% 1))
+        let is_known =
+            first.load() == slice_ptr(bytes).address() as u64 && second.load() == bytes.len as u64
+        match packed(bytes, aside +% i *% ASIDE) {
+            Some(at) if is_known => {
+                first.store(head_at(bytes, 0))
+                second.store(at)
+            }
+            _ => {
+                unpack(start, i, words)
+                return false
+            }
+        }
+    }
+    sort_packed(texts.cast<Held<Packed<R>>>(), n, 0, space.at)
+    unpack(start, n, words)
+    true
+}
+
+fn sort_beside<T, F>(p: ptr<Held<T>>, n: usize, order: F) -> bool
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n <= TINY { return insert_tail(p, 1, n, |a, b| a < b) }
-    if runs_up_to(p, n, 1, |a, b| a < b) <= 1 { return }
-    let nothing = dangling<Held<Headed<T>>>()
-    let more = MOST_COUNTS * size_of<u32>() / size_of<Headed<T>>() + min(n, PIECE)
-    let space = borrow_space(nothing, 0, n + more, false)
+    let nothing = dangling<Held<Packed<u64>>>()
+    let line = max(align_of<T>(), 64)
+    let scratch = n + scratch_for<u64>(n)
+    let room = (n * (size_of<T>() + size_of<u32>()) + line).div_ceil(size_of<Packed<u64>>())
+    let space = borrow_space(nothing, 0, max(room, scratch + room_aside<u64>(n)), false)
     defer { space.end(nothing, true) }
     let all = space.at
+    let aside = all.address() +% scratch *% size_of<Packed<u64>>()
+    let soon = if n < IN_CACHE { n } else { SOON }
     for i in 0..n
         invariant ready(all, i)
     {
-        let head = head_at(p.add(i).peek().it.sort_text().bytes(), 0)
-        all.add(i).store(Held { it: Headed { head, from: 0, held: p.add(i).load() } })
+        if i + soon < n {
+            prefetch(slice_ptr(order_text(p.add(i + soon).peek().it, order).bytes()))
+        }
+        let bytes = order_text(p.add(i).peek().it, order).bytes()
+        let at = packed(bytes, aside +% i *% ASIDE) else { return false }
+        all.add(i).store(Held { it: Packed { head: head_at(bytes, 0), at, rest: i as u64 } })
     }
-    sort_headed(all, n, all.add(n))
-    for i in 0..n { p.add(i).store(all.add(i).peek().it.held) }
+    sort_packed(all, n, 0, all.add(n))
+    let places = all.address()
+    for i in 0..n { nth<u32>(places, i).store(nth<Packed<u64>>(places, i).peek().rest as u32) }
+    let sorted = (places +% n *% size_of<u32>() +% (line - 1)) & ~(line - 1)
+    for i in 0..n {
+        if i + soon < n {
+            prefetch(nth<Held<T>>(p.address(), nth<u32>(places, i + soon).load() as usize))
+        }
+        let from = nth<Held<T>>(p.address(), nth<u32>(places, i).load() as usize)
+        nth<Held<T>>(sorted, i).store(from.load())
+    }
+    for i in 0..n { p.add(i).store(nth<Held<T>>(sorted, i).load()) }
+    true
+}
+
+@noinline
+fn sort_tiny<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
+    requires lent(p, n)
+{
+    insert_tail(p, 1, n, less)
+}
+
+fn sort_by_halves<T>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, less: fn(T, T) -> bool)
+    requires lent(p, n)
+    requires room(space, n)
+{
+    if n <= TINY { return sort_tiny(p, n, less) }
+    let middle = n / 2
+    sort_by_halves(p, middle, space, less)
+    sort_by_halves(p.add(middle), n - middle, space, less)
+    merge(p, middle, n, space, less)
+}
+
+@cold
+@noinline
+fn sort_long_texts<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    let space = borrow_space(p, n, n, false)
+    defer { space.end(p, true) }
+    sort_by_halves(p, n, space.at, less)
+}
+
+fn sort_texts<T, F>(p: ptr<Held<T>>, n: usize, order: F)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    let less = |a: T, b: T| order_text(a, order) < order_text(b, order)
+    if n <= TINY { return sort_tiny(p, n, less) }
+    if for_size() { return sort_long_texts(p, n, less) }
+    if runs_up_to(p, n, 1, less) <= 1 { return }
+    if n < u32.MAX as usize && sort_beside(p, n, order) { return }
+    sort_long_texts(p, n, less)
+}
+
+fn sort_whole_texts<T: Ord>(p: ptr<Held<T>>, n: usize)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    if size_of<T>() != 16 && size_of<T>() != 24 { return sort_texts(p, n, |a: T, b: T| a.cmp(b)) }
+    let less = |a: T, b: T| a < b
+    if n <= TINY { return sort_tiny(p, n, less) }
+    if for_size() { return sort_long_texts(p, n, less) }
+    if runs_up_to(p, n, 1, less) <= 1 { return }
+    if n < u32.MAX as usize &&
+        (sort_in_place<T, ()>(p, n) || sort_in_place<T, Option<ptr<u8>>>(p, n))
+    {
+        return
+    }
+    sort_long_texts(p, n, less)
 }
 
 impl<T> [T] {
@@ -1287,7 +1528,9 @@ impl<T> [T] {
         if T.key_bits() != 0 {
             sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, |a: T, b: T| a.cmp(b))
         } else if T.is_text() {
-            sort_texts(slice_ptr(self).cast<Held<T>>(), self.len)
+            sort_whole_texts(slice_ptr(self).cast<Held<T>>(), self.len)
+        } else if orders_floats(|a: T, b: T| a.cmp(b)) {
+            self.sort_by(|a, b| a.cmp(b))
         } else {
             sort_with<T, Stable>(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
         }
@@ -1299,8 +1542,12 @@ impl<T> [T] {
     {
         if orders_numbers(order) {
             sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, order)
-        } else if orders_by_number(order) {
+        } else if orders_by_number(order) &&
+            !(orders_floats(order) && self.len < RADIX_SMALLEST_STABLE)
+        {
             sort_by_numbers(slice_ptr(self).cast<Held<T>>(), self.len, order)
+        } else if orders_by_text(order) {
+            sort_texts(slice_ptr(self).cast<Held<T>>(), self.len, order)
         } else {
             sort_with<T, Stable>(
                 slice_ptr(self).cast<Held<T>>(),
@@ -1314,14 +1561,16 @@ impl<T> [T] {
     pub fn sort_by_key<K: Ord>(mut self, key: fn(T) -> K)
         ensures permutation(old(self), self)
     {
-        if orders_by_number(key) {
+        if orders_by_number(key) && !(orders_floats(key) && self.len < RADIX_SMALLEST_STABLE) {
             sort_by_numbers(slice_ptr(self).cast<Held<T>>(), self.len, key)
+        } else if orders_by_text(key) {
+            sort_texts(slice_ptr(self).cast<Held<T>>(), self.len, key)
         } else {
             sort_with<T, Stable>(
                 slice_ptr(self).cast<Held<T>>(),
                 self.len,
                 true,
-                |a, b| key(a) < key(b)
+                |a, b| if orders_floats(key) { key(a).cmp(key(b)) is Less } else { key(a) < key(b) }
             )
         }
         assume permutation(old(self), self)
@@ -1347,7 +1596,7 @@ impl<T> [T] {
     {
         if T.key_bits() != 0 {
             sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, |a: T, b: T| a.cmp(b))
-        } else if T.is_text() {
+        } else if T.is_text() || orders_floats(|a: T, b: T| a.cmp(b)) {
             self.sort()
         } else {
             sort_unstable_with(slice_ptr(self).cast<Held<T>>(), self.len, false, |a, b| a < b)
@@ -1361,11 +1610,13 @@ impl<T> [T] {
         ensures permutation(old(self), self)
     {
         let (p, n) = (slice_ptr(self).cast<Held<T>>(), self.len)
-        let space = borrow_space(p, n, few<T>(), false)
-        var finished = false
-        defer { space.end(p, finished) }
-        select_with(p, n, index, space.at.add(space.kept), |a, b| a < b)
-        finished = true
+        {
+            let space = borrow_space(p, n, few<T>(), false)
+            var finished = false
+            defer { space.end(p, finished) }
+            select_with(p, n, index, space.at.add(space.kept), |a, b| a < b)
+            finished = true
+        }
         assume permutation(old(self), self)
     }
     pub fn partition(mut self, goes_left: fn(T) -> bool) -> usize
@@ -1519,6 +1770,57 @@ test "the order of numbers as a closure says it" {
                 after +%= broken[i].to_bits() *% 7 +% small[i].to_bits() as u64 *% 9
             }
             expect after == sum
+        }
+    }
+}
+
+fn same_floats<T>(a: [(T, u32)], b: [(T, u32)], bits: fn(T) -> u64) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len {
+        if bits(a[i].0) != bits(b[i].0) || a[i].1 != b[i].1 { return false }
+    }
+    true
+}
+
+test "floats that are equal keep their places and what is no number goes last" {
+    let odd = [
+        0.0, -0.0, f64.NAN, -f64.NAN, f64.INFINITY, -f64.INFINITY, 5e-324, -5e-324, 1.5, -1.5
+    ]
+    var x = 88172645463325252u64
+    for n in [0usize, 1, 2, 5, 16, 59, 60, 61, 200, 1500, 9000] {
+        for near in [false, true] {
+            var wide: Vec<(f64, u32)> = []
+            var small: Vec<(f32, u32)> = []
+            for i in 0..n {
+                x ^= x << 13
+                x ^= x >> 7
+                x ^= x << 17
+                let y = if x % 3 == 0 {
+                    odd[(x >> 8) as usize % 10]
+                } else if near {
+                    i as f64 / 8.0
+                } else {
+                    f64.from_bits(x)
+                }
+                wide.push((y, i as u32))
+                small.push((if near { y as f32 } else { f32.from_bits((x >> 9) as u32) }, i as u32))
+            }
+            var (wide_up, wide_down, small_up) = (wide.clone(), wide.clone(), small.clone())
+            wide_up.sort_by(|a, b| a.0.cmp(b.0).then(Equal))
+            wide_down.sort_by(|a, b| b.0.cmp(a.0).then(Equal))
+            small_up.sort_by(|a, b| a.0.cmp(b.0).then(Equal))
+            var (down, keyed) = (wide.clone(), wide.clone())
+            var plain: Vec<f64> = wide.iter().map(|p| p.0).filter(|f| f == f).collect()
+            wide.sort_by(|a, b| a.0.cmp(b.0))
+            down.sort_by(|a, b| b.0.cmp(a.0))
+            keyed.sort_by_key(|a| a.0)
+            small.sort_by(|a, b| a.0.cmp(b.0))
+            plain.sort()
+            expect same_floats(wide, wide_up, |f| f.to_bits())
+            expect same_floats(down, wide_down, |f| f.to_bits())
+            expect same_floats(keyed, wide_up, |f| f.to_bits())
+            expect same_floats(small, small_up, |f| f.to_bits() as u64)
+            for i in 0..plain.len { expect plain[i].to_bits() == wide[i].0.to_bits() }
         }
     }
 }

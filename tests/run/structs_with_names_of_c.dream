@@ -1,0 +1,27 @@
+struct winsize {
+    rows: u16 = 3
+    columns: u16 = 4
+}
+
+struct pair<T> {
+    first: T
+    second: T
+}
+
+struct Holds { size: winsize = winsize {} }
+
+fn rows(size: winsize) -> u16 { size.rows }
+
+fn twice(f: fn() -> i32) -> i32 { f() + f() }
+
+fn main()
+    needs Out
+{
+    let usual = winsize {}
+    let other = winsize { columns: 9 }
+    let both = pair { first: 1, second: 2 }
+    Out.println("{usual.rows} {other.rows} {other.columns} {both.first + both.second}")
+    Out.println("{Holds {}.size.columns} {rows(winsize {})} {rows(winsize { rows: 5 })}")
+    Out.println("{twice { 4 }}")
+    if usual.rows == 3 { Out.println("a condition") }
+}

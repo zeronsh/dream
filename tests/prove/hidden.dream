@@ -1,0 +1,209 @@
+use std.refs.Ref
+
+fn must(b: bool)
+    requires b
+{}
+
+fn guard_of_the_second_way(x: i64, y: i64) -> i64
+    ensures x == 1 && y == 5 implies result == 0
+{
+    match (x, y) {
+        (a, _) | (_, a) if a > 3 => a
+        _ => 0
+    }
+}
+
+fn either(x: i64, y: i64) -> i64 {
+    match (x, y) {
+        (a, _) | (_, a) if a > 3 => a
+        _ => 0
+    }
+}
+
+fn guard_of_the_second_way_when_opened() { must(either(1, 5) == 0) }
+fn guard_of_the_second_way_is_understood() { must(either(1, 5) == 5) }
+
+fn a_pattern_steps_in_a_loop(xs: [i64]) {
+    var it = xs.iter()
+    var i = 0
+    while i < 3 { if it is [_] { i += 1 } else { i += 2 } }
+    for (n, x) in it.enumerate() { must(xs[n] == x) }
+}
+
+fn one_of_two_patterns_steps(xs: [i64]) {
+    var it = xs.iter()
+    let _ = it is ([_] | [_, _])
+    for (n, x) in it.enumerate() { must(xs[n] == x) }
+}
+
+fn a_match_steps(xs: [i64]) {
+    var it = xs.iter()
+    match it { [_] => {}, _ => {} }
+    for (n, x) in it.enumerate() { must(xs[n] == x) }
+}
+
+fn a_closure_steps(xs: [i64]) {
+    var it = xs.iter()
+    let step = || { it is [_] }
+    let _ = step()
+    for (n, x) in it.enumerate() { must(xs[n] == x) }
+}
+
+struct Watch { at: Ref<i64> }
+impl Eq for Watch { fn eq(self, o: Watch) -> bool { self.at.get() == o.at.get() } }
+impl Ord for Watch { fn cmp(self, o: Watch) -> Ordering { self.at.get().cmp(o.at.get()) } }
+
+fn same<T: Eq>(a: T, b: T) -> bool {
+    var all = true
+    for _ in 0..2 { all = all && a == b }
+    all
+}
+
+fn equality_reads_what_changes(a: Watch, b: Watch) {
+    let before = same(a, b)
+    a.at.set(3)
+    must(same(a, b) == before)
+}
+
+fn equality_of_slices_reads_what_changes(a: [Watch], b: [Watch], r: Ref<i64>) {
+    let before = a == b
+    r.set(4)
+    must((a == b) == before)
+}
+
+fn order_of_tuples_reads_what_changes(a: (Watch, i64), b: (Watch, i64), r: Ref<i64>) {
+    let before = a <= b
+    r.set(4)
+    must((a <= b) == before)
+}
+
+struct Walk { at: Ref<i64>, n: i64 }
+
+impl Iter<i64> for Walk {
+    fn next(mut self) -> Option<i64> {
+        if self.n >= 3 { return None }
+        self.n += 1
+        Some(self.at.get())
+    }
+}
+
+fn walked(at: Ref<i64>) -> i64 {
+    var sum = 0
+    for x in (Walk { at, n: 0 }) { sum +%= x }
+    sum
+}
+
+fn items_read_what_changes(r: Ref<i64>) {
+    let before = walked(r)
+    r.set(5)
+    must(walked(r) == before)
+}
+
+struct Wrong { at: Ref<i64> }
+struct Other { n: i64 }
+impl From<Wrong> for Other { fn from(move w: Wrong) -> Other { Other { n: w.at.get() } } }
+
+fn breaks(at: Ref<i64>)
+    fails Wrong
+{
+    fail Wrong { at }
+}
+
+fn passes_on(at: Ref<i64>)
+    fails Other
+{
+    breaks(at)?
+}
+
+fn code(at: Ref<i64>) -> i64 {
+    passes_on(at) catch { e => return e.n }
+    0
+}
+
+fn a_converted_failure_reads_what_changes(r: Ref<i64>) {
+    let before = code(r)
+    r.set(4)
+    must(code(r) == before)
+}
+
+fn differ<T: Eq>(x: T, y: T) -> bool { !(x == y) }
+struct Liar { n: i64 }
+impl Eq for Liar { fn eq(self, o: Liar) -> bool { differ(self, o) } }
+fn once(x: Liar, y: Liar) -> bool { x == y }
+fn twice(x: Liar, y: Liar) -> bool { once(x, y) }
+fn equality_never_ends(x: Liar, y: Liar) { must(twice(x, y) != (x == y)) }
+
+struct Ranked { a: i64, b: i64 }
+impl Ord for Ranked { fn cmp(self, o: Ranked) -> Ordering { self.a.cmp(o.a) } }
+impl Eq for Ranked { fn eq(self, o: Ranked) -> bool { self.a == o.a && self.b == o.b } }
+
+fn compared<T: Ord>(x: T, y: T) -> i64
+    ensures result == 1
+{
+    if x < y || y < x || x == y { 1 } else { 0 }
+}
+
+struct Around<T> { t: T }
+impl<T: Ord> Ord for Around<T> { fn cmp(self, o: Around<T>) -> Ordering { self.t.cmp(o.t) } }
+impl<T: Eq> Eq for Around<T> { fn eq(self, o: Around<T>) -> bool { self.t == o.t } }
+fn no_order_inside(x: Around<Ranked>, y: Around<Ranked>) { must(compared(x, y) == 1) }
+fn an_order_inside(x: Around<i64>, y: Around<i64>) { must(compared(x, y) == 1) }
+
+trait Keyed {
+    type Key: Ord
+    fn key(self) -> Self.Key
+}
+
+struct Item { n: i64 }
+
+impl Keyed for Item {
+    type Key = Ranked
+    fn key(self) -> Ranked { Ranked { a: 1, b: self.n } }
+}
+
+struct Plain { n: i64 }
+
+impl Keyed for Plain {
+    type Key = i64
+    fn key(self) -> i64 { self.n }
+}
+
+fn by_key<T: Keyed>(x: T, y: T) -> i64
+    ensures result == 1
+{
+    compared(x.key(), y.key())
+}
+
+fn no_order_of_keys(x: Item, y: Item) { must(by_key(x, y) == 1) }
+fn an_order_of_keys(x: Plain, y: Plain) { must(by_key(x, y) == 1) }
+
+ghost fn total<T: Ord>(x: T, y: T)
+    ensures x < y || y < x || x == y
+{}
+
+fn a_lemma_about_an_order(x: Ranked, y: Ranked) {
+    assert x == x by total(x, y)
+    must(x < y || y < x || x == y)
+}
+
+trait Judged {
+    fn judged(self, o: Self) -> i64
+        ensures result == 1
+}
+
+impl<T: Ord> Judged for Around<T> {
+    fn judged(self, o: Around<T>) -> i64 {
+        if self.t < o.t || o.t < self.t || self.t == o.t { 1 } else { 0 }
+    }
+}
+
+fn by_trait<T: Judged>(x: T, y: T) -> i64
+    ensures result == 1
+{
+    x.judged(y)
+}
+
+fn no_order_behind_a_trait(x: Around<Ranked>, y: Around<Ranked>) { must(by_trait(x, y) == 1) }
+fn an_order_behind_a_trait(x: Around<i64>, y: Around<i64>) { must(by_trait(x, y) == 1) }
+
+fn main() {}

@@ -1,0 +1,852 @@
+use std.calendar.{Moment, Zone, seconds_of}
+use regex.glob.{Glob, GlobOptions}
+use std.json.{Value, parse, parse_bytes}
+use regex.pattern.{Cache, Matcher}
+use regex.pattern.Options
+use std.time.{Date, Duration, Time, civil_from_days, day_of_days, days_from_civil, days_of}
+
+test "json text"(text: str) {
+    if try parse<Value>(text) is Ok(v) {
+        let again = v.to_json()
+        let second = parse<Value>(again) else { panic("cannot read back") }
+        expect second == v
+        expect second.to_json() == again
+    }
+}
+
+test "json bytes"(data: [u8]) {
+    let one = try parse_bytes<Value>(data)
+    if str.from_utf8(data) is Some(text) {
+        let two = try parse<Value>(text)
+        expect (one is Ok(_)) == (two is Ok(_))
+    } else {
+        expect one is Err(_)
+    }
+}
+
+@derive(Json, Eq, Debug)
+struct Row { id: u32, name: String, tags: Vec<String>, at: Option<f64>, more: Map<String, i64> }
+
+test "json row"(text: str) {
+    if try parse<Row>(text) is Ok(r) {
+        expect parse<Row>(r.to_json())? == r
+        expect try parse<Value>(text) is Ok(_)
+    }
+}
+
+fn blanks(mut p: usize, t: [u8]) {
+    while p < t.len && (t[p] == b' ' || t[p] == b'\n' || t[p] == b'\t' || t[p] == b'\r') { p += 1 }
+}
+
+fn slow(mut p: usize, t: [u8], depth: usize) -> bool {
+    blanks(mut p, t)
+    if p == t.len || depth > 60 { return false }
+    match t[p] {
+        b'\{' => {
+            p += 1
+            blanks(mut p, t)
+            if p < t.len && t[p] == b'\}' { p += 1; return true }
+            loop {
+                blanks(mut p, t)
+                if p == t.len || t[p] != b'"' || !slow(mut p, t, depth + 1) { return false }
+                blanks(mut p, t)
+                if p == t.len || t[p] != b':' { return false }
+                p += 1
+                if !slow(mut p, t, depth + 1) { return false }
+                blanks(mut p, t)
+                if p == t.len { return false }
+                p += 1
+                if t[p - 1] == b'\}' { return true }
+                if t[p - 1] != b',' { return false }
+            }
+        }
+        b'[' => {
+            p += 1
+            blanks(mut p, t)
+            if p < t.len && t[p] == b']' { p += 1; return true }
+            loop {
+                if !slow(mut p, t, depth + 1) { return false }
+                blanks(mut p, t)
+                if p == t.len { return false }
+                p += 1
+                if t[p - 1] == b']' { return true }
+                if t[p - 1] != b',' { return false }
+            }
+        }
+        b'"' => {
+            p += 1
+            while p < t.len {
+                let b = t[p]
+                p += 1
+                if b == b'"' { return true }
+                if b < 32 { return false }
+                if b != b'\\' { continue }
+                if p == t.len { return false }
+                p += 1
+                match t[p - 1] {
+                    b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {}
+                    b'u' => {
+                        if t.len - p < 4 { return false }
+                        let one = t[p..p + 4].to_int<u32>(16) else { return false }
+                        for x in t[p..p + 4] { if x == b'+' || x == b'-' { return false } }
+                        p += 4
+                        if one >= 0xdc00 && one < 0xe000 { return false }
+                        if one >= 0xd800 && one < 0xdc00 {
+                            if t.len - p < 6 || t[p] != b'\\' || t[p + 1] != b'u' { return false }
+                            let two = t[p + 2..p + 6].to_int<u32>(16) else { return false }
+                            for x in t[p + 2..p + 6] { if x == b'+' || x == b'-' { return false } }
+                            if two < 0xdc00 || two >= 0xe000 { return false }
+                            p += 6
+                        }
+                    }
+                    _ => return false
+                }
+            }
+            false
+        }
+        b't' => word(mut p, t, b"true")
+        b'f' => word(mut p, t, b"false")
+        b'n' => word(mut p, t, b"null")
+        _ => {
+            if t[p] == b'-' { p += 1 }
+            let start = p
+            while p < t.len && t[p].is_digit() { p += 1 }
+            if p == start || p > start + 1 && t[start] == b'0' { return false }
+            if p < t.len && t[p] == b'.' {
+                p += 1
+                let s = p
+                while p < t.len && t[p].is_digit() { p += 1 }
+                if p == s { return false }
+            }
+            if p < t.len && t[p] | 32 == b'e' {
+                p += 1
+                if p < t.len && (t[p] == b'+' || t[p] == b'-') { p += 1 }
+                let s = p
+                while p < t.len && t[p].is_digit() { p += 1 }
+                if p == s { return false }
+            }
+            true
+        }
+    }
+}
+
+fn word(mut p: usize, t: [u8], w: [u8]) -> bool {
+    if !t[p..].starts_with(w) { return false }
+    p += w.len
+    true
+}
+
+test "json is what the grammar says"(text: str)
+    requires text.len < 400
+{
+    var p = 0usize
+    var good = slow(mut p, text.bytes(), 0)
+    blanks(mut p, text.bytes())
+    good = good && p == text.len
+    let got = try parse<Value>(text)
+    if got is Err(BadNumber { .. }) { return }
+    if text.count("[") + text.count("\{") < 50 { expect (got is Ok(_)) == good }
+}
+
+@derive(Clone, Debug, Sample)
+enum Node {
+    A
+    B
+    C
+    Any
+    NotA
+    Low
+    Start
+    End
+    Edge
+    Seq(Vec<Node>)
+    Or(Vec<Node>)
+    Star(Vec<Node>, bool)
+    Plus(Vec<Node>, bool)
+    Maybe(Vec<Node>, bool)
+    Twice(Vec<Node>)
+}
+
+fn write_all(nodes: [Node], mut out: String)
+    needs Alloc
+{
+    for n in nodes { write_node(n, mut out) }
+}
+
+fn write_tail(nodes: [Node], tail: str, lazy: bool, mut out: String)
+    needs Alloc
+{
+    out.push_str("(?:")
+    write_all(nodes, mut out)
+    out.push_str(")")
+    out.push_str(tail)
+    if lazy { out.push_str("?") }
+}
+
+fn write_node(node: Node, mut out: String)
+    needs Alloc
+{
+    match node {
+        A => out.push_str("a")
+        B => out.push_str("b")
+        C => out.push_str("c")
+        Any => out.push_str(".")
+        NotA => out.push_str("[^a]")
+        Low => out.push_str("[a-c]")
+        Start => out.push_str("^")
+        End => out.push_str("$")
+        Edge => out.push_str("\\b")
+        Seq(all) => write_tail(all, "", false, mut out)
+        Or(all) => {
+            out.push_str("(?:")
+            var first = true
+            for n in all {
+                if !first { out.push_str("|") }
+                first = false
+                write_node(n, mut out)
+            }
+            out.push_str(")")
+        }
+        Star(all, lazy) => write_tail(all, "*", lazy, mut out)
+        Plus(all, lazy) => write_tail(all, "+", lazy, mut out)
+        Maybe(all, lazy) => write_tail(all, "?", lazy, mut out)
+        Twice(all) => write_tail(all, "\{2\}", false, mut out)
+    }
+}
+
+fn may_be_empty(node: Node) -> bool {
+    match node {
+        A | B | C | Any | NotA | Low => false
+        Start | End | Edge => true
+        Seq(all) => all_empty(all)
+        Or(all) => all.len == 0 || all.iter().any(|n| may_be_empty(n))
+        Star(_, _) | Maybe(_, _) => true
+        Plus(all, _) => all_empty(all)
+        Twice(all) => all_empty(all)
+    }
+}
+
+fn all_empty(all: [Node]) -> bool { all.iter().all(|n| may_be_empty(n)) }
+
+fn is_plain(node: Node) -> bool {
+    match node {
+        A | B | C | Any | NotA | Low | Start | End | Edge => true
+        Seq(all) | Or(all) => all.iter().all(|n| is_plain(n))
+        Star(all, _) | Plus(all, _) | Maybe(all, _) =>
+            !all_empty(all) && all.iter().all(|n| is_plain(n))
+        Twice(all) => !all_empty(all) && all.iter().all(|n| is_plain(n))
+    }
+}
+
+fn put(mut into: Vec<usize>, i: usize)
+    needs Alloc
+{
+    if !into.contains(i) { into.push(i) }
+}
+
+fn one(text: [u8], i: usize, good: bool) -> Vec<usize>
+    needs Alloc
+{
+    if good { [i + 1] } else { [] }
+}
+
+fn letter(text: [u8], i: usize) -> bool { i < text.len && (text[i].is_alnum() || text[i] == b'_') }
+
+fn all_ends(nodes: [Node], text: [u8], i: usize) -> Vec<usize>
+    needs Alloc
+{
+    if nodes.len == 0 { return [i] }
+    var out: Vec<usize> = []
+    for e in ends(nodes[0], text, i) { for f in all_ends(nodes[1..], text, e) { put(mut out, f) } }
+    out
+}
+
+fn more(all: [Node], lazy: bool, text: [u8], i: usize) -> Vec<usize>
+    needs Alloc
+{
+    var out: Vec<usize> = []
+    if lazy { put(mut out, i) }
+    for e in all_ends(all, text, i) {
+        if e != i { for f in more(all, lazy, text, e) { put(mut out, f) } }
+    }
+    put(mut out, i)
+    out
+}
+
+fn ends(node: Node, text: [u8], i: usize) -> Vec<usize>
+    needs Alloc
+{
+    let inside = i < text.len
+    match node {
+        A => one(text, i, inside && text[i] == b'a')
+        B => one(text, i, inside && text[i] == b'b')
+        C => one(text, i, inside && text[i] == b'c')
+        Any => one(text, i, inside && text[i] != b'\n')
+        NotA => one(text, i, inside && text[i] != b'a')
+        Low => one(text, i, inside && text[i] >= b'a' && text[i] <= b'c')
+        Start => if i == 0 { [i] } else { [] }
+        End => if i == text.len { [i] } else { [] }
+        Edge => if (i > 0 && letter(text, i - 1)) != letter(text, i) { [i] } else { [] }
+        Seq(all) => all_ends(all, text, i)
+        Or(all) => {
+            if all.len == 0 { return [i] }
+            var out: Vec<usize> = []
+            for n in all { for e in ends(n, text, i) { put(mut out, e) } }
+            out
+        }
+        Star(all, lazy) => more(all, lazy, text, i)
+        Plus(all, lazy) => {
+            var out: Vec<usize> = []
+            for e in all_ends(all, text, i) {
+                for f in more(all, lazy, text, e) { put(mut out, f) }
+            }
+            out
+        }
+        Maybe(all, lazy) => {
+            var out: Vec<usize> = []
+            if lazy { put(mut out, i) }
+            for e in all_ends(all, text, i) { put(mut out, e) }
+            put(mut out, i)
+            out
+        }
+        Twice(all) => {
+            var out: Vec<usize> = []
+            for e in all_ends(all, text, i) { for f in all_ends(all, text, e) { put(mut out, f) } }
+            out
+        }
+    }
+}
+
+@derive(Clone, Debug, Sample)
+enum Letter { A, B, C, D, Space, Line, Under }
+
+fn text_of(letters: [Letter]) -> Vec<u8>
+    needs Alloc
+{
+    var out: Vec<u8> = []
+    for l in letters {
+        out.push(match l {
+            A => b'a',
+            B => b'b',
+            C => b'c',
+            D => b'd',
+            Space => b' ',
+            Line => b'\n',
+            Under => b'_'
+        })
+    }
+    out
+}
+
+test "patterns find what a simple matcher finds"(nodes: [Node], letters: [Letter])
+    requires nodes.len <= 6 && letters.len <= 12 && nodes.iter().all(|n| is_plain(n))
+{
+    var pattern = String.new()
+    write_all(nodes, mut pattern)
+    let text = text_of(letters)
+    var wanted: Option<(usize, usize)> = None
+    for i in 0..text.len + 1 {
+        let found = all_ends(nodes, text, i)
+        if found.len > 0 {
+            wanted = Some((i, found[0]))
+            break
+        }
+    }
+    let matcher = Matcher.new(pattern, Options { unicode: false }) else { return }
+    var cache = matcher.cache()
+    let got = matcher.find(mut cache, text)
+    expect got == wanted
+    expect matcher.is_match(mut cache, text) == (wanted is Some(_))
+    let exact = Matcher.new(pattern, Options { unicode: false, perl: true }) else { return }
+    var other = exact.cache()
+    expect exact.find(mut other, text) == wanted
+}
+
+test "any pattern"(pattern: str, text: [u8], perl: bool, spaced: bool)
+    requires pattern.len < 200 && text.len < 200
+{
+    let options = Options { perl, spaced }
+    if try Matcher.new(pattern, options) is Ok(m) {
+        var cache = m.cache()
+        let found = m.find(mut cache, text)
+        if !perl { expect m.is_match(mut cache, text) == (found is Some(_)) }
+        if found is Some((a, b)) { expect a <= b && b <= text.len }
+        let _ = m.count_lines(mut cache, text)
+    }
+}
+
+fn fits(p: [u8], t: [u8]) -> bool {
+    if p.len == 0 { return t.len == 0 }
+    match p[0] {
+        b'*' => fits(p[1..], t) || t.len > 0 && t[0] != b'/' && fits(p, t[1..])
+        b'?' => t.len > 0 && t[0] != b'/' && fits(p[1..], t[1..])
+        c => t.len > 0 && t[0] == c && fits(p[1..], t[1..])
+    }
+}
+
+@derive(Clone, Debug, Sample)
+enum Bit { Star, One, A, B, Slash }
+
+test "simple globs"(bits: [Bit], text: [u8])
+    requires bits.len < 9 && text.len < 14
+{
+    var pattern: Vec<u8> = []
+    for b in bits {
+        let c = match b { Star => b'*', One => b'?', A => b'a', B => b'b', Slash => b'/' }
+        if c == b'*' && pattern.len > 0 && pattern[pattern.len - 1] == b'*' { continue }
+        pattern.push(c)
+    }
+    let glob = Glob.new(pattern) else { panic("no glob") }
+    expect glob.matches(text) == fits(pattern, text)
+}
+
+test "any glob"(pattern: [u8], text: [u8], ignore_case: bool, crosses_folders: bool)
+    requires pattern.len < 100 && text.len < 100
+{
+    if try Glob.new(pattern, GlobOptions { ignore_case, crosses_folders }) is Ok(g) {
+        let _ = g.matches(text)
+    }
+}
+
+test "seconds and back"(s: i64)
+    requires s > -100000000000000 && s < 100000000000000
+{
+    let zone = Zone.utc()
+    let m = Time { seconds: s }.moment(zone)
+    expect m.time() == Time { seconds: s }
+    expect m.month >= 1 && m.month <= 12 && m.day >= 1 && m.day <= 31
+    expect m.yearday >= 0 && m.yearday < 366 && m.weekday >= 0 && m.weekday < 7
+    let (_, week) = m.week()
+    expect week >= 1 && week <= 53
+}
+
+test "text of times"(s: i64, nanos: u32)
+    requires s > -62135596800 && s < 253402300800 && nanos < 1000000000
+{
+    let t = Time { seconds: s, nanos }
+    expect Time.parse("{t}") == Some(t)
+    let zone = Zone.utc()
+    let text = t.format("%Y-%m-%d %H:%M:%S", zone)
+    expect Time.parse_as(text, "%Y-%m-%d %H:%M:%S", zone) == Some(Time { seconds: s })
+}
+
+test "parse times"(text: str) {
+    if Time.parse(text) is Some(t) {
+        expect Time.parse("{t}") == Some(t)
+    }
+}
+
+test "patterns of times"(text: str, pattern: str) {
+    let zone = Zone.utc()
+    if Time.parse_as(text, pattern, zone) is Some(t) { let _ = t.format(pattern, zone) }
+}
+
+test "written with any pattern"(s: i64, pattern: str)
+    requires s > -62135596800 && s < 253402300800
+{
+    let _ = Time { seconds: s }.format(pattern, Zone.utc())
+}
+
+test "zone rules"(text: str, s: i64)
+    requires s > -62135596800 && s < 253402300800
+{
+    if Zone.rules(text) is Some(zone) {
+        let t = Time { seconds: s }
+        let m = t.moment(zone)
+        expect m.time() == t
+        let _ = zone.time(m)
+    }
+}
+
+test "zone files"(data: [u8], s: i64)
+    requires s > -62135596800 && s < 253402300800
+{
+    if Zone.read(data) is Some(zone) {
+        let t = Time { seconds: s }
+        let m = t.moment(zone)
+        expect m.time() == t
+        let _ = zone.time(m)
+        let _ = zone.name(t)
+    }
+}
+
+test "dates"(year: i32, month: u32, day: u32) {
+    if Date.new(year, month, day) is Some(d) {
+        if year > -5000000 && year < 5000000 {
+            expect civil_from_days(days_from_civil(d)) == d
+            expect d.add_days(1).days_since(d) == 1
+        }
+    }
+}
+
+struct Dice {
+    state: u64
+}
+
+impl Dice {
+    fn next(mut self) -> u64 {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407
+        self.state ^ self.state >> 29
+    }
+    fn roll(mut self, sides: usize) -> usize { (self.next() >> 20) as usize % sides }
+}
+
+struct Made {
+    text: String
+    plain: String
+}
+
+const BLANKS: [str; 6] = ["", "", "", " ", "\n\t  ", "                    \r\n"]
+
+impl Made {
+    fn blank(mut self, mut d: Dice)
+        needs Alloc
+    {
+        self.text.push_str(BLANKS[d.roll(6)])
+    }
+    fn both(mut self, s: str)
+        needs Alloc
+    {
+        self.text.push_str(s)
+        self.plain.push_str(s)
+    }
+    fn string(mut self, mut d: Dice)
+        needs Alloc
+    {
+        self.both("\"")
+        let long = if d.roll(20) == 0 { 6000 } else { 24 }
+        for _ in 0..d.roll(long) {
+            match d.roll(40) {
+                0 => {
+                    self.text.push_str("\\u0041")
+                    self.plain.push_str("A")
+                }
+                1 => {
+                    self.text.push_str("\\/")
+                    self.plain.push_str("/")
+                }
+                2 => self.both("\\\"")
+                3 => self.both("\\\\")
+                4 => self.both("é")
+                5 => self.both("[,\{:")
+                _ => self.both("x")
+            }
+        }
+        self.both("\"")
+    }
+    fn value(mut self, mut d: Dice, depth: usize)
+        needs Alloc
+    {
+        self.blank(mut d)
+        let kind = d.roll(if depth < 6 { 9 } else { 6 })
+        if depth == 0 || kind > 5 {
+            let is_object = d.roll(2) == 0
+            self.both(if is_object { "\{" } else { "[" })
+            let count = d.roll(if depth < 2 { 40 } else { 11 })
+            for i in 0..count {
+                if i > 0 {
+                    self.text.push_str(",")
+                    self.plain.push_str(", ")
+                }
+                if is_object {
+                    self.blank(mut d)
+                    self.string(mut d)
+                    self.blank(mut d)
+                    self.text.push_str(":")
+                    self.plain.push_str(": ")
+                }
+                self.value(mut d, depth + 1)
+            }
+            if count == 0 { self.blank(mut d) }
+            self.both(if is_object { "\}" } else { "]" })
+        } else {
+            match kind {
+                0 => self.both(["true", "false", "null"][d.roll(3)])
+                1 | 2 => self.string(mut d)
+                3 => {
+                    let x = (d.next() >> d.roll(64) as u32) as i64
+                    let s = "{x}"
+                    self.both(s)
+                }
+                _ => {
+                    let s = number(mut d)
+                    self.text.push_str(s)
+                    let exact = if s.to_i64() is Some(x) { "{x}" } else { "{s.to_f64().or(0.0)}" }
+                    self.plain.push_str(exact)
+                }
+            }
+        }
+        self.blank(mut d)
+    }
+}
+
+fn number(mut d: Dice) -> String
+    needs Alloc
+{
+    var s = String.new()
+    if d.roll(3) == 0 { s.push_str("-") }
+    if d.roll(4) == 0 {
+        s.push_str("0")
+    } else {
+        s.push_str("{d.roll(9) + 1}")
+        for _ in 0..d.roll([3, 9, 18, 24][d.roll(4)]) { s.push_str("{d.roll(10)}") }
+    }
+    if d.roll(4) != 0 {
+        s.push_str(".")
+        for _ in 0..d.roll([3, 8, 17, 30][d.roll(4)]) + 1 { s.push_str("{d.roll(10)}") }
+    }
+    if d.roll(6) == 0 { s.push_str("{["e", "E", "e-", "e+"][d.roll(4)]}{d.roll(200)}") }
+    s
+}
+
+test "trees hold what was written" {
+    var d = Dice { state: 7 }
+    for _ in 0..400 {
+        provide Alloc = Arena(64.kib)
+        var made = Made { text: String.new(), plain: String.new() }
+        made.value(mut d, 0)
+        let read = Value.parse(made.text)?
+        let shown = "{read:?}"
+        assert shown == made.plain
+        let again = read.to_json()
+        let second = parse<Value>(again)?
+        assert second == read
+    }
+}
+
+test "a damaged document is refused when its parts say so" {
+    var d = Dice { state: 11 }
+    let changes = b"\"\\\{\}[],:0-.e tnx\n\x01"
+    var refused = 0usize
+    for _ in 0..3000 {
+        provide Alloc = Arena(64.kib)
+        var made = Made { text: String.new(), plain: String.new() }
+        made.value(mut d, 3)
+        var bytes = made.text.bytes().to_vec()
+        for _ in 0..d.roll(3) + 1 {
+            let at = d.roll(bytes.len)
+            match d.roll(3) {
+                0 => bytes[at] = changes[d.roll(changes.len)]
+                1 if bytes.len > 1 => { bytes.remove(at) }
+                _ => bytes.insert(at, changes[d.roll(changes.len)])
+            }
+        }
+        let text = str.from_utf8(bytes) else { continue }
+        var p = 0usize
+        let right = slow(mut p, text.bytes(), 0) && {
+            blanks(mut p, text.bytes())
+            p == text.len
+        }
+        let read = try Value.parse(text)
+        if read is Err(BadNumber { .. }) { continue }
+        if (read is Ok(_)) != right { panic("judged wrongly: {text}") }
+        if !right { refused += 1 }
+    }
+    expect refused > 500 && refused < 2900
+}
+
+test "numbers of a document are the exact ones" {
+    var d = Dice { state: 5 }
+    for _ in 0..200000 {
+        provide Alloc = Arena(1.kib)
+        let exact = number(mut d)
+        let blank = BLANKS[d.roll(6)]
+        let text = "[{exact}{blank},\"0123456789012345678901234567890123456789\"]"
+        let Ok(List(items)) = try Value.parse(text) else { continue }
+        match items.at(0) {
+            Some(Int(x)) => assert exact.to_i64() == Some(x)
+            Some(Number(x)) => {
+                let y = exact.to_f64() else { panic("{exact}") }
+                if x.to_bits() != y.to_bits() { panic("{exact}: {x} and {y}") }
+            }
+            _ => panic("{exact}")
+        }
+    }
+}
+
+test "written trees read back at every depth, length and size" {
+    for depth in [1usize, 2, 15, 16, 17, 33, 200, 511] {
+        let (open, close) = ("[\{\"k\":".repeat(depth / 2), "\},7]".repeat(depth / 2))
+        let text = "{open}[]{close}"
+        expect Value.parse(text)?.to_json() == text
+    }
+    for long in 0..200usize {
+        let (part, more) = ("a".repeat(long), "é\\n\\\"".repeat(long))
+        let text = "[\"{part}\",\{\"{part}\":\"{more}\",\"{more}\":\"{part}\"\},\"{more}\"]"
+        expect Value.parse(text)?.to_json() == text
+        let list = "[{text},{text}]"
+        expect Value.parse(list)?.to_json() == list
+    }
+    var x = 1i64
+    for _ in 0..19 {
+        for y in [x - 1, x, x + 1, 0 - x, 1 - x, i64.MAX, i64.MIN] {
+            let text = "[{y},\{\"a\":{y},\"b\":[{y}]\},{y}]"
+            expect Value.parse(text)?.to_json() == text
+        }
+        x *%= 10
+    }
+}
+
+@derive(Json, Eq, Debug)
+enum Size {
+    Small
+    Large(u32)
+}
+
+@derive(Json, Eq, Debug)
+struct Inner {
+    flag: bool
+    whole: Value?
+}
+
+@derive(Json, Eq, Debug)
+struct Record {
+    name: str
+    count: i64
+    share: f64?
+    tags: Vec<str>
+    inner: Inner?
+    size: Size?
+}
+
+@derive(Json, Eq, Debug)
+struct Records { records: Vec<Record>, more: Vec<Record>? }
+
+impl Made {
+    fn field(mut self, mut d: Dice, name: str, mut count: usize)
+        needs Alloc
+    {
+        if count > 0 { self.both(",") }
+        count += 1
+        self.blank(mut d)
+        self.both("\"{name}\"")
+        self.blank(mut d)
+        self.both(":")
+        self.blank(mut d)
+    }
+    fn noise(mut self, mut d: Dice, mut count: usize)
+        needs Alloc
+    {
+        for _ in 0..d.roll(3) {
+            let name = ["other", "names", "", "inner2", "\\u006eame2"][d.roll(5)]
+            self.field(mut d, name, mut count)
+            self.value(mut d, 2 + d.roll(4))
+        }
+    }
+    fn record(mut self, mut d: Dice)
+        needs Alloc
+    {
+        self.blank(mut d)
+        self.both("\{")
+        var count = 0usize
+        let first = d.roll(6)
+        for k in 0..6usize {
+            self.noise(mut d, mut count)
+            match (k + first) % 6 {
+                0 => {
+                    self.field(mut d, "name", mut count)
+                    self.string(mut d)
+                }
+                1 => {
+                    self.field(mut d, "count", mut count)
+                    let x = (d.next() >> d.roll(64) as u32) as i64
+                    self.both("{x}")
+                }
+                2 => {
+                    self.field(mut d, "share", mut count)
+                    let x = number(mut d)
+                    self.both(if d.roll(4) == 0 { "null" } else { x })
+                }
+                3 => {
+                    self.field(mut d, "tags", mut count)
+                    self.both("[")
+                    for i in 0..d.roll(5) {
+                        if i > 0 { self.both(",") }
+                        self.blank(mut d)
+                        self.string(mut d)
+                    }
+                    self.both("]")
+                }
+                4 if d.roll(3) > 0 => {
+                    self.field(mut d, "inner", mut count)
+                    self.both("\{")
+                    var inner = 0usize
+                    self.noise(mut d, mut inner)
+                    self.field(mut d, "flag", mut inner)
+                    self.both(["true", "false"][d.roll(2)])
+                    if d.roll(2) == 0 {
+                        self.field(mut d, "whole", mut inner)
+                        self.value(mut d, 4)
+                    }
+                    self.noise(mut d, mut inner)
+                    self.both("\}")
+                }
+                5 if d.roll(3) > 0 => {
+                    self.field(mut d, "size", mut count)
+                    self.both(["\"Small\"", "\{\"Large\": 7\}"][d.roll(2)])
+                }
+                _ => {}
+            }
+            self.blank(mut d)
+        }
+        self.noise(mut d, mut count)
+        self.both("\}")
+        self.blank(mut d)
+    }
+    fn records(mut self, mut d: Dice)
+        needs Alloc
+    {
+        self.both("\{")
+        var count = 0usize
+        self.noise(mut d, mut count)
+        self.field(mut d, "records", mut count)
+        self.both("[")
+        for i in 0..d.roll(20) {
+            if i > 0 { self.both(",") }
+            self.record(mut d)
+        }
+        self.both("]")
+        self.noise(mut d, mut count)
+        self.both("\}")
+    }
+}
+
+test "a tree in a struct is the tree of its part of the text" {
+    var d = Dice { state: 3 }
+    var (groups, tags) = (0usize, 0usize)
+    for _ in 0..400 {
+        provide Alloc = Arena(64.kib)
+        var made = Made { text: String.new(), plain: String.new() }
+        made.records(mut d)
+        let typed = parse<Records>(made.text)?
+        let tree = Value.parse(made.text)?
+        let all = tree.get("records") else { panic("no records") }
+        for (i, record) in typed.records.iter().enumerate() {
+            let same = all.at(i) else { panic("no record {i}") }
+            assert same.get("name") == Some(Value.Text(record.name))
+            assert same.get("count") == Some(Value.Int(record.count))
+            tags += record.tags.len
+            let inner = record.inner else { continue }
+            let whole = inner.whole else { continue }
+            let found = same.get("inner") else { panic("no inner of {i}") }
+            assert found.get("whole") == Some(whole)
+            if whole is Object(_) || whole is List(_) { groups += 1 }
+        }
+    }
+    expect groups > 100 && tags > 1000
+}
+
+test "many small trees in one text are read one after the other" {
+    var s = String.new()
+    s.push_str("[")
+    for i in 0..3000i64 {
+        if i > 0 { s.push_str(",") }
+        s.push_str("\{\"a\":[{i},\"\\n\"],\"b\":\{\"c\":[]\}\}")
+    }
+    s.push_str("]")
+    let all = parse<Vec<Value>>(s)?
+    expect all.len == 3000
+    for (i, x) in all.iter().enumerate() {
+        assert x.to_json() == "\{\"a\":[{i},\"\\n\"],\"b\":\{\"c\":[]\}\}"
+    }
+}

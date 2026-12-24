@@ -1,0 +1,37 @@
+use std.cpu.{AES, AES_IN_VECTORS, has_aes, has_wide_aes, on_cpu_with, on_newer_cpu}
+
+fn by_hardware(n: usize) -> usize
+    requires on_cpu_with(AES)
+{
+    n
+}
+
+fn four_at_once(n: usize) -> usize
+    requires on_cpu_with(AES_IN_VECTORS) && on_newer_cpu()
+{
+    n
+}
+
+fn after_two(n: usize, wanted: bool) -> usize {
+    if n > 3 && wanted && has_aes() { by_hardware(n) } else { n }
+}
+
+fn after_a_negation(n: usize, unwanted: bool) -> usize {
+    if n > 3 && !unwanted && has_wide_aes() { four_at_once(n) } else { n }
+}
+
+fn after_three(n: usize, wanted: bool) -> usize {
+    if wanted && n > 3 && n < 90 && has_wide_aes() { return four_at_once(n) }
+    n
+}
+
+fn the_other_question(n: usize, wanted: bool) -> usize {
+    if n > 3 && wanted && has_aes() { four_at_once(n) } else { n }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{after_two(7, true)} {after_a_negation(7, false)} {after_three(7, true)}")
+    Out.println("{the_other_question(1, true)}")
+}

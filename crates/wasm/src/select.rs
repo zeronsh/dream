@@ -1,9 +1,11 @@
 use crate::code::{Code, Fun, Num, Op, Var};
 use crate::helpers::Helper;
+use crate::module::Options;
 use crate::op::*;
 use crate::shape::Shape;
 use dream_base::{IndexVec, List, Span};
-use dream_ir::{BinOp, Block, Callee, Def, Function, Inst, InstId, Mem, Module, Sig, Slot, Term, TrapCode, Type, Value};
+use dream_cpu::Feature;
+use dream_ir::{BinOp, Block, Callee, Def, Function, Hint, Inst, InstId, Mem, Module, Sig, Slot, Term, TrapCode, Type, Value};
 
 const DEEPEST_TREE: u32 = 256;
 pub const LARGEST_FREE_OFFSET: i64 = 1 << 16;
@@ -27,10 +29,16 @@ enum Order {
     Writes,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Follows {
+    Yes,
+    No,
+}
+
 #[derive(Clone, Debug)]
 pub enum End {
     Jump(Block),
-    Branch(Block, Block),
+    Branch(Block, Block, Follows),
     Table(Vec<Block>, Block),
     Leave,
 }
@@ -60,6 +68,9 @@ pub struct Select<'a> {
     pub m: &'a Module,
     pub f: &'a Function,
     pub trace: bool,
+    pub small: bool,
+    pub relaxed: bool,
+    pub wide: bool,
     is_entry: bool,
     pub refused: Option<String>,
     pub body: Body,
@@ -76,7 +87,7 @@ pub struct Select<'a> {
     moves_stack: bool,
 }
 
-pub fn select(m: &Module, f: &Function, trace: bool, is_entry: bool) -> Result<Body, String> {
+pub fn select(m: &Module, f: &Function, options: &Options, is_entry: bool) -> Result<Body, String> {
     let mut uses = IndexVec::from_elem(0, f.values.len());
     for b in f.blocks.iter() {
         for &i in &b.insts {
@@ -88,7 +99,10 @@ pub fn select(m: &Module, f: &Function, trace: bool, is_entry: bool) -> Result<B
     let mut s = Select {
         m,
         f,
-        trace,
+        trace: options.map.is_some(),
+        small: options.small,
+        relaxed: options.features.has(Feature::RelaxedSimd),
+        wide: options.features.has(Feature::WideArithmetic),
         is_entry,
         refused: None,
         body: Body { pieces: IndexVec::from_raw(vec![None; f.blocks.len()]), ..Body::default() },
@@ -108,6 +122,9 @@ pub fn select(m: &Module, f: &Function, trace: bool, is_entry: bool) -> Result<B
         s.var_of(p);
     }
     s.body.params = s.body.vars.len();
+    if is_entry && options.starts_with_a_check {
+        s.check_that_it_fuses();
+    }
     s.enter();
     for b in dream_ir::cfg::reverse_postorder(f) {
         s.block(b);
@@ -193,6 +210,18 @@ impl<'a> Select<'a> {
         if self.is_inline(v) { self.f.def_inst(v) } else { None }
     }
 
+    fn check_that_it_fuses(&mut self) {
+        let near_one = 1.0 + f64::EPSILON;
+        for x in [near_one, near_one, -near_one * near_one] {
+            self.op(Op::F64(x.to_bits()));
+            self.put(f64x2_splat);
+        }
+        self.put(f64x2_relaxed_madd);
+        self.op(Op::Lane(f64x2_extract_lane, 0));
+        self.op(Op::F64(0));
+        self.put(f64_eq);
+        self.op(Op::TrapIf(TrapCode::Unfit, Span::NONE));
+    }
     fn enter(&mut self) {
         let mut size = 0u32;
         let mut align = STACK_ALIGN;
@@ -463,9 +492,15 @@ impl<'a> Select<'a> {
                 }
                 End::Jump(t.block)
             }
-            Term::Br { cond, then, els, .. } => {
+            Term::Br { cond, then, els, hint } => {
                 self.emit(cond);
-                End::Branch(then.block, els.block)
+                let seldom = |t: Block| f.blocks[t].cold || matches!(f.blocks[t].term, Term::Trap(_) | Term::Unreachable | Term::Fail(_));
+                let yes = match hint {
+                    Hint::Likely => true,
+                    Hint::Unlikely => false,
+                    Hint::None => !seldom(then.block) || seldom(els.block),
+                };
+                End::Branch(then.block, els.block, if yes { Follows::Yes } else { Follows::No })
             }
             Term::Switch { val, cases, default } => {
                 self.emit(val);
@@ -514,7 +549,7 @@ impl<'a> Select<'a> {
                 if let Some(flag) = flag {
                     self.get(flag);
                 }
-                End::Branch(err.block, ok.block)
+                End::Branch(err.block, ok.block, Follows::No)
             }
             Term::TailCall(callee, args) => {
                 for v in &f.vals[args] {

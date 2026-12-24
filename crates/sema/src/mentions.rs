@@ -1,6 +1,6 @@
 use crate::Known;
 use dream_ast::token::TokenKind;
-use dream_ast::{Ast, FnFlavor, ItemId, ItemKind, UseTree};
+use dream_ast::{Ast, Sheet, FnFlavor, ItemId, ItemKind, UseTree};
 use dream_base::{FxHashSet, Symbol, sym};
 use dream_thir::{DefId, DefKind};
 
@@ -37,7 +37,7 @@ pub struct Node {
     pub is_macro: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Mentions {
     all: Vec<Mention>,
     pub nodes: Vec<Node>,
@@ -123,7 +123,7 @@ pub fn aliases(a: &Ast, u: &UseTree, out: &mut Vec<Symbol>) {
 }
 
 impl Known {
-    pub fn index_mentions(&mut self, asts: &[Ast], first: usize) {
+    pub fn index_mentions(&mut self, asts: &[Sheet], first: usize) {
         let s = &mut self.0;
         let mut all = Mentions::default();
         for (i, a) in asts.iter().enumerate().skip(first) {

@@ -22,7 +22,8 @@ impl<'a> Work<'a> {
         self.total.add(&self.cpu.cost(k, Width::B16), times);
     }
     fn vector(&mut self, k: Kind, times: f64) {
-        self.total.add(&self.cpu.cost(at_width(k, self.width), self.width), times);
+        let k = if has_masks(self.cpu) { at_width(k, self.width) } else { k };
+        self.total.add(&self.cpu.cost(k, self.width), times);
     }
     fn alu(&mut self, times: f64) {
         self.vector(Kind::VAdd, times);
@@ -43,7 +44,14 @@ impl<'a> Work<'a> {
 
 pub fn widths_of(cpu: &Cpu) -> impl Iterator<Item = u32> {
     let widest = cpu.vector_bytes();
-    [cpu.vector_width().bytes(), 64].into_iter().filter(move |w| *w <= widest)
+    let grouped = if groups_registers(cpu) { WHOLE } else { 0 };
+    [cpu.vector_width().bytes(), grouped, 64].into_iter().filter(move |w| (1..=widest).contains(w))
+}
+
+pub(super) const MOST_GROUPED: u32 = 64;
+
+pub fn groups_registers(cpu: &Cpu) -> bool {
+    cpu.arch == Arch::Rv64 && cpu.has_vectors()
 }
 
 pub fn has_masks(cpu: &Cpu) -> bool {
@@ -51,7 +59,7 @@ pub fn has_masks(cpu: &Cpu) -> bool {
 }
 
 pub fn converts_long(cpu: &Cpu) -> bool {
-    has_masks(cpu) || cpu.arch == Arch::A64
+    has_masks(cpu) || matches!(cpu.arch, Arch::A64 | Arch::Rv64)
 }
 
 pub fn supported(f: &Function, op: &Inst) -> bool {
@@ -123,6 +131,34 @@ fn neon_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) -> bool {
     true
 }
 
+fn rvv_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) -> bool {
+    let n = r.split(vf, ty.scalar_bytes());
+    match *op {
+        Inst::Bin(_, a, _) if f.ty(a) == Type::B1 => r.alu(n),
+        Inst::Bin(o, a, b) => match o {
+            _ if o.is_float() => return false,
+            BinOp::Mul => r.vector(Kind::VMul64, n),
+            BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem => {
+                r.vector(Kind::VMul64, 2.0 * n);
+                r.alu(3.0 * n);
+            }
+            BinOp::Shl | BinOp::LShr | BinOp::AShr | BinOp::Rotl | BinOp::Rotr => r.alu(if f.as_iconst(a).or(f.as_iconst(b)).is_some() { n } else { 1.5 * n }),
+            _ => r.alu(n),
+        },
+        Inst::Un(UnOp::FSqrt | UnOp::FFloor | UnOp::FCeil | UnOp::FTrunc | UnOp::FRound, _) => return false,
+        Inst::Un(UnOp::Abs, _) => r.alu(2.0 * n),
+        Inst::Un(..) => r.alu(n),
+        Inst::Cmp(_, a, _) => r.alu(r.split(vf, f.ty(a).scalar_bytes())),
+        Inst::Cast(CastOp::Zext | CastOp::Sext, _, a) if f.ty(a) != Type::B1 => r.vector(Kind::VExtend, n),
+        Inst::Cast(CastOp::Trunc, to, a) if to != Type::B1 && to.scalar_bytes() < f.ty(a).scalar_bytes() => {
+            let steps = (f.ty(a).scalar_bytes() / to.scalar_bytes()).trailing_zeros();
+            r.vector(Kind::VTrunc, (0..steps).map(|k| r.split(vf, to.scalar_bytes() << (k + 1)) * if vf * (to.scalar_bytes() << (k + 1)) > r.width.bytes() { 1.0 } else { 0.5 }).sum::<f64>().max(1.0));
+        }
+        _ => return false,
+    }
+    true
+}
+
 fn at_width(k: Kind, w: Width) -> Kind {
     match k {
         _ if w != Width::B64 => k,
@@ -134,7 +170,12 @@ fn at_width(k: Kind, w: Width) -> Kind {
 }
 
 fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
-    if r.cpu.arch == Arch::A64 && neon_op(r, f, op, ty, vf) {
+    let known = match r.cpu.arch {
+        Arch::A64 => neon_op(r, f, op, ty, vf),
+        Arch::Rv64 => rvv_op(r, f, op, ty, vf),
+        _ => false,
+    };
+    if known {
         return;
     }
     let n = r.split(vf, ty.scalar_bytes());
@@ -273,7 +314,7 @@ fn vector_op(r: &mut Work, f: &Function, op: &Inst, ty: Type, vf: u32) {
                 CastOp::Bitcast => {}
                 CastOp::FpExt => r.vector(Kind::FConvertWiden, wide),
                 CastOp::FpTrunc => r.vector(Kind::FConvertNarrow, wide),
-                CastOp::SiToFp | CastOp::UiToFp if s == 8 && !wide_integers && r.cpu.arch != Arch::A64 => {
+                CastOp::SiToFp | CastOp::UiToFp if s == 8 && !wide_integers && !converts_long(r.cpu) => {
                     r.alu(4.0 * wide);
                     r.vector(Kind::FAdd, 2.0 * wide);
                 }
@@ -360,7 +401,8 @@ fn widths(f: &Function, p: &Plan) -> (u32, u32) {
     if big < small { (8, 8) } else { (small, big) }
 }
 
-pub fn epilogue(f: &Function, p: &Plan) -> Option<u32> {
+pub fn epilogue(cpu: &Cpu, f: &Function, p: &Plan) -> Option<u32> {
+    let grouped = groups_registers(cpu) && p.vector > WHOLE;
     if p.masked.is_some() {
         return None;
     }
@@ -368,7 +410,7 @@ pub fn epilogue(f: &Function, p: &Plan) -> Option<u32> {
     if p.may_be_masked() {
         return (p.trip.known.is_none_or(|k| !k.is_multiple_of(p.vf as u64))).then(|| p.vf.min(p.vector / big));
     }
-    let whole = p.vector.max(WHOLE);
+    let whole = if grouped { WHOLE } else { p.vector.max(WHOLE) };
     let vf = if small == 1 { whole / 2 } else { whole / big.max(small) };
     let simple = p.conflicts.is_empty() && p.start_checks.is_empty() && !p.leave_one | (p.gap && p.latch_exit.is_some() && p.limits.is_empty());
     let left = p.trip.known.map_or(u64::MAX, |k| p.left_of(k) - p.leave_one as u64);
@@ -400,7 +442,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
     let chain = chain.chain(p.scans.values().map(|s| s.terms.len())).max().unwrap_or(0) as f64;
     let scalar_cycles = scalar.cycles().max(chain * cpu.latency(Kind::Alu, Width::B16) as f64).max(added_in_order(cpu, p)).max(1.0) + branches;
     let (small, big) = widths(f, p);
-    let most = pl.most_turns(&p.trip);
+    let most = pl.most_turns(&p.trip).min(pl.s.most_turns_in_a_slot(p.l).unwrap_or(u64::MAX));
     let search = p.trip.known.is_none() && pl.searches(p);
     if search && most <= SHORT_SEARCH {
         if std::env::var_os("DREAM_VEC_DEBUG").is_some() {
@@ -413,6 +455,9 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
     for (bytes, vf) in widths_of(cpu).flat_map(|w| (1..9).map(move |k| (w, 1 << k))) {
         let whole = if p.reds.is_empty() { bytes } else { bytes.max(WHOLE) };
         let top = (4 * whole / small).min(8 * whole / big).min(max_vf);
+        if groups_registers(cpu) && (vf * big > bytes || vf * big < bytes && bytes > cpu.vector_width().bytes()) {
+            continue;
+        }
         if vf > top || bytes > WHOLE && vf * big < bytes || !p.tables.is_empty() && vf < super::cuts::FEWEST_LANES {
             continue;
         }
@@ -451,7 +496,7 @@ pub fn choose(pl: &mut Planner, p: &Plan, max_vf: u32) -> Option<(f64, u32, u32)
                 cycles += rest / whole as f64;
             }
             let per = cycles / vf as f64;
-            if best.is_none_or(|b| per < b.0 * 0.97) {
+            if best.is_none_or(|b| if groups_registers(cpu) { per <= b.0 } else { per < b.0 * 0.97 }) {
                 best = Some((per, vf, bytes));
             }
         }
@@ -479,7 +524,11 @@ fn pays_for_few(cycles: f64, vf: u64, scalar: f64, most: u64) -> bool {
 
 fn added_in_order(cpu: &Cpu, p: &Plan) -> f64 {
     let each = |s: &Sum| s.steps.len() as f64 * cpu.latency(if s.op == BinOp::FMul { Kind::FMul } else { Kind::FAdd }, Width::B16) as f64;
-    p.sums.iter().map(each).fold(0.0, f64::max)
+    p.sums.iter().filter(|s| !adds_lanes_in_order(cpu, s)).map(each).fold(0.0, f64::max)
+}
+
+fn adds_lanes_in_order(cpu: &Cpu, s: &Sum) -> bool {
+    cpu.arch == Arch::Rv64 && s.op != BinOp::FMul && s.steps.len() == 1
 }
 
 fn slowest(cpu: &Cpu, p: &Plan, width: Width) -> f64 {
@@ -528,15 +577,33 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                 r.vector(access, 1.0);
                 r.shuffle(1.0);
             }
+            Shape::Strided { factor, group, .. } if p.grouped && m.store.is_none() => {
+                if p.reads_whole_records(factor, group, m.ty.bytes(), vf) {
+                    r.vector(access, 0.7 * r.split(vf, factor * m.ty.bytes()));
+                    r.vector(Kind::VTrunc, factor.trailing_zeros() as f64 * r.split(vf, 2 * m.ty.bytes()));
+                } else {
+                    r.scalar(Kind::Load, vf as f64);
+                }
+            }
+            Shape::Strided { factor, .. } if p.narrows(factor, m.ty.bytes(), vf) => {
+                r.vector(access, n);
+                r.alu(2.0 * factor.trailing_zeros() as f64 * n);
+            }
+            Shape::Gather if p.grouped && m.store.is_none() && m.stride != 0 => r.scalar(Kind::Load, vf as f64),
             Shape::Strided { factor, group, .. } => {
-                r.vector(access, n * if m.store.is_some() { 1.0 } else { 0.7 * factor as f64 });
+                let at_once = factor == 3 && cpu.arch == Arch::A64 && vf * m.ty.bytes() >= bytes && (m.store.is_some() || p.whole_group(group, factor));
+                r.vector(access, n * match (m.store.is_some(), at_once) {
+                    (true, true) => 2.0,
+                    (true, false) | (_, true) => 1.0,
+                    _ => 0.7 * factor as f64,
+                });
                 let stages = super::weave::stages(factor, m.ty.bytes(), (vf * m.ty.bytes()).min(bytes), m.store.is_none()).filter(|_| if m.store.is_some() { p.weaves(factor) } else { p.woven(group, factor) });
-                r.shuffle(stages.map_or(1.5 * (factor - 1) as f64, |s| s as f64) * n);
+                r.shuffle(if at_once { n } else { stages.map_or(1.5 * (factor - 1) as f64, |s| s as f64) * n });
             }
             Shape::Table => {
-                let blocks = p.table_blocks(m.inst) as f64;
-                r.shuffle(blocks * n);
-                r.alu(2.0 * (blocks - 1.0) * n);
+                let (lookups, joins) = p.table_steps(m.inst);
+                r.shuffle(lookups as f64 * n);
+                r.alu(joins as f64 * n);
             }
             Shape::Gather if let Some(k) = p.held_for(f, m) => {
                 r.vector(access, ((vf >> k) as f64).clamp(1.0, n));
@@ -603,7 +670,7 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                         r.vector(Kind::FConvertWiden, wide);
                     } else {
                         r.vector(Kind::FConvert, wide);
-                        if !signed && !p.converts_directly() && r.cpu.arch != Arch::A64 {
+                        if !signed && !p.converts_directly() {
                             r.alu(2.0 * wide);
                             r.vector(Kind::FConvert, wide);
                             r.vector(Kind::FAdd, 2.0 * wide);
@@ -617,7 +684,10 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                     r.vector(Kind::FAdd, r.split(vf, 8));
                 } else if let Some(how) = p.products.get(&v) {
                     let n = r.split(vf, 4);
-                    if how.summed && r.split(vf, 2) * 2.0 == n {
+                    if how.small.is_some() && r.split(vf, 1) * 4.0 == n {
+                        r.vector(Kind::VMadd, r.split(vf, 1));
+                        r.alu(2.0 * r.split(vf, 1));
+                    } else if how.summed && r.split(vf, 2) * 2.0 == n {
                         r.vector(Kind::VMadd, 0.5 * n);
                     } else {
                         r.vector(Kind::VMul16, n);
@@ -652,9 +722,13 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
     }
     for s in &p.sums {
         let steps = (s.steps.len() as u32 * vf) as f64;
-        r.scalar(if s.op == BinOp::FMul { Kind::FMul } else { Kind::FAdd }, steps);
-        r.scalar(Kind::VShufB, steps * 0.75);
         let bytes = f.ty(s.param).scalar_bytes();
+        if adds_lanes_in_order(cpu, s) {
+            r.vector(Kind::FAdd, 2.0 * r.split(vf, bytes));
+        } else {
+            r.scalar(if s.op == BinOp::FMul { Kind::FMul } else { Kind::FAdd }, steps);
+            r.scalar(Kind::VShufB, steps * 0.75);
+        }
         r.shuffle(joints(vf * bytes, r.split(vf, bytes)) * s.steps.len() as f64);
         let gates = s.steps.iter().filter(|x| x.gate.is_some()).count() as f64;
         r.vector(Kind::VBlendVar, gates * r.split(vf, f.ty(s.param).scalar_bytes()));

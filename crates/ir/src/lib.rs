@@ -2,6 +2,7 @@
 pub mod blocks;
 pub mod build;
 pub mod cfg;
+pub mod compact;
 pub mod edit;
 pub mod entries;
 pub mod floats;
@@ -11,6 +12,7 @@ pub mod nest;
 pub mod parse;
 pub mod passed;
 pub mod print;
+pub mod scalar;
 pub mod verify;
 
 pub use build::Builder;
@@ -18,6 +20,7 @@ use dream_base::{IndexVec, List, Pool, Span, newtype_index};
 
 pub const THREAD_BLOCK_WORDS: usize = 256;
 pub const RESUMED: &str = ".resumed";
+pub const FOR_SIZE: &str = "rt.for_size";
 
 newtype_index!(pub struct FuncId, "@");
 newtype_index!(pub struct GlobalId, "g");
@@ -177,6 +180,11 @@ impl Cc {
         use Cc::*;
         match self { Eq => Eq, Ne => Ne, Slt => Sgt, Sgt => Slt, Sle => Sge, Sge => Sle, Ult => Ugt, Ugt => Ult, Ule => Uge, Uge => Ule }
     }
+    pub fn holds(self, a: i64, b: i64) -> bool {
+        use Cc::*;
+        let (x, y) = (a as u64, b as u64);
+        match self { Eq => a == b, Ne => a != b, Slt => a < b, Sle => a <= b, Sgt => a > b, Sge => a >= b, Ult => x < y, Ule => x <= y, Ugt => x > y, Uge => x >= y }
+    }
     pub fn other_sign(self) -> Cc {
         use Cc::*;
         match self { Eq => Eq, Ne => Ne, Slt => Ult, Ult => Slt, Sle => Ule, Ule => Sle, Sgt => Ugt, Ugt => Sgt, Sge => Uge, Uge => Sge }
@@ -204,9 +212,18 @@ ops! {
         AesEnc = "aesenc", AesEncLast = "aesenclast", AesDec = "aesdec", AesDecLast = "aesdeclast",
         AesKeyed = "aeskeyed", AesKeyedLast = "aeskeyedlast", AesUnkeyed = "aesunkeyed", AesUnkeyedLast = "aesunkeyedlast",
         ExtractBits = "extractbits", DepositBits = "depositbits", MulLow52 = "mullow52", MulHigh52 = "mulhigh52",
+        Sha512Msg1 = "sha512msg1",
     }
 }
-ops! { pub enum ShaOp { Rounds = "rounds", Hash = "hash", HashSecond = "hashsecond", Schedule = "schedule" } }
+ops! { pub enum ShaOp { Rounds = "rounds", Hash = "hash", HashSecond = "hashsecond", Schedule = "schedule", Hash512 = "hash512", HashSecond512 = "hashsecond512", Schedule512 = "schedule512" } }
+impl ShaOp {
+    pub fn words(self) -> Type {
+        match self {
+            ShaOp::Rounds | ShaOp::Hash | ShaOp::HashSecond | ShaOp::Schedule => Type::I32.vec(4),
+            ShaOp::Hash512 | ShaOp::HashSecond512 | ShaOp::Schedule512 => Type::I64.vec(2),
+        }
+    }
+}
 impl DigestOp {
     pub fn takes(self, ty: Type) -> bool {
         use DigestOp::*;
@@ -215,6 +232,7 @@ impl DigestOp {
             ExtractBits | DepositBits => ty == Type::I64 || ty == Type::I32,
             ClmulLow | ClmulHigh | MulLow52 | MulHigh52 => [2, 4, 8].iter().any(|n| ty == Type::I64.vec(*n)),
             ShaMsg1 | ShaMsg2 => ty == Type::I32.vec(4),
+            Sha512Msg1 => ty == Type::I64.vec(2),
             AesEnc | AesEncLast | AesDec | AesDecLast => [16, 32, 64].iter().any(|n| ty == Type::I8.vec(*n)),
             AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => ty == Type::I8.vec(16),
         }
@@ -243,10 +261,10 @@ ops! { pub enum Order { Relaxed = "relaxed", Acquire = "acquire", Release = "rel
 ops! {
     pub enum TrapCode {
         Bounds = "bounds", Overflow = "overflow", DivZero = "divzero", Assert = "assert", Unreachable = "unreachable",
-        Shift = "shift", Cast = "cast", StackOverflow = "stackoverflow", OutOfMemory = "oom", Expect = "expect", Panic = "panic",
+        Shift = "shift", Cast = "cast", StackOverflow = "stackoverflow", OutOfMemory = "oom", Expect = "expect", Panic = "panic", Unfit = "unfit",
     }
 }
-ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", System = "system", Wasm = "wasm", Chain = "chain", Interrupt = "interrupt" } }
+ops! { pub enum Conv { Dream = "dream", SysV = "sysv", Win64 = "win64", Aapcs = "aapcs", Apple = "apple", Lp64d = "lp64d", System = "system", Wasm = "wasm", Chain = "chain", Interrupt = "interrupt" } }
 impl Conv {
     pub const CHAIN_STACK: u32 = 256;
     pub const CHAIN_WORDS: usize = 11;
@@ -445,6 +463,9 @@ impl Param {
     pub fn pointer_align_log2(self) -> u32 {
         if self.has(Param::ON_STACK) { 0 } else { self.align_log2 as u32 }
     }
+    pub fn align_on_stack(self) -> u32 {
+        if self.has(Param::ON_STACK) { 1 << self.align_log2 } else { 1 }
+    }
     pub fn new(ty: Type) -> Param {
         Param { ty, flags: 0, align_log2: 0, deref: 0 }
     }
@@ -519,6 +540,7 @@ pub struct FuncAttrs {
     pub own_stack: bool,
     pub newer: bool,
     pub scalar: bool,
+    pub small: bool,
     pub export: bool,
     pub narrow: bool,
     pub grows: u32,

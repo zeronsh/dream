@@ -1,6 +1,9 @@
+@small
+
 use std.clips.{FILES, PNG, TEXTS, bytes_of, has_kind, kinds_in}
 use std.cursors.{picture_of, size_of_cursors}
 use std.desktop.{Spot, Stroke}
+use std.linuxscreen.{ask, copy, drag, paste, pop_up, take_drops, take_text}
 use std.os.{File, IoError, OsEnv, OsFs}
 use std.pane.{Pane, Rank}
 use std.screen.{Area, Board, Button, Clip, Cursor, Event, Phase, Place, Size, State, Wish}
@@ -135,7 +138,7 @@ enum What {
     Part
     Dragged
     Offers
-    Seek(u32)
+    Seek
     Aware(u32)
     Origin(u32)
     Nothing
@@ -314,6 +317,19 @@ fn to_latin(text: str) -> Vec<u8>
     var bytes: Vec<u8> = []
     for c in text.chars() { bytes.push(if c as u32 < 256 { c as u32 as u8 } else { b'?' }) }
     bytes
+}
+
+fn decimal_in(text: str) -> f64? {
+    let (whole, part) = if text.find(".") is Some(i) {
+        (text[..i], text[i + 1..])
+    } else {
+        (text, "")
+    }
+    if whole.len + part.len > 15 { return None }
+    var scale = 1.0
+    for _ in 0..part.len { scale *= 10.0 }
+    let rest = if part.len > 0 { part.to_int<u64>(10)? } else { 0 }
+    Some((whole.to_int<u64>(10)? as f64 * scale + rest as f64) / scale)
 }
 
 fn whole(place: str) -> Vec<u8>
@@ -626,8 +642,8 @@ impl X11 {
         let what = self.expected(two(b, 2))
         match what {
             Settled => self.finish_stage()
-            Given | Part => self.end_fetch()
-            Seek(_) | Aware(_) => self.seek_no_more(0)
+            Given | Part => self.go_on_fetching()
+            Seek | Aware(_) => self.seek_no_more(0)
             _ => {}
         }
         self.problem = "error {b[1]} of request {b[10]}.{two(b, 8)} for {four(b, 4):x}".to_string()
@@ -695,28 +711,10 @@ impl X11 {
             }
             Given => self.take_given(b, false)
             Part => self.take_given(b, true)
-            Dragged => self.tell_dragged(Place {
-                x: two(b, 12) as u16 as i16 as f64 / self.scale,
-                y: two(b, 14) as u16 as i16 as f64 / self.scale
-            })
-            Offers => {
-                self.drop_kinds.clear()
-                for i in 0..four(b, 16) as usize { self.note_kind(four(b, 32 + i * 4)) }
-            }
-            Seek(from) => {
-                let child = four(b, 8)
-                if child == 0 {
-                    self.seek_no_more(0)
-                } else {
-                    self.get_property(child, self.atoms[AWARE], false, Aware(child))
-                }
-            }
-            Aware(window) => if four(b, 16) > 0 {
-                self.seek_no_more(window)
-            } else if self.drag is Some(d) {
-                let at = d.x | d.y << 16
-                self.ask(40, 0, [self.root, window, at], Seek(window))
-            }
+            Dragged => self.tell_dragged(b)
+            Offers => self.hear_offers(b)
+            Seek => self.seek_in(four(b, 8))
+            Aware(window) => self.seek_on(window, four(b, 16) > 0)
             Origin(n) => self.change_in(
                 n,
                 |mut s| s.origin = (
@@ -735,7 +733,7 @@ impl X11 {
             let colon = line.find(":") else { continue }
             let value = line[colon + 1..].trim()
             match line[..colon] {
-                "Xft.dpi" => if value.to_f64() is Some(dots) && dots >= 48.0 && dots <= 960.0 {
+                "Xft.dpi" => if decimal_in(value) is Some(dots) && dots >= 48.0 && dots <= 960.0 {
                     self.scale = dots / 96.0
                 }
                 "Xcursor.theme" => self.theme = value.to_string()
@@ -839,19 +837,9 @@ impl X11 {
                 self.hear_size(n, two(b, 20), two(b, 22))
             }
             28 => self.hear_property(four(b, 4), four(b, 8), b[16] == 1)
-            29 => {
-                let which = four(b, 12)
-                if which == self.atoms[CLIPBOARD] { self.given = None }
-                if which == PRIMARY { self.chosen = None }
-            }
+            29 => self.lose_clip(four(b, 12))
             30 => self.hear_wish(b)
-            31 => if four(b, 8) == self.helper && self.is_fetching(four(b, 12), four(b, 16)) {
-                if four(b, 20) == 0 {
-                    self.end_fetch()
-                } else {
-                    self.get_property(self.helper, four(b, 20), true, Given)
-                }
-            }
+            31 => self.hear_given(b)
             33 => self.hear_message(four(b, 4), four(b, 8), b)
             35 => {
                 let major = b[1] as u32
@@ -906,6 +894,7 @@ impl X11 {
         self.change_in(n, |mut s| s.pane.change(State { is_focused: has, ..s.pane.state() }))
     }
 
+    @only_with(take_text)
     fn find_origin(mut self, number: u32)
         needs Alloc
     {
@@ -949,20 +938,36 @@ impl X11 {
         needs Alloc
     {
         let n = self.number_of(window) else { return }
-        if code == ESCAPE && is_down && self.drag is Some(d) && !d.is_dropped {
-            if d.target != 0 {
-                self.tell_window(d.target, d.target, LEAVE, [self.window_of(d.from), 0, 0, 0, 0])
-            }
-            self.drag = None
-            return
-        }
+        var is_used = false
+        if code == ESCAPE && is_down { self.end_drag(mut is_used) }
+        if is_used { return }
         if self.has_methods {
-            let (held, group) = self.typist.holds()
-            let symbol = self.typist.meaning(code)
-            self.strokes.push(Stroke { window: n, code, is_down, held, group, symbol })
+            self.keep_stroke(n, code, is_down)
         } else {
             self.strike(n, code, is_down)
         }
+    }
+
+    @only_with(drag)
+    fn end_drag(mut self, mut is_used: bool)
+        needs Alloc
+    {
+        let Some(d) = self.drag else { return }
+        if d.is_dropped { return }
+        if d.target != 0 {
+            self.tell_window(d.target, d.target, LEAVE, [self.window_of(d.from), 0, 0, 0, 0])
+        }
+        self.drag = None
+        is_used = true
+    }
+
+    @only_with(take_text)
+    fn keep_stroke(mut self, window: u32, code: u32, is_down: bool)
+        needs Alloc
+    {
+        let (held, group) = self.typist.holds()
+        let symbol = self.typist.meaning(code)
+        self.strokes.push(Stroke { window, code, is_down, held, group, symbol })
     }
 
     pub fn take_strokes(mut self) -> Vec<Stroke> { replace(mut self.strokes, []) }
@@ -1023,7 +1028,9 @@ impl X11 {
                     return self.tell(n, Scrolled { at, x, y, is_smooth: false, phase: Only, held })
                 }
                 if four(b, 56) & 0x10000 != 0 && self.pane(n).takes_touch { return }
-                if !is_down && self.drag is Some(d) && !d.is_let_go { return self.let_go() }
+                var is_used = false
+                if !is_down { self.let_go_at(mut is_used) }
+                if is_used { return }
                 let button = button_of(button)
                 if is_down {
                     let clicks = self.change_pane(n, |mut p| p.count_click(button, at, now_nanos()))
@@ -1033,9 +1040,9 @@ impl X11 {
                 }
             }
             6 => {
-                if self.drag is Some(d) && !d.is_let_go {
-                    return self.drag_to(fixed(b, 32) as u32, fixed(b, 36) as u32)
-                }
+                var is_used = false
+                self.drag_on(b, mut is_used)
+                if is_used { return }
                 self.scroll(n, at, b)
                 if at != self.at || self.over != Some(n) {
                     self.at = at
@@ -1130,23 +1137,30 @@ impl X11 {
     fn hear_property(mut self, window: u32, property: u32, is_gone: bool)
         needs Alloc
     {
-        if window == self.helper {
-            if property == self.atoms[GIVEN] &&
-                !is_gone &&
-                self.fetches.len > 0 &&
-                self.fetches[0].is_in_parts
-            {
-                self.get_property(self.helper, property, true, Part)
-            }
-            return
-        }
+        if window == self.helper { return self.hear_part(property, is_gone) }
         if self.number_of(window) is Some(n) {
             if property == self.atoms[STATE] {
                 self.get_property(window, property, false, States(n))
             }
             return
         }
-        if !is_gone { return }
+        if is_gone { self.give_more(window, property) }
+    }
+
+    @only_with(paste, take_drops)
+    fn hear_part(mut self, property: u32, is_gone: bool)
+        needs Alloc
+    {
+        let is_awaited = self.fetches.len > 0 && self.fetches[0].is_in_parts
+        if property == self.atoms[GIVEN] && !is_gone && is_awaited {
+            self.get_property(self.helper, property, true, Part)
+        }
+    }
+
+    @only_with(copy, drag)
+    fn give_more(mut self, window: u32, property: u32)
+        needs Alloc
+    {
         for i in 0..self.givings.len {
             if self.givings[i].to != window || self.givings[i].property != property { continue }
             return self.give_part(i)
@@ -1197,7 +1211,17 @@ impl X11 {
             } else if data[0] == self.atoms[SYNC] {
                 self.change_in(n, |mut s| s.wanted = Some((data[3], data[2])))
             }
-        } else if kind == self.atoms[ENTER] {
+        } else {
+            self.hear_drop(window, kind, data)
+            self.hear_drag(kind, data)
+        }
+    }
+
+    @only_with(take_drops)
+    fn hear_drop(mut self, window: u32, kind: u32, data: [u32; 5])
+        needs Alloc
+    {
+        if kind == self.atoms[ENTER] {
             self.drop_from = data[0]
             self.drop_kinds.clear()
             if data[1] & 1 != 0 {
@@ -1234,7 +1258,14 @@ impl X11 {
             } else {
                 self.tell_window(data[0], data[0], FINISHED, [window, 0, 0, 0, 0])
             }
-        } else if kind == self.atoms[STATUS] {
+        }
+    }
+
+    @only_with(drag)
+    fn hear_drag(mut self, kind: u32, data: [u32; 5])
+        needs Alloc
+    {
+        if kind == self.atoms[STATUS] {
             var again = false
             self.change_drag(|mut d| {
                 if d.target != data[0] { return }
@@ -1271,9 +1302,22 @@ impl X11 {
         0
     }
 
-    fn tell_dragged(mut self, at: Place)
+    @only_with(take_drops)
+    fn hear_offers(mut self, b: [u8])
         needs Alloc
     {
+        self.drop_kinds.clear()
+        for i in 0..four(b, 16) as usize { self.note_kind(four(b, 32 + i * 4)) }
+    }
+
+    @only_with(take_drops)
+    fn tell_dragged(mut self, b: [u8])
+        needs Alloc
+    {
+        let at = Place {
+            x: two(b, 12) as u16 as i16 as f64 / self.scale,
+            y: two(b, 14) as u16 as i16 as f64 / self.scale
+        }
         self.drop_at = at
         self.tell(self.drop_over, DragOver { at })
     }
@@ -1291,25 +1335,13 @@ impl X11 {
             (wish.size.width * k).round() as u32,
             (wish.size.height * k).round() as u32
         )
-        let spot = match (rank, wish.at) {
-            (Main, Some(p)) => (p.x * k) as i32 as u32 & 0xffff | (p.y * k) as i32 as u32 << 16
-            (Offers(n, p), _) => {
-                let from = self.origin_of(n)
-                let (x, y) = (from.0 + (p.x * k) as i32, from.1 + (p.y * k) as i32)
-                let (right, below) = (self.size.0 as i32, self.size.1 as i32)
-                let x = max(min(x, right - width as i32), 0)
-                let y = if y + height as i32 > below { max(y - height as i32, 0) } else { y }
-                x as u32 & 0xffff | y as u32 << 16
-            }
-            (Asks(n), _) => {
-                let from = self.origin_of(n)
-                let (wide, tall) = self.pixels_of(n)
-                let x = from.0 + (wide as i32 - width as i32) / 2
-                let y = from.1 + (tall as i32 - height as i32) / 3
-                x as u32 & 0xffff | y as u32 << 16
-            }
-            _ => (self.size.0 -| width) / 2 | (self.size.1 -| height) / 2 << 16
+        var spot = if wish.at is Some(p) {
+            (p.x * k) as i32 as u32 & 0xffff | (p.y * k) as i32 as u32 << 16
+        } else {
+            (self.size.0 -| width) / 2 | (self.size.1 -| height) / 2 << 16
         }
+        self.place_list(rank, width, height, mut spot)
+        self.place_question(rank, width, height, mut spot)
         let mask = 3u32 | 1 << 15 | 1 << 16 | 1 << 17 | 1 << 21 | 1 << 22
         let looks = 1u32 | 1 << 4 | 1 << 9 | 1 << 11
         self.send(1, self.depth, [
@@ -1351,7 +1383,7 @@ impl X11 {
         if rank is Asks(_) {
             self.change_property(window, a[STATE], ATOM, 32, [a[MODAL]].as_bytes())
         }
-        self.change_property(window, a[AWARE], ATOM, 32, [5u32].as_bytes())
+        self.welcome_drops(window)
         var hints = [0u32; 18]
         hints[0] = 1 << 3 | 1 << 4 | if wish.at is Some(_) { 1 << 2 } else { 0 }
         hints[3] = width
@@ -1391,13 +1423,46 @@ impl X11 {
         }
         if wish.is_hidden { s.pane.is_ready = true } else { self.send(8, 0, [window]) }
         self.shown[number] = Some(move s)
-        if rank is Offers(..) {
-            self.to(XI, 51, [window, 0, 0, 2 | 1 << 16 | 1 << 24, 0 | 1 << 16, GRABBED])
-            self.expect_reply(Nothing)
-            self.ask(31, 0, [window, 0, 1 | 1 << 8], Nothing)
-        }
+        if rank is Offers(..) { self.grab_for(window) }
         self.sync()
         number as u32
+    }
+
+    @only_with(pop_up)
+    fn place_list(self, rank: Rank, width: u32, height: u32, mut spot: u32) {
+        let Offers(n, p) = rank else { return }
+        let (from, k) = (self.origin_of(n), self.scale)
+        let (x, y) = (from.0 + (p.x * k) as i32, from.1 + (p.y * k) as i32)
+        let (right, below) = (self.size.0 as i32, self.size.1 as i32)
+        let x = max(min(x, right - width as i32), 0)
+        let y = if y + height as i32 > below { max(y - height as i32, 0) } else { y }
+        spot = x as u32 & 0xffff | y as u32 << 16
+    }
+
+    @only_with(ask)
+    fn place_question(self, rank: Rank, width: u32, height: u32, mut spot: u32) {
+        let Asks(n) = rank else { return }
+        let from = self.origin_of(n)
+        let (wide, tall) = self.pixels_of(n)
+        let x = from.0 + (wide as i32 - width as i32) / 2
+        let y = from.1 + (tall as i32 - height as i32) / 3
+        spot = x as u32 & 0xffff | y as u32 << 16
+    }
+
+    @only_with(take_drops)
+    fn welcome_drops(mut self, window: u32)
+        needs Alloc
+    {
+        self.change_property(window, self.atoms[AWARE], ATOM, 32, [5u32].as_bytes())
+    }
+
+    @only_with(pop_up)
+    fn grab_for(mut self, window: u32)
+        needs Alloc
+    {
+        self.to(XI, 51, [window, 0, 0, 2 | 1 << 16 | 1 << 24, 0 | 1 << 16, GRABBED])
+        self.expect_reply(Nothing)
+        self.ask(31, 0, [window, 0, 1 | 1 << 8], Nothing)
     }
 
     fn origin_of(self, number: u32) -> (i32, i32) {
@@ -1705,6 +1770,13 @@ impl X11 {
         if from is Selected { self.chosen.clone() } else { self.given.clone() }
     }
 
+    @only_with(copy, drag)
+    fn lose_clip(mut self, which: u32) {
+        if which == self.atoms[CLIPBOARD] { self.given = None }
+        if which == PRIMARY { self.chosen = None }
+    }
+
+    @only_with(copy, drag)
     fn hear_wish(mut self, b: [u8])
         needs Alloc
     {
@@ -1784,7 +1856,12 @@ impl X11 {
     {
         let is_board = offer == PRIMARY || offer == self.atoms[CLIPBOARD]
         let which = if is_board { offer } else { self.atoms[DRAGGED] }
-        self.fetches.push(Fetch { which, kind: self.atom_named(kind), into: file, since: now_nanos() })
+        self.fetches.push(Fetch {
+            which,
+            kind: self.atom_named(kind),
+            into: file,
+            since: now_nanos()
+        })
         if self.fetches.len > 1 && self.fetches[0].since + PATIENCE < now_nanos() {
             self.end_fetch()
         } else if self.fetches.len == 1 {
@@ -1799,6 +1876,25 @@ impl X11 {
         let (which, kind) = (self.fetches[0].which, self.fetches[0].kind)
         self.fetches[0].since = now_nanos()
         self.send(24, 0, [self.helper, which, kind, self.atoms[GIVEN], self.time])
+    }
+
+    @only_with(paste, take_drops)
+    fn hear_given(mut self, b: [u8])
+        needs Alloc
+    {
+        if four(b, 8) != self.helper || !self.is_fetching(four(b, 12), four(b, 16)) { return }
+        if four(b, 20) == 0 {
+            self.end_fetch()
+        } else {
+            self.get_property(self.helper, four(b, 20), true, Given)
+        }
+    }
+
+    @only_with(paste, take_drops)
+    fn go_on_fetching(mut self)
+        needs Alloc
+    {
+        self.end_fetch()
     }
 
     fn is_fetching(self, which: u32, kind: u32) -> bool {
@@ -1819,6 +1915,7 @@ impl X11 {
         if self.fetches.len > 0 { self.start_fetch() }
     }
 
+    @only_with(paste, take_drops)
     fn take_given(mut self, b: [u8], is_part: bool)
         needs Alloc
     {
@@ -1902,6 +1999,26 @@ impl X11 {
         }
     }
 
+    @only_with(drag)
+    fn drag_on(mut self, b: [u8], mut is_used: bool)
+        needs Alloc
+    {
+        if self.drag is Some(d) && !d.is_let_go {
+            self.drag_to(fixed(b, 32) as u32, fixed(b, 36) as u32)
+            is_used = true
+        }
+    }
+
+    @only_with(drag)
+    fn let_go_at(mut self, mut is_used: bool)
+        needs Alloc
+    {
+        if self.drag is Some(d) && !d.is_let_go {
+            self.let_go()
+            is_used = true
+        }
+    }
+
     fn drag_to(mut self, x: u32, y: u32)
         needs Alloc
     {
@@ -1912,9 +2029,33 @@ impl X11 {
             seeks = !d.seeks
             d.seeks = true
         })
-        if seeks { self.ask(40, 0, [self.root, self.root, x | y << 16], Seek(self.root)) }
+        if seeks { self.ask(40, 0, [self.root, self.root, x | y << 16], Seek) }
     }
 
+    @only_with(drag)
+    fn seek_in(mut self, child: u32)
+        needs Alloc
+    {
+        if child == 0 {
+            self.seek_no_more(0)
+        } else {
+            self.get_property(child, self.atoms[AWARE], false, Aware(child))
+        }
+    }
+
+    @only_with(drag)
+    fn seek_on(mut self, window: u32, is_aware: bool)
+        needs Alloc
+    {
+        if is_aware {
+            self.seek_no_more(window)
+        } else if self.drag is Some(d) {
+            let at = d.x | d.y << 16
+            self.ask(40, 0, [self.root, window, at], Seek)
+        }
+    }
+
+    @only_with(drag)
     fn seek_no_more(mut self, window: u32)
         needs Alloc
     {
@@ -1977,4 +2118,10 @@ impl X11 {
         }
         self.flush()
     }
+}
+
+test "dots on an inch are read as they are written" {
+    expect decimal_in("96") == Some(96.0) && decimal_in("120.5") == Some(120.5)
+    expect decimal_in("143.99") == Some(143.99) && decimal_in("1e3") is None
+    expect decimal_in("") is None && decimal_in("96.x") is None && decimal_in("-1") is None
 }

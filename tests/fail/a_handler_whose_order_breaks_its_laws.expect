@@ -1,0 +1,15 @@
+error[E0701]: `Held<Odd>` cannot promise what `Place` ensures
+  --> tests/fail/a_handler_whose_order_breaks_its_laws.dream:29:21
+   |
+29 |     provide Place = Held { x: Odd { a: 1, b: 1 }, y: Odd { a: 1, b: 2 } }
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = this handler is only proven for types whose order keeps its laws, and one of its types breaks them: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large
+
+error[E0701]: `By` cannot promise what `At<Odd>` ensures
+  --> tests/fail/a_handler_whose_order_breaks_its_laws.dream:30:23
+   |
+30 |     provide At<Odd> = By { n: 1 }
+   |                       ^^^^^^^^^^^
+   = this handler is only proven for types whose order keeps its laws, and one of its types breaks them: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large
+
+2 errors; `dream explain E0701` tells more

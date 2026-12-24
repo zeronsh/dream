@@ -26,6 +26,13 @@ pub foreign union Word {
     bytes: [u8; 8]
 }
 
+pub foreign struct Scaled {
+    count: i32
+    by: f32
+}
+
+pub foreign struct Alone { count: i32 }
+
 @packed
 pub foreign struct Tight {
     kind: u8
@@ -47,6 +54,8 @@ pub struct Counter {
 }
 
 pub foreign fn add(a: i32, b: i32) -> i32 { a +% b }
+
+pub foreign fn is_owed(s: Scaled, a: Alone) -> bool { s.count == -7 && s.by == 0.5 && a.count == -9 }
 
 pub foreign fn middle(a: Point, b: view Point) -> Point {
     Point { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 }
@@ -113,12 +122,14 @@ pub foreign fn time_goes_on(count: usize) -> bool
 {
     let start = Clock.now()
     var last = start
-    for _ in 0..count {
+    var read = 0usize
+    while read < count || last == start {
         let now = Clock.now()
         if now < last { return false }
         last = now
+        read += 1
     }
-    last > start
+    true
 }
 
 pub foreign let moves: i64 = 40

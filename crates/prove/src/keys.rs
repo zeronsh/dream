@@ -129,6 +129,10 @@ impl<'a, 'p> Keys<'a, 'p> {
         if let Some(s) = p.services.get(&def) {
             d.generics(&s.generics);
             d.methods(&s.methods);
+            if s.methods.iter().any(|m| p.fns.get(&m.1).is_some_and(|f| f.has_contracts)) {
+                note(Read::around(def));
+                p.impls_of_service.get(&def).into_iter().flatten().for_each(|i| d.def(*i));
+            }
         }
         if let Some(i) = p.impls.get(&def) {
             d.implementation(i);
@@ -505,7 +509,7 @@ impl Digest<'_, '_> {
     }
 
     fn contracts(&mut self, b: &Body) {
-        self.n(b.requires.len() as u32);
+        self.n(b.requires.len() as u32 * 2 | !b.raw_requires.is_empty() as u32);
         let mut stack: Vec<ExprId> = b.requires.iter().chain(&b.ensures).copied().collect();
         let mut seen = FxHashSet::default();
         while let Some(e) = stack.pop() {
@@ -629,6 +633,10 @@ impl Digest<'_, '_> {
             }
             ExprKind::Bytes(s) => {
                 self.n(6);
+                self.sym(s);
+            }
+            ExprKind::Wide(s) => {
+                self.n(57);
                 self.sym(s);
             }
             ExprKind::Local(l) => self.ids(&[7, l.0]),

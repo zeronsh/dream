@@ -194,7 +194,9 @@ pub fn split(f: &mut Function, known: &mut Known, skip: &mut FxHashSet<Block>, c
             }
             s.focus(l);
             let Some(v) = survey(&mut s, l) else { continue };
-            let gain = v.items.iter().filter(|x| x.safe.limit().is_some()).count();
+            let limited = || v.items.iter().filter(|x| x.safe.limit().is_some());
+            let costly = shape.exits.len() == 1 || limited().any(|x| x.code != TrapCode::Overflow);
+            let gain = if costly { limited().count() } else { 0 };
             let Some((_, trip)) = &v.trip else { continue };
             let searches = shape.exits.len() > 1 && size > SEARCH_SIZE;
             let copies = if v.items.len() == gain && !v.barrier && !searches { factor(f, &n, l, &v.items.iter().map(|x| x.inst).collect::<Vec<_>>(), cpu) } else { 1 };

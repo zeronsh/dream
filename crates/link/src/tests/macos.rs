@@ -50,8 +50,8 @@ const EVERY: [(bool, bool); 3] = [(true, false), (false, false), (true, true)];
 #[test]
 fn exits_with_status_and_a_valid_signature() {
     let c = exits_with(42);
-    for (symbols, debug_info) in EVERY {
-        let options = Options { symbols, debug_info, ..Options::default() };
+    for ((symbols, debug_info), few_pages) in EVERY.into_iter().flat_map(|e| [(e, false), (e, true)]) {
+        let options = Options { symbols, debug_info, few_pages, ..Options::default() };
         assert_eq!(c.run_with(options), (42, "".into(), "".into()));
         let path = written(&c.link(options).unwrap(), "signed");
         let check = Command::new("/usr/bin/codesign").args(["-v", "--strict"]).arg(&path).output().unwrap();
@@ -265,7 +265,7 @@ fn starts_threads() {
 
 #[test]
 fn pointers_in_globals_are_moved_with_the_program() {
-    for writable in [false, true] {
+    for (writable, few_pages) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut c = Case::default();
         let exit = Sym::Func(FuncId(2));
         let count = 9000u32;
@@ -295,7 +295,7 @@ fn pointers_in_globals_are_moved_with_the_program() {
         c.module.globals.push(Global { name: "table".into(), data: vec![0; count as usize * 24], relocs: (0..count).rev().map(|i| (i * 24, letters, i as i64 % 4)).collect(), writable, align_log2: 3, ..Default::default() });
         c.module.globals.push(Global { name: "letters".into(), data: vec![0, 1, 2, 3], ..Default::default() });
         c.module.globals.push(Global { name: "functions".into(), data: vec![0; 16], relocs: vec![(8, Sym::Func(FuncId(1)), 0)], ..Default::default() });
-        assert_eq!(c.run(), (7, "".into(), "".into()));
+        assert_eq!(c.run_with(Options { few_pages, ..Options::default() }), (7, "".into(), "".into()));
     }
 }
 
@@ -433,4 +433,15 @@ fn c_functions_need_stack() {
     let main = FuncId(0);
     c.at(main).callees = vec![FuncId(1)];
     assert!(stack_needs(&c.program(Target::A64_MACOS))[0].unwrap() > 16 << 10);
+}
+
+#[test]
+fn a_place_that_nobody_keeps_is_not_taken_from_a_global() {
+    let mut c = Case::default();
+    c.asm("main", |a| {
+        a.set_target(Target::A64_MACOS.with(Form::Hosted));
+        a.set_thread_ptr(Reg::X28, Reg::X4);
+        a.ret();
+    });
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.link(Options::default()))).is_err());
 }

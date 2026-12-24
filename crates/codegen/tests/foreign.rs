@@ -1,4 +1,4 @@
-#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#![cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd")))]
 
 mod common;
 use common::compile_all;
@@ -33,7 +33,7 @@ extern "C" fn enlarged(a: i64, b: f64) -> Large {
 }
 
 fn shape(size: u32, scalars: &[(u32, Type)]) -> Shape {
-    Shape { size, align: 8, align_of_parts: 8, is_record: true, has_gaps: false, narrow: None, scalars: scalars.to_vec() }
+    Shape { size, align: 8, align_of_parts: 8, is_record: true, has_gaps: false, stays_whole: false, narrow: None, scalars: scalars.to_vec() }
 }
 fn mixed() -> Shape {
     shape(16, &[(0, Type::I64), (8, Type::F64)])

@@ -3,7 +3,7 @@ use crate::judge::{Judge, Tally};
 use crate::quick::Quick;
 use crate::smt::rules::Rule;
 use crate::smt::{Limits, Solver, Verdict, check::check, sat::Origin};
-use crate::term::{Arena, K, Op, T};
+use crate::term::{Arena, INF, K, NEG_INF, Op, T, int_bounds};
 use dream_base::{FxHashMap, FxHashSet, sym};
 use dream_thir::IntTy;
 
@@ -479,6 +479,105 @@ fn the_quick_tier_agrees_with_brute_force() {
     let rounds = std::env::var("PROVE_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(4000u64);
     let start = std::env::var("PROVE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0u64);
     let proven: usize = dream_base::par::par_map(rounds as usize, 16, |i| quick_round(start + i as u64)).into_iter().sum();
+    eprintln!("{rounds} rounds: {proven} goals proven");
+    assert!(proven as u64 > rounds / 2);
+}
+
+struct Sum {
+    k: i128,
+    c: Vec<i128>,
+}
+impl Sum {
+    fn new(r: &mut Rand, n: usize) -> Sum {
+        let near = |r: &mut Rand, x: i128| x + r.below(3) as i128 - 1;
+        let least = i64::MIN as i128;
+        let c = (0..n)
+            .map(|_| match r.below(8) {
+                0 | 1 => 0,
+                2 => 1,
+                3 => -1,
+                4 => least,
+                5 => near(r, -least),
+                6 => near(r, least / 2),
+                _ => near(r, 1 << 80),
+            })
+            .collect();
+        let k = [0, 1, -1, least, -least, 1 << 100, -1 << 100][r.below(7) as usize];
+        Sum { k, c }
+    }
+    fn term(&self, ar: &mut Arena, xs: &[T]) -> T {
+        let mut sum = ar.int(self.k);
+        for (x, c) in xs.iter().zip(&self.c) {
+            let part = ar.scale(*c, *x);
+            sum = ar.add(sum, part);
+        }
+        sum
+    }
+    fn order(&self, xs: &[i128], than: i128) -> std::cmp::Ordering {
+        let low = |x: i128| x & u64::MAX as i128;
+        let (mut above, mut below) = (0, 0);
+        let halves = xs.iter().zip(&self.c).flat_map(|(x, c)| [(c * (x >> 32), 32), (c * (x & u32::MAX as i128), 0)]);
+        for (part, up) in halves.chain([(self.k, 0), (-than.max(-i128::MAX), 0)]) {
+            above += part >> (64 - up);
+            below += low(part << up);
+        }
+        above += below >> 64;
+        (above, low(below)).cmp(&(0, 0))
+    }
+}
+
+fn largest_round(seed: u64) -> usize {
+    let mut r = Rand(seed);
+    let mut ar = Arena::new();
+    let (xs, corners): (Vec<T>, Vec<[i128; 3]>) = (0..4)
+        .map(|_| {
+            let t = if r.below(2) == 0 { IntTy::I64 } else { IntTy::U64 };
+            let (lo, hi) = int_bounds(t);
+            if r.below(2) == 0 {
+                return (ar.sym(K::int(t), sym::EMPTY), [lo, 0, hi]);
+            }
+            let end = if r.below(4) == 0 { lo } else { hi };
+            let near = end - end.signum();
+            let (which, a, b) = (ar.sym(K::BOOL, sym::EMPTY), ar.int(end), ar.int(near));
+            (ar.ite(which, a, b), [end, near, near])
+        })
+        .unzip();
+    let values: Vec<Vec<i128>> = (0..81).map(|i| corners.iter().enumerate().map(|(j, c)| c[i / 3usize.pow(j as u32) % 3]).collect()).collect();
+    let mut q = Quick::default();
+    let facts: Vec<Sum> = (0..1 + r.below(4)).map(|_| Sum::new(&mut r, xs.len())).collect();
+    let zero = ar.int(0);
+    let possible = facts.iter().all(|f| {
+        let f = f.term(&mut ar, &xs);
+        let f = ar.le(f, zero);
+        q.assume(&mut ar, f)
+    });
+    let models: Vec<&Vec<i128>> = values.iter().filter(|v| facts.iter().all(|f| f.order(v, 0).is_le())).collect();
+    assert!(possible || models.is_empty(), "seed {seed}: the facts were refuted but {:?} satisfies them", models[0]);
+    let mut proven = 0;
+    for _ in 0..12 {
+        let goal = Sum::new(&mut r, xs.len());
+        let t = goal.term(&mut ar, &xs);
+        let (lo, hi) = ar.range(t);
+        for v in &values {
+            assert!(lo == NEG_INF || goal.order(v, lo).is_ge(), "seed {seed}: {v:?} is below the least value {lo}");
+            assert!(hi == INF || goal.order(v, hi).is_le(), "seed {seed}: {v:?} is above the largest value {hi}");
+        }
+        let claim = ar.le(t, zero);
+        if possible && q.proves(&mut ar, claim) {
+            proven += 1;
+            for v in &models {
+                assert!(goal.order(v, 0).is_le(), "seed {seed}: proved {} which is false for {v:?}", crate::show::raw(&ar, claim));
+            }
+        }
+    }
+    proven
+}
+
+#[test]
+fn the_quick_tier_is_right_about_the_largest_numbers() {
+    let rounds = std::env::var("PROVE_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(20_000u64);
+    let start = std::env::var("PROVE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0u64);
+    let proven: usize = dream_base::par::par_map(rounds as usize, 16, |i| largest_round(start + i as u64)).into_iter().sum();
     eprintln!("{rounds} rounds: {proven} goals proven");
     assert!(proven as u64 > rounds / 2);
 }

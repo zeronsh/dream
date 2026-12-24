@@ -1,3 +1,5 @@
+@small
+
 use std.wire.Wire
 
 const MOST: usize = 0x800_0000

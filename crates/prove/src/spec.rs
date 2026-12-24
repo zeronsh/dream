@@ -1,9 +1,31 @@
 use crate::ops::{Frame, Key, Need, Ops, Place, Proj};
 use crate::term::{Arena, K, Op, Sort, T};
+use crate::visit::Changes;
 use dream_base::sym;
 use dream_thir::*;
 
 const TABLE: usize = 1100;
+
+const MOST_WAYS: usize = 64;
+
+#[derive(Clone, PartialEq)]
+pub enum Way {
+    First,
+    Through(Vec<PatId>),
+    Unknown,
+}
+
+pub fn ways<'b>(b: &Body, arms: &'b [Arm]) -> Vec<(&'b Arm, Way)> {
+    let mut out = Vec::with_capacity(arms.len());
+    for a in arms {
+        match if a.guard.is_none() || b.decides(a.pat) && Changes::within(b, a.guard).is_empty() { Some(vec![]) } else { b.ways(a.pat, MOST_WAYS) } {
+            None => out.push((a, Way::Unknown)),
+            Some(all) if all.len() < 2 => out.push((a, Way::First)),
+            Some(all) => out.extend(all.into_iter().map(|w| (a, Way::Through(w)))),
+        }
+    }
+    out
+}
 
 impl<'p> Ops<'p> {
     pub fn eval(&mut self, fr: &mut Frame<'p>, e: ExprId) -> T {
@@ -19,6 +41,10 @@ impl<'p> Ops<'p> {
                 self.sequence(&bytes, ty)
             }
             ExprKind::Str(s) | ExprKind::Bytes(s) => self.ar.str_lit(s),
+            ExprKind::Wide(s) => {
+                let units: Vec<T> = s.as_str().encode_utf16().map(|u| self.ar.int(u as i128)).collect();
+                self.sequence(&units, ty)
+            }
             ExprKind::Float(bits) => {
                 let n = Ty::const_int(bits as i128);
                 self.app(Key::Prim("float", n), &[], K::VAL)
@@ -166,10 +192,10 @@ impl<'p> Ops<'p> {
                 let targs = if fr.targs.is_empty() { targs } else { subst_tys(targs, fr.targs) };
                 match self.on_pointers(op, targs, &v).or_else(|| self.intrinsic(op, targs, &v, ty)) {
                     Some(r) => r,
-                    None if op == Intrinsic::RefPlace => self.fresh(ty, sym::EMPTY),
+                    None if op == Intrinsic::RefPlace || crate::shared::reads_contents(op) => self.fresh(ty, sym::EMPTY),
                     None => {
                         let k = self.kind(ty);
-                        self.app(Key::Prim(op.name(), Ty::tuple(targs)), &v, k)
+                        self.app(Key::Prim(op.stated(), Ty::tuple(targs)), &v, k)
                     }
                 }
             }
@@ -208,9 +234,9 @@ impl<'p> Ops<'p> {
                 let arms = &b.arms[arms];
                 let depth = self.path.len();
                 let mut out = vec![];
-                for (i, a) in arms.iter().enumerate() {
-                    let mut c = self.pattern(fr, a.pat, v, None);
-                    if i + 1 == arms.len() && a.guard.is_none() {
+                for (i, (a, way)) in ways(b, arms).into_iter().enumerate() {
+                    let mut c = self.way(fr, a.pat, v, None, way);
+                    if a.guard.is_none() && std::ptr::eq(a, arms.last().unwrap()) {
                         c = Arena::TRUE;
                     }
                     self.path.push(c);
@@ -501,6 +527,26 @@ impl<'p> Ops<'p> {
         self.vec_from(s, ty)
     }
 
+    pub fn way(&mut self, fr: &mut Frame<'p>, p: PatId, v: T, place: Option<&Place>, way: Way) -> T {
+        fr.chosen = match &way {
+            Way::Through(all) => all.clone(),
+            _ => vec![],
+        };
+        let c = self.pattern(fr, p, v, place);
+        fr.chosen.clear();
+        if matches!(way, Way::Unknown) {
+            let b = fr.body;
+            dream_thir::pat_nodes(b, p, &mut |q| {
+                if let PatKind::Bind { local, .. } = b.pats[q].kind
+                    && !(place.is_some() && b.locals[local].kind == LocalKind::MutBorrow)
+                {
+                    let x = self.fresh(fr.local_ty(local), b.locals[local].name);
+                    fr.set(local, x);
+                }
+            });
+        }
+        c
+    }
     pub fn pattern(&mut self, fr: &mut Frame<'p>, p: PatId, v: T, place: Option<&Place>) -> T {
         if p.is_none() {
             return Arena::TRUE;
@@ -589,13 +635,17 @@ impl<'p> Ops<'p> {
                 }
                 self.fresh(Ty::BOOL, sym::EMPTY)
             }
+            PatKind::Or(l) if fr.chosen.iter().any(|c| b.pat_lists[l].contains(c)) => {
+                let c = *fr.chosen.iter().find(|c| b.pat_lists[l].contains(c)).unwrap();
+                self.pattern(fr, c, v, place)
+            }
             PatKind::Or(l) => {
                 let mut arms: Vec<(T, Vec<(LocalId, T)>)> = vec![];
                 let mut lent: Vec<(LocalId, Place)> = vec![];
                 for p in &b.pat_lists[l] {
                     let c = self.pattern(fr, *p, v, place);
                     let mut bound = vec![];
-                    crate::visit::pat_nodes(b, *p, &mut |q| {
+                    dream_thir::pat_nodes(b, *p, &mut |q| {
                         let PatKind::Bind { local, .. } = b.pats[q].kind else { return };
                         match place {
                             Some(within) if b.locals[local].kind == LocalKind::MutBorrow => {

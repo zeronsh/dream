@@ -1,9 +1,10 @@
+use crate::flags;
 use crate::flow::Flow;
 use crate::frame::{self, Frame};
 use crate::layout::{FrameState, Layout, NONE, Node, Place, Terminal, layout};
 use crate::mir::*;
-use crate::resolve::{Allocation, Loc, Step};
-use dream_base::Span;
+use crate::resolve::{Allocation, Loc, Step, Tie, tie};
+use dream_base::{BitSet, Span};
 use dream_cpu::Cpu;
 use dream_ir::{FuncId, TrapCode};
 use dream_obj::{Code, Label, Tail};
@@ -18,6 +19,7 @@ pub trait Assembler: 'static {
     fn trap(&mut self, code: TrapCode, span: Span);
     fn align(&mut self, log2: u8);
     fn align_loop(&mut self, log2: u8, end: Label);
+    fn align_ahead(&mut self) {}
     fn mark_prologue(&mut self);
     fn mark_frame(&mut self, framed: bool);
     fn here(&self) -> u32;
@@ -28,9 +30,12 @@ const RARE: f32 = 0.5;
 
 pub struct Emitter<'a, M: Machine> {
     pub f: &'a MFunc<M>,
+    pub fl: &'a Flow,
     pub a: &'a Allocation,
+    pub at: MBlock,
     pub cpu: &'a Cpu,
     small: bool,
+    pub is_packed: bool,
     pub asm: &'a mut M::Asm,
     pub frame: Frame,
     blocks: Label,
@@ -43,10 +48,12 @@ pub struct Emitter<'a, M: Machine> {
     pub indirect: bool,
     pub asks_system: bool,
     pub extra_stack: u32,
+    pub also_changed: RegSet,
     pub notes: M::Notes,
     tables: Vec<(MBlock, u32)>,
     addresses: Vec<(u32, Label)>,
     rest: std::ops::Range<u32>,
+    asked: BitSet,
     tails: Vec<Tail>,
 }
 
@@ -62,13 +69,12 @@ pub trait Emit<M: Machine> {
     fn jump_from(&mut self, x: Reg, table: Reg);
     fn lay_table(&mut self, at: Label, targets: Vec<Label>);
     fn finish(&mut self) -> Code;
+    fn plan(&mut self, _: &Layout) {}
+    fn enter(&mut self, _: u32) {}
+    fn leave(&mut self, _: u32, _: &Node, _: &Layout) {}
 }
 
-fn flags_are_live<M: Machine>(coming: &[MInst<M>]) -> bool {
-    coming.iter().find(|i| i.reads_flags() || i.writes_flags()).is_some_and(|i| i.reads_flags())
-}
-
-pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, asm: &mut M::Asm) -> Code
+pub fn emit<M: Machine>(f: &MFunc<M>, fl: &Flow, a: &Allocation, cpu: &Cpu, small: bool, is_packed: bool, asm: &mut M::Asm) -> Code
 where
     for<'a> Emitter<'a, M>: Emit<M>,
 {
@@ -79,9 +85,12 @@ where
     let blocks = asm.labels(lay.nodes.len());
     let mut e = Emitter {
         f,
+        fl,
         a,
+        at: MBlock(0),
         cpu,
         small,
+        is_packed,
         asm,
         frame,
         blocks,
@@ -94,10 +103,12 @@ where
         indirect: false,
         asks_system: false,
         extra_stack: 0,
+        also_changed: RegSet::default(),
         notes: M::Notes::default(),
         tables: vec![],
         addresses: vec![],
         rest: 0..0,
+        asked: flags::repeated(f, fl, a, &lay),
         tails: vec![],
     };
     e.begin();
@@ -111,7 +122,7 @@ where
     c.callees.dedup();
     c.has_indirect_calls = e.indirect;
     c.asks_system = e.asks_system;
-    c.clobbers = if e.f.chained() { M::clobbered_by(dream_ir::Conv::Chain).0 } else { written.union(halves_lost).inter(M::CALLER_SAVED).0 };
+    c.clobbers = if e.f.chained() { M::told(M::clobbered_by(dream_ir::Conv::Chain)) } else { M::told(written.union(halves_lost).union(e.also_changed).inter(M::clobbered_by(dream_ir::Conv::Dream))) };
     c
 }
 
@@ -119,6 +130,33 @@ impl<M: Machine> Emitter<'_, M>
 where
     Self: Emit<M>,
 {
+    pub fn tie(&mut self, i: &MInst<M>, free: impl Fn(Reg) -> Reg, mov: impl Fn(&mut Self, Reg, Reg)) -> usize {
+        let (n, nd) = (i.n(), i.ndefs as usize);
+        let at = |e: &Self, k: usize| if let Loc::Reg(r) = e.loc[k] { r } else { panic!("operand {k} is in {:?}, not in a register", e.loc[k]) };
+        let k = match tie(i, self.f.opnds(i), &self.loc[..n]) {
+            Tie::Same(k) => k,
+            Tie::Move(k) => {
+                mov(self, at(self, 0), at(self, nd + k));
+                k
+            }
+            Tie::Exchange(k) => {
+                let (d, from) = (at(self, 0), at(self, nd + k));
+                let t = free(d);
+                self.also_changed.add(t);
+                mov(self, t, d);
+                mov(self, d, from);
+                let held = self.loc[0];
+                for l in &mut self.loc[nd..n] {
+                    if *l == held {
+                        *l = Loc::Reg(t);
+                    }
+                }
+                k
+            }
+        };
+        self.loc[nd + k] = self.loc[0];
+        k
+    }
     pub fn machine(&mut self, i: &MInst<M>) -> Vec<u8> {
         let m = &self.f.machined[i.imm as usize];
         self.extra_stack = self.extra_stack.max(m.template.stack);
@@ -133,12 +171,16 @@ where
         *(if to_system { &mut self.asks_system } else { &mut self.indirect }) = true;
     }
     fn run(&mut self, lay: &Layout) {
+        self.plan(lay);
         let mut ends: Vec<(u32, Label)> = vec![];
         let mut unframed = false;
         for k in 0..lay.order.len() {
             let n = lay.order[k];
             let node = &lay.nodes[n as usize];
             let next = lay.order.get(k + 1).copied();
+            if node.leads && !self.small {
+                self.asm.align_ahead();
+            }
             if node.place != Place::Any && !self.small {
                 let log2 = if node.place == Place::Aligned { self.cpu.align_loop.trailing_zeros() as u8 } else { 0 };
                 if node.repeats == NONE {
@@ -163,7 +205,8 @@ where
                 self.prologue();
                 self.framed = true;
             }
-            self.node(node, next, lay);
+            self.enter(n);
+            self.node(n, next, lay);
             for (_, end) in ends.extract_if(.., |x| x.0 == k as u32) {
                 self.asm.bind(end);
             }
@@ -182,7 +225,11 @@ where
         }
     }
     pub fn flags_stay(&self) -> bool {
-        flags_are_live(&self.f.insts[self.rest.start as usize..self.rest.end as usize])
+        self.flags_are_live(self.rest.clone())
+    }
+    fn flags_are_live(&self, mut coming: std::ops::Range<u32>) -> bool {
+        let reads = |i: u32| self.f.insts[i as usize].reads_flags() || self.asked.contains(i as usize);
+        coming.find(|i| reads(*i) || M::spoils_flags(&self.f.insts[*i as usize])).is_some_and(reads)
     }
     pub fn label(&self, n: u32) -> Label {
         Label(self.blocks.0 + n)
@@ -202,20 +249,24 @@ where
         self.trap_labels[self.trap_of[place] as usize]
     }
 
-    fn node(&mut self, node: &Node, next: Option<u32>, lay: &Layout) {
-        let (f, a) = (self.f, self.a);
+    fn node(&mut self, n: u32, next: Option<u32>, lay: &Layout) {
+        let (f, a, node) = (self.f, self.a, &lay.nodes[n as usize]);
         if let Some(e) = node.enter {
             self.steps(a.edge(e), false);
         }
         if let Some(b) = node.block {
+            self.at = b;
             let d = &f.blocks[b];
             let mut at = a.before.partition_point(|x| x.0 < d.insts.start);
             for i in d.insts.clone() {
                 let ins = &f.insts[i as usize];
                 while at < a.before.len() && a.before[at].0 == i {
                     let (_, from, to) = a.before[at];
-                    self.steps(&a.steps[from as usize..to as usize], flags_are_live(&f.insts[i as usize..d.insts.end as usize]));
+                    self.steps(&a.steps[from as usize..to as usize], self.flags_are_live(i..d.insts.end));
                     at += 1;
+                }
+                if self.asked.contains(i as usize) {
+                    continue;
                 }
                 if ins.at != u32::MAX {
                     self.asm.line(f.spans[ins.at as usize]);
@@ -234,10 +285,11 @@ where
         if let Some(e) = node.leave {
             self.steps(a.edge(e), false);
         }
+        self.leave(n, node, lay);
         let last = || &f.insts[f.blocks[node.block.unwrap()].insts.end as usize - 1];
         match node.term {
             Terminal::None => {}
-            Terminal::Jump(t) if next != Some(t) && self.only_returns(&lay.nodes[t as usize]) => self.node(&lay.nodes[t as usize], None, lay),
+            Terminal::Jump(t) if next != Some(t) && self.only_returns(&lay.nodes[t as usize]) => self.node(t, None, lay),
             Terminal::Jump(t) => {
                 self.tails.push(Tail { target: t, end: self.asm.here(), jumps: next != Some(t), rare: self.small || node.freq <= RARE });
                 self.jump(t, next);

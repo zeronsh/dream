@@ -1,8 +1,10 @@
-import argparse, collections, concurrent.futures, os, pathlib, re, shutil, subprocess, sys, tempfile
+import argparse, collections, concurrent.futures, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-KINDS = ["dream", "best", "libc", "rust"]
+ON_FREEBSD = sys.platform.startswith("freebsd")
+KINDS = ["dream", "best", "libc"] + (["rust"] if shutil.which("rustc") else [])
+CC = "cc" if ON_FREEBSD else "gcc"
 EVENTS = ["instructions:u", "instructions:k", "page-faults", "duration_time"]
 REPS = {
     "now": 300000, "time": 300000, "recent": 1000000, "random_16": 20000, "rand": 3000000, "env": 100000,
@@ -38,14 +40,15 @@ def prepare(folder):
 def build(out, dream):
     jobs = [
         *([dream, "build", "--release", "--no-cache", f"start/{n}.dream", "-o", f"{out}/dream.{n}"] for n in START),
-        *(["gcc", "-O2", "-static", "-nostdlib", "-s", f"start/best_{n}.c", "-o", f"{out}/best.{n}"] for n in START),
-        *(["gcc", "-O2", "-s", f"start/libc_{n}.c", "-o", f"{out}/libc.{n}"] for n in START),
-        *(["rustc", "--edition", "2024", "-O", "-Cstrip=symbols", f"start/{n}.rs", "-o", f"{out}/rust.{n}"] for n in START),
+        *([CC, "-O2", "-static", "-nostdlib", "-s", f"start/best_{n}.c", "-o", f"{out}/best.{n}"] for n in START),
+        *([CC, "-O2", "-s", f"start/libc_{n}.c", "-o", f"{out}/libc.{n}"] for n in START),
         [dream, "build", "--release", "--no-cache", "system.dream", "-o", f"{out}/dream"],
-        ["gcc", "-O2", "-static", "-pthread", "best.c", "-o", f"{out}/best"],
-        ["gcc", "-O2", "-pthread", "libc.c", "-o", f"{out}/libc"],
-        ["rustc", "--edition", "2024", "-O", "system.rs", "-o", f"{out}/rust"],
+        [CC, "-O2", "-static", "-pthread", "best.c", "-o", f"{out}/best"],
+        [CC, "-O2", "-pthread", "libc.c", "-o", f"{out}/libc"],
     ]
+    if "rust" in KINDS:
+        jobs += [["rustc", "--edition", "2024", "-O", "-Cstrip=symbols", f"start/{n}.rs", "-o", f"{out}/rust.{n}"] for n in START]
+        jobs.append(["rustc", "--edition", "2024", "-O", "system.rs", "-o", f"{out}/rust"])
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for job, done in zip(jobs, pool.map(lambda j: subprocess.run(j, cwd=HERE, capture_output=True, text=True), jobs)):
             if done.returncode:
@@ -58,16 +61,33 @@ def quiet(command):
         sys.exit(f"{' '.join(command)} ended with {done.returncode}")
 
 
+def timed(command, times=1):
+    nothing = [(os.POSIX_SPAWN_OPEN, fd, "/dev/null", os.O_RDWR, 0) for fd in range(3)]
+    begun, faults = time.perf_counter_ns(), 0
+    for _ in range(times):
+        _, status, usage = os.wait4(os.posix_spawn(command[0], command, os.environ, file_actions=nothing), 0)
+        if status:
+            sys.exit(f"{' '.join(command)} ended with {os.waitstatus_to_exitcode(status)}")
+        faults += usage.ru_minflt
+    return [0, 0, faults / times, (time.perf_counter_ns() - begun) / times]
+
+
 def counted(program, name, reps, folder, note):
+    if ON_FREEBSD:
+        return timed([program, name, str(reps), folder])
     quiet(["perf", "stat", "-x,", "-o", note, "-e", ",".join(EVENTS), program, name, str(reps), folder])
     text = pathlib.Path(note).read_text()
     return [int(re.search(rf"^(\d+),[^\n]*{e}", text, re.M).group(1)) for e in EVENTS]
 
 
+def traced(command, note):
+    quiet([*(["truss", "-f"] if ON_FREEBSD else ["strace", "-f", "-qq"]), "-o", note, *command])
+    lines = pathlib.Path(note).read_text(errors="replace").splitlines()
+    return collections.Counter(m.group(1) for l in lines if (m := re.match(r" *\d+:? +(\w+)\(", l)))
+
+
 def calls(program, name, reps, folder, note):
-    quiet(["strace", "-f", "-qq", "-o", note, program, name, str(reps), folder])
-    lines = pathlib.Path(note).read_text().splitlines()
-    return collections.Counter(m.group(1) for l in lines if (m := re.match(r"\d+ +(\w+)\(", l)))
+    return traced([program, name, str(reps), folder], note)
 
 
 def missing(kind, name):
@@ -113,12 +133,14 @@ def starts(out, kinds, rounds):
             if not os.path.exists(program):
                 continue
             for _ in range(rounds):
-                quiet(["perf", "stat", "-x,", "-r", str(STARTS), "-o", note, "-e", ",".join(EVENTS), program])
-                text = pathlib.Path(note).read_text()
-                new = [float(re.search(rf"^([\d.]+),[^\n]*{e}", text, re.M).group(1)) for e in EVENTS]
+                if ON_FREEBSD:
+                    new = timed([program], STARTS)
+                else:
+                    quiet(["perf", "stat", "-x,", "-r", str(STARTS), "-o", note, "-e", ",".join(EVENTS), program])
+                    text = pathlib.Path(note).read_text()
+                    new = [float(re.search(rf"^([\d.]+),[^\n]*{e}", text, re.M).group(1)) for e in EVENTS]
                 least = [min(a, b) for a, b in zip(new, least or new)]
-            quiet(["strace", "-f", "-qq", "-o", note, program])
-            asked = collections.Counter(m.group(1) for l in pathlib.Path(note).read_text().splitlines() if (m := re.match(r"\d+ +(\w+)\(", l)))
+            asked = traced([program], note)
             rows.setdefault(f"start {name}", {})[kind] = {"cost": least, "calls": asked, "size": os.path.getsize(program)}
     return rows
 
@@ -136,7 +158,7 @@ def main():
     p.add_argument("pattern", nargs="?", default="")
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--dream", default=str(ROOT / "target/fastrel/dream"))
-    p.add_argument("--folder", default="/dev/shm")
+    p.add_argument("--folder", default="/tmp" if ON_FREEBSD else "/dev/shm")
     p.add_argument("--before", help="a program made of system.dream by an earlier compiler")
     options = p.parse_args()
     names = [n for n in REPS if re.search(options.pattern, n)]

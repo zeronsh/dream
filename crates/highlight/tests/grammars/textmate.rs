@@ -103,7 +103,7 @@ pub fn grammar() -> Json {
         one("\\bforeign\\b(?=\\s+(?:\"|(?:fn|struct|enum|type|let)\\b|union\\s+\\w+\\s*\\{))", Keyword),
         parts(&format!("(?<!\\.)\\b(union)\\s+({NAME})(?=\\s*\\{{)"), &[Keyword, Type]),
         one("\\bout\\b(?=\\s+[a-z_]\\w*\\s*:)", Keyword),
-        one("\\basm\\s+(?:x64|arm64)\\b(?=\\s+fn\\b)", Keyword),
+        one("\\basm\\s+(?:x64|arm64|riscv64)\\b(?=\\s+fn\\b)", Keyword),
         one("\\bwhen\\b(?=\\s+result\\b)", Keyword),
         one("\\bby\\b(?=\\s+[\\w{(])(?!\\s+(?:as|in)\\b)", Contract),
         one("\\bfrom\\b(?=\\s+[a-z_(])(?!\\s+(?:as|else|implies|in|is)\\b)", Keyword),

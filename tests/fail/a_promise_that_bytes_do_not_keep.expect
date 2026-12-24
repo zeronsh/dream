@@ -1,0 +1,36 @@
+error[E0240]: `Small` does not implement `Plain`
+ --> tests/fail/a_promise_that_bytes_do_not_keep.dream:7:46
+  |
+7 | fn a(b: [u8]) -> u8 { if b.len >= 8 { pick(b.read<Small>(0), [1, 2, 3, 4]) } else { 0 } }
+  |                                              ^^^^
+  = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Pair` does not implement `Plain`
+ --> tests/fail/a_promise_that_bytes_do_not_keep.dream:8:42
+  |
+8 | fn b(b: [u8]) -> u32 { if b.len >= 8 { b.read<Pair>(0).a } else { 0 } }
+  |                                          ^^^^
+  = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Held` does not implement `Plain`
+ --> tests/fail/a_promise_that_bytes_do_not_keep.dream:9:46
+  |
+9 | fn c(b: [u8]) -> u8 { if b.len >= 8 { pick(b.read<Held>(0).small, [1, 2, 3, 4]) } else { 0 } }
+  |                                              ^^^^
+  = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `Small` does not implement `Plain`
+  --> tests/fail/a_promise_that_bytes_do_not_keep.dream:10:31
+   |
+10 | fn d(b: [u8]) -> usize { if b.as_items<Small>() is Some(all) { all.len } else { 0 } }
+   |                               ^^^^^^^^
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+
+error[E0240]: `[Small; 1]` does not implement `Plain`
+  --> tests/fail/a_promise_that_bytes_do_not_keep.dream:12:13
+   |
+12 | fn main() { is_plain([Small { n: 1 }]) }
+   |             ^^^^^^^^
+   = numbers are plain, and so are vectors and arrays of plain values and an `@ordered` struct of plain fields that has no `invariant` and leaves no gap between them; `std.mem.Loose<T>` stores a number without alignment
+
+5 errors; `dream explain E0240` tells more

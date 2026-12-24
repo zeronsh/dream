@@ -2,19 +2,27 @@ use crate::elf::{Section, put_symbol};
 use crate::image::{Addresses, Home, Plan};
 use crate::shared::SharedLibrary;
 use crate::signature::Seal;
-use crate::{LinkError, Program};
+use crate::{LinkError, Program, start};
 use dream_base::FxHashMap;
 use dream_ir::{FuncId, Sym};
-use dream_obj::{AT_LOAD, AT_UNLOAD, Arch, EXPORT_PREFIX, Form, MAY_BE_MISSING, OwnPlace, extern_of, may_be_missing};
+use dream_obj::{AT_LOAD, AT_UNLOAD, Arch, EXPORT_PREFIX, Form, MAY_BE_MISSING, Os, OwnPlace, Target, WORDS_OF_LIBC_ON_FREEBSD, extern_of, may_be_missing};
 
 const INTERPRETER: &[u8] = b"/lib64/ld-linux-x86-64.so.2\0";
 const INTERPRETER_ON_ARM: &[u8] = b"/lib/ld-linux-aarch64.so.1\0";
-pub fn interpreter(arch: Arch) -> &'static [u8] {
-    if arch == Arch::A64 { INTERPRETER_ON_ARM } else { INTERPRETER }
+const INTERPRETER_ON_ANDROID: &[u8] = b"/system/bin/linker64\0";
+const INTERPRETER_ON_RISCV: &[u8] = b"/lib/ld-linux-riscv64-lp64d.so.1\0";
+const INTERPRETER_ON_FREEBSD: &[u8] = b"/libexec/ld-elf.so.1\0";
+pub fn interpreter(target: Target) -> &'static [u8] {
+    match target.arch {
+        _ if target.os == Os::Android => INTERPRETER_ON_ANDROID,
+        _ if target.os == Os::FreeBsd => INTERPRETER_ON_FREEBSD,
+        Arch::A64 => INTERPRETER_ON_ARM,
+        Arch::Rv64 => INTERPRETER_ON_RISCV,
+        _ => INTERPRETER,
+    }
 }
 pub const LIBC: &str = "c";
 pub const ATTACH: &str = "attach";
-const START_MAIN: &str = "__libc_start_main";
 
 pub const SLOT_SIZE: u64 = 8;
 const SYMBOL_SIZE: usize = 24;
@@ -39,11 +47,13 @@ struct Kinds {
     pointer: u64,
     from_base: u64,
     from_thread: u64,
+    asks_for_thread: u64,
 }
 fn kinds(arch: Arch) -> Kinds {
     match arch {
-        Arch::X64 => Kinds { slot: 6, pointer: 1, from_base: 8, from_thread: 18 },
-        Arch::A64 => Kinds { slot: 1025, pointer: 257, from_base: 1027, from_thread: 1030 },
+        Arch::X64 => Kinds { slot: 6, pointer: 1, from_base: 8, from_thread: 18, asks_for_thread: 36 },
+        Arch::A64 => Kinds { slot: 1025, pointer: 257, from_base: 1027, from_thread: 1030, asks_for_thread: 1031 },
+        Arch::Rv64 => Kinds { slot: 5, pointer: 2, from_base: 3, from_thread: 11, asks_for_thread: 12 },
         Arch::Wasm32 => unreachable!("a WebAssembly module is not written by this part of the compiler"),
     }
 }
@@ -60,6 +70,7 @@ const DT_RELASZ: u64 = 8;
 const DT_RELAENT: u64 = 9;
 const DT_STRSZ: u64 = 10;
 const DT_SYMENT: u64 = 11;
+const DT_INIT: u64 = 12;
 const DT_SONAME: u64 = 14;
 const DT_DEBUG: u64 = 21;
 const DT_RUNPATH: u64 = 29;
@@ -72,6 +83,7 @@ const DT_VERNEEDNUM: u64 = 0x6fff_ffff;
 const BIND_NOW: u64 = 8;
 const STATIC_TLS: u64 = 16;
 const NOW: u64 = 1;
+const PIE: u64 = 0x0800_0000;
 
 const UNVERSIONED: u16 = 1;
 const FIRST_NAMED_VERSION: u16 = 2;
@@ -101,10 +113,27 @@ impl Texts {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LastSlot {
+    None,
+    PlaceOfThread,
+    AsksForThread,
+}
+impl LastSlot {
+    fn size(self) -> u64 {
+        match self {
+            LastSlot::None => 0,
+            LastSlot::AsksForThread => 2 * SLOT_SIZE,
+            _ => SLOT_SIZE,
+        }
+    }
+}
+
 pub struct Tables {
     form: Form,
+    lies_anywhere: bool,
     kinds: Kinds,
-    has_thread_slot: bool,
+    last: LastSlot,
     texts: Vec<u8>,
     imports: Vec<(u32, bool)>,
     pub slots: Vec<Option<u32>>,
@@ -184,14 +213,13 @@ fn table_of_hashes(exports: &mut [Exported], first: usize) -> Vec<u8> {
 
 impl Tables {
     pub fn new(p: &Program<'_>, plan: &Plan<'_>) -> Result<Tables, LinkError> {
-        let form = p.target.form;
+        let (form, lies_anywhere) = (p.target.form, p.target.lies_anywhere());
         let mut texts = Texts { bytes: vec![0], known: FxHashMap::default() };
         let mut entries = vec![];
         let mut names: Vec<(&str, &SharedLibrary, bool)> = vec![];
         let library = |name: &str| p.needs.libraries.iter().find(|l| l.name == name).ok_or_else(|| LinkError::UnknownLibrary { library: name.into() });
-        if form == Form::Hosted {
-            names.push((START_MAIN, library(LIBC)?, false));
-        }
+        let of_libc = library(LIBC)?;
+        names.extend(start::first_imports(p.target).iter().map(|n| (*n, of_libc, false)));
         let mut known: FxHashMap<(&str, &str), u32> = names.iter().enumerate().map(|(i, n)| ((n.0, &*n.1.name), i as u32)).collect();
         let mut slots = vec![];
         for f in &plan.live.externs {
@@ -217,6 +245,7 @@ impl Tables {
         let mut next_version = FIRST_NAMED_VERSION;
         let mut imports = vec![];
         for (symbol, library, is_weak) in &names {
+            let library = library.holder(symbol);
             let found = library.find(symbol);
             if found.is_none() && !is_weak {
                 return Err(LinkError::UnknownSymbol { symbol: symbol.to_string(), library: library.name.clone() });
@@ -255,8 +284,11 @@ impl Tables {
                 words(&mut needed_versions, &[texts.add(name), if k + 1 == versions.len() { 0 } else { 16 }]);
             }
         }
-        let mut exports = if form == Form::Library { exported(p, plan) } else { vec![] };
-        let hash = if form == Form::Library { table_of_hashes(&mut exports, names.len() + 1) } else { vec![] };
+        let mut exports = if form == Form::Static { vec![] } else { exported(p, plan) };
+        if form != Form::Library {
+            exports.retain(|e| p.target.os == Os::FreeBsd && WORDS_OF_LIBC_ON_FREEBSD.contains(&&*e.name));
+        }
+        let hash = if lies_anywhere || !exports.is_empty() { table_of_hashes(&mut exports, names.len() + 1) } else { vec![] };
         versions.extend(exports.iter().map(|_| UNVERSIONED));
         if let Some(name) = p.needs.name {
             entries.push((DT_SONAME, texts.add(name) as u64));
@@ -267,11 +299,18 @@ impl Tables {
         let exports = exports.iter().map(|e| (texts.add(&e.name), e.is, e.is_weak)).collect();
         let of_import: FxHashMap<FuncId, u32> = plan.live.externs.iter().zip(&slots).filter_map(|(f, s)| Some((*f, (*s)?))).collect();
         let pointers = plan.globals.homes.iter().filter(|g| g.1 != Home::Zeroed).flat_map(|g| &p.module.globals[g.0].relocs);
-        let relocated = pointers.filter(|r| form == Form::Library || matches!(r.1, Sym::Func(f) if of_import.contains_key(&f))).count();
+        let relocated = pointers.filter(|r| lies_anywhere || matches!(r.1, Sym::Func(f) if of_import.contains_key(&f))).count();
+        let last = match p.target {
+            t if t.asks_for_thread() => LastSlot::AsksForThread,
+            t if start::runs_when_loaded(t).is_some() => LastSlot::None,
+            t if form == Form::Library || t.arch.has_fixed_words() => LastSlot::PlaceOfThread,
+            _ => LastSlot::None,
+        };
         Ok(Tables {
             form,
+            lies_anywhere,
             kinds: kinds(p.target.arch),
-            has_thread_slot: form == Form::Library || p.target.arch == Arch::A64,
+            last,
             texts: texts.bytes,
             imports,
             slots,
@@ -287,12 +326,12 @@ impl Tables {
     }
 
     fn relocations(&self) -> usize {
-        self.relocated + self.imports.len() + self.has_thread_slot as usize
+        self.relocated + self.imports.len() + (self.last != LastSlot::None) as usize
     }
     pub fn slots_size(&self) -> u64 {
-        (self.imports.len() as u64 + self.has_thread_slot as u64) * SLOT_SIZE
+        self.imports.len() as u64 * SLOT_SIZE + self.last.size()
     }
-    pub fn thread_slot(&self, slots: u64) -> u64 {
+    pub fn last_slot(&self, slots: u64) -> u64 {
         slots + self.imports.len() as u64 * SLOT_SIZE
     }
     pub fn dynamic_size(&self) -> u64 {
@@ -345,7 +384,7 @@ impl Tables {
                 };
                 let entry = match symbol {
                     Some(i) => [place, i << 32 | self.kinds.pointer, addend as u64],
-                    None if self.form == Form::Library => [place, self.kinds.from_base, addresses.of(target).wrapping_add_signed(addend)],
+                    None if self.lies_anywhere => [place, self.kinds.from_base, addresses.of(target).wrapping_add_signed(addend)],
                     None => continue,
                 };
                 out.extend(entry.map(u64::to_le_bytes).concat());
@@ -354,8 +393,13 @@ impl Tables {
         for i in 0..self.imports.len() as u64 {
             out.extend([slots + i * SLOT_SIZE, (i + 1) << 32 | self.kinds.slot, 0].map(u64::to_le_bytes).concat());
         }
-        if self.has_thread_slot {
-            out.extend([self.thread_slot(slots), self.kinds.from_thread, 0].map(u64::to_le_bytes).concat());
+        let last = match self.last {
+            LastSlot::None => None,
+            LastSlot::PlaceOfThread => Some((self.kinds.from_thread, 0)),
+            LastSlot::AsksForThread => Some((self.kinds.asks_for_thread, 0)),
+        };
+        if let Some((kind, value)) = last {
+            out.extend([self.last_slot(slots), kind, value].map(u64::to_le_bytes).concat());
         }
         assert_eq!(out.len() as u64, relocations.size);
         image[at(relocations)..][..out.len()].copy_from_slice(&out);
@@ -384,8 +428,9 @@ impl Tables {
         if self.form == Form::Hosted {
             all.push((DT_DEBUG, 0));
         }
-        all.push((DT_FLAGS, BIND_NOW | if self.form == Form::Library { STATIC_TLS } else { 0 }));
-        all.push((DT_FLAGS_1, NOW));
+        all.extend(start::runs_when_loaded(p.target).map(|at| (DT_INIT, addresses.text + at)));
+        all.push((DT_FLAGS, BIND_NOW | if self.form == Form::Library && self.last == LastSlot::PlaceOfThread { STATIC_TLS } else { 0 }));
+        all.push((DT_FLAGS_1, NOW | if self.form == Form::Hosted && self.lies_anywhere { PIE } else { 0 }));
         let mut out: Vec<u8> = all.iter().flat_map(|e| [e.0, e.1].map(u64::to_le_bytes).concat()).collect();
         assert!(out.len() as u64 + ENTRY_SIZE as u64 <= self.dynamic_size());
         out.resize(self.dynamic_size() as usize, 0);

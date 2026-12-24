@@ -506,10 +506,10 @@ mod tests {
             fn _exit(status: i32) -> !;
             fn waitpid(process: i32, status: *mut i32, options: i32) -> i32;
         }
-        let in_a_fork = |run: &dyn Fn() -> i32| {
+        let in_a_fork = |seconds: u32, run: &dyn Fn() -> i32| {
             let child = fork();
             if child == 0 {
-                unsafe { alarm(10) };
+                unsafe { alarm(seconds) };
                 unsafe { _exit(run()) };
             }
             let mut status = -1;
@@ -522,10 +522,10 @@ mod tests {
             drop(p);
             super::set_threads(8);
             par_map_large(16, |_| (0..round % 64 * 50).for_each(|_| std::hint::spin_loop()));
-            in_a_fork(&|| std::thread::scope(|s| s.spawn(|| 0).join().unwrap()))
+            in_a_fork(10, &|| std::thread::scope(|s| s.spawn(|| 0).join().unwrap()))
         };
-        let hung = (0..1500).find(|round| in_a_fork(&|| starts_helpers(*round)) != 0);
-        assert_eq!(hung, None, "a forked process hung or failed");
+        let without_the_threads_of_other_tests = in_a_fork(0, &|| (0..1500).any(|round| in_a_fork(10, &|| starts_helpers(round)) != 0) as i32);
+        assert_eq!(without_the_threads_of_other_tests, 0, "a forked process hung or failed");
     }
 
     #[test]

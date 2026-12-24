@@ -1,0 +1,4 @@
+like wasm-relaxed
+name wasm-wide
+features relaxed wide
+MulWide 4 1 alu3 / none / none

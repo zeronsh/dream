@@ -1,0 +1,24 @@
+@trusted
+use std.memory.{ready, owned, inside, lasting, standing, lent}
+fn taken(p: ptr<u64>) -> u64
+    requires ready(p, 1) && inside(p, 1)
+{ p.load() }
+fn two(p: ptr<u64>) -> u64
+    requires ready(p, 2) && inside(p, 2)
+{ p.load() + p.add(1).load() }
+fn bad1(p: ptr<u64>) -> u64 { let f = taken; f(p) }
+fn bad5(p: ptr<u64>) -> u64 { let f = (taken, 1); (f.0)(p) }
+fn bad6(p: ptr<u64>) -> u64 { let f: fn(ptr<u64>) -> u64 = taken; f(p) }
+fn bad7(p: ptr<u64>) -> u64 { let f = [taken]; f[0](p) }
+fn bad9(p: ptr<u64>) -> u64 { let f: static fn(ptr<u64>) -> u64 like taken = taken; f(p) }
+fn bad10(f: static fn(ptr<u64>) -> u64 like taken, p: ptr<u64>) -> u64 { f(p) }
+fn bad11(p: ptr<u64>) -> u64
+    requires ready(p, 1) && inside(p, 1)
+{ let f: static fn(ptr<u64>) -> u64 like taken = two; f(p) }
+fn good1(p: ptr<u64>) -> u64
+    requires ready(p, 1) && inside(p, 1)
+{ let f: static fn(ptr<u64>) -> u64 like taken = taken; f(p) }
+fn good2(p: ptr<u64>) -> u64
+    requires ready(p, 2) && inside(p, 2)
+{ let f: static fn(ptr<u64>) -> u64 like two = taken; f(p) }
+fn main() {}

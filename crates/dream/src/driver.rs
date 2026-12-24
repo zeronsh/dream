@@ -7,7 +7,7 @@ use crate::modules::{Loaded, Loader, Stamp, package_of};
 use crate::timing::Timings;
 use crate::front::{Judge, Judged};
 use crate::state::{Found, Generated, Loading, Lowered, Made, State};
-use crate::{debugger, packages, EXIT_FAILURE, EXIT_INTERNAL, api, bench, bundle, checks, compare, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, query, rebuild, reduce, rights, state, trust, web};
+use crate::{debugger, packages, EXIT_FAILURE, EXIT_INTERNAL, api, apk, bench, bundle, checks, compare, diagnostics, fingerprint, fix, foreign, format, generate, header, highlight, interpret, lsp, manage, process, query, rebuild, reduce, rights, state, trust, web};
 use dream_base::image::{self, Zone};
 use dream_base::package::modules_below;
 use dream_base::system::FORKS;
@@ -66,11 +66,12 @@ impl Project {
         if let Some(std) = &project.std {
             diagnostics::std_is_at(&std.canonicalize().unwrap_or(std.clone()), *std != project.modules_root);
         }
-        Ok(if project.std.is_some() { project } else { project.in_its_program() })
+        Ok(if project.std.as_ref() == Some(&project.modules_root) { project } else { project.in_its_program() })
     }
     fn in_its_program(self) -> Project {
         let around = |file: &Path| {
-            let modules_root = program_around(file, || std::fs::read_to_string(&self.file).unwrap_or_default())?.parent()?.to_owned();
+            let root = program_around(file, || std::fs::read_to_string(&self.file).unwrap_or_default()).or_else(|| packages::root_around(file))?;
+            let modules_root = root.parent()?.to_owned();
             let module = module_name(&modules_root, file);
             Some((modules_root, module))
         };
@@ -231,6 +232,14 @@ fn tell_tests(o: &Options) {
     }
 }
 
+pub fn given_stamps(files: &[(PathBuf, String)]) -> Vec<Stamp> {
+    if files.len() < 2 {
+        return files.iter().map(|f| Stamp::of(&f.0)).collect();
+    }
+    let folders: std::collections::BTreeSet<&Path> = files.iter().filter_map(|f| f.0.parent()).collect();
+    folders.into_iter().chain(files.iter().map(|f| f.0.as_path())).map(Stamp::of).collect()
+}
+
 pub enum Built {
     Program(Stamp),
     Library([Stamp; 2]),
@@ -264,10 +273,11 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         });
     }
 
-    let root = Stamp::of(&project.file);
     let files = if o.of_packages { vec![] } else { project.files(o)? };
+    let stamps_of_given = given_stamps(&files);
+    let root = Stamp::of(&project.file);
     let texts = Texts::default();
-    let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::std)? };
+    let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::for_a_program)? };
     let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.orders && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
     let ledger = project.modules_root.join("dream.assume");
     let next = refresh.as_ref().map(|_| process::input_as_file());
@@ -320,6 +330,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let mut loaded = ManuallyDrop::new(loader.loaded);
     timings.measured(|| loaded.sources.files[main..].iter().map(|f| f.text.lines().count()).sum(), "lines");
     loaded.stamps.push(root.clone());
+    loaded.stamps.extend(stamps_of_given);
     if let (Some(ast), Some(file)) = (loaded.asts.get(main), loaded.sources.files.get(main)) {
         if o.emit.contains(&Emit::Tokens) {
             print!("{}", dream_parse::dump::tokens(ast, file.base));
@@ -426,7 +437,7 @@ fn print_expansions(o: &Options, expansions: &[dream_expand::Expansion], root: &
         smallest.is_some_and(|(lo, hi)| (line_of(lo)..=line_of(hi)).contains(&line))
     };
     let shown: Vec<_> = match o.line {
-        None => expansions.iter().filter(|e| !sources.file(e.file).module.starts_with("std")).collect(),
+        None => expansions.iter().filter(|e| sources.packages.member_of(&sources.file(e.file).module).is_none() && !sources.file(e.file).module.starts_with("std")).collect(),
         Some(line) if expansions.iter().filter(here).any(|e| on(e, line)) => expansions.iter().filter(here).filter(|e| on(e, line)).collect(),
         Some(line) => expansions.iter().filter(here).filter(|e| around(e, line)).collect(),
     };
@@ -444,7 +455,7 @@ pub struct Recorded<'a> {
     pub is_kept: bool,
 }
 
-pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (asts, sources): (&[dream_ast::Ast], &SourceMap), assumptions: &[dream_thir::Assumption], o: &Options, known: &mut Option<rights::Known>, changed: Option<&[DefId]>) -> Result<Vec<dream_base::Diag>, String> {
+pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (asts, sources): (&[dream_ast::Sheet], &SourceMap), assumptions: &[dream_thir::Assumption], o: &Options, known: &mut Option<rights::Known>, changed: Option<&[DefId]>) -> Result<Vec<dream_base::Diag>, String> {
     let Some(Recorded { path, is_kept }) = ledger else { return Ok(vec![]) };
     let of_std = path.parent().is_some_and(is_std);
     if of_std && !(o.check_proofs && o.engine == Engine::Optimizing) {
@@ -452,11 +463,13 @@ pub fn keep_ledger(ledger: Option<Recorded>, program: &dream_thir::Program, (ast
     }
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let mut ledger = Ledger { of_std, ..Ledger::parse(&text) };
-    let raw = if of_std { dream_prove::conditions_of_std(program).assumed } else { dream_prove::conditions_of_trusted(program).assumed };
+    let packages = &sources.packages;
+    let is_asked = |d: DefId| packages.is_alone() || o.no_assume.is_some() || packages.member_of(&program.path(d)).is_none_or(|m| !m.is_vouched_for);
+    let raw = if of_std { dream_prove::conditions_of_std(program).assumed } else { dream_prove::conditions_of_trusted_in(program, is_asked).assumed };
     let all = [assumptions, &raw].concat();
-    let is_own = |a: &&dream_thir::Assumption| sources.packages.is_alone() || sources.packages.number_of(&program.path(a.owner)).is_none();
+    let is_own = |a: &&dream_thir::Assumption| packages.is_alone() || packages.number_of(&program.path(a.owner)).is_none();
     let own: Vec<dream_thir::Assumption> = all.iter().filter(is_own).copied().collect();
-    let is_whole = !of_std || o.inputs.iter().any(|i| i.is_dir());
+    let is_whole = if of_std { o.inputs.iter().any(|i| i.is_dir()) } else { o.target.plain() == Target::host() };
     let mut diags = ledger.update(program, &own, o.accept_assume, is_whole, |module| {
         let is_a_file = !of_std && path.with_file_name(module.replace('.', "/")).with_extension("dream").is_file();
         is_a_file.then(|| sources.files.iter().any(|f| f.module == module))
@@ -514,7 +527,7 @@ pub fn returning(o: &Options) -> dream_lower::Returning {
 pub fn lower_options(o: &Options, program: &dream_thir::Program) -> dream_lower::Opts {
     let target = if o.engine == Engine::Interpreter && !o.target.is_narrow() { Target::X64_LINUX } else { o.target };
     let trusts = program.trusts() || o.command == Command::Test && o.inputs.iter().any(|f| f.parent().is_some_and(is_std));
-    dream_lower::Opts { target, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, shared_blocks: o.engine == Engine::Optimizing && !target.is_wasm(), contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, watches_all: program.trusts(), covered: o.fuzz, ordered: o.orders, widens_words: o.engine == Engine::Optimizing && o.target.is_narrow(), inline: o.engine != Engine::Interpreter, ..Default::default() }
+    dream_lower::Opts { target, small: o.small, tests: o.command == Command::Test, check_facts: o.check_facts, returning: returning(o), laws: o.engine == Engine::Optimizing, shared_blocks: o.engine == Engine::Optimizing && !target.is_wasm(), contracts: o.engine == Engine::Optimizing, homes: debugger::watches(o), choices: o.engine == Engine::Fast && !debugger::watches(o), watched: (o.engine != Engine::Optimizing || o.fuzz) && trusts, watches_all: program.trusts(), covered: o.fuzz, ordered: o.orders, widens_words: o.engine == Engine::Optimizing && o.target.is_narrow(), inline: o.engine != Engine::Interpreter, exports_of_std: o.exports_of_std, ..Default::default() }
 }
 
 pub struct Whole<'a> {
@@ -617,7 +630,13 @@ impl Whole<'_> {
             verify(|| dream_ir::verify::module(&module))?;
         }
         let words = if o.fuzz { crate::cover::words(&module) } else { vec![] };
-        let optimized = image::within(apart, || generate::optimize(o, &mut module, timings, keep));
+        let chosen;
+        let (o, optimized) = if o.small && o.engine == Engine::Optimizing {
+            chosen = generate::optimize_for_size(o, &mut module, sources, output, timings)?;
+            (&chosen, None)
+        } else {
+            (o, image::within(apart, || generate::optimize(o, &mut module, timings, keep)))
+        };
         if o.fuzz {
             timings.phase("cover", || crate::cover::insert(&mut module, words, sources));
             verify(|| dream_ir::verify::module(&module))?;
@@ -636,7 +655,7 @@ impl Whole<'_> {
         }
         if o.target.is_wasm() {
             if o.target.os == Os::Web {
-                web::write_beside(program, &module, output)?;
+                web::write_beside(program, &module, output, o.cpu)?;
             }
             let made = generate::web_assembly(o, &module, sources, output, timings)?;
             return Ok((Built::Program(made), Lowered::Nothing));
@@ -656,6 +675,7 @@ impl Whole<'_> {
         }
         let (made, code, pieces) = image::within(apart, || generate::executable(o, &module, sources, store, output, timings))?;
         let lowered = match lowered {
+            _ if apk::is_app(o) => return Ok((Built::Library([made.clone(), made]), Lowered::Nothing)),
             _ if o.target.form == Form::Library => {
                 let path = header::path(output);
                 let text = header::write(program, sources, o.target, &path);
@@ -682,5 +702,5 @@ pub fn verify(check: impl FnOnce() -> Result<(), String>) -> Result<(), String> 
 }
 
 pub fn prove_options(o: &Options, first: usize) -> dream_prove::Options {
-    dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine != Engine::Fast || o.coverage, first }
+    dream_prove::Options { check_proofs: o.check_proofs, optimize: o.engine != Engine::Fast || o.coverage, first, asks: false }
 }

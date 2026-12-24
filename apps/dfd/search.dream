@@ -1,7 +1,7 @@
 use std.process.Captured
-use std.pattern.Cache
+use regex.pattern.Cache
 use std.sync.Atomic
-use std.walk.{Entry, Failure, Kind, Step}
+use walk.{Entry, Failure, Kind, Step}
 use colors.Colors
 use command.{Command, Template, put}
 use filter.{Types, earlier, later}

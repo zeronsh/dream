@@ -229,12 +229,10 @@ impl<'p> Ops<'p> {
         let TyKind::Adt(d, args) = t.kind() else { return };
         let Some(def) = self.sh.promises(d) else { return };
         let Some(body) = self.sh.p.body(def) else { return };
-        let ids = (self.sh.ids.ord, self.sh.ids.eq);
-        for b in &self.sh.p.adts[&d].generics.bounds {
-            let total = b.trait_.def == ids.0;
-            if (total || b.trait_.def == ids.1) && self.order(b.ty.subst(args), total).is_none() {
-                return;
-            }
+        if !self.orders_are_kept(&self.sh.p.adts[&d].generics.bounds, args) {
+            let names = |i: &u32| args.iter().any(|t| t.any(&mut |x| matches!(x.kind(), TyKind::Param(j, _) if j == *i)));
+            self.partly_lawless |= !self.lawless.iter().all(names);
+            return;
         }
         let mut vals = vec![v];
         for i in 0..self.field_count(t, 0) {

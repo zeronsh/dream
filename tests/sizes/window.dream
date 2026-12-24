@@ -1,0 +1,33 @@
+use std.c.Foreign
+use std.graphics.Gpu
+use std.screen.{Screen, ScreenError, Wish}
+
+fn main()
+    needs Screen, Foreign, Alloc
+    fails ScreenError, Cancelled
+{
+    let gpu = Gpu.open() else { return }
+    defer gpu.close()
+    let window = Screen.open(Wish { title: "One" })?
+    defer Screen.close(move window)
+    var layer = gpu.layer(window)
+    defer layer.close()
+    Screen.ask_frame(window)
+    loop {
+        match Screen.next(window)? {
+            Frame(_) => {
+                let state = Screen.state(window)
+                let width = (state.size.width * state.scale) as usize
+                let height = (state.size.height * state.scale) as usize
+                let Some(picture) = layer.next(width, height, state.scale) else { continue }
+                gpu.begin()
+                    .draw_picture(picture, Some([0.2, 0.3, 0.5, 1.0]))
+                    .end()
+                    .show(move picture)
+            }
+            Changed(_) => Screen.ask_frame(window)
+            Closing => return
+            _ => {}
+        }
+    }
+}

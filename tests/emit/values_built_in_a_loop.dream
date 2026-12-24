@@ -1,0 +1,19 @@
+enum Words { Nothing, Name(u32), Count(u32) }
+struct Box { x: i16, y: i16, w: i16, h: i16 }
+struct Shape { at: Box, tint: u8, words: Words }
+fn row(x: u32) -> [Shape; 5] {
+    let y = x as i16
+    [Shape { at: Box { x: 0, y, w: 7, h: 8 }, tint: 1, words: Nothing }, Shape { at: Box { x: 4, y, w: 7, h: 8 }, tint: x as u8, words: Name(x) }, Shape { at: Box { x: 4, y, w: 9, h: 8 }, tint: x as u8, words: Count(x) }, Shape { at: Box { x: 4, y, w: 7, h: 8 }, tint: 9, words: Name(x) }, Shape { at: Box { x: 4, y, w: 7, h: 8 }, tint: 8, words: Nothing }]
+}
+@noinline
+fn paint(mut out: [Shape], xs: [u32]) {
+    for k in 0..xs.len {
+        for (i, shape) in row(xs[k]).iter().enumerate() { out[k * 5 + i] = shape }
+    }
+}
+fn main(args: [str]) needs Out {
+    var out = [Shape { at: Box { x: 0, y: 0, w: 0, h: 0 }, tint: 0, words: Nothing }; 20]
+    paint(mut out, [1, 200, 3000, args.len as u32])
+    paint(mut out, [args.len as u32])
+    Out.println("{out[3].at.x} {out[2].tint}")
+}

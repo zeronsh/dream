@@ -3,7 +3,7 @@ use super::*;
 impl Gen<'_> {
     pub(super) fn rare(&mut self, depth: usize) -> bool {
         let nest = depth < 4 && self.f.blocks.len() < 120;
-        match self.r.below(21) {
+        match self.r.below(24) {
             0..=2 if nest => return self.exhaustive_switch(depth),
             3..=5 if self.c.vectors && self.c.masks => self.merged(),
             6 if self.c.vectors => self.constant_flags(),
@@ -14,6 +14,7 @@ impl Gen<'_> {
             14 | 15 if self.c.memory => return self.changed_after_the_test(depth, nest),
             19 => self.widened_product(),
             16..=18 => return self.long_number(depth, nest),
+            21..=23 if nest => return self.asked_again(depth),
             _ => self.awkward_factor(),
         }
         true
@@ -319,6 +320,71 @@ impl Gen<'_> {
         true
     }
 
+    fn asked_again(&mut self, depth: usize) -> bool {
+        let ty = self.r.pick(&[Type::I8, Type::I32, Type::I32, Type::I64, Type::I64]);
+        let place = if self.c.memory && self.r.chance(40) {
+            let slot = self.b().slot(16, 8);
+            let p = self.raw(Inst::SlotAddr(slot, 0));
+            let v = self.operand(Type::I64);
+            self.eff(Inst::Store(v, p, 0, Mem::align(8)));
+            Some(p)
+        } else {
+            None
+        };
+        let x = self.operand(ty);
+        let y = if self.r.chance(40) { let k = self.r.pick(&[0, 1, 5, 100, -1]); self.iconst(ty, k) } else { self.operand(ty) };
+        let left = |g: &mut Self| match place {
+            Some(p) => g.raw(Inst::Load(ty, p, 0, Mem::align(8))),
+            None => x,
+        };
+        let cc = self.r.pick(&[Cc::Eq, Cc::Slt, Cc::Ult, Cc::Uge, Cc::Sgt]);
+        let a = left(self);
+        let c = self.raw(Inst::Cmp(cc, a, y));
+        let tys: Vec<Type> = (0..self.r.below(4)).map(|_| self.r.pick(&[Type::I64, Type::I64, Type::I32, Type::F64])).collect();
+        let blocks = [(); 2].map(|_| if self.r.chance(60) { self.block_with(&tys) } else { self.f.add_block() });
+        let mut to = blocks.map(|b| {
+            let given: Vec<Value> = self.f.blocks[b].params.iter().map(|v| self.f.ty(*v)).collect::<Vec<_>>().into_iter().map(|t| {
+                let k = self.r.pick(&[0, 0, 1, 7]);
+                if t.is_float() || self.r.chance(35) { self.operand(t) } else { self.iconst(t, k) }
+            }).collect();
+            self.target(b, &given)
+        }).into_iter();
+        self.b().term(Term::Br { cond: c, then: to.next().unwrap(), els: to.next().unwrap(), hint: Hint::None });
+        self.arms(&blocks, depth, |g, _| {
+            for _ in 0..g.r.range(1, 3) {
+                let (v, w) = (g.operand(Type::I64), g.operand(Type::I64));
+                match (g.r.below(5), place) {
+                    (0 | 1, _) => {
+                        let op = g.r.pick(&[CkOp::SAdd, CkOp::SAdd, CkOp::UAdd]);
+                        let (sum, over) = g.b().ins2(Inst::Ovf(op, v, w));
+                        let kept = g.raw(Inst::Select(over, v, sum));
+                        g.keep(kept);
+                    }
+                    (2 | 3, Some(p)) => g.eff(Inst::Store(v, p, 0, Mem::align(8))),
+                    _ => {
+                        let sum = g.raw(Inst::Bin(BinOp::Add, v, w));
+                        let kept = if g.r.chance(60) {
+                            let zero = g.iconst(Type::I64, 0);
+                            let cc = g.r.pick(&[Cc::Eq, Cc::Slt, Cc::Ne]);
+                            let c = g.raw(Inst::Cmp(cc, sum, zero));
+                            let other = g.operand(Type::I64);
+                            g.raw(Inst::Select(c, other, sum))
+                        } else {
+                            sum
+                        };
+                        g.keep(kept);
+                    }
+                }
+            }
+            let cc = if g.r.chance(50) { cc } else { g.r.pick(&[Cc::Eq, Cc::Ne, Cc::Slt, Cc::Ule]) };
+            let a = left(g);
+            let again = g.raw(Inst::Cmp(cc, a, y));
+            let (v, w) = (g.operand(Type::I64), g.operand(Type::I64));
+            g.ins(Inst::Select(again, v, w));
+            true
+        })
+    }
+
     fn changed_after_the_test(&mut self, depth: usize, nest: bool) -> bool {
         let ty = self.r.pick(&[Type::I32, Type::I64]);
         let size = self.r.pick(&[8u32, 16, 16, 24, 32, 48]);
@@ -440,19 +506,21 @@ impl Gen<'_> {
         }
         let x = self.operand(bytes);
         let some = self.raw(Inst::Cast(CastOp::Trunc, flags, x));
+        let mut varies = false;
         let fixed = if self.r.chance(25) {
             let x = self.operand(bytes);
             self.raw(Inst::Cast(CastOp::Trunc, flags, x))
         } else if self.r.chance(60) {
-            let k = self.r.below(2) as i64;
-            let k = self.iconst(Type::B1, k);
+            let k = self.r.below(4) as i64;
+            varies = k > 1;
+            let k = if varies { self.val(Type::B1) } else { self.iconst(Type::B1, k) };
             self.raw(Inst::Splat(flags, k))
         } else {
             self.lanes_const(flags, |r| r.below(2) as u64)
         };
         let (a, b) = if self.r.chance(50) { (some, fixed) } else { (fixed, some) };
         let v = match self.r.below(4) {
-            0 => {
+            k if k == 0 || varies && k < 3 => {
                 let cc = self.r.pick(Cc::ALL);
                 self.raw(Inst::Cmp(cc, a, b))
             }

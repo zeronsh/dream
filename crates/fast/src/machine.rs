@@ -1,8 +1,10 @@
 use crate::edges::Jump;
 use crate::{Compiler, NONE};
 use dream_base::{List, Span};
+use dream_ir::legalize::Sources;
 use dream_ir::*;
 use dream_obj::{Code, Label};
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt::Debug;
 use std::thread::LocalKey;
@@ -67,6 +69,9 @@ pub trait Assembler {
     fn jump(&mut self, l: Label);
     fn code(&mut self, code: &[u8]);
     fn finish_from(&mut self, skip: u32) -> Code;
+    fn settled(&self, at: u32, skip: u32) -> u32 {
+        at - skip
+    }
 }
 
 pub type Idle<M> = Cell<Option<Box<Compiler<'static, M>>>>;
@@ -86,6 +91,7 @@ pub trait Machine: Sized + 'static {
     const VECS: u64;
     const CALLEE: u64;
     const CLOBBERS: u64;
+    const CHAIN_STACK: u32 = Conv::CHAIN_STACK;
     const LATE: u64;
     const CTX: Self::Reg;
     const VIA: Self::Reg;
@@ -96,9 +102,22 @@ pub trait Machine: Sized + 'static {
     const WIDE_VECTOR: u32;
     const OUT_ALIGN: u32;
     const LARGEST_TABLE: u128;
-    const PARTS: &'static [u32];
+    const PARTS: &'static [u32] = &[];
     fn idle() -> &'static LocalKey<Idle<Self>>;
     fn expand(f: &Function) -> Option<Function>;
+    fn signature(sig: &Sig) -> Cow<'_, Sig> {
+        Cow::Borrowed(sig)
+    }
+    fn split(f: &Function) -> Vec<(Function, Sources)> {
+        let mut splits: Vec<(Function, Sources)> = vec![];
+        for part in Self::PARTS {
+            let whole = splits.last().map_or(f, |s| &s.0);
+            if whole.has_wider_or_masked(*part) {
+                splits.push(whole.halved_with_sources(*part, true, &|_| false));
+            }
+        }
+        splits
+    }
     fn set_target(own: &mut Self::State, a: &mut Self::Asm, target: dream_obj::Target);
     fn clobbers(_: Conv) -> u64 {
         Self::CLOBBERS

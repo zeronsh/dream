@@ -1,0 +1,1931 @@
+@trusted
+
+use std.address.{Address, Ip, split_port}
+use std.alloc.{Heap, give_bytes, take_bytes}
+use http.hall
+use http.hall.{Guest, Hall}
+use http.http2
+use http.http2.{Intake, PREFACE, Times}
+use http.httpwire.{
+    Body, Field, Framing, Head, Kind, Limits, Refused, is_host, is_target, is_token, is_value,
+    reason, same_word, checked_text_of
+}
+use std.intrinsics.{
+    addr_of_mut, by_cores, int_to_ptr, mut_slice_from_raw, slice_from_raw, slice_ptr
+}
+use std.json.{Json, JsonError, parse}
+use std.net.{Listener, Net, Socket, forget_socket, read_part}
+use std.os.{File, Fs, IoError}
+use http.page
+use std.task.{Cancelled, Channel, hold_cancelling, resume_cancelling, task_here}
+use std.time.{Duration, Weekday, millis, seconds}
+use http.websocket.{Inbox, Outbox, SocketSettings, accept_key, converse as converse_by_frames}
+
+const FILE_PART: u64 = 1 << 23
+const STREAM_FILE_PART: usize = 32768
+const INTAKE: usize = 32768
+
+pub enum HttpError {
+    BadAddress
+    BadHeader
+    HeadTooLarge
+    TooLate
+    WrongLength
+    TooLarge
+    TimedOut
+    Ended
+    Malformed
+    Refuse(u16)
+}
+
+impl From<JsonError> for HttpError {
+    fn from(move value: JsonError) -> HttpError { Refuse(400) }
+}
+
+impl Display for HttpError {
+    fn fmt(self, mut out: Fmt) {
+        out.write(match self {
+            BadAddress => "the address cannot be used for HTTP"
+            BadHeader => "a header field holds characters that are not allowed"
+            HeadTooLarge => "the head of the message is too large"
+            TooLate => "the head of the message has been sent already"
+            WrongLength => "the body does not have the length that was announced"
+            TooLarge => "the body is too large"
+            TimedOut => "the other side took too long"
+            Ended => "the connection ended in the middle of a message"
+            Malformed => "the message is malformed"
+            Refuse(status) => reason(status)
+        })
+    }
+}
+
+pub struct Settings {
+    limits: Limits = Limits {}
+    connections: usize = 10000
+    buffer: usize = 8192
+    idle: Duration = seconds(60)
+    head_time: Duration = seconds(10)
+    body_time: Duration = seconds(30)
+    write_time: Duration = seconds(30)
+    streams: bool = false
+    http2: bool = true
+    streams_at_once: usize = 100
+    stop_time: Duration = seconds(5)
+}
+
+pub struct Request {
+    method: str
+    target: str
+    path: str
+    query: str
+    host: str
+    major: u8
+    minor: u8
+    body: [u8]
+    bytes: [u8]
+    fields: [Field]
+}
+
+fn find_field(bytes: [u8], fields: [Field], name: str) -> Option<str> from bytes {
+    for f in fields {
+        if (f.name_end - f.name) as usize == name.len &&
+            checked_text_of(bytes, f.name, f.name_end).eq_ignore_case(name)
+        {
+            return Some(checked_text_of(bytes, f.value, f.value_end))
+        }
+    }
+    None
+}
+
+impl Request {
+    pub fn header(self, name: str) -> Option<str> from self {
+        find_field(self.bytes, self.fields, name)
+    }
+    pub fn headers(self) -> Iter<(str, str)> {
+        for f in self.fields {
+            yield (
+                checked_text_of(self.bytes, f.name, f.name_end),
+                checked_text_of(self.bytes, f.value, f.value_end)
+            )
+        }
+    }
+    pub fn param(self, name: str) -> Option<String>
+        needs Alloc
+    {
+        for part in self.query.split('&') {
+            let (key, value) = part.split_once('=').or((part, ""))
+            if decode_text(key, true) is Some(k) && k == name { return decode_text(value, true) }
+        }
+        None
+    }
+    pub fn segments(self) -> Option<Vec<String>>
+        needs Alloc
+    {
+        var parts: Vec<String> = []
+        for part in self.path.split('/') {
+            if part.len > 0 { parts.push(decode_text(part, false)?) }
+        }
+        Some(move parts)
+    }
+    pub fn json<T: Json>(self) -> T
+        needs Alloc
+        fails JsonError
+    {
+        let text = str.from_utf8(self.body) else { fail JsonError.BadText { at: 0 } }
+        parse<T>(text)?
+    }
+}
+
+fn hex(b: u8) -> Option<u8> {
+    if b >= b'0' && b <= b'9' { return Some(b - b'0') }
+    if b >= b'a' && b <= b'f' { return Some(b - b'a' + 10) }
+    if b >= b'A' && b <= b'F' { return Some(b - b'A' + 10) }
+    None
+}
+
+pub fn decode_text(text: str, plus_is_space: bool) -> Option<String>
+    needs Alloc
+{
+    var out: Vec<u8> = Vec.with_capacity(text.len)
+    let bytes = text.bytes()
+    var i = 0usize
+    while i < bytes.len {
+        let b = bytes[i]
+        if b == b'%' {
+            if bytes.len - i < 3 { return None }
+            out.push(hex(bytes[i + 1])? << 4 | hex(bytes[i + 2])?)
+            i += 3
+            continue
+        }
+        out.push(if b == b'+' && plus_is_space { b' ' } else { b })
+        i += 1
+    }
+    String.from_utf8(move out)
+}
+
+pub fn encode_text(text: str) -> String
+    needs Alloc
+{
+    var out = String.with_capacity(text.len)
+    for b in text.bytes() {
+        if b >= b'a' && b <= b'z' ||
+            b >= b'A' && b <= b'Z' ||
+            b >= b'0' && b <= b'9' ||
+            "-._~".bytes().contains(b)
+        {
+            out.push(b as char)
+        } else {
+            out.push_str("%{b:02X}")
+        }
+    }
+    out
+}
+
+@internal
+fn put_and_clear(bytes: [u8], mut into: [u8]) {
+    assert bytes.len <= into.len
+    into[..bytes.len].copy_from(bytes)
+    into[bytes.len..].fill(0)
+}
+
+@sealed
+pub struct Block {
+    at: usize
+    size: usize
+}
+
+impl Block {
+    pub fn new(size: usize) -> Block {
+        if size == 0 { return Block { at: 1, size: 0 } }
+        let at = take_bytes(size)
+        mut_slice_from_raw(int_to_ptr<u8>(at), size).fill(0)
+        Block { at, size }
+    }
+    pub fn grow(mut self, size: usize)
+        requires size >= self.size
+    {
+        if size == self.size { return }
+        let at = take_bytes(size)
+        put_and_clear(self.all(), mut mut_slice_from_raw(int_to_ptr<u8>(at), size))
+        self.free()
+        self.at = at
+        self.size = size
+    }
+    pub fn free(self) {
+        if self.size > 0 { give_bytes(self.at, self.size) }
+    }
+    @inline
+    pub fn all(self) -> [u8] { slice_from_raw(int_to_ptr<u8>(self.at), self.size) }
+    @inline
+    pub fn space(mut self) -> mut [u8] { mut_slice_from_raw(int_to_ptr<u8>(self.at), self.size) }
+    @checked
+    pub fn after(mut self, from: usize) -> mut [u8]
+        requires from <= self.size
+    {
+        mut_slice_from_raw(int_to_ptr<u8>(self.at + from), self.size - from)
+    }
+    @checked
+    pub fn part(mut self, from: usize, count: usize) -> mut [u8]
+        requires from <= self.size && count <= self.size - from
+    {
+        mut_slice_from_raw(int_to_ptr<u8>(self.at + from), count)
+    }
+    @checked
+    pub fn put_at(mut self, from: usize, bytes: [u8])
+        requires from <= self.size && bytes.len <= self.size - from
+    {
+        int_to_ptr<u8>(self.at + from).copy_from(slice_ptr(bytes), bytes.len)
+    }
+}
+
+@derive(Eq)
+enum Stage {
+    Fresh
+    Heading
+    Held
+    Sized
+    Chunks
+    Raw
+    Finished
+}
+
+const FRAMING_ROOM: usize = 96
+const BELIEVED: usize = 262144
+const CHUNK_HEAD: usize = 8
+const CHUNK_TAIL: usize = 7
+const NOTHING: Head = Head {}
+
+@sealed
+pub linear struct Reply {
+    socket: Socket
+    out: Block
+    filled: usize
+    mark: usize
+    body_at: usize
+    stage: Stage
+    status: u16
+    status_end: usize
+    minor: u8
+    head_only: bool
+    closes: bool
+    broken: bool
+    left: u64
+    raw: Block
+    raw_at: usize
+    raw_end: usize
+    body: Body
+    received: u64
+    waits: bool
+    has_more: bool
+    settings: Settings
+    second: i64
+    date: [u8; 29]
+    line: usize
+    place: usize
+    guest: usize
+}
+
+fn has_word(request: Request, name: str, word: str) -> bool {
+    for (field, value) in request.headers() {
+        if !field.eq_ignore_case(name) { continue }
+        for part in value.split(',') {
+            if part.trim().eq_ignore_case(word) { return true }
+        }
+    }
+    false
+}
+
+fn without_port(host: str) -> str {
+    let end = if host.starts_with("[") { host.find("]") } else { host.find(":") }
+    match end {
+        Some(n) => host[..n]
+        None => host
+    }
+}
+
+fn may_come_from(request: Request, origins: [str]) -> bool {
+    let Some(origin) = request.header("origin") else { return true }
+    if origins.contains("*") || origins.contains(origin) { return true }
+    let Some((_, host)) = origin.split_once("://") else { return false }
+    without_port(host).eq_ignore_case(without_port(request.host))
+}
+
+fn has_no_body(status: u16) -> bool {
+    status < 200 || status == 204 || status == 304
+}
+
+fn name_of_day(day: Weekday) -> str {
+    match day {
+        Monday => "Mon"
+        Tuesday => "Tue"
+        Wednesday => "Wed"
+        Thursday => "Thu"
+        Friday => "Fri"
+        Saturday => "Sat"
+        Sunday => "Sun"
+    }
+}
+
+const MONTHS: [str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+]
+
+impl Reply {
+    fn new(move socket: Socket, settings: Settings) -> Reply {
+        Reply {
+            socket: move socket
+            out: Block.new(max(settings.buffer, 1024))
+            filled: 0
+            mark: 0
+            body_at: 0
+            stage: Fresh
+            status: 200
+            status_end: 0
+            minor: 1
+            head_only: false
+            closes: false
+            broken: false
+            left: 0
+            raw: Block.new(0)
+            raw_at: 0
+            raw_end: 0
+            body: Body {}
+            received: 0
+            waits: false
+            has_more: false
+            settings
+            second: -1
+            date: [0; 29]
+            line: 0
+            place: 0
+            guest: 0
+        }
+    }
+    fn on_stream(line: usize, place: usize, move socket: Socket, settings: Settings) -> Reply {
+        var reply = Reply.new(move socket, settings)
+        reply.line = line
+        reply.place = place
+        let (second, date) = http2.ask(line, |l| (l.second, l.date))
+        reply.second = second
+        reply.date = date
+        reply
+    }
+    fn send_on_stream(mut self, bytes: [u8], ends: bool)
+        needs Io
+        fails IoError
+    {
+        http2.send_all(self.line, self.place, bytes, ends, self.settings.write_time) catch {
+            e => {
+                self.broken = true
+                fail e
+            }
+        }
+    }
+    fn begin(mut self, head: Head, head_only: bool) {
+        self.mark = self.filled
+        self.stage = Fresh
+        self.status = 200
+        self.minor = head.minor
+        self.head_only = head_only
+        self.closes = !head.stays_open()
+        self.waits = head.waits && head.minor == 1
+        self.received = 0
+    }
+    fn deliver(mut self, bytes: [u8])
+        needs Net, Io
+        fails IoError
+    {
+        if self.line != 0 { return self.send_on_stream(bytes, false)? }
+        let sent = try Io.within(self.settings.write_time, || Net.write_all(self.socket, bytes)?)
+        match sent {
+            Ok(Some(_)) => {}
+            Ok(None) => { self.broken = true; fail IoError.TimedOut }
+            Err(Cancelled.Cancelled) => { self.broken = true; fail IoError.Cancelled }
+            Err(e @ IoError) => { self.broken = true; fail e }
+        }
+    }
+    fn send_until(mut self, end: usize)
+        needs Net, Io
+        fails IoError
+    {
+        if end > 0 && self.line != 0 {
+            http2.send_all(
+                self.line,
+                self.place,
+                self.out.all()[..end],
+                false,
+                self.settings.write_time
+            ) catch {
+                e => {
+                    self.broken = true
+                    fail e
+                }
+            }
+        } else if end > 0 {
+            let sent = try Io.within(
+                self.settings.write_time,
+                || Net.write_all(self.socket, self.out.all()[..end])?
+            )
+            match sent {
+                Ok(Some(_)) => {}
+                Ok(None) => { self.broken = true; fail IoError.TimedOut }
+                Err(Cancelled.Cancelled) => { self.broken = true; fail IoError.Cancelled }
+                Err(e @ IoError) => { self.broken = true; fail e }
+            }
+        }
+        self.out.space().copy_within(end, self.filled - end, 0)
+        self.filled -= end
+        self.mark = self.mark -| end
+        self.body_at = self.body_at -| end
+        self.status_end = self.status_end -| end
+    }
+    fn send_with(mut self, bytes: [u8])
+        needs Net, Io
+        fails IoError
+    {
+        let sent = try Io.within(
+            self.settings.write_time,
+            || Net.write_both(self.socket, self.out.all()[..self.filled], bytes)?
+        )
+        self.filled = 0
+        self.mark = 0
+        match sent {
+            Ok(Some(_)) => {}
+            Ok(None) => { self.broken = true; fail IoError.TimedOut }
+            Err(Cancelled.Cancelled) => { self.broken = true; fail IoError.Cancelled }
+            Err(e @ IoError) => { self.broken = true; fail e }
+        }
+    }
+    fn turn(mut self, mut into: [u8]) -> usize
+        needs Net, Io
+        fails IoError
+    {
+        if self.filled == 0 { return Net.read(self.socket, mut into)? }
+        let filled = self.filled
+        self.filled = 0
+        self.mark = 0
+        var sent = 0usize
+        Net.exchange(self.socket, self.out.all()[..filled], mut sent, mut into) catch {
+            e => {
+                if sent < filled { self.broken = true }
+                fail e
+            }
+        }
+    }
+    fn room(mut self, count: usize)
+        needs Net, Io
+        fails IoError, HttpError
+    {
+        if self.out.size - self.filled >= count { return }
+        if self.mark > 0 { self.send_until(self.mark)? }
+        if self.out.size - self.filled < count { fail HeadTooLarge }
+    }
+    fn put(mut self, bytes: [u8]) {
+        self.out.put_at(self.filled, bytes)
+        self.filled += bytes.len
+    }
+    fn put_text(mut self, text: str) { self.put(text.bytes()) }
+    fn refresh_date(mut self)
+        needs Io, Clock
+    {
+        let second = (Io.roughly_now().nanos / 1_000_000_000) as i64
+        if second == self.second { return }
+        self.second = second
+        defer if self.line != 0 {
+            let date = self.date
+            http2.change(self.line, |mut l| {
+                l.second = second
+                l.date = date
+            })
+        }
+        let c = Clock.time().civil()
+        self.keep_date("{name_of_day(c.date.weekday())}, {c.date.day:02} {MONTHS[(c.date.month - 1) as usize]} {c.date.year:04} {c.hour:02}:{c.minute:02}:{c.second:02} GMT")
+    }
+    fn keep_date(mut self, text: str) {
+        if text.len == 29 { self.date.copy_from(text.bytes()) }
+    }
+    fn start(mut self)
+        needs Net, Io, Clock
+        fails IoError, HttpError
+    {
+        self.room(128)?
+        self.refresh_date()
+        if self.line == 0 {
+            self.put_text("HTTP/1.1 {self.status} {reason(self.status)}\r\n")
+        }
+        self.status_end = self.filled
+        self.put(b"Date: ")
+        let date = self.date
+        self.put(date)
+        self.put(b"\r\n")
+        self.stage = Heading
+    }
+    @checked
+    pub fn status(mut self, status: u16)
+        needs Net, Io
+        requires status >= 200 && status <= 999
+        fails IoError, HttpError
+    {
+        if self.stage == Heading {
+            if self.line == 0 { self.replace_line("HTTP/1.1 {status} {reason(status)}\r\n")? }
+        } else if self.stage != Fresh {
+            fail TooLate
+        }
+        self.status = status
+    }
+    fn replace_line(mut self, line: str)
+        needs Net, Io
+        fails IoError, HttpError
+    {
+        self.room(line.len)?
+        let after = self.filled - self.status_end
+        self.out.space().copy_within(self.status_end, after, self.mark + line.len)
+        self.out.put_at(self.mark, line.bytes())
+        self.status_end = self.mark + line.len
+        self.filled = self.status_end + after
+    }
+    pub fn header(mut self, name: str, value: str)
+        needs Net, Io, Clock
+        fails IoError, HttpError
+    {
+        if self.stage == Fresh { self.start()? }
+        if self.stage != Heading { fail TooLate }
+        if !is_token(name) || !is_value(value.bytes()) { fail BadHeader }
+        for own in ["content-length", "transfer-encoding", "connection", "date"] {
+            if name.eq_ignore_case(own) { fail BadHeader }
+        }
+        self.room(name.len + value.len + 4)?
+        self.put_text(name)
+        self.put(b": ")
+        self.put_text(value)
+        self.put(b"\r\n")
+    }
+    pub fn close(mut self) { self.closes = true }
+    pub fn peer(self) -> Address
+        needs Net
+        fails IoError
+    {
+        Net.far(self.socket)?
+    }
+    pub fn websocket<E>(
+        mut self,
+        request: Request,
+        settings: SocketSettings,
+        body: once fn(mut Inbox, mut Outbox) fails E
+    )
+        needs Net, Io, Alloc, Rand
+        fails E, IoError, HttpError
+    {
+        if self.stage != Fresh { fail TooLate }
+        let key = request.header("sec-websocket-key").and_then(|k| accept_key(k))
+        let is_asked =
+            has_word(request, "upgrade", "websocket") && has_word(request, "connection", "upgrade")
+        if !is_asked || request.method != "GET" || request.minor == 0 { fail Refuse(426) }
+        if request.header("sec-websocket-version") != Some("13") { fail Refuse(426) }
+        let Some(key) = move key else { fail Refuse(400) }
+        if self.has_more { fail Refuse(400) }
+        if !may_come_from(request, settings.origins) { fail Refuse(403) }
+        self.room(256)?
+        self.put_text("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {key}\r\n")
+        if settings.protocol.len > 0 &&
+            has_word(request, "sec-websocket-protocol", settings.protocol)
+        {
+            self.room(settings.protocol.len + 32)?
+            self.put_text("Sec-WebSocket-Protocol: {settings.protocol}\r\n")
+        }
+        self.put(b"\r\n")
+        self.stage = Finished
+        self.closes = true
+        self.send_until(self.filled)?
+        converse_by_frames(self.socket, settings, false, [], body)?
+    }
+    fn end_head(mut self, length: Option<u64>) {
+        if self.line != 0 { return self.end_head_on_stream(length) }
+        if !has_no_body(self.status) {
+            match length {
+                Some(n) => self.put_text("Content-Length: {n}\r\n")
+                None => if self.minor == 1 {
+                    self.put(b"Transfer-Encoding: chunked\r\n")
+                } else {
+                    self.closes = true
+                }
+            }
+        }
+        if hall.is_closing(self.guest) { self.closes = true }
+        if self.closes {
+            self.put(b"Connection: close\r\n")
+        } else if self.minor == 0 {
+            self.put(b"Connection: keep-alive\r\n")
+        }
+        self.put(b"\r\n")
+    }
+    fn end_head_on_stream(mut self, length: Option<u64>) {
+        provide Alloc = http2.heap_of(self.line)
+        let empty = has_no_body(self.status)
+        let length = if empty { None } else { length }
+        let ends = self.head_only || empty || length == Some(0)
+        let lines = self.out.all()[self.mark..self.filled]
+        http2.change(self.line, |mut l| l.answer(self.place, self.status, lines, length, ends))
+        self.filled = self.mark
+    }
+    pub fn length(mut self, length: u64)
+        needs Net, Io, Clock
+        fails IoError, HttpError
+    {
+        if self.stage == Fresh { self.start()? }
+        if self.stage != Heading { fail TooLate }
+        self.room(FRAMING_ROOM)?
+        self.end_head(Some(length))
+        self.stage = Sized
+        self.left = length
+    }
+    pub fn send(mut self, kind: str, bytes: [u8])
+        needs Net, Io, Clock
+        fails IoError, HttpError
+    {
+        self.header("Content-Type", kind)?
+        self.room(FRAMING_ROOM)?
+        self.end_head(Some(bytes.len as u64))
+        self.stage = Finished
+        if self.head_only || has_no_body(self.status) { return }
+        if self.line != 0 { return self.send_on_stream(bytes, true)? }
+        if self.out.size - self.filled >= bytes.len {
+            self.put(bytes)
+            return
+        }
+        self.send_with(bytes)?
+    }
+    pub fn file(mut self, kind: str, file: File, from: u64, len: u64)
+        needs Net, Io, Clock, Fs
+        fails IoError, HttpError
+    {
+        self.header("Content-Type", kind)?
+        self.length(len)?
+        if self.head_only || has_no_body(self.status) { return }
+        self.send_until(self.filled)?
+        if self.line != 0 { return self.file_on_stream(file, from, len)? }
+        while self.left > 0 {
+            let (at, part) = (from + (len - self.left), min(self.left, FILE_PART))
+            let sent = try Io.within(
+                self.settings.write_time,
+                || Net.send_file(self.socket, file, at, part)?
+            )
+            match sent {
+                Ok(Some(n)) if n == part => self.left -= n
+                Ok(Some(_)) => { self.broken = true; fail WrongLength }
+                Ok(None) => { self.broken = true; fail IoError.TimedOut }
+                Err(Cancelled.Cancelled) => { self.broken = true; fail IoError.Cancelled }
+                Err(e @ IoError) => { self.broken = true; fail e }
+            }
+        }
+    }
+    fn file_on_stream(mut self, file: File, from: u64, len: u64)
+        needs Io, Fs
+        fails IoError, HttpError
+    {
+        var part = Block.new(min(len, STREAM_FILE_PART as u64) as usize)
+        defer part.free()
+        while self.left > 0 {
+            let most = min(self.left, part.size as u64) as usize
+            let n = read_part(file, from + (len - self.left), most, mut part.space())?
+            if n == 0 {
+                self.cut_stream()
+                fail WrongLength
+            }
+            self.left -= n as u64
+            self.send_on_stream(part.all()[..n], self.left == 0)?
+        }
+    }
+    fn cut_stream(mut self) {
+        provide Alloc = http2.heap_of(self.line)
+        http2.change(self.line, |mut l| l.reset(self.place, http2.INTERNAL))
+        http2.stir(self.line)
+        self.broken = true
+    }
+    pub fn text(mut self, text: str)
+        needs Net, Io, Clock
+        fails IoError, HttpError
+    {
+        self.send("text/plain; charset=utf-8", text.bytes())?
+    }
+    pub fn json<T: Json>(mut self, value: T)
+        needs Net, Io, Clock, Alloc
+        fails IoError, HttpError
+    {
+        self.send("application/json", value.to_json().bytes())?
+    }
+    pub fn write(mut self, bytes: [u8])
+        needs Net, Io, Clock
+        fails IoError, HttpError
+    {
+        if self.stage == Fresh { self.start()? }
+        if self.stage == Heading {
+            self.room(FRAMING_ROOM)?
+            self.body_at = self.filled + FRAMING_ROOM
+            self.filled = self.body_at
+            self.stage = Held
+        }
+        if self.stage == Held && !self.head_only && !has_no_body(self.status) {
+            if self.out.size - self.filled >= bytes.len {
+                self.put(bytes)
+                return
+            }
+            self.commit()?
+        }
+        match self.stage {
+            Held => self.left += bytes.len as u64
+            Sized => {
+                if bytes.len as u64 > self.left { fail WrongLength }
+                self.left -= bytes.len as u64
+                if self.head_only || has_no_body(self.status) { return }
+                if self.out.size - self.filled < bytes.len { self.send_until(self.filled)? }
+                if self.out.size - self.filled >= bytes.len {
+                    self.put(bytes)
+                } else {
+                    self.deliver(bytes)?
+                }
+            }
+            Raw => {
+                if self.out.size - self.filled < bytes.len { self.send_until(self.filled)? }
+                if self.out.size - self.filled >= bytes.len {
+                    self.put(bytes)
+                } else {
+                    self.deliver(bytes)?
+                }
+            }
+            Chunks => {
+                var at = 0usize
+                while at < bytes.len {
+                    let space = self.out.size - CHUNK_TAIL -| self.filled
+                    if space == 0 {
+                        self.push_chunk()?
+                        continue
+                    }
+                    let n = min(space, bytes.len - at)
+                    self.put(bytes[at..at + n])
+                    at += n
+                }
+            }
+            _ => fail TooLate
+        }
+    }
+    fn commit(mut self)
+        needs Net, Io
+        fails IoError
+    {
+        let (from, count) = (self.body_at, self.filled - self.body_at)
+        self.filled = from - FRAMING_ROOM
+        self.end_head(None)
+        if self.minor == 1 && self.line == 0 {
+            self.stage = Chunks
+            self.body_at = self.filled
+            self.filled += CHUNK_HEAD
+        } else {
+            self.stage = Raw
+        }
+        self.out.space().copy_within(from, count, self.filled)
+        self.filled += count
+    }
+    fn close_chunk(mut self) {
+        let size = self.filled - self.body_at - CHUNK_HEAD
+        if size == 0 {
+            self.filled = self.body_at
+            return
+        }
+        self.write_size("{size:06x}\r\n")
+        self.put(b"\r\n")
+    }
+    fn write_size(mut self, line: str) {
+        self.out.put_at(self.body_at, line.bytes())
+    }
+    fn push_chunk(mut self)
+        needs Net, Io
+        fails IoError
+    {
+        self.close_chunk()
+        self.send_until(self.filled)?
+        self.body_at = 0
+        self.filled = CHUNK_HEAD
+    }
+    pub fn flush(mut self)
+        needs Net, Io, Clock
+        fails IoError, HttpError
+    {
+        if self.stage == Fresh || self.stage == Heading { self.write([])? }
+        if self.head_only || has_no_body(self.status) { return }
+        if self.stage == Held { self.commit()? }
+        if self.stage == Chunks { self.push_chunk()? } else { self.send_until(self.filled)? }
+    }
+    fn complete(mut self)
+        needs Net, Io, Clock
+        fails IoError, HttpError
+    {
+        if self.stage == Fresh { self.start()? }
+        match self.stage {
+            Heading => {
+                self.room(FRAMING_ROOM)?
+                self.end_head(Some(0))
+            }
+            Held => {
+                let (from, count) = (self.body_at, self.filled - self.body_at)
+                self.filled = from - FRAMING_ROOM
+                self.end_head(Some(count as u64 + self.left))
+                self.out.space().copy_within(from, count, self.filled)
+                self.filled += count
+                self.left = 0
+            }
+            Sized => if self.left > 0 && !self.head_only {
+                self.cut_off()?
+                fail WrongLength
+            }
+            Chunks => {
+                self.close_chunk()
+                self.put(b"0\r\n\r\n")
+            }
+            _ => {}
+        }
+        self.stage = Finished
+        if self.line != 0 {
+            let filled = self.filled
+            self.filled = 0
+            if !http2.ask(self.line, |l| l.on[self.place].here_ended) {
+                let bytes = self.out.all()[..filled]
+                http2.send_all(self.line, self.place, bytes, true, self.settings.write_time)?
+            }
+        }
+    }
+    fn is_cut_by_peer(self) -> bool {
+        self.line != 0 && http2.ask(self.line, |l| l.on[self.place].cut)
+    }
+    fn take_back(mut self) -> bool {
+        if self.stage != Fresh && self.stage != Heading && self.stage != Held { return false }
+        self.filled = self.mark
+        self.left = 0
+        self.stage = Fresh
+        true
+    }
+    fn cut_off(mut self)
+        needs Net, Io
+        fails IoError
+    {
+        if self.broken { return }
+        if self.line != 0 { return self.cut_stream() }
+        self.send_until(if self.stage == Chunks { self.body_at } else { self.filled })?
+        self.filled = 0
+        self.closes = true
+    }
+    fn refuse(mut self, status: u16, why: str, closes: bool = true)
+        needs Net, Io, Clock
+        fails IoError, HttpError
+    {
+        if self.broken || !self.take_back() {
+            self.cut_off()?
+            return
+        }
+        if closes && self.line == 0 { self.closes = true }
+        self.status = if status >= 400 && status <= 599 { status } else { 500 }
+        self.send("text/plain; charset=utf-8", why.bytes())?
+    }
+    pub fn read(mut self, mut into: [u8]) -> usize
+        needs Net, Io
+        fails IoError, HttpError
+        ensures result <= into.len
+    {
+        if into.len == 0 { return 0 }
+        if self.line != 0 { return self.read_on_stream(mut into)? }
+        loop {
+            if self.body.ended() { return 0 }
+            if self.raw_at < self.raw_end {
+                let (taken, given) = self.body.read(
+                    self.raw.all()[self.raw_at..self.raw_end],
+                    mut into
+                ) catch { e => fail refusal(e) }
+                self.raw_at += taken
+                self.received += given as u64
+                if self.received > self.settings.limits.body { fail TooLarge }
+                if given > 0 { return given }
+                continue
+            }
+            if self.waits {
+                self.waits = false
+                self.deliver(b"HTTP/1.1 100 Continue\r\n\r\n")?
+            }
+            if self.body.framing != Chunked && into.len >= 1024 {
+                let most = if into.len as u64 > self.body.left {
+                    self.body.left as usize
+                } else {
+                    into.len
+                }
+                let n = Net.read(self.socket, mut into[..most])?
+                if n == 0 {
+                    if self.body.framing != UntilEnd { fail Ended }
+                    return 0
+                }
+                assert n <= most && n <= into.len
+                self.body.skip(n)
+                self.received += n as u64
+                if self.received > self.settings.limits.body { fail TooLarge }
+                return n
+            }
+            let n = Net.read(self.socket, mut self.raw.space())?
+            if n == 0 {
+                if self.body.framing != UntilEnd { fail Ended }
+                return 0
+            }
+            self.raw_at = 0
+            self.raw_end = n
+        }
+    }
+    fn read_on_stream(mut self, mut into: [u8]) -> usize
+        needs Io
+        fails IoError, HttpError
+        ensures result <= into.len
+    {
+        if self.waits {
+            self.waits = false
+            provide Alloc = http2.heap_of(self.line)
+            http2.change(self.line, |mut l| l.interim(self.place))
+        }
+        let n = http2.read_some(self.line, self.place, mut into)?
+        if http2.ask(self.line, |l| l.on[self.place].too_large) { fail TooLarge }
+        n
+    }
+    fn leave_stream(move self) {
+        let Reply { socket, out, raw, .. } = move self
+        out.free()
+        raw.free()
+        forget_socket(move socket)
+    }
+    fn hang_up(move self)
+        needs Net
+    {
+        let Reply { socket, out, raw, .. } = move self
+        out.free()
+        raw.free()
+        Net.close(move socket)
+    }
+    fn linger(mut self)
+        needs Net, Io
+        fails IoError, Cancelled
+    {
+        if self.broken { return }
+        self.send_until(self.filled)?
+        Net.finish(self.socket)?
+        var left = 65536usize
+        Io.within(millis(500), || {
+            loop {
+                let n = Net.read(self.socket, mut self.out.space())?
+                if n == 0 || n >= left { break }
+                left -= n
+            }
+        })?
+    }
+}
+
+fn status_for(e: HttpError) -> u16 {
+    match e {
+        TooLarge => 413
+        TimedOut => 408
+        Malformed | Ended => 400
+        Refuse(status) => status
+        _ => 500
+    }
+}
+
+fn gather(mut reply: Reply, mut body: Block) -> usize
+    needs Net, Io
+    fails IoError, HttpError, Cancelled
+{
+    if reply.body.framing == Sized && reply.body.left > reply.settings.limits.body { fail TooLarge }
+    var filled = 0usize
+    let limit = reply.settings.body_time
+    let done = Io.within(limit, || {
+        while !reply.body.ended() {
+            let doubled = max(body.size * 2, 8192)
+            if reply.body.framing != Sized {
+                if body.size -| filled < 1024 { body.grow(doubled) }
+            } else if reply.body.left > (body.size -| filled) as u64 && body.size -| filled < 1024 {
+                let whole = filled as u64 +| reply.body.left
+                body.grow(max(body.size, min(whole, max(doubled, BELIEVED) as u64) as usize))
+            }
+            filled += reply.read(mut body.after(filled))?
+        }
+    })?
+    if done is None { fail HttpError.TimedOut }
+    filled
+}
+
+fn refusal(e: Refused) -> HttpError { if e.status == 413 { TooLarge } else { Malformed } }
+
+@overlapping
+fn converse(
+    move socket: Socket,
+    place: usize,
+    settings: Settings,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
+    needs Net, Io, Alloc, Clock, Err
+{
+    var own = Guest {}
+    let guest = addr_of_mut(mut own).address()
+    hall.enter(place, guest)
+    defer hall.leave(guest)
+    if settings.http2 {
+        let spoken = try Net.speaks(socket)
+        if !(spoken is Ok(None)) {
+            if spoken is Ok(_) { try converse_on_streams(socket, guest, [], settings, handler) }
+            Net.close(move socket)
+            return
+        }
+    }
+    var reply = Reply.new(move socket, settings)
+    defer reply.hang_up()
+    reply.guest = guest
+    try exchange(mut reply, settings, handler)
+}
+
+fn requests(line: usize, socket: Socket, mut from: Intake, times: Times) -> Iter<usize>
+    needs Net, Io, Alloc
+{
+    loop {
+        let got = try http2.next(line, socket, mut from, times)
+        if got is Ok(Stream(place)) {
+            yield place
+            continue
+        }
+        http2.finish(line, !(got is Ok(Over)) || http2.ask(line, |l| l.has_failed))
+        return
+    }
+}
+
+@overlapping
+fn converse_on_streams(
+    socket: Socket,
+    guest: usize,
+    early: [u8],
+    settings: Settings,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
+    needs Net, Io, Alloc, Clock, Err
+    fails IoError, HttpError, Cancelled
+{
+    var from = Intake { bytes: Vec.with_capacity(INTAKE) }
+    from.bytes.resize(INTAKE, 0)
+    from.bytes[..early.len].copy_from(early)
+    from.end = early.len
+    let is_known = Io.within(settings.head_time, || {
+        while from.end < PREFACE.len && PREFACE.starts_with(from.bytes[..from.end]) {
+            let n = Net.read(socket, mut from.bytes[from.end..])?
+            if n == 0 { break }
+            from.end += n
+        }
+        from.bytes[..from.end].starts_with(PREFACE)
+    })?
+    if is_known != Some(true) { return }
+    from.start = PREFACE.len
+    let line = http2.begin_line(
+        !settings.streams,
+        settings.limits,
+        max(settings.streams_at_once, 1),
+        guest
+    )
+    defer http2.end_line(line)
+    let times = Times {
+        idle: settings.idle,
+        head: settings.head_time,
+        body: settings.body_time
+    }
+    let limit = settings.write_time
+    let most = max(settings.streams_at_once, 1) + 1
+    if by_cores() {
+        Io.both(|| http2.write_out(line, socket, limit)?, || {
+            provide Alloc = Heap {}
+            var rest = Intake { bytes: from.bytes.clone(), start: from.start, end: from.end }
+            Io.each(requests(line, socket, mut rest, times), most, |place| {
+                provide Alloc = Heap {}
+                answer_stream(line, place, socket, settings, handler)
+            })?
+        })?
+    } else {
+        Io.both(
+            || http2.write_out(line, socket, limit)?,
+            || Io.each(
+                requests(line, socket, mut from, times),
+                most,
+                |place| answer_stream(line, place, socket, settings, handler)
+            )?
+        )?
+    }
+    try Net.finish(socket)
+    Io.within(millis(500), || {
+        var left = 65536usize
+        loop {
+            let n = Net.read(socket, mut from.bytes)?
+            if n == 0 || n >= left { break }
+            left -= n
+        }
+    })?
+}
+
+fn answer_stream(
+    line: usize,
+    place: usize,
+    socket: Socket,
+    settings: Settings,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
+    needs Net, Io, Alloc, Clock, Err
+{
+    http2.change(line, |mut l| l.on[place].task = task_here())
+    var reply = Reply.on_stream(line, place, socket.same(), settings)
+    try answer_on_stream(mut reply, handler)
+    reply.leave_stream()
+    provide Alloc = http2.heap_of(line)
+    http2.end_stream(line, place)
+}
+
+fn answer_on_stream(mut reply: Reply, handler: fn(Request, mut Reply) fails IoError, HttpError)
+    needs Net, Io, Alloc, Clock, Err
+    fails IoError, HttpError
+{
+    let s = http2.place_at(reply.line, reply.place)
+    let head = s.head
+    let bytes = s.fields.bytes
+    reply.begin(head, bytes[head.method as usize..head.method_end as usize] == b"HEAD")
+    if s.refused != 0 { return reply.refuse(s.refused, reason(s.refused))? }
+    if s.too_large { return reply.refuse(413, "{HttpError.TooLarge}")? }
+    let (path, query) = split_target(checked_text_of(bytes, head.path, head.path_end))
+    let request = Request {
+        method: checked_text_of(bytes, head.method, head.method_end)
+        target: checked_text_of(bytes, head.target, head.target_end)
+        path
+        query
+        host: checked_text_of(bytes, head.host, head.host_end)
+        major: 2
+        minor: 0
+        body: if reply.settings.streams { [] } else { s.body }
+        bytes
+        fields: s.fields.fields[s.own_fields..]
+    }
+    let outcome = try respond(request, mut reply, handler)
+    if reply.closes {
+        provide Alloc = http2.heap_of(reply.line)
+        http2.change(reply.line, |mut l| l.leave(http2.FINE))
+    }
+    outcome?
+}
+
+fn split_target(path: str) -> (str, str) {
+    let (path, query) = path.split_once('?').or((path, ""))
+    (if path.len == 0 { "/" } else { path }, query)
+}
+
+fn respond(
+    request: Request,
+    mut reply: Reply,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
+    needs Net, Io, Alloc, Clock, Err
+    fails IoError, HttpError
+{
+    match try handler(request, mut reply) {
+        Ok(_) => {
+            let done = try reply.complete()
+            if done is Err(e @ HttpError) {
+                Err.println("http: {request.method} {request.path}: {e}")
+            }
+            if done is Err(IoError) { reply.broken = true }
+        }
+        Err(Refuse(status)) => reply.refuse(status, reason(status), false)?
+        Err(e @ HttpError) => reply.refuse(status_for(e), "{e}")?
+        Err(e @ IoError) => {
+            if !reply.broken && !reply.is_cut_by_peer() {
+                Err.println("http: {request.method} {request.path} failed: {e}")
+            }
+            reply.refuse(500, "something went wrong here")?
+        }
+    }
+}
+
+@overlapping
+fn exchange(
+    mut reply: Reply,
+    settings: Settings,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
+    needs Net, Io, Alloc, Clock, Err
+    fails IoError, HttpError, Cancelled
+{
+    var input: Vec<u8> = []
+    input.resize(4096, 0)
+    var (start, end) = (0usize, 0usize)
+    var head = Head {}
+    var gathered = Block.new(0)
+    defer gathered.free()
+    var gathered_len = 0usize
+    loop {
+        head.begin(Request)
+        var began: Option<u64> = None
+        loop {
+            let whole = try head.read(input[start..end], settings.limits)
+            if whole is Err(e) && e.status == 505 && settings.http2 && reply.filled == 0 {
+                let early = input[start..end]
+                if early.starts_with(b"PRI ") {
+                    converse_on_streams(reply.socket, reply.guest, early, settings, handler)?
+                    return
+                }
+            }
+            if whole is Err(e) {
+                reply.begin(NOTHING, false)
+                reply.refuse(e.status, e.why)?
+                reply.linger()?
+                return
+            }
+            if whole is Ok(true) { break }
+            if start > 0 {
+                input.copy_within(start, end - start, 0)
+                end -= start
+                start = 0
+            }
+            if end == input.len { input.resize(input.len * 2, 0) }
+            let now = Io.roughly_now().nanos
+            if end > 0 && began is None { began = Some(now) }
+            let wait = match began {
+                Some(t) => Duration { nanos: settings.head_time.nanos - (now - t) as i64 }
+                None => settings.idle
+            }
+            var got: Option<usize> = None
+            if end > 0 {
+                got = Io.within(wait, || reply.turn(mut input[end..])?)?
+            } else {
+                let told = hall.is_closing(reply.guest)
+                let turn = if told {
+                    None
+                } else {
+                    hall.while_idle(
+                        reply.guest,
+                        || Io.within(wait, || reply.turn(mut input[end..])?)?
+                    )?
+                }
+                let Some(came) = turn else {
+                    reply.closes = true
+                    reply.linger()?
+                    return
+                }
+                got = came
+            }
+            match got {
+                Some(0) => return
+                Some(n) => end += n
+                None => {
+                    if end == 0 { return }
+                    reply.begin(NOTHING, false)
+                    reply.refuse(408, "the request took too long")?
+                    reply.linger()?
+                    return
+                }
+            }
+        }
+        let head_end = start + head.at
+        reply.begin(head, input[start..].starts_with(b"HEAD "))
+        reply.has_more = end > head_end
+        var body_end = head_end
+        var elsewhere = false
+        var trouble: Option<HttpError> = None
+        if !settings.streams &&
+            head.length is Some(n) &&
+            n <= settings.limits.body &&
+            n <= (end - head_end) as u64
+        {
+            body_end += n as usize
+            reply.body = Body {}
+        } else if head.length is Some(_) || head.chunked {
+            elsewhere = true
+            reply.body = if head.length is Some(n) {
+                Body.sized(n)
+            } else {
+                Body.chunked(settings.limits.body)
+            }
+            if reply.raw.size < end - head_end || reply.raw.size == 0 {
+                reply.raw.free()
+                reply.raw = Block.new(max(end - head_end, settings.buffer))
+            }
+            reply.raw.put_at(0, input[head_end..end])
+            reply.raw_at = 0
+            reply.raw_end = end - head_end
+            if !settings.streams {
+                let done = try gather(mut reply, mut gathered)
+                match done {
+                    Ok(n) => gathered_len = n
+                    Err(Cancelled.Cancelled) => return
+                    Err(IoError) => return
+                    Err(e @ HttpError) => trouble = Some(e)
+                }
+            }
+        } else {
+            reply.body = Body {}
+        }
+        if trouble is Some(e) {
+            reply.refuse(status_for(e), "{e}")?
+            reply.linger()?
+            return
+        }
+        let bytes = input[start..head_end]
+        let (path, query) = split_target(checked_text_of(bytes, head.path, head.path_end))
+        let request = Request {
+            method: checked_text_of(bytes, head.method, head.method_end)
+            target: checked_text_of(bytes, head.target, head.target_end)
+            path
+            query
+            host: checked_text_of(bytes, head.host, head.host_end)
+            major: 1
+            minor: head.minor
+            body: if elsewhere { gathered.all()[..gathered_len] } else { input[head_end..body_end] }
+            bytes
+            fields: head.fields
+        }
+        respond(request, mut reply, handler)?
+        if reply.broken { return }
+        if !reply.body.ended() { reply.closes = true }
+        if reply.closes {
+            reply.linger()?
+            return
+        }
+        if elsewhere {
+            let rest = reply.raw_end - reply.raw_at
+            if input.len < rest { input.resize(rest, 0) }
+            input[..rest].copy_from(reply.raw.all()[reply.raw_at..reply.raw_end])
+            start = 0
+            end = rest
+            gathered_len = 0
+            if gathered.size > 65536 {
+                gathered.free()
+                gathered = Block.new(0)
+            }
+        } else {
+            start = body_end
+        }
+    }
+}
+
+@overlapping
+pub fn serve(
+    listener: Listener,
+    settings: Settings,
+    handler: fn(Request, mut Reply) fails IoError, HttpError
+)
+    needs Net, Io, Clock, Err
+    fails IoError, Cancelled
+{
+    var room = Hall {}
+    let place = addr_of_mut(mut room).address()
+    let work = Io.spawn(|| {
+        defer hall.end(place)
+        let most = max(settings.connections, 1)
+        if by_cores() {
+            return Io.each(arrivals(listener, place)?, most, |move socket| {
+                provide Alloc = Heap {}
+                converse(move socket, place, settings, handler)
+            })?
+        }
+        provide Alloc = Heap {}
+        Io.each(
+            arrivals(listener, place)?,
+            most,
+            |move socket| converse(move socket, place, settings, handler)
+        )?
+    })
+    if try hall.await_end(place) is Ok(_) { return Io.wait(move work)? }
+    let held = hold_cancelling()
+    hall.close(place)
+    try Io.within(settings.stop_time, || hall.await_end(place)?)
+    Io.cancel(work)
+    try Io.wait(move work)
+    resume_cancelling(held)
+    fail Cancelled.Cancelled
+}
+
+fn arrivals(listener: Listener, place: usize) -> Iter<Socket>
+    needs Net, Io
+    fails IoError
+{
+    while hall.admit(place, listener)? is Some(socket) { yield move socket }
+}
+
+@derive(Eq)
+pub struct Url {
+    host: str
+    port: u16
+    target: str
+    secure: bool = false
+}
+
+impl Url {
+    pub fn parse(text: str) -> Url
+        fails HttpError
+    {
+        let plain = text.strip_prefix("http://")
+        let secure = plain is None
+        let rest = plain else { text.strip_prefix("https://") else { fail BadAddress } }
+        let end = rest.bytes().iter().position(|b| b == b'/' || b == b'?' || b == b'#') else {
+            rest.len
+        }
+        let whole = rest[..end]
+        let (host, port) = split_port(whole).or((
+            whole.strip_prefix("[").and_then(|x| x.strip_suffix("]")).or(whole),
+            if secure { 443 } else { 80 }
+        ))
+        let is_right = if whole.starts_with("[") {
+            Ip.parse(host) is Some(V6(_))
+        } else {
+            host.len > 0 && host.bytes().iter().all(|b| b != b':' && b != b'[' && b != b']')
+        }
+        if !is_right || !is_host(whole) || rest.contains("#") || port == 0 { fail BadAddress }
+        let target = if end == rest.len { "/" } else { rest[end..] }
+        if !is_target(target) { fail BadAddress }
+        Url { host, port, target, secure }
+    }
+}
+
+pub struct Call {
+    method: str = "GET"
+    target: str = "/"
+    headers: [(str, str)] = []
+    body: [u8] = []
+}
+
+pub struct ClientSettings {
+    limits: Limits = Limits { body: 67108864 }
+    connect_time: Duration = seconds(10)
+    time: Duration = seconds(30)
+    http2: bool = true
+    prior_knowledge: bool = false
+}
+
+pub struct Response {
+    status: u16
+    bytes: Vec<u8>
+    fields: Vec<Field>
+    body: Vec<u8>
+}
+
+impl Response {
+    pub fn header(self, name: str) -> Option<str> from self {
+        find_field(self.bytes, self.fields, name)
+    }
+    pub fn headers(self) -> Iter<(str, str)> {
+        for f in self.fields {
+            yield (
+                checked_text_of(self.bytes, f.name, f.name_end),
+                checked_text_of(self.bytes, f.value, f.value_end)
+            )
+        }
+    }
+    pub fn text(self) -> str
+        fails HttpError
+    {
+        str.from_utf8(self.body) else { fail Malformed }
+    }
+}
+
+fn usually_has_body(method: str) -> bool {
+    method == "POST" || method == "PUT" || method == "PATCH"
+}
+
+fn check_call(call: Call) -> str
+    fails HttpError
+{
+    if !is_token(call.method) || !is_target(call.target) || call.method == "CONNECT" {
+        fail BadAddress
+    }
+    let root = if call.target.starts_with("?") { "/" } else { "" }
+    if root.len == 0 && !call.target.starts_with("/") && call.target != "*" { fail BadAddress }
+    for (name, value) in call.headers {
+        if !is_token(name) || !is_value(value.bytes()) { fail BadHeader }
+        for own in ["host", "content-length", "transfer-encoding", "connection", "expect"] {
+            if name.eq_ignore_case(own) { fail BadHeader }
+        }
+    }
+    root
+}
+
+@sealed
+pub linear struct Connection {
+    socket: Socket
+    host: Block
+    settings: ClientSettings
+    raw: Block
+    raw_at: usize
+    raw_end: usize
+    body: Body
+    received: u64
+    used: bool
+    reusable: bool
+    secure: bool
+    line: usize
+    place: Option<usize>
+}
+
+impl Connection {
+    pub fn open(
+        host: str,
+        port: u16 = 80,
+        settings: ClientSettings = ClientSettings {},
+        secure: bool = false
+    ) -> Connection
+        needs Net, Io, Alloc
+        fails IoError, HttpError
+    {
+        if host.len == 0 || !is_host(host) { fail BadAddress }
+        let plain = Net.dial(host, port, settings.connect_time)?
+        let socket = if !secure {
+            move plain
+        } else if settings.http2 {
+            Net.secure_web(move plain, host)?
+        } else {
+            Net.secure(move plain, Some(host))?
+        }
+        let spoken = if secure && settings.http2 { try Net.speaks(socket) } else { Ok(None) }
+        let streams = settings.prior_knowledge || match spoken {
+            Ok(name) => name == Some("h2")
+            Err(e) => { Net.close(move socket); fail e }
+        }
+        let named: String = if host.contains(":") { "[{host}]" } else { host.to_string() }
+        let shown: String = if port == if secure { 443 } else { 80 } {
+            move named
+        } else {
+            "{named}:{port}"
+        }
+        var kept = Block.new(shown.len)
+        kept.put_at(0, shown.bytes())
+        Connection {
+            socket: move socket,
+            host: move kept,
+            settings,
+            raw: Block.new(max(settings.limits.head, if streams { INTAKE } else { 4096 })),
+            raw_at: 0,
+            raw_end: 0,
+            body: Body {},
+            received: 0,
+            used: false,
+            reusable: true,
+            secure,
+            line: if streams {
+                http2.begin_line(false, settings.limits, 100, 0, serves: false)
+            } else {
+                0
+            },
+            place: None
+        }
+    }
+    pub fn close(move self)
+        needs Net
+    {
+        let Connection { socket, host, raw, line, .. } = move self
+        host.free()
+        raw.free()
+        if line != 0 { http2.end_line(line) }
+        Net.close(move socket)
+    }
+    pub fn can_be_used(self) -> bool {
+        if self.line != 0 {
+            return self.reusable &&
+                self.place is None &&
+                http2.ask(self.line, |l| !l.leaves && !l.left_by_peer)
+        }
+        self.reusable && self.body.ended() && self.raw_at == self.raw_end
+    }
+    pub fn uses_http2(self) -> bool { self.line != 0 }
+    fn write_head(self, call: Call, length: Option<u64>, mut out: String)
+        needs Alloc
+        fails HttpError
+    {
+        let root = check_call(call)?
+        out.push_str("{call.method} {root}{call.target} HTTP/1.1\r\nHost: ")
+        out.push_str(str.from_utf8(self.host.all()) else { "" })
+        out.push_str("\r\n")
+        for (name, value) in call.headers {
+            out.push_str("{name}: ")
+            out.push_str(value)
+            out.push_str("\r\n")
+        }
+        match length {
+            Some(n) => if n > 0 || usually_has_body(call.method) {
+                out.push_str("Content-Length: {n}\r\n")
+            }
+            None => out.push_str("Transfer-Encoding: chunked\r\n")
+        }
+        out.push_str("\r\n")
+    }
+    pub fn start(mut self, call: Call) -> Response
+        needs Net, Io, Alloc
+        fails IoError, HttpError
+    {
+        if !self.can_be_used() { fail TooLate }
+        if self.line != 0 { return self.start_on_stream(call)? }
+        var out = String.with_capacity(256)
+        self.write_head(call, Some(call.body.len as u64), mut out)?
+        self.reusable = false
+        self.used = true
+        let joined = call.body.len <= 16384
+        var message = out.into_bytes()
+        if joined { message.extend(call.body) }
+        var sent = try Net.write_all(self.socket, message)
+        if !joined && sent is Ok(_) { sent = try Net.write_all(self.socket, call.body) }
+        if sent is Err(IoError.Cancelled) { fail IoError.Cancelled }
+        self.receive_head(call.method == "HEAD")?
+    }
+    fn start_on_stream(mut self, call: Call) -> Response
+        needs Net, Io, Alloc
+        fails IoError, HttpError
+    {
+        let root = check_call(call)?
+        let target = "{root}{call.target}"
+        self.used = true
+        let outcome = try self.ask_on_stream(call, target)
+        if outcome is Err(_) { self.reusable = false }
+        outcome?
+    }
+    fn begin_stream(self, call: Call, target: str) -> Option<usize> {
+        let (host, line) = (self.host.all(), self.line)
+        let scheme = if self.secure { "https" } else { "http" }
+        let has_body = call.body.len > 0 || usually_has_body(call.method)
+        let length = if has_body { Some(call.body.len as u64) } else { None }
+        provide Alloc = http2.heap_of(line)
+        let asking = http2.change(line, |mut l| {
+            l.begin_asking(call.method, scheme, host, target)
+        }) else {
+            return None
+        }
+        http2.change(line, |mut l| {
+            for (name, value) in call.headers { l.put_named(name.bytes(), value.bytes()) }
+            l.end_asking(asking, length, call.body.len == 0)
+        })
+        Some(asking.place)
+    }
+    fn ask_on_stream(mut self, call: Call, target: str) -> Response
+        needs Net, Io, Alloc
+        fails IoError, HttpError
+    {
+        let line = self.line
+        let place = loop {
+            if self.begin_stream(call, target) is Some(place) { break place }
+            if http2.ask(line, |l| l.leaves || l.left_by_peer) { fail TooLate }
+            self.go_on()?
+        }
+        self.place = Some(place)
+        var sent = 0usize
+        loop {
+            if sent < call.body.len {
+                sent += http2.push(line, place, call.body[min(sent, call.body.len)..])
+            }
+            let (status, cut, refused) =
+                http2.ask(line, |l| (l.on[place].head.status, l.on[place].cut, l.on[place].refused))
+            if cut {
+                if refused != 0 { fail Refuse(refused) }
+                fail IoError.ConnectionReset
+            }
+            let is_over = sent >= call.body.len || http2.ask(line, |l| l.on[place].there_ended)
+            if status >= 200 && is_over { break }
+            self.go_on()?
+        }
+        let s = http2.place_at(line, place)
+        Response {
+            status: s.head.status,
+            bytes: s.fields.bytes.clone(),
+            fields: s.fields.fields[s.own_fields..].to_vec(),
+            body: []
+        }
+    }
+    fn read_stream(mut self, mut into: [u8]) -> usize
+        needs Net, Io
+        fails IoError, HttpError
+        ensures result <= into.len
+    {
+        let Some(place) = self.place else { return 0 }
+        provide Alloc = http2.heap_of(self.line)
+        loop {
+            let n = http2.change(self.line, |mut l| l.read(place, mut into))
+            assert n <= into.len
+            if n > 0 { return n }
+            let (cut, ended, too_large) = http2.ask(
+                self.line,
+                |l| (l.on[place].cut, l.on[place].there_ended, l.on[place].too_large)
+            )
+            if cut || ended || too_large {
+                http2.change(self.line, |mut l| l.release(place))
+                self.place = None
+                if too_large { fail TooLarge }
+                if cut { fail IoError.ConnectionReset }
+                return 0
+            }
+            let outcome = try self.go_on()
+            if outcome is Err(_) { self.reusable = false }
+            outcome?
+        }
+    }
+    fn go_on(mut self)
+        needs Net, Io
+        fails IoError, HttpError
+    {
+        let (used, state) = http2.hear(self.line, self.raw.all()[self.raw_at..self.raw_end])
+        self.raw_at += used
+        if state is Moving { return }
+        if state is Failed {
+            self.reusable = false
+            try Net.write_all(self.socket, http2.batch(self.line))
+            fail Malformed
+        }
+        if self.raw_at > 0 {
+            self.raw.space().copy_within(self.raw_at, self.raw_end - self.raw_at, 0)
+            self.raw_end -= self.raw_at
+            self.raw_at = 0
+        }
+        var sent = 0usize
+        let n = Net.exchange(
+            self.socket,
+            http2.batch(self.line),
+            mut sent,
+            mut self.raw.after(self.raw_end)
+        )?
+        if n == 0 { fail Ended }
+        self.raw_end += n
+    }
+    fn receive_head(mut self, head_only: bool) -> Response
+        needs Net, Io, Alloc
+        fails IoError, HttpError
+    {
+        var skipped = 0u32
+        loop {
+            var head = Head {}
+            head.begin(Response)
+            loop {
+                let whole = head.read(
+                    self.raw.all()[self.raw_at..self.raw_end],
+                    self.settings.limits
+                ) catch { e => fail refusal(e) }
+                if whole { break }
+                if self.raw_at > 0 {
+                    self.raw.space().copy_within(self.raw_at, self.raw_end - self.raw_at, 0)
+                    self.raw_end -= self.raw_at
+                    self.raw_at = 0
+                }
+                if self.raw_end == self.raw.size { fail HeadTooLarge }
+                let n = Net.read(self.socket, mut self.raw.after(self.raw_end))?
+                if n == 0 { fail Ended }
+                self.raw_end += n
+            }
+            let bytes = self.raw.all()[self.raw_at..self.raw_at + head.at].to_vec()
+            self.raw_at += head.at
+            if head.status < 200 {
+                skipped += 1
+                if head.status == 101 || skipped > 10 { fail Malformed }
+                continue
+            }
+            self.received = 0
+            self.body = if head_only || has_no_body(head.status) {
+                Body {}
+            } else if head.chunked {
+                Body.chunked(self.settings.limits.body)
+            } else if head.length is Some(n) {
+                Body.sized(n)
+            } else {
+                Body.until_end()
+            }
+            self.reusable = head.stays_open() && self.body.framing != UntilEnd
+            return Response {
+                status: head.status,
+                bytes: move bytes,
+                fields: move head.fields,
+                body: []
+            }
+        }
+    }
+    pub fn read(mut self, mut into: [u8]) -> usize
+        needs Net, Io
+        fails IoError, HttpError
+        ensures result <= into.len
+    {
+        if into.len == 0 { return 0 }
+        if self.line != 0 { return self.read_stream(mut into)? }
+        loop {
+            if self.body.ended() { return 0 }
+            if self.raw_at < self.raw_end {
+                let (taken, given) = self.body.read(
+                    self.raw.all()[self.raw_at..self.raw_end],
+                    mut into
+                ) catch { e => { self.reusable = false; fail refusal(e) } }
+                self.raw_at += taken
+                self.received += given as u64
+                if self.received > self.settings.limits.body {
+                    self.reusable = false
+                    fail TooLarge
+                }
+                if given > 0 { return given }
+                continue
+            }
+            let n = Net.read(self.socket, mut self.raw.space())?
+            if n == 0 {
+                self.reusable = false
+                if self.body.framing != UntilEnd { fail Ended }
+                self.body = Body {}
+                return 0
+            }
+            self.raw_at = 0
+            self.raw_end = n
+        }
+    }
+    pub fn exchange(mut self, call: Call) -> Response
+        needs Net, Io, Alloc
+        fails IoError, HttpError
+    {
+        let limit = self.settings.time
+        let done = Io.within(limit, || self.collect(call)?) catch {
+            Cancelled.Cancelled => fail IoError.Cancelled
+            e @ IoError => fail e
+            e @ HttpError => fail e
+        }
+        match move done {
+            Some(response) => move response
+            None => {
+                self.reusable = false
+                fail IoError.TimedOut
+            }
+        }
+    }
+    fn collect(mut self, call: Call) -> Response
+        needs Net, Io, Alloc
+        fails IoError, HttpError
+    {
+        let head = self.start(call)?
+        var body: Vec<u8> = []
+        loop {
+            if body.capacity() - body.len < 1024 { body.reserve(max(body.len, 4096)) }
+            if !Net.only_fills() { body.spare_slice().fill(0) }
+            let n = self.read(mut body.spare_slice())?
+            if n == 0 { break }
+            body.set_len(body.len + n)
+        }
+        Response {
+            status: head.status,
+            bytes: head.bytes.clone(),
+            fields: head.fields.clone_all(),
+            body: move body
+        }
+    }
+}
+
+pub fn fetch(
+    url: str,
+    call: Call = Call {},
+    settings: ClientSettings = ClientSettings {}
+) -> Response
+    needs Net, Io, Alloc
+    fails IoError, HttpError
+{
+    if Net.is_of_page() { return fetch_by_page(url, call, settings)? }
+    let at = Url.parse(url)?
+    var connection = Connection.open(at.host, at.port, settings, at.secure)?
+    defer connection.close()
+    connection.exchange(Call { target: at.target, ..call })?
+}
+
+fn fetch_by_page(url: str, call: Call, settings: ClientSettings) -> Response
+    needs Io, Alloc
+    fails IoError, HttpError
+{
+    if !is_token(call.method) { fail BadAddress }
+    var ask: String = call.method.to_string()
+    for (name, value) in call.headers {
+        if !is_token(name) || !is_value(value.bytes()) { fail BadHeader }
+        ask.push_str("\n{name}:{value}")
+    }
+    let answer = page.start_fetch(url, ask, call.body, settings.limits.body as usize)
+    defer answer.drop()
+    let done = Io.within(settings.time, || answer.wait()?) catch {
+        Cancelled.Cancelled => fail IoError.Cancelled
+    }
+    if done is None { fail IoError.TimedOut }
+    match answer.state() {
+        1 => {}
+        3 => fail TooLarge
+        _ => fail Unreachable
+    }
+    let bytes = answer.head()
+    var head = Head {}
+    head.begin(Response)
+    head.read(bytes, settings.limits) catch { e => fail refusal(e) }
+    Response {
+        status: head.status,
+        fields: head.fields.clone_all(),
+        bytes: move bytes,
+        body: answer.body()
+    }
+}
+
+pub fn get(url: str) -> Response
+    needs Net, Io, Alloc
+    fails IoError, HttpError
+{
+    fetch(url)?
+}

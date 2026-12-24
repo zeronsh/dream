@@ -1,5 +1,6 @@
 use crate::ctx::{Scene, When, Why};
 use crate::discharge::{Engine, Failure, Ground};
+use crate::exec::{Belief, Believed};
 use crate::locate::locate;
 use crate::ops::{Frame, Key, Lack, Need, Ops};
 use crate::smt::Model;
@@ -59,7 +60,7 @@ impl<'p> Shown<'_, 'p> {
             return;
         }
         let names: Vec<String> = match bare.kind() {
-            TyKind::Adt(d, _) => self.o.sh.p.adts.get(&d).map_or(vec![], |a| a.variants[0].fields.iter().map(|f| f.name.to_string()).collect()),
+            TyKind::Adt(d, _) => self.o.sh.p.adts.get(&d).and_then(|a| a.variants.first()).map_or(vec![], |v| v.fields.iter().map(|f| f.name.to_string()).collect()),
             TyKind::Tuple(ts) => (0..ts.len()).map(|i| i.to_string()).collect(),
             _ => vec![],
         };
@@ -262,6 +263,13 @@ fn folded_in(o: &Ops, goal: T) -> Option<DefId> {
     None
 }
 
+pub fn contradicts(sh: &crate::shared::Shared, def: DefId, x: Believed) -> Diag {
+    let name = sh.p.defs[def].name;
+    match x.what {
+        Belief::Required => Diag::warning("W0715", x.at, format!("nothing satisfies what `{name}` requires")).note(format!("nobody can call `{name}`, and whatever its body claims counts as proven")),
+        Belief::Assumed => Diag::warning("W0715", x.at, "this `assume` contradicts what is known here").note("whatever comes after it counts as proven"),
+    }
+}
 pub fn diagnose<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground, body: &Body, f: &Failure, scenes: &[Scene<'p>]) -> Diag {
     let d = what_is_missing(o, engine, ground, body, f, scenes);
     match folded_in(o, f.part) {
@@ -318,6 +326,10 @@ fn what_is_missing<'p>(o: &mut Ops<'p>, engine: &mut Engine, ground: &mut Ground
             return in_general(o, d, f, scene).note("a statement must say when its parts exist, before it speaks about them: `i < v.len && ..`, `i < v.len implies ..` or an earlier clause");
         }
         Why::Unsupported(s, what) => return Diag::error("E0708", s, what),
+        Why::Handled { at, service, by } => {
+            let (service, by) = (p.ty_str(service), p.ty_str(by));
+            return Diag::error("E0701", at, format!("`{by}` cannot promise what `{service}` ensures")).note("this handler is only proven for types whose order keeps its laws, and one of its types breaks them: `a < b` and `b < a` never hold both, `a == b` holds where neither is less, and what is less than something small is less than something large");
+        }
         Why::Check(..) | Why::Unreachable(_) | Why::Exact(_) | Why::Checked(_) => unreachable!(),
     };
     let (clause, asked) = match f.obligation.why {

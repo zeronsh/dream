@@ -1,0 +1,56 @@
+fn curve(x: [f64], mut out: [f64]) {
+    for i in 0..min(x.len, out.len) { out[i] = x[i].mul_add(0.25, 1.5).mul_add(x[i], -2.0) }
+}
+
+fn mixed(x: [f32], y: [f32], mut out: [f32]) {
+    for i in 0..min(min(x.len, y.len), out.len) {
+        out[i] = if x[i] > y[i] { x[i].mul_add(y[i], 0.1) } else { (-x[i]).mul_add(y[i], 0.3) }
+    }
+}
+
+fn of_bytes(a: [i8], b: [u8]) -> i32 {
+    let n = min(a.len, b.len)
+    let (a, b) = (a[..n], b[..n])
+    var sum = 0i32
+    for i in 0..n { sum = sum +% a[i] as i32 *% (b[i] & 127) as i32 }
+    sum
+}
+
+fn of_halves(a: [i16], b: [i16]) -> i32 {
+    let n = min(a.len, b.len)
+    let (a, b) = (a[..n], b[..n])
+    var sum = 0i32
+    for i in 0..n { sum = sum +% a[i] as i32 *% b[i] as i32 }
+    sum
+}
+
+fn letters(mut text: [u8]) {
+    for i in 0..text.len {
+        text[i] = match text[i] & 15 { 0 => b'z', 3 => b'q', 7 => b'-', 9 => b'!', _ => text[i] }
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let near_one = 1.0 + 2.0.pow(-30)
+    Out.println("{near_one.mul_add(near_one, -(near_one * near_one))}")
+    let xs: Vec<f64> = (0..37).map(|i| i as f64 * 1.37 - 9.1).collect()
+    var out: Vec<f64> = [0.0; 37]
+    curve(xs, mut out)
+    Out.println("{out:?}")
+    let small: Vec<f32> = (0..21).map(|i| (i * 7 % 11) as f32 * 0.3).collect()
+    let other: Vec<f32> = (0..21).map(|i| (i * 5 % 13) as f32 * 0.2).collect()
+    var both: Vec<f32> = [0.0; 21]
+    mixed(small, other, mut both)
+    Out.println("{both:?}")
+    let bytes: Vec<i8> = (0..200).map(|i| (i * 37 % 256 -% 128) as i8).collect()
+    let sevens: Vec<u8> = (0..200).map(|i| (i * 91 % 256) as u8).collect()
+    let (least, most): ([i8; 64], [u8; 64]) = ([-128; 64], [255; 64])
+    let halves: Vec<i16> = (0..200).map(|i| (i * 3701 % 65536 -% 32768) as i16).collect()
+    Out.println("{of_bytes(bytes, sevens)} {of_bytes(bytes[3..52], sevens)} {of_bytes(least, most)}")
+    Out.println("{of_halves(halves, halves)} {of_halves(halves[5..32], halves)}")
+    var text: Vec<u8> = "the quick brown fox jumps over the lazy dog 0123456789".bytes().to_vec()
+    letters(mut text)
+    Out.println(str.from_utf8(text) else { "no text" })
+}

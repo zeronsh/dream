@@ -25,7 +25,14 @@ const RISES: u8 = 4;
 const MIXED: u8 = 16;
 
 fn has_facts(f: &Function) -> bool {
-    f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Assume(_))))
+    f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Assume(_)) || cuts_a_count(f, &f.insts[*i].op)))
+}
+
+fn cuts_a_count(f: &Function, op: &Inst) -> bool {
+    let Inst::Bin(BinOp::And, x, k) = *op else { return false };
+    let count = if let Some(Inst::Cast(CastOp::Zext, _, x)) = f.def_inst(x) { x } else { x };
+    let Some(Inst::Bin(BinOp::Add | BinOp::Sub, whole, _)) = f.def_inst(count) else { return false };
+    f.as_iconst(k).is_some() && matches!(f.def_inst(whole), Some(Inst::Cast(CastOp::Zext, ..)))
 }
 
 fn run(body: &mut Body) -> Change {
@@ -188,10 +195,16 @@ struct Steps {
 }
 
 impl Steps {
-    fn of(f: &Function, blocks: &[Block]) -> Steps {
+    fn of(f: &Function, blocks: &[Block], at: &[Fact]) -> Steps {
         let mut list = vec![];
         for i in blocks.iter().flat_map(|b| &f.blocks[*b].insts) {
             let Inst::Cmp(cc, x, k) = f.insts[*i].op else { continue };
+            for (x, end) in [(x, k), (k, x)] {
+                let (ty, end) = (f.ty(end), at[end.0 as usize]);
+                if ty.is_int() && end.as_const().is_none() && !end.is_empty() && end.umax < i64::MAX as u64 && end.umax < fold::mask(ty.scalar_bits()) {
+                    list.push((x, UP, end.umax as i64));
+                }
+            }
             if let Some(k) = f.as_iconst(k) {
                 let (v, more) = match f.def_inst(x) {
                     Some(Inst::Bin(BinOp::Add, v, c) | Inst::Ck(CkOp::SAdd | CkOp::UAdd, v, c)) if f.as_iconst(c).is_some() => (v, f.as_iconst(c).unwrap_or(0)),
@@ -207,6 +220,18 @@ impl Steps {
                 list.push((v, !UP, k.saturating_add(down)));
             }
         }
+        list.sort_unstable();
+        let mut handed = vec![];
+        for b in blocks {
+            f.successors(*b, |t| {
+                let params = &f.blocks[t.block].params;
+                for (p, a) in params[params.len() - t.args.len()..].iter().zip(&f.vals[t.args]) {
+                    let from = list.partition_point(|x| x.0 < *a);
+                    handed.extend(list[from..].iter().take_while(|x| x.0 == *a).map(|x| (*p, x.1, x.2)));
+                }
+            });
+        }
+        list.extend(handed);
         list.sort_unstable();
         list.dedup();
         Steps { list }
@@ -341,7 +366,7 @@ impl Ranges<'_> {
             self.settled = true;
             self.disturbed = pass == 0;
             if pass == 1 {
-                self.steps = Steps::of(self.f, &blocks);
+                self.steps = Steps::of(self.f, &blocks, &self.at);
             }
             for &b in &blocks {
                 self.leave_scopes(&mut open, b);
@@ -446,10 +471,18 @@ impl Ranges<'_> {
         for k in 0..self.f.blocks[b].params.len() {
             self.tell(self.f.blocks[b].params[k]);
         }
+        let mut since = 0;
         for k in 0..self.f.blocks[b].insts.len() {
             let i = self.f.blocks[b].insts[k];
+            let op = self.f.insts[i].op;
             let goes_on = self.inst(i);
             self.tell(self.f.insts[i].first);
+            match op {
+                Inst::Assume(c) => self.tell_what_holds(b, since, c),
+                Inst::Valid(..) => {}
+                _ if op.has_effect() => since = k + 1,
+                _ => {}
+            }
             if !goes_on {
                 if !(k + 1 == self.f.blocks[b].insts.len() && self.f.blocks[b].term == Term::Unreachable) {
                     self.f.blocks[b].insts.truncate(k + 1);
@@ -497,7 +530,14 @@ impl Ranges<'_> {
             let (k, bound) = (next as usize, self.bounds[next as usize]);
             next = bound.next;
             let Joined { init, trend, .. } = self.joined[self.slot(b, bound.index as usize)];
-            if bound.holds && !self.apply && (init.is_none() || trend == MIXED || !self.prove(init, bound.limit, bound.slack, bound.signed)) {
+            let limit = match self.partner(b, bound.limit) {
+                Some(k) => {
+                    let Joined { init, trend, .. } = self.joined[self.slot(b, k)];
+                    if trend == MIXED { Value::NONE } else { init }
+                }
+                None => bound.limit,
+            };
+            if bound.holds && !self.apply && (init.is_none() || limit.is_none() || trend == MIXED || !self.prove(init, limit, bound.slack, bound.signed)) {
                 self.bounds[k].holds = false;
                 self.disturbed = true;
             }
@@ -518,6 +558,20 @@ impl Ranges<'_> {
         outside.next().is_none().then_some(p)
     }
 
+    fn tell_what_holds(&mut self, b: Block, since: usize, c: Value) {
+        if self.highest.is_none() {
+            return;
+        }
+        if let Some(Inst::Cmp(_, x, _)) = self.f.def_inst(c) {
+            let known = match self.f.values[x].def {
+                Def::Param(home, _) => home == b && since == 0,
+                Def::Inst(i, _) => self.f.blocks[b].insts[since..].contains(&i),
+            };
+            if known {
+                self.tell(x);
+            }
+        }
+    }
     fn tell(&mut self, v: Value) {
         if let Some(of_v) = self.highest.as_mut().and_then(|h| h.get_mut(v.0 as usize)) {
             *of_v = self.at[v.0 as usize].umax;
@@ -556,6 +610,15 @@ impl Ranges<'_> {
                 self.at[r.0 as usize] = if fact.is_empty() { Fact::top(ty) } else { fact };
             }
         }
+        if let Inst::Bin(BinOp::Sub, a, b) = op
+            && self.highest.is_some()
+            && self.apply
+            && self.fact(node.first).umax > self.fact(a).umax
+            && self.prove(b, a, 0, false)
+        {
+            let most = self.fact(a);
+            self.refine(node.first, Cc::Ule, &most);
+        }
         if let Inst::Bin(BinOp::Add, a, b) | Inst::Ck(CkOp::UAdd | CkOp::SAdd, a, b) = op {
             if let Some((high, strict)) = self.midpoint(a, b).or_else(|| self.midpoint(b, a)) {
                 let cc = if strict { Cc::Ult } else { Cc::Ule };
@@ -589,7 +652,10 @@ impl Ranges<'_> {
                 }
                 None => self.learn(c, true),
             },
-            Inst::Valid(_, n, size) => self.refine(n, Cc::Ule, &Fact::constant(Type::I64, i64::MAX as u64 / size as u64)),
+            Inst::Valid(p, n, size) => {
+                let room = if self.f.ty(p) == Type::PTR32 { u32::MAX as u64 } else { i64::MAX as u64 };
+                self.refine(n, Cc::Ule, &Fact::constant(Type::I64, room / size as u64))
+            }
             Inst::Ck(o, a, b) if self.apply => {
                 let ty = self.f.ty(a);
                 let safe = Fact::overflows(o, ty, &self.fact(a), &self.fact(b)) == Some(false) || o == CkOp::USub && self.prove(b, a, 0, false);
@@ -749,7 +815,10 @@ impl Ranges<'_> {
             if bound.holds {
                 let kept = bound.index as usize >= lead && {
                     let a = self.f.vals[t.args][bound.index as usize - lead];
-                    a == self.f.blocks[b].params[bound.index as usize] || self.prove(a, bound.limit, bound.slack, bound.signed)
+                    match self.partner(b, bound.limit) {
+                        Some(k) => k >= lead && self.prove(a, self.f.vals[t.args][k - lead], bound.slack, bound.signed),
+                        None => a == self.f.blocks[b].params[bound.index as usize] || self.prove(a, bound.limit, bound.slack, bound.signed),
+                    }
                 };
                 if !kept {
                     self.bounds[k].holds = false;
@@ -783,7 +852,7 @@ impl Ranges<'_> {
                 }
             } else if !self.apply && a != p {
                 if pass == 0 {
-                    self.suggest(b, k, a);
+                    self.suggest(b, k, a, &self.f.vals[t.args].to_vec());
                 }
                 for signed in [false, true] {
                     for (bit, x, y) in [(FALLS << signed as u8, a, p), (RISES << signed as u8, p, a)] {
@@ -796,7 +865,13 @@ impl Ranges<'_> {
             }
         }
     }
-    fn suggest(&mut self, b: Block, index: usize, a: Value) {
+    fn partner(&self, b: Block, limit: Value) -> Option<usize> {
+        match self.f.values[limit].def {
+            Def::Param(home, k) if home == b => Some(k as usize),
+            _ => None,
+        }
+    }
+    fn suggest(&mut self, b: Block, index: usize, a: Value, args: &[Value]) {
         let from = self.bounds.len();
         for signed in [false, true] {
             let mut l = self.heads[(a.0 * 4 + signed as u32) as usize];
@@ -807,8 +882,13 @@ impl Ranges<'_> {
                     Def::Param(d, _) => d,
                     Def::Inst(..) => self.home[k.other.0 as usize],
                 };
-                if home != b && self.cfg.dominates(home, b) {
-                    self.bounds.push(Bound { next: self.bound_heads[b.0 as usize], index: index as u32, limit: k.other, slack: k.slack, signed, holds: true });
+                let params = &self.f.blocks[b].params;
+                let limit = match args.iter().position(|x| *x == k.other) {
+                    Some(at) => Some(params[params.len() - args.len() + at]),
+                    None => (home != b && self.cfg.dominates(home, b)).then_some(k.other),
+                };
+                if let Some(limit) = limit {
+                    self.bounds.push(Bound { next: self.bound_heads[b.0 as usize], index: index as u32, limit, slack: k.slack, signed, holds: true });
                     self.bound_heads[b.0 as usize] = self.bounds.len() as u32 - 1;
                     self.disturbed = true;
                 }
@@ -851,8 +931,28 @@ impl Ranges<'_> {
                     }
                 }
             }
+            return self.refine_operands(v, &new);
         }
         true
+    }
+
+    fn refine_operands(&mut self, v: Value, of_v: &Fact) -> bool {
+        let Some(op @ (Inst::Bin(BinOp::Add | BinOp::Sub, ..) | Inst::Ck(CkOp::UAdd | CkOp::USub, ..))) = self.f.def_inst(v) else { return true };
+        let ty = self.f.ty(v);
+        let Some((o, a, b)) = self.exact(&op, false, 0) else { return true };
+        let (of_a, of_b) = (self.fact(a), self.fact(b));
+        let ((least_a, most_a), (least_b, most_b)) = if o == BinOp::Sub {
+            let least = of_a.umin.saturating_sub(of_v.umax);
+            ((of_v.umin.saturating_add(of_b.umin), of_v.umax.saturating_add(of_b.umax)), (least, of_a.umax.saturating_sub(of_v.umin)))
+        } else {
+            let left = |other: &Fact| (of_v.umin.saturating_sub(other.umax), of_v.umax.saturating_sub(other.umin));
+            (left(&of_b), left(&of_a))
+        };
+        let whole = fold::mask(ty.scalar_bits());
+        [(a, of_a, least_a, most_a), (b, of_b, least_b, most_b)].into_iter().all(|(x, held, least, most)| {
+            let most = most.min(whole);
+            least <= held.umin && most >= held.umax || least <= whole && self.refine(x, Cc::Uge, &Fact::constant(ty, least)) && self.refine(x, Cc::Ule, &Fact::constant(ty, most))
+        })
     }
 
     fn learn(&mut self, c: Value, truth: bool) -> bool {

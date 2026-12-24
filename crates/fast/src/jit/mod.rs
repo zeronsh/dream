@@ -1,8 +1,11 @@
 #[cfg(all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos")))]
 #[path = "a64.rs"]
 mod native;
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-#[path = "x64_linux.rs"]
+#[cfg(all(target_arch = "riscv64", target_os = "linux"))]
+#[path = "rv64.rs"]
+mod native;
+#[cfg(all(target_arch = "x86_64", any(target_os = "linux", target_os = "freebsd")))]
+#[path = "x64.rs"]
 mod native;
 
 use crate::machine::{Assign, Place};
@@ -66,6 +69,7 @@ pub struct Jit {
     functions: Vec<u32>,
     names: Vec<String>,
     traps: Vec<(u32, TrapCode)>,
+    clobbers: Vec<u64>,
 }
 unsafe impl Send for Jit {}
 unsafe impl Sync for Jit {}
@@ -119,6 +123,21 @@ impl Layout {
     fn page(&mut self) -> usize {
         self.add(0, PAGE)
     }
+}
+
+fn has_half_words(ty: Type) -> bool {
+    <Assigner as Assign>::parts(ty) * 4 == ty.bytes() && ty.is_vector()
+}
+fn words_of(ty: Type) -> usize {
+    if ty.bytes() > 8 { 4 / <Assigner as Assign>::parts(Type::I8.vec(32)) as usize } else { 1 }
+}
+fn part_of(ty: Type, k: u32, whole: &Word) -> Vec<u64> {
+    let k = k as usize;
+    if has_half_words(ty) {
+        return vec![native::canonical(ty.scalar(), whole[k / 2] >> (k % 2 * 32))];
+    }
+    let n = words_of(ty);
+    whole[k * n..][..n].iter().map(|w| native::canonical(ty, *w)).collect()
 }
 
 impl Jit {
@@ -185,7 +204,7 @@ impl Jit {
         traps.sort_unstable_by_key(|t| t.0);
         let functions = functions.iter().map(|f| *f as u32).collect();
         let base = mapping.address(0);
-        Jit { mapping: Some(mapping), base, size, functions, names: m.decls.iter().map(|d| d.name.clone()).collect(), traps }
+        Jit { mapping: Some(mapping), base, size, functions, names: m.decls.iter().map(|d| d.name.clone()).collect(), traps, clobbers: code.iter().map(|c| c.as_ref().map_or(0, |c| c.clobbers)).collect() }
     }
 
     pub fn address(&self, f: FuncId) -> u64 {
@@ -197,18 +216,14 @@ impl Jit {
         let mut stack = vec![0u8; 0];
         let mut frame = Frame::new(self.address(f));
         let mut a = Assigner::of(sig.conv);
-        let words = |ty: Type, k: u32| {
-            let n = 4 / <Assigner as Assign>::parts(Type::I8.vec(32)) as usize;
-            (k as usize * n, if ty.bytes() > 8 { n } else { 1 })
-        };
         for (p, w) in sig.params.iter().zip(args) {
             for k in 0..<Assigner as Assign>::parts(p.ty) {
-                let (from, n) = words(p.ty, k);
+                let part = part_of(p.ty, k, w);
                 match Assign::arg(&mut a, p) {
-                    Place::Reg(r) => (0..n).for_each(|i| *frame.word(r, i) = w[from + i]),
+                    Place::Reg(r) => part.iter().enumerate().for_each(|(i, w)| *frame.word(r, i) = *w),
                     Place::Stack(o) => {
                         stack.resize(o as usize, 0);
-                        stack.extend(w[from..from + n].iter().flat_map(|w| w.to_le_bytes()));
+                        stack.extend(part.iter().flat_map(|w| w.to_le_bytes()));
                     }
                 }
             }
@@ -227,15 +242,23 @@ impl Jit {
                 }
                 return Exit::Crashed(format!("signal {number} at {}", self.locate(at)));
             }
+            Stop::Done { .. } if frame.changed() & !self.clobbers[f.0 as usize] != 0 => {
+                return Exit::Crashed(format!("registers {:#x} were changed, and the code does not say so", frame.changed() & !self.clobbers[f.0 as usize]));
+            }
             Stop::Done { failed } => {
                 let mut results = |tys: &[Type]| {
                     let mut a = Assigner::of(sig.conv);
                     let mut one = |ty: &Type| {
                         let mut w = [0; 4];
                         for k in 0..<Assigner as Assign>::parts(*ty) {
-                            let (from, n) = words(*ty, k);
                             let Place::Reg(r) = Assign::ret(&mut a, *ty) else { unreachable!("results are in registers") };
-                            (0..n).for_each(|i| w[from + i] = *frame.word(r, i));
+                            let k = k as usize;
+                            if has_half_words(*ty) {
+                                w[k / 2] |= (*frame.word(r, 0) & 0xffff_ffff) << (k % 2 * 32);
+                            } else {
+                                let n = words_of(*ty);
+                                (0..n).for_each(|i| w[k * n + i] = *frame.word(r, i));
+                            }
                         }
                         w
                     };

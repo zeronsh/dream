@@ -20,6 +20,7 @@ pub type Res<T> = Result<T, Ctl>;
 
 const LARGEST_VALUE: usize = 4000;
 const MOST_OUTPUT: usize = 60_000;
+const PARTS_FOR_A_STEP: usize = 16;
 const DEEPEST: usize = 60;
 
 pub struct Outcome {
@@ -178,6 +179,10 @@ impl<'p> Eval<'p> {
         self.fuel -= 1;
         Ok(())
     }
+    fn burn_for_parts(&mut self, parts: usize) -> Res<()> {
+        self.fuel = self.fuel.checked_sub(parts / PARTS_FOR_A_STEP).ok_or(Ctl::TooLong)?;
+        Ok(())
+    }
 
     fn concrete(&self, ty: &Ty) -> Ty {
         let b = &self.bound[self.frame];
@@ -269,7 +274,8 @@ impl<'p> Eval<'p> {
         {
             result = self.expr(e);
         }
-        if !matches!(result, Err(Ctl::Trap(_) | Ctl::TooLong)) {
+        let last = if matches!(result, Err(Ctl::Stopped)) { self.stopped.as_ref() } else { result.as_ref().err() };
+        if !matches!(last, Some(Ctl::Trap(_) | Ctl::TooLong)) {
             for e in defers.into_iter().rev() {
                 self.expr(e)?;
             }
@@ -405,7 +411,9 @@ impl<'p> Eval<'p> {
             }
             Stmt::Yield(e) => {
                 let v = self.expr(e)?;
+                let home = self.frame;
                 if let Err(e) = sink(self, v) {
+                    self.frame = home;
                     self.stopped = Some(e);
                     return Err(Ctl::Stopped);
                 }
@@ -425,7 +433,7 @@ impl<'p> Eval<'p> {
             Stmt::Scope(b) => {
                 self.block(b, sink)?;
             }
-            Stmt::ProvideArena(_) | Stmt::Pause => {}
+            Stmt::ProvideMemory(_) | Stmt::Pause => {}
             Stmt::Defer(_) | Stmt::Provide { .. } => unreachable!("handled by the block"),
         }
         Ok(())
@@ -756,6 +764,9 @@ impl<'p> Eval<'p> {
     pub fn expr(&mut self, e: &Expr) -> Res<Value> {
         self.burn()?;
         let r = self.expr_inside(e);
+        if let Ok(v) = &r {
+            self.burn_for_parts(v.parts())?;
+        }
         self.located(std::ptr::from_ref(e).addr(), r)
     }
 
@@ -838,6 +849,7 @@ impl<'p> Eval<'p> {
             Kind::VecRepeated(e, n) => {
                 let v = self.expr(e)?;
                 let n = self.expr(n)?.int() as usize;
+                self.burn_for_parts(n.saturating_mul(1 + v.parts()))?;
                 Value::List(vec![v; n])
             }
             Kind::LoopValue(b, label) => loop {

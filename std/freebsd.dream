@@ -1,0 +1,341 @@
+use std.intrinsics.{
+    addr_of_mut, atomic_load, c_call, cycle_count, fence, int_to_ptr, mul_wide, on_arm, slice_ptr,
+    thread_ptr
+}
+use std.memory.{aligned, inside, ready}
+use std.sys
+use std.sys.{HERE, clock, close, failed, map_private, number_at, page_bytes, unmap, value_of}
+use std.vdso.{CLOCK_WORD, CORE_WORD as CLOCK_OF_HOST_WORD, told_at_start}
+
+const NOT_VALID: isize = -22
+const NOT_THERE: isize = -2
+const NO_MEMORY: isize = -12
+const NO_SUCH_PROCESS: isize = -3
+
+const ONLY_THESE: usize = 3
+const OF_A_THREAD: usize = 1
+const THIS_ONE: usize = usize.MAX
+const BYTES_OF_CORES: usize = 128
+
+pub fn processors() -> usize {
+    var mask = [0u64; BYTES_OF_CORES / 8]
+    let at = addr_of_mut(mut mask).address()
+    if c_call("cpuset_getaffinity", ONLY_THESE, OF_A_THREAD, THIS_ONE, BYTES_OF_CORES, at, 0) < 0 {
+        return 1
+    }
+    var count = 0usize
+    for word in mask { count += word.count_ones() as usize }
+    max(count, 1)
+}
+
+pub fn stay_on(cores: usize, bytes: usize) -> isize {
+    if bytes != BYTES_OF_CORES { return NOT_VALID }
+    c_call("cpuset_setaffinity", ONLY_THESE, OF_A_THREAD, THIS_ONE, BYTES_OF_CORES, cores, 0)
+}
+
+pub fn describe_system(into: usize, step: usize) -> isize {
+    let names = [
+        "kern.ostype\0", "kern.hostname\0", "kern.osrelease\0", "kern.version\0", "hw.machine\0"
+    ]
+    for i in 0..names.len {
+        let result = value_of(names[i], into + i * step, step - 1)
+        if result < 0 && result != NO_MEMORY { return result }
+    }
+    0
+}
+
+pub fn load_and_memory(facts: ptr<[u64; 14]>) -> isize
+    requires inside(facts, 1)
+{
+    var load = [0u32; 6]
+    let result = value_of("vm.loadavg\0", addr_of_mut(mut load).address(), 24)
+    if result < 0 { return result }
+    let whole = max(load[4], 1) as u64
+    let share = |i: usize| load[i] as u64 * 65536 / whole
+    var started = [0u64; 2]
+    value_of("kern.boottime\0", addr_of_mut(mut started).address(), 16)
+    let free = number_at("vm.stats.vm.v_free_count\0") +
+        number_at("vm.stats.vm.v_inactive_count\0") +
+        number_at("vm.stats.vm.v_laundry_count\0")
+    let swap = number_at("vm.swap_total\0")
+    facts.store([
+        (clock(Wall).0 as u64) -| started[0],
+        share(0),
+        share(1),
+        share(2),
+        number_at("hw.physmem\0"),
+        free * page_bytes() as u64,
+        0,
+        0,
+        swap,
+        swap -| number_at("vm.swap_reserved\0"),
+        0,
+        0,
+        0,
+        1
+    ])
+    0
+}
+
+@inline
+pub fn described(into: usize, describe: fn(usize) -> isize) -> isize {
+    var t = [0u64; 28]
+    let result = describe(addr_of_mut(mut t).address())
+    if result < 0 || into == 0 { return result }
+    int_to_ptr<[u64; 18]>(into).store([
+        t[0],
+        t[1],
+        t[2],
+        t[3] & 0xffff | (t[3] >> 32) << 32,
+        t[4] & 0xffff_ffff,
+        t[5],
+        t[14],
+        t[16] & 0xffff_ffff,
+        t[15],
+        t[6],
+        t[7],
+        t[8],
+        t[9],
+        t[10],
+        t[11],
+        t[12],
+        t[13],
+        t[16] >> 32
+    ])
+    result
+}
+
+@ordered
+struct AboutFile {
+    bytes: u64
+    before_system: [u64; 35]
+    system: u64
+    before_number: u64
+    number: u64
+    before_place: [u64; 7]
+    place: [u8; 1024]
+}
+
+fn about(fd: usize) -> Result<AboutFile, isize> {
+    const ABOUT_AN_OPEN_FILE: usize = 22
+    const BYTES: usize = 1392
+    var file = AboutFile {
+        bytes: BYTES as u64
+        before_system: [0; 35]
+        system: 0
+        before_number: 0
+        number: 0
+        before_place: [0; 7]
+        place: [0; 1024]
+    }
+    let result = c_call("fcntl", fd, ABOUT_AN_OPEN_FILE, addr_of_mut(mut file).address(), 0, 0, 0)
+    if result < 0 { Err(result) } else { Ok(file) }
+}
+
+pub fn place_of_folder(fd: usize, into: usize, len: usize) -> isize {
+    let file = match about(fd) {
+        Ok(file) => file
+        Err(error) => return error
+    }
+    var size = 0usize
+    while size < file.place.len && file.place[size] != 0 { size += 1 }
+    if size == 0 { return NOT_THERE }
+    if size > len { return sys.too_long() }
+    int_to_ptr<u8>(into).copy_from(slice_ptr(file.place), size)
+    size as isize
+}
+
+pub fn holds_file(process: u32, its: u32, ours: usize) -> bool {
+    const SLACK: usize = 1 << 16
+    let Ok(file) = about(ours) else { return true }
+    let question = [1u32, 14, 33, process]
+    let asked = slice_ptr(question).address()
+    var size = 0usize
+    let length = addr_of_mut(mut size).address()
+    let first = c_call("__sysctl", asked, 4, 0, length, 0, 0)
+    if first < 0 { return first != NO_SUCH_PROCESS }
+    let room = size + SLACK
+    let start = map_private(room)
+    if failed(start) { return true }
+    let start = start as usize
+    defer unmap(start, room)
+    size = room
+    let told = c_call("__sysctl", asked, 4, start, length, 0, 0)
+    if told < 0 { return told != NO_SUCH_PROCESS }
+    var at = start
+    let end = start + size
+    while at < end {
+        let words = int_to_ptr<[u64; 39]>(at).load()
+        let bytes = words[0] as u32 as usize
+        if bytes == 0 { break }
+        if words[1] as u32 == its { return words[36] == file.system && words[38] == file.number }
+        at += bytes
+    }
+    false
+}
+
+pub fn end_names_with_zero(at: usize, bytes: usize) {
+    var i = 0usize
+    var length = int_to_ptr<u8>(at).load() as usize
+    while i < bytes {
+        let here = int_to_ptr<u8>(at + i)
+        i += 1
+        let next = if i < bytes { int_to_ptr<u8>(at + i).load() } else { 0 }
+        if length == 0 {
+            here.store(0)
+            length = next as usize
+        } else {
+            here.store(next)
+            length -= 1
+        }
+    }
+}
+
+const ABSENT: usize = 1
+
+const TIME_KEPT_BY_KERNEL: usize = 22
+const ONLY_KNOWN_FORM: usize = 1
+const WORDS_OF_HANDS: usize = 11
+const COUNTS_CYCLES: u32 = 1
+const COUNTS_AS_HOST_DOES: u32 = 4
+const STEADY: usize = 4
+const RECENT_STEADY: usize = 12
+
+fn word(at: usize) -> u64 { int_to_ptr<u64>(at).load() }
+
+fn seen(at: usize) -> u32 { atomic_load(int_to_ptr<u32>(at)) }
+
+fn low(word: u64) -> u32 { word as u32 }
+
+fn high(word: u64) -> u32 { (word >> 32) as u32 }
+
+@internal
+pub fn ask_kernel(clock: usize, into: usize) { c_call("clock_gettime", clock, into, 0, 0, 0, 0) }
+
+@internal
+pub fn map_again(at: usize, bytes: usize) {
+    const READ_WRITE: usize = 3
+    const PRIVATE_FIXED_ANONYMOUS: usize = 0x1012
+    const NO_FILE: usize = usize.MAX
+    if c_call("mmap", at, bytes, READ_WRITE, PRIVATE_FIXED_ANONYMOUS, NO_FILE, 0) != at as isize {
+        panic("the memory cannot be emptied")
+    }
+}
+
+const SIZE_OF_A_CORE: usize = 4
+
+@internal
+pub fn leave_no_core() {
+    var limits = [0u64; 2]
+    let at = addr_of_mut(mut limits).address()
+    if c_call("getrlimit", SIZE_OF_A_CORE, at, 0, 0, 0, 0) < 0 { return }
+    limits[0] = 0
+    c_call("setrlimit", SIZE_OF_A_CORE, at, 0, 0, 0, 0)
+}
+
+@internal
+pub fn time_of_this_thread(into: usize) {
+    const CLOCK_THREAD_CPUTIME_ID: usize = 14
+    ask_kernel(CLOCK_THREAD_CPUTIME_ID, into)
+}
+
+@internal
+@inline
+pub fn read_clock(clock: usize, into: usize) {
+    var kept = thread_ptr().add(CLOCK_WORD).load()
+    if kept == 0 { kept = find_hands() }
+    if kept == ABSENT || !read_hands(kept, clock, into) { ask_kernel(clock, into) }
+}
+
+@cold
+@noinline
+fn find_hands() -> usize {
+    let kept = told_at_start(TIME_KEPT_BY_KERNEL)
+    let is_known = kept != 0 && !on_arm() && seen(kept) as usize == ONLY_KNOWN_FORM
+    let place = if is_known { kept } else { ABSENT }
+    thread_ptr().add(CLOCK_WORD).store(place)
+    place
+}
+
+@cold
+@noinline
+fn find_clock_of_host() -> usize {
+    const PAGE: usize = 4096
+    let name = b"/dev/pvclock\0"
+    let fd = c_call("openat", HERE, slice_ptr(name).address(), 0x10_0000, 0, 0, 0)
+    var place = ABSENT
+    if fd >= 0 {
+        let at = c_call("mmap", 0, PAGE, 1, 1, fd as usize, 0)
+        close(fd as usize)
+        if !failed(at) { place = at as usize }
+    }
+    thread_ptr().add(CLOCK_OF_HOST_WORD).store(place)
+    place
+}
+
+@inline
+fn cycles_in_order() -> u64 {
+    fence()
+    cycle_count()
+}
+
+@inline
+fn unless_early(passed: u64) -> u64 { if passed >> 63 == 0 { passed } else { 0 } }
+
+fn nanos_of_host(trusted: u32) -> Option<u64> {
+    var clock = thread_ptr().add(CLOCK_OF_HOST_WORD).load()
+    if clock == 0 { clock = find_clock_of_host() }
+    if clock == ABSENT { return None }
+    loop {
+        let version = seen(clock)
+        let scale = word(clock +% 24)
+        if high(scale) >> 8 & 0xff & trusted == 0 { return None }
+        let passed = unless_early(cycles_in_order() -% word(clock +% 8))
+        let shift = high(scale) as i8
+        let scaled = if shift < 0 { passed >> (0 - shift) as u32 } else { passed << shift as u32 }
+        let (below, above) = mul_wide(scaled, low(scale) as u64)
+        let nanos = word(clock +% 16) +% (below >> 32 | above << 32)
+        if version & 1 == 0 && seen(clock) == version { return Some(nanos) }
+    }
+}
+
+@inline
+fn count_now(kind: u32, hands: usize) -> Option<u32> {
+    match kind {
+        COUNTS_CYCLES => Some((cycles_in_order() >> low(word(hands +% 56))) as u32)
+        COUNTS_AS_HOST_DOES => {
+            Some(max(nanos_of_host(low(word(hands +% 72)))?, word(hands +% 64)) as u32)
+        }
+        _ => None
+    }
+}
+
+fn read_hands(kept: usize, clock: usize, into: usize) -> bool {
+    loop {
+        if high(word(kept)) == 0 { return false }
+        let turn = seen(kept +% 8)
+        let hands = kept +% 16 +% turn as usize *% (WORDS_OF_HANDS *% 8)
+        let version = seen(hands +% 4)
+        var (seconds, rest) = (word(hands +% 24), word(hands +% 32))
+        if clock != RECENT_STEADY {
+            let Some(count) = count_now(low(word(hands)), hands) else { return false }
+            let start = word(hands +% 16)
+            let since = count -% low(start) & high(start)
+            let passed = if since >> 31 == 0 { since } else { 0 }
+            let (below, above) = mul_wide(word(hands +% 8), passed as u64)
+            let sum = rest +% below
+            seconds = seconds +% above +% if sum < rest { 1 } else { 0 }
+            rest = sum
+        }
+        if clock != STEADY && clock != RECENT_STEADY {
+            let sum = rest +% word(hands +% 48)
+            seconds = seconds +% word(hands +% 40) +% if sum < rest { 1 } else { 0 }
+            rest = sum
+        }
+        fence()
+        if version != 0 && seen(kept +% 8) == turn && seen(hands +% 4) == version {
+            int_to_ptr<[u64; 2]>(into).store([seconds, (rest >> 32) *% 1_000_000_000 >> 32])
+            return true
+        }
+    }
+}

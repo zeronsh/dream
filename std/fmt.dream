@@ -96,7 +96,7 @@ impl Spec {
 
 impl Fmt {
     @inline
-    @internal
+    @raw
     pub fn of_thread() -> Fmt { Fmt {} }
     @inline
     @internal

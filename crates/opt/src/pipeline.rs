@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{abreast, balance, bits, blocks, bytes, calls, carries, control, dce, entries, guards, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, words};
+use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, words};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -54,11 +54,14 @@ pub const ALL: &[Pass] = &[
     orders::JOIN_ORDERS,
     entries::FREE_ENTRIES,
     carries::JOIN_CARRIES,
+    keys::CARRY_KEYS,
     words::WIDEN_WORDS,
     words::FORGET_EXACT,
     words::NARROW_WORDS,
     words::SHORTEN_WORDS,
     words::COUNT_IN_WORDS,
+    chosen::CHOOSE_LOADED,
+    fields::JOIN_FIELDS,
 ];
 
 const TIDY: &[Pass] = &[promote::PROMOTE, words::WIDEN_WORDS, simplify::SIMPLIFY, control::CLEAN_CFG];
@@ -81,6 +84,8 @@ const KNOWN: &[Pass] = &[ranges::RANGES, simplify::SIMPLIFY, control::CLEAN_CFG]
 
 const LATE: &[Pass] = &[
     calls::CALLS,
+    fields::JOIN_FIELDS,
+    control::CLEAN_CFG,
     loops::EARLY,
     control::THREAD_DECIDED,
     calls::HOIST_CALLS,
@@ -89,8 +94,10 @@ const LATE: &[Pass] = &[
     control::IF_CONVERT,
     simplify::SIMPLIFY,
     control::CLEAN_CFG,
+    chosen::CHOOSE_LOADED,
     loops::MAIN,
     simplify::SIMPLIFY,
+    control::THREAD_DECIDED,
     promote::PROMOTE,
     memory::MEMORY,
     simplify::SIMPLIFY,
@@ -108,6 +115,7 @@ const LATE: &[Pass] = &[
 ];
 
 const LAST: &[Pass] = &[
+    chosen::CHOOSE_LOADED,
     simplify::SIMPLIFY,
     balance::RESIDUES,
     simplify::SIMPLIFY_LATE,
@@ -154,6 +162,9 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Func
     b.run_all(LATE);
     if !b.f.sig.conv.is_own() {
         b.run(entries::FREE_ENTRIES);
+    }
+    if keys::has_rounds(&b.f) {
+        b.run(keys::CARRY_KEYS);
     }
     b.run_all(LAST);
     if b.f.sig.conv == Conv::Chain {

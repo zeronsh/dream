@@ -56,6 +56,7 @@ impl Sandbox<'_> {
         let name = mem.read(a[2] as u64, a[3] as u64)?;
         let name = String::from_utf8_lossy(&name);
         let (package, source) = self.sources.files_for(self.sources.writer(a[5] as u32));
+        let source = source.as_path();
         let answer = match a[1] {
             0 => package.text(source, &name).and_then(|t| place(mem, &t)),
             1 => package.bytes(source, &name).and_then(|t| place(mem, &t)),
@@ -164,8 +165,8 @@ impl Shapes<'_, '_> {
                 let p = elements(self, args[0], f[1].off as i64 - f[0].off as i64);
                 out.push((at + f[0].off as u64, p));
             }
-            (TyKind::Adt(d, _), _) if self.cx.p.lang.items.get(&dream_base::sym::CSTR) == Some(&d) => {
-                let to = self.of(Ty::U8);
+            (TyKind::Adt(d, _), _) if let Some(unit) = self.cx.p.unit_of_c_text(d) => {
+                let to = self.of(unit);
                 out.push((at, Field::Ptr { to, count: Count::ToZero }));
             }
             (TyKind::Adt(d, _), _) if self.cx.p.lang.items.get(&dream_base::sym::C_FUNCTION) == Some(&d) => out.push((at, Field::Func)),

@@ -1,0 +1,21 @@
+fn halves() -> f64 {
+    var x = 8.0
+    while x > 0.5
+        decreases x
+    {
+        x = x / 2.0
+    }
+    x
+}
+
+fn main()
+    needs Out
+{
+    var i = 0.0
+    while i < 10
+        decreases i
+    {
+        i += 1
+    }
+    Out.println("{halves()} {i}")
+}

@@ -6,6 +6,7 @@ pub mod blocks;
 pub mod bytes;
 pub mod calls;
 pub mod carries;
+pub mod chosen;
 pub mod clone;
 pub mod control;
 pub mod dce;
@@ -13,11 +14,13 @@ pub mod edit;
 mod entries;
 pub mod facts;
 pub mod fan;
+pub mod fields;
 pub mod fold;
 pub mod guards;
 pub mod ipo;
 pub mod leaps;
 pub mod kept;
+pub mod keys;
 pub mod laws;
 pub mod loops;
 pub mod members;
@@ -27,7 +30,6 @@ pub mod nests;
 pub mod orders;
 pub mod pause;
 pub mod pack;
-mod packed;
 pub mod pieces;
 pub mod pipeline;
 pub mod pm;
@@ -118,8 +120,19 @@ pub fn optimize(m: &mut Module, opts: &Opts) -> Stats {
     optimize_and_keep(m, opts, false).0
 }
 
+fn say_for_size(m: &mut Module, opts: &Opts) {
+    for g in m.globals.iter_mut().filter(|g| g.name == dream_ir::FOR_SIZE) {
+        g.data = vec![opts.small as u8];
+        g.writable = false;
+    }
+}
+
 pub fn optimize_and_keep(m: &mut Module, opts: &Opts, keep: bool) -> (Stats, Option<Kept>) {
     let mut stats = Stats::default();
+    if !opts.cpu.has_vectors() {
+        m.without_vectors();
+    }
+    say_for_size(m, opts);
     let kept = if opts.level > 0 { kept::run(m, opts, &mut stats.timing, keep && opts.are_plain()) } else { None };
     (stats, kept)
 }

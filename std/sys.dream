@@ -1,13 +1,16 @@
 use std.intrinsics.{
-    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, int_to_ptr, on_arm, on_bare,
-    on_ios, on_libc, on_macos, on_wasm, on_web, on_windows, ptr_set, publish, slice_ptr,
-    switch_stack, syscall, thread_ptr
+    addr_of_mut, atomic_load, c_call, call_addr, cycle_count, fn_addr, foreign, int_to_ptr,
+    on_android, on_arm, on_bare, on_bsd, on_freebsd, on_ios, on_libc, on_macos, on_riscv, on_wasm,
+    on_web, on_windows, on_x64, ptr_set, publish, size_of, slice_ptr, switch_stack, syscall,
+    thread_ptr
 }
 use std.bare
-use std.memory.{aligned, aligned_to, inside, lasting, mine, owned, ready}
+use std.freebsd
+use std.memory.{aligned, aligned_to, inside, lasting, lent, mine, owned, ready}
 use std.paging
 use std.room.Space
-use std.vdso.{core_here, read_clock}
+use std.android
+use std.vdso.{core_here, read_clock, told_at_start}
 use std.wasi
 use std.wasm
 use std.windows
@@ -22,10 +25,13 @@ pub const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 
 pub const HERE: usize = -100 as usize
 const HERE_ON_MACOS: usize = -2 as usize
+const EVENT_BYTES: usize = 64
+const EVENT_BYTES_ON_MACOS: usize = 32
 pub const UNLIMITED: usize = 1 << usize.BITS - 2
 const NO_FILE: usize = usize.MAX
 const READ_WRITE: usize = 3
 const NOT_PERMITTED: isize = -1
+const AT_ONCE_OR_NOT: usize = 8
 const SET_FLAGS: usize = 4
 const APPENDING: usize = 1024
 const IS_A_FOLDER: isize = -21
@@ -35,7 +41,7 @@ const NOT_OFFERED: isize = -38
 const NO_SUCH_CALL: usize = 100_000
 const FIRST_COMMON_NUMBER: usize = 424
 
-fn number_on_arm(number: usize) -> usize {
+fn common_number(number: usize) -> usize {
     match number {
         0 => 63
         1 => 64
@@ -137,7 +143,7 @@ fn number_on_arm(number: usize) -> usize {
         260 => 54
         262 => 79
         263 => 35
-        264 => 38
+        264 => if on_riscv() { 276 } else { 38 }
         265 => 37
         266 => 36
         267 => 78
@@ -164,38 +170,53 @@ fn number_on_arm(number: usize) -> usize {
         318 => 278
         319 => 279
         326 => 285
+        327 => 286
         332 => 291
         _ => if number >= FIRST_COMMON_NUMBER { number } else { NO_SUCH_CALL }
     }
 }
 
 @inline
+fn here_on_bsd() -> usize { if on_macos() { HERE_ON_MACOS } else { HERE } }
+
+@inline
+fn bytes_of_event() -> usize { if on_freebsd() { EVENT_BYTES } else { EVENT_BYTES_ON_MACOS } }
+
+@inline
 pub fn linux(number: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize) -> isize {
     if on_windows() { return NOT_SUPPORTED }
+    if on_freebsd() { return c_call("a call of Linux", a, b, c, d, e, f) }
     if on_web() { return wasm.lacks_call() }
     if on_bare() { return NOT_OFFERED }
     if on_wasm() { return wasi.call(number, a, b, c, d, e, f) }
-    if on_arm() {
-        syscall(number_on_arm(number), a, b, c, d, e, f)
-    } else {
+    if android.refuses(number) { return UNKNOWN_CALL }
+    if on_x64() {
         syscall(number, a, b, c, d, e, f)
+    } else {
+        syscall(common_number(number), a, b, c, d, e, f)
     }
 }
 
 fn last_error() -> isize {
-    let place = if on_macos() {
+    let place = if on_bsd() {
         c_call("__error", 0, 0, 0, 0, 0, 0)
+    } else if on_android() {
+        c_call("__errno", 0, 0, 0, 0, 0, 0)
     } else {
         c_call("__errno_location", 0, 0, 0, 0, 0, 0)
     }
     int_to_ptr<i32>(place as usize).load() as isize
 }
 
+@inline
 fn long(result: isize) -> isize {
+    if on_freebsd() { return result }
     if result == -1 { -last_error() } else { result }
 }
 
+@inline
 fn short(result: isize) -> isize {
+    if on_freebsd() { return result }
     let small = result as i32
     if small == -1 { -last_error() } else { small as isize }
 }
@@ -206,44 +227,45 @@ fn plain(error: isize) -> isize {
 
 @inline
 pub fn again() -> isize {
-    if on_macos() { -35 } else { -11 }
+    if on_bsd() { -35 } else { -11 }
 }
 
 @inline
 pub fn in_progress() -> isize {
-    if on_macos() { -36 } else { -115 }
+    if on_bsd() { -36 } else { -115 }
 }
 
 @inline
 pub fn cancelled() -> isize {
-    if on_macos() { -89 } else { -125 }
+    if on_bsd() { if on_freebsd() { -85 } else { -89 } } else { -125 }
 }
 
 @inline
 pub fn timed_out() -> isize {
-    if on_macos() { -60 } else { -110 }
+    if on_bsd() { -60 } else { -110 }
 }
 
 @inline
 pub fn aborted() -> isize {
-    if on_macos() { -53 } else { -103 }
+    if on_bsd() { -53 } else { -103 }
 }
 
 @inline
 pub fn endless_link() -> isize {
-    if on_macos() { -62 } else { -40 }
+    if on_bsd() { -62 } else { -40 }
 }
 
 @inline
 pub fn too_long() -> isize {
-    if on_macos() { -63 } else { -36 }
+    if on_bsd() { -63 } else { -36 }
 }
 
 @inline
 pub fn guard_bytes() -> usize {
     if on_windows() { return 4096 }
     if on_wasm() { return 64 }
-    if on_arm() && !on_bare() { 65536 } else { 4096 }
+    if on_android() && on_x64() { return 16384 }
+    if on_x64() || on_bare() { 4096 } else { 65536 }
 }
 
 pub const PATIENCE_WORD: usize = 220
@@ -251,7 +273,7 @@ pub const PATIENCE_WORD: usize = 220
 @inline
 pub fn patience() -> u64 {
     if on_wasm() { return 64 }
-    if !on_arm() { return 300_000 }
+    if on_x64() { return 300_000 }
     if on_macos() { 2400 } else { thread_ptr().add(PATIENCE_WORD).load() as u64 }
 }
 
@@ -266,7 +288,7 @@ pub fn end_process(code: usize) -> isize {
     if on_bare() { bare.halt_for_ever() }
     if on_wasm() { return wasm.end_process(code) }
     if on_windows() { return windows.end_process(code) }
-    if on_macos() {
+    if on_bsd() {
         c_call("_exit", code, 0, 0, 0, 0, 0)
     } else {
         linux(231, code, 0, 0, 0, 0, 0)
@@ -279,7 +301,7 @@ pub fn read(fd: usize, at: usize, len: usize) -> isize {
         return if on_web() { wasm.read(fd, at, len) } else { linux(0, fd, at, len, 0, 0, 0) }
     }
     if on_windows() { return windows.read(fd, at, len) }
-    if on_macos() {
+    if on_bsd() {
         long(c_call("read", fd, at, len, 0, 0, 0))
     } else {
         linux(0, fd, at, len, 0, 0, 0)
@@ -291,7 +313,7 @@ pub fn write(fd: usize, at: usize, len: usize) -> isize {
     if on_bare() { return len as isize }
     if on_wasm() { return wasm.write(fd, at, len) }
     if on_windows() { return windows.write(fd, at, len) }
-    if on_macos() {
+    if on_bsd() {
         long(c_call("write", fd, at, len, 0, 0, 0))
     } else {
         linux(1, fd, at, len, 0, 0, 0)
@@ -302,26 +324,32 @@ pub fn write_quietly(fd: usize, at: usize, len: usize) -> isize {
     quietly(|| write(fd, at, len))
 }
 
-const NOT_CONNECTED_ON_MACOS: isize = -57
+const NOT_CONNECTED_ON_BSD: isize = -57
 
 pub fn send_file(socket: usize, file: usize, from: u64, len: usize) -> isize {
     if on_windows() { return NOT_SUPPORTED }
-    if on_macos() {
+    if on_bsd() {
         var sent = [len]
         let count = addr_of_mut(mut sent).address()
-        let result = short(c_call("sendfile", file, socket, from as usize, count, 0, 0))
+        let result = if on_macos() {
+            short(c_call("sendfile", file, socket, from as usize, count, 0, 0))
+        } else {
+            sent[0] = 0
+            quietly(|| c_call("sendfile", file, socket, from as usize, len, 0, count))
+        }
         if sent[0] > 0 || result == 0 { return sent[0] as isize }
-        return if result == NOT_CONNECTED_ON_MACOS { BROKEN_PIPE } else { result }
+        return if result == NOT_CONNECTED_ON_BSD { BROKEN_PIPE } else { result }
     }
     let place = [from]
     quietly(|| linux(40, socket, file, slice_ptr(place).address(), len, 0, 0))
 }
 
 pub fn moves_between_sockets() -> bool {
-    !on_windows() && !on_macos() && !on_wasm()
+    !on_windows() && !on_bsd() && !on_wasm()
 }
 
 pub fn open_wide_pipe(bytes: usize) -> (isize, i32, i32) {
+    if on_bsd() { return (NOT_SUPPORTED, 0, 0) }
     var ends = [0i32; 2]
     let result = open_pipe(addr_of_mut(mut ends).cast<i32>())
     if result == 0 { linux(72, ends[1] as usize, 1031, bytes, 0, 0, 0) }
@@ -329,6 +357,7 @@ pub fn open_wide_pipe(bytes: usize) -> (isize, i32, i32) {
 }
 
 pub fn move_between(from: usize, to: usize, len: usize) -> isize {
+    if on_bsd() { return NOT_SUPPORTED }
     quietly(|| linux(275, from, 0, to, 0, len, 1))
 }
 
@@ -336,8 +365,8 @@ pub const PAGE_WORD: usize = 219
 
 @inline
 pub fn page_bytes() -> usize {
-    if on_macos() { return 16384 }
-    if on_arm() { thread_ptr().add(PAGE_WORD).load() } else { 4096 }
+    if on_macos() || on_android() && on_x64() { return 16384 }
+    if on_x64() || on_wasm() { 4096 } else { thread_ptr().add(PAGE_WORD).load() }
 }
 
 fn whole_pages(at: usize, bytes: usize) -> (usize, usize) {
@@ -352,7 +381,12 @@ const IGNORED: usize = 1
 
 fn answer_broken_pipes(how: usize, before: usize) {
     let answer = [how, 0, 0, 0]
-    linux(13, 13, slice_ptr(answer).address(), before, 8, 0, 0)
+    let given = slice_ptr(answer).address()
+    if on_freebsd() {
+        c_call("sigaction", 13, given, before, 0, 0, 0)
+    } else {
+        linux(13, 13, given, before, 8, 0, 0)
+    }
 }
 
 fn quietly(act: fn() -> isize) -> isize {
@@ -366,16 +400,20 @@ fn quietly(act: fn() -> isize) -> isize {
         }
         return act()
     }
-    let pipe_signal = [BROKEN_PIPE_BIT]
-    var before = [0u64]
-    let mask = slice_ptr(pipe_signal).address()
-    linux(14, 0, mask, addr_of_mut(mut before).address(), 8, 0, 0)
+    let before = change_blocked(ADDED, BROKEN_PIPE_BIT)
     let n = act()
-    if n == BROKEN_PIPE && before[0] & BROKEN_PIPE_BIT == 0 {
+    if n == BROKEN_PIPE && before & BROKEN_PIPE_BIT == 0 {
+        let pipe_signal = [BROKEN_PIPE_BIT, 0]
+        let mask = slice_ptr(pipe_signal).address()
         let at_once = [0u64; 2]
-        linux(128, mask, 0, slice_ptr(at_once).address(), 8, 0, 0)
+        let limit = slice_ptr(at_once).address()
+        if on_freebsd() {
+            c_call("sigtimedwait", mask, 0, limit, 0, 0, 0)
+        } else {
+            linux(128, mask, 0, limit, 8, 0, 0)
+        }
     }
-    linux(14, 2, slice_ptr(before).address(), 0, 8, 0, 0)
+    change_blocked(EXACTLY, before)
     n
 }
 
@@ -383,7 +421,7 @@ fn quietly(act: fn() -> isize) -> isize {
 pub fn close(fd: usize) -> isize {
     if on_wasm() { return linux(3, fd, 0, 0, 0, 0, 0) }
     if on_windows() { return windows.close(fd) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("close", fd, 0, 0, 0, 0, 0))
     } else {
         linux(3, fd, 0, 0, 0, 0, 0)
@@ -403,7 +441,7 @@ fn map(bytes: usize, protection: usize, here: usize, there: usize, fd: usize) ->
             owned(int_to_ptr<u8>(result as usize), bytes) &&
             ready(int_to_ptr<u8>(result as usize), bytes)
 {
-    if on_macos() {
+    if on_bsd() {
         long(c_call("mmap", 0, bytes, protection, there, fd, 0))
     } else {
         linux(9, 0, bytes, protection, here, fd, 0)
@@ -448,7 +486,12 @@ pub fn share_file(bytes: usize, fd: usize) -> isize { map(bytes, READ_WRITE, 1, 
 pub fn map_reserved(bytes: usize) -> isize {
     if on_wasm() || on_bare() { return wasm.map(bytes, true) }
     if on_windows() { return windows.map_reserved(bytes) }
-    map(bytes, READ_WRITE, 0x4022, 0x1042, NO_FILE)
+    const LARGE: usize = 1 << 30
+    const LEFT_OUT_OF_CORES: usize = 0x2_0000
+    if on_freebsd() && bytes >= LARGE {
+        return map(bytes, READ_WRITE, 0, LEFT_OUT_OF_CORES | 0x1002, NO_FILE)
+    }
+    map(bytes, READ_WRITE, 0x4022, if on_macos() { 0x1042 } else { 0x1002 }, NO_FILE)
 }
 
 @inline
@@ -460,7 +503,9 @@ pub fn map_file(fd: usize, len: usize, whole: bool = false) -> isize
 {
     const AT_ONCE: usize = 0x8000
     if on_windows() { return windows.map_file(fd) }
-    map(len, 1, if whole { 2 | AT_ONCE } else { 2 }, 2, fd)
+    const AT_ONCE_ON_FREEBSD: usize = 0x4_0000
+    let there = if on_freebsd() && whole { 2 | AT_ONCE_ON_FREEBSD } else { 2 }
+    map(len, 1, if whole { 2 | AT_ONCE } else { 2 }, there, fd)
 }
 
 @inline
@@ -468,7 +513,7 @@ pub fn unmap_file(at: usize, bytes: usize) -> isize
     requires owned(int_to_ptr<u8>(at), bytes)
 {
     if on_windows() { return windows.unmap_file(at, bytes) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("munmap", at, bytes, 0, 0, 0, 0))
     } else {
         linux(11, at, bytes, 0, 0, 0, 0)
@@ -482,16 +527,47 @@ pub fn unmap(at: usize, bytes: usize) -> isize
     if on_bare() { paging.set(at, paging.whole(bytes), Data) }
     if on_wasm() || on_bare() { return wasm.unmap(at, bytes) }
     if on_windows() { return windows.unmap(at, bytes) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("munmap", at, bytes, 0, 0, 0, 0))
     } else {
         linux(11, at, bytes, 0, 0, 0, 0)
     }
 }
 
+pub const NOT_ASKED: u32 = 0
+const ALL_IN_ONE_CALL: u32 = 1
+const ONE_BY_ONE: u32 = 2
+const ONLY_FORBIDS: u32 = 3
+
+pub fn guard_all(pieces: [usize], before: u32) -> u32 {
+    const INSTALLS_A_GUARD: usize = 102
+    const THIS_PROCESS: isize = -10000
+    if on_bsd() || on_windows() || on_wasm() {
+        for i in 0..pieces.len / 2 { forbid(pieces[2 * i], pieces[2 * i + 1]) }
+        return ONLY_FORBIDS
+    }
+    var way = before
+    if way <= ALL_IN_ONE_CALL {
+        var wanted = 0usize
+        for i in 0..pieces.len / 2 { wanted +%= pieces[2 * i + 1] }
+        let list = slice_ptr(pieces).address()
+        let done = linux(440, THIS_PROCESS as usize, list, pieces.len / 2, INSTALLS_A_GUARD, 0, 0)
+        if done == wanted as isize { return ALL_IN_ONE_CALL }
+        way = ONE_BY_ONE
+    }
+    for i in 0..pieces.len / 2 {
+        let (at, bytes) = (pieces[2 * i], pieces[2 * i + 1])
+        if way == ONE_BY_ONE && linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) < 0 {
+            way = ONLY_FORBIDS
+        }
+        if way == ONLY_FORBIDS { forbid(at, bytes) }
+    }
+    way
+}
+
 pub fn guard(at: usize, bytes: usize) {
     const INSTALLS_A_GUARD: usize = 102
-    if on_macos() || on_windows() || linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) < 0 {
+    if on_bsd() || on_windows() || linux(28, at, bytes, INSTALLS_A_GUARD, 0, 0, 0) < 0 {
         forbid(at, bytes)
     }
 }
@@ -506,14 +582,18 @@ pub fn make_executable(at: usize, bytes: usize) -> isize {
     if on_arm() {
         let sizes = cache_lines_on_arm()
         renew_on_arm(at as u64, bytes as u64, 4 << (sizes & 15), 4 << (sizes >> 16 & 15))
+    } else if on_riscv() {
+        const RENEW_CODE: usize = 259
+        syscall(RENEW_CODE, at, at + bytes, 0, 0, 0, 0)
     }
+    if on_freebsd() { return c_call("mprotect", at, bytes, 5, 0, 0, 0) }
     linux(10, at, bytes, 5, 0, 0, 0)
 }
 
 pub fn make_changeable(at: usize, bytes: usize) -> isize {
     if on_wasm() { return -1 }
     if on_windows() { return windows.make_changeable(at, bytes) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("mprotect", at, bytes, READ_WRITE, 0, 0, 0))
     } else {
         linux(10, at, bytes, READ_WRITE, 0, 0, 0)
@@ -553,7 +633,7 @@ pub fn forbid(at: usize, bytes: usize) -> isize {
         return 0
     }
     if on_windows() { return windows.forbid(at, bytes) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("mprotect", at, bytes, 0, 0, 0, 0))
     } else {
         linux(10, at, bytes, 0, 0, 0, 0)
@@ -567,11 +647,31 @@ pub fn forget_pages(at: usize, bytes: usize) {
     if bytes == 0 { return }
     if on_windows() {
         windows.forget_pages(at, bytes)
-    } else if on_macos() {
+    } else if on_bsd() {
         c_call("madvise", at, bytes, 5, 0, 0, 0)
     } else {
         linux(28, at, bytes, 4, 0, 0, 0)
     }
+}
+
+pub fn end_of_hardly_used(first: usize, at: usize) -> usize {
+    const SHORT_FACTS: i32 = 12
+    const HARDLY: u32 = 16
+    if !on_macos() { return 0 }
+    var place = [at, 0]
+    var facts = [0u32; 5]
+    var (count, name) = ([5u32], [0u32])
+    let result = foreign<(usize, usize, usize, i32, usize, usize, usize), i32>("vm_region_64", (
+        c_call("mach_task_self", 0, 0, 0, 0, 0, 0) as u32 as usize,
+        addr_of_mut(mut place).address(),
+        addr_of_mut(mut place).address() + size_of<usize>(),
+        SHORT_FACTS,
+        addr_of_mut(mut facts).address(),
+        addr_of_mut(mut count).address(),
+        addr_of_mut(mut name).address()
+    ))
+    let is_known = result == 0 && place[0] <= first && place[0] + place[1] > at
+    if is_known && facts[2] + facts[3] <= HARDLY { place[0] + place[1] } else { 0 }
 }
 
 @inline
@@ -580,7 +680,7 @@ pub fn lend_pages(at: usize, bytes: usize) {
     if on_windows() { return }
     let (at, bytes) = whole_pages(at, bytes)
     if bytes == 0 { return }
-    if on_macos() {
+    if on_bsd() {
         c_call("madvise", at, bytes, 5, 0, 0, 0)
     } else {
         linux(28, at, bytes, 8, 0, 0, 0)
@@ -591,7 +691,7 @@ pub fn lend_pages(at: usize, bytes: usize) {
 pub fn choose_pages(at: usize, bytes: usize, large: bool) {
     if on_wasm() || on_bare() { return }
     if on_windows() { return }
-    if !on_macos() { linux(28, at, bytes, if large { 14 } else { 15 }, 0, 0, 0) }
+    if !on_bsd() { linux(28, at, bytes, if large { 14 } else { 15 }, 0, 0, 0) }
 }
 
 @inline
@@ -605,7 +705,7 @@ pub fn move_mapping(at: usize, old: usize, new: usize) -> isize
 {
     if on_wasm() || on_bare() { return wasm.move_mapping(at, old, new) }
     if on_windows() { return windows.move_mapping(at, old, new) }
-    if on_macos() { move_by_copying(at, old, new) } else { linux(25, at, old, new, 1, 0, 0) }
+    if on_bsd() { move_by_copying(at, old, new) } else { linux(25, at, old, new, 1, 0, 0) }
 }
 
 fn move_by_copying(at: usize, old: usize, new: usize) -> isize
@@ -616,7 +716,7 @@ fn move_by_copying(at: usize, old: usize, new: usize) -> isize
             mine(int_to_ptr<u8>(result as usize), new) &&
             ready(int_to_ptr<u8>(result as usize), new)
 {
-    let page = 16384usize
+    let page = page_bytes()
     let (old_end, new_end) = ((old + page - 1) & ~(page - 1), (new + page - 1) & ~(page - 1))
     if new_end <= old_end {
         if new_end < old_end { unmap(at + new_end, old_end - new_end) }
@@ -637,21 +737,33 @@ fn move_by_copying(at: usize, old: usize, new: usize) -> isize
 pub fn fork() -> isize {
     if on_wasm() { return NOT_SUPPORTED }
     if on_windows() { return NOT_SUPPORTED }
-    if on_macos() || on_libc() {
+    if on_bsd() || on_libc() {
         short(c_call("fork", 0, 0, 0, 0, 0, 0))
-    } else if on_arm() {
-        syscall(220, 17, 0, 0, 0, 0, 0)
-    } else {
+    } else if on_x64() {
         syscall(57, 0, 0, 0, 0, 0, 0)
+    } else {
+        syscall(220, 17, 0, 0, 0, 0, 0)
     }
 }
 
 @inline
 pub fn wait_for_child(child: usize, status: usize) -> isize {
-    if on_macos() {
+    if on_bsd() {
         short(c_call("wait4", child, status, 0, 0, 0, 0))
     } else {
         linux(61, child, status, 0, 0, 0, 0)
+    }
+}
+
+const OF_THE_CLOCK: usize = 0
+const OF_THE_PROCESSOR: usize = 2
+
+fn set_timer(kind: usize, seconds: usize) {
+    let limit = [0usize, 0, seconds, 0]
+    if on_freebsd() {
+        c_call("setitimer", kind, slice_ptr(limit).address(), 0, 0, 0, 0)
+    } else {
+        linux(38, kind, slice_ptr(limit).address(), 0, 0, 0, 0)
     }
 }
 
@@ -662,24 +774,23 @@ pub fn alarm(seconds: usize) {
         c_call("alarm", seconds, 0, 0, 0, 0, 0)
         return
     }
-    let limit = [0usize, 0, seconds, 0]
-    linux(38, 0, slice_ptr(limit).address(), 0, 0, 0, 0)
+    set_timer(OF_THE_CLOCK, seconds)
 }
 
 pub fn limit_work(seconds: usize, asleep: usize) {
-    const OF_THE_PROCESSOR: usize = 2
     if on_wasm() || on_windows() || on_macos() { return alarm(seconds) }
-    let limit = [0usize, 0, seconds, 0]
-    linux(38, OF_THE_PROCESSOR, slice_ptr(limit).address(), 0, 0, 0, 0)
+    set_timer(OF_THE_PROCESSOR, seconds)
     alarm(asleep)
 }
 
 pub fn processors() -> usize {
     if on_wasm() || on_bare() { return 1 }
     if on_windows() { return windows.processors() }
+    if on_freebsd() { return freebsd.processors() }
     if on_macos() { return max(short(c_call("sysconf", 58, 0, 0, 0, 0, 0)), 1) as usize }
     var mask = [0u64; 128]
-    let n = linux(204, 0, 1024, slice_ptr(mask).address(), 0, 0, 0)
+    let into = addr_of_mut(mut mask).address()
+    let n = linux(204, 0, 1024, into, 0, 0, 0)
     if n <= 0 { return 1 }
     var count = 0usize
     for word in mask { count += word.count_ones() as usize }
@@ -690,6 +801,7 @@ pub fn processors() -> usize {
 pub fn core() -> usize {
     if on_windows() { return windows.core() }
     if on_wasm() || on_bare() { return 0 }
+    if on_freebsd() { return c_call("sched_getcpu", 0, 0, 0, 0, 0, 0) as usize }
     if !on_macos() { return core_here() }
     var number = 0u64
     let into = addr_of_mut(mut number)
@@ -697,11 +809,19 @@ pub fn core() -> usize {
     into.load() as usize
 }
 
+const WAIT_AMONG: usize = 11
+const WAIT_WITHIN: usize = 15
+const WAKE_AMONG: usize = 3
+const WAKE_WITHIN: usize = 16
+const STEADY: u64 = 4
+
 pub fn wait_on(at: usize, expected: u32) {
     if on_bare() { bare.wait_for_nothing() }
     if on_wasm() { return }
     if on_windows() { return windows.wait_on(at, expected) }
-    if on_macos() {
+    if on_freebsd() {
+        c_call("_umtx_op", at, WAIT_WITHIN, expected as usize, 0, 0, 0)
+    } else if on_macos() {
         c_call("os_sync_wait_on_address", at, expected as usize, 4, 0, 0, 0)
     } else {
         linux(202, at, 128, expected as usize, 0, 0, 0)
@@ -724,7 +844,11 @@ pub fn wait_among(at: usize, expected: u32, nanos: u64, processes: bool) {
             windows.wait_on_for(at, expected, nanos)
         }
     }
-    if on_macos() {
+    if on_freebsd() {
+        let limit = [nanos / 1_000_000_000, nanos % 1_000_000_000, STEADY << 32]
+        let how = if processes { WAIT_AMONG } else { WAIT_WITHIN }
+        c_call("_umtx_op", at, how, expected as usize, 24, slice_ptr(limit).address(), 0)
+    } else if on_macos() {
         let whom = if processes { 1usize } else { 0 }
         c_call(
             "os_sync_wait_on_address_with_timeout",
@@ -752,7 +876,10 @@ pub fn wake(at: usize, count: usize) { wake_among(at, count, false) }
 pub fn wake_among(at: usize, count: usize, processes: bool) {
     if on_wasm() || on_bare() { return }
     if on_windows() { return windows.wake(at, count) }
-    if on_macos() {
+    if on_freebsd() {
+        let how = if processes { WAKE_AMONG } else { WAKE_WITHIN }
+        c_call("_umtx_op", at, how, min(count, 0x7fff_ffff), 0, 0, 0)
+    } else if on_macos() {
         let whom = if processes { 1usize } else { 0 }
         if count == 1 {
             c_call("os_sync_wake_by_address_any", at, 4, whom, 0, 0, 0)
@@ -768,7 +895,9 @@ pub fn wake_among(at: usize, count: usize, processes: bool) {
 pub fn random(at: usize, len: usize) -> isize {
     if on_wasm() { return wasm.random(at, len) }
     if on_windows() { return windows.random(at, len) }
-    if on_macos() {
+    if on_freebsd() {
+        c_call("getrandom", at, len, 0, 0, 0, 0)
+    } else if on_macos() {
         let n = min(len, 256)
         let result = short(c_call("getentropy", at, n, 0, 0, 0, 0))
         if result < 0 { result } else { n as isize }
@@ -815,11 +944,20 @@ pub fn clock(which: Clocks) -> (i64, u32) {
         let nanos = nanos_on_macos(which)
         return ((nanos / 1_000_000_000) as i64, (nanos % 1_000_000_000) as u32)
     }
-    let number = match which {
-        Wall => 0usize
-        Steady => 1
-        RecentWall => 5
-        RecentSteady => 6
+    let number = if on_freebsd() {
+        match which {
+            Wall => 0usize
+            Steady => 4
+            RecentWall => 10
+            RecentSteady => 12
+        }
+    } else {
+        match which {
+            Wall => 0usize
+            Steady => 1
+            RecentWall => 5
+            RecentSteady => 6
+        }
     }
     var parts = [0i64; 2]
     let into = addr_of_mut(mut parts).cast<i64>()
@@ -845,7 +983,7 @@ pub fn sleep(wait: usize, left: usize) -> isize {
         return 0
     }
     if on_windows() { return windows.sleep(wait) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("nanosleep", wait, left, 0, 0, 0, 0))
     } else {
         linux(35, wait, left, 0, 0, 0, 0)
@@ -854,7 +992,7 @@ pub fn sleep(wait: usize, left: usize) -> isize {
 
 pub fn set_signal_stack(at: usize, bytes: usize) {
     if on_windows() { return }
-    if on_macos() {
+    if on_bsd() {
         let given = [at, bytes, 0]
         c_call("sigaltstack", slice_ptr(given).address(), 0, 0, 0, 0, 0)
     } else {
@@ -866,7 +1004,12 @@ pub fn set_signal_stack(at: usize, bytes: usize) {
 @inline
 pub fn end_thread() -> usize {
     if on_windows() { return 0 }
-    if on_macos() || on_libc() { 0 } else { linux(60, 0, 0, 0, 0, 0, 0) as usize }
+    if on_macos() || on_libc() { return 0 }
+    if on_freebsd() {
+        let ended = thread_ptr().add(17).address()
+        return c_call("thr_exit", ended, 0, 0, 0, 0, 0) as usize
+    }
+    linux(60, 0, 0, 0, 0, 0, 0) as usize
 }
 
 pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: usize) -> bool
@@ -903,9 +1046,9 @@ pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: 
         let top = int_to_ptr<usize>(block - 64)
         top.store(code)
         top.add(1).store(arg)
-        words.add(17).store(1)
+        words.add(17).store(if on_freebsd() { 0 } else { 1 })
         let request = [top.address(), block, words.add(17).address()]
-        let before = change_blocked(ADDED, SENT_FROM_OUTSIDE)
+        let before = change_blocked(ADDED, sent_from_outside())
         let thread = call_addr(starter, slice_ptr(request).address()) as isize
         change_blocked(EXACTLY, before)
         thread > 0
@@ -915,19 +1058,31 @@ pub fn start_thread(stack: usize, bytes: usize, block: usize, code: usize, arg: 
 const ADDED: usize = 0
 const TAKEN_AWAY: usize = 1
 const EXACTLY: usize = 2
-const SENT_FROM_OUTSIDE: u64 = ~0x4000_14f8
+fn sent_from_outside() -> u64 { if on_freebsd() { ~0x1ef8 } else { ~0x4000_14f8 } }
 
 fn change_blocked(how: usize, signals: u64) -> u64 {
-    let given = [signals]
-    var before = [0u64]
+    let given = [signals, 0]
+    var before = [0u64; 2]
     let kept = addr_of_mut(mut before).address()
-    linux(14, how, slice_ptr(given).address(), kept, 8, 0, 0)
+    if on_freebsd() {
+        c_call("sigprocmask", how + 1, slice_ptr(given).address(), kept, 0, 0, 0)
+    } else {
+        linux(14, how, slice_ptr(given).address(), kept, 8, 0, 0)
+    }
     before[0]
+}
+
+fn number_of_thread() -> usize {
+    var number = [0usize]
+    c_call("thr_self", addr_of_mut(mut number).address(), 0, 0, 0, 0, 0)
+    number[0]
 }
 
 pub fn name_thread(name: usize) {
     if on_windows() { return windows.name_thread(name) }
-    if on_macos() {
+    if on_freebsd() {
+        c_call("thr_set_name", number_of_thread(), name, 0, 0, 0, 0)
+    } else if on_macos() {
         c_call("pthread_setname_np", name, 0, 0, 0, 0, 0)
     } else {
         linux(157, 15, name, 0, 0, 0, 0)
@@ -936,11 +1091,13 @@ pub fn name_thread(name: usize) {
 
 pub fn stay_on(cores: usize, bytes: usize) -> isize {
     if on_windows() { return windows.stay_on(int_to_ptr<usize>(cores), bytes / 8) }
+    if on_freebsd() { return freebsd.stay_on(cores, bytes) }
     if on_macos() { -45 } else { linux(203, 0, bytes, cores, 0, 0, 0) }
 }
 
 pub fn describe_system(into: usize) -> isize {
     if on_windows() { return windows.describe_system(into, length_of_system_name()) }
+    if on_freebsd() { return freebsd.describe_system(into, length_of_system_name()) }
     if on_macos() {
         short(c_call("uname", into, 0, 0, 0, 0, 0))
     } else {
@@ -950,20 +1107,34 @@ pub fn describe_system(into: usize) -> isize {
 
 @inline
 pub fn length_of_system_name() -> usize {
-    if on_macos() { 256 } else { 65 }
+    if on_bsd() { 256 } else { 65 }
 }
 
-fn value_of(name: str, into: usize, len: usize) -> isize {
-    if !on_macos() { return -38 }
+@internal
+pub fn value_of(name: str, into: usize, len: usize) -> isize {
+    if !on_bsd() { return -38 }
     let size = [len]
-    let at = slice_ptr(size).address()
-    short(c_call("sysctlbyname", slice_ptr(name.bytes()).address(), into, at, 0, 0, 0))
+    let (name, at, length) = (
+        slice_ptr(name.bytes()).address(),
+        slice_ptr(size).address(),
+        name.len - 1
+    )
+    if on_freebsd() { return c_call("__sysctlbyname", name, length, into, at, 0, 0) }
+    short(c_call("sysctlbyname", name, into, at, 0, 0, 0))
+}
+
+@internal
+pub fn number_at(name: str) -> u64 {
+    var found = [0u64]
+    value_of(name, addr_of_mut(mut found).address(), 8)
+    found[0]
 }
 
 pub fn load_and_memory(into: usize) -> isize
     requires aligned<u64>(into) && inside(int_to_ptr<u64>(into), 14)
 {
     if on_windows() { return windows.uptime_and_memory(int_to_ptr<[u64; 14]>(into)) }
+    if on_freebsd() { return freebsd.load_and_memory(int_to_ptr<[u64; 14]>(into)) }
     if !on_macos() { return linux(99, into, 0, 0, 0, 0, 0) }
     let words = int_to_ptr<u64>(into)
     var load = [0.0f64; 3]
@@ -992,6 +1163,17 @@ pub fn load_and_memory(into: usize) -> isize
 
 pub fn own_memory() -> u64 {
     if on_windows() { return windows.own_memory() }
+    if on_freebsd() {
+        const ABOUT_A_PROCESS: [u32; 3] = [1, 14, 1]
+        const PAGES_IT_HAS: usize = 33
+        let [a, b, c] = ABOUT_A_PROCESS
+        let question = [a, b, c, process_id()]
+        var about = [0u64; 136]
+        let size = [1088usize]
+        let (asked, into) = (slice_ptr(question).address(), addr_of_mut(mut about).address())
+        c_call("__sysctl", asked, 4, into, slice_ptr(size).address(), 0, 0)
+        return about[PAGES_IT_HAS] * page_bytes() as u64
+    }
     if !on_macos() { return 0 }
     if on_ios() { return memory_of_this_app() }
     var facts = [0u64; 12]
@@ -1013,7 +1195,7 @@ fn memory_of_this_app() -> u64 {
 
 pub fn own_usage(into: usize) -> isize {
     if on_windows() { return windows.own_usage(into) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("getrusage", 0, into, 0, 0, 0, 0))
     } else {
         linux(98, 0, into, 0, 0, 0, 0)
@@ -1022,7 +1204,7 @@ pub fn own_usage(into: usize) -> isize {
 
 pub fn own_user() -> u32 {
     if on_windows() { return windows.own_user() }
-    if on_macos() {
+    if on_bsd() {
         c_call("geteuid", 0, 0, 0, 0, 0, 0) as u32
     } else {
         linux(107, 0, 0, 0, 0, 0, 0) as u32
@@ -1031,7 +1213,7 @@ pub fn own_user() -> u32 {
 
 pub fn own_group() -> u32 {
     if on_windows() { return windows.own_group() }
-    if on_macos() {
+    if on_bsd() {
         c_call("getegid", 0, 0, 0, 0, 0, 0) as u32
     } else {
         linux(108, 0, 0, 0, 0, 0, 0) as u32
@@ -1040,7 +1222,9 @@ pub fn own_group() -> u32 {
 
 pub fn own_groups(into: usize, most: usize) -> isize {
     if on_windows() { return windows.own_groups(int_to_ptr<u32>(into), most) }
-    if on_macos() {
+    if on_freebsd() {
+        c_call("getgroups", most, into, 0, 0, 0, 0)
+    } else if on_macos() {
         short(c_call("getgroups$DARWIN_EXTSN", most, into, 0, 0, 0, 0))
     } else {
         linux(115, most, into, 0, 0, 0, 0)
@@ -1051,8 +1235,8 @@ pub fn own_name_on_windows(into: usize, room: usize) -> isize {
     if on_windows() { windows.own_name(into, room) } else { -38 }
 }
 
-pub fn look_up_on_macos(what: usize, key: usize, into: usize, room: usize, bytes: usize) -> isize {
-    if !on_macos() { return -38 }
+pub fn look_up_by_libc(what: usize, key: usize, into: usize, room: usize, bytes: usize) -> isize {
+    if !on_macos() && !on_android() { return -38 }
     var found = [0usize]
     let at = addr_of_mut(mut found).address()
     let result = match what {
@@ -1061,6 +1245,7 @@ pub fn look_up_on_macos(what: usize, key: usize, into: usize, room: usize, bytes
         2 => c_call("getgrgid_r", key, into, room, bytes, at, 0)
         _ => c_call("getgrnam_r", key, into, room, bytes, at, 0)
     }
+    if on_android() && result as i32 == 2 { return 0 }
     if result as i32 != 0 { return -(result as i32 as isize) }
     if found[0] == 0 { 0 } else { 1 }
 }
@@ -1081,8 +1266,12 @@ pub fn write_log_of_macos(level: usize, text: usize, len: usize) {
     )
 }
 
+const DOUBLED_AND_CLOSED_ON_EXEC: usize = 18
+
 pub fn put_in_place_of(fd: usize, new: usize) -> isize {
-    if on_macos() {
+    if on_freebsd() {
+        c_call("fcntl", new, DOUBLED_AND_CLOSED_ON_EXEC, fd, 0, 0, 0)
+    } else if on_macos() {
         short(c_call("dup2", new, fd, 0, 0, 0, 0))
     } else {
         linux(292, new, fd, 0o2000000, 0, 0, 0)
@@ -1091,7 +1280,9 @@ pub fn put_in_place_of(fd: usize, new: usize) -> isize {
 
 pub fn is_first_thread() -> bool {
     if on_windows() { return true }
-    if on_macos() {
+    if on_freebsd() {
+        true
+    } else if on_macos() {
         c_call("pthread_main_np", 0, 0, 0, 0, 0, 0) as i32 != 0
     } else {
         linux(186, 0, 0, 0, 0, 0, 0) == linux(39, 0, 0, 0, 0, 0, 0)
@@ -1099,7 +1290,7 @@ pub fn is_first_thread() -> bool {
 }
 
 const WATCHED_SIGNALS_WORD: usize = 26
-const HARMLESS_ON_MACOS: u64 = 0x184c_8000
+const HARMLESS_ON_BSD: u64 = 0x184c_8000
 
 pub fn watched_signals() -> u64 {
     if on_windows() { return windows.watched_signals() }
@@ -1115,17 +1306,25 @@ fn each_signal(signals: u64, visit: fn(usize)) {
 }
 
 fn answer_signals(signals: u64, how: usize) {
-    each_signal(signals & ~HARMLESS_ON_MACOS, |s| c_call("signal", s, how, 0, 0, 0, 0))
+    let answer = [how, 0, 0, 0]
+    let given = slice_ptr(answer).address()
+    each_signal(signals & ~HARMLESS_ON_BSD, |s| {
+        if on_freebsd() {
+            c_call("sigaction", s, given, 0, 0, 0, 0)
+        } else {
+            c_call("signal", s, how, 0, 0, 0, 0)
+        }
+    })
 }
 
 pub fn watch_signals(signals: u64) -> isize {
     if on_windows() { return windows.watch_signals(signals) }
     const FROM_NOW_ON: usize = 0x21_fffa
-    if on_macos() {
+    if on_bsd() {
         let queue = create_events()
         if queue < 0 { return queue }
         each_signal(signals, |s| {
-            let change = [s, FROM_NOW_ON, 0, 0]
+            let change = [s, FROM_NOW_ON, 0, 0, 0, 0, 0, 0]
             c_call("kevent", queue as usize, slice_ptr(change).address(), 1, 0, 0, 0)
         })
         answer_signals(signals, 1)
@@ -1142,8 +1341,8 @@ pub fn watch_signals(signals: u64) -> isize {
 
 pub fn take_signal(fd: usize) -> isize {
     if on_windows() { return windows.take_signal(fd) }
-    if on_macos() {
-        var event = [0usize; 4]
+    if on_bsd() {
+        var event = [0usize; 8]
         let at_once = [0usize; 2]
         let into = addr_of_mut(mut event).address()
         let n = short(c_call("kevent", fd, 0, 0, into, 1, slice_ptr(at_once).address()))
@@ -1158,7 +1357,7 @@ pub fn answer_signals_as_usual(signals: u64) {
     if on_windows() { return windows.answer_signals_as_usual(signals) }
     let watched = watched_signals()
     thread_ptr().add(WATCHED_SIGNALS_WORD).store((watched & ~signals) as usize)
-    if on_macos() {
+    if on_bsd() {
         answer_signals(signals, 0)
     } else {
         change_blocked(TAKEN_AWAY, signals)
@@ -1195,7 +1394,29 @@ pub fn forget_changes(at: usize, is_listening: bool) {
 }
 
 pub fn new_watch() -> isize {
-    if on_macos() { create_events() } else { linux(294, 0o2004000, 0, 0, 0, 0, 0) }
+    if on_freebsd() && hears_names() {
+        const NEVER_BLOCKS_CLOSED_ON_EXEC: u32 = 0x10_0004
+        let how = [NEVER_BLOCKS_CLOSED_ON_EXEC]
+        return c_call("__specialfd", HEARS_OF_FILES, slice_ptr(how).address(), 4, 0, 0, 0)
+    }
+    if on_bsd() { create_events() } else { linux(294, 0o2004000, 0, 0, 0, 0, 0) }
+}
+
+const COUNTS: usize = 1
+const HEARS_OF_FILES: usize = 2
+const FIRST_RELEASE_THAT_HEARS_NAMES: usize = 1_500_000
+const RELEASE_OF_KERNEL: usize = 18
+
+@inline
+pub fn hears_names() -> bool {
+    if on_macos() || on_windows() || on_wasm() { return false }
+    if on_freebsd() { return release() >= FIRST_RELEASE_THAT_HEARS_NAMES }
+    true
+}
+
+fn release() -> usize {
+    let told = told_at_start(RELEASE_OF_KERNEL)
+    if told != 0 { told } else { number_at("kern.osreldate\0") as u32 as usize }
 }
 
 pub const NEW_NAME: u32 = 0x180
@@ -1208,39 +1429,43 @@ pub const SOME_WERE_LOST: u32 = 0x4000
 pub fn watch_folder(watch: usize, path: usize, whatever_it_is: bool) -> isize {
     const OF_INTEREST: usize = 0x500_0fc6
     const THE_FOLDER_ITSELF: usize = 0x200_0000
-    linux(
-        254,
-        watch,
-        path,
-        OF_INTEREST | if whatever_it_is { 0 } else { THE_FOLDER_ITSELF },
-        0,
-        0,
-        0
-    )
+    let what = OF_INTEREST | if whatever_it_is { 0 } else { THE_FOLDER_ITSELF }
+    if on_freebsd() { return c_call("inotify_add_watch_at", watch, HERE, path, what, 0, 0) }
+    linux(254, watch, path, what, 0, 0, 0)
 }
 
-pub fn unwatch_folder(watch: usize, number: usize) { linux(255, watch, number, 0, 0, 0, 0) }
+pub fn unwatch_folder(watch: usize, number: usize) {
+    if on_freebsd() {
+        c_call("inotify_rm_watch", watch, number, 0, 0, 0, 0)
+    } else {
+        linux(255, watch, number, 0, 0, 0, 0)
+    }
+}
 
 pub fn open_to_watch(path: usize) -> isize {
     const ONLY_FOR_EVENTS: usize = 0x120_8000
-    if !on_macos() { return -38 }
+    if !on_bsd() { return -38 }
+    const ONLY_A_PLACE: usize = 0x50_0000
+    if on_freebsd() { return c_call("openat", HERE, path, ONLY_A_PLACE, 0, 0, 0) }
     short(c_call("open", path, ONLY_FOR_EVENTS, 0, 0, 0, 0))
 }
 
 pub fn watch_open_file(watch: usize, fd: usize) -> isize {
     const ANY_CHANGE: usize = 0x7f
-    if !on_macos() { return -38 }
-    let change = [fd, 0x21_fffc | ANY_CHANGE << 32, 0, 0]
+    if !on_bsd() { return -38 }
+    let change = [fd, 0x21_fffc | ANY_CHANGE << 32, 0, 0, 0, 0, 0, 0]
     short(c_call("kevent", watch, slice_ptr(change).address(), 1, 0, 0, 0))
 }
 
 pub fn drop_watched_events(watch: usize) {
-    if !on_macos() { return }
+    if !on_bsd() { return }
     var events = [0usize; 256]
     let at_once = [0usize; 2]
-    let into = addr_of_mut(mut events).address()
-    while c_call("kevent", watch, 0, 0, into, 64, slice_ptr(at_once).address()) as i32 == 64 {}
+    let (into, limit) = (addr_of_mut(mut events).address(), slice_ptr(at_once).address())
+    while c_call("kevent", watch, 0, 0, into, 32, limit) as i32 == 32 {}
 }
+
+const BY_SIGNAL: u64 = 1
 
 pub fn end_by_signal_after(nanos: u64, signal: usize) -> usize {
     if on_windows() { return windows.end_by_signal_after(nanos, signal) }
@@ -1248,6 +1473,15 @@ pub fn end_by_signal_after(nanos: u64, signal: usize) -> usize {
     let how = [0, signal, 0, 0, 0, 0, 0, 0]
     var timer = [0u64]
     let into = addr_of_mut(mut timer).address()
+    if on_freebsd() {
+        const STEADILY: usize = 4
+        let how = [BY_SIGNAL | signal as u64 << 32, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let made = c_call("ktimer_create", STEADILY, slice_ptr(how).address(), into, 0, 0, 0)
+        if made < 0 { return NO_FILE }
+        let number = timer[0] as u32 as usize
+        c_call("ktimer_settime", number, 0, slice_ptr(after).address(), 0, 0, 0)
+        return number
+    }
     if linux(222, 1, slice_ptr(how).address(), into, 0, 0, 0) < 0 { return NO_FILE }
     linux(223, timer[0] as usize, 0, slice_ptr(after).address(), 0, 0, 0)
     timer[0] as usize
@@ -1255,7 +1489,12 @@ pub fn end_by_signal_after(nanos: u64, signal: usize) -> usize {
 
 pub fn stop_waiting_for_end(timer: usize) {
     if on_windows() { return windows.stop_waiting_for_end(timer) }
-    if timer != NO_FILE { linux(226, timer, 0, 0, 0, 0, 0) }
+    if timer == NO_FILE { return }
+    if on_freebsd() {
+        c_call("ktimer_delete", timer, 0, 0, 0, 0, 0)
+    } else {
+        linux(226, timer, 0, 0, 0, 0, 0)
+    }
 }
 
 pub fn never_wait_for_thread(block: usize)
@@ -1274,10 +1513,24 @@ pub fn wait_for_thread(block: usize)
     let words = int_to_ptr<usize>(block)
     if on_macos() || on_libc() {
         c_call("pthread_join", words.add(23).load(), 0, 0, 0, 0, 0)
+    } else if on_freebsd() {
+        let ended = words.add(17).cast<u32>()
+        while atomic_load(ended) == 0 {
+            c_call("_umtx_op", ended.address(), WAIT_AMONG, 0, 0, 0, 0)
+        }
     } else {
         let running = words.add(17).cast<u32>()
         while atomic_load(running) != 0 { linux(202, running.address(), 0, 1, 0, 0, 0) }
     }
+}
+
+fn new_count() -> isize {
+    if on_freebsd() {
+        const NEVER_BLOCKS_CLOSED_ON_EXEC: u32 = 0x10_0004
+        let how = [0, NEVER_BLOCKS_CLOSED_ON_EXEC]
+        return c_call("__specialfd", COUNTS, slice_ptr(how).address(), 8, 0, 0, 0)
+    }
+    linux(290, 0, 0o2004000, 0, 0, 0, 0)
 }
 
 pub fn new_bell() -> (isize, isize) {
@@ -1289,7 +1542,7 @@ pub fn new_bell() -> (isize, isize) {
         never_block(ends[1] as usize, 0)
         (ends[0] as isize, ends[1] as isize)
     } else {
-        let bell = linux(290, 0, 0o2004000, 0, 0, 0, 0)
+        let bell = new_count()
         (bell, bell)
     }
 }
@@ -1307,10 +1560,21 @@ pub fn quiet_bell(bell: usize) {
 }
 
 @inline
+fn flags_on_bsd(macos: usize) -> usize {
+    if on_macos() { return macos }
+    macos & 0xfff |
+        (macos & 0x2_0000) >> 2 |
+        (macos & 0x10_0000) >> 3 |
+        (macos & 0x40_0000) << 2 |
+        (macos & 0x100_0000) >> 4 |
+        (macos & 0x800_0000) >> 11
+}
+
+@inline
 pub fn open(path: usize, x64: usize, arm: usize, macos: usize, permissions: usize) -> isize {
     if on_windows() { return windows.open(HERE, path, x64) }
-    if on_macos() {
-        short(c_call("openat", HERE_ON_MACOS, path, macos, permissions, 0, 0))
+    if on_bsd() {
+        short(c_call("openat", here_on_bsd(), path, flags_on_bsd(macos), permissions, 0, 0))
     } else {
         linux(257, HERE, path, if on_arm() { arm } else { x64 }, permissions, 0, 0)
     }
@@ -1319,17 +1583,25 @@ pub fn open(path: usize, x64: usize, arm: usize, macos: usize, permissions: usiz
 @inline
 pub fn read_from(fd: usize, at: usize, len: usize, position: usize) -> isize {
     if on_windows() { return windows.read_from(fd, at, len, position) }
-    if on_macos() {
+    if on_bsd() {
         long(c_call("pread", fd, at, len, position, 0, 0))
     } else {
         linux(17, fd, at, len, position, 0, 0)
     }
 }
 
+pub fn reads_what_is_held() -> bool { !on_windows() && !on_bsd() && !on_wasm() && !on_bare() }
+
+pub fn read_held(fd: usize, at: usize, len: usize, position: usize) -> isize {
+    if on_bsd() { return NOT_SUPPORTED }
+    let part = [at, len]
+    linux(327, fd, slice_ptr(part).address(), 1, position, 0, AT_ONCE_OR_NOT)
+}
+
 @inline
 pub fn write_to(fd: usize, at: usize, len: usize, position: usize) -> isize {
     if on_windows() { return windows.write_to(fd, at, len, position) }
-    if on_macos() {
+    if on_bsd() {
         long(c_call("pwrite", fd, at, len, position, 0, 0))
     } else {
         linux(18, fd, at, len, position, 0, 0)
@@ -1339,7 +1611,7 @@ pub fn write_to(fd: usize, at: usize, len: usize, position: usize) -> isize {
 pub fn write_parts(fd: usize, parts: usize, count: usize, position: usize) -> isize {
     if on_windows() { return windows.write_parts(fd, parts, count, position) }
     let at_its_place = position == NO_FILE
-    if on_macos() {
+    if on_bsd() {
         if at_its_place { return long(c_call("writev", fd, parts, count, 0, 0, 0)) }
         long(c_call("pwritev", fd, parts, count, position, 0, 0))
     } else {
@@ -1349,16 +1621,17 @@ pub fn write_parts(fd: usize, parts: usize, count: usize, position: usize) -> is
 }
 
 pub fn flags_for_folders() -> u32 {
-    if on_macos() { 0x110_0000 } else if on_arm() { 0o2040000 } else { 0o2200000 }
+    if on_bsd() { 0x110_0000 } else if on_arm() { 0o2040000 } else { 0o2200000 }
 }
 
 pub fn flag_for_direct() -> u32 {
+    if on_freebsd() { return 0x800_0000 }
     if on_macos() { 0 } else if on_arm() { 0o200000 } else { 0o40000 }
 }
 
 pub fn cut(fd: usize, size: usize) -> isize {
     if on_windows() { return windows.cut(fd, size) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("ftruncate", fd, size, 0, 0, 0, 0))
     } else {
         linux(77, fd, size, 0, 0, 0, 0)
@@ -1367,7 +1640,11 @@ pub fn cut(fd: usize, size: usize) -> isize {
 
 pub fn allocate(fd: usize, size: usize) -> isize {
     if on_windows() { return windows.allocate(fd, size) }
-    if !on_macos() {
+    if on_freebsd() {
+        const NOT_IN_THIS_FILE_SYSTEM: isize = -22
+        let result = 0 - c_call("posix_fallocate", fd, 0, size, 0, 0, 0)
+        if result != NOT_IN_THIS_FILE_SYSTEM { return result }
+    } else if !on_macos() {
         let result = linux(285, fd, 0, 0, size, 0, 0)
         if result != NOT_SUPPORTED { return result }
     }
@@ -1391,7 +1668,7 @@ pub fn pass_by_memory(fd: usize) -> isize {
 
 pub fn seek(fd: usize, position: usize) -> isize {
     if on_windows() { return windows.seek(fd, position) }
-    if on_macos() {
+    if on_bsd() {
         long(c_call("lseek", fd, position, 0, 0, 0, 0))
     } else {
         linux(8, fd, position, 0, 0, 0, 0)
@@ -1401,7 +1678,7 @@ pub fn seek(fd: usize, position: usize) -> isize {
 @inline
 pub fn end_of(fd: usize) -> isize {
     if on_windows() { return windows.end_of(fd) }
-    if on_macos() {
+    if on_bsd() {
         long(c_call("lseek", fd, 0, 2, 0, 0, 0))
     } else {
         linux(8, fd, 0, 2, 0, 0, 0)
@@ -1430,17 +1707,27 @@ fn hidden_file() -> isize {
 
 pub fn memory_file(name: usize) -> isize {
     if on_windows() { return windows.hidden_file() }
+    if on_freebsd() {
+        const WITHOUT_NAME: usize = 1
+        const READ_AND_WRITTEN: usize = 2
+        const GROWS: usize = 2
+        let file = c_call("shm_open2", WITHOUT_NAME, READ_AND_WRITTEN, 0, GROWS, 0, 0)
+        if file >= 0 { c_call("fcntl", file as usize, SET_FLAGS, 8, 0, 0, 0) }
+        return file
+    }
     if on_macos() { return hidden_file() }
     let file = linux(319, name, 0, 0, 0, 0, 0)
-    if file >= 0 { linux(72, file as usize, SET_FLAGS, APPENDING, 0, 0, 0) }
+    if file >= 0 && !on_android() { linux(72, file as usize, SET_FLAGS, APPENDING, 0, 0, 0) }
     file
 }
 
 @inline
 pub fn become(fd: usize, other: usize) -> isize {
     if on_windows() { return windows.become(fd, other) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("dup2", fd, other, 0, 0, 0, 0))
+    } else if on_android() {
+        linux(292, fd, other, 0, 0, 0, 0)
     } else {
         linux(33, fd, other, 0, 0, 0, 0)
     }
@@ -1449,8 +1736,8 @@ pub fn become(fd: usize, other: usize) -> isize {
 @inline
 pub fn sync(fd: usize) -> isize {
     if on_windows() { return windows.sync(fd) }
-    if on_macos() {
-        if c_call("fcntl", fd, 51, 0, 0, 0, 0) as i32 != -1 { return 0 }
+    if on_bsd() {
+        if on_macos() && c_call("fcntl", fd, 51, 0, 0, 0, 0) as i32 != -1 { return 0 }
         short(c_call("fsync", fd, 0, 0, 0, 0, 0))
     } else {
         linux(74, fd, 0, 0, 0, 0, 0)
@@ -1460,14 +1747,23 @@ pub fn sync(fd: usize) -> isize {
 @inline
 pub fn sync_data(fd: usize) -> isize {
     if on_windows() { return windows.sync(fd) }
+    if on_freebsd() { return c_call("fdatasync", fd, 0, 0, 0, 0, 0) }
     if on_macos() { sync(fd) } else { linux(75, fd, 0, 0, 0, 0, 0) }
+}
+
+@inline
+fn of_link_on_bsd() -> usize { if on_freebsd() { 0x200 } else { 0x20 } }
+
+@inline
+fn described(into: usize, describe: fn(usize) -> isize) -> isize {
+    if on_freebsd() { freebsd.described(into, describe) } else { describe(into) }
 }
 
 @inline
 pub fn describe_file(fd: usize, into: usize) -> isize {
     if on_windows() { return windows.describe_file(fd, into) }
-    if on_macos() {
-        short(c_call("fstat", fd, into, 0, 0, 0, 0))
+    if on_bsd() {
+        described(into, |at| short(c_call("fstat", fd, at, 0, 0, 0, 0)))
     } else {
         linux(5, fd, into, 0, 0, 0, 0)
     }
@@ -1482,7 +1778,10 @@ pub fn describe_path(path: usize, into: usize) -> isize {
             windows.describe(HERE, path, true, into)
         }
     }
-    if on_macos() {
+    if on_bsd() {
+        if on_freebsd() {
+            return described(into, |at| c_call("fstatat", HERE, path, at, 0, 0, 0))
+        }
         short(c_call("stat", path, into, 0, 0, 0, 0))
     } else {
         linux(262, HERE, path, into, 0, 0, 0)
@@ -1491,7 +1790,7 @@ pub fn describe_path(path: usize, into: usize) -> isize {
 
 @inline
 pub fn is_there(path: usize) -> Option<bool> {
-    if on_windows() || on_macos() { return None }
+    if on_windows() || on_bsd() { return None }
     match linux(439, HERE, path, 0, 0x200, 0, 0) {
         0 => Some(true)
         -2 | -20 => Some(false)
@@ -1502,14 +1801,15 @@ pub fn is_there(path: usize) -> Option<bool> {
 fn is_folder(path: usize) -> bool {
     var stat = [0u64; 18]
     let into = addr_of_mut(mut stat)
-    describe_entry(HERE_ON_MACOS, path, into.address()) == 0 && mode_of(into.load()) >> 12 == 4
+    describe_entry(here_on_bsd(), path, into.address()) == 0 && mode_of(into.load()) >> 12 == 4
 }
 
 @inline
 pub fn describe_entry(folder: usize, name: usize, into: usize) -> isize {
     if on_windows() { return windows.describe(folder, name, false, into) }
-    if on_macos() {
-        short(c_call("fstatat", seen_from(folder), name, into, 0x20, 0, 0))
+    if on_bsd() {
+        let how = of_link_on_bsd()
+        described(into, |at| short(c_call("fstatat", seen_from(folder), name, at, how, 0, 0)))
     } else {
         linux(262, folder, name, into, 0x100, 0, 0)
     }
@@ -1518,10 +1818,10 @@ pub fn describe_entry(folder: usize, name: usize, into: usize) -> isize {
 @inline
 pub fn open_inside(folder: usize, name: usize, x64: usize, arm: usize) -> isize {
     if on_windows() { return windows.open(folder, name, x64) }
-    if on_macos() {
+    if on_bsd() {
         let only_folders = (x64 & 0o200000) << 4
         let no_links_or_waits = (x64 & 0o404000) >> 9
-        let flags = 0x100_0000 | only_folders | no_links_or_waits
+        let flags = flags_on_bsd(0x100_0000 | only_folders | no_links_or_waits)
         short(c_call("openat", seen_from(folder), name, flags, 0, 0, 0))
     } else {
         linux(257, folder, name, if on_arm() { arm } else { x64 }, 0, 0, 0)
@@ -1540,14 +1840,16 @@ pub fn number_of_account(name: usize, is_group: bool) -> isize {
 }
 
 fn seen_from(folder: usize) -> usize {
-    if folder == HERE { HERE_ON_MACOS } else { folder }
+    if folder == HERE { here_on_bsd() } else { folder }
 }
 
 @inline
 pub fn read_folder(fd: usize, into: usize, len: usize) -> isize {
     if on_windows() { return windows.read_folder(fd, into, len) }
     if on_ios() { return read_folder_fully(fd, into, len) }
-    if on_macos() {
+    if on_freebsd() {
+        c_call("getdirentries", fd, into, len, 0, 0, 0)
+    } else if on_macos() {
         var place = [0u64]
         long(c_call("__getdirentries64", fd, into, len, addr_of_mut(mut place).address(), 0, 0))
     } else {
@@ -1560,6 +1862,7 @@ pub fn was_the_end(into: usize, len: usize, filled: usize, last: usize) -> bool 
     const LONGEST_ENTRY: usize = 280
     const PAST_ALL: u64 = 0x7fff_ffff_ffff_ffff
     const PAST_ALL_IN_32_BITS: u64 = 0x7fff_ffff
+    if on_freebsd() { return false }
     if on_macos() { return !on_ios() && int_to_ptr<u32>(into + len - 4).load() & 1 != 0 }
     if on_windows() || filled == 0 { return false }
     let next = int_to_ptr<u64>(last + 8).load()
@@ -1569,7 +1872,7 @@ pub fn was_the_end(into: usize, len: usize, filled: usize, last: usize) -> bool 
 @inline
 pub fn was_the_end_of_few(into: usize, len: usize, filled: usize) -> bool {
     const FEW: usize = 4096
-    if on_macos() { return was_the_end(into, len, filled, into) }
+    if on_bsd() { return was_the_end(into, len, filled, into) }
     if filled > FEW { return false }
     var last = into
     var at = into
@@ -1590,13 +1893,15 @@ pub fn kind_of_entry(entry: usize) -> u8 {
 
 @inline
 pub fn name_of_entry(entry: usize) -> usize {
-    entry + if on_macos() { 21 } else { 19 }
+    entry + if on_freebsd() { 24 } else if on_macos() { 21 } else { 19 }
 }
 
 @inline
 pub fn length_of_name(entry: usize) -> usize {
     const BEFORE_A_SHORT_NAME: u64 = 0xff_ffff
-    if on_macos() { return int_to_ptr<u16>(entry + 18).load() as usize }
+    if on_bsd() {
+        return int_to_ptr<u16>(entry + if on_macos() { 18 } else { 20 }).load() as usize
+    }
     let size = size_of_entry(entry)
     let word =
         int_to_ptr<u64>(entry + size - 8).load() | if size == 24 { BEFORE_A_SHORT_NAME } else { 0 }
@@ -1606,7 +1911,7 @@ pub fn length_of_name(entry: usize) -> usize {
 
 @inline
 pub fn is_left_empty(entry: usize) -> bool {
-    on_macos() && int_to_ptr<u64>(entry).load() == 0
+    on_bsd() && int_to_ptr<u64>(entry).load() == 0
 }
 
 @inline
@@ -1710,8 +2015,10 @@ pub fn describe_fully(folder: usize, name: usize, flags: usize, into: usize) -> 
     requires aligned<u64>(into) && inside(int_to_ptr<u64>(into), 32)
 {
     if on_windows() { return windows.describe_fully(folder, name, flags, into) }
-    if on_macos() {
+    if on_bsd() {
         describe_as_linux_does(folder, name, flags, into)
+    } else if on_android() && android.level() < 30 {
+        android.describe(folder, name, flags, into)
     } else {
         linux(332, folder, name, flags, 0xfff, into, 0)
     }
@@ -1727,23 +2034,41 @@ fn describe_as_linux_does(folder: usize, name: usize, flags: usize, into: usize)
     let result = if flags & THE_FOLDER_ITSELF != 0 && int_to_ptr<u8>(name).load() == 0 {
         describe_file(folder, at.address())
     } else {
-        let link = if flags & THE_LINK_ITSELF != 0 { 0x20usize } else { 0 }
-        short(c_call("fstatat", seen_from(folder), name, at.address(), link, 0, 0))
+        let link = if flags & THE_LINK_ITSELF != 0 { of_link_on_bsd() } else { 0 }
+        described(at.address(), |into| {
+            short(c_call("fstatat", seen_from(folder), name, into, link, 0, 0))
+        })
     }
     if result < 0 { return result }
     let s = at.load()
-    let words = int_to_ptr<u64>(into)
-    words.add(2).store(s[0] >> 48 | s[2] << 32)
-    words.add(3).store(s[2] >> 32 | (s[0] >> 32 & 0xffff) << 32)
-    words.add(4).store(s[1])
-    words.add(5).store(s[12])
-    words.add(6).store(s[13])
-    for (to, from) in [(8usize, 4usize), (10, 10), (12, 8), (14, 6)] {
-        words.add(to).store(s[from])
-        words.add(to + 1).store(s[from + 1])
+    let (kind, links, owner, group, bytes, blocks, device, times) = if on_freebsd() {
+        (
+            s[3] & 0xffff,
+            s[2],
+            s[3] >> 32,
+            s[4],
+            s[6],
+            s[8],
+            s[0] >> 32 | s[0] << 32,
+            [9usize, 15, 13, 11]
+        )
+    } else {
+        let device = s[0] & 0xffff_ffff
+        let parts = device >> 8 & 0xfff | (device & 0xff | device >> 20 << 8) << 32
+        (s[0] >> 32 & 0xffff, s[0] >> 48, s[2], s[2] >> 32, s[12], s[13], parts, [4usize, 10, 8, 6])
     }
-    let device = s[0] & 0xffff_ffff
-    words.add(17).store(device >> 8 & 0xfff | (device & 0xff | device >> 20 << 8) << 32)
+    var told = [0u64; 18]
+    told[2] = links & 0xffff_ffff | owner << 32
+    told[3] = group & 0xffff_ffff | kind << 32
+    told[4] = s[1]
+    told[5] = bytes
+    told[6] = blocks
+    for i in 0..4 {
+        told[8 + 2 * i] = s[times[i]]
+        told[9 + 2 * i] = s[times[i] + 1]
+    }
+    told[17] = device
+    int_to_ptr<[u64; 18]>(into).store(told)
     0
 }
 
@@ -1755,7 +2080,7 @@ pub fn exists_inside(folder: usize, name: usize) -> bool {
 
 @inline
 fn may_inside(folder: usize, name: usize, what: usize) -> bool {
-    if on_macos() {
+    if on_bsd() {
         short(c_call("faccessat", seen_from(folder), name, what, 0, 0, 0)) == 0
     } else {
         linux(269, folder, name, what, 0, 0, 0) == 0
@@ -1768,13 +2093,18 @@ pub fn may_run_inside(folder: usize, name: usize) -> bool {
     may_inside(folder, name, 1)
 }
 
+const SETTINGS_OF_TERMINAL: usize = 0x402c_7413
+const NEW_SETTINGS_OF_TERMINAL: usize = 0x802c_7415
+
 @inline
 pub fn is_terminal(fd: usize) -> bool {
     if on_wasm() { return !on_web() && wasi.is_terminal(fd) }
     if on_windows() { return windows.is_terminal(fd) }
     var settings = [0u64; 16]
     let into = addr_of_mut(mut settings).address()
-    if on_macos() {
+    if on_freebsd() {
+        c_call("ioctl", fd, SETTINGS_OF_TERMINAL, into, 0, 0, 0) == 0
+    } else if on_macos() {
         c_call("isatty", fd, 0, 0, 0, 0, 0) == 1
     } else {
         linux(16, fd, 0x5401, into, 0, 0, 0) == 0
@@ -1783,7 +2113,9 @@ pub fn is_terminal(fd: usize) -> bool {
 
 pub fn read_settings(fd: usize, into: usize) -> isize {
     if on_windows() { return windows.read_settings(into) }
-    if on_macos() {
+    if on_freebsd() {
+        c_call("ioctl", fd, SETTINGS_OF_TERMINAL, into, 0, 0, 0)
+    } else if on_macos() {
         short(c_call("tcgetattr", fd, into, 0, 0, 0, 0))
     } else {
         linux(16, fd, 0x5401, into, 0, 0, 0)
@@ -1792,7 +2124,9 @@ pub fn read_settings(fd: usize, into: usize) -> isize {
 
 pub fn write_settings(fd: usize, from: usize) -> isize {
     if on_windows() { return windows.write_settings(from) }
-    if on_macos() {
+    if on_freebsd() {
+        c_call("ioctl", fd, NEW_SETTINGS_OF_TERMINAL, from, 0, 0, 0)
+    } else if on_macos() {
         short(c_call("tcsetattr", fd, 1, from, 0, 0, 0))
     } else {
         linux(16, fd, 0x5403, from, 0, 0, 0)
@@ -1801,7 +2135,7 @@ pub fn write_settings(fd: usize, from: usize) -> isize {
 
 pub fn size_of_terminal(fd: usize, into: usize) -> isize {
     if on_windows() { return windows.size_of_terminal(fd, into) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("ioctl", fd, 0x4008_7468, into, 0, 0, 0))
     } else {
         linux(16, fd, 0x5413, into, 0, 0, 0)
@@ -1812,7 +2146,7 @@ pub fn wait_for_input(fd: usize, millis: usize) -> isize {
     if on_windows() { return windows.wait_for_input(fd, millis) }
     let watched = [fd as u64 & 0xffff_ffff | 1 << 32]
     let at = slice_ptr(watched).address()
-    if on_macos() { return short(c_call("poll", at, 1, millis, 0, 0, 0)) }
+    if on_bsd() { return short(c_call("poll", at, 1, millis, 0, 0, 0)) }
     let limit = [(millis / 1000) as u64, (millis % 1000) as u64 * 1_000_000]
     linux(271, at, 1, slice_ptr(limit).address(), 0, 8, 0)
 }
@@ -1820,16 +2154,23 @@ pub fn wait_for_input(fd: usize, millis: usize) -> isize {
 @inline
 pub fn target_of_link(path: usize, into: usize, len: usize) -> isize {
     if on_windows() { return windows.target_of_link(path, into, len) }
-    if on_macos() {
+    if on_bsd() {
         long(c_call("readlink", path, into, len, 0, 0, 0))
     } else {
         linux(267, HERE, path, into, len, 0, 0)
     }
 }
 
+fn length_of_text(at: usize, most: usize) -> usize {
+    var size = 0usize
+    while size < most && int_to_ptr<u8>(at + size).load() != 0 { size += 1 }
+    size
+}
+
 pub fn place_of_folder(fd: usize, into: usize, len: usize) -> isize {
     if on_wasm() { return NOT_SUPPORTED }
     if on_windows() { return windows.place_of_folder(fd, into, len) }
+    if on_freebsd() { return freebsd.place_of_folder(fd, into, len) }
     if on_macos() {
         const LONGEST: usize = 1024
         const PLACE: usize = 50
@@ -1837,20 +2178,8 @@ pub fn place_of_folder(fd: usize, into: usize, len: usize) -> isize {
         let result = short(c_call("fcntl", fd, PLACE, into, 0, 0, 0))
         return if result < 0 { result } else { c_call("strlen", into, 0, 0, 0, 0, 0) }
     }
-    var link = [0u8; 48]
-    let name = b"/proc/self/fd/"
-    link[..name.len].copy_from(name)
-    var (n, digits) = (fd, 1usize)
-    while n >= 10 {
-        n /= 10
-        digits += 1
-    }
-    n = fd
-    for i in 0..digits {
-        link[name.len + digits - 1 - i] = b'0' + (n % 10) as u8
-        n /= 10
-    }
-    target_of_link(slice_ptr(link).address(), into, len)
+    let name = name_with_number(b"/proc/self/fd/", fd as u32)
+    target_of_link(slice_ptr(name).address(), into, len)
 }
 
 pub fn real_path(path: usize, into: usize, len: usize) -> isize {
@@ -1858,11 +2187,14 @@ pub fn real_path(path: usize, into: usize, len: usize) -> isize {
         return if on_web() { wasm.lacks_call() } else { wasi.real_path(path, into, len) }
     }
     if on_windows() { return windows.real_path(path, into, len) }
-    if on_macos() {
-        if c_call("realpath", path, into, 0, 0, 0, 0) <= 0 { return -2 }
-        var size = 0usize
-        while size < len && int_to_ptr<u8>(into + size).load() != 0 { size += 1 }
-        return size as isize
+    if on_bsd() {
+        if on_freebsd() {
+            let result = c_call("__realpathat", HERE, path, into, len, 0, 0)
+            if result < 0 { return result }
+        } else if c_call("realpath", path, into, 0, 0, 0, 0) <= 0 {
+            return -2
+        }
+        return length_of_text(into, len) as isize
     }
     let fd = linux(257, HERE, path, 0o12000000, 0, 0, 0)
     if fd < 0 { return fd }
@@ -1875,7 +2207,7 @@ fn limit_of(kind: usize, otherwise: u64) -> u64 {
     if on_wasm() { return otherwise }
     var limits = [0u64; 2]
     let at = slice_ptr(limits).address()
-    let result = if on_macos() {
+    let result = if on_bsd() {
         short(c_call("getrlimit", kind, at, 0, 0, 0, 0))
     } else {
         linux(302, 0, kind, 0, at, 0, 0)
@@ -1886,7 +2218,7 @@ fn limit_of(kind: usize, otherwise: u64) -> u64 {
 
 pub fn most_open_files() -> usize {
     if on_windows() { return 1 << 20 }
-    min(limit_of(if on_macos() { 8 } else { 7 }, 256), 1 << 20) as usize
+    min(limit_of(if on_bsd() { 8 } else { 7 }, 256), 1 << 20) as usize
 }
 
 const WHAT_AN_APP_MAY_RESERVE: usize = 1 << 32
@@ -1894,11 +2226,14 @@ const WHAT_AN_APP_MAY_RESERVE: usize = 1 << 32
 pub fn most_addresses() -> usize {
     if on_ios() { return WHAT_AN_APP_MAY_RESERVE }
     if on_windows() { return UNLIMITED }
-    min(limit_of(if on_macos() { 5 } else { 9 }, UNLIMITED as u64), UNLIMITED as u64) as usize
+    min(
+        limit_of(if on_freebsd() { 10 } else if on_macos() { 5 } else { 9 }, UNLIMITED as u64),
+        UNLIMITED as u64
+    ) as usize
 }
 
 pub fn make_room_for_files(count: usize) {
-    if on_windows() || on_macos() || on_wasm() { return }
+    if on_windows() || on_bsd() || on_wasm() { return }
     let place = [b'/', 0]
     let fd = open_inside(HERE, slice_ptr(place).address(), 0o12200000, 0o12040000)
     if fd < 0 { return }
@@ -1911,7 +2246,7 @@ pub fn make_room_for_files(count: usize) {
 pub fn give_way() {
     if on_windows() {
         windows.give_way()
-    } else if on_macos() {
+    } else if on_bsd() {
         c_call("sched_yield", 0, 0, 0, 0, 0, 0)
     } else {
         linux(24, 0, 0, 0, 0, 0, 0)
@@ -1922,10 +2257,10 @@ pub fn give_way() {
 pub fn mode_of(stat: [u64; 18]) -> u32 {
     if on_macos() {
         (stat[0] >> 32) as u32 & 0xffff
-    } else if on_arm() {
-        stat[2] as u32
-    } else {
+    } else if on_x64() || on_wasm() || on_freebsd() {
         stat[3] as u32
+    } else {
+        stat[2] as u32
     }
 }
 
@@ -1936,15 +2271,13 @@ pub fn size_of_open(fd: usize) -> isize {
 
 @inline
 pub fn size_of_file(stat: [u64; 18]) -> u64 {
-    if on_macos() {
-        const FOLDER: u32 = 4
-        const REGULAR: u32 = 8
-        const LINK: u32 = 10
-        let kind = mode_of(stat) >> 12
-        if kind == REGULAR || kind == FOLDER || kind == LINK { stat[12] } else { 0 }
-    } else {
-        stat[6]
-    }
+    if !on_bsd() { return stat[6] }
+    const FOLDER: u32 = 4
+    const REGULAR: u32 = 8
+    const LINK: u32 = 10
+    let kind = mode_of(stat) >> 12
+    let has_size = kind == REGULAR || kind == FOLDER || kind == LINK
+    if !has_size { 0 } else if on_macos() { stat[12] } else { stat[6] }
 }
 
 pub struct Facts {
@@ -1970,10 +2303,10 @@ pub fn facts_in(stat: [u64; 18]) -> Facts {
     }
     let (links, owners) = if on_macos() {
         (stat[0] >> 48, stat[2])
-    } else if on_arm() {
-        (stat[2] >> 32, stat[3])
-    } else {
+    } else if on_x64() || on_wasm() || on_freebsd() {
         (stat[2], stat[3] >> 32 | stat[4] << 32)
+    } else {
+        (stat[2] >> 32, stat[3])
     }
     Facts {
         mode: mode_of(stat),
@@ -1992,17 +2325,20 @@ pub fn facts_in(stat: [u64; 18]) -> Facts {
 
 pub fn make_link(target: usize, path: usize) -> isize {
     if on_windows() { return windows.make_link(target, path) }
-    if on_macos() {
-        short(c_call("symlink", target, path, 0, 0, 0, 0))
+    if on_bsd() {
+        short(c_call("symlinkat", target, here_on_bsd(), path, 0, 0, 0))
     } else {
         linux(266, target, HERE, path, 0, 0, 0)
     }
 }
 
+fn of_target_on_bsd() -> usize { if on_macos() { 0x40 } else { 0 } }
+
 pub fn make_name(from: usize, to: usize) -> isize {
     if on_windows() { return windows.make_name(from, to) }
-    if on_macos() {
-        short(c_call("link", from, to, 0, 0, 0, 0))
+    if on_bsd() {
+        let here = here_on_bsd()
+        short(c_call("linkat", here, from, here, to, of_target_on_bsd(), 0))
     } else {
         linux(265, HERE, from, HERE, to, 0, 0)
     }
@@ -2010,8 +2346,8 @@ pub fn make_name(from: usize, to: usize) -> isize {
 
 pub fn set_mode(path: usize, mode: u32) -> isize {
     if on_windows() { return windows.set_mode(path, mode) }
-    if on_macos() {
-        short(c_call("chmod", path, mode as usize, 0, 0, 0, 0))
+    if on_bsd() {
+        short(c_call("fchmodat", here_on_bsd(), path, mode as usize, 0, 0, 0))
     } else {
         linux(268, HERE, path, mode as usize, 0, 0, 0)
     }
@@ -2019,18 +2355,17 @@ pub fn set_mode(path: usize, mode: u32) -> isize {
 
 pub fn set_times(path: usize, at: usize) -> isize {
     if on_windows() { return windows.set_times(path, at) }
-    if on_macos() {
-        short(c_call("utimensat", HERE_ON_MACOS, path, at, 0, 0, 0))
+    if on_bsd() {
+        short(c_call("utimensat", here_on_bsd(), path, at, 0, 0, 0))
     } else {
         linux(280, HERE, path, at, 0, 0, 0)
     }
 }
 
 pub fn set_owner(path: usize, user: u32, group: u32, of_link: bool) -> isize {
-    if on_macos() {
-        const OF_LINK: usize = 0x20
-        let how = if of_link { OF_LINK } else { 0 }
-        short(c_call("fchownat", HERE_ON_MACOS, path, user as usize, group as usize, how, 0))
+    if on_bsd() {
+        let how = if of_link { of_link_on_bsd() } else { 0 }
+        short(c_call("fchownat", here_on_bsd(), path, user as usize, group as usize, how, 0))
     } else {
         let how = if of_link { 0x100usize } else { 0 }
         linux(260, HERE, path, user as usize, group as usize, how, 0)
@@ -2039,7 +2374,7 @@ pub fn set_owner(path: usize, user: u32, group: u32, of_link: bool) -> isize {
 
 pub fn set_mode_of_file(fd: usize, mode: u32) -> isize {
     if on_windows() { return windows.set_mode_of_file(fd, mode) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("fchmod", fd, mode as usize, 0, 0, 0, 0))
     } else {
         linux(91, fd, mode as usize, 0, 0, 0, 0)
@@ -2049,11 +2384,15 @@ pub fn set_mode_of_file(fd: usize, mode: u32) -> isize {
 pub fn space_at(path: usize, into: usize) -> isize {
     if on_windows() { return windows.space_at(path, int_to_ptr<[u64; 4]>(into)) }
     let facts = int_to_ptr<[u64; 4]>(into)
-    if on_macos() {
-        var about = [0u64; 280]
+    if on_bsd() {
+        var about = [0u64; 293]
         let at = addr_of_mut(mut about).address()
         let result = short(c_call("statfs", path, at, 0, 0, 0, 0))
-        facts.store([about[0] & 0xffff_ffff, about[1], about[2], about[3]])
+        facts.store(if on_freebsd() {
+            [about[2], about[4], about[5], about[6]]
+        } else {
+            [about[0] & 0xffff_ffff, about[1], about[2], about[3]]
+        })
         return result
     }
     var about = [0u64; 16]
@@ -2064,11 +2403,19 @@ pub fn space_at(path: usize, into: usize) -> isize {
 }
 
 pub fn is_missing_attribute(result: isize) -> bool {
-    result == if on_macos() { -93 } else { -61 }
+    result == if on_freebsd() { -87 } else if on_macos() { -93 } else { -61 }
 }
 
+const OF_USERS: usize = 1
+const TOO_SMALL: isize = -34
+
 pub fn read_attribute(path: usize, name: usize, into: usize, len: usize) -> isize {
-    if on_macos() {
+    if on_freebsd() {
+        if len == 0 { return c_call("extattr_get_file", path, OF_USERS, name, 0, 0, 0) }
+        let whole = c_call("extattr_get_file", path, OF_USERS, name, 0, 0, 0)
+        if whole > len as isize { return TOO_SMALL }
+        c_call("extattr_get_file", path, OF_USERS, name, into, len, 0)
+    } else if on_macos() {
         long(c_call("getxattr", path, name, into, len, 0, 0))
     } else {
         linux(191, path, name, into, len, 0, 0)
@@ -2076,7 +2423,9 @@ pub fn read_attribute(path: usize, name: usize, into: usize, len: usize) -> isiz
 }
 
 pub fn write_attribute(path: usize, name: usize, from: usize, len: usize) -> isize {
-    if on_macos() {
+    if on_freebsd() {
+        min(c_call("extattr_set_file", path, OF_USERS, name, from, len, 0), 0)
+    } else if on_macos() {
         short(c_call("setxattr", path, name, from, len, 0, 0))
     } else {
         linux(188, path, name, from, len, 0, 0)
@@ -2084,7 +2433,9 @@ pub fn write_attribute(path: usize, name: usize, from: usize, len: usize) -> isi
 }
 
 pub fn remove_attribute(path: usize, name: usize) -> isize {
-    if on_macos() {
+    if on_freebsd() {
+        c_call("extattr_delete_file", path, OF_USERS, name, 0, 0, 0)
+    } else if on_macos() {
         short(c_call("removexattr", path, name, 0, 0, 0, 0))
     } else {
         linux(197, path, name, 0, 0, 0, 0)
@@ -2092,7 +2443,14 @@ pub fn remove_attribute(path: usize, name: usize) -> isize {
 }
 
 pub fn list_attributes(path: usize, into: usize, len: usize) -> isize {
-    if on_macos() {
+    if on_freebsd() {
+        let whole = c_call("extattr_list_file", path, OF_USERS, 0, 0, 0, 0)
+        if whole <= 0 || len == 0 { return whole }
+        if whole > len as isize { return TOO_SMALL }
+        let size = c_call("extattr_list_file", path, OF_USERS, into, len, 0, 0)
+        if size > 0 { freebsd.end_names_with_zero(into, size as usize) }
+        size
+    } else if on_macos() {
         long(c_call("listxattr", path, into, len, 0, 0, 0))
     } else {
         linux(194, path, into, len, 0, 0, 0)
@@ -2109,7 +2467,7 @@ pub fn lock_file(fd: usize, how: usize) -> isize {
         if how & LOCK_END != 0 { return windows.unlock_file(fd) }
         return windows.lock_file(fd, how & LOCK_ALONE != 0, how & LOCK_AT_ONCE != 0)
     }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("flock", fd, how, 0, 0, 0, 0))
     } else {
         linux(73, fd, how, 0, 0, 0, 0)
@@ -2134,6 +2492,14 @@ fn seat(fd: usize, number: u32, step: SeatStep) -> (isize, u64) {
         if result < 0 { return (if result == again() { 0 } else { result }, 1) }
         return (windows.leave_seat(fd, place), 2)
     }
+    if on_freebsd() {
+        let how = match step {
+            Leaving => LOCK_END
+            Waiting => LOCK_ALONE
+            _ => LOCK_ALONE | LOCK_AT_ONCE
+        }
+        return (lock_file(fd, how), 1)
+    }
     let at = SEATS + number as u64
     let kind = if step is Leaving { 2u64 } else if on_macos() { 3 } else { 1 }
     var lock = if on_macos() { [at, 1, kind << 32, 0] } else { [kind, at, 1, 0] }
@@ -2154,7 +2520,17 @@ pub fn wait_for_seat(fd: usize, number: u32) -> isize { seat(fd, number, Waiting
 
 pub fn leave_seat(fd: usize, number: u32) -> isize { seat(fd, number, Leaving).0 }
 
+const PROCESSES: u32 = 1 << 17
+const FILES_WITH_SEATS: usize = 1 << 12
+
+pub fn own_seat(fd: usize) -> isize {
+    const TOO_MANY: isize = -24
+    if fd >= FILES_WITH_SEATS { return TOO_MANY }
+    (process_id() | fd as u32 * PROCESSES) as isize
+}
+
 pub fn is_seat_taken(fd: usize, number: u32) -> bool {
+    if on_freebsd() { return freebsd.holds_file(number % PROCESSES, number / PROCESSES, fd) }
     let (result, kind) = seat(fd, number, Asking)
     result < 0 || kind != 2
 }
@@ -2166,6 +2542,13 @@ pub fn map_writable_file(fd: usize, len: usize) -> isize {
 
 pub fn make_hole(fd: usize, from: usize, len: usize) -> isize {
     if on_windows() { return windows.make_hole(fd, from, len) }
+    if on_freebsd() {
+        if len == 0 { return 0 }
+        const GIVES_BACK: usize = 1
+        let range = [from, len]
+        let at = slice_ptr(range).address()
+        return c_call("fspacectl", fd, GIVES_BACK, at, 0, 0, 0)
+    }
     if !on_macos() && !on_wasm() { return linux(285, fd, 3, from, len, 0, 0) }
     const BLOCK: usize = 4096
     const MAKE_HOLE: usize = 99
@@ -2196,7 +2579,7 @@ pub fn make_hole(fd: usize, from: usize, len: usize) -> isize {
 pub fn next_stretch(fd: usize, from: usize, of_data: bool) -> isize {
     if on_windows() { return windows.next_stretch(fd, from, of_data) }
     let what = if of_data == on_macos() { 4usize } else { 3 }
-    if on_macos() {
+    if on_bsd() {
         long(c_call("lseek", fd, from, what, 0, 0, 0))
     } else {
         linux(8, fd, from, what, 0, 0, 0)
@@ -2206,6 +2589,9 @@ pub fn next_stretch(fd: usize, from: usize, of_data: bool) -> isize {
 pub fn is_past_the_last(result: isize) -> bool { result == -6 }
 
 pub fn copy_between(from: usize, to: usize, len: usize, way: u32) -> isize {
+    if on_freebsd() {
+        return if way == 0 { c_call("copy_file_range", from, 0, to, 0, len, 0) } else { again() }
+    }
     if on_macos() {
         const ONLY_DATA: usize = 8
         let result = short(c_call("fcopyfile", from, to, 0, ONLY_DATA, 0, 0))
@@ -2235,7 +2621,11 @@ pub fn clone_file(from: usize, to: usize) -> isize {
 
 pub fn rename_to_free(from: usize, to: usize) -> isize {
     if on_windows() { return windows.rename_to_free(from, to) }
-    if on_macos() {
+    if on_freebsd() {
+        const RELEASE_WITH_THIS_CALL: usize = 1_502_000
+        if release() < RELEASE_WITH_THIS_CALL { return NOT_OFFERED }
+        c_call("renameat2", HERE, from, HERE, to, 1, 0)
+    } else if on_macos() {
         short(c_call("renamex_np", from, to, 4, 0, 0, 0))
     } else {
         linux(316, HERE, from, HERE, to, 1, 0)
@@ -2244,7 +2634,7 @@ pub fn rename_to_free(from: usize, to: usize) -> isize {
 
 pub fn open_nameless(folder: usize) -> isize {
     const NAMELESS: usize = 0o20000000
-    if on_macos() || on_windows() { return -95 }
+    if on_bsd() || on_windows() { return -95 }
     let only_folders = if on_arm() { 0o40000usize } else { 0o200000 }
     linux(257, HERE, folder, NAMELESS | only_folders | 0o2000002, 0o600, 0, 0)
 }
@@ -2255,8 +2645,8 @@ pub fn has_no_nameless(result: isize) -> bool {
 
 pub fn remove_inside(folder: usize, name: usize, is_folder: bool) -> isize {
     if on_windows() { return windows.remove_inside(folder, name, is_folder) }
-    if on_macos() {
-        let how = if is_folder { 0x80usize } else { 0 }
+    if on_bsd() {
+        let how = if !is_folder { 0 } else if on_freebsd() { 0x800usize } else { 0x80 }
         let result = short(c_call("unlinkat", folder, name, how, 0, 0, 0))
         return if result == NOT_PERMITTED && !is_folder { IS_A_FOLDER } else { result }
     }
@@ -2271,13 +2661,13 @@ pub fn open_folder_inside(folder: usize, name: usize) -> isize {
 pub fn remove(path: usize) -> isize {
     if on_wasm() { return linux(263, HERE, path, 0, 0, 0, 0) }
     if on_windows() { return windows.remove(path) }
-    if on_macos() {
+    if on_bsd() {
         let result = short(c_call("unlink", path, 0, 0, 0, 0, 0))
         if result == NOT_PERMITTED && is_folder(path) { IS_A_FOLDER } else { result }
-    } else if on_arm() {
-        syscall(35, HERE, path, 0, 0, 0, 0)
-    } else {
+    } else if on_x64() && !on_android() {
         syscall(87, path, 0, 0, 0, 0, 0)
+    } else {
+        linux(263, HERE, path, 0, 0, 0, 0)
     }
 }
 
@@ -2285,12 +2675,12 @@ pub fn remove(path: usize) -> isize {
 pub fn rename(from: usize, to: usize) -> isize {
     if on_wasm() { return linux(264, HERE, from, HERE, to, 0, 0) }
     if on_windows() { return windows.rename(from, to) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("rename", from, to, 0, 0, 0, 0))
-    } else if on_arm() {
-        syscall(38, HERE, from, HERE, to, 0, 0)
-    } else {
+    } else if on_x64() && !on_android() {
         syscall(82, from, to, 0, 0, 0, 0)
+    } else {
+        linux(264, HERE, from, HERE, to, 0, 0)
     }
 }
 
@@ -2298,12 +2688,12 @@ pub fn rename(from: usize, to: usize) -> isize {
 pub fn create_folder(path: usize, mode: usize) -> isize {
     if on_wasm() { return linux(258, HERE, path, mode, 0, 0, 0) }
     if on_windows() { return windows.create_folder(path) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("mkdir", path, mode, 0, 0, 0, 0))
-    } else if on_arm() {
-        syscall(34, HERE, path, mode, 0, 0, 0)
-    } else {
+    } else if on_x64() && !on_android() {
         syscall(83, path, mode, 0, 0, 0, 0)
+    } else {
+        linux(258, HERE, path, mode, 0, 0, 0)
     }
 }
 
@@ -2311,12 +2701,12 @@ pub fn create_folder(path: usize, mode: usize) -> isize {
 pub fn remove_folder(path: usize) -> isize {
     if on_wasm() { return linux(263, HERE, path, 0x200, 0, 0, 0) }
     if on_windows() { return windows.remove_folder(path) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("rmdir", path, 0, 0, 0, 0, 0))
-    } else if on_arm() {
-        syscall(35, HERE, path, 0x200, 0, 0, 0)
-    } else {
+    } else if on_x64() && !on_android() {
         syscall(84, path, 0, 0, 0, 0, 0)
+    } else {
+        linux(263, HERE, path, 0x200, 0, 0, 0)
     }
 }
 
@@ -2334,7 +2724,7 @@ pub fn is_same_variable(a: str, b: str) -> bool {
 pub fn process_id() -> u32 {
     if on_wasm() { return wasm.process_id() }
     if on_windows() { return windows.process_id() }
-    if on_macos() {
+    if on_bsd() {
         c_call("getpid", 0, 0, 0, 0, 0, 0) as u32
     } else {
         linux(39, 0, 0, 0, 0, 0, 0) as u32
@@ -2344,9 +2734,14 @@ pub fn process_id() -> u32 {
 @inline
 pub fn current_folder(into: usize, len: usize) -> isize {
     if on_windows() { return windows.current_folder(into, len) }
-    if on_macos() {
-        if c_call("getcwd", into, len, 0, 0, 0, 0) == 0 { return -last_error() }
-        c_call("strlen", into, 0, 0, 0, 0, 0) + 1
+    if on_bsd() {
+        if on_freebsd() {
+            let result = c_call("__getcwd", into, len, 0, 0, 0, 0)
+            if result < 0 { return result }
+        } else if c_call("getcwd", into, len, 0, 0, 0, 0) == 0 {
+            return -last_error()
+        }
+        length_of_text(into, len) as isize + 1
     } else {
         linux(79, into, len, 0, 0, 0, 0)
     }
@@ -2355,7 +2750,7 @@ pub fn current_folder(into: usize, len: usize) -> isize {
 @inline
 pub fn enter_folder(path: usize) -> isize {
     if on_windows() { return windows.enter_folder(path) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("chdir", path, 0, 0, 0, 0, 0))
     } else {
         linux(80, path, 0, 0, 0, 0, 0)
@@ -2365,7 +2760,9 @@ pub fn enter_folder(path: usize) -> isize {
 @inline
 pub fn open_pipe(ends: ptr<i32>) -> isize {
     if on_windows() { return windows.open_pipe(ends) }
-    if on_macos() {
+    if on_freebsd() {
+        c_call("pipe2", ends.address(), 0x10_0000, 0, 0, 0, 0)
+    } else if on_macos() {
         let result = short(c_call("pipe", ends.address(), 0, 0, 0, 0, 0))
         if result < 0 { return result }
         for i in 0..2usize { close_on_exec(ends.add(i).load() as usize) }
@@ -2383,7 +2780,7 @@ fn close_on_exec(fd: usize) {
 @inline
 pub fn never_block(fd: usize, others: usize) -> isize {
     if on_windows() { return 0 }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("fcntl", fd, 4, 4, 0, 0, 0))
     } else {
         linux(72, fd, 4, 0o4000 | others, 0, 0, 0)
@@ -2391,7 +2788,7 @@ pub fn never_block(fd: usize, others: usize) -> isize {
 }
 
 pub fn block_again(fd: usize) -> isize {
-    if on_macos() {
+    if on_bsd() {
         short(c_call("fcntl", fd, 4, 0, 0, 0, 0))
     } else {
         linux(72, fd, 4, 2, 0, 0, 0)
@@ -2400,21 +2797,21 @@ pub fn block_again(fd: usize) -> isize {
 
 pub fn take_inherited(fd: usize) -> isize {
     const NOT_OPEN: isize = -9
-    let flags = if on_macos() {
+    let flags = if on_bsd() {
         short(c_call("fcntl", fd, 1, 0, 0, 0, 0))
     } else {
         linux(72, fd, 1, 0, 0, 0, 0)
     }
     if flags < 0 { return flags }
     if flags & 1 != 0 { return NOT_OPEN }
-    if on_macos() { close_on_exec(fd) } else { linux(72, fd, 2, 1, 0, 0, 0) }
+    if on_bsd() { close_on_exec(fd) } else { linux(72, fd, 2, 1, 0, 0, 0) }
     0
 }
 
 pub fn listens(fd: usize) -> bool {
     var answer = [0u32, 4]
     let at = addr_of_mut(mut answer).address()
-    let result = if on_macos() {
+    let result = if on_bsd() {
         short(c_call("getsockopt", fd, 0xffff, 2, at, at + 4, 0))
     } else {
         linux(55, fd, 1, 30, at, at + 4, 0)
@@ -2425,14 +2822,14 @@ pub fn listens(fd: usize) -> bool {
 pub fn is_ready(fd: usize, writing: bool) -> bool {
     let watched = [fd as u64 & 0xffff_ffff | (if writing { 4u64 } else { 1 }) << 32]
     let at = slice_ptr(watched).address()
-    if on_macos() { return short(c_call("poll", at, 1, 0, 0, 0, 0)) != 0 }
+    if on_bsd() { return short(c_call("poll", at, 1, 0, 0, 0, 0)) != 0 }
     let at_once = [0u64; 2]
     linux(271, at, 1, slice_ptr(at_once).address(), 0, 8, 0) != 0
 }
 
 pub fn wait_for_files(watched: usize, count: usize, limit: u64) -> isize {
     if on_windows() { return windows.wait_for_files(watched, count, limit) }
-    if on_macos() {
+    if on_bsd() {
         let forever = limit > 2_000_000_000_000_000
         let millis = if forever { NO_FILE } else { ((limit +| 999_999) / 1_000_000) as usize }
         return short(c_call("poll", watched, count, millis, 0, 0, 0))
@@ -2445,8 +2842,8 @@ pub fn wait_for_files(watched: usize, count: usize, limit: u64) -> isize {
 @inline
 pub fn duplicate_above(fd: usize, least: usize) -> isize {
     if on_windows() { return NOT_SUPPORTED }
-    if on_macos() {
-        short(c_call("fcntl", fd, 67, least, 0, 0, 0))
+    if on_bsd() {
+        short(c_call("fcntl", fd, if on_freebsd() { 17 } else { 67 }, least, 0, 0, 0))
     } else {
         linux(72, fd, 1030, least, 0, 0, 0)
     }
@@ -2482,6 +2879,23 @@ pub struct Launch {
 const NO_CLOSING: usize = 4
 const LAUNCH_WORDS: usize = 2048
 
+@internal
+pub fn stays_open(fd: usize) -> isize {
+    if on_bsd() {
+        short(c_call("fcntl", fd, 2, 0, 0, 0, 0))
+    } else {
+        linux(72, fd, 2, 0, 0, 0, 0)
+    }
+}
+
+fn put_at(fd: usize, place: usize) -> isize {
+    if on_freebsd() {
+        c_call("dup2", fd, place, 0, 0, 0, 0)
+    } else {
+        linux(292, fd, place, 0, 0, 0, 0)
+    }
+}
+
 fn set_up_streams(streams: [usize; 3]) -> isize {
     var from = streams
     for to in 0..3usize {
@@ -2495,9 +2909,9 @@ fn set_up_streams(streams: [usize; 3]) -> isize {
     }
     for to in 0..3usize {
         let result = if from[to] == to {
-            linux(72, to, 2, 0, 0, 0, 0)
+            stays_open(to)
         } else {
-            linux(292, from[to], to, 0, 0, 0, 0)
+            put_at(from[to], to)
         }
         if result < 0 && result != -9 { return result }
     }
@@ -2521,30 +2935,41 @@ fn set_up_files(files: ptr<usize>, count: usize) -> isize {
     let raised = raise_files(files, count)
     if raised < 0 { return raised }
     for i in 0..count {
-        let result = linux(292, files.add(i).load() & ~RAISED, 3 + i, 0, 0, 0, 0)
+        let result = put_at(files.add(i).load() & ~RAISED, 3 + i)
         if result < 0 { return result }
     }
     0
 }
 
 fn join_group(group: usize) -> isize {
+    let join = |leader: usize| if on_freebsd() {
+        c_call("setpgid", 0, leader, 0, 0, 0, 0)
+    } else {
+        linux(109, 0, leader, 0, 0, 0, 0)
+    }
     match group {
         SAME_GROUP => 0
-        OWN_GROUP => linux(109, 0, 0, 0, 0, 0, 0)
+        OWN_GROUP => join(0)
+        OWN_SESSION if on_freebsd() => min(c_call("setsid", 0, 0, 0, 0, 0, 0), 0)
         OWN_SESSION => min(linux(112, 0, 0, 0, 0, 0, 0), 0)
-        _ => linux(109, 0, group & 0xffff_ffff, 0, 0, 0, 0)
+        _ => join(group & 0xffff_ffff)
     }
 }
 
 fn run_first(programs: usize, words: usize, environment: usize) -> isize {
-    var worst = -2isize
+    var (first, worst) = (-2isize, -2isize)
     var i = 0usize
     loop {
         let program = int_to_ptr<usize>(programs).add(i).load()
-        if program == 0 { return worst }
-        let error = linux(59, program, words, environment, 0, 0, 0)
+        if program == 0 { return if i == 1 { first } else { worst } }
+        let error = if on_freebsd() {
+            c_call("execve", program, words, environment, 0, 0, 0)
+        } else {
+            linux(59, program, words, environment, 0, 0, 0)
+        }
         if error == -13 {
-            worst = error
+            if i == 0 { first = error }
+            if exists_inside(HERE, program) { worst = error }
         } else if error != -2 && error != -20 {
             return error
         }
@@ -2553,6 +2978,64 @@ fn run_first(programs: usize, words: usize, environment: usize) -> isize {
 }
 
 const SENT_BY_SCREENS: [usize; 4] = [1, 2, 3, 20]
+const TAKE_SCREEN: usize = 0x2000_7461
+
+fn take_screen() -> isize {
+    let as_usual = [0usize; 4]
+    let answer = slice_ptr(as_usual).address()
+    let taken = if on_freebsd() {
+        c_call("ioctl", 0, TAKE_SCREEN, 0, 0, 0, 0)
+    } else {
+        linux(16, 0, 0x540e, 0, 0, 0, 0)
+    }
+    if taken < 0 { return taken }
+    for signal in SENT_BY_SCREENS {
+        if on_freebsd() {
+            c_call("sigaction", number_of_signal(signal), answer, 0, 0, 0, 0)
+        } else {
+            linux(13, signal, answer, 0, 8, 0, 0)
+        }
+    }
+    0
+}
+
+fn close_in_program(file: usize) { linux(72, file, 2, 1, 0, 0, 0) }
+
+fn close_in_program_from(first: usize) {
+    const OPEN_FILES: str = "/proc/self/fd\0"
+    const USUAL_LIMIT: usize = 1024
+    if on_freebsd() {
+        c_call("close_range", first, 0xffff_ffff, NO_CLOSING, 0, 0, 0)
+        return
+    }
+    if linux(436, first, 0xffff_ffff, NO_CLOSING, 0, 0, 0) >= 0 { return }
+    let list = linux(257, HERE, slice_ptr(OPEN_FILES.bytes()).address(), 0o2000000, 0, 0, 0)
+    if list < 0 {
+        for file in first..USUAL_LIMIT { close_in_program(file) }
+        return
+    }
+    var room = [0u8; 1024]
+    loop {
+        let start = addr_of_mut(mut room).address()
+        let filled = linux(217, list as usize, start, room.len, 0, 0, 0)
+        if filled <= 0 { break }
+        var rest = room[..min(filled as usize, room.len)]
+        while rest.len > 19 {
+            let size = rest[16] as usize | (rest[17] as usize) << 8
+            var file = 0usize
+            var digits = 0usize
+            for b in rest[19..] {
+                if !(b is b'0'..=b'9') { break }
+                file = file *% 10 +% (b - b'0') as usize
+                digits += 1
+            }
+            if digits > 0 && file >= first { close_in_program(file) }
+            if size < 19 || size > rest.len { break }
+            rest = rest[size..]
+        }
+    }
+    close(list as usize)
+}
 
 fn prepare_child(launch: ptr<Launch>) -> isize {
     let plan = launch.peek()
@@ -2561,26 +3044,22 @@ fn prepare_child(launch: ptr<Launch>) -> isize {
     let connected = set_up_streams(plan.streams)
     if connected < 0 { return connected }
     if plan.screen != 0 {
-        let taken = linux(16, 0, 0x540e, 0, 0, 0, 0)
+        let taken = take_screen()
         if taken < 0 { return taken }
-        let as_usual = [0usize; 4]
-        for signal in SENT_BY_SCREENS {
-            linux(13, signal, slice_ptr(as_usual).address(), 0, 8, 0, 0)
-        }
     }
     if plan.count > 0 {
         let given = set_up_files(int_to_ptr<usize>(plan.files), plan.count)
         if given < 0 { return given }
     }
-    linux(436, 3 + plan.count, 0xffff_ffff, NO_CLOSING, 0, 0, 0)
+    close_in_program_from(3 + plan.count)
     if plan.folder != 0 {
         addr_of_mut(mut launch.place().step).store(Entering)
-        let entered = linux(80, plan.folder, 0, 0, 0, 0, 0)
+        let entered = enter_folder(plan.folder)
         if entered < 0 { return entered }
     }
     answer_broken_pipes(AS_USUAL, 0)
-    let nothing = [0u64]
-    linux(14, 2, slice_ptr(nothing).address(), 0, 8, 0, 0)
+    if on_freebsd() { answer_signals(watched_signals(), 0) }
+    change_blocked(EXACTLY, 0)
     addr_of_mut(mut launch.place().step).store(Running)
     run_first(plan.programs, plan.words, plan.environment)
 }
@@ -2590,30 +3069,37 @@ fn be_child(at: usize) -> usize {
     let error = prepare_child(launch)
     addr_of_mut(mut launch.place().error).store(error)
     publish()
-    loop { linux(60, 127, 0, 0, 0, 0, 0) }
+    loop {
+        if on_freebsd() {
+            c_call("_exit", 127, 0, 0, 0, 0, 0)
+        } else {
+            linux(60, 127, 0, 0, 0, 0, 0)
+        }
+    }
 }
 
 @noinline
 fn part(launch: ptr<Launch>, stack: usize) -> isize {
     if on_wasm() { return wasm.lacks_call() }
     const SHARES_MEMORY_AND_WAITS: usize = 0x4111
-    let child = syscall(if on_arm() { 220 } else { 56 }, SHARES_MEMORY_AND_WAITS, 0, 0, 0, 0, 0)
+    let child = if on_freebsd() {
+        c_call("vfork", 0, 0, 0, 0, 0, 0)
+    } else {
+        syscall(if on_x64() { 56 } else { 220 }, SHARES_MEMORY_AND_WAITS, 0, 0, 0, 0, 0)
+    }
     if child == 0 {
         switch_stack(addr_of_mut(mut launch.place().parent_stack), stack, launch.address())
     }
     child
 }
 
-fn launch_on_linux(launch: ptr<Launch>) -> isize {
+fn launch_beside(launch: ptr<Launch>) -> isize {
     var room: Space<usize, LAUNCH_WORDS> = Space.new()
     let top = room.start().address() + LAUNCH_WORDS * 8 - 256
     let stack = prepare_stack(top & ~15, 0, 0, fn_addr(be_child))
-    let all = [0xffff_ffff_ffff_ffffu64]
-    var before = [0u64]
-    let kept = addr_of_mut(mut before).address()
-    linux(14, 2, slice_ptr(all).address(), kept, 8, 0, 0)
+    let before = change_blocked(EXACTLY, 0xffff_ffff_ffff_ffff)
     let child = part(launch, stack)
-    linux(14, 2, kept, 0, 8, 0, 0)
+    change_blocked(EXACTLY, before)
     if child < 0 { return child }
     let error = launch.peek().error
     if error == 0 { return child }
@@ -2716,7 +3202,6 @@ fn spawn_first(plan: Launch, doing: usize, how: usize) -> isize {
 }
 
 fn launch_on_screen_of_macos(launch: ptr<Launch>) -> isize {
-    const TAKE_SCREEN: usize = 0x2000_7461
     const EVERY_SIGNAL: usize = 1
     const EXACTLY: usize = 3
     var ends = [0i32; 2]
@@ -2767,7 +3252,7 @@ pub struct NewScreen {
 pub fn resize_screen(fd: usize, rows: usize, columns: usize) -> isize {
     let size = [(min(rows, 65535) | min(columns, 65535) << 16) as u64]
     let from = slice_ptr(size).address()
-    if on_macos() {
+    if on_bsd() {
         short(c_call("ioctl", fd, 0x8008_7467, from, 0, 0, 0))
     } else {
         linux(16, fd, 0x5414, from, 0, 0, 0)
@@ -2780,9 +3265,10 @@ pub fn leave_screen(screen: usize, child: usize) {
 }
 
 pub fn open_screen(into: ptr<NewScreen>) -> isize {
+    if on_wasm() { return wasm.lacks_call() }
     let name = addr_of_mut(mut into.place().name).address()
-    let ours = if on_macos() {
-        short(c_call("posix_openpt", 0x2_0002, 0, 0, 0, 0, 0))
+    let ours = if on_bsd() {
+        short(c_call("posix_openpt", flags_on_bsd(0x102_0002), 0, 0, 0, 0, 0))
     } else {
         linux(257, HERE, slice_ptr(b"/dev/ptmx\0").address(), 0o2000402, 0, 0, 0)
     }
@@ -2797,7 +3283,32 @@ pub fn open_screen(into: ptr<NewScreen>) -> isize {
     0
 }
 
+fn name_with_number(start: [u8], number: u32) -> [u8; 32] {
+    var name = [0u8; 32]
+    for i in 0..start.len { name[i] = start[i] }
+    var (rest, digits) = (number, 1usize)
+    while rest >= 10 {
+        rest /= 10
+        digits += 1
+    }
+    rest = number
+    for i in 0..digits {
+        name[start.len + digits - 1 - i] = b'0' + (rest % 10) as u8
+        rest /= 10
+    }
+    name
+}
+
 fn open_other_side(ours: usize, name: usize) -> isize {
+    if on_freebsd() {
+        const NUMBER_OF_SCREEN: usize = 0x4004_740f
+        var number = [0u32; 2]
+        let into = addr_of_mut(mut number).address()
+        let done = c_call("ioctl", ours, NUMBER_OF_SCREEN, into, 0, 0, 0)
+        if done < 0 { return done }
+        let name = name_with_number(b"/dev/pts/", number[0])
+        return c_call("openat", HERE, slice_ptr(name).address(), flags_on_bsd(0x102_0002), 0, 0, 0)
+    }
     if !on_macos() {
         let unlocked = [0u64]
         let done = linux(16, ours, 0x4004_5431, slice_ptr(unlocked).address(), 0, 0, 0)
@@ -2819,12 +3330,12 @@ fn open_other_side(ours: usize, name: usize) -> isize {
 
 pub fn watch_child(child: usize) -> isize {
     if on_windows() { return windows.watch_child(child) }
-    if !on_macos() { return linux(434, child, 0, 0, 0, 0, 0) }
+    if !on_bsd() { return linux(434, child, 0, 0, 0, 0, 0) }
     const ENDS: usize = 0x8000_0000
     const ADDED_ONCE: usize = 0x11
     let queue = create_events()
     if queue < 0 { return -1 }
-    let change = [child, 0xfffb | ADDED_ONCE << 16 | ENDS << 32, 0, 0]
+    let change = [child, 0xfffb | ADDED_ONCE << 16 | ENDS << 32, 0, 0, 0, 0, 0, 0]
     let added = short(c_call("kevent", queue as usize, slice_ptr(change).address(), 1, 0, 0, 0))
     if added >= 0 { return queue }
     close(queue as usize)
@@ -2872,7 +3383,7 @@ pub fn let_go(child: usize) { if on_windows() { windows.let_go(child) } }
 
 pub fn launch(plan: ptr<Launch>) -> isize {
     if on_windows() { return launch_on_windows(plan) }
-    if !on_macos() { return launch_on_linux(plan) }
+    if !on_macos() { return launch_beside(plan) }
     if plan.peek().screen != 0 {
         launch_on_screen_of_macos(plan)
     } else {
@@ -2885,28 +3396,32 @@ pub fn replace_process(plan: ptr<Launch>) -> isize {
     if on_macos() { return launch_on_macos(plan, true) }
     if plan.peek().folder != 0 {
         addr_of_mut(mut plan.place().step).store(Entering)
-        let entered = linux(80, plan.peek().folder, 0, 0, 0, 0, 0)
+        let entered = enter_folder(plan.peek().folder)
         if entered < 0 { return entered }
         addr_of_mut(mut plan.place().step).store(Running)
     }
-    linux(436, 3, 0xffff_ffff, NO_CLOSING, 0, 0, 0)
-    let nothing = [0u64]
-    var before = [0u64]
-    let kept = addr_of_mut(mut before).address()
+    let given = plan.peek()
+    close_in_program_from(3)
     var answer = [0usize; 4]
     let answered = addr_of_mut(mut answer).address()
     answer_broken_pipes(AS_USUAL, answered)
-    linux(14, 2, slice_ptr(nothing).address(), kept, 8, 0, 0)
-    let error = run_first(plan.peek().programs, plan.peek().words, plan.peek().environment)
-    linux(14, 2, kept, 0, 8, 0, 0)
-    linux(13, 13, answered, 0, 8, 0, 0)
+    if on_freebsd() { answer_signals(watched_signals(), 0) }
+    let before = change_blocked(EXACTLY, 0)
+    let error = run_first(given.programs, given.words, given.environment)
+    change_blocked(EXACTLY, before)
+    if on_freebsd() {
+        c_call("sigaction", 13, answered, 0, 0, 0, 0)
+        answer_signals(watched_signals(), 1)
+    } else {
+        linux(13, 13, answered, 0, 8, 0, 0)
+    }
     error
 }
 
 pub fn tell_process(child: usize, whole_group: bool, signal: usize) -> isize {
     if on_windows() { return windows.tell_process(child, whole_group, signal) }
     let target = if whole_group { 0usize -% child } else { child }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("kill", target, signal, 0, 0, 0, 0))
     } else {
         linux(62, target, signal, 0, 0, 0, 0)
@@ -2916,7 +3431,7 @@ pub fn tell_process(child: usize, whole_group: bool, signal: usize) -> isize {
 pub fn has_ended(child: usize, status: usize, usage: usize, waits: bool) -> isize {
     if on_windows() { return windows.has_ended(child, status, usage, waits) }
     let at_once = if waits { 0usize } else { 1 }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("wait4", child, status, at_once, usage, 0, 0))
     } else {
         linux(61, child, status, at_once, usage, 0, 0)
@@ -2928,7 +3443,7 @@ pub fn memory_in_usage(usage: [u64; 18]) -> u64 {
 }
 
 pub fn number_of_signal(like_linux: usize) -> usize {
-    if !on_macos() { return like_linux }
+    if !on_bsd() { return like_linux }
     match like_linux {
         7 => 10
         10 => 30
@@ -2945,7 +3460,7 @@ pub fn number_of_signal(like_linux: usize) -> usize {
 }
 
 pub fn signal_as_on_linux(number: usize) -> usize {
-    if !on_macos() { return number }
+    if !on_bsd() { return number }
     for n in 1..32usize { if number_of_signal(n) == number { return n } }
     number
 }
@@ -2953,7 +3468,9 @@ pub fn signal_as_on_linux(number: usize) -> usize {
 @inline
 pub fn create_events() -> isize {
     if on_windows() { return NOT_SUPPORTED }
-    if on_macos() {
+    if on_freebsd() {
+        c_call("kqueuex", 1, 0, 0, 0, 0, 0)
+    } else if on_macos() {
         let fd = short(c_call("kqueue", 0, 0, 0, 0, 0, 0))
         if fd >= 0 { close_on_exec(fd as usize) }
         fd
@@ -2965,68 +3482,68 @@ pub fn create_events() -> isize {
 @inline
 pub fn watch_file(events: usize, fd: usize) -> isize {
     if on_wasm() { return wasm.lacks_call() }
-    if on_macos() {
+    if on_bsd() {
         const ADDED_ONCE_PER_CHANGE_WITH_ANSWER: usize = 0x61
         const HAS_NO_SUCH_SIDE: usize = 22
-        var changes = [
-            fd,
-            0xffff | ADDED_ONCE_PER_CHANGE_WITH_ANSWER << 16,
-            0,
-            0,
-            fd,
-            0xfffe | ADDED_ONCE_PER_CHANGE_WITH_ANSWER << 16,
-            0,
-            0
-        ]
+        var changes = [0usize; 16]
+        let second = bytes_of_event() / 8
+        changes[0] = fd
+        changes[1] = 0xffff | ADDED_ONCE_PER_CHANGE_WITH_ANSWER << 16
+        changes[second] = fd
+        changes[second + 1] = 0xfffe | ADDED_ONCE_PER_CHANGE_WITH_ANSWER << 16
         let at = addr_of_mut(mut changes).address()
         let answers = short(c_call("kevent", events, at, 2, at, 2, 0))
         if answers < 0 { return answers }
-        let (to_read, to_write) = (changes[2], changes[6])
+        let (to_read, to_write) = (changes[2], changes[second + 2])
         if to_read != 0 { return -(to_read as isize) }
         if to_write == HAS_NO_SUCH_SIDE { return 0 }
         -(to_write as isize)
-    } else if on_arm() {
-        let event = [0x8000_2005u64, fd as u32 as u64]
-        syscall(21, events, 1, fd, slice_ptr(event).address(), 0, 0)
-    } else {
+    } else if on_x64() {
         let event = [(fd as u32 as u64) << 32 | 0x8000_2005, 0]
         syscall(233, events, 1, fd, slice_ptr(event).address(), 0, 0)
+    } else {
+        let event = [0x8000_2005u64, fd as u32 as u64]
+        syscall(21, events, 1, fd, slice_ptr(event).address(), 0, 0)
     }
 }
 
 pub fn watch_sides(events: usize, fd: usize, sides: u32) -> isize {
     if on_wasm() { return wasm.lacks_call() }
-    if on_macos() {
+    if on_bsd() {
         const ADDED_WITH_ANSWER: u32 = 0x41
         for (side, filter) in [(1u32, 0xffffu32), (4, 0xfffe)] {
             if sides & side == 0 { continue }
-            var change = [fd, (filter | ADDED_WITH_ANSWER << 16) as usize, 0, 0]
+            var change = [fd, (filter | ADDED_WITH_ANSWER << 16) as usize, 0, 0, 0, 0, 0, 0]
             let at = addr_of_mut(mut change).address()
             let answers = short(c_call("kevent", events, at, 1, at, 1, 0))
             if answers < 0 { return answers }
             if change[2] != 0 { return -(change[2] as isize) }
         }
         0
-    } else if on_arm() {
-        let event = [sides as u64, fd as u32 as u64]
-        syscall(21, events, 1, fd, slice_ptr(event).address(), 0, 0)
-    } else {
+    } else if on_x64() {
         let event = [(fd as u32 as u64) << 32 | sides as u64, 0]
         syscall(233, events, 1, fd, slice_ptr(event).address(), 0, 0)
+    } else {
+        let event = [sides as u64, fd as u32 as u64]
+        syscall(21, events, 1, fd, slice_ptr(event).address(), 0, 0)
     }
 }
 
 @inline
 pub fn wait_for_events(events: usize, into: usize, limit: u64) -> isize {
     if on_wasm() { return wasm.lacks_call() }
-    let longest = if on_macos() { 86400u64 } else { FOREVER }
+    let longest = if on_bsd() { 86400u64 } else { FOREVER }
     let timeout = [min(limit / 1_000_000_000, longest), limit % 1_000_000_000]
     let bound = if limit == FOREVER { 0 } else { slice_ptr(timeout).address() }
-    if on_macos() {
-        short(c_call("kevent", events, 0, 0, into, EVENTS_BYTES / 32, bound))
+    if on_bsd() {
+        short(c_call("kevent", events, 0, 0, into, EVENTS_BYTES / bytes_of_event(), bound))
     } else {
-        let room = if on_arm() { EVENTS_BYTES / 16 } else { EVENTS_BYTES / 12 }
-        let answers = syscall(441, events, into, room, bound, 0, 0)
+        let room = if on_x64() { EVENTS_BYTES / 12 } else { EVENTS_BYTES / 16 }
+        let answers = if on_android() {
+            UNKNOWN_CALL
+        } else {
+            syscall(441, events, into, room, bound, 0, 0)
+        }
         if answers != UNKNOWN_CALL { return answers }
         linux(281, events, into, room, in_whole_millis(limit), 0, 0)
     }
@@ -3041,13 +3558,13 @@ fn in_whole_millis(limit: u64) -> usize {
 
 @inline
 pub fn event_at(base: usize, i: usize) -> (usize, u32) {
-    if on_macos() {
-        let at = base + i * 32
+    if on_bsd() {
+        let at = base + i * bytes_of_event()
         let filter = int_to_ptr<u32>(at + 8).load()
         let ended = if filter >> 31 != 0 { FINISHED } else { 0 }
         (int_to_ptr<usize>(at).load(), if filter & 1 != 0 { READABLE | ended } else { WRITABLE })
     } else {
-        let (stride, number) = if on_arm() { (16usize, 8usize) } else { (12, 4) }
+        let (stride, number) = if on_x64() || on_wasm() { (12usize, 4usize) } else { (16, 8) }
         let kinds = int_to_ptr<u32>(base + i * stride).load()
         let ended = if kinds & 0x2018 != 0 { FINISHED } else { 0 }
         let reads = if kinds & 0x2019 != 0 { READABLE | ended } else { 0 }
@@ -3058,23 +3575,27 @@ pub fn event_at(base: usize, i: usize) -> (usize, u32) {
 
 @inline
 pub fn is_ipv4(first: u64) -> bool {
-    if on_macos() { (first >> 8) as u8 == 2 } else { first as u16 == 2 }
+    if on_bsd() { (first >> 8) as u8 == 2 } else { first as u16 == 2 }
 }
 
 @inline
 pub fn name_start(v4: bool) -> u64 {
     if on_windows() { return if v4 { 2 } else { 23 } }
-    if on_macos() {
-        if v4 { 0x0210 } else { 0x1e1c }
+    if on_bsd() {
+        if v4 { 0x0210 } else if on_freebsd() { 0x1c1c } else { 0x1e1c }
     } else {
         if v4 { 2 } else { 10 }
     }
 }
 
+const CLOSED_ON_EXEC: usize = 0x1000_0000
+
 @inline
 pub fn create_socket(v4: bool, kind: usize) -> isize {
     if on_windows() { return windows.create_socket(v4, kind) }
-    if on_macos() {
+    if on_freebsd() {
+        c_call("socket", if v4 { 2 } else { 28 }, CLOSED_ON_EXEC | kind, 0, 0, 0, 0)
+    } else if on_macos() {
         let fd = short(c_call("socket", if v4 { 2 } else { 30 }, kind, 0, 0, 0, 0))
         if fd >= 0 { prepare_socket(fd as usize) }
         fd
@@ -3091,11 +3612,11 @@ fn prepare_socket(fd: usize) {
 
 pub fn connect_within(fd: usize, name: usize, len: usize, nanos: u64) -> isize {
     let limit = [nanos / 1_000_000_000, (nanos % 1_000_000_000 + 999) / 1000]
-    linux(54, fd, 1, 21, slice_ptr(limit).address(), 16, 0)
+    if !on_bsd() { linux(54, fd, 1, 21, slice_ptr(limit).address(), 16, 0) }
     var result = INTERRUPTED
     while result == INTERRUPTED { result = connect_at_once(fd, name, len) }
     let none = [0u64; 2]
-    linux(54, fd, 1, 21, slice_ptr(none).address(), 16, 0)
+    if !on_bsd() { linux(54, fd, 1, 21, slice_ptr(none).address(), 16, 0) }
     if result == in_progress() { timed_out() } else { result }
 }
 
@@ -3120,7 +3641,7 @@ pub fn choose(fd: usize, choice: Choice) {
     }
     let on = [1u32]
     let at = slice_ptr(on).address()
-    if on_macos() {
+    if on_bsd() {
         let (level, option) = match choice {
             ReuseAddress => (0xffffusize, 4usize)
             ReusePort => (0xffff, 0x200)
@@ -3139,7 +3660,7 @@ pub fn choose(fd: usize, choice: Choice) {
 
 @inline
 pub fn problem_of_socket(fd: usize, at: usize) -> isize {
-    if on_macos() {
+    if on_bsd() {
         short(c_call("getsockopt", fd, 0xffff, 0x1007, at, at + 4, 0))
     } else {
         linux(55, fd, 1, 4, at, at + 4, 0)
@@ -3149,7 +3670,7 @@ pub fn problem_of_socket(fd: usize, at: usize) -> isize {
 @inline
 pub fn bind(fd: usize, name: usize, len: usize) -> isize {
     if on_windows() { return windows.bind(fd, name, len) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("bind", fd, name, len, 0, 0, 0))
     } else {
         linux(49, fd, name, len, 0, 0, 0)
@@ -3159,7 +3680,7 @@ pub fn bind(fd: usize, name: usize, len: usize) -> isize {
 @inline
 pub fn listen(fd: usize) -> isize {
     if on_windows() { return windows.listen(fd) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("listen", fd, 4096, 0, 0, 0, 0))
     } else {
         linux(50, fd, 4096, 0, 0, 0, 0)
@@ -3169,9 +3690,9 @@ pub fn listen(fd: usize) -> isize {
 @inline
 pub fn finish_sending(fd: usize) -> isize {
     if on_windows() { return windows.finish_sending(fd) }
-    if on_macos() {
+    if on_bsd() {
         let result = short(c_call("shutdown", fd, 1, 0, 0, 0, 0))
-        if result == NOT_CONNECTED_ON_MACOS { 0 } else { result }
+        if result == NOT_CONNECTED_ON_BSD { 0 } else { result }
     } else {
         linux(48, fd, 1, 0, 0, 0, 0)
     }
@@ -3180,7 +3701,7 @@ pub fn finish_sending(fd: usize) -> isize {
 @inline
 pub fn name_of_socket(fd: usize, far: bool, into: usize, len: usize) -> isize {
     if on_windows() { return windows.name_of_socket(fd, far, into, len) }
-    if on_macos() {
+    if on_bsd() {
         if far {
             short(c_call("getpeername", fd, into, len, 0, 0, 0))
         } else {
@@ -3194,16 +3715,22 @@ pub fn name_of_socket(fd: usize, far: bool, into: usize, len: usize) -> isize {
 @inline
 pub fn socket_pair(ends: usize) -> isize {
     if on_windows() { return NOT_SUPPORTED }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("socketpair", 1, 1, 0, ends, 0, 0))
     } else {
         linux(53, 1, 1, 0, ends, 0, 0)
     }
 }
 
+const AT_ONCE_ON_FREEBSD: usize = 0x80
+const QUIETLY_ON_FREEBSD: usize = 0x2_0000
+const PASSED_FILES_CLOSED_ON_EXEC: usize = 0x4_0000
+
 @inline
 pub fn receive_at_once(fd: usize, at: usize, len: usize) -> isize {
-    if on_macos() {
+    if on_freebsd() {
+        c_call("recvfrom", fd, at, len, AT_ONCE_ON_FREEBSD, 0, 0)
+    } else if on_macos() {
         long(c_call("recv", fd, at, len, 0x80, 0, 0))
     } else {
         linux(45, fd, at, len, 0x40, 0, 0)
@@ -3212,7 +3739,9 @@ pub fn receive_at_once(fd: usize, at: usize, len: usize) -> isize {
 
 @inline
 pub fn send_at_once(fd: usize, at: usize, len: usize, flags: usize) -> isize {
-    if on_macos() {
+    if on_freebsd() {
+        c_call("sendto", fd, at, len, AT_ONCE_ON_FREEBSD | QUIETLY_ON_FREEBSD, 0, 0)
+    } else if on_macos() {
         long(c_call("send", fd, at, len, 0x80, 0, 0))
     } else {
         linux(44, fd, at, len, flags | 0x40, 0, 0)
@@ -3221,7 +3750,9 @@ pub fn send_at_once(fd: usize, at: usize, len: usize, flags: usize) -> isize {
 
 @inline
 pub fn receive(fd: usize, at: usize, len: usize) -> isize {
-    if on_macos() {
+    if on_freebsd() {
+        c_call("recvfrom", fd, at, len, 0, 0, 0)
+    } else if on_macos() {
         long(c_call("recv", fd, at, len, 0, 0, 0))
     } else {
         linux(45, fd, at, len, 0, 0, 0)
@@ -3230,7 +3761,9 @@ pub fn receive(fd: usize, at: usize, len: usize) -> isize {
 
 @inline
 pub fn send(fd: usize, at: usize, len: usize, flags: usize) -> isize {
-    if on_macos() {
+    if on_freebsd() {
+        c_call("sendto", fd, at, len, QUIETLY_ON_FREEBSD, 0, 0)
+    } else if on_macos() {
         long(c_call("send", fd, at, len, 0, 0, 0))
     } else {
         linux(44, fd, at, len, flags, 0, 0)
@@ -3238,7 +3771,10 @@ pub fn send(fd: usize, at: usize, len: usize, flags: usize) -> isize {
 }
 
 pub fn receive_message(fd: usize, message: usize, flags: usize) -> isize {
-    if on_macos() { return long(c_call("recvmsg", fd, message, 0, 0, 0, 0)) }
+    if on_bsd() {
+        let how = if on_freebsd() { PASSED_FILES_CLOSED_ON_EXEC } else { 0 }
+        return long(c_call("recvmsg", fd, message, how, 0, 0, 0))
+    }
     let words = int_to_ptr<usize>(message)
     if words.add(4).load() != 0 { return linux(47, fd, message, flags, 0, 0, 0) }
     let part = int_to_ptr<usize>(words.add(2).load())
@@ -3250,7 +3786,10 @@ pub fn receive_message(fd: usize, message: usize, flags: usize) -> isize {
 }
 
 pub fn send_message(fd: usize, message: usize, flags: usize) -> isize {
-    if on_macos() { return long(c_call("sendmsg", fd, message, 0, 0, 0, 0)) }
+    if on_bsd() {
+        let how = if on_freebsd() { QUIETLY_ON_FREEBSD } else { 0 }
+        return long(c_call("sendmsg", fd, message, how, 0, 0, 0))
+    }
     let words = int_to_ptr<usize>(message)
     if words.add(4).load() != 0 { return linux(46, fd, message, flags, 0, 0, 0) }
     let part = int_to_ptr<usize>(words.add(2).load())
@@ -3262,8 +3801,9 @@ const WHOLE_LENGTH: usize = 0x20
 
 @inline
 pub fn receive_message_at_once(fd: usize, message: usize, flags: usize) -> isize {
-    if on_macos() {
-        long(c_call("recvmsg", fd, message, 0x80, 0, 0, 0))
+    if on_bsd() {
+        let how = 0x80 | if on_freebsd() { PASSED_FILES_CLOSED_ON_EXEC } else { 0 }
+        long(c_call("recvmsg", fd, message, how, 0, 0, 0))
     } else {
         linux(47, fd, message, flags | 0x40, 0, 0, 0)
     }
@@ -3271,8 +3811,9 @@ pub fn receive_message_at_once(fd: usize, message: usize, flags: usize) -> isize
 
 @inline
 pub fn send_message_at_once(fd: usize, message: usize, flags: usize) -> isize {
-    if on_macos() {
-        long(c_call("sendmsg", fd, message, 0x80, 0, 0, 0))
+    if on_bsd() {
+        let how = 0x80 | if on_freebsd() { QUIETLY_ON_FREEBSD } else { 0 }
+        long(c_call("sendmsg", fd, message, how, 0, 0, 0))
     } else {
         linux(46, fd, message, flags | 0x40, 0, 0, 0)
     }
@@ -3280,7 +3821,9 @@ pub fn send_message_at_once(fd: usize, message: usize, flags: usize) -> isize {
 
 pub fn create_local_socket(kind: usize) -> isize {
     if on_windows() { return windows.create_local_socket(kind) }
-    if on_macos() {
+    if on_freebsd() {
+        c_call("socket", 1, CLOSED_ON_EXEC | kind, 0, 0, 0, 0)
+    } else if on_macos() {
         let fd = short(c_call("socket", 1, kind, 0, 0, 0, 0))
         if fd >= 0 { prepare_socket(fd as usize) }
         fd
@@ -3290,18 +3833,20 @@ pub fn create_local_socket(kind: usize) -> isize {
 }
 
 pub fn start_of_local_name(len: usize) -> [u8; 2] {
-    if on_macos() { [len as u8, 1] } else { [1, 0] }
+    if on_bsd() { [len as u8, 1] } else { [1, 0] }
 }
 
-pub fn longest_local_name() -> usize { if on_macos() { 103 } else { 107 } }
+pub fn longest_local_name() -> usize { if on_bsd() { 103 } else { 107 } }
 
 pub fn is_local_name(word: u64) -> bool {
-    if on_macos() { word >> 8 & 0xff == 1 } else { word & 0xffff == 1 }
+    if on_bsd() { word >> 8 & 0xff == 1 } else { word & 0xffff == 1 }
 }
 
 pub fn is_inet_name(word: u64) -> bool {
-    let family = if on_macos() { word >> 8 & 0xff } else { word & 0xffff }
-    family == 2 || family == if on_macos() { 30 } else if on_windows() { 23 } else { 10 }
+    let family = if on_bsd() { word >> 8 & 0xff } else { word & 0xffff }
+    family == 2 ||
+        family ==
+            if on_freebsd() { 28 } else if on_macos() { 30 } else if on_windows() { 23 } else { 10 }
 }
 
 pub const PASSES_CLOSED_ON_EXEC: u32 = 0x4000_0000
@@ -3311,29 +3856,37 @@ pub fn write_passed_file(control: usize, fd: usize) -> usize {
         int_to_ptr<[u32; 4]>(control).store([16, 0xffff, 1, fd as u32])
         16
     } else {
-        int_to_ptr<[u64; 3]>(control).store([20, 1 | 1 << 32, fd as u64])
+        let kind: [u64; 2] = if on_freebsd() { [0xffff, 1] } else { [0, 1 | 1 << 32] }
+        int_to_ptr<[u64; 3]>(control).store([20 | kind[0] << 32, kind[1], fd as u64])
         24
     }
 }
 
-pub fn room_for_passed_file() -> usize { if on_macos() { 16 } else { 20 } }
+pub fn room_for_passed_file() -> usize {
+    if on_macos() { 16 } else if on_freebsd() { 24 } else { 20 }
+}
 
 pub fn read_passed_file(message: ptr<u64>, control: usize) -> isize {
     let head = int_to_ptr<[u32; 5]>(control).load()
+    let bytes = message.add(5).load() as u32
     if on_macos() {
-        if message.add(5).load() as u32 < 16 || head[1] != 0xffff || head[2] != 1 { return -1 }
+        if bytes < 16 || head[1] != 0xffff || head[2] != 1 { return -1 }
         close_on_exec(head[3] as usize)
         return head[3] as isize
     }
-    if message.add(5).load() < 20 || head[2] != 1 || head[3] != 1 { return -1 }
-    head[4] as isize
+    let is_file = if on_freebsd() {
+        head[1] == 0xffff && head[2] == 1
+    } else {
+        head[2] == 1 && head[3] == 1
+    }
+    if bytes >= 20 && is_file { head[4] as isize } else { -1 }
 }
 
 pub fn words_before_passed_files() -> usize { if on_macos() { 3 } else { 4 } }
 
 pub fn start_of_passed_files(count: usize) -> [u32; 4] {
     let size = ((words_before_passed_files() + count) * 4) as u32
-    if on_macos() { [size, 0xffff, 1, 0] } else { [size, 0, 1, 1] }
+    if on_bsd() { [size, 0xffff, 1, 0] } else { [size, 0, 1, 1] }
 }
 
 pub fn keep_passed_file(fd: usize) { if on_macos() { close_on_exec(fd) } }
@@ -3341,6 +3894,16 @@ pub fn keep_passed_file(fd: usize) { if on_macos() { close_on_exec(fd) } }
 pub fn peer_of(fd: usize) -> Option<[u32; 3]> {
     var about = [0xffff_ffffu32; 3]
     let at = addr_of_mut(mut about).address()
+    if on_freebsd() {
+        const WHO_IS_THERE: usize = 1
+        var who = [0u32; 22]
+        let size = [88u32]
+        let into = addr_of_mut(mut who).address()
+        if c_call("getsockopt", fd, 0, WHO_IS_THERE, into, slice_ptr(size).address(), 0) != 0 {
+            return None
+        }
+        return Some([who[20], who[1], who[3]])
+    }
     if on_macos() {
         if c_call("getpeereid", fd, at + 4, at + 8, 0, 0, 0) as i32 != 0 { return None }
         let size = [4u32]
@@ -3377,26 +3940,27 @@ pub enum Tuning {
 fn place_of_tuning(which: Tuning, v6: bool) -> (usize, usize) {
     const TCP: usize = 6
     const V6: usize = 41
-    if on_macos() {
+    if on_bsd() {
         const ANY: usize = 0xffff
+        let level = if v6 { V6 } else { 0 }
         return match which {
             SendsAtOnce => (TCP, 1)
             KeepsAlive => (ANY, 8)
-            AliveAfter => (TCP, 0x10)
-            AliveEvery => (TCP, 0x101)
-            AliveCount => (TCP, 0x102)
+            AliveAfter => (TCP, if on_freebsd() { 0x100 } else { 0x10 })
+            AliveEvery => (TCP, if on_freebsd() { 0x200 } else { 0x101 })
+            AliveCount => (TCP, if on_freebsd() { 0x400 } else { 0x102 })
             SendRoom => (ANY, 0x1001)
             ReceiveRoom => (ANY, 0x1002)
-            Lingers => (ANY, 0x1080)
+            Lingers => (ANY, if on_freebsd() { 0x80 } else { 0x1080 })
             Broadcasts => (ANY, 0x20)
-            AnswerLimit => (TCP, 0x80)
+            AnswerLimit => (TCP, if on_freebsd() { 68 } else { 0x80 })
             Hops => if v6 { (V6, 4) } else { (0, 4) }
-            Class => if v6 { (V6, 36) } else { (0, 3) }
+            Class => if v6 { (V6, if on_freebsd() { 61 } else { 36 }) } else { (0, 3) }
             MulticastEcho => if v6 { (V6, 11) } else { (0, 11) }
             MulticastHops => if v6 { (V6, 10) } else { (0, 10) }
             MulticastFrom => if v6 { (V6, 9) } else { (0, 9) }
-            JoinsGroup => if v6 { (V6, 12) } else { (0, 80) }
-            LeavesGroup => if v6 { (V6, 13) } else { (0, 81) }
+            JoinsGroup => if v6 || on_freebsd() { (level, 12) } else { (0, 80) }
+            LeavesGroup => if v6 || on_freebsd() { (level, 13) } else { (0, 81) }
         }
     }
     match which {
@@ -3472,8 +4036,8 @@ fn tune_on_windows(fd: usize, which: Tuning, v6: bool, at: usize) -> isize {
 pub fn tune(fd: usize, which: Tuning, v6: bool, at: usize, len: usize) -> isize {
     if on_windows() { return tune_on_windows(fd, which, v6, at) }
     let (level, option) = place_of_tuning(which, v6)
-    if on_macos() {
-        if !v6 && (which is JoinsGroup || which is LeavesGroup) {
+    if on_bsd() {
+        if on_macos() && !v6 && (which is JoinsGroup || which is LeavesGroup) {
             const ADDRESS_OF_16_BYTES: u32 = 0x210
             let [group, _, interface] = int_to_ptr<[u32; 3]>(at).load()
             var asked = [0u32; 33]
@@ -3491,7 +4055,7 @@ pub fn tune(fd: usize, which: Tuning, v6: bool, at: usize, len: usize) -> isize 
 }
 
 pub fn unit_of_answer_limit() -> i64 {
-    if on_macos() || on_windows() { 1_000_000_000 } else { 1_000_000 }
+    if on_bsd() || on_windows() { 1_000_000_000 } else { 1_000_000 }
 }
 
 pub struct InterfaceFacts {
@@ -3512,7 +4076,19 @@ fn bytes_from<const N: usize>(at: usize, len: usize) -> [u8; N] {
     found
 }
 
-fn interfaces_on_macos(visit: fn(InterfaceFacts)) -> isize {
+fn mtu_of(name: usize, length: usize) -> u32 {
+    const ASKS_FOR_MTU: usize = 0x8921
+    let fd = create_socket(true, 2)
+    if fd < 0 { return 0 }
+    var asked = [0u8; 40]
+    asked[..length].copy_from(bytes_from<16>(name, length)[..length])
+    let result = linux(16, fd as usize, ASKS_FOR_MTU, addr_of_mut(mut asked).address(), 0, 0, 0)
+    close(fd as usize)
+    if result < 0 { return 0 }
+    (0..4u32).fold(0u32, |all, i| all | (asked[16 + i as usize] as u32) << i * 8)
+}
+
+fn interfaces_of_libc(visit: fn(InterfaceFacts)) -> isize {
     var list = [0usize]
     let result = short(c_call("getifaddrs", addr_of_mut(mut list).address(), 0, 0, 0, 0, 0))
     if result < 0 { return result }
@@ -3526,17 +4102,18 @@ fn interfaces_on_macos(visit: fn(InterfaceFacts)) -> isize {
         var facts = InterfaceFacts {
             name: bytes_from<64>(entry[1], length),
             number,
-            flags: entry[2] as u32
+            flags: entry[2] as u32,
+            mtu: if on_android() { mtu_of(entry[1], length) } else { 0 }
         }
         if entry[3] != 0 {
-            let family = int_to_ptr<u8>(entry[3] + 1).load()
-            if family == 18 {
+            let family = int_to_ptr<u8>(entry[3] + on_macos() as usize).load()
+            if family == 18 && on_macos() {
                 let head = bytes_from<8>(entry[3], 8)
                 if head[6] == 6 {
                     facts.hardware = Some(bytes_from<6>(entry[3] + 8 + head[5] as usize, 6))
                 }
                 if entry[6] != 0 { facts.mtu = int_to_ptr<u32>(entry[6] + 8).load() }
-            } else if family == 2 || family == 30 {
+            } else if family == 2 || family == if on_android() { 10 } else { 30 } {
                 let v4 = family == 2
                 let (start, size) = if v4 { (4usize, 4usize) } else { (8, 16) }
                 var prefix = 0u8
@@ -3559,12 +4136,12 @@ fn hear_of_interfaces(fd: usize, question: u32, visit: fn(InterfaceFacts)) -> is
     const PROBLEM: u32 = 2
     const NEW_LINK: u32 = 16
     let message = [20u32, question | ALL, 1, 0, 0]
-    let sent = linux(44, fd, slice_ptr(message).address(), 20, 0, 0, 0)
+    let sent = send(fd, slice_ptr(message).address(), 20, 0)
     if sent < 0 { return sent }
     loop {
         var block: Space<u64, 4096> = Space.new()
         let start = block.start().address()
-        let n = linux(45, fd, start, 32768, 0, 0, 0)
+        let n = receive(fd, start, 32768)
         if n == INTERRUPTED { continue }
         if n <= 0 { return n }
         var at = start
@@ -3634,24 +4211,31 @@ pub fn each_interface(visit: fn(InterfaceFacts)) -> isize {
     if on_windows() { return interfaces_on_windows(visit) }
     const LINKS: u32 = 18
     const ADDRESSES: u32 = 22
-    if on_macos() { return interfaces_on_macos(visit) }
-    let fd = linux(41, 16, 0o2000003, 0, 0, 0, 0)
+    const NOT_ALLOWED: isize = -13
+    if on_macos() { return interfaces_of_libc(visit) }
+    const KERNEL_ON_FREEBSD: usize = 38
+    let fd = if on_freebsd() {
+        c_call("socket", KERNEL_ON_FREEBSD, CLOSED_ON_EXEC | 3, 0, 0, 0, 0)
+    } else {
+        linux(41, 16, 0o2000003, 0, 0, 0, 0)
+    }
     if fd < 0 { return fd }
     var result = hear_of_interfaces(fd as usize, LINKS, visit)
     if result >= 0 { result = hear_of_interfaces(fd as usize, ADDRESSES, visit) }
     close(fd as usize)
+    if on_android() && result == NOT_ALLOWED { return interfaces_of_libc(visit) }
     result
 }
 
 @inline
 pub fn receive_messages(fd: usize, at: usize, count: usize) -> isize {
-    if on_macos() || on_windows() { return again() }
+    if on_bsd() || on_windows() { return again() }
     linux(299, fd, at, count, WHOLE_LENGTH | 0x40, 0, 0)
 }
 
 @inline
 pub fn send_messages(fd: usize, at: usize, count: usize) -> isize {
-    if on_macos() || on_windows() { return again() }
+    if on_bsd() || on_windows() { return again() }
     linux(307, fd, at, count, 0x4040, 0, 0)
 }
 
@@ -3661,7 +4245,7 @@ pub fn outcome_of(message: [usize; 8]) -> (usize, bool) {
 
 @inline
 pub fn was_cut_off(message: ptr<u64>) -> bool {
-    if on_macos() {
+    if on_bsd() {
         message.add(5).load() >> 32 & 0x10 != 0
     } else {
         message.add(6).load() & 0x20 != 0
@@ -3670,7 +4254,11 @@ pub fn was_cut_off(message: ptr<u64>) -> bool {
 
 @inline
 pub fn accept_at_once(fd: usize, name: usize, len: usize, flags: usize) -> isize {
-    if on_macos() {
+    if on_freebsd() {
+        const FROM_LINUX: usize = 0x80000
+        let how = if flags & FROM_LINUX != 0 { CLOSED_ON_EXEC } else { 0 }
+        c_call("accept4", fd, name, len, how | (flags & 0x800) << 18, 0, 0)
+    } else if on_macos() {
         let accepted = short(c_call("accept", fd, name, len, 0, 0, 0))
         if accepted >= 0 { prepare_socket(accepted as usize) }
         accepted
@@ -3682,7 +4270,7 @@ pub fn accept_at_once(fd: usize, name: usize, len: usize, flags: usize) -> isize
 @inline
 pub fn connect_at_once(fd: usize, name: usize, len: usize) -> isize {
     if on_windows() { return windows.connect_at_once(fd, name, len) }
-    if on_macos() {
+    if on_bsd() {
         short(c_call("connect", fd, name, len, 0, 0, 0))
     } else {
         linux(42, fd, name, len, 0, 0, 0)
@@ -3691,7 +4279,7 @@ pub fn connect_at_once(fd: usize, name: usize, len: usize) -> isize {
 
 @inline
 pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize) -> usize
-    requires aligned_to(top, 16) && inside(int_to_ptr<usize>(top - 160), 20)
+    requires aligned_to(top, 16) && inside(int_to_ptr<usize>(top - 192), 24)
 {
     if on_windows() {
         let image = int_to_ptr<usize>(top - 88)
@@ -3706,6 +4294,11 @@ pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize) -> usize
         ptr_set(image.cast<u8>(), 0, 160)
         image.add(1).store(code)
         image.address()
+    } else if on_riscv() {
+        let image = int_to_ptr<usize>(top - 192)
+        ptr_set(image.cast<u8>(), 0, 192)
+        image.add(1).store(code)
+        image.address()
     } else {
         let image = int_to_ptr<usize>(top - 64)
         for i in 0..6usize { image.add(i).store(0) }
@@ -3716,9 +4309,10 @@ pub fn prepare_stack(top: usize, start: usize, end: usize, code: usize) -> usize
 
 test "only whole pages are forgotten, what lies beside them stays" {
     const ROOM: usize = 4 * 65536
-    let at = map_private(ROOM) as usize
-    for i in 0..ROOM / 8 { int_to_ptr<usize>(at).add(i).store(i + 1) }
     let page = page_bytes()
+    let mapped = map_private(ROOM + page) as usize
+    let at = (mapped + page - 1) & ~(page - 1)
+    for i in 0..ROOM / 8 { int_to_ptr<usize>(at).add(i).store(i + 1) }
     expect page >= 4096 && 65536 % page == 0
     for (from, bytes) in [
         (4096usize, 4096usize),
@@ -3738,12 +4332,12 @@ test "only whole pages are forgotten, what lies beside them stays" {
         let found = int_to_ptr<usize>(at).add(i).load()
         expect found == i + 1 || found == 0 && is_forgotten(i)
     }
-    expect int_to_ptr<usize>(at + 2 * 65536).load() == 0 || on_macos() || on_windows()
-    expect unmap(at, ROOM) == 0
+    expect int_to_ptr<usize>(at + 2 * 65536).load() == 0 || on_bsd() || on_windows()
+    expect unmap(mapped, ROOM + page) == 0
 }
 
 test "a call that a filter of the system refuses is one the system does not have" {
-    if on_arm() && !on_macos() && !on_libc() {
+    if (on_arm() || on_riscv()) && !on_bsd() && !on_libc() {
         const NUMBER_IS_WAIT: u64 = 0x01b9_0100_0015
         let filter: [u64; 4] = [0x20, NUMBER_IS_WAIT, 0x0003_0000 << 32 | 6, 0x7fff_0000 << 32 | 6]
         let program: [usize; 2] = [4, slice_ptr(filter).address()]
@@ -3778,7 +4372,7 @@ pub fn counter() -> (isize, isize) {
         let result = open_pipe(addr_of_mut(mut ends).cast<i32>())
         (if result < 0 { result } else { ends[0] as isize }, ends[1] as isize)
     } else {
-        let one = linux(290, 0, 0x80800, 0, 0, 0, 0)
+        let one = new_count()
         (one, one)
     }
 }
@@ -3804,9 +4398,12 @@ fn end_beside_c(code: usize) -> usize {
 use std.intrinsics.fn_addr
 use std.task.{on_own_stack, stands_on_own_stack}
 
+@inline
+pub fn usual_temporary() -> str { if on_android() { "/data/local/tmp" } else { "/tmp" } }
+
 pub fn place_of_roots(turn: usize) -> Option<str> {
     if on_windows() { return None }
-    if on_macos() { return if turn == 0 { Some("/etc/ssl/cert.pem") } else { None } }
+    if on_bsd() { return if turn == 0 { Some("/etc/ssl/cert.pem") } else { None } }
     match turn {
         0 => Some("/etc/ssl/certs/ca-certificates.crt")
         1 => Some("/etc/pki/tls/certs/ca-bundle.crt")

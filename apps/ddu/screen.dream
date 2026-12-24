@@ -1,6 +1,6 @@
 use std.io.CollectOut
 use std.os.MemFs
-use std.terminal.{PretendTerminal, Room, Terminal}
+use terminal.{PretendTerminal, Room, Terminal}
 use std.time.Duration
 use ncdu.import_tree
 use scan.{Index, Known, NOWHERE, Tree, Wish, gather}

@@ -16,6 +16,13 @@ pub struct Slim {
 pub struct Product {
     pub signed: bool,
     pub summed: bool,
+    pub small: Option<Small>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Small {
+    First,
+    Second,
 }
 
 impl Plan {
@@ -112,7 +119,8 @@ pub fn find(pl: &mut Planner, p: &mut Plan) {
 
 pub fn products(pl: &mut Planner, p: &mut Plan) {
     let f = pl.function();
-    if pl.cpu.arch != dream_cpu::Arch::X64 || !p.scans.is_empty() {
+    let stores_pay = pl.cpu.arch == dream_cpu::Arch::X64;
+    if pl.cpu.arch == dream_cpu::Arch::A64 || !p.scans.is_empty() {
         return;
     }
     let mut wide: Vec<(Value, Value, Value)> = p
@@ -140,8 +148,20 @@ pub fn products(pl: &mut Planner, p: &mut Plan) {
         if trivial(a) || trivial(b) || (fixed(a) || fixed(b)) && !summed || ![a, b].iter().all(|x| fixed(*x) || only(pl, *x, own)) {
             continue;
         }
-        if !summed && (a == b || p.masks) {
+        if !summed && (a == b || p.masks || !stores_pay) {
             continue;
+        }
+        if summed && pl.cpu.features.has(dream_cpu::Feature::RelaxedSimd) && !fixed(a) && !fixed(b) {
+            let mut found = FxHashMap::default();
+            let mut of_bytes = |pl: &mut Planner, x: Value| holds(pl, x, Type::I8, true) && exact(pl, p, x, Type::I8, DEPTH, &mut found) == Some(8);
+            if of_bytes(pl, a) && of_bytes(pl, b) {
+                let small = [(b, Small::Second), (a, Small::First)].into_iter().find(|(x, _)| pl.s.range(*x, true).0 >= 0).map(|x| x.1);
+                if small.is_some() {
+                    p.slim.extend(found);
+                    p.products.insert(v, Product { signed: true, summed, small });
+                    continue;
+                }
+            }
         }
         for signed in [true, false] {
             if !signed && summed {
@@ -151,7 +171,7 @@ pub fn products(pl: &mut Planner, p: &mut Plan) {
             let mut fits = |pl: &mut Planner, x: Value| holds(pl, x, Type::I16, signed) && exact(pl, p, x, Type::I16, DEPTH, &mut found) == Some(16);
             if fits(pl, a) && fits(pl, b) {
                 p.slim.extend(found);
-                p.products.insert(v, Product { signed, summed });
+                p.products.insert(v, Product { signed, summed, small: None });
                 break;
             }
         }
@@ -159,7 +179,10 @@ pub fn products(pl: &mut Planner, p: &mut Plan) {
 }
 
 pub(super) fn product(g: &mut Gen, a: Value, b: Value, how: Product) -> Vec<Value> {
-    let (x, y) = (vector(g, a, Type::I16), vector(g, b, Type::I16));
+    let (x, y) = match how.small {
+        Some(small) => factors(g, a, b, small),
+        None => (vector(g, a, Type::I16), vector(g, b, Type::I16)),
+    };
     let (count, lanes) = g.split(4);
     let half = g.f.ty(x[0]).lanes();
     let high = if how.signed { BinOp::SMulHi } else { BinOp::UMulHi };
@@ -194,8 +217,38 @@ pub(super) fn product(g: &mut Gen, a: Value, b: Value, how: Product) -> Vec<Valu
             out.extend([pairs(g, 0, 1), pairs(g, lanes, 1)]);
         }
     }
+    if how.small.is_some() && out.len() % 4 == 0 {
+        for of_bytes in out.chunks_mut(4) {
+            let zero = of_bytes[1];
+            let [even, odd] = [vec![0, 2, 4, 6], vec![1, 3, 5, 7]].map(|lanes| g.emit(|e| e.shuffle(of_bytes[0], of_bytes[2], lanes)));
+            of_bytes[0] = g.ins(Inst::Bin(BinOp::Add, even, odd));
+            of_bytes[2] = zero;
+        }
+    }
     debug_assert_eq!(out.len(), count as usize);
     out
+}
+
+fn halves(g: &mut Gen, v: Value) -> Vec<Value> {
+    let n = g.f.ty(v).lanes() as u8;
+    if n <= 8 {
+        return vec![g.ins(Inst::Cast(CastOp::Sext, Type::I16.vec(n as u32), v))];
+    }
+    [0..n / 2, n / 2..n]
+        .map(|lanes| {
+            let half = g.emit(|e| e.shuffle(v, v, lanes.collect()));
+            g.ins(Inst::Cast(CastOp::Sext, Type::I16.vec(n as u32 / 2), half))
+        })
+        .to_vec()
+}
+
+fn factors(g: &mut Gen, a: Value, b: Value, small: Small) -> (Vec<Value>, Vec<Value>) {
+    let (large, small) = if small == Small::First { (b, a) } else { (a, b) };
+    let (x, y) = (vector(g, large, Type::I8), vector(g, small, Type::I8));
+    let most = g.splat_const(Type::I8, g.f.ty(y[0]).lanes(), 127);
+    let y: Vec<Value> = y.into_iter().map(|y| g.ins(Inst::Bin(BinOp::And, y, most))).collect();
+    let [x, y] = [x, y].map(|v| v.into_iter().flat_map(|v| halves(g, v)).collect());
+    (x, y)
 }
 
 fn holds(pl: &mut Planner, v: Value, lane: Type, signed: bool) -> bool {

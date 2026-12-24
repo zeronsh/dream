@@ -3,7 +3,7 @@ use std.fmt.{
     zero_fill
 }
 use std.intrinsics.{
-    int_to_ptr, loose_cast, mul_wide, ptr_set, simd_load, simd_shuffle_bytes, simd_store, slice_ptr
+    for_size, int_to_ptr, loose_cast, mul_wide, ptr_set, simd_load, simd_shuffle_bytes, simd_store, slice_ptr
 }
 use std.mem.Loose
 use std.option.Option
@@ -59,6 +59,50 @@ fn power_high(k: i32) -> u64 {
     slice_ptr(POWERS_OF_FIVE).add((k - LOWEST) as usize * 2 + 1).load()
 }
 
+const STEP_WORDS: usize = 6
+
+@noinline
+fn power_in_steps(k: i32) -> (u64, u64) {
+    var x = [0u32; STEP_WORDS]
+    x[STEP_WORDS - 1] = 1 << 31
+    for _ in 0..k.abs() {
+        var rest = 0u64
+        if k > 0 {
+            for i in 0..STEP_WORDS {
+                rest += x[i] as u64 * 5
+                x[i] = rest as u32
+                rest >>= 32
+            }
+            let down = 64 - rest.leading_zeros()
+            for i in (0..STEP_WORDS).rev() {
+                let here = x[i] as u64
+                x[i] = ((rest << 32 | here) >> (down & 63)) as u32
+                rest = here
+            }
+        } else {
+            for i in (0..STEP_WORDS).rev() {
+                let all = rest << 32 | x[i] as u64
+                x[i] = (all / 5) as u32
+                rest = all % 5
+            }
+            let up = x[STEP_WORDS - 1].leading_zeros()
+            var below = 0u64
+            for i in 0..STEP_WORDS {
+                let here = x[i] as u64
+                x[i] = ((here << 32 | below) >> (32 - (up & 31))) as u32
+                below = here
+            }
+        }
+    }
+    let low = x[3] as u64 << 32 | x[2] as u64
+    (low +% (k < 0) as u64, x[5] as u64 << 32 | x[4] as u64)
+}
+
+@inline
+fn power_of_ten(k: i32) -> (u64, u64) {
+    if for_size() { power_in_steps(k) } else { (power_low(k), power_high(k)) }
+}
+
 @inline
 fn round_to_odd(low: u64, high: u64, factor: u64) -> u64 {
     let (_, x1) = mul_wide(low, factor)
@@ -78,7 +122,8 @@ fn shortest(fraction: u64, exponent: i32, format: Format) -> Decimal {
     let closer = fraction == 0 && exponent > 1
     let k = q * 1262611 - (if closer { 524031 } else { 0 }) >> 22
     let h = q + (-k * 1741647 >> 19) + 1
-    let (low, high) = widen(power_low(-k), power_high(-k), -k > 55)
+    let (power_low, power_high) = power_of_ten(-k)
+    let (low, high) = widen(power_low, power_high, -k > 55)
     let below = round_to_odd(low, high, 4 *% c -% 2 +% closer as u64 << h)
     let value = round_to_odd(low, high, 4 *% c << h)
     let above = round_to_odd(low, high, 4 *% c +% 2 << h)
@@ -410,6 +455,7 @@ const MOST_DIGITS: usize = 17
 fn rounded_digits(c: u64, q: i32, count: usize) -> Option<(u64, i32)>
     requires c != 0 && count >= 1 && count <= MOST_DIGITS
 {
+    if for_size() { return None }
     let up = c.leading_zeros() as i32
     let (x, two) = (c << up as u32, q - up)
     var ten = (two + 63) * 1262611 >> 22
@@ -724,10 +770,11 @@ fn nearest(digits: u64, q: i64, format: Format) -> Binary {
     let zeros = digits.leading_zeros()
     let w = digits << zeros
     let power = q as i32
-    var (low, high) = mul_wide(w, power_high(power))
+    let (power_low, power_high) = power_of_ten(power)
+    var (low, high) = mul_wide(w, power_high)
     let mask = u64.MAX >> bits + 3
     if high & mask == mask {
-        let (_, more) = mul_wide(w, power_low(power))
+        let (_, more) = mul_wide(w, power_low)
         let (sum, carry) = low.overflowing_add(more)
         low = sum
         high = high +% carry as u64
@@ -758,6 +805,36 @@ fn nearest(digits: u64, q: i64, format: Format) -> Binary {
     if exponent >= format.infinite { return Binary { fraction: 0, exponent: format.infinite } }
     Binary { fraction: m & ~(1 << bits), exponent }
 }
+
+@internal
+@inline
+pub fn rounded_double(digits: u64, places: usize) -> Option<f64>
+    requires places < 20
+{
+    if digits == 0 { return Some(0.0) }
+    let zeros = digits.leading_zeros() as u64
+    let (low, high) = mul_wide(digits << zeros as u32, SMALL_POWERS[places])
+    if high & 0x1ff == 0x1ff || low <= 1 { return None }
+    let upper = high >> 63
+    let m = high >> upper as u32 + 9
+    let exponent = SMALL_EXPONENTS[places] +% upper -% zeros
+    Some(f64.from_bits((exponent << 52) +% (m +% (m & 1) >> 1)))
+}
+
+comptime fn small_powers() -> [u64; 20] {
+    var t = [0u64; 20]
+    for i in 0..20usize { t[i] = POWERS_OF_FIVE[(0 - LOWEST) as usize * 2 + 1 - i * 2] }
+    t
+}
+
+comptime fn small_exponents() -> [u64; 20] {
+    var t = [0u64; 20]
+    for i in 0..20usize { t[i] = 1085 - (217706 * i as u64 + 65535 >> 16) }
+    t
+}
+
+const SMALL_POWERS: [u64; 20] = comptime small_powers()
+const SMALL_EXPONENTS: [u64; 20] = comptime small_exponents()
 
 struct Number {
     digits: u64
@@ -819,8 +896,9 @@ fn leading_digits(x: u64) -> (u64, usize)
     (eight_values(digits << (64 - bits & 63)), bits as usize / 8)
 }
 
+@internal
 @inline
-fn eight_values(digits: u64) -> u64 {
+pub fn eight_values(digits: u64) -> u64 {
     let pairs = digits *% 10 +% (digits >> 8)
     let left = (pairs & 0x0000_00ff_0000_00ff) *% 0x000f_4240_0000_0064
     let right = (pairs >> 16 & 0x0000_00ff_0000_00ff) *% 0x0000_2710_0000_0001
@@ -1159,6 +1237,12 @@ test "remainders" {
     expect 1e-310 % 3e-320 == 4.125e-321 && 1.0 % 5e-324 == 0.0 && 5.5f32 % 1.25 == 0.5f32
     expect (-4.0 % 2.0).to_bits() == 1 << 63 &&
         2.5e-308 % 2.2250738585072014e-308 == 2.749261414927984e-309
+}
+
+test "powers of ten in steps are those of the table" {
+    for k in LOWEST..HIGHEST + 1 {
+        expect power_in_steps(k) == (power_low(k), power_high(k))
+    }
 }
 
 test "shortest floats" {

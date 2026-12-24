@@ -127,3 +127,39 @@ fn pieces_of_a_word_arrive_where_they_were_stored() {
     }
     assert!(joined * 2 > count, "only {joined} of {count} programs have pieces to join");
 }
+
+#[test]
+fn a_word_across_the_end_of_all_offsets_stays_behind_the_bytes_it_covers() {
+    let text = "func @f(v0: i64, v1: i32) -> i64 export {
+  slot s0 16 align 8
+b0:
+  v2 = slotaddr s0+0
+  v3 = iconst.i64 0
+  store v3, v2 + 0 align 8
+  store v3, v2 + 8 align 8
+  v4 = iconst.i64 9223372036854775800
+  v5 = add v0, v4
+  v6 = addr v2 + v5 * 1 + 0
+  v7 = iconst.i8 17
+  v8 = iconst.i8 34
+  store v7, v6 + 8 align 1
+  store v8, v6 + 9 align 1
+  store v1, v6 + 6 align 1
+  v9 = load.i64 v2 + 6 align 1
+  ret v9
+}
+";
+    let m = parse_module(text).unwrap();
+    verify::module(&m).unwrap();
+    let f = m.find("f").unwrap();
+    for pass in [JOIN_PIECES, JOIN_CONSTANTS] {
+        let mut after = m.clone();
+        optimize_with(&mut after, &Opts { verify: true, ..Opts::default() }, &[pass]);
+        for m in [&m, &after] {
+            match Machine::new(m).call(f, &[Val::i64(i64::MIN + 8), Val::i32(0x5566_7788)]) {
+                Outcome::Returned(v) => assert_eq!(v[0].w[0], 0x5566_7788, "{m}"),
+                o => panic!("{o:?}\n{m}"),
+            }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 use std.float.Decimals
 use std.json.Writer
-use std.walk.Kind
+use walk.Kind
 use options.Options
 use scan.{File, Folder, NOWHERE, Sum, Tree}
 

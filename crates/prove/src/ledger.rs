@@ -40,7 +40,7 @@ impl Ledger {
             }
         }
         if is_whole && self.sites.keys().any(|site| !found.contains_key(site)) {
-            let known: FxHashSet<String> = p.defs.iter_enumerated().map(|(d, _)| d).filter(|d| p.body(*d).is_none()).map(|d| p.path(d)).collect();
+            let known: FxHashSet<String> = p.defs.ids().filter(|d| !p.has_body(*d)).map(|d| p.path(d)).collect();
             let is_of_another_program = |site: &str| site.rmatch_indices('.').find_map(|(i, _)| was_read(&site[..i])) == Some(false);
             self.sites.retain(|site, _| found.contains_key(site) || known.contains(site) || is_of_another_program(site));
         }

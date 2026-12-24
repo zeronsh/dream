@@ -15,6 +15,7 @@ mod entry;
 mod expr;
 mod finish;
 mod forbidden;
+mod freebsd;
 mod fx;
 mod homes;
 mod intrin;
@@ -59,7 +60,8 @@ pub fn lower_with(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: O
 }
 
 pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opts: Opts) -> (Module, Option<Kept>, Vec<Diag>) {
-    let cx = Cx::new(p, bodies, sources, opts);
+    let mut cx = Cx::new(p, bodies, sources, opts);
+    (cx.omits.is_on, cx.omits.parks) = (true, true);
     let (part, def) = match p.main {
         _ if opts.tests => (Part::TestEntry, DefId::NONE),
         _ if opts.target.form == Form::Library => {
@@ -84,7 +86,7 @@ pub fn lower_and_keep(p: &Program, bodies: &dyn Bodies, sources: &SourceMap, opt
         }
         cx.exports().for_each(|(def, _)| _ = cx.inst(InstKey { def, part: Part::Called, args: &[] }));
     }
-    let bodies = run_queue(&cx);
+    let bodies = run_to_the_end(&mut cx, root);
     forbidden::check(&cx, &bodies, sources);
     check_lengths(&cx, p, sources);
     let diags = found(&cx);
@@ -133,7 +135,7 @@ fn two_of_one_name(cx: &Cx, p: &Program) -> Option<Diag> {
 }
 
 fn called_by_nobody(p: &Program) -> Option<Diag> {
-    let mut all: Vec<DefId> = p.fns.keys().copied().filter(|d| p.is_called_by_the_system(*d) && !p.is_std(*d)).collect();
+    let mut all: Vec<DefId> = p.of_c().map(|f| f.0).filter(|d| p.is_called_by_the_system(*d) && !p.is_std(*d)).collect();
     all.sort();
     let d = *all.first()?;
     Some(Diag::error("E0909", p.defs[d].span, format!("`{}` would run when a library is loaded or unloaded, and this is a program", p.defs[d].name)).note("a program begins in `main`: call it there; constants are computed while compiling"))
@@ -145,11 +147,12 @@ fn wrong_exports(cx: &Cx, p: &Program) -> Option<Diag> {
 }
 
 pub fn lower_recorded<'a>(p: &'a Program, sources: &'a SourceMap, opts: Opts) -> Option<Recorded<'a>> {
-    let cx = Cx::new(p, p, sources, Opts { record: true, ..opts });
+    let mut cx = Cx::new(p, p, sources, Opts { record: true, ..opts });
+    (cx.omits.is_on, cx.omits.parks) = (true, true);
     let part = if opts.tests { Part::TestEntry } else { Part::Entry };
     let def = if opts.tests { DefId::NONE } else { p.main? };
     let (root, _) = cx.inst(InstKey { def, part, args: &[] });
-    let mut bodies = run_queue(&cx);
+    let mut bodies = run_to_the_end(&mut cx, root);
     let mut made: FxHashMap<FuncId, Option<Box<Record>>> = bodies.iter_mut().map(|(id, c)| (*id, c.record.take())).collect();
     let Assembled { module, order, .. } = assemble(&cx, bodies, root);
     let records = order.iter().map(|f| made.remove(f).flatten().filter(|_| matches!(cx.inst_of(*f).key.part, Part::Fn | Part::Chained | Part::Closure(_) | Part::OwnedCode(_)))).collect();
@@ -169,9 +172,9 @@ pub fn check(p: &Program, sources: &SourceMap, target: Target) -> Vec<Diag> {
 
 pub fn check_and_keep(p: &Program, sources: &SourceMap, target: Target) -> (Vec<Diag>, Option<Checked>) {
     let cx = Cx::new(p, p, sources, Opts { target, ..Opts::default() });
-    check_constants(&cx, p, sources, p.defs.ids(), &[]);
+    check_constants(&cx, p, sources, p.defs.ids().skip(p.library.defs), &[]);
     check_lengths(&cx, p, sources);
-    check_instances(&cx, p, sources, p.fns.keys().copied());
+    check_instances(&cx, p, sources, p.fns.iter_from(p.library.fns).map(|f| *f.0));
     let bodies = run_queue(&cx);
     forbidden::check(&cx, &bodies, sources);
     let units = bodies.into_iter().map(|(f, c)| (f, c.reads)).collect();
@@ -188,7 +191,7 @@ pub(crate) fn check_instances(cx: &Cx, p: &Program, sources: &SourceMap, of: imp
         cx.inst(InstKey { def: main, part: Part::Entry, args: &[] });
     } else {
         let alone = |d: DefId, s: &FnSig| s.flavor == FnFlavor::Normal && s.generator.is_none() && s.intrinsic.is_none() && s.needs.is_empty() && !is_generic(p, d) && is_users(p, sources, d) && !p.services.contains_key(&p.defs[d].parent);
-        for d in of.into_iter().filter(|d| p.body(*d).is_some() && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
+        for d in of.into_iter().filter(|d| p.has_body(*d) && p.fns.get(d).is_some_and(|s| alone(*d, s))) {
             cx.inst(cx.whole(d, &[]));
         }
     }
@@ -257,6 +260,26 @@ pub(crate) fn run_queue(cx: &Cx) -> Lowered {
         }
     });
     done.into_iter().flat_map(|(out, _)| out).collect()
+}
+
+fn run_to_the_end(cx: &mut Cx, root: FuncId) -> Lowered {
+    let mut bodies = run_queue(cx);
+    while !cx.omits.parked.get_mut().unwrap().is_empty() {
+        let mut uses: Vec<&[Sym]> = vec![&[]; cx.inst_count()];
+        bodies.iter().for_each(|(f, c)| uses[f.0 as usize] = &c.uses);
+        let (order, _) = order(root, uses.len(), &cx.t.globals.lock().unwrap().list, &cx.t.stack_needs.lock().unwrap(), |f, work| work.extend_from_slice(uses[f.0 as usize]));
+        let companions = &cx.shared.companions;
+        let reached: Vec<DefId> = order.iter().map(|f| cx.inst_of(*f).key.def).filter(|d| d.is_some() && companions.contains(d.0 as usize)).collect();
+        let known = cx.omits.reached.len();
+        cx.omits.reached.extend(reached);
+        let is_last = cx.omits.reached.len() == known;
+        for f in std::mem::take(cx.omits.parked.get_mut().unwrap()) {
+            let stays = !is_last && cx.leaves_out(&cx.inst_of(f).key);
+            if stays { cx.omits.parked.get_mut().unwrap().push(f) } else { cx.queue.push(f) }
+        }
+        bodies.extend(run_queue(cx));
+    }
+    bodies
 }
 
 pub(crate) fn callees(f: &mut Function, mut each: impl FnMut(&mut Callee)) {
@@ -414,7 +437,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
         }
         d.name = match needs.function(*g) {
             Some(f) => need_name(&m.decls[func[f.0 as usize]].name),
-            None if d.name == COVER_TABLE || d.name == ORDER_TABLE || d.name.starts_with(SELECTOR_PREFIX) || [THREAD_START, THREAD_SIZES].contains(&&*d.name) || OwnPlace::read(&d.name).is_some() => d.name,
+            None if d.name == COVER_TABLE || d.name == ORDER_TABLE || d.name == dream_ir::FOR_SIZE || d.name.starts_with(SELECTOR_PREFIX) || [THREAD_START, THREAD_SIZES].contains(&&*d.name) || OwnPlace::read(&d.name).is_some() => d.name,
             None => format!("data{k}"),
         };
         m.globals.push(d);

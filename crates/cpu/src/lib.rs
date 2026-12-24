@@ -15,10 +15,14 @@ pub enum Arch {
     X64,
     A64,
     Wasm32,
+    Rv64,
 }
 impl Arch {
     pub const fn is_narrow(self) -> bool {
         matches!(self, Arch::Wasm32)
+    }
+    pub const fn has_fixed_words(self) -> bool {
+        matches!(self, Arch::A64 | Arch::Rv64)
     }
 }
 
@@ -141,7 +145,7 @@ pub struct Cpu {
     costs: Vec<[Option<Cost>; 3]>,
 }
 
-const TABLES: [(&str, &str); 18] = [
+const TABLES: [(&str, &str); 22] = [
     ("x86-64-v3", include_str!("../tables/x86-64-v3.cost")),
     (WASM, include_str!("../tables/wasm.cost")),
     ("znver3", include_str!("../tables/znver3.cost")),
@@ -158,24 +162,47 @@ const TABLES: [(&str, &str); 18] = [
     ("neoverse-n1", include_str!("../tables/neoverse-n1.cost")),
     ("neoverse-v1", include_str!("../tables/neoverse-v1.cost")),
     ("neoverse-v2", include_str!("../tables/neoverse-v2.cost")),
+    ("wasm-relaxed", include_str!("../tables/wasm-relaxed.cost")),
+    ("wasm-wide", include_str!("../tables/wasm-wide.cost")),
     (ICELAKE, include_str!("../tables/icelake.cost")),
     (APPLE_A12, include_str!("../tables/apple-a12.cost")),
+    (RV64GC, include_str!("../tables/rv64gc.cost")),
+    (RVA23, include_str!("../tables/rva23.cost")),
 ];
 const ICELAKE: &str = "icelake";
 pub const ARMV8: &str = "armv8-a";
 pub const WASM: &str = "wasm";
 pub const APPLE_A12: &str = "apple-a12";
 pub const APPLE_M1: &str = "apple-m1";
+pub const RV64GC: &str = "rv64gc";
+pub const RVA23: &str = "rva23";
 static PARSED: [OnceLock<Cpu>; TABLES.len()] = [const { OnceLock::new() }; TABLES.len()];
+
+const fn are_equal(a: &[u8], b: &[u8]) -> bool {
+    match (a, b) {
+        ([], []) => true,
+        ([x, a @ ..], [y, b @ ..]) => *x == *y && are_equal(a, b),
+        _ => false,
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CpuName(u8);
 impl CpuName {
-    pub const BASELINE: CpuName = CpuName(0);
-    pub const WASM: CpuName = CpuName(1);
-    pub const ARMV8: CpuName = CpuName(9);
-    pub const APPLE_M1: CpuName = CpuName(10);
-    pub const APPLE_A12: CpuName = CpuName(TABLES.len() as u8 - 1);
+    pub const BASELINE: CpuName = CpuName::at("x86-64-v3");
+    pub const WASM: CpuName = CpuName::at(WASM);
+    pub const ARMV8: CpuName = CpuName::at(ARMV8);
+    pub const APPLE_M1: CpuName = CpuName::at(APPLE_M1);
+    pub const APPLE_A12: CpuName = CpuName::at(APPLE_A12);
+    pub const RV64GC: CpuName = CpuName::at(RV64GC);
+    pub const RVA23: CpuName = CpuName::at(RVA23);
+    const fn at(name: &str) -> CpuName {
+        let mut i = 0;
+        while !are_equal(TABLES[i].0.as_bytes(), name.as_bytes()) {
+            i += 1;
+        }
+        CpuName(i as u8)
+    }
     pub fn of(cpu: &Cpu) -> CpuName {
         CpuName(TABLES.iter().position(|t| t.0 == cpu.name).unwrap() as u8)
     }
@@ -238,7 +265,7 @@ impl Cpu {
     }
 
     pub fn vector_bytes(&self) -> u32 {
-        self.vector
+        if self.has_vectors() { self.vector } else { 0 }
     }
     pub fn cost(&self, k: Kind, w: Width) -> Cost {
         let row = &self.costs[k as usize];
@@ -246,6 +273,9 @@ impl Cpu {
     }
     pub fn supports(&self, k: Kind, w: Width) -> bool {
         self.costs[k as usize][w as usize].is_some()
+    }
+    pub fn has_vectors(&self) -> bool {
+        self.supports(Kind::VAdd, Width::B16)
     }
     pub fn load(&self, vector: Option<Width>) -> (Cost, u32) {
         match vector {
@@ -257,7 +287,7 @@ impl Cpu {
         if self.arch == Arch::X64 { Width::B32 } else { Width::B16 }
     }
     pub fn registers_of_a_loop(&self) -> (usize, usize) {
-        if self.arch == Arch::A64 { (24, 30) } else { (13, 15) }
+        if matches!(self.arch, Arch::A64 | Arch::Rv64) { (24, 30) } else { (13, 15) }
     }
     pub fn latency(&self, k: Kind, w: Width) -> u32 {
         self.cost(k, w).latency as u32

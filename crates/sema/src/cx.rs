@@ -1,5 +1,5 @@
 use dream_base::packages::Reach;
-use dream_ast::{Ast, ExprId, ItemId, TyId};
+use dream_ast::{Ast, Sheet, ExprId, ItemId, TyId};
 pub use dream_base::similar::Closest;
 use dream_base::{Diag, FxHashMap, IndexVec, SourceMap, Span, Symbol, newtype_index, sym};
 use dream_thir::{CKind, DefId, Program, Ty};
@@ -8,8 +8,7 @@ use std::sync::Mutex;
 
 newtype_index!(pub struct ScopeId, "scope");
 
-const INSIDE_OF_STD: [&str; 2] = ["hall", "http2"];
-const MODULES_OF_SYSTEM_CALLS: [&str; 5] = ["sys", "windows", "vdso", "wasm", "wasi"];
+const MODULES_OF_SYSTEM_CALLS: [&str; 6] = ["sys", "windows", "freebsd", "vdso", "wasm", "wasi"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Names {
@@ -45,6 +44,7 @@ impl Names {
     }
 }
 
+#[derive(Clone)]
 pub struct Scope {
     pub parent: ScopeId,
     pub module: DefId,
@@ -108,7 +108,7 @@ impl Numbers {
 }
 
 pub struct Cx<'a> {
-    pub asts: &'a [Ast],
+    pub asts: &'a [Sheet],
     pub sm: &'a SourceMap,
     pub uses: Option<&'a crate::uses::Uses>,
     pub numbers: Numbers,
@@ -128,6 +128,18 @@ impl DerefMut for Cx<'_> {
     }
 }
 
+#[derive(Clone)]
+pub struct Declared {
+    pub constants: Vec<Option<Ty>>,
+    pub alias: Ty,
+}
+#[derive(Clone, Copy)]
+pub struct Literal {
+    pub is_negated: bool,
+    pub kind: dream_ast::ExprKind,
+}
+
+#[derive(Clone)]
 pub struct State {
     pub p: Program,
     pub src: IndexVec<DefId, Src>,
@@ -148,6 +160,9 @@ pub struct State {
     pub mentions: crate::mentions::Mentions,
     pub looked_into: (Vec<(u32, ItemId)>, bool),
     pub proof_scopes: FxHashMap<DefId, ScopeId>,
+    pub held: Option<FxHashMap<DefId, Vec<bool>>>,
+    pub declared: FxHashMap<DefId, Declared>,
+    pub literals: FxHashMap<DefId, Literal>,
     pub for_wasm: bool,
     pub lacks: &'static [(&'static str, &'static str)],
 }
@@ -173,6 +188,9 @@ impl Default for State {
             mentions: Default::default(),
             looked_into: Default::default(),
             proof_scopes: Default::default(),
+            held: None,
+            declared: Default::default(),
+            literals: Default::default(),
             for_wasm: false,
             lacks: &[],
         }
@@ -197,12 +215,26 @@ impl State {
     pub fn is_old(&self, d: DefId) -> bool {
         (d.0 as usize) < self.old.defs
     }
+    pub fn in_library(&self, d: DefId) -> bool {
+        (d.0 as usize) < self.p.library.defs
+    }
     pub fn new_defs(&self) -> impl Iterator<Item = DefId> + use<> {
         (self.old.defs as u32..self.p.defs.len() as u32).map(DefId)
     }
 }
 
 impl<'a> Cx<'a> {
+    pub fn literal_of(&self, thunk: DefId) -> Literal {
+        if self.in_library(thunk) {
+            return self.literals.get(&thunk).copied().unwrap_or(Literal { is_negated: false, kind: dream_ast::ExprKind::Error });
+        }
+        let src = self.src[thunk];
+        let a = &self.asts[src.ast as usize];
+        match a.exprs[src.thunk].kind {
+            dream_ast::ExprKind::Unary(dream_ast::UnOp::Neg, x) => Literal { is_negated: true, kind: a.exprs[x].kind },
+            kind => Literal { is_negated: false, kind },
+        }
+    }
     pub fn ast(&self, d: DefId) -> &'a Ast {
         &self.asts[self.src[d].ast as usize]
     }
@@ -250,7 +282,7 @@ impl<'a> Cx<'a> {
         let packages = &self.sm.packages;
         match packages.member_of(self.module_name_of(home)) {
             Some(m) if self.modules.contains_key(&first) => d.note(format!("the package `{}` sees only itself, std and the packages below `[dependencies]` in its `dream.toml`", m.name)),
-            _ if packages.official.iter().any(|o| o == first.as_str()) => d.note(format!("it is a package that comes with the compiler: `dream add {first}`")),
+            _ if packages.official.iter().any(|o| o.name == first.as_str()) => d.note(format!("it is a package that comes with the compiler: `dream add {first}`")),
             _ => d,
         }
     }
@@ -277,9 +309,21 @@ impl<'a> Cx<'a> {
     pub fn trusts(&self, d: DefId) -> bool {
         self.p.defs[self.module_of(d)].trusted
     }
+    pub fn in_package(&self, d: DefId) -> bool {
+        self.sm.packages.package_of(self.module_name_of(d)).is_some()
+    }
+    fn is_of_one_package(&self, d: DefId, from: DefId) -> bool {
+        self.package_of(d) == self.package_of(from) && self.in_package(d)
+    }
+    fn home_shown(&self, d: DefId) -> String {
+        match self.sm.packages.package_of(self.module_name_of(d)) {
+            Some(package) => format!("the package `{package}`"),
+            None => "std".into(),
+        }
+    }
     pub fn may_use(&self, inside: DefId, from: DefId) -> bool {
         let d = &self.p.defs[inside];
-        !d.internal || self.in_std(from) || d.raw && self.trusts(from)
+        !d.internal || self.in_std(from) || self.is_of_one_package(inside, from) || d.raw && self.trusts(from)
     }
     pub fn unsealed_for(&self, d: DefId, from: DefId) -> bool {
         if self.union_field(d).is_some() {
@@ -288,7 +332,7 @@ impl<'a> Cx<'a> {
         if !self.p.defs[d].sealed {
             return true;
         }
-        if self.in_std(d) { self.in_std(from) } else { self.module_of(d) == self.module_of(from) }
+        if self.in_std(d) { self.in_std(from) } else { self.module_of(d) == self.module_of(from) || self.trusts(from) && self.is_of_one_package(d, from) }
     }
     pub fn union_field(&self, d: DefId) -> Option<Symbol> {
         let a = self.p.adts.get(&d).filter(|a| a.c == Some(CKind::Union))?;
@@ -298,17 +342,16 @@ impl<'a> Cx<'a> {
         if let Some(f) = self.union_field(d) {
             return format!("only the functions of a union, such as `of_{f}`,");
         }
-        if self.in_std(d) { "only std".into() } else { format!("only the module `{}`", self.p.path(self.module_of(d))) }
+        if self.in_std(d) || self.in_package(d) { format!("only {}", self.home_shown(d)) } else { format!("only the module `{}`", self.p.path(self.module_of(d))) }
     }
-    pub fn written_in_std(name: Symbol) -> bool {
-        name.as_str().split_once('#').is_some_and(|(_, home)| home.starts_with("std."))
+    pub fn is_written_at_home(&self, name: Symbol, d: DefId) -> bool {
+        let Some((_, home)) = name.as_str().split_once('#') else { return false };
+        let packages = &self.sm.packages;
+        home.starts_with("std.") || packages.package_of(home).is_some_and(|p| packages.package_of(self.module_name_of(d)) == Some(p))
     }
     pub fn internal_name(&self, n: Names, from: DefId, name: dream_ast::Ident) -> Option<Diag> {
         let hidden = [n.ty, n.val].into_iter().find(|d| d.is_some() && !self.may_use(*d, from));
-        hidden.filter(|_| !Cx::written_in_std(name.sym)).map(|d| self.internal(d, name))
-    }
-    pub fn is_inside_of_std(&self, module: DefId) -> bool {
-        INSIDE_OF_STD.contains(&self.p.defs[module].name.as_str()) && self.in_std(module)
+        hidden.filter(|d| !self.is_written_at_home(name.sym, *d)).map(|d| self.internal(d, name))
     }
     pub fn makes_system_calls(&self, module: DefId) -> bool {
         MODULES_OF_SYSTEM_CALLS.contains(&self.p.defs[module].name.as_str()) && self.in_std(module)
@@ -318,7 +361,7 @@ impl<'a> Cx<'a> {
             let does = if self.makes_system_calls(self.module_of(d)) { "asks the system itself" } else { "works on raw memory" };
             return Diag::error("E0103", name.span, format!("`{}` {does}", name.sym)).note("only a module that begins with the line `@trusted` may use it");
         }
-        Diag::error("E0103", name.span, format!("`{}` is internal to std", name.sym))
+        Diag::error("E0103", name.span, format!("`{}` is internal to {}", name.sym, self.home_shown(d)))
     }
     pub fn lookup(&self, mut s: ScopeId, name: Symbol, ns: u8) -> Names {
         while s.is_some() {

@@ -1,5 +1,5 @@
 use dream_base::Text;
-use dream_ast::{Ast, ItemId, ItemKind, UseTree};
+use dream_ast::{Ast, Sheet, ItemId, ItemKind, UseTree};
 use crate::analysis::Texts;
 use crate::library::cache_directory;
 use crate::packages::{self, Access};
@@ -14,7 +14,7 @@ use std::sync::Arc;
 pub struct Embedded {
     name: &'static str,
     path: &'static str,
-    text: &'static str,
+    pub text: &'static str,
 }
 
 include!(concat!(env!("OUT_DIR"), "/std_modules.rs"));
@@ -54,7 +54,7 @@ pub fn proven_by(file: &Path) -> Option<PathBuf> {
 #[derive(Default)]
 pub struct Loaded {
     pub sources: SourceMap,
-    pub asts: Vec<Ast>,
+    pub asts: Vec<Sheet>,
     pub diags: Vec<Diag>,
     pub stamps: Vec<Stamp>,
 }
@@ -81,7 +81,7 @@ enum Lookup {
     Absent,
 }
 
-fn embedded(module: &str) -> Option<&'static Embedded> {
+pub fn embedded(module: &str) -> Option<&'static Embedded> {
     MODULES.binary_search_by_key(&module, |m| m.name).ok().map(|i| &MODULES[i])
 }
 
@@ -183,10 +183,10 @@ impl Loader {
         let mut proofs = vec![];
         for (module, f) in found.iter() {
             let embedded = self.std_override.is_none() && module.starts_with("std.");
-            if let Some(kept) = self.loaded.sources.packages.member_of(module).and_then(|m| m.kept()) {
-                let within = f.path.strip_prefix(kept.path("")).ok().and_then(|p| p.to_str()).and_then(|p| p.strip_suffix(".dream")).filter(|n| !n.contains(".proof"));
+            if let Some((kept, before)) = self.loaded.sources.packages.member_of(module).and_then(|m| Some((m.kept()?, m.shown("")))) {
+                let within = f.path.strip_prefix(&before).ok().and_then(|p| p.to_str()).and_then(|p| p.strip_suffix(".dream")).filter(|n| !n.contains(".proof"));
                 if let Some(proof) = within.map(|n| format!("{n}{}", dream_sema::PROOF_FILE)).filter(|p| kept.listing.0.contains_key(p)) {
-                    proofs.push((format!("{module}{}", dream_sema::PROOF), Found { path: kept.path(&proof), text: text_of(kept, &proof)? }));
+                    proofs.push((format!("{module}{}", dream_sema::PROOF), Found { path: format!("{before}{proof}").into(), text: text_of(kept, &proof)? }));
                 }
                 continue;
             }
@@ -219,9 +219,9 @@ impl Loader {
                 let member = if is_std { None } else { packages.member_of(&segments[0]) };
                 let path = match (member.map(|m| m.place_of(&module)), std_override) {
                     (Some(Place::Loose(path)), _) => path,
-                    (Some(Place::Kept(path, within)), _) => {
-                        let kept = member.and_then(Member::kept).filter(|k| k.listing.0.contains_key(&within));
-                        if let Some(kept) = kept {
+                    (Some(Place::Kept(within)), _) => {
+                        let kept = member.and_then(|m| Some((m.shown(&within).into(), m.kept()?))).filter(|k| k.1.listing.0.contains_key(&within));
+                        if let Some((path, kept)) = kept {
                             let lookup = text_of(kept, &within).map_or_else(Lookup::Failed, |text| Lookup::Module(module, Found { path, text }));
                             return (stamps, lookup);
                         }
@@ -230,7 +230,7 @@ impl Loader {
                     }
                     (None, None) if is_std => {
                         if let Some(m) = embedded(&module) {
-                            return (stamps, Lookup::Module(module, Found { path: m.path.into(), text: m.text.into() }));
+                            return (stamps, Lookup::Module(module, Found { path: m.path.into(), text: Text::lasting(m.text) }));
                         }
                         segments = shorter;
                         continue;
@@ -280,7 +280,7 @@ impl Loader {
         });
         let mut all = vec![];
         for (ast, diags, paths) in parsed {
-            self.loaded.asts.push(ast);
+            self.loaded.asts.push(ast.into());
             self.loaded.diags.extend(diags);
             all.extend(paths);
         }

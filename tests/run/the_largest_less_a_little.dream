@@ -1,0 +1,18 @@
+@noinline
+fn is_largest(a: u32, b: u32) -> bool {
+    let rest = a - b
+    if rest >= 2 { a == 4294967295 } else { false }
+}
+
+@noinline
+fn is_far(a: u8, b: u8) -> bool {
+    let rest = a - (b & 1)
+    if rest >= 1 { a > 100 } else { false }
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{is_largest(4294967295, 0)} {is_largest(4294967295, 7)} {is_largest(9, 1)}")
+    Out.println("{is_far(255, 0)} {is_far(200, 3)} {is_far(5, 1)}")
+}

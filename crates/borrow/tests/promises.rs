@@ -1,7 +1,7 @@
 mod common;
 
 use dream_thir::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const LIST: &str = include_str!("../../../tests/promises/list");
@@ -20,7 +20,8 @@ fn listed(kind: &str) -> BTreeSet<String> {
 
 #[test]
 fn every_promise_of_std_has_its_test() {
-    let (p, _, _, asts) = common::compile(&[]);
+    let (p, sources, diags, asts) = common::compile_with_packages();
+    assert!(diags.is_empty(), "{}", diags.iter().map(|d| d.render(&sources, false)).collect::<String>());
     let mut wrong = String::new();
     let mut found: BTreeSet<String> = BTreeSet::new();
     for a in &asts {
@@ -37,7 +38,7 @@ fn every_promise_of_std_has_its_test() {
         }
     }
     let all: BTreeSet<String> = PROMISES.iter().flat_map(|k| listed(k).into_iter().map(move |x| format!("{k} {x}"))).collect();
-    wrong += &differences("attributes of std", &found, &all);
+    wrong += &differences("attributes of std and the packages", &found, &all);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for line in LIST.lines() {
         let Some((what, by)) = line.split_once(" by ") else {
@@ -77,8 +78,8 @@ fn is_callback(sig: &FnSig, b: &Body, e: ExprId) -> bool {
 }
 fn holds_callback(sig: &FnSig, b: &Body, t: Ty) -> bool {
     t.any(&mut |x| match x.kind() {
-        TyKind::Fn(_) => true,
-        TyKind::Param(i, _) => sig.generics.params.get(i as usize).is_some_and(|g| matches!(g.kind, GenericKind::Implicit(_))),
+        TyKind::Fn(f) => f.kind.is_borrowed(),
+        TyKind::Param(i, _) => sig.generics.params.get(i as usize).is_some_and(|g| matches!(g.kind, GenericKind::Implicit(t) if holds_callback(sig, b, t))),
         TyKind::Closure(_, c, _) => (c as usize) < b.closures.len() && b.closures[ClosureId(c)].captures.iter().any(|k| holds_callback(sig, b, b.locals[k.local].ty)),
         _ => false,
     })
@@ -86,7 +87,7 @@ fn holds_callback(sig: &FnSig, b: &Body, t: Ty) -> bool {
 
 #[test]
 fn callbacks_that_outlive_a_call_are_announced() {
-    let (p, ..) = common::compile(&[]);
+    let (p, ..) = common::compile_with_packages();
     let (mut silent, mut found) = (BTreeSet::new(), BTreeSet::new());
     each_expr(&p, |d, b, e| {
         let Some((Intrinsic::AddrOf | Intrinsic::FnAddr | Intrinsic::PtrStore, args)) = operands(&p, b, e) else { return };
@@ -104,7 +105,7 @@ fn callbacks_that_outlive_a_call_are_announced() {
 
 #[test]
 fn sealed_types_show_what_they_hold() {
-    let (p, ..) = common::compile(&[]);
+    let (p, ..) = common::compile_with_packages();
     let mut hidden = BTreeSet::new();
     for (d, a) in p.adts.iter() {
         if !p.defs[*d].sealed {
@@ -167,4 +168,28 @@ fn sealed_types_show_what_they_hold() {
     wrong += &differences("fields that hold an address as a number", &addresses, &listed("address"));
     wrong += &differences("addresses a program can write", &open, &listed("open"));
     assert!(wrong.is_empty(), "{wrong}");
+}
+
+fn modules_of_std(p: &Program) -> BTreeMap<String, &'static str> {
+    let mut found: BTreeMap<String, &'static str> = BTreeMap::new();
+    for (d, def) in p.defs.iter_enumerated() {
+        let module = p.module_of(d);
+        let path = p.path(module);
+        if d == module || def.parent != module || !path.starts_with("std.") || !def.is_pub || def.name.as_str().contains('#') {
+            continue;
+        }
+        let kind = if def.raw { "raw" } else if def.internal { "internal" } else { "open" };
+        let known = found.entry(path).or_insert("internal");
+        *known = if [*known, kind].contains(&"open") { "open" } else if [*known, kind].contains(&"raw") { "raw" } else { "internal" };
+    }
+    found
+}
+
+#[test]
+fn a_module_becomes_public_on_purpose() {
+    let (p, ..) = common::compile(&[]);
+    let found: BTreeSet<String> = modules_of_std(&p).into_iter().map(|(module, kind)| format!("{kind} {module}")).collect();
+    let listed: BTreeSet<String> = include_str!("../../../tests/promises/modules").lines().map(str::to_owned).collect();
+    let wrong = differences("modules of std, by who may use them: everybody, trusted modules, std alone (tests/promises/modules)", &found, &listed);
+    assert!(wrong.is_empty(), "{wrong}what a program does not need every day is a package below packages/, not a module of std");
 }

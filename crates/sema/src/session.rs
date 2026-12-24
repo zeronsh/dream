@@ -1,7 +1,7 @@
 use crate::body::{Checked, check_body};
 use crate::cx::Cx;
 use crate::{headers, once_per_file};
-use dream_ast::Ast;
+use dream_ast::Sheet;
 use dream_base::par::par_map;
 use dream_base::{Diag, SourceMap};
 use dream_thir::*;
@@ -19,7 +19,7 @@ struct Late {
 }
 
 impl<'a> Session<'a> {
-    pub fn new(asts: &'a [Ast], sm: &'a SourceMap) -> (Session<'a>, Vec<Diag>) {
+    pub fn new(asts: &'a [Sheet], sm: &'a SourceMap) -> (Session<'a>, Vec<Diag>) {
         let (cx, diags) = headers(asts, sm, None, Default::default());
         let checked = (0..cx.p.defs.len()).map(|_| OnceLock::new()).collect();
         let diags = once_per_file(diags.into_iter().map(|d| d.1).collect(), sm);

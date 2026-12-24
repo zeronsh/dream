@@ -1,3 +1,5 @@
+@small
+
 use std.os.{Env, Fs, OsEnv, OsFs}
 use std.screen.Cursor
 

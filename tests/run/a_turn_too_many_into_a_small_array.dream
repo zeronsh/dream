@@ -1,0 +1,18 @@
+@noinline
+fn fill(xs: [u64]) -> u64 {
+    var a = [0u64; 3]
+    var i = 0usize
+    loop {
+        a[i] = xs[0] +% i as u64
+        i += 1
+        if xs[i] == 0 { break }
+    }
+    a[0] +% a[1] +% a[2]
+}
+
+fn main()
+    needs Out
+{
+    Out.println("{fill([5, 6, 0, 1])}")
+    Out.println("{fill([5, 6, 7, 1, 1, 0])}")
+}

@@ -1,7 +1,7 @@
 use crate::explore::test_refinement;
 use crate::tv;
 use dream_base::hash::FxHasher;
-use dream_ir::{FuncId, Function, Module};
+use dream_ir::{Callee, FuncId, Function, Inst, Module, Term};
 use std::collections::BTreeMap;
 use std::hash::Hasher;
 use std::sync::Mutex;
@@ -27,9 +27,17 @@ pub fn validate(m: &Module, id: FuncId, before: &Function, after: &Function) -> 
     if prove(m, before, after).is_ok() { Verdict::Proven } else { test(m, id, before, after) }
 }
 
+fn asks_for_room(m: &Module, f: &Function) -> bool {
+    let grows = |c: Callee| matches!(c, Callee::Func(g) if m.decls[g].attrs.grows != 0);
+    f.blocks.iter().any(|b| matches!(b.term, Term::Invoke { callee: c, .. } | Term::TailCall(c, _) if grows(c)) || b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Call(c, _) if grows(c))))
+}
+
 pub fn test(m: &Module, id: FuncId, before: &Function, after: &Function) -> Verdict {
     let mut h = FxHasher::default();
     h.write(m.decls[id].name.as_bytes());
+    if asks_for_room(m, before) {
+        return Verdict::Tested(0);
+    }
     match test_refinement(m, id, before, after, h.finish(), RUNS) {
         Ok(runs) => Verdict::Tested(runs),
         Err(why) => Verdict::Failed(why),

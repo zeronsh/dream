@@ -252,8 +252,8 @@ fn edit_body(r: &mut Rng, text: &str) -> String {
     [&lines[..i], &[&line], &lines[i + 1..]].concat().join("\n")
 }
 
-const WITHOUT_MACROS: usize = 28;
-const NEW_ITEMS: [&str; 39] = [
+const WITHOUT_MACROS: usize = 29;
+const NEW_ITEMS: [&str; 40] = [
     "foreign \"c\" {\n    @flags\n    enum Kind#: i32 { FIRST = #, SECOND }\n    struct Pair# { a: i32, b: Kind# }\n    union Either# { a: i32, b: f32 }\n    fn labs(a: i64) -> i64\n}",
     "foreign \"c\" {\n    enum Kind#: i64 { FIRST = 1, THIRD = # }\n    fn labs(a: i64) -> i64\n        needs ()\n}",
     "foreign struct Pair# { a: i64, b: i32 }",
@@ -282,6 +282,7 @@ const NEW_ITEMS: [&str; 39] = [
     "struct Room# { a: [u8; size_#() * 2] }",
     "fn room_#() -> u8 {\n    let all = [7u8; size_#() + 1]\n    all[0]\n}",
     "@derive(Debug, Eq)\nstruct Holds# { a: New#, b: Vec<u32> }",
+    "@only_with(new_#)\nfn beside_#(mut n: u32) { n = n +% # }\nfn calls_#(n: u32) -> u32 {\n    var m = n\n    beside_#(mut m)\n    m\n}",
     "comptime fn derive_new#(t: Type) -> Code { quote { impl $t { fn derived_#(self) -> u32 { # } } } }",
     "@derive(New#)\nstruct Derives# { a: u32 }",
     "macro made_#(input: Tokens) -> Code { quote { ($input) + # } }",
@@ -940,6 +941,78 @@ fn a_program_that_begins_and_ends_to_move_tasks_is_built_as_a_clean_one() {
 }
 
 #[test]
+fn what_std_asks_about_size_is_answered_after_an_edit_too() {
+    let dir = fresh("edits-size");
+    let main = |n: usize, sorts: &str| format!("fn times(n: u32) -> u32 {{ n * {n} }}\n\nfn main()\n    needs Out, Alloc\n{{\n    var c = [3u32, 1, times(2)]\n{sorts}    Out.println(\"{{c:?}}\")\n}}\n");
+    let how = MODES[1];
+    for (n, sorts) in [(1, ""), (2, "    c.sort_by(|a, b| b.cmp(a))\n"), (3, "    c.sort_by(|a, b| b.cmp(a))\n"), (4, "    c.sort()\n")] {
+        save(&dir, &vec![("main.dream".into(), main(n, sorts))]);
+        let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, "--cache=store", "program"));
+        assert!(reused == clean && clean.code == Some(0), "{n}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+        wait_for_new_states(&dir);
+    }
+    remove(&dir);
+}
+
+#[test]
+fn a_type_that_becomes_and_ceases_to_be_unlawful_is_built_as_in_a_clean_build() {
+    let dir = fresh("edits-unlawful");
+    let kinds = |eq: &str, inner: &str| {
+        let ordered = "impl Ord for Odd {\n    fn cmp(self, other: Odd) -> Ordering { self.a.cmp(other.a) }\n}\npub trait Keyed {\n    type Key: Ord\n    fn key(self) -> Self.Key\n}\n";
+        format!("pub struct Fair {{ pub a: i64, pub b: i64 }}\nimpl Eq for Fair {{\n    fn eq(self, other: Fair) -> bool {{ self.a == other.a }}\n}}\nimpl Ord for Fair {{\n    fn cmp(self, other: Fair) -> Ordering {{ self.a.cmp(other.a) }}\n}}\npub struct Odd {{ pub a: i64, pub b: i64 }}\nimpl Eq for Odd {{\n    fn eq(self, other: Odd) -> bool {{ {eq} }}\n}}\n{ordered}pub struct Outer {{ pub inner: {inner} }}\nimpl Eq for Outer {{\n    fn eq(self, other: Outer) -> bool {{ self.inner == other.inner }}\n}}\nimpl Ord for Outer {{\n    fn cmp(self, other: Outer) -> Ordering {{ self.inner.cmp(other.inner) }}\n}}\nimpl Keyed for i64 {{\n    type Key = {inner}\n    fn key(self) -> {inner} {{ {inner} {{ a: 1, b: self }} }}\n}}\n")
+    };
+    let places = "use kinds.Keyed\npub fn place<T: Ord>(x: T, y: T) -> usize\n    ensures result < 3\n{\n    if x < y { 0 } else if y < x { 1 } else if x == y { 2 } else { 4000000000 }\n}\npub fn keyed<T: Keyed>(x: T, y: T) -> usize\n    ensures result < 3\n{\n    let (x, y) = (x.key(), y.key())\n    if x < y { 0 } else if y < x { 1 } else if x == y { 2 } else { 4000000000 }\n}\n";
+    let uses = |body: &str| format!("use kinds.Odd\nuse kinds.Fair\nuse kinds.Outer\nuse places.place\nuse places.keyed\nservice Place {{\n    fn place() -> usize\n        ensures result < 3\n}}\nstruct Held<T> {{ x: T, y: T }}\nimpl<T: Ord> Place for Held<T> {{\n    fn place(self) -> usize {{ place(self.x, self.y) }}\n}}\nstruct Spot {{ at: usize\n    invariant at < 3\n}}\nfn spot<T: Ord>(x: T, y: T) -> Spot {{ Spot {{ at: place(x, y) }} }}\nfn read(s: Spot) -> i64 {{ [10i64, 20, 30][s.at] }}\nfn here() -> i64 needs Place {{ [10i64, 20, 30][Place.place()] }}\npub fn at(b: i64) -> i64 {{\n    let table = [10i64, 20, 30]\n    {body}\n}}\n");
+    let main = "use uses.at\nfn main() needs Out {\n    Out.println(\"{at(1)} {at(2)}\")\n}\n";
+    let bodies = ["table[place(Odd { a: 1, b: 1 }, Odd { a: 1, b })]", "table[keyed(1, b)]", "table[place((1i64, Odd { a: 1, b: 1 }), (1i64, Odd { a: 1, b }))]", "provide Place = Held { x: Odd { a: 1, b: 1 }, y: Odd { a: 1, b } }\n    here() + table[0]", "read(spot(Odd { a: 1, b: 1 }, Odd { a: 1, b })) + table[0]"];
+    let (fair, odd) = ("self.a == other.a", "self.a == other.a && self.b == other.b");
+    let states = [(fair, "Odd"), (odd, "Odd"), (odd, "Fair"), (odd, "Odd"), (fair, "Odd"), (fair, "Fair"), (odd, "Fair"), (odd, "Odd")];
+    for (i, body) in bodies.iter().enumerate() {
+        for how in &MODES[..2] {
+            let cache = format!("--cache=store{i}{}", how.len());
+            for (eq, inner) in states {
+                save(&dir, &vec![("main.dream".into(), main.into()), ("kinds.dream".into(), kinds(eq, inner)), ("places.dream".into(), places.into()), ("uses.dream".into(), uses(body))]);
+                let (clean, reused) = (build(&dir, how, "--no-cache", "clean"), build(&dir, how, &cache, "program"));
+                assert!(reused == clean, "{how:?} of {body} with {eq} and {inner}\nincremental: {}\nclean: {}", reused.describe(), clean.describe());
+                let is_refused = eq == odd && i > 2;
+                assert!(clean.code == Some(is_refused as i32), "{how:?} of {body} with {eq} and {inner}\n{}", clean.describe());
+                if is_refused || how.contains(&"--target=x86_64-linux") && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+                    continue;
+                }
+                let ran = Command::new(dir.join("program")).output().unwrap();
+                let is_broken = eq == odd && (i != 1 || inner == "Odd");
+                assert_eq!(ran.status.success(), !is_broken, "{how:?} of {body} with {eq} and {inner}: {}", String::from_utf8_lossy(&ran.stderr));
+            }
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
+fn what_stands_only_with_a_function_comes_and_goes_with_it_as_in_a_clean_build() {
+    let dir = fresh("edits-only-with");
+    let main = |mark: &str, asks: &str, calls: &str| {
+        format!("{mark}fn asks() -> u32 {{ {asks} }}\nfn between() -> u32 {{ asks() }}\n\n@only_with(asks)\nfn answers(mut n: u32) {{ n = n * 2 % 100 + shown() }}\n\n@only_with(answers)\nfn itself(mut n: u32) {{ n += 40 }}\n\n@only_with(shown)\nfn with_answers(mut n: u32) {{ n = n % 100 + 500 }}\nfn shown() -> u32 {{ 7 }}\n\nfn main()\n    needs Out\n{{\n    var n = 1u32\n    {calls}\n    answers(mut n)\n    itself(mut n)\n    with_answers(mut n)\n    Out.println(\"{{n}}\")\n}}\n")
+    };
+    let texts = [main("", "3", ""), main("", "3", "n += asks()"), main("", "3", "n += between()"), main("", "4", "n += between()"), main("", "4", "n += 2"), main("@small\n\n", "4", "n += 2"), main("@small\n\n", "4", "n += asks()")];
+    let steps = [0, 1, 0, 2, 3, 4, 2, 0, 5, 6, 1, 5, 0];
+    for how in &MODES[..2] {
+        let cache = format!("--cache=store{}", how.len());
+        let clean = texts.each_ref().map(|text| {
+            save(&dir, &vec![("main.dream".into(), text.clone())]);
+            build(&dir, how, "--no-cache", "clean")
+        });
+        assert!(clean[0] != clean[1] && clean.iter().all(|c| c.diagnostics.is_empty()), "{}", clean[0].describe());
+        for step in steps {
+            save(&dir, &vec![("main.dream".into(), texts[step].clone())]);
+            let reused = build(&dir, how, &cache, "program");
+            assert!(reused == clean[step], "{how:?} of {}\nincremental: {}\nclean: {}", texts[step], reused.describe(), clean[step].describe());
+        }
+    }
+    remove(&dir);
+}
+
+#[test]
 fn code_made_by_a_macro_inside_of_a_macro_names_the_place_where_it_is_written() {
     let dir = fresh("edits-made-twice");
     let macros = "macro inner(input: Tokens) -> Code {\n    quote { quote { let kept = 4\n        P { size: kept + LIMIT }.size } }\n}\n\nmacro outer(input: Tokens) -> Code { inner! {} }\nstruct P { size: u32 }\n";
@@ -1132,7 +1205,7 @@ fn another_compiler_takes_nothing_from_the_store() {
     let newer = dir.join("dream");
     assert!(Command::new("cp").arg(&*COMPILER).arg(&newer).status().unwrap().success());
     let checks = |compiler: &Path| {
-        let run = command(compiler, &dir, &["check", "main.dream", "--cache=store", "--time"]).output().unwrap();
+        let run = command(compiler, &dir, &["check", "main.dream", "--cache=store", "--time"]).env("DREAM_WAITS_FOR_STD", "1").output().unwrap();
         let text = String::from_utf8(run.stderr).unwrap();
         assert!(run.status.success(), "{text}");
         text.lines().find(|l| l.starts_with("prove")).map_or(0, |line| line.split_whitespace().nth(3).unwrap().parse::<usize>().unwrap())

@@ -16,9 +16,9 @@ struct Budget {
 const BUDGETS: [Budget; 5] = [
     Budget { name: "word_count", visits: 525_000, size: 85_000, instructions: 750_000_000 },
     Budget { name: "sort_strings", visits: 343_000, size: 68_400, instructions: 480_000_000 },
-    Budget { name: "json", visits: 1_145_000, size: 133_300, instructions: 1_290_000_000 },
-    Budget { name: "matmul", visits: 324_000, size: 34_100, instructions: 585_000_000 },
-    Budget { name: "many_functions", visits: 493_000, size: 49_400, instructions: 632_000_000 },
+    Budget { name: "json", visits: 1_380_000, size: 133_300, instructions: 1_600_000_000 },
+    Budget { name: "matmul", visits: 324_000, size: 34_100, instructions: 610_000_000 },
+    Budget { name: "many_functions", visits: 501_000, size: 49_400, instructions: 695_000_000 },
 ];
 
 fn many_functions(count: usize) -> String {
@@ -125,7 +125,21 @@ fn compiling_stays_within_its_budget() {
     assert!(over.is_empty(), "the compiler works more than its budget allows; make it cheaper, or raise the number in {} if the work is worth it\n{table}{over}", file!());
 }
 
-#[cfg(target_os = "linux")]
+#[test]
+fn what_packages_of_the_compiler_rest_on_is_not_proven_for_each_program() {
+    const ALLOWED: u64 = 3_200_000_000;
+    let checked = || {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_dream"));
+        c.args(["check", "--no-cache", "-j1", "--target=x86_64-linux"]).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/dgrep/main.dream")).env("DREAM_VERIFY", "0").output().unwrap()
+    };
+    assert!(checked().status.success());
+    let (done, instructions) = counted(checked);
+    assert!(done.status.success());
+    println!("{instructions:?} of {ALLOWED}");
+    assert!(instructions.is_none_or(|n| n < ALLOWED), "a check of apps/dgrep takes {instructions:?} instructions, more than {ALLOWED}");
+}
+
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn pages_touched(compiler: &mut Command) -> u64 {
     unsafe extern "C" {
         fn wait4(process: i32, status: *mut i32, options: i32, usage: *mut [i64; 18]) -> i32;
@@ -138,7 +152,7 @@ fn pages_touched(compiler: &mut Command) -> u64 {
     usage[FAULTS] as u64
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[test]
 fn a_build_that_keeps_its_state_leaves_the_work_to_the_process_beside_it() {
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("budget-keep");

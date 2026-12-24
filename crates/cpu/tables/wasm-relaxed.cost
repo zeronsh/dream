@@ -1,0 +1,4 @@
+like wasm
+name wasm-relaxed
+features relaxed
+Fma 4 1 fp / none / none

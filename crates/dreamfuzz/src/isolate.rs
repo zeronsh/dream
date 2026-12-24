@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 pub const PROCESSOR_TIME: u64 = 60;
-const TIME_TO_VALIDATE: u64 = 60;
+const TIME_TO_VALIDATE: u64 = 120;
 const MOST_PROCESSOR_TIME: u64 = 600;
 const WAIT_AT_MOST: Duration = Duration::from_secs(900);
 const MEMORY: u64 = 3 << 30;

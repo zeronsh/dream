@@ -27,6 +27,10 @@ const BY_SIZE_ABS: [Code; 4] = [i8x16_abs, i16x8_abs, i32x4_abs, i64x2_abs];
 const EXTEND_S: [Code; 3] = [i16x8_extend_low_i8x16_s, i32x4_extend_low_i16x8_s, i64x2_extend_low_i32x4_s];
 const EXTEND_U: [Code; 3] = [i16x8_extend_low_i8x16_u, i32x4_extend_low_i16x8_u, i64x2_extend_low_i32x4_u];
 
+const LOW_HALF_AS_F64: u64 = 0x4330_0000_0000_0000;
+const HIGH_HALF_AS_F64: u64 = 0x4530_0000_0000_0000;
+const LOW_HALF_AS_F64_IN_HIGH: u64 = 1 << 20;
+
 impl Select<'_> {
     pub fn is_vector_work(&self, op: &Inst, ty: Type) -> bool {
         match *op {
@@ -55,10 +59,11 @@ impl Select<'_> {
                 self.emit(c);
                 let mask = self.ty(c);
                 if mask.is_vector() {
-                    if mask.scalar() == Type::B1 {
+                    let is_whole = mask.scalar() != Type::B1;
+                    if !is_whole {
                         self.put(i8x16_neg);
                     }
-                    self.put(v128_bitselect);
+                    self.put(if self.relaxed { i8x16_relaxed_laneselect } else { v128_bitselect });
                 } else {
                     self.put(select);
                 }
@@ -111,6 +116,7 @@ impl Select<'_> {
                     self.shuffle(lanes);
                 }
             }
+            Inst::Fma(a, b, c) => self.fused(a, b, c, single(ty), |s, v| s.emit(v)),
             Inst::ShuffleBytes(a, x) => {
                 self.emit(a);
                 self.emit(x);
@@ -118,7 +124,7 @@ impl Select<'_> {
                     self.lanes(ty, 0x8f);
                     self.put(v128_and);
                 }
-                self.put(i8x16_swizzle);
+                self.put(if self.relaxed { i8x16_relaxed_swizzle } else { i8x16_swizzle });
             }
             Inst::AtomicLoad(ty, p, _) => self.load(v128_load, p, 0, Mem::natural(ty), 16),
             _ => self.refuse(format!("no code for {op:?}")),
@@ -153,7 +159,7 @@ impl Select<'_> {
             lane,
         ));
     }
-    fn two(&mut self, a: Value, b: Value, code: Code) {
+    pub fn two(&mut self, a: Value, b: Value, code: Code) {
         self.emit(a);
         self.emit(b);
         self.put(code);
@@ -568,6 +574,21 @@ impl Select<'_> {
                     }
                     self.narrowed(2, t);
                 }
+            }
+            CastOp::SiToFp | CastOp::UiToFp if f == 3 => {
+                let sign = if op == CastOp::SiToFp { 1 << 31 } else { 0 };
+                let x = self.hold(a);
+                self.shifted(i64x2_shr_u, 32);
+                self.lanes(from, HIGH_HALF_AS_F64 | sign);
+                self.put(v128_xor);
+                self.lanes(from, HIGH_HALF_AS_F64 + LOW_HALF_AS_F64_IN_HIGH + sign);
+                self.put(f64x2_sub);
+                self.held(x);
+                self.lanes(from, u32::MAX as u64);
+                self.put(v128_and);
+                self.lanes(from, LOW_HALF_AS_F64);
+                self.put(v128_or);
+                self.put(f64x2_add);
             }
             CastOp::SiToFp | CastOp::UiToFp => {
                 let signed = op == CastOp::SiToFp;

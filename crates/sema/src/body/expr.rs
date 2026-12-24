@@ -98,6 +98,7 @@ impl<'a> Fcx<'a> {
             E::Bool(b) => self.push(ExprKind::Bool(b), Ty::BOOL, span),
             E::Char(c) => self.push(ExprKind::Char(c), Ty::CHAR, span),
             E::Byte(b) => self.push(ExprKind::Int(b as i128), Ty::U8, span),
+            E::Str(s) if s.as_str().is_empty() && want != NO && self.is_lang(self.s.infer.shallow(want), self.cx.lang.string) => self.empty_string(span),
             E::Str(s) if want != NO && self.is_lang(self.s.infer.shallow(want), self.cx.lang.string) => {
                 self.need_alloc(span, "a `String`");
                 let parts = self.body.interp.extend([InterpPart::Lit(s)]);
@@ -105,6 +106,7 @@ impl<'a> Fcx<'a> {
                 self.push(ExprKind::Interp { parts, scratch: false }, ty, span)
             }
             E::Str(s) if self.is_c_text(want) => self.c_literal(s, span),
+            E::Str(s) if self.is_wide_text(want) => self.wide_literal(s, span),
             E::Str(s) => self.push(ExprKind::Str(s), Ty::STR, span),
             E::ByteStr(s) => self.push(ExprKind::Bytes(s), Ty::slice(Ty::U8), span),
             E::Interp(parts) if self.is_c_text(want) => self.c_interp(parts, false, span),
@@ -1202,6 +1204,11 @@ impl<'a> Fcx<'a> {
         }
         self.push(ExprKind::Array(l), Ty::array(el, n), span)
     }
+    fn empty_string(&mut self, span: Span) -> ExprId {
+        let value = self.push(ExprKind::VecLit(List::EMPTY), Ty::adt(self.cx.lang.vec, &[Ty::U8]), span);
+        let fields = self.body.field_inits.extend([FieldInit { field: 0, mode: Mode::Move, value }]);
+        self.push(ExprKind::Adt { variant: 0, fields, base: ExprId::NONE }, Ty::adt(self.cx.lang.string, &[]), span)
+    }
     fn repeat(&mut self, v: ast::ExprId, n: ast::ExprId, want: Ty, span: Span) -> ExprId {
         let hint = self.hint_kind(want);
         let item = match hint {
@@ -1278,9 +1285,9 @@ impl<'a> Fcx<'a> {
         let Some(super::path::Value::Fn(d)) = self.function_value(e) else { return None };
         let sig = &self.cx.p.fns[&d];
         let name = self.cx.name(d);
-        let by_address = match (&sig.c, sig.place) {
+        let by_address = match (&sig.c, sig.place.as_deref()) {
             (Some(CFn::Called { by_address, .. }), _) => *by_address as u64,
-            (Some(CFn::Imported), Some((_, by_address))) => by_address,
+            (Some(CFn::Imported), Some((_, by_address))) => *by_address,
             (c, _) => {
                 let is_import = *c == Some(CFn::Imported);
                 let what = if is_import { "says more in its declaration than the type of a C function can" } else { "is a function of Dream, which C cannot call" };
@@ -1315,15 +1322,26 @@ impl<'a> Fcx<'a> {
     fn is_c_text(&mut self, t: Ty) -> bool {
         t != NO && self.s.infer.shallow(t).as_adt().is_some_and(|(d, _)| self.cx.p.lang.items.get(&sym::CSTR) == Some(&d))
     }
+    fn is_wide_text(&mut self, t: Ty) -> bool {
+        t != NO && self.s.infer.shallow(t).as_adt().is_some_and(|(d, _)| self.cx.p.lang.items.get(&sym::WSTR) == Some(&d))
+    }
+    fn wide_literal(&mut self, s: Symbol, span: Span) -> ExprId {
+        self.refuse_zero(s, span);
+        let text = self.push(ExprKind::Wide(Symbol::intern(&format!("{s}\0"))), Ty::slice(Ty::U16), span);
+        self.c_text(sym::C_WIDE, text, span)
+    }
+    fn refuse_zero(&mut self, s: Symbol, span: Span) {
+        if s.as_str().contains('\0') {
+            self.diags.push(Diag::error("E0719", span, "a text for C ends at its first zero, so it cannot have one inside"));
+        }
+    }
     fn c_text(&mut self, made_by: Symbol, text: ExprId, span: Span) -> ExprId {
         let Some(d) = self.cx.p.lang.items.get(&made_by).copied() else { return self.error(span) };
         let sig = &self.cx.p.fns[&d];
         self.finish_call(d, false, sig, vec![], &[text], vec![], span, span)
     }
     fn c_literal(&mut self, s: Symbol, span: Span) -> ExprId {
-        if s.as_str().contains('\0') {
-            self.diags.push(Diag::error("E0719", span, "a text for C ends at its first zero, so it cannot have one inside"));
-        }
+        self.refuse_zero(s, span);
         let text = self.push(ExprKind::Str(Symbol::intern(&format!("{s}\0"))), Ty::STR, span);
         self.c_text(sym::C_LITERAL, text, span)
     }
@@ -1384,23 +1402,29 @@ impl<'a> Fcx<'a> {
 
     fn struct_lit(&mut self, path: ast::Path, fields: List<ast::FieldInit>, base: ast::ExprId, want: Ty, span: Span, e: ast::ExprId) -> ExprId {
         let is_handler = std::mem::replace(&mut self.handler_value, ast::ExprId::NONE) == e;
-        let Some((ty, variant)) = self.struct_target(path, want) else {
+        let Some(target) = self.struct_target(path, want) else {
             for f in &self.ast.field_inits[fields] {
                 self.expr(f.value, NO);
             }
             return self.error(span);
         };
+        if target.0.as_adt().is_some_and(|(d, _)| self.cx.p.adts.contains_key(&d)) {
+            self.note_variant(path, target);
+        }
+        self.struct_value(target, &self.ast.segs[path.segs], path.span, fields, base, want, span, is_handler)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn struct_value(&mut self, (ty, variant): (Ty, u32), named: &[ast::PathSeg], name_span: Span, fields: List<ast::FieldInit>, base: ast::ExprId, want: Ty, span: Span, is_handler: bool) -> ExprId {
         let Some((d, _)) = ty.as_adt().filter(|(d, _)| self.cx.p.adts.contains_key(d)) else {
-            self.diags.push(Diag::error("E0202", path.span, format!("`{}` is not a struct", self.show(ty))));
+            self.diags.push(Diag::error("E0202", name_span, format!("`{}` is not a struct", self.show(ty))));
             return self.error(span);
         };
-        self.note_variant(path, (ty, variant));
         let v = &self.cx.p.adts[&d].variants[variant as usize];
         if want != NO && ty.has(flags::INFER) {
             let snap = self.s.infer.snapshot();
             if self.s.infer.unify(ty, want) { self.s.infer.commit(snap) } else { self.s.infer.rollback(snap) }
         }
-        self.well_formed(ty, path.span);
+        self.well_formed(ty, name_span);
         let TyKind::Adt(_, inst) = ty.kind() else { unreachable!() };
         let mut out: Vec<FieldInit> = vec![];
         let mut seen = vec![false; v.fields.len()];
@@ -1447,7 +1471,7 @@ impl<'a> Fcx<'a> {
                 self.diags[found..].iter_mut().for_each(|d| write_out(d, f.name));
             }
         }
-        self.check_struct_access(d, path, fields.is_empty() && base.is_none());
+        self.check_struct_access(d, named, name_span, fields.is_empty() && base.is_none());
         let base = if base.is_some() { self.expr_to(base, ty) } else { ExprId::NONE };
         if base.is_none() {
             let mut missing = vec![];
@@ -1463,7 +1487,7 @@ impl<'a> Fcx<'a> {
             }
             if !missing.is_empty() {
                 let plural = if missing.len() == 1 { "" } else { "s" };
-                let e = Diag::error("E0202", path.span, format!("missing field{plural} {} of `{}`", missing.join(", "), v.name));
+                let e = Diag::error("E0202", name_span, format!("missing field{plural} {} of `{}`", missing.join(", "), v.name));
                 self.diags.push(self.name_the_enum(e, d));
             }
         }
@@ -1474,14 +1498,14 @@ impl<'a> Fcx<'a> {
         let a = &self.cx.p.adts[&d];
         if a.is_enum { e.note(format!("this name is a case of the enum `{}` here", self.cx.name(d))) } else { e }
     }
-    fn check_struct_access(&mut self, d: DefId, path: ast::Path, by_defaults: bool) {
-        let (def, span) = (&self.cx.p.defs[d], path.span);
+    fn check_struct_access(&mut self, d: DefId, named: &[ast::PathSeg], span: Span, by_defaults: bool) {
+        let def = &self.cx.p.defs[d];
         if self.cx.p.adts.get(&d).is_some_and(|a| a.c == Some(CKind::Opaque)) {
             let e = Diag::error("E0103", span, format!("only C can make a `{}`", def.name));
             self.diags.push(e.note("its name is all that is known of it here; a function of its library gives its address"));
             return;
         }
-        let expanded = self.ast.segs[path.segs].iter().any(|s| Cx::written_in_std(s.name.sym));
+        let expanded = named.iter().any(|s| self.cx.is_written_at_home(s.name.sym, d));
         if !expanded && !by_defaults && !self.cx.unsealed_for(d, self.owner) {
             self.diags.push(Diag::error("E0103", span, format!("{} can build `{}` from its fields", self.cx.who_may(d), def.name)).note("use one of its functions, such as `new`"));
         }

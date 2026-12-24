@@ -1,0 +1,12 @@
+use std.mem.Plain
+struct Small { n: usize, invariant n < 4 }
+@ordered
+struct Pair { a: u32, b: u32, invariant a <= b }
+struct Held { small: Small }
+fn pick(s: Small, xs: [u8; 4]) -> u8 { xs[s.n] }
+fn a(b: [u8]) -> u8 { if b.len >= 8 { pick(b.read<Small>(0), [1, 2, 3, 4]) } else { 0 } }
+fn b(b: [u8]) -> u32 { if b.len >= 8 { b.read<Pair>(0).a } else { 0 } }
+fn c(b: [u8]) -> u8 { if b.len >= 8 { pick(b.read<Held>(0).small, [1, 2, 3, 4]) } else { 0 } }
+fn d(b: [u8]) -> usize { if b.as_items<Small>() is Some(all) { all.len } else { 0 } }
+fn is_plain<T: Plain>(x: T) {}
+fn main() { is_plain([Small { n: 1 }]) }

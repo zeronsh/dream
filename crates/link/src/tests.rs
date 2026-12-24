@@ -1,7 +1,7 @@
 use crate::*;
 use dream_base::Span;
 use dream_ir::{FuncAttrs, FuncId, Sig, Sym, TrapCode};
-use dream_obj::{Reloc, RelocKind, RelocTarget};
+use dream_obj::{Form, Reloc, RelocKind, RelocTarget};
 use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 mod arm_linux;
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 mod macos;
+#[cfg(all(target_arch = "riscv64", target_os = "linux"))]
+mod riscv;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 mod x86_64;
 
@@ -91,6 +93,43 @@ fn outputs_have_the_new_content_and_copies_keep_theirs() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn a_program_that_runs_is_replaced_without_a_moment_in_which_it_is_missing() {
+    use std::sync::atomic::AtomicBool;
+    let path = std::env::temp_dir().join(format!("dream-running-{}", std::process::id()));
+    let sleep = std::fs::read("/bin/sleep").unwrap();
+    write_executable(&path, &sleep).unwrap();
+    let (is_over, missing) = (AtomicBool::new(false), AtomicU32::new(0));
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| {
+                while !is_over.load(Ordering::Relaxed) {
+                    missing.fetch_add(!path.exists() as u32, Ordering::Relaxed);
+                }
+            });
+        }
+        let ended = std::panic::catch_unwind(|| {
+            for _ in 0..200 {
+                let mut child = loop {
+                    match Command::new(&path).arg("60").spawn() {
+                        Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
+                        child => break child.unwrap(),
+                    }
+                };
+                let written = write_executable(&path, &sleep);
+                child.kill().unwrap();
+                child.wait().unwrap();
+                written.unwrap();
+            }
+        });
+        is_over.store(true, Ordering::Relaxed);
+        ended.unwrap();
+    });
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(missing.into_inner(), 0);
+}
+
 #[test]
 fn a_device_takes_any_program() {
     let nowhere = Path::new(if cfg!(windows) { "NUL" } else { "/dev/null" });
@@ -153,9 +192,11 @@ fn pieces_after_an_edit_link_like_new_ones() {
         let text = format!("{}{new}{}", &old[..from], &old[from + removed..]);
         let after = build([&text, other], long, &|file, at| if file == 0 && at > from { at + new.len() - removed } else { at });
         let edit = Edit { start: from as u32 + 1, end: (from + 3) as u32, end_of_file: old.len() as u32 + 1, lines };
+        let libc = [SharedLibrary::unchecked(LIBC, "libc.so")];
         for target in Target::MACHINES {
-            let program = after.program(target);
-            let mut pieces = Pieces::new(&first.program(target), true);
+            let needs = Needs { libraries: if target.form == Form::Hosted { &libc } else { &[] }, ..Needs::default() };
+            let program = Program { needs, ..after.program(target) };
+            let mut pieces = Pieces::new(&Program { needs, ..first.program(target) }, true);
             pieces.update(&program, &[FuncId(0)], &[edit], false, None);
             assert!(link_pieces(&program, &pieces, options).unwrap() == link(&program, options).unwrap(), "{new:?} for {target}");
         }

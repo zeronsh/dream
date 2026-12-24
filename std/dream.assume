@@ -1,3 +1,74 @@
+outside std.android: __android_log_write
+outside std.android: __system_property_get
+outside std.android: android_get_device_api_level
+outside std.android: android_set_abort_message
+outside std.android: call_addr
+outside std.android: std.c.Library.function
+outside std.android: syscall if on_arm() { 79 } else { 262 }
+outside std.androidscreen: AChoreographer_getInstance@android
+outside std.androidscreen: AChoreographer_postFrameCallback64@android
+outside std.androidscreen: AHardwareBuffer_allocate@android
+outside std.androidscreen: AHardwareBuffer_describe@android
+outside std.androidscreen: AHardwareBuffer_lock@android
+outside std.androidscreen: AHardwareBuffer_release@android
+outside std.androidscreen: AHardwareBuffer_unlock@android
+outside std.androidscreen: AInputEvent_getDeviceId@android
+outside std.androidscreen: AInputEvent_getSource@android
+outside std.androidscreen: AInputEvent_getType@android
+outside std.androidscreen: AInputQueue_attachLooper@android
+outside std.androidscreen: AInputQueue_detachLooper@android
+outside std.androidscreen: AInputQueue_finishEvent@android
+outside std.androidscreen: AInputQueue_getEvent@android
+outside std.androidscreen: AInputQueue_preDispatchEvent@android
+outside std.androidscreen: AKeyEvent_getAction@android
+outside std.androidscreen: AKeyEvent_getFlags@android
+outside std.androidscreen: AKeyEvent_getKeyCode@android
+outside std.androidscreen: AKeyEvent_getMetaState@android
+outside std.androidscreen: AKeyEvent_getRepeatCount@android
+outside std.androidscreen: AKeyEvent_getScanCode@android
+outside std.androidscreen: ALooper_addFd@android
+outside std.androidscreen: ALooper_forThread@android
+outside std.androidscreen: AMotionEvent_getAction@android
+outside std.androidscreen: AMotionEvent_getAxisValue@android
+outside std.androidscreen: AMotionEvent_getButtonState@android
+outside std.androidscreen: AMotionEvent_getMetaState@android
+outside std.androidscreen: AMotionEvent_getPointerCount@android
+outside std.androidscreen: AMotionEvent_getPointerId@android
+outside std.androidscreen: AMotionEvent_getX@android
+outside std.androidscreen: AMotionEvent_getY@android
+outside std.androidscreen: ANativeWindow_getHeight@android
+outside std.androidscreen: ANativeWindow_getWidth@android
+outside std.androidscreen: ANativeWindow_lock@android
+outside std.androidscreen: ANativeWindow_setBuffersGeometry@android
+outside std.androidscreen: ANativeWindow_unlockAndPost@android
+outside std.androidscreen: ASurfaceControl_createFromWindow@android
+outside std.androidscreen: ASurfaceControl_release@android
+outside std.androidscreen: ASurfaceTransactionStats_getPreviousReleaseFenceFd@android
+outside std.androidscreen: ASurfaceTransaction_apply@android
+outside std.androidscreen: ASurfaceTransaction_create@android
+outside std.androidscreen: ASurfaceTransaction_delete@android
+outside std.androidscreen: ASurfaceTransaction_reparent@android
+outside std.androidscreen: ASurfaceTransaction_setBuffer@android
+outside std.androidscreen: ASurfaceTransaction_setBufferTransparency@android
+outside std.androidscreen: ASurfaceTransaction_setOnComplete@android
+outside std.androidscreen: ASurfaceTransaction_setVisibility@android
+outside std.androidscreen: _exit
+outside std.androidscreen: chdir
+outside std.androidscreen: dup2
+outside std.androidscreen: eventfd
+outside std.androidscreen: fflush
+outside std.androidscreen: free
+outside std.androidscreen: getpid
+outside std.androidscreen: malloc
+outside std.androidscreen: open
+outside std.androidscreen: pipe2
+outside std.androidscreen: std.c.CStr.at
+outside std.androidscreen: std.jni.Own<T>.of
+outside std.androidscreen: std.jni.cast
+outside std.androidscreen: std.jni.enter
+outside std.androidscreen: std.jni.new_text
+outside std.androidscreen: std.jni.text_from
+outside std.androidscreen: usleep
 outside std.appkit: CACurrentMediaTime@QuartzCore.framework
 outside std.appkit: NSAccessibilityPostNotification@AppKit.framework
 outside std.appkit: class_addMethod@objc
@@ -19,6 +90,8 @@ outside std.attached: _tlv_atexit@c
 outside std.attached: asm fill_on_arm 5af4b0ab
 outside std.attached: asm swap_on_arm 54cb11ae
 outside std.attached: attach@
+outside std.attached: elf_aux_info
+outside std.attached: elf_aux_info@c
 outside std.attached: getauxval
 outside std.attached: getauxval@c
 outside std.bare: call_code
@@ -36,6 +109,7 @@ outside std.bare: readcr
 outside std.bare: sti
 outside std.bare: stihlt
 outside std.bare: wfi
+outside std.c: __errno@c
 outside std.c: __errno_location@c
 outside std.c: __error@c
 outside std.c: _errno@c
@@ -54,14 +128,38 @@ outside std.context: call_code
 outside std.cores: call_addr
 outside std.cores: switch_task
 outside std.cpu: call_addr
-outside std.device: dmb
-outside std.device: dsb
-outside std.device: in16
-outside std.device: in32
-outside std.device: in8
-outside std.device: out16
-outside std.device: out32
-outside std.device: out8
+outside std.darwin: clonefile@c
+outside std.darwin: close@c
+outside std.darwin: fcntl@c
+outside std.darwin: fork@c
+outside std.darwin: getpid@c
+outside std.darwin: getrlimit@c
+outside std.darwin: getrusage@c
+outside std.darwin: getsockopt@c
+outside std.darwin: ioctl@c
+outside std.darwin: kevent@c
+outside std.darwin: kill@c
+outside std.darwin: kqueue@c
+outside std.darwin: lseek@c
+outside std.darwin: mach_absolute_time@c
+outside std.darwin: mmap@c
+outside std.darwin: mprotect@c
+outside std.darwin: munmap@c
+outside std.darwin: open@c
+outside std.darwin: poll@c
+outside std.darwin: pread@c
+outside std.darwin: pwrite@c
+outside std.darwin: read@c
+outside std.darwin: recvmsg@c
+outside std.darwin: sendmsg@c
+outside std.darwin: setrlimit@c
+outside std.darwin: setsockopt@c
+outside std.darwin: socket@c
+outside std.darwin: sysctlbyname@c
+outside std.darwin: tcgetattr@c
+outside std.darwin: tcsetattr@c
+outside std.darwin: waitpid@c
+outside std.darwin: write@c
 outside std.direct: CloseHandle@kernel32
 outside std.direct: CreateEventW@kernel32
 outside std.direct: WaitForSingleObject@kernel32
@@ -96,6 +194,15 @@ outside std.fonts: CTRunGetGlyphs@CoreText.framework
 outside std.fonts: CTRunGetPositions@CoreText.framework
 outside std.fonts: CTRunGetStringIndices@CoreText.framework
 outside std.fonts: objc_msgSend@objc
+outside std.freebsd: __sysctl
+outside std.freebsd: clock_gettime
+outside std.freebsd: cpuset_getaffinity
+outside std.freebsd: cpuset_setaffinity
+outside std.freebsd: fcntl
+outside std.freebsd: getrlimit
+outside std.freebsd: mmap
+outside std.freebsd: openat
+outside std.freebsd: setrlimit
 outside std.fuzz: call_code
 outside std.gpu: drop@dream
 outside std.gpu: gpu_begin@dream
@@ -124,8 +231,18 @@ outside std.gpu: gpu_vertices@dream
 outside std.gpu: gpu_write@dream
 outside std.intrinsics: own_place ensures lasting(result, 1)
 outside std.intrinsics: thread_ptr ensures lasting(result, 256)
+outside std.jni: free
+outside std.jni: malloc
+outside std.jni: pthread_key_create
+outside std.jni: pthread_setspecific
+outside std.jni: sched_yield
+outside std.jni: std.c.CStr.at
+outside std.jni: std.c.foreign fn(..) -> R.at
+outside std.jni: std.jni.new_text
+outside std.jni: std.jni.text_from
 outside std.landing: _setjmp@c
 outside std.landing: asm landed_on_arm 976b467f
+outside std.landing: asm landed_on_riscv aa7d3ba2
 outside std.landing: asm landed_on_windows 45c87ba3
 outside std.landing: asm landed_on_x64 4d3e8db7
 outside std.landing: std.c.Callback<T>.lend
@@ -181,22 +298,6 @@ outside std.oledrop: std.c.foreign fn(..) -> R.at
 outside std.orders: call_addr
 outside std.orders: switch_stack
 outside std.os: call_addr
-outside std.page: net_address@dream
-outside std.page: net_answer@dream
-outside std.page: net_answer_drop@dream
-outside std.page: net_answer_take@dream
-outside std.page: net_answer_wait@dream
-outside std.page: net_close@dream
-outside std.page: net_code@dream
-outside std.page: net_drop@dream
-outside std.page: net_fetch@dream
-outside std.page: net_next@dream
-outside std.page: net_send@dream
-outside std.page: net_sent@dream
-outside std.page: net_socket@dream
-outside std.page: net_state@dream
-outside std.page: net_take@dream
-outside std.page: net_wait@dream
 outside std.paging: dsb
 outside std.paging: invlpg
 outside std.paging: isb
@@ -246,11 +347,20 @@ outside std.store: store_find@dream
 outside std.store: store_put@dream
 outside std.store: store_remove@dream
 outside std.store: store_take@dream
+outside std.sys: __errno
 outside std.sys: __errno_location
 outside std.sys: __error
+outside std.sys: __getcwd
 outside std.sys: __getdirentries64
+outside std.sys: __realpathat
+outside std.sys: __specialfd
+outside std.sys: __sysctl
+outside std.sys: __sysctlbyname
 outside std.sys: _exit
+outside std.sys: _umtx_op
+outside std.sys: a call of Linux
 outside std.sys: accept
+outside std.sys: accept4
 outside std.sys: access
 outside std.sys: alarm
 outside std.sys: asm cache_lines_on_arm d795f1b1
@@ -258,34 +368,45 @@ outside std.sys: asm renew_on_arm 7b0f54e3
 outside std.sys: bind
 outside std.sys: call_addr
 outside std.sys: chdir
-outside std.sys: chmod
 outside std.sys: clock_gettime_nsec_np
 outside std.sys: clonefile
 outside std.sys: close
+outside std.sys: close_range
 outside std.sys: confstr
 outside std.sys: connect
+outside std.sys: copy_file_range
 outside std.sys: dup2
+outside std.sys: execve
 outside std.sys: exit
+outside std.sys: extattr_delete_file
+outside std.sys: extattr_get_file
+outside std.sys: extattr_list_file
+outside std.sys: extattr_set_file
 outside std.sys: faccessat
 outside std.sys: fchmod
+outside std.sys: fchmodat
 outside std.sys: fchownat
 outside std.sys: fcntl
 outside std.sys: fcopyfile
+outside std.sys: fdatasync
 outside std.sys: flock
 outside std.sys: fork
 outside std.sys: freeifaddrs
+outside std.sys: fspacectl
 outside std.sys: fstat
 outside std.sys: fstatat
 outside std.sys: fsync
 outside std.sys: ftruncate
 outside std.sys: getattrlistbulk
 outside std.sys: getcwd
+outside std.sys: getdirentries
 outside std.sys: getegid
 outside std.sys: getentropy
 outside std.sys: geteuid
 outside std.sys: getgrgid_r
 outside std.sys: getgrnam
 outside std.sys: getgrnam_r
+outside std.sys: getgroups
 outside std.sys: getgroups$DARWIN_EXTSN
 outside std.sys: getifaddrs
 outside std.sys: getloadavg
@@ -296,6 +417,7 @@ outside std.sys: getpid
 outside std.sys: getpwnam
 outside std.sys: getpwnam_r
 outside std.sys: getpwuid_r
+outside std.sys: getrandom
 outside std.sys: getrlimit
 outside std.sys: getrusage
 outside std.sys: getsockname
@@ -304,12 +426,18 @@ outside std.sys: getxattr
 outside std.sys: grantpt
 outside std.sys: host_statistics64
 outside std.sys: if_nametoindex
+outside std.sys: inotify_add_watch_at
+outside std.sys: inotify_rm_watch
 outside std.sys: ioctl
 outside std.sys: isatty
 outside std.sys: kevent
 outside std.sys: kill
 outside std.sys: kqueue
-outside std.sys: link
+outside std.sys: kqueuex
+outside std.sys: ktimer_create
+outside std.sys: ktimer_delete
+outside std.sys: ktimer_settime
+outside std.sys: linkat
 outside std.sys: listen
 outside std.sys: listxattr
 outside std.sys: lseek
@@ -329,7 +457,9 @@ outside std.sys: os_sync_wait_on_address_with_timeout
 outside std.sys: os_sync_wake_by_address_all
 outside std.sys: os_sync_wake_by_address_any
 outside std.sys: pipe
+outside std.sys: pipe2
 outside std.sys: poll
+outside std.sys: posix_fallocate
 outside std.sys: posix_spawn
 outside std.sys: posix_spawn_file_actions_addchdir_np
 outside std.sys: posix_spawn_file_actions_adddup2
@@ -360,53 +490,66 @@ outside std.sys: read
 outside std.sys: readlink
 outside std.sys: realpath
 outside std.sys: recv
+outside std.sys: recvfrom
 outside std.sys: recvmsg
 outside std.sys: removexattr
 outside std.sys: rename
+outside std.sys: renameat2
 outside std.sys: renamex_np
 outside std.sys: rmdir
+outside std.sys: sched_getcpu
 outside std.sys: sched_yield
 outside std.sys: send
 outside std.sys: sendfile
 outside std.sys: sendmsg
+outside std.sys: sendto
+outside std.sys: setitimer
+outside std.sys: setpgid
 outside std.sys: setsid
 outside std.sys: setsockopt
 outside std.sys: setxattr
+outside std.sys: shm_open2
 outside std.sys: shutdown
+outside std.sys: sigaction
 outside std.sys: sigaltstack
 outside std.sys: signal
+outside std.sys: sigprocmask
+outside std.sys: sigtimedwait
 outside std.sys: socket
 outside std.sys: socketpair
 outside std.sys: stat
 outside std.sys: statfs
 outside std.sys: strlen
-outside std.sys: symlink
+outside std.sys: symlinkat
 outside std.sys: sys_icache_invalidate
 outside std.sys: syscall 21
 outside std.sys: syscall 220
 outside std.sys: syscall 233
-outside std.sys: syscall 34
-outside std.sys: syscall 35
-outside std.sys: syscall 38
 outside std.sys: syscall 441
 outside std.sys: syscall 57
 outside std.sys: syscall 82
 outside std.sys: syscall 83
 outside std.sys: syscall 84
 outside std.sys: syscall 87
-outside std.sys: syscall if on_arm() { 220 } else { 56 }
+outside std.sys: syscall RENEW_CODE
+outside std.sys: syscall common_number(number)
+outside std.sys: syscall if on_x64() { 56 } else { 220 }
 outside std.sys: syscall number
-outside std.sys: syscall number_on_arm(number)
 outside std.sys: sysconf
 outside std.sys: sysctlbyname
 outside std.sys: task_info
 outside std.sys: tcgetattr
 outside std.sys: tcsetattr
+outside std.sys: thr_exit
+outside std.sys: thr_self
+outside std.sys: thr_set_name
 outside std.sys: uname
 outside std.sys: unlink
 outside std.sys: unlinkat
 outside std.sys: unlockpt
 outside std.sys: utimensat
+outside std.sys: vfork
+outside std.sys: vm_region_64
 outside std.sys: vsyslog
 outside std.sys: wait4
 outside std.sys: write
@@ -479,6 +622,245 @@ outside std.web: screen_open@dream
 outside std.web: screen_pad@dream
 outside std.web: screen_size@dream
 outside std.web: screen_title@dream
+outside std.win32: AcceptEx@mswsock
+outside std.win32: AdjustWindowRectEx@user32
+outside std.win32: BeginPaint@user32
+outside std.win32: BitBlt@gdi32
+outside std.win32: CancelIoEx@kernel32
+outside std.win32: CancelSynchronousIo@kernel32
+outside std.win32: ChangeTimerQueueTimer@kernel32
+outside std.win32: ClientToScreen@user32
+outside std.win32: CloseClipboard@user32
+outside std.win32: CloseHandle@kernel32
+outside std.win32: ClosePseudoConsole@kernel32
+outside std.win32: CoCreateInstance@ole32
+outside std.win32: CoInitializeEx@ole32
+outside std.win32: CoTaskMemFree@ole32
+outside std.win32: CoUninitialize@ole32
+outside std.win32: CreateCompatibleBitmap@gdi32
+outside std.win32: CreateCompatibleDC@gdi32
+outside std.win32: CreateDIBSection@gdi32
+outside std.win32: CreateEventW@kernel32
+outside std.win32: CreateFileMappingW@kernel32
+outside std.win32: CreateFileW@kernel32
+outside std.win32: CreateFontW@gdi32
+outside std.win32: CreateIoCompletionPort@kernel32
+outside std.win32: CreateJobObjectW@kernel32
+outside std.win32: CreateNamedPipeW@kernel32
+outside std.win32: CreatePen@gdi32
+outside std.win32: CreatePipe@kernel32
+outside std.win32: CreateProcessW@kernel32
+outside std.win32: CreatePseudoConsole@kernel32
+outside std.win32: CreateSolidBrush@gdi32
+outside std.win32: CreateSymbolicLinkW@kernel32
+outside std.win32: CreateThread@kernel32
+outside std.win32: CreateTimerQueueTimer@kernel32
+outside std.win32: CreateWaitableTimerExW@kernel32
+outside std.win32: CreateWindowExW@user32
+outside std.win32: DefWindowProcW@user32
+outside std.win32: DeleteDC@gdi32
+outside std.win32: DeleteObject@gdi32
+outside std.win32: DeleteProcThreadAttributeList@kernel32
+outside std.win32: DeleteTimerQueueTimer@kernel32
+outside std.win32: DestroyWindow@user32
+outside std.win32: DeviceIoControl@kernel32
+outside std.win32: DispatchMessageW@user32
+outside std.win32: DuplicateHandle@kernel32
+outside std.win32: EmptyClipboard@user32
+outside std.win32: EndPaint@user32
+outside std.win32: EnumDisplayMonitors@user32
+outside std.win32: EnumWindows@user32
+outside std.win32: ExitProcess@kernel32
+outside std.win32: FillRect@user32
+outside std.win32: FlsAlloc@kernel32
+outside std.win32: FlsFree@kernel32
+outside std.win32: FlsSetValue@kernel32
+outside std.win32: FlushFileBuffers@kernel32
+outside std.win32: FlushInstructionCache@kernel32
+outside std.win32: FormatMessageW@kernel32
+outside std.win32: FreeAddrInfoExW@ws2_32
+outside std.win32: FreeEnvironmentStringsW@kernel32
+outside std.win32: FreeLibrary@kernel32
+outside std.win32: GenerateConsoleCtrlEvent@kernel32
+outside std.win32: GetActiveProcessorCount@kernel32
+outside std.win32: GetAdaptersAddresses@iphlpapi
+outside std.win32: GetAddrInfoExCancel@ws2_32
+outside std.win32: GetAddrInfoExOverlappedResult@ws2_32
+outside std.win32: GetAddrInfoExW@ws2_32
+outside std.win32: GetAsyncKeyState@user32
+outside std.win32: GetClientRect@user32
+outside std.win32: GetClipboardData@user32
+outside std.win32: GetCommandLineW@kernel32
+outside std.win32: GetComputerNameExW@kernel32
+outside std.win32: GetComputerNameW@kernel32
+outside std.win32: GetConsoleCP@kernel32
+outside std.win32: GetConsoleMode@kernel32
+outside std.win32: GetConsoleScreenBufferInfo@kernel32
+outside std.win32: GetCurrentDirectoryW@kernel32
+outside std.win32: GetCurrentProcess@kernel32
+outside std.win32: GetCurrentProcessId@kernel32
+outside std.win32: GetCurrentProcessorNumber@kernel32
+outside std.win32: GetCurrentThreadStackLimits@kernel32
+outside std.win32: GetCursorPos@user32
+outside std.win32: GetDC@user32
+outside std.win32: GetDpiForWindow@user32
+outside std.win32: GetEnvironmentStringsW@kernel32
+outside std.win32: GetEnvironmentVariableW@kernel32
+outside std.win32: GetExitCodeProcess@kernel32
+outside std.win32: GetFileAttributesW@kernel32
+outside std.win32: GetFileSizeEx@kernel32
+outside std.win32: GetFileType@kernel32
+outside std.win32: GetFinalPathNameByHandleW@kernel32
+outside std.win32: GetForegroundWindow@user32
+outside std.win32: GetFullPathNameW@kernel32
+outside std.win32: GetKeyState@user32
+outside std.win32: GetLastError@kernel32
+outside std.win32: GetMessageW@user32
+outside std.win32: GetModuleFileNameW@kernel32
+outside std.win32: GetModuleHandleA@kernel32
+outside std.win32: GetModuleHandleW@kernel32
+outside std.win32: GetMonitorInfoW@user32
+outside std.win32: GetOverlappedResult@kernel32
+outside std.win32: GetProcAddress@kernel32
+outside std.win32: GetProcessAffinityMask@kernel32
+outside std.win32: GetProcessHeap@kernel32
+outside std.win32: GetProcessTimes@kernel32
+outside std.win32: GetQueuedCompletionStatusEx@kernel32
+outside std.win32: GetStdHandle@kernel32
+outside std.win32: GetStockObject@gdi32
+outside std.win32: GetSystemInfo@kernel32
+outside std.win32: GetSystemMetrics@user32
+outside std.win32: GetSystemTimeAsFileTime@kernel32
+outside std.win32: GetSystemTimePreciseAsFileTime@kernel32
+outside std.win32: GetTempPathW@kernel32
+outside std.win32: GetTextExtentPoint32W@gdi32
+outside std.win32: GetTickCount64@kernel32
+outside std.win32: GetTokenInformation@advapi32
+outside std.win32: GetUserNameW@advapi32
+outside std.win32: GetWindowLongPtrW@user32
+outside std.win32: GetWindowRect@user32
+outside std.win32: GetWindowTextW@user32
+outside std.win32: GlobalAlloc@kernel32
+outside std.win32: GlobalFree@kernel32
+outside std.win32: GlobalLock@kernel32
+outside std.win32: GlobalMemoryStatusEx@kernel32
+outside std.win32: GlobalUnlock@kernel32
+outside std.win32: HeapAlloc@kernel32
+outside std.win32: HeapFree@kernel32
+outside std.win32: InitializeProcThreadAttributeList@kernel32
+outside std.win32: InvalidateRect@user32
+outside std.win32: IsWindow@user32
+outside std.win32: K32EnumProcessModules@kernel32
+outside std.win32: K32GetProcessMemoryInfo@kernel32
+outside std.win32: KillTimer@user32
+outside std.win32: LoadCursorW@user32
+outside std.win32: LoadIconW@user32
+outside std.win32: LoadLibraryExW@kernel32
+outside std.win32: LoadLibraryW@kernel32
+outside std.win32: LocalFree@kernel32
+outside std.win32: LockFileEx@kernel32
+outside std.win32: MapViewOfFile@kernel32
+outside std.win32: MessageBoxW@user32
+outside std.win32: MonitorFromWindow@user32
+outside std.win32: MoveWindow@user32
+outside std.win32: OpenClipboard@user32
+outside std.win32: OpenProcess@kernel32
+outside std.win32: OpenProcessToken@advapi32
+outside std.win32: OutputDebugStringW@kernel32
+outside std.win32: PeekConsoleInputW@kernel32
+outside std.win32: PeekMessageW@user32
+outside std.win32: PostMessageW@user32
+outside std.win32: PostQueuedCompletionStatus@kernel32
+outside std.win32: PostQuitMessage@user32
+outside std.win32: ProcessPrng@bcryptprimitives
+outside std.win32: QueryInterruptTime@api-ms-win-core-realtime-l1-1-1
+outside std.win32: QueryInterruptTimePrecise@api-ms-win-core-realtime-l1-1-1
+outside std.win32: QueryPerformanceCounter@kernel32
+outside std.win32: QueryPerformanceFrequency@kernel32
+outside std.win32: ReadConsoleInputW@kernel32
+outside std.win32: ReadConsoleW@kernel32
+outside std.win32: ReadDirectoryChangesW@kernel32
+outside std.win32: ReadFile@kernel32
+outside std.win32: Rectangle@gdi32
+outside std.win32: RegCloseKey@advapi32
+outside std.win32: RegCreateKeyExW@advapi32
+outside std.win32: RegDeleteValueW@advapi32
+outside std.win32: RegEnumKeyExW@advapi32
+outside std.win32: RegOpenKeyExW@advapi32
+outside std.win32: RegQueryValueExW@advapi32
+outside std.win32: RegSetValueExW@advapi32
+outside std.win32: RegisterClassExW@user32
+outside std.win32: RegisterWaitForSingleObject@kernel32
+outside std.win32: ReleaseCapture@user32
+outside std.win32: ReleaseDC@user32
+outside std.win32: ResetEvent@kernel32
+outside std.win32: ResizePseudoConsole@kernel32
+outside std.win32: SHGetKnownFolderPath@shell32
+outside std.win32: ScreenToClient@user32
+outside std.win32: SelectObject@gdi32
+outside std.win32: SendMessageW@user32
+outside std.win32: SetBkMode@gdi32
+outside std.win32: SetCapture@user32
+outside std.win32: SetClipboardData@user32
+outside std.win32: SetConsoleCtrlHandler@kernel32
+outside std.win32: SetConsoleMode@kernel32
+outside std.win32: SetCurrentDirectoryW@kernel32
+outside std.win32: SetCursor@user32
+outside std.win32: SetEnvironmentVariableW@kernel32
+outside std.win32: SetEvent@kernel32
+outside std.win32: SetFileCompletionNotificationModes@kernel32
+outside std.win32: SetFileInformationByHandle@kernel32
+outside std.win32: SetFilePointerEx@kernel32
+outside std.win32: SetFocus@user32
+outside std.win32: SetForegroundWindow@user32
+outside std.win32: SetInformationJobObject@kernel32
+outside std.win32: SetLastError@kernel32
+outside std.win32: SetProcessDpiAwarenessContext@user32
+outside std.win32: SetStdHandle@kernel32
+outside std.win32: SetTextColor@gdi32
+outside std.win32: SetThreadDescription@kernel32
+outside std.win32: SetThreadErrorMode@kernel32
+outside std.win32: SetThreadGroupAffinity@kernel32
+outside std.win32: SetThreadStackGuarantee@kernel32
+outside std.win32: SetTimer@user32
+outside std.win32: SetWaitableTimer@kernel32
+outside std.win32: SetWindowLongPtrW@user32
+outside std.win32: SetWindowPos@user32
+outside std.win32: SetWindowTextW@user32
+outside std.win32: ShellExecuteW@shell32
+outside std.win32: ShowWindow@user32
+outside std.win32: Sleep@kernel32
+outside std.win32: StretchDIBits@gdi32
+outside std.win32: SwitchToThread@kernel32
+outside std.win32: TerminateJobObject@kernel32
+outside std.win32: TerminateProcess@kernel32
+outside std.win32: TextOutW@gdi32
+outside std.win32: TranslateMessage@user32
+outside std.win32: UnlockFileEx@kernel32
+outside std.win32: UnmapViewOfFile@kernel32
+outside std.win32: UnregisterClassW@user32
+outside std.win32: UnregisterWaitEx@kernel32
+outside std.win32: UpdateProcThreadAttribute@kernel32
+outside std.win32: UpdateWindow@user32
+outside std.win32: VirtualAlloc@kernel32
+outside std.win32: VirtualFree@kernel32
+outside std.win32: VirtualProtect@kernel32
+outside std.win32: WSAGetLastError@ws2_32
+outside std.win32: WSAIoctl@ws2_32
+outside std.win32: WSARecv@ws2_32
+outside std.win32: WSARecvFrom@ws2_32
+outside std.win32: WSASend@ws2_32
+outside std.win32: WSASendTo@ws2_32
+outside std.win32: WSASocketW@ws2_32
+outside std.win32: WSAStartup@ws2_32
+outside std.win32: WaitForMultipleObjects@kernel32
+outside std.win32: WaitForSingleObject@kernel32
+outside std.win32: WaitOnAddress@api-ms-win-core-synch-l1-2-0
+outside std.win32: WakeByAddressAll@api-ms-win-core-synch-l1-2-0
+outside std.win32: WakeByAddressSingle@api-ms-win-core-synch-l1-2-0
+outside std.win32: WriteConsoleW@kernel32
+outside std.win32: WriteFile@kernel32
+outside std.win32: std.c.WStr.at
 outside std.windows: CancelIoEx@kernel32
 outside std.windows: CancelSynchronousIo@kernel32
 outside std.windows: CertCloseStore@crypt32
@@ -722,114 +1104,6 @@ outside std.winscreen: TrackPopupMenuEx@user32
 outside std.winscreen: TranslateMessage@user32
 outside std.winscreen: ValidateRect@user32
 outside std.winscreen: call_addr
-std.actor.One<A>.act: lent(shard_at(s), 1)
-std.actor.Turn<A>.apply: lent(card_at(c), 1)
-std.actor.Turn<A>.apply: within(card_at(c), 1)
-std.actor.Turn<A>.name: lent(card_at(self.card), 1)
-std.actor.Turn<A>.state: ready(state_of(self.card), 1)
-std.actor.asker_at: aligned(at)
-std.actor.base_of: i < ptr_peek(roster_of(s)).room && aligned(ptr_peek(roster_of(s)).slots)
-std.actor.base_of: ready(card_at(card), 1)
-std.actor.begin: lent(card_at(c), 1)
-std.actor.begin: within(card_at(c), 1)
-std.actor.break_circles: lent(asker_at(asker), 1)
-std.actor.break_circles: ready(asker_at(asker), 1)
-std.actor.break_circles: ready(asker_at(asker), 1)
-std.actor.break_circles: ready(card_at(card), 1)
-std.actor.break_circles: ready(card_at(card), 1)
-std.actor.break_circles: ready(card_at(card), 1)
-std.actor.call_asker: within(asker_at(at), 1)
-std.actor.call_first: lent(asker_at(at), 1)
-std.actor.card_at: aligned(at)
-std.actor.clean: lent(shard_at(s), 1)
-std.actor.close_shard: alone(heap_at(s), 1)
-std.actor.close_shard: ready(heap_at(s), 1)
-std.actor.end_turn: lent(card_at(c), 1)
-std.actor.end_turn: ready(card_at(c), 1)
-std.actor.end_turn: ready(card_at(c), 1)
-std.actor.finish_events: lent(shard_at(s), 1)
-std.actor.flag: within(card_at(c), 1)
-std.actor.give_back_pending: within(card_at(c), 1)
-std.actor.hand_on: inside(addr_of(ptr_load(card_at(c)).3), 1)
-std.actor.hand_on: lent(card_at(c), 1)
-std.actor.hand_on: ready(card_at(c), 1)
-std.actor.has: ready(card_at(c), 1)
-std.actor.heap_at: aligned(heap_of(s))
-std.actor.heap_at: ensures lasting(result, 1)
-std.actor.host_actors: lent(shard_at(s), 1)
-std.actor.keep_house: lent(roster_of(s), 1)
-std.actor.link: within(card_at(at), 1)
-std.actor.look_around: within(card_at(at), 1)
-std.actor.look_around: within(card_at(at), 1)
-std.actor.make_room_for_one: lent(card_at(at), 1)
-std.actor.may_sleep: lent(card_at(c), 1)
-std.actor.may_sleep: ready(card_at(c), 1)
-std.actor.name_of: is_text(text_at(ptr_peek(card_at(c)).name, ptr_peek(card_at(c)).name_len as usize))
-std.actor.new_card: inside(card_at(at), 1)
-std.actor.next_to_wake: ready(card_at(at), 1)
-std.actor.note_alarm: ready(state_of(c), 1)
-std.actor.open_shards: Vec keeps `inside(ptr, cap) && len <= cap` when built
-std.actor.open_shards: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.actor.open_shards: Vec keeps `owned(ptr, cap)` when built
-std.actor.open_shards: Vec keeps `owned(ptr, cap)` when passed
-std.actor.open_shards: Vec keeps `ready(ptr, len)` when built
-std.actor.open_shards: i < ptr_peek(roster).room && aligned(ptr_peek(roster).slots)
-std.actor.put_to_sleep: lent(card_at(at), 1)
-std.actor.put_to_sleep: ready(card_at(c), 1)
-std.actor.put_to_sleep: ready(card_at(c), 1)
-std.actor.put_to_sleep: within(card_at(c), 1)
-std.actor.queue_to_wake: within(card_at(c), 1)
-std.actor.read_old: ready(head_at(old.at), 1)
-std.actor.read_old: within(card_at(c), 1)
-std.actor.read_record: wanted >= room && within(int_to_ptr(at), 0)
-std.actor.recall: aligned(at + HEAD)
-std.actor.recall: ready(head_at(at), 1)
-std.actor.recall: ready(int_to_ptr(at + HEAD), 1)
-std.actor.refresh: lent(card_at(card), 1)
-std.actor.refresh: lent(shard_at(s), 1)
-std.actor.refresh: ready(card_at(card), 1)
-std.actor.remember: inside(state_of(c), 1)
-std.actor.remember: ready(head_at(old.at), 1)
-std.actor.ring_at: ptr_peek(shard_at(s)).bell == 0 || lasting(bell_at(ptr_peek(shard_at(s)).bell), 1)
-std.actor.ring_one: lent(shard_at(s), 1)
-std.actor.ring_one: ready(card_at(card), 1)
-std.actor.ring_one: ready(card_at(card), 1)
-std.actor.set_name: apart(int_to_ptr(at), slice_ptr(name), name.len)
-std.actor.set_name: inside(int_to_ptr(at), name.len)
-std.actor.shard_at: aligned(at)
-std.actor.shard_at: ensures lasting(result, 1)
-std.actor.shut: lent(card_at(at), 1)
-std.actor.shut: ready(card_at(at), 1)
-std.actor.state_of: aligned(c + (size_of() + 15 &% ~15))
-std.actor.step_out: within(asker_at(previous), 1)
-std.actor.step_out: within(card_at(c), 1)
-std.actor.take_picture: lent(shard_at(s), 1)
-std.actor.take_picture: ready(state_of(c), 1)
-std.actor.take_turn: inside(addr_of(ptr_load(card_at(c)).3), 1)
-std.actor.take_turn: lent(card_at(c), 1)
-std.actor.take_turn: lent(card_at(c), 1)
-std.actor.take_turn: lent(roster_of(s), 1)
-std.actor.take_turn: ready(card_at(at), 1)
-std.actor.take_turn: ready(card_at(c), 1)
-std.actor.take_turn: ready(card_at(c), 1)
-std.actor.take_turn: within(card_at(c), 1)
-std.actor.text_at: ready(int_to_ptr(at), len)
-std.actor.throw_away: within(card_at(c), 1)
-std.actor.tidy_up: inside(state_of(c), 1)
-std.actor.tidy_up: ready(state_of(c), 1)
-std.actor.undo: within(card_at(c), 1)
-std.actor.unlink: within(card_at(next), 1)
-std.actor.unlink: within(card_at(previous), 1)
-std.actor.wait_in_line: lent(asker_at(ptr_to_int(a)), 1)
-std.actor.wait_in_line: lent(book_of(s), 1) && bell != 0 && lasting(bell_at(bell), 1)
-std.actor.wait_in_line: lent(book_of(s), 1) && bell != 0 && lasting(bell_at(bell), 1)
-std.actor.wait_in_line: what a turn of this loop gives away is its own again in the next
-std.actor.wait_in_line: within(asker_at(ptr_peek(card_at(c)).last), 1)
-std.actor.wake: lent(card_at(c), 1)
-std.actor.wake: within(card_at(c), 1)
-std.actor.wake: within(card_at(c), 1)
-std.actor.write_down: aligned(ptr_to_int(int_to_ptr(ptr_to_int(slice_ptr(ptr_peek(card_at(c)).pending)))))
-std.actor.write_down: inside(ptr_cast(int_to_ptr(ptr_to_int(slice_ptr(ptr_peek(card_at(c)).pending)))), 1)
 std.alloc.Arena.alloc: ensures inside(result, size)
 std.alloc.Arena.alloc_zeroed: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.alloc_zeroed: self.chunk.at != 0 && aligned_to(self.chunk.at, CHUNK_HEADER)
@@ -935,6 +1209,16 @@ std.alloc.Heap.release: aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.Heap.release: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && chunk.bytes() >= FIRST_CHUNK
 std.alloc.Heap.release: what a turn of this loop gives away is its own again in the next
 std.alloc.Heap.take_page: power_of_two(if bytes.is_power_of_two() { min(bytes, 64) } else { 16 })
+std.alloc.InHeap.alloc: alone(heap_at(self.heap), 1)
+std.alloc.InHeap.alloc: ready(heap_at(self.heap), 1)
+std.alloc.InHeap.alloc_zeroed: alone(heap_at(self.heap), 1)
+std.alloc.InHeap.alloc_zeroed: ready(heap_at(self.heap), 1)
+std.alloc.InHeap.forget: alone(heap_at(self.heap), 1)
+std.alloc.InHeap.forget: ready(heap_at(self.heap), 1)
+std.alloc.InHeap.free: alone(heap_at(self.heap), 1)
+std.alloc.InHeap.free: ready(heap_at(self.heap), 1)
+std.alloc.InHeap.grow: alone(heap_at(self.heap), 1)
+std.alloc.InHeap.grow: ready(heap_at(self.heap), 1)
 std.alloc.SharedArena.alloc: ensures inside(result, size)
 std.alloc.SharedArena.alloc: ensures inside(result, size)
 std.alloc.SharedArena.alloc: ensures owned(result, size)
@@ -961,7 +1245,10 @@ std.alloc.cache_here: Cache keeps `at == 0 || lasting(int_to_ptr(at), CACHE_BYTE
 std.alloc.cache_or_new: ensures result.at != 0 && within(int_to_ptr(result.at), 0)
 std.alloc.cached_chunk: ensures aligned_to(result, CHUNK_HEADER)
 std.alloc.cached_chunk: ensures result == 0 || mine(int_to_ptr(result), FIRST_CHUNK << class)
+std.alloc.chunk_size_for: ensures aligned(result) && result >= size && result >= FIRST_CHUNK
 std.alloc.chunks_of: ready(arena, 1)
+std.alloc.dedicated_size_for: ensures aligned(result) && result >= size
+std.alloc.dedicated_size_for: ensures aligned(result) && result >= size
 std.alloc.drop_dedicated: found.chunk.at != 0 && mine(int_to_ptr(found.chunk.at), found.chunk.bytes()) && found.chunk.bytes() >= FIRST_CHUNK
 std.alloc.empty_cache: mine(int_to_ptr(chunk.at), FIRST_CHUNK << class)
 std.alloc.empty_cache: mine(int_to_ptr(rest.at), rest.bytes)
@@ -984,6 +1271,7 @@ std.alloc.give_bytes: aligned_to(at, CHUNK_HEADER)
 std.alloc.give_bytes: at != 0 && mine(int_to_ptr(at), chunk_size_for(size)) && chunk_size_for(size) >= FIRST_CHUNK
 std.alloc.grow_dedicated: Chunk keeps `at == 0 || lasting(int_to_ptr(at), 1)` when built
 std.alloc.grow_dedicated: mine(int_to_ptr(chunk.at), had)
+std.alloc.heap_at: aligned(at)
 std.alloc.holds: ready(ptr_add(p, i), 1)
 std.alloc.holds: within(p, i)
 std.alloc.is_zero: ready(ptr_add(p, i), 1)
@@ -995,11 +1283,169 @@ std.alloc.take_chunk: ensures aligned_to(result.0, CHUNK_HEADER) && result.1 >= 
 std.alloc.unmap_chunks: chunk.at != 0 && mine(int_to_ptr(chunk.at), chunk.bytes()) && aligned_to(chunk.at, CHUNK_HEADER)
 std.alloc.unmap_chunks: what a turn of this loop gives away is its own again in the next
 std.alloc.wake_rest: aligned(chunk)
-std.alloc.wake_rest: ensures result == 0 || mine(int_to_ptr(result), bytes)
+std.alloc.wake_rest: ensures result.0 == 0 || mine(int_to_ptr(result.0), result.1)
 std.alloc.wake_rest: inside(ptr_add(int_to_ptr(chunk), USED_MARK), 1)
-std.alloc.wake_rest: mine(int_to_ptr(rest.at), rest.bytes)
-std.alloc.wake_rest: mine(int_to_ptr(rest.at), rest.bytes)
+std.alloc.wake_rest: mine(int_to_ptr(chunk), size)
+std.alloc.wake_rest: mine(int_to_ptr(chunk), size)
 std.alloc.wake_rest: within(int_to_ptr(chunk), USED_MARK)
+std.android.leave_by: ready(leave_cell(), 1) && inside(leave_cell(), 1)
+std.android.leaves: ready(leave_cell(), 1)
+std.androidscreen.Answers.new: ready(jni_Answers_class(), 1)
+std.androidscreen.Builder.new: ready(place, 1)
+std.androidscreen.Builder.setAdapter: ready(place, 1)
+std.androidscreen.Builder.setMessage: ready(place, 1)
+std.androidscreen.Builder.setNegativeButton: ready(place, 1)
+std.androidscreen.Builder.setNeutralButton: ready(place, 1)
+std.androidscreen.Builder.setOnDismissListener: ready(place, 1)
+std.androidscreen.Builder.setPositiveButton: ready(place, 1)
+std.androidscreen.Builder.setTitle: ready(place, 1)
+std.androidscreen.Builder.show: ready(place, 1)
+std.androidscreen.CharSequence.toString: ready(place, 1)
+std.androidscreen.Choices.new: ready(jni_Choices_class(), 1)
+std.androidscreen.ClipData.getDescription: ready(place, 1)
+std.androidscreen.ClipData.getItemAt: ready(place, 1)
+std.androidscreen.ClipData.getItemCount: ready(place, 1)
+std.androidscreen.ClipData.newPlainText: ready(place, 1)
+std.androidscreen.ClipDescription.getLabel: ready(place, 1)
+std.androidscreen.ClipItem.coerceToText: ready(place, 1)
+std.androidscreen.ClipboardManager.getPrimaryClip: ready(place, 1)
+std.androidscreen.ClipboardManager.setPrimaryClip: ready(place, 1)
+std.androidscreen.Configuration.densityDpi: ready(place, 1)
+std.androidscreen.Configuration.uiMode: ready(place, 1)
+std.androidscreen.Dialog.dismiss: ready(place, 1)
+std.androidscreen.Display.getRefreshRate: ready(place, 1)
+std.androidscreen.DisplayCutout.getSafeInsetBottom: ready(place, 1)
+std.androidscreen.DisplayCutout.getSafeInsetLeft: ready(place, 1)
+std.androidscreen.DisplayCutout.getSafeInsetRight: ready(place, 1)
+std.androidscreen.DisplayCutout.getSafeInsetTop: ready(place, 1)
+std.androidscreen.Edges.new: ready(jni_Edges_class(), 1)
+std.androidscreen.EditorInfo.imeOptions: ready(place, 1)
+std.androidscreen.EditorInfo.inputType: ready(place, 1)
+std.androidscreen.EditorInfo.set_imeOptions: ready(place, 1)
+std.androidscreen.EditorInfo.set_inputType: ready(place, 1)
+std.androidscreen.InputMethodManager.hideSoftInputFromWindow: ready(place, 1)
+std.androidscreen.InputMethodManager.restartInput: ready(place, 1)
+std.androidscreen.InputMethodManager.showSoftInput: ready(place, 1)
+std.androidscreen.InsetsType.displayCutout: ready(place, 1)
+std.androidscreen.InsetsType.ime: ready(place, 1)
+std.androidscreen.InsetsType.statusBars: ready(place, 1)
+std.androidscreen.InsetsType.systemBars: ready(place, 1)
+std.androidscreen.JavaMenu.add: ready(place, 1)
+std.androidscreen.JavaMenu.setGroupDividerEnabled: ready(place, 1)
+std.androidscreen.JavaString.new: ready(place, 1)
+std.androidscreen.JavaWindow.getAttributes: ready(place, 1)
+std.androidscreen.JavaWindow.getDecorView: ready(place, 1)
+std.androidscreen.JavaWindow.getInsetsController: ready(place, 1)
+std.androidscreen.JavaWindow.setAttributes: ready(place, 1)
+std.androidscreen.JavaWindow.setDecorFitsSystemWindows: ready(place, 1)
+std.androidscreen.KeyCharacterMap.get: ready(place, 1)
+std.androidscreen.KeyCharacterMap.getDeadChar: ready(place, 1)
+std.androidscreen.KeyCharacterMap.load: ready(place, 1)
+std.androidscreen.LayoutParams.new: ready(place, 1)
+std.androidscreen.Line.new: ready(jni_Line_class(), 1)
+std.androidscreen.ListOfRows.add: ready(place, 1)
+std.androidscreen.ListOfRows.new: ready(place, 1)
+std.androidscreen.Main.addContentView: ready(place, 1)
+std.androidscreen.Main.finish: ready(place, 1)
+std.androidscreen.Main.getResources: ready(place, 1)
+std.androidscreen.Main.getSystemService: ready(place, 1)
+std.androidscreen.Main.getWindow: ready(place, 1)
+std.androidscreen.Main.getWindowManager: ready(place, 1)
+std.androidscreen.Main.setTheme: ready(place, 1)
+std.androidscreen.MenuItem.getItemId: ready(place, 1)
+std.androidscreen.MenuItem.setCheckable: ready(place, 1)
+std.androidscreen.MenuItem.setChecked: ready(place, 1)
+std.androidscreen.MenuItem.setEnabled: ready(place, 1)
+std.androidscreen.PopupMenu.getMenu: ready(place, 1)
+std.androidscreen.PopupMenu.new: ready(place, 1)
+std.androidscreen.PopupMenu.setOnMenuItemClickListener: ready(place, 1)
+std.androidscreen.PopupMenu.show: ready(place, 1)
+std.androidscreen.Resources.getConfiguration: ready(place, 1)
+std.androidscreen.Sides.bottom: ready(place, 1)
+std.androidscreen.Sides.left: ready(place, 1)
+std.androidscreen.Sides.right: ready(place, 1)
+std.androidscreen.Sides.top: ready(place, 1)
+std.androidscreen.Typist.new: ready(jni_Typist_class(), 1)
+std.androidscreen.View.getWindowToken: ready(place, 1)
+std.androidscreen.View.onApplyWindowInsets: ready(place, 1)
+std.androidscreen.View.requestFocus: ready(place, 1)
+std.androidscreen.View.setFocusable: ready(place, 1)
+std.androidscreen.View.setFocusableInTouchMode: ready(place, 1)
+std.androidscreen.View.setOnApplyWindowInsetsListener: ready(place, 1)
+std.androidscreen.View.setSystemUiVisibility: ready(place, 1)
+std.androidscreen.View.setX: ready(place, 1)
+std.androidscreen.View.setY: ready(place, 1)
+std.androidscreen.WindowInsets.getDisplayCutout: ready(place, 1)
+std.androidscreen.WindowInsets.getInsets: ready(place, 1)
+std.androidscreen.WindowInsets.getStableInsetBottom: ready(place, 1)
+std.androidscreen.WindowInsets.getSystemWindowInsetBottom: ready(place, 1)
+std.androidscreen.WindowInsets.getSystemWindowInsetLeft: ready(place, 1)
+std.androidscreen.WindowInsets.getSystemWindowInsetRight: ready(place, 1)
+std.androidscreen.WindowInsets.getSystemWindowInsetTop: ready(place, 1)
+std.androidscreen.WindowInsets.isVisible: ready(place, 1)
+std.androidscreen.WindowInsetsController.hide: ready(place, 1)
+std.androidscreen.WindowInsetsController.setSystemBarsAppearance: ready(place, 1)
+std.androidscreen.WindowInsetsController.setSystemBarsBehavior: ready(place, 1)
+std.androidscreen.WindowInsetsController.show: ready(place, 1)
+std.androidscreen.WindowLook.layoutInDisplayCutoutMode: ready(place, 1)
+std.androidscreen.WindowLook.set_layoutInDisplayCutoutMode: ready(place, 1)
+std.androidscreen.WindowManager.getDefaultDisplay: ready(place, 1)
+std.androidscreen.activity: aligned(with(_))
+std.androidscreen.activity_object: aligned(ptr_peek(activity()).object)
+std.androidscreen.activity_object: ready(activity(), 1)
+std.androidscreen.activity_object: ready(int_to_ptr(ptr_peek(activity()).object), 1)
+std.androidscreen.begins: aligned(at)
+std.androidscreen.begins: inside(ptr_peek(activity).callbacks, 1)
+std.androidscreen.begins: ready(activity, 1)
+std.androidscreen.begins: ready(activity, 1)
+std.androidscreen.begins: ready(app_cell(), 1) && inside(app_cell(), 1)
+std.androidscreen.has_app: ready(app_cell(), 1)
+std.androidscreen.heap: within(place(), 1)
+std.androidscreen.is_called: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.androidscreen.is_called: Vec keeps `owned(ptr, cap)` when passed
+std.androidscreen.is_called: Vec keeps `ready(ptr, len)` when passed
+std.androidscreen.jni_Typist_2_called: aligned(ptr_to_int(this))
+std.androidscreen.jni_Typist_2_called: ready(ptr_cast(this), 1)
+std.androidscreen.keep_log: within(place(), 1)
+std.androidscreen.leave: within(place(), 1)
+std.androidscreen.mark: Vec keeps `inside(ptr, cap) && len <= cap` when returned
+std.androidscreen.mark: Vec keeps `owned(ptr, cap)` when returned
+std.androidscreen.mark: Vec keeps `ready(ptr, len)` when returned
+std.androidscreen.new_desk: ready(app_cell(), 1)
+std.androidscreen.next: within(place(), 1)
+std.androidscreen.offer: aligned(typist)
+std.androidscreen.offer: ready(int_to_ptr(typist), 1)
+std.androidscreen.on_shown: aligned(told)
+std.androidscreen.on_shown: ready(int_to_ptr(told), 1)
+std.androidscreen.paint: aligned(place[0])
+std.androidscreen.paint: inside(ptr_add(row, x), 1)
+std.androidscreen.paint: within(int_to_ptr(place[0]), y * about.stride as usize)
+std.androidscreen.paint: within(row, x)
+std.androidscreen.place: aligned(atomic_load(app_cell()))
+std.androidscreen.place: ready(app_cell(), 1)
+std.androidscreen.prepare_entry: ready(activity, 1)
+std.androidscreen.prepare_entry: ready(activity, 1)
+std.androidscreen.prepare_entry: ready(each, 1)
+std.androidscreen.prepare_entry: ready(each, 1)
+std.androidscreen.prepare_entry: ready(environ(), 1)
+std.androidscreen.prepare_entry: within(each, 1)
+std.androidscreen.prepare_window: aligned(before)
+std.androidscreen.run: within(place(), 1)
+std.androidscreen.show: aligned(told)
+std.androidscreen.show: inside(int_to_ptr(told), 1)
+std.androidscreen.show_keyboard: aligned(typist)
+std.androidscreen.show_keyboard: ready(int_to_ptr(typist), 1)
+std.androidscreen.show_question: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.androidscreen.show_question: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.androidscreen.show_question: Vec keeps `inside(ptr, cap) && len <= cap` when passed
+std.androidscreen.show_question: Vec keeps `owned(ptr, cap)` when passed
+std.androidscreen.show_question: Vec keeps `owned(ptr, cap)` when passed
+std.androidscreen.show_question: Vec keeps `owned(ptr, cap)` when passed
+std.androidscreen.show_question: Vec keeps `ready(ptr, len)` when passed
+std.androidscreen.show_question: Vec keeps `ready(ptr, len)` when passed
+std.androidscreen.show_question: Vec keeps `ready(ptr, len)` when passed
+std.androidscreen.stop_asking: aligned(at)
+std.androidscreen.with: within(place(), 1)
 std.appkit.act: ready(p, 1)
 std.appkit.answered: alone(p, 1)
 std.appkit.answered: ptr_peek(p).asker != 0 && lasting(fiber_at(ptr_peek(p).asker), 1)
@@ -1079,6 +1525,8 @@ std.appkit.give_screen_a_program: ready(d, 1)
 std.appkit.give_screen_a_program: ready(pane_at(ptr_peek(d).first), 1)
 std.appkit.has_marked: ready(pane_of(me), 1)
 std.appkit.heap_of: within(p, 1)
+std.appkit.hear_letters: aligned(ptr_to_int(addr_of(event)))
+std.appkit.hear_letters: ready(p, 1)
 std.appkit.hit_test: aligned(ptr_to_int(ptr_peek(p).view))
 std.appkit.hit_test: aligned(ptr_to_int(t.element))
 std.appkit.hit_test: ready(p, 1)
@@ -1091,7 +1539,6 @@ std.appkit.is_read: alone(p, 1)
 std.appkit.is_read: ready(p, 1)
 std.appkit.items_of: aligned(ptr_to_int(addr_of(first.get())))
 std.appkit.items_of: aligned(ptr_to_int(addr_of(item.get())))
-std.appkit.key_down: aligned(ptr_to_int(addr_of(event)))
 std.appkit.key_down: ready(p, 1)
 std.appkit.key_up: ready(p, 1)
 std.appkit.leave_desk: aligned(ptr_to_int(ptr_peek(pane_at(first)).view))
@@ -1123,9 +1570,6 @@ std.appkit.node_value: aligned(ptr_to_int(number.give_up()))
 std.appkit.node_value: ready(p, 1)
 std.appkit.node_window: aligned(ptr_to_int(window))
 std.appkit.node_window: ready(p, 1)
-std.appkit.open: Vec keeps `inside(ptr, cap) && len <= cap` when left
-std.appkit.open: Vec keeps `owned(ptr, cap)` when left
-std.appkit.open: Vec keeps `ready(ptr, len)` when left
 std.appkit.open: aligned(desk)
 std.appkit.open: aligned(ptr_to_int(view))
 std.appkit.open: aligned(ptr_to_int(view))
@@ -1164,15 +1608,15 @@ std.appkit.set_composed: ready(p, 1)
 std.appkit.set_cursor: alone(p, 1)
 std.appkit.set_cursor: ready(p, 1)
 std.appkit.set_full: ready(pane_at(at), 1)
-std.appkit.set_menus: aligned(desk)
-std.appkit.set_menus: alone(d, 1)
-std.appkit.set_menus: ready(d, 1)
 std.appkit.set_size: ready(pane_at(at), 1)
 std.appkit.set_size: ready(ptr_peek(pane_at(at)).view, 1)
 std.appkit.should_quit: aligned(ptr_peek(pane_of(me)).desk)
 std.appkit.should_quit: ready(int_to_ptr(ptr_peek(pane_of(me)).desk), 1)
 std.appkit.should_quit: ready(p, 1)
 std.appkit.should_quit: ready(pane_of(me), 1)
+std.appkit.show_menus: aligned(desk)
+std.appkit.show_menus: alone(int_to_ptr(desk), 1)
+std.appkit.show_menus: ready(int_to_ptr(desk), 1)
 std.appkit.spot_of: aligned(ptr_to_int(object_getIndexedIvars(node)))
 std.appkit.state: ready(pane_at(at), 1)
 std.appkit.state: ready(ptr_peek(pane_at(at)).view, 1)
@@ -1388,9 +1832,7 @@ std.bytes.copy_on: ready(ptr_add(source, i), N)
 std.bytes.copy_on: within(source, i)
 std.bytes.copy_on: within(target, i)
 std.bytes.str.from_utf8_lossy: is_text(bytes)
-std.c.CStr.as_bytes: ready(int_to_ptr(self.place), self.len())
-std.c.CStr.len: ready(ptr_add(start, n), 1)
-std.c.CStr.len: within(start, n)
+std.c.WStr.as_units: aligned(self.place)
 std.c.call_beside: aligned(at)
 std.c.call_beside: ready(helper, 1)
 std.c.call_beside: within(helper, 1)
@@ -1405,26 +1847,19 @@ std.c.help: within(helper, 1)
 std.c.last_errno: ready(errno_place(), 1)
 std.c.member_of: aligned(ptr_to_int(addr_of(u)))
 std.c.member_of: ready(ptr_cast(addr_of(u)), 1)
-std.c.opened_on_windows: ready(ptr_cast(addr_of(words)), len)
+std.c.until_zero: invariant aligned(end)
+std.c.until_zero: ready(int_to_ptr(end), 1)
+std.c.until_zero: ready(int_to_ptr(place), (end -% place) / size_of())
 std.cells.block_at: aligned(at)
+std.cells.block_at: ensures lent(result, 1)
+std.cells.block_of: ensures lasting(result, 1) && lent(result, 1)
 std.cells.cell_at: aligned(at)
+std.cells.cell_at: ensures lasting(result, 1) && lent(result, 1)
 std.cells.close_cells: mine(int_to_ptr(at), BLOCK_BYTES)
-std.cells.close_cells: ready(addr_of(ptr_load(block).2), 1) && inside(addr_of(ptr_load(block).2), 1)
-std.cells.close_cells: ready(block, 1)
 std.cells.close_cells: what a turn of this loop gives away is its own again in the next
-std.cells.count_left: within(block, 1)
-std.cells.give_up: within(block, 1)
-std.cells.new_block: within(cell_at(cell), 1)
-std.cells.put_back: within(cell_at(cell), 1)
-std.cells.put_back_from: ready(block_of(cell), 1)
-std.cells.reclaim: within(block, 1)
+std.cells.give_up: mine(int_to_ptr(ptr_to_int(block)), BLOCK_BYTES)
 std.cells.take_cell: inside(addr_of(ptr_load(block_at(at)).6), 1)
-std.cells.take_cell: ready(block, 1)
-std.cells.take_cell: ready(block_at(at), 1)
-std.cells.take_cell: ready(cell_at(cell), 1)
-std.cells.take_cell: within(block_at(at), 1)
-std.changes.Watching.listen: aligned(at)
-std.changes.Watching.listen: ready(int_to_ptr(at), 1)
+std.cells.take_cell: lent(block, 1)
 std.code.Code.bytes: ready(int_to_ptr(self.place), self.room)
 std.code.Code.change: alone(int_to_ptr(self.place), self.room)
 std.code.Code.change: ready(int_to_ptr(self.place), self.room)
@@ -1456,7 +1891,7 @@ std.com.method: ready(int_to_ptr(object), 1)
 std.com.method: ready(ptr_add(table, index), 1)
 std.com.method: within(table, index)
 std.context.Room.begin: aligned(texts - HEAD)
-std.context.Room.begin: aligned_to(texts - HEAD, 16) && inside(int_to_ptr(texts - HEAD - 160), 20)
+std.context.Room.begin: aligned_to(texts - HEAD, 16) && inside(int_to_ptr(texts - HEAD - 192), 24)
 std.context.Room.begin: inside(int_to_ptr(texts - HEAD), 1)
 std.context.Room.free: mine(int_to_ptr(self.base), guard_bytes() + self.stack + FOR_TEXTS)
 std.context.Room.new: mine(int_to_ptr(base), bytes)
@@ -1485,24 +1920,20 @@ std.cores.Model.close: ready(self.floor, 1)
 std.cores.Model.close: ready(worker_at(at), 1)
 std.cores.Model.close: what a turn of this loop gives away is its own again in the next
 std.cores.Model.worker: lasting(self.floor, 1) && i < MOST_CORES
-std.cores.ReadyList.pop: ReadyList keeps `(first == 0 || lasting(mover_at(first), 1)) && (last == 0 || lasting(mover_at(last), 1))` when left
+std.cores.accept: lent(p, 1)
+std.cores.accept: lent(turn, 1)
+std.cores.accept: lent(turn, 1)
 std.cores.arrive: lent(addr_of(ptr_load(watch).2), 1)
 std.cores.arrive: lent(addr_of(ptr_load(watch).3), 1)
 std.cores.ask_order: at != 0 && lasting(mover_at(at), 1)
 std.cores.asked: aligned(ptr_load(ptr_add(thread_ptr(), ASKED_WORD)))
 std.cores.asked: ready(int_to_ptr(ptr_load(ptr_add(thread_ptr(), ASKED_WORD))), 1)
-std.cores.begin: Fiber keeps `(group_next == 0 || lasting(fiber_at(group_next), 1)) && (group_previous == 0 || lasting(fiber_at(group_previous), 1))` when a field is written
-std.cores.begin: Fiber keeps `(group_next == 0 || lasting(fiber_at(group_next), 1)) && (group_previous == 0 || lasting(fiber_at(group_previous), 1))` when a field is written
-std.cores.begin: aligned_to(base - 32, 16) && inside(int_to_ptr(base - 32 - 160), 20)
 std.cores.begin: apart(int_to_ptr(at - room), int_to_ptr(kept), kept_bytes)
 std.cores.begin: apart(int_to_ptr(base), int_to_ptr(env), env_bytes)
-std.cores.begin: inside(addr_of(ptr_load(fiber_at(head)).8), 1)
 std.cores.begin: inside(int_to_ptr(at - room), kept_bytes)
 std.cores.begin: inside(int_to_ptr(base), env_bytes)
-std.cores.begin: lasting(addr_of(ptr_load(p).0), 1)
 std.cores.begin: ready(int_to_ptr(env), env_bytes)
 std.cores.begin: ready(int_to_ptr(kept), kept_bytes)
-std.cores.begin: ready(mover_at(ptr_to_int(me)), 1)
 std.cores.best_place: lasting(f, 1) && last < MOST_CORES
 std.cores.block_at: aligned(at)
 std.cores.block_at: ensures lasting(result, 256)
@@ -1511,7 +1942,6 @@ std.cores.cancel: at != 0 && lasting(mover_at(at), 1)
 std.cores.cancel_in: lent(party_at(party), 1)
 std.cores.cancel_party: at != 0 && lasting(fiber_at(at), 1)
 std.cores.cancel_party: at != 0 && lasting(mover_at(at), 1)
-std.cores.cancel_party: lasting(addr_of(ptr_load(p).0), 1)
 std.cores.carry_out: waiter != 0 && lasting(mover_at(waiter), 1)
 std.cores.clear_marks: ready(state, 1) && inside(state, 1)
 std.cores.close: aligned(block)
@@ -1528,64 +1958,47 @@ std.cores.close: ready(worker_at(at), 1)
 std.cores.close: ready(worker_at(ptr_peek(f).first), 1)
 std.cores.close: what a turn of this loop gives away is its own again in the next
 std.cores.close: what a turn of this loop gives away is its own again in the next
-std.cores.copy_like: aligned(current() - (size_of() + 15 &% ~15))
-std.cores.count_of: ensures lasting(result, 1)
-std.cores.count_of: within(int_to_ptr(ptr_to_int(addr_of(ptr_load(w).26))), kind)
+std.cores.copy_like: aligned(this_task() - (size_of() + 15 &% ~15))
 std.cores.deliver: task != 0 && lasting(mover_at(task), 1)
 std.cores.dismiss: ready(worker_at(at), 1)
 std.cores.dismiss: ready(worker_at(at), 1)
-std.cores.dismiss_in_model: lasting(f, 1)
-std.cores.dismiss_in_model: ready(f, 1)
 std.cores.dismiss_in_model: ready(worker_at(at), 1)
 std.cores.drop_alarm: aligned(ptr_peek(at).heap)
 std.cores.drop_alarm: ready(at, 1)
 std.cores.drop_alarm: within(h, 1)
-std.cores.each: lent(p, 1)
-std.cores.each: lent(p, 1)
-std.cores.each: lent(p, 1)
-std.cores.each: lent(p, 1)
 std.cores.each: ready(copy_like(given), 1)
 std.cores.each: ready(slot, 1)
 std.cores.end_party: ready(whole, 1)
-std.cores.finish: Party keeps `first == 0 || lasting(mover_at(first), 1)` when a field is written
-std.cores.finish: inside(addr_of(ptr_load(p).2), 1)
-std.cores.finish: inside(addr_of(ptr_load(p).3), 1)
-std.cores.finish: inside(addr_of(ptr_load(p).4), 1)
-std.cores.finish: lasting(turn, 1)
-std.cores.finish: owner != 0 && lasting(mover_at(owner), 1)
+std.cores.enter_party: Fiber keeps `(group_next == 0 || lasting(fiber_at(group_next), 1)) && (group_previous == 0 || lasting(fiber_at(group_previous), 1))` when a field is written
+std.cores.enter_party: inside(addr_of(ptr_load(fiber_at(head)).8), 1)
+std.cores.fiber_in: ensures lasting(result, 1)
+std.cores.finish: ready(done, 1) && inside(done, 1)
 std.cores.finish: ready(p, 1)
 std.cores.finish: within(p, 1)
 std.cores.floor: ensures lasting(result, 1)
 std.cores.floor_at: aligned(at)
 std.cores.floor_of: ensures lasting(result, 1)
 std.cores.forget_in: within(f, 1)
-std.cores.free_of: ensures lasting(result, 1)
-std.cores.free_of: within(int_to_ptr(ptr_to_int(addr_of(ptr_load(w).25))), kind)
-std.cores.fresh_of: ensures lasting(result, 1)
-std.cores.fresh_of: within(int_to_ptr(ptr_to_int(addr_of(ptr_load(f).36))), kind)
-std.cores.give_slot: Fiber keeps `(next == 0 || lasting(fiber_at(next), 1)) && (previous == 0 || lasting(fiber_at(previous), 1))` when a field is written
-std.cores.give_slot: inside(addr_of(ptr_load(fiber_at(last)).2), 1)
-std.cores.give_slot: ready(fiber_at(last), 1)
-std.cores.give_slot: ready(fiber_at(last), 1)
-std.cores.give_slot: within(fiber_at(first), 1)
+std.cores.fresh_record: ensures result != 0 && lasting(mover_at(result), 1)
+std.cores.fresh_stack: ensures result != 0 && lasting(block_at(result), 256)
+std.cores.give_stack: aligned_to(block - 32, 16) && inside(int_to_ptr(block - 32 - 192), 24)
+std.cores.give_stack: at != 0 && lasting(mover_at(at), 1)
 std.cores.hand_off: within(w, 1)
+std.cores.hand_over: aligned(ptr_peek(here()).fiber.outcome)
+std.cores.hand_over: inside(int_to_ptr(ptr_peek(here()).fiber.outcome), 1)
 std.cores.heap_of: aligned(ptr_to_int(f) + FLOOR_BYTES + (MOST_CORES + i) * 128)
 std.cores.heap_of: ensures lasting(result, 1)
-std.cores.hoard_of: ensures lasting(result, 1)
-std.cores.hoard_of: within(int_to_ptr(ptr_to_int(addr_of(ptr_load(f).35))), kind)
+std.cores.holder_of: ensures result == 0 || lasting(worker_at(result), 1)
 std.cores.is_first_in: lent(party_at(party), 1)
 std.cores.is_refused: lasting(worker_at(holder), 1) && lasting(f, 1)
 std.cores.is_stuck: within(worker_at(holder), 1)
+std.cores.join_the_flock: lasting(addr_of(ptr_load(w).34), 1) && lasting(fiber_at(at), 1) && at != 0
 std.cores.joined: ensures result == 0 || lasting(mover_at(result), 1)
-std.cores.joined_pairs: (top == 0 || lasting(mover_at(top), 1)) && (pairs == 0 || lasting(mover_at(pairs), 1))
-std.cores.joined_pairs: a != 0 && lasting(mover_at(a), 1)
-std.cores.joined_pairs: b != 0 && lasting(mover_at(b), 1)
-std.cores.joined_pairs: ensures result == 0 || lasting(mover_at(result), 1)
 std.cores.joined_pairs: pair != 0 && lasting(mover_at(pair), 1)
-std.cores.joined_pairs: pairs != 0 && lasting(mover_at(pairs), 1)
 std.cores.keep_block: Block keeps `next == 0 || lasting(int_to_ptr(next), 1)` when built
+std.cores.lay_down: left != 0 && lasting(mover_at(left), 1)
+std.cores.lay_fresh: ptr_peek(mover_at(newest)).tail != 0 && lasting(mover_at(ptr_peek(mover_at(newest)).tail), 1)
 std.cores.lay_on: lasting(addr_of(ptr_load(s).3), 1) && lasting(fiber_at(at), 1) && at != 0
-std.cores.lay_on: lasting(addr_of(ptr_load(s).4), 1) && lasting(fiber_at(at), 1) && at != 0
 std.cores.leave: within(f, 1)
 std.cores.link: Fiber keeps `(next == 0 || lasting(fiber_at(next), 1)) && (previous == 0 || lasting(fiber_at(previous), 1))` when a field is written
 std.cores.look_after: inside(addr_of(ptr_load(n).2), 1)
@@ -1598,31 +2011,40 @@ std.cores.model: Shelf keeps `holder == 0 || lasting(worker_at(holder), 1)` when
 std.cores.model: lasting(f, 1) && count < MOST_CORES
 std.cores.model: what a turn of this loop gives away is its own again in the next
 std.cores.model: within(worker_at(far), 1)
+std.cores.model_offer: Party keeps `owner != 0 && lasting(mover_at(owner), 1)` when built
 std.cores.mover_at: aligned(at)
-std.cores.park: current() != 0 && lasting(mover_at(current()), 1)
+std.cores.next_at_rest: ensures lasting(result, 1)
+std.cores.next_at_rest: within(fiber_at(at), 1)
+std.cores.next_to: ensures result == 0 || lasting(mover_at(result), 1)
+std.cores.offer_at: aligned(at)
+std.cores.offer_at: ensures at == 0 || lent(result, 1)
+std.cores.offer_of_one_who_is_off: within(w, 1)
+std.cores.operate: lent(at, 1)
+std.cores.operation_in: aligned(at)
+std.cores.operation_in: ensures lasting(result, 1) && lent(result, 1)
+std.cores.pack_at_rest: ensures lasting(result, 1)
+std.cores.pack_at_rest: within(fiber_at(at), 1)
 std.cores.party_at: aligned(at)
 std.cores.party_at: ensures at == 0 || lent(result, 1)
-std.cores.pick_by_chance: lent(queue, 1) && ready(queue, 1) && ptr_peek(queue).first != 0
-std.cores.pick_by_chance: take_first(queue) != 0 && lasting(mover_at(take_first(queue)), 1)
+std.cores.pick_by_chance: lent(addr_of(ptr_load(s).3), 1) && ready(addr_of(ptr_load(s).3), 1) && ptr_peek(addr_of(ptr_load(s).3)).first != 0
+std.cores.pick_by_chance: take_first(addr_of(ptr_load(s).3)) != 0 && lasting(mover_at(take_first(addr_of(ptr_load(s).3))), 1)
 std.cores.prepare_block: inside(ptr_add(block, i), 1)
 std.cores.prepare_block: ready(ptr_add(mine, i), 1)
 std.cores.prepare_block: within(block, i)
 std.cores.prepare_block: within(mine, i)
-std.cores.prepare_desk: aligned_to(top - 64, 16) && inside(int_to_ptr(top - 64 - 160), 20)
+std.cores.prepare_desk: aligned_to(top - 64, 16) && inside(int_to_ptr(top - 64 - 192), 24)
 std.cores.prepare_desk: inside(ptr_add(block, i), 1)
 std.cores.prepare_desk: ready(ptr_add(thread_ptr(), i), 1)
 std.cores.prepare_desk: within(block, i)
 std.cores.prepare_desk: within(thread_ptr(), i)
 std.cores.race: me != 0 && lasting(fiber_at(me), 1)
-std.cores.race_each: lent(p, 1)
-std.cores.race_each: lent(p, 1)
-std.cores.race_each: lent(p, 1)
-std.cores.race_each: lent(p, 1)
 std.cores.race_each: ready(copy_like(given), 1)
 std.cores.race_each: ready(slot, 1)
+std.cores.reap: Party keeps `first == 0 || lasting(mover_at(first), 1)` when a field is written
+std.cores.reap: at != 0 && lasting(mover_at(at), 1)
+std.cores.reap: what a turn of this loop gives away is its own again in the next
 std.cores.release_line: ready(addr_of(ptr_load(waiter).2), 1) && inside(addr_of(ptr_load(waiter).2), 1)
 std.cores.release_line: ready(waiter, 1)
-std.cores.resume_cancelling: current() != 0 && lasting(mover_at(current()), 1)
 std.cores.ring: within(worker_at(at), 1)
 std.cores.ring_alarms: task != 0 && lasting(mover_at(task), 1)
 std.cores.ring_alarms: task != 0 && lasting(mover_at(task), 1)
@@ -1634,35 +2056,39 @@ std.cores.rules_of: ready(int_to_ptr(asked().order), 1)
 std.cores.rules_of: ready(int_to_ptr(order), 1)
 std.cores.run: at != 0 && lasting(mover_at(at), 1)
 std.cores.scope: ready(slot, 1)
+std.cores.send_away: inside(at, 1)
+std.cores.send_away: ready(at, 1)
+std.cores.send_away: ready(owner, 1) && inside(owner, 1)
 std.cores.serve_first: ptr_to_int(w) != 0 && lasting(worker_at(ptr_to_int(w)), 1)
 std.cores.serve_first: root != 0 && lasting(mover_at(root), 1)
 std.cores.set_alarm: within(at, 1)
+std.cores.set_to_work: at != 0 && lasting(worker_at(at), 1)
 std.cores.shelf_of: aligned(ptr_to_int(f) + FLOOR_BYTES + i * 128)
 std.cores.shelf_of: ensures lasting(result, 1)
 std.cores.sleep_for: Timer keeps `(up == 0 || lasting(timer_at(up), 1)) && fiber != 0 && lasting(fiber_at(fiber), 1)` when built
 std.cores.sleep_for: ready(deadline, 1)
-std.cores.spawn: lent(nobody, 1)
+std.cores.spawn: lent(party_at(0), 1)
 std.cores.spawn: ready(copy_like(given), 1)
 std.cores.spawn_in: lent(p, 1)
-std.cores.steal: lasting(list, 1) && lasting(fiber_at(ptr_peek(s).chosen), 1) && ptr_peek(s).chosen != 0
-std.cores.steal: lasting(list, 1) && lasting(fiber_at(take_first(queue)), 1) && take_first(queue) != 0
+std.cores.steal: lasting(list, 1) && lasting(fiber_at(if begun != 0 { take_first(addr_of(ptr_load(s).3)) } else { take_fresh(s, oldest) }), 1) && (if begun != 0 { take_first(addr_of(ptr_load(s).3)) } else { take_fresh(s, oldest) }) != 0
 std.cores.steal: lent(list, 1) && ready(list, 1) && ptr_peek(list).first != 0
-std.cores.steal: lent(queue, 1) && ready(queue, 1) && ptr_peek(queue).first != 0
+std.cores.steal: lent(list, 1) && ready(list, 1) && ptr_peek(list).first != 0
 std.cores.steal: take_first(list) != 0 && lasting(mover_at(take_first(list)), 1)
+std.cores.steal: what a turn of this loop gives away is its own again in the next
 std.cores.step_off: inside(addr_of(ptr_load(before).14), 1)
 std.cores.step_off: ready(before, 1)
 std.cores.step_out: inside(addr_of(ptr_load(before).1), 1)
 std.cores.step_out: ready(before, 1)
-std.cores.take_hoard: ready(fiber_at(first), 1)
-std.cores.take_slot: Slot keeps `at != 0 && lasting(mover_at(at), 1)` when built
-std.cores.take_slot: ready(fiber_at(at), 1)
+std.cores.take_from: (if newest == oldest || !is_time_for_the_oldest(f, i) { newest } else { oldest }) != 0 && lasting(mover_at(if newest == oldest || !is_time_for_the_oldest(f, i) { newest } else { oldest }), 1)
+std.cores.take_in: aligned(ptr_peek(o).slot)
+std.cores.take_in: ready(slot, 1) && inside(slot, 1)
+std.cores.take_record: ensures result != 0 && lasting(mover_at(result), 1)
+std.cores.this_task: ensures result != 0 && lasting(mover_at(result), 1)
 std.cores.unpark: lasting(f, 1) && best_place(f, at) < MOST_CORES
+std.cores.until_it_ends: ensures lasting(result, 1)
 std.cores.wait: within(mover_at(at), 1)
 std.cores.wait_for_edge: Waiter keeps `next == 0 || lasting(waiter_at(next), 1)` when a field is written
-std.cores.wait_for_edge: Waiter keeps `task != 0 && lasting(mover_at(task), 1)` when built
 std.cores.wait_for_edge: within(at, 1)
-std.cores.wait_until_fewer: lasting(turn, 1)
-std.cores.wait_until_fewer: what a turn of this loop gives away is its own again in the next
 std.cores.waiter_at: aligned(at)
 std.cores.wake_one: Shelf keeps `holder == 0 || lasting(worker_at(holder), 1)` when a field is written
 std.cores.wake_one: lasting(worker_at(napping), 1) && lasting(f, 1)
@@ -1672,50 +2098,25 @@ std.cores.wake_up: lent(addr_of(ptr_load(f).14), 1)
 std.cores.watch_of: aligned(ptr_peek(f).watches + fd * 64)
 std.cores.watch_of: ensures lasting(result, 1)
 std.cores.with_limit: Timer keeps `(up == 0 || lasting(timer_at(up), 1)) && fiber != 0 && lasting(fiber_at(fiber), 1)` when built
+std.cores.work_by_chance: Worker keeps `index < MOST_CORES && lasting(floor_at(floor), 1)` when a field is written
 std.cores.work_in_model: lasting(f, 1)
 std.cores.worker: ensures lasting(result, 1)
 std.cores.worker_at: aligned(at)
-std.cpu.has_newer_cpu: has implies on_newer_cpu()
-std.cpu.is_known_newer_cpu: is_known implies on_newer_cpu()
-std.crew.append: within(errand_at(at), 1)
+std.cpu.all: has implies on_cpu_with(wanted)
+std.cpu.is_newer: is_newer implies on_newer_cpu()
 std.crew.break_off: aligned(ptr_peek(c).threads[i]) && lasting(int_to_ptr(ptr_peek(c).threads[i]), 256)
-std.crew.break_off: ready(c, 1)
-std.crew.break_off: ready(doing, 1) && inside(doing, 1)
 std.crew.close_inbox: mine(int_to_ptr(at), OFFICE_BYTES)
-std.crew.close_inbox: ready(crew_at(at), 1)
 std.crew.crew_at: aligned(at + CREW_PLACE)
-std.crew.dismiss: within(c, 1)
-std.crew.doing_of: within(c, 1)
-std.crew.drop_in: within(slip_at(at), 1)
-std.crew.drop_in: within(slip_at(at), 1)
+std.crew.crew_at: ensures lasting(result, 1)
+std.crew.drop_in: lent(addr_of(ptr_load(slip_at(at)).1), 1)
 std.crew.errand_at: aligned(at)
-std.crew.help: within(c, 1)
+std.crew.errand_at: ensures lent(result, 1)
+std.crew.help: lasting(c, 1) && helper < MOST_HELPERS
+std.crew.help: within(errand, 1)
 std.crew.inbox_at: aligned(at)
 std.crew.inbox_at: ensures lasting(result, 1)
-std.crew.is_over: ready(doing, 1) && inside(doing, 1)
-std.crew.send_errand: within(c, 1)
 std.crew.slip_at: aligned(at)
-std.crew.take_back: within(c, 1)
-std.crew.take_first: inside(addr_of(ptr_load(c).5), 1)
-std.crew.take_first: inside(addr_of(ptr_load(c).6), 1)
-std.crew.take_first: ready(c, 1)
-std.crew.take_first: ready(errand_at(at), 1)
-std.crew.take_held: inside(addr_of(ptr_load(slip_at(at)).0), 1)
-std.crew.take_held: ready(slip_at(at), 1)
-std.device.read_at: aligned(at)
-std.device.read_at: aligned(at)
-std.device.read_at: aligned(at)
-std.device.read_at: ready(int_to_ptr(at), 1)
-std.device.read_at: ready(int_to_ptr(at), 1)
-std.device.read_at: ready(int_to_ptr(at), 1)
-std.device.read_at: ready(int_to_ptr(at), 1)
-std.device.write_at: aligned(at)
-std.device.write_at: aligned(at)
-std.device.write_at: aligned(at)
-std.device.write_at: inside(int_to_ptr(at), 1)
-std.device.write_at: inside(int_to_ptr(at), 1)
-std.device.write_at: inside(int_to_ptr(at), 1)
-std.device.write_at: inside(int_to_ptr(at), 1)
+std.crew.slip_at: ensures lent(result, 1)
 std.dice.chance_at: ready(state_at(at), 1)
 std.dice.has_order_at: ready(state_at(at), 1)
 std.dice.next_at: alone(addr_of(ptr_load(s).0), 1)
@@ -1895,6 +2296,23 @@ std.fonts.Faces.line: Vec keeps `owned(ptr, cap)` when passed
 std.fonts.Faces.line: Vec keeps `ready(ptr, len)` when left
 std.fonts.Faces.line: Vec keeps `ready(ptr, len)` when passed
 std.fonts.Faces.line: ready(kCTFontAttributeName(), 1)
+std.freebsd.described: aligned(into)
+std.freebsd.described: inside(int_to_ptr(into), 1)
+std.freebsd.end_names_with_zero: inside(here, 1)
+std.freebsd.end_names_with_zero: inside(here, 1)
+std.freebsd.end_names_with_zero: ready(int_to_ptr(at + i), 1)
+std.freebsd.end_names_with_zero: ready(int_to_ptr(at), 1)
+std.freebsd.holds_file: aligned(at)
+std.freebsd.holds_file: ready(int_to_ptr(at), 1)
+std.freebsd.load_and_memory: inside(facts, 1)
+std.freebsd.place_of_folder: apart(int_to_ptr(into), slice_ptr(file.place), size)
+std.freebsd.place_of_folder: inside(int_to_ptr(into), size)
+std.freebsd.read_hands: aligned(into)
+std.freebsd.read_hands: inside(int_to_ptr(into), 1)
+std.freebsd.seen: aligned(at)
+std.freebsd.seen: ready(int_to_ptr(at), 1)
+std.freebsd.word: aligned(at)
+std.freebsd.word: ready(int_to_ptr(at), 1)
 std.fuzz.Shared.add: within(self.board(), 1)
 std.fuzz.Shared.board: aligned(self.table)
 std.fuzz.Shared.count: within(self.board(), 1)
@@ -2240,46 +2658,6 @@ std.fuzz.try_some: ready(board, 1)
 std.fuzz.try_some: within(board, 1)
 std.fuzz.what_it_says: mine(int_to_ptr(at as usize), size as usize)
 std.fuzz.work: within(shared.board(), 1)
-std.hall.in_hall: aligned(at)
-std.hall.in_hall: alone(int_to_ptr(at), 1)
-std.hall.in_hall: ready(int_to_ptr(at), 1)
-std.hall.in_turn: aligned(hall)
-std.hall.in_turn: within(int_to_ptr(hall), 1)
-std.hall.of_guest: aligned(at)
-std.hall.of_guest: alone(int_to_ptr(at), 1)
-std.hall.of_guest: ready(int_to_ptr(at), 1)
-std.http.Block.after: alone(int_to_ptr(self.at + from), self.size - from)
-std.http.Block.after: ready(int_to_ptr(self.at + from), self.size - from)
-std.http.Block.all: ready(int_to_ptr(self.at), self.size)
-std.http.Block.grow: alone(int_to_ptr(at), size)
-std.http.Block.grow: ready(int_to_ptr(at), size)
-std.http.Block.new: alone(int_to_ptr(at), size)
-std.http.Block.new: ready(int_to_ptr(at), size)
-std.http.Block.part: alone(int_to_ptr(self.at + from), count)
-std.http.Block.part: ready(int_to_ptr(self.at + from), count)
-std.http.Block.put_at: apart(int_to_ptr(self.at + from), slice_ptr(bytes), bytes.len)
-std.http.Block.put_at: inside(int_to_ptr(self.at + from), bytes.len)
-std.http.Block.space: alone(int_to_ptr(self.at), self.size)
-std.http.Block.space: ready(int_to_ptr(self.at), self.size)
-std.http2.batch: ready(int_to_ptr(from), len)
-std.http2.begin_line: aligned(at + HEAP_ROOM)
-std.http2.begin_line: aligned(at)
-std.http2.begin_line: inside(int_to_ptr(at + HEAP_ROOM), 1)
-std.http2.begin_line: inside(int_to_ptr(at), 1)
-std.http2.call: task != 0 && lasting(fiber_at(task), 1)
-std.http2.call_one: task != 0 && lasting(fiber_at(task), 1)
-std.http2.cancel_one: task != 0 && lasting(fiber_at(task), 1)
-std.http2.end_line: aligned(at + HEAP_ROOM)
-std.http2.end_line: aligned(at)
-std.http2.end_line: ready(int_to_ptr(at + HEAP_ROOM), 1)
-std.http2.end_line: ready(int_to_ptr(at), 1)
-std.http2.in_turn: within(line_at(at), 1)
-std.http2.line_at: aligned(at + HEAP_ROOM)
-std.http2.on_line: alone(line_at(at), 1)
-std.http2.on_line: ready(line_at(at), 1)
-std.http2.place_at: ready(line_at(at), 1)
-std.http2.stop: task != 0 && lasting(fiber_at(task), 1)
-std.httpwire.checked_text_of: is_text(bytes[from as usize..to as usize])
 std.io.OsOut.flush: ready(int_to_ptr(self.buffer), self.used)
 std.io.OsOut.leave: aligned(base)
 std.io.OsOut.leave: inside(link, 1)
@@ -2301,41 +2679,85 @@ std.io.OsOut.widen: inside(int_to_ptr(base), 16 + self.used)
 std.io.OsOut.widen: inside(link, 1)
 std.io.OsOut.widen: ready(int_to_ptr(before), 16 + self.used)
 std.io.OsOut.widen: ready(link, 1)
-std.io.SharedOut.println: lasting(self.lock, 1)
 std.io.SharedOut.release: mine(int_to_ptr(ptr_to_int(self.lock)), 4096)
-std.io.SharedOut.write: lasting(self.lock, 1)
 std.io.write_line: apart(line.start(), slice_ptr(text.bytes()), text.len)
 std.io.write_line: inside(line.start(), text.len)
 std.io.write_line: inside(ptr_add(line.start(), text.len), 1)
 std.io.write_line: within(line.start(), text.len)
-std.journal.Journal.add: within(d, 1)
-std.journal.Journal.close: mine(int_to_ptr(b.at), b.room)
-std.journal.Journal.close: mine(int_to_ptr(ptr_to_int(desk)), size_of())
-std.journal.Journal.close: ready(desk, 1)
-std.journal.Journal.close: what a turn of this loop gives away is its own again in the next
-std.journal.Journal.end: ready(self.desk, 1)
-std.journal.Journal.lead: within(d, 1)
-std.journal.Journal.over: aligned(map_memory(size_of()))
-std.journal.Journal.settled: ready(self.desk, 1)
-std.journal.Journal.sync: ready(d, 1)
-std.journal.Journal.sync: ready(d, 1)
-std.journal.Journal.wait: lent(d, 1)
-std.journal.Journal.wait: lent(d, 1)
-std.journal.Journal.wait: ready(d, 1)
-std.journal.call: lent(waiter_at(at), 1)
-std.journal.call_settled: ready(waiter_at(at), 1)
-std.journal.line_up: within(waiter_at(at), 1)
-std.journal.make_room: apart(int_to_ptr(fresh), int_to_ptr(at), len)
-std.journal.make_room: mine(int_to_ptr(at), room)
-std.journal.make_room: ready(int_to_ptr(at), len)
-std.journal.step_out: within(d, 1)
-std.journal.step_out: within(waiter_at(previous), 1)
-std.journal.waiter_at: aligned(at)
-std.json.Reader.string_at: is_text(found)
+std.jni.Own<T>.get: aligned(self.at)
+std.jni.Own<T>.get: ready(int_to_ptr(self.at), 1)
+std.jni.Own<T>.give_up: aligned(at)
+std.jni.attached: aligned(machine)
+std.jni.attached: ready(ends_cell(), 1)
+std.jni.attached: ready(int_to_ptr(machine), 1)
+std.jni.attached: ready(machine_cell(), 1)
+std.jni.attached: ready(ptr_add(calls, 4), 1)
+std.jni.attached: ready(ptr_add(calls, 6), 1)
+std.jni.attached: within(calls, 4)
+std.jni.attached: within(calls, 6)
+std.jni.begin: ready(ends_cell(), 1)
+std.jni.begin: ready(ends_cell(), 1) && inside(ends_cell(), 1)
+std.jni.begin: ready(machine_cell(), 1) && inside(machine_cell(), 1)
+std.jni.boxed: aligned(at)
+std.jni.boxed: inside(int_to_ptr(at), 1)
+std.jni.changing: aligned(at)
+std.jni.changing: within(int_to_ptr(at), 1)
+std.jni.class_at: ready(cell, 1)
+std.jni.closed: aligned(at)
+std.jni.closed: inside(ptr_add(room, 1), 1)
+std.jni.closed: ready(ptr_add(room, 1), 1)
+std.jni.closed: ready(room, 1) && inside(room, 1)
+std.jni.closed: within(room, 1)
+std.jni.define: ready(cell, 1)
+std.jni.define: ready(cell, 1) && inside(cell, 1)
+std.jni.define: ready(loader_cell(), 1)
+std.jni.define: ready(state_cell, 1) && inside(state_cell, 1)
+std.jni.find_class: ready(cell, 1)
+std.jni.find_class: ready(cell, 1) && inside(cell, 1)
+std.jni.find_class: ready(loader_cell(), 1)
+std.jni.find_member: ready(cell, 1) && inside(cell, 1)
+std.jni.function: aligned(env)
+std.jni.function: ready(int_to_ptr(env), 1)
+std.jni.function: ready(ptr_add(ptr_load(int_to_ptr(env)), index), 1)
+std.jni.function: within(ptr_load(int_to_ptr(env)), index)
+std.jni.leaves: aligned(machine)
+std.jni.leaves: ready(int_to_ptr(machine), 1)
+std.jni.leaves: ready(machine_cell(), 1)
+std.jni.leaves: ready(ptr_add(ptr_load(int_to_ptr(machine)), 5), 1)
+std.jni.leaves: within(ptr_load(int_to_ptr(machine)), 5)
+std.jni.new_text: aligned(room)
+std.jni.opened: aligned(at)
+std.jni.opened: inside(ptr_add(room, 1), 1)
+std.jni.opened: ready(ptr_add(room, 1), 1)
+std.jni.opened: ready(room, 1)
+std.jni.opened: ready(room, 1) && inside(room, 1)
+std.jni.put_units: inside(ptr_add(into, n + 1), 1)
+std.jni.put_units: inside(ptr_add(into, n), 1)
+std.jni.put_units: inside(ptr_add(into, n), 1)
+std.jni.put_units: within(into, n)
+std.jni.put_units: within(into, n)
+std.jni.reading: aligned(at)
+std.jni.reading: ready(int_to_ptr(at), 1)
+std.jni.seen_as: aligned(ptr_to_int(addr_of(object)))
+std.jni.seen_as: ready(ptr_cast(addr_of(object)), 1)
+std.jni.state_of: ready(cell, 1)
+std.jni.use_loader_of: ready(loader_cell(), 1) && inside(loader_cell(), 1)
 std.json.Reader.unescaped: is_text(part)
 std.json.Reader.unescaped: is_text(part[..from])
 std.json.Reader.unescaped: is_text(part[min(end, from)..from])
 std.json.Writer.string_with_escapes: is_text(b[at..end])
+std.json.plain: is_text(found)
+std.jsonindex.Cell.as_text: is_text(self.many())
+std.jsonindex.Cell.many: aligned(self.body as usize)
+std.jsonindex.Cell.many: ready(int_to_ptr(self.body as usize), (self.head >> 8) as usize)
+std.jsonindex.Cell.quoted: ready(int_to_ptr(self.body as usize -% 1), (self.head >> 8) as usize + AFTER_PLAIN)
+std.jsonindex.Shelf.keep_many: aligned(ptr_to_int(slice_ptr(cells)))
+std.jsonindex.Shelf.keep_many: apart(to, ptr_cast(slice_ptr(cells)), cells.len)
+std.jsonindex.Shelf.keep_many: ready(ptr_cast(slice_ptr(cells)), cells.len)
+std.jsonindex.two_cells: aligned(ptr_to_int(ptr_add(slice_ptr(cells), at)))
+std.jsonindex.two_cells: ready(ptr_cast(ptr_add(slice_ptr(cells), at)), N)
+std.line.at_waiter: ensures result != 0 && lasting(waiter_at(result), 1)
+std.line.waiter_at: aligned(at)
 std.linuxscreen.event_for: aligned(waiting_in(d, number))
 std.linuxscreen.hub: Hub keeps `lasting(int_to_ptr(address), 1)` when built
 std.linuxscreen.keep: aligned(ptr_to_int(alloc(size_of(), 64)))
@@ -2370,124 +2792,18 @@ std.lock.Room: several threads may use it at once
 std.lock.calm_down: aligned(at)
 std.lock.calm_down: aligned(ptr_load(int_to_ptr(at)))
 std.lock.calm_down: inside(int_to_ptr(at), 1)
-std.lock.calm_down: lasting(turn, 1)
 std.lock.calm_down: ready(int_to_ptr(at), 1)
 std.lock.calm_down: within(int_to_ptr(ptr_load(int_to_ptr(at))), 1)
 std.lock.during: Innermost keeps `at == 0 || aligned(at) && lasting(int_to_ptr(at), 1)` when built
 std.lock.grow_suspicious: Stuck keeps `next == 0 || aligned(next) && lasting(int_to_ptr(next), 1)` when a field is written
-std.lock.grow_suspicious: inside(first, 1)
-std.lock.grow_suspicious: lasting(turn, 1)
 std.lock.grow_suspicious: ptr_load(first) == 0 || aligned(ptr_load(first)) && lasting(int_to_ptr(ptr_load(first)), 1)
-std.lock.grow_suspicious: ready(first, 1)
-std.lock.grow_suspicious: ready(first, 1)
-std.lock.holds: aligned(at)
-std.lock.holds: ready(held, 1)
-std.lock.innermost: ensures lasting(result, 1)
-std.lock.is_in_ring: aligned(at) && lasting(int_to_ptr(at), 1)
+std.lock.innermost_of: aligned(thread +% HELD_WORD *% size_of())
+std.lock.innermost_of: ensures lasting(result, 1)
+std.lock.is_held_by: aligned(at)
+std.lock.is_held_by: ready(held, 1)
 std.lock.is_in_ring: aligned(s)
 std.lock.is_in_ring: ready(int_to_ptr(s), 1)
-std.logbook.add: aligned(at + size - 8)
-std.logbook.add: apart(int_to_ptr(at + HEAD), slice_ptr(record), record.len)
-std.logbook.add: inside(head_at(at), 1)
-std.logbook.add: inside(int_to_ptr(at + HEAD), record.len)
-std.logbook.add: inside(int_to_ptr(at + size - 8), 1)
-std.logbook.add: within(head_at(at), 1)
-std.logbook.batch_at: ready(head_at(at + inside), 1)
-std.logbook.begin_segment: ready(segment_at(b, count - 1), 1)
-std.logbook.blank_the_lost: lent(head_at(memory.at + PAGE), 1)
-std.logbook.blank_the_lost: mine(int_to_ptr(memory.at), memory.room)
-std.logbook.blank_the_lost: ready(head_at(at), 1)
-std.logbook.bytes_at: ready(int_to_ptr(at), len)
-std.logbook.call: ptr_to_int(addr_of(ptr_load(caller_at(at)).0)) != 0 && lasting(bell_at(ptr_to_int(addr_of(ptr_load(caller_at(at)).0))), 1)
-std.logbook.call_all: within(caller_at(ptr_peek(b).first), 1)
-std.logbook.call_settled: lent(caller_at(ptr_peek(b).first), 1)
-std.logbook.call_settled: ready(caller_at(ptr_peek(b).first), 1)
-std.logbook.caller_at: aligned(at)
-std.logbook.clear_the_way: ready(segment_at(b, count - 1), 1)
-std.logbook.close_logbook: mine(int_to_ptr(ptr_peek(b).segments), MOST_SEGMENTS * size_of())
-std.logbook.close_logbook: ready(segment_at(b, i), 1)
-std.logbook.drop_room: mine(int_to_ptr(ptr_peek(b).at), ptr_peek(b).room)
-std.logbook.drop_segments: inside(segment_at(b, 0), rest)
-std.logbook.drop_segments: ready(segment_at(b, 0), 1)
-std.logbook.drop_segments: ready(segment_at(b, 1), rest)
-std.logbook.drop_segments: ready(segment_at(b, count), 1)
-std.logbook.each_unsettled: ready(head_at(batch.at + at), 1)
-std.logbook.end_of_segment: ready(segment_at(b, i + 1), 1)
-std.logbook.fill_with_zeros: lent(b, 1) && ptr_peek(b).stocker != 0 && lasting(bell_at(ptr_peek(b).stocker), 1)
-std.logbook.head_at: aligned(at)
-std.logbook.held: ready(segment_at(b, 0), 1)
-std.logbook.is_whole: ready(b, 1)
-std.logbook.is_whole: ready(head_at(at), 1)
-std.logbook.later_batch: ready(head_at(at + i), 1)
-std.logbook.length_at: ready(head_at(at), 1)
-std.logbook.line_up: within(caller_at(at), 1)
-std.logbook.make_room: apart(int_to_ptr(fresh), int_to_ptr(at), len)
-std.logbook.make_room: mine(int_to_ptr(at), room)
-std.logbook.make_room: ready(int_to_ptr(at), len)
-std.logbook.note_in_the_part_before: ready(before, 1)
-std.logbook.note_in_the_part_before: ready(before, 1)
-std.logbook.note_in_the_part_before: ready(segment_at(b, count - 1), 1)
-std.logbook.note_in_the_part_before: within(before, 1)
-std.logbook.open_logbook: ready(segment_at(b, count - 1), 1)
-std.logbook.place_of: ready(segment_at(b, low - 1), 1)
-std.logbook.place_of: ready(segment_at(b, middle), 1)
-std.logbook.push_segment: inside(segment_at(b, count), 1)
-std.logbook.read_at: alone(int_to_ptr(at + done), len - done)
-std.logbook.read_at: lent(b, 1)
-std.logbook.read_at: lent(b, 1)
-std.logbook.read_at: ready(int_to_ptr(at + done), len - done)
-std.logbook.read_segment: mine(int_to_ptr(memory.at), memory.room)
-std.logbook.read_segment: ready(segment_at(b, i), 1)
-std.logbook.scan: lent(head_at(at + offset), 1)
-std.logbook.scan: ready(segment_at(b, i), 1)
-std.logbook.scan: ready(segment_at(b, i), 1)
-std.logbook.segment_at: aligned(ptr_peek(b).segments)
-std.logbook.segment_at: within(int_to_ptr(ptr_peek(b).segments), i)
-std.logbook.step_out: within(b, 1)
-std.logbook.step_out: within(caller_at(previous), 1)
-std.logbook.sum_of: ready(head_at(at), 1)
-std.logbook.used_in_last: ready(segment_at(b, ptr_peek(b).count - 1), 1)
-std.logbook.versions_held: ready(segment_at(b, i), 1)
-std.logbook.wait_until_settled: lent(b, 1) && bell != 0 && lasting(bell_at(bell), 1)
-std.logbook.wait_until_settled: lent(b, 1) && bell != 0 && lasting(bell_at(bell), 1)
-std.logbook.wait_until_settled: what a turn of this loop gives away is its own again in the next
-std.logbook.write_batch: inside(addr_of(ptr_load(head_at(batch.at)).0), 1)
-std.logbook.write_batch: inside(head_at(batch.at), 1)
-std.logbook.write_batch: ready(last, 1)
-std.logbook.write_batch: ready(segment_at(b, count - 1), 1)
-std.logbook.write_title: ready(segment_at(b, ptr_peek(b).count - 1), 1)
-std.mail.Answer: several threads may use it at once
-std.mail.Answer<T>.give: aligned(at)
-std.mail.Answer<T>.give: inside(int_to_ptr(at), 1)
-std.mail.Answer<T>.is_awaited: within(cell_at(self.cell), 1)
-std.mail.Mailbox: several threads may use it at once
-std.mail.Mailbox<M>.send: inside(ptr_add(ptr_peek(o).items, ptr_peek(here).at), 1)
-std.mail.Mailbox<M>.send: within(ptr_peek(o).items, ptr_peek(here).at)
-std.mail.Mailbox<M>.take_first: ready(ptr_add(ptr_peek(o).items, ptr_peek(here).at), 1)
-std.mail.Mailbox<M>.take_first: within(ptr_peek(o).items, ptr_peek(here).at)
-std.mail.Office: several threads may use it at once
-std.mail.all_in: within(waiter_at(at), 1)
-std.mail.all_out: within(waiter_at(at), 1)
-std.mail.ask: inside(c, 1)
-std.mail.ask: lent(cells_of_loop(), 1)
-std.mail.ask: ready(place, 1)
-std.mail.ask: within(c, 1)
-std.mail.bell_at: aligned(at)
-std.mail.call: inside(addr_of(ptr_load(w).6), 1)
-std.mail.call: ready(w, 1)
-std.mail.call_all: ready(waiter_at(at), 1)
-std.mail.hold_turn: lasting(turn, 1)
-std.mail.is_settled: within(c, 1)
-std.mail.line_up: within(w, 1)
-std.mail.pass_turn: lasting(turn, 1)
-std.mail.settle: within(c, 1)
-std.mail.step_out: aligned(ptr_peek(w).line)
-std.mail.step_out: ready(w, 1)
-std.mail.step_out: within(line, 1)
-std.mail.step_out: within(waiter_at(previous), 1)
-std.mail.wait_in_line: lent(line, 1)
-std.mail.wait_in_line: lent(line, 1)
-std.mail.waiter_at: aligned(at)
+std.map.Index.first: ensures ready(result, GROUP)
 std.map.Index.group: ensures inside(result, GROUP) && ready(result, GROUP)
 std.map.Index.group: within(self.tags, at)
 std.map.Index.part: aligned(ptr_to_int(ptr_add(self.tags, base)))
@@ -2557,18 +2873,21 @@ std.objc.as_object: aligned(ptr_to_int(at))
 std.objc.block_of: aligned(closure)
 std.objc.changing: alone(state_at(at), 1)
 std.objc.changing: ready(state_at(at), 1)
-std.objc.closed: aligned(state - size_of())
-std.objc.closed: inside(at, 1)
-std.objc.closed: ready(at, 1)
+std.objc.closed: aligned(state -% size_of())
+std.objc.closed: inside(depth, 1)
+std.objc.closed: ready(depth, 1)
+std.objc.closed: ready(depth, 1)
 std.objc.closed: ready(ptr_cast(at), 1) && inside(ptr_cast(at), 1)
 std.objc.defined: inside(state_at(at), 1)
+std.objc.depth_of: within(ptr_cast(at), 1)
 std.objc.ends: alone(state_at(kept), 1)
 std.objc.ends: ready(state_at(kept), 1)
-std.objc.enter: inside(at, 1)
-std.objc.enter: ready(at, 1)
-std.objc.enter: ready(owner, 1)
+std.objc.enter: inside(depth, 1)
+std.objc.enter: inside(depth, 1)
+std.objc.enter: ready(depth, 1)
 std.objc.enter: ready(owner, 1) && inside(owner, 1)
-std.objc.enter_alone: inside(at, 1)
+std.objc.enter: ready(owner, 1) && inside(owner, 1)
+std.objc.enter_alone: inside(depth_of(at), 1)
 std.objc.enter_alone: ready(at, 1)
 std.objc.given_to_the_system: inside(state_at(ptr_to_int(first) + size_of()), 1)
 std.objc.kept_at: aligned(at)
@@ -2581,7 +2900,7 @@ std.objc.problem: aligned(ptr_to_int(at))
 std.objc.problem: ready(ptr_cast(at), 1)
 std.objc.reading: ready(state_at(at), 1)
 std.objc.remember: inside(first, 1)
-std.objc.room_of: aligned(ptr_to_int(object) + AFTER_THE_ROOT)
+std.objc.room_of: aligned(ptr_to_int(object) +% AFTER_THE_ROOT)
 std.objc.run_later: ready(at, 1)
 std.objc.seen_as: aligned(ptr_to_int(addr_of(object)))
 std.objc.seen_as: ready(ptr_cast(addr_of(object)), 1)
@@ -2714,6 +3033,10 @@ std.orders.give_up: inside(e, 1)
 std.orders.give_up: ready(e, 1)
 std.orders.holds_back: ready(a, 1)
 std.orders.holds_back: ready(b, 1)
+std.orders.hooks: aligned(block) && lasting(int_to_ptr(block), 256)
+std.orders.hooks: aligned(block) && lasting(int_to_ptr(block), 256)
+std.orders.hooks: aligned(block) && lasting(int_to_ptr(block), 256)
+std.orders.hooks: lasting(l, 1)
 std.orders.ids: aligned(ptr_to_int(e) + IDS_AT)
 std.orders.ids: within(int_to_ptr(ptr_to_int(e) + IDS_AT), thread * (MOST_EVENTS + 8))
 std.orders.is_active: ready(order_table(), 1)
@@ -2819,7 +3142,7 @@ std.orders.look_at_all: ready(e, 1)
 std.orders.look_at_all: ready(int_to_ptr(from), len)
 std.orders.look_at_all: within(exchange(e), 1)
 std.orders.look_at_all: within(table, 1)
-std.orders.make_thread: aligned_to(top, 16) && inside(int_to_ptr(top - 160), 20)
+std.orders.make_thread: aligned_to(top, 16) && inside(int_to_ptr(top - 192), 24)
 std.orders.make_thread: inside(t, 1)
 std.orders.make_thread: ready(t, 1)
 std.orders.mark: within(c, 1)
@@ -3142,53 +3465,11 @@ std.paging.split: aligned(table)
 std.paging.split: inside(ptr_add(int_to_ptr(table), i), 1)
 std.paging.split: ready(place, 1)
 std.paging.split: within(int_to_ptr(table), i)
-std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when left
-std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_backward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_backward: ready(ptr_add(classes, ptr_load(ptr_add(text, i - 1)) as usize), 1)
-std.pattern.Matcher.run_backward: ready(ptr_add(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i - 1)) as usize)) as usize), 1)
-std.pattern.Matcher.run_backward: ready(ptr_add(text, i - 1), 1)
-std.pattern.Matcher.run_backward: within(classes, ptr_load(ptr_add(text, i - 1)) as usize)
-std.pattern.Matcher.run_backward: within(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i - 1)) as usize)) as usize)
-std.pattern.Matcher.run_backward: within(text, i - 1)
-std.pattern.Matcher.run_forward: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when left
-std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `owned(ptr, cap)` when passed
-std.pattern.Matcher.run_forward: Vec keeps `ready(ptr, len)` when passed
-std.pattern.Matcher.run_forward: ready(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize), 1)
-std.pattern.Matcher.run_forward: ready(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize), 1)
-std.pattern.Matcher.run_forward: ready(ptr_add(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize), 1)
-std.pattern.Matcher.run_forward: ready(ptr_add(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize), 1)
-std.pattern.Matcher.run_forward: within(classes, ptr_load(ptr_add(text, i)) as usize)
-std.pattern.Matcher.run_forward: within(classes, ptr_load(ptr_add(text, i)) as usize)
-std.pattern.Matcher.run_forward: within(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize)
-std.pattern.Matcher.run_forward: within(table, state as usize + ptr_load(ptr_add(classes, ptr_load(ptr_add(text, i)) as usize)) as usize)
-std.patternliterals.Finder.next_masked: ready(ptr_add(p, at), N)
-std.patternliterals.Finder.next_masked: within(p, at)
-std.patternliterals.Finder.next_pair: ready(ptr_add(p, at + pair.first_at), N)
-std.patternliterals.Finder.next_pair: ready(ptr_add(p, at + pair.second_at), N)
-std.patternliterals.Finder.next_pair: within(p, at + pair.first_at)
-std.patternliterals.Finder.next_pair: within(p, at + pair.second_at)
-std.patternliterals.Row.next: ready(ptr_add(p, at), N)
-std.patternliterals.Row.next: within(p, at)
-std.patternliterals.Stretch.back: ready(ptr_add(p, at), N)
-std.patternliterals.Stretch.back: within(p, at)
-std.patternliterals.Stretch.next: ready(ptr_add(p, at), N)
-std.patternliterals.Stretch.next: within(p, at)
-std.patterntracks.Tracks.walk: Vec keeps `owned(ptr, cap)` when passed
-std.patterntracks.Tracks.walk: ready(ptr_add(class, ptr_load(ptr_add(text, at)) as usize), 1)
-std.patterntracks.Tracks.walk: ready(ptr_add(table, row as usize + ptr_load(ptr_add(class, ptr_load(ptr_add(text, at)) as usize)) as usize), 1)
-std.patterntracks.Tracks.walk: ready(ptr_add(text, at), 1)
-std.patterntracks.Tracks.walk: within(class, ptr_load(ptr_add(text, at)) as usize)
-std.patterntracks.Tracks.walk: within(table, row as usize + ptr_load(ptr_add(class, ptr_load(ptr_add(text, at)) as usize)) as usize)
-std.patterntracks.Tracks.walk: within(text, at)
 std.pixels.Pixels.draw: aligned(ptr_to_int(bytes.start()))
 std.pixels.Pixels.draw: aligned(self.plain)
-std.pixels.Pixels.draw: alone(place, width as usize * height as usize)
+std.pixels.Pixels.draw: alone(place, count)
 std.pixels.Pixels.draw: alone(start, count)
-std.pixels.Pixels.draw: ready(place, width as usize * height as usize)
+std.pixels.Pixels.draw: ready(place, count)
 std.pixels.Pixels.draw: ready(start, count)
 std.pixels.Pixels.draw: within(ptr_cast(bytes.start()), sheet * count)
 std.pixels.Pixels.drop_all: mine(int_to_ptr(self.plain), self.width as usize * self.height as usize * 4)
@@ -3239,11 +3520,6 @@ std.process.send_rest: apart(int_to_ptr(held), slice_ptr(rest), size)
 std.process.send_rest: inside(int_to_ptr(held), size)
 std.ptr.ptr<T>.at: aligned(address)
 std.ptr.ptr<T>.change: alone(self, 1)
-std.regex.class_of: ready(ptr_add(slice_ptr(classes), byte as usize), 1)
-std.regex.class_of: within(slice_ptr(classes), byte as usize)
-std.regex.entry: aligned(ptr_to_int(slice_ptr(table)))
-std.regex.entry: ready(ptr_add(ptr_cast(slice_ptr(table)), index), 1)
-std.regex.entry: within(ptr_cast(slice_ptr(table)), index)
 std.ring.Ring.add: aligned(self.entries + (self.tail &% self.entry_mask) as usize * 64)
 std.ring.Ring.add: inside(entry, 1)
 std.ring.Ring.add: inside(ptr_add(entry, 1), 1)
@@ -3282,98 +3558,6 @@ std.room.Room<T, N>.push: inside(self.from(self.count), 1)
 std.room.Space<T, N>.filled: ready(loose_cast(addr_of(self.held)), min(count, N))
 std.room.Space<T, N>.spare: alone(self.start(), N)
 std.room.Space<T, N>.spare: ready(self.start(), N)
-std.roster.InDen.alloc: ensures inside(result, size)
-std.roster.InDen.alloc: ensures owned(result, size)
-std.roster.InDen.alloc: inside(addr_of(ptr_load(d).0), 1)
-std.roster.InDen.alloc: ready(d, 1)
-std.roster.InDen.alloc: ready(d, 1)
-std.roster.InDen.free: inside(addr_of(ptr_load(d).0), 1)
-std.roster.InDen.free: ready(d, 1)
-std.roster.InDen.grow: ensures carried(result, p, old)
-std.roster.InDen.grow: ensures inside(result, new)
-std.roster.InDen.grow: ensures owned(result, new)
-std.roster.InDen.grow: inside(addr_of(ptr_load(d).0), 1)
-std.roster.InDen.grow: ready(d, 1)
-std.roster.InDen.grow: ready(p, old)
-std.roster.InHeap.alloc: alone(heap_at(self.heap), 1)
-std.roster.InHeap.alloc: ready(heap_at(self.heap), 1)
-std.roster.InHeap.alloc_zeroed: alone(heap_at(self.heap), 1)
-std.roster.InHeap.alloc_zeroed: ready(heap_at(self.heap), 1)
-std.roster.InHeap.forget: alone(heap_at(self.heap), 1)
-std.roster.InHeap.forget: ready(heap_at(self.heap), 1)
-std.roster.InHeap.free: alone(heap_at(self.heap), 1)
-std.roster.InHeap.free: ready(heap_at(self.heap), 1)
-std.roster.InHeap.grow: alone(heap_at(self.heap), 1)
-std.roster.InHeap.grow: ready(heap_at(self.heap), 1)
-std.roster.den_at: aligned(at)
-std.roster.drop_rooms: aligned(rooms)
-std.roster.drop_rooms: lent(given_back_at(r, kind), 1)
-std.roster.drop_rooms: mine(int_to_ptr(region), REGION)
-std.roster.drop_rooms: what a turn of this loop gives away is its own again in the next
-std.roster.empty_den: aligned(chunk)
-std.roster.empty_den: inside(den_at(at), 1)
-std.roster.empty_den: ready(den_at(at), 1)
-std.roster.empty_den: ready(int_to_ptr(chunk), 1)
-std.roster.empty_den: ready(ptr_add(int_to_ptr(chunk), 1), 1)
-std.roster.fill_and_empty: aligned(at)
-std.roster.fill_and_empty: aligned(at)
-std.roster.fill_and_empty: inside(ptr_add(int_to_ptr(at), k), 1)
-std.roster.fill_and_empty: ready(ptr_add(int_to_ptr(at), k), 1)
-std.roster.fill_and_empty: within(int_to_ptr(at), k)
-std.roster.fill_and_empty: within(int_to_ptr(at), k)
-std.roster.give_back_rooms: aligned(rooms)
-std.roster.give_back_rooms: aligned(span)
-std.roster.give_back_rooms: lent(given_back_at(r, kind), 1)
-std.roster.give_back_rooms: ready(span_at(span), 1)
-std.roster.give_large: aligned(at)
-std.roster.give_large: aligned(next)
-std.roster.give_large: aligned(previous)
-std.roster.give_large: mine(int_to_ptr(at), ptr_peek(large_at(at)).bytes)
-std.roster.give_large: ready(large_at(at), 1)
-std.roster.give_large: within(large_at(next), 1)
-std.roster.give_large: within(large_at(previous), 1)
-std.roster.give_room: aligned(at)
-std.roster.give_room: aligned(rooms)
-std.roster.give_room: aligned(span)
-std.roster.give_room: inside(addr_of(ptr_load(span_at(span)).0), 1)
-std.roster.give_room: inside(addr_of(ptr_load(span_at(span)).2), 1)
-std.roster.give_room: inside(addr_of(ptr_load(span_at(span)).4), 1)
-std.roster.give_room: inside(int_to_ptr(at), 1)
-std.roster.give_room: ready(span_at(span), 1)
-std.roster.given_back_at: ensures lent(result, 1)
-std.roster.heap_at: aligned(at)
-std.roster.link_span: aligned(span)
-std.roster.link_span: within(span_at(span), 1)
-std.roster.new_chunk: aligned(chunk)
-std.roster.new_chunk: inside(d, 1)
-std.roster.new_chunk: inside(int_to_ptr(chunk), 1)
-std.roster.new_chunk: inside(ptr_add(int_to_ptr(chunk), 1), 1)
-std.roster.new_chunk: ready(d, 1)
-std.roster.new_chunk: ready(d, 1)
-std.roster.new_span: aligned(empty)
-std.roster.new_span: lent(given_back_at(r, kind), 1)
-std.roster.new_span: ready(span_at(empty), 1)
-std.roster.put_alarm: Alarms keeps `aligned(at) && len <= room && (room == 0 || ready(int_to_ptr(at), room) && mine(int_to_ptr(at), room))` when a field is written
-std.roster.put_alarm: Alarms keeps `aligned(at) && len <= room && (room == 0 || ready(int_to_ptr(at), room) && mine(int_to_ptr(at), room))` when built
-std.roster.put_alarm: invariant i < ptr_peek(a).room && aligned(ptr_peek(a).at)
-std.roster.put_on: Pile keeps `aligned(at) && len <= room && (room == 0 || ready(int_to_ptr(at), room) && mine(int_to_ptr(at), room))` when a field is written
-std.roster.put_on: Pile keeps `aligned(at) && len <= room && (room == 0 || ready(int_to_ptr(at), room) && mine(int_to_ptr(at), room))` when built
-std.roster.rooms_at: ensures lasting(result, 1)
-std.roster.take_large: aligned(next)
-std.roster.take_large: within(large_at(next), 1)
-std.roster.take_room: aligned(at)
-std.roster.take_room: aligned(rooms)
-std.roster.take_room: aligned(span)
-std.roster.take_room: aligned(span)
-std.roster.take_room: inside(span_at(span), 1)
-std.roster.take_room: ready(int_to_ptr(at), 1)
-std.roster.take_room: within(span_at(span), 1)
-std.roster.unlink_span: aligned(next)
-std.roster.unlink_span: aligned(previous)
-std.roster.unlink_span: aligned(span)
-std.roster.unlink_span: ready(span_at(span), 1)
-std.roster.unlink_span: within(span_at(next), 1)
-std.roster.unlink_span: within(span_at(previous), 1)
 std.rt.args: aligned(ptr_load(scratch) + 15 &% ~15)
 std.rt.args: inside(ptr_add(list, i), 1)
 std.rt.args: ready(list, count)
@@ -3561,8 +3745,6 @@ std.screen.take: ready(from, 1)
 std.screen.wait_for: alone(at, 1)
 std.screen.wait_for: alone(at, 1)
 std.screen.wait_for: ready(at, 1)
-std.seal.Counted.encipher: inside(ptr_add(p, at + i * BLOCK), N)
-std.seal.Counted.encipher: within(p, at + i * BLOCK)
 std.seal.read_block: ready(ptr_add(p, at), N)
 std.seal.read_block: within(p, at)
 std.shader.Shader.words: aligned(ptr_to_int(slice_ptr(self.code)))
@@ -3643,8 +3825,10 @@ std.slice.[T].find: self[i] == wanted
 std.slice.[T].prefetch: within(slice_ptr(self), index)
 std.slice.[T].split_change: alone(p, index)
 std.slice.[T].split_change: alone(ptr_add(p, index), self.len - index)
+std.slice.[T].swap: permutation(old(self), self)
 std.slice.[T].swap: ready(ptr_add(p, j), 1)
 std.slice.[u8].as_items: ready(ptr_cast(p), self.len / size)
+std.sort.Packed<R>.bytes: ready(int_to_ptr(address), len)
 std.sort.[T].partition: lent(p, space.kept) && ready(space.at, space.kept)
 std.sort.[T].partition: permutation(old(self), self)
 std.sort.[T].select: lent(p, n)
@@ -3662,8 +3846,13 @@ std.sort.choose_pivot: lent(a, 1) && lent(b, 1) && lent(c, 1)
 std.sort.merge_runs: within(p, first)
 std.sort.merge_runs: within(p, first)
 std.sort.next_run: room(space, few() + SPARE)
+std.sort.nth: aligned(start)
+std.sort.nth: ensures inside(result, 1) && ready(result, 1)
+std.sort.nth: within(int_to_ptr(start), index)
 std.sort.scatter: inside(ptr_add(to, at as usize), 1)
 std.sort.scatter: within(to, at as usize)
+std.sort.sort_beside: Space keeps `kept <= size && inside(at, size) && mine(at, size)` when passed
+std.sort.sort_beside: lent(all, n)
 std.sort.sort_digits: inside(at, 1)
 std.sort.sort_digits: inside(home, 1)
 std.sort.sort_digits: lent(ptr_add(p, start), end - start)
@@ -3676,24 +3865,13 @@ std.sort.sort_digits: within(p, i)
 std.sort.sort_digits: within(p, start)
 std.sort.sort_few: room(p, n)
 std.sort.sort_few: room(ptr_add(space, start), 8)
+std.sort.sort_in_place: Space keeps `kept <= size && inside(at, size) && mine(at, size)` when passed
+std.sort.sort_in_place: aligned(ptr_to_int(texts))
+std.sort.sort_in_place: lent(ptr_cast(texts), n)
 std.sort.sort_numbers: Space keeps `kept <= size && inside(at, size) && mine(at, size)` when passed
-std.sort.sort_piece: aligned(ptr_to_int(space) + 2 * size * size_of())
-std.sort.sort_piece: aligned(ptr_to_int(space))
-std.sort.sort_piece: inside(a, 1)
-std.sort.sort_piece: inside(b, 1)
-std.sort.sort_piece: inside(ptr_add(first, i), 1)
-std.sort.sort_piece: lent(first, mask as usize + 1)
-std.sort.sort_piece: lent(first, size)
 std.sort.sort_piece: lent(room, n)
-std.sort.sort_piece: lent(second, mask as usize + 1)
-std.sort.sort_piece: lent(second, size)
-std.sort.sort_piece: ready(a, 1)
-std.sort.sort_piece: ready(b, 1)
 std.sort.sort_piece: room(p, n)
 std.sort.sort_piece: room(room, n)
-std.sort.sort_piece: within(first, i)
-std.sort.sort_piece: within(first, size)
-std.sort.sort_piece: within(second, digit(x, high, mask))
 std.sort.sort_unstable_with: Space keeps `kept <= size && inside(at, size) && mine(at, size)` when passed
 std.sort.sort_unstable_with: lent(p, space.kept) && ready(space.at, space.kept)
 std.sort.sort_with: lent(p, space.kept) && ready(space.at, space.kept)
@@ -3757,18 +3935,8 @@ std.sync.Atomics<T>.at: Atomic keeps `lasting(cell, 1)` when built
 std.sys.be_child: aligned(at)
 std.sys.be_child: within(launch, 1)
 std.sys.bytes_from: ready(int_to_ptr(at + i), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 17), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 2), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 3), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 4), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 5), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, 6), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, to + 1), 1)
-std.sys.describe_as_linux_does: inside(ptr_add(words, to), 1)
+std.sys.describe_as_linux_does: inside(int_to_ptr(into), 1)
 std.sys.describe_as_linux_does: ready(int_to_ptr(name), 1)
-std.sys.describe_as_linux_does: within(words, 17)
-std.sys.describe_as_linux_does: within(words, 2)
-std.sys.describe_as_linux_does: within(words, to)
 std.sys.event_at: aligned(at + 8)
 std.sys.event_at: aligned(at)
 std.sys.event_at: aligned(base + i * stride + number)
@@ -3790,12 +3958,12 @@ std.sys.hear_of_interfaces: ready(int_to_ptr(part), 1)
 std.sys.in_halves: aligned(at)
 std.sys.in_halves: ready(int_to_ptr(at + 4), 1)
 std.sys.in_halves: ready(int_to_ptr(at), 1)
-std.sys.interfaces_on_macos: aligned(at)
-std.sys.interfaces_on_macos: aligned(entry[6] + 8)
-std.sys.interfaces_on_macos: ready(int_to_ptr(at), 1)
-std.sys.interfaces_on_macos: ready(int_to_ptr(entry[1] + length), 1)
-std.sys.interfaces_on_macos: ready(int_to_ptr(entry[3] + 1), 1)
-std.sys.interfaces_on_macos: ready(int_to_ptr(entry[6] + 8), 1)
+std.sys.interfaces_of_libc: aligned(at)
+std.sys.interfaces_of_libc: aligned(entry[6] + 8)
+std.sys.interfaces_of_libc: ready(int_to_ptr(at), 1)
+std.sys.interfaces_of_libc: ready(int_to_ptr(entry[1] + length), 1)
+std.sys.interfaces_of_libc: ready(int_to_ptr(entry[3] + on_macos() as usize), 1)
+std.sys.interfaces_of_libc: ready(int_to_ptr(entry[6] + 8), 1)
 std.sys.interfaces_on_windows: aligned(address)
 std.sys.interfaces_on_windows: ready(int_to_ptr(address), 1)
 std.sys.is_left_empty: aligned(entry)
@@ -3804,8 +3972,8 @@ std.sys.kind_of_entry: ready(int_to_ptr(entry + (if on_macos() { 20 } else { 18 
 std.sys.last_error: aligned(place as usize)
 std.sys.last_error: ready(int_to_ptr(place as usize), 1)
 std.sys.launch: ready(plan, 1)
-std.sys.launch_on_linux: aligned_to(top &% ~15, 16) && inside(int_to_ptr((top &% ~15) - 160), 20)
-std.sys.launch_on_linux: ready(launch, 1)
+std.sys.launch_beside: aligned_to(top &% ~15, 16) && inside(int_to_ptr((top &% ~15) - 192), 24)
+std.sys.launch_beside: ready(launch, 1)
 std.sys.launch_on_macos: aligned(plan.files)
 std.sys.launch_on_macos: inside(step, 1)
 std.sys.launch_on_macos: ready(launch, 1)
@@ -3820,10 +3988,11 @@ std.sys.launch_on_screen_of_macos: ready(launch, 1)
 std.sys.launch_on_screen_of_macos: within(launch, 1)
 std.sys.launch_on_windows: ready(plan, 1)
 std.sys.launch_on_windows: within(plan, 1)
-std.sys.length_of_name: aligned(entry + 18)
+std.sys.length_of_name: aligned(entry + (if on_macos() { 18 } else { 20 }))
 std.sys.length_of_name: aligned(entry + size - 8)
-std.sys.length_of_name: ready(int_to_ptr(entry + 18), 1)
+std.sys.length_of_name: ready(int_to_ptr(entry + (if on_macos() { 18 } else { 20 })), 1)
 std.sys.length_of_name: ready(int_to_ptr(entry + size - 8), 1)
+std.sys.length_of_text: ready(int_to_ptr(at + size), 1)
 std.sys.load_and_memory: inside(ptr_add(words, 5), 1)
 std.sys.load_and_memory: inside(ptr_add(words, 8), 1)
 std.sys.load_and_memory: inside(ptr_add(words, 9), 1)
@@ -3855,9 +4024,9 @@ std.sys.open_screen: within(into, 1)
 std.sys.own_groups: aligned(into)
 std.sys.part: within(launch, 1)
 std.sys.prepare_child: aligned(plan.files)
-std.sys.prepare_child: inside(addr_of(ptr_load(launch).10), 1)
-std.sys.prepare_child: inside(addr_of(ptr_load(launch).10), 1)
 std.sys.prepare_child: ready(launch, 1)
+std.sys.prepare_child: within(launch, 1)
+std.sys.prepare_child: within(launch, 1)
 std.sys.raise_files: inside(ptr_add(files, i), 1)
 std.sys.raise_files: ready(ptr_add(files, i), 1)
 std.sys.raise_files: within(files, i)
@@ -3866,10 +4035,7 @@ std.sys.read_folder_fully: ready(int_to_ptr(entry), 1)
 std.sys.read_passed_file: aligned(control)
 std.sys.read_passed_file: ready(int_to_ptr(control), 1)
 std.sys.read_passed_file: ready(ptr_add(message, 5), 1)
-std.sys.read_passed_file: ready(ptr_add(message, 5), 1)
 std.sys.read_passed_file: within(message, 5)
-std.sys.read_passed_file: within(message, 5)
-std.sys.real_path: ready(int_to_ptr(into + size), 1)
 std.sys.receive_message: aligned(message)
 std.sys.receive_message: aligned(ptr_load(ptr_add(words, 2)))
 std.sys.receive_message: inside(ptr_add(words, 6), 1)
@@ -3980,14 +4146,9 @@ std.tape.tape_here: aligned(tape_address())
 std.tape.tape_here: ensures lasting(result, 1)
 std.tape.word: aligned(base)
 std.tape.word: within(int_to_ptr(base), i)
-std.task.Channel<T>.close: lent(line_of(addr_of(ptr_load(s).6)), 1)
-std.task.Channel<T>.close: lent(line_of(addr_of(ptr_load(s).7)), 1)
 std.task.Channel<T>.new: ChannelState keeps `inside(items, capacity)` when built
 std.task.Channel<T>.put_last: ChannelState keeps `head < capacity && len <= capacity` when a field is written
-std.task.Channel<T>.receive: lent(line_of(addr_of(ptr_load(s).7)), 1)
-std.task.Channel<T>.receive_now: lent(line_of(addr_of(ptr_load(s).7)), 1)
 std.task.Channel<T>.send: ChannelState keeps `head < capacity && len <= capacity` when a field is written
-std.task.Channel<T>.send: lent(line_of(addr_of(ptr_load(s).6)), 1)
 std.task.Channel<T>.take_one: ChannelState keeps `head < capacity && len <= capacity` when a field is written
 std.task.Channel<T>.take_one: ChannelState keeps `head < capacity && len <= capacity` when a field is written
 std.task.Channel<T>.take_one: ready(ptr_add(ptr_peek(s).items, head), 1)
@@ -3995,6 +4156,7 @@ std.task.Channel<T>.take_one: within(ptr_peek(s).items, head)
 std.task.Fiber.at_rest: Fiber keeps `lasting(int_to_ptr(home), 1)` when built
 std.task.Io.cancel: lasting(fiber_at(task.fiber), 1) && task.fiber != 0
 std.task.Io.cancel: task.fiber != 0 && lasting(fiber_at(task.fiber), 1)
+std.task.Io.each: ready(given, 1)
 std.task.Io.each: ready(slot, 1)
 std.task.Io.each: ready(slot, 1)
 std.task.Io.each: ready(slot, 1)
@@ -4005,14 +4167,11 @@ std.task.Io.map: within(to, i)
 std.task.Io.scope: ready(slot, 1)
 std.task.Io.spawn: ready(own_copy(given), 1)
 std.task.Io.wait: within(f, 1)
-std.task.Loop.add_timer: within(timer_at(self.timers), 1)
-std.task.Loop.collect: inside(addr_of(ptr_load(slip).1), 1)
+std.task.Loop.carry_out: lasting(fiber_at(me), 1) && lent(errand, 1)
+std.task.Loop.carry_out: within(errand, 1)
 std.task.Loop.collect: owner != 0 && lasting(fiber_at(owner), 1)
 std.task.Loop.collect: owner - CALLED != 0 && lasting(fiber_at(owner - CALLED), 1)
-std.task.Loop.collect: ready(slip, 1)
 std.task.Loop.first_deadline: ready(timer_at(self.timers), 1)
-std.task.Loop.free_stack: aligned(memory + (1 << class) - 8)
-std.task.Loop.free_stack: inside(int_to_ptr(memory + (1 << class) - 8), 1)
 std.task.Loop.hear_page: lasting(fiber_at(at), 1)
 std.task.Loop.is_waiting: aligned(ptr_peek(fiber_at(at)).home)
 std.task.Loop.keep_block: aligned(header)
@@ -4026,16 +4185,12 @@ std.task.Loop.pick_by_rank: invariant best == 0 || lasting(fiber_at(best), 1)
 std.task.Loop.pick_by_rank: lasting(fiber_at(best), 1)
 std.task.Loop.release: aligned(self.blocks)
 std.task.Loop.release: mine(int_to_ptr(ptr_load(ptr_add(header, 1))), ptr_load(ptr_add(header, 2)))
-std.task.Loop.release: mine(int_to_ptr(self.watches), HIGHEST_FD * 64)
 std.task.Loop.release: ready(header, 1)
 std.task.Loop.release: ready(ptr_add(header, 1), 1)
 std.task.Loop.release: ready(ptr_add(header, 2), 1)
 std.task.Loop.release: what a turn of this loop gives away is its own again in the next
-std.task.Loop.stack_for: aligned(memory + size - 8)
-std.task.Loop.stack_for: aligned(memory + size - 8)
-std.task.Loop.stack_for: inside(int_to_ptr(memory + size - 8), 1)
-std.task.Loop.stack_for: ready(int_to_ptr(memory + size - 8), 1)
-std.task.Loop.stop: within(fiber_at(me), 1)
+std.task.Loop.stop: me != 0 && lasting(fiber_at(me), 1)
+std.task.Loop.stop: me != 0 && lasting(fiber_at(me), 1)
 std.task.Loop.take_completions: within(f, 1)
 std.task.Loop.take_completions: within(f, 1)
 std.task.Loop.take_from_port: aligned(operation)
@@ -4044,8 +4199,6 @@ std.task.Loop.take_from_port: lasting(fiber_at(owner), 1) && owner != 0
 std.task.Loop.take_from_port: ready(f, 1)
 std.task.Loop.take_from_port: ready(int_to_ptr(operation), 1)
 std.task.Loop.take_from_port: what a turn of this loop gives away is its own again in the next
-std.task.Loop.take_order: ready(errand, 1)
-std.task.Loop.take_order: within(errand, 1)
 std.task.Loop.use_kept_text: aligned(request.at)
 std.task.Loop.use_kept_text: inside(part, 1)
 std.task.Loop.use_kept_text: ready(part, 1)
@@ -4057,7 +4210,6 @@ std.task.Loop.watch_of: ensures lasting(result, 1)
 std.task.TaskIo.activate: Fiber keeps `lasting(int_to_ptr(home), 1)` when built
 std.task.TaskIo.activate: aligned(at)
 std.task.TaskIo.activate: aligned(block)
-std.task.TaskIo.activate: aligned_to(at, 16) && inside(int_to_ptr(at - 160), 20)
 std.task.TaskIo.activate: inside(int_to_ptr(block), 1)
 std.task.TaskIo.activate: inside(s, 1)
 std.task.TaskIo.activate: ready(fiber_at(before[1]), 1)
@@ -4086,22 +4238,23 @@ std.task.Tasks<E>.spawn: ready(shared, 1)
 std.task.Tasks<E>.spawn: within(int_to_ptr(outcome_here()), 3)
 std.task.active_loop: aligned(ptr_load(ptr_add(thread_ptr(), LOOP_WORD)))
 std.task.active_loop: ensures lasting(result, 1)
+std.task.add_timer: within(timer_at(me.timers), 1)
 std.task.answer_to: ready(f, 1)
 std.task.begin_with: Fiber keeps `(group_next == 0 || lasting(fiber_at(group_next), 1)) && (group_previous == 0 || lasting(fiber_at(group_previous), 1))` when a field is written
 std.task.begin_with: Group keeps `first == 0 || lasting(fiber_at(first), 1)` when left
 std.task.begin_with: aligned(info_at)
-std.task.begin_with: aligned_to(info_at, 16) && inside(int_to_ptr(info_at - 160), 20)
+std.task.begin_with: aligned_to(info_at, 16) && inside(int_to_ptr(info_at - 192), 24)
 std.task.begin_with: alone(group, 1)
 std.task.begin_with: apart(int_to_ptr(at - room), int_to_ptr(kept), kept_len)
+std.task.begin_with: at != 0 && lasting(fiber_at(at), 1)
 std.task.begin_with: inside(f, 1)
 std.task.begin_with: inside(int_to_ptr(at - room), kept_len)
 std.task.begin_with: inside(int_to_ptr(info_at), 1)
 std.task.begin_with: lasting(fiber_at(at), 1)
 std.task.begin_with: ready(int_to_ptr(kept), kept_len)
-std.task.by_readiness: lasting(l, 1)
-std.task.by_readiness: what a turn of this loop gives away is its own again in the next
 std.task.call_back: at != 0 && lasting(mover_at(at), 1)
-std.task.complete: within(f, 1)
+std.task.cells_of_loop: ensures lasting(result, 1)
+std.task.close_driver: mine(int_to_ptr(me.watches), HIGHEST_FD * 64)
 std.task.copy_limits: aligned(from)
 std.task.copy_limits: aligned(to)
 std.task.copy_limits: inside(int_to_ptr(to), 1)
@@ -4115,35 +4268,32 @@ std.task.enter_task: within(group, 1)
 std.task.epoll_is_wanted: ready(ptr_add(block, i), 1)
 std.task.epoll_is_wanted: within(block, i)
 std.task.fiber_at: aligned(at)
-std.task.finish_connecting: lasting(l, 1)
 std.task.forget_fd: aligned(ptr_peek(l).outer)
 std.task.forget_fd: ready(l, 1)
 std.task.free_stack: ready(fiber_at(owner), 1)
 std.task.give_turns: alone(active_loop(), 1)
-std.task.give_way_after_long_work: lasting(l, 1)
-std.task.go_first: lasting(addr_of(ptr_load(l).0), 1) && lasting(fiber_at(at), 1) && at != 0
-std.task.go_first: lasting(fiber_at(at), 1)
+std.task.give_turns: me != 0 && lasting(fiber_at(me), 1) && lent(fiber_at(me), 1) && lasting(fiber_at(next), 1) && lent(fiber_at(next), 1)
 std.task.hand_over: lasting(fiber_at(ptr_peek(f).waiter), 1) && ptr_peek(f).waiter != 0
 std.task.has_own_stack: ready(fiber_at(at), 1)
 std.task.hold_cancelling: inside(addr_of(ptr_load(fiber_at(at)).9), 1)
 std.task.hold_cancelling: ready(fiber_at(at), 1)
-std.task.invite: aligned_to(at, 16) && inside(int_to_ptr(at - 160), 20)
+std.task.invite: aligned_to(at, 16) && inside(int_to_ptr(at - 192), 24)
 std.task.invite: alone(active_loop(), 1)
 std.task.invite: inside(fiber_at(at), 1)
 std.task.is_below_c: ready(fiber_at(me), 1)
 std.task.keep_scratch: apart(int_to_ptr(copy), int_to_ptr(start), size)
 std.task.keep_scratch: inside(int_to_ptr(copy), size)
 std.task.keep_scratch: ready(int_to_ptr(start), size)
-std.task.leave_for: inside(addr_of(ptr_load(f).21), 1)
-std.task.leave_for: lasting(fiber_at(next), 1)
-std.task.leave_for: ready(f, 1)
+std.task.line_of: ensures lasting(result, 1)
+std.task.link_in: aligned(end - 8)
+std.task.link_in: ensures lasting(result, 1)
 std.task.loop_or_none: aligned(ptr_load(ptr_add(thread_ptr(), LOOP_WORD)))
 std.task.loop_or_none: ensures ptr_to_int(result) == 0 || lasting(result, 1)
 std.task.next_ready: ensures result != 0 && lasting(fiber_at(result), 1)
 std.task.next_ready: lent(addr_of(me.later), 1) && ready(addr_of(me.later), 1) && ptr_peek(addr_of(me.later)).first != 0
 std.task.next_ready: lent(addr_of(me.ready), 1) && ready(addr_of(me.ready), 1) && ptr_peek(addr_of(me.ready)).first != 0
 std.task.next_ready: lent(addr_of(me.ready), 1) && ready(addr_of(me.ready), 1) && ptr_peek(addr_of(me.ready)).first != 0
-std.task.on_own_stack: aligned_to(top, 16) && inside(int_to_ptr(top - 160), 20)
+std.task.on_own_stack: aligned_to(top, 16) && inside(int_to_ptr(top - 192), 24)
 std.task.on_own_stack: ready(fiber_at(owner), 1)
 std.task.on_own_stack: ready(fiber_at(owner), 1)
 std.task.on_own_stack: ready(fiber_at(owner), 1)
@@ -4151,10 +4301,8 @@ std.task.on_port: apart(int_to_ptr(from), int_to_ptr(memory), min(result as usiz
 std.task.on_port: apart(int_to_ptr(memory), int_to_ptr(from), len)
 std.task.on_port: inside(int_to_ptr(from), min(result as usize, len))
 std.task.on_port: inside(int_to_ptr(memory), len)
-std.task.on_port: lasting(l, 1)
 std.task.on_port: ready(int_to_ptr(from), len)
 std.task.on_port: ready(int_to_ptr(memory), min(result as usize, len))
-std.task.operate: within(f, 1)
 std.task.own_copy: aligned(current() - (size_of() + 15 &% ~15))
 std.task.put_scratch_apart: aligned(ptr_load(cell))
 std.task.put_scratch_apart: apart(int_to_ptr(memory), int_to_ptr(start), size)
@@ -4172,14 +4320,13 @@ std.task.restore_scratch: what a turn of this loop gives away is its own again i
 std.task.retire: aligned(ptr_peek(f).home)
 std.task.retire: mine(int_to_ptr(ptr_peek(f).kept[i]), size)
 std.task.retire: what a turn of this loop gives away is its own again in the next
-std.task.room_to_keep: within(f, 1)
 std.task.run_on_own_stack: aligned(at)
 std.task.run_on_own_stack: ready(job, 1)
 std.task.run_on_own_stack: ready(ptr_add(job, 1), 1)
 std.task.run_on_own_stack: ready(ptr_add(job, 2), 1)
 std.task.run_on_own_stack: within(job, 3)
-std.task.switch_with_scratch: lasting(fiber_at(next), 1)
-std.task.switch_with_scratch: me != 0 && lasting(fiber_at(me), 1)
+std.task.set_up_desk: aligned_to(at, 16) && inside(int_to_ptr(at - 192), 24)
+std.task.switch_to: me != 0 && lasting(fiber_at(me), 1) && lent(fiber_at(me), 1) && lasting(fiber_at(next), 1) && lent(fiber_at(next), 1)
 std.task.take_scratch_back: aligned(ptr_load(cell))
 std.task.take_scratch_back: apart(int_to_ptr(apart.start[i]), int_to_ptr(memory), size)
 std.task.take_scratch_back: inside(int_to_ptr(apart.start[i]), size)
@@ -4187,21 +4334,23 @@ std.task.take_scratch_back: mine(int_to_ptr(memory), size + 1)
 std.task.take_scratch_back: ready(cell, 1)
 std.task.take_scratch_back: ready(int_to_ptr(memory), size)
 std.task.take_scratch_back: what a turn of this loop gives away is its own again in the next
-std.task.this_task: ensures result != 0 && lasting(fiber_at(result), 1)
+std.task.this_task: ensures result != 0 && lasting(fiber_at(result), 1) && lent(fiber_at(result), 1)
 std.task.timer_at: aligned(at)
 std.task.translate: inside(at, 1)
 std.task.translate: ready(at, 1)
 std.task.unlink: aligned(queue)
+std.task.until_it_ends: ensures lasting(result, 1)
+std.task.until_it_rings: ensures result != 0 && lasting(timer_at(result), 1)
 std.task.wait_for: within(f, 1)
 std.task.wait_for_handles: aligned(watched)
-std.task.wait_for_handles: within(f, 1)
-std.task.wake_one: ready(q, 1)
+std.task.wait_for_handles: ready(ptr_add(entries, i), 1)
+std.task.wait_for_handles: within(entries, i)
 std.task.work_on: alone(l, 1)
 std.thread.Room.unmap: mine(int_to_ptr(ptr_load(mapped)), ptr_load(ptr_add(mapped, 1)))
 std.thread.Threads<E>.start: aligned(ptr_peek(start).group)
 std.thread.Threads<E>.start: ready(like(given, ptr_peek(start).body), 1)
 std.thread.Threads<E>.start: within(group, 1)
-std.thread.[T].par_change: inside(ptr_add(p, i), 1)
+std.thread.[T].par_change: alone(ptr_add(p, i), 1)
 std.thread.[T].par_change: ready(ptr_add(p, i), 1)
 std.thread.[T].par_change: within(p, i)
 std.thread.[T].par_each: ready(ptr_add(p, i), 1)
@@ -4276,51 +4425,9 @@ std.thread.steal: within(shares, victim)
 std.thread.threads: alone(g, 1)
 std.thread.wait_for_end: aligned(at)
 std.thread.wait_for_end: within(end, 1)
-std.tickets.shelf: aligned(at + TURN_BYTES)
-std.tickets.shelf: alone(int_to_ptr(at + TURN_BYTES), 1)
-std.tickets.shelf: alone(int_to_ptr(at), bytes)
-std.tickets.shelf: ready(int_to_ptr(at + TURN_BYTES), 1)
-std.tickets.shelf: ready(int_to_ptr(at), bytes)
-std.tickets.with_shelf: aligned(at + TURN_BYTES)
-std.tickets.with_shelf: aligned(at)
-std.tickets.with_shelf: alone(int_to_ptr(at + TURN_BYTES), 1)
-std.tickets.with_shelf: lasting(turn, 1)
-std.tickets.with_shelf: ready(int_to_ptr(at + TURN_BYTES), 1)
-std.tls.Tls.write_some: alone(int_to_ptr(from), size)
-std.tls.Tls.write_some: ready(int_to_ptr(from), size)
-std.tls.arrived: ready(int_to_ptr(at + 4096), IN_ROOM)
-std.tls.begin: aligned(at + SOCKET)
-std.tls.begin: aligned(at + TURN)
-std.tls.begin: aligned(at)
-std.tls.begin: inside(int_to_ptr(at + SOCKET), 1)
-std.tls.begin: inside(int_to_ptr(at + TURN), 1)
-std.tls.begin: inside(int_to_ptr(at), 1)
-std.tls.below: aligned(at + SOCKET)
-std.tls.below: ready(int_to_ptr(at + SOCKET), 1)
-std.tls.change: aligned(at + TURN)
-std.tls.change: aligned(at)
-std.tls.change: aligned(at)
-std.tls.change: alone(int_to_ptr(at), 1)
-std.tls.change: alone(int_to_ptr(at), 1)
-std.tls.change: lasting(turn, 1)
-std.tls.change: ready(int_to_ptr(at), 1)
-std.tls.change: ready(int_to_ptr(at), 1)
-std.tls.end: aligned(at + SOCKET)
-std.tls.end: alone(int_to_ptr(at), size_of())
-std.tls.end: ready(int_to_ptr(at + SOCKET), 1)
-std.tls.end: ready(int_to_ptr(at), size_of())
-std.tls.fill: alone(int_to_ptr(at + 4096 + end), IN_ROOM - end)
-std.tls.fill: ready(int_to_ptr(at + 4096 + end), IN_ROOM - end)
-std.tls.incoming: alone(int_to_ptr(at + 4096), IN_ROOM)
-std.tls.incoming: ready(int_to_ptr(at + 4096), IN_ROOM)
-std.tls.keep: alone(int_to_ptr(at), bytes.len)
-std.tls.keep: ready(int_to_ptr(at), bytes.len)
-std.tls.kept: ready(int_to_ptr(at), len)
-std.tls.outgoing: alone(int_to_ptr(at + 4096 + IN_ROOM), OUT_ROOM)
-std.tls.outgoing: ready(int_to_ptr(at + 4096 + IN_ROOM), OUT_ROOM)
-std.users.group_of_macos: aligned(words[3] as usize)
-std.users.group_of_macos: ready(at, 1)
-std.users.group_of_macos: within(at, 1)
+std.users.group_of_libc: aligned(words[3] as usize)
+std.users.group_of_libc: ready(at, 1)
+std.users.group_of_libc: within(at, 1)
 std.variables.drop_places: mine(int_to_ptr(at), room_for_places())
 std.variables.drop_places: ready(ptr_add(block, OWN_PLACES_WORD), 1)
 std.variables.drop_places: within(block, OWN_PLACES_WORD)
@@ -4382,230 +4489,6 @@ std.vulkan.put_uploads: ready(slice_ptr(look(c).staged), bytes)
 std.vulkan.room_of: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.vulkan.room_of: Vec keeps `owned(ptr, cap)` when passed
 std.vulkan.room_of: Vec keeps `ready(ptr, len)` when passed
-std.walk.Bytes.free: mine(int_to_ptr(self.at), self.room)
-std.walk.Bytes.put: apart(to, slice_ptr(name), name.len)
-std.walk.Bytes.put: inside(ptr_add(to, name.len), 1)
-std.walk.Bytes.put: inside(to, name.len)
-std.walk.Bytes.put: within(self.start(), self.len)
-std.walk.Bytes.reserve: apart(int_to_ptr(at), int_to_ptr(self.at), self.len)
-std.walk.Bytes.reserve: inside(int_to_ptr(at), self.len)
-std.walk.Bytes.reserve: ready(int_to_ptr(self.at), self.len)
-std.walk.Bytes.view_of: ready(self.start(), len)
-std.walk.Entry.can_run: aligned(self.held)
-std.walk.Entry.can_run: ready(int_to_ptr(self.held), 1)
-std.walk.Entry.name: ready(ptr_add(slice_ptr(self.whole), self.start), self.whole.len -% self.start)
-std.walk.Entry.name: within(slice_ptr(self.whole), self.start)
-std.walk.Entry.stat: aligned(self.facts)
-std.walk.Entry.stat: aligned(self.held)
-std.walk.Entry.stat: ready(int_to_ptr(self.facts), 1)
-std.walk.Entry.stat: ready(int_to_ptr(self.held), 1)
-std.walk.Entry.target: aligned(self.facts)
-std.walk.Entry.target: aligned(self.held)
-std.walk.Entry.target: ready(int_to_ptr(self.facts), 1)
-std.walk.Entry.target: ready(int_to_ptr(self.held), 1)
-std.walk.Kept.alloc: aligned(self.arena)
-std.walk.Kept.alloc: alone(int_to_ptr(self.arena), 1)
-std.walk.Kept.alloc: ready(int_to_ptr(self.arena), 1)
-std.walk.Kept.alloc_zeroed: aligned(self.arena)
-std.walk.Kept.alloc_zeroed: alone(int_to_ptr(self.arena), 1)
-std.walk.Kept.alloc_zeroed: ready(int_to_ptr(self.arena), 1)
-std.walk.Kept.free: aligned(self.arena)
-std.walk.Kept.free: alone(int_to_ptr(self.arena), 1)
-std.walk.Kept.free: mine(p, room_for(size)) && ptr_to_int(p) % 8 == 0
-std.walk.Kept.free: ready(int_to_ptr(self.arena), 1)
-std.walk.Kept.grow: aligned(self.arena)
-std.walk.Kept.grow: alone(int_to_ptr(self.arena), 1)
-std.walk.Kept.grow: mine(p, room_for(old)) && ptr_to_int(p) % 8 == 0
-std.walk.Kept.grow: ready(int_to_ptr(self.arena), 1)
-std.walk.Shared.queue: aligned(self.queues)
-std.walk.Shared.queue: ensures lasting(result, 1)
-std.walk.Shared.queue: within(int_to_ptr(self.queues), i)
-std.walk.Walk.in_order: lasting(s, 1)
-std.walk.Walk.level_for: aligned(above)
-std.walk.Walk.level_for: inside(level, 1)
-std.walk.Walk.level_for: ready(level, 1)
-std.walk.Walk.level_for: within(int_to_ptr(above), 1)
-std.walk.Walk.level_for: within(level, 1)
-std.walk.Walk.level_for: within(level, 1)
-std.walk.Walk.level_for: within(level, 1)
-std.walk.Walk.level_from: inside(level, 1)
-std.walk.Walk.level_from: ready(level, 1)
-std.walk.Walk.level_from: within(level, 1)
-std.walk.Walk.level_from: within(level, 1)
-std.walk.Walk.level_from: within(level, 1)
-std.walk.Walk.outside: aligned(next)
-std.walk.Walk.outside: inside(int_to_ptr(next), 1)
-std.walk.Walk.outside: ready(int_to_ptr(next), 1)
-std.walk.Walk.root: aligned(at)
-std.walk.Walk.root: aligned(root.top)
-std.walk.Walk.root: inside(level, 1)
-std.walk.Walk.root: ready(int_to_ptr(at), 1)
-std.walk.Walk.root: ready(int_to_ptr(root.top), 1)
-std.walk.Walk.root: ready(level, 1)
-std.walk.Walk.run: alone(ptr_add(state_at, i), 1)
-std.walk.Walk.run: alone(ptr_add(worker_at, i), 1)
-std.walk.Walk.run: alone(state_at, 1)
-std.walk.Walk.run: alone(state_at, 1)
-std.walk.Walk.run: alone(state_at, 1)
-std.walk.Walk.run: alone(state_at, 1)
-std.walk.Walk.run: alone(worker_at, 1)
-std.walk.Walk.run: alone(worker_at, 1)
-std.walk.Walk.run: mine(int_to_ptr(ptr_to_int(s)), bytes)
-std.walk.Walk.run: ready(addr_of(ptr_load(s).11), 1)
-std.walk.Walk.run: ready(addr_of(ptr_load(s).7), 1)
-std.walk.Walk.run: ready(ptr_add(state_at, i), 1)
-std.walk.Walk.run: ready(ptr_add(worker_at, i), 1)
-std.walk.Walk.run: ready(worker_at, 1)
-std.walk.Walk.run: ready(worker_at, 1)
-std.walk.Walk.run: within(s, 1)
-std.walk.Walk.run: within(s, 1)
-std.walk.Walk.run: within(s, 1)
-std.walk.Walk.run: within(state_at, i)
-std.walk.Walk.run: within(worker_at, i)
-std.walk.Walk.start: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when failed
-std.walk.Walk.start: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
-std.walk.Walk.start: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Walk.start: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.start: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Walk.start: Vec keeps `ready(ptr, len)` when passed
-std.walk.Walk.start: what a turn of this loop gives away is its own again in the next
-std.walk.Walk.start: within(s, 1)
-std.walk.Walk.start: within(s, 1)
-std.walk.Walk.that_count: aligned(above)
-std.walk.Walk.that_count: ready(int_to_ptr(above), 1)
-std.walk.Worker.drop_node: aligned(at)
-std.walk.Worker.drop_node: within(node, 1)
-std.walk.Worker.enter: aligned(at)
-std.walk.Worker.enter: aligned(parent)
-std.walk.Worker.enter: aligned(ptr_peek(step).parent)
-std.walk.Worker.enter: aligned(ptr_peek(step).parent)
-std.walk.Worker.enter: apart(ptr_add(self.path.start(), base), slice_ptr(name), name.len)
-std.walk.Worker.enter: inside(ptr_add(self.path.start(), base), name.len)
-std.walk.Worker.enter: inside(ptr_add(self.path.start(), end - 1), 1)
-std.walk.Worker.enter: inside(ptr_add(self.path.start(), self.path.len), 1)
-std.walk.Worker.enter: ready(int_to_ptr(at), 1)
-std.walk.Worker.enter: ready(int_to_ptr(parent), 1)
-std.walk.Worker.enter: ready(int_to_ptr(ptr_peek(step).parent), 1)
-std.walk.Worker.enter: ready(node, 1)
-std.walk.Worker.enter: ready(step, 1)
-std.walk.Worker.enter: within(node, 1)
-std.walk.Worker.enter: within(self.path.start(), base)
-std.walk.Worker.enter: within(self.path.start(), end - 1)
-std.walk.Worker.enter: within(self.path.start(), self.path.len)
-std.walk.Worker.find_rules: aligned(parent)
-std.walk.Worker.find_rules: ready(int_to_ptr(parent), 1)
-std.walk.Worker.find_rules: ready(name, 1)
-std.walk.Worker.find_rules: ready(node, 1)
-std.walk.Worker.find_rules: ready(node, 1)
-std.walk.Worker.find_rules: ready(self.root_of(node), 1)
-std.walk.Worker.find_rules: within(node, 1)
-std.walk.Worker.folder_path: ready(node, 1)
-std.walk.Worker.hand_over: apart(ptr_cast(ptr_add(rest, 1)), int_to_ptr(self.block + from), size)
-std.walk.Worker.hand_over: inside(ptr_cast(ptr_add(rest, 1)), size)
-std.walk.Worker.hand_over: ready(int_to_ptr(self.block + from), size)
-std.walk.Worker.hand_over: within(node, 1)
-std.walk.Worker.new_node: inside(ptr_add(text, name.len), 1)
-std.walk.Worker.new_node: inside(text, name.len)
-std.walk.Worker.open_node: aligned(parent)
-std.walk.Worker.open_node: ready(int_to_ptr(parent), 1)
-std.walk.Worker.open_node: ready(node, 1)
-std.walk.Worker.process: aligned(item &% ~1)
-std.walk.Worker.process: aligned(item &% ~3)
-std.walk.Worker.process: ready(node, 1)
-std.walk.Worker.process: within(s, 1)
-std.walk.Worker.process_rest: aligned(rest.node)
-std.walk.Worker.process_rest: apart(int_to_ptr(self.block + from), ptr_cast(ptr_add(at, 1)), size)
-std.walk.Worker.process_rest: inside(int_to_ptr(self.block + from), size)
-std.walk.Worker.process_rest: inside(ptr_cast(at), size_of() + size)
-std.walk.Worker.process_rest: owned(ptr_cast(at), size_of() + size)
-std.walk.Worker.process_rest: ready(at, 1)
-std.walk.Worker.process_rest: ready(ptr_cast(ptr_add(at, 1)), size)
-std.walk.Worker.process_rest: within(s, 1)
-std.walk.Worker.push: within(s, 1)
-std.walk.Worker.read_block: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when failed
-std.walk.Worker.read_block: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
-std.walk.Worker.read_block: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
-std.walk.Worker.read_block: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.Worker.read_block: Vec keeps `owned(ptr, cap)` when passed
-std.walk.Worker.read_block: Vec keeps `ready(ptr, len)` when passed
-std.walk.Worker.read_block: aligned(at)
-std.walk.Worker.read_block: ready(idle, 1)
-std.walk.Worker.read_block: ready(int_to_ptr(at), 1)
-std.walk.Worker.read_block: ready(name_at, 1)
-std.walk.Worker.read_block: ready(name_at, 1)
-std.walk.Worker.read_block: ready(name_at, len)
-std.walk.Worker.read_block: ready(name_at, len)
-std.walk.Worker.read_block: ready(node, 1)
-std.walk.Worker.read_block: ready(node, 1)
-std.walk.Worker.read_block: ready(node, 1)
-std.walk.Worker.read_block: ready(node, 1)
-std.walk.Worker.read_block: ready(ptr_add(name_at, 1), 1)
-std.walk.Worker.read_block: ready(s, 1)
-std.walk.Worker.read_block: ready(s, 1)
-std.walk.Worker.read_block: ready(self.root_of(node), 1)
-std.walk.Worker.read_block: what a turn of this loop gives away is its own again in the next
-std.walk.Worker.read_block: within(s, 1)
-std.walk.Worker.read_block: within(s, 1)
-std.walk.Worker.root_of: aligned(ptr_peek(self.shared()).roots)
-std.walk.Worker.root_of: ready(node, 1)
-std.walk.Worker.root_of: ready(self.shared(), 1)
-std.walk.Worker.root_of: within(int_to_ptr(ptr_peek(self.shared()).roots), ptr_peek(node).root as usize)
-std.walk.Worker.run: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when passed
-std.walk.Worker.run: lasting(s, 1)
-std.walk.Worker.shared: aligned(self.shared)
-std.walk.Worker.widen: ready(ptr_add(self.path.start(), start), self.path.len - start)
-std.walk.Worker.widen: within(self.path.start(), start)
-std.walk.add_excludes: within(level, 1)
-std.walk.add_file: within(level, 1)
-std.walk.add_from: within(level, 1)
-std.walk.add_text: inside(at, 1)
-std.walk.add_text: ready(at, 1)
-std.walk.c_bytes: ready(p, n)
-std.walk.c_bytes: ready(ptr_add(p, n), 1)
-std.walk.c_bytes: within(p, n)
-std.walk.drop_handle: within(node, 1)
-std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.judge: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
-std.walk.judge: Vec keeps `owned(ptr, cap)` when passed
-std.walk.judge: Vec keeps `ready(ptr, len)` when passed
-std.walk.judge: Vec keeps `ready(ptr, len)` when passed
-std.walk.judge: aligned(at)
-std.walk.judge: aligned(first)
-std.walk.judge: aligned(ptr_peek(s).explicit)
-std.walk.judge: aligned(ptr_peek(s).global)
-std.walk.judge: ready(int_to_ptr(at), 1)
-std.walk.judge: ready(int_to_ptr(first), 1)
-std.walk.judge: ready(int_to_ptr(ptr_peek(s).explicit), 1)
-std.walk.judge: ready(int_to_ptr(ptr_peek(s).global), 1)
-std.walk.judge: ready(s, 1)
-std.walk.judge: ready(s, 1)
-std.walk.leave_gate: aligned(at)
-std.walk.leave_gate: within(gate, 1)
-std.walk.leave_level: aligned(at)
-std.walk.leave_level: within(level, 1)
-std.walk.loops: aligned(at)
-std.walk.loops: ready(int_to_ptr(at), 1)
-std.walk.name_of: ready(node, 1)
-std.walk.name_of: ready(ptr_cast(ptr_add(node, 1)), ptr_peek(node).name_len as usize)
-std.walk.name_of: within(node, 1)
-std.walk.name_of_address: within(node, 1)
-std.walk.new_level: aligned(above)
-std.walk.new_level: aligned(map_memory(4096))
-std.walk.new_level: inside(level, 1)
-std.walk.new_level: within(int_to_ptr(above), 1)
-std.walk.pass_gate: aligned(at)
-std.walk.pass_gate: within(int_to_ptr(at), 1)
-std.walk.put: inside(ptr_add(int_to_ptr(at), i &% wider - 1), 1)
-std.walk.put: inside(queue_word(q, last), 1)
-std.walk.put: mine(int_to_ptr(ptr_peek(q).buffer), room * 8)
-std.walk.put: ready(queue_word(q, i), 1)
-std.walk.queue_word: aligned(ptr_peek(q).buffer)
-std.walk.queue_word: within(int_to_ptr(ptr_peek(q).buffer), i &% ptr_peek(q).room -% 1)
-std.walk.take_first: ready(queue_word(q, first), 1)
-std.walk.take_last: ready(queue_word(q, last - 1), 1)
-std.walk.told: aligned(facts)
-std.walk.told: ready(int_to_ptr(facts), 1)
 std.wasi.byte: ready(int_to_ptr(at), 1)
 std.wasi.close: aligned(slot)
 std.wasi.close: within(int_to_ptr(slot), 1)
@@ -4690,7 +4573,6 @@ std.wasm.args_of_page: inside(ptr_add(list, i), 1)
 std.wasm.args_of_page: ready(int_to_ptr(text + i), 1)
 std.wasm.args_of_page: ready(list, count)
 std.wasm.args_of_page: within(list, i)
-std.wasm.begin_test: within(kept_tests(), 1)
 std.wasm.bytes_at: ready(int_to_ptr(at), len)
 std.wasm.cut_from: inside(int_to_ptr(at), min(size, run.clean - at))
 std.wasm.cut_from: inside(link, 1)
@@ -4718,7 +4600,6 @@ std.wasm.grow_in_place: ready(link, 1)
 std.wasm.grow_in_place: ready(run_at(at), 1)
 std.wasm.grow_in_place: ready(run_at(at), 1)
 std.wasm.is_answered: ready(ticket_at((ticket &% 65535) as usize), 1)
-std.wasm.keep_tests: inside(kept_tests(), 1)
 std.wasm.map: ensures result < 0 && result > -4096 || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), bytes) && ready(int_to_ptr(result as usize), bytes)
 std.wasm.map: ensures result < 0 && result > -4096 || aligned_to(result as usize, 4096) && result != 0 && mine(int_to_ptr(result as usize), bytes) && ready(int_to_ptr(result as usize), bytes)
 std.wasm.move_mapping: apart(int_to_ptr(fresh as usize), int_to_ptr(at), old)
@@ -4749,8 +4630,6 @@ std.wasm.take: ready(run_at(ptr_load(link)), 1)
 std.wasm.tell_apart: aligned(ptr_to_int(ptr_add(words, SAID_WORD)))
 std.wasm.tell_apart: ready(at, 1)
 std.wasm.tell_apart: ready(ptr_cast(ptr_add(words, SAID_WORD)), 1)
-std.wasm.tell_state: within(kept_tests(), 1)
-std.wasm.tests: ready(kept_tests(), 1)
 std.wasm.ticket_at: aligned(ptr_load(ptr_add(thread_ptr(), TICKETS_WORD)))
 std.wasm.ticket_at: within(int_to_ptr(ptr_load(ptr_add(thread_ptr(), TICKETS_WORD))), i)
 std.wasm.waits_with: within(ticket_at((ticket &% 65535) as usize), 1)
@@ -4785,6 +4664,7 @@ std.watch.place_of: within(table, (first + n) % PLACES * 2)
 std.watch.state: ready(int_to_ptr(s), 1)
 std.watch.wrong: ready(int_to_ptr(s + i), 1)
 std.watch.wrong: ready(int_to_ptr(s + i), 1)
+std.win32.MAKEINTRESOURCEW: aligned(id as usize)
 std.windows.Place.find: within(units, start)
 std.windows.alarm: ready(timer, 1)
 std.windows.answer_signals_as_usual: inside(h, 1)
@@ -5357,7 +5237,6 @@ std.winscreen.ask_there: ready(q, 1)
 std.winscreen.ask_there: within(q, 1)
 std.winscreen.begin: ready(begun, 1)
 std.winscreen.change_at: alone(s, 1)
-std.winscreen.change_at: lasting(turn, 1)
 std.winscreen.change_at: ready(s, 1)
 std.winscreen.desk: ready(d, 1)
 std.winscreen.desk_at: aligned(at)
@@ -5373,25 +5252,23 @@ std.winscreen.hear: aligned(second as usize)
 std.winscreen.hear: ready(int_to_ptr(second as usize), 1)
 std.winscreen.hear: ready(order, 1)
 std.winscreen.hear: ready(order, 1)
+std.winscreen.hear_dead: Vec keeps `inside(ptr, cap) && len <= cap` when built
+std.winscreen.hear_dead: Vec keeps `owned(ptr, cap)` when built
+std.winscreen.hear_dead: Vec keeps `ready(ptr, len)` when built
 std.winscreen.hear_text: Vec keeps `inside(ptr, cap) && len <= cap` when built
 std.winscreen.hear_text: Vec keeps `owned(ptr, cap)` when built
 std.winscreen.hear_text: Vec keeps `ready(ptr, len)` when built
-std.winscreen.hear_window: Vec keeps `inside(ptr, cap) && len <= cap` when built
 std.winscreen.hear_window: Vec keeps `inside(ptr, cap) && len <= cap` when passed
-std.winscreen.hear_window: Vec keeps `owned(ptr, cap)` when built
 std.winscreen.hear_window: Vec keeps `owned(ptr, cap)` when passed
-std.winscreen.hear_window: Vec keeps `ready(ptr, len)` when built
 std.winscreen.hear_window: aligned(second as usize)
 std.winscreen.hear_window: aligned(second as usize)
 std.winscreen.hear_window: alone(limits, 1)
 std.winscreen.hear_window: ready(int_to_ptr(second as usize), 1)
 std.winscreen.hear_window: ready(limits, 1)
 std.winscreen.locked: alone(d, 1)
-std.winscreen.locked: lasting(turn, 1)
 std.winscreen.locked: ready(d, 1)
 std.winscreen.memory_with: apart(int_to_ptr(GlobalLock(memory)), slice_ptr(bytes), bytes.len)
 std.winscreen.memory_with: inside(int_to_ptr(GlobalLock(memory)), bytes.len)
-std.winscreen.next: lasting(turn, 1)
 std.winscreen.open: ready(own, 1)
 std.winscreen.open_there: Vec keeps `inside(ptr, cap) && len <= cap` when passed
 std.winscreen.open_there: Vec keeps `owned(ptr, cap)` when passed
@@ -5417,6 +5294,7 @@ std.winscreen.set: alone(s, 1)
 std.winscreen.set: ready(s, 1)
 std.winscreen.sheet: ready(s, 1)
 std.winscreen.sheet_at: aligned(at)
+std.winscreen.turn_of: ensures lasting(result, 1)
 std.winscreen.window_thread: alone(d, 1)
 std.winscreen.window_thread: ready(d, 1)
 std.wire.SharedBytes.bytes: ready(self.start(), self.len)

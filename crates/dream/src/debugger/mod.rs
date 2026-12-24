@@ -1,10 +1,14 @@
 mod breaks;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod elf;
 #[cfg_attr(target_arch = "x86_64", path = "x64.rs")]
 #[cfg_attr(target_arch = "aarch64", path = "a64.rs")]
+#[cfg_attr(target_arch = "riscv64", path = "rv64.rs")]
 mod machine;
 mod report;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(target_os = "freebsd", path = "freebsd.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 mod system;
 mod tables;
@@ -24,7 +28,7 @@ use machine::{PAST_BREAK, return_address};
 use system::{Memory, registers, slide, symbols};
 use tracee::{Stepped, Watcher};
 
-const EXISTS: bool = cfg!(any(target_os = "linux", windows, all(target_os = "macos", target_arch = "aarch64")));
+const EXISTS: bool = cfg!(any(all(target_os = "linux", not(target_arch = "riscv64")), windows, all(target_os = "freebsd", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")));
 const CHECK_FAILED: &str = "rt.expect_failed";
 
 pub fn watches(o: &Options) -> bool {
@@ -75,7 +79,7 @@ impl Observer<'_> {
     fn tables(&mut self) -> Option<&'static Tables> {
         let (o, program) = (self.o, &self.program);
         *self.tables.get_or_insert_with(|| {
-            let made = dream_base::crash::catch(|| Tables::compute(o, &symbols(program)?)).ok().flatten();
+            let made = dream_base::crash::catch(|| Tables::of(o, &symbols(program)?)).ok().flatten();
             made.map(|t| &*Box::leak(Box::new(t)))
         })
     }

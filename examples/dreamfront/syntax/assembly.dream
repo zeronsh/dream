@@ -8,6 +8,8 @@ use syntax.ast.{ExprId, Function, ItemKind, Name, Param, TypeId, TypeNode}
 use syntax.parser.{Parser, Syntax}
 use syntax.token.TokenRange
 
+enum Machine { X64, Arm, Riscv }
+
 struct Operand {
     name: Symbol
     place: u32
@@ -23,6 +25,7 @@ const MASKS: u32 = 200
 const OLD: [str; 8] = ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di"]
 const LOW: [str; 8] = ["al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil"]
 const HIGH: [str; 4] = ["ah", "ch", "dh", "bh"]
+const FIRST_ON_RISCV: [str; 9] = ["zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "fp"]
 
 fn number(text: str, limit: u32) -> u32 {
     if text.len == 0 || text.len > 2 || text.len == 2 && text.bytes()[0] == b'0' {
@@ -86,6 +89,34 @@ fn place_on_arm(name: str) -> u32 {
     NOWHERE
 }
 
+fn place_on_riscv(name: str) -> u32 {
+    let n = among(FIRST_ON_RISCV, name)
+    if n != NOWHERE { return n }
+    for (kind, count) in [("x", 32u32), ("f", 32)] {
+        if name.strip_prefix(kind) is Some(rest) {
+            let n = number(rest, count)
+            if n != NOWHERE { return if kind == "f" { VECTORS + n } else { n } }
+        }
+    }
+    let (file, rest) = match name.strip_prefix("f") {
+        Some(rest) => (VECTORS, rest)
+        None => (0, name)
+    }
+    if rest.strip_prefix("a") is Some(rest) {
+        let n = number(rest, 8)
+        return if n == NOWHERE { n } else { file + 10 + n }
+    }
+    if rest.strip_prefix("s") is Some(rest) {
+        let n = number(rest, 12)
+        return if n == NOWHERE { n } else if n < 2 { file + 8 + n } else { file + 16 + n }
+    }
+    let rest = rest.strip_prefix("t") else { return NOWHERE }
+    let n = number(rest, if file == VECTORS { 12 } else { 7 })
+    if n == NOWHERE { return n }
+    if file == VECTORS && n < 8 { return file + n }
+    file + if file == VECTORS { 20 + n } else { 25 + n }
+}
+
 impl Parser {
     pub fn at_assembly(self, i: usize) -> bool {
         let t = self.token_at(i)
@@ -94,21 +125,25 @@ impl Parser {
             self.token_at(i + 1).kind == Ident &&
             self.token_at(i + 2).kind == KwFn
     }
-    fn place(mut self, on_arm: bool) -> u32
+    fn place(mut self, machine: Machine) -> u32
         needs Alloc, Names, Report
         fails Syntax
     {
         let name = self.ident()?
         let text = Names.text(name.symbol)
-        let place = if on_arm { place_on_arm(text) } else { place_on_x64(text) }
+        let place = match machine {
+            X64 => place_on_x64(text)
+            Arm => place_on_arm(text)
+            Riscv => place_on_riscv(text)
+        }
         if place == NOWHERE { self.wrong(17, name.span, "`{text}` is not a register")? }
         place
     }
-    fn bound(mut self, on_arm: bool) -> u32
+    fn bound(mut self, machine: Machine) -> u32
         needs Alloc, Names, Report
         fails Syntax
     {
-        if self.eat(KwIn) { self.place(on_arm)? } else { NOWHERE }
+        if self.eat(KwIn) { self.place(machine)? } else { NOWHERE }
     }
     fn is_text(self, id: TypeId) -> bool {
         let Named(path) = self.ast.types.at(id).kind else { return false }
@@ -121,9 +156,10 @@ impl Parser {
     {
         self.bump()
         let arch = self.ident()?
-        let on_arm = match Names.text(arch.symbol) {
-            "x64" => false
-            "arm64" => true
+        let machine = match Names.text(arch.symbol) {
+            "x64" => X64
+            "arm64" => Arm
+            "riscv64" => Riscv
             _ => self.wrong(17, arch.span, "assembly is written for one kind of processor")?
         }
         self.expect_token(KwFn)?
@@ -136,7 +172,7 @@ impl Parser {
             let name = p.ident()?
             p.expect_token(Colon)?
             let declared = p.type_node()?
-            let place = p.bound(on_arm)?
+            let place = p.bound(machine)?
             let by_address = p.ast.types.at(declared).kind is Slice(_) | View(_)
             operands.push(Operand {
                 name: name.symbol,
@@ -161,12 +197,12 @@ impl Parser {
                     let name = p.ident()?
                     p.expect_token(Colon)?
                     results.push(p.type_node()?)
-                    returned.push((name, p.bound(on_arm)?))
+                    returned.push((name, p.bound(machine)?))
                 })?
             } else {
                 let span = self.cur.span()
                 results.push(self.type_node()?)
-                returned.push((Name { symbol: RESULT, span }, self.bound(on_arm)?))
+                returned.push((Name { symbol: RESULT, span }, self.bound(machine)?))
             }
         }
         for (own, place) in returned {
@@ -207,7 +243,7 @@ impl Parser {
                 Ident if self.at_word(PURE) || self.at_word(READS) => self.bump()
                 Ident if self.at_word(CHANGES) => {
                     self.bump()
-                    self.changes(mut operands, on_arm)?
+                    self.changes(mut operands, machine)?
                 }
                 Ident if self.at_word(STACK) => {
                     self.bump()
@@ -246,7 +282,7 @@ impl Parser {
         }
         (name, Function(f))
     }
-    fn changes(mut self, mut operands: Vec<Operand>, on_arm: bool)
+    fn changes(mut self, mut operands: Vec<Operand>, machine: Machine)
         needs Alloc, Names, Report
         fails Syntax
     {
@@ -259,7 +295,7 @@ impl Parser {
                 o.is_returned = true
                 break
             }
-            if known { self.bump() } else { self.place(on_arm)? }
+            if known { self.bump() } else { self.place(machine)? }
             if !self.eat(Comma) { break }
         }
     }

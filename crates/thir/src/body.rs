@@ -70,6 +70,7 @@ pub mod fact {
     pub const CAST_EXACT: u8 = 64;
     pub const REQUIREMENTS_MET: u8 = 128;
     pub const BETWEEN_CHARS: u8 = CAST_EXACT;
+    pub const NEEDS_LAWS: u8 = NONZERO | SHIFT_OK;
 }
 
 #[derive(Clone, Debug)]
@@ -166,6 +167,7 @@ pub enum ExprKind {
     Char(u32),
     Str(Symbol),
     Bytes(Symbol),
+    Wide(Symbol),
     Local(LocalId),
     Const(DefId, Tys),
     ConstParam(Ty),
@@ -313,6 +315,89 @@ pub enum PatKind {
 }
 
 impl Body {
+    pub fn steps(&self, p: PatId) -> bool {
+        match self.pats[p].kind {
+            PatKind::IterSeq { .. } => true,
+            PatKind::Or(l) => self.pat_lists[l].iter().any(|p| self.steps(*p)),
+            PatKind::Bind { sub, .. } => sub.is_some() && self.steps(sub),
+            _ => false,
+        }
+    }
+    fn apart(&self, p: PatId, q: PatId) -> bool {
+        let all = |a: &[PatId], b: &[PatId]| a.iter().zip(b).any(|(x, y)| self.apart(*x, *y));
+        match (self.pats[p].kind, self.pats[q].kind) {
+            (PatKind::Bind { sub, .. }, _) if sub.is_some() => self.apart(sub, q),
+            (_, PatKind::Bind { sub, .. }) if sub.is_some() => self.apart(p, sub),
+            (PatKind::Or(l), _) => self.pat_lists[l].iter().all(|x| self.apart(*x, q)),
+            (_, PatKind::Or(l)) => self.pat_lists[l].iter().all(|y| self.apart(p, *y)),
+            (PatKind::Variant { variant: a, .. }, PatKind::Variant { variant: b, .. }) if a != b => true,
+            (PatKind::Variant { fields: a, .. } | PatKind::Struct { fields: a }, PatKind::Variant { fields: b, .. } | PatKind::Struct { fields: b }) => self.field_pats[a].iter().any(|x| self.field_pats[b].iter().any(|y| x.0 == y.0 && self.apart(x.1, y.1))),
+            (PatKind::Tuple(a), PatKind::Tuple(b)) => all(&self.pat_lists[a], &self.pat_lists[b]),
+            (PatKind::ErrorCase { ty: a, pat: p }, PatKind::ErrorCase { ty: b, pat: q }) => a == b && self.apart(p, q),
+            (PatKind::Lit(a), PatKind::Lit(b)) => match (self.exprs[a].kind, self.exprs[b].kind) {
+                (ExprKind::Int(a), ExprKind::Int(b)) => a != b,
+                (ExprKind::Char(a), ExprKind::Char(b)) => a != b,
+                (ExprKind::Bool(a), ExprKind::Bool(b)) => a != b,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+    pub fn decides(&self, p: PatId) -> bool {
+        p.is_none()
+            || match self.pats[p].kind {
+                PatKind::Or(l) => {
+                    let all = &self.pat_lists[l];
+                    all.iter().all(|a| self.names_nothing(*a)) || all.iter().enumerate().all(|(i, a)| self.decides(*a) && all[..i].iter().all(|b| self.apart(*a, *b)))
+                }
+                PatKind::Bind { sub: x, .. } | PatKind::ErrorCase { pat: x, .. } => self.decides(x),
+                PatKind::Variant { fields, .. } | PatKind::Struct { fields } => self.field_pats[fields].iter().all(|f| self.decides(f.1)),
+                PatKind::Tuple(l) | PatKind::IterSeq { items: l, .. } => self.pat_lists[l].iter().all(|p| self.decides(*p)),
+                PatKind::Seq { before, rest, after, .. } => self.decides(rest) && self.pat_lists[before].iter().chain(&self.pat_lists[after]).all(|p| self.decides(*p)),
+                PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => true,
+            }
+    }
+    fn names_nothing(&self, p: PatId) -> bool {
+        p.is_none()
+            || match self.pats[p].kind {
+                PatKind::Bind { .. } => false,
+                PatKind::ErrorCase { pat, .. } => self.names_nothing(pat),
+                PatKind::Variant { fields, .. } | PatKind::Struct { fields } => self.field_pats[fields].iter().all(|f| self.names_nothing(f.1)),
+                PatKind::Or(l) | PatKind::Tuple(l) | PatKind::IterSeq { items: l, .. } => self.pat_lists[l].iter().all(|p| self.names_nothing(*p)),
+                PatKind::Seq { before, rest, after, .. } => self.names_nothing(rest) && self.pat_lists[before].iter().chain(&self.pat_lists[after]).all(|p| self.names_nothing(*p)),
+                PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => true,
+            }
+    }
+    pub fn ways(&self, p: PatId, most: usize) -> Option<Vec<Vec<PatId>>> {
+        if p.is_none() {
+            return Some(vec![vec![]]);
+        }
+        let parts: Vec<PatId> = match self.pats[p].kind {
+            PatKind::Or(all) => {
+                let mut out = vec![];
+                for a in &self.pat_lists[all] {
+                    out.extend(self.ways(*a, most)?.into_iter().map(|w| [&[*a], &w[..]].concat()));
+                }
+                return (out.len() <= most).then_some(out);
+            }
+            PatKind::Bind { sub: x, .. } | PatKind::ErrorCase { pat: x, .. } => vec![x],
+            PatKind::Variant { fields, .. } | PatKind::Struct { fields } => self.field_pats[fields].iter().map(|f| f.1).collect(),
+            PatKind::Tuple(all) | PatKind::IterSeq { items: all, .. } => self.pat_lists[all].to_vec(),
+            PatKind::Seq { before, rest, after, .. } => [&self.pat_lists[before], &[rest], &self.pat_lists[after]].concat(),
+            PatKind::Error | PatKind::Wild | PatKind::Lit(_) | PatKind::Range { .. } => return Some(vec![vec![]]),
+        };
+        let mut out = vec![vec![]];
+        for x in parts {
+            let more = self.ways(x, most)?;
+            if more.len() > 1 || !more[0].is_empty() {
+                if out.len() * more.len() > most {
+                    return None;
+                }
+                out = out.iter().flat_map(|a| more.iter().map(move |b| [&a[..], &b[..]].concat())).collect();
+            }
+        }
+        Some(out)
+    }
     fn steps_of(&self, mut e: ExprId) -> Option<(LocalId, Vec<Option<u32>>)> {
         let mut steps = vec![];
         loop {

@@ -3,7 +3,8 @@ use crate::cx::{Cx, Returning};
 use crate::fx::*;
 use crate::scan;
 use crate::ssa::*;
-use dream_base::{BitSet, Diag, FxHashMap, Span};
+use dream_base::{BitSet, Diag, FxHashMap, FxHashSet, Span, Symbol};
+use dream_sema::resolve;
 use dream_borrow::{Homes, Leaving, Outlives};
 use dream_ir::{Cc, Hint, Type, Value};
 use dream_thir::reads::{Reads, replay, tracked};
@@ -45,11 +46,12 @@ struct Turn {
     fails: bool,
 }
 
-type Kept<T> = Mutex<FxHashMap<DefId, (Arc<T>, Arc<Reads>)>>;
+type Kept<T, K = DefId> = Mutex<FxHashMap<K, (Arc<T>, Arc<Reads>)>>;
 type Cached<K, V> = Mutex<FxHashMap<K, (V, Arc<Reads>)>>;
 
 pub trait Regions: Send + Sync {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool;
+    fn frees_outside(&self, def: DefId, block: ExprId) -> bool;
     fn homes(&self, def: DefId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
 }
@@ -67,6 +69,9 @@ impl Regions for Lazily<'_> {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool {
         self.checker().ends_with(def, block, when).is_ok()
     }
+    fn frees_outside(&self, def: DefId, block: ExprId) -> bool {
+        self.checker().frees_what_is_outside(def, block)
+    }
     fn homes(&self, def: DefId) -> Option<Homes> {
         self.checker().homes(def)
     }
@@ -81,9 +86,27 @@ impl Regions for Lazily<'_> {
 pub struct Turns<'a> {
     regions: Box<dyn Regions + 'a>,
     ends: Cached<(DefId, ExprId, Leaving), bool>,
+    frees: Cached<(DefId, ExprId), bool>,
     tidy: Cached<(DefId, bool), bool>,
     habits: Kept<Habits>,
     homes: Kept<Option<Homes>>,
+    paths: Kept<Paths, Code>,
+    waits: Cached<Code, bool>,
+}
+
+type Code = (DefId, Option<u32>);
+
+#[derive(Default)]
+struct Paths {
+    waits: bool,
+    calls: Vec<Code>,
+}
+impl Paths {
+    fn to(&mut self, code: Code) {
+        if !self.calls.contains(&code) {
+            self.calls.push(code);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -93,12 +116,15 @@ struct Habits {
 }
 impl<'a> Turns<'a> {
     pub fn new(p: &'a Program, bodies: &'a dyn Bodies) -> Turns<'a> {
-        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default() }
+        Turns { regions: Box::new(Lazily { p, bodies, borrow: OnceLock::new() }), ends: Mutex::default(), frees: Mutex::default(), tidy: Mutex::default(), habits: Mutex::default(), homes: Mutex::default(), paths: Mutex::default(), waits: Mutex::default() }
     }
 }
 
 trait Instance {
     fn ty(&mut self, t: Ty) -> Ty;
+    fn tys(&mut self, ts: Tys) -> Tys {
+        intern_tys(&ts.iter().map(|t| self.ty(*t)).collect::<Vec<_>>())
+    }
     fn callee(&mut self, c: Callee) -> Option<DefId>;
 }
 struct AsWritten;
@@ -124,7 +150,7 @@ fn cached<K: Copy + Eq + std::hash::Hash, V: Copy>(of: &Cached<K, V>, k: K, make
     v
 }
 
-fn once_for<T>(of: &Kept<T>, d: DefId, make: impl FnOnce() -> T) -> Arc<T> {
+fn once_for<T, K: Copy + Eq + std::hash::Hash>(of: &Kept<T, K>, d: K, make: impl FnOnce() -> T) -> Arc<T> {
     if let Some((v, reads)) = of.lock().unwrap().get(&d) {
         replay(reads);
         return v.clone();
@@ -197,10 +223,13 @@ fn jumps_in(b: &Body, e: ExprId) -> bool {
     found
 }
 
-
 impl<'a> Cx<'a> {
     fn ends_with(&self, def: DefId, e: ExprId, when: Leaving) -> bool {
         cached(&self.turns.ends, (def, e, when), || self.turns.regions.ends_with(def, e, when))
+    }
+
+    fn frees_outside(&self, def: DefId, e: ExprId) -> bool {
+        cached(&self.turns.frees, (def, e), || self.turns.regions.frees_outside(def, e))
     }
 
     pub fn owns(&self, t: Ty) -> Owns {
@@ -339,6 +368,113 @@ impl<'a> Cx<'a> {
                 }
             }
             true
+        })
+    }
+
+    fn method_paths(&self, method: DefId, args: Tys, out: &mut Paths) {
+        let p = self.p;
+        const OPEN: u8 = flags::PARAM | flags::ASSOC | flags::OPAQUE;
+        let args = match args.first() {
+            Some(t) if t.erase_views() != *t => intern_tys(&[&[t.erase_views()], &args[1..]].concat()),
+            _ => args,
+        };
+        if let Some((d, _)) = resolve::resolve_method(p, method, args) {
+            return out.to((d, None));
+        }
+        out.to((method, None));
+        if !args.iter().any(|t| t.has(OPEN)) {
+            return;
+        }
+        let name = p.defs[method].name;
+        for i in p.impls_of_trait.get(&p.defs[method].parent).into_iter().flatten() {
+            if let Some(d) = p.impls[i].methods.get(&name) {
+                out.to((*d, None));
+            }
+        }
+    }
+    fn type_paths(&self, t: Ty, out: &mut Paths) {
+        if t.has(flags::OPAQUE | flags::CLOSURE) {
+            t.any(&mut |x| {
+                match x.kind() {
+                    TyKind::Closure(d, id, _) if d.is_some() => out.to((d, Some(id))),
+                    TyKind::Opaque(d, _) => out.to((d, None)),
+                    _ => {}
+                }
+                false
+            });
+        }
+    }
+    fn paths_at(&self, b: &Body, e: ExprId, is_std: bool, at: &mut dyn Instance, out: &mut Paths) {
+        if out.waits {
+            return;
+        }
+        let x = &b.exprs[e];
+        self.type_paths(at.ty(x.ty), out);
+        let call = |c: Callee, at: &mut dyn Instance, out: &mut Paths| match c {
+            Callee::Fn { def, .. } => out.to((def, None)),
+            Callee::Trait { method, args, .. } => self.method_paths(method, at.tys(args), out),
+            Callee::Service { service, .. } => out.waits |= !self.is_alloc(service),
+            Callee::Value(f) => out.waits |= matches!(at.ty(b.exprs[f].ty).erase_views().kind(), TyKind::Fn(_)),
+        };
+        implied(self.p, b, e, &mut |c| call(c, at, out));
+        match x.kind {
+            ExprKind::Call { callee, .. } => call(callee, at, out),
+            ExprKind::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, _, l, _) => {
+                let t = at.ty(b.exprs[l].ty);
+                compared(self.p, t, &[BY_EQ, BY_ORD], &mut |c| call(c, &mut AsWritten, out));
+                if t.has(flags::PARAM | flags::ASSOC) {
+                    for (of, name) in [(self.lang.eq, "eq"), (self.lang.ord, "cmp")] {
+                        self.p.trait_method(of, Symbol::intern(name)).into_iter().for_each(|m| self.method_paths(m, intern_tys(&[t]), out));
+                    }
+                }
+            }
+            ExprKind::FnItem(def, args) if self.p.traits.contains_key(&self.p.defs[def].parent) => self.method_paths(def, at.tys(args), out),
+            ExprKind::FnItem(def, _) => out.to((def, None)),
+            ExprKind::Intrinsic { op, .. } => {
+                use Intrinsic::*;
+                out.waits |= matches!(op, SwitchStack | SwitchTask | ForeignWaits) || !is_std && matches!(op, CallAddr | CallCode | Foreign | ForeignVariadic | ForeignPointer);
+            }
+            ExprKind::Block { stmts, .. } => {
+                for s in &b.stmts[stmts] {
+                    if let StmtKind::Provide { service, value, .. } = s.kind {
+                        let l = &self.lang;
+                        out.waits |= !self.is_alloc(service) || !matches!(b.exprs[value].ty.kind(), TyKind::Adt(d, _) if d == l.arena || d == l.shared_arena || d == l.heap);
+                    }
+                }
+            }
+            _ => {}
+        }
+        scan::children(b, e, &mut |x| self.paths_at(b, x, is_std, at, out));
+    }
+    fn paths(&self, code: Code) -> Arc<Paths> {
+        once_for(&self.turns.paths, code, || {
+            let mut out = Paths::default();
+            let (d, closure) = code;
+            if self.p.fns.get(&d).is_some_and(|sig| matches!(sig.ret.kind(), TyKind::Never)) {
+                return out;
+            }
+            if let Some(b) = self.bodies.body(d) {
+                let root = closure.map_or(b.value.0, |id| b.closures[ClosureId(id)].body);
+                if root.is_some() {
+                    self.paths_at(b, root, self.p.is_std(d), &mut AsWritten, &mut out);
+                }
+            }
+            out
+        })
+    }
+    fn may_wait(&self, code: Code) -> bool {
+        cached(&self.turns.waits, code, || {
+            let (mut seen, mut work) = (FxHashSet::default(), vec![code]);
+            while let Some(code) = work.pop() {
+                if seen.insert(code) {
+                    let next = self.paths(code);
+                    if next.waits {
+                        return true;
+                    }
+                    work.extend_from_slice(&next.calls);
+                }
+            }
+            false
         })
     }
 
@@ -688,6 +824,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             _ if !is_arena => When::Apart,
             when => when,
         };
+        if !is_arena && self.cx.frees_outside(def, e) {
+            return None;
+        }
         if !(is_body && self.cx.owns(self.type_of(e)) != Owns::Nothing) && self.cx.ends_with(def, e, Leaving::Anyhow) {
             return Some(Turn { when, fails: false });
         }
@@ -774,6 +913,11 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if holds.arena || holds.code {
             return Some(When::Apart);
         }
-        Some(if used.is_empty() && !holds.service { When::Always } else { When::Alone })
+        Some(if used.is_empty() && !holds.service && !self.waits(b, e) { When::Always } else { When::Alone })
+    }
+    fn waits(&mut self, b: &Body, e: ExprId) -> bool {
+        let (cx, mut out) = (self.cx, Paths::default());
+        cx.paths_at(b, e, cx.p.is_std(self.frames[self.fr].def), self, &mut out);
+        out.waits || out.calls.into_iter().any(|c| cx.may_wait(c))
     }
 }

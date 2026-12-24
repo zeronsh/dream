@@ -1,7 +1,0 @@
-use std.hall.close
-use std.http2
-
-fn main() {
-    close(4210688, 0)
-    http2.finish(4096)
-}

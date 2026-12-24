@@ -46,25 +46,31 @@ impl Grow {
         (ty, from, to, self.d.chance(25))
     }
 
+    pub fn run_of(&mut self, g: usize) -> Option<Flow> {
+        let params: Vec<(Mode, Ty)> = self.p.functions[g].params.iter().map(|p| (p.mode, p.ty.clone())).collect();
+        let item = self.p.functions[g].ret.clone();
+        if !self.available(&params) {
+            return None;
+        }
+        let args = self.args(&params, false, 0)?;
+        let call = node(&Ty::Unit, Kind::Call(Callee::Function(g, vec![]), args, Handle::Plain));
+        let roots = self.origins(&call);
+        let mut chain = Chain { source: Source::Generator(Box::new(call)), adapters: vec![] };
+        if self.d.chance(70) {
+            chain.adapters.push(Adapter::Take(node(&Ty::USIZE, Kind::Int(self.d.between(0, 12) as i128, false))));
+        }
+        Some(Flow { chain, item, view: false, origins: vec![], roots })
+    }
+
     fn source(&mut self, d: usize) -> Flow {
         let bare = |source| Chain { source, adapters: vec![] };
-        let generators: Vec<usize> = (0..self.f.functions).filter(|f| self.p.functions[*f].yields).collect();
+        let generators: Vec<usize> = (0..self.f.functions).filter(|f| self.p.functions[*f].yields && self.allowed(&self.p.functions[*f].effects)).collect();
         if d > 0
             && self.d.chance(25)
             && let Some(g) = self.d.maybe(&generators)
         {
-            let params: Vec<(Mode, Ty)> = self.p.functions[g].params.iter().map(|p| (p.mode, p.ty.clone())).collect();
-            let item = self.p.functions[g].ret.clone();
-            if self.available(&params)
-                && let Some(args) = self.args(&params, false, 0)
-            {
-                let call = node(&Ty::Unit, Kind::Call(Callee::Function(g, vec![]), args, Handle::Plain));
-                let roots = self.origins(&call);
-                let mut chain = bare(Source::Generator(Box::new(call)));
-                if self.d.chance(70) {
-                    chain.adapters.push(Adapter::Take(node(&Ty::USIZE, Kind::Int(self.d.between(0, 12) as i128, false))));
-                }
-                return Flow { chain, item, view: false, origins: vec![], roots };
+            if let Some(flow) = self.run_of(g) {
+                return flow;
             }
         }
         if self.d.chance(65) {
@@ -94,7 +100,11 @@ impl Grow {
     }
 
     pub fn flow(&mut self, want: Option<&Ty>, d: usize) -> Flow {
-        let mut flow = self.source(d);
+        let flow = self.source(d);
+        self.flow_from(flow, want, d)
+    }
+
+    pub fn flow_from(&mut self, mut flow: Flow, want: Option<&Ty>, d: usize) -> Flow {
         let roots = flow.roots.clone();
         self.frozen(&roots, |g| {
             for _ in 0..g.d.weighted(&[35, 40, 20, 5]) {

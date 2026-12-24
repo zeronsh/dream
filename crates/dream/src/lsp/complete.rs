@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 const CURSOR: &str = "cursor__";
 const NAME_ONLY: &str = "DREAM_NAME_ONLY";
 
-const ATTRIBUTES: [&str; 8] = ["derive", "folded", "inline", "noinline", "cold", "ordered", "align", "lends"];
+const ATTRIBUTES: [&str; 9] = ["derive", "folded", "inline", "noinline", "cold", "ordered", "align", "lends", "only_with"];
 const ITEMS: [&str; 15] = ["fn", "struct", "enum", "trait", "service", "impl", "const", "type", "use", "pub", "test", "law", "macro", "comptime", "linear"];
 const MEMBERS: [&str; 5] = ["fn", "pub", "const", "type", "comptime"];
 const CLAUSES: [&str; 5] = ["needs", "fails", "requires", "ensures", "where"];

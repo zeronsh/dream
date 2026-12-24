@@ -205,6 +205,7 @@ pub struct Options {
     pub range: Option<(usize, usize)>,
     pub shape: Option<Shape>,
     pub tokens_only: bool,
+    pub exports_of_std: &'static [&'static str],
     pub cache: Cache,
     pub diagnostics: Option<Style>,
     pub color: Color,
@@ -218,6 +219,7 @@ pub enum Cache {
 }
 
 pub const WORKER: &str = "lsp-worker";
+pub const MAKER: &str = "make-std";
 
 #[derive(Debug, PartialEq)]
 pub enum Request {
@@ -226,12 +228,13 @@ pub enum Request {
     Explain(Option<String>),
     Guide(Option<String>),
     Work,
+    Make { bits: u32 },
 }
 impl Request {
     pub fn reads_std(&self) -> bool {
         match self {
             Request::Run(o) => !matches!(o.command, Command::Clean | Command::Reduce | Command::Fmt | Command::Lsp | Command::Ir),
-            Request::Work => true,
+            Request::Work | Request::Make { .. } => true,
             _ => false,
         }
     }
@@ -246,13 +249,15 @@ const OPTIONS: &str = "options (`dream help options` lists all):
   --json            for `check`: one JSON object per error
 ";
 const MORE_OPTIONS: &str = "more options:
-  --target=NAME     the machine to write programs for: x86_64-linux, x86_64-windows, aarch64-macos, aarch64-linux,
-                    aarch64-ios, aarch64-ios-sim, wasm32-web, wasm32-wasi, or without a system x86_64-none and
-                    aarch64-none (default: this one)
+  --target=NAME     the machine to write programs for: x86_64-linux, x86_64-windows, x86_64-freebsd, aarch64-macos,
+                    aarch64-linux, aarch64-freebsd, riscv64-linux, aarch64-ios, aarch64-ios-sim, aarch64-android,
+                    x86_64-android, wasm32-web, wasm32-wasi, or without a system x86_64-none and aarch64-none
+                    (default: this one)
   --cpu=NAME        with `-O`: tune for one CPU and use all its instructions; `native` is this one
                     (x86-64-v3 (default), znver3, znver4, znver5, skylake, cascadelake, alderlake, sapphirerapids;
                     on ARM armv8-a (default on Linux), cortex-a72, cortex-a76, neoverse-n1, neoverse-v1, neoverse-v2,
-                    apple-m1 (default on macOS), apple-a12 (default on iOS))
+                    apple-m1 (default on macOS), apple-a12 (default on iOS);
+                    on RISC-V rv64gc (default), rva23)
   --library-path=DIR   also look for the shared libraries of `foreign` blocks in DIR
   --rpath=DIR       where the program looks for its shared libraries first when it starts: from `/` or from `$ORIGIN` (`@loader_path` on macOS)
   -j N              use at most N threads
@@ -386,6 +391,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
             }));
         }
         WORKER => return Ok(Request::Work),
+        MAKER => return Ok(Request::Make { bits: if args.next().is_some_and(|b| b == "32") { 32 } else { 64 } }),
         "version" | "--version" | "-V" => return Ok(Request::Print(format!("dream {}\n", env!("CARGO_PKG_VERSION")))),
         _ => {}
     }
@@ -436,6 +442,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
         range: None,
         shape: None,
         tokens_only: false,
+        exports_of_std: &[],
         cache: Cache::Project,
         diagnostics: None,
         color: Color::Auto,
@@ -610,8 +617,8 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Request, String> {
     if o.target.is_wasm() && (o.fuzz || o.orders || o.coverage) {
         return Err("`--fuzz`, `--orders` and `--coverage` need a program that runs here, not one for WebAssembly".into());
     }
-    if o.orders && o.target.os != Os::Linux {
-        return Err("`--orders` needs a program for Linux: it goes back to every point where threads could have gone on differently, and only there a program can be copied while it runs".into());
+    if o.orders && !matches!(o.target.os, Os::Linux | Os::FreeBsd) {
+        return Err("`--orders` needs a program for Linux or FreeBSD: it goes back to every point where threads could have gone on differently, and only there a program can be copied while it runs".into());
     }
     if o.coverage && (o.engine == Engine::Interpreter || o.target.os == Os::Windows) {
         return Err("`--coverage` needs a program that runs here: it knows neither `--interp` nor Windows".into());
@@ -664,6 +671,7 @@ mod tests {
         assert_eq!(options("build -O --target=aarch64-macos a.dream").cpu.as_str(), "apple-m1");
         assert_eq!(options("build -O --target=aarch64-ios-sim a.dream").cpu.as_str(), "apple-a12");
         assert_eq!(options("build -O --target=aarch64-linux a.dream").cpu.as_str(), "armv8-a");
+        assert_eq!(options("build -O --target=riscv64-linux a.dream").cpu.as_str(), "rv64gc");
         assert_eq!(options("build -O --cpu=znver4 --target=x86_64-linux a.dream").cpu.as_str(), "znver4");
         if let Ok(native) = Cpu::native() {
             assert_eq!(options("build -O --cpu native a.dream").cpu.get(), native);

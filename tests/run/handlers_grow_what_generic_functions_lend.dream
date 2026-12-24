@@ -1,0 +1,26 @@
+service Ear<A: Copy> {
+    fn press(move act: A)
+}
+struct Keeper<A: Copy> { all: mut Vec<A> }
+impl<A: Copy> Ear<A> for Keeper<A> {
+    fn press(mut self, move act: A) needs Alloc { self.all.push(act) }
+}
+fn draw<A: Copy>(a: A) needs Ear<A> { Ear.press(a) }
+@noinline
+fn keep<A: Copy>(a: A, mut all: Vec<A>) needs Alloc {
+    provide Ear<A> = Keeper { all: mut all }
+    draw(a)
+}
+fn main() needs Alloc, Out {
+    var all: Vec<u64> = []
+    keep(7, mut all)
+    var other: Vec<u64> = []
+    keep(9, mut other)
+    for i in 0..20 {
+        keep(i as u64, mut all)
+        other.push(i as u64)
+    }
+    var words: Vec<view str> = []
+    for word in ["one", "two", "three"] { keep(word, mut words) }
+    Out.println("{all[0]} {all[20]} {other[0]} {words:?}")
+}

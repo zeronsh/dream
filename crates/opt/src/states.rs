@@ -208,7 +208,7 @@ fn works_for_inner_loops(f: &Function, loops: &Loops, l: LoopId) -> bool {
 
 fn direct(body: &Body, cfg: &Rc<Cfg>, loops: &Rc<Loops>, l: LoopId) -> Option<(Function, Plan)> {
     let f = &body.f;
-    if f.blocks[loops.loops[l].header].cold || loops.loops[l].blocks.len() > MAX_NODES {
+    if f.blocks[loops.loops[l].header].cold || loops.loops[l].blocks.len() > MAX_NODES || !asks_a_parameter(f, loops, l) {
         return None;
     }
     if works_for_inner_loops(f, loops, l) {
@@ -312,10 +312,27 @@ pub fn condition(f: &Function, b: Block) -> Option<Value> {
 
 type Given = Vec<(Block, Value, u64)>;
 
+fn starts_known(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId) -> bool {
+    let h = loops.loops[l].header;
+    let mut known = false;
+    for p in cfg.preds[h].iter().filter(|p| !loops.contains(l, **p)) {
+        f.successors(*p, |t| known |= t.block == h && f.vals[t.args].iter().any(|a| constant(f, *a).is_some()));
+    }
+    known
+}
+
+fn asks_a_parameter(f: &Function, loops: &Loops, l: LoopId) -> bool {
+    let steers = |v: Value| matches!(f.values[v].def, Def::Param(b, _) if loops.contains(l, b));
+    loops.loops[l].blocks.iter().any(|b| tested(f, *b).is_some_and(steers))
+}
+
 fn plan(f: &Function, cfg: &Cfg, loops: &Loops, l: LoopId, way: Way, given: &Given) -> Option<Plan> {
     let lp = &loops.loops[l];
     let h = lp.header;
     if f.blocks[h].params.is_empty() || lp.blocks.len() > MAX_NODES || !lp.blocks.iter().any(|b| condition(f, *b).is_some()) {
+        return None;
+    }
+    if way == Way::Known && !starts_known(f, cfg, loops, l) {
         return None;
     }
     let goals = tracked_params(f, cfg, loops, l)?;

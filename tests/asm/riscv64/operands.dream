@@ -1,0 +1,161 @@
+@trusted
+
+use std.intrinsics.{addr_of, addr_of_mut, fn_addr}
+
+asm riscv64 fn plus(a: u64, b: u64) -> u64
+    pure
+{
+    add result, a, b
+}
+
+asm riscv64 fn total(p: ptr<u64>, n: u64, sum: u64) -> (sum: u64, n: u64)
+    reads
+    changes t0, p
+{
+    beqz n, done
+again:
+    ld t0, (p)
+    addi p, p, 8
+    add sum, sum, t0
+    addi n, n, -1
+    bnez n, again
+done:
+}
+
+asm riscv64 fn swapped(p: ptr<u64>, value: u64) -> u64 { amoswap.d.aqrl result, value, (p) }
+
+asm riscv64 fn added(p: ptr<u32>, value: u32) -> u32
+    changes t0, t1
+{
+again:
+    lr.w.aq result, (p)
+    addw t0, result, value
+    sc.w.rl t1, t0, (p)
+    bnez t1, again
+}
+
+asm riscv64 fn turned<const N: u32>(a: u64) -> (a: u64)
+    pure
+    changes t0
+{
+    srli t0, a, N
+    slli a, a, 64 - N
+    or a, a, t0
+}
+
+asm riscv64 fn wide(x: u32) -> u32
+    pure
+{
+    slli result, x, 32
+    srli result, result, 28
+}
+
+asm riscv64 fn above(a: i32, b: i32) -> bool
+    pure
+{
+    sgt: slt result, b, a
+}
+
+asm riscv64 fn kept(a: u64 in s4) -> (b: u64 in s5)
+    pure
+    changes s1, s9
+{
+    mv s1, a
+    mv s9, s1
+    addi b, s9, 1
+}
+
+asm riscv64 fn mixed(a: f64, b: f64, c: f32) -> (whole: i64, f: f32)
+    pure
+    changes ft0
+{
+    fmadd.d ft0, a, b, a, rtz
+    fcvt.l.d whole, ft0, rtz
+    fsqrt.s f, c
+}
+
+asm riscv64 fn number() -> (a: u64, b: i64)
+    pure
+{
+    li a, 0x123456789abcdef0
+    li b, -0x7fff_ffff_f000
+}
+
+asm riscv64 fn told() -> u64
+    changes t0
+{
+    lla t0, word
+    lwu result, (t0)
+    j done
+word:
+    .word 0xdeadbeef
+done:
+}
+
+asm riscv64 fn time() -> u64 {
+    fence
+    rdtime result
+}
+
+asm riscv64 fn next(a: u64) -> u64
+    pure
+{
+    addi result, a, 1
+}
+
+asm riscv64 fn put(at: ptr<u64>, value: u64) { sd value, (at) }
+
+asm riscv64 fn called(f: usize in s2, a: u64 in a0) -> (a: u64 in a0)
+    stack 4096
+    changes ra, a1, a2, a3, a4, a5, a6, a7, t0, t1, t2, t3, t4, t5, t6, ft0, ft1, ft2, ft3, ft4,
+        ft5, ft6, ft7, ft8, ft9, ft10, ft11, fa0, fa1, fa2, fa3, fa4, fa5, fa6, fa7
+{
+    addi sp, sp, -16
+    sd zero, 8(sp)
+    jalr f
+    addi sp, sp, 16
+}
+
+asm riscv64 fn lost(a: u64) -> u64
+    pure
+    changes ra
+{
+    mv ra, a
+    slli result, ra, 1
+}
+
+@noinline
+fn ends_with_it(a: u64) -> u64 { next(a) }
+
+@noinline
+fn becomes_it(a: u64) -> u64 { become next(a) }
+
+@noinline
+fn puts(at: ptr<u64>, value: u64) { put(at, value) }
+
+@noinline
+fn loses_it(a: u64) -> u64 { lost(a) }
+
+@noinline
+fn tripled(a: u64) -> u64 { a *% 3 }
+
+fn main()
+    needs Out
+{
+    Out.println("{plus(40, 2)}")
+    var xs = [1u64, 2, 3, 4, 5]
+    let (s, n) = total(addr_of(xs[0]), 5, 100)
+    Out.println("{s} {n}")
+    Out.println("{turned<8>(0x1122334455667788)}")
+    Out.println("{swapped(addr_of_mut(mut xs[1]), 9)} {xs[1]}")
+    var count = 0xffff_fffeu32
+    Out.println("{added(addr_of_mut(mut count), 3)} {count}")
+    let w = wide(0x9000_0001)
+    Out.println("{w} {w as u64} {w == 0x10}")
+    Out.println("{above(-1, -2)} {above(-2, 1)} {kept(4)}")
+    Out.println("{mixed(1.5, 2.5, 2.25):?} {number():?} {told()} {time() > 0}")
+    var n = 0u64
+    puts(addr_of_mut(mut n), 5)
+    Out.println("{ends_with_it(3)} {becomes_it(4)} {n} {loses_it(21)}")
+    Out.println("{called(fn_addr(tripled), 7)}")
+}

@@ -48,6 +48,14 @@ impl Value {
     pub fn str(&self) -> &str {
         if let Value::Str(x) = self { x } else { panic!("the generator promised a string") }
     }
+    pub fn parts(&self) -> usize {
+        match self {
+            Value::Str(x) => x.len() / 16,
+            Value::Tuple(x) | Value::List(x) | Value::Variant(_, x) => x.iter().map(|v| 1 + v.parts()).sum(),
+            Value::Map(x) => x.iter().map(|(k, v)| 2 + k.parts() + v.parts()).sum(),
+            _ => 0,
+        }
+    }
     pub fn items(&self) -> &[Value] {
         match self {
             Value::List(x) | Value::Tuple(x) | Value::Variant(_, x) => x,

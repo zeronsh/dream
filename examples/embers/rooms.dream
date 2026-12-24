@@ -2,11 +2,11 @@ use brain.Brain
 use host.{Host, Refusal}
 use rules.{PLAYERS, Step, TICKS}
 use std.alloc.Arena
-use std.http.{HttpError, Reply, Request}
+use http.{HttpError, Reply, Request}
 use std.os.IoError
 use std.task.{Cancelled, Channel}
 use std.time.{Duration, millis, nanos, seconds}
-use std.websocket.{Inbox, Outbox, SocketSettings}
+use http.websocket.{Inbox, Outbox, SocketSettings}
 use view.View
 use wire.Look
 

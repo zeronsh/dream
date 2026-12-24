@@ -12,7 +12,7 @@ use crate::outline::{Change, Edited, Outline};
 use crate::state::{Generated, Lowered, Macros, Renewed, State};
 use crate::timing::Timings;
 use crate::generate;
-use dream_ast::{Ast, FileIdOpt, FnFlavor, ItemId, ItemKind};
+use dream_ast::{Ast, Sheet, FileIdOpt, FnFlavor, ItemId, ItemKind};
 use dream_base::package::Package;
 use dream_base::packages::Packages;
 use dream_base::par::par_map;
@@ -99,7 +99,7 @@ fn changed_files(state: &State, job: &Job, stamps: &mut Vec<Stamp>) -> Option<Ch
 #[derive(Default)]
 struct Taken {
     sources: SourceMap,
-    asts: Vec<Ast>,
+    asts: Vec<Sheet>,
     bodies: Vec<Rewritten>,
     shape: Shape,
     edits: Vec<Edit>,
@@ -144,7 +144,7 @@ fn take_in(state: &State, changed: &[(usize, Text)], by_units: bool) -> Option<T
         out.bodies.extend(bodies.into_iter().map(|w| Rewritten { def: w.def, ast: new_index, item: w.item, header: w.header }));
         out.shape[i - *first_file] = units;
         if is_read {
-            out.asts.push(ast);
+            out.asts.push(ast.into());
         }
     }
     if next >= MADE {
@@ -334,7 +334,7 @@ fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamp
     };
     let files = loader.follow_again(root, imports_of)?;
     *stamps = std::mem::take(&mut loader.loaded.stamps);
-    stamps.extend(job.files.iter().map(|f| Stamp::of(&f.0)));
+    stamps.extend(crate::driver::given_stamps(job.files));
     Some(Listed { files, fresh, parsed })
 }
 
@@ -373,7 +373,7 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
         }
         a.file.0 = FileId(file);
     }
-    asts.splice(first_piece..first_piece, added.iter().zip(&fresh).map(|(file, (a, _))| Ast { file: FileIdOpt(*file), trusted: a.trusted, ..Ast::default() }));
+    asts.splice(first_piece..first_piece, added.iter().zip(&fresh).map(|(file, (a, _))| Ast { file: FileIdOpt(*file), trusted: a.trusted, ..Ast::default() }.into()));
     outlines.extend(added.iter().map(|_| Outline::default()));
     for i in (first_file..before.len()).filter(|i| numbers[*i] == u32::MAX) {
         let (start, end) = (old[i].base, old[i].base + old[i].text.len() as u32);
@@ -389,7 +389,7 @@ fn take_files(state: &mut State, taken: &mut Taken, listed: Listed, first_piece:
         a.file.0 = file;
         moves.push(Move { from: start, to: files[file.0 as usize].base });
         taken.shape.push(Some(a.root.iter().map(|item| Unit { ast: asts.len(), item: *item, was: Was::New, members: vec![] }).collect()));
-        asts.push(a);
+        asts.push(a.into());
     }
     let sources = &taken.sources;
     taken.parsed.extend(parsed);

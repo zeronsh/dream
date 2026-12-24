@@ -1,5 +1,5 @@
 use std.os.{File, IoError, Standard}
-use std.walk.Kind
+use walk.Kind
 use scan.{File as Leaf, Folder, Kept, NOWHERE, Note, Tree, Wish, Worker}
 use show
 

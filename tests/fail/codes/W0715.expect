@@ -1,0 +1,15 @@
+warning[W0715]: nothing satisfies what `both_ways` requires
+ --> tests/fail/codes/W0715.dream:7:14
+  |
+7 |     requires x < 3
+  |              ^^^^^
+  = nobody can call `both_ways`, and whatever its body claims counts as proven
+
+warning[W0715]: nothing satisfies what `more_than_few` requires
+  --> tests/fail/codes/W0715.dream:14:14
+   |
+14 |     requires f.n > 5
+   |              ^^^^^^^
+   = nobody can call `more_than_few`, and whatever its body claims counts as proven
+
+2 warnings

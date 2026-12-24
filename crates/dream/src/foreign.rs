@@ -1,16 +1,18 @@
+pub mod android;
 mod linux;
 mod macos;
 mod windows;
 
-use crate::bundle;
+use crate::{apk, bundle};
 use crate::cli::Options;
 use crate::modules::{Stamp, imports};
-use dream_ast::{Ast, ItemId, ItemKind};
+use dream_ast::{Ast, Sheet, ItemId, ItemKind};
 use dream_base::similar::Closest;
 use dream_base::{FxHashSet, SourceMap, Symbol};
 use dream_ir::Module;
 use dream_link::{ATTACH, LIBC, Needs, Seal, SharedLibrary};
 use dream_obj::{Form, Os, Target, extern_of, may_be_missing};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 const MOST_NAMED: usize = 8;
@@ -26,17 +28,17 @@ pub fn is_library(output: &Path) -> bool {
     output.extension().is_some_and(|e| e == "so" || e == "a" || e == "dylib")
 }
 
-pub fn form(o: &Options, asts: &[Ast]) -> Form {
+pub fn form(o: &Options, asts: &[Sheet]) -> Form {
     let of_windows = |f: &Path| o.target.os == Os::Windows && f.extension().is_some_and(|e| e == "dll" || e == "lib");
-    if o.output.as_deref().is_some_and(|f| is_library(f) || of_windows(f)) {
+    if apk::is_app(o) || o.output.as_deref().is_some_and(|f| is_library(f) || of_windows(f)) {
         return Form::Library;
     }
-    if !o.target.is_wasm() && !o.target.is_bare() && asts.iter().any(|a| a.speaks_c) { Form::Hosted } else { Form::Static }
+    if !o.target.is_wasm() && !o.target.is_bare() && asts.iter().any(|a| a.speaks_c) || o.target.os == Os::Android { Form::Hosted } else { Form::Static }
 }
 
-pub fn formed(o: &Options, asts: &[Ast], sources: &SourceMap) -> Result<Options, String> {
+pub fn formed(o: &Options, asts: &[Sheet], sources: &SourceMap) -> Result<Options, String> {
     let form = form(o, asts);
-    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR].contains(&o.target.plain()) {
+    if form != Form::Static && ![Target::X64_LINUX, Target::A64_LINUX, Target::RV64_LINUX, Target::X64_FREEBSD, Target::A64_FREEBSD, Target::X64_WINDOWS, Target::A64_MACOS, Target::A64_IOS, Target::A64_IOS_SIMULATOR, Target::A64_ANDROID, Target::X64_ANDROID].contains(&o.target.plain()) {
         return Err(format!("programs for {} that use or are libraries of C are not part of this compiler yet", o.target));
     }
     if form == Form::Library && o.target.os == Os::Windows {
@@ -46,23 +48,36 @@ pub fn formed(o: &Options, asts: &[Ast], sources: &SourceMap) -> Result<Options,
     if moves_tasks && !o.target.can_move_tasks() {
         return Err(format!("tasks cannot move between the cores of {} yet: leave `std.cores` out and use `TaskIo`", o.target));
     }
-    Ok(with_form(o, form, moves_tasks))
+    Ok(Options { exports_of_std: exports_of_std(o, form, asts, sources), ..with_form(o, form, moves_tasks) })
+}
+
+fn exports_of_std(o: &Options, form: Form, asts: &[Sheet], sources: &SourceMap) -> &'static [&'static str] {
+    let speaks_java = || asts.iter().any(|a| names(a, &a.root, sources, &["std", "jni"]));
+    match form {
+        Form::Library if apk::is_app(o) => &["ANativeActivity_onCreate"],
+        Form::Library if o.target.os == Os::Android && speaks_java() => &["JNI_OnLoad"],
+        _ => &[],
+    }
 }
 
 pub fn with_form(o: &Options, form: Form, moves_tasks: bool) -> Options {
     Options { target: Target { form, moves_tasks, ..o.target }, ..o.clone() }
 }
 
-pub fn moves_tasks(asts: &[Ast], sources: &SourceMap) -> bool {
+pub fn moves_tasks(asts: &[Sheet], sources: &SourceMap) -> bool {
     asts.iter().any(|a| a.root.iter().any(|item| names_cores(a, *item, sources)))
 }
 
 pub fn names_cores(ast: &Ast, item: ItemId, sources: &SourceMap) -> bool {
-    let is_of_std = sources.files.get(ast.file.0.0 as usize).is_some_and(|f| f.module.starts_with("std."));
-    !is_of_std && imports(ast, &[item]).iter().any(|path| path.starts_with(&["std", "cores"]))
+    names(ast, &[item], sources, &["std", "cores"])
 }
 
-pub fn libraries(asts: &[Ast]) -> Vec<Symbol> {
+fn names(ast: &Ast, items: &[ItemId], sources: &SourceMap, module: &[&str]) -> bool {
+    let is_of_std = sources.files.get(ast.file.0.0 as usize).is_some_and(|f| f.module.starts_with("std."));
+    !is_of_std && imports(ast, items).iter().any(|path| path.starts_with(module))
+}
+
+pub fn libraries(asts: &[Sheet]) -> Vec<Symbol> {
     let named = asts.iter().flat_map(|a| a.items.iter()).filter_map(|i| if let ItemKind::Foreign { library, alone: false, .. } = i.kind { Some(library) } else { None });
     let mut all: Vec<Symbol> = named.collect();
     all.sort_by_key(|s| s.as_str());
@@ -70,14 +85,15 @@ pub fn libraries(asts: &[Ast]) -> Vec<Symbol> {
     all
 }
 
-pub fn stamps(o: &Options, asts: &[Ast]) -> Vec<Stamp> {
-    let of_bundle = bundle::stamps(o);
-    if form(o, asts) == Form::Static || o.target.plain() != Target::host() && !o.target.os.is_ios() {
+pub fn stamps(o: &Options, asts: &[Sheet]) -> Vec<Stamp> {
+    let of_bundle = bundle::stamps(o).into_iter().chain(apk::stamps(o)).collect();
+    if form(o, asts) == Form::Static || o.target.plain() != Target::host() && !o.target.os.is_ios() && o.target.os != Os::Android {
         return of_bundle;
     }
     let find = match o.target.os {
         Os::MacOs | Os::Ios | Os::IosSimulator => macos::find,
         Os::Windows => windows::find,
+        Os::Android => android::find,
         _ => linux::find,
     };
     let found = |name: Symbol| find(&o.library_path, name.as_str(), o.target);
@@ -107,9 +123,10 @@ impl Linked {
         let library = match o.target.os {
             Os::MacOs | Os::Ios | Os::IosSimulator => macos::library,
             Os::Windows => windows::library,
+            Os::Android => android::library,
             _ => linux::library,
         };
-        let mut names: Vec<&str> = imports.iter().map(|i| i.1).chain((o.target.os == Os::Linux).then_some(LIBC)).collect();
+        let mut names: Vec<&str> = imports.iter().map(|i| i.1).chain(o.target.os.has_elf_programs().then_some(LIBC)).collect();
         names.sort_unstable();
         names.dedup();
         let mut libraries = vec![];
@@ -122,8 +139,12 @@ impl Linked {
         if o.target.os == Os::Windows {
             windows::check_functions(&imports)?;
         }
+        if o.target.os == Os::Android {
+            android::check_functions(&libraries, &imports)?;
+        }
         missing(&libraries, &imports)?;
-        let name = output.file_name().filter(|_| o.target.form == Form::Library).map(|n| n.to_string_lossy().into_owned());
+        let own = if apk::is_app(o) { Some(OsStr::new(apk::PROGRAM)) } else { output.file_name() };
+        let name = own.filter(|_| o.target.form == Form::Library).map(|n| n.to_string_lossy().into_owned());
         Ok(Linked { libraries, search: search(o)?, name, seal })
     }
     pub fn needs(&self) -> Needs<'_> {
@@ -172,7 +193,11 @@ fn search(o: &Options) -> Result<Vec<String>, String> {
     if o.target.os == Os::Windows {
         return if o.rpath.is_empty() { Ok(all) } else { Err("programs for Windows find their libraries in the folder of the program, in the folders of the system and in PATH; `--rpath` cannot add a folder".into()) };
     }
-    let (allowed, here) = if o.target.os.is_apple() { (macos::folder_at_start as fn(&str) -> Option<String>, "@loader_path") } else { (linux::folder_at_start as _, "$ORIGIN") };
+    let (allowed, here): (fn(&str) -> Option<String>, _) = match o.target.os {
+        Os::Android => (android::folder_at_start, "$ORIGIN"),
+        os if os.is_apple() => (macos::folder_at_start, "@loader_path"),
+        _ => (linux::folder_at_start, "$ORIGIN"),
+    };
     for folder in &o.rpath {
         let known = allowed(folder).filter(|f| !f.contains(':'));
         all.push(known.ok_or_else(|| format!("`--rpath={folder}` would load whatever lies in the folder where the program is started; name a folder from `/`, or from `{here}`, where the program is"))?);

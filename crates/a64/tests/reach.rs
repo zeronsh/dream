@@ -123,6 +123,13 @@ fn run(code: &Code) -> Machine<'_> {
     m
 }
 
+fn lands(m: &Machine, mut at: u64) -> u64 {
+    while let Some(Arg::Target(t)) = decode(m.word(at)).unwrap().args.last() {
+        at = at.wrapping_add_signed(*t as i64);
+    }
+    at
+}
+
 #[test]
 fn branches_and_literals_reach_across_islands() {
     for seed in 0..60 {
@@ -264,6 +271,60 @@ fn pools_larger_than_the_reach_of_a_load() {
         let Arg::Target(t) = d.args[1] else { panic!("{d}") };
         m.load(&d, at as u64 + t as u64);
         assert_eq!(m.q[5], v);
+    }
+}
+
+#[test]
+fn dense_constants_and_rows_of_short_branches_in_long_code() {
+    for (size, filler, tests) in [(4, 1, 0), (8, 1, 0), (16, 0, 0), (16, 1, 0), (16, 3, 0), (16, 40, 7), (8, 3, 2)] {
+        let mut a = Asm::new();
+        let (mut constants, mut later) = (vec![], vec![]);
+        let words = if size == 16 && filler == 1 { 700_000 } else { 330_000 };
+        let mut k = 0u64;
+        while (a.pos() as usize) < 4 * words {
+            k += 1;
+            let v = (k as u128 * 0x9e37_79b9_7f4a_7c15) << 40 | k as u128;
+            a.load_literal(Reg::v(5), &v.to_le_bytes()[..size]);
+            constants.push((a.pos() - 4, v & u128::MAX >> (128 - 8 * size)));
+            (0..filler).for_each(|_| a.nop());
+            for _ in 0..if k.is_multiple_of(50) { tests } else { 0 } {
+                let l = a.label();
+                a.tbnz(Reg::X0, 3, l);
+                later.push((a.pos() - 4, l));
+            }
+        }
+        for (k, l) in later.iter().enumerate() {
+            a.bind(l.1);
+            a.brk(k as u32 % END);
+        }
+        a.brk(END);
+        let code = a.finish();
+        let mut m = run(&code);
+        assert!(code.bytes.len() < 4 * words + 5 * constants.len() * size + 400_000);
+        for (at, v) in constants {
+            let d = decode(m.word(at as u64)).unwrap();
+            let Arg::Target(t) = d.args[1] else { panic!("{d}") };
+            m.load(&d, at as u64 + t as u64);
+            assert_eq!(m.q[5], v);
+        }
+        for (k, (at, _)) in later.iter().enumerate() {
+            assert_eq!(m.word(lands(&m, *at as u64)), BRK | (k as u32 % END) << 5);
+        }
+    }
+    let mut a = Asm::new();
+    let out: Vec<Label> = (0..3000).map(|_| a.label()).collect();
+    out.iter().for_each(|l| a.tbnz(Reg::X0, 3, *l));
+    (0..9000).for_each(|_| a.nop());
+    a.b(out[0]);
+    for (k, l) in out.iter().enumerate() {
+        a.bind(*l);
+        a.brk(k as u32);
+    }
+    a.brk(END);
+    let code = a.finish();
+    let m = run(&code);
+    for k in 0..out.len() {
+        assert_eq!(m.word(lands(&m, 4 * k as u64)), BRK | (k as u32) << 5);
     }
 }
 

@@ -1,0 +1,35 @@
+fn f(p: Option<(i64, i64)>, q: (i64, i64)) -> (i64, i64)
+    ensures p is Some((1, 5)) && q.0 == 2 && q.1 == 7 implies result.0 == 1 && result.1 == 7
+{
+    match (p, q) {
+        (Some((a, _) | (_, a)), (b, _) | (_, b)) if a + b > 6 => (a, b)
+        _ => (0, 0)
+    }
+}
+
+fn or_guard(x: i64, y: i64) -> i64
+    ensures x == 1 && y == 5 implies result == 5
+{
+    match (x, y) {
+        (a, _) | (_, a) if a > 3 => a
+        _ => 0
+    }
+}
+
+enum E { A(i64); B(i64); C }
+
+fn same(e: E) -> i64
+    ensures result == 0 || result > 3
+{
+    match e {
+        A(a) | B(a) if a > 3 => a
+        _ => 0
+    }
+}
+
+fn main()
+    needs Out
+{
+    let (a, b) = f(Some((1, 5)), (2, 7))
+    Out.println("{a} {b} {or_guard(1, 5)} {same(A(4))} {same(B(5))} {same(B(1))} {same(C)}")
+}

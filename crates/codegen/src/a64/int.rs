@@ -224,7 +224,7 @@ impl Isel<'_, A64> {
         self.push(i, &[Opnd::fixed(d, R::X0)], &uses);
     }
     fn syscall(&mut self, r: Value, l: List<Value>) {
-        const ARGS: [R; 7] = [R::X8, R::X0, R::X1, R::X2, R::X3, R::X4, R::X5];
+        const ARGS: [R; 8] = [R::X8, R::X0, R::X1, R::X2, R::X3, R::X4, R::X5, R::X6];
         let vals = &self.f.vals[l];
         let mut uses = vec![];
         for (&v, &p) in vals.iter().zip(&ARGS) {
@@ -232,7 +232,7 @@ impl Isel<'_, A64> {
             uses.push(Opnd::fixed(x, p));
         }
         let d = self.reg(r);
-        let i = MInst { flags: EVERYTHING, imm: (self.cx.target.os.is_apple()) as i32, ..MInst::new(Op::Syscall, 8) };
+        let i = MInst { flags: EVERYTHING, imm: if self.cx.target.os.is_apple() { 2 } else { self.cx.target.os.is_bsd() as i32 }, ..MInst::new(Op::Syscall, 8) };
         self.push(i, &[Opnd::fixed(d, R::X0)], &uses);
     }
 
@@ -257,6 +257,7 @@ impl Isel<'_, A64> {
                 Inst::Ck(o, ..) => o != CkOp::SMul,
                 Inst::Bin(..) | Inst::Load(..) | Inst::Select(..) | Inst::Iconst(..) | Inst::Un(..) | Inst::Extract(..) => true,
                 Inst::Cast(CastOp::Zext | CastOp::Sext | CastOp::FpToSi | CastOp::FpToUi, ..) => true,
+                Inst::Cast(CastOp::Trunc, _, x) => self.ty(x) == Type::I64 && self.possible_bits(x) >> 32 == 0,
                 _ => false,
             };
         }
@@ -271,6 +272,7 @@ impl Isel<'_, A64> {
             Inst::Extract(..) => narrow,
             Inst::Iconst(_, c) => c >= 0 && c as u64 <= low_mask(ty.scalar_bits()),
             Inst::Cmp(..) | Inst::Fcmp(..) => ty == Type::B1,
+            Inst::Ovf(..) | Inst::Carry(..) => matches!(self.f.values[v].def, Def::Inst(_, 1)),
             _ => false,
         }
     }
@@ -348,8 +350,8 @@ impl Isel<'_, A64> {
                 let d = self.reg(r);
                 let size = alu_size(to);
                 if from == Type::B1 {
-                    let x = self.reg(a);
-                    return self.put(Kind::SignExtend, word(|e| e.field(SBFM, width_of(size), O, O, 0, 1)), d, &[x]);
+                    let c = if !self.needed(a) && self.single(a) { self.cond(a) } else { Cnd::Bit { reg: self.reg(a), bit: 0, set: true } };
+                    return self.spread_from(c, width_of(size), d);
                 }
                 self.sext_to(a, size, d);
             }
@@ -1016,6 +1018,7 @@ impl Isel<'_, A64> {
         match self.def(v) {
             Some(Inst::Iconst(_, c)) => c as u64 & all,
             Some(Inst::Cast(CastOp::Zext, _, x)) => self.possible_bits(x),
+            Some(Inst::Un(UnOp::Ctz | UnOp::Clz | UnOp::Popcnt, _)) => low_mask(ty.scalar_bits().ilog2() + 1),
             Some(Inst::Load(..)) => all,
             Some(Inst::Bin(BinOp::And, x, m)) => match self.iconst(m) {
                 Some(m) => m as u64 & self.shallow_bits(x) & all,
@@ -1033,6 +1036,7 @@ impl Isel<'_, A64> {
         match self.def(v) {
             Some(Inst::Cast(CastOp::Zext, _, x)) => low_mask(self.ty(x).scalar_bits()),
             Some(Inst::Bin(BinOp::And, _, m)) => self.iconst(m).map_or(all, |m| m as u64 & all),
+            Some(Inst::Un(UnOp::Ctz | UnOp::Clz | UnOp::Popcnt, _)) => low_mask(self.ty(v).scalar_bits().ilog2() + 1),
             Some(Inst::Iconst(_, c)) => c as u64 & all,
             _ => all,
         }
@@ -1528,7 +1532,19 @@ impl Isel<'_, A64> {
         self.load_as(form, d, am, MInst::READS);
     }
     fn store(&mut self, v: Value, p: Value, off: i32, m: dream_ir::Mem) {
+        if self.stored_in_thirds(v, p, m) {
+            return;
+        }
         let ty = self.ty(v);
+        if let Some(lanes) = self.lanes_from_memory(v) {
+            let size = ty.scalar_bytes();
+            let am = self.amode(p, off, super::address::NO_INDEX).within(m);
+            for (k, x) in (0i32..).zip(lanes) {
+                let r = self.reg(x);
+                self.store_as(super::address::store_form(!self.ty(x).is_gpr(), size), r, am.offset(k * size as i32), MInst::WRITES);
+            }
+            return;
+        }
         let form = super::address::store_form(!ty.is_gpr(), ty.bytes());
         let (form, r) = if ty.is_gpr() {
             let v = self.store_source(v, ty.bytes());
@@ -1540,6 +1556,31 @@ impl Isel<'_, A64> {
         };
         let am = self.amode(p, off, form.log2()).within(m);
         self.store_as(form, r, am, MInst::WRITES);
+    }
+    fn lanes_from_memory(&self, v: Value) -> Option<Vec<Value>> {
+        let ty = self.ty(v);
+        if ty.bytes() != 16 || ty.scalar_bytes() < 4 || !self.repeats() {
+            return None;
+        }
+        let loaded = |x: Value| self.single(x) && !self.needed(x) && matches!(self.def(x), Some(Inst::Load(..)));
+        let mut lanes = vec![Value::NONE; ty.lanes() as usize];
+        let mut v = v;
+        loop {
+            match self.takes(v)? {
+                Inst::Insert(a, x, k) if loaded(x) => {
+                    if lanes[k as usize].is_none() {
+                        lanes[k as usize] = x;
+                    }
+                    v = a;
+                }
+                Inst::Splat(_, x) if loaded(x) => {
+                    let left = lanes.iter().filter(|l| l.is_none()).count();
+                    lanes.iter_mut().filter(|l| l.is_none()).for_each(|l| *l = x);
+                    return (left == 1).then_some(lanes);
+                }
+                _ => return None,
+            }
+        }
     }
     fn store_source(&self, mut v: Value, bytes: u32) -> Value {
         while let Some(Inst::Cast(CastOp::Trunc | CastOp::Zext | CastOp::Sext | CastOp::PtrToInt | CastOp::IntToPtr, to, x)) = self.def(v) {

@@ -1,6 +1,6 @@
 @trusted
 
-use std.memory.lent
+use std.memory.{lasting, lent}
 use std.crew.Slip
 use std.intrinsics.{
     addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_xchg, int_to_ptr,
@@ -14,6 +14,7 @@ const BLOCK_BYTES: usize = 4096
 const CELL_BYTES: usize = 64
 const ALIVE: isize = isize.MAX / 2 + 1
 
+@raw
 @sealed
 pub struct Block {
     next: usize
@@ -25,6 +26,7 @@ pub struct Block {
     free: usize
 }
 
+@raw
 @sealed
 pub struct Cell {
     state: u32
@@ -34,13 +36,33 @@ pub struct Cell {
     slip: Slip
 }
 
-fn block_at(at: usize) -> ptr<Block> { int_to_ptr<Block>(at) }
+impl Cell {
+    @raw
+    @inline
+    pub fn of(state: u32, asker: usize, place: usize) -> Cell {
+        Cell { state, asker, place, next: 0, slip: Slip.of(asker | 1) }
+    }
+}
+
+fn block_at(at: usize) -> ptr<Block>
+    ensures lent(result, 1)
+{
+    int_to_ptr<Block>(at)
+}
 
 @internal
-pub fn cell_at(at: usize) -> ptr<Cell> { int_to_ptr<Cell>(at) }
+pub fn cell_at(at: usize) -> ptr<Cell>
+    ensures lasting(result, 1) && lent(result, 1)
+{
+    int_to_ptr<Cell>(at)
+}
 
 @internal
-pub fn block_of(cell: usize) -> ptr<Block> { block_at(cell & ~(BLOCK_BYTES - 1)) }
+pub fn block_of(cell: usize) -> ptr<Block>
+    ensures lasting(result, 1) && lent(result, 1)
+{
+    block_at(cell & ~(BLOCK_BYTES - 1))
+}
 
 fn new_block(next: usize, home: usize, inbox: usize) -> usize {
     let at = map_memory(BLOCK_BYTES)
@@ -64,12 +86,16 @@ fn new_block(next: usize, home: usize, inbox: usize) -> usize {
 }
 
 @inline
-fn count_left(block: ptr<Block>, change: isize) {
+fn count_left(block: ptr<Block>, change: isize)
+    requires lent(block, 1)
+{
     let left = addr_of(block.place().left)
     if on_cores() { atomic_add(left, change) } else { left.store(left.load() + change) }
 }
 
-fn reclaim(block: ptr<Block>) {
+fn reclaim(block: ptr<Block>)
+    requires lent(block, 1)
+{
     if atomic_peek(addr_of(block.place().returned)) == 0 { return }
     var at = atomic_xchg(addr_of(block.place().returned), 0usize)
     while at != 0 {
@@ -88,10 +114,10 @@ pub fn put_back(cell: usize) {
     addr_of(block.place().free).store(cell)
 }
 
-@internal
+@raw
 pub fn leave_cell(cell: usize) { count_left(block_of(cell), 1) }
 
-@internal
+@raw
 pub fn put_back_from(cell: usize, home: usize) {
     if on_cores() && block_of(cell).peek().home != home {
         leave_cell(cell)
@@ -135,7 +161,7 @@ pub fn close_cells(first: usize) {
     }
 }
 
-@internal
+@raw
 pub fn give_up(cell: usize) {
     let block = block_of(cell)
     let returned = addr_of(block.place().returned)

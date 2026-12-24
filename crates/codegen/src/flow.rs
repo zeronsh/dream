@@ -72,31 +72,47 @@ impl Flow {
                 *t += 1;
             }
         }
-        fl.idom[MBlock(0)] = MBlock(0);
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for i in 1..n as u32 {
-                let b = MBlock(i);
-                let mut new = MBlock::NONE;
-                for k in fl.pred_start[i as usize]..fl.pred_start[i as usize + 1] {
-                    let p = fl.pred_list[k as usize].0;
-                    if fl.idom[p].is_some() {
-                        new = if new.is_none() { p } else { fl.intersect(p, new) };
-                    }
-                }
-                if fl.idom[b] != new {
-                    fl.idom[b] = new;
-                    changed = true;
-                }
-            }
-        }
+        fl.dominators(n);
         fl.find_loops(n);
         fl.frequencies(f);
         for i in 0..n as u32 {
             f.blocks[MBlock(i)].depth = fl.depth(MBlock(i));
         }
         fl
+    }
+
+    fn dominators(&mut self, n: usize) {
+        self.idom[MBlock(0)] = MBlock(0);
+        let (mut met, mut stamp) = (vec![0u32; n], 0);
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for b in (1..n as u32).map(MBlock) {
+                let mut new = MBlock::NONE;
+                stamp += 1;
+                for k in self.pred_start[b.0 as usize]..self.pred_start[b.0 as usize + 1] {
+                    let mut p = self.pred_list[k as usize].0;
+                    if self.idom[p].is_none() {
+                        continue;
+                    }
+                    if new.is_none() {
+                        new = p;
+                        met[p.0 as usize] = stamp;
+                    }
+                    while met[p.0 as usize] != stamp {
+                        if p > new {
+                            met[p.0 as usize] = stamp;
+                            p = self.idom[p];
+                        } else {
+                            new = self.idom[new];
+                            met[new.0 as usize] = stamp;
+                        }
+                    }
+                }
+                changed |= self.idom[b] != new;
+                self.idom[b] = new;
+            }
+        }
     }
 
     fn find_loops(&mut self, n: usize) {

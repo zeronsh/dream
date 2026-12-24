@@ -1,0 +1,33 @@
+use turns.{beside, pause}
+
+fn texts(name: str, t: usize) -> Vec<String>
+    needs Alloc
+{
+    var all: Vec<String> = []
+    for i in 0..5usize { all.push("{name}-{t}-{i}".to_string()) }
+    all
+}
+
+fn count(name: str, turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let all = texts(name, t)
+        pause()
+        for w in all { if !w.starts_with(name) { wrong += 1 } }
+    }
+    wrong
+}
+
+fn main()
+    needs Out
+{
+    provide Alloc = Arena {}
+    var wrong = 9usize
+    var mine: Vec<String> = []
+    beside(100, || { mine.push("mine {mine.len}".to_string()) }, || { wrong = count("theirs", 50) })
+    var broken = 0usize
+    for (i, m) in mine.iter().enumerate() { if m != "mine {i}".to_string() { broken += 1 } }
+    Out.println("{wrong} {broken} {mine.len}")
+}

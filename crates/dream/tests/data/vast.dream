@@ -1,0 +1,20 @@
+@trusted
+
+const SIZE: usize = 8_000_000
+
+fn main()
+    needs Out
+{
+    provide Alloc = Heap {}
+    var n = 0usize
+    for rooms in [100usize, 900, 100] {
+        var held: Vec<ptr<u8>> = []
+        for i in 0..rooms { held.push(Alloc.alloc(SIZE + i, 16)) }
+        for i in 0..rooms / 100 {
+            held[i * 100].store(1)
+            n += held[i * 100].load() as usize
+        }
+        for i in 0..rooms { Alloc.free(held[i], SIZE + i, 16) }
+    }
+    Out.println("{n}")
+}

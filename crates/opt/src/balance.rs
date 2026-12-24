@@ -58,6 +58,12 @@ fn joins(f: &Function, v: Value) -> Option<(BinOp, Value, Value)> {
     }
 }
 
+fn place(f: &Function, v: Value) -> Option<(Inst, Value, Value)> {
+    let Some(at @ Inst::Addr { index, .. }) = f.def_inst(v).filter(|_| f.ty(v) == Type::PTR) else { return None };
+    let Some((BinOp::Add, x, y)) = index.some().and_then(|i| joins(f, i)) else { return None };
+    (f.as_iconst(x).is_none() && f.as_iconst(y).is_none()).then_some((at, x, y))
+}
+
 fn turns(op: &Inst) -> u32 {
     match op {
         Inst::Bin(BinOp::Mul, ..) => 3,
@@ -75,7 +81,7 @@ fn sums(f: &Function, cfg: &Cfg, loops: &Loops) -> Vec<LoopId> {
     let mut out = vec![];
     for &b in &cfg.rpo {
         let l = loops.of[b];
-        if l != LoopId::NONE && !out.contains(&l) && f.blocks[b].insts.iter().any(|i| f.insts[*i].first.some().is_some_and(three)) {
+        if l != LoopId::NONE && !out.contains(&l) && f.blocks[b].insts.iter().any(|i| f.insts[*i].first.some().is_some_and(|v| three(v) || place(f, v).is_some())) {
             out.push(l);
         }
     }
@@ -216,6 +222,23 @@ fn balance(f: &mut Function, cfg: &Cfg, loops: &Loops, l: LoopId, uses: &[u32], 
                 ready.resize(f.values.len(), FREE);
                 ready[v.0 as usize] = ready[y.0 as usize] + 1;
                 f.blocks[b].insts.insert(at, earlier);
+                at += 2;
+                changed = true;
+                continue;
+            }
+            if direct != FREE
+                && returns.contains(v.0 as usize)
+                && let Some((Inst::Addr { base, index, scale, disp }, x, y)) = place(f, v)
+                && once(uses, index)
+                && ready[base.0 as usize] == FREE
+                && (ready[x.0 as usize] == FREE) != (ready[y.0 as usize] == FREE)
+            {
+                let (early, late) = if ready[x.0 as usize] == FREE { (x, y) } else { (y, x) };
+                let row = f.make_inst(Inst::Addr { base, index: early, scale, disp: 0 }, &[Type::PTR], f.spans[i]);
+                f.insts[i].op = Inst::Addr { base: f.insts[row].first, index: late, scale, disp };
+                ready.resize(f.values.len(), FREE);
+                ready[v.0 as usize] = ready[late.0 as usize] + 1;
+                f.blocks[b].insts.insert(at, row);
                 at += 2;
                 changed = true;
                 continue;

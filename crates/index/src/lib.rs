@@ -5,7 +5,7 @@ mod uses;
 pub use effects::{Cause, Step};
 pub use uses::{How, Use};
 
-use dream_ast::{Ast, ItemId, ItemKind, token::TokenKind};
+use dream_ast::{Ast, Sheet, ItemId, ItemKind, token::TokenKind};
 use dream_base::{FxHashMap, SourceMap, Span, Symbol};
 use dream_sema::Known;
 use dream_thir::{Body, DefId, DefKind, ExprId, ExprKind, ImplOf, LocalId, PatKind, Program, Ty, TyKind};
@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 pub struct Index<'a> {
     pub program: &'a Program,
-    pub asts: &'a [Ast],
+    pub asts: &'a [Sheet],
     pub sources: &'a SourceMap,
     pub first_user_file: usize,
     known: &'a Known,
@@ -50,7 +50,7 @@ pub fn members(kind: ItemKind) -> dream_base::List<ItemId> {
 }
 
 impl<'a> Index<'a> {
-    pub fn new(known: &'a Known, asts: &'a [Ast], sources: &'a SourceMap, first_user_file: usize) -> Index<'a> {
+    pub fn new(known: &'a Known, asts: &'a [Sheet], sources: &'a SourceMap, first_user_file: usize) -> Index<'a> {
         Index { program: known.program(), asts, sources, first_user_file, known, items: OnceLock::new(), uses: OnceLock::new() }
     }
 
@@ -63,7 +63,7 @@ impl<'a> Index<'a> {
     }
 
     pub fn item(&self, d: DefId) -> Option<(&'a Ast, ItemId)> {
-        self.place_of(d).map(|(file, item)| (&self.asts[file], item))
+        self.place_of(d).map(|(file, item)| (&*self.asts[file], item))
     }
 
     pub fn is_user(&self, d: DefId) -> bool {
@@ -72,9 +72,9 @@ impl<'a> Index<'a> {
 
     fn items_around(&self, position: u32) -> impl Iterator<Item = (DefId, &'a Ast, ItemId)> {
         let file = self.sources.file_of(position);
-        let here = move |a: &Ast| Some(a.file.0) == file && a.written_tokens().first().zip(a.written_tokens().last()).is_some_and(|(first, last)| first.lo <= position && position <= last.hi);
+        let here = move |a: &Sheet| Some(a.file()) == file && a.written_tokens().first().zip(a.written_tokens().last()).is_some_and(|(first, last)| first.lo <= position && position <= last.hi);
         let asts = self.asts.iter().enumerate().filter(move |(_, a)| here(a));
-        asts.flat_map(move |(i, a)| a.items.ids().filter_map(move |item| Some((self.known.def_of(i, item)?, a, item))))
+        asts.flat_map(move |(i, a)| a.items.ids().filter_map(move |item| Some((self.known.def_of(i, item)?, &**a, item))))
     }
 
     pub fn uses(&self) -> &[Use] {
@@ -166,7 +166,7 @@ impl<'a> Index<'a> {
 
     pub fn at(&self, position: u32) -> Option<Found> {
         let file = self.sources.file_of(position);
-        let token = self.asts.iter().filter(|a| Some(a.file.0) == file).find_map(|a| {
+        let token = self.asts.iter().filter(|a| Some(a.file()) == file).find_map(|a| {
             let tokens = a.written_tokens();
             tokens[..tokens.partition_point(|t| t.lo <= position)].last().filter(|t| position < t.hi)
         })?;

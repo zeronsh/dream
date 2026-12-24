@@ -13,7 +13,11 @@ use std::rc::Rc;
 use table::Table;
 
 pub const SIMPLIFY: Pass = Pass { name: "simplify", run: |b| run(b, false) };
-pub const SIMPLIFY_LATE: Pass = Pass { name: "simplify-late", run: |b| if divides(&b.f) { run(b, true) } else { Change::None } };
+pub const SIMPLIFY_LATE: Pass = Pass { name: "simplify-late", run: |b| if divides(&b.f) || masks(&b.f) { run(b, true) } else { Change::None } };
+
+fn masks(f: &Function) -> bool {
+    f.insts.iter().any(|i| matches!(i.op, Inst::Cast(CastOp::Sext, _, c) if f.ty(c) == Type::B1))
+}
 
 fn divides(f: &Function) -> bool {
     f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(f.insts[*i].op, Inst::Bin(o, ..) if o.is_div())))
@@ -43,7 +47,7 @@ pub struct Simplifier<'a> {
     const_ids: FxHashMap<Box<[u8]>, ConstId>,
     divided: Option<FxHashMap<(Value, u64), u32>>,
     tables: tables::Known,
-    truths: FxHashMap<Value, (bool, Block)>,
+    truths: Vec<(Block, bool)>,
     relations: FxHashMap<(Value, Value), [(bool, Block); 5]>,
     equals: FxHashMap<Value, (Value, Block)>,
     told: BitSet,
@@ -114,7 +118,7 @@ impl<'a> Simplifier<'a> {
             const_ids: FxHashMap::default(),
             divided: None,
             tables: Default::default(),
-            truths: FxHashMap::default(),
+            truths: vec![],
             relations: FxHashMap::default(),
             equals: FxHashMap::default(),
             told: BitSet::default(),
@@ -330,7 +334,10 @@ impl<'a> Simplifier<'a> {
                 continue;
             }
             self.told.insert(c.0 as usize);
-            self.truths.insert(c, (truth, self.cur));
+            if self.truths.len() <= c.0 as usize {
+                self.truths.resize(self.f.values.len(), (Block::NONE, false));
+            }
+            self.truths[c.0 as usize] = (self.cur, truth);
             match self.def(c) {
                 Inst::Un(UnOp::Not, x) => work.push((x, !truth)),
                 Inst::Bin(BinOp::And, a, b) if truth => work.extend([(a, true), (b, true)]),
@@ -362,7 +369,7 @@ impl<'a> Simplifier<'a> {
         if !self.told.contains(c.0 as usize) {
             return None;
         }
-        self.truths.get(&c).filter(|t| self.cfg.dominates(t.1, self.cur)).map(|t| t.0)
+        self.truths.get(c.0 as usize).filter(|t| t.0.is_some() && self.cfg.dominates(t.0, self.cur)).map(|t| t.1)
     }
     fn known_relation(&self, cc: Cc, a: Value, b: Value) -> Option<bool> {
         if self.relations.is_empty() {

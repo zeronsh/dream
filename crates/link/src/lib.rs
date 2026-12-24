@@ -10,6 +10,7 @@ mod macho;
 mod output;
 mod pe;
 mod pieces;
+mod relax;
 mod shared;
 mod signature;
 mod stack;
@@ -28,7 +29,7 @@ pub use dream_base::sha256::sha256;
 pub use shared::{Found, SharedLibrary, SymbolKind};
 pub use signature::Seal;
 pub use stack::stack_needs;
-pub use start::{LAYOUT_IN_BARE, LAYOUT_IN_BARE_ON_ARM, ATTACH_IN_HOSTED, ATTACH_IN_HOSTED_ON_ARM, ATTACH_IN_HOSTED_ON_ARM_LINUX, CALL_WRITE_ON_ARM, LEAVE_ON_ARM, SLOTS_IN_HOSTED_ON_ARM_LINUX, SLOTS_IN_LIBRARY, SLOTS_IN_LIBRARY_ON_ARM_LINUX, SYSTEM_ON_ARM};
+pub use start::{ATTACH_IN_HOSTED, ATTACH_IN_HOSTED_ON_ANDROID, ATTACH_IN_HOSTED_ON_ARM, ATTACH_IN_HOSTED_ON_ARM_ANDROID, ATTACH_IN_HOSTED_ON_ARM_FREEBSD, ATTACH_IN_HOSTED_ON_ARM_LINUX, ATTACH_IN_HOSTED_ON_FREEBSD, ATTACH_IN_HOSTED_ON_RISCV, CALL_WRITE_ON_ARM, LAYOUT_IN_BARE, LAYOUT_IN_BARE_ON_ARM, LEAVE_ON_ARM, LOADED_ON_ANDROID, SLOTS_IN_HOSTED_ON_ARM_ANDROID, SLOTS_IN_HOSTED_ON_ARM_FREEBSD, SLOTS_IN_HOSTED_ON_ARM_LINUX, SLOTS_IN_HOSTED_ON_RISCV, SLOTS_IN_LIBRARY, SLOTS_IN_LIBRARY_ON_ARM_FREEBSD, SLOTS_IN_LIBRARY_ON_ARM_LINUX, SLOTS_IN_LIBRARY_ON_FREEBSD, SLOTS_IN_LIBRARY_ON_RISCV, SYSTEM_ON_ARM};
 
 use dream_cpu::{CpuName, Features};
 use dream_base::SourceMap;
@@ -50,10 +51,12 @@ pub struct Options {
     pub compiled_for: &'static str,
     pub needs: Features,
     pub flat: bool,
+    pub relax: bool,
+    pub few_pages: bool,
 }
 impl Default for Options {
     fn default() -> Self {
-        Options { symbols: true, debug_info: false, compiled_for: CpuName::BASELINE.as_str(), needs: CpuName::BASELINE.features(), flat: false }
+        Options { symbols: true, debug_info: false, compiled_for: CpuName::BASELINE.as_str(), needs: CpuName::BASELINE.features(), flat: false, relax: true, few_pages: false }
     }
 }
 
@@ -78,7 +81,7 @@ impl std::fmt::Display for LinkError {
             LinkError::NoEntry => write!(f, "the program has no entry function"),
             LinkError::MissingCode { function, used_by } => write!(f, "`{function}` is used by `{used_by}` but has no code"),
             LinkError::RelocationOutOfRange { function } => write!(f, "an address in `{function}` does not fit its field"),
-            LinkError::NotCalled => write!(f, "only on Linux are functions called when a library is loaded or unloaded (`@at_load`, `@at_unload`): call one from the program that uses the library"),
+            LinkError::NotCalled => write!(f, "only on Linux and Android are functions called when a library is loaded or unloaded (`@at_load`, `@at_unload`): call one from the program that uses the library"),
             LinkError::NoSections { section } => write!(f, "only a static library for Linux (`-o liba.a`) has sections of its own, and `@section(\"{section}\")` asks for one"),
             LinkError::TooLarge => write!(f, "the program does not fit in 2 GiB of address space"),
             LinkError::Image { why } => write!(f, "the image cannot be made: {why}"),

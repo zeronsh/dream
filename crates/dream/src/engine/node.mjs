@@ -4,7 +4,21 @@ import v8 from "node:v8"
 
 const [, file, ...args] = process.argv
 v8.setFlagsFromString("--no-turbo-fast-api-calls")
-const module = new WebAssembly.Module(fs.readFileSync(file))
+const code = fs.readFileSync(file)
+const LEVELS = [
+  ["relaxed SIMD", [1, 5, 1, 96, 1, 123, 0, 3, 2, 1, 0, 10, 14, 1, 12, 0, 32, 0, 32, 0, 32, 0, 253, 135, 2, 26, 11]],
+  ["wide arithmetic", [1, 5, 1, 96, 1, 126, 0, 3, 2, 1, 0, 10, 12, 1, 10, 0, 32, 0, 32, 0, 252, 22, 26, 26, 11]],
+]
+const PREAMBLE = [0, 97, 115, 109, 1, 0, 0, 0]
+let module
+try {
+  module = new WebAssembly.Module(code)
+} catch (e) {
+  const missing = LEVELS.filter(([, probe]) => !WebAssembly.validate(new Uint8Array([...PREAMBLE, ...probe]))).map(([what]) => what)
+  if (!(e instanceof WebAssembly.CompileError) || !missing.length) throw e
+  console.error(`error: node ${process.version} does not know ${missing.join(" and ")}: compile ${file} for another --cpu\n${e.message}`)
+  process.exit(1)
+}
 const asked = WebAssembly.Module.imports(module)
 const ABORTED = 101
 

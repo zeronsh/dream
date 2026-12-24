@@ -1,3 +1,4 @@
+use super::chain::Flow;
 use super::{Binding, Grow};
 use super::expr::{node, read, std};
 use super::scope::{Bind, Path, State, Step};
@@ -43,6 +44,7 @@ impl Grow {
                 let gives = if label.is_none() { loops.last()?.1.clone() } else { gives };
                 Some(match gives {
                     _ if self.d.chance(50) => Stmt::Continue(label),
+                    Some(ty) if self.f.region > 0 && (!self.p.copies(&ty) || self.p.views(&ty)) => Stmt::Continue(label),
                     Some(ty) => Stmt::Give(label, self.own(&ty, true, 1)),
                     None => Stmt::Break(label),
                 })
@@ -606,23 +608,38 @@ impl Grow {
             }
             _ => {
                 let flow = self.flow(None, d - 1);
-                let uses = Uses::of_chain(&flow.chain);
-                let mut held = uses.named;
-                held.retain(|l| *l < self.f.locals.len());
-                if !uses.changed.is_empty() || Uses::tangled_chain(&flow.chain, None) {
-                    return None;
-                }
-                self.frozen(&held, |g| {
-                    Some(g.looped(None, |g, label| {
-                        g.scoped(|g| {
-                            let pat = g.pattern(&flow.item, &flow.origins, false, 1).0;
-                            let over = if g.d.chance(30) && !Uses::chain_has_temporaries(&flow.chain) { Over::Stepped(flow.chain) } else { Over::Chain(flow.chain) };
-                            Stmt::For { pat, over, body: g.then(n, d - 1), label }
-                        })
-                    }))
-                })
+                self.for_flow(flow, n, d)
             }
         }
+    }
+
+    pub fn run_through(&mut self, f: usize) -> Option<Stmt> {
+        let flow = self.run_of(f)?;
+        let flow = self.flow_from(flow, None, 1);
+        self.f.budget += 10;
+        self.for_flow(flow, 2, 2)
+    }
+
+    fn for_flow(&mut self, flow: Flow, n: usize, d: usize) -> Option<Stmt> {
+        let uses = Uses::of_chain(&flow.chain);
+        let mut held = uses.named;
+        held.retain(|l| *l < self.f.locals.len());
+        if !uses.changed.is_empty() || Uses::tangled_chain(&flow.chain, None) {
+            return None;
+        }
+        self.frozen(&held, |g| {
+            Some(g.looped(None, |g, label| {
+                g.scoped(|g| {
+                    let pat = g.pattern(&flow.item, &flow.origins, false, 1).0;
+                    let over = if g.d.chance(30) && !Uses::chain_has_temporaries(&flow.chain) { Over::Stepped(flow.chain) } else { Over::Chain(flow.chain) };
+                    Stmt::For { pat, over, body: g.then(n, d - 1), label }
+                })
+            }))
+        })
+    }
+
+    pub fn memory(&mut self) -> Stmt {
+        Stmt::ProvideMemory(self.d.pick(&[Memory::Arena(64), Memory::Arena(256), Memory::Arena(4096), Memory::Growing, Memory::Heap, Memory::Heap, Memory::Heap, Memory::Heap, Memory::Shared]))
     }
 
     fn scope_stmt(&mut self, d: usize) -> Stmt {
@@ -631,7 +648,7 @@ impl Grow {
             let mut stmts = vec![];
             match g.d.below(3) {
                 0 if g.f.effects.alloc && g.f.yields.is_none() => {
-                    stmts.push(Stmt::ProvideArena(g.d.pick(&[64, 256, 4096])));
+                    stmts.push(g.memory());
                     g.f.region += 1;
                 }
                 1 => stmts.extend(g.defer()),
@@ -643,10 +660,10 @@ impl Grow {
     }
 
     pub fn defer(&mut self) -> Option<Stmt> {
-        if self.f.yields.is_some() {
+        if self.f.yields.is_some() && !self.f.effects.out {
             return None;
         }
-        let inside = if self.f.effects.out && self.d.chance(60) {
+        let inside = if self.f.effects.out && (self.f.yields.is_some() || self.d.chance(60)) {
             Stmt::Print(self.calmly(|g| g.pieces(0)))
         } else {
             let places: Vec<_> = self.paths(true, &|t| matches!(t, Ty::Int(_))).into_iter().filter(|p| p.steps.is_empty()).collect();
@@ -674,6 +691,10 @@ impl Grow {
         }
         let ready: Vec<usize> = (0..self.p.handlers.len()).filter(|h| self.allowed(&self.handler_effects[*h])).collect();
         let handler = self.d.maybe(&ready)?;
+        self.provide_with(handler, None, d)
+    }
+
+    pub fn provide_with(&mut self, handler: usize, lent: Option<usize>, d: usize) -> Option<Stmt> {
         let (fields, borrows, of) = {
             let h = &self.p.handlers[handler];
             (h.fields.clone(), h.borrows.clone(), h.of)
@@ -681,7 +702,7 @@ impl Grow {
         let mut chosen = None;
         if let Some(ty) = &borrows {
             let certain = |p: &Path| (p.root != 0 || self.f.state.is_none()) && !p.steps.iter().any(|s| matches!(s, Step::Element));
-            let all: Vec<_> = self.paths(true, &|t| t == ty).into_iter().filter(certain).collect();
+            let all: Vec<_> = self.paths(true, &|t| t == ty).into_iter().filter(certain).filter(|p| lent.is_none_or(|l| p.root == l)).collect();
             let p = self.d.maybe(&all)?;
             chosen = Some(self.calmly(|g| g.place(&p)));
             self.f.locals[p.root].hidden += 1;
@@ -713,6 +734,16 @@ impl Grow {
         tys.extend(self.p.helpers.iter().map(|h| (helper(*h).ret)()));
         let ty = self.d.maybe(&tys)?;
         let e = self.call(&ty, false, d.min(2))?;
+        Some(self.kept(e))
+    }
+
+    pub fn call_of(&mut self, s: usize) -> Option<Stmt> {
+        let m = self.d.below(self.p.services[s].methods.len());
+        let (params, ret, fails) = {
+            let m = &self.p.services[s].methods[m];
+            (m.params.iter().map(|t| (Mode::Read, t.clone())).collect(), m.ret.clone(), m.fails)
+        };
+        let e = self.invoke((Callee::Service(s, m), params, ret.clone(), fails), &ret, false, 1)?;
         Some(self.kept(e))
     }
 

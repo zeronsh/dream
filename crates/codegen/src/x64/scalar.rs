@@ -3,6 +3,7 @@ use crate::magic;
 use crate::mir::*;
 use super::{MInst, Op, X64};
 use dream_ir::*;
+use dream_obj::Os;
 use dream_x64::abi::Reg;
 use dream_x64::asm::{Alu, Cond, Shift, Un1, vop};
 
@@ -698,7 +699,7 @@ impl Isel<'_, X64> {
             return native;
         }
         if size >= 4
-            && matches!(self.def(a), Some(Inst::Bin(BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor, ..)))
+            && matches!(self.def(a), Some(Inst::Bin(BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor | BinOp::AndNot, ..)))
             && (eq || !matches!(self.def(a), Some(Inst::Bin(BinOp::Add | BinOp::Sub, ..))) || matches!(k, Cc::Slt | Cc::Sge))
             && self.can_sink_value(a)
         {
@@ -735,12 +736,13 @@ impl Isel<'_, X64> {
             Op::Alu if sub == Alu::Add as u8 || sub == Alu::Sub as u8 => matches!(k, Cc::Eq | Cc::Ne | Cc::Slt | Cc::Sge),
             Op::Alu => matches!(sub, 1 | 4 | 6),
             Op::Bls => true,
+            Op::Bmi3 => last.vop == vop::ANDN,
             _ => false,
         };
         if ok {
             let commutes = last.nuses == 2 && !last.has(MInst::HAS_MEM);
             let d = &mut self.out.ops[last.ops as usize];
-            if d.con == Con::Reg && last.op != Op::Bls {
+            if d.con == Con::Reg && !matches!(last.op, Op::Bls | Op::Bmi3) {
                 *d = Opnd::tied(d.v, if commutes { 3 } else { 1 });
             }
         }
@@ -2050,7 +2052,7 @@ impl Isel<'_, X64> {
         self.push(i, &[Opnd::fixed(d, Reg::RAX)], &uses);
     }
     fn syscall(&mut self, r: Value, l: dream_base::List<Value>) {
-        const ARGS: [Reg; 7] = [Reg::RAX, Reg::RDI, Reg::RSI, Reg::RDX, Reg::R10, Reg::R8, Reg::R9];
+        const ARGS: [Reg; 8] = [Reg::RAX, Reg::RDI, Reg::RSI, Reg::RDX, Reg::R10, Reg::R8, Reg::R9, Reg::RCX];
         let vals = &self.f.vals[l];
         let mut uses = vec![];
         for (&v, &p) in vals.iter().zip(&ARGS) {
@@ -2058,7 +2060,7 @@ impl Isel<'_, X64> {
             uses.push(Opnd::fixed(x, p));
         }
         let d = self.reg(r);
-        self.push(MInst { flags: MInst::EFFECT | MInst::READS | MInst::WRITES, ..MInst::new(Op::Syscall, 8) }, &[Opnd::fixed(d, Reg::RAX)], &uses);
+        self.push(MInst { flags: MInst::EFFECT | MInst::READS | MInst::WRITES, imm: (self.cx.target.os == Os::FreeBsd) as i32 + (vals.len() == ARGS.len()) as i32, ..MInst::new(Op::Syscall, 8) }, &[Opnd::fixed(d, Reg::RAX)], &uses);
     }
 }
 

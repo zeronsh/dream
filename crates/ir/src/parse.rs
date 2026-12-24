@@ -355,6 +355,8 @@ impl P {
                 a.newer = true
             } else if self.eat_id("scalar") {
                 a.scalar = true
+            } else if self.eat_id("small") {
+                a.small = true
             } else if self.eat_id("export") {
                 a.export = true
             } else if self.eat_id("block") {

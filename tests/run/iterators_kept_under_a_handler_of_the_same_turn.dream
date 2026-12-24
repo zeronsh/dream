@@ -1,0 +1,38 @@
+service Log {
+    fn note(text: str) -> usize
+}
+
+struct Counted {
+    n: mut usize
+}
+
+impl Log for Counted {
+    fn note(mut self, text: str) -> usize {
+        self.n += text.len
+        self.n
+    }
+}
+
+fn numbers(n: u32) -> Iter<usize>
+    needs Log
+{
+    for i in 0..n {
+        let at = Log.note("n{i}")
+        yield at * 10
+    }
+}
+
+fn main()
+    needs Out, Alloc
+{
+    var all = 0
+    for base in 0usize..3 {
+        provide Log = Counted { n: mut all }
+        for x in numbers(3) { Out.println("{x}") }
+        let first = numbers(5).filter(|x| x % 20 == 0).map(|x| x + base).next()
+        var rest = numbers(4)
+        let line = "{base}".repeat(3)
+        Out.println("{line} {first:?} {rest.next():?} {rest.next():?}")
+    }
+    Out.println("{all}")
+}

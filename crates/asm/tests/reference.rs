@@ -13,6 +13,7 @@ fn by_the_system(arch: Arch, lines: &[String]) -> Vec<Vec<u8>> {
     let (assembler, copy, head) = match arch {
         Arch::X64 => ("as", "objcopy", ".intel_syntax noprefix\n"),
         Arch::A64 => ("aarch64-linux-gnu-as", "aarch64-linux-gnu-objcopy", ".arch armv8.9-a+sha3+sm4+bf16+i8mm+memtag+fp16+fp16fml+dotprod+crypto+lse+mops+rng\n"),
+        Arch::Rv64 => ("riscv64-linux-gnu-as", "riscv64-linux-gnu-objcopy", ".option norvc\n.option arch, +zicbom, +zicboz, +zicbop, +zicond, +zihintpause, +zihintntl, +zawrs, +zfa, +zfh, +zba, +zbb, +zbc, +zbs, +zbkb, +zbkc, +zbkx, +zkne, +zknd, +zknh, +zksed, +zksh\n"),
     };
     let dir = std::env::temp_dir().join(format!("dream-asm-{}-{}-{:?}", arch.name(), std::process::id(), std::thread::current().id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -26,7 +27,11 @@ fn by_the_system(arch: Arch, lines: &[String]) -> Vec<Vec<u8>> {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{}", said.lines().take(12).collect::<Vec<_>>().join("\n"));
     assert!(Command::new(copy).args(["-O", "binary", "-j", ".text"]).arg(&o).arg(&b).status().unwrap().success());
-    let nm = if arch == Arch::X64 { "nm" } else { "aarch64-linux-gnu-nm" };
+    let nm = match arch {
+        Arch::X64 => "nm",
+        Arch::A64 => "aarch64-linux-gnu-nm",
+        Arch::Rv64 => "riscv64-linux-gnu-nm",
+    };
     let names = Command::new(nm).arg(&o).output().unwrap();
     let mut at = vec![0usize; lines.len()];
     for n in String::from_utf8_lossy(&names.stdout).lines() {
@@ -47,7 +52,11 @@ fn read_back(arch: Arch, codes: &[Vec<u8>]) -> Vec<String> {
         .chunks(1)
         .map(|c| {
             std::fs::write(&path, c.concat()).unwrap();
-            let (tool, machine): (&str, &[&str]) = if arch == Arch::X64 { ("objdump", &["-Mintel", "-mi386:x86-64"]) } else { ("aarch64-linux-gnu-objdump", &["-maarch64"]) };
+            let (tool, machine): (&str, &[&str]) = match arch {
+                Arch::X64 => ("objdump", &["-Mintel", "-mi386:x86-64"]),
+                Arch::A64 => ("aarch64-linux-gnu-objdump", &["-maarch64"]),
+                Arch::Rv64 => ("riscv64-linux-gnu-objdump", &["-mriscv:rv64"]),
+            };
             let o = Command::new(tool).args(["-D", "-b", "binary", "--no-show-raw-insn"]).args(machine).arg(&path).output().unwrap();
             let text = String::from_utf8_lossy(&o.stdout);
             text.lines().skip_while(|l| !l.contains("<.data>")).skip(1).filter_map(|l| l.split_once(':')).map(|l| l.1.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n")
@@ -323,6 +332,92 @@ fn every_form_of_arm64_is_what_as_writes() {
         }
     }
     compare(Arch::A64, lines);
+}
+
+#[test]
+fn every_form_of_riscv64_is_what_as_writes() {
+    if !tool("riscv64-linux-gnu-as") {
+        return;
+    }
+    const GENERAL: [&str; 12] = ["zero", "ra", "sp", "x9", "t0", "s0", "fp", "a0", "a5", "s11", "t6", "x31"];
+    const FLOATS: [&str; 8] = ["ft0", "f1", "fs0", "fa0", "fa7", "fs11", "ft8", "f31"];
+    let mut d = Dice(0x0fed_cba9_8765_4321);
+    let mut lines = vec![];
+    for line in include_str!("../src/rv64.table").lines() {
+        let [name, form, _] = line.split(' ').collect::<Vec<_>>()[..] else { panic!("{line}") };
+        let newer = name.starts_with("amocas") || name.starts_with("amo") && matches!(name.rsplit('.').next(), Some("b" | "h"));
+        if newer || matches!(name, "mret" | "sret") {
+            continue;
+        }
+        for _ in 0..6 {
+            let (mut args, mut label) = (vec![], "");
+            for c in form.trim_matches('-').chars() {
+                let far = |d: &mut Dice| [0, 8, -8, 2047, -2048, 96][d.roll(6)];
+                args.push(match c {
+                    'd' if name.starts_with("jal") => d.one(&GENERAL[1..]).to_string(),
+                    'd' | 's' | 't' => d.one(&GENERAL).to_string(),
+                    'D' | 'S' | 'T' | 'R' | 'E' => d.one(&FLOATS).to_string(),
+                    'i' => far(&mut d).to_string(),
+                    '6' => d.roll(64).to_string(),
+                    '5' | 'z' => d.roll(32).to_string(),
+                    'u' => d.roll(1 << 20).to_string(),
+                    'n' => d.roll(11).to_string(),
+                    'k' => d.roll(4).to_string(),
+                    'c' => d.one(&["fcsr", "time", "vlenb", "0x7c0", "mhartid"]).to_string(),
+                    'p' | 'w' => d.one(&["iorw", "rw", "w", "r", "io", "o"]).to_string(),
+                    'l' | 'm' => format!("{}({})", far(&mut d), d.one(&GENERAL)),
+                    'P' => format!("{}({})", [0, 32, -2048, 1984][d.roll(4)], d.one(&GENERAL)),
+                    'a' => format!("({})", d.one(&GENERAL)),
+                    'b' | 'j' => {
+                        label = "own";
+                        format!("own{}", lines.len())
+                    }
+                    'q' => continue,
+                    'r' if d.roll(3) == 0 => continue,
+                    'r' => d.one(&["rne", "rtz", "rdn", "rup", "rmm", "dyn"]).to_string(),
+                    c => panic!("{c}"),
+                });
+            }
+            let order = if form.ends_with('q') { d.one(&["", ".aq", ".rl", ".aqrl"]) } else { "" };
+            let text = format!("{name}{order} {}", args.join(", ")).trim().to_string();
+            let own = format!("own{}:", lines.len());
+            lines.push(match (label, d.roll(2)) {
+                ("", _) => text,
+                (_, 0) => format!("{own} {text}"),
+                _ => format!("{text}\n{own}"),
+            });
+        }
+    }
+    for n in [0i64, 1, -1, 2047, 2048, -2048, -2049, 4096, 0x7fff_f7ff, 0x7fff_ffff, -0x8000_0000, 0x1234_5678] {
+        lines.push(format!("li a0, {n}"));
+    }
+    compare(Arch::Rv64, lines);
+}
+
+#[test]
+fn large_numbers_and_labels_of_riscv64() {
+    let of = |text: &str| template(Arch::Rv64, text).encode(&[]).unwrap().as_chunks().0.iter().map(|w| u32::from_le_bytes(*w)).collect::<Vec<u32>>();
+    for n in [0x7fff_ffffi64, 0x8000_0000, 0xffff_ffff, 0x1_0000_0000, 0x1234_5678_9abc_def0, i64::MIN, i64::MAX, 0x7fff_ffff_ffff_f800, 0x8000_0000_0000_07ff_u64 as i64, -0x1234_5678_9abc] {
+        let sign = |w: u32| (w as i32 >> 20) as i64;
+        let made = of(&format!("li t0, {n}")).into_iter().fold(0i64, |v, w| match (w & 0x7f, w >> 12 & 7) {
+            (0x37, _) => (w & 0xffff_f000) as i32 as i64,
+            (0x1b, 0) => (v + sign(w)) as i32 as i64,
+            (0x13, 0) => if w >> 15 & 31 == 0 { sign(w) } else { v.wrapping_add(sign(w)) },
+            (0x13, 1) => v << (w >> 20 & 63),
+            _ => panic!("{w:x}"),
+        });
+        assert_eq!(made, n, "{n:x}");
+    }
+    assert_eq!(of("lla t0, b\nnop\nb: nop"), [0x0000_0297, 0x00c2_8293, 0x13, 0x13]);
+    assert_eq!(of("a: addi a0, a0, -1\nbnez a0, a\nbeqz a1, c\nnop\nc:"), [0xfff5_0513, 0xfe05_1ee3, 0x0005_8463, 0x13]);
+    assert_eq!(of("amocas.d.aqrl a0, a1, (a2)\namoadd.b a0, a1, (a2)"), [0x2eb6_352f, 0x00b6_052f]);
+    let far = format!("beqz a0, b\n{}b:", "nop\n".repeat(1024));
+    assert!(template(Arch::Rv64, &far).encode(&[]).is_err());
+    let says = |text: &str| template(Arch::Rv64, text).encode(&[]).unwrap_err().message;
+    assert_eq!(says("ret"), "`ret` would leave the function around the assembly; end at the last line instead");
+    assert_eq!(says("addi a0, a0, 2048"), "this number is between -2048 and 2047");
+    assert_eq!(says("add a0, a0"), "`add` takes 3 operands");
+    assert_eq!(says("fadd.d fa0, a0, fa1"), "`a0` is in the other kind of register; expected a register for floats such as `ft0`");
 }
 
 #[test]

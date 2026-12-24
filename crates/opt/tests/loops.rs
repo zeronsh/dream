@@ -319,6 +319,18 @@ fn sums_in_order_and_checked_products_have_vectors() {
 }
 
 #[test]
+fn a_factor_that_was_narrow_is_not_asked_whether_it_is() {
+    let m = parse::parse_module(include_str!("loops/in-order.ir")).unwrap();
+    let name = "checked_products_of_a_narrow_factor";
+    let mut f = m.bodies[m.find(name).unwrap()].clone().unwrap();
+    dream_opt::loops::optimize_for(&mut f, &m, Cpu::named("znver5").unwrap());
+    f.compact();
+    let shifted = |x: dream_ir::Value| matches!(f.def_inst(x), Some(dream_ir::Inst::Bin(dream_ir::BinOp::Or, ..)));
+    let asked: Vec<bool> = f.insts.iter().filter_map(|i| if let dream_ir::Inst::Bin(dream_ir::BinOp::LShr, x, _) = i.op { f.ty(x).is_vector().then(|| shifted(x)) } else { None }).collect();
+    assert!(!asked.is_empty() && !asked.contains(&true), "{}", print::function(Some(&m), name, &f));
+}
+
+#[test]
 fn conditions_shifted_into_a_number_are_the_mask_of_a_vector() {
     let m = parse::parse_module(include_str!("loops/masks.ir")).unwrap();
     for id in m.bodies.ids() {
@@ -521,6 +533,20 @@ fn numbers_of_64_bits_in_a_nest_become_floats_in_one_instruction_where_the_proce
         let converted = f.insts.iter().any(|i| matches!(i.op, dream_ir::Inst::Cast(dream_ir::CastOp::UiToFp, t, _) if t.is_vector()));
         assert_eq!(converted, wanted, "{cpu}:\n{}", print::function(Some(&m), "rows", &f));
         assert!(f.values.iter().any(|v| v.ty.is_vector()));
+    }
+}
+
+#[test]
+fn rows_of_three_are_taken_apart_where_one_instruction_does_it() {
+    let m = parse::parse_module(include_str!("loops/turned.ir")).unwrap();
+    for cpu in ["apple-m1", "armv8-a"] {
+        let mut f = m.bodies[m.find("turned").unwrap()].clone().unwrap();
+        dream_opt::loops::optimize_for(&mut f, &m, Cpu::named(cpu).unwrap());
+        f.compact();
+        let count = |what: fn(&dream_ir::Inst) -> bool| f.insts.iter().filter(|i| what(&i.op)).count();
+        let loads = count(|i| matches!(i, dream_ir::Inst::Load(t, ..) if t.is_vector()));
+        let stores = count(|i| matches!(i, dream_ir::Inst::Store(_, _, _, m) if m.align_log2 == 2)) - 3;
+        assert!(loads > 0 && loads == stores, "{loads} loads and {stores} stores for {cpu}:\n{}", print::function(Some(&m), "turned", &f));
     }
 }
 

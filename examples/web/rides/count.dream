@@ -46,12 +46,10 @@ pub fn report(file: [u8], from: u32, to: u32) -> String
         members += ride.member as u32
         km += ride.km
         minutes += ride.minutes
-        let so_far = by_place.get(ride.from) else { Place { name: ride.from, rides: 0, km: 0.0 } }
-        by_place.insert(ride.from, Place {
-            rides: so_far.rides + 1,
-            km: so_far.km + ride.km,
-            ..so_far
-        })
+        by_place.update(ride.from, Place { name: ride.from, rides: 0, km: 0.0 }) |mut place| {
+            place.rides += 1
+            place.km += ride.km
+        }
     }
     var places: Vec<Place> = by_place.values().map(|p| Place { ..p }).collect()
     places.sort_by(|a, b| b.rides.cmp(a.rides).then(a.name.cmp(b.name)))

@@ -2,7 +2,7 @@ use api.answer
 use shelf.{Book, InMemory, Shelf}
 use std.address.{Address, Ip}
 use std.fakenet.{FakeNet, Weather}
-use std.http.{Call, Connection, HttpError, Response, Settings, serve}
+use http.{Call, Connection, HttpError, Response, Settings, serve}
 use std.json.parse
 use std.net.{Listener, Net}
 use std.os.IoError

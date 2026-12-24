@@ -1,0 +1,242 @@
+use std.os.OsFs
+use std.task.TaskIo
+
+fn rest() -> bool {
+    let fs = OsFs {}
+    !fs.exists("a place that is not there")
+}
+
+struct Slow { n: usize }
+
+impl Eq for Slow {
+    fn eq(self, other: Slow) -> bool { rest() && self.n == other.n }
+}
+
+struct Shown { n: usize }
+
+impl Display for Shown {
+    fn fmt(self, mut out: Fmt) {
+        if rest() { out.write("shown") }
+    }
+}
+
+struct Steps { left: usize }
+
+impl Iter<usize> for Steps {
+    fn next(mut self) -> Option<usize> {
+        if !rest() || self.left == 0 { return None }
+        self.left -= 1
+        Some(self.left)
+    }
+}
+
+trait Pauses {
+    fn pause(self) -> bool
+}
+
+impl Pauses for Slow {
+    fn pause(self) -> bool { rest() }
+}
+
+fn waiting(n: usize) -> Iter<usize> {
+    for i in 0..n { if rest() { yield i } }
+}
+
+fn texts(name: str, t: usize) -> Vec<String>
+    needs Alloc
+{
+    (0..5usize).map(|i| "{name}-{t}-{i}".to_string()).collect()
+}
+
+fn intact(all: Vec<String>, name: str, t: usize) -> usize {
+    var right = 0usize
+    for (i, w) in all.iter().enumerate() {
+        if w.len == name.len + 4 + (if t > 9 { 1 } else { 0 }) &&
+            w.starts_with(name) &&
+            w.bytes()[w.len - 1] == b'0' + i as u8
+        {
+            right += 1
+        }
+    }
+    if right == 5 { 0 } else { 1 }
+}
+
+fn plain(name: str) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..20usize {
+        let all = texts(name, t)
+        if !rest() { wrong += 1 }
+        wrong += intact(all, name, t)
+    }
+    wrong
+}
+
+fn by_equality(name: str) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..20usize {
+        let all = texts(name, t)
+        let (a, b) = (Slow { n: t }, Slow { n: t })
+        if a != b { wrong += 1 }
+        wrong += intact(all, name, t)
+    }
+    wrong
+}
+
+fn differ<T: Eq>(a: T, b: T) -> bool { a != b }
+
+fn by_generic_equality(name: str) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..20usize {
+        let all = texts(name, t)
+        if differ((1u8, Slow { n: t }), (1u8, Slow { n: t })) { wrong += 1 }
+        wrong += intact(all, name, t)
+    }
+    wrong
+}
+
+fn by_text(name: str) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..20usize {
+        let all = texts(name, t)
+        if "{Shown { n: t }}" != "shown" { wrong += 1 }
+        wrong += intact(all, name, t)
+    }
+    wrong
+}
+
+fn by_steps(name: str) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..20usize {
+        let all = texts(name, t)
+        let steps = Steps { left: 2 }
+        for i in move steps { if i > 2 { wrong += 1 } }
+        wrong += intact(all, name, t)
+    }
+    wrong
+}
+
+fn by_generator(name: str) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..20usize {
+        let all = texts(name, t)
+        for i in waiting(2) { if i > 2 { wrong += 1 } }
+        wrong += intact(all, name, t)
+    }
+    wrong
+}
+
+fn by_adaptor(name: str) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..20usize {
+        let all = texts(name, t)
+        if (0..2usize).filter(|_| rest()).count() != 2 { wrong += 1 }
+        wrong += intact(all, name, t)
+    }
+    wrong
+}
+
+fn by_closure<F: move fn() -> bool>(name: str, move f: F) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..20usize {
+        let all = texts(name, t)
+        if !f() { wrong += 1 }
+        wrong += intact(all, name, t)
+    }
+    wrong
+}
+
+fn by_address(name: str, f: static fn() -> bool) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..20usize {
+        let all = texts(name, t)
+        if !f() { wrong += 1 }
+        wrong += intact(all, name, t)
+    }
+    wrong
+}
+
+fn by_view(name: str, f: fn() -> bool) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..20usize {
+        let all = texts(name, t)
+        if !f() { wrong += 1 }
+        wrong += intact(all, name, t)
+    }
+    wrong
+}
+
+fn by_trait<P: Pauses>(name: str, p: P) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..20usize {
+        let all = texts(name, t)
+        if !p.pause() { wrong += 1 }
+        wrong += intact(all, name, t)
+    }
+    wrong
+}
+
+fn lengths(name: str, t: usize) -> usize
+    needs Alloc
+{
+    var words: Vec<String> = []
+    for i in 0..5usize { words.push("{name}-{t}-{i}".to_string()) }
+    if !rest() { return 0 }
+    var total = 0usize
+    for (i, w) in words.iter().enumerate() {
+        if w == "{name}-{t}-{i}".to_string() { total += 1 }
+    }
+    total
+}
+
+fn by_garbage(name: str, turns: usize) -> usize
+    needs Alloc
+{
+    var wrong = 0usize
+    for t in 0..turns {
+        let kept = "{name}-{t}".to_string()
+        if lengths(name, t) != 5 || kept != "{name}-{t}" { wrong += 1 }
+    }
+    wrong
+}
+
+fn main()
+    needs Out
+{
+    provide Io = TaskIo.new()
+    provide Alloc = Arena {}
+    let names = ["first", "the second one", "third and longest of them", "x"]
+    Out.println("plain {Io.map(names, 4, |n| plain(n)) catch { _ => [9] }:?}")
+    Out.println("== {Io.map(names, 4, |n| by_equality(n)) catch { _ => [9] }:?}")
+    Out.println("generic == {Io.map(names, 4, |n| by_generic_equality(n)) catch { _ => [9] }:?}")
+    Out.println("text {Io.map(names, 4, |n| by_text(n)) catch { _ => [9] }:?}")
+    Out.println("iterator {Io.map(names, 4, |n| by_steps(n)) catch { _ => [9] }:?}")
+    Out.println("generator {Io.map(names, 4, |n| by_generator(n)) catch { _ => [9] }:?}")
+    Out.println("adaptor {Io.map(names, 4, |n| by_adaptor(n)) catch { _ => [9] }:?}")
+    Out.println("closure {Io.map(names, 4, |n| by_closure(n, move || rest())) catch { _ => [9] }:?}")
+    Out.println("address {Io.map(names, 4, |n| by_address(n, rest)) catch { _ => [9] }:?}")
+    Out.println("view {Io.map(names, 4, |n| by_view(n, || rest())) catch { _ => [9] }:?}")
+    Out.println("trait {Io.map(names, 4, |n| by_trait(n, Slow { n: 1 })) catch { _ => [9] }:?}")
+    Out.println("garbage {Io.map(names, 4, |n| by_garbage(n, 100)) catch { _ => [9] }:?}")
+}

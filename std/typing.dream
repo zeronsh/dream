@@ -1,3 +1,5 @@
+@small
+
 use std.keymap.{Compose, Keymap, NO_SYMBOL, SHIFT, char_of, is_dead, is_modifier}
 use std.os.{OsEnv, OsFs}
 use std.screen.{Edit, Event, Held, Key, Press}

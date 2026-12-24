@@ -115,7 +115,7 @@ impl Parser<'_> {
     }
     fn is_address(&self, ty: TyId) -> bool {
         let TyKind::Path(p) = self.ast.tys[ty].kind else { return false };
-        self.ast.segs[p.segs].last().is_some_and(|s| matches!(s.name.sym.as_str().split('#').next(), Some("ptr" | "CStr" | "Function")))
+        self.ast.segs[p.segs].last().is_some_and(|s| matches!(s.name.sym.as_str().split('#').next(), Some("ptr" | "CStr" | "WStr" | "Function")))
     }
     fn size_in_c(&self, ty: TyId) -> Option<(u64, u64)> {
         let word = dream_base::word::bits() as u64 / 8;
@@ -131,7 +131,7 @@ impl Parser<'_> {
                         [GenericArg::Ty(of)] if self.is_address(of) => Some((word, word)),
                         _ => None,
                     },
-                    "ptr" | "CStr" | "Function" => Some((word, word)),
+                    "ptr" | "CStr" | "WStr" | "Function" => Some((word, word)),
                     _ => number(name).map(|n| (n.bytes, n.bytes)),
                 }
             }

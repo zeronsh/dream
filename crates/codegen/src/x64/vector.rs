@@ -1,4 +1,4 @@
-use crate::expand::splat_bits;
+use crate::expand::{b1_op, splat_bits};
 use crate::isel::*;
 use crate::mir::*;
 use super::{MInst, Op, X64};
@@ -13,6 +13,7 @@ pub fn lane_op(ops: [Vop; 4], sb: u32) -> Vop {
 pub const VADD: [Vop; 4] = [vop::VPADDB, vop::VPADDW, vop::VPADDD, vop::VPADDQ];
 pub const VSUB: [Vop; 4] = [vop::VPSUBB, vop::VPSUBW, vop::VPSUBD, vop::VPSUBQ];
 const REVERSED_BITS: u64 = 0x8040_2010_0804_0201;
+const TURNS: [(i64, i64); 3] = [(7, 0x00aa_00aa_00aa_00aa), (14, 0x0000_cccc_0000_cccc), (28, 0xf0f0_f0f0)];
 pub const VCMPEQ: [Vop; 4] = [vop::VPCMPEQB, vop::VPCMPEQW, vop::VPCMPEQD, vop::VPCMPEQQ];
 pub const VCMPGT: [Vop; 4] = [vop::VPCMPGTB, vop::VPCMPGTW, vop::VPCMPGTD, vop::VPCMPGTQ];
 pub const VBROADCAST: [Vop; 4] = [vop::VPBROADCASTB, vop::VPBROADCASTW, vop::VPBROADCASTD, vop::VPBROADCASTQ];
@@ -28,16 +29,6 @@ fn float_op(o: BinOp, ty: Type) -> Vop {
         BinOp::FMax => [vop::VMAXPS, vop::VMAXPD, vop::VMAXSS, vop::VMAXSD][k],
         _ => unreachable!(),
     }
-}
-pub fn b1_op(o: BinOp) -> Option<BinOp> {
-    use BinOp::*;
-    Some(match o {
-        Add | Sub | Xor => Xor,
-        And | Mul | UMin | SMax => And,
-        Or | UMax | SMin | UAddSat | SAddSat => Or,
-        AndNot | USubSat | SSubSat => AndNot,
-        _ => return None,
-    })
 }
 fn int_op(o: BinOp, sb: u32) -> Option<Vop> {
     use BinOp::*;
@@ -313,6 +304,9 @@ impl Isel<'_, X64> {
             }
             return;
         }
+        if o == BinOp::Xor && sb == 8 && ty.is_vector() && self.turned_squares(r, a, b) {
+            return;
+        }
         if self.ternary(r, o, a, b) || self.sum_of_products(r, o, a, b) || self.sum_with_product(r, o, a, b) {
             return;
         }
@@ -448,11 +442,70 @@ impl Isel<'_, X64> {
         }
         Some(if c == Cc::Eq { Cond::E } else { Cond::Ne } as u8)
     }
+    fn turned_squares(&mut self, r: Value, a: Value, b: Value) -> bool {
+        if !self.cx.cpu.features.has(Feature::Gfni) {
+            return false;
+        }
+        let mut left = TURNS.to_vec();
+        let mut x = None;
+        while !left.is_empty() {
+            let (a, b) = match x.map(|x| self.def(x)) {
+                None => (a, b),
+                Some(Some(Inst::Bin(BinOp::Xor, a, b))) => (a, b),
+                _ => return false,
+            };
+            let Some((k, from)) = left.iter().enumerate().find_map(|(k, t)| Some((k, self.half_turned(a, b, *t)?))) else { return false };
+            left.remove(k);
+            x = Some(from);
+        }
+        let (x, ty) = (x.unwrap(), self.ty(r));
+        let w = self.width(ty);
+        let last: Vec<u8> = (0..w).map(|i| (i & 15) ^ 7).collect();
+        for k in 0..self.parts_of(ty) {
+            let (d, x) = (self.part(r, k), self.part(x, k));
+            let (m, bytes) = (self.rodata(&last), self.vec(w));
+            self.v3(vop::VPSHUFB, w, bytes, x, m);
+            let one = self.splat_bytes(&REVERSED_BITS.to_le_bytes(), w);
+            self.v3i(vop::VGF2P8AFFINEQB, w, d, one, bytes, 0);
+        }
+        true
+    }
+    fn half_turned(&self, a: Value, b: Value, (by, mask): (i64, i64)) -> Option<Value> {
+        let xor = |v: Value| if let Some(Inst::Bin(BinOp::Xor, a, b)) = self.def(v) { Some([a, b]) } else { None };
+        let shifted = |v: Value, o: BinOp| match self.def(v) {
+            Some(Inst::Bin(p, x, n)) if p == o && self.splat_const(n) == Some(by) => Some(x),
+            _ => None,
+        };
+        let parts = [[a, b], [b, a]].into_iter().find_map(|[one, two]| xor(two).map(|[c, d]| [one, c, d]))?;
+        (0..3).find_map(|k| {
+            let t = shifted(parts[k], BinOp::Shl)?;
+            let x = match [parts[(k + 1) % 3], parts[(k + 2) % 3]] {
+                [x, u] | [u, x] if u == t => x,
+                _ => return None,
+            };
+            let Some(Inst::Bin(BinOp::And, p, m)) = self.def(t) else { return None };
+            let [p, m] = if self.splat_const(m).is_some() { [p, m] } else { [m, p] };
+            let is_other = |[c, d]: [Value; 2]| c == x && shifted(d, BinOp::LShr) == Some(x);
+            (self.splat_const(m) == Some(mask) && xor(p).is_some_and(|[c, d]| is_other([c, d]) || is_other([d, c]))).then_some(x)
+        })
+    }
     fn widened_mul(&self, a: Value, b: Value) -> Option<Vop> {
         let from = |v: Value| match self.def(v) {
             Some(Inst::Cast(o @ (CastOp::Sext | CastOp::Zext), _, x)) => Some((o == CastOp::Sext, self.ty(x).scalar_bits())),
             _ if self.extended_in_place(v).is_some() => Some((true, 32)),
             Some(Inst::Bin(BinOp::And, _, m)) => self.splat_const(m).filter(|m| (0..1 << 32).contains(m)).map(|m| (false, 64 - m.leading_zeros())),
+            Some(Inst::Bin(BinOp::LShr, _, by)) => self.splat_const(by).filter(|n| (32..64).contains(n)).map(|n| (false, 64 - n as u32)),
+            Some(Inst::Vconst(_, c)) => {
+                let lanes = || self.f.consts[c].chunks_exact(8).map(|l| i64::from_le_bytes(l.try_into().unwrap()));
+                let most = lanes().fold(0, |m, l| m | l);
+                let fits = lanes().all(|l| l as i32 as i64 == l);
+                if (0..1 << 32).contains(&most) { Some((false, 64 - most.leading_zeros())) } else { fits.then_some((true, 32)) }
+            }
+            Some(Inst::Splat(_, x)) => match self.iconst(x)? {
+                m @ 0..=0xffff_ffff => Some((false, 64 - m.leading_zeros())),
+                -0x8000_0000..=-1 => Some((true, 32)),
+                _ => None,
+            },
             _ => None,
         };
         let signed = |v| from(v).is_some_and(|(s, bits)| s || bits < 32);
@@ -1246,7 +1299,7 @@ impl Isel<'_, X64> {
             DigestOp::AesEncLast => (vop::VAESENCLAST, None),
             DigestOp::AesDec => (vop::VAESDEC, None),
             DigestOp::AesDecLast => (vop::VAESDECLAST, None),
-            DigestOp::AesKeyed | DigestOp::AesKeyedLast | DigestOp::AesUnkeyed | DigestOp::AesUnkeyedLast => panic!("{o} has no instruction on this processor"),
+            DigestOp::AesKeyed | DigestOp::AesKeyedLast | DigestOp::AesUnkeyed | DigestOp::AesUnkeyedLast | DigestOp::Sha512Msg1 => panic!("{o} has no instruction on this processor"),
         };
         match imm {
             Some(k) => self.v3i(op, self.width(ty), d, x, y, k),
