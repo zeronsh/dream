@@ -424,6 +424,7 @@ enum Entry<T> {
 
 const NO_ENTRY: u32 = 0xffff_ffff
 
+@sealed
 pub struct Slab<T> {
     entries: Vec<Entry<T>>
     free: u32

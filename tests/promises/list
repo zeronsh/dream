@@ -514,6 +514,7 @@ sealed std.cells.Cell by std/cells.dream
 sealed std.code.Code by tests/foreign/code_made_at_run_time.dream
 sealed std.code.Entry by tests/foreign/code_made_at_run_time.dream
 sealed std.collections.Deque by tests/run/collection_models.dream
+sealed std.collections.Slab by tests/fail/places_of_a_list_with_keys.dream
 sealed std.context.Context by std/context.dream
 sealed std.context.Room by std/context.dream
 sealed std.cores.Cores by tests/std/cores.dream
@@ -568,6 +569,7 @@ sealed std.process.Child by std/process.dream
 sealed std.process.Children by std/process.dream
 sealed std.refs.Cells by std/refs.dream
 sealed std.refs.Ref by tests/run/refs.dream, tests/fail/refs.dream
+sealed std.refs.Slots by tests/fail/places_of_a_list_with_keys.dream
 sealed std.ring.Request by std/ring.dream
 sealed std.ring.Ring by std/ring.dream
 sealed std.room.Blank by tests/fail/room_made_by_hand.dream
