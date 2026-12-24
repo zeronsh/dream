@@ -541,7 +541,7 @@ impl Keymap {
             let word = part(self.text.bytes(), p.span)
             if word == b"key" && p.next(self.text.bytes()) == Key {
                 let code = self.code_of(p.span) else { 0 }
-                if (code as usize) < self.keys.len { self.keys[code as usize] = p.at as u32 }
+                if (code as usize) < self.keys.len { self.keys[code] = p.at as u32 }
             } else if word == b"modifier_map" && p.next(self.text.bytes()) == Word {
                 let mask = self.modifier(part(self.text.bytes(), p.span))
                 loop {

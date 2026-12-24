@@ -775,7 +775,7 @@ impl X11 {
 
     fn change<R>(mut self, number: u32, act: once fn(mut Shown) -> R) -> R? {
         if number as usize >= self.shown.len { return None }
-        match mut self.shown[number as usize] {
+        match mut self.shown[number] {
             Some(mut s) => Some(act(mut s))
             None => None
         }
@@ -792,14 +792,14 @@ impl X11 {
     pub fn windows(self) -> usize { self.shown.len }
     pub fn has_window(self, number: usize) -> bool { self.shown[number] is Some(_) }
     pub fn pane(self, number: u32) -> view Pane {
-        let Some(s) = self.shown[number as usize] else { panic("the window is closed") }
+        let Some(s) = self.shown[number] else { panic("the window is closed") }
         s.pane
     }
     pub fn change_pane<R>(mut self, number: u32, act: once fn(mut Pane) -> R) -> R {
         self.change(number, |mut s| act(mut s.pane)) else { panic("the window is closed") }
     }
     fn window_of(self, number: u32) -> u32 {
-        if number as usize < self.shown.len && self.shown[number as usize] is Some(s) {
+        if number as usize < self.shown.len && self.shown[number] is Some(s) {
             s.window
         } else {
             0
@@ -919,7 +919,7 @@ impl X11 {
     pub fn spot(self) -> Spot? {
         let n = self.typed_into?
         if !self.pane(n).takes_text { return None }
-        let Some(s) = self.shown[n as usize] else { return None }
+        let Some(s) = self.shown[n] else { return None }
         let (c, k) = (s.pane.caret, self.scale)
         Some(Spot {
             window: n,
@@ -1469,11 +1469,11 @@ impl X11 {
     }
 
     fn origin_of(self, number: u32) -> (i32, i32) {
-        if self.shown[number as usize] is Some(s) { s.origin } else { (0, 0) }
+        if self.shown[number] is Some(s) { s.origin } else { (0, 0) }
     }
 
     fn pixels_of(self, number: u32) -> (u32, u32) {
-        if self.shown[number as usize] is Some(s) { (s.width, s.height) } else { (0, 0) }
+        if self.shown[number] is Some(s) { (s.width, s.height) } else { (0, 0) }
     }
 
     pub fn is_met(self, number: u32) -> bool { self.is_gone() || self.pane(number).is_ready }
@@ -1481,7 +1481,7 @@ impl X11 {
     pub fn close_window(mut self, number: u32)
         needs Alloc
     {
-        let s = replace(mut self.shown[number as usize], None) else { return }
+        let s = replace(mut self.shown[number], None) else { return }
         if self.over == Some(number) { self.over = None }
         if self.typed_into == Some(number) { self.typed_into = None }
         if self.drag is Some(d) && d.from == number { self.drag = None }

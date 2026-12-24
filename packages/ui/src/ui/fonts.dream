@@ -182,7 +182,7 @@ impl Faces {
         })
         Font { number: self.all.len as u32 - 1 }
     }
-    fn at(self, font: Font) -> ptr<u8> { int_to_ptr<u8>(self.all[font.number as usize].at) }
+    fn at(self, font: Font) -> ptr<u8> { int_to_ptr<u8>(self.all[font.number].at) }
     fn line(mut self, font: Font, text: str) -> Line
         needs Foreign, Alloc
     {
@@ -277,7 +277,7 @@ impl Fonts {
     }
     pub fn has_colors(self, font: Font) -> bool {
         if !on_macos() { return self.shelf.has_colors(font.number) }
-        self.faces.all[font.number as usize].has_colors
+        self.faces.all[font.number].has_colors
     }
     pub fn metrics(self, font: Font) -> Metrics
         needs Foreign

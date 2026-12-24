@@ -366,8 +366,8 @@ pub fn drag(clip: usize, png: u32)
     for kind in [FILES, png, TEXT] {
         let memory = memory_of(clip, kind, png)
         if memory == 0 { continue }
-        data.formats[data.count as usize] = format_of(kind)
-        data.memory[data.count as usize] = memory
+        data.formats[data.count] = format_of(kind)
+        data.memory[data.count] = memory
         data.count += 1
     }
     place.store(move data)

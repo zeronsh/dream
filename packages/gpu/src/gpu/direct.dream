@@ -1437,7 +1437,7 @@ fn size_chain(core: usize, number: usize, width: usize, height: usize) -> bool
             ),
             "the pictures of a window"
         )
-        change(c, |mut c| c.fronts[number].faces[i as usize] = face)
+        change(c, |mut c| c.fronts[number].faces[i] = face)
     }
     change(c, |mut c| {
         c.fronts[number].width = width

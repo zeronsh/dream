@@ -290,7 +290,7 @@ impl Wayland {
         needs Alloc
     {
         if self.free.pop() is Some(id) {
-            self.kinds[id as usize] = kind
+            self.kinds[id] = kind
             return id
         }
         self.kinds.push(kind)
@@ -298,7 +298,7 @@ impl Wayland {
     }
 
     fn kind(self, id: u32) -> Kind {
-        if (id as usize) < self.kinds.len { self.kinds[id as usize] } else { Free }
+        if (id as usize) < self.kinds.len { self.kinds[id] } else { Free }
     }
 
     fn drop(mut self, id: u32, op: u32)
@@ -306,7 +306,7 @@ impl Wayland {
     {
         if id == 0 { return }
         self.send(id, op, [])
-        if (id as usize) < self.kinds.len { self.kinds[id as usize] = Dead }
+        if (id as usize) < self.kinds.len { self.kinds[id] = Dead }
     }
 
     @noinline
@@ -409,14 +409,14 @@ impl Wayland {
 
     fn change<R>(mut self, number: u32, act: once fn(mut Shown) -> R) -> R? {
         if number as usize >= self.shown.len { return None }
-        match mut self.shown[number as usize] {
+        match mut self.shown[number] {
             Some(mut s) => Some(act(mut s))
             None => None
         }
     }
 
     pub fn pane(self, number: u32) -> view Pane {
-        let Some(s) = self.shown[number as usize] else { panic("the window is closed") }
+        let Some(s) = self.shown[number] else { panic("the window is closed") }
         s.pane
     }
 
@@ -448,7 +448,7 @@ impl Wayland {
             } else if op == 1 {
                 let gone = args.u()
                 if gone > 1 && (gone as usize) < self.kinds.len {
-                    self.kinds[gone as usize] = Free
+                    self.kinds[gone] = Free
                     self.free.push(gone)
                 }
             }
@@ -693,7 +693,7 @@ impl Wayland {
         needs Alloc
     {
         var (scale, every) = (0, Duration { nanos: 0 })
-        let Some(s) = self.shown[number as usize] else { return }
+        let Some(s) = self.shown[number] else { return }
         for o in self.outputs {
             if s.outputs.contains(o.id) {
                 scale = max(scale, o.scale)
@@ -865,7 +865,7 @@ impl Wayland {
                 self.send(top, op, [wish.size.width as u32, wish.size.height as u32 + more])
             }
         }
-        if rank is Asks(owner) && self.shown[owner as usize] is Some(o) {
+        if rank is Asks(owner) && self.shown[owner] is Some(o) {
             self.send(top, 1, [o.top])
         }
     }
@@ -874,7 +874,7 @@ impl Wayland {
     fn place_list(mut self, owner: u32, at: Place, size: Size, shell: u32, top: u32)
         needs Alloc
     {
-        let Some(o) = self.shown[owner as usize] else { return }
+        let Some(o) = self.shown[owner] else { return }
         let (parent, above) = (o.shell, if o.has_bar { TALL } else { 0.0 })
         let spot = self.make(Quiet)
         self.send(self.globals.base, 1, [spot])
@@ -896,7 +896,7 @@ impl Wayland {
     pub fn close_window(mut self, number: u32)
         needs Alloc
     {
-        let s = replace(mut self.shown[number as usize], None) else { return }
+        let s = replace(mut self.shown[number], None) else { return }
         if self.over == Some(number) { self.over = None }
         if self.typed_into == Some(number) {
             self.typed_into = None
@@ -957,7 +957,7 @@ impl Wayland {
         if self.pane(number).is_hidden {
             return self.change_in(number, |mut s| s.pane.has_drawn = true)
         }
-        let Some(s) = self.shown[number as usize] else { return }
+        let Some(s) = self.shown[number] else { return }
         let (surface, shell, port, serial, owes) = (
             s.surface,
             s.shell,
@@ -993,7 +993,7 @@ impl Wayland {
     fn dress_now(mut self, number: u32)
         needs Alloc
     {
-        let Some(s) = self.shown[number as usize] else { return }
+        let Some(s) = self.shown[number] else { return }
         let surface = s.surface
         if !s.has_bar || !s.is_mapped { return }
         self.dress(number)
@@ -1004,7 +1004,7 @@ impl Wayland {
     fn dress(mut self, number: u32)
         needs Alloc
     {
-        let Some(s) = self.shown[number as usize] else { return }
+        let Some(s) = self.shown[number] else { return }
         let state = s.pane.state()
         if !s.has_bar && s.frame is None { return }
         let (surface, shell, is_hidden) = (s.surface, s.shell, state.is_full || !s.has_bar)
@@ -1100,9 +1100,9 @@ impl Wayland {
         needs Alloc
     {
         let (n, side) = self.over_bar else { return }
-        let Some(s) = self.shown[n as usize] else { return }
+        let Some(s) = self.shown[n] else { return }
         let Some(f) = s.frame else { return }
-        let zone = zone_at(f.look, parts_of(f.look)[side as usize], self.at)
+        let zone = zone_at(f.look, parts_of(f.look)[side], self.at)
         if s.bar_over == Some(zone) { return }
         self.show_cursor(n, match zone {
             Edge(e) => if e & 12 != 0 { LeftRight } else { UpDown }
@@ -1125,7 +1125,7 @@ impl Wayland {
         needs Alloc
     {
         let (n, _) = self.over_bar else { return }
-        let Some(s) = self.shown[n as usize] else { return }
+        let Some(s) = self.shown[n] else { return }
         let zone = s.bar_over else { return }
         let (top, seat, is_large) = (s.top, self.globals.seat, s.is_large)
         if button is Second && is_down && zone is Title {
@@ -1217,7 +1217,7 @@ impl Wayland {
     pub fn set_title(mut self, number: u32, title: str)
         needs Alloc
     {
-        if self.shown[number as usize] is Some(s) {
+        if self.shown[number] is Some(s) {
             let top = s.top
             self.send_text(top, 2, [], title)
         }
@@ -1239,7 +1239,7 @@ impl Wayland {
     pub fn set_full(mut self, number: u32, full: bool)
         needs Alloc
     {
-        if self.shown[number as usize] is Some(s) {
+        if self.shown[number] is Some(s) {
             let top = s.top
             if full { self.send(top, 11, [0]) } else { self.send(top, 12, []) }
         }
@@ -1929,7 +1929,7 @@ impl Wayland {
     pub fn start_drag(mut self, number: u32, clip: Clip)
         needs Alloc
     {
-        let Some(s) = self.shown[number as usize] else { return }
+        let Some(s) = self.shown[number] else { return }
         let surface = s.surface
         if self.device == 0 || self.drag != 0 { return }
         self.dragged = clip.clone()

@@ -578,7 +578,7 @@ fn make_layouts(c: usize)
             descriptorType: VK_DESCRIPTOR_TYPE_SAMPLER,
             descriptorCount: 1,
             stageFlags: stages,
-            pImmutableSamplers: addr_of(samplers[i as usize]).address()
+            pImmutableSamplers: addr_of(samplers[i]).address()
         })
     }
     for i in PLACES as u32..ROOMS as u32 {
@@ -665,7 +665,7 @@ fn memory_kind(c: usize, allowed: u32, wishes: [u32]) -> u32 {
     let all = look(c).memory
     for wish in wishes {
         for i in 0..all.memoryTypeCount {
-            if allowed >> i & 1 != 0 && all.memoryTypes[i as usize].propertyFlags & wish == wish {
+            if allowed >> i & 1 != 0 && all.memoryTypes[i].propertyFlags & wish == wish {
                 return i
             }
         }
