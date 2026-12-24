@@ -662,6 +662,16 @@ fn leaf(bytes: &[u8]) -> Code {
 }
 
 #[test]
+fn a_shift_without_flags_keeps_them_whatever_stands_above_its_number() {
+    let text = "func @f(v0: i16, v1: i64) -> i64 {\nb0:\n  v2 = iconst.i64 1\n  v3 = cmp.ule v1, v2\n  v4 = iconst.i16 3\n  v5 = shl v0, v4\n  v6 = zext.i64 v5\n  v7 = zext.i64 v3\n  v8 = add v6, v7\n  ret v8\n}\n";
+    let compare_shift_truth = |truth: u8| [0x48, 0x83, 0xfe, 1, 0xb9, 3, 0, 0, 0, 0xc4, 0xe2, 0x71, 0xf7, 0xc7, 0x0f, 0xb7, 0xc0, 0x0f, truth, 0xc1, 0x0f, 0xb6, 0xc9, 0x48, 1, 0xc8, 0xc3];
+    let right = judged(text, &leaf(&compare_shift_truth(0x96)));
+    assert!(!matches!(right, Verdict::Failed(_) | Verdict::Inconclusive(_)), "{right:?}");
+    let wrong = judged(text, &leaf(&compare_shift_truth(0x92)));
+    assert!(matches!(wrong, Verdict::Failed(_)), "{wrong:?}");
+}
+
+#[test]
 fn a_division_needs_the_sign_of_its_own_number() {
     let text = "func @f(v0: i64, v1: i64) -> i64 {\nb0:\n  v2 = sdiv v0, v1\n  ret v2\n}\n";
     let right = [0x48, 0x89, 0xf8, 0x48, 0x99, 0x48, 0xf7, 0xfe, 0xc3];

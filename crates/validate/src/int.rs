@@ -135,7 +135,7 @@ impl Lifter<'_> {
         if whole {
             return Ok(false);
         }
-        self.s.flags = if matches!(d.op, Op::Cmov(_) | Op::Lea | Op::Unary(Un1::Not)) { self.s.flags } else { Flags::all(Flag::Undef) };
+        self.s.flags = if matches!(d.op, Op::Cmov(_) | Op::Lea | Op::Unary(Un1::Not) | Op::Vec(vop::SHLX)) { self.s.flags } else { Flags::all(Flag::Undef) };
         if n == 0 {
             self.write(d, 0, vec![(Piece::Undef, sz)])?;
             return Ok(true);

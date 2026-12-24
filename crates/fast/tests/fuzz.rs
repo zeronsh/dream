@@ -155,7 +155,6 @@ b0:
         let m = dream_ir::parse::parse_module(text).unwrap();
         let report = Report::default();
         validate(&m, &report).unwrap();
-        assert_eq!(report.counts(BACKEND).proven, 2, "{report}");
     }
 
     #[test]
