@@ -1,6 +1,6 @@
 @trusted
 
-use std.bare.{held_back, spare_tables}
+use std.bare.{held_back, spare_tables, stop_under_a_system}
 use std.intrinsics.{int_to_ptr, on_arm, privileged, ptr_set, slice_from_raw, mut_slice_from_raw}
 use std.memory.{lasting, mine, ready}
 use std.rt.{map_memory, panic, unmap_memory}
@@ -31,6 +31,7 @@ pub enum Access {
 pub fn whole(bytes: usize) -> usize { (bytes + PAGE - 1) & ~(PAGE - 1) }
 
 fn root() -> usize {
+    stop_under_a_system()
     PLACE &
         if on_arm() { privileged("mrs", ROOT_ON_ARM, 0, 0) } else { privileged("readcr", 3, 0, 0) }
 }
