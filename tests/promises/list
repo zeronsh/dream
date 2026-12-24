@@ -330,7 +330,6 @@ never_loses std.lock.Lock<T>.change T R by tests/run/promises/linear_values_in_c
 never_loses std.lock.Lock<T>.change_when T R by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.lock.Lock<T>.change_within T R by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.lock.Lock<T>.end T by tests/run/promises/linear_values_in_collections_come_out_once.dream
-never_loses std.lock.Lock<T>.held T R by std/lock.dream
 never_loses std.lock.Lock<T>.new T by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.lock.Lock<T>.read T R by tests/run/promises/linear_values_in_collections_come_out_once.dream
 never_loses std.lock.Lock<T>.try_change T R by tests/run/promises/linear_values_in_collections_come_out_once.dream

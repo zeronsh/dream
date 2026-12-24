@@ -3,27 +3,27 @@ error[E0234]: `Node` contains itself, so its size would be infinite
   |
 4 |     struct Node { next: Node }
   |            ^^^^
-  = store an index, or put the recursive part in a `Vec`
+  = put a `Box` around the inner one, or keep an index of it
 
 error[E0234]: `First` contains itself through `Second`, so its size would be infinite
  --> tests/fail/foreign/types_of_c_in_circles.dream:5:12
   |
 5 |     struct First { second: Second }
   |            ^^^^^
-  = store an index, or put the recursive part in a `Vec`
+  = put a `Box` around the inner one, or keep an index of it
 
 error[E0234]: `Second` contains itself through `First`, so its size would be infinite
  --> tests/fail/foreign/types_of_c_in_circles.dream:6:12
   |
 6 |     struct Second { firsts: [First; 2] }
   |            ^^^^^^
-  = store an index, or put the recursive part in a `Vec`
+  = put a `Box` around the inner one, or keep an index of it
 
 error[E0234]: `Same` contains itself, so its size would be infinite
  --> tests/fail/foreign/types_of_c_in_circles.dream:7:11
   |
 7 |     union Same {
   |           ^^^^
-  = store an index, or put the recursive part in a `Vec`
+  = put a `Box` around the inner one, or keep an index of it
 
 4 errors; `dream explain E0234` tells more
