@@ -31,7 +31,7 @@ mod state;
 mod token;
 
 use check::{Checker, Shared};
-use dream_base::{BitSet, Diag, Span};
+use dream_base::{Diag, Span};
 use dream_base::par::par_map;
 use dream_thir::reads::{Read, Reads, separately};
 use dream_thir::*;
@@ -40,6 +40,7 @@ use state::Cell;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub use apart::Undisturbed;
 pub use regions::{Homes, Leaving, Outlives, VARIANT};
 
 pub fn is_linear(p: &Program, t: Ty) -> bool {
@@ -178,7 +179,7 @@ struct Outcome {
     skipped: u64,
     outlived: Option<u32>,
     homes: Option<regions::Homes>,
-    undisturbed: BitSet,
+    undisturbed: Undisturbed,
 }
 #[derive(Clone, Copy, Default)]
 struct Asks {

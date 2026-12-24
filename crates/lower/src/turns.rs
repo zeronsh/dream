@@ -55,7 +55,7 @@ pub trait Regions: Send + Sync {
     fn ends_with(&self, def: DefId, block: ExprId, when: Leaving) -> bool;
     fn homes(&self, def: DefId) -> Option<Homes>;
     fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes>;
-    fn undisturbed(&self, def: DefId) -> dream_base::BitSet;
+    fn undisturbed(&self, def: DefId) -> dream_borrow::Undisturbed;
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes>;
     fn outlives(&self, def: DefId, block: ExprId) -> Option<LocalId>;
     fn stays(&self, t: Ty) -> bool;
@@ -80,7 +80,7 @@ impl Regions for Lazily<'_> {
     fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes> {
         self.checker().homes_with_a_lent_alloc(def)
     }
-    fn undisturbed(&self, def: DefId) -> dream_base::BitSet {
+    fn undisturbed(&self, def: DefId) -> dream_borrow::Undisturbed {
         self.checker().undisturbed(def)
     }
     fn homes_within(&self, def: DefId, block: ExprId) -> Option<Homes> {

@@ -228,8 +228,12 @@ impl<'a> Checker<'a> {
                     self.sliced.insert(l.0 as usize);
                     val = Val { top: crate::sets::Set::EMPTY, deep: self.kept_behind(val, content_of(t)), ..val };
                 }
-                self.name_of_a_place(l, pl);
-                Cell { place: self.borrow(pl, true), val: self.mask(val, t), ..Cell::default() }
+                let is_named = self.name_of_a_place(l, pl);
+                let place = self.borrow(pl, true);
+                if !is_named {
+                    self.name_of_what_a_call_gives(l, pl, place);
+                }
+                Cell { place, val: self.mask(val, t), ..Cell::default() }
             }
             _ => {
                 let val = if is_view(t) && pl.viewed {

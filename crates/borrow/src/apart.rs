@@ -1,4 +1,7 @@
 use crate::check::{Checker, Place};
+use crate::flow;
+use crate::sets::Set;
+use crate::token::{NOWHERE, Token};
 use dream_base::BitSet;
 use dream_thir::*;
 
@@ -25,6 +28,12 @@ pub struct Named {
     pub token: u32,
     pub place: ExprId,
     pub whole: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct Undisturbed {
+    pub names: BitSet,
+    pub given: BitSet,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -142,7 +151,7 @@ impl Checker<'_> {
     fn ends_before(&self, hi: ExprId, inclusive: bool, next: ExprId) -> bool {
         hi.is_some() && next.is_some() && self.less(hi, next, inclusive)
     }
-    pub fn name_of_a_place(&mut self, l: LocalId, pl: &Place) {
+    pub fn name_of_a_place(&mut self, l: LocalId, pl: &Place) -> bool {
         let rooted = pl.expr.is_some() && !self.joining && self.steps_to(pl.expr).is_some_and(|(root, _)| root.0 == pl.root);
         if rooted {
             let token = self.s.tokens.id(self.loan(pl, true));
@@ -150,13 +159,30 @@ impl Checker<'_> {
             self.names.insert(l.0 as usize);
         } else {
             self.named.remove(&l.0);
+        }
+        rooted
+    }
+    pub fn name_of_what_a_call_gives(&mut self, l: LocalId, pl: &Place, held: Set) {
+        let tokens = self.s.sets.get(held).iter().map(|t| self.s.tokens.all[*t as usize]);
+        let lent: Vec<u32> = tokens.clone().filter_map(|t| if let Token::Loan { root, exclusive: true, .. } = t { Some(root) } else { None }).collect();
+        let mut alone = tokens.map(|t| match t {
+            Token::Loan { exclusive, .. } => exclusive,
+            Token::Param { local, slot } => matches!(slot as usize, flow::PLACE | flow::OWNED) && self.b.locals[local].kind == LocalKind::Param(Mode::Mut) && lent.contains(&local.0),
+            _ => false,
+        });
+        if pl.root == NOWHERE && !self.joining && !self.p.is_trusted(self.def) && !lent.is_empty() && alone.all(|a| a) {
+            self.given.insert(l.0 as usize);
+        } else {
             self.disturbed.insert(l.0 as usize);
         }
     }
-    pub fn undisturbed(&self) -> BitSet {
-        let mut left = BitSet::default();
-        (0..self.b.locals.len()).filter(|l| self.names.contains(*l) && !self.disturbed.contains(*l)).for_each(|l| _ = left.insert(l));
-        left
+    pub fn undisturbed(&self) -> Undisturbed {
+        let left = |all: &BitSet| {
+            let mut left = BitSet::default();
+            (0..self.b.locals.len()).filter(|l| all.contains(*l) && !self.disturbed.contains(*l)).for_each(|l| _ = left.insert(l));
+            left
+        };
+        Undisturbed { names: left(&self.names), given: left(&self.given) }
     }
     pub fn untouched(&self, mut name: Named, mut steps: Vec<PlaceStep>, touched: Touched, root: u32) -> Option<u32> {
         let (Touched::Place(e) | Touched::WhereElementsAre(e)) = touched else { return None };

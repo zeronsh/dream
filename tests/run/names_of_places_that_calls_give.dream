@@ -1,0 +1,152 @@
+struct Cell { sum: i64, at: [i64; 4], more: Vec<i64> }
+struct Net { cells: Vec<Cell>, weights: Vec<i64>, shown: i64 }
+impl Net {
+    @noinline
+    fn cell(mut self, i: usize) -> mut Cell { self.cells[i] }
+    fn near(mut self, i: usize) -> mut Cell { self.cells[i] }
+    @noinline
+    fn weight(mut self, i: usize) -> mut i64 { self.weights[i] }
+    @noinline
+    fn row(mut self, i: usize) -> mut [i64] { self.cells[i].at[1..] }
+    @noinline
+    fn maybe(mut self, i: usize) -> Option<mut Cell> { self.cells.at_mut(i) }
+}
+impl Cell {
+    @noinline
+    fn slot(mut self, k: usize) -> mut i64 { self.at[k] }
+}
+@noinline
+fn summed(mut n: Net, i: usize, xs: [i64]) -> i64 {
+    let cell = mut n.cell(i)
+    for x in xs { cell.sum += x }
+    n.cells[i].sum
+}
+@noinline
+fn picked(mut n: Net, i: usize, xs: [i64]) -> i64 {
+    let c = mut n.cell(i)
+    for x in xs {
+        let s = mut c.slot((x & 3) as usize)
+        s += x
+        s *= 2
+        c.sum += c.at[(x & 3) as usize]
+    }
+    c.sum + n.cells[i].at[1]
+}
+@noinline
+fn turns(mut n: Net, xs: [i64]) -> i64 {
+    var all = 0
+    for i in 0..n.cells.len {
+        let c = mut n.cell(i)
+        for x in xs { c.sum = c.sum * 3 + x }
+        all += c.sum
+        let d = mut n.near((i + 1) % 3)
+        for x in xs { d.sum -= x }
+        n.cells[i].sum += 1
+        all += n.cells[i].sum * 7
+    }
+    all
+}
+@noinline
+fn chosen(mut n: Net, i: usize, xs: [i64]) -> i64 {
+    if i > 0 {
+        let c = mut n.cell(i)
+        for x in xs { c.sum += x }
+    } else {
+        let w = mut n.weight(2)
+        for x in xs { w += x }
+        n.weights[2] += 1
+    }
+    n.cells[i].sum + n.weights[2]
+}
+@noinline
+fn rows(mut n: Net, i: usize, xs: [i64]) -> i64 {
+    let r = mut n.row(i)
+    for x in xs {
+        r[0] += x
+        r[(x & 1) as usize] += r[0]
+        r[2] = r[1]
+    }
+    n.cells[i].at[1] * 100 + n.cells[i].at[3]
+}
+@noinline
+fn options(mut n: Net, xs: [i64]) -> i64 {
+    var all = 0
+    for i in 0..5 {
+        let Some(mut c) = n.maybe(i) else { break }
+        for x in xs { c.sum += x; c.at[(x & 3) as usize] -= c.sum }
+        all = all * 5 + c.sum
+    }
+    if n.maybe(1) is Some(mut c) {
+        for x in xs { c.sum ^= x }
+        all += c.sum
+    }
+    match n.maybe(9) {
+        Some(mut c) => { c.sum = 0 }
+        None => { all += 1 }
+    }
+    all + n.cells[0].at[1]
+}
+@noinline
+fn grown(mut n: Net, xs: [i64]) -> i64 needs Alloc {
+    let c = mut n.cell(1)
+    for x in xs {
+        c.more.push(x)
+        c.sum += c.more[c.more.len - 1] + c.more[0]
+    }
+    c.sum
+}
+@noinline
+fn exchanged(mut n: Net, xs: [i64]) -> i64 needs Alloc {
+    let c = mut n.cell(2)
+    let old = replace(mut c.more, [7, 8])
+    for x in xs { c.sum += x + old.len as i64 }
+    let s = mut c.sum
+    for x in xs { s += x }
+    c.at[0] = s
+    c.at[0] + c.sum + c.more[1]
+}
+@noinline
+fn mapped(mut m: Map<i64, Cell>, xs: [i64]) -> i64 {
+    var all = 0
+    for key in 0..4i64 {
+        if m.get_mut(key) is Some(mut c) {
+            for x in xs { c.sum += x; if x == 4 { continue }; c.at[1] += c.sum }
+            all += c.sum
+        }
+        if m.get(key) is Some(c) { all = all * 3 + c.at[1] }
+    }
+    all
+}
+@noinline
+fn late(mut n: Net, xs: [i64]) -> i64 {
+    defer n.cells[1].sum = 5
+    let c = mut n.cell(1)
+    while c.sum < 5000 {
+        for x in xs { c.sum += x + 1 }
+        if c.sum & 1024 != 0 { return c.sum }
+    }
+    c.sum
+}
+fn made() -> Net needs Alloc {
+    var n = Net { cells: [], weights: [3, 5, 7, 11], shown: 0 }
+    for i in 0..3 { n.cells.push(Cell { sum: i, at: [i, i + 1, i + 2, i + 3], more: [i] }) }
+    n
+}
+fn main() needs Out, Alloc {
+    var n = made()
+    for len in [0, 1, 5, 17] {
+        var xs: Vec<i64> = []
+        for i in 0..len { xs.push(i * 5 % 13) }
+        Out.println("{summed(mut n, 1, xs)} {picked(mut n, 2, xs)} {turns(mut n, xs) % 1000003}")
+        n = made()
+        Out.println("{chosen(mut n, 0, xs)} {chosen(mut n, 2, xs)} {rows(mut n, 1, xs)} {options(mut n, xs)}")
+        n = made()
+        Out.println("{grown(mut n, xs)} {exchanged(mut n, xs)} {if len > 0 { late(mut n, xs) } else { 0 }}")
+        var m: Map<i64, Cell> = Map.new()
+        for i in 0..3 { m.insert(i, Cell { sum: i, at: [i; 4], more: [] }) }
+        Out.println("{mapped(mut m, xs)}")
+        for c in n.cells { Out.print("{c.sum} {c.at[0]} {c.at[1]} {c.at[2]} {c.at[3]} ") }
+        Out.println("")
+        n = made()
+    }
+}

@@ -6,10 +6,11 @@ use dream_thir::*;
 #[derive(Default)]
 pub struct Undisturbed {
     pub names: BitSet,
+    pub given: BitSet,
     late: BitSet,
 }
 impl Undisturbed {
-    pub fn of(b: &Body, names: BitSet) -> Undisturbed {
+    pub fn of(b: &Body, left: dream_borrow::Undisturbed) -> Undisturbed {
         let mut late = BitSet::default();
         for s in &b.stmts.raw {
             if let StmtKind::Let { pat, init: ExprId::NONE, .. } = s.kind
@@ -18,7 +19,7 @@ impl Undisturbed {
                 late.insert(local.0 as usize);
             }
         }
-        Undisturbed { names, late }
+        Undisturbed { names: left.names, given: left.given, late }
     }
 }
 
@@ -107,6 +108,23 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let (domain, depth) = (self.domains, self.b.loops_around());
         self.domains += 1;
         self.frames[self.fr].names.push(Name { local, domain, depth, known: names.names.contains(local.0 as usize), elements, within: way.within });
+    }
+    pub fn name_what_a_call_gives(&mut self, local: LocalId) {
+        if self.b.dead() || !self.cx.opts.contracts || self.body().locals[local].kind != LocalKind::MutBorrow || self.type_of_local(local).has(flags::OPAQUE) {
+            return;
+        }
+        let def = self.frames[self.fr].def;
+        if !self.cx.undisturbed(def).given.contains(local.0 as usize) || !matches!(self.frames[self.fr].binds.get(local), Some(Bind { place: Place::Mem(_), .. })) && !self.is_sequence(local) {
+            return;
+        }
+        let (domain, depth, elements) = (self.domains, self.b.loops_around(), self.is_sequence(local));
+        self.domains += 1;
+        let within = self.frames[self.fr].names.iter().map(|n| (n.local, Inside::ThroughMemory)).collect();
+        self.frames[self.fr].names.push(Name { local, domain, depth, known: true, elements, within });
+    }
+    fn type_of_local(&mut self, l: LocalId) -> Ty {
+        let t = self.body().locals[l].ty;
+        self.mono(t)
     }
     fn is_sequence(&self, l: LocalId) -> bool {
         matches!(self.body().locals[l].ty.kind(), TyKind::Slice(_))

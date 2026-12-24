@@ -1,3 +1,4 @@
+use crate::Undisturbed;
 use crate::check::{Checker, Place};
 use crate::path::{Path, Step};
 use crate::sets::Set;
@@ -33,10 +34,10 @@ impl Borrow<'_> {
     pub fn homes_with_a_lent_alloc(&self, def: DefId) -> Option<Homes> {
         self.homes_in(def, self.flows.bodies.body(def)?, true)
     }
-    pub fn undisturbed(&self, def: DefId) -> BitSet {
-        let Some(body) = self.flows.bodies.body(def) else { return BitSet::default() };
+    pub fn undisturbed(&self, def: DefId) -> Undisturbed {
+        let Some(body) = self.flows.bodies.body(def) else { return Undisturbed::default() };
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks::default()));
-        if out.diags.iter().any(|d| d.is_error() && d.code != "E0519") { BitSet::default() } else { out.undisturbed }
+        if out.diags.iter().any(|d| d.is_error() && d.code != "E0519") { Undisturbed::default() } else { out.undisturbed }
     }
     fn homes_in(&self, def: DefId, body: &Body, lent_alloc: bool) -> Option<Homes> {
         let out = self.with_shared(|shared| crate::check_with(self.program, &self.flows, shared, def, body, Asks { homes: true, lent_alloc, ..Asks::default() }));

@@ -1,0 +1,64 @@
+struct Cell { sum: i64, more: i64 }
+struct Net { cells: Vec<Cell>, by: Map<i64, Cell> }
+impl Net {
+    @noinline
+    fn maybe(mut self, i: usize) -> Option<mut Cell> { self.cells.at_mut(i) }
+    @noinline
+    fn cell(mut self, i: usize) -> mut Cell { self.cells[i] }
+}
+impl Cell {
+    @noinline
+    fn raised(mut self) -> bool {
+        self.sum += 1
+        self.sum % 3 == 0
+    }
+}
+@noinline
+fn guarded(mut n: Net, i: usize, most: i64) -> i64 {
+    var all = 0
+    for k in 0..6 {
+        match n.maybe(i) {
+            Some(mut a) if a.raised() => { a.sum += most; all += a.sum }
+            Some(mut b) if b.more > k => { for x in 0..3 { b.sum += x; b.more -= 1 }; all += b.sum }
+            Some(mut c) => { for x in 0..4 { c.sum -= x; c.more += c.sum & 1 }; all += c.more }
+            None => { all += 1 }
+        }
+        all = all * 3 + n.cells[1].sum
+    }
+    all
+}
+@noinline
+fn each(mut n: Net) -> i64 {
+    var all = 0
+    for (k, mut c) in n.by.iter_mut() {
+        for x in 0..5 { c.sum += x * k }
+        c.more = c.sum
+    }
+    for key in 0..3 {
+        if n.by.get_mut(key) is Some(mut c) { c.sum += c.more; all = all * 7 + c.sum }
+    }
+    n.by.change(1, |mut c| c.sum += 1)
+    for (k, c) in n.by.iter() { all += k * c.sum }
+    all
+}
+@noinline
+fn whole(mut n: Net) -> i64 {
+    match n.maybe(1) {
+        Some(mut all @ Cell { mut sum, .. }) => {
+            for x in 0..5 { sum += x }
+            all.sum += 100
+            all.sum
+        }
+        None => 0
+    }
+}
+fn main() needs Out, Alloc {
+    var n = Net { cells: [], by: Map.new() }
+    for i in 0..3 {
+        n.cells.push(Cell { sum: i, more: 2 * i })
+        n.by.insert(i, Cell { sum: i, more: 0 })
+    }
+    Out.println("{guarded(mut n, 1, 10)} {guarded(mut n, 2, 7)} {guarded(mut n, 5, 7)}")
+    Out.println("{each(mut n)}")
+    Out.println("{whole(mut n)} {n.cells[1].sum}")
+}

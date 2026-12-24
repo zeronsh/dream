@@ -1,0 +1,43 @@
+struct Cell { sum: f64, count: u64, parts: [u64; 4] }
+struct Net { cells: Vec<Cell> }
+
+impl Net {
+    @noinline
+    fn cell(mut self, i: usize) -> mut Cell { self.cells[i] }
+}
+
+@noinline
+fn step(mut net: Net, i: usize, x: [f64]) {
+    let cell = mut net.cell(i)
+    for k in 0..x.len { cell.sum += x[k] }
+    cell.count += 1
+}
+
+@noinline
+fn found(mut m: Map<u64, Cell>, x: [u64]) {
+    let Some(mut cell) = m.get_mut(3) else { return }
+    for k in 0..x.len { cell.count = cell.count +% x[k] }
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var net = Net { cells: [] }
+    var m: Map<u64, Cell> = Map.new()
+    for i in 0..4u64 {
+        net.cells.push(Cell { sum: i as f64, count: i, parts: [i; 4] })
+        m.insert(i, Cell { sum: 0.0, count: i, parts: [i; 4] })
+    }
+    for n in 0..20usize {
+        var x: Vec<f64> = []
+        var y: Vec<u64> = []
+        for i in 0..n {
+            x.push(i as f64)
+            y.push(i as u64)
+        }
+        step(mut net, n & 3, x)
+        found(mut m, y)
+    }
+    for c in net.cells { Out.println("{c.sum} {c.count}") }
+    Out.println("{m.get(3).unwrap().count}")
+}

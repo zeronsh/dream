@@ -103,8 +103,8 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         (Consumer { rest: Some(from), ..c }, list)
     }
     fn consume(&mut self, c: Consumer, item: Place, l: Lay, moved: bool, brk: Option<JoinId>, cont: JoinId) {
-        self.bind(c.pat, item, l, moved, &[]);
         let names = self.frames[self.fr].names.len();
+        self.bind(c.pat, item, l, moved, &[]);
         if c.lent.is_some() {
             self.name_a_place(c.pat, c.lent, true);
         }

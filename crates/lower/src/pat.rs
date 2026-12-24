@@ -105,6 +105,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             None => self.decide(p, l, &pats, &guards, None),
         };
         self.b.keeps_ways = keeps;
+        let names = self.frames[self.fr].names.len();
         let mut of_arm: Vec<Vec<&Leaf>> = vec![vec![]; arms.len()];
         leaves.iter().for_each(|x| of_arm[x.arm as usize].push(x));
         for ((a, mine), bound) in arms.iter().zip(&of_arm).zip(bound) {
@@ -136,6 +137,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 owned.extend(asked);
             }
             let r = self.while_owned(owned, rl, dst, |s, d| s.arm(a.body, d));
+            self.frames[self.fr].names.truncate(names);
             self.deliver(end, r, rl, dst);
         }
         self.collect(end, dst)
@@ -332,6 +334,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
     fn match_items(&mut self, p: Place, l: Lay, arms: &'a [Arm], most: u32, rl: Lay, dst: Option<Addr>) -> Place {
         let end = self.b.join(Self::merge_args(rl));
         if let Some(g) = self.gather(p, l, most) {
+            let names = self.frames[self.fr].names.len();
             for a in arms {
                 self.await_held(a.guard);
                 let asked = self.awaited_in(a.guard);
@@ -345,6 +348,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 }
                 self.forget_awaited(if self.b.dead() { &asked } else { &[] });
                 let r = self.while_owned(asked, rl, dst, |s, d| s.eval(a.body, d));
+                self.frames[self.fr].names.truncate(names);
                 self.deliver(end, r, rl, dst);
                 self.b.seal(no);
             }
@@ -726,12 +730,14 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             }
             let (yes, no) = (self.b.join(0), self.b.join(0));
             let choices = first.choices.clone();
+            let names = self.frames[self.fr].names.len();
             self.bind(m.pats[arm as usize], m.root.0, m.root.1, false, &choices);
             self.cond(guard, yes, no);
             self.b.seal(yes);
             if !self.b.dead() {
                 self.set_shared(&m.bound[arm as usize]);
             }
+            self.frames[self.fr].names.truncate(names);
             let j = self.leaf(m, first);
             self.b.goto(j, &[]);
             self.b.seal(no);
@@ -1090,6 +1096,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
                 let q = if matches!(p, Place::Known(_)) { p } else { self.fit(p, l, want) };
                 self.declare(local, q, if matches!(q, Place::Known(_)) { l } else { want }, moved);
                 self.note_bound(local);
+                self.name_what_a_call_gives(local);
                 if sub.is_some() {
                     self.bind(sub, p, l, moved, choices);
                 }

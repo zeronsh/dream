@@ -87,12 +87,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             self.b.emit(Inst::Check(never, TrapCode::Unreachable));
         }
         let (loose, branches) = (self.loose.len(), self.open_branches(e));
+        let (frame, names) = (self.fr, self.frames[self.fr].names.len());
         let r = if l.ssa && l.size > WIDEST_VECTOR && matches!(l.ty.kind(), TyKind::Simd(..)) {
             self.unsupported_vector(l);
             self.dead_place(l)
         } else {
             self.node(e, l, dst)
         };
+        if matches!(x.kind, ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::While { .. }) {
+            self.frames[frame].names.truncate(names);
+        }
         self.b.span = old;
         if self.b.dead() {
             self.loose.truncate(loose);

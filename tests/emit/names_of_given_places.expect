@@ -1,0 +1,6 @@
+== release loops names_of_given_places.step
+has fadd
+lacks store
+== release loops names_of_given_places.found
+has load.i64x
+lacks store
