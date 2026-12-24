@@ -1,0 +1,41 @@
+struct S { n: i64, m: i64 }
+fn set(mut pair: (mut S, i64)) {
+    pair.0 = S { n: 77, m: 5 }
+    pair.1 = 9
+}
+fn first(mut held: [(mut i64, i64); 2]) { held[1].0 = held[0].1 }
+fn main() needs Out, Alloc {
+    var a = S { n: 1, m: 1 }
+    {
+        var pair: (mut S, i64) = (mut a, 3)
+        pair.0 = S { n: 7, m: 6 }
+        Out.println("{pair.0.n} {pair.0.m}")
+        set(mut pair)
+        Out.println("{pair.0.n} {pair.1}")
+        pair.0.m += 1
+    }
+    Out.println("{a.n} {a.m}")
+    var (n, k) = (1, 2)
+    {
+        var pair = (mut n, 3)
+        pair.0 = 5
+        pair.0 += pair.1
+        let nested = (move pair, 4)
+        Out.println("{nested.0.0}")
+    }
+    {
+        var held = [(mut n, 20), (mut k, 30)]
+        first(mut held)
+        held[0].0 = 11
+    }
+    Out.println("{n} {k}")
+    var (s, t) = ("a", "b")
+    {
+        var pair = (mut s, mut t)
+        pair.0 = pair.1
+        pair.1 = "c"
+        var some = Some((mut s, 1))
+        if some is Some(mut p) { p.0 = "d" }
+    }
+    Out.println("{s} {t}")
+}

@@ -866,6 +866,7 @@ impl<'a> Fcx<'a> {
             _ => {
                 let p = self.expr(place, NO);
                 let p = self.read_from(p).unwrap_or(p);
+                let p = self.given_place(p);
                 let t = if self.assignable(p) { self.shallow_ty(p) } else { Ty::ERROR };
                 let t = if let TyKind::MutRef(x) = t.kind() { x } else { t };
                 let local = self.local(sym::UNDERSCORE, t, false, LocalKind::Var, span);

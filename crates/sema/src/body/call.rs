@@ -817,7 +817,8 @@ impl<'a> Fcx<'a> {
             return e;
         }
         match self.body.exprs[e].kind {
-            ExprKind::Call { .. }
+            ExprKind::Field(..)
+            | ExprKind::Call { .. }
             | ExprKind::Propagate { .. }
             | ExprKind::PropagateOption(_)
             | ExprKind::PropagateResult { .. }
