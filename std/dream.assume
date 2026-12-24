@@ -866,7 +866,6 @@ std.alloc.Arena.grow: ensures inside(result, new)
 std.alloc.Arena.grow: mine(p, room_for(old)) && ptr_to_int(p) % 8 == 0
 std.alloc.Arena.grow_slow: ensures carried(result, p, old)
 std.alloc.Arena.grow_slow: ensures mine(result, room_for(new)) && ptr_to_int(result) % 8 == 0
-std.alloc.Arena.grow_slow: inside(p, old)
 std.alloc.Arena.grow_slow: ready(p, old)
 std.alloc.Arena.refill: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
 std.alloc.Arena.refill: Arena keeps `pos <= end && pos % 8 == 0 && end % 8 == 0 && mine(int_to_ptr(pos), end - pos)` when left
