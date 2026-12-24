@@ -1599,3 +1599,37 @@ test "a child has the files it is given and no other" {
     provide Fs = OsFs {}
     if try exercise_files() is Err(_) { expect false }
 }
+
+fn exercise_batch_files(root: str)
+    needs Fs, Alloc, Io, Proc
+    fails IoError
+{
+    let script = "{root}/a & %OS% b.cmd"
+    Fs.write_text(script, "@echo off\r\n:next\r\nif [%1]==[] exit /b 7\r\necho %1\r\nshift\r\ngoto next\r\n")?
+    let shown = |words: [str]| {
+        var command = [script].to_vec()
+        command.extend(words)
+        try Proc.run(command)
+    }
+    let plain = shown(["one", "a-b_c.d"])?
+    expect plain.code == 7 && plain.out == "one\r\na-b_c.d\r\n"
+    let odd = shown(["", "two words", "%OS%", "100%", "!OS!", "a&echo b", "a|b", "^", "c:\\"])?
+    expect odd.out ==
+        "\"\"\r\n\"two words\"\r\n\"%OS%\"\r\n\"100%\"\r\n\"!OS!\"\r\n\"a&echo b\"\r\n\"a|b\"\r\n\"^\"\r\n\"c:\\\\\"\r\n"
+    for word in ["a\"&echo run >ran.txt&rem ", "\"&echo run >ran.txt", "\\\"&echo run >ran.txt", "%CMDCMDLINE:~-1%&echo run >ran.txt"] {
+        for name in ["", ".", " ", " . "] {
+            let _ = try Proc.run(["{script}{name}", word], folder: root)
+            expect !Fs.exists("{root}/ran.txt")
+        }
+    }
+    for word in ["a\nb", "a\rb"] { expect shown([word]) is Err(_) }
+    expect try Proc.run(["{root}/none.cmd", "a"]) is Err(NotFound)
+}
+
+test "what is given to a batch file is not run" {
+    if !on_windows() { return }
+    provide Proc = OsProc {}
+    provide Fs = OsFs {}
+    let done = try Fs.with_temporary_dir(|root| exercise_batch_files(root)?)
+    expect done is Ok(_)
+}

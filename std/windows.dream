@@ -80,7 +80,7 @@ pub fn error_of(code: u32) -> isize {
     match code {
         0 => 0
         1 | 50 => -95
-        2 | 3 | 15 | 53 | 67 | 123 | 126 | 161 => NOT_FOUND
+        2 | 3 | 15 | 53 | 67 | 126 => NOT_FOUND
         4 => -24
         5 | 32 | 33 | 303 => DENIED
         1314 => NOT_PERMITTED
@@ -93,7 +93,7 @@ pub fn error_of(code: u32) -> isize {
         87 => NOT_VALID
         109 | 232 | 233 => -32
         145 => NOT_EMPTY
-        206 | 111 => TOO_LONG
+        206 | 111 | 123 | 161 => TOO_LONG
         258 | 1460 | 121 | 10060 => -110
         267 => NOT_A_FOLDER
         995 | 1223 => -125
@@ -1826,6 +1826,7 @@ fn write_units(handle: usize, units: ptr<u16>, count: usize) -> isize {
 @noinline
 fn read_from_console(fd: usize, handle: usize, at: usize, len: usize) -> isize {
     const END_KEY: u16 = 26
+    const INTERRUPTED: u32 = 995
     if len == 0 { return 0 }
     let rest = word_of_process(REST_OF_STREAM + fd)
     let half = word_of_process(HALF_OF_INPUT)
@@ -1843,6 +1844,7 @@ fn read_from_console(fd: usize, handle: usize, at: usize, len: usize) -> isize {
         }
         var got = [0u32; 2]
         let got_at = addr_of_mut(mut got)
+        windows_call("SetLastError@kernel32", [0])
         let ok = windows_call("ReadConsoleW@kernel32", [
             handle,
             into.add(before).address(),
@@ -1851,7 +1853,12 @@ fn read_from_console(fd: usize, handle: usize, at: usize, len: usize) -> isize {
             0
         ])
         if ok as i32 == 0 { return last_error() }
+        let why = windows_call("GetLastError@kernel32", []) as u32
         var count = before + got_at.load()[0] as usize
+        if count == before && why == INTERRUPTED {
+            if before != 0 { half.store(into.load() as usize) }
+            continue
+        }
         if count == before || into.load() == END_KEY { return 0 }
         if is_first_half(into.add(count - 1).load() as u32) {
             count -= 1
@@ -2578,6 +2585,7 @@ pub fn current_folder(into: usize, len: usize) -> isize {
     let at = addr_of_mut(mut units).cast<u16>()
     let count = windows_call("GetCurrentDirectoryW@kernel32", [PLACE_UNITS, at.address()])
     if count == 0 { return last_error() }
+    if count as u32 as usize >= PLACE_UNITS { return TOO_LONG }
     let size = narrow_path(at, count as u32 as usize, into, len - 1)
     if size < 0 { return size }
     int_to_ptr<u8>(into + size as usize).store(0)
@@ -2838,6 +2846,92 @@ fn command_line(words: usize, into: ptr<u16>, room: ptr<u8>) -> isize {
     0
 }
 
+fn is_batch_file(program: ptr<u16>) -> bool {
+    var n = 0usize
+    while program.add(n).load() != 0 { n += 1 }
+    if n < 4 { return false }
+    let ends = |text: [u8]| (0..4usize).all(|i| {
+        let unit = program.add(n - 4 + i).load()
+        unit == text[i] as u16 || unit < 0x80 && (unit as u8).to_lower() == text[i]
+    })
+    ends(b".bat") || ends(b".cmd")
+}
+
+const NOTHING_FOR_CMD: [u8] = b"%cd:~,%"
+
+fn put_word_for_cmd(word: usize, into: ptr<u8>) -> isize {
+    let bytes = slice_from_raw(int_to_ptr<u8>(word), length_of(word))
+    let is_plain = |b: u8| b >= 0x80 || b.is_alnum() || b"#$*+-./:?@\\_".contains(b)
+    let quoted = bytes.len == 0 || bytes[bytes.len - 1] == b'\\' || !bytes.iter().all(is_plain)
+    var (n, slashes) = (0usize, 0usize)
+    let put = |mut n: usize, b: u8, times: usize| {
+        for i in 0..times { into.add(n + i).store(b) }
+        n += times
+    }
+    if quoted { put(mut n, b'"', 1) }
+    for b in bytes {
+        if b == b'\n' || b == b'\r' { return NOT_VALID }
+        if b == b'"' { put(mut n, b'\\', slashes) }
+        slashes = if b == b'\\' { slashes + 1 } else { 0 }
+        put(mut n, b, if b == b'"' { 2 } else { 1 })
+        if b == b'%' { for hidden in NOTHING_FOR_CMD { put(mut n, hidden, 1) } }
+    }
+    if quoted {
+        put(mut n, b'\\', slashes)
+        put(mut n, b'"', 1)
+    }
+    n as isize
+}
+
+fn line_for_cmd(script: ptr<u16>, words: usize, into: ptr<u16>, room: ptr<u8>) -> isize {
+    var n = 0usize
+    let put = |mut n: usize, unit: u16| {
+        into.add(n).store(unit)
+        n += 1
+    }
+    for b in b"cmd.exe /e:ON /v:OFF /d /c \"\"" { put(mut n, b as u16) }
+    var i = 0usize
+    loop {
+        let unit = script.add(i).load()
+        if unit == 0 { break }
+        if n + 16 > LONGEST_LINE { return TOO_MANY_WORDS }
+        put(mut n, unit)
+        if unit == b'%' as u16 { for b in NOTHING_FOR_CMD { put(mut n, b as u16) } }
+        i += 1
+    }
+    put(mut n, b'"' as u16)
+    var (word, used) = (1usize, 0usize)
+    loop {
+        let at = int_to_ptr<usize>(words).add(word).load()
+        if at == 0 { break }
+        room.add(used).store(b' ')
+        let size = put_word_for_cmd(at, room.add(used + 1))
+        if size < 0 { return size }
+        used += 1 + size as usize
+        word += 1
+    }
+    room.add(used).store(b'"')
+    room.add(used + 1).store(0)
+    let size = widen(room.address(), into.add(n), LONGEST_LINE - n)
+    if size == TOO_LONG { return TOO_MANY_WORDS }
+    into.add(n + size as usize).store(0)
+    0
+}
+
+fn place_of_cmd(into: ptr<u16>) -> isize {
+    let size = windows_call("GetSystemDirectoryW@kernel32", [
+        into.address(),
+        PLACE_UNITS - 16
+    ]) as u32 as usize
+    if size == 0 || size > PLACE_UNITS - 16 { return NOT_FOUND }
+    var n = size
+    for b in b"\\cmd.exe\0" {
+        into.add(n).store(b as u16)
+        n += 1
+    }
+    0
+}
+
 fn put_environment(block: usize, into: ptr<u16>, units: usize) {
     var (i, n) = (0usize, 0usize)
     loop {
@@ -2932,7 +3026,7 @@ fn launch_with(
         if at == 0 { break }
         let found = place_of_program(at, start.folder, folder, program)
         if found < 0 { continue }
-        let result = create_process(
+        let create = |line: ptr<u16>| create_process(
             program.address(),
             line.address(),
             environment.address(),
@@ -2943,6 +3037,25 @@ fn launch_with(
             start.group,
             start.screen
         )
+        let result = if !is_batch_file(program) {
+            create(line)
+        } else if !is_file_at(program) {
+            continue
+        } else {
+            let bytes = (LONGEST_LINE + 1) * 2 + list_size(start.words) * 8 + 8
+            let memory = map_private(bytes)
+            if memory < 0 {
+                error = memory
+                break
+            }
+            let line = int_to_ptr<u16>(memory as usize)
+            let room = line.add(LONGEST_LINE + 1).cast<u8>()
+            let made = line_for_cmd(program, start.words, line, room)
+            let made = if made < 0 { made } else { place_of_cmd(program) }
+            let result = if made < 0 { (made, 0usize) } else { create(line) }
+            unmap(memory as usize, bytes)
+            result
+        }
         if result.0 == NOT_FOUND || result.0 == NOT_A_FOLDER { continue }
         if result.0 == DENIED {
             error = DENIED
@@ -2990,6 +3103,10 @@ fn usual_place(path: usize, into: ptr<u16>) -> isize
     into.add(1).store(b'\\' as u16)
     into.add(size).store(0)
     0
+}
+
+fn is_file_at(place: ptr<u16>) -> bool {
+    windows_call("GetFileAttributesW@kernel32", [place.address()]) as u32 & A_FOLDER == 0
 }
 
 fn place_of_program(path: usize, folder: usize, folder_at: ptr<u16>, into: ptr<u16>) -> isize {
@@ -3469,17 +3586,16 @@ pub fn hidden_file() -> isize {
     }
     at.add(size as usize + 16).store(0)
     let about = TO_BE_INHERITED
-    address_or_error(
-        windows_call("CreateFileW@kernel32", [
-            at.address(),
-            READING_AND_APPENDING,
-            SHARED_WITH_ALL,
-            slice_ptr(about).address(),
-            ONLY_NEW,
-            GONE_WHEN_CLOSED,
-            0
-        ]) +% 1
-    ) -% 1
+    let file = windows_call("CreateFileW@kernel32", [
+        at.address(),
+        READING_AND_APPENDING,
+        SHARED_WITH_ALL,
+        slice_ptr(about).address(),
+        ONLY_NEW,
+        GONE_WHEN_CLOSED,
+        0
+    ])
+    if file == -1 { last_error() } else { file }
 }
 
 pub fn watch_child(child: usize) -> isize {

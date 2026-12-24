@@ -1,0 +1,52 @@
+use std.time.millis
+use std.process.{Child, OsProc, Proc}
+use std.signal.{OsSignals, Signals}
+
+fn echoes()
+    needs In, Out, Alloc, Io
+    fails IoError
+{
+    provide Signals = OsSignals {}
+    let watched = Signals.watch([Interrupt])?
+    defer Signals.unwatch(move watched)
+    Out.println("ready")
+    Out.flush()
+    var line = String.new()
+    In.read_line(mut line)?
+    Out.println("{Signals.next(watched)?:?} and <{line}>")
+}
+
+fn seen(child: Child, end: str) -> String
+    needs Alloc, Proc
+    fails IoError
+{
+    var seen: Vec<u8> = []
+    var room = [0u8; 256]
+    loop {
+        let n = Proc.read_screen(child, mut room)?
+        seen.extend(room[..n])
+        let text = String.from_utf8_lossy(seen.clone())
+        if n == 0 || text.contains(end) { return text }
+    }
+}
+
+fn exercise(me: str)
+    needs Alloc, Proc, Io, Out
+    fails IoError
+{
+    let child = Proc.start_on_screen([me, "echoes"], rows: 30, columns: 100)?
+    defer { let _ = try Proc.wait(move child) }
+    seen(child, "ready")?
+    Proc.write_screen(child, b"\x03")?
+    Io.sleep(millis(200))?
+    Proc.write_screen(child, "grüße\r".bytes())?
+    let text = seen(child, ">")?
+    Out.println("{text.contains("Interrupt and <grüße>")}")
+}
+
+fn main(args: [str])
+    needs In, Out, Alloc, Io, Proc
+    fails IoError
+{
+    if args.len > 1 { echoes()? } else { exercise(args[0])? }
+}
