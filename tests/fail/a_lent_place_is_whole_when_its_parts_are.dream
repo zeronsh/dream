@@ -1,0 +1,244 @@
+@trusted
+use std.intrinsics.{addr_of, int_to_ptr}
+use std.memory.{aligned, inside, lent, mine, ready}
+
+@sealed
+pub struct Line {
+    at: usize = 0
+    room: usize = 0
+    len: usize = 0
+    invariant aligned<usize>(at) && len <= room && (room == 0 || ready(int_to_ptr<usize>(at), room) && mine(int_to_ptr<usize>(at), room))
+}
+@sealed
+pub struct Book {
+    n: usize = 0
+    a: Line = Line {}
+    b: Line = Line {}
+}
+
+fn trade(p: ptr<Book>)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(addr_of(p.place().b).load())
+    addr_of(p.place().b).store(move x)
+}
+fn use_it(p: ptr<Book>)
+    requires lent(p, 1)
+{
+    addr_of(p.place().n).store(1)
+}
+fn right_1(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(addr_of(p.place().b).load())
+    addr_of(p.place().b).store(move x)
+    use_it(p)
+}
+fn right_2(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(Line {})
+    use_it(p)
+    addr_of(p.place().b).store(move x)
+    use_it(p)
+}
+fn right_3(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    if yes { addr_of(p.place().a).store(Line {}) } else { addr_of(p.place().a).store(Line { len: 0 }) }
+    use_it(p)
+}
+fn right_4(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    for _ in 0..3 {
+        let x = addr_of(p.place().a).load()
+        addr_of(p.place().a).store(addr_of(p.place().b).load())
+        addr_of(p.place().b).store(move x)
+        use_it(p)
+    }
+}
+fn wrong_1(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    use_it(p)
+    addr_of(p.place().a).store(move x)
+}
+fn wrong_2(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(addr_of(p.place().b).load())
+    use_it(p)
+    addr_of(p.place().b).store(move x)
+}
+fn wrong_3(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    if yes { addr_of(p.place().a).store(Line {}) }
+    use_it(p)
+    addr_of(p.place().a).store(Line {})
+}
+fn wrong_4(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    let y = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(Line {})
+    addr_of(p.place().b).store(move y)
+}
+fn wrong_5(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().b).store(Line {})
+    use_it(p)
+    addr_of(p.place().a).store(move x)
+}
+fn wrong_6(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(move x)
+    let y = addr_of(p.place().a).load()
+    use_it(p)
+    addr_of(p.place().a).store(move y)
+}
+fn wrong_7(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(Line {})
+    let y = addr_of(p.place().a).load()
+    addr_of(p.place().b).store(move x)
+    use_it(p)
+    addr_of(p.place().a).store(move y)
+}
+fn wrong_8(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = p.load()
+    addr_of(p.place().a).store(Line {})
+    use_it(p)
+    p.store(move x)
+}
+fn wrong_9(p: ptr<Book>, yes: bool)
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    let y = p.load()
+    p.store(Book { a: move x, b: Line {} })
+}
+fn other() needs Out { Out.println("x") }
+fn eats(q: ptr<Line>)
+    requires ready(q, 1) && inside(q, 1) && lent(q, 1)
+{ }
+fn wrong_11(p: ptr<Book>, yes: bool)
+    needs Out
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    if yes { addr_of(p.place().a).store(Line {}) }
+    if yes { use_it(p) }
+    use_it(p)
+    addr_of(p.place().a).store(Line {})
+}
+fn wrong_12(p: ptr<Book>, yes: bool)
+    needs Out
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    if yes {
+        addr_of(p.place().a).store(Line {})
+        use_it(p)
+    }
+    use_it(p)
+    addr_of(p.place().a).store(Line {})
+}
+fn wrong_13(p: ptr<Book>, yes: bool)
+    needs Out
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    other()
+    addr_of(p.place().a).store(move x)
+}
+fn wrong_14(p: ptr<Book>, yes: bool)
+    needs Out
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(Line {})
+    use_it(p)
+    let y = addr_of(p.place().a).load()
+    use_it(p)
+    addr_of(p.place().a).store(move y)
+}
+fn wrong_15(p: ptr<Book>, yes: bool)
+    needs Out
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(Line {})
+    use_it(p)
+    let y = addr_of(p.place().b).load()
+    use_it(p)
+    addr_of(p.place().b).store(move y)
+}
+fn wrong_16(p: ptr<Book>, yes: bool)
+    needs Out
+    requires lent(p, 1)
+{
+    for i in 0..3 {
+        let x = addr_of(p.place().a).load()
+        if i == 1 {
+            addr_of(p.place().a).store(Line {})
+            use_it(p)
+            continue
+        }
+        other()
+    }
+}
+fn wrong_17(p: ptr<Book>, yes: bool)
+    needs Out
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(Line {})
+    other()
+    if yes {
+        let y = addr_of(p.place().a).load()
+        let z = addr_of(p.place().a).load()
+    }
+}
+fn wrong_18(p: ptr<Book>, yes: bool)
+    needs Out
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(Line {})
+    other()
+    if yes {
+        let y = addr_of(p.place().a).load()
+    }
+    use_it(p)
+    addr_of(p.place().a).store(Line {})
+}
+fn wrong_19(p: ptr<Book>, yes: bool)
+    needs Out
+    requires lent(p, 1)
+{
+    let x = addr_of(p.place().a).load()
+    addr_of(p.place().a).store(Line {})
+    other()
+    if yes {
+        let y = addr_of(p.place().a).load()
+    }
+}
+fn main() {}

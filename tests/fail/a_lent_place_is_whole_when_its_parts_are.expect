@@ -1,0 +1,152 @@
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_1` needs `lent(p, 1)`, which is not proven
+  --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:69:5
+   |
+69 |     use_it(p)
+   |     ^^^^^^^^^
+   = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_2` needs `lent(p, 1)`, which is not proven
+  --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:77:5
+   |
+77 |     use_it(p)
+   |     ^^^^^^^^^
+   = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_3` needs `lent(p, 1)`, which is not proven
+  --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:85:5
+   |
+85 |     use_it(p)
+   |     ^^^^^^^^^
+   = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_4` needs `ready(addr_of(ptr_load(p).1), 1)`, which is not proven
+  --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:92:13
+   |
+92 |     let y = addr_of(p.place().a).load()
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_5` needs `lent(p, 1)`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:101:5
+    |
+101 |     use_it(p)
+    |     ^^^^^^^^^
+    = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_6` needs `lent(p, 1)`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:110:5
+    |
+110 |     use_it(p)
+    |     ^^^^^^^^^
+    = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_7` needs `lent(p, 1)`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:120:5
+    |
+120 |     use_it(p)
+    |     ^^^^^^^^^
+    = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_8` needs `lent(p, 1)`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:128:5
+    |
+128 |     use_it(p)
+    |     ^^^^^^^^^
+    = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_9` needs `ready(p, 1)`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:135:13
+    |
+135 |     let y = p.load()
+    |             ^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_11` needs `lent(p, 1)`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:149:5
+    |
+149 |     use_it(p)
+    |     ^^^^^^^^^
+    = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_12` needs `lent(p, 1)`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:161:5
+    |
+161 |     use_it(p)
+    |     ^^^^^^^^^
+    = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_13` needs `Line keeps `aligned(at) && len <= room && (room == 0 || ready(int_to_ptr(at), room) && mine(int_to_ptr(at), room))` when passed`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:170:5
+    |
+170 |     addr_of(p.place().a).store(move x)
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = `mine(...)` says that nobody else has the bytes: they may be written, divided, and given to somebody
+    = `aligned(...)` says that the address is a multiple of what the type needs
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_14` needs `lent(p, 1)`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:180:5
+    |
+180 |     use_it(p)
+    |     ^^^^^^^^^
+    = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_15` needs `lent(p, 1)`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:191:5
+    |
+191 |     use_it(p)
+    |     ^^^^^^^^^
+    = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_16` needs `what was moved out of a place that is only `lent` is put back at the end of a turn of this loop`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:198:5
+    |
+198 |     for i in 0..3 {
+    |     ^^^^^^^^^^^^^^^
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_17` needs `what was moved out of a place that is only `lent` is put back when left`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:211:1
+    |
+211 | {
+    | ^
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_17` needs `ready(addr_of(ptr_load(p).1), 1)`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:217:17
+    |
+217 |         let z = addr_of(p.place().a).load()
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = `ready(...)` says that the places belong to one object that is alive, and hold values of this type
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_18` needs `lent(p, 1)`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:230:5
+    |
+230 |     use_it(p)
+    |     ^^^^^^^^^
+    = `lent(...)` says that for the time of the call the places are alive, hold values of this type and may be written, whatever else is called
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+error[E0714]: `a_lent_place_is_whole_when_its_parts_are.wrong_19` needs `what was moved out of a place that is only `lent` is put back when left`, which is not proven
+   --> tests/fail/a_lent_place_is_whole_when_its_parts_are.dream:236:1
+    |
+236 | {
+    | ^
+    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
+
+19 errors; `dream explain E0714` tells more

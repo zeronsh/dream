@@ -157,13 +157,6 @@ error[E0714]: `what_is_lent_is_put_back.bad15` needs `what was moved out of a pl
    |                       ^^^^^^^^^^^^^
    = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-error[E0714]: `what_is_lent_is_put_back.bad16` needs `what was moved out of a place that is only `lent` is put back when left`, which is not proven
-  --> tests/fail/what_is_lent_is_put_back.dream:91:1
-   |
-91 | { if b { eat(p.load()) }
-   | ^^^^^^^^^^^^^^^^^^^^^^^^
-   = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
-
 error[E0714]: `what_is_lent_is_put_back.bad16` needs `ready(p, 1)`, which is not proven
   --> tests/fail/what_is_lent_is_put_back.dream:92:11
    |
@@ -235,4 +228,4 @@ error[E0714]: `what_is_lent_is_put_back.bad19` needs `the elements of a slice ar
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = state it with `requires` or in the `invariant` of a type, or run with `--accept-assume` to record it in `dream.assume` as an assumption
 
-31 errors; `dream explain E0714` tells more
+30 errors; `dream explain E0714` tells more

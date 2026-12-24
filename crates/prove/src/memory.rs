@@ -124,13 +124,15 @@ pub struct Memory {
     written: bool,
     only_bits: bool,
     taking: bool,
+    refilling: bool,
     emptied: Vec<(T, Ty, T)>,
+    refilled: FxHashMap<(T, T), T>,
     handed: Vec<(T, Ty, T)>,
     handing: Handing,
     pub provided: T,
     held: FxHashSet<T>,
     pub earlier: T,
-    answers: FxHashMap<((State, Whose), [bool; 6], [T; 5]), T>,
+    answers: FxHashMap<((State, Whose), [bool; 7], [T; 5]), T>,
     work: u32,
     marks: Vec<Mark>,
     mine: Vec<Mine>,
@@ -190,7 +192,7 @@ impl Memory {
 
 impl Default for Memory {
     fn default() -> Memory {
-        Memory { on: false, now: Arena::TRUE, contents: Arena::TRUE, blind: false, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], shown_to: FxHashMap::default(), assuming: false, only_asks: false, plain: false, whose: Whose::Lent, at_once: ExprId::NONE, lending: false, through: false, by_parts: false, covering: false, written: false, only_bits: false, taking: false, emptied: vec![], handed: vec![], handing: Handing::Nothing, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], mine: vec![], given: vec![], own_words: false, told: false, starts: false, repeats: false, lent: vec![], ranges: vec![], rooms: FxHashSet::default(), kin: FxHashMap::default(), sees: FxHashSet::default(), seen_first: FxHashMap::default(), loaded_from: FxHashMap::default(), looking: false, beside: vec![], gave: vec![], passes: false, owned: FxHashSet::default(), slots: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default(), reaching: FxHashMap::default(), texts: FxHashMap::default(), begun: FxHashMap::default(), parted: Default::default(), assumed: FxHashMap::default() }
+        Memory { on: false, now: Arena::TRUE, contents: Arena::TRUE, blind: false, earlier: Arena::TRUE, answers: FxHashMap::default(), work: 0, carried: vec![], shown_to: FxHashMap::default(), assuming: false, only_asks: false, plain: false, whose: Whose::Lent, at_once: ExprId::NONE, lending: false, through: false, by_parts: false, covering: false, written: false, only_bits: false, taking: false, refilling: false, emptied: vec![], refilled: FxHashMap::default(), handed: vec![], handing: Handing::Nothing, provided: Arena::TRUE, held: FxHashSet::default(), marks: vec![], mine: vec![], given: vec![], own_words: false, told: false, starts: false, repeats: false, lent: vec![], ranges: vec![], rooms: FxHashSet::default(), kin: FxHashMap::default(), sees: FxHashSet::default(), seen_first: FxHashMap::default(), loaded_from: FxHashMap::default(), looking: false, beside: vec![], gave: vec![], passes: false, owned: FxHashSet::default(), slots: FxHashSet::default(), lies_at: FxHashMap::default(), carrying: FxHashMap::default(), reaching: FxHashMap::default(), texts: FxHashMap::default(), begun: FxHashMap::default(), parted: Default::default(), assumed: FxHashMap::default() }
     }
 }
 
@@ -912,6 +914,7 @@ impl<'p> Ops<'p> {
         self.prim(name, id, &args, K::VAL)
     }
     pub fn called(&mut self, m: T, loses: Loses, lost: &[T], taken: &[T], kept: &[T]) -> T {
+        self.settle_what_was_lent(m);
         let id = Ty::const_int(self.ar.len() as i128);
         let mut args = vec![m];
         if loses != Loses::Nothing {
@@ -1962,7 +1965,7 @@ impl<'p> Ops<'p> {
 
     #[allow(clippy::too_many_arguments)]
     fn holds(&mut self, state: State, m: T, p: T, from: T, count: T, by: Option<T>, steps: u32) -> T {
-        let asked = ((state, self.memory.whose), [self.memory.plain, self.memory.by_parts, self.memory.covering, self.memory.written, self.memory.only_bits, self.memory.taking], [m, p, from, count, by.unwrap_or(T::NONE)]);
+        let asked = ((state, self.memory.whose), [self.memory.plain, self.memory.by_parts, self.memory.covering, self.memory.written, self.memory.only_bits, self.memory.taking, self.memory.refilling], [m, p, from, count, by.unwrap_or(T::NONE)]);
         if let Some(known) = self.memory.answers.get(&asked) {
             return *known;
         }
@@ -2316,7 +2319,7 @@ impl<'p> Ops<'p> {
         let only_bits = state == State::Ready && self.memory.only_bits;
         let mut found: Vec<Mark> = self.memory.marks.iter().filter(|x| (x.memory == m || x.state.endures()) && x.base == base && gives(x) && (!only_bits || self.any_bits(x.of))).copied().collect();
         if state == State::Ready && !self.memory.emptied.is_empty() {
-            found.retain(|x| x.state != State::Lent || !self.is_emptied(m, x.memory, base));
+            found.retain_mut(|x| x.state != State::Lent || self.is_refilled(m, x, base));
         }
         let zero = self.ar.int(0);
         let known = Arena::TRUE;
@@ -2372,26 +2375,62 @@ impl<'p> Ops<'p> {
             }
         }
     }
-    fn is_emptied(&mut self, m: T, since: T, base: T) -> bool {
-        let here = self.origin(base);
-        let all: Vec<T> = self.memory.emptied.iter().map(|x| x.0).collect();
-        let all: Vec<T> = all.into_iter().filter_map(|x| (self.origin(x) == here || !self.distinct(x, base)).then(|| self.origin(x))).collect();
-        let (mut open, mut seen) = (vec![m], FxHashSet::default());
-        while let Some(m) = open.pop().filter(|_| !all.is_empty()) {
+    fn is_refilled(&mut self, m: T, mark: &mut Mark, base: T) -> bool {
+        let (here, zero) = (self.origin(base), self.ar.int(0));
+        let mut emptied = vec![];
+        for (p, _, count) in self.memory.emptied.clone() {
+            let from = self.origin(p);
+            if from == here || !self.distinct(from, base) {
+                emptied.push((p, from, count));
+            }
+        }
+        for (p, from, count) in emptied {
+            let mut full = self.is_full_since(m, mark.memory, p, from);
+            if full != Arena::TRUE && !self.memory.refilling {
+                self.memory.refilling = true;
+                let now = self.holds(State::Ready, m, p, zero, count, None, STEPS / 2);
+                self.memory.refilling = false;
+                full = self.ar.or(&[full, now]);
+            }
+            mark.known = self.ar.and(&[mark.known, full]);
+        }
+        mark.known != Arena::FALSE
+    }
+    fn is_full_since(&mut self, m: T, since: T, p: T, from: T) -> T {
+        let (mut open, mut seen, mut full) = (vec![m], FxHashSet::default(), vec![]);
+        while let Some(m) = open.pop() {
             if m == since || !seen.insert(m) {
+                continue;
+            }
+            if let Some(x) = self.memory.refilled.get(&(m, p)) {
+                full.push(*x);
                 continue;
             }
             let args = self.ar.args(m).to_vec();
             match self.prim_of(m) {
-                Some(("taken", _)) if all.contains(&self.origin(args[1])) => return true,
-                Some(("call takes" | "call frees", _)) if args[1..].iter().take_while(|x| **x != Arena::TRUE).any(|x| all.contains(x)) => return true,
+                Some(("taken", _)) if self.origin(args[1]) == from => return Arena::FALSE,
+                Some(("call takes" | "call frees", _)) if args[1..].iter().take_while(|x| **x != Arena::TRUE).any(|x| *x == from) => return Arena::FALSE,
                 Some((name, _)) if name.starts_with("loop") => {}
                 Some(_) => open.push(args[0]),
                 None if self.ar.op(m) == Op::Ite => open.extend(&args[1..]),
                 None => {}
             }
         }
-        false
+        self.ar.and(&full)
+    }
+    fn settle_what_was_lent(&mut self, m: T) {
+        for (p, _, count) in self.memory.emptied.clone() {
+            if !self.memory.refilled.contains_key(&(m, p)) {
+                self.memory.answers.clear();
+                self.memory.work = WORK;
+                let zero = self.ar.int(0);
+                let full = self.holds(State::Ready, m, p, zero, count, None, STEPS);
+                if full != Arena::FALSE {
+                    self.memory.refilled.insert((m, p), full);
+                    self.memory.answers.clear();
+                }
+            }
+        }
     }
     fn is_marked(&mut self, p: T, state: State) -> bool {
         let here = self.origin(p);

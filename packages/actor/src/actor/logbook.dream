@@ -277,12 +277,12 @@ fn shrink(b: ptr<Buffer>)
 fn stand_in(c: ptr<Callers>, at: usize)
     requires lent(c, 1)
 {
-    let was = c.load()
-    let (len, room) = (was.len, was.room)
+    let (len, room) = (c.peek().len, c.peek().room)
     if len < room {
-        int_to_ptr<usize>(was.at).add(len).store(at)
+        int_to_ptr<usize>(c.peek().at).add(len).store(at)
         return addr_of(c.place().len).store(len + 1)
     }
+    let was = c.load()
     let wanted = max(room * 2, FIRST_CALLERS)
     let fresh = map_memory(wanted * size_of<usize>())
     int_to_ptr<usize>(fresh).add(len).store(at)
