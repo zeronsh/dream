@@ -114,7 +114,7 @@ Lmain:
     mov x30, #0
     adr x0, Lmain
 .endif
-.if FORM == 1 && LINUX
+.if FORM == 1 && LINUX && !ANDROID
     adr x9, Lparams
     ldrsw x9, [x9, #IMPORTS]
     adr x16, Lstart
@@ -201,6 +201,7 @@ Lcpu_is_sufficient:
     bl Lsystem
     ldr x9, [sp]
     ldr x20, [x26, #SCRATCH_SIZE]
+    and x20, x20, #0xfffffffff0000000
     lsr x10, x9, #62
     cbnz x10, Lreserve_scratch
     lsr x21, x9, #4
@@ -944,6 +945,16 @@ Lnot_stack_overflow:
     adr x1, Lat_pc
     bl Lput_text
     mov x0, x22
+    ldr x9, [x26, #SCRATCH_SIZE]
+    ands x9, x9, #0xfffffff
+    b.eq Lpc_is_known
+    adr x10, Lstart
+    sub x10, x22, x10
+    ldr w11, [x26, #TEXT_SIZE]
+    cmp x10, x11
+    b.hs Lpc_is_known
+    add x0, x10, x9
+Lpc_is_known:
     bl Lput_hex
     adr x1, Lat_address
     bl Lput_text

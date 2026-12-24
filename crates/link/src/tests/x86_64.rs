@@ -87,7 +87,39 @@ fn hello(kind: RelocKind) -> Case {
 #[test]
 fn addresses_globals() {
     assert_eq!(hello(RelocKind::Pc32).run(), (0, "hello\n".into(), "".into()));
-    assert_eq!(hello(RelocKind::Abs32).run(), (0, "hello\n".into(), "".into()));
+    assert_eq!(hello(RelocKind::Abs32).link(Options::default()), Err(LinkError::RelocationOutOfRange { function: "main".into() }));
+}
+
+#[test]
+fn a_program_lies_elsewhere_at_every_start_and_its_pointers_follow() {
+    let mut c = Case::default();
+    let load = [0x48, 0x8b, 0x35, 0, 0, 0, 0];
+    let write = [&mov_edi(1)[..], &[0xba, 16, 0, 0, 0, 0xb8, 1, 0, 0, 0, 0x0f, 0x05]].concat();
+    let follow = [0x48, 0x8b, 0x05, 0, 0, 0, 0, 0x8b, 0x38];
+    let f = c.function("main", &[&[0x48, 0x8d, 0x35, 0, 0, 0, 0], &write, &load, &[0x48, 0x8b, 0x05, 0, 0, 0, 0, 0x48, 0x39, 0xf0, 0x75, 0x09], &follow, &EXIT, &UD2]);
+    let word = c.module.globals.push(Global { name: "word".into(), data: vec![37, 0, 0, 0], ..Default::default() });
+    let pointers = |name: &str, writable, align_log2, at: u32| Global { name: name.into(), data: vec![0; 16 + at as usize], writable, align_log2, relocs: vec![(at, Sym::Global(word), 0), (at + 8, Sym::Func(f), 0)], ..Default::default() };
+    let fixed = c.module.globals.push(pointers("fixed", false, 3, 0));
+    let packed = c.module.globals.push(pointers("packed", true, 0, 1));
+    c.reloc(f, 3, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(fixed)), -4);
+    let after = 7 + write.len() as u32;
+    c.reloc(f, after + 3, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(fixed)), -4);
+    c.reloc(f, after + 10, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(packed)), 1 - 4);
+    c.reloc(f, after + 22, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(packed)), 1 - 4);
+    let image = c.link(Options::default()).unwrap();
+    assert_eq!(image[16..18], [3, 0]);
+    let path = std::env::temp_dir().join(format!("dream-anywhere-{}", std::process::id()));
+    write_executable(&path, &image).unwrap();
+    let mut places = std::collections::BTreeSet::new();
+    for _ in 0..8 {
+        let Output { status, stdout, .. } = Command::new(&path).output().unwrap();
+        assert_eq!(status.code(), Some(37));
+        let [word, main] = [0, 8].map(|at| u64::from_le_bytes(stdout[at..at + 8].try_into().unwrap()));
+        assert!(word > 1 << 32 && main.abs_diff(word) < 1 << 20);
+        places.insert(word);
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert!(places.len() > 1);
 }
 
 #[test]
@@ -152,7 +184,7 @@ fn stray_faults_are_reported() {
     c.function("main", &[&[0x31, 0xc0, 0x8b, 0x80, 0x34, 0x12, 0, 0]]);
     let (status, _, err) = c.run();
     assert_eq!(status, 128 + 11);
-    assert!(err.starts_with("fatal: signal 11 at pc 0x0000000000401") && err.ends_with("address 0x0000000000001234\n"), "{err}");
+    assert!(err.starts_with("fatal: signal 11 at pc 0x000000000000") && err.ends_with("address 0x0000000000001234\n"), "{err}");
     let mut c = Case::default();
     c.function("main", &[&UD2]);
     assert_eq!(c.run().0, 128 + 4);
@@ -209,7 +241,7 @@ fn the_thread_block_names_the_features_of_the_cpu() {
 #[test]
 fn starts_threads() {
     let mut c = Case::default();
-    let setup = [0x48, 0x81, 0xec, 0x00, 0x20, 0x00, 0x00, 0x48, 0x8d, 0x9c, 0x24, 0x00, 0x10, 0x00, 0x00, 0xb8];
+    let setup = [0x48, 0x81, 0xec, 0x00, 0x20, 0x00, 0x00, 0x48, 0x8d, 0x9c, 0x24, 0x00, 0x10, 0x00, 0x00, 0x48, 0x8d, 0x05];
     let fill_request = [0x48, 0x89, 0x43, 0xc0, 0x48, 0x89, 0x5b, 0xc8, 0xc7, 0x03, 0x01, 0x00, 0x00, 0x00, 0xc7, 0x43, 0x08, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x43, 0xc0, 0x48, 0x89, 0x43, 0x10, 0x64, 0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0x48, 0x89, 0x43, 0x18, 0x48, 0x89, 0x5b, 0x20, 0x48, 0x8d, 0x7b, 0x10];
     let start = [0x64, 0xff, 0x14, 0x25, 0x68, 0x00, 0x00, 0x00];
     let wait_for_exit = [0xf3, 0x90, 0x83, 0x3b, 0x00, 0x75, 0xf9];
@@ -218,26 +250,27 @@ fn starts_threads() {
     let exit_thread = [0x31, 0xff, 0xb8, 0x3c, 0x00, 0x00, 0x00, 0x0f, 0x05];
     let main = c.function("main", &[&setup, &[0; 4], &fill_request, &start, &wait_for_exit, &exit_with_result, &EXIT]);
     let child = c.function("child", &[&store_result, &exit_thread]);
-    c.reloc(main, 16, RelocKind::Abs32, RelocTarget::Sym(Sym::Func(child)), 0);
+    c.reloc(main, 18, RelocKind::Pc32, RelocTarget::Sym(Sym::Func(child)), -4);
     assert_eq!(c.run().0, 37);
 }
 
 #[test]
 fn jump_tables_and_writable_globals() {
-    for (kind, width) in [(RelocKind::Abs32, 4), (RelocKind::Abs64, 8)] {
+    for (kind, width) in [(RelocKind::Pc32, 4), (RelocKind::Abs64, 8)] {
         let mut c = Case::default();
-        let scale = if width == 4 { 0x85 } else { 0xc5 };
-        let load: Vec<u8> = if width == 4 { vec![0x90, 0x8b, 0x04, scale] } else { vec![0x48, 0x8b, 0x04, scale] };
-        let store_counter = [0xc7, 0x04, 0x25, 0, 0, 0, 0, 5, 0, 0, 0, 0x8b, 0x3c, 0x25, 0, 0, 0, 0];
-        let f = c.function("main", &[&[0xb8, 1, 0, 0, 0], &load, &[0, 0, 0, 0, 0xff, 0xe0], &UD2, &store_counter, &EXIT]);
+        let address = [0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0xb8, 1, 0, 0, 0];
+        let jump: &[u8] = if width == 4 { &[0x48, 0x63, 0x04, 0x81, 0x48, 0x01, 0xc8, 0xff, 0xe0] } else { &[0xff, 0x24, 0xc1, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90] };
+        let store_counter = [0xc7, 0x05, 0, 0, 0, 0, 5, 0, 0, 0, 0x8b, 0x3d, 0, 0, 0, 0];
+        let f = c.function("main", &[&address, jump, &UD2, &store_counter, &EXIT]);
         let counter = c.module.globals.push(Global { name: "counter".into(), zeroed: 1 << 20, writable: true, align_log2: 3, ..Default::default() });
-        c.reloc(f, 9, RelocKind::Abs32, RelocTarget::Rodata(0), 0);
-        c.reloc(f, 17 + 3, RelocKind::Abs32, RelocTarget::Sym(Sym::Global(counter)), 0);
-        c.reloc(f, 17 + 14, RelocKind::Abs32, RelocTarget::Sym(Sym::Global(counter)), 0);
+        c.reloc(f, 3, RelocKind::Pc32, RelocTarget::Rodata(0), -4);
+        c.reloc(f, 23 + 2, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(counter)), -8);
+        c.reloc(f, 23 + 12, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(counter)), -4);
         let code = c.at(f);
         code.rodata = vec![0; width * 2];
         code.rodata_align = width as u32;
-        code.rodata_relocs = [15, 17].iter().enumerate().map(|(i, t)| Reloc { offset: (i * width) as u32, kind, target: RelocTarget::Code(*t), addend: 0 }).collect();
+        let entry = |(i, t): (usize, &u32)| Reloc { offset: (i * width) as u32, kind, target: RelocTarget::Code(*t), addend: if width == 4 { 4 * i as i64 } else { 0 } };
+        code.rodata_relocs = [21, 23].iter().enumerate().map(entry).collect();
         assert_eq!(c.run(), (5, "".into(), "".into()));
     }
 }
@@ -274,10 +307,10 @@ fn computes_stack_needs() {
     assert_eq!(stack_needs(&c.program(Target::host()))[..4], [Some(1056), Some(1048), Some(104), Some(40)]);
     c.at(FuncId(1)).asks_system = false;
 
-    let load_need = [0x8b, 0x3c, 0x25, 0, 0, 0, 0];
+    let load_need = [0x8b, 0x3d, 0, 0, 0, 0];
     c.at(FuncId(0)).bytes = [&load_need[..], &EXIT].concat();
     let need = c.module.globals.push(Global { name: format!("{STACK_NEED_PREFIX}f0"), data: vec![0; 8], writable: true, align_log2: 3, ..Default::default() });
-    c.reloc(FuncId(0), 3, RelocKind::Abs32, RelocTarget::Sym(Sym::Global(need)), 0);
+    c.reloc(FuncId(0), 2, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(need)), -4);
     assert_eq!(c.run().0, 112);
 }
 
@@ -302,7 +335,7 @@ fn large_programs_link_identically_on_every_run() {
     let g = c.module.globals.push(Global { name: "table".into(), data: vec![0; 24], relocs: vec![(8, Sym::Func(FuncId(7)), 0), (16, Sym::Global(GlobalId(0)), 4)], ..Default::default() });
     let after_trap = c.at(last).bytes.len() as u32;
     c.at(last).bytes.extend([0; 4]);
-    c.reloc(last, after_trap, RelocKind::Abs32, RelocTarget::Sym(Sym::Global(g)), 0);
+    c.reloc(last, after_trap, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(g)), 0);
     let options = Options { symbols: true, debug_info: true, ..Options::default() };
     let image = c.link(options).unwrap();
     for _ in 0..5 {
@@ -315,10 +348,10 @@ fn large_programs_link_identically_on_every_run() {
 fn programs_use_all_of_the_address_space() {
     let program = |size: u64| {
         let mut c = Case::default();
-        let f = c.function("main", &[&[0xc7, 0x04, 0x25, 0, 0, 0, 0, 5, 0, 0, 0, 0x8b, 0x3d, 0, 0, 0, 0], &EXIT]);
+        let f = c.function("main", &[&[0xc7, 0x05, 0, 0, 0, 0, 5, 0, 0, 0, 0x8b, 0x3d, 0, 0, 0, 0], &EXIT]);
         let g = c.module.globals.push(Global { name: "g".into(), zeroed: size, writable: true, ..Default::default() });
-        c.reloc(f, 3, RelocKind::Abs32, RelocTarget::Sym(Sym::Global(g)), size as i64 - 4);
-        c.reloc(f, 13, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(g)), size as i64 - 8);
+        c.reloc(f, 2, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(g)), size as i64 - 12);
+        c.reloc(f, 12, RelocKind::Pc32, RelocTarget::Sym(Sym::Global(g)), size as i64 - 8);
         c
     };
     let (mut fits, mut too_large) = (1u64, 1 << 31);

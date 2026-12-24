@@ -288,7 +288,13 @@ fn integer_moves() {
         for i in [0x1_0000_0000i64, i64::MIN, 0x1234_5678_9abc_def0] {
             t.t(format!("movabs {},{i:#x}", r(Sz::Q, a)), |x| x.mov_imm(a, i));
         }
-        t.t(format!("mov {},0x0", r(Sz::D, a)), |x| x.mov_addr(a, obj::RelocTarget::Rodata(0), 0));
+        for (os, want) in [(obj::Os::Linux, format!("lea {},[rip+0x0]", r(Sz::Q, a))), (obj::Os::FreeBsd, format!("mov {},0x0", r(Sz::D, a)))] {
+            t.t(want, |x| {
+                x.os = os;
+                x.mov_addr(a, obj::RelocTarget::Rodata(0), 0);
+                x.os = obj::Os::Linux;
+            });
+        }
         t.t(format!("bswap {}", r(Sz::D, a)), |x| x.bswap(Sz::D, a));
         t.t(format!("bswap {}", r(Sz::Q, a)), |x| x.bswap(Sz::Q, a));
         t.t(format!("push {}", r(Sz::Q, a)), |x| x.push(a));

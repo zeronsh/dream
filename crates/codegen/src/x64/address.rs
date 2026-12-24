@@ -55,6 +55,11 @@ impl Select<X64> for Isel<'_, X64> {
         self.cmp_imm(x, size, c);
         self.jcc(Cond::of(k) as u8);
     }
+    fn from_table(&mut self, to: VReg, y: VReg, table: VReg) {
+        let far = self.gpr();
+        self.movsx(4, 8, far, Src::M(Am { base: Some(table), index: Some(y), scale: 4, ..Am::NONE }));
+        self.push(MInst::new(Op::Add, 8), &[Opnd::reg(to)], &[Opnd::reg(far), Opnd::reg(table)]);
+    }
     fn jump_bit(&mut self, mask: u64, y: VReg) {
         let m = self.int(mask as i64);
         self.push(MInst::new(Op::Bt, 8), &[], &[Opnd::reg(m), Opnd::reg(y)]);

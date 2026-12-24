@@ -155,6 +155,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
     const TELLS_JUMPS_APART: bool = false;
     const CASES_OF_A_TABLE: usize = 4;
     const TABLES_HAVE_ADDRESSES: bool = false;
+    const TABLES_HOLD_DISTANCES: bool = false;
     const SET_ON_ENTRY: RegSet = RegSet(0);
     const FRAMES_COME_AND_GO: bool = false;
     const LOST_ENTERING_C: RegSet = RegSet(0);

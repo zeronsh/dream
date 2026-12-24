@@ -426,7 +426,7 @@ where
         let targets = &f.cases[cases];
         let n = targets.len();
         let range = if keys.is_empty() { 0 } else { (keys[keys.len() - 1].0 as i128 - keys[0].0 as i128) as u128 };
-        let dense = self.tables && keys.len() >= 4 && range < 8 * keys.len() as u128 && range < M::LARGEST_TABLE;
+        let dense = keys.len() >= 4 && range < 8 * keys.len() as u128 && range < M::LARGEST_TABLE;
         let wide = keys.iter().any(|k| k.0 != k.0 as i32 as i64);
         let case = self.case_registers(val, ty, dense, wide);
         let mut labels = std::mem::take(&mut self.case_labels);

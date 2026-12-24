@@ -1,5 +1,5 @@
 use crate::elf::{Section, put_symbol};
-use crate::image::{Addresses, Home, Plan};
+use crate::image::{addresses_in_pools, Addresses, Home, Plan};
 use crate::shared::SharedLibrary;
 use crate::signature::Seal;
 use crate::{LinkError, Program, start};
@@ -26,7 +26,7 @@ pub const ATTACH: &str = "attach";
 
 pub const SLOT_SIZE: u64 = 8;
 const SYMBOL_SIZE: usize = 24;
-const RELOCATION_SIZE: usize = 24;
+pub const RELOCATION_SIZE: usize = 24;
 const ENTRY_SIZE: usize = 16;
 
 const SHT_STRTAB: u32 = 3;
@@ -42,14 +42,14 @@ const WEAK_FUNCTION: u8 = 2 << 4 | 2;
 const GLOBAL_OBJECT: u8 = 1 << 4 | 1;
 const WEAK_OBJECT: u8 = 2 << 4 | 1;
 
-struct Kinds {
+pub struct Kinds {
     slot: u64,
     pointer: u64,
-    from_base: u64,
+    pub from_base: u64,
     from_thread: u64,
     asks_for_thread: u64,
 }
-fn kinds(arch: Arch) -> Kinds {
+pub fn kinds(arch: Arch) -> Kinds {
     match arch {
         Arch::X64 => Kinds { slot: 6, pointer: 1, from_base: 8, from_thread: 18, asks_for_thread: 36 },
         Arch::A64 => Kinds { slot: 1025, pointer: 257, from_base: 1027, from_thread: 1030, asks_for_thread: 1031 },
@@ -65,9 +65,9 @@ const DT_INIT_ARRAYSZ: u64 = 27;
 const DT_FINI_ARRAYSZ: u64 = 28;
 const DT_STRTAB: u64 = 5;
 const DT_SYMTAB: u64 = 6;
-const DT_RELA: u64 = 7;
-const DT_RELASZ: u64 = 8;
-const DT_RELAENT: u64 = 9;
+pub const DT_RELA: u64 = 7;
+pub const DT_RELASZ: u64 = 8;
+pub const DT_RELAENT: u64 = 9;
 const DT_STRSZ: u64 = 10;
 const DT_SYMENT: u64 = 11;
 const DT_INIT: u64 = 12;
@@ -77,13 +77,13 @@ const DT_RUNPATH: u64 = 29;
 const DT_FLAGS: u64 = 30;
 const DT_GNU_HASH: u64 = 0x6fff_fef5;
 const DT_VERSYM: u64 = 0x6fff_fff0;
-const DT_FLAGS_1: u64 = 0x6fff_fffb;
+pub const DT_FLAGS_1: u64 = 0x6fff_fffb;
 const DT_VERNEED: u64 = 0x6fff_fffe;
 const DT_VERNEEDNUM: u64 = 0x6fff_ffff;
 const BIND_NOW: u64 = 8;
 const STATIC_TLS: u64 = 16;
-const NOW: u64 = 1;
-const PIE: u64 = 0x0800_0000;
+pub const NOW: u64 = 1;
+pub const PIE: u64 = 0x0800_0000;
 
 const UNVERSIONED: u16 = 1;
 const FIRST_NAMED_VERSION: u16 = 2;
@@ -132,6 +132,7 @@ impl LastSlot {
 pub struct Tables {
     form: Form,
     lies_anywhere: bool,
+    pub starts_with_rebase: bool,
     kinds: Kinds,
     last: LastSlot,
     texts: Vec<u8>,
@@ -299,7 +300,11 @@ impl Tables {
         let exports = exports.iter().map(|e| (texts.add(&e.name), e.is, e.is_weak)).collect();
         let of_import: FxHashMap<FuncId, u32> = plan.live.externs.iter().zip(&slots).filter_map(|(f, s)| Some((*f, (*s)?))).collect();
         let pointers = plan.globals.homes.iter().filter(|g| g.1 != Home::Zeroed).flat_map(|g| &p.module.globals[g.0].relocs);
-        let relocated = pointers.filter(|r| lies_anywhere || matches!(r.1, Sym::Func(f) if of_import.contains_key(&f))).count();
+        let runs_early = plan.globals.homes.iter().any(|g| OwnPlace::read(&p.module.globals[g.0].name).is_some_and(|own| own.is_called()));
+        let starts_with_rebase = lies_anywhere && form == Form::Hosted && !runs_early;
+        let all_by_loader = lies_anywhere && !starts_with_rebase;
+        let of_loader = pointers.filter(|r| all_by_loader || matches!(r.1, Sym::Func(f) if of_import.contains_key(&f))).count();
+        let relocated = of_loader + if all_by_loader { addresses_in_pools(p, &plan.text).count() } else { 0 };
         let last = match p.target {
             t if t.asks_for_thread() => LastSlot::AsksForThread,
             t if start::runs_when_loaded(t).is_some() => LastSlot::None,
@@ -309,6 +314,7 @@ impl Tables {
         Ok(Tables {
             form,
             lies_anywhere,
+            starts_with_rebase,
             kinds: kinds(p.target.arch),
             last,
             texts: texts.bytes,
@@ -325,6 +331,9 @@ impl Tables {
         })
     }
 
+    pub fn is_import(&self, target: Sym) -> bool {
+        matches!(target, Sym::Func(f) if self.of_import.contains_key(&f))
+    }
     fn relocations(&self) -> usize {
         self.relocated + self.imports.len() + (self.last != LastSlot::None) as usize
     }
@@ -384,11 +393,14 @@ impl Tables {
                 };
                 let entry = match symbol {
                     Some(i) => [place, i << 32 | self.kinds.pointer, addend as u64],
-                    None if self.lies_anywhere => [place, self.kinds.from_base, addresses.of(target).wrapping_add_signed(addend)],
+                    None if self.lies_anywhere && !self.starts_with_rebase => [place, self.kinds.from_base, addresses.of(target).wrapping_add_signed(addend)],
                     None => continue,
                 };
                 out.extend(entry.map(u64::to_le_bytes).concat());
             }
+        }
+        for (place, to) in addresses_in_pools(p, &plan.text).filter(|_| !self.starts_with_rebase) {
+            out.extend([homes[Home::Rebased as usize] + place, self.kinds.from_base, addresses.text + to].map(u64::to_le_bytes).concat());
         }
         for i in 0..self.imports.len() as u64 {
             out.extend([slots + i * SLOT_SIZE, (i + 1) << 32 | self.kinds.slot, 0].map(u64::to_le_bytes).concat());

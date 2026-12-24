@@ -527,6 +527,7 @@ impl Lifter<'_> {
             Ea::At(p, 0) => p,
             Ea::At(p, disp) => self.ins(Inst::Addr { base: p, index: Value::NONE, scale: 1, disp }),
             Ea::Cell(f) => return self.write_gpr(to, vec![(Piece::Frame(f), 8)]),
+            Ea::Rodata(o) if let Some(v) = self.address_of_table(o) => v,
             _ => return unsupported(self.describe("the address of a constant")),
         };
         self.write_gpr(to, vec![(Piece::Val(v), 8)])

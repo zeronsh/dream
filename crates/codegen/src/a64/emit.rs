@@ -311,12 +311,12 @@ impl Emit<A64> for Emitter<'_> {
         }
         near
     }
-    fn jump_from(&mut self, x: crate::mir::Reg, table: crate::mir::Reg) {
+    fn jump_from(&mut self, x: crate::mir::Reg, table: crate::mir::Reg, _: u8) {
         self.asm.load(LDRSW, FAR, Mem::Index(Reg(table.0), Reg(x.0), Extend::Uxtw, true));
         self.asm.alu(ADD, Width::X, Reg::X16, Reg(table.0), FAR);
         self.asm.br(Reg::X16);
     }
-    fn lay_table(&mut self, at: Label, targets: Vec<Label>) {
+    fn lay_table(&mut self, at: Label, targets: Vec<Label>, _: u8) {
         self.asm.room(targets.len() + 4);
         self.asm.bind(at);
         self.asm.jump_table(targets.len(), targets.into_iter());

@@ -1,6 +1,7 @@
 use crate::image::{ADDRESS_LIMIT, Addresses, Buffer, Home, Placed, Places, Plan, Position, START_NAME, blobs_of_debug_info, fill, fill_globals, largest_alignment, no_sections, plan, text_alignment};
 use crate::pieces::Pieces;
-use crate::dynamic::{Tables, interpreter};
+use crate::dynamic::{RELOCATION_SIZE, Tables, interpreter};
+use crate::rebase::RebasedWords;
 use crate::{LinkError, Options, Program, start};
 use dream_ir::Sym;
 use dream_obj::{Arch, Form, Os, Target};
@@ -54,7 +55,10 @@ pub const PF_R: u32 = 4;
 pub const SHT_PROGBITS: u32 = 1;
 pub const SHT_SYMTAB: u32 = 2;
 pub const SHT_STRTAB: u32 = 3;
+const REBASE_NAME: &str = "_rebase";
+const SHT_RELA: u32 = 4;
 const SHT_DYNAMIC: u32 = 6;
+const SHT_RELR: u32 = 19;
 const SHT_NOTE: u32 = 7;
 pub const SHT_NOBITS: u32 = 8;
 pub const SHF_WRITE: u64 = 1;
@@ -186,9 +190,14 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let plan = plan(p, pieces, &options, |g| if lies_anywhere && !g.relocs.is_empty() { Home::Rebased } else { Home::Readonly })?;
     let Plan { live, ref text, readonly_size, .. } = plan;
     no_sections(p, &plan)?;
-    let tables = if p.target.form == Form::Static { None } else { Some(Tables::new(p, &plan)?) };
+    let is_static = p.target.form == Form::Static;
+    let tables = if is_static { None } else { Some(Tables::new(p, &plan)?) };
+    let starts_with_rebase = lies_anywhere && tables.as_ref().is_none_or(|t| t.starts_with_rebase);
+    let rebased_words = starts_with_rebase.then(|| RebasedWords::new(p, &plan, |target| tables.as_ref().is_some_and(|t| t.is_import(target))));
     let (writable_size, zeroed_size) = (plan.globals.size(Home::Writable), plan.globals.size(Home::Zeroed));
-    let count_of_segments = STATIC_SEGMENTS + [0, 5, 3][p.target.form as usize] - !has_own_threads as usize + !note.is_empty() as usize;
+    let has_own_table = is_static && rebased_words.is_some();
+    let own_segments = if has_own_table { 1 + 2 * (plan.globals.size(Home::Rebased) > 0) as usize } else { 0 };
+    let count_of_segments = STATIC_SEGMENTS + own_segments + [0, 5, 3][p.target.form as usize] - !has_own_threads as usize + !note.is_empty() as usize;
     let mut file = FileLayout { next: EHDR_SIZE + PHDR_SIZE * count_of_segments as u64, sections: vec![Section::default()] };
     let page_aligned = largest_alignment(p, live) > 64;
     let alignment = if page_aligned { 4096 } else { 64 };
@@ -206,6 +215,24 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
             placed_tables.push(*file.sections.last().expect("it was just added"));
         }
     }
+    let mut dynamic = Section::default();
+    let mut placed_words = Section::default();
+    let mut placed_singles = Section::default();
+    if let Some(words) = &rebased_words {
+        let mut add = |s: Section| {
+            let offset = file.next.next_multiple_of(8);
+            let s = Section { address: base + offset, offset, flags: SHF_ALLOC, align: 8, ..s };
+            if s.size > 0 {
+                file.add(s);
+            }
+            s
+        };
+        placed_words = add(Section { name: ".relr.dyn", kind: SHT_RELR, size: words.words.len() as u64 * 8, entry_size: 8, ..Default::default() });
+        placed_singles = add(Section { name: if is_static { ".rela.dyn" } else { ".rela.own" }, kind: SHT_RELA, size: words.singles.len() as u64 * RELOCATION_SIZE as u64, entry_size: RELOCATION_SIZE as u64, ..Default::default() });
+        if is_static {
+            dynamic = add(Section { name: ".dynamic", kind: SHT_DYNAMIC, size: words.dynamic([Section::default(); 2]).len() as u64, entry_size: 16, ..Default::default() });
+        }
+    }
     let readonly_align = if text.rodata_size == 0 && !live.globals.iter().any(|g| p.module.globals[*g].align_log2 > 3) { 8 } else { alignment };
     let readonly_address = base + file.next.next_multiple_of(readonly_align);
     let readonly_offset = file.add(Section { name: ".rodata", kind: SHT_PROGBITS, flags: SHF_ALLOC, address: readonly_address, size: readonly_size, align: readonly_align, ..Default::default() });
@@ -216,13 +243,19 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     file.add(Section { name: ".text", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_EXEC, address: text_address, size: text.size, align: 1 << text_align, ..Default::default() });
     let mut text_end = text_address + text.size;
     let mut stubs = Position { offset: 0, address: 0 };
+    let mut rebase = Position { offset: 0, address: 0 };
+    if placed_words.size + placed_singles.size > 0 {
+        let address = text_end.next_multiple_of(16);
+        let size = start::rebase(p.target).len() as u64;
+        rebase = Position { offset: file.add(Section { name: ".init", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_EXEC, address, size, align: 16, ..Default::default() }), address };
+        text_end = address + size;
+    }
     if tables.is_some() {
         let address = text_end.next_multiple_of(stub_size);
         let size = live.externs.len() as u64 * stub_size;
         stubs = Position { offset: file.add(Section { name: ".plt", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_EXEC, address, size, align: stub_size, ..Default::default() }), address };
         text_end = address + size;
     }
-    let mut dynamic = Section::default();
     let mut slots = Position { offset: 0, address: 0 };
     let mut rebased = Position { offset: 0, address: 0 };
     let mut relocated = None;
@@ -241,11 +274,20 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         file.next = (address + file.next - offset).next_multiple_of(machine.largest_page) - address + offset;
         relocated = Some((Position { offset, address }, file.next - offset));
     }
+    let mut fixed = None;
+    let rebased_size = plan.globals.size(Home::Rebased);
+    if has_own_table && rebased_size > 0 {
+        let address = next_segment(machine.largest_page, text_end, file.next.next_multiple_of(alignment));
+        let offset = file.add(Section { name: ".data.rel.ro", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_WRITE, address, size: rebased_size, align: alignment, ..Default::default() });
+        rebased = Position { offset, address };
+        fixed = Some(rebased);
+    }
+    let read_or_run_end = if fixed.is_some() { rebased.address + rebased_size } else { text_end };
     let data_align = if writable_size == 0 { 1 } else { alignment };
     let data_offset = file.next.next_multiple_of(data_align);
     let data_address = match relocated {
         Some((start, _)) => start.address + data_offset - start.offset,
-        None => next_segment(machine.largest_page, text_end, data_offset),
+        None => next_segment(machine.largest_page, read_or_run_end, data_offset),
     };
     if writable_size > 0 {
         file.add(Section { name: ".data", kind: SHT_PROGBITS, flags: SHF_ALLOC | SHF_WRITE, address: data_address, size: writable_size, align: data_align, ..Default::default() });
@@ -269,8 +311,15 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         let size = note.len() as u64;
         segments.push(Segment { kind: PT_NOTE, flags: PF_R, offset: note_offset, address: base + note_offset, file_size: size, memory_size: size, align: 4 });
     }
+    let whole = |kind, flags, at: Position, size, align| Segment { kind, flags, offset: at.offset, address: at.address, file_size: size, memory_size: size, align };
+    if let Some(at) = fixed {
+        segments.insert(2, whole(PT_LOAD, PF_R | PF_W, at, rebased_size, machine.largest_page));
+        segments.push(whole(PT_GNU_RELRO, PF_R, at, rebased_size, 1));
+    }
+    if has_own_table {
+        segments.push(whole(PT_DYNAMIC, PF_R, Position { offset: dynamic.offset, address: dynamic.address }, dynamic.size, 8));
+    }
     if let Some((start, size)) = relocated {
-        let whole = |kind, flags, at: Position, size, align| Segment { kind, flags, offset: at.offset, address: at.address, file_size: size, memory_size: size, align };
         segments.push(whole(PT_DYNAMIC, PF_R | PF_W, Position { offset: dynamic.offset, address: dynamic.address }, dynamic.size, 16));
         if has_own_threads {
             let align = if p.target.os == Os::Android { ALIGNMENT_OF_THREADS_ON_ANDROID } else { SIZE_OF_THREAD_SLOT };
@@ -300,12 +349,14 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
 
     let mut symbols_offset = 0;
     let mut names_offset = 0;
-    let symbol_count = text.functions.len() + 2;
+    let own_name = if rebase.address != 0 { REBASE_NAME } else { "" };
+    let symbol_count = text.functions.len() + 2 + !own_name.is_empty() as usize;
+    let names_size = text.names_size as usize + own_name.len() + !own_name.is_empty() as usize;
     let mut debug_blobs: Vec<(usize, Vec<u8>)> = vec![];
     if options.symbols || options.debug_info {
         let link = file.sections.len() as u32 + 1;
         symbols_offset = file.add(Section { name: ".symtab", kind: SHT_SYMTAB, size: (symbol_count * SYMBOL_SIZE) as u64, link, info: symbol_count as u32, align: 8, entry_size: SYMBOL_SIZE as u64, ..Default::default() });
-        names_offset = file.add(Section { name: ".strtab", kind: SHT_STRTAB, size: text.names_size as u64, align: 1, ..Default::default() });
+        names_offset = file.add(Section { name: ".strtab", kind: SHT_STRTAB, size: names_size as u64, align: 1, ..Default::default() });
         if options.debug_info {
             for (name, start, rest) in blobs_of_debug_info(p, pieces, &plan, text_address) {
                 let at = file.add(Section { name: DEBUG_SECTIONS[name as usize], kind: SHT_PROGBITS, size: (start.len() + rest) as u64, align: 1, ..Default::default() });
@@ -329,7 +380,11 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let mut image = vec![0u8; file_size];
     let mut header = Vec::with_capacity(headers_end as usize);
     let kind = if lies_anywhere { ET_DYN } else { ET_EXEC };
-    let entry = if is_library { 0 } else { text_address };
+    let entry = match rebase.address {
+        _ if is_library => 0,
+        0 => text_address,
+        at => at,
+    };
     put_ehdr(&mut header, kind, p.target, entry, segments.len(), file.sections.len(), section_table);
     segments.iter().for_each(|s| put_phdr(&mut header, s));
     image[..header.len()].copy_from_slice(&header);
@@ -354,6 +409,27 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
         makes_texts,
     };
     start::put(p.target, &places, &options, &mut image[text_offset as usize..][..start_size]);
+    if let Some(words) = &rebased_words {
+        if is_static {
+            let entries = words.dynamic([placed_words, placed_singles]);
+            image[dynamic.offset as usize..][..entries.len()].copy_from_slice(&entries);
+        }
+        if rebase.address != 0 {
+            words.put(p, &addresses, homes, [&placed_words, &placed_singles], &mut image);
+            let fixed = if p.target.arch == Arch::A64 { rebased.address } else { rebased.address & !(SMALLEST_PAGE - 1) };
+            let params = start::Rebase {
+                code: rebase.address,
+                words: placed_words.address,
+                words_end: placed_words.address + placed_words.size,
+                single_end: placed_singles.address + placed_singles.size,
+                fixed,
+                fixed_size: relocated.map_or(rebased.address + rebased_size, |(at, size)| at.address + size) - fixed,
+                start: text_address,
+            };
+            let size = start::rebase(p.target).len();
+            start::put_rebase(p.target, &params, &mut image[rebase.offset as usize..][..size]);
+        }
+    }
     if let Some(tables) = &tables {
         if !is_library {
             let named = file.sections.iter().find(|s| s.name == ".interp").expect("a program beside C names its loader");
@@ -372,6 +448,12 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     if symbols_offset > 0 {
         put_symbol(&mut image[symbols_offset as usize + SYMBOL_SIZE..], 1, STT_FUNC, text_section, text_address, start_size as u64);
         image[names_offset as usize + 1..][..START_NAME.len()].copy_from_slice(START_NAME.as_bytes());
+        if !own_name.is_empty() {
+            let section = file.sections.iter().position(|s| s.address == rebase.address).expect("its place was given") as u16;
+            let entry = &mut image[symbols_offset as usize + (symbol_count - 1) * SYMBOL_SIZE..];
+            put_symbol(entry, text.names_size, STT_FUNC, section, rebase.address, start::rebase(p.target).len() as u64);
+            image[names_offset as usize + text.names_size as usize..][..own_name.len()].copy_from_slice(own_name.as_bytes());
+        }
     }
     for (at, blob) in &debug_blobs {
         image[*at..][..blob.len()].copy_from_slice(blob);
@@ -386,6 +468,7 @@ pub fn link(p: &Program<'_>, pieces: &Pieces, options: Options) -> Result<Vec<u8
     let places = Places {
         text: Position { offset: text_offset, address: text_address },
         readonly: Position { offset: readonly_offset, address: readonly_address },
+        rebased,
         lines: after_start(0),
         frames: after_start(1),
         symbol: (symbols_offset > 0).then_some(&symbol),

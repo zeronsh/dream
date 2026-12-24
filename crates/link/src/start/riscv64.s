@@ -162,6 +162,8 @@ Lstack_measured:
     ecall
     ld t1, 0(sp)
     ld s3, SCRATCH_SIZE(s8)
+    srli s3, s3, 28
+    slli s3, s3, 28
     srli t2, t1, 62
     bnez t2, Lreserve_scratch
     srli s4, t1, 4
@@ -837,6 +839,15 @@ Lnot_stack_overflow:
     lla a1, Lat_pc
     jal Lput_text
     mv a0, s5
+    lla t0, Lstart
+    sub t0, a0, t0
+    lw t1, TEXT_SIZE(s8)
+    bgeu t0, t1, Lpc_is_known
+    ld t1, SCRATCH_SIZE(s8)
+    slli t1, t1, 36
+    srli t1, t1, 36
+    add a0, t0, t1
+Lpc_is_known:
     jal Lput_hex
     lla a1, Lat_address
     jal Lput_text

@@ -227,10 +227,10 @@ impl Emit<Rv64> for Emitter<'_> {
         self.asm.jump_through(table, Reg(x.0), self.cpu.features.has(Feature::Zba));
         true
     }
-    fn jump_from(&mut self, _: crate::mir::Reg, _: crate::mir::Reg) {
+    fn jump_from(&mut self, _: crate::mir::Reg, _: crate::mir::Reg, _: u8) {
         unreachable!("tables have no addresses of their own")
     }
-    fn lay_table(&mut self, _: Label, _: Vec<Label>) {
+    fn lay_table(&mut self, _: Label, _: Vec<Label>, _: u8) {
         unreachable!("tables have no addresses of their own")
     }
     fn plan(&mut self, lay: &Layout) {

@@ -231,7 +231,7 @@ pub fn object(p: &Program<'_>, pieces: &Pieces, options: Options, plan: &Plan<'_
     let places = start::Places { text: 0, text_size: text.size, thread_block: 0, entry: 0, trap_table: 0, file_names: 0, imports: 0, thread_slot: 0, global_pointer: 0, makes_texts: true };
     start::put(p.target, &places, &options, &mut image[(base + at[TEXT]) as usize..][..start_size]);
     let position = |s: usize| Position { offset: base + at[s], address: at[s] };
-    fill(p, pieces, plan, &Places { text: position(TEXT), readonly: position(READONLY), lines: None, frames: None, symbol: None }, &addresses, &mut image)?;
+    fill(p, pieces, plan, &Places { text: position(TEXT), readonly: position(READONLY), rebased: Position { offset: 0, address: 0 }, lines: None, frames: None, symbol: None }, &addresses, &mut image)?;
     fill_globals(p, plan, &addresses, &mut image, HOMES.map(|h| base + at[h]), |value, field| field.copy_from_slice(&value.to_le_bytes()))?;
     image[(base + at[WRITABLE]) as usize..][..8].copy_from_slice(&start::SLOT_ALWAYS_EMPTY.to_le_bytes());
 

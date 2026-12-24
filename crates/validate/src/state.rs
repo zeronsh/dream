@@ -33,6 +33,8 @@ pub enum Piece {
     Live(u32, Loc, u8),
     Frame(Frame),
     Return,
+    Distance(Value),
+    Case(Value),
 }
 
 pub type Parts = Vec<(Piece, u8)>;
@@ -46,7 +48,7 @@ pub fn cut(p: Piece, len: u8, off: u8, n: u8) -> Piece {
         Piece::Slice(v, o) => Piece::Slice(v, o + off),
         Piece::Const(c) => Piece::Const(c >> (8 * off as u32) & if n >= 8 { u64::MAX } else { (1 << (8 * n as u32)) - 1 }),
         Piece::Live(b, l, o) => Piece::Live(b, l, o + off),
-        Piece::Frame(_) | Piece::Return | Piece::Bool(_) => Piece::Undef,
+        Piece::Frame(_) | Piece::Return | Piece::Bool(_) | Piece::Distance(_) | Piece::Case(_) => Piece::Undef,
         p => p,
     }
 }

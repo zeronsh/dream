@@ -63,7 +63,6 @@ where
     let splits = M::split(f);
     let mut c = Compiler::<M>::new(m, id, splits.last().map_or(f, |s| &s.0));
     M::set_target(&mut c.own, &mut c.a, target);
-    c.tables = target.has_tables();
     c.origins = Some(Box::default());
     let code = c.run();
     let mut origins = *c.origins.take().unwrap();

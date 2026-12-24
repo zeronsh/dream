@@ -62,7 +62,6 @@ where
     let idle = M::idle().take().unwrap_or_else(|| Box::new(Compiler::new(&EMPTY.0, FuncId(0), &EMPTY.1)));
     let mut c = Compiler::rebind(idle, m, id, f);
     M::set_target(&mut c.own, &mut c.a, target);
-    c.tables = target.has_tables();
     let code = c.run();
     M::idle().set(Some(Compiler::rebind(c, &EMPTY.0, FuncId(0), &EMPTY.1)));
     code
@@ -119,7 +118,6 @@ pub(crate) struct Compiler<'a, M: Machine> {
     machine_stack: u32,
     keeps_flags: bool,
     packs_args: bool,
-    tables: bool,
     shares_epilogue: bool,
     returns_at_end: bool,
     origins: Option<Box<Origins>>,
@@ -180,7 +178,6 @@ where
             machine_stack: 0,
             keeps_flags: false,
             packs_args: false,
-            tables: true,
             shares_epilogue: false,
             returns_at_end: false,
             origins: None,

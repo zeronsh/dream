@@ -163,11 +163,11 @@ impl Target {
     pub const fn is_narrow(self) -> bool {
         self.arch.is_narrow()
     }
-    pub fn has_tables(self) -> bool {
-        self.arch.has_fixed_words() || !self.lies_anywhere()
-    }
     pub fn lies_anywhere(self) -> bool {
-        self.form == Form::Library || self.os == Os::Android
+        self.form == Form::Library || matches!(self.os, Os::Linux | Os::Android)
+    }
+    pub fn keeps_addresses(self) -> bool {
+        !self.lies_anywhere() || self.os == Os::Linux && self.form != Form::Library
     }
     pub fn asks_for_thread(self) -> bool {
         self.os == Os::Android && self.form == Form::Library && self.arch == Arch::A64

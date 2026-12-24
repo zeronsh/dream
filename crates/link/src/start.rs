@@ -28,9 +28,17 @@ static AARCH64_FREEBSD: &[u8] = include_bytes!("start/aarch64_freebsd.bin");
 static AARCH64_FREEBSD_HOSTED: &[u8] = include_bytes!("start/aarch64_freebsd_hosted.bin");
 static AARCH64_FREEBSD_LIBRARY: &[u8] = include_bytes!("start/aarch64_freebsd_library.bin");
 
+static REBASE_ON_X86_64: &[u8] = include_bytes!("start/x86_64_rebase.bin");
+static REBASE_ON_AARCH64: &[u8] = include_bytes!("start/aarch64_rebase.bin");
+static REBASE_ON_RISCV64: &[u8] = include_bytes!("start/riscv64_rebase.bin");
+static REBASE_HOSTED_ON_X86_64: &[u8] = include_bytes!("start/x86_64_rebase_hosted.bin");
+static REBASE_HOSTED_ON_AARCH64: &[u8] = include_bytes!("start/aarch64_rebase_hosted.bin");
+static REBASE_HOSTED_ON_RISCV64: &[u8] = include_bytes!("start/riscv64_rebase_hosted.bin");
+
 const SCRATCH_SIZE: u64 = 64 << 30;
 const SCRATCH_SIZE_ON_MACOS: u64 = 16 << 30;
 const SCRATCH_SIZE_ON_IOS: u64 = 256 << 20;
+const SMALLEST_SCRATCH: u64 = 1 << 28;
 const SCRATCH_SIZE_ON_RISCV: u64 = 16 << 30;
 pub const THREAD_BLOCK_SIZE: u64 = dream_ir::THREAD_BLOCK_WORDS as u64 * 8;
 pub const FIRST_OUTPUT_SIZE: u64 = 1024;
@@ -46,17 +54,17 @@ const OF_ANDROID: [&str; 1] = ["__libc_init"];
 const OF_LIBRARIES_ON_ANDROID: [&str; 4] = ["android_set_abort_message", "pthread_key_create", "pthread_setspecific", "pthread_getspecific"];
 pub const SLOT_ALWAYS_EMPTY: u64 = 48;
 
-const X86_64_PARAMS: usize = 40;
+const X86_64_PARAMS: usize = 64;
 const X86_64_LIBRARY_PARAMS: usize = 24;
-const X86_64_ANDROID_PARAMS: [usize; 3] = [0, 56, 40];
+const X86_64_LIBRARY_PARAMS_ON_ANDROID: usize = 40;
 const X86_64_WINDOWS_PARAMS: usize = 32;
 const RESCUE_ON_WINDOWS: std::ops::Range<usize> = 777..978;
 const _: () = assert!(X86_64_WINDOWS_LIBRARY[RESCUE_ON_WINDOWS.start] == 0x53 && X86_64_WINDOWS_LIBRARY[RESCUE_ON_WINDOWS.end - 1] == 0xc3);
 const WORDS_OF_LIBRARY_ON_WINDOWS: u64 = 2240 + 8 * 8160;
 const PLACE_OF_WORDS_ON_WINDOWS: u64 = 64;
 const _: () = assert!(PLACE_OF_WORDS_ON_WINDOWS + WORDS_OF_LIBRARY_ON_WINDOWS <= THREAD_BLOCK_SIZE + SIGNAL_STACK_SIZE);
-const EXPLAINS: usize = 0x748;
-const EXPLAINS_ON_FREEBSD: usize = 0x7b8;
+const EXPLAINS: usize = 0x798;
+const EXPLAINS_ON_FREEBSD: usize = 0x808;
 const _: () = assert!(begins_to_explain(X86_64, EXPLAINS) && begins_to_explain(X86_64_FREEBSD, EXPLAINS_ON_FREEBSD));
 const ROOM_FOR_NEEDS: usize = 96;
 
@@ -70,28 +78,28 @@ const YMM_SAVED: u8 = 2;
 const ZMM_SAVED: u8 = 7;
 const END: u8 = 255;
 
-pub const SYSTEM_ON_ARM: u64 = 832;
-pub const LEAVE_ON_ARM: u64 = 1388;
+pub const SYSTEM_ON_ARM: u64 = 836;
+pub const LEAVE_ON_ARM: u64 = 1392;
 pub const CALL_WRITE_ON_ARM: u64 = 5;
 
-pub const ATTACH_IN_HOSTED: u64 = 0x2ea;
-pub const ATTACH_IN_HOSTED_ON_FREEBSD: u64 = 0x31d;
+pub const ATTACH_IN_HOSTED: u64 = 0x30a;
+pub const ATTACH_IN_HOSTED_ON_FREEBSD: u64 = 0x33d;
 pub const SLOTS_IN_LIBRARY_ON_FREEBSD: [u64; 3] = [0x16e, 0x208, 0x3f7];
-pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 496;
-pub const ATTACH_IN_HOSTED_ON_ARM_LINUX: u64 = 0x280;
+pub const ATTACH_IN_HOSTED_ON_ARM: u64 = 500;
+pub const ATTACH_IN_HOSTED_ON_ARM_LINUX: u64 = 0x284;
 pub const SLOTS_IN_LIBRARY: [u64; 3] = [0x164, 0x1fe, 0x3db];
-pub const SLOTS_IN_HOSTED_ON_ARM_LINUX: [u64; 2] = [0x2f8, 0x4a8];
+pub const SLOTS_IN_HOSTED_ON_ARM_LINUX: [u64; 2] = [0x2fc, 0x4ac];
 pub const SLOTS_IN_LIBRARY_ON_ARM_LINUX: [u64; 2] = [256, 700];
 pub const ATTACH_IN_HOSTED_ON_ANDROID: u64 = 0x308;
-pub const ATTACH_IN_HOSTED_ON_ARM_ANDROID: u64 = 0x274;
+pub const ATTACH_IN_HOSTED_ON_ARM_ANDROID: u64 = 0x278;
 pub const LOADED_ON_ANDROID: u64 = 0x4b1;
-pub const SLOTS_IN_HOSTED_ON_ARM_ANDROID: [u64; 2] = [0x2ec, 0x49c];
-pub const ATTACH_IN_HOSTED_ON_ARM_FREEBSD: u64 = 0x260;
-pub const SLOTS_IN_HOSTED_ON_ARM_FREEBSD: [u64; 2] = [0x2d8, 0x4bc];
+pub const SLOTS_IN_HOSTED_ON_ARM_ANDROID: [u64; 2] = [0x2f0, 0x4a0];
+pub const ATTACH_IN_HOSTED_ON_ARM_FREEBSD: u64 = 0x264;
+pub const SLOTS_IN_HOSTED_ON_ARM_FREEBSD: [u64; 2] = [0x2dc, 0x4c0];
 pub const SLOTS_IN_LIBRARY_ON_ARM_FREEBSD: [u64; 2] = [256, 752];
 
-pub const ATTACH_IN_HOSTED_ON_RISCV: u64 = 464;
-pub const SLOTS_IN_HOSTED_ON_RISCV: [u64; 2] = [560, 1182];
+pub const ATTACH_IN_HOSTED_ON_RISCV: u64 = 470;
+pub const SLOTS_IN_HOSTED_ON_RISCV: [u64; 2] = [566, 1188];
 pub const SLOTS_IN_LIBRARY_ON_RISCV: [u64; 2] = [240, 888];
 
 pub fn thread_block_size(target: Target) -> u64 {
@@ -157,7 +165,7 @@ pub fn place_of_traps(target: Target) -> u64 {
         return 0;
     }
     let params = match target.arch {
-        Arch::X64 if target.os == Os::Android => X86_64_ANDROID_PARAMS[target.form as usize],
+        Arch::X64 if target.os == Os::Android => X86_64_LIBRARY_PARAMS_ON_ANDROID,
         Arch::X64 if target.os == Os::Windows => X86_64_WINDOWS_PARAMS,
         Arch::X64 => X86_64_LIBRARY_PARAMS,
         arch => params_of_library(arch),
@@ -238,6 +246,35 @@ pub fn params_of_x86_library(target: Target) -> usize {
     code(target).len() - X86_64_LIBRARY_PARAMS
 }
 
+pub struct Rebase {
+    pub code: u64,
+    pub words: u64,
+    pub words_end: u64,
+    pub single_end: u64,
+    pub fixed: u64,
+    pub fixed_size: u64,
+    pub start: u64,
+}
+
+pub fn rebase(target: Target) -> &'static [u8] {
+    match (target.arch, target.form) {
+        (Arch::X64, Form::Static) => REBASE_ON_X86_64,
+        (Arch::A64, Form::Static) => REBASE_ON_AARCH64,
+        (Arch::Rv64, Form::Static) => REBASE_ON_RISCV64,
+        (Arch::X64, _) => REBASE_HOSTED_ON_X86_64,
+        (Arch::A64, _) => REBASE_HOSTED_ON_AARCH64,
+        (Arch::Rv64, _) => REBASE_HOSTED_ON_RISCV64,
+        (Arch::Wasm32, _) => &[],
+    }
+}
+
+pub fn put_rebase(target: Target, r: &Rebase, out: &mut [u8]) {
+    let params = [r.code, r.words, r.words_end, r.single_end, r.fixed, r.fixed_size, r.start].map(|v| (v as u32).to_le_bytes()).concat();
+    out.copy_from_slice(rebase(target));
+    let at = out.len() - params.len();
+    out[at..].copy_from_slice(&params);
+}
+
 pub const LAYOUT_IN_BARE: u64 = 0x2c8;
 pub const LAYOUT_IN_BARE_ON_ARM: u64 = 0x1d8;
 pub const LAYOUT_SIZE: usize = 200;
@@ -280,14 +317,9 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             assert_eq!(params.len(), X86_64_WINDOWS_PARAMS);
             params
         }
-        Arch::X64 if target.os == Os::Android => {
-            let from_text = |v: u64| v.wrapping_sub(p.text).to_le_bytes();
-            let common = [p.thread_block, p.trap_table, p.file_names, p.imports];
-            let params = match target.form {
-                Form::Library => common.into_iter().chain([p.thread_slot]).flat_map(from_text).collect::<Vec<u8>>(),
-                _ => SCRATCH_SIZE.to_le_bytes().into_iter().chain(common.into_iter().chain([signal_stack, p.entry]).flat_map(from_text)).collect(),
-            };
-            assert_eq!(params.len(), X86_64_ANDROID_PARAMS[target.form as usize]);
+        Arch::X64 if target.os == Os::Android && target.form == Form::Library => {
+            let params = [p.thread_block, p.trap_table, p.file_names, p.imports, p.thread_slot].map(|v| v.wrapping_sub(p.text).to_le_bytes()).concat();
+            assert_eq!(params.len(), X86_64_LIBRARY_PARAMS_ON_ANDROID);
             params
         }
         Arch::X64 if target.form == Form::Library => {
@@ -300,10 +332,11 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
             params
         }
         Arch::X64 => {
-            let scratch = if p.makes_texts || target.form == Form::Hosted { SCRATCH_SIZE } else { 0 };
-            let mut params = scratch.to_le_bytes().to_vec();
-            params.extend([p.thread_block, signal_stack, p.entry, p.text, p.trap_table, p.file_names].map(|v| (v as u32).to_le_bytes()).concat());
-            params.extend(if target.form == Form::Hosted { p.imports } else { needs_more(options) as u64 }.to_le_bytes());
+            let from_text = |v: u64| v.wrapping_sub(p.text);
+            let is_static = target.form == Form::Static;
+            let scratch = if p.makes_texts || !is_static { SCRATCH_SIZE } else { 0 };
+            let imports = if is_static { needs_more(options) as u64 } else { from_text(p.imports) };
+            let params = [scratch, from_text(p.thread_block), from_text(p.trap_table), from_text(p.file_names), imports, from_text(signal_stack), from_text(p.entry), p.text & u32::MAX as u64 | p.text_size << 32].map(u64::to_le_bytes).concat();
             assert_eq!(params.len(), X86_64_PARAMS);
             params
         }
@@ -326,7 +359,9 @@ pub fn put(target: Target, p: &Places, options: &Options, out: &mut [u8]) {
                 _ if target.os.is_apple() => SCRATCH_SIZE_ON_MACOS,
                 _ => SCRATCH_SIZE,
             };
-            params.extend(scratch.to_le_bytes());
+            let place = if target.os.is_apple() { 0 } else { p.text };
+            assert!(place < SMALLEST_SCRATCH && scratch % SMALLEST_SCRATCH == 0);
+            params.extend((scratch | place).to_le_bytes());
             params.extend(needs(target.arch, options));
             assert!(params.len() <= FIXED_PARAMS);
             if target.form != Form::Static {
