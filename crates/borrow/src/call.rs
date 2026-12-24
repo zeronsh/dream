@@ -7,6 +7,7 @@ use crate::sets::Set;
 use crate::state::{Cell, Val};
 use crate::token::{NOWHERE, Token};
 use dream_base::{List, Span, Symbol, sym};
+use dream_sema::resolve;
 use dream_thir::reads::{Read, note};
 use dream_thir::*;
 use std::sync::Arc;
@@ -189,7 +190,7 @@ impl<'a> Checker<'a> {
             self.check_slices_kept(callee, sig, targs, self.span(e));
         }
         if overlap == Callbacks::Parallel {
-            self.check_shared_by_threads(targs, self.span(e));
+            self.check_shared_by_threads(sig, targs, self.span(e));
         }
         if sig.is_some_and(|s| s.empties) {
             self.empty(list[0].value);
@@ -358,15 +359,25 @@ impl<'a> Checker<'a> {
         let ExprKind::Local(l) = self.b.exprs[f].kind else { return false };
         matches!(self.ty(f).kind(), TyKind::Closure(..)) && self.s.state.born[l.0 as usize] > begun
     }
-    pub fn check_shared_by_threads(&mut self, targs: Tys, span: Span) {
+    pub fn check_shared_by_threads(&mut self, sig: Option<&FnSig>, targs: Tys, span: Span) {
         let mut seen = vec![];
-        let mut work: Vec<(Ty, LocalId)> = targs.iter().map(|t| (*t, LocalId::NONE)).collect();
+        let (reached, endless) = self.reached_through(sig, targs);
+        if let Some(t) = endless {
+            return self.report_confined(t, LocalId::NONE, true, span);
+        }
+        let mut work: Vec<(Ty, LocalId)> = targs.iter().copied().chain(reached).map(|t| (t, LocalId::NONE)).collect();
         while let Some((t, holder)) = work.pop() {
-            if let TyKind::Closure(_, i, _) = t.kind() {
-                if !seen.contains(&i) && let Some(c) = self.b.closures.raw.get(i as usize) {
+            t.any(&mut |x| {
+                if let TyKind::Closure(_, i, _) = x.kind()
+                    && !seen.contains(&i)
+                    && let Some(c) = self.b.closures.raw.get(i as usize)
+                {
                     seen.push(i);
                     work.extend(c.captures.iter().map(|q| (self.b.locals[q.local].ty, q.local)));
                 }
+                false
+            });
+            if matches!(t.kind(), TyKind::Closure(..)) {
                 continue;
             }
             if self.is_callback(t) && !matches!(t.kind(), TyKind::Fn(_)) {
@@ -377,6 +388,35 @@ impl<'a> Checker<'a> {
                 return self.report_confined(t, holder, k & props::CONFINED != 0, span);
             }
         }
+    }
+    fn reached_through(&self, sig: Option<&FnSig>, targs: Tys) -> (Vec<Ty>, Option<Ty>) {
+        let p = self.p;
+        let env = self.sig.map_or(&[][..], |s| &s.generics.bounds);
+        let mut known: Vec<(Ty, TraitRef, u32, Ty)> = sig.map_or(&[][..], |s| &s.generics.bounds).iter().map(|b| (b.ty.subst(targs), TraitRef { def: b.trait_.def, args: subst_tys(b.trait_.args, targs) }, 0, b.ty.subst(targs))).collect();
+        let mut out = vec![];
+        let mut next = 0;
+        while let Some((of, t, depth, whose)) = known.get(next).copied() {
+            next += 1;
+            for t in resolve::with_supers(p, of, t) {
+                for name in p.traits.get(&t.def).map_or(&[][..], |t| &t.assoc) {
+                    let asked = Ty::new(TyKind::Assoc { of, trait_: t.def, args: t.args, name: *name });
+                    let found = resolve::normalize_in(p, env, asked);
+                    if !out.contains(&found) {
+                        out.push(found);
+                    }
+                    for more in resolve::promised(p, asked) {
+                        if known.iter().any(|k| (k.0, k.1) == (found, more)) {
+                            continue;
+                        }
+                        if resolve::too_far(found, depth + 1) {
+                            return (out, Some(whose));
+                        }
+                        known.push((found, more, depth + 1, whose));
+                    }
+                }
+            }
+        }
+        (out, None)
     }
     pub fn check_given_callback(&mut self, f: ExprId, repeated: bool, overlap: Callbacks, entered: Option<Entered>) {
         match self.ty(f).kind() {

@@ -34,8 +34,9 @@ impl<'a> Checker<'a> {
                 self.check_starts(callee, u64::MAX, x.span);
                 self.check_shared_arguments(callee, x.span);
                 self.check_slices_kept(callee, self.p.sig(def), args, x.span);
-                if self.p.sig(def).callbacks == Callbacks::Parallel {
-                    self.check_shared_by_threads(args, x.span);
+                let sig = self.p.sig(def);
+                if sig.callbacks == Callbacks::Parallel {
+                    self.check_shared_by_threads(Some(sig), args, x.span);
                 }
                 Val::NONE
             }

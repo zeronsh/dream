@@ -1,0 +1,118 @@
+use std.refs.Ref
+
+trait Maker {
+    type Out
+    fn make(self) -> Self.Out
+        needs Alloc
+    fn hit(self, it: Self.Out)
+}
+
+trait Source: Maker {
+    type Inner: Maker
+    fn inner(self) -> Self.Inner
+}
+
+struct Counts {}
+
+struct Plain {}
+
+struct Outer {}
+
+struct Chain<T> { item: [T; 0] }
+
+impl Maker for Counts {
+    type Out = Ref<u64>
+    fn make(self) -> Ref<u64>
+        needs Alloc
+    {
+        Ref.new(0)
+    }
+    fn hit(self, it: Ref<u64>) { it.set(it.get() + 1) }
+}
+
+impl Maker for Plain {
+    type Out = u64
+    fn make(self) -> u64 { 1 }
+    fn hit(self, it: u64) {}
+}
+
+impl Maker for Outer {
+    type Out = u64
+    fn make(self) -> u64 { 1 }
+    fn hit(self, it: u64) {}
+}
+
+impl Source for Outer {
+    type Inner = Counts
+    fn inner(self) -> Counts { Counts {} }
+}
+
+impl Source for Plain {
+    type Inner = Plain
+    fn inner(self) -> Plain { Plain {} }
+}
+
+impl Source for Counts {
+    type Inner = Plain
+    fn inner(self) -> Plain { Plain {} }
+}
+
+trait Endless {
+    type Next: Endless
+}
+
+impl<T> Endless for Chain<T> {
+    type Next = Chain<Chain<T>>
+}
+
+struct Holder<F> { run: F }
+
+@parallel
+fn at_once<T: Maker>(m: T, xs: [u64])
+    needs Alloc
+{
+    let it = m.make()
+    xs.par_each(|x| m.hit(it))
+}
+
+@parallel
+fn one_further<T: Source>(m: T, xs: [u64])
+    needs Alloc
+{
+    let inner = m.inner()
+    let it = inner.make()
+    xs.par_each(|x| inner.hit(it))
+}
+
+@parallel
+fn without_end<T: Endless>(m: T, xs: [u64]) { xs.par_each(|x| {}) }
+
+fn unmarked<T: Maker>(m: T, xs: [u64])
+    needs Alloc
+{
+    at_once(m, xs)
+}
+
+fn main()
+    needs Alloc
+{
+    let xs: Vec<u64> = [1; 100]
+    at_once(Plain {}, xs)
+    at_once(Outer {}, xs)
+    one_further(Plain {}, xs)
+    one_further(Outer {}, xs)
+    one_further(Counts {}, xs)
+    at_once(Counts {}, xs)
+    without_end(Chain { item: [0u8; 0] }, xs)
+    let seen = Ref.new(0u64)
+    let limit = 5u64
+    let harmless = (|x: u64| x < limit, 1)
+    xs.par_each(|x| { _ = (harmless.0)(x) })
+    let pair = (|x: u64| seen.set(seen.get() + x), 1)
+    xs.par_each(|x| (pair.0)(x))
+    xs.par_each(pair.0)
+    let holder = Holder { run: || seen.set(1) }
+    xs.par_each(|x| (holder.run)())
+    let perhaps = Some(|x: u64| seen.set(x))
+    xs.par_each(|x| { if perhaps is Some(f) { f(x) } })
+}
