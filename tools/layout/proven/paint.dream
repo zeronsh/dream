@@ -109,12 +109,11 @@ impl<F: Font> Desk<F> {
         (long, deep)
     }
 
-    fn paint_run<P: Paint>(mut self, mut eye: Eye, w: Walk, from: i64, to: i64, mut out: P) -> i64
+    fn paint_run<P: Paint>(self, mut eye: Eye, w: Walk, from: i64, to: i64, mut out: P) -> i64
         needs Alloc
         requires is_ready(self) &&
             w.n < self.page.kids.tree.store.batches.len &&
             self.page.kids.tree.store.batches[w.n].count as usize > FULL
-        ensures identical(old(self), self)
     {
         let b = self.page.kids.tree.store.batches[w.n]
         let z = b.shape as usize
@@ -156,6 +155,86 @@ impl<F: Font> Desk<F> {
         w.at +% step *% count
     }
 
+    fn paint_flat<P: Paint>(
+        self,
+        mut eye: Eye,
+        w: Walk,
+        from: i64,
+        to: i64,
+        mut out: P
+    ) -> (usize, i64)
+        needs Alloc
+        requires is_ready(self) &&
+            w.n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[w.n].count > 0 &&
+            self.page.kids.tree.store.batches[w.n].count as usize <= FULL
+        ensures w.r <= result.0
+    {
+        let n = w.n
+        let o = w.o
+        let c = self.page.kids.tree.store.batches[n].count as usize
+        let calm = !o.row && !o.bent
+        var r = w.r
+        var at = w.at
+        while r < c
+            invariant w.r <= r
+        {
+            let j = self.page.kids.tree.store.slot(n, r)
+            let z = self.page.kids.tree.store.shape(n, j) as usize
+            assert z < self.page.shapes.len by its_level_tells(self.page.kids.tree, n, j)
+            if z == 0 { break }
+            let link = self.page.kids.tree.store.link(n, j)
+            if link != 0 && self.page.shapes[z].open != NO_PART { break }
+            let v = self.page.kids.tree.store.long(n, j)
+            assert 0 <= v by a_long_is_short(self.page.kids.tree.store, n, j)
+            let here = o.y +% at
+            if calm {
+                if here >= to { return (max(c, w.r), at) }
+                if here +% v <= from {
+                    at = at +% v +% o.gap
+                    r += 1
+                    continue
+                }
+            }
+            let (along, side) = if o.row {
+                (self.page.shapes[z].w, self.page.shapes[z].h)
+            } else {
+                (self.page.shapes[z].h, self.page.shapes[z].w)
+            }
+            let long = if o.bent && along.pull != 0 {
+                stretched(v, along, o.level)
+            } else {
+                min(v, LIMIT)
+            }
+            var deep = 0i64
+            if side.pull != 0 {
+                deep = within(side.least as i64, side.most as i64, o.deep)
+            } else if o.row {
+                deep = min(self.page.kids.tree.store.deep(n, j) as i64, LIMIT)
+            } else if self.page.shapes[z].steady {
+                deep = max(0, min(self.page.shapes[z].natural.least, LIMIT))
+            } else {
+                break
+            }
+            let side_at = if o.across == Start { 0 } else { shift(o.across, o.deep - deep) }
+            let b = if o.row {
+                Rect { x: o.x +% at, y: o.y +% side_at, w: long, h: deep }
+            } else {
+                Rect { x: o.x +% side_at, y: here, w: deep, h: long }
+            }
+            at = at +% long +% o.gap
+            r += 1
+            if !is_seen(b, from, to) { continue }
+            let parts = self.page.shapes[z].parts.len
+            if parts > 1 && !(eye.z == z && eye.w == b.w && eye.h == b.h) {
+                eye.solve(self.page.font, self.page.shapes[z], link, 0, 0, b.w, b.h)
+                if self.page.shapes[z].holes.len == 0 { eye.z = z; eye.w = b.w; eye.h = b.h }
+            }
+            out.run(self.page.kids.tree.store.name(n, j) as usize, 1, b, 0, 0, z, eye.f, parts)
+        }
+        (r, at)
+    }
+
     fn paint_next<P: Paint>(
         mut self,
         mut eye: Eye,
@@ -190,6 +269,12 @@ impl<F: Font> Desk<F> {
         if c > FULL {
             walks[last].r = c
             walks[last].at = self.paint_run(mut eye, w, from, to, mut out)
+            return
+        }
+        let (r, at) = self.paint_flat(mut eye, w, from, to, mut out)
+        if r > w.r {
+            walks[last].r = r
+            walks[last].at = at
             return
         }
         let j = self.page.kids.tree.store.slot(n, w.r)

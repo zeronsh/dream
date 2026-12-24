@@ -182,7 +182,7 @@ impl<F: Font> Desk<F> {
             m < self.page.kids.tree.store.batches.len
         let z = self.page.kids.tree.store.shape(m, j) as usize
         assert z < self.page.shapes.len by its_level_tells(self.page.kids.tree, m, j)
-        if self.page.shapes[z].w.pull == 0 { return 0 }
+        if self.page.shapes[z].w.pull == 0 || self.page.shapes[z].holes.len == 0 { return 0 }
         let room = self.room_of(m)
         assert is_whole(self.page.kids.tree) by all_stay_whole(before, self)
         assert is_box(self, m, j) by it_is_still_a_box(before, self, m, j)

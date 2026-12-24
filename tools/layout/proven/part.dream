@@ -96,6 +96,13 @@ impl<F: Font> Desk<F> {
         assert is_kept(before, self) by it_is_kept_on(before, mid, self)
     }
 
+    pub fn is_in_run(self, name: usize) -> bool {
+        if name >= 16 * self.page.kids.tree.names.dir.len { return false }
+        let n = self.page.kids.tree.names.at(name) as usize / 64
+        n < self.page.kids.tree.store.batches.len &&
+            self.page.kids.tree.store.batches[n].count as usize > FULL
+    }
+
     pub fn part(mut self, name: usize)
         needs Alloc
         requires is_whole(self.page.kids.tree) &&
@@ -105,6 +112,10 @@ impl<F: Font> Desk<F> {
     {
         ghost let before = self
         assert is_kept(before, self) by nothing_is_lost(before, self)
+        if !self.is_in_run(name) {
+            assert is_well(before, self) by it_is_well(before, self)
+            return
+        }
         for _ in 0..2
             invariant is_kept(before, self) && is_healthy(self)
         {

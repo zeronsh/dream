@@ -236,6 +236,31 @@ impl<F: Font> Desk<F> {
         o
     }
 
+    fn place_near(mut self, mut eye: Eye, m: usize, i: usize, at: usize, deep: usize) -> Rect
+        needs Alloc
+        requires is_ready(self) &&
+            is_box(self, m, i) &&
+            at <= self.page.kids.tree.store.batches[m].count as usize &&
+            0 <= self.width &&
+            self.width <= LIMIT &&
+            0 <= self.height &&
+            self.height <= LIMIT
+        ensures is_fine(old(self), self) && is_ready(self)
+    {
+        ghost let before = self
+        assert is_fine(before, self) by nothing_is_new(before, self)
+        if m == 0 { return Rect { x: 0, y: 0, w: self.width, h: self.height } }
+        if deep == 0 { return self.place_box(mut eye, m, i, at) }
+        let s = self.step_up(m, i, at)
+        let r =
+            self.place_near(mut eye, s.m, s.i, self.page.kids.tree.store.rank(s.m, s.i), deep - 1)
+        assert is_step(self, s) by a_step_stays(before, self, s)
+        ghost let mid = self
+        let o = self.step_down(mut eye, s, r)
+        assert is_fine(before, self) by it_stays_fine(before, mid, self)
+        o
+    }
+
     fn above_run(self, n: usize) -> Step
         requires is_ready(self) &&
             0 < n &&
@@ -282,7 +307,7 @@ impl<F: Font> Desk<F> {
         )
         if count <= FULL || x < first || x - first >= count { return None }
         let s = self.above_run(n)
-        let r = self.place_box(mut eye, s.m, s.i, self.page.kids.tree.store.rank(s.m, s.i))
+        let r = self.place_near(mut eye, s.m, s.i, self.page.kids.tree.store.rank(s.m, s.i), 32)
         assert is_box(self, s.m, s.i) by it_is_still_a_box(before, self, s.m, s.i)
         ghost let mid = self
         let p = self.page.kids.tree.store.shape(s.m, s.i) as usize
@@ -327,7 +352,7 @@ impl<F: Font> Desk<F> {
     {
         if self.find(x) is Some(p) {
             assert is_at(self, p, x)
-            return Some(self.place_box(mut eye, p.m, p.j, p.r))
+            return Some(self.place_near(mut eye, p.m, p.j, p.r, 32))
         }
         if self.place_in_run(mut eye, x) is Some(a) { Some(a.0) } else { None }
     }

@@ -8,7 +8,7 @@ use change.told
 use clad
 use desk.{Desk, is_cured, kid}
 use find
-use find.is_at
+use find.{Place, is_at}
 use fitting.{is_for_a_row, is_meant_for}
 use grow.nothing_happened
 use ledger.{link_of, name_at, under}
@@ -132,8 +132,20 @@ impl<F: Font> Desk<F> {
     {
         ghost let before = self
         assert is_well(before, self) by nothing_happened(before, self)
+        if self.find(x) is Some(p) { return self.dress_at(p, x, z) }
+        false
+    }
+
+    pub fn dress_at(mut self, p: Place, x: usize, z: u32) -> bool
+        needs Alloc
+        requires is_whole(self.page.kids.tree) &&
+            identical(self.page.kids.gap, no_gap()) &&
+            is_at(self, p, x)
+        ensures is_well(old(self), self)
+    {
+        ghost let before = self
+        assert is_well(before, self) by nothing_happened(before, self)
         if z == 0 || z as usize >= self.page.shapes.len { return false }
-        let p = if self.find(x) is Some(p) { p } else { return false }
         assert is_at(self, p, x) && is_seat_of(self.page.kids.tree.store, p.m, p.j)
         ghost let t = self.page.kids.tree
         let link = self.page.kids.tree.store.link(p.m, p.j) as usize

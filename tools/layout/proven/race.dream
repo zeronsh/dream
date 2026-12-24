@@ -20,13 +20,10 @@ fn sh(mut l: Layout<Ink>, parts: [Part]) -> u32
     if l.shape(parts) is Some(v) { v } else { panic("no shape") }
 }
 
-fn add_all(mut l: Layout<Ink>, up: usize, s: u32, n: usize) -> Vec<usize>
+fn add_all(mut l: Layout<Ink>, up: usize, s: u32, n: usize) -> usize
     needs Alloc
 {
-    var out: Vec<usize> = []
-    let first = must(l.push_many(up, s, n))
-    for i in 0..n { out.push(first + i) }
-    out
+    must(l.push_many(up, s, n))
 }
 
 fn wide_enough(v: i32) -> i32
@@ -101,7 +98,7 @@ pub fn build(what: str, n: usize, keep: bool) -> World
         }
         let row = sh(mut it, one(first_of(it, looks[0])))
         let all = add_all(mut it, 0, row, n)
-        if keep { for x in all { leaves.push(x) } }
+        if keep { for x in all..all + n { leaves.push(x) } }
         boxes += n
     } else if what == "deep" || what == "nest" {
         for i in 0..8 {
@@ -156,7 +153,7 @@ pub fn build(what: str, n: usize, keep: bool) -> World
         for _ in 0..n / 81 {
             let s = must(it.push(0, section, NONE))
             let all = add_all(mut it, s, row, 20)
-            if keep { for x in all { leaves.push(x) } }
+            if keep { for x in all..all + 20 { leaves.push(x) } }
             boxes += 81
             mid = s
         }
@@ -284,7 +281,7 @@ fn ink(what: str) -> Vec<Vec<i32>>
     out
 }
 
-struct Screen { sum: i64, boxes: usize, runs: usize, out: Vec<[i32; 4]> }
+pub struct Screen { sum: i64, boxes: usize, runs: usize, out: Vec<[i32; 4]> }
 
 impl Paint for Screen {
     fn run(

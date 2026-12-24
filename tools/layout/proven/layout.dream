@@ -4,6 +4,7 @@ use calm.{a_cure_is_fine, is_ruled, nobody_is_sick}
 use desk.{Desk, is_cured, is_no_sicker}
 use dress
 use find
+use find.{Place as Spotted, is_at}
 use grow
 use learn
 use look.{ANY, LIMIT, Holds, Kids, Look, Part, Place}
@@ -115,16 +116,6 @@ impl<F: Font> Desk<F> {
             self.calm()
         } else {
             self.lost = true
-        }
-    }
-
-    fn shape_of(self, name: usize) -> Option<usize>
-        requires identical(self.page.kids.gap, no_gap())
-    {
-        if self.find(name) is Some(p) {
-            Some(self.page.kids.tree.store.shape(p.m, p.j) as usize)
-        } else {
-            None
         }
     }
 
@@ -365,19 +356,33 @@ impl<F: Font> Layout<F> {
         Some(t)
     }
 
+    @inline
+    fn wear(mut self, p: Spotted, name: usize, shape: u32) -> bool
+        needs Alloc
+        requires is_at(self.desk, p, name)
+    {
+        let done = self.desk.dress_at(p, name, shape)
+        self.desk.calm()
+        done
+    }
+
     pub fn style(mut self, name: usize, part: usize, look: u32) -> bool
         needs Alloc
     {
-        self.desk.part(name)
-        self.desk.calm()
-        let was = if self.desk.shape_of(name) is Some(z) { z as u32 } else { return false }
+        if self.desk.is_in_run(name) {
+            self.desk.part(name)
+            self.desk.calm()
+        }
+        let p = if self.desk.find(name) is Some(p) { p } else { return false }
+        let was = self.desk.page.kids.tree.store.shape(p.m, p.j)
         let e = Edit { shape: was, part: part as u32, look: look }
         let at = ((was *% 7 +% part as u32) *% 31 +% look) as usize & 1023
-        if self.recent[at].edit != e {
-            let t = if self.learn(e) is Some(t) { t } else { return false }
-            self.recent[at] = Recent { edit: e, to: t }
+        if self.recent[at].edit == e {
+            return self.wear(p, name, self.recent[at].to)
         }
-        self.dress(name, self.recent[at].to)
+        let t = if self.learn(e) is Some(t) { t } else { return false }
+        self.recent[at] = Recent { edit: e, to: t }
+        self.dress(name, t)
     }
 
     pub fn place(mut self, name: usize) -> Option<Rect>
