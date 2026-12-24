@@ -22,6 +22,13 @@ const BEFORE_THE_SLOTS: u32 = 1_000_003;
 const BETWEEN: u32 = 500_000;
 const OTHER_ALIGN_LOG2: u8 = 10;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Lies {
+    First,
+    Apart,
+    Last,
+}
+
 #[derive(Clone, Debug)]
 pub struct Run {
     pub outcome: Outcome,
@@ -44,21 +51,26 @@ impl Host for NoCalls {
 }
 
 pub fn run(m: &Module, f: FuncId, mem: &[u8], limits: Limits) -> Run {
-    run_with(m, f, mem, limits, false)
+    run_with(m, f, mem, limits, Lies::First)
 }
-fn run_with(m: &Module, f: FuncId, mem: &[u8], limits: Limits, input_is_last: bool) -> Run {
+fn run_with(m: &Module, f: FuncId, mem: &[u8], limits: Limits, input: Lies) -> Run {
     let mut k = match Machine::with(m, limits, Box::new(NoCalls)) {
         Ok(k) => k,
         Err(_) => return Run { outcome: Outcome::OutOfMemory, mem: vec![], undef: vec![], trace: vec![], at: String::new(), steps: 0, loaded_undefined: false, split_nan: false },
     };
-    let p = if input_is_last {
+    if input != Lies::First {
         k.mem.leave_out(BEFORE_THE_SLOTS);
+    }
+    let p = if input == Lies::Last {
         let p = k.mem.allocate_as(BEFORE_THE_SLOTS + BETWEEN, Kind::Host, mem.len() as u64, OTHER_ALIGN_LOG2, true).unwrap();
         k.mem.poke(p.w[0], mem).unwrap();
         p
     } else {
         k.buffer(mem, MEM_ALIGN).unwrap()
     };
+    if input == Lies::Apart {
+        k.mem.leave_out(77);
+    }
     let (outcome, at) = k.call_located(f, &[p]);
     let (mem, undef) = k.read(p, mem.len() as u64).unwrap();
     Run { outcome, mem, undef, trace: std::mem::take(&mut k.trace), at, steps: limits.fuel - k.fuel, loaded_undefined: k.mem.loaded_undefined, split_nan: k.mem.split_nan }
@@ -302,9 +314,11 @@ impl Source {
                     }
                 }
             }
-            let moved = run_with(&m, c.entry, &c.mem, FUZZ_LIMITS, true);
-            if moved.outcome != r.outcome || moved.mem != r.mem {
-                return Err("the result depends on where the memory lies".into());
+            for input in [Lies::Apart, Lies::Last] {
+                let moved = run_with(&m, c.entry, &c.mem, FUZZ_LIMITS, input);
+                if moved.outcome != r.outcome || moved.mem != r.mem {
+                    return Err("the result depends on where the memory lies".into());
+                }
             }
         }
         Ok(r)
