@@ -82,8 +82,12 @@ impl Installed {
         self.dir.join("bin/dream.std.new")
     }
     fn within(&self, shell: &str, waits: bool) -> Command {
-        let mut c = Command::new("sh");
-        c.args(["-c", &format!("{shell} exec \"$0\" \"$@\"")]).arg(self.dir.join("bin/dream")).args(["build", "-O", "--no-cache", "--target=x86_64-linux", "--emit=ir", "-o"]).arg(self.dir.join("program"));
+        let compiler = self.dir.join("bin/dream");
+        let mut c = Command::new(if shell.is_empty() { &compiler } else { Path::new("sh") });
+        if !shell.is_empty() {
+            c.args(["-c", &format!("{shell} exec \"$0\" \"$@\"")]).arg(&compiler);
+        }
+        c.args(["build", "-O", "--no-cache", "--target=x86_64-linux", "--emit=ir", "-o"]).arg(self.dir.join("program"));
         c.arg(repository().join("tests/run/derives.dream")).env_remove("DREAM_WAITS_FOR_STD").env("XDG_CACHE_HOME", self.dir.join("cache")).current_dir(&self.dir);
         if waits {
             c.env("DREAM_WAITS_FOR_STD", "1");
@@ -119,9 +123,10 @@ fn the_first_programs_are_made_before_the_image_is_there() {
     let at = Installed::new("first");
     let early: Vec<_> = (0..4).map(|_| at.within("", false).stdout(std::process::Stdio::piped()).spawn().unwrap()).collect();
     let early: Vec<Output> = early.into_iter().map(|c| c.wait_with_output().unwrap()).collect();
+    early.iter().for_each(|e| assert!(e.status.success(), "{}", String::from_utf8_lossy(&e.stderr)));
     assert!(comes(|| at.image().is_file()));
     let later = at.builds("", false);
-    assert!(early.iter().all(|e| e.status.success() && e.stdout == later.as_bytes()));
+    assert!(early.iter().all(|e| e.stdout == later.as_bytes()));
     assert!(comes(|| !at.new_image().exists()) && !at.dir.join("cache").exists());
 }
 

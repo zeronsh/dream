@@ -1,3 +1,7 @@
+#[cfg(unix)]
+#[path = "common/skipped.rs"]
+mod told;
+
 use dream_base::par::par_for;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -185,7 +189,7 @@ fn tasks_keep_time_however_the_program_reaches_what_waits() {
 fn a_library_holds_what_stands_with_the_functions_it_exports() {
     let has_c = Command::new("cc").arg("--version").output().is_ok_and(|o| o.status.success());
     if !has_c {
-        return;
+        return told::skipped("programs in C with a library of Dream", "this system has no cc");
     }
     const PROGRAM: &str = "#include <stdint.h>\n#include <stdio.h>\nuint32_t called_by_c(uint32_t);\nuint32_t sum_by_c(void);\nuint32_t rests_by_c(uint32_t);\nint main() { printf(\"%u %u %u\\n\", called_by_c(1), sum_by_c(), rests_by_c(5)); }\n";
     let shared = if cfg!(target_os = "macos") { "liba.dylib" } else { "liba.so" };

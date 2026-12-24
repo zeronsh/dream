@@ -377,8 +377,8 @@ fn a_library_leaves_nothing_behind_when_it_is_unloaded() {
 
 #[test]
 fn bits_lie_where_c_puts_them() {
-    if cfg!(windows) || !has("cc") || !has("python3") {
-        return;
+    if !has("cc") || !has("python3") {
+        return skipped("the bits of C", "this system has no cc or no python3");
     }
     let root = repository();
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bits");

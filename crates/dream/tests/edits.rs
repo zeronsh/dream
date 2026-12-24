@@ -782,10 +782,12 @@ fn builds_after_edits_of_the_corpus_equal_clean_builds() {
     campaign("edits-corpus", corpus.len(), 8, &MODES, in_a_file(edit), |i| alone(&corpus[i % corpus.len()]));
 }
 
+const HAS_BITS_THAT_C_ON_WINDOWS_PUTS_ELSEWHERE: &str = "bit_fields.dream";
+
 #[test]
 fn builds_after_edits_of_declarations_of_c_equal_clean_builds() {
     let dir = fresh("edits-foreign-start");
-    let corpus: Vec<Sources> = files_in("tests/foreign").iter().map(|p| with_its_assumptions(&dir, alone(p))).collect();
+    let corpus: Vec<Sources> = files_in("tests/foreign").iter().filter(|p| !cfg!(windows) || !p.ends_with(HAS_BITS_THAT_C_ON_WINDOWS_PUTS_ELSEWHERE)).map(|p| with_its_assumptions(&dir, alone(p))).collect();
     remove(&dir);
     let programs = |i: usize| corpus[i % corpus.len()].clone();
     let in_the_program = |edit: fn(&mut Rng, &mut Sources)| {
@@ -2195,7 +2197,8 @@ fn work_on_a_workspace_after_edits_equals_clean_work() {
                 }
             }
             let how = ["check", "build", "test", "editor"][r.below(4)];
-            let place = |b: &Built| b.diagnostics.replace(&*clean.to_string_lossy(), &kept.to_string_lossy());
+            let [shown_clean, shown_kept] = [&clean, &kept].map(|d| dream_base::system::shown(d).to_string_lossy().into_owned());
+            let place = |b: &Built| b.diagnostics.replace(&shown_clean, &shown_kept);
             if how == "editor" && now[0].0.ends_with(".dream") {
                 let asked = ((first + case) * steps + step) as u64;
                 let one = seen_in_the_editor(|| command(&COMPILER, &kept, &[]), &kept, &now, true, asked);

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const MODES: [&[&str]; 3] = [&[], &["-O"], &["--small"]];
+const USE_THE_SCREEN_OR_THE_GRAPHICS_CARD: [&str; 4] = ["direct.dream", "frames.dream", "paint.dream", "window_by_hand.dream"];
 
 fn programs_for_windows() -> Vec<PathBuf> {
     let files = std::fs::read_dir(repository().join("tests/foreign/windows")).unwrap().map(|e| e.unwrap().path());
@@ -26,6 +27,9 @@ fn programs_use_libraries_of_windows() {
         let dir = folder(&format!("windows-{file}-{}", i % MODES.len()), path.parent().unwrap());
         good(dream(&dir, &[&["build", "--accept-assume", "--target=x86_64-windows"], mode, &[file, "-o", "program.exe"]].concat()), file);
         if cfg!(windows) {
+            if std::env::var_os("DREAM_WITHOUT_A_SCREEN").is_some() && USE_THE_SCREEN_OR_THE_GRAPHICS_CARD.contains(&file) {
+                return skipped(&format!("the run of {file} {mode:?}"), "DREAM_WITHOUT_A_SCREEN keeps the tests away from the screen and the graphics card");
+            }
             let said = good(run(dir.join("program.exe").to_str().unwrap(), &[], &dir), file);
             if is_skipped(file, &said) {
                 return;

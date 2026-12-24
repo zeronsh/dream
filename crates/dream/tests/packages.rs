@@ -1,3 +1,7 @@
+#[path = "common/places.rs"]
+mod places;
+
+use places::{address_of, whole};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -23,7 +27,7 @@ impl Place {
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packages").join(name);
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join("app")).unwrap();
-        Place { folder: folder.canonicalize().unwrap() }
+        Place { folder: whole(&folder) }
     }
     fn write(&self, path: &str, text: &str) {
         let at = self.folder.join(path);
@@ -50,7 +54,7 @@ impl Place {
         git(&folder, &["rev-parse", "HEAD"])
     }
     fn address(&self, name: &str) -> String {
-        format!("file://{}/{name}", self.folder.display())
+        format!("{}/{name}", address_of(&self.folder))
     }
     fn dream(&self, folder: &str, args: &[&str]) -> Output {
         let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("packages-cache");

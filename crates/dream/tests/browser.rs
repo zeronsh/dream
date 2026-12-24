@@ -1,9 +1,12 @@
 #[path = "common/page.rs"]
 mod page;
+#[path = "common/skipped.rs"]
+mod told;
 
 use page::{Site, build, node, repository, scratch};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use told::skipped;
 
 const PAGE: &str = include_str!("../src/web/page.html");
 
@@ -12,7 +15,7 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 fn chrome() -> Option<MutexGuard<'static, ()>> {
     let name = std::env::var("DREAM_CHROME").unwrap_or("google-chrome".into());
     if std::process::Command::new(&name).arg("--version").output().is_err() {
-        eprintln!("no {name} here, and DREAM_CHROME names no other");
+        skipped("pages in a browser", &format!("there is no {name} here, and DREAM_CHROME names no other"));
         return None;
     }
     Some(ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner))

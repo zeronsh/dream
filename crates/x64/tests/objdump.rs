@@ -1,7 +1,11 @@
 #![cfg(target_os = "linux")]
 
+#[path = "../../dream/tests/common/skipped.rs"]
+mod told;
+
 use dream_x64::*;
 use std::process::Command;
+use told::skipped;
 
 struct Case {
     at: u32,
@@ -44,7 +48,7 @@ fn disassemble(name: &str, bytes: &[u8]) -> Option<Vec<(u32, String)>> {
     let out = Command::new("objdump").args(["-D", "-b", "binary", "-m", "i386:x86-64", "-M", "intel", "--no-show-raw-insn"]).arg(&path).output();
     std::fs::remove_file(&path).unwrap();
     let Ok(out) = out else {
-        eprintln!("objdump not found, skipping");
+        skipped("the reading of instructions", "this system has no objdump");
         return None;
     };
     let text = String::from_utf8(out.stdout).unwrap();

@@ -1,5 +1,9 @@
 #![allow(dead_code)]
+#[path = "../../../dream/tests/common/skipped.rs"]
+mod told;
+
 use std::process::Command;
+use told::skipped;
 
 pub struct Rng(pub u64);
 impl Rng {
@@ -46,7 +50,7 @@ pub fn objdump(name: &str, words: &[u32]) -> Option<Vec<String>> {
     let out = tool.args(["-d", "--mattr=+all", "--no-show-raw-insn", "--no-leading-addr"]).arg(&path).output();
     std::fs::remove_file(&path).unwrap();
     let Ok(out) = out else {
-        eprintln!("objdump not found, skipping");
+        skipped(&format!("the reading of {name}"), "this system has no llvm-objdump");
         return None;
     };
     let text = String::from_utf8(out.stdout).unwrap();
