@@ -2902,10 +2902,9 @@ std.sort.sort_numbers: Space keeps `kept <= size && inside(at, size) && mine(at,
 std.sort.sort_piece: lent(room, n)
 std.sort.sort_piece: room(p, n)
 std.sort.sort_piece: room(room, n)
+std.sort.sort_short_numbers: alone(ptr_cast(p), n)
 std.sort.sort_unstable_with: lent(p, space.kept) && ready(space.at, space.kept)
 std.sort.sort_with: lent(p, space.kept) && ready(space.at, space.kept)
-std.sort.sorts_right: lent(bits(few), n)
-std.sort.sorts_right: room(bits(space), n + SPARE)
 std.states.choose_place: aligned(archive) && lasting(int_to_ptr(archive), ARCHIVE_BYTES) && i < MOST_PLACES
 std.states.choose_place: ready(addr_of(ptr_load(place(archive, best as usize)).5), 1) && inside(addr_of(ptr_load(place(archive, best as usize)).5), 1)
 std.states.head: aligned(archive)

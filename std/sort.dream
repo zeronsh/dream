@@ -1,17 +1,20 @@
 use std.intrinsics.{
-    align_of, for_size, int_to_ptr, is_copy, order_number, order_text, orders_by_number,
-    orders_by_text, orders_floats, orders_numbers, prefetch, slice_ptr, size_of, slice_from_raw,
-    thread_ptr, unlikely
+    align_of, for_size, int_to_ptr, is_copy, mut_slice_from_raw, on_arm, on_x64, order_number,
+    order_text, orders_by_number, orders_by_text, orders_floats, orders_numbers, prefetch, simd_add,
+    simd_and, simd_cast, simd_eq, simd_extract, simd_gt, simd_join, simd_load, simd_low, simd_lt,
+    simd_max, simd_min, simd_permute, simd_pick, simd_reinterpret, simd_select, simd_splat,
+    simd_steps, simd_store, simd_xor, size_of, slice_from_raw, slice_ptr, thread_ptr, unlikely
 }
 use std.mem.dangling
 use std.memory.{aligned, inside, lent, mine, ready, room}
 use std.option.Option
+use std.room.Space as Blank
 use std.rt.{map_memory, unmap_memory}
 use std.traits.{Copy, Ord, Ordering}
 
 const RADIX_SMALLEST: usize = 100
 const RADIX_SMALLEST_STABLE: usize = 60
-const FEW_ALIKE: usize = 24
+const FEW_ALIKE: usize = 5
 const SOON: usize = 12
 const PACKED_BITS: u32 = 48
 const ASIDE: usize = 16
@@ -21,11 +24,13 @@ const PIECE: usize = 8192
 const FEW_RUNS: usize = 2
 const MOST_COUNTS: usize = 4096
 const SPARE: usize = 16
-const TINY: usize = 20
+const TINY: usize = 7
 const IN_CACHE: usize = 4000
 const EDGE: usize = 65536
 const MIDDLE_WORD: usize = 12
 const END_WORD: usize = 2
+
+const LONG_LANES: usize = 128
 
 struct Held<T> { it: T }
 
@@ -774,7 +779,9 @@ fn sort_digits<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
     requires lent(p, n)
 {
     if n <= PIECE {
-        if n < RADIX_SMALLEST {
+        if orders_numbers(order) && has_lanes() {
+            sort_short_numbers(p, n, space, order)
+        } else if n < RADIX_SMALLEST {
             if n > 1 {
                 unstable_quicksort(
                     p,
@@ -1146,13 +1153,53 @@ fn runs_up_to<T>(p: ptr<Held<T>>, n: usize, most: usize, less: fn(T, T) -> bool)
     runs
 }
 
+@inline
+fn most_in_lanes<T>() -> usize { if size_of<T>() == 8 { 64 } else { LONG_LANES } }
+
+@inline
+fn has_lanes() -> bool { !for_size() && (on_x64() || on_arm()) }
+
+fn sort_short_numbers<T, F>(p: ptr<Held<T>>, n: usize, space: ptr<Held<T>>, order: F)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    if n < 2 || sort_in_lanes(mut mut_slice_from_raw(p.cast<T>(), n), order) { return }
+    sort_piece(p, n, space, order)
+}
+
+fn sort_in_shares<T, F>(p: ptr<Held<T>>, n: usize, most: usize, order: F)
+    requires n <= isize.MAX as usize
+    requires lent(p, n)
+{
+    if n < most || n < 2 { return sort_numbers(p, n, order) }
+    let less = |a: T, b: T| order_number(a, order) < order_number(b, order)
+    let pivot = choose_pivot(p, n, less).load()
+    let smaller = unstable_partition(p, n, |x| less(x, pivot.it))
+    let rest = p.add(smaller)
+    let same = if smaller < n {
+        unstable_partition(rest, n - smaller, |x| !less(pivot.it, x))
+    } else {
+        0
+    }
+    sort_in_shares(p, smaller, most, order)
+    sort_in_shares(rest.add(same), n - smaller - same, most, order)
+}
+
 fn sort_numbers<T, F>(p: ptr<Held<T>>, n: usize, order: F)
     requires n <= isize.MAX as usize
     requires lent(p, n)
 {
-    if n < RADIX_SMALLEST || n >= u32.MAX as usize || for_size() {
-        sort_unstable_with(p, n, false, |a, b| order_number(a, order) < order_number(b, order))
-    } else if is_far_from_order(p, n, order) {
+    if orders_numbers(order) && has_lanes() {
+        if n >= u32.MAX as usize { return sort_in_shares(p, n, u32.MAX as usize, order) }
+    } else if n < RADIX_SMALLEST || n >= u32.MAX as usize || for_size() {
+        return sort_unstable_with(
+            p,
+            n,
+            false,
+            |a, b| order_number(a, order) < order_number(b, order)
+        )
+    }
+    if is_far_from_order(p, n, order) {
         let space =
             borrow_space(p, n, MOST_COUNTS * size_of<u32>() / size_of<T>() + min(n, PIECE), false)
         var finished = false
@@ -1323,6 +1370,34 @@ fn sort_ended<R: Beside>(
     ended
 }
 
+fn shared_words<R: Beside>(p: ptr<Held<Packed<R>>>, n: usize, depth: usize) -> usize
+    requires n > 0 && lent(p, n)
+{
+    if n < 2 { return depth }
+    let first = p.peek().it.bytes()
+    let from = depth *% 8
+    var same = shared_bytes(first, p.add(n - 1).peek().it.bytes(), from, first.len)
+    same = shared_bytes(first, p.add(n / 2).peek().it.bytes(), from, same)
+    for i in 1..n {
+        if same < from +% 8 { return depth }
+        same = shared_bytes(first, p.add(i).peek().it.bytes(), from, same)
+    }
+    max(same / 8, depth)
+}
+
+@inline
+fn shared_bytes(a: [u8], b: [u8], from: usize, most: usize) -> usize {
+    let end = min(min(a.len, b.len), most)
+    var at = from
+    while at < end && end - at >= 8 {
+        let differs = a.read_be<u64>(at) ^ b.read_be<u64>(at)
+        if differs != 0 { return at + differs.leading_zeros() as usize / 8 }
+        at += 8
+    }
+    while at < end && a[at] == b[at] { at += 1 }
+    at
+}
+
 fn sort_packed<R: Beside>(
     start: ptr<Held<Packed<R>>>,
     count: usize,
@@ -1358,8 +1433,9 @@ fn sort_packed<R: Beside>(
                     (large, many) = (at, alike)
                 }
                 if some != 0 {
-                    let ended = sort_ended(p.add(next), some, depth, space)
-                    sort_packed(p.add(next + ended), some - ended, depth, space)
+                    let deeper = shared_words(p.add(next), some, depth)
+                    let ended = sort_ended(p.add(next), some, deeper, space)
+                    sort_packed(p.add(next + ended), some - ended, deeper, space)
                 }
             } else if alike > 1 {
                 insert_tail(p.add(at), 1, alike, |a, b| a.is_before(b))
@@ -1367,6 +1443,7 @@ fn sort_packed<R: Beside>(
             at = end
         }
         if many == 0 { return }
+        depth = shared_words(p.add(large), many, depth)
         let ended = sort_ended(p.add(large), many, depth, space)
         p = p.add(large + ended)
         n = many - ended
@@ -1518,6 +1595,331 @@ fn sort_whole_texts<T: Ord>(p: ptr<Held<T>>, n: usize)
     sort_long_texts(p, n, less)
 }
 
+trait Lane: Copy + Owned {
+    fn bits() -> u32
+    fn greatest() -> Self
+    fn from_number(x: u64) -> Self
+}
+
+impl Lane for i32 {
+    fn bits() -> u32 { 32 }
+    fn greatest() -> i32 { i32.MAX }
+    fn from_number(x: u64) -> i32 { x as i32 }
+}
+
+impl Lane for i64 {
+    fn bits() -> u32 { 64 }
+    fn greatest() -> i64 { i64.MAX }
+    fn from_number(x: u64) -> i64 { x as i64 }
+}
+
+@inline
+fn lanes_at<T, K: Lane, const N: usize>(xs: [T], at: usize) -> Simd<K, N>
+    requires xs.len >= N && at <= xs.len - N
+{
+    let lanes = simd_load<T, N>(slice_ptr(xs).add(at))
+    if size_of<T>() == size_of<K>() {
+        simd_reinterpret<T, K, N, N>(lanes)
+    } else {
+        simd_cast<T, K, N>(lanes)
+    }
+}
+
+@inline
+fn put_lanes<T, K: Lane, const N: usize>(mut xs: [T], at: usize, lanes: Simd<K, N>)
+    requires xs.len >= N && at <= xs.len - N
+{
+    let own = if size_of<T>() == size_of<K>() {
+        simd_reinterpret<K, T, N, N>(lanes)
+    } else {
+        simd_cast<K, T, N>(lanes)
+    }
+    simd_store<T, N>(slice_ptr(xs).add(at), own)
+}
+
+struct Turn<K> { is_float: bool, flip: K }
+
+impl<K> Copy for Turn<K> {}
+
+@inline
+fn turn_of<T, K: Lane, F>(order: F) -> Turn<K> {
+    let steps = simd_steps<T, 2>()
+    let every = simd_eq(steps, steps)
+    let first = order_number(simd_extract(simd_xor(every, every), 0), order)
+    let last = order_number(simd_extract(every, 0), order)
+    let top = 1u64 << (K.bits() - 1)
+    if size_of<T>() < size_of<K>() {
+        let two = order_number(simd_extract(steps, 1), order)
+        return Turn { is_float: false, flip: K.from_number(if two < first { u64.MAX } else { 0 }) }
+    }
+    Turn { is_float: (first ^ last) & 1 == 0, flip: K.from_number(first ^ top) }
+}
+
+impl<K: Lane> Turn<K> {
+    @inline
+    fn folded<const N: usize>(self, lanes: Simd<K, N>) -> Simd<K, N> {
+        if !self.is_float { return lanes }
+        let is_negative = simd_lt(lanes, simd_xor(lanes, lanes))
+        simd_xor(lanes, simd_and(is_negative, simd_splat(K.greatest())))
+    }
+    @inline
+    fn into<const N: usize>(self, lanes: Simd<K, N>) -> Simd<K, N> {
+        simd_xor(self.folded(lanes), simd_splat(self.flip))
+    }
+    @inline
+    fn back<const N: usize>(self, lanes: Simd<K, N>) -> Simd<K, N> {
+        self.folded(simd_xor(lanes, simd_splat(self.flip)))
+    }
+}
+
+@inline
+fn first_greatest<K: Lane, const N: usize>(
+    lanes: Simd<K, N>,
+    count: usize,
+    turn: u8
+) -> Simd<K, N> {
+    let place = simd_cast<u8, K, N>(simd_xor(simd_steps<u8, N>(), simd_splat(turn)))
+    let limit = simd_splat<K, N>(K.from_number(count as u64))
+    simd_select(simd_lt(place, limit), simd_splat(K.greatest()), lanes)
+}
+
+@inline
+fn order_lanes<K: Lane, const N: usize>(lanes: Simd<K, N>, across: u8, later: u32) -> Simd<K, N> {
+    let other = simd_permute(lanes, simd_xor(simd_steps<u8, N>(), simd_splat(across)))
+    let bit = simd_splat<K, N>(K.from_number(1 << later))
+    let is_later = simd_eq(simd_and(simd_steps<K, N>(), bit), bit)
+    if size_of<K>() == 8 {
+        return simd_select(simd_xor(simd_gt(lanes, other), is_later), other, lanes)
+    }
+    simd_select(is_later, simd_max(lanes, other), simd_min(lanes, other))
+}
+
+@inline
+fn sort_lanes<K: Lane, const N: usize>(lanes: Simd<K, N>) -> Simd<K, N> {
+    let pairs = order_lanes(lanes, 1, 0)
+    let fours = order_lanes(order_lanes(pairs, 3, 1), 1, 0)
+    if N < 8 { return fours }
+    order_lanes(order_lanes(order_lanes(fours, 7, 2), 2, 1), 1, 0)
+}
+
+@inline
+fn settle_lanes<K: Lane, const N: usize>(lanes: Simd<K, N>) -> Simd<K, N> {
+    let halves = if N < 8 { lanes } else { order_lanes(lanes, 4, 2) }
+    order_lanes(order_lanes(halves, 2, 1), 1, 0)
+}
+
+@inline
+fn reversed<K: Lane, const N: usize>(lanes: Simd<K, N>) -> Simd<K, N> {
+    simd_permute(lanes, simd_xor(simd_steps<u8, N>(), simd_splat(N as u8 -% 1)))
+}
+
+struct Two<K, const N: usize> { a: Simd<K, N>, b: Simd<K, N> }
+
+impl<K, const N: usize> Copy for Two<K, N> {}
+
+struct Four<K, const N: usize> { a: Two<K, N>, b: Two<K, N> }
+
+impl<K, const N: usize> Copy for Four<K, N> {}
+
+@inline
+fn ordered<K: Lane, const N: usize>(a: Simd<K, N>, b: Simd<K, N>) -> Two<K, N> {
+    if size_of<K>() == 8 {
+        let swap = simd_gt(a, b)
+        return Two { a: simd_select(swap, b, a), b: simd_select(swap, a, b) }
+    }
+    Two { a: simd_min(a, b), b: simd_max(a, b) }
+}
+
+impl<K: Lane, const N: usize> Two<K, N> {
+    @inline
+    fn settled(self) -> Two<K, N> {
+        let both = ordered(self.a, self.b)
+        Two { a: settle_lanes(both.a), b: settle_lanes(both.b) }
+    }
+    @inline
+    fn sorted(self) -> Two<K, N> {
+        Two { a: sort_lanes(self.a), b: reversed(sort_lanes(self.b)) }.settled()
+    }
+    @inline
+    fn reversed(self) -> Two<K, N> { Two { a: reversed(self.b), b: reversed(self.a) } }
+}
+
+impl<K: Lane, const N: usize> Four<K, N> {
+    @inline
+    fn of(a: Two<K, N>, b: Two<K, N>) -> Four<K, N> {
+        let (first, second) = (ordered(a.a, b.a), ordered(a.b, b.b))
+        Four { a: Two { a: first.a, b: second.a }, b: Two { a: first.b, b: second.b } }
+    }
+    @inline
+    fn settled(self) -> Four<K, N> {
+        let halves = Four.of(self.a, self.b)
+        Four { a: halves.a.settled(), b: halves.b.settled() }
+    }
+    @inline
+    fn sorted(self) -> Four<K, N> {
+        Four { a: self.a.sorted(), b: self.b.sorted().reversed() }.settled()
+    }
+}
+
+@inline
+fn lanes_or_greatest<T, K: Lane, const N: usize>(xs: [T], start: usize, turn: Turn<K>) -> Simd<K, N>
+    requires xs.len >= N
+{
+    let at = min(start, xs.len - N)
+    first_greatest(turn.into(lanes_at<T, K, N>(xs, at)), start -% at, 0)
+}
+
+@inline
+fn two_of<T, K: Lane, const N: usize>(xs: [T], start: usize, turn: Turn<K>) -> Two<K, N>
+    requires xs.len >= N
+{
+    Two { a: lanes_or_greatest(xs, start, turn), b: lanes_or_greatest(xs, start +% N, turn) }
+}
+
+@inline
+fn four_of<T, K: Lane, const N: usize>(xs: [T], start: usize, turn: Turn<K>) -> Four<K, N>
+    requires xs.len >= N
+{
+    Four { a: two_of(xs, start, turn), b: two_of(xs, start +% 2 *% N, turn) }
+}
+
+@inline
+fn give_back<T, K: Lane, const N: usize>(mut xs: [T], sorted: [K], blocks: usize, turn: Turn<K>)
+    requires xs.len >= N && sorted.len >= xs.len
+{
+    for i in 0..blocks {
+        let at = min(i *% N, xs.len - N)
+        put_lanes(mut xs, at, turn.back(lanes_at<K, K, N>(sorted, at)))
+    }
+}
+
+@inline
+fn sort_one_lanes<T, K: Lane, const N: usize, const H: usize>(mut xs: [T], turn: Turn<K>)
+    requires xs.len >= H && xs.len <= N && N == 2 * H
+{
+    let both: Simd<K, N> = simd_join(lanes_at<T, K, H>(xs, 0), lanes_at<T, K, H>(xs, xs.len - H))
+    let sorted = turn.back(sort_lanes(first_greatest(turn.into(both), N - xs.len, H as u8)))
+    put_lanes<T, K, H>(mut xs, 0, simd_low(sorted))
+    let from = simd_add(simd_steps<u8, N>(), simd_splat((xs.len - H) as u8))
+    put_lanes<T, K, H>(mut xs, xs.len - H, simd_low(simd_permute(sorted, from)))
+}
+
+@noinline
+fn sort_lanes_of<T, K: Lane, const N: usize, const H: usize>(mut xs: [T], turn: Turn<K>)
+    requires N == 2 * H && N <= 8 && xs.len >= H && xs.len <= 16 * N
+{
+    if xs.len <= N { return sort_one_lanes<T, K, N, H>(mut xs, turn) }
+    if xs.len <= 2 * N {
+        let Two { a, b } = two_of<T, K, N>(xs, 0, turn).sorted()
+        let from = simd_add(simd_steps<u8, N>(), simd_splat((xs.len - N) as u8))
+        put_lanes(mut xs, xs.len - N, turn.back(simd_pick(a, b, from)))
+        put_lanes(mut xs, 0, turn.back(a))
+        return
+    }
+    var room: Blank<K, LONG_LANES> = Blank.new()
+    sort_through<T, K, N>(mut xs, mut room.spare(), turn)
+}
+
+@inline
+fn sort_through<T, K: Lane, const N: usize>(mut xs: [T], mut sorted: [K], turn: Turn<K>)
+    requires N > 0 && N <= 8 && xs.len >= N && xs.len <= 16 * N && sorted.len == LONG_LANES
+{
+    if xs.len <= 4 * N {
+        put_four(mut sorted, 0, four_of<T, K, N>(xs, 0, turn).sorted())
+        return give_back<T, K, N>(mut xs, sorted, 4, turn)
+    }
+    sort_eight<T, K, N>(xs, 0, mut sorted, turn)
+    if xs.len <= 8 * N { return give_back<T, K, N>(mut xs, sorted, 8, turn) }
+    sort_eight<T, K, N>(xs, 8 * N, mut sorted, turn)
+    for i in 0..4usize {
+        let (low, high) = (i * N, (7 - i) * N)
+        let a = lanes_at<K, K, N>(sorted, low)
+        let b = lanes_at<K, K, N>(sorted, high)
+        let c = lanes_at<K, K, N>(sorted, 8 * N + low)
+        let d = lanes_at<K, K, N>(sorted, 8 * N + high)
+        let (outer, inner) = (ordered(a, reversed(d)), ordered(b, reversed(c)))
+        put_lanes(mut sorted, low, outer.a)
+        put_lanes(mut sorted, high, inner.a)
+        put_lanes(mut sorted, 8 * N + low, outer.b)
+        put_lanes(mut sorted, 8 * N + high, inner.b)
+    }
+    settle_eight<K, N>(mut sorted, 0)
+    settle_eight<K, N>(mut sorted, 8 * N)
+    give_back<T, K, N>(mut xs, sorted, 16, turn)
+}
+
+@noinline
+fn sort_eight<T, K: Lane, const N: usize>(xs: [T], start: usize, mut sorted: [K], turn: Turn<K>)
+    requires N > 0 && N <= 8 && xs.len >= N && start <= 8 * N && sorted.len == LONG_LANES
+{
+    put_four(mut sorted, start, four_of<T, K, N>(xs, start, turn).sorted())
+    let Four { a, b } = four_of<T, K, N>(xs, start + 4 * N, turn).sorted()
+    put_four(mut sorted, start + 4 * N, Four { a: b.reversed(), b: a.reversed() })
+    settle_eight<K, N>(mut sorted, start)
+}
+
+@noinline
+fn settle_eight<K: Lane, const N: usize>(mut xs: [K], start: usize)
+    requires N > 0 && N <= 8 && start <= 8 * N && xs.len == LONG_LANES
+{
+    let (a, b) = (four_at<K, N>(xs, start), four_at<K, N>(xs, start + 4 * N))
+    let (outer, inner) = (Four.of(a.a, b.a), Four.of(a.b, b.b))
+    put_four(mut xs, start, Four { a: outer.a, b: inner.a }.settled())
+    put_four(mut xs, start + 4 * N, Four { a: outer.b, b: inner.b }.settled())
+}
+
+@inline
+fn four_at<K: Lane, const N: usize>(xs: [K], at: usize) -> Four<K, N>
+    requires xs.len >= 4 * N && at <= xs.len - 4 * N
+{
+    Four {
+        a: Two { a: lanes_at<K, K, N>(xs, at), b: lanes_at<K, K, N>(xs, at + N) },
+        b: Two { a: lanes_at<K, K, N>(xs, at + 2 * N), b: lanes_at<K, K, N>(xs, at + 3 * N) }
+    }
+}
+
+@inline
+fn put_four<K: Lane, const N: usize>(mut xs: [K], at: usize, four: Four<K, N>)
+    requires xs.len >= 4 * N && at <= xs.len - 4 * N
+{
+    put_lanes(mut xs, at, four.a.a)
+    put_lanes(mut xs, at + N, four.a.b)
+    put_lanes(mut xs, at + 2 * N, four.b.a)
+    put_lanes(mut xs, at + 3 * N, four.b.b)
+}
+
+fn sort_two_or_three<T>(p: ptr<Held<T>>, n: usize, less: fn(T, T) -> bool)
+    requires 2 <= n && lent(p, n)
+{
+    order_two(p, 0, 1, less)
+    if n > 2 {
+        order_two(p, 1, 2, less)
+        order_two(p, 0, 1, less)
+    }
+}
+
+@inline
+fn sort_in_lanes<T, F>(mut xs: [T], order: F) -> bool {
+    if !orders_numbers(order) || !has_lanes() { return false }
+    let is_wide = size_of<T>() == 8
+    if xs.len < 2 || xs.len > most_in_lanes<T>() { return false }
+    if xs.len < 4 {
+        let less = |a: T, b: T| order_number(a, order) < order_number(b, order)
+        sort_two_or_three(slice_ptr(xs).cast<Held<T>>(), xs.len, less)
+    } else if is_wide {
+        sort_lanes_of<T, i64, 4, 2>(mut xs, turn_of<T, i64, F>(order))
+    } else {
+        sort_lanes_of<T, i32, 8, 4>(mut xs, turn_of<T, i32, F>(order))
+    }
+    true
+}
+
+fn sort_slice<T, F>(mut xs: [T], order: F) {
+    if !sort_in_lanes(mut xs, order) {
+        sort_numbers(slice_ptr(xs).cast<Held<T>>(), xs.len, order)
+    }
+}
+
 @inline
 fn is_before<T: Ord>(a: T, b: T) -> bool {
     if orders_floats(|a: T, b: T| a.cmp(b)) { a.cmp(b) is Less } else { a < b }
@@ -1531,7 +1933,7 @@ impl<T> [T] {
         ensures permutation(old(self), self)
     {
         if T.key_bits() != 0 {
-            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, |a: T, b: T| a.cmp(b))
+            sort_slice(mut self, |a: T, b: T| a.cmp(b))
         } else if T.is_text() {
             sort_whole_texts(slice_ptr(self).cast<Held<T>>(), self.len)
         } else if orders_floats(|a: T, b: T| a.cmp(b)) {
@@ -1547,7 +1949,7 @@ impl<T> [T] {
         ensures permutation(old(self), self)
     {
         if orders_numbers(order) {
-            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, order)
+            sort_slice(mut self, order)
         } else if orders_by_number(order) &&
             !(orders_floats(order) && self.len < RADIX_SMALLEST_STABLE)
         {
@@ -1587,7 +1989,7 @@ impl<T> [T] {
         ensures permutation(old(self), self)
     {
         if orders_by_number(order) {
-            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, order)
+            sort_slice(mut self, order)
         } else {
             sort_unstable_with(
                 slice_ptr(self).cast<Held<T>>(),
@@ -1604,7 +2006,7 @@ impl<T> [T] {
         ensures permutation(old(self), self)
     {
         if T.key_bits() != 0 {
-            sort_numbers(slice_ptr(self).cast<Held<T>>(), self.len, |a: T, b: T| a.cmp(b))
+            sort_slice(mut self, |a: T, b: T| a.cmp(b))
         } else if T.is_text() || orders_floats(|a: T, b: T| a.cmp(b)) {
             self.sort()
         } else {
@@ -2189,6 +2591,13 @@ test "every sequence of answers keeps every element" {
 
 fn bits<T>(xs: [T]) -> ptr<Held<T>> { slice_ptr(xs).cast<Held<T>>() }
 
+fn few_sorted(mut few: [(u32, u32)], mut space: [(u32, u32)])
+    requires few.len <= 32 && space.len == 48
+{
+    let at = slice_ptr(few).cast<Held<(u32, u32)>>()
+    sort_few(at, few.len, slice_ptr(space).cast<Held<(u32, u32)>>(), |a, b| a.0 < b.0)
+}
+
 fn sorts_right(n: usize, value: fn(u32) -> u32) -> bool
     requires n <= 32
 {
@@ -2197,7 +2606,7 @@ fn sorts_right(n: usize, value: fn(u32) -> u32) -> bool
     var spare = few
     for i in 0..n { few[i] = (value(i as u32), i as u32) }
     spare[..n].copy_from(few[..n])
-    sort_few(bits(few), n, bits(space), |a, b| a.0 < b.0)
+    few_sorted(mut few[..n], mut space)
     let middle = spare[..n].partition(|x| x.0 == 0)
     var right = middle <= n
     for i in 0..n { right &= (spare[i].0 == 0) == (i < middle) }
@@ -2326,5 +2735,67 @@ test "what is no number goes last whatever says the order" {
         for i in 0..n {
             expect all[i].1 == expected[i].1 && plain[i].cmp(expected[i].0) is Equal
         }
+    }
+}
+
+fn insert_safely<T: Ord + Copy>(mut xs: [T]) {
+    for i in 1..xs.len {
+        var at = i
+        while at > 0 && xs[at] < xs[at - 1]
+            invariant at < xs.len
+        {
+            xs.swap(at, at - 1)
+            at -= 1
+        }
+    }
+}
+
+fn share<T: Ord>(mut xs: [T]) {
+    sort_in_shares(slice_ptr(xs).cast<Held<T>>(), xs.len, 40, |a: T, b: T| a.cmp(b))
+}
+
+fn numbers_in_order<T: Ord + Copy>(seed: u64, n: usize, made: fn(u64) -> T) -> bool
+    needs Alloc
+{
+    var d = seed
+    var given: Vec<T> = []
+    for i in 0..n {
+        d ^= d << 13
+        d ^= d >> 7
+        d ^= d << 17
+        let odd = [0, u64.MAX, 1 << 63, u64.MAX >> 1, 1 << 31, 0x7fff_ffff, 0x8000, 0x7f]
+        given.push(made(match n % 3 {
+            0 => d
+            1 => odd[(d >> 40) as usize % 8]
+            _ => d % 5 +% i as u64 % 3
+        }))
+    }
+    var expected = given.clone()
+    insert_safely(mut expected)
+    var all = [given.clone(), given.clone(), given.clone(), given.clone(), given.clone()]
+    all[0].sort()
+    all[1].sort_unstable()
+    all[2].sort_by(|a, b| b.cmp(a))
+    all[3].sort_by_key(|a| a)
+    share(mut all[4])
+    var right = all[0] == expected && all[1] == expected && all[3] == expected && all[4] == expected
+    for i in 0..n { right &= all[2][i] == expected[n - 1 - i] }
+    right
+}
+
+test "numbers of every width at every short length" {
+    var d = 88172645463325252u64
+    for n in 0..300usize {
+        d ^= d << 13
+        d ^= d >> 7
+        d ^= d << 17
+        expect numbers_in_order(d, n, |x| x)
+        expect numbers_in_order(d, n, |x| x as i64)
+        expect numbers_in_order(d, n, |x| x as u32)
+        expect numbers_in_order(d, n, |x| x as i32)
+        expect numbers_in_order(d, n, |x| x as u16)
+        expect numbers_in_order(d, n, |x| x as i16)
+        expect numbers_in_order(d, n, |x| x as u8)
+        expect numbers_in_order(d, n, |x| x as i8)
     }
 }

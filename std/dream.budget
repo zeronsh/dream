@@ -50,7 +50,7 @@ std.shared 15
 std.sim 15
 std.simd 4
 std.slice 10
-std.sort 48
+std.sort 47
 std.states 26
 std.str 15
 std.string 3
