@@ -236,12 +236,13 @@ impl<'a> Select<'a> {
             return;
         }
         let size = size.next_multiple_of(STACK_ALIGN);
-        self.body.frame = size;
+        let whole = size.saturating_add(align - STACK_ALIGN);
+        self.body.frame = whole;
         if !self.is_entry || size > LARGEST_FRAME_OF_AN_ENTRY {
             self.op(Op::GetStack);
             self.op(Op::StackLimit);
             self.put(i32_sub);
-            self.i32(size.saturating_add(align - STACK_ALIGN) as i32);
+            self.i32(whole as i32);
             self.put(i32_lt_u);
             let place = self.f.spans.iter().copied().find(|s| !s.is_none()).unwrap_or(Span::NONE);
             self.op(Op::TrapIf(TrapCode::StackOverflow, place));
