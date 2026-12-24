@@ -390,7 +390,7 @@ impl Cx<'_> {
         if !all.is_empty() {
             let at = if all.ty.is_some() { all.ty } else { all.val };
             let d = Diag::error("E0103", name.span, format!("`{}` is private to module `{path}`", name.sym));
-            diags.push(if at.is_some() { d.label(def_span(self, at), "add `pub` here to use it from other modules") } else { d });
+            diags.push(self.made_public(d, at, module));
             return None;
         }
         if path == "std"

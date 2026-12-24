@@ -1,0 +1,15 @@
+error[E0504]: the closure's result holds memory of the `Alloc` that this callback is handed, and the function it is given to does not say that it passes such memory on
+  --> tests/fail/a_callback_gives_memory_to_a_type_parameter.dream:27:39
+   |
+27 |     let t = made(move |k| -> String { "a{k}" }, 1)
+   |                                       ^^^^^^
+   = its result or error is a type parameter there: take the callback as `fn(..)`, or write out the type that it gives
+
+error[E0504]: the error holds memory of the `Alloc` that this callback is handed, and the function it is given to does not say that it passes such memory on
+  --> tests/fail/a_callback_gives_memory_to_a_type_parameter.dream:28:27
+   |
+28 |     let k = kept(move |k| worse(k)?, 7) catch { Worse { n, .. } => n }
+   |                           ^^^^^^^^^
+   = its result or error is a type parameter there: take the callback as `fn(..)`, or write out the type that it gives
+
+2 errors; `dream explain E0504` tells more

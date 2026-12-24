@@ -647,7 +647,7 @@ impl<'a> Collector<'a> {
             if !all.is_empty() {
                 let d = Diag::error("E0103", seg.span, format!("`{}` is private to module `{path}`", seg.sym));
                 let at = if all.ty.is_some() { all.ty } else { all.val };
-                return Err(Some(if at.is_some() { d.label(cx.p.defs[at].span, "add `pub` here to use it from other modules") } else { d }));
+                return Err(Some(cx.made_public(d, at, cur)));
             }
             if path == "std"
                 && let Some((d, new)) = cx.left_std(home, u.prefix[i - 1].span.to(seg.span), seg.sym)

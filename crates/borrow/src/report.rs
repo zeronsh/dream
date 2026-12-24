@@ -420,6 +420,9 @@ impl<'a> Checker<'a> {
             Token::Region { handler } if self.ends_with_its_call(handler) => {
                 Diag::error("E0504", span, format!("{what} uses memory that is freed when this function returns to C")).note(KEPT_BY_C)
             }
+            Token::Region { handler } if self.b.closures.iter().any(|c| c.given.iter().any(|g| g.1 == handler)) => {
+                Diag::error("E0504", span, format!("{what} holds memory of the `Alloc` that this callback is handed, and the function it is given to does not say that it passes such memory on")).note("its result or error is a type parameter there: take the callback as `fn(..)`, or write out the type that it gives")
+            }
             Token::Region { handler } => {
                 Diag::error("E0504", span, format!("{what} uses memory that is freed when this `provide` block ends")).label(self.b.locals[handler].span, "the block's memory comes from here").note("let the caller provide `Alloc` (`needs Alloc`), or return something that does not need memory")
             }
@@ -840,6 +843,7 @@ impl<'a> Checker<'a> {
             Token::Region { .. } | Token::Caller { alloc: false } => "it belongs to a service",
             Token::Caller { alloc: true } => "it is from the `Alloc` around the current one",
             Token::Param { local, .. } if self.is_handler_self(local) => "it is from the `Alloc` of the handler, and the method declares `needs Alloc`, so callers expect memory from their own",
+            Token::Param { .. } if Flows::contract(self.p, self.def).1 => "it came with a parameter, and `Alloc` is the one of the handler here: only `needs Alloc` at this method in the `service` promises that callers use the same",
             _ => "it came with a parameter, and only `needs Alloc` promises that callers use the same `Alloc`",
         }
     }

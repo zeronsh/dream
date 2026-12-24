@@ -1,0 +1,30 @@
+struct Worse { text: String, n: i64 }
+
+fn worse(n: i64) -> i64
+    needs Alloc
+    fails Worse
+{
+    if n > 4 { fail Worse { text: "over {n}", n } }
+    n
+}
+
+fn kept<E>(f: move fn(i64) -> i64 needs Alloc fails E, at: i64) -> i64
+    needs Alloc
+    fails E
+{
+    f(at)?
+}
+
+fn made<T>(f: move fn(i64) -> T needs Alloc, at: i64) -> T
+    needs Alloc
+{
+    f(at)
+}
+
+fn main()
+    needs Out, Alloc
+{
+    let t = made(move |k| -> String { "a{k}" }, 1)
+    let k = kept(move |k| worse(k)?, 7) catch { Worse { n, .. } => n }
+    Out.println("{t} {k}")
+}

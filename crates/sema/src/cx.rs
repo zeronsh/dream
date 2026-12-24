@@ -435,6 +435,18 @@ impl<'a> Cx<'a> {
         paths.sort();
         paths
     }
+    pub fn made_public(&self, d: Diag, at: DefId, seen_in: DefId) -> Diag {
+        if at.is_none() {
+            return d;
+        }
+        let home = self.module_of(at);
+        let name = self.p.defs[at].name;
+        let is_public = home != seen_in && self.module_scope.get(&home).and_then(|s| self.scopes[*s].names.get(&name)).is_some_and(|n| !n.only_exported().is_empty());
+        if is_public {
+            return d.note(format!("it comes from another module: `{}`", self.p.path(at)));
+        }
+        d.label(self.p.defs[at].span, "add `pub` here to use it from other modules")
+    }
     pub fn import_missing(&self, d: Diag, scope: ScopeId, name: Symbol, ns: u8) -> Result<Diag, Diag> {
         let paths = self.elsewhere(scope, name, ns);
         let [path] = &paths[..] else {
