@@ -140,7 +140,11 @@ impl Url {
 impl Display for Url {
     fn fmt(self, mut out: Fmt) {
         out.write("{self.scheme}:")
-        if self.host.len > 0 || self.user is Some(_) || self.port is Some(_) {
+        if self.host.len > 0 ||
+            self.user is Some(_) ||
+            self.port is Some(_) ||
+            self.path.starts_with("//")
+        {
             out.write("//")
             if self.user is Some(u) { out.write("{u}@") }
             if self.host.contains(':') { out.write("[{self.host}]") } else { out.write(self.host) }
@@ -207,6 +211,7 @@ test "a URL is written as it was read" {
         "file:/etc/hosts",
         "mailto:a@b.example",
         "http://example.com?q",
+        "http:////example.com/a",
         "x:"
     ] {
         expect "{Url.parse(text)?}" == text
