@@ -51,7 +51,7 @@ std.rt 93
 std.runloop 14
 std.sample 9
 std.screen 71
-std.seal 4
+std.seal 2
 std.shader 17
 std.shared 34
 std.sim 17

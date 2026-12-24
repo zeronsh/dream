@@ -75,6 +75,9 @@ fn across_op(o: RedOp) -> Option<(Across, Vec3)> {
     })
 }
 
+const MOST_TABLES: usize = 4;
+const TABLES: [u8; 2] = [24, 20];
+
 #[derive(Clone, Copy)]
 pub enum Turn {
     Permute(Permute),
@@ -698,11 +701,30 @@ impl Isel<'_, A64> {
             _ => None,
         }
     }
+    fn placed_bytes(&mut self, d: VReg, a: Value, places: ConstId) {
+        const NONE: u8 = 0xff;
+        let places: Vec<u8> = self.f.consts[places].iter().map(|p| if p & 0x80 != 0 { NONE } else { p & 15 }).collect();
+        let from = |by: usize| -> Vec<u8> { (0..16).map(|k| if k < 16 - by { (k + by) as u8 } else { NONE }).collect() };
+        let up = |by: usize| -> Vec<u8> { (0..16).map(|k| if k < by { NONE } else { (k - by) as u8 }).collect() };
+        let x = self.reg(a);
+        if let Some(by) = (1..16).find(|by| places == from(*by) || places == up(*by)) {
+            let nothing = self.every_byte(0, 16);
+            let (first, second, at) = if places == from(by) { (x, nothing, by) } else { (nothing, x, 16 - by) };
+            return self.put(Kind::VAlign, word(|e| e.ext(true, V, V, V, at as u32)), d, &[first, second]);
+        }
+        let at = self.rodata(&places);
+        self.put(Kind::VShufB, word(|e| e.tbl(true, false, V, V, 1, V)), d, &[x, at]);
+    }
     pub fn shuffle_bytes(&mut self, r: Value, a: Value, b: Value) {
         let d = self.reg(r);
         if let Some(at) = self.whole_lookup(b) {
             let (x, y) = (self.reg(a), self.reg(at));
             return self.put(Kind::VShufB, word(|e| e.tbl(true, false, V, V, 1, V)), d, &[x, y]);
+        }
+        if let Some(Inst::Vconst(_, c)) = self.def(b)
+            && self.f.consts[c].len() == 16
+        {
+            return self.placed_bytes(d, a, c);
         }
         let (x, y) = (self.reg(a), self.reg(b));
         let m = self.every_byte(0x8f, 16);
@@ -916,6 +938,63 @@ impl Isel<'_, A64> {
         });
         Some((word(|e| e.long3(UMULL_V, Arr::S2, V, V, V)), word(|e| e.long3(UMLAL, Arr::S2, V, V, V)), x, y))
     }
+    fn part_of_table(&self, v: Value) -> Option<(Value, Value)> {
+        let Inst::ShuffleBytes(table, at) = self.def(v)? else { return None };
+        match self.def(at)? {
+            Inst::Bin(BinOp::UAddSat, x, past) if self.splat_const(past).is_some_and(|c| c & 0xff == 0x70) => Some((table, x)),
+            _ => None,
+        }
+    }
+    fn parts_of_table(&self, v: Value, parts: &mut Vec<(Value, Value)>) -> bool {
+        match self.def(v) {
+            Some(Inst::Bin(BinOp::Or, a, b)) => self.single(v) && self.parts_of_table(a, parts) && self.parts_of_table(b, parts),
+            _ => parts.len() < 2 * MOST_TABLES && self.part_of_table(v).is_some_and(|p| self.single(v) && (parts.push(p), true).1),
+        }
+    }
+    fn long_table(&mut self, r: Value, a: Value, b: Value) -> bool {
+        let mut parts = vec![];
+        if !self.parts_of_table(a, &mut parts) || !self.parts_of_table(b, &mut parts) {
+            return false;
+        }
+        let behind = |s: &Self, x: Value, start: Value| match s.def(x) {
+            _ if x == start => Some(0),
+            Some(Inst::Bin(BinOp::Add, y, c)) if y == start => s.splat_const(c).map(|c| (c as u8).wrapping_neg() as usize),
+            _ => None,
+        };
+        let in_order = |s: &Self, start: Value| -> Option<Vec<(Value, Value)>> {
+            let mut sorted = vec![None; parts.len()];
+            for &(table, x) in &parts {
+                let at = behind(s, x, start)?;
+                let place = sorted.get_mut(at / 16).filter(|p| at % 16 == 0 && p.is_none())?;
+                *place = Some((table, x));
+            }
+            sorted.into_iter().collect()
+        };
+        let Some(parts) = parts.iter().find_map(|p| in_order(self, p.1)) else { return false };
+        let d = self.reg(r);
+        let mut found = vec![];
+        for (group, tables) in parts.chunks(MOST_TABLES).enumerate() {
+            let x = self.reg(tables[0].1);
+            let mut uses = vec![Opnd::reg(x)];
+            for (k, (table, _)) in tables.iter().enumerate() {
+                let mut t = self.reg(*table);
+                if uses.iter().any(|u| u.v == t) {
+                    let again = self.vec(16);
+                    self.copy(again, t);
+                    t = again;
+                }
+                uses.push(Opnd::fixed(t, R::v(TABLES[group] + k as u8)));
+            }
+            found.push((uses, if parts.len() > MOST_TABLES { self.vec(16) } else { d }));
+        }
+        for (uses, to) in &found {
+            self.push(MInst::new(Op::LookUp, 16), &[Opnd::reg(*to)], uses);
+        }
+        if let [first, second] = &found[..] {
+            self.v3(Kind::VLogic, ORR_V, ALL, d, first.1, second.1);
+        }
+        true
+    }
     pub fn vec_bin(&mut self, r: Value, o: BinOp, a: Value, b: Value) {
         use BinOp::*;
         let ty = self.ty(a);
@@ -924,6 +1003,9 @@ impl Isel<'_, A64> {
         }
         let o = if ty.scalar() == Type::B1 { b1_op(o).unwrap_or_else(|| panic!("{o} on a b1 vector must be expanded")) } else { o };
         let (arr, size, bits) = (arr(ty), lane_log2(ty), ty.scalar_bytes() * 8);
+        if o == Or && ty == Type::I8.vec(16) && self.long_table(r, a, b) {
+            return;
+        }
         let d = self.reg(r);
         if size < 3
             && let Some((x, y)) = self.lane_mean(o, a, b)
@@ -1242,6 +1324,7 @@ impl Isel<'_, A64> {
             DigestOp::ClmulLow => return self.put(Kind::VMul16, word(|e| e.long3(PMULL, Arr::D1, V, V, V)), d, &[x, y]),
             DigestOp::ClmulHigh => return self.put(Kind::VMul16, word(|e| e.long3(PMULL, Arr::D2, V, V, V)), d, &[x, y]),
             DigestOp::ShaMsg1 => (SHA256SU0, None),
+            DigestOp::Sha512Msg1 => (SHA512SU0, None),
             DigestOp::AesKeyed => (AESE, Some(AESMC)),
             DigestOp::AesKeyedLast => (AESE, None),
             DigestOp::AesUnkeyed => (AESD, Some(AESIMC)),
@@ -1249,7 +1332,7 @@ impl Isel<'_, A64> {
             _ => panic!("{o} has no instruction on this processor"),
         };
         let second = then.map_or(0, |c| word(|e| e.crypto2(c, V, V)).0 as i32);
-        let either = if o == DigestOp::ShaMsg1 { 1 } else { 3 };
+        let either = if matches!(o, DigestOp::ShaMsg1 | DigestOp::Sha512Msg1) { 1 } else { 3 };
         let i = MInst { disp: CHANGED, imm: second, ..plain(Kind::VMul16, word(|e| e.crypto2(first, V, V))) };
         self.push(i, &[Opnd::tied(d, either)], &[Opnd::reg(x), Opnd::reg(y)]);
     }
@@ -1258,6 +1341,9 @@ impl Isel<'_, A64> {
             ShaOp::Hash => SHA256H,
             ShaOp::HashSecond => SHA256H2,
             ShaOp::Schedule => SHA256SU1,
+            ShaOp::Hash512 => SHA512H,
+            ShaOp::HashSecond512 => SHA512H2,
+            ShaOp::Schedule512 => SHA512SU1,
             ShaOp::Rounds => panic!("{o} has no instruction on this processor"),
         };
         let (d, x, y, z) = (self.reg(r), self.reg(a), self.reg(b), self.reg(c));

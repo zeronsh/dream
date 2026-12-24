@@ -248,6 +248,10 @@ impl Emit<A64> for Emitter<'_> {
             Op::Exclusive => self.exclusive(i),
             Op::FillLines => self.fill_lines(i),
             Op::CopyLines => self.copy_lines(),
+            Op::LookUp => {
+                let (d, at, first) = (self.r(0), self.r(1), self.r(2));
+                self.asm.tbl(true, false, d, first, i.nuses as u32 - 1, at);
+            }
             Op::LoadThirds => {
                 let (first, at) = (self.r(0), self.r(3));
                 self.asm.multi(LD3, Arr::new(i.imm as u32, true), first, at, None);

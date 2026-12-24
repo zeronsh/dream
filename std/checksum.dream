@@ -350,17 +350,53 @@ pub fn crc32c_more(crc: u32, data: [u8]) -> u32 {
     ~update_castagnoli(~crc, data)
 }
 
+const ROW: usize = 32
+const MOST_ROWS: usize = 173
+
+fn sums_of_rows(a: u32, b: u32, rows: [u8]) -> (u32, u32)
+    requires rows.len <= MOST_ROWS * ROW && rows.len % ROW == 0
+{
+    var columns = [Simd<u16, 16>.splat(0); 2]
+    var before = [Simd<u32, 8>.splat(0); 4]
+    var at = 0usize
+    while rows.len - at >= ROW
+        invariant at <= rows.len
+    {
+        for i in 0..2usize {
+            before[i * 2] = before[i * 2] + columns[i].low<8>().to<u32>()
+            before[i * 2 + 1] = before[i * 2 + 1] + columns[i].high<8>().to<u32>()
+            columns[i] = columns[i] + Simd<u8, 16>.load(rows[at + i * 16..]).to<u16>()
+        }
+        at += ROW
+    }
+    var (sum, weighed) = (0u32, 0u32)
+    for i in 0..2usize {
+        let column = columns[i].to_array()
+        for k in 0..16usize {
+            sum +%= column[k] as u32
+            weighed +%= column[k] as u32 *% (ROW - i * 16 - k) as u32
+        }
+    }
+    let earlier = (before[0] + before[1] + (before[2] + before[3])).sum()
+    let (n, whole) = (rows.len as u32, (earlier % 65521) *% ROW as u32)
+    ((a +% sum) % 65521, (b +% n *% a +% weighed % 65521 +% whole) % 65521)
+}
+
 pub fn adler32(data: [u8]) -> u32 {
     var (a, b) = (1u32, 0u32)
-    for piece in data.chunks(5552) {
-        for x in piece {
-            a +%= x as u32
-            b +%= a
-        }
-        a %= 65521
-        b %= 65521
+    var at = 0usize
+    while data.len - at >= ROW
+        invariant at <= data.len
+    {
+        let n = min((data.len - at) / ROW, MOST_ROWS) * ROW
+        (a, b) = sums_of_rows(a, b, data[at..at + n])
+        at += n
     }
-    b << 16 | a
+    for x in data[at..] {
+        a += x as u32
+        b += a
+    }
+    b % 65521 << 16 | a % 65521
 }
 
 const ROUND: [u32; 64] = [
@@ -606,25 +642,54 @@ pub fn sha256(data: [u8]) -> [u8; 32] {
     hasher.finish()
 }
 
+const HEX_DIGITS: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
+
 pub fn to_hex(data: [u8]) -> String
     needs Alloc
 {
-    var text = String.with_capacity(data.len * 2)
-    for b in data {
-        text.push_byte(b"0123456789abcdef"[(b >> 4) as usize])
-        text.push_byte(b"0123456789abcdef"[(b & 15) as usize])
+    var text: Vec<u8> = [0; data.len * 2]
+    let digits: Simd<u8, 16> = Simd.load(HEX_DIGITS)
+    var at = 0usize
+    while data.len - at >= 16
+        invariant at <= data.len && text.len == data.len * 2
+    {
+        let v: Simd<u8, 16> = Simd.load(data[at..])
+        let (high, low) = (digits.lookup(v >> 4), digits.lookup(v & Simd.splat(15)))
+        high.interleave_low(low).store(mut text[at * 2..])
+        high.interleave_high(low).store(mut text[at * 2 + 16..])
+        at += 16
     }
-    text
+    for i in at..data.len {
+        text[i * 2] = HEX_DIGITS[(data[i] >> 4) as usize]
+        text[i * 2 + 1] = HEX_DIGITS[(data[i] & 15) as usize]
+    }
+    String.from_utf8(move text).or("")
+}
+
+@inline
+fn hex_digits(text: Simd<u8, 16>) -> Simd<u8, 16> {
+    let digits = (text + Simd.splat(0xc6)).sub_saturating(Simd.splat(6)) - Simd.splat(0xf0)
+    let letters = ((text & Simd.splat(0xdf)) - Simd.splat(b'A')).add_saturating(Simd.splat(10))
+    digits.min(letters)
 }
 
 pub fn from_hex(text: str) -> Option<Vec<u8>>
     needs Alloc
 {
-    if text.len % 2 != 0 { return None }
-    var bytes: Vec<u8> = Vec.with_capacity(text.len / 2)
-    for pair in text.bytes().chunks(2) {
-        bytes.push((hex_digit(pair[0])? << 4) | hex_digit(pair[1])?)
+    let b = text.bytes()
+    if b.len % 2 != 0 { return None }
+    var bytes: Vec<u8> = [0; b.len / 2]
+    var at = 0usize
+    while bytes.len - at >= 16
+        invariant at <= bytes.len && b.len == bytes.len * 2
+    {
+        let first = hex_digits(Simd.load(b[at * 2..]))
+        let second = hex_digits(Simd.load(b[at * 2 + 16..]))
+        if first.max(second).lanes_gt(Simd.splat(15)).any() { return None }
+        (first.evens(second) << 4 | first.odds(second)).store(mut bytes[at..])
+        at += 16
     }
+    for i in at..bytes.len { bytes[i] = (hex_digit(b[i * 2])? << 4) | hex_digit(b[i * 2 + 1])? }
     Some(move bytes)
 }
 
@@ -729,6 +794,37 @@ fn write_letters(data: [u8], mut out: [u8]) -> usize {
     at
 }
 
+fn write_letters_by_planes(data: [u8], mut out: [u8]) -> usize
+    requires out.len >= data.len / 3 * 4
+{
+    for i in 0..data.len / 3 {
+        let (a, b, c) = (data[i * 3], data[i * 3 + 1], data[i * 3 + 2])
+        out[i * 4] = LETTERS[(a >> 2) as usize]
+        out[i * 4 + 1] = LETTERS[((a << 4 | b >> 4) & 63) as usize]
+        out[i * 4 + 2] = LETTERS[((b << 2 | c >> 6) & 63) as usize]
+        out[i * 4 + 3] = LETTERS[(c & 63) as usize]
+    }
+    data.len / 3 * 3
+}
+
+fn read_letters_by_planes(text: [u8], mut out: [u8]) -> bool
+    requires out.len >= text.len / 4 * 3
+{
+    var wrong = 0u8
+    for i in 0..text.len / 4 {
+        let (a, b, c, d) = (text[i * 4], text[i * 4 + 1], text[i * 4 + 2], text[i * 4 + 3])
+        let first = VALUES[(a & 127) as usize]
+        let second = VALUES[(b & 127) as usize]
+        let third = VALUES[(c & 127) as usize]
+        let fourth = VALUES[(d & 127) as usize]
+        wrong |= a | b | c | d | first | second | third | fourth
+        out[i * 3] = first << 2 | second >> 4
+        out[i * 3 + 1] = second << 4 | third >> 2
+        out[i * 3 + 2] = third << 6 | fourth
+    }
+    wrong < 128
+}
+
 @newer_cpu
 @noinline
 fn write_letters_wide(data: [u8], mut out: [u8]) -> usize {
@@ -790,7 +886,11 @@ pub fn to_base64(data: [u8]) -> String
     var text: Vec<u8> = [0; data.len.div_ceil(3) * 4]
     var at = 0usize
     if has_newer_cpu_for(data.len) { at = write_letters_wide(data, mut text) }
-    if data.len - at >= 28 { at += write_letters(data[at..], mut text[at / 3 * 4..]) }
+    if on_arm() {
+        at = write_letters_by_planes(data, mut text)
+    } else if data.len - at >= 28 {
+        at += write_letters(data[at..], mut text[at / 3 * 4..])
+    }
     text.truncate(at / 3 * 4)
     for three in data[at..].chunks(3) {
         var x = 0u32
@@ -814,7 +914,12 @@ pub fn from_base64(text: str) -> Option<Vec<u8>>
     var bytes: Vec<u8> = [0; b.len / 4 * 3]
     var start = 0usize
     if has_newer_cpu_for(b.len) { start = read_letters_wide(b, mut bytes) }
-    if b.len - start > 32 { start += read_letters(b[start..], mut bytes[start / 4 * 3..]) }
+    if on_arm() && b.len > 4 {
+        start = b.len - 4
+        if !read_letters_by_planes(b[..start], mut bytes) { return None }
+    } else if b.len - start > 32 {
+        start += read_letters(b[start..], mut bytes[start / 4 * 3..])
+    }
     bytes.truncate(start / 4 * 3)
     for at in (start..b.len).step_by(4) {
         let four = b[at..at + 4]
@@ -875,6 +980,48 @@ test "every length is summed as bit by bit" {
         if n >= FOLDED && has_carryless() {
             let (last, done) = folded(IEEE_DISTANCES, ~0u32, part)
             expect closed(IEEE_DISTANCES, last, part, done) == ~first
+        }
+    }
+}
+
+test "adler32 of rows and of bytes agree" {
+    fn slowly(data: [u8]) -> u32 {
+        var (a, b) = (1u32, 0u32)
+        for x in data {
+            a = (a + x as u32) % 65521
+            b = (b + a) % 65521
+        }
+        b << 16 | a
+    }
+    let most: Vec<u8> = [255; 12000]
+    var bytes: Vec<u8> = Vec.with_capacity(12000)
+    for i in 0..12000usize { bytes.push((i *% 40503 >> 7) as u8) }
+    for len in [0usize, 1, 31, 32, 33, 64, 100, 5535, 5536, 5537, 5552, 5600, 11072, 12000] {
+        expect adler32(most[..len]) == slowly(most[..len])
+        expect adler32(bytes[..len]) == slowly(bytes[..len])
+    }
+}
+
+test "hex of every byte and of every wrong letter" {
+    var bytes: Vec<u8> = Vec.new()
+    for i in 0..256usize { bytes.push(i as u8) }
+    for from in 0..20usize {
+        for to in [from, from + 1, from + 15, from + 16, from + 17, 200, 256] {
+            let text = to_hex(bytes[from..to])
+            expect text.len == (to - from) * 2 && from_hex(text) == Some(bytes[from..to].to_vec())
+            for (i, b) in bytes[from..to].iter().enumerate() {
+                expect text[i * 2..i * 2 + 2] == "{b:02x}"
+            }
+        }
+    }
+    expect from_hex("0123456789ABCDEFabcdef0123456789FF") ==
+        Some([1, 35, 69, 103, 137, 171, 205, 239, 171, 205, 239, 1, 35, 69, 103, 137, 255])
+    for wrong in 0..128u8 {
+        for at in [0usize, 15, 16, 31, 33] {
+            var text: Vec<u8> = [b'5'; 34]
+            text[at] = wrong
+            let right = wrong.is_digit() || wrong | 32 >= b'a' && wrong | 32 <= b'f'
+            expect from_hex(String.from_utf8(move text).or("")).is_some() == right
         }
     }
 }

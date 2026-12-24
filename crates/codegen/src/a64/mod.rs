@@ -63,6 +63,7 @@ pub enum Op {
     CopyLines,
     LoadThirds,
     StoreThirds,
+    LookUp,
     BlackBox,
     TrapIf,
     Jmp,

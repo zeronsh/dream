@@ -17,6 +17,7 @@ const ENTRY_STACK_WORD: i32 = 10;
 const WAIT_FOR_HOST: &str = "stack.leave@wasm";
 const CPU_FEATURES_WORD: i32 = 16;
 const EVERY_APPLE_PROCESSOR: i64 = 1 << 3 | 1 << 4 | 1 << 6 | 1 << 7;
+const EVERY_MAC: i64 = EVERY_APPLE_PROCESSOR | 1 << 21;
 
 pub fn signed(t: Ty) -> bool {
     matches!(t.kind(), TyKind::Int(i) if i.signed())
@@ -40,7 +41,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         let arm = self.cx.opts.target.arch == Arch::A64;
         match op {
             _ if matches!(self.cx.opts.target.arch, Arch::Wasm32 | Arch::Rv64) => true,
-            I::ShaHash | I::ShaHashSecond | I::ShaSchedule => !arm,
+            I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::Sha512Hash | I::Sha512HashSecond | I::Sha512MessageFirst | I::Sha512Schedule => !arm,
             I::ShaRounds | I::ShaMessageSecond => arm,
             I::MultiplyLow52 | I::MultiplyHigh52 => arm,
             I::CarrylessLow | I::CarrylessHigh | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound => arm && ty.bytes() > 16,
@@ -629,13 +630,16 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::WatchTable => self.watch_table(),
             I::CoverTable => self.cover_table(),
             I::OrderTable => self.order_table(),
-            I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 && self.cx.opts.target.os.is_apple() => self.b.iconst(ty, EVERY_APPLE_PROCESSOR),
+            I::CpuFeatures if self.cx.opts.target.arch == Arch::A64 && self.cx.opts.target.os.is_apple() => {
+                let known = if self.cx.opts.target.os == Os::MacOs { EVERY_MAC } else { EVERY_APPLE_PROCESSOR };
+                self.b.iconst(ty, known)
+            }
             I::CpuFeatures if self.cx.opts.target.arch == Arch::Wasm32 => self.b.iconst(ty, 0),
             I::CpuFeatures => {
                 let t = self.b.ins(Inst::ThreadPtr);
                 self.b.load(ty, t, self.b.word_at(CPU_FEATURES_WORD), Mem::natural(ty).with(Mem::DEREF))
             }
-            I::ShaMessageFirst | I::ShaMessageSecond | I::ShaRounds | I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::CarrylessLow | I::CarrylessHigh | I::MultiplyLow52 | I::MultiplyHigh52 | I::Crc32cWord | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound if self.has_no_instruction(op, ty) => {
+            I::ShaMessageFirst | I::ShaMessageSecond | I::ShaRounds | I::ShaHash | I::ShaHashSecond | I::ShaSchedule | I::Sha512Hash | I::Sha512HashSecond | I::Sha512MessageFirst | I::Sha512Schedule | I::CarrylessLow | I::CarrylessHigh | I::MultiplyLow52 | I::MultiplyHigh52 | I::Crc32cWord | I::AesRound | I::AesLastRound | I::AesUndoRound | I::AesUndoLastRound if self.has_no_instruction(op, ty) => {
                 self.b.trap(TrapCode::Unreachable);
                 return self.dead_place(l);
             }
@@ -654,6 +658,10 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
             I::ShaHash => self.b.ins(Inst::Sha(ShaOp::Hash, v[0], v[1], v[2])),
             I::ShaHashSecond => self.b.ins(Inst::Sha(ShaOp::HashSecond, v[0], v[1], v[2])),
             I::ShaSchedule => self.b.ins(Inst::Sha(ShaOp::Schedule, v[0], v[1], v[2])),
+            I::Sha512Hash => self.b.ins(Inst::Sha(ShaOp::Hash512, v[0], v[1], v[2])),
+            I::Sha512HashSecond => self.b.ins(Inst::Sha(ShaOp::HashSecond512, v[0], v[1], v[2])),
+            I::Sha512Schedule => self.b.ins(Inst::Sha(ShaOp::Schedule512, v[0], v[1], v[2])),
+            I::Sha512MessageFirst => self.b.ins(Inst::Digest(DigestOp::Sha512Msg1, v[0], v[1])),
             I::CarrylessLow => self.b.ins(Inst::Digest(DigestOp::ClmulLow, v[0], v[1])),
             I::CarrylessHigh => self.b.ins(Inst::Digest(DigestOp::ClmulHigh, v[0], v[1])),
             I::MultiplyLow52 => self.b.ins(Inst::Digest(DigestOp::MulLow52, v[0], v[1])),

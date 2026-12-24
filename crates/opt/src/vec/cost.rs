@@ -601,9 +601,9 @@ fn vector_cost<'a>(cpu: &'a Cpu, f: &Function, p: &Plan, vf: u32, bytes: u32) ->
                 r.shuffle(if at_once { n } else { stages.map_or(1.5 * (factor - 1) as f64, |s| s as f64) * n });
             }
             Shape::Table => {
-                let blocks = p.table_blocks(m.inst) as f64;
-                r.shuffle(blocks * n);
-                r.alu(2.0 * (blocks - 1.0) * n);
+                let (lookups, joins) = p.table_steps(m.inst);
+                r.shuffle(lookups as f64 * n);
+                r.alu(joins as f64 * n);
             }
             Shape::Gather if let Some(k) = p.held_for(f, m) => {
                 r.vector(access, ((vf >> k) as f64).clamp(1.0, n));

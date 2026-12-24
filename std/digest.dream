@@ -1,5 +1,9 @@
 use std.checksum.{Sha256, to_hex}
-use std.intrinsics.{bswap, slice_ptr}
+use std.cpu.{SHA512, has_sha512, on_cpu_with}
+use std.intrinsics.{
+    bswap, sha_512_hash, sha_512_hash_second, sha_512_message_first, sha_512_schedule,
+    simd_shuffle_bytes, slice_ptr
+}
 
 const ROUND: [u64; 80] = [
     0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
@@ -39,6 +43,57 @@ struct Wide {
     block: [u8; 128] = [0; 128]
     used: usize = 0
     total: u64 = 0
+}
+
+const REVERSED: [u8; 16] = [7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8]
+
+type Words = Simd<u64, 2>
+
+@inline
+fn two_rounds(mut s: [Words; 4], w: Words, i: usize)
+    requires i < 40 && on_cpu_with(SHA512)
+{
+    let sums = w + Words.load(ROUND[i * 2..i * 2 + 2])
+    let sum = sha_512_hash(s[3] + sums.slide(sums, 1), s[2].slide(s[3], 1), s[1].slide(s[2], 1))
+    s = [sha_512_hash_second(sum, s[1], s[0]), s[0], s[1] + sum, s[2]]
+}
+
+fn mix_by_instructions(mut state: [u64; 8], data: [u8])
+    requires on_cpu_with(SHA512)
+{
+    var s = [Words.splat(0); 4]
+    for i in 0..4usize { s[i] = Words.load(state[i * 2..i * 2 + 2]) }
+    var at = 0usize
+    while data.len - at >= 128 {
+        let block = data[at..at + 128]
+        let before = s
+        var w = [Words.splat(0); 8]
+        for i in 0..8usize {
+            let bytes = Simd<u8, 16>.load(block[i * 16..i * 16 + 16])
+            w[i] = simd_shuffle_bytes(bytes, Simd.load(REVERSED)).view_as<u64, 2>()
+        }
+        for turn in 0..4usize {
+            for k in 0..8usize { two_rounds(mut s, w[k], turn * 8 + k) }
+            for k in 0..8usize {
+                let middle = w[(k + 4) % 8].slide(w[(k + 5) % 8], 1)
+                let first = sha_512_message_first(w[k], w[(k + 1) % 8])
+                w[k] = sha_512_schedule(first, w[(k + 7) % 8], middle)
+            }
+        }
+        for k in 0..8usize { two_rounds(mut s, w[k], 32 + k) }
+        for i in 0..4usize { s[i] += before[i] }
+        at += 128
+    }
+    for i in 0..4usize { s[i].store(mut state[i * 2..i * 2 + 2]) }
+}
+
+fn mix_all(mut state: [u64; 8], data: [u8]) {
+    if has_sha512() { return mix_by_instructions(mut state, data) }
+    var at = 0usize
+    while data.len - at >= 128 {
+        mix(mut state, data[at..at + 128])
+        at += 128
+    }
 }
 
 fn mix(mut state: [u64; 8], data: [u8])
@@ -82,13 +137,12 @@ impl Wide {
             self.block[self.used..self.used + i].copy_from(data[..i])
             self.used += i
             if self.used < 128 { return }
-            mix(mut self.state, self.block)
+            mix_all(mut self.state, self.block)
             self.used = 0
         }
-        while data.len - i >= 128 {
-            mix(mut self.state, data[i..i + 128])
-            i += 128
-        }
+        let whole = (data.len - i) / 128 * 128
+        mix_all(mut self.state, data[i..i + whole])
+        i += whole
         self.block[..data.len - i].copy_from(data[i..])
         self.used = data.len - i
     }
@@ -98,12 +152,12 @@ impl Wide {
         last.block[last.used] = 0x80
         last.block[last.used + 1..].fill(0)
         if last.used >= 112 {
-            mix(mut last.state, last.block)
+            mix_all(mut last.state, last.block)
             last.block.fill(0)
         }
         last.block[..].write_be<u64>(112, self.total >> 61)
         last.block[..].write_be<u64>(120, self.total << 3)
-        mix(mut last.state, last.block)
+        mix_all(mut last.state, last.block)
         var digest = [0u8; 64]
         for i in 0..8usize { digest[..].write_be<u64>(i * 8, last.state[i]) }
         digest
@@ -238,6 +292,11 @@ test "published digests" {
         "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
     expect hex(Sha512, "abc") ==
         "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+    expect hex(
+        Sha512,
+        "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+    ) ==
+        "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909"
     expect hex(Sha512, "") ==
         "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
 }

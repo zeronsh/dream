@@ -2,7 +2,7 @@ use crate::ipo::summarize::Cost;
 use crate::ipo::{inline, summarize, tail};
 use crate::pm::{Body, ModCx, Pass};
 use crate::summary::Summary;
-use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, words};
+use crate::{abreast, balance, bits, blocks, bytes, calls, carries, chosen, control, dce, entries, fields, guards, keys, laws, leaps, loops, memory, moves, nests, orders, pack, pieces, promote, ranges, settle, simplify, sink, states, steps, words};
 use dream_ir::*;
 
 pub const ALL: &[Pass] = &[
@@ -54,6 +54,7 @@ pub const ALL: &[Pass] = &[
     orders::JOIN_ORDERS,
     entries::FREE_ENTRIES,
     carries::JOIN_CARRIES,
+    keys::CARRY_KEYS,
     words::WIDEN_WORDS,
     words::FORGET_EXACT,
     words::NARROW_WORDS,
@@ -161,6 +162,9 @@ pub fn complete(cx: &ModCx, id: FuncId, f: Function, was_prepared: bool) -> Func
     b.run_all(LATE);
     if !b.f.sig.conv.is_own() {
         b.run(entries::FREE_ENTRIES);
+    }
+    if keys::has_rounds(&b.f) {
+        b.run(keys::CARRY_KEYS);
     }
     b.run_all(LAST);
     if b.f.sig.conv == Conv::Chain {

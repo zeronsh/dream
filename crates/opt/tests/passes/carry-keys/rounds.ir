@@ -1,0 +1,63 @@
+func @rounds(v0: ptr, v1: ptr, v2: i64) export {
+b0:
+  v3 = iconst.i64 1
+  v4 = vconst.i8x16 x00000000000000000000000000000000
+  v5 = load.i8x16 v0 + 0
+  v6 = load.i8x16 v0 + 16
+  v7 = load.i8x16 v1 + 0
+  v8 = xor v5, v7
+  v9 = xor v7, v6
+  jump b1(v3, v8, v9)
+b1(v10: i64, v11: i8x16, v12: i8x16):
+  v13 = addr v1 + v10 * 16 + 0
+  v14 = load.i8x16 v13 + 0
+  v15 = digest.aeskeyed v11, v4
+  v16 = xor v15, v14
+  v17 = digest.aeskeyed v4, v12
+  v18 = xor v14, v17
+  v19 = add v10, v3
+  v20 = cmp.ult v19, v2
+  br v20, b1(v19, v16, v18), b2(v16, v18)
+b2(v21: i8x16, v22: i8x16):
+  v23 = digest.aeskeyedlast v21, v4
+  v24 = digest.aeskeyedlast v22, v4
+  store v23, v0 + 0
+  store v24, v0 + 16
+  ret
+}
+func @another_use_keeps_it(v0: ptr, v1: ptr, v2: i64) export {
+b0:
+  v3 = iconst.i64 1
+  v4 = vconst.i8x16 x00000000000000000000000000000000
+  v5 = load.i8x16 v0 + 0
+  jump b1(v3, v5)
+b1(v10: i64, v11: i8x16):
+  v13 = addr v1 + v10 * 16 + 0
+  v14 = load.i8x16 v13 + 0
+  v15 = digest.aesunkeyed v11, v4
+  v16 = xor v15, v14
+  store v11, v0 + 32
+  v19 = add v10, v3
+  v20 = cmp.ult v19, v2
+  br v20, b1(v19, v16), b2
+b2:
+  ret
+}
+func @begins_without_a_key(v0: ptr, v1: ptr, v2: i64) export {
+b0:
+  v3 = iconst.i64 1
+  v4 = vconst.i8x16 x00000000000000000000000000000000
+  v5 = load.i8x16 v0 + 0
+  jump b1(v3, v5)
+b1(v10: i64, v11: i8x16):
+  v13 = addr v1 + v10 * 16 + 0
+  v14 = load.i8x16 v13 + 0
+  v15 = digest.aesunkeyed v11, v4
+  v16 = xor v15, v14
+  store v15, v0 + 32
+  v19 = add v10, v3
+  v20 = cmp.ult v19, v2
+  br v20, b1(v19, v16), b2
+b2:
+  ret
+}

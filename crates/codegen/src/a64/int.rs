@@ -272,6 +272,7 @@ impl Isel<'_, A64> {
             Inst::Extract(..) => narrow,
             Inst::Iconst(_, c) => c >= 0 && c as u64 <= low_mask(ty.scalar_bits()),
             Inst::Cmp(..) | Inst::Fcmp(..) => ty == Type::B1,
+            Inst::Ovf(..) | Inst::Carry(..) => matches!(self.f.values[v].def, Def::Inst(_, 1)),
             _ => false,
         }
     }

@@ -212,9 +212,18 @@ ops! {
         AesEnc = "aesenc", AesEncLast = "aesenclast", AesDec = "aesdec", AesDecLast = "aesdeclast",
         AesKeyed = "aeskeyed", AesKeyedLast = "aeskeyedlast", AesUnkeyed = "aesunkeyed", AesUnkeyedLast = "aesunkeyedlast",
         ExtractBits = "extractbits", DepositBits = "depositbits", MulLow52 = "mullow52", MulHigh52 = "mulhigh52",
+        Sha512Msg1 = "sha512msg1",
     }
 }
-ops! { pub enum ShaOp { Rounds = "rounds", Hash = "hash", HashSecond = "hashsecond", Schedule = "schedule" } }
+ops! { pub enum ShaOp { Rounds = "rounds", Hash = "hash", HashSecond = "hashsecond", Schedule = "schedule", Hash512 = "hash512", HashSecond512 = "hashsecond512", Schedule512 = "schedule512" } }
+impl ShaOp {
+    pub fn words(self) -> Type {
+        match self {
+            ShaOp::Rounds | ShaOp::Hash | ShaOp::HashSecond | ShaOp::Schedule => Type::I32.vec(4),
+            ShaOp::Hash512 | ShaOp::HashSecond512 | ShaOp::Schedule512 => Type::I64.vec(2),
+        }
+    }
+}
 impl DigestOp {
     pub fn takes(self, ty: Type) -> bool {
         use DigestOp::*;
@@ -223,6 +232,7 @@ impl DigestOp {
             ExtractBits | DepositBits => ty == Type::I64 || ty == Type::I32,
             ClmulLow | ClmulHigh | MulLow52 | MulHigh52 => [2, 4, 8].iter().any(|n| ty == Type::I64.vec(*n)),
             ShaMsg1 | ShaMsg2 => ty == Type::I32.vec(4),
+            Sha512Msg1 => ty == Type::I64.vec(2),
             AesEnc | AesEncLast | AesDec | AesDecLast => [16, 32, 64].iter().any(|n| ty == Type::I8.vec(*n)),
             AesKeyed | AesKeyedLast | AesUnkeyed | AesUnkeyedLast => ty == Type::I8.vec(16),
         }

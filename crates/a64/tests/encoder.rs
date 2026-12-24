@@ -619,6 +619,14 @@ impl Bench {
             self.a.crypto2(o, d, n);
             self.is(format!("{name} {}, {}", v(d, Arr::S4), v(n, Arr::S4)));
         }
+        self.a.crypto2(SHA512SU0, d, n);
+        self.is(format!("sha512su0 {}, {}", v(d, Arr::D2), v(n, Arr::D2)));
+        self.a.crypto3(SHA512SU1, d, n, m);
+        self.is(format!("sha512su1 {}, {}, {}", v(d, Arr::D2), v(n, Arr::D2), v(m, Arr::D2)));
+        for (name, o) in ops!(SHA512H SHA512H2) {
+            self.a.crypto3(o, d, n, m);
+            self.is(format!("{name} {}, {}, {}", f(4, d), f(4, n), v(m, Arr::D2)));
+        }
         self.a.crypto2(SHA1H, d, n);
         self.is(format!("sha1h {}, {}", f(2, d), f(2, n)));
         for (name, o) in ops!(SHA1C SHA1P SHA1M) {

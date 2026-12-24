@@ -1,0 +1,12 @@
+func @shuffles_of_four(v0: ptr, v1: i8x16, v2: i8x16, v3: i8x16, v4: i8x16) export {
+b0:
+  v5 = vconst.i8x16 x70807181728273837484758576867787
+  v6 = vconst.i8x16 xff70ff71ff72ff73ff74ff75ff76ff77
+  v7 = shuffle v1, v3, x00100111021203130414051506160717
+  v8 = shuffle v2, v4, x00100111021203130414051506160717
+  v9 = shufbytes v7, v5
+  v10 = shufbytes v8, v6
+  v11 = or v9, v10
+  store v11, v0 + 0 align 1
+  ret
+}

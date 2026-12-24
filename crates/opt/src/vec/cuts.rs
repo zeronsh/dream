@@ -6,6 +6,7 @@ use dream_ir::*;
 const DEPTH: u32 = 12;
 const MOST_NODES: u32 = 24;
 const BLOCK: usize = 16;
+const AT_ONCE: u32 = 4;
 pub const FEWEST_LANES: u32 = BLOCK as u32;
 pub const LARGEST_TABLE: usize = 8 * BLOCK;
 
@@ -22,6 +23,7 @@ pub enum Cut {
 pub struct Table {
     pub index: Value,
     pub bytes: Vec<u8>,
+    pub is_whole: bool,
 }
 
 impl Cut {
@@ -123,6 +125,10 @@ impl Plan {
     pub fn table_blocks(&self, i: InstId) -> u32 {
         self.tables[&i].bytes.len().div_ceil(BLOCK) as u32
     }
+    pub fn table_steps(&self, i: InstId) -> (u32, u32) {
+        let blocks = self.table_blocks(i);
+        if self.tables[&i].is_whole { (blocks.div_ceil(AT_ONCE), 2 * (blocks.div_ceil(AT_ONCE) - 1)) } else { (blocks, 2 * (blocks - 1)) }
+    }
 }
 
 fn build(g: &mut Gen, c: &Cut) -> Parts {
@@ -177,7 +183,11 @@ pub(super) fn looked_up(g: &mut Gen, t: &Table) -> Parts {
     let (_, lanes) = g.split(1);
     let ty = Type::I8.vec(lanes);
     let block = |q: usize, k: usize| t.bytes.get(q * BLOCK + k).copied().unwrap_or(0);
-    let tables: Vec<Value> = (0..t.bytes.len().div_ceil(BLOCK))
+    let blocks = t.bytes.len().div_ceil(BLOCK);
+    if t.is_whole && blocks > 1 {
+        return looked_up_whole(g, t);
+    }
+    let tables: Vec<Value> = (0..blocks)
         .map(|q| {
             let own: Vec<u8> = (0..BLOCK).map(|k| block(q, k) ^ if q == 0 { 0 } else { block(q - 1, k) }).collect();
             let all = own.iter().copied().cycle().take(lanes as usize).collect();
@@ -193,6 +203,39 @@ pub(super) fn looked_up(g: &mut Gen, t: &Table) -> Parts {
                 at = g.ins(Inst::Bin(BinOp::Add, at, next));
                 let x = g.ins(Inst::ShuffleBytes(*table, at));
                 found = g.ins(Inst::Bin(BinOp::Xor, found, x));
+            }
+            found
+        })
+        .collect()
+}
+
+fn looked_up_whole(g: &mut Gen, t: &Table) -> Parts {
+    const PAST: i64 = 0x70;
+    let (_, lanes) = g.split(1);
+    let ty = Type::I8.vec(lanes);
+    let every = |g: &mut Gen, b: i64| g.hoisted(|g| g.emit(|e| e.vconst(ty, splat_bytes(Type::I8, lanes, b))));
+    let past = every(g, PAST);
+    let tables: Vec<(Value, Value)> = t
+        .bytes
+        .chunks(BLOCK)
+        .enumerate()
+        .map(|(q, block)| {
+            let all = (0..lanes as usize).map(|k| block.get(k % BLOCK).copied().unwrap_or(0)).collect();
+            (g.hoisted(|g| g.emit(|e| e.vconst(ty, all))), every(g, -((q * BLOCK) as i64)))
+        })
+        .collect();
+    let part = |g: &mut Gen, at: Value, q: usize| {
+        let at = if q == 0 { at } else { g.ins(Inst::Bin(BinOp::Add, at, tables[q].1)) };
+        let at = g.ins(Inst::Bin(BinOp::UAddSat, at, past));
+        g.ins(Inst::ShuffleBytes(tables[q].0, at))
+    };
+    bytes(g, t.index)
+        .into_iter()
+        .map(|at| {
+            let mut found = part(g, at, 0);
+            for q in 1..tables.len() {
+                let x = part(g, at, q);
+                found = g.ins(Inst::Bin(BinOp::Or, found, x));
             }
             found
         })

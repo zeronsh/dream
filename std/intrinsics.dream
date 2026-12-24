@@ -1,5 +1,5 @@
 use std.cpu.{
-    AES, AES_IN_VECTORS, CARRYLESS, CARRYLESS_PAIRS, CRC32C, SHA256, on_cpu_with, on_newer_cpu
+    AES, AES_IN_VECTORS, CARRYLESS, CARRYLESS_PAIRS, CRC32C, SHA256, SHA512, on_cpu_with, on_newer_cpu
 }
 use std.memory.{agreed, aligned, alone, apart, inside, is_text, lasting, ready, within}
 
@@ -392,6 +392,22 @@ pub fn sha_hash_second(efgh: Simd<u32, 4>, abcd: Simd<u32, 4>, words: Simd<u32, 
 @intrinsic("sha_schedule")
 pub fn sha_schedule(a: Simd<u32, 4>, c: Simd<u32, 4>, d: Simd<u32, 4>) -> Simd<u32, 4>
     requires on_cpu_with(SHA256)
+
+@intrinsic("sha_512_hash")
+pub fn sha_512_hash(gh: Simd<u64, 2>, fg: Simd<u64, 2>, de: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(SHA512)
+
+@intrinsic("sha_512_hash_second")
+pub fn sha_512_hash_second(sum: Simd<u64, 2>, cd: Simd<u64, 2>, ab: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(SHA512)
+
+@intrinsic("sha_512_message_first")
+pub fn sha_512_message_first(a: Simd<u64, 2>, b: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(SHA512)
+
+@intrinsic("sha_512_schedule")
+pub fn sha_512_schedule(a: Simd<u64, 2>, last: Simd<u64, 2>, c: Simd<u64, 2>) -> Simd<u64, 2>
+    requires on_cpu_with(SHA512)
 
 @intrinsic("aes_round")
 pub fn aes_round(state: Simd<u8, 16>, key: Simd<u8, 16>) -> Simd<u8, 16>

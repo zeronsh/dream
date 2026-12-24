@@ -314,10 +314,10 @@ fn inst(m: &Module, f: &Function, i: InstId) -> Result<(), String> {
             same(a, b)?;
             want(o.takes(t(a)), "digest type")
         }
-        Sha(_, a, b, c) => {
+        Sha(o, a, b, c) => {
             same(a, b)?;
             same(a, c)?;
-            want(t(a) == Type::I32.vec(4), "sha.rounds needs i32x4")
+            want(t(a) == o.words(), "sha type")
         }
         Reduce(o, a) => want(t(a).is_vector() && t(a).is_float() == matches!(o, RedOp::FAdd | RedOp::FMin | RedOp::FMax), "reduce type"),
         AtomicLoad(_, p, _) | AtomicStore(_, p, _) | AtomicRmw(_, p, ..) | Prefetch(p) => ptr(p),

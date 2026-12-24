@@ -38,6 +38,7 @@ const PUSH_AND_POP: f32 = 2.0;
 const MANY_ARMS: usize = 4;
 pub const SELDOM: f32 = 0.25;
 const WORTH_IT: f32 = 1.05;
+const LOOSE: usize = 8;
 
 impl Plan {
     fn let_go_early<M: Machine>(&mut self, f: &MFunc<M>) {
@@ -503,8 +504,8 @@ impl<M: Machine> Spiller<'_, M> {
                 if c == 0 && self.across[self.fl.loop_of[b] as usize].is_some() {
                     room = room.min(spare.saturating_sub(kept));
                 }
-                for &(_, dist, v) in &through[c] {
-                    if room == 0 {
+                for &(remat, dist, v) in &through[c] {
+                    if room <= if remat && c != 0 { k / LOOSE } else { 0 } {
                         break;
                     }
                     room -= 1;

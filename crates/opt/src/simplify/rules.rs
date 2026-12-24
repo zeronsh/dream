@@ -858,7 +858,10 @@ impl Simplifier<'_> {
         if !shuffles(a) || !shuffles(b) {
             return None;
         }
-        let bytes = self.placed(a, b, JOINED)?;
+        self.joined_from(a, b, ty, true).or_else(|| self.joined_from(a, b, ty, false))
+    }
+    fn joined_from(&mut self, a: Value, b: Value, ty: Type, looks_through: bool) -> Option<Value> {
+        let bytes = self.placed(a, b, JOINED, looks_through)?;
         let mut from: Vec<Value> = vec![];
         let mut places = Vec::with_capacity(bytes.len());
         for b in &bytes {
@@ -874,8 +877,8 @@ impl Simplifier<'_> {
         }
         Some(self.shuffled(from[0], *from.last()?, places.into(), ty))
     }
-    fn placed(&self, a: Value, b: Value, depth: u32) -> Option<Vec<Placed>> {
-        let (a, b) = (self.places_of(a, depth)?, self.places_of(b, depth)?);
+    fn placed(&self, a: Value, b: Value, depth: u32, looks_through: bool) -> Option<Vec<Placed>> {
+        let (a, b) = (self.places_of(a, depth, looks_through)?, self.places_of(b, depth, looks_through)?);
         a.into_iter()
             .zip(b)
             .map(|x| match x {
@@ -884,10 +887,10 @@ impl Simplifier<'_> {
             })
             .collect()
     }
-    fn places_of(&self, v: Value, depth: u32) -> Option<Vec<Placed>> {
+    fn places_of(&self, v: Value, depth: u32, looks_through: bool) -> Option<Vec<Placed>> {
         match self.def(v) {
-            Inst::Bin(BinOp::Or, a, b) if depth > 0 => self.placed(a, b, depth - 1),
-            Inst::ShuffleBytes(t, by) => Some(self.byte_places(by)?.into_iter().map(|x| x.map(|k| self.origin(t, k))).collect()),
+            Inst::Bin(BinOp::Or, a, b) if depth > 0 => self.placed(a, b, depth - 1, looks_through),
+            Inst::ShuffleBytes(t, by) => Some(self.byte_places(by)?.into_iter().map(|x| x.map(|k| if looks_through { self.origin(t, k) } else { (t, k) })).collect()),
             _ => None,
         }
     }

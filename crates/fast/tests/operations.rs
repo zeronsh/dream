@@ -274,7 +274,6 @@ fn digests() {
     if !dream_interp::fuzz::machine_digests() {
         return;
     }
-    let words = Type::I32.vec(4);
     check("digests", 20, |go| {
         for ty in types() {
             for &op in DigestOp::ALL.iter().filter(|op| dream_interp::fuzz::machine_knows(**op, ty)) {
@@ -283,6 +282,7 @@ fn digests() {
             }
         }
         for &op in dream_interp::fuzz::machine_hashes() {
+            let words = op.words();
             go(&Probe { operands: &[(words, Fill::Any); 3], make: &|_, v| Some(Inst::Sha(op, v[0], v[1], v[2])) });
             go(&Probe { operands: &[(words, Fill::Any); 2], make: &|_, v| Some(Inst::Sha(op, v[1], v[0], v[1])) });
         }

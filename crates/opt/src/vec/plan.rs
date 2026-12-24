@@ -1209,7 +1209,7 @@ let left = |u: &User| matches!(u, User::Arg(_, t, _) if !self.s.n.loops.contains
             return false;
         }
         let bytes = (start as usize..start as usize + count).map(|k| g.data.get(k).copied().unwrap_or(0)).collect();
-        tables.insert(i, cuts::Table { index, bytes });
+        tables.insert(i, cuts::Table { index, bytes, is_whole: self.cpu.arch == dream_cpu::Arch::A64 });
         true
     }
     fn replicable(&self, p: &Plan, v: Value) -> bool {

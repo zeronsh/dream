@@ -281,6 +281,15 @@ fn ssvn(w: u32) -> Option<Arg> {
 fn ssvm(w: u32) -> Option<Arg> {
     Some(Arg::Vec(field(w, 16, 5), Arr::S4))
 }
+fn ddvd(w: u32) -> Option<Arg> {
+    Some(Arg::Vec(field(w, 0, 5), Arr::D2))
+}
+fn ddvn(w: u32) -> Option<Arg> {
+    Some(Arg::Vec(field(w, 5, 5), Arr::D2))
+}
+fn ddvm(w: u32) -> Option<Arg> {
+    Some(Arg::Vec(field(w, 16, 5), Arr::D2))
+}
 fn bbvd(w: u32) -> Option<Arg> {
     Some(Arg::Vec(field(w, 0, 5), Arr::B16))
 }
@@ -867,6 +876,8 @@ impl Table {
                 [bbvd, bbvn]
             } else if v == SHA1H.0 {
                 [sd, sn]
+            } else if v == SHA512SU0.0 {
+                [ddvd, ddvn]
             } else {
                 [ssvd, ssvn]
             };
@@ -879,6 +890,8 @@ impl Table {
             let args: [Read; 3] = match name {
                 "SHA1C" | "SHA1P" | "SHA1M" => [qd, sn, ssvm],
                 "SHA256H" | "SHA256H2" => [qd, qn, ssvm],
+                "SHA512H" | "SHA512H2" => [qd, qn, ddvm],
+                "SHA512SU1" => [ddvd, ddvn, ddvm],
                 _ => [ssvd, ssvn, ssvm],
             };
             self.add(name, 0xffe0_fc00, v, &args);

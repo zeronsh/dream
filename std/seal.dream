@@ -1,8 +1,8 @@
 use std.aes.Aes
 use std.checksum.{from_hex, to_hex}
 use std.cpu.{
-    AES_IN_VECTORS, CARRYLESS, has_aes, has_carryless, has_newer_cpu, has_wide_aes, on_cpu_with,
-    on_newer_cpu
+    AES, AES_IN_VECTORS, CARRYLESS, has_aes, has_carryless, has_newer_cpu, has_wide_aes,
+    on_cpu_with, on_newer_cpu
 }
 use std.intrinsics.{
     aes_last_round, aes_last_round_wide, aes_round, aes_round_wide, black_box, bswap,
@@ -33,6 +33,7 @@ const WIDE: usize = 64
 const POWERS: usize = 32
 const WIDE_STEPS: usize = POWERS * BLOCK / WIDE
 const WIDE_STREAM: usize = 16 * WIDE
+const STREAM: usize = 512
 const WIDE_BATCH: usize = POWERS * BLOCK
 const LONGEST: u64 = 0xf_ffff_ffe0
 
@@ -373,6 +374,49 @@ impl Counted {
         x.low<4>().low<2>()
     }
 
+    fn encipher_batches<const SEALS: usize>(
+        self,
+        start: [u8; 16],
+        mut data: [u8],
+        sum: Pair
+    ) -> Pair
+        requires on_cpu_with(AES) && on_cpu_with(CARRYLESS)
+    {
+        let keys: ptr<u8> = ptr_cast(slice_ptr(self.aes.forward))
+        let (rounds, first) = (self.aes.rounds, read_block(keys, 0))
+        var x = sum
+        var next = Block.load(start).view_as<u32, 4>().with_lane(3, 2)
+        var at = 0usize
+        while data.len - at >= BLOCK * BATCH {
+            var b = [first; BATCH]
+            for i in 0..BATCH {
+                let ahead = Simd<u32, 4>.splat(0).with_lane(3, i as u32)
+                b[i] = simd_shuffle_bytes(
+                    (next + ahead).view_as<u8, 16>(),
+                    Block.load(COUNT_REVERSED)
+                ) ^ first
+            }
+            for r in 1..rounds {
+                let key = read_block(keys, r * BLOCK)
+                for i in 0..BATCH { b[i] = aes_round(b[i], key) }
+            }
+            let last = read_block(keys, rounds * BLOCK)
+            var all = Product.none()
+            for i in 0..BATCH {
+                let place = at + i * BLOCK
+                let given = Block.load(data[place..place + BLOCK])
+                let made = aes_last_round(b[i], last) ^ given
+                let coded = as_number(if SEALS == 1 { made } else { given })
+                all = self.times(all, if i == 0 { x ^ coded } else { coded }, BATCH - 1 - i)
+                made.store(mut data[place..place + BLOCK])
+            }
+            x = all.reduced()
+            next = next + Simd<u32, 4>.splat(0).with_lane(3, BATCH as u32)
+            at += BLOCK * BATCH
+        }
+        x
+    }
+
     fn encipher(self, nonce: [u8; 12], from: [u8], mut data: [u8], sum: Pair, seals: bool) -> Pair
         requires from.len <= data.len
     {
@@ -389,34 +433,15 @@ impl Counted {
             }
         }
         data[..from.len].copy_from(from)
-        if has_aes() && has_carryless() {
-            let p = slice_ptr(data)
-            let base = Block.load(start).view_as<u32, 4>()
-            let keys: ptr<u8> = ptr_cast(slice_ptr(self.aes.forward))
-            let rounds = self.aes.rounds
-            while data.len - at >= BLOCK * BATCH {
-                var b = [base.view_as<u8, 16>(); BATCH]
-                let first = read_block(keys, 0)
-                for i in 0..BATCH {
-                    b[i] = base.with_lane(3, bswap(count +% i as u32)).view_as<u8, 16>() ^ first
-                }
-                for r in 1..rounds {
-                    let key = read_block(keys, r * BLOCK)
-                    for i in 0..BATCH { b[i] = aes_round(b[i], key) }
-                }
-                let last = read_block(keys, rounds * BLOCK)
-                var all = Product.none()
-                for i in 0..BATCH {
-                    let given = read_block(p, at + i * BLOCK)
-                    let made = aes_last_round(b[i], last) ^ given
-                    let coded = as_number(if seals { made } else { given })
-                    all = self.times(all, if i == 0 { x ^ coded } else { coded }, BATCH - 1 - i)
-                    simd_store(p.add(at + i * BLOCK), made)
-                }
-                x = all.reduced()
-                count +%= BATCH as u32
-                at += BLOCK * BATCH
+        if data.len >= BLOCK * BATCH && has_aes() && has_carryless() {
+            let whole = data.len / (BLOCK * BATCH) * (BLOCK * BATCH)
+            x = if seals {
+                self.encipher_batches<1>(start, mut data[..whole], x)
+            } else {
+                self.encipher_batches<0>(start, mut data[..whole], x)
             }
+            at = whole
+            count +%= (whole / BLOCK) as u32
         }
         if !seals { x = self.absorb(x, data[at..]) }
         let rest = at
@@ -491,6 +516,29 @@ fn times_mod(h: [u64; 3], r: [u64; 3]) -> [u64; 3] {
     [low & LOW44, (e1.0 & LOW44) +% (low >> 44), e2.0 & LOW42]
 }
 
+fn in_words(h: [u64; 3]) -> [u64; 3] {
+    let [h0, h1, h2] = h
+    let (low, c) = h0.overflowing_add(h1 << 44)
+    let (high, d) = (h1 >> 20).carrying_add(h2 << 24, c)
+    [low, high, (h2 >> 40) +% d as u64]
+}
+
+@inline
+fn taken_and_multiplied(h: [u64; 3], block: [u64; 2], r: [u64; 2]) -> [u64; 3] {
+    let [r0, r1] = r
+    let s1 = r1 +% (r1 >> 2)
+    let (h0, c) = h[0].overflowing_add(block[0])
+    let (h1, d) = h[1].carrying_add(block[1], c)
+    let h2 = h[2] +% 1 +% d as u64
+    let low = plus(mul_wide(h0, r0), h1, s1)
+    let middle = raised(plus(mul_wide(h0, r1), h1, r0), h2 *% s1)
+    let (g1, e) = middle.0.overflowing_add(low.1)
+    let high = h2 *% r0 +% middle.1 +% e as u64
+    let (g0, f) = low.0.overflowing_add((high & ~3) +% (high >> 2))
+    let (g1, g) = g1.carrying_add(0, f)
+    [g0, g1, (high & 3) +% g as u64]
+}
+
 @inline
 fn taken_in(h: [WidePair; 3], data: [u8]) -> [WidePair; 3]
     requires data.len >= ABREAST
@@ -547,24 +595,20 @@ impl Sum {
             at = data.len / ABREAST * ABREAST
             self.add_abreast(data[..at])
         }
-        var h = self.h
-        while at < data.len {
-            var words = [0u64; 2]
-            if data.len - at >= BLOCK {
-                words = [data.read<u64>(at), data.read<u64>(at + 8)]
-            } else {
-                var last = [0u8; 16]
-                last[..data.len - at].copy_from(data[at..])
-                words = [last[..].read<u64>(0), last[..].read<u64>(8)]
-            }
-            let [a, b] = words
-            h[0] +%= a & LOW44
-            h[1] +%= (a >> 44 | b << 20) & LOW44
-            h[2] +%= b >> 24 | 1 << 40
-            h = times_mod(h, self.r)
-            at += min(BLOCK, data.len - at)
+        if at == data.len { return }
+        let [r0, r1, r2] = self.r
+        let r = [r0 | r1 << 44, r1 >> 20 | r2 << 24]
+        var h = in_words(self.h)
+        while data.len - at >= BLOCK {
+            h = taken_and_multiplied(h, [data.read<u64>(at), data.read<u64>(at + 8)], r)
+            at += BLOCK
         }
-        self.h = h
+        if at < data.len {
+            var last = [0u8; 16]
+            last[..data.len - at].copy_from(data[at..])
+            h = taken_and_multiplied(h, [last[..].read<u64>(0), last[..].read<u64>(8)], r)
+        }
+        self.h = [h[0] & LOW44, (h[0] >> 44 | h[1] << 20) & LOW44, h[1] >> 24 | h[2] << 40]
     }
     @newer_cpu
     @noinline
@@ -714,20 +758,47 @@ fn blend_wide(key: [u32; 8], nonce: [u32; 3], count: u32, mut data: [u8]) -> usi
     at
 }
 
-fn stream(key: [u32; 8], nonce: [u32; 3], count: u32, mut into: [u8; 512]) {
+fn turned_over(x: [Words; 16], half: usize) -> [Words; 8]
+    requires half < 2
+{
+    var rows = [Words.splat(0); 8]
+    for i in 0..8usize { rows[i] = x[half * 8 + i] }
+    for _ in 0..3 {
+        let r = rows
+        for i in 0..4usize {
+            rows[i * 2] = r[i].interleave_low(r[i + 4])
+            rows[i * 2 + 1] = r[i].interleave_high(r[i + 4])
+        }
+    }
+    rows
+}
+
+fn blend_eight(key: [u32; 8], nonce: [u32; 3], count: u32, mut data: [u8]) -> usize {
+    var start = start_of(key, nonce, count)
+    var at = 0usize
+    while data.len - at >= STREAM {
+        var x = [Words.splat(0); 16]
+        stir(mut x, start)
+        for half in 0..2usize {
+            let rows = turned_over(x, half)
+            for i in 0..8usize {
+                let place = at + i * 64 + half * 32
+                let given = Simd<u8, 32>.load(data[place..place + 32])
+                (rows[i].view_as<u8, 32>() ^ given).store(mut data[place..place + 32])
+            }
+        }
+        start[12] +%= 8
+        at += STREAM
+    }
+    at
+}
+
+fn stream(key: [u32; 8], nonce: [u32; 3], count: u32, mut into: [u8; STREAM]) {
     var x = [Words.splat(0); 16]
     stir(mut x, start_of(key, nonce, count))
     let p = slice_ptr(into)
     for half in 0..2usize {
-        var rows = [Words.splat(0); 8]
-        for i in 0..8usize { rows[i] = x[half * 8 + i] }
-        for _ in 0..3 {
-            let r = rows
-            for i in 0..4usize {
-                rows[i * 2] = r[i].interleave_low(r[i + 4])
-                rows[i * 2 + 1] = r[i].interleave_high(r[i + 4])
-            }
-        }
+        let rows = turned_over(x, half)
         for i in 0..8usize { simd_store(p.add(i * 64 + half * 32), rows[i].view_as<u8, 32>()) }
     }
 }
@@ -778,18 +849,17 @@ impl Streamed {
             if seals { sum.add(data) }
             return self.ended(mut sum, extra.len, data.len)
         }
-        var made = [0u8; 512]
+        var made = [0u8; STREAM]
         stream(self.key, words, 0, mut made)
         var sum = Sum.new(made[..32])
         sum.add(extra)
         if !seals { sum.add(data) }
         blend(mut data, 0, made[64..])
-        var (at, count) = (448usize, 8u32)
-        while at < data.len {
-            stream(self.key, words, count, mut made)
+        var at = min(STREAM - 64, data.len)
+        at += blend_eight(self.key, words, 8, mut data[at..])
+        if at < data.len {
+            stream(self.key, words, ((at + 64) / 64) as u32, mut made)
             blend(mut data, at, made)
-            count +%= 8
-            at += 512
         }
         if seals { sum.add(data) }
         self.ended(mut sum, extra.len, data.len)

@@ -9,7 +9,7 @@ pub fn kind(i: &MInst) -> Option<Kind> {
     Some(match i.op {
         Op::Copy => Kind::Move,
         Op::Plain | Op::Carry => Kind::ALL[i.sub as usize],
-        Op::LoadThirds | Op::StoreThirds => Kind::VShufB,
+        Op::LoadThirds | Op::StoreThirds | Op::LookUp => Kind::VShufB,
         Op::Jcc | Op::TrapIf => Kind::Jcc,
         Op::Jmp => Kind::Jmp,
         _ => return None,

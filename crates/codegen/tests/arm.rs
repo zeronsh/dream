@@ -244,6 +244,65 @@ fn what_one_instruction_does_takes_one() {
 }
 
 #[test]
+fn a_carry_stays_in_the_flags_from_one_word_to_the_next() {
+    let words = "v1 = load.i64 v0 + 0; v2 = load.i64 v0 + 8; v3 = load.i64 v0 + 16; ";
+    let adds = "v4, v5 = ovf.uadd v1, v2; v6, v7 = carry.add v2, v3, v5; v8, v9 = carry.add v3, v1, v7; ";
+    let subs = "v4, v5 = ovf.usub v1, v2; v6, v7 = carry.sub v2, v3, v5; v8, v9 = carry.sub v3, v1, v7; ";
+    let keep = "store v4, v0 + 24; store v6, v0 + 32; store v8, v0 + 40; v10 = zext.i64 v9; store v10, v0 + 48";
+    assert_eq!(body("apple-m1", "v0: ptr", &format!("{words}{adds}{keep}")), ["adds", "adcs", "adcs", "cset"]);
+    assert_eq!(body("apple-m1", "v0: ptr", &format!("{words}{subs}{keep}")), ["subs", "sbcs", "sbcs", "cset"]);
+    let mul = "v4, v5 = mulwide.u v1, v2; v6, v7 = mulwide.u v1, v3; v8, v9 = ovf.uadd v4, v3; v10, v11 = carry.add v5, v6, v9; v12 = zext.i64 v11; v13 = add v7, v12; ";
+    assert_eq!(body("apple-m1", "v0: ptr", &format!("{words}{mul}store v8, v0 + 24; store v10, v0 + 32; store v13, v0 + 40")), ["mul", "umulh", "mul", "umulh", "adds", "adcs", "cinc"]);
+}
+
+#[test]
+fn bytes_moved_to_known_places_ask_for_no_mask() {
+    let moved = |places: &str| body("apple-m1", "v0: ptr", &format!("v1 = load.i8x16 v0 + 0; v2 = vconst.i8x16 x{places}; v3 = shufbytes v1, v2; store v3, v0 + 16"));
+    assert_eq!(moved("80808080808080800001020304050607"), ["movi", "ext"]);
+    assert_eq!(moved("030405060708090a0b0c0d0e0fff80a0"), ["movi", "ext"]);
+    for places in ["030405060708090a0b0c0d0e0f008080", "80808080808080808080808080808003"] {
+        assert_eq!(moved(places).iter().take_while(|i| *i != "udf").collect::<Vec<_>>(), ["tbl"]);
+    }
+}
+
+#[test]
+fn a_table_of_several_registers_is_looked_up_at_once() {
+    let all = |bytes: &str| bytes.repeat(16);
+    let found = |starts: &[u8]| {
+        let mut lines = format!("v1 = load.i8x16 v0 + 0; v2 = vconst.i8x16 x{}; ", all("70"));
+        let mut next = 3;
+        let mut either = None;
+        for (i, start) in starts.iter().enumerate() {
+            let [table, back, at, sure, part, or] = [0, 1, 2, 3, 4, 5].map(|k| next + k);
+            next += 6;
+            lines += &format!("v{table} = load.i8x16 v0 + {}; ", 16 + i * 16);
+            let at = if *start == 0 {
+                1
+            } else {
+                lines += &format!("v{back} = vconst.i8x16 x{}; v{at} = add v1, v{back}; ", all(&format!("{:02x}", start.wrapping_neg())));
+                at
+            };
+            lines += &format!("v{sure} = uaddsat v{at}, v2; v{part} = shufbytes v{table}, v{sure}; ");
+            either = Some(match either {
+                Some(before) => {
+                    lines += &format!("v{or} = or v{before}, v{part}; ");
+                    or
+                }
+                None => part,
+            });
+        }
+        body("apple-m1", "v0: ptr", &format!("{lines}store v{}, v0 + 0", either.unwrap()))
+    };
+    assert_eq!(found(&[0, 16]), ["tbl"]);
+    assert_eq!(found(&[0, 16, 32, 48]), ["tbl"]);
+    let of = |all: Vec<String>, name: &str| all.iter().filter(|i| *i == name).count();
+    assert_eq!(of(found(&[0, 16, 32, 48, 64, 80, 96, 112]), "tbl"), 2);
+    for (apart, lookups) in [(&[0, 32][..], 2), (&[0, 8], 2), (&[16, 32], 2), (&[0, 16, 16], 2), (&[0, 16, 48], 2), (&[0, 48, 16], 3)] {
+        assert_eq!(of(found(apart), "tbl"), lookups, "{apart:?}");
+    }
+}
+
+#[test]
 fn rows_of_three_are_loaded_apart() {
     let loads = "v1 = load.i32x4 v0 + 48; v2 = load.i32x4 v0 + 64; v3 = load.i32x4 v0 + 80; ";
     let moves = "v4 = shuffle v1, v2, x00030600; v5 = shuffle v4, v3, x00010205; v6 = shuffle v1, v2, x01040700; v7 = shuffle v6, v3, x00010206; v8 = shuffle v1, v2, x02050000; v9 = shuffle v8, v3, x00010407; ";

@@ -11,6 +11,7 @@ pub const CRC32C: u64 = if on_arm() { 1 << 7 } else { 1 << 20 }
 pub const AES: u64 = if on_arm() { 1 << 3 } else { 1 << 25 }
 pub const CARRYLESS_PAIRS: u64 = 1 << 42
 pub const SHA256: u64 = if on_arm() { 1 << 6 } else { 1 << 61 }
+pub const SHA512: u64 = 1 << 21
 pub const AES_IN_VECTORS: u64 = 1 << 41 | 1 << 42
 const NEWER: u64 = 1 << 33 | 1 << 38 | 1 << 40 | 1 << 43 | 1 << 44 | 1 << 46
 
@@ -78,6 +79,13 @@ pub fn has_sha256() -> bool
     ensures result implies on_cpu_with(SHA256)
 {
     all(SHA256)
+}
+
+@inline
+pub fn has_sha512() -> bool
+    ensures result implies on_cpu_with(SHA512)
+{
+    on_arm() && all(SHA512)
 }
 
 @lang("on_newer_cpu")
