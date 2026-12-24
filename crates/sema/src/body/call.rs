@@ -1392,7 +1392,9 @@ impl<'a> Fcx<'a> {
             self.diags.push(Diag::error("E0300", span, format!("this callback is used elsewhere with the services of the function it is written in, and `{to}` gets them from its callers")).note(format!("give it this type where it is made: `let name: {to} = move |..| ..`")));
             return self.error(span);
         }
-        let extra: Vec<Ty> = self.body.closures[id].fails.iter().copied().filter(|t| !f.fails.contains(t)).collect();
+        let raised = self.body.closures[id].fails.clone();
+        let mut extra = vec![];
+        self.bind_errors(f, &raised, &mut extra);
         if let Some(t) = extra.first() {
             self.diags.push(Diag::error("E0301", span, format!("this callback can fail with `{}`, which its type `{}` does not allow", self.show(*t), self.show(to))));
         }

@@ -1,0 +1,79 @@
+@derive(Debug)
+struct Bad { n: i64 }
+
+@derive(Debug)
+struct Worse { text: str, n: i64 }
+
+fn risky(n: i64) -> i64
+    fails Bad
+{
+    if n > 2 { fail Bad { n } }
+    n
+}
+
+fn worse(n: i64) -> i64
+    fails Bad, Worse
+{
+    if n > 4 { fail Worse { text: "over", n } }
+    risky(n)?
+}
+
+fn kept<T, E>(f: move fn() -> T fails E) -> T
+    fails E
+{
+    f()?
+}
+
+fn with_memory<T, E>(f: move fn(i64) -> T needs Alloc fails E, at: i64) -> T
+    needs Alloc
+    fails E, Worse
+{
+    if at < 0 { fail Worse { text: "under", n: at } }
+    f(at)?
+}
+
+fn first_that_works<T, E>(a: move fn() -> T needs Alloc fails E, b: move fn() -> T needs Alloc fails E) -> T
+    needs Alloc
+    fails E
+{
+    if try a() is Ok(x) { return x }
+    b()?
+}
+
+fn all<T, E>(steps: [move fn(i64) -> T needs Alloc fails E], at: i64) -> Vec<T>
+    needs Alloc
+    fails E
+{
+    var out: Vec<T> = []
+    for s in steps { out.push(s(at)?) }
+    out
+}
+
+fn shown(at: i64, what: fn(i64) -> i64 fails Bad, Worse, char)
+    needs Out, Alloc
+{
+    let n = what(at) catch {
+        Bad { n } => { Out.print("bad "); n }
+        Worse { text, n } => { Out.print("{text} "); n }
+        c => { Out.print("{c} "); 0 }
+    }
+    Out.println("{n}")
+}
+
+fn main()
+    needs Out, Alloc
+{
+    Out.println("{try kept(move || risky(3)?):?} {try kept(move || risky(1)?):?} {kept(move || 7)}")
+    for n in [1, 3, 5, -1] {
+        shown(n, |n| with_memory(move |k| worse(k)?, n)?)
+        shown(n, |n| with_memory(move |k| k * 2, n)?)
+        shown(n, |n| first_that_works(move || risky(n)?, move || worse(n + 1)?)?)
+        shown(n, |n| first_that_works(move || worse(n)?, move || 9)?)
+        shown(n, |n| first_that_works(move || fail 'x', move || risky(n + 1)?)?)
+    }
+    let steps: Vec<move fn(i64) -> i64 needs Alloc fails Bad, Worse> = [move |n| risky(n)?, move |n| worse(n)?, move |n| n + 1]
+    let one: move fn() -> i64 fails Bad = move || risky(4)?
+    let none: move fn() -> i64 = move || 3
+    for n in [2, 3, 5] { shown(n, |n| all(steps, n)?.iter().sum()) }
+    Out.println("{kept(one) catch { Bad { n } => n }} {kept(none)}")
+}

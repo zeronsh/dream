@@ -270,7 +270,7 @@ impl<'a> Infer<'a> {
                     && f.params.iter().zip(g.params).all(|(x, y)| x.0 == y.0 && self.unify(x.1, y.1))
                     && self.unify(f.ret, g.ret)
                     && self.unify_all(f.needs, g.needs)
-                    && self.unify_all(f.fails, g.fails)
+                    && self.unify_errors(f.fails, g.fails)
             }
             _ => false,
         }
@@ -287,6 +287,24 @@ impl<'a> Infer<'a> {
                 self.set(i, Var { value: Ty::ERROR, ..v });
             }
         }
+    }
+    fn unify_errors(&mut self, a: &[Ty], b: &[Ty]) -> bool {
+        let known = |s: &Self, ts: &[Ty]| -> Vec<Ty> {
+            let each = |t: &Ty| match s.shallow(*t).kind() {
+                TyKind::ErrorSet(all) => all.to_vec(),
+                _ => vec![s.shallow(*t)],
+            };
+            ts.iter().flat_map(each).collect()
+        };
+        let (a, b) = (known(self, a), known(self, b));
+        let (open, all) = if a.iter().any(|t| matches!(t.kind(), TyKind::Infer(_))) { (&a, &b) } else { (&b, &a) };
+        let listed: Vec<Ty> = open.iter().copied().filter(|t| !matches!(t.kind(), TyKind::Infer(_))).collect();
+        if open.len() != listed.len() + 1 || all.iter().any(|t| t.has(flags::INFER)) {
+            return self.unify_all(&a, &b);
+        }
+        let rest: Vec<Ty> = all.iter().copied().filter(|t| !listed.contains(t)).collect();
+        let var = open.iter().copied().find(|t| matches!(t.kind(), TyKind::Infer(_))).unwrap();
+        listed.iter().all(|t| all.contains(t)) && self.unify(var, if let [one] = rest[..] { one } else { Ty::error_set(&rest) })
     }
     fn unify_all(&mut self, a: &[Ty], b: &[Ty]) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.unify(*x, *y))

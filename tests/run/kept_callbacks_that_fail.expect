@@ -1,0 +1,25 @@
+Err(Bad { n: 3 }) Ok(1) 7
+1
+2
+1
+1
+2
+bad 3
+6
+bad 4
+9
+bad 4
+over 5
+10
+over 6
+9
+bad 6
+under -1
+under -1
+-1
+-1
+0
+7
+bad 3
+bad 5
+4 3
