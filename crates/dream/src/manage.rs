@@ -72,7 +72,9 @@ pub fn new(o: &Options) -> Result<ExitCode, String> {
     };
     if !o.of_packages {
         write_new(&folder.join("src/main.dream"), PROGRAM)?;
-        println!("{} is a program: `cd {}` and `dream run`, `dream test`{}", folder.display(), folder.display(), if above.is_some() { format!("; {place}") } else { String::new() });
+        let typed = folder.display().to_string();
+        let typed = if typed.contains(' ') { format!("\"{typed}\"") } else { typed };
+        println!("{} is a program: `cd {typed}` and `dream run`, `dream test`{}", folder.display(), if above.is_some() { format!("; {place}") } else { String::new() });
         return Ok(ExitCode::SUCCESS);
     }
     let module = format!("pub fn double(n: i64) -> i64\n    requires n < 1 << 62 && n > -(1 << 62)\n    ensures result == 2 * n\n{{\n    n + n\n}}\n\ntest \"double\" {{\n    assert double(21) == 42\n}}\n");

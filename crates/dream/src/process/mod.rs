@@ -27,7 +27,7 @@ pub fn command(program: &Path, args: &[OsString]) -> Command {
     if crate::engine::is_module(program) {
         return crate::engine::command(program, args);
     }
-    let mut command = Command::new(with_directory(program));
+    let mut command = Command::new(dream_base::system::to_start(with_directory(program)));
     command.args(args).env_remove(crate::space::STEP);
     if let Ok(compiler) = std::env::current_exe() {
         command.env(COMPILER, compiler);

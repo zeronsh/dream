@@ -484,6 +484,11 @@ pub fn whole(path: &Path) -> Result<PathBuf> {
         _ => whole,
     })
 }
+pub fn to_start(program: PathBuf) -> PathBuf {
+    const LONGEST_USUAL: usize = 240;
+    let full = std::path::absolute(&program);
+    if full.is_ok_and(|f| f.as_os_str().encode_wide().count() > LONGEST_USUAL) { program.canonicalize().unwrap_or(program) } else { program }
+}
 pub fn shown(path: &Path) -> PathBuf {
     match path.to_str() {
         Some(text) => PathBuf::from(text.replace('\\', "/")),

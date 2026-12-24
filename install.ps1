@@ -24,8 +24,12 @@ $ProgressPreference = 'SilentlyContinue'
         Expand-Archive "$work\$archive" "$work\out"
         $bin = Join-Path $home_ 'bin'
         New-Item -ItemType Directory -Force $bin | Out-Null
-        Remove-Item "$bin\dream.std", "$bin\dream.std32" -ErrorAction SilentlyContinue
-        Move-Item -Force "$work\out\dream.exe" "$bin\dream.exe"
+        foreach ($name in 'dream.std', 'dream.std32', 'dream.exe') {
+            Remove-Item "$bin\$name.old-*" -ErrorAction SilentlyContinue
+            if (Test-Path "$bin\$name") { Rename-Item "$bin\$name" "$name.old-$([Guid]::NewGuid())" }
+        }
+        Move-Item "$work\out\dream.exe" "$bin\dream.exe"
+        Remove-Item "$bin\dream.*.old-*" -ErrorAction SilentlyContinue
         Write-Output "installed $(& "$bin\dream.exe" --version) in $bin"
         $path = [Environment]::GetEnvironmentVariable('Path', 'User')
         if (-not $env:DREAM_KEEP_PATH -and ($path -split ';') -notcontains $bin) {
