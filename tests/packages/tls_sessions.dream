@@ -419,3 +419,33 @@ test "what is passed on is read and secured again" {
     )?
     expect passed == (5u64, 99995u64) && heard == text
 }
+
+test "who reads nothing does not hold the end of a session" {
+    for step in 0..20usize {
+        let size = 5700 + step * 10
+        provide Io = TaskIo.with_fake_time()
+        provide Clock = FakeClock { start: NOW }
+        let net = FakeNet.new(Weather { room: 6000 })
+        provide Net = net.handler()
+        let at = Address.local(4433)
+        Io.both(
+            || {
+                provide Net = servant()
+                let listener = Net.listen_secure(at)?
+                defer Net.unlisten(move listener)
+                let text = long_text(size)
+                let socket = Net.accept(listener)?
+                try Io.within(seconds(1), || Net.write_all(socket, text)?)
+                let from = Io.now()
+                Net.close(move socket)
+                expect Io.now() - from <= seconds(1)
+            },
+            || {
+                provide Net = client()
+                let socket = Net.secure(Net.connect(at)?, Some("localhost"))?
+                defer Net.close(move socket)
+                Io.sleep(seconds(20))?
+            }
+        )?
+    }
+}
