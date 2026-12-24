@@ -232,6 +232,14 @@ fn tell_tests(o: &Options) {
     }
 }
 
+pub fn given_stamps(files: &[(PathBuf, String)]) -> Vec<Stamp> {
+    if files.len() < 2 {
+        return files.iter().map(|f| Stamp::of(&f.0)).collect();
+    }
+    let folders: std::collections::BTreeSet<&Path> = files.iter().filter_map(|f| f.0.parent()).collect();
+    folders.into_iter().chain(files.iter().map(|f| f.0.as_path())).map(Stamp::of).collect()
+}
+
 pub enum Built {
     Program(Stamp),
     Library([Stamp; 2]),
@@ -265,8 +273,9 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
         });
     }
 
-    let root = Stamp::of(&project.file);
     let files = if o.of_packages { vec![] } else { project.files(o)? };
+    let stamps_of_given = given_stamps(&files);
+    let root = Stamp::of(&project.file);
     let texts = Texts::default();
     let library = if project.reads_std(o) { Library::default() } else { timings.phase("std", Library::for_a_program)? };
     let place = library.made.zip(build_key).zip(project.cache_directory(o)).filter(|_| !o.fuzz && !o.orders && !o.of_packages && !o.target.is_wasm() && (o.engine == Engine::Fast || generate::opt_options(o).are_plain())).and_then(|((made, key), directory)| state::Place::new(&directory, key, made));
@@ -321,6 +330,7 @@ fn compile_timed(o: &Options, timings: &mut Timings) -> Result<Built, String> {
     let mut loaded = ManuallyDrop::new(loader.loaded);
     timings.measured(|| loaded.sources.files[main..].iter().map(|f| f.text.lines().count()).sum(), "lines");
     loaded.stamps.push(root.clone());
+    loaded.stamps.extend(stamps_of_given);
     if let (Some(ast), Some(file)) = (loaded.asts.get(main), loaded.sources.files.get(main)) {
         if o.emit.contains(&Emit::Tokens) {
             print!("{}", dream_parse::dump::tokens(ast, file.base));

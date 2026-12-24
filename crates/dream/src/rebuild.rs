@@ -334,7 +334,7 @@ fn list_files(job: &Job, state: &State, taken: &Taken, vanished: &[usize], stamp
     };
     let files = loader.follow_again(root, imports_of)?;
     *stamps = std::mem::take(&mut loader.loaded.stamps);
-    stamps.extend(job.files.iter().map(|f| Stamp::of(&f.0)));
+    stamps.extend(crate::driver::given_stamps(job.files));
     Some(Listed { files, fresh, parsed })
 }
 

@@ -98,6 +98,21 @@ fn what_dream_new_writes_works() {
 }
 
 #[test]
+fn tests_of_a_package_follow_edits_of_each_of_its_modules() {
+    let p = Place::new("modules-edited");
+    let length = |text: &str| p.write("numbers/src/numbers/lengths.dream", &format!("test \"length\" {{ expect \"{text}\".len == 3 }}\n"));
+    p.write("numbers/dream.toml", "[package]\nname = \"numbers\"\nversion = \"0.1.0\"\n");
+    p.write("numbers/src/numbers.dream", "pub fn two() -> i64 { 2 }\n");
+    for (text, said) in [("abc", "1 passed, 0 failed"), ("ab", "0 passed, 1 failed"), ("abcd", "0 passed, 1 failed"), ("abc", "1 passed, 0 failed")] {
+        length(text);
+        let told = p.dream(".", &["test", "numbers"]);
+        assert!(self::said(&told).contains(said), "{text}: {}", self::said(&told));
+    }
+    p.write("numbers/src/numbers/more.dream", "test \"another\" { expect 1 + 1 == 2 }\n");
+    assert!(p.succeeds(".", &["test", "numbers"]).contains("2 passed, 0 failed"));
+}
+
+#[test]
 fn a_package_from_git_is_fetched_once_and_held_by_its_content() {
     let p = Place::new("held");
     let own = format!("pub const PROCESS: {LIMIT} = {}\n", std::process::id());
