@@ -147,22 +147,6 @@ impl<A: Copy> Ui<A> for Finger<A> {
     }
 }
 
-fn keep(
-    mut parts: [Part; PARTS],
-    before: usize,
-    now: usize,
-    tile: u16,
-    mut out: Vec<Command>
-) -> usize
-    needs Alloc
-{
-    if now < before {
-        out.push(Hide { tile, from: now as u16 })
-        for i in now..before { parts[i] = Part {} }
-    }
-    now
-}
-
 pub struct Tile<V> {
     name: u16
     view: V? = None
@@ -186,24 +170,34 @@ impl<V: View> Tile<V> {
         needs Alloc
     {
         if self.view == Some(view) { return }
-        var count = 0usize
+        let before = self.count
+        self.view = Some(view)
+        self.count = 0
         {
             provide Ui<V.Act> = Painter {
                 parts: mut self.parts,
                 out: mut out,
                 tile: self.name,
-                count: mut count
+                count: mut self.count
             }
             view.draw(data)
         }
-        self.count = keep(mut self.parts, self.count, count, self.name, mut out)
-        self.view = Some(view)
+        self.drop_since(before, mut out)
+    }
+    fn drop_since(mut self, before: usize, mut out: Vec<Command>)
+        needs Alloc
+    {
+        if self.count >= before { return }
+        out.push(Hide { tile: self.name, from: self.count as u16 })
+        for i in self.count..before { self.parts[i] = Part {} }
     }
     pub fn hide(mut self, mut out: Vec<Command>)
         needs Alloc
     {
+        let before = self.count
         self.view = None
-        self.count = keep(mut self.parts, self.count, 0, self.name, mut out)
+        self.count = 0
+        self.drop_since(before, mut out)
     }
     pub fn pressed(self, x: i32, y: i32, data: V.Data) -> V.Act? {
         var found: V.Act? = None
