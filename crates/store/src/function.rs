@@ -85,6 +85,7 @@ impl<F: Fn(FuncId) -> u64> Describe<'_, F> {
                 let d = &self.module.decls[f];
                 self.out.0.str(&d.name);
                 d.sig.hash(&mut self.out);
+                d.given.hash(&mut self.out);
                 self.out.write_u64((self.callee_facts)(f));
             }
             Sym::Global(g) => {

@@ -169,7 +169,7 @@ fn optimizing_again_after_an_edit_equals_optimizing_afresh() {
     let (first, count) = (number("DREAM_FUZZ_FROM", 0), number("DREAM_FUZZ", 150));
     let taken_over = AtomicUsize::new(0);
     let many = Campaign { config: Some(Config { functions: 14, statements: 5, long_signatures: true, ..Config::default() }), ..Campaign::new(first, count / 2) };
-    let campaigns = [Campaign::new(first, count), Campaign::native(first, count), Campaign::edges(first, count / 4), many];
+    let campaigns = [Campaign::new(first, count), Campaign::native(first, count), Campaign::edges(first, count / 4), Campaign::rings(first, count / 2), many];
     for c in campaigns {
         dream_base::par::par_for(c.count as usize, 1, |i| check(&c.case(first + i as u64).module, first + i as u64, 6, &taken_over));
     }

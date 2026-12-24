@@ -505,8 +505,8 @@ fn exchanges_before_a_branch(code: &Code) -> bool {
 
 #[test]
 fn registers_exchanged_between_a_call_and_the_branch_on_its_failure() {
-    let mut proven = 0;
-    for seed in 0..4000 {
+    let proven_with = |seed: u64| {
+        let mut proven = 0;
         let m = dream_interp::fuzz::generate(seed, &dream_interp::fuzz::Config::default()).module;
         let code = compile(&m, Some(Cpu::baseline()));
         let clobbers = |f: FuncId| code[f.0 as usize].as_ref().map_or(CALLER_SAVED, |c| RegSet::from_bits(c.clobbers));
@@ -520,6 +520,11 @@ fn registers_exchanged_between_a_call_and_the_branch_on_its_failure() {
             assert!(!matches!(v, Verdict::Failed(_)), "seed {seed}: {v:?}");
             proven += (v == Verdict::Proven) as u32;
         }
+        proven
+    };
+    let mut proven = 0;
+    for round in 0..64 {
+        proven += dream_base::par::par_map(256, 8, |k| proven_with(256 * round + k as u64)).into_iter().sum::<u32>();
         if proven >= 4 {
             return;
         }

@@ -57,6 +57,14 @@ fn optimized_edge_cases() {
     Campaign::edges(first(), count(1500)).expect_clean(&optimized);
 }
 #[test]
+fn rings() {
+    Campaign::rings(first(), count(3000)).expect_clean(&plain);
+}
+#[test]
+fn optimized_rings() {
+    Campaign::rings(first(), count(3000)).expect_clean(&optimized);
+}
+#[test]
 fn corners() {
     Campaign::corners(first(), count(3000)).expect_clean(&|c| if is_known(c) { plain(c) } else { Ok(()) });
 }

@@ -85,6 +85,7 @@ pub struct Isel<'a, M: Machine> {
     pub m: &'a Module,
     pub f: &'a Function,
     pub cx: &'a Ctx<'a>,
+    given: &'a [u8],
     pub out: MFunc<M>,
     vmap: Vec<VReg>,
     pub kmap: Vec<VReg>,
@@ -143,7 +144,7 @@ fn upper_halves(f: &Function) -> UpperHalves {
     }
 }
 
-pub fn select<M: Machine>(m: &Module, f: &Function, way: u8, cx: &Ctx) -> MFunc<M>
+pub fn select<M: Machine>(m: &Module, f: &Function, given: &[u8], way: u8, cx: &Ctx) -> MFunc<M>
 where
     for<'a> Isel<'a, M>: Select<M>,
 {
@@ -157,6 +158,7 @@ where
         m,
         f,
         cx,
+        given,
         out: MFunc { conv: f.sig.conv, fallible: f.sig.errs.is_some(), own_stack: f.attrs.own_stack, also_saved: if f.sig.conv.is_own() || needs_thread(m, f) { M::also_saved(f.sig.conv) } else { M::also_saved(f.sig.conv).minus(M::SET_ON_ENTRY) }, upper_halves: upper_halves(f), wide, way, alias: f.alias.clone(), ..Default::default() },
         vmap: vec![VReg::NONE; nv],
         kmap: if wide { vec![VReg::NONE; nv] } else { vec![] },
@@ -929,7 +931,7 @@ where
 
     fn entry(&mut self) {
         let f = self.f;
-        let asg = M::args(f.sig.conv, &f.sig.params);
+        let asg = M::args(f.sig.conv, &f.sig.params, self.given);
         let mut defs = vec![];
         for ((&p, pl), sp) in f.blocks[Function::ENTRY].params.iter().zip(&asg.places).zip(&f.sig.params) {
             if !self.needed(p) {
@@ -941,7 +943,13 @@ where
                 self.out.ctx = Some(v);
             }
             match *pl {
-                Place::Reg(r) => defs.push(Opnd::fixed(v, r)),
+                Place::Reg(r) => {
+                    if self.out.kept().has(r) && self.out.ctx != Some(v) {
+                        self.out.arrivals.push((v, r));
+                        self.out.given.add(r);
+                    }
+                    defs.push(Opnd::fixed(v, r));
+                }
                 Place::Stack(o) => self.out.in_homes.push((v, o)),
             }
         }
@@ -1203,17 +1211,30 @@ where
         let sig = m.callee_sig(callee);
         if self.cx.scalar_calls && sig.has_vectors() { Cow::Owned(sig.without_vectors()) } else { Cow::Borrowed(sig) }
     }
+    fn given_to(&self, callee: Callee) -> &'a [u8] {
+        if let Callee::Func(id) = callee { &self.m.decls[id].given } else { &[] }
+    }
+    fn stays_in_place(&self, callee: Callee, args: List<Value>) -> bool {
+        let entry = &self.f.blocks[Function::ENTRY].params;
+        let mut kept = self.given_to(callee).iter().enumerate().filter(|(_, r)| **r != FuncDecl::BY_ORDER && self.out.kept().has(Reg(**r)));
+        kept.all(|(k, r)| self.given.iter().position(|own| own == r).is_some_and(|own| entry[own] == self.f.vals[args][k]))
+    }
     fn call_uses(&mut self, callee: Callee, args: List<Value>) -> (Vec<Opnd>, MInst<M>, Option<Src>, Vec<(VReg, u32, Option<Type>)>, u32) {
         let f = self.f;
         let sig = self.callee_sig(callee);
-        let asg = M::args(sig.conv, &sig.params);
+        let asg = M::args(sig.conv, &sig.params, self.given_to(callee));
         let mut uses = vec![];
         let mut stack = vec![];
         for (&v, p) in f.vals[args].iter().zip(&asg.places) {
             assert!(self.parts_of(self.ty(v)) == 1, "vector arguments wider than 32 bytes are not supported by the calling convention");
             let x = self.reg(v);
             match *p {
-                Place::Reg(r) => uses.push(Opnd::fixed(x, r)),
+                Place::Reg(r) => {
+                    if self.out.kept().has(r) && r != M::CTX {
+                        self.out.given.add(r);
+                    }
+                    uses.push(Opnd::fixed(x, r));
+                }
                 Place::Stack(o) => stack.push((x, o, (sig.conv == Conv::Apple).then(|| self.ty(v)))),
             }
         }
@@ -1280,12 +1301,12 @@ where
     }
     fn tail_call(&mut self, callee: Callee, args: List<Value>) {
         let sig = self.callee_sig(callee);
-        let need = M::args(sig.conv, &sig.params).stack;
+        let need = M::args(sig.conv, &sig.params, self.given_to(callee)).stack;
         let f = self.f;
         let own = f.sig.params.iter().position(|p| p.has(Param::CTX)).map(|k| f.blocks[Function::ENTRY].params[k]);
         let other_context = sig.params.iter().zip(&f.vals[args]).any(|(p, v)| p.has(Param::CTX) && Some(*v) != own);
-        let room = if f.sig.conv == Conv::Chain { M::CHAIN_STACK } else { M::args(f.sig.conv, &f.sig.params).stack };
-        if other_context || need > room {
+        let room = if f.sig.conv == Conv::Chain { M::CHAIN_STACK } else { M::args(f.sig.conv, &f.sig.params, self.given).stack };
+        if other_context || need > room || !self.stays_in_place(callee, args) {
             let rets = M::rets(sig.conv, &sig.rets);
             let errs = sig.errs.as_ref().map(|e| M::rets(sig.conv, e));
             let mut defs: Vec<Opnd> = vec![];

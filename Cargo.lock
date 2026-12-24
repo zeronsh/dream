@@ -218,11 +218,13 @@ dependencies = [
 name = "dream-opt"
 version = "0.1.0"
 dependencies = [
+ "dream-a64",
  "dream-asm",
  "dream-base",
  "dream-cpu",
  "dream-interp",
  "dream-ir",
+ "dream-x64",
 ]
 
 [[package]]

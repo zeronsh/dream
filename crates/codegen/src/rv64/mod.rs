@@ -243,7 +243,8 @@ impl Machine for Rv64 {
         }
         tys.iter().flat_map(|t| std::iter::repeat_n(part_type(*t), parts_of(*t))).collect()
     }
-    fn args(conv: Conv, params: &[Param]) -> Assignment {
+    fn args(conv: Conv, params: &[Param], given: &[u8]) -> Assignment {
+        assert!(given.is_empty(), "registers are not chosen for this machine");
         let mut a = Assigner::of(conv);
         let mut places = Vec::with_capacity(params.len());
         for p in params {

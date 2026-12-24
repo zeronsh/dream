@@ -257,6 +257,8 @@ pub struct MFunc<M: Machine> {
     pub out_args: u32,
     pub in_homes: Vec<(VReg, u32)>,
     pub ctx: Option<VReg>,
+    pub given: RegSet,
+    pub arrivals: Vec<(VReg, Reg)>,
     pub fallible: bool,
     pub upper_halves: UpperHalves,
     pub conv: Conv,
@@ -270,6 +272,9 @@ pub struct MFunc<M: Machine> {
 impl<M: Machine> MFunc<M> {
     pub fn saved(&self) -> RegSet {
         self.kept().union(self.also_saved)
+    }
+    pub fn arrives_in(&self, v: VReg, r: Reg) -> bool {
+        self.given.has(r) && self.arrivals.contains(&(v, r))
     }
     pub fn chained(&self) -> bool {
         self.conv == Conv::Chain

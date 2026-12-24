@@ -609,6 +609,10 @@ pub struct FuncDecl {
     pub sig: Sig,
     pub attrs: FuncAttrs,
     pub span: Span,
+    pub given: Vec<u8>,
+}
+impl FuncDecl {
+    pub const BY_ORDER: u8 = u8::MAX;
 }
 #[derive(Clone, Debug, Default)]
 pub struct Global {
@@ -667,7 +671,7 @@ impl Module {
     pub fn declare(&mut self, name: impl Into<String>, sig: Sig, attrs: FuncAttrs) -> FuncId {
         let attrs = FuncAttrs { narrow: self.narrow, ..attrs };
         self.bodies.push(None);
-        self.decls.push(FuncDecl { name: name.into(), sig, attrs, span: Span::NONE })
+        self.decls.push(FuncDecl { name: name.into(), sig, attrs, span: Span::NONE, given: vec![] })
     }
     pub fn define(&mut self, id: FuncId, f: Function) {
         self.decls[id].attrs = f.attrs;

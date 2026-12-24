@@ -25,7 +25,7 @@ pub fn compile(module: &Module, target: Target, engine: Engine, cpu: CpuName, sm
             let cpu = cpu.get();
             Ok(callees_first(module, |id, f, clobbers| {
                 let cx = dream_codegen::Ctx { clobbers, cpu, small, target, check: dream_opt::checks_itself(), ..Default::default() };
-                cached(module, f, tuned_for(target, cpu, small), store, clobbers, || dream_codegen::compile(module, id, f, &cx))
+                cached(module, id, f, tuned_for(target, cpu, small), store, clobbers, || dream_codegen::compile(module, id, f, &cx))
             }))
         }
         Engine::Interpreter => Err("the interpreter does not produce code".into()),
@@ -79,7 +79,7 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
     for c in 0..components.len() {
         let members = components.members(c);
         let calls_changed = |f: &FuncId| kept.calls(finished[f.0 as usize]).iter().any(|g| may_change.contains(*g as usize) || resigned.contains(*g as usize));
-        if members.iter().any(|f| !same_input(f.0 as usize) || calls_changed(f)) {
+        if members.iter().any(|f| !same_input(f.0 as usize) || resigned.contains(f.0 as usize) || calls_changed(f)) {
             wanted.insert(c);
             members.iter().for_each(|f| _ = may_change.insert(f.0 as usize));
         } else {
@@ -91,7 +91,7 @@ pub fn optimized_again(module: &Module, kept: &Kept, again: &Again, code: &mut V
         for &id in components.members(c) {
             let i = id.0 as usize;
             let same = |g: FuncId| !resigned.contains(g.0 as usize) && (components.members(c).contains(&g) || clobbers(g) == before(g));
-            if !anew && same_input(i) && kept.calls(finished[i]).iter().all(|g| same(FuncId(*g))) {
+            if !anew && same_input(i) && !resigned.contains(i) && kept.calls(finished[i]).iter().all(|g| same(FuncId(*g))) {
                 let _ = done[i].set(None);
                 continue;
             }
@@ -140,9 +140,11 @@ fn tuned_for(target: Target, cpu: &Cpu, small: bool) -> u64 {
     h.finish().0
 }
 
-fn cached(module: &Module, f: &Function, tuned_for: u64, store: Option<&Store>, clobbers: &(dyn Fn(FuncId) -> Option<u64> + Sync), generate: impl FnOnce() -> Code) -> Code {
+fn cached(module: &Module, id: FuncId, f: &Function, tuned_for: u64, store: Option<&Store>, clobbers: &(dyn Fn(FuncId) -> Option<u64> + Sync), generate: impl FnOnce() -> Code) -> Code {
     let Some(store) = store else { return generate() };
-    let key = FunctionKey::new(module, f, tuned_for, |callee| clobbers(callee).unwrap_or(u64::MAX));
+    let given = &module.decls[id].given;
+    let configuration = if given.is_empty() { tuned_for } else { StableHasher::default().u64(tuned_for).bytes(given).finish().0 };
+    let key = FunctionKey::new(module, f, configuration, |callee| clobbers(callee).unwrap_or(u64::MAX));
     if let Some(code) = store.get(key.key).and_then(|data| decode_code(data, &key)) {
         return code;
     }

@@ -95,6 +95,7 @@ pub struct Lifter<'a> {
     undefined: FxHashMap<Value, String>,
     partly: FxHashSet<Value>,
     saved: [Value; 16],
+    arrived: [Type; 16],
     restored: Vec<(Value, Reg, u32)>,
     frames: Vec<(u32, u8, Frame)>,
     room: i64,
@@ -150,6 +151,11 @@ fn exchanged(next: &[Decoded]) -> Option<(Reg, Reg, u8)> {
     let ((a, n, from), (b, m, both), last) = (xor(first)?, xor(second)?, xor(third)?);
     let pair = |l: [Reg; 2]| l == [a, b] || l == [b, a];
     (a != b && n == m && pair(from) && pair(both) && last.0 == a && last.1 == n && pair(last.2)).then_some((a, b, n))
+}
+
+fn places(sig: &Sig, given: &[u8]) -> Vec<Place> {
+    let by_order = abi::args(sig.conv, &sig.params).places;
+    by_order.into_iter().enumerate().map(|(k, at)| given.get(k).filter(|r| **r != FuncDecl::BY_ORDER).map_or(at, |r| Place::Reg(Reg(*r)))).collect()
 }
 
 pub fn strays(f: &Function) -> bool {
@@ -252,6 +258,7 @@ impl<'a> Lifter<'a> {
             room: 0,
             incoming: abi::room_for_args(t.f.sig.conv, &t.f.sig.params) as i64,
             aligned_at: None,
+            arrived: [Type::I64; 16],
             strays: strays(t.f),
             leaving: leaving(t.f),
             deepest: 0,
@@ -306,11 +313,14 @@ impl<'a> Lifter<'a> {
         self.s.gprs[4] = vec![(Piece::Frame(top), 8)];
         self.s.put(top, &[(Piece::Return, 8)]);
         let sig = &self.t.f.sig;
-        for (p, place) in sig.params.iter().zip(abi::args(sig.conv, &sig.params).places) {
+        for (p, place) in sig.params.iter().zip(places(sig, &self.t.m.decls[self.t.id].given)) {
             let v = self.f.add_param(Function::ENTRY, p.ty);
             self.define(place, p.ty, v, 8);
-            if place == Place::Reg(abi::CTX) {
-                self.saved[abi::CTX.0 as usize] = v;
+            if let Place::Reg(r) = place
+                && CALLEE_SAVED.has(r)
+            {
+                self.saved[r.0 as usize] = v;
+                self.arrived[r.0 as usize] = p.ty;
             }
         }
         self.outs[0] = Some(self.s.clone());
@@ -1308,9 +1318,11 @@ impl<'a> Lifter<'a> {
         let sig = self.t.m.callee_sig(c).clone();
         Ok((c, sig))
     }
-    fn call_args(&mut self, sig: &Sig, stack: Frame) -> Res<Vec<Value>> {
+    fn call_args(&mut self, c: Callee, sig: &Sig, stack: Frame) -> Res<Vec<Value>> {
         let mut out = vec![];
-        for (p, place) in sig.params.iter().zip(abi::args(sig.conv, &sig.params).places) {
+        let m = self.t.m;
+        let given: &[u8] = if let Callee::Func(f) = c { &m.decls[f].given } else { &[] };
+        for (p, place) in sig.params.iter().zip(places(sig, given)) {
             let n = p.ty.bytes() as u8;
             let parts = match place {
                 Place::Reg(r) => self.reg_parts(r, n),
@@ -1378,7 +1390,7 @@ impl<'a> Lifter<'a> {
         }
         let sp = self.check_call()?;
         let (c, sig) = self.call_shape(d)?;
-        let args = self.call_args(&sig, sp)?;
+        let args = self.call_args(c, &sig, sp)?;
         let l = self.f.vals.extend(args);
         let i = self.f.make_inst(Inst::Call(c, l), &sig.rets, Span::NONE);
         self.f.blocks[self.cur].insts.push(i);
@@ -1451,7 +1463,13 @@ impl<'a> Lifter<'a> {
             if let [(Piece::Frame(_), _)] = p[..] {
                 return bad(format!("{r:?} is not restored at {:#x}", self.at));
             }
-            let v = self.word(&p)?;
+            let v = match self.arrived[r.0 as usize] {
+                Type::I64 => self.word(&p)?,
+                ty => {
+                    let p = self.reg_parts(r, ty.bytes() as u8);
+                    self.typed(&p, ty)?
+                }
+            };
             self.restored.push((v, r, self.at));
         }
         Ok(())
@@ -1516,7 +1534,7 @@ impl<'a> Lifter<'a> {
             End::Call(_) => {
                 let sp = self.check_call()?;
                 let (c, sig) = self.call_shape(last)?;
-                let args = self.call_args(&sig, sp)?;
+                let args = self.call_args(c, &sig, sp)?;
                 Exit::Invoke(c, args, to(0), to(1))
             }
             End::Tail => {
@@ -1526,7 +1544,7 @@ impl<'a> Lifter<'a> {
                 if abi::args(sig.conv, &sig.params).stack > own {
                     return bad(self.describe("a tail call needs more argument space than the caller got"));
                 }
-                let args = self.call_args(&sig, Frame { aligned: false, off: 8 })?;
+                let args = self.call_args(c, &sig, Frame { aligned: false, off: 8 })?;
                 for r in self.lost(c).iter() {
                     self.written.add(r);
                 }

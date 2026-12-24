@@ -175,7 +175,7 @@ impl<M: Machine> Turner<'_, M> {
         if self.p.avail.inter(self.f.registers(x.v)).0 & bit == 0 {
             return false;
         }
-        if self.f.kept().has(Reg(to)) && self.out.quiet.as_ref().is_some_and(|q| q[x.block.0 as usize]) {
+        if self.f.kept().has(Reg(to)) && !self.f.arrives_in(x.v, Reg(to)) && self.out.quiet.as_ref().is_some_and(|q| q[x.block.0 as usize]) {
             return false;
         }
         let own = |q: u32| self.fixed_of.at(i).iter().map(|k| &self.fixed[*k as usize]).any(|u| u.reg == to && (u.point..u.point + u.points as u32).contains(&q));

@@ -419,7 +419,7 @@ pub(crate) fn assemble(cx: &Cx, bodies: Lowered, root: FuncId) -> Assembled {
     let (decls, bodies, reads) = dream_base::par::par_unzip(ordered, FUNCTIONS_PER_TASK, |_, (f, c)| {
         let inst = cx.inst_of(f);
         let span = cx.placed(cx.p.defs.get(inst.key.def).map_or(dream_base::Span::NONE, |d| d.span));
-        let decl = FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES), attrs: dream_ir::FuncAttrs { narrow: m.narrow, ..inst.abi.attrs }, span };
+        let decl = FuncDecl { name: cx.name_of(&inst.key), sig: inst.abi.sig.passed_in_halves(dream_ir::Type::MAX_PASSED_BYTES), attrs: dream_ir::FuncAttrs { narrow: m.narrow, ..inst.abi.attrs }, span, given: vec![] };
         let Some(c) = c else { return (decl, None, Default::default()) };
         let Compiled { f: mut body, reads, .. } = *c;
         renumber(&mut body, |s| {

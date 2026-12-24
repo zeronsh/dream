@@ -10,7 +10,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 const BACKENDS: [Execute<'static>; 3] = [&common::execute, &common::execute_debug, &common::execute_mixed];
-const SOURCES: [Source; 6] = [Source::Native, Source::Native, Source::Native, Source::Programs, Source::Kernels, Source::Edges];
+const SOURCES: [Source; 8] = [Source::Native, Source::Rings, Source::Native, Source::Native, Source::Programs, Source::Kernels, Source::Rings, Source::Edges];
 
 fn soak(limit: Duration, first: u64, step: u64, pressure: bool) {
     let started = Instant::now();
@@ -79,7 +79,7 @@ fn main() {
     match args.first().map(|s| s.as_str()) {
         Some("fuzz") => {
             let has = |s: &str| args.iter().any(|a| a == s);
-            let source = if has("kernels") { Source::Kernels } else if has("edges") { Source::Edges } else if has("native") { Source::Native } else { Source::Programs };
+            let source = if has("rings") { Source::Rings } else if has("kernels") { Source::Kernels } else if has("edges") { Source::Edges } else if has("native") { Source::Native } else { Source::Programs };
             let mut c = Campaign { max_failures: num(3, 3) as usize, source, ..Campaign::new(num(1, 0), num(2, 1000)) };
             if has("all") {
                 c.config = Some(dream_interp::fuzz::Config::default());
@@ -122,6 +122,6 @@ fn main() {
                 c.relocs.iter().for_each(|r| println!("  {:x} {:?} {:?} {}", r.offset, r.kind, r.target, r.addend));
             }
         }
-        _ => println!("usage: soak SECONDS FIRST STEP [pressure] | fuzz FIRST COUNT MAX [scalar|all] [kernels|edges|native] [opt] | asm FILE [FUNCTION.. opt|ir|expanded]"),
+        _ => println!("usage: soak SECONDS FIRST STEP [pressure] | fuzz FIRST COUNT MAX [scalar|all] [kernels|edges|native|rings] [opt] | asm FILE [FUNCTION.. opt|ir|expanded]"),
     }
 }

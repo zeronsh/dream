@@ -13,7 +13,7 @@ pub mod wide;
 
 use crate::Ctx;
 use crate::frame::Frame;
-use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet, places_are_registers};
+use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet, chosen, places_are_registers};
 use crate::mir::CLASSES;
 use dream_cpu::{Cost, Cpu};
 use dream_ir::{Conv, Function, Inst, Module, Param, Type};
@@ -241,9 +241,9 @@ impl Machine for X64 {
     fn parts(tys: &[Type]) -> Cow<'_, [Type]> {
         Cow::Borrowed(tys)
     }
-    fn args(conv: Conv, params: &[Param]) -> Assignment {
+    fn args(conv: Conv, params: &[Param], given: &[u8]) -> Assignment {
         let mut a = abi::Assigner::of(conv);
-        let places = params.iter().map(|p| place(a.arg(p))).collect();
+        let places = params.iter().enumerate().map(|(k, p)| chosen(given, k).unwrap_or_else(|| place(a.arg(p)))).collect();
         Assignment { places, stack: a.stack_bytes() }
     }
     fn rets(conv: Conv, tys: &[Type]) -> Assignment {

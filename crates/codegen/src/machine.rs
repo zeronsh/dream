@@ -3,7 +3,7 @@ use crate::emit::Assembler;
 use crate::frame::Frame;
 use crate::mir::{CLASSES, Class, MFunc, MInst, Remat};
 use dream_cpu::{Cost, Cpu};
-use dream_ir::{Conv, Function, Inst, Module, Param, Type};
+use dream_ir::{Conv, FuncDecl, Function, Inst, Module, Param, Type};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Debug;
@@ -64,6 +64,9 @@ pub enum Place {
 pub struct Assignment {
     pub places: Vec<Place>,
     pub stack: u32,
+}
+pub fn chosen(given: &[u8], k: usize) -> Option<Place> {
+    given.get(k).filter(|r| **r != FuncDecl::BY_ORDER).map(|r| Place::Reg(Reg(*r)))
 }
 pub fn places_are_registers(places: &[Place]) -> bool {
     places.iter().all(|p| matches!(p, Place::Reg(_)))
@@ -205,7 +208,7 @@ pub trait Machine: Copy + PartialEq + Debug + Default + 'static {
         format!("{vop:?}")
     }
     fn parts(tys: &[Type]) -> Cow<'_, [Type]>;
-    fn args(conv: Conv, params: &[Param]) -> Assignment;
+    fn args(conv: Conv, params: &[Param], given: &[u8]) -> Assignment;
     fn rets(conv: Conv, tys: &[Type]) -> Assignment;
     fn clobbered_by(conv: Conv) -> RegSet;
     fn also_saved(_: Conv) -> RegSet {

@@ -1,6 +1,6 @@
 use crate::fast::Vm;
 use crate::fuzz::{Case, Config, MEM_ALIGN, generate};
-use crate::{corners, edges, kernels, lawful};
+use crate::{corners, edges, kernels, lawful, rings};
 use crate::machine::{Event, Host, Machine, NoHost};
 use crate::memory::{HostMem, Kind};
 use crate::mutate::mutate;
@@ -289,6 +289,7 @@ pub enum Source {
     Mutants,
     Native,
     Laws,
+    Rings,
 }
 
 impl Source {
@@ -364,6 +365,9 @@ impl Campaign {
     pub fn laws(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Laws, ..Campaign::new(first, count) }
     }
+    pub fn rings(first: u64, count: u64) -> Campaign {
+        Campaign { source: Source::Rings, ..Campaign::new(first, count) }
+    }
     pub fn corners(first: u64, count: u64) -> Campaign {
         Campaign { source: Source::Corners, ..Campaign::new(first, count) }
     }
@@ -389,6 +393,7 @@ impl Campaign {
             Source::Kernels => kernels::generate(seed),
             Source::Edges => edges::generate(seed),
             Source::Laws => lawful::generate(seed),
+            Source::Rings => rings::generate(seed),
             Source::Corners => corners::generate(seed),
             Source::Mutants => {
                 let mut r = Rng::new(seed ^ 0x6d75_7461);

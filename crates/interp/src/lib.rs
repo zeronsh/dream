@@ -18,6 +18,7 @@ pub mod memory;
 pub mod mutate;
 pub mod pure;
 pub mod reduce;
+pub mod rings;
 pub mod rng;
 pub mod scanners;
 pub mod sem;

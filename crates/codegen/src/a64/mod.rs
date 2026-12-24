@@ -19,7 +19,7 @@ mod walks;
 
 use crate::frame::Frame;
 use crate::isel::Isel;
-use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet};
+use crate::machine::{Assignment, Effects, Machine, Operation, Place, Reg, RegSet, chosen};
 use crate::mir::{CLASSES, Class, MFunc, NO_OPND, Opnd, Remat, VReg};
 pub use crate::words::Code;
 use crate::words::layout;
@@ -247,10 +247,14 @@ impl Machine for A64 {
         }
         tys.iter().flat_map(|t| std::iter::repeat_n(abi::part_type(*t), parts_of(*t))).collect()
     }
-    fn args(conv: Conv, params: &[Param]) -> Assignment {
+    fn args(conv: Conv, params: &[Param], given: &[u8]) -> Assignment {
         let mut a = Assigner::of(conv);
         let mut places = Vec::with_capacity(params.len());
-        for p in params {
+        for (k, p) in params.iter().enumerate() {
+            if let Some(r) = chosen(given, k) {
+                places.push(r);
+                continue;
+            }
             let part = Param { ty: abi::part_type(p.ty), ..*p };
             places.extend((0..parts_of(p.ty)).map(|_| place(a.arg(&part))));
         }

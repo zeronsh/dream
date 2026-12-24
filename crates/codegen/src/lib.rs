@@ -121,7 +121,7 @@ where
     let mut best: Option<(f32, MFunc<M>, flow::Flow, resolve::Allocation)> = None;
     let mut failure = String::new();
     for &way in M::ways(m, f, cx) {
-        let s = select::<M>(m, f, cx, way);
+        let s = select::<M>(m, f, &m.decls[id].given, cx, way);
         let wanted = spill::callee_saved_wanted(&s.f, &s.pressure);
         match allocate(&s.f, &s.fl, &s.live, &s.pressure, wanted, cx) {
             Ok(a) => {
@@ -151,12 +151,12 @@ struct Selected<M: Machine> {
     pressure: spill::Pressure,
 }
 
-fn select<M: Machine>(m: &Module, f: &Function, cx: &Ctx, way: u8) -> Selected<M>
+fn select<M: Machine>(m: &Module, f: &Function, given: &[u8], cx: &Ctx, way: u8) -> Selected<M>
 where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
     let expanded = expand_with::<M>(f, cx.cpu, way);
-    let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), way, cx);
+    let mut f = isel::select(m, expanded.as_ref().unwrap_or(f), given, way, cx);
     M::share(&mut f);
     let fl = flow::Flow::compute(&mut f);
     let mut live = live::Live::compute(&f, &fl);
@@ -195,7 +195,7 @@ where
     for<'a> isel::Isel<'a, M>: isel::Select<M>,
 {
     let cx = &cx.of(f);
-    let s = select::<M>(m, f, cx, M::ways(m, f, cx)[0]);
+    let s = select::<M>(m, f, &[], cx, M::ways(m, f, cx)[0]);
     timing::estimate(&s.f, &s.fl, cx.cpu)
 }
 
@@ -206,7 +206,7 @@ fn allocate<M: Machine>(f: &MFunc<M>, fl: &flow::Flow, live: &live::Live, pressu
     attempts.extend((0..=SHRINK_LIMIT).map(|s| (most, s)).filter(|a| *a != first));
     let high: &[bool] = if f.wide { &[true, false] } else { &[false] };
     for (high, (saved, shrink)) in high.iter().flat_map(|h| attempts.iter().map(|a| (*h, *a))) {
-        let avail = spill::available::<M>(saved, f.ctx.is_some(), high, f.way);
+        let avail = spill::available::<M>(saved, f.ctx.is_some(), high, f.way).union(f.given);
         let attempt = |idle: &[(mir::MBlock, mir::VReg)]| spill::plan(f, fl, live, pressure, avail, [shrink, shrink, shrink.min(3)], idle);
         let Some(mut plan) = attempt(&[]) else { continue };
         let idle = plan.idle_in_loops(f, fl);

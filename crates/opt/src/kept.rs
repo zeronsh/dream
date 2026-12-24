@@ -2,6 +2,7 @@ use crate::blocks::Shared;
 use crate::ipo::graph::{CallGraph, Components, Order};
 use crate::ipo::merge::{Merged, merge};
 use crate::ipo::reach::reachable;
+use crate::ipo::handover;
 use crate::ipo::signature::{self, Scan};
 use crate::ipo::inline::is_too_large;
 use crate::ipo::schedule;
@@ -17,6 +18,7 @@ use dream_ir::*;
 use std::sync::{Arc, Mutex, OnceLock};
 
 const SIGNATURE_ROUNDS: usize = 3;
+const HANDOVER: &str = "handover";
 
 #[derive(Clone, Default)]
 struct Reads {
@@ -94,6 +96,14 @@ struct Records {
     rounds: Vec<Round>,
     last: Last,
     finished: Merged,
+    handed: Handed,
+}
+
+#[derive(Clone, Default)]
+struct Handed {
+    of: Vec<Version>,
+    scans: Vec<Option<handover::Scan>>,
+    given: Vec<(u32, Vec<u8>)>,
 }
 
 #[derive(Clone, Default)]
@@ -289,7 +299,35 @@ impl Stages<'_> {
         self.rehomed |= before.is_some_and(|b| finished.moved_since(&b.finished));
         self.m.homes = lowered.home.iter().map(|h| finished.home[h.0 as usize]).collect();
         let graphs = if self.records() { [Some(first), Some(second), Some(third), None] } else { [const { None }; 4] };
-        Records { order: Order::default(), graphs, lowered, middle, rounds, last, finished }
+        let handed = self.hand_over(&finished.kept);
+        Records { order: Order::default(), graphs, lowered, middle, rounds, last, finished, handed }
+    }
+
+    fn hand_over(&mut self, of: &[Version]) -> Handed {
+        if self.opts.skip.iter().any(|s| s == HANDOVER) {
+            return Handed::default();
+        }
+        let before = self.before.map(|b| &b.handed);
+        let scan_before = |i: usize| before.filter(|b| b.of.get(i) == Some(&of[i]))?.scans[i].as_ref();
+        let (m, versions, small) = (&*self.m, &*self.versions, self.opts.small);
+        let new = par::par_map(of.len(), 16, |i| (of[i].is_some() && scan_before(i).is_none()).then(|| handover::scan(m, versions.get(of[i]), small)));
+        let open = signature::open(m, self.order, |f| of[f.0 as usize].is_some().then(|| versions.links(of[f.0 as usize])));
+        let functions: Vec<u32> = match self.order {
+            Some(o) => o.functions.iter().map(|f| f.0).collect(),
+            None => (0..of.len() as u32).collect(),
+        };
+        let new: Vec<Option<handover::Scan>> = new.into_iter().enumerate().map(|(i, s)| s.or_else(|| scan_before(i).cloned())).collect();
+        let given = handover::plan(m, self.opts.cpu.arch, &functions, &open, small, |i| new[i].as_ref());
+        if let Some(b) = before {
+            let mut places: Vec<[&[u8]; 2]> = vec![[&[]; 2]; of.len()];
+            b.given.iter().filter(|g| (g.0 as usize) < of.len()).for_each(|(f, at)| places[*f as usize][0] = at);
+            given.iter().for_each(|(f, at)| places[*f as usize][1] = at);
+            let changed: Vec<usize> = (0..of.len()).filter(|i| places[*i][0] != places[*i][1]).collect();
+            self.resign(changed.into_iter());
+        }
+        self.m.decls.iter_mut().for_each(|d| d.given.clear());
+        given.iter().for_each(|(f, places)| self.m.decls[FuncId(*f)].given = places.clone());
+        if self.records() { Handed { of: of.to_vec(), scans: new, given } } else { Handed::default() }
     }
 
     fn rehomed_globals(&self, lowered: &Merged) -> BitSet {
@@ -633,6 +671,7 @@ impl Kept {
         for (f, sig) in std::mem::take(&mut self.undo.sigs).into_iter().rev() {
             m.decls[f].sig = sig;
         }
+        m.decls.iter_mut().for_each(|d| d.given = vec![]);
         self.versions.settle();
         self.records.lowered.settle();
         self.records.finished.settle();

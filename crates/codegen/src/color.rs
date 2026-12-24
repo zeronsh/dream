@@ -239,6 +239,9 @@ impl<M: Machine> Colorer<'_, M> {
                             _ => (2 * i, 1),
                         };
                         self.busy_at(point, points, o.arg);
+                        if k >= nd && !f.arrives_in(o.v, o.preg()) {
+                            self.out.used.add(o.preg());
+                        }
                         self.fixed.push(FixedUse { frag, point, points, reg: o.arg, weight: w });
                     }
                 }
@@ -540,7 +543,10 @@ impl<M: Machine> Colorer<'_, M> {
             run[0].start = fr.start;
             run.last_mut().unwrap().end = fr.end;
             self.out.reg[run[0].frag as usize] = if run.len() == 1 { run[0].reg.0 } else { SPLIT };
-            run.iter().for_each(|p| self.occupy(p.start, p.end, p.reg));
+            for p in run.iter() {
+                self.occupy(p.start, p.end, p.reg);
+                self.out.used.add(p.reg);
+            }
             if run.len() > 1 {
                 self.out.pieces.extend_from_slice(run);
             }
@@ -578,7 +584,6 @@ impl<M: Machine> Colorer<'_, M> {
         for o in &mut self.out.occ[a as usize..b as usize] {
             *o |= 1 << r.0;
         }
-        self.out.used.add(r);
     }
 
     fn exempt(&mut self, frags: &[u32], fixed: &[u32], on: bool) {
@@ -640,7 +645,15 @@ impl<M: Machine> Colorer<'_, M> {
         }
     }
 
-    fn best(&self, score: &Score, free: Bits) -> Reg {
+    fn arrival(&self, frags: &[u32]) -> Option<Reg> {
+        if self.f.arrivals.is_empty() {
+            return None;
+        }
+        let of = |i: &u32| self.f.arrivals.iter().find(|a| a.0 == self.frag(*i).v).map(|a| a.1);
+        frags.iter().find_map(of)
+    }
+
+    fn best(&self, score: &Score, free: Bits, arrival: Option<Reg>) -> Reg {
         let mut best = (f32::NEG_INFINITY, Reg(0));
         let mut left = free;
         for &r in M::ORDER {
@@ -652,7 +665,7 @@ impl<M: Machine> Colorer<'_, M> {
             }
             left &= !(1 << r);
             let mut s = score[r as usize];
-            if self.f.kept().has(Reg(r)) {
+            if self.f.kept().has(Reg(r)) && arrival != Some(Reg(r)) {
                 s -= if self.out.used.has(Reg(r)) { 0.001 } else { 2.0 };
             }
             if s > best.0 {
@@ -683,7 +696,7 @@ impl<M: Machine> Colorer<'_, M> {
         if rent > 0.0 {
             self.f.kept().iter().for_each(|r| score[r.0 as usize] -= rent);
         }
-        self.best(&score, free)
+        self.best(&score, free, self.arrival(frags))
     }
 
     fn place(&mut self, frags: &[u32], fixed: &[u32]) -> bool {
@@ -695,7 +708,7 @@ impl<M: Machine> Colorer<'_, M> {
         if self.follow_uses(frags, fixed, free, r) {
             return true;
         }
-        if self.f.kept().has(r) && self.leave_quiet_blocks(frags, fixed, free) {
+        if self.f.kept().has(r) && self.arrival(frags) != Some(r) && self.leave_quiet_blocks(frags, fixed, free) {
             return true;
         }
         self.settle(frags, r);
@@ -707,6 +720,9 @@ impl<M: Machine> Colorer<'_, M> {
             let fr = *self.frag(i);
             self.occupy(fr.start, fr.end, r);
             self.out.reg[i as usize] = r.0;
+            if !self.f.arrives_in(fr.v, r) {
+                self.out.used.add(r);
+            }
         }
     }
 
@@ -825,7 +841,7 @@ impl<M: Machine> Colorer<'_, M> {
             if any == 0 {
                 break;
             }
-            let r = self.best(&score, any);
+            let r = self.best(&score, any, None);
             left.retain(|(i, free, _)| {
                 let take = free >> r.0 & 1 != 0;
                 if take {
@@ -875,6 +891,7 @@ impl<M: Machine> Colorer<'_, M> {
             let fx: Vec<u32> = fixed.iter().copied().filter(|&k| (start..end).contains(&self.fixed[k as usize].point)).collect();
             let reg = self.choose(&[], &fx, free);
             self.occupy(start, end, reg);
+            self.out.used.add(reg);
             self.out.pieces.push(Piece { frag: i, start, end, reg });
         }
     }
