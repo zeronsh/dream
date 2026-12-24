@@ -1,4 +1,5 @@
 use dream_base::{FxHashMap, IndexVec, List};
+use crate::again::Again;
 use crate::choose::Choices;
 use crate::homes::Record;
 use dream_ir::*;
@@ -28,7 +29,7 @@ pub const NOWHERE: u32 = u32::MAX;
 #[derive(Clone, Copy)]
 pub struct Edge {
     pub from: Block,
-    args: List<Value>,
+    pub args: List<Value>,
     pub next: u32,
 }
 #[derive(Clone, Copy)]
@@ -60,6 +61,8 @@ pub struct Room {
 thread_local!(static ROOM: RefCell<Room> = const {
     RefCell::new(Room { real: vec![], fates: vec![], spots: vec![], edges: vec![], order: vec![], work: vec![], late: vec![], moved: vec![], targets: vec![] })
 });
+
+thread_local!(static AGAIN: RefCell<Again> = RefCell::default());
 
 fn real(all: &[Value], v: Value) -> Value {
     if all.is_empty() || v.is_none() { v } else { all[v.0 as usize] }
@@ -236,11 +239,12 @@ fn tidy(room: &mut Room, mut f: Function, forward: &FxHashMap<Value, Value>, tra
     skip_empty(&mut f, tracked);
     room.follow(forward, f.values.len());
     room.find_blocks(&f);
-    if let Some(c) = choices
-        && c.make(room, &mut f)
-    {
-        room.map_all(f.values.len());
-        room.find_blocks(&f);
+    if let Some(c) = choices {
+        if c.make(room, &mut f) {
+            room.map_all(f.values.len());
+            room.find_blocks(&f);
+        }
+        AGAIN.with_borrow_mut(|again| again.leave_out(room, &mut f));
     }
     room.find_live(&f);
     room.join_blocks(&f);
