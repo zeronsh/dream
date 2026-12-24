@@ -620,7 +620,7 @@ impl Engine {
             let mut fresh = vec![];
             left.retain(|f| {
                 let l = self.leaves(ar, *f);
-                if out.len() < limit && (l.is_empty() || l.iter().any(|x| known.contains(x))) {
+                if out.len() < limit && (l.iter().all(|x| !ar.args(*x).is_empty()) || l.iter().any(|x| known.contains(x))) {
                     out.push(*f);
                     fresh.extend_from_slice(l);
                     return false;
@@ -641,7 +641,7 @@ impl Engine {
                 if !seen.insert(t) {
                     continue;
                 }
-                if ar.op(t) == Op::Sym || ar.op(t) == Op::App && ar.args(t).is_empty() {
+                if ar.op(t) == Op::Sym || ar.op(t) == Op::App && is_of_constants(ar, t) {
                     out.push(t);
                 }
                 stack.extend_from_slice(ar.args(t));
@@ -649,6 +649,10 @@ impl Engine {
             out
         })
     }
+}
+
+fn is_of_constants(ar: &Arena, t: T) -> bool {
+    ar.args(t).iter().all(|x| !matches!(ar.op(*x), Op::Sym | Op::App) && is_of_constants(ar, *x))
 }
 
 struct Noting<'a, 'p> {
