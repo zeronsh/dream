@@ -1166,7 +1166,8 @@ impl Proc for OsProc {
                 let ended = held.look(0)?
                 children.all[i] = Some(held)
                 if ended is Some(_) { return Some(i) }
-                watched.push(watch_child(held.number) as u32 as u64 | 1 << 32)
+                let handle = check(watch_child(held.number))?
+                watched.push(handle as u32 as u64 | 1 << 32)
             }
             if watched.len == 0 { return None }
             let left = if end == NO_LIMIT { NO_LIMIT } else { end -| now() }

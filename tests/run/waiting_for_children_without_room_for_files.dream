@@ -1,0 +1,46 @@
+use std.os.File
+use std.process.Children
+
+fn waited(mut children: Children) -> str
+    needs Proc, Alloc
+    fails IoError
+{
+    if Proc.wait_for_any(mut children)? is Some(_) { "ended" } else { "none" }
+}
+
+fn fill(mut files: Vec<File>)
+    needs Fs, Alloc
+    fails IoError
+{
+    loop { files.push(Fs.open("/dev/null")?) }
+}
+
+fn starve(mut children: Children) -> bool
+    needs Proc, Fs, Alloc
+{
+    var files: Vec<File> = []
+    fill(mut files) else {}
+    let is_told = try waited(mut children) is Err(_)
+    for file in move files { Fs.close(move file) }
+    is_told
+}
+
+fn work()
+    needs Out, Proc, Fs, Alloc
+    fails IoError
+{
+    var children = Children {}
+    defer (move children).stop()
+    children.keep(Proc.start(["sleep", "0.3"])?)
+    Out.println("{starve(mut children)}")
+    Out.println("{waited(mut children)?}")
+}
+
+fn main(args: [str])
+    needs Out, Proc, Fs, Alloc
+    fails IoError
+{
+    if args.len > 1 { return work()? }
+    let done = Proc.run(["/bin/sh", "-c", "ulimit -n 40; exec \"$0\" inner", args[0]])?
+    Out.print(done.out)
+}
