@@ -29,6 +29,10 @@ class Program {
   failure = null
   problem = null
   answers = new Map()
+  endings = []
+  most_wide = Infinity
+  refit = null
+  lay = null
 
   constructor(given) {
     this.canvas = given.canvas ?? null
@@ -191,11 +195,18 @@ class Program {
     this.ended = problem
     clearTimeout(this.timer)
     this.flush()
+    for (const ending of this.endings) ending()
     if (problem instanceof Exit) this.end(problem.code)
     else this.fail(problem)
   }
   wake(ticket, value = 0) {
-    this.call(() => this.exports.wake(ticket, value))
+    if (this.ended) return
+    try {
+      this.exports.wake(ticket, value)
+    } catch (problem) {
+      this.stop(problem)
+      if (!(problem instanceof Exit)) throw problem
+    }
   }
   say(channel, text) {
     const all = (this.said[channel] + text).split("\n")

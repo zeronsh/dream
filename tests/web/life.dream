@@ -1,0 +1,146 @@
+use gpu.web.{Buffer, ComputePipeline, Gpu, GpuError, Target}
+use gpu.web.{compute, render}
+use std.shader
+use std.shader.At
+use std.time.millis
+use web.{Canvas, Color, Screen}
+
+@shader.kernel(4)
+fn counted(at: At, mut here: u32) { here += 1 }
+
+@shader.vertex
+fn corners(c: shader.Corner, tall: [f32]) -> shader.Placed<f32> {
+    let x = (c.vertex & 1) as f32 * 2.0 - 1.0
+    let y = (c.vertex >> 1) as f32 * 2.0 - 1.0
+    shader.Placed { at: [x, y * tall[0], 0.0, 1.0], seen: 1.0 }
+}
+
+@shader.fragment
+fn colored(seen: f32) -> [f32; 4] { [seen, 0.5, 0.0, 1.0] }
+
+fn say(text: str)
+    needs Out
+{
+    Out.println(text)
+    Out.flush()
+}
+
+fn frames(reads: bool)
+    needs Gpu, Io, Alloc, Out, Screen, Clock
+    fails GpuError
+{
+    Gpu.open()?
+    var counts = Buffer.storage([0u32; 16])
+    defer counts.destroy()
+    let tall = Buffer.storage([0.5f32])
+    defer tall.destroy()
+    while Screen.next_frame() is Some(frame) {
+        tall.set(0.25)
+        compute(|mut pass| pass.run(Counted.with(16, mut counts)))
+        render(Target { samples: 4, depth: true }, |mut pass| {
+            pass.paint(Corners.with(tall), Colored.with(), 4, 1, Strip)
+        })
+        if reads {
+            var got = [0u32; 16]
+            counts.read(mut got)?
+            if got[15] != frame.number as u32 { Out.println("counted {got[15]}") }
+        }
+        if frame.number == 3 { say("frame 3") }
+    }
+}
+
+fn sizes()
+    needs Gpu, Io, Alloc, Out
+    fails GpuError
+{
+    Gpu.open()?
+    let few = Buffer.storage(b"abcde")
+    defer few.destroy()
+    let words = Buffer.storage([1u16, 2, 3, 4, 5, 6, 7])
+    defer words.destroy()
+    few.write(b"xy", 1)
+    words.write([9u16], 3)
+    words.write([10u16, 11, 12, 13], 3)
+    few.write(b"z", 4)
+    var (all, two, numbers) = ([0u8; 5], [0u8; 2], [0u16; 7])
+    few.read(mut all)?
+    few.read(mut two, 3)?
+    words.read(mut numbers)?
+    Out.println("{str.from_utf8(all).or("")} {str.from_utf8(two).or("")} {numbers:?}")
+    var none = [0u8; 0]
+    few.read(mut none, 5)?
+    few.write(none, 5)
+}
+
+fn destroys()
+    needs Gpu, Io, Alloc, Out, Screen, Clock
+    fails GpuError
+{
+    Gpu.open()?
+    for _ in 0..3 {
+        if Screen.next_frame() is None { return }
+        let tall = Buffer.storage([0.5f32])
+        render(Target {}, |mut pass| {
+            pass.paint(Corners.with(tall), Colored.with(), 4, 1, Strip)
+            tall.destroy()
+        })
+    }
+    let last = Buffer.storage([5u32])
+    defer last.destroy()
+    var got = [0u32; 1]
+    last.read(mut got)?
+    Out.println("destroyed {got[0]}")
+}
+
+fn keys()
+    needs Io, Out, Screen, Clock
+{
+    if Screen.next_frame() is None { return }
+    say("busy")
+    Io.sleep(millis(1500)) else {}
+    if Screen.next_frame() is None { return }
+    var (moves, x, downs, lost) = (0, 0.0f32, 0, false)
+    while Screen.next_event() is Some(event) {
+        match event {
+            Moved(p) => { moves += 1; x = p.x }
+            Pressed(_, _) | KeyDown(_) => downs += 1
+            Released(_, _) | KeyUp(_) => downs -= 1
+            FocusLost => { downs = 0; lost = true }
+            _ => {}
+        }
+    }
+    Out.println("moved {moves > 0} to {x}, held {downs}, let go {lost}")
+}
+
+fn layers()
+    needs Gpu, Io, Alloc, Out, Screen, Clock, Canvas
+    fails GpuError
+{
+    Gpu.open()?
+    while Screen.next_frame() is Some(frame) {
+        render(Target { clear: Color.BLACK }, |mut pass| {})
+        Canvas.clear(Color.CLEAR)
+        Canvas.rect(0.0, 0.0, frame.width, frame.height, Color.WHITE)
+        if frame.number == 3 { say("drawn") }
+    }
+}
+
+fn main(args: [str])
+    needs Gpu, Io, Alloc, Out, Screen, Clock, Canvas
+    fails GpuError
+{
+    match args[1] {
+        "frames" => frames(false)?
+        "reads" => frames(true)?
+        "sizes" => sizes()?
+        "destroys" => destroys()?
+        "keys" => keys()
+        "layers" => layers()?
+        "asks" => match try Gpu.open() {
+            Ok(_) => Out.println("open")
+            Err(e) => Out.println("{e}")
+        }
+        _ => {}
+    }
+    Out.println("over")
+}

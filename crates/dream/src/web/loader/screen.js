@@ -6,18 +6,65 @@ const EVENT_WORDS = 8
 const MOST_EVENTS = 4096
 
 const screen = d => {
-  let queue = new Float64Array(MOST_EVENTS * EVENT_WORDS)
-  let count = 0, opened = 0
+  const queue = new Float64Array(MOST_EVENTS * EVENT_WORDS)
+  let count = 0, opened = 0, ratio = 0, shown = 1, is_stale = true, waits = null
+  const put = (i, kind, a, b, x, y, z, w, time) => {
+    queue[i] = kind
+    queue[i + 1] = a
+    queue[i + 2] = b
+    queue[i + 3] = x
+    queue[i + 4] = y
+    queue[i + 5] = z
+    queue[i + 6] = w
+    queue[i + 7] = time
+  }
+  const make_room = time => {
+    const later = new Set()
+    let first = MOST_EVENTS
+    for (let k = MOST_EVENTS - 1; k >= 0; k--) {
+      const i = k * EVENT_WORDS, id = queue[i + 1]
+      if (queue[i] === MOVED && later.has(id)) continue
+      if (queue[i] === MOVED) later.add(id)
+      else if (queue[i] <= LEFT) later.delete(id)
+      queue.copyWithin(--first * EVENT_WORDS, i, i + EVENT_WORDS)
+    }
+    count = MOST_EVENTS - first
+    queue.copyWithin(0, first * EVENT_WORDS)
+    if (count <= MOST_EVENTS / 2) return
+    put(0, FOCUS_LOST, 0, 0, 0, 0, 0, 0, time)
+    count = 1
+  }
   const note = (kind, a, b, x, y, z, w, time) => {
-    if (count === MOST_EVENTS) return
-    queue.set([kind, a, b, x, y, z, w, time], count++ * EVENT_WORDS)
+    if (count === MOST_EVENTS) make_room(time)
+    put(count++ * EVENT_WORDS, kind, a, b, x, y, z, w, time)
   }
   const fit = canvas => {
-    const ratio = globalThis.devicePixelRatio || 1
-    const width = Math.max(1, Math.round(canvas.clientWidth * ratio)), height = Math.max(1, Math.round(canvas.clientHeight * ratio))
+    const now = globalThis.devicePixelRatio || 1
+    if (!is_stale && now === ratio) return shown
+    is_stale = false
+    ratio = now
+    const wide = Math.max(1, canvas.clientWidth * ratio), high = Math.max(1, canvas.clientHeight * ratio)
+    const part = Math.min(1, d.most_wide / wide, d.most_wide / high)
+    const width = Math.max(1, Math.round(wide * part)), height = Math.max(1, Math.round(high * part))
     if (canvas.width !== width) canvas.width = width
     if (canvas.height !== height) canvas.height = height
-    return ratio
+    d.lay?.()
+    return shown = ratio * part
+  }
+  const watch = canvas => {
+    const looks = () => { is_stale = true }
+    new ResizeObserver(looks).observe(canvas)
+    addEventListener("resize", looks)
+    d.refit = () => {
+      looks()
+      fit(canvas)
+    }
+  }
+  const frame = () => {
+    const ticket = waits
+    waits = null
+    fit(d.objects[opened])
+    d.wake(ticket)
   }
   const pointer = kind => e => {
     const canvas = e.currentTarget, box = canvas.getBoundingClientRect()
@@ -57,12 +104,16 @@ const screen = d => {
         canvas.style.outline = "none"
       }
       fit(canvas)
+      watch(canvas)
       listen(canvas)
       canvas.focus({ preventScroll: true })
       return opened = d.put(canvas)
     },
     screen_frame(handle, ticket) {
-      requestAnimationFrame(() => {
+      if (waits === null) {
+        waits = ticket
+        requestAnimationFrame(frame)
+      } else requestAnimationFrame(() => {
         fit(d.objects[handle])
         d.wake(ticket)
       })

@@ -1,8 +1,14 @@
 const gpu = d => {
-  let device, context, format, commands, pass, multi, depth, lost = null, said = encoder.encode("")
+  let device, context, format, commands, pass, multi, depth, patches, said = encoder.encode("")
   const COPIES = 12, READS_BACK = 9, DRAWN_ON = 16, PICTURE = 22, GIVEN = 192 | 8, WATCHED = 128 | 12
   const PLACE = 256, SLOTS = 256, NONE = 255
-  const pipelines = new Map(), pages = [], idle = []
+  const PATCH = 64
+  const PATCHES = `@group(0) @binding(0) var<storage, read_write> all: array<u32>;
+@group(0) @binding(1) var<storage> given: array<u32>;
+@compute @workgroup_size(1) fn main() {
+  all[given[0]] = (all[given[0]] & ~given[1]) | given[2];
+}`
+  const pipelines = new Map(), pages = [], idle = [], dying = []
   let stopped = null, reads = 0, drawn, samplers, watched = [], kernels = 0, names = 0, staged = new Uint8Array(1 << 16), used = 0, ring, asked = Promise.resolve()
   const fail = problem => {
     said = encoder.encode(String(problem?.message ?? problem))
@@ -42,7 +48,10 @@ const gpu = d => {
     device.queue.submit([commands.finish()])
     commands = undefined
     used = 0
-    if (looks) asked = Promise.all([asked, looks()])
+    if (looks) {
+      asked = Promise.all([asked, looks()])
+      asked.catch(() => {})
+    }
   }
   const look_after = () => {
     const found = watched, size = pages.length * SLOTS * PLACE
@@ -190,21 +199,43 @@ const gpu = d => {
     queueMicrotask(submit)
     return commands = ready().createCommandEncoder()
   }
+  const write_part = (target, word, bytes, first) => {
+    const given = new Uint8Array(12)
+    for (let i = 0; i < bytes.length; i++) {
+      given[4 + first + i] = 255
+      given[8 + first + i] = bytes[i]
+    }
+    new Uint32Array(given.buffer)[0] = word
+    patches ??= device.createComputePipeline({ layout: "auto", compute: { module: device.createShaderModule({ code: PATCHES }), entryPoint: "main" } })
+    const held = device.createBuffer({ size: PATCH, usage: GIVEN })
+    device.queue.writeBuffer(held, 0, given)
+    const encoder = device.createCommandEncoder(), work = encoder.beginComputePass()
+    work.setPipeline(patches)
+    work.setBindGroup(0, device.createBindGroup({ layout: patches.getBindGroupLayout(0), entries: [target, held].map((buffer, binding) => ({ binding, resource: { buffer } })) }))
+    work.dispatchWorkgroups(1)
+    work.end()
+    device.queue.submit([encoder.finish()])
+    held.destroy()
+  }
+  const is_lost = async problem => {
+    if (problem?.name === "AbortError") await device.lost
+    return problem
+  }
   return {
     async gpu_open(screen, ticket) {
+      let found
       try {
         if (!globalThis.isSecureContext) throw new Error("a browser gives WebGPU only to pages from https or localhost")
         if (!navigator.gpu) throw new Error("this browser has no WebGPU, a current Chrome, Edge, Safari or Firefox has it")
         const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })
         if (!adapter) throw new Error("the browser finds none that it may use: turn on graphics acceleration in its settings, chrome://gpu says what is missing; without a window or a GPU Chrome needs --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader --use-angle=swiftshader")
-        const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits
-        device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } })
-        device.lost.then(info => {
-          if (info.reason === "destroyed") return
-          lost = info.message || "the GPU was lost"
-          console.error(lost)
+        const { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D } = adapter.limits
+        found = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize, maxTextureDimension2D } })
+        found.lost.then(({ message }) => {
+          if (device === found) d.stop(new Panic(`the graphics card was lost: ${message || "the browser does not say why"}`))
         })
-        device.addEventListener("uncapturederror", ({ error }) => {
+        found.addEventListener("uncapturederror", ({ error }) => {
+          if (d.ended) return
           console.error(error.message)
           d.stop(new Panic(error.message))
         })
@@ -212,9 +243,13 @@ const gpu = d => {
         context = canvas.getContext("webgpu")
         if (!context) throw new Error("the canvas is already used for drawing without the GPU")
         format = navigator.gpu.getPreferredCanvasFormat()
-        context.configure({ device, format, alphaMode: "opaque" })
+        context.configure({ device: found, format, alphaMode: "opaque" })
+        device = found
+        d.most_wide = maxTextureDimension2D
+        d.refit?.()
         d.wake(ticket, 1)
       } catch (problem) {
+        found?.destroy()
         d.wake(ticket, fail(problem))
       }
     },
@@ -228,23 +263,32 @@ const gpu = d => {
     },
     gpu_write(buffer, offset, at, size) {
       submit()
-      device.queue.writeBuffer(d.objects[buffer], offset, d.memory.buffer, at >>> 0, size)
+      const target = d.objects[buffer]
+      if ((offset | size) & 3) {
+        const bytes = d.bytes(at, size), head = Math.min(size, -offset & 3), rest = size - head & ~3
+        if (head > 0) write_part(target, offset >>> 2, bytes.subarray(0, head), offset & 3)
+        if (rest > 0) device.queue.writeBuffer(target, offset + head, bytes, head, rest)
+        if (head + rest < size) write_part(target, offset + head + rest >>> 2, bytes.subarray(head + rest), 0)
+      } else device.queue.writeBuffer(target, offset, d.memory.buffer, at >>> 0, size)
     },
     gpu_read(buffer, offset, size, ticket) {
-      const copy = device.createBuffer({ size, usage: READS_BACK })
-      recorded().copyBufferToBuffer(d.objects[buffer], offset, copy, 0, size)
+      const skipped = offset & 3, whole = skipped + size + 3 & ~3
+      const copy = device.createBuffer({ size: whole, usage: READS_BACK })
+      recorded().copyBufferToBuffer(d.objects[buffer], offset - skipped, copy, 0, whole)
       submit()
       reads++
-      Promise.all([copy.mapAsync(1), asked]).then(() => d.wake(ticket, stopped ? fail(stopped) : d.put(copy)), problem => d.wake(ticket, fail(problem))).finally(() => reads--)
+      Promise.all([copy.mapAsync(1), asked]).then(() => d.wake(ticket, stopped ? fail(stopped) : d.put({ copy, skipped })), async problem => d.wake(ticket, fail(await is_lost(problem)))).finally(() => reads--)
     },
-    gpu_take(copy, at, size) {
-      const buffer = d.take(copy)
-      d.bytes(at, size).set(new Uint8Array(buffer.getMappedRange(0, size)))
-      buffer.destroy()
+    gpu_take(handle, at, size) {
+      const { copy, skipped } = d.take(handle)
+      d.bytes(at, size).set(new Uint8Array(copy.getMappedRange(), skipped, size))
+      copy.destroy()
     },
     gpu_destroy(handle) {
       submit()
-      d.take(handle).destroy()
+      const object = d.take(handle)
+      if (pass) dying.push(object)
+      else object.destroy()
     },
     gpu_texture(width, height, at, size) {
       const made = ready().createTexture({ size: [width, height], format: "rgba8unorm", usage: PICTURE })
@@ -335,6 +379,10 @@ const gpu = d => {
     gpu_end() {
       pass.end()
       pass = null
+      if (dying.length > 0) {
+        submit()
+        for (const object of dying.splice(0)) object.destroy()
+      }
     },
   }
 }

@@ -10,18 +10,22 @@ const css = color => {
 const TAU = 2 * Math.PI
 const DISC_WORDS = 4
 
-const layer = under => {
+const layer = (d, under) => {
   const over = document.createElement("canvas")
   Object.assign(over.style, { position: "absolute", pointerEvents: "none", margin: 0 })
-  const lay = () => {
-    for (const [name, size] of [["left", under.offsetLeft], ["top", under.offsetTop], ["width", under.clientWidth], ["height", under.clientHeight]]) {
-      if (over.style[name] !== `${size}px`) over.style[name] = `${size}px`
-    }
+  const place = (name, size) => {
+    const wanted = `${size}px`
+    if (over.style[name] !== wanted) over.style[name] = wanted
+  }
+  d.lay = () => {
+    place("left", under.offsetLeft)
+    place("top", under.offsetTop)
+    place("width", under.clientWidth)
+    place("height", under.clientHeight)
     if (over.width !== under.width) over.width = under.width
     if (over.height !== under.height) over.height = under.height
   }
-  lay()
-  new ResizeObserver(lay).observe(under)
+  d.lay()
   under.after(over)
   return over
 }
@@ -29,7 +33,7 @@ const layer = under => {
 const canvas = d => ({
   canvas_open(handle) {
     const under = d.objects[handle]
-    const context = under.getContext("2d") ?? layer(under).getContext("2d")
+    const context = under.getContext("2d") ?? layer(d, under).getContext("2d")
     return context ? d.put(context) : 0
   },
   canvas_clear(h, color) {
