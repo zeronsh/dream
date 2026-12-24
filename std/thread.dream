@@ -1,8 +1,8 @@
 use std.memory.{aligned_to, lasting, lent}
 use std.intrinsics.{
-    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_store, atomic_sub, black_box,
-    call_addr, call_code, fn_addr, int_to_ptr, is_associative, on_libc, on_macos, on_wasm,
-    on_windows, pause, publish, size_of, slice_ptr, thread_ptr
+    addr_of, addr_of_mut, atomic_add, atomic_cas, atomic_load, atomic_peek, atomic_put,
+    atomic_store, atomic_sub, black_box, call_addr, call_code, fn_addr, int_to_ptr, is_associative,
+    on_libc, on_macos, on_wasm, on_windows, pause, publish, size_of, slice_ptr, thread_ptr
 }
 use std.alloc.empty_cache
 use std.option.Option
@@ -287,7 +287,8 @@ fn take_room() -> Room
     let room = rooms.load()
     if room.at != 0 {
         rooms.store(room.next().load())
-        first.add(ROOMS_COUNT_WORD).store(first.add(ROOMS_COUNT_WORD).load() - 1)
+        let count = first.add(ROOMS_COUNT_WORD)
+        atomic_put(count, count.load() - 1)
     }
     end_turn(turn)
     if room.at == 0 {
@@ -314,7 +315,7 @@ fn give_room(room: Room)
     let first = first_block()
     let turn = first.add(POOL_TURN_WORD).cast<u32>()
     let count = first.add(ROOMS_COUNT_WORD)
-    if atomic_load(count) >= MOST_ROOMS {
+    if atomic_peek(count) >= MOST_ROOMS {
         room.unmap()
         return
     }
@@ -333,7 +334,7 @@ fn give_room(room: Room)
     let rooms = room_kept_at(first.add(ROOMS_WORD))
     room.next().store(rooms.load())
     rooms.store(room)
-    atomic_store(count, count.load() + 1)
+    atomic_put(count, count.load() + 1)
     end_turn(turn)
 }
 
@@ -1097,6 +1098,18 @@ test "all orders of two rounds of the pool" {
         let at = addr_of_mut(mut seen).cast<u32>()
         for _ in 0..2 { par_workers(2, |i| at.add(i).store(at.add(i).load() + 1)) }
         expect seen == [2, theirs]
+    })
+}
+
+test "all orders of rooms that are taken and given back" {
+    if on_wasm() { refuse_thread() }
+    orders.every_order(|| {
+        let (mine, theirs) = (take_room(), take_room())
+        threads(|t| {
+            t.start(|| give_room(theirs))
+            give_room(mine)
+            give_room(take_room())
+        })
     })
 }
 

@@ -101,7 +101,7 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
         ("std/crew", 1),
         ("std/cells", 1),
         ("packages/actor/src/actor/desk", 4),
-        ("std/thread", 4),
+        ("std/thread", 5),
         ("packages/walk/src/walk", 2),
         ("std/task", 3),
         ("std/cores", 19),
@@ -112,7 +112,13 @@ fn what_std_does_without_locks_is_right_in_all_orders() {
     }
 }
 
-const MISTAKES: [(&str, &str, &str, &str); 22] = [
+const MISTAKES: [(&str, &str, &str, &str); 23] = [
+    (
+        "std/thread",
+        "atomic_put(count, count.load() - 1)",
+        "count.store(count.load() - 1)",
+        "nothing orders the two",
+    ),
     (
         "std/sync",
         "if atomic_change<u32, SWAP, 2>(at, 0) == 2 {",
