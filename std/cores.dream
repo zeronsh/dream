@@ -236,6 +236,7 @@ struct Worker {
     number: usize
     task: usize
     is_off: u32
+    is_spare: u32
     order: u32
     bell: u32
     is_searching: bool
@@ -1085,6 +1086,7 @@ fn new_worker(f: ptr<Floor>, index: usize) -> usize
         number: f.peek().threads,
         task: 0,
         is_off: 0,
+        is_spare: 0,
         order: 0,
         bell: AWAKE,
         is_searching: false,
@@ -1214,15 +1216,18 @@ fn stand_by(w: ptr<Worker>, f: ptr<Floor>)
     take_turn(turn)
     if w.peek().is_off != 0 { atomic_sub(addr_of(f.place().off), 1u32) }
     atomic_store(addr_of(w.place().is_off), 0u32)
-    atomic_store(bell, NAPS)
+    atomic_store(addr_of(w.place().is_spare), 1u32)
     addr_of(w.place().next).store(f.peek().spares)
     addr_of(f.place().spares).store(w.address())
     end_turn(turn)
     let is_first = w.address() == f.peek().first
-    while atomic_load(bell) == NAPS && !is_over(f) {
-        if is_first && atomic_load(addr_of(f.place().homecoming)) != 0 { return }
+    loop {
+        atomic_store(bell, NAPS)
+        let is_home = is_first && atomic_load(addr_of(f.place().homecoming)) != 0
+        if is_home || atomic_load(addr_of(w.place().is_spare)) == 0 || is_over(f) { break }
         futex_wait(bell, NAPS)
     }
+    atomic_store(bell, AWAKE)
 }
 
 fn run(w: ptr<Worker>, f: ptr<Floor>, first: usize)
@@ -2776,6 +2781,7 @@ fn hand_off(f: ptr<Floor>, core: usize, from: usize, runs: u64)
     if spare != 0 {
         addr_of(f.place().spares).store(worker_at(spare).peek().next)
         addr_of(worker_at(spare).place().index).store(core)
+        atomic_store(addr_of(worker_at(spare).place().is_spare), 0u32)
         atomic_store(addr_of(s.place().holder), spare)
         end_turn(turn)
         ring(f, spare)
@@ -4152,5 +4158,23 @@ test "all orders of a task that is called out of a line and leaves its place the
         })
         for i in 0..3 { thread_ptr().add(words[i]).store(before[i]) }
         m.close(2)
+    })
+}
+
+test "all orders of a late ring that reaches a worker who waits for a core" {
+    orders.every_order(|| {
+        let m = model(1, 1)
+        let f = m.floor
+        let spare = worker_at(new_worker(f, 0))
+        threads(|t| {
+            t.start(|| {
+                stand_by(spare, f)
+                expect is_over(f)
+            })
+            ring(f, spare.address())
+            atomic_store(addr_of(f.place().stopping), 1u32)
+            ring(f, spare.address())
+        })
+        m.close(1)
     })
 }

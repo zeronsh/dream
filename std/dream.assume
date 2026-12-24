@@ -1317,7 +1317,7 @@ std.cores.heap_of: ensures lasting(result, 1)
 std.cores.holder_of: ensures result == 0 || lasting(worker_at(result), 1)
 std.cores.is_refused: lasting(worker_at(holder), 1) && lasting(f, 1)
 std.cores.is_stuck: ready(addr_of(ptr_load(worker_at(holder)).5), 1)
-std.cores.join_the_flock: lasting(addr_of(ptr_load(w).34), 1) && lasting(fiber_at(at), 1) && at != 0
+std.cores.join_the_flock: lasting(addr_of(ptr_load(w).35), 1) && lasting(fiber_at(at), 1) && at != 0
 std.cores.joined: ensures result == 0 || lasting(mover_at(result), 1)
 std.cores.joined_pairs: pair != 0 && lasting(mover_at(pair), 1)
 std.cores.keep_block: Block keeps `next == 0 || lasting(int_to_ptr(next), 1)` when built
