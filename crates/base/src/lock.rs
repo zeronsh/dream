@@ -6,13 +6,13 @@ mod kind {
 
     const LOOKS_BEFORE_GIVING_WAY: u32 = 100;
 
-    pub(crate) struct Lock<T> {
+    pub struct Lock<T> {
         held: AtomicBool,
         value: UnsafeCell<T>,
     }
     unsafe impl<T: Send> Sync for Lock<T> {}
 
-    pub(crate) struct Held<'l, T>(&'l Lock<T>);
+    pub struct Held<'l, T>(&'l Lock<T>);
 
     impl<T> Lock<T> {
         pub const fn new(value: T) -> Lock<T> {
@@ -63,7 +63,7 @@ mod kind {
 mod kind {
     use std::sync::{Mutex, MutexGuard, TryLockError};
 
-    pub(crate) struct Lock<T>(Mutex<T>);
+    pub struct Lock<T>(Mutex<T>);
 
     impl<T> Lock<T> {
         pub const fn new(value: T) -> Lock<T> {
@@ -84,19 +84,26 @@ mod kind {
     }
 }
 
-pub(crate) use kind::Lock;
+pub use kind::Lock;
+
+impl<T: Default> Default for Lock<T> {
+    fn default() -> Lock<T> {
+        Lock::new(T::default())
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_allocator_has_only_locks_that_never_allocate() {
+    fn the_allocator_and_what_lies_in_images_have_only_locks_that_never_allocate() {
         let of_std = ["Mutex", "RwLock", "Condvar", "LazyLock", "Barrier", "mpsc", "thread::park", "thread::current"];
-        for (file, text) in [("alloc.rs", include_str!("alloc.rs")), ("image.rs", include_str!("image.rs"))] {
+        let files = [("alloc.rs", include_str!("alloc.rs")), ("image.rs", include_str!("image.rs")), ("slots.rs", include_str!("slots.rs")), ("symbol.rs", include_str!("symbol.rs")), ("ty.rs", include_str!("../../thir/src/ty.rs"))];
+        for (file, text) in files {
             let code = text.split("#[cfg(test)]").next().unwrap();
             let found: Vec<&str> = of_std.into_iter().filter(|name| code.contains(name)).collect();
-            assert!(found.is_empty(), "{file} is the global allocator, on macOS {found:?} of std may allocate when it is first used: take `crate::lock::Lock`");
+            assert!(found.is_empty(), "{file} allocates or is written into images, on macOS {found:?} of std may allocate when it is first used, in memory that no image keeps: take `dream_base::lock::Lock`");
         }
     }
 

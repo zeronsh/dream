@@ -2,12 +2,12 @@ use crate::program::DefId;
 use dream_base::hash::StableHasher;
 use dream_base::ids::Ids;
 use dream_base::image::{Root, Saved, lasting, lasting_room};
+use dream_base::lock::Lock;
 use std::alloc::Layout;
 use dream_base::{FxHashMap, Symbol};
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
-use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
@@ -132,8 +132,8 @@ struct Entry {
 const SHARDS: usize = 32;
 const BASE: usize = 1024;
 struct Interner {
-    shards: [Mutex<Ids>; SHARDS],
-    lists: [Mutex<FxHashMap<Tys, ()>>; SHARDS],
+    shards: [Lock<Ids>; SHARDS],
+    lists: [Lock<FxHashMap<Tys, ()>>; SHARDS],
     chunks: [AtomicPtr<Entry>; 22],
     next: AtomicU32,
 }
@@ -157,8 +157,8 @@ common! {
 
 static INTERNER: Root<Interner> = Root::new(|| {
     let i = Interner {
-        shards: std::array::from_fn(|_| Mutex::default()),
-        lists: std::array::from_fn(|_| Mutex::default()),
+        shards: std::array::from_fn(|_| Lock::default()),
+        lists: std::array::from_fn(|_| Lock::default()),
         chunks: std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut())),
         next: AtomicU32::new(0),
     };
@@ -168,8 +168,8 @@ static INTERNER: Root<Interner> = Root::new(|| {
     i
 });
 
-fn copies<T: Clone, const N: usize>(shards: &[Mutex<T>; N]) -> [Mutex<T>; N] {
-    shards.each_ref().map(|s| Mutex::new(s.lock().unwrap().clone()))
+fn copies<T: Clone, const N: usize>(shards: &[Lock<T>; N]) -> [Lock<T>; N] {
+    shards.each_ref().map(|s| Lock::new(s.lock().clone()))
 }
 impl Clone for Interner {
     fn clone(&self) -> Interner {
@@ -177,10 +177,10 @@ impl Clone for Interner {
     }
 }
 #[derive(Default)]
-struct FnTypes(Mutex<FxHashMap<u64, Vec<&'static FnTy>>>);
+struct FnTypes(Lock<FxHashMap<u64, Vec<&'static FnTy>>>);
 impl Clone for FnTypes {
     fn clone(&self) -> FnTypes {
-        FnTypes(Mutex::new(self.0.lock().unwrap().clone()))
+        FnTypes(Lock::new(self.0.lock().clone()))
     }
 }
 static FNS: Root<FnTypes> = Root::new(FnTypes::default);
@@ -234,7 +234,7 @@ impl Interner {
         })
     }
     fn intern_shared(&self, kind: TyKind, h: u64) -> Ty {
-        let mut g = self.shards[h as usize >> 17 & (SHARDS - 1)].lock().unwrap();
+        let mut g = self.shards[h as usize >> 17 & (SHARDS - 1)].lock();
         let short = (h >> 32) as u32;
         if let Some(t) = g.find(short, |t| self.entry(t).kind == kind) {
             return Ty(t);
@@ -299,7 +299,7 @@ pub fn intern_tys(ts: &[Ty]) -> Tys {
         if l == ts {
             return l;
         }
-        let mut g = INTERNER.get().lists[h as usize >> 16 & (SHARDS - 1)].lock().unwrap();
+        let mut g = INTERNER.get().lists[h as usize >> 16 & (SHARDS - 1)].lock();
         let l = match g.get_key_value(ts) {
             Some((k, _)) => *k,
             None => {
@@ -384,7 +384,7 @@ impl Ty {
         let (needs, fails) = (intern_tys(needs), error_list(fails));
         let mut h = dream_base::hash::FxHasher::default();
         (kind, params, ret, needs, fails, from, like).hash(&mut h);
-        let mut g = FNS.get().0.lock().unwrap();
+        let mut g = FNS.get().0.lock();
         let bucket = g.entry(h.finish()).or_default();
         let same = |f: &&&'static FnTy| f.kind == kind && f.params == params && f.ret == ret && f.needs == needs && f.fails == fails && f.from == from && f.like == like;
         let ft: &'static FnTy = match bucket.iter().find(same) {

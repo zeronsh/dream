@@ -1,7 +1,8 @@
 use crate::alloc::apart;
+use crate::lock::Lock;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 const CHUNK: usize = 32;
 
@@ -62,11 +63,11 @@ impl<T> Table<T> {
 
 pub struct Opened<T: 'static> {
     first: OnceLock<&'static Table<T>>,
-    others: Mutex<Vec<&'static Table<T>>>,
+    others: Lock<Vec<&'static Table<T>>>,
 }
 impl<T> Opened<T> {
     pub const fn new() -> Opened<T> {
-        Opened { first: OnceLock::new(), others: Mutex::new(vec![]) }
+        Opened { first: OnceLock::new(), others: Lock::new(vec![]) }
     }
     #[inline]
     pub fn get(&'static self, of: usize, len: usize, i: usize, make: impl FnOnce() -> T) -> &'static T {
@@ -85,7 +86,7 @@ impl<T> Opened<T> {
     }
     #[cold]
     fn of_another(&self, of: usize, len: usize) -> &'static Table<T> {
-        let mut others = self.others.lock().unwrap();
+        let mut others = self.others.lock();
         if let Some(o) = others.iter().find(|o| o.of == of) {
             return o;
         }
