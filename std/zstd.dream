@@ -698,7 +698,7 @@ impl Decoder {
     }
 
     fn forget_read(mut self, mut held: Vec<u8>) {
-        let done = min(self.at, held.len)
+        let done = min(self.at, held.len) -| 8
         if done < held.len / 2 { return }
         held.drain_front(done)
         self.at -= done
@@ -1345,6 +1345,20 @@ test "zstd data that arrives in pieces" {
         while from.next_pushed()? is Some(_) {}
         from.finish()
         expect try from.next_pushed() is Err(_)
+    }
+}
+
+test "a block of zstd of a few bytes may come alone" {
+    let made = of_text("KLUv/SAOPAAAcsAAgBC0AC0AAHNAALQA")
+    let wanted = b"\0\x01\x01\0\x01\0\0\0\x01\x01\0\x01\0\0"
+    for size in 1..=made.len {
+        var from = UnzstdStream.new()
+        var got: Vec<u8> = []
+        for part in made.chunks(size) {
+            from.push(part)
+            while from.next_pushed()? is Some(text) { got.extend(text) }
+        }
+        expect got == wanted
     }
 }
 
