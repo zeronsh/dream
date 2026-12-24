@@ -67,7 +67,7 @@ impl<'a> Fcx<'a> {
             all.push(Choice { name: sym::LEN, meaning: None, ty: Some("usize".to_owned()), distance: NEAR });
         }
         for name in self.member_names() {
-            let found = self.trying(|f| f.find_method(recv, name, Span::NONE).map(|m| m.target.def));
+            let found = self.trying(|f| f.find_method(recv, name, None, Span::NONE).map(|m| m.target.def));
             if let Some(d) = found.filter(|d| self.may_use(*d) && self.cx.p.fns.get(d).is_some_and(|s| s.has_self)) {
                 all.push(Choice::of(name, Meaning::Def(d), if self.by_interface(d) { EVERYWHERE } else { HERE }));
             }

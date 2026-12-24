@@ -1,0 +1,50 @@
+use std.json.{Json, JsonError, Reader, Writer, parse}
+
+struct Packed {
+    bytes: Vec<u8> = []
+    names: Vec<str> = []
+}
+
+impl Json for Packed {
+    fn write(self, mut out: Writer)
+        needs Alloc
+    {
+        self.bytes.write(mut out)
+    }
+    fn read(mut from: Reader) -> Packed
+        needs Alloc
+        fails JsonError
+    {
+        Packed { bytes: Vec<u8>.read(mut from)? }
+    }
+}
+
+fn exists(name: str, names: [str]) -> bool { names.contains(name) }
+fn forall(names: [str], test: fn(str) -> bool) -> bool { names.iter().all(test) }
+
+fn all_known(names: [str]) -> bool
+    ensures result implies (forall i in 0..names.len: names[i].len < 100)
+{
+    for i in 0..names.len
+        invariant forall j in 0..i: names[j].len < 100
+    {
+        if names[i].len >= 100 { return false }
+    }
+    true
+}
+
+fn main()
+    needs Alloc, Out
+{
+    var bytes: Vec<u8> = [0; 12]
+    bytes.write(1, 0x01020304u32)
+    bytes.write_be(6, 0x0506u16)
+    let seen: view Vec<u8> = bytes
+    Out.println("{bytes:?} {bytes.read<u32>(1):x} {seen.read<u16>(6):x} {bytes.read_be<u16>(6):x}")
+    var packed = Packed { bytes: move bytes, names: ["a", "b"] }
+    packed.bytes.write(0, 9u8)
+    let text = packed.to_json()
+    let back: Packed = parse(text) else { panic("no json") }
+    Out.println("{text} {back.bytes.read<u8>(0)} {back.names.len}")
+    Out.println("{exists ("a", packed.names)} {exists ("c", packed.names)} {forall (packed.names, |n| n.len == 1)} {all_known(packed.names)}")
+}

@@ -532,7 +532,7 @@ impl Parser {
             StrHead => self.interpolation()?
             KwMatch => self.match_expr()?
             KwLoop | KwWhile | KwFor => self.loop_expr(Name.none())?
-            KwUse if self.next_kind() == LParen => {
+            KwUse | KwForall | KwExists if self.next_kind() == LParen => {
                 self.bump()
                 self.one_segment(Name { symbol: t.name(), span: start })
             }

@@ -123,7 +123,7 @@ impl<'a> Fcx<'a> {
         made.is_some() && (made == declared || declared.is_none())
     }
 
-    pub fn find_method(&mut self, recv: ExprId, name: Symbol, span: Span) -> Option<Found> {
+    pub fn find_method(&mut self, recv: ExprId, name: Symbol, given: Option<usize>, span: Span) -> Option<Found> {
         let mut recv = recv;
         let mut t = self.shallow_ty(recv);
         if matches!(t.kind(), TyKind::Infer(_)) {
@@ -140,20 +140,29 @@ impl<'a> Fcx<'a> {
             if t.has(flags::INFER) {
                 t = self.zonk(t);
             }
-            let m = self.inherent(t, name).or_else(|| self.trait_method(t, name, span)).or_else(|| self.handler_method(t, name));
+            let own = self.inherent(t, name);
+            let m = own.or_else(|| self.trait_method(t, name, span).filter(|m| step > 0 || !self.is_meant_for_the_view(m.def, t, name, given))).or_else(|| self.handler_method(t, name));
             if let Some(target) = m {
                 return Some(Found { target, recv });
             }
             if step == 0 {
                 let Some(viewed) = self.as_view(recv, t) else {
                     let lent = self.lent_by(recv, t, span)?;
-                    return self.find_method(lent, name, span);
+                    return self.find_method(lent, name, given, span);
                 };
                 recv = viewed;
                 t = self.shallow_ty(recv);
             }
         }
         None
+    }
+    fn is_meant_for_the_view(&mut self, of_a_trait: DefId, t: Ty, name: Symbol, given: Option<usize>) -> bool {
+        let Some((_, viewed)) = self.view_of(t) else { return false };
+        let Some(own) = self.inherent(viewed, name) else { return false };
+        let fits = |d: DefId| {
+            self.cx.p.fns.get(&d).is_some_and(|f| f.has_self && given.is_none_or(|n| n < f.params.len() && f.params[n + 1..].iter().all(|p| p.default.is_some())))
+        };
+        fits(own.def) && !fits(of_a_trait)
     }
     pub fn lends(&self, t: Ty) -> Option<Lends> {
         self.cx.p.adts.get(&self.see_through(t).as_adt()?.0)?.lends
@@ -214,13 +223,16 @@ impl<'a> Fcx<'a> {
     pub fn as_view(&mut self, e: ExprId, t: Ty) -> Option<ExprId> {
         let span = self.span_of(e);
         let t = self.see_through(t);
-        let (c, to) = match t.kind() {
+        let (c, to) = self.view_of(t)?;
+        Some(self.push(ExprKind::Coerce(c, e), to, span))
+    }
+    fn view_of(&self, t: Ty) -> Option<(Coercion, Ty)> {
+        Some(match t.kind() {
             TyKind::Array(x, _) => (Coercion::ArrayToSlice, Ty::slice(x)),
             TyKind::Adt(d, args) if d == self.cx.lang.vec && d.is_some() => (Coercion::VecToSlice, Ty::slice(args[0])),
             TyKind::Adt(d, _) if d == self.cx.lang.string && d.is_some() => (Coercion::StringToStr, Ty::STR),
             _ => return None,
-        };
-        Some(self.push(ExprKind::Coerce(c, e), to, span))
+        })
     }
     fn literal_method(&mut self, recv: ExprId, t: Ty, k: Kind, name: Symbol, span: Span) -> Option<Found> {
         const INTS: [Ty; 10] = [Ty::I64, Ty::USIZE, Ty::U64, Ty::I32, Ty::U32, Ty::U8, Ty::U16, Ty::I8, Ty::I16, Ty::ISIZE];
@@ -318,7 +330,7 @@ impl<'a> Fcx<'a> {
                 return self.push(ExprKind::Len(v), Ty::USIZE, span);
             }
         }
-        if let Some(f) = self.find_method(b, name.sym, name.span) {
+        if let Some(f) = self.find_method(b, name.sym, Some(0), name.span) {
             self.cx.note_def(name, f.target.def);
             self.check_visible(f.target.def, name);
             if let Some(sig) = self.cx.p.fns.get(&f.target.def)
@@ -548,7 +560,7 @@ impl<'a> Fcx<'a> {
             self.check_args_loosely(args);
             return self.error(span);
         }
-        if let Some(f) = self.find_method(r, name.sym, name.span) {
+        if let Some(f) = self.find_method(r, name.sym, Some(args.len()), name.span) {
             let def = f.target.def;
             self.cx.note_def(name, def);
             self.check_visible(def, name);

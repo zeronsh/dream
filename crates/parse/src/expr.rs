@@ -591,6 +591,11 @@ impl Parser<'_> {
                 self.bump();
                 ExprKind::Quote(self.token_block()?)
             }
+            KwForall | KwExists if self.nth(1).kind == LParen => {
+                self.bump();
+                let segs = self.ast.segs.extend([PathSeg { name: Name { sym: t.sym(), span: s }, args: List::EMPTY }]);
+                ExprKind::Path(Path { segs, span: s })
+            }
             KwForall | KwExists => {
                 self.bump();
                 return self.quantifier(t.kind == KwForall, s);
