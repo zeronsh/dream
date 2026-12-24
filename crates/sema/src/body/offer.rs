@@ -5,12 +5,13 @@ use crate::uses::Meaning;
 
 impl<'a> Fcx<'a> {
     fn trying<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let (diags, pending, cause) = (self.diags.len(), self.pending.len(), self.cause);
+        let (diags, pending, callbacks, cause) = (self.diags.len(), self.pending.len(), self.callbacks.len(), self.cause);
         let snap = self.s.infer.snapshot();
         let out = f(self);
         self.s.infer.rollback(snap);
         self.diags.truncate(diags);
         self.pending.truncate(pending);
+        self.callbacks.truncate(callbacks);
         self.cause = cause;
         out
     }

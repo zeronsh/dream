@@ -395,6 +395,9 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         if self.b.dead() { self.dead_place(l) } else { r }
     }
     pub fn dispose_of(&mut self, place: Place, lay: Lay) {
+        if place.is_constant() {
+            return;
+        }
         if self.cx.owns(lay.ty) == Owns::Nested {
             return self.hand_to(self.cx.lang.dispose_apart, intern_tys(&[lay.ty]), place, lay);
         }
@@ -415,7 +418,7 @@ impl<'a, 'c: 'a> Fx<'a, 'c> {
         }
     }
     pub fn dispose(&mut self, place: Place, lay: Lay) {
-        if self.b.dead() || !self.frees_all() || self.cx.owns(lay.ty) == Owns::Nothing {
+        if self.b.dead() || place.is_constant() || !self.frees_all() || self.cx.owns(lay.ty) == Owns::Nothing {
             return;
         }
         let lang = &self.cx.lang;

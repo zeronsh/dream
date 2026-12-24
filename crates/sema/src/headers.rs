@@ -140,6 +140,7 @@ impl Cx<'_> {
         }
         match it.kind {
             ItemKind::Struct { generics, fields, invariants, linear, tuple } => {
+                self.without_callbacks(a, generics, diags);
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
                 let v = Variant { name: it.name.sym, fields: self.fields(a, src, &g, fields, diags), tuple };
                 let invariant = a.expr_lists[invariants].first().and_then(|e| self.thunks.get(&(src.ast, *e)).copied());
@@ -170,6 +171,7 @@ impl Cx<'_> {
                 Head::Adt(Adt { generics: g, linear, is_enum: false, ordered: has(sym::ORDERED) || c.is_some(), c, align, lends, variants: vec![v], invariant })
             }
             ItemKind::Enum { generics, variants } => {
+                self.without_callbacks(a, generics, diags);
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
                 let mut seen: FxHashMap<Symbol, Span> = FxHashMap::default();
                 let vs = a.variants[variants]
@@ -184,6 +186,7 @@ impl Cx<'_> {
                 Head::Adt(Adt { generics: g, linear: false, is_enum: true, ordered: false, c: None, align: 1, lends: None, variants: vs, invariant: None })
             }
             ItemKind::Trait { generics, supers, items } => {
+                self.without_callbacks(a, generics, diags);
                 let me = Ty::param(0, sym::SELF_TYPE);
                 let base = Generics { params: vec![GenericParam { name: sym::SELF_TYPE, kind: GenericKind::Type, at: written(a, it.name.span, supers), is_named: true }], parent_count: 0, bounds: vec![] };
                 let mut g = self.generics(a, src.scope, Some(&base), generics, (Some(me), &[]), &[], diags);
@@ -217,6 +220,7 @@ impl Cx<'_> {
                 Head::Trait(Trait { generics: g, supers: bounds.iter().map(|b| b.trait_).collect(), methods, assoc, assoc_at, promises })
             }
             ItemKind::Service { generics, items } => {
+                self.without_callbacks(a, generics, diags);
                 let g = self.generics(a, src.scope, None, generics, (None, &[]), &[], diags);
                 let mut methods = vec![];
                 for i in &a.item_lists[items] {
@@ -366,6 +370,13 @@ impl Cx<'_> {
         }
         out
     }
+    fn without_callbacks(&self, a: &Ast, g: ast::Generics, diags: &mut Vec<Diag>) {
+        for p in &a.generic_params[g.params] {
+            if let Some(b) = a.ty_lists[p.bounds].iter().find(|b| matches!(a.tys[**b].kind, A::Fn { .. })) {
+                diags.push(Diag::error("E0220", a.tys[*b].span, format!("`{}` cannot be named as a callback here, only on a function and on an `impl` without a trait", p.name.sym)).note("what a callback takes and returns is checked where a function is called; write the bound on the functions that call it, or hold a `move fn(..)`"));
+            }
+        }
+    }
 
     pub fn ghostly(&self, t: Ty) -> Ty {
         if self.lang.ghost.is_none() { Ty::ERROR } else { Ty::adt(self.lang.ghost, &[t]) }
@@ -420,6 +431,7 @@ impl Cx<'_> {
         let mut target = ImplOf::Inherent;
         if of.is_some() {
             ok = false;
+            self.without_callbacks(a, generics, diags);
             if let A::Path(p) = a.tys[of].kind {
                 match self.type_path(a, env, p, diags) {
                     TypeRes::Def(t) if self.p.defs[t].kind == DefKind::Service => {

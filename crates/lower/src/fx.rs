@@ -62,6 +62,9 @@ impl Place {
     pub fn is_refilled(self) -> bool {
         matches!(self, Place::Mem(a) if a.refilled)
     }
+    pub fn is_constant(self) -> bool {
+        matches!(self, Place::Mem(Addr { base: Base::Global(_), .. }))
+    }
 }
 
 #[derive(Clone)]

@@ -16,7 +16,7 @@ error[E0502]: `a` points into memory that no longer exists
    |
 45 |         provide Tell = Kept { log: [1, 1, 2], name: 7 }
    |                        -------------------------------- this handler serves only its `provide` block
-46 |         a = told(5).map(|x| x + 1)
+46 |         a = told(5).take(4)
 47 |         b = one(5)
    |         ---------- `the handler` ends with this block
 48 |     }
@@ -29,7 +29,7 @@ error[E0502]: `b` points into memory that no longer exists
    |
 45 |         provide Tell = Kept { log: [1, 1, 2], name: 7 }
    |                        -------------------------------- this handler serves only its `provide` block
-46 |         a = told(5).map(|x| x + 1)
+46 |         a = told(5).take(4)
 47 |         b = one(5)
    |         ---------- `the handler` ends with this block
 ...

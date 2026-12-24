@@ -1,0 +1,36 @@
+error[E0200]: the type that is wanted here is already that of another callback
+ --> tests/fail/an_iterator_of_another_make.dream:8:23
+  |
+8 |     a = xs.iter().map(|x| x * 4096)
+  |                       ^^^^^^^^^^^^
+  = every closure has a type of its own: loop over each iterator on its own or collect both into a `Vec`, give each callback a type parameter of its own, or take it as `move fn(..)`
+
+error[E0239]: this iterator is made in another way than the one before it, so the two have different types
+  --> tests/fail/an_iterator_of_another_make.dream:11:9
+   |
+11 |     b = xs.iter().filter(|x| x > s.len as i64).map(|x| x + 1)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = loop over each of them and `yield` the items, or collect both into a `Vec`
+
+error[E0239]: this iterator is made in another way than the one before it, so the two have different types
+  --> tests/fail/an_iterator_of_another_make.dream:15:23
+   |
+15 |     d = xs.iter().zip(xs.rev())
+   |                       ^^^^^^^^
+   = loop over each of them and `yield` the items, or collect both into a `Vec`
+
+error[E0239]: this iterator is made in another way than the one before it, so the two have different types
+  --> tests/fail/an_iterator_of_another_make.dream:17:25
+   |
+17 |     e = xs.iter().chain(xs.rev().take(1))
+   |                         ^^^^^^^^^^^^^^^^
+   = loop over each of them and `yield` the items, or collect both into a `Vec`
+
+error[E0239]: this iterator is made in another way than the one before it, so the two have different types
+  --> tests/fail/an_iterator_of_another_make.dream:18:9
+   |
+18 |     e = xs.rev().chain(xs.iter())
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = loop over each of them and `yield` the items, or collect both into a `Vec`
+
+5 errors; `dream explain E0200` tells more

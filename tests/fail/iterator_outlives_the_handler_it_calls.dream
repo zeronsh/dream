@@ -39,11 +39,11 @@ fn asked_later() -> i64
 fn inside_adapters() -> i64
     needs Alloc, Tell
 {
-    var a = told(3).map(|x| x + 1)
+    var a = told(3).take(9)
     var b = one(3)
     {
         provide Tell = Kept { log: [1, 1, 2], name: 7 }
-        a = told(5).map(|x| x + 1)
+        a = told(5).take(4)
         b = one(5)
     }
     let x = a.next() else { 0 }

@@ -1,0 +1,90 @@
+error[E0200]: expected `move fn(i64) -> i64`, found `F`
+  --> tests/fail/a_callback_inside_another_type.dream:21:36
+   |
+21 | fn passes<F>(own: Own<F>) -> i64 { run(own, 1) }
+   |                                    ^^^
+
+error[E0200]: expected `move fn(i64) -> i64`, found `move fn(str) -> i64`
+  --> tests/fail/a_callback_inside_another_type.dream:32:19
+   |
+32 |     Out.println("{run(wrong_parameter, 4096)}")
+   |                   ^^^
+
+error[E0200]: expected `move fn(i64) -> str`, found `move fn(i64) -> (i64, i64)`
+  --> tests/fail/a_callback_inside_another_type.dream:34:32
+   |
+34 |     Out.println("{wrong_result.text(4096)}")
+   |                                ^^^^
+
+error[E0200]: expected `move fn(i64) -> i64`, found `i64`
+  --> tests/fail/a_callback_inside_another_type.dream:35:19
+   |
+35 |     Out.println("{run(Own { body: 7 }, 3)}")
+   |                   ^^^
+
+error[E0200]: the type that is wanted here is already that of another callback
+  --> tests/fail/a_callback_inside_another_type.dream:36:40
+   |
+36 |     Out.println("{both(move || 1, move || by)}")
+   |                                        ^^^^^
+   = every closure has a type of its own: loop over each iterator on its own or collect both into a `Vec`, give each callback a type parameter of its own, or take it as `move fn(..)`
+
+error[E0200]: expected `move fn(i64) -> i64`, found `i64`
+  --> tests/fail/a_callback_inside_another_type.dream:37:19
+   |
+37 |     Out.println("{maybe(Some(5))}")
+   |                   ^^^^^
+
+error[E0200]: the type that is wanted here is already `i64`
+  --> tests/fail/a_callback_inside_another_type.dream:38:29
+   |
+38 |     Out.println("{next(move |x| x * 3, 14)}")
+   |                             ^^^^^^^^^
+   = every closure has a type of its own: loop over each iterator on its own or collect both into a `Vec`, give each callback a type parameter of its own, or take it as `move fn(..)`
+
+error[E0200]: expected `move fn(i64) -> i64`, found `fn(i64) -> i64`
+  --> tests/fail/a_callback_inside_another_type.dream:45:19
+   |
+45 |     Out.println("{run(changes, 3)}")
+   |                   ^^^
+
+error[E0300]: an owned callback cannot capture the service `Out`
+  --> tests/fail/a_callback_inside_another_type.dream:52:19
+   |
+52 |     Out.println("{run(tells, 3)}")
+   |                   ^^^
+   = it may be called where the service no longer exists: let it return what is to be done, or take the callback as `fn(..)`, which may use the services of the function it is written in
+
+error[E0200]: expected `move fn(i64) -> i64`, found `move fn(i64) -> i64 fails Bad`
+  --> tests/fail/a_callback_inside_another_type.dream:54:19
+   |
+54 |     Out.println("{run(failing, 3)}")
+   |                   ^^^
+
+error[E0200]: expected `move fn(i64) -> i64`, found `move fn(str) -> i64`
+  --> tests/fail/a_callback_inside_another_type.dream:55:29
+   |
+55 |     Out.println("{of_a_text(twice)} {of_a_number(twice)}")
+   |                             ^^^^^
+
+error[E0200]: expected `move fn(i64) -> i64`, found `i64`
+  --> tests/fail/a_callback_inside_another_type.dream:55:50
+   |
+55 |     Out.println("{of_a_text(twice)} {of_a_number(twice)}")
+   |                                                  ^^^^^
+
+error[E0220]: `F` cannot be named as a callback here, only on a function and on an `impl` without a trait
+  --> tests/fail/a_callback_inside_another_type.dream:58:16
+   |
+58 | enum Either<F: move fn(i64) -> i64> { Left(F), Right }
+   |                ^^^^^^^^^^^^^^^^^^^
+   = what a callback takes and returns is checked where a function is called; write the bound on the functions that call it, or hold a `move fn(..)`
+
+error[E0220]: `F` cannot be named as a callback here, only on a function and on an `impl` without a trait
+  --> tests/fail/a_callback_inside_another_type.dream:64:9
+   |
+64 | impl<F: move fn(i64) -> i64> Shown for Own<F> {
+   |         ^^^^^^^^^^^^^^^^^^^
+   = what a callback takes and returns is checked where a function is called; write the bound on the functions that call it, or hold a `move fn(..)`
+
+14 errors; `dream explain E0200` tells more
