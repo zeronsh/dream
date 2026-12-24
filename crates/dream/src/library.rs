@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 const WAITS_FOR_STD: &str = "DREAM_WAITS_FOR_STD";
-const RUN_BY_COMPILERS: [&str; 12] = ["std.actor", "std.bytes", "std.checksum", "std.derive", "std.json", "std.macros", "std.option", "std.pack", "std.regex", "std.result", "std.simd", "std.traits"];
+const RUN_BY_COMPILERS: [&str; 10] = ["std.bytes", "std.checksum", "std.derive", "std.json", "std.macros", "std.option", "std.pack", "std.result", "std.simd", "std.traits"];
 const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
@@ -134,4 +134,12 @@ pub fn cache_directory() -> Option<PathBuf> {
     let home = || if cfg!(windows) { std::env::var_os("LOCALAPPDATA").map(PathBuf::from) } else { Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")) };
     let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(home);
     cache.map(|c| c.join("dream"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn modules_that_compilers_run_are_modules_of_std() {
+        super::RUN_BY_COMPILERS.iter().for_each(|m| assert!(crate::modules::embedded(m).is_some(), "{m}"));
+    }
 }

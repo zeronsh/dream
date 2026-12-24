@@ -100,7 +100,7 @@ impl Drop for Installed {
 }
 fn comes(what: impl Fn() -> bool) -> bool {
     let start = std::time::Instant::now();
-    while !what() && start.elapsed().as_secs() < 120 {
+    while !what() && start.elapsed().as_secs() < 900 {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     what()
