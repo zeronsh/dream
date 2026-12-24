@@ -1,0 +1,42 @@
+use std.room.Room
+
+fn text(n: usize) -> String
+    needs Alloc
+{
+    "a long text with the number {n}"
+}
+
+fn filled(count: usize) -> Room<String, 5>
+    needs Alloc
+{
+    var room: Room<String, 5> = Room.new()
+    for i in 0..count { if room.len() < 5 { room.push(text(i)) } }
+    room
+}
+
+test "what a room holds goes back when it dies" {
+    provide Alloc = Heap {}
+    for count in 0..6usize {
+        let room = filled(count)
+        expect room.len() == count
+        var other = room.clone()
+        other = filled(5 - count)
+        expect other.len() == 5 - count
+    }
+}
+
+test "what is cleared, cut off or taken out of a room goes back" {
+    provide Alloc = Heap {}
+    for len in 0..7usize {
+        var room = filled(5)
+        room.truncate(len)
+        expect room.len() == min(len, 5) && room.as_slice().iter().enumerate().all(|(i, x)| x == text(i))
+        let last = room.pop()
+        expect last.is_some() == (len > 0)
+        room.pop()
+        room.clear()
+        expect room.is_empty()
+        room.push(text(9))
+        expect room.as_slice()[0] == text(9)
+    }
+}

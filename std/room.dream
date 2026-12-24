@@ -1,8 +1,9 @@
 use std.fmt.{Debug, Fmt}
 use std.intrinsics.{
-    addr_of, addr_of_mut, blank, loose_cast, mut_slice_from_raw, slice_from_raw, slice_ptr
+    addr_of, addr_of_mut, blank, dispose, loose_cast, mut_slice_from_raw, slice_from_raw, slice_ptr
 }
 use std.traits.{Clone, Copy, Eq}
+use std.vec.dispose_each
 
 @lang("Blank")
 @sealed
@@ -95,12 +96,14 @@ impl<T, const N: usize> Room<T, N> {
         self.count -= 1
         Some(self.from(self.count).load())
     }
+    @lang("Room.clear")
     @inline
     pub fn clear(mut self)
         ensures self.count == 0
     {
         self.count = 0
     }
+    @lang("Room.truncate")
     @inline
     pub fn truncate(mut self, len: usize)
         ensures self.count <= len
@@ -116,6 +119,12 @@ impl<T, const N: usize> Room<T, N> {
     {
         self.from(self.count).copy_from(slice_ptr(items), items.len)
         self.count += items.len
+    }
+    @gives_back
+    fn give_back(move self)
+        needs Alloc
+    {
+        for x in self.as_slice() { dispose(x) }
     }
     fn copied(self) -> Room<T, N>
         where T: Clone
@@ -138,6 +147,24 @@ impl<T, const N: usize> Room<T, N> {
         let n = self.count
         mut_slice_from_raw(self.from(0), n)
     }
+}
+
+@lang("Room.clear_freeing")
+@internal
+pub fn room_clear_freeing<T, const N: usize>(mut r: Room<T, N>)
+    needs Alloc
+{
+    room_truncate_freeing(mut r, 0)
+}
+
+@lang("Room.truncate_freeing")
+@internal
+pub fn room_truncate_freeing<T, const N: usize>(mut r: Room<T, N>, len: usize)
+    needs Alloc
+{
+    if len >= r.count { return }
+    dispose_each(mut r.change_slice()[len..])
+    r.truncate(len)
 }
 
 impl<T: Clone, const N: usize> Clone for Room<T, N> {
