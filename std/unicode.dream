@@ -1,3 +1,5 @@
+use std.intrinsics.for_size
+
 const WORD: usize = 0
 const DIGIT: usize = 1
 const SPACE: usize = 2
@@ -506,20 +508,77 @@ pub fn space_ranges() -> Vec<(u32, u32)>
     table_of(SPACE)
 }
 
+struct Bits {
+    chunks: Vec<u8>
+    pages: Vec<u16>
+    words: Vec<u64>
+    rest: usize
+    from: u32
+}
+
+const WORD_BITS: Bits = bits_of(TABLES[WORD])
+const UPPER_BITS: Bits = bits_of(TABLES[UPPER])
+
+const NEAR: u32 = 0x20000
+
+fn place_of<T: Eq + Copy>(mut kept: Vec<T>, part: [T]) -> usize
+    needs Alloc
+{
+    var at = 0usize
+    while at < kept.len {
+        if kept[at..].starts_with(part) { return at / part.len }
+        at += part.len
+    }
+    kept.extend(part)
+    at / part.len
+}
+
+fn bits_of(table: str) -> Bits
+    needs Alloc
+{
+    var all: Vec<u64> = [0; (NEAR >> 6) as usize]
+    let text = table.bytes()
+    var (at, rest) = (0usize, 0usize)
+    var from = 0u32
+    while rest < text.len {
+        let first = from + number(text, mut at)
+        let last = first + number(text, mut at)
+        if first >= NEAR { break }
+        for c in first..=last { all[(c >> 6) as usize] |= 1 << (c & 63) }
+        from = last + 1
+        rest = at
+    }
+    var bits = Bits { chunks: [], pages: [], words: [], rest, from }
+    for some in all.chunks(16) {
+        var pages: Vec<u16> = []
+        for word in some { pages.push(place_of(mut bits.words, [word]) as u16) }
+        bits.chunks.push(place_of(mut bits.pages, pages) as u8)
+    }
+    bits
+}
+
 pub fn is_uppercase(c: u32) -> bool {
     if c < 128 { return c -% 65 < 26 }
-    is_in(TABLES[UPPER], c)
+    if for_size() { return is_far(TABLES[UPPER].bytes(), 0, c) }
+    c < NEAR && is_near(UPPER_BITS, c)
 }
 
 pub fn is_word(c: u32) -> bool {
     if c < 128 { return (c | 32) -% 97 < 26 || c -% 48 < 10 || c == 95 }
-    is_in(TABLES[WORD], c)
+    if for_size() { return is_far(TABLES[WORD].bytes(), 0, c) }
+    if c < NEAR { return is_near(WORD_BITS, c) }
+    is_far(TABLES[WORD].bytes()[WORD_BITS.rest..], WORD_BITS.from, c)
 }
 
-fn is_in(table: str, c: u32) -> bool {
-    let text = table.bytes()
+fn is_near(bits: Bits, c: u32) -> bool {
+    let chunk = bits.chunks[(c >> 10) as usize] as usize
+    let page = bits.pages[chunk * 16 + (c >> 6 & 15) as usize]
+    bits.words[page as usize] >> (c & 63) & 1 == 1
+}
+
+fn is_far(text: [u8], start: u32, c: u32) -> bool {
     var at = 0usize
-    var from = 0u32
+    var from = start
     while at < text.len {
         from +%= number(text, mut at)
         let to = from +% number(text, mut at)
@@ -772,7 +831,53 @@ test "letters that differ only in case have one name in the table" {
     }
 }
 
-fn moved(runs: str, c: u32) -> u32 {
+struct Moves {
+    tops: Vec<u8>
+    chunks: Vec<u8>
+    pages: Vec<u8>
+    kinds: Vec<u8>
+    shifts: Vec<u32>
+}
+
+const TO_UPPER: Moves = moves_of(UPPERS)
+const TO_LOWER: Moves = moves_of(LOWERS)
+
+fn moves_of(runs: str) -> Moves
+    needs Alloc
+{
+    let text = runs.bytes()
+    var all: Vec<u8> = [0; NEAR as usize]
+    var m = Moves { tops: [], chunks: [], pages: [], kinds: [], shifts: [0] }
+    var (at, last) = (0usize, 0usize)
+    var start = 0u32
+    while at < text.len {
+        start +%= number(text, mut at)
+        let shape = number(text, mut at)
+        let shift = number(text, mut at)
+        let kind = place_of(mut m.shifts, [if shift & 1 == 1 {
+            0 -% (shift >> 1)
+        } else {
+            shift >> 1
+        }]) as u8
+        for i in 0..=shape >> 1 {
+            let c = (start + (i << (shape & 1))) as usize
+            if all[c] == 0 { all[c] = kind }
+            last = max(last, c)
+        }
+    }
+    for some in all[..(last | 511) + 1].chunks(512) {
+        var chunks: Vec<u8> = []
+        for part in some.chunks(64) {
+            var pages: Vec<u8> = []
+            for kinds in part.chunks(8) { pages.push(place_of(mut m.kinds, kinds) as u8) }
+            chunks.push(place_of(mut m.pages, pages) as u8)
+        }
+        m.tops.push(place_of(mut m.chunks, chunks) as u8)
+    }
+    m
+}
+
+fn moved_far(runs: str, c: u32) -> u32 {
     let text = runs.bytes()
     var at = 0usize
     var start = 0u32
@@ -789,8 +894,25 @@ fn moved(runs: str, c: u32) -> u32 {
     c
 }
 
-pub fn uppercase_of(c: u32) -> u32 { moved(UPPERS, c) }
-pub fn lowercase_of(c: u32) -> u32 { moved(LOWERS, c) }
+fn moved(m: Moves, c: u32) -> u32 {
+    if (c >> 9) as usize >= m.tops.len { return c }
+    let top = m.tops[(c >> 9) as usize] as usize
+    let chunk = m.chunks[top * 8 + (c >> 6 & 7) as usize] as usize
+    let page = m.pages[chunk * 8 + (c >> 3 & 7) as usize] as usize
+    c +% m.shifts[m.kinds[page * 8 + (c & 7) as usize] as usize]
+}
+
+pub fn uppercase_of(c: u32) -> u32 {
+    if c < 128 { return if c -% 97 < 26 { c - 32 } else { c } }
+    if for_size() { return moved_far(UPPERS, c) }
+    moved(TO_UPPER, c)
+}
+
+pub fn lowercase_of(c: u32) -> u32 {
+    if c < 128 { return if c -% 65 < 26 { c + 32 } else { c } }
+    if for_size() { return moved_far(LOWERS, c) }
+    moved(TO_LOWER, c)
+}
 
 fn put_number(value: u32, mut out: String)
     needs Alloc
@@ -878,8 +1000,25 @@ test "the runs of letters with another case follow from the tables" {
         let pairs = case_pairs(upper)
         let runs = if upper { UPPERS } else { LOWERS }
         expect runs == runs_of(pairs)
-        expect pairs.iter().all(|p| moved(runs, p.0) == p.1)
-        expect (0..0x20000u32).filter(|c| moved(runs, c) != c).count() == pairs.len
+        let other = |c: u32| if upper { uppercase_of(c) } else { lowercase_of(c) }
+        expect pairs.iter().all(|p| other(p.0) == p.1 && moved_far(runs, p.0) == p.1)
+        expect (0..0x20000u32).all(|c| other(c) == moved_far(runs, c))
+        expect (0..0x20000u32).filter(|c| other(c) != c).count() == pairs.len
+    }
+}
+
+test "a character is looked up as the ranges say" {
+    for table in [WORD, UPPER] {
+        let ranges = table_of(table)
+        var next = 0usize
+        for c in 0..0x110000u32 {
+            while next < ranges.len && ranges[next].1 < c { next += 1 }
+            let wanted = next < ranges.len && ranges[next].0 <= c
+            if (if table == WORD { is_word(c) } else { is_uppercase(c) }) != wanted {
+                panic("{c:x}")
+            }
+            if is_far(TABLES[table].bytes(), 0, c) != wanted { panic("{c:x}") }
+        }
     }
 }
 
