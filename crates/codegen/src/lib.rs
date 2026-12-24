@@ -29,7 +29,7 @@ mod words;
 mod x64;
 
 use dream_cpu::{Cpu, Feature, Features};
-use dream_ir::{Conv, FuncId, Function, Module};
+use dream_ir::{Conv, FuncId, Function, Inst, Module};
 use dream_obj::{Arch, Code, Target};
 use machine::Machine;
 use mir::MFunc;
@@ -149,7 +149,9 @@ where
     let (_, mf, fl, allocation) = best.unwrap_or_else(|| panic!("register allocation of @{} failed: {failure}", m.decls[id].name));
     M::idle().with_borrow_mut(|asm| {
         M::set_target(asm, cx.target);
-        Code { makes_no_texts: texts::makes_none(f), ..emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, f.attrs.cold, asm) }
+        let code = emit::emit(&mf, &fl, &allocation, cx.cpu, cx.small, f.attrs.cold, asm);
+        let looks_outside = code.asks_system || !mf.machined.is_empty() || f.blocks.iter().flat_map(|b| &b.insts).any(|i| matches!(f.insts[*i].op, Inst::Syscall(_) | Inst::Privileged(..) | Inst::CycleCount));
+        Code { makes_no_texts: texts::makes_none(f), looks_outside, ..code }
     })
 }
 

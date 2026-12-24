@@ -158,9 +158,9 @@ fn only_tests_that_an_edit_reaches_run_again() {
 #[test]
 fn a_test_that_reads_the_world_always_runs_again() {
     let p = Place::new("world");
-    p.package("web", "use std.os.OsClock\n\ntest \"the time goes on\" {\n    provide Clock = OsClock {}\n    assert Clock.now().nanos > 0\n}\n\ntest \"only numbers\" {\n    for n in 0u32..9 { assert n +% n == n *% 2 }\n}\n");
-    p.tested("", &["web"], "2 passed, 0 failed");
-    p.tested("", &["web"], "1 passed, 0 failed, 1 unchanged");
+    p.package("web", "use std.os.{OsClock, OsEnv, OsFs}\nuse std.rand.{OsRand, system_seed}\n\nfn moment() -> u64 {\n    provide Clock = OsClock {}\n    Clock.now().nanos\n}\n\ntest \"the time goes on\" {\n    provide Clock = OsClock {}\n    assert Clock.now().nanos > 0\n}\n\ntest \"the time behind a function\" {\n    let m = moment()\n    assert m > 0\n}\n\ntest \"the date\" {\n    provide Clock = OsClock {}\n    assert Clock.time().seconds > 0\n}\n\ntest \"chance\" {\n    provide Rand = OsRand {}\n    assert Rand.next() | 1 != 0\n}\n\ntest \"a seed\" {\n    let s = system_seed()\n    assert s | 1 != 0\n}\n\ntest \"a variable\" {\n    provide Env = OsEnv {}\n    if Env.get(\"HOME\") is Some(h) { assert h.len < 9999 }\n}\n\ntest \"a file\" {\n    provide Fs = OsFs {}\n    let t = Fs.read_text(\"none.txt\") else { \"\".to_string() }\n    assert t.len == 0\n}\n\ntest \"only numbers\" {\n    for n in 0u32..9 { assert n +% n == n *% 2 }\n}\n\ntest \"only a list\" {\n    var l: Vec<u32> = Vec.new()\n    for n in 0u32..99 { l.push(n) }\n    assert l.len == 99\n}\n");
+    p.tested("", &["web"], "9 passed, 0 failed");
+    p.tested("", &["web"], "7 passed, 0 failed, 2 unchanged");
 }
 
 #[test]
