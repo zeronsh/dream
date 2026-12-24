@@ -406,3 +406,29 @@ test "a body that never comes ends its stream whatever others do" {
         }
     })?
 }
+
+test "a preface with much behind it does not end the server" {
+    provide Io = TaskIo.with_fake_time()
+    let net = FakeNet.new(Weather { room: 1 << 20 })
+    provide Net = net.handler()
+    let send = |at: Address, text: str| {
+        let socket = Net.connect(at)?
+        defer Net.close(move socket)
+        try Net.write_all(socket, text.bytes())
+        var all: Vec<u8> = []
+        try Io.within(seconds(5), || Net.read_to_end(socket, mut all, 1_000_000)?)
+        String.from_utf8_lossy(move all)
+    }
+    let host = "HTTP/1.1\r\nHost: a\r\n"
+    let more: String = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n{"x".repeat(60000)}"
+    with_server(Settings { buffer: 100_000 }, |at| {
+        let asked: String = "POST /large {host}Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n{more}"
+        expect send(at, asked)?.contains("HTTP/1.1 505 ")
+        expect talk(at, get(1, "/"))?.starts_with("1[200 ")
+    })?
+    let limits = Limits { target: 100_000, head: 200_000 }
+    with_server(Settings { limits }, |at| {
+        send(at, "PRI /{"x".repeat(60000)} HTTP/2.0\r\n\r\n")?
+        expect talk(at, get(1, "/"))?.starts_with("1[200 ")
+    })?
+}
